@@ -281,6 +281,50 @@
                              :vlen (x86f-vlen f) :cpuid (x86f-cpuid f) :undefined (x86f-undefined f)
                              :flags-unread (x86f-flags-unread f) :unread (x86f-unread f) :absent (x86f-absent f))))))
 
+  ;; a form as DEFINSN of its mode's ISA, and back: the generated forms are DEFINSNs (tools/sdmgen), a hand-written
+  ;; DEFX86 is one (below), and the ISA's DEFINSN expands through its :definer (state.lisp) to the form's machinery.
+  ;; (:props ...) are the form's options, with :opcode its opcode column; an option of several values (:cpuid
+  ;; :undefined :flags-unread) is a list
+  (defparameter *x86-list-props* '(:cpuid :undefined :flags-unread)
+    "the options of a form that take several values: in (:props ...) a list")
+
+  (defun x86-split-options (options-and-body)
+    "the leading keyword lists of OPTIONS-AND-BODY, and the rest, as two values"
+    (let ((n (or (position-if-not (lambda (x) (and (consp x) (keywordp (car x)))) options-and-body)
+                 (length options-and-body))))
+      (values (subseq options-and-body 0 n) (nthcdr n options-and-body))))
+
+  (defun x86-definsn (mode name opcode operands options body)
+    "the DEFINSN of MODE's ISA of form NAME (DEFX86's arguments): its normalised word from the opcode column"
+    `(definsn ,(x86-mode-state mode) ,name
+       ,(x86-word-encoding (x86-encoding opcode operands (or (second (assoc :opsize options)) 0)
+                                         (or (second (assoc :vlen options)) 0) (x86-mode-width mode)))
+       (:operands ,@operands)
+       (:props :opcode ,opcode
+               ,@(loop for o in options
+                       append (list (car o) (if (member (car o) *x86-list-props*) (cdr o) (second o)))))
+       ,@body))
+
+  (defun x86-definsn-options (mode name encoding options)
+    "DEFINSN's ENCODING and OPTIONS ((:operands ...) (:props ...)) of form NAME of MODE as DEFX86's: the values
+     opcode, operands and options; an error when ENCODING is not the word the opcode column gives"
+    (let* ((operands (cdr (assoc :operands options)))
+           (props (cdr (assoc :props options)))
+           (opcode (getf props :opcode))
+           (word (x86-encoding opcode operands (or (getf props :opsize) 0) (or (getf props :vlen) 0)
+                               (x86-mode-width mode))))
+      (unless (string= encoding (x86-word-encoding word))
+        (error "~(~A~) ~A: the word ~S is not ~S, the one of its opcode column ~S" (x86-mode-key mode) name
+               encoding (x86-word-encoding word) opcode))
+      (values opcode operands
+              (loop for (k v) on props by #'cddr
+                    unless (eq k :opcode) collect (if (member k *x86-list-props*) (cons k v) (list k v))))))
+
+  (defun x86-definer (name encoding options body)
+    "DEFINSN of the ISA x86 (DEFISA's :definer): the form's DEFX86-IN"
+    (multiple-value-bind (opcode operands opts) (x86-definsn-options (x86-mode :x86) name encoding options)
+      `(defx86-in :x86 ,name ,opcode ,operands ,@opts ,@body)))
+
   (defun x86-float-body-p (body)
     "does BODY name one of the floating-point forms of fp.lisp?"
     (cond ((symbolp body) (member body *x86-fp-forms*))
@@ -511,4 +555,6 @@
          ',name))))
 
 (defmacro defx86 (name opcode operands &rest options-and-body)
-  `(defx86-in :x86 ,name ,opcode ,operands ,@options-and-body))
+  "a hand-written form of x86-64: DEFINSN of the ISA x86, its word from the opcode column (X86-DEFINSN)"
+  (multiple-value-bind (options body) (x86-split-options options-and-body)
+    (x86-definsn (x86-mode :x86) name opcode operands options body)))

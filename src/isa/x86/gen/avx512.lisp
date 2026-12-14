@@ -9,71 +9,71 @@
 
 (in-package :isa.x86)
 
-(defx86 vaddpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 58 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VADDPD xmm1, xmm2, xmm3/m128") (:page "ADDPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vaddpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 58 /r" :asm "VADDPD xmm1, xmm2, xmm3/m128" :page "ADDPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fadd :f64 ((wrap 64 src1) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp fadd :f64 ((bit-field src1 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vaddps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 58 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VADDPS xmm1, xmm2, xmm3/m128") (:page "ADDPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vaddps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 58 /r" :asm "VADDPS xmm1, xmm2, xmm3/m128" :page "ADDPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fadd :f32 ((wrap 32 src1) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp fadd :f32 ((bit-field src1 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp fadd :f32 ((bit-field src1 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp fadd :f32 ((bit-field src1 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vaddsd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 58 /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSD xmm1, xmm2, xmm3{rn-sae}") (:page "ADDSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddsd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011110000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 58 /r {rn-sae}" :asm "VADDSD xmm1, xmm2, xmm3{rn-sae}" :page "ADDSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vaddsd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 58 /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSD xmm1, xmm2, xmm3{rd-sae}") (:page "ADDSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddsd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011110000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 58 /r {rd-sae}" :asm "VADDSD xmm1, xmm2, xmm3{rd-sae}" :page "ADDSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vaddsd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 58 /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSD xmm1, xmm2, xmm3{ru-sae}") (:page "ADDSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddsd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011110000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 58 /r {ru-sae}" :asm "VADDSD xmm1, xmm2, xmm3{ru-sae}" :page "ADDSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vaddsd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 58 /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSD xmm1, xmm2, xmm3{rz-sae}") (:page "ADDSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddsd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011110000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 58 /r {rz-sae}" :asm "VADDSD xmm1, xmm2, xmm3{rz-sae}" :page "ADDSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vaddss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 58 /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSS xmm1, xmm2, xmm3{rn-sae}") (:page "ADDSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010100000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 58 /r {rn-sae}" :asm "VADDSS xmm1, xmm2, xmm3{rn-sae}" :page "ADDSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vaddss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 58 /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSS xmm1, xmm2, xmm3{rd-sae}") (:page "ADDSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010100000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 58 /r {rd-sae}" :asm "VADDSS xmm1, xmm2, xmm3{rd-sae}" :page "ADDSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vaddss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 58 /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSS xmm1, xmm2, xmm3{ru-sae}") (:page "ADDSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010100000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 58 /r {ru-sae}" :asm "VADDSS xmm1, xmm2, xmm3{ru-sae}" :page "ADDSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vaddss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 58 /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VADDSS xmm1, xmm2, xmm3{rz-sae}") (:page "ADDSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vaddss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010100000000101011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 58 /r {rz-sae}" :asm "VADDSS xmm1, xmm2, xmm3{rz-sae}" :page "ADDSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fadd :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vaesdec.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG DE /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VAESDEC xmm1, xmm2, xmm3/m128") (:page "AESDEC") (:vlen 128) (:cpuid :vaes :avx512vl)
+(definsn x86 vaesdec.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001011011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG DE /r" :asm "VAESDEC xmm1, xmm2, xmm3/m128" :page "AESDEC" :vlen 128 :cpuid (:vaes :avx512vl))
   (let ((state 0) (roundkey 0))
     (declare (type (unsigned-byte 128) state) (type (unsigned-byte 128) roundkey))
     (setq state src1)
@@ -83,9 +83,9 @@
     (setq state (x86-aes-inv-mix-columns state))
     (setq dest (dpb (logxor state roundkey) (byte 128 0) dest))))
 
-(defx86 vaesdeclast.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG DF /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VAESDECLAST xmm1, xmm2, xmm3/m128") (:page "AESDECLAST") (:vlen 128) (:cpuid :vaes :avx512vl)
+(definsn x86 vaesdeclast.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001011011111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG DF /r" :asm "VAESDECLAST xmm1, xmm2, xmm3/m128" :page "AESDECLAST" :vlen 128 :cpuid (:vaes :avx512vl))
   (let ((state 0) (roundkey 0))
     (declare (type (unsigned-byte 128) state) (type (unsigned-byte 128) roundkey))
     (setq state src1)
@@ -94,9 +94,9 @@
     (setq state (x86-aes-inv-sub-bytes state))
     (setq dest (dpb (logxor state roundkey) (byte 128 0) dest))))
 
-(defx86 vaesenc.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG DC /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VAESENC xmm1, xmm2, xmm3/m128") (:page "AESENC") (:vlen 128) (:cpuid :vaes :avx512vl)
+(definsn x86 vaesenc.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001011011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG DC /r" :asm "VAESENC xmm1, xmm2, xmm3/m128" :page "AESENC" :vlen 128 :cpuid (:vaes :avx512vl))
   (let ((state 0) (roundkey 0))
     (declare (type (unsigned-byte 128) state) (type (unsigned-byte 128) roundkey))
     (setq state src1)
@@ -106,9 +106,9 @@
     (setq state (x86-aes-mix-columns state))
     (setq dest (dpb (logxor state roundkey) (byte 128 0) dest))))
 
-(defx86 vaesenclast.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG DD /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VAESENCLAST xmm1, xmm2, xmm3/m128") (:page "AESENCLAST") (:vlen 128) (:cpuid :vaes :avx512vl)
+(definsn x86 vaesenclast.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001011011101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG DD /r" :asm "VAESENCLAST xmm1, xmm2, xmm3/m128" :page "AESENCLAST" :vlen 128 :cpuid (:vaes :avx512vl))
   (let ((state 0) (roundkey 0))
     (declare (type (unsigned-byte 128) state) (type (unsigned-byte 128) roundkey))
     (setq state src1)
@@ -117,317 +117,317 @@
     (setq state (x86-aes-sub-bytes state))
     (setq dest (dpb (logxor state roundkey) (byte 128 0) dest))))
 
-(defx86 vandnpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 55 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VANDNPD xmm1, xmm2, xmm3/m128") (:page "ANDNPD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vandnpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 55 /r" :asm "VANDNPD xmm1, xmm2, xmm3/m128" :page "ANDNPD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logand (wrap 64 (lognot (wrap 64 src1))) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logand (wrap 64 (lognot (bit-field src1 64 64))) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vandnps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 55 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VANDNPS xmm1, xmm2, xmm3/m128") (:page "ANDNPS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vandnps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 55 /r" :asm "VANDNPS xmm1, xmm2, xmm3/m128" :page "ANDNPS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logand (wrap 32 (lognot (wrap 32 src1))) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logand (wrap 32 (lognot (bit-field src1 32 32))) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logand (wrap 32 (lognot (bit-field src1 64 32))) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logand (wrap 32 (lognot (bit-field src1 96 32))) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vandpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 54 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VANDPD xmm1, xmm2, xmm3/m128") (:page "ANDPD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vandpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 54 /r" :asm "VANDPD xmm1, xmm2, xmm3/m128" :page "ANDPD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logand (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logand (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vandps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 54 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VANDPS xmm1, xmm2, xmm3/m128") (:page "ANDPS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vandps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 54 /r" :asm "VANDPS xmm1, xmm2, xmm3/m128" :page "ANDPS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logand (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logand (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logand (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logand (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vcvtdq2pd.xmm.xmm/m64~2 "EVEX.128.F3.0F.W0 E6 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTDQ2PD xmm1, xmm2/m64") (:page "CVTDQ2PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtdq2pd.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000111100110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.F3.0F.W0 E6 /r" :asm "VCVTDQ2PD xmm1, xmm2/m64" :page "CVTDQ2PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 32 (wrap 32 src)))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 32 (bit-field src 32 32)))) (byte 64 64) dest)))
 
-(defx86 vcvtpd2ps.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 5A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTPD2PS xmm1, xmm2/m128") (:page "CVTPD2PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtpd2ps.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101011010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 5A /r" :asm "VCVTPD2PS xmm1, xmm2/m128" :page "CVTPD2PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-cvt :f32 :f64 ((wrap 64 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-cvt :f32 :f64 ((bit-field src 64 64))) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vcvtps2dq.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 5B /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTPS2DQ xmm1, xmm2/m128") (:page "CVTPS2DQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtps2dq.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101011011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 5B /r" :asm "VCVTPS2DQ xmm1, xmm2/m128" :page "CVTPS2DQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed ((wrap 32 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed ((bit-field src 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed ((bit-field src 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed ((bit-field src 96 32))) (byte 32 96) dest)))
 
-(defx86 vcvtps2pd.xmm.xmm/m64~2 "EVEX.128.0F.W0 5A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTPS2PD xmm1, xmm2/m64") (:page "CVTPS2PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtps2pd.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000101011010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.0F.W0 5A /r" :asm "VCVTPS2PD xmm1, xmm2/m64" :page "CVTPS2PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-cvt :f64 :f32 ((wrap 32 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-cvt :f64 :f32 ((bit-field src 32 32))) (byte 64 64) dest)))
 
-(defx86 vcvtsd2si.r32.xmm.rn-sae "EVEX.LLIG.F2.0F.W0 2D /r {rn-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r32, xmm1{rn-sae}") (:page "CVTSD2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r32.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010010110000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 2D /r {rn-sae}" :asm "VCVTSD2SI r32, xmm1{rn-sae}" :page "CVTSD2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :signed :er :rne ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2si.r32.xmm.rd-sae "EVEX.LLIG.F2.0F.W0 2D /r {rd-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r32, xmm1{rd-sae}") (:page "CVTSD2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r32.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010010110000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 2D /r {rd-sae}" :asm "VCVTSD2SI r32, xmm1{rd-sae}" :page "CVTSD2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :signed :er :rdn ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2si.r32.xmm.ru-sae "EVEX.LLIG.F2.0F.W0 2D /r {ru-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r32, xmm1{ru-sae}") (:page "CVTSD2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r32.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010010110000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 2D /r {ru-sae}" :asm "VCVTSD2SI r32, xmm1{ru-sae}" :page "CVTSD2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :signed :er :rup ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2si.r32.xmm.rz-sae "EVEX.LLIG.F2.0F.W0 2D /r {rz-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r32, xmm1{rz-sae}") (:page "CVTSD2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r32.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010010110000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 2D /r {rz-sae}" :asm "VCVTSD2SI r32, xmm1{rz-sae}" :page "CVTSD2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :signed :er :rtz ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2si.r64.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 2D /r {rn-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r64, xmm1{rn-sae}") (:page "CVTSD2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r64.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010011110000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2D /r {rn-sae}" :asm "VCVTSD2SI r64, xmm1{rn-sae}" :page "CVTSD2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed :er :rne ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2si.r64.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 2D /r {rd-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r64, xmm1{rd-sae}") (:page "CVTSD2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r64.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010011110000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2D /r {rd-sae}" :asm "VCVTSD2SI r64, xmm1{rd-sae}" :page "CVTSD2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed :er :rdn ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2si.r64.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 2D /r {ru-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r64, xmm1{ru-sae}") (:page "CVTSD2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r64.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010011110000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2D /r {ru-sae}" :asm "VCVTSD2SI r64, xmm1{ru-sae}" :page "CVTSD2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed :er :rup ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2si.r64.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 2D /r {rz-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2SI r64, xmm1{rz-sae}") (:page "CVTSD2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2si.r64.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010011110000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2D /r {rz-sae}" :asm "VCVTSD2SI r64, xmm1{rz-sae}" :page "CVTSD2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed :er :rtz ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 5A /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VCVTSD2SS xmm1, xmm2, xmm3{rn-sae}") (:page "CVTSD2SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011110000000101011010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5A /r {rn-sae}" :asm "VCVTSD2SS xmm1, xmm2, xmm3{rn-sae}" :page "CVTSD2SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-cvt :f32 :f64 ((wrap 64 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsd2ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 5A /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VCVTSD2SS xmm1, xmm2, xmm3{rd-sae}") (:page "CVTSD2SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011110000000101011010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5A /r {rd-sae}" :asm "VCVTSD2SS xmm1, xmm2, xmm3{rd-sae}" :page "CVTSD2SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-cvt :f32 :f64 ((wrap 64 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsd2ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 5A /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VCVTSD2SS xmm1, xmm2, xmm3{ru-sae}") (:page "CVTSD2SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011110000000101011010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5A /r {ru-sae}" :asm "VCVTSD2SS xmm1, xmm2, xmm3{ru-sae}" :page "CVTSD2SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-cvt :f32 :f64 ((wrap 64 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsd2ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 5A /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VCVTSD2SS xmm1, xmm2, xmm3{rz-sae}") (:page "CVTSD2SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011110000000101011010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5A /r {rz-sae}" :asm "VCVTSD2SS xmm1, xmm2, xmm3{rz-sae}" :page "CVTSD2SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-cvt :f32 :f64 ((wrap 64 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2sd.xmm.xmm.r64.rn-sae "EVEX.LLIG.F2.0F.W1 2A /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SD xmm1, xmm2, r64{rn-sae}") (:page "CVTSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2sd.xmm.xmm.r64.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010001010001100110000000000000000000010011110000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2A /r {rn-sae}" :asm "VCVTSI2SD xmm1, xmm2, r64{rn-sae}" :page "CVTSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtsi2sd.xmm.xmm.r64.rd-sae "EVEX.LLIG.F2.0F.W1 2A /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SD xmm1, xmm2, r64{rd-sae}") (:page "CVTSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2sd.xmm.xmm.r64.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010001010011100110000000000000000000010011110000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2A /r {rd-sae}" :asm "VCVTSI2SD xmm1, xmm2, r64{rd-sae}" :page "CVTSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtsi2sd.xmm.xmm.r64.ru-sae "EVEX.LLIG.F2.0F.W1 2A /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SD xmm1, xmm2, r64{ru-sae}") (:page "CVTSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2sd.xmm.xmm.r64.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010001010101100110000000000000000000010011110000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2A /r {ru-sae}" :asm "VCVTSI2SD xmm1, xmm2, r64{ru-sae}" :page "CVTSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtsi2sd.xmm.xmm.r64.rz-sae "EVEX.LLIG.F2.0F.W1 2A /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SD xmm1, xmm2, r64{rz-sae}") (:page "CVTSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2sd.xmm.xmm.r64.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010001010111100110000000000000000000010011110000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 2A /r {rz-sae}" :asm "VCVTSI2SD xmm1, xmm2, r64{rz-sae}" :page "CVTSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r32.rn-sae "EVEX.LLIG.F3.0F.W0 2A /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r32{rn-sae}") (:page "CVTSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r32.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010001010001100110000000000000000000010010100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2A /r {rn-sae}" :asm "VCVTSI2SS xmm1, xmm2, r32{rn-sae}" :page "CVTSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r32.rd-sae "EVEX.LLIG.F3.0F.W0 2A /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r32{rd-sae}") (:page "CVTSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r32.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010001010011100110000000000000000000010010100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2A /r {rd-sae}" :asm "VCVTSI2SS xmm1, xmm2, r32{rd-sae}" :page "CVTSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r32.ru-sae "EVEX.LLIG.F3.0F.W0 2A /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r32{ru-sae}") (:page "CVTSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r32.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010001010101100110000000000000000000010010100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2A /r {ru-sae}" :asm "VCVTSI2SS xmm1, xmm2, r32{ru-sae}" :page "CVTSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r32.rz-sae "EVEX.LLIG.F3.0F.W0 2A /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r32{rz-sae}") (:page "CVTSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r32.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010001010111100110000000000000000000010010100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2A /r {rz-sae}" :asm "VCVTSI2SS xmm1, xmm2, r32{rz-sae}" :page "CVTSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r64.rn-sae "EVEX.LLIG.F3.0F.W1 2A /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r64{rn-sae}") (:page "CVTSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r64.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010001010001100110000000000000000000010011100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2A /r {rn-sae}" :asm "VCVTSI2SS xmm1, xmm2, r64{rn-sae}" :page "CVTSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 64 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r64.rd-sae "EVEX.LLIG.F3.0F.W1 2A /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r64{rd-sae}") (:page "CVTSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r64.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010001010011100110000000000000000000010011100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2A /r {rd-sae}" :asm "VCVTSI2SS xmm1, xmm2, r64{rd-sae}" :page "CVTSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 64 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r64.ru-sae "EVEX.LLIG.F3.0F.W1 2A /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r64{ru-sae}") (:page "CVTSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r64.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010001010101100110000000000000000000010011100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2A /r {ru-sae}" :asm "VCVTSI2SS xmm1, xmm2, r64{ru-sae}" :page "CVTSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 64 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtsi2ss.xmm.xmm.r64.rz-sae "EVEX.LLIG.F3.0F.W1 2A /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTSI2SS xmm1, xmm2, r64{rz-sae}") (:page "CVTSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsi2ss.xmm.xmm.r64.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010001010111100110000000000000000000010011100000000100101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2A /r {rz-sae}" :asm "VCVTSI2SS xmm1, xmm2, r64{rz-sae}" :page "CVTSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 64 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtss2si.r32.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 2D /r {rn-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r32, xmm1{rn-sae}") (:page "CVTSS2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r32.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010010100000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2D /r {rn-sae}" :asm "VCVTSS2SI r32, xmm1{rn-sae}" :page "CVTSS2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :er :rne ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2si.r32.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 2D /r {rd-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r32, xmm1{rd-sae}") (:page "CVTSS2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r32.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010010100000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2D /r {rd-sae}" :asm "VCVTSS2SI r32, xmm1{rd-sae}" :page "CVTSS2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :er :rdn ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2si.r32.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 2D /r {ru-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r32, xmm1{ru-sae}") (:page "CVTSS2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r32.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010010100000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2D /r {ru-sae}" :asm "VCVTSS2SI r32, xmm1{ru-sae}" :page "CVTSS2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :er :rup ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2si.r32.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 2D /r {rz-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r32, xmm1{rz-sae}") (:page "CVTSS2SI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r32.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010010100000000100101101"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 2D /r {rz-sae}" :asm "VCVTSS2SI r32, xmm1{rz-sae}" :page "CVTSS2SI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :er :rtz ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2si.r64.xmm.rn-sae "EVEX.LLIG.F3.0F.W1 2D /r {rn-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r64, xmm1{rn-sae}") (:page "CVTSS2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r64.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010011100000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2D /r {rn-sae}" :asm "VCVTSS2SI r64, xmm1{rn-sae}" :page "CVTSS2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed :er :rne ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2si.r64.xmm.rd-sae "EVEX.LLIG.F3.0F.W1 2D /r {rd-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r64, xmm1{rd-sae}") (:page "CVTSS2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r64.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010011100000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2D /r {rd-sae}" :asm "VCVTSS2SI r64, xmm1{rd-sae}" :page "CVTSS2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed :er :rdn ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2si.r64.xmm.ru-sae "EVEX.LLIG.F3.0F.W1 2D /r {ru-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r64, xmm1{ru-sae}") (:page "CVTSS2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r64.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010011100000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2D /r {ru-sae}" :asm "VCVTSS2SI r64, xmm1{ru-sae}" :page "CVTSS2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed :er :rup ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2si.r64.xmm.rz-sae "EVEX.LLIG.F3.0F.W1 2D /r {rz-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2SI r64, xmm1{rz-sae}") (:page "CVTSS2SI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2si.r64.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010011100000000100101101"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 2D /r {rz-sae}" :asm "VCVTSS2SI r64, xmm1{rz-sae}" :page "CVTSS2SI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed :er :rtz ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvttpd2dq.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 E6 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTTPD2DQ xmm1, xmm2/m128") (:page "CVTTPD2DQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvttpd2dq.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000111100110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 E6 /r" :asm "VCVTTPD2DQ xmm1, xmm2/m128" :page "CVTTPD2DQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :signed :truncate ((wrap 64 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-to-int :f64 32 :signed :truncate ((bit-field src 64 64))) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vcvttps2dq.xmm.xmm/m128~2 "EVEX.128.F3.0F.W0 5B /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTTPS2DQ xmm1, xmm2/m128") (:page "CVTTPS2DQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvttps2dq.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000101011011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W0 5B /r" :asm "VCVTTPS2DQ xmm1, xmm2/m128" :page "CVTTPS2DQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :truncate ((wrap 32 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :truncate ((bit-field src 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :truncate ((bit-field src 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :signed :truncate ((bit-field src 96 32))) (byte 32 96) dest)))
 
-(defx86 vdivpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 5E /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VDIVPD xmm1, xmm2, xmm3/m128") (:page "DIVPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vdivpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 5E /r" :asm "VDIVPD xmm1, xmm2, xmm3/m128" :page "DIVPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fdiv :f64 ((wrap 64 src1) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp fdiv :f64 ((bit-field src1 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vdivps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 5E /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VDIVPS xmm1, xmm2, xmm3/m128") (:page "DIVPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vdivps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 5E /r" :asm "VDIVPS xmm1, xmm2, xmm3/m128" :page "DIVPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fdiv :f32 ((wrap 32 src1) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp fdiv :f32 ((bit-field src1 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp fdiv :f32 ((bit-field src1 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp fdiv :f32 ((bit-field src1 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vdivsd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 5E /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSD xmm1, xmm2, xmm3{rn-sae}") (:page "DIVSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivsd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011110000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5E /r {rn-sae}" :asm "VDIVSD xmm1, xmm2, xmm3{rn-sae}" :page "DIVSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vdivsd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 5E /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSD xmm1, xmm2, xmm3{rd-sae}") (:page "DIVSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivsd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011110000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5E /r {rd-sae}" :asm "VDIVSD xmm1, xmm2, xmm3{rd-sae}" :page "DIVSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vdivsd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 5E /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSD xmm1, xmm2, xmm3{ru-sae}") (:page "DIVSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivsd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011110000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5E /r {ru-sae}" :asm "VDIVSD xmm1, xmm2, xmm3{ru-sae}" :page "DIVSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vdivsd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 5E /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSD xmm1, xmm2, xmm3{rz-sae}") (:page "DIVSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivsd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011110000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5E /r {rz-sae}" :asm "VDIVSD xmm1, xmm2, xmm3{rz-sae}" :page "DIVSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vdivss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 5E /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSS xmm1, xmm2, xmm3{rn-sae}") (:page "DIVSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010100000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5E /r {rn-sae}" :asm "VDIVSS xmm1, xmm2, xmm3{rn-sae}" :page "DIVSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vdivss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 5E /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSS xmm1, xmm2, xmm3{rd-sae}") (:page "DIVSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010100000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5E /r {rd-sae}" :asm "VDIVSS xmm1, xmm2, xmm3{rd-sae}" :page "DIVSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vdivss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 5E /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSS xmm1, xmm2, xmm3{ru-sae}") (:page "DIVSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010100000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5E /r {ru-sae}" :asm "VDIVSS xmm1, xmm2, xmm3{ru-sae}" :page "DIVSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vdivss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 5E /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VDIVSS xmm1, xmm2, xmm3{rz-sae}") (:page "DIVSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vdivss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010100000000101011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5E /r {rz-sae}" :asm "VDIVSS xmm1, xmm2, xmm3{rz-sae}" :page "DIVSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fdiv :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vgf2p8affineinvqb.xmm.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F3A.W1 CF /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VGF2P8AFFINEINVQB xmm1, xmm2, xmm3/m128, imm8") (:page "GF2P8AFFINEINVQB") (:vlen 128) (:cpuid :avx512vl :gfni)
+(definsn x86 vgf2p8affineinvqb.xmm.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001111001111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 CF /r ib" :asm "VGF2P8AFFINEINVQB xmm1, xmm2, xmm3/m128, imm8" :page "GF2P8AFFINEINVQB" :vlen 128 :cpuid (:avx512vl :gfni))
   (setq dest (dpb (x86-gf2p8-affine-inv (wrap 64 src2) (wrap 8 src1) src3) (byte 8 0) dest))
   (setq dest (dpb (x86-gf2p8-affine-inv (wrap 64 src2) (bit-field src1 8 8) src3) (byte 8 8) dest))
   (setq dest (dpb (x86-gf2p8-affine-inv (wrap 64 src2) (bit-field src1 16 8) src3) (byte 8 16) dest))
@@ -445,9 +445,9 @@
   (setq dest (dpb (x86-gf2p8-affine-inv (bit-field src2 64 64) (bit-field src1 112 8) src3) (byte 8 112) dest))
   (setq dest (dpb (x86-gf2p8-affine-inv (bit-field src2 64 64) (bit-field src1 120 8) src3) (byte 8 120) dest)))
 
-(defx86 vgf2p8mulb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 CF /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VGF2P8MULB xmm1, xmm2, xmm3/m128") (:page "GF2P8MULB") (:vlen 128) (:cpuid :avx512vl :gfni)
+(definsn x86 vgf2p8mulb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001011001111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 CF /r" :asm "VGF2P8MULB xmm1, xmm2, xmm3/m128" :page "GF2P8MULB" :vlen 128 :cpuid (:avx512vl :gfni))
   (setq dest (dpb (x86-gf2p8-mul (wrap 8 src1) (wrap 8 src2)) (byte 8 0) dest))
   (setq dest (dpb (x86-gf2p8-mul (bit-field src1 8 8) (bit-field src2 8 8)) (byte 8 8) dest))
   (setq dest (dpb (x86-gf2p8-mul (bit-field src1 16 8) (bit-field src2 16 8)) (byte 8 16) dest))
@@ -465,9 +465,9 @@
   (setq dest (dpb (x86-gf2p8-mul (bit-field src1 112 8) (bit-field src2 112 8)) (byte 8 112) dest))
   (setq dest (dpb (x86-gf2p8-mul (bit-field src1 120 8) (bit-field src2 120 8)) (byte 8 120) dest)))
 
-(defx86 vinsertps.xmm.xmm.xmm/m32.imm8~2 "EVEX.128.66.0F3A.W0 21 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 32) (src3 :imm imm 8 :r))
-  (:asm "VINSERTPS xmm1, xmm2, xmm3/m32, imm8") (:page "INSERTPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vinsertps.xmm.xmm.xmm/m32.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010010000001100100001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 32) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 21 /r ib" :asm "VINSERTPS xmm1, xmm2, xmm3/m32, imm8" :page "INSERTPS" :vlen 128 :cpuid (:avx512f))
   (let ((count-s 0) (count-d 0) (zmask 0) (tmp 0) (tmp2 0))
     (declare (type (unsigned-byte 128) tmp2))
     (if (= rm-reg-p 1)
@@ -512,65 +512,65 @@
         (setq dest (dpb 0 (byte 32 96) dest))
         (setq dest (dpb (bit-field tmp2 96 32) (byte 32 96) dest)))))
 
-(defx86 vmaxpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 5F /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VMAXPD xmm1, xmm2, xmm3/m128") (:page "MAXPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmaxpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101011111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 5F /r" :asm "VMAXPD xmm1, xmm2, xmm3/m128" :page "MAXPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-max :f64 ((wrap 64 src1) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-max :f64 ((bit-field src1 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vmaxps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 5F /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VMAXPS xmm1, xmm2, xmm3/m128") (:page "MAXPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmaxps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101011111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 5F /r" :asm "VMAXPS xmm1, xmm2, xmm3/m128" :page "MAXPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-max :f32 ((wrap 32 src1) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-max :f32 ((bit-field src1 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-max :f32 ((bit-field src1 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-max :f32 ((bit-field src1 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vminpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 5D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VMINPD xmm1, xmm2, xmm3/m128") (:page "MINPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vminpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101011101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 5D /r" :asm "VMINPD xmm1, xmm2, xmm3/m128" :page "MINPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-min :f64 ((wrap 64 src1) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-min :f64 ((bit-field src1 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vminps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 5D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VMINPS xmm1, xmm2, xmm3/m128") (:page "MINPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vminps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101011101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 5D /r" :asm "VMINPS xmm1, xmm2, xmm3/m128" :page "MINPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-min :f32 ((wrap 32 src1) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-min :f32 ((bit-field src1 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-min :f32 ((bit-field src1 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-min :f32 ((bit-field src1 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vmovapd.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 28 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVAPD xmm1, xmm2/m128") (:page "MOVAPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovapd.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000100101000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 28 /r" :asm "VMOVAPD xmm1, xmm2/m128" :page "MOVAPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovapd.xmm/m128.xmm~2 "EVEX.128.66.0F.W1 29 /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVAPD xmm2/m128, xmm1") (:page "MOVAPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovapd.xmm/m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000100101001"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 29 /r" :asm "VMOVAPD xmm2/m128, xmm1" :page "MOVAPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovaps.xmm.xmm/m128~2 "EVEX.128.0F.W0 28 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVAPS xmm1, xmm2/m128") (:page "MOVAPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovaps.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000100101000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 28 /r" :asm "VMOVAPS xmm1, xmm2/m128" :page "MOVAPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovaps.xmm/m128.xmm~2 "EVEX.128.0F.W0 29 /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVAPS xmm2/m128, xmm1") (:page "MOVAPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovaps.xmm/m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000100101001"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 29 /r" :asm "VMOVAPS xmm2/m128, xmm1" :page "MOVAPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovddup.xmm.xmm/m64~2 "EVEX.128.F2.0F.W1 12 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VMOVDDUP xmm1, xmm2/m64") (:page "MOVDDUP") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovddup.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011110000000100010010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.F2.0F.W1 12 /r" :asm "VMOVDDUP xmm1, xmm2/m64" :page "MOVDDUP" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-src 0))
     (declare (type (unsigned-byte 128) tmp-src))
     (setq tmp-src (dpb (wrap 64 src) (byte 64 0) tmp-src))
@@ -578,37 +578,37 @@
     (setq dest (dpb (wrap 64 tmp-src) (byte 64 0) dest))
     (setq dest (dpb (bit-field tmp-src 64 64) (byte 64 64) dest))))
 
-(defx86 vmovdqa32.xmm.xmm/m128 "EVEX.128.66.0F.W0 6F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVDQA32 xmm1, xmm2/m128") (:page "MOVDQA,VMOVDQA32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqa32.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101101111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 6F /r" :asm "VMOVDQA32 xmm1, xmm2/m128" :page "MOVDQA,VMOVDQA32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovdqa32.xmm/m128.xmm "EVEX.128.66.0F.W0 7F /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVDQA32 xmm2/m128, xmm1") (:page "MOVDQA,VMOVDQA32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqa32.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101111111"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 7F /r" :asm "VMOVDQA32 xmm2/m128, xmm1" :page "MOVDQA,VMOVDQA32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovdqa64.xmm.xmm/m128 "EVEX.128.66.0F.W1 6F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVDQA64 xmm1, xmm2/m128") (:page "MOVDQA,VMOVDQA32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqa64.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101101111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 6F /r" :asm "VMOVDQA64 xmm1, xmm2/m128" :page "MOVDQA,VMOVDQA32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovdqa64.xmm/m128.xmm "EVEX.128.66.0F.W1 7F /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVDQA64 xmm2/m128, xmm1") (:page "MOVDQA,VMOVDQA32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqa64.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101111111"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 7F /r" :asm "VMOVDQA64 xmm2/m128, xmm1" :page "MOVDQA,VMOVDQA32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovdqu8.xmm.xmm/m128 "EVEX.128.F2.0F.W0 6F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVDQU8 xmm1, xmm2/m128") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vmovdqu8.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010110000000101101111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F2.0F.W0 6F /r" :asm "VMOVDQU8 xmm1, xmm2/m128" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (bit-field src 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src 16 8) (byte 8 16) dest))
@@ -626,9 +626,9 @@
   (setq dest (dpb (bit-field src 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src 120 8) (byte 8 120) dest)))
 
-(defx86 vmovdqu8.xmm/m128.xmm "EVEX.128.F2.0F.W0 7F /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVDQU8 xmm2/m128, xmm1") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vmovdqu8.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010110000000101111111"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F2.0F.W0 7F /r" :asm "VMOVDQU8 xmm2/m128, xmm1" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (bit-field src 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src 16 8) (byte 8 16) dest))
@@ -646,9 +646,9 @@
   (setq dest (dpb (bit-field src 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src 120 8) (byte 8 120) dest)))
 
-(defx86 vmovdqu16.xmm.xmm/m128 "EVEX.128.F2.0F.W1 6F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVDQU16 xmm1, xmm2/m128") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vmovdqu16.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011110000000101101111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F2.0F.W1 6F /r" :asm "VMOVDQU16 xmm1, xmm2/m128" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (bit-field src 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src 32 16) (byte 16 32) dest))
@@ -658,9 +658,9 @@
   (setq dest (dpb (bit-field src 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src 112 16) (byte 16 112) dest)))
 
-(defx86 vmovdqu16.xmm/m128.xmm "EVEX.128.F2.0F.W1 7F /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVDQU16 xmm2/m128, xmm1") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vmovdqu16.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011110000000101111111"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F2.0F.W1 7F /r" :asm "VMOVDQU16 xmm2/m128, xmm1" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (bit-field src 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src 32 16) (byte 16 32) dest))
@@ -670,125 +670,125 @@
   (setq dest (dpb (bit-field src 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src 112 16) (byte 16 112) dest)))
 
-(defx86 vmovdqu32.xmm.xmm/m128 "EVEX.128.F3.0F.W0 6F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVDQU32 xmm1, xmm2/mm128") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqu32.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000101101111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W0 6F /r" :asm "VMOVDQU32 xmm1, xmm2/mm128" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovdqu32.xmm/m128.xmm "EVEX.128.F3.0F.W0 7F /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVDQU32 xmm2/m128, xmm1") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqu32.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000101111111"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F.W0 7F /r" :asm "VMOVDQU32 xmm2/m128, xmm1" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovdqu64.xmm.xmm/m128 "EVEX.128.F3.0F.W1 6F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVDQU64 xmm1, xmm2/m128") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqu64.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011100000000101101111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W1 6F /r" :asm "VMOVDQU64 xmm1, xmm2/m128" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovdqu64.xmm/m128.xmm "EVEX.128.F3.0F.W1 7F /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVDQU64 xmm2/m128, xmm1") (:page "MOVDQU,VMOVDQU8/16/32/64") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovdqu64.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011100000000101111111"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F.W1 7F /r" :asm "VMOVDQU64 xmm2/m128, xmm1" :page "MOVDQU,VMOVDQU8/16/32/64" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovhlps.xmm.xmm.xmm~2 "EVEX.128.0F.W0 12 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMOVHLPS xmm1, xmm2, xmm3") (:page "MOVHLPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovhlps.xmm.xmm.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100010000000000000000000010010000000000100010010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 12 /r" :asm "VMOVHLPS xmm1, xmm2, xmm3" :page "MOVHLPS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (bit-field src2 64 64) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmovhpd.xmm.xmm.m64~2 "EVEX.128.66.0F.W1 16 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
-  (:asm "VMOVHPD xmm2, xmm1, m64") (:page "MOVHPD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovhpd.xmm.xmm.m64~2 "imm:64 vvvv:5 rm:5 reg:5 010000010000100001000000000000000000010011010000000100010110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F.W1 16 /r" :asm "VMOVHPD xmm2, xmm1, m64" :page "MOVHPD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src1) (byte 64 0) dest))
   (setq dest (dpb src2 (byte 64 64) dest)))
 
-(defx86 vmovhpd.m64.xmm~2 "EVEX.128.66.0F.W1 17 /r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VMOVHPD m64, xmm1") (:page "MOVHPD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovhpd.m64.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010011010000000100010111"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 17 /r" :asm "VMOVHPD m64, xmm1" :page "MOVHPD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (bit-field src 64 64) (byte 64 0) dest)))
 
-(defx86 vmovhps.xmm.xmm.m64~2 "EVEX.128.0F.W0 16 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
-  (:asm "VMOVHPS xmm2, xmm1, m64") (:page "MOVHPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovhps.xmm.xmm.m64~2 "imm:64 vvvv:5 rm:5 reg:5 010000010000100001000000000000000000010010000000000100010110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
+  (:props :opcode "EVEX.128.0F.W0 16 /r" :asm "VMOVHPS xmm2, xmm1, m64" :page "MOVHPS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src1) (byte 64 0) dest))
   (setq dest (dpb src2 (byte 64 64) dest)))
 
-(defx86 vmovhps.m64.xmm~2 "EVEX.128.0F.W0 17 /r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VMOVHPS m64, xmm1") (:page "MOVHPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovhps.m64.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010000000000100010111"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 17 /r" :asm "VMOVHPS m64, xmm1" :page "MOVHPS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (bit-field src 64 64) (byte 64 0) dest)))
 
-(defx86 vmovlhps.xmm.xmm.xmm~2 "EVEX.128.0F.W0 16 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMOVLHPS xmm1, xmm2, xmm3") (:page "MOVLHPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovlhps.xmm.xmm.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100010000000000000000000010010000000000100010110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 16 /r" :asm "VMOVLHPS xmm1, xmm2, xmm3" :page "MOVLHPS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src1) (byte 64 0) dest))
   (setq dest (dpb (wrap 64 src2) (byte 64 64) dest)))
 
-(defx86 vmovlpd.xmm.xmm.m64~2 "EVEX.128.66.0F.W1 12 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
-  (:asm "VMOVLPD xmm2, xmm1, m64") (:page "MOVLPD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovlpd.xmm.xmm.m64~2 "imm:64 vvvv:5 rm:5 reg:5 010000010000100001000000000000000000010011010000000100010010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F.W1 12 /r" :asm "VMOVLPD xmm2, xmm1, m64" :page "MOVLPD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb src2 (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmovlpd.m64.xmm~2 "EVEX.128.66.0F.W1 13/r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VMOVLPD m64, xmm1") (:page "MOVLPD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovlpd.m64.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010011010000000100010011"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 13/r" :asm "VMOVLPD m64, xmm1" :page "MOVLPD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest)))
 
-(defx86 vmovlps.xmm.xmm.m64~2 "EVEX.128.0F.W0 12 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
-  (:asm "VMOVLPS xmm2, xmm1, m64") (:page "MOVLPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovlps.xmm.xmm.m64~2 "imm:64 vvvv:5 rm:5 reg:5 010000010000100001000000000000000000010010000000000100010010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 64 :r :mem 64))
+  (:props :opcode "EVEX.128.0F.W0 12 /r" :asm "VMOVLPS xmm2, xmm1, m64" :page "MOVLPS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb src2 (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmovlps.m64.xmm~2 "EVEX.128.0F.W0 13/r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VMOVLPS m64, xmm1") (:page "MOVLPS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovlps.m64.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010000000000100010011"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 13/r" :asm "VMOVLPS m64, xmm1" :page "MOVLPS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest)))
 
-(defx86 vmovntdq.m128.xmm~2 "EVEX.128.66.0F.W0 E7 /r"
-  ((dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVNTDQ m128, xmm1") (:page "MOVNTDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovntdq.m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010010000000111100111"
+  (:operands (dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 E7 /r" :asm "VMOVNTDQ m128, xmm1" :page "MOVNTDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb src (byte 128 0) dest)))
 
-(defx86 vmovntdqa.xmm.m128~2 "EVEX.128.66.0F38.W0 2A /r"
-  ((dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
-  (:asm "VMOVNTDQA xmm1, m128") (:page "MOVNTDQA") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovntdqa.xmm.m128~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010010000001000101010"
+  (:operands (dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 2A /r" :asm "VMOVNTDQA xmm1, m128" :page "MOVNTDQA" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest src))
 
-(defx86 vmovntpd.m128.xmm~2 "EVEX.128.66.0F.W1 2B /r"
-  ((dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVNTPD m128, xmm1") (:page "MOVNTPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovntpd.m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010011010000000100101011"
+  (:operands (dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 2B /r" :asm "VMOVNTPD m128, xmm1" :page "MOVNTPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb src (byte 128 0) dest)))
 
-(defx86 vmovntps.m128.xmm~2 "EVEX.128.0F.W0 2B /r"
-  ((dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVNTPS m128, xmm1") (:page "MOVNTPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovntps.m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010000000000100101011"
+  (:operands (dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 2B /r" :asm "VMOVNTPS m128, xmm1" :page "MOVNTPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb src (byte 128 0) dest)))
 
-(defx86 vmovq.xmm.xmm/m64~2 "EVEX.128.F3.0F.W1 7E /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VMOVQ xmm1, xmm2/m64") (:page "MOVQ") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovq.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011100000000101111110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.F3.0F.W1 7E /r" :asm "VMOVQ xmm1, xmm2/m64" :page "MOVQ" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vmovq.xmm/m64.xmm~2 "EVEX.128.66.0F.W1 D6 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VMOVQ xmm1/m64, xmm2") (:page "MOVQ") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmovq.xmm/m64.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000111010110"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 D6 /r" :asm "VMOVQ xmm1/m64, xmm2" :page "MOVQ" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vmovshdup.xmm.xmm/m128~2 "EVEX.128.F3.0F.W0 16 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVSHDUP xmm1, xmm2/m128") (:page "MOVSHDUP") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovshdup.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000100010110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W0 16 /r" :asm "VMOVSHDUP xmm1, xmm2/m128" :page "MOVSHDUP" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-src 0))
     (declare (type (unsigned-byte 128) tmp-src))
     (setq tmp-src (dpb (bit-field src 32 32) (byte 32 0) tmp-src))
@@ -800,9 +800,9 @@
     (setq dest (dpb (bit-field tmp-src 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-src 96 32) (byte 32 96) dest))))
 
-(defx86 vmovsldup.xmm.xmm/m128~2 "EVEX.128.F3.0F.W0 12 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVSLDUP xmm1, xmm2/m128") (:page "MOVSLDUP") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovsldup.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000100010010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W0 12 /r" :asm "VMOVSLDUP xmm1, xmm2/m128" :page "MOVSLDUP" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-src 0))
     (declare (type (unsigned-byte 128) tmp-src))
     (setq tmp-src (dpb (wrap 32 src) (byte 32 0) tmp-src))
@@ -814,133 +814,133 @@
     (setq dest (dpb (bit-field tmp-src 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-src 96 32) (byte 32 96) dest))))
 
-(defx86 vmovupd.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 10 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVUPD xmm1, xmm2/m128") (:page "MOVUPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovupd.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000100010000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 10 /r" :asm "VMOVUPD xmm1, xmm2/m128" :page "MOVUPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovupd.xmm/m128.xmm~2 "EVEX.128.66.0F.W1 11 /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVUPD xmm2/m128, xmm1") (:page "MOVUPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovupd.xmm/m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000100010001"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 11 /r" :asm "VMOVUPD xmm2/m128, xmm1" :page "MOVUPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vmovups.xmm.xmm/m128~2 "EVEX.128.0F.W0 10 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VMOVUPS xmm1, xmm2/m128") (:page "MOVUPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovups.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000100010000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 10 /r" :asm "VMOVUPS xmm1, xmm2/m128" :page "MOVUPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmovups.xmm/m128.xmm~2 "EVEX.128.0F.W0 11 /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VMOVUPS xmm2/m128, xmm1") (:page "MOVUPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmovups.xmm/m128.xmm~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000100010001"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.0F.W0 11 /r" :asm "VMOVUPS xmm2/m128, xmm1" :page "MOVUPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vmulpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 59 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VMULPD xmm1, xmm2, xmm3/m128") (:page "MULPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmulpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 59 /r" :asm "VMULPD xmm1, xmm2, xmm3/m128" :page "MULPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fmul :f64 ((wrap 64 src1) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp fmul :f64 ((bit-field src1 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vmulps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 59 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VMULPS xmm1, xmm2, xmm3/m128") (:page "MULPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vmulps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 59 /r" :asm "VMULPS xmm1, xmm2, xmm3/m128" :page "MULPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fmul :f32 ((wrap 32 src1) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp fmul :f32 ((bit-field src1 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp fmul :f32 ((bit-field src1 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp fmul :f32 ((bit-field src1 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vmulsd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 59 /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSD xmm1, xmm2, xmm3{rn-sae}") (:page "MULSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulsd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011110000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 59 /r {rn-sae}" :asm "VMULSD xmm1, xmm2, xmm3{rn-sae}" :page "MULSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmulsd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 59 /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSD xmm1, xmm2, xmm3{rd-sae}") (:page "MULSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulsd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011110000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 59 /r {rd-sae}" :asm "VMULSD xmm1, xmm2, xmm3{rd-sae}" :page "MULSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmulsd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 59 /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSD xmm1, xmm2, xmm3{ru-sae}") (:page "MULSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulsd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011110000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 59 /r {ru-sae}" :asm "VMULSD xmm1, xmm2, xmm3{ru-sae}" :page "MULSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmulsd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 59 /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSD xmm1, xmm2, xmm3{rz-sae}") (:page "MULSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulsd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011110000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 59 /r {rz-sae}" :asm "VMULSD xmm1, xmm2, xmm3{rz-sae}" :page "MULSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vmulss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 59 /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSS xmm1, xmm2, xmm3{rn-sae}") (:page "MULSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010100000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 59 /r {rn-sae}" :asm "VMULSS xmm1, xmm2, xmm3{rn-sae}" :page "MULSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vmulss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 59 /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSS xmm1, xmm2, xmm3{rd-sae}") (:page "MULSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010100000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 59 /r {rd-sae}" :asm "VMULSS xmm1, xmm2, xmm3{rd-sae}" :page "MULSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vmulss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 59 /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSS xmm1, xmm2, xmm3{ru-sae}") (:page "MULSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010100000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 59 /r {ru-sae}" :asm "VMULSS xmm1, xmm2, xmm3{ru-sae}" :page "MULSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vmulss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 59 /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VMULSS xmm1, xmm2, xmm3{rz-sae}") (:page "MULSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vmulss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010100000000101011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 59 /r {rz-sae}" :asm "VMULSS xmm1, xmm2, xmm3{rz-sae}" :page "MULSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fmul :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vorpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 56 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VORPD xmm1, xmm2, xmm3/m128") (:page "ORPD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vorpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101010110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 56 /r" :asm "VORPD xmm1, xmm2, xmm3/m128" :page "ORPD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logior (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logior (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vorps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 56 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VORPS xmm1, xmm2, xmm3/m128") (:page "ORPS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vorps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101010110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 56 /r" :asm "VORPS xmm1, xmm2, xmm3/m128" :page "ORPS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logior (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logior (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logior (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logior (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpabsb.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 1C /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPABSB xmm1, xmm2/m128") (:page "PABSB/PABSW/PABSD/PABSQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpabsb.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000011100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 1C /r" :asm "VPABSB xmm1, xmm2/m128" :page "PABSB/PABSW/PABSD/PABSQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (vmap 8 (lambda (a) (abs (sext 8 a))) src)))
 
-(defx86 vpabsw.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 1D /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPABSW xmm1, xmm2/m128") (:page "PABSB/PABSW/PABSD/PABSQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpabsw.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000011101"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 1D /r" :asm "VPABSW xmm1, xmm2/m128" :page "PABSB/PABSW/PABSD/PABSQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (vmap 16 (lambda (a) (abs (sext 16 a))) src)))
 
-(defx86 vpabsd.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 1E /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPABSD xmm1, xmm2/m128") (:page "PABSB/PABSW/PABSD/PABSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpabsd.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001000011110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 1E /r" :asm "VPABSD xmm1, xmm2/m128" :page "PABSB/PABSW/PABSD/PABSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (vmap 32 (lambda (a) (abs (sext 32 a))) src)))
 
-(defx86 vpabsq.xmm.xmm/m128 "EVEX.128.66.0F38.W1 1F /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPABSQ xmm1, xmm2/m128") (:page "PABSB/PABSW/PABSD/PABSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpabsq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001000011111"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 1F /r" :asm "VPABSQ xmm1, xmm2/m128" :page "PABSB/PABSW/PABSD/PABSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (vmap 64 (lambda (a) (abs (sext 64 a))) src)))
 
-(defx86 vpacksswb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG 63 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPACKSSWB xmm1, xmm2, xmm3/m128") (:page "PACKSSWB/PACKSSDW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpacksswb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000101100011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG 63 /r" :asm "VPACKSSWB xmm1, xmm2, xmm3/m128" :page "PACKSSWB/PACKSSDW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (wrap 8 (saturate -128 127 (sext 16 (wrap 16 src1)))) (byte 8 0) tmp-dest))
@@ -976,9 +976,9 @@
     (setq dest (dpb (bit-field tmp-dest 112 8) (byte 8 112) dest))
     (setq dest (dpb (bit-field tmp-dest 120 8) (byte 8 120) dest))))
 
-(defx86 vpackssdw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 6B /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPACKSSDW xmm1, xmm2, xmm3/m128") (:page "PACKSSWB/PACKSSDW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpackssdw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000101101011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 6B /r" :asm "VPACKSSDW xmm1, xmm2, xmm3/m128" :page "PACKSSWB/PACKSSDW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((tmp-src2 0) (tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-src2) (type (unsigned-byte 128) tmp-dest))
     (setq tmp-src2 (dpb (wrap 32 src2) (byte 32 0) tmp-src2))
@@ -1002,9 +1002,9 @@
     (setq dest (dpb (bit-field tmp-dest 96 16) (byte 16 96) dest))
     (setq dest (dpb (bit-field tmp-dest 112 16) (byte 16 112) dest))))
 
-(defx86 vpackusdw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 2B /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPACKUSDW xmm1, xmm2, xmm3/m128") (:page "PACKUSDW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpackusdw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000101011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 2B /r" :asm "VPACKUSDW xmm1, xmm2, xmm3/m128" :page "PACKUSDW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 65535 (sext 32 (wrap 32 src1))) (byte 16 0) dest))
   (setq dest (dpb (saturate 0 65535 (sext 32 (bit-field src1 32 32))) (byte 16 16) dest))
   (setq dest (dpb (saturate 0 65535 (sext 32 (bit-field src1 64 32))) (byte 16 32) dest))
@@ -1014,9 +1014,9 @@
   (setq dest (dpb (saturate 0 65535 (sext 32 (bit-field src2 64 32))) (byte 16 96) dest))
   (setq dest (dpb (saturate 0 65535 (sext 32 (bit-field src2 96 32))) (byte 16 112) dest)))
 
-(defx86 vpackuswb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG 67 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPACKUSWB xmm1, xmm2, xmm3/m128") (:page "PACKUSWB") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpackuswb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000101100111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG 67 /r" :asm "VPACKUSWB xmm1, xmm2, xmm3/m128" :page "PACKUSWB" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 255 (sext 16 (wrap 16 src1))) (byte 8 0) dest))
   (setq dest (dpb (saturate 0 255 (sext 16 (bit-field src1 16 16))) (byte 8 8) dest))
   (setq dest (dpb (saturate 0 255 (sext 16 (bit-field src1 32 16))) (byte 8 16) dest))
@@ -1034,9 +1034,9 @@
   (setq dest (dpb (saturate 0 255 (sext 16 (bit-field src2 96 16))) (byte 8 112) dest))
   (setq dest (dpb (saturate 0 255 (sext 16 (bit-field src2 112 16))) (byte 8 120) dest)))
 
-(defx86 vpaddb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG FC /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDB xmm1, xmm2, xmm3/m128") (:page "PADDB/PADDW/PADDD/PADDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpaddb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111111100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG FC /r" :asm "VPADDB xmm1, xmm2, xmm3/m128" :page "PADDB/PADDW/PADDD/PADDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (+ (wrap 8 src1) (wrap 8 src2)) (byte 8 0) dest))
   (setq dest (dpb (+ (bit-field src1 8 8) (bit-field src2 8 8)) (byte 8 8) dest))
   (setq dest (dpb (+ (bit-field src1 16 8) (bit-field src2 16 8)) (byte 8 16) dest))
@@ -1054,9 +1054,9 @@
   (setq dest (dpb (+ (bit-field src1 112 8) (bit-field src2 112 8)) (byte 8 112) dest))
   (setq dest (dpb (+ (bit-field src1 120 8) (bit-field src2 120 8)) (byte 8 120) dest)))
 
-(defx86 vpaddw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG FD /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDW xmm1, xmm2, xmm3/m128") (:page "PADDB/PADDW/PADDD/PADDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpaddw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111111101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG FD /r" :asm "VPADDW xmm1, xmm2, xmm3/m128" :page "PADDB/PADDW/PADDD/PADDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (+ (wrap 16 src1) (wrap 16 src2)) (byte 16 0) dest))
   (setq dest (dpb (+ (bit-field src1 16 16) (bit-field src2 16 16)) (byte 16 16) dest))
   (setq dest (dpb (+ (bit-field src1 32 16) (bit-field src2 32 16)) (byte 16 32) dest))
@@ -1066,23 +1066,23 @@
   (setq dest (dpb (+ (bit-field src1 96 16) (bit-field src2 96 16)) (byte 16 96) dest))
   (setq dest (dpb (+ (bit-field src1 112 16) (bit-field src2 112 16)) (byte 16 112) dest)))
 
-(defx86 vpaddd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 FE /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDD xmm1, xmm2, xmm3/m128") (:page "PADDB/PADDW/PADDD/PADDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpaddd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111111110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 FE /r" :asm "VPADDD xmm1, xmm2, xmm3/m128" :page "PADDB/PADDW/PADDD/PADDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (+ (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (+ (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (+ (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (+ (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpaddq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 D4 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDQ xmm1, xmm2, xmm3/m128") (:page "PADDB/PADDW/PADDD/PADDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpaddq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 D4 /r" :asm "VPADDQ xmm1, xmm2, xmm3/m128" :page "PADDB/PADDW/PADDD/PADDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (+ (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (+ (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vpaddsb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG EC /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDSB xmm1, xmm2, xmm3/m128") (:page "PADDSB/PADDSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpaddsb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111101100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG EC /r" :asm "VPADDSB xmm1, xmm2, xmm3/m128" :page "PADDSB/PADDSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 (saturate -128 127 (+ (sext 8 (wrap 8 src1)) (sext 8 (wrap 8 src2))))) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (+ (sext 8 (bit-field src1 8 8)) (sext 8 (bit-field src2 8 8))))) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (+ (sext 8 (bit-field src1 16 8)) (sext 8 (bit-field src2 16 8))))) (byte 8 16) dest))
@@ -1100,9 +1100,9 @@
   (setq dest (dpb (wrap 8 (saturate -128 127 (+ (sext 8 (bit-field src1 112 8)) (sext 8 (bit-field src2 112 8))))) (byte 8 112) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (+ (sext 8 (bit-field src1 120 8)) (sext 8 (bit-field src2 120 8))))) (byte 8 120) dest)))
 
-(defx86 vpaddsw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG ED /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDSW xmm1, xmm2, xmm3/m128") (:page "PADDSB/PADDSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpaddsw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG ED /r" :asm "VPADDSW xmm1, xmm2, xmm3/m128" :page "PADDSB/PADDSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (+ (sext 16 (wrap 16 src1)) (sext 16 (wrap 16 src2))))) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (+ (sext 16 (bit-field src1 16 16)) (sext 16 (bit-field src2 16 16))))) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (+ (sext 16 (bit-field src1 32 16)) (sext 16 (bit-field src2 32 16))))) (byte 16 32) dest))
@@ -1112,9 +1112,9 @@
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (+ (sext 16 (bit-field src1 96 16)) (sext 16 (bit-field src2 96 16))))) (byte 16 96) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (+ (sext 16 (bit-field src1 112 16)) (sext 16 (bit-field src2 112 16))))) (byte 16 112) dest)))
 
-(defx86 vpaddusb.xmm.xmm.xmm/m128 "EVEX.128.66.0F.WIG DC /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDUSB xmm1, xmm2, xmm3/m128") (:page "PADDUSB/PADDUSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpaddusb.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG DC /r" :asm "VPADDUSB xmm1, xmm2, xmm3/m128" :page "PADDUSB/PADDUSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 255 (+ (wrap 8 src1) (wrap 8 src2))) (byte 8 0) dest))
   (setq dest (dpb (saturate 0 255 (+ (bit-field src1 8 8) (bit-field src2 8 8))) (byte 8 8) dest))
   (setq dest (dpb (saturate 0 255 (+ (bit-field src1 16 8) (bit-field src2 16 8))) (byte 8 16) dest))
@@ -1132,9 +1132,9 @@
   (setq dest (dpb (saturate 0 255 (+ (bit-field src1 112 8) (bit-field src2 112 8))) (byte 8 112) dest))
   (setq dest (dpb (saturate 0 255 (+ (bit-field src1 120 8) (bit-field src2 120 8))) (byte 8 120) dest)))
 
-(defx86 vpaddusw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG DD /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDUSW xmm1, xmm2, xmm3/m128") (:page "PADDUSB/PADDUSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpaddusw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111011101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG DD /r" :asm "VPADDUSW xmm1, xmm2, xmm3/m128" :page "PADDUSB/PADDUSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 65535 (+ (wrap 16 src1) (wrap 16 src2))) (byte 16 0) dest))
   (setq dest (dpb (saturate 0 65535 (+ (bit-field src1 16 16) (bit-field src2 16 16))) (byte 16 16) dest))
   (setq dest (dpb (saturate 0 65535 (+ (bit-field src1 32 16) (bit-field src2 32 16))) (byte 16 32) dest))
@@ -1144,9 +1144,9 @@
   (setq dest (dpb (saturate 0 65535 (+ (bit-field src1 96 16) (bit-field src2 96 16))) (byte 16 96) dest))
   (setq dest (dpb (saturate 0 65535 (+ (bit-field src1 112 16) (bit-field src2 112 16))) (byte 16 112) dest)))
 
-(defx86 vpalignr.xmm.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F3A.WIG 0F /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPALIGNR xmm1, xmm2, xmm3/m128, imm8") (:page "PALIGNR") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpalignr.xmm.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000001010010010000001100001111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.WIG 0F /r ib" :asm "VPALIGNR xmm1, xmm2, xmm3/m128, imm8" :page "PALIGNR" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp1 0) (tmp-dest 0))
     (declare (type (unsigned-byte 256) temp1) (type (unsigned-byte 128) tmp-dest))
     (setq temp1 (dpb (ash (logior (wrap 256 (ash src1 128)) src2) (- (* src3 8))) (byte 256 0) temp1))
@@ -1168,37 +1168,37 @@
     (setq dest (dpb (bit-field tmp-dest 112 8) (byte 8 112) dest))
     (setq dest (dpb (bit-field tmp-dest 120 8) (byte 8 120) dest))))
 
-(defx86 vpandd.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W0 DB /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPANDD xmm1, xmm2, xmm3/m128") (:page "PAND") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpandd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111011011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 DB /r" :asm "VPANDD xmm1, xmm2, xmm3/m128" :page "PAND" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logand (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logand (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logand (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logand (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpandq.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W1 DB /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPANDQ xmm1, xmm2, xmm3/m128") (:page "PAND") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpandq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111011011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 DB /r" :asm "VPANDQ xmm1, xmm2, xmm3/m128" :page "PAND" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logand (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logand (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vpandnd.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W0 DF /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPANDND xmm1, xmm2, xmm3/m128") (:page "PANDN") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpandnd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111011111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 DF /r" :asm "VPANDND xmm1, xmm2, xmm3/m128" :page "PANDN" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logand (wrap 32 (lognot (wrap 32 src1))) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logand (wrap 32 (lognot (bit-field src1 32 32))) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logand (wrap 32 (lognot (bit-field src1 64 32))) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logand (wrap 32 (lognot (bit-field src1 96 32))) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpandnq.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W1 DF /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPANDNQ xmm1, xmm2, xmm3/m128") (:page "PANDN") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpandnq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111011111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 DF /r" :asm "VPANDNQ xmm1, xmm2, xmm3/m128" :page "PANDN" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logand (wrap 64 (lognot (wrap 64 src1))) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logand (wrap 64 (lognot (bit-field src1 64 64))) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vpavgb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E0 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPAVGB xmm1, xmm2, xmm3/m128") (:page "PAVGB/PAVGW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpavgb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111100000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E0 /r" :asm "VPAVGB xmm1, xmm2, xmm3/m128" :page "PAVGB/PAVGW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (ash (+ (+ (wrap 8 src1) (wrap 8 src2)) 1) -1) (byte 8 0) dest))
   (setq dest (dpb (ash (+ (+ (bit-field src1 8 8) (bit-field src2 8 8)) 1) -1) (byte 8 8) dest))
   (setq dest (dpb (ash (+ (+ (bit-field src1 16 8) (bit-field src2 16 8)) 1) -1) (byte 8 16) dest))
@@ -1216,9 +1216,9 @@
   (setq dest (dpb (ash (+ (+ (bit-field src1 112 8) (bit-field src2 112 8)) 1) -1) (byte 8 112) dest))
   (setq dest (dpb (ash (+ (+ (bit-field src1 120 8) (bit-field src2 120 8)) 1) -1) (byte 8 120) dest)))
 
-(defx86 vpavgw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E3 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPAVGW xmm1, xmm2, xmm3/m128") (:page "PAVGB/PAVGW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpavgw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111100011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E3 /r" :asm "VPAVGW xmm1, xmm2, xmm3/m128" :page "PAVGB/PAVGW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (ash (+ (+ (wrap 16 src1) (wrap 16 src2)) 1) -1) (byte 16 0) dest))
   (setq dest (dpb (ash (+ (+ (bit-field src1 16 16) (bit-field src2 16 16)) 1) -1) (byte 16 16) dest))
   (setq dest (dpb (ash (+ (+ (bit-field src1 32 16) (bit-field src2 32 16)) 1) -1) (byte 16 32) dest))
@@ -1228,9 +1228,9 @@
   (setq dest (dpb (ash (+ (+ (bit-field src1 96 16) (bit-field src2 96 16)) 1) -1) (byte 16 96) dest))
   (setq dest (dpb (ash (+ (+ (bit-field src1 112 16) (bit-field src2 112 16)) 1) -1) (byte 16 112) dest)))
 
-(defx86 vpclmulqdq.xmm.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F3A.WIG 44 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPCLMULQDQ xmm1, xmm2, xmm3/m128, imm8") (:page "PCLMULQDQ") (:vlen 128) (:cpuid :vpclmulqdq :avx512vl)
+(definsn x86 vpclmulqdq.xmm.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000001010010010000001101000100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.WIG 44 /r ib" :asm "VPCLMULQDQ xmm1, xmm2, xmm3/m128, imm8" :page "PCLMULQDQ" :vlen 128 :cpuid (:vpclmulqdq :avx512vl))
   (let ((temp1 0) (temp2 0) (temp 0))
     (declare (type (unsigned-byte 128) temp1) (type (unsigned-byte 128) temp))
     (setq temp1 (dpb 0 (byte 128 0) temp1))
@@ -1371,22 +1371,22 @@
       (setq temp (dpb (logxor temp (wrap 191 (ash temp1 63))) (byte 128 0) temp)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmaddubsw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 04 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMADDUBSW xmm1, xmm2, xmm3/m128") (:page "PMADDUBSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmaddubsw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001000000100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 04 /r" :asm "VPMADDUBSW xmm1, xmm2, xmm3/m128" :page "PMADDUBSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (vmap 16 (lambda (a b) (wrap 16 (saturate -32768 32767 (+ (* (sext 8 (bit-field a 8 8)) (bit-field b 8 8)) (* (sext 8 (wrap 8 a)) (wrap 8 b)))))) src2 src1)))
 
-(defx86 vpmaddwd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG F5 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMADDWD xmm1, xmm2, xmm3/m128") (:page "PMADDWD") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmaddwd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111110101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG F5 /r" :asm "VPMADDWD xmm1, xmm2, xmm3/m128" :page "PMADDWD" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (+ (* (sext 16 (bit-field src2 16 16)) (sext 16 (bit-field src1 16 16))) (* (sext 16 (wrap 16 src2)) (sext 16 (wrap 16 src1)))) (byte 32 0) dest))
   (setq dest (dpb (+ (* (sext 16 (bit-field src2 48 16)) (sext 16 (bit-field src1 48 16))) (* (sext 16 (bit-field src2 32 16)) (sext 16 (bit-field src1 32 16)))) (byte 32 32) dest))
   (setq dest (dpb (+ (* (sext 16 (bit-field src2 80 16)) (sext 16 (bit-field src1 80 16))) (* (sext 16 (bit-field src2 64 16)) (sext 16 (bit-field src1 64 16)))) (byte 32 64) dest))
   (setq dest (dpb (+ (* (sext 16 (bit-field src2 112 16)) (sext 16 (bit-field src1 112 16))) (* (sext 16 (bit-field src2 96 16)) (sext 16 (bit-field src1 96 16)))) (byte 32 96) dest)))
 
-(defx86 vpmaxsb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 3C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXSB xmm1, xmm2, xmm3/m128") (:page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmaxsb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001000111100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 3C /r" :asm "VPMAXSB xmm1, xmm2, xmm3/m128" :page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (if (> (sext 8 (wrap 8 src1)) (sext 8 (wrap 8 src2)))
       (setq dest (dpb (sext 8 (wrap 8 src1)) (byte 8 0) dest))
       (setq dest (dpb (sext 8 (wrap 8 src2)) (byte 8 0) dest)))
@@ -1436,9 +1436,9 @@
       (setq dest (dpb (sext 8 (bit-field src1 120 8)) (byte 8 120) dest))
       (setq dest (dpb (sext 8 (bit-field src2 120 8)) (byte 8 120) dest))))
 
-(defx86 vpmaxsw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG EE /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXSW xmm1, xmm2, xmm3/m128") (:page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmaxsw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111101110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG EE /r" :asm "VPMAXSW xmm1, xmm2, xmm3/m128" :page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (if (> (sext 16 (wrap 16 src1)) (sext 16 (wrap 16 src2)))
       (setq dest (dpb (sext 16 (wrap 16 src1)) (byte 16 0) dest))
       (setq dest (dpb (sext 16 (wrap 16 src2)) (byte 16 0) dest)))
@@ -1464,9 +1464,9 @@
       (setq dest (dpb (sext 16 (bit-field src1 112 16)) (byte 16 112) dest))
       (setq dest (dpb (sext 16 (bit-field src2 112 16)) (byte 16 112) dest))))
 
-(defx86 vpmaxsd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 3D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXSD xmm1, xmm2, xmm3/m128") (:page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmaxsd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000111101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 3D /r" :asm "VPMAXSD xmm1, xmm2, xmm3/m128" :page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (> (sext 32 (wrap 32 src1)) (sext 32 (wrap 32 src2)))
       (setq dest (dpb (sext 32 (wrap 32 src1)) (byte 32 0) dest))
       (setq dest (dpb (sext 32 (wrap 32 src2)) (byte 32 0) dest)))
@@ -1480,9 +1480,9 @@
       (setq dest (dpb (sext 32 (bit-field src1 96 32)) (byte 32 96) dest))
       (setq dest (dpb (sext 32 (bit-field src2 96 32)) (byte 32 96) dest))))
 
-(defx86 vpmaxsq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 3D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXSQ xmm1, xmm2, xmm3/m128") (:page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmaxsq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000111101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 3D /r" :asm "VPMAXSQ xmm1, xmm2, xmm3/m128" :page "PMAXSB/PMAXSW/PMAXSD/PMAXSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (> (sext 64 (wrap 64 src1)) (sext 64 (wrap 64 src2)))
       (setq dest (dpb (sext 64 (wrap 64 src1)) (byte 64 0) dest))
       (setq dest (dpb (sext 64 (wrap 64 src2)) (byte 64 0) dest)))
@@ -1490,9 +1490,9 @@
       (setq dest (dpb (sext 64 (bit-field src1 64 64)) (byte 64 64) dest))
       (setq dest (dpb (sext 64 (bit-field src2 64 64)) (byte 64 64) dest))))
 
-(defx86 vpmaxub.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG DE /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXUB xmm1, xmm2, xmm3/m128") (:page "PMAXUB/PMAXUW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmaxub.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111011110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG DE /r" :asm "VPMAXUB xmm1, xmm2, xmm3/m128" :page "PMAXUB/PMAXUW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (if (> (wrap 8 src1) (wrap 8 src2))
       (setq dest (dpb (wrap 8 src1) (byte 8 0) dest))
       (setq dest (dpb (wrap 8 src2) (byte 8 0) dest)))
@@ -1542,9 +1542,9 @@
       (setq dest (dpb (bit-field src1 120 8) (byte 8 120) dest))
       (setq dest (dpb (bit-field src2 120 8) (byte 8 120) dest))))
 
-(defx86 vpmaxuw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 3E /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXUW xmm1, xmm2, xmm3/m128") (:page "PMAXUB/PMAXUW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmaxuw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001000111110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 3E /r" :asm "VPMAXUW xmm1, xmm2, xmm3/m128" :page "PMAXUB/PMAXUW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (if (> (wrap 16 src1) (wrap 16 src2))
       (setq dest (dpb (wrap 16 src1) (byte 16 0) dest))
       (setq dest (dpb (wrap 16 src2) (byte 16 0) dest)))
@@ -1570,9 +1570,9 @@
       (setq dest (dpb (bit-field src1 112 16) (byte 16 112) dest))
       (setq dest (dpb (bit-field src2 112 16) (byte 16 112) dest))))
 
-(defx86 vpmaxud.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 3F /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXUD xmm1, xmm2, xmm3/m128") (:page "PMAXUD/PMAXUQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmaxud.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000111111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 3F /r" :asm "VPMAXUD xmm1, xmm2, xmm3/m128" :page "PMAXUD/PMAXUQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (> (wrap 32 src1) (wrap 32 src2))
       (setq dest (dpb (wrap 32 src1) (byte 32 0) dest))
       (setq dest (dpb (wrap 32 src2) (byte 32 0) dest)))
@@ -1586,9 +1586,9 @@
       (setq dest (dpb (bit-field src1 96 32) (byte 32 96) dest))
       (setq dest (dpb (bit-field src2 96 32) (byte 32 96) dest))))
 
-(defx86 vpmaxuq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 3F /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMAXUQ xmm1, xmm2, xmm3/m128") (:page "PMAXUD/PMAXUQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmaxuq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000111111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 3F /r" :asm "VPMAXUQ xmm1, xmm2, xmm3/m128" :page "PMAXUD/PMAXUQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (> (wrap 64 src1) (wrap 64 src2))
       (setq dest (dpb (wrap 64 src1) (byte 64 0) dest))
       (setq dest (dpb (wrap 64 src2) (byte 64 0) dest)))
@@ -1596,19 +1596,19 @@
       (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest))
       (setq dest (dpb (bit-field src2 64 64) (byte 64 64) dest))))
 
-(defx86 vpminsb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 38 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINSB xmm1, xmm2, xmm3/m128") (:page "PMINSB/PMINSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpminsb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001000111000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 38 /r" :asm "VPMINSB xmm1, xmm2, xmm3/m128" :page "PMINSB/PMINSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (vmap 8 (lambda (a b) (if (< (sext 8 a) (sext 8 b)) (sext 8 a) (sext 8 b))) src1 src2)))
 
-(defx86 vpminsw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG EA /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINSW xmm1, xmm2, xmm3/m128") (:page "PMINSB/PMINSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpminsw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG EA /r" :asm "VPMINSW xmm1, xmm2, xmm3/m128" :page "PMINSB/PMINSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (vmap 16 (lambda (a b) (if (< (sext 16 a) (sext 16 b)) (sext 16 a) (sext 16 b))) src1 src2)))
 
-(defx86 vpminsd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 39 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINSD xmm1, xmm2, xmm3/m128") (:page "PMINSD/PMINSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpminsd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000111001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 39 /r" :asm "VPMINSD xmm1, xmm2, xmm3/m128" :page "PMINSD/PMINSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (< (sext 32 (wrap 32 src1)) (sext 32 (wrap 32 src2)))
       (setq dest (dpb (sext 32 (wrap 32 src1)) (byte 32 0) dest))
       (setq dest (dpb (sext 32 (wrap 32 src2)) (byte 32 0) dest)))
@@ -1622,9 +1622,9 @@
       (setq dest (dpb (sext 32 (bit-field src1 96 32)) (byte 32 96) dest))
       (setq dest (dpb (sext 32 (bit-field src2 96 32)) (byte 32 96) dest))))
 
-(defx86 vpminsq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 39 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINSQ xmm1, xmm2, xmm3/m128") (:page "PMINSD/PMINSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpminsq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000111001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 39 /r" :asm "VPMINSQ xmm1, xmm2, xmm3/m128" :page "PMINSD/PMINSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (< (sext 64 (wrap 64 src1)) (sext 64 (wrap 64 src2)))
       (setq dest (dpb (sext 64 (wrap 64 src1)) (byte 64 0) dest))
       (setq dest (dpb (sext 64 (wrap 64 src2)) (byte 64 0) dest)))
@@ -1632,9 +1632,9 @@
       (setq dest (dpb (sext 64 (bit-field src1 64 64)) (byte 64 64) dest))
       (setq dest (dpb (sext 64 (bit-field src2 64 64)) (byte 64 64) dest))))
 
-(defx86 vpminub.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F DA /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINUB xmm1, xmm2, xmm3/m128") (:page "PMINUB/PMINUW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpminub.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111011010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F DA /r" :asm "VPMINUB xmm1, xmm2, xmm3/m128" :page "PMINUB/PMINUW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (if (< (wrap 8 src1) (wrap 8 src2))
       (setq dest (dpb (wrap 8 src1) (byte 8 0) dest))
       (setq dest (dpb (wrap 8 src2) (byte 8 0) dest)))
@@ -1684,9 +1684,9 @@
       (setq dest (dpb (bit-field src1 120 8) (byte 8 120) dest))
       (setq dest (dpb (bit-field src2 120 8) (byte 8 120) dest))))
 
-(defx86 vpminuw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38 3A/r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINUW xmm1, xmm2, xmm3/m128") (:page "PMINUB/PMINUW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpminuw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000111010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38 3A/r" :asm "VPMINUW xmm1, xmm2, xmm3/m128" :page "PMINUB/PMINUW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (if (< (wrap 16 src1) (wrap 16 src2))
       (setq dest (dpb (wrap 16 src1) (byte 16 0) dest))
       (setq dest (dpb (wrap 16 src2) (byte 16 0) dest)))
@@ -1712,19 +1712,19 @@
       (setq dest (dpb (bit-field src1 112 16) (byte 16 112) dest))
       (setq dest (dpb (bit-field src2 112 16) (byte 16 112) dest))))
 
-(defx86 vpminud.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 3B /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINUD xmm1, xmm2, xmm3/m128") (:page "PMINUD/PMINUQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpminud.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 3B /r" :asm "VPMINUD xmm1, xmm2, xmm3/m128" :page "PMINUD/PMINUQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (vmap 32 (lambda (a b) (if (< a b) a b)) src1 src2)))
 
-(defx86 vpminuq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 3B /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMINUQ xmm1, xmm2, xmm3/m128") (:page "PMINUD/PMINUQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpminuq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 3B /r" :asm "VPMINUQ xmm1, xmm2, xmm3/m128" :page "PMINUD/PMINUQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (vmap 64 (lambda (a b) (if (< a b) a b)) src1 src2)))
 
-(defx86 vpmovsxbw.xmm.xmm/m64~2 "EVEX.128.66.0F38.WIG 20 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPMOVSXBW xmm1, xmm2/m64") (:page "PMOVSX") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmovsxbw.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000100000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.WIG 20 /r" :asm "VPMOVSXBW xmm1, xmm2/m64" :page "PMOVSX" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (sext 8 (wrap 8 src)) (byte 16 0) temp))
@@ -1737,9 +1737,9 @@
     (setq temp (dpb (sext 8 (bit-field src 56 8)) (byte 16 112) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovsxbd.xmm.xmm/m32~2 "EVEX.128.66.0F38.WIG 21 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
-  (:asm "VPMOVSXBD xmm1, xmm2/m32") (:page "PMOVSX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsxbd.xmm.xmm/m32~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000100001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
+  (:props :opcode "EVEX.128.66.0F38.WIG 21 /r" :asm "VPMOVSXBD xmm1, xmm2/m32" :page "PMOVSX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (sext 8 (wrap 8 src)) (byte 32 0) temp))
@@ -1748,18 +1748,18 @@
     (setq temp (dpb (sext 8 (bit-field src 24 8)) (byte 32 96) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovsxbq.xmm.xmm/m16~2 "EVEX.128.66.0F38.WIG 22 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 16))
-  (:asm "VPMOVSXBQ xmm1, xmm2/m16") (:page "PMOVSX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsxbq.xmm.xmm/m16~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000100010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 16))
+  (:props :opcode "EVEX.128.66.0F38.WIG 22 /r" :asm "VPMOVSXBQ xmm1, xmm2/m16" :page "PMOVSX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (sext 8 (wrap 8 src)) (byte 64 0) temp))
     (setq temp (dpb (sext 8 (bit-field src 8 8)) (byte 64 64) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovsxwd.xmm.xmm/m64~2 "EVEX.128.66.0F38.WIG 23 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPMOVSXWD xmm1, xmm2/m64") (:page "PMOVSX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsxwd.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000100011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.WIG 23 /r" :asm "VPMOVSXWD xmm1, xmm2/m64" :page "PMOVSX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (sext 16 (wrap 16 src)) (byte 32 0) temp))
@@ -1768,27 +1768,27 @@
     (setq temp (dpb (sext 16 (bit-field src 48 16)) (byte 32 96) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovsxwq.xmm.xmm/m32~2 "EVEX.128.66.0F38.WIG 24 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
-  (:asm "VPMOVSXWQ xmm1, xmm2/m32") (:page "PMOVSX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsxwq.xmm.xmm/m32~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000100100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
+  (:props :opcode "EVEX.128.66.0F38.WIG 24 /r" :asm "VPMOVSXWQ xmm1, xmm2/m32" :page "PMOVSX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (sext 16 (wrap 16 src)) (byte 64 0) temp))
     (setq temp (dpb (sext 16 (bit-field src 16 16)) (byte 64 64) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovsxdq.xmm.xmm/m64~2 "EVEX.128.66.0F38.W0 25 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPMOVSXDQ xmm1, xmm2/m64") (:page "PMOVSX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsxdq.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001000100101"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.W0 25 /r" :asm "VPMOVSXDQ xmm1, xmm2/m64" :page "PMOVSX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (sext 32 (wrap 32 src)) (byte 64 0) temp))
     (setq temp (dpb (sext 32 (bit-field src 32 32)) (byte 64 64) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovzxbw.xmm.xmm/m64~2 "EVEX.128.66.0F38.WIG 30 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPMOVZXBW xmm1, xmm2/m64") (:page "PMOVZX") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmovzxbw.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000110000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.WIG 30 /r" :asm "VPMOVZXBW xmm1, xmm2/m64" :page "PMOVZX" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (wrap 8 src) (byte 16 0) temp))
@@ -1801,9 +1801,9 @@
     (setq temp (dpb (bit-field src 56 8) (byte 16 112) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovzxbd.xmm.xmm/m32~2 "EVEX.128.66.0F38.WIG 31 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
-  (:asm "VPMOVZXBD xmm1, xmm2/m32") (:page "PMOVZX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovzxbd.xmm.xmm/m32~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000110001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
+  (:props :opcode "EVEX.128.66.0F38.WIG 31 /r" :asm "VPMOVZXBD xmm1, xmm2/m32" :page "PMOVZX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (wrap 8 src) (byte 32 0) temp))
@@ -1812,18 +1812,18 @@
     (setq temp (dpb (bit-field src 24 8) (byte 32 96) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovzxbq.xmm.xmm/m16~2 "EVEX.128.66.0F38.WIG 32 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 16))
-  (:asm "VPMOVZXBQ xmm1, xmm2/m16") (:page "PMOVZX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovzxbq.xmm.xmm/m16~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000110010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 16))
+  (:props :opcode "EVEX.128.66.0F38.WIG 32 /r" :asm "VPMOVZXBQ xmm1, xmm2/m16" :page "PMOVZX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (wrap 8 src) (byte 64 0) temp))
     (setq temp (dpb (bit-field src 8 8) (byte 64 64) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovzxwd.xmm.xmm/m64~2 "EVEX.128.66.0F38.WIG 33 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPMOVZXWD xmm1, xmm2/m64") (:page "PMOVZX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovzxwd.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000110011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.WIG 33 /r" :asm "VPMOVZXWD xmm1, xmm2/m64" :page "PMOVZX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (wrap 16 src) (byte 32 0) temp))
@@ -1832,33 +1832,33 @@
     (setq temp (dpb (bit-field src 48 16) (byte 32 96) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovzxwq.xmm.xmm/m32~2 "EVEX.128.66.0F38.WIG 34 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
-  (:asm "VPMOVZXWQ xmm1, xmm2/m32") (:page "PMOVZX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovzxwq.xmm.xmm/m32~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000000010010010000001000110100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
+  (:props :opcode "EVEX.128.66.0F38.WIG 34 /r" :asm "VPMOVZXWQ xmm1, xmm2/m32" :page "PMOVZX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (wrap 16 src) (byte 64 0) temp))
     (setq temp (dpb (bit-field src 16 16) (byte 64 64) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmovzxdq.xmm.xmm/m64~2 "EVEX.128.66.0F38.W0 35 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPMOVZXDQ xmm1, xmm2/m64") (:page "PMOVZX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovzxdq.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001000110101"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.W0 35 /r" :asm "VPMOVZXDQ xmm1, xmm2/m64" :page "PMOVZX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (wrap 32 src) (byte 64 0) temp))
     (setq temp (dpb (bit-field src 32 32) (byte 64 64) temp))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpmuldq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 28 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULDQ xmm1, xmm2, xmm3/m128") (:page "PMULDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmuldq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000101000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 28 /r" :asm "VPMULDQ xmm1, xmm2, xmm3/m128" :page "PMULDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (* (sext 32 (wrap 32 src1)) (sext 32 (wrap 32 src2))) (byte 64 0) dest))
   (setq dest (dpb (* (sext 32 (bit-field src1 64 32)) (sext 32 (bit-field src2 64 32))) (byte 64 64) dest)))
 
-(defx86 vpmulhrsw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 0B /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULHRSW xmm1, xmm2, xmm3/m128") (:page "PMULHRSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmulhrsw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001000001011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 0B /r" :asm "VPMULHRSW xmm1, xmm2, xmm3/m128" :page "PMULHRSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp (+ (ash (* (sext 16 (wrap 16 src1)) (sext 16 (wrap 16 src2))) -14) 1))
     (setq dest (dpb (bit-field temp 1 16) (byte 16 0) dest))
@@ -1877,9 +1877,9 @@
     (setq temp (+ (ash (* (sext 16 (bit-field src1 112 16)) (sext 16 (bit-field src2 112 16))) -14) 1))
     (setq dest (dpb (bit-field temp 1 16) (byte 16 112) dest))))
 
-(defx86 vpmulhuw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E4 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULHUW xmm1, xmm2, xmm3/m128") (:page "PMULHUW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmulhuw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111100100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E4 /r" :asm "VPMULHUW xmm1, xmm2, xmm3/m128" :page "PMULHUW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp (dpb (* (wrap 16 src1) (wrap 16 src2)) (byte 32 0) temp))
     (setq dest (dpb (bit-field temp 16 16) (byte 16 0) dest))
@@ -1898,9 +1898,9 @@
     (setq temp (dpb (* (bit-field src1 112 16) (bit-field src2 112 16)) (byte 32 0) temp))
     (setq dest (dpb (bit-field temp 16 16) (byte 16 112) dest))))
 
-(defx86 vpmulhw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E5 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULHW xmm1, xmm2, xmm3/m128") (:page "PMULHW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmulhw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111100101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E5 /r" :asm "VPMULHW xmm1, xmm2, xmm3/m128" :page "PMULHW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp (dpb (* (sext 16 (wrap 16 src1)) (sext 16 (wrap 16 src2))) (byte 32 0) temp))
     (setq dest (dpb (bit-field temp 16 16) (byte 16 0) dest))
@@ -1919,9 +1919,9 @@
     (setq temp (dpb (* (sext 16 (bit-field src1 112 16)) (sext 16 (bit-field src2 112 16))) (byte 32 0) temp))
     (setq dest (dpb (bit-field temp 16 16) (byte 16 112) dest))))
 
-(defx86 vpmulld.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 40 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULLD xmm1, xmm2, xmm3/m128") (:page "PMULLD/PMULLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmulld.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001000000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 40 /r" :asm "VPMULLD xmm1, xmm2, xmm3/m128" :page "PMULLD/PMULLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (setq temp (dpb (* (wrap 32 src1) (wrap 32 src2)) (byte 64 0) temp))
     (setq dest (dpb (wrap 32 temp) (byte 32 0) dest))
@@ -1932,9 +1932,9 @@
     (setq temp (dpb (* (bit-field src1 96 32) (bit-field src2 96 32)) (byte 64 0) temp))
     (setq dest (dpb (wrap 32 temp) (byte 32 96) dest))))
 
-(defx86 vpmullq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 40 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULLQ xmm1, xmm2, xmm3/m128") (:page "PMULLD/PMULLQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vpmullq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001000000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 40 /r" :asm "VPMULLQ xmm1, xmm2, xmm3/m128" :page "PMULLD/PMULLQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (let ((temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq temp (dpb (* (wrap 64 src1) (wrap 64 src2)) (byte 128 0) temp))
@@ -1942,9 +1942,9 @@
     (setq temp (dpb (* (bit-field src1 64 64) (bit-field src2 64 64)) (byte 128 0) temp))
     (setq dest (dpb (wrap 64 temp) (byte 64 64) dest))))
 
-(defx86 vpmullw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG D5 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULLW xmm1, xmm2, xmm3/m128") (:page "PMULLW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmullw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG D5 /r" :asm "VPMULLW xmm1, xmm2, xmm3/m128" :page "PMULLW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp (dpb (* (wrap 16 src1) (wrap 16 src2)) (byte 32 0) temp))
     (setq dest (dpb (wrap 16 temp) (byte 16 0) dest))
@@ -1963,31 +1963,31 @@
     (setq temp (dpb (* (bit-field src1 112 16) (bit-field src2 112 16)) (byte 32 0) temp))
     (setq dest (dpb (wrap 16 temp) (byte 16 112) dest))))
 
-(defx86 vpmuludq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 F4 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULUDQ xmm1, xmm2, xmm3/m128") (:page "PMULUDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmuludq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111110100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 F4 /r" :asm "VPMULUDQ xmm1, xmm2, xmm3/m128" :page "PMULUDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (* (wrap 32 src1) (wrap 32 src2)) (byte 64 0) dest))
   (setq dest (dpb (* (bit-field src1 64 32) (bit-field src2 64 32)) (byte 64 64) dest)))
 
-(defx86 vpord.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W0 EB /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPORD xmm1, xmm2, xmm3/m128") (:page "POR") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpord.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111101011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 EB /r" :asm "VPORD xmm1, xmm2, xmm3/m128" :page "POR" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logior (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logior (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logior (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logior (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vporq.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W1 EB /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPORQ xmm1, xmm2, xmm3/m128") (:page "POR") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vporq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111101011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 EB /r" :asm "VPORQ xmm1, xmm2, xmm3/m128" :page "POR" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logior (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logior (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logior (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logior (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpsadbw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG F6 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSADBW xmm1, xmm2, xmm3/m128") (:page "PSADBW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsadbw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111110110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG F6 /r" :asm "VPSADBW xmm1, xmm2, xmm3/m128" :page "PSADBW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp0 0) (temp1 0) (temp2 0) (temp3 0) (temp4 0) (temp5 0) (temp6 0) (temp7 0) (temp8 0) (temp9 0) (temp10 0) (temp11 0) (temp12 0) (temp13 0) (temp14 0) (temp15 0))
     (setq temp0 (abs (- (wrap 8 src1) (wrap 8 src2))))
     (setq temp1 (abs (- (bit-field src1 8 8) (bit-field src2 8 8))))
@@ -2010,9 +2010,9 @@
     (setq dest (dpb (+ (+ (+ (+ (+ (+ (+ temp8 temp9) temp10) temp11) temp12) temp13) temp14) temp15) (byte 16 64) dest))
     (setq dest (dpb 0 (byte 48 80) dest))))
 
-(defx86 vpshufb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.WIG 00 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSHUFB xmm1, xmm2, xmm3/m128") (:page "PSHUFB") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpshufb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000001000000000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.WIG 00 /r" :asm "VPSHUFB xmm1, xmm2, xmm3/m128" :page "PSHUFB" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((shufbyte 0) (srcpos 0))
     (setq shufbyte (wrap 8 src2))
     (if (= (logand shufbyte 128) 128)
@@ -2127,9 +2127,9 @@
           (setq srcpos (logand shufbyte 15))
           (setq dest (dpb (ldb (byte 8 (* 8 srcpos)) src1) (byte 8 120) dest))))))
 
-(defx86 vpshufd.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F.W0 70 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSHUFD xmm1, xmm2/m128, imm8") (:page "PSHUFD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpshufd.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010010000000101110000"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 70 /r ib" :asm "VPSHUFD xmm1, xmm2/m128, imm8" :page "PSHUFD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-src 0) (tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-src) (type (unsigned-byte 128) tmp-dest))
     (setq tmp-src (dpb (wrap 32 src1) (byte 32 0) tmp-src))
@@ -2145,9 +2145,9 @@
     (setq dest (dpb (bit-field tmp-dest 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-dest 96 32) (byte 32 96) dest))))
 
-(defx86 vpshufhw.xmm.xmm/m128.imm8~2 "EVEX.128.F3.0F.WIG 70 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSHUFHW xmm1, xmm2/m128, imm8") (:page "PSHUFHW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpshufhw.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000001010010100000000101110000"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.F3.0F.WIG 70 /r ib" :asm "VPSHUFHW xmm1, xmm2/m128, imm8" :page "PSHUFHW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (wrap 64 src1) (byte 64 0) tmp-dest))
@@ -2164,9 +2164,9 @@
     (setq dest (dpb (bit-field tmp-dest 96 16) (byte 16 96) dest))
     (setq dest (dpb (bit-field tmp-dest 112 16) (byte 16 112) dest))))
 
-(defx86 vpshuflw.xmm.xmm/m128.imm8~2 "EVEX.128.F2.0F.WIG 70 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSHUFLW xmm1, xmm2/m128, imm8") (:page "PSHUFLW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpshuflw.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000101000000000000000000001010010110000000101110000"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.F2.0F.WIG 70 /r ib" :asm "VPSHUFLW xmm1, xmm2/m128, imm8" :page "PSHUFLW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (wrap 16 (ash src1 (- (* (wrap 2 src2) 16)))) (byte 16 0) tmp-dest))
@@ -2183,18 +2183,18 @@
     (setq dest (dpb (bit-field tmp-dest 96 16) (byte 16 96) dest))
     (setq dest (dpb (bit-field tmp-dest 112 16) (byte 16 112) dest))))
 
-(defx86 vpslldq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.WIG 73 /7 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSLLDQ xmm1, xmm2/ m128, imm8") (:page "PSLLDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpslldq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000101000000000000000000001010000010000000101110011"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.WIG 73 /7 ib" :asm "VPSLLDQ xmm1, xmm2/ m128, imm8" :page "PSLLDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp src2)
     (when (> temp 15)
       (setq temp 16))
     (setq dest (wrap 128 (ash src1 (* temp 8))))))
 
-(defx86 vpsllw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG F1 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSLLW xmm1, xmm2, xmm3/m128") (:page "PSLLW/PSLLD/PSLLQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsllw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111110001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG F1 /r" :asm "VPSLLW xmm1, xmm2, xmm3/m128" :page "PSLLW/PSLLD/PSLLQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count (wrap 64 src2))
@@ -2203,9 +2203,9 @@
         (setq temp (vmap 16 (lambda (a) (wrap 16 (ash a count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsllw.xmm.xmm/m128.imm8 "EVEX.128.66.0F.WIG 71 /6 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSLLW xmm1, xmm2/m128, imm8") (:page "PSLLW/PSLLD/PSLLQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsllw.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000101000000000000000000001001110010000000101110001"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.WIG 71 /6 ib" :asm "VPSLLW xmm1, xmm2/m128, imm8" :page "PSLLW/PSLLD/PSLLQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count src2)
@@ -2214,9 +2214,9 @@
         (setq temp (vmap 16 (lambda (a) (wrap 16 (ash a count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpslld.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 F2 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSLLD xmm1, xmm2, xmm3/m128") (:page "PSLLW/PSLLD/PSLLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpslld.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111110010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 F2 /r" :asm "VPSLLD xmm1, xmm2, xmm3/m128" :page "PSLLW/PSLLD/PSLLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count (wrap 64 src2))
@@ -2225,9 +2225,9 @@
         (setq temp (vmap 32 (lambda (a) (wrap 32 (ash a count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpslld.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W0 72 /6 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSLLD xmm1, xmm2/m128, imm8") (:page "PSLLW/PSLLD/PSLLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpslld.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001001110010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 72 /6 ib" :asm "VPSLLD xmm1, xmm2/m128, imm8" :page "PSLLW/PSLLD/PSLLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count src2)
@@ -2236,9 +2236,9 @@
         (setq temp (vmap 32 (lambda (a) (wrap 32 (ash a count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsllq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 F3 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSLLQ xmm1, xmm2, xmm3/m128") (:page "PSLLW/PSLLD/PSLLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsllq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111110011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 F3 /r" :asm "VPSLLQ xmm1, xmm2, xmm3/m128" :page "PSLLW/PSLLD/PSLLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count (wrap 64 src2))
@@ -2247,9 +2247,9 @@
         (setq temp (vmap 64 (lambda (a) (wrap 64 (ash a count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsllq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W1 73 /6 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSLLQ xmm1, xmm2/m128, imm8") (:page "PSLLW/PSLLD/PSLLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsllq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001001111010000000101110011"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 73 /6 ib" :asm "VPSLLQ xmm1, xmm2/m128, imm8" :page "PSLLW/PSLLD/PSLLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count src2)
@@ -2258,9 +2258,9 @@
         (setq temp (vmap 64 (lambda (a) (wrap 64 (ash a count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsraw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E1 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRAW xmm1, xmm2, xmm3/m128") (:page "PSRAW/PSRAD/PSRAQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsraw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111100001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E1 /r" :asm "VPSRAW xmm1, xmm2, xmm3/m128" :page "PSRAW/PSRAD/PSRAQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0))
     (setq count (wrap 64 src2))
     (when (> count 15)
@@ -2274,9 +2274,9 @@
     (setq dest (dpb (ash (sext 16 (bit-field src1 96 16)) (- count)) (byte 16 96) dest))
     (setq dest (dpb (ash (sext 16 (bit-field src1 112 16)) (- count)) (byte 16 112) dest))))
 
-(defx86 vpsraw.xmm.xmm/m128.imm8 "EVEX.128.66.0F.WIG 71 /4 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRAW xmm1, xmm2/m128, imm8") (:page "PSRAW/PSRAD/PSRAQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsraw.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000101000000000000000000001001010010000000101110001"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.WIG 71 /4 ib" :asm "VPSRAW xmm1, xmm2/m128, imm8" :page "PSRAW/PSRAD/PSRAQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0))
     (setq count src2)
     (when (> count 15)
@@ -2290,9 +2290,9 @@
     (setq dest (dpb (ash (sext 16 (bit-field src1 96 16)) (- count)) (byte 16 96) dest))
     (setq dest (dpb (ash (sext 16 (bit-field src1 112 16)) (- count)) (byte 16 112) dest))))
 
-(defx86 vpsrad.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 E2 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRAD xmm1, xmm2, xmm3/m128") (:page "PSRAW/PSRAD/PSRAQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrad.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111100010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 E2 /r" :asm "VPSRAD xmm1, xmm2, xmm3/m128" :page "PSRAW/PSRAD/PSRAQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 64 src2))
     (when (> count 31)
@@ -2302,9 +2302,9 @@
     (setq dest (dpb (ash (sext 32 (bit-field src1 64 32)) (- count)) (byte 32 64) dest))
     (setq dest (dpb (ash (sext 32 (bit-field src1 96 32)) (- count)) (byte 32 96) dest))))
 
-(defx86 vpsrad.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W0 72 /4 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRAD xmm1, xmm2/m128, imm8") (:page "PSRAW/PSRAD/PSRAQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrad.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001001010010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 72 /4 ib" :asm "VPSRAD xmm1, xmm2/m128, imm8" :page "PSRAW/PSRAD/PSRAQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count src2)
     (when (> count 31)
@@ -2314,9 +2314,9 @@
     (setq dest (dpb (ash (sext 32 (bit-field src1 64 32)) (- count)) (byte 32 64) dest))
     (setq dest (dpb (ash (sext 32 (bit-field src1 96 32)) (- count)) (byte 32 96) dest))))
 
-(defx86 vpsraq.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W1 E2 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRAQ xmm1, xmm2, xmm3/m128") (:page "PSRAW/PSRAD/PSRAQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsraq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111100010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 E2 /r" :asm "VPSRAQ xmm1, xmm2, xmm3/m128" :page "PSRAW/PSRAD/PSRAQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 64 src2))
     (when (> count 63)
@@ -2324,9 +2324,9 @@
     (setq dest (dpb (ash (sext 64 (wrap 64 src1)) (- count)) (byte 64 0) dest))
     (setq dest (dpb (ash (sext 64 (bit-field src1 64 64)) (- count)) (byte 64 64) dest))))
 
-(defx86 vpsraq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W1 72 /4 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRAQ xmm1, xmm2/m128, imm8") (:page "PSRAW/PSRAD/PSRAQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsraq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001001011010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 72 /4 ib" :asm "VPSRAQ xmm1, xmm2/m128, imm8" :page "PSRAW/PSRAD/PSRAQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count src2)
     (when (> count 63)
@@ -2334,18 +2334,18 @@
     (setq dest (dpb (ash (sext 64 (wrap 64 src1)) (- count)) (byte 64 0) dest))
     (setq dest (dpb (ash (sext 64 (bit-field src1 64 64)) (- count)) (byte 64 64) dest))))
 
-(defx86 vpsrldq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.WIG 73 /3 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRLDQ xmm1, xmm2/m128, imm8") (:page "PSRLDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsrldq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000101000000000000000000001001000010000000101110011"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.WIG 73 /3 ib" :asm "VPSRLDQ xmm1, xmm2/m128, imm8" :page "PSRLDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp src2)
     (when (> temp 15)
       (setq temp 16))
     (setq dest (ash src1 (- (* temp 8))))))
 
-(defx86 vpsrlw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG D1 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRLW xmm1, xmm2, xmm3/m128") (:page "PSRLW/PSRLD/PSRLQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsrlw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG D1 /r" :asm "VPSRLW xmm1, xmm2, xmm3/m128" :page "PSRLW/PSRLD/PSRLQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count (wrap 64 src2))
@@ -2354,9 +2354,9 @@
         (setq temp (vmap 16 (lambda (a) (ash a (- count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsrlw.xmm.xmm/m128.imm8 "EVEX.128.66.0F.WIG 71 /2 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRLW xmm1, xmm2/m128, imm8") (:page "PSRLW/PSRLD/PSRLQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsrlw.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000101000000000000000000001000110010000000101110001"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.WIG 71 /2 ib" :asm "VPSRLW xmm1, xmm2/m128, imm8" :page "PSRLW/PSRLD/PSRLQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count src2)
@@ -2365,9 +2365,9 @@
         (setq temp (vmap 16 (lambda (a) (ash a (- count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsrld.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 D2 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRLD xmm1, xmm2, xmm3/m128") (:page "PSRLW/PSRLD/PSRLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrld.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111010010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 D2 /r" :asm "VPSRLD xmm1, xmm2, xmm3/m128" :page "PSRLW/PSRLD/PSRLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count (wrap 64 src2))
@@ -2376,9 +2376,9 @@
         (setq temp (vmap 32 (lambda (a) (ash a (- count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsrld.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W0 72 /2 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRLD xmm1, xmm2/m128, imm8") (:page "PSRLW/PSRLD/PSRLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrld.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001000110010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 72 /2 ib" :asm "VPSRLD xmm1, xmm2/m128, imm8" :page "PSRLW/PSRLD/PSRLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count src2)
@@ -2387,9 +2387,9 @@
         (setq temp (vmap 32 (lambda (a) (ash a (- count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsrlq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 D3 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRLQ xmm1, xmm2, xmm3/m128") (:page "PSRLW/PSRLD/PSRLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrlq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111010011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 D3 /r" :asm "VPSRLQ xmm1, xmm2, xmm3/m128" :page "PSRLW/PSRLD/PSRLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count (wrap 64 src2))
@@ -2398,9 +2398,9 @@
         (setq temp (vmap 64 (lambda (a) (ash a (- count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsrlq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W1 73 /2 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPSRLQ xmm1, xmm2/m128, imm8") (:page "PSRLW/PSRLD/PSRLQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrlq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001000111010000000101110011"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 73 /2 ib" :asm "VPSRLQ xmm1, xmm2/m128, imm8" :page "PSRLW/PSRLD/PSRLQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0) (temp 0))
     (declare (type (unsigned-byte 128) temp))
     (setq count src2)
@@ -2409,9 +2409,9 @@
         (setq temp (vmap 64 (lambda (a) (ash a (- count))) src1)))
     (setq dest (dpb temp (byte 128 0) dest))))
 
-(defx86 vpsubb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG F8 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBB xmm1, xmm2, xmm3/m128") (:page "PSUBB/PSUBW/PSUBD") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsubb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111111000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG F8 /r" :asm "VPSUBB xmm1, xmm2, xmm3/m128" :page "PSUBB/PSUBW/PSUBD" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (- (wrap 8 src1) (wrap 8 src2)) (byte 8 0) dest))
   (setq dest (dpb (- (bit-field src1 8 8) (bit-field src2 8 8)) (byte 8 8) dest))
   (setq dest (dpb (- (bit-field src1 16 8) (bit-field src2 16 8)) (byte 8 16) dest))
@@ -2429,9 +2429,9 @@
   (setq dest (dpb (- (bit-field src1 112 8) (bit-field src2 112 8)) (byte 8 112) dest))
   (setq dest (dpb (- (bit-field src1 120 8) (bit-field src2 120 8)) (byte 8 120) dest)))
 
-(defx86 vpsubw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG F9 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBW xmm1, xmm2, xmm3/m128") (:page "PSUBB/PSUBW/PSUBD") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsubw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111111001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG F9 /r" :asm "VPSUBW xmm1, xmm2, xmm3/m128" :page "PSUBB/PSUBW/PSUBD" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (- (wrap 16 src1) (wrap 16 src2)) (byte 16 0) dest))
   (setq dest (dpb (- (bit-field src1 16 16) (bit-field src2 16 16)) (byte 16 16) dest))
   (setq dest (dpb (- (bit-field src1 32 16) (bit-field src2 32 16)) (byte 16 32) dest))
@@ -2441,23 +2441,23 @@
   (setq dest (dpb (- (bit-field src1 96 16) (bit-field src2 96 16)) (byte 16 96) dest))
   (setq dest (dpb (- (bit-field src1 112 16) (bit-field src2 112 16)) (byte 16 112) dest)))
 
-(defx86 vpsubd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 FA /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBD xmm1, xmm2, xmm3/m128") (:page "PSUBB/PSUBW/PSUBD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsubd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111111010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 FA /r" :asm "VPSUBD xmm1, xmm2, xmm3/m128" :page "PSUBB/PSUBW/PSUBD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (- (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (- (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (- (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (- (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpsubq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 FB /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBQ xmm1, xmm2, xmm3/m128") (:page "PSUBQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsubq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 FB /r" :asm "VPSUBQ xmm1, xmm2, xmm3/m128" :page "PSUBQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (- (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (- (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vpsubsb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E8 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBSB xmm1, xmm2, xmm3/m128") (:page "PSUBSB/PSUBSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsubsb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111101000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E8 /r" :asm "VPSUBSB xmm1, xmm2, xmm3/m128" :page "PSUBSB/PSUBSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 (saturate -128 127 (- (sext 8 (wrap 8 src1)) (sext 8 (wrap 8 src2))))) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (- (sext 8 (bit-field src1 8 8)) (sext 8 (bit-field src2 8 8))))) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (- (sext 8 (bit-field src1 16 8)) (sext 8 (bit-field src2 16 8))))) (byte 8 16) dest))
@@ -2475,9 +2475,9 @@
   (setq dest (dpb (wrap 8 (saturate -128 127 (- (sext 8 (bit-field src1 112 8)) (sext 8 (bit-field src2 112 8))))) (byte 8 112) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (- (sext 8 (bit-field src1 120 8)) (sext 8 (bit-field src2 120 8))))) (byte 8 120) dest)))
 
-(defx86 vpsubsw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG E9 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBSW xmm1, xmm2, xmm3/m128") (:page "PSUBSB/PSUBSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsubsw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111101001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG E9 /r" :asm "VPSUBSW xmm1, xmm2, xmm3/m128" :page "PSUBSB/PSUBSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (- (sext 16 (wrap 16 src1)) (sext 16 (wrap 16 src2))))) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (- (sext 16 (bit-field src1 16 16)) (sext 16 (bit-field src2 16 16))))) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (- (sext 16 (bit-field src1 32 16)) (sext 16 (bit-field src2 32 16))))) (byte 16 32) dest))
@@ -2487,9 +2487,9 @@
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (- (sext 16 (bit-field src1 96 16)) (sext 16 (bit-field src2 96 16))))) (byte 16 96) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (- (sext 16 (bit-field src1 112 16)) (sext 16 (bit-field src2 112 16))))) (byte 16 112) dest)))
 
-(defx86 vpsubusb.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG D8 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBUSB xmm1, xmm2, xmm3/m128") (:page "PSUBUSB/PSUBUSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsubusb.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111011000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG D8 /r" :asm "VPSUBUSB xmm1, xmm2, xmm3/m128" :page "PSUBUSB/PSUBUSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 255 (- (wrap 8 src1) (wrap 8 src2))) (byte 8 0) dest))
   (setq dest (dpb (saturate 0 255 (- (bit-field src1 8 8) (bit-field src2 8 8))) (byte 8 8) dest))
   (setq dest (dpb (saturate 0 255 (- (bit-field src1 16 8) (bit-field src2 16 8))) (byte 8 16) dest))
@@ -2507,9 +2507,9 @@
   (setq dest (dpb (saturate 0 255 (- (bit-field src1 112 8) (bit-field src2 112 8))) (byte 8 112) dest))
   (setq dest (dpb (saturate 0 255 (- (bit-field src1 120 8) (bit-field src2 120 8))) (byte 8 120) dest)))
 
-(defx86 vpsubusw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG D9 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSUBUSW xmm1, xmm2, xmm3/m128") (:page "PSUBUSB/PSUBUSW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsubusw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000111011001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG D9 /r" :asm "VPSUBUSW xmm1, xmm2, xmm3/m128" :page "PSUBUSB/PSUBUSW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 65535 (- (wrap 16 src1) (wrap 16 src2))) (byte 16 0) dest))
   (setq dest (dpb (saturate 0 65535 (- (bit-field src1 16 16) (bit-field src2 16 16))) (byte 16 16) dest))
   (setq dest (dpb (saturate 0 65535 (- (bit-field src1 32 16) (bit-field src2 32 16))) (byte 16 32) dest))
@@ -2519,9 +2519,9 @@
   (setq dest (dpb (saturate 0 65535 (- (bit-field src1 96 16) (bit-field src2 96 16))) (byte 16 96) dest))
   (setq dest (dpb (saturate 0 65535 (- (bit-field src1 112 16) (bit-field src2 112 16))) (byte 16 112) dest)))
 
-(defx86 vpunpckhbw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG 68 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKHBW xmm1, xmm2, xmm3/m128") (:page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpunpckhbw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000101101000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG 68 /r" :asm "VPUNPCKHBW xmm1, xmm2, xmm3/m128" :page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (bit-field src1 64 8) (byte 8 0) dest))
   (setq dest (dpb (bit-field src2 64 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src1 72 8) (byte 8 16) dest))
@@ -2539,9 +2539,9 @@
   (setq dest (dpb (bit-field src1 120 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src2 120 8) (byte 8 120) dest)))
 
-(defx86 vpunpckhwd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG 69 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKHWD xmm1, xmm2, xmm3/m128") (:page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpunpckhwd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000101101001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG 69 /r" :asm "VPUNPCKHWD xmm1, xmm2, xmm3/m128" :page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (bit-field src1 64 16) (byte 16 0) dest))
   (setq dest (dpb (bit-field src2 64 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src1 80 16) (byte 16 32) dest))
@@ -2551,23 +2551,23 @@
   (setq dest (dpb (bit-field src1 112 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src2 112 16) (byte 16 112) dest)))
 
-(defx86 vpunpckhdq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 6A /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKHDQ xmm1, xmm2, xmm3/m128") (:page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpunpckhdq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000101101010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 6A /r" :asm "VPUNPCKHDQ xmm1, xmm2, xmm3/m128" :page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (bit-field src1 64 32) (byte 32 0) dest))
   (setq dest (dpb (bit-field src2 64 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src1 96 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src2 96 32) (byte 32 96) dest)))
 
-(defx86 vpunpckhqdq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 6D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKHQDQ xmm1, xmm2, xmm3/m128") (:page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpunpckhqdq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 6D /r" :asm "VPUNPCKHQDQ xmm1, xmm2, xmm3/m128" :page "PUNPCKHBW/PUNPCKHWD/PUNPCKHDQ/PUNPCKHQDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 0) dest))
   (setq dest (dpb (bit-field src2 64 64) (byte 64 64) dest)))
 
-(defx86 vpunpcklbw.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG 60 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKLBW xmm1, xmm2, xmm3/m128") (:page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpunpcklbw.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000101100000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG 60 /r" :asm "VPUNPCKLBW xmm1, xmm2, xmm3/m128" :page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 src1) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 src2) (byte 8 8) dest))
   (setq dest (dpb (bit-field src1 8 8) (byte 8 16) dest))
@@ -2585,9 +2585,9 @@
   (setq dest (dpb (bit-field src1 56 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src2 56 8) (byte 8 120) dest)))
 
-(defx86 vpunpcklwd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.WIG 61 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKLWD xmm1, xmm2, xmm3/m128") (:page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpunpcklwd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000101000000000000000000000010010010000000101100001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.WIG 61 /r" :asm "VPUNPCKLWD xmm1, xmm2, xmm3/m128" :page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 src1) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 src2) (byte 16 16) dest))
   (setq dest (dpb (bit-field src1 16 16) (byte 16 32) dest))
@@ -2597,37 +2597,37 @@
   (setq dest (dpb (bit-field src1 48 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src2 48 16) (byte 16 112) dest)))
 
-(defx86 vpunpckldq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W0 62 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKLDQ xmm1, xmm2, xmm3/m128") (:page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpunpckldq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000101100010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 62 /r" :asm "VPUNPCKLDQ xmm1, xmm2, xmm3/m128" :page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src1) (byte 32 0) dest))
   (setq dest (dpb (wrap 32 src2) (byte 32 32) dest))
   (setq dest (dpb (bit-field src1 32 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src2 32 32) (byte 32 96) dest)))
 
-(defx86 vpunpcklqdq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 6C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPUNPCKLQDQ xmm1, xmm2, xmm3/m128") (:page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpunpcklqdq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101101100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 6C /r" :asm "VPUNPCKLQDQ xmm1, xmm2, xmm3/m128" :page "PUNPCKLBW/PUNPCKLWD/PUNPCKLDQ/PUNPCKLQDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src1) (byte 64 0) dest))
   (setq dest (dpb (wrap 64 src2) (byte 64 64) dest)))
 
-(defx86 vpxord.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W0 EF /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPXORD xmm1, xmm2, xmm3/m128") (:page "PXOR") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpxord.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000000111101111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W0 EF /r" :asm "VPXORD xmm1, xmm2, xmm3/m128" :page "PXOR" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logxor (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logxor (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logxor (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (logxor (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vpxorq.xmm.xmm.xmm/m128 "EVEX.128.66.0F.W1 EF /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPXORQ xmm1, xmm2, xmm3/m128") (:page "PXOR") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpxorq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000111101111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 EF /r" :asm "VPXORQ xmm1, xmm2, xmm3/m128" :page "PXOR" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (logxor (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logxor (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vshufpd.xmm.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F.W1 C6 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VSHUFPD xmm1, xmm2, xmm3/m128, imm8") (:page "SHUFPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vshufpd.xmm.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000000111000110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 C6 /r ib" :asm "VSHUFPD xmm1, xmm2, xmm3/m128, imm8" :page "SHUFPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (= (bit-at src3 0) 0)
       (setq dest (dpb (wrap 64 src1) (byte 64 0) dest))
       (setq dest (dpb (bit-field src1 64 64) (byte 64 0) dest)))
@@ -2635,9 +2635,9 @@
       (setq dest (dpb (wrap 64 src2) (byte 64 64) dest))
       (setq dest (dpb (bit-field src2 64 64) (byte 64 64) dest))))
 
-(defx86 vshufps.xmm.xmm.xmm/m128.imm8~2 "EVEX.128.0F.W0 C6 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VSHUFPS xmm1, xmm2, xmm3/m128, imm8") (:page "SHUFPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vshufps.xmm.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010000000000111000110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.0F.W0 C6 /r ib" :asm "VSHUFPS xmm1, xmm2, xmm3/m128, imm8" :page "SHUFPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (control 0) (dest% 0) (tmp 0) (tmp-dest 0) (src%% 0) (control% 0) (dest%% 0) (tmp% 0) (src%%% 0) (control%% 0) (dest%%% 0) (tmp%% 0) (src%%%% 0) (control%%% 0) (dest%%%% 0) (tmp%%% 0))
     (declare (type (unsigned-byte 128) src%) (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) tmp-dest) (type (unsigned-byte 128) src%%) (type (unsigned-byte 128) dest%%) (type (unsigned-byte 128) src%%%) (type (unsigned-byte 128) dest%%%) (type (unsigned-byte 128) src%%%%) (type (unsigned-byte 128) dest%%%%))
     (setq src% src1)
@@ -2701,133 +2701,133 @@
     (setq dest (dpb (bit-field tmp-dest 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-dest 96 32) (byte 32 96) dest))))
 
-(defx86 vsqrtpd.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 51 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VSQRTPD xmm1, xmm2/m128") (:page "SQRTPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vsqrtpd.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101010001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 51 /r" :asm "VSQRTPD xmm1, xmm2/m128" :page "SQRTPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fsqrt :f64 ((wrap 64 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp fsqrt :f64 ((bit-field src 64 64))) (byte 64 64) dest)))
 
-(defx86 vsqrtps.xmm.xmm/m128~2 "EVEX.128.0F.W0 51 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VSQRTPS xmm1, xmm2/m128") (:page "SQRTPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vsqrtps.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000101010001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 51 /r" :asm "VSQRTPS xmm1, xmm2/m128" :page "SQRTPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fsqrt :f32 ((wrap 32 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp fsqrt :f32 ((bit-field src 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp fsqrt :f32 ((bit-field src 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp fsqrt :f32 ((bit-field src 96 32))) (byte 32 96) dest)))
 
-(defx86 vsqrtsd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 51/r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSD xmm1, xmm2, xmm3{rn-sae}") (:page "SQRTSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtsd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011110000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 51/r {rn-sae}" :asm "VSQRTSD xmm1, xmm2, xmm3{rn-sae}" :page "SQRTSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f64 ((wrap 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsqrtsd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 51/r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSD xmm1, xmm2, xmm3{rd-sae}") (:page "SQRTSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtsd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011110000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 51/r {rd-sae}" :asm "VSQRTSD xmm1, xmm2, xmm3{rd-sae}" :page "SQRTSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f64 ((wrap 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsqrtsd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 51/r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSD xmm1, xmm2, xmm3{ru-sae}") (:page "SQRTSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtsd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011110000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 51/r {ru-sae}" :asm "VSQRTSD xmm1, xmm2, xmm3{ru-sae}" :page "SQRTSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f64 ((wrap 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsqrtsd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 51/r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSD xmm1, xmm2, xmm3{rz-sae}") (:page "SQRTSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtsd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011110000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 51/r {rz-sae}" :asm "VSQRTSD xmm1, xmm2, xmm3{rz-sae}" :page "SQRTSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f64 ((wrap 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsqrtss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 51 /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSS xmm1, xmm2, xmm3{rn-sae}") (:page "SQRTSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010100000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 51 /r {rn-sae}" :asm "VSQRTSS xmm1, xmm2, xmm3{rn-sae}" :page "SQRTSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f32 ((wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsqrtss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 51 /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSS xmm1, xmm2, xmm3{rd-sae}") (:page "SQRTSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010100000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 51 /r {rd-sae}" :asm "VSQRTSS xmm1, xmm2, xmm3{rd-sae}" :page "SQRTSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f32 ((wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsqrtss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 51 /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSS xmm1, xmm2, xmm3{ru-sae}") (:page "SQRTSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010100000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 51 /r {ru-sae}" :asm "VSQRTSS xmm1, xmm2, xmm3{ru-sae}" :page "SQRTSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f32 ((wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsqrtss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 51 /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSQRTSS xmm1, xmm2, xmm3{rz-sae}") (:page "SQRTSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsqrtss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010100000000101010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 51 /r {rz-sae}" :asm "VSQRTSS xmm1, xmm2, xmm3{rz-sae}" :page "SQRTSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsqrt :f32 ((wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsubpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 5C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VSUBPD xmm1, xmm2, xmm3/m128") (:page "SUBPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vsubpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 5C /r" :asm "VSUBPD xmm1, xmm2, xmm3/m128" :page "SUBPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fsub :f64 ((wrap 64 src1) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp fsub :f64 ((bit-field src1 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vsubps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 5C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VSUBPS xmm1, xmm2, xmm3/m128") (:page "SUBPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vsubps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 5C /r" :asm "VSUBPS xmm1, xmm2, xmm3/m128" :page "SUBPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp fsub :f32 ((wrap 32 src1) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp fsub :f32 ((bit-field src1 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp fsub :f32 ((bit-field src1 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp fsub :f32 ((bit-field src1 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vsubsd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 5C /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSD xmm1, xmm2, xmm3{rn-sae}") (:page "SUBSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubsd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011110000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5C /r {rn-sae}" :asm "VSUBSD xmm1, xmm2, xmm3{rn-sae}" :page "SUBSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsubsd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 5C /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSD xmm1, xmm2, xmm3{rd-sae}") (:page "SUBSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubsd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011110000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5C /r {rd-sae}" :asm "VSUBSD xmm1, xmm2, xmm3{rd-sae}" :page "SUBSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsubsd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 5C /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSD xmm1, xmm2, xmm3{ru-sae}") (:page "SUBSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubsd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011110000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5C /r {ru-sae}" :asm "VSUBSD xmm1, xmm2, xmm3{ru-sae}" :page "SUBSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsubsd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 5C /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSD xmm1, xmm2, xmm3{rz-sae}") (:page "SUBSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubsd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011110000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 5C /r {rz-sae}" :asm "VSUBSD xmm1, xmm2, xmm3{rz-sae}" :page "SUBSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f64 ((wrap 64 src1) (wrap 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vsubss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 5C /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSS xmm1, xmm2, xmm3{rn-sae}") (:page "SUBSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010100000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5C /r {rn-sae}" :asm "VSUBSS xmm1, xmm2, xmm3{rn-sae}" :page "SUBSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsubss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 5C /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSS xmm1, xmm2, xmm3{rd-sae}") (:page "SUBSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010100000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5C /r {rd-sae}" :asm "VSUBSS xmm1, xmm2, xmm3{rd-sae}" :page "SUBSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsubss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 5C /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSS xmm1, xmm2, xmm3{ru-sae}") (:page "SUBSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010100000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5C /r {ru-sae}" :asm "VSUBSS xmm1, xmm2, xmm3{ru-sae}" :page "SUBSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vsubss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 5C /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSUBSS xmm1, xmm2, xmm3{rz-sae}") (:page "SUBSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vsubss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010100000000101011100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 5C /r {rz-sae}" :asm "VSUBSS xmm1, xmm2, xmm3{rz-sae}" :page "SUBSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp fsub :f32 ((wrap 32 src1) (wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vunpckhpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 15 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VUNPCKHPD xmm1, xmm2, xmm3/m128") (:page "UNPCKHPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vunpckhpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000100010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 15 /r" :asm "VUNPCKHPD xmm1, xmm2, xmm3/m128" :page "UNPCKHPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (bit-field src1 64 64) (byte 64 0) tmp-dest))
@@ -2835,9 +2835,9 @@
     (setq dest (dpb (wrap 64 tmp-dest) (byte 64 0) dest))
     (setq dest (dpb (bit-field tmp-dest 64 64) (byte 64 64) dest))))
 
-(defx86 vunpckhps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 15 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VUNPCKHPS xmm1, xmm2, xmm3/m128") (:page "UNPCKHPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vunpckhps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000100010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 15 /r" :asm "VUNPCKHPS xmm1, xmm2, xmm3/m128" :page "UNPCKHPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (bit-field src1 64 32) (byte 32 0) tmp-dest))
@@ -2849,9 +2849,9 @@
     (setq dest (dpb (bit-field tmp-dest 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-dest 96 32) (byte 32 96) dest))))
 
-(defx86 vunpcklpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 14 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VUNPCKLPD xmm1, xmm2, xmm3/m128") (:page "UNPCKLPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vunpcklpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000100010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 14 /r" :asm "VUNPCKLPD xmm1, xmm2, xmm3/m128" :page "UNPCKLPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (wrap 64 src1) (byte 64 0) tmp-dest))
@@ -2859,9 +2859,9 @@
     (setq dest (dpb (wrap 64 tmp-dest) (byte 64 0) dest))
     (setq dest (dpb (bit-field tmp-dest 64 64) (byte 64 64) dest))))
 
-(defx86 vunpcklps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 14 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VUNPCKLPS xmm1, xmm2, xmm3/m128") (:page "UNPCKLPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vunpcklps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000100010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 14 /r" :asm "VUNPCKLPS xmm1, xmm2, xmm3/m128" :page "UNPCKLPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb (wrap 32 src1) (byte 32 0) tmp-dest))
@@ -2873,9 +2873,9 @@
     (setq dest (dpb (bit-field tmp-dest 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-dest 96 32) (byte 32 96) dest))))
 
-(defx86 valignd.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 03 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VALIGND xmm1, xmm2, xmm3/m128, imm8") (:page "VALIGND/VALIGNQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 valignd.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010010000001100000011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 03 /r ib" :asm "VALIGND xmm1, xmm2, xmm3/m128, imm8" :page "VALIGND/VALIGNQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp 0) (shift 0))
     (declare (type (unsigned-byte 256) tmp))
     (setq tmp (dpb src2 (byte 128 0) 0))
@@ -2887,9 +2887,9 @@
     (setq dest (dpb (bit-field tmp 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp 96 32) (byte 32 96) dest))))
 
-(defx86 valignq.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 03 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VALIGNQ xmm1, xmm2, xmm3/m128, imm8") (:page "VALIGND/VALIGNQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 valignq.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001100000011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 03 /r ib" :asm "VALIGNQ xmm1, xmm2, xmm3/m128, imm8" :page "VALIGND/VALIGNQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp 0) (shift 0))
     (declare (type (unsigned-byte 256) tmp))
     (setq tmp (dpb src2 (byte 128 0) 0))
@@ -2899,45 +2899,45 @@
     (setq dest (dpb (wrap 64 tmp) (byte 64 0) dest))
     (setq dest (dpb (bit-field tmp 64 64) (byte 64 64) dest))))
 
-(defx86 vblendmpd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 65 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VBLENDMPD xmm1, xmm2, xmm3/m128") (:page "VBLENDMPD/VBLENDMPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vblendmpd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001100101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 65 /r" :asm "VBLENDMPD xmm1, xmm2, xmm3/m128" :page "VBLENDMPD/VBLENDMPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src2) (byte 64 0) dest))
   (setq dest (dpb (bit-field src2 64 64) (byte 64 64) dest)))
 
-(defx86 vblendmps.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 65 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VBLENDMPS xmm1, xmm2, xmm3/m128") (:page "VBLENDMPD/VBLENDMPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vblendmps.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001100101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 65 /r" :asm "VBLENDMPS xmm1, xmm2, xmm3/m128" :page "VBLENDMPD/VBLENDMPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src2) (byte 32 0) dest))
   (setq dest (dpb (bit-field src2 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src2 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src2 96 32) (byte 32 96) dest)))
 
-(defx86 vbroadcastss.xmm.xmm/m32 "EVEX.128.66.0F38.W0 18 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
-  (:asm "VBROADCASTSS xmm1, xmm2/m32") (:page "VBROADCAST") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vbroadcastss.xmm.xmm/m32 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001000011000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
+  (:props :opcode "EVEX.128.66.0F38.W0 18 /r" :asm "VBROADCASTSS xmm1, xmm2/m32" :page "VBROADCAST" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (wrap 32 src) (byte 32 32) dest))
   (setq dest (dpb (wrap 32 src) (byte 32 64) dest))
   (setq dest (dpb (wrap 32 src) (byte 32 96) dest)))
 
-(defx86 vcompresspd.xmm/m128.xmm "EVEX.128.66.0F38.W1 8A /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VCOMPRESSPD xmm1/m128, xmm2") (:page "VCOMPRESSPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcompresspd.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001010001010"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W1 8A /r" :asm "VCOMPRESSPD xmm1/m128, xmm2" :page "VCOMPRESSPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vcompressps.xmm/m128.xmm "EVEX.128.66.0F38.W0 8A /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VCOMPRESSPS xmm1/m128, xmm2") (:page "VCOMPRESSPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcompressps.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001010001010"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 8A /r" :asm "VCOMPRESSPS xmm1/m128, xmm2" :page "VCOMPRESSPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vcvtne2ps2bf16.xmm.xmm.xmm/m128 "EVEX.128.F2.0F38.W0 72 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VCVTNE2PS2BF16 xmm1, xmm2, xmm3/m128") (:page "VCVTNE2PS2BF16") (:vlen 128) (:cpuid :avx512bf16 :avx512vl)
+(definsn x86 vcvtne2ps2bf16.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010110000001001110010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F2.0F38.W0 72 /r" :asm "VCVTNE2PS2BF16 xmm1, xmm2, xmm3/m128" :page "VCVTNE2PS2BF16" :vlen 128 :cpuid (:avx512bf16 :avx512vl))
   (setq dest (dpb (x86-fp32-to-bf16 (wrap 32 src2)) (byte 16 0) dest))
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src2 32 32)) (byte 16 16) dest))
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src2 64 32)) (byte 16 32) dest))
@@ -2947,38 +2947,38 @@
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src1 64 32)) (byte 16 96) dest))
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src1 96 32)) (byte 16 112) dest)))
 
-(defx86 vcvtneps2bf16.xmm.xmm/m128~2 "EVEX.128.F3.0F38.W0 72 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTNEPS2BF16 xmm1, xmm2/m128") (:page "VCVTNEPS2BF16") (:vlen 128) (:cpuid :avx512bf16 :avx512vl)
+(definsn x86 vcvtneps2bf16.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001001110010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F38.W0 72 /r" :asm "VCVTNEPS2BF16 xmm1, xmm2/m128" :page "VCVTNEPS2BF16" :vlen 128 :cpuid (:avx512bf16 :avx512vl))
   (setq dest (dpb (x86-fp32-to-bf16 (wrap 32 src)) (byte 16 0) dest))
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src 32 32)) (byte 16 16) dest))
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src 64 32)) (byte 16 32) dest))
   (setq dest (dpb (x86-fp32-to-bf16 (bit-field src 96 32)) (byte 16 48) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vcvtpd2qq.xmm.xmm/m128 "EVEX.128.66.0F.W1 7B /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTPD2QQ xmm1, xmm2/m128") (:page "VCVTPD2QQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtpd2qq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101111011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 7B /r" :asm "VCVTPD2QQ xmm1, xmm2/m128" :page "VCVTPD2QQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed ((wrap 64 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed ((bit-field src 64 64))) (byte 64 64) dest)))
 
-(defx86 vcvtpd2uqq.xmm.xmm/m128 "EVEX.128.66.0F.W1 79 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTPD2UQQ xmm1, xmm2/m128") (:page "VCVTPD2UQQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtpd2uqq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101111001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 79 /r" :asm "VCVTPD2UQQ xmm1, xmm2/m128" :page "VCVTPD2UQQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned ((wrap 64 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned ((bit-field src 64 64))) (byte 64 64) dest)))
 
-(defx86 vcvtph2ps.xmm.xmm/m64~2 "EVEX.128.66.0F38.W0 13 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTPH2PS xmm1, xmm2/m64") (:page "VCVTPH2PS/VCVTPH2PSX") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtph2ps.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001000010011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.W0 13 /r" :asm "VCVTPH2PS xmm1, xmm2/m64" :page "VCVTPH2PS/VCVTPH2PSX" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-cvt16 :f32 :f16 ((wrap 16 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-cvt16 :f32 :f16 ((bit-field src 16 16))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-cvt16 :f32 :f16 ((bit-field src 32 16))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-cvt16 :f32 :f16 ((bit-field src 48 16))) (byte 32 96) dest)))
 
-(defx86 vcvtps2ph.xmm/m64.xmm.imm8~2 "EVEX.128.66.0F3A.W0 1D /r ib"
-  ((dest :rm vec 128 :w :mem 64) (src1 :reg vec 128 :r) (src2 :imm imm 8 :r))
-  (:asm "VCVTPS2PH xmm1/m64, xmm2, imm8") (:page "VCVTPS2PH") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtps2ph.xmm/m64.xmm.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010010000001100011101"
+  (:operands (dest :rm vec 128 :w :mem 64) (src1 :reg vec 128 :r) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 1D /r ib" :asm "VCVTPS2PH xmm1/m64, xmm2, imm8" :page "VCVTPS2PH" :vlen 128 :cpuid (:avx512vl :avx512f))
   (if (= (bit-at src2 2) 0)
       (setq dest (dpb (x86-fp-cvt16 :f16 :f32 ((wrap 32 src1)) :rc (bit-field src2 0 2)) (byte 16 0) dest))
       (setq dest (dpb (x86-fp-cvt16 :f16 :f32 ((wrap 32 src1))) (byte 16 0) dest)))
@@ -2993,1147 +2993,1147 @@
       (setq dest (dpb (x86-fp-cvt16 :f16 :f32 ((bit-field src1 96 32))) (byte 16 48) dest)))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vcvtps2qq.xmm.xmm/m64 "EVEX.128.66.0F.W0 7B /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTPS2QQ xmm1, xmm2/m64") (:page "VCVTPS2QQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtps2qq.xmm.xmm/m64 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101111011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F.W0 7B /r" :asm "VCVTPS2QQ xmm1, xmm2/m64" :page "VCVTPS2QQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed ((wrap 32 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed ((bit-field src 32 32))) (byte 64 64) dest)))
 
-(defx86 vcvtps2udq.xmm.xmm/m128 "EVEX.128.0F.W0 79 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTPS2UDQ xmm1, xmm2/m128") (:page "VCVTPS2UDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtps2udq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000101111001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 79 /r" :asm "VCVTPS2UDQ xmm1, xmm2/m128" :page "VCVTPS2UDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned ((wrap 32 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned ((bit-field src 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned ((bit-field src 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned ((bit-field src 96 32))) (byte 32 96) dest)))
 
-(defx86 vcvtps2uqq.xmm.xmm/m64 "EVEX.128.66.0F.W0 79 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTPS2UQQ xmm1, xmm2/m64") (:page "VCVTPS2UQQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtps2uqq.xmm.xmm/m64 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101111001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F.W0 79 /r" :asm "VCVTPS2UQQ xmm1, xmm2/m64" :page "VCVTPS2UQQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned ((wrap 32 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned ((bit-field src 32 32))) (byte 64 64) dest)))
 
-(defx86 vcvtqq2pd.xmm.xmm/m128 "EVEX.128.F3.0F.W1 E6 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTQQ2PD xmm1, xmm2/m128") (:page "VCVTQQ2PD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtqq2pd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011100000000111100110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W1 E6 /r" :asm "VCVTQQ2PD xmm1, xmm2/m128" :page "VCVTQQ2PD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 64 (wrap 64 src)))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-from-int :f64 ((sext 64 (bit-field src 64 64)))) (byte 64 64) dest)))
 
-(defx86 vcvtqq2ps.xmm.xmm/m128 "EVEX.128.0F.W1 5B /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTQQ2PS xmm1, xmm2/m128") (:page "VCVTQQ2PS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtqq2ps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011000000000101011011"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W1 5B /r" :asm "VCVTQQ2PS xmm1, xmm2/m128" :page "VCVTQQ2PS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 64 (wrap 64 src)))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-from-int :f32 ((sext 64 (bit-field src 64 64)))) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vcvtsd2usi.r32.xmm.rn-sae "EVEX.LLIG.F2.0F.W0 79 /r {rn-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r32, xmm1{rn-sae}") (:page "VCVTSD2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r32.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010010110000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 79 /r {rn-sae}" :asm "VCVTSD2USI r32, xmm1{rn-sae}" :page "VCVTSD2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :unsigned :er :rne ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2usi.r32.xmm.rd-sae "EVEX.LLIG.F2.0F.W0 79 /r {rd-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r32, xmm1{rd-sae}") (:page "VCVTSD2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r32.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010010110000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 79 /r {rd-sae}" :asm "VCVTSD2USI r32, xmm1{rd-sae}" :page "VCVTSD2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :unsigned :er :rdn ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2usi.r32.xmm.ru-sae "EVEX.LLIG.F2.0F.W0 79 /r {ru-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r32, xmm1{ru-sae}") (:page "VCVTSD2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r32.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010010110000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 79 /r {ru-sae}" :asm "VCVTSD2USI r32, xmm1{ru-sae}" :page "VCVTSD2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :unsigned :er :rup ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2usi.r32.xmm.rz-sae "EVEX.LLIG.F2.0F.W0 79 /r {rz-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r32, xmm1{rz-sae}") (:page "VCVTSD2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r32.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010010110000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W0 79 /r {rz-sae}" :asm "VCVTSD2USI r32, xmm1{rz-sae}" :page "VCVTSD2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 32 :unsigned :er :rtz ((wrap 64 src))) (byte 32 0) dest)))
 
-(defx86 vcvtsd2usi.r64.xmm.rn-sae "EVEX.LLIG.F2.0F.W1 79 /r {rn-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r64, xmm1{rn-sae}") (:page "VCVTSD2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r64.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010011110000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 79 /r {rn-sae}" :asm "VCVTSD2USI r64, xmm1{rn-sae}" :page "VCVTSD2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned :er :rne ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2usi.r64.xmm.rd-sae "EVEX.LLIG.F2.0F.W1 79 /r {rd-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r64, xmm1{rd-sae}") (:page "VCVTSD2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r64.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010011110000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 79 /r {rd-sae}" :asm "VCVTSD2USI r64, xmm1{rd-sae}" :page "VCVTSD2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned :er :rdn ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2usi.r64.xmm.ru-sae "EVEX.LLIG.F2.0F.W1 79 /r {ru-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r64, xmm1{ru-sae}") (:page "VCVTSD2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r64.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010011110000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 79 /r {ru-sae}" :asm "VCVTSD2USI r64, xmm1{ru-sae}" :page "VCVTSD2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned :er :rup ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtsd2usi.r64.xmm.rz-sae "EVEX.LLIG.F2.0F.W1 79 /r {rz-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSD2USI r64, xmm1{rz-sae}") (:page "VCVTSD2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtsd2usi.r64.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010011110000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 79 /r {rz-sae}" :asm "VCVTSD2USI r64, xmm1{rz-sae}" :page "VCVTSD2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned :er :rtz ((wrap 64 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2usi.r32.xmm.rn-sae "EVEX.LLIG.F3.0F.W0 79 /r {rn-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r32, xmm1{rn-sae}") (:page "VCVTSS2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r32.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010010100000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 79 /r {rn-sae}" :asm "VCVTSS2USI r32, xmm1{rn-sae}" :page "VCVTSS2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :er :rne ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2usi.r32.xmm.rd-sae "EVEX.LLIG.F3.0F.W0 79 /r {rd-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r32, xmm1{rd-sae}") (:page "VCVTSS2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r32.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010010100000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 79 /r {rd-sae}" :asm "VCVTSS2USI r32, xmm1{rd-sae}" :page "VCVTSS2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :er :rdn ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2usi.r32.xmm.ru-sae "EVEX.LLIG.F3.0F.W0 79 /r {ru-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r32, xmm1{ru-sae}") (:page "VCVTSS2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r32.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010010100000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 79 /r {ru-sae}" :asm "VCVTSS2USI r32, xmm1{ru-sae}" :page "VCVTSS2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :er :rup ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2usi.r32.xmm.rz-sae "EVEX.LLIG.F3.0F.W0 79 /r {rz-sae}"
-  ((dest :reg gpr 32 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r32, xmm1{rz-sae}") (:page "VCVTSS2USI") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r32.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010010100000000101111001"
+  (:operands (dest :reg gpr 32 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 79 /r {rz-sae}" :asm "VCVTSS2USI r32, xmm1{rz-sae}" :page "VCVTSS2USI" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :er :rtz ((wrap 32 src))) (byte 32 0) dest)))
 
-(defx86 vcvtss2usi.r64.xmm.rn-sae "EVEX.LLIG.F3.0F.W1 79 /r {rn-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r64, xmm1{rn-sae}") (:page "VCVTSS2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r64.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 000010001001100110000000000000000000010011100000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 79 /r {rn-sae}" :asm "VCVTSS2USI r64, xmm1{rn-sae}" :page "VCVTSS2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned :er :rne ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2usi.r64.xmm.rd-sae "EVEX.LLIG.F3.0F.W1 79 /r {rd-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r64, xmm1{rd-sae}") (:page "VCVTSS2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r64.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 000010001011100110000000000000000000010011100000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 79 /r {rd-sae}" :asm "VCVTSS2USI r64, xmm1{rd-sae}" :page "VCVTSS2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned :er :rdn ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2usi.r64.xmm.ru-sae "EVEX.LLIG.F3.0F.W1 79 /r {ru-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r64, xmm1{ru-sae}") (:page "VCVTSS2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r64.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 000010001101100110000000000000000000010011100000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 79 /r {ru-sae}" :asm "VCVTSS2USI r64, xmm1{ru-sae}" :page "VCVTSS2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned :er :rup ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvtss2usi.r64.xmm.rz-sae "EVEX.LLIG.F3.0F.W1 79 /r {rz-sae}"
-  ((dest :reg gpr 64 :w) (src :rm vec 128 :r))
-  (:asm "VCVTSS2USI r64, xmm1{rz-sae}") (:page "VCVTSS2USI") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtss2usi.r64.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 000010001111100110000000000000000000010011100000000101111001"
+  (:operands (dest :reg gpr 64 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 79 /r {rz-sae}" :asm "VCVTSS2USI r64, xmm1{rz-sae}" :page "VCVTSS2USI" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned :er :rtz ((wrap 32 src))) (byte 64 0) dest)))
 
-(defx86 vcvttpd2qq.xmm.xmm/m128 "EVEX.128.66.0F.W1 7A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTTPD2QQ xmm1, xmm2/m128") (:page "VCVTTPD2QQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvttpd2qq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101111010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 7A /r" :asm "VCVTTPD2QQ xmm1, xmm2/m128" :page "VCVTTPD2QQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed :truncate ((wrap 64 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f64 64 :signed :truncate ((bit-field src 64 64))) (byte 64 64) dest)))
 
-(defx86 vcvttpd2uqq.xmm.xmm/m128 "EVEX.128.66.0F.W1 78 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTTPD2UQQ xmm1, xmm2/m128") (:page "VCVTTPD2UQQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvttpd2uqq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000000101111000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 78 /r" :asm "VCVTTPD2UQQ xmm1, xmm2/m128" :page "VCVTTPD2UQQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned :truncate ((wrap 64 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f64 64 :unsigned :truncate ((bit-field src 64 64))) (byte 64 64) dest)))
 
-(defx86 vcvttps2qq.xmm.xmm/m64 "EVEX.128.66.0F.W0 7A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTTPS2QQ xmm1, xmm2/m64") (:page "VCVTTPS2QQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvttps2qq.xmm.xmm/m64 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101111010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F.W0 7A /r" :asm "VCVTTPS2QQ xmm1, xmm2/m64" :page "VCVTTPS2QQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed :truncate ((wrap 32 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 64 :signed :truncate ((bit-field src 32 32))) (byte 64 64) dest)))
 
-(defx86 vcvttps2udq.xmm.xmm/m128 "EVEX.128.0F.W0 78 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTTPS2UDQ xmm1, xmm2/m128") (:page "VCVTTPS2UDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvttps2udq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010000000000101111000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 78 /r" :asm "VCVTTPS2UDQ xmm1, xmm2/m128" :page "VCVTTPS2UDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :truncate ((wrap 32 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :truncate ((bit-field src 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :truncate ((bit-field src 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-to-int :f32 32 :unsigned :truncate ((bit-field src 96 32))) (byte 32 96) dest)))
 
-(defx86 vcvttps2uqq.xmm.xmm/m64 "EVEX.128.66.0F.W0 78 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTTPS2UQQ xmm1, xmm2/m64") (:page "VCVTTPS2UQQ") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvttps2uqq.xmm.xmm/m64 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000000101111000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F.W0 78 /r" :asm "VCVTTPS2UQQ xmm1, xmm2/m64" :page "VCVTTPS2UQQ" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned :truncate ((wrap 32 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-to-int :f32 64 :unsigned :truncate ((bit-field src 32 32))) (byte 64 64) dest)))
 
-(defx86 vcvtudq2pd.xmm.xmm/m64 "EVEX.128.F3.0F.W0 7A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VCVTUDQ2PD xmm1, xmm2/m64") (:page "VCVTUDQ2PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtudq2pd.xmm.xmm/m64 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000000101111010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.F3.0F.W0 7A /r" :asm "VCVTUDQ2PD xmm1, xmm2/m64" :page "VCVTUDQ2PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 ((wrap 32 (wrap 32 src)))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-from-int :f64 ((wrap 32 (bit-field src 32 32)))) (byte 64 64) dest)))
 
-(defx86 vcvtudq2ps.xmm.xmm/m128 "EVEX.128.F2.0F.W0 7A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTUDQ2PS xmm1, xmm2/m128") (:page "VCVTUDQ2PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vcvtudq2ps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010110000000101111010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F2.0F.W0 7A /r" :asm "VCVTUDQ2PS xmm1, xmm2/m128" :page "VCVTUDQ2PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 (wrap 32 src)))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 (bit-field src 32 32)))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 (bit-field src 64 32)))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 (bit-field src 96 32)))) (byte 32 96) dest)))
 
-(defx86 vcvtuqq2pd.xmm.xmm/m128 "EVEX.128.F3.0F.W1 7A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTUQQ2PD xmm1, xmm2/m128") (:page "VCVTUQQ2PD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtuqq2pd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011100000000101111010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F.W1 7A /r" :asm "VCVTUQQ2PD xmm1, xmm2/m128" :page "VCVTUQQ2PD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-from-int :f64 ((wrap 64 src))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-from-int :f64 ((bit-field src 64 64))) (byte 64 64) dest)))
 
-(defx86 vcvtuqq2ps.xmm.xmm/m128 "EVEX.128.F2.0F.W1 7A /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VCVTUQQ2PS xmm1, xmm2/m128") (:page "VCVTUQQ2PS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vcvtuqq2ps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011110000000101111010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F2.0F.W1 7A /r" :asm "VCVTUQQ2PS xmm1, xmm2/m128" :page "VCVTUQQ2PS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 64 src))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-from-int :f32 ((bit-field src 64 64))) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vcvtusi2sd.xmm.xmm.r64.rn-sae "EVEX.LLIG.F2.0F.W1 7B /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SD xmm1, xmm2, r64{rn-sae}") (:page "VCVTUSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2sd.xmm.xmm.r64.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010001010001100110000000000000000000010011110000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 7B /r {rn-sae}" :asm "VCVTUSI2SD xmm1, xmm2, r64{rn-sae}" :page "VCVTUSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 (src2) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtusi2sd.xmm.xmm.r64.rd-sae "EVEX.LLIG.F2.0F.W1 7B /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SD xmm1, xmm2, r64{rd-sae}") (:page "VCVTUSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2sd.xmm.xmm.r64.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010001010011100110000000000000000000010011110000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 7B /r {rd-sae}" :asm "VCVTUSI2SD xmm1, xmm2, r64{rd-sae}" :page "VCVTUSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 (src2) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtusi2sd.xmm.xmm.r64.ru-sae "EVEX.LLIG.F2.0F.W1 7B /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SD xmm1, xmm2, r64{ru-sae}") (:page "VCVTUSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2sd.xmm.xmm.r64.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010001010101100110000000000000000000010011110000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 7B /r {ru-sae}" :asm "VCVTUSI2SD xmm1, xmm2, r64{ru-sae}" :page "VCVTUSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 (src2) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtusi2sd.xmm.xmm.r64.rz-sae "EVEX.LLIG.F2.0F.W1 7B /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SD xmm1, xmm2, r64{rz-sae}") (:page "VCVTUSI2SD") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2sd.xmm.xmm.r64.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010001010111100110000000000000000000010011110000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F2.0F.W1 7B /r {rz-sae}" :asm "VCVTUSI2SD xmm1, xmm2, r64{rz-sae}" :page "VCVTUSI2SD" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f64 (src2) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r32.rn-sae "EVEX.LLIG.F3.0F.W0 7B /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r32{rn-sae}") (:page "VCVTUSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r32.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010001010001100110000000000000000000010010100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 7B /r {rn-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r32{rn-sae}" :page "VCVTUSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r32.rd-sae "EVEX.LLIG.F3.0F.W0 7B /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r32{rd-sae}") (:page "VCVTUSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r32.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010001010011100110000000000000000000010010100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 7B /r {rd-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r32{rd-sae}" :page "VCVTUSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r32.ru-sae "EVEX.LLIG.F3.0F.W0 7B /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r32{ru-sae}") (:page "VCVTUSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r32.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010001010101100110000000000000000000010010100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 7B /r {ru-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r32{ru-sae}" :page "VCVTUSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r32.rz-sae "EVEX.LLIG.F3.0F.W0 7B /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r32{rz-sae}") (:page "VCVTUSI2SS") (:opsize 32) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r32.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010001010111100110000000000000000000010010100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 32 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W0 7B /r {rz-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r32{rz-sae}" :page "VCVTUSI2SS" :opsize 32 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 ((wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r64.rn-sae "EVEX.LLIG.F3.0F.W1 7B /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r64{rn-sae}") (:page "VCVTUSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r64.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010001010001100110000000000000000000010011100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 7B /r {rn-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r64{rn-sae}" :page "VCVTUSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 (src2) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r64.rd-sae "EVEX.LLIG.F3.0F.W1 7B /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r64{rd-sae}") (:page "VCVTUSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r64.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010001010011100110000000000000000000010011100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 7B /r {rd-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r64{rd-sae}" :page "VCVTUSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 (src2) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r64.ru-sae "EVEX.LLIG.F3.0F.W1 7B /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r64{ru-sae}") (:page "VCVTUSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r64.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010001010101100110000000000000000000010011100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 7B /r {ru-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r64{ru-sae}" :page "VCVTUSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 (src2) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vcvtusi2ss.xmm.xmm.r64.rz-sae "EVEX.LLIG.F3.0F.W1 7B /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
-  (:asm "VCVTUSI2SS xmm1, xmm2, r64{rz-sae}") (:page "VCVTUSI2SS") (:opsize 64) (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vcvtusi2ss.xmm.xmm.r64.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010001010111100110000000000000000000010011100000000101111011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm gpr 64 :r))
+  (:props :opcode "EVEX.LLIG.F3.0F.W1 7B /r {rz-sae}" :asm "VCVTUSI2SS xmm1, xmm2, r64{rz-sae}" :page "VCVTUSI2SS" :opsize 64 :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-from-int :f32 (src2) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vdpbf16ps.xmm.xmm.xmm/m128 "EVEX.128.F3.0F38.W0 52 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VDPBF16PS xmm1, xmm2, xmm3/m128") (:page "VDPBF16PS") (:vlen 128) (:cpuid :avx512bf16 :avx512vl)
+(definsn x86 vdpbf16ps.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010100000001001010010"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.F3.0F38.W0 52 /r" :asm "VDPBF16PS xmm1, xmm2, xmm3/m128" :page "VDPBF16PS" :vlen 128 :cpuid (:avx512bf16 :avx512vl))
   (setq dest (dpb (x86-dpbf16ps (wrap 32 dest) (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (x86-dpbf16ps (bit-field dest 32 32) (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-dpbf16ps (bit-field dest 64 32) (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-dpbf16ps (bit-field dest 96 32) (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vexpandpd.xmm.xmm/m128 "EVEX.128.66.0F38.W1 88 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VEXPANDPD xmm1, xmm2/m128") (:page "VEXPANDPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vexpandpd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001010001000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 88 /r" :asm "VEXPANDPD xmm1, xmm2/m128" :page "VEXPANDPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vexpandps.xmm.xmm/m128 "EVEX.128.66.0F38.W0 88 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VEXPANDPS xmm1, xmm2/m128") (:page "VEXPANDPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vexpandps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001010001000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 88 /r" :asm "VEXPANDPS xmm1, xmm2/m128" :page "VEXPANDPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vextracti32x4.xmm/m128.ymm.imm8 "EVEX.256.66.0F3A.W0 39 /r ib"
-  ((dest :rm vec 128 :w :mem 128) (src1 :reg vec 256 :r) (src2 :imm imm 8 :r))
-  (:asm "VEXTRACTI32X4 xmm1/m128, ymm2, imm8") (:page "VEXTRACTI128/VEXTRACTI32x4/VEXTRACTI64x2/VEXTRACTI32x8/VEXTRACTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512f)
+(definsn x86 vextracti32x4.xmm/m128.ymm.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010011000001100111001"
+  (:operands (dest :rm vec 128 :w :mem 128) (src1 :reg vec 256 :r) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.256.66.0F3A.W0 39 /r ib" :asm "VEXTRACTI32X4 xmm1/m128, ymm2, imm8" :page "VEXTRACTI128/VEXTRACTI32x4/VEXTRACTI64x2/VEXTRACTI32x8/VEXTRACTI64x4" :vlen 256 :cpuid (:avx512vl :avx512f))
   (cond
     ((= (bit-at src2 0) 0)
       (setq dest (dpb (wrap 128 src1) (byte 128 0) dest)))
     ((= (bit-at src2 0) 1)
       (setq dest (dpb (bit-field src1 128 128) (byte 128 0) dest)))))
 
-(defx86 vextracti64x2.xmm/m128.ymm.imm8 "EVEX.256.66.0F3A.W1 39 /r ib"
-  ((dest :rm vec 128 :w :mem 128) (src1 :reg vec 256 :r) (src2 :imm imm 8 :r))
-  (:asm "VEXTRACTI64X2 xmm1/m128, ymm2, imm8") (:page "VEXTRACTI128/VEXTRACTI32x4/VEXTRACTI64x2/VEXTRACTI32x8/VEXTRACTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vextracti64x2.xmm/m128.ymm.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010011011000001100111001"
+  (:operands (dest :rm vec 128 :w :mem 128) (src1 :reg vec 256 :r) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.256.66.0F3A.W1 39 /r ib" :asm "VEXTRACTI64X2 xmm1/m128, ymm2, imm8" :page "VEXTRACTI128/VEXTRACTI32x4/VEXTRACTI64x2/VEXTRACTI32x8/VEXTRACTI64x4" :vlen 256 :cpuid (:avx512vl :avx512dq))
   (cond
     ((= (bit-at src2 0) 0)
       (setq dest (dpb (wrap 128 src1) (byte 128 0) dest)))
     ((= (bit-at src2 0) 1)
       (setq dest (dpb (bit-field src1 128 128) (byte 128 0) dest)))))
 
-(defx86 vfixupimmpd.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 54 /r ib"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VFIXUPIMMPD xmm1, xmm2, xmm3/m128, imm8") (:page "VFIXUPIMMPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfixupimmpd.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001101010100"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 54 /r ib" :asm "VFIXUPIMMPD xmm1, xmm2, xmm3/m128, imm8" :page "VFIXUPIMMPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fixupimm :f64 (wrap 64 dest) (wrap 64 src1) (wrap 64 src2) src3) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fixupimm :f64 (bit-field dest 64 64) (bit-field src1 64 64) (bit-field src2 64 64) src3) (byte 64 64) dest)))
 
-(defx86 vfmadd132pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 98 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADD132PD xmm1, xmm2, xmm3/m128") (:page "VFMADD132PD/VFMADD213PD/VFMADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmadd132pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010011000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 98 /r" :asm "VFMADD132PD xmm1, xmm2, xmm3/m128" :page "VFMADD132PD/VFMADD213PD/VFMADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field dest 64 64) (bit-field src3 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vfmadd213pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 A8 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADD213PD xmm1, xmm2, xmm3/m128") (:page "VFMADD132PD/VFMADD213PD/VFMADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmadd213pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010101000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 A8 /r" :asm "VFMADD213PD xmm1, xmm2, xmm3/m128" :page "VFMADD132PD/VFMADD213PD/VFMADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field dest 64 64) (bit-field src3 64 64))) (byte 64 64) dest)))
 
-(defx86 vfmadd231pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 B8 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADD231PD xmm1, xmm2, xmm3/m128") (:page "VFMADD132PD/VFMADD213PD/VFMADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmadd231pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010111000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 B8 /r" :asm "VFMADD231PD xmm1, xmm2, xmm3/m128" :page "VFMADD132PD/VFMADD213PD/VFMADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field src3 64 64) (bit-field dest 64 64))) (byte 64 64) dest)))
 
-(defx86 vfmadd132ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 98 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADD132PS xmm1, xmm2, xmm3/m128") (:page "VFMADD132PS/VFMADD213PS/VFMADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmadd132ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010011000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 98 /r" :asm "VFMADD132PS xmm1, xmm2, xmm3/m128" :page "VFMADD132PS/VFMADD213PS/VFMADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 32 32) (bit-field src3 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 64 32) (bit-field src3 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 96 32) (bit-field src3 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vfmadd213ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 A8 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADD213PS xmm1, xmm2, xmm3/m128") (:page "VFMADD132PS/VFMADD213PS/VFMADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmadd213ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010101000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 A8 /r" :asm "VFMADD213PS xmm1, xmm2, xmm3/m128" :page "VFMADD132PS/VFMADD213PS/VFMADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field dest 32 32) (bit-field src3 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field dest 64 32) (bit-field src3 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field dest 96 32) (bit-field src3 96 32))) (byte 32 96) dest)))
 
-(defx86 vfmadd231ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 B8 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADD231PS xmm1, xmm2, xmm3/m128") (:page "VFMADD132PS/VFMADD213PS/VFMADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmadd231ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010111000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 B8 /r" :asm "VFMADD231PS xmm1, xmm2, xmm3/m128" :page "VFMADD132PS/VFMADD213PS/VFMADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field src3 32 32) (bit-field dest 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field src3 64 32) (bit-field dest 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field src3 96 32) (bit-field dest 96 32))) (byte 32 96) dest)))
 
-(defx86 vfmadd132sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 99 /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 99 /r {rn-sae}" :asm "VFMADD132SD xmm1, xmm2, xmm3{rn-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd132sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 99 /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 99 /r {rd-sae}" :asm "VFMADD132SD xmm1, xmm2, xmm3{rd-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd132sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 99 /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 99 /r {ru-sae}" :asm "VFMADD132SD xmm1, xmm2, xmm3{ru-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd132sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 99 /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 99 /r {rz-sae}" :asm "VFMADD132SD xmm1, xmm2, xmm3{rz-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd213sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 A9 /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 A9 /r {rn-sae}" :asm "VFMADD213SD xmm1, xmm2, xmm3{rn-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd213sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 A9 /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 A9 /r {rd-sae}" :asm "VFMADD213SD xmm1, xmm2, xmm3{rd-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd213sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 A9 /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 A9 /r {ru-sae}" :asm "VFMADD213SD xmm1, xmm2, xmm3{ru-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd213sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 A9 /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 A9 /r {rz-sae}" :asm "VFMADD213SD xmm1, xmm2, xmm3{rz-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd231sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 B9 /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 B9 /r {rn-sae}" :asm "VFMADD231SD xmm1, xmm2, xmm3{rn-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd231sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 B9 /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 B9 /r {rd-sae}" :asm "VFMADD231SD xmm1, xmm2, xmm3{rd-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd231sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 B9 /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 B9 /r {ru-sae}" :asm "VFMADD231SD xmm1, xmm2, xmm3{ru-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd231sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 B9 /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFMADD132SD/VFMADD213SD/VFMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 B9 /r {rz-sae}" :asm "VFMADD231SD xmm1, xmm2, xmm3{rz-sae}" :page "VFMADD132SD/VFMADD213SD/VFMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmadd132ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 99 /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 99 /r {rn-sae}" :asm "VFMADD132SS xmm1, xmm2, xmm3{rn-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd132ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 99 /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 99 /r {rd-sae}" :asm "VFMADD132SS xmm1, xmm2, xmm3{rd-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd132ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 99 /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 99 /r {ru-sae}" :asm "VFMADD132SS xmm1, xmm2, xmm3{ru-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd132ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 99 /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD132SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd132ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010011001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 99 /r {rz-sae}" :asm "VFMADD132SS xmm1, xmm2, xmm3{rz-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd213ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 A9 /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 A9 /r {rn-sae}" :asm "VFMADD213SS xmm1, xmm2, xmm3{rn-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd213ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 A9 /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 A9 /r {rd-sae}" :asm "VFMADD213SS xmm1, xmm2, xmm3{rd-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd213ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 A9 /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 A9 /r {ru-sae}" :asm "VFMADD213SS xmm1, xmm2, xmm3{ru-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd213ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 A9 /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD213SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd213ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010101001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 A9 /r {rz-sae}" :asm "VFMADD213SS xmm1, xmm2, xmm3{rz-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd231ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 B9 /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 B9 /r {rn-sae}" :asm "VFMADD231SS xmm1, xmm2, xmm3{rn-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd231ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 B9 /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 B9 /r {rd-sae}" :asm "VFMADD231SS xmm1, xmm2, xmm3{rd-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd231ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 B9 /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 B9 /r {ru-sae}" :asm "VFMADD231SS xmm1, xmm2, xmm3{ru-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmadd231ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 B9 /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMADD231SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFMADD132SS/VFMADD213SS/VFMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmadd231ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010111001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 B9 /r {rz-sae}" :asm "VFMADD231SS xmm1, xmm2, xmm3{rz-sae}" :page "VFMADD132SS/VFMADD213SS/VFMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmaddsub213pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 A6 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADDSUB213PD xmm1, xmm2, xmm3/m128") (:page "VFMADDSUB132PD/VFMADDSUB213PD/VFMADDSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmaddsub213pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010100110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 A6 /r" :asm "VFMADDSUB213PD xmm1, xmm2, xmm3/m128" :page "VFMADDSUB132PD/VFMADDSUB213PD/VFMADDSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field dest 64 64) (bit-field src3 64 64))) (byte 64 64) dest)))
 
-(defx86 vfmaddsub231pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 B6 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADDSUB231PD xmm1, xmm2, xmm3/m128") (:page "VFMADDSUB132PD/VFMADDSUB213PD/VFMADDSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmaddsub231pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010110110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 B6 /r" :asm "VFMADDSUB231PD xmm1, xmm2, xmm3/m128" :page "VFMADDSUB132PD/VFMADDSUB213PD/VFMADDSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field src3 64 64) (bit-field dest 64 64))) (byte 64 64) dest)))
 
-(defx86 vfmaddsub132pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 96 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADDSUB132PD xmm1, xmm2, xmm3/m128") (:page "VFMADDSUB132PD/VFMADDSUB213PD/VFMADDSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmaddsub132pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010010110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 96 /r" :asm "VFMADDSUB132PD xmm1, xmm2, xmm3/m128" :page "VFMADDSUB132PD/VFMADDSUB213PD/VFMADDSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field dest 64 64) (bit-field src3 64 64) (bit-field src2 64 64))) (byte 64 64) dest)))
 
-(defx86 vfmaddsub213ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 A6 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADDSUB213PS xmm1, xmm2, xmm3/m128") (:page "VFMADDSUB132PS/VFMADDSUB213PS/VFMADDSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmaddsub213ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010100110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 A6 /r" :asm "VFMADDSUB213PS xmm1, xmm2, xmm3/m128" :page "VFMADDSUB132PS/VFMADDSUB213PS/VFMADDSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field dest 32 32) (bit-field src3 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field dest 64 32) (bit-field src3 64 32)) :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field dest 96 32) (bit-field src3 96 32))) (byte 32 96) dest)))
 
-(defx86 vfmaddsub231ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 B6 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADDSUB231PS xmm1, xmm2, xmm3/m128") (:page "VFMADDSUB132PS/VFMADDSUB213PS/VFMADDSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmaddsub231ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010110110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 B6 /r" :asm "VFMADDSUB231PS xmm1, xmm2, xmm3/m128" :page "VFMADDSUB132PS/VFMADDSUB213PS/VFMADDSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field src3 32 32) (bit-field dest 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field src3 64 32) (bit-field dest 64 32)) :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field src3 96 32) (bit-field dest 96 32))) (byte 32 96) dest)))
 
-(defx86 vfmaddsub132ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 96 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMADDSUB132PS xmm1, xmm2, xmm3/m128") (:page "VFMADDSUB132PS/VFMADDSUB213PS/VFMADDSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmaddsub132ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010010110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 96 /r" :asm "VFMADDSUB132PS xmm1, xmm2, xmm3/m128" :page "VFMADDSUB132PS/VFMADDSUB213PS/VFMADDSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 32 32) (bit-field src3 32 32) (bit-field src2 32 32))) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 64 32) (bit-field src3 64 32) (bit-field src2 64 32)) :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 96 32) (bit-field src3 96 32) (bit-field src2 96 32))) (byte 32 96) dest)))
 
-(defx86 vfmsub132pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 9A /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUB132PD xmm1, xmm2, xmm3/m128") (:page "VFMSUB132PD/VFMSUB213PD/VFMSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsub132pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010011010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 9A /r" :asm "VFMSUB132PD xmm1, xmm2, xmm3/m128" :page "VFMSUB132PD/VFMSUB213PD/VFMSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field dest 64 64) (bit-field src3 64 64) (bit-field src2 64 64)) :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfmsub213pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 AA /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUB213PD xmm1, xmm2, xmm3/m128") (:page "VFMSUB132PD/VFMSUB213PD/VFMSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsub213pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010101010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 AA /r" :asm "VFMSUB213PD xmm1, xmm2, xmm3/m128" :page "VFMSUB132PD/VFMSUB213PD/VFMSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field dest 64 64) (bit-field src3 64 64)) :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfmsub231pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 BA /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUB231PD xmm1, xmm2, xmm3/m128") (:page "VFMSUB132PD/VFMSUB213PD/VFMSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsub231pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010111010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 BA /r" :asm "VFMSUB231PD xmm1, xmm2, xmm3/m128" :page "VFMSUB132PD/VFMSUB213PD/VFMSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field src3 64 64) (bit-field dest 64 64)) :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfmsub132ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 9A /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUB132PS xmm1, xmm2, xmm3/m128") (:page "VFMSUB132PS/VFMSUB213PS/VFMSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsub132ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010011010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 9A /r" :asm "VFMSUB132PS xmm1, xmm2, xmm3/m128" :page "VFMSUB132PS/VFMSUB213PS/VFMSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 32 32) (bit-field src3 32 32) (bit-field src2 32 32)) :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 64 32) (bit-field src3 64 32) (bit-field src2 64 32)) :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 96 32) (bit-field src3 96 32) (bit-field src2 96 32)) :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfmsub213ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 AA /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUB213PS xmm1, xmm2, xmm3/m128") (:page "VFMSUB132PS/VFMSUB213PS/VFMSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsub213ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010101010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 AA /r" :asm "VFMSUB213PS xmm1, xmm2, xmm3/m128" :page "VFMSUB132PS/VFMSUB213PS/VFMSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field dest 32 32) (bit-field src3 32 32)) :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field dest 64 32) (bit-field src3 64 32)) :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field dest 96 32) (bit-field src3 96 32)) :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfmsub231ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 BA /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUB231PS xmm1, xmm2, xmm3/m128") (:page "VFMSUB132PS/VFMSUB213PS/VFMSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsub231ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010111010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 BA /r" :asm "VFMSUB231PS xmm1, xmm2, xmm3/m128" :page "VFMSUB132PS/VFMSUB213PS/VFMSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field src3 32 32) (bit-field dest 32 32)) :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field src3 64 32) (bit-field dest 64 32)) :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field src3 96 32) (bit-field dest 96 32)) :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfmsub132sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 9B /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9B /r {rn-sae}" :asm "VFMSUB132SD xmm1, xmm2, xmm3{rn-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-addend :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub132sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 9B /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9B /r {rd-sae}" :asm "VFMSUB132SD xmm1, xmm2, xmm3{rd-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-addend :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub132sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 9B /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9B /r {ru-sae}" :asm "VFMSUB132SD xmm1, xmm2, xmm3{ru-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-addend :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub132sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 9B /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9B /r {rz-sae}" :asm "VFMSUB132SD xmm1, xmm2, xmm3{rz-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-addend :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub213sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 AB /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AB /r {rn-sae}" :asm "VFMSUB213SD xmm1, xmm2, xmm3{rn-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-addend :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub213sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 AB /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AB /r {rd-sae}" :asm "VFMSUB213SD xmm1, xmm2, xmm3{rd-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-addend :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub213sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 AB /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AB /r {ru-sae}" :asm "VFMSUB213SD xmm1, xmm2, xmm3{ru-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-addend :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub213sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 AB /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AB /r {rz-sae}" :asm "VFMSUB213SD xmm1, xmm2, xmm3{rz-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-addend :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub231sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 BB /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BB /r {rn-sae}" :asm "VFMSUB231SD xmm1, xmm2, xmm3{rn-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-addend :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub231sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 BB /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BB /r {rd-sae}" :asm "VFMSUB231SD xmm1, xmm2, xmm3{rd-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-addend :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub231sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 BB /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BB /r {ru-sae}" :asm "VFMSUB231SD xmm1, xmm2, xmm3{ru-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-addend :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub231sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 BB /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BB /r {rz-sae}" :asm "VFMSUB231SD xmm1, xmm2, xmm3{rz-sae}" :page "VFMSUB132SD/VFMSUB213SD/VFMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-addend :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfmsub132ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 9B /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9B /r {rn-sae}" :asm "VFMSUB132SS xmm1, xmm2, xmm3{rn-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-addend :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub132ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 9B /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9B /r {rd-sae}" :asm "VFMSUB132SS xmm1, xmm2, xmm3{rd-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-addend :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub132ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 9B /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9B /r {ru-sae}" :asm "VFMSUB132SS xmm1, xmm2, xmm3{ru-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-addend :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub132ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 9B /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB132SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub132ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010011011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9B /r {rz-sae}" :asm "VFMSUB132SS xmm1, xmm2, xmm3{rz-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-addend :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub213ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 AB /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AB /r {rn-sae}" :asm "VFMSUB213SS xmm1, xmm2, xmm3{rn-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-addend :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub213ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 AB /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AB /r {rd-sae}" :asm "VFMSUB213SS xmm1, xmm2, xmm3{rd-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-addend :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub213ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 AB /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AB /r {ru-sae}" :asm "VFMSUB213SS xmm1, xmm2, xmm3{ru-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-addend :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub213ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 AB /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB213SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub213ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010101011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AB /r {rz-sae}" :asm "VFMSUB213SS xmm1, xmm2, xmm3{rz-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-addend :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub231ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 BB /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BB /r {rn-sae}" :asm "VFMSUB231SS xmm1, xmm2, xmm3{rn-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-addend :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub231ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 BB /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BB /r {rd-sae}" :asm "VFMSUB231SS xmm1, xmm2, xmm3{rd-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-addend :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub231ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 BB /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BB /r {ru-sae}" :asm "VFMSUB231SS xmm1, xmm2, xmm3{ru-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-addend :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsub231ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 BB /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFMSUB231SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfmsub231ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010111011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BB /r {rz-sae}" :asm "VFMSUB231SS xmm1, xmm2, xmm3{rz-sae}" :page "VFMSUB132SS/VFMSUB213SS/VFMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-addend :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfmsubadd132pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 97 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUBADD132PD xmm1, xmm2, xmm3/m128") (:page "VFMSUBADD132PD/VFMSUBADD213PD/VFMSUBADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsubadd132pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010010111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 97 /r" :asm "VFMSUBADD132PD xmm1, xmm2, xmm3/m128" :page "VFMSUBADD132PD/VFMSUBADD213PD/VFMSUBADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field dest 64 64) (bit-field src3 64 64) (bit-field src2 64 64)) :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfmsubadd213pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 A7 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUBADD213PD xmm1, xmm2, xmm3/m128") (:page "VFMSUBADD132PD/VFMSUBADD213PD/VFMSUBADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsubadd213pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010100111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 A7 /r" :asm "VFMSUBADD213PD xmm1, xmm2, xmm3/m128" :page "VFMSUBADD132PD/VFMSUBADD213PD/VFMSUBADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field dest 64 64) (bit-field src3 64 64)) :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfmsubadd231pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 B7 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUBADD231PD xmm1, xmm2, xmm3/m128") (:page "VFMSUBADD132PD/VFMSUBADD213PD/VFMSUBADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsubadd231pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010110111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 B7 /r" :asm "VFMSUBADD231PD xmm1, xmm2, xmm3/m128" :page "VFMSUBADD132PD/VFMSUBADD213PD/VFMSUBADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest))) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field src3 64 64) (bit-field dest 64 64)) :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfmsubadd132ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 97 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUBADD132PS xmm1, xmm2, xmm3/m128") (:page "VFMSUBADD132PS/VFMSUBADD213PS/VFMSUBADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsubadd132ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010010111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 97 /r" :asm "VFMSUBADD132PS xmm1, xmm2, xmm3/m128" :page "VFMSUBADD132PS/VFMSUBADD213PS/VFMSUBADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 32 32) (bit-field src3 32 32) (bit-field src2 32 32)) :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 64 32) (bit-field src3 64 32) (bit-field src2 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 96 32) (bit-field src3 96 32) (bit-field src2 96 32)) :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfmsubadd213ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 A7 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUBADD213PS xmm1, xmm2, xmm3/m128") (:page "VFMSUBADD132PS/VFMSUBADD213PS/VFMSUBADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsubadd213ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010100111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 A7 /r" :asm "VFMSUBADD213PS xmm1, xmm2, xmm3/m128" :page "VFMSUBADD132PS/VFMSUBADD213PS/VFMSUBADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field dest 32 32) (bit-field src3 32 32)) :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field dest 64 32) (bit-field src3 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field dest 96 32) (bit-field src3 96 32)) :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfmsubadd231ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 B7 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFMSUBADD231PS xmm1, xmm2, xmm3/m128") (:page "VFMSUBADD132PS/VFMSUBADD213PS/VFMSUBADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfmsubadd231ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010110111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 B7 /r" :asm "VFMSUBADD231PS xmm1, xmm2, xmm3/m128" :page "VFMSUBADD132PS/VFMSUBADD213PS/VFMSUBADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest))) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field src3 32 32) (bit-field dest 32 32)) :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field src3 64 32) (bit-field dest 64 32))) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field src3 96 32) (bit-field dest 96 32)) :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfnmadd132pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 9C /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMADD132PD xmm0, xmm1, xmm2/m128") (:page "VFNMADD132PD/VFNMADD213PD/VFNMADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmadd132pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010011100"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 9C /r" :asm "VFNMADD132PD xmm0, xmm1, xmm2/m128" :page "VFNMADD132PD/VFNMADD213PD/VFNMADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field dest 64 64) (bit-field src3 64 64) (bit-field src2 64 64)) :negate-product) (byte 64 64) dest)))
 
-(defx86 vfnmadd213pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 AC /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMADD213PD xmm1, xmm2, xmm3/m128") (:page "VFNMADD132PD/VFNMADD213PD/VFNMADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmadd213pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010101100"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 AC /r" :asm "VFNMADD213PD xmm1, xmm2, xmm3/m128" :page "VFNMADD132PD/VFNMADD213PD/VFNMADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field dest 64 64) (bit-field src3 64 64)) :negate-product) (byte 64 64) dest)))
 
-(defx86 vfnmadd231pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 BC /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMADD231PD xmm1, xmm2, xmm3/m128") (:page "VFNMADD132PD/VFNMADD213PD/VFNMADD231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmadd231pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010111100"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 BC /r" :asm "VFNMADD231PD xmm1, xmm2, xmm3/m128" :page "VFNMADD132PD/VFNMADD213PD/VFNMADD231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field src3 64 64) (bit-field dest 64 64)) :negate-product) (byte 64 64) dest)))
 
-(defx86 vfnmadd132ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 9C /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMADD132PS xmm1, xmm2, xmm3/m128") (:page "VFNMADD132PS/VFNMADD213PS/VFNMADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmadd132ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010011100"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 9C /r" :asm "VFNMADD132PS xmm1, xmm2, xmm3/m128" :page "VFNMADD132PS/VFNMADD213PS/VFNMADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 32 32) (bit-field src3 32 32) (bit-field src2 32 32)) :negate-product) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 64 32) (bit-field src3 64 32) (bit-field src2 64 32)) :negate-product) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 96 32) (bit-field src3 96 32) (bit-field src2 96 32)) :negate-product) (byte 32 96) dest)))
 
-(defx86 vfnmadd213ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 AC /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMADD213PS xmm1, xmm2, xmm3/m128") (:page "VFNMADD132PS/VFNMADD213PS/VFNMADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmadd213ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010101100"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 AC /r" :asm "VFNMADD213PS xmm1, xmm2, xmm3/m128" :page "VFNMADD132PS/VFNMADD213PS/VFNMADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field dest 32 32) (bit-field src3 32 32)) :negate-product) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field dest 64 32) (bit-field src3 64 32)) :negate-product) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field dest 96 32) (bit-field src3 96 32)) :negate-product) (byte 32 96) dest)))
 
-(defx86 vfnmadd231ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 BC /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMADD231PS xmm1, xmm2, xmm3/m128") (:page "VFNMADD132PS/VFNMADD213PS/VFNMADD231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmadd231ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010111100"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 BC /r" :asm "VFNMADD231PS xmm1, xmm2, xmm3/m128" :page "VFNMADD132PS/VFNMADD213PS/VFNMADD231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field src3 32 32) (bit-field dest 32 32)) :negate-product) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field src3 64 32) (bit-field dest 64 32)) :negate-product) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field src3 96 32) (bit-field dest 96 32)) :negate-product) (byte 32 96) dest)))
 
-(defx86 vfnmadd132sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 9D /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9D /r {rn-sae}" :asm "VFNMADD132SD xmm1, xmm2, xmm3{rn-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd132sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 9D /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9D /r {rd-sae}" :asm "VFNMADD132SD xmm1, xmm2, xmm3{rd-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd132sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 9D /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9D /r {ru-sae}" :asm "VFNMADD132SD xmm1, xmm2, xmm3{ru-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd132sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 9D /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9D /r {rz-sae}" :asm "VFNMADD132SD xmm1, xmm2, xmm3{rz-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd213sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 AD /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AD /r {rn-sae}" :asm "VFNMADD213SD xmm1, xmm2, xmm3{rn-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd213sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 AD /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AD /r {rd-sae}" :asm "VFNMADD213SD xmm1, xmm2, xmm3{rd-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd213sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 AD /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AD /r {ru-sae}" :asm "VFNMADD213SD xmm1, xmm2, xmm3{ru-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd213sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 AD /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AD /r {rz-sae}" :asm "VFNMADD213SD xmm1, xmm2, xmm3{rz-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd231sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 BD /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BD /r {rn-sae}" :asm "VFNMADD231SD xmm1, xmm2, xmm3{rn-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd231sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 BD /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BD /r {rd-sae}" :asm "VFNMADD231SD xmm1, xmm2, xmm3{rd-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd231sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 BD /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BD /r {ru-sae}" :asm "VFNMADD231SD xmm1, xmm2, xmm3{ru-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd231sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 BD /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BD /r {rz-sae}" :asm "VFNMADD231SD xmm1, xmm2, xmm3{rz-sae}" :page "VFNMADD132SD/VFNMADD213SD/VFNMADD231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmadd132ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 9D /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9D /r {rn-sae}" :asm "VFNMADD132SS xmm1, xmm2, xmm3{rn-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd132ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 9D /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9D /r {rd-sae}" :asm "VFNMADD132SS xmm1, xmm2, xmm3{rd-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd132ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 9D /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9D /r {ru-sae}" :asm "VFNMADD132SS xmm1, xmm2, xmm3{ru-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd132ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 9D /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD132SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd132ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010011101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9D /r {rz-sae}" :asm "VFNMADD132SS xmm1, xmm2, xmm3{rz-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd213ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 AD /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AD /r {rn-sae}" :asm "VFNMADD213SS xmm1, xmm2, xmm3{rn-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd213ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 AD /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AD /r {rd-sae}" :asm "VFNMADD213SS xmm1, xmm2, xmm3{rd-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd213ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 AD /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AD /r {ru-sae}" :asm "VFNMADD213SS xmm1, xmm2, xmm3{ru-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd213ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 AD /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD213SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd213ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010101101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AD /r {rz-sae}" :asm "VFNMADD213SS xmm1, xmm2, xmm3{rz-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd231ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 BD /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BD /r {rn-sae}" :asm "VFNMADD231SS xmm1, xmm2, xmm3{rn-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd231ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 BD /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BD /r {rd-sae}" :asm "VFNMADD231SS xmm1, xmm2, xmm3{rd-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd231ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 BD /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BD /r {ru-sae}" :asm "VFNMADD231SS xmm1, xmm2, xmm3{ru-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmadd231ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 BD /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMADD231SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmadd231ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010111101"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BD /r {rz-sae}" :asm "VFNMADD231SS xmm1, xmm2, xmm3{rz-sae}" :page "VFNMADD132SS/VFNMADD213SS/VFNMADD231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub132pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 9E /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMSUB132PD xmm1, xmm2, xmm3/m128") (:page "VFNMSUB132PD/VFNMSUB213PD/VFNMSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmsub132pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010011110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 9E /r" :asm "VFNMSUB132PD xmm1, xmm2, xmm3/m128" :page "VFNMSUB132PD/VFNMSUB213PD/VFNMSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field dest 64 64) (bit-field src3 64 64) (bit-field src2 64 64)) :negate-product :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfnmsub213pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 AE /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMSUB213PD xmm1, xmm2, xmm3/m128") (:page "VFNMSUB132PD/VFNMSUB213PD/VFNMSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmsub213pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010101110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 AE /r" :asm "VFNMSUB213PD xmm1, xmm2, xmm3/m128" :page "VFNMSUB132PD/VFNMSUB213PD/VFNMSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field dest 64 64) (bit-field src3 64 64)) :negate-product :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfnmsub231pd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 BE /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMSUB231PD xmm1, xmm2, xmm3/m128") (:page "VFNMSUB132PD/VFNMSUB213PD/VFNMSUB231PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmsub231pd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010111110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 BE /r" :asm "VFNMSUB231PD xmm1, xmm2, xmm3/m128" :page "VFNMSUB132PD/VFNMSUB213PD/VFNMSUB231PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :negate-addend) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-fma :f64 ((bit-field src2 64 64) (bit-field src3 64 64) (bit-field dest 64 64)) :negate-product :negate-addend) (byte 64 64) dest)))
 
-(defx86 vfnmsub132ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 9E /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMSUB132PS xmm1, xmm2, xmm3/m128") (:page "VFNMSUB132PS/VFNMSUB213PS/VFNMSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmsub132ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010011110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 9E /r" :asm "VFNMSUB132PS xmm1, xmm2, xmm3/m128" :page "VFNMSUB132PS/VFNMSUB213PS/VFNMSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 32 32) (bit-field src3 32 32) (bit-field src2 32 32)) :negate-product :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 64 32) (bit-field src3 64 32) (bit-field src2 64 32)) :negate-product :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field dest 96 32) (bit-field src3 96 32) (bit-field src2 96 32)) :negate-product :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfnmsub213ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 AE /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMSUB213PS xmm1, xmm2, xmm3/m128") (:page "VFNMSUB132PS/VFNMSUB213PS/VFNMSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmsub213ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010101110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 AE /r" :asm "VFNMSUB213PS xmm1, xmm2, xmm3/m128" :page "VFNMSUB132PS/VFNMSUB213PS/VFNMSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field dest 32 32) (bit-field src3 32 32)) :negate-product :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field dest 64 32) (bit-field src3 64 32)) :negate-product :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field dest 96 32) (bit-field src3 96 32)) :negate-product :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfnmsub231ps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 BE /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VFNMSUB231PS xmm1, xmm2, xmm3/m128") (:page "VFNMSUB132PS/VFNMSUB213PS/VFNMSUB231PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vfnmsub231ps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010111110"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 BE /r" :asm "VFNMSUB231PS xmm1, xmm2, xmm3/m128" :page "VFNMSUB132PS/VFNMSUB213PS/VFNMSUB231PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :negate-addend) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 32 32) (bit-field src3 32 32) (bit-field dest 32 32)) :negate-product :negate-addend) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 64 32) (bit-field src3 64 32) (bit-field dest 64 32)) :negate-product :negate-addend) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-fma :f32 ((bit-field src2 96 32) (bit-field src3 96 32) (bit-field dest 96 32)) :negate-product :negate-addend) (byte 32 96) dest)))
 
-(defx86 vfnmsub132sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 9F /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9F /r {rn-sae}" :asm "VFNMSUB132SD xmm1, xmm2, xmm3{rn-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :negate-addend :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub132sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 9F /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9F /r {rd-sae}" :asm "VFNMSUB132SD xmm1, xmm2, xmm3{rd-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :negate-addend :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub132sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 9F /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9F /r {ru-sae}" :asm "VFNMSUB132SD xmm1, xmm2, xmm3{ru-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :negate-addend :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub132sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 9F /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 9F /r {rz-sae}" :asm "VFNMSUB132SD xmm1, xmm2, xmm3{rz-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 dest) (wrap 64 src3) (wrap 64 src2)) :negate-product :negate-addend :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub213sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 AF /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AF /r {rn-sae}" :asm "VFNMSUB213SD xmm1, xmm2, xmm3{rn-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :negate-addend :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub213sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 AF /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AF /r {rd-sae}" :asm "VFNMSUB213SD xmm1, xmm2, xmm3{rd-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :negate-addend :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub213sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 AF /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AF /r {ru-sae}" :asm "VFNMSUB213SD xmm1, xmm2, xmm3{ru-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :negate-addend :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub213sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 AF /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 AF /r {rz-sae}" :asm "VFNMSUB213SD xmm1, xmm2, xmm3{rz-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 dest) (wrap 64 src3)) :negate-product :negate-addend :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub231sd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 BF /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SD xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231sd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BF /r {rn-sae}" :asm "VFNMSUB231SD xmm1, xmm2, xmm3{rn-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :negate-addend :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub231sd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 BF /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SD xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231sd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BF /r {rd-sae}" :asm "VFNMSUB231SD xmm1, xmm2, xmm3{rd-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :negate-addend :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub231sd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 BF /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SD xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231sd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BF /r {ru-sae}" :asm "VFNMSUB231SD xmm1, xmm2, xmm3{ru-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :negate-addend :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub231sd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 BF /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SD xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231sd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 BF /r {rz-sae}" :asm "VFNMSUB231SD xmm1, xmm2, xmm3{rz-sae}" :page "VFNMSUB132SD/VFNMSUB213SD/VFNMSUB231SD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f64 ((wrap 64 src2) (wrap 64 src3) (wrap 64 dest)) :negate-product :negate-addend :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field dest 64 64) (byte 64 64) dest)))
 
-(defx86 vfnmsub132ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 9F /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9F /r {rn-sae}" :asm "VFNMSUB132SS xmm1, xmm2, xmm3{rn-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :negate-addend :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub132ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 9F /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9F /r {rd-sae}" :asm "VFNMSUB132SS xmm1, xmm2, xmm3{rd-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :negate-addend :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub132ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 9F /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9F /r {ru-sae}" :asm "VFNMSUB132SS xmm1, xmm2, xmm3{ru-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :negate-addend :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub132ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 9F /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB132SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub132ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010011111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 9F /r {rz-sae}" :asm "VFNMSUB132SS xmm1, xmm2, xmm3{rz-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 dest) (wrap 32 src3) (wrap 32 src2)) :negate-product :negate-addend :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub213ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 AF /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AF /r {rn-sae}" :asm "VFNMSUB213SS xmm1, xmm2, xmm3{rn-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :negate-addend :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub213ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 AF /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AF /r {rd-sae}" :asm "VFNMSUB213SS xmm1, xmm2, xmm3{rd-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :negate-addend :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub213ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 AF /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AF /r {ru-sae}" :asm "VFNMSUB213SS xmm1, xmm2, xmm3{ru-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :negate-addend :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub213ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 AF /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB213SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub213ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010101111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 AF /r {rz-sae}" :asm "VFNMSUB213SS xmm1, xmm2, xmm3{rz-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 dest) (wrap 32 src3)) :negate-product :negate-addend :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub231ss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 BF /r {rn-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SS xmm1, xmm2, xmm3{rn-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231ss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BF /r {rn-sae}" :asm "VFNMSUB231SS xmm1, xmm2, xmm3{rn-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :negate-addend :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub231ss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 BF /r {rd-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SS xmm1, xmm2, xmm3{rd-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231ss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BF /r {rd-sae}" :asm "VFNMSUB231SS xmm1, xmm2, xmm3{rd-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :negate-addend :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub231ss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 BF /r {ru-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SS xmm1, xmm2, xmm3{ru-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231ss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BF /r {ru-sae}" :asm "VFNMSUB231SS xmm1, xmm2, xmm3{ru-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :negate-addend :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vfnmsub231ss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 BF /r {rz-sae}"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
-  (:asm "VFNMSUB231SS xmm1, xmm2, xmm3{rz-sae}") (:page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vfnmsub231ss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001010111111"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 BF /r {rz-sae}" :asm "VFNMSUB231SS xmm1, xmm2, xmm3{rz-sae}" :page "VFNMSUB132SS/VFNMSUB213SS/VFNMSUB231SS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-fma :f32 ((wrap 32 src2) (wrap 32 src3) (wrap 32 dest)) :negate-product :negate-addend :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field dest 32 96) (byte 96 32) dest)))
 
-(defx86 vgetexppd.xmm.xmm/m128 "EVEX.128.66.0F38.W1 42 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VGETEXPPD xmm1, xmm2/m128") (:page "VGETEXPPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vgetexppd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001000010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 42 /r" :asm "VGETEXPPD xmm1, xmm2/m128" :page "VGETEXPPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-getexp :f64 (wrap 64 src)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-getexp :f64 (bit-field src 64 64)) (byte 64 64) dest)))
 
-(defx86 vgetexpps.xmm.xmm/m128 "EVEX.128.66.0F38.W0 42 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VGETEXPPS xmm1, xmm2/m128") (:page "VGETEXPPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vgetexpps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001000010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 42 /r" :asm "VGETEXPPS xmm1, xmm2/m128" :page "VGETEXPPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-getexp :f32 (wrap 32 src)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-getexp :f32 (bit-field src 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-getexp :f32 (bit-field src 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-getexp :f32 (bit-field src 96 32)) (byte 32 96) dest)))
 
-(defx86 vgetmantpd.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 26 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VGETMANTPD xmm1, xmm2/m128, imm8") (:page "VGETMANTPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vgetmantpd.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010011010000001100100110"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 26 /r ib" :asm "VGETMANTPD xmm1, xmm2/m128, imm8" :page "VGETMANTPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-getmant :f64 src2 (wrap 64 src1)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-getmant :f64 src2 (bit-field src1 64 64)) (byte 64 64) dest)))
 
-(defx86 vgetmantph.xmm.xmm/m128.imm8 "EVEX.128.NP.0F3A.W0 26 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VGETMANTPH xmm1, xmm2/m128, imm8") (:page "VGETMANTPH") (:vlen 128) (:cpuid :avx512fp16 :avx512vl)
+(definsn x86 vgetmantph.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010000000001100100110"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.NP.0F3A.W0 26 /r ib" :asm "VGETMANTPH xmm1, xmm2/m128, imm8" :page "VGETMANTPH" :vlen 128 :cpuid (:avx512fp16 :avx512vl))
   (setq dest (dpb (x86-fp-getmant :f16 src2 (wrap 16 src1)) (byte 16 0) dest))
   (setq dest (dpb (x86-fp-getmant :f16 src2 (bit-field src1 16 16)) (byte 16 16) dest))
   (setq dest (dpb (x86-fp-getmant :f16 src2 (bit-field src1 32 16)) (byte 16 32) dest))
@@ -4143,17 +4143,17 @@
   (setq dest (dpb (x86-fp-getmant :f16 src2 (bit-field src1 96 16)) (byte 16 96) dest))
   (setq dest (dpb (x86-fp-getmant :f16 src2 (bit-field src1 112 16)) (byte 16 112) dest)))
 
-(defx86 vgetmantps.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 26 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VGETMANTPS xmm1, xmm2/m128, imm8") (:page "VGETMANTPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vgetmantps.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010010000001100100110"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 26 /r ib" :asm "VGETMANTPS xmm1, xmm2/m128, imm8" :page "VGETMANTPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-getmant :f32 src2 (wrap 32 src1)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-getmant :f32 src2 (bit-field src1 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-getmant :f32 src2 (bit-field src1 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-getmant :f32 src2 (bit-field src1 96 32)) (byte 32 96) dest)))
 
-(defx86 vinserti32x4.ymm.ymm.xmm/m128.imm8 "EVEX.256.66.0F3A.W0 38 /r ib"
-  ((dest :reg vec 256 :w) (src1 :vvvv vec 256 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VINSERTI32X4 ymm1, ymm2, xmm3/m128, imm8") (:page "VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512f)
+(definsn x86 vinserti32x4.ymm.ymm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010011000001100111000"
+  (:operands (dest :reg vec 256 :w) (src1 :vvvv vec 256 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.256.66.0F3A.W0 38 /r ib" :asm "VINSERTI32X4 ymm1, ymm2, xmm3/m128, imm8" :page "VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4" :vlen 256 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (declare (type (unsigned-byte 256) temp))
     (setq temp (dpb src1 (byte 256 0) temp))
@@ -4164,9 +4164,9 @@
         (setq temp (dpb src2 (byte 128 128) temp))))
     (setq dest temp)))
 
-(defx86 vinserti64x2.ymm.ymm.xmm/m128.imm8 "EVEX.256.66.0F3A.W1 38 /r ib"
-  ((dest :reg vec 256 :w) (src1 :vvvv vec 256 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VINSERTI64X2 ymm1, ymm2, xmm3/m128, imm8") (:page "VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4") (:vlen 256) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vinserti64x2.ymm.ymm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011011000001100111000"
+  (:operands (dest :reg vec 256 :w) (src1 :vvvv vec 256 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.256.66.0F3A.W1 38 /r ib" :asm "VINSERTI64X2 ymm1, ymm2, xmm3/m128, imm8" :page "VINSERTI128/VINSERTI32x4/VINSERTI64x2/VINSERTI32x8/VINSERTI64x4" :vlen 256 :cpuid (:avx512vl :avx512dq))
   (let ((temp 0))
     (declare (type (unsigned-byte 256) temp))
     (setq temp (dpb src1 (byte 256 0) temp))
@@ -4177,9 +4177,9 @@
         (setq temp (dpb src2 (byte 128 128) temp))))
     (setq dest temp)))
 
-(defx86 vpblendmb.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 66 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPBLENDMB xmm1, xmm2, xmm3/m128") (:page "VPBLENDMB/VPBLENDMW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpblendmb.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001100110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 66 /r" :asm "VPBLENDMB xmm1, xmm2, xmm3/m128" :page "VPBLENDMB/VPBLENDMW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 src2) (byte 8 0) dest))
   (setq dest (dpb (bit-field src2 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src2 16 8) (byte 8 16) dest))
@@ -4197,9 +4197,9 @@
   (setq dest (dpb (bit-field src2 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src2 120 8) (byte 8 120) dest)))
 
-(defx86 vpblendmw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 66 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPBLENDMW xmm1, xmm2, xmm3/m128") (:page "VPBLENDMB/VPBLENDMW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpblendmw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001100110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 66 /r" :asm "VPBLENDMW xmm1, xmm2, xmm3/m128" :page "VPBLENDMB/VPBLENDMW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 src2) (byte 16 0) dest))
   (setq dest (dpb (bit-field src2 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src2 32 16) (byte 16 32) dest))
@@ -4209,23 +4209,23 @@
   (setq dest (dpb (bit-field src2 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src2 112 16) (byte 16 112) dest)))
 
-(defx86 vpblendmd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 64 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPBLENDMD xmm1, xmm2, xmm3/m128") (:page "VPBLENDMD/VPBLENDMQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpblendmd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001100100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 64 /r" :asm "VPBLENDMD xmm1, xmm2, xmm3/m128" :page "VPBLENDMD/VPBLENDMQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src2) (byte 32 0) dest))
   (setq dest (dpb (bit-field src2 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src2 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src2 96 32) (byte 32 96) dest)))
 
-(defx86 vpblendmq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 64 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPBLENDMQ xmm1, xmm2, xmm3/m128") (:page "VPBLENDMD/VPBLENDMQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpblendmq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001100100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 64 /r" :asm "VPBLENDMQ xmm1, xmm2, xmm3/m128" :page "VPBLENDMD/VPBLENDMQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src2) (byte 64 0) dest))
   (setq dest (dpb (bit-field src2 64 64) (byte 64 64) dest)))
 
-(defx86 vpbroadcastb.xmm.xmm/m8~2 "EVEX.128.66.0F38.W0 78 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 8))
-  (:asm "VPBROADCASTB xmm1, xmm2/m8") (:page "VPBROADCAST") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpbroadcastb.xmm.xmm/m8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001111000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 8))
+  (:props :opcode "EVEX.128.66.0F38.W0 78 /r" :asm "VPBROADCASTB xmm1, xmm2/m8" :page "VPBROADCAST" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp (wrap 8 src))
     (setq dest (dpb temp (byte 8 0) dest))
@@ -4245,9 +4245,9 @@
     (setq dest (dpb temp (byte 8 112) dest))
     (setq dest (dpb temp (byte 8 120) dest))))
 
-(defx86 vpbroadcastw.xmm.xmm/m16~2 "EVEX.128.66.0F38.W0 79 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 16))
-  (:asm "VPBROADCASTW xmm1, xmm2/m16") (:page "VPBROADCAST") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpbroadcastw.xmm.xmm/m16~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001111001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 16))
+  (:props :opcode "EVEX.128.66.0F38.W0 79 /r" :asm "VPBROADCASTW xmm1, xmm2/m16" :page "VPBROADCAST" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((temp 0))
     (setq temp (wrap 16 src))
     (setq dest (dpb temp (byte 16 0) dest))
@@ -4259,9 +4259,9 @@
     (setq dest (dpb temp (byte 16 96) dest))
     (setq dest (dpb temp (byte 16 112) dest))))
 
-(defx86 vpbroadcastd.xmm.xmm/m32~2 "EVEX.128.66.0F38.W0 58 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
-  (:asm "VPBROADCASTD xmm1, xmm2/m32") (:page "VPBROADCAST") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpbroadcastd.xmm.xmm/m32~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001011000"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 32))
+  (:props :opcode "EVEX.128.66.0F38.W0 58 /r" :asm "VPBROADCASTD xmm1, xmm2/m32" :page "VPBROADCAST" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (setq temp (wrap 32 src))
     (setq dest (dpb temp (byte 32 0) dest))
@@ -4269,25 +4269,25 @@
     (setq dest (dpb temp (byte 32 64) dest))
     (setq dest (dpb temp (byte 32 96) dest))))
 
-(defx86 vpbroadcastq.xmm.xmm/m64~2 "EVEX.128.66.0F38.W1 59 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VPBROADCASTQ xmm1, xmm2/m64") (:page "VPBROADCAST") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpbroadcastq.xmm.xmm/m64~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001011001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.W1 59 /r" :asm "VPBROADCASTQ xmm1, xmm2/m64" :page "VPBROADCAST" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((temp 0))
     (setq temp (wrap 64 src))
     (setq dest (dpb temp (byte 64 0) dest))
     (setq dest (dpb temp (byte 64 64) dest))))
 
-(defx86 vbroadcasti32x2.xmm.xmm/m64 "EVEX.128.66.0F38.W0 59 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
-  (:asm "VBROADCASTI32x2 xmm1, xmm2/m64") (:page "VPBROADCAST") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vbroadcasti32x2.xmm.xmm/m64 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001011001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 64))
+  (:props :opcode "EVEX.128.66.0F38.W0 59 /r" :asm "VBROADCASTI32x2 xmm1, xmm2/m64" :page "VPBROADCAST" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (let ((temp 0))
     (setq temp (wrap 64 src))
     (setq dest (dpb temp (byte 64 0) dest))
     (setq dest (dpb temp (byte 64 64) dest))))
 
-(defx86 vpbroadcastb.xmm.reg "EVEX.128.66.0F38.W0 7A /r"
-  ((dest :reg vec 128 :w) (src :rm gpr 32 :r))
-  (:asm "VPBROADCASTB xmm1, reg") (:page "VPBROADCASTB/W/D/Q") (:opsize 32) (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpbroadcastb.xmm.reg "imm:64 vvvv:5 rm:5 reg:5 000001010000100010000000000000000000010010010000001001111010"
+  (:operands (dest :reg vec 128 :w) (src :rm gpr 32 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 7A /r" :asm "VPBROADCASTB xmm1, reg" :page "VPBROADCASTB/W/D/Q" :opsize 32 :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 src) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 src) (byte 8 16) dest))
@@ -4305,9 +4305,9 @@
   (setq dest (dpb (wrap 8 src) (byte 8 112) dest))
   (setq dest (dpb (wrap 8 src) (byte 8 120) dest)))
 
-(defx86 vpbroadcastw.xmm.reg "EVEX.128.66.0F38.W0 7B /r"
-  ((dest :reg vec 128 :w) (src :rm gpr 32 :r))
-  (:asm "VPBROADCASTW xmm1, reg") (:page "VPBROADCASTB/W/D/Q") (:opsize 32) (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpbroadcastw.xmm.reg "imm:64 vvvv:5 rm:5 reg:5 000001010000100010000000000000000000010010010000001001111011"
+  (:operands (dest :reg vec 128 :w) (src :rm gpr 32 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 7B /r" :asm "VPBROADCASTW xmm1, reg" :page "VPBROADCASTB/W/D/Q" :opsize 32 :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 src) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 src) (byte 16 32) dest))
@@ -4317,23 +4317,23 @@
   (setq dest (dpb (wrap 16 src) (byte 16 96) dest))
   (setq dest (dpb (wrap 16 src) (byte 16 112) dest)))
 
-(defx86 vpbroadcastd.xmm.r32 "EVEX.128.66.0F38.W0 7C /r"
-  ((dest :reg vec 128 :w) (src :rm gpr 32 :r))
-  (:asm "VPBROADCASTD xmm1, r32") (:page "VPBROADCASTB/W/D/Q") (:opsize 32) (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpbroadcastd.xmm.r32 "imm:64 vvvv:5 rm:5 reg:5 000001010000100010000000000000000000010010010000001001111100"
+  (:operands (dest :reg vec 128 :w) (src :rm gpr 32 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 7C /r" :asm "VPBROADCASTD xmm1, r32" :page "VPBROADCASTB/W/D/Q" :opsize 32 :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb src (byte 32 0) dest))
   (setq dest (dpb src (byte 32 32) dest))
   (setq dest (dpb src (byte 32 64) dest))
   (setq dest (dpb src (byte 32 96) dest)))
 
-(defx86 vpbroadcastq.xmm.r64 "EVEX.128.66.0F38.W1 7C /r"
-  ((dest :reg vec 128 :w) (src :rm gpr 64 :r))
-  (:asm "VPBROADCASTQ xmm1, r64") (:page "VPBROADCASTB/W/D/Q") (:opsize 64) (:vlen 128) (:cpuid :avx512f :avx512vl :avx512)
+(definsn x86 vpbroadcastq.xmm.r64 "imm:64 vvvv:5 rm:5 reg:5 000001010000100010000000000000000000010011010000001001111100"
+  (:operands (dest :reg vec 128 :w) (src :rm gpr 64 :r))
+  (:props :opcode "EVEX.128.66.0F38.W1 7C /r" :asm "VPBROADCASTQ xmm1, r64" :page "VPBROADCASTB/W/D/Q" :opsize 64 :vlen 128 :cpuid (:avx512f :avx512vl :avx512))
   (setq dest (dpb src (byte 64 0) dest))
   (setq dest (dpb src (byte 64 64) dest)))
 
-(defx86 vpcompressb.m128.xmm "EVEX.128.66.0F38.W0 63 /r"
-  ((dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VPCOMPRESSB m128, xmm1") (:page "VPCOMPRESSB/VCOMPRESSW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpcompressb.m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010010000001001100011"
+  (:operands (dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 63 /r" :asm "VPCOMPRESSB m128, xmm1" :page "VPCOMPRESSB/VCOMPRESSW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (bit-field src 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src 16 8) (byte 8 16) dest))
@@ -4351,9 +4351,9 @@
   (setq dest (dpb (bit-field src 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src 120 8) (byte 8 120) dest)))
 
-(defx86 vpcompressb.xmm.xmm "EVEX.128.66.0F38.W0 63 /r"
-  ((dest :rm vec 128 :w) (src :reg vec 128 :r))
-  (:asm "VPCOMPRESSB xmm1, xmm2") (:page "VPCOMPRESSB/VCOMPRESSW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpcompressb.xmm.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100010000000000000000000010010010000001001100011"
+  (:operands (dest :rm vec 128 :w) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 63 /r" :asm "VPCOMPRESSB xmm1, xmm2" :page "VPCOMPRESSB/VCOMPRESSW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (bit-field src 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src 16 8) (byte 8 16) dest))
@@ -4371,9 +4371,9 @@
   (setq dest (dpb (bit-field src 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src 120 8) (byte 8 120) dest)))
 
-(defx86 vpcompressw.m128.xmm "EVEX.128.66.0F38.W1 63 /r"
-  ((dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VPCOMPRESSW m128, xmm1") (:page "VPCOMPRESSB/VCOMPRESSW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpcompressw.m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010011010000001001100011"
+  (:operands (dest :rm mem 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W1 63 /r" :asm "VPCOMPRESSW m128, xmm1" :page "VPCOMPRESSB/VCOMPRESSW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (bit-field src 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src 32 16) (byte 16 32) dest))
@@ -4383,9 +4383,9 @@
   (setq dest (dpb (bit-field src 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src 112 16) (byte 16 112) dest)))
 
-(defx86 vpcompressw.xmm.xmm "EVEX.128.66.0F38.W1 63 /r"
-  ((dest :rm vec 128 :w) (src :reg vec 128 :r))
-  (:asm "VPCOMPRESSW xmm1, xmm2") (:page "VPCOMPRESSB/VCOMPRESSW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpcompressw.xmm.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100010000000000000000000010011010000001001100011"
+  (:operands (dest :rm vec 128 :w) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W1 63 /r" :asm "VPCOMPRESSW xmm1, xmm2" :page "VPCOMPRESSB/VCOMPRESSW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (bit-field src 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src 32 16) (byte 16 32) dest))
@@ -4395,23 +4395,23 @@
   (setq dest (dpb (bit-field src 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src 112 16) (byte 16 112) dest)))
 
-(defx86 vpcompressd.xmm/m128.xmm "EVEX.128.66.0F38.W0 8B /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VPCOMPRESSD xmm1/m128, xmm2") (:page "VPCOMPRESSD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpcompressd.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001010001011"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 8B /r" :asm "VPCOMPRESSD xmm1/m128, xmm2" :page "VPCOMPRESSD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vpcompressq.xmm/m128.xmm "EVEX.128.66.0F38.W1 8B /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VPCOMPRESSQ xmm1/m128, xmm2") (:page "VPCOMPRESSQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpcompressq.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001010001011"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W1 8B /r" :asm "VPCOMPRESSQ xmm1/m128, xmm2" :page "VPCOMPRESSQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vpconflictd.xmm.xmm/m128 "EVEX.128.66.0F38.W0 C4 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPCONFLICTD xmm1, xmm2/m128") (:page "VPCONFLICTD/Q") (:vlen 128) (:cpuid :avx512vl :avx512cd)
+(definsn x86 vpconflictd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001011000100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 C4 /r" :asm "VPCONFLICTD xmm1, xmm2/m128" :page "VPCONFLICTD/Q" :vlen 128 :cpuid (:avx512vl :avx512cd))
   (setq dest (dpb 0 (byte 32 0) dest))
   (if (= (bit-field src 32 32) (wrap 32 src))
       (setq dest (dpb 1 (byte 1 32) dest))
@@ -4435,18 +4435,18 @@
       (setq dest (dpb 0 (byte 1 98) dest)))
   (setq dest (dpb 0 (byte 29 99) dest)))
 
-(defx86 vpconflictq.xmm.xmm/m128 "EVEX.128.66.0F38.W1 C4 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPCONFLICTQ xmm1, xmm2/m128") (:page "VPCONFLICTD/Q") (:vlen 128) (:cpuid :avx512vl :avx512cd)
+(definsn x86 vpconflictq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001011000100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 C4 /r" :asm "VPCONFLICTQ xmm1, xmm2/m128" :page "VPCONFLICTD/Q" :vlen 128 :cpuid (:avx512vl :avx512cd))
   (setq dest (dpb 0 (byte 64 0) dest))
   (if (= (bit-field src 64 64) (wrap 64 src))
       (setq dest (dpb 1 (byte 1 64) dest))
       (setq dest (dpb 0 (byte 1 64) dest)))
   (setq dest (dpb 0 (byte 63 65) dest)))
 
-(defx86 vpdpbusd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 50 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPDPBUSD xmm1, xmm2, xmm3/m128") (:page "VPDPBUSD") (:vlen 128) (:cpuid :avx512vnni :avx512vl)
+(definsn x86 vpdpbusd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001010000"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 50 /r" :asm "VPDPBUSD xmm1, xmm2, xmm3/m128" :page "VPDPBUSD" :vlen 128 :cpuid (:avx512vnni :avx512vl))
   (let ((origdest 0) (t% 0) (p1word 0) (p2word 0) (p3word 0) (p4word 0))
     (declare (type (unsigned-byte 128) origdest))
     (setq origdest dest)
@@ -4475,9 +4475,9 @@
     (setq p4word (* (bit-field src1 120 8) (sext 8 (bit-field t% 24 8))))
     (setq dest (dpb (wrap 32 (+ (+ (+ (+ (bit-field origdest 96 32) p1word) p2word) p3word) p4word)) (byte 32 96) dest))))
 
-(defx86 vpdpbusds.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 51 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPDPBUSDS xmm1, xmm2, xmm3/m128") (:page "VPDPBUSDS") (:vlen 128) (:cpuid :avx512vnni :avx512vl)
+(definsn x86 vpdpbusds.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001010001"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 51 /r" :asm "VPDPBUSDS xmm1, xmm2, xmm3/m128" :page "VPDPBUSDS" :vlen 128 :cpuid (:avx512vnni :avx512vl))
   (let ((origdest 0) (t% 0) (p1word 0) (p2word 0) (p3word 0) (p4word 0))
     (declare (type (unsigned-byte 128) origdest))
     (setq origdest dest)
@@ -4506,9 +4506,9 @@
     (setq p4word (* (bit-field src1 120 8) (sext 8 (bit-field t% 24 8))))
     (setq dest (dpb (wrap 32 (saturate -2147483648 2147483647 (+ (+ (+ (+ (sext 32 (bit-field origdest 96 32)) p1word) p2word) p3word) p4word))) (byte 32 96) dest))))
 
-(defx86 vpdpwssd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 52 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPDPWSSD xmm1, xmm2, xmm3/m128") (:page "VPDPWSSD") (:vlen 128) (:cpuid :avx512vnni :avx512vl)
+(definsn x86 vpdpwssd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001010010"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 52 /r" :asm "VPDPWSSD xmm1, xmm2, xmm3/m128" :page "VPDPWSSD" :vlen 128 :cpuid (:avx512vnni :avx512vl))
   (let ((origdest 0) (t% 0) (p1dword 0) (p2dword 0))
     (declare (type (unsigned-byte 128) origdest))
     (setq origdest dest)
@@ -4529,9 +4529,9 @@
     (setq p2dword (* (sext 16 (bit-field src1 112 16)) (sext 16 (bit-field t% 16 16))))
     (setq dest (dpb (wrap 32 (+ (+ (bit-field origdest 96 32) p1dword) p2dword)) (byte 32 96) dest))))
 
-(defx86 vpdpwssds.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 53 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPDPWSSDS xmm1, xmm2, xmm3/m128") (:page "VPDPWSSDS") (:vlen 128) (:cpuid :avx512vnni :avx512vl)
+(definsn x86 vpdpwssds.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001010011"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 53 /r" :asm "VPDPWSSDS xmm1, xmm2, xmm3/m128" :page "VPDPWSSDS" :vlen 128 :cpuid (:avx512vnni :avx512vl))
   (let ((origdest 0) (t% 0) (p1dword 0) (p2dword 0))
     (declare (type (unsigned-byte 128) origdest))
     (setq origdest dest)
@@ -4552,9 +4552,9 @@
     (setq p2dword (* (sext 16 (bit-field src1 112 16)) (sext 16 (bit-field t% 16 16))))
     (setq dest (dpb (wrap 32 (saturate -2147483648 2147483647 (+ (+ (sext 32 (bit-field origdest 96 32)) p1dword) p2dword))) (byte 32 96) dest))))
 
-(defx86 vpermb.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 8D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMB xmm1, xmm2, xmm3/m128") (:page "VPERMB") (:vlen 128) (:cpuid :avx512vl :avx512vbmi)
+(definsn x86 vpermb.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001010001101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 8D /r" :asm "VPERMB xmm1, xmm2, xmm3/m128" :page "VPERMB" :vlen 128 :cpuid (:avx512vl :avx512vbmi))
   (let ((id 0))
     (setq id (wrap 4 src1))
     (setq dest (dpb (bit-field src2 (* id 8) 8) (byte 8 0) dest))
@@ -4589,9 +4589,9 @@
     (setq id (bit-field src1 120 4))
     (setq dest (dpb (bit-field src2 (* id 8) 8) (byte 8 120) dest))))
 
-(defx86 vpermw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 8D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMW xmm1, xmm2, xmm3/m128") (:page "VPERMD/VPERMW") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpermw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010001101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 8D /r" :asm "VPERMW xmm1, xmm2, xmm3/m128" :page "VPERMD/VPERMW" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((id 0))
     (setq id (* 16 (wrap 3 src1)))
     (setq dest (dpb (bit-field src2 id 16) (byte 16 0) dest))
@@ -4610,9 +4610,9 @@
     (setq id (* 16 (bit-field src1 112 3)))
     (setq dest (dpb (bit-field src2 id 16) (byte 16 112) dest))))
 
-(defx86 vpermi2b.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 75 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMI2B xmm1, xmm2, xmm3/m128") (:page "VPERMI2B") (:vlen 128) (:cpuid :avx512vl :avx512vbmi)
+(definsn x86 vpermi2b.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001110101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 75 /r" :asm "VPERMI2B xmm1, xmm2, xmm3/m128" :page "VPERMI2B" :vlen 128 :cpuid (:avx512vl :avx512vbmi))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb dest (byte 128 0) tmp-dest))
@@ -4649,9 +4649,9 @@
     (setq off (* 8 (bit-field tmp-dest 120 4)))
     (setq dest (dpb (if (/= (bit-at tmp-dest 124) 0) (bit-field src2 off 8) (bit-field src1 off 8)) (byte 8 120) dest))))
 
-(defx86 vpermi2w.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 75 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMI2W xmm1, xmm2, xmm3/m128") (:page "VPERMI2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpermi2w.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 75 /r" :asm "VPERMI2W xmm1, xmm2, xmm3/m128" :page "VPERMI2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4672,9 +4672,9 @@
     (setq off (* 16 (bit-field tmp-dest 112 3)))
     (setq dest (dpb (if (/= (bit-at tmp-dest 115) 0) (bit-field src2 off 16) (bit-field src1 off 16)) (byte 16 112) dest))))
 
-(defx86 vpermi2d.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 76 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMI2D xmm1, xmm2, xmm3/m128") (:page "VPERMI2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermi2d.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001110110"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 76 /r" :asm "VPERMI2D xmm1, xmm2, xmm3/m128" :page "VPERMI2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4687,9 +4687,9 @@
     (setq off (* 32 (bit-field tmp-dest 96 2)))
     (setq dest (dpb (if (/= (bit-at tmp-dest 98) 0) (bit-field src2 off 32) (bit-field src1 off 32)) (byte 32 96) dest))))
 
-(defx86 vpermi2q.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 76 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMI2Q xmm1, xmm2, xmm3/m128") (:page "VPERMI2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermi2q.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110110"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 76 /r" :asm "VPERMI2Q xmm1, xmm2, xmm3/m128" :page "VPERMI2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4698,9 +4698,9 @@
     (setq off (* 64 (bit-field tmp-dest 64 1)))
     (setq dest (dpb (if (/= (bit-at tmp-dest 65) 0) (bit-field src2 off 64) (bit-field src1 off 64)) (byte 64 64) dest))))
 
-(defx86 vpermi2ps.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 77 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMI2PS xmm1, xmm2, xmm3/m128") (:page "VPERMI2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermi2ps.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001110111"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 77 /r" :asm "VPERMI2PS xmm1, xmm2, xmm3/m128" :page "VPERMI2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4713,9 +4713,9 @@
     (setq off (* 32 (bit-field tmp-dest 96 2)))
     (setq dest (dpb (if (/= (bit-at tmp-dest 98) 0) (bit-field src2 off 32) (bit-field src1 off 32)) (byte 32 96) dest))))
 
-(defx86 vpermi2pd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 77 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMI2PD xmm1, xmm2, xmm3/m128") (:page "VPERMI2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermi2pd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110111"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 77 /r" :asm "VPERMI2PD xmm1, xmm2, xmm3/m128" :page "VPERMI2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4724,9 +4724,9 @@
     (setq off (* 64 (bit-field tmp-dest 64 1)))
     (setq dest (dpb (if (/= (bit-at tmp-dest 65) 0) (bit-field src2 off 64) (bit-field src1 off 64)) (byte 64 64) dest))))
 
-(defx86 vpermilpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 0D /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMILPD xmm1, xmm2, xmm3/m128") (:page "VPERMILPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermilpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000001101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 0D /r" :asm "VPERMILPD xmm1, xmm2, xmm3/m128" :page "VPERMILPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (when (= (bit-at src2 1) 0)
@@ -4740,9 +4740,9 @@
     (setq dest (dpb (wrap 64 tmp-dest) (byte 64 0) dest))
     (setq dest (dpb (bit-field tmp-dest 64 64) (byte 64 64) dest))))
 
-(defx86 vpermilpd.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F3A.W1 05 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPERMILPD xmm1, xmm2/m128, imm8") (:page "VPERMILPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermilpd.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010011010000001100000101"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 05 /r ib" :asm "VPERMILPD xmm1, xmm2/m128, imm8" :page "VPERMILPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (when (= (bit-at src2 0) 0)
@@ -4756,9 +4756,9 @@
     (setq dest (dpb (wrap 64 tmp-dest) (byte 64 0) dest))
     (setq dest (dpb (bit-field tmp-dest 64 64) (byte 64 64) dest))))
 
-(defx86 vpermilps.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 0C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMILPS xmm1, xmm2, xmm3/m128") (:page "VPERMILPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermilps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000001100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 0C /r" :asm "VPERMILPS xmm1, xmm2, xmm3/m128" :page "VPERMILPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (control 0) (dest% 0) (tmp 0) (tmp-dest 0) (src%% 0) (control% 0) (dest%% 0) (tmp% 0) (src%%% 0) (control%% 0) (dest%%% 0) (tmp%% 0) (src%%%% 0) (control%%% 0) (dest%%%% 0) (tmp%%% 0))
     (declare (type (unsigned-byte 128) src%) (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) tmp-dest) (type (unsigned-byte 128) src%%) (type (unsigned-byte 128) dest%%) (type (unsigned-byte 128) src%%%) (type (unsigned-byte 128) dest%%%) (type (unsigned-byte 128) src%%%%) (type (unsigned-byte 128) dest%%%%))
     (setq src% src1)
@@ -4822,9 +4822,9 @@
     (setq dest (dpb (bit-field tmp-dest 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-dest 96 32) (byte 32 96) dest))))
 
-(defx86 vpermilps.xmm.xmm/m128.imm8~2 "EVEX.128.66.0F3A.W0 04 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPERMILPS xmm1, xmm2/m128, imm8") (:page "VPERMILPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermilps.xmm.xmm/m128.imm8~2 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010010000001100000100"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 04 /r ib" :asm "VPERMILPS xmm1, xmm2/m128, imm8" :page "VPERMILPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (control 0) (dest% 0) (tmp 0) (tmp-dest 0) (src%% 0) (control% 0) (dest%% 0) (tmp% 0) (src%%% 0) (control%% 0) (dest%%% 0) (tmp%% 0) (src%%%% 0) (control%%% 0) (dest%%%% 0) (tmp%%% 0))
     (declare (type (unsigned-byte 128) src%) (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) tmp-dest) (type (unsigned-byte 128) src%%) (type (unsigned-byte 128) dest%%) (type (unsigned-byte 128) src%%%) (type (unsigned-byte 128) dest%%%) (type (unsigned-byte 128) src%%%%) (type (unsigned-byte 128) dest%%%%))
     (setq src% src1)
@@ -4888,9 +4888,9 @@
     (setq dest (dpb (bit-field tmp-dest 64 32) (byte 32 64) dest))
     (setq dest (dpb (bit-field tmp-dest 96 32) (byte 32 96) dest))))
 
-(defx86 vpermt2b.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 7D /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMT2B xmm1, xmm2, xmm3/m128") (:page "VPERMT2B") (:vlen 128) (:cpuid :avx512vl :avx512vbmi)
+(definsn x86 vpermt2b.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001111101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 7D /r" :asm "VPERMT2B xmm1, xmm2, xmm3/m128" :page "VPERMT2B" :vlen 128 :cpuid (:avx512vl :avx512vbmi))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest (dpb dest (byte 128 0) tmp-dest))
@@ -4927,9 +4927,9 @@
     (setq off (* 8 (bit-field src1 120 4)))
     (setq dest (dpb (if (/= (bit-at src1 124) 0) (bit-field src2 off 8) (bit-field tmp-dest off 8)) (byte 8 120) dest))))
 
-(defx86 vpermt2w.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 7D /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMT2W xmm1, xmm2, xmm3/m128") (:page "VPERMT2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpermt2w.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001111101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 7D /r" :asm "VPERMT2W xmm1, xmm2, xmm3/m128" :page "VPERMT2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4950,9 +4950,9 @@
     (setq off (* 16 (bit-field src1 112 3)))
     (setq dest (dpb (if (/= (bit-at src1 115) 0) (bit-field src2 off 16) (bit-field tmp-dest off 16)) (byte 16 112) dest))))
 
-(defx86 vpermt2d.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 7E /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMT2D xmm1, xmm2, xmm3/m128") (:page "VPERMT2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermt2d.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001111110"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 7E /r" :asm "VPERMT2D xmm1, xmm2, xmm3/m128" :page "VPERMT2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4965,9 +4965,9 @@
     (setq off (* 32 (bit-field src1 96 2)))
     (setq dest (dpb (if (/= (bit-at src1 98) 0) (bit-field src2 off 32) (bit-field tmp-dest off 32)) (byte 32 96) dest))))
 
-(defx86 vpermt2q.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 7E /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMT2Q xmm1, xmm2, xmm3/m128") (:page "VPERMT2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermt2q.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001111110"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 7E /r" :asm "VPERMT2Q xmm1, xmm2, xmm3/m128" :page "VPERMT2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4976,9 +4976,9 @@
     (setq off (* 64 (bit-field src1 64 1)))
     (setq dest (dpb (if (/= (bit-at src1 65) 0) (bit-field src2 off 64) (bit-field tmp-dest off 64)) (byte 64 64) dest))))
 
-(defx86 vpermt2ps.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 7F /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMT2PS xmm1, xmm2, xmm3/m128") (:page "VPERMT2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermt2ps.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001111111"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 7F /r" :asm "VPERMT2PS xmm1, xmm2, xmm3/m128" :page "VPERMT2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -4991,9 +4991,9 @@
     (setq off (* 32 (bit-field src1 96 2)))
     (setq dest (dpb (if (/= (bit-at src1 98) 0) (bit-field src2 off 32) (bit-field tmp-dest off 32)) (byte 32 96) dest))))
 
-(defx86 vpermt2pd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 7F /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPERMT2PD xmm1, xmm2, xmm3/m128") (:page "VPERMT2W/D/Q/PS/PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpermt2pd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001111111"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 7F /r" :asm "VPERMT2PD xmm1, xmm2, xmm3/m128" :page "VPERMT2W/D/Q/PS/PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((tmp-dest 0) (off 0))
     (declare (type (unsigned-byte 128) tmp-dest))
     (setq tmp-dest dest)
@@ -5002,9 +5002,9 @@
     (setq off (* 64 (bit-field src1 64 1)))
     (setq dest (dpb (if (/= (bit-at src1 65) 0) (bit-field src2 off 64) (bit-field tmp-dest off 64)) (byte 64 64) dest))))
 
-(defx86 vpexpandb.xmm.m128 "EVEX.128.66.0F38.W0 62 /r"
-  ((dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
-  (:asm "VPEXPANDB xmm1, m128") (:page "VPEXPANDB/VPEXPANDW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpexpandb.xmm.m128 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010010010000001001100010"
+  (:operands (dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 62 /r" :asm "VPEXPANDB xmm1, m128" :page "VPEXPANDB/VPEXPANDW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (bit-field src 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src 16 8) (byte 8 16) dest))
@@ -5022,9 +5022,9 @@
   (setq dest (dpb (bit-field src 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src 120 8) (byte 8 120) dest)))
 
-(defx86 vpexpandb.xmm.xmm "EVEX.128.66.0F38.W0 62 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r))
-  (:asm "VPEXPANDB xmm1, xmm2") (:page "VPEXPANDB/VPEXPANDW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpexpandb.xmm.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100010000000000000000000010010010000001001100010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W0 62 /r" :asm "VPEXPANDB xmm1, xmm2" :page "VPEXPANDB/VPEXPANDW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 8 src) (byte 8 0) dest))
   (setq dest (dpb (bit-field src 8 8) (byte 8 8) dest))
   (setq dest (dpb (bit-field src 16 8) (byte 8 16) dest))
@@ -5042,9 +5042,9 @@
   (setq dest (dpb (bit-field src 112 8) (byte 8 112) dest))
   (setq dest (dpb (bit-field src 120 8) (byte 8 120) dest)))
 
-(defx86 vpexpandw.xmm.m128 "EVEX.128.66.0F38.W1 62 /r"
-  ((dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
-  (:asm "VPEXPANDW xmm1, m128") (:page "VPEXPANDB/VPEXPANDW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpexpandw.xmm.m128 "imm:64 vvvv:5 rm:5 reg:5 000000010000100001000000000000000000010011010000001001100010"
+  (:operands (dest :reg vec 128 :w) (src :rm mem 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 62 /r" :asm "VPEXPANDW xmm1, m128" :page "VPEXPANDB/VPEXPANDW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (bit-field src 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src 32 16) (byte 16 32) dest))
@@ -5054,9 +5054,9 @@
   (setq dest (dpb (bit-field src 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src 112 16) (byte 16 112) dest)))
 
-(defx86 vpexpandw.xmm.xmm "EVEX.128.66.0F38.W1 62 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r))
-  (:asm "VPEXPANDW xmm1, xmm2") (:page "VPEXPANDB/VPEXPANDW") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpexpandw.xmm.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100010000000000000000000010011010000001001100010"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r))
+  (:props :opcode "EVEX.128.66.0F38.W1 62 /r" :asm "VPEXPANDW xmm1, xmm2" :page "VPEXPANDB/VPEXPANDW" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 16 src) (byte 16 0) dest))
   (setq dest (dpb (bit-field src 16 16) (byte 16 16) dest))
   (setq dest (dpb (bit-field src 32 16) (byte 16 32) dest))
@@ -5066,23 +5066,23 @@
   (setq dest (dpb (bit-field src 96 16) (byte 16 96) dest))
   (setq dest (dpb (bit-field src 112 16) (byte 16 112) dest)))
 
-(defx86 vpexpandd.xmm.xmm/m128 "EVEX.128.66.0F38.W0 89 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPEXPANDD xmm1, xmm2/m128") (:page "VPEXPANDD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpexpandd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001010001001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 89 /r" :asm "VPEXPANDD xmm1, xmm2/m128" :page "VPEXPANDD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 src) (byte 32 0) dest))
   (setq dest (dpb (bit-field src 32 32) (byte 32 32) dest))
   (setq dest (dpb (bit-field src 64 32) (byte 32 64) dest))
   (setq dest (dpb (bit-field src 96 32) (byte 32 96) dest)))
 
-(defx86 vpexpandq.xmm.xmm/m128 "EVEX.128.66.0F38.W1 89 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPEXPANDQ xmm1, xmm2/m128") (:page "VPEXPANDQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpexpandq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001010001001"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 89 /r" :asm "VPEXPANDQ xmm1, xmm2/m128" :page "VPEXPANDQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 64 src) (byte 64 0) dest))
   (setq dest (dpb (bit-field src 64 64) (byte 64 64) dest)))
 
-(defx86 vplzcntd.xmm.xmm/m128 "EVEX.128.66.0F38.W0 44 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPLZCNTD xmm1, xmm2/m128") (:page "VPLZCNTD/Q") (:vlen 128) (:cpuid :avx512vl :avx512cd)
+(definsn x86 vplzcntd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001000100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 44 /r" :asm "VPLZCNTD xmm1, xmm2/m128" :page "VPLZCNTD/Q" :vlen 128 :cpuid (:avx512vl :avx512cd))
   (let ((temp 0))
     (setq dest (dpb 0 (byte 32 0) dest))
     (setq temp (- 32 (clz 32 (wrap 32 src))))
@@ -5100,9 +5100,9 @@
     (setq temp (- temp (clz 32 (bit-field src 96 32))))
     (setq dest (dpb (clz 32 (bit-field src 96 32)) (byte 32 96) dest))))
 
-(defx86 vplzcntq.xmm.xmm/m128 "EVEX.128.66.0F38.W1 44 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPLZCNTQ xmm1, xmm2/m128") (:page "VPLZCNTD/Q") (:vlen 128) (:cpuid :avx512vl :avx512cd)
+(definsn x86 vplzcntq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001000100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 44 /r" :asm "VPLZCNTQ xmm1, xmm2/m128" :page "VPLZCNTD/Q" :vlen 128 :cpuid (:avx512vl :avx512cd))
   (let ((temp 0))
     (setq dest (dpb 0 (byte 64 0) dest))
     (setq temp (- 64 (clz 64 (wrap 64 src))))
@@ -5112,9 +5112,9 @@
     (setq temp (- temp (clz 64 (bit-field src 64 64))))
     (setq dest (dpb (clz 64 (bit-field src 64 64)) (byte 64 64) dest))))
 
-(defx86 vpmadd52huq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 B5 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMADD52HUQ xmm1, xmm2, xmm3/m128") (:page "VPMADD52HUQ") (:vlen 128) (:cpuid :avx512ifma :avx512vl)
+(definsn x86 vpmadd52huq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010110101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 B5 /r" :asm "VPMADD52HUQ xmm1, xmm2, xmm3/m128" :page "VPMADD52HUQ" :vlen 128 :cpuid (:avx512ifma :avx512vl))
   (let ((tsrc2 0) (temp128 0))
     (declare (type (unsigned-byte 128) temp128))
     (setq tsrc2 (wrap 52 src2))
@@ -5124,9 +5124,9 @@
     (setq temp128 (wrap 128 (* (bit-field src1 64 52) tsrc2)))
     (setq dest (dpb (+ (bit-field dest 64 64) (bit-field temp128 52 52)) (byte 64 64) dest))))
 
-(defx86 vpmadd52luq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 B4 /r"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMADD52LUQ xmm1, xmm2, xmm3/m128") (:page "VPMADD52LUQ") (:vlen 128) (:cpuid :avx512ifma :avx512vl)
+(definsn x86 vpmadd52luq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010110100"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 B4 /r" :asm "VPMADD52LUQ xmm1, xmm2, xmm3/m128" :page "VPMADD52LUQ" :vlen 128 :cpuid (:avx512ifma :avx512vl))
   (let ((tsrc2 0) (temp128 0))
     (setq tsrc2 (wrap 52 src2))
     (setq temp128 (* (wrap 52 src1) tsrc2))
@@ -5135,126 +5135,126 @@
     (setq temp128 (* (bit-field src1 64 52) tsrc2))
     (setq dest (dpb (+ (bit-field dest 64 64) (wrap 52 temp128)) (byte 64 64) dest))))
 
-(defx86 vpmovdb.xmm/m32.xmm "EVEX.128.F3.0F38.W0 31 /r"
-  ((dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
-  (:asm "VPMOVDB xmm1/m32, xmm2") (:page "VPMOVDB/VPMOVSDB/VPMOVUSDB") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovdb.xmm/m32.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000110001"
+  (:operands (dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 31 /r" :asm "VPMOVDB xmm1/m32, xmm2" :page "VPMOVDB/VPMOVSDB/VPMOVUSDB" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 8 (wrap 32 src)) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (bit-field src 32 32)) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 (bit-field src 64 32)) (byte 8 16) dest))
   (setq dest (dpb (wrap 8 (bit-field src 96 32)) (byte 8 24) dest))
   (setq dest (dpb 0 (byte 96 32) dest)))
 
-(defx86 vpmovsdb.xmm/m32.xmm "EVEX.128.F3.0F38.W0 21 /r"
-  ((dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
-  (:asm "VPMOVSDB xmm1/m32, xmm2") (:page "VPMOVDB/VPMOVSDB/VPMOVUSDB") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsdb.xmm/m32.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000100001"
+  (:operands (dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 21 /r" :asm "VPMOVSDB xmm1/m32, xmm2" :page "VPMOVDB/VPMOVSDB/VPMOVUSDB" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 32 (wrap 32 src)))) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 32 (bit-field src 32 32)))) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 32 (bit-field src 64 32)))) (byte 8 16) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 32 (bit-field src 96 32)))) (byte 8 24) dest))
   (setq dest (dpb 0 (byte 96 32) dest)))
 
-(defx86 vpmovusdb.xmm/m32.xmm "EVEX.128.F3.0F38.W0 11 /r"
-  ((dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
-  (:asm "VPMOVUSDB xmm1/m32, xmm2") (:page "VPMOVDB/VPMOVSDB/VPMOVUSDB") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovusdb.xmm/m32.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000010001"
+  (:operands (dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 11 /r" :asm "VPMOVUSDB xmm1/m32, xmm2" :page "VPMOVDB/VPMOVSDB/VPMOVUSDB" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (saturate 0 255 (wrap 32 src)) (byte 8 0) dest))
   (setq dest (dpb (saturate 0 255 (bit-field src 32 32)) (byte 8 8) dest))
   (setq dest (dpb (saturate 0 255 (bit-field src 64 32)) (byte 8 16) dest))
   (setq dest (dpb (saturate 0 255 (bit-field src 96 32)) (byte 8 24) dest))
   (setq dest (dpb 0 (byte 96 32) dest)))
 
-(defx86 vpmovdw.xmm/m64.xmm "EVEX.128.F3.0F38.W0 33 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVDW xmm1/m64, xmm2") (:page "VPMOVDW/VPMOVSDW/VPMOVUSDW") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovdw.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000110011"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 33 /r" :asm "VPMOVDW xmm1/m64, xmm2" :page "VPMOVDW/VPMOVSDW/VPMOVUSDW" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 16 (wrap 32 src)) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (bit-field src 32 32)) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 (bit-field src 64 32)) (byte 16 32) dest))
   (setq dest (dpb (wrap 16 (bit-field src 96 32)) (byte 16 48) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovsdw.xmm/m64.xmm "EVEX.128.F3.0F38.W0 23 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVSDW xmm1/m64, xmm2") (:page "VPMOVDW/VPMOVSDW/VPMOVUSDW") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsdw.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000100011"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 23 /r" :asm "VPMOVSDW xmm1/m64, xmm2" :page "VPMOVDW/VPMOVSDW/VPMOVUSDW" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (sext 32 (wrap 32 src)))) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (sext 32 (bit-field src 32 32)))) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (sext 32 (bit-field src 64 32)))) (byte 16 32) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (sext 32 (bit-field src 96 32)))) (byte 16 48) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovusdw.xmm/m64.xmm "EVEX.128.F3.0F38.W0 13 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVUSDW xmm1/m64, xmm2") (:page "VPMOVDW/VPMOVSDW/VPMOVUSDW") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovusdw.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000010011"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 13 /r" :asm "VPMOVUSDW xmm1/m64, xmm2" :page "VPMOVDW/VPMOVSDW/VPMOVUSDW" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (saturate 0 65535 (wrap 32 src)) (byte 16 0) dest))
   (setq dest (dpb (saturate 0 65535 (bit-field src 32 32)) (byte 16 16) dest))
   (setq dest (dpb (saturate 0 65535 (bit-field src 64 32)) (byte 16 32) dest))
   (setq dest (dpb (saturate 0 65535 (bit-field src 96 32)) (byte 16 48) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovqb.xmm/m16.xmm "EVEX.128.F3.0F38.W0 32 /r"
-  ((dest :rm vec 128 :w :mem 16) (src :reg vec 128 :r))
-  (:asm "VPMOVQB xmm1/m16, xmm2") (:page "VPMOVQB/VPMOVSQB/VPMOVUSQB") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovqb.xmm/m16.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000110010"
+  (:operands (dest :rm vec 128 :w :mem 16) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 32 /r" :asm "VPMOVQB xmm1/m16, xmm2" :page "VPMOVQB/VPMOVSQB/VPMOVUSQB" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 8 (wrap 64 src)) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (bit-field src 64 64)) (byte 8 8) dest))
   (setq dest (dpb 0 (byte 112 16) dest)))
 
-(defx86 vpmovsqb.xmm/m16.xmm "EVEX.128.F3.0F38.W0 22 /r"
-  ((dest :rm vec 128 :w :mem 16) (src :reg vec 128 :r))
-  (:asm "VPMOVSQB xmm1/m16, xmm2") (:page "VPMOVQB/VPMOVSQB/VPMOVUSQB") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsqb.xmm/m16.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000100010"
+  (:operands (dest :rm vec 128 :w :mem 16) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 22 /r" :asm "VPMOVSQB xmm1/m16, xmm2" :page "VPMOVQB/VPMOVSQB/VPMOVUSQB" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 64 (wrap 64 src)))) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 64 (bit-field src 64 64)))) (byte 8 8) dest))
   (setq dest (dpb 0 (byte 112 16) dest)))
 
-(defx86 vpmovusqb.xmm/m16.xmm "EVEX.128.F3.0F38.W0 12 /r"
-  ((dest :rm vec 128 :w :mem 16) (src :reg vec 128 :r))
-  (:asm "VPMOVUSQB xmm1/m16, xmm2") (:page "VPMOVQB/VPMOVSQB/VPMOVUSQB") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovusqb.xmm/m16.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000010010"
+  (:operands (dest :rm vec 128 :w :mem 16) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 12 /r" :asm "VPMOVUSQB xmm1/m16, xmm2" :page "VPMOVQB/VPMOVSQB/VPMOVUSQB" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (saturate 0 255 (wrap 64 src)) (byte 8 0) dest))
   (setq dest (dpb (saturate 0 255 (bit-field src 64 64)) (byte 8 8) dest))
   (setq dest (dpb 0 (byte 112 16) dest)))
 
-(defx86 vpmovqd.xmm/m128.xmm "EVEX.128.F3.0F38.W0 35 /r"
-  ((dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
-  (:asm "VPMOVQD xmm1/m128, xmm2") (:page "VPMOVQD/VPMOVSQD/VPMOVUSQD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovqd.xmm/m128.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000110101"
+  (:operands (dest :rm vec 128 :w :mem 128) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 35 /r" :asm "VPMOVQD xmm1/m128, xmm2" :page "VPMOVQD/VPMOVSQD/VPMOVUSQD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 (wrap 64 src)) (byte 32 0) dest))
   (setq dest (dpb (wrap 32 (bit-field src 64 64)) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovsqd.xmm/m64.xmm "EVEX.128.F3.0F38.W0 25 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVSQD xmm1/m64, xmm2") (:page "VPMOVQD/VPMOVSQD/VPMOVUSQD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsqd.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000100101"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 25 /r" :asm "VPMOVSQD xmm1/m64, xmm2" :page "VPMOVQD/VPMOVSQD/VPMOVUSQD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 32 (saturate -2147483648 2147483647 (sext 64 (wrap 64 src)))) (byte 32 0) dest))
   (setq dest (dpb (wrap 32 (saturate -2147483648 2147483647 (sext 64 (bit-field src 64 64)))) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovusqd.xmm/m64.xmm "EVEX.128.F3.0F38.W0 15 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVUSQD xmm1/m64, xmm2") (:page "VPMOVQD/VPMOVSQD/VPMOVUSQD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovusqd.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000010101"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 15 /r" :asm "VPMOVUSQD xmm1/m64, xmm2" :page "VPMOVQD/VPMOVSQD/VPMOVUSQD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (saturate 0 4294967295 (wrap 64 src)) (byte 32 0) dest))
   (setq dest (dpb (saturate 0 4294967295 (bit-field src 64 64)) (byte 32 32) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovqw.xmm/m32.xmm "EVEX.128.F3.0F38.W0 34 /r"
-  ((dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
-  (:asm "VPMOVQW xmm1/m32, xmm2") (:page "VPMOVQW/VPMOVSQW/VPMOVUSQW") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovqw.xmm/m32.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000110100"
+  (:operands (dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 34 /r" :asm "VPMOVQW xmm1/m32, xmm2" :page "VPMOVQW/VPMOVSQW/VPMOVUSQW" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 16 (wrap 64 src)) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (bit-field src 64 64)) (byte 16 16) dest))
   (setq dest (dpb 0 (byte 96 32) dest)))
 
-(defx86 vpmovsqw.xmm/m32.xmm "EVEX.128.F3.0F38.W0 24 /r"
-  ((dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
-  (:asm "VPMOVSQW xmm1/m32, xmm2") (:page "VPMOVQW/VPMOVSQW/VPMOVUSQW") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovsqw.xmm/m32.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000100100"
+  (:operands (dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 24 /r" :asm "VPMOVSQW xmm1/m32, xmm2" :page "VPMOVQW/VPMOVSQW/VPMOVUSQW" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (sext 64 (wrap 64 src)))) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (saturate -32768 32767 (sext 64 (bit-field src 64 64)))) (byte 16 16) dest))
   (setq dest (dpb 0 (byte 96 32) dest)))
 
-(defx86 vpmovusqw.xmm/m32.xmm "EVEX.128.F3.0F38.W0 14 /r"
-  ((dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
-  (:asm "VPMOVUSQW xmm1/m32, xmm2") (:page "VPMOVQW/VPMOVSQW/VPMOVUSQW") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpmovusqw.xmm/m32.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000010100"
+  (:operands (dest :rm vec 128 :w :mem 32) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 14 /r" :asm "VPMOVUSQW xmm1/m32, xmm2" :page "VPMOVQW/VPMOVSQW/VPMOVUSQW" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (saturate 0 65535 (wrap 64 src)) (byte 16 0) dest))
   (setq dest (dpb (saturate 0 65535 (bit-field src 64 64)) (byte 16 16) dest))
   (setq dest (dpb 0 (byte 96 32) dest)))
 
-(defx86 vpmovwb.xmm/m64.xmm "EVEX.128.F3.0F38.W0 30 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVWB xmm1/m64, xmm2") (:page "VPMOVWB/VPMOVSWB/VPMOVUSWB") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmovwb.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000110000"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 30 /r" :asm "VPMOVWB xmm1/m64, xmm2" :page "VPMOVWB/VPMOVSWB/VPMOVUSWB" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 (wrap 16 src)) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (bit-field src 16 16)) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 (bit-field src 32 16)) (byte 8 16) dest))
@@ -5265,9 +5265,9 @@
   (setq dest (dpb (wrap 8 (bit-field src 112 16)) (byte 8 56) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovswb.xmm/m64.xmm "EVEX.128.F3.0F38.W0 20 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVSWB xmm1/m64, xmm2") (:page "VPMOVWB/VPMOVSWB/VPMOVUSWB") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmovswb.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000100000"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 20 /r" :asm "VPMOVSWB xmm1/m64, xmm2" :page "VPMOVWB/VPMOVSWB/VPMOVUSWB" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 16 (wrap 16 src)))) (byte 8 0) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 16 (bit-field src 16 16)))) (byte 8 8) dest))
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 16 (bit-field src 32 16)))) (byte 8 16) dest))
@@ -5278,9 +5278,9 @@
   (setq dest (dpb (wrap 8 (saturate -128 127 (sext 16 (bit-field src 112 16)))) (byte 8 56) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmovuswb.xmm/m64.xmm "EVEX.128.F3.0F38.W0 10 /r"
-  ((dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
-  (:asm "VPMOVUSWB xmm1/m64, xmm2") (:page "VPMOVWB/VPMOVSWB/VPMOVUSWB") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpmovuswb.xmm/m64.xmm "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010100000001000010000"
+  (:operands (dest :rm vec 128 :w :mem 64) (src :reg vec 128 :r))
+  (:props :opcode "EVEX.128.F3.0F38.W0 10 /r" :asm "VPMOVUSWB xmm1/m64, xmm2" :page "VPMOVWB/VPMOVSWB/VPMOVUSWB" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (setq dest (dpb (saturate 0 255 (wrap 16 src)) (byte 8 0) dest))
   (setq dest (dpb (saturate 0 255 (bit-field src 16 16)) (byte 8 8) dest))
   (setq dest (dpb (saturate 0 255 (bit-field src 32 16)) (byte 8 16) dest))
@@ -5291,9 +5291,9 @@
   (setq dest (dpb (saturate 0 255 (bit-field src 112 16)) (byte 8 56) dest))
   (setq dest (dpb 0 (byte 64 64) dest)))
 
-(defx86 vpmultishiftqb.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 83 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPMULTISHIFTQB xmm1, xmm2, xmm3/m128") (:page "VPMULTISHIFTQB") (:vlen 128) (:cpuid :avx512vl :avx512vbmi)
+(definsn x86 vpmultishiftqb.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001010000011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 83 /r" :asm "VPMULTISHIFTQB xmm1, xmm2, xmm3/m128" :page "VPMULTISHIFTQB" :vlen 128 :cpuid (:avx512vl :avx512vbmi))
   (let ((tcur 0) (ctrl 0))
     (setq tcur (wrap 64 src2))
     (setq ctrl (wrap 6 src1))
@@ -5330,9 +5330,9 @@
     (setq ctrl (bit-field src1 120 6))
     (setq dest (dpb (wrap 8 (let ((_r (logand ctrl 63))) (wrap 64 (logior (ash tcur (- 0 _r)) (ash tcur (logand (- 64 _r) 63)))))) (byte 8 120) dest))))
 
-(defx86 vpopcntb.xmm.xmm/m128 "EVEX.128.66.0F38.W0 54 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPOPCNTB xmm1, xmm2/m128") (:page "VPOPCNT") (:vlen 128) (:cpuid :avx512bitalg :avx512vl)
+(definsn x86 vpopcntb.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001010100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 54 /r" :asm "VPOPCNTB xmm1, xmm2/m128" :page "VPOPCNT" :vlen 128 :cpuid (:avx512bitalg :avx512vl))
   (setq dest (dpb (popcnt 8 (wrap 8 src)) (byte 8 0) dest))
   (setq dest (dpb (popcnt 8 (bit-field src 8 8)) (byte 8 8) dest))
   (setq dest (dpb (popcnt 8 (bit-field src 16 8)) (byte 8 16) dest))
@@ -5350,9 +5350,9 @@
   (setq dest (dpb (popcnt 8 (bit-field src 112 8)) (byte 8 112) dest))
   (setq dest (dpb (popcnt 8 (bit-field src 120 8)) (byte 8 120) dest)))
 
-(defx86 vpopcntw.xmm.xmm/m128 "EVEX.128.66.0F38.W1 54 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPOPCNTW xmm1, xmm2/m128") (:page "VPOPCNT") (:vlen 128) (:cpuid :avx512bitalg :avx512vl)
+(definsn x86 vpopcntw.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001010100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 54 /r" :asm "VPOPCNTW xmm1, xmm2/m128" :page "VPOPCNT" :vlen 128 :cpuid (:avx512bitalg :avx512vl))
   (setq dest (dpb (popcnt 16 (wrap 16 src)) (byte 16 0) dest))
   (setq dest (dpb (popcnt 16 (bit-field src 16 16)) (byte 16 16) dest))
   (setq dest (dpb (popcnt 16 (bit-field src 32 16)) (byte 16 32) dest))
@@ -5362,9 +5362,9 @@
   (setq dest (dpb (popcnt 16 (bit-field src 96 16)) (byte 16 96) dest))
   (setq dest (dpb (popcnt 16 (bit-field src 112 16)) (byte 16 112) dest)))
 
-(defx86 vpopcntd.xmm.xmm/m128 "EVEX.128.66.0F38.W0 55 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPOPCNTD xmm1, xmm2/m128") (:page "VPOPCNT") (:vlen 128) (:cpuid :avx512vpopcntdq :avx512vl :avx1)
+(definsn x86 vpopcntd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001010101"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 55 /r" :asm "VPOPCNTD xmm1, xmm2/m128" :page "VPOPCNT" :vlen 128 :cpuid (:avx512vpopcntdq :avx512vl :avx1))
   (let ((t% 0))
     (setq t% (wrap 32 src))
     (setq dest (dpb (popcnt 32 t%) (byte 32 0) dest))
@@ -5375,18 +5375,18 @@
     (setq t% (bit-field src 96 32))
     (setq dest (dpb (popcnt 32 t%) (byte 32 96) dest))))
 
-(defx86 vpopcntq.xmm.xmm/m128 "EVEX.128.66.0F38.W1 55 /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VPOPCNTQ xmm1, xmm2/m128") (:page "VPOPCNT") (:vlen 128) (:cpuid :avx512vpopcntdq :avx512vl :avx1)
+(definsn x86 vpopcntq.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001010101"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 55 /r" :asm "VPOPCNTQ xmm1, xmm2/m128" :page "VPOPCNT" :vlen 128 :cpuid (:avx512vpopcntdq :avx512vl :avx1))
   (let ((t% 0))
     (setq t% (wrap 64 src))
     (setq dest (dpb (popcnt 64 t%) (byte 64 0) dest))
     (setq t% (bit-field src 64 64))
     (setq dest (dpb (popcnt 64 t%) (byte 64 64) dest))))
 
-(defx86 vprolvd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 15 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPROLVD xmm1, xmm2, xmm3/m128") (:page "VPROLD/VPROLVD/VPROLQ/VPROLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprolvd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 15 /r" :asm "VPROLVD xmm1, xmm2, xmm3/m128" :page "VPROLD/VPROLVD/VPROLQ/VPROLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (count-src 0) (dest% 0) (count 0) (src%% 0) (count-src% 0) (dest%% 0) (count% 0) (src%%% 0) (count-src%% 0) (dest%%% 0) (count%% 0) (src%%%% 0) (count-src%%% 0) (dest%%%% 0) (count%%% 0))
     (declare (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) dest%%) (type (unsigned-byte 128) dest%%%) (type (unsigned-byte 128) dest%%%%))
     (setq src% (wrap 32 src1))
@@ -5414,9 +5414,9 @@
     (setq dest%%%% (dpb (logior (ash src%%%% count%%%) (ash src%%%% (- (- 32 count%%%)))) (byte 32 0) dest%%%%))
     (setq dest (dpb dest%%%% (byte 32 96) dest))))
 
-(defx86 vprold.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W0 72 /1 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPROLD xmm1, xmm2/m128, imm8") (:page "VPROLD/VPROLVD/VPROLQ/VPROLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprold.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001000100010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 72 /1 ib" :asm "VPROLD xmm1, xmm2/m128, imm8" :page "VPROLD/VPROLVD/VPROLQ/VPROLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (count-src 0) (dest% 0) (count 0) (src%% 0) (count-src% 0) (dest%% 0) (count% 0) (src%%% 0) (count-src%% 0) (dest%%% 0) (count%% 0) (src%%%% 0) (count-src%%% 0) (dest%%%% 0) (count%%% 0))
     (declare (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) dest%%) (type (unsigned-byte 128) dest%%%) (type (unsigned-byte 128) dest%%%%))
     (setq src% (wrap 32 src1))
@@ -5444,9 +5444,9 @@
     (setq dest%%%% (dpb (logior (ash src%%%% count%%%) (ash src%%%% (- (- 32 count%%%)))) (byte 32 0) dest%%%%))
     (setq dest (dpb dest%%%% (byte 32 96) dest))))
 
-(defx86 vprolvq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 15 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPROLVQ xmm1, xmm2, xmm3/m128") (:page "VPROLD/VPROLVD/VPROLQ/VPROLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprolvq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000010101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 15 /r" :asm "VPROLVQ xmm1, xmm2, xmm3/m128" :page "VPROLD/VPROLVD/VPROLQ/VPROLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (count-src 0) (dest% 0) (count 0) (src%% 0) (count-src% 0) (dest%% 0) (count% 0))
     (declare (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) dest%%))
     (setq src% (wrap 64 src1))
@@ -5462,9 +5462,9 @@
     (setq dest%% (dpb (logior (ash src%% count%) (ash src%% (- (- 64 count%)))) (byte 64 0) dest%%))
     (setq dest (dpb dest%% (byte 64 64) dest))))
 
-(defx86 vprolq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W1 72 /1 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPROLQ xmm1, xmm2/m128, imm8") (:page "VPROLD/VPROLVD/VPROLQ/VPROLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprolq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001000101010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 72 /1 ib" :asm "VPROLQ xmm1, xmm2/m128, imm8" :page "VPROLD/VPROLVD/VPROLQ/VPROLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((src% 0) (count-src 0) (dest% 0) (count 0) (src%% 0) (count-src% 0) (dest%% 0) (count% 0))
     (declare (type (unsigned-byte 128) dest%) (type (unsigned-byte 128) dest%%))
     (setq src% (wrap 64 src1))
@@ -5480,37 +5480,37 @@
     (setq dest%% (dpb (logior (ash src%% count%) (ash src%% (- (- 64 count%)))) (byte 64 0) dest%%))
     (setq dest (dpb dest%% (byte 64 64) dest))))
 
-(defx86 vprorvd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 14 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPRORVD xmm1, xmm2, xmm3/m128") (:page "VPRORD/VPRORVD/VPRORQ/VPRORVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprorvd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 14 /r" :asm "VPRORVD xmm1, xmm2, xmm3/m128" :page "VPRORD/VPRORVD/VPRORQ/VPRORVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (let ((_r (logand (wrap 32 src2) 31))) (wrap 32 (logior (ash (wrap 32 src1) (- 0 _r)) (ash (wrap 32 src1) (logand (- 32 _r) 31))))) (byte 32 0) dest))
   (setq dest (dpb (let ((_r (logand (bit-field src2 32 32) 31))) (wrap 32 (logior (ash (bit-field src1 32 32) (- 0 _r)) (ash (bit-field src1 32 32) (logand (- 32 _r) 31))))) (byte 32 32) dest))
   (setq dest (dpb (let ((_r (logand (bit-field src2 64 32) 31))) (wrap 32 (logior (ash (bit-field src1 64 32) (- 0 _r)) (ash (bit-field src1 64 32) (logand (- 32 _r) 31))))) (byte 32 64) dest))
   (setq dest (dpb (let ((_r (logand (bit-field src2 96 32) 31))) (wrap 32 (logior (ash (bit-field src1 96 32) (- 0 _r)) (ash (bit-field src1 96 32) (logand (- 32 _r) 31))))) (byte 32 96) dest)))
 
-(defx86 vprord.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W0 72 /0 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPRORD xmm1, xmm2/m128, imm8") (:page "VPRORD/VPRORVD/VPRORQ/VPRORVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprord.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001000010010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W0 72 /0 ib" :asm "VPRORD xmm1, xmm2/m128, imm8" :page "VPRORD/VPRORVD/VPRORQ/VPRORVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (let ((_r (logand src2 31))) (wrap 32 (logior (ash (wrap 32 src1) (- 0 _r)) (ash (wrap 32 src1) (logand (- 32 _r) 31))))) (byte 32 0) dest))
   (setq dest (dpb (let ((_r (logand src2 31))) (wrap 32 (logior (ash (bit-field src1 32 32) (- 0 _r)) (ash (bit-field src1 32 32) (logand (- 32 _r) 31))))) (byte 32 32) dest))
   (setq dest (dpb (let ((_r (logand src2 31))) (wrap 32 (logior (ash (bit-field src1 64 32) (- 0 _r)) (ash (bit-field src1 64 32) (logand (- 32 _r) 31))))) (byte 32 64) dest))
   (setq dest (dpb (let ((_r (logand src2 31))) (wrap 32 (logior (ash (bit-field src1 96 32) (- 0 _r)) (ash (bit-field src1 96 32) (logand (- 32 _r) 31))))) (byte 32 96) dest)))
 
-(defx86 vprorvq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 14 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPRORVQ xmm1, xmm2, xmm3/m128") (:page "VPRORD/VPRORVD/VPRORQ/VPRORVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprorvq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000010100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 14 /r" :asm "VPRORVQ xmm1, xmm2, xmm3/m128" :page "VPRORD/VPRORVD/VPRORQ/VPRORVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (let ((_r (logand (wrap 64 src2) 63))) (wrap 64 (logior (ash (wrap 64 src1) (- 0 _r)) (ash (wrap 64 src1) (logand (- 64 _r) 63))))) (byte 64 0) dest))
   (setq dest (dpb (let ((_r (logand (bit-field src2 64 64) 63))) (wrap 64 (logior (ash (bit-field src1 64 64) (- 0 _r)) (ash (bit-field src1 64 64) (logand (- 64 _r) 63))))) (byte 64 64) dest)))
 
-(defx86 vprorq.xmm.xmm/m128.imm8 "EVEX.128.66.0F.W1 72 /0 ib"
-  ((dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VPRORQ xmm1, xmm2/m128, imm8") (:page "VPRORD/VPRORVD/VPRORQ/VPRORVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vprorq.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010000000100000000000000000000001000011010000000101110010"
+  (:operands (dest :vvvv vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F.W1 72 /0 ib" :asm "VPRORQ xmm1, xmm2/m128, imm8" :page "VPRORD/VPRORVD/VPRORQ/VPRORVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (let ((_r (logand src2 63))) (wrap 64 (logior (ash (wrap 64 src1) (- 0 _r)) (ash (wrap 64 src1) (logand (- 64 _r) 63))))) (byte 64 0) dest))
   (setq dest (dpb (let ((_r (logand src2 63))) (wrap 64 (logior (ash (bit-field src1 64 64) (- 0 _r)) (ash (bit-field src1 64 64) (logand (- 64 _r) 63))))) (byte 64 64) dest)))
 
-(defx86 vpshldw.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 70 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPSHLDW xmm1, xmm2, xmm3/m128, imm8") (:page "VPSHLD") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshldw.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001101110000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 70 /r ib" :asm "VPSHLDW xmm1, xmm2, xmm3/m128, imm8" :page "VPSHLD" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tmp 0))
     (setq tmp (ash (logior (ash (wrap 16 src1) 16) (wrap 16 src2)) (logand src3 15)))
     (setq dest (dpb (bit-field tmp 16 16) (byte 16 0) dest))
@@ -5529,9 +5529,9 @@
     (setq tmp (ash (logior (ash (bit-field src1 112 16) 16) (bit-field src2 112 16)) (logand src3 15)))
     (setq dest (dpb (bit-field tmp 16 16) (byte 16 112) dest))))
 
-(defx86 vpshldd.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 71 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPSHLDD xmm1, xmm2, xmm3/m128, imm8") (:page "VPSHLD") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshldd.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010010000001101110001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 71 /r ib" :asm "VPSHLDD xmm1, xmm2, xmm3/m128, imm8" :page "VPSHLD" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0) (tmp 0))
     (setq tsrc3 (wrap 32 src2))
     (setq tmp (ash (logior (ash (wrap 32 src1) 32) tsrc3) (logand src3 31)))
@@ -5546,9 +5546,9 @@
     (setq tmp (ash (logior (ash (bit-field src1 96 32) 32) tsrc3) (logand src3 31)))
     (setq dest (dpb (bit-field tmp 32 32) (byte 32 96) dest))))
 
-(defx86 vpshldq.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 71 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPSHLDQ xmm1, xmm2, xmm3/m128, imm8") (:page "VPSHLD") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshldq.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001101110001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 71 /r ib" :asm "VPSHLDQ xmm1, xmm2, xmm3/m128, imm8" :page "VPSHLD" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0) (tmp 0))
     (setq tsrc3 (wrap 64 src2))
     (setq tmp (ash (logior (ash (wrap 64 src1) 64) tsrc3) (logand src3 63)))
@@ -5557,9 +5557,9 @@
     (setq tmp (ash (logior (ash (bit-field src1 64 64) 64) tsrc3) (logand src3 63)))
     (setq dest (dpb (bit-field tmp 64 64) (byte 64 64) dest))))
 
-(defx86 vpshldvw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 70 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VPSHLDVW xmm1, xmm2, xmm3/m128") (:page "VPSHLDV") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshldvw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110000"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 70 /r" :asm "VPSHLDVW xmm1, xmm2, xmm3/m128" :page "VPSHLDV" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tmp 0))
     (setq tmp (ash (logior (ash (wrap 16 dest) 16) (wrap 16 src2)) (logand (wrap 16 src3) 15)))
     (setq dest (dpb (bit-field tmp 16 16) (byte 16 0) dest))
@@ -5578,9 +5578,9 @@
     (setq tmp (ash (logior (ash (bit-field dest 112 16) 16) (bit-field src2 112 16)) (logand (bit-field src3 112 16) 15)))
     (setq dest (dpb (bit-field tmp 16 16) (byte 16 112) dest))))
 
-(defx86 vpshldvd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 71 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VPSHLDVD xmm1, xmm2, xmm3/m128") (:page "VPSHLDV") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshldvd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001110001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 71 /r" :asm "VPSHLDVD xmm1, xmm2, xmm3/m128" :page "VPSHLDV" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0) (tmp 0))
     (setq tsrc3 (wrap 32 src3))
     (setq tmp (ash (logior (ash (wrap 32 dest) 32) (wrap 32 src2)) (logand tsrc3 31)))
@@ -5595,9 +5595,9 @@
     (setq tmp (ash (logior (ash (bit-field dest 96 32) 32) (bit-field src2 96 32)) (logand tsrc3 31)))
     (setq dest (dpb (bit-field tmp 32 32) (byte 32 96) dest))))
 
-(defx86 vpshldvq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 71 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VPSHLDVQ xmm1, xmm2, xmm3/m128") (:page "VPSHLDV") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshldvq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110001"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 71 /r" :asm "VPSHLDVQ xmm1, xmm2, xmm3/m128" :page "VPSHLDV" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0) (tmp 0))
     (setq tsrc3 (wrap 64 src3))
     (setq tmp (ash (logior (ash (wrap 64 dest) 64) (wrap 64 src2)) (logand tsrc3 63)))
@@ -5606,9 +5606,9 @@
     (setq tmp (ash (logior (ash (bit-field dest 64 64) 64) (bit-field src2 64 64)) (logand tsrc3 63)))
     (setq dest (dpb (bit-field tmp 64 64) (byte 64 64) dest))))
 
-(defx86 vpshrdw.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 72 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPSHRDW xmm1, xmm2, xmm3/m128, imm8") (:page "VPSHRD") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshrdw.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001101110010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 72 /r ib" :asm "VPSHRDW xmm1, xmm2, xmm3/m128, imm8" :page "VPSHRD" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 16 (ash (logior (ash (wrap 16 src2) 16) (wrap 16 src1)) (- (logand src3 15)))) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 16 16) 16) (bit-field src1 16 16)) (- (logand src3 15)))) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 32 16) 16) (bit-field src1 32 16)) (- (logand src3 15)))) (byte 16 32) dest))
@@ -5618,9 +5618,9 @@
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 96 16) 16) (bit-field src1 96 16)) (- (logand src3 15)))) (byte 16 96) dest))
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 112 16) 16) (bit-field src1 112 16)) (- (logand src3 15)))) (byte 16 112) dest)))
 
-(defx86 vpshrdd.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 73 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPSHRDD xmm1, xmm2, xmm3/m128, imm8") (:page "VPSHRD") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshrdd.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010010000001101110011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 73 /r ib" :asm "VPSHRDD xmm1, xmm2, xmm3/m128, imm8" :page "VPSHRD" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0))
     (setq tsrc3 (wrap 32 src2))
     (setq dest (dpb (wrap 32 (ash (logior (ash tsrc3 32) (wrap 32 src1)) (- (logand src3 31)))) (byte 32 0) dest))
@@ -5631,18 +5631,18 @@
     (setq tsrc3 (bit-field src2 96 32))
     (setq dest (dpb (wrap 32 (ash (logior (ash tsrc3 32) (bit-field src1 96 32)) (- (logand src3 31)))) (byte 32 96) dest))))
 
-(defx86 vpshrdq.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 73 /r ib"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPSHRDQ xmm1, xmm2, xmm3/m128, imm8") (:page "VPSHRD") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshrdq.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001101110011"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 73 /r ib" :asm "VPSHRDQ xmm1, xmm2, xmm3/m128, imm8" :page "VPSHRD" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0))
     (setq tsrc3 (wrap 64 src2))
     (setq dest (dpb (wrap 64 (ash (logior (ash tsrc3 64) (wrap 64 src1)) (- (logand src3 63)))) (byte 64 0) dest))
     (setq tsrc3 (bit-field src2 64 64))
     (setq dest (dpb (wrap 64 (ash (logior (ash tsrc3 64) (bit-field src1 64 64)) (- (logand src3 63)))) (byte 64 64) dest))))
 
-(defx86 vpshrdvw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 72 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VPSHRDVW xmm1, xmm2, xmm3/m128") (:page "VPSHRDV") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshrdvw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110010"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 72 /r" :asm "VPSHRDVW xmm1, xmm2, xmm3/m128" :page "VPSHRDV" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (setq dest (dpb (wrap 16 (ash (logior (ash (wrap 16 src2) 16) (wrap 16 dest)) (- (logand (wrap 16 src3) 15)))) (byte 16 0) dest))
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 16 16) 16) (bit-field dest 16 16)) (- (logand (bit-field src3 16 16) 15)))) (byte 16 16) dest))
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 32 16) 16) (bit-field dest 32 16)) (- (logand (bit-field src3 32 16) 15)))) (byte 16 32) dest))
@@ -5652,9 +5652,9 @@
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 96 16) 16) (bit-field dest 96 16)) (- (logand (bit-field src3 96 16) 15)))) (byte 16 96) dest))
   (setq dest (dpb (wrap 16 (ash (logior (ash (bit-field src2 112 16) 16) (bit-field dest 112 16)) (- (logand (bit-field src3 112 16) 15)))) (byte 16 112) dest)))
 
-(defx86 vpshrdvd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 73 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VPSHRDVD xmm1, xmm2, xmm3/m128") (:page "VPSHRDV") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshrdvd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001110011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 73 /r" :asm "VPSHRDVD xmm1, xmm2, xmm3/m128" :page "VPSHRDV" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0))
     (setq tsrc3 (wrap 32 src3))
     (setq dest (dpb (wrap 32 (ash (logior (ash (wrap 32 src2) 32) (wrap 32 dest)) (- (logand tsrc3 31)))) (byte 32 0) dest))
@@ -5665,18 +5665,18 @@
     (setq tsrc3 (bit-field src3 96 32))
     (setq dest (dpb (wrap 32 (ash (logior (ash (bit-field src2 96 32) 32) (bit-field dest 96 32)) (- (logand tsrc3 31)))) (byte 32 96) dest))))
 
-(defx86 vpshrdvq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 73 /r"
-  ((dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
-  (:asm "VPSHRDVQ xmm1, xmm2, xmm3/m128") (:page "VPSHRDV") (:vlen 128) (:cpuid :avx512vbmi2 :avx512vl)
+(definsn x86 vpshrdvq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001110011"
+  (:operands (dest :reg vec 128 :rw) (src2 :vvvv vec 128 :r) (src3 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 73 /r" :asm "VPSHRDVQ xmm1, xmm2, xmm3/m128" :page "VPSHRDV" :vlen 128 :cpuid (:avx512vbmi2 :avx512vl))
   (let ((tsrc3 0))
     (setq tsrc3 (wrap 64 src3))
     (setq dest (dpb (wrap 64 (ash (logior (ash (wrap 64 src2) 64) (wrap 64 dest)) (- (logand tsrc3 63)))) (byte 64 0) dest))
     (setq tsrc3 (bit-field src3 64 64))
     (setq dest (dpb (wrap 64 (ash (logior (ash (bit-field src2 64 64) 64) (bit-field dest 64 64)) (- (logand tsrc3 63)))) (byte 64 64) dest))))
 
-(defx86 vpsllvw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 12 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSLLVW xmm1, xmm2, xmm3/m128") (:page "VPSLLVW/VPSLLVD/VPSLLVQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsllvw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000010010"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 12 /r" :asm "VPSLLVW xmm1, xmm2, xmm3/m128" :page "VPSLLVW/VPSLLVD/VPSLLVQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0))
     (setq count (wrap 16 src2))
     (if (< count 16)
@@ -5711,9 +5711,9 @@
         (setq dest (dpb (wrap 16 (ash (bit-field src1 112 16) count)) (byte 16 112) dest))
         (setq dest (dpb 0 (byte 16 112) dest)))))
 
-(defx86 vpsllvd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 47 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSLLVD xmm1, xmm2, xmm3/m128") (:page "VPSLLVW/VPSLLVD/VPSLLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsllvd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001000111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 47 /r" :asm "VPSLLVD xmm1, xmm2, xmm3/m128" :page "VPSLLVW/VPSLLVD/VPSLLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 32 src2))
     (if (< count 32)
@@ -5732,9 +5732,9 @@
         (setq dest (dpb (wrap 32 (ash (bit-field src1 96 32) count)) (byte 32 96) dest))
         (setq dest (dpb 0 (byte 32 96) dest)))))
 
-(defx86 vpsllvq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 47 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSLLVQ xmm1, xmm2, xmm3/m128") (:page "VPSLLVW/VPSLLVD/VPSLLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsllvq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001000111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 47 /r" :asm "VPSLLVQ xmm1, xmm2, xmm3/m128" :page "VPSLLVW/VPSLLVD/VPSLLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 64 src2))
     (if (< count 64)
@@ -5745,9 +5745,9 @@
         (setq dest (dpb (wrap 64 (ash (bit-field src1 64 64) count)) (byte 64 64) dest))
         (setq dest (dpb 0 (byte 64 64) dest)))))
 
-(defx86 vpsravw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 11 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRAVW xmm1, xmm2, xmm3/m128") (:page "VPSRAVW/VPSRAVD/VPSRAVQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsravw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000010001"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 11 /r" :asm "VPSRAVW xmm1, xmm2, xmm3/m128" :page "VPSRAVW/VPSRAVD/VPSRAVQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0))
     (setq count (wrap 16 src2))
     (if (< count 16)
@@ -5782,9 +5782,9 @@
         (setq dest (dpb (ash (sext 16 (bit-field src1 112 16)) (- count)) (byte 16 112) dest))
         (setq dest (dpb (if (/= (bit-at src1 127) 0) 65535 0) (byte 16 112) dest)))))
 
-(defx86 vpsravd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 46 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRAVD xmm1, xmm2, xmm3/m128") (:page "VPSRAVW/VPSRAVD/VPSRAVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsravd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001000110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 46 /r" :asm "VPSRAVD xmm1, xmm2, xmm3/m128" :page "VPSRAVW/VPSRAVD/VPSRAVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 32 src2))
     (if (< count 32)
@@ -5803,9 +5803,9 @@
         (setq dest (dpb (ash (sext 32 (bit-field src1 96 32)) (- count)) (byte 32 96) dest))
         (setq dest (dpb (if (/= (bit-at src1 127) 0) 4294967295 0) (byte 32 96) dest)))))
 
-(defx86 vpsravq.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 46 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRAVQ xmm1, xmm2, xmm3/m128") (:page "VPSRAVW/VPSRAVD/VPSRAVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsravq.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001000110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 46 /r" :asm "VPSRAVQ xmm1, xmm2, xmm3/m128" :page "VPSRAVW/VPSRAVD/VPSRAVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 64 src2))
     (if (< count 64)
@@ -5816,9 +5816,9 @@
         (setq dest (dpb (ash (sext 64 (bit-field src1 64 64)) (- count)) (byte 64 64) dest))
         (setq dest (dpb (if (/= (bit-at src1 127) 0) 18446744073709551615 0) (byte 64 64) dest)))))
 
-(defx86 vpsrlvw.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 10 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRLVW xmm1, xmm2, xmm3/m128") (:page "VPSRLVW/VPSRLVD/VPSRLVQ") (:vlen 128) (:cpuid :avx512vl :avx512bw)
+(definsn x86 vpsrlvw.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000010000"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 10 /r" :asm "VPSRLVW xmm1, xmm2, xmm3/m128" :page "VPSRLVW/VPSRLVD/VPSRLVQ" :vlen 128 :cpuid (:avx512vl :avx512bw))
   (let ((count 0))
     (setq count (wrap 16 src2))
     (if (< count 16)
@@ -5853,9 +5853,9 @@
         (setq dest (dpb (ash (bit-field src1 112 16) (- count)) (byte 16 112) dest))
         (setq dest (dpb 0 (byte 16 112) dest)))))
 
-(defx86 vpsrlvd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W0 45 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRLVD xmm1, xmm2, xmm3/m128") (:page "VPSRLVW/VPSRLVD/VPSRLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrlvd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001001000101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 45 /r" :asm "VPSRLVD xmm1, xmm2, xmm3/m128" :page "VPSRLVW/VPSRLVD/VPSRLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 32 src2))
     (if (< count 32)
@@ -5874,9 +5874,9 @@
         (setq dest (dpb (ash (bit-field src1 96 32) (- count)) (byte 32 96) dest))
         (setq dest (dpb 0 (byte 32 96) dest)))))
 
-(defx86 vpsrlvq.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F38.W1 45 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPSRLVQ xmm1, xmm2, xmm3/m128") (:page "VPSRLVW/VPSRLVD/VPSRLVQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpsrlvq.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001001000101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 45 /r" :asm "VPSRLVQ xmm1, xmm2, xmm3/m128" :page "VPSRLVW/VPSRLVD/VPSRLVQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((count 0))
     (setq count (wrap 64 src2))
     (if (< count 64)
@@ -5887,9 +5887,9 @@
         (setq dest (dpb (ash (bit-field src1 64 64) (- count)) (byte 64 64) dest))
         (setq dest (dpb 0 (byte 64 64) dest)))))
 
-(defx86 vpternlogd.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 25 /r ib"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPTERNLOGD xmm1, xmm2, xmm3/m128, imm8") (:page "VPTERNLOGD/VPTERNLOGQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpternlogd.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010010010000001100100101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 25 /r ib" :asm "VPTERNLOGD xmm1, xmm2, xmm3/m128, imm8" :page "VPTERNLOGD/VPTERNLOGQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((ta 0) (tb 0) (tc 0) (na 0) (nb 0) (nc 0))
     (setq ta (wrap 32 dest))
     (setq tb (wrap 32 src1))
@@ -5920,9 +5920,9 @@
     (setq nc (wrap 32 (lognot tc)))
     (setq dest (dpb (logior (if (/= (bit-at src3 0) 0) (logand na nb nc) 0) (if (/= (bit-at src3 1) 0) (logand na nb tc) 0) (if (/= (bit-at src3 2) 0) (logand na tb nc) 0) (if (/= (bit-at src3 3) 0) (logand na tb tc) 0) (if (/= (bit-at src3 4) 0) (logand ta nb nc) 0) (if (/= (bit-at src3 5) 0) (logand ta nb tc) 0) (if (/= (bit-at src3 6) 0) (logand ta tb nc) 0) (if (/= (bit-at src3 7) 0) (logand ta tb tc) 0)) (byte 32 96) dest))))
 
-(defx86 vpternlogq.xmm.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 25 /r ib"
-  ((dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
-  (:asm "VPTERNLOGQ xmm1, xmm2, xmm3/m128, imm8") (:page "VPTERNLOGD/VPTERNLOGQ") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vpternlogq.xmm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000001010011010000001100100101"
+  (:operands (dest :reg vec 128 :rw) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 25 /r ib" :asm "VPTERNLOGQ xmm1, xmm2, xmm3/m128, imm8" :page "VPTERNLOGD/VPTERNLOGQ" :vlen 128 :cpuid (:avx512vl :avx512f))
   (let ((ta 0) (tb 0) (tc 0) (na 0) (nb 0) (nc 0))
     (setq ta (wrap 64 dest))
     (setq tb (wrap 64 src1))
@@ -5939,29 +5939,29 @@
     (setq nc (wrap 64 (lognot tc)))
     (setq dest (dpb (logior (if (/= (bit-at src3 0) 0) (logand na nb nc) 0) (if (/= (bit-at src3 1) 0) (logand na nb tc) 0) (if (/= (bit-at src3 2) 0) (logand na tb nc) 0) (if (/= (bit-at src3 3) 0) (logand na tb tc) 0) (if (/= (bit-at src3 4) 0) (logand ta nb nc) 0) (if (/= (bit-at src3 5) 0) (logand ta nb tc) 0) (if (/= (bit-at src3 6) 0) (logand ta tb nc) 0) (if (/= (bit-at src3 7) 0) (logand ta tb tc) 0)) (byte 64 64) dest))))
 
-(defx86 vrcp14pd.xmm.xmm/m128 "EVEX.128.66.0F38.W1 4C /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VRCP14PD xmm1, xmm2/m128") (:page "VRCP14PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vrcp14pd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001001100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 4C /r" :asm "VRCP14PD xmm1, xmm2/m128" :page "VRCP14PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-rcp :f64 (wrap 64 src)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-rcp :f64 (bit-field src 64 64)) (byte 64 64) dest)))
 
-(defx86 vrcp14ps.xmm.xmm/m128 "EVEX.128.66.0F38.W0 4C /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VRCP14PS xmm1, xmm2/m128") (:page "VRCP14PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vrcp14ps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001001100"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 4C /r" :asm "VRCP14PS xmm1, xmm2/m128" :page "VRCP14PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-rcp :f32 (wrap 32 src)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-rcp :f32 (bit-field src 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-rcp :f32 (bit-field src 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-rcp :f32 (bit-field src 96 32)) (byte 32 96) dest)))
 
-(defx86 vreducepd.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 56 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VREDUCEPD xmm1, xmm2/m128, imm8") (:page "VREDUCEPD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vreducepd.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010011010000001101010110"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 56 /r ib" :asm "VREDUCEPD xmm1, xmm2/m128, imm8" :page "VREDUCEPD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-reduce :f64 src2 (wrap 64 src1)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-reduce :f64 src2 (bit-field src1 64 64)) (byte 64 64) dest)))
 
-(defx86 vreduceph.xmm.xmm/m128.imm8 "EVEX.128.NP.0F3A.W0 56 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VREDUCEPH xmm1, xmm2/m128, imm8") (:page "VREDUCEPH") (:vlen 128) (:cpuid :avx512fp16 :avx512vl)
+(definsn x86 vreduceph.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010000000001101010110"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.NP.0F3A.W0 56 /r ib" :asm "VREDUCEPH xmm1, xmm2/m128, imm8" :page "VREDUCEPH" :vlen 128 :cpuid (:avx512fp16 :avx512vl))
   (setq dest (dpb (x86-fp-reduce :f16 src2 (wrap 16 src1)) (byte 16 0) dest))
   (setq dest (dpb (x86-fp-reduce :f16 src2 (bit-field src1 16 16)) (byte 16 16) dest))
   (setq dest (dpb (x86-fp-reduce :f16 src2 (bit-field src1 32 16)) (byte 16 32) dest))
@@ -5971,23 +5971,23 @@
   (setq dest (dpb (x86-fp-reduce :f16 src2 (bit-field src1 96 16)) (byte 16 96) dest))
   (setq dest (dpb (x86-fp-reduce :f16 src2 (bit-field src1 112 16)) (byte 16 112) dest)))
 
-(defx86 vreduceps.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 56 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VREDUCEPS xmm1, xmm2/m128, imm8") (:page "VREDUCEPS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vreduceps.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010010000001101010110"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 56 /r ib" :asm "VREDUCEPS xmm1, xmm2/m128, imm8" :page "VREDUCEPS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (x86-fp-reduce :f32 src2 (wrap 32 src1)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-reduce :f32 src2 (bit-field src1 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-reduce :f32 src2 (bit-field src1 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-reduce :f32 src2 (bit-field src1 96 32)) (byte 32 96) dest)))
 
-(defx86 vrndscalepd.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W1 09 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VRNDSCALEPD xmm1, xmm2/m128, imm8") (:page "VRNDSCALEPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vrndscalepd.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010011010000001100001001"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W1 09 /r ib" :asm "VRNDSCALEPD xmm1, xmm2/m128, imm8" :page "VRNDSCALEPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-rndscale :f64 src2 (wrap 64 src1)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-rndscale :f64 src2 (bit-field src1 64 64)) (byte 64 64) dest)))
 
-(defx86 vrndscaleph.xmm.xmm/m128.imm8 "EVEX.128.NP.0F3A.W0 08 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VRNDSCALEPH xmm1, xmm2/m128, imm8") (:page "VRNDSCALEPH") (:vlen 128) (:cpuid :avx512fp16 :avx512vl)
+(definsn x86 vrndscaleph.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010000000001100001000"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.NP.0F3A.W0 08 /r ib" :asm "VRNDSCALEPH xmm1, xmm2/m128, imm8" :page "VRNDSCALEPH" :vlen 128 :cpuid (:avx512fp16 :avx512vl))
   (setq dest (dpb (x86-fp-rndscale :f16 src2 (wrap 16 src1)) (byte 16 0) dest))
   (setq dest (dpb (x86-fp-rndscale :f16 src2 (bit-field src1 16 16)) (byte 16 16) dest))
   (setq dest (dpb (x86-fp-rndscale :f16 src2 (bit-field src1 32 16)) (byte 16 32) dest))
@@ -5997,99 +5997,99 @@
   (setq dest (dpb (x86-fp-rndscale :f16 src2 (bit-field src1 96 16)) (byte 16 96) dest))
   (setq dest (dpb (x86-fp-rndscale :f16 src2 (bit-field src1 112 16)) (byte 16 112) dest)))
 
-(defx86 vrndscaleps.xmm.xmm/m128.imm8 "EVEX.128.66.0F3A.W0 08 /r ib"
-  ((dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
-  (:asm "VRNDSCALEPS xmm1, xmm2/m128, imm8") (:page "VRNDSCALEPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vrndscaleps.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000001010010010000001100001000"
+  (:operands (dest :reg vec 128 :w) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "EVEX.128.66.0F3A.W0 08 /r ib" :asm "VRNDSCALEPS xmm1, xmm2/m128, imm8" :page "VRNDSCALEPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-rndscale :f32 src2 (wrap 32 src1)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-rndscale :f32 src2 (bit-field src1 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-rndscale :f32 src2 (bit-field src1 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-rndscale :f32 src2 (bit-field src1 96 32)) (byte 32 96) dest)))
 
-(defx86 vrsqrt14pd.xmm.xmm/m128 "EVEX.128.66.0F38.W1 4E /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VRSQRT14PD xmm1, xmm2/m128") (:page "VRSQRT14PD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vrsqrt14pd.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010011010000001001001110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 4E /r" :asm "VRSQRT14PD xmm1, xmm2/m128" :page "VRSQRT14PD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-rsqrt :f64 (wrap 64 src)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-rsqrt :f64 (bit-field src 64 64)) (byte 64 64) dest)))
 
-(defx86 vrsqrt14ps.xmm.xmm/m128 "EVEX.128.66.0F38.W0 4E /r"
-  ((dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
-  (:asm "VRSQRT14PS xmm1, xmm2/m128") (:page "VRSQRT14PS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vrsqrt14ps.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000100000000000000000000000010010010000001001001110"
+  (:operands (dest :reg vec 128 :w) (src :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 4E /r" :asm "VRSQRT14PS xmm1, xmm2/m128" :page "VRSQRT14PS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-rsqrt :f32 (wrap 32 src)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-rsqrt :f32 (bit-field src 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-rsqrt :f32 (bit-field src 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-rsqrt :f32 (bit-field src 96 32)) (byte 32 96) dest)))
 
-(defx86 vscalefpd.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W1 2C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VSCALEFPD xmm1, xmm2, xmm3/m128") (:page "VSCALEFPD") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vscalefpd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000001000101100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W1 2C /r" :asm "VSCALEFPD xmm1, xmm2, xmm3/m128" :page "VSCALEFPD" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-scalef :f64 (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (x86-fp-scalef :f64 (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vscalefps.xmm.xmm.xmm/m128 "EVEX.128.66.0F38.W0 2C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VSCALEFPS xmm1, xmm2, xmm3/m128") (:page "VSCALEFPS") (:vlen 128) (:cpuid :avx512vl :avx512f)
+(definsn x86 vscalefps.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010010000001000101100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F38.W0 2C /r" :asm "VSCALEFPS xmm1, xmm2, xmm3/m128" :page "VSCALEFPS" :vlen 128 :cpuid (:avx512vl :avx512f))
   (setq dest (dpb (x86-fp-scalef :f32 (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (x86-fp-scalef :f32 (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (x86-fp-scalef :f32 (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))
   (setq dest (dpb (x86-fp-scalef :f32 (bit-field src1 96 32) (bit-field src2 96 32)) (byte 32 96) dest)))
 
-(defx86 vscalefsd.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W1 2D /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSD xmm1, xmm2, xmm3{rn-sae}") (:page "VSCALEFSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefsd.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010011010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 2D /r {rn-sae}" :asm "VSCALEFSD xmm1, xmm2, xmm3{rn-sae}" :page "VSCALEFSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f64 (wrap 64 src1) (wrap 64 src2) :er :rne) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vscalefsd.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W1 2D /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSD xmm1, xmm2, xmm3{rd-sae}") (:page "VSCALEFSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefsd.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010011010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 2D /r {rd-sae}" :asm "VSCALEFSD xmm1, xmm2, xmm3{rd-sae}" :page "VSCALEFSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f64 (wrap 64 src1) (wrap 64 src2) :er :rdn) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vscalefsd.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W1 2D /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSD xmm1, xmm2, xmm3{ru-sae}") (:page "VSCALEFSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefsd.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010011010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 2D /r {ru-sae}" :asm "VSCALEFSD xmm1, xmm2, xmm3{ru-sae}" :page "VSCALEFSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f64 (wrap 64 src1) (wrap 64 src2) :er :rup) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vscalefsd.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W1 2D /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSD xmm1, xmm2, xmm3{rz-sae}") (:page "VSCALEFSD") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefsd.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010011010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W1 2D /r {rz-sae}" :asm "VSCALEFSD xmm1, xmm2, xmm3{rz-sae}" :page "VSCALEFSD" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f64 (wrap 64 src1) (wrap 64 src2) :er :rtz) (byte 64 0) dest))
   (setq dest (dpb (bit-field src1 64 64) (byte 64 64) dest)))
 
-(defx86 vscalefss.xmm.xmm.xmm.rn-sae "EVEX.LLIG.66.0F38.W0 2D /r {rn-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSS xmm1, xmm2, xmm3{rn-sae}") (:page "VSCALEFSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefss.xmm.xmm.xmm.rn-sae "imm:64 vvvv:5 rm:5 reg:5 010010010001100110000000000000000000010010010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 2D /r {rn-sae}" :asm "VSCALEFSS xmm1, xmm2, xmm3{rn-sae}" :page "VSCALEFSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f32 (wrap 32 src1) (wrap 32 src2) :er :rne) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vscalefss.xmm.xmm.xmm.rd-sae "EVEX.LLIG.66.0F38.W0 2D /r {rd-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSS xmm1, xmm2, xmm3{rd-sae}") (:page "VSCALEFSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefss.xmm.xmm.xmm.rd-sae "imm:64 vvvv:5 rm:5 reg:5 010010010011100110000000000000000000010010010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 2D /r {rd-sae}" :asm "VSCALEFSS xmm1, xmm2, xmm3{rd-sae}" :page "VSCALEFSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f32 (wrap 32 src1) (wrap 32 src2) :er :rdn) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vscalefss.xmm.xmm.xmm.ru-sae "EVEX.LLIG.66.0F38.W0 2D /r {ru-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSS xmm1, xmm2, xmm3{ru-sae}") (:page "VSCALEFSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefss.xmm.xmm.xmm.ru-sae "imm:64 vvvv:5 rm:5 reg:5 010010010101100110000000000000000000010010010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 2D /r {ru-sae}" :asm "VSCALEFSS xmm1, xmm2, xmm3{ru-sae}" :page "VSCALEFSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f32 (wrap 32 src1) (wrap 32 src2) :er :rup) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vscalefss.xmm.xmm.xmm.rz-sae "EVEX.LLIG.66.0F38.W0 2D /r {rz-sae}"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
-  (:asm "VSCALEFSS xmm1, xmm2, xmm3{rz-sae}") (:page "VSCALEFSS") (:vlen 128) (:cpuid :avx512f)
+(definsn x86 vscalefss.xmm.xmm.xmm.rz-sae "imm:64 vvvv:5 rm:5 reg:5 010010010111100110000000000000000000010010010000001000101101"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r))
+  (:props :opcode "EVEX.LLIG.66.0F38.W0 2D /r {rz-sae}" :asm "VSCALEFSS xmm1, xmm2, xmm3{rz-sae}" :page "VSCALEFSS" :vlen 128 :cpuid (:avx512f))
   (setq dest (dpb (x86-fp-scalef :f32 (wrap 32 src1) (wrap 32 src2) :er :rtz) (byte 32 0) dest))
   (setq dest (dpb (bit-field src1 32 96) (byte 96 32) dest)))
 
-(defx86 vxorpd.xmm.xmm.xmm/m128~2 "EVEX.128.66.0F.W1 57 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VXORPD xmm1, xmm2, xmm3/m128") (:page "XORPD") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vxorpd.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010011010000000101010111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.66.0F.W1 57 /r" :asm "VXORPD xmm1, xmm2, xmm3/m128" :page "XORPD" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logxor (wrap 64 src1) (wrap 64 src2)) (byte 64 0) dest))
   (setq dest (dpb (logxor (bit-field src1 64 64) (bit-field src2 64 64)) (byte 64 64) dest)))
 
-(defx86 vxorps.xmm.xmm.xmm/m128~2 "EVEX.128.0F.W0 57 /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VXORPS xmm1, xmm2, xmm3/m128") (:page "XORPS") (:vlen 128) (:cpuid :avx512vl :avx512dq)
+(definsn x86 vxorps.xmm.xmm.xmm/m128~2 "imm:64 vvvv:5 rm:5 reg:5 010010010000100000000000000000000000010010000000000101010111"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "EVEX.128.0F.W0 57 /r" :asm "VXORPS xmm1, xmm2, xmm3/m128" :page "XORPS" :vlen 128 :cpuid (:avx512vl :avx512dq))
   (setq dest (dpb (logxor (wrap 32 src1) (wrap 32 src2)) (byte 32 0) dest))
   (setq dest (dpb (logxor (bit-field src1 32 32) (bit-field src2 32 32)) (byte 32 32) dest))
   (setq dest (dpb (logxor (bit-field src1 64 32) (bit-field src2 64 32)) (byte 32 64) dest))

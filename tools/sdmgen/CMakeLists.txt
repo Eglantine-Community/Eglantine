@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # sdmgen: the Intel SDM, Volume 2 (pdftotext -layout of the PDF) -> src/isa/x86/gen/*.lisp, and in 32-bit mode src/isa/x86/ia32/gen.
 # Built only with -DXSPE_REGEN=ON, where cmake/deps.cmake provides the PDF and pdftotext.
-add_executable(sdmgen main.c util.c pages.c code.c forms.c lisp.c)
+add_executable(sdmgen main.c util.c pages.c code.c forms.c lisp.c enc.c)
 target_compile_options(sdmgen PRIVATE -Wall -Wextra)
 
 file(GLOB XSPE_SDM_OVERRIDES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sdm/*.sdm)

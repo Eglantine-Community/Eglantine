@@ -17,7 +17,7 @@ The forms are not written by hand. `tools/sdmgen` (C99, run only with
 | `state.lisp` | `x86`: the state a semantics body reads and writes (16 GPRs, 16 xmm/ymm, the six flags, a fault, `mval`) |
 | `flags.lisp` | spellings core doesn't have yet: `x86-borrow-out`, `x86-sub-overflow`, `x86-even-parity`, `x86-lane`, `x86-vmap256` |
 | `fp.lisp` | floating point: core's IEEE primitives under MXCSR's rules (`x86-fp`, `x86-fp-fma`, `x86-fp-min`, `x86-fp-max`, `x86-fp-cvt`, `x86-fp-cvt16`, `x86-fp-from-int`, `x86-fp-to-int`, `x86-fp-cmp`, `x86-fp-compare`, `x86-fp-round`, `x86-fp-end`) |
-| `defx86.lisp` | the `defx86` form, its registry, the opcode column read into an encoding word |
+| `defx86.lisp` | the `defx86` form, its registry, the opcode column read into an encoding word, the ISA's `definsn` definer |
 | `gen/gp.lisp` | the general-purpose forms (generated) |
 | `gen/sse.lisp` | the legacy-encoded vector forms (generated) |
 | `gen/avx.lisp` | the VEX forms: AVX, AVX2, BMI1/2, FMA (generated) |
@@ -66,6 +66,23 @@ or from a GPR, a store. A form with no class costs ucas's `:libm` estimate.
         of (add-overflow 64 dest src))
   (setq pf (x86-even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 ```
+
+A hand-written form is this `defx86`; a generated one (`gen/`) is what it
+expands to, the `definsn` of the ISA `x86` (`i386` for IA-32) over the
+normalised word (`docs/isa.md`): the emitter's operands as fields above the
+form's 60-bit encoding word, which sdmgen computes (`tools/sdmgen/enc.c`), the
+operands as `(:operands ...)` and the options as `(:props ...)`:
+
+```lisp
+(definsn x86 add.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 0000...0001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 01 /r" :asm "ADD r/m64, r64" :page "ADD" :opsize 64)
+  ...)
+```
+
+The ISA's `:definer` (`x86-definer`, `i386-definer`) checks the word against
+the one `defx86.lisp` reads from the opcode column, and expands to the form's
+functions (`X86/name`, `X86M/name`).
 
 * **Name**: the mnemonic and the operands of the SDM's instruction column,
   lower case, joined by `.` (`xmm2/m128` is `xmm/m128`); a second form of the

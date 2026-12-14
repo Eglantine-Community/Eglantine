@@ -15,6 +15,9 @@
    IA-32 program, 32-bit code and stack segments, no REX, VEX or EVEX; DIR then receives gp.lisp, sse.lisp and
    unread.lisp. An override given after another of the same page replaces it (tools/sdmgen/sdm32).
 
+   Each form is a DEFINSN of the ISA x86 (i386 in 32-bit mode) over the normalised word, with (:operands ...) and
+   (:props ...); the ISA's definer (src/isa/x86/defx86.lisp, X86-DEFINER) expands it to the form's functions.
+
    PAGES, when given, is where the cut pages are written (for reading what the generator read). */
 #include "sdmgen.h"
 #include <stdlib.h>
@@ -40,7 +43,7 @@ static void lstr(Buf* b, const char* s) {
 static const char* const k_role[] = {"none", ":reg", ":rm", ":vvvv", ":imm", ":opreg", ":fixed", ":is4", ":moffs"};
 static const char* const k_cls[] = {"nil", "gpr", "vec", "imm", "rel", "mem", "one", "sreg", "port"};
 
-/* (:cpuid :avx2) from "AVX2", "(AVX512VL AND AVX512F) OR AVX10.1": the words of capitals, digits and '_' (dropping
+/* :cpuid (:avx2) from "AVX2", "(AVX512VL AND AVX512F) OR AVX10.1": the words of capitals, digits and '_' (dropping
    parentheses and OR AVX10.1* alternatives; AVX512_BITALG -> :avx512bitalg, AVX_NE_CONVERT -> :avx-ne-convert) */
 static size_t feat_tok(const char* s, const char** tok, int* ok) {
     size_t l = 0;
@@ -96,7 +99,7 @@ static void features(Buf* b, const char* s) {
                 if (!strcmp(seen[k], tok)) dup = 1;
             if (dup) continue;
             if (any < 8) memcpy(seen[any], tok, tl + 1);
-            buf_str(b, any ? " :" : " (:cpuid :");
+            buf_str(b, any ? " :" : " :cpuid (:");
             buf_str(b, tok);
             any++;
         }
@@ -122,17 +125,22 @@ static void header(Buf* b, const char* file, const char* what, const char* rev, 
     }
 }
 
-static void defx86(Buf* b, Form* f, unsigned* read, unsigned* unread) {
+/* form f as a DEFINSN of the ISA x86 (or i386): its normalised word (src/isa/x86/defx86.lisp, X86-WORD-ENCODING:
+   the emitter's operands as fields above the encoding word's 60 bits, enc.c), its operands, its facts as
+   (:props ...) and its semantics. The ISA's definer checks the word against the opcode column's. 1 when the
+   opcode column has a word enc.c refuses */
+static int definsn(Buf* b, Form* f, unsigned* read, unsigned* unread) {
     int k;
+    XU64 enc;
     Buf body = {0}, attrs = {0};
     const char* why = sd_semantics(f, &body, &attrs);
-    buf_fmt(b, "(defx86 %s ", f->name);
-    lstr(b, f->opcode);
-    buf_str(b, "\n  (");
+    if (sd_encoding(f, sd_mode, &enc)) return 1;
+    buf_fmt(b, "(definsn %s %s \"imm:64 vvvv:5 rm:5 reg:5 ", sd_mode == 64 ? "x86" : "i386", f->name);
+    for (k = 59; k >= 0; --k) buf_str(b, (enc >> k) & 1 ? "1" : "0");
+    buf_str(b, "\"\n  (:operands");
     for (k = 0; k < f->nops; ++k) {
         const Opnd* o = &f->op[k];
-        if (k) buf_str(b, " ");
-        buf_fmt(b, "(%s %s %s %d", o->name, k_role[o->role], k_cls[o->cls], o->width);
+        buf_fmt(b, " (%s %s %s %d", o->name, k_role[o->role], k_cls[o->cls], o->width);
         if (o->read || o->write) buf_fmt(b, " :%s%s", o->read ? "r" : "", o->write ? "w" : "");
         else
             buf_str(b, " :r");
@@ -141,28 +149,31 @@ static void defx86(Buf* b, Form* f, unsigned* read, unsigned* unread) {
         if (o->sext) buf_fmt(b, " :sext %d", o->sext);
         buf_str(b, ")");
     }
-    buf_str(b, ")\n  (:asm ");
+    buf_str(b, ")\n  (:props :opcode ");
+    lstr(b, f->opcode);
+    buf_str(b, " :asm ");
     lstr(b, f->text);
-    buf_fmt(b, ") (:page ");
+    buf_str(b, " :page ");
     lstr(b, f->page->name);
-    buf_str(b, ")");
-    if (f->opsize) buf_fmt(b, " (:opsize %d)", f->opsize);
-    if (f->vlen) buf_fmt(b, " (:vlen %d)", f->vlen);
+    if (f->opsize) buf_fmt(b, " :opsize %d", f->opsize);
+    if (f->vlen) buf_fmt(b, " :vlen %d", f->vlen);
     features(b, f->feature);
     if (attrs.n) buf_str(b, attrs.s);
     if (why) {
-        buf_str(b, "\n  (:unread ");
+        buf_str(b, "\n   :unread ");
         lstr(b, why);
         buf_str(b, "))\n\n");
         f->unread = why;
         ++*unread;
     } else {
+        buf_str(b, ")");
         buf_str(b, body.s ? body.s : "");
         buf_str(b, ")\n\n");
         ++*read;
     }
     free(body.s);
     free(attrs.s);
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -203,15 +214,15 @@ int main(int argc, char** argv) {
     for (k = 0; k < fs.n; ++k) {
         Form* f = &fs.forms[k];
         int file = f->evex ? 3 : f->vex ? 2 : f->vlen ? 1 : 0;
-        defx86(&out[file], f, &counts[file][0], &counts[file][1]);
+        if (definsn(&out[file], f, &counts[file][0], &counts[file][1])) return 1;
     }
     header(&un, "unread.lisp", sd_mode == 64 ? "x86-64 rows of the SDM not read, with why" :
                                                "IA-32 (32-bit mode) rows of the SDM not read, with why", rev, sha);
     buf_str(&un, sd_mode == 64 ? ";;; Every row valid in 64-bit mode is" : ";;; Every row valid in 32-bit mode is");
-    buf_str(&un, sd_mode == 64 ? " a defx86 form (gp, sse, avx, avx512) or a row here. A form whose\n"
-                                 : " a defx86 form (gp, sse, avx) or a row here. A form whose\n");
-    buf_str(&un, ";;; semantics is not read is a defx86 with (:unread why); this lists those too, with the rows whose\n"
-                 ";;; encoding or operands are not read.\n\n");
+    buf_str(&un, sd_mode == 64 ? " a definsn form (gp, sse, avx, avx512) or a row here. A form whose\n"
+                                 : " a definsn form (gp, sse, avx) or a row here. A form whose\n");
+    buf_str(&un, ";;; semantics is not read is a definsn with :unread why in its props; this lists those too, with the\n"
+                 ";;; rows whose encoding or operands are not read.\n\n");
     buf_str(&un, "(defparameter *x86-unread*\n  '(");
     {
         int first = 1;

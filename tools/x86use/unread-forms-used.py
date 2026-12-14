@@ -55,17 +55,18 @@ def forms_of(tree):
     for path in files + own:
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        starts = [m.start() for m in re.finditer(r"^\s*\(defx86 ", text, re.M)] + [len(text)]
+        # gen/'s forms are DEFINSNs of the ISA x86 (sdmgen), their :unread in (:props ...); a file's own, DEFX86s
+        starts = [m.start() for m in re.finditer(r"^\s*\((?:defx86|definsn x86) ", text, re.M)] + [len(text)]
         for a, b in zip(starts, starts[1:]):
-            m = re.match(r'\s*\(defx86 (\S+) "', text[a:b])
+            m = re.match(r'\s*\((?:defx86|definsn x86) (\S+) "', text[a:b])
             if m:
-                u = re.search(r'\(:unread "((?:[^"\\]|\\.)*)"\)', text[a:b])
+                u = re.search(r'(?:\(|\s):unread "((?:[^"\\]|\\.)*)"\)', text[a:b])
                 forms[m.group(1)] = u.group(1) if u else None
         if path in own:
             # a form defined again through a macro of the file's own (pcmpstr.lisp's DEFPCMPSTR, gfni.lisp's
             # DEFGF2P8AFFINE, whose DEFX86 is ,NAME): a call of it with a form's name and an opcode string, read
             for m in re.finditer(r'^\s*\((def[a-z0-9-]+) (\S+) "', text, re.M):
-                if m.group(1) != "defx86" and m.group(2) in forms:
+                if m.group(1) not in ("defx86", "definsn") and m.group(2) in forms:
                     forms[m.group(2)] = None
     return forms
 

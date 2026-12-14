@@ -17,8 +17,10 @@
 (in-package :isa.i386)
 
 ;; the ISA as the generic tools read it: its instructions are the DEFX86 forms of the mode :i386, each also an
-;; instruction of the ISA over x86-64's normalised word (src/isa/x86/state.lisp), its bytes I386-EMIT's
-(defisa i386 :width 8 :endian :little :state i386 :doc "IA-32" :word 139 :encoder i386-insn-units)
+;; instruction of the ISA over x86-64's normalised word (src/isa/x86/state.lisp), its bytes I386-EMIT's; its
+;; DEFINSN expands through I386-DEFINER (defi386.lisp)
+(defisa i386 :width 8 :endian :little :state i386 :doc "IA-32" :word 139 :encoder i386-insn-units
+  :definer i386-definer)
 
 (defstruct (i386 (:conc-name i386-))
   (gprs (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)

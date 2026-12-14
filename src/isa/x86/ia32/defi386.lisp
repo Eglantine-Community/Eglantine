@@ -22,21 +22,33 @@
   (defun i386-form-list () (isa.x86::x86-form-list (x86-mode :i386))))
 
 (defmacro defx86 (name opcode operands &rest options-and-body)
-  (let* ((options (loop for x in options-and-body while (and (consp x) (keywordp (car x))) collect x))
-         (body (nthcdr (length options) options-and-body))
-         (page (or (second (assoc :page options)) ""))
-         (asm (or (second (assoc :asm options)) ""))
-         (features (i386-form-features page asm (cdr (assoc :cpuid options))))
-         (options (append (remove :cpuid options :key #'car) (when features `((:cpuid ,@features)))))
-         (present (model-has-all (i386-model) features)))
-    (if present
-        `(defx86-in :i386 ,name ,opcode ,operands ,@options ,@body)
-        ;; a form the model hasn't: registered (the decoder knows its bytes), no function
-        `(progn
-           (eval-when (:compile-toplevel :load-toplevel :execute)
-             (isa.x86::register-x86-form ',name ,opcode ',operands ',(append options '((:absent t))) ',body
-                                         (x86-mode :i386)))
-           ',name))))
+  "a hand-written form of IA-32: DEFINSN of the ISA i386, its word from the opcode column (X86-DEFINSN)"
+  (multiple-value-bind (options body) (isa.x86::x86-split-options options-and-body)
+    (isa.x86::x86-definsn (x86-mode :i386) name opcode operands options body)))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun i386-form-expansion (name opcode operands options body)
+    "form NAME of IA-32 (DEFX86's arguments): its DEFX86-IN, or only its registration when the build's model
+     hasn't the features its page, row and (:cpuid ...) name"
+    (let* ((page (or (second (assoc :page options)) ""))
+           (asm (or (second (assoc :asm options)) ""))
+           (features (i386-form-features page asm (cdr (assoc :cpuid options))))
+           (options (append (remove :cpuid options :key #'car) (when features `((:cpuid ,@features)))))
+           (present (model-has-all (i386-model) features)))
+      (if present
+          `(defx86-in :i386 ,name ,opcode ,operands ,@options ,@body)
+          ;; a form the model hasn't: registered (the decoder knows its bytes), no function
+          `(progn
+             (eval-when (:compile-toplevel :load-toplevel :execute)
+               (isa.x86::register-x86-form ',name ,opcode ',operands ',(append options '((:absent t))) ',body
+                                           (x86-mode :i386)))
+             ',name))))
+
+  (defun i386-definer (name encoding options body)
+    "DEFINSN of the ISA i386 (DEFISA's :definer, state.lisp): the form's expansion"
+    (multiple-value-bind (opcode operands options)
+        (isa.x86::x86-definsn-options (x86-mode :i386) name encoding options)
+      (i386-form-expansion name opcode operands options body))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun i386-form-refusal (f)

@@ -291,6 +291,15 @@ roles, classes, widths and access; facts of the encoding), as
 example (four IA-32 forms against llvm-mc). This is the first step of
 x86-64's move from `defx86` to `definsn`.
 
+An ISA whose instructions are built by machinery of its own names it with
+`(defisa ... :definer fn)`: its `definsn` expands as `(fn name encoding
+options body)`, the options the leading keyword lists as written. x86-64
+and IA-32 do so (`src/isa/x86/defx86.lisp`): sdmgen writes each generated
+form as `(definsn x86 name "imm:64 vvvv:5 rm:5 reg:5 <60 bits>" (:operands
+...) (:props :opcode ... :asm ... :page ...) body)`, the definer checks
+the word against the one the opcode column gives, and expands to the form's
+functions `X86/name` and `X86M/name`.
+
 ### Decoder and executor
 
 ```lisp

@@ -6,6 +6,8 @@ xspe_eval_test(x86_vec ${XSPE_CORE} ${XSPE_X86} ${x86_t}/vec.lisp)
 xspe_eval_test(x86_enc ${XSPE_CORE} ${XSPE_X86} ${x86_t}/enc.lisp)
 # each DEFX86 form the same instruction of the ISA's DEFINSN registry: name, index, encoding word, bytes
 xspe_eval_test(x86_definsn_same ${XSPE_CORE} ${XSPE_X86} ${x86_t}/definsn.lisp)
+# a DEFINSN whose word is not the one its opcode column gives: refused, the two words said
+xspe_eval_test(x86_definsn_word ${XSPE_CORE} ${XSPE_X86} ${x86_t}/defword.lisp)
 # values a form's encoding cannot hold: refused, said, the run stopped (encfit.lisp, X86-UNFIT-P)
 xspe_eval_test(x86_encrefuse ${XSPE_CORE} ${XSPE_X86} ${x86_t}/encrefuse.lisp)
 xspe_eval_test(x86_semall ${XSPE_CORE} ${XSPE_X86} ${x86_t}/semall.lisp)

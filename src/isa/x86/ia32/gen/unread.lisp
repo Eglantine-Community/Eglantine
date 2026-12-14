@@ -10,9 +10,9 @@
 
 (in-package :isa.i386)
 
-;;; Every row valid in 32-bit mode is a defx86 form (gp, sse, avx) or a row here. A form whose
-;;; semantics is not read is a defx86 with (:unread why); this lists those too, with the rows whose
-;;; encoding or operands are not read.
+;;; Every row valid in 32-bit mode is a definsn form (gp, sse, avx) or a row here. A form whose
+;;; semantics is not read is a definsn with :unread why in its props; this lists those too, with the
+;;; rows whose encoding or operands are not read.
 
 (defparameter *x86-unread*
   '((arpl.r/m16.r16 "the name RPL")

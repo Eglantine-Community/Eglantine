@@ -9,532 +9,532 @@
 
 (in-package :isa.x86)
 
-(defx86 adc.al.imm8 "14 ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "ADC AL, imm8") (:page "ADC") (:opsize 8)
+(definsn x86 adc.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000010100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "14 ib" :asm "ADC AL, imm8" :page "ADC" :opsize 8)
   (psetq dest (wrap 8 (+ (+ dest src) cf))
         cf (carry-out 8 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 adc.ax.imm16 "15 iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "ADC AX, imm16") (:page "ADC") (:opsize 16)
+(definsn x86 adc.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000010101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "15 iw" :asm "ADC AX, imm16" :page "ADC" :opsize 16)
   (psetq dest (wrap 16 (+ (+ dest src) cf))
         cf (carry-out 16 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 adc.eax.imm32 "15 id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "ADC EAX, imm32") (:page "ADC") (:opsize 32)
+(definsn x86 adc.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000010101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "15 id" :asm "ADC EAX, imm32" :page "ADC" :opsize 32)
   (psetq dest (wrap 32 (+ (+ dest src) cf))
         cf (carry-out 32 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 adc.rax.imm32 "REX.W + 15 id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "ADC RAX, imm32") (:page "ADC") (:opsize 64)
+(definsn x86 adc.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000010101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 15 id" :asm "ADC RAX, imm32" :page "ADC" :opsize 64)
   (psetq dest (wrap 64 (+ (+ dest src) cf))
         cf (carry-out 64 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 adc.r/m8.imm8 "80 /2 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "ADC r/m8, imm8") (:page "ADC") (:opsize 8)
+(definsn x86 adc.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000110000000000010000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /2 ib" :asm "ADC r/m8, imm8" :page "ADC" :opsize 8)
   (psetq dest (wrap 8 (+ (+ dest src) cf))
         cf (carry-out 8 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 adc.r/m16.imm16 "81 /2 iw"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
-  (:asm "ADC r/m16, imm16") (:page "ADC") (:opsize 16)
+(definsn x86 adc.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010000110000000010010000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /2 iw" :asm "ADC r/m16, imm16" :page "ADC" :opsize 16)
   (psetq dest (wrap 16 (+ (+ dest src) cf))
         cf (carry-out 16 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 adc.r/m32.imm32 "81 /2 id"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
-  (:asm "ADC r/m32, imm32") (:page "ADC") (:opsize 32)
+(definsn x86 adc.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000110000000000010000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /2 id" :asm "ADC r/m32, imm32" :page "ADC" :opsize 32)
   (psetq dest (wrap 32 (+ (+ dest src) cf))
         cf (carry-out 32 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 adc.r/m64.imm32 "REX.W + 81 /2 id"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "ADC r/m64, imm32") (:page "ADC") (:opsize 64)
+(definsn x86 adc.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000110000010000010000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /2 id" :asm "ADC r/m64, imm32" :page "ADC" :opsize 64)
   (psetq dest (wrap 64 (+ (+ dest src) cf))
         cf (carry-out 64 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 adc.r/m16.imm8 "83 /2 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "ADC r/m16, imm8") (:page "ADC") (:opsize 16)
+(definsn x86 adc.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000110000000010010000011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /2 ib" :asm "ADC r/m16, imm8" :page "ADC" :opsize 16)
   (psetq dest (wrap 16 (+ (+ dest src) cf))
         cf (carry-out 16 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 adc.r/m32.imm8 "83 /2 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "ADC r/m32, imm8") (:page "ADC") (:opsize 32)
+(definsn x86 adc.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000110000000000010000011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /2 ib" :asm "ADC r/m32, imm8" :page "ADC" :opsize 32)
   (psetq dest (wrap 32 (+ (+ dest src) cf))
         cf (carry-out 32 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 adc.r/m64.imm8 "REX.W + 83 /2 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "ADC r/m64, imm8") (:page "ADC") (:opsize 64)
+(definsn x86 adc.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000110000010000010000011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /2 ib" :asm "ADC r/m64, imm8" :page "ADC" :opsize 64)
   (psetq dest (wrap 64 (+ (+ dest src) cf))
         cf (carry-out 64 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 adc.r/m8.r8 "10 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "ADC r/m8, r8") (:page "ADC") (:opsize 8)
+(definsn x86 adc.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000010000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "10 /r" :asm "ADC r/m8, r8" :page "ADC" :opsize 8)
   (psetq dest (wrap 8 (+ (+ dest src) cf))
         cf (carry-out 8 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 adc.r/m16.r16 "11 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "ADC r/m16, r16") (:page "ADC") (:opsize 16)
+(definsn x86 adc.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000010001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "11 /r" :asm "ADC r/m16, r16" :page "ADC" :opsize 16)
   (psetq dest (wrap 16 (+ (+ dest src) cf))
         cf (carry-out 16 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 adc.r/m32.r32 "11 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "ADC r/m32, r32") (:page "ADC") (:opsize 32)
+(definsn x86 adc.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000010001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "11 /r" :asm "ADC r/m32, r32" :page "ADC" :opsize 32)
   (psetq dest (wrap 32 (+ (+ dest src) cf))
         cf (carry-out 32 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 adc.r/m64.r64 "REX.W + 11 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "ADC r/m64, r64") (:page "ADC") (:opsize 64)
+(definsn x86 adc.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000010001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 11 /r" :asm "ADC r/m64, r64" :page "ADC" :opsize 64)
   (psetq dest (wrap 64 (+ (+ dest src) cf))
         cf (carry-out 64 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 adc.r8.r/m8 "12 /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "ADC r8, r/m8") (:page "ADC") (:opsize 8)
+(definsn x86 adc.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000010010"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "12 /r" :asm "ADC r8, r/m8" :page "ADC" :opsize 8)
   (psetq dest (wrap 8 (+ (+ dest src) cf))
         cf (carry-out 8 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 adc.r16.r/m16 "13 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "ADC r16, r/m16") (:page "ADC") (:opsize 16)
+(definsn x86 adc.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000010011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "13 /r" :asm "ADC r16, r/m16" :page "ADC" :opsize 16)
   (psetq dest (wrap 16 (+ (+ dest src) cf))
         cf (carry-out 16 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 adc.r32.r/m32 "13 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "ADC r32, r/m32") (:page "ADC") (:opsize 32)
+(definsn x86 adc.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000010011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "13 /r" :asm "ADC r32, r/m32" :page "ADC" :opsize 32)
   (psetq dest (wrap 32 (+ (+ dest src) cf))
         cf (carry-out 32 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 adc.r64.r/m64 "REX.W + 13 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "ADC r64, r/m64") (:page "ADC") (:opsize 64)
+(definsn x86 adc.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000010011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 13 /r" :asm "ADC r64, r/m64" :page "ADC" :opsize 64)
   (psetq dest (wrap 64 (+ (+ dest src) cf))
         cf (carry-out 64 dest src cf)
         af (carry-out 4 dest src cf)
         of (add-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 adcx.r32.r/m32 "66 0F 38 F6 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "ADCX r32, r/m32") (:page "ADCX") (:opsize 32) (:cpuid :adx)
-  (:flags-unread cf pf af zf sf of))
+(definsn x86 adcx.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000011011110110"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "66 0F 38 F6 /r" :asm "ADCX r32, r/m32" :page "ADCX" :opsize 32 :cpuid (:adx)
+   :flags-unread (cf pf af zf sf of)))
 
-(defx86 add.al.imm8 "04 ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "ADD AL, imm8") (:page "ADD") (:opsize 8)
+(definsn x86 add.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000000100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "04 ib" :asm "ADD AL, imm8" :page "ADD" :opsize 8)
   (psetq dest (wrap 8 (+ dest src))
         cf (carry-out 8 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 add.ax.imm16 "05 iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "ADD AX, imm16") (:page "ADD") (:opsize 16)
+(definsn x86 add.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000000101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "05 iw" :asm "ADD AX, imm16" :page "ADD" :opsize 16)
   (psetq dest (wrap 16 (+ dest src))
         cf (carry-out 16 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 add.eax.imm32 "05 id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "ADD EAX, imm32") (:page "ADD") (:opsize 32)
+(definsn x86 add.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000000101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "05 id" :asm "ADD EAX, imm32" :page "ADD" :opsize 32)
   (psetq dest (wrap 32 (+ dest src))
         cf (carry-out 32 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 add.rax.imm32 "REX.W + 05 id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "ADD RAX, imm32") (:page "ADD") (:opsize 64)
+(definsn x86 add.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000000101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 05 id" :asm "ADD RAX, imm32" :page "ADD" :opsize 64)
   (psetq dest (wrap 64 (+ dest src))
         cf (carry-out 64 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 add.r/m8.imm8 "80 /0 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "ADD r/m8, imm8") (:page "ADD") (:opsize 8)
+(definsn x86 add.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000010000000000010000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /0 ib" :asm "ADD r/m8, imm8" :page "ADD" :opsize 8)
   (psetq dest (wrap 8 (+ dest src))
         cf (carry-out 8 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 add.r/m16.imm16 "81 /0 iw"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
-  (:asm "ADD r/m16, imm16") (:page "ADD") (:opsize 16)
+(definsn x86 add.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010000010000000010010000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /0 iw" :asm "ADD r/m16, imm16" :page "ADD" :opsize 16)
   (psetq dest (wrap 16 (+ dest src))
         cf (carry-out 16 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 add.r/m32.imm32 "81 /0 id"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
-  (:asm "ADD r/m32, imm32") (:page "ADD") (:opsize 32)
+(definsn x86 add.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000010000000000010000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /0 id" :asm "ADD r/m32, imm32" :page "ADD" :opsize 32)
   (psetq dest (wrap 32 (+ dest src))
         cf (carry-out 32 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 add.r/m64.imm32 "REX.W + 81 /0 id"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "ADD r/m64, imm32") (:page "ADD") (:opsize 64)
+(definsn x86 add.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000010000010000010000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /0 id" :asm "ADD r/m64, imm32" :page "ADD" :opsize 64)
   (psetq dest (wrap 64 (+ dest src))
         cf (carry-out 64 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 add.r/m16.imm8 "83 /0 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "ADD r/m16, imm8") (:page "ADD") (:opsize 16)
+(definsn x86 add.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000010000000010010000011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /0 ib" :asm "ADD r/m16, imm8" :page "ADD" :opsize 16)
   (psetq dest (wrap 16 (+ dest src))
         cf (carry-out 16 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 add.r/m32.imm8 "83 /0 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "ADD r/m32, imm8") (:page "ADD") (:opsize 32)
+(definsn x86 add.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000010000000000010000011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /0 ib" :asm "ADD r/m32, imm8" :page "ADD" :opsize 32)
   (psetq dest (wrap 32 (+ dest src))
         cf (carry-out 32 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 add.r/m64.imm8 "REX.W + 83 /0 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "ADD r/m64, imm8") (:page "ADD") (:opsize 64)
+(definsn x86 add.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000010000010000010000011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /0 ib" :asm "ADD r/m64, imm8" :page "ADD" :opsize 64)
   (psetq dest (wrap 64 (+ dest src))
         cf (carry-out 64 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 add.r/m8.r8 "00 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "ADD r/m8, r8") (:page "ADD") (:opsize 8)
+(definsn x86 add.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "00 /r" :asm "ADD r/m8, r8" :page "ADD" :opsize 8)
   (psetq dest (wrap 8 (+ dest src))
         cf (carry-out 8 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 add.r/m16.r16 "01 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "ADD r/m16, r16") (:page "ADD") (:opsize 16)
+(definsn x86 add.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "01 /r" :asm "ADD r/m16, r16" :page "ADD" :opsize 16)
   (psetq dest (wrap 16 (+ dest src))
         cf (carry-out 16 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 add.r/m32.r32 "01 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "ADD r/m32, r32") (:page "ADD") (:opsize 32)
+(definsn x86 add.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "01 /r" :asm "ADD r/m32, r32" :page "ADD" :opsize 32)
   (psetq dest (wrap 32 (+ dest src))
         cf (carry-out 32 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 add.r/m64.r64 "REX.W + 01 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "ADD r/m64, r64") (:page "ADD") (:opsize 64)
+(definsn x86 add.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 01 /r" :asm "ADD r/m64, r64" :page "ADD" :opsize 64)
   (psetq dest (wrap 64 (+ dest src))
         cf (carry-out 64 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 add.r8.r/m8 "02 /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "ADD r8, r/m8") (:page "ADD") (:opsize 8)
+(definsn x86 add.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000000010"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "02 /r" :asm "ADD r8, r/m8" :page "ADD" :opsize 8)
   (psetq dest (wrap 8 (+ dest src))
         cf (carry-out 8 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 add.r16.r/m16 "03 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "ADD r16, r/m16") (:page "ADD") (:opsize 16)
+(definsn x86 add.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000000011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "03 /r" :asm "ADD r16, r/m16" :page "ADD" :opsize 16)
   (psetq dest (wrap 16 (+ dest src))
         cf (carry-out 16 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 add.r32.r/m32 "03 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "ADD r32, r/m32") (:page "ADD") (:opsize 32)
+(definsn x86 add.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000000011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "03 /r" :asm "ADD r32, r/m32" :page "ADD" :opsize 32)
   (psetq dest (wrap 32 (+ dest src))
         cf (carry-out 32 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 add.r64.r/m64 "REX.W + 03 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "ADD r64, r/m64") (:page "ADD") (:opsize 64)
+(definsn x86 add.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000000011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 03 /r" :asm "ADD r64, r/m64" :page "ADD" :opsize 64)
   (psetq dest (wrap 64 (+ dest src))
         cf (carry-out 64 dest src)
         af (carry-out 4 dest src)
         of (add-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 adox.r32.r/m32 "F3 0F 38 F6 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "ADOX r32, r/m32") (:page "ADOX ") (:opsize 32) (:cpuid :adx)
-  (:flags-unread cf pf af zf sf of))
+(definsn x86 adox.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000101011110110"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F3 0F 38 F6 /r" :asm "ADOX r32, r/m32" :page "ADOX " :opsize 32 :cpuid (:adx)
+   :flags-unread (cf pf af zf sf of)))
 
-(defx86 and.al.imm8 "24 ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "AND AL, imm8") (:page "AND") (:opsize 8)
-  (:undefined af)
+(definsn x86 and.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000100100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "24 ib" :asm "AND AL, imm8" :page "AND" :opsize 8
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.ax.imm16 "25 iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "AND AX, imm16") (:page "AND") (:opsize 16)
-  (:undefined af)
+(definsn x86 and.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000100101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "25 iw" :asm "AND AX, imm16" :page "AND" :opsize 16
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.eax.imm32 "25 id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "AND EAX, imm32") (:page "AND") (:opsize 32)
-  (:undefined af)
+(definsn x86 and.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000100101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "25 id" :asm "AND EAX, imm32" :page "AND" :opsize 32
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.rax.imm32 "REX.W + 25 id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "AND RAX, imm32") (:page "AND") (:opsize 64)
-  (:undefined af)
+(definsn x86 and.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000100101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 25 id" :asm "AND RAX, imm32" :page "AND" :opsize 64
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m8.imm8 "80 /4 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "AND r/m8, imm8") (:page "AND") (:opsize 8)
-  (:undefined af)
+(definsn x86 and.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001010000000000010000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /4 ib" :asm "AND r/m8, imm8" :page "AND" :opsize 8
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m16.imm16 "81 /4 iw"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
-  (:asm "AND r/m16, imm16") (:page "AND") (:opsize 16)
-  (:undefined af)
+(definsn x86 and.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010001010000000010010000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /4 iw" :asm "AND r/m16, imm16" :page "AND" :opsize 16
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m32.imm32 "81 /4 id"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
-  (:asm "AND r/m32, imm32") (:page "AND") (:opsize 32)
-  (:undefined af)
+(definsn x86 and.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001010000000000010000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /4 id" :asm "AND r/m32, imm32" :page "AND" :opsize 32
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m64.imm32 "REX.W + 81 /4 id"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "AND r/m64, imm32") (:page "AND") (:opsize 64)
-  (:undefined af)
+(definsn x86 and.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001010000010000010000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /4 id" :asm "AND r/m64, imm32" :page "AND" :opsize 64
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m16.imm8 "83 /4 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "AND r/m16, imm8") (:page "AND") (:opsize 16)
-  (:undefined af)
+(definsn x86 and.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000010010000011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /4 ib" :asm "AND r/m16, imm8" :page "AND" :opsize 16
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m32.imm8 "83 /4 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "AND r/m32, imm8") (:page "AND") (:opsize 32)
-  (:undefined af)
+(definsn x86 and.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000000010000011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /4 ib" :asm "AND r/m32, imm8" :page "AND" :opsize 32
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m64.imm8 "REX.W + 83 /4 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "AND r/m64, imm8") (:page "AND") (:opsize 64)
-  (:undefined af)
+(definsn x86 and.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000010000010000011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /4 ib" :asm "AND r/m64, imm8" :page "AND" :opsize 64
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m8.r8 "20 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "AND r/m8 , r8") (:page "AND") (:opsize 8)
-  (:undefined af)
+(definsn x86 and.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000100000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "20 /r" :asm "AND r/m8 , r8" :page "AND" :opsize 8
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m16.r16 "21 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "AND r/m16, r16") (:page "AND") (:opsize 16)
-  (:undefined af)
+(definsn x86 and.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000100001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "21 /r" :asm "AND r/m16, r16" :page "AND" :opsize 16
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m32.r32 "21 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "AND r/m32, r32") (:page "AND") (:opsize 32)
-  (:undefined af)
+(definsn x86 and.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000100001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "21 /r" :asm "AND r/m32, r32" :page "AND" :opsize 32
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r/m64.r64 "REX.W + 21 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "AND r/m64, r64") (:page "AND") (:opsize 64)
-  (:undefined af)
+(definsn x86 and.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000100001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 21 /r" :asm "AND r/m64, r64" :page "AND" :opsize 64
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r8.r/m8 "22 /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "AND r8 , r/m8") (:page "AND") (:opsize 8)
-  (:undefined af)
+(definsn x86 and.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000100010"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "22 /r" :asm "AND r8 , r/m8" :page "AND" :opsize 8
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r16.r/m16 "23 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "AND r16, r/m16") (:page "AND") (:opsize 16)
-  (:undefined af)
+(definsn x86 and.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000100011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "23 /r" :asm "AND r16, r/m16" :page "AND" :opsize 16
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r32.r/m32 "23 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "AND r32, r/m32") (:page "AND") (:opsize 32)
-  (:undefined af)
+(definsn x86 and.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000100011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "23 /r" :asm "AND r32, r/m32" :page "AND" :opsize 32
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 and.r64.r/m64 "REX.W + 23 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "AND r64, r/m64") (:page "AND") (:opsize 64)
-  (:undefined af)
+(definsn x86 and.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000100011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 23 /r" :asm "AND r64, r/m64" :page "AND" :opsize 64
+   :undefined (af))
   (setq dest (logand dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 bsf.r16.r/m16 "0F BC /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "BSF r16, r/m16") (:page "BSF") (:opsize 16)
+(definsn x86 bsf.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110111100"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F BC /r" :asm "BSF r16, r/m16" :page "BSF" :opsize 16)
   (let ((temp 0))
     (when (/= src 0)
       (setq temp 0)
@@ -542,9 +542,9 @@
       (setq dest (wrap 16 temp)))
     (setq cf 0 pf (even-parity 16 src) af 0 zf (b2i (= src 0)) sf 0 of 0)))
 
-(defx86 bsf.r32.r/m32 "0F BC /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "BSF r32, r/m32") (:page "BSF") (:opsize 32)
+(definsn x86 bsf.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110111100"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F BC /r" :asm "BSF r32, r/m32" :page "BSF" :opsize 32)
   (let ((temp 0))
     (when (/= src 0)
       (setq temp 0)
@@ -552,9 +552,9 @@
       (setq dest (wrap 32 temp)))
     (setq cf 0 pf (even-parity 32 src) af 0 zf (b2i (= src 0)) sf 0 of 0)))
 
-(defx86 bsf.r64.r/m64 "REX.W + 0F BC /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "BSF r64, r/m64") (:page "BSF") (:opsize 64)
+(definsn x86 bsf.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110111100"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F BC /r" :asm "BSF r64, r/m64" :page "BSF" :opsize 64)
   (let ((temp 0))
     (when (/= src 0)
       (setq temp 0)
@@ -562,9 +562,9 @@
       (setq dest (wrap 64 temp)))
     (setq cf 0 pf (even-parity 64 src) af 0 zf (b2i (= src 0)) sf 0 of 0)))
 
-(defx86 bsr.r16.r/m16 "0F BD /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "BSR r16, r/m16") (:page "BSR") (:opsize 16)
+(definsn x86 bsr.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110111101"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F BD /r" :asm "BSR r16, r/m16" :page "BSR" :opsize 16)
   (let ((temp 0))
     (when (/= src 0)
       (setq temp 15)
@@ -572,9 +572,9 @@
       (setq dest (wrap 16 temp)))
     (setq cf 0 pf (even-parity 16 src) af 0 zf (b2i (= src 0)) sf 0 of 0)))
 
-(defx86 bsr.r32.r/m32 "0F BD /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "BSR r32, r/m32") (:page "BSR") (:opsize 32)
+(definsn x86 bsr.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110111101"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F BD /r" :asm "BSR r32, r/m32" :page "BSR" :opsize 32)
   (let ((temp 0))
     (when (/= src 0)
       (setq temp 31)
@@ -582,9 +582,9 @@
       (setq dest (wrap 32 temp)))
     (setq cf 0 pf (even-parity 32 src) af 0 zf (b2i (= src 0)) sf 0 of 0)))
 
-(defx86 bsr.r64.r/m64 "REX.W + 0F BD /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "BSR r64, r/m64") (:page "BSR") (:opsize 64)
+(definsn x86 bsr.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110111101"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F BD /r" :asm "BSR r64, r/m64" :page "BSR" :opsize 64)
   (let ((temp 0))
     (when (/= src 0)
       (setq temp 63)
@@ -592,9 +592,9 @@
       (setq dest (wrap 64 temp)))
     (setq cf 0 pf (even-parity 64 src) af 0 zf (b2i (= src 0)) sf 0 of 0)))
 
-(defx86 bswap.r32 "0F C8+rd"
-  ((dest :opreg gpr 32 :rw))
-  (:asm "BSWAP r32") (:page "BSWAP") (:opsize 32)
+(definsn x86 bswap.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000000111001000"
+  (:operands (dest :opreg gpr 32 :rw))
+  (:props :opcode "0F C8+rd" :asm "BSWAP r32" :page "BSWAP" :opsize 32)
   (let ((temp 0))
     (setq temp dest)
     (setq dest (dpb (bit-field temp 24 8) (byte 8 0) dest))
@@ -602,9 +602,9 @@
     (setq dest (dpb (bit-field temp 8 8) (byte 8 16) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 24) dest))))
 
-(defx86 bswap.r64 "REX.W + 0F C8+rd"
-  ((dest :opreg gpr 64 :rw))
-  (:asm "BSWAP r64") (:page "BSWAP") (:opsize 64)
+(definsn x86 bswap.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000010000111001000"
+  (:operands (dest :opreg gpr 64 :rw))
+  (:props :opcode "REX.W + 0F C8+rd" :asm "BSWAP r64" :page "BSWAP" :opsize 64)
   (let ((temp 0))
     (setq temp dest)
     (setq dest (dpb (bit-field temp 56 8) (byte 8 0) dest))
@@ -616,195 +616,195 @@
     (setq dest (dpb (bit-field temp 8 8) (byte 8 48) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 56) dest))))
 
-(defx86 bt.r/m16.r16 "0F A3 /r"
-  ((dest :rm gpr 16 :r :mem 16) (src :reg gpr 16 :r))
-  (:asm "BT r/m16, r16") (:page "BT") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 bt.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110100011"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "0F A3 /r" :asm "BT r/m16, r16" :page "BT" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bt.r/m32.r32 "0F A3 /r"
-  ((dest :rm gpr 32 :r :mem 32) (src :reg gpr 32 :r))
-  (:asm "BT r/m32, r32") (:page "BT") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 bt.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110100011"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "0F A3 /r" :asm "BT r/m32, r32" :page "BT" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bt.r/m64.r64 "REX.W + 0F A3 /r"
-  ((dest :rm gpr 64 :r :mem 64) (src :reg gpr 64 :r))
-  (:asm "BT r/m64, r64") (:page "BT") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 bt.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110100011"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 0F A3 /r" :asm "BT r/m64, r64" :page "BT" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bt.r/m16.imm8 "0F BA /4 ib"
-  ((dest :rm gpr 16 :r :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "BT r/m16, imm8") (:page "BT") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 bt.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000010110111010"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "0F BA /4 ib" :asm "BT r/m16, imm8" :page "BT" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bt.r/m32.imm8 "0F BA /4 ib"
-  ((dest :rm gpr 32 :r :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "BT r/m32, imm8") (:page "BT") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 bt.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000000110111010"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "0F BA /4 ib" :asm "BT r/m32, imm8" :page "BT" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bt.r/m64.imm8 "REX.W + 0F BA /4 ib"
-  ((dest :rm gpr 64 :r :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "BT r/m64, imm8") (:page "BT") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 bt.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000010000110111010"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 0F BA /4 ib" :asm "BT r/m64, imm8" :page "BT" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btc.r/m16.r16 "0F BB /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "BTC r/m16, r16") (:page "BTC") (:opsize 16)
-  (:undefined pf af sf of)
-  (setq cf (bit-at dest (wrap 4 src)))
-  (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 4 src)))) (byte 1 (wrap 4 src)) dest))
-  (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
-
-(defx86 btc.r/m32.r32 "0F BB /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "BTC r/m32, r32") (:page "BTC") (:opsize 32)
-  (:undefined pf af sf of)
-  (setq cf (bit-at dest (wrap 5 src)))
-  (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 5 src)))) (byte 1 (wrap 5 src)) dest))
-  (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
-
-(defx86 btc.r/m64.r64 "REX.W + 0F BB /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "BTC r/m64, r64") (:page "BTC") (:opsize 64)
-  (:undefined pf af sf of)
-  (setq cf (bit-at dest (wrap 6 src)))
-  (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 6 src)))) (byte 1 (wrap 6 src)) dest))
-  (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
-
-(defx86 btc.r/m16.imm8 "0F BA /7 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "BTC r/m16, imm8") (:page "BTC") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 btc.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110111011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "0F BB /r" :asm "BTC r/m16, r16" :page "BTC" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 4 src)))) (byte 1 (wrap 4 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btc.r/m32.imm8 "0F BA /7 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "BTC r/m32, imm8") (:page "BTC") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 btc.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110111011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "0F BB /r" :asm "BTC r/m32, r32" :page "BTC" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 5 src)))) (byte 1 (wrap 5 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btc.r/m64.imm8 "REX.W + 0F BA /7 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "BTC r/m64, imm8") (:page "BTC") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 btc.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110111011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 0F BB /r" :asm "BTC r/m64, r64" :page "BTC" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 6 src)))) (byte 1 (wrap 6 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btr.r/m16.r16 "0F B3 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "BTR r/m16, r16") (:page "BTR") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 btc.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000000010110111010"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "0F BA /7 ib" :asm "BTC r/m16, imm8" :page "BTC" :opsize 16
+   :undefined (pf af sf of))
+  (setq cf (bit-at dest (wrap 4 src)))
+  (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 4 src)))) (byte 1 (wrap 4 src)) dest))
+  (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
+
+(definsn x86 btc.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000000000110111010"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "0F BA /7 ib" :asm "BTC r/m32, imm8" :page "BTC" :opsize 32
+   :undefined (pf af sf of))
+  (setq cf (bit-at dest (wrap 5 src)))
+  (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 5 src)))) (byte 1 (wrap 5 src)) dest))
+  (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
+
+(definsn x86 btc.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000010000110111010"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 0F BA /7 ib" :asm "BTC r/m64, imm8" :page "BTC" :opsize 64
+   :undefined (pf af sf of))
+  (setq cf (bit-at dest (wrap 6 src)))
+  (setq dest (dpb (wrap 1 (lognot (bit-at dest (wrap 6 src)))) (byte 1 (wrap 6 src)) dest))
+  (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
+
+(definsn x86 btr.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110110011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "0F B3 /r" :asm "BTR r/m16, r16" :page "BTR" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq dest (dpb 0 (byte 1 (wrap 4 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btr.r/m32.r32 "0F B3 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "BTR r/m32, r32") (:page "BTR") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 btr.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110110011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "0F B3 /r" :asm "BTR r/m32, r32" :page "BTR" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq dest (dpb 0 (byte 1 (wrap 5 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btr.r/m64.r64 "REX.W + 0F B3 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "BTR r/m64, r64") (:page "BTR") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 btr.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110110011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 0F B3 /r" :asm "BTR r/m64, r64" :page "BTR" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq dest (dpb 0 (byte 1 (wrap 6 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btr.r/m16.imm8 "0F BA /6 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "BTR r/m16, imm8") (:page "BTR") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 btr.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001110000000010110111010"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "0F BA /6 ib" :asm "BTR r/m16, imm8" :page "BTR" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq dest (dpb 0 (byte 1 (wrap 4 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btr.r/m32.imm8 "0F BA /6 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "BTR r/m32, imm8") (:page "BTR") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 btr.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001110000000000110111010"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "0F BA /6 ib" :asm "BTR r/m32, imm8" :page "BTR" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq dest (dpb 0 (byte 1 (wrap 5 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 btr.r/m64.imm8 "REX.W + 0F BA /6 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "BTR r/m64, imm8") (:page "BTR") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 btr.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001110000010000110111010"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 0F BA /6 ib" :asm "BTR r/m64, imm8" :page "BTR" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq dest (dpb 0 (byte 1 (wrap 6 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bts.r/m16.r16 "0F AB /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "BTS r/m16, r16") (:page "BTS") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 bts.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110101011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "0F AB /r" :asm "BTS r/m16, r16" :page "BTS" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq dest (dpb 1 (byte 1 (wrap 4 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bts.r/m32.r32 "0F AB /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "BTS r/m32, r32") (:page "BTS") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 bts.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110101011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "0F AB /r" :asm "BTS r/m32, r32" :page "BTS" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq dest (dpb 1 (byte 1 (wrap 5 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bts.r/m64.r64 "REX.W + 0F AB /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "BTS r/m64, r64") (:page "BTS") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 bts.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110101011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 0F AB /r" :asm "BTS r/m64, r64" :page "BTS" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq dest (dpb 1 (byte 1 (wrap 6 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bts.r/m16.imm8 "0F BA /5 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "BTS r/m16, imm8") (:page "BTS") (:opsize 16)
-  (:undefined pf af sf of)
+(definsn x86 bts.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000000010110111010"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "0F BA /5 ib" :asm "BTS r/m16, imm8" :page "BTS" :opsize 16
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 4 src)))
   (setq dest (dpb 1 (byte 1 (wrap 4 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bts.r/m32.imm8 "0F BA /5 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "BTS r/m32, imm8") (:page "BTS") (:opsize 32)
-  (:undefined pf af sf of)
+(definsn x86 bts.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000000000110111010"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "0F BA /5 ib" :asm "BTS r/m32, imm8" :page "BTS" :opsize 32
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 5 src)))
   (setq dest (dpb 1 (byte 1 (wrap 5 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 bts.r/m64.imm8 "REX.W + 0F BA /5 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "BTS r/m64, imm8") (:page "BTS") (:opsize 64)
-  (:undefined pf af sf of)
+(definsn x86 bts.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000010000110111010"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 0F BA /5 ib" :asm "BTS r/m64, imm8" :page "BTS" :opsize 64
+   :undefined (pf af sf of))
   (setq cf (bit-at dest (wrap 6 src)))
   (setq dest (dpb 1 (byte 1 (wrap 6 src)) dest))
   (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1)))
 
-(defx86 call.rel32 "E8 cd"
-  ((src :imm rel 32 :r))
-  (:asm "CALL rel32") (:page "CALL") (:opsize 64)
+(definsn x86 call.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000011101000"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "E8 cd" :asm "CALL rel32" :page "CALL" :opsize 64)
   (let ((tempdest 0) (temprip 0))
     (setq tempdest (sext 32 src))
     (setq temprip (+ rip tempdest))
@@ -812,836 +812,836 @@
     (set-mem 64 rsp rip)
     (setq rip (wrap 64 temprip))))
 
-(defx86 call.r/m64 "FF /2"
-  ((src :rm gpr 64 :r :mem 64))
-  (:asm "CALL r/m64") (:page "CALL") (:opsize 64)
+(definsn x86 call.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000000011111111"
+  (:operands (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "FF /2" :asm "CALL r/m64" :page "CALL" :opsize 64)
   (let ((temprip 0))
     (setq temprip src)
     (setq rsp (wrap 64 (- rsp 8)))
     (set-mem 64 rsp rip)
     (setq rip temprip)))
 
-(defx86 cbw "98"
-  ()
-  (:asm "CBW") (:page "CBW/CWDE/CDQE") (:opsize 16)
+(definsn x86 cbw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010011000"
+  (:operands)
+  (:props :opcode "98" :asm "CBW" :page "CBW/CWDE/CDQE" :opsize 16)
   (setq rax (dpb (sext 8 (wrap 8 rax)) (byte 16 0) rax)))
 
-(defx86 cwde "98"
-  ()
-  (:asm "CWDE") (:page "CBW/CWDE/CDQE") (:opsize 32)
+(definsn x86 cwde "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010011000"
+  (:operands)
+  (:props :opcode "98" :asm "CWDE" :page "CBW/CWDE/CDQE" :opsize 32)
   (setq rax (wrap 32 (sext 16 (wrap 16 rax)))))
 
-(defx86 cdqe "REX.W + 98"
-  ()
-  (:asm "CDQE") (:page "CBW/CWDE/CDQE") (:opsize 64)
+(definsn x86 cdqe "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010011000"
+  (:operands)
+  (:props :opcode "REX.W + 98" :asm "CDQE" :page "CBW/CWDE/CDQE" :opsize 64)
   (setq rax (wrap 64 (sext 32 (wrap 32 rax)))))
 
-(defx86 clac "NP 0F 01 CA"
-  ()
-  (:asm "CLAC") (:page "CLAC") (:opsize 32) (:cpuid :smap))
+(definsn x86 clac "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100101000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 CA" :asm "CLAC" :page "CLAC" :opsize 32 :cpuid (:smap)))
 
-(defx86 clc "F8"
-  ()
-  (:asm "CLC") (:page "CLC") (:opsize 32)
+(definsn x86 clc "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011111000"
+  (:operands)
+  (:props :opcode "F8" :asm "CLC" :page "CLC" :opsize 32)
   (setq cf 0))
 
-(defx86 cld "FC"
-  ()
-  (:asm "CLD") (:page "CLD") (:opsize 32)
+(definsn x86 cld "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011111100"
+  (:operands)
+  (:props :opcode "FC" :asm "CLD" :page "CLD" :opsize 32)
   (set-reg-field rflags df 0))
 
-(defx86 cldemote.m8 "NP 0F 1C /0"
-  ((dest :rm mem 8 :w :mem 8))
-  (:asm "CLDEMOTE m8") (:page "CLDEMOTE") (:opsize 32) (:cpuid :cldemote))
+(definsn x86 cldemote.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000010000000000100011100"
+  (:operands (dest :rm mem 8 :w :mem 8))
+  (:props :opcode "NP 0F 1C /0" :asm "CLDEMOTE m8" :page "CLDEMOTE" :opsize 32 :cpuid (:cldemote)))
 
-(defx86 m "NP 0F AE /7"
-  ()
-  (:asm "M") (:page "CLFLUSH") (:opsize 32))
+(definsn x86 m "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010000000000000110101110"
+  (:operands)
+  (:props :opcode "NP 0F AE /7" :asm "M" :page "CLFLUSH" :opsize 32))
 
-(defx86 m~2 "NFx 66 0F AE /7"
-  ()
-  (:asm "M") (:page "CLFLUSHOPT") (:opsize 32))
+(definsn x86 m~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010000000000010110101110"
+  (:operands)
+  (:props :opcode "NFx 66 0F AE /7" :asm "M" :page "CLFLUSHOPT" :opsize 32))
 
-(defx86 cli "FA"
-  ()
-  (:asm "CLI") (:page "CLI") (:opsize 32))
+(definsn x86 cli "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011111010"
+  (:operands)
+  (:props :opcode "FA" :asm "CLI" :page "CLI" :opsize 32))
 
-(defx86 clrssbsy.m64 "F3 0F AE /6"
-  ((dest :rm mem 64 :rw :mem 64))
-  (:asm "CLRSSBSY m64") (:page "CLRSSBSY") (:opsize 32) (:cpuid :cet-ss)
-  (:unread "the name CR4.CET"))
+(definsn x86 clrssbsy.m64 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000000100110101110"
+  (:operands (dest :rm mem 64 :rw :mem 64))
+  (:props :opcode "F3 0F AE /6" :asm "CLRSSBSY m64" :page "CLRSSBSY" :opsize 32 :cpuid (:cet-ss)
+   :unread "the name CR4.CET"))
 
-(defx86 clts "0F 06"
-  ()
-  (:asm "CLTS") (:page "CLTS") (:opsize 32)
-  (:unread "an assignment to CR0 . TS [ bit 3 ]"))
+(definsn x86 clts "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100000110"
+  (:operands)
+  (:props :opcode "0F 06" :asm "CLTS" :page "CLTS" :opsize 32
+   :unread "an assignment to CR0 . TS [ bit 3 ]"))
 
-(defx86 clui "F3 0F 01 EE"
-  ()
-  (:asm "CLUI") (:page "CLUI") (:opsize 32) (:cpuid :uintr))
+(definsn x86 clui "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110111000000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 EE" :asm "CLUI" :page "CLUI" :opsize 32 :cpuid (:uintr)))
 
-(defx86 clwb.m8 "66 0F AE /6"
-  ((dest :rm mem 8 :w :mem 8))
-  (:asm "CLWB m8") (:page "CLWB") (:opsize 32) (:cpuid :clwb))
+(definsn x86 clwb.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000000010110101110"
+  (:operands (dest :rm mem 8 :w :mem 8))
+  (:props :opcode "66 0F AE /6" :asm "CLWB m8" :page "CLWB" :opsize 32 :cpuid (:clwb)))
 
-(defx86 cmc "F5"
-  ()
-  (:asm "CMC") (:page "CMC") (:opsize 32)
+(definsn x86 cmc "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011110101"
+  (:operands)
+  (:props :opcode "F5" :asm "CMC" :page "CMC" :opsize 32)
   (setq cf (wrap 1 (lognot cf))))
 
-(defx86 cmova.r16.r/m16 "0F 47 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVA r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmova.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000111"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 47 /r" :asm "CMOVA r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (and (= cf 0) (= zf 0))
       (setq dest temp))))
 
-(defx86 cmova.r32.r/m32 "0F 47 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVA r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmova.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000111"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 47 /r" :asm "CMOVA r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (and (= cf 0) (= zf 0))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmova.r64.r/m64 "REX.W + 0F 47 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVA r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmova.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000111"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 47 /r" :asm "CMOVA r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (and (= cf 0) (= zf 0))
       (setq dest temp))))
 
-(defx86 cmovae.r16.r/m16 "0F 43 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVAE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovae.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 43 /r" :asm "CMOVAE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 0)
       (setq dest temp))))
 
-(defx86 cmovae.r32.r/m32 "0F 43 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVAE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovae.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 43 /r" :asm "CMOVAE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= cf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovae.r64.r/m64 "REX.W + 0F 43 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVAE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovae.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 43 /r" :asm "CMOVAE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 0)
       (setq dest temp))))
 
-(defx86 cmovb.r16.r/m16 "0F 42 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVB r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovb.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000010"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 42 /r" :asm "CMOVB r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 1)
       (setq dest temp))))
 
-(defx86 cmovb.r32.r/m32 "0F 42 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVB r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovb.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000010"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 42 /r" :asm "CMOVB r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= cf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovb.r64.r/m64 "REX.W + 0F 42 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVB r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovb.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000010"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 42 /r" :asm "CMOVB r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 1)
       (setq dest temp))))
 
-(defx86 cmovbe.r16.r/m16 "0F 46 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVBE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovbe.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000110"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 46 /r" :asm "CMOVBE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (or (= cf 1) (= zf 1))
       (setq dest temp))))
 
-(defx86 cmovbe.r32.r/m32 "0F 46 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVBE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovbe.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000110"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 46 /r" :asm "CMOVBE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (or (= cf 1) (= zf 1))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovbe.r64.r/m64 "REX.W + 0F 46 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVBE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovbe.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000110"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 46 /r" :asm "CMOVBE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (or (= cf 1) (= zf 1))
       (setq dest temp))))
 
-(defx86 cmovc.r16.r/m16 "0F 42 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVC r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovc.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000010"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 42 /r" :asm "CMOVC r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 1)
       (setq dest temp))))
 
-(defx86 cmovc.r32.r/m32 "0F 42 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVC r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovc.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000010"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 42 /r" :asm "CMOVC r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= cf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovc.r64.r/m64 "REX.W + 0F 42 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVC r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovc.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000010"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 42 /r" :asm "CMOVC r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 1)
       (setq dest temp))))
 
-(defx86 cmove.r16.r/m16 "0F 44 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmove.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000100"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 44 /r" :asm "CMOVE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 1)
       (setq dest temp))))
 
-(defx86 cmove.r32.r/m32 "0F 44 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmove.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000100"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 44 /r" :asm "CMOVE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= zf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmove.r64.r/m64 "REX.W + 0F 44 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmove.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000100"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 44 /r" :asm "CMOVE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 1)
       (setq dest temp))))
 
-(defx86 cmovg.r16.r/m16 "0F 4F /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVG r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovg.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001111"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4F /r" :asm "CMOVG r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (and (= zf 0) (= sf of))
       (setq dest temp))))
 
-(defx86 cmovg.r32.r/m32 "0F 4F /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVG r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovg.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001111"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4F /r" :asm "CMOVG r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (and (= zf 0) (= sf of))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovg.r64.r/m64 "REX.W + 0F 4F /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVG r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovg.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001111"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4F /r" :asm "CMOVG r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (and (= zf 0) (= sf of))
       (setq dest temp))))
 
-(defx86 cmovge.r16.r/m16 "0F 4D /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVGE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovge.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001101"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4D /r" :asm "CMOVGE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= sf of)
       (setq dest temp))))
 
-(defx86 cmovge.r32.r/m32 "0F 4D /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVGE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovge.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001101"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4D /r" :asm "CMOVGE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= sf of)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovge.r64.r/m64 "REX.W + 0F 4D /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVGE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovge.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001101"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4D /r" :asm "CMOVGE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= sf of)
       (setq dest temp))))
 
-(defx86 cmovl.r16.r/m16 "0F 4C /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVL r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovl.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001100"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4C /r" :asm "CMOVL r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (/= sf of)
       (setq dest temp))))
 
-(defx86 cmovl.r32.r/m32 "0F 4C /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVL r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovl.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001100"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4C /r" :asm "CMOVL r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (/= sf of)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovl.r64.r/m64 "REX.W + 0F 4C /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVL r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovl.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001100"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4C /r" :asm "CMOVL r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (/= sf of)
       (setq dest temp))))
 
-(defx86 cmovle.r16.r/m16 "0F 4E /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVLE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovle.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001110"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4E /r" :asm "CMOVLE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (or (= zf 1) (/= sf of))
       (setq dest temp))))
 
-(defx86 cmovle.r32.r/m32 "0F 4E /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVLE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovle.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001110"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4E /r" :asm "CMOVLE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (or (= zf 1) (/= sf of))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovle.r64.r/m64 "REX.W + 0F 4E /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVLE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovle.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001110"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4E /r" :asm "CMOVLE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (or (= zf 1) (/= sf of))
       (setq dest temp))))
 
-(defx86 cmovna.r16.r/m16 "0F 46 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNA r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovna.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000110"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 46 /r" :asm "CMOVNA r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (or (= cf 1) (= zf 1))
       (setq dest temp))))
 
-(defx86 cmovna.r32.r/m32 "0F 46 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNA r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovna.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000110"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 46 /r" :asm "CMOVNA r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (or (= cf 1) (= zf 1))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovna.r64.r/m64 "REX.W + 0F 46 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNA r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovna.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000110"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 46 /r" :asm "CMOVNA r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (or (= cf 1) (= zf 1))
       (setq dest temp))))
 
-(defx86 cmovnae.r16.r/m16 "0F 42 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNAE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnae.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000010"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 42 /r" :asm "CMOVNAE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 1)
       (setq dest temp))))
 
-(defx86 cmovnae.r32.r/m32 "0F 42 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNAE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnae.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000010"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 42 /r" :asm "CMOVNAE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= cf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnae.r64.r/m64 "REX.W + 0F 42 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNAE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnae.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000010"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 42 /r" :asm "CMOVNAE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 1)
       (setq dest temp))))
 
-(defx86 cmovnb.r16.r/m16 "0F 43 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNB r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnb.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 43 /r" :asm "CMOVNB r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 0)
       (setq dest temp))))
 
-(defx86 cmovnb.r32.r/m32 "0F 43 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNB r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnb.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 43 /r" :asm "CMOVNB r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= cf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnb.r64.r/m64 "REX.W + 0F 43 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNB r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnb.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 43 /r" :asm "CMOVNB r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 0)
       (setq dest temp))))
 
-(defx86 cmovnbe.r16.r/m16 "0F 47 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNBE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnbe.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000111"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 47 /r" :asm "CMOVNBE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (and (= cf 0) (= zf 0))
       (setq dest temp))))
 
-(defx86 cmovnbe.r32.r/m32 "0F 47 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNBE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnbe.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000111"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 47 /r" :asm "CMOVNBE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (and (= cf 0) (= zf 0))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnbe.r64.r/m64 "REX.W + 0F 47 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNBE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnbe.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000111"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 47 /r" :asm "CMOVNBE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (and (= cf 0) (= zf 0))
       (setq dest temp))))
 
-(defx86 cmovnc.r16.r/m16 "0F 43 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNC r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnc.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 43 /r" :asm "CMOVNC r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 0)
       (setq dest temp))))
 
-(defx86 cmovnc.r32.r/m32 "0F 43 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNC r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnc.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 43 /r" :asm "CMOVNC r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= cf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnc.r64.r/m64 "REX.W + 0F 43 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNC r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnc.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 43 /r" :asm "CMOVNC r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= cf 0)
       (setq dest temp))))
 
-(defx86 cmovne.r16.r/m16 "0F 45 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovne.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000101"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 45 /r" :asm "CMOVNE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 0)
       (setq dest temp))))
 
-(defx86 cmovne.r32.r/m32 "0F 45 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovne.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000101"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 45 /r" :asm "CMOVNE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= zf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovne.r64.r/m64 "REX.W + 0F 45 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovne.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000101"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 45 /r" :asm "CMOVNE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 0)
       (setq dest temp))))
 
-(defx86 cmovng.r16.r/m16 "0F 4E /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNG r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovng.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001110"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4E /r" :asm "CMOVNG r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (or (= zf 1) (/= sf of))
       (setq dest temp))))
 
-(defx86 cmovng.r32.r/m32 "0F 4E /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNG r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovng.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001110"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4E /r" :asm "CMOVNG r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (or (= zf 1) (/= sf of))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovng.r64.r/m64 "REX.W + 0F 4E /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNG r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovng.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001110"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4E /r" :asm "CMOVNG r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (or (= zf 1) (/= sf of))
       (setq dest temp))))
 
-(defx86 cmovnge.r16.r/m16 "0F 4C /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNGE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnge.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001100"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4C /r" :asm "CMOVNGE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (/= sf of)
       (setq dest temp))))
 
-(defx86 cmovnge.r32.r/m32 "0F 4C /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNGE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnge.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001100"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4C /r" :asm "CMOVNGE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (/= sf of)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnge.r64.r/m64 "REX.W + 0F 4C /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNGE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnge.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001100"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4C /r" :asm "CMOVNGE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (/= sf of)
       (setq dest temp))))
 
-(defx86 cmovnl.r16.r/m16 "0F 4D /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNL r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnl.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001101"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4D /r" :asm "CMOVNL r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= sf of)
       (setq dest temp))))
 
-(defx86 cmovnl.r32.r/m32 "0F 4D /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNL r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnl.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001101"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4D /r" :asm "CMOVNL r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= sf of)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnl.r64.r/m64 "REX.W + 0F 4D /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNL r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnl.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001101"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4D /r" :asm "CMOVNL r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= sf of)
       (setq dest temp))))
 
-(defx86 cmovnle.r16.r/m16 "0F 4F /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNLE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnle.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001111"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4F /r" :asm "CMOVNLE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (and (= zf 0) (= sf of))
       (setq dest temp))))
 
-(defx86 cmovnle.r32.r/m32 "0F 4F /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNLE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnle.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001111"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4F /r" :asm "CMOVNLE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (and (= zf 0) (= sf of))
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnle.r64.r/m64 "REX.W + 0F 4F /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNLE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnle.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001111"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4F /r" :asm "CMOVNLE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (and (= zf 0) (= sf of))
       (setq dest temp))))
 
-(defx86 cmovno.r16.r/m16 "0F 41 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNO r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovno.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000001"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 41 /r" :asm "CMOVNO r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= of 0)
       (setq dest temp))))
 
-(defx86 cmovno.r32.r/m32 "0F 41 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNO r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovno.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000001"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 41 /r" :asm "CMOVNO r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= of 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovno.r64.r/m64 "REX.W + 0F 41 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNO r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovno.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000001"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 41 /r" :asm "CMOVNO r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= of 0)
       (setq dest temp))))
 
-(defx86 cmovnp.r16.r/m16 "0F 4B /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNP r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnp.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4B /r" :asm "CMOVNP r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 0)
       (setq dest temp))))
 
-(defx86 cmovnp.r32.r/m32 "0F 4B /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNP r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnp.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4B /r" :asm "CMOVNP r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= pf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnp.r64.r/m64 "REX.W + 0F 4B /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNP r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnp.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4B /r" :asm "CMOVNP r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 0)
       (setq dest temp))))
 
-(defx86 cmovns.r16.r/m16 "0F 49 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNS r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovns.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001001"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 49 /r" :asm "CMOVNS r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= sf 0)
       (setq dest temp))))
 
-(defx86 cmovns.r32.r/m32 "0F 49 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNS r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovns.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001001"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 49 /r" :asm "CMOVNS r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= sf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovns.r64.r/m64 "REX.W + 0F 49 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNS r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovns.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001001"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 49 /r" :asm "CMOVNS r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= sf 0)
       (setq dest temp))))
 
-(defx86 cmovnz.r16.r/m16 "0F 45 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVNZ r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovnz.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000101"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 45 /r" :asm "CMOVNZ r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 0)
       (setq dest temp))))
 
-(defx86 cmovnz.r32.r/m32 "0F 45 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVNZ r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovnz.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000101"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 45 /r" :asm "CMOVNZ r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= zf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovnz.r64.r/m64 "REX.W + 0F 45 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVNZ r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovnz.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000101"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 45 /r" :asm "CMOVNZ r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 0)
       (setq dest temp))))
 
-(defx86 cmovo.r16.r/m16 "0F 40 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVO r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovo.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000000"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 40 /r" :asm "CMOVO r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= of 1)
       (setq dest temp))))
 
-(defx86 cmovo.r32.r/m32 "0F 40 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVO r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovo.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000000"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 40 /r" :asm "CMOVO r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= of 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovo.r64.r/m64 "REX.W + 0F 40 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVO r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovo.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000000"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 40 /r" :asm "CMOVO r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= of 1)
       (setq dest temp))))
 
-(defx86 cmovp.r16.r/m16 "0F 4A /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVP r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovp.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001010"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4A /r" :asm "CMOVP r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 1)
       (setq dest temp))))
 
-(defx86 cmovp.r32.r/m32 "0F 4A /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVP r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovp.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001010"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4A /r" :asm "CMOVP r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= pf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovp.r64.r/m64 "REX.W + 0F 4A /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVP r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovp.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001010"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4A /r" :asm "CMOVP r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 1)
       (setq dest temp))))
 
-(defx86 cmovpe.r16.r/m16 "0F 4A /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVPE r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovpe.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001010"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4A /r" :asm "CMOVPE r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 1)
       (setq dest temp))))
 
-(defx86 cmovpe.r32.r/m32 "0F 4A /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVPE r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovpe.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001010"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4A /r" :asm "CMOVPE r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= pf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovpe.r64.r/m64 "REX.W + 0F 4A /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVPE r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovpe.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001010"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4A /r" :asm "CMOVPE r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 1)
       (setq dest temp))))
 
-(defx86 cmovpo.r16.r/m16 "0F 4B /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVPO r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovpo.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 4B /r" :asm "CMOVPO r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 0)
       (setq dest temp))))
 
-(defx86 cmovpo.r32.r/m32 "0F 4B /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVPO r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovpo.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 4B /r" :asm "CMOVPO r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= pf 0)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovpo.r64.r/m64 "REX.W + 0F 4B /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVPO r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovpo.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 4B /r" :asm "CMOVPO r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= pf 0)
       (setq dest temp))))
 
-(defx86 cmovs.r16.r/m16 "0F 48 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVS r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovs.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101001000"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 48 /r" :asm "CMOVS r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= sf 1)
       (setq dest temp))))
 
-(defx86 cmovs.r32.r/m32 "0F 48 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVS r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovs.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101001000"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 48 /r" :asm "CMOVS r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= sf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovs.r64.r/m64 "REX.W + 0F 48 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVS r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovs.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101001000"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 48 /r" :asm "CMOVS r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= sf 1)
       (setq dest temp))))
 
-(defx86 cmovz.r16.r/m16 "0F 44 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMOVZ r16, r/m16") (:page "CMOVcc") (:opsize 16)
+(definsn x86 cmovz.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010101000100"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 44 /r" :asm "CMOVZ r16, r/m16" :page "CMOVcc" :opsize 16)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 1)
       (setq dest temp))))
 
-(defx86 cmovz.r32.r/m32 "0F 44 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMOVZ r32, r/m32") (:page "CMOVcc") (:opsize 32)
+(definsn x86 cmovz.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000101000100"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F 44 /r" :asm "CMOVZ r32, r/m32" :page "CMOVcc" :opsize 32)
   (let ((temp 0))
     (setq temp src)
     (if (= zf 1)
         (setq dest temp)
         (setq dest (dpb 0 (byte 32 32) dest)))))
 
-(defx86 cmovz.r64.r/m64 "REX.W + 0F 44 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMOVZ r64, r/m64") (:page "CMOVcc") (:opsize 64)
+(definsn x86 cmovz.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000101000100"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F 44 /r" :asm "CMOVZ r64, r/m64" :page "CMOVcc" :opsize 64)
   (let ((temp 0))
     (setq temp src)
     (when (= zf 1)
       (setq dest temp))))
 
-(defx86 cmp.al.imm8 "3C ib"
-  ((dest :fixed gpr 8 :r :fixed 0) (src :imm imm 8 :r))
-  (:asm "CMP AL, imm8") (:page "CMP") (:opsize 8)
+(definsn x86 cmp.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000111100"
+  (:operands (dest :fixed gpr 8 :r :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "3C ib" :asm "CMP AL, imm8" :page "CMP" :opsize 8)
   (let ((temp 0))
     (psetq temp (- dest (sext 8 src))
           cf (borrow-out 8 dest (sext 8 src))
@@ -1649,9 +1649,9 @@
           of (sub-overflow 8 dest (sext 8 src)))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 cmp.ax.imm16 "3D iw"
-  ((dest :fixed gpr 16 :r :fixed 0) (src :imm imm 16 :r))
-  (:asm "CMP AX, imm16") (:page "CMP") (:opsize 16)
+(definsn x86 cmp.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000111101"
+  (:operands (dest :fixed gpr 16 :r :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "3D iw" :asm "CMP AX, imm16" :page "CMP" :opsize 16)
   (let ((temp 0))
     (psetq temp (- dest (sext 16 src))
           cf (borrow-out 16 dest (sext 16 src))
@@ -1659,9 +1659,9 @@
           of (sub-overflow 16 dest (sext 16 src)))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 cmp.eax.imm32 "3D id"
-  ((dest :fixed gpr 32 :r :fixed 0) (src :imm imm 32 :r))
-  (:asm "CMP EAX, imm32") (:page "CMP") (:opsize 32)
+(definsn x86 cmp.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000111101"
+  (:operands (dest :fixed gpr 32 :r :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "3D id" :asm "CMP EAX, imm32" :page "CMP" :opsize 32)
   (let ((temp 0))
     (psetq temp (- dest (sext 32 src))
           cf (borrow-out 32 dest (sext 32 src))
@@ -1669,9 +1669,9 @@
           of (sub-overflow 32 dest (sext 32 src)))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 cmp.rax.imm32 "REX.W + 3D id"
-  ((dest :fixed gpr 64 :r :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "CMP RAX, imm32") (:page "CMP") (:opsize 64)
+(definsn x86 cmp.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000111101"
+  (:operands (dest :fixed gpr 64 :r :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 3D id" :asm "CMP RAX, imm32" :page "CMP" :opsize 64)
   (let ((temp 0))
     (psetq temp (- dest (sext 64 src))
           cf (borrow-out 64 dest (sext 64 src))
@@ -1679,9 +1679,9 @@
           of (sub-overflow 64 dest (sext 64 src)))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 cmp.r/m8.imm8 "80 /7 ib"
-  ((dest :rm gpr 8 :r :mem 8) (src :imm imm 8 :r))
-  (:asm "CMP r/m8, imm8") (:page "CMP") (:opsize 8)
+(definsn x86 cmp.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001010000000000000010000000"
+  (:operands (dest :rm gpr 8 :r :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /7 ib" :asm "CMP r/m8, imm8" :page "CMP" :opsize 8)
   (let ((temp 0))
     (psetq temp (- dest (sext 8 src))
           cf (borrow-out 8 dest (sext 8 src))
@@ -1689,9 +1689,9 @@
           of (sub-overflow 8 dest (sext 8 src)))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 cmp.r/m16.imm16 "81 /7 iw"
-  ((dest :rm gpr 16 :r :mem 16) (src :imm imm 16 :r))
-  (:asm "CMP r/m16, imm16") (:page "CMP") (:opsize 16)
+(definsn x86 cmp.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010010000000000010010000001"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /7 iw" :asm "CMP r/m16, imm16" :page "CMP" :opsize 16)
   (let ((temp 0))
     (psetq temp (- dest (sext 16 src))
           cf (borrow-out 16 dest (sext 16 src))
@@ -1699,9 +1699,9 @@
           of (sub-overflow 16 dest (sext 16 src)))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 cmp.r/m32.imm32 "81 /7 id"
-  ((dest :rm gpr 32 :r :mem 32) (src :imm imm 32 :r))
-  (:asm "CMP r/m32, imm32") (:page "CMP") (:opsize 32)
+(definsn x86 cmp.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100010000000000000010000001"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /7 id" :asm "CMP r/m32, imm32" :page "CMP" :opsize 32)
   (let ((temp 0))
     (psetq temp (- dest (sext 32 src))
           cf (borrow-out 32 dest (sext 32 src))
@@ -1709,9 +1709,9 @@
           of (sub-overflow 32 dest (sext 32 src)))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 cmp.r/m64.imm32 "REX.W + 81 /7 id"
-  ((dest :rm gpr 64 :r :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "CMP r/m64, imm32") (:page "CMP") (:opsize 64)
+(definsn x86 cmp.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100010000000010000010000001"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /7 id" :asm "CMP r/m64, imm32" :page "CMP" :opsize 64)
   (let ((temp 0))
     (psetq temp (- dest (sext 64 src))
           cf (borrow-out 64 dest (sext 64 src))
@@ -1719,9 +1719,9 @@
           of (sub-overflow 64 dest (sext 64 src)))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 cmp.r/m16.imm8 "83 /7 ib"
-  ((dest :rm gpr 16 :r :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "CMP r/m16, imm8") (:page "CMP") (:opsize 16)
+(definsn x86 cmp.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000000010010000011"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /7 ib" :asm "CMP r/m16, imm8" :page "CMP" :opsize 16)
   (let ((temp 0))
     (psetq temp (- dest (sext 16 src))
           cf (borrow-out 16 dest (sext 16 src))
@@ -1729,9 +1729,9 @@
           of (sub-overflow 16 dest (sext 16 src)))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 cmp.r/m32.imm8 "83 /7 ib"
-  ((dest :rm gpr 32 :r :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "CMP r/m32, imm8") (:page "CMP") (:opsize 32)
+(definsn x86 cmp.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000000000010000011"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /7 ib" :asm "CMP r/m32, imm8" :page "CMP" :opsize 32)
   (let ((temp 0))
     (psetq temp (- dest (sext 32 src))
           cf (borrow-out 32 dest (sext 32 src))
@@ -1739,9 +1739,9 @@
           of (sub-overflow 32 dest (sext 32 src)))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 cmp.r/m64.imm8 "REX.W + 83 /7 ib"
-  ((dest :rm gpr 64 :r :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "CMP r/m64, imm8") (:page "CMP") (:opsize 64)
+(definsn x86 cmp.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000010000010000011"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /7 ib" :asm "CMP r/m64, imm8" :page "CMP" :opsize 64)
   (let ((temp 0))
     (psetq temp (- dest (sext 64 src))
           cf (borrow-out 64 dest (sext 64 src))
@@ -1749,9 +1749,9 @@
           of (sub-overflow 64 dest (sext 64 src)))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 cmp.r/m8.r8 "38 /r"
-  ((dest :rm gpr 8 :r :mem 8) (src :reg gpr 8 :r))
-  (:asm "CMP r/m8, r8") (:page "CMP") (:opsize 8)
+(definsn x86 cmp.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000111000"
+  (:operands (dest :rm gpr 8 :r :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "38 /r" :asm "CMP r/m8, r8" :page "CMP" :opsize 8)
   (let ((temp 0))
     (psetq temp (- dest (sext 8 src))
           cf (borrow-out 8 dest (sext 8 src))
@@ -1759,9 +1759,9 @@
           of (sub-overflow 8 dest (sext 8 src)))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 cmp.r/m16.r16 "39 /r"
-  ((dest :rm gpr 16 :r :mem 16) (src :reg gpr 16 :r))
-  (:asm "CMP r/m16, r16") (:page "CMP") (:opsize 16)
+(definsn x86 cmp.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000111001"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "39 /r" :asm "CMP r/m16, r16" :page "CMP" :opsize 16)
   (let ((temp 0))
     (psetq temp (- dest (sext 16 src))
           cf (borrow-out 16 dest (sext 16 src))
@@ -1769,9 +1769,9 @@
           of (sub-overflow 16 dest (sext 16 src)))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 cmp.r/m32.r32 "39 /r"
-  ((dest :rm gpr 32 :r :mem 32) (src :reg gpr 32 :r))
-  (:asm "CMP r/m32, r32") (:page "CMP") (:opsize 32)
+(definsn x86 cmp.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000111001"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "39 /r" :asm "CMP r/m32, r32" :page "CMP" :opsize 32)
   (let ((temp 0))
     (psetq temp (- dest (sext 32 src))
           cf (borrow-out 32 dest (sext 32 src))
@@ -1779,9 +1779,9 @@
           of (sub-overflow 32 dest (sext 32 src)))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 cmp.r/m64.r64 "REX.W + 39 /r"
-  ((dest :rm gpr 64 :r :mem 64) (src :reg gpr 64 :r))
-  (:asm "CMP r/m64,r64") (:page "CMP") (:opsize 64)
+(definsn x86 cmp.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000111001"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 39 /r" :asm "CMP r/m64,r64" :page "CMP" :opsize 64)
   (let ((temp 0))
     (psetq temp (- dest (sext 64 src))
           cf (borrow-out 64 dest (sext 64 src))
@@ -1789,9 +1789,9 @@
           of (sub-overflow 64 dest (sext 64 src)))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 cmp.r8.r/m8 "3A /r"
-  ((dest :reg gpr 8 :r) (src :rm gpr 8 :r :mem 8))
-  (:asm "CMP r8, r/m8") (:page "CMP") (:opsize 8)
+(definsn x86 cmp.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000111010"
+  (:operands (dest :reg gpr 8 :r) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "3A /r" :asm "CMP r8, r/m8" :page "CMP" :opsize 8)
   (let ((temp 0))
     (psetq temp (- dest (sext 8 src))
           cf (borrow-out 8 dest (sext 8 src))
@@ -1799,9 +1799,9 @@
           of (sub-overflow 8 dest (sext 8 src)))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 cmp.r16.r/m16 "3B /r"
-  ((dest :reg gpr 16 :r) (src :rm gpr 16 :r :mem 16))
-  (:asm "CMP r16, r/m16") (:page "CMP") (:opsize 16)
+(definsn x86 cmp.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000111011"
+  (:operands (dest :reg gpr 16 :r) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "3B /r" :asm "CMP r16, r/m16" :page "CMP" :opsize 16)
   (let ((temp 0))
     (psetq temp (- dest (sext 16 src))
           cf (borrow-out 16 dest (sext 16 src))
@@ -1809,9 +1809,9 @@
           of (sub-overflow 16 dest (sext 16 src)))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 cmp.r32.r/m32 "3B /r"
-  ((dest :reg gpr 32 :r) (src :rm gpr 32 :r :mem 32))
-  (:asm "CMP r32, r/m32") (:page "CMP") (:opsize 32)
+(definsn x86 cmp.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000111011"
+  (:operands (dest :reg gpr 32 :r) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "3B /r" :asm "CMP r32, r/m32" :page "CMP" :opsize 32)
   (let ((temp 0))
     (psetq temp (- dest (sext 32 src))
           cf (borrow-out 32 dest (sext 32 src))
@@ -1819,9 +1819,9 @@
           of (sub-overflow 32 dest (sext 32 src)))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 cmp.r64.r/m64 "REX.W + 3B /r"
-  ((dest :reg gpr 64 :r) (src :rm gpr 64 :r :mem 64))
-  (:asm "CMP r64, r/m64") (:page "CMP") (:opsize 64)
+(definsn x86 cmp.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000111011"
+  (:operands (dest :reg gpr 64 :r) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 3B /r" :asm "CMP r64, r/m64" :page "CMP" :opsize 64)
   (let ((temp 0))
     (psetq temp (- dest (sext 64 src))
           cf (borrow-out 64 dest (sext 64 src))
@@ -1829,9 +1829,9 @@
           of (sub-overflow 64 dest (sext 64 src)))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 cmpsb "A6"
-  ()
-  (:asm "CMPSB") (:page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ") (:opsize 8)
+(definsn x86 cmpsb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010100110"
+  (:operands)
+  (:props :opcode "A6" :asm "CMPSB" :page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ" :opsize 8)
   (let ((temp 0))
     (psetq temp (- (mem 8 rsi) (mem 8 rdi))
           cf (borrow-out 8 (mem 8 rsi) (mem 8 rdi))
@@ -1846,9 +1846,9 @@
           (setq rdi (wrap 64 (- rdi 1)))))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 cmpsw "A7"
-  ()
-  (:asm "CMPSW") (:page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ") (:opsize 16)
+(definsn x86 cmpsw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010100111"
+  (:operands)
+  (:props :opcode "A7" :asm "CMPSW" :page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ" :opsize 16)
   (let ((temp 0))
     (psetq temp (- (mem 16 rsi) (mem 16 rdi))
           cf (borrow-out 16 (mem 16 rsi) (mem 16 rdi))
@@ -1863,9 +1863,9 @@
           (setq rdi (wrap 64 (- rdi 2)))))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 cmpsd "A7"
-  ()
-  (:asm "CMPSD") (:page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ") (:opsize 32)
+(definsn x86 cmpsd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010100111"
+  (:operands)
+  (:props :opcode "A7" :asm "CMPSD" :page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ" :opsize 32)
   (let ((temp 0))
     (psetq temp (- (mem 32 rsi) (mem 32 rdi))
           cf (borrow-out 32 (mem 32 rsi) (mem 32 rdi))
@@ -1880,9 +1880,9 @@
           (setq rdi (wrap 64 (- rdi 4)))))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 cmpsq "REX.W + A7"
-  ()
-  (:asm "CMPSQ") (:page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ") (:opsize 64)
+(definsn x86 cmpsq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010100111"
+  (:operands)
+  (:props :opcode "REX.W + A7" :asm "CMPSQ" :page "CMPS/CMPSB/CMPSW/CMPSD/CMPSQ" :opsize 64)
   (let ((temp 0))
     (psetq temp (- (mem 64 rsi) (mem 64 rdi))
           cf (borrow-out 64 (mem 64 rsi) (mem 64 rdi))
@@ -1897,9 +1897,9 @@
           (setq rdi (wrap 64 (- rdi 8)))))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 cmpxchg.r/m8.r8 "0F B0/r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "CMPXCHG r/m8, r8") (:page "CMPXCHG") (:opsize 8)
+(definsn x86 cmpxchg.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000110110000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "0F B0/r" :asm "CMPXCHG r/m8, r8" :page "CMPXCHG" :opsize 8)
   (let ((temp 0) (accumulator 0) (comparison 0))
     (setq temp dest)
     (setq accumulator (wrap 8 rax))
@@ -1915,9 +1915,9 @@
           (setq dest temp)))
     (setq pf (even-parity 8 (wrap 8 comparison)) zf (b2i (= (wrap 8 comparison) 0)) sf (bit-at (wrap 8 comparison) 7))))
 
-(defx86 cmpxchg.r/m16.r16 "0F B1/r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "CMPXCHG r/m16, r16") (:page "CMPXCHG") (:opsize 16)
+(definsn x86 cmpxchg.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110110001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "0F B1/r" :asm "CMPXCHG r/m16, r16" :page "CMPXCHG" :opsize 16)
   (let ((temp 0) (accumulator 0) (comparison 0))
     (setq temp dest)
     (setq accumulator (wrap 16 rax))
@@ -1933,9 +1933,9 @@
           (setq dest temp)))
     (setq pf (even-parity 8 (wrap 16 comparison)) zf (b2i (= (wrap 16 comparison) 0)) sf (bit-at (wrap 16 comparison) 15))))
 
-(defx86 cmpxchg.r/m32.r32 "0F B1/r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "CMPXCHG r/m32, r32") (:page "CMPXCHG") (:opsize 32)
+(definsn x86 cmpxchg.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110110001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "0F B1/r" :asm "CMPXCHG r/m32, r32" :page "CMPXCHG" :opsize 32)
   (let ((temp 0) (accumulator 0) (comparison 0))
     (setq temp dest)
     (setq accumulator (wrap 32 rax))
@@ -1951,9 +1951,9 @@
           (setq dest temp)))
     (setq pf (even-parity 8 (wrap 32 comparison)) zf (b2i (= (wrap 32 comparison) 0)) sf (bit-at (wrap 32 comparison) 31))))
 
-(defx86 cmpxchg.r/m64.r64 "REX.W + 0F B1/r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "CMPXCHG r/m64, r64") (:page "CMPXCHG") (:opsize 64)
+(definsn x86 cmpxchg.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110110001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 0F B1/r" :asm "CMPXCHG r/m64, r64" :page "CMPXCHG" :opsize 64)
   (let ((temp 0) (accumulator 0) (comparison 0))
     (setq temp dest)
     (setq accumulator rax)
@@ -1969,9 +1969,9 @@
           (setq dest temp)))
     (setq pf (even-parity 8 (wrap 64 comparison)) zf (b2i (= (wrap 64 comparison) 0)) sf (bit-at (wrap 64 comparison) 63))))
 
-(defx86 cmpxchg8b.m64 "0F C7 /1"
-  ((dest :rm mem 64 :rw :mem 64))
-  (:asm "CMPXCHG8B m64") (:page "CMPXCHG8B/CMPXCHG16B") (:opsize 32)
+(definsn x86 cmpxchg8b.m64 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000100000000000111000111"
+  (:operands (dest :rm mem 64 :rw :mem 64))
+  (:props :opcode "0F C7 /1" :asm "CMPXCHG8B m64" :page "CMPXCHG8B/CMPXCHG16B" :opsize 32)
   (let ((temp64 0))
     (setq temp64 dest)
     (if (= (logior (ash (wrap 32 rdx) 32) (wrap 32 rax)) temp64)
@@ -1983,9 +1983,9 @@
           (psetq rax (wrap 32 temp64) rdx (wrap 32 (ash temp64 -32)))
           (setq dest temp64)))))
 
-(defx86 cmpxchg16b.m128 "REX.W + 0F C7 /1"
-  ((dest :rm mem 128 :rw :mem 128))
-  (:asm "CMPXCHG16B m128") (:page "CMPXCHG8B/CMPXCHG16B") (:opsize 64)
+(definsn x86 cmpxchg16b.m128 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000100000010000111000111"
+  (:operands (dest :rm mem 128 :rw :mem 128))
+  (:props :opcode "REX.W + 0F C7 /1" :asm "CMPXCHG16B m128" :page "CMPXCHG8B/CMPXCHG16B" :opsize 64)
   (let ((temp128 0))
     (declare (type (unsigned-byte 128) temp128))
     (setq temp128 dest)
@@ -1998,9 +1998,9 @@
           (psetq rax (wrap 64 temp128) rdx (wrap 64 (ash temp128 -64)))
           (setq dest temp128)))))
 
-(defx86 cpuid "0F A2"
-  ()
-  (:asm "CPUID") (:page "CPUID") (:opsize 32)
+(definsn x86 cpuid "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000110100010"
+  (:operands)
+  (:props :opcode "0F A2" :asm "CPUID" :page "CPUID" :opsize 32)
   (let ((leaf 0) (subleaf 0))
     (setq leaf (wrap 32 rax))
     (setq subleaf (wrap 32 rcx))
@@ -2009,109 +2009,109 @@
     (setq rcx (x86-cpuid cpu leaf subleaf 2))
     (setq rdx (x86-cpuid cpu leaf subleaf 3))))
 
-(defx86 crc32.r32.r/m8 "F2 0F 38 F0 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "CRC32 r32, r/m8") (:page "CRC32") (:opsize 32)
+(definsn x86 crc32.r32.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000001001011110000"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "F2 0F 38 F0 /r" :asm "CRC32 r32, r/m8" :page "CRC32" :opsize 32)
   (setq dest (dpb (x86-crc32 dest src 8) (byte 32 0) dest)))
 
-(defx86 crc32.r32.r/m16 "F2 0F 38 F1 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "CRC32 r32, r/m16") (:page "CRC32") (:opsize 32)
+(definsn x86 crc32.r32.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000001001011110001"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "F2 0F 38 F1 /r" :asm "CRC32 r32, r/m16" :page "CRC32" :opsize 32)
   (setq dest (dpb (x86-crc32 dest src 16) (byte 32 0) dest)))
 
-(defx86 crc32.r32.r/m32 "F2 0F 38 F1 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "CRC32 r32, r/m32") (:page "CRC32") (:opsize 32)
+(definsn x86 crc32.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000001001011110001"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F2 0F 38 F1 /r" :asm "CRC32 r32, r/m32" :page "CRC32" :opsize 32)
   (setq dest (dpb (x86-crc32 dest src 32) (byte 32 0) dest)))
 
-(defx86 crc32.r64.r/m8 "F2 REX.W 0F 38 F0 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "CRC32 r64, r/m8") (:page "CRC32") (:opsize 64)
+(definsn x86 crc32.r64.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000011001011110000"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "F2 REX.W 0F 38 F0 /r" :asm "CRC32 r64, r/m8" :page "CRC32" :opsize 64)
   (setq dest (dpb (x86-crc32 (wrap 32 dest) src 8) (byte 32 0) dest))
   (setq dest (dpb 0 (byte 32 32) dest)))
 
-(defx86 crc32.r64.r/m64 "F2 REX.W 0F 38 F1 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "CRC32 r64, r/m64") (:page "CRC32") (:opsize 64)
+(definsn x86 crc32.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000011001011110001"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "F2 REX.W 0F 38 F1 /r" :asm "CRC32 r64, r/m64" :page "CRC32" :opsize 64)
   (setq dest (dpb (x86-crc32 (wrap 32 dest) src 64) (byte 32 0) dest))
   (setq dest (dpb 0 (byte 32 32) dest)))
 
-(defx86 rm "66 0F 2A /r"
-  ()
-  (:asm "RM") (:page "CVTPI2PD") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 rm "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010010000000010100101010"
+  (:operands)
+  (:props :opcode "66 0F 2A /r" :asm "RM" :page "CVTPI2PD" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 rm~2 "NP 0F 2A /r"
-  ()
-  (:asm "RM") (:page "CVTPI2PS") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 rm~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010010000000000100101010"
+  (:operands)
+  (:props :opcode "NP 0F 2A /r" :asm "RM" :page "CVTPI2PS" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 rm~3 "NP 0F 2D /r"
-  ()
-  (:asm "RM") (:page "CVTPS2PI") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 rm~3 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010010000000000100101101"
+  (:operands)
+  (:props :opcode "NP 0F 2D /r" :asm "RM" :page "CVTPS2PI" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 rm~4 "66 0F 2C /r"
-  ()
-  (:asm "RM") (:page "CVTTPD2PI") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 rm~4 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010010000000010100101100"
+  (:operands)
+  (:props :opcode "66 0F 2C /r" :asm "RM" :page "CVTTPD2PI" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 rm~5 "NP 0F 2C /r"
-  ()
-  (:asm "RM") (:page "CVTTPS2PI") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 rm~5 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010010000000000100101100"
+  (:operands)
+  (:props :opcode "NP 0F 2C /r" :asm "RM" :page "CVTTPS2PI" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 cwd "99"
-  ()
-  (:asm "CWD") (:page "CWD/CDQ/CQO") (:opsize 16)
+(definsn x86 cwd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010011001"
+  (:operands)
+  (:props :opcode "99" :asm "CWD" :page "CWD/CDQ/CQO" :opsize 16)
   (setq rdx (dpb (bit-field (wrap 32 (sext 16 (wrap 16 rax))) 16 16) (byte 16 0) rdx)))
 
-(defx86 cdq "99"
-  ()
-  (:asm "CDQ") (:page "CWD/CDQ/CQO") (:opsize 32)
+(definsn x86 cdq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010011001"
+  (:operands)
+  (:props :opcode "99" :asm "CDQ" :page "CWD/CDQ/CQO" :opsize 32)
   (setq rdx (bit-field (wrap 64 (sext 32 (wrap 32 rax))) 32 32)))
 
-(defx86 cqo "REX.W + 99"
-  ()
-  (:asm "CQO") (:page "CWD/CDQ/CQO") (:opsize 64)
+(definsn x86 cqo "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010011001"
+  (:operands)
+  (:props :opcode "REX.W + 99" :asm "CQO" :page "CWD/CDQ/CQO" :opsize 64)
   (setq rdx (bit-field (wrap 128 (sext 64 rax)) 64 64)))
 
-(defx86 dec.r/m8 "FE /1"
-  ((dest :rm gpr 8 :rw :mem 8))
-  (:asm "DEC r/m8") (:page "DEC") (:opsize 8)
+(definsn x86 dec.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000100000000000011111110"
+  (:operands (dest :rm gpr 8 :rw :mem 8))
+  (:props :opcode "FE /1" :asm "DEC r/m8" :page "DEC" :opsize 8)
   (psetq dest (wrap 8 (- dest 1))
         af (borrow-out 4 dest 1)
         of (sub-overflow 8 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 dec.r/m16 "FF /1"
-  ((dest :rm gpr 16 :rw :mem 16))
-  (:asm "DEC r/m16") (:page "DEC") (:opsize 16)
+(definsn x86 dec.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000010011111111"
+  (:operands (dest :rm gpr 16 :rw :mem 16))
+  (:props :opcode "FF /1" :asm "DEC r/m16" :page "DEC" :opsize 16)
   (psetq dest (wrap 16 (- dest 1))
         af (borrow-out 4 dest 1)
         of (sub-overflow 16 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 dec.r/m32 "FF /1"
-  ((dest :rm gpr 32 :rw :mem 32))
-  (:asm "DEC r/m32") (:page "DEC") (:opsize 32)
+(definsn x86 dec.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000000011111111"
+  (:operands (dest :rm gpr 32 :rw :mem 32))
+  (:props :opcode "FF /1" :asm "DEC r/m32" :page "DEC" :opsize 32)
   (psetq dest (wrap 32 (- dest 1))
         af (borrow-out 4 dest 1)
         of (sub-overflow 32 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 dec.r/m64 "REX.W + FF /1"
-  ((dest :rm gpr 64 :rw :mem 64))
-  (:asm "DEC r/m64") (:page "DEC") (:opsize 64)
+(definsn x86 dec.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000010000011111111"
+  (:operands (dest :rm gpr 64 :rw :mem 64))
+  (:props :opcode "REX.W + FF /1" :asm "DEC r/m64" :page "DEC" :opsize 64)
   (psetq dest (wrap 64 (- dest 1))
         af (borrow-out 4 dest 1)
         of (sub-overflow 64 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 div.r/m8 "F6 /6"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "DIV r/m8") (:page "DIV") (:opsize 8)
-  (:undefined cf pf af zf sf of)
+(definsn x86 div.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001110000000000011110110"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "F6 /6" :asm "DIV r/m8" :page "DIV" :opsize 8
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= dest 0)
       (raise :divide-error))
@@ -2125,10 +2125,10 @@
           (setq rax (dpb rem (byte 8 8) rax))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 div.r/m16 "F7 /6"
-  ((dest :rm gpr 16 :w :mem 16))
-  (:asm "DIV r/m16") (:page "DIV") (:opsize 16)
-  (:undefined cf pf af zf sf of)
+(definsn x86 div.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001110000000010011110111"
+  (:operands (dest :rm gpr 16 :w :mem 16))
+  (:props :opcode "F7 /6" :asm "DIV r/m16" :page "DIV" :opsize 16
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= dest 0)
       (raise :divide-error))
@@ -2142,10 +2142,10 @@
           (setq rdx (dpb rem (byte 16 0) rdx))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 div.r/m32 "F7 /6"
-  ((dest :rm gpr 32 :w :mem 32))
-  (:asm "DIV r/m32") (:page "DIV") (:opsize 32)
-  (:undefined cf pf af zf sf of)
+(definsn x86 div.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001110000000000011110111"
+  (:operands (dest :rm gpr 32 :w :mem 32))
+  (:props :opcode "F7 /6" :asm "DIV r/m32" :page "DIV" :opsize 32
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= dest 0)
       (raise :divide-error))
@@ -2159,10 +2159,10 @@
           (setq rdx (wrap 32 rem))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 div.r/m64 "REX.W + F7 /6"
-  ((dest :rm gpr 64 :w :mem 64))
-  (:asm "DIV r/m64") (:page "DIV") (:opsize 64)
-  (:undefined cf pf af zf sf of)
+(definsn x86 div.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001110000010000011110111"
+  (:operands (dest :rm gpr 64 :w :mem 64))
+  (:props :opcode "REX.W + F7 /6" :asm "DIV r/m64" :page "DIV" :opsize 64
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= dest 0)
       (raise :divide-error))
@@ -2176,21 +2176,21 @@
           (setq rdx (wrap 64 rem))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 emms "NP 0F 77"
-  ()
-  (:asm "EMMS") (:page "EMMS") (:opsize 32))
+(definsn x86 emms "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000101110111"
+  (:operands)
+  (:props :opcode "NP 0F 77" :asm "EMMS" :page "EMMS" :opsize 32))
 
-(defx86 endbr32 "F3 0F 1E FB"
-  ()
-  (:asm "ENDBR32") (:page "ENDBR32") (:opsize 32) (:cpuid :cet-ibt))
+(definsn x86 endbr32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111101100000000000000000000100100011110"
+  (:operands)
+  (:props :opcode "F3 0F 1E FB" :asm "ENDBR32" :page "ENDBR32" :opsize 32 :cpuid (:cet-ibt)))
 
-(defx86 endbr64 "F3 0F 1E FA"
-  ()
-  (:asm "ENDBR64") (:page "ENDBR64") (:opsize 32) (:cpuid :cet-ibt))
+(definsn x86 endbr64 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111101000000000000000000000100100011110"
+  (:operands)
+  (:props :opcode "F3 0F 1E FA" :asm "ENDBR64" :page "ENDBR64" :opsize 32 :cpuid (:cet-ibt)))
 
-(defx86 enter.imm16.1 "C8 iw 01"
-  ((dest :imm imm 16 :r :sext 64) (src :fixed one 8 :r))
-  (:asm "ENTER imm16,1") (:page "ENTER") (:opsize 64)
+(definsn x86 enter.imm16.1 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000010000000100000010000000000000000011001000"
+  (:operands (dest :imm imm 16 :r :sext 64) (src :fixed one 8 :r))
+  (:props :opcode "C8 iw 01" :asm "ENTER imm16,1" :page "ENTER" :opsize 64)
   (let ((allocsize 0) (frametemp 0))
     (setq allocsize (wrap 16 dest))
     (setq rsp (wrap 64 (- rsp 8)))
@@ -2201,9 +2201,9 @@
     (setq rbp frametemp)
     (setq rsp (wrap 64 (- rsp allocsize)))))
 
-(defx86 enter.imm16.imm8 "C8 iw ib"
-  ((dest :imm imm 16 :r :sext 64) (src :imm imm 8 :r :sext 64))
-  (:asm "ENTER imm16, imm8") (:page "ENTER") (:opsize 64)
+(definsn x86 enter.imm16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000010010000000000000000011001000"
+  (:operands (dest :imm imm 16 :r :sext 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "C8 iw ib" :asm "ENTER imm16, imm8" :page "ENTER" :opsize 64)
   (let ((allocsize 0) (nestinglevel 0) (frametemp 0) (i 0))
     (setq allocsize (wrap 16 dest))
     (setq nestinglevel (wrap 5 src))
@@ -2221,288 +2221,288 @@
     (setq rbp frametemp)
     (setq rsp (wrap 64 (- rsp allocsize)))))
 
-(defx86 erets "F2 0F 01 CA"
-  ()
-  (:asm "ERETS") (:page "ERETS") (:opsize 32)
-  (:unread "the name CR4.FRED"))
+(definsn x86 erets "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100101000000000000000000001000100000001"
+  (:operands)
+  (:props :opcode "F2 0F 01 CA" :asm "ERETS" :page "ERETS" :opsize 32
+   :unread "the name CR4.FRED"))
 
-(defx86 eretu "F3 0F 01 CA"
-  ()
-  (:asm "ERETU") (:page "ERETU") (:opsize 32)
-  (:unread "the name CR4.FRED"))
+(definsn x86 eretu "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100101000000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 CA" :asm "ERETU" :page "ERETU" :opsize 32
+   :unread "the name CR4.FRED"))
 
-(defx86 f2xm1 "D9 F0"
-  ()
-  (:asm "F2XM1") (:page "F2XM1") (:opsize 32)
-  (:unread "the function 2ST"))
+(definsn x86 f2xm1 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111000000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F0" :asm "F2XM1" :page "F2XM1" :opsize 32
+   :unread "the function 2ST"))
 
-(defx86 fabs "D9 E1"
-  ()
-  (:asm "FABS") (:page "FABS") (:opsize 32)
-  (:unread "a condition in words: | ST ( 0 ) |"))
+(definsn x86 fabs "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110000100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 E1" :asm "FABS" :page "FABS" :opsize 32
+   :unread "a condition in words: | ST ( 0 ) |"))
 
-(defx86 faddp "DE C1"
-  ()
-  (:asm "FADDP") (:page "FADD/FADDP/FIADD") (:opsize 32)
-  (:unread "the name Instruction"))
+(definsn x86 faddp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100000100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE C1" :asm "FADDP" :page "FADD/FADDP/FIADD" :opsize 32
+   :unread "the name Instruction"))
 
-(defx86 fchs "D9 E0"
-  ()
-  (:asm "FCHS") (:page "FCHS") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fchs "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110000000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 E0" :asm "FCHS" :page "FCHS" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fnclex "DB E2"
-  ()
-  (:asm "FNCLEX") (:page "FCLEX/FNCLEX") (:opsize 32)
+(definsn x86 fnclex "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110001000000000000000000000000011011011"
+  (:operands)
+  (:props :opcode "DB E2" :asm "FNCLEX" :page "FCLEX/FNCLEX" :opsize 32)
   (setq fsw (dpb 0 (byte 8 0) fsw))
   (setq fsw (dpb 0 (byte 1 15) fsw)))
 
-(defx86 fcom "D8 D1"
-  ()
-  (:asm "FCOM") (:page "FCOM/FCOMP/FCOMPP") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 fcom "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101000100000000000000000000000011011000"
+  (:operands)
+  (:props :opcode "D8 D1" :asm "FCOM" :page "FCOM/FCOMP/FCOMPP" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fcomp "D8 D9"
-  ()
-  (:asm "FCOMP") (:page "FCOM/FCOMP/FCOMPP") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 fcomp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101100100000000000000000000000011011000"
+  (:operands)
+  (:props :opcode "D8 D9" :asm "FCOMP" :page "FCOM/FCOMP/FCOMPP" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fcompp "DE D9"
-  ()
-  (:asm "FCOMPP") (:page "FCOM/FCOMP/FCOMPP") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 fcompp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101100100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE D9" :asm "FCOMPP" :page "FCOM/FCOMP/FCOMPP" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fcos "D9 FF"
-  ()
-  (:asm "FCOS") (:page "FCOS") (:opsize 32)
-  (:unread "a condition in words: | ST ( 0 ) | < 263"))
+(definsn x86 fcos "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111111100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 FF" :asm "FCOS" :page "FCOS" :opsize 32
+   :unread "a condition in words: | ST ( 0 ) | < 263"))
 
-(defx86 fdecstp "D9 F6"
-  ()
-  (:asm "FDECSTP") (:page "FDECSTP") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fdecstp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111011000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F6" :asm "FDECSTP" :page "FDECSTP" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fdivp "DE F9"
-  ()
-  (:asm "FDIVP") (:page "FDIV/FDIVP/FIDIV") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 fdivp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE F9" :asm "FDIVP" :page "FDIV/FDIVP/FIDIV" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 fdivrp "DE F1"
-  ()
-  (:asm "FDIVRP") (:page "FDIVR/FDIVRP/FIDIVR") (:opsize 32)
-  (:unread "the name DEST"))
+(definsn x86 fdivrp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111000100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE F1" :asm "FDIVRP" :page "FDIVR/FDIVRP/FIDIVR" :opsize 32
+   :unread "the name DEST"))
 
-(defx86 fincstp "D9 F7"
-  ()
-  (:asm "FINCSTP") (:page "FINCSTP") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fincstp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111011100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F7" :asm "FINCSTP" :page "FINCSTP" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fninit "DB E3"
-  ()
-  (:asm "FNINIT") (:page "FINIT/FNINIT") (:opsize 32)
+(definsn x86 fninit "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110001100000000000000000000000011011011"
+  (:operands)
+  (:props :opcode "DB E3" :asm "FNINIT" :page "FINIT/FNINIT" :opsize 32)
   (setq fcw 895)
   (setq fsw 0)
   (setq ftw 65535))
 
-(defx86 fld1 "D9 E8"
-  ()
-  (:asm "FLD1") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fld1 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 E8" :asm "FLD1" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldl2t "D9 E9"
-  ()
-  (:asm "FLDL2T") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fldl2t "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 E9" :asm "FLDL2T" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldl2e "D9 EA"
-  ()
-  (:asm "FLDL2E") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fldl2e "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110101000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 EA" :asm "FLDL2E" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldpi "D9 EB"
-  ()
-  (:asm "FLDPI") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fldpi "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110101100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 EB" :asm "FLDPI" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldlg2 "D9 EC"
-  ()
-  (:asm "FLDLG2") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fldlg2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110110000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 EC" :asm "FLDLG2" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldln2 "D9 ED"
-  ()
-  (:asm "FLDLN2") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fldln2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110110100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 ED" :asm "FLDLN2" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldz "D9 EE"
-  ()
-  (:asm "FLDZ") (:page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ") (:opsize 32)
-  (:unread "the name TOP"))
+(definsn x86 fldz "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110111000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 EE" :asm "FLDZ" :page "FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ" :opsize 32
+   :unread "the name TOP"))
 
-(defx86 fldcw.m2byte "D9 /5"
-  ((dest :rm mem 16 :rw :mem 16))
-  (:asm "FLDCW m2byte") (:page "FLDCW") (:opsize 32)
+(definsn x86 fldcw.m2byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001100000000000011011001"
+  (:operands (dest :rm mem 16 :rw :mem 16))
+  (:props :opcode "D9 /5" :asm "FLDCW m2byte" :page "FLDCW" :opsize 32)
   (setq fcw dest))
 
-(defx86 fldenv.m14/28byte "D9 /4"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "FLDENV m14/28byte") (:page "FLDENV") (:opsize 32)
-  (:unread "a field of the x87 environment image"))
+(definsn x86 fldenv.m14/28byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001010000000000011011001"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "D9 /4" :asm "FLDENV m14/28byte" :page "FLDENV" :opsize 32
+   :unread "a field of the x87 environment image"))
 
-(defx86 fmulp "DE C9"
-  ()
-  (:asm "FMULP") (:page "FMUL/FMULP/FIMUL") (:opsize 32)
-  (:unread "the name Instruction"))
+(definsn x86 fmulp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100100100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE C9" :asm "FMULP" :page "FMUL/FMULP/FIMUL" :opsize 32
+   :unread "the name Instruction"))
 
-(defx86 fnop "D9 D0"
-  ()
-  (:asm "FNOP") (:page "FNOP") (:opsize 32)
-  (:unread "no Operation section"))
+(definsn x86 fnop "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101000000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 D0" :asm "FNOP" :page "FNOP" :opsize 32
+   :unread "no Operation section"))
 
-(defx86 fpatan "D9 F3"
-  ()
-  (:asm "FPATAN") (:page "FPATAN") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fpatan "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111001100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F3" :asm "FPATAN" :page "FPATAN" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fprem "D9 F8"
-  ()
-  (:asm "FPREM") (:page "FPREM") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fprem "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F8" :asm "FPREM" :page "FPREM" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fprem1 "D9 F5"
-  ()
-  (:asm "FPREM1") (:page "FPREM1") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fprem1 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111010100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F5" :asm "FPREM1" :page "FPREM1" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fptan "D9 F2"
-  ()
-  (:asm "FPTAN") (:page "FPTAN") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fptan "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111001000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F2" :asm "FPTAN" :page "FPTAN" :opsize 32
+   :unread "the function ST"))
 
-(defx86 frndint "D9 FC"
-  ()
-  (:asm "FRNDINT") (:page "FRNDINT") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 frndint "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111110000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 FC" :asm "FRNDINT" :page "FRNDINT" :opsize 32
+   :unread "the function ST"))
 
-(defx86 frstor.m94/108byte "DD /4"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "FRSTOR m94/108byte") (:page "FRSTOR") (:opsize 32)
-  (:unread "a field of the x87 environment image"))
+(definsn x86 frstor.m94/108byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001010000000000011011101"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "DD /4" :asm "FRSTOR m94/108byte" :page "FRSTOR" :opsize 32
+   :unread "a field of the x87 environment image"))
 
-(defx86 fnsave.m94/108byte "DD /6"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "FNSAVE m94/108byte") (:page "FSAVE/FNSAVE") (:opsize 32)
-  (:unread "a field of the x87 environment image"))
+(definsn x86 fnsave.m94/108byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000000000011011101"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "DD /6" :asm "FNSAVE m94/108byte" :page "FSAVE/FNSAVE" :opsize 32
+   :unread "a field of the x87 environment image"))
 
-(defx86 fscale "D9 FD"
-  ()
-  (:asm "FSCALE") (:page "FSCALE") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fscale "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111110100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 FD" :asm "FSCALE" :page "FSCALE" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fsin "D9 FE"
-  ()
-  (:asm "FSIN") (:page "FSIN") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fsin "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111111000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 FE" :asm "FSIN" :page "FSIN" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fsincos "D9 FB"
-  ()
-  (:asm "FSINCOS") (:page "FSINCOS") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fsincos "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111101100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 FB" :asm "FSINCOS" :page "FSINCOS" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fsqrt "D9 FA"
-  ()
-  (:asm "FSQRT") (:page "FSQRT") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fsqrt "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111101000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 FA" :asm "FSQRT" :page "FSQRT" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fnstcw.m2byte "D9 /7"
-  ((dest :rm mem 16 :rw :mem 16))
-  (:asm "FNSTCW m2byte") (:page "FSTCW/FNSTCW") (:opsize 32)
+(definsn x86 fnstcw.m2byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000010000000000000011011001"
+  (:operands (dest :rm mem 16 :rw :mem 16))
+  (:props :opcode "D9 /7" :asm "FNSTCW m2byte" :page "FSTCW/FNSTCW" :opsize 32)
   (setq dest fcw))
 
-(defx86 fnstenv.m14/28byte "D9 /6"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "FNSTENV m14/28byte") (:page "FSTENV/FNSTENV") (:opsize 32)
-  (:unread "a field of the x87 environment image"))
+(definsn x86 fnstenv.m14/28byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000000000011011001"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "D9 /6" :asm "FNSTENV m14/28byte" :page "FSTENV/FNSTENV" :opsize 32
+   :unread "a field of the x87 environment image"))
 
-(defx86 fnstsw.m2byte "DD /7"
-  ((dest :rm mem 16 :rw :mem 16))
-  (:asm "FNSTSW m2byte") (:page "FSTSW/FNSTSW") (:opsize 32)
+(definsn x86 fnstsw.m2byte "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000010000000000000011011101"
+  (:operands (dest :rm mem 16 :rw :mem 16))
+  (:props :opcode "DD /7" :asm "FNSTSW m2byte" :page "FSTSW/FNSTSW" :opsize 32)
   (setq dest fsw))
 
-(defx86 fnstsw.ax "DF E0"
-  ((dest :fixed gpr 16 :rw :fixed 0))
-  (:asm "FNSTSW AX") (:page "FSTSW/FNSTSW") (:opsize 32)
+(definsn x86 fnstsw.ax "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110000000000000000000000000000011011111"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0))
+  (:props :opcode "DF E0" :asm "FNSTSW AX" :page "FSTSW/FNSTSW" :opsize 32)
   (setq dest fsw))
 
-(defx86 fsubp "DE E9"
-  ()
-  (:asm "FSUBP") (:page "FSUB/FSUBP/FISUB") (:opsize 32)
-  (:unread "the name Instruction"))
+(definsn x86 fsubp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE E9" :asm "FSUBP" :page "FSUB/FSUBP/FISUB" :opsize 32
+   :unread "the name Instruction"))
 
-(defx86 fsubrp "DE E1"
-  ()
-  (:asm "FSUBRP") (:page "FSUBR/FSUBRP/FISUBR") (:opsize 32)
-  (:unread "the name Instruction"))
+(definsn x86 fsubrp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110000100000000000000000000000011011110"
+  (:operands)
+  (:props :opcode "DE E1" :asm "FSUBRP" :page "FSUBR/FSUBRP/FISUBR" :opsize 32
+   :unread "the name Instruction"))
 
-(defx86 ftst "D9 E4"
-  ()
-  (:asm "FTST") (:page "FTST") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 ftst "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110010000000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 E4" :asm "FTST" :page "FTST" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fucom "DD E1"
-  ()
-  (:asm "FUCOM") (:page "FUCOM/FUCOMP/FUCOMPP") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 fucom "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110000100000000000000000000000011011101"
+  (:operands)
+  (:props :opcode "DD E1" :asm "FUCOM" :page "FUCOM/FUCOMP/FUCOMPP" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fucomp "DD E9"
-  ()
-  (:asm "FUCOMP") (:page "FUCOM/FUCOMP/FUCOMPP") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 fucomp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100100000000000000000000000011011101"
+  (:operands)
+  (:props :opcode "DD E9" :asm "FUCOMP" :page "FUCOM/FUCOMP/FUCOMPP" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fucompp "DA E9"
-  ()
-  (:asm "FUCOMPP") (:page "FUCOM/FUCOMP/FUCOMPP") (:opsize 32)
-  (:unread "a statement: operands ) OF"))
+(definsn x86 fucompp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100100000000000000000000000011011010"
+  (:operands)
+  (:props :opcode "DA E9" :asm "FUCOMPP" :page "FUCOM/FUCOMP/FUCOMPP" :opsize 32
+   :unread "a statement: operands ) OF"))
 
-(defx86 fxam "D9 E5"
-  ()
-  (:asm "FXAM") (:page "FXAM") (:opsize 32)
-  (:unread "a condition in words: sign bit of ST"))
+(definsn x86 fxam "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110010100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 E5" :asm "FXAM" :page "FXAM" :opsize 32
+   :unread "a condition in words: sign bit of ST"))
 
-(defx86 fxch "D9 C9"
-  ()
-  (:asm "FXCH") (:page "FXCH") (:opsize 32)
-  (:unread "a condition in words: Number - of - operands ) is 1"))
+(definsn x86 fxch "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100100100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 C9" :asm "FXCH" :page "FXCH" :opsize 32
+   :unread "a condition in words: Number - of - operands ) is 1"))
 
-(defx86 m~3 "NP 0F AE /1"
-  ()
-  (:asm "M") (:page "FXRSTOR") (:opsize 32)
-  (:unread "a statement: ( x87 FPU , MMX , XMM15 - XMM0 , MXCSR ) Load ( SRC )"))
+(definsn x86 m~3 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000100000000000110101110"
+  (:operands)
+  (:props :opcode "NP 0F AE /1" :asm "M" :page "FXRSTOR" :opsize 32
+   :unread "a statement: ( x87 FPU , MMX , XMM15 - XMM0 , MXCSR ) Load ( SRC )"))
 
-(defx86 m~4 "NP 0F AE /0"
-  ()
-  (:asm "M") (:page "FXSAVE") (:opsize 32)
-  (:unread "a condition in words: Save64BitDefaultFxsave ( x87 FPU"))
+(definsn x86 m~4 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000010000000000110101110"
+  (:operands)
+  (:props :opcode "NP 0F AE /0" :asm "M" :page "FXSAVE" :opsize 32
+   :unread "a condition in words: Save64BitDefaultFxsave ( x87 FPU"))
 
-(defx86 fyl2x "D9 F1"
-  ()
-  (:asm "FYL2X") (:page "FYL2X") (:opsize 32)
-  (:unread "the function ST"))
+(definsn x86 fyl2x "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111000100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F1" :asm "FYL2X" :page "FYL2X" :opsize 32
+   :unread "the function ST"))
 
-(defx86 fyl2xp1 "D9 F9"
-  ()
-  (:asm "FYL2XP1") (:page "FYL2XP1") (:opsize 32)
-  (:unread "a condition in words: ST ( 1 ) * log2 ( ST ( 0 ) + 1 . 0"))
+(definsn x86 fyl2xp1 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100100000000000000000000000011011001"
+  (:operands)
+  (:props :opcode "D9 F9" :asm "FYL2XP1" :page "FYL2XP1" :opsize 32
+   :unread "a condition in words: ST ( 1 ) * log2 ( ST ( 0 ) + 1 . 0"))
 
-(defx86 hlt "F4"
-  ()
-  (:asm "HLT") (:page "HLT") (:opsize 32)
-  (:unread "a statement: Enter Halt state"))
+(definsn x86 hlt "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011110100"
+  (:operands)
+  (:props :opcode "F4" :asm "HLT" :page "HLT" :opsize 32
+   :unread "a statement: Enter Halt state"))
 
-(defx86 idiv.r/m8 "F6 /7"
-  ((src :rm gpr 8 :r :mem 8))
-  (:asm "IDIV r/m8") (:page "IDIV") (:opsize 8)
-  (:undefined cf pf af zf sf of)
+(definsn x86 idiv.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000010000000000000011110110"
+  (:operands (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "F6 /7" :asm "IDIV r/m8" :page "IDIV" :opsize 8
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= src 0)
       (raise :divide-error))
@@ -2516,10 +2516,10 @@
           (setq rax (dpb rem (byte 8 8) rax))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 idiv.r/m16 "F7 /7"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "IDIV r/m16") (:page "IDIV") (:opsize 16)
-  (:undefined cf pf af zf sf of)
+(definsn x86 idiv.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000000010011110111"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "F7 /7" :asm "IDIV r/m16" :page "IDIV" :opsize 16
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= src 0)
       (raise :divide-error))
@@ -2533,10 +2533,10 @@
           (setq rdx (dpb rem (byte 16 0) rdx))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 idiv.r/m32 "F7 /7"
-  ((src :rm gpr 32 :r :mem 32))
-  (:asm "IDIV r/m32") (:page "IDIV") (:opsize 32)
-  (:undefined cf pf af zf sf of)
+(definsn x86 idiv.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000000000011110111"
+  (:operands (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F7 /7" :asm "IDIV r/m32" :page "IDIV" :opsize 32
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= src 0)
       (raise :divide-error))
@@ -2550,10 +2550,10 @@
           (setq rdx (wrap 32 rem))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 idiv.r/m64 "REX.W + F7 /7"
-  ((src :rm gpr 64 :r :mem 64))
-  (:asm "IDIV r/m64") (:page "IDIV") (:opsize 64)
-  (:undefined cf pf af zf sf of)
+(definsn x86 idiv.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000010000011110111"
+  (:operands (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + F7 /7" :asm "IDIV r/m64" :page "IDIV" :opsize 64
+   :undefined (cf pf af zf sf of))
   (let ((temp 0) (rem 0))
     (when (= src 0)
       (raise :divide-error))
@@ -2567,10 +2567,10 @@
           (setq rdx (wrap 64 rem))))
     (setq cf (undefined 1) pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 imul.r/m8 "F6 /5"
-  ((dest :rm gpr 8 :rw :mem 8))
-  (:asm "IMUL r/m8") (:page "IMUL") (:opsize 8)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001100000000000011110110"
+  (:operands (dest :rm gpr 8 :rw :mem 8))
+  (:props :opcode "F6 /5" :asm "IMUL r/m8" :page "IMUL" :opsize 8
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 8 (wrap 8 rax)) (sext 8 dest)))
     (setq rax (dpb (wrap 16 tmp-xp) (byte 16 0) rax))
@@ -2583,10 +2583,10 @@
           (setq of 1)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r/m16 "F7 /5"
-  ((dest :rm gpr 16 :rw :mem 16))
-  (:asm "IMUL r/m16") (:page "IMUL") (:opsize 16)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000000010011110111"
+  (:operands (dest :rm gpr 16 :rw :mem 16))
+  (:props :opcode "F7 /5" :asm "IMUL r/m16" :page "IMUL" :opsize 16
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 16 (wrap 16 rax)) (sext 16 dest)))
     (psetq rax (dpb (wrap 16 (wrap 32 tmp-xp)) (byte 16 0) rax) rdx (dpb (ash (wrap 32 tmp-xp) -16) (byte 16 0) rdx))
@@ -2599,10 +2599,10 @@
           (setq of 1)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r/m32 "F7 /5"
-  ((dest :rm gpr 32 :rw :mem 32))
-  (:asm "IMUL r/m32") (:page "IMUL") (:opsize 32)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000000000011110111"
+  (:operands (dest :rm gpr 32 :rw :mem 32))
+  (:props :opcode "F7 /5" :asm "IMUL r/m32" :page "IMUL" :opsize 32
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 32 (wrap 32 rax)) (sext 32 dest)))
     (psetq rax (wrap 32 (wrap 64 tmp-xp)) rdx (wrap 32 (ash (wrap 64 tmp-xp) -32)))
@@ -2615,10 +2615,10 @@
           (setq of 1)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r/m64 "REX.W + F7 /5"
-  ((dest :rm gpr 64 :rw :mem 64))
-  (:asm "IMUL r/m64") (:page "IMUL") (:opsize 64)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000010000011110111"
+  (:operands (dest :rm gpr 64 :rw :mem 64))
+  (:props :opcode "REX.W + F7 /5" :asm "IMUL r/m64" :page "IMUL" :opsize 64
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (declare (type (unsigned-byte 128) tmp-xp))
     (setq tmp-xp (* (sext 64 rax) (sext 64 dest)))
@@ -2632,10 +2632,10 @@
           (setq of 1)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r16.r/m16 "0F AF /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "IMUL r16, r/m16") (:page "IMUL") (:opsize 16)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110101111"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F AF /r" :asm "IMUL r16, r/m16" :page "IMUL" :opsize 16
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 16 dest) (sext 16 src)))
     (setq dest (wrap 16 tmp-xp))
@@ -2648,10 +2648,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r32.r/m32 "0F AF /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "IMUL r32, r/m32") (:page "IMUL") (:opsize 32)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110101111"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F AF /r" :asm "IMUL r32, r/m32" :page "IMUL" :opsize 32
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 32 dest) (sext 32 src)))
     (setq dest (wrap 32 tmp-xp))
@@ -2664,10 +2664,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r64.r/m64 "REX.W + 0F AF /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "IMUL r64, r/m64") (:page "IMUL") (:opsize 64)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110101111"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0F AF /r" :asm "IMUL r64, r/m64" :page "IMUL" :opsize 64
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 64 dest) (sext 64 src)))
     (setq dest (wrap 64 tmp-xp))
@@ -2680,10 +2680,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r16.r/m16.imm8 "6B /r ib"
-  ((dest :reg gpr 16 :rw) (src1 :rm gpr 16 :r :mem 16) (src2 :imm imm 8 :r :sext 16))
-  (:asm "IMUL r16, r/m16, imm8") (:page "IMUL") (:opsize 16)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r16.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000000010001101011"
+  (:operands (dest :reg gpr 16 :rw) (src1 :rm gpr 16 :r :mem 16) (src2 :imm imm 8 :r :sext 16))
+  (:props :opcode "6B /r ib" :asm "IMUL r16, r/m16, imm8" :page "IMUL" :opsize 16
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 16 src1) (sext 16 src2)))
     (setq dest (wrap 16 tmp-xp))
@@ -2696,10 +2696,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r32.r/m32.imm8 "6B /r ib"
-  ((dest :reg gpr 32 :rw) (src1 :rm gpr 32 :r :mem 32) (src2 :imm imm 8 :r :sext 32))
-  (:asm "IMUL r32, r/m32, imm8") (:page "IMUL") (:opsize 32)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r32.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000000000001101011"
+  (:operands (dest :reg gpr 32 :rw) (src1 :rm gpr 32 :r :mem 32) (src2 :imm imm 8 :r :sext 32))
+  (:props :opcode "6B /r ib" :asm "IMUL r32, r/m32, imm8" :page "IMUL" :opsize 32
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 32 src1) (sext 32 src2)))
     (setq dest (wrap 32 tmp-xp))
@@ -2712,10 +2712,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r64.r/m64.imm8 "REX.W + 6B /r ib"
-  ((dest :reg gpr 64 :rw) (src1 :rm gpr 64 :r :mem 64) (src2 :imm imm 8 :r :sext 64))
-  (:asm "IMUL r64, r/m64, imm8") (:page "IMUL") (:opsize 64)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r64.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000010000001101011"
+  (:operands (dest :reg gpr 64 :rw) (src1 :rm gpr 64 :r :mem 64) (src2 :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 6B /r ib" :asm "IMUL r64, r/m64, imm8" :page "IMUL" :opsize 64
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 64 src1) (sext 64 src2)))
     (setq dest (wrap 64 tmp-xp))
@@ -2728,10 +2728,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r16.r/m16.imm16 "69 /r iw"
-  ((dest :reg gpr 16 :rw) (src1 :rm gpr 16 :r :mem 16) (src2 :imm imm 16 :r))
-  (:asm "IMUL r16, r/m16, imm16") (:page "IMUL") (:opsize 16)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r16.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000010010010000000010001101001"
+  (:operands (dest :reg gpr 16 :rw) (src1 :rm gpr 16 :r :mem 16) (src2 :imm imm 16 :r))
+  (:props :opcode "69 /r iw" :asm "IMUL r16, r/m16, imm16" :page "IMUL" :opsize 16
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 16 src1) (sext 16 src2)))
     (setq dest (wrap 16 tmp-xp))
@@ -2744,10 +2744,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r32.r/m32.imm32 "69 /r id"
-  ((dest :reg gpr 32 :rw) (src1 :rm gpr 32 :r :mem 32) (src2 :imm imm 32 :r))
-  (:asm "IMUL r32, r/m32, imm32") (:page "IMUL") (:opsize 32)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r32.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000100010010000000000001101001"
+  (:operands (dest :reg gpr 32 :rw) (src1 :rm gpr 32 :r :mem 32) (src2 :imm imm 32 :r))
+  (:props :opcode "69 /r id" :asm "IMUL r32, r/m32, imm32" :page "IMUL" :opsize 32
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 32 src1) (sext 32 src2)))
     (setq dest (wrap 32 tmp-xp))
@@ -2760,10 +2760,10 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 imul.r64.r/m64.imm32 "REX.W + 69 /r id"
-  ((dest :reg gpr 64 :rw) (src1 :rm gpr 64 :r :mem 64) (src2 :imm imm 32 :r :sext 64))
-  (:asm "IMUL r64, r/m64, imm32") (:page "IMUL") (:opsize 64)
-  (:undefined pf af zf sf)
+(definsn x86 imul.r64.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000100010010000010000001101001"
+  (:operands (dest :reg gpr 64 :rw) (src1 :rm gpr 64 :r :mem 64) (src2 :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 69 /r id" :asm "IMUL r64, r/m64, imm32" :page "IMUL" :opsize 64
+   :undefined (pf af zf sf))
   (let ((tmp-xp 0))
     (setq tmp-xp (* (sext 64 src1) (sext 64 src2)))
     (setq dest (wrap 64 tmp-xp))
@@ -2776,775 +2776,775 @@
           (setq of 0)))
     (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1))))
 
-(defx86 in.al.imm8 "E4 ib"
-  ((dest :fixed gpr 8 :r :fixed 0) (src :imm imm 8 :r))
-  (:asm "IN AL, imm8") (:page "IN") (:opsize 8)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 in.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100100"
+  (:operands (dest :fixed gpr 8 :r :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "E4 ib" :asm "IN AL, imm8" :page "IN" :opsize 8
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 in.ax.imm8 "E5 ib"
-  ((dest :fixed gpr 16 :r :fixed 0) (src :imm imm 8 :r :sext 16))
-  (:asm "IN AX, imm8") (:page "IN") (:opsize 16)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 in.ax.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000010011100101"
+  (:operands (dest :fixed gpr 16 :r :fixed 0) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "E5 ib" :asm "IN AX, imm8" :page "IN" :opsize 16
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 in.eax.imm8 "E5 ib"
-  ((dest :fixed gpr 32 :r :fixed 0) (src :imm imm 8 :r :sext 32))
-  (:asm "IN EAX, imm8") (:page "IN") (:opsize 32)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 in.eax.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100101"
+  (:operands (dest :fixed gpr 32 :r :fixed 0) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "E5 ib" :asm "IN EAX, imm8" :page "IN" :opsize 32
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 inc.r/m8 "FE /0"
-  ((dest :rm gpr 8 :rw :mem 8))
-  (:asm "INC r/m8") (:page "INC") (:opsize 8)
+(definsn x86 inc.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000011111110"
+  (:operands (dest :rm gpr 8 :rw :mem 8))
+  (:props :opcode "FE /0" :asm "INC r/m8" :page "INC" :opsize 8)
   (psetq dest (wrap 8 (+ dest 1))
         af (carry-out 4 dest 1)
         of (add-overflow 8 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 inc.r/m16 "FF /0"
-  ((dest :rm gpr 16 :rw :mem 16))
-  (:asm "INC r/m16") (:page "INC") (:opsize 16)
+(definsn x86 inc.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000010011111111"
+  (:operands (dest :rm gpr 16 :rw :mem 16))
+  (:props :opcode "FF /0" :asm "INC r/m16" :page "INC" :opsize 16)
   (psetq dest (wrap 16 (+ dest 1))
         af (carry-out 4 dest 1)
         of (add-overflow 16 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 inc.r/m32 "FF /0"
-  ((dest :rm gpr 32 :rw :mem 32))
-  (:asm "INC r/m32") (:page "INC") (:opsize 32)
+(definsn x86 inc.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000000011111111"
+  (:operands (dest :rm gpr 32 :rw :mem 32))
+  (:props :opcode "FF /0" :asm "INC r/m32" :page "INC" :opsize 32)
   (psetq dest (wrap 32 (+ dest 1))
         af (carry-out 4 dest 1)
         of (add-overflow 32 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 inc.r/m64 "REX.W + FF /0"
-  ((dest :rm gpr 64 :rw :mem 64))
-  (:asm "INC r/m64") (:page "INC") (:opsize 64)
+(definsn x86 inc.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000010000011111111"
+  (:operands (dest :rm gpr 64 :rw :mem 64))
+  (:props :opcode "REX.W + FF /0" :asm "INC r/m64" :page "INC" :opsize 64)
   (psetq dest (wrap 64 (+ dest 1))
         af (carry-out 4 dest 1)
         of (add-overflow 64 dest 1))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 incsspd.r32 "F3 0F AE /5"
-  ((src :rm gpr 32 :r))
-  (:asm "INCSSPD r32") (:page "INCSSPD/INCSSPQ") (:opsize 32) (:cpuid :cet-ss)
-  (:unread "the name CR4.CET"))
+(definsn x86 incsspd.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001100000000100110101110"
+  (:operands (src :rm gpr 32 :r))
+  (:props :opcode "F3 0F AE /5" :asm "INCSSPD r32" :page "INCSSPD/INCSSPQ" :opsize 32 :cpuid (:cet-ss)
+   :unread "the name CR4.CET"))
 
-(defx86 incsspq.r64 "F3 REX.W 0F AE /5"
-  ((src :rm gpr 64 :r))
-  (:asm "INCSSPQ r64") (:page "INCSSPD/INCSSPQ") (:opsize 64) (:cpuid :cet-ss)
-  (:unread "the name CR4.CET"))
+(definsn x86 incsspq.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001100000010100110101110"
+  (:operands (src :rm gpr 64 :r))
+  (:props :opcode "F3 REX.W 0F AE /5" :asm "INCSSPQ r64" :page "INCSSPD/INCSSPQ" :opsize 64 :cpuid (:cet-ss)
+   :unread "the name CR4.CET"))
 
-(defx86 insb "6C"
-  ()
-  (:asm "INSB") (:page "INS/INSB/INSW/INSD") (:opsize 32)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 insb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000001101100"
+  (:operands)
+  (:props :opcode "6C" :asm "INSB" :page "INS/INSB/INSW/INSD" :opsize 32
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 insw "6D"
-  ()
-  (:asm "INSW") (:page "INS/INSB/INSW/INSD") (:opsize 16)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 insw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010001101101"
+  (:operands)
+  (:props :opcode "6D" :asm "INSW" :page "INS/INSB/INSW/INSD" :opsize 16
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 insd "6D"
-  ()
-  (:asm "INSD") (:page "INS/INSB/INSW/INSD") (:opsize 32)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 insd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000001101101"
+  (:operands)
+  (:props :opcode "6D" :asm "INSD" :page "INS/INSB/INSW/INSD" :opsize 32
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 int3 "CC"
-  ()
-  (:asm "INT3") (:page "INT n/INTO/INT3/INT1") (:opsize 32)
-  (:unread "a statement: The following operational description applies not only to the INT n , INTO , INT3 , or INT1 instructions , but also to the"))
+(definsn x86 int3 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011001100"
+  (:operands)
+  (:props :opcode "CC" :asm "INT3" :page "INT n/INTO/INT3/INT1" :opsize 32
+   :unread "a statement: The following operational description applies not only to the INT n , INTO , INT3 , or INT1 instructions , but also to the"))
 
-(defx86 int.imm8 "CD ib"
-  ((src :imm imm 8 :r :sext 32))
-  (:asm "INT imm8") (:page "INT n/INTO/INT3/INT1") (:opsize 32)
-  (:unread "a statement: The following operational description applies not only to the INT n , INTO , INT3 , or INT1 instructions , but also to the"))
+(definsn x86 int.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011001101"
+  (:operands (src :imm imm 8 :r :sext 32))
+  (:props :opcode "CD ib" :asm "INT imm8" :page "INT n/INTO/INT3/INT1" :opsize 32
+   :unread "a statement: The following operational description applies not only to the INT n , INTO , INT3 , or INT1 instructions , but also to the"))
 
-(defx86 int1 "F1"
-  ()
-  (:asm "INT1") (:page "INT n/INTO/INT3/INT1") (:opsize 32)
-  (:unread "a statement: The following operational description applies not only to the INT n , INTO , INT3 , or INT1 instructions , but also to the"))
+(definsn x86 int1 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011110001"
+  (:operands)
+  (:props :opcode "F1" :asm "INT1" :page "INT n/INTO/INT3/INT1" :opsize 32
+   :unread "a statement: The following operational description applies not only to the INT n , INTO , INT3 , or INT1 instructions , but also to the"))
 
-(defx86 invd "0F 08"
-  ()
-  (:asm "INVD") (:page "INVD") (:opsize 32)
-  (:unread "a statement: Flush"))
+(definsn x86 invd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100001000"
+  (:operands)
+  (:props :opcode "0F 08" :asm "INVD" :page "INVD" :opsize 32
+   :unread "a statement: Flush"))
 
-(defx86 invpcid.r64.m128 "66 0F 38 82 /r"
-  ((dest :reg gpr 64 :r) (src :rm mem 128 :r :mem 128))
-  (:asm "INVPCID r64, m128") (:page "INVPCID") (:opsize 64) (:cpuid :invpcid)
-  (:unread "a condition in words: value of register operand"))
+(definsn x86 invpcid.r64.m128 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000011010000010"
+  (:operands (dest :reg gpr 64 :r) (src :rm mem 128 :r :mem 128))
+  (:props :opcode "66 0F 38 82 /r" :asm "INVPCID r64, m128" :page "INVPCID" :opsize 64 :cpuid (:invpcid)
+   :unread "a condition in words: value of register operand"))
 
-(defx86 iret "CF"
-  ()
-  (:asm "IRET") (:page "IRET/IRETD/IRETQ") (:opsize 16)
-  (:unread "a statement: GOTO IA - 32e - MODE"))
+(definsn x86 iret "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010011001111"
+  (:operands)
+  (:props :opcode "CF" :asm "IRET" :page "IRET/IRETD/IRETQ" :opsize 16
+   :unread "a statement: GOTO IA - 32e - MODE"))
 
-(defx86 iretd "CF"
-  ()
-  (:asm "IRETD") (:page "IRET/IRETD/IRETQ") (:opsize 32)
-  (:unread "a statement: GOTO IA - 32e - MODE"))
+(definsn x86 iretd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011001111"
+  (:operands)
+  (:props :opcode "CF" :asm "IRETD" :page "IRET/IRETD/IRETQ" :opsize 32
+   :unread "a statement: GOTO IA - 32e - MODE"))
 
-(defx86 iretq "REX.W + CF"
-  ()
-  (:asm "IRETQ") (:page "IRET/IRETD/IRETQ") (:opsize 64)
-  (:unread "a statement: GOTO IA - 32e - MODE"))
+(definsn x86 iretq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000011001111"
+  (:operands)
+  (:props :opcode "REX.W + CF" :asm "IRETQ" :page "IRET/IRETD/IRETQ" :opsize 64
+   :unread "a statement: GOTO IA - 32e - MODE"))
 
-(defx86 ja.rel8 "77 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JA rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 ja.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110111"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "77 cb" :asm "JA rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= cf 0) (= zf 0))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jae.rel8 "73 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JAE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jae.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "73 cb" :asm "JAE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jb.rel8 "72 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JB rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jb.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110010"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "72 cb" :asm "JB rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jbe.rel8 "76 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JBE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jbe.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110110"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "76 cb" :asm "JBE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= cf 1) (= zf 1))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jc.rel8 "72 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JC rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jc.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110010"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "72 cb" :asm "JC rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jecxz.rel8 "E3 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JECXZ rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jecxz.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "E3 cb" :asm "JECXZ rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= (wrap 32 rcx) 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jrcxz.rel8 "E3 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JRCXZ rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jrcxz.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "E3 cb" :asm "JRCXZ rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= rcx 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 je.rel8 "74 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 je.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110100"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "74 cb" :asm "JE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jg.rel8 "7F cb"
-  ((src :imm rel 8 :r))
-  (:asm "JG rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jg.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111111"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7F cb" :asm "JG rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= zf 0) (= sf of))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jge.rel8 "7D cb"
-  ((src :imm rel 8 :r))
-  (:asm "JGE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jge.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111101"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7D cb" :asm "JGE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf of)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jl.rel8 "7C cb"
-  ((src :imm rel 8 :r))
-  (:asm "JL rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jl.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111100"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7C cb" :asm "JL rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (/= sf of)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jle.rel8 "7E cb"
-  ((src :imm rel 8 :r))
-  (:asm "JLE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jle.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111110"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7E cb" :asm "JLE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= zf 1) (/= sf of))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jna.rel8 "76 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNA rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jna.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110110"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "76 cb" :asm "JNA rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= cf 1) (= zf 1))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnae.rel8 "72 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNAE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnae.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110010"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "72 cb" :asm "JNAE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnb.rel8 "73 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNB rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnb.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "73 cb" :asm "JNB rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnbe.rel8 "77 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNBE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnbe.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110111"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "77 cb" :asm "JNBE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= cf 0) (= zf 0))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnc.rel8 "73 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNC rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnc.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "73 cb" :asm "JNC rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jne.rel8 "75 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jne.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110101"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "75 cb" :asm "JNE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jng.rel8 "7E cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNG rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jng.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111110"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7E cb" :asm "JNG rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= zf 1) (/= sf of))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnge.rel8 "7C cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNGE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnge.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111100"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7C cb" :asm "JNGE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (/= sf of)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnl.rel8 "7D cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNL rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnl.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111101"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7D cb" :asm "JNL rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf of)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnle.rel8 "7F cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNLE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnle.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111111"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7F cb" :asm "JNLE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= zf 0) (= sf of))
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jno.rel8 "71 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNO rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jno.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110001"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "71 cb" :asm "JNO rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= of 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnp.rel8 "7B cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNP rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnp.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7B cb" :asm "JNP rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jns.rel8 "79 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNS rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jns.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111001"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "79 cb" :asm "JNS rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnz.rel8 "75 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JNZ rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jnz.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110101"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "75 cb" :asm "JNZ rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jo.rel8 "70 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JO rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jo.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110000"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "70 cb" :asm "JO rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= of 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jp.rel8 "7A cb"
-  ((src :imm rel 8 :r))
-  (:asm "JP rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jp.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111010"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7A cb" :asm "JP rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jpe.rel8 "7A cb"
-  ((src :imm rel 8 :r))
-  (:asm "JPE rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jpe.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111010"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7A cb" :asm "JPE rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jpo.rel8 "7B cb"
-  ((src :imm rel 8 :r))
-  (:asm "JPO rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jpo.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "7B cb" :asm "JPO rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 0)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 js.rel8 "78 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JS rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 js.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001111000"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "78 cb" :asm "JS rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jz.rel8 "74 cb"
-  ((src :imm rel 8 :r))
-  (:asm "JZ rel8") (:page "Jcc") (:opsize 64)
+(definsn x86 jz.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001110100"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "74 cb" :asm "JZ rel8" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 1)
       (setq tempeip (+ rip (sext 8 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 ja.rel32 "0F 87 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JA rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 ja.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000111"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 87 cd" :asm "JA rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= cf 0) (= zf 0))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jae.rel32 "0F 83 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JAE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jae.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000011"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 83 cd" :asm "JAE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jb.rel32 "0F 82 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JB rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jb.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000010"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 82 cd" :asm "JB rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jbe.rel32 "0F 86 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JBE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jbe.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000110"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 86 cd" :asm "JBE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= cf 1) (= zf 1))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jc.rel32 "0F 82 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JC rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jc.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000010"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 82 cd" :asm "JC rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 je.rel32 "0F 84 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 je.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000100"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 84 cd" :asm "JE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jz.rel32 "0F 84 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JZ rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jz.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000100"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 84 cd" :asm "JZ rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jg.rel32 "0F 8F cd"
-  ((src :imm rel 32 :r))
-  (:asm "JG rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jg.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001111"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8F cd" :asm "JG rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= zf 0) (= sf of))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jge.rel32 "0F 8D cd"
-  ((src :imm rel 32 :r))
-  (:asm "JGE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jge.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001101"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8D cd" :asm "JGE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf of)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jl.rel32 "0F 8C cd"
-  ((src :imm rel 32 :r))
-  (:asm "JL rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jl.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001100"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8C cd" :asm "JL rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (/= sf of)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jle.rel32 "0F 8E cd"
-  ((src :imm rel 32 :r))
-  (:asm "JLE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jle.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001110"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8E cd" :asm "JLE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= zf 1) (/= sf of))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jna.rel32 "0F 86 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNA rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jna.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000110"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 86 cd" :asm "JNA rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= cf 1) (= zf 1))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnae.rel32 "0F 82 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNAE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnae.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000010"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 82 cd" :asm "JNAE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnb.rel32 "0F 83 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNB rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnb.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000011"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 83 cd" :asm "JNB rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnbe.rel32 "0F 87 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNBE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnbe.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000111"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 87 cd" :asm "JNBE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= cf 0) (= zf 0))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnc.rel32 "0F 83 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNC rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnc.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000011"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 83 cd" :asm "JNC rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= cf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jne.rel32 "0F 85 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jne.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000101"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 85 cd" :asm "JNE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jng.rel32 "0F 8E cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNG rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jng.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001110"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8E cd" :asm "JNG rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (or (= zf 1) (/= sf of))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnge.rel32 "0F 8C cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNGE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnge.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001100"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8C cd" :asm "JNGE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (/= sf of)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnl.rel32 "0F 8D cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNL rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnl.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001101"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8D cd" :asm "JNL rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf of)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnle.rel32 "0F 8F cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNLE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnle.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001111"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8F cd" :asm "JNLE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (and (= zf 0) (= sf of))
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jno.rel32 "0F 81 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNO rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jno.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000001"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 81 cd" :asm "JNO rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= of 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnp.rel32 "0F 8B cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNP rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnp.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001011"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8B cd" :asm "JNP rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jns.rel32 "0F 89 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNS rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jns.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001001"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 89 cd" :asm "JNS rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jnz.rel32 "0F 85 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JNZ rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jnz.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000101"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 85 cd" :asm "JNZ rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jo.rel32 "0F 80 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JO rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jo.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000000"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 80 cd" :asm "JO rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= of 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jp.rel32 "0F 8A cd"
-  ((src :imm rel 32 :r))
-  (:asm "JP rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jp.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001010"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8A cd" :asm "JP rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jpe.rel32 "0F 8A cd"
-  ((src :imm rel 32 :r))
-  (:asm "JPE rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jpe.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001010"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8A cd" :asm "JPE rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jpo.rel32 "0F 8B cd"
-  ((src :imm rel 32 :r))
-  (:asm "JPO rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jpo.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001011"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 8B cd" :asm "JPO rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= pf 0)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 js.rel32 "0F 88 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JS rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 js.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110001000"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 88 cd" :asm "JS rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= sf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jz.rel32~2 "0F 84 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JZ rel32") (:page "Jcc") (:opsize 64)
+(definsn x86 jz.rel32~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000110000100"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "0F 84 cd" :asm "JZ rel32" :page "Jcc" :opsize 64)
   (let ((tempeip 0))
     (when (= zf 1)
       (setq tempeip (+ rip (sext 32 src)))
       (setq rip (wrap 64 tempeip)))))
 
-(defx86 jmp.rel8 "EB cb"
-  ((src :imm rel 8 :r))
-  (:asm "JMP rel8") (:page "JMP") (:opsize 64)
+(definsn x86 jmp.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011101011"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "EB cb" :asm "JMP rel8" :page "JMP" :opsize 64)
   (let ((temprip 0))
     (setq temprip (+ rip (sext 8 src)))
     (setq rip (wrap 64 temprip))))
 
-(defx86 jmp.rel32 "E9 cd"
-  ((src :imm rel 32 :r))
-  (:asm "JMP rel32") (:page "JMP") (:opsize 64)
+(definsn x86 jmp.rel32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000011101001"
+  (:operands (src :imm rel 32 :r))
+  (:props :opcode "E9 cd" :asm "JMP rel32" :page "JMP" :opsize 64)
   (let ((temprip 0))
     (setq temprip (+ rip (sext 32 src)))
     (setq rip (wrap 64 temprip))))
 
-(defx86 jmp.r/m64 "FF /4"
-  ((src :rm gpr 64 :r :mem 64))
-  (:asm "JMP r/m64") (:page "JMP") (:opsize 64)
+(definsn x86 jmp.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000011111111"
+  (:operands (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "FF /4" :asm "JMP r/m64" :page "JMP" :opsize 64)
   (let ((temprip 0))
     (setq temprip src)
     (setq rip temprip)))
 
-(defx86 ldmxcsr.m32 "NP 0F AE /2"
-  ((src :rm mem 32 :r :mem 32))
-  (:asm "LDMXCSR m32") (:page "LDMXCSR") (:opsize 32) (:cpuid :sse)
+(definsn x86 ldmxcsr.m32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000110000000000110101110"
+  (:operands (src :rm mem 32 :r :mem 32))
+  (:props :opcode "NP 0F AE /2" :asm "LDMXCSR m32" :page "LDMXCSR" :opsize 32 :cpuid (:sse))
   (setq mxcsr src))
 
-(defx86 lea.r16.m "8D /r"
-  ((dest :reg gpr 16 :w) (src :rm mem 64 :r :mem 8))
-  (:asm "LEA r16,m") (:page "LEA") (:opsize 16)
+(definsn x86 lea.r16.m "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000010010001101"
+  (:operands (dest :reg gpr 16 :w) (src :rm mem 64 :r :mem 8))
+  (:props :opcode "8D /r" :asm "LEA r16,m" :page "LEA" :opsize 16)
   (let ((temp 0))
     (setq temp src-ea)
     (setq dest (wrap 16 temp))))
 
-(defx86 lea.r32.m "8D /r"
-  ((dest :reg gpr 32 :w) (src :rm mem 64 :r :mem 8))
-  (:asm "LEA r32,m") (:page "LEA") (:opsize 32)
+(definsn x86 lea.r32.m "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000000010001101"
+  (:operands (dest :reg gpr 32 :w) (src :rm mem 64 :r :mem 8))
+  (:props :opcode "8D /r" :asm "LEA r32,m" :page "LEA" :opsize 32)
   (let ((temp 0))
     (setq temp src-ea)
     (setq dest (wrap 32 temp))))
 
-(defx86 lea.r64.m "REX.W + 8D /r"
-  ((dest :reg gpr 64 :w) (src :rm mem 64 :r :mem 8))
-  (:asm "LEA r64,m") (:page "LEA") (:opsize 64)
+(definsn x86 lea.r64.m "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000010000010001101"
+  (:operands (dest :reg gpr 64 :w) (src :rm mem 64 :r :mem 8))
+  (:props :opcode "REX.W + 8D /r" :asm "LEA r64,m" :page "LEA" :opsize 64)
   (setq dest src-ea))
 
-(defx86 leave "C9"
-  ()
-  (:asm "LEAVE") (:page "LEAVE") (:opsize 64)
+(definsn x86 leave "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011001001"
+  (:operands)
+  (:props :opcode "C9" :asm "LEAVE" :page "LEAVE" :opsize 64)
   (let ((popped 0))
     (setq rsp rbp)
     (setq popped (mem 64 rsp))
     (setq rsp (wrap 64 (+ rsp 8)))
     (setq rbp popped)))
 
-(defx86 leave~2 "C9"
-  ()
-  (:asm "LEAVE") (:page "LEAVE") (:opsize 64)
+(definsn x86 leave~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011001001"
+  (:operands)
+  (:props :opcode "C9" :asm "LEAVE" :page "LEAVE" :opsize 64)
   (let ((popped 0))
     (setq rsp rbp)
     (setq popped (mem 64 rsp))
     (setq rsp (wrap 64 (+ rsp 8)))
     (setq rbp popped)))
 
-(defx86 lfence "NP 0F AE E8"
-  ()
-  (:asm "LFENCE") (:page "LFENCE") (:opsize 32) (:cpuid :sse2))
+(definsn x86 lfence "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100000000000000000000000000110101110"
+  (:operands)
+  (:props :opcode "NP 0F AE E8" :asm "LFENCE" :page "LFENCE" :opsize 32 :cpuid (:sse2)))
 
-(defx86 lkgs.r/m16 "F2 0F 00 /6"
-  ((dest :fixed gpr 16 :rw :fixed 0 :mem 16))
-  (:asm "LKGS r/m16") (:page "LKGS") (:opsize 16)
-  (:unread "a fault whatever the operands (#UD)"))
+(definsn x86 lkgs.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000001110000001010100000000"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0 :mem 16))
+  (:props :opcode "F2 0F 00 /6" :asm "LKGS r/m16" :page "LKGS" :opsize 16
+   :unread "a fault whatever the operands (#UD)"))
 
-(defx86 lldt.r/m16 "0F 00 /2"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "LLDT r/m16") (:page "LLDT") (:opsize 16)
-  (:unread "a condition in words: SRC is a NULL selector"))
+(definsn x86 lldt.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000010100000000"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 00 /2" :asm "LLDT r/m16" :page "LLDT" :opsize 16
+   :unread "a condition in words: SRC is a NULL selector"))
 
-(defx86 lmsw.r/m16 "0F 01 /6"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "LMSW r/m16") (:page "LMSW") (:opsize 16)
-  (:unread "the name CR0"))
+(definsn x86 lmsw.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001110000000010100000001"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 01 /6" :asm "LMSW r/m16" :page "LMSW" :opsize 16
+   :unread "the name CR0"))
 
-(defx86 lock "F0"
-  ()
-  (:asm "LOCK") (:page "LOCK") (:opsize 32)
-  (:unread "a statement: AssertLOCK # ( DurationOfAccompaningInstruction )"))
+(definsn x86 lock "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011110000"
+  (:operands)
+  (:props :opcode "F0" :asm "LOCK" :page "LOCK" :opsize 32
+   :unread "a statement: AssertLOCK # ( DurationOfAccompaningInstruction )"))
 
-(defx86 lodsb "AC"
-  ()
-  (:asm "LODSB") (:page "LODS/LODSB/LODSW/LODSD/LODSQ") (:opsize 8)
+(definsn x86 lodsb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010101100"
+  (:operands)
+  (:props :opcode "AC" :asm "LODSB" :page "LODS/LODSB/LODSW/LODSD/LODSQ" :opsize 8)
   (setq rax (dpb (mem 8 rsi) (byte 8 0) rax))
   (if (= (reg-field rflags df) 0)
       (setq rsi (wrap 64 (+ rsi 1)))
       (setq rsi (wrap 64 (- rsi 1)))))
 
-(defx86 lodsw "AD"
-  ()
-  (:asm "LODSW") (:page "LODS/LODSB/LODSW/LODSD/LODSQ") (:opsize 16)
+(definsn x86 lodsw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010101101"
+  (:operands)
+  (:props :opcode "AD" :asm "LODSW" :page "LODS/LODSB/LODSW/LODSD/LODSQ" :opsize 16)
   (setq rax (dpb (mem 16 rsi) (byte 16 0) rax))
   (if (= (reg-field rflags df) 0)
       (setq rsi (wrap 64 (+ rsi 2)))
       (setq rsi (wrap 64 (- rsi 2)))))
 
-(defx86 lodsd "AD"
-  ()
-  (:asm "LODSD") (:page "LODS/LODSB/LODSW/LODSD/LODSQ") (:opsize 32)
+(definsn x86 lodsd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010101101"
+  (:operands)
+  (:props :opcode "AD" :asm "LODSD" :page "LODS/LODSB/LODSW/LODSD/LODSQ" :opsize 32)
   (setq rax (mem 32 rsi))
   (if (= (reg-field rflags df) 0)
       (setq rsi (wrap 64 (+ rsi 4)))
       (setq rsi (wrap 64 (- rsi 4)))))
 
-(defx86 lodsq "REX.W + AD"
-  ()
-  (:asm "LODSQ") (:page "LODS/LODSB/LODSW/LODSD/LODSQ") (:opsize 64)
+(definsn x86 lodsq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010101101"
+  (:operands)
+  (:props :opcode "REX.W + AD" :asm "LODSQ" :page "LODS/LODSB/LODSW/LODSD/LODSQ" :opsize 64)
   (setq rax (mem 64 rsi))
   (if (= (reg-field rflags df) 0)
       (setq rsi (wrap 64 (+ rsi 8)))
       (setq rsi (wrap 64 (- rsi 8)))))
 
-(defx86 loop.rel8 "E2 cb"
-  ((src :imm rel 8 :r))
-  (:asm "LOOP rel8") (:page "LOOP/LOOPcc") (:opsize 32)
-  (:unread "a statement: Count is RCX"))
+(definsn x86 loop.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100010"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "E2 cb" :asm "LOOP rel8" :page "LOOP/LOOPcc" :opsize 32
+   :unread "a statement: Count is RCX"))
 
-(defx86 loope.rel8 "E1 cb"
-  ((src :imm rel 8 :r))
-  (:asm "LOOPE rel8") (:page "LOOP/LOOPcc") (:opsize 32)
-  (:unread "a statement: Count is RCX"))
+(definsn x86 loope.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100001"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "E1 cb" :asm "LOOPE rel8" :page "LOOP/LOOPcc" :opsize 32
+   :unread "a statement: Count is RCX"))
 
-(defx86 loopne.rel8 "E0 cb"
-  ((src :imm rel 8 :r))
-  (:asm "LOOPNE rel8") (:page "LOOP/LOOPcc") (:opsize 32)
-  (:unread "a statement: Count is RCX"))
+(definsn x86 loopne.rel8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100000"
+  (:operands (src :imm rel 8 :r))
+  (:props :opcode "E0 cb" :asm "LOOPNE rel8" :page "LOOP/LOOPcc" :opsize 32
+   :unread "a statement: Count is RCX"))
 
-(defx86 lsl.r32.r32/m16 "0F 03 /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 16))
-  (:asm "LSL r32, r32/m16") (:page "LSL") (:opsize 32)
-  (:unread "a condition in words: SRC ( Offset ) > descriptor table limit"))
+(definsn x86 lsl.r32.r32/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000100000011"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 16))
+  (:props :opcode "0F 03 /r" :asm "LSL r32, r32/m16" :page "LSL" :opsize 32
+   :unread "a condition in words: SRC ( Offset ) > descriptor table limit"))
 
-(defx86 lsl.r64.r32/m16 "REX.W + 0F 03 /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 32 :r :mem 16))
-  (:asm "LSL r64, r32/m16") (:page "LSL") (:opsize 64)
-  (:unread "a condition in words: SRC ( Offset ) > descriptor table limit"))
+(definsn x86 lsl.r64.r32/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000100000011"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 32 :r :mem 16))
+  (:props :opcode "REX.W + 0F 03 /r" :asm "LSL r64, r32/m16" :page "LSL" :opsize 64
+   :unread "a condition in words: SRC ( Offset ) > descriptor table limit"))
 
-(defx86 ltr.r/m16 "0F 00 /3"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "LTR r/m16") (:page "LTR") (:opsize 16)
-  (:unread "a condition in words: SRC is a NULL selector"))
+(definsn x86 ltr.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000010100000000"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 00 /3" :asm "LTR r/m16" :page "LTR" :opsize 16
+   :unread "a condition in words: SRC is a NULL selector"))
 
-(defx86 lzcnt.r16.r/m16 "F3 0F BD /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "LZCNT r16, r/m16") (:page "LZCNT") (:opsize 16) (:cpuid :lzcnt)
-  (:undefined pf af sf of)
+(definsn x86 lzcnt.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000110110111101"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "F3 0F BD /r" :asm "LZCNT r16, r/m16" :page "LZCNT" :opsize 16 :cpuid (:lzcnt)
+   :undefined (pf af sf of))
   (let ((temp 0))
     (setq dest 0)
     (setq temp (- 15 (clz 16 src)))
@@ -3557,10 +3557,10 @@
         (setq zf 0))
     (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 lzcnt.r32.r/m32 "F3 0F BD /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "LZCNT r32, r/m32") (:page "LZCNT") (:opsize 32) (:cpuid :lzcnt)
-  (:undefined pf af sf of)
+(definsn x86 lzcnt.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000100110111101"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F3 0F BD /r" :asm "LZCNT r32, r/m32" :page "LZCNT" :opsize 32 :cpuid (:lzcnt)
+   :undefined (pf af sf of))
   (let ((temp 0))
     (setq dest 0)
     (setq temp (- 31 (clz 32 src)))
@@ -3573,10 +3573,10 @@
         (setq zf 0))
     (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 lzcnt.r64.r/m64 "F3 REX.W 0F BD /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "LZCNT r64, r/m64") (:page "LZCNT") (:opsize 64) (:cpuid :lzcnt)
-  (:undefined pf af sf of)
+(definsn x86 lzcnt.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010100110111101"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "F3 REX.W 0F BD /r" :asm "LZCNT r64, r/m64" :page "LZCNT" :opsize 64 :cpuid (:lzcnt)
+   :undefined (pf af sf of))
   (let ((temp 0))
     (setq dest 0)
     (setq temp (- 63 (clz 64 src)))
@@ -3589,121 +3589,121 @@
         (setq zf 0))
     (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 rm~6 "NP 0F F7 /r"
-  ()
-  (:asm "RM") (:page "MASKMOVQ") (:opsize 32)
-  (:unread "the name MASK"))
+(definsn x86 rm~6 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000010010000000000111110111"
+  (:operands)
+  (:props :opcode "NP 0F F7 /r" :asm "RM" :page "MASKMOVQ" :opsize 32
+   :unread "the name MASK"))
 
-(defx86 mfence "NP 0F AE F0"
-  ()
-  (:asm "MFENCE") (:page "MFENCE") (:opsize 32) (:cpuid :sse2))
+(definsn x86 mfence "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111000000000000000000000000000110101110"
+  (:operands)
+  (:props :opcode "NP 0F AE F0" :asm "MFENCE" :page "MFENCE" :opsize 32 :cpuid (:sse2)))
 
-(defx86 monitor "0F 01 C8"
-  ()
-  (:asm "MONITOR") (:page "MONITOR") (:opsize 32)
-  (:unread "a statement: and puts the monitor hardware in armed state . Always use memory of the write - back caching type . A store to the specified address"))
+(definsn x86 monitor "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100100000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "0F 01 C8" :asm "MONITOR" :page "MONITOR" :opsize 32
+   :unread "a statement: and puts the monitor hardware in armed state . Always use memory of the write - back caching type . A store to the specified address"))
 
-(defx86 mov.r/m8.r8 "88 /r"
-  ((dest :rm gpr 8 :w :mem 8) (src :reg gpr 8 :r))
-  (:asm "MOV r/m8, r8") (:page "MOV") (:opsize 8)
+(definsn x86 mov.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000010001000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "88 /r" :asm "MOV r/m8, r8" :page "MOV" :opsize 8)
   (setq dest src))
 
-(defx86 mov.r/m16.r16 "89 /r"
-  ((dest :rm gpr 16 :w :mem 16) (src :reg gpr 16 :r))
-  (:asm "MOV r/m16, r16") (:page "MOV") (:opsize 16)
+(definsn x86 mov.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010010001001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "89 /r" :asm "MOV r/m16, r16" :page "MOV" :opsize 16)
   (setq dest src))
 
-(defx86 mov.r/m32.r32 "89 /r"
-  ((dest :rm gpr 32 :w :mem 32) (src :reg gpr 32 :r))
-  (:asm "MOV r/m32, r32") (:page "MOV") (:opsize 32)
+(definsn x86 mov.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000010001001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "89 /r" :asm "MOV r/m32, r32" :page "MOV" :opsize 32)
   (setq dest src))
 
-(defx86 mov.r/m64.r64 "REX.W + 89 /r"
-  ((dest :rm gpr 64 :w :mem 64) (src :reg gpr 64 :r))
-  (:asm "MOV r/m64, r64") (:page "MOV") (:opsize 64)
+(definsn x86 mov.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000010001001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 89 /r" :asm "MOV r/m64, r64" :page "MOV" :opsize 64)
   (setq dest src))
 
-(defx86 mov.r8.r/m8 "8A /r"
-  ((dest :reg gpr 8 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOV r8 , r/m8") (:page "MOV") (:opsize 8)
+(definsn x86 mov.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000010001010"
+  (:operands (dest :reg gpr 8 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "8A /r" :asm "MOV r8 , r/m8" :page "MOV" :opsize 8)
   (setq dest src))
 
-(defx86 mov.r16.r/m16 "8B /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "MOV r16, r/m16") (:page "MOV") (:opsize 16)
+(definsn x86 mov.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010010001011"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "8B /r" :asm "MOV r16, r/m16" :page "MOV" :opsize 16)
   (setq dest src))
 
-(defx86 mov.r32.r/m32 "8B /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "MOV r32, r/m32") (:page "MOV") (:opsize 32)
+(definsn x86 mov.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000010001011"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "8B /r" :asm "MOV r32, r/m32" :page "MOV" :opsize 32)
   (setq dest src))
 
-(defx86 mov.r64.r/m64 "REX.W + 8B /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "MOV r64, r/m64") (:page "MOV") (:opsize 64)
+(definsn x86 mov.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000010001011"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 8B /r" :asm "MOV r64, r/m64" :page "MOV" :opsize 64)
   (setq dest src))
 
-(defx86 mov.r/m16.sreg "8C /r"
-  ((dest :rm gpr 16 :w :mem 16) (src :reg sreg 16 :r))
-  (:asm "MOV r/m16, Sreg") (:page "MOV") (:opsize 16)
+(definsn x86 mov.r/m16.sreg "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000000010010001100"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :reg sreg 16 :r))
+  (:props :opcode "8C /r" :asm "MOV r/m16, Sreg" :page "MOV" :opsize 16)
   (setq dest src))
 
-(defx86 mov.sreg.r/m64 "REX.W + 8E /r"
-  ((dest :reg sreg 16 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "MOV Sreg, r/m64") (:page "MOV") (:opsize 64)
+(definsn x86 mov.sreg.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000010000010001110"
+  (:operands (dest :reg sreg 16 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 8E /r" :asm "MOV Sreg, r/m64" :page "MOV" :opsize 64)
   (setq dest (wrap 16 src)))
 
-(defx86 mov.r8.imm8 "B0+ rb ib"
-  ((dest :opreg gpr 8 :w) (src :imm imm 8 :r))
-  (:asm "MOV r8, imm8") (:page "MOV") (:opsize 8)
+(definsn x86 mov.r8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001100000000000000010110000"
+  (:operands (dest :opreg gpr 8 :w) (src :imm imm 8 :r))
+  (:props :opcode "B0+ rb ib" :asm "MOV r8, imm8" :page "MOV" :opsize 8)
   (setq dest src))
 
-(defx86 mov.r16.imm16 "B8+ rw iw"
-  ((dest :opreg gpr 16 :w) (src :imm imm 16 :r))
-  (:asm "MOV r16, imm16") (:page "MOV") (:opsize 16)
+(definsn x86 mov.r16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010100000000000010010111000"
+  (:operands (dest :opreg gpr 16 :w) (src :imm imm 16 :r))
+  (:props :opcode "B8+ rw iw" :asm "MOV r16, imm16" :page "MOV" :opsize 16)
   (setq dest src))
 
-(defx86 mov.r32.imm32 "B8+ rd id"
-  ((dest :opreg gpr 32 :w) (src :imm imm 32 :r))
-  (:asm "MOV r32, imm32") (:page "MOV") (:opsize 32)
+(definsn x86 mov.r32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100100000000000000010111000"
+  (:operands (dest :opreg gpr 32 :w) (src :imm imm 32 :r))
+  (:props :opcode "B8+ rd id" :asm "MOV r32, imm32" :page "MOV" :opsize 32)
   (setq dest src))
 
-(defx86 mov.r64.imm64 "REX.W + B8+ rd io"
-  ((dest :opreg gpr 64 :w) (src :imm imm 64 :r))
-  (:asm "MOV r64, imm64") (:page "MOV") (:opsize 64)
+(definsn x86 mov.r64.imm64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000001000100000000010000010111000"
+  (:operands (dest :opreg gpr 64 :w) (src :imm imm 64 :r))
+  (:props :opcode "REX.W + B8+ rd io" :asm "MOV r64, imm64" :page "MOV" :opsize 64)
   (setq dest src))
 
-(defx86 mov.r/m8.imm8 "C6 /0 ib"
-  ((dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
-  (:asm "MOV r/m8, imm8") (:page "MOV") (:opsize 8)
+(definsn x86 mov.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000010000000000011000110"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C6 /0 ib" :asm "MOV r/m8, imm8" :page "MOV" :opsize 8)
   (setq dest src))
 
-(defx86 mov.r/m16.imm16 "C7 /0 iw"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 16 :r))
-  (:asm "MOV r/m16, imm16") (:page "MOV") (:opsize 16)
+(definsn x86 mov.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010000010000000010011000111"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "C7 /0 iw" :asm "MOV r/m16, imm16" :page "MOV" :opsize 16)
   (setq dest src))
 
-(defx86 mov.r/m32.imm32 "C7 /0 id"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 32 :r))
-  (:asm "MOV r/m32, imm32") (:page "MOV") (:opsize 32)
+(definsn x86 mov.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000010000000000011000111"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "C7 /0 id" :asm "MOV r/m32, imm32" :page "MOV" :opsize 32)
   (setq dest src))
 
-(defx86 mov.r/m64.imm32 "REX.W + C7 /0 id"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "MOV r/m64, imm32") (:page "MOV") (:opsize 64)
+(definsn x86 mov.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000010000010000011000111"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + C7 /0 id" :asm "MOV r/m64, imm32" :page "MOV" :opsize 64)
   (setq dest src))
 
-(defx86 movbe.r16.m16 "NFx 0F 38 F0 /r"
-  ((dest :reg gpr 16 :w) (src :rm mem 16 :r :mem 16))
-  (:asm "MOVBE r16, m16") (:page "MOVBE") (:opsize 16) (:cpuid :movbe)
+(definsn x86 movbe.r16.m16 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000011011110000"
+  (:operands (dest :reg gpr 16 :w) (src :rm mem 16 :r :mem 16))
+  (:props :opcode "NFx 0F 38 F0 /r" :asm "MOVBE r16, m16" :page "MOVBE" :opsize 16 :cpuid (:movbe))
   (let ((temp 0))
     (setq temp src)
     (setq dest (dpb (bit-field temp 8 8) (byte 8 0) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 8) dest))))
 
-(defx86 movbe.r32.m32 "NFx 0F 38 F0 /r"
-  ((dest :reg gpr 32 :w) (src :rm mem 32 :r :mem 32))
-  (:asm "MOVBE r32, m32") (:page "MOVBE") (:opsize 32) (:cpuid :movbe)
+(definsn x86 movbe.r32.m32 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000001011110000"
+  (:operands (dest :reg gpr 32 :w) (src :rm mem 32 :r :mem 32))
+  (:props :opcode "NFx 0F 38 F0 /r" :asm "MOVBE r32, m32" :page "MOVBE" :opsize 32 :cpuid (:movbe))
   (let ((temp 0))
     (setq temp src)
     (setq dest (dpb (bit-field temp 24 8) (byte 8 0) dest))
@@ -3711,9 +3711,9 @@
     (setq dest (dpb (bit-field temp 8 8) (byte 8 16) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 24) dest))))
 
-(defx86 movbe.r64.m64 "NFx REX.W + 0F 38 F0 /r"
-  ((dest :reg gpr 64 :w) (src :rm mem 64 :r :mem 64))
-  (:asm "MOVBE r64, m64") (:page "MOVBE") (:opsize 64) (:cpuid :movbe)
+(definsn x86 movbe.r64.m64 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000010001011110000"
+  (:operands (dest :reg gpr 64 :w) (src :rm mem 64 :r :mem 64))
+  (:props :opcode "NFx REX.W + 0F 38 F0 /r" :asm "MOVBE r64, m64" :page "MOVBE" :opsize 64 :cpuid (:movbe))
   (let ((temp 0))
     (setq temp src)
     (setq dest (dpb (bit-field temp 56 8) (byte 8 0) dest))
@@ -3725,17 +3725,17 @@
     (setq dest (dpb (bit-field temp 8 8) (byte 8 48) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 56) dest))))
 
-(defx86 movbe.m16.r16 "NFx 0F 38 F1 /r"
-  ((dest :rm mem 16 :w :mem 16) (src :reg gpr 16 :r))
-  (:asm "MOVBE m16, r16") (:page "MOVBE") (:opsize 16) (:cpuid :movbe)
+(definsn x86 movbe.m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000011011110001"
+  (:operands (dest :rm mem 16 :w :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "NFx 0F 38 F1 /r" :asm "MOVBE m16, r16" :page "MOVBE" :opsize 16 :cpuid (:movbe))
   (let ((temp 0))
     (setq temp src)
     (setq dest (dpb (bit-field temp 8 8) (byte 8 0) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 8) dest))))
 
-(defx86 movbe.m32.r32 "NFx 0F 38 F1 /r"
-  ((dest :rm mem 32 :w :mem 32) (src :reg gpr 32 :r))
-  (:asm "MOVBE m32, r32") (:page "MOVBE") (:opsize 32) (:cpuid :movbe)
+(definsn x86 movbe.m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000001011110001"
+  (:operands (dest :rm mem 32 :w :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "NFx 0F 38 F1 /r" :asm "MOVBE m32, r32" :page "MOVBE" :opsize 32 :cpuid (:movbe))
   (let ((temp 0))
     (setq temp src)
     (setq dest (dpb (bit-field temp 24 8) (byte 8 0) dest))
@@ -3743,9 +3743,9 @@
     (setq dest (dpb (bit-field temp 8 8) (byte 8 16) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 24) dest))))
 
-(defx86 movbe.m64.r64 "NFx REX.W + 0F 38 F1 /r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg gpr 64 :r))
-  (:asm "MOVBE m64, r64") (:page "MOVBE") (:opsize 64) (:cpuid :movbe)
+(definsn x86 movbe.m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000010001011110001"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "NFx REX.W + 0F 38 F1 /r" :asm "MOVBE m64, r64" :page "MOVBE" :opsize 64 :cpuid (:movbe))
   (let ((temp 0))
     (setq temp src)
     (setq dest (dpb (bit-field temp 56 8) (byte 8 0) dest))
@@ -3757,29 +3757,29 @@
     (setq dest (dpb (bit-field temp 8 8) (byte 8 48) dest))
     (setq dest (dpb (wrap 8 temp) (byte 8 56) dest))))
 
-(defx86 movdiri.m32.r32 "NP 0F 38 F9 /r"
-  ((dest :rm mem 32 :w :mem 32) (src :reg gpr 32 :r))
-  (:asm "MOVDIRI m32, r32") (:page "MOVDIRI") (:opsize 32) (:cpuid :movdiri)
+(definsn x86 movdiri.m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000001011111001"
+  (:operands (dest :rm mem 32 :w :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "NP 0F 38 F9 /r" :asm "MOVDIRI m32, r32" :page "MOVDIRI" :opsize 32 :cpuid (:movdiri))
   (setq dest src))
 
-(defx86 movdiri.m64.r64 "NP REX.W + 0F 38 F9 /r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg gpr 64 :r))
-  (:asm "MOVDIRI m64, r64") (:page "MOVDIRI") (:opsize 64) (:cpuid :movdiri)
+(definsn x86 movdiri.m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000010001011111001"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "NP REX.W + 0F 38 F9 /r" :asm "MOVDIRI m64, r64" :page "MOVDIRI" :opsize 64 :cpuid (:movdiri))
   (setq dest src))
 
-(defx86 movnti.m32.r32 "NP 0F C3 /r"
-  ((dest :rm mem 32 :w :mem 32) (src :reg gpr 32 :r))
-  (:asm "MOVNTI m32, r32") (:page "MOVNTI") (:opsize 32) (:cpuid :sse2)
+(definsn x86 movnti.m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000000111000011"
+  (:operands (dest :rm mem 32 :w :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "NP 0F C3 /r" :asm "MOVNTI m32, r32" :page "MOVNTI" :opsize 32 :cpuid (:sse2))
   (setq dest src))
 
-(defx86 movnti.m64.r64 "NP REX.W + 0F C3 /r"
-  ((dest :rm mem 64 :w :mem 64) (src :reg gpr 64 :r))
-  (:asm "MOVNTI m64, r64") (:page "MOVNTI") (:opsize 64) (:cpuid :sse2)
+(definsn x86 movnti.m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000010000111000011"
+  (:operands (dest :rm mem 64 :w :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "NP REX.W + 0F C3 /r" :asm "MOVNTI m64, r64" :page "MOVNTI" :opsize 64 :cpuid (:sse2))
   (setq dest src))
 
-(defx86 movsb "A4"
-  ()
-  (:asm "MOVSB") (:page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ") (:opsize 8)
+(definsn x86 movsb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010100100"
+  (:operands)
+  (:props :opcode "A4" :asm "MOVSB" :page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ" :opsize 8)
   (set-mem 8 rdi (mem 8 rsi))
   (if (= (reg-field rflags df) 0)
       (progn
@@ -3789,9 +3789,9 @@
         (setq rsi (wrap 64 (- rsi 1)))
         (setq rdi (wrap 64 (- rdi 1))))))
 
-(defx86 movsw "A5"
-  ()
-  (:asm "MOVSW") (:page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ") (:opsize 16)
+(definsn x86 movsw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010100101"
+  (:operands)
+  (:props :opcode "A5" :asm "MOVSW" :page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ" :opsize 16)
   (set-mem 16 rdi (mem 16 rsi))
   (if (= (reg-field rflags df) 0)
       (progn
@@ -3801,9 +3801,9 @@
         (setq rsi (wrap 64 (- rsi 2)))
         (setq rdi (wrap 64 (- rdi 2))))))
 
-(defx86 movsd "A5"
-  ()
-  (:asm "MOVSD") (:page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ") (:opsize 32)
+(definsn x86 movsd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010100101"
+  (:operands)
+  (:props :opcode "A5" :asm "MOVSD" :page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ" :opsize 32)
   (set-mem 32 rdi (mem 32 rsi))
   (if (= (reg-field rflags df) 0)
       (progn
@@ -3813,9 +3813,9 @@
         (setq rsi (wrap 64 (- rsi 4)))
         (setq rdi (wrap 64 (- rdi 4))))))
 
-(defx86 movsq "REX.W + A5"
-  ()
-  (:asm "MOVSQ") (:page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ") (:opsize 64)
+(definsn x86 movsq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010100101"
+  (:operands)
+  (:props :opcode "REX.W + A5" :asm "MOVSQ" :page "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ" :opsize 64)
   (set-mem 64 rdi (mem 64 rsi))
   (if (= (reg-field rflags df) 0)
       (progn
@@ -3825,111 +3825,111 @@
         (setq rsi (wrap 64 (- rsi 8)))
         (setq rdi (wrap 64 (- rdi 8))))))
 
-(defx86 movsx.r16.r/m8 "0F BE /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOVSX r16, r/m8") (:page "MOVSX/MOVSXD") (:opsize 16)
+(definsn x86 movsx.r16.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000010110111110"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "0F BE /r" :asm "MOVSX r16, r/m8" :page "MOVSX/MOVSXD" :opsize 16)
   (setq dest (wrap 16 (sext 8 src))))
 
-(defx86 movsx.r32.r/m8 "0F BE /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOVSX r32, r/m8") (:page "MOVSX/MOVSXD") (:opsize 32)
+(definsn x86 movsx.r32.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000110111110"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "0F BE /r" :asm "MOVSX r32, r/m8" :page "MOVSX/MOVSXD" :opsize 32)
   (setq dest (wrap 32 (sext 8 src))))
 
-(defx86 movsx.r64.r/m8 "REX.W + 0F BE /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOVSX r64, r/m8") (:page "MOVSX/MOVSXD") (:opsize 64)
+(definsn x86 movsx.r64.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000010000110111110"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "REX.W + 0F BE /r" :asm "MOVSX r64, r/m8" :page "MOVSX/MOVSXD" :opsize 64)
   (setq dest (wrap 64 (sext 8 src))))
 
-(defx86 movsx.r32.r/m16 "0F BF /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "MOVSX r32, r/m16") (:page "MOVSX/MOVSXD") (:opsize 32)
+(definsn x86 movsx.r32.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110111111"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F BF /r" :asm "MOVSX r32, r/m16" :page "MOVSX/MOVSXD" :opsize 32)
   (setq dest (wrap 32 (sext 16 src))))
 
-(defx86 movsx.r64.r/m16 "REX.W + 0F BF /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "MOVSX r64, r/m16") (:page "MOVSX/MOVSXD") (:opsize 64)
+(definsn x86 movsx.r64.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110111111"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "REX.W + 0F BF /r" :asm "MOVSX r64, r/m16" :page "MOVSX/MOVSXD" :opsize 64)
   (setq dest (wrap 64 (sext 16 src))))
 
-(defx86 movsxd.r16.r/m16 "63 /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "MOVSXD r16, r/m16") (:page "MOVSX/MOVSXD") (:opsize 16)
+(definsn x86 movsxd.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010001100011"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "63 /r" :asm "MOVSXD r16, r/m16" :page "MOVSX/MOVSXD" :opsize 16)
   (setq dest (wrap 16 (sext 16 src))))
 
-(defx86 movsxd.r32.r/m32 "63 /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "MOVSXD r32, r/m32") (:page "MOVSX/MOVSXD") (:opsize 32)
+(definsn x86 movsxd.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000001100011"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "63 /r" :asm "MOVSXD r32, r/m32" :page "MOVSX/MOVSXD" :opsize 32)
   (setq dest (wrap 32 (sext 32 src))))
 
-(defx86 movsxd.r64.r/m32 "REX.W + 63 /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "MOVSXD r64, r/m32") (:page "MOVSX/MOVSXD") (:opsize 64)
+(definsn x86 movsxd.r64.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000001100011"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "REX.W + 63 /r" :asm "MOVSXD r64, r/m32" :page "MOVSX/MOVSXD" :opsize 64)
   (setq dest (wrap 64 (sext 32 src))))
 
-(defx86 movzx.r16.r/m8 "0F B6 /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOVZX r16, r/m8") (:page "MOVZX") (:opsize 16)
+(definsn x86 movzx.r16.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000010110110110"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "0F B6 /r" :asm "MOVZX r16, r/m8" :page "MOVZX" :opsize 16)
   (setq dest src))
 
-(defx86 movzx.r32.r/m8 "0F B6 /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOVZX r32, r/m8") (:page "MOVZX") (:opsize 32)
+(definsn x86 movzx.r32.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000110110110"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "0F B6 /r" :asm "MOVZX r32, r/m8" :page "MOVZX" :opsize 32)
   (setq dest src))
 
-(defx86 movzx.r64.r/m8 "REX.W + 0F B6 /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "MOVZX r64, r/m8") (:page "MOVZX") (:opsize 64)
+(definsn x86 movzx.r64.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000010000110110110"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "REX.W + 0F B6 /r" :asm "MOVZX r64, r/m8" :page "MOVZX" :opsize 64)
   (setq dest src))
 
-(defx86 movzx.r32.r/m16 "0F B7 /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "MOVZX r32, r/m16") (:page "MOVZX") (:opsize 32)
+(definsn x86 movzx.r32.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110110111"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F B7 /r" :asm "MOVZX r32, r/m16" :page "MOVZX" :opsize 32)
   (setq dest src))
 
-(defx86 movzx.r64.r/m16 "REX.W + 0F B7 /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "MOVZX r64, r/m16") (:page "MOVZX") (:opsize 64)
+(definsn x86 movzx.r64.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110110111"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "REX.W + 0F B7 /r" :asm "MOVZX r64, r/m16" :page "MOVZX" :opsize 64)
   (setq dest src))
 
-(defx86 mul.r/m8 "F6 /4"
-  ((src :rm gpr 8 :r :mem 8))
-  (:asm "MUL r/m8") (:page "MUL") (:opsize 8)
-  (:undefined pf af zf sf)
-  (:flags-unread cf of)
+(definsn x86 mul.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001010000000000011110110"
+  (:operands (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "F6 /4" :asm "MUL r/m8" :page "MUL" :opsize 8
+   :undefined (pf af zf sf)
+   :flags-unread (cf of))
   (setq rax (dpb (* (wrap 8 rax) src) (byte 16 0) rax))
   (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1)))
 
-(defx86 mul.r/m16 "F7 /4"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "MUL r/m16") (:page "MUL") (:opsize 16)
-  (:undefined pf af zf sf)
-  (:flags-unread cf of)
+(definsn x86 mul.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000010011110111"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "F7 /4" :asm "MUL r/m16" :page "MUL" :opsize 16
+   :undefined (pf af zf sf)
+   :flags-unread (cf of))
   (psetq rax (dpb (wrap 16 (* (wrap 16 rax) src)) (byte 16 0) rax) rdx (dpb (ash (* (wrap 16 rax) src) -16) (byte 16 0) rdx))
   (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1)))
 
-(defx86 mul.r/m32 "F7 /4"
-  ((src :rm gpr 32 :r :mem 32))
-  (:asm "MUL r/m32") (:page "MUL") (:opsize 32)
-  (:undefined pf af zf sf)
-  (:flags-unread cf of)
+(definsn x86 mul.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000011110111"
+  (:operands (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F7 /4" :asm "MUL r/m32" :page "MUL" :opsize 32
+   :undefined (pf af zf sf)
+   :flags-unread (cf of))
   (psetq rax (wrap 32 (* (wrap 32 rax) src)) rdx (wrap 32 (ash (* (wrap 32 rax) src) -32)))
   (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1)))
 
-(defx86 mul.r/m64 "REX.W + F7 /4"
-  ((src :rm gpr 64 :r :mem 64))
-  (:asm "MUL r/m64") (:page "MUL") (:opsize 64)
-  (:undefined pf af zf sf)
-  (:flags-unread cf of)
+(definsn x86 mul.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000010000011110111"
+  (:operands (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + F7 /4" :asm "MUL r/m64" :page "MUL" :opsize 64
+   :undefined (pf af zf sf)
+   :flags-unread (cf of))
   (psetq rax (wrap 64 (* rax src)) rdx (wrap 64 (ash (* rax src) -64)))
   (setq pf (undefined 1) af (undefined 1) zf (undefined 1) sf (undefined 1)))
 
-(defx86 mwait "0F 01 C9"
-  ()
-  (:asm "MWAIT") (:page "MWAIT") (:opsize 32)
-  (:unread "a statement: {"))
+(definsn x86 mwait "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100100100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "0F 01 C9" :asm "MWAIT" :page "MWAIT" :opsize 32
+   :unread "a statement: {"))
 
-(defx86 neg.r/m8 "F6 /3"
-  ((dest :rm gpr 8 :rw :mem 8))
-  (:asm "NEG r/m8") (:page "NEG") (:opsize 8)
+(definsn x86 neg.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001000000000000011110110"
+  (:operands (dest :rm gpr 8 :rw :mem 8))
+  (:props :opcode "F6 /3" :asm "NEG r/m8" :page "NEG" :opsize 8)
   (if (= dest 0)
       (setq cf 0)
       (setq cf 1))
@@ -3938,9 +3938,9 @@
         of (sub-overflow 8 0 dest))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 neg.r/m16 "F7 /3"
-  ((dest :rm gpr 16 :rw :mem 16))
-  (:asm "NEG r/m16") (:page "NEG") (:opsize 16)
+(definsn x86 neg.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000010011110111"
+  (:operands (dest :rm gpr 16 :rw :mem 16))
+  (:props :opcode "F7 /3" :asm "NEG r/m16" :page "NEG" :opsize 16)
   (if (= dest 0)
       (setq cf 0)
       (setq cf 1))
@@ -3949,9 +3949,9 @@
         of (sub-overflow 16 0 dest))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 neg.r/m32 "F7 /3"
-  ((dest :rm gpr 32 :rw :mem 32))
-  (:asm "NEG r/m32") (:page "NEG") (:opsize 32)
+(definsn x86 neg.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000000011110111"
+  (:operands (dest :rm gpr 32 :rw :mem 32))
+  (:props :opcode "F7 /3" :asm "NEG r/m32" :page "NEG" :opsize 32)
   (if (= dest 0)
       (setq cf 0)
       (setq cf 1))
@@ -3960,9 +3960,9 @@
         of (sub-overflow 32 0 dest))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 neg.r/m64 "REX.W + F7 /3"
-  ((dest :rm gpr 64 :rw :mem 64))
-  (:asm "NEG r/m64") (:page "NEG") (:opsize 64)
+(definsn x86 neg.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000010000011110111"
+  (:operands (dest :rm gpr 64 :rw :mem 64))
+  (:props :opcode "REX.W + F7 /3" :asm "NEG r/m64" :page "NEG" :opsize 64)
   (if (= dest 0)
       (setq cf 0)
       (setq cf 1))
@@ -3971,397 +3971,397 @@
         of (sub-overflow 64 0 dest))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 nop "NP 90"
-  ()
-  (:asm "NOP") (:page "NOP") (:opsize 32))
+(definsn x86 nop "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010010000"
+  (:operands)
+  (:props :opcode "NP 90" :asm "NOP" :page "NOP" :opsize 32))
 
-(defx86 nop.r/m16 "NP 0F 1F /0"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "NOP r/m16") (:page "NOP") (:opsize 16))
+(definsn x86 nop.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000010100011111"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "NP 0F 1F /0" :asm "NOP r/m16" :page "NOP" :opsize 16))
 
-(defx86 nop.r/m32 "NP 0F 1F /0"
-  ((src :rm gpr 32 :r :mem 32))
-  (:asm "NOP r/m32") (:page "NOP") (:opsize 32))
+(definsn x86 nop.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000000100011111"
+  (:operands (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "NP 0F 1F /0" :asm "NOP r/m32" :page "NOP" :opsize 32))
 
-(defx86 not.r/m8 "F6 /2"
-  ((dest :rm gpr 8 :rw :mem 8))
-  (:asm "NOT r/m8") (:page "NOT") (:opsize 8)
+(definsn x86 not.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000110000000000011110110"
+  (:operands (dest :rm gpr 8 :rw :mem 8))
+  (:props :opcode "F6 /2" :asm "NOT r/m8" :page "NOT" :opsize 8)
   (setq dest (wrap 8 (lognot dest))))
 
-(defx86 not.r/m16 "F7 /2"
-  ((dest :rm gpr 16 :rw :mem 16))
-  (:asm "NOT r/m16") (:page "NOT") (:opsize 16)
+(definsn x86 not.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000010011110111"
+  (:operands (dest :rm gpr 16 :rw :mem 16))
+  (:props :opcode "F7 /2" :asm "NOT r/m16" :page "NOT" :opsize 16)
   (setq dest (wrap 16 (lognot dest))))
 
-(defx86 not.r/m32 "F7 /2"
-  ((dest :rm gpr 32 :rw :mem 32))
-  (:asm "NOT r/m32") (:page "NOT") (:opsize 32)
+(definsn x86 not.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000000011110111"
+  (:operands (dest :rm gpr 32 :rw :mem 32))
+  (:props :opcode "F7 /2" :asm "NOT r/m32" :page "NOT" :opsize 32)
   (setq dest (wrap 32 (lognot dest))))
 
-(defx86 not.r/m64 "REX.W + F7 /2"
-  ((dest :rm gpr 64 :rw :mem 64))
-  (:asm "NOT r/m64") (:page "NOT") (:opsize 64)
+(definsn x86 not.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000010000011110111"
+  (:operands (dest :rm gpr 64 :rw :mem 64))
+  (:props :opcode "REX.W + F7 /2" :asm "NOT r/m64" :page "NOT" :opsize 64)
   (setq dest (wrap 64 (lognot dest))))
 
-(defx86 or.al.imm8 "0C ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "OR AL, imm8") (:page "OR") (:opsize 8)
-  (:undefined af)
+(definsn x86 or.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000001100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "0C ib" :asm "OR AL, imm8" :page "OR" :opsize 8
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.ax.imm16 "0D iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "OR AX, imm16") (:page "OR") (:opsize 16)
-  (:undefined af)
+(definsn x86 or.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000001101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "0D iw" :asm "OR AX, imm16" :page "OR" :opsize 16
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.eax.imm32 "0D id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "OR EAX, imm32") (:page "OR") (:opsize 32)
-  (:undefined af)
+(definsn x86 or.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000001101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "0D id" :asm "OR EAX, imm32" :page "OR" :opsize 32
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.rax.imm32 "REX.W + 0D id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "OR RAX, imm32") (:page "OR") (:opsize 64)
-  (:undefined af)
+(definsn x86 or.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000001101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 0D id" :asm "OR RAX, imm32" :page "OR" :opsize 64
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m8.imm8 "80 /1 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "OR r/m8 , imm8") (:page "OR") (:opsize 8)
-  (:undefined af)
+(definsn x86 or.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000100000000000010000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /1 ib" :asm "OR r/m8 , imm8" :page "OR" :opsize 8
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m16.imm16 "81 /1 iw"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
-  (:asm "OR r/m16, imm16") (:page "OR") (:opsize 16)
-  (:undefined af)
+(definsn x86 or.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010000100000000010010000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /1 iw" :asm "OR r/m16, imm16" :page "OR" :opsize 16
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m32.imm32 "81 /1 id"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
-  (:asm "OR r/m32, imm32") (:page "OR") (:opsize 32)
-  (:undefined af)
+(definsn x86 or.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000100000000000010000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /1 id" :asm "OR r/m32, imm32" :page "OR" :opsize 32
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m64.imm32 "REX.W + 81 /1 id"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "OR r/m64, imm32") (:page "OR") (:opsize 64)
-  (:undefined af)
+(definsn x86 or.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000100000010000010000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /1 id" :asm "OR r/m64, imm32" :page "OR" :opsize 64
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m16.imm8 "83 /1 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "OR r/m16, imm8") (:page "OR") (:opsize 16)
-  (:undefined af)
+(definsn x86 or.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000100000000010010000011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /1 ib" :asm "OR r/m16, imm8" :page "OR" :opsize 16
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m32.imm8 "83 /1 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "OR r/m32, imm8") (:page "OR") (:opsize 32)
-  (:undefined af)
+(definsn x86 or.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000100000000000010000011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /1 ib" :asm "OR r/m32, imm8" :page "OR" :opsize 32
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m64.imm8 "REX.W + 83 /1 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "OR r/m64, imm8") (:page "OR") (:opsize 64)
-  (:undefined af)
+(definsn x86 or.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000100000010000010000011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /1 ib" :asm "OR r/m64, imm8" :page "OR" :opsize 64
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m8.r8 "08 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "OR r/m8, r8") (:page "OR") (:opsize 8)
-  (:undefined af)
+(definsn x86 or.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000001000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "08 /r" :asm "OR r/m8, r8" :page "OR" :opsize 8
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m16.r16 "09 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "OR r/m16, r16") (:page "OR") (:opsize 16)
-  (:undefined af)
+(definsn x86 or.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000001001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "09 /r" :asm "OR r/m16, r16" :page "OR" :opsize 16
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m32.r32 "09 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "OR r/m32, r32") (:page "OR") (:opsize 32)
-  (:undefined af)
+(definsn x86 or.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000001001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "09 /r" :asm "OR r/m32, r32" :page "OR" :opsize 32
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r/m64.r64 "REX.W + 09 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "OR r/m64, r64") (:page "OR") (:opsize 64)
-  (:undefined af)
+(definsn x86 or.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000001001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 09 /r" :asm "OR r/m64, r64" :page "OR" :opsize 64
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r8.r/m8 "0A /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "OR r8, r/m8") (:page "OR") (:opsize 8)
-  (:undefined af)
+(definsn x86 or.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000001010"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "0A /r" :asm "OR r8, r/m8" :page "OR" :opsize 8
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r16.r/m16 "0B /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "OR r16, r/m16") (:page "OR") (:opsize 16)
-  (:undefined af)
+(definsn x86 or.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000001011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0B /r" :asm "OR r16, r/m16" :page "OR" :opsize 16
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r32.r/m32 "0B /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "OR r32, r/m32") (:page "OR") (:opsize 32)
-  (:undefined af)
+(definsn x86 or.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000001011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0B /r" :asm "OR r32, r/m32" :page "OR" :opsize 32
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 or.r64.r/m64 "REX.W + 0B /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "OR r64, r/m64") (:page "OR") (:opsize 64)
-  (:undefined af)
+(definsn x86 or.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000001011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 0B /r" :asm "OR r64, r/m64" :page "OR" :opsize 64
+   :undefined (af))
   (setq dest (logior dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 out.imm8.al "E6 ib"
-  ((dest :imm imm 8 :r) (src :fixed gpr 8 :r :fixed 0))
-  (:asm "OUT imm8, AL") (:page "OUT") (:opsize 8)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 out.imm8.al "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100110"
+  (:operands (dest :imm imm 8 :r) (src :fixed gpr 8 :r :fixed 0))
+  (:props :opcode "E6 ib" :asm "OUT imm8, AL" :page "OUT" :opsize 8
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 out.imm8.ax "E7 ib"
-  ((dest :imm imm 8 :r :sext 16) (src :fixed gpr 16 :r :fixed 0))
-  (:asm "OUT imm8, AX") (:page "OUT") (:opsize 16)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 out.imm8.ax "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000010011100111"
+  (:operands (dest :imm imm 8 :r :sext 16) (src :fixed gpr 16 :r :fixed 0))
+  (:props :opcode "E7 ib" :asm "OUT imm8, AX" :page "OUT" :opsize 16
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 out.imm8.eax "E7 ib"
-  ((dest :imm imm 8 :r :sext 32) (src :fixed gpr 32 :r :fixed 0))
-  (:asm "OUT imm8, EAX") (:page "OUT") (:opsize 32)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 out.imm8.eax "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000011100111"
+  (:operands (dest :imm imm 8 :r :sext 32) (src :fixed gpr 32 :r :fixed 0))
+  (:props :opcode "E7 ib" :asm "OUT imm8, EAX" :page "OUT" :opsize 32
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 outsb "6E"
-  ()
-  (:asm "OUTSB") (:page "OUTS/OUTSB/OUTSW/OUTSD") (:opsize 32)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 outsb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000001101110"
+  (:operands)
+  (:props :opcode "6E" :asm "OUTSB" :page "OUTS/OUTSB/OUTSW/OUTSD" :opsize 32
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 outsw "6F"
-  ()
-  (:asm "OUTSW") (:page "OUTS/OUTSB/OUTSW/OUTSD") (:opsize 16)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 outsw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010001101111"
+  (:operands)
+  (:props :opcode "6F" :asm "OUTSW" :page "OUTS/OUTSB/OUTSW/OUTSD" :opsize 16
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 outsd "6F"
-  ()
-  (:asm "OUTSD") (:page "OUTS/OUTSB/OUTSW/OUTSD") (:opsize 32)
-  (:unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
+(definsn x86 outsd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000001101111"
+  (:operands)
+  (:props :opcode "6F" :asm "OUTSD" :page "OUTS/OUTSB/OUTSW/OUTSD" :opsize 32
+   :unread "a condition in words: Any I / O Permission Bit for I / O port being accessed = 1"))
 
-(defx86 pause "F3 90"
-  ()
-  (:asm "PAUSE") (:page "PAUSE") (:opsize 32))
+(definsn x86 pause "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000100010010000"
+  (:operands)
+  (:props :opcode "F3 90" :asm "PAUSE" :page "PAUSE" :opsize 32))
 
-(defx86 pconfig "NP 0F 01 C5"
-  ()
-  (:asm "PCONFIG") (:page "PCONFIG") (:opsize 32) (:cpuid :pconfig)
-  (:unread "a condition in words: CPUID . 07H . 00H : EDX . PCONFIG [ 18 ] = 0"))
+(definsn x86 pconfig "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100010100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 C5" :asm "PCONFIG" :page "PCONFIG" :opsize 32 :cpuid (:pconfig)
+   :unread "a condition in words: CPUID . 07H . 00H : EDX . PCONFIG [ 18 ] = 0"))
 
-(defx86 pop.r/m16 "8F /0"
-  ((dest :rm gpr 16 :w :mem 16))
-  (:asm "POP r/m16") (:page "POP") (:opsize 16)
+(definsn x86 pop.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000010010001111"
+  (:operands (dest :rm gpr 16 :w :mem 16))
+  (:props :opcode "8F /0" :asm "POP r/m16" :page "POP" :opsize 16)
   (setq dest (mem 16 rsp))
   (setq rsp (wrap 64 (+ rsp 2))))
 
-(defx86 pop.r/m64 "8F /0"
-  ((dest :rm gpr 64 :w :mem 64))
-  (:asm "POP r/m64") (:page "POP") (:opsize 64)
+(definsn x86 pop.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000000010001111"
+  (:operands (dest :rm gpr 64 :w :mem 64))
+  (:props :opcode "8F /0" :asm "POP r/m64" :page "POP" :opsize 64)
   (setq dest (mem 64 rsp))
   (setq rsp (wrap 64 (+ rsp 8))))
 
-(defx86 pop.r16 "58+ rw"
-  ((dest :opreg gpr 16 :w))
-  (:asm "POP r16") (:page "POP") (:opsize 16)
+(definsn x86 pop.r16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000010001011000"
+  (:operands (dest :opreg gpr 16 :w))
+  (:props :opcode "58+ rw" :asm "POP r16" :page "POP" :opsize 16)
   (setq dest (mem 16 rsp))
   (setq rsp (wrap 64 (+ rsp 2))))
 
-(defx86 pop.r64 "58+ rd"
-  ((dest :opreg gpr 64 :w))
-  (:asm "POP r64") (:page "POP") (:opsize 64)
+(definsn x86 pop.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000000001011000"
+  (:operands (dest :opreg gpr 64 :w))
+  (:props :opcode "58+ rd" :asm "POP r64" :page "POP" :opsize 64)
   (setq dest (mem 64 rsp))
   (setq rsp (wrap 64 (+ rsp 8))))
 
-(defx86 popcnt.r16.r/m16 "F3 0F B8 /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "POPCNT r16, r/m16") (:page "POPCNT") (:opsize 16) (:cpuid :popcnt)
+(definsn x86 popcnt.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000110110111000"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "F3 0F B8 /r" :asm "POPCNT r16, r/m16" :page "POPCNT" :opsize 16 :cpuid (:popcnt))
   (setq dest (popcnt 16 src))
   (setq cf 0 pf 0 af 0 zf (b2i (= src 0)) sf 0 of 0))
 
-(defx86 popcnt.r32.r/m32 "F3 0F B8 /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "POPCNT r32, r/m32") (:page "POPCNT") (:opsize 32) (:cpuid :popcnt)
+(definsn x86 popcnt.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000100110111000"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F3 0F B8 /r" :asm "POPCNT r32, r/m32" :page "POPCNT" :opsize 32 :cpuid (:popcnt))
   (setq dest (popcnt 32 src))
   (setq cf 0 pf 0 af 0 zf (b2i (= src 0)) sf 0 of 0))
 
-(defx86 popcnt.r64.r/m64 "F3 REX.W 0F B8 /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "POPCNT r64, r/m64") (:page "POPCNT") (:opsize 64) (:cpuid :popcnt)
+(definsn x86 popcnt.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010100110111000"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "F3 REX.W 0F B8 /r" :asm "POPCNT r64, r/m64" :page "POPCNT" :opsize 64 :cpuid (:popcnt))
   (setq dest (popcnt 64 src))
   (setq cf 0 pf 0 af 0 zf (b2i (= src 0)) sf 0 of 0))
 
-(defx86 popf "9D"
-  ()
-  (:asm "POPF") (:page "POPF/POPFD/POPFQ") (:opsize 16))
+(definsn x86 popf "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010011101"
+  (:operands)
+  (:props :opcode "9D" :asm "POPF" :page "POPF/POPFD/POPFQ" :opsize 16))
 
-(defx86 popfq "9D"
-  ()
-  (:asm "POPFQ") (:page "POPF/POPFD/POPFQ") (:opsize 64)
+(definsn x86 popfq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010011101"
+  (:operands)
+  (:props :opcode "9D" :asm "POPFQ" :page "POPF/POPFD/POPFQ" :opsize 64)
   (let ((popped 0))
     (setq popped (mem 64 rsp))
     (setq rsp (wrap 64 (+ rsp 8)))
     (set-reg rflags (logior 2 (logand (reg rflags) #xFFFFFFFFFFFFF32A) (logand popped #xCD5)))))
 
-(defx86 prefetcht0.m8 "0F 18 /1"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHT0 m8") (:page "PREFETCHh") (:opsize 32))
+(definsn x86 prefetcht0.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000100000000000100011000"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 18 /1" :asm "PREFETCHT0 m8" :page "PREFETCHh" :opsize 32))
 
-(defx86 prefetcht1.m8 "0F 18 /2"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHT1 m8") (:page "PREFETCHh") (:opsize 32))
+(definsn x86 prefetcht1.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000110000000000100011000"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 18 /2" :asm "PREFETCHT1 m8" :page "PREFETCHh" :opsize 32))
 
-(defx86 prefetcht2.m8 "0F 18 /3"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHT2 m8") (:page "PREFETCHh") (:opsize 32))
+(definsn x86 prefetcht2.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001000000000000100011000"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 18 /3" :asm "PREFETCHT2 m8" :page "PREFETCHh" :opsize 32))
 
-(defx86 prefetchnta.m8 "0F 18 /0"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHNTA m8") (:page "PREFETCHh") (:opsize 32))
+(definsn x86 prefetchnta.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000010000000000100011000"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 18 /0" :asm "PREFETCHNTA m8" :page "PREFETCHh" :opsize 32))
 
-(defx86 prefetchit0.m8 "0F 18 /7"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHIT0 m8") (:page "PREFETCHh") (:opsize 32))
+(definsn x86 prefetchit0.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000010000000000000100011000"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 18 /7" :asm "PREFETCHIT0 m8" :page "PREFETCHh" :opsize 32))
 
-(defx86 prefetchit1.m8 "0F 18 /6"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHIT1 m8") (:page "PREFETCHh") (:opsize 32))
+(definsn x86 prefetchit1.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000000000100011000"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 18 /6" :asm "PREFETCHIT1 m8" :page "PREFETCHh" :opsize 32))
 
-(defx86 prefetchw.m8 "0F 0D /1"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHW m8") (:page "PREFETCHW") (:opsize 32) (:cpuid :prefetchw))
+(definsn x86 prefetchw.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000100000000000100001101"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 0D /1" :asm "PREFETCHW m8" :page "PREFETCHW" :opsize 32 :cpuid (:prefetchw)))
 
-(defx86 rmi "NP 0F 70 /r ib"
-  ()
-  (:asm "RMI") (:page "PSHUFW") (:opsize 32)
-  (:unread "the name SRC"))
+(definsn x86 rmi "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001010010000000000101110000"
+  (:operands)
+  (:props :opcode "NP 0F 70 /r ib" :asm "RMI" :page "PSHUFW" :opsize 32
+   :unread "the name SRC"))
 
-(defx86 ptwrite.r32/m32 "F3 0F AE /4"
-  ((src :fixed gpr 32 :r :fixed 0 :mem 32))
-  (:asm "PTWRITE r32/m32") (:page "PTWRITE") (:opsize 32) (:cpuid :ptwrite)
-  (:unread "the name IA32_RTIT_STATUS.TriggerEn"))
+(definsn x86 ptwrite.r32/m32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000001010000000100110101110"
+  (:operands (src :fixed gpr 32 :r :fixed 0 :mem 32))
+  (:props :opcode "F3 0F AE /4" :asm "PTWRITE r32/m32" :page "PTWRITE" :opsize 32 :cpuid (:ptwrite)
+   :unread "the name IA32_RTIT_STATUS.TriggerEn"))
 
-(defx86 push.r/m16 "FF /6"
-  ((src :rm gpr 16 :r :mem 16))
-  (:asm "PUSH r/m16") (:page "PUSH") (:opsize 16)
+(definsn x86 push.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001110000000010011111111"
+  (:operands (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "FF /6" :asm "PUSH r/m16" :page "PUSH" :opsize 16)
   (setq rsp (wrap 64 (- rsp 2)))
   (set-mem 16 rsp src))
 
-(defx86 push.r/m64 "FF /6"
-  ((src :rm gpr 64 :r :mem 64))
-  (:asm "PUSH r/m64") (:page "PUSH") (:opsize 64)
+(definsn x86 push.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001110000000000011111111"
+  (:operands (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "FF /6" :asm "PUSH r/m64" :page "PUSH" :opsize 64)
   (setq rsp (wrap 64 (- rsp 8)))
   (set-mem 64 rsp src))
 
-(defx86 push.r16 "50+rw"
-  ((src :opreg gpr 16 :r))
-  (:asm "PUSH r16") (:page "PUSH") (:opsize 16)
+(definsn x86 push.r16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000010001010000"
+  (:operands (src :opreg gpr 16 :r))
+  (:props :opcode "50+rw" :asm "PUSH r16" :page "PUSH" :opsize 16)
   (setq rsp (wrap 64 (- rsp 2)))
   (set-mem 16 rsp src))
 
-(defx86 push.r64 "50+rd"
-  ((src :opreg gpr 64 :r))
-  (:asm "PUSH r64") (:page "PUSH") (:opsize 64)
+(definsn x86 push.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000000001010000"
+  (:operands (src :opreg gpr 64 :r))
+  (:props :opcode "50+rd" :asm "PUSH r64" :page "PUSH" :opsize 64)
   (setq rsp (wrap 64 (- rsp 8)))
   (set-mem 64 rsp src))
 
-(defx86 push.imm8 "6A ib"
-  ((src :imm imm 8 :r :sext 64))
-  (:asm "PUSH imm8") (:page "PUSH") (:opsize 64)
+(definsn x86 push.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000001101010"
+  (:operands (src :imm imm 8 :r :sext 64))
+  (:props :opcode "6A ib" :asm "PUSH imm8" :page "PUSH" :opsize 64)
   (setq rsp (wrap 64 (- rsp 8)))
   (set-mem 64 rsp src))
 
-(defx86 push.imm16 "68 iw"
-  ((src :imm imm 16 :r))
-  (:asm "PUSH imm16") (:page "PUSH") (:opsize 16)
+(definsn x86 push.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010001101000"
+  (:operands (src :imm imm 16 :r))
+  (:props :opcode "68 iw" :asm "PUSH imm16" :page "PUSH" :opsize 16)
   (setq rsp (wrap 64 (- rsp 2)))
   (set-mem 16 rsp src))
 
-(defx86 push.imm32 "68 id"
-  ((src :imm imm 32 :r :sext 64))
-  (:asm "PUSH imm32") (:page "PUSH") (:opsize 64)
+(definsn x86 push.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000001101000"
+  (:operands (src :imm imm 32 :r :sext 64))
+  (:props :opcode "68 id" :asm "PUSH imm32" :page "PUSH" :opsize 64)
   (setq rsp (wrap 64 (- rsp 8)))
   (set-mem 64 rsp src))
 
-(defx86 pushf "9C"
-  ()
-  (:asm "PUSHF") (:page "PUSHF/PUSHFD/PUSHFQ") (:opsize 16)
+(definsn x86 pushf "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010011100"
+  (:operands)
+  (:props :opcode "9C" :asm "PUSHF" :page "PUSHF/PUSHFD/PUSHFQ" :opsize 16)
   (setq rsp (wrap 64 (- rsp 2)))
   (set-mem 16 rsp (wrap 16 (reg rflags))))
 
-(defx86 pushfq "9C"
-  ()
-  (:asm "PUSHFQ") (:page "PUSHF/PUSHFD/PUSHFQ") (:opsize 64)
+(definsn x86 pushfq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010011100"
+  (:operands)
+  (:props :opcode "9C" :asm "PUSHFQ" :page "PUSHF/PUSHFD/PUSHFQ" :opsize 64)
   (setq rsp (wrap 64 (- rsp 8)))
   (set-mem 64 rsp (logand (reg rflags) 16580607)))
 
-(defx86 rcl.r/m8.1 "D0 /2"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
-  (:asm "RCL r/m8, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
+(definsn x86 rcl.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000110000000000011010000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /2" :asm "RCL r/m8, 1" :page "RCL/RCR/ROL/ROR" :opsize 8)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4373,10 +4373,10 @@
     (setq of (logxor (bit-at tempdest 7) cf))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m8.cl "D2 /2"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCL r/m8 , CL") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 rcl.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000110000000000011010010"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /2" :asm "RCL r/m8 , CL" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempdest dest)
@@ -4390,10 +4390,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m8.imm8 "C0 /2 ib"
-  ((dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
-  (:asm "RCL r/m8, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 rcl.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000110000000000011000000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /2 ib" :asm "RCL r/m8, imm8" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempdest dest)
@@ -4407,9 +4407,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m16.1 "D1 /2"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
-  (:asm "RCL r/m16, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
+(definsn x86 rcl.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000010011010001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /2" :asm "RCL r/m16, 1" :page "RCL/RCR/ROL/ROR" :opsize 16)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4421,10 +4421,10 @@
     (setq of (logxor (bit-at tempdest 15) cf))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m16.cl "D3 /2"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCL r/m16, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 rcl.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000010011010011"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /2" :asm "RCL r/m16, CL" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempdest dest)
@@ -4438,10 +4438,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m16.imm8 "C1 /2 ib"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "RCL r/m16, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 rcl.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000110000000010011000001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /2 ib" :asm "RCL r/m16, imm8" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempdest dest)
@@ -4455,9 +4455,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m32.1 "D1 /2"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
-  (:asm "RCL r/m32, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
+(definsn x86 rcl.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000000011010001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /2" :asm "RCL r/m32, 1" :page "RCL/RCR/ROL/ROR" :opsize 32)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4469,9 +4469,9 @@
     (setq of (logxor (bit-at tempdest 31) cf))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m64.1 "REX.W + D1 /2"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
-  (:asm "RCL r/m64, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
+(definsn x86 rcl.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000010000011010001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /2" :asm "RCL r/m64, 1" :page "RCL/RCR/ROL/ROR" :opsize 64)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4483,10 +4483,10 @@
     (setq of (logxor (bit-at tempdest 63) cf))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m32.cl "D3 /2"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCL r/m32, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 rcl.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000000000011010011"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /2" :asm "RCL r/m32, CL" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 31))
     (setq tempdest dest)
@@ -4500,10 +4500,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m64.cl "REX.W + D3 /2"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCL r/m64, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 rcl.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000110000010000011010011"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /2" :asm "RCL r/m64, CL" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 63))
     (setq tempdest dest)
@@ -4517,10 +4517,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m32.imm8 "C1 /2 ib"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "RCL r/m32, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 rcl.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000110000000000011000001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /2 ib" :asm "RCL r/m32, imm8" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 31))
     (setq tempdest dest)
@@ -4534,10 +4534,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcl.r/m64.imm8 "REX.W + C1 /2 ib"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "RCL r/m64, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 rcl.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000110000010000011000001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /2 ib" :asm "RCL r/m64, imm8" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 63))
     (setq tempdest dest)
@@ -4551,9 +4551,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m8.1 "D0 /3"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
-  (:asm "RCR r/m8, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
+(definsn x86 rcr.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001000000000000011010000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /3" :asm "RCR r/m8, 1" :page "RCL/RCR/ROL/ROR" :opsize 8)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq of (logxor (bit-at tempdest 7) cf))
@@ -4565,10 +4565,10 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m8.cl "D2 /3"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCR r/m8, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 rcr.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001000000000000011010010"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /3" :asm "RCR r/m8, CL" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempdest dest)
@@ -4582,10 +4582,10 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m8.imm8 "C0 /3 ib"
-  ((dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
-  (:asm "RCR r/m8, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 rcr.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001000000000000011000000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /3 ib" :asm "RCR r/m8, imm8" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempdest dest)
@@ -4599,9 +4599,9 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m16.1 "D1 /3"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
-  (:asm "RCR r/m16, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
+(definsn x86 rcr.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000010011010001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /3" :asm "RCR r/m16, 1" :page "RCL/RCR/ROL/ROR" :opsize 16)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq of (logxor (bit-at tempdest 15) cf))
@@ -4613,10 +4613,10 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m16.cl "D3 /3"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCR r/m16, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 rcr.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000010011010011"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /3" :asm "RCR r/m16, CL" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempdest dest)
@@ -4630,10 +4630,10 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m16.imm8 "C1 /3 ib"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "RCR r/m16, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 rcr.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001000000000010011000001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /3 ib" :asm "RCR r/m16, imm8" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempdest dest)
@@ -4647,9 +4647,9 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m32.1 "D1 /3"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
-  (:asm "RCR r/m32, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
+(definsn x86 rcr.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000000011010001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /3" :asm "RCR r/m32, 1" :page "RCL/RCR/ROL/ROR" :opsize 32)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq of (logxor (bit-at tempdest 31) cf))
@@ -4661,9 +4661,9 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m64.1 "REX.W + D1 /3"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
-  (:asm "RCR r/m64, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
+(definsn x86 rcr.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000010000011010001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /3" :asm "RCR r/m64, 1" :page "RCL/RCR/ROL/ROR" :opsize 64)
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempdest dest)
     (setq of (logxor (bit-at tempdest 63) cf))
@@ -4675,10 +4675,10 @@
       (setq tempcount (- tempcount 1)))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m32.cl "D3 /3"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCR r/m32, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 rcr.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000000000011010011"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /3" :asm "RCR r/m32, CL" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 31))
     (setq tempdest dest)
@@ -4692,10 +4692,10 @@
       (setq tempcount (wrap 8 (- tempcount 1))))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m64.cl "REX.W + D3 /3"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "RCR r/m64, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 rcr.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001000000010000011010011"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /3" :asm "RCR r/m64, CL" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 63))
     (setq tempdest dest)
@@ -4709,10 +4709,10 @@
       (setq tempcount (wrap 8 (- tempcount 1))))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m32.imm8 "C1 /3 ib"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "RCR r/m32, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 rcr.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001000000000000011000001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /3 ib" :asm "RCR r/m32, imm8" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 31))
     (setq tempdest dest)
@@ -4726,10 +4726,10 @@
       (setq tempcount (wrap 32 (- tempcount 1))))
     (setq dest tempdest)))
 
-(defx86 rcr.r/m64.imm8 "REX.W + C1 /3 ib"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "RCR r/m64, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 rcr.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001000000010000011000001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /3 ib" :asm "RCR r/m64, imm8" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0) (tempcf 0))
     (setq tempcount (logand src 63))
     (setq tempdest dest)
@@ -4743,9 +4743,9 @@
       (setq tempcount (wrap 64 (- tempcount 1))))
     (setq dest tempdest)))
 
-(defx86 rol.r/m8.1 "D0 /0"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
-  (:asm "ROL r/m8, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
+(definsn x86 rol.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000011010000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /0" :asm "ROL r/m8, 1" :page "RCL/RCR/ROL/ROR" :opsize 8)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4755,10 +4755,10 @@
     (setq of (logxor (bit-at tempdest 7) cf))
     (setq dest tempdest)))
 
-(defx86 rol.r/m8.cl "D2 /0"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROL r/m8, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 rol.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000011010010"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /0" :asm "ROL r/m8, CL" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempcount (wrap 3 (logand src 31)))
@@ -4772,10 +4772,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m8.imm8 "C0 /0 ib"
-  ((dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
-  (:asm "ROL r/m8, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 rol.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000010000000000011000000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /0 ib" :asm "ROL r/m8, imm8" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempcount (wrap 3 (logand src 31)))
@@ -4789,9 +4789,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m16.1 "D1 /0"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
-  (:asm "ROL r/m16, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
+(definsn x86 rol.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000010011010001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /0" :asm "ROL r/m16, 1" :page "RCL/RCR/ROL/ROR" :opsize 16)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4801,10 +4801,10 @@
     (setq of (logxor (bit-at tempdest 15) cf))
     (setq dest tempdest)))
 
-(defx86 rol.r/m16.cl "D3 /0"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROL r/m16, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 rol.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000010011010011"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /0" :asm "ROL r/m16, CL" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempcount (wrap 4 (logand src 31)))
@@ -4818,10 +4818,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m16.imm8 "C1 /0 ib"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "ROL r/m16, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 rol.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000010000000010011000001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /0 ib" :asm "ROL r/m16, imm8" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempcount (wrap 4 (logand src 31)))
@@ -4835,9 +4835,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m32.1 "D1 /0"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
-  (:asm "ROL r/m32, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
+(definsn x86 rol.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000000011010001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /0" :asm "ROL r/m32, 1" :page "RCL/RCR/ROL/ROR" :opsize 32)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4847,9 +4847,9 @@
     (setq of (logxor (bit-at tempdest 31) cf))
     (setq dest tempdest)))
 
-(defx86 rol.r/m64.1 "REX.W + D1 /0"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
-  (:asm "ROL r/m64, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
+(definsn x86 rol.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000010000011010001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /0" :asm "ROL r/m64, 1" :page "RCL/RCR/ROL/ROR" :opsize 64)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4859,10 +4859,10 @@
     (setq of (logxor (bit-at tempdest 63) cf))
     (setq dest tempdest)))
 
-(defx86 rol.r/m32.cl "D3 /0"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROL r/m32, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 rol.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000000011010011"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /0" :asm "ROL r/m32, CL" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq tempcount (wrap 5 (logand src 31)))
@@ -4876,10 +4876,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m64.cl "REX.W + D3 /0"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROL r/m64, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 rol.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000010000011010011"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /0" :asm "ROL r/m64, CL" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq tempcount (wrap 6 (logand src 63)))
@@ -4893,10 +4893,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m32.imm8 "C1 /0 ib"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "ROL r/m32, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 rol.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000010000000000011000001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /0 ib" :asm "ROL r/m32, imm8" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq tempcount (wrap 5 (logand src 31)))
@@ -4910,10 +4910,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rol.r/m64.imm8 "REX.W + C1 /0 ib"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "ROL r/m64, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 rol.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000010000010000011000001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /0 ib" :asm "ROL r/m64, imm8" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq tempcount (wrap 6 (logand src 63)))
@@ -4927,9 +4927,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m8.1 "D0 /1"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
-  (:asm "ROR r/m8, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
+(definsn x86 ror.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000100000000000011010000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /1" :asm "ROR r/m8, 1" :page "RCL/RCR/ROL/ROR" :opsize 8)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4939,10 +4939,10 @@
     (setq of (logxor (bit-at tempdest 7) (bit-at tempdest 6)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m8.cl "D2 /1"
-  ((dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROR r/m8 , CL") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 ror.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000100000000000011010010"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /1" :asm "ROR r/m8 , CL" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempcount (wrap 3 (logand src 31)))
@@ -4956,10 +4956,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m8.imm8 "C0 /1 ib"
-  ((dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
-  (:asm "ROR r/m8 , imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 8)
-  (:undefined of)
+(definsn x86 ror.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000100000000000011000000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /1 ib" :asm "ROR r/m8 , imm8" :page "RCL/RCR/ROL/ROR" :opsize 8
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 9))
     (setq tempcount (wrap 3 (logand src 31)))
@@ -4973,9 +4973,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m16.1 "D1 /1"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
-  (:asm "ROR r/m16, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
+(definsn x86 ror.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000010011010001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /1" :asm "ROR r/m16, 1" :page "RCL/RCR/ROL/ROR" :opsize 16)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -4985,10 +4985,10 @@
     (setq of (logxor (bit-at tempdest 15) (bit-at tempdest 14)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m16.cl "D3 /1"
-  ((dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROR r/m16, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 ror.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000010011010011"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /1" :asm "ROR r/m16, CL" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempcount (wrap 4 (logand src 31)))
@@ -5002,10 +5002,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m16.imm8 "C1 /1 ib"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "ROR r/m16, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 16)
-  (:undefined of)
+(definsn x86 ror.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000100000000010011000001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /1 ib" :asm "ROR r/m16, imm8" :page "RCL/RCR/ROL/ROR" :opsize 16
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (mod (logand src 31) 17))
     (setq tempcount (wrap 4 (logand src 31)))
@@ -5019,9 +5019,9 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m32.1 "D1 /1"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
-  (:asm "ROR r/m32, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
+(definsn x86 ror.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000000011010001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /1" :asm "ROR r/m32, 1" :page "RCL/RCR/ROL/ROR" :opsize 32)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -5031,9 +5031,9 @@
     (setq of (logxor (bit-at tempdest 31) (bit-at tempdest 30)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m64.1 "REX.W + D1 /1"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
-  (:asm "ROR r/m64, 1") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
+(definsn x86 ror.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000010000011010001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /1" :asm "ROR r/m64, 1" :page "RCL/RCR/ROL/ROR" :opsize 64)
   (let ((tempcount 0) (tempdest 0))
     (setq tempdest dest)
     (setq tempcount 1)
@@ -5043,10 +5043,10 @@
     (setq of (logxor (bit-at tempdest 63) (bit-at tempdest 62)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m32.cl "D3 /1"
-  ((dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROR r/m32, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 ror.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000000011010011"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /1" :asm "ROR r/m32, CL" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq tempcount (wrap 5 (logand src 31)))
@@ -5060,10 +5060,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m64.cl "REX.W + D3 /1"
-  ((dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "ROR r/m64, CL") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 ror.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000010000011010011"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /1" :asm "ROR r/m64, CL" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq tempcount (wrap 6 (logand src 63)))
@@ -5077,10 +5077,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m32.imm8 "C1 /1 ib"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "ROR r/m32, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 32)
-  (:undefined of)
+(definsn x86 ror.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000100000000000011000001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /1 ib" :asm "ROR r/m32, imm8" :page "RCL/RCR/ROL/ROR" :opsize 32
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq tempcount (wrap 5 (logand src 31)))
@@ -5094,10 +5094,10 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 ror.r/m64.imm8 "REX.W + C1 /1 ib"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "ROR r/m64, imm8") (:page "RCL/RCR/ROL/ROR") (:opsize 64)
-  (:undefined of)
+(definsn x86 ror.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001000100000010000011000001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /1 ib" :asm "ROR r/m64, imm8" :page "RCL/RCR/ROL/ROR" :opsize 64
+   :undefined (of))
   (let ((tempcount 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq tempcount (wrap 6 (logand src 63)))
@@ -5111,117 +5111,117 @@
         (setq of (undefined 1)))
     (setq dest tempdest)))
 
-(defx86 rdfsbase.r32 "F3 0F AE /0"
-  ((dest :rm gpr 32 :w))
-  (:asm "RDFSBASE r32") (:page "RDFSBASE/RDGSBASE") (:opsize 32) (:cpuid :fsgsbase)
+(definsn x86 rdfsbase.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000000010000000100110101110"
+  (:operands (dest :rm gpr 32 :w))
+  (:props :opcode "F3 0F AE /0" :asm "RDFSBASE r32" :page "RDFSBASE/RDGSBASE" :opsize 32 :cpuid (:fsgsbase))
   (setq dest (wrap 32 (x86-fsbase cpu))))
 
-(defx86 rdfsbase.r64 "F3 REX.W 0F AE /0"
-  ((dest :rm gpr 64 :w))
-  (:asm "RDFSBASE r64") (:page "RDFSBASE/RDGSBASE") (:opsize 64) (:cpuid :fsgsbase)
+(definsn x86 rdfsbase.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000000010000010100110101110"
+  (:operands (dest :rm gpr 64 :w))
+  (:props :opcode "F3 REX.W 0F AE /0" :asm "RDFSBASE r64" :page "RDFSBASE/RDGSBASE" :opsize 64 :cpuid (:fsgsbase))
   (setq dest (x86-fsbase cpu)))
 
-(defx86 rdgsbase.r32 "F3 0F AE /1"
-  ((dest :rm gpr 32 :w))
-  (:asm "RDGSBASE r32") (:page "RDFSBASE/RDGSBASE") (:opsize 32) (:cpuid :fsgsbase)
+(definsn x86 rdgsbase.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000000100000000100110101110"
+  (:operands (dest :rm gpr 32 :w))
+  (:props :opcode "F3 0F AE /1" :asm "RDGSBASE r32" :page "RDFSBASE/RDGSBASE" :opsize 32 :cpuid (:fsgsbase))
   (setq dest (wrap 32 (x86-gsbase cpu))))
 
-(defx86 rdgsbase.r64 "F3 REX.W 0F AE /1"
-  ((dest :rm gpr 64 :w))
-  (:asm "RDGSBASE r64") (:page "RDFSBASE/RDGSBASE") (:opsize 64) (:cpuid :fsgsbase)
+(definsn x86 rdgsbase.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000000100000010100110101110"
+  (:operands (dest :rm gpr 64 :w))
+  (:props :opcode "F3 REX.W 0F AE /1" :asm "RDGSBASE r64" :page "RDFSBASE/RDGSBASE" :opsize 64 :cpuid (:fsgsbase))
   (setq dest (x86-gsbase cpu)))
 
-(defx86 rdmsrlist "F2 0F 01 C6"
-  ()
-  (:asm "RDMSRLIST") (:page "RDMSRLIST") (:opsize 32) (:cpuid :msrlist)
-  (:unread "a condition in words: position of least significant bit set in RCX"))
+(definsn x86 rdmsrlist "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100011000000000000000000001000100000001"
+  (:operands)
+  (:props :opcode "F2 0F 01 C6" :asm "RDMSRLIST" :page "RDMSRLIST" :opsize 32 :cpuid (:msrlist)
+   :unread "a condition in words: position of least significant bit set in RCX"))
 
-(defx86 rdpid.r64 "F3 0F C7 /7"
-  ((dest :rm gpr 64 :w))
-  (:asm "RDPID r64") (:page "RDPID") (:opsize 64) (:cpuid :rdpid)
-  (:unread "the name IA32_TSC_AUX"))
+(definsn x86 rdpid.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000010000000000100111000111"
+  (:operands (dest :rm gpr 64 :w))
+  (:props :opcode "F3 0F C7 /7" :asm "RDPID r64" :page "RDPID" :opsize 64 :cpuid (:rdpid)
+   :unread "the name IA32_TSC_AUX"))
 
-(defx86 rdpmc "0F 33"
-  ()
-  (:asm "RDPMC") (:page "RDPMC") (:opsize 32)
-  (:unread "a condition in words: Most Significant Counter Bit"))
+(definsn x86 rdpmc "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100110011"
+  (:operands)
+  (:props :opcode "0F 33" :asm "RDPMC" :page "RDPMC" :opsize 32
+   :unread "a condition in words: Most Significant Counter Bit"))
 
-(defx86 rdrand.r16 "NFx 0F C7 /6"
-  ((dest :rm gpr 16 :w))
-  (:asm "RDRAND r16") (:page "RDRAND") (:opsize 16) (:cpuid :rdrand)
-  (:unread "the name HW_RND_GEN.ready"))
+(definsn x86 rdrand.r16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001110000000010111000111"
+  (:operands (dest :rm gpr 16 :w))
+  (:props :opcode "NFx 0F C7 /6" :asm "RDRAND r16" :page "RDRAND" :opsize 16 :cpuid (:rdrand)
+   :unread "the name HW_RND_GEN.ready"))
 
-(defx86 rdrand.r32 "NFx 0F C7 /6"
-  ((dest :rm gpr 32 :w))
-  (:asm "RDRAND r32") (:page "RDRAND") (:opsize 32) (:cpuid :rdrand)
-  (:unread "the name HW_RND_GEN.ready"))
+(definsn x86 rdrand.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001110000000000111000111"
+  (:operands (dest :rm gpr 32 :w))
+  (:props :opcode "NFx 0F C7 /6" :asm "RDRAND r32" :page "RDRAND" :opsize 32 :cpuid (:rdrand)
+   :unread "the name HW_RND_GEN.ready"))
 
-(defx86 rdrand.r64 "NFx REX.W + 0F C7 /6"
-  ((dest :rm gpr 64 :w))
-  (:asm "RDRAND r64") (:page "RDRAND") (:opsize 64) (:cpuid :rdrand)
-  (:unread "the name HW_RND_GEN.ready"))
+(definsn x86 rdrand.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001110000010000111000111"
+  (:operands (dest :rm gpr 64 :w))
+  (:props :opcode "NFx REX.W + 0F C7 /6" :asm "RDRAND r64" :page "RDRAND" :opsize 64 :cpuid (:rdrand)
+   :unread "the name HW_RND_GEN.ready"))
 
-(defx86 rdseed.r16 "NFx 0F C7 /7"
-  ((dest :rm gpr 16 :w))
-  (:asm "RDSEED r16") (:page "RDSEED") (:opsize 16) (:cpuid :rdseed)
-  (:unread "the name HW_NRND_GEN.ready"))
+(definsn x86 rdseed.r16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000010000000000010111000111"
+  (:operands (dest :rm gpr 16 :w))
+  (:props :opcode "NFx 0F C7 /7" :asm "RDSEED r16" :page "RDSEED" :opsize 16 :cpuid (:rdseed)
+   :unread "the name HW_NRND_GEN.ready"))
 
-(defx86 rdseed.r32 "NFx 0F C7 /7"
-  ((dest :rm gpr 32 :w))
-  (:asm "RDSEED r32") (:page "RDSEED") (:opsize 32) (:cpuid :rdseed)
-  (:unread "the name HW_NRND_GEN.ready"))
+(definsn x86 rdseed.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000010000000000000111000111"
+  (:operands (dest :rm gpr 32 :w))
+  (:props :opcode "NFx 0F C7 /7" :asm "RDSEED r32" :page "RDSEED" :opsize 32 :cpuid (:rdseed)
+   :unread "the name HW_NRND_GEN.ready"))
 
-(defx86 rdseed.r64 "NFx REX.W + 0F C7 /7"
-  ((dest :rm gpr 64 :w))
-  (:asm "RDSEED r64") (:page "RDSEED") (:opsize 64) (:cpuid :rdseed)
-  (:unread "the name HW_NRND_GEN.ready"))
+(definsn x86 rdseed.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000010000000010000111000111"
+  (:operands (dest :rm gpr 64 :w))
+  (:props :opcode "NFx REX.W + 0F C7 /7" :asm "RDSEED r64" :page "RDSEED" :opsize 64 :cpuid (:rdseed)
+   :unread "the name HW_NRND_GEN.ready"))
 
-(defx86 rdtsc "0F 31"
-  ()
-  (:asm "RDTSC") (:page "RDTSC") (:opsize 32)
+(definsn x86 rdtsc "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100110001"
+  (:operands)
+  (:props :opcode "0F 31" :asm "RDTSC" :page "RDTSC" :opsize 32)
   (psetq rax (wrap 32 (x86-tsc cpu)) rdx (wrap 32 (ash (x86-tsc cpu) -32))))
 
-(defx86 rdtscp "0F 01 F9"
-  ()
-  (:asm "RDTSCP") (:page "RDTSCP") (:opsize 32)
-  (:unread "the name IA32_TSC_AUX"))
+(definsn x86 rdtscp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "0F 01 F9" :asm "RDTSCP" :page "RDTSCP" :opsize 32
+   :unread "the name IA32_TSC_AUX"))
 
-(defx86 ret "C3"
-  ()
-  (:asm "RET") (:page "RET") (:opsize 64)
+(definsn x86 ret "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011000011"
+  (:operands)
+  (:props :opcode "C3" :asm "RET" :page "RET" :opsize 64)
   (let ((popped 0))
     (setq popped (mem 64 rsp))
     (setq rsp (wrap 64 (+ rsp 8)))
     (setq rip popped)))
 
-(defx86 ret~2 "CB"
-  ()
-  (:asm "RET") (:page "RET") (:opsize 64)
-  (:unread "a fault whatever the operands (#GP)"))
+(definsn x86 ret~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011001011"
+  (:operands)
+  (:props :opcode "CB" :asm "RET" :page "RET" :opsize 64
+   :unread "a fault whatever the operands (#GP)"))
 
-(defx86 ret.imm16 "C2 iw"
-  ((src :imm imm 16 :r :sext 64))
-  (:asm "RET imm16") (:page "RET") (:opsize 64)
+(definsn x86 ret.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000000011000010"
+  (:operands (src :imm imm 16 :r :sext 64))
+  (:props :opcode "C2 iw" :asm "RET imm16" :page "RET" :opsize 64)
   (let ((popped 0))
     (setq popped (mem 64 rsp))
     (setq rsp (wrap 64 (+ rsp 8)))
     (setq rip popped)
     (setq rsp (wrap 64 (+ rsp src)))))
 
-(defx86 ret.imm16~2 "CA iw"
-  ((src :imm imm 16 :r :sext 64))
-  (:asm "RET imm16") (:page "RET") (:opsize 64)
-  (:unread "a fault whatever the operands (#GP)"))
+(definsn x86 ret.imm16~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000000011001010"
+  (:operands (src :imm imm 16 :r :sext 64))
+  (:props :opcode "CA iw" :asm "RET imm16" :page "RET" :opsize 64
+   :unread "a fault whatever the operands (#GP)"))
 
-(defx86 rsm "0F AA"
-  ()
-  (:asm "RSM") (:page "RSM") (:opsize 32)
-  (:unread "a statement: ReturnFromSMM"))
+(definsn x86 rsm "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000110101010"
+  (:operands)
+  (:props :opcode "0F AA" :asm "RSM" :page "RSM" :opsize 32
+   :unread "a statement: ReturnFromSMM"))
 
-(defx86 sal.r/m8.1 "D0 /4"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
-  (:asm "SAL r/m8, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af)
+(definsn x86 sal.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001010000000000011010000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /4" :asm "SAL r/m8, 1" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5235,10 +5235,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
     (setq af (undefined 1))))
 
-(defx86 sal.r/m8.cl "D2 /4"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAL r/m8, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 sal.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001010000000000011010010"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /4" :asm "SAL r/m8, CL" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5259,10 +5259,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m8.imm8 "C0 /4 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "SAL r/m8, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 sal.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001010000000000011000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /4 ib" :asm "SAL r/m8, imm8" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5283,10 +5283,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m16.1 "D1 /4"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
-  (:asm "SAL r/m16, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af)
+(definsn x86 sal.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000010011010001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /4" :asm "SAL r/m16, 1" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5300,10 +5300,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
     (setq af (undefined 1))))
 
-(defx86 sal.r/m16.cl "D3 /4"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAL r/m16, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 sal.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000010011010011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /4" :asm "SAL r/m16, CL" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5324,10 +5324,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m16.imm8 "C1 /4 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "SAL r/m16, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 sal.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000010011000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /4 ib" :asm "SAL r/m16, imm8" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5348,10 +5348,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m32.1 "D1 /4"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
-  (:asm "SAL r/m32, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af)
+(definsn x86 sal.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000011010001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /4" :asm "SAL r/m32, 1" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5365,10 +5365,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
     (setq af (undefined 1))))
 
-(defx86 sal.r/m64.1 "REX.W + D1 /4"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
-  (:asm "SAL r/m64, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af)
+(definsn x86 sal.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000010000011010001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /4" :asm "SAL r/m64, 1" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5382,10 +5382,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
     (setq af (undefined 1))))
 
-(defx86 sal.r/m32.cl "D3 /4"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAL r/m32, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 sal.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000011010011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /4" :asm "SAL r/m32, CL" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5406,10 +5406,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m64.cl "REX.W + D3 /4"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAL r/m64, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 sal.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000010000011010011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /4" :asm "SAL r/m64, CL" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -5430,10 +5430,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m32.imm8 "C1 /4 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "SAL r/m32, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 sal.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000000011000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /4 ib" :asm "SAL r/m32, imm8" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5454,10 +5454,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sal.r/m64.imm8 "REX.W + C1 /4 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "SAL r/m64, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 sal.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000010000011000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /4 ib" :asm "SAL r/m64, imm8" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -5478,10 +5478,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m8.1 "D0 /7"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
-  (:asm "SAR r/m8, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af)
+(definsn x86 sar.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000010000000000000011010000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /7" :asm "SAR r/m8, 1" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5495,10 +5495,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
     (setq af (undefined 1))))
 
-(defx86 sar.r/m8.cl "D2 /7"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAR r/m8, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 sar.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000010000000000000011010010"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /7" :asm "SAR r/m8, CL" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5519,10 +5519,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m8.imm8 "C0 /7 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "SAR r/m8, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 sar.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001010000000000000011000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /7 ib" :asm "SAR r/m8, imm8" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5543,10 +5543,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m16.1 "D1 /7"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
-  (:asm "SAR r/m16,1") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af)
+(definsn x86 sar.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000000010011010001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /7" :asm "SAR r/m16,1" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5560,10 +5560,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
     (setq af (undefined 1))))
 
-(defx86 sar.r/m16.cl "D3 /7"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAR r/m16, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 sar.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000000010011010011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /7" :asm "SAR r/m16, CL" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5584,10 +5584,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m16.imm8 "C1 /7 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "SAR r/m16, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 sar.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000000010011000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /7 ib" :asm "SAR r/m16, imm8" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5608,10 +5608,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m32.1 "D1 /7"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
-  (:asm "SAR r/m32, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af)
+(definsn x86 sar.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000000000011010001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /7" :asm "SAR r/m32, 1" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5625,10 +5625,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
     (setq af (undefined 1))))
 
-(defx86 sar.r/m64.1 "REX.W + D1 /7"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
-  (:asm "SAR r/m64, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af)
+(definsn x86 sar.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000010000011010001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /7" :asm "SAR r/m64, 1" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5642,10 +5642,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
     (setq af (undefined 1))))
 
-(defx86 sar.r/m32.cl "D3 /7"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAR r/m32, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 sar.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000000000011010011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /7" :asm "SAR r/m32, CL" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5666,10 +5666,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m64.cl "REX.W + D3 /7"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SAR r/m64, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 sar.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000010000000010000011010011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /7" :asm "SAR r/m64, CL" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -5690,10 +5690,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m32.imm8 "C1 /7 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "SAR r/m32, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 sar.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000000000011000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /7 ib" :asm "SAR r/m32, imm8" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5714,10 +5714,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 sar.r/m64.imm8 "REX.W + C1 /7 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "SAR r/m64, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 sar.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001010000000010000011000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /7 ib" :asm "SAR r/m64, imm8" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -5738,10 +5738,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m8.1 "D0 /4"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
-  (:asm "SHL r/m8, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af)
+(definsn x86 shl.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001010000000000011010000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /4" :asm "SHL r/m8, 1" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5755,10 +5755,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
     (setq af (undefined 1))))
 
-(defx86 shl.r/m8.cl "D2 /4"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHL r/m8, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 shl.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001010000000000011010010"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /4" :asm "SHL r/m8, CL" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5779,10 +5779,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m8.imm8 "C0 /4 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "SHL r/m8, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 shl.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001010000000000011000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /4 ib" :asm "SHL r/m8, imm8" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5803,10 +5803,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m16.1 "D1 /4"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
-  (:asm "SHL r/m16,1") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af)
+(definsn x86 shl.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000010011010001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /4" :asm "SHL r/m16,1" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5820,10 +5820,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
     (setq af (undefined 1))))
 
-(defx86 shl.r/m16.cl "D3 /4"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHL r/m16, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 shl.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000010011010011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /4" :asm "SHL r/m16, CL" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5844,10 +5844,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m16.imm8 "C1 /4 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "SHL r/m16, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 shl.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000010011000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /4 ib" :asm "SHL r/m16, imm8" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5868,10 +5868,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m32.1 "D1 /4"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
-  (:asm "SHL r/m32,1") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af)
+(definsn x86 shl.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000011010001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /4" :asm "SHL r/m32,1" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5885,10 +5885,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
     (setq af (undefined 1))))
 
-(defx86 shl.r/m64.1 "REX.W + D1 /4"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
-  (:asm "SHL r/m64,1") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af)
+(definsn x86 shl.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000010000011010001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /4" :asm "SHL r/m64,1" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -5902,10 +5902,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
     (setq af (undefined 1))))
 
-(defx86 shl.r/m32.cl "D3 /4"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHL r/m32, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 shl.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000011010011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /4" :asm "SHL r/m32, CL" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5926,10 +5926,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m64.cl "REX.W + D3 /4"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHL r/m64, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 shl.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000010000011010011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /4" :asm "SHL r/m64, CL" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -5950,10 +5950,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m32.imm8 "C1 /4 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "SHL r/m32, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 shl.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000000000011000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /4 ib" :asm "SHL r/m32, imm8" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -5974,10 +5974,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shl.r/m64.imm8 "REX.W + C1 /4 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "SHL r/m64, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 shl.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001010000010000011000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /4 ib" :asm "SHL r/m64, imm8" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -5998,10 +5998,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m8.1 "D0 /5"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
-  (:asm "SHR r/m8, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af)
+(definsn x86 shr.r/m8.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001100000000000011010000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed one 8 :r))
+  (:props :opcode "D0 /5" :asm "SHR r/m8, 1" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -6015,10 +6015,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
     (setq af (undefined 1))))
 
-(defx86 shr.r/m8.cl "D2 /5"
-  ((dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHR r/m8, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 shr.r/m8.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000001100000000000011010010"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D2 /5" :asm "SHR r/m8, CL" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -6039,10 +6039,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m8.imm8 "C0 /5 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "SHR r/m8, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 8)
-  (:undefined af of)
+(definsn x86 shr.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001100000000000011000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "C0 /5 ib" :asm "SHR r/m8, imm8" :page "SAL/SAR/SHL/SHR" :opsize 8
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -6063,10 +6063,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m16.1 "D1 /5"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
-  (:asm "SHR r/m16, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af)
+(definsn x86 shr.r/m16.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000000010011010001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed one 8 :r))
+  (:props :opcode "D1 /5" :asm "SHR r/m16, 1" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -6080,10 +6080,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
     (setq af (undefined 1))))
 
-(defx86 shr.r/m16.cl "D3 /5"
-  ((dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHR r/m16, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 shr.r/m16.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000000010011010011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /5" :asm "SHR r/m16, CL" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -6104,10 +6104,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m16.imm8 "C1 /5 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "SHR r/m16, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 16)
-  (:undefined af of)
+(definsn x86 shr.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000000010011000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "C1 /5 ib" :asm "SHR r/m16, imm8" :page "SAL/SAR/SHL/SHR" :opsize 16
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -6128,10 +6128,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m32.1 "D1 /5"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
-  (:asm "SHR r/m32, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af)
+(definsn x86 shr.r/m32.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000000000011010001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed one 8 :r))
+  (:props :opcode "D1 /5" :asm "SHR r/m32, 1" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -6145,10 +6145,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
     (setq af (undefined 1))))
 
-(defx86 shr.r/m64.1 "REX.W + D1 /5"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
-  (:asm "SHR r/m64, 1") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af)
+(definsn x86 shr.r/m64.1 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000010000011010001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed one 8 :r))
+  (:props :opcode "REX.W + D1 /5" :asm "SHR r/m64, 1" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq origdest dest)
     (setq tempdest dest)
@@ -6162,10 +6162,10 @@
     (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
     (setq af (undefined 1))))
 
-(defx86 shr.r/m32.cl "D3 /5"
-  ((dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHR r/m32, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 shr.r/m32.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000000000011010011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "D3 /5" :asm "SHR r/m32, CL" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -6186,10 +6186,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m64.cl "REX.W + D3 /5"
-  ((dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
-  (:asm "SHR r/m64, CL") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 shr.r/m64.cl "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001100000010000011010011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + D3 /5" :asm "SHR r/m64, CL" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -6210,10 +6210,10 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m32.imm8 "C1 /5 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "SHR r/m32, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 32)
-  (:undefined af of)
+(definsn x86 shr.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000000000011000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C1 /5 ib" :asm "SHR r/m32, imm8" :page "SAL/SAR/SHL/SHR" :opsize 32
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 31))
     (setq origdest dest)
@@ -6234,10 +6234,10 @@
     (unless (= (logand src 31) 0)
       (setq af (undefined 1)))))
 
-(defx86 shr.r/m64.imm8 "REX.W + C1 /5 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "SHR r/m64, imm8") (:page "SAL/SAR/SHL/SHR") (:opsize 64)
-  (:undefined af of)
+(definsn x86 shr.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000010000011000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + C1 /5 ib" :asm "SHR r/m64, imm8" :page "SAL/SAR/SHL/SHR" :opsize 64
+   :undefined (af of))
   (let ((tempcount 0) (origdest 0) (tempdest 0))
     (setq tempcount (logand src 63))
     (setq origdest dest)
@@ -6258,185 +6258,185 @@
     (unless (= (logand src 63) 0)
       (setq af (undefined 1)))))
 
-(defx86 saveprevssp "F3 0F 01 EA"
-  ()
-  (:asm "SAVEPREVSSP") (:page "SAVEPREVSSP") (:opsize 32) (:cpuid :cet-ss)
-  (:unread "the name CR4.CET"))
+(definsn x86 saveprevssp "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110101000000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 EA" :asm "SAVEPREVSSP" :page "SAVEPREVSSP" :opsize 32 :cpuid (:cet-ss)
+   :unread "the name CR4.CET"))
 
-(defx86 sbb.al.imm8 "1C ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "SBB AL, imm8") (:page "SBB") (:opsize 8)
+(definsn x86 sbb.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000011100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "1C ib" :asm "SBB AL, imm8" :page "SBB" :opsize 8)
   (psetq dest (wrap 8 (- dest (+ src cf)))
         cf (borrow-out 8 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sbb.ax.imm16 "1D iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "SBB AX, imm16") (:page "SBB") (:opsize 16)
+(definsn x86 sbb.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000011101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "1D iw" :asm "SBB AX, imm16" :page "SBB" :opsize 16)
   (psetq dest (wrap 16 (- dest (+ src cf)))
         cf (borrow-out 16 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sbb.eax.imm32 "1D id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "SBB EAX, imm32") (:page "SBB") (:opsize 32)
+(definsn x86 sbb.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000011101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "1D id" :asm "SBB EAX, imm32" :page "SBB" :opsize 32)
   (psetq dest (wrap 32 (- dest (+ src cf)))
         cf (borrow-out 32 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sbb.rax.imm32 "REX.W + 1D id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "SBB RAX, imm32") (:page "SBB") (:opsize 64)
+(definsn x86 sbb.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000011101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 1D id" :asm "SBB RAX, imm32" :page "SBB" :opsize 64)
   (psetq dest (wrap 64 (- dest (+ src cf)))
         cf (borrow-out 64 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sbb.r/m8.imm8 "80 /3 ib"
-  ((dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
-  (:asm "SBB r/m8, imm8") (:page "SBB") (:opsize 8)
+(definsn x86 sbb.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001000000000000010000000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /3 ib" :asm "SBB r/m8, imm8" :page "SBB" :opsize 8)
   (psetq dest (wrap 8 (- dest (+ src cf)))
         cf (borrow-out 8 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sbb.r/m16.imm16 "81 /3 iw"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 16 :r))
-  (:asm "SBB r/m16, imm16") (:page "SBB") (:opsize 16)
+(definsn x86 sbb.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010001000000000010010000001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /3 iw" :asm "SBB r/m16, imm16" :page "SBB" :opsize 16)
   (psetq dest (wrap 16 (- dest (+ src cf)))
         cf (borrow-out 16 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sbb.r/m32.imm32 "81 /3 id"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 32 :r))
-  (:asm "SBB r/m32, imm32") (:page "SBB") (:opsize 32)
+(definsn x86 sbb.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001000000000000010000001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /3 id" :asm "SBB r/m32, imm32" :page "SBB" :opsize 32)
   (psetq dest (wrap 32 (- dest (+ src cf)))
         cf (borrow-out 32 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sbb.r/m64.imm32 "REX.W + 81 /3 id"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "SBB r/m64, imm32") (:page "SBB") (:opsize 64)
+(definsn x86 sbb.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001000000010000010000001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /3 id" :asm "SBB r/m64, imm32" :page "SBB" :opsize 64)
   (psetq dest (wrap 64 (- dest (+ src cf)))
         cf (borrow-out 64 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sbb.r/m16.imm8 "83 /3 ib"
-  ((dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "SBB r/m16, imm8") (:page "SBB") (:opsize 16)
+(definsn x86 sbb.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001000000000010010000011"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /3 ib" :asm "SBB r/m16, imm8" :page "SBB" :opsize 16)
   (psetq dest (wrap 16 (- dest (+ src cf)))
         cf (borrow-out 16 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sbb.r/m32.imm8 "83 /3 ib"
-  ((dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "SBB r/m32, imm8") (:page "SBB") (:opsize 32)
+(definsn x86 sbb.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001000000000000010000011"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /3 ib" :asm "SBB r/m32, imm8" :page "SBB" :opsize 32)
   (psetq dest (wrap 32 (- dest (+ src cf)))
         cf (borrow-out 32 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sbb.r/m64.imm8 "REX.W + 83 /3 ib"
-  ((dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "SBB r/m64, imm8") (:page "SBB") (:opsize 64)
+(definsn x86 sbb.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001000000010000010000011"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /3 ib" :asm "SBB r/m64, imm8" :page "SBB" :opsize 64)
   (psetq dest (wrap 64 (- dest (+ src cf)))
         cf (borrow-out 64 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sbb.r/m8.r8 "18 /r"
-  ((dest :rm gpr 8 :w :mem 8) (src :reg gpr 8 :r))
-  (:asm "SBB r/m8, r8") (:page "SBB") (:opsize 8)
+(definsn x86 sbb.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000011000"
+  (:operands (dest :rm gpr 8 :w :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "18 /r" :asm "SBB r/m8, r8" :page "SBB" :opsize 8)
   (psetq dest (wrap 8 (- dest (+ src cf)))
         cf (borrow-out 8 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sbb.r/m16.r16 "19 /r"
-  ((dest :rm gpr 16 :w :mem 16) (src :reg gpr 16 :r))
-  (:asm "SBB r/m16, r16") (:page "SBB") (:opsize 16)
+(definsn x86 sbb.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000011001"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "19 /r" :asm "SBB r/m16, r16" :page "SBB" :opsize 16)
   (psetq dest (wrap 16 (- dest (+ src cf)))
         cf (borrow-out 16 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sbb.r/m32.r32 "19 /r"
-  ((dest :rm gpr 32 :w :mem 32) (src :reg gpr 32 :r))
-  (:asm "SBB r/m32, r32") (:page "SBB") (:opsize 32)
+(definsn x86 sbb.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000011001"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "19 /r" :asm "SBB r/m32, r32" :page "SBB" :opsize 32)
   (psetq dest (wrap 32 (- dest (+ src cf)))
         cf (borrow-out 32 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sbb.r/m64.r64 "REX.W + 19 /r"
-  ((dest :rm gpr 64 :w :mem 64) (src :reg gpr 64 :r))
-  (:asm "SBB r/m64, r64") (:page "SBB") (:opsize 64)
+(definsn x86 sbb.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000011001"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 19 /r" :asm "SBB r/m64, r64" :page "SBB" :opsize 64)
   (psetq dest (wrap 64 (- dest (+ src cf)))
         cf (borrow-out 64 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sbb.r8.r/m8 "1A /r"
-  ((dest :reg gpr 8 :w) (src :rm gpr 8 :r :mem 8))
-  (:asm "SBB r8, r/m8") (:page "SBB") (:opsize 8)
+(definsn x86 sbb.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000011010"
+  (:operands (dest :reg gpr 8 :w) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "1A /r" :asm "SBB r8, r/m8" :page "SBB" :opsize 8)
   (psetq dest (wrap 8 (- dest (+ src cf)))
         cf (borrow-out 8 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 8 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sbb.r16.r/m16 "1B /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "SBB r16, r/m16") (:page "SBB") (:opsize 16)
+(definsn x86 sbb.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000011011"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "1B /r" :asm "SBB r16, r/m16" :page "SBB" :opsize 16)
   (psetq dest (wrap 16 (- dest (+ src cf)))
         cf (borrow-out 16 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 16 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sbb.r32.r/m32 "1B /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "SBB r32, r/m32") (:page "SBB") (:opsize 32)
+(definsn x86 sbb.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000011011"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "1B /r" :asm "SBB r32, r/m32" :page "SBB" :opsize 32)
   (psetq dest (wrap 32 (- dest (+ src cf)))
         cf (borrow-out 32 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 32 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sbb.r64.r/m64 "REX.W + 1B /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "SBB r64, r/m64") (:page "SBB") (:opsize 64)
+(definsn x86 sbb.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000011011"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 1B /r" :asm "SBB r64, r/m64" :page "SBB" :opsize 64)
   (psetq dest (wrap 64 (- dest (+ src cf)))
         cf (borrow-out 64 dest src cf)
         af (borrow-out 4 dest src cf)
         of (sub-overflow 64 dest src cf))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 scasb "AE"
-  ()
-  (:asm "SCASB") (:page "SCAS/SCASB/SCASW/SCASD") (:opsize 8)
+(definsn x86 scasb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010101110"
+  (:operands)
+  (:props :opcode "AE" :asm "SCASB" :page "SCAS/SCASB/SCASW/SCASD" :opsize 8)
   (let ((temp 0))
     (psetq temp (- (wrap 8 rax) (mem 8 rdi))
           cf (borrow-out 8 (wrap 8 rax) (mem 8 rdi))
@@ -6447,9 +6447,9 @@
         (setq rdi (wrap 64 (- rdi 1))))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 scasw "AF"
-  ()
-  (:asm "SCASW") (:page "SCAS/SCASB/SCASW/SCASD") (:opsize 16)
+(definsn x86 scasw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010101111"
+  (:operands)
+  (:props :opcode "AF" :asm "SCASW" :page "SCAS/SCASB/SCASW/SCASD" :opsize 16)
   (let ((temp 0))
     (psetq temp (- (wrap 16 rax) (mem 16 rdi))
           cf (borrow-out 16 (wrap 16 rax) (mem 16 rdi))
@@ -6460,9 +6460,9 @@
         (setq rdi (wrap 64 (- rdi 2))))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 scasd "AF"
-  ()
-  (:asm "SCASD") (:page "SCAS/SCASB/SCASW/SCASD") (:opsize 32)
+(definsn x86 scasd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010101111"
+  (:operands)
+  (:props :opcode "AF" :asm "SCASD" :page "SCAS/SCASB/SCASW/SCASD" :opsize 32)
   (let ((temp 0))
     (psetq temp (- (wrap 32 rax) (mem 32 rdi))
           cf (borrow-out 32 (wrap 32 rax) (mem 32 rdi))
@@ -6473,9 +6473,9 @@
         (setq rdi (wrap 64 (- rdi 4))))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 scasq "REX.W + AF"
-  ()
-  (:asm "SCASQ") (:page "SCAS/SCASB/SCASW/SCASD") (:opsize 64)
+(definsn x86 scasq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010101111"
+  (:operands)
+  (:props :opcode "REX.W + AF" :asm "SCASQ" :page "SCAS/SCASB/SCASW/SCASD" :opsize 64)
   (let ((temp 0))
     (psetq temp (- rax (mem 64 rdi))
           cf (borrow-out 64 rax (mem 64 rdi))
@@ -6486,239 +6486,239 @@
         (setq rdi (wrap 64 (- rdi 8))))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 serialize "NP 0F 01 E8"
-  ()
-  (:asm "SERIALIZE") (:page "SERIALIZE") (:opsize 32) (:cpuid :serialize))
+(definsn x86 serialize "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 E8" :asm "SERIALIZE" :page "SERIALIZE" :opsize 32 :cpuid (:serialize)))
 
-(defx86 seta.r/m8 "0F 97"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETA r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 seta.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010111"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 97" :asm "SETA r/m8" :page "SETcc" :opsize 8)
   (if (and (= cf 0) (= zf 0))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setae.r/m8 "0F 93"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETAE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setae.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010011"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 93" :asm "SETAE r/m8" :page "SETcc" :opsize 8)
   (if (= cf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setb.r/m8 "0F 92"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETB r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setb.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010010"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 92" :asm "SETB r/m8" :page "SETcc" :opsize 8)
   (if (= cf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setbe.r/m8 "0F 96"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETBE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setbe.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010110"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 96" :asm "SETBE r/m8" :page "SETcc" :opsize 8)
   (if (or (= cf 1) (= zf 1))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setc.r/m8 "0F 92"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETC r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setc.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010010"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 92" :asm "SETC r/m8" :page "SETcc" :opsize 8)
   (if (= cf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 sete.r/m8 "0F 94"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 sete.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010100"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 94" :asm "SETE r/m8" :page "SETcc" :opsize 8)
   (if (= zf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setg.r/m8 "0F 9F"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETG r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setg.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011111"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9F" :asm "SETG r/m8" :page "SETcc" :opsize 8)
   (if (and (= zf 0) (= sf of))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setge.r/m8 "0F 9D"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETGE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setge.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011101"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9D" :asm "SETGE r/m8" :page "SETcc" :opsize 8)
   (if (= sf of)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setl.r/m8 "0F 9C"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETL r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setl.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011100"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9C" :asm "SETL r/m8" :page "SETcc" :opsize 8)
   (if (/= sf of)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setle.r/m8 "0F 9E"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETLE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setle.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011110"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9E" :asm "SETLE r/m8" :page "SETcc" :opsize 8)
   (if (or (= zf 1) (/= sf of))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setna.r/m8 "0F 96"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNA r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setna.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010110"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 96" :asm "SETNA r/m8" :page "SETcc" :opsize 8)
   (if (or (= cf 1) (= zf 1))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnae.r/m8 "0F 92"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNAE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnae.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010010"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 92" :asm "SETNAE r/m8" :page "SETcc" :opsize 8)
   (if (= cf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnb.r/m8 "0F 93"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNB r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnb.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010011"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 93" :asm "SETNB r/m8" :page "SETcc" :opsize 8)
   (if (= cf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnbe.r/m8 "0F 97"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNBE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnbe.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010111"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 97" :asm "SETNBE r/m8" :page "SETcc" :opsize 8)
   (if (and (= cf 0) (= zf 0))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnc.r/m8 "0F 93"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNC r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnc.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010011"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 93" :asm "SETNC r/m8" :page "SETcc" :opsize 8)
   (if (= cf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setne.r/m8 "0F 95"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setne.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010101"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 95" :asm "SETNE r/m8" :page "SETcc" :opsize 8)
   (if (= zf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setng.r/m8 "0F 9E"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNG r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setng.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011110"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9E" :asm "SETNG r/m8" :page "SETcc" :opsize 8)
   (if (or (= zf 1) (/= sf of))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnge.r/m8 "0F 9C"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNGE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnge.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011100"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9C" :asm "SETNGE r/m8" :page "SETcc" :opsize 8)
   (if (/= sf of)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnl.r/m8 "0F 9D"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNL r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnl.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011101"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9D" :asm "SETNL r/m8" :page "SETcc" :opsize 8)
   (if (= sf of)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnle.r/m8 "0F 9F"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNLE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnle.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011111"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9F" :asm "SETNLE r/m8" :page "SETcc" :opsize 8)
   (if (and (= zf 0) (= sf of))
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setno.r/m8 "0F 91"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNO r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setno.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010001"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 91" :asm "SETNO r/m8" :page "SETcc" :opsize 8)
   (if (= of 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnp.r/m8 "0F 9B"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNP r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnp.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011011"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9B" :asm "SETNP r/m8" :page "SETcc" :opsize 8)
   (if (= pf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setns.r/m8 "0F 99"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNS r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setns.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011001"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 99" :asm "SETNS r/m8" :page "SETcc" :opsize 8)
   (if (= sf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setnz.r/m8 "0F 95"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETNZ r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setnz.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010101"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 95" :asm "SETNZ r/m8" :page "SETcc" :opsize 8)
   (if (= zf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 seto.r/m8 "0F 90"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETO r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 seto.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010000"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 90" :asm "SETO r/m8" :page "SETcc" :opsize 8)
   (if (= of 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setp.r/m8 "0F 9A"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETP r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setp.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011010"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9A" :asm "SETP r/m8" :page "SETcc" :opsize 8)
   (if (= pf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setpe.r/m8 "0F 9A"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETPE r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setpe.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011010"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9A" :asm "SETPE r/m8" :page "SETcc" :opsize 8)
   (if (= pf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setpo.r/m8 "0F 9B"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETPO r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setpo.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011011"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 9B" :asm "SETPO r/m8" :page "SETcc" :opsize 8)
   (if (= pf 0)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 sets.r/m8 "0F 98"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETS r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 sets.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110011000"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 98" :asm "SETS r/m8" :page "SETcc" :opsize 8)
   (if (= sf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setz.r/m8 "0F 94"
-  ((dest :rm gpr 8 :w :mem 8))
-  (:asm "SETZ r/m8") (:page "SETcc") (:opsize 8)
+(definsn x86 setz.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000000000010000000000110010100"
+  (:operands (dest :rm gpr 8 :w :mem 8))
+  (:props :opcode "0F 94" :asm "SETZ r/m8" :page "SETcc" :opsize 8)
   (if (= zf 1)
       (setq dest 1)
       (setq dest 0)))
 
-(defx86 setssbsy "F3 0F 01 E8"
-  ()
-  (:asm "SETSSBSY") (:page "SETSSBSY") (:opsize 32) (:cpuid :cet-ss)
-  (:unread "the name CR4.CET"))
+(definsn x86 setssbsy "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100000000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 E8" :asm "SETSSBSY" :page "SETSSBSY" :opsize 32 :cpuid (:cet-ss)
+   :unread "the name CR4.CET"))
 
-(defx86 sfence "NP 0F AE F8"
-  ()
-  (:asm "SFENCE") (:page "SFENCE") (:opsize 32))
+(definsn x86 sfence "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100000000000000000000000000110101110"
+  (:operands)
+  (:props :opcode "NP 0F AE F8" :asm "SFENCE" :page "SFENCE" :opsize 32))
 
-(defx86 sgdt.m "0F 01 /0"
-  ((dest :rm mem 64 :w :mem 8))
-  (:asm "SGDT m") (:page "SGDT") (:opsize 32)
-  (:unread "the name Limit"))
+(definsn x86 sgdt.m "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000010000000000100000001"
+  (:operands (dest :rm mem 64 :w :mem 8))
+  (:props :opcode "0F 01 /0" :asm "SGDT m" :page "SGDT" :opsize 32
+   :unread "the name Limit"))
 
-(defx86 shld.r/m16.r16.imm8 "0F A4 /r ib"
-  ((dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :imm imm 8 :r :sext 16))
-  (:asm "SHLD r/m16, r16, imm8") (:page "SHLD") (:opsize 16)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shld.r/m16.r16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000000010110100100"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :imm imm 8 :r :sext 16))
+  (:props :opcode "0F A4 /r ib" :asm "SHLD r/m16, r16, imm8" :page "SHLD" :opsize 16
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6741,11 +6741,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))))
 
-(defx86 shld.r/m16.r16.cl "0F A5 /r"
-  ((dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :fixed gpr 8 :r :fixed 1))
-  (:asm "SHLD r/m16, r16, CL") (:page "SHLD") (:opsize 16)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shld.r/m16.r16.cl "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110100101"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "0F A5 /r" :asm "SHLD r/m16, r16, CL" :page "SHLD" :opsize 16
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6768,11 +6768,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))))
 
-(defx86 shld.r/m32.r32.imm8 "0F A4 /r ib"
-  ((dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :imm imm 8 :r :sext 32))
-  (:asm "SHLD r/m32, r32, imm8") (:page "SHLD") (:opsize 32)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shld.r/m32.r32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000000000110100100"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :imm imm 8 :r :sext 32))
+  (:props :opcode "0F A4 /r ib" :asm "SHLD r/m32, r32, imm8" :page "SHLD" :opsize 32
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6795,11 +6795,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))))
 
-(defx86 shld.r/m64.r64.imm8 "REX.W + 0F A4 /r ib"
-  ((dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :imm imm 8 :r :sext 64))
-  (:asm "SHLD r/m64, r64, imm8") (:page "SHLD") (:opsize 64)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shld.r/m64.r64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000010000110100100"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 0F A4 /r ib" :asm "SHLD r/m64, r64, imm8" :page "SHLD" :opsize 64
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 6 src2))
     (setq tempdest dest)
@@ -6822,11 +6822,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))))
 
-(defx86 shld.r/m32.r32.cl "0F A5 /r"
-  ((dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :fixed gpr 8 :r :fixed 1))
-  (:asm "SHLD r/m32, r32, CL") (:page "SHLD") (:opsize 32)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shld.r/m32.r32.cl "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110100101"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "0F A5 /r" :asm "SHLD r/m32, r32, CL" :page "SHLD" :opsize 32
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6849,11 +6849,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))))
 
-(defx86 shld.r/m64.r64.cl "REX.W + 0F A5 /r"
-  ((dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :fixed gpr 8 :r :fixed 1))
-  (:asm "SHLD r/m64, r64, CL") (:page "SHLD") (:opsize 64)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shld.r/m64.r64.cl "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110100101"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + 0F A5 /r" :asm "SHLD r/m64, r64, CL" :page "SHLD" :opsize 64
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 6 src2))
     (setq tempdest dest)
@@ -6876,11 +6876,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))))
 
-(defx86 shrd.r/m16.r16.imm8 "0F AC /r ib"
-  ((dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :imm imm 8 :r :sext 16))
-  (:asm "SHRD r/m16, r16, imm8") (:page "SHRD") (:opsize 16)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shrd.r/m16.r16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000000010110101100"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :imm imm 8 :r :sext 16))
+  (:props :opcode "0F AC /r ib" :asm "SHRD r/m16, r16, imm8" :page "SHRD" :opsize 16
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6903,11 +6903,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))))
 
-(defx86 shrd.r/m16.r16.cl "0F AD /r"
-  ((dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :fixed gpr 8 :r :fixed 1))
-  (:asm "SHRD r/m16, r16, CL") (:page "SHRD") (:opsize 16)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shrd.r/m16.r16.cl "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010110101101"
+  (:operands (dest :rm gpr 16 :w :mem 16) (src1 :reg gpr 16 :r) (src2 :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "0F AD /r" :asm "SHRD r/m16, r16, CL" :page "SHRD" :opsize 16
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6930,11 +6930,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))))
 
-(defx86 shrd.r/m32.r32.imm8 "0F AC /r ib"
-  ((dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :imm imm 8 :r :sext 32))
-  (:asm "SHRD r/m32, r32, imm8") (:page "SHRD") (:opsize 32)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shrd.r/m32.r32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000000000110101100"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :imm imm 8 :r :sext 32))
+  (:props :opcode "0F AC /r ib" :asm "SHRD r/m32, r32, imm8" :page "SHRD" :opsize 32
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -6957,11 +6957,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))))
 
-(defx86 shrd.r/m64.r64.imm8 "REX.W + 0F AC /r ib"
-  ((dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :imm imm 8 :r :sext 64))
-  (:asm "SHRD r/m64, r64, imm8") (:page "SHRD") (:opsize 64)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shrd.r/m64.r64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000001010010000010000110101100"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 0F AC /r ib" :asm "SHRD r/m64, r64, imm8" :page "SHRD" :opsize 64
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 6 src2))
     (setq tempdest dest)
@@ -6984,11 +6984,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))))
 
-(defx86 shrd.r/m32.r32.cl "0F AD /r"
-  ((dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :fixed gpr 8 :r :fixed 1))
-  (:asm "SHRD r/m32, r32, CL") (:page "SHRD") (:opsize 32)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shrd.r/m32.r32.cl "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110101101"
+  (:operands (dest :rm gpr 32 :w :mem 32) (src1 :reg gpr 32 :r) (src2 :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "0F AD /r" :asm "SHRD r/m32, r32, CL" :page "SHRD" :opsize 32
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 5 src2))
     (setq tempdest dest)
@@ -7011,11 +7011,11 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))))
 
-(defx86 shrd.r/m64.r64.cl "REX.W + 0F AD /r"
-  ((dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :fixed gpr 8 :r :fixed 1))
-  (:asm "SHRD r/m64, r64, CL") (:page "SHRD") (:opsize 64)
-  (:undefined cf pf af zf sf of tempdest)
-  (:flags-unread af of)
+(definsn x86 shrd.r/m64.r64.cl "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000110101101"
+  (:operands (dest :rm gpr 64 :w :mem 64) (src1 :reg gpr 64 :r) (src2 :fixed gpr 8 :r :fixed 1))
+  (:props :opcode "REX.W + 0F AD /r" :asm "SHRD r/m64, r64, CL" :page "SHRD" :opsize 64
+   :undefined (cf pf af zf sf of tempdest)
+   :flags-unread (af of))
   (let ((count 0) (tempdest 0) (i 0))
     (setq count (wrap 6 src2))
     (setq tempdest dest)
@@ -7038,305 +7038,305 @@
     (unless (= count 0)
       (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))))
 
-(defx86 sidt.m "0F 01 /1"
-  ((dest :rm mem 64 :w :mem 8))
-  (:asm "SIDT m") (:page "SIDT") (:opsize 32)
-  (:unread "the name Limit"))
+(definsn x86 sidt.m "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000100000000000100000001"
+  (:operands (dest :rm mem 64 :w :mem 8))
+  (:props :opcode "0F 01 /1" :asm "SIDT m" :page "SIDT" :opsize 32
+   :unread "the name Limit"))
 
-(defx86 sldt.r/m16 "0F 00 /0"
-  ((dest :rm gpr 16 :w :mem 16))
-  (:asm "SLDT r/m16") (:page "SLDT") (:opsize 16)
-  (:unread "the name SegmentSelector"))
+(definsn x86 sldt.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000010000000010100000000"
+  (:operands (dest :rm gpr 16 :w :mem 16))
+  (:props :opcode "0F 00 /0" :asm "SLDT r/m16" :page "SLDT" :opsize 16
+   :unread "the name SegmentSelector"))
 
-(defx86 smsw.r/m16 "0F 01 /4"
-  ((dest :rm gpr 16 :w :mem 16))
-  (:asm "SMSW r/m16") (:page "SMSW") (:opsize 16)
-  (:unread "the name CR0"))
+(definsn x86 smsw.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000010100000001"
+  (:operands (dest :rm gpr 16 :w :mem 16))
+  (:props :opcode "0F 01 /4" :asm "SMSW r/m16" :page "SMSW" :opsize 16
+   :unread "the name CR0"))
 
-(defx86 smsw.r32/m16 "0F 01 /4"
-  ((dest :rm gpr 32 :w :mem 16))
-  (:asm "SMSW r32/m16") (:page "SMSW") (:opsize 32)
-  (:unread "the name CR0"))
+(definsn x86 smsw.r32/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000000000100000001"
+  (:operands (dest :rm gpr 32 :w :mem 16))
+  (:props :opcode "0F 01 /4" :asm "SMSW r32/m16" :page "SMSW" :opsize 32
+   :unread "the name CR0"))
 
-(defx86 smsw.r64/m16 "REX.W + 0F 01 /4"
-  ((dest :rm gpr 64 :w :mem 16))
-  (:asm "SMSW r64/m16") (:page "SMSW") (:opsize 64)
-  (:unread "the name CR0"))
+(definsn x86 smsw.r64/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000001010000010000100000001"
+  (:operands (dest :rm gpr 64 :w :mem 16))
+  (:props :opcode "REX.W + 0F 01 /4" :asm "SMSW r64/m16" :page "SMSW" :opsize 64
+   :unread "the name CR0"))
 
-(defx86 stac "NP 0F 01 CB"
-  ()
-  (:asm "STAC") (:page "STAC") (:opsize 32) (:cpuid :smap))
+(definsn x86 stac "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100101100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 CB" :asm "STAC" :page "STAC" :opsize 32 :cpuid (:smap)))
 
-(defx86 stc "F9"
-  ()
-  (:asm "STC") (:page "STC") (:opsize 32)
+(definsn x86 stc "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011111001"
+  (:operands)
+  (:props :opcode "F9" :asm "STC" :page "STC" :opsize 32)
   (setq cf 1))
 
-(defx86 std "FD"
-  ()
-  (:asm "STD") (:page "STD") (:opsize 32)
+(definsn x86 std "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011111101"
+  (:operands)
+  (:props :opcode "FD" :asm "STD" :page "STD" :opsize 32)
   (set-reg-field rflags df 1))
 
-(defx86 sti "FB"
-  ()
-  (:asm "STI") (:page "STI") (:opsize 32))
+(definsn x86 sti "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011111011"
+  (:operands)
+  (:props :opcode "FB" :asm "STI" :page "STI" :opsize 32))
 
-(defx86 stmxcsr.m32 "NP 0F AE /3"
-  ((dest :rm mem 32 :w :mem 32))
-  (:asm "STMXCSR m32") (:page "STMXCSR") (:opsize 32) (:cpuid :sse)
+(definsn x86 stmxcsr.m32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001000000000000110101110"
+  (:operands (dest :rm mem 32 :w :mem 32))
+  (:props :opcode "NP 0F AE /3" :asm "STMXCSR m32" :page "STMXCSR" :opsize 32 :cpuid (:sse))
   (setq dest mxcsr))
 
-(defx86 stosb "AA"
-  ()
-  (:asm "STOSB") (:page "STOS/STOSB/STOSW/STOSD/STOSQ") (:opsize 8)
+(definsn x86 stosb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010101010"
+  (:operands)
+  (:props :opcode "AA" :asm "STOSB" :page "STOS/STOSB/STOSW/STOSD/STOSQ" :opsize 8)
   (set-mem 8 rdi (wrap 8 rax))
   (if (= (reg-field rflags df) 0)
       (setq rdi (wrap 64 (+ rdi 1)))
       (setq rdi (wrap 64 (- rdi 1)))))
 
-(defx86 stosw "AB"
-  ()
-  (:asm "STOSW") (:page "STOS/STOSB/STOSW/STOSD/STOSQ") (:opsize 16)
+(definsn x86 stosw "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000010010101011"
+  (:operands)
+  (:props :opcode "AB" :asm "STOSW" :page "STOS/STOSB/STOSW/STOSD/STOSQ" :opsize 16)
   (set-mem 16 rdi (wrap 16 rax))
   (if (= (reg-field rflags df) 0)
       (setq rdi (wrap 64 (+ rdi 2)))
       (setq rdi (wrap 64 (- rdi 2)))))
 
-(defx86 stosd "AB"
-  ()
-  (:asm "STOSD") (:page "STOS/STOSB/STOSW/STOSD/STOSQ") (:opsize 32)
+(definsn x86 stosd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010101011"
+  (:operands)
+  (:props :opcode "AB" :asm "STOSD" :page "STOS/STOSB/STOSW/STOSD/STOSQ" :opsize 32)
   (set-mem 32 rdi (wrap 32 rax))
   (if (= (reg-field rflags df) 0)
       (setq rdi (wrap 64 (+ rdi 4)))
       (setq rdi (wrap 64 (- rdi 4)))))
 
-(defx86 stosq "REX.W + AB"
-  ()
-  (:asm "STOSQ") (:page "STOS/STOSB/STOSW/STOSD/STOSQ") (:opsize 64)
+(definsn x86 stosq "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000010101011"
+  (:operands)
+  (:props :opcode "REX.W + AB" :asm "STOSQ" :page "STOS/STOSB/STOSW/STOSD/STOSQ" :opsize 64)
   (set-mem 64 rdi rax)
   (if (= (reg-field rflags df) 0)
       (setq rdi (wrap 64 (+ rdi 8)))
       (setq rdi (wrap 64 (- rdi 8)))))
 
-(defx86 str.r/m16 "0F 00 /1"
-  ((dest :rm gpr 16 :w :mem 16))
-  (:asm "STR r/m16") (:page "STR") (:opsize 16)
-  (:unread "the name SegmentSelector"))
+(definsn x86 str.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000000100000000010100000000"
+  (:operands (dest :rm gpr 16 :w :mem 16))
+  (:props :opcode "0F 00 /1" :asm "STR r/m16" :page "STR" :opsize 16
+   :unread "the name SegmentSelector"))
 
-(defx86 stui "F3 0F 01 EF"
-  ()
-  (:asm "STUI") (:page "STUI") (:opsize 32) (:cpuid :uintr))
+(definsn x86 stui "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110111100000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 EF" :asm "STUI" :page "STUI" :opsize 32 :cpuid (:uintr)))
 
-(defx86 sub.al.imm8 "2C ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "SUB AL, imm8") (:page "SUB") (:opsize 8)
+(definsn x86 sub.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000101100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "2C ib" :asm "SUB AL, imm8" :page "SUB" :opsize 8)
   (psetq dest (wrap 8 (- dest src))
         cf (borrow-out 8 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sub.ax.imm16 "2D iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "SUB AX, imm16") (:page "SUB") (:opsize 16)
+(definsn x86 sub.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000101101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "2D iw" :asm "SUB AX, imm16" :page "SUB" :opsize 16)
   (psetq dest (wrap 16 (- dest src))
         cf (borrow-out 16 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sub.eax.imm32 "2D id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "SUB EAX, imm32") (:page "SUB") (:opsize 32)
+(definsn x86 sub.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000101101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "2D id" :asm "SUB EAX, imm32" :page "SUB" :opsize 32)
   (psetq dest (wrap 32 (- dest src))
         cf (borrow-out 32 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sub.rax.imm32 "REX.W + 2D id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "SUB RAX, imm32") (:page "SUB") (:opsize 64)
+(definsn x86 sub.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000101101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 2D id" :asm "SUB RAX, imm32" :page "SUB" :opsize 64)
   (psetq dest (wrap 64 (- dest src))
         cf (borrow-out 64 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sub.r/m8.imm8 "80 /5 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "SUB r/m8, imm8") (:page "SUB") (:opsize 8)
+(definsn x86 sub.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001100000000000010000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /5 ib" :asm "SUB r/m8, imm8" :page "SUB" :opsize 8)
   (psetq dest (wrap 8 (- dest src))
         cf (borrow-out 8 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sub.r/m16.imm16 "81 /5 iw"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
-  (:asm "SUB r/m16, imm16") (:page "SUB") (:opsize 16)
+(definsn x86 sub.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010001100000000010010000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /5 iw" :asm "SUB r/m16, imm16" :page "SUB" :opsize 16)
   (psetq dest (wrap 16 (- dest src))
         cf (borrow-out 16 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sub.r/m32.imm32 "81 /5 id"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
-  (:asm "SUB r/m32, imm32") (:page "SUB") (:opsize 32)
+(definsn x86 sub.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001100000000000010000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /5 id" :asm "SUB r/m32, imm32" :page "SUB" :opsize 32)
   (psetq dest (wrap 32 (- dest src))
         cf (borrow-out 32 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sub.r/m64.imm32 "REX.W + 81 /5 id"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "SUB r/m64, imm32") (:page "SUB") (:opsize 64)
+(definsn x86 sub.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001100000010000010000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /5 id" :asm "SUB r/m64, imm32" :page "SUB" :opsize 64)
   (psetq dest (wrap 64 (- dest src))
         cf (borrow-out 64 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sub.r/m16.imm8 "83 /5 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "SUB r/m16, imm8") (:page "SUB") (:opsize 16)
+(definsn x86 sub.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000000010010000011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /5 ib" :asm "SUB r/m16, imm8" :page "SUB" :opsize 16)
   (psetq dest (wrap 16 (- dest src))
         cf (borrow-out 16 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sub.r/m32.imm8 "83 /5 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "SUB r/m32, imm8") (:page "SUB") (:opsize 32)
+(definsn x86 sub.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000000000010000011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /5 ib" :asm "SUB r/m32, imm8" :page "SUB" :opsize 32)
   (psetq dest (wrap 32 (- dest src))
         cf (borrow-out 32 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sub.r/m64.imm8 "REX.W + 83 /5 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "SUB r/m64, imm8") (:page "SUB") (:opsize 64)
+(definsn x86 sub.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001100000010000010000011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /5 ib" :asm "SUB r/m64, imm8" :page "SUB" :opsize 64)
   (psetq dest (wrap 64 (- dest src))
         cf (borrow-out 64 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sub.r/m8.r8 "28 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "SUB r/m8, r8") (:page "SUB") (:opsize 8)
+(definsn x86 sub.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000101000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "28 /r" :asm "SUB r/m8, r8" :page "SUB" :opsize 8)
   (psetq dest (wrap 8 (- dest src))
         cf (borrow-out 8 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sub.r/m16.r16 "29 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "SUB r/m16, r16") (:page "SUB") (:opsize 16)
+(definsn x86 sub.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000101001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "29 /r" :asm "SUB r/m16, r16" :page "SUB" :opsize 16)
   (psetq dest (wrap 16 (- dest src))
         cf (borrow-out 16 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sub.r/m32.r32 "29 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "SUB r/m32, r32") (:page "SUB") (:opsize 32)
+(definsn x86 sub.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000101001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "29 /r" :asm "SUB r/m32, r32" :page "SUB" :opsize 32)
   (psetq dest (wrap 32 (- dest src))
         cf (borrow-out 32 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sub.r/m64.r64 "REX.W + 29 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "SUB r/m64, r64") (:page "SUB") (:opsize 64)
+(definsn x86 sub.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000101001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 29 /r" :asm "SUB r/m64, r64" :page "SUB" :opsize 64)
   (psetq dest (wrap 64 (- dest src))
         cf (borrow-out 64 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 sub.r8.r/m8 "2A /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "SUB r8, r/m8") (:page "SUB") (:opsize 8)
+(definsn x86 sub.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000101010"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "2A /r" :asm "SUB r8, r/m8" :page "SUB" :opsize 8)
   (psetq dest (wrap 8 (- dest src))
         cf (borrow-out 8 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 8 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7)))
 
-(defx86 sub.r16.r/m16 "2B /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "SUB r16, r/m16") (:page "SUB") (:opsize 16)
+(definsn x86 sub.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000101011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "2B /r" :asm "SUB r16, r/m16" :page "SUB" :opsize 16)
   (psetq dest (wrap 16 (- dest src))
         cf (borrow-out 16 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 16 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15)))
 
-(defx86 sub.r32.r/m32 "2B /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "SUB r32, r/m32") (:page "SUB") (:opsize 32)
+(definsn x86 sub.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000101011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "2B /r" :asm "SUB r32, r/m32" :page "SUB" :opsize 32)
   (psetq dest (wrap 32 (- dest src))
         cf (borrow-out 32 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 32 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31)))
 
-(defx86 sub.r64.r/m64 "REX.W + 2B /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "SUB r64, r/m64") (:page "SUB") (:opsize 64)
+(definsn x86 sub.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000101011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 2B /r" :asm "SUB r64, r/m64" :page "SUB" :opsize 64)
   (psetq dest (wrap 64 (- dest src))
         cf (borrow-out 64 dest src)
         af (borrow-out 4 dest src)
         of (sub-overflow 64 dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63)))
 
-(defx86 swapgs "0F 01 F8"
-  ()
-  (:asm "SWAPGS") (:page "SWAPGS") (:opsize 32)
-  (:unread "the name CR4.FRED"))
+(definsn x86 swapgs "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "0F 01 F8" :asm "SWAPGS" :page "SWAPGS" :opsize 32
+   :unread "the name CR4.FRED"))
 
-(defx86 syscall "0F 05"
-  ()
-  (:asm "SYSCALL") (:page "SYSCALL") (:opsize 32)
-  (:unread "the name CR4.FRED"))
+(definsn x86 syscall "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100000101"
+  (:operands)
+  (:props :opcode "0F 05" :asm "SYSCALL" :page "SYSCALL" :opsize 32
+   :unread "the name CR4.FRED"))
 
-(defx86 sysenter "0F 34"
-  ()
-  (:asm "SYSENTER") (:page "SYSENTER") (:opsize 32)
-  (:unread "the name CR4.FRED"))
+(definsn x86 sysenter "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100110100"
+  (:operands)
+  (:props :opcode "0F 34" :asm "SYSENTER" :page "SYSENTER" :opsize 32
+   :unread "the name CR4.FRED"))
 
-(defx86 sysexit "0F 35"
-  ()
-  (:asm "SYSEXIT") (:page "SYSEXIT") (:opsize 32)
-  (:unread "the name CR4.FRED"))
+(definsn x86 sysexit "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100110101"
+  (:operands)
+  (:props :opcode "0F 35" :asm "SYSEXIT" :page "SYSEXIT" :opsize 32
+   :unread "the name CR4.FRED"))
 
-(defx86 sysexit~2 "REX.W + 0F 35"
-  ()
-  (:asm "SYSEXIT") (:page "SYSEXIT") (:opsize 64)
-  (:unread "the name CR4.FRED"))
+(definsn x86 sysexit~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000100110101"
+  (:operands)
+  (:props :opcode "REX.W + 0F 35" :asm "SYSEXIT" :page "SYSEXIT" :opsize 64
+   :unread "the name CR4.FRED"))
 
-(defx86 sysret "0F 07"
-  ()
-  (:asm "SYSRET") (:page "SYSRET") (:opsize 32)
-  (:unread "the name IA32_EFER.SCE"))
+(definsn x86 sysret "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100000111"
+  (:operands)
+  (:props :opcode "0F 07" :asm "SYSRET" :page "SYSRET" :opsize 32
+   :unread "the name IA32_EFER.SCE"))
 
-(defx86 sysret~2 "REX.W + 0F 07"
-  ()
-  (:asm "SYSRET") (:page "SYSRET") (:opsize 64)
-  (:unread "the name IA32_EFER.SCE"))
+(definsn x86 sysret~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000100000111"
+  (:operands)
+  (:props :opcode "REX.W + 0F 07" :asm "SYSRET" :page "SYSRET" :opsize 64
+   :unread "the name IA32_EFER.SCE"))
 
-(defx86 test.al.imm8 "A8 ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "TEST AL, imm8") (:page "TEST") (:opsize 8)
-  (:undefined af)
+(definsn x86 test.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000010101000"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "A8 ib" :asm "TEST AL, imm8" :page "TEST" :opsize 8
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 7))
@@ -7348,10 +7348,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.ax.imm16 "A9 iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "TEST AX, imm16") (:page "TEST") (:opsize 16)
-  (:undefined af)
+(definsn x86 test.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010010101001"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "A9 iw" :asm "TEST AX, imm16" :page "TEST" :opsize 16
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 15))
@@ -7363,10 +7363,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.eax.imm32 "A9 id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "TEST EAX, imm32") (:page "TEST") (:opsize 32)
-  (:undefined af)
+(definsn x86 test.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000010101001"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "A9 id" :asm "TEST EAX, imm32" :page "TEST" :opsize 32
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 31))
@@ -7378,10 +7378,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.rax.imm32 "REX.W + A9 id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "TEST RAX, imm32") (:page "TEST") (:opsize 64)
-  (:undefined af)
+(definsn x86 test.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000010101001"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + A9 id" :asm "TEST RAX, imm32" :page "TEST" :opsize 64
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 63))
@@ -7393,10 +7393,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m8.imm8 "F6 /0 ib"
-  ((dest :rm gpr 8 :r :mem 8) (src :imm imm 8 :r))
-  (:asm "TEST r/m8, imm8") (:page "TEST") (:opsize 8)
-  (:undefined af)
+(definsn x86 test.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001000010000000000011110110"
+  (:operands (dest :rm gpr 8 :r :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "F6 /0 ib" :asm "TEST r/m8, imm8" :page "TEST" :opsize 8
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 7))
@@ -7408,10 +7408,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m16.imm16 "F7 /0 iw"
-  ((dest :rm gpr 16 :r :mem 16) (src :imm imm 16 :r))
-  (:asm "TEST r/m16, imm16") (:page "TEST") (:opsize 16)
-  (:undefined af)
+(definsn x86 test.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010000010000000010011110111"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "F7 /0 iw" :asm "TEST r/m16, imm16" :page "TEST" :opsize 16
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 15))
@@ -7423,10 +7423,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m32.imm32 "F7 /0 id"
-  ((dest :rm gpr 32 :r :mem 32) (src :imm imm 32 :r))
-  (:asm "TEST r/m32, imm32") (:page "TEST") (:opsize 32)
-  (:undefined af)
+(definsn x86 test.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000010000000000011110111"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "F7 /0 id" :asm "TEST r/m32, imm32" :page "TEST" :opsize 32
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 31))
@@ -7438,10 +7438,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m64.imm32 "REX.W + F7 /0 id"
-  ((dest :rm gpr 64 :r :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "TEST r/m64, imm32") (:page "TEST") (:opsize 64)
-  (:undefined af)
+(definsn x86 test.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100000010000010000011110111"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + F7 /0 id" :asm "TEST r/m64, imm32" :page "TEST" :opsize 64
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 63))
@@ -7453,10 +7453,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m8.r8 "84 /r"
-  ((dest :rm gpr 8 :r :mem 8) (src :reg gpr 8 :r))
-  (:asm "TEST r/m8, r8") (:page "TEST") (:opsize 8)
-  (:undefined af)
+(definsn x86 test.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000010000100"
+  (:operands (dest :rm gpr 8 :r :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "84 /r" :asm "TEST r/m8, r8" :page "TEST" :opsize 8
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 7))
@@ -7468,10 +7468,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m16.r16 "85 /r"
-  ((dest :rm gpr 16 :r :mem 16) (src :reg gpr 16 :r))
-  (:asm "TEST r/m16, r16") (:page "TEST") (:opsize 16)
-  (:undefined af)
+(definsn x86 test.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010010000101"
+  (:operands (dest :rm gpr 16 :r :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "85 /r" :asm "TEST r/m16, r16" :page "TEST" :opsize 16
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 15))
@@ -7483,10 +7483,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m32.r32 "85 /r"
-  ((dest :rm gpr 32 :r :mem 32) (src :reg gpr 32 :r))
-  (:asm "TEST r/m32, r32") (:page "TEST") (:opsize 32)
-  (:undefined af)
+(definsn x86 test.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000010000101"
+  (:operands (dest :rm gpr 32 :r :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "85 /r" :asm "TEST r/m32, r32" :page "TEST" :opsize 32
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 31))
@@ -7498,10 +7498,10 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 test.r/m64.r64 "REX.W + 85 /r"
-  ((dest :rm gpr 64 :r :mem 64) (src :reg gpr 64 :r))
-  (:asm "TEST r/m64, r64") (:page "TEST") (:opsize 64)
-  (:undefined af)
+(definsn x86 test.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000010000101"
+  (:operands (dest :rm gpr 64 :r :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 85 /r" :asm "TEST r/m64, r64" :page "TEST" :opsize 64
+   :undefined (af))
   (let ((temp 0))
     (setq temp (logand dest src))
     (setq sf (bit-at temp 63))
@@ -7513,15 +7513,15 @@
     (setq of 0)
     (setq af (undefined 1))))
 
-(defx86 testui "F3 0F 01 ED"
-  ()
-  (:asm "TESTUI") (:page "TESTUI") (:opsize 32) (:cpuid :uintr)
-  (:unread "the name UIF"))
+(definsn x86 testui "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110110100000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 ED" :asm "TESTUI" :page "TESTUI" :opsize 32 :cpuid (:uintr)
+   :unread "the name UIF"))
 
-(defx86 tzcnt.r16.r/m16 "F3 0F BC /r"
-  ((dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
-  (:asm "TZCNT r16, r/m16") (:page "TZCNT") (:opsize 16) (:cpuid :bmi1)
-  (:undefined pf af sf of)
+(definsn x86 tzcnt.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000110110111100"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "F3 0F BC /r" :asm "TZCNT r16, r/m16" :page "TZCNT" :opsize 16 :cpuid (:bmi1)
+   :undefined (pf af sf of))
   (let ((temp 0))
     (setq dest 0)
     (setq temp (ctz 16 src))
@@ -7534,10 +7534,10 @@
         (setq zf 0))
     (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 tzcnt.r32.r/m32 "F3 0F BC /r"
-  ((dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
-  (:asm "TZCNT r32, r/m32") (:page "TZCNT") (:opsize 32) (:cpuid :bmi1)
-  (:undefined pf af sf of)
+(definsn x86 tzcnt.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000100110111100"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "F3 0F BC /r" :asm "TZCNT r32, r/m32" :page "TZCNT" :opsize 32 :cpuid (:bmi1)
+   :undefined (pf af sf of))
   (let ((temp 0))
     (setq dest 0)
     (setq temp (ctz 32 src))
@@ -7550,10 +7550,10 @@
         (setq zf 0))
     (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 tzcnt.r64.r/m64 "F3 REX.W 0F BC /r"
-  ((dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
-  (:asm "TZCNT r64, r/m64") (:page "TZCNT") (:opsize 64) (:cpuid :bmi1)
-  (:undefined pf af sf of)
+(definsn x86 tzcnt.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010100110111100"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "F3 REX.W 0F BC /r" :asm "TZCNT r64, r/m64" :page "TZCNT" :opsize 64 :cpuid (:bmi1)
+   :undefined (pf af sf of))
   (let ((temp 0))
     (setq dest 0)
     (setq temp (ctz 64 src))
@@ -7566,110 +7566,110 @@
         (setq zf 0))
     (setq pf (undefined 1) af (undefined 1) sf (undefined 1) of (undefined 1))))
 
-(defx86 ud01.r32.r/m32 "0F FF /r"
-  ((dest :reg gpr 32 :r) (src :rm gpr 32 :r :mem 32))
-  (:asm "UD01 r32, r/m32") (:page "UD") (:opsize 32)
+(definsn x86 ud01.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000111111111"
+  (:operands (dest :reg gpr 32 :r) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F FF /r" :asm "UD01 r32, r/m32" :page "UD" :opsize 32)
   (raise :illegal))
 
-(defx86 ud1.r32.r/m32 "0F B9 /r"
-  ((dest :reg gpr 32 :r) (src :rm gpr 32 :r :mem 32))
-  (:asm "UD1 r32, r/m32") (:page "UD") (:opsize 32)
+(definsn x86 ud1.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000110111001"
+  (:operands (dest :reg gpr 32 :r) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "0F B9 /r" :asm "UD1 r32, r/m32" :page "UD" :opsize 32)
   (raise :illegal))
 
-(defx86 ud2 "0F 0B"
-  ()
-  (:asm "UD2") (:page "UD") (:opsize 32)
+(definsn x86 ud2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100001011"
+  (:operands)
+  (:props :opcode "0F 0B" :asm "UD2" :page "UD" :opsize 32)
   (raise :illegal))
 
-(defx86 udb "D6"
-  ()
-  (:asm "UDB") (:page "UD") (:opsize 32)
+(definsn x86 udb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011010110"
+  (:operands)
+  (:props :opcode "D6" :asm "UDB" :page "UD" :opsize 32)
   (raise :illegal))
 
-(defx86 uiret "F3 0F 01 EC"
-  ()
-  (:asm "UIRET") (:page "UIRET") (:opsize 32) (:cpuid :uintr)
-  (:unread "a statement: Pop tempRIP"))
+(definsn x86 uiret "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110110000000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 EC" :asm "UIRET" :page "UIRET" :opsize 32 :cpuid (:uintr)
+   :unread "a statement: Pop tempRIP"))
 
-(defx86 m~5 "0F 00 /4"
-  ()
-  (:asm "M") (:page "VERR/VERW") (:opsize 32)
-  (:unread "a condition in words: SRC ( Offset ) > ( GDTR ( Limit"))
+(definsn x86 m~5 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000001010000000000100000000"
+  (:operands)
+  (:props :opcode "0F 00 /4" :asm "M" :page "VERR/VERW" :opsize 32
+   :unread "a condition in words: SRC ( Offset ) > ( GDTR ( Limit"))
 
-(defx86 m~6 "0F 00 /5"
-  ()
-  (:asm "M") (:page "VERR/VERW") (:opsize 32)
-  (:unread "a condition in words: SRC ( Offset ) > ( GDTR ( Limit"))
+(definsn x86 m~6 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000001100000000000100000000"
+  (:operands)
+  (:props :opcode "0F 00 /5" :asm "M" :page "VERR/VERW" :opsize 32
+   :unread "a condition in words: SRC ( Offset ) > ( GDTR ( Limit"))
 
-(defx86 wait "9B"
-  ()
-  (:asm "WAIT") (:page "WAIT/FWAIT") (:opsize 32))
+(definsn x86 wait "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010011011"
+  (:operands)
+  (:props :opcode "9B" :asm "WAIT" :page "WAIT/FWAIT" :opsize 32))
 
-(defx86 fwait "9B"
-  ()
-  (:asm "FWAIT") (:page "WAIT/FWAIT") (:opsize 32))
+(definsn x86 fwait "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000010011011"
+  (:operands)
+  (:props :opcode "9B" :asm "FWAIT" :page "WAIT/FWAIT" :opsize 32))
 
-(defx86 wbinvd "0F 09"
-  ()
-  (:asm "WBINVD") (:page "WBINVD") (:opsize 32)
-  (:unread "a statement: WriteBack"))
+(definsn x86 wbinvd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100001001"
+  (:operands)
+  (:props :opcode "0F 09" :asm "WBINVD" :page "WBINVD" :opsize 32
+   :unread "a statement: WriteBack"))
 
-(defx86 wbnoinvd "F3 0F 09"
-  ()
-  (:asm "WBNOINVD") (:page "WBNOINVD") (:opsize 32) (:cpuid :wbnoinvd)
-  (:unread "a statement: WriteBack"))
+(definsn x86 wbnoinvd "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000100100001001"
+  (:operands)
+  (:props :opcode "F3 0F 09" :asm "WBNOINVD" :page "WBNOINVD" :opsize 32 :cpuid (:wbnoinvd)
+   :unread "a statement: WriteBack"))
 
-(defx86 wrfsbase.r32 "F3 0F AE /2"
-  ((src :rm gpr 32 :r))
-  (:asm "WRFSBASE r32") (:page "WRFSBASE/WRGSBASE") (:opsize 32) (:cpuid :fsgsbase)
+(definsn x86 wrfsbase.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000000110000000100110101110"
+  (:operands (src :rm gpr 32 :r))
+  (:props :opcode "F3 0F AE /2" :asm "WRFSBASE r32" :page "WRFSBASE/WRGSBASE" :opsize 32 :cpuid (:fsgsbase))
   (setf (x86-fsbase cpu) src))
 
-(defx86 wrfsbase.r64 "F3 REX.W 0F AE /2"
-  ((src :rm gpr 64 :r))
-  (:asm "WRFSBASE r64") (:page "WRFSBASE/WRGSBASE") (:opsize 64) (:cpuid :fsgsbase)
+(definsn x86 wrfsbase.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000000110000010100110101110"
+  (:operands (src :rm gpr 64 :r))
+  (:props :opcode "F3 REX.W 0F AE /2" :asm "WRFSBASE r64" :page "WRFSBASE/WRGSBASE" :opsize 64 :cpuid (:fsgsbase))
   (setf (x86-fsbase cpu) src))
 
-(defx86 wrgsbase.r32 "F3 0F AE /3"
-  ((src :rm gpr 32 :r))
-  (:asm "WRGSBASE r32") (:page "WRFSBASE/WRGSBASE") (:opsize 32) (:cpuid :fsgsbase)
+(definsn x86 wrgsbase.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001000000000100110101110"
+  (:operands (src :rm gpr 32 :r))
+  (:props :opcode "F3 0F AE /3" :asm "WRGSBASE r32" :page "WRFSBASE/WRGSBASE" :opsize 32 :cpuid (:fsgsbase))
   (setf (x86-gsbase cpu) src))
 
-(defx86 wrgsbase.r64 "F3 REX.W 0F AE /3"
-  ((src :rm gpr 64 :r))
-  (:asm "WRGSBASE r64") (:page "WRFSBASE/WRGSBASE") (:opsize 64) (:cpuid :fsgsbase)
+(definsn x86 wrgsbase.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000010000000000000000000001000000010100110101110"
+  (:operands (src :rm gpr 64 :r))
+  (:props :opcode "F3 REX.W 0F AE /3" :asm "WRGSBASE r64" :page "WRFSBASE/WRGSBASE" :opsize 64 :cpuid (:fsgsbase))
   (setf (x86-gsbase cpu) src))
 
-(defx86 wrmsr "0F 30"
-  ()
-  (:asm "WRMSR") (:page "WRMSR") (:opsize 32)
-  (:unread "the name MSR"))
+(definsn x86 wrmsr "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000100110000"
+  (:operands)
+  (:props :opcode "0F 30" :asm "WRMSR" :page "WRMSR" :opsize 32
+   :unread "the name MSR"))
 
-(defx86 wrmsrlist "F3 0F 01 C6"
-  ()
-  (:asm "WRMSRLIST") (:page "WRMSRLIST") (:opsize 32) (:cpuid :msrlist)
-  (:unread "a condition in words: position of least significant bit set in RCX"))
+(definsn x86 wrmsrlist "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100011000000000000000000000100100000001"
+  (:operands)
+  (:props :opcode "F3 0F 01 C6" :asm "WRMSRLIST" :page "WRMSRLIST" :opsize 32 :cpuid (:msrlist)
+   :unread "a condition in words: position of least significant bit set in RCX"))
 
-(defx86 wrmsrns "NP 0F 01 C6"
-  ()
-  (:asm "WRMSRNS") (:page "WRMSRNS") (:opsize 32) (:cpuid :wrmsrns)
-  (:unread "a condition in words: implicit form"))
+(definsn x86 wrmsrns "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011100011000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 C6" :asm "WRMSRNS" :page "WRMSRNS" :opsize 32 :cpuid (:wrmsrns)
+   :unread "a condition in words: implicit form"))
 
-(defx86 wrpkru "NP 0F 01 EF"
-  ()
-  (:asm "WRPKRU") (:page "WRPKRU") (:opsize 32) (:cpuid :ospke)
+(definsn x86 wrpkru "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110111100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 EF" :asm "WRPKRU" :page "WRPKRU" :opsize 32 :cpuid (:ospke))
   (let ((pkru 0))
     (if (and (= (wrap 32 rcx) 0) (= (wrap 32 rdx) 0))
         (setq pkru (wrap 32 rax))
         (raise :protection))))
 
-(defx86 xabort.imm8 "C6 F8 ib"
-  ((src :imm imm 8 :r :sext 32))
-  (:asm "XABORT imm8") (:page "XABORT") (:opsize 32) (:cpuid :rtm)
-  (:unread "the name RTM_ACTIVE"))
+(definsn x86 xabort.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011111100000000001000000000000000011000110"
+  (:operands (src :imm imm 8 :r :sext 32))
+  (:props :opcode "C6 F8 ib" :asm "XABORT imm8" :page "XABORT" :opsize 32 :cpuid (:rtm)
+   :unread "the name RTM_ACTIVE"))
 
-(defx86 xadd.r/m8.r8 "0F C0 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :rw))
-  (:asm "XADD r/m8, r8") (:page "XADD") (:opsize 8)
+(definsn x86 xadd.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000111000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :rw))
+  (:props :opcode "0F C0 /r" :asm "XADD r/m8, r8" :page "XADD" :opsize 8)
   (let ((temp 0))
     (psetq temp (+ src dest)
           cf (carry-out 8 src dest)
@@ -7679,9 +7679,9 @@
     (setq dest (wrap 8 temp))
     (setq pf (even-parity 8 (wrap 8 temp)) zf (b2i (= (wrap 8 temp) 0)) sf (bit-at (wrap 8 temp) 7))))
 
-(defx86 xadd.r/m16.r16 "0F C1 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :rw))
-  (:asm "XADD r/m16, r16") (:page "XADD") (:opsize 16)
+(definsn x86 xadd.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010111000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :rw))
+  (:props :opcode "0F C1 /r" :asm "XADD r/m16, r16" :page "XADD" :opsize 16)
   (let ((temp 0))
     (psetq temp (+ src dest)
           cf (carry-out 16 src dest)
@@ -7691,9 +7691,9 @@
     (setq dest (wrap 16 temp))
     (setq pf (even-parity 8 (wrap 16 temp)) zf (b2i (= (wrap 16 temp) 0)) sf (bit-at (wrap 16 temp) 15))))
 
-(defx86 xadd.r/m32.r32 "0F C1 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :rw))
-  (:asm "XADD r/m32, r32") (:page "XADD") (:opsize 32)
+(definsn x86 xadd.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000111000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :rw))
+  (:props :opcode "0F C1 /r" :asm "XADD r/m32, r32" :page "XADD" :opsize 32)
   (let ((temp 0))
     (psetq temp (+ src dest)
           cf (carry-out 32 src dest)
@@ -7703,9 +7703,9 @@
     (setq dest (wrap 32 temp))
     (setq pf (even-parity 8 (wrap 32 temp)) zf (b2i (= (wrap 32 temp) 0)) sf (bit-at (wrap 32 temp) 31))))
 
-(defx86 xadd.r/m64.r64 "REX.W + 0F C1 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :rw))
-  (:asm "XADD r/m64, r64") (:page "XADD") (:opsize 64)
+(definsn x86 xadd.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000111000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :rw))
+  (:props :opcode "REX.W + 0F C1 /r" :asm "XADD r/m64, r64" :page "XADD" :opsize 64)
   (let ((temp 0))
     (psetq temp (+ src dest)
           cf (carry-out 64 src dest)
@@ -7715,391 +7715,391 @@
     (setq dest (wrap 64 temp))
     (setq pf (even-parity 8 (wrap 64 temp)) zf (b2i (= (wrap 64 temp) 0)) sf (bit-at (wrap 64 temp) 63))))
 
-(defx86 xchg.ax.r16 "90+rw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :opreg gpr 16 :rw))
-  (:asm "XCHG AX, r16") (:page "XCHG") (:opsize 16)
+(definsn x86 xchg.ax.r16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000010010010000"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :opreg gpr 16 :rw))
+  (:props :opcode "90+rw" :asm "XCHG AX, r16" :page "XCHG" :opsize 16)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r16.ax "90+rw"
-  ((dest :opreg gpr 16 :rw) (src :fixed gpr 16 :rw :fixed 0))
-  (:asm "XCHG r16, AX") (:page "XCHG") (:opsize 16)
+(definsn x86 xchg.r16.ax "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000010010010000"
+  (:operands (dest :opreg gpr 16 :rw) (src :fixed gpr 16 :rw :fixed 0))
+  (:props :opcode "90+rw" :asm "XCHG r16, AX" :page "XCHG" :opsize 16)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.eax.r32 "90+rd"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :opreg gpr 32 :rw))
-  (:asm "XCHG EAX, r32") (:page "XCHG") (:opsize 32)
+(definsn x86 xchg.eax.r32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000000010010000"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :opreg gpr 32 :rw))
+  (:props :opcode "90+rd" :asm "XCHG EAX, r32" :page "XCHG" :opsize 32)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.rax.r64 "REX.W + 90+rd"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :opreg gpr 64 :rw))
-  (:asm "XCHG RAX, r64") (:page "XCHG") (:opsize 64)
+(definsn x86 xchg.rax.r64 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000010000010010000"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :opreg gpr 64 :rw))
+  (:props :opcode "REX.W + 90+rd" :asm "XCHG RAX, r64" :page "XCHG" :opsize 64)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r32.eax "90+rd"
-  ((dest :opreg gpr 32 :rw) (src :fixed gpr 32 :rw :fixed 0))
-  (:asm "XCHG r32, EAX") (:page "XCHG") (:opsize 32)
+(definsn x86 xchg.r32.eax "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000000000010010000"
+  (:operands (dest :opreg gpr 32 :rw) (src :fixed gpr 32 :rw :fixed 0))
+  (:props :opcode "90+rd" :asm "XCHG r32, EAX" :page "XCHG" :opsize 32)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r64.rax "REX.W + 90+rd"
-  ((dest :opreg gpr 64 :rw) (src :fixed gpr 64 :rw :fixed 0))
-  (:asm "XCHG r64, RAX") (:page "XCHG") (:opsize 64)
+(definsn x86 xchg.r64.rax "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000000100000000010000010010000"
+  (:operands (dest :opreg gpr 64 :rw) (src :fixed gpr 64 :rw :fixed 0))
+  (:props :opcode "REX.W + 90+rd" :asm "XCHG r64, RAX" :page "XCHG" :opsize 64)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r/m8.r8 "86 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :rw))
-  (:asm "XCHG r/m8 , r8") (:page "XCHG") (:opsize 8)
+(definsn x86 xchg.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000010000110"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :rw))
+  (:props :opcode "86 /r" :asm "XCHG r/m8 , r8" :page "XCHG" :opsize 8)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r8.r/m8 "86 /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :rw :mem 8))
-  (:asm "XCHG r8, r/m8") (:page "XCHG") (:opsize 8)
+(definsn x86 xchg.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000010000110"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :rw :mem 8))
+  (:props :opcode "86 /r" :asm "XCHG r8, r/m8" :page "XCHG" :opsize 8)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r/m16.r16 "87 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :rw))
-  (:asm "XCHG r/m16, r16") (:page "XCHG") (:opsize 16)
+(definsn x86 xchg.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010010000111"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :rw))
+  (:props :opcode "87 /r" :asm "XCHG r/m16, r16" :page "XCHG" :opsize 16)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r16.r/m16 "87 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :rw :mem 16))
-  (:asm "XCHG r16, r/m16") (:page "XCHG") (:opsize 16)
+(definsn x86 xchg.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010010000111"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :rw :mem 16))
+  (:props :opcode "87 /r" :asm "XCHG r16, r/m16" :page "XCHG" :opsize 16)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r/m32.r32 "87 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :rw))
-  (:asm "XCHG r/m32, r32") (:page "XCHG") (:opsize 32)
+(definsn x86 xchg.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000010000111"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :rw))
+  (:props :opcode "87 /r" :asm "XCHG r/m32, r32" :page "XCHG" :opsize 32)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r/m64.r64 "REX.W + 87 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :rw))
-  (:asm "XCHG r/m64, r64") (:page "XCHG") (:opsize 64)
+(definsn x86 xchg.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000010000111"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :rw))
+  (:props :opcode "REX.W + 87 /r" :asm "XCHG r/m64, r64" :page "XCHG" :opsize 64)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r32.r/m32 "87 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :rw :mem 32))
-  (:asm "XCHG r32, r/m32") (:page "XCHG") (:opsize 32)
+(definsn x86 xchg.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000010000111"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :rw :mem 32))
+  (:props :opcode "87 /r" :asm "XCHG r32, r/m32" :page "XCHG" :opsize 32)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xchg.r64.r/m64 "REX.W + 87 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :rw :mem 64))
-  (:asm "XCHG r64, r/m64") (:page "XCHG") (:opsize 64)
+(definsn x86 xchg.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000010000111"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :rw :mem 64))
+  (:props :opcode "REX.W + 87 /r" :asm "XCHG r64, r/m64" :page "XCHG" :opsize 64)
   (let ((temp 0))
     (setq temp dest)
     (setq dest src)
     (setq src temp)))
 
-(defx86 xend "NP 0F 01 D5"
-  ()
-  (:asm "XEND") (:page "XEND") (:opsize 32) (:cpuid :rtm)
-  (:unread "the name RTM_ACTIVE"))
+(definsn x86 xend "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101010100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 D5" :asm "XEND" :page "XEND" :opsize 32 :cpuid (:rtm)
+   :unread "the name RTM_ACTIVE"))
 
-(defx86 xgetbv "NP 0F 01 D0"
-  ()
-  (:asm "XGETBV") (:page "XGETBV") (:opsize 32)
+(definsn x86 xgetbv "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101000000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 D0" :asm "XGETBV" :page "XGETBV" :opsize 32)
   (psetq rax (wrap 32 (x86-xcr cpu (wrap 32 rcx))) rdx (wrap 32 (ash (x86-xcr cpu (wrap 32 rcx)) -32))))
 
-(defx86 xlatb "D7"
-  ()
-  (:asm "XLATB") (:page "XLAT/XLATB") (:opsize 32)
+(definsn x86 xlatb "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000000000011010111"
+  (:operands)
+  (:props :opcode "D7" :asm "XLATB" :page "XLAT/XLATB" :opsize 32)
   (setq rax (dpb (mem 8 (+ rbx (wrap 8 rax))) (byte 8 0) rax)))
 
-(defx86 xlatb~2 "REX.W + D7"
-  ()
-  (:asm "XLATB") (:page "XLAT/XLATB") (:opsize 64)
+(definsn x86 xlatb~2 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000000000000000010000011010111"
+  (:operands)
+  (:props :opcode "REX.W + D7" :asm "XLATB" :page "XLAT/XLATB" :opsize 64)
   (setq rax (dpb (mem 8 (+ rbx (wrap 8 rax))) (byte 8 0) rax)))
 
-(defx86 xor.al.imm8 "34 ib"
-  ((dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
-  (:asm "XOR AL, imm8") (:page "XOR") (:opsize 8)
-  (:undefined af)
+(definsn x86 xor.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000110100"
+  (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
+  (:props :opcode "34 ib" :asm "XOR AL, imm8" :page "XOR" :opsize 8
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.ax.imm16 "35 iw"
-  ((dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
-  (:asm "XOR AX, imm16") (:page "XOR") (:opsize 16)
-  (:undefined af)
+(definsn x86 xor.ax.imm16 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000010000000000000010000110101"
+  (:operands (dest :fixed gpr 16 :rw :fixed 0) (src :imm imm 16 :r))
+  (:props :opcode "35 iw" :asm "XOR AX, imm16" :page "XOR" :opsize 16
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.eax.imm32 "35 id"
-  ((dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
-  (:asm "XOR EAX, imm32") (:page "XOR") (:opsize 32)
-  (:undefined af)
+(definsn x86 xor.eax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000000110101"
+  (:operands (dest :fixed gpr 32 :rw :fixed 0) (src :imm imm 32 :r))
+  (:props :opcode "35 id" :asm "XOR EAX, imm32" :page "XOR" :opsize 32
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.rax.imm32 "REX.W + 35 id"
-  ((dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
-  (:asm "XOR RAX, imm32") (:page "XOR") (:opsize 64)
-  (:undefined af)
+(definsn x86 xor.rax.imm32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000010000000110101"
+  (:operands (dest :fixed gpr 64 :rw :fixed 0) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 35 id" :asm "XOR RAX, imm32" :page "XOR" :opsize 64
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m8.imm8 "80 /6 ib"
-  ((dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
-  (:asm "XOR r/m8 , imm8") (:page "XOR") (:opsize 8)
-  (:undefined af)
+(definsn x86 xor.r/m8.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000100000000000000001001110000000000010000000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :imm imm 8 :r))
+  (:props :opcode "80 /6 ib" :asm "XOR r/m8 , imm8" :page "XOR" :opsize 8
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m16.imm16 "81 /6 iw"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
-  (:asm "XOR r/m16, imm16") (:page "XOR") (:opsize 16)
-  (:undefined af)
+(definsn x86 xor.r/m16.imm16 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000010001110000000010010000001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 16 :r))
+  (:props :opcode "81 /6 iw" :asm "XOR r/m16, imm16" :page "XOR" :opsize 16
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m32.imm32 "81 /6 id"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
-  (:asm "XOR r/m32, imm32") (:page "XOR") (:opsize 32)
-  (:undefined af)
+(definsn x86 xor.r/m32.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001110000000000010000001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 32 :r))
+  (:props :opcode "81 /6 id" :asm "XOR r/m32, imm32" :page "XOR" :opsize 32
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m64.imm32 "REX.W + 81 /6 id"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
-  (:asm "XOR r/m64, imm32") (:page "XOR") (:opsize 64)
-  (:undefined af)
+(definsn x86 xor.r/m64.imm32 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000100001110000010000010000001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 32 :r :sext 64))
+  (:props :opcode "REX.W + 81 /6 id" :asm "XOR r/m64, imm32" :page "XOR" :opsize 64
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m16.imm8 "83 /6 ib"
-  ((dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
-  (:asm "XOR r/m16, imm8") (:page "XOR") (:opsize 16)
-  (:undefined af)
+(definsn x86 xor.r/m16.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001110000000010010000011"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :imm imm 8 :r :sext 16))
+  (:props :opcode "83 /6 ib" :asm "XOR r/m16, imm8" :page "XOR" :opsize 16
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m32.imm8 "83 /6 ib"
-  ((dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
-  (:asm "XOR r/m32, imm8") (:page "XOR") (:opsize 32)
-  (:undefined af)
+(definsn x86 xor.r/m32.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001110000000000010000011"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :imm imm 8 :r :sext 32))
+  (:props :opcode "83 /6 ib" :asm "XOR r/m32, imm8" :page "XOR" :opsize 32
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m64.imm8 "REX.W + 83 /6 ib"
-  ((dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
-  (:asm "XOR r/m64, imm8") (:page "XOR") (:opsize 64)
-  (:undefined af)
+(definsn x86 xor.r/m64.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001000000000000000000000000000001001110000010000010000011"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :imm imm 8 :r :sext 64))
+  (:props :opcode "REX.W + 83 /6 ib" :asm "XOR r/m64, imm8" :page "XOR" :opsize 64
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m8.r8 "30 /r"
-  ((dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
-  (:asm "XOR r/m8, r8") (:page "XOR") (:opsize 8)
-  (:undefined af)
+(definsn x86 xor.r/m8.r8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000110000"
+  (:operands (dest :rm gpr 8 :rw :mem 8) (src :reg gpr 8 :r))
+  (:props :opcode "30 /r" :asm "XOR r/m8, r8" :page "XOR" :opsize 8
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m16.r16 "31 /r"
-  ((dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
-  (:asm "XOR r/m16, r16") (:page "XOR") (:opsize 16)
-  (:undefined af)
+(definsn x86 xor.r/m16.r16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000110001"
+  (:operands (dest :rm gpr 16 :rw :mem 16) (src :reg gpr 16 :r))
+  (:props :opcode "31 /r" :asm "XOR r/m16, r16" :page "XOR" :opsize 16
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m32.r32 "31 /r"
-  ((dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
-  (:asm "XOR r/m32, r32") (:page "XOR") (:opsize 32)
-  (:undefined af)
+(definsn x86 xor.r/m32.r32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000110001"
+  (:operands (dest :rm gpr 32 :rw :mem 32) (src :reg gpr 32 :r))
+  (:props :opcode "31 /r" :asm "XOR r/m32, r32" :page "XOR" :opsize 32
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r/m64.r64 "REX.W + 31 /r"
-  ((dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
-  (:asm "XOR r/m64, r64") (:page "XOR") (:opsize 64)
-  (:undefined af)
+(definsn x86 xor.r/m64.r64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000110001"
+  (:operands (dest :rm gpr 64 :rw :mem 64) (src :reg gpr 64 :r))
+  (:props :opcode "REX.W + 31 /r" :asm "XOR r/m64, r64" :page "XOR" :opsize 64
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r8.r/m8 "32 /r"
-  ((dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
-  (:asm "XOR r8, r/m8") (:page "XOR") (:opsize 8)
-  (:undefined af)
+(definsn x86 xor.r8.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000000000000110010"
+  (:operands (dest :reg gpr 8 :rw) (src :rm gpr 8 :r :mem 8))
+  (:props :opcode "32 /r" :asm "XOR r8, r/m8" :page "XOR" :opsize 8
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 7))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r16.r/m16 "33 /r"
-  ((dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
-  (:asm "XOR r16, r/m16") (:page "XOR") (:opsize 16)
-  (:undefined af)
+(definsn x86 xor.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010000110011"
+  (:operands (dest :reg gpr 16 :rw) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "33 /r" :asm "XOR r16, r/m16" :page "XOR" :opsize 16
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 15))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r32.r/m32 "33 /r"
-  ((dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:asm "XOR r32, r/m32") (:page "XOR") (:opsize 32)
-  (:undefined af)
+(definsn x86 xor.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000110011"
+  (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
+  (:props :opcode "33 /r" :asm "XOR r32, r/m32" :page "XOR" :opsize 32
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 31))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xor.r64.r/m64 "REX.W + 33 /r"
-  ((dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:asm "XOR r64, r/m64") (:page "XOR") (:opsize 64)
-  (:undefined af)
+(definsn x86 xor.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000110011"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "REX.W + 33 /r" :asm "XOR r64, r/m64" :page "XOR" :opsize 64
+   :undefined (af))
   (setq dest (logxor dest src))
   (setq pf (even-parity 8 dest) zf (b2i (= dest 0)) sf (bit-at dest 63))
   (setq cf 0 of 0)
   (setq af (undefined 1)))
 
-(defx86 xresldtrk "F2 0F 01 E9"
-  ()
-  (:asm "XRESLDTRK") (:page "XRESLDTRK") (:opsize 32) (:cpuid :tsxldtrk)
-  (:unread "the name RTM_ACTIVE"))
+(definsn x86 xresldtrk "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100100000000000000000001000100000001"
+  (:operands)
+  (:props :opcode "F2 0F 01 E9" :asm "XRESLDTRK" :page "XRESLDTRK" :opsize 32 :cpuid (:tsxldtrk)
+   :unread "the name RTM_ACTIVE"))
 
-(defx86 xrstor.mem "NP 0F AE /5"
-  ((src :rm mem 64 :r :mem 8))
-  (:asm "XRSTOR mem") (:page "XRSTOR") (:opsize 32) (:cpuid :xsave)
-  (:unread "the name XCR0"))
+(definsn x86 xrstor.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001100000000000110101110"
+  (:operands (src :rm mem 64 :r :mem 8))
+  (:props :opcode "NP 0F AE /5" :asm "XRSTOR mem" :page "XRSTOR" :opsize 32 :cpuid (:xsave)
+   :unread "the name XCR0"))
 
-(defx86 xrstor64.mem "NP REX.W + 0F AE /5"
-  ((src :rm mem 64 :r :mem 8))
-  (:asm "XRSTOR64 mem") (:page "XRSTOR") (:opsize 64) (:cpuid :xsave)
-  (:unread "the name XCR0"))
+(definsn x86 xrstor64.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001100000010000110101110"
+  (:operands (src :rm mem 64 :r :mem 8))
+  (:props :opcode "NP REX.W + 0F AE /5" :asm "XRSTOR64 mem" :page "XRSTOR" :opsize 64 :cpuid (:xsave)
+   :unread "the name XCR0"))
 
-(defx86 xrstors.mem "NP 0F C7 /3"
-  ((src :rm mem 64 :r :mem 8))
-  (:asm "XRSTORS mem") (:page "XRSTORS") (:opsize 32) (:cpuid :xss)
-  (:unread "the name XCR0"))
+(definsn x86 xrstors.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001000000000000111000111"
+  (:operands (src :rm mem 64 :r :mem 8))
+  (:props :opcode "NP 0F C7 /3" :asm "XRSTORS mem" :page "XRSTORS" :opsize 32 :cpuid (:xss)
+   :unread "the name XCR0"))
 
-(defx86 xrstors64.mem "NP REX.W + 0F C7 /3"
-  ((src :rm mem 64 :r :mem 8))
-  (:asm "XRSTORS64 mem") (:page "XRSTORS") (:opsize 64) (:cpuid :xss)
-  (:unread "the name XCR0"))
+(definsn x86 xrstors64.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001000000010000111000111"
+  (:operands (src :rm mem 64 :r :mem 8))
+  (:props :opcode "NP REX.W + 0F C7 /3" :asm "XRSTORS64 mem" :page "XRSTORS" :opsize 64 :cpuid (:xss)
+   :unread "the name XCR0"))
 
-(defx86 xsave.mem "NP 0F AE /4"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "XSAVE mem") (:page "XSAVE") (:opsize 32) (:cpuid :xsave)
-  (:unread "the name XCR0"))
+(definsn x86 xsave.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001010000000000110101110"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "NP 0F AE /4" :asm "XSAVE mem" :page "XSAVE" :opsize 32 :cpuid (:xsave)
+   :unread "the name XCR0"))
 
-(defx86 xsave64.mem "NP REX.W + 0F AE /4"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "XSAVE64 mem") (:page "XSAVE") (:opsize 64) (:cpuid :xsave)
-  (:unread "the name XCR0"))
+(definsn x86 xsave64.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001010000010000110101110"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "NP REX.W + 0F AE /4" :asm "XSAVE64 mem" :page "XSAVE" :opsize 64 :cpuid (:xsave)
+   :unread "the name XCR0"))
 
-(defx86 xsavec.mem "NP 0F C7 /4"
-  ((dest :rm mem 64 :w :mem 8))
-  (:asm "XSAVEC mem") (:page "XSAVEC") (:opsize 32) (:cpuid :xsavec)
-  (:unread "the name XCR0"))
+(definsn x86 xsavec.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001010000000000111000111"
+  (:operands (dest :rm mem 64 :w :mem 8))
+  (:props :opcode "NP 0F C7 /4" :asm "XSAVEC mem" :page "XSAVEC" :opsize 32 :cpuid (:xsavec)
+   :unread "the name XCR0"))
 
-(defx86 xsavec64.mem "NP REX.W + 0F C7 /4"
-  ((dest :rm mem 64 :w :mem 8))
-  (:asm "XSAVEC64 mem") (:page "XSAVEC") (:opsize 64) (:cpuid :xsavec)
-  (:unread "the name XCR0"))
+(definsn x86 xsavec64.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001010000010000111000111"
+  (:operands (dest :rm mem 64 :w :mem 8))
+  (:props :opcode "NP REX.W + 0F C7 /4" :asm "XSAVEC64 mem" :page "XSAVEC" :opsize 64 :cpuid (:xsavec)
+   :unread "the name XCR0"))
 
-(defx86 xsaveopt.mem "NP 0F AE /6"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "XSAVEOPT mem") (:page "XSAVEOPT") (:opsize 32) (:cpuid :xsaveopt)
-  (:unread "the name XCR0"))
+(definsn x86 xsaveopt.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000000000110101110"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "NP 0F AE /6" :asm "XSAVEOPT mem" :page "XSAVEOPT" :opsize 32 :cpuid (:xsaveopt)
+   :unread "the name XCR0"))
 
-(defx86 xsaveopt64.mem "NP REX.W + 0F AE /6"
-  ((dest :rm mem 64 :rw :mem 8))
-  (:asm "XSAVEOPT64 mem") (:page "XSAVEOPT") (:opsize 64) (:cpuid :xsaveopt)
-  (:unread "the name XCR0"))
+(definsn x86 xsaveopt64.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001110000010000110101110"
+  (:operands (dest :rm mem 64 :rw :mem 8))
+  (:props :opcode "NP REX.W + 0F AE /6" :asm "XSAVEOPT64 mem" :page "XSAVEOPT" :opsize 64 :cpuid (:xsaveopt)
+   :unread "the name XCR0"))
 
-(defx86 xsaves.mem "NP 0F C7 /5"
-  ((dest :rm mem 64 :w :mem 8))
-  (:asm "XSAVES mem") (:page "XSAVES") (:opsize 32) (:cpuid :xss)
-  (:unread "the name XCR0"))
+(definsn x86 xsaves.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001100000000000111000111"
+  (:operands (dest :rm mem 64 :w :mem 8))
+  (:props :opcode "NP 0F C7 /5" :asm "XSAVES mem" :page "XSAVES" :opsize 32 :cpuid (:xss)
+   :unread "the name XCR0"))
 
-(defx86 xsaves64.mem "NP REX.W + 0F C7 /5"
-  ((dest :rm mem 64 :w :mem 8))
-  (:asm "XSAVES64 mem") (:page "XSAVES") (:opsize 64) (:cpuid :xss)
-  (:unread "the name XCR0"))
+(definsn x86 xsaves64.mem "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000001100000010000111000111"
+  (:operands (dest :rm mem 64 :w :mem 8))
+  (:props :opcode "NP REX.W + 0F C7 /5" :asm "XSAVES64 mem" :page "XSAVES" :opsize 64 :cpuid (:xss)
+   :unread "the name XCR0"))
 
-(defx86 xsetbv "NP 0F 01 D1"
-  ()
-  (:asm "XSETBV") (:page "XSETBV") (:opsize 32)
-  (:unread "the name XCR"))
+(definsn x86 xsetbv "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101000100000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 D1" :asm "XSETBV" :page "XSETBV" :opsize 32
+   :unread "the name XCR"))
 
-(defx86 xsusldtrk "F2 0F 01 E8"
-  ()
-  (:asm "XSUSLDTRK") (:page "XSUSLDTRK") (:opsize 32) (:cpuid :tsxldtrk)
-  (:unread "the name RTM_ACTIVE"))
+(definsn x86 xsusldtrk "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011110100000000000000000000001000100000001"
+  (:operands)
+  (:props :opcode "F2 0F 01 E8" :asm "XSUSLDTRK" :page "XSUSLDTRK" :opsize 32 :cpuid (:tsxldtrk)
+   :unread "the name RTM_ACTIVE"))
 
-(defx86 xtest "NP 0F 01 D6"
-  ()
-  (:asm "XTEST") (:page "XTEST") (:opsize 32) (:cpuid :hle :rtm)
-  (:unread "the name RTM_ACTIVE"))
+(definsn x86 xtest "imm:64 vvvv:5 rm:5 reg:5 000000000000000000011101011000000000000000000000000100000001"
+  (:operands)
+  (:props :opcode "NP 0F 01 D6" :asm "XTEST" :page "XTEST" :opsize 32 :cpuid (:hle :rtm)
+   :unread "the name RTM_ACTIVE"))
 
-(defx86 prefetchwt1.m8 "0F 0D /2"
-  ((src :rm mem 8 :r :mem 8))
-  (:asm "PREFETCHWT1 m8") (:page "PREFETCHWT1") (:opsize 32) (:cpuid :prefetchwt1))
+(definsn x86 prefetchwt1.m8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000110000000000100001101"
+  (:operands (src :rm mem 8 :r :mem 8))
+  (:props :opcode "0F 0D /2" :asm "PREFETCHWT1 m8" :page "PREFETCHWT1" :opsize 32 :cpuid (:prefetchwt1)))
 
 ;;; 876 forms: 726 with semantics, 150 unread

@@ -3818,20 +3818,20 @@ const char* sd_semantics(Form* f, Buf* out, Buf* attrs) {
     any = 0;
     for (k = 0; k < NFLAG; ++k)
         if ((c->cls[k] == 'U' || c->undefined[k]) && !(c->op_sets[k] && !c->undefined[k] && c->cls[k] != 'U')) {
-            buf_str(attrs, any ? " " : "\n  (:undefined ");
+            buf_str(attrs, any ? " " : "\n   :undefined (");
             buf_str(attrs, k_lflags[k]);
             any = 1;
         }
     if (c->undef_names[0]) {
-        buf_str(attrs, any ? "" : "\n  (:undefined");
-        buf_str(attrs, c->undef_names);
+        buf_str(attrs, any ? c->undef_names : "\n   :undefined (");
+        if (!any) buf_str(attrs, c->undef_names + 1);
         any = 1;
     }
     if (any) buf_str(attrs, ")");
     any = 0;
     for (k = 0; k < NFLAG; ++k)
         if (!c->op_sets[k] && ((c->cls[k] == '?') || (c->cls[k] == 'R' && !c->result_done[k]))) {
-            buf_str(attrs, any ? " " : "\n  (:flags-unread ");
+            buf_str(attrs, any ? " " : "\n   :flags-unread (");
             buf_str(attrs, k_lflags[k]);
             any = 1;
         }

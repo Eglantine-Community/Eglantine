@@ -1,0 +1,3 @@
+ADD r/m64, r64 with REX.W's bit clear in its word:
+ctil: <src>/src/isa/x86/defx86.lisp:<line>: x86 ADD.R/M64.R64~W: the word "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000000000001" is not "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000000000001", the one of its opcode column "REX.W + 01 /r": (ERROR "~(~A~) ~A: the word ~S is not ~S, the one of its opcode column ~S" (X86-MODE-KEY MODE) NAME ENCODING (X86-WORD-ENCODING WORD) OPCODE)
+[exit 1]

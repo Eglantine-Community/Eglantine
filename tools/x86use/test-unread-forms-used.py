@@ -16,15 +16,16 @@ sys.dont_write_bytecode = True  # the source tree stays as it is
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCAN = os.path.join(HERE, "unread-forms-used.py")
 
-GEN = """(defx86 vpaddd.xmm.xmm.xmm/m128 "VEX.128.66.0F.WIG FE /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
-  (:asm "VPADDD xmm1, xmm2, xmm3/m128") (:page "PADDB/PADDW/PADDD/PADDQ") (:vlen 128) (:cpuid :avx)
+# gen/'s forms as sdmgen writes them: DEFINSNs of the ISA x86, an unread one's why in its (:props ...)
+GEN = """(definsn x86 vpaddd.xmm.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 010010010000001000000000000000000000010010010100000111111110"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128))
+  (:props :opcode "VEX.128.66.0F.WIG FE /r" :asm "VPADDD xmm1, xmm2, xmm3/m128" :page "PADDB/PADDW/PADDD/PADDQ" :vlen 128 :cpuid (:avx))
   (setq dest (x86-lanes 32 4 (+ src1 src2))))
 
-(defx86 vpmaskmovd.xmm.xmm.m128 "VEX.128.66.0F38.W0 8C /r"
-  ((dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 128 :r :mem 128))
-  (:asm "VPMASKMOVD xmm1, xmm2, m128") (:page "VPMASKMOV") (:vlen 128) (:cpuid :avx2)
-  (:unread "the reason this test gives"))
+(definsn x86 vpmaskmovd.xmm.xmm.m128 "imm:64 vvvv:5 rm:5 reg:5 010000010000000001000000000000000000010010010100001010001100"
+  (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm mem 128 :r :mem 128))
+  (:props :opcode "VEX.128.66.0F38.W0 8C /r" :asm "VPMASKMOVD xmm1, xmm2, m128" :page "VPMASKMOV" :vlen 128 :cpuid (:avx2)
+   :unread "the reason this test gives"))
 """
 AGAIN = """;; the form defined again outside gen/, read
 (defx86 vpmaskmovd.xmm.xmm.m128 "VEX.128.66.0F38.W0 8C /r"

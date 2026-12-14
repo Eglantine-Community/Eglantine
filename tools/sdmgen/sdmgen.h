@@ -4,7 +4,8 @@
    pages.c cuts the instruction pages out of `pdftotext -layout` text, with the override pages (the .sdm files of tools/sdmgen/sdm)
    in place of what the manual gets wrong; code.c parses an Operation section's pseudocode; forms.c reads each opcode
    table row into an instruction form (encoding and operands); lisp.c transliterates the pseudocode of each form into
-   the core vocabulary (docs/lisp.md) and writes the defx86 forms (src/isa/x86/README.md).
+   the core vocabulary (docs/lisp.md); enc.c gives each form's encoding word; main.c writes the forms as DEFINSNs of
+   the ISA x86 or i386 (src/isa/x86/README.md).
 
    pages.c and code.c are ported from ScarletNX's tools/sailgen (sdm.c, sdm_code.c; GPL-3.0-or-later, same author),
    which ported vibe86's tools/sdm/extract.py and tools/ucc/sdm.py. */
@@ -196,5 +197,11 @@ void sd_forms(const Pages* pages, Forms* out);
 /* the semantics of form f as a Lisp body into out; NULL, or why it can't be read (the body then unwritten) */
 const char* sd_semantics(Form* f, Buf* out, Buf* attrs);
 void sd_set_pages(const Pages* p); /* the pages whose procedures any page may call */
+
+/* ---- enc.c ---- */
+
+/* form f's encoding word (src/isa/x86/defx86.lisp's X86-ENCODING) into out, addr the address size (a moffs
+   operand's bits); 1, said, when its opcode column has a word that function refuses */
+int sd_encoding(const Form* f, int addr, XU64* out);
 
 #endif

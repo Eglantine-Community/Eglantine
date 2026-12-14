@@ -26,7 +26,10 @@
 ;;;; bytes. ISA-ENCODE gives the word; ISA-ENCODE-UNITS gives the units in
 ;;;; memory, by the ISA's :encoder (a function of the instruction and its
 ;;;; word), else the word's units in the ISA's order (a fixed-width ISA's
-;;;; one word).
+;;;; one word). An ISA whose instructions are built by machinery of its own
+;;;; (x86's forms, src/isa/x86/defx86.lisp) names it as (defisa ... :definer
+;;;; FN): its DEFINSN is (FN name encoding options body), the options the
+;;;; leading keyword lists as written.
 ;;;;
 ;;;; The body is the instruction's semantics in the static runtime subset (see
 ;;;; docs/lisp.md). It is the body of a function (ISA/NAME cpu insn) in which
@@ -69,7 +72,8 @@
   (defstruct (isa-info (:conc-name isa-))
     name (width 32) (endian :big) state doc (insns nil)
     word      ; the bits of the normalised word the encodings are over, nil: WIDTH (one unit is one instruction)
-    encoder)  ; a function (insn word) -> the units in memory, nil: the word's (ISA-ENCODE-UNITS)
+    encoder   ; a function (insn word) -> the units in memory, nil: the word's (ISA-ENCODE-UNITS)
+    definer)  ; a function (name encoding options body) -> DEFINSN's expansion for the ISA, nil: DEFINSN's own
 
   (defstruct (insn-info (:conc-name insn-))
     name isa encoding (mask 0) (match 0) fields asm doc index fn
@@ -335,17 +339,26 @@
      (setf (gethash ',state *specifiers*) ',specs)
      ',state))
 
-(defmacro defisa (name &key (width 32) (endian :big) state doc word encoder)
+(defmacro defisa (name &key (width 32) (endian :big) state doc word encoder definer)
   "ISA NAME: WIDTH the bits of a unit in memory (an instruction word, or a byte), WORD the bits of its encodings'
    normalised word when they are not one unit's, ENCODER the function (insn word) -> units of such an ISA (the
-   header)"
+   header), DEFINER the function (name encoding options body) -> the expansion of the ISA's DEFINSN, when the ISA
+   defines its instructions through machinery of its own"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (setf (gethash ',name *isas*)
            (make-isa-info :name ',name :width ,width :endian ,endian :state ',state :doc ,doc
-                          :word ,word :encoder ',encoder))
+                          :word ,word :encoder ',encoder :definer ',definer))
      ',name))
 
 (defmacro definsn (isa name encoding &rest options-and-body)
+  ;; an ISA with a :definer: its DEFINSN is the definer's expansion of the options (the leading keyword lists)
+  ;; and the body
+  (let ((definer (let ((info (gethash isa *isas*))) (and info (isa-definer info)))))
+    (when definer
+      (let ((n (or (position-if-not (lambda (x) (and (consp x) (keywordp (car x)))) options-and-body)
+                   (length options-and-body))))
+        (return-from definsn
+          (funcall definer name encoding (subseq options-and-body 0 n) (nthcdr n options-and-body))))))
   (let ((asm nil) (doc nil) (features nil) (operands nil) (props nil) (body options-and-body))
     (loop while (and (consp (car body)) (keywordp (caar body)))
           do (let ((opt (pop body)))
