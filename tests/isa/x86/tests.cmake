@@ -57,7 +57,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$" AND CMAKE_SYSTEM_NAME
     string(REPLACE ";" "|" x86meas_input "${XSPE_CORE};${XSPE_X86}")
     set(x86meas_args -DCTIL=$<TARGET_FILE:ctil> -DCC=${CMAKE_C_COMPILER} -DINPUT=${x86meas_input})
     add_test(NAME x86meas
-        COMMAND ${CMAKE_COMMAND} ${x86meas_args} -DBASE=znver4 -DNAME=x86meastest "-DDOC=the test x86meas"
+        COMMAND ${CMAKE_COMMAND} ${x86meas_args} -DBASE=znver4 -DNAME=x86meastest
+            "-DDOC=the test x86meas; a doc with a semicolon, as Zen 5's"
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/x86meas -DOUT=${CMAKE_CURRENT_BINARY_DIR}/x86meas/x86meastest.lisp
             -DRUNS=1 -DCHECK=ON -P ${PROJECT_SOURCE_DIR}/tools/x86meas/x86meas.cmake)
     set_tests_properties(x86meas PROPERTIES TIMEOUT 60

@@ -38,8 +38,13 @@ foreach(i RANGE 1 ${RUNS})
     file(APPEND ${WORK}/results.lisp "${out}")
     message(STATUS "${err}")
 endforeach()
-step(${CTIL} --set x86meas=model --set x86meas-base=${BASE} --set x86meas-in=${WORK}/results.lisp
-     --set x86meas-name=${NAME} --set "x86meas-doc=${DOC}" --set x86meas-out=${OUT} --eval @${WORK}/files.rsp)
+# not through step: a macro's arguments are a list, and a ; of the doc would split it (Zen 5's has one)
+execute_process(COMMAND ${CTIL} --set x86meas=model --set x86meas-base=${BASE} --set x86meas-in=${WORK}/results.lisp
+                --set x86meas-name=${NAME} --set "x86meas-doc=${DOC}" --set x86meas-out=${OUT}
+                --eval @${WORK}/files.rsp RESULT_VARIABLE r)
+if(NOT r EQUAL 0)
+    message(FATAL_ERROR "x86meas: the model step failed: ${r}")
+endif()
 # -DCHECK=ON: load the model written, as a build would, and say its rows
 if(CHECK)
     file(WRITE ${WORK}/check.lisp "(in-package :isa.x86)\n(format t \"x86meas: model ~A loads, ~D classes~%\" '${NAME} (length (core:cost-model-classes '${NAME})))\n")
