@@ -99,7 +99,7 @@ endif()
 
 # ENV|ARGS|WORDS: refused, by a message with WORDS
 foreach(c
-        "--unset=XCC_CBCAOT|${t}/hello.c;-o;${OUT}/a|needs cbcaot, and this xcc knows none"
+        "XCC_CBCAOT=${OUT}/none|${t}/hello.c;-o;${OUT}/a|cannot start ${OUT}/none"
         "XCC_CBCAOT=${STUB}|-nostdlib;${t}/hello.c;-o;${OUT}/b|the function malloc, which no file defines"
         "XCC_CBCAOT=${STUB}|--native;${t}/hello.c;-o;${OUT}/c|the link takes xcc's own C library"
         "CBCSTUB_FAIL=5|${t}/hello.c;-o;${OUT}/d|ended with 5: the image stays")

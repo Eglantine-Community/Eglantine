@@ -149,7 +149,8 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
             add_test(NAME xcc_${name}_aot
                 COMMAND ${CMAKE_COMMAND} -DCBCAOT=$<TARGET_FILE:cbcaot> -DRT=$<TARGET_FILE:cbcaot_rt>
                     -DCC=${CMAKE_C_COMPILER} -DIMAGE=${cc_aot} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_${name}_aot
-                    -DEXPECTED=${XSPE_GOLDEN_DIR}/xcc_${name}.out -P ${cc_t}/aot.cmake)
+                    -DEXPECTED=${XSPE_GOLDEN_DIR}/xcc_${name}.out "-DEXEC_REFUSED=${cc_exec_refused_${name}}"
+                    -P ${cc_t}/aot.cmake)
             set_tests_properties(xcc_${name}_aot PROPERTIES LABELS golden TIMEOUT 300)
         endif()
     endmacro()
@@ -213,7 +214,8 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
             add_test(NAME xcc_${name}_aot
                 COMMAND ${CMAKE_COMMAND} -DCBCAOT=$<TARGET_FILE:cbcaot> -DRT=$<TARGET_FILE:cbcaot_rt>
                     -DCC=${CMAKE_C_COMPILER} -DIMAGE=${cc_only} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_${name}_aot
-                    -DEXPECTED=${XSPE_GOLDEN_DIR}/xcc_${name}.out -P ${cc_t}/aot.cmake)
+                    -DEXPECTED=${XSPE_GOLDEN_DIR}/xcc_${name}.out "-DEXEC_REFUSED=${cc_exec_refused_${name}}"
+                    -P ${cc_t}/aot.cmake)
             set_tests_properties(xcc_${name}_aot PROPERTIES LABELS golden TIMEOUT 300)
         endmacro()
         # a freed large block's memory goes back to the host (unmap.c reads Linux's /proc)
@@ -251,6 +253,8 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         libc/ctype.c libc/stdlib.c)
     xcc_program(errno errno.c libc/stdio.c libc/sys.c libc/malloc.c libc/string.c libc/ctype.c libc/stdlib.c
         NATIVE_ONLY)
+    # its executable (cbcaot --exec) is refused: the host's fork and waitpid are not in cbcaot's runtime (B9)
+    set(cc_exec_refused_fork fork waitpid)
     xcc_program(fork fork.c libc/stdio.c libc/sys.c libc/malloc.c libc/string.c libc/ctype.c libc/stdlib.c NATIVE_ONLY)
     xcc_program(unistd unistd.c libc/sys.c libc/stdio.c libc/malloc.c libc/string.c libc/ctype.c libc/stdlib.c)
     xcc_program(jmp jmp.c)
@@ -269,11 +273,17 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${PROJECT_SOURCE_DIR}
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_warn -P ${cc_t}/warn.cmake)
     # the link (tools/xcc/README.md, "The link"): a program and xcc's C library to the image cbcaot --exec takes,
-    # with cbcstub.sh for that cbcaot (L1 is not there yet)
+    # with cbcstub.sh for that cbcaot (xcc_exec runs the real one)
     if(NOT WIN32)
         add_test(NAME xcc_cclink
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSTUB=${cc_t}/cbcstub.sh -DSRC=${PROJECT_SOURCE_DIR}
                 -DAR=${CMAKE_AR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_cclink -P ${cc_t}/cclink.cmake)
+    endif()
+    # xcc -o with the real cbcaot (L1): an executable that cbcaot writes, with no linker and no C compiler
+    if(TARGET cbcaot)
+        add_test(NAME xcc_exec
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_exec -P ${cc_t}/exec.cmake)
     endif()
     # -march, -mtune, -mcpu, -m32 and -m64 (tools/xcc/README.md, "The CPU of the link"): each level's macros, the
     # queries of cmake/hostcpu.cmake, and the CPU that the link gives cbcaot

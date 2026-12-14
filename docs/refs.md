@@ -3775,7 +3775,13 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
 - **[ELF]** *System V Application Binary Interface*, ELF generic ABI (gABI).
   Headers, program headers, TLS (src/lib/elf.lisp). The program headers and
   the note format, where ctil's self-digest clears the GNU build-id
-  (tools/btil/src/digest.c). *Edition not pinned.*
+  (tools/btil/src/digest.c). *Edition not pinned.* src/rec/elfexe.lisp, the
+  executable of cbcaot --exec: the header's and the program headers' fields,
+  PT_PHDR before any loadable segment, the loadable segments in the order of
+  their addresses, and each one's address and file offset equal modulo its
+  alignment. That Linux gives AT_PHDR from the loadable segment that holds
+  the program headers in the file is from memory of fs/binfmt_elf.c
+  *(unverified)*; the executables ran on Linux 7.3.5 (2026-12-14).
 - **[RFC1950]** P. Deutsch, J-L. Gailly. *ZLIB Compressed Data Format
   Specification version 3.3*. RFC 1950, 1996.
 - **[RFC1951]** P. Deutsch. *DEFLATE Compressed Data Format Specification

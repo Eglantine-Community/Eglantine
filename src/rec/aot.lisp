@@ -1137,9 +1137,10 @@
           (mem-write 32 (+ +aot-uses+ (* 4 best)) 0)))))
   nil)
 
-(defun aot-run (arg)
-  "the object of the image named by command-line argument ARG to stdout -> the process's status"
-  (declare (type u32 arg))
+(defun aot-run (arg exec)
+  "the object of the image named by command-line argument ARG to stdout; with EXEC (an argument's index, not
+   #xFFFFFFFF), the executable into the file it names (elfexe.lisp) -> the process's status"
+  (declare (type u32 arg exec))
   (when (= (aot-load arg) 0)
     (return-from aot-run 2))
   (elfout:elf-reset +aot-text+ +aot-data+ +aot-strtab+ (- +aot-data+ +aot-text+) (- +aot-strtab+ +aot-data+)
@@ -1183,7 +1184,9 @@
   (aot-fns)
   (if (= *aot-bad* 1)
       2
-      (let ((size (elfout:elf-write +aot-out+ (- +aot-top+ +aot-out+))))
-        (if (= size 0)
-            2
-            (progn (lib::host-write-bytes +aot-out+ size) 0)))))
+      (if (/= exec #xFFFFFFFF)
+          (aot-exec exec)
+          (let ((size (elfout:elf-write +aot-out+ (- +aot-top+ +aot-out+))))
+            (if (= size 0)
+                2
+                (progn (lib::host-write-bytes +aot-out+ size) 0))))))

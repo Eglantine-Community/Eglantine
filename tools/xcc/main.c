@@ -34,6 +34,8 @@
 #include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32) && !defined(__DJGPP__)
+#include <errno.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -979,6 +981,16 @@ cc_link_exec(const char *image, const char *out)
 			return 0;
 		}
 		unlink(image);
+		/* executable where it can be read, as a linker leaves it: 0777 less the umask */
+		{
+			mode_t m = umask(0);
+
+			umask(m);
+			if (chmod(out, 0777 & ~m) != 0) {
+				fprintf(stderr, "xcc: %s does not become executable: %s\n", out, strerror(errno));
+				return 0;
+			}
+		}
 		return 1;
 	}
 #endif

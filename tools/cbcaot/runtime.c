@@ -28,6 +28,29 @@
 #include <unistd.h>
 #include "runtime.h"
 
+#ifdef CBCAOT_EXEC
+/* The runtime of an executable that cbcaot writes (cbcaot --exec, src/rec/elfexe.lisp): this file is linked once,
+ * when cbcaot is built, into cbcaot_exe, which has no object. cbcaot copies cbcaot_exe into each executable,
+ * adds the object's sections, and writes their addresses here: the table is cbc_aot_link of the symbol table,
+ * in .data, its first word the magic that cbcaot checks. Before that the magic is all that is set, and load
+ * says that this file is not an executable of cbcaot's */
+struct cbc_aot_link_table {
+	uint64_t magic; /* "CBCLINK1" */
+	const uint8_t *image;
+	const uint64_t *desc;
+	const uint32_t *table;
+	const uint8_t *text;
+	uint8_t *home;
+	const uint64_t *fns;
+};
+__attribute__((used, section(".data"))) struct cbc_aot_link_table cbc_aot_link = {0x314B4E494C434243ull};
+#define cbc_aot_image (cbc_aot_link.image)
+#define cbc_aot_desc (cbc_aot_link.desc)
+#define cbc_aot_table (cbc_aot_link.table)
+#define cbc_aot_text (cbc_aot_link.text)
+#define cbc_aot_home (cbc_aot_link.home)
+#define cbc_aot_fns (cbc_aot_link.fns)
+#else
 /* the object's (aot.lisp, aot-run) */
 extern const uint8_t cbc_aot_image[];
 extern const uint64_t cbc_aot_desc[8]; /* base, entry, words, code words, zeroed bytes, TLS size, init, init size */
@@ -37,6 +60,7 @@ extern uint8_t cbc_aot_home[]; /* the image's words and zeroed bytes in whole pa
 /* their number, then each descriptor: the function's address, its signature (the host table's letters) and
  * its name, each ended by a zero, the whole to a multiple of 8 (aot.lisp, aot-fns) */
 extern const uint64_t cbc_aot_fns[];
+#endif
 
 /* runtime.lisp's entry for a thunk */
 uint64_t CTIL_N(aot_call)(uint32_t slot, uint64_t pc, uint64_t sig, uint64_t regs, uint64_t fault);
@@ -178,10 +202,20 @@ static void fork_child(void);
 
 static void load(void)
 {
-	uint64_t base = cbc_aot_desc[0], words = cbc_aot_desc[2], bss = cbc_aot_desc[4];
-	uint64_t page = 4096, size = (8 * words + bss + page - 1) & ~(page - 1);
-	void *want = (void *)(uintptr_t)base, *m, *h;
+	uint64_t base, words, bss, page = 4096, size;
+	void *want, *m, *h;
 	int flags = MAP_SHARED, fd;
+
+#ifdef CBCAOT_EXEC
+	if (cbc_aot_desc == NULL) {
+		fprintf(stderr, "cbcaot: this is cbcaot's runtime with no program: cbcaot --exec copies it into an "
+			"executable with one\n");
+		return;
+	}
+#endif
+	base = cbc_aot_desc[0], words = cbc_aot_desc[2], bss = cbc_aot_desc[4];
+	size = (8 * words + bss + page - 1) & ~(page - 1);
+	want = (void *)(uintptr_t)base;
 
 #if defined(MAP_FIXED_NOREPLACE)
 	flags |= MAP_FIXED_NOREPLACE;

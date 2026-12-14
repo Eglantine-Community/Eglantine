@@ -465,14 +465,15 @@ or other output):
 3. xcc runs `cbcaot --march=NAME --features=LIST --mtune=CORE --exec OUT
    OUT.img` (L1; the CPU: "The CPU of the link"): the cbcaot of the
    environment's `XCC_CBCAOT`, else of `XCC_CBCAOT` as xcc was built with
-   it (the build does not define it yet: no cbcaot has `--exec`). When
-   cbcaot ends with 0 the image is removed; else the image stays and xcc
-   says with what cbcaot ended. The link is refused for a target that is not
+   it (`tools/xcc/CMakeLists.txt`: the build's cbcaot, where it is built).
+   When cbcaot ends with 0 the image is removed and OUT is made executable;
+   else the image stays and xcc says with what cbcaot ended. The link is refused for a target that is not
    `x86_64-sysv`: cbcaot writes executables for x86-64 only (N2).
 4. When `-g` is on the link's line or in an object's head, the link says
    once that the executable has no debug information (C4).
 
-`xcc_cclink` checks the link with `tests/xcc/cbcstub.sh` in cbcaot's place.
+`xcc_cclink` checks the link with `tests/xcc/cbcstub.sh` in cbcaot's place,
+and `xcc_exec` with the build's cbcaot.
 
 ### The CPU of the link
 
@@ -521,29 +522,66 @@ the link gives cbcaot.
 
 ### The executable (L1)
 
-`cbcaot --exec OUT IMAGE` writes a static ELF executable for Linux and
-x86-64 ([ELF], [X86PSABI]), which needs no dynamic loader and no other
-file:
+`cbcaot [--runtime FILE] --exec OUT IMAGE` writes a static ELF executable
+for Linux and x86-64 ([ELF], [X86PSABI]), with no linker, no C compiler and
+no dynamic loader (`src/rec/elfexe.lisp`). The maintainer chose (c): L1
+first, then R3 and B3 to B6, with ctil as the first full program.
 
-- A loadable segment of the image's words at its base (the code's words
-  read only, the data's read and written, with the zeroed bytes after them
-  as memory past the file), and one of the blocks, read and run.
-- cbcaot's object today leaves its relocations to a linker; here cbcaot
-  places each section itself, so it writes each address at once and no
-  relocation stays.
-- No block may call `aot_rec_step`, the interpreter's step that the
-  runtime gives for an instruction with no plan (division, the floating
-  instructions, `sys`): the executable has no runtime. Each instruction of
-  the C bitcode needs a plan of the cbcx86 pair (P1). `sys K` is the
-  Linux system call that answers K (below).
-- The start code (R3): at the entry the stack holds the argument count, the
-  arguments and the environment *(unverified: [X86PSABI], "Process
-  Initialization")*. It keeps them for `sys arg` and `sys env`, sets the
-  bitcode's stack pointer `r255` to a stack of its own and `r252` to the
-  thread-local block (in the zeroed memory, with the image's initial
-  values), and enters the block of the image's entry, `__xcc_start`.
+- The runtime is `cbcaot_exe` (`tools/cbcaot/CMakeLists.txt`): the
+  runtime of `libcbcaot_rt.a` (`runtime.lisp`, `runtime-main.lisp`,
+  `runtime.c` and the unix resolute), linked once and static when cbcaot
+  is built, at 0x70000000 (above the images, which start at 64 KiB, and
+  below 2 GiB, where the small code model of its C must be). It has no
+  program: `runtime.c` with `CBCAOT_EXEC` reads the program's sections
+  through `cbc_aot_link`, a table in its `.data` whose first word is a
+  magic.
+- cbcaot copies the runtime's file, adds the object's `.text` as a segment
+  that is read and run, and its `.data` and `.bss` as one that is read and
+  written, after the runtime's last address. It writes each relocation's
+  value itself: the object's own symbols, `aot_rec_step` (the interpreter's
+  step for an instruction with no plan, P1) and any other name that the
+  object calls, from the runtime's global symbols. A name that the runtime
+  does not define is refused by name, once (an `--native` image's `fork`,
+  for example). Then it writes the sections' addresses into the link
+  table.
+- The file starts with a new ELF header and new program headers (`PT_PHDR`
+  first), in a segment of their own on the page below the runtime: the
+  kernel gives their address as `AT_PHDR`, from which the runtime's C
+  library finds its TLS segment. The runtime's segments keep their
+  addresses; only their place in the file moves. There are no section
+  headers.
+- The image's words are not a segment: the runtime maps them at their
+  base, as for the object (`runtime.c`, `load`). An image whose memory
+  would reach the runtime's headers is refused, with the two addresses.
+- xcc's link runs cbcaot with `--exec`, then makes OUT executable (0777
+  less the umask). `xcc_exec` makes `tests/xcc/exec.c` with no C compiler
+  and no linker on the `PATH`, and runs it; each `xcc_*_aot` also runs its
+  image as such an executable, with the same golden output.
 
-What `sys K` is on Linux and x86-64. The numbers of the bitcode's errors
+The start code (R3) is the runtime's, not xcc's library: the C library of
+the runtime starts the process, and `runtime-main.lisp` gives the main
+thread its stack (`r255`), its thread-local block (`r252`, with the
+image's initial values) and its halt, and enters `__xcc_start`. `sys arg`
+and `sys env` read the process's arguments and environment through the
+unix resolute, and `sys exit` ends the run with its status. It is the
+runtime's because the runtime already owns each host thread's state (a
+slot): a thread that a host starts and that calls into the image gets its
+stack and its TLS block the same way. xcc's `start.c` stays the bitcode's
+side (`main`, `exit`, the constructors), and calls no host.
+
+What the executable still takes from cbcaot's build (C7): cbcaot's forms
+are those of its build's CPU (`gen/hostcpu.lisp`), and so are the
+runtime's (`XSPE_HOST_C_FLAGS`); where xcc's `--features` do not hold each
+of them, cbcaot says once which the executable may use. The runtime links
+the system's C library (static) when cbcaot is built: an executable needs
+no file of the system, but a host without a static C library cannot build
+`cbcaot_exe` (X1).
+
+Each format of executable is one writer beside `elfout.lisp` with the same
+input (elfout's tables): `elfexe.lisp` for ELF; a PE writer for Windows
+(N4) and a COFF or own format for MS-DOS (N7) would be others.
+
+With P1, an executable with no runtime: what `sys K` is on Linux and x86-64. The numbers of the bitcode's errors
 are Linux's, so a result goes back as the kernel gives it
 ([LINUX-UAPI71]):
 
@@ -563,11 +601,6 @@ That table is a description of the host (`src/hostisa`), not C: the
 cbcx86 pair finds each `sys K`'s code from it, as it finds the other
 instructions' (P1).
 
-Where this step stops: cbcaot is Lisp (`src/rec/aot.lisp`,
-`src/rec/elfout.lisp`, `tools/cbcaot/main.lisp`) that ctil lowers to C.
-L1, P1 and R3 are Lisp of cbcaot, and the build of that C is ctil's; this
-step did not run ctil (another build ran on the machine), so no program
-linked by xcc runs yet.
 
 ### The C library of xcc for a kit
 
@@ -643,15 +676,16 @@ then L1.
 | C3 | the host system's macros (`__unix__`, `__linux__`, `__APPLE__`, `_WIN32`), which tests give by `-D` now | 30 lines |
 | C4 | debug information (`-g`): DWARF line tables from cbcaot's blocks | 800 lines of Lisp |
 | C6 | `-M`, `-MP`, `-MQ`, `-imacros`, `-iquote` | 60 lines |
-| C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there) | 300 lines of Lisp |
+| C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there; cbcaot says once which forms of its build's CPU an executable may use past `--features`; the runtime `cbcaot_exe` is built for that CPU too) | 300 lines of Lisp |
 | Q1 | `-march=native` in an xcc that a compiler without `<cpuid.h>` built (xcc built by xcc): CPUID as a `sys` of the bitcode, or a call of the host | 50 lines |
 | H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
 | B9 | `fork` (the first name that the link does not find) and the other calls of a process: xcc's own link of the cbcaot step (`cc_link_exec`) needs them, so xcc built by xcc does not link | `sys` numbers for a process |
 | G1 | `tools/gui/build.c` knows GNU and Clang by their `--version`, not xcc (`CMAKE_C_COMPILER_ID` is `Unknown`) | 3 lines and a test |
 | A1 | an archiver of xcc: CMake's static libraries use the system's `ar` now (`CMAKE_AR`) | 100 lines |
-| L1 | `cbcaot --exec`: the static ELF executable (above) | 500 lines of Lisp |
 | P1 | a plan of the cbcx86 pair for each instruction that calls the step now (division, the floating instructions), and `sys K` from a description of Linux's system calls | 600 lines of Lisp |
-| R3 | the start code of Linux and x86-64 | 80 lines of Lisp |
+| R3 | the start code with no runtime (P1's executable): the stack at the entry, `sys arg` and `sys env` from it | 80 lines of Lisp |
+| X1 | `cbcaot_exe` links the system's static C library when cbcaot is built: a host without one (or GNU ld's `-Ttext-segment`) builds no runtime for `--exec`; a runtime with its own system calls, or P1, removes it | 400 lines of C, or P1 |
+| N7 | an executable of MS-DOS (a COFF of DJGPP, or a format of xspe's own), beside `elfexe.lisp` | 500 lines of Lisp |
 | B1 to B8 | the library's parts above | 3000 lines of C, and `sys` numbers |
 | S1 | the form of the new system calls (a question to the maintainer) | |
 | K1 | configure refuses the hosts that need the system's C library with `XSPE_KIT_CC=xcc` | 50 lines of CMake |
