@@ -6,7 +6,7 @@ name: pr-contract
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -19,11 +19,34 @@ concurrency:
 jobs:
   pr-contract:
     name: pr-contract
+    # Skip WIP drafts; ready_for_review runs the full check before a PR can merge.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Check out the base commit so a PR cannot alter the template or validator
+      # checking its own body. Only fall back to the PR commit while bootstrapping
+      # before the contract files exist on the base branch.
+      - name: Check out base commit
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Check base contract files
+        id: base-contract
+        run: |
+          if [ -f tools/ci/check-pr-contract.py ] && [ -f .github/PULL_REQUEST_TEMPLATE.md ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bootstrap checkout before contract lands on base
+        if: steps.base-contract.outputs.present != 'true'
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
