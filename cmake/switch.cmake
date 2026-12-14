@@ -938,14 +938,16 @@ elseif(xspe_win_native)
     elseif(xspe_gpu_wayland_ok)
         set(xspe_window_auto =x11_raw,x11_xcb,x11_xlib,wayland_raw,sdl3,none)
     else()
-        set(xspe_window_auto =x11_raw,x11_xcb,x11_xlib,sdl3,none)
+        # Vulkan presenter (present.c) currently creates a WSI swapchain (win_vk_surface): prefer WSI-capable X11 hosts
+        # (x11_xcb, x11_xlib, sdl3) ahead of x11_raw (which has no WSI surface yet).
+        set(xspe_window_auto =x11_xcb,x11_xlib,sdl3,x11_raw,none)
     endif()
 else()
     # CI / non-native Unix: SDL 3 covers X11, Wayland, KMSDRM and WSI dynamically at run time; fall back cleanly if absent
     if(xspe_gpu_wayland_ok)
         set(xspe_window_auto =sdl3,x11_raw,x11_xcb,x11_xlib,wayland_raw,none)
     else()
-        set(xspe_window_auto =sdl3,x11_raw,x11_xcb,x11_xlib,none)
+        set(xspe_window_auto =sdl3,x11_xcb,x11_xlib,x11_raw,none)
     endif()
 endif()
 xspe_host_option(XSPE_WINDOW_HOST auto

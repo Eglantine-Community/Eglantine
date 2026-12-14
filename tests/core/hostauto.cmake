@@ -64,10 +64,15 @@ endmacro()
 set(no_sdl "-DXSPE_SDL3_INCLUDE=XSPE_SDL3_INCLUDE-NOTFOUND;-DXSPE_SDL3_LIBRARY=XSPE_SDL3_LIBRARY-NOTFOUND")
 set(yes_sdl "-DXSPE_SDL3_INCLUDE=${fake_sdl_inc};-DXSPE_SDL3_LIBRARY=${fake_sdl_lib}")
 
-# FreeBSD native (Maty's explicit example: x11_raw + x11_raw_xi2 + oss + kevent, even when SDL3 is installed)
+# FreeBSD native (raw GPU: x11_raw + x11_raw_xi2 + oss + kevent, even when SDL3 is installed)
 check_hosts(fbsd-native
-    "-DTEST_SYS=FreeBSD;-DTEST_CPU=x86;-DTEST_GPU=vk;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
+    "-DTEST_SYS=FreeBSD;-DTEST_CPU=x86;-DTEST_GPU=amdgpu;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
     "HOSTS: win=x11_raw in=x11_raw_xi2 aud=oss med=ffmpeg net=sockets file=mmap wait=kevent")
+
+# FreeBSD native with Vulkan: prefers WSI-capable X11 host (x11_xcb/x11_xlib/sdl3) over no-WSI x11_raw
+check_hosts(fbsd-native-vk
+    "-DTEST_SYS=FreeBSD;-DTEST_CPU=x86;-DTEST_GPU=vk;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
+    "HOSTS: win=(x11_xcb|x11_xlib|sdl3) in=(x11_xinput|x11_core|sdl3) aud=oss med=ffmpeg net=sockets file=mmap wait=kevent")
 
 # FreeBSD CI (dynamic): sdl3 window+input when SDL3 exists, oss audio (universal on FreeBSD)
 check_hosts(fbsd-ci-sdl
@@ -79,15 +84,20 @@ check_hosts(linux-native
     "-DTEST_SYS=Linux;-DTEST_CPU=x86;-DTEST_GPU=amdgpu;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
     "HOSTS: win=x11_raw in=x11_raw_xi2 aud=(pipewire|alsa|tinyalsa) med=ffmpeg net=(io_uring_raw|sockets) file=(io_uring_raw|mmap) wait=epoll")
 
+# Linux native with Vulkan: prefers WSI-capable X11 host (x11_xcb/x11_xlib/sdl3) so present.c has a surface
+check_hosts(linux-native-vk
+    "-DTEST_SYS=Linux;-DTEST_CPU=x86;-DTEST_GPU=vk;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
+    "HOSTS: win=(x11_xcb|x11_xlib|sdl3) in=(x11_xinput|x11_core|sdl3) aud=(pipewire|alsa|tinyalsa) med=ffmpeg net=(io_uring_raw|sockets) file=(io_uring_raw|mmap) wait=epoll")
+
 # Linux CI (dynamic) with SDL3: widest coverage (sdl3 window/input/audio, sockets, mmap, poll)
 check_hosts(linux-ci-sdl
     "-DTEST_SYS=Linux;-DTEST_CPU=x86;-DTEST_GPU=vk;-DTEST_MODEL=dynamic;-DTEST_WIN_MODEL=dynamic;${yes_sdl}"
     "HOSTS: win=sdl3 in=sdl3 aud=sdl3 med=ffmpeg net=sockets file=mmap wait=poll")
 
-# Linux CI (dynamic) without SDL3: falls back cleanly to x11_raw (both XI2+core) and never fails
+# Linux CI (dynamic) without SDL3: falls back cleanly to WSI-capable X11 (or x11_raw if no XCB/Xlib) and never fails
 check_hosts(linux-ci-nosdl
     "-DTEST_SYS=Linux;-DTEST_CPU=x86;-DTEST_GPU=vk;-DTEST_MODEL=dynamic;-DTEST_WIN_MODEL=dynamic;${no_sdl}"
-    "HOSTS: win=x11_raw in=x11_raw aud=(pipewire|pulse|alsa|tinyalsa|none) med=ffmpeg net=sockets file=mmap wait=poll")
+    "HOSTS: win=(x11_xcb|x11_xlib|x11_raw) in=(x11_xinput|x11_core|x11_raw) aud=(pipewire|pulse|alsa|tinyalsa|none) med=ffmpeg net=sockets file=mmap wait=poll")
 
 # Windows native (dx12): raw Win32 window + rawinput + iocp + wsapoll + native wait
 check_hosts(win-native-dx12
@@ -117,4 +127,4 @@ check_hosts(dos-native
 if(failed)
     message(FATAL_ERROR "hostauto:${failed}")
 endif()
-message(STATUS "cmake_host_auto: all 10 platform/model cases passed")
+message(STATUS "cmake_host_auto: all 12 platform/model cases passed")
