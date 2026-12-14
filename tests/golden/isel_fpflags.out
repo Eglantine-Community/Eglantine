@@ -3,6 +3,13 @@ core's flag bits at MXCSR's: ((0 . 0) (1 . 2) (2 . 3) (3 . 4) (4 . 5)), tininess
 invalid, divide by zero, overflow and inexact, before = after rounding: proved
 the whole word, before = after rounding: unknown
 the same operation of other operands: refuted
+a sum's word, its operands swapped: proved
+a product's word, its operands swapped: proved
+a fused multiply-add's word, its factors swapped: proved
+a fused multiply-add's overflow test, as its word's bit: proved
+a fused multiply-add's invalid test, as its word's bit: proved
+a product's inexact test, as its word's bit, the operands swapped: proved
+a sum's overflow test, as another sum's bit (false): unknown
 fadd f64 tiny after: the tile's five flags, proved
 fadd f64 tiny before: the tile's four flags and the guest's underflow test, proved
 fsub f64 tiny after: the tile's five flags, proved
