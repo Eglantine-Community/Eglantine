@@ -225,6 +225,19 @@ static void SDLCALL audio_done(void *userdata, const void *buf, int buflen)
 	SDL_AddAtomicInt(&audio_released, buflen);
 }
 
+/* queued by reference (SDL 3.4's SDL_PutAudioStreamDataNoCopy); an older SDL copies them and lets them go at once */
+static bool audio_put_nocopy(const void *frames, int n)
+{
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+	return SDL_PutAudioStreamDataNoCopy(audio, frames, n, audio_done, NULL);
+#else
+	if (!SDL_PutAudioStreamData(audio, frames, n))
+		return false;
+	audio_done(NULL, frames, n);
+	return true;
+#endif
+}
+
 uint32_t CTIL_N(sdl3_audio_released)(void)
 {
 	return (uint32_t)SDL_GetAtomicInt(&audio_released);
@@ -242,7 +255,7 @@ static int audio_put(const void *frames, uint32_t n, uint32_t max_ms, int nocopy
 	if (!audio_adaptive) {
 		if (queued > (int)(max_ms * audio_bpms))
 			return 0;
-		return nocopy ? SDL_PutAudioStreamDataNoCopy(audio, frames, (int)n, audio_done, NULL)
+		return nocopy ? audio_put_nocopy(frames, (int)n)
 		              : SDL_PutAudioStreamData(audio, frames, (int)n);
 	}
 	missed = SDL_SetAtomicInt(&audio_missed, 0);
@@ -268,7 +281,7 @@ static int audio_put(const void *frames, uint32_t n, uint32_t max_ms, int nocopy
 		audio_dropped++;
 		return 0;
 	}
-	if (!(nocopy ? SDL_PutAudioStreamDataNoCopy(audio, frames, (int)n, audio_done, NULL)
+	if (!(nocopy ? audio_put_nocopy(frames, (int)n)
 	             : SDL_PutAudioStreamData(audio, frames, (int)n)))
 		return 0;
 	if (!audio_started) {
