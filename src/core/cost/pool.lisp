@@ -28,7 +28,11 @@
   '(;; Intel Core i5-9400 (Coffee Lake, 6 cores, no SMT), FreeBSD 15.0, clang 19, on fbsd-srv, 2026-12-10:
     ;; idle, clock 3.85 cycles/ns
     ("SKL" :threads 6 :start 22400 :item 72 :call 6
-     :machine "i5-9400, FreeBSD 15.0, tools/ctil/tests/poolbench.c 2026-12-10"))
+     :machine "i5-9400, FreeBSD 15.0, tools/ctil/tests/poolbench.c 2026-12-10")
+    ;; AMD Ryzen 5 7500F (Zen 4, 6 cores / 12 threads), Linux 6.18.60, clang 23.1.6, 2026-12-14:
+    ;; idle, clock 5.20 cycles/ns (median of 3x9 runs: start 51746, item 44.3, call 6.0)
+    ("ZNVER4" :threads 12 :start 51746 :item 44 :call 6
+     :machine "Ryzen 5 7500F, Linux 6.18.60, clang 23.1.6, tools/ctil/tests/poolbench.c 2026-12-14"))
   "(model :threads W :start S :item I :call C :machine TEXT) for each cost model measured; the
    file's header says what each is and how it was measured")
 
