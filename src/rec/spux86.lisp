@@ -43,7 +43,7 @@
   :machine (let ((s (and (find-package :sys.ps3.lv2) (find-symbol "SPU-MAX" :sys.ps3.lv2))))
              (and s (boundp s) (symbol-value s)))
   :fetch spu-rec-fetch :mem-type (simple-array (unsigned-byte 8) (262144))
-  :fast-bits 13 :slot-bits 18 :pool-bits 22)
+  :fast-bits 16 :slot-bits 18 :pool-bits 22)
 
 ;; an SPU instruction's own write into its local store (a store, the MFC's
 ;; DMA), through the space's write hook (defmem spu): a write that hits a

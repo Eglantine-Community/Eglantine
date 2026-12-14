@@ -384,16 +384,18 @@
                (progn (host-lcode-leave-set 1) t)
                nil)))
 
-       (defun lcode-same-p (slot mem pc)
-         "does MEM hold block SLOT's words at PC?"
-         (declare (type u32 slot pc) (type ,mem-type mem))
-         (let ((at (aref *lcode-at* slot)) (same t))
-           (declare (type u32 at))
-           (dotimes (i (aref *lcode-len* slot))
+       (defun lcode-same-p (slot mem pc &optional (start 0))
+         "does MEM hold block SLOT's words at PC from index START?"
+         (declare (type u32 slot pc start) (type ,mem-type mem))
+         (let ((at (aref *lcode-at* slot)) (len (aref *lcode-len* slot)) (i start) (same t))
+           (declare (type u32 at len i))
+           (loop
+             (when (>= i len) (return))
              (unless (= (aref *lcode-pool* (+ at i))
                         (,fetch mem (logand (+ pc (* +lcode-insn-bytes+ i)) +lcode-addr-mask+)))
                (setq same nil)
-               (return)))
+               (return))
+             (setq i (+ i 1)))
            same))
 
        (defun lcode-home (pc w0)
@@ -414,7 +416,10 @@
            (loop
              (let ((tag (host-lcode-tag *lcode-tag* s)))
                (when (= tag 0) (return +lcode-none+))
-               (when (and (= tag key) (lcode-same-p s mem pc)) (return s)))
+               (when (and (= tag key)
+                          (= (aref *lcode-pool* (aref *lcode-at* s)) w0)
+                          (lcode-same-p s mem pc 1))
+                 (return s)))
              (setq s (logand (+ s 1) (- +lcode-slots+ 1))))))
 
        (defun lcode-fast (inst pc)
@@ -485,15 +490,19 @@
          nil)
 
        (defun lcode-fresh-p (inst f pc)
-         "does fast entry F (for PC, its tag checked) hold: were its block's
-          pages (one or two) last written no later than its epoch?"
+         "does fast entry F (for PC, its tag checked) hold: at the instance's
+          current epoch immediately, or when its block's pages (one or two)
+          were last written no later than its epoch?"
          (declare (type u32 inst f pc))
-         (let* ((e (aref *lcode-fepoch* f))
-                (end (+ pc (- (* +lcode-insn-bytes+ (aref *lcode-len* (aref *lcode-fslot* f))) 1)))
-                (p0 (ash (logand pc +lcode-addr-mask+) (- +lcode-page-shift+)))
-                (p1 (ash (logand end +lcode-addr-mask+) (- +lcode-page-shift+))))
-           (declare (type u64 e) (type u32 end p0 p1))
-           (and (<= (aref *lcode-stamp* (+ (* inst 64) p0)) e) (<= (aref *lcode-stamp* (+ (* inst 64) p1)) e))))
+         (let ((e (aref *lcode-fepoch* f)))
+           (declare (type u64 e))
+           (or (= e (aref *lcode-epoch* inst))
+               (let* ((end (+ pc (- (* +lcode-insn-bytes+ (aref *lcode-len* (aref *lcode-fslot* f))) 1)))
+                      (p0 (ash (logand pc +lcode-addr-mask+) (- +lcode-page-shift+)))
+                      (p1 (ash (logand end +lcode-addr-mask+) (- +lcode-page-shift+))))
+                 (declare (type u32 end p0 p1))
+                 (and (<= (aref *lcode-stamp* (+ (* inst 64) p0)) e)
+                      (<= (aref *lcode-stamp* (+ (* inst 64) p1)) e))))))
 
        (defun lcode-find (inst mem pc)
          "the block of instance INST at PC (its memory MEM), or none: it is
