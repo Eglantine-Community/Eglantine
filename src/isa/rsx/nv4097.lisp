@@ -1058,6 +1058,17 @@
   (declare (type rsx rsx))
   (logior (mreg NV4097_SET_SHADER_CONTROL) (ash (mreg NV4097_SET_SHADER_PACKER) 32)))
 
+(defun rsx-srgb-output-p (rsx)
+  "1 when NV4097_SET_SHADER_PACKER encodes linear RGB fragment outputs to sRGB: packer non-zero,
+   16-bit fragment exports (not #x40), and an integer colour surface (not W16Z16Y16X16, W32Z32Y32X32 or X32)"
+  (declare (type rsx rsx))
+  (let ((fmt (ldb (byte 5 0) (mreg NV4097_SET_SURFACE_FORMAT))))
+    (if (and (/= (mreg NV4097_SET_SHADER_PACKER) 0)
+             (not (logtest (mreg NV4097_SET_SHADER_CONTROL) #x40))
+             (/= fmt 11) (/= fmt 12) (/= fmt 13))
+        1
+        0)))
+
 (defun rsx-attrib-routing-mask (rsx)
   "combined vertex/fragment attribute routing summary (input/output masks, color, texcoord, uclip)"
   (declare (type rsx rsx))

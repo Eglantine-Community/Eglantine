@@ -45,7 +45,7 @@
   (declare (type gfx gfx) (ignorable gfx))
   (if (or (= *ps3sw-fp* 0) (= *ps3sw-two-side* 1) (logtest *ps3sw-control* #x0E))
       0
-      (let ((h (isel::rsxgrv-fp-hash *ps3sw-fp* *ps3sw-control*)))
+      (let ((h (isel::rsxgrv-fp-hash *ps3sw-fp* (ps3sw-fp-control))))
         (declare (type u64 h))
         (if (= h 0) 1 h))))
 
@@ -60,7 +60,7 @@
   ;; input 63 (no RSX attribute's) is slot 13's clip w
   (setf (aref isel::*ad-inloc* 63) (* 4 13))
   (setq isel::*rsxgrv-wpos-w-input* 63)
-  (let* ((g (isel::rsxgrv-fp-graph *ps3sw-fp* *ps3sw-control*)) (n (if (= g 1) (isel::grvadreno-compile-fs) 0)))
+  (let* ((g (isel::rsxgrv-fp-graph *ps3sw-fp* (ps3sw-fp-control))) (n (if (= g 1) (isel::grvadreno-compile-fs) 0)))
     (declare (type u32 g n))
     (setq isel::*rsxgrv-wpos-w-input* 0)
     (dotimes (k 64) (setf (aref isel::*ad-inloc* k) k))

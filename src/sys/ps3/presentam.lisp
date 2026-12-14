@@ -17,7 +17,7 @@
   (declare (type gfx gfx) (ignorable gfx))
   (if (= *ps3sw-fp* 0)
       0
-      (let ((h (isel::rsxgrv-fp-hash *ps3sw-fp* *ps3sw-control*)))
+      (let ((h (isel::rsxgrv-fp-hash *ps3sw-fp* (ps3sw-fp-control))))
         (declare (type u64 h))
         (if (= h 0) 1 h))))
 
@@ -25,7 +25,7 @@
   "build the draw's RSX fragment program as a grv graph -> 1 ok, or 0 refused"
   (declare (type gfx gfx) (ignorable gfx))
   (when (= *ps3sw-fp* 0) (return-from present::present-am-fragment-graph 0))
-  (let ((g (isel::rsxgrv-fp-graph *ps3sw-fp* *ps3sw-control*)))
+  (let ((g (isel::rsxgrv-fp-graph *ps3sw-fp* (ps3sw-fp-control))))
     (declare (type u32 g))
     (when (= g 0)
       (setq *pam-refused* (+ *pam-refused* 1))

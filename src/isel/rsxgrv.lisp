@@ -397,7 +397,9 @@
           '(rsxgrv-sat (x) 1 :u32 (fsat x))
           '(rsxgrv-persp (x w) 2 :u32 (fmul :f32 :rne x w))
           ;; FP-SAMPLE's bx2: x * 2 - 1
-          `(rsxgrv-bx2 (x) 1 :u32 (fsub :f32 :rne (fmul :f32 :rne x ,(f32-bits 2.0)) ,(f32-bits 1.0))))
+          `(rsxgrv-bx2 (x) 1 :u32 (fsub :f32 :rne (fmul :f32 :rne x ,(f32-bits 2.0)) ,(f32-bits 1.0)))
+          ;; SET_SHADER_PACKER sRGB output encoding
+          '(rsxgrv-srgb-encode (x) 1 :u32 (shade-srgb-encode x)))
     "(name params lanes kind body): the first LANES parameters lanes, the others choices"))
 
 (defun rsxgrv-c (x) "the u32 constant X" (declare (type u32 x)) (grv "const" :imm x))
@@ -1018,15 +1020,19 @@
         (rg-range 0 n)))
   (when (/= *rsxgrv-why* 0) (return-from rsxgrv-fp-graph 0))
   ;; the effects: the kill, then the outputs as PRESENT-SW-FRAGMENT reads them
-  (let ((s (grv "state0" :imm 0)) (killed (aref *rg-st* +rg-killed+)))
+  (let ((s (grv "state0" :imm 0)) (killed (aref *rg-st* +rg-killed+))
+        (wide (logtest control #x40))
+        (srgb (and (not (logtest control #x40)) (logtest control #x100000))))
     (declare (type u32 s killed))
     (unless (rg-const-p killed 0) (setq s (grv "kill" s killed)))
     (dotimes (tg 4)
       (let ((r (if (= tg 0) 0 (+ tg 1))))
         (declare (type u32 r))
         (dotimes (c 4)
-          (setq s (grv "output" s (if (logtest control #x40) (aref *rg-st* (+ (* 4 r) c)) (rg-read-h (* 2 r) c))
-                       :imm (+ (* 4 tg) c))))))
+          (let ((v (if wide (aref *rg-st* (+ (* 4 r) c)) (rg-read-h (* 2 r) c))))
+            (declare (type u32 v))
+            (when (and srgb (< c 3)) (setq v (rsxgrv-lane-rsxgrv-srgb-encode v)))
+            (setq s (grv "output" s v :imm (+ (* 4 tg) c)))))))
     (when (logtest control #x0E) (setq s (grv "output" s (aref *rg-st* 6) :imm 16)))
     (grv-root s))
   (when (= *grv-full* 1) (rsxgrv-refuse +rsxgrv-r-full+) (return-from rsxgrv-fp-graph 0))

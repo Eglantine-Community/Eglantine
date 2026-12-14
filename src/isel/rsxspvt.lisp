@@ -54,7 +54,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(rsx-shade-key make-rsx-shade-key rsk-output-mask rsk-clip-control rsk-vtex-kind rsk-shader-control
             rsk-texcoord-control rsk-tex-kind rsk-tex-control rsk-tex-remap rsk-two-side rsk-flat rsk-targets
-            rsk-alpha-test rsk-alpha-func rsk-window-origin rsk-debug rsx-shade-key-hash rsx-fp-units rsx-vp-units
+            rsk-alpha-test rsk-alpha-func rsk-window-origin rsk-srgb-output rsk-debug rsx-shade-key-hash rsx-fp-units rsx-vp-units
             rsx-shade make-rsx-shade rss-sh rss-words rss-key rss-count rss-const-slot rss-const-count
             rss-sampler-mask rss-failures rss-length rss-harness
             rsx-vp-translate rsx-fp-translate rsx-vp-hash rsx-fp-hash +rsx-vp-params+ +rsx-fp-params+)))
@@ -99,6 +99,7 @@
   (alpha-test 0 :type u1)
   (alpha-func 7 :type u8)               ; a canonical compare-op
   (window-origin 0 :type u1)            ; 1: bottom left (WPOS.y counts up)
+  (srgb-output 0 :type u1)              ; 1: SET_SHADER_PACKER encodes linear RGB outputs to sRGB
   (debug 0 :type u8))                   ; debugging aids: 1 every fragment magenta, 2 depth as grey
 
 (defun rsx-mix (h v)
@@ -126,7 +127,8 @@
                   (setq h (rsx-mix h (aref (rsk-tex-remap k) i)))))))
           (setq h (rsx-mix h (logior (rsk-two-side k) (ash (rsk-flat k) 1) (ash (rsk-targets k) 2)
                                      (ash (rsk-alpha-test k) 8) (ash (rsk-alpha-func k) 9)
-                                     (ash (rsk-window-origin k) 12) (ash (rsk-debug k) 13))))))
+                                     (ash (rsk-window-origin k) 12) (ash (rsk-debug k) 13)
+                                     (ash (rsk-srgb-output k) 21))))))
     h))
 
 ;;; ---- the translator's state ----------------------------------------------------------------------
@@ -998,6 +1000,19 @@
   (declare (type rsx-shade rs) (type u32 u))
   (isa.spirv::sps-splat-of (rss-sh rs) (rsxspv-f32-of rs u)))
 
+(defun rsxspv-srgb-encode (rs v)
+  "encode RGB of vec4 V from linear to sRGB (clamped to [0, 1]), keeping alpha"
+  (declare (type rsx-shade rs) (type u32 v))
+  (let* ((sh (rss-sh rs)) (m (isa.spirv::sps-m sh)) (v4 (rsxspv-type rs))
+         (c (isa.spirv::sps-sat sh v))
+         (lo (rsxspv-op2 rs 2 c (isa.spirv::sps-splat sh 12.92)))
+         (hi (rsxspv-op2 rs 1 (rsxspv-op2 rs 2 (isa.spirv::sps-splat sh 1.055)
+                                          (isa.spirv::sps-glsl sh Pow v4 c (isa.spirv::sps-splat sh 0.41666666)))
+                         (isa.spirv::sps-splat sh 0.055)))
+         (small (isa.spirv:spv-op m OpFOrdLessThanEqual (isa.spirv::sps-t-v4bool sh) :new c
+                                  (isa.spirv::sps-splat sh 0.0031308))))
+    (isa.spirv::sps-merge sh v (isa.spirv::sps-select sh small lo hi) 7)))
+
 (defun rsxspv-fp-hand (rs insn index s0 s1 s2)
   "the hand-written fragment operations (not flow) -> a result id, 0 when nothing is written"
   (declare (type rsx-shade rs) (type (unsigned-byte 128) insn) (type s32 index) (type u32 s0 s1 s2))
@@ -1024,15 +1039,7 @@
              (isa.spirv:spv-op m OpVectorShuffle v4 :new h h 0 1 0 1)))
       (up16 (let ((h (isa.spirv::sps-glsl sh UnpackUnorm2x16 v2 (rsxspv-u32-of rs (isa.spirv::sps-component sh s0 0)))))
               (isa.spirv:spv-op m OpVectorShuffle v4 :new h h 0 1 0 1)))
-      (pkg (let* ((c (isa.spirv::sps-sat sh s0))
-                  (lo (rsxspv-op2 rs 2 c (isa.spirv::sps-splat sh 12.92)))
-                  (hi (rsxspv-op2 rs 1 (rsxspv-op2 rs 2 (isa.spirv::sps-splat sh 1.055)
-                                                   (isa.spirv::sps-glsl sh Pow v4 c (isa.spirv::sps-splat sh 0.41666666)))
-                                  (isa.spirv::sps-splat sh 0.055)))
-                  (small (isa.spirv:spv-op m OpFOrdLessThanEqual (isa.spirv::sps-t-v4bool sh) :new c
-                                           (isa.spirv::sps-splat sh 0.0031308)))
-                  (e (isa.spirv::sps-merge sh s0 (isa.spirv::sps-select sh small lo hi) 7)))
-             (rsxspv-pack rs (isa.spirv::sps-glsl sh PackUnorm4x8 u32 e))))
+      (pkg (rsxspv-pack rs (isa.spirv::sps-glsl sh PackUnorm4x8 u32 (rsxspv-srgb-encode rs s0))))
       (upg (let* ((u (isa.spirv::sps-glsl sh UnpackUnorm4x8 v4 (rsxspv-u32-of rs (isa.spirv::sps-component sh s0 0))))
                   (lo (rsxspv-op2 rs 3 u (isa.spirv::sps-splat sh 12.92)))
                   (hi (isa.spirv::sps-glsl sh Pow v4 (rsxspv-op2 rs 3 (rsxspv-op2 rs 0 u (isa.spirv::sps-splat sh 0.055))
@@ -1194,11 +1201,14 @@
   "the colour targets, alpha test and depth from the registers"
   (declare (type rsx-shade rs))
   (let* ((sh (rss-sh rs)) (m (isa.spirv::sps-m sh)) (key (rss-key rs))
-         (wide (logtest (rsk-shader-control key) #x40)) (bool (isa.spirv::sps-t-bool sh)))
+         (wide (logtest (rsk-shader-control key) #x40)) (bool (isa.spirv::sps-t-bool sh))
+         (srgb-out (and (not wide) (= (rsk-srgb-output key) 1))))
     (dotimes (i (min 4 (max 1 (rsk-targets key))))
       (let ((v (if wide
                    (rsxspv-fp-read rs (case i (0 0) (1 2) (2 3) (otherwise 4)) 0)
                    (rsxspv-fp-read rs (* 2 (case i (0 0) (1 2) (2 3) (otherwise 4))) 1))))
+        (when srgb-out
+          (setq v (rsxspv-srgb-encode rs v)))
         (when (and (= i 0) (= (rsk-alpha-test key) 1) (/= (rsk-alpha-func key) 7))
           (let* ((a (isa.spirv::sps-component sh v 3)) (r (rsxspv-fp-param rs 0))
                  (pass (case (rsk-alpha-func key)

@@ -162,6 +162,9 @@ xspe_eval_test(isel_grv64 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.li
 # structured programs; the cover's identities proved
 xspe_eval_test(isel_rsxgrv ${XSPE_CORE} ${XSPE_RSX} ${XSPE_ISEL_CORE} ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp ${CMAKE_CURRENT_LIST_DIR}/rsxgrv.lisp)
+# NV4097_SET_SHADER_PACKER linear-to-sRGB fragment output (isa.rsx, rsxspvt, rsxgrv)
+xspe_eval_test(isel_rsxsrgb ${rsxspv_lisp_pinned} ${XSPE_ISEL_GRV}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp ${CMAKE_CURRENT_LIST_DIR}/rsxsrgb.lisp)
 # the CPU back end (src/isel/grvx64.lisp) lowered with the build's own x86 selection and run: its AVX2 code
 # node by node against GRV-FOLD, and graphs with regions against grvrun.lisp; its plans proved as a kit's are
 # (cmake/grvx64.lisp), made by the target grvx64_plans

@@ -25,7 +25,7 @@
 (declaim (type (simple-array u32 (2176)) *ps3sw-program*) (type (simple-array u32 (1872)) *ps3sw-constants*)
          (type (simple-array u32 (64)) *ps3sw-defaults*) (type u32 *ps3sw-branch-bits*)
          (type u32 *ps3sw-flips* *ps3sw-shown-guest* *ps3sw-gen* *ps3sw-fp* *ps3sw-control* *ps3sw-vp-start*)
-         (type u1 *ps3sw-two-side*)
+         (type u1 *ps3sw-two-side* *ps3sw-srgb-output*)
          (type (simple-array u32 (32)) *ps3sw-worker-gen*))
 ;; what the hooks read of the RSX, copied when a draw begins (the workers read these)
 (defvar *ps3sw-program* (make-array 2176 :element-type 'u32 :initial-element 0))
@@ -44,6 +44,11 @@
 (defvar *ps3sw-control* 0)
 (defvar *ps3sw-vp-start* 0)
 (defvar *ps3sw-two-side* 0)
+(defvar *ps3sw-srgb-output* 0)
+
+(defun ps3sw-fp-control ()
+  "NV4097_SET_SHADER_CONTROL with bit 20 (#x100000) set when NV4097_SET_SHADER_PACKER encodes sRGB"
+  (logior *ps3sw-control* (if (= *ps3sw-srgb-output* 1) #x100000 0)))
 
 (defun ps3sw-take-rsx (rsx)
   "the RSX's programs, constants and attribute registers for the draw's hooks"
@@ -59,7 +64,8 @@
   (dotimes (k (* 64 *ps3sw-imm-count*)) (setf (aref *ps3sw-immediate* k) (aref (rsx-immediate rsx) k)))
   (setq *ps3sw-branch-bits* (mreg NV4097_SET_TRANSFORM_BRANCH_BITS)
         *ps3sw-control* (mreg NV4097_SET_SHADER_CONTROL)
-        *ps3sw-two-side* (if (= (mreg NV4097_SET_TWO_SIDE_LIGHT_EN) 0) 0 1))
+        *ps3sw-two-side* (if (= (mreg NV4097_SET_TWO_SIDE_LIGHT_EN) 0) 0 1)
+        *ps3sw-srgb-output* (rsx-srgb-output-p rsx))
   nil)
 
 (declaim (notinline ps3sw-program-ready))
@@ -166,7 +172,11 @@
               (setf (present:sw-fs-out w tg c) (bits-f32 (aref (sh-temp sh) (+ (* 4 r) c)))))
             ;; H(2r): R r's x and y words, x the low half of R.x
             (dotimes (c 4)
-              (setf (present:sw-fs-out w tg c) (ps3sw-half sh (+ (* 4 r) (ash c -1)) (logand c 1)))))))
+              (let ((v (ps3sw-half sh (+ (* 4 r) (ash c -1)) (logand c 1))))
+                (setf (present:sw-fs-out w tg c)
+                      (if (and (= *ps3sw-srgb-output* 1) (< c 3))
+                          (bits-f32 (shade-srgb-encode (f32-bits v)))
+                          v)))))))
     (when (logtest *ps3sw-control* #x0E)
       (present:sw-fs-set-depth w (bits-f32 (aref (sh-temp sh) 6)))))
   1)

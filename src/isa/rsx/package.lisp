@@ -23,7 +23,7 @@
     #:rsx-display-offset #:rsx-display-pitch #:rsx-display-width #:rsx-display-height #:rsx-display-count
     #:rsx-flip-status #:rsx-flip-handlers #:rsx-queue-handlers #:rsx-flip #:rsx-flip-done #:rsx-flip-latch #:rsx-flip-sync #:rsx-flip-wait #:rsx-vblank #:rsx-reset
     #:rsx-user-count #:rsx-take-user-cause
-    #:rsx-vertex-component-bytes #:rsx-vertex-element-bytes
+    #:rsx-vertex-component-bytes #:rsx-vertex-element-bytes #:rsx-srgb-output-p
     ;; formats (format.lisp) and textures (texture.lisp)
     #:rsx-texture-format-code #:rsx-vertex-format-code #:rsx-color-format-code #:rsx-depth-format-code
     #:rsx-format-bytes #:rsx-derive-texture #:rsx-derive-vertex-texture #:rsx-format-block-side

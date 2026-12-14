@@ -75,6 +75,7 @@
           (isel:rsk-alpha-test key) (gfx-ref g alpha-test enable)
           (isel:rsk-alpha-func key) (gfx-ref g alpha-test compare)
           (isel:rsk-window-origin key) (ldb (byte 4 12) (mreg NV4097_SET_SHADER_WINDOW))
+          (isel:rsk-srgb-output key) (rsx-srgb-output-p rsx)
           (isel:rsk-debug key) (ldb (byte 8 0) (host-dx12p-shade-debug)))
     (when (> (isel:rsk-window-origin key) 1) (setf (isel:rsk-window-origin key) 1))
     (dotimes (i 10) (setf (aref (isel:rsk-texcoord-control key) i) (mreg NV4097_SET_TEX_COORD_CONTROL i)))
