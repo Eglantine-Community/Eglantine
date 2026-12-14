@@ -24,6 +24,13 @@ int32_t CTIL_N(host_d3d8_read)(uint32_t address, uint32_t x, uint32_t y, uint32_
 uint32_t CTIL_N(host_d3d8_get16)(uint32_t i);
 /* vertex K of the next draw at address 0: X Y pixels (f32 bits), a D3DCOLOR */
 void CTIL_N(host_d3d8_vertex)(uint32_t k, uint32_t x, uint32_t y, uint32_t color);
+/* the same with a texture coordinate U V (f32 bits) */
+void CTIL_N(host_d3d8_vertex_uv)(uint32_t k, uint32_t x, uint32_t y, uint32_t color, uint32_t u, uint32_t v);
+/* a texture of one level of D3DFORMAT FORMAT at ADDRESS -> 0, or -1 */
+int32_t CTIL_N(host_d3d8_texture)(uint32_t address, uint32_t width, uint32_t height, uint32_t format);
+/* texel I of the 32-bit staging rows; then the rows into the texture at ADDRESS -> 0, or -1 (not locked) */
+void CTIL_N(host_d3d8_put32)(uint32_t i, uint32_t v);
+int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t height);
 void CTIL_N(host_d3d8_close)(void);
 
 /* the planned calls */

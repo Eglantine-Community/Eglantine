@@ -18,6 +18,16 @@
 ;;;;   colour    what the draw colour must be for the stored field to be the guest's, with the blend off
 ;;;;             (D3D8-WRITE-MATCH) and with each configuration (D3D8-BLEND-MATCH, src/isel/d3d8.lisp): one of
 ;;;;             the encodings and the alpha 0 or 255, as measured (src/hostisa/d3d8/blend.lisp)
+;;;;   textures  a textured draw's texels decoded from the memory itself (read back: what the GPU drew there
+;;;;             is in it) through the page's format (4- or 8-bit indices into the CLUT, or 15-bit texels)
+;;;;             and the texture window, into a 256 x 256 A8R8G8B8 texture: kept per page, CLUT and window
+;;;;             (+DP-TEX-ENTRIES+) and decoded again when a write (an upload, a draw) reached the rows and
+;;;;             64-pixel columns it read. A texel's alpha says what the guest does with it: 0 the transparent
+;;;;             texel (0000h, dropped by the alpha test), 1 drawn with the mask bit 0, 255 with it 1 (the
+;;;;             write stores alpha 128 and up as 1: src/hostisa/d3d8/blend.lisp); its channels the 5-bit
+;;;;             fields replicated, which the write stores as they are. The draw colour is the texel
+;;;;             (SELECTARG1): the guest's raw texture, or its modulation by 128 on every channel, T * 128 >> 7
+;;;;             = T. Another modulation multiplies, and D3D8's texture multiply is not measured: the CPU side
 ;;;;   geometry  the vertices given to the resolute (HOST-D3D8-VERTEX), pixel corners at integers: D3D8 draws a
 ;;;;             pixel whose centre, at integer coordinates, is covered (src/hostisa/d3d8/derive.lisp,
 ;;;;             measured), the guest one whose top-left corner is; a quad two triangles, a rectangle two, a
@@ -36,7 +46,13 @@
   (defparameter *dp-reasons*
     '((+dp-d3d8+ :mapped "drawn by Direct3D 8")
       (+dp-empty+ :mapped "nothing in the scissor")
-      (+dp-textured+ :cpu "textured: the texture read from the memory, the texture window, the modulation and the transparent texel are not described on the Direct3D 8 path yet")
+      (+dp-tex-modulate+ :cpu "textured and modulated by a colour other than 128: D3D8's texture multiply is not measured (src/hostisa/d3d8/blend.lisp)")
+      (+dp-tex-semi+ :cpu "textured semi-transparency: the guest blends only the texels with bit 15 set, one D3D8 blend draws them all")
+      (+dp-tex-mask+ :cpu "textured with the mask bit forced: the texture's alpha keeps the texel's bit and its transparency")
+      (+dp-tex-page+ :cpu "a texture page or CLUT past the memory's right or bottom edge (the guest wraps)")
+      (+dp-tex-made+ :cpu "no Direct3D 8 texture could be made or filled for the page (CreateTexture or LockRect failed)")
+      (+dp-tex-self+ :cpu "textured from the rectangle it draws: the guest reads its texels as it writes them, the device a copy made before the draw")
+      (+dp-tex-dither+ :cpu "textured and dithered: the guest dithers the modulated texel ((8T + d) >> 3 is T - 1 where d < 0), the device's dither is off")
       (+dp-mask+ :cpu "the mask test: a draw that reads the memory's mask bit (no stencil of it on the Direct3D 8 path)")
       (+dp-blend+ :cpu "semi-transparency: no described Direct3D 8 blend equals the guest's combine equation with this mask bit (the build's search: *DP-BLEND-PLANS*; the multiplying factors are not described, src/hostisa/d3d8/blend.lisp)")
       (+dp-rules+ :cpu "rasterization rules other than psx-spans")
@@ -45,15 +61,16 @@
       (+dp-topology+ :refused "a topology the presenter does not draw on Direct3D 8")
       (+dp-a-dither+ :approx "the guest's dither not drawn: the Direct3D 8 path writes the colour undithered")
       (+dp-a-shade+ :approx "Gouraud colours: Direct3D 8 interpolates the vertex colours, not the guest's steps")
-      (+dp-a-line+ :approx "a line drawn as a parallelogram of two triangles, not the guest's line steps"))))
+      (+dp-a-line+ :approx "a line drawn as a parallelogram of two triangles, not the guest's line steps")
+      (+dp-a-uv+ :approx "a textured polygon's texel coordinates interpolated by D3D8, not the guest's steps"))))
 
 (defmacro define-dp-reasons ()
   `(progn ,@(loop for (name) in *dp-reasons* for i from 0 collect `(defconstant ,name ,i))))
 (define-dp-reasons)
 
-(declaim (type (simple-array u32 (16)) *dp-count*) (type (simple-array u8 (16)) *dp-said*))
-(defvar *dp-count* (make-array 16 :element-type 'u32 :initial-element 0))
-(defvar *dp-said* (make-array 16 :element-type 'u8 :initial-element 0))
+(declaim (type (simple-array u32 (32)) *dp-count*) (type (simple-array u8 (32)) *dp-said*))
+(defvar *dp-count* (make-array 32 :element-type 'u32 :initial-element 0))
+(defvar *dp-said* (make-array 32 :element-type 'u8 :initial-element 0))
 
 (defmacro dp-reason-text (i)
   `(case ,i
@@ -87,7 +104,7 @@
   (declare (type u64 frames))
   (host-write-string "present: Direct3D 8: ") (host-write-udec frames) (host-write-string " frames shown")
   (host-newline)
-  (dotimes (i 16)
+  (dotimes (i 32)
     (unless (= (aref *dp-count* i) 0)
       (host-write-string "present: raster ")
       (dp-reason-text i)
@@ -101,6 +118,8 @@
 
 (defconstant +dp-vram+ #x100000)          ; the render target's address: the resolute's name for it
 (defconstant +dp-max-vertices+ 6)
+(defconstant +dp-tex-base+ #x200000)      ; the textures' addresses: +DP-TEX-BASE+ + entry
+(defconstant +dp-tex-entries+ 32)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun dp-fields (f)
@@ -124,10 +143,10 @@
                         (mapcar (lambda (g) (cons (first g) (first (find (second g) (dp-fields f) :key #'second))))
                                 guest)))))))
 
-  (defun dp-colour-shifts ()
-    "the D3DCOLOR shifts of the guest's R G B (#xBBGGRR's bytes 0, 8, 16): where the vertex colour format
-     holds the channel the memory keeps the guest's in"
-    (let ((rename (cdr (dp-surface-plan))) (vc (dp-fields (texfmt-find 'hostisa.d3d8::d3d8-vtx-color))))
+  (defun dp-colour-shifts (&optional (format 'hostisa.d3d8::d3d8-vtx-color))
+    "the shifts of the guest's R G B (#xBBGGRR's bytes 0, 8, 16) in FORMAT's word (the vertex colour's, or a
+     texture's): where it holds the channel the memory keeps the guest's in"
+    (let ((rename (cdr (dp-surface-plan))) (vc (dp-fields (texfmt-find format))))
       (mapcar (lambda (n) (second (find (cdr (assoc n rename :test #'string=)) vc :key #'first :test #'string=)))
               '("R" "G" "B"))))
 
@@ -139,6 +158,22 @@
     (let ((r (isel:d3d8-write-match '(ash isel::s8 -3) force)))
       (unless (eq (first r) :exact) (error "present (Direct3D 8): no draw colour writes the guest's: ~S" r))
       (list (getf (second r) :encoding) (getf (second r) :alpha))))
+
+  (defun dp-texture-wants (address)
+    "a textured draw's state: the vertices DP-VERTEX-UV writes (the position, the colour, the texel
+     coordinate at 20), the texture at ADDRESS sampled at texel centres, its colour and alpha the draw's,
+     the transparent texel (alpha 0) dropped"
+    `(((vertex-attribute 1 enable) 1) ((vertex-attribute 2 enable) 1) ((vertex-attribute 2 format) #x1D102)
+      ((vertex-attribute 2 offset) 20)
+      ((texture 0 enable) 1) ((texture 0 address) ,address) ((texture 0 format) #x1D015)
+      ((texture 0 width) 256) ((texture 0 height) 256) ((texture 0 pitch) 1024)
+      ((sampler 0 min-filter) ,(gfx-code filter nearest)) ((sampler 0 mag-filter) ,(gfx-code filter nearest))
+      ((sampler 0 address-u) ,(gfx-code address-mode clamp-to-edge))
+      ((sampler 0 address-v) ,(gfx-code address-mode clamp-to-edge))
+      ((env-stage 0 color-op) ,(gfx-code env-op replace)) ((env-stage 0 color-source0) ,(gfx-code env-source texture0))
+      ((env-stage 0 color-operand0) ,(gfx-code env-operand color))
+      ((env-stage 0 alpha-op) ,(gfx-code env-op replace)) ((env-stage 0 alpha-source0) ,(gfx-code env-source texture0))
+      ((alpha-test enable) 1) ((alpha-test compare) ,(gfx-code compare-op greater)) ((alpha-test reference) 0.0)))
 
   (defun dp-setup-wants ()
     `(((attachment 0 address) ,+dp-vram+) ((color-target 0 format) ,(car (dp-surface-plan)))
@@ -202,6 +237,17 @@
         (n (draw count) 3 6 12 :op))
        draw (((primitive topology) ,(gfx-code topology triangle-list)) ((vertex-buffer 0 address) 0)
              ((vertex-binding 0 stride) 20)))
+     ;; the textured mode (DP-MODE-1), its texture (DP-BIND), its draw; the untextured mode again (DP-MODE-0)
+     (define-d3d8-calls dp-mode-1 (dp-setup) nil ,(dp-texture-wants +dp-tex-base+) ())
+     (define-d3d8-calls dp-bind (dp-setup dp-mode-1) nil ()
+       ((ta (texture 0 address) ,(+ +dp-tex-base+ 1) ,(+ +dp-tex-base+ 2) ,(+ +dp-tex-base+ 31))))
+     (define-d3d8-calls dp-draw-tex (dp-setup dp-mode-1) nil ()
+       ((sx (scissor 0 x) 64 65 300) (sy (scissor 0 y) 64 65 100)
+        (sw (scissor 0 width) 128 129 500) (sh (scissor 0 height) 128 129 200)
+        (n (draw count) 3 6 12 :op))
+       draw (((primitive topology) ,(gfx-code topology triangle-list)) ((vertex-buffer 0 address) 0)
+             ((vertex-binding 0 stride) 28)))
+     (define-d3d8-calls dp-mode-0 (dp-setup dp-mode-1) nil ,(dp-setup-wants) ())
      ,@(loop for c in (dp-blend-configs) for k from 1
              collect `(define-d3d8-calls ,(intern (format nil "DP-BLEND-~D" k) :present) (dp-setup) nil
                         ,(dp-blend-wants c) ()))
@@ -298,7 +344,8 @@
   "the pixels put at AT into the memory's rectangle (X, Y, W, H)"
   (declare (type u32 x y w h at) (ignorable at))
   (when (= *dp-raster* 1)
-    (host-d3d8-upload +dp-vram+ x y w h))
+    (host-d3d8-upload +dp-vram+ x y w h)
+    (dp-wrote x y w h))
   nil)
 
 (defun present-raster-read (x y w h)
@@ -330,19 +377,177 @@
          (sp-screen-show w h)
          0)))
 
+;;; ---- the textures ------------------------------------------------------------------------------
+;;; The memory's writes by rows and 64-pixel columns (a page's step across): each cell the serial of the
+;;; last write over it; a texture entry is good while no cell it read is newer than its decode.
+
+(declaim (type (simple-array u32 (8192)) *dp-cells*) (type u32 *dp-now* *dp-tex-next*)
+         (type (simple-array u32 (32)) *dp-tex-page* *dp-tex-format* *dp-tex-clut* *dp-tex-window* *dp-tex-serial*)
+         (type (simple-array u8 (32)) *dp-tex-made*) (type (simple-array u32 (256)) *dp-clut*))
+(defvar *dp-cells* (make-array 8192 :element-type 'u32 :initial-element 0))
+(defparameter *dp-now* 1)
+(defparameter *dp-tex-next* 0)
+(defvar *dp-tex-page* (make-array 32 :element-type 'u32 :initial-element #xFFFFFFFF))
+(defvar *dp-tex-format* (make-array 32 :element-type 'u32 :initial-element 0))
+(defvar *dp-tex-clut* (make-array 32 :element-type 'u32 :initial-element 0))
+(defvar *dp-tex-window* (make-array 32 :element-type 'u32 :initial-element 0))
+(defvar *dp-tex-serial* (make-array 32 :element-type 'u32 :initial-element 0))
+(defvar *dp-tex-made* (make-array 32 :element-type 'u8 :initial-element 0))
+(defvar *dp-clut* (make-array 256 :element-type 'u32 :initial-element 0))
+
+(defun dp-wrote (x y w h)
+  "the memory's rectangle (X, Y, W, H) written"
+  (declare (type u32 x y w h))
+  (setq *dp-now* (wrap 32 (+ *dp-now* 1)))
+  (let ((c0 (ash (min x 1023) -6)) (c1 (ash (min (+ x (max w 1) -1) 1023) -6))
+        (r0 (min y 511)) (r1 (min (+ y (max h 1) -1) 511)))
+    (declare (type u32 c0 c1 r0 r1))
+    (loop for r from r0 to r1
+          do (loop for c from c0 to c1
+                   do (setf (aref *dp-cells* (+ (* r 16) c)) *dp-now*))))
+  nil)
+
+(defun dp-read-since (x y w h serial)
+  "1 when a write over the rectangle (X, Y, W, H) came after SERIAL"
+  (declare (type u32 x y w h serial))
+  (let ((c0 (ash x -6)) (c1 (ash (+ x w -1) -6)) (r1 (+ y h -1)))
+    (declare (type u32 c0 c1 r1))
+    (loop for r from y to r1
+          do (loop for c from c0 to c1
+                   do (when (> (aref *dp-cells* (+ (* r 16) c)) serial)
+                        (return-from dp-read-since 1))))
+    0))
+
+(defun dp-overlap (x y w h)
+  "is the rectangle (X, Y, W, H) inside the draw's (*DP-WANT-*) in part?"
+  (declare (type u32 x y w h))
+  (and (< x (+ *dp-want-x* *dp-want-w*)) (< *dp-want-x* (+ x w))
+       (< y (+ *dp-want-y* *dp-want-h*)) (< *dp-want-y* (+ y h))))
+
+(defmacro dp-page-width (format)
+  "the halfwords across a page of FORMAT: 4-bit indices 64, 8-bit 128, 15-bit texels 256"
+  `(cond ((= ,format (texfmt-code index4)) 64) ((= ,format (texfmt-code index8)) 128) (t 256)))
+
+(defmacro define-dp-texel ()
+  "(DP-TEXEL t) -> the A8R8G8B8 texel of the guest's 16-bit texel T: 0 the transparent 0000h, else its
+   fields replicated where the memory keeps them, alpha 255 with bit 15 set, 1 without"
+  (let ((shifts (dp-colour-shifts 'hostisa.d3d8::d3d8-a8r8g8b8))
+        (ash-a (second (find "A" (dp-fields (texfmt-find 'hostisa.d3d8::d3d8-a8r8g8b8)) :key #'first :test #'string=))))
+    `(defun dp-texel (tx)
+       (declare (type u32 tx))
+       (if (= tx 0)
+           0
+           (logior (ash (if (logbitp 15 tx) 255 1) ,ash-a)
+                   ,@(loop for sh in shifts for k from 0
+                           collect `(ash (let ((f (ldb (byte 5 ,(* 5 k)) tx))) (logior (ash f 3) (ash f -2))) ,sh)))))))
+(define-dp-texel)
+
+(defun dp-texture (g)
+  "the entry of the texture G's draw reads, decoded if it is not good -> its index, or #xF0 + a reason"
+  (declare (type gfx g))
+  (let* ((page (gfx-ref g texture 0 address)) (format (gfx-ref g texture 0 format))
+         (clut (if (= format (texfmt-code a1b5g5r5)) 0 (gfx-ref g texture 0 clut-address)))
+         ;; the window: region-repeat's (c AND U0) OR U1; none before the guest set one
+         (win (if (= (gfx-ref g sampler 0 address-u) (gfx-code address-mode region-repeat)) 1 0))
+         (u0 (if (= win 1) (gfx-ref g sampler 0 region-u0) #xFF)) (u1 (if (= win 1) (gfx-ref g sampler 0 region-u1) 0))
+         (v0 (if (= win 1) (gfx-ref g sampler 0 region-v0) #xFF)) (v1 (if (= win 1) (gfx-ref g sampler 0 region-v1) 0))
+         (window (logior (logand u0 #xFF) (ash (logand u1 #xFF) 8) (ash (logand v0 #xFF) 16) (ash (logand v1 #xFF) 24)))
+         (px (logand (ash page -1) 1023)) (py (ash page -11)) (pw (dp-page-width format))
+         (cx (logand (ash clut -1) 1023)) (cy (ash clut -11))
+         (cn (cond ((= format (texfmt-code index4)) 16) ((= format (texfmt-code index8)) 256) (t 0)))
+         (e #xFF))
+    (declare (type u32 page format clut win u0 u1 v0 v1 window px py pw cx cy cn e))
+    (when (or (> (+ px pw) 1024) (> (+ py 256) 512) (> (+ cx cn) 1024) (> cy 511))
+      (return-from dp-texture (+ #xF0 +dp-tex-page+)))
+    ;; the page or the CLUT inside the draw's own rectangle
+    (when (or (dp-overlap px py pw 256) (and (> cn 0) (dp-overlap cx cy cn 1)))
+      (return-from dp-texture (+ #xF0 +dp-tex-self+)))
+    ;; an entry of this key, good
+    (dotimes (i +dp-tex-entries+)
+      (when (and (= (aref *dp-tex-page* i) page) (= (aref *dp-tex-format* i) format)
+                 (= (aref *dp-tex-clut* i) clut) (= (aref *dp-tex-window* i) window))
+        (setq e i)))
+    (when (and (/= e #xFF)
+               (= (dp-read-since px py pw 256 (aref *dp-tex-serial* e)) 0)
+               (or (= cn 0) (= (dp-read-since cx cy cn 1 (aref *dp-tex-serial* e)) 0)))
+      (return-from dp-texture e))
+    (when (= e #xFF)
+      (setq e *dp-tex-next* *dp-tex-next* (mod (+ *dp-tex-next* 1) +dp-tex-entries+)))
+    (when (= (aref *dp-tex-made* e) 0)
+      (unless (= (host-d3d8-texture (+ +dp-tex-base+ e) 256 256 21) 0)
+        (return-from dp-texture (+ #xF0 +dp-tex-made+)))
+      (setf (aref *dp-tex-made* e) 1))
+    ;; the CLUT, then the page, read back and decoded through the window
+    (when (> cn 0)
+      (unless (= (host-d3d8-read +dp-vram+ cx cy cn 1) 0)
+        (return-from dp-texture (+ #xF0 +dp-tex-page+)))
+      (dotimes (i cn) (setf (aref *dp-clut* i) (host-d3d8-get16 i))))
+    (unless (= (host-d3d8-read +dp-vram+ px py pw 256) 0)
+      (return-from dp-texture (+ #xF0 +dp-tex-page+)))
+    (dotimes (v 256)
+      (let ((wv (logior (logand v v0) v1)))
+        (declare (type u32 wv))
+        (dotimes (u 256)
+          (let* ((wu (logior (logand u u0) u1))
+                 (tx (cond ((= cn 16)
+                            (aref *dp-clut* (ldb (byte 4 (* 4 (logand wu 3))) (host-d3d8-get16 (+ (* wv pw) (ash wu -2))))))
+                           ((= cn 256)
+                            (aref *dp-clut* (ldb (byte 8 (* 8 (logand wu 1))) (host-d3d8-get16 (+ (* wv pw) (ash wu -1))))))
+                           (t (host-d3d8-get16 (+ (* wv pw) wu))))))
+            (declare (type u32 wu tx))
+            (host-d3d8-put32 (+ (* v 256) u) (dp-texel tx))))))
+    (unless (= (host-d3d8-tex-upload (+ +dp-tex-base+ e) 256 256) 0)
+      ;; the entry holds no good copy: decoded again when next asked for
+      (setf (aref *dp-tex-page* e) #xFFFFFFFF)
+      (return-from dp-texture (+ #xF0 +dp-tex-made+)))
+    (setq *dp-now* (wrap 32 (+ *dp-now* 1)))
+    (setf (aref *dp-tex-page* e) page (aref *dp-tex-format* e) format (aref *dp-tex-clut* e) clut
+          (aref *dp-tex-window* e) window (aref *dp-tex-serial* e) *dp-now*)
+    e))
+
 ;;; ---- the primitives ----------------------------------------------------------------------------
 
 (defmacro dx-v (g i field) `(gfx-ref ,g immediate ,i ,field))
 
-(declaim (type u32 *dp-plan* *dp-set-slot*))
+(declaim (type u32 *dp-plan* *dp-set-slot* *dp-mode* *dp-bound*))
 (defparameter *dp-plan* 0)          ; the draw's plan (DP-PLAN)
 (defparameter *dp-set-slot* 0)      ; the blend slot whose calls were made last
+(defparameter *dp-mode* 0)          ; 1: the textured mode's calls were made last
+(defparameter *dp-bound* 0)         ; the texture entry DP-BIND gave last
 
 (defun dp-vertex (k x y c)
   "vertex K: the pixel corner X Y, the guest's colour #xBBGGRR under the draw's plan"
   (declare (type u32 k c) (type s32 x y))
   (host-d3d8-vertex k (f32-bits (float x 1.0)) (f32-bits (float y 1.0)) (dp-colour c *dp-plan*))
   nil)
+
+(defun dp-vertex-uv (k x y u v)
+  "vertex K of a textured draw: the pixel corner X Y, the texel U V at its centre (D3D8 samples a pixel at
+   its integer coordinates, the corner: the texel's centre is half a texel in)"
+  (declare (type u32 k) (type s32 x y u v))
+  (host-d3d8-vertex-uv k (f32-bits (float x 1.0)) (f32-bits (float y 1.0)) #xFFFFFFFF
+                       (f32-bits (/ (+ (float u 1.0) 0.5) 256.0)) (f32-bits (/ (+ (float v 1.0) 0.5) 256.0)))
+  nil)
+
+(defun dp-geometry-uv (g kind)
+  "a textured primitive's triangles: KIND 1 a triangle, 2 two, 4 a rectangle -> the vertices"
+  (declare (type gfx g) (type u8 kind))
+  (case kind
+    ((1 2)
+     (dotimes (i 3)
+       (dp-vertex-uv i (dx-v g i x) (dx-v g i y) (dx-v g i u) (dx-v g i v)))
+     (if (= kind 2)
+         (progn (dotimes (i 3)
+                  (dp-vertex-uv (+ 3 i) (dx-v g (+ i 1) x) (dx-v g (+ i 1) y) (dx-v g (+ i 1) u) (dx-v g (+ i 1) v)))
+                6)
+         3))
+    (t
+     (let ((x0 (dx-v g 0 x)) (y0 (dx-v g 0 y)) (x1 (dx-v g 1 x)) (y1 (dx-v g 1 y))
+           (u0 (dx-v g 0 u)) (v0 (dx-v g 0 v)) (u1 (dx-v g 1 u)) (v1 (dx-v g 1 v)))
+       (declare (type s32 x0 y0 x1 y1 u0 v0 u1 v1))
+       (dp-vertex-uv 0 x0 y0 u0 v0) (dp-vertex-uv 1 x1 y0 u1 v0) (dp-vertex-uv 2 x0 y1 u0 v1)
+       (dp-vertex-uv 3 x1 y0 u1 v0) (dp-vertex-uv 4 x1 y1 u1 v1) (dp-vertex-uv 5 x0 y1 u0 v1))
+     6)))
 
 (defmacro dp-colour-of (g i)
   "vertex I's colour: vertex 0's when flat"
@@ -389,6 +594,40 @@
   (dp-count why)
   2)
 
+(defun dp-draw-textured (g kind used)
+  "a textured draw (its rectangle in *DP-WANT-*) on Direct3D 8 -> 1, or the CPU side"
+  (declare (type gfx g) (type u8 kind used))
+  (cond ((= kind 3) (dp-count +dp-topology+) (return-from dp-draw-textured 0))
+        ((= (gfx-ref g combine enable) 1) (return-from dp-draw-textured (dp-cpu +dp-tex-semi+)))
+        ((= (gfx-ref g mask-bit force) 1) (return-from dp-draw-textured (dp-cpu +dp-tex-mask+)))
+        ((= (gfx-ref g raster dither) 1) (return-from dp-draw-textured (dp-cpu +dp-tex-dither+)))
+        ((= (gfx-ref g texture 0 function) (gfx-code texture-function modulate))
+         ;; T * C >> 7 is T only where C is 128 on every channel
+         (dotimes (i used)
+           (unless (= (logand (dp-colour-of g i) #xFFFFFF) #x808080)
+             (return-from dp-draw-textured (dp-cpu +dp-tex-modulate+))))))
+  (let ((e (dp-texture g)))
+    (declare (type u32 e))
+    (when (>= e #xF0)
+      (return-from dp-draw-textured (dp-cpu (- e #xF0))))
+    (unless (= *dp-set-slot* 0)
+      (dp-blend-set 0)
+      (setq *dp-set-slot* 0))
+    (unless (= *dp-mode* 1)
+      (dp-mode-1)
+      (setq *dp-mode* 1 *dp-bound* #xFFFFFFFF))
+    (unless (= *dp-bound* e)
+      (dp-bind (+ +dp-tex-base+ e))
+      (setq *dp-bound* e))
+    (let ((count (dp-geometry-uv g kind)))
+      (declare (type u32 count))
+      (dp-draw-tex (gfx-ref g scissor 0 x) (gfx-ref g scissor 0 y) (gfx-ref g scissor 0 width)
+                   (gfx-ref g scissor 0 height) count)))
+  (dp-wrote *dp-want-x* *dp-want-y* *dp-want-w* *dp-want-h*)
+  (dp-count +dp-d3d8+)
+  (unless (= kind 4) (dp-count +dp-a-uv+))
+  1)
+
 (defun present-raster-draw (g)
   "the draw the state G holds (its immediate vertices, PRIMITIVE TOPOLOGY) on Direct3D 8 -> 1 drawn (or
    nothing to draw), 0 not drawn, 2 the CPU side: upload PRESENT-RASTER-WANT-*"
@@ -429,13 +668,16 @@
           ((or (/= (gfx-ref g color-target 0 format) (texfmt-code a1b5g5r5))
                (/= (gfx-ref g attachment 0 address) 0) (/= (gfx-ref g attachment 0 pitch) 2048))
            (return-from present-raster-draw (dp-cpu +dp-target+)))
-          ((= (gfx-ref g texture 0 enable) 1)
-           (return-from present-raster-draw (dp-cpu +dp-textured+)))
           ((= (gfx-ref g mask-bit test) 1)
            (return-from present-raster-draw (dp-cpu +dp-mask+))))
+    (when (= (gfx-ref g texture 0 enable) 1)
+      (return-from present-raster-draw (dp-draw-textured g kind used)))
     (setq plan (dp-plan g))
     (when (>= (ldb (byte 8 0) plan) #xFE)
       (return-from present-raster-draw (dp-cpu +dp-blend+)))
+    (when (= *dp-mode* 1)
+      (dp-mode-0)
+      (setq *dp-mode* 0))
     ;; the blend slot's calls when it changes
     (setq *dp-plan* plan)
     (unless (= (ldb (byte 8 0) plan) *dp-set-slot*)
@@ -446,6 +688,7 @@
       (declare (type u32 count))
       (dp-draw (gfx-ref g scissor 0 x) (gfx-ref g scissor 0 y) (gfx-ref g scissor 0 width)
                (gfx-ref g scissor 0 height) count))
+    (dp-wrote *dp-want-x* *dp-want-y* *dp-want-w* *dp-want-h*)
     (dp-count +dp-d3d8+)
     (when (= (gfx-ref g raster dither) 1) (dp-count +dp-a-dither+))
     (when (= kind 3) (dp-count +dp-a-line+))

@@ -10,8 +10,8 @@
  *
  * An object is its address: SET-RENDER-TARGET names a target HOST-D3D8-TARGET made. SetViewport takes a
  * rectangle inside the target: the viewport given is clipped to it, as src/hostisa/d3d8/derive.lisp states the
- * scissor. Textures are not made yet: SET-TEXTURE with an address other than 0 does nothing (the presenter
- * plans none).
+ * scissor. A texture is an object too: HOST-D3D8-TEXTURE makes one level in the managed pool at an address,
+ * SET-TEXTURE binds the one at its address (0: none).
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -23,6 +23,7 @@
 #include "dx8.h"
 
 #define D8_TARGETS 4
+#define D8_TEXTURES 64
 
 static HMODULE d8_lib;
 static IDirect3D8 *d8_d3d;
@@ -34,11 +35,21 @@ static struct {
 	IDirect3DSurface8 *rt, *img; /* the target and a system-memory image of its size and format */
 } d8_targets[D8_TARGETS];
 static uint32_t d8_rt_w, d8_rt_h; /* the current target's size */
+static struct {
+	uint32_t address, width, height;
+	IDirect3DTexture8 *tex;
+} d8_textures[D8_TEXTURES];
 static uint16_t d8_stage[1024 * 512];
+static uint32_t d8_stage32[256 * 256];
 static struct d8_v {
 	float x, y, z, rhw;
 	DWORD c;
+	float u, v; /* read only with D3DFVF_TEX1 (stride 28) */
 } d8_verts[16];
+static struct d8_v20 {
+	float x, y, z, rhw;
+	DWORD c;
+} d8_verts20[16];
 
 static float d8_f32(uint32_t bits)
 {
@@ -191,8 +202,58 @@ uint32_t CTIL_N(host_d3d8_get16)(uint32_t i)
 
 void CTIL_N(host_d3d8_vertex)(uint32_t k, uint32_t x, uint32_t y, uint32_t color)
 {
-	struct d8_v *v = &d8_verts[k & 15];
+	struct d8_v20 *v = &d8_verts20[k & 15];
 	v->x = d8_f32(x), v->y = d8_f32(y), v->z = 0.0f, v->rhw = 1.0f, v->c = color;
+}
+
+void CTIL_N(host_d3d8_vertex_uv)(uint32_t k, uint32_t x, uint32_t y, uint32_t color, uint32_t u, uint32_t v)
+{
+	struct d8_v *p = &d8_verts[k & 15];
+	p->x = d8_f32(x), p->y = d8_f32(y), p->z = 0.0f, p->rhw = 1.0f, p->c = color, p->u = d8_f32(u), p->v = d8_f32(v);
+}
+
+static int d8_find_tex(uint32_t address)
+{
+	int i;
+	for (i = 0; i < D8_TEXTURES; i++)
+		if (d8_textures[i].tex && d8_textures[i].address == address)
+			return i;
+	return -1;
+}
+
+int32_t CTIL_N(host_d3d8_texture)(uint32_t address, uint32_t width, uint32_t height, uint32_t format)
+{
+	int i;
+	if (!d8_dev)
+		return -1;
+	if (d8_find_tex(address) >= 0)
+		return 0;
+	for (i = 0; i < D8_TEXTURES && d8_textures[i].tex; i++)
+		;
+	if (i == D8_TEXTURES || width > 256 || height > 256 ||
+	    FAILED(IDirect3DDevice8_CreateTexture(d8_dev, width, height, 1, 0, (D3DFORMAT)format, D3DPOOL_MANAGED,
+						  &d8_textures[i].tex)))
+		return -1;
+	d8_textures[i].address = address, d8_textures[i].width = width, d8_textures[i].height = height;
+	return 0;
+}
+
+void CTIL_N(host_d3d8_put32)(uint32_t i, uint32_t v)
+{
+	d8_stage32[i & (256 * 256 - 1)] = v;
+}
+
+int32_t CTIL_N(host_d3d8_tex_upload)(uint32_t address, uint32_t width, uint32_t height)
+{
+	int t = d8_find_tex(address);
+	uint32_t j;
+	D3DLOCKED_RECT lr;
+	if (t < 0 || width > d8_textures[t].width || height > d8_textures[t].height ||
+	    FAILED(IDirect3DTexture8_LockRect(d8_textures[t].tex, 0, &lr, NULL, 0)))
+		return -1;
+	for (j = 0; j < height; j++)
+		memcpy((uint8_t *)lr.pBits + j * lr.Pitch, d8_stage32 + j * width, width * 4);
+	return FAILED(IDirect3DTexture8_UnlockRect(d8_textures[t].tex, 0)) ? -1 : 0;
 }
 
 void CTIL_N(host_d3d8_close)(void)
@@ -201,6 +262,12 @@ void CTIL_N(host_d3d8_close)(void)
 	if (!d8_dev)
 		return;
 	d8_end_scene();
+	IDirect3DDevice8_SetTexture(d8_dev, 0, NULL);
+	for (i = 0; i < D8_TEXTURES; i++)
+		if (d8_textures[i].tex) {
+			IDirect3DTexture8_Release(d8_textures[i].tex);
+			d8_textures[i].tex = NULL;
+		}
 	for (i = 0; i < D8_TARGETS; i++)
 		if (d8_targets[i].rt) {
 			IDirect3DSurface8_Release(d8_targets[i].img);
@@ -287,9 +354,10 @@ D8_TSS(set_address_v, D3DTSS_ADDRESSV)
 void CTIL_N(host_d3d8_set_texture)(uint32_t stage, uint32_t address, uint32_t format, uint32_t width,
 				    uint32_t height, uint32_t pitch)
 {
+	int t = d8_find_tex(address);
 	(void)format, (void)width, (void)height, (void)pitch;
-	if (d8_dev && address == 0)
-		IDirect3DDevice8_SetTexture(d8_dev, stage, NULL);
+	if (d8_dev)
+		IDirect3DDevice8_SetTexture(d8_dev, stage, t >= 0 ? (IDirect3DBaseTexture8 *)d8_textures[t].tex : NULL);
 }
 
 void CTIL_N(host_d3d8_draw_primitive_up)(uint32_t primitive, uint32_t count, uint32_t address, uint32_t stride)
@@ -300,5 +368,7 @@ void CTIL_N(host_d3d8_draw_primitive_up)(uint32_t primitive, uint32_t count, uin
 		IDirect3DDevice8_BeginScene(d8_dev);
 		d8_scene = 1;
 	}
-	IDirect3DDevice8_DrawPrimitiveUP(d8_dev, (D3DPRIMITIVETYPE)primitive, count, d8_verts, stride);
+	/* the vertices the stride reads: with a texture coordinate (28) or without (20) */
+	IDirect3DDevice8_DrawPrimitiveUP(d8_dev, (D3DPRIMITIVETYPE)primitive, count,
+					 stride == sizeof(struct d8_v) ? (const void *)d8_verts : (const void *)d8_verts20, stride);
 }
