@@ -180,7 +180,22 @@ in_loop(void)
 	return acc;
 }
 
-const int ncheck = 21;
+/* a static function in place in its own body (INL_SELF deep), its object n
+ * live across the call that stays a call: the call keeps the function's own
+ * n, not the n of the body in place (each body's n is its own) */
+static int32_t
+self_twice(int32_t k)
+{
+	int32_t n = 0;
+
+	if (k == 0)
+		return 1;
+	n += self_twice(k - 1);
+	n += self_twice(k - 1);
+	return n;
+}
+
+const int ncheck = 22;
 
 uint64_t
 check(int k)
@@ -216,6 +231,7 @@ check(int k)
 	case 18: return (uint64_t)(sq_plus(7) + sq_plus(-3));
 	case 19: tally_twice(); return (uint64_t)tally_twice();
 	case 20: return (uint64_t)(labels_twice(4) * 100 + gcd_goto(84, 36));
+	case 21: return (uint64_t)(self_twice(3) * 100 + self_twice(5));
 	}
 	return 0;
 }

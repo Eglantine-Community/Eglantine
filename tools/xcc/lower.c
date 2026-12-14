@@ -206,6 +206,7 @@ static struct {
 	int ninl;
 	uint32_t *isym, nisym, cisym;
 	uint8_t *ireg;
+	uint32_t *ioff;			/* the frame place each binding hid (inl_bind) */
 	const char *fname;
 	jmp_buf jb;
 	struct sbuf *err, *note;	/* note: what does not stop the lowering (inl_note) */
@@ -1749,6 +1750,25 @@ analyse(uint32_t fn)
 	L.fregs[L.fi] = L.nregsym;
 }
 
+static void inl_own(uint32_t s, uint8_t *r, uint32_t *off);
+
+/* the function's object s, in its register, to its frame slot (op O_ST) or
+ * back (O_LD): its own, where a body of the function in place has bound s
+ * again (inl_own) */
+static void
+keep_one(uint32_t s, int op)
+{
+	uint8_t r;
+	uint32_t off, now = L.symoff[s];
+	int64_t at;
+
+	inl_own(s, &r, &off);
+	L.symoff[s] = off;
+	at = local_off(s);
+	L.symoff[s] = now;
+	mem(op, tw(S_.ty[s], NULL), r, R_SP, at);
+}
+
 /* the objects in registers that are live at the call n: kept in their
  * frame slots while the callee runs */
 static void
@@ -1763,7 +1783,7 @@ keep(uint32_t n, int op)
 			uint32_t s = L.regsym[k];
 
 			if (L.sdecl[s] < p && p <= L.shi[s])
-				mem(op, tw(S_.ty[s], NULL), L.symreg[s], R_SP, local_off(s));
+				keep_one(s, op);
 		}
 		return;
 	}
@@ -1788,11 +1808,8 @@ keep(uint32_t n, int op)
 			nlive++;
 		}
 	}
-	for (i = 0; i < nlive; i++) {
-		uint32_t s = L.regsym[live[i]];
-
-		mem(op, tw(S_.ty[s], NULL), L.symreg[s], R_SP, local_off(s));
-	}
+	for (i = 0; i < nlive; i++)
+		keep_one(L.regsym[live[i]], op);
 }
 
 /* ---- expressions ---- */
@@ -2817,19 +2834,24 @@ inl_scan(uint32_t n, struct inl_scan *sc)
 	return 4 + m;
 }
 
-/* s's register for as long as the body in place is lowered; inl_unbind
- * gives back each register changed since mark */
+/* s's register r and frame place off for as long as the body in place is
+ * lowered; inl_unbind gives back each register and place changed since
+ * mark. A body of the function itself (INL_SELF) binds the function's own
+ * objects again: keep finds their own with inl_own */
 static void
-inl_bind(uint32_t s, uint32_t r)
+inl_bind(uint32_t s, uint32_t r, uint32_t off)
 {
 	if (L.nisym == L.cisym) {
 		L.cisym = newcap(L.cisym, L.nisym + 1);
 		L.isym = xrealloc(L.isym, L.cisym * sizeof *L.isym);
 		L.ireg = xrealloc(L.ireg, L.cisym);
+		L.ioff = xrealloc(L.ioff, L.cisym * sizeof *L.ioff);
 	}
 	L.isym[L.nisym] = s;
+	L.ioff[L.nisym] = L.symoff[s];
 	L.ireg[L.nisym++] = L.symreg[s];
 	L.symreg[s] = (uint8_t)r;
+	L.symoff[s] = off;
 }
 
 static void
@@ -2838,7 +2860,26 @@ inl_unbind(uint32_t mark)
 	while (L.nisym > mark) {
 		L.nisym--;
 		L.symreg[L.isym[L.nisym]] = L.ireg[L.nisym];
+		L.symoff[L.isym[L.nisym]] = L.ioff[L.nisym];
 	}
+}
+
+/* the function's own register and frame place of its object s, which a
+ * body of the function in place may have bound again: the first binding
+ * hid them */
+static void
+inl_own(uint32_t s, uint8_t *r, uint32_t *off)
+{
+	uint32_t i;
+
+	for (i = 0; i < L.nisym; i++)
+		if (L.isym[i] == s) {
+			*r = L.ireg[i];
+			*off = L.ioff[i];
+			return;
+		}
+	*r = L.symreg[s];
+	*off = L.symoff[s];
 }
 
 /* a note of the second pass, for an always_inline function that stays a call */
@@ -2903,11 +2944,10 @@ inl_call(uint32_t n, int d)
 		if (S_.addr_taken[ps] || byref(ps) || !candidate(ps)) {
 			int w = byref(ps) ? wcode(L.tg->size_ptr) : need(S_.ty[ps], NULL, "a parameter");
 
-			L.symoff[ps] = frame_alloc(1u << w, 1u << w);
-			inl_bind(ps, 0);
+			inl_bind(ps, 0, frame_alloc(1u << w, 1u << w));
 			mem(O_ST, w, R(d + (int)i), R_SP, local_off(ps));
 		} else {
-			inl_bind(ps, R(d + (int)i));
+			inl_bind(ps, R(d + (int)i), L.symoff[ps]);
 		}
 	}
 	in = &L.inl[L.ninl];
@@ -3400,16 +3440,20 @@ decl(uint32_t n)
 	}
 	if (S_.kind[s] != CS_LOCAL)
 		return;				/* a function, an enum constant */
-	L.symoff[s] = frame_alloc(objsize(t, "an object"), CT.align[ct_unqual(t)]);
 	if (L.ninl) {
 		/* an inlined body's object: the next value register, else the frame
-		 * (inl_fits counted it) */
+		 * (inl_fits counted it); its frame place is its own, the function's
+		 * object of the name (a body of itself) keeps its own (inl_bind) */
+		uint32_t off = frame_alloc(objsize(t, "an object"), CT.align[ct_unqual(t)]);
+
 		if (candidate(s) && !(init && (A_.kind[init] == CA_INIT || A_.kind[init] == CA_STR))) {
-			inl_bind(s, R(L.db));
+			inl_bind(s, R(L.db), off);
 			L.db++;
 		} else {
-			inl_bind(s, 0);
+			inl_bind(s, 0, off);
 		}
+	} else {
+		L.symoff[s] = frame_alloc(objsize(t, "an object"), CT.align[ct_unqual(t)]);
 	}
 	if (init == 0)
 		return;
