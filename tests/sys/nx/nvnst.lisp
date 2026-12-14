@@ -329,16 +329,63 @@
                    (list 0 #x12345678 1 #x12345678 0 #xCAFEBABE 0 #xDEADBEEF)))))
     (nvn-texture-pool-finalize tp))
 
-  ;; Non-1 truthy :bool values normalize cleanly in SetDepthClamp
-  (nvn-cmd-begin-recording cb)
-  (nvn-cmd-set-depth-clamp cb 2)
-  (nw64 handles (nvn-cmd-end-recording cb))
-  (nvn-queue-submit-commands q 1 handles)
-  (nvn-queue-finish q)
-  (t-check "non-1 truthy bool enables depth clamp"
-           (mx-r3d ch (mxr :3d set-viewport-clip-control))
-           (mxw :3d set-viewport-clip-control (pixel-min-z clamp) (pixel-max-z clamp)
-                (geometry-clip frustum-xy-clip)))
+  ;; Non-1 truthy :bool values normalize cleanly in SetDepthClamp and SetDepthBounds; multisample enable tracked
+  (let ((ms-off (+ +t-obj-base+ #x920))
+        (ms-on (+ +t-obj-base+ #x940)))
+    (nvn-multisample-state-set-defaults ms-off)
+    (nvn-multisample-state-set-multisample-enable ms-off 0)
+    (nvn-multisample-state-set-defaults ms-on)
+    (nvn-multisample-state-set-multisample-enable ms-on 1)
+    (nvn-multisample-state-set-samples ms-on 4)
+    (nvn-cmd-begin-recording cb)
+    (nvn-cmd-set-depth-clamp cb 2)
+    (nvn-cmd-set-depth-bounds cb 2 (f32-bits 0.125) (f32-bits 0.875))
+    (nvn-cmd-bind-multisample-state cb ms-on)
+    (nw64 handles (nvn-cmd-end-recording cb))
+    (nvn-queue-submit-commands q 1 handles)
+    (nvn-queue-finish q)
+    (t-check "non-1 truthy bool enables depth clamp"
+             (mx-r3d ch (mxr :3d set-viewport-clip-control))
+             (mxw :3d set-viewport-clip-control (pixel-min-z clamp) (pixel-max-z clamp)
+                  (geometry-clip frustum-xy-clip)))
+    (t-check "non-1 truthy bool enables depth bounds and sets min/max"
+             (list (mx-r3d ch (mxr :3d set-depth-bounds-test))
+                   (mx-r3d ch (mxr :3d set-depth-bounds-min))
+                   (mx-r3d ch (mxr :3d set-depth-bounds-max)))
+             (list 1 (f32-bits 0.125) (f32-bits 0.875)))
+    (t-check "multisample bind sets anti-alias-enable on and off"
+             (let ((on-v (mx-r3d ch (mxr :3d set-anti-alias-enable))))
+               (nvn-cmd-begin-recording cb)
+               (nvn-cmd-bind-multisample-state cb ms-off)
+               (nw64 handles (nvn-cmd-end-recording cb))
+               (nvn-queue-submit-commands q 1 handles)
+               (nvn-queue-finish q)
+               (list on-v (mx-r3d ch (mxr :3d set-anti-alias-enable))))
+             '(1 0)))
+
+  ;; SetScissors clamps >65535 extents to #xFFFF and SetCallbackOn accepts any non-zero :bool
+  (let ((big-sc (+ +t-obj-base+ #x3700)))
+    (nw32 big-sc 10)
+    (nw32 (+ big-sc 4) 20)
+    (nw32 (+ big-sc 8) 70000)
+    (nw32 (+ big-sc 12) 80000)
+    (nvn-cmd-begin-recording cb)
+    (nvn-cmd-set-scissors cb 0 1 big-sc)
+    (nvn-cmd-set-callback-on cb 0 0)
+    (let ((cb-off (nr32 (+ cb +cb-callback-on+))))
+      (nvn-cmd-set-callback-on cb 0 #x100)
+      (nw64 handles (nvn-cmd-end-recording cb))
+      (nvn-queue-submit-commands q 1 handles)
+      (nvn-queue-finish q)
+      (t-check "SetScissors clamps 16-bit max and callback-on takes non-FF bool"
+               (list (mx-r3d ch (mxr :3d set-scissor-horizontal 0))
+                     (mx-r3d ch (mxr :3d set-scissor-vertical 0))
+                     cb-off
+                     (nr32 (+ cb +cb-callback-on+)))
+               (list (logior 10 (ash #xFFFF 16))
+                     (logior 20 (ash #xFFFF 16))
+                     2
+                     3))))
 
   (nvn-cmd-finalize cb)
   (nvn-queue-finalize q)

@@ -518,6 +518,7 @@
         (samples (nr8 (+ ms 1)))
         (a2c (nr8 (+ ms 2))))
     (declare (type (unsigned-byte 32) en samples a2c))
+    (nvn-emit-imm cb +nvn-sub-3d+ (mxr :3d set-anti-alias-enable) (if (/= en 0) 1 0))
     (nvn-emit-imm cb +nvn-sub-3d+ (mxr :3d set-anti-alias) (if (= en 0) 0 (nvn-mx-samples samples)))
     (nvn-emit-imm cb +nvn-sub-3d+ (mxr :3d set-anti-alias-alpha-control) (if (/= a2c 0) 1 0))
     (nvn-bind-multisample-extras cb ms samples))

@@ -36,11 +36,19 @@
 
 ;;; ---- direct & indexed draws --------------------------------------------------------------------------------
 
+(defun nvn-emit-draw-bases (cb base-vertex base-instance)
+  "write BASE-VERTEX and BASE-INSTANCE into stage 0 constant bank 0 (#x640/#x644) for gl_BaseVertex/gl_BaseInstance"
+  (declare (type (unsigned-byte 64) cb) (type (unsigned-byte 32) base-vertex base-instance))
+  (nvn-emit-bank-select cb +nvn-stage-vertex+ 0 +bank-base-vertex+)
+  (nvn-emit-2 cb +nvn-sub-3d+ (mxr :3d load-constant-buffer 0) base-vertex base-instance)
+  nil)
+
 (defun nvn-cmd-draw-arrays (cb mode first count)
   (declare (type (unsigned-byte 64) cb) (type (unsigned-byte 32) mode first count))
   (when (> count 0)
     (let ((op (nvn-mx-topology mode)))
       (declare (type (unsigned-byte 32) op))
+      (nvn-emit-draw-bases cb 0 0)
       (nvn-emit-1 cb +nvn-sub-3d+ (mxr :3d set-global-base-instance-index) 0)
       (nvn-emit-2 cb +nvn-sub-3d+ (mxr :3d set-vertex-array-start) first count)
       (nvn-emit-begin-end cb op 1)))
@@ -51,6 +59,7 @@
   (when (and (> count 0) (> instance-count 0))
     (let ((op (nvn-mx-topology mode)))
       (declare (type (unsigned-byte 32) op))
+      (nvn-emit-draw-bases cb 0 base-instance)
       (nvn-emit-1 cb +nvn-sub-3d+ (mxr :3d set-global-base-instance-index) base-instance)
       (nvn-emit-2 cb +nvn-sub-3d+ (mxr :3d set-vertex-array-start) first count)
       (nvn-emit-begin-end cb op instance-count)))
@@ -77,6 +86,7 @@
   (when (> count 0)
     (let ((op (nvn-mx-topology mode)))
       (declare (type (unsigned-byte 32) op))
+      (nvn-emit-draw-bases cb 0 0)
       (nvn-emit-1 cb +nvn-sub-3d+ (mxr :3d set-global-base-instance-index) 0)
       (nvn-emit-index-setup cb type count index-buffer 0)
       (nvn-emit-begin-end cb op 1)))
@@ -87,6 +97,7 @@
   (when (> count 0)
     (let ((op (nvn-mx-topology mode)))
       (declare (type (unsigned-byte 32) op))
+      (nvn-emit-draw-bases cb base-vertex 0)
       (nvn-emit-1 cb +nvn-sub-3d+ (mxr :3d set-global-base-instance-index) 0)
       (nvn-emit-index-setup cb type count index-buffer base-vertex)
       (nvn-emit-begin-end cb op 1)))
@@ -100,6 +111,7 @@
           (first-word (logior (logand (nvn-mx-topology mode) #xFFFF) (ash (mxv :3d begin instance-id first) 26)))
           (sub-word (logior (logand (nvn-mx-topology mode) #xFFFF) (ash (mxv :3d begin instance-id subsequent) 26))))
       (declare (type (unsigned-byte 32) op first-word sub-word))
+      (nvn-emit-draw-bases cb base-vertex base-instance)
       (nvn-emit-1 cb +nvn-sub-3d+ (mxr :3d set-global-base-instance-index) base-instance)
       (nvn-emit-index-setup cb type count index-buffer base-vertex)
       (dotimes (i instance-count)

@@ -27,4 +27,6 @@ ok DrawElementsInstanced inst 1 stays indexed: (DRAW 1 6 0 4 9 3 268436224 26843
 ok indirect elements inst 1 stays indexed: (DRAW 1 6 0 4 9 3 268436224 268435712 268436736)
 ok multi indirect flush + max-count clamp event count: 20
 ok multi indirect arrays draw 17: (DRAW 0 3 17 0 17 3 268436224 268435712 268436736)
+ok indirect elements populates stage 0 bank 0 base-vertex/base-instance: (4 8)
+ok direct DrawElementsInstanced populates stage 0 bank 0 base-vertex/base-instance: (11 19)
 [exit 0]

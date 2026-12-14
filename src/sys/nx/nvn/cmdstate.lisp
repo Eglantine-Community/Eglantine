@@ -91,10 +91,10 @@
              (i (wrap 32 (+ first k)))
              (x (sext 32 (nr32 at)))
              (y (sext 32 (nr32 (+ at 4))))
-             (x0 (max 0 x))
-             (y0 (max 0 y))
-             (x1 (max 0 (+ x (sext 32 (nr32 (+ at 8))))))
-             (y1 (max 0 (+ y (sext 32 (nr32 (+ at 12)))))))
+             (x0 (min #xFFFF (max 0 x)))
+             (y0 (min #xFFFF (max 0 y)))
+             (x1 (min #xFFFF (max 0 (+ x (sext 32 (nr32 (+ at 8)))))))
+             (y1 (min #xFFFF (max 0 (+ y (sext 32 (nr32 (+ at 12))))))))
         (declare (type (unsigned-byte 64) at) (type (unsigned-byte 32) i)
                  (type (signed-byte 32) x y) (type (signed-byte 34) x0 y0 x1 y1))
         (nvn-emit-imm cb +nvn-sub-3d+ (mxr :3d set-scissor-enable i) 1)
@@ -139,9 +139,11 @@
 
 (defun nvn-cmd-set-depth-bounds (cb on min-bits max-bits)
   (declare (type (unsigned-byte 64) cb) (type (unsigned-byte 32) on min-bits max-bits))
-  (nvn-emit-imm cb +nvn-sub-3d+ (mxr :3d set-depth-bounds-test) on)
-  (when (= on 1)
-    (nvn-emit-2 cb +nvn-sub-3d+ (mxr :3d set-depth-bounds-min) min-bits max-bits))
+  (let ((en (if (/= on 0) 1 0)))
+    (declare (type (unsigned-byte 32) en))
+    (nvn-emit-imm cb +nvn-sub-3d+ (mxr :3d set-depth-bounds-test) en)
+    (when (= en 1)
+      (nvn-emit-2 cb +nvn-sub-3d+ (mxr :3d set-depth-bounds-min) min-bits max-bits)))
   nil)
 
 (defun nvn-cmd-set-depth-clamp (cb on)
@@ -225,7 +227,7 @@
   (declare (type (unsigned-byte 64) cb) (type (unsigned-byte 32) bit on))
   (let ((w (nr32 (+ cb +cb-callback-on+))))
     (declare (type (unsigned-byte 32) w))
-    (nw32 (+ cb +cb-callback-on+) (if (/= (logand on #xFF) 0) (logior w (ash 1 bit)) (logand w (lognot (ash 1 bit))))))
+    (nw32 (+ cb +cb-callback-on+) (if (/= on 0) (logior w (ash 1 bit)) (logand w (lognot (ash 1 bit))))))
   nil)
 
 ;;; ---- the hooks ------------------------------------------------------------------------------------------------

@@ -26,6 +26,9 @@ ok expanded vertex formats non-zero: (T T T)
 ok negative viewport clip clamped: (6553600 13107200)
 ok pool overwrite drains queued jobs only when slot changes: (0 305419896 1 305419896 0 3405691582 0 3735928559)
 ok non-1 truthy bool enables depth clamp: 4120
+ok non-1 truthy bool enables depth bounds and sets min/max: (1 1040187392 1063256064)
+ok multisample bind sets anti-alias-enable on and off: (1 0)
+ok SetScissors clamps 16-bit max and callback-on takes non-FF bool: (4294901770 4294901780 2 3)
 ok init ZERO_TO_ONE default depth range vp 0 & 14: (1065353216 0 1065353216 0)
 ok init ZERO_TO_ONE default depth range vp 15: (1065353216 0)
 ok init default alpha-func is ogl-always: 519

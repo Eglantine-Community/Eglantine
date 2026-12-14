@@ -125,13 +125,13 @@
   (nvn-blend-state-get-field s +blend-adv-ovl+ 2))
 (defhook nvn-blend-state-set-advanced-premultiplied-src "nvnBlendStateSetAdvancedPremultipliedSrc"
   :family state :ret :void :args ((s :addr) (on :bool))
-  (nvn-blend-state-set-field s +blend-adv-pms+ 1 on))
+  (nvn-blend-state-set-field s +blend-adv-pms+ 1 (if (/= on 0) 1 0)))
 (defhook nvn-blend-state-get-advanced-premultiplied-src "nvnBlendStateGetAdvancedPremultipliedSrc"
   :family state :ret :bool :args ((s :addr))
   (nvn-blend-state-get-field s +blend-adv-pms+ 1))
 (defhook nvn-blend-state-set-advanced-normalized-dst "nvnBlendStateSetAdvancedNormalizedDst"
   :family state :ret :void :args ((s :addr) (on :bool))
-  (nvn-blend-state-set-field s +blend-adv-npm+ 1 on))
+  (nvn-blend-state-set-field s +blend-adv-npm+ 1 (if (/= on 0) 1 0)))
 (defhook nvn-blend-state-get-advanced-normalized-dst "nvnBlendStateGetAdvancedNormalizedDst"
   :family state :ret :bool :args ((s :addr))
   (nvn-blend-state-get-field s +blend-adv-npm+ 1))

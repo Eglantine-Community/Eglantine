@@ -154,4 +154,12 @@
   (nvn-queue-finish q)
   (t-check "non-1 truthy bool enables render and conservative raster"
            (regs ch (mxr :3d set-render-enable-c) (mxr :3d set-conservative-raster))
-           (list (mxv :3d set-render-enable-c mode true) 1)))
+           (list (mxv :3d set-render-enable-c mode true) 1))
+  (nvn "BlendStateSetAdvancedPremultipliedSrc" bs 0)
+  (nvn "BlendStateSetAdvancedNormalizedDst" bs 0)
+  (nvn "BlendStateSetAdvancedPremultipliedSrc" bs 2)
+  (nvn "BlendStateSetAdvancedNormalizedDst" bs 2)
+  (t-check "advanced blend bool setters normalize non-1 truthy values"
+           (list (nvn "BlendStateGetAdvancedPremultipliedSrc" bs)
+                 (nvn "BlendStateGetAdvancedNormalizedDst" bs))
+           '(1 1)))

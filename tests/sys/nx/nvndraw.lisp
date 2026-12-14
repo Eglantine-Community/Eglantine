@@ -263,7 +263,21 @@
         (t-check "multi indirect flush + max-count clamp event count" (length *t-events*) 20)
         (t-check "multi indirect arrays draw 17" (nth 17 *t-events*)
                  (list :draw (gfx-code draw-kind direct) 3 17 0 17 (gfx-code topology triangle-list)
-                       (+ gva #x300) (+ gva #x100) (+ gva #x500))))))
+                       (+ gva #x300) (+ gva #x100) (+ gva #x500)))
+        (let ((b0 (nvn-bank-gpu +nvn-stage-vertex+ 0)))
+          (t-check "indirect elements populates stage 0 bank 0 base-vertex/base-instance"
+                   (list (mx-read32 (+ b0 +bank-base-vertex+))
+                         (mx-read32 (+ b0 +bank-base-instance+)))
+                   '(4 8))
+          (nvn-cmd-begin-recording cb)
+          (nvn-cmd-draw-elements-instanced cb 4 1 6 (+ gva #x2000) 11 19 1)
+          (nw64 handles (nvn-cmd-end-recording cb))
+          (nvn-queue-submit-commands q 1 handles)
+          (nvn-queue-finish q)
+          (t-check "direct DrawElementsInstanced populates stage 0 bank 0 base-vertex/base-instance"
+                   (list (mx-read32 (+ b0 +bank-base-vertex+))
+                         (mx-read32 (+ b0 +bank-base-instance+)))
+                   '(11 19))))))
 
   (nvn-program-finalize prog)
   (nvn-cmd-finalize cb)

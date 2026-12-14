@@ -10,7 +10,8 @@
 ;;;;   bank 0 (0x870 bytes): the storage buffers' descriptors {address, size}
 ;;;;     of 16 bytes, from 0x110 + 0x100 * the stage's place (vertex 0x110,
 ;;;;     tessellation control 0x210, tessellation evaluation 0x310, geometry
-;;;;     0x410, fragment 0x510; compute 0x310), and the point size at 0x610
+;;;;     0x410, fragment 0x510; compute 0x310), the point size at 0x610, and
+;;;;     the vertex stage's base vertex and base instance at 0x640 and 0x644
 ;;;;   bank 2 (0xA00 bytes): the words 0 to 7, then the handles of 8 bytes:
 ;;;;     combined textures from 0x20, images from 0x120, separate textures
 ;;;;     from 0x168, separate samplers from 0x568
@@ -30,6 +31,8 @@
 (defconstant +bank0-select+ #x900)          ; the selector's size: bank 0's bytes rounded up to 256
 (defconstant +bank-stride+ #x1300)          ; a stage's two banks: bank 0, then bank 2 at +#x900
 (defconstant +bank-point-size+ #x610)
+(defconstant +bank-base-vertex+ #x640)
+(defconstant +bank-base-instance+ #x644)
 (defconstant +bank2-tex+ #x20)
 (defconstant +bank2-img+ #x120)
 (defconstant +bank2-septex+ #x168)
