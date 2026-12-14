@@ -24,4 +24,13 @@ fuse-chain: multi-use b2 not absorbed and absorbs c2: 1
 gamma: image-load arm not sel-p: 1
 gamma: sample arm not sel-p: 1
 outs: *grv-full* returns overflow 1: 1
+bounds: disjoint shl+const interval and k0/k1: 1
+bounds: no-borrow sub umax: 1
+bounds: urem bounded [0, 6] and popcnt/clz tight: 1
+bounds: ub-safe shl/udiv/sdiv vs unsafe: 1
+bounds: masked-noop and/or vs non-noop: 1
+bounds: theta preserves mask [0, 255] while counter widens: 1
+bounds: provably true/false gamma const arms and output bounds: 1
+dead-region-uses: dead gamma does not block b1 absorption: 1
+dead-region-uses: live value root prevents b1 absorption: 1
 [exit 0]

@@ -29,20 +29,139 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(grv-host-kind-plans grv-host-fusions grv-dump-host-plans grv-prove-rules))
+  (export '(grv-host-kind-plans grv-host-fusions grv-dump-host-plans grv-prove-rules
+            grv-prove-rule grv-prove-float-rule grv-strip-all-undef))
 
   (defun grv-prove-rules ()
     "every rule of grv.lisp proved (a float model's checked) -> the count proved; a rule that does not hold is
      named in the error. The rules are independent: each is proved in a worker (ctil --workers, docs/ctil.md)"
     (count t (worker-map #'grv-prove-rule (grv-rule-list) :what "grv-prove-rules")))
 
+  (defun grv-strip-all-undef (expr)
+    "strip all (if G (undefined-behavior) D) and (if G D (undefined-behavior)) guards inside EXPR ->
+     (values defined-expr combined-assume)"
+    (let ((assumes nil))
+      (labels ((walk (f)
+                 (cond ((atom f) f)
+                       ((and (eq (car f) 'if) (= (length f) 4)
+                             (consp (third f)) (member (car (third f)) '(undefined undefined-behavior)))
+                        (push `(not ,(walk (second f))) assumes)
+                        (walk (fourth f)))
+                       ((and (eq (car f) 'if) (= (length f) 4)
+                             (consp (fourth f)) (member (car (fourth f)) '(undefined undefined-behavior)))
+                        (push (walk (second f)) assumes)
+                        (walk (third f)))
+                       (t (mapcar #'walk f)))))
+        (let ((def (walk expr)))
+          (values def (cond ((null assumes) nil)
+                            ((null (cdr assumes)) (car assumes))
+                            (t `(and ,@(nreverse assumes)))))))))
+
+  (defun grv-f32-nan-p (bits)
+    (> (logand bits #x7FFFFFFF) #x7F800000))
+
+  (defun grv-f64-nan-p (bits)
+    (> (logand bits #x7FFFFFFFFFFFFFFF) #x7FF0000000000000))
+
+  (defun grv-eval-rule-expr (expr env &optional unfuse)
+    "evaluate rule pattern or result EXPR on IEEE bit patterns in ENV using GRV-FOLD / GRV-FOLD64;
+     when UNFUSE is true, evaluate fmad/ffma via fadd(fmul) and fmad64/ffma64 via fadd64(fmul64)"
+    (cond ((integerp expr) expr)
+          ((symbolp expr) (or (cdr (assoc expr env)) (error "grvrules: unbound symbol ~S" expr)))
+          ((eq (car expr) :const) (second expr))
+          ((eq (car expr) :node) (grv-eval-rule-expr (cons (second expr) (cddr expr)) env unfuse))
+          (t (let* ((kind (first expr))
+                    (vals (mapcar (lambda (x) (grv-eval-rule-expr x env unfuse)) (rest expr))))
+               (cond ((and unfuse (member kind '("fmad" "ffma") :test #'string=))
+                      (let ((p (logand (grv-fold (grv-kind-number "fmul") (first vals) (second vals) 0) #xFFFFFFFF)))
+                        (logand (grv-fold (grv-kind-number "fadd") p (third vals) 0) #xFFFFFFFF)))
+                     ((and unfuse (member kind '("fmad64" "ffma64") :test #'string=))
+                      (let ((p (grv-fold64 (grv-kind-number "fmul64") (first vals) (second vals) 0)))
+                        (grv-fold64 (grv-kind-number "fadd64") p (third vals) 0)))
+                     ((grv-kind-wide-p (assoc kind *grv-kinds* :test #'string=))
+                      (let ((r (grv-fold64 (grv-kind-number kind) (or (first vals) 0)
+                                           (or (second vals) 0) (or (third vals) 0))))
+                        (unless (= *grv-fold-ok* 1) (error "grvrules: undefined fold64 in ~S" expr))
+                        r))
+                     (t (let ((r (grv-fold (grv-kind-number kind) (or (first vals) 0)
+                                           (or (second vals) 0) (or (third vals) 0))))
+                          (when (= r 0) (error "grvrules: undefined fold in ~S" expr))
+                          (logand r #xFFFFFFFF))))))))
+
+  (defun grv-verify-float-contraction (r)
+    "verify that float relaxation rule R preserves NaN propagation and matches exact two-rounding semantics
+     (modulo signed-zero sign on exact zero cancellations) across IEEE-754 special and finite operands"
+    (destructuring-bind (kind pat res &optional model) r
+      (declare (ignore model))
+      (let* ((wide (eq (grv-kind-prop kind :type) :u64))
+             (samples (if wide
+                          '(0 #x8000000000000000 #x0000000000000001 #x3FF0000000000000 #xBFF0000000000000
+                            #x3FF8000000000000 #x4000000000000000 #x7FEFFFFFFFFFFFFF #x7FF0000000000000
+                            #xFFF0000000000000 #x7FF8000000000000 #x7FF0000000000001)
+                          '(0 #x80000000 #x00000001 #x3F800000 #xBF800000 #x3FC00000 #x40000000
+                            #x7F7FFFFF #x7F800000 #xFF800000 #x7FC00000 #x7F800001)))
+             (vars nil))
+        (labels ((collect-vars (p)
+                   (cond ((eq p '_) (error "grvrules: wildcard _ not allowed in float rule ~S" r))
+                         ((integerp p) nil)
+                         ((symbolp p) (pushnew p vars))
+                         ((consp p) (mapc #'collect-vars (rest p))))))
+          (collect-vars (cons kind pat)))
+        (setq vars (nreverse vars))
+        (when (<= (length vars) 3)
+          (dolist (v0 samples)
+            (dolist (v1 (if (>= (length vars) 2) samples '(0)))
+              (dolist (v2 (if (>= (length vars) 3) samples '(0)))
+                (let* ((env (loop for vr in vars for val in (list v0 v1 v2) collect (cons vr val)))
+                       (lhs (grv-eval-rule-expr (cons kind pat) env t))
+                       (rhs (grv-eval-rule-expr (if (integerp res) (nth res pat) res) env t))
+                       (nan-l (if wide (grv-f64-nan-p lhs) (grv-f32-nan-p lhs)))
+                       (nan-r (if wide (grv-f64-nan-p rhs) (grv-f32-nan-p rhs)))
+                       (zmask (if wide #x7FFFFFFFFFFFFFFF #x7FFFFFFF)))
+                  (unless (eq nan-l nan-r)
+                    (error "grvrules: float rule ~S violates NaN propagation on ~S" r env))
+                  (unless (or nan-l (= lhs rhs) (and (= (logand lhs zmask) 0) (= (logand rhs zmask) 0)))
+                    (error "grvrules: float rule ~S mismatches unfused value on ~S (~X vs ~X)" r env lhs rhs))))))))))
+
+  (defun grv-prove-float-rule (r)
+    "verify legality of float-model relaxation rule R: only :unsafe model, float kinds, matching widths/types,
+     legal sign-bit negation xor masks, and IEEE special-value contraction/NaN legality"
+    (destructuring-bind (kind pat res &optional model) r
+      (unless (eq model :unsafe)
+        (error "grvrules: unknown float model ~S in rule ~S" model r))
+      (grv-rule-check-kinds r)
+      (unless (grv-kind-prop kind :float)
+        (error "grvrules: non-float kind ~A cannot use :model :unsafe in ~S" kind r))
+      (let ((rtype (grv-kind-prop kind :type))
+            (sign-mask (if (eq (grv-kind-prop kind :type) :u64) #x8000000000000000 #x80000000)))
+        (labels ((check-res (x expect-ty)
+                   (cond ((integerp x) nil)
+                         ((symbolp x) nil)
+                         ((and (consp x) (eq (car x) :const)) nil)
+                         ((and (consp x) (eq (car x) :node))
+                          (let* ((nk (second x)) (nty (grv-kind-prop nk :type)))
+                            (unless (eq nty expect-ty)
+                              (error "grvrules: float rule ~S result node ~S has type ~S, want ~S" r nk nty expect-ty))
+                            (cond ((grv-kind-prop nk :float)
+                                   (loop for arg in (cddr x) for ok in (grv-kind-prop nk :okinds)
+                                         do (check-res arg ok)))
+                                  ((and (member nk '("xor" "xor64") :test #'string=)
+                                        (= (length (cddr x)) 2)
+                                        (equal (fourth x) (list :const sign-mask)))
+                                   (check-res (third x) expect-ty))
+                                  (t (error "grvrules: illegal non-float relaxation node ~S in ~S" x r)))))
+                         (t (error "grvrules: bad float rule result ~S in ~S" x r)))))
+          (check-res res rtype)))
+      (grv-verify-float-contraction r)
+      t))
+
   (defun grv-prove-rule (r)
     "rule R of grv.lisp proved, or a float model's checked -> t when proved, nil when checked; a rule that does
      not hold is named in the error"
     (destructuring-bind (kind pat res &optional model) r
       (cond
-        ;; a rule of a float model is no equality (FP contraction): its kinds checked, not proved
-        (model (grv-rule-check-kinds r))
+        ;; a rule of a float model is checked for FMA/rounding/NaN relaxation legality, not proved equal
+        (model (grv-prove-float-rule r))
         ;; a rule of nested patterns: the pattern's meaning and the result's, each kind's body put in
         ((or (some #'consp pat) (and (consp res) (eq (car res) :node)))
          (grv-prove-nested-rule r))
@@ -64,30 +183,65 @@
                                          (push (cons p (op-kind-width k)) fields)))))
                            (t (error "grvrules: bad pattern leaf ~S in ~S" v r))))
             (let* ((body (sublis subst (grv-kind-prop kind :body)))
-                   (want (if (integerp res)
-                             (let ((rp (nth res params)))
-                               (or (cdr (assoc rp subst)) rp))
-                             (second res))))
-              (multiple-value-bind (def assume) (op-strip-undef body)
+                   (want (cond ((integerp res)
+                                (let ((rp (nth res params)))
+                                  (or (cdr (assoc rp subst)) rp)))
+                               ((symbolp res)
+                                (or (cdr (assoc res sym-map))
+                                    (error "grvrules: no leaf ~S in rule ~S" res r)))
+                               (t `(wrap ,rw ,(second res))))))
+              (multiple-value-bind (def assume) (grv-strip-all-undef body)
                 (unless (eq (car (op-prove-plan-eq `(wrap ,rw ,def) want fields assume)) :proved)
                   (error "grvrules: the rule ~S does not hold" r)))))))
       ;; a float model's rules are checked, not counted as proved
       (not model)))
 
   (defun grv-rule-check-kinds (r)
-    "rule R's kinds each named once with their operands' count (a rule not proved: a float model's)"
-    (labels ((pat (p) (when (consp p)
-                        (unless (= (length (rest p)) (length (grv-kind-prop (first p) :params)))
-                          (error "grvrules: ~S in the rule ~S: the kind takes ~D operands" p r
-                                 (length (grv-kind-prop (first p) :params))))
-                        (mapc #'pat (rest p))))
-             (res (x) (when (and (consp x) (eq (car x) :node))
-                        (unless (= (length (cddr x)) (length (grv-kind-prop (second x) :params)))
-                          (error "grvrules: ~S in the rule ~S: the kind takes ~D operands" x r
-                                 (length (grv-kind-prop (second x) :params))))
-                        (mapc #'res (cddr x)))))
-      (pat (cons (first r) (second r)))
-      (res (third r))
+    "rule R's kinds, arities, leaf bindings, and operand/result types checked"
+    (let ((leaf-types nil))
+      (labels ((pat (p expect-ty)
+                 (cond ((eq p '_) nil)
+                       ((integerp p) nil)
+                       ((symbolp p)
+                        (let ((prev (assoc p leaf-types)))
+                          (if prev
+                              (unless (eq (cdr prev) expect-ty)
+                                (error "grvrules: leaf ~S type mismatch (~S vs ~S) in ~S" p (cdr prev) expect-ty r))
+                              (push (cons p expect-ty) leaf-types))))
+                       ((consp p)
+                        (let ((params (grv-kind-prop (first p) :params))
+                              (okinds (grv-kind-prop (first p) :okinds))
+                              (ty (grv-kind-prop (first p) :type)))
+                          (unless (= (length (rest p)) (length params))
+                            (error "grvrules: ~S in the rule ~S: the kind takes ~D operands" p r (length params)))
+                          (when (and expect-ty (not (eq ty expect-ty)))
+                            (error "grvrules: ~S type ~S mismatches expected ~S in ~S" (first p) ty expect-ty r))
+                          (loop for arg in (rest p) for ok in okinds do (pat arg ok))))
+                       (t (error "grvrules: bad pattern element ~S in ~S" p r))))
+               (res (x expect-ty)
+                 (cond ((integerp x)
+                        (unless (and (eq x (third r)) (< x (length (second r))))
+                          (error "grvrules: operand index ~S out of range in ~S" x r)))
+                       ((symbolp x)
+                        (let ((prev (assoc x leaf-types)))
+                          (unless prev (error "grvrules: unbound result leaf ~S in ~S" x r))
+                          (when (and expect-ty (not (eq (cdr prev) expect-ty)))
+                            (error "grvrules: result leaf ~S type ~S mismatches ~S in ~S" x (cdr prev) expect-ty r))))
+                       ((and (consp x) (eq (car x) :const)) nil)
+                       ((and (consp x) (eq (car x) :node))
+                        (let ((params (grv-kind-prop (second x) :params))
+                              (okinds (grv-kind-prop (second x) :okinds))
+                              (ty (grv-kind-prop (second x) :type)))
+                          (unless (= (length (cddr x)) (length params))
+                            (error "grvrules: ~S in the rule ~S: the kind takes ~D operands" x r (length params)))
+                          (when (and expect-ty (not (eq ty expect-ty)))
+                            (error "grvrules: result node ~S type ~S mismatches ~S in ~S" (second x) ty expect-ty r))
+                          (loop for arg in (cddr x) for ok in okinds do (res arg ok))))
+                       ((and (consp x) (eq (car x) :arm)) nil)
+                       (t (error "grvrules: bad result ~S in ~S" x r)))))
+        (let ((root-ty (grv-kind-prop (first r) :type)))
+          (pat (cons (first r) (second r)) root-ty)
+          (res (third r) root-ty)))
       t))
 
   (defun grv-rule-meaning (p leaves)
@@ -102,7 +256,8 @@
                      (grv-kind-prop (first p) :body)))))
 
   (defun grv-prove-nested-rule (r)
-    "rule R of nested patterns or a made result: proved equal (leaves' widths from their kinds' :okinds)"
+    "rule R of nested patterns or a made result: proved equal (leaves' widths from their kinds' :okinds)
+     with full nested undefined-behavior stripping and RHS definedness checking"
     (grv-rule-check-kinds r)
     (destructuring-bind (kind pat res &optional model) r
       (declare (ignore model))
@@ -125,10 +280,14 @@
                  (leaves (mapcar #'car fields))
                  (lhs (grv-rule-meaning (cons kind wpat) leaves))
                  (rhs (if (integerp res) (grv-rule-meaning (nth res wpat) leaves) (grv-rule-meaning res leaves))))
-            (multiple-value-bind (def assume) (op-strip-undef lhs)
-              (unless (eq (car (op-prove-plan-eq `(wrap ,rw ,def) `(wrap ,rw ,rhs) fields assume))
-                          :proved)
-                (error "grvrules: the rule ~S does not hold" r))))))))
+            (multiple-value-bind (lhs-def lhs-assume) (grv-strip-all-undef lhs)
+              (multiple-value-bind (rhs-def rhs-assume) (grv-strip-all-undef rhs)
+                (when rhs-assume
+                  (unless (eq (car (prove-same `(b2i ,rhs-assume) 1 :fields fields :assume lhs-assume)) :proved)
+                    (error "grvrules: rule ~S result may introduce undefined behavior" r)))
+                (unless (eq (car (op-prove-plan-eq `(wrap ,rw ,lhs-def) `(wrap ,rw ,rhs-def) fields lhs-assume))
+                            :proved)
+                  (error "grvrules: the rule ~S does not hold" r)))))))))
 
   (defun grv-kind-lambda (name)
     "kind NAME's meaning as (lambda params body)"
@@ -228,8 +387,11 @@
            (out nil))
       (dolist (e found (nreverse out))
         (let* ((name (car e)) (p (cdr e))
-               (sib (and floats (eq *grv-float-model* :unsafe) (grv-kind-prop name :contract)
-                         (cdr (assoc (grv-kind-prop name :contract) found :test #'string=)))))
+               (cname (and floats (eq *grv-float-model* :unsafe) (grv-kind-prop name :contract)))
+               (sib (and cname
+                         (eq (grv-kind-prop name :type) (grv-kind-prop cname :type))
+                         (equal (grv-kind-prop name :okinds) (grv-kind-prop cname :okinds))
+                         (cdr (assoc cname found :test #'string=)))))
           (when (and sib (or (null p) (< (first sib) (first p))))
             (setq p sib))
           (cond (p (push (cons name p) out))
@@ -355,6 +517,7 @@
        (lambda (tl)
          ;; a form undefined for some operands (division) is not a fusion's
          (and (eq (getf tl :rkind) rkind) (= (length (getf tl :params)) (length vars))
+              (not (getf tl :approx))
               (not (member (getf tl :op) own :test #'equal))
               (null (nth-value 1 (tile-defined-body tl)))
               (some (lambda (order)

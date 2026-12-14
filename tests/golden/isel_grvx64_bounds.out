@@ -2,4 +2,5 @@ jump-land-limit ok
 compile-fixup-limit ok
 compile-callout-limit ok
 compile-full-limit ok
+theta-truncated-bounds ok
 [exit 0]

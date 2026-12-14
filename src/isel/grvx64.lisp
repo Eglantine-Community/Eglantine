@@ -305,12 +305,21 @@
 (defmacro define-grvx64-plans (host kinds fusions)
   "the emitter's switch from grvrules.lisp's plans (the file cmake/grvx64.lisp writes) and the sequences
    above: GX-EMIT-KIND writes node X's kind's plan -> the register of its value, or +GRV-NONE+ (no plan:
-   the node is a call out). FUSIONS: none are matched yet (a fusion's patterns on masks: to come)"
+   the node is a call out). Under the unsafe float model, a kind with :contract takes its sibling's resolved
+   plan when that is cheaper. FUSIONS: none are matched yet (a fusion's patterns on masks: to come)"
   (declare (ignore host fusions))
-  (let ((all (loop for (name plan) in (append (loop for (name cost plan) in kinds when plan collect (list name plan))
-                                              (grvx64-float-plans))
-                   for r = (grvx64-resolve plan)
-                   when r collect (list name r))))
+  (let* ((resolved (loop for (name plan) in (append (loop for (name cost plan) in kinds when plan collect (list name plan))
+                                                    (grvx64-float-plans))
+                         for (r price) = (multiple-value-list (grvx64-resolve plan))
+                         when r collect (list name r price)))
+         (all (if (eq *grv-float-model* :unsafe)
+                  (loop for (name r price) in resolved
+                        for cname = (grv-kind-prop name :contract)
+                        for sib = (and cname (assoc cname resolved :test #'string=))
+                        collect (if (and sib (< (third sib) price))
+                                    (list name (second sib))
+                                    (list name r)))
+                  (loop for (name r price) in resolved collect (list name r)))))
     `(progn
        (defun gx-has-plan (k)
          "1 when kind K has a plan here"

@@ -208,4 +208,6 @@ graphics: the kill and the sample live: 1
 41 output #00000009 %39 %40 l
 bounds: grv-stage >= 256 sets full: 1
 bounds: uniform with +grv-none+ rg-args ok: 1
+bounds: region-close > 256 restores cur and sets full: 1
+bounds: gamma under *grv-full* preserves rg-owner: 1
 [exit 0]
