@@ -371,6 +371,16 @@
     (vi-count-shown)
     ok))
 
+(defun vi-show-gpu-cpu (gva cpu width height pitch layout bhl format bytes)
+  "a present of the window texture the GPU drew at GVA, else the texture's own guest memory at CPU: the
+   target MX-SHOW finds, or the pixels NVN copied there (MX-SHOW-BUFFER's CPU surface) -> 1 when shown"
+  (declare (type (unsigned-byte 64) gva cpu bytes) (type (unsigned-byte 32) width height pitch layout bhl format))
+  (let ((ok 0))
+    (declare (type (unsigned-byte 32) ok))
+    (when (/= gva 0) (setq ok (vi-show-gpu gva width height)))
+    (if (/= ok 0) 1
+        (mx-show-buffer cpu width height pitch layout bhl format 0 0 width height 0 bytes))))
+
 (defun vi-show-slot (k)
   "queued slot K's NvGraphicBuffer resolved through nvmap to MX-SHOW-BUFFER -> 1 when a GPU target or guest frame
    buffer was shown, else 0 (ported from ScarletNX's QueueBuffer and vi_show_buffer, [SCARLETNX])"

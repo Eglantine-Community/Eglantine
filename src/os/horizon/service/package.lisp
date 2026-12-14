@@ -16,4 +16,4 @@
     ;; nvdrv syncpoint allocator (nvdrv.lisp)
     #:nv-syncpt-alloc #:nv-syncpt-free
     ;; a frame the GPU drew, shown (vi.lisp)
-    #:vi-show-gpu))
+    #:vi-show-gpu #:vi-show-gpu-cpu))

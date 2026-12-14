@@ -291,6 +291,49 @@
 
 ;;; ---- the present -------------------------------------------------------------------------------------------
 
+(defun nvn-fmt-nvcolor (fmt)
+  "NVNformat -> NvColorFormat: 1 RGBA8888, 2 RGBX8888, 4 RGB565, 5 BGRA8888, 6 RGBA5551, 7 RGBA4444, else 0
+   (the window texture's formats; VI's CPU present takes an NvColorFormat, not a Maxwell target format)"
+  (declare (type (unsigned-byte 32) fmt))
+  (case fmt
+    (#x25 1)                    ; RGBA8
+    (#x38 1)                    ; RGBA8_SRGB
+    (#x6D 2)                    ; RGBX8
+    (#x37 2)                    ; RGBX8_SRGB
+    (#x95 4)                    ; BGR565
+    (#x9A 5)                    ; BGRA8
+    (#x9C 5)                    ; BGRA8_SRGB
+    (#x97 6)                    ; BGR5A1
+    (otherwise 0)))
+
+(defun nvn-show-texture (tex)
+  "present window texture TEX: the colour target the GPU drew, else the texture's guest memory (an NVN copy
+   put the image there: the launcher composites that way) -> 1 when shown"
+  (declare (type (unsigned-byte 64) tex))
+  (let ((gva (nr64 (+ tex +tex-gpu+)))
+        (w (nr32 (+ tex +tex-width+)))
+        (h (nr32 (+ tex +tex-height+))))
+    (declare (type (unsigned-byte 64) gva) (type (unsigned-byte 32) w h))
+    (let ((ok (vi-show-gpu gva w h)))
+      (declare (type (unsigned-byte 32) ok))
+      (if (/= ok 0) 1
+          (multiple-value-bind (base is-3d linear pitch bpb uw uh ld lbh level-off layer-sz base-layer fmt)
+              (nvn-copy-tex-plane tex 0 0)
+            (declare (type (unsigned-byte 64) base level-off layer-sz) (type (unsigned-byte 32) pitch bpb uw uh ld lbh base-layer fmt)
+                     (ignore base is-3d uw uh ld level-off layer-sz base-layer))
+            (let ((mem (nr64 (+ tex +tex-memory+)))
+                  (size (nr64 (+ tex +tex-size+)))
+                  (layout (if linear 1 3))
+                  (cfmt (nvn-fmt-nvcolor fmt)))
+              (declare (type (unsigned-byte 64) mem size) (type (unsigned-byte 32) layout cfmt))
+              (if (and (/= mem 0) (/= cfmt 0))
+                  (let ((ok2 (vi-show-gpu-cpu 0 mem w h pitch layout lbh cfmt size)))
+                    (say 2 "nvn: [trace] show texture gva " (hex gva 10) " cpu " (hex mem 10)
+                           " layout " (udec layout) " bh " (udec lbh) " pitch " (udec pitch)
+                           " fmt " (udec cfmt) " gpu " (udec ok) " cpu-show " (udec ok2))
+                    (if (/= ok2 0) 1 0))
+                  0)))))))
+
 (defun nvn-queue-present-texture (q w index)
   "texture INDEX of window W shown after Q's work before it: the window's sync fenced on Q, the textures it takes
    off the display free at that point, the queue run, then vi shows the texture"
@@ -319,7 +362,7 @@
           (say 0 "nvn: a present is shown before its queue reached it (a channel waits): what the GPU drew so far "
                "(counted)"))))
     (let ((ok (if (and (/= tex 0) (= (nr32 (+ tex +tex-magic+)) +nvn-magic-tex+))
-                  (vi-show-gpu (nr64 (+ tex +tex-gpu+)) (nr32 (+ tex +tex-width+)) (nr32 (+ tex +tex-height+)))
+                  (nvn-show-texture tex)
                   (vi-show-gpu 0 0 0))))
       (declare (type (unsigned-byte 32) ok))
       (when (= ok 0)
