@@ -9,6 +9,7 @@
   * [Host: Metal (src/isa/mtl)](#host-metal-srcisamtl)
   * [Host: Metal IR (src/isa/air)](#host-metal-ir-srcisaair)
   * [Host: Direct3D 12 (src/isa/dx12)](#host-direct3d-12-srcisadx12)
+  * [Host: Direct3D 8 (src/hostisa/d3d8)](#host-direct3d-8-srchostisad3d8)
   * [Host: DirectX Bytecode (src/isa/dxbc)](#host-directx-bytecode-srcisadxbc)
   * [Host: Windows WDDM / D3DKMT (tools/ctil/resolute/d3dkmt, tools/ctil/resolute/d3dkmt_nv, src/hostisa/d3dkmt)](#host-windows-wddm--d3dkmt-toolsctilresoluted3dkmt-toolsctilresoluted3dkmt_nv-srchostisad3dkmt)
   * [GPU: AMD GCN (src/isa/gcn)](#gpu-amd-gcn-srcisagcn)
@@ -658,6 +659,22 @@ they belong to.
   `VALUE_SYMTAB=14`, `METADATA=15`, `METADATA_ATTACHMENT=16`, `TYPE=17`,
   `METADATA_KIND=22`, `STRTAB=23`, `SYMTAB=25`), record codes, fast-math
   flags, and `icmp`/`fcmp` predicates (`src/isa/air/{schema,emit}.lisp`).
+
+### Host: Direct3D 8 (src/hostisa/d3d8)
+
+- **[MINGW-D3D8]** mingw-w64, mingw-w64-headers 14.0.0 (Arch Linux package
+  `mingw-w64-headers` 14.0.0-1), `d3d8.h`, `d3d8types.h`, `d3d8caps.h`,
+  https://www.mingw-w64.org/, a public-domain and Wine-derived (LGPL-2.1-or-later)
+  header set. The values of D3DFORMAT, D3DRENDERSTATETYPE, D3DBLEND,
+  D3DBLENDOP, D3DCULL, D3DCMPFUNC, D3DSHADEMODE, D3DTEXTUREOP, D3DTA_*,
+  D3DTEXTURESTAGESTATETYPE, D3DPRIMITIVETYPE and the FVF bits; the device's
+  caps fields that tests/hostisa/d3d8clip.c prints.
+- **[D3D8-SDK]** Microsoft, DirectX 8.1 SDK documentation (Direct3D 8
+  programmer's guide and reference). *(From memory, unverified: a new device's
+  render and texture stage state defaults, the meaning of the texture ops
+  and arguments, D3DCULL_CW and CCW as the winding culled.)* The viewport's
+  clip and the fill rule are measured on the D600 instead
+  (tests/hostisa/d3d8clip.c, 2026-12-14).
 
 ### Host: Direct3D 12 (src/isa/dx12)
 

@@ -286,6 +286,7 @@ set(XSPE_CFI ${CMAKE_CURRENT_LIST_DIR}/lib/cfi.lisp)
 set(XSPE_X86_FRAME ${CMAKE_CURRENT_LIST_DIR}/isa/x86/frame.lisp)
 set(XSPE_LISP)
 include(${CMAKE_CURRENT_LIST_DIR}/hostisa/d3dkmt/files.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/hostisa/d3d8/files.cmake)
 set(XSPE_LISP ${xspe_lisp_saved})
 
 # XSPE_<AREA>: the files one area adds (tests load core + their area + its

@@ -1,0 +1,20 @@
+set-viewport 10 8 140 F0 0 3F800000
+set-cull-mode 1
+set-alpha-blend-enable 1
+set-dest-blend 2
+d3d8 plan: 15 wants, 4 calls, 0 refused, 0 differ
+set-alpha-blend-enable 1
+set-dest-blend 2
+set-blend-op 3
+set-alpha-test-enable 1
+set-alpha-func 5
+d3d8 plan: 6 wants, 5 calls, 0 refused, 0 differ
+set-color-op 0 2
+set-color-arg1 0 0
+set-alpha-arg1 0 0
+set-shade-mode 1
+d3d8 plan: 6 wants, 4 calls, 0 refused, 0 differ
+draw: draw-primitive-up
+draw-primitive-up 5 2 0 0
+draw wants held: 2 of 2
+[exit 0]

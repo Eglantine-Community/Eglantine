@@ -879,6 +879,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/media/tests.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/emummc/tests.cmake)
 # Windows WDDM / D3DKMT hostisa's
 include(${CMAKE_CURRENT_SOURCE_DIR}/hostisa/d3dkmt/tests.cmake)
+# Direct3D 8 hostisa
+include(${CMAKE_CURRENT_SOURCE_DIR}/hostisa/d3d8/tests.cmake)
 # D3D12 resolute C99 test when src/isa/dx12 is not yet in XSPE_ISAS
 if(NOT "dx12" IN_LIST XSPE_ISAS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/isa/dx12/tests.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/isa/dx12/tests.cmake)
