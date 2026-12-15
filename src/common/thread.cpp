@@ -1106,6 +1106,96 @@ void PollThreadPolicies() {
 #endif
 }
 
+#ifdef _WIN32
+/// @brief Closes the Windows wake handle; all waiters must have finished before destruction.
+Event::~Event() {
+    if (timed_wait_event) {
+        CloseHandle(timed_wait_event);
+    }
+}
+
+/// @brief Signals the Windows wake handle if allocated. The caller must hold mutex.
+void Event::WakeTimedWaiters() {
+    if (timed_wait_event) {
+        SetEvent(timed_wait_event);
+    }
+}
+
+/// @brief Waits for a signal until the steady-clock deadline using a per-thread high-resolution
+/// timer and shared wake event, falling back to the condition variable if handles are unavailable.
+bool Event::WaitForWindowsTimer(const std::chrono::nanoseconds deadline) {
+    std::unique_lock lk{mutex};
+    const auto remaining = [deadline] {
+        return deadline - std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch());
+    };
+    while (!is_set.load()) {
+        const auto left = remaining();
+        if (left <= std::chrono::nanoseconds::zero()) {
+            return false;
+        }
+
+        // Each waiting host thread owns its timer, so concurrent waits cannot rearm
+        // each other's deadlines. Reuse the handle across the host timing loop.
+        struct Timer {
+            /// @brief Creates a high-resolution timer, falling back to a regular timer.
+            Timer() {
+                handle = CreateWaitableTimerExW(nullptr, nullptr,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
+                if (!handle) {
+                    handle = CreateWaitableTimerExW(nullptr, nullptr, 0,
+                                                    TIMER_MODIFY_STATE | SYNCHRONIZE);
+                }
+            }
+            /// @brief Closes the allocated timer when this host thread exits.
+            ~Timer() {
+                if (handle) {
+                    CloseHandle(handle);
+                }
+            }
+            HANDLE handle{};
+        };
+        static thread_local Timer timer;
+        if (!timed_wait_event) {
+            timed_wait_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        }
+
+        // The event is reset while holding the predicate lock. Set() cannot race
+        // between this reset and the wait without leaving a persistent wake signal.
+        if (timed_wait_event) {
+            ResetEvent(timed_wait_event);
+            using TimerTicks = std::chrono::duration<s64, std::ratio<1, 10'000'000>>;
+            LARGE_INTEGER due{};
+            due.QuadPart = -std::chrono::ceil<TimerTicks>(left).count();
+            const bool armed = timer.handle &&
+                SetWaitableTimerEx(timer.handle, &due, 0, nullptr, nullptr, nullptr, 0);
+            const HANDLE handles[]{timed_wait_event, timer.handle};
+            const auto milliseconds = std::chrono::ceil<std::chrono::milliseconds>(left);
+            const DWORD timeout = static_cast<DWORD>(
+                (std::min<s64>)(milliseconds.count(), INFINITE - 1));
+            lk.unlock();
+            const DWORD result = armed ? WaitForMultipleObjects(2, handles, FALSE, INFINITE)
+                                       : WaitForSingleObject(timed_wait_event, timeout);
+            if (armed) {
+                CancelWaitableTimer(timer.handle);
+            }
+            lk.lock();
+            if (result != WAIT_FAILED) {
+                continue;
+            }
+        }
+
+        // Retain a blocking fallback if Windows cannot allocate or wait on handles.
+        const auto fallback = std::chrono::ceil<std::chrono::milliseconds>(remaining());
+        if (fallback > std::chrono::milliseconds::zero()) {
+            condvar.wait_for(lk, fallback, [this] { return is_set.load(); });
+        }
+    }
+    is_set = false;
+    return true;
+}
+#endif
+
 #ifdef ARCHITECTURE_x86_64
 // On Linux and UNIX systems, a futex would nominally be used to cover the costs
 // the idea is that it's intuitivelly cheaper to use a direct instruction as opposed to a full futex call
@@ -1174,10 +1264,7 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
                 return true;
         }
     }
-    while (!is_set.load() && remaining() > std::chrono::nanoseconds::zero())
-        Common::Windows::SleepForOneTick();
-    bool expected = true;
-    return is_set.compare_exchange_strong(expected, false, std::memory_order_release);
+    return WaitForWindowsTimer(deadline);
 #else
     std::unique_lock lk{mutex};
     const auto now = std::chrono::steady_clock::now();
@@ -1192,12 +1279,10 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
 #else
 bool Event::WaitFor(const std::chrono::nanoseconds time) {
 #ifdef _WIN32
-    auto const end = Common::g_wall_clock.GetTimeNS() + time;
-    while (!is_set.load() && end > Common::g_wall_clock.GetTimeNS())
-        Common::Windows::SleepForOneTick();
-    if (is_set.load())
-        Reset();
-    return true;
+    const auto deadline = EventWaitDeadline(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()), time);
+    return WaitForWindowsTimer(deadline);
 #else
     std::unique_lock lk{mutex};
     const auto now = std::chrono::steady_clock::now();
