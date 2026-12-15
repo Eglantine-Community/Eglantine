@@ -24,6 +24,7 @@ compare: itself, with a texture of another width: 1 0
 NvRm surface: w h, color, layout, pitch, handle, offset, kind, block height, flags, size: 40 20 200532120 3 100 0 200 FE 2 8000000000000000 2000
 texels: 4x2 RGBA8 at (3, 9) read back the same; texel (3, 9) and (4, 9) in the layout: 1 4030201 8070605
 strided read, rows 32 bytes apart: row 1 starts with: 14131211 14131211
+negative strided read/write guarded cleanly: 5A5A5A5A
 pool: memory pool is +mp+, offset, size: 1 1000 4
 header 1: the whole texture: 74E24908 10000200 600000 20070010 E880003F 8000001F 3000000 20
 header 2: through a view of format R8, level 1: 7402491D 10000200 600000 20070010 E880003F 8000001F 3000000 11
@@ -35,6 +36,7 @@ header 3: the cube map as an image (2D_ARRAY, depth 6): 58D24908 10000200 160000
 compressed 64x64 RGBA_DXT1 2-level storage size: A00
 texture pool offset > 32 bits rejected: 0
 1D_ARRAY 64x4 RGBA8 storage size: 2000
+1D_ARRAY layer 2 view TIC: delta addr, bh=0: 1000 0
 CUBEMAP 16x16 RGBA8 storage size: 1800
 2D_MULTISAMPLE 64x32 4x RGBA8 storage size: 8000
 SPARSE 64x32 RGBA8 align and size: 10000 10000

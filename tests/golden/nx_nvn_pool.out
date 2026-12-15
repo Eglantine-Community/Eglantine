@@ -2,6 +2,7 @@ pool builder: device, memory is +mem+, size, flags: D0 1 10000 9
 nvn: memory pool initialize refused: it is over NvRm native image handle 7, and xspe has no native images
 native handle 7: memory, size, then Initialize: 0 0 0
 SetStorage again: the size, the native handle: 10000 0
+negative isize offset flush/invalidate guarded cleanly: 1
 buffer builder: device, pool is +mp+, offset, size; buffer: pool is +mp+, offset: D0 1 300 80 1 300
 virtual page 1, before: translates to: 0
 map: ok, page 1 is +mem+ + #x1000: 1 1

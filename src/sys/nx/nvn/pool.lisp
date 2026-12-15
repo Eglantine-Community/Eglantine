@@ -72,18 +72,19 @@
   (nw64 (+ b +mpb-memory+) 0) (nw64 (+ b +mpb-size+) 0) (nw32 (+ b +mpb-native+) (wrap 32 handle)) 0)
 (defun nvn-pool-sync-range (p offset size write-p)
   "notify GPU caches of a CPU flush (WRITE-P = t) or read (WRITE-P = nil) over [OFFSET, OFFSET+SIZE) of pool P"
-  (declare (type (unsigned-byte 64) p offset size))
+  (declare (type (unsigned-byte 64) p size) (type (signed-byte 64) offset))
   (when (and (/= p 0) (= (nr32 (+ p +mp-magic+)) +nvn-magic-pol+))
     (let ((gpu (nr64 (+ p +mp-gpu+)))
           (psize (nr64 (+ p +mp-size+))))
       (declare (type (unsigned-byte 64) gpu psize))
-      (when (and (/= gpu 0) (< offset psize))
-        (let ((bytes (if (> size 0) (min size (- psize offset)) (- psize offset))))
-          (declare (type (unsigned-byte 64) bytes))
+      (when (and (/= gpu 0) (>= offset 0) (< offset psize))
+        (let* ((off offset)
+               (bytes (if (> size 0) (min size (- psize off)) (- psize off))))
+          (declare (type (unsigned-byte 64) off bytes))
           (when (> bytes 0)
             (if write-p
-                (mx-wrote (+ gpu offset) bytes)
-                (mx-before-read (+ gpu offset) bytes)))))))
+                (mx-wrote (+ gpu off) bytes)
+                (mx-before-read (+ gpu off) bytes)))))))
   0)
 
 (defhook nvn-memory-pool-flush-mapped-range "nvnMemoryPoolFlushMappedRange"

@@ -59,6 +59,9 @@
       (nr32 (+ +mpb+ +mpb-native+)))
 (trap "nvnMemoryPoolFlushMappedRange" +mp+ 0 #x100)
 (trap "nvnMemoryPoolInvalidateMappedRange" +mp+ 0 #x100)
+(trap "nvnMemoryPoolFlushMappedRange" +mp+ #xFFFFFFFFFFFFFFF0 #x100)
+(trap "nvnMemoryPoolInvalidateMappedRange" +mp+ #xFFFFFFFFFFFFFFF0 #x100)
+(show "negative isize offset flush/invalidate guarded cleanly" 1)
 
 ;;; ---- the buffer -------------------------------------------------------------------------------------------
 

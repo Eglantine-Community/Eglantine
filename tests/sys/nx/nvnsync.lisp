@@ -197,6 +197,19 @@
   (nvn-queue-submit-commands q1 1 handles)
   (t-check "SyncWait max timeout outside kcpu expires"
            (nvn-sync-wait snc #xffffffffffffffff) +nvn-sync-timeout-expired+)
+  ;; On resume at an exact 2s boundary with the GPU parked on WaitEvent, finite SyncWait must
+  ;; expire cleanly without calling nvn-sync-gpu-run and triggering Maxwell's 2s timeout rescue.
+  (let ((slot sched:*thr-current*))
+    (sched:clock-skip 2000000)
+    (setf (aref *nvn-sync-wait-inf* slot) 0
+          (aref *nvn-sync-wait-until* slot) (sched:clock-now)
+          (aref *nvn-sync-wait-armed* slot) 1
+          os.horizon.nn::*hook-resumed* 1)
+    (let ((res (nvn-sync-wait snc 2000000000)))
+      (setf os.horizon.nn::*hook-resumed* 0)
+      (t-check "resumed SyncWait at exact 2s boundary expires without unparking"
+               (list res *mx-timeouts*)
+               (list +nvn-sync-timeout-expired+ 0))))
   (nvn-event-signal ev +nvn-event-signal-write+ 9)
   (t-check "SyncWait satisfied after signal"
            (nvn-sync-wait snc #xffffffffffffffff) +nvn-sync-already-signaled+)

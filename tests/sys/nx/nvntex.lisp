@@ -207,6 +207,10 @@
 (show "strided read, rows 32 bytes apart: row 1 starts with" (nr32 (+ +buf2+ 32)) (nr32 (+ +buf+ 16)))
 (trap "nvnTextureFlushTexels" +tx+ 0 (o 0))
 (trap "nvnTextureInvalidateTexels" +tx+ 0 (o 0))
+(nw32 (+ +buf2+ 40) #x5A5A5A5A)
+(trap "nvnTextureReadTexelsStrided" +tx+ 0 (o 0) +buf2+ #xFFFFFFFFFFFFFFE0 0)
+(trap "nvnTextureWriteTexelsStrided" +tx+ 0 (o 0) +buf2+ 32 #xFFFFFFFFFFFFFFE0)
+(show "negative strided read/write guarded cleanly" (nr32 (+ +buf2+ 40)))
 
 ;;; ---- the texture pool -------------------------------------------------------------------------------------
 
@@ -249,7 +253,17 @@
 (trap "nvnTextureBuilderSetTarget" +b+ 3)
 (trap "nvnTextureBuilderSetSize2D" +b+ 64 4)
 (trap "nvnTextureBuilderSetFormat" +b+ #x25)
+(trap "nvnTextureBuilderSetLevels" +b+ 1)
+(trap "nvnTextureBuilderSetStorage" +b+ +mp+ #x2000)
 (show "1D_ARRAY 64x4 RGBA8 storage size" (trap "nvnTextureBuilderGetStorageSize" +b+))
+(trap "nvnTextureInitialize" (+ +tx+ #x300) +b+)
+(trap "nvnTextureViewSetDefaults" +v+)
+(trap "nvnTextureViewSetLayers" +v+ 2 1)
+(trap "nvnTexturePoolRegisterTexture" +tp+ 0 (+ +tx+ #x300) 0)
+(trap "nvnTexturePoolRegisterTexture" +tp+ 1 (+ +tx+ #x300) +v+)
+(show "1D_ARRAY layer 2 view TIC: delta addr, bh=0"
+      (- (nr32 (+ +mem+ #x1024)) (nr32 (+ +mem+ #x1004)))
+      (ldb (byte 3 3) (nr32 (+ +mem+ #x102C))))
 (trap "nvnTextureBuilderSetTarget" +b+ 8)
 (trap "nvnTextureBuilderSetSize2D" +b+ 16 16)
 (show "CUBEMAP 16x16 RGBA8 storage size" (trap "nvnTextureBuilderGetStorageSize" +b+))

@@ -463,13 +463,13 @@
   (nvn-cmd-bind-uniform-buffer cb (wrap 32 st) (wrap 32 i) addr sz))
 (defhook nvn-command-buffer-set-viewport "nvnCommandBufferSetViewport"
   :family command-buffer :ret :void :args ((cb :addr) (x :i32) (y :i32) (w :i32) (h :i32))
-  (nvn-cmd-set-viewport cb (wrap 32 x) (wrap 32 y) (wrap 32 w) (wrap 32 h)))
+  (nvn-cmd-set-viewport cb x y w h))
 (defhook nvn-command-buffer-set-depth-range "nvnCommandBufferSetDepthRange"
   :family command-buffer :ret :void :args ((cb :addr) (n :f32) (f :f32))
   (nvn-cmd-set-depth-range cb n f))
 (defhook nvn-command-buffer-set-scissor "nvnCommandBufferSetScissor"
   :family command-buffer :ret :void :args ((cb :addr) (x :i32) (y :i32) (w :i32) (h :i32))
-  (nvn-cmd-set-scissor cb (wrap 32 x) (wrap 32 y) (wrap 32 w) (wrap 32 h)))
+  (nvn-cmd-set-scissor cb x y w h))
 (defhook nvn-command-buffer-set-blend-color "nvnCommandBufferSetBlendColor"
   :family command-buffer :ret :void :args ((cb :addr) (rgba :addr))
   (nvn-cmd-set-blend-color cb rgba))
