@@ -345,9 +345,13 @@ code(struct cf_unit **u, uint32_t nu, const struct cc_target *tg, uint64_t base,
 	} else if (lisp) {
 		sb_printf(&out, ";;;; made by xcc --lisp from %s: do not edit\n"
 		    "(in-package :isa.cbc)\n(defconstant +cc-base+ #x%llX)\n"
-		    "(defconstant +cc-words+ %u)\n(defparameter *cc-image*\n"
+		    "(defconstant +cc-words+ %u)\n"
+		    ";; the first +cc-code-words+ words are code, the others data; +cc-bss+ zeroed\n"
+		    ";; bytes follow the words\n"
+		    "(defconstant +cc-code-words+ %u)\n(defconstant +cc-bss+ %llu)\n"
+		    "(defparameter *cc-image*\n"
 		    "  (coerce (cbc-assemble\n           '(", file,
-		    (unsigned long long)base, img.nword);
+		    (unsigned long long)base, img.nword, img.ncode, (unsigned long long)img.bss);
 		for (i = 0; i < img.nword; i++)
 			sb_printf(&out, "%s#x%016llX", i == 0 ? "" : i % 4 ? " " :
 			    "\n             ", (unsigned long long)img.word[i]);
