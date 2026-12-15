@@ -19,6 +19,15 @@
 ;;;; A watch list is a list of cells with a last cell, in place of ucas's array: a cell that moves
 ;;;; goes to the end of its new list, and the cells that stay keep their order, as the array does.
 ;;;;
+;;;; When the learnt clauses come near the capacities of clauses or of literals, SATK-REDUCE deletes
+;;;; about half of those that can go, the clauses of highest LBD [GLUCOSE09] first, and compacts the
+;;;; arena (the reduction of the clause database [MINISAT03]). The clauses of the cone, the binary
+;;;; ones, those of LBD 2 or less and the reasons of the trail stay; the binary ones and those of LBD
+;;;; 2 or less can go only when they alone fill half of the room. A learnt clause follows from the
+;;;; others, so a deletion never changes an answer; a question that never comes near the capacities
+;;;; never reduces, and gets the same model as before. AIG-LIMIT makes the capacities of the learnt
+;;;; clauses smaller, so that a test can make the solver reduce on a small question.
+;;;;
 ;;;; When the graph cannot go on, AIG-FAILED gives the cause and AIG-SOLVE answers +SAT-FAILED+.
 ;;;; The causes are a literal of no node of the graph (+SAT-BAD-LITERAL+) and a capacity that is
 ;;;; full (+SAT-FULL-...+). A full capacity never gives :UNSAT. AIG-RESET clears the cause.
@@ -40,6 +49,7 @@
 (defconstant +sat-clauses+ 4194304 "the clauses of one AIG-SOLVE: the cone's and the learnt")
 (defconstant +sat-arena+ 33554432 "the literals of those clauses")
 (defconstant +sat-cells+ (+ (* 2 +sat-clauses+) 1) "watch cells: two for each clause; cell 0 ends a list")
+(defconstant +sat-lbds+ 64 "the LBD classes of SATK-REDUCE: an LBD of 63 or more is in class 63")
 
 ;;; ---- codes ----------------------------------------------------------------------------------
 
@@ -83,6 +93,13 @@
   ;; clauses: their literals in AR from CST, CLEN of them
   (ncl) (nar)
   (cst +sat-clauses+) (clen +sat-clauses+) (ar +sat-arena+)
+  ;; the clause database's reduction: the cone's clauses (NORIG) and literals (NORAR), the learnt
+  ;; after them; the capacities of this solve (CAP-CL, CAP-AR) and the use that starts a reduction
+  ;; (RED-CL, RED-AR); a learnt clause's LBD; a clause's place after a reduction + 1, or a mark
+  (norig) (norar) (cap-cl) (cap-ar) (red-cl) (red-ar) (reductions)
+  (lim-cl) (lim-ar)                     ; AIG-LIMIT's room for learnt clauses; 0: the store's
+  (lbd +sat-clauses+) (cmap +sat-clauses+) (lbdn +sat-lbds+)
+  (lstamp +sat-vars1+) (lmark)          ; a level is in the clause when LSTAMP is LMARK
   ;; the watch lists: per literal, the clauses that watch its negation
   (whead +sat-lits+) (wtail +sat-lits+) (wnext)
   (wclause +sat-cells+) (wlink +sat-cells+))
@@ -322,8 +339,8 @@
           (declare (type u32 x))
           (cond ((= x 0) (setf (satg unsat) 1))
                 ((= x +sat-free+) (satk-assign (satg learnt 0) 0))))
-        (cond ((>= (satg ncl) +sat-clauses+) (satk-fail +sat-full-clauses+))
-              ((> (+ (satg nar) n) +sat-arena+) (satk-fail +sat-full-arena+))
+        (cond ((>= (satg ncl) (satg cap-cl)) (satk-fail +sat-full-clauses+))
+              ((> (+ (satg nar) n) (satg cap-ar)) (satk-fail +sat-full-arena+))
               (t (let ((c (satg ncl)) (at (satg nar)))
                    (declare (type u32 c at))
                    (setf (satg cst c) at (satg clen c) n)
@@ -437,6 +454,94 @@
                    (setf (satg bt) (satg lev v) (satg learnt 1) (satg learnt k) (satg learnt k) x)))))
     n))
 
+(defun satk-lbd (n)
+  "the LBD of the first N literals of LEARNT: the number of their levels [GLUCOSE09]"
+  (declare (type u32 n))
+  (when (= (satg lmark) #xFFFFFFFF)
+    (dotimes (i +sat-vars1+) (setf (satg lstamp i) 0))
+    (setf (satg lmark) 0))
+  (setf (satg lmark) (+ (satg lmark) 1))
+  (let ((g 0))
+    (declare (type u32 g))
+    (dotimes (k n)
+      (let ((lv (satg lev (ash (satg learnt k) -1))))
+        (declare (type u32 lv))
+        (when (/= (satg lstamp lv) (satg lmark))
+          (setf (satg lstamp lv) (satg lmark) g (+ g 1)))))
+    g))
+
+(defun satk-red-limits ()
+  "the use of clauses and literals that starts the next reduction: 15/16 of the room the cone leaves
+   for learnt clauses, or half way from the use of now to the capacity when that is less"
+  (let ((cl (- (satg cap-cl) (ash (- (satg cap-cl) (satg norig)) -4)))
+        (ar (- (satg cap-ar) (ash (- (satg cap-ar) (satg norar)) -4))))
+    (declare (type u32 cl ar))
+    (setf (satg red-cl) (min cl (+ (satg ncl) (ash (- (satg cap-cl) (satg ncl)) -1)))
+          (satg red-ar) (min ar (+ (satg nar) (ash (- (satg cap-ar) (satg nar)) -1))))
+    0))
+
+(defun satk-reduce ()
+  "delete about half of the learnt clauses that can go (not the reasons of the trail; not the
+   binary ones and those of LBD 2 or less, unless they fill half of the room), the highest LBDs
+   first and, in the class of the cut, the oldest first; then compact the arena, move the reasons
+   of the trail to the clauses' new places and make the watch lists again"
+  (let ((lo (satg norig)) (hi (satg ncl)) (cand 0) (left 0) (b 0) (w 0) (wat (satg norar))
+        (kcl 0) (kar 0) (keep 1))
+    (declare (type u32 lo hi cand left w wat kcl kar keep) (type (signed-byte 64) b))
+    ;; the binary clauses and those of LBD 2 or less stay, unless they alone fill half of the room
+    (loop for c from lo below hi
+          do (when (or (<= (satg clen c) 2) (<= (satg lbd c) 2))
+               (setq kcl (+ kcl 1) kar (+ kar (satg clen c)))))
+    (when (or (> kcl (ash (- (satg cap-cl) lo) -1)) (> kar (ash (- (satg cap-ar) wat) -1)))
+      (setq keep 0))
+    ;; CMAP: 0 a clause that can go, 1 one that stays, 2 one that goes
+    (loop for c from lo below hi
+          do (setf (satg cmap c) (if (and (= keep 1) (or (<= (satg clen c) 2) (<= (satg lbd c) 2))) 1 0)))
+    (dotimes (i (satg ntrail))
+      (let ((r (satg rsn (ash (satg trail i) -1))))
+        (declare (type u32 r))
+        (when (> r lo) (setf (satg cmap (- r 1)) 1))))
+    (dotimes (i +sat-lbds+) (setf (satg lbdn i) 0))
+    (loop for c from lo below hi
+          do (when (= (satg cmap c) 0)
+               (let ((g (min (satg lbd c) (- +sat-lbds+ 1))))
+                 (declare (type u32 g))
+                 (setf (satg lbdn g) (+ (satg lbdn g) 1)))
+               (setq cand (+ cand 1))))
+    ;; the cut: the classes above B go; LEFT clauses of class B go too
+    (setq left (ash cand -1) b (- +sat-lbds+ 1))
+    (loop while (and (> left 0) (>= b 0) (<= (satg lbdn b) left))
+          do (setq left (- left (satg lbdn b)) b (- b 1)))
+    (loop for c from lo below hi
+          do (when (= (satg cmap c) 0)
+               (let ((g (min (satg lbd c) (- +sat-lbds+ 1))))
+                 (declare (type u32 g))
+                 (cond ((> g b) (setf (satg cmap c) 2))
+                       ((and (= g b) (> left 0)) (setf (satg cmap c) 2) (setq left (- left 1)))))))
+    ;; the clauses that stay, in their order, to the front: a clause never moves up
+    (setq w lo)
+    (loop for c from lo below hi
+          do (when (/= (satg cmap c) 2)
+               (let ((at (satg cst c)) (len (satg clen c)))
+                 (declare (type u32 at len))
+                 (dotimes (k len) (setf (satg ar (+ wat k)) (satg ar (+ at k))))
+                 (setf (satg cst w) wat (satg clen w) len (satg lbd w) (satg lbd c) (satg cmap c) (+ w 1))
+                 (setq wat (+ wat len) w (+ w 1)))))
+    (setf (satg ncl) w (satg nar) wat (satg reductions) (+ (satg reductions) 1))
+    (dotimes (i (satg ntrail))
+      (let* ((v (ash (satg trail i) -1)) (r (satg rsn v)))
+        (declare (type u32 v r))
+        (when (> r lo) (setf (satg rsn v) (satg cmap (- r 1))))))
+    ;; the watch lists again: each clause watches its first two literals, as before
+    (dotimes (l (* 2 (satg nv))) (setf (satg whead l) 0 (satg wtail l) 0))
+    (setf (satg wnext) 1)
+    (dotimes (c w)
+      (let ((at (satg cst c)))
+        (declare (type u32 at))
+        (satk-watch (logxor (satg ar at) 1) c)
+        (satk-watch (logxor (satg ar (+ at 1)) 1) c)))
+    (satk-red-limits)))
+
 (defun satk-luby (x)
   "term X of the Luby sequence 1 1 2 1 1 2 4 ..., at most 2^20"
   (declare (type u32 x))
@@ -466,8 +571,12 @@
                             (satk-backtrack (satg bt))
                             (if (= n 1)
                                 (satk-assign (satg learnt 0) 0)
-                                (progn
+                                (let ((g (satk-lbd n)))
+                                  (declare (type u32 g))
+                                  (when (or (> (+ (satg ncl) 1) (satg red-cl)) (> (+ (satg nar) n) (satg red-ar)))
+                                    (satk-reduce))
                                   (satk-clause n)
+                                  (when (= (satg failed) 0) (setf (satg lbd (- (satg ncl) 1)) g))
                                   (satk-assign (satg learnt 0) (satg ncl))))
                             (setf (satg inc) (* (satg inc) 1.05d0))
                             (cond ((/= (satg failed) 0) (setq r +sat-failed+ more nil))
@@ -519,7 +628,8 @@
   "an empty solver for variables 0 to NV - 1"
   (declare (type u32 nv))
   (setf (satg nv) nv (satg unsat) 0 (satg inc) 1d0 (satg nheap) 0 (satg ntrail) 0 (satg qhead) 0
-        (satg nlev) 0 (satg ncl) 0 (satg nar) 0 (satg wnext) 1)
+        (satg nlev) 0 (satg ncl) 0 (satg nar) 0 (satg wnext) 1 (satg reductions) 0
+        (satg cap-cl) +sat-clauses+ (satg cap-ar) +sat-arena+)
   (dotimes (i nv)
     (setf (satg as i) +sat-free+ (satg lev i) 0 (satg rsn i) 0 (satg phase i) 0 (satg act i) 0d0
           (satg hpos i) 0 (satg seen i) 0 (satg in i) 0
@@ -571,6 +681,13 @@
         ((= goal 0) +sat-unsat+)
         (t (satk-start (satg n))
            (satk-cone goal)
+           ;; the capacities of the learnt clauses: the store's, or AIG-LIMIT's past the cone
+           (setf (satg norig) (satg ncl) (satg norar) (satg nar))
+           (when (/= (satg lim-cl) 0)
+             (setf (satg cap-cl) (min +sat-clauses+ (+ (satg ncl) (satg lim-cl)))))
+           (when (/= (satg lim-ar) 0)
+             (setf (satg cap-ar) (min +sat-arena+ (+ (satg nar) (satg lim-ar)))))
+           (satk-red-limits)
            (if (/= (satg failed) 0)
                +sat-failed+
                (let ((r (satk-solve budget)))
@@ -598,6 +715,15 @@
   "0, or why the graph cannot go on until the next AIG-RESET (+SAT-BAD-LITERAL+, +SAT-FULL-...+)"
   (satg failed))
 
+(sat-entry aig-limit "limit" (clauses literals)
+  "the capacities of the learnt clauses and of their literals, past those of the cone, for the next
+   AIG-SOLVEs; at most the store's, and 0: the store's. A test makes them small, so that the solver
+   reduces its learnt clauses"
+  (declare (type u32 clauses literals))
+  (setf (satg lim-cl) clauses (satg lim-ar) literals)
+  1)
+
+(sat-entry aig-reductions "reductions" () "of the learnt clauses, in the last AIG-SOLVE" (satg reductions))
 (sat-entry aig-nodes "nodes" () "the nodes of the graph, node 0 included" (satg n))
 (sat-entry aig-conflicts "conflicts" () "of the last AIG-SOLVE" (satg conflicts))
 (sat-entry aig-decisions "decisions" () "of the last AIG-SOLVE" (satg decisions))

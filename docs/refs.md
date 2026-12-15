@@ -6813,6 +6813,11 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   doi:10.1016/0020-0190(93)90029-9 (DOI from memory, not checked). The
   restart intervals, 100 conflicts times the Luby sequence
   (src/isel/satcore.lisp).
+- **[GLUCOSE09]** G. Audemard, L. Simon. Predicting learnt clauses quality in
+  modern SAT solvers. *IJCAI 2009*, pp. 399–404, 2009 (from memory, not
+  checked). The LBD of a learnt clause, the number of its decision levels; the
+  learnt clauses of LBD 2 or less kept, the others deleted from the highest LBD
+  (src/isel/satcore.lisp, SATK-REDUCE).
 - **[SETHI70]** R. Sethi, J. D. Ullman. The generation of optimal code for
   arithmetic expressions. *Journal of the ACM* 17(4):715–728, 1970.
   doi:10.1145/321607.321620 (DOI from memory, not checked). The registers a

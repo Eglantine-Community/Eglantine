@@ -44,14 +44,18 @@
         (loop for j from i below w do (setf (svref row j) (aig-and (svref a (- j i)) (svref b i))))
         (setq p (sn-add p row))))))
 
-(defun sn-miter (w budget)
-  "can A * B differ from B * A, at W bits? -> the answer and the counts"
+(defun sn-miter-goal (w)
+  "the literal: A * B differs from B * A, at W bits"
   (aig-reset)
   (let* ((a (make-array w)) (b (make-array w)))
     (dotimes (i w) (setf (svref a i) (aig-input) (svref b i) (aig-input)))
     (let ((x (sn-mul a b)) (y (sn-mul b a)) (d 0))
       (dotimes (i w) (setq d (aig-or d (aig-xor (svref x i) (svref y i)))))
-      (list (aig-sat d budget) (aig-stats)))))
+      d)))
+
+(defun sn-miter (w budget)
+  "can A * B differ from B * A, at W bits? -> the answer and the counts"
+  (list (aig-sat (sn-miter-goal w) budget) (aig-stats)))
 
 (defun sn-all ()
   (list (loop for seed from 1 to 40 collect (sn-random seed))
@@ -68,6 +72,43 @@
         do (format t "a*b = b*a at ~D bits: ~(~S~), (nodes conflicts decisions) ~S; the C and the Lisp ~
                       ~:[differ~;agree~]~%"
                    w (first m) (second m) (equal m n))))
+
+;; The reduction of the learnt clauses (satcore.lisp's SATK-REDUCE): each question again with room for a
+;; few learnt clauses only (AIG-LIMIT), so that the solver deletes learnt clauses many times; its answer
+;; must be the one without a limit, and the C's the Lisp's. The questions: the miter above, and factoring
+;; (SAT for a product of two primes, UNSAT for a prime).
+(defun sn-limited (build clauses)
+  "BUILD makes a graph and gives the literal to ask: -> (answer without a limit, answer with room for
+   CLAUSES learnt clauses, reductions with it)"
+  (aig-limit 0 0)
+  (let* ((g (funcall build)) (free (aig-sat g 0)))
+    (aig-limit clauses (* 200 clauses))
+    (let* ((g (funcall build)) (small (aig-sat g 0)) (red (aig-reductions)))
+      (aig-limit 0 0)
+      (list free small red))))
+
+(defun sn-factor (w n)
+  "can N be A * B, A and B of W bits and greater than 1?"
+  (aig-reset)
+  (let ((a (make-array (* 2 w) :initial-element 0)) (b (make-array (* 2 w) :initial-element 0)) (g 1))
+    (dotimes (i w) (setf (svref a i) (aig-input) (svref b i) (aig-input)))
+    (let ((p (sn-mul a b)) (a1 0) (b1 0))
+      (dotimes (i (* 2 w)) (setq g (aig-and g (logxor (svref p i) (if (logbitp i n) 0 1)))))
+      (loop for i from 1 below w do (setq a1 (aig-or a1 (svref a i)) b1 (aig-or b1 (svref b i))))
+      (aig-and g (aig-and a1 b1)))))
+
+(let* ((c (progn (%natives t) (sn-limited (lambda () (sn-miter-goal 6)) 100)))
+       (l (progn (%natives nil) (prog1 (sn-limited (lambda () (sn-miter-goal 6)) 100) (%natives t)))))
+  (format t "a*b = b*a at 6 bits, small capacities: ~(~S~), ~(~S~) without them, ~:[no~;some~] reductions; ~
+             the C and the Lisp ~:[differ~;agree~]~%"
+          (second c) (first c) (> (third c) 0) (equal c l)))
+(dolist (n '(60491 65011 1040399 1046527))
+  (let* ((w (if (> n 65536) 10 8))
+         (r (sn-limited (lambda () (sn-factor w n)) 8))
+         (l (progn (%natives nil) (prog1 (sn-limited (lambda () (sn-factor w n)) 8) (%natives t)))))
+    (format t "~D as a product of two ~D-bit factors, small capacities: ~(~S~), ~(~S~) without them, ~
+               ~:[no~;some~] reductions; the C and the Lisp ~:[differ~;agree~]~%"
+            n w (second r) (first r) (> (third r) 0) (equal r l))))
 
 ;; The capacities (satcore.lisp's +SAT-NODES+ and +SAT-CLAUSES+): a conjunction of 400000 inputs is 800001
 ;; nodes and its cone 1200001 clauses, past the 262144 nodes and the 1048576 clauses of the stores before
