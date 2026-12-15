@@ -886,16 +886,31 @@
         (shared-temps writes kinds u class))
       (coerce (reverse (car *shared-temps-trace*)) 'vector)))
 
+  (defvar *spill-problem-memo* nil
+    "nil, or a list (writes uses roots problem) memoizing SPILL-PROBLEM within a single *OPERAND-ORDER*: a
+     caller that asks for one write set's placement at several capacities binds it to (list nil), so that
+     SPILL-CHOOSE does not walk the plans again for each (the problem does not depend on the capacities)")
+
   (defun spill-problem (writes kinds uses roots)
     "-> (:order keys :base ((class . counts) ...) :delta ((class . (counts-of-each-key ...)) ...)), or nil
-     when the nodes walked differ with the keys held"
+     when the nodes walked differ with the keys held. With *SPILL-PROBLEM-MEMO* bound, once for the same
+     WRITES, USES and ROOTS"
+    (let ((m *spill-problem-memo*))
+      (if (and m (eq (first m) writes) (eq (second m) uses) (eq (third m) roots))
+          (fourth m)
+          (let ((p (spill-problem-1 writes kinds uses roots)))
+            (when m (setf (first m) writes (cdr m) (list uses roots p)))
+            p))))
+
+  (defun spill-problem-1 (writes kinds uses roots)
+    "SPILL-PROBLEM's walks"
     (let* ((order (spill-order writes kinds uses roots))
            (base nil) (delta nil))
       (dolist (class '(:i64 :v128) (list :order order :base (nreverse base) :delta (nreverse delta)))
         (let ((b (spill-trace writes kinds uses order class)) (ds nil))
           (dolist (k order)
             (let ((h (spill-trace writes kinds uses (remove k order :test #'equal) class)))
-              (unless (= (length h) (length b)) (return-from spill-problem nil))
+              (unless (= (length h) (length b)) (return-from spill-problem-1 nil))
               (let ((d (make-array (length b))))
                 (dotimes (i (length b)) (setf (svref d i) (- (svref h i) (svref b i))))
                 (push d ds))))

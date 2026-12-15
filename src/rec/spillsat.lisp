@@ -123,7 +123,8 @@
               (dolist (o *operand-orders*)
                 (incf (gethash :orders stats 0))
                 (with-operand-order (o)
-                  (let ((*plan-temps-memo* (make-hash-table :test 'eq)))
+                  (let ((*plan-temps-memo* (make-hash-table :test 'eq))
+                        (*spill-problem-memo* (list nil)))
                     (spill-check-writes ws stats))))))))))
 
   (defun spill-plan-needs (variant)
