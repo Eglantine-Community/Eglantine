@@ -136,12 +136,16 @@ def run(tree, names, a, wrap):
     out = os.path.join(tree.build, 'Testing', 'run-tests')
     os.makedirs(out, exist_ok=True)
 
+    # one budget of -j: with both kinds, half the jobs go to the RUN_SERIAL tests' ctests, the rest to the others' -j
+    side = min(len(serial), max(1, a.jobs // 2) if plain else a.jobs)
+    plain_jobs = max(1, a.jobs - side) if serial else a.jobs
+
     def one(group, tag):
         junit = os.path.join(out, tag + '.xml')
         if os.path.exists(junit):
             os.remove(junit)
         r = call([tree.ctest, '--test-dir', tree.build, '-R', at.ctest_regex(group), '-j',
-                  str(a.jobs if tag == 'plain' else 1), '--timeout', str(a.timeout), '--output-on-failure',
+                  str(plain_jobs if tag == 'plain' else 1), '--timeout', str(a.timeout), '--output-on-failure',
                   '--output-junit', junit], wrap, check=False)
         if not os.path.exists(junit):
             return list(group) if r.returncode else []
@@ -153,10 +157,10 @@ def run(tree, names, a, wrap):
         return bad if (bad or r.returncode == 0) else [n for n in group]
 
     if serial:
-        say('%d test(s) with RUN_SERIAL, each in a ctest of its own (up to %d at once): %s'
-            % (len(serial), a.jobs, ' '.join(serial)))
+        say('%d test(s) with RUN_SERIAL, each in a ctest of its own (up to %d at once, the others at -j %d): %s'
+            % (len(serial), side, plain_jobs, ' '.join(serial)))
     failed = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1 + min(a.jobs, len(serial))) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1 + side) as pool:
         jobs = ([pool.submit(one, plain, 'plain')] if plain else []) + \
                [pool.submit(one, [n], 'serial-' + n) for n in serial]
         for j in jobs:

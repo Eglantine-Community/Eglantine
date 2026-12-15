@@ -123,6 +123,8 @@ def main():
         rc, out = tool(build, 't_made', 't_pass')
         case('built, then run', rc, out, 0, '--target', '2 of 2 passed')
 
+        rc, out = tool(build, '-j', '4', 't_pass', 't_serial1', 't_serial2')
+        case('one -j budget for both kinds', rc, out, 1, 'up to 2 at once, the others at -j 2')
         rc, out = tool(build, '-L', 'serial')
         case('RUN_SERIAL tests, each in a ctest of its own', rc, out, 1, 'with RUN_SERIAL, each in a ctest of its own',
              "-R '^(t_serial1)$'", "-R '^(t_serial2)$'", 'did not pass: t_serial2', absent=("-R '^(t_serial1|t_serial2)$'",))
