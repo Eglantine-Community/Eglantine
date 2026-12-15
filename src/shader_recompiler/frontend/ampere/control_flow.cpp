@@ -379,6 +379,11 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         return (!(insn.words[2] & ~0x200U) && insn.words[1] <= 32 && dest < 255)
                    ? true
                    : fail("native sign extend mode");
+    case 0x21b:
+        // BMSK Rd, Ra (start), Rb (width), clamp mode only.
+        return (insn.words[2] == 0U && insn.words[1] <= 0xffU && dest < 255)
+                   ? true
+                   : fail("native bit mask mode");
     case 0x816: case 0x896: {
         const bool is_uniform = opcode == 0x896;
         if (is_uniform && (dest > 63 || insn.Bits(24, 8) > 63 || insn.Bits(64, 8) > 63)) {
@@ -646,7 +651,7 @@ struct AmpereBranchTableInfo {
     case 0x386: case 0x986: case 0x387: case 0x983:
     case 0x388: case 0x984: case 0x988:
     case 0x322: case 0x324: case 0x924: case 0x927:
-    case 0xb9b:
+    case 0x99c: case 0xb9b:
     case 0xb9d:
     case 0xf8c:
     case 0xfae:
@@ -817,6 +822,33 @@ struct AmpereBranchTableInfo {
     return std::nullopt;
 }
 
+/// Whether every path to the instructions after `first`, up to the BRX at `last`, runs `first`: no
+/// branch or call from elsewhere lands between them. Another BRX could land anywhere, so it fails
+/// the check. BSYNC falls through, as the translator converges regions.
+[[nodiscard]] bool OnlyEnteredThrough(std::span<const Instruction> code, u32 first,
+                                      u32 last) noexcept {
+    for (u32 i = 0; i < code.size(); ++i) {
+        const Instruction& insn = code[i];
+        if ((i > first && i <= last) || insn.Bits(12, 4) == 15U) {
+            continue;
+        }
+        const u32 op = insn.Bits(0, 12);
+        if (op == 0x949 || op == 0x958) {
+            return false;
+        }
+        const bool is_branch = op == 0x947 && insn.Bits(32, 2) != 2U; // BRA.DIV is a no-op
+        if (!is_branch && op != 0x944) {
+            continue;
+        }
+        const u64 raw = (insn.words[1] & ~3U) | (u64{insn.words[2] & 0x3ffff} << 32);
+        const s64 target = s64{i} + 1 + SignExtend50(raw) / 16;
+        if (target > s64{first} && target <= s64{last}) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] std::optional<AmpereBranchTableInfo> TrackAmpereIndirectBranchTable(
     std::span<const Instruction> code, u32 brx_index) noexcept {
     const Instruction& brx = code[brx_index];
@@ -827,9 +859,15 @@ struct AmpereBranchTableInfo {
     if (!is_uniform) {
         std::optional<u32> ldc_idx;
         u32 ldc_reg = 255;
+        bool crossed_branch = false;
         for (u32 i = brx_index; i-- > 0;) {
             const Instruction& insn = code[i];
             if (StopsJumpTableScan(insn)) {
+                // Xenoblade Chronicles 3's geometry shaders load the target before an if/else.
+                if (const u32 op = insn.Bits(0, 12); op == 0x947 || op == 0x941) {
+                    crossed_branch = true;
+                    continue;
+                }
                 break;
             }
             if (!InstructionWritesGpr(insn, src)) {
@@ -849,7 +887,8 @@ struct AmpereBranchTableInfo {
             }
             break;
         }
-        if (!ldc_idx || ldc_reg >= 255) {
+        if (!ldc_idx || ldc_reg >= 255 ||
+            (crossed_branch && !OnlyEnteredThrough(code, *ldc_idx, brx_index))) {
             return std::nullopt;
         }
         const Instruction& ldc = code[*ldc_idx];
@@ -1846,8 +1885,12 @@ struct AmpereBranchTableInfo {
         const u32 channels = insn.Bits(72, 4);
         const u32 dimension = insn.Bits(61, 3);
         const u32 dest = insn.Bits(16, 8);
+        // Bits 77-80 are the memory order: 0 constant, 4 weak, 5/7/10 strong CTA/GPU/system.
+        const u32 order = insn.Bits(77, 4);
+        const bool known_order =
+            order == 0U || order == 4U || order == 5U || order == 7U || order == 10U;
         // The eviction hint does not affect the formatted load result.
-        if ((insn.words[2] & ~0x00100f00U) != 0x000e0000U || channels == 0U ||
+        if ((insn.words[2] & ~0x0011ef00U) != 0x000e0000U || !known_order || channels == 0U ||
             dimension == 2U || dimension > 5U || binding >= 18U ||
             offset > 0x1fffU || insn.Bits(59, 2) || dest == 255U ||
             coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
@@ -1891,6 +1934,33 @@ struct AmpereBranchTableInfo {
             return fail("native formatted surface store mode");
         }
         (void)bind_texture_buffer(binding);
+        return true;
+    }
+    case 0x99c: { // SUST with a register handle
+        const u32 data = insn.Bits(32, 8);
+        const u32 coordinate = insn.Bits(24, 8);
+        const u32 dimension = insn.Bits(61, 3);
+        const u32 channels = insn.Bits(72, 4);
+        const u32 mode = insn.words[2] & ~0xfffU;
+        if ((mode != 0U && mode != 0x00100000U && mode != 0x0010a000U) || channels == 0U ||
+            insn.Bits(40, 21) || insn.Bits(64, 8) == 255U ||
+            (dimension != 1U && dimension < 3U) || dimension > 5U ||
+            (data != 255U && data + static_cast<u32>(std::popcount(channels)) > 255U) ||
+            coordinate > (dimension >= 4U ? 252U : dimension == 1U ? 254U : 253U)) {
+            return fail("native bindless surface store mode");
+        }
+        return true;
+    }
+    case 0x394: { // SUATOM with a register handle
+        const u32 coordinate = insn.Bits(24, 8);
+        const u32 dimension = insn.Bits(61, 3);
+        const u32 operation = insn.Bits(87, 4);
+        if ((insn.words[2] & ~0x078000ffU) != 0x001ee000U ||
+            (operation != 0U && operation != 6U && operation != 8U) || insn.Bits(40, 21) ||
+            insn.Bits(64, 8) == 255U || dimension == 2U || dimension > 5U ||
+            coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
+            return fail("native bindless surface atomic mode");
+        }
         return true;
     }
     case 0x593: { // SUATOM
@@ -2047,7 +2117,7 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             }
             continue;
         }
-        if (op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x388 ||
+        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x388 ||
             op == 0x988 || op == 0x992 || op == 0xb1d || op == 0x948 || op == 0x348 ||
             op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
@@ -2142,7 +2212,7 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
     case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899:
-    case 0x81a:
+    case 0x81a: case 0x21b:
     case 0x816: case 0x896:
     case 0x300: case 0xd00: case 0x2bd:
     case 0x309: case 0xd09: case 0x2bf:
@@ -2213,9 +2283,9 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case 0xb6f: case 0x370:                                                             // TXQ / TXQ.B
     // Surface, warp, and tensor operations (Tier 2)
     case 0xb97:
-    case 0xb9b:
+    case 0x99c: case 0xb9b:
     case 0xb9d:
-    case 0x593:
+    case 0x394: case 0x593:
     case 0x59f: // SULD / SUST / SUATOM / SURED
     case 0x589: case 0x989: case 0xf89:                                                 // SHFL
     case 0x3a1:                                                                         // MATCH.ALL
@@ -2253,7 +2323,7 @@ bool CanIfConvertPredicated(const Instruction& insn) noexcept {
     case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
     case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899:
-    case 0x81a:
+    case 0x81a: case 0x21b:
     case 0x816: case 0x896:
     case 0x300: case 0xd00: case 0x2bd:
     case 0x309: case 0xd09: case 0x2bf:

@@ -157,6 +157,9 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case 0x81a:
             visitor.SGXT(insn);
             break;
+        case 0x21b:
+            visitor.BMSK(insn);
+            break;
         case 0x816: case 0x896:
             visitor.PRMT(insn);
             break;
@@ -377,10 +380,10 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case 0xb9d:
             visitor.SUST_D(insn);
             break;
-        case 0xb9b:
+        case 0x99c: case 0xb9b:
             visitor.SUST(insn);
             break;
-        case 0x593:
+        case 0x394: case 0x593:
             visitor.SUATOM(insn);
             break;
         case 0x59f:

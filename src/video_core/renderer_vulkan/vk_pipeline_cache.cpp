@@ -65,6 +65,7 @@
 #include "video_core/renderer_vulkan/vk_cooperative_hmma_test.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_driver_build_report.h"
+#include "video_core/renderer_vulkan/vk_bindless_table.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -586,7 +587,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                              GuestDescriptorQueue& guest_descriptor_queue_,
                              DescriptorBufferRing& descriptor_buffer_ring_,
                              RenderPassCache& render_pass_cache_, BufferCache& buffer_cache_,
-                             TextureCache& texture_cache_, VideoCore::ShaderNotify& shader_notify_)
+                             TextureCache& texture_cache_, VideoCore::ShaderNotify& shader_notify_,
+                             MemoryAllocator& memory_allocator)
     : VideoCommon::ShaderCache{device_memory_}, device{device_}, scheduler{scheduler_},
       descriptor_pool{descriptor_pool_}, guest_descriptor_queue{guest_descriptor_queue_},
       descriptor_buffer_ring{descriptor_buffer_ring_}, render_pass_cache{render_pass_cache_},
@@ -790,6 +792,30 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
     };
     host_info.ApplyDescriptorLimitPolicy();
+    host_info.emulated_bindless_table =
+        Settings::EmulatedBindlessTable() && device.IsEmulatedBindlessTableSupported();
+    if (host_info.emulated_bindless_table) {
+        bindless_table =
+            std::make_unique<EmulatedBindlessTable>(device, memory_allocator, scheduler);
+        if (!bindless_table->IsValid()) {
+            bindless_table.reset();
+            host_info.emulated_bindless_table = false;
+        }
+    }
+    if (host_info.emulated_bindless_table) {
+        LOG_INFO(Render_Vulkan, "Emulated bindless texture table: on (depth-compare samples)");
+    } else if (Settings::EmulatedBindlessTable()) {
+        const auto& limits = device.GetDescriptorIndexingProperties();
+        LOG_INFO(Render_Vulkan,
+                 "Emulated bindless texture table: off (device lacks update-after-bind "
+                 "descriptor indexing or its limits: {} sampled images and {} samplers per "
+                 "stage, {} resources)",
+                 limits.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                 limits.maxPerStageDescriptorUpdateAfterBindSamplers,
+                 limits.maxPerStageUpdateAfterBindResources);
+    } else {
+        LOG_INFO(Render_Vulkan, "Emulated bindless texture table: off");
+    }
 
     if (device.GetMaxVertexInputAttributes() < Maxwell::NumVertexAttributes) {
         LOG_WARNING(Render_Vulkan, "maxVertexInputAttributes is too low: {} < {}",
@@ -970,6 +996,7 @@ PipelineCache::~PipelineCache() {
         translated_graphics.clear();
     }
     StopBackgroundPipelines();
+    serialization_thread.WaitForRequests();
     SaveUsedPipelines();
     SavePipelineLayouts();
     if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
@@ -2425,7 +2452,11 @@ void PipelineCache::EvictUnusedPipelines() {
         cold.push_back(pipeline);
     }
 
-    const size_t evicted = built > keep_limit ? std::min(built - keep_limit, cold.size()) : 0;
+    // The target applies to the pipelines this session drew with: counting the kept preloaded ones
+    // too would hold the cache over target and evict every idle pipeline the game used.
+    const size_t evictable = built - kept;
+    const size_t evicted =
+        evictable > keep_limit ? std::min(evictable - keep_limit, cold.size()) : 0;
     if (keep_preloaded && VideoCommon::Nx2Perf::Verify()) {
         LOG_INFO(Render_Vulkan,
                  "Nx2Perf pipeline eviction: {} cold, {} kept preloaded, {} evicted (target {})",
@@ -3653,6 +3684,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         PhaseTimer module_timer{BuildPhase::Module, build_in_parallel};
         const VkResult status = FindOrMakeShaderSet(stage_code, shader_set);
         if (status == VK_ERROR_INVALID_SHADER_NV) {
+            constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+            if (key.unique_hashes[vertex_stage] != 0) {
+                RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+                DropShader(key.unique_hashes[vertex_stage]);
+            }
             LOG_ERROR(Render_Vulkan, "Vulkan rejected a shader for graphics pipeline {:016x}: {}",
                       hash, vk::Exception(status).what());
             return nullptr;
@@ -3671,7 +3707,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         library_part_workers.get(),
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SharedPipelineLayouts) ? &layout_cache
                                                                                   : nullptr,
-        new_pipeline && library_cache);
+        new_pipeline && library_cache, bindless_table.get());
     pipeline->SetStageDebug(std::move(stage_debug));
     const auto* vertex_env = stage_envs[vertex_index];
     if (vertex_env && Settings::GetCurrentProgramID() == Common::GameIds::SplatoonRaidersProgramId) {
@@ -3695,6 +3731,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     return pipeline;
 
 } catch (const Shader::Exception& exception) {
+    constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    if (key.unique_hashes[vertex_stage] != 0) {
+        // The direct vertex program failed to translate: rebuild it through the Maxwell
+        // lowering on the next draw instead of keeping the direct one cached.
+        RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+        DropShader(key.unique_hashes[vertex_stage]);
+    }
     const auto hash = key.Hash();
     LOG_ERROR(Render_Vulkan, "Graphics shader translation for pipeline {:016x} failed: {}", hash,
               exception.what());
@@ -3703,6 +3746,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 } catch (const vk::Exception& exception) {
     if (exception.GetResult() != VK_ERROR_INVALID_SHADER_NV) {
         throw;
+    }
+    constexpr size_t vertex_stage = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    if (key.unique_hashes[vertex_stage] != 0) {
+        RequestLegacyVertexLowering(key.unique_hashes[vertex_stage]);
+        DropShader(key.unique_hashes[vertex_stage]);
     }
     LOG_ERROR(Render_Vulkan, "Vulkan rejected a shader for graphics pipeline {:016x}: {}",
               key.Hash(), exception.what());
@@ -4431,7 +4479,7 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
     auto temporary = filename;
     temporary += ".tmp";
     std::ofstream file(temporary, std::ios::binary);
-    file.exceptions(std::ifstream::failbit);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
     if (!file.is_open()) {
         LOG_ERROR(Common_Filesystem, "Failed to open Vulkan driver pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
@@ -4463,9 +4511,11 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
 
 } catch (const std::ios_base::failure& e) {
     LOG_ERROR(Common_Filesystem, "{}", e.what());
-    if (!Common::FS::RemoveFile(filename)) {
-        LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
-                  Common::FS::PathToUTF8String(filename));
+    auto temporary = filename;
+    temporary += ".tmp";
+    if (!Common::FS::RemoveFile(temporary)) {
+        LOG_ERROR(Common_Filesystem, "Failed to delete temporary Vulkan driver pipeline cache file {}",
+                  Common::FS::PathToUTF8String(temporary));
     }
 }
 
@@ -4525,12 +4575,22 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         file.read(cache_data.data(), cache_size);
 
         LOG_INFO(Render_Vulkan,
-                 "Loaded Vulkan driver pipeline cache: ", Common::FS::PathToUTF8String(filename));
+                 "Loaded Vulkan driver pipeline cache: {}", Common::FS::PathToUTF8String(filename));
 
         return create_pipeline_cache(cache_size, cache_data.data());
 
     } catch (const std::ios_base::failure& e) {
         LOG_ERROR(Common_Filesystem, "{}", e.what());
+        if (!Common::FS::RemoveFile(filename)) {
+            LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
+                      Common::FS::PathToUTF8String(filename));
+        }
+
+        return create_pipeline_cache(0, nullptr);
+    } catch (const vk::Exception& e) {
+        LOG_WARNING(Render_Vulkan,
+                    "Driver rejected Vulkan pipeline cache {} ({}), deleting and creating empty cache",
+                    Common::FS::PathToUTF8String(filename), e.what());
         if (!Common::FS::RemoveFile(filename)) {
             LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
                       Common::FS::PathToUTF8String(filename));

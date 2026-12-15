@@ -30,6 +30,8 @@
 #include "video_core/renderer_vulkan/vk_frame_dump.h"
 #include "video_core/nx2_resource_trace.h"
 #include "video_core/nx2_draw_stats.h"
+#include "shader_recompiler/bindless_table.h"
+#include "video_core/renderer_vulkan/vk_bindless_table.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
@@ -355,7 +357,8 @@ GraphicsPipeline::GraphicsPipeline(
     std::optional<MeshEmulationSetup> mesh_emulation_,
     std::shared_ptr<const GraphicsShaderSet> shader_set_,
     GraphicsPipelineLibraryCache* library_cache_, Common::ThreadWorker* library_part_workers_,
-    PipelineLayoutCache* layout_cache, bool fill_library_parts_)
+    PipelineLayoutCache* layout_cache, bool fill_library_parts_,
+    EmulatedBindlessTable* bindless_table_)
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_},
@@ -364,6 +367,11 @@ GraphicsPipeline::GraphicsPipeline(
       library_part_workers{library_part_workers_}, build_workers{worker_thread},
       fill_library_parts{fill_library_parts_},
       mesh_emulation{std::move(mesh_emulation_)} {
+    for (size_t i = 0; i < key.state.color_formats.size(); ++i) {
+        if (key.state.color_formats[i] != static_cast<u8>(Tegra::RenderTargetFormat::NONE)) {
+            color_slots |= 1U << i;
+        }
+    }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         modules[stage] = shader_set ? *shader_set->modules[stage] : *spv_modules[stage];
     }
@@ -373,6 +381,14 @@ GraphicsPipeline::GraphicsPipeline(
             continue;
         }
         stage_infos[stage] = *info;
+        for (auto& desc : stage_infos[stage].texture_descriptors) {
+            if (desc.bindless) {
+                // Sampled through the table's set: no elements in set 0. The descriptor stays
+                // so the rescaling words keep the program's texture indices.
+                bindless_table = bindless_table_;
+                desc.count = 0;
+            }
+        }
         if (VideoCommon::TextureHandleCache::Enabled()) {
             handle_caches[stage].resize(info->handle_programs.size());
         }
@@ -380,10 +396,10 @@ GraphicsPipeline::GraphicsPipeline(
         std::ranges::copy(info->constant_buffer_used_sizes, uniform_buffer_sizes[stage].begin());
         num_image_elements += Shader::NumDescriptors(info->texture_buffer_descriptors);
         num_image_elements += Shader::NumDescriptors(info->image_buffer_descriptors);
-        num_textures += Shader::NumDescriptors(info->texture_descriptors);
-        num_image_elements += Shader::NumDescriptors(info->texture_descriptors);
+        num_textures += Shader::NumDescriptors(stage_infos[stage].texture_descriptors);
+        num_image_elements += Shader::NumDescriptors(stage_infos[stage].texture_descriptors);
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
-        num_descriptor_entries += NumDescriptorEntries(*info);
+        num_descriptor_entries += NumDescriptorEntries(stage_infos[stage]);
         has_render_area_push_constants |= info->uses_render_area;
     }
     direct_sampled_bindings = num_textures != 0 && num_textures <= 32 &&
@@ -414,10 +430,15 @@ GraphicsPipeline::GraphicsPipeline(
     });
 
     DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos, mesh_emulation)};
+    if (builder.UsesBindlessTable()) {
+        ASSERT_MSG(bindless_table, "Program samples through the bindless table, which is off");
+        builder.UseBindlessTable(bindless_table->Layout());
+    }
     // Mesh emulation binds one descriptor set to both the compute dispatch and the draw.
     uses_push_descriptor = !mesh_emulation && builder.CanUsePushDescriptor();
-    uses_descriptor_buffer = !mesh_emulation && builder.CanUseDescriptorBuffer() &&
-                             descriptor_buffer_ring.IsValid();
+    // The table is a descriptor set: no descriptor buffer beside it.
+    uses_descriptor_buffer = !mesh_emulation && !bindless_table &&
+                             builder.CanUseDescriptorBuffer() && descriptor_buffer_ring.IsValid();
     // After every stage's descriptors: the output buffer, then with a task program its payload,
     // offset and map buffers.
     const u32 emulation_buffers{mesh_emulation ? (mesh_emulation->has_task ? 4U : 1U) : 0U};
@@ -692,9 +713,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     samplers.reserve(num_textures);
 
     namespace Profile = VideoCommon::Nx2Profile;
-    if (num_image_elements != 0 || num_textures != 0) {
+    if (num_image_elements != 0 || num_textures != 0 || bindless_table) {
         Profile::Scope scope{Profile::Zone::SyncDescriptors};
         texture_cache.SynchronizeDescriptors(false);
+    }
+    // Before this draw's views are resolved: resolving the table's can delete images.
+    if (bindless_table) {
+        bindless_table->Sync(texture_cache);
     }
 
     buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
@@ -1144,6 +1169,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     return ConfigureDraw(rescaling, render_area, is_indexed);
 }
 
+const Framebuffer* GraphicsPipeline::DrawFramebuffer() const {
+    return texture_cache.GetFramebuffer(color_slots);
+}
+
 /// Writes the descriptors the stages queued and the push constants, then records the draw's state
 /// and bindings. Returns false, and the draw is skipped, when the queued descriptor count does not
 /// match the pipeline or no descriptor memory can be reserved.
@@ -1190,6 +1219,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         }
     }
 
+    const Framebuffer* const framebuffer = DrawFramebuffer();
     // The set the emulation's dispatch commits and its draw binds. Per draw: the dispatches of
     // a render pass's emulated draws can all run before the pass (RecordBeforeRenderPass).
     std::shared_ptr<VkDescriptorSet> mesh_set_slot;
@@ -1199,8 +1229,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         // triangles the draw then reads; both use the descriptor set committed here. When the
         // draw's render pass is already active, the dispatch runs before that pass instead of
         // ending it (unless the pass wrote storage the dispatch could read).
-        const bool before_pass{
-            scheduler.CanRecordBeforeRenderPass(texture_cache.GetFramebuffer()->Handle())};
+        const bool before_pass{scheduler.CanRecordBeforeRenderPass(framebuffer->Handle())};
         if (!before_pass) {
             scheduler.RequestOutsideRenderPassOperationContext();
         }
@@ -1482,7 +1511,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             });
         }
     }
-    scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
+    scheduler.RequestRenderpass(framebuffer);
     if (writes_storage) {
         scheduler.NoteRenderPassStores();
     }
@@ -1600,10 +1629,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
          (uses_descriptor_buffer ? !set_descriptor_offset : !update_descriptors))) {
         return true;
     }
+    const VkDescriptorSet bindless_set = bindless_table ? bindless_table->Set() : VkDescriptorSet{};
     scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,
                       set_descriptor_offset,
                       descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
-                      mesh_set_slot, rescaling_data, is_rescaling, update_rescaling,
+                      mesh_set_slot, bindless_set, rescaling_data, is_rescaling, update_rescaling,
                       push_rescaling, push_render_area, push_rectangles, rectangles,
                       uses_render_area = render_area.uses_render_area,
                       render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
@@ -1663,35 +1693,45 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                  Shader::Backend::SPIRV::RECTANGLE_TEXTURES_OFFSET,
                                  sizeof(rectangles), rectangles.data());
         }
-        if (!descriptor_set_layout) {
-            return;
-        }
-        if (mesh_emulation) {
-            // The set the emulation's dispatch committed (see above).
-            if (mesh_set_slot && *mesh_set_slot) {
-                cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0,
-                                          *mesh_set_slot, nullptr);
-            }
-            return;
-        }
-        if (uses_descriptor_buffer) {
-            if (!set_descriptor_offset) {
+        // Set 0 first, then the table (set 1): binding set 1 before a push to set 0 left the
+        // validation layer applying the push to the previous pipeline's set 0 layout.
+        [&] {
+            if (!descriptor_set_layout) {
                 return;
             }
-            const u32 buffer_index{};
-            cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout,
-                                                 0, buffer_index, descriptor_buffer_offset);
-        } else if (uses_push_descriptor) {
-            if (update_descriptors) {
-                cmdbuf.PushDescriptorSetWithTemplateKHR(descriptor_update_template, pipeline_layout,
-                                                         0, descriptor_data);
+            if (mesh_emulation) {
+                // The set the emulation's dispatch committed (see above).
+                if (mesh_set_slot && *mesh_set_slot) {
+                    cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0,
+                                              *mesh_set_slot, nullptr);
+                }
+                return;
             }
-        } else if (update_descriptors) {
-            const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
-            const vk::Device& dev{device.GetLogical()};
-            dev.UpdateDescriptorSet(descriptor_set, descriptor_update_template, descriptor_data);
-            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0,
-                                      descriptor_set, nullptr);
+            if (uses_descriptor_buffer) {
+                if (!set_descriptor_offset) {
+                    return;
+                }
+                const u32 buffer_index{};
+                cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                                     pipeline_layout, 0, buffer_index,
+                                                     descriptor_buffer_offset);
+            } else if (uses_push_descriptor) {
+                if (update_descriptors) {
+                    cmdbuf.PushDescriptorSetWithTemplateKHR(descriptor_update_template,
+                                                             pipeline_layout, 0, descriptor_data);
+                }
+            } else if (update_descriptors) {
+                const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
+                const vk::Device& dev{device.GetLogical()};
+                dev.UpdateDescriptorSet(descriptor_set, descriptor_update_template,
+                                        descriptor_data);
+                cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0,
+                                          descriptor_set, nullptr);
+            }
+        }();
+        if (bindless_set != VK_NULL_HANDLE) {
+            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout,
+                                      Shader::BINDLESS_SET, bindless_set, nullptr);
         }
     });
     return true;

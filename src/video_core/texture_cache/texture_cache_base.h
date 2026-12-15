@@ -310,6 +310,42 @@ public:
     /// Return a constant reference to the given image view id
     [[nodiscard]] const ImageView& GetImageView(ImageViewId id) const noexcept;
 
+    /// Emulated bindless table (Vulkan): the graphics texture header ids in [1, max_id] whose
+    /// entry is a depth format of a 2D, 2D array, cube or cube array texture, read from the
+    /// bound pool as it is in guest memory (nothing is created). `keys` gets a hash of each one's
+    /// header.
+    void FindBindlessDepthTextures(u32 max_id, std::vector<u32>& ids, std::vector<u64>& keys);
+
+    /// Emulated bindless table: the graphics sampler ids in [0, max_id] whose entry enables the
+    /// depth comparison. Nothing when samplers are bound through the texture header.
+    void FindBindlessCompareSamplers(u32 max_id, std::vector<u32>& ids);
+
+    /// Emulated bindless table: the view of graphics texture header `id`, prepared as for a bound
+    /// texture, when the cache holds its image; NULL_IMAGE_VIEW_ID otherwise (no image is made),
+    /// past the pool or for an invalid entry.
+    [[nodiscard]] ImageViewId BindlessTextureView(u32 id);
+
+    /// Emulated bindless table: the sampler of graphics sampler `id`.
+    [[nodiscard]] SamplerId BindlessSampler(u32 id);
+
+    /// Emulated bindless table: whether the bound samplers are named by the texture header id
+    /// (the handle has no separate sampler id).
+    [[nodiscard]] bool GraphicsSamplersLinked() const noexcept;
+
+    /// Emulated bindless table: whether an image view id resolved earlier still holds a view.
+    [[nodiscard]] bool IsImageViewAlive(ImageViewId id) const noexcept {
+        return slot_image_views.Contains(id);
+    }
+
+    /// Emulated bindless table: changes with every frame.
+    [[nodiscard]] u64 FrameTick() const noexcept {
+        return frame_tick;
+    }
+
+    /// Emulated bindless table: changes when a pool is rebound or an image is deleted (the views
+    /// resolved before may be gone).
+    [[nodiscard]] u64 GraphicsBindingGeneration() const noexcept;
+
     /// Diagnostic state, not a complete producer history or an asynchronous-queue safety proof.
     [[nodiscard]] std::pair<bool, bool> Nx2ViewWrittenState(ImageViewId id) const noexcept {
         if (id == NULL_IMAGE_VIEW_ID) {
@@ -391,7 +427,7 @@ public:
 
     /// Find a framebuffer with the currently bound render targets
     /// UpdateRenderTargets should be called before this
-    Framebuffer* GetFramebuffer();
+    Framebuffer* GetFramebuffer(u8 color_slots = 0xff);
 
     /// True when the current draw's color target 0 already holds an earlier frame's output and
     /// was not fully cleared this frame (P2.1 stale_target_skip).
@@ -420,6 +456,9 @@ public:
     void DownloadMemory(DAddr cpu_addr, size_t size);
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr cpu_addr, u64 size);
+
+    /// Whether an image copy into a buffer in this region has not reached guest memory yet
+    [[nodiscard]] bool HasPendingBufferDownload(DAddr cpu_addr, size_t size);
 
     /// Remove images in a region
     void UnmapMemory(DAddr cpu_addr, size_t size);
@@ -698,6 +737,7 @@ private:
     bool last_feedback_loop_result = false;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
+    u8 last_framebuffer_color_slots{};
 
     ::Common::unordered_map<RenderTargets, FramebufferId> framebuffers;
     ::Common::unordered_map<u64, std::vector<ImageMapId>, Common::IdentityHash<u64>> page_table;
@@ -728,6 +768,7 @@ private:
     struct BufferDownload {
         GPUVAddr address;
         size_t size;
+        DAddr device_address;
     };
 
     using PendingDownload = PendingImageDownload<Image>;
@@ -790,6 +831,12 @@ private:
     u64 modification_tick = 0;
     u64 frame_start_modification_tick = 0;
     u64 frame_tick = 0;
+    /// FindBindlessDepthTextures: the pool as read by the last two scans and which ids are depth.
+    struct BindlessDepthScan {
+        std::vector<TICEntry> entries;
+        std::vector<TICEntry> previous;
+        std::vector<bool> is_depth;
+    } bindless_depth_scan;
     u64 sparse_tiles_refreshed = 0; ///< SparseTilesUnmapped images brought up to date
 
     std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
