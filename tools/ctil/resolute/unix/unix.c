@@ -1286,8 +1286,9 @@ static int fs_error(int e)
 			static uint8_t said[16];
 			if (!(said[e >> 3] & (1u << (e & 7)))) {
 				said[e >> 3] |= (uint8_t)(1u << (e & 7));
-				fprintf(stderr, CTIL_NAME ": fs: the host's %s (errno %d) is given to the guest as EIO\n",
-					strerror(e), e);
+				/* the host's text, not its number: errno numbers differ between hosts (ENAMETOOLONG is 36
+				   on Linux, 63 on the BSDs), and a test's output must not */
+				fprintf(stderr, CTIL_NAME ": fs: the host's %s is given to the guest as EIO\n", strerror(e));
 			}
 		}
 		return FS_EIO;
