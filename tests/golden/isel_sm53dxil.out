@@ -677,15 +677,15 @@ ffma-r: 3 plans, verified 24/24
 fmnmx-r: 5 plans, verified 40/40
 fsetp-r: 6 plans, verified 48/48
 fset-r: 9 plans, verified 64/64
-f2f-r: 8 plans, verified 8/8
-f2i-r: 6 plans, verified 18/18
+f2f-r: 9 plans, verified 8/8
+f2i-r: 7 plans, verified 20/20
 i2f-r: 5 plans, verified 8/8
 mufu: 1 plans, verified 8/8
 rro-r: 4 plans, verified 32/32
 fcmp-r: 3 plans, verified 24/24
 fchk-r: 1 plans, verified 8/8
 dadd-r: 1 plans, verified 8/8
-:dxil-float proofs: proved 46, unsupported 0, not proved 37
+:dxil-float proofs: proved 47, unsupported 0, not proved 38
 :dxil-float no plan: dadd-r mufu
 == :dxil-float-any
 fadd-r: 8 plans, verified 64/64
@@ -698,15 +698,15 @@ ffma-r: 5 plans, verified 39/40
 fmnmx-r: 7 plans, verified 56/56
 fsetp-r: 6 plans, verified 48/48
 fset-r: 9 plans, verified 72/72
-f2f-r: 8 plans, verified 8/8
-f2i-r: 7 plans, verified 20/20
+f2f-r: 9 plans, verified 8/8
+f2i-r: 8 plans, verified 22/22
 i2f-r: 5 plans, verified 8/8
 mufu: 5 plans, verified 36/40
 rro-r: 4 plans, verified 32/32
 fcmp-r: 3 plans, verified 24/24
 fchk-r: 1 plans, verified 8/8
 dadd-r: 1 plans, verified 8/8
-:dxil-float-any proofs: proved 34, unsupported 8, not proved 57
+:dxil-float-any proofs: proved 34, unsupported 4, not proved 63
 :dxil-float-any no plan: dadd-r
 shf-li's plan as shf-ri: refuted
 shl-i's plan as shr-i: refuted

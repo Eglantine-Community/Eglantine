@@ -391,25 +391,49 @@
         (list (list :spv-scalar (isel-host :spv-scalar) nil :exact 0)))))
 
   (defun spvxl-any-nan-rnd-relax (expr kind)
-    "Under :any-nan (HLE), allow directed rounding modes on fmul/ffma to fall back to :rne,
-     since SPIR-V OpFMul/OpFmaKHR only round to nearest-even."
+    "Under :any-nan (HLE), allow directed rounding modes on float arithmetic, conversions,
+     and int-to-float ops to fall back to :rne, since SPIR-V instructions only round to nearest-even."
     (declare (ignore kind))
-    (when (and (consp expr)
-               (member (car expr) '(fmul ffma))
-               (member (second expr) '(:f16 :f32 :f64))
-               (member (third expr) '(2 3 4 :rtz :rup :rdn)))
-      (list `(,(car expr) ,(second expr) :rne ,@(cdddr expr)))))
+    (cond ((and (consp expr)
+                (member (car expr) '(fadd fsub fmul ffma int-to-f))
+                (member (second expr) '(:f16 :f32 :f64))
+                (member (third expr) '(2 3 4 :rtz :rup :rdn)))
+           (list `(,(car expr) ,(second expr) :rne ,@(cdddr expr))))
+          ((and (consp expr)
+                (eq (car expr) 'fcvt)
+                (member (second expr) '(:f16 :f32 :f64))
+                (member (third expr) '(:f16 :f32 :f64))
+                (member (fourth expr) '(2 3 4 :rtz :rup :rdn)))
+           (list `(fcvt ,(second expr) ,(third expr) :rne ,@(cddddr expr))))))
+
+  (defun spvxl-ms-fetch-tiles ()
+    "Multisampled texture fetch tiles (flags 8 = 2DMS, 12 = 2DMS array), emitted via OpImageFetch Sample."
+    (let ((out nil))
+      (dolist (dim '(0 1 2))
+        (dolist (flags '(8 12))
+          (dotimes (k 4)
+            (push (list :op (list :tex :fetch dim 0 flags k) :rkind :u32 :lanes 1
+                        :params '(h x y z lod) :okinds '(:handle :u32 :u32 :u32 :u32)
+                        :body `(shade-tex-fetch ,k h ,dim ,flags x y z lod))
+                  out))))
+      (nreverse out)))
 
   (defun spvxl-host-table (e arrays)
-    "Host table for entry E with declared ARRAYS; under :any-nan, also allow directed rounding
-     modes on fmul/ffma to relax to :rne."
+    "Host table for entry E with declared ARRAYS; adds multisampled fetch tiles and, under :any-nan,
+     allows directed rounding modes to relax to :rne."
     (let* ((base (gpuxl-array-host (second e) arrays #'spvxl-array-cost))
-           (old (host-entry base :alternatives 'vocabulary-alternatives)))
+           (base-tiles (funcall (host-entry base :tiles)))
+           (ms-tiles (when (find :tex base-tiles :key (lambda (tl)
+                                                         (let ((op (getf tl :op)))
+                                                           (and (consp op) (car op)))))
+                       (append base-tiles (spvxl-ms-fetch-tiles))))
+           (with-tex (if ms-tiles (list* :tiles (lambda () ms-tiles) base) base))
+           (old (host-entry with-tex :alternatives 'vocabulary-alternatives)))
       (if (eq (fourth e) :any-nan)
           (list* :alternatives (lambda (expr kind)
                                  (append (funcall old expr kind) (spvxl-any-nan-rnd-relax expr kind)))
-                 base)
-          base)))
+                 with-tex)
+          with-tex)))
 
   (defun spvxl-combine-for (isa e combine)
     "Modifier combine list for ISA and entry E: under :any-nan, also combine RND with FMUL/FFMA
@@ -417,8 +441,11 @@
     (if (and (eq (fourth e) :any-nan) (listp combine))
         (let* ((pkg (symbol-package isa))
                (extra (loop for names in '(("RND" "FMZ") ("RND" "NEG-B") ("RND" "SAT") ("RND" "NEG-C")
+                                           ("RND" "FTZ") ("RND" "NEG-A") ("RND" "ABS-A") ("RND" "ABS-B")
+                                           ("RND" "SIGNED") ("RND" "INT-RND")
                                            ("RND" "FMZ" "NEG-B") ("RND" "FMZ" "SAT")
-                                           ("RND" "NEG-B" "SAT") ("RND" "NEG-B" "NEG-C"))
+                                           ("RND" "NEG-B" "SAT") ("RND" "NEG-B" "NEG-C")
+                                           ("RND" "FTZ" "SAT"))
                             for syms = (mapcar (lambda (s) (find-symbol s pkg)) names)
                             when (every #'identity syms) collect syms)))
           (append combine extra))
@@ -1055,12 +1082,12 @@
                        (when (or (/= dim (gfx-code shade-dim dim-2d)) (/= flags 0))
                          (setf (,(s "TXQ-RETRY") x) 1))))
                  (when (or (/= what 0) (/= dim (gfx-code shade-dim dim-2d))
-                           (logtest flags (logior +shade-sample-shadow+ +shade-sample-array+ +shade-sample-project+)))
+                           (logtest flags (logior +shade-sample-shadow+ +shade-sample-array+ +shade-sample-project+ 8)))
                    (setf (,(s "TEX-CORNER-UNFIT") x) (logior (,(s "TEX-CORNER-UNFIT") x) (ash 1 slot))))
                  ,@(when corner-storage
                      `((when (and (= what 0) (= (,(s "STAGE") x) (gfx-code shade-stage fragment))
                                   (= (isa.spirv::sps-harness sh) 0) (= dim (gfx-code shade-dim dim-2d))
-                                  (not (logtest flags (logior +shade-sample-shadow+ +shade-sample-array+ +shade-sample-project+)))
+                                  (not (logtest flags (logior +shade-sample-shadow+ +shade-sample-array+ +shade-sample-project+ 8)))
                                   (logbitp slot (,(s "CORNER-SLOTS") x)))
                          (setq ca (,(s "CORNER-COORD") x slot 0 a)
                                cb (,(s "CORNER-COORD") x slot 1 b)))))

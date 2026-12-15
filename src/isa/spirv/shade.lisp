@@ -105,10 +105,10 @@
    :type (simple-array (unsigned-byte 32) (32)))
   ;; image types are declared once per dimensionality, depth and layering: (arrayed * 8 + dim * 2 + shadow) ->
   ;; image, sampled image
-  (dim-image (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (16)))
-  (dim-sampled (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (16)))
+  (dim-image (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
+  (dim-sampled (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32)))
   ;; the block being written is terminated (a branch was emitted); a function is open
   (closed 0 :type u1)
   (fn-open 0 :type u1)
@@ -176,7 +176,7 @@
     (dotimes (i 20) (setf (aref (sps-sampler-var sh) i) 0 (aref (sps-sampler-var-pos sh) i) 0
                           (aref (sps-sampler-type sh) i) 0 (aref (sps-image-type sh) i) 0
                           (aref (sps-sampler-query-only sh) i) 0))
-    (dotimes (i 16) (setf (aref (sps-dim-image sh) i) 0 (aref (sps-dim-sampled sh) i) 0))
+    (dotimes (i 32) (setf (aref (sps-dim-image sh) i) 0 (aref (sps-dim-sampled sh) i) 0))
     (spv-op m OpCapability 'Shader)
     (setf (sps-glsl-id sh) (spv-op m OpExtInstImport :new "GLSL.std.450"))
     (spv-op m OpMemoryModel 'Logical 'GLSL450)
@@ -650,31 +650,33 @@
   (declare (type spv-shader sh) (type u8 unit dim) (type u1 shadow))
   (sps-sampler-of sh unit dim shadow 0))
 
-(defun sps-ensure-sampler-type (sh dim shadow arrayed)
-  "declare (or reuse) OpTypeImage and OpTypeSampledImage for DIM, SHADOW, ARRAYED -> index into SPS-DIM-*"
-  (declare (type spv-shader sh) (type u8 dim) (type u1 shadow arrayed))
+(defun sps-ensure-sampler-type (sh dim shadow arrayed &optional (ms 0))
+  "declare (or reuse) OpTypeImage and OpTypeSampledImage for DIM, SHADOW, ARRAYED, MS -> index into SPS-DIM-*"
+  (declare (type spv-shader sh) (type u8 dim) (type u1 shadow arrayed ms))
   (let* ((m (sps-m sh))
          (d (cond ((= dim (gfx-code shade-dim dim-3d)) (spv-enum Dim "3D"))
                   ((= dim (gfx-code shade-dim dim-cube)) (spv-enum Dim Cube))
                   (t (spv-enum Dim "2D"))))
          ;; 1D lowers to Dim="2D", so share the 2D slot to avoid duplicate OpTypeImage declarations
          (dim-k (if (= dim (gfx-code shade-dim dim-1d)) (gfx-code shade-dim dim-2d) (min dim 3)))
-         (k (+ (* 8 arrayed) (* 2 dim-k) shadow)))
+         (k (+ (* 16 ms) (* 8 arrayed) (* 2 dim-k) shadow)))
     (declare (type u32 d dim-k k))
     (when (= (aref (sps-dim-image sh) k) 0)
+      (when (and (= ms 1) (= arrayed 1))
+        (spv-op m OpCapability 'ImageMSArray))
       (setf (aref (sps-dim-image sh) k)
-            (spv-op m OpTypeImage :new (sps-t-f32 sh) d shadow arrayed 0 1 'Unknown)))
+            (spv-op m OpTypeImage :new (sps-t-f32 sh) d shadow arrayed ms 1 'Unknown)))
     (when (= (aref (sps-dim-sampled sh) k) 0)
       (setf (aref (sps-dim-sampled sh) k)
             (spv-op m OpTypeSampledImage :new (aref (sps-dim-image sh) k))))
     k))
 
-(defun sps-sampler-of (sh unit dim shadow arrayed)
-  "SPS-SAMPLER's, of a layered image when ARRAYED is 1 (a 2D or cube array)"
-  (declare (type spv-shader sh) (type u8 unit dim) (type u1 shadow arrayed))
+(defun sps-sampler-of (sh unit dim shadow arrayed &optional (ms 0))
+  "SPS-SAMPLER's, of a layered image when ARRAYED is 1 and multisampled when MS is 1"
+  (declare (type spv-shader sh) (type u8 unit dim) (type u1 shadow arrayed ms))
   (let ((m (sps-m sh)) (f (sps-iface sh)))
     (when (= (aref (sps-sampler-var sh) unit) 0)
-      (let* ((k (sps-ensure-sampler-type sh dim shadow arrayed))
+      (let* ((k (sps-ensure-sampler-type sh dim shadow arrayed ms))
              (image (aref (sps-dim-image sh) k))
              (si (aref (sps-dim-sampled sh) k))
              (ptr (spv-op m OpTypePointer :new 'UniformConstant si))
@@ -689,7 +691,8 @@
               (sif-sampler-used f) (logior (sif-sampler-used f) (ash 1 unit))
               (aref (sif-sampler-dim f) unit) dim
               (aref (sif-sampler-flags f) unit) (logior (if (= shadow 1) +shade-sample-shadow+ 0)
-                                                        (if (= arrayed 1) +shade-sample-array+ 0)))))
+                                                        (if (= arrayed 1) +shade-sample-array+ 0)
+                                                        (if (= ms 1) 8 0)))))
     (spv-op m OpLoad (aref (sps-sampler-type sh) unit) :new (aref (sps-sampler-var sh) unit))))
 
 (defun sps-coords (sh dim c project)
@@ -758,14 +761,14 @@
 ;;; id (a depth compare's result in every component), or 0 when the unit was declared with another dimension,
 ;;; depth or layering (the caller refuses the program).
 
-(defun sps-upgrade-query-unit (sh unit dim shadow arrayed)
-  "promote texture UNIT provisionally declared by SPS-TEX-QUERY to real DIM, SHADOW and ARRAYED,
+(defun sps-upgrade-query-unit (sh unit dim shadow arrayed &optional (ms 0))
+  "promote texture UNIT provisionally declared by SPS-TEX-QUERY to real DIM, SHADOW, ARRAYED and MS,
    moving its OpVariable after its new OpTypePointer and patching every recorded TXQ site in place"
-  (declare (type spv-shader sh) (type u8 unit dim) (type u1 shadow arrayed))
+  (declare (type spv-shader sh) (type u8 unit dim) (type u1 shadow arrayed ms))
   (let ((m (sps-m sh)) (f (sps-iface sh)))
     (setf (aref (sps-sampler-query-only sh) unit) 0)
-    (unless (and (= dim (gfx-code shade-dim dim-2d)) (= shadow 0) (= arrayed 0))
-      (let* ((k (sps-ensure-sampler-type sh dim shadow arrayed))
+    (unless (and (= dim (gfx-code shade-dim dim-2d)) (= shadow 0) (= arrayed 0) (= ms 0))
+      (let* ((k (sps-ensure-sampler-type sh dim shadow arrayed ms))
              (image (aref (sps-dim-image sh) k))
              (si (aref (sps-dim-sampled sh) k))
              (ptr (spv-op m OpTypePointer :new 'UniformConstant si))
@@ -794,7 +797,8 @@
         (setf (aref (sps-sampler-type sh) unit) si (aref (sps-image-type sh) unit) image
               (aref (sif-sampler-dim f) unit) dim
               (aref (sif-sampler-flags f) unit) (logior (if (= shadow 1) +shade-sample-shadow+ 0)
-                                                        (if (= arrayed 1) +shade-sample-array+ 0)))
+                                                        (if (= arrayed 1) +shade-sample-array+ 0)
+                                                        (if (= ms 1) 8 0)))
         (let ((code (spvm-code m)) (cn (spvm-code-n m)))
           (declare (type u32 cn))
           (dotimes (i (sps-txq-n sh))
@@ -826,16 +830,18 @@
   "texture UNIT's sampled image, loaded, for a sample of DIM and FLAGS -> its id, 0 when the unit is another's"
   (declare (type spv-shader sh) (type u8 unit dim flags))
   (let ((f (sps-iface sh)) (shadow (if (logtest flags +shade-sample-shadow+) 1 0))
-        (arrayed (if (logtest flags +shade-sample-array+) 1 0)))
+        (arrayed (if (logtest flags +shade-sample-array+) 1 0))
+        (ms (if (logtest flags 8) 1 0)))
     (cond ((and (/= (aref (sps-sampler-var sh) unit) 0)
                 (= (aref (sps-sampler-query-only sh) unit) 1))
-           (sps-upgrade-query-unit sh unit dim shadow arrayed))
+           (sps-upgrade-query-unit sh unit dim shadow arrayed ms))
           ((and (/= (aref (sps-sampler-var sh) unit) 0)
                 (or (/= (aref (sif-sampler-dim f) unit) dim)
-                    (/= (logand (aref (sif-sampler-flags f) unit) (logior +shade-sample-shadow+ +shade-sample-array+))
-                        (logand flags (logior +shade-sample-shadow+ +shade-sample-array+)))))
+                    (/= (logand (aref (sif-sampler-flags f) unit)
+                                (logior +shade-sample-shadow+ +shade-sample-array+ 8))
+                        (logand flags (logior +shade-sample-shadow+ +shade-sample-array+ 8)))))
            0)
-          (t (sps-sampler-of sh unit dim shadow arrayed)))))
+          (t (sps-sampler-of sh unit dim shadow arrayed ms)))))
 
 (defun sps-tex-coords (sh dim flags x y z int)
   "the coordinate vector of a sample (INT 0: floats) or a fetch (INT 1: uints) of DIM and FLAGS from X Y Z"
@@ -872,14 +878,18 @@
                        (t (spv-op m OpImageSampleExplicitLod v4 :new si c 'Lod lod)))))))))
 
 (defun sps-tex-fetch (sh unit dim flags x y z lod)
-  "the texel of texture UNIT at the integer X Y Z (uint ids) of level LOD (a uint id) -> a vec4 id, 0 (refused)"
+  "the texel of texture UNIT at the integer X Y Z (uint ids) of level LOD or sample LOD when MS flag bit 3 (8) is set -> a vec4 id, 0 (refused)"
   (declare (type spv-shader sh) (type u8 unit dim flags) (type u32 x y z lod))
-  (let ((m (sps-m sh)) (si (sps-tex-unit sh unit dim (logand flags (lognot +shade-sample-shadow+)))))
+  (let* ((m (sps-m sh)) (ms (logtest flags 8))
+         (si (sps-tex-unit sh unit dim (logand flags (lognot +shade-sample-shadow+)))))
     (declare (type u32 si))
     (if (or (= si 0) (= dim (gfx-code shade-dim dim-cube)))
         0
-        (spv-op m OpImageFetch (sps-t-v4f32 sh) :new (spv-op m OpImage (aref (sps-image-type sh) unit) :new si)
-                (sps-tex-coords sh dim flags x y z 1) 'Lod lod))))
+        (let ((img (spv-op m OpImage (aref (sps-image-type sh) unit) :new si))
+              (coords (sps-tex-coords sh dim flags x y z 1)))
+          (if ms
+              (spv-op m OpImageFetch (sps-t-v4f32 sh) :new img coords 'Sample lod)
+              (spv-op m OpImageFetch (sps-t-v4f32 sh) :new img coords 'Lod lod))))))
 
 (defun sps-tex-gather (sh unit dim flags comp x y z ref)
   "component COMP of the four texels a bilinear sample of texture UNIT at X Y Z reads (a depth compare's with
@@ -907,9 +917,10 @@
            (flags (if have (aref (sif-sampler-flags f) unit) 0))
            (shadow (if (logtest flags +shade-sample-shadow+) 1 0))
            (arrayed (if (logtest flags +shade-sample-array+) 1 0))
+           (ms (if (logtest flags 8) 1 0))
            (lpos (spvm-code-n m))
-           (si (sps-sampler-of sh unit dim shadow arrayed)))
-      (declare (type u8 dim flags) (type u1 shadow arrayed) (type u32 lpos si))
+           (si (sps-sampler-of sh unit dim shadow arrayed ms)))
+      (declare (type u8 dim flags) (type u1 shadow arrayed ms) (type u32 lpos si))
       (when (not have)
         (setf (aref (sps-sampler-query-only sh) unit) 1))
       (let* ((ipos (spvm-code-n m))
@@ -919,7 +930,9 @@
              (is-1d (and (= dim (gfx-code shade-dim dim-1d)) (= arrayed 0)))
              (has-third (or (= dim (gfx-code shade-dim dim-3d)) (/= arrayed 0)))
              (qpos (spvm-code-n m))
-             (sz (spv-op m OpImageQuerySizeLod (if has-third (sps-v3u32 sh) (sps-t-v2u32 sh)) :new img lod))
+             (sz (if (= ms 1)
+                     (spv-op m OpImageQuerySize (if has-third (sps-v3u32 sh) (sps-t-v2u32 sh)) :new img)
+                     (spv-op m OpImageQuerySizeLod (if has-third (sps-v3u32 sh) (sps-t-v2u32 sh)) :new img lod)))
              (w (spv-op m OpCompositeExtract (sps-t-u32 sh) :new sz 0))
              (c1 (if (or is-1d provisional) (sps-u32 sh 1) 0))
              (c0 (if provisional (sps-u32 sh 0) 0))
@@ -930,7 +943,7 @@
                       ;; 5-word placeholder (1 + 0) overwritten in place if SPS-TEX-UNIT promotes to 3D/arrayed
                       (provisional (spv-op m OpIAdd (sps-t-u32 sh) :new c1 c0))
                       (t (sps-u32 sh 1))))
-             (lvls (spv-op m OpImageQueryLevels (sps-t-u32 sh) :new img)))
+             (lvls (if (= ms 1) (sps-u32 sh 1) (spv-op m OpImageQueryLevels (sps-t-u32 sh) :new img))))
         (declare (type u32 ipos img qpos sz w c1 c0 hpos h dpos d lvls))
         (when provisional
           (let ((idx (sps-txq-n sh)))

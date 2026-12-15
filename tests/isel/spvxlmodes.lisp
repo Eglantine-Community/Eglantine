@@ -217,8 +217,11 @@
   :hosts (:spv-float-flush-any :spv-float-any)
   :decode isa.sm53::sm53-decode :guard isa.sm53::sm53-guard :skip isa.sm53::sm53-sched-p
   :combine isa.sm53::*sm53-modifier-sets*
+  :io (:handles isa.sm53::th)
   :arrays ((isa.sm53::*sm53-cb* :bank-words 16384 :set 1))
-  :names (isa.sm53::exit isa.sm53::fmul-r isa.sm53::ffma-r isa.sm53::bfi-i isa.sm53::bfi-r))
+  :names (isa.sm53::exit isa.sm53::fmul-r isa.sm53::ffma-r isa.sm53::ffma32i isa.sm53::fadd-r
+          isa.sm53::f2f-r isa.sm53::f2i-r isa.sm53::i2f-r isa.sm53::dadd-r isa.sm53::mufu
+          isa.sm53::bfi-i isa.sm53::bfi-r isa.sm53::tex isa.sm53::tlds isa.sm53::tld))
 
 (dolist (spec
          '(("fmul-r rz" ((isa.sm53::fmul-r :rd 4 :ra 1 :rb 2 :rnd 3) (isa.sm53::exit)))
@@ -227,9 +230,27 @@
            ("ffma-r rz" ((isa.sm53::ffma-r :rd 4 :ra 1 :rb 2 :rc 3 :rnd 3) (isa.sm53::exit)))
            ("bfi-i 4@32" ((isa.sm53::bfi-i :rd 4 :ra 1 :rc 2 :imm #x0420) (isa.sm53::exit)))
            ("bfi-i 32@0+cc" ((isa.sm53::bfi-i :rd 4 :ra 1 :rc 2 :imm #x2000 :cc 1) (isa.sm53::exit)))
-           ("bfi-r" ((isa.sm53::bfi-r :rd 4 :ra 1 :rb 2 :rc 3) (isa.sm53::exit)))))
+           ("bfi-r" ((isa.sm53::bfi-r :rd 4 :ra 1 :rb 2 :rc 3) (isa.sm53::exit)))
+           ("i2f-r rm+signed" ((isa.sm53::i2f-r :rd 4 :rb 1 :src-fmt 2 :dst-fmt 2 :rnd 1 :signed 1) (isa.sm53::exit)))
+           ("dadd-r rm" ((isa.sm53::dadd-r :rd 4 :ra 0 :rb 2 :rnd 1) (isa.sm53::exit)))
+           ("fadd-r neg-a+sat" ((isa.sm53::fadd-r :rd 4 :ra 1 :rb 2 :neg-a 1 :sat 1) (isa.sm53::exit)))
+           ("ffma32i neg-a+sat" ((isa.sm53::ffma32i :rd 4 :ra 1 :rc 2 :imm32 #x3F800000 :neg-a 1 :sat 1) (isa.sm53::exit)))
+           ("f2f-r f16+sat" ((isa.sm53::f2f-r :rd 4 :rb 1 :src-fmt 2 :dst-fmt 1 :sat 1) (isa.sm53::exit)))
+           ("f2f-r f16->f16+sat" ((isa.sm53::f2f-r :rd 4 :rb 1 :src-fmt 1 :dst-fmt 1 :sat 1) (isa.sm53::exit)))
+           ("f2f-r f16->f32 mods" ((isa.sm53::f2f-r :rd 4 :rb 1 :src-fmt 1 :dst-fmt 2 :ftz 1 :abs-b 1 :neg-b 1) (isa.sm53::exit)))
+           ("f2f-r f16 hi+ftz" ((isa.sm53::f2f-r :rd 4 :rb 1 :src-fmt 1 :dst-fmt 2 :half 1 :ftz 1) (isa.sm53::exit)))
+           ("f2f-r int-rnd+sat" ((isa.sm53::f2f-r :rd 4 :rb 1 :src-fmt 2 :dst-fmt 2 :int-rnd 1 :sat 1) (isa.sm53::exit)))
+           ("f2i-r f16+mods" ((isa.sm53::f2i-r :rd 4 :rb 1 :src-fmt 1 :dst-fmt 2 :signed 1 :ftz 1 :abs-b 1 :neg-b 1) (isa.sm53::exit)))
+           ("mufu rcp+abs+sat" ((isa.sm53::mufu :rd 4 :ra 1 :fn 4 :abs-a 1 :sat 1) (isa.sm53::exit)))
+           ("tex 2d aoffi lod=3" ((isa.sm53::tex :rd 0 :ra 0 :rb 4 :ttype 1 :lod 3 :aoffi 1 :mask 1 :offset 0) (isa.sm53::exit)))
+           ("tlds ttype=4 aoffi" ((isa.sm53::tlds :rd 0 :rd2 2 :ra 0 :rb 2 :ttype 4 :swz 4 :fp32 1 :offset 0) (isa.sm53::exit)))
+           ("tlds ttype=6 2dms" ((isa.sm53::tlds :rd 0 :rd2 2 :ra 0 :rb 2 :ttype 6 :swz 4 :fp32 1 :offset 0) (isa.sm53::exit)))
+           ("tlds ttype=12 lod+aoffi" ((isa.sm53::tlds :rd 0 :rd2 2 :ra 0 :rb 2 :ttype 12 :swz 4 :fp32 1 :offset 0) (isa.sm53::exit)))
+           ("tld 2d aoffi+ms" ((isa.sm53::tld :rd 0 :ra 0 :rb 2 :ttype 1 :aoffi 1 :ms 1 :mask 1 :offset 0) (isa.sm53::exit)))))
   (let* ((x (make-spvxlm-hle-xl))
          (prog (isa.sm53::sm53-program (second spec))))
+    (setf (spvxlm-hle-stage x) 4
+          (spvxlm-hle-unit-count x) 4)
     (loop for w across prog for i from 0 do (setf (aref (spvxlm-hle-code x) i) w))
     (let ((n (spvxlm-hle-translate x (length prog) 0 1)))
       (format t "hle ~A: ok ~D why ~D~%" (first spec) (if (> n 0) 1 0) (spvxlm-hle-why x)))))

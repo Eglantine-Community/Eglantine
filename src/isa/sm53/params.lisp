@@ -28,7 +28,11 @@
 ;; FADD or F2F negated or rounded to an integer under FTZ, a TEXS of floats with no second destination).
 ;; Every pair of changes would be every field's: an IADD3's searched past ctil's cons container.
 (defparameter *sm53-modifier-sets*
-  '((neg-b sat) (neg-c sat) (neg-b ftz) (neg-a ftz) (abs-a ftz) (sat ftz)
-    (neg-a neg-b ftz) (ftz int-rnd) (fp32 rd2)
-    (ftz neg-b signed) (ftz abs-b signed)
+  '((neg-b sat) (neg-c sat) (neg-a sat) (abs-a sat) (abs-b sat)
+    (neg-b ftz) (neg-a ftz) (abs-a ftz) (abs-b ftz) (ftz half) (ftz abs-b neg-b) (sat ftz)
+    (neg-a neg-b ftz) (ftz int-rnd) (int-rnd sat) (neg-b int-rnd) (abs-b int-rnd)
+    (fmz sat) (fmz neg-b) (fmz neg-c) (abs-a neg-b) (neg-b neg-c)
+    (fp32 rd2)
+    (aoffi ms) (lod aoffi) (aoffi dc) (lod aoffi dc)
+    (ftz neg-b signed) (ftz abs-b signed) (ftz abs-b neg-b signed)
     (hi a-signed b-signed)))

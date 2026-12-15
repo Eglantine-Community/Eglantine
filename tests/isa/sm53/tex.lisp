@@ -26,9 +26,13 @@
 
 (defun core::shade-tex-fetch (k handle dim flags x y z lod)
   (declare (type (unsigned-byte 32) k handle dim flags x y z lod))
-  (when (= flags 4)
+  (when (or (logtest flags 4) (logtest flags 8))
     (push (list k handle dim flags x y z lod) *fetch-log*))
   (logior (ash k 28) (ash dim 24) (ash 15 20) (ash flags 16) (ash (logand handle 255) 8) (logand x 255)))
+
+(defun core::shade-tex-query (k handle lod)
+  (declare (type (unsigned-byte 32) k handle lod) (ignorable handle lod))
+  (case k (0 32) (1 16) (2 8) (t 4)))
 
 (defconstant +org+ #x10000)
 (defparameter *prog*
@@ -149,11 +153,9 @@
                    (= (aref (sm53-r l0) 18) (logior (ash 1 28) (ash d2 24) (ash 15 20) (ash 4 16) (ash #x94 8) #x5E))
                    (= (aref (sm53-r l0) 19) (logior (ash 3 28) (ash d2 24) (ash 15 20) (ash 4 16) (ash #x94 8) #x5E)))
         (error "TLD.B 2D array lod=0 failed: exc=~S log=~S" exc log)))
-    ;; 5. Refusals: 3D array (ttype=2 array=1), ms=1, aoffi=1 -> must raise :not-described (exc /= 0)
+    ;; 5. Refusals: 3D array (ttype=2 array=1) -> must raise :not-described (exc /= 0)
     (dolist (bad (list (list 'tld :rd 0 :ra 0 :rb 4 :offset 3 :ttype 2 :array 1 :mask 15)
-                       (list 'tld-b :rd 0 :ra 0 :rb 4 :ttype 2 :array 1 :mask 15)
-                       (list 'tld :rd 0 :ra 0 :rb 4 :offset 3 :ttype 1 :array 1 :ms 1 :mask 15)
-                       (list 'tld-b :rd 0 :ra 0 :rb 4 :ttype 1 :array 1 :aoffi 1 :mask 15)))
+                       (list 'tld-b :rd 0 :ra 0 :rb 4 :ttype 2 :array 1 :mask 15)))
       (destructuring-bind (exc l0 log)
           (run-one-tex bad (lambda (l0) (declare (ignore l0))))
         (declare (ignore l0 log))
@@ -161,6 +163,100 @@
           (error "Expected :not-described for ~S, got exc=0" bad))))))
 
 (check-tld-array)
+
+(defun check-aoffi-and-ms ()
+  (let ((d2 (tex-code 'shade-dim 'dim-2d))
+        (imp (tex-code 'shade-lod 'implicit)))
+    ;; 1. TLDS ttype=4 (2D AOFFI: ox=-2 = 0xE, oy=+3 = 0x3 -> 0x3E)
+    (destructuring-bind (exc l0 log)
+        (run-one-tex (list 'tlds :rd 4 :rd2 6 :ra 0 :rb 2 :offset 5 :ttype 4 :swz 4 :fp32 1)
+                     (lambda (l0)
+                       (setf (aref *sm53-th* 5) #x00200051
+                             (aref (sm53-r l0) 0) 10
+                             (aref (sm53-r l0) 1) 20
+                             (aref (sm53-r l0) 2) #x3E)))
+      (declare (ignore log))
+      (unless (and (= exc 0)
+                   (= (aref (sm53-r l0) 4) (logior (ash 0 28) (ash d2 24) (ash 15 20) (ash 0 16) (ash #x51 8) 8)))
+        (error "TLDS ttype=4 AOFFI failed: exc=~S r4=~X" exc (aref (sm53-r l0) 4))))
+    ;; 2. TLDS ttype=6 (2DMS: flags=8, sample in Rb=2)
+    (destructuring-bind (exc l0 log)
+        (run-one-tex (list 'tlds :rd 4 :rd2 6 :ra 0 :rb 2 :offset 5 :ttype 6 :swz 4 :fp32 1)
+                     (lambda (l0)
+                       (setf (aref *sm53-th* 5) #x00200052
+                             (aref (sm53-r l0) 0) 5
+                             (aref (sm53-r l0) 1) 7
+                             (aref (sm53-r l0) 2) 3)))
+      (unless (and (= exc 0)
+                   (equal log (list (list 0 #x00200052 d2 8 5 7 0 3)
+                                    (list 1 #x00200052 d2 8 5 7 0 3)
+                                    (list 2 #x00200052 d2 8 5 7 0 3)
+                                    (list 3 #x00200052 d2 8 5 7 0 3)))
+                   (= (aref (sm53-r l0) 4) (logior (ash 0 28) (ash d2 24) (ash 15 20) (ash 8 16) (ash #x52 8) 5)))
+        (error "TLDS ttype=6 2DMS failed: exc=~S log=~S" exc log)))
+    ;; 3. TLDS ttype=12 (2D LOD+AOFFI: r2=lod 2, r3=aoffi 0x2F -> ox=-1, oy=+2)
+    (destructuring-bind (exc l0 log)
+        (run-one-tex (list 'tlds :rd 4 :rd2 6 :ra 0 :rb 2 :offset 5 :ttype 12 :swz 4 :fp32 1)
+                     (lambda (l0)
+                       (setf (aref *sm53-th* 5) #x00200053
+                             (aref (sm53-r l0) 0) 10
+                             (aref (sm53-r l0) 1) 12
+                             (aref (sm53-r l0) 2) 2
+                             (aref (sm53-r l0) 3) #x2F)))
+      (declare (ignore log))
+      (unless (and (= exc 0)
+                   (= (aref (sm53-r l0) 4) (logior (ash 0 28) (ash d2 24) (ash 15 20) (ash 0 16) (ash #x53 8) 9)))
+        (error "TLDS ttype=12 LOD+AOFFI failed: exc=~S r4=~X" exc (aref (sm53-r l0) 4))))
+    ;; 4. TLD 2D array with ms=1 and aoffi=1 (r4=aoffi ox=+4 oy=-1, r5=sample 2)
+    (destructuring-bind (exc l0 log)
+        (run-one-tex (list 'tld :rd 10 :ra 0 :rb 4 :offset 6 :ttype 1 :array 1 :aoffi 1 :ms 1 :mask 3)
+                     (lambda (l0)
+                       (setf (aref *sm53-th* 6) #x00300063
+                             (aref (sm53-r l0) 0) #x00010002
+                             (aref (sm53-r l0) 1) 10
+                             (aref (sm53-r l0) 2) 20
+                             (aref (sm53-r l0) 4) #xF4
+                             (aref (sm53-r l0) 5) 2)))
+      (unless (and (= exc 0)
+                   (equal log (list (list 0 #x00300063 d2 12 14 19 2 2)
+                                    (list 1 #x00300063 d2 12 14 19 2 2)
+                                    (list 2 #x00300063 d2 12 14 19 2 2)
+                                    (list 3 #x00300063 d2 12 14 19 2 2)))
+                   (= (aref (sm53-r l0) 10) (logior (ash 0 28) (ash d2 24) (ash 15 20) (ash 12 16) (ash #x63 8) 14)))
+        (error "TLD 2DMS array AOFFI failed: exc=~S log=~S" exc log)))
+    ;; 5. TLD.B 2D ms=1 (r20=handle, r21=sample 1)
+    (destructuring-bind (exc l0 log)
+        (run-one-tex (list 'tld-b :rd 8 :ra 0 :rb 20 :ttype 1 :ms 1 :mask 1)
+                     (lambda (l0)
+                       (setf (aref (sm53-r l0) 0) 3
+                             (aref (sm53-r l0) 1) 4
+                             (aref (sm53-r l0) 20) #x00100088
+                             (aref (sm53-r l0) 21) 1)))
+      (unless (and (= exc 0)
+                   (equal log (list (list 0 #x00100088 d2 8 3 4 0 1)
+                                    (list 1 #x00100088 d2 8 3 4 0 1)
+                                    (list 2 #x00100088 d2 8 3 4 0 1)
+                                    (list 3 #x00100088 d2 8 3 4 0 1))))
+        (error "TLD.B 2DMS failed: exc=~S log=~S" exc log)))
+    ;; 6. TEX 2D array aoffi=1 dc=1 (r0=layer 5, r1=tx 0.5 (#x3F000000), r2=ty 0.5, r4=aoffi ox=+4, r5=dref 0.75 (#x3F400000))
+    ;;    with shade-tex-query width=32 -> tx' = 0.5 + 4/32 = 0.625 (#x3F200000)
+    (destructuring-bind (exc l0 log)
+        (run-one-tex (list 'tex :rd 12 :ra 0 :rb 4 :offset 6 :ttype 1 :array 1 :dc 1 :lod 0 :aoffi 1 :mask 1)
+                     (lambda (l0)
+                       (setf (aref *sm53-th* 6) #x00300064
+                             (aref (sm53-r l0) 0) 5
+                             (aref (sm53-r l0) 1) #x3F000000
+                             (aref (sm53-r l0) 2) #x3F000000
+                             (aref (sm53-r l0) 4) #x04
+                             (aref (sm53-r l0) 5) #x3F400000)))
+      (declare (ignore log))
+      (let ((slog (nreverse *sample-log*)))
+        (unless (and (= exc 0)
+                     (equal (first slog) (list 0 #x00300064 d2 imp 6 #x3F200000 #x3F000000 #x40A00000 #x3F400000 0))
+                     (= (aref (sm53-r l0) 12) (logior (ash 0 28) (ash d2 24) (ash imp 20) (ash 6 16) (ash #x64 8) 0)))
+          (error "TEX 2D array DC AOFFI failed: exc=~S slog=~S" exc slog))))))
+
+(check-aoffi-and-ms)
 
 (defun check-tex-1d-array ()
   (let ((d1 (tex-code 'shade-dim 'dim-1d))

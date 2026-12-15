@@ -237,6 +237,18 @@
   (fcase "dset.eq.bf 1 = 1" dset-r (:rd 10 :ra 2 :rb 4 :cmp 2 :bf 1 :pred-s 7)
          ((2 0) (3 #x3FF00000) (4 0) (5 #x3FF00000)) 10 #x3F800000)
   (fcase "dset.lt 1 < 1" dset-r (:rd 10 :ra 2 :rb 4 :cmp 1 :pred-s 7) () 10 0)
+  ;; ---- F16 F2F (.SAT, FTZ, half=1, abs/neg) and F16 F2I
+  (fcase "f2f.f16.f32.sat 1.5" f2f-r (:rd 10 :rb 2 :src-fmt 2 :dst-fmt 1 :sat 1) ((2 #x3FC00000)) 10 #x3C00)
+  (fcase "f2f.f16.f32.sat -0.5" f2f-r (:rd 10 :rb 2 :src-fmt 2 :dst-fmt 1 :sat 1) ((2 #xBF000000)) 10 0)
+  (fcase "f2f.f16.f32.sat NaN" f2f-r (:rd 10 :rb 2 :src-fmt 2 :dst-fmt 1 :sat 1) ((2 #x7FC00000)) 10 0)
+  (fcase "f2f.f16.f16.sat 1.5" f2f-r (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 1 :sat 1) ((2 #x3E00)) 10 #x3C00)
+  (fcase "f2f.f16.f16.ftz 2^-15" f2f-r (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 1 :ftz 1) ((2 #x0200)) 10 0)
+  (fcase "f2f.f32.f16.ftz -2^-15" f2f-r (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 2 :ftz 1) ((2 #x8200)) 10 #x80000000)
+  (fcase "f2f.f32.f16.ftz |-1.5| neg (hi)" f2f-r
+         (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 2 :half 1 :ftz 1 :abs-b 1 :neg-b 1) ((2 #xBE000000)) 10 #xBFC00000)
+  (fcase "f2i.s32.f16 2.5 even" f2i-r (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 2 :signed 1) ((2 #x4100)) 10 2)
+  (fcase "f2i.s32.f16 floor -2^-15" f2i-r (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 2 :signed 1 :rnd 1) ((2 #x8200)) 10 #xFFFFFFFF)
+  (fcase "f2i.s32.f16.ftz floor -2^-15" f2i-r (:rd 10 :rb 2 :src-fmt 1 :dst-fmt 2 :signed 1 :rnd 1 :ftz 1) () 10 0)
   (host-write-string "fails ")
   (host-write-dec *fails*)
   (host-newline))

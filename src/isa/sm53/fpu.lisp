@@ -232,18 +232,57 @@
 ;; formats, int-rnd (42) rounds to an integral value by rnd (even, floor,
 ;; ceil, trunc). abs-b, neg-b, FTZ (44); .SAT (50) on an F16 or F32 source.
 ;; A half result is the word's low half.
-(defmacro f2f-one (sfmt dfmt src)
-  `(let* ((x (fmod-f ,sfmt ,src abs-b neg-b ftz))
-          (y ,(if (eq sfmt dfmt)
-                  `(if (= int-rnd 1) (fround-int ,sfmt (rm-of rnd) x) x)
-                  `(fcvt ,dfmt ,sfmt (rm-of rnd) x)))
-          (z (canon ,dfmt (if (= ftz 1) (fftz ,dfmt y) y))))
-     ,(if (eq dfmt :f64) `(set-pair z) `(set-reg gpr rd (gpu-sat ,dfmt z ,(if (eq sfmt :f64) 0 'sat))))))
+;; widen an :f16 half (chosen by HALF) to :f32, flushing :f16 subnormals to signed zero when FTZ is 1
+;; before (bit-field ... 0 16) so it directly matches spv.lisp's UnpackHalf2x16 tile without fp branches
+(defmacro f16-to-f32-daz (word half ftz)
+  (let ((u (gensym "U")) (u1 (gensym "U1")))
+    `(let* ((,u (if (= ,half 1) (ash ,word -16) ,word))
+            (,u1 (if (and (= ,ftz 1) (= (bit-field ,u 10 5) 0)) (logand ,u #x8000) ,u)))
+       (fcvt :f32 :f16 :rne (bit-field ,u1 0 16)))))
+
+(defmacro f16-daz (h ftz)
+  (let ((v (gensym "H")))
+    `(let ((,v ,h))
+       (if (and (= ,ftz 1) (= (bit-field ,v 10 5) 0)) (logand ,v #x8000) ,v))))
+
+(defmacro f16-canon (h)
+  (let ((v (gensym "H")))
+    `(let ((,v ,h))
+       (if (> (bit-field ,v 0 15) #x7C00) #x7FFF ,v))))
+
+(defmacro f2f-one (sfmt dfmt src &optional src-word)
+  (cond ((and (eq sfmt :f16) (eq dfmt :f16))
+         `(let* ((w0 ,(if src-word `(f16-to-f32-daz ,src-word half ftz) `(fcvt :f32 :f16 :rne (f16-daz ,src ftz))))
+                 (x (fmod-f :f32 w0 abs-b neg-b 0))
+                 (y (if (= int-rnd 1) (fround-int :f32 (rm-of rnd) x) x))
+                 (s (gpu-sat :f32 (canon :f32 y) sat))
+                 (r16 (fcvt :f16 :f32 :rne s)))
+            (set-reg gpr rd (f16-canon (f16-daz r16 ftz)))))
+        ((eq sfmt :f16)
+         ;; widen :f16 -> :f32 after :f16 FTZ; no :f16 value is an :f32 subnormal so skip redundant :f32 fdaz/fftz
+         `(let* ((w0 ,(if src-word `(f16-to-f32-daz ,src-word half ftz) `(fcvt :f32 :f16 :rne (f16-daz ,src ftz))))
+                 (x (fmod-f :f32 w0 abs-b neg-b 0))
+                 (y ,(if (eq dfmt :f32) 'x `(fcvt ,dfmt :f32 (rm-of rnd) x)))
+                 (z (canon ,dfmt y)))
+            ,(if (eq dfmt :f64) `(set-pair z) `(set-reg gpr rd (gpu-sat ,dfmt z sat)))))
+        ((eq dfmt :f16)
+         ;; saturate :f32 before narrowing to :f16 (exact on negatives, NaN, and >= 1.0)
+         `(let* ((x (fmod-f ,sfmt ,src abs-b neg-b ftz))
+                 (s ,(if (eq sfmt :f64) 'x '(gpu-sat :f32 x sat)))
+                 (y (fcvt :f16 ,sfmt (rm-of rnd) s)))
+            (set-reg gpr rd (f16-canon (f16-daz y ftz)))))
+        (t
+         `(let* ((x (fmod-f ,sfmt ,src abs-b neg-b ftz))
+                 (y ,(if (eq sfmt dfmt)
+                         `(if (= int-rnd 1) (fround-int ,sfmt (rm-of rnd) x) x)
+                         `(fcvt ,dfmt ,sfmt (rm-of rnd) x)))
+                 (z (canon ,dfmt (if (= ftz 1) (fftz ,dfmt y) y))))
+            ,(if (eq dfmt :f64) `(set-pair z) `(set-reg gpr rd (gpu-sat ,dfmt z ,(if (eq sfmt :f64) 0 'sat))))))))
 
 (defmacro f2f-body (word dword)
   `(case src-fmt
-     (1 (let ((h (bit-field ,word (* 16 half) 16)))
-          (case dst-fmt (1 (f2f-one :f16 :f16 h)) (3 (f2f-one :f16 :f64 h)) (t (f2f-one :f16 :f32 h)))))
+     (1 (let ((w ,word))
+          (case dst-fmt (1 (f2f-one :f16 :f16 nil w)) (3 (f2f-one :f16 :f64 nil w)) (t (f2f-one :f16 :f32 nil w)))))
      (3 (let ((d ,dword))
           (case dst-fmt (1 (f2f-one :f64 :f16 d)) (3 (f2f-one :f64 :f64 d)) (t (f2f-one :f64 :f32 d)))))
      (t (let ((f ,word))
@@ -280,7 +319,8 @@
 
 (defmacro f2i-body (word dword)
   `(case src-fmt
-     (1 (f2i-one :f16 (bit-field ,word (* 16 half) 16)))
+     ;; exact widen :f16 -> :f32 (after :f16 subnormal flush) so all modifiers and NaN/clamp ops stay in :f32
+     (1 (f2i-one :f32 (f16-to-f32-daz ,word half ftz)))
      (3 (f2i-one :f64 ,dword))
      (t (f2i-one :f32 ,word))))
 

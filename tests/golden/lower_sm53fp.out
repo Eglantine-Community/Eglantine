@@ -165,4 +165,14 @@ dsetp.lt NaN < 2 00000000 ok
 dsetp.ltu NaN < 2 00000001 ok
 dset.eq.bf 1 = 1 3F800000 ok
 dset.lt 1 < 1 00000000 ok
+f2f.f16.f32.sat 1.5 00003C00 ok
+f2f.f16.f32.sat -0.5 00000000 ok
+f2f.f16.f32.sat NaN 00000000 ok
+f2f.f16.f16.sat 1.5 00003C00 ok
+f2f.f16.f16.ftz 2^-15 00000000 ok
+f2f.f32.f16.ftz -2^-15 80000000 ok
+f2f.f32.f16.ftz |-1.5| neg (hi) BFC00000 ok
+f2i.s32.f16 2.5 even 00000002 ok
+f2i.s32.f16 floor -2^-15 FFFFFFFF ok
+f2i.s32.f16.ftz floor -2^-15 00000000 ok
 fails 0
