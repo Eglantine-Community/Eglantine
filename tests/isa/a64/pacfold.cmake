@@ -8,6 +8,7 @@
 #   * no line of the C names a key or SCTLR register, or an enable bit: no state holds them
 #   * APDBKey (EnDB clear) is in no line: a disabled key leaves no code
 # cmake -DCTIL=... [-DPREFIX=...] -DINPUT="a;b" -DOUT=<file.c> -P pacfold.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

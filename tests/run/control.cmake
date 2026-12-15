@@ -4,6 +4,7 @@
 # KIT_PAD_LIVE's "close") while the mode waits for a command ends the run with a line that says so, the command
 # already waiting left unread; one during a run answers that run at the frame it came, then ends the run the same way.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files" -DOUT=dir -P control.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

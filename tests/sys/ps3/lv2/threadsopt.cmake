@@ -8,6 +8,7 @@
 # --deterministic, or in a build without host threads, they are not.
 # cmake -DKIT=<kit> -DHOST=ON|OFF -DMODE=<the build's XSPE_MODE> -P threadsopt.cmake
 # (the line's CPU part, between the mode and the time, is kitopts.cmake's)
+cmake_minimum_required(VERSION 3.28)
 if(NOT MODE MATCHES "^(hle|mle|lle)$")
     message(FATAL_ERROR "threadsopt.cmake: MODE '${MODE}' is none of hle, mle and lle: give the build's XSPE_MODE")
 endif()

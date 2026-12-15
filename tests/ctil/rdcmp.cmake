@@ -6,6 +6,7 @@
 # each file (the prelude, the symbols' file), in the driver's *EV-START*.
 # cmake -DCTIL=... [-DCTIL_OPTS=@file] [-DECL=...] [-DMODE=--read] [-DLISTVAR=*rd-files*] "-DENGINE=a.lisp;..."
 #       "-DFILES=x.lisp;..." [-DPRELOAD=helpers.lisp] -DDRIVER=read.lisp -DOUT=dir -P rdcmp.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT MODE)
     set(MODE --read)
 endif()

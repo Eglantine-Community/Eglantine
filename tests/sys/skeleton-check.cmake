@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # skeleton-check.cmake -DSYS=<src/sys>: runs each skeleton's machine.cmake in script mode and
 # asks that it fails, naming the machine and its README (tests/sys/skeleton.cmake).
+cmake_minimum_required(VERSION 3.28)
 file(GLOB mcs ${SYS}/*/machine.cmake ${SYS}/*/*/machine.cmake)
 list(SORT mcs)
 list(LENGTH mcs total)

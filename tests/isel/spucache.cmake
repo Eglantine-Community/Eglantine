@@ -4,6 +4,7 @@
 # first read), the second evaluation searches none; two entries kept. tests/isel/spucache.lisp says what each
 # run prints.
 # cmake -DCTIL=<ctil> "-DINPUT=files..." -DOUT=<dir> -P spucache.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

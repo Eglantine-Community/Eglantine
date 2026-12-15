@@ -4,11 +4,11 @@
 # merged over the machine's; a dump that is no tables refused at boot; a bad revision refused by the command line.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files" -DASM=acpiasm -DSRC=dir
 #       -DOUT=dir -P runopt.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
-cmake_policy(SET CMP0007 NEW)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CTIL} --emit ${OUT}/runopt.c -R unix,vulkan ${ctil_prefix} ${INPUT}

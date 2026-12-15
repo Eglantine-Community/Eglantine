@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs tests/isa/spirv/shade.lisp and validates every emitted SPIR-V binary with spirv-val.
 # cmake -DCTIL=... -DVAL=spirv-val "-DINPUT=..." -DOUT=dir -P shadeval.cmake
+cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()

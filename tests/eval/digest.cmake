@@ -5,6 +5,7 @@
 # what %CACHE-READ reads give none; %CACHE-WRITE's file reads back whole, and a missing one reads NIL.
 # The ctil of another tree (MOVED: the same ctil with its Lisp files elsewhere) gives the same digest.
 # cmake -DCTIL=<ctil> -DMOVED=<ctil_moved> -DOUT=<dir> -P digest.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 file(WRITE ${OUT}/a.lisp "(defparameter *a* 1)\n")

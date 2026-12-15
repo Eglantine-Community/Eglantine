@@ -9,6 +9,7 @@
 # - -Werror, -Werror=NAME and -Wno-error=NAME;
 # - xcc's own C compiles cleanly with -Wall -Wextra -Wno-unused-parameter -Werror.
 # cmake -DXCC=... -DSRC=<the source tree> -DOUT=<a directory> -P warn.cmake
+cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})

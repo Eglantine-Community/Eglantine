@@ -4,6 +4,7 @@
 # (tests/window/xvfb.sh): every case ok ("hidmsgtest: 0 failed"). Without them, compiled only: docs/hid.md, "The
 # winmm back end", runs it on Windows 98 itself.
 # -DCC= -DSRC= -DOUT= [-DWINE= -DWINEPREFIX=]
+cmake_minimum_required(VERSION 3.28)
 set(rt ${SRC}/tools/ctil/resolute)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -O1 -Wall -Wextra -Werror -mcrtdll=msvcrt-os -D_WIN32_WINDOWS=0x0410

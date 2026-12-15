@@ -2,6 +2,7 @@
 # kmd.lisp's structs and numbers against the uapi headers: kmdlayout.lisp (run by ctil) writes a C program
 # that checks sizeof, offsetof and the macros' values.
 # cmake -DCTIL=... -DCC=... -DDRMINC=<Mesa's include/drm-uapi> -DKGSLINC=<dir of msm_kgsl.h> -DINPUT="files" -DOUT=dir -P kmdlayout.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

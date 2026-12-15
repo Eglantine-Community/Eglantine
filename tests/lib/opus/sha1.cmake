@@ -2,6 +2,7 @@
 # The Opus test vectors against the SHA-1s that [RFC8251] section 11 lists for them: the twelve bitstreams, their
 # outputs with the 180-degree phase shift of CELT's intensity stereo (testvectorNN.dec) and without it (NNm.dec).
 #   cmake -DDIR=<the vectors> -P sha1.cmake
+cmake_minimum_required(VERSION 3.28)
 set(sums
     01.bit e49b2862ceec7324790ed8019eb9744596d5be01  02.bit b809795ae1bcd606049d76de4ad24236257135e0
     03.bit e0c4ecaeab44d35a2f5b6575cd996848e5ee2acc  04.bit a0f870cbe14ebb71fa9066ef3ee96e59c9a75187

@@ -8,6 +8,7 @@
 # - cmake/hostcpu.cmake with CMAKE_C_COMPILER_ID XCC (xcc --host-cpu) gives the vendor, family, model, features and
 #   core that it gives with the build's C compiler (CC), which compiles and runs cmake/hostcpu.c.
 # cmake -DNODIRS=... -DCBCAOT=... -DRUNTIME=<cbcaot_exe> -DCC=... -DSRC=<the source tree> -DOUT=dir -P nocc.cmake
+cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 set(dist ${OUT}/dist)
 file(REMOVE_RECURSE ${OUT})

@@ -4,6 +4,7 @@
 #    feature-shortfall, and API-version-shortfall mock devices.
 # 2. Live present.c device-open refusal on the host GPU when Vulkan is installed,
 #    compiled against a generated dynamic vklimits.h with a raised floor.
+cmake_minimum_required(VERSION 3.28)
 foreach(v CC PREFIX SRC RT T GEN SPEC API VKDEVICE BANS OUT)
     if(NOT DEFINED ${v})
         message(FATAL_ERROR "floor_refusal.cmake: -D${v}=... is required")

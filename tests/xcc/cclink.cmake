@@ -7,6 +7,7 @@
 # cbcaot, with -nostdlib, with --native and when cbcaot fails, the link is
 # refused by name.
 # cmake -DXCC=... -DSTUB=<tests/xcc/cbcstub.sh> -DSRC=<the source tree> -DOUT=<a directory> -P cclink.cmake
+cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})

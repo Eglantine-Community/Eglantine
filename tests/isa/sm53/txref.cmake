@@ -4,6 +4,7 @@
 # before "kit:".
 # cmake "-DCC=compiler;flags" -DSRC=txref.c -DLISP=tic.lisp -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=...
 #   -P txref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 # the words from ";;; the case {" to ";;; }", 16 to an entry
 file(READ ${LISP} lisp)

@@ -14,6 +14,7 @@
 #           output's "blob:" line
 # cmake -DMODE=... -DXDTC=... -DXFDTDUMP=... [-DXFDTGET= -DXFDTPUT=] [-DDTC= -DFDTDUMP= -DFDTGET= -DFDTPUT=]
 #       -DIN=... -DOUT=<dir> [-DEXPECTED= -DOPTS= -DCMDS= -DQEMU= -DMACHINE=] -P tool.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 file(MAKE_DIRECTORY ${OUT})
 

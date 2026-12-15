@@ -10,6 +10,7 @@
 # settings, and its frame count and SHA-256 join the lines compared (the
 # audio state's golden: a hash, never the sound).
 # cmake -DKIT=... -DDISC=... -DEXPECTED=... -DOUT=... -DFRAMES=N -DEVERY=K [-DPAD=...] [-DAUDIO=...] -P boot.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 if(NOT EXISTS "${DISC}")
     message(FATAL_ERROR "no disc image at ${DISC}")

@@ -5,6 +5,7 @@
 # network the run refuses before any image. The same exit status, stdout and stderr, the twin's path read as
 # the kit's; the first difference of each is said, and all of them fail the test.
 # cmake -DKIT=<kit> -DTWIN=<kit>.xcc [-DCASES=<kitopts.txt>] -P kittwin.cmake
+cmake_minimum_required(VERSION 3.28)
 set(lines "--help" "--bioses|x|no-such-image" "--headles|no-such-image" "--frames|abc|no-such-image" "--frames"
     "--no-gpu" "one-image|another-image" "--explore|prog.s" "--no-gpu|--deterministic|--net|host|image"
     "--no-gpu|--deterministic|--net|lan|image")

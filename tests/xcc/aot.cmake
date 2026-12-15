@@ -4,6 +4,7 @@
 # stderr) compared with the golden file its lowered run is checked against; then the same as the executable that
 # cbcaot --exec writes. A status other than 0 fails.
 # cmake -DCBCAOT=... -DRT=libcbcaot_rt.a -DCC=... -DIMAGE=f.exe -DOUT=base -DEXPECTED=f.out -P aot.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 execute_process(COMMAND ${CBCAOT} ${IMAGE} OUTPUT_FILE ${OUT}.o ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
 if(NOT rc EQUAL 0)

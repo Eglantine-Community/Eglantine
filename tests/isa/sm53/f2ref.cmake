@@ -5,6 +5,7 @@
 # (maxwell_blit2d's output) before "kit:".
 # cmake "-DCC=compiler;flags" -DSRC=f2ref.c -DLISP=blit2d.lisp -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=...
 #   -P f2ref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 # fermi2d.c but its #include lines
 file(STRINGS ${SCARLETNX}/src/nx/gpu/maxwell/fermi2d.c lines)

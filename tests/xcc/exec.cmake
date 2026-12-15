@@ -3,6 +3,7 @@
 # (the PATH has none), a static ELF of x86-64 (no interpreter: its first program header is PT_PHDR, its second a
 # PT_LOAD), run with arguments: what it prints and its status.
 # cmake -DXCC=... -DSRC=tests/xcc/exec.c [-DSTART=tests/xcc/start.c] [-DPOSIX=tests/xcc/process.c] -DOUT=... -P exec.cmake
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${CMAKE_COMMAND} -E env PATH=/nonexistent ${XCC} -o ${OUT} ${SRC}
     OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

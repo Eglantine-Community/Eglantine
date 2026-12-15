@@ -6,6 +6,7 @@
 # aotlib.c. With NM, the object's local symbols must name the blocks of a static and of an exported function.
 # cmake -DXCC=... -DCBCAOT=... -DLIB=libcbcaot_lib.a -DRESOLUTE=libxcc_aot_resolute.a -DCC=... -DSRC=<tests/xcc>
 #       -DOUT=base (-DEXPECTED=f.out | -DMATCH=REGEX) [-DSTATUS=N] [-DDEFINE=NAME] [-DNM=nm] -P aotlib.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 if(NOT DEFINED STATUS)
     set(STATUS 0)

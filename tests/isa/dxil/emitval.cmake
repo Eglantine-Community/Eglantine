@@ -2,6 +2,7 @@
 # Build tests/isa/dxil/emit.lisp's DXBC+DXIL shader with ctil, compare byte for
 # byte against tests/golden/dxil_emit_val.dxo (-DACCEPT=ON writes it), and
 # validate with dxc -dumpbin and dxil.dll IDxcValidator when found.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

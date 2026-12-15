@@ -5,6 +5,7 @@
 # optional "pad FILE" script, relative to this directory), then hashes that
 # must all appear among the pictures, one a line ('#' comments).
 # cmake -DKIT=... -DDISC=... -DEXPECTED=... -DOUT=... -P kitdisc.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 file(STRINGS ${EXPECTED} lines)
 set(frames 600)

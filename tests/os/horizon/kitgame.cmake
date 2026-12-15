@@ -8,6 +8,7 @@
 # RomFS made from romfs/, the temporary storage empty and still there, the
 # system save untouched. On Windows, runs a second pass with backslashes.
 # cmake -DKIT=<binary> -DFIX=<the fixtures' folder> -DOUT=<dir> -P kitgame.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(COPY ${FIX}/exefs DESTINATION ${OUT}/game)
 file(WRITE ${OUT}/game/romfs/a.txt "the first file")

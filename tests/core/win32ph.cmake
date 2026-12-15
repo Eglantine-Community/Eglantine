@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Compiles tests/core/win32ph.c against the win32 resolute with hardware placeholders (no
 # CTIL_FORCE_SOFT_ALIAS) and verifies tail/gap placeholder splitting on commit and alias.
+cmake_minimum_required(VERSION 3.28)
 include(${TESTS}/prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror

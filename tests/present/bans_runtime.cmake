@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runtime verification of configure-time driver bans (bans.h + vklimits.h) against stand-in devices,
 # plus present.c against a mismatched vklimits.h on a live GPU when Vulkan is present.
+cmake_minimum_required(VERSION 3.28)
 foreach(v CC PREFIX SRC RT T GEN SPEC API VKDEVICE BANS OUT)
     if(NOT DEFINED ${v})
         message(FATAL_ERROR "bans_runtime.cmake: -D${v}=... is required")

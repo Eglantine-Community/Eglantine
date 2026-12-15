@@ -6,6 +6,7 @@
 # away, as when the VR4300's glue left src/rec/mips<host>.lisp) fails here instead of turning the recompiler off.
 # The machine's CPU (XSPE_MACHINE_CPU in its machine.cmake) is the model a pair's map must hold (the PS1's R3000A
 # has a MIPS map onto x86-64, none onto IA-32).
+cmake_minimum_required(VERSION 3.28)
 include(${ROOT}/cmake/recpairs.cmake)
 include(${ROOT}/cmake/machine.cmake)
 set(want_n64_x86 mipsx86)

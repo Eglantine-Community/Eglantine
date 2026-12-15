@@ -1,5 +1,6 @@
 # Lower the DX12 emitter via ctil --emit, compile C99 with dx12trace resolute, and compare trace output.
 # SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.28)
 
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)

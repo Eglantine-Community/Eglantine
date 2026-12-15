@@ -2,6 +2,7 @@
 # SeaBIOS's POST on the Q35 machine (tests/sys/q35/tests.cmake): the lines its debugcon writes, in order, as
 # QEMU 11.1.2 -machine q35 shows them for the same steps.
 # cmake -DKIT=<kit> -DBIOS=<bios-256k.bin> -P post.cmake
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${KIT} --no-gpu --headless --deterministic --bios ${BIOS} --frames 900
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 280)
 set(failed "")

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ASTC LDR cross-check against ScarletNX's tests/support/astc.c (core_astc_scarletnx).
 # cmake "-DCC=compiler;flags" -DSRC=astcref.c -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=... -P astcref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c2x -O1 -I${SCARLETNX}/src -I${SCARLETNX}/tests/support
     -o ${OUT}/astcref ${SRC} ${SCARLETNX}/tests/support/astc.c

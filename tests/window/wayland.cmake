@@ -9,6 +9,7 @@
 # instead, against servers with a lease device and none: the run's `display' way, a build of `lease', a build of
 # `toplevel' (src/hostisa/window/wayland_lease.lisp).
 # cmake -DCC=... -DRT=<resolute dir> -DT=<tests/window> -DOUT=dir [-DWINS=1|2] [-DWAYS=run|floor|baked|probe|lease|leasebaked|leasefloor] -P wayland.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT WINS)
     set(WINS 1)
 endif()

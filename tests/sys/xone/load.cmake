@@ -3,6 +3,7 @@
 # mkxone.c (built with CC) writes OUT/xone.exe; the emulator binary loads and runs NAME,
 # headless and deterministic, checking exit code 42 and each string in WANT.
 # cmake -DCC=... -DKIT=... -DSRC=<tests/sys/xone> -DOUT=... -DNAME=... "-DWANT=..." -P load.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -O1 -o ${OUT}/mkxone ${SRC}/mkxone.c RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

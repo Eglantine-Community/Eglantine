@@ -2,6 +2,7 @@
 # The stream isel's search plans (planstream.lisp, through ctil) as an .rd file (mkrd), decoded by Mesa's cffdump,
 # its decode as mesa-* forms (mesalog) for mesa.lisp: the test that requires this one judges it.
 # cmake -DCTIL=... "-DINPUT=files" -DMKRD=... -DCFFDUMP=... -DMESALOG=... -DOUT=<data.lisp> -P plan.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

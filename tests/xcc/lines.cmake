@@ -4,6 +4,7 @@
 # name looked for its line from the file's start, whether or not it was
 # __LINE__: 132 s for 200,000 lines, where it now takes under one.
 # cmake -DXCC=... -DOUT=DIR -DN=LINES -DLIMIT=SECONDS -P lines.cmake
+cmake_minimum_required(VERSION 3.28)
 string(REPEAT "ONE(1),\n" ${N} body)
 set(src ${OUT}/xcc_lines.c)
 file(WRITE ${src} "enum { Z = 0 };\n#define ONE(x) ((x) + Z)\nconst int t[] = {\n${body}0};\n")

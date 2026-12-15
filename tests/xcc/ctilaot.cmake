@@ -4,6 +4,7 @@
 # no system linker: the step runs with a PATH that names no directory, so that no system cc can take part. Its
 # failure stops it with its status and what it said.
 # cmake -DXCC=... "-DDEFS=a;b" "-DINCS=a;b" "-DSRCS=a;b" -DOUT=file -P ctilaot.cmake
+cmake_minimum_required(VERSION 3.28)
 set(args)
 foreach(d ${DEFS})
     list(APPEND args "-D${d}")

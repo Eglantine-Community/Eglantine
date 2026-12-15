@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Regenerate the cost models into the build tree and require the committed files.
 # cmake -DCOSTGEN=... "-DARGS=..." "-DRDNA_ARGS=..." -DOUT=... -DX86=... -DSPIRV=... -DCORE=... -DRDNA=... -P costgen.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/x86 ${OUT}/spirv ${OUT}/core ${OUT}/rdna)
 execute_process(COMMAND ${COSTGEN} ${ARGS} --x86 ${OUT}/x86 --spirv ${OUT}/spirv --core ${OUT}/core

@@ -2,6 +2,7 @@
 # Compiles the Metal 4 resolute (metal.m, present.m), sdl3.c and the window state on its sdl3 back end
 # (window.c, winsdl.c: CTIL_WINDOW_SDL3, the Metal layer's view) together and links a test binary on Apple
 # platforms.
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 

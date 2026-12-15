@@ -6,6 +6,7 @@
 # the CPU), the recompiler's counts and the real time. A difference names the cartridge and the first lines that
 # differ. A kit that is not there, or a run that ends with any status but 0, fails it, naming the kit and the status:
 # two runs that fail alike are not the same run.
+cmake_minimum_required(VERSION 3.28)
 foreach(v KIT ROMS FRAMES)
     if(NOT DEFINED ${v})
         message(FATAL_ERROR "same.cmake: -D${v}=... is required")

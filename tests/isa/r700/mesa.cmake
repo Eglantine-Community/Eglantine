@@ -4,6 +4,7 @@
 # Mesa gives an R700 opcode is looked up by its value in the guide's table, and each one the guide has
 # under another name, or does not have, is a line of the report, which must match the golden file.
 # cmake -DISA=r600_isa.c -DENC=enc.lisp -DEXPECTED=... [-DACCEPT=ON -DSRC=... -DBIN=...] -P mesa.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 # only each value's key, never its description: a bracket in one would join CMake's list items
 file(READ ${ENC} text)

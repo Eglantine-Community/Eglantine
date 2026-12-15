@@ -3,6 +3,7 @@
 # random (encgen.lisp), assembled as data by gas and read back by objdump -D; objdump must name each the
 # encoding's mnemonic or one of its other spellings (encchk.lisp).
 # -DAS= -DOBJDUMP= -DCTIL= "-DLISP=core;lib;ia64 files" -DSRC= -DOUT=
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

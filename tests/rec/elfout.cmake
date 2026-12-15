@@ -4,6 +4,7 @@
 # an absolute relocation), and what the driver prints is compared with EXPECTED.
 # cmake -DCTIL=... -DPREFIX=... -DCC=... -DRT=... -DOUT=dir "-DINPUT=a.lisp;..." -DDRIVER=elfdrv.c
 #       -DEXPECTED=f.out -P elfout.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

@@ -20,6 +20,7 @@
 # The binary's own output is left in OUT/log.txt; TIMEOUT (seconds) bounds the run.
 # cmake -DKIT=... -DIMAGE=... "-DFILES=name=sha256;..." -DEXPECTED=... -DOUT=... -DFRAMES=N
 #       -DTIMEOUT=S [-DMODE=words] [-DCARD=dir] [-DGPU=1] [-DINSNS=N] [-DSTOP=regex] -P card.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 string(REGEX REPLACE "/+$" "" IMAGE "${IMAGE}") # an ExeFS folder given with its slash: its parent holds the names
 get_filename_component(dir "${IMAGE}" DIRECTORY)

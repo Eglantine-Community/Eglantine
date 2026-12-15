@@ -2,6 +2,7 @@
 # The Metal emitter through ctil --emit, linked against a C trace of the
 # mtltrace resolute that tests/isa/mtl/tracec.lisp writes from the registry
 # and flat :desc layouts (cross-platform, runs on Linux and macOS).
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

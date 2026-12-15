@@ -2,6 +2,7 @@
 # Emit vertex, fragment ([[color(0)]]), and compute .metallib libraries from
 # src/isa/air, validate offline with metal-readobj and llvm-dis, and run
 # val_test.m on Apple Metal 4 hardware under strict MTL_DEBUG_LAYER=1.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

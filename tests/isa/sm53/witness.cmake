@@ -4,6 +4,7 @@
 # only; docs/refs.md [MESAGM107] and [ENVYGM107] name the commits read).
 # cmake "-DCC=compiler;flags" -DSRC=witness.c -DENC=enc.lisp -DMESA=<checkout> -DENVY=<checkout> -DOUT=<dir>
 #   -P witness.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -o ${OUT}/witness ${SRC} RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

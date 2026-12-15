@@ -3,6 +3,7 @@
 # and verifies live RTX 4090 GPU hardware execution.
 #
 # cmake -DCTIL=... -DCTIL_OPTS=... -DCTIL_GEN_OPTS=... -DCC=... -DRT=<resolute dir> "-DGEN_INPUT=..." "-DINPUT=..." -DOUT=<dir> [-DPREFIX=...] -P grv_hw.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT DEFINED CTIL OR NOT DEFINED CC OR NOT DEFINED RT OR NOT DEFINED GEN_INPUT OR NOT DEFINED INPUT OR NOT DEFINED OUT)
     message(FATAL_ERROR "grv_hw.cmake requires CTIL, CC, RT, GEN_INPUT, INPUT, OUT")
 endif()

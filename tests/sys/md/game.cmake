@@ -6,6 +6,7 @@
 # EXPECTED (tests/goldcmp.cmake; -DACCEPT=ON writes it). The log stays in
 # OUT/log.txt; nothing of the image is printed.
 # cmake -DKIT=... -DROM=... -DEXPECTED=... -DOUT=... -DFRAMES=N -DEVERY=K [-DACCEPT=ON] -P game.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 if(NOT EXISTS "${ROM}")
     message(FATAL_ERROR "no cartridge image at ${ROM}")

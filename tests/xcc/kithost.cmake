@@ -3,6 +3,7 @@
 # --exe of hostcall_a.c, three host functions): it calls no host function, and
 # says so with their number, before it runs anything.
 # cmake -DKIT=... -DXCC=... -DSRC=<the source tree> -DOUT=dir -P kithost.cmake
+cmake_minimum_required(VERSION 3.28)
 set(lib)
 foreach(f start.c stdio.c sys.c malloc.c string.c ctype.c stdlib.c)
     list(APPEND lib ${SRC}/tools/xcc/libc/${f})

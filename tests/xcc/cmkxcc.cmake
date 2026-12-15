@@ -4,6 +4,7 @@
 # definition and the include directory reach it, and the dependency file names the header, so that a newer header
 # builds the object again.
 # cmake -DXCC=... -DSRC=<the source tree> -DOUT=<a directory> -DNINJA=<ninja> -P cmkxcc.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 set(bad)
 execute_process(COMMAND ${CMAKE_COMMAND} -S ${SRC}/tests/xcc/cmkxcc -B ${OUT} -G Ninja -DCMAKE_MAKE_PROGRAM=${NINJA}

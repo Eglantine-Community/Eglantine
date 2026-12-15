@@ -5,6 +5,7 @@
 #   -P packjudge.cmake
 # XML: the generation's file and its ray-tracing one where it has one, their headers one after the other (their own
 # include guards, no name in both)
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

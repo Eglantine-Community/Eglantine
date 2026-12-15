@@ -2,6 +2,7 @@
 # Compiles dx12.h as pure C99, compiles dx12.c, present.c, and resolute_test.c
 # with -std=c99 -Wall -Wextra -Werror, runs the offscreen D3D12 test with
 # ID3D12Debug + ID3D12InfoQueue active, and verifies pixels and PPM dump.
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 

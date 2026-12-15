@@ -19,6 +19,7 @@
 # _xspe_gpu_compare: OK_VAR TRUE when GOT is WANT, or within UNORM_TOL on the UNORM_LINES lines; WHY_VAR the
 # first line that keeps it apart (its number, both texts and why), or, when it passes under the tolerance,
 # each line it took
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

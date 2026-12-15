@@ -3,6 +3,7 @@
 # the kernel's calls named (--log 1). The log goes to OUT/run.log and its end is shown: how far the game gets
 # (instructions, kernel calls, the first stop by its name). Nothing of the game is written to git.
 # cmake -DKIT=... -DISO=... -DOUT=... -P game.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT}/fs)
 execute_process(COMMAND ${KIT} --headless --no-gpu --deterministic --frames 600 --log 1 --fs-root ${OUT}/fs ${ISO}
     OUTPUT_FILE ${OUT}/run.log ERROR_FILE ${OUT}/run.log RESULT_VARIABLE rc)

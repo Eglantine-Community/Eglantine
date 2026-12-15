@@ -4,6 +4,7 @@
 # state printed. sdl3 runs on the same Xvfb through SDL's x11 video driver, for the comparison.
 # cmake -DCC=... -DRT=<resolute dir> -DT=<tests/window> -DOUT=dir -DHOST=x11_raw|x11_xcb|x11_xlib|sdl3
 #       -DINPUT=x11_raw|x11_raw_xi2|x11_raw_core|x11_xinput|x11_core|sdl3 [-DSDLINC=... -DSDLLIB=...] -P input.cmake
+cmake_minimum_required(VERSION 3.28)
 set(tag ${HOST}_${INPUT})
 file(MAKE_DIRECTORY ${OUT}/${tag})
 set(defs -DCTIL_PREFIX=t_ "-DCTIL_WINDOW_HOST=\"${HOST}\"" "-DCTIL_INPUT_NAME=\"${INPUT}\"" -DCTIL_INPUT_EXTERN

@@ -3,6 +3,7 @@
 # constant index or a member's offset as their own, a constant expression is one li, and a mask of the low
 # bits is a zero-extension.
 # cmake -DXCC=... -DSRC=<tests/xcc> -P fold.cmake
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${XCC} --bitcode ${SRC}/fold_list.c OUTPUT_VARIABLE out ERROR_VARIABLE err
     RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

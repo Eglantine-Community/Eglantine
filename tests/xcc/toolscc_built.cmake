@@ -3,6 +3,7 @@
 # cbcaot carries the runtime its object links with, whose step is aot_rec_step; the build's C compiler's never
 # does. Each tool made the other way is named, with what nm found.
 # cmake -DNM=... -DCC=cc|xcc "-DTOOLS=a;b" -P toolscc_built.cmake
+cmake_minimum_required(VERSION 3.28)
 set(wrong "")
 foreach(t ${TOOLS})
     execute_process(COMMAND ${NM} --defined-only ${t} OUTPUT_VARIABLE syms ERROR_VARIABLE err RESULT_VARIABLE rc)

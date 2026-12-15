@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # BC4..BC7 cross-check against ScarletNX's tests/support/bcn.c (core_bcn_scarletnx).
 # cmake "-DCC=compiler;flags" -DSRC=bcref.c -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=... -P bcref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c2x -O1 -I${SCARLETNX}/src -I${SCARLETNX}/tests/support
     -o ${OUT}/bcref ${SRC} ${SCARLETNX}/tests/support/bcn.c

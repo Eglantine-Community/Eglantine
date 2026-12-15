@@ -4,6 +4,7 @@
 # left out, the standard output against DIR/NAME.out, the standard error against
 # DIR/NAME.err when that file is there, and the exit status against the number in
 # DIR/NAME.rc (0 when there is none).
+cmake_minimum_required(VERSION 3.28)
 if(WORK)
     file(REMOVE_RECURSE ${WORK})
     file(MAKE_DIRECTORY ${WORK})

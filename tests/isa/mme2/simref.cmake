@@ -4,6 +4,7 @@
 # GOLDEN (mme2_sem's output) and must print its lines before "kit:".
 # cmake "-DCC=compiler;flags" -DSRC=simref.c -DMESA=<checkout> -DOGD=<open-gpu-doc> -DOUT=<dir> -DGOLDEN=...
 #   -P simref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 get_filename_component(dir ${SRC} DIRECTORY)
 set(mme ${MESA}/src/nouveau/mme)

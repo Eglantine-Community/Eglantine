@@ -4,6 +4,7 @@
 # the lines of the first "state {" block of GOLDEN (maxwell_draw3d's output) that do not start with "x".
 # cmake "-DCC=compiler;flags" -DSRC=dsref.c -DLISP=draw3d.lisp -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=...
 #   -P dsref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 # a function of gpu.c from its first line to the first line that is "}" alone
 file(READ ${SCARLETNX}/src/nx/gpu/gpu.c src)

@@ -5,6 +5,7 @@
 #         -P rocmkit.cmake
 # Prints "SKIP: why" without ROCm (XSPE_ROCM_DIR), /dev/kfd or a GPU agent; fails unless every program the
 # translator must take ran on the device and agrees with the interpreter.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

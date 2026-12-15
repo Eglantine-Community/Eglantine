@@ -7,6 +7,7 @@
 # - with WINE and WINEPREFIX, run by wine: every case ok ("w9xtest: 0 failed"). Without them it is not run here:
 #   docs/run.md, "Windows 98", runs it and impchk on Windows 98 itself.
 # -DCC= -DOBJDUMP= -DSRC= -DOUT= [-DWINE= -DWINEPREFIX=]
+cmake_minimum_required(VERSION 3.28)
 set(flags -O2 -Wall -Werror -mcrtdll=msvcrt-os -D_WIN32_WINDOWS=0x0410 -DWINVER=0x0410 -D_WIN32_WINNT=0x0400
     -DCTIL_WIN32_9X -I${SRC}/tools/ctil/resolute/win32)
 file(MAKE_DIRECTORY ${OUT})

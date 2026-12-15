@@ -3,6 +3,7 @@
 # (GPU 1), as fbsd-srv has them: GPU 1 is found in lavapipe's manifest and pinned there, the identity
 # header names lavapipe, and once pinned no call of vulkaninfo sees the other driver. No real driver is
 # loaded. cmake -DSRC=<source tree> -DOUT=<dir> -P vkgpuid.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${SRC}/cmake/vkgpuid.cmake)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/icd)

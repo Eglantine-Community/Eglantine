@@ -15,13 +15,13 @@
 # (--net, KIT_NET: loop by default), and --net lan and host are refused in a
 # build without the host's network.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files" -DOUT=dir -P options.cmake
-# a list keeps its empty elements ("paced||time paced" below): a -P script
-# has no cmake_minimum_required, and without it CMP0007 drops them
+# a list keeps its empty elements ("paced||time paced" below): CMP0007, which
+# cmake_minimum_required sets
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
-cmake_policy(SET CMP0007 NEW)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CTIL} --emit ${OUT}/options.c -R unix,vulkan ${ctil_prefix} ${INPUT}

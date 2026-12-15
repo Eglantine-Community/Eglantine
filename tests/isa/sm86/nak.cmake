@@ -2,6 +2,7 @@
 # sm86_enc_nak: nak.c, built with the C compiler, checks the SM86 fields of src/isa/sm86/gen/enc.lisp against
 # Mesa's NAK SM70 encoder (MIT, facts only; docs/refs.md [NAK] names the commit read).
 # cmake "-DCC=compiler;flags" -DSRC=nak.c -DENC=enc.lisp -DMESA=<checkout> -DOUT=<dir> -P nak.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -o ${OUT}/nak ${SRC} RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

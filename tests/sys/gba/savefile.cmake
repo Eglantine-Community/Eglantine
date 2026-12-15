@@ -2,6 +2,7 @@
 # gba_eeprom_file: eeprom.s run with --saves into an empty file system root (-DKIT= -DROM= -DFS=): the EEPROM's
 # file, FS/gba/XSPE.sav, is the 512-byte chip's, FFh where nothing was written, its block 1 (bytes 8-15) the bits the
 # program wrote: 0123456789ABCDEFh.
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${FS})
 file(MAKE_DIRECTORY ${FS})
 execute_process(COMMAND ${KIT} --headless --no-gpu --deterministic --frames 10 --saves --fs-root ${FS} ${ROM}

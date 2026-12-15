@@ -2,6 +2,7 @@
 # Vulkan on x11_raw with no WSI (dmabuf.c): x11_raw and vkdmabuf.c compiled, run on an Xvfb of its own with lavapipe
 # (LVP) only. "skipped" with what was missing (lavapipe exports no dma-buf; Xvfb has no DRI3): compiled only then.
 # cmake -DCC=... -DRT=<resolute dir> -DT=<tests/window> -DOUT=dir -DVKINC=... -DVKLIB=... -DLVP=icd.json -P dmabuf.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT}/dmabuf)
 execute_process(COMMAND ${CC} -std=c99 -O1 -Wall -Wextra -Werror -DCTIL_PREFIX=t_ "-DCTIL_WINDOW_HOST=\"x11_raw\""
         -DCTIL_WINDOW_X11 -DCTIL_WINDOW_X11_RAW -DKIT_MODEL_WINDOW_DYNAMIC=1 -I${RT}/common -I${RT}/window

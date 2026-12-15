@@ -4,6 +4,7 @@
 # a warning that names the entry, why and the consequence, OUT empty, nothing left in the cache, and the configure
 # going on: a download that fails is no error (as file(DOWNLOAD ... EXPECTED_HASH) makes it).
 #   cmake -DSRC=<source tree> -DBIN=<scratch folder> -P tests/cpmfile.cmake
+cmake_minimum_required(VERSION 3.28)
 # Each case is a cmake of its own (-DKEY=...), whose exit status and messages the first checks.
 if(DEFINED KEY)
     include(${SRC}/cmake/cpmfile.cmake)

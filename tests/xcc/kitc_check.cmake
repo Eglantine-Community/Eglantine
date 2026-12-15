@@ -8,6 +8,7 @@
 # functions and objects, and the C library's) are said, one a line, for the
 # host's carve-out.
 # cmake -DXCC=... -DKITC=kit.c -DINC="dir|dir|..." [-DDEFS="NAME=VALUE|..."] -DLIMIT=SECONDS -P kitc_check.cmake
+cmake_minimum_required(VERSION 3.28)
 string(REPLACE "|" ";" dirs "${INC}")
 string(REPLACE "|" ";" defs "${DEFS}")
 set(args)

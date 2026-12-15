@@ -3,6 +3,7 @@
 # 1 MiB disk, booted by SeaBIOS; its debugcon must say WANT and a newline after the sector's start, as QEMU
 # 11.1.2 -machine q35 says them for the same disk (-debugcon with isa-debugcon.iobase=0x402).
 # cmake -DKIT=<kit> -DBIOS=<bios-256k.bin> -DNASM=<nasm> -DSRC=<x.asm> -DOUT=<dir> -DWANT=<text> -P boot.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 get_filename_component(name ${SRC} NAME_WE)
 execute_process(COMMAND ${NASM} -f bin -o ${OUT}/${name}.img ${SRC} RESULT_VARIABLE rc ERROR_VARIABLE err)

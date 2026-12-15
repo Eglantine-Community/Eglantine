@@ -6,6 +6,7 @@
 # 42, every check of the program passed, and its log must hold each of
 # WANT (a list).
 # cmake -DCC=... -DKIT=... -DSRC=<tests/sys/xsx> -DOUT=... -DNAME=... "-DWANT=..." -P load.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -O1 -o ${OUT}/mkxsx ${SRC}/mkxsx.c RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

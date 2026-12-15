@@ -5,6 +5,7 @@
 # records: 32 bytes each, a V register, FPSR and NZCV, after every checked instruction.
 # -DNAME= -DQEMU= -DMC= -DLD= -DOBJCOPY= -DCTIL= "-DLISP=core;lib;a64 files" -DSRC= -DOUT=. tests.cmake
 # registers it only with qemu-aarch64.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

@@ -4,6 +4,7 @@
 # An absent image is an error (configure checked it).
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DOUT=<dir>
 #       -DDISC=<image> -DINPUT="a;b" -P disc.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

@@ -3,6 +3,7 @@
 # with the folder empty, read back after, one entry kept; nothing kept with the setting search-cache empty
 # (OFF); plans that do not read back as they print refused (a table, an uninterned symbol). tests/isel/searchcache.lisp says what each run prints.
 # cmake -DCTIL=<ctil> "-DINPUT=files..." -DOUT=<dir> -P searchcache.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

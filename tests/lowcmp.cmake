@@ -20,6 +20,7 @@
 # -DONLY=<regex> compares only the lines it matches (below).
 # -DSTDERR_DROP=<regex> takes the stderr lines it matches out of the comparison: what the resolute says about
 # the host it runs on (its time-stamp counter's rate, an instruction it lacks), which differs between hosts.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

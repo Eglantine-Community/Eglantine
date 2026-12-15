@@ -3,6 +3,7 @@
 # that matches a regex of NOMATCH (a fact of the C that its output does not show).
 # cmake -DCTIL=... -DOUT=<dir> -DNAME=... -DINPUT="a.lisp;b.lisp" -DMATCH="re;..." [-DNOMATCH="re;..."]
 #       -P cmatch.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

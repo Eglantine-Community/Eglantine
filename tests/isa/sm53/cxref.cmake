@@ -3,6 +3,7 @@
 # on launch.lisp's *QMD* and *REGS*. Its lines must be the lines of GOLDEN (maxwell_launch's output) before "kit:".
 # cmake "-DCC=compiler;flags" -DSRC=cxref.c -DLISP=launch.lisp -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=...
 #   -P cxref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 # the pairs from ";;; the case {" to ";;; }": *QMD*'s, then *REGS*'s, each list ended by END
 file(READ ${LISP} lisp)

@@ -2,6 +2,7 @@
 # gamerun_nds_game: the kit boots a card image (GAME, a local image, never in git) and runs FRAMES frames with no
 # presenter. Passes when the run ends with its summary; prints only the run's own lines (no byte of the image).
 # -DKIT= -DGAME= -DFRAMES=
+cmake_minimum_required(VERSION 3.28)
 if(NOT EXISTS "${GAME}")
     message(FATAL_ERROR "no card image at ${GAME}")
 endif()

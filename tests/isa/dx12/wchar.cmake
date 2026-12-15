@@ -2,6 +2,7 @@
 # WCHAR (wchar_t) is 2 bytes on Windows and 4 bytes under DirectX-Headers'
 # wsl/winadapter.h on LP64 POSIX hosts (FreeBSD, Linux, macOS).
 #   cmake -DCTIL=... -DCORE="files" -DLISP="files" -DWCHAR=... -DOUT=dir -P wchar.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

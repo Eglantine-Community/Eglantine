@@ -3,6 +3,7 @@
 # N of STRESS): the same C, byte for byte. The evaluator expands a form again once a collection has cleared its
 # expansions, so the collections set how many gensyms it draws before the lowering; no C name may follow them.
 # cmake -DCTIL=... -DOUT=<dir> -DINPUT="a.lisp;b.lisp" -DSTRESS="n;m" -P gcnames.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

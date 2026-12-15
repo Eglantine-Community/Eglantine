@@ -4,6 +4,7 @@
 # words it stores, which qemu writes to its UART and xspe leaves in memory (qsys.lisp), must be the same.
 # -DQEMU= -DMC= -DOBJCOPY= -DCTIL= "-DLISP=core;lib;a64 files of a57" -DSRC= -DOUT=. tests.cmake registers
 # it only with qemu-system-aarch64; without one it fails.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

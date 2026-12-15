@@ -4,6 +4,7 @@
 # files from it. A home whose ~/.3ds holds aes_keys.txt (home/) and one that has none (nohome/), for the default
 # place of the keys.
 # -DMC= -DOBJCOPY= -DCC= -DSRC= -DEMUMMC= -DOUT=
+cmake_minimum_required(VERSION 3.28)
 function(run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT rc EQUAL 0)

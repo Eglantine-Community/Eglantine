@@ -4,6 +4,7 @@
 # at the first: "cannot compute hash on failed download"), each of the three a warning that names it and the fonts
 # the kit refuses for it, and <gen>/ps3font.lisp gives the kit the Latin face's path and an empty one for each other.
 #   cmake -DSRC=<source tree> -DBIN=<scratch folder> -P tests/ps3font.cmake
+cmake_minimum_required(VERSION 3.28)
 # The configure is a cmake of its own (-DCONFIGURE=ON), whose exit status and messages the first checks.
 if(CONFIGURE)
     set(XSPE_MACHINE ps3)

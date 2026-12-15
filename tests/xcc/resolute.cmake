@@ -5,6 +5,7 @@
 # cmake -DXCC=... -DCBCAOT=... -DLIB=libcbcaot_lib.a -DRESOLUTE=libxcc_aot_resolute.a -DCC=... -DSRC=<tests/xcc>
 #       -DRT=<tools/ctil/resolute> -DGEN=<generated headers> -DPREFIX=kit -DENV=KIT_ -DOUT=base -DEXPECTED=f.out
 #       -P resolute.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 execute_process(COMMAND ${XCC} --native --exe ${OUT}.exe -D CTIL_PREFIX=${PREFIX} "-DCTIL_ENV_PREFIX=\"${ENV}\""
         -I ${RT}/common -I ${RT}/unix -I ${GEN} ${SRC}/resolute.c

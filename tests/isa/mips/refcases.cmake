@@ -6,6 +6,7 @@
 # prints for ARGS (a list) to OUT: the cases of mips_gtediff and
 # mips_cpudiff. CFLAGS (a list,
 # optional) adds flags: rspdiff.c's C23 and [AETHER64]'s include paths.
+cmake_minimum_required(VERSION 3.28)
 get_filename_component(dir ${OUT} DIRECTORY)
 file(MAKE_DIRECTORY ${dir})
 execute_process(COMMAND ${CC} -O1 -w -DPSX_GTE_EXACT ${CFLAGS} -I${XPS1EMU} -o ${OUT}.gen ${SRCS}

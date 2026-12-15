@@ -3,6 +3,7 @@
 # riscv and arm boards, through cpp (as Linux's build does), compiled by dtc and by xdtc: the blobs byte for byte
 # the same, and xdtc's source of dtc's blob dtc's. A source dtc or cpp refuses is passed over and counted.
 # cmake -DXDTC=... -DDTC=... -DTREE=<dir> -DSTEP=<n> -DOUT=<dir> -P linux.cmake
+cmake_minimum_required(VERSION 3.28)
 find_program(CPP cpp REQUIRED)
 file(MAKE_DIRECTORY ${OUT})
 set(ok 0)

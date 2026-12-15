@@ -8,6 +8,7 @@
 # import (sceAgcInit) was bound, then run the program to its call of
 # sceAgcInit and its exit.
 # cmake -DCC=... -DKIT=... -DSRC=<tests/sys/ps5> -DOUT=... -P load.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CC} -std=c99 -O1 -o ${OUT}/mkps5 ${SRC}/mkps5.c RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

@@ -3,6 +3,7 @@
 # interior +-1 per-channel tolerance on the (x,y) hex pixel lines UNORM_LINES names (the float-to-UNORM
 # conversions), exact on any other, and rejection of endpoint flips or >= 2 diffs.
 # Each case also names the text its message must hold: the line refused with both values, or the lines taken.
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY "${OUT}")
 
 function(_run_check name got_text want_text tol lines want_pass said)

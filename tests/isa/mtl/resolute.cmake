@@ -2,6 +2,7 @@
 # Compiles metal.h as pure C99, compiles metal.m and present.m with
 # -fno-objc-arc -Wall -Wextra -Werror, runs the offscreen Metal 4 test under
 # strict [MTLVAL] Tier 3 validation, and verifies KIT_MTL_CAPTURE .gputrace.
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 

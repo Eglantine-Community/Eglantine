@@ -3,6 +3,7 @@
 # lets configure proceed with a warning per entry and empty args, and an explicit XSPE_PL_FONT_DIR that has none
 # warns once without hitting cpmfile.json.
 #   cmake -DSRC=<source tree> -DBIN=<scratch folder> -P tests/plfont.cmake
+cmake_minimum_required(VERSION 3.28)
 if(CONFIGURE)
     set(XSPE_MACHINE nx)
     set(XSPE_MODE mle)

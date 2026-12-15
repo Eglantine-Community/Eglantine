@@ -5,6 +5,7 @@
 # links: only the chip's tables, solver and writer are in it (tools/dosload/dosprog.cmake dos_audio). A test's kit:
 # no wait for the device (XSPE_AUDIO_PACE=free, docs/audio.md "Pacing").
 # cmake -DSRC=<source> -DOUT=<build folder> -DAUDIO=<host> -DCC=<clang> "-DGATE=<command>" -P doskit.cmake
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${CMAKE_COMMAND} -S ${SRC} -B ${OUT} -G Ninja -DCMAKE_C_COMPILER=${CC}
         -DXSPE_PLATFORM=dos -DXSPE_HOST=i386 -DXSPE_I386_MODELS=i486 -DXSPE_MACHINE=n64 -DXSPE_MODE=hle
         -DXSPE_MACHINE_INTERP=ON -DXSPE_AUDIO_HOST=${AUDIO} -DXSPE_AUDIO_PACE=free

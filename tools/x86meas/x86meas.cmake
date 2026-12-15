@@ -4,6 +4,7 @@
 #         -DWORK=dir -DOUT=file.lisp [-DCPU=N] [-DRUNS=3] -P x86meas.cmake
 # The description writes the C (gen), the compiler builds it with harness.c, it runs RUNS times on one
 # thread (CPU N with -DCPU), and the description writes the model from the results (model).
+cmake_minimum_required(VERSION 3.28)
 if(NOT DEFINED RUNS)
     set(RUNS 3)
 endif()

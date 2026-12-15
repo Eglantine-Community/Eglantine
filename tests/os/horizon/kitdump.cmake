@@ -5,6 +5,7 @@
 # folder, then ~/.switch: a home of the test's own, so that the user's are never read); an update is laid over
 # the game with --update. Each refusal names what is missing. HOME and XDG_DATA_HOME are the test's in every run.
 # cmake -DKIT=<binary> -DFIX=<the fixtures' folder> -DOUT=<dir> -DSERVICES=ON|OFF -P kitdump.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/home ${OUT}/xdg)
 set(n ${FIX}/nsp)

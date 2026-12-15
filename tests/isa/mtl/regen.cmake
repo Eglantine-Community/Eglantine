@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Regenerate src/isa/mtl/gen into the build tree and compare byte-for-byte.
 #   cmake [-DMTLGEN=... -DARGS=... -DHDRS=...] -DOUT=... -DLIMITS=... -DREF=... -P regen.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 

@@ -17,6 +17,7 @@
 # writes the test's own, never a person's.
 # cmake -DKIT=... -DIMAGE=... "-DFILES=name=sha256;..." -DEXPECTED=... -DOUT=... -DFRAMES=N
 #       -DTIMEOUT=S [-DINSNS=N] [-DSUMMARY=1] [-DTTY=1] [-DMODE=words] [-DPIECES=1] [-DCARDS=1] -P disc.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 get_filename_component(dir "${IMAGE}" DIRECTORY)
 foreach(pair IN LISTS FILES)

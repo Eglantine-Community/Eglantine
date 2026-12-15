@@ -3,6 +3,7 @@
 # leaves its test out and says so, a missing one stops configure naming it,
 # a present one registers the test.
 # cmake -DSRC=<tests/input> -DOUT=<dir> -P check.cmake
+cmake_minimum_required(VERSION 3.28)
 function(configure name value)
     file(REMOVE_RECURSE ${OUT}/${name})
     execute_process(COMMAND ${CMAKE_COMMAND} -S ${SRC} -B ${OUT}/${name} "-DXSPE_T=${value}"

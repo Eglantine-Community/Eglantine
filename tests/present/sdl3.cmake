@@ -4,6 +4,7 @@
 # dummy driver (sdlaudio.c): its cushion, its rate and its cap. With rsvg-convert (RSVG), the window's icon is
 # drawn from dist/mascot.svg as a build does (cmake/icon.cmake) and SDL
 # decodes it (sdlicon.c).
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 if(WIN32)

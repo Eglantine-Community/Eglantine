@@ -3,6 +3,7 @@
 # tests/glsl/glsl.hpp) over mxdetile.lisp's surfaces. Its lines must be GOLDEN's (present_mxdetile.out, the device's)
 # without their "differ N" (the device's count against the CPU walk of mx-bl-offset).
 # cmake -DCXX=compiler -DSRC=dtref.cpp -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=... -P dtref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CXX} -std=c++20 -O1 -I${SCARLETNX}/src -I${SCARLETNX}/tests/glsl -o ${OUT}/dtref ${SRC}
     RESULT_VARIABLE rc ERROR_VARIABLE err)

@@ -2,6 +2,7 @@
 # The 3D registers' defaults against ScarletNX's: reset_3d is taken from a ScarletNX checkout's src/nx/gpu/gpu.c,
 # built into rsref.c with the C compiler, and its output compared with GOLDEN.
 # cmake "-DCC=compiler;flags" -DSRC=rsref.c -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=... -P rsref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 # the function from its first line to the first line that is "}" alone
 file(READ ${SCARLETNX}/src/nx/gpu/gpu.c src)

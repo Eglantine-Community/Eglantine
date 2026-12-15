@@ -12,6 +12,7 @@
 #   object of another target or --native, a native object and -o with two
 #   files refused (the link: cclink.cmake).
 # cmake -DXCC=... -DSRC=<the source tree> -DINC=<tools/xcc/gen of the build> -DOUT=<a directory> -P ccline.cmake
+cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 set(lib ${SRC}/tools/xcc/libc)
 file(REMOVE_RECURSE ${OUT})

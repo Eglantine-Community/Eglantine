@@ -2,6 +2,7 @@
 # a2600_cart: the kit boots a cartridge (an image the user has, never in git) and
 # runs FRAMES frames with no presenter. Passes when the run ends with its summary;
 # prints only the run's own lines (no byte of the image). -DKIT= -DCART= -DFRAMES=
+cmake_minimum_required(VERSION 3.28)
 if(NOT EXISTS "${CART}")
     message(FATAL_ERROR "no cartridge image at ${CART}")
 endif()

@@ -13,6 +13,7 @@
 #     "-DCPU_INTERP=cpu interpreted (--interp)" [-DCASES=<file>] [-DIMAGE_OPTIONAL=ON] ["-DIMAGE_ARGS=<args>"]
 #     -P kitopts.cmake
 # IMAGE_ARGS: the arguments a run with an image needs besides it (the Q35's --bios), for the runs below
+cmake_minimum_required(VERSION 3.28)
 set(failed "")
 set(tail "; kit --help lists the options\n")
 # CASE: the arguments | the line wanted, a regex after "kit: "

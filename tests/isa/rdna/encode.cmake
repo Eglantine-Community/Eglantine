@@ -3,6 +3,7 @@
 # llvm-mc's disassembler for MCPU (gfx1030 by default), which must read each back as its text, in order. Prints
 # "SKIP: " without llvm-mc.
 # cmake -DCTIL=... -DLLVM_MC=... [-DMCPU=gfx1030] -DINPUT="a.lisp;...;encode.lisp" -DOUT=<dir> -P encode.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

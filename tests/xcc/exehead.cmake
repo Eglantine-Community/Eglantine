@@ -6,6 +6,7 @@
 # the words, and no host table (its address and count 0); --native with
 # neither --exe nor --bitcode is refused, saying so.
 # cmake -DXCC=... -DSRC=<the source tree> -DOUT=DIR -P exehead.cmake
+cmake_minimum_required(VERSION 3.28)
 set(lib)
 foreach(f start.c stdio.c sys.c malloc.c string.c ctype.c stdlib.c)
     list(APPEND lib ${SRC}/tools/xcc/libc/${f})

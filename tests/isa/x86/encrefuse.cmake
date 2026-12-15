@@ -3,6 +3,7 @@
 # what it printed must hold the refusal, naming the register, the encoding and the form, after what it emitted
 # before it. A run that goes on, or ends otherwise, fails the test, its output said.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DOUT=<dir> -DINPUT="a;b" -P encrefuse.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

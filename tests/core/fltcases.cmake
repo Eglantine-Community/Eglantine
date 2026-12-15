@@ -4,6 +4,7 @@
 # contraction) and write what it prints for ARGS (a list) to OUT: the cases
 # of core_fltdiff and lower_fltdiff, of x86_fpdiff. LIBS (a list), if given,
 # links more libraries (tests/core/extdiff.c: MPFR and GMP).
+cmake_minimum_required(VERSION 3.28)
 get_filename_component(dir ${OUT} DIRECTORY)
 file(MAKE_DIRECTORY ${dir})
 execute_process(COMMAND ${CC} -O1 ${FLAGS} -o ${OUT}.gen ${SRC} ${LIBS} -lm RESULT_VARIABLE rc)

@@ -3,6 +3,7 @@
 # before it, and on each GPU host that has them, its pairs dx12<host> and dxil<host> (src/isel), the
 # program pair first. The Xbox Series X and S and a Windows API layer name dx12 alone.
 # cmake -DSRC=<source tree> -P dx12guest.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${SRC}/cmake/guests.cmake)
 set(XSPE_LISP)
 include(${SRC}/src/isa/dx12/files.cmake)

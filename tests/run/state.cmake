@@ -6,6 +6,7 @@
 # whose globals differ from the kit's, or that saves another table, fails here. The image is JvmTest's class
 # (tests/isa/jvm/jvmtest.lisp), made by ctil from INPUT's files; PYTHON writes its bytes.
 # cmake -DKIT=<kit> [-DTWIN=<kit>.xcc] -DCTIL=... "-DINPUT=files" -DPYTHON=... -DOUT=dir -P state.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

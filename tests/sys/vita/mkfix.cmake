@@ -9,6 +9,7 @@
 # OUT/app/TEST00003 holds vita_gxm's program (gxm.s), with no update. OUT/vpk/TEST00004.vpk is the loader tests' game
 # as a VPK (its update's eboot.bin, sce_module/libc.suprx, a deflated sce_sys/param.sfo with the title ID TEST00004);
 # OUT/vpk/out.vpk the same with a member ../evil.bin, OUT/vpk/crc.vpk with eboot.bin's CRC-32 written wrong.
+cmake_minimum_required(VERSION 3.28)
 function(run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT rc EQUAL 0)

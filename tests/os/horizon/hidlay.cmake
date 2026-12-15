@@ -4,6 +4,7 @@
 # and each "#define HS_.../HO_... value" line of HEADER (ScarletNX's
 # src/nx/hle/services/hid_layout.h) name the same values, both ways.
 # cmake -DGOLDEN=... -DHEADER=... -P hidlay.cmake
+cmake_minimum_required(VERSION 3.28)
 file(STRINGS ${HEADER} defines REGEX "^#define H[SO]_[A-Za-z0-9_]+ +0x[0-9a-fA-F]+$")
 file(STRINGS ${GOLDEN} lines REGEX "^H[SO]_[A-Za-z0-9_]+ 0x[0-9a-f]+$")
 set(header_names)

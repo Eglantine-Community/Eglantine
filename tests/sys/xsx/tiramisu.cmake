@@ -4,6 +4,7 @@
 # binary run on it, headless and deterministic, with ARGS (a list; --insns 1: map and bind it, no more);
 # its exit code must be RC and its log must hold each of WANT (a list).
 # cmake -DKIT=... -DMSIX=... -DOUT=... -DNAME=... "-DARGS=..." -DRC=... "-DWANT=..." -P tiramisu.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 file(ARCHIVE_EXTRACT INPUT ${MSIX} DESTINATION ${OUT} PATTERNS ${NAME})

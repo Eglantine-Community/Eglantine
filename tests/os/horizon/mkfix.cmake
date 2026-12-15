@@ -7,6 +7,7 @@
 # (mknsp.c) makes NSPs and XCIs of the ExeFSs (nsp/, nsp2/).
 # -DMC= -DLD= -DCC= -DSRC= -DOUT=; writes OUT/paths.lisp, which names them
 # for the tests.
+cmake_minimum_required(VERSION 3.28)
 function(run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT rc EQUAL 0)

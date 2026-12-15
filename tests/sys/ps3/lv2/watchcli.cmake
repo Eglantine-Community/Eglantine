@@ -2,6 +2,7 @@
 # The kit's --watch ADDR[,LEN] refuses a malformed value and names it: one line on stderr, nothing on
 # stdout, exit 2 (the options' refusals, src/run/cli.lisp).
 # cmake -DKIT=<binary> -P watchcli.cmake
+cmake_minimum_required(VERSION 3.28)
 foreach(case "zz|ADDR is not a number" "0x1000,zz|LEN is not a number" "0x1000,0|LEN 0 is not from 1 to 64"
              "0x1000,65|LEN 65 is not from 1 to 64" "0x1000,8,9|LEN is not a number"
              "0xFFFFFFF0,32|the range ends past the 4 GiB of guest addresses")

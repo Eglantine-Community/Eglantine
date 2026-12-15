@@ -3,6 +3,7 @@
 # it must name the processor, find both symbols in both tables, parse the metadata note and warn of nothing.
 # Prints "SKIP: " without llvm-readelf.
 # cmake -DCTIL=... -DREADELF=... -DINPUT="a.lisp;...;elf.lisp" -DOUT=<dir> -P elf.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

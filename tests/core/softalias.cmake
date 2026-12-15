@@ -2,6 +2,7 @@
 # Lower and run fmalias.lisp, aliasedge.lisp, and softio.c with CTIL_FORCE_SOFT_ALIAS=1
 # so the 4 KiB software page-table path, C resolute I/O, state load, and threads are
 # exercised even on 4 KiB hosts.
+cmake_minimum_required(VERSION 3.28)
 set(soft_cc ${CC} -DCTIL_FORCE_SOFT_ALIAS=1)
 
 function(run_soft name input expected)

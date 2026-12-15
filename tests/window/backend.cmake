@@ -12,6 +12,7 @@
 # cmake -DCC=... -DRT=<resolute dir> -DT=<tests/window> -DOUT=dir -DHOST=x11_xcb|x11_xlib|x11_raw|sdl3|win_raw|win_gdi -DN=1|2
 #       [-DPROBE=OFF|ON|MISMATCH] [-DVKINC=... -DVKLIB=... -DLVP=icd.json] [-DSDLINC=... -DSDLLIB=...]
 #       [-DWINE=wine -DWINEPREFIX=dir] -P backend.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT PROBE)
     set(PROBE OFF)
 endif()

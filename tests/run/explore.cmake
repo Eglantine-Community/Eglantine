@@ -8,6 +8,7 @@
 # refused with FILE:LINE on stderr and exit 1, and a FILE that does not open
 # is refused with its name.
 # cmake -DKIT=<kit> -DPROGRAM=<file.s> -DEXPECTED=<golden> -DOUT=<dir> -P explore.cmake
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 file(MAKE_DIRECTORY ${OUT})
 set(failed "")

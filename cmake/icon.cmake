@@ -4,6 +4,7 @@
 # SDL_LoadPNG_IO and gives to SDL_SetWindowIcon (tools/ctil/resolute/sdl3/sdl3.c). Run when the binary is built,
 # since the picture is made from dist/mascot.svg and never kept in the tree.
 # cmake -DRSVG=<rsvg-convert> -DSVG=<file.svg> -DSIZE=<pixels> -DOUT=<file.h> -P icon.cmake
+cmake_minimum_required(VERSION 3.28)
 foreach(arg RSVG SVG SIZE OUT)
     if(NOT DEFINED ${arg} OR "${${arg}}" STREQUAL "")
         message(FATAL_ERROR "icon.cmake: ${arg} is not given: run it as cmake -DRSVG=<rsvg-convert> -DSVG=<file.svg> -DSIZE=<pixels> -DOUT=<file.h> -P icon.cmake")

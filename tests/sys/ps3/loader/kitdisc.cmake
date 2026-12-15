@@ -5,6 +5,7 @@
 # HLE function without a body. The frames are left in OUT/frames (PPM), the
 # log in OUT/log.txt. An absent image is an error (configure checked it).
 # cmake -DKIT=<binary> -DDISC=<image> -DOUT=<dir> -DFRAMES=N -DMIN_FLIPS=K -P kitdisc.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT EXISTS "${DISC}")
     message(FATAL_ERROR "no disc image at ${DISC}")
 endif()

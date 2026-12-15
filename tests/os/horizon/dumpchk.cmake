@@ -5,6 +5,7 @@
 # prod.keys; XSPE_TEST_NX_UPDATE, an update laid over the dump). Fails when a file differs or the dump cannot be read.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DOUT=<dir> -DDUMP=<file> -DEXTRACT=<dir> [-DKEYS=<file>]
 #       [-DUPDATE=<file>] -DINPUT="a;b" -P dumpchk.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

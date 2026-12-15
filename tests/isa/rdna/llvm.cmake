@@ -4,11 +4,11 @@
 # llvm-mc disassembles one of its tries to its name (LLVM's _e32, _e64, _sdwa, _dpp suffixes are not the name).
 # The instructions of AMD's specification that LLVM has none for are listed below (spec_only).
 # cmake -DCTIL=... -DLLVM_MC=... -DMCPU=gfx1030 -DINPUT="a.lisp;b.lisp" -DOUT=<dir> -P llvm.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
-cmake_policy(SET CMP0057 NEW)
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${CTIL} --eval ${INPUT} OUTPUT_FILE ${OUT}/tries.txt RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

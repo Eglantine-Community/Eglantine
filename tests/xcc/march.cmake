@@ -13,6 +13,7 @@
 # - the object's head keeps -march and -mtune, and the link gives cbcaot the objects' CPU (cbcstub.sh writes it);
 #   two objects of two levels are refused at the link.
 # cmake -DXCC=... -DSTUB=<tests/xcc/cbcstub.sh> -DSRC=<the source tree> -DOUT=<a directory> -P march.cmake
+cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})

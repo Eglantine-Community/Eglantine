@@ -6,6 +6,7 @@
 # LV2's system calls answer it. Passes when the run says the line the program
 # writes, with the sum 5050 (13BAh), and the program's exit status is 0.
 # -DKIT= -DMC= -DLD= -DSRC= -DOUT=
+cmake_minimum_required(VERSION 3.28)
 function(run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT rc EQUAL 0)

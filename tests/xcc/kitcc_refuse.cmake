@@ -4,6 +4,7 @@
 # CMake wraps an error's lines); without EXPECT it must take the value.
 # cmake -DSCRIPT=<cmake/kitcc.cmake> "-DARGS=-DXSPE_KIT_CC=foo|-DCOMPILER=cc|..." [-DEXPECT=text|text]
 #       -P kitcc_refuse.cmake
+cmake_minimum_required(VERSION 3.28)
 string(REPLACE "|" ";" args "${ARGS}")
 execute_process(COMMAND ${CMAKE_COMMAND} ${args} -P ${SCRIPT} RESULT_VARIABLE rc OUTPUT_VARIABLE out
     ERROR_VARIABLE err)

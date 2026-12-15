@@ -11,6 +11,7 @@
 # device  the device's values meet the spec's requirements (limdev.lisp)
 # spec    the spec's values at Vulkan 1.3 from a spec-mode vklimits.lisp (limspec.lisp,
 #         against -DEXPECTED=tests/golden/vk_limits_spec.out; -DACCEPT=ON writes it)
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

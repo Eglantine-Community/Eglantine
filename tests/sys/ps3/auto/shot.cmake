@@ -6,6 +6,7 @@
 # netpbm's pngtopnm: without it the test prints "SKIP: ". The log is OUT/log.txt, the frames OUT/shot.ppm and
 # OUT/expected.ppm, the pixels apart OUT/diff.ppm.
 # cmake -DKIT=<binary> -DELF=<program> -DOUT=<dir> -DCC=... -DPPMDIFF_C=<ppmdiff.c> [-DTOL=1] [-DENV="K=V;..."] -P shot.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT TOL)
     set(TOL 1)
 endif()

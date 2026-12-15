@@ -2,6 +2,7 @@
 # Regenerate src/isa/rdna/gen into the build tree and require identical files: each table's families and opcodes
 # from AMD's machine-readable specification (gcngen --family gfx10 --xml), each table's semantics from its guide
 # (--text --sem: the RDNA 1 and RDNA 2 guides); RDNA 3's families and opcodes alone (XML3).
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 set(files)

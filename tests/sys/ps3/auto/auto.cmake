@@ -5,6 +5,7 @@
 # test's directory is copied to OUT/fs/app_home (its writes land there); the
 # log is OUT/log.txt, the TTY OUT/tty.log, a mismatch OUT/got.txt.
 # cmake -DKIT=<binary> -DDIR=<test dir> -DMODE=tty|file -DOUT=<dir> -P auto.cmake
+cmake_minimum_required(VERSION 3.28)
 get_filename_component(name ${DIR} NAME)
 set(elf ${DIR}/${name}.ppu.self)
 if(NOT EXISTS ${elf})

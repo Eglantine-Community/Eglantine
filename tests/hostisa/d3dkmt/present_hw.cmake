@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Emits tests/hostisa/d3dkmt/present_hw.lisp against platform + d3dkmt + d3dkmt_nv + headless screen,
 # compiles with C99, and exercises GPU clears and SM89 compute dispatches on live hardware.
+cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()

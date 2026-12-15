@@ -5,6 +5,7 @@
 # the lines of GOLDEN (maxwell_blcopy's output) before "kit:".
 # cmake "-DCC=compiler;flags" -DSRC=bxref.c -DLISP=blcopy.lisp -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=...
 #   -P bxref.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 # a file's lines from each head to the first line that is "}" alone (a #define or typedef head: its line; a head's
 # ";" splits it, so a typedef is named without it)

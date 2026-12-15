@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Translate SPIR-V -> DXBC with ctil, compare byte for byte against golden .dxbc,
 # and validate with fxc /dumpbin and d3dcompiler_47.dll D3DDisassemble when present.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

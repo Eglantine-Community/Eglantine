@@ -5,6 +5,7 @@
 # bytes: card.s is assembled once with CRC 0, the CRC worked out here, then again with it.
 # -DMC= -DOBJCOPY= -DSRC= -DOUT=: OUT/arm7.nds, and nds_rec's OUT/rec.nds (rec9.s, rec7.s) and the window tests'
 # OUT/show.nds (show9.s, rec7.s) the same way.
+cmake_minimum_required(VERSION 3.28)
 function(run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT rc EQUAL 0)

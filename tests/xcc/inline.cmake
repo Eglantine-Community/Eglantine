@@ -5,6 +5,7 @@
 # call of plus1, static and small, nor shared_caller of counter, whose body has a static object, nor
 # label_caller of pick, whose body has labels and gotos.
 # cmake -DXCC=... -DSRC=<tests/xcc> -P inline.cmake
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${XCC} --bitcode ${SRC}/inline_list.c OUTPUT_VARIABLE out ERROR_VARIABLE err
     RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

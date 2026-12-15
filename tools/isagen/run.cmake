@@ -7,6 +7,7 @@
 # (pdftotext -layout, into TEXTDIR/<the PDF's name>.txt, again only when the PDF is newer), given as the setting name.
 # The settings reach ctil in a response file (SETFILE.rsp) and ECL in a file it loads (SETFILE.lisp), both in
 # the build, never on the command line, whose arguments have a limit of length.
+cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
 string(REPLACE "|" ";" INPUT "${INPUT}")
 file(STRINGS ${SETFILE} SETS)

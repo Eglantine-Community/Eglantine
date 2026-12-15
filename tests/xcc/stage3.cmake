@@ -5,6 +5,7 @@
 # outputs are byte-identical, or the test fails with their sizes and the first
 # lines that differ. Both runs' outputs are left in OUT.
 # cmake -DCTIL=... -DKIT=... -DEXE=... -DOUT=dir "-DINPUT=a.lisp;b.lisp" -P stage3.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

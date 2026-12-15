@@ -2,6 +2,7 @@
 # cmake -DROOT=<source> -DBIN=<dir> -P enable_testing.cmake: XSPE_ENABLE_TESTING in three trees of the one-test project
 # tests/cmake/enable_testing/: a new tree (OFF, said, no test), a new tree given ON (its test), and a tree configured
 # before the option existed (ON, said, its test).
+cmake_minimum_required(VERSION 3.28)
 function(configure dir out)
     execute_process(COMMAND ${CMAKE_COMMAND} -S ${ROOT}/tests/cmake/enable_testing -B ${dir} -G Ninja -DROOT=${ROOT}
                             ${ARGN}

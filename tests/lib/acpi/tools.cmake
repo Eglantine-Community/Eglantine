@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # acpi_tools (tests.cmake): cmake -DDIS= -DASM= -DCHK= -DIASL= -DSRC= -DOUT= -P tools.cmake
 # Without iasl, the ACPICA checks are left out and the test ends with 77 (skipped) after the others.
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 # run(OUTFILE|- command...): the command in OUT, its stdout to OUTFILE (or to ${out}); stop when it fails

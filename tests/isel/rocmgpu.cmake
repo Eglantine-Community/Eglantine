@@ -9,6 +9,7 @@
 # isel_sm53rdna_gpu). With GPURUN the same cases' NAME.spv run on the Vulkan device too (gpurun.c), and the two
 # hosts' result buffers must be the same bytes: the SPIR-V path and the ROCm path agree with each other, not only
 # with the interpreter. Prints "SKIP: why" without ROCm (XSPE_ROCM_DIR), /dev/kfd or a GPU agent.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

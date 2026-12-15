@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # vita_vpk_out: the binary on a VPK it refuses must say PASS (a regular expression) and leave no folder NONE in the
 # memory card FS, emptied first. -DKIT= -DVPK= -DFS= -DNONE= "-DPASS=..."
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${FS})
 file(MAKE_DIRECTORY ${FS})
 execute_process(COMMAND ${KIT} --headless --no-gpu --deterministic --insns 1M --fs-root ${FS} ${VPK}

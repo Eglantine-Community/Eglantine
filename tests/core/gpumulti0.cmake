@@ -3,6 +3,7 @@
 # XSPE_GPUS=auto on the dynamic build model (CI's) gives sw and the XSPE_GPU host, both priced at run time, and
 # auto in a kit for another platform gives its GPU host alone.
 # cmake -DSRC=<source tree> -DOUT=<a scratch folder> -P gpumulti0.cmake
+cmake_minimum_required(VERSION 3.28)
 set(PROJECT_SOURCE_DIR ${SRC})
 set(CMAKE_BINARY_DIR ${OUT})
 file(REMOVE_RECURSE ${OUT}/gen)

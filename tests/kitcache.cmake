@@ -3,6 +3,7 @@
 # taken from a run another build kept), is byte for byte the kit.c ctil gives now without a cache.
 # cmake -DCTIL=<ctil> -DKIT=<build>/kit.c "-DARGS=<ctil's arguments after --emit FILE>" -DWORKERS=<n>
 #     -DOUT=<dir> -P kitcache.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

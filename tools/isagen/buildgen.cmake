@@ -4,6 +4,7 @@
 # cmake -DCTIL=<ctil> "-DINPUT=<core;lib;...;generator.lisp>" ["-DSETS=<name=value apart by |>"] -DOUT=<file>
 #       -P buildgen.cmake
 # (INPUT's files apart by ; or |, the second where the command is itself in a list; SETS, ctil's --set)
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

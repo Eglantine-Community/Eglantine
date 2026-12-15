@@ -7,6 +7,7 @@
 #     closure that dlopens Vulkan itself (SDL 3 does, for SDL_WINDOW_VULKAN) is said, and the kit's own code is what
 #     must never ask it to: the sdl3 resolute with CTIL_SDL3_NO_VULKAN.
 # cmake -DKIT=<binary> -DREADELF=<readelf> [-DLDD=<ldd>] -P novk.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT EXISTS "${KIT}")
     message(FATAL_ERROR "novk: no binary ${KIT}")
 endif()

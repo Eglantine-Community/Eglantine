@@ -3,6 +3,7 @@
 # linker (the PATH names no directory). That xcc then links tests/xcc/process.c (PROG) to an executable that runs
 # (its fork, exec of cbcaot, umask and chmod are the library's), and makes the same image of it as the build's xcc.
 # cmake -DXCC=... -DLIBC=tools/xcc/libc -DCBCAOT=... "-DFILES=a;b" -DPROG=tests/xcc/process.c -DOUT=dir -P selfexe.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/dir)
 execute_process(COMMAND ${CMAKE_COMMAND} -E env PATH=/nonexistent ${XCC} -o ${OUT}/xcc1

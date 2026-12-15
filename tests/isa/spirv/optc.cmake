@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Lower tests/isa/spirv/optc.lisp via ctil --emit to C99, compile with -std=c99 -Wall -Wextra -Werror,
 # link against the host OS resolute, and verify runtime execution.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

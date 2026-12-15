@@ -3,6 +3,7 @@
 # the environment SPV_ENV names: vulkan1.2 for SM53's, isel_sm53spv_val).
 # cmake -DCTIL=... -DVAL=... -DINPUT="files" -DOUT=dir [-DSPV_ENV=vulkan1.2] -P usseval.cmake. Prints "SKIP: "
 # without spirv-val.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

@@ -4,6 +4,7 @@
 # defined again on purpose (present.lisp's ps2-show): the EE's and the IOP's
 # kernels live in one package, and a second definition of a global replaces
 # the first for both. -DDIR=src/sys/ps2
+cmake_minimum_required(VERSION 3.28)
 file(GLOB files "${DIR}/*.lisp")
 set(names "")
 set(all "")

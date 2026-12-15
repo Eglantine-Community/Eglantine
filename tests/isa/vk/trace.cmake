@@ -7,6 +7,7 @@
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DLISP="files"
 #       -DTRACEC=tracec.lisp -DEMIT=emit.lisp -DOUT=dir
 #       (-DEXPECTED=<golden> [-DSRC=...] [-DBIN=...] [-DACCEPT=ON] | -DECL=...) -P trace.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

@@ -7,6 +7,7 @@
 #       [-DEXPECT_HASH=<8 hex digits>] -P agxloop.cmake
 # It skips (exit 77, with the reason) when a tool is missing or the program cannot run with /dev/dri empty (a
 # user and mount namespace, unshare -r -m): it never runs where the real nodes are.
+cmake_minimum_required(VERSION 3.28)
 function(skip why)
     message("skipped: ${why}")
     cmake_language(EXIT 77)

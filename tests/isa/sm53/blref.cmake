@@ -3,6 +3,7 @@
 # src/nx/gpu/texture/blocklinear.h), prints the lines of GOLDEN (maxwell_blocklinear's output, from
 # src/isa/sm53/gob.lisp), line for line.
 # cmake "-DCC=compiler;flags" -DSRC=blref.c -DSCARLETNX=<checkout> -DOUT=<dir> -DGOLDEN=... -P blref.cmake
+cmake_minimum_required(VERSION 3.28)
 if(NOT DEFINED GOB_NATIVE)
     set(GOB_NATIVE 0)
 endif()

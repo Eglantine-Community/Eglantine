@@ -5,6 +5,7 @@
 # fails with the first offset they differ at. A compiler right about its own C gives the same words whoever
 # compiled it.
 # cmake -DXCC=... -DCBCAOT=... -DRT=libcbcaot_rt.a -DCC=... "-DFILES=a.c;b.c;..." -DOUT=dir -P self.cmake
+cmake_minimum_required(VERSION 3.28)
 file(MAKE_DIRECTORY ${OUT})
 foreach(f xcc1.img xcc1.o xcc1 xcc2.img)
     file(REMOVE ${OUT}/${f})

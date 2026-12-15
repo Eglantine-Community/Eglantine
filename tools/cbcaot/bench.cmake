@@ -8,6 +8,7 @@
 # OUT/report.md, a table of instructions:u relative to cc's; OUT/report.png when python3 has matplotlib
 # (bench-chart.py). A run that fails, or outputs that differ, fail the target, saying which.
 # cmake -DCC=... -DXCC=... -DCBCAOT=... -DRT=libcbcaot_rt.a -DSRC=<tree> -DOUT=dir -P bench.cmake
+cmake_minimum_required(VERSION 3.28)
 find_program(PERF perf)
 find_program(GCC gcc)
 find_program(PYTHON3 python3)

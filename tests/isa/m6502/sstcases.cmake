@@ -3,6 +3,7 @@
 # compiler CC, run it on the set's folder DIR (file names <op>SUFFIX, the
 # registers REGS, N cases per opcode, every STRIDE-th) as set NAME, and
 # write its output to OUT. OPS (optional): the opcodes to take.
+cmake_minimum_required(VERSION 3.28)
 get_filename_component(dir ${OUT} DIRECTORY)
 file(MAKE_DIRECTORY ${dir})
 execute_process(COMMAND ${CC} -std=c99 -O2 -o ${OUT}.gen ${SST} RESULT_VARIABLE rc)

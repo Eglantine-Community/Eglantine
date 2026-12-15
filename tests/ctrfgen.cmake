@@ -2,6 +2,7 @@
 # cmake_ctr_fontgen: tools/isagen/ctrfont.lisp, as cmake/ctr.cmake runs it (tools/isagen/buildgen.cmake), writes the
 # bytes of a header's array, a NUL and a byte above 127 among them, and stops on a count other than the array's.
 #   cmake -DSRC=<source tree> -DBIN=<scratch folder> -DCTIL=<ctil> -P tests/ctrfgen.cmake
+cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()

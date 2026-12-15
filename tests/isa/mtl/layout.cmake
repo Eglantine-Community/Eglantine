@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Lisp layout of every Metal C value struct against Clang Objective-C and <Metal/Metal.h>.
 #   cmake -DCTIL=... -DCC=... -DINPUT="files" -DOUT=dir -P layout.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

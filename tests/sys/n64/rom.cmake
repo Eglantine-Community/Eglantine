@@ -3,6 +3,7 @@
 # runs FRAMES fields with no presenter. Passes when the run ends with its
 # summary; prints only the run's own lines (no byte of the image).
 # -DKIT= -DROM= -DFRAMES=
+cmake_minimum_required(VERSION 3.28)
 if(NOT EXISTS "${ROM}")
     message(FATAL_ERROR "no ROM image at ${ROM}")
 endif()

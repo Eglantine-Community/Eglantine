@@ -4,6 +4,7 @@
 # instructions at the end equal those at frame 60 before the load. (The frame clock in the state: without it
 # the loaded machine waited until the run's own frame 60, and no instruction ran.)
 # cmake -DKIT=<kit> -DBIOS=<bios-256k.bin> -DOUT=dir -P state.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 file(WRITE ${OUT}/cmds "run 30\nsave q.st\nrun 30\nstatus\nload q.st\nrun 30\nstatus\nquit\n")

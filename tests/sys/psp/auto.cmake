@@ -5,6 +5,7 @@
 # so a last line is the same with or without its newline (31 of the suite's files end without one). The
 # log is OUT/log.txt, a mismatch's output OUT/got.txt.
 # cmake -DKIT=<binary> -DPROGRAM=<dir>/<name>.prx -DOUT=<dir> -P auto.cmake
+cmake_minimum_required(VERSION 3.28)
 get_filename_component(dir ${PROGRAM} DIRECTORY)
 get_filename_component(name ${PROGRAM} NAME_WE)
 if(NOT EXISTS ${PROGRAM} OR NOT EXISTS ${dir}/${name}.expected)

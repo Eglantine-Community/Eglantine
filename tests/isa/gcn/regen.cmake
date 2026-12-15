@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Regenerate src/isa/gcn/gen into the build tree and require identical files.
 # cmake -DGCNGEN=... -DPDFTOTEXT=... -DPDF=... -DSHA=... -DOUT=... -DREF=... -P regen.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 set(TEXT ${OUT}/isa.txt)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Regenerate src/isa/x86/gen (or with -DMODE=32 src/isa/i386/gen) into the build tree and require identical files.
 # cmake -DSDMGEN=... -DPDFTOTEXT=... -DPDF=... -DSHA=... -DOVERRIDES=... [-DMODE=32] -DOUT=... -DREF=... -P regen.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 execute_process(COMMAND ${PDFTOTEXT} -layout ${PDF} ${OUT}/sdm.txt RESULT_VARIABLE rc)

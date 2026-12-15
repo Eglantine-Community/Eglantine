@@ -7,6 +7,7 @@
 # defines is the host's, an entry of signature *; a host thread-local and an
 # initialiser with a host object's address are refused by name.
 # cmake -DXCC=... -DSRC=<the source tree> -P hostcall.cmake
+cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 set(bad)
 execute_process(COMMAND ${XCC} --native --bitcode ${t}/hostcall_a.c OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)

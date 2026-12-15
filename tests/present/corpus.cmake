@@ -2,6 +2,7 @@
 # sm53spv_corpus (local only, step 9f): the build's SM53 translator on the ScarletNX corpus files in CORPUS
 # (tests/present/sm53corp.lisp), then spirv-val (VAL, Vulkan 1.2) on each module it made. Prints counts only.
 # cmake -DCTIL=... -DVAL=... -DINPUT="files" -DCORPUS=dir -DOUT=dir -P corpus.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

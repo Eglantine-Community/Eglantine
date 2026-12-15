@@ -11,6 +11,7 @@
 # and then timed ROUNDS times; every timed run's results must be the interpreter's. OUT/bench.csv holds every
 # round (pass, program, host, round, GPU ns, wall ns); the summary gives each program's p50 and p99 for each host
 # and which is faster (lower is better). Prints "SKIP: why" without ROCm, /dev/kfd, a GPU agent or a Vulkan device.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

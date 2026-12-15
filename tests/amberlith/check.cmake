@@ -7,6 +7,7 @@
 # piece and an empty one, and one whose detail has a "[" and no "]", read back as the cases they are, by a
 # stand-in binary that prints them; and with CARDS=1, a run whose binary made no memory card under OUT/fs refused.
 # cmake -DSCRIPT=<disc.cmake or card.cmake> -DOUT=<dir> -P check.cmake
+cmake_minimum_required(VERSION 3.28)
 get_filename_component(script_name "${SCRIPT}" NAME)
 if(NOT script_name MATCHES "^(disc|card)\\.cmake$")
     message(FATAL_ERROR "SCRIPT=${SCRIPT}: check.cmake knows tests/amberlith/disc.cmake and card.cmake")

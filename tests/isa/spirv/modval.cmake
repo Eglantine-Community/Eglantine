@@ -5,6 +5,7 @@
 # module too, and its bytes must be ctil's.
 # cmake -DCTIL=... [-DVAL=...] -DINPUT="files" -DOUT=dir
 #       (-DEXPECTED=<golden .spv> [-DACCEPT=ON] | -DECL=...) -P modval.cmake
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

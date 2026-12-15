@@ -2,6 +2,7 @@
 # apk.cmake - tools/android/apk.sh's refusals, with no SDK: what it is given wrong is named, with its exit (2 a wrong
 # argument, 1 a missing file), and nothing is made.
 #   cmake -DSRC=<source> -DOUT=<folder> -P apk.cmake
+cmake_minimum_required(VERSION 3.28)
 set(apk ${SRC}/tools/android/apk.sh)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})

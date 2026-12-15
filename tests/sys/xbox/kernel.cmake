@@ -5,6 +5,7 @@
 # disk's config area (Partition0) holds the word it wrote, the NV2A's pusher took its one word, and the
 # GPU's interrupt routine ran at the vblank.
 # cmake -DCC=... -DKIT=... -DSRC=<tests/sys/xbox> -DOUT=... -P kernel.cmake
+cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/fs)
 execute_process(COMMAND ${CC} -std=c99 -O1 -o ${OUT}/mkxbe ${SRC}/mkxbe.c RESULT_VARIABLE rc)

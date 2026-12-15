@@ -4,6 +4,7 @@
 # compute hash on failed download", #351), with a warning that names the entry and that APT will refuse the font, and
 # <gen>/ctrfont.lisp gives the kit an empty path, which APT refuses by name (src/sys/ctr/service/font.lisp).
 #   cmake -DSRC=<source tree> -DBIN=<scratch folder> -P tests/ctrfont.cmake
+cmake_minimum_required(VERSION 3.28)
 # The configure is a cmake of its own (-DCONFIGURE=ON), whose exit status and messages the first checks.
 if(CONFIGURE)
     set(XSPE_MACHINE ctr)

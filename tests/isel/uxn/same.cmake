@@ -2,6 +2,7 @@
 # cmake -DKIT=... -DROM=... -DNATIVE=... -P same.cmake: the varvara machine's run of ROM (a C
 # program lowered to Uxn by src/isel/cbcuxn.lisp) against the native build's run: the same
 # output and both exit statuses 0
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${KIT} --no-gpu --deterministic --log 0 ${ROM}
     OUTPUT_VARIABLE got RESULT_VARIABLE rc_got)
 execute_process(COMMAND ${NATIVE} OUTPUT_VARIABLE want RESULT_VARIABLE rc_want)

@@ -9,6 +9,7 @@
 # is refused whatever goes with it: each SPU runs on a host thread of its
 # own there, and the check keeps one interpreter copy for them all.
 # cmake -DKIT=<kit> -DHOST=ON|OFF -P spuopts.cmake
+cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${KIT} --help OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 foreach(want "--spu-interp +interpret the SPUs' instructions, the PPU's recompiled [(]default: both recompiled[)]"
              "--spu-lockstep +check every recompiled SPU block against the interpreter, every slot of its state [(]default: off[)]")

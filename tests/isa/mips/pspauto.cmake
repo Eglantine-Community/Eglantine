@@ -2,6 +2,7 @@
 # The cases of mips_vfpufn and mips_vfpurnd: DIR's exact.expected and vrnd.expected, each required to be the
 # file cpmfile.json pins (its SHA-512), turned into Lisp by pspauto.c (SRC, built with the host compiler CC)
 # into OUT. cmake -DCC=... -DSRC=... -DDIR=... -DJSON=... -DOUT=... -P pspauto.cmake
+cmake_minimum_required(VERSION 3.28)
 file(READ ${JSON} json)
 foreach(f exact vrnd)
     if(NOT EXISTS ${DIR}/${f}.expected)

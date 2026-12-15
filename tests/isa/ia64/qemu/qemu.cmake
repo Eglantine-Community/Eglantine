@@ -5,6 +5,7 @@
 # -DREF= -DABI= -DAS= -DLD= -DOBJCOPY= -DCTIL= "-DLISP=core;ia64 files" -DSRC= -DOUT= -DBODIES=rot,call,...
 # ABI: the reference's system calls, freebsd (bsd-user) or linux (linux-user).
 # tests.cmake registers it only when the tools are found.
+cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
