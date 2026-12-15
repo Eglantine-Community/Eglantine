@@ -223,6 +223,33 @@ void RequireHmmaMatrixTypes(const std::vector<u32>& code) {
     REQUIRE(columns_by_use == std::array<u32, 3>{16, 8, 8}); // A, B, accumulator
 }
 
+void RequireHmmaMatrixTypesF32(const std::vector<u32>& code) {
+    const auto constants = Constants(code);
+    const auto types = Instructions(code, OP_TYPE_COOPERATIVE_MATRIX);
+    REQUIRE(types.size() == 3);
+    std::map<u32, u32> float_widths;
+    for (const auto& words : Instructions(code, 22)) { // OpTypeFloat
+        float_widths.emplace(words[0], words[1]);
+    }
+    std::array<u32, 3> rows_by_use{};
+    std::array<u32, 3> columns_by_use{};
+    std::array<u32, 3> component_by_use{};
+    for (const auto& words : types) {
+        REQUIRE(words.size() == 6);
+        REQUIRE(constants.at(words[2]) == 3); // Subgroup scope
+        const u32 use = constants.at(words[5]);
+        REQUIRE(use < 3);
+        rows_by_use.at(use) = constants.at(words[3]);
+        columns_by_use.at(use) = constants.at(words[4]);
+        component_by_use.at(use) = words[1];
+    }
+    REQUIRE(rows_by_use == std::array<u32, 3>{8, 16, 8});     // A, B, accumulator
+    REQUIRE(columns_by_use == std::array<u32, 3>{16, 8, 8});  // A, B, accumulator
+    REQUIRE(float_widths.at(component_by_use[0]) == 16);
+    REQUIRE(float_widths.at(component_by_use[1]) == 16);
+    REQUIRE(float_widths.at(component_by_use[2]) == 32);
+}
+
 // SPV_KHR_cooperative_matrix requires the Vulkan memory model, which spirv-val does not check.
 void RequireVulkanMemoryModel(const std::vector<u32>& code) {
     REQUIRE(HasCapability(code, CAPABILITY_VULKAN_MEMORY_MODEL));
@@ -258,6 +285,22 @@ TEST_CASE("Cooperative HMMA replaces the K16 software helper", "[video_core][ten
             REQUIRE(words[0] != type[0]);
         }
     }
+}
+
+TEST_CASE("Cooperative HMMA 8x8x16 runs on a 32-bit accumulator",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{1, 16};
+    fixture.profile.support_cooperative_hmma_f32 = true;
+    const auto code = fixture.Emit("cooperative-k16-f32");
+    REQUIRE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
+    REQUIRE(HasCapability(code, CAPABILITY_FLOAT16));
+    RequireVulkanMemoryModel(code);
+    REQUIRE(fixture.program.info.uses_cooperative_matrix);
+    RequireHmmaMatrixTypesF32(code);
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 4);
+    REQUIRE(Instructions(code, 246).empty());  // OpLoopMerge
+    REQUIRE(Instructions(code, 57).size() == 4);  // round-half helper calls
+    REQUIRE(Instructions(code, 345).size() == 16); // OpGroupNonUniformShuffle
 }
 
 TEST_CASE("Cooperative HMMA keeps barriers valid under the Vulkan memory model",
@@ -367,6 +410,31 @@ TEST_CASE("Cooperative HMMA self-test shader runs one lowering on one warp",
             std::filesystem::create_directories(directory);
             std::ofstream file{std::filesystem::path{directory} /
                                    ("cooperative-self-test-" + std::to_string(version) + ".spv"),
+                               std::ios::binary};
+            file.write(reinterpret_cast<const char*>(code.data()),
+                       static_cast<std::streamsize>(code.size() * sizeof(u32)));
+        }
+    }
+}
+
+TEST_CASE("Cooperative HMMA 8x8x16 self-test shader runs one lowering on one warp",
+          "[video_core][tensor][ampere]") {
+    for (const u32 version : {0x00010300U, 0x00010600U}) {
+        const auto code = Backend::SPIRV::EmitCooperativeHmmaTest(version, true);
+        REQUIRE(code[1] == version);
+        REQUIRE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
+        RequireVulkanMemoryModel(code);
+        RequireHmmaMatrixTypesF32(code);
+        REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 4);
+        REQUIRE(Instructions(code, 345).size() == 16); // OpGroupNonUniformShuffle
+        const auto modes = Instructions(code, 16);     // OpExecutionMode
+        REQUIRE(modes.size() == 1);
+        REQUIRE(modes[0][1] == 17); // LocalSize
+        REQUIRE(modes[0][2] == 32);
+        if (const char* directory = std::getenv("EDEN_TENSOR_TEST_OUTPUT")) {
+            std::filesystem::create_directories(directory);
+            std::ofstream file{std::filesystem::path{directory} /
+                                   ("cooperative-self-test-f32-" + std::to_string(version) + ".spv"),
                                std::ios::binary};
             file.write(reinterpret_cast<const char*>(code.data()),
                        static_cast<std::streamsize>(code.size() * sizeof(u32)));

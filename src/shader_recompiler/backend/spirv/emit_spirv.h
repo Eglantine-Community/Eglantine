@@ -66,7 +66,10 @@ constexpr u32 COOPERATIVE_HMMA_TEST_LANE_WORDS = 10;
 
 /// A compute shader of one warp running the HMMA.16816.F16 lowering on the registers in its storage
 /// buffer (set 0, binding 0), to check at startup that the driver's matrix layout is the expected.
-[[nodiscard]] std::vector<u32> EmitCooperativeHmmaTest(u32 spirv_version);
+/// `f32_accumulator` selects the 8x8x16 shape with a 32-bit accumulator instead of the 16x8x16
+/// shape with a 16-bit accumulator.
+[[nodiscard]] std::vector<u32> EmitCooperativeHmmaTest(u32 spirv_version,
+                                                       bool f32_accumulator = false);
 
 /// Index the emulation writes for the vertices of a point or line past the primitive count. The
 /// vertex shader moves such a vertex outside the clip volume. (Triangles get 0 0 0 instead, a

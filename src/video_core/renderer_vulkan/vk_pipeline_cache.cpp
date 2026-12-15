@@ -764,9 +764,20 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
         .max_user_clip_distances = device.GetMaxUserClipDistances()};
-    profile.support_cooperative_hmma =
-        Common::EnvGate("EDEN_NX2_COOPERATIVE_HMMA") && device.IsCooperativeHmmaSupported() &&
-        TestCooperativeHmma(device);
+    profile.support_cooperative_hmma = false;
+    profile.support_cooperative_hmma_f32 = false;
+    if (Common::EnvGate("EDEN_NX2_COOPERATIVE_HMMA") && device.IsCooperativeHmmaSupported()) {
+        switch (TestCooperativeHmma(device)) {
+        case CooperativeHmmaKind::F16:
+            profile.support_cooperative_hmma = true;
+            break;
+        case CooperativeHmmaKind::F32:
+            profile.support_cooperative_hmma_f32 = true;
+            break;
+        case CooperativeHmmaKind::None:
+            break;
+        }
+    }
 
     host_info = Shader::HostTranslateInfo{
         .runtime_rectangle_sampling = true,

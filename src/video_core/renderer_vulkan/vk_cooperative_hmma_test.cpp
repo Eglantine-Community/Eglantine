@@ -126,10 +126,15 @@ u32 CountWrongLanes(const Matrices& m, std::span<const u32> words) {
     return wrong;
 }
 
-bool RunTest(const Device& device) {
+bool RunTest(const Device& device, bool f32_accumulator) {
     const auto& logical = device.GetLogical();
-    const std::vector<u32> code =
-        Shader::Backend::SPIRV::EmitCooperativeHmmaTest(device.SupportedSpirvVersion());
+    const std::vector<u32> code = Shader::Backend::SPIRV::EmitCooperativeHmmaTest(
+        device.SupportedSpirvVersion(), f32_accumulator);
+    const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .requiredSubgroupSize = GuestWarpSize,
+    };
     const vk::ShaderModule module = logical.CreateShaderModule(VkShaderModuleCreateInfo{
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         .pNext = nullptr,
@@ -168,7 +173,10 @@ bool RunTest(const Device& device) {
         .flags = 0,
         .stage{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = nullptr,
+            .pNext = device.IsExtSubgroupSizeControlSupported() &&
+                             device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT)
+                         ? &subgroup_size_ci
+                         : nullptr,
             .flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT,
             .stage = VK_SHADER_STAGE_COMPUTE_BIT,
             .module = *module,
@@ -296,27 +304,42 @@ bool RunTest(const Device& device) {
     const u32 wrong = CountWrongLanes(matrices, words);
     if (wrong != 0) {
         LOG_WARNING(Render_Vulkan,
-                    "Cooperative matrices lay out elements differently on this driver ({} of {} "
-                    "lanes wrong): guest tensor operations stay in shader emulation",
+                    "Cooperative matrices ({}) lay out elements differently on this driver ({} of "
+                    "{} lanes wrong): guest tensor operations stay in shader emulation",
+                    f32_accumulator ? "8x8x16, 32-bit accumulator" : "16x8x16, 16-bit accumulator",
                     wrong, LANES);
         return false;
     }
-    LOG_INFO(Render_Vulkan, "Guest tensor operations run on cooperative matrices");
     return true;
 }
 
 } // Anonymous namespace
 
-bool TestCooperativeHmma(const Device& device) {
-    try {
-        return RunTest(device);
-    } catch (const std::exception& exception) {
-        LOG_WARNING(Render_Vulkan,
-                    "Cooperative matrix self-test failed ({}): guest tensor operations stay in "
-                    "shader emulation",
-                    exception.what());
-        return false;
+CooperativeHmmaKind TestCooperativeHmma(const Device& device) {
+    const auto run{[&](bool f32_accumulator) {
+        try {
+            return RunTest(device, f32_accumulator);
+        } catch (const std::exception& exception) {
+            LOG_WARNING(Render_Vulkan,
+                        "Cooperative matrix self-test failed ({}): guest tensor operations stay "
+                        "in shader emulation",
+                        exception.what());
+            return false;
+        }
+    }};
+    if (device.IsCooperativeHmmaF16Supported() && run(false)) {
+        LOG_INFO(Render_Vulkan,
+                 "Guest tensor operations run on cooperative matrices (16x8x16, 16-bit "
+                 "accumulator)");
+        return CooperativeHmmaKind::F16;
     }
+    if (device.IsCooperativeHmmaF32Supported() && run(true)) {
+        LOG_INFO(Render_Vulkan,
+                 "Guest tensor operations run on cooperative matrices (8x8x16, 32-bit "
+                 "accumulator)");
+        return CooperativeHmmaKind::F32;
+    }
+    return CooperativeHmmaKind::None;
 }
 
 } // namespace Vulkan

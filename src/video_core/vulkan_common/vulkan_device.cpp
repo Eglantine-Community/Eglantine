@@ -1846,34 +1846,47 @@ void Device::RemoveUnsuitableExtensions() {
                                        VK_KHR_SHADER_QUAD_CONTROL_EXTENSION_NAME);
 
     // VK_KHR_cooperative_matrix
-    // Used only for the guest's HMMA.16816.F16: the same M=16 N=8 K=16 shape with 16-bit floats
-    // in every matrix, as a subgroup operation of compute shaders whose subgroups are the guest's
-    // 32-lane warp. The matrices hold 16-bit floats, so the device needs shaderFloat16. Shaders
-    // with them use the Vulkan memory model and run with full subgroups.
+    // Used only for the guest's HMMA.16816.F16, as a subgroup operation of compute shaders whose
+    // subgroups are the guest's 32-lane warp. The guest's own shape is M=16 N=8 K=16 with 16-bit
+    // floats in every matrix; drivers that only offer M=8 N=8 K=16 with a 32-bit accumulator
+    // (Intel) run it as two 8-row matrices, rounding to half precision between the K=8 groups.
+    // The matrices hold 16-bit floats, so the device needs shaderFloat16. Shaders with them use
+    // the Vulkan memory model and run with full subgroups.
     if (extensions.cooperative_matrix) {
-        const bool has_shape = std::ranges::any_of(
-            physical.GetCooperativeMatrixPropertiesKHR(),
-            [](const VkCooperativeMatrixPropertiesKHR& shape) {
-                return shape.MSize == 16 && shape.NSize == 8 && shape.KSize == 16 &&
-                       shape.AType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
-                       shape.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
-                       shape.CType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
-                       shape.ResultType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
-                       shape.saturatingAccumulation == VK_FALSE &&
-                       shape.scope == VK_SCOPE_SUBGROUP_KHR;
-            });
+        bool has_f16_16x8x16{};
+        bool has_f32_8x8x16{};
+        for (const VkCooperativeMatrixPropertiesKHR& shape :
+             physical.GetCooperativeMatrixPropertiesKHR()) {
+            if (shape.AType != VK_COMPONENT_TYPE_FLOAT16_KHR ||
+                shape.BType != VK_COMPONENT_TYPE_FLOAT16_KHR ||
+                shape.saturatingAccumulation != VK_FALSE ||
+                shape.scope != VK_SCOPE_SUBGROUP_KHR) {
+                continue;
+            }
+            if (shape.MSize == 16 && shape.NSize == 8 && shape.KSize == 16 &&
+                shape.CType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                shape.ResultType == VK_COMPONENT_TYPE_FLOAT16_KHR) {
+                has_f16_16x8x16 = true;
+            }
+            if (shape.MSize == 8 && shape.NSize == 8 && shape.KSize == 16 &&
+                shape.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                shape.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR) {
+                has_f32_8x8x16 = true;
+            }
+        }
+        // The per-lane lowering needs exactly the guest's 32 lanes. Either the device's default
+        // subgroup size is already 32, or compute shaders can require it. The matrices also need
+        // full subgroups, which extensions.subgroup_size_control already checks is controlled.
+        const bool subgroup_ok =
+            (properties.subgroup_properties.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
+            extensions.subgroup_size_control && features.subgroup_size_control.computeFullSubgroups &&
+            (properties.subgroup_properties.subgroupSize == GuestWarpSize ||
+             IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT));
         extensions.cooperative_matrix =
-            features.cooperative_matrix.cooperativeMatrix && has_shape &&
+            features.cooperative_matrix.cooperativeMatrix &&
+            (has_f16_16x8x16 || has_f32_8x8x16) && subgroup_ok &&
             (properties.cooperative_matrix.cooperativeMatrixSupportedStages &
              VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
-            (properties.subgroup_properties.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
-            properties.subgroup_properties.subgroupSize == GuestWarpSize &&
-            // Compute subgroups may vary between these sizes (always with SPIR-V 1.6), and the
-            // per-lane matrix layout needs exactly the guest's 32 lanes.
-            extensions.subgroup_size_control &&
-            properties.subgroup_size_control.minSubgroupSize == GuestWarpSize &&
-            properties.subgroup_size_control.maxSubgroupSize == GuestWarpSize &&
-            features.subgroup_size_control.computeFullSubgroups &&
             features.vulkan_memory_model.vulkanMemoryModel &&
             features.vulkan_memory_model.vulkanMemoryModelDeviceScope &&
             features.shader_float16_int8.shaderFloat16;
@@ -1881,6 +1894,8 @@ void Device::RemoveUnsuitableExtensions() {
         RemoveExtensionFeatureIfUnsuitable(extensions.cooperative_matrix,
                                            features.cooperative_matrix,
                                            VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        cooperative_hmma_f16 = extensions.cooperative_matrix && has_f16_16x8x16;
+        cooperative_hmma_f32 = extensions.cooperative_matrix && has_f32_8x8x16;
     }
 
     // VK_KHR_workgroup_memory_explicit_layout

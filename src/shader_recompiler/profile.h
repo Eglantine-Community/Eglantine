@@ -114,6 +114,8 @@ struct Profile {
     bool has_broken_spirv_subgroup_shuffle{};
     /// The guest's HMMA.16816.F16 runs on a cooperative matrix, in compute shaders
     bool support_cooperative_hmma{};
+    /// The same guest operation on the 8x8x16 shape with a 32-bit accumulator (Intel)
+    bool support_cooperative_hmma_f32{};
     bool has_broken_spirv_fragment_shuffle{};
     u32 max_subgroup_size{};
 

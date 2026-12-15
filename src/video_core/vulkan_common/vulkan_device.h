@@ -786,9 +786,20 @@ FN_MAX_LIMIT_LIST
     }
 
     /// Returns true if the guest's HMMA.16816.F16 can run on the host's cooperative matrices
-    /// (VK_KHR_cooperative_matrix with the same 16x8x16 shape on 16-bit floats, 32-lane subgroups).
+    /// (VK_KHR_cooperative_matrix, 32-lane subgroups): the guest's 16x8x16 shape with a 16-bit
+    /// accumulator, or the 8x8x16 shape with a 32-bit accumulator.
     bool IsCooperativeHmmaSupported() const {
-        return extensions.cooperative_matrix;
+        return cooperative_hmma_f16 || cooperative_hmma_f32;
+    }
+
+    /// Returns true if VK_KHR_cooperative_matrix has the 16x8x16 16-bit accumulator shape.
+    bool IsCooperativeHmmaF16Supported() const {
+        return cooperative_hmma_f16;
+    }
+
+    /// Returns true if VK_KHR_cooperative_matrix has the 8x8x16 32-bit accumulator shape.
+    bool IsCooperativeHmmaF32Supported() const {
+        return cooperative_hmma_f32;
     }
 
     /// Returns true if the device supports VK_KHR_shader_quad_control.
@@ -1550,6 +1561,8 @@ private:
     bool dynamic_state3_alpha_to_coverage{};
     bool dynamic_state3_alpha_to_one{};
     bool supports_conditional_barriers{};      ///< Allows barriers in conditional control flow.
+    bool cooperative_hmma_f16{};               ///< 16x8x16 cooperative matrix, 16-bit accumulator.
+    bool cooperative_hmma_f32{};               ///< 8x8x16 cooperative matrix, 32-bit accumulator.
     mutable std::atomic<size_t> custom_border_color_samplers_used{};
     u64 device_access_memory{};                ///< Total size of device local memory in bytes.
     u32 sets_per_pool{};                       ///< Sets per Description Pool

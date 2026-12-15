@@ -29,11 +29,52 @@ bool SupportsCooperativeHmma(const IR::Program& program) {
            !program.info.requires_coherent_image_memory;
 }
 
+// Rounds a 32-bit float to half precision, keeping it 32-bit. Used between the K=8 groups of the
+// 8x8x16 shape, whose accumulator is 32-bit. The rounding is explicit for the same reason as in
+// the software helper: drivers may eliminate unpack(pack(value)).
+Id DefineRoundHalfFunction(Sirit::Module& module, Id u32_type, Id f32_type) {
+    const Id bool_type{module.TypeBool()};
+    const std::array<Id, 1> arguments{f32_type};
+    const Id function_type{module.TypeFunction(f32_type, arguments)};
+    const Id function{
+        module.OpFunction(f32_type, spv::FunctionControlMask::MaskNone, function_type)};
+    const Id value{module.OpFunctionParameter(f32_type)};
+    module.AddLabel();
+    const auto imm{[&](u32 v) { return module.Constant(u32_type, v); }};
+    const Id bits{module.OpBitcast(u32_type, value)};
+    const Id magnitude{module.OpBitwiseAnd(u32_type, bits, imm(0x7fffffffU))};
+    const Id tie{module.OpBitwiseAnd(
+        u32_type, module.OpShiftRightLogical(u32_type, magnitude, imm(13)), imm(1))};
+    const Id normal_rounded{module.OpBitwiseAnd(
+        u32_type,
+        module.OpIAdd(u32_type, module.OpIAdd(u32_type, magnitude, imm(0xfff)), tie),
+        imm(~0x1fffU))};
+    const Id normal{module.OpSelect(
+        u32_type, module.OpUGreaterThanEqual(bool_type, normal_rounded, imm(0x47800000)),
+        imm(0x7f800000), normal_rounded)};
+    const Id scaled{module.OpFMul(f32_type, module.OpBitcast(f32_type, magnitude),
+                                  module.Constant(f32_type, 16777216.0f))};
+    const Id subnormal{module.OpBitcast(
+        u32_type, module.OpFMul(f32_type, module.OpRoundEven(f32_type, scaled),
+                                module.Constant(f32_type, 0x1p-24f)))};
+    const Id finite{module.OpSelect(
+        u32_type, module.OpUGreaterThanEqual(bool_type, magnitude, imm(0x38800000)), normal,
+        subnormal)};
+    const Id rounded{module.OpSelect(
+        u32_type, module.OpUGreaterThanEqual(bool_type, magnitude, imm(0x7f800000)), magnitude,
+        finite)};
+    module.OpReturnValue(module.OpBitcast(
+        f32_type, module.OpBitwiseOr(u32_type, rounded,
+                                     module.OpBitwiseAnd(u32_type, bits, imm(0x80000000U)))));
+    module.OpFunctionEnd();
+    return function;
+}
+
 // Sirit lacks the two cooperative matrix instructions. They are emitted as an OpTypeStruct and an
 // OpSelect, which have the same word layout, and PatchCooperativeHmma replaces the opcodes after
 // assembly. The operands are constants that no real structure has as members.
 CooperativeHmmaTypes DefineCooperativeHmmaTypes(Sirit::Module& module, Id u32_type,
-                                                u32 spirv_version) {
+                                                u32 spirv_version, bool f32_accumulator) {
     module.AddExtension("SPV_KHR_cooperative_matrix");
     module.AddCapability(spv::Capability::CooperativeMatrixKHR);
     module.AddCapability(spv::Capability::Float16);
@@ -42,20 +83,34 @@ CooperativeHmmaTypes DefineCooperativeHmmaTypes(Sirit::Module& module, Id u32_ty
     }
     module.AddCapability(spv::Capability::VulkanMemoryModel);
     module.AddCapability(spv::Capability::VulkanMemoryModelDeviceScope);
+    if (f32_accumulator) {
+        module.AddCapability(spv::Capability::GroupNonUniform);
+        module.AddCapability(spv::Capability::GroupNonUniformShuffle);
+    }
     module.SetMemoryModel(spv::AddressingModel::Logical, spv::MemoryModel::Vulkan);
     const Id float16{module.TypeFloat(16)};
+    const Id float32{module.TypeFloat(32)};
     const auto constant{[&](u32 value) { return module.Constant(u32_type, value); }};
     const Id scope{constant(static_cast<u32>(spv::Scope::Subgroup))};
-    const auto matrix{[&](u32 columns, spv::CooperativeMatrixUse use) {
-        return module.TypeStruct(float16, scope, constant(16), constant(columns),
+    const auto matrix{[&](Id component, u32 rows, u32 columns, spv::CooperativeMatrixUse use) {
+        return module.TypeStruct(component, scope, constant(rows), constant(columns),
                                  constant(static_cast<u32>(use)));
     }};
     return CooperativeHmmaTypes{
         .float16 = float16,
         .float16x2 = module.TypeVector(float16, 2),
-        .matrix_a = matrix(16, spv::CooperativeMatrixUse::MatrixAKHR),
-        .matrix_b = matrix(8, spv::CooperativeMatrixUse::MatrixBKHR),
-        .matrix_c = matrix(8, spv::CooperativeMatrixUse::MatrixAccumulatorKHR),
+        .float32 = float32,
+        .float32x2 = module.TypeVector(float32, 2),
+        .matrix_a = f32_accumulator
+                        ? matrix(float16, 8, 16, spv::CooperativeMatrixUse::MatrixAKHR)
+                        : matrix(float16, 16, 16, spv::CooperativeMatrixUse::MatrixAKHR),
+        .matrix_b = matrix(float16, 16, 8, spv::CooperativeMatrixUse::MatrixBKHR),
+        .matrix_c = f32_accumulator
+                        ? matrix(float32, 8, 8, spv::CooperativeMatrixUse::MatrixAccumulatorKHR)
+                        : matrix(float16, 16, 8, spv::CooperativeMatrixUse::MatrixAccumulatorKHR),
+        .round_half =
+            f32_accumulator ? DefineRoundHalfFunction(module, u32_type, float32) : Id{},
+        .f32_accumulator = f32_accumulator,
     };
 }
 
@@ -63,8 +118,8 @@ CooperativeHmmaTypes DefineCooperativeHmmaTypes(Sirit::Module& module, Id u32_ty
 // registers, so no data moves between lanes or through memory: the lane's halves become the
 // matrix's local elements. Vulkan leaves their order to the driver; NVIDIA's is the guest's except
 // that A's middle registers swap (see the self-test in vk_cooperative_hmma_test.cpp).
-Id EmitCooperativeHmma(Sirit::Module& module, const CooperativeHmmaTypes& types, Id u32_type,
-                       Id u32x2_type, Id a, Id b, Id c) {
+Id EmitCooperativeHmmaF16(Sirit::Module& module, const CooperativeHmmaTypes& types, Id u32_type,
+                          Id u32x2_type, Id a, Id b, Id c) {
     const auto insert_word{[&](Id matrix_type, Id matrix, Id vector, u32 word, u32 slot) {
         const Id halves{module.OpBitcast(types.float16x2,
                                          module.OpCompositeExtract(u32_type, vector, word))};
@@ -98,10 +153,172 @@ Id EmitCooperativeHmma(Sirit::Module& module, const CooperativeHmmaTypes& types,
     return module.OpCompositeConstruct(u32x2_type, extract_word(0), extract_word(1));
 }
 
+// HMMA.16816.F16 on the 8x8x16 shape with a 32-bit accumulator (Intel). The hardware gives each
+// lane a fixed column and two rows (accumulator) and four rows of one K index (A), while the guest
+// gives each lane two columns of one row. Running the product transposed makes each hardware
+// accumulator lane hold one guest row's pair of columns, so the fragments are rearranged with
+// subgroup shuffles between the guest layout and the hardware layout. The guest rounds to half
+// precision after each K=8 group, so each 8-row block runs two multiplies, masking the other half
+// of K and rounding between them. The element mapping is the one checked by the self-test.
+Id EmitCooperativeHmmaF32(Sirit::Module& module, const CooperativeHmmaTypes& types, Id u32_type,
+                          Id u32x2_type, Id lane_variable, Id a, Id b, Id c) {
+    const Id bool_type{module.TypeBool()};
+    const Id zero{module.Constant(u32_type, 0U)};
+    const Id scope{module.Constant(u32_type, static_cast<u32>(spv::Scope::Subgroup))};
+    const auto imm{[&](u32 value) { return module.Constant(u32_type, value); }};
+    const auto add{[&](Id lhs, Id rhs) { return module.OpIAdd(u32_type, lhs, rhs); }};
+    const auto and_{[&](Id value, u32 mask) {
+        return module.OpBitwiseAnd(u32_type, value, imm(mask));
+    }};
+    const auto shift_right{[&](Id value, u32 amount) {
+        return module.OpShiftRightLogical(u32_type, value, imm(amount));
+    }};
+    const auto shift_left{[&](Id value, u32 amount) {
+        return module.OpShiftLeftLogical(u32_type, value, imm(amount));
+    }};
+    const auto select{[&](Id condition, Id if_true, Id if_false) {
+        return module.OpSelect(u32_type, condition, if_true, if_false);
+    }};
+    const auto shuffle{[&](Id value, Id id) {
+        return module.OpGroupNonUniformShuffle(u32_type, scope, value, id);
+    }};
+    const auto extract16{[&](Id vector, u32 index) {
+        return module.OpCompositeExtract(u32_type, vector, index);
+    }};
+    const Id lane{module.OpLoad(u32_type, lane_variable)};
+
+    // Cooperative A is the guest's B transposed. Each hardware lane holds four rows of one K
+    // index; the guest's B holds four K values of one column, split across its two words.
+    const Id lane_high_bits{and_(lane, 4)};
+    const Id lane_high{module.OpIEqual(bool_type, lane_high_bits, imm(4))};
+    const Id a_t{add(shift_right(and_(lane, 8), 2), and_(lane, 1))};
+    const Id a_lane_base{add(and_(lane, 16), a_t)};
+    const Id a_half_shift{shift_left(and_(lane, 2), 3)};
+    const auto a_half{[&](Id word) {
+        const Id shifted = module.OpShiftRightLogical(u32_type, word, a_half_shift);
+        return module.OpCompositeExtract(
+            types.float16, module.OpBitcast(types.float16x2, shifted), 0);
+    }};
+    const Id b0{extract16(b, 0)}, b1{extract16(b, 1)};
+    Id a_low{module.OpUndef(types.matrix_a)};
+    Id a_high{module.OpUndef(types.matrix_a)};
+    constexpr std::array<u32, 4> a_column_offsets{0, 8, 4, 12};
+    for (u32 element = 0; element < 4; ++element) {
+        const Id src{add(a_lane_base, imm(a_column_offsets[element]))};
+        const Id s0{shuffle(b0, src)};
+        const Id s1{shuffle(b1, src)};
+        const Id low_word{select(lane_high, zero, s0)};
+        const Id high_word{select(lane_high, s1, zero)};
+        a_low = module.OpCompositeInsert(types.matrix_a, a_half(low_word), a_low, element);
+        a_high = module.OpCompositeInsert(types.matrix_a, a_half(high_word), a_high, element);
+    }
+
+    // Cooperative B is the guest's A transposed. Each hardware lane holds four K values of one
+    // guest A row, so one shuffle of each A register supplies it.
+    const Id b_col{shift_right(and_(lane, 15), 1)};
+    const Id b_t{add(shift_right(and_(lane, 16), 3), and_(lane, 1))};
+    const Id b_src{add(shift_left(b_col, 2), b_t)};
+    const Id a0{extract16(a, 0)}, a1{extract16(a, 1)};
+    const Id a2{extract16(a, 2)}, a3{extract16(a, 3)};
+    const Id a_top_low_halves{shuffle(a0, b_src)};
+    const Id a_bottom_low_halves{shuffle(a1, b_src)};
+    const Id a_top_high_halves{shuffle(a2, b_src)};
+    const Id a_bottom_high_halves{shuffle(a3, b_src)};
+    const auto insert_word{[&](Id matrix_type, Id matrix, Id word, u32 slot) {
+        const Id halves{module.OpBitcast(types.float16x2, word)};
+        for (u32 half = 0; half < 2; ++half) {
+            matrix = module.OpCompositeInsert(
+                matrix_type, module.OpCompositeExtract(types.float16, halves, half), matrix,
+                slot * 2 + half);
+        }
+        return matrix;
+    }};
+    Id b_top_low{module.OpUndef(types.matrix_b)};
+    b_top_low = insert_word(types.matrix_b, b_top_low, a_top_low_halves, 0);
+    b_top_low = insert_word(types.matrix_b, b_top_low, zero, 1);
+    Id b_bottom_low{module.OpUndef(types.matrix_b)};
+    b_bottom_low = insert_word(types.matrix_b, b_bottom_low, a_bottom_low_halves, 0);
+    b_bottom_low = insert_word(types.matrix_b, b_bottom_low, zero, 1);
+    Id b_top_high{module.OpUndef(types.matrix_b)};
+    b_top_high = insert_word(types.matrix_b, b_top_high, zero, 0);
+    b_top_high = insert_word(types.matrix_b, b_top_high, a_top_high_halves, 1);
+    Id b_bottom_high{module.OpUndef(types.matrix_b)};
+    b_bottom_high = insert_word(types.matrix_b, b_bottom_high, zero, 0);
+    b_bottom_high = insert_word(types.matrix_b, b_bottom_high, a_bottom_high_halves, 1);
+
+    // Cooperative C: each hardware lane holds one guest row and one pair of columns.
+    const Id c_pair{shift_right(lane, 3)};
+    const Id c_row{and_(lane, 7)};
+    const Id c_src{add(shift_left(c_row, 2), c_pair)};
+    const Id c0{extract16(c, 0)}, c1{extract16(c, 1)};
+    const Id c_top_word{shuffle(c0, c_src)};
+    const Id c_bottom_word{shuffle(c1, c_src)};
+    const auto make_c{[&](Id word) {
+        const Id halves{module.OpBitcast(types.float16x2, word)};
+        Id matrix{module.OpUndef(types.matrix_c)};
+        for (u32 element = 0; element < 2; ++element) {
+            const Id value{module.OpFConvert(
+                types.float32, module.OpCompositeExtract(types.float16, halves, element))};
+            matrix = module.OpCompositeInsert(types.matrix_c, value, matrix, element);
+        }
+        return matrix;
+    }};
+    const Id c_top{make_c(c_top_word)};
+    const Id c_bottom{make_c(c_bottom_word)};
+
+    // OpCooperativeMatrixMulAddKHR after PatchCooperativeHmma.
+    const auto multiply{[&](Id matrix_a, Id matrix_b, Id matrix_c) {
+        return module.OpSelect(types.matrix_c, matrix_a, matrix_b, matrix_c);
+    }};
+    const auto round{[&](Id matrix) {
+        Id rounded{module.OpUndef(types.matrix_c)};
+        for (u32 element = 0; element < 2; ++element) {
+            const Id value{module.OpCompositeExtract(types.float32, matrix, element)};
+            const Id rounded_value{
+                module.OpFunctionCall(types.float32, types.round_half, value)};
+            rounded = module.OpCompositeInsert(types.matrix_c, rounded_value, rounded, element);
+        }
+        return rounded;
+    }};
+    const Id top_first{multiply(a_low, b_top_low, c_top)};
+    const Id bottom_first{multiply(a_low, b_bottom_low, c_bottom)};
+    const Id top_result{multiply(a_high, b_top_high, round(top_first))};
+    const Id bottom_result{multiply(a_high, b_bottom_high, round(bottom_first))};
+
+    // Each result lane holds one guest row's column pair; pack each block's pair and move it to
+    // the guest lane that owns that row and pair.
+    const Id top_packed{module.OpPackHalf2x16(
+        u32_type,
+        module.OpCompositeConstruct(types.float32x2,
+                                    module.OpCompositeExtract(types.float32, top_result, 0),
+                                    module.OpCompositeExtract(types.float32, top_result, 1)))};
+    const Id bottom_packed{module.OpPackHalf2x16(
+        u32_type,
+        module.OpCompositeConstruct(types.float32x2,
+                                    module.OpCompositeExtract(types.float32, bottom_result, 0),
+                                    module.OpCompositeExtract(types.float32, bottom_result, 1)))};
+    const Id guest_pair{and_(lane, 3)};
+    const Id guest_row{shift_right(lane, 2)};
+    const Id out_src{add(shift_left(guest_pair, 3), guest_row)};
+    return module.OpCompositeConstruct(u32x2_type, shuffle(top_packed, out_src),
+                                       shuffle(bottom_packed, out_src));
+}
+
+Id EmitCooperativeHmma(Sirit::Module& module, const CooperativeHmmaTypes& types, Id u32_type,
+                       Id u32x2_type, Id lane_variable, Id a, Id b, Id c) {
+    if (types.f32_accumulator) {
+        return EmitCooperativeHmmaF32(module, types, u32_type, u32x2_type, lane_variable, a, b, c);
+    }
+    return EmitCooperativeHmmaF16(module, types, u32_type, u32x2_type, a, b, c);
+}
+
 } // Anonymous namespace
 
 void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program) {
-    const bool cooperative{ctx.profile.support_cooperative_hmma && SupportsCooperativeHmma(program)};
+    const bool cooperative_f32{ctx.profile.support_cooperative_hmma_f32 &&
+                               SupportsCooperativeHmma(program)};
+    const bool cooperative{cooperative_f32 || (ctx.profile.support_cooperative_hmma &&
+                                                SupportsCooperativeHmma(program))};
     std::array<bool, 2> needed{};
     for (const auto* block : program.blocks) {
         for (const auto& inst : block->Instructions()) {
@@ -113,8 +330,8 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
             }
             if (depth == 16 && cooperative) {
                 if (!ctx.cooperative_hmma) {
-                    ctx.cooperative_hmma =
-                        DefineCooperativeHmmaTypes(ctx, ctx.U32[1], ctx.profile.supported_spirv);
+                    ctx.cooperative_hmma = DefineCooperativeHmmaTypes(
+                        ctx, ctx.U32[1], ctx.profile.supported_spirv, cooperative_f32);
                 }
                 continue;
             }
@@ -249,7 +466,8 @@ Id EmitTensorMulAdd(EmitContext& ctx, IR::Inst* inst, Id a, Id b, Id c) {
         throw NotImplementedException("Unsupported matrix multiply depth");
     }
     if (depth == 16 && ctx.cooperative_hmma) {
-        return EmitCooperativeHmma(ctx, *ctx.cooperative_hmma, ctx.U32[1], ctx.U32[2], a, b, c);
+        return EmitCooperativeHmma(ctx, *ctx.cooperative_hmma, ctx.U32[1], ctx.U32[2],
+                                   ctx.subgroup_local_invocation_id, a, b, c);
     }
     return ctx.OpFunctionCall(ctx.U32[2], ctx.software_matrix_functions[depth == 16], a, b, c);
 }
@@ -278,7 +496,7 @@ void PatchCooperativeHmma(std::vector<u32>& code, const CooperativeHmmaTypes& ty
     }
 }
 
-std::vector<u32> EmitCooperativeHmmaTest(u32 spirv_version) {
+std::vector<u32> EmitCooperativeHmmaTest(u32 spirv_version, bool f32_accumulator) {
     Sirit::Module module{spirv_version};
     module.AddCapability(spv::Capability::Shader);
     module.AddCapability(spv::Capability::GroupNonUniform);
@@ -287,7 +505,8 @@ std::vector<u32> EmitCooperativeHmmaTest(u32 spirv_version) {
     const Id u32_type{module.TypeUInt(32)};
     const Id u32x2_type{module.TypeVector(u32_type, 2)};
     const Id u32x4_type{module.TypeVector(u32_type, 4)};
-    const CooperativeHmmaTypes types{DefineCooperativeHmmaTypes(module, u32_type, spirv_version)};
+    const CooperativeHmmaTypes types{
+        DefineCooperativeHmmaTypes(module, u32_type, spirv_version, f32_accumulator)};
 
     const Id words_type{module.TypeRuntimeArray(u32_type)};
     module.Decorate(words_type, spv::Decoration::ArrayStride, 4U);
@@ -320,7 +539,7 @@ std::vector<u32> EmitCooperativeHmmaTest(u32 spirv_version) {
     const Id a{module.OpCompositeConstruct(u32x4_type, load(0), load(1), load(2), load(3))};
     const Id b{module.OpCompositeConstruct(u32x2_type, load(4), load(5))};
     const Id c{module.OpCompositeConstruct(u32x2_type, load(6), load(7))};
-    const Id d{EmitCooperativeHmma(module, types, u32_type, u32x2_type, a, b, c)};
+    const Id d{EmitCooperativeHmma(module, types, u32_type, u32x2_type, lane_variable, a, b, c)};
     module.OpStore(word_at(8), module.OpCompositeExtract(u32_type, d, 0U));
     module.OpStore(word_at(9), module.OpCompositeExtract(u32_type, d, 1U));
     module.OpReturn();

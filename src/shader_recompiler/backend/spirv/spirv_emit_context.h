@@ -175,9 +175,13 @@ struct GenericElementInfo {
 struct CooperativeHmmaTypes {
     Id float16{};
     Id float16x2{};
+    Id float32{};
+    Id float32x2{};
     Id matrix_a{};
     Id matrix_b{};
     Id matrix_c{};
+    Id round_half{}; ///< f32 -> f32 helper for the 32-bit accumulator shape
+    bool f32_accumulator{};
 };
 
 struct BindlessBlockCache {
