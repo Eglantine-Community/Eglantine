@@ -289,6 +289,10 @@ they belong to.
   [Dalvik bytecode](https://source.android.com/docs/core/runtime/dalvik-bytecode)
   and [Instruction formats](https://source.android.com/docs/core/runtime/instruction-formats),
   editions of 2026-10-09. Apache-2.0. Instruction facts only.
+- **[DEXFMT]** Android Open Source Project,
+  [Dalvik executable format](https://source.android.com/docs/core/runtime/dex-format),
+  edition of 2026-12-14. Apache-2.0. Type, field and method descriptors and the
+  access flags; facts only (tools/dexpar, src/os/android/java).
 - **[DEXLIB2]** Google Inc. and dexlib2 contributors. *smali* v2.5.2,
   [Opcode.java](https://github.com/JesusFreke/smali/blob/cbd41d36ccde221ccc4ec2aa0c15ca2fa4491a62/dexlib2/src/main/java/org/jf/dexlib2/Opcode.java),
   BSD-3-Clause. Opcode numbers, names, reference kinds and formats.
@@ -1903,6 +1907,10 @@ they belong to.
   `9ef32632dafe236dc06939e93b9ac1e3a4e366fd` (2026-11-29): with the
   roots before that change it gives src/isa/a64/gen byte for byte as
   the commit above did.
+- **[SCARLETNX-ANDROID]** ScarletNX, https://github.com/scarletnx/ScarletNX, commit
+  `0f247545850ba123ba0e30045d08fa2c74bbc99e` (2026-12-14), GPL-3.0-or-later:
+  `src/android/framework`, the Java side of its Android app driver (its `android.*`,
+  `org.*`, `snx.*`), translated whole by tools/dexpar/jsrc.java into src/os/android/java.
 - **[SAILARM]** sail-arm, https://github.com/rems-project/sail-arm, commit
   `5416ef6b43e9527c38dc71fb752259c1d01a47e1`, the Armv9.4-A model
   (`arm-v9.4-a/src/instrs64.sail`, `v8_base.sail`): Arm's ASL translated to
