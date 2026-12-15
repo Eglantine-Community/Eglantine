@@ -25,3 +25,4 @@ ceva-length nop = 1                              1
 ceva-length push imm16 = 2                       2
 ceva-decode valid words = 65466                  FFBA
 26 checks, 0 wrong
+[exit 0]

@@ -4,19 +4,20 @@
 #
 
 function(xspe_ucom4_files var model)
+  set(d ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   set(${var}
-    ${CMAKE_CURRENT_LIST_DIR}/package.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/model/${model}.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/state.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/defuc.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/alu.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/mem.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/flow.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/io.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/exec.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/asm.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/enc.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/cost.lisp
+    ${d}/package.lisp
+    ${d}/model/${model}.lisp
+    ${d}/state.lisp
+    ${d}/defuc.lisp
+    ${d}/alu.lisp
+    ${d}/mem.lisp
+    ${d}/flow.lisp
+    ${d}/io.lisp
+    ${d}/exec.lisp
+    ${d}/asm.lisp
+    ${d}/enc.lisp
+    ${d}/cost.lisp
     PARENT_SCOPE
   )
 endfunction()

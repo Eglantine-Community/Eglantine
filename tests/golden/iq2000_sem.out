@@ -43,3 +43,4 @@ cost lw                                          00000002
 cost ldw                                         00000003
 insn count iq2000                                00000090
 44 checks, 0 wrong
+[exit 0]

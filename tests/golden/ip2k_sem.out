@@ -32,3 +32,4 @@ cost movw_l                                      0001
 cost jmp                                         0002
 insn count ip2022                                0054
 33 checks, 0 wrong
+[exit 0]

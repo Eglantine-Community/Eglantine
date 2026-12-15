@@ -8,3 +8,4 @@ the double of a single: 9 forms, cost 2766
   (%7 ISA.X86::ADD.R/M64.R64 %4 %6)
   (%8 ISA.X86::ADD.R/M64.R64 %7 4035225266123964416)
   (%9 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::CMOVE.R64.R/M64) %2 0 %4 %8)
+[exit 0]

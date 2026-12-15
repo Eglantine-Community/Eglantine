@@ -8,3 +8,4 @@ ceva host tiles (11): or_imm8_a0 xor_imm8_a0 and_imm8_a0 add_imm8_a0 sub_imm8_a0
   moveq #x5A,d0  -> (ISA.CEVA::MOV_IMM8_A0L 90) cost=1 sat=proved parity=12/12
 single ops: 7/7 SAT-proved, 84/84 parity
 kernel m68k->ceva: 4 insns -> (ISA.CEVA::ADD_IMM8_A0 5) (ISA.CEVA::NOT_A0) (ISA.CEVA::SUB_IMM8_A0 3) (ISA.CEVA::NEG_A0) (8 bytes: 05 C6 80 67 03 CE 90 67) cost=4 sat=proved 268/268 agree
+[exit 0]

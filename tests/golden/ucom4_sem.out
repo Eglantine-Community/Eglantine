@@ -41,3 +41,4 @@ inm ram[0]=0                                 0000
 taz/xaz acc=6                                0006
 fbt skips li 9                               0000
 42 checks, 0 wrong
+[exit 0]
