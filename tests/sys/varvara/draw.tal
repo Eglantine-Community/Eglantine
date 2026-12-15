@@ -1,0 +1,43 @@
+( draw.tal: the palette, a resize, a fill, pixels, 1- and 2-bit sprites with
+  auto and flips on both layers, then frames counted by the screen's vector
+  to the halt at frame 3 )
+
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|20 @Screen &vector $2 &width $2 &height $2 &auto $1 &pad $1 &x $2 &y $2 &addr $2 &pixel $1 &sprite $1
+
+|0000 @frames $1
+
+|100
+	#f07f .System/r DEO2
+	#f0d6 .System/g DEO2
+	#f0b2 .System/b DEO2
+	#0040 .Screen/width DEO2
+	#0030 .Screen/height DEO2
+	( a fill of the background with colour 1, then of its lower right with 2 )
+	#0000 .Screen/x DEO2 #0000 .Screen/y DEO2 #81 .Screen/pixel DEO
+	#0020 .Screen/x DEO2 #0018 .Screen/y DEO2 #82 .Screen/pixel DEO
+	( a line of pixels on the foreground, auto x )
+	#01 .Screen/auto DEO
+	#0004 .Screen/x DEO2 #0002 .Screen/y DEO2
+	#10 &l #43 .Screen/pixel DEO #01 SUB DUP ?&l POP
+	( four 1-bit sprites, auto y with the length 3, flipped in x )
+	#32 .Screen/auto DEO
+	#0002 .Screen/x DEO2 #0008 .Screen/y DEO2
+	;ball .Screen/addr DEO2 #53 .Screen/sprite DEO
+	( a 2-bit sprite twice, the second flipped in y, across the right edge )
+	#01 .Screen/auto DEO
+	#0034 .Screen/x DEO2 #0010 .Screen/y DEO2
+	;tile .Screen/addr DEO2 #81 .Screen/sprite DEO #a1 .Screen/sprite DEO
+	( a sprite at negative x, y )
+	#00 .Screen/auto DEO
+	#fffc .Screen/x DEO2 #fffd .Screen/y DEO2 ;ball .Screen/addr DEO2 #4e .Screen/sprite DEO
+	;on-frame .Screen/vector DEO2
+	BRK
+
+@on-frame ( -> )
+	.frames LDZ INC DUP .frames STZ
+	#03 NEQ ?{ #80 .System/state DEO }
+	BRK
+
+@ball [ 3c7e ffff ffff 7e3c ]
+@tile [ ff81 bda5 a5bd 81ff 0000 3c3c 3c3c 0000 ]

@@ -859,6 +859,7 @@ foreach(area
         os/win32
         sys/q35
         sys/subleq
+        sys/varvara
         sys/cy18
         sys/cy865
         sys/cy180

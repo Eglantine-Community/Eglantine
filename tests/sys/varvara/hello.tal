@@ -1,0 +1,29 @@
+( hello.tal: Console/write and Console/error, the debug ports, and the
+  halt's exit status from System/state )
+
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $1 &pad $4 &type $1 &write $1 &error $1 &debug $1
+
+|100
+	;out print
+	;err eprint
+	#ab .Console/debug DEO
+	#0a .Console/error DEO
+	#1234 .Console/debug DEO2
+	#0a .Console/error DEO
+	#12 #34 #01 .System/debug DEO POP2
+	#85 .System/state DEO
+	BRK
+
+@print ( str* -- )
+	LDAk .Console/write DEO
+	INC2 LDAk ?print
+	POP2 JMP2r
+
+@eprint ( str* -- )
+	LDAk .Console/error DEO
+	INC2 LDAk ?eprint
+	POP2 JMP2r
+
+@out "Hello, 20 "Varvara! 0a 00
+@err "to 20 "stderr 0a 00

@@ -1,0 +1,40 @@
+( files.tal: a file written, appended to, read back, stat'ed, a directory
+  made and listed, the file deleted; the results to the console )
+
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $1 &pad $4 &type $1 &write $1 &error $1
+|a0 @File &vector $2 &success $2 &stat $2 &delete $1 &append $1 &name $2 &length $2 &read $2 &write $2
+
+|100
+	;dir .File/name DEO2 #0000 .File/length DEO2 ;dir .File/write DEO2
+	;name .File/name DEO2
+	#0006 .File/length DEO2 ;abc .File/write DEO2 .File/success DEI2 hex
+	#01 .File/append DEO
+	#0004 .File/length DEO2 ;xyz .File/write DEO2 .File/success DEI2 hex
+	;name .File/name DEO2
+	#0040 .File/length DEO2 ;buf .File/read DEO2 .File/success DEI2 hex
+	;buf print
+	#0004 .File/length DEO2 ;buf .File/stat DEO2 #00 ;buf #0004 ADD2 STA ;buf print #0a .Console/write DEO
+	;dir .File/name DEO2
+	#0040 .File/length DEO2 ;buf .File/read DEO2 ;buf print
+	;name .File/name DEO2 #01 .File/delete DEO .File/success DEI2 hex
+	#0004 .File/length DEO2 ;buf .File/stat DEO2 #00 ;buf #0004 ADD2 STA ;buf print #0a .Console/write DEO
+	;missing .File/name DEO2 #0040 .File/length DEO2 ;buf .File/read DEO2 .File/success DEI2 hex
+	#80 .System/state DEO
+	BRK
+
+@hex ( short* -- )
+	SWP hexb hexb #0a .Console/write DEO JMP2r
+@hexb ( b -- )
+	DUP #04 SFT nib #0f AND nib JMP2r
+@nib ( n -- )
+	DUP #0a LTH ?{ #27 ADD } #30 ADD .Console/write DEO JMP2r
+@print ( str* -- )
+	LDAk DUP ?{ POP POP2 JMP2r } .Console/write DEO INC2 !print
+
+@dir "vvtest/ 00
+@name "vvtest/a.txt 00
+@missing "vvtest/none 00
+@abc "abc 20 "d 0a
+@xyz "xyz 0a
+@buf $80

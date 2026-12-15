@@ -1,0 +1,20 @@
+( echo.tal: each byte the console reads, after its type in hex and a colon;
+  the end event (type 4) halts )
+
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $1 &pad $4 &type $1 &write $1 &error $1
+
+|100
+	;on-console .Console/vector DEO2
+	.Console/type DEI #30 ADD .Console/write DEO
+	#0a .Console/write DEO
+	BRK
+
+@on-console ( -> )
+	.Console/type DEI #30 ADD .Console/write DEO
+	LIT ": .Console/write DEO
+	.Console/read DEI DUP #0a NEQ ?{ POP LIT "~ }
+	.Console/write DEO
+	#0a .Console/write DEO
+	.Console/type DEI #04 NEQ ?{ #80 .System/state DEO }
+	BRK

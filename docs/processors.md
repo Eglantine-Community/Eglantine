@@ -85,6 +85,7 @@ whose licence allows it (binutils, open-gpu-doc, a CC0 or MIT file).
 | `jvm` | the JVM | bytecode | yes: `jvm` | |
 | `flash` | AVM1, AVM2 | bytecode | yes: `avm1`, `avm2` | |
 | `subleq` | SUBLEQ | CPU | yes: `subleq` | |
+| `varvara` | Uxn | CPU | yes: `uxn` | |
 | `adsp`, `cdsp` | Hexagon (QCS6490 V68 with HVX) | DSP | yes: `hexagon`, model `v68` | |
 | `cdc6600`, `cy175` | CDC 60-bit CP, 12-bit PPs | CPUs | yes: `cdc60`, `cdc12` | |
 | `cy18` | CDC Cyber 18 (16-bit) | CPU | yes: `cdc16` | |

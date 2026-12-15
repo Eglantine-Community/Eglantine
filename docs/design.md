@@ -378,7 +378,7 @@ src/isa/jvm       the Java Virtual Machine: the editions of the specification (J
 src/isa/subleq    SUBLEQ, the one-instruction computer: 8- to 64-bit cells, the Mazonka-Kolodin and
                   esolangs.org I/O, SUBNEG, as models of one description; a guest, and a host (src/isel/sq.lisp)
 src/isa/uxn       Uxn, the 8-bit stack machine of Varvara: the 256 opcodes from 31 stack effects and their
-                  modes, a Uxntal assembler; a guest, the CPU only
+                  modes, a Uxntal assembler; a guest (its machine: src/sys/varvara)
 src/isa/bf        brainfuck: the cell width, the tape length and the end of input as models of one
                   description (Müller's compiler and interpreter, and three others); a guest, the CPU only
 src/isa/malbolge  Malbolge: the 10-trit machine of 1998 and Malbolge Unshackled (3-adic values to a bound of
@@ -547,6 +547,8 @@ src/sys/jvm       the Java Virtual Machine as a machine: one class file loaded a
 src/sys/jvm/hle   its HLE: the few classes and natives of the Java SE library (System.out.println)
 src/sys/flash     Flash Player: SWF loader (FWS/CWS), ABC v46.16 linker, AVM1 and AVM2 runtime; main.lisp
 src/sys/subleq    SUBLEQ as a machine: number files loaded from cell 0, the console, --input; main.lisp
+src/sys/varvara   Varvara: a Uxn ROM and its devices (System, Console, Screen, Controller, Mouse, File,
+                  Datetime; no Audio yet), its vectors run 60 frames a second; main.lisp
 src/sys/flash/hle its HLE: core ActionScript builtins (trace, Math)
 src/sys/gc        the Nintendo GameCube: the Gekko's memory map behind its BATs, PI, VI, EXI, SI, the DSP's
                   interface and ARAM, AI, DI, the DOL boot, the XFB's picture; main.lisp

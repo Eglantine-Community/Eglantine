@@ -88,6 +88,7 @@ checks that it does). Replace both when the machine's first area is written.
 | Java (JVM) | `jvm` | `src/sys/jvm` |
 | Adobe Flash Player (AVM1 and AVM2) | `flash` | `src/sys/flash` |
 | SUBLEQ (number files, [SQRUN]'s form; the console's output, a file as input) | `subleq` | `src/sys/subleq` |
+| Varvara (Uxn ROMs: System, Console, Screen, Controller, Mouse, File and Datetime; no Audio yet) | `varvara` | `src/sys/varvara` |
 | Snapdragon aDSP, the QCS6490's (six Hexagon threads in system mode, an ELF32 image, semihosting; no L2VIC or QTimer yet) | `adsp` | `src/sys/adsp` |
 | Snapdragon cDSP, the QCS6490's as QEMU's qcs6490-cdsp (the aDSP's machine with its facts: a V68 of six threads, HVX of 128 bytes, its integer instructions as QEMU's) | `cdsp` | `src/sys/cdsp` |
 | CDC 6600 (ten PPs, the CP, the 6612 console, 669 tapes; deadstarts KRONOS 2.1 to ENTER DATE and ENTER TIME; no disks yet) | `cdc6600` | `src/sys/cdc6600`, `src/sys/cyber` |
