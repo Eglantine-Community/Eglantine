@@ -128,20 +128,35 @@
 (loop for p from 398 downto 0 by 2 do (call #'svc-set-memory-permission (+ #x1100000000 (* p #x1000)) #x1000 3))
 (check "  restored to one heap block" (query #x1100001000) '(0 #x1100000000 #x400000 5 0 3))
 (check "  heap freed" (heap 0) '(0 #x1100000000))
-;; the table's limit, VM-MAX blocks (xspe's, vmem.lisp's VM-MAX): every other page of a heap read-only, each
-;; change 2 blocks more, until one does not fit: OutOfResource, the table unchanged, and the log names the limit
-(heap (* vm-max #x1000))
-(let ((n 0) (r 0))
-  (loop for p from 0 below vm-max by 2
-        do (setq r (call #'svc-set-memory-permission (+ #x1100000000 (* p #x1000)) #x1000 1))
-        until (/= r 0) do (incf n))
-  (check "every other heap page R until the table is full: the refusal, OutOfResource" r #xCE01)
-  (check "  the table then: no more than VM-MAX blocks, and no room for 2 more"
-         (list (<= *vm-count* vm-max) (> (+ *vm-count* 2) vm-max)) '(t t))
-  (check "  the changes that fitted, 2 blocks each" (<= (- vm-max (* 2 n)) *vm-count*) t))
-(loop for p from (- vm-max 2) downto 0 by 2 do (call #'svc-set-memory-permission (+ #x1100000000 (* p #x1000)) #x1000 3))
-(check "the pages RW again: the heap one block" (query #x1100001000) (list 0 #x1100000000 (* vm-max #x1000) 5 0 3))
-(check "0" (heap 0) '(0 #x1100000000))
+;; the blocks a process may have (vmem.lisp's VM-LIMIT): with no system resource, the application slab's 20000;
+;; every other page of a heap read-only, each change 2 blocks more, until one does not fit: OutOfResource, the
+;; table unchanged, and the log names the limit. Then with a system resource, past 20000: the table's VM-MAX
+(defun fill-blocks (pages)
+  "every other page of a heap of PAGES pages read-only until a change fails -> its result and the changes made"
+  (heap (* pages #x1000))
+  (let ((n 0) (r 0))
+    (loop for p from 0 below pages by 2
+          do (setq r (call #'svc-set-memory-permission (+ #x1100000000 (* p #x1000)) #x1000 1))
+          until (/= r 0) do (incf n))
+    (list r n)))
+(defun unfill-blocks (pages)
+  (loop for p from (- pages 2) downto 0 by 2 do (call #'svc-set-memory-permission (+ #x1100000000 (* p #x1000)) #x1000 3))
+  (check "  the pages RW again: the heap one block" (query #x1100001000) (list 0 #x1100000000 (* pages #x1000) 5 0 3))
+  (check "  the heap freed" (heap 0) '(0 #x1100000000)))
+(setq *npdm-sysres* 0)
+(check "no system resource: the limit, the application slab's 20000" (vm-limit) 20000)
+(destructuring-bind (r n) (fill-blocks 40960)
+  (check "every other heap page R until the slab is full: the refusal, OutOfResource" r #xCE01)
+  (check "  the table then: no more than 20000 blocks, and no room for 2 more"
+         (list (<= *vm-count* 20000) (> (+ *vm-count* 2) 20000)) '(t t))
+  (check "  the changes that fitted, 2 blocks each" (<= (- 20000 (* 2 n)) *vm-count*) t))
+(unfill-blocks 40960)
+(setq os.horizon.kernel::*vm-said-full* 0 *npdm-sysres* #x400000)
+(destructuring-bind (r n) (fill-blocks 40960)
+  (check "a system resource: past the slab's 20000, every change fits (VM-MAX, 65536)"
+         (list r n (> *vm-count* 20000)) '(0 20480 t)))
+(unfill-blocks 40960)
+(setq *npdm-sysres* #x1000000)
 ;; OutputDebugString ([SCARLETNX] svc.c, output_debug_string): Success, and the text in the log up to its NUL, with
 ;; no newline at its end; a string past the mapped memory is cut where the memory ends
 (defconstant +str+ #x07FFE000)       ; in the main stack

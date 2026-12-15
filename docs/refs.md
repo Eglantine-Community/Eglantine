@@ -2008,7 +2008,8 @@ they belong to.
   Emulator Project): an application's messages at its launch,
   FocusStateChanged alone, and OperationModeChanged and
   PerformanceModeChanged only after the mode changes
-  (src/os/horizon/service/am.lisp).
+  (src/os/horizon/service/am.lisp); and `src/core/hle/kernel/kernel.cpp`
+  (ApplicationMemoryBlockSlabHeapSize, 20000, as [AMS]).
 - **[DOCUMENTSASS]** 0xD0GF00D. *DocumentSASS*,
   https://github.com/0xD0GF00D/DocumentSASS, commit
   `dc8fd9da8771b7681d37a5994e6b11e0179b0588`, MIT licence (`LICENSE`).
@@ -7231,6 +7232,13 @@ code is never translated or copied. Cite the file and the commit.
   ImportEsDeviceKey mask), eticket_rsa_kekek_source),
   eticket_rsa_kek_source), was checked equal to a console's keys file's
   eticket_rsa_kek, and that file's eticket_rsa_keypair is d, n, e (210h).
+  Read again at commit `3e8915011e1de89f595462d929c1cc3294470896`
+  (2026-11-13), for facts only:
+  libraries/libmesosphere/include/mesosphere/kern_kernel.hpp
+  (ApplicationMemoryBlockSlabHeapSize, the application's 20000 memory
+  blocks) and source/kern_k_system_resource.cpp (a process with a secure
+  system resource takes its memory blocks from that resource's pages):
+  src/os/horizon/kernel/vmem.lisp's VM-LIMIT.
 
 - **[HEKATE]** CTCaer and contributors. hekate, the Nintendo Switch
   bootloader, and its BDK, https://github.com/CTCaer/hekate, GPL-2.0-only,

@@ -17,11 +17,16 @@
 ;;;; them), a permission (MemoryPermission) and an attribute
 ;;;; (MemoryAttribute). A block ends where the next starts, the last at the
 ;;;; end of the space; from there up QueryMemory says one block that is
-;;;; inaccessible, as the console does. Equal neighbours merge. The table
-;;;; has VM-MAX (8192) blocks, a limit of xspe, not of the console: a change
-;;;; that would need more answers OutOfResource, as the console does when
-;;;; its block slab is empty, and the log says the limit and the change
-;;;; (the first time in a run).
+;;;; inaccessible, as the console does. Equal neighbours merge. The blocks
+;;;; a process may have are the console's ([AMS] at 3e891501,
+;;;; kern_kernel.hpp and kern_k_system_resource.cpp): with no system
+;;;; resource in its NPDM, those of the application's block slab, 20000
+;;;; (ApplicationMemoryBlockSlabHeapSize, Eden's too); with one, the
+;;;; console takes them from the resource's own pages, a count not
+;;;; modelled here, and the table's VM-MAX (65536) blocks, a limit of
+;;;; xspe, are the bound (VM-LIMIT). A change that would need more
+;;;; answers OutOfResource, as the console does when its blocks run out,
+;;;; and the log says the limit and the change (the first time in a run).
 ;;;;
 ;;;; The map is the kernel's record only. The wide space has no
 ;;;; permissions: every byte reads and writes, whatever its block says.
@@ -157,7 +162,8 @@
 
 ;;; ---- the map -----------------------------------------------------------------------------------
 
-(defconstant vm-max 8192)
+(defconstant vm-max 65536)          ; the table's blocks: xspe's bound
+(defconstant vm-app-blocks 20000)   ; the application's block slab ([AMS] ApplicationMemoryBlockSlabHeapSize)
 ;; what vm-change changes: the state, the permission, the attributes of a mask
 (defconstant vm-set-state 1)
 (defconstant vm-set-perm 2)
@@ -187,6 +193,10 @@
   (setf (aref *vm-addr* 0) 0 (aref *vm-state* 0) ms-free (aref *vm-perm* 0) perm-none (aref *vm-attr* 0) 0)
   (setq *vm-count* 1 *vm-code* 0 *vm-stack* 0 *vm-heap* 0 *vm-phys* 0 *vm-said-full* 0)
   nil)
+
+(defun vm-limit ()
+  "the blocks the process may have: the application slab's with no system resource, else the table's"
+  (if (= *npdm-sysres* 0) vm-app-blocks vm-max))
 
 (defun vm-end (i)
   "where block I ends"
@@ -261,13 +271,17 @@
          (need (+ (if (= (aref *vm-addr* (vm-index a)) a) 0 1)
                   (if (or (>= end +as-end+) (= (aref *vm-addr* (vm-index end)) end)) 0 1))))
     (declare (type (unsigned-byte 64) end) (type (unsigned-byte 32) need))
-    (if (> (+ *vm-count* need) vm-max)
+    (if (> (+ *vm-count* need) (vm-limit))
       (progn
         (when (= *vm-said-full* 0)
           (setq *vm-said-full* 1)
-          (say 0 "nx: the memory map has " (udec *vm-count*) " blocks of its " (udec vm-max)
-               " (a limit of xspe, not of the console): a change of " (hex size 1) " bytes at " (hex a 10)
-               " needs " (udec need) " more, OutOfResource"))
+          (if (= *npdm-sysres* 0)
+              (say 0 "nx: the memory map has " (udec *vm-count*) " blocks of its " (udec (vm-limit))
+                   " (the application's block slab, as on the console): a change of " (hex size 1) " bytes at "
+                   (hex a 10) " needs " (udec need) " more, OutOfResource")
+              (say 0 "nx: the memory map has " (udec *vm-count*) " blocks of its " (udec (vm-limit))
+                   " (a limit of xspe, not of the console): a change of " (hex size 1) " bytes at " (hex a 10)
+                   " needs " (udec need) " more, OutOfResource")))
         0)
       (progn
         (vm-split a)
