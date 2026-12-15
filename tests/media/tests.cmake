@@ -81,7 +81,9 @@ if(TARGET FFmpeg::avcodec)
     # media_nvdec_vp9: FFmpeg VP9 0x534e5856 NVDEC patch + media runtime VP9/VP8 decode-order and sample readback
     add_executable(media_nvdec_vp9 ${CMAKE_CURRENT_LIST_DIR}/nvdec_vp9.c
         ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/unix/media.c)
-    add_dependencies(media_nvdec_vp9 ffmpeg_build)
+    if(TARGET ffmpeg_build)
+        add_dependencies(media_nvdec_vp9 ffmpeg_build)
+    endif()
     target_compile_definitions(media_nvdec_vp9 PRIVATE CTIL_PREFIX=${XSPE_PREFIX} CTIL_MEDIA_FFMPEG
         "CTIL_ENV_PREFIX=\"KIT_\"" CTIL_MEDIA_SLICE_THREADS=4)
     target_include_directories(media_nvdec_vp9 PRIVATE ${xspe_ffmpeg_private_include}
@@ -89,6 +91,11 @@ if(TARGET FFmpeg::avcodec)
     target_link_libraries(media_nvdec_vp9 PRIVATE FFmpeg::avcodec FFmpeg::swscale)
     add_test(NAME media_nvdec_vp9 COMMAND media_nvdec_vp9)
 endif()
+# cmake_ffmpeg_deps_cache: cmake/ffmpeg.cmake and this file configure and generate cleanly on an XSPE_DEPS_CACHE hit
+# (no ffmpeg_build target) as well as a miss
+add_test(NAME cmake_ffmpeg_deps_cache
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_deps_cache
+        -DCC=${CMAKE_C_COMPILER} -DGEN=${CMAKE_GENERATOR} -P ${PROJECT_SOURCE_DIR}/tests/cmake/ffmpeg_deps_cache.cmake)
 # the ffmpeg back end's command table (src/hostisa/media/ffmpeg.lisp) read back and priced: each codec's decode
 # from its splits, the conversion by its pixels
 xspe_eval_test(isel_hostisa_media ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
