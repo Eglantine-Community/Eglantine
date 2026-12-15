@@ -7,11 +7,11 @@
 ;;;;   c[0][0..63]  : buffer bindings 0..7 as 64-bit GPU VAs (8 bytes each)
 ;;;;   c[0][64..127]: kernel parameters param(0..15) as 32-bit words
 ;;;; Verification status:
-;;;;   Hardware-verified on RTX 4090 (d3dkmt_nv_grv_hw): k1_i64, k2_fp, k3_div.
-;;;;   UNVERIFIED on live silicon (isa.sm89 simulator only via sm89_grv):
-;;;;     shr64/asr64/and64/or64, srem, funpack-unorm8/fpack-unorm8, atomic-and,
-;;;;     fmin/fmax/fmin2/fmax2/fmin64/fmax64, f2h/h2f, d2f, fmul64,
-;;;;     ffloor/ftrunc/fround/ffract, d2u/u64-to-d/d2i64/i64-to-f/f2i64/f2u64.
+;;;;   Hardware-verified on RTX 4090 (d3dkmt_nv_grv_hw): k1_i64, k2_fp, k3_div, k4_ext
+;;;;     (int32/int64 incl. shr64/asr64/and64/or64, srem, funpack-unorm8/fpack-unorm8,
+;;;;      atomic-add/or/and, fmin/fmax/fmin2/fmax2/fmin64/fmax64 incl. qNaN & +-0,
+;;;;      f2h/h2f, d2f, fmul64, ffloor/ftrunc/fround/ffract, d2u/u64-to-d/d2i64/i64-to-f/f2i64/f2u64,
+;;;;      and carried-bool divergent theta/gamma).
 ;;;;   Refused (*sm89grv-why*): fdiv64, fsqrt64 (UNVERIFIED multi-op FP64 Newton-Raphson).
 
 (in-package :isel)
@@ -27,7 +27,7 @@
 
 (defparameter *sm89grv-expanded*
   (sm89g-make-expand-table "udiv" "urem" "sdiv" "srem" "udiv64" "urem64" "sdiv64" "srem64"
-                           "funpack-unorm8" "fpack-unorm8")
+                           "fmin64" "fmax64" "funpack-unorm8" "fpack-unorm8")
   "256-entry *GRV-KIND-EXPAND* table for GRV kinds expanded before SM89 lowering.")
 
 (defvar *sm89grv-why* nil "Reason string when SM89GRV-COMPILE refuses a graph.")
@@ -583,14 +583,21 @@
             ((= (aref *grv-kind* snode) (sm89g-k "const"))
              ;; Defer constants until after register-to-register moves!
              (push (list :const dnode snode) work))
+            ((/= (aref *sm89g-pred* dnode) #xFF)
+             (if (/= (aref *sm89g-pred* snode) #xFF)
+                 (when (/= (aref *sm89g-pred* dnode) (aref *sm89g-pred* snode))
+                   (push (list :p2p (aref *sm89g-pred* dnode) (aref *sm89g-pred* snode)) work))
+                 (push (list :r2p (aref *sm89g-pred* dnode) (aref *sm89g-reg* snode)) work)))
+            ((/= (aref *sm89g-pred* snode) #xFF)
+             ;; Predicate source -> GPR bool dst (must precede GPR check so R65535 is never read)
+             (push (list :p2r (aref *sm89g-reg* dnode) (aref *sm89g-pred* snode)) work))
             ((/= (aref *sm89g-reg* dnode) (aref *sm89g-reg* snode))
              (push (list :reg (aref *sm89g-reg* dnode) (aref *sm89g-reg* snode) (sm89g-wide-p dnode))
-                   work))
-            ((and (sm89g-bool-p dnode) (/= (aref *sm89g-pred* snode) #xFF))
-             ;; Predicate source -> GPR bool dst
-             (push (list :p2r (aref *sm89g-reg* dnode) (aref *sm89g-pred* snode)) work))))))
+                   work))))))
     (let ((reg-moves (remove-if-not (lambda (m) (eq (car m) :reg)) work))
-          (other-moves (remove-if (lambda (m) (eq (car m) :reg)) work)))
+          (pred-moves (remove-if-not (lambda (m) (member (car m) '(:p2p :r2p))) work))
+          (p2r-moves (remove-if-not (lambda (m) (eq (car m) :p2r)) work))
+          (const-moves (remove-if-not (lambda (m) (eq (car m) :const)) work)))
       (flet ((copy-slot (dst src wide-p)
                (sm89g-mov-r dst src)
                (when wide-p (sm89g-mov-r (+ dst 1) (+ src 1)))))
@@ -614,21 +621,38 @@
                   (copy-slot 0 d w)
                   (dolist (o reg-moves)
                     (when (= (third o) d) (setf (third o) 0))))))))
-      (dolist (m other-moves)
-        (ecase (car m)
-          (:p2r (sm89g-store-bool-gpr (second m) (third m)))
-          (:const
-           (let ((dn (second m)) (sn (third m)))
-             (cond
-               ((sm89g-wide-p dn)
-                (let ((v (grv-imm64-of sn)) (dr (aref *sm89g-reg* dn)))
-                  (sm89g-mov-i dr (wrap 32 v))
-                  (sm89g-mov-i (+ dr 1) (wrap 32 (ash v -32)))))
-               ((sm89g-bool-p dn)
-                (if (/= (aref *sm89g-pred* dn) #xFF)
-                    (sm89g-isetp (aref *sm89g-pred* dn) (if (/= (grv-imm-of sn) 0) 2 5) 0 +sm89g-rz+ +sm89g-rz+)
-                    (sm89g-mov-i (aref *sm89g-reg* dn) (if (/= (grv-imm-of sn) 0) 1 0))))
-               (t (sm89g-mov-i (aref *sm89g-reg* dn) (grv-imm-of sn)))))))))))
+      (dolist (m p2r-moves)
+        (sm89g-store-bool-gpr (second m) (third m)))
+      (let ((p2p-moves (remove-if-not (lambda (m) (eq (car m) :p2p)) pred-moves))
+            (r2p-moves (remove-if-not (lambda (m) (eq (car m) :r2p)) pred-moves)))
+        (loop while p2p-moves do
+          (let ((ready (find-if (lambda (m)
+                                  (not (find-if (lambda (o) (and (not (eq o m)) (= (third o) (second m))))
+                                                p2p-moves)))
+                                p2p-moves)))
+            (if ready
+                (progn
+                  (sm89g-plop3 (second ready) +sm89g-pt+ +sm89g-pt+ (third ready) #xF0)
+                  (setq p2p-moves (remove ready p2p-moves :test #'eq)))
+                (let* ((m (first p2p-moves))
+                       (d (second m)))
+                  (sm89g-plop3 +sm89g-p0+ +sm89g-pt+ +sm89g-pt+ d #xF0)
+                  (dolist (o p2p-moves)
+                    (when (= (third o) d) (setf (third o) +sm89g-p0+)))))))
+        (dolist (m r2p-moves)
+          (sm89g-isetp (second m) 5 0 (third m) +sm89g-rz+)))
+      (dolist (m const-moves)
+        (let ((dn (second m)) (sn (third m)))
+          (cond
+            ((sm89g-wide-p dn)
+             (let ((v (grv-imm64-of sn)) (dr (aref *sm89g-reg* dn)))
+               (sm89g-mov-i dr (wrap 32 v))
+               (sm89g-mov-i (+ dr 1) (wrap 32 (ash v -32)))))
+            ((sm89g-bool-p dn)
+             (if (/= (aref *sm89g-pred* dn) #xFF)
+                 (sm89g-isetp (aref *sm89g-pred* dn) (if (/= (grv-imm-of sn) 0) 2 5) 0 +sm89g-rz+ +sm89g-rz+)
+                 (sm89g-mov-i (aref *sm89g-reg* dn) (if (/= (grv-imm-of sn) 0) 1 0))))
+            (t (sm89g-mov-i (aref *sm89g-reg* dn) (grv-imm-of sn)))))))))
 
 ;;; ---- Opcode lowering tables (data-driven, zero duplicated variants) --------
 
@@ -1019,7 +1043,8 @@
          (when (< rd 255) (sm89g-touch-gpr rd))
          (sm89g-emit-ctrl (isa.sm89::sm89-enc/atomg-nou how 0 1 0 rv 0 rd 0 +sm89g-pt+)
                           15 0 7 wt)
-         (sm89g-note-wr0 rd)))
+         (sm89g-note-wr0 rd)
+         (setq *sm89g-wr0-pending* 1)))
      t)
     ((string= name "barrier")
      (let ((wt (sm89g-flush-mask)))
@@ -1131,7 +1156,9 @@
           (let ((wtb (sm89g-flush-mask))
                 (idx-back (sm89g-emit-ctrl 0 15 7 7 0))
                 (lbl-exit *sm89g-pc*))
-            (declare (ignore wtb))
+            (when (/= wtb 0)
+              (setf (aref *sm89g-code* idx-back)
+                    (logior (aref *sm89g-code* idx-back) (ash (logand wtb #x3F) 116))))
             (sm89g-patch-bra idx-back lbl-top pcond 0)
             (sm89g-emit-ctrl (isa.sm89::sm89-enc/bsync 0 +sm89g-pt+ bar 0 +sm89g-pt+) 15 7 7 0)
             (sm89g-patch-bssy idx-bssy lbl-exit bar))))

@@ -51,4 +51,6 @@ path-gamma: mask & sdiv eliminated and grvrun matches: 1
 theta-narrow: i in [0,9], out in [1,10], lt16=1 proved: 1
 theta-narrow: mask folded and grvrun matches: 1
 opt-alg64: pow2 mul64/udiv64/urem64 eliminated and grvrun matches: 1
+opt-narrow64: 64->32 narrowing, cmp64, bool, and arith-ref match grvrun: 1
+theta64: 64-bit bounds, non-neg sdiv64/srem64/asr64, LICM, and grvrun match: 1
 [exit 0]
