@@ -212,6 +212,11 @@
                    r))
     (t r)))
 
+(defun machine-peek (address)
+  "the word at ADDRESS (--peek ADDR): the program's memory, for a disassembler"
+  (declare (type u32 address))
+  (wr32 (wrap 64 address)))
+
 (defun machine-status ()
   (say 0 "ok frame " (udec (nx-frames)) " insns " (udec *nx-insns*)))
 
