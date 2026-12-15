@@ -1,0 +1,52 @@
+;; Uxntal's assembler and disassembler (src/isa/uxn/asm.lisp): the opcodes by name against
+;; [UXNTAL7]'s table and its example (ADD2k is #xb8), every opcode's name read back and decoded to
+;; the instruction of the same name, and each rune's bytes, worked out by hand from [UXNASM].
+(in-package :isa.uxn)
+
+(defvar *fails* 0)
+(defun want (what got expected)
+  (format t "~44A ~S~:[  WRONG, want ~S~;~]~%" what got (equal got expected) expected)
+  (unless (equal got expected) (incf *fails*)))
+
+;; [UXNTAL7] "OPCODE LAYOUT"
+(want "ADD2k" (uxn-opcode "ADD2k") #xb8)
+(dolist (c '(("BRK" #x00) ("LIT" #x80) ("LIT2" #xa0)
+             ("LITr" #xc0) ("LIT2r" #xe0) ("INC" #x01) ("SFT" #x1f) ("DEO2kr" #xf7) ("JMP2r" #x6c)))
+  (want (first c) (uxn-opcode (first c)) (second c)))
+(want "ADD2x is no opcode" (uxn-opcode "ADD2x") nil)
+;; JCI JMI JSI are the runes ? ! and a bare label's, not words ([UXNASM] findopcode)
+(want "JCI JMI JSI by name" (mapcar #'uxn-opcode '("JCI" "JMI" "JSI")) '(nil nil nil))
+(want "#x20 #x40 #x60 named" (mapcar #'uxn-op-name '(#x20 #x40 #x60)) '("JCI" "JMI" "JSI"))
+;; every opcode: its name read back, and decoded to the instruction of that name
+(let ((bad 0))
+  (dotimes (op 256)
+    (let* ((name (uxn-op-name op)) (insn (find (uxn-decode op) (isa-insn-list 'uxn) :key #'insn-index)))
+      (unless (and (if (member op '(#x20 #x40 #x60)) t (= (uxn-opcode name) op))
+                   (string= (first (insn-asm insn)) name))
+        (format t "  opcode ~2,'0x: ~A, decoded ~A~%" op name (first (insn-asm insn)))
+        (incf bad))))
+  (want "the 256 opcodes named and decoded" bad 0))
+
+(defun bytes (text) (coerce (uxn-assemble text) 'list))
+(want "#12 #3456" (bytes "#12 #3456") '(#x80 #x12 #xa0 #x34 #x56))
+(want "raw 12 3456 \"ab" (bytes "12 3456 \"ab") '(#x12 #x34 #x56 #x61 #x62))
+(want ";l .l ,l, l at #0107" (bytes ";l .l ,l @l") '(#xa0 #x01 #x07 #x80 #x07 #x80 #xff))
+(want "=l -l _l, l at #0104" (bytes "=l -l _l @l") '(#x01 #x04 #x04 #xff))
+(want "?l !l l: short distances" (bytes "?l !l l @l #01") '(#x20 #x00 #x06 #x40 #x00 #x03 #x60 #x00 #x00 #x80 #x01))
+(want "a jump back" (bytes "@l !l") '(#x40 #xff #xfd))
+(want "|0200 $1 and a trailing zero dropped" (bytes "#01 |0104 #02 $1 #03 00")
+      '(#x80 #x01 #x00 #x00 #x80 #x02 #x00 #x80 #x03))
+(want "scopes: @a &x, /x and a/x" (bytes "@a &x ;&x ;/x ;a/x") '(#xa0 #x01 #x00 #xa0 #x01 #x00 #xa0 #x01 #x00))
+(want "a macro and a comment" (bytes "%m { #01 ( c ( d ) ) ADD } m m") '(#x80 #x01 #x18 #x80 #x01 #x18))
+(want "[ ] are nothing" (bytes "[ LIT 01 ]") '(#x80 #x01))
+(want "?{ } !{ } { }" (bytes "?{ 01 } !{ 02 } { 03 }") '(#x20 #x00 #x01 #x01 #x40 #x00 #x01 #x02 #x60 #x00 #x01 #x03))
+(dolist (bad '("#123" ",far $100 @far" "@x @x" "|0080 #01" "nolabel" "( open"))
+  (want (format nil "refused: ~A" bad)
+        (multiple-value-bind (rom msg) (uxn-try-assemble (format nil "#01 ~A" bad))
+          (and rom (list :assembled msg)))
+        nil)
+  (format t "  ~A~%" (nth-value 1 (uxn-try-assemble (format nil "#01 ~A" bad)))))
+;; the disassembler
+(dolist (l (uxn-disassemble (uxn-assemble "@main #1234 ;main JSR2 BRK") :labels '(("main" . #x100))))
+  (format t "  ~A~%" l))
+(format t "~D wrong~%" *fails*)

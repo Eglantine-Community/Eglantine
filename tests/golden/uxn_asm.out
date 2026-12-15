@@ -1,0 +1,43 @@
+ADD2k                                        184
+BRK                                          0
+LIT                                          128
+LIT2                                         160
+LITr                                         192
+LIT2r                                        224
+INC                                          1
+SFT                                          31
+DEO2kr                                       247
+JMP2r                                        108
+ADD2x is no opcode                           NIL
+JCI JMI JSI by name                          (NIL NIL NIL)
+#x20 #x40 #x60 named                         ("JCI" "JMI" "JSI")
+the 256 opcodes named and decoded            0
+#12 #3456                                    (128 18 160 52 86)
+raw 12 3456 "ab                              (18 52 86 97 98)
+;l .l ,l, l at #0107                         (160 1 7 128 7 128 255)
+=l -l _l, l at #0104                         (1 4 4 255)
+?l !l l: short distances                     (32 0 6 64 0 3 96 0 0 128 1)
+a jump back                                  (64 255 253)
+|0200 $1 and a trailing zero dropped         (128 1 0 0 128 2 0 128 3)
+scopes: @a &x, /x and a/x                    (160 1 0 160 1 0 160 1 0)
+a macro and a comment                        (128 1 24 128 1 24)
+[ ] are nothing                              (128 1)
+?{ } !{ } { }                                (32 0 1 1 64 0 1 2 96 0 1 3)
+refused: #123                                NIL
+  Hexadecimal invalid: #123 in @on-reset, <text>:1
+refused: ,far $100 @far                      NIL
+  Reference too far: far (,far), <text>:1
+refused: @x @x                               NIL
+  Label duplicate: @x in @x, <text>:1
+refused: |0080 #01                           NIL
+  Writing zero-page: #01 in @on-reset, <text>:1
+refused: nolabel                             NIL
+  Label unknown: nolabel (nolabel), <text>:1
+refused: ( open                              NIL
+  Comment incomplete: ( in @on-reset, <text>:1
+  @main
+  0100  A0 12 34  LIT2 12 34
+  0103  A0 01 00  LIT2 01 00
+  0106  2E        JSR2
+0 wrong
+[exit 0]

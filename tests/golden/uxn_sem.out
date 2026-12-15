@@ -1,0 +1,68 @@
+#ff INC                                              00
+#ff #03 ADD                                          02
+#01 #03 SUB                                          FE
+#11 #11 MUL                                          21
+#08 #09 DIV                                          00
+#06 #fe DIV                                          00
+#ff #03 SFT                                          1F
+#ff #20 SFT                                          FC
+#ff #23 SFT                                          7C
+#87 DUP #03 SFT2 NIP                                 F0
+#87 DUP #20 SFT2 POP                                 1E
+#04 #09 GTHk JMP SWP POP                             09
+#09 #04 GTHk JMP SWP POP                             09
+#01 #02 POP                                          01
+#01 #02 POPk                                         01 02
+#01 #02 NIP                                          02
+#01 #02 NIPk                                         01 02 02
+#01 #02 SWP                                          02 01
+#01 #02 SWPk                                         01 02 02 01
+#01 #02 #03 ROT                                      02 03 01
+#01 #02 #03 ROTk                                     01 02 03 02 03 01
+#01 DUP                                              01 01
+#01 #02 OVR                                          01 02 01
+#1234 #5678 SWP2                                     56 78 12 34
+#1234 #5678 #9abc ROT2                               56 78 9A BC 12 34
+#1234 #5678 OVR2k                                    12 34 56 78 12 34 56 78 12 34
+#ffff INC2                                           00 00
+#00ff INC2                                           01 00
+#1234 #1234 EQU2 #1234 #1235 NEQ2                    01 01
+#0100 #00ff GTH2 #0100 #00ff LTH2                    01 00
+#ff #00 GTH #80 #7f LTH                              01 00
+#fffe #0003 ADD2 #0001 #0003 SUB2                    00 01 FF FE
+#0101 #0101 MUL2 #ffff #0002 MUL2                    02 01 FF FE
+#1234 #0000 DIV2 #ffff #0010 DIV2                    00 00 0F FF
+#f0f0 #ff00 AND2 #f0f0 #0f00 ORA2 #f0f0 #ff00 EOR2   F0 00 FF F0 0F F0
+#8001 #0f SFT2 #8001 #f0 SFT2 #1234 #44 SFT2         00 01 80 00 12 30
+LIT2r 0102 ADDr: rst                                 03
+#12 STH #34 #56 STH2 LITr 78 STHr: wst               78
+  rst                                                12 34 56
+#02 JMP #aa #bb #cc                                  BB CC
+,&t JMP #aa &t #bb                                   BB
+;&t JMP2 #aa &t #bb                                  BB
+#01 ,&t JCN #aa &t #00 ,&u JCN #cc &u                CC
+#01 ;&t JCN2 #aa &t #bb                              BB
+;f JSR2 #aa BRK @f #bb JMP2r                         BB AA
+,f JSR #aa BRK @f STH2r: the address after JSR       01 03
+LIT2r =f JSR2r: the target from rst, the address to wst 01 04 BB
+#01 ?{ #aa } #00 ?{ #bb } #cc                        BB CC
+!{ #aa } #bb                                         BB
+{ #aa }: JSI's return address on rst                 01 03
+fn #01 BRK @fn #02 JMP2r                             02 01
+#1234 #10 STZ2 #10 LDZ #11 LDZ #10 LDZ2              12 34 12 34
+#abcd #ff STZ2 #ff LDZ #00 LDZ #ff LDZ2              AB CD AB CD
+#abcd #ffff STA2 #ffff LDA #0000 LDA                 AB CD
+#beef ;&d STA2 ;&d LDA2k BRK &d $2                   01 0C BE EF
+#77 ,&d STR ,&d LDR BRK &d $1                        77
+#2211 ,&d STR2 ,&d LDR2 BRK &d $2                    22 11
+#10 LDZk                                             10 00
+#41 #18 DEO: the port and the byte                   18 41
+#1234 #ff DEO2: one effect, at #00                   (0 52)
+#1234 #ff DEO2 #ff DEI2: wraps the page              12 34
+#1234 #22 DEO2 #22 DEI2 #23 DEI                      12 34 34
+POP on an empty stack: the pointer at #ff            FF
+a loop of 255 turns, then #aa                        AA
+#01 BRK #02: the pc at BRK                           01 02
+  and the run's instructions                         02
+0 wrong
+[exit 0]

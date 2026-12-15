@@ -65,6 +65,7 @@
   * [The flattened devicetree (src/lib/fdt, tools/fdt)](#the-flattened-devicetree-srclibfdt-toolsfdt)
   * [Vintage PC sound (src/core/audfm.lisp, src/dev/bus/isa, src/dev/audio/opl, src/dev/audio/sb16, src/dev/audio/gus)](#vintage-pc-sound-srccoreaudfmlisp-srcdevbusisa-srcdevaudioopl-srcdevaudiosb16-srcdevaudiogus)
   * [SUBLEQ (src/isa/subleq, src/sys/subleq, src/isel/sq.lisp)](#subleq-srcisasubleq-srcsyssubleq-srciselsqlisp)
+  * [Uxn and Varvara (src/isa/uxn, src/sys/varvara, src/isel/uxn.lisp)](#uxn-and-varvara-srcisauxn-srcsysvarvara-srciseluxnlisp)
   * [Malbolge (src/isa/malbolge)](#malbolge-srcisamalbolge)
   * [brainfuck (src/isa/bf)](#brainfuck-srcisabf)
   * [Google TPU v1 (src/isa/tpu)](#google-tpu-v1-srcisatpu)
@@ -5082,6 +5083,30 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   SBN): Mem[b] = Mem[b] - Mem[a]; if Mem[b] < 0 goto c; after Gilreath and
   Laplante, *Computer Architecture: A Minimalist Perspective* (2003)
   *(unverified: the book is not at hand)*. The model sn32.
+
+### Uxn and Varvara (src/isa/uxn, src/sys/varvara, src/isel/uxn.lisp)
+
+- **[UXNTAL7]** D. Lu Linvega and others, *uxntal(7), Uxntal Reference
+  Guide*, version 1.0 of 12 Aug 2026, the file doc/man/uxntal.7 of uxn11 at
+  commit a708dc55300909bbb742dff292179c4de174fc01
+  (https://git.sr.ht/~rabbits/uxn11), MIT licence. The machine, the opcode
+  layout, the modes and each instruction's stack effect (src/isa/uxn/sem.lisp,
+  test uxn_sem).
+- **[UXN11]** D. Lu Linvega, A. Alderwick, A. Richards, E. Åsheim, S. S.
+  Haflínudóttir, *uxn11*, src/uxn11.c at commit
+  a708dc55300909bbb742dff292179c4de174fc01 of 2026-11-17, MIT licence. Read
+  for facts: the order of an instruction's reads and writes, the wraps, the
+  devices' ports (src/sys/varvara). Its etc/tests/*.tal (opctest.tal and the
+  device tests) are fetched to ~/.cache/uxn by tests/isa/uxn/fetch.sh, not
+  committed (test uxn_opctest).
+- **[UXNASM]** D. Lu Linvega, A. Alderwick, *uxnasm.c* ("Uxnasm - Uxntal
+  Assembler, 15 Jan 2025"), archive/uxnasm.c of https://git.sr.ht/~rabbits/uxn
+  at commit e2ba3392804262c14bab8172f994be23ce2f96aa, MIT licence. The
+  syntax of src/isa/uxn/asm.lisp: the runes, the scopes, the lambdas, the
+  distances of the relative references.
+- **[VARVARA]** *Varvara*, https://wiki.xxiivv.com/site/varvara.html, read on
+  2026-12-15 (its changelog's newest entry "79K"). The devices and their
+  ports (src/sys/varvara).
 
 ### Malbolge (src/isa/malbolge)
 
