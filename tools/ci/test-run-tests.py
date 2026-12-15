@@ -32,6 +32,9 @@ add_test(NAME t_golden COMMAND ${CMAKE_COMMAND} -DGOT=${CMAKE_SOURCE_DIR}/b.txt
     -DEXPECTED=${CMAKE_SOURCE_DIR}/golden/t_golden.out -DACCEPT=${XSPE_ACCEPT} -P ${CMAKE_SOURCE_DIR}/golden.cmake)
 set_tests_properties(t_golden PROPERTIES LABELS golden)
 add_test(NAME t_made COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_BINARY_DIR}/made.txt -P ${CMAKE_SOURCE_DIR}/pass.cmake)
+add_test(NAME t_serial1 COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/a.txt -P ${CMAKE_SOURCE_DIR}/pass.cmake)
+add_test(NAME t_serial2 COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/fail.cmake)
+set_tests_properties(t_serial1 t_serial2 PROPERTIES RUN_SERIAL ON LABELS serial)
 ''',
     'pass.cmake': 'file(READ ${IN} t)\nmessage("read: ${t}")\n',
     'fail.cmake': 'message(FATAL_ERROR "this test fails")\n',
@@ -120,6 +123,9 @@ def main():
         rc, out = tool(build, 't_made', 't_pass')
         case('built, then run', rc, out, 0, '--target', '2 of 2 passed')
 
+        rc, out = tool(build, '-L', 'serial')
+        case('RUN_SERIAL tests, each in a ctest of its own', rc, out, 1, 'with RUN_SERIAL, each in a ctest of its own',
+             "-R '^(t_serial1)$'", "-R '^(t_serial2)$'", 'did not pass: t_serial2', absent=("-R '^(t_serial1|t_serial2)$'",))
         rc, out = tool(build, '-L', 'golden')
         case('a stale golden', rc, out, 1, 'did not pass: t_golden')
         rc, out = tool(build, '--accept', '-L', 'golden')
@@ -139,7 +145,7 @@ def main():
         write(repo, 'a.txt', 'a2\n')
         sh('git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'two')
         rc, out = tool(build, '--dry-run', 'HEAD~1..HEAD')
-        case('a range', rc, out, 0, '1 test(s): t_pass', absent=('t_fail', 't_golden'))
+        case('a range', rc, out, 0, '2 test(s): t_pass t_serial1', absent=('t_fail', 't_golden'))
     if bad == 0:
         print('test-run-tests: OK')
     return 1 if bad else 0

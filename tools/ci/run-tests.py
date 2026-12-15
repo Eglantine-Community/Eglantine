@@ -20,7 +20,8 @@ A selection is required: there is no form that runs the whole suite. Each step p
 targets the selected tests read are built (affected-tests.py's map of what each test reads; the whole build when a
 test reads a file it cannot place). Python 3, on Linux, the BSDs, macOS and Windows: it calls cmake, ctest, ninja
 and git and no shell. Exit 0 when each selected test passed, 1 when one did not, 2 when refused."""
-import argparse, importlib.util, json, os, re, shlex, subprocess, sys
+import argparse, concurrent.futures, importlib.util, json, os, re, shlex, signal, subprocess, sys
+import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True  # the source tree stays as it is
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -123,16 +124,44 @@ def from_range(tree, rng, a):
 
 
 def run(tree, names, a, wrap):
-    """ctest on NAMES, named one by one; the names that did not pass"""
-    failed_log = os.path.join(tree.build, 'Testing', 'Temporary', 'LastTestsFailed.log')
-    if os.path.exists(failed_log):
-        os.remove(failed_log)
-    call([tree.ctest, '--test-dir', tree.build, '-R', at.ctest_regex(names), '-j', str(a.jobs),
-          '--timeout', str(a.timeout), '--output-on-failure'], wrap, check=False)
-    if not os.path.exists(failed_log):
-        return []
-    return [line.split(':', 1)[1].strip() for line in open(failed_log, encoding='utf-8', errors='replace')
-            if ':' in line]
+    """ctest on NAMES, named one by one; the names that did not pass. The tests with RUN_SERIAL (ctest runs each
+    alone, every other CPU idle: the GPU's) each get a ctest of their own, up to -j of them side by side, beside
+    the ctest of the others: they share the GPU as correctness tests do. Each ctest writes its own JUnit file, so
+    no run reads another's results"""
+    listed = json.loads(call([tree.ctest, '--test-dir', tree.build, '--show-only=json-v1', '-R',
+                              at.ctest_regex(names)], capture=True).stdout).get('tests', [])
+    serial = sorted(t['name'] for t in listed if t['name'] in names and any(
+        p['name'] == 'RUN_SERIAL' and p['value'] for p in t.get('properties', [])))
+    plain = [n for n in names if n not in serial]
+    out = os.path.join(tree.build, 'Testing', 'run-tests')
+    os.makedirs(out, exist_ok=True)
+
+    def one(group, tag):
+        junit = os.path.join(out, tag + '.xml')
+        if os.path.exists(junit):
+            os.remove(junit)
+        r = call([tree.ctest, '--test-dir', tree.build, '-R', at.ctest_regex(group), '-j',
+                  str(a.jobs if tag == 'plain' else 1), '--timeout', str(a.timeout), '--output-on-failure',
+                  '--output-junit', junit], wrap, check=False)
+        if not os.path.exists(junit):
+            return list(group) if r.returncode else []
+        bad = []
+        for case in ET.parse(junit).getroot().iter('testcase'):
+            if case.get('name') in group and (case.find('failure') is not None or case.get('status') == 'fail'
+                                              or case.find('error') is not None):
+                bad.append(case.get('name'))
+        return bad if (bad or r.returncode == 0) else [n for n in group]
+
+    if serial:
+        say('%d test(s) with RUN_SERIAL, each in a ctest of its own (up to %d at once): %s'
+            % (len(serial), a.jobs, ' '.join(serial)))
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1 + min(a.jobs, len(serial))) as pool:
+        jobs = ([pool.submit(one, plain, 'plain')] if plain else []) + \
+               [pool.submit(one, [n], 'serial-' + n) for n in serial]
+        for j in jobs:
+            failed += j.result()
+    return sorted(set(failed))
 
 
 def configure(tree, accept, wrap):
@@ -145,7 +174,13 @@ def changed(tree):
     return {line[3:] for line in r.stdout.splitlines() if line.strip()}
 
 
+def stop(signum, frame):
+    """SIGTERM as an interrupt, so that --accept configures the tree back to XSPE_ACCEPT=OFF"""
+    raise KeyboardInterrupt
+
+
 def main(argv):
+    signal.signal(signal.SIGTERM, stop)
     ap = argparse.ArgumentParser(prog='run-tests.py', description=__doc__.split('\n\n')[0])
     ap.add_argument('--build', required=True, help='a configured build tree')
     ap.add_argument('-R', dest='regex', help='the tests whose name matches (ctest -R)')
@@ -212,6 +247,9 @@ def main(argv):
     except Refused as e:
         print('run-tests: refused: %s' % e, file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print('run-tests: stopped', file=sys.stderr)
+        return 130
 
 
 if __name__ == '__main__':

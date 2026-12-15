@@ -68,6 +68,10 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
   `--local-cache`.
 * `--accept` configures `-DXSPE_ACCEPT=ON`, runs the selection, configures back to `OFF` (also when the run stops),
   lists the files the run wrote, and runs the selection again as the check.
+* A test with `RUN_SERIAL` (the GPU's: ctest runs each alone and leaves the other CPUs idle) gets a ctest of its
+  own, up to `-j` of them side by side beside the ctest of the others; each ctest writes its own JUnit file under
+  `<build>/Testing/run-tests/`, so no run reads another's results.
+* SIGTERM stops it as an interrupt does: `--accept` still configures the tree back to `OFF`.
 * `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD (a machine
   lock); `-j` and `--timeout` go to the build and ctest.
 
