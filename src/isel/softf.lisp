@@ -197,6 +197,36 @@
                        (t (cons (sub (car x)) (sub (cdr x)))))))
         (apply (eval `(function (lambda ,vars (declare (ignorable ,@vars)) ,(sub raw)))) vals))))
 
+  (defun softf-free-vars (x)
+    "the symbols expression X reads as variables and nothing global binds, at least: a tile's body that reads the
+     machine's state (a control slot such as NPC) names one. It may name more (a LET's own variables): a caller
+     binds them all from outside, where a LET inside still shadows its own"
+    (cond ((symbolp x) (if (or (null x) (eq x t) (keywordp x) (boundp x)) nil (list x)))
+          ((atom x) nil)
+          ((eq (car x) 'quote) nil)
+          (t (mapcan #'softf-free-vars (cdr x)))))
+
+  (defun softf-reads-slot-p (x)
+    "does expression X read a slot of the machine's state ((:slot NAME), a control slot such as NPC)"
+    (and (consp x) (not (eq (car x) 'quote))
+         (or (eq (car x) :slot) (some #'softf-reads-slot-p (cdr x)) (softf-reads-slot-p (car x)))))
+
+  (defun softf-probe-tile-plan (plan host)
+    "PLAN's value when it does not depend on the machine's state, else :state. A probe for a tile that makes a
+     constant (SOFTF-FIND-ZERO-PLAN and the others) asks a plan with no register operand: it is evaluated twice,
+     its free variables bound to one sentinel and then to another, and a value that moves with them reads state;
+     a plan that reads a slot of the state, (:slot NAME), is not evaluated at all"
+    (let* ((raw (plan-expr plan (host-plan-tiles host) (host-entry host :operand)))
+           (free (remove-duplicates (softf-free-vars raw))))
+      (cond
+        ((softf-reads-slot-p raw) :state)
+        ((null free)
+         (softf-eval-tile-plan plan host))
+        (t
+         (let ((a (softf-eval-tile-plan plan host (mapcar (lambda (v) (cons v #x5A5A5A5A5A5A5A5)) free)))
+               (b (softf-eval-tile-plan plan host (mapcar (lambda (v) (cons v #x3C3C3C3C3C3C3C3)) free))))
+           (if (eql a b) a :state))))))
+
   (defun softf-subst-plan (plan alist)
     "replace (:leaf (:reg sym)) leaves in PLAN according to ALIST ((sym . replacement-plan) ...)"
     (cond ((null plan) nil)
@@ -220,7 +250,7 @@
                        (every (lambda (k) (and (consp k) (eq (car k) :field))) (getf tl :okinds)))
               (let ((cand (list* :op (getf tl :op) :i64 (getf tl :okinds)
                                  (mapcar (lambda (k) (declare (ignore k)) '(:leaf 0)) (getf tl :okinds)))))
-                (when (eql (softf-eval-tile-plan cand host) 0)
+                (when (eql (softf-probe-tile-plan cand host) 0)
                   (return cand))))))))
 
   (defun softf-find-small-imm-tile (host w zero-plan)
@@ -248,7 +278,7 @@
                     (let* ((hi (1- (ash 1 bits)))
                            (mid (ash 1 (1- bits)))
                            (samples (list 0 1 7 mid (1- mid) hi)))
-                      (when (every (lambda (v) (eql (softf-eval-tile-plan (funcall make-cand v) host) v)) samples)
+                      (when (every (lambda (v) (eql (softf-probe-tile-plan (funcall make-cand v) host) v)) samples)
                         (setq best (list tl rpos fpos bits) best-bits bits))))))))))))
 
   (defun softf-find-top-mask-tile (host w)
@@ -263,7 +293,7 @@
           (let ((ok (every (lambda (k)
                              (let ((cand (list :op (getf tl :op) :i64 okinds (list :leaf k)))
                                    (want (ash (1- (ash 1 k)) (- w k))))
-                               (eql (softf-eval-tile-plan cand host) want)))
+                               (eql (softf-probe-tile-plan cand host) want)))
                            (list 0 1 8 23 32 (1- w) w))))
             (when ok (return tl)))))))
 
@@ -279,7 +309,7 @@
           (let ((ok (every (lambda (v)
                              (let ((cand (list :op (getf tl :op) :i64 okinds (list :leaf v)))
                                    (want (ldb (byte w 0) (ash v 12))))
-                               (eql (softf-eval-tile-plan cand host) want)))
+                               (eql (softf-probe-tile-plan cand host) want)))
                            (list 0 1 #x3F800 #x7F800 #x7FFFF))))
             (when ok (return tl)))))))
 

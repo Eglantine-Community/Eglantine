@@ -166,4 +166,8 @@
                 (fadd :f32 :rne (fmul :f32 :rne #x3F800001 #x3F800001) #xBF800002)
                 r-fma2 r-ma2)
         (format t "  host tiles used (ffma): ~{~(~A~)~^ ~}~%"
-                (sort (mapcar #'symbol-name (softf-plan-ops fma-p)) #'string<))))))
+                ;; an op is a tile's name, or a compound form of one, (:zero sx-bk j 0): its form and its tile
+                (sort (mapcar (lambda (o) (if (symbolp o) (symbol-name o)
+                                              (format nil "~A:~A" (symbol-name (car o)) (symbol-name (second o)))))
+                              (softf-plan-ops fma-p))
+                      #'string<))))))
