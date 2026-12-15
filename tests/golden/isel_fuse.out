@@ -1,4 +1,3 @@
-fuse diff (C vs Lisp): 50 dags; 0 dem diffs, 0 range diffs
 fuse cover imad tree: 1 (absorbed T)
 fuse cover imad shared: 3 (unabsorbed T)
 fuse cover lut3 cone: 1 (absorbed T)

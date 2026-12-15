@@ -1,17 +1,17 @@
-SPU -> A64 native emitters: 179 of 194 instructions
+SPU -> A64 native emitters: 185 of 194 instructions
 PPU -> A64 native emitters: 276 of 377 instructions (VMX sample 13/13)
-SPU -> A64 emitter decode check: 179/179 valid (max 732 bytes/insn)
-SPU diff alu-carry: 18 SPU insns -> 544 A64 bytes (104 A64 steps, 10 V-aliases): bit-exact
-SPU diff bitwise-gather: 22 SPU insns -> 976 A64 bytes (213 A64 steps, 4 V-aliases): bit-exact
-SPU diff mul-mac: 11 SPU insns -> 416 A64 bytes (85 A64 steps, 4 V-aliases): bit-exact
-SPU diff shifts-rot-pool: 26 SPU insns -> 944 A64 bytes (140 A64 steps, 7 V-aliases): bit-exact
+SPU -> A64 emitter decode check: 185/185 valid (max 1016 bytes/insn)
+SPU diff alu-carry: 18 SPU insns -> 528 A64 bytes (101 A64 steps, 10 V-aliases): bit-exact
+SPU diff bitwise-gather: 22 SPU insns -> 976 A64 bytes (212 A64 steps, 4 V-aliases): bit-exact
+SPU diff mul-mac: 11 SPU insns -> 416 A64 bytes (83 A64 steps, 4 V-aliases): bit-exact
+SPU diff shifts-rot-pool: 26 SPU insns -> 928 A64 bytes (137 A64 steps, 7 V-aliases): bit-exact
 SPU diff compares: 18 SPU insns -> 352 A64 bytes (81 A64 steps, 2 V-aliases): bit-exact
 SPU diff local-store: 8 SPU insns -> 1060 A64 bytes (174 A64 steps, 2 V-aliases): bit-exact
 SPU diff branch-taken: 2 SPU insns -> 176 A64 bytes (32 A64 steps, 0 V-aliases): bit-exact
 SPU diff halt-triggered: 1 SPU insns -> 196 A64 bytes (42 A64 steps, 0 V-aliases): bit-exact
-SPU diff hot-valias: 12 SPU insns -> 220 A64 bytes (48 A64 steps, 3 V-aliases): bit-exact
+SPU diff hot-valias: 12 SPU insns -> 216 A64 bytes (47 A64 steps, 3 V-aliases): bit-exact
 SPU diff qshifts: 9 SPU insns -> 624 A64 bytes (121 A64 steps, 3 V-aliases): bit-exact
-SPU diff sp-float: 10 SPU insns -> 5168 A64 bytes (1175 A64 steps, 3 V-aliases): bit-exact
+SPU diff sp-float: 10 SPU insns -> 3856 A64 bytes (833 A64 steps, 3 V-aliases): bit-exact
 PPU diff vmx-fp-scalar: 20 PPU insns -> 528 A64 bytes (120 A64 steps): bit-exact
 PPU diff int-fsel-vmxfp: 31 PPU insns -> 3632 A64 bytes (695 A64 steps): bit-exact
 failures: 0

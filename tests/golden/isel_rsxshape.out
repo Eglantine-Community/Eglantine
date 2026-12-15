@@ -1,17 +1,17 @@
 flr, add: R2.x = (FADD :F32 :RNE R0.X (LOGXOR (FROUND-INT :F32 :RDN R0.X) 2147483648))
-  cover cost 16006 ops ((GLSL "Floor") "OpFSub")
+  cover cost 13924 ops ((GLSL "Floor") "OpFSub")
 frc: R2.x = (FSUB :F32 :RNE R0.X (FROUND-INT :F32 :RDN R0.X))
-  cover cost 16006 ops ((GLSL "Floor") "OpFSub")
+  cover cost 13924 ops ((GLSL "Floor") "OpFSub")
 the same host operations: yes
 64 random R0: 0 lanes differ from the interpreter
 x + floor(x) as x - floor(x): refused, at x 80000000
 a + -b = a - b for any a, b (every pair of special values): holds
 
 subTexelPrecisionBits of this build: 4, so its bilinear shape: none (taken from 8 bits only)
-the hand-filtering program without the shape: R0.x to R0.w each cost 682600, samples 4, other operations 114
-with the 8-bit shape: R0.x to R0.w each cost 28500, samples 1, other operations 0
-taps on corners: R0.x to R0.w each cost 650552, samples 4, other operations 106
-a step of 1/12 on a 13-texel row: R0.x to R0.w each cost 682600, samples 4, other operations 114
+the hand-filtering program without the shape: R0.x to R0.w each cost 649240, samples 4, other operations 114
+with the 8-bit shape: R0.x to R0.w each cost 27490, samples 1, other operations 0
+taps on corners: R0.x to R0.w each cost 617208, samples 4, other operations 106
+a step of 1/12 on a 13-texel row: R0.x to R0.w each cost 649240, samples 4, other operations 114
   its pattern matches; the shape is refused
 8-bit weights, 1000 cases: the largest difference 0.51 steps; every case within 2^-8 of its taps' range
 4-bit weights, 1000 cases: the largest difference 8.22 steps; beyond 2^-8 of its taps' range first on 7x11 texels at u 3F81B800 v 3F8CC800, lane 0: by hand 3F070835, linear 3F04C8C9

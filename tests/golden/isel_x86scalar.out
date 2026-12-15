@@ -248,8 +248,8 @@ every feature: 248 scalar float tiles, 180 of them EVEX
   vfnmsub231ss.xmm.xmm.xmm.ru-sae :f32 (:f32 :f32 :f32) finite (ffma :f32 :rup (fneg :f32 src2) src3 (fneg :f32 dest))
   vfnmsub231ss.xmm.xmm.xmm.rz-sae :f32 (:f32 :f32 :f32) finite (ffma :f32 :rtz (fneg :f32 src2) src3 (fneg :f32 dest))
 on general registers: 248 tiles, 248 in the scalar tiles
-  (:xmm vaddsd.xmm.xmm.xmm.rz-sae) (if (fnan-p :f64 src1) (fquiet :f64 src1) (if (fnan-p :f64 src2) (fquiet :f64 src2) (if (if (finf-p :f64 src1) (if (finf-p :f64 src2) (/= (fsign :f64 src1) (fsign :f64 src2)) nil) nil) 18444492273895866368 (fadd :f64 :rtz src1 src2)))) widths (64 64) result 64, 3513 units (504 the form alone)
-  (:xmm vcvtsi2ss.xmm.xmm.r32.rn-sae) (int-to-f :f32 :rne (sext 32 src2)) widths (nil) result 32, 2008 units (1005 the form alone)
+  (:xmm vaddsd.xmm.xmm.xmm.rz-sae) (if (fnan-p :f64 src1) (fquiet :f64 src1) (if (fnan-p :f64 src2) (fquiet :f64 src2) (if (if (finf-p :f64 src1) (if (finf-p :f64 src2) (/= (fsign :f64 src1) (fsign :f64 src2)) nil) nil) 18444492273895866368 (fadd :f64 :rtz src1 src2)))) widths (64 64) result 64, 3514 units (505 the form alone)
+  (:xmm vcvtsi2ss.xmm.xmm.r32.rn-sae) (int-to-f :f32 :rne (sext 32 src2)) widths (nil) result 32, 2009 units (1006 the form alone)
 vaddsd {rz-sae} on a guest register: :reject; on 1.0: 4607182418800017408; vaddss {rz-sae} on 1.0f: :reject
 int-to-f of the same 64 bits: :proved; of 64 bits and their low 32: :refuted; signed and unsigned: :refuted
 truncated and saturated as x86's, fixed: :proved; without the NaN's 0: :refuted; to bounds one apart: :refuted

@@ -91,6 +91,6 @@ a false axiom on a test, b2i (b2i t = 1) = b2i (not t): refuted
 carry-out-compare in the e-graph: a register apart, a 4-bit value joined
 rlwinm's write: 4 rounds, 51 classes, 158 nodes
 rlwinm tiled over its classes: cost 755, forms rol.r/m32.imm8 and.r/m64.r64
-cheaper: andc 6286 < 6539, proved
+cheaper: andc 6536 < 6539, proved
 ppu e-graph tiling: 11 variants as cheap as the tree cover's, 1 cheaper, 0 new, 0 dearer, 0 lost
 [exit 0]

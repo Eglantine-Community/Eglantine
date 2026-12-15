@@ -1,4 +1,4 @@
-model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :mmx :sep :fxsr :sse), -march=pentium3
+model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat :mmx :sep :fxsr :sse), -march=pentium3
   adx: 0 present, 2 absent
   aes: 0 present, 6 absent
   base: 539 present, 0 absent

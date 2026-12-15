@@ -1,4 +1,4 @@
-rsp -> x86-64, cost model znver4, a register in a host register's low half
+rsp -> x86-64, cost model x86v4, a register in a host register's low half
 addu [252] when (/= rd 0)
   (gpr rd): (%1 add.r/m32.r32 (reg rs) (reg rt))
 addiu [252] when (/= rt 0)

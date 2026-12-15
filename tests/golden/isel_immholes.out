@@ -1,9 +1,9 @@
-xor [252]: vpxord.xmm.xmm.xmm/m128, no immediate solved
-andc [252]: vpandnd.xmm.xmm.xmm/m128, no immediate solved
-orc [252]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 91; the SDM's table from the interpreter: 91 on the 4 entries determined: the same
-nand [252]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 19; the SDM's table from the interpreter: 19 on the 4 entries determined: the same
-nor [252]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 01; the SDM's table from the interpreter: 01 on the 4 entries determined: the same
-eqv [252]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 81; the SDM's table from the interpreter: 81 on the 4 entries determined: the same
-selb [252]: vpternlogd.xmm.xmm.xmm/m128.imm8 of rc rb ra imm CA; the SDM's table from the interpreter: CA on the 8 entries determined: the same
+xor [335]: vpxord.xmm.xmm.xmm/m128, no immediate solved
+andc [335]: vpandnd.xmm.xmm.xmm/m128, no immediate solved
+orc [335]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 91; the SDM's table from the interpreter: 91 on the 4 entries determined: the same
+nand [335]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 19; the SDM's table from the interpreter: 19 on the 4 entries determined: the same
+nor [335]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 01; the SDM's table from the interpreter: 01 on the 4 entries determined: the same
+eqv [335]: vpternlogd.xmm.xmm.xmm/m128.imm8 of ra rb rb imm 81; the SDM's table from the interpreter: 81 on the 4 entries determined: the same
+selb [335]: vpternlogd.xmm.xmm.xmm/m128.imm8 of rc rb ra imm CA; the SDM's table from the interpreter: CA on the 8 entries determined: the same
 an offer dearer than the plan in hand: kept 1 (:LEAF HELD), refusals counted 1
 [exit 0]

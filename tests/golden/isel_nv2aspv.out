@@ -1,10 +1,10 @@
 mmov [0] (:LEAF (:|nvp-src| ISA.NV2A::A))
-madd [4006] (%1 "OpFAdd" (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::C))
-mmin [16000] (%1 "OpFOrdLessThan" (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B)) (%2 "OpSelect" %1 (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B))
-mmax [16000] (%1 "OpFOrdLessThan" (:|nvp-src| ISA.NV2A::B) (:|nvp-src| ISA.NV2A::A)) (%2 "OpSelect" %1 (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B))
+madd [4004] (%1 "OpFAdd" (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::C))
+mmin [11700] (%1 "OpFOrdLessThan" (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B)) (%2 "OpSelect" %1 (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B))
+mmax [11700] (%1 "OpFOrdLessThan" (:|nvp-src| ISA.NV2A::B) (:|nvp-src| ISA.NV2A::A)) (%2 "OpSelect" %1 (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B))
 imov [0] (:LEAF (:|nvp-src| ISA.NV2A::C))
-ircp [28000] (%1 "OpFOrdEqual" (:|nvp-srcx| ISA.NV2A::C) 1065353216) (%2 "OpFDiv" 1065353216 (:|nvp-srcx| ISA.NV2A::C)) (%3 "OpSelect" %1 1065353216 %2)
-irsq [40015] (%1 (GLSL "FAbs") (:|nvp-srcx| ISA.NV2A::C)) (%2 "OpFOrdEqual" %1 1065353216) (%3 (GLSL "InverseSqrt") %1) (%4 "OpSelect" %2 1065353216 %3)
+ircp [26420] (%1 "OpFOrdEqual" (:|nvp-srcx| ISA.NV2A::C) 1065353216) (%2 "OpFDiv" 1065353216 (:|nvp-srcx| ISA.NV2A::C)) (%3 "OpSelect" %1 1065353216 %2)
+irsq [36356] (%1 (GLSL "FAbs") (:|nvp-srcx| ISA.NV2A::C)) (%2 "OpFOrdEqual" %1 1065353216) (%3 (GLSL "InverseSqrt") %1) (%4 "OpSelect" %2 1065353216 %3)
 nv2a: 20 operations, 7 covered by SPIR-V operations; by the translator or refused: mmul mmad mdp3 mdph mdp4 mdst mslt msge marl ircc iexp ilog ilit
 coverings: 7, 420 samples, each against the NV2A semantics
 [exit 0]

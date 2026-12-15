@@ -1,4 +1,4 @@
-x86 tiles: 1856 (cost model znver4)
+x86 tiles: 1856 (cost model x86v4)
 add8 [504] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M64.R64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) (%2 ISA.X86::MOVZX.R32.R/M8 %1) verified 64/64
 add16 [504] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M64.R64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) (%2 ISA.X86::MOVZX.R32.R/M16 %1) verified 64/64
 add32 [252] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.R32 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
@@ -11,22 +11,22 @@ mul8 [1006] (:GPR ISA.CBC::RD): (%1 ISA.X86::IMUL.R64.R/M64 (:REG ISA.CBC::RA) (
 mul16 [1006] (:GPR ISA.CBC::RD): (%1 ISA.X86::IMUL.R64.R/M64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) (%2 ISA.X86::MOVZX.R32.R/M16 %1) verified 64/64
 mul32 [1004] (:GPR ISA.CBC::RD): (%1 ISA.X86::IMUL.R32.R/M32 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 mul64 [1004] (:GPR ISA.CBC::RD): (%1 ISA.X86::IMUL.R64.R/M64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-divu8 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
-divu16 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
-divu32 [7776] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M32 :RAX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-divu64 [10778] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M64 :RAX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-divs8 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
-divs16 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
-divs32 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOV.R/M32.R32 %4) verified 64/64
-divs64 [13291] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (%2 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RA) 9223372036854775808) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 18446744073709551615) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 ISA.X86::OR.R/M32.R32 %1 %4) (:GPR ISA.CBC::RD): (%6 (:DIV ISA.X86::IDIV.R/M64 :RAX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-remu8 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
-remu16 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
-remu32 [7776] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M32 :RDX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-remu64 [10778] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M64 :RDX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-rems8 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
-rems16 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
-rems32 [10783] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOV.R/M32.R32 %4) verified 64/64
-rems64 [13291] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (%2 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RA) 9223372036854775808) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 18446744073709551615) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 ISA.X86::OR.R/M32.R32 %1 %4) (:GPR ISA.CBC::RD): (%6 (:DIV ISA.X86::IDIV.R/M64 :RDX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+divu8 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
+divu16 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
+divu32 [6798] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M32 :RAX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+divu64 [21834] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M64 :RAX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+divs8 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
+divs16 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
+divs32 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RAX) %2 %3) (%5 ISA.X86::MOV.R/M32.R32 %4) verified 64/64
+divs64 [24347] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (%2 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RA) 9223372036854775808) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 18446744073709551615) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 ISA.X86::OR.R/M32.R32 %1 %4) (:GPR ISA.CBC::RD): (%6 (:DIV ISA.X86::IDIV.R/M64 :RAX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+remu8 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
+remu16 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::DIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
+remu32 [6798] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M32 :RDX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+remu64 [21834] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 (:DIV ISA.X86::DIV.R/M64 :RDX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+rems8 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M8.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M8 %4) verified 64/64
+rems16 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M16.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOVZX.R32.R/M16 %4) verified 64/64
+rems32 [21839] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M32.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (:GPR ISA.CBC::RD): (%2 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RA)) (%3 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RB)) (%4 (:DIV ISA.X86::IDIV.R/M64 :RDX) %2 %3) (%5 ISA.X86::MOV.R/M32.R32 %4) verified 64/64
+rems64 [24347] (:TRAP): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 0) (%2 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RA) 9223372036854775808) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::SETE.R/M8) (:REG ISA.CBC::RB) 18446744073709551615) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 ISA.X86::OR.R/M32.R32 %1 %4) (:GPR ISA.CBC::RD): (%6 (:DIV ISA.X86::IDIV.R/M64 :RDX) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 and8 [504] (:GPR ISA.CBC::RD): (%1 ISA.X86::AND.R/M64.R64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) (%2 ISA.X86::MOVZX.R32.R/M8 %1) verified 64/64
 and16 [504] (:GPR ISA.CBC::RD): (%1 ISA.X86::AND.R/M64.R64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) (%2 ISA.X86::MOVZX.R32.R/M16 %1) verified 64/64
 and32 [252] (:GPR ISA.CBC::RD): (%1 ISA.X86::AND.R/M32.R32 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
@@ -86,79 +86,208 @@ sext64 [0] (:GPR ISA.CBC::RD): (:LEAF (:REG ISA.CBC::RA)) verified 64/64
 li [252] (:GPR ISA.CBC::RD): (:LEAF (WRAP 64 (SEXT 32 ISA.CBC::IMM))) verified 64/64
 lih [755] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RD)) (%2 ISA.X86::OR.R/M64.R64 (ASH ISA.CBC::IMM 32) %1) verified 64/64
 addi [252] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M64.IMM32 (:REG ISA.CBC::RA) (SEXT 16 ISA.CBC::IMM)) verified 64/64
-ld8 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-ld16 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-ld32 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-ld64 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
-st8 [504] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M8.R8) (:REG ISA.CBC::RB) %1) verified 64/64
-st16 [504] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB) %1) verified 64/64
-st32 [504] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) %1) verified 64/64
-st64 [504] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) %1) verified 64/64
+ld8 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+ld16 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+ld32 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+ld64 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+st8 [1004] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M8.R8) (:REG ISA.CBC::RB) %1) verified 64/64
+st16 [1004] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB) %1) verified 64/64
+st32 [1004] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) %1) verified 64/64
+st64 [1004] (:STORE): (%1 ISA.X86::ADD.R/M32.IMM32 (:REG ISA.CBC::RA) (WRAP 32 (SEXT 16 ISA.CBC::IMM))) (%2 (:MEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) %1) verified 64/64
 br [252] (:SLOT NPC 64): (:LEAF (WRAP 64 (+ PC (SEXT 32 ISA.CBC::IMM)))) verified 64/64
 bnz [1006] (:SLOT NPC 64): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::CMOVNE.R64.R/M64) (:REG ISA.CBC::RA) 0 (WRAP 64 (+ PC (SEXT 32 ISA.CBC::IMM))) (WRAP 64 (+ PC 8))) verified 64/64
 bz [1006] (:SLOT NPC 64): (%1 (:CC ISA.X86::CMP.R/M64.IMM8 ISA.X86::CMOVE.R64.R/M64) (:REG ISA.CBC::RA) 0 (WRAP 64 (+ PC (SEXT 32 ISA.CBC::IMM))) (WRAP 64 (+ PC 8))) verified 64/64
 call [504] (:GPR ISA.CBC:+REG-LR+): (:LEAF (WRAP 64 (+ PC 8))) (:SLOT NPC 64): (:LEAF (WRAP 64 (+ PC (SEXT 32 ISA.CBC::IMM)))) verified 64/64
 callr [252] (:GPR ISA.CBC:+REG-LR+): (:LEAF (WRAP 64 (+ PC 8))) (:SLOT NPC 64): (:LEAF (:REG ISA.CBC::RA)) verified 64/64
 jr [0] (:SLOT NPC 64): (:LEAF (:REG ISA.CBC::RA)) verified 64/64
-fadd32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::ADDSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fadd64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::ADDSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fsub32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SUBSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fsub64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SUBSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fmul32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::MULSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fmul64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::MULSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fdiv32 [3020] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::DIVSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fdiv64 [5023] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::DIVSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-fsqrt32 [5024] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SQRTSS.XMM.XMM/M32) (:REG ISA.CBC::RA)) verified 64/64
-fsqrt64 [9030] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SQRTSD.XMM.XMM/M64) (:REG ISA.CBC::RA)) verified 64/64
-feq32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 0) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
-feq64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 0) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
-fne32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 4) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
-fne64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 4) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
-flt32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 1) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
-flt64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 1) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
-fle32 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 2) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
-fle64 [3013] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 2) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
-fcvt32 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSD2SS.XMM.XMM/M64) (:REG ISA.CBC::RA)) verified 64/64
-fcvt64 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSS2SD.XMM.XMM/M32) (:REG ISA.CBC::RA)) verified 64/64
-itof32 [1343] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSI2SS.XMM.R/M64) (:REG ISA.CBC::RA)) verified 64/64
-itof64 [1343] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSI2SD.XMM.R/M64) (:REG ISA.CBC::RA)) verified 64/64
-utof32 [1343] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTUSI2SS.XMM.XMM.R64.RN-SAE) (:REG ISA.CBC::RA)) verified 64/64
-utof64 [1343] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTUSI2SD.XMM.XMM.R64.RN-SAE) (:REG ISA.CBC::RA)) verified 64/64
-ftoi32 [2774] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTTSS2SI.R64.XMM/M32) (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M32.IMM32 (:REG ISA.CBC::RA) 2147483647) (%3 (:CC ISA.X86::CMP.R/M32.IMM32 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 2147483647 9223372036854775808 9223372036854775807) (%4 (:CC ISA.X86::CMP.R/M32.IMM32 ISA.X86::CMOVA.R64.R/M64) %2 2139095040 0 %3) (%5 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 9223372036854775808 %4 %1) verified 64/64
-ftoi64 [3527] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTTSD2SI.R64.XMM/M64) (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.R64 (:REG ISA.CBC::RA) 9223372036854775807) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 9223372036854775807 9223372036854775808 9223372036854775807) (%4 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVA.R64.R/M64) %2 9218868437227405312 0 %3) (%5 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 9223372036854775808 %4 %1) verified 64/64
-ftou32 [1770] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTSS2USI.R64.XMM.RZ-SAE) (:REG ISA.CBC::RA)) (%2 (:CC ISA.X86::CMP.R/M32.IMM32 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 2139095040 0 18446744073709551615) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 18446744073709551615 %2 %1) verified 64/64
-ftou64 [2021] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTSD2USI.R64.XMM.RZ-SAE) (:REG ISA.CBC::RA)) (%2 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 9218868437227405312 0 18446744073709551615) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 18446744073709551615 %2 %1) verified 64/64
-lda8 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-lda16 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-lda32 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-lda64 [509] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
-stl8 [504] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M8.R8) (:REG ISA.CBC::RB) %1) verified 64/64
-stl16 [504] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB) %1) verified 64/64
-stl32 [504] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) %1) verified 64/64
-stl64 [504] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) %1) verified 64/64
-amoadd8 [852] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M8.R8) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-amoadd16 [852] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M16.R16) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-amoadd32 [852] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-amoadd64 [852] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
-amoand8 [1020] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M8.R8) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-amoand16 [1020] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M16.R16) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-amoand32 [852] (:STORE): (%3 ISA.X86::AND.R/M32.R32 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-amoand64 [852] (:STORE): (%3 ISA.X86::AND.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
-amoor8 [1020] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 ISA.X86::OR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M8.R8) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-amoor16 [1020] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 ISA.X86::OR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M16.R16) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-amoor32 [852] (:STORE): (%3 ISA.X86::OR.R/M32.R32 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-amoor64 [852] (:STORE): (%3 ISA.X86::OR.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
-amoxor8 [1020] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 ISA.X86::XOR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M8.R8) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-amoxor16 [1020] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 ISA.X86::XOR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M16.R16) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-amoxor32 [852] (:STORE): (%3 ISA.X86::XOR.R/M32.R32 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-amoxor64 [852] (:STORE): (%3 ISA.X86::XOR.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
-amoxchg8 [846] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M8.R8) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
-amoxchg16 [846] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
-amoxchg32 [846] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
-amoxchg64 [846] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+fadd32 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::ADDSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fadd64 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::ADDSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fsub32 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SUBSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fsub64 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SUBSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fmul32 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::MULSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fmul64 [2014] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::MULSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fdiv32 [4021] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::DIVSS.XMM.XMM/M32) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fdiv64 [6024] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::DIVSD.XMM.XMM/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
+fsqrt32 [6024] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SQRTSS.XMM.XMM/M32) (:REG ISA.CBC::RA)) verified 64/64
+fsqrt64 [10030] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::SQRTSD.XMM.XMM/M64) (:REG ISA.CBC::RA)) verified 64/64
+feq32 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 0) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
+feq64 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 0) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
+fne32 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 4) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
+fne64 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 4) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
+flt32 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 1) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
+flt64 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 1) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
+fle32 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSS.XMM.XMM/M32.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 2) (%2 ISA.X86::AND.R/M32.IMM8 %1 1) verified 64/64
+fle64 [2016] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CMPSD.XMM.XMM/M64.IMM8) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 2) (%2 ISA.X86::AND.R/M64.IMM8 %1 1) verified 64/64
+fcvt32 [1682] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSD2SS.XMM.XMM/M64) (:REG ISA.CBC::RA)) verified 64/64
+fcvt64 [1682] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSS2SD.XMM.XMM/M32) (:REG ISA.CBC::RA)) verified 64/64
+itof32 [1344] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSI2SS.XMM.R/M64) (:REG ISA.CBC::RA)) verified 64/64
+itof64 [1344] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTSI2SD.XMM.R/M64) (:REG ISA.CBC::RA)) verified 64/64
+utof32 [1344] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTUSI2SS.XMM.XMM.R64.RN-SAE) (:REG ISA.CBC::RA)) verified 64/64
+utof64 [1344] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTUSI2SD.XMM.XMM.R64.RN-SAE) (:REG ISA.CBC::RA)) verified 64/64
+ftoi32 [3775] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTTSS2SI.R64.XMM/M32) (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M32.IMM32 (:REG ISA.CBC::RA) 2147483647) (%3 (:CC ISA.X86::CMP.R/M32.IMM32 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 2147483647 9223372036854775808 9223372036854775807) (%4 (:CC ISA.X86::CMP.R/M32.IMM32 ISA.X86::CMOVA.R64.R/M64) %2 2139095040 0 %3) (%5 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 9223372036854775808 %4 %1) verified 64/64
+ftoi64 [4528] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::CVTTSD2SI.R64.XMM/M64) (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.R64 (:REG ISA.CBC::RA) 9223372036854775807) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 9223372036854775807 9223372036854775808 9223372036854775807) (%4 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVA.R64.R/M64) %2 9218868437227405312 0 %3) (%5 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 9223372036854775808 %4 %1) verified 64/64
+ftou32 [2771] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTSS2USI.R64.XMM.RZ-SAE) (:REG ISA.CBC::RA)) (%2 (:CC ISA.X86::CMP.R/M32.IMM32 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 2139095040 0 18446744073709551615) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 18446744073709551615 %2 %1) verified 64/64
+ftou64 [3022] (:GPR ISA.CBC::RD): (%1 (:XMM ISA.X86::VCVTSD2USI.R64.XMM.RZ-SAE) (:REG ISA.CBC::RA)) (%2 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVA.R64.R/M64) (:REG ISA.CBC::RA) 9218868437227405312 0 18446744073709551615) (%3 (:CC ISA.X86::CMP.R/M64.R64 ISA.X86::CMOVE.R64.R/M64) %1 18446744073709551615 %2 %1) verified 64/64
+sys [5773] (:CALL-ARG ISA.CBC::CBC-SYS 0 32): (:LEAF ISA.CBC::IMM) (:CALL ISA.CBC::CBC-SYS): (:CALL ISA.CBC::CBC-SYS) (:GPR 0): (:LEAF (:CALL-RESULT ISA.CBC::CBC-SYS 64)) when (NOT (= (SEXT 32 ISA.CBC::IMM) ISA.CBC::+SYS-EXIT+))cbc sys 3853838450: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3853838450: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3820894832: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3820894832: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2353286942: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2353286942: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2335115772: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2335115772: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4071135882: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4071135882: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3529989192: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3529989192: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2192750262: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2192750262: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4158324052: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4158324052: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3684454306: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3684454306: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3500439840: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3500439840: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3644051790: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3644051790: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2358320044: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2358320044: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3351799738: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3351799738: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2230120696: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2230120696: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2966814438: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2966814438: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3792618756: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3792618756: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3966845650: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3966845650: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2745443280: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2745443280: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3816005502: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3816005502: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3619510620: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3619510620: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2926002410: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2926002410: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2358866344: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2358866344: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4247982870: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4247982870: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3375511732: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3375511732: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4085694978: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4085694978: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2559064704: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2559064704: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3859200430: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3859200430: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4088316684: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4088316684: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2755143194: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2755143194: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2526535256: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2526535256: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3140285254: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3140285254: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2342541412: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2342541412: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3706703154: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3706703154: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4191927600: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4191927600: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3635421150: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3635421150: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2183157948: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2183157948: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3484292938: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3484292938: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3067295496: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3067295496: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2464587638: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2464587638: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4201915412: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4201915412: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3581895778: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3581895778: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3504974816: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3504974816: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2683490830: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2683490830: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4019001964: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4019001964: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2952533114: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2952533114: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2549513144: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2549513144: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2973964198: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2973964198: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2307431364: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2307431364: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4207445906: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4207445906: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2512193168: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2512193168: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3172061246: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3172061246: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2737834012: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2737834012: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3440713130: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3440713130: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2876025960: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2876025960: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4159003606: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4159003606: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4286103412: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4286103412: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2334013122: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2334013122: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3743468864: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3743468864: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4262468206: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 4262468206: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2936283596: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2936283596: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3886822106: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3886822106: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3646998808: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 3646998808: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2905631750: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2905631750: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2778697508: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+cbc sys 2778697508: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
+ verified 64/64
+lda8 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+lda16 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+lda32 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+lda64 [760] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+stl8 [1004] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M8.R8) (:REG ISA.CBC::RB) %1) verified 64/64
+stl16 [1004] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB) %1) verified 64/64
+stl32 [1004] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) %1) verified 64/64
+stl64 [1004] (:STORE): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) %1) verified 64/64
+amoadd8 [1271] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M8.R8) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+amoadd16 [1271] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M16.R16) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+amoadd32 [1271] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+amoadd64 [1271] (:STORE): (%3 ISA.X86::ADD.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+amoand8 [1522] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M8.R8) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+amoand16 [1522] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 ISA.X86::AND.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M16.R16) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+amoand32 [1271] (:STORE): (%3 ISA.X86::AND.R/M32.R32 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+amoand64 [1271] (:STORE): (%3 ISA.X86::AND.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+amoor8 [1522] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 ISA.X86::OR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M8.R8) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+amoor16 [1522] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 ISA.X86::OR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M16.R16) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+amoor32 [1271] (:STORE): (%3 ISA.X86::OR.R/M32.R32 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+amoor64 [1271] (:STORE): (%3 ISA.X86::OR.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+amoxor8 [1522] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%4 ISA.X86::XOR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M8.R8) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+amoxor16 [1522] (:STORE): (%3 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%4 ISA.X86::XOR.R/M32.R32 %2 %3) (%5 (:MEM ISA.X86::MOV.R/M16.R16) %4 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+amoxor32 [1271] (:STORE): (%3 ISA.X86::XOR.R/M32.R32 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M32.R32) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+amoxor64 [1271] (:STORE): (%3 ISA.X86::XOR.R/M64.R64 %2 (:REG ISA.CBC::RB)) (%4 (:MEM ISA.X86::MOV.R/M64.R64) %3 %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
+amoxchg8 [1513] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M8.R8) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M8) %1) verified 64/64
+amoxchg16 [1513] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOVZX.R32.R/M16) %1) verified 64/64
+amoxchg32 [1513] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R32.R/M32) %1) verified 64/64
+amoxchg64 [1513] (:STORE): (%3 (:MEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) %1) (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 (:MEM ISA.X86::MOV.R64.R/M64) %1) verified 64/64
 fence [0] verified 64/64
-cbc: 165 instructions, 158 with native code
-not native: halt sys cas8 cas16 cas32 cas64 hcall
+cbc: 165 instructions, 159 with native code
+not native: halt cas8 cas16 cas32 cas64 hcall
 add8: proved
 add16: proved
 add32: proved
@@ -288,6 +417,7 @@ ftoi32: proved
 ftoi64: proved
 ftou32: proved
 ftou64: proved
+sys: proved
 lda8: proved
 lda16: proved
 lda32: proved
@@ -317,6 +447,6 @@ amoxchg16: proved
 amoxchg32: proved
 amoxchg64: proved
 fence: proved
-cbc -> x86-64: 158 coverings, 158 proved, 0 refuted, 0 unknown, 0 unsupported
+cbc -> x86-64: 159 coverings, 159 proved, 0 refuted, 0 unknown, 0 unsupported
 cbc -> x86-64: 0 proved only under the variant's register numbers
 [exit 0]

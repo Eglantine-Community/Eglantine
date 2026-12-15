@@ -1,4 +1,4 @@
-vr4300 -> x86-64, cost model znver4
+vr4300 -> x86-64, cost model x86v4
 add [504] when (/= rd 0) unless (= (add-overflow 32 (reg rs) (reg rt)) 1)
   (gpr rd): (%1 add.r/m32.r32 (reg rs) (reg rt)) (%2 movsxd.r64.r/m32 %1)
 addi [504] when (/= rt 0) unless (= (add-overflow 32 (reg rs) (sext 16 imm)) 1)

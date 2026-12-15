@@ -1,4 +1,4 @@
-r3000a -> x86-64, cost model znver4, a register in a host register's low half
+r3000a -> x86-64, cost model x86v4, a register in a host register's low half
 add [252] when (/= rd 0) unless (= (add-overflow 32 (wrap 32 (reg rs)) (wrap 32 (reg rt))) 1)
   (gpr rd): (%1 add.r/m32.r32 (reg rs) (reg rt))
 addi [252] when (/= rt 0) unless (= (add-overflow 32 (wrap 32 (reg rs)) (sext 16 imm)) 1)

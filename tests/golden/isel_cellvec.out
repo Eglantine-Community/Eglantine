@@ -65,5 +65,5 @@ A64 NEON exact lane tiles: 772
 
 === Cross-Covering Cell VMX <-> Cell SPU ===
   VMX -> SPU: 51/105 covered, 51 proved, 0 refuted
-  SPU -> VMX: 65/113 covered, 65 proved, 0 refuted
+  SPU -> VMX: 69/113 covered, 69 proved, 0 refuted
 [exit 0]

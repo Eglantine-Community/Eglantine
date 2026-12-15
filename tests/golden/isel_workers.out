@@ -1,8 +1,8 @@
 workers: 4
-a: the same, 219 bytes
-fsm: the same, 544 bytes
-shufb: the same, 1741 bytes
-fa: the same, 22276 bytes
-lqx: the same, 748 bytes
-stqd: the same, 1590 bytes
+a: the same, 226 bytes
+fsm: the same, 561 bytes
+shufb: the same, 2595 bytes
+fa: the same, 20037 bytes
+lqx: the same, 620 bytes
+stqd: the same, 1383 bytes
 [exit 0]

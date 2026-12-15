@@ -1,5 +1,3 @@
-parity known-bits: T
-parity block-contracts: T
 range->k0 n0=#xFFF0 kbits->range n1=[1,7] dead-flag n9=0
 case const-fold-even-sum: match=T proved=T
 case redundant-outer-and: match=T proved=T

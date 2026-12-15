@@ -1,34 +1,34 @@
-cpu model: znver4 (AMD Zen 4: AVX-512 (VBMI, VPOPCNTDQ, BITALG, GFNI) on 256-bit pipes, 512-bit ops double-pumped)
-add.r/m64.r64 alu x: lat 1 rtp 0.25 uops 1 [ALU0 ALU1 ALU2 ALU3] d units 251
-add.r/m32.imm8 alu x: lat 1 rtp 0.25 uops 1 [ALU0 ALU1 ALU2 ALU3] d units 251
-imul.r64.r/m64 imul x: lat 3 rtp 1 uops 1 [ALU1] d units 1003
-imul.r/m64 mulx x: lat 4 rtp 1 uops 2 [ALU1 ALU2] d units 1004
-mul.r/m64 mulx x: lat 4 rtp 1 uops 2 [ALU1 ALU2] d units 1004
-div.r/m32 div32 x: lat 12 rtp 6 uops 2 [ALU1] d units 6012
-div.r/m64 div64 x: lat 14 rtp 9 uops 2 [ALU1] d units 9014
-idiv.r/m64 div64 x: lat 14 rtp 9 uops 2 [ALU1] d units 9014
-shl.r/m64.cl shiftcl x: lat 1 rtp 0.5 uops 1 [ALU1 ALU2] d units 501
-shl.r/m64.imm8 shift x: lat 1 rtp 0.5 uops 1 [ALU1 ALU2] d units 501
-shlx.r64a.r/m64.r64b shiftx x: lat 1 rtp 0.5 uops 1 [ALU1 ALU2] d units 501
-popcnt.r64.r/m64 bitcnt x: lat 1 rtp 0.25 uops 1 [ALU0 ALU1 ALU2 ALU3] d units 251
-cmovne.r64.r/m64 cmov x: lat 1 rtp 0.5 uops 1 [ALU0 ALU3] d units 501
-sete.r/m8 setcc x: lat 1 rtp 0.5 uops 1 [ALU0 ALU3] d units 501
-lea.r64.m lea x: lat 2 rtp 0.5 uops 1 [ALU0 ALU1 ALU2 ALU3] d units 502
-vpaddd.xmm.xmm.xmm/m128 valu x: lat 1 rtp 0.25 uops 1 [FP0 FP1 FP2 FP3] d units 251
-vpaddd.ymm.ymm.ymm/m256 valu y: lat 1 rtp 0.25 uops 1 [FP0 FP1 FP2 FP3] d units 251
-paddd.xmm.xmm/m128 valu x: lat 1 rtp 0.25 uops 1 [FP0 FP1 FP2 FP3] d units 251
-vpshufb.xmm.xmm.xmm/m128 vshuf x: lat 1 rtp 0.5 uops 1 [FP1 FP2] d units 501
-vpshufb.ymm.ymm.ymm/m256 vshuf y: lat 1 rtp 0.5 uops 1 [FP1 FP2] d units 501
-vpsllw.xmm.xmm.imm8 vshift x: lat 1 rtp 0.5 uops 1 [FP1 FP2] d units 501
-vpsllw.xmm.xmm.xmm/m128 vshiftx x: lat 1 rtp 0.5 uops 1 [FP1 FP2] d units 501
-vpmulld.ymm.ymm.ymm/m256 vmulld y: lat 3 rtp 0.5 uops 1 [FP0 FP3] d units 503
-vfmadd231ps.xmm.xmm.xmm/m128 vfma x: lat 4 rtp 0.5 uops 1 [FP0 FP1] d units 504
-vdivpd.ymm.ymm.ymm/m256 vfdivd y: lat 13 rtp 8 uops 1 [FP1] d units 8013
-vpmaskmovd.m128.xmm.xmm vmaskst x: lat 1 rtp 6 uops 4 [AGU1 AGU2] u units 6001
-movbe.m64.r64 store x: lat 1 rtp 0.5 uops 1 [AGU1 AGU2] d units 501
-cpuid unpriced x: lat 18 rtp 12 uops 20 [ALU0 ALU1 ALU2 ALU3] e units 12018
-movsd unpriced x: lat 18 rtp 12 uops 20 [ALU0 ALU1 ALU2 ALU3] e units 12018
-coverage: 2066 of 2569 forms priced, 2064 of 2500 with semantics; 0 priced but lacking in znver4
+cpu model: x86v4 (generic x86-64-v4 (AVX-512 F/BW/CD/DQ/VL): the worst of Skylake-X, Golden Cove and Zen 4)
+add.r/m64.r64 alu x: lat 1 rtp 0.25 uops 1 [p0 p1 p5 p6] g units 251
+add.r/m32.imm8 alu x: lat 1 rtp 0.25 uops 1 [p0 p1 p5 p6] g units 251
+imul.r64.r/m64 imul x: lat 3 rtp 1 uops 1 [p1] g units 1003
+imul.r/m64 mulx x: lat 4 rtp 1 uops 2 [p1 p5] g units 1004
+mul.r/m64 mulx x: lat 4 rtp 1 uops 2 [p1 p5] g units 1004
+div.r/m32 div32 x: lat 26 rtp 6 uops 10 [p0 p1 p5 p6] g units 6026
+div.r/m64 div64 x: lat 36 rtp 21 uops 36 [p0 p1 p5 p6] g units 21036
+idiv.r/m64 div64 x: lat 36 rtp 21 uops 36 [p0 p1 p5 p6] g units 21036
+shl.r/m64.cl shiftcl x: lat 2 rtp 1.5 uops 3 [p0 p6] g units 1502
+shl.r/m64.imm8 shift x: lat 1 rtp 0.5 uops 1 [p0 p6] g units 501
+shlx.r64a.r/m64.r64b shiftx x: lat 1 rtp 0.5 uops 1 [p0 p6] g units 501
+popcnt.r64.r/m64 bitcnt x: lat 3 rtp 1 uops 1 [p1] g units 1003
+cmovne.r64.r/m64 cmov x: lat 1 rtp 0.5 uops 1 [p0 p6] g units 501
+sete.r/m8 setcc x: lat 1 rtp 0.5 uops 1 [p0 p6] g units 501
+lea.r64.m lea x: lat 3 rtp 1 uops 1 [p1] g units 1003
+vpaddd.xmm.xmm.xmm/m128 valu x: lat 1 rtp 0.33 uops 1 [p0 p1 p5] g units 331
+vpaddd.ymm.ymm.ymm/m256 valu y: lat 1 rtp 0.33 uops 1 [p0 p1 p5] g units 331
+paddd.xmm.xmm/m128 valu x: lat 1 rtp 0.33 uops 1 [p0 p1 p5] g units 331
+vpshufb.xmm.xmm.xmm/m128 vshuf x: lat 1 rtp 1 uops 1 [p5] g units 1001
+vpshufb.ymm.ymm.ymm/m256 vshuf y: lat 1 rtp 1 uops 1 [p5] g units 1001
+vpsllw.xmm.xmm.imm8 vshift x: lat 1 rtp 0.5 uops 1 [p0 p1] g units 501
+vpsllw.xmm.xmm.xmm/m128 vshiftx x: lat 2 rtp 1 uops 2 [p0 p1 p5] g units 1002
+vpmulld.ymm.ymm.ymm/m256 vmulld y: lat 10 rtp 1 uops 2 [p0 p1] g units 1010
+vfmadd231ps.xmm.xmm.xmm/m128 vfma x: lat 4 rtp 0.5 uops 1 [p0 p1] g units 504
+vdivpd.ymm.ymm.ymm/m256 vfdivd y: lat 14 rtp 8 uops 1 [p0] g units 8014
+vpmaskmovd.m128.xmm.xmm vmaskst x: lat 1 rtp 6 uops 3 [p0 p4 p5 p7] g units 6001
+movbe.m64.r64 store x: lat 1 rtp 1 uops 1 [p4] g units 1001
+cpuid unpriced x: lat 20 rtp 15 uops 20 [p0 p1 p5 p6] g units 15020
+movsd unpriced x: lat 20 rtp 15 uops 20 [p0 p1 p5 p6] g units 15020
+coverage: 2066 of 2569 forms priced, 2064 of 2500 with semantics; 35 priced but lacking in x86v4
 alu: 225 forms, 31 mnemonics, added: bswap bt btc btr bts cbw cdq cdqe clc cmc cqo cwd cwde movsx movsxd movzx nop stc xchg
 lea: 3 forms, 1 mnemonics
 shift: 48 forms, 6 mnemonics, added: sal
