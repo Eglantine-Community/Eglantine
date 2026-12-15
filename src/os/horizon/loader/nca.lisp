@@ -61,6 +61,7 @@
          (type (simple-array u64 (12)) *nca-sparse-end* *nca-sparse-phys* *nca-sparse-meta-end*)
          (type (simple-array u8 (48)) *nca-key*)
          (type u32 *nca-said*)
+         (type (simple-array u32 (3)) *nca-sparse-said*)
          (type u64 *bk-staged-end*))
 (defparameter *nca-h* (make-array 3 :element-type '(signed-byte 32) :initial-element -1))
 (defparameter *nca-at* (make-array 3 :element-type 'u64 :initial-element 0))
@@ -90,11 +91,14 @@
 (defparameter *nca-sparse-meta-end* (make-array 12 :element-type 'u64 :initial-element 0))
 (defparameter *nca-key* (make-array 48 :element-type 'u8 :initial-element 0))       ; 16 bytes a slot
 (defparameter *nca-said* 0)           ; 1 once a read that came short was said
+(defparameter *nca-sparse-said* (make-array 3 :element-type 'u32 :initial-element 0)) ; 1 once a slot's read of a
+                                      ; part its sparse NCA does not hold was said
 (defparameter *bk-staged-end* 0)      ; BK-STAGE-USING's tree's end
 
 (defun nca-slot-clear-sparse (k)
   "clear slot K's per-section sparse bucket-tree state"
   (declare (type u32 k))
+  (setf (aref *nca-sparse-said* k) 0)
   (dotimes (sec 4)
     (let ((idx (+ (* k 4) sec)))
       (declare (type u32 idx))
@@ -803,6 +807,18 @@
         (nca-sparse-setup k sec)
         0)))
 
+(defun nca-sparse-say-absent (k sec off)
+  "say, once for slot K, that a read at OFF of its section SEC is of a part its sparse NCA does not hold: it reads
+   as on the console, zeros under the section's AES-CTR ([EDEN] SparseStorage's ZeroStorage), which only a wrong
+   update or none reads"
+  (declare (type u32 k sec) (type u64 off))
+  (when (= (aref *nca-sparse-said* k) 0)
+    (setf (aref *nca-sparse-said* k) 1)
+    (say-on 0 "dump: ") (say-nca k)
+    (say 0 ": a read at " (hex off 10) " of section " (udec sec) " is of a part this sparse NCA does not hold: it "
+         "reads as zeros under the section's AES-CTR, as on the console (its update holds it; said once)"))
+  nil)
+
 (defun nca-sec-raw-read (k sec off ea n)
   "read N raw bytes at section-relative offset OFF of slot K's section SEC (walking sparse_info when present) to EA -> 0 or -1"
   (declare (type u32 k sec ea n) (type u64 off))
@@ -818,6 +834,7 @@
       (return-from nca-sec-raw-read -1))
     (when (= n 0) (return-from nca-sec-raw-read 0))
     (when (= state 1)
+      (nca-sparse-say-absent k sec off)
       (guest-zero ea n)
       (return-from nca-sec-raw-read 0))
     (let ((tbl (aref *nca-sparse-tbl* idx))
@@ -846,6 +863,7 @@
                           (setq r -1))
                    (setq r (ncz-raw-read k (+ phys-off p-off) (+ ea done) m)))))
             ((= sidx 1)
+             (nca-sparse-say-absent k sec cur)
              (guest-zero (+ ea done) m))
             (t
              (say-on 0 "dump: ") (say-nca k)

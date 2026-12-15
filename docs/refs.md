@@ -1978,6 +1978,22 @@ they belong to.
   `sm53.decode` whose name maps to one of `maxwell.inc`'s (`_R` `_reg`,
   `_C` `_cbuf`, `_I` `_imm`) has the same bits at this commit; the other
   nine are SHF and LEA under other names.
+  At commit `bdfc5a1207d8a3e3fcb4eb18c0b79e85a52ea6c6` (2026-12-14), read
+  2026-12-14 (copyright 2023 yuzu Emulator Project, GPL-2.0-or-later,
+  and 2026 Eden Emulator Project, GPL-3.0-or-later):
+  `src/core/file_sys/fssystem/fssystem_sparse_storage.h` and `.cpp` (a
+  sparse section an IndirectStorage of two storages, 0 the data, 1 zeros),
+  `fssystem_nca_file_system_driver.cpp` (OpenStorageImpl: the sparse layer
+  under AES-CTR, its counter the section's start plus the place in it, no
+  hash layer over a sparse section; CreateSparseStorage: no table when it
+  has no entry, the data from the physical offset, the table at its
+  offset from there, decrypted with the counter of its place and the
+  sparse generation shifted left 16 in place of the counter's generation)
+  and `fssystem_nca_header.h` (NcaSparseInfo): the sparse sections of
+  src/os/horizon/loader/nca.lisp and dump.lisp, checked against a game's
+  sparse NCA (its table decrypts to a tree ending at its section's size,
+  its held parts' plain bytes, a RomFS's files, read at their place's
+  counter, and its first IVFC level does not hash to its header's).
 - **[DOCUMENTSASS]** 0xD0GF00D. *DocumentSASS*,
   https://github.com/0xD0GF00D/DocumentSASS, commit
   `dc8fd9da8771b7681d37a5994e6b11e0179b0588`, MIT licence (`LICENSE`).
@@ -2195,6 +2211,10 @@ they belong to.
   version 9 a key generation after it), 15 GetEticketDeviceCertificate
   (Rsa2048DeviceCertificate, 240h), the device id read at C6h of a device
   certificate.
+  Read 2026-12-14 for src/os/horizon/loader: "NCA" (the section header's
+  SparseInfo at 148h: the table's offset and size, its BucketTreeHeader
+  "BKTR", the version and the entry count, the physical offset, the
+  2-byte generation).
 - **[T210TRM]** NVIDIA. *Tegra X1 Mobile Processor Technical Reference
   Manual*, DP-07225-001_v1.3p (version 1.3p), PDF, SHA-256
   d92d9f41be6318234be21d2abc02e0539abc0224dbb7eabd4f8e3d74667aac78.

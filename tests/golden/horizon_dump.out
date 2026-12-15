@@ -45,6 +45,19 @@ dump: the update: the NCA eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.nca, title 0100000000
   the update: title 0100000000001234, its RomFS 529 bytes at 14000 of its virtual section 18000 bytes, 12 relocations, 2 counter runs
   the RomFS is romfs-upd.bin                                 yes
   across the update's runs (1F8h, 32 bytes): 00000000000000005448452046495253542046494C4500004300000000000000
+sparse.nsp, its ExeFS held, of its RomFS only what update.nsp reads:
+dump: the program: the NCA ffffffffffffffffffffffffffffffff.nca, title 0100000000001234, master key generation 3, its title key's
+  result 0, 3 modules
+  the modules are the folder's, byte for byte                yes
+  the RomFS's header reads as romfs.bin's                    yes
+dump: the NCA ffffffffffffffffffffffffffffffff.nca: a read at 0000014200 of section 1 is of a part this sparse NCA does not hold: it reads as zeros under the section's AES-CTR, as on the console (its update holds it; said once)
+  the whole RomFS reads, not romfs.bin where the NCA does not hold it (said) yes
+sparse0.nsp, none of its ExeFS, with update.nsp:
+dump: the program: the NCA gggggggggggggggggggggggggggggggg.nca, title 0100000000001234, master key generation 3, its title key's
+dump: the update: the NCA eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.nca, title 0100000000001234, master key generation 3, its title key's
+  result 0, 4 modules
+  the update's ExeFS: the folder's modules and a fourth      yes
+  the RomFS is romfs-upd.bin, the base's parts through its sparse table yes
 the refusals:
 keys: no prod.keys: --keys names one; none in ScarletNX's data folder or ~/.switch
   result -3
@@ -71,5 +84,13 @@ keys: /nsp/no-such.keys cannot be opened
 dump: the program: the NCA aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nca, title 0100000000001234, master key generation 3, its title key's
 dump: --update /nsp/game.xci has no update of the title 0100000000001234
   result -8
+dump: the program: the NCA gggggggggggggggggggggggggggggggg.nca, title 0100000000001234, master key generation 3, its title key's
+dump: the NCA gggggggggggggggggggggggggggggggg.nca: section 0 is sparse and holds none of its data: the game's update holds it (--update)
+dump: the NCA gggggggggggggggggggggggggggggggg.nca has no ExeFS (a PFS0 section)
+  result -8
+dump: the program: the NCA ffffffffffffffffffffffffffffffff.nca, title 0100000000001234, master key generation 3, its title key's
+dump: the NCA ffffffffffffffffffffffffffffffff.nca: the bucket tree at 0000000000 (1 entries) is not valid
+dump: the NCA ffffffffffffffffffffffffffffffff.nca has no ExeFS (a PFS0 section)
+  result -4
 all checks pass
 [exit 0]

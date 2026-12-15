@@ -23,11 +23,15 @@
      update.nsp     an update's Program NCA of the same title (and its ticket): its ExeFS adds subsdk1, its RomFS is
                     the base's section through a relocation table where they are the same (the IVFC levels and the
                     two files' data differ), its own bytes in two runs of AES-CTR-EX generations (5 and 9)
+     sparse.nsp     the program's NCA made sparse (and its ticket): of its RomFS section it holds only the parts
+                    update.nsp reads, of its ExeFS all, each part away from its place in the section
+     sparse0.nsp    the same holding none of its ExeFS, as a game whose update holds it
+     sparsenotik.nsp  sparse.nsp without its ticket
      romfs.bin      the program's RomFS as it reads, decrypted
      romfs-upd.bin  the RomFS with the update laid over it
    The NCAs are named by a digit 32 times (a: the program, b: the second program, c: the Control NCA, d: the
-   gamecard's program, e: the update's), not by their SHA-256 as a dump's are, so that no name follows the
-   fixtures' bytes. Every hash is right: ScarletNX's extraction (hactool) reads these dumps back.
+   gamecard's program, e: the update's, f and g: the sparse programs), not by their SHA-256 as a dump's are, so
+   that no name follows the fixtures' bytes. Every hash is right: ScarletNX's extraction (hactool) reads these dumps back.
    The NCAs are NCA3s: the header AES-XTS (sectors of 200h, the big-endian tweak), the sections AES-CTR (the counter's
    upper half the section header's 8 bytes at 140h reversed, then the offset in the NCA / 16), as [SWITCHBREW] "NCA"
    and [HACTOOL] nca.c have them. The ciphers are tools/emummc's (crypt.c), checked by the test tools_emummc. */
@@ -332,6 +336,7 @@ typedef struct {
     uint64_t run_at[4], run_end;
     uint32_t run_gen[4];
     int runs;
+    uint64_t rel[64][3]; /* its relocation entries: virtual offset, physical offset, storage */
 } section;
 
 typedef struct {
@@ -357,7 +362,8 @@ static void counter(const section *s, uint64_t x, int ex, uint32_t gen, uint8_t 
         c[15 - i] = (uint8_t)((x >> 4) >> (8 * i));
 }
 
-static buf make_nca(const nca_spec *n)
+/* the NCA of N, its header not yet encrypted (SEAL) */
+static buf make_nca_plain(const nca_spec *n)
 {
     buf o = {0};
     put(&o, NULL, 0xC00);
@@ -445,9 +451,113 @@ static buf make_nca(const nca_spec *n)
         }
         sha256(fh, 0x200, h + 0x280 + 0x20 * i);
     }
+    return o;
+}
+
+/* the header of the NCA O encrypted with header_key */
+static void seal(buf *o)
+{
     xts128 x;
     xts128_init(&x, header_key);
-    xts128_enc(&x, 0, 0x200, h, 0xC00);
+    xts128_enc(&x, 0, 0x200, o->b, 0xC00);
+}
+
+static buf make_nca(const nca_spec *n)
+{
+    buf o = make_nca_plain(n);
+    seal(&o);
+    return o;
+}
+
+static uint32_t r32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* N made sparse ([SWITCHBREW] "NCA", SparseInfo; [EDEN] fssystem_nca_file_system_driver.cpp, CreateSparseStorage):
+   the NCA make_nca makes, its header's sections where they are there, of which the file holds only some parts: of
+   section 1 those the update's section UPD reads from it (its relocation entries of storage 0), of section 0 all
+   when EXEFS_HELD, else none. A section's parts are packed from its data's offset (section 1's first, so that no
+   part lies at its place), each the bytes it had in the full NCA: it decrypts with the counter of its place in the
+   section. Then its table (an L1 node and one entry set of relocation entries: virtual offset, offset in the data,
+   storage 0 held or 1 not), AES-CTR with the counter of its place in the NCA, generation 2 << 16 in the counter's
+   bytes 4 to 7. A section of no part has no table, its data's offset the file's end. */
+static buf make_sparse_nca(const nca_spec *n, int exefs_held, const section *upd)
+{
+    buf full = make_nca_plain(n);
+    uint8_t *h = full.b;
+    aes128 ck;
+    aes128_init(&ck, n->key);
+    buf o = {0};
+    put(&o, NULL, 0xC00);
+    for (int pass = 0; pass < 2; pass++) {
+        int i = 1 - pass;
+        uint8_t *fh = h + 0x400 + 0x200 * i;
+        uint64_t start = (uint64_t)r32(h + 0x240 + 0x10 * i) * 0x200, size = r32(h + 0x244 + 0x10 * i) * 0x200ull - start;
+        uint64_t e[64][3];
+        uint64_t ne = 0;
+        if (i == 1)
+            for (; ne < upd->reloc_n; ne++) {
+                e[ne][0] = upd->rel[ne][0];
+                e[ne][2] = upd->rel[ne][2] == 0 ? 0 : 1;
+            }
+        else if (exefs_held) {
+            e[0][0] = 0;
+            e[0][2] = 0;
+            ne = 1;
+        }
+        memset(fh + 0x148, 0, 0x30);
+        memcpy(fh + 0x158, "BKTR", 4);
+        w32(fh + 0x15C, 1);
+        w32(fh + 0x160, (uint32_t)ne);
+        w16(fh + 0x170, 2);
+        if (ne == 0)
+            continue;
+        pad_to(&o, 0x200);
+        uint64_t data = o.n, held = 0;
+        for (uint64_t k = 0; k < ne; k++) {
+            uint64_t a = e[k][0], b = k + 1 < ne ? e[k + 1][0] : size;
+            e[k][1] = e[k][2] == 0 ? held : 0;
+            if (e[k][2] == 0) {
+                put(&o, full.b + start + a, b - a);
+                held += b - a;
+            }
+        }
+        pad_to(&o, 0x200);
+        uint64_t table = o.n - data;
+        uint8_t node[0x8000];
+        memset(node, 0, sizeof node);
+        w32(node + 4, 1);
+        w64(node + 8, size);
+        w32(node + 0x4004, (uint32_t)ne);
+        w64(node + 0x4008, size);
+        for (uint64_t k = 0; k < ne; k++) {
+            w64(node + 0x4010 + 0x14 * k, e[k][0]);
+            w64(node + 0x4018 + 0x14 * k, e[k][1]);
+            w32(node + 0x4020 + 0x14 * k, (uint32_t)e[k][2]);
+        }
+        uint8_t c[16];
+        for (int b = 0; b < 8; b++)
+            c[b] = fh[0x147 - b];
+        c[4] = 0;
+        c[5] = 2;
+        c[6] = 0;
+        c[7] = 0;
+        for (int b = 0; b < 8; b++)
+            c[15 - b] = (uint8_t)((o.n >> 4) >> (8 * b));
+        aes128_ctr(&ck, c, node, sizeof node);
+        put(&o, node, sizeof node);
+        w64(fh + 0x148, table);
+        w64(fh + 0x150, sizeof node);
+        w64(fh + 0x168, data);
+    }
+    for (int i = 0; i < 2; i++) {
+        uint8_t *fh = h + 0x400 + 0x200 * i;
+        if (r32(fh + 0x160) == 0)
+            w64(fh + 0x168, o.n);
+        sha256(fh, 0x200, h + 0x280 + 0x20 * i);
+    }
+    w64(h + 0x208, o.n);
+    memcpy(o.b, h, 0xC00);
+    free(full.b);
+    seal(&o);
     return o;
 }
 
@@ -559,6 +669,7 @@ static section update_section(const section *base, const buf *newromfs)
             rel[nrel][0] = o;
             rel[nrel][1] = diff ? s.plain.n : o;
             rel[nrel][2] = (uint64_t)diff;
+            memcpy(s.rel[nrel], rel[nrel], sizeof rel[nrel]);
             nrel++;
         }
         if (diff)
@@ -743,6 +854,22 @@ int main(int argc, char **argv)
     file un[2] = {{nu, u.b, u.n}, {nut, utik.b, utik.n}};
     o = partition(0, un, 2);
     spit(out, "update.nsp", o.b, o.n);
+    free(o.b);
+    /* the program made sparse for that update: its ExeFS held, or not (the update's runs) */
+    buf sp = make_sparse_nca(&prog, 1, &urs), sp0 = make_sparse_nca(&prog, 0, &urs);
+    char nf[64], ng0[64];
+    nca_name('f', ".nca", nf);
+    nca_name('g', ".nca", ng0);
+    file sn[2] = {{nf, sp.b, sp.n}, {nt, tik.b, tik.n}};
+    o = partition(0, sn, 2);
+    spit(out, "sparse.nsp", o.b, o.n);
+    free(o.b);
+    o = partition(0, sn, 1);
+    spit(out, "sparsenotik.nsp", o.b, o.n);
+    free(o.b);
+    sn[0] = (file){ng0, sp0.b, sp0.n};
+    o = partition(0, sn, 2);
+    spit(out, "sparse0.nsp", o.b, o.n);
     free(o.b);
     /* title.keys: the program's title key, as a ticket holds it */
     FILE *f = keys_file(out, "title.keys");

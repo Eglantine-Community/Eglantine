@@ -7,9 +7,14 @@
 ;;     only make the keys (derive.keys), notik.nsp (title.keys), game.xci and keyarea.xci (the key area's key), and
 ;;     game.nsp with update.nsp laid over it (its ExeFS has a fourth module; its RomFS romfs-upd.bin, read through
 ;;     its relocation table and its two generations of AES-CTR-EX).
+;;   * The program made sparse: sparse.nsp's ExeFS read through its table (each part away from its place), its
+;;     RomFS's header too, a part it does not hold read as the console reads it (zeros under the AES-CTR, said
+;;     once); sparse0.nsp (none of its ExeFS) with update.nsp laid over it, the base's parts of romfs-upd.bin read
+;;     through the sparse table.
 ;;   * Each refusal names what is missing: no prod.keys, no header key, a header key that is not the one, no
 ;;     titlekek_03, no title key (no ticket, no title.keys), a personalized ticket, a title key that is not the
-;;     one (the section does not read as its hash says).
+;;     one (the section does not read as its hash says, a sparse table does not read as one), a sparse section the
+;;     NCA holds none of (its update holds it).
 ;;   * After a load, no key is left in the staging area.
 ;; The paths are the reference store's (/nsp/...), so no path of the build is printed.
 (in-package :os.horizon)
@@ -27,8 +32,9 @@
       (nreverse bytes))))
 
 ;; the fixtures' files under /nsp and /exefs of the reference store
-(dolist (f '("game.nsp" "notik.nsp" "personal.nsp" "game.xci" "keyarea.xci" "update.nsp" "nsp.keys" "derive.keys"
-             "nohdr.keys" "wrong.keys" "notkek.keys" "title.keys" "wrongtk.keys"))
+(dolist (f '("game.nsp" "notik.nsp" "personal.nsp" "game.xci" "keyarea.xci" "update.nsp" "sparse.nsp" "sparse0.nsp"
+             "sparsenotik.nsp" "nsp.keys" "derive.keys" "nohdr.keys" "wrong.keys" "notkek.keys" "title.keys"
+             "wrongtk.keys"))
   (ref-host-file-put (concatenate 'string "/nsp/" f) (real-bytes (concatenate 'string *fix-dir* "/nsp/" f))))
 (dolist (f '("main.npdm" "rtld" "main" "subsdk0"))
   (ref-host-file-put (concatenate 'string "/exefs/" f) (real-bytes (concatenate 'string *fix-dir* "/exefs/" f))))
@@ -134,6 +140,24 @@
     (dump-romfs-read #x1F8 p 32)
     (format t "  across the update's runs (1F8h, 32 bytes): ~A~%" (hex-of (bytes-at p 32)))))
 
+(format t "sparse.nsp, its ExeFS held, of its RomFS only what update.nsp reads:~%")
+(let ((r (load-image "/nsp/sparse.nsp")))
+  (format t "  result ~D, ~D modules~%" r *mod-count*)
+  (check "  the modules are the folder's, byte for byte" (equal (modules) *folder-modules*))
+  (let ((p (stage-alloc #x50)))
+    (check "  the RomFS's header reads as romfs.bin's"
+           (and (= (dump-romfs-read 0 p #x50) 0) (equal (bytes-at p #x50) (subseq *romfs* 0 #x50)))))
+  (let ((all (romfs-bytes)))
+    (check "  the whole RomFS reads, not romfs.bin where the NCA does not hold it (said)"
+           (and all (not (equal all *romfs*)) (equal (subseq all 0 #x50) (subseq *romfs* 0 #x50))))))
+
+(format t "sparse0.nsp, none of its ExeFS, with update.nsp:~%")
+(let ((r (load-image "/nsp/sparse0.nsp" :update "/nsp/update.nsp")))
+  (format t "  result ~D, ~D modules~%" r *mod-count*)
+  (check "  the update's ExeFS: the folder's modules and a fourth"
+         (and (= *mod-count* 4) (equal (subseq (modules) 0 3) *folder-modules*)))
+  (check "  the RomFS is romfs-upd.bin, the base's parts through its sparse table" (equal (romfs-bytes) *romfs-upd*)))
+
 (format t "the refusals:~%")
 (format t "  result ~D~%" (load-image "/nsp/game.nsp" :keys nil))
 (format t "  result ~D~%" (load-image "/nsp/game.nsp" :keys "/nsp/nohdr.keys"))
@@ -146,5 +170,7 @@
 (format t "  result ~D~%" (load-image "/nsp/game.nsp" :keys-option "/nsp/no-such.keys"))
 (format t "  result ~D~%" (load-image "/nsp/notik.nsp" :title "/nsp/no-such.keys"))
 (format t "  result ~D~%" (load-image "/nsp/game.nsp" :update "/nsp/game.xci"))
+(format t "  result ~D~%" (load-image "/nsp/sparse0.nsp"))
+(format t "  result ~D~%" (load-image "/nsp/sparsenotik.nsp" :title "/nsp/wrongtk.keys"))
 
 (format t "~:[~D FAILED~;all checks pass~*~]~%" (= *fails* 0) *fails*)

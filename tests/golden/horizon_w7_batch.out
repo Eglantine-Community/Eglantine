@@ -68,7 +68,9 @@ nx: the program is 32-bit (NPDM is64 = 0): A32 is not supported yet
 ok: 32-bit Gen-0 XCI (is64=0) returns fmt-e-unsupported (-7)
 
 ---- 7. Loader: Sparse NCA sections (plain, encrypted Gen-17, empty, & refusals)
+dump: the NCA /w7/sp_plain.nca: a read at 0000000020 of section 0 is of a part this sparse NCA does not hold: it reads as zeros under the section's AES-CTR, as on the console (its update holds it; said once)
 ok: plain sparse NCA opens & passes nca-check-section
+dump: the NCA /w7/sp_empty.nca: a read at 0000000000 of section 0 is of a part this sparse NCA does not hold: it reads as zeros under the section's AES-CTR, as on the console (its update holds it; said once)
 ok: empty sparse table (entry_count=0) reads zeros
 dump: the NCA /w7/sp_badmagic.nca: section 0 has an invalid sparse table
 ok: refusal: invalid sparse meta magic returns -1
@@ -80,5 +82,6 @@ dump: the NCA /w7/sp_pastphys.nca: sparse entry points past physical bounds
 ok: refusal: sparse entry past physical bounds fails nca-read
 dump: the program: the NCA sp17.nca, title 0200000000007730, master key generation 17, its key area's
 fs: the RomFS: the dump's, 256 bytes, read in place
+dump: the NCA sp17.nca: a read at 0000004200 of section 1 is of a part this sparse NCA does not hold: it reads as zeros under the section's AES-CTR, as on the console (its update holds it; said once)
 ok: encrypted Gen-17 sparse NCA3 NSP loads & reads RomFS + zeroed run
 [exit 0]

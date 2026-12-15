@@ -100,6 +100,8 @@
 (defparameter *comp-cache-cap* 0)
 (defparameter *comp-cache-tbl* 0)
 (defparameter *comp-cache-idx* 0)
+(declaim (type (signed-byte 32) *sp-error*))
+(defparameter *sp-error* 0)           ; the FMT-E- code of the first sparse section refused (0: none)
 
 (defun dump-options (update ulen prod plen title tlen)
   "the options' paths, staged (a length 0: not given): --update, --keys, --title-keys"
@@ -118,7 +120,7 @@
         *dump-romfs-size* 0 *bk-reloc* 0 *bk-reloc-n* 0 *bk-end* 0 *bk-sub* 0 *bk-sub-n* 0 *bk-data-end* 0
         *bk-sub-end* 0 *exefs-comp* 0 *exefs-comp-n* 0 *exefs-comp-end* 0
         *romfs-comp* 0 *romfs-comp-n* 0 *romfs-comp-end* 0
-        *comp-cache* 0 *comp-cache-cap* 0 *comp-cache-tbl* 0 *comp-cache-idx* 0)
+        *comp-cache* 0 *comp-cache-cap* 0 *comp-cache-tbl* 0 *comp-cache-idx* 0 *sp-error* 0)
   (nca-reset)
   (keys-reset))
 
@@ -392,8 +394,11 @@
 (defun dump-sec-verify (k sec)
   "-> 0 when slot K's section SEC reads as its header's master hash says (a PFS0's hash table, an IVFC's first level,
    padded to its block, [HACTOOL] nca.c), else -1 (said: the key is not the one, or the dump is damaged); the levels
-   below are not checked"
+   below are not checked, nor a sparse section: the console opens one with no hash layer ([EDEN]
+   fssystem_nca_file_system_driver.cpp, OpenStorageImpl), and a game's has a first level that does not hash to its
+   header's (its table's read, nca.lisp, stands for its key)"
   (declare (type u32 k sec))
+  (when (/= (at16 (nca-fsh k sec) #x170) 0) (return-from dump-sec-verify 0))
   (let* ((fsh (nca-fsh k sec)) (pfs (= (nca-sec-hash k sec) 2)) (top *stage-top*)
          (at (if pfs (at64 fsh #x30) (at64 fsh #x18)))
          (log2 (at32 fsh #x28))
@@ -423,17 +428,31 @@
           r))))
 
 (defun dump-section-check (k sec hash)
-  "-> 0 when slot K's section SEC is there and of hash type HASH (2 a PFS0, 3 a RomFS), and one this reads"
+  "-> 0 when slot K's section SEC is there and of hash type HASH (2 a PFS0, 3 a RomFS), and one this reads; 1 when
+   it is not there or of another type; -1 when it is refused (said): a sparse one whose table is not one this reads
+   (*SP-ERROR* FMT-E-DECRYPT), or of no entry, of which the NCA holds nothing (FMT-E-NOTFOUND: its update holds it)"
   (declare (type u32 k sec hash))
-  (if (and (nca-sec-present k sec) (= (nca-sec-hash k sec) hash)) (nca-check-section k sec) 1))
+  (cond ((or (not (nca-sec-present k sec)) (/= (nca-sec-hash k sec) hash)) 1)
+        ((/= (nca-check-section k sec) 0)
+         (when (and (/= (at16 (nca-fsh k sec) #x170) 0) (= *sp-error* fmt-ok)) (setq *sp-error* fmt-e-decrypt))
+         -1)
+        ((and (/= (at16 (nca-fsh k sec) #x170) 0) (= (at32 (nca-fsh k sec) #x160) 0))
+         (say-on 0 "dump: ") (say-nca k)
+         (say 0 ": section " (udec sec) " is sparse and holds none of its data: the game's update holds it (--update)")
+         (when (= *sp-error* fmt-ok) (setq *sp-error* fmt-e-notfound))
+         -1)
+        (t 0)))
 
 ;; scan all 4 NCA section slots rather than hardcoding 0=ExeFS, 1=RomFS (ScarletNX loader)
 (defun dump-find-section (k hash)
-  "-> index 0..3 of slot K's first readable section with hash type HASH (2 a PFS0, 3 a RomFS), or 4 if none"
+  "-> index 0..3 of slot K's first section with hash type HASH (2 a PFS0, 3 a RomFS), or 4 if none or if that one
+   is refused (said): not the next of the type, a program's logo partition after its ExeFS"
   (declare (type u32 k hash))
   (dotimes (sec 4 4)
-    (when (= (dump-section-check k sec hash) 0)
-      (return sec))))
+    (let ((c (dump-section-check k sec hash)))
+      (declare (type (signed-byte 32) c))
+      (cond ((= c 0) (return sec))
+            ((< c 0) (return 4))))))
 
 (defun comp-cache-sync ()
   "invalidate *COMP-CACHE* if *STAGE-TOP* was rewound into or below it"
@@ -596,7 +615,7 @@
                    (declare (type u32 ex-sec))
                    (if (>= ex-sec 4)
                        (progn (say-on 0 "dump: ") (say-nca x) (say 0 " has no ExeFS (a PFS0 section)")
-                              (setq r fmt-e-format))
+                              (setq r (if (/= *sp-error* fmt-ok) *sp-error* fmt-e-format)))
                        (progn
                          (setq *exefs-sec* ex-sec
                                *exefs-at* (at64 (nca-fsh x ex-sec) #x40))
@@ -620,7 +639,7 @@
                           ((and (< upd-r 4) (nca-sec-bktr-p 1 upd-r))
                            (cond ((>= base-r 4)
                                   (say-on 0 "dump: ") (say-nca 0) (say 0 " has no RomFS for its update to read")
-                                  (setq r fmt-e-format))
+                                  (setq r (if (/= *sp-error* fmt-ok) *sp-error* fmt-e-format)))
                                  ((/= (dump-sec-verify 0 base-r) 0) (setq r fmt-e-decrypt))
                                  (t (setq *romfs-base-sec* base-r *romfs-upd-sec* upd-r
                                           r (dump-update-tables))
@@ -651,7 +670,9 @@
                             (setq *romfs-base-sec* base-r *dump-romfs* 1 *dump-romfs-mode* 0
                                   *dump-romfs-at* (at64 (nca-fsh 0 base-r) #x90)
                                   *dump-romfs-size* (at64 (nca-fsh 0 base-r) #x98)
-                                  rc-slot 0 rc-sec base-r))))
+                                  rc-slot 0 rc-sec base-r)))
+                       ;; a sparse RomFS refused: not a game with no RomFS
+                       ((/= *sp-error* fmt-ok) (setq r *sp-error*)))
                      (when (and (= r fmt-ok) (= *dump-romfs* 1))
                        (setq r (dump-stage-comp rc-slot rc-sec *dump-romfs-at* 0))
                        (when (and (= r fmt-ok) (/= *romfs-comp* 0))

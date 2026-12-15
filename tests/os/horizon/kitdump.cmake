@@ -3,7 +3,7 @@
 # each is read in place and run as a game folder is (kitgame.cmake): the program from its NCA, the RomFS mounted
 # from it. The keys come from --keys and --title-keys, or from where the platform finds them (ScarletNX's data
 # folder, then ~/.switch: a home of the test's own, so that the user's are never read); an update is laid over
-# the game with --update. Each refusal names what is missing. HOME and XDG_DATA_HOME are the test's in every run.
+# the game with --update, also over a sparse program. Each refusal names what is missing. HOME and XDG_DATA_HOME are the test's in every run.
 # cmake -DKIT=<binary> -DFIX=<the fixtures' folder> -DOUT=<dir> -DSERVICES=ON|OFF -P kitdump.cmake
 cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
@@ -42,6 +42,12 @@ run(title_keys "dump: the program: the NCA aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nca;
 run(update "dump: the update: the NCA eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.nca, title 0100000000001234;nx: 4 modules from;fs: the RomFS: the dump's, 529 bytes, read in place;${ran}"
     --keys ${n}/nsp.keys --update ${n}/update.nsp ${n}/game.nsp)
 # the platform's places: ~/.switch, then ScarletNX's data folder, which comes first
+# a sparse program (none of its ExeFS, of its RomFS what the update reads): the update's ExeFS, the RomFS through
+# both tables; alone, refused by name
+run(sparse "dump: the program: the NCA gggggggggggggggggggggggggggggggg.nca;dump: the update: the NCA eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.nca;nx: 4 modules from;fs: the RomFS: the dump's, 529 bytes, read in place;${ran}"
+    --keys ${n}/nsp.keys --update ${n}/update.nsp ${n}/sparse0.nsp)
+run(sparse_alone "section 0 is sparse and holds none of its data: the game's update holds it (--update);did not boot: -8"
+    --keys ${n}/nsp.keys ${n}/sparse0.nsp)
 file(COPY ${n}/nsp.keys DESTINATION ${OUT}/switch-home/.switch)
 file(RENAME ${OUT}/switch-home/.switch/nsp.keys ${OUT}/switch-home/.switch/prod.keys)
 run(switch "${loaded}" ${n}/game.nsp)
