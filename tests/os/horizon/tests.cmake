@@ -185,6 +185,15 @@ if(XSPE_LLVM_MC AND XSPE_LD_LLD)
             -DNAME=horizon_kernel_host -DEXPECTED=${XSPE_GOLDEN_DIR}/lower_horizon_kernel_host.out ${xspe_golden_args}
             ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
     set_tests_properties(lower_horizon_kernel_host PROPERTIES LABELS golden TIMEOUT 300 FIXTURES_REQUIRED horizon_fix)
+    # kern.s's part 6 in the host mode, in short runs through horizon-run as the kit runs the kernel
+    # (stophost.lisp): no call runs while the run is stopped
+    add_test(NAME lower_horizon_stop_host
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_horizon_stop_host.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_BINARY_DIR}/tests/lower
+            "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/tests/sched/hostmode.lisp;${XSPE_LIB};${XSPE_A64_EL0};${hz_area_svc};${hz_kernel};${hz_out}/kpaths.lisp;${hz_t}/kernprog.lisp;${hz_t}/stophost.lisp"
+            -DNAME=horizon_stop_host -DEXPECTED=${XSPE_GOLDEN_DIR}/lower_horizon_stop_host.out ${xspe_golden_args}
+            ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
+    set_tests_properties(lower_horizon_stop_host PROPERTIES LABELS golden TIMEOUT 300 FIXTURES_REQUIRED horizon_fix)
     # A64's atomics (FEAT_LSE, src/isa/a64/lse.lisp) from four threads of lse.s, on the same kernel: in the
     # deterministic mode (evaluated), and in the host mode (lowered, a host thread for each guest thread, the
     # atomics host atomics: the a64-cas switch), where an atomic that another thread splits loses a count. On the

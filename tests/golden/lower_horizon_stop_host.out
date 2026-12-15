@@ -1,0 +1,5 @@
+part 6
+nx: the process exited
+stop 00000006
+short runs that stopped at their limit 00000028
+records written while the run was stopped 00000000

@@ -44,7 +44,12 @@
 ;;;; and sleeps until the next deadline. Priorities and core masks do not
 ;;;; choose who runs: the host's scheduler does. When the loop stops (a
 ;;;; limit, a fault, the end), each thread stops at its next turn of the
-;;;; lock and sleeps until the next sched-loop.
+;;;; lock and sleeps until the next sched-loop. A thread back from its code
+;;;; at a call does not run the call then, nor does a call that began
+;;;; without the lock go on past its STRONGLY: each waits for the next run.
+;;;; So between two runs no call changes the machine while the binary's
+;;;; thread does its own work with it (a platform's timed work, a frame
+;;;; shown, the presenter closed after the last run).
 
 (in-package :sched)
 
@@ -182,6 +187,8 @@
       (when (and (< me thread-max) (= (aref *thr-weak* me) 1))
         (host-sched-lock)
         (sched-host-relocked)
+        ;; a stopped run: the call goes on in the next one
+        (loop (when (= *sched-stop* sched-stop-running) (return)) (host-sched-wait me 0))
         (setf (aref *thr-weak* me) 2)
         (setq *thr-current* me))))
   nil)
@@ -330,6 +337,8 @@
                 (sched-host-spawn)
                 (when (os-exit-p) (host-sched-signal thread-max)))
                ((os-fault-p slot) (sched-thread-stop slot sched-stop-exception))
+               ;; a stopped run: the call waits for the next run, the thread at the loop's start
+               ((/= *sched-stop* sched-stop-running) nil)
                ((os-call-p slot)
                 (setq *sched-steps* (wrap 64 (+ *sched-steps* 1)) *sched-ran* (wrap 64 (+ *sched-ran* 1)))
                 (let ((r (os-call slot)))

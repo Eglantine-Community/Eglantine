@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The kernel's tests (kernel.lisp in the deterministic mode, kernhost.lisp
-// lowered in the host mode): a program of four parts, the main thread's X0
+// lowered in the host mode): a program of six parts, the main thread's X0
 // says which, X1 is its handle. Each part writes its results to `res`, the
 // first bytes of .data, and ends with svc #0x7 (ExitProcess).
 //   1  threads: CreateThread, StartThread, ExitThread, priorities, core
@@ -16,6 +16,10 @@
 //      StartThread returns; a thread behind one that spins moves to an idle
 //      core of its mask; a mutex's owner runs at its waiter's priority, and
 //      after the handover at its own again, behind the one that spins
+//   6  stops (the host mode only, stophost.lisp): three workers on cores 0-2
+//      and the main thread call QueryMemory over and over, each into its own
+//      record at res + 0x10 + 0x30 * index, until the word at res + 0 is not
+//      0; the main thread then joins the workers
         .section .text.crt0, "ax"
         .global _start
 _start: b       start
@@ -34,6 +38,8 @@ start:  mov     w19, w1                 // the main thread's handle
         b.eq    t_atomic
         cmp     x0, #5
         b.eq    t_sched
+        cmp     x0, #6
+        b.eq    t_stop
         svc     #0x7
 
 // ---- 1: threads ----------------------------------------------------------------------
@@ -731,6 +737,56 @@ asker:  adrp    x21, p5
         mov     w1, w19
         bl      unlock
         svc     #0xa
+
+// ---- 6: stops ---------------------------------------------------------------------------
+t_stop:
+        mov     w24, #0                 // three workers on cores 0, 1, 2
+        adrp    x23, hs
+        add     x23, x23, :lo12:hs
+        adrp    x25, stacks
+        add     x25, x25, :lo12:stacks
+q_make: adr     x1, querier
+        mov     x2, x24                 // the argument: the worker's record
+        add     x25, x25, #0x4000
+        mov     x3, x25
+        mov     w4, #44
+        mov     w5, w24
+        svc     #0x8
+        str     w1, [x23, w24, uxtw #2]
+        mov     w0, w1
+        svc     #0x9
+        add     w24, w24, #1
+        cmp     w24, #3
+        b.ne    q_make
+        mov     x0, #3                  // the main thread's record
+        bl      query_loop
+        mov     w24, #0                 // join them
+q_join: add     x1, x23, w24, uxtw #2
+        mov     w2, #1
+        mov     x3, #-1
+        svc     #0x18
+        add     w24, w24, #1
+        cmp     w24, #3
+        b.ne    q_join
+        svc     #0x7
+
+querier: bl     query_loop
+        svc     #0xa
+
+// QueryMemory of the record's own block into record X0 until the word at res + 0 is not 0
+query_loop:
+        adrp    x22, res
+        add     x22, x22, :lo12:res
+        mov     x9, #0x30
+        madd    x21, x0, x9, x22
+        add     x21, x21, #0x10
+1:      mov     x0, x21
+        add     x1, x21, #0x28
+        mov     x2, x21
+        svc     #0x6
+        ldar    w9, [x22]
+        cbz     w9, 1b
+        ret
 
         .section .rodata
         .p2align 2
