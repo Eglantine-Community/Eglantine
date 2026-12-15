@@ -35,7 +35,7 @@
     #:relocate-all #:symbol-find #:*rel-relative* #:*rel-abs* #:*rel-glob* #:*rel-jump* #:*rel-relr*
     #:*rel-unresolved* #:*rel-unknown* #:+r-relative+ #:+r-abs64+ #:+r-glob-dat+ #:+r-jump-slot+
     ;; the trace of the imports and the module of an address (relocate.lisp)
-    #:import-trace #:say-module-at #:say-wide-name
+    #:import-trace #:say-module-at #:say-wide-name #:say-symbol-at #:say-words-around
     ;; dumps: the keys (loader/keys.lisp), an NSP's or XCI's program and its RomFS (loader/pfs.lisp, nca.lisp,
     ;; dump.lisp); *NCA-KEY* and *TIK-KEY* hold keys, which a save state leaves out
     #:host-nx-keys-path #:*ref-nx-keys-paths* #:*nca-key* #:*tik-key* #:dump-options #:dump-romfs-read

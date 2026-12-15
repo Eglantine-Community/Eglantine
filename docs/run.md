@@ -1123,7 +1123,10 @@ pad already), the rest as usual.
   message that the kernel refuses) has a line with `no reply` and the
   SVC's result. Each svcBreak, a notice too, has `nx: [trace]` lines: the
   thread, the address of the SVC, x30, the reason, the info's address and
-  size, then the 64 bytes at the info's address, 16 to a line, as far as
+  size, a line of the registers (sp and x0 to x29), the pc (the SVC's
+  address) and the lr (x30 less 4) in the function symbol that holds each
+  (its module, name, `+0xoffset size 0xsize`, `none` when none does), then
+  the 64 bytes at the info's address, 16 to a line, as far as
   they are mapped, read at the call. The test `horizon_ipc_trace` holds
   the lines. The trace only reads: the run, its
   instruction count and its other output are the same at `--log 3`. The
@@ -1137,6 +1140,8 @@ pad already), the rest as usual.
   nx: [trace] import unbound: main, missing_fn, slot 0008004000
   nx: [trace] thread 0, exception at 0000000000, lr 0008000124 (main+0x124), sp 0007FFFF00
   nx: [trace]   x00 0000000000000000 x01 0000000000001111 x02 0000000000002222 x03 0000000000003333
+  nx: [trace]   pc in none
+  nx: [trace]   lr in main here_fn +0x20 size 0x40
   nx: [trace] import 0: main, missing_fn, slot 0008004000
   ```
 
@@ -1153,8 +1158,11 @@ pad already), the rest as usual.
   import, which rtld binds to 0. An exception has `nx: [trace]` lines
   after its `nx: exception` line: the thread, the pc, x30 with its module
   and offset (a jump to 0 through `blr` leaves its caller there), sp,
-  then x0 to x29, 4 to a line. An exception at address 0 then has an
-  `import 0` line for each import whose slot holds 0. The test
+  then x0 to x29, 4 to a line, then the pc and the lr (x30 less 4) in the
+  function symbol that holds each (as above: module, name, `+0xoffset size
+  0xsize`, `none`), and the 9 words around the pc (`pc-16` to `pc+16`), 4
+  bytes to a line. An exception at address 0 then has an `import 0` line
+  for each import whose slot holds 0. The test
   `horizon_svc_trace` holds the lines. These lines also only read.
 
   On the Switch in hle, the same `--log 4` traces the NVN lookups:

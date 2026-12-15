@@ -94,8 +94,9 @@
   nil)
 
 ;; the trace of an exception (*HORIZON-TRACE*, --log 4): the thread, x30 with its module and offset (a jump
-;; to 0 through BLR leaves the caller there), sp and x0 to x29, 4 to a line. At address 0, each import whose
-;; slot holds 0 (import-trace, relocate.lisp)
+;; to 0 through BLR leaves the caller there), sp and x0 to x29, 4 to a line, then the pc and the lr (x30 less
+;; 4) in their symbol function (say-symbol-at) and the 9 words around the pc (say-words-around). At address
+;; 0, each import whose slot holds 0 (import-trace, relocate.lisp)
 (defun fault-trace (cpu)
   (declare (type a64 cpu))
   (host-write-string "nx: [trace] thread ")
@@ -116,6 +117,13 @@
           (host-write-string " ")
           (host-write-hex (aref (a64-x cpu) i) 16))))
     (host-newline))
+  (host-write-string "nx: [trace]   pc in ")
+  (say-symbol-at (a64-pc cpu))
+  (host-newline)
+  (host-write-string "nx: [trace]   lr in ")
+  (say-symbol-at (wrap 64 (- (aref (a64-x cpu) 30) 4)))
+  (host-newline)
+  (say-words-around (a64-pc cpu))
   (when (= (a64-pc cpu) 0) (import-trace 1))
   nil)
 

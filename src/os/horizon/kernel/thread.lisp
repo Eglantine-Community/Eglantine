@@ -793,9 +793,10 @@
   (a64-counter cpu))
 
 ;; the trace of an svcBreak (*HORIZON-TRACE*, --log 4), notices too, before the process ends: the thread, the
-;; SVC's address and the return address (x30), the reason, the info's address and size, then the 64 bytes at
-;; the info's address, as far as they are mapped, read at the call (the info may be a stack frame's), 16 to a
-;; line, in the guest's order
+;; SVC's address and the return address (x30), the reason, the info's address and size, then the registers
+;; (sp and x0 to x29), the pc (the SVC's address) and the lr (x30 less 4) in their symbol function, then the
+;; 64 bytes at the info's address, as far as they are mapped, read at the call (the info may be a stack
+;; frame's), 16 to a line, in the guest's order
 (defun break-trace (cpu reason info size)
   (declare (type a64 cpu) (type (unsigned-byte 64) reason info size))
   (when (= *horizon-trace* 1)
@@ -804,6 +805,20 @@
       (say 0 "nx: [trace] thread " (udec (aref *k-id* *thr-current*)) ", svcBreak at " (hex (wrap 64 (- (a64-pc cpu) 4)) 10)
            ", lr " (hex (aref (a64-x cpu) 30) 10) ", reason " (hex reason 8) ", info " (hex info 10)
            ", size " (hex size 8) ", 0x" (hex n 2) " bytes readable")
+      (host-write-string "nx: [trace]   regs sp ")
+      (host-write-hex (aref (a64-x cpu) 31) 16)
+      (dotimes (i 30)
+        (host-write-string " x")
+        (host-write-udec i)
+        (host-write-string " ")
+        (host-write-hex (aref (a64-x cpu) i) 16))
+      (host-newline)
+      (host-write-string "nx: [trace]   pc in ")
+      (say-symbol-at (wrap 64 (- (a64-pc cpu) 4)))
+      (host-newline)
+      (host-write-string "nx: [trace]   lr in ")
+      (say-symbol-at (wrap 64 (- (aref (a64-x cpu) 30) 4)))
+      (host-newline)
       (dotimes (row (ash (+ n 15) -4))
         (host-write-string "nx: [trace]   +")
         (host-write-hex (* row 16) 2)

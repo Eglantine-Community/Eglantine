@@ -1,6 +1,7 @@
 ;; svctrace.lisp - the trace of the SVCs, the exceptions and the imports (*HORIZON-TRACE*, --log 4):
 ;; src/os/horizon/kernel/svc.lisp's DEFSVC line, kernel/thread.lisp's SVC-TRACE-LATE, kernel/boot.lisp's
-;; FAULT-TRACE and loader/relocate.lisp's IMPORT-TRACE. The values to check by hand:
+;; FAULT-TRACE and loader/relocate.lisp's IMPORT-TRACE, SAY-SYMBOL-AT and SAY-WORDS-AROUND. The values to
+;; check by hand:
 ;;  - an SVC's line: the thread's id, the SVC's name (ScarletNX's hos.svc), the address of the SVC (the pc
 ;;    less 4), x30, each argument in by the name of hos.svc (64-bit ones in 10 digits or more, 32-bit ones in
 ;;    8), and the result: InvalidAddress CC01, InvalidCurrentMemory D401, InvalidEnumValue F001, TimedOut
@@ -8,10 +9,11 @@
 ;;  - Success and the trace off write no line;
 ;;  - a wait that ends with TimedOut names the SVC at the pc less 4 (svc #0x18, WaitSynchronization);
 ;;  - the module: "main" at 0x08000000. Its symbols: 1 "missing_fn" (global, undefined), 2 "weak_fn" (weak,
-;;    undefined), 3 "here_fn" (global, defined at +0x100). Its jump slots at +0x4000, +0x4008, +0x4010 name
-;;    them, its RELA table has a GLOB_DAT of symbol 1 at +0x4018 and a RELATIVE at +0x4020;
+;;    undefined), 3 "here_fn" (global, defined at +0x100, size 0x40). Its jump slots at +0x4000, +0x4008,
+;;    +0x4010 name them, its RELA table has a GLOB_DAT of symbol 1 at +0x4018 and a RELATIVE at +0x4020;
 ;;  - at the boot: missing_fn twice (the slot and the GLOB_DAT) and weak_fn, not here_fn;
-;;  - at an exception at 0: the slots that hold 0 (all but here_fn's), and x30 as main+0x124.
+;;  - at an exception at 0: the slots that hold 0 (all but here_fn's), and x30 as main+0x124;
+;;  - at an exception in here_fn: the pc and the lr in their symbol, and the 9 words around the pc.
 (in-package :os.horizon.kernel)
 
 (defun cpu0 () (aref *k-cpu* 0))
@@ -61,10 +63,10 @@
 (defun put-string (a s)
   (dotimes (i (length s)) (ww8 (+ a i) (char-code (char s i))))
   (ww8 (+ a (length s)) 0))
-(defun put-sym (i name info shndx value)
+(defun put-sym (i name info shndx value size)
   (let ((s (+ +base+ #x1000 (* i +sym-size+))))
     (ww32 s name) (ww8 (+ s 4) info) (ww8 (+ s 5) 0) (ww8 (+ s 6) shndx) (ww8 (+ s 7) 0)
-    (ww64 (+ s 8) value) (ww64 (+ s 16) 0)))
+    (ww64 (+ s 8) value) (ww64 (+ s 16) size)))
 (defun put-rela (a offset sym type addend)
   (ww64 a offset) (ww64 (+ a 8) (logior (ash sym 32) type)) (ww64 (+ a 16) addend))
 
@@ -78,10 +80,10 @@
 (put-string (+ +base+ #x2001) "missing_fn")
 (put-string (+ +base+ #x2010) "weak_fn")
 (put-string (+ +base+ #x2020) "here_fn")
-(put-sym 0 0 0 0 0)
-(put-sym 1 1 #x12 0 0)
-(put-sym 2 #x10 #x22 0 0)
-(put-sym 3 #x20 #x12 1 #x100)
+(put-sym 0 0 0 0 0 0)
+(put-sym 1 1 #x12 0 0 0)
+(put-sym 2 #x10 #x22 0 0 0)
+(put-sym 3 #x20 #x12 1 #x100 #x40)
 (put-rela (+ +base+ #x3000) #x4000 1 +r-jump-slot+ 0)
 (put-rela (+ +base+ #x3018) #x4008 2 +r-jump-slot+ 0)
 (put-rela (+ +base+ #x3030) #x4010 3 +r-jump-slot+ 0)
@@ -110,6 +112,16 @@
   (fault-trace cpu)
   (setf (aref (a64-x cpu) 30) #x20000000 (a64-pc cpu) #x10000000)
   (format t "an exception at another address, x30 in no module: no import lines~%")
+  (fault-trace cpu))
+
+;;; ---- an exception in a function -----------------------------------------------------------------
+
+(let ((cpu (cpu0)))
+  (dotimes (i 9) (ww32 (+ +base+ #x100 (* i 4)) (logior #xABCD0000 i)))
+  (dotimes (i 30) (setf (aref (a64-x cpu) i) (* i #x1111)))
+  (setf (aref (a64-x cpu) 30) (+ +base+ #x124) (aref (a64-x cpu) 31) #x07FFFF00
+        (a64-pc cpu) (+ +base+ #x110))
+  (format t "an exception in here_fn: the pc and the lr in their symbol, the 9 words around the pc~%")
   (fault-trace cpu))
 
 (setq *horizon-trace* 0)
