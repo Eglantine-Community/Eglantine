@@ -108,6 +108,11 @@
          (call #'svc-wait-synchronization 0 (+ +mapped+ #xFFC) 2 1000) #xE601)
   ;; waiter whose mutex page is freed while waiting on a condition variable -> woken with D401, key cleared
   (vm-change +free+ #x1000 7 ms-normal perm-rw ma-all 0)
+  ;; the guest's own tag in the lock word: no thread of ours answers to it -> taken, word kept
+  (setq *thr-current* a)
+  (setf (aref (a64-x (cpu)) 30) #x08000123)
+  (ww32 w #x55)
+  (check "ArbitrateLock of the guest's own tag: ok and word kept" (list (call #'svc-arbitrate-lock ha w hb) (wr32 w)) '(0 #x55))
   (ww32 w 0)
   (ww32 cv 0)
   (setq *thr-current* b)

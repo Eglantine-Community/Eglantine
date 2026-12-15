@@ -62,7 +62,7 @@
                (declare (type (unsigned-byte 32) v))
                (cond ((= v 0) (when (word-cas a 0 tag) (setq done 1)))
                      ((= (logand v (lognot +handle-wait+)) tag) (setq done 1)) ; held: the SDK's Enter takes it as taken
-                     ((not (lock-tag-live-p v)) (say-lock-taken a v) (setq done 1)) ; the guest's own tag: taken
+                     ((not (lock-tag-live-p v)) (say-lock-taken a v "lock-enter" (aref (a64-x cpu) 30)) (setq done 1)) ; the guest's own tag: taken
                      ((or (/= (logand v +handle-wait+) 0) (word-cas a v (logior v +handle-wait+)))
                       (let ((owner (thread-object (logand v (lognot +handle-wait+)))))
                         (declare (type (unsigned-byte 32) owner))

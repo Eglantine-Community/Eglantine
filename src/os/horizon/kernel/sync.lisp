@@ -168,16 +168,19 @@
 
 (defparameter *lock-taken-said* 0)
 
-(defun say-lock-taken (addr w)
-  "say, the first time only, that a lock word whose tag names no thread was taken"
-  (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) w))
-  (when (< *lock-taken-said* 3)
+(defun say-lock-taken (addr w where lr)
+  "say, the first few times, that a lock word whose tag names no thread was taken"
+  (declare (type (unsigned-byte 64) addr lr) (type (unsigned-byte 32) w))
+  (when (< *lock-taken-said* 8)
     (setq *lock-taken-said* (+ *lock-taken-said* 1))
     (host-write-string "nx: note: the lock word ")
     (host-write-hex addr 10)
     (host-write-string " says ")
     (host-write-hex w 8)
-    (host-write-string ", whose tag is no thread of ours: taken")
+    (host-write-string ", whose tag is no thread of ours: taken in ")
+    (host-write-string where)
+    (host-write-string ", lr ")
+    (host-write-hex lr 10)
     (host-newline)))
 
 (defsvc arbitrate-lock
@@ -186,7 +189,7 @@
     (when (= r rc-ok) (setq r (check-mapped address 4)))
     (cond ((/= r rc-ok) r)
           ((and (/= (word address) 0) (not (lock-tag-live-p (word address))))
-           (say-lock-taken address (word address))
+           (say-lock-taken address (word address) "arbitrate-lock" (aref (a64-x cpu) 30))
            rc-ok)                                                           ; the guest's own tag: take it
           ((/= (word address) (logior thread-handle +handle-wait+)) rc-ok)   ; unlocked meanwhile: the guest tries again
           ((= (thread-object thread-handle) thread-max) rc-invalid-handle)

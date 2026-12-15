@@ -25,6 +25,8 @@ SignalToAddress type 0 on a free page: ok: 0
 SignalToAddress type 1 on a free page: InvalidCurrentMemory and word kept: D401 55
 WaitSynchronization on a free page: InvalidPointer: E601
 WaitSynchronization straddling onto a free page: InvalidPointer: E601
+nx: note: the lock word 0010001040 says 00000055, whose tag is no thread of ours: taken in arbitrate-lock, lr 0008000123
+ArbitrateLock of the guest's own tag: ok and word kept: 0 55
 SignalProcessWideKey when waiter's mutex was freed: woken with D401, key cleared: 2 D401 0
 ArbitrateUnlock when mutex page was freed: D401 and waiter still woken: D401 2 0
 all as ScarletNX
