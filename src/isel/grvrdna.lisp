@@ -125,26 +125,7 @@
           (:vop3-cnd  `(rd-emit-cndmask ,(rd-base-vop3 sym) ,x ,r0 ,r1 ,r2))
           (:vopc      `(rd-emit-vopc ,(rd-base-vop3 sym) ,float-p ,x ,r0 ,r1))
           (:salu-bool `(rd-emit-salu-bool ,(rd-base-enc sym) ,nargs ,x ,r0 ,r1))))))
-
-  (defun rd-pattern-tests (p x)
-    (let ((tests nil) (leaves nil) (inner nil))
-      (loop for o in (rest p) for i from 0
-            do (let ((at `(grv-arg-of ,x ,i)))
-                 (cond ((consp o)
-                        (if (eq (car o) :const)
-                            (push `(and (grv-const-p ,at) (= (grv-imm-of ,at) ,(second o))) tests)
-                            (progn
-                              (setq inner at)
-                              (push `(= (aref *grv-kind* ,at) ,(grv-kind-number (first o))) tests)
-                              (loop for o2 in (rest o) for j from 0
-                                    do (let ((at2 `(grv-arg-of ,at ,j)))
-                                         (cond ((and (consp o2) (eq (car o2) :const))
-                                                (push `(and (grv-const-p ,at2) (= (grv-imm-of ,at2) ,(second o2))) tests))
-                                               ((assoc o2 leaves) (push `(= ,at2 ,(cdr (assoc o2 leaves))) tests))
-                                               (t (setq leaves (acons o2 at2 leaves)))))))))
-                       ((assoc o leaves) (push `(= ,at ,(cdr (assoc o leaves))) tests))
-                       (t (setq leaves (acons o at leaves))))))
-      (values (nreverse tests) leaves inner))))
+  nil)
 
 (defmacro rd-op-sop2   (sym) (rd-base-enc sym))
 (defmacro rd-op-sop1   (sym) (rd-base-enc sym))
@@ -180,24 +161,24 @@
        (let ((k (aref *grv-kind* x)))
          (declare (type u32 k))
          (cond ,@(loop for (p cost plan) in fusions for i from 1
-                       collect `((and (= k ,(grv-kind-number (first p))) ,@(nth-value 0 (rd-pattern-tests p 'x))) ,i))
+                       collect `((and (= k ,(grv-kind-number (first p))) ,@(nth-value 0 (grv-p-fuse-pattern-tests p 'x))) ,i))
                (t 0))))
      (defun grvrdna-fuse-inner (x n)
        (declare (type u32 x n))
        (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect `((= n ,i) ,(nth-value 2 (rd-pattern-tests p 'x))))
+                     collect `((= n ,i) ,(nth-value 2 (grv-p-fuse-pattern-tests p 'x))))
              (t 0)))
      (defun grvrdna-fuse-emit (x n)
        (declare (type u32 x n))
        (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect (let ((leaves (nth-value 1 (rd-pattern-tests p 'x))))
+                     collect (let ((leaves (nth-value 1 (grv-p-fuse-pattern-tests p 'x))))
                                `((= n ,i) ,(rd-emit-call plan 'x (lambda (l) (cdr (assoc l leaves)))))))
              (t nil))
        nil)
      (defun grvrdna-fuse-leaf (x n k)
        (declare (type u32 x n k))
        (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect (let ((leaves (nth-value 1 (rd-pattern-tests p 'x))))
+                     collect (let ((leaves (nth-value 1 (grv-p-fuse-pattern-tests p 'x))))
                                `((= n ,i) (cond ,@(loop for (l . f) in leaves collect `((= k ,l) ,f))
                                                 (t +grv-none+)))))
              (t +grv-none+)))))

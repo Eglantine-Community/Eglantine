@@ -6,4 +6,5 @@ float contraction rules verified: 1
 w4 32-bit and 64-bit algebraic/bitfield/cmp rules SAT-proved: 1
 float legality (:strict/:contract/:unsafe) verified: 1
 w5 trunc64/hi64 narrowing, cmp64, and bool rules SAT-proved: 1
+w6 linear/bitfield/pack64 SAT + counterexamples + IEEE exact float rules: 1
 [exit 0]

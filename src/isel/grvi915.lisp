@@ -84,27 +84,7 @@
         `(grvi915-form ,op ,cmod ,neg ,(+ ty (* 4 dty)) ,mx ,shape ,x ,(or (first refs) 0) ,(or (second refs) 0)
                        ,(or (third refs) 0) ,(length refs)))))
 
-  (defun grvi915-pattern-tests (p x)
-    "the tests of fusion pattern P on node X, and the leaves' forms -> (values tests leaves inner-form)"
-    (let ((tests nil) (leaves nil) (inner nil))
-      (loop for o in (rest p) for i from 0
-            do (let ((at `(grv-arg-of ,x ,i)))
-                 (cond ((consp o)
-                        (if (eq (car o) :const)
-                            (push `(and (grv-const-p ,at) (= (grv-imm-of ,at) ,(second o))) tests)
-                            (progn
-                              (setq inner at)
-                              (push `(= (aref *grv-kind* ,at) ,(grv-kind-number (first o))) tests)
-                              (loop for o2 in (rest o) for j from 0
-                                    do (let ((at2 `(grv-arg-of ,at ,j)))
-                                         (cond ((and (consp o2) (eq (car o2) :const))
-                                                (push `(and (grv-const-p ,at2) (= (grv-imm-of ,at2) ,(second o2))) tests))
-                                               ((assoc o2 leaves) (push `(= ,at2 ,(cdr (assoc o2 leaves))) tests))
-                                               (t (setq leaves (acons o2 at2 leaves)))))))))
-                       ((assoc o leaves) (push `(= ,at ,(cdr (assoc o leaves))) tests))
-                       (t (setq leaves (acons o at leaves))))))
-      ;; in the pattern's order: an inner node's kind is tested before its operands are read
-      (values (nreverse tests) leaves inner))))
+  nil)
 
 (defmacro define-grv-host-plans (host kinds fusions &optional expand)
   "the back end's switches from grvrules.lisp's plans (the file cmake/grvi915.lisp writes); EXPAND the
@@ -129,20 +109,20 @@
          (declare (type u32 k))
          (cond ,@(loop for (p cost plan) in fusions for i from 1
                        collect `((and (= k ,(grv-kind-number (first p)))
-                                      ,@(nth-value 0 (grvi915-pattern-tests p 'x)))
+                                      ,@(nth-value 0 (grv-p-fuse-pattern-tests p 'x)))
                                  ,i))
                (t 0))))
      (defun grvi915-fuse-inner (x n)
        "the inner node of fusion N rooted at X"
        (declare (type u32 x n))
        (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect `((= n ,i) ,(nth-value 2 (grvi915-pattern-tests p 'x))))
+                     collect `((= n ,i) ,(nth-value 2 (grv-p-fuse-pattern-tests p 'x))))
              (t 0)))
      (defun grvi915-fuse-emit (x n)
        "fusion N rooted at X written"
        (declare (type u32 x n))
        (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect (let ((leaves (nth-value 1 (grvi915-pattern-tests p 'x))))
+                     collect (let ((leaves (nth-value 1 (grv-p-fuse-pattern-tests p 'x))))
                                `((= n ,i) ,(grvi915-emit-call plan 'x (lambda (l) (cdr (assoc l leaves)))))))
              (t nil))
        nil)
@@ -150,7 +130,7 @@
        "leaf K of fusion N rooted at X, or +GRV-NONE+"
        (declare (type u32 x n k))
        (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect (let ((leaves (nth-value 1 (grvi915-pattern-tests p 'x))))
+                     collect (let ((leaves (nth-value 1 (grv-p-fuse-pattern-tests p 'x))))
                                `((= n ,i) (cond ,@(loop for (l . f) in leaves collect `((= k ,l) ,f))
                                                 (t +grv-none+)))))
              (t +grv-none+)))))
