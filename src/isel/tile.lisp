@@ -934,8 +934,10 @@
             (multiple-value-bind (c plan) (cover r kind leaves memo)
               (when (and c (cover-better-p c plan best best-plan kind))
                 (setq best c best-plan plan)))))
+        ;; (each simplified before its tests are made explicit: a test the simplifier decides, a constant
+        ;; divisor's zerop, is gone rather than a select the host may have no tile for)
         (dolist (r (rewrites-of expr))
-          (multiple-value-bind (c plan) (cover (simp (explicit-conditions r)) kind leaves memo)
+          (multiple-value-bind (c plan) (cover (simp (explicit-conditions (simp r))) kind leaves memo)
             (when (and c (cover-better-p c plan best best-plan kind nil t))
               (setq best c best-plan plan rewritten t))))
         (unless (eql best 0)

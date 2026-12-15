@@ -1003,6 +1003,11 @@
                      ((and (eq (car x) 'if) (= (length x) 4) (consp (second x)) (member (car (second x)) '(= /=))
                            (= (length (second x)) 3) (integerp (second (second x))) (integerp (third (second x))))
                       (if (eq (= (second (second x)) (third (second x))) (eq (car (second x)) '=)) (third x) (fourth x)))
+                     ;; a choice on an integer's zerop: its outcome (a remainder rewrite's zero-divisor test of a
+                     ;; constant divisor, tile.lisp's SREM-AS-SDIV-MUL-SUB)
+                     ((and (eq (car x) 'if) (= (length x) 4) (consp (second x)) (eq (car (second x)) 'zerop)
+                           (= (length (second x)) 2) (integerp (second (second x))))
+                      (if (zerop (second (second x))) (third x) (fourth x)))
                      ;; 0 added
                      ((and (eq (car x) '+) (member 0 (cdr x)))
                       (let ((terms (remove 0 (cdr x))))
