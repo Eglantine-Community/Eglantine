@@ -5,7 +5,7 @@ that fails, a golden test that -DXSPE_ACCEPT=ON writes, and one that reads a fil
 CMake and Ninja; prints OK, or each case that differs.
 
   test-run-tests.py [CMAKE [NINJA]]   (default: cmake and ninja on PATH)"""
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 sys.dont_write_bytecode = True  # the source tree stays as it is
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,7 +34,10 @@ set_tests_properties(t_golden PROPERTIES LABELS golden)
 add_test(NAME t_made COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_BINARY_DIR}/made.txt -P ${CMAKE_SOURCE_DIR}/pass.cmake)
 add_test(NAME t_serial1 COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/a.txt -P ${CMAKE_SOURCE_DIR}/pass.cmake)
 add_test(NAME t_serial2 COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/fail.cmake)
-set_tests_properties(t_serial1 t_serial2 PROPERTIES RUN_SERIAL ON LABELS serial)
+set_tests_properties(t_serial1 t_serial2 PROPERTIES RUN_SERIAL ON LABELS serial FIXTURES_REQUIRED sfx)
+# the serial tests' fixture: its setup appends a line each time it runs
+add_test(NAME t_setup COMMAND ${CMAKE_COMMAND} -E echo setup-ran)
+set_tests_properties(t_setup PROPERTIES FIXTURES_SETUP sfx)
 ''',
     'pass.cmake': 'file(READ ${IN} t)\nmessage("read: ${t}")\n',
     'fail.cmake': 'message(FATAL_ERROR "this test fails")\n',
@@ -126,6 +129,11 @@ def main():
         rc, out = tool(build, '-j', '4', 't_pass', 't_serial1', 't_serial2')
         case('one -j budget for both kinds', rc, out, 1, 'up to 2 at once, the others at -j 2')
         rc, out = tool(build, '-L', 'serial')
+        case('their fixture set up once', rc, out, 1, 'the setups of their fixtures, once: t_setup')
+        runs = len(re.findall(r'Test +#[0-9]+: t_setup ', out))
+        if runs != 1:
+            bad += 1
+            print('FAIL the fixture set up %d times, not once:\n%s' % (runs, '\n'.join(l for l in out.splitlines() if 't_setup' in l or '$ ' in l)))
         case('RUN_SERIAL tests, each in a ctest of its own', rc, out, 1, 'with RUN_SERIAL, each in a ctest of its own',
              "-R '^(t_serial1)$'", "-R '^(t_serial2)$'", 'did not pass: t_serial2', absent=("-R '^(t_serial1|t_serial2)$'",))
         rc, out = tool(build, '-L', 'golden')

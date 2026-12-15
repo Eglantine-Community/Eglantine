@@ -70,7 +70,8 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
   lists the files the run wrote, and runs the selection again as the check.
 * A test with `RUN_SERIAL` (the GPU's: ctest runs each alone and leaves the other CPUs idle) gets a ctest of its
   own, side by side beside the ctest of the others, all within one budget of `-j` (half of it for the
-  `RUN_SERIAL` tests when there are both kinds); each ctest writes its own JUnit file under
+  `RUN_SERIAL` tests when there are both kinds). The setups of the fixtures they require run once, first, and each
+  `RUN_SERIAL` ctest skips them (`-FS`); each ctest writes its own JUnit file under
   `<build>/Testing/run-tests/`, so no run reads another's results.
 * SIGTERM stops it as an interrupt does: `--accept` still configures the tree back to `OFF`.
 * `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD (a machine

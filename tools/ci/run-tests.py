@@ -144,9 +144,11 @@ def run(tree, names, a, wrap):
         junit = os.path.join(out, tag + '.xml')
         if os.path.exists(junit):
             os.remove(junit)
+        # a RUN_SERIAL test's ctest skips the fixture setups, which ran once before (-FS)
         r = call([tree.ctest, '--test-dir', tree.build, '-R', at.ctest_regex(group), '-j',
-                  str(plain_jobs if tag == 'plain' else 1), '--timeout', str(a.timeout), '--output-on-failure',
-                  '--output-junit', junit], wrap, check=False)
+                  str(a.jobs if tag == 'setup' else plain_jobs if tag == 'plain' else 1), '--timeout', str(a.timeout),
+                  '--output-on-failure', '--output-junit', junit] + (['-FS', '.*'] if tag.startswith('serial-') else []),
+                 wrap, check=False)
         if not os.path.exists(junit):
             return list(group) if r.returncode else []
         bad = []
@@ -156,10 +158,23 @@ def run(tree, names, a, wrap):
                 bad.append(case.get('name'))
         return bad if (bad or r.returncode == 0) else [n for n in group]
 
+    failed = []
     if serial:
         say('%d test(s) with RUN_SERIAL, each in a ctest of its own (up to %d at once, the others at -j %d): %s'
             % (len(serial), side, plain_jobs, ' '.join(serial)))
-    failed = []
+        # the setups of the fixtures they require run once, first: a ctest of its own per test would run each
+        # setup again in every one of them (a 17-minute setup 15 times, gidoneon)
+        every = json.loads(call([tree.ctest, '--test-dir', tree.build, '--show-only=json-v1'],
+                                capture=True).stdout).get('tests', [])
+        props = {t['name']: {p['name']: p['value'] for p in t.get('properties', [])} for t in every}
+        wanted = set()
+        for n in serial:
+            wanted |= set(props.get(n, {}).get('FIXTURES_REQUIRED') or []) - set(at.GATE_FIXTURES)
+        setups = sorted(n for n, p in props.items() if wanted & set(p.get('FIXTURES_SETUP') or []))
+        if setups:
+            say('the setups of their fixtures, once: %s' % ' '.join(setups))
+            failed += one(setups, 'setup')
+            plain = [n for n in plain if n not in setups]
     with concurrent.futures.ThreadPoolExecutor(max_workers=1 + side) as pool:
         jobs = ([pool.submit(one, plain, 'plain')] if plain else []) + \
                [pool.submit(one, [n], 'serial-' + n) for n in serial]
