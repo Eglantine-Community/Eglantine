@@ -63,3 +63,59 @@ if(XSPE_MACHINE STREQUAL "varvara" AND TARGET ${XSPE_PREFIX})
         endforeach()
     endif()
 endif()
+
+# C on Uxn (src/isel/cbcuxn.lisp), where xcc is built: each program lowered by xcc to the
+# bitcode at #0200 (--base 0x200), by cbcuxn to Uxntal (gen.lisp: tests/isel/uxn/NAME.tal in
+# the build, readable) and by src/isa/uxn/asm.lisp to a ROM (rom.lisp), at build time; the
+# kit's run compared with the native build's output (cc_uxn_<name>, same.cmake):
+# tests/isel/sq/hello.c, sqvm.c and edge.c (SUBLEQ's programs: arithmetic, calls through a
+# table, a SUBLEQ interpreter, the operations at their edges) and tests/isel/uxn/ops.c (each
+# operation at its edges in hex). float.c: its float words refused, named in the header and a
+# trap when one runs (cc_uxn_float0, cc_uxn_float1: the message and the exit status 127).
+# varvara_cbcuxn_stats: the lowering's counts of hello.c.
+if(XSPE_MACHINE STREQUAL "varvara" AND TARGET ${XSPE_PREFIX} AND XSPE_BUILD_XCC AND TARGET xcc)
+    set(cu_t ${PROJECT_SOURCE_DIR}/tests/isel/uxn)
+    set(cu_b ${CMAKE_CURRENT_BINARY_DIR}/uxn)
+    set(cu_lisp ${XSPE_CORE} ${XSPE_UXN} ${XSPE_CBC} ${XSPE_ISEL_CORE}
+        ${PROJECT_SOURCE_DIR}/src/isel/uxn.lisp ${PROJECT_SOURCE_DIR}/src/isel/cbcuxn.lisp)
+    file(MAKE_DIRECTORY ${cu_b})
+    # cu_rom(NAME SOURCE ARG): xcc, cbcuxn and the assembler: cu_b/NAME.tal and cu_b/NAME.rom
+    function(cu_rom name src arg)
+        set(img ${cu_b}/${name}.lisp)
+        add_custom_command(OUTPUT ${img}
+            COMMAND xcc --base 0x200 --lisp -o ${img} ${src}
+            DEPENDS xcc ${src}
+            COMMENT "xcc: ${name} as bitcode at #0200" VERBATIM)
+        add_custom_command(OUTPUT ${cu_b}/${name}.tal
+            COMMAND ctil --set arg=${arg} --set name=${name} --eval ${cu_lisp} ${img} ${cu_t}/gen.lisp
+                > ${cu_b}/${name}.tal
+            DEPENDS ctil ${cu_lisp} ${img} ${cu_t}/gen.lisp
+            COMMENT "cbcuxn: ${name} as Uxntal")
+        add_custom_command(OUTPUT ${cu_b}/${name}.rom
+            COMMAND ctil --set tal=${cu_b}/${name}.tal --set rom=${cu_b}/${name}.rom
+                --eval ${cu_lisp} ${cu_t}/rom.lisp
+            DEPENDS ctil ${cu_lisp} ${cu_b}/${name}.tal ${cu_t}/rom.lisp
+            COMMENT "uxnasm: ${name}.tal as a ROM")
+        add_custom_target(uxn_${name}_rom ALL DEPENDS ${cu_b}/${name}.rom)
+    endfunction()
+    foreach(prog_arg sq/hello:10 sq/sqvm:100000 sq/edge:0 uxn/ops:7)
+        string(REGEX MATCH "^([a-z]+)/([a-z]+):([0-9]+)$" m ${prog_arg})
+        set(dir ${CMAKE_MATCH_1})
+        set(prog ${CMAKE_MATCH_2})
+        set(arg ${CMAKE_MATCH_3})
+        cu_rom(${prog} ${PROJECT_SOURCE_DIR}/tests/isel/${dir}/${prog}.c ${arg})
+        add_executable(uxn_${prog}_native ${PROJECT_SOURCE_DIR}/tests/isel/${dir}/${prog}.c)
+        target_compile_definitions(uxn_${prog}_native PRIVATE ARG=${arg})
+        add_test(NAME cc_uxn_${prog}
+            COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}> -DROM=${cu_b}/${prog}.rom
+                -DNATIVE=$<TARGET_FILE:uxn_${prog}_native> -P ${cu_t}/same.cmake)
+        set_tests_properties(cc_uxn_${prog} PROPERTIES TIMEOUT 120)
+    endforeach()
+    foreach(arg 0 1)
+        cu_rom(float${arg} ${cu_t}/float.c ${arg})
+        add_test(NAME cc_uxn_float${arg}
+            COMMAND ${CMAKE_COMMAND} "-DKIT=$<TARGET_FILE:${XSPE_PREFIX}>|--no-gpu|--deterministic|--log|0|${cu_b}/float${arg}.rom"
+                -DNAME=float${arg} -DDIR=${cu_t} -P ${vv_t}/run.cmake)
+    endforeach()
+    xspe_eval_test(varvara_cbcuxn_stats ${cu_lisp} ${cu_b}/hello.lisp ${cu_t}/stats.lisp)
+endif()
