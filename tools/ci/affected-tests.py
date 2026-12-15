@@ -29,7 +29,7 @@ configure step does not read is said, with the tests that run its folder's targe
 Prints the ctest command, each test with the changed files that reach it, how many tests reach none, and each
 changed file that reaches no test, with why. Exit 0; 1 when git, cmake, ctest or ninja fails (its words); 2 on
 an argument refused (named, with the value given and the one in effect)."""
-import argparse, hashlib, importlib.util, json, os, re, subprocess, sys, tempfile, time
+import argparse, hashlib, importlib.util, json, ntpath, os, re, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True  # the source tree stays as it is
 _spec = importlib.util.spec_from_file_location(
@@ -177,35 +177,41 @@ def cache_keys_declared(text):
 # --- the trees
 
 def is_abs(p):
-    return p.startswith('/') or os.path.isabs(p)
+    return p.startswith('/') or bool(re.match(r'^[A-Za-z]:[\\/]', p)) or os.path.isabs(p)
 
 
 class _Tree(ss.Tree):
     """suite-set.py's Tree with Windows drive-letter and separator normalization"""
 
     def __init__(self, build, src):
+        self._win = os.name == 'nt' or bool(re.match(r'^[A-Za-z]:[\\/]', src)) or bool(re.match(r'^[A-Za-z]:[\\/]', build))
+        self._pm = ntpath if self._win else os.path
         self.build, self.src = build, src
-        self._build_nc = os.path.normcase(build)
-        self._src_nc = os.path.normcase(src)
-        if os.name == 'nt':
+        self._build_nc = self._nc(self._pm.normpath(build))
+        self._src_nc = self._nc(self._pm.normpath(src))
+        if self._win:
             pats = [(build, '$B'), (build.replace('\\', '/'), '$B'),
                     (src, '$S'), (src.replace('\\', '/'), '$S')]
             self._norm_pats = [(re.compile(re.escape(p), re.I), repl) for p, repl in pats]
         else:
             self._norm_pats = None
 
+    def _nc(self, p):
+        return p.replace('/', '\\').lower() if self._win else os.path.normcase(p)
+
     def inbuild(self, p):
-        pn = os.path.normcase(os.path.normpath(p))
-        return pn == self._build_nc or pn.startswith(self._build_nc + os.sep)
+        pn = self._nc(self._pm.normpath(p))
+        sep = '\\' if self._win else os.sep
+        return pn == self._build_nc or pn.startswith(self._build_nc + sep) or pn.startswith(self._build_nc + '/')
 
     def rel(self, p):
-        p = os.path.normpath(p if is_abs(p) else os.path.join(self.build, p))
+        p = self._pm.normpath(p if is_abs(p) else self._pm.join(self.build, p))
         if self.inbuild(p):
             return None
-        pn = os.path.normcase(p)
-        if pn == self._src_nc or pn.startswith(self._src_nc + os.sep):
-            r = os.path.relpath(p, self.src)
-            return r.replace('\\', '/') if os.name == 'nt' else r
+        pn = self._nc(p)
+        sep = '\\' if self._win else os.sep
+        if pn == self._src_nc or pn.startswith(self._src_nc + sep) or pn.startswith(self._src_nc + '/'):
+            return self._pm.relpath(p, self.src).replace('\\', '/')
         return None
 
     def norm(self, text):
@@ -237,6 +243,7 @@ class Reads:
         self.ctest_exe = self.cache.get('CMAKE_CTEST_COMMAND', ('', 'ctest'))[1]
         self.tree = _Tree(self.build, self.src)
         self.tests = None
+        self._cmake_cmds = {}
 
     def ninja(self, *args):
         # -n: a tool run keeps the logs of a build that may be running in the tree as they are
@@ -356,6 +363,7 @@ class Reads:
                 cmd = written.get(t['name'], [])
             r = {'argv': [self.tree.norm(a) for a in cmd], 'files': set(), 'prefixes': set(), 'written': {},
                  'hfiles': set(), 'hprefixes': set(), 'unbuilt': set(), 'whole': [],
+                 'built_outs': set(), 'lisp_inputs': set(),
                  'setup': props.get('FIXTURES_SETUP') or [], 'requires': props.get('FIXTURES_REQUIRED') or [],
                  'disabled': bool(props.get('DISABLED'))}
             dvars = {}
@@ -392,6 +400,13 @@ class Reads:
                 if own:
                     r['whole'].append('%s runs in its interpreter and reads what it opens' % own[0])
                     r['prefixes'].add('')
+            r['lisp_inputs'] |= {f for f in r['files'] if f.endswith('.lisp')} - self.ctil_inputs_only(r)
+            r['uses_read_mode'] = '--read' in r['argv'] or '-DMODE=--read' in r['argv']
+            r['is_lisp_runner'] = any(
+                'ctil' in os.path.basename(a).lower() or 'ecl' in os.path.basename(a).lower()
+                or a.startswith('-DCTIL=') or a.startswith('-DECL=')
+                for a in r['argv']
+            )
             r['own'] = {'files': r['files'] | r['hfiles'], 'prefixes': r['prefixes'] | r['hprefixes']}
             tests[t['name']] = r
         # a fixture's setup tests write what the tests that require it read: those read what the setups read
@@ -402,14 +417,25 @@ class Reads:
                 for f in r['requires']:
                     for s in tests.values():
                         if f in s['setup'] and s is not r:
-                            before = sum(len(r[k]) for k in ('files', 'prefixes', 'written', 'hfiles', 'hprefixes'))
-                            for k in ('files', 'prefixes', 'hfiles', 'hprefixes', 'unbuilt'):
+                            before = sum(len(r[k]) for k in ('files', 'prefixes', 'written', 'hfiles', 'hprefixes', 'built_outs', 'lisp_inputs'))
+                            for k in ('files', 'prefixes', 'hfiles', 'hprefixes', 'unbuilt', 'built_outs', 'lisp_inputs'):
                                 r[k] |= s[k]
                             r['written'].update(s['written'])
                             changed |= before != sum(len(r[k]) for k in ('files', 'prefixes', 'written', 'hfiles',
-                                                                          'hprefixes'))
+                                                                          'hprefixes', 'built_outs', 'lisp_inputs'))
         self.tests = tests
         return self
+
+    def ctil_inputs_only(self, r):
+        """source files pulled in exclusively via ctil/ctil_moved binaries (not via test INPUT or kit.c)"""
+        if not self.ctil_inputs:
+            return set()
+        # Any .lisp file that was NOT directly named as a test's own non-ctil input
+        direct = set()
+        for out in r['built_outs']:
+            if out not in self.ctil_outs and out in self._built:
+                direct |= self._built[out]['files']
+        return (self.ctil_inputs - direct) - r.get('direct_src_files', set())
 
     def _ctest_files(self):
         """each test's command as the CTestTestfile.cmake files of the tree write it: name -> argv"""
@@ -449,6 +475,7 @@ class Reads:
             r['prefixes'].add(rel.rstrip('/') + '/')
         else:
             r['files'].add(rel)
+            r.setdefault('direct_src_files', set()).add(rel)
 
     @staticmethod
     def _ninja_paths(text):
@@ -458,25 +485,56 @@ class Reads:
     def _parse_ninja(self):
         """build.ninja's outputs; for each object, the source files its compile definitions name and the folders
         it may take headers from (its sources' and its INCLUDES' under the source tree); the headers each object
-        was compiled with (ninja -t deps), where the tree has been built"""
+        was compiled with (ninja -t deps), where the tree has been built; and output -> CMake target map"""
         self.outputs, self.defines, self.objdirs = set(), {}, {}
+        self.target_map, self.ctil_outs, self.ctil_inputs = {}, set(), set()
+        util_pending, util_cf, phony_alias = None, {}, {}
         out = None
         for line in open(os.path.join(self.build, 'build.ninja'), encoding='utf-8', errors='replace'):
+            um = re.match(r'^# Utility command for (\S+)', line)
+            if um:
+                util_pending = um.group(1)
+                continue
             m = re.match(r'^build ((?:[^:$]|\$.)*):', line)
             if m:
                 outs = [o.replace('\\', '/') for o in self._ninja_paths(m.group(1)) if o != '|']
                 self.outputs.update(outs)
                 out = outs[0] if outs else None
                 rest = self._ninja_paths(line[m.end():])
-                if out and rest and '_COMPILER__' in rest[0]:
+                if out and rest:
+                    rule = rest[0]
                     explicit = []
                     for t in rest[1:]:
                         if t in ('|', '||'):
                             break
                         explicit.append(t)
-                    self.objdirs[out] = {os.path.dirname(x) for x in map(self.tree.rel, explicit) if x is not None}
+                    if '_COMPILER__' in rule:
+                        self.objdirs[out] = {os.path.dirname(x) for x in map(self.tree.rel, explicit) if x is not None}
+                    elif '_LINKER__' in rule:
+                        lm = re.search(r'_LINKER__(.+?)_(?:Debug|Release|RelWithDebInfo|MinSizeRel|)$', rule)
+                        if lm:
+                            for o in outs:
+                                self.target_map.setdefault(o, lm.group(1))
+                    elif rule == 'phony':
+                        exp_norm = [x.replace('\\', '/') for x in explicit]
+                        if util_pending and (out == util_pending or out.endswith('/' + util_pending)):
+                            if exp_norm and exp_norm[0].endswith('CMakeFiles/' + util_pending):
+                                util_cf[exp_norm[0]] = util_pending
+                            util_pending = None
+                        elif out in util_cf:
+                            tname = util_cf[out]
+                            for d in exp_norm:
+                                if not d.startswith('CMakeFiles/') and '/CMakeFiles/' not in d:
+                                    self.target_map.setdefault(d, tname)
+                        elif ('/' not in out and not out.startswith('cmake_')
+                              and not out.endswith(('.exe', '.util'))
+                              and out not in ('all', 'default', 'test', 'edit_cache',
+                                              'rebuild_cache', 'clean', 'help')):
+                            if len(exp_norm) == 1:
+                                phony_alias[exp_norm[0]] = out
+                                self.target_map.setdefault(exp_norm[0], out)
             elif out and line.startswith('  DEFINES = '):
-                self.defines[out] = {self.tree.rel(p) for p in re.findall(r'((?:[A-Za-z]:)?/[^\s"\\]+)', line)} - {None}
+                self.defines[out] = {self.tree.rel(p) for p in re.findall(r'((?:[A-Za-z]:)?[\\/][^\s"\\]+)', line)} - {None}
             elif out in self.objdirs and line.startswith('  INCLUDES = '):
                 for d in re.findall(r'-I((?:[A-Za-z]:[\\/]|/)\S+)', line):
                     rel = self.tree.rel(d)
@@ -484,6 +542,14 @@ class Reads:
                         self.objdirs[out].add(rel)
             elif not line.startswith('  '):
                 out = None
+        for k, v in list(self.target_map.items()):
+            if v in phony_alias:
+                self.target_map[k] = phony_alias[v]
+        self.ctil_outs = {
+            o for o in self.outputs
+            if self.target_map.get(o) in ('ctil', 'ctil1', 'ctil2', 'ctil_moved')
+            or os.path.basename(o) in ('ctil', 'ctil.exe', 'ctil_moved', 'ctil_moved.exe')
+        }
         self.deps = {}
         cur = None
         for line in self.ninja('-t', 'deps').splitlines():
@@ -494,6 +560,18 @@ class Reads:
                 rel = self.tree.rel(line.strip())
                 if rel is not None:
                     self.deps[cur].add(rel)
+
+    def resolve_targets(self, outs):
+        """CMake --target names for built outputs OUTS, falling back to 'all' if any cannot be resolved"""
+        targets = set()
+        for out in outs:
+            if out in self.target_map:
+                targets.add(self.target_map[out])
+            elif out in self.outputs:
+                targets.add(out)
+            else:
+                return ['all']
+        return sorted(targets)
 
     def _built_reads(self, path, r):
         """what reading the build-tree file PATH reads: ninja's inputs to make it, the source files its objects'
@@ -528,8 +606,12 @@ class Reads:
             elif os.path.isfile(path):
                 got['written']['$B/' + relb] = self.tree._digest(path)
             self._built[relb] = got
+            if relb in self.ctil_outs:
+                self.ctil_inputs |= got['files']
         got = self._built[relb]
         r['files'] |= got['files']
+        if relb in self.outputs:
+            r['built_outs'].add(relb)
         r['written'].update(got['written'])
         for k in ('hfiles', 'hprefixes', 'unbuilt'):
             r[k] |= got[k]
@@ -546,7 +628,9 @@ class Reads:
         vars_ = dict(dvars)
         vars_['CMAKE_CURRENT_LIST_DIR'] = os.path.dirname(p)
         vars_['CMAKE_CURRENT_LIST_FILE'] = p
-        for name, line, args, _ in cmake_commands(open(p, encoding='utf-8', errors='replace').read()):
+        if p not in self._cmake_cmds:
+            self._cmake_cmds[p] = cmake_commands(open(p, encoding='utf-8', errors='replace').read())
+        for name, line, args, _ in self._cmake_cmds[p]:
             if name == 'set' and len(args) >= 2 and re.match(r'^\w+$', args[0]) and 'CACHE' not in args:
                 v = ';'.join(unquote(a) for a in args[1:] if a != 'PARENT_SCOPE')
                 v = self._subst(v, vars_)
@@ -563,7 +647,7 @@ class Reads:
             if name in TEXT_COMMANDS:
                 continue
             for a in args:
-                for m in re.finditer(r'\$\{(\w+)\}((?:/[A-Za-z0-9_.+\-/]*)?)', unquote(a)):
+                for m in re.finditer(r'\$\{(\w+)\}((?:[\\/][A-Za-z0-9_.+\-/\\]*)?)', unquote(a)):
                     val = vars_.get(m.group(1))
                     if val is None:
                         continue
@@ -809,6 +893,388 @@ def other_configurations(tree, path):
     return found
 
 
+# --- Lisp definition-level reach
+
+_LISP_PURE_OPS = frozenset({
+    'QUOTE', 'LIST', 'LIST*', 'VECTOR', 'CONS', 'APPEND', 'VALUES',
+    '+', '-', '*', '/', '1+', '1-', 'ASH', 'LOGIOR', 'LOGAND', 'LOGXOR', 'LOGNOT', 'EXPT', 'MOD', 'REM',
+})
+_LISP_SKIP_ROOT_OPS = frozenset({'DEFPACKAGE', 'IN-PACKAGE', 'EXPORT', 'DECLAIM', 'PROCLAIM'})
+_LISP_SAFE_CONST_OPS = frozenset({'DEFCONSTANT', 'DEFPARAMETER', 'DEFVAR'})
+_LISP_DEF_OPS = frozenset({'DEFUN', 'DEFMACRO'})
+
+
+class _LispParseError(Exception):
+    pass
+
+
+def _lisp_sym_local(tok):
+    if ':' in tok:
+        tok = tok.rsplit(':', 1)[-1]
+    return tok.upper()
+
+
+def _lisp_tokenize(text):
+    tokens = []
+    i, n = 0, len(text)
+    delims = set('() \t\r\n";\'`,')
+    while i < n:
+        c = text[i]
+        if c in ' \t\r\n':
+            i += 1
+            continue
+        if c == ';':
+            j = text.find('\n', i)
+            i = n if j < 0 else j + 1
+            continue
+        if c == '(' or c == ')':
+            tokens.append(c)
+            i += 1
+            continue
+        if c in ("'", '`'):
+            tokens.append(c)
+            i += 1
+            continue
+        if c == ',':
+            if i + 1 < n and text[i + 1] == '@':
+                tokens.append(',@')
+                i += 2
+            else:
+                tokens.append(',')
+                i += 1
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                elif text[j] == '"':
+                    break
+                else:
+                    j += 1
+            if j >= n:
+                raise _LispParseError('unterminated string')
+            tokens.append(('LIT', text[i + 1:j]))
+            i = j + 1
+            continue
+        if c == '#':
+            if i + 1 >= n:
+                raise _LispParseError('trailing #')
+            nx = text[i + 1]
+            if nx == '|':
+                depth, j = 1, i + 2
+                while j < n - 1 and depth > 0:
+                    if text[j] == '#' and text[j + 1] == '|':
+                        depth += 1
+                        j += 2
+                    elif text[j] == '|' and text[j + 1] == '#':
+                        depth -= 1
+                        j += 2
+                    else:
+                        j += 1
+                if depth > 0:
+                    raise _LispParseError('unterminated #|')
+                i = j
+                continue
+            if nx == '\\':
+                if i + 2 >= n:
+                    raise _LispParseError('trailing #\\')
+                j = i + 3
+                if text[i + 2].isalpha():
+                    while j < n and (text[j].isalnum() or text[j] in '-_+'):
+                        j += 1
+                tokens.append(('LIT', text[i:j]))
+                i = j
+                continue
+            if nx == "'":
+                tokens.append("#'")
+                i += 2
+                continue
+            if nx == ':':
+                j = i + 2
+                if j < n and text[j] == '|':
+                    j += 1
+                    while j < n and text[j] != '|':
+                        if text[j] == '\\':
+                            j += 2
+                        else:
+                            j += 1
+                    if j >= n:
+                        raise _LispParseError('unterminated #:|...|')
+                    j += 1
+                else:
+                    while j < n and text[j] not in delims:
+                        j += 1
+                tokens.append(('LIT', '#:' + text[i + 2:j].upper()))
+                i = j
+                continue
+            if nx == '(':
+                tokens.append('#(')
+                i += 2
+                continue
+            if nx == '.':
+                tokens.append('#.')
+                i += 2
+                continue
+            if nx in ('+', '-'):
+                tokens.append('#' + nx)
+                i += 2
+                continue
+            if nx in 'xXoObB*':
+                j = i + 2
+                while j < n and text[j] not in delims:
+                    j += 1
+                tokens.append(('LIT', text[i:j].upper()))
+                i = j
+                continue
+            m = re.match(r'^#(\d+)[rR]([0-9A-Za-z+-]+)', text[i:])
+            if m:
+                tokens.append(('LIT', m.group(0).upper()))
+                i += len(m.group(0))
+                continue
+            raise _LispParseError('unsupported dispatch #%s' % nx)
+        if c == '|':
+            j = i + 1
+            while j < n and text[j] != '|':
+                if text[j] == '\\':
+                    j += 2
+                else:
+                    j += 1
+            if j >= n:
+                raise _LispParseError('unterminated |...|')
+            tokens.append(('SYM', text[i + 1:j].upper()))
+            i = j + 1
+            continue
+        j = i
+        buf = []
+        while j < n and text[j] not in delims:
+            if text[j] == '|':
+                j += 1
+                while j < n and text[j] != '|':
+                    if text[j] == '\\' and j + 1 < n:
+                        buf.append(text[j + 1])
+                        j += 2
+                    else:
+                        buf.append(text[j])
+                        j += 1
+                if j >= n:
+                    raise _LispParseError('unterminated |')
+                j += 1
+            elif text[j] == '\\' and j + 1 < n:
+                buf.append(text[j + 1])
+                j += 2
+            else:
+                buf.append(text[j])
+                j += 1
+        tok = ''.join(buf)
+        i = j
+        if re.match(r'^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdDsSfFlL][+-]?\d+)?$', tok) or re.match(r'^[+-]?\d+/\d+$', tok):
+            tokens.append(('LIT', tok.upper()))
+        elif tok.startswith(':'):
+            tokens.append(('KW', tok.upper()))
+        else:
+            local = _lisp_sym_local(tok)
+            if local and local != '.':
+                tokens.append(('SYM', local))
+    return tokens
+
+
+def lisp_parse(text):
+    tokens = _lisp_tokenize(text)
+    pos = [0]
+    n = len(tokens)
+
+    def parse_one():
+        if pos[0] >= n:
+            raise _LispParseError('unexpected EOF')
+        t = tokens[pos[0]]
+        pos[0] += 1
+        if t == '(':
+            items = []
+            while pos[0] < n and tokens[pos[0]] != ')':
+                items.append(parse_one())
+            if pos[0] >= n:
+                raise _LispParseError('unclosed (')
+            pos[0] += 1
+            return items
+        if t == '#(':
+            items = []
+            while pos[0] < n and tokens[pos[0]] != ')':
+                items.append(parse_one())
+            if pos[0] >= n:
+                raise _LispParseError('unclosed #(')
+            pos[0] += 1
+            return ('#(', tuple(items))
+        if t == ')':
+            raise _LispParseError('unexpected )')
+        if t in ("'", '`', ',', ',@', "#'"):
+            return ('Q', parse_one())
+        if t == '#.':
+            return ('#.', parse_one())
+        if t in ('#+', '#-'):
+            return (t, parse_one(), parse_one())
+        return t
+
+    forms = []
+    while pos[0] < n:
+        forms.append(parse_one())
+    return forms
+
+
+def _lisp_has_read_eval(form):
+    if isinstance(form, list):
+        return any(_lisp_has_read_eval(x) for x in form)
+    if isinstance(form, tuple):
+        if form[0] == '#.':
+            return True
+        if form[0] in ('Q', '#+', '#-'):
+            return any(_lisp_has_read_eval(x) for x in form[1:])
+        if form[0] == '#(':
+            return any(_lisp_has_read_eval(x) for x in form[1])
+    return False
+
+
+def _lisp_is_pure_const(form):
+    if isinstance(form, tuple):
+        if form[0] in ('LIT', 'KW', 'SYM'):
+            return True
+        if form[0] == 'Q':
+            return not _lisp_has_read_eval(form[1])
+        if form[0] == '#(':
+            return all(_lisp_is_pure_const(x) for x in form[1])
+        return False
+    if isinstance(form, list):
+        if not form or not isinstance(form[0], tuple) or form[0][0] != 'SYM':
+            return False
+        if form[0][1] not in _LISP_PURE_OPS:
+            return False
+        return all(_lisp_is_pure_const(x) for x in form[1:])
+    return False
+
+
+def _lisp_collect_syms(form, out):
+    if isinstance(form, list):
+        for x in form:
+            _lisp_collect_syms(x, out)
+    elif isinstance(form, tuple):
+        tag = form[0]
+        if tag == 'SYM':
+            out.add(form[1])
+        elif tag in ('Q', '#.', '#+', '#-'):
+            for x in form[1:]:
+                _lisp_collect_syms(x, out)
+        elif tag == '#(':
+            for x in form[1]:
+                _lisp_collect_syms(x, out)
+
+
+def lisp_changed_defs(old_text, new_text):
+    """Return set of uppercased local symbol names for pure defun / pure-const defvar|defparameter|defconstant
+    changes, or None when any macro/package/struct/read-eval/top-level/unknown form changed (whole-file reach)."""
+    try:
+        old_forms = lisp_parse(old_text)
+        new_forms = lisp_parse(new_text)
+    except _LispParseError:
+        return None
+    from collections import Counter
+    old_c = Counter(repr(f) for f in old_forms)
+    new_c = Counter(repr(f) for f in new_forms)
+    if old_c == new_c:
+        return set()
+    changed_forms = []
+    seen_repr = set()
+    for f in old_forms + new_forms:
+        r = repr(f)
+        if old_c[r] != new_c[r] and r not in seen_repr:
+            seen_repr.add(r)
+            changed_forms.append(f)
+    syms = set()
+    for f in changed_forms:
+        if _lisp_has_read_eval(f):
+            return None
+        if not isinstance(f, list) or len(f) < 2:
+            return None
+        head, name = f[0], f[1]
+        if not (isinstance(head, tuple) and head[0] == 'SYM'):
+            return None
+        if not (isinstance(name, tuple) and name[0] == 'SYM'):
+            return None
+        op = head[1]
+        if op == 'DEFUN':
+            if len(f) < 3:
+                return None
+            syms.add(name[1])
+        elif op in _LISP_SAFE_CONST_OPS:
+            if len(f) >= 3 and not _lisp_is_pure_const(f[2]):
+                return None
+            syms.add(name[1])
+        else:
+            return None
+    return syms
+
+
+class LispIndex:
+    """Lazy per-file Lisp symbol dependency graph for transitive reachability from top-level roots."""
+    def __init__(self, src):
+        self.src = src
+        self._cache = {}
+
+    def _file_graph(self, rel):
+        if rel in self._cache:
+            return self._cache[rel]
+        p = os.path.join(self.src, rel)
+        try:
+            text = open(p, encoding='utf-8', errors='replace').read()
+            forms = lisp_parse(text)
+        except (OSError, _LispParseError):
+            self._cache[rel] = None
+            return None
+        roots = set()
+        defs = {}
+        for f in forms:
+            if isinstance(f, list) and f and isinstance(f[0], tuple) and f[0][0] == 'SYM':
+                op = f[0][1]
+                if op in _LISP_SKIP_ROOT_OPS:
+                    continue
+                if op in _LISP_DEF_OPS and len(f) >= 2 and isinstance(f[1], tuple) and f[1][0] == 'SYM':
+                    sname = f[1][1]
+                    refs = defs.setdefault(sname, set())
+                    for item in f[2:]:
+                        _lisp_collect_syms(item, refs)
+                    continue
+            _lisp_collect_syms(f, roots)
+        self._cache[rel] = (roots, defs)
+        return self._cache[rel]
+
+    def reaches(self, lisp_inputs, changed_syms):
+        if not changed_syms:
+            return False
+        roots = set()
+        defs = {}
+        for rel in lisp_inputs:
+            g = self._file_graph(rel)
+            if g is None:
+                return True
+            f_roots, f_defs = g
+            roots |= f_roots
+            for k, v in f_defs.items():
+                defs.setdefault(k, set()).update(v)
+        if roots & changed_syms:
+            return True
+        seen = set(roots)
+        work = [s for s in roots if s in defs]
+        while work:
+            cur = work.pop()
+            for nxt in defs.get(cur, ()):
+                if nxt in changed_syms:
+                    return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    if nxt in defs:
+                        work.append(nxt)
+        return False
+
+
 # --- the answer
 
 def ctest_regex(names):
@@ -822,6 +1288,8 @@ def main(argv):
     ap.add_argument('--build', required=True, help='a build tree configured from the end of RANGE')
     ap.add_argument('--base-build', help='a tree configured from the merge base (default: made in BUILD/%s when '
                                          'the range changes a file the configure step reads)' % BASE_DIR)
+    ap.add_argument('--targets', action='store_true',
+                    help='also print the minimal cmake --build --target list needed by the affected tests')
     ap.add_argument('range', metavar='RANGE', help='A..B, A...B, or B (against origin/main)')
     a = ap.parse_args(argv)
     try:
@@ -850,10 +1318,12 @@ def answer(a):
     names = sorted(head.tests)
     reach = {n: [] for n in names}  # test -> [changed files it reads]
     cfgwhy = {}  # test -> why the configure step's change reaches it
-    notes, unread, comments = [], [], []
+    notes, unread, comments, def_pruned = [], [], [], []
     cfg_changed, declared = [], set()
+    lisp_idx = LispIndex(head.src)
     for st, path in rng.changes:
         is_cfg = path in configure or (st == 'D' and (path.endswith('.cmake') or path.endswith('CMakeLists.txt')))
+        changed_syms = None
         if is_cfg:
             old, new = rng.text(rng.base, path), rng.text(rng.b, path)
             # only CMake's own language has comments this script knows: a template, a Lisp file or JSON the
@@ -865,16 +1335,28 @@ def answer(a):
             cfg_changed.append(path)
             if cmake_lang:
                 declared |= cache_keys_declared(old) | cache_keys_declared(new)
+        elif st == 'M' and path.endswith('.lisp') and path not in head.ctil_inputs:
+            old, new = rng.text(rng.base, path), rng.text(rng.b, path)
+            changed_syms = lisp_changed_defs(old, new)
         hit = broad = False
+        pruned_count = 0
         for n in names:
             r = head.tests[n]
             if hits(path, r):
+                if (changed_syms is not None and path in r['files'] and not r['whole']
+                        and not r['uses_read_mode'] and r['is_lisp_runner']
+                        and path in r['lisp_inputs']
+                        and not lisp_idx.reaches(r['lisp_inputs'], changed_syms)):
+                    pruned_count += 1
+                    continue
                 via = '' if hits(path, r['own']) else ' (through fixture %s)' % ', '.join(r['requires'])
                 reach[n].append(path + via)
                 if hits(path, r, whole=False):
                     hit = True
                 else:
                     broad = True
+        if pruned_count:
+            def_pruned.append((path, sorted(changed_syms), pruned_count))
         if not hit and not is_cfg:
             unread.append((st, path, broad))
     removed, base_note = [], None
@@ -913,6 +1395,16 @@ def answer(a):
           % (a.range, len(rng.changes), rng.base[:12], head.build, len(names)))
     if hit:
         print("ctest --test-dir %s -R '%s'" % (head.build, ctest_regex(hit)))
+    if a.targets:
+        outs = set()
+        for n in hit:
+            outs |= head.tests[n]['built_outs']
+        targets = head.resolve_targets(outs) if outs else []
+        if targets:
+            print('cmake --build %s --target %s' % (head.build, ' '.join(targets)))
+            print('targets: %s' % ' '.join(targets))
+        else:
+            print('targets: none')
     for n in hit + disabled:
         why = []
         if cfgwhy.get(n):
@@ -929,6 +1421,9 @@ def answer(a):
             print('  ' + line)
     print('reached: %d of %d tests; %d reach none of the changed files'
           % (len(hit), len(names), len(names) - len(hit) - len(disabled)))
+    for path, syms, count in def_pruned:
+        shown = ', '.join(syms[:6]) + (' +%d more' % (len(syms) - 6) if len(syms) > 6 else '') if syms else 'comments only'
+        print('definition-level reach (%s: %s): pruned %d test(s)' % (path, shown, count))
     if cfg_changed:
         print('configure: %s changed; base tree %s' % (', '.join(cfg_changed), base_note))
     if removed:

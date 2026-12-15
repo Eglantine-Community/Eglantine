@@ -178,6 +178,88 @@ static void bytes_hex(const void *p, size_t n, char hex[65])
 /* Each input is noted twice: in the digest's notes, and for the run cache (runcache.c), which keeps
  * what the Lisp read besides the files ctil was started with, by name, to ask it again. */
 
+static const char *ctil_src_root(void)
+{
+	static int known;
+	static char root[CTIL_LISP_PATH_MAX];
+	if (!known) {
+		static const char suffix[] = "/tools/ctil/lisp/prelude.lisp";
+		const size_t slen = sizeof suffix - 1;
+		size_t n = 0;
+		char tmp[CTIL_LISP_PATH_MAX];
+		const char *p = ctil_lisp_paths[0];
+		while (p[n] && n + 1 < sizeof tmp) {
+			tmp[n] = p[n] == '\\' ? '/' : p[n];
+			n++;
+		}
+		tmp[n] = 0;
+		if (!p[n] && n > slen && !strcmp(tmp + n - slen, suffix)) {
+			memcpy(root, tmp, n - slen);
+			root[n - slen] = 0;
+			known = 1;
+		} else {
+			known = -1;
+		}
+	}
+	return known > 0 ? root : NULL;
+}
+
+static int char_path_eq(char a, char b)
+{
+	if (a == '\\')
+		a = '/';
+	if (b == '\\')
+		b = '/';
+#ifdef _WIN32
+	if (a >= 'A' && a <= 'Z')
+		a = (char)(a - 'A' + 'a');
+	if (b >= 'A' && b <= 'Z')
+		b = (char)(b - 'A' + 'a');
+#endif
+	return a == b;
+}
+
+const char *ctil_canon_path(const char *path, char *buf, size_t cap)
+{
+	const char *root = ctil_src_root();
+	size_t rlen, i, pos;
+	if (!path || !buf || cap < 6 || !root)
+		return path;
+	rlen = strlen(root);
+	for (i = 0; i < rlen; i++) {
+		if (!path[i] || !char_path_eq(path[i], root[i]))
+			return path;
+	}
+	if (path[rlen] == '\0') {
+		snprintf(buf, cap, "$SRC");
+		return buf;
+	}
+	if (path[rlen] != '/' && path[rlen] != '\\')
+		return path;
+	if (4 + 1 + strlen(path + rlen + 1) + 1 > cap)
+		return path;
+	memcpy(buf, "$SRC/", 5);
+	pos = 5;
+	for (i = rlen + 1; path[i]; i++)
+		buf[pos++] = path[i] == '\\' ? '/' : path[i];
+	buf[pos] = 0;
+	return buf;
+}
+
+const char *ctil_uncanon_path(const char *path, char *buf, size_t cap)
+{
+	const char *root = ctil_src_root();
+	if (!path || !buf || !cap || !root)
+		return path;
+	if (!strcmp(path, "$SRC"))
+		return root;
+	if (!strncmp(path, "$SRC/", 5)) {
+		if ((size_t)snprintf(buf, cap, "%s/%s", root, path + 5) < cap)
+			return buf;
+	}
+	return path;
+}
+
 void ctil_note_load(const char *path, const void *bytes, size_t n)
 {
 	ctil_note_input("load", "", 0, bytes, n);
@@ -192,30 +274,39 @@ void ctil_note_file(const char *path)
 {
 	size_t n;
 	unsigned char *p = ctil_read_whole(path, &n);
-	char hex[65];
+	char hex[65], cbuf[CTIL_LISP_PATH_MAX];
+	const char *canon = ctil_canon_path(path, cbuf, sizeof cbuf);
 	if (p)
-		ctil_note_input("file", path, strlen(path), p, n);
+		ctil_note_input("file", canon, strlen(canon), p, n);
 	else
-		ctil_note_input("no file", path, strlen(path), "", 0);
+		ctil_note_input("no file", canon, strlen(canon), "", 0);
 	if (runcache_notes()) {
 		if (p)
 			bytes_hex(p, n, hex);
-		runcache_note("file", path, p ? hex : "none");
+		runcache_note("file", canon, p ? hex : "none");
 	}
 	free(p);
 }
 
 void ctil_note_probe(const char *path, int there)
 {
-	ctil_note_input(there ? "probe there" : "probe missing", path, strlen(path), "", 0);
+	char cbuf[CTIL_LISP_PATH_MAX];
+	const char *canon = ctil_canon_path(path, cbuf, sizeof cbuf);
+	ctil_note_input(there ? "probe there" : "probe missing", canon, strlen(canon), "", 0);
 	if (runcache_notes())
-		runcache_note("probe", path, there ? "there" : "missing");
+		runcache_note("probe", canon, there ? "there" : "missing");
 }
 
 void ctil_note_setting(const char *name, const char *value)
 {
 	char hex[65];
-	ctil_note_input(value ? "set" : "no set", name, strlen(name), value ? value : "", value ? strlen(value) : 0);
+	if (!strcmp(name, "search-cache")) {
+		const char *mode = (value && *value) ? "on" : "off";
+		ctil_note_input("set", name, strlen(name), mode, strlen(mode));
+	} else {
+		ctil_note_input(value ? "set" : "no set", name, strlen(name), value ? value : "",
+				value ? strlen(value) : 0);
+	}
 	if (runcache_notes()) {
 		if (value)
 			bytes_hex(value, strlen(value), hex);
@@ -239,14 +330,23 @@ static uint64_t elf_rd(const unsigned char *p, int w, int be)
 	return v;
 }
 
-/* Clear the GNU build-id of the ELF binary P (N bytes): the linker's hash of the whole file, so it
- * differs with the bytes of ctil_lisp_paths ([ELF]: the program headers and the notes; [BINUTILS],
- * include/elf/common.h: NT_GNU_BUILD_ID is note type 3 of the owner "GNU"). Anything that is not a well-formed ELF file
- * is left as it is. */
+static int is_dwarf_section(const char *name, size_t max_len)
+{
+	size_t len = 0;
+	while (len < max_len && name[len])
+		len++;
+	if (len == max_len && name[len - 1] != 0)
+		return 0;
+	return (len >= 7 && !memcmp(name, ".debug_", 7)) || (len >= 8 && !memcmp(name, ".zdebug_", 8));
+}
+
+/* Clear the GNU build-id and DWARF debug sections of the ELF binary P (N bytes): the linker's hash
+ * of the whole file, and compilation-dir / source-path debug records from RelWithDebInfo, so builds
+ * from different worktrees share the same self-digest. Anything not well-formed ELF is left untouched. */
 static void elf_clear_build_id(unsigned char *p, size_t n)
 {
 	int w, be;
-	uint64_t phoff, phent, phnum, k;
+	uint64_t phoff, phent, phnum, shoff, shent, shnum, shstr, k;
 	if (n < 0x34 || memcmp(p, "\177ELF", 4) || (p[4] != 1 && p[4] != 2) || (p[5] != 1 && p[5] != 2))
 		return;
 	w = p[4] == 2 ? 8 : 4;
@@ -256,30 +356,123 @@ static void elf_clear_build_id(unsigned char *p, size_t n)
 	phoff = elf_rd(p + (w == 8 ? 0x20 : 0x1c), w, be);
 	phent = elf_rd(p + (w == 8 ? 0x36 : 0x2a), 2, be);
 	phnum = elf_rd(p + (w == 8 ? 0x38 : 0x2c), 2, be);
-	if (phent < (w == 8 ? 0x38u : 0x20u) || phoff > n || phnum > (n - phoff) / phent)
-		return;
-	for (k = 0; k < phnum; k++) {
-		const unsigned char *ph = p + phoff + k * phent;
-		uint64_t off, size, align, at;
-		if (elf_rd(ph, 4, be) != 4) /* PT_NOTE */
-			continue;
-		off = elf_rd(ph + (w == 8 ? 0x08 : 0x04), w, be);
-		size = elf_rd(ph + (w == 8 ? 0x20 : 0x10), w, be);
-		align = elf_rd(ph + (w == 8 ? 0x30 : 0x1c), w, be) == 8 ? 8 : 4;
-		if (off > n || size > n - off)
-			continue;
-		for (at = 0; at + 12 <= size;) {
-			unsigned char *nt = p + off + at;
-			uint64_t namesz = elf_rd(nt, 4, be), descsz = elf_rd(nt + 4, 4, be), type = elf_rd(nt + 8, 4, be);
-			uint64_t name_end = 12 + ((namesz + align - 1) & ~(align - 1));
-			uint64_t desc_end = name_end + ((descsz + align - 1) & ~(align - 1));
-			if (desc_end > size - at)
-				break;
-			if (type == 3 && namesz == 4 && !memcmp(nt + 12, "GNU", 4))
-				memset(nt + name_end, 0, (size_t)descsz);
-			at += desc_end;
+	if (phent >= (w == 8 ? 0x38u : 0x20u) && phoff <= n && phnum <= (n - phoff) / phent) {
+		for (k = 0; k < phnum; k++) {
+			const unsigned char *ph = p + phoff + k * phent;
+			uint64_t off, size, align, at;
+			if (elf_rd(ph, 4, be) != 4) /* PT_NOTE */
+				continue;
+			off = elf_rd(ph + (w == 8 ? 0x08 : 0x04), w, be);
+			size = elf_rd(ph + (w == 8 ? 0x20 : 0x10), w, be);
+			align = elf_rd(ph + (w == 8 ? 0x30 : 0x1c), w, be) == 8 ? 8 : 4;
+			if (off > n || size > n - off)
+				continue;
+			for (at = 0; at + 12 <= size;) {
+				unsigned char *nt = p + off + at;
+				uint64_t namesz = elf_rd(nt, 4, be), descsz = elf_rd(nt + 4, 4, be),
+					 type = elf_rd(nt + 8, 4, be);
+				uint64_t name_end = 12 + ((namesz + align - 1) & ~(align - 1));
+				uint64_t desc_end = name_end + ((descsz + align - 1) & ~(align - 1));
+				if (desc_end > size - at)
+					break;
+				if (type == 3 && namesz == 4 && !memcmp(nt + 12, "GNU", 4))
+					memset(nt + name_end, 0, (size_t)descsz);
+				at += desc_end;
+			}
 		}
 	}
+	shoff = elf_rd(p + (w == 8 ? 0x28 : 0x20), w, be);
+	shent = elf_rd(p + (w == 8 ? 0x3a : 0x2e), 2, be);
+	shnum = elf_rd(p + (w == 8 ? 0x3c : 0x30), 2, be);
+	shstr = elf_rd(p + (w == 8 ? 0x3e : 0x32), 2, be);
+	if (shent >= (w == 8 ? 64u : 40u) && shoff <= n && shnum <= (n - shoff) / shent && shstr < shnum) {
+		const unsigned char *str_sh = p + shoff + shstr * shent;
+		uint64_t str_off = elf_rd(str_sh + (w == 8 ? 0x18 : 0x10), w, be);
+		uint64_t str_sz = elf_rd(str_sh + (w == 8 ? 0x20 : 0x14), w, be);
+		if (str_off <= n && str_sz <= n - str_off) {
+			for (k = 0; k < shnum; k++) {
+				const unsigned char *sh = p + shoff + k * shent;
+				uint64_t stype = elf_rd(sh + 4, 4, be);
+				uint64_t sname = elf_rd(sh, 4, be);
+				uint64_t soff = elf_rd(sh + (w == 8 ? 0x18 : 0x10), w, be);
+				uint64_t ssz = elf_rd(sh + (w == 8 ? 0x20 : 0x14), w, be);
+				if (stype == 8 || sname >= str_sz) /* SHT_NOBITS or bad name */
+					continue;
+				if (is_dwarf_section((const char *)(p + str_off + sname), (size_t)(str_sz - sname)) &&
+				    soff <= n && ssz <= n - soff)
+					memset(p + soff, 0, (size_t)ssz);
+			}
+		}
+	}
+}
+
+static void pe_clear_metadata(unsigned char *p, size_t n)
+{
+	uint32_t pe, sym, nsym;
+	uint16_t nsec, opt, k;
+	size_t sec_off, str_off = 0, str_sz = 0, sym_end = 0;
+	if (n < 0x40 || p[0] != 'M' || p[1] != 'Z')
+		return;
+	pe = rd32(p + 0x3c);
+	if (pe > n - 24 || memcmp(p + pe, "PE\0\0", 4))
+		return;
+	nsec = rd16(p + pe + 6);
+	sym = rd32(p + pe + 12), nsym = rd32(p + pe + 16);
+	opt = rd16(p + pe + 20);
+	memset(p + pe + 8, 0, 4); /* COFF TimeDateStamp */
+	if (opt >= 68 && (size_t)pe + 24 + opt <= n) {
+		uint16_t magic = rd16(p + pe + 24);
+		if (magic == 0x10b || magic == 0x20b)
+			memset(p + pe + 24 + 64, 0, 4); /* PE CheckSum */
+	}
+	if (sym && nsym && (size_t)sym >= (size_t)pe + 24 + opt && (size_t)sym <= n &&
+	    (size_t)nsym <= (n - sym) / 18) {
+		sym_end = (size_t)sym + (size_t)nsym * 18;
+		if (sym_end + 4 <= n) {
+			uint32_t ssz = rd32(p + sym_end);
+			if (ssz >= 4 && (size_t)ssz <= n - sym_end) {
+				str_off = sym_end;
+				str_sz = ssz;
+				sym_end += ssz;
+			} else {
+				sym_end += 4;
+			}
+		}
+	}
+	sec_off = (size_t)pe + 24 + opt;
+	if (sec_off <= n && (size_t)nsec <= (n - sec_off) / 40) {
+		for (k = 0; k < nsec; k++) {
+			const unsigned char *sh = p + sec_off + (size_t)k * 40;
+			char nbuf[9];
+			const char *sname = NULL;
+			size_t smax = 0;
+			if (sh[0] == '/' && str_sz >= 4) {
+				size_t off = 0, j;
+				int ok = 0;
+				for (j = 1; j < 8 && sh[j] >= '0' && sh[j] <= '9'; j++) {
+					off = off * 10 + (size_t)(sh[j] - '0');
+					ok = 1;
+				}
+				if (ok && (j == 8 || sh[j] == 0) && off >= 4 && off < str_sz) {
+					sname = (const char *)(p + str_off + off);
+					smax = str_sz - off;
+				}
+			} else {
+				memcpy(nbuf, sh, 8);
+				nbuf[8] = 0;
+				sname = nbuf;
+				smax = 9;
+			}
+			if (sname && is_dwarf_section(sname, smax)) {
+				uint32_t rsz = rd32(sh + 16), rptr = rd32(sh + 20);
+				if (rptr && rsz && (size_t)rptr >= sec_off && (size_t)rptr <= n &&
+				    (size_t)rsz <= n - rptr)
+					memset(p + rptr, 0, rsz);
+			}
+		}
+	}
+	if (sym_end > sym)
+		memset(p + sym, 0, sym_end - sym);
 }
 
 /* SHA-256 of ctil's own binary, the bytes of ctil_lisp_paths (paths.c) in it as zeros; 0 when ctil
@@ -315,28 +508,7 @@ int ctil_self_digest(unsigned char out[32])
 			if (found == 1) {
 				memset(p + at, 0, field);
 				elf_clear_build_id(p, n);
-				if (n >= 0x40 && p[0] == 'M' && p[1] == 'Z') {
-					uint32_t pe = rd32(p + 0x3c);
-					if (pe <= n - 24 && !memcmp(p + pe, "PE\0\0", 4)) {
-						uint32_t sym = rd32(p + pe + 12), nsym = rd32(p + pe + 16);
-						uint16_t opt = rd16(p + pe + 20);
-						memset(p + pe + 8, 0, 4);
-						if (opt >= 68 && (size_t)pe + 24 + opt <= n) {
-							uint16_t magic = rd16(p + pe + 24);
-							if (magic == 0x10b || magic == 0x20b)
-								memset(p + pe + 24 + 64, 0, 4);
-						}
-						if (sym && nsym && (size_t)sym >= (size_t)pe + 24 + opt &&
-						    (size_t)sym <= n && (size_t)nsym <= (n - sym) / 18) {
-							size_t end = (size_t)sym + (size_t)nsym * 18;
-							if (end + 4 <= n) {
-								uint32_t ssz = rd32(p + end);
-								end += (ssz >= 4 && (size_t)ssz <= n - end) ? (size_t)ssz : 4;
-							}
-							memset(p + sym, 0, end - sym);
-						}
-					}
-				}
+				pe_clear_metadata(p, n);
 			}
 			ctil_sha_init(&s);
 			ctil_sha_add(&s, p, n);

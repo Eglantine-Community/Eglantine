@@ -135,8 +135,17 @@ void worker_boot(int *argc, char **argv)
 	unsigned long long jobs = 0, out = 0, parent = 0;
 	long seq = 0, id = 0, ppid = 0;
 	int nul;
-	win_argc = *argc;
-	win_argv = argv;
+	{
+		char **copy = malloc((size_t)(*argc + 1) * sizeof *copy);
+		if (copy) {
+			memcpy(copy, argv, (size_t)(*argc + 1) * sizeof *copy);
+			win_argc = *argc;
+			win_argv = copy;
+		} else {
+			win_argc = *argc;
+			win_argv = argv;
+		}
+	}
 	if (!state)
 		return;
 	if (sscanf(state, "%ld,%ld,%llu,%llu,%llu,%ld", &seq, &id, &jobs, &out, &parent, &ppid) != 6 || seq <= 0) {

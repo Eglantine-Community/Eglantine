@@ -16,7 +16,7 @@
 # keeps none.
 set(XSPE_CTIL_CACHE "" CACHE STRING
     "the folder of ctil's run cache (empty: <build>/ctil-cache; OFF: none)")
-set(XSPE_CTIL_CACHE_MAX 1024 CACHE STRING "the most ctil's run cache may take, in MiB (0: no limit)")
+set(XSPE_CTIL_CACHE_MAX 8192 CACHE STRING "the most ctil's run cache may take, in MiB (0: no limit)")
 if(NOT XSPE_CTIL_CACHE_MAX MATCHES "^[0-9]+$")
     message(FATAL_ERROR "XSPE_CTIL_CACHE_MAX=${XSPE_CTIL_CACHE_MAX} is not a count of MiB from 0 (0: no limit)")
 endif()

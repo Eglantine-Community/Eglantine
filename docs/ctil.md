@@ -248,7 +248,7 @@ The build passes `XSPE_CTIL_CACHE` and `XSPE_CTIL_CACHE_MAX`
 * `OFF`: nothing kept, every run runs. Any other value stops the configure,
   named.
 
-`XSPE_CTIL_CACHE_MAX` (1024) is the folder's limit in MiB. `eval_runcache`
+`XSPE_CTIL_CACHE_MAX` (8192) is the folder's limit in MiB. `eval_runcache`
 tests the cache against runs without one, and `kit_runcache` emits the
 build's `kit.c` again without it and compares the bytes.
 

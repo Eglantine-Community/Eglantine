@@ -557,6 +557,8 @@ void ctil_note_load(const char *path, const void *bytes, size_t n);
 void ctil_note_file(const char *path);
 void ctil_note_probe(const char *path, int there);
 void ctil_note_setting(const char *name, const char *value);
+const char *ctil_canon_path(const char *path, char *buf, size_t cap);
+const char *ctil_uncanon_path(const char *path, char *buf, size_t cap);
 /* digest.c: SHA-256 (FIPS 180-4) */
 typedef struct {
 	uint32_t h[8];

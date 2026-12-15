@@ -28,7 +28,7 @@ XSPE_BUILD_FDT:BOOL
 XSPE_BUILD_VKCOST:BOOL
 // build tools/xcc, the C compiler to the C bitcode of src/isa/cbc
 XSPE_BUILD_XCC:BOOL
-// compile through ccache (empty: when it is installed and no CMAKE_C_COMPILER_LAUNCHER is set; ON; OFF)
+// compile through ccache (ON when ccache is installed and no CMAKE_C_COMPILER_LAUNCHER is set; OFF; empty: auto)
 XSPE_CCACHE:STRING
 // ccache's folder for this build (empty: the environment's CCACHE_DIR at the first configure, else ccache's own)
 XSPE_CCACHE_DIR:STRING

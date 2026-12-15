@@ -303,5 +303,134 @@ with tempfile.TemporaryDirectory() as tmp:
               'base tree not configured: XSPE_MACHINE=flash has no src/sys/flash/machine.cmake'])
     sh('git', '-C', repo, 'worktree', 'remove', '--force', os.path.join(build, 'affected-base', 'src'))
 
+    # --targets flag: maps affected tests to their minimal CMake build targets, and Windows-style path parity
+    # Create a dedicated repo for --targets and Lisp definition-level reachability
+    repo2 = os.path.join(tmp, 'repo2')
+    build2 = os.path.join(tmp, 'build2')
+    os.makedirs(repo2)
+    sh('git', '-C', repo2, 'init', '-q')
+    sh('git', '-C', repo2, 'config', 'user.email', 't@example.com')
+    sh('git', '-C', repo2, 'config', 'user.name', 't')
+    commit(repo2, 'base repo2',
+           CMakeLists_dot_txt=(
+               'cmake_minimum_required(VERSION 3.20)\n'
+               'project(fake2 C)\n'
+               'enable_testing()\n'
+               'add_executable(ctil ctil.c)\n'
+               'add_executable(other other.c)\n'
+               'add_test(NAME t_ctil_a COMMAND $<TARGET_FILE:ctil> ${CMAKE_SOURCE_DIR}/lib.lisp ${CMAKE_SOURCE_DIR}/use_a.lisp)\n'
+               'add_test(NAME t_ctil_b COMMAND $<TARGET_FILE:ctil> ${CMAKE_SOURCE_DIR}/lib.lisp ${CMAKE_SOURCE_DIR}/use_b.lisp)\n'
+               'add_test(NAME t_ctil_macro COMMAND $<TARGET_FILE:ctil> ${CMAKE_SOURCE_DIR}/lib.lisp ${CMAKE_SOURCE_DIR}/use_macro.lisp)\n'
+               'add_test(NAME t_ctil_read COMMAND $<TARGET_FILE:ctil> --read ${CMAKE_SOURCE_DIR}/lib.lisp ${CMAKE_SOURCE_DIR}/use_b.lisp)\n'
+               'add_test(NAME t_other COMMAND $<TARGET_FILE:other> ${CMAKE_SOURCE_DIR}/other.txt)\n'
+           ),
+           ctil_dot_c='int main(void) { return 0; }\n',
+           other_dot_c='int main(void) { return 0; }\n',
+           other_dot_txt='hi\n',
+           lib_dot_lisp=(
+               '(defpackage :test (:use :cl))\n'
+               '(in-package :test)\n'
+               '(defconstant +pure+ 10)\n'
+               '(defmacro with-b (x) `(fn-b ,x))\n'
+               '(defun helper-a () (+ +pure+ 1))\n'
+               '(defun fn-a () (helper-a))\n'
+               '(defun fn-b (x) (+ x 2))\n'
+               '(defun fn-unused () 99)\n'
+           ),
+           use_a_dot_lisp='(in-package :test)\n(defun main () (fn-a))\n(main)\n',
+           use_b_dot_lisp='(in-package :test)\n(defun main () (fn-b 3))\n(main)\n',
+           use_macro_dot_lisp='(in-package :test)\n(defun main () (with-b 4))\n(main)\n')
+    sh('git', '-C', repo2, 'branch', '-M', 'main')
+    configure(repo2, build2)
+
+    # Pure defun change in lib.lisp affecting only fn-a -> only t_ctil_a and t_ctil_read (which uses --read) run;
+    # t_ctil_b and t_ctil_macro are pruned! Also verify --targets only pulls target `ctil`, not `other`.
+    commit(repo2, 'edit helper-a defun',
+           lib_dot_lisp=(
+               '(defpackage :test (:use :cl))\n'
+               '(in-package :test)\n'
+               '(defconstant +pure+ 10)\n'
+               '(defmacro with-b (x) `(fn-b ,x))\n'
+               '(defun helper-a () (+ +pure+ 2))\n'
+               '(defun fn-a () (helper-a))\n'
+               '(defun fn-b (x) (+ x 2))\n'
+               '(defun fn-unused () 99)\n'
+           ))
+    case('definition-level reach (defun helper-a) and --targets',
+         tool('--build', build2, '--targets', 'HEAD~1..HEAD'),
+         has=["-R '^(t_ctil_a|t_ctil_read)$'",
+              'targets: ctil',
+              'definition-level reach (lib.lisp: HELPER-A): pruned 2 test(s)'],
+         hasnot=['t_ctil_b', 't_ctil_macro', 't_other', 'other'])
+
+    # Macro expansion reach: editing fn-b reaches t_ctil_b AND t_ctil_macro (via defmacro with-b -> fn-b), prunes t_ctil_a
+    commit(repo2, 'edit fn-b defun',
+           lib_dot_lisp=(
+               '(defpackage :test (:use :cl))\n'
+               '(in-package :test)\n'
+               '(defconstant +pure+ 10)\n'
+               '(defmacro with-b (x) `(fn-b ,x))\n'
+               '(defun helper-a () (+ +pure+ 2))\n'
+               '(defun fn-a () (helper-a))\n'
+               '(defun fn-b (x) (+ x 3))\n'
+               '(defun fn-unused () 99)\n'
+           ))
+    case('definition-level reach through macro (defun fn-b)',
+         tool('--build', build2, 'HEAD~1..HEAD'),
+         has=["-R '^(t_ctil_b|t_ctil_macro|t_ctil_read)$'",
+              'definition-level reach (lib.lisp: FN-B): pruned 1 test(s)'],
+         hasnot=['t_ctil_a'])
+
+    # Conservative fallback: changing a defmacro falls back to whole-file reach (all 4 ctil tests run, 0 pruned)
+    commit(repo2, 'edit defmacro falls back to whole-file',
+           lib_dot_lisp=(
+               '(defpackage :test (:use :cl))\n'
+               '(in-package :test)\n'
+               '(defconstant +pure+ 10)\n'
+               '(defmacro with-b (x) `(fn-b (+ ,x 1)))\n'
+               '(defun helper-a () (+ +pure+ 2))\n'
+               '(defun fn-a () (helper-a))\n'
+               '(defun fn-b (x) (+ x 3))\n'
+               '(defun fn-unused () 99)\n'
+           ))
+    case('defmacro change falls back to whole-file reach',
+         tool('--build', build2, 'HEAD~1..HEAD'),
+         has=["-R '^(t_ctil_a|t_ctil_b|t_ctil_macro|t_ctil_read)$'"],
+         hasnot=['definition-level reach'])
+
+    # Conservative fallback: changing in-package / defpackage falls back to whole-file reach
+    commit(repo2, 'edit defpackage falls back',
+           lib_dot_lisp=(
+               '(defpackage :test (:use :cl) (:export #:fn-a))\n'
+               '(in-package :test)\n'
+               '(defconstant +pure+ 10)\n'
+               '(defmacro with-b (x) `(fn-b (+ ,x 1)))\n'
+               '(defun helper-a () (+ +pure+ 2))\n'
+               '(defun fn-a () (helper-a))\n'
+               '(defun fn-b (x) (+ x 3))\n'
+               '(defun fn-unused () 99)\n'
+           ))
+    case('defpackage change falls back to whole-file reach',
+         tool('--build', build2, 'HEAD~1..HEAD'),
+         has=["-R '^(t_ctil_a|t_ctil_b|t_ctil_macro|t_ctil_read)$'"],
+         hasnot=['definition-level reach'])
+
+    # Non-Lisp target change: editing other.txt -> --targets prints `other` only
+    commit(repo2, 'edit other.txt for --targets', other_dot_txt='hi2\n')
+    case('--targets maps non-ctil executable test to target',
+         tool('--build', build2, '--targets', 'HEAD~1..HEAD'),
+         has=["-R '^(t_other)$'", 'targets: other'],
+         hasnot=['ctil'])
+
+    # Path normalization unit parity (Windows backslashes vs POSIX forward slashes)
+    spec = importlib.util.spec_from_file_location('affected_tests_mod', TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if (mod._Tree(r'D:\Work\Build', r'D:\Work\Repo').rel(r'D:\Work\Repo\Src\Core.Lisp') != 'Src/Core.Lisp'
+            or mod._lisp_sym_local('cost:register-vkcost') != 'REGISTER-VKCOST'
+            or mod.lisp_changed_defs('(defun f (x) #.(+ 1 2))', '(defun f (x) #.(+ 1 3))') is not None):
+        bad += 1
+        print('FAIL unit parity checks')
+
 print('OK' if bad == 0 else '%d failed' % bad)
 sys.exit(1 if bad else 0)

@@ -330,8 +330,10 @@ static void state_now(const char *kind, const char *name, char state[65])
 		else
 			strcpy(state, "none");
 	} else if (!strcmp(kind, "file")) {
+		char pbuf[CTIL_LISP_PATH_MAX];
+		const char *real = ctil_uncanon_path(name, pbuf, sizeof pbuf);
 		size_t n;
-		unsigned char *p = ctil_read_whole(name, &n);
+		unsigned char *p = ctil_read_whole(real, &n);
 		if (p)
 			hex_of(p, n, state);
 		else
@@ -340,7 +342,9 @@ static void state_now(const char *kind, const char *name, char state[65])
 	} else if (!strcmp(kind, "paths")) {
 		strcpy(state, rc.paths_hex);
 	} else if (!strcmp(kind, "probe")) {
-		FILE *f = fopen(name, "rb");
+		char pbuf[CTIL_LISP_PATH_MAX];
+		const char *real = ctil_uncanon_path(name, pbuf, sizeof pbuf);
+		FILE *f = fopen(real, "rb");
 		strcpy(state, f ? "there" : "missing");
 		if (f)
 			fclose(f);
@@ -420,8 +424,10 @@ void runcache_note_load(const char *path, const void *bytes, size_t n, const cha
 	if (rc.static_next) {
 		rc.static_next = 0;
 		add_file(&rc.loaded, path, bytes, n);
-	} else
-		runcache_note("file", path, hex); /* a LOAD of the Lisp's own */
+	} else {
+		char cbuf[CTIL_LISP_PATH_MAX];
+		runcache_note("file", ctil_canon_path(path, cbuf, sizeof cbuf), hex); /* a LOAD of the Lisp's own */
+	}
 }
 
 void runcache_wrote(const char *path) { runcache_note("wrote", path, "-"); }

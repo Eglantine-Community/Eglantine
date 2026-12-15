@@ -7,10 +7,32 @@
 # the compiler and its version, the text of the system's C headers as the compiler reads them, and the cmake file
 # that builds it. A tree whose hash finds a finished folder uses it and builds neither; one that finds none builds as
 # without the cache and then publishes what it installed. A change to any of those inputs is another folder, so a
-# stale build is never picked up, and folders of older inputs are only left behind. Without XSPE_DEPS_CACHE, each tree
-# builds its own. CI gives it as -DXSPE_DEPS_CACHE=...: no environment variable is read.
-set(XSPE_DEPS_CACHE "" CACHE PATH
-    "Folder where FFmpeg, once built, is kept for every build tree to reuse")
+# stale build is never picked up, and folders of older inputs are only left behind. When XSPE_DEPS_CACHE is not
+# given on the command line, it defaults to a per-user cache folder (unless set to OFF).
+if(NOT DEFINED XSPE_DEPS_CACHE)
+    set(_xspe_deps_default "")
+    if(CMAKE_HOST_WIN32)
+        if(DEFINED ENV{LOCALAPPDATA} AND NOT "$ENV{LOCALAPPDATA}" STREQUAL "")
+            set(_xspe_deps_default "$ENV{LOCALAPPDATA}/xspe/deps")
+        elseif(DEFINED ENV{USERPROFILE} AND NOT "$ENV{USERPROFILE}" STREQUAL "")
+            set(_xspe_deps_default "$ENV{USERPROFILE}/.cache/xspe/deps")
+        endif()
+    else()
+        if(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+            set(_xspe_deps_default "$ENV{XDG_CACHE_HOME}/xspe/deps")
+        elseif(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+            set(_xspe_deps_default "$ENV{HOME}/.cache/xspe/deps")
+        endif()
+    endif()
+    if(_xspe_deps_default)
+        cmake_path(SET _xspe_deps_default NORMALIZE "${_xspe_deps_default}")
+    endif()
+else()
+    set(_xspe_deps_default "")
+endif()
+set(XSPE_DEPS_CACHE "${_xspe_deps_default}" CACHE PATH
+    "Folder where FFmpeg, once built, is kept for every build tree to reuse (OFF: none)")
+unset(_xspe_deps_default)
 
 # The system's C headers as <compiler> reads them with the flags after it: a toolchain update that changes them changes
 # every key
@@ -39,7 +61,18 @@ endfunction()
 function(xspe_deps_cached name out)
     set(${out}_FOUND FALSE PARENT_SCOPE)
     set(${out}_DIR "" PARENT_SCOPE)
-    if(NOT XSPE_DEPS_CACHE)
+    if(NOT XSPE_DEPS_CACHE OR XSPE_DEPS_CACHE STREQUAL "OFF")
+        return()
+    endif()
+    if(NOT EXISTS "${XSPE_DEPS_CACHE}")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E make_directory "${XSPE_DEPS_CACHE}"
+                        RESULT_VARIABLE _xspe_deps_mk_rc OUTPUT_QUIET ERROR_QUIET)
+        if(NOT _xspe_deps_mk_rc EQUAL 0 OR NOT IS_DIRECTORY "${XSPE_DEPS_CACHE}")
+            message(WARNING "XSPE_DEPS_CACHE (${XSPE_DEPS_CACHE}) could not be created; disabling deps cache")
+            return()
+        endif()
+    elseif(NOT IS_DIRECTORY "${XSPE_DEPS_CACHE}")
+        message(WARNING "XSPE_DEPS_CACHE (${XSPE_DEPS_CACHE}) is not a directory; disabling deps cache")
         return()
     endif()
     set(texts ${ARGN})

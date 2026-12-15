@@ -357,7 +357,9 @@ block(PROPAGATE rec_a64)
 endblock()
 set(rec_a64_lisp ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_CORE}
     ${XSPE_ISEL_X86} ${XSPE_ISEL_PPCX86} ${XSPE_ISEL_A64} ${XSPE_ISEL_PPCA64} ${XSPE_ISEL_SPUA64} ${rec_a64})
-xspe_lower_run(rec_spua64 rec_spua64 NO_ECL ${rec_a64_lisp} ${rec_t}/spua64.lisp)
+xspe_lower_run(rec_spua64 rec_spua64 NO_ECL
+    PARTS "emit,spu-core,spu-ext,ppu"
+    ${rec_a64_lisp} ${rec_t}/spua64.lisp)
 set_tests_properties(rec_spua64 PROPERTIES TIMEOUT 3600 PROCESSORS ${XSPE_CTIL_WORKERS})
 xspe_ctil_opts(TESTS rec_spua64 OPTS --workers ${XSPE_CTIL_WORKERS})
 # each SPU instruction's price on the CPU host and on the GPU, and programs
