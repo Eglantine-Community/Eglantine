@@ -4,8 +4,10 @@
 // it, opens the application proxy (OpenApplicationProxy, 0, with the pid
 // and the process's pseudo-handle 0xFFFF8001), its common state getter (0),
 // that getter's message event (GetEventHandle, 0), waits on the event with
-// no timeout, takes the two messages that wait (ReceiveMessage, 1), the
-// focus state (9) and the operation mode (5). Then it gets hid, makes its
+// no timeout, takes the message that waits (ReceiveMessage, 1:
+// FocusStateChanged) and asks again (NoMessages, 0x680: no
+// PerformanceModeChanged at the launch), the focus state (9) and the
+// operation mode (5). Then it gets hid, makes its
 // applet resource (CreateAppletResource, 0), gets the shared memory
 // (GetSharedMemoryHandle, 0), maps it read-only at 0x30000000
 // (svcMapSharedMemory), says the styles and ids it supports

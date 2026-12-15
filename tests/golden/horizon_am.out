@@ -7,14 +7,12 @@ appletAE OpenSystemApplicationProxy: 0 handles 28004
 ---- the common state
 GetCommonStateGetter: 0 handles 30005
 GetEventHandle: 0 handles 38006
-   two messages wait: WaitSynchronization 0, index 0
+   a message waits: WaitSynchronization 0, index 0
 ReceiveMessage: 0 0000000F
 ok: FocusStateChanged first
-ReceiveMessage: 0 0000001F
-ok: then PerformanceModeChanged
    none waits: WaitSynchronization EA01, index -1
 ReceiveMessage: 680
-ok: then NoMessages
+ok: then NoMessages: no PerformanceModeChanged, the mode did not change
 EnableStartupLogoDisappearedMessage: 0
 ReceiveMessage: 0 0000005F
 ok: StartupLogoDisappeared at once

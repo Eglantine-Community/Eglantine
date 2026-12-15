@@ -11,8 +11,8 @@ GetEventHandle: the SVC                      00000000
 WaitSynchronization on the event             00000000
 ReceiveMessage: the result                   00000000
   the message                                0000000F
-ReceiveMessage: the result                   00000000
-  the message                                0000001F
+ReceiveMessage: the result                   00000680
+  the message                                0000000F
 GetCurrentFocusState: the result             00000000
   the state                                  00000001
 GetOperationMode: the result                 00000000

@@ -5,7 +5,9 @@
 ;; controller's volumes, the launch parameter and its storage. Each "ok"
 ;; line checks a value against the one ScarletNX's tests/am_service.c (at
 ;; 6954af42) takes from its am, or its am.c answers in TV mode (docked=1,
-;; its default).
+;; its default); the launch's queue against Eden's LifecycleManager ([EDEN]
+;; at bdfc5a12): FocusStateChanged alone, no PerformanceModeChanged when the
+;; mode has not changed.
 (in-package :os.horizon.ipc)
 
 (defparameter *uid* (list #x89ABCDEF #x01234567 #x76543210 #xFEDCBA98))
@@ -24,16 +26,14 @@
 (request 4 0 '())
 (ask *state* "GetEventHandle" 0)
 (defparameter *msg-event* (first *handles*))
-(format t "   two messages wait: WaitSynchronization ~A~%" (poll (list *msg-event*)))
+(format t "   a message waits: WaitSynchronization ~A~%" (poll (list *msg-event*)))
 (request 4 1 '())
 (ask *state* "ReceiveMessage" 1)
 (check "FocusStateChanged first" (reply32 0) 15)
-(request 4 1 '())
-(ask *state* "ReceiveMessage" 1)
-(check "then PerformanceModeChanged" (reply32 0) 31)
 (format t "   none waits: WaitSynchronization ~A~%" (poll (list *msg-event*)))
 (request 4 1 '())
-(check "then NoMessages" (ask *state* "ReceiveMessage" 0) #x680)
+(check "then NoMessages: no PerformanceModeChanged, the mode did not change"
+       (ask *state* "ReceiveMessage" 0) #x680)
 (request 4 130 '())
 (ask *state* "EnableStartupLogoDisappearedMessage" 0)
 (request 4 1 '())

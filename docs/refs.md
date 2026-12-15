@@ -2002,6 +2002,13 @@ they belong to.
   sparse NCA (its table decrypts to a tree ending at its section's size,
   its held parts' plain bytes, a RomFS's files, read at their place's
   counter, and its first IVFC level does not hash to its header's).
+  Read again at commit `bdfc5a1207d8a3e3fcb4eb18c0b79e85a52ea6c6`
+  (2026-12-14): `src/core/hle/service/am/lifecycle_manager.cpp` and
+  `lifecycle_manager.h` (copyright 2026 Eden Emulator Project, 2024 yuzu
+  Emulator Project): an application's messages at its launch,
+  FocusStateChanged alone, and OperationModeChanged and
+  PerformanceModeChanged only after the mode changes
+  (src/os/horizon/service/am.lisp).
 - **[DOCUMENTSASS]** 0xD0GF00D. *DocumentSASS*,
   https://github.com/0xD0GF00D/DocumentSASS, commit
   `dc8fd9da8771b7681d37a5994e6b11e0179b0588`, MIT licence (`LICENSE`).

@@ -15,9 +15,16 @@
 ;;;;     OpenSystemApplicationProxy (350) give the same IApplicationProxy,
 ;;;;     and it each controller and function object.
 ;;;;   * The common state: the application's message queue (16 at most),
-;;;;     at the launch FocusStateChanged (15) then PerformanceModeChanged
-;;;;     (31), its event signaled while a message waits; ReceiveMessage
-;;;;     takes the oldest (NoMessages when there is none).
+;;;;     at the launch FocusStateChanged (15) alone, its event signaled
+;;;;     while a message waits; ReceiveMessage takes the oldest (NoMessages
+;;;;     when there is none). OperationModeChanged (30) and
+;;;;     PerformanceModeChanged (31) come only when the mode changes, as
+;;;;     Eden's LifecycleManager has it ([EDEN] at bdfc5a12,
+;;;;     lifecycle_manager.cpp and .h: m_has_performance_mode_changed is
+;;;;     false at the start, and OnOperationAndPerformanceModeChanged sets
+;;;;     it); the mode of a run does not change, so neither is queued. A
+;;;;     program that never asked for PerformanceModeChanged may abort on
+;;;;     one it did not expect.
 ;;;;     EnableStartupLogoDisappearedMessage queues StartupLogoDisappeared
 ;;;;     (95) at once: there is no logo here. The focus is InFocus (1)
 ;;;;     from the start. The operation mode and the performance mode are
@@ -278,8 +285,7 @@
   (event-signal *am-msg-ev*)
   nil)
 
-;; am's part of SERVICES-RESET (hooks.lisp): the application in focus from the start, and told so, then that the
-;; performance mode is set (the SDK reads it on that message)
+;; am's part of SERVICES-RESET (hooks.lisp): the application in focus from the start, and told so
 (defun am-reset ()
   (setq *am-head* 0 *am-count* 0 *am-idle-extension* 0 *am-vr* 0 *am-vr3d* 0 *am-auto-sleep-disabled* 0
         *am-preselected-popped* 0 *am-chan-count* 0 *am-next-layer* 1 *am-movie-layer* 0
@@ -313,7 +319,6 @@
   (dotimes (i +am-events+) (event-clear (+ +ev-am+ i)))
   (event-signal *am-launch-ev*)
   (am-push am-msg-focus-state-changed)
-  (am-push am-msg-performance-mode-changed)
   nil)
 
 ;;; ---- the objects ----------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 ;; loaded, its main thread booted on the kernel and run to its ExitProcess,
 ;; then the results it wrote: sm's GetServiceHandle("appletOE"),
 ;; OpenApplicationProxy, GetCommonStateGetter, GetEventHandle, a wait on the
-;; event, two ReceiveMessage, GetCurrentFocusState, GetOperationMode, sm's
+;; event, two ReceiveMessage (the second NoMessages), GetCurrentFocusState, GetOperationMode, sm's
 ;; GetServiceHandle("hid"), CreateAppletResource, GetSharedMemoryHandle,
 ;; svcMapSharedMemory, SetSupportedNpadStyleSet, SetSupportedNpadIdType,
 ;; then what Npad No1 holds in the mapped memory, the unmap and the closes.
