@@ -186,7 +186,7 @@ if(XSPE_LLVM_MC AND XSPE_LD_LLD)
             ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
     set_tests_properties(lower_horizon_kernel_host PROPERTIES LABELS golden TIMEOUT 300 FIXTURES_REQUIRED horizon_fix)
     # kern.s's part 6 in the host mode, in short runs through horizon-run as the kit runs the kernel
-    # (stophost.lisp): no call runs while the run is stopped
+    # (stophost.lisp): no call runs while the run is stopped, and the services' tick has the machine lock
     add_test(NAME lower_horizon_stop_host
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_horizon_stop_host.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_BINARY_DIR}/tests/lower

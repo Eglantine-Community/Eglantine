@@ -159,7 +159,11 @@
 (defun horizon-run (until max)
   (declare (type (unsigned-byte 64) until max))
   (setq *sched-until* until)
+  ;; the services' timed work changes the kernel's and the services' state (the GPU's queue and the presenter,
+  ;; the threads an event wakes): on host threads it takes the machine lock, as a call does (src/core/sched/host.lisp)
+  (when (sched-host-mode-p) (host-sched-lock))
   (os.horizon.ipc:services-tick (clock-now))
+  (when (sched-host-mode-p) (host-sched-unlock))
   (setq *horizon-ran* (kernel-run max))
   (let ((stop *sched-stop*))
     (cond ((= stop sched-stop-max-steps) 0)
