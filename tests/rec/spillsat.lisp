@@ -2,7 +2,8 @@
 ;; (src/rec/spillsat.lisp, src/isel/placesat.lisp) with SPILL-SELECT's order as constraints: on every variant of
 ;; rec_spill's input and of the SPU's plans (rec_bytes_spu's), in each write and operand order, at the map's scratch
 ;; registers and at each count between all the keys kept in the spill area and none. The two must choose the same
-;; keys, with the same needs, and fail to fit together.
+;; keys, with the same needs, and fail to fit together. The SPU's plans are spuglue.lisp's (*SPU-PLANS*), the
+;; search of the fixture rec_bytes_spu_search: asked again here, under this file's digest, they are searched again
 (in-package :rec)
 (format t "the map's scratch registers: ~D general, ~D XMM~%" +rec-nscratch+ +rec-nvscratch+)
 
@@ -15,13 +16,13 @@
        (r (op-node 'isa.x86::pxor.xmm.xmm/m128 (funcall chain s) (funcall chain (reverse s))))
        (v (list 0 nil (list (cons '(:gpr isa.spu::rt) r)) nil)))
   (spill-check-say "rec_spill" (spill-check-plans (list (list 'isa.spu::a v)))))
-(spill-check-say "SPU" (spill-check-plans (isel:spu-x86-tilings)))
+(spill-check-say "SPU" (spill-check-plans *spu-plans*))
 ;; each SPU instruction emitted alone (spuglue.lisp's emitters, as rec_spuenc and rec_bytes_spu write them):
 ;; the scratch registers it takes are at most what gen.lisp counts for it, the spill's chosen sets included
 (defun spill-sample (name)
   (isa-encode 'spu name :rt 3 :ra 4 :rb 5 :rc 6 :i7 5 :i8 9 :i10 7 :i16 #x1234 :i18 #x2345 :ca 1 :sa 2))
 (destructuring-bind (n eq below above spilling spilling-above)
-    (spill-peak-check (remove 'isa.spu::stqd (isel:spu-x86-tilings) :key #'car)
+    (spill-peak-check (remove 'isa.spu::stqd *spu-plans* :key #'car)
                       (lambda (name)
                         (setq *rec-pos* 0 *rec-insn-pc* #x100 *rec-insn-index* 0)
                         (rec-begin)

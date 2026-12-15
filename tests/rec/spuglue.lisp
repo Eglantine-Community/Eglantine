@@ -34,16 +34,21 @@
           nil)
     "the store written for this test (the header)")
 
-  (defparameter *real-store* (and (cdr (assoc 'isa.spu::stqd (isel:spu-x86-tilings))) t)
+  (defparameter *spu-plans* (isel:spu-x86-tilings)
+    "isel's SPU plans, read once here: their search is the one of the tests' search fixtures, under the digest
+     of the files read up to this one (SEARCH-CACHE-FILE). A later file that asks ISEL:SPU-X86-TILINGS again
+     asks under another digest, so it searches again, in its own process and without the fixture's workers")
+
+  (defparameter *real-store* (and (cdr (assoc 'isa.spu::stqd *spu-plans*)) t)
     "does isel cover stqd?")
 
   (defparameter *unfit*
-    (loop for x in (isel:spu-x86-tilings)
+    (loop for x in *spu-plans*
           when (and (cdr x) (notany #'variant-fits-p (cdr x))) collect (car x))
     "the instructions isel covers whose plans fit the scratch registers in no variant: not native")
 
   (defparameter *tilings*
-    (append (remove-if-not (lambda (x) (rec-say-unfit (find-insn 'spu (car x)) (cdr x))) (isel:spu-x86-tilings))
+    (append (remove-if-not (lambda (x) (rec-say-unfit (find-insn 'spu (car x)) (cdr x))) *spu-plans*)
             (and (not *real-store*) (list (list 'isa.spu::stqd *store-variant*))))
     "the instructions with an emitter here, each with its variants"))
 
