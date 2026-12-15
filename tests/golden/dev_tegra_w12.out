@@ -1,0 +1,14 @@
+ok dfll T210 reset CONFIG/PARAMS/FREQ_REQ/DROOP/OUTPUT_CFG/I2C_CFG
+ok dfll T210 reset THROTTLE/CC4/CLK_DIVISOR
+ok emc reset clears dev-irq
+ok emc INTMASK CLKCHANGE_COMPLETE raises dev-irq
+ok emc INTSTATUS W1C keeps dev-irq clear
+ok emc MR6 Erista Samsung HB-MGCH revision byte
+ok emc MR8 density preserved
+ok emc temc-reset clears INTMASK and MRR
+ok apbdma CHAN_WT_REG0..3 reset to 0x11111111
+ok i2c T210 reset SL_CNFG, CLK_DIVISOR, BUS_CLEAR_CONFIG
+ok i2c INTERRUPT_SET raises INT_STATUS bit 7 and dev-irq
+ok i2c INT_STATUS W1C clears bit 7 and dev-irq
+ok tsec FALCON_IDLESTATE reads idle (0)
+[exit 0]

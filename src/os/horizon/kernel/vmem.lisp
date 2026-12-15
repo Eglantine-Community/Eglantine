@@ -123,6 +123,7 @@
 ;;; ---- states, permissions and attributes ----------------------------------------------------
 
 (defconstant ms-free 0)
+(defconstant ms-io #x00002001)
 (defconstant ms-code #x04DC7E03)
 (defconstant ms-code-data #x07FEBD04)
 (defconstant ms-normal #x077EBD05)
@@ -746,6 +747,7 @@
     (setf (aref *tmem-addr* i) 0 (aref *tmem-size* i) 0
           (aref *tmem-mapped-addr* i) 0 (aref *tmem-refs* i) 0))
   (setq *tmem-said* 0)
+  (io-reset)
   nil)
 
 (defun tmem-at (m)
@@ -900,3 +902,97 @@
                    (setq i (+ i 1)))
                  (if (= next 0) (setq found c) (setq c next)))))))
     found))
+
+;;; ---- IO Pool/Region (UNVERIFIED) ---------------------------------------------------------------
+
+(defconstant handle-iopool 16)
+(defconstant handle-ioregion 17)
+(defconstant iopool-max 8)
+(defconstant ioregion-max 32)
+
+(declaim (type (simple-array (unsigned-byte 8) (32)) *ior-used* *ior-mapped*)
+         (type (simple-array (unsigned-byte 64) (32)) *ior-pa* *ior-size* *ior-va*)
+         (type (simple-array (unsigned-byte 8) (8)) *iop-used*))
+(defparameter *iop-used* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *ior-used* (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *ior-mapped* (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *ior-pa* (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *ior-size* (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *ior-va* (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
+
+(defun io-reset ()
+  (dotimes (i iopool-max) (setf (aref *iop-used* i) 0))
+  (dotimes (i ioregion-max)
+    (setf (aref *ior-used* i) 0 (aref *ior-mapped* i) 0
+          (aref *ior-pa* i) 0 (aref *ior-size* i) 0 (aref *ior-va* i) 0))
+  nil)
+
+;; svcCreateIoPool (0x39, UNVERIFIED)
+(defsvc create-io-pool
+  (if (> which 1)
+      rc-invalid-enum-value
+      (let ((slot (dotimes (i iopool-max iopool-max) (when (= (aref *iop-used* i) 0) (return i)))))
+        (declare (type (unsigned-byte 32) slot))
+        (if (= slot iopool-max)
+            rc-out-of-resource
+            (let ((h (handle-new-kind handle-iopool slot)))
+              (declare (type (unsigned-byte 32) h))
+              (if (= h 0)
+                  rc-out-of-handles
+                  (progn (setf (aref *iop-used* slot) 1 out-handle h) rc-ok)))))))
+
+;; svcCreateIoRegion (0x3A, UNVERIFIED)
+(defsvc create-io-region
+  (let ((pool (handle-object io-pool handle-iopool)))
+    (declare (type (unsigned-byte 32) pool))
+    (cond ((= pool handle-none) rc-invalid-handle)
+          ((/= (logand physical-address +page-mask+) 0) rc-invalid-address)
+          ((or (= size 0) (/= (logand size +page-mask+) 0)) rc-invalid-size)
+          ((> mapping 1) rc-invalid-enum-value)
+          ((and (/= perm perm-none) (/= perm perm-r) (/= perm perm-rw)) rc-invalid-new-memory-permission)
+          (t (let ((slot (dotimes (i ioregion-max ioregion-max) (when (= (aref *ior-used* i) 0) (return i)))))
+               (declare (type (unsigned-byte 32) slot))
+               (if (= slot ioregion-max)
+                   rc-out-of-resource
+                   (let ((h (handle-new-kind handle-ioregion slot)))
+                     (declare (type (unsigned-byte 32) h))
+                     (if (= h 0)
+                         rc-out-of-handles
+                         (progn (setf (aref *ior-used* slot) 1
+                                      (aref *ior-mapped* slot) 0
+                                      (aref *ior-pa* slot) physical-address
+                                      (aref *ior-size* slot) size
+                                      (aref *ior-va* slot) 0
+                                      out-handle h)
+                                rc-ok)))))))))
+
+;; svcMapIoRegion (0x46, UNVERIFIED)
+(defsvc map-io-region
+  (let ((slot (handle-object io-region handle-ioregion))
+        (r (shm-check-range address size)))
+    (declare (type (unsigned-byte 32) slot r))
+    (cond ((/= r rc-ok) r)
+          ((= slot handle-none) rc-invalid-handle)
+          ((and (/= perm perm-none) (/= perm perm-r) (/= perm perm-rw)) rc-invalid-new-memory-permission)
+          ((/= size (aref *ior-size* slot)) rc-invalid-size)
+          ((/= (aref *ior-mapped* slot) 0) rc-invalid-state)
+          ((not (vm-tmem-region-ok address size)) rc-invalid-memory-region)
+          ((not (vm-range-ok address size ms-free 0 perm-any ma-all 0)) rc-invalid-current-memory)
+          ((= (vm-change address size 7 ms-io perm ma-all 0) 0) rc-out-of-resource)
+          (t (setf (aref *ior-mapped* slot) 1 (aref *ior-va* slot) address)
+             rc-ok))))
+
+;; svcUnmapIoRegion (0x47, UNVERIFIED)
+(defsvc unmap-io-region
+  (let ((slot (handle-object io-region handle-ioregion))
+        (r (shm-check-range address size)))
+    (declare (type (unsigned-byte 32) slot r))
+    (cond ((/= r rc-ok) r)
+          ((= slot handle-none) rc-invalid-handle)
+          ((or (= (aref *ior-mapped* slot) 0)
+               (/= address (aref *ior-va* slot))
+               (/= size (aref *ior-size* slot)))
+           rc-invalid-current-memory)
+          ((= (vm-change address size 7 ms-free perm-none ma-all 0) 0) rc-out-of-resource)
+          (t (setf (aref *ior-mapped* slot) 0 (aref *ior-va* slot) 0)
+             rc-ok))))

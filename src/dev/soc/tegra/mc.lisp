@@ -156,10 +156,24 @@
 
 (defstruct (tegra-emc (:include dev) (:conc-name temc-)))
 
+(defun temc-update-irq (e)
+  "update EMC interrupt line from INTSTATUS (00h) and INTMASK (04h) (alula/tegra_slopemu emc.c, UNVERIFIED)"
+  (declare (type tegra-emc e))
+  (setf (dev-irq e) (if (/= (logand (dev-reg e #x00) (dev-reg e #x04)) 0) 1 0))
+  nil)
+
+(defun temc-reset (e)
+  "reset EMC registers and IRQ line (alula/tegra_slopemu emc.c, UNVERIFIED)"
+  (declare (type tegra-emc e))
+  (dev-reset e)
+  (setf (dev-irq e) 0)
+  nil)
+
 (defun temc-mode-register (n)
-  "the DRAM's mode register N, as MRR reads it"
+  "the DRAM's mode register N, as MRR reads it (MR6=05h per alula/tegra_slopemu Erista Samsung HB-MGCH, UNVERIFIED)"
   (declare (type u32 n))
   (cond ((= n 5) #x01)
+        ((= n 6) #x05)
         ((= n 8) #x10)
         (t 0)))
 
@@ -185,6 +199,7 @@
            (setf (dev-reg e off) (logior (logand w #xFFFF0000) (temc-mode-register (ldb (byte 8 16) w))))
            (dev-set-bits e #x2B4 (ash 1 20))))
         ((= off #x2B4) nil)
-        ((= off #x00) (dev-w1c e off v mask))
+        ((= off #x00) (dev-w1c e off v mask) (temc-update-irq e))
+        ((= off #x04) (dev-store e off v mask) (temc-update-irq e))
         (t (dev-store e off v mask)))
   nil)

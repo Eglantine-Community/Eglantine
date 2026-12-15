@@ -248,21 +248,30 @@
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 19 "FormatSdCardFileSystem"
   rc-fs-partition-not-found)
 
+(defun fsp-create-save (kind attr)
+  "ensure host save folder exists for KIND and SaveDataAttribute ADDR, closing handle immediately (UNVERIFIED)"
+  (declare (type u32 kind) (type u64 attr))
+  (let ((s (fss-open-save kind attr)))
+    (declare (type u32 s))
+    (if (= s fs-none)
+        rc-out-of-handles
+        (progn (fss-close s) rc-ok))))
+
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 22 "CreateSaveDataFileSystem"
   :args ((attribute "nn::fs::SaveDataAttribute") (creation-info "nn::fs::SaveDataCreationInfo")
          (meta-info "nn::fs::SaveDataMetaInfo"))
-  :stub t :unsorted t)
+  (fsp-create-save (wr8 (+ attribute #x20)) attribute))
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 23 "CreateSaveDataFileSystemBySystemSaveDataId"
   :args ((attribute "nn::fs::SaveDataAttribute") (creation-info "nn::fs::SaveDataCreationInfo"))
-  :stub t)
+  (fsp-create-save (wr8 (+ attribute #x20)) attribute))
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 25 "DeleteSaveDataFileSystemBySaveDataSpaceId"
   :args ((space-id "nn::fs::SaveDataSpaceId") (save-data-id u64))
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 26 "FormatSdCardDryRun"
-  :stub t)
+  rc-ok)
 
 ;; UNVERIFIED: host filesystem handles exFAT-sized files cleanly
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 27 "IsExFatSupported"
@@ -271,7 +280,7 @@
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 28 "DeleteSaveDataFileSystemBySaveDataAttribute"
   :args ((space-id "nn::fs::SaveDataSpaceId") (attribute "nn::fs::SaveDataAttribute"))
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 30 "OpenGameCardStorage"
   :args ((handle u32) (partition u32))
@@ -285,11 +294,11 @@
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 32 "ExtendSaveDataFileSystem"
   :args ((space-id "nn::fs::SaveDataSpaceId") (save-data-id u64) (available-size i64) (journal-size i64))
-  :stub t)
+  (if (or (< available-size 0) (< journal-size 0)) rc-fs-invalid-size rc-ok))
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 33 "DeleteCacheStorage"
   :args ((index u16))
-  :stub t)
+  rc-ok)
 
 ;; UNVERIFIED: offline HLE reports 0 size for uncreated cache storage
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 34 "GetCacheStorageSize"
@@ -301,7 +310,7 @@
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 35 "CreateSaveDataFileSystemWithHashSalt"
   :args ((attribute "nn::fs::SaveDataAttribute") (creation-info "nn::fs::SaveDataCreationInfo")
          (meta-info "nn::fs::SaveDataMetaInfo") (salt "nn::fs::HashSalt"))
-  :stub t :unsorted t)
+  (fsp-create-save (wr8 (+ attribute #x20)) attribute))
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 36 "OpenHostFileSystemWithOption"
   :args ((option u32))
@@ -311,7 +320,9 @@
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 37 "CreateSaveDataFileSystemWithCreationInfo2"
   :buffers ((creation-info #x19 (bytes #x200)))
-  :stub t)
+  (if (< creation-info-size #x40)
+      rc-fs-invalid-argument
+      (fsp-create-save (wr8 (+ creation-info #x20)) creation-info)))
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 51 "OpenSaveDataFileSystem"
   :args ((space-id "nn::fs::SaveDataSpaceId") (attribute "nn::fs::SaveDataAttribute"))
@@ -442,7 +453,7 @@
   (setq accessible *fsp-sd-accessible*) rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 632 "TestExternalKey"
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 800 "GetAndClearErrorInfo"
   :outs ((info "nn::fs::FileSystemProxyErrorInfo"))
@@ -471,7 +482,7 @@
   rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1007 "RegisterUpdatePartition"
-  :stub t)
+  rc-ok)
 
 (defipc-command "nn::fssrv::sf::IFileSystemProxy" 1008 "OpenRegisteredUpdatePartition"
   :out-objects ((filesystem "nn::fssrv::sf::IFileSystem"))
@@ -639,7 +650,7 @@
 (defipc-command "nn::fssrv::sf::IFileSystem" 15 "QueryEntry"
   :args ((query-id i32))
   :buffers ((out-buffer #x46) (in-buffer #x45) (path #x19 (bytes #x301)))
-  :stub t)
+  (with-fs-path (0 path) (sysmisc-zero-buf out-buffer out-buffer-size) rc-ok))
 
 ;; UNVERIFIED: offline HLE zeroes FileSystemAttribute (has_value = 0 so callers apply default limits)
 (defipc-command "nn::fssrv::sf::IFileSystem" 16 "GetFileSystemAttribute"
@@ -727,7 +738,8 @@
 (defipc-command "nn::fssrv::sf::ISaveDataInfoReader" 0 "ReadSaveDataInfo"
   :buffers ((infos #x6 (bytes #x60)))
   :outs ((count i64))
-  :stub t)
+  (setq count 0)
+  rc-ok)
 
 ;; UNVERIFIED: stateful program registry and loader process tracking
 (defipc-command "nn::fssrv::sf::IProgramRegistry" 0 "RegisterProgram"

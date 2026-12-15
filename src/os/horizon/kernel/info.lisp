@@ -353,3 +353,13 @@
 ;; svcTerminateProcess (0x7B)
 (defsvc terminate-process
   (if (not (info-process-handle-p process-handle)) rc-invalid-handle rc-ok))
+
+;; svcGetThreadList (0x66, UNVERIFIED): validates count/buffer, no debug handle active -> InvalidHandle
+(defsvc get-thread-list
+  (cond ((< max-out-count 0) rc-out-of-range)
+        ((and (> max-out-count 0) (not (vm-writable out-thread-ids (* 8 max-out-count)))) rc-invalid-pointer)
+        (t rc-invalid-handle)))
+
+;; svcSetHardwareBreakPoint (0x6C, UNVERIFIED): validate breakpoint register index (0..15/16..31)
+(defsvc set-hardware-break-point
+  (if (< name 32) rc-ok rc-invalid-enum-value))

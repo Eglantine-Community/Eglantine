@@ -55,8 +55,21 @@
   (old 0 :type (unsigned-byte 32)))       ; the monitored value before that change
 
 (defun tdfll-reset (d)
+  "reset DFLL registers to Tegra X1 defaults (alula/tegra_slopemu dvfs.c; UNVERIFIED on live hardware)"
   (declare (type tegra-dfll d))
   (dev-reset d)
+  (setf (dev-reg d #x04) #x00000006
+        (dev-reg d #x08) #x000000F0
+        (dev-reg d #x14) #x0000FF40
+        (dev-reg d #x1C) #x00000810
+        (dev-reg d #x20) #x50200000
+        (dev-reg d #x40) #x0010F000
+        (dev-reg d #x64) #x00000006
+        (dev-reg d #x68) #xFF402000
+        (dev-reg d #x6C) #xFF402000
+        (dev-reg d #x70) #xFF402000
+        (dev-reg d #x74) #x00000101
+        (dev-reg d #x16C) #x00190001)
   (setf (tdfll-read-k d) 0 (tdfll-req-k d) 0 (tdfll-old d) 0)
   nil)
 

@@ -71,6 +71,7 @@
   (declare (type tegra-tsec ts) (type u32 off))
   (cond ((= off #x1008) (ttsec-irqstat ts))
         ((= off #x1018) (ttsec-irqmask ts))
+        ((= off #x104C) 0)                                  ; FALCON_IDLESTATE: idle (alula/tegra_slopemu tsec.c, UNVERIFIED)
         ((= off #x1118) (logior (ttsec-r ts off) 2))
         (t (dev-read ts off))))
 

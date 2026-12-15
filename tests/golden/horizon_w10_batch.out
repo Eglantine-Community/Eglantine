@@ -142,4 +142,111 @@ ok: IDebugFunctions PushToAppletBoundChannelForDebug
 ok: IDebugFunctions TryPopFromAppletBoundChannelForDebug rc
 ok: IDebugFunctions TryPopFromAppletBoundChannelForDebug obj
 ok: IDebugFunctions TryPopFromAppletBoundChannelForDebug empty
+---- 6. Wave 12 Kernel info: GetThreadList / SetHardwareBreakPoint (UNVERIFIED)
+ok: GetThreadList invalid handle
+ok: GetThreadList negative max
+ok: SetHardwareBreakPoint valid
+ok: SetHardwareBreakPoint invalid reg
+---- 7. Wave 12 Kernel vmem: IoPool/IoRegion SVCs (UNVERIFIED)
+ok: CreateIoPool rc
+ok: CreateIoRegion rc
+ok: MapIoRegion rc
+ok: QueryMemory after MapIoRegion state=Io
+ok: UnmapIoRegion rc
+ok: QueryMemory after UnmapIoRegion state=Free
+---- 8. Wave 12 fsp-srv handlers (UNVERIFIED)
+sm GetServiceHandle fsp-srv: 0
+CreateSaveDataFileSystem: 0
+ok: fsp-srv CreateSaveDataFileSystem
+CreateSaveDataFileSystemBySystemSaveDataId: 0
+ok: fsp-srv CreateSaveDataFileSystemBySystemSaveDataId
+DeleteSaveDataFileSystemBySaveDataSpaceId: 0
+ok: fsp-srv DeleteSaveDataFileSystemBySaveDataSpaceId
+FormatSdCardDryRun: 0
+ok: fsp-srv FormatSdCardDryRun
+DeleteSaveDataFileSystemBySaveDataAttribute: 0
+ok: fsp-srv DeleteSaveDataFileSystemBySaveDataAttribute
+ExtendSaveDataFileSystem: 0
+ok: fsp-srv ExtendSaveDataFileSystem ok
+ExtendSaveDataFileSystem: 2F5C02
+ok: fsp-srv ExtendSaveDataFileSystem negative
+DeleteCacheStorage: 0
+ok: fsp-srv DeleteCacheStorage
+CreateSaveDataFileSystemWithCreationInfo2: 2EE202
+ok: fsp-srv CreateSaveDataFileSystemWithCreationInfo2 short
+CreateSaveDataFileSystemWithCreationInfo2: 0
+ok: fsp-srv CreateSaveDataFileSystemWithCreationInfo2 ok
+TestExternalKey: 0
+ok: fsp-srv TestExternalKey
+RegisterUpdatePartition: 0
+ok: fsp-srv RegisterUpdatePartition
+OpenSdCardFileSystem: 0 handles D0015
+QueryEntry: 0
+ok: IFileSystem QueryEntry
+OpenSaveDataInfoReader: 0 handles D8016
+ReadSaveDataInfo: 0 00000000 00000000
+ok: ISaveDataInfoReader ReadSaveDataInfo rc
+ok: ISaveDataInfoReader ReadSaveDataInfo count=0
+---- 9. Wave 12 hid stateful handlers (UNVERIFIED)
+sm GetServiceHandle hid: 0
+ActivateDebugPad: 0
+ok: hid ActivateDebugPad
+ActivateTouchScreen: 0
+ok: hid ActivateTouchScreen
+GetJoyXpadIds: 0 00000000 00000000
+ok: hid GetJoyXpadIds rc
+ok: hid GetJoyXpadIds count=0
+EnableSixAxisSensorFusion: 0
+ok: hid EnableSixAxisSensorFusion disable
+IsSixAxisSensorFusionEnabled: 0 00000000
+ok: hid IsSixAxisSensorFusionEnabled rc
+ok: hid IsSixAxisSensorFusionEnabled off
+SetSixAxisSensorFusionParameters: 0
+ok: hid SetSixAxisSensorFusionParameters
+GetSixAxisSensorFusionParameters: 0 3F800000 3F000000
+ok: hid GetSixAxisSensorFusionParameters rc
+ok: hid GetSixAxisSensorFusionParameters vals
+SetAccelerometerPlayMode: 0
+ok: hid SetAccelerometerPlayMode
+GetAccelerometerPlayMode: 0 00000001
+ok: hid GetAccelerometerPlayMode rc
+ok: hid GetAccelerometerPlayMode val
+SetGyroscopeZeroDriftMode: 0
+ok: hid SetGyroscopeZeroDriftMode
+GetGyroscopeZeroDriftMode: 0 00000002
+ok: hid GetGyroscopeZeroDriftMode rc
+ok: hid GetGyroscopeZeroDriftMode val
+EnableUnintendedHomeButtonInputProtection: 0
+ok: hid EnableUnintendedHomeButtonInputProtection
+IsUnintendedHomeButtonInputProtectionEnabled: 0 00000001
+ok: hid IsUnintendedHomeButtonInputProtectionEnabled rc
+ok: hid IsUnintendedHomeButtonInputProtectionEnabled val
+SwapNpadAssignment: 1589CA
+ok: hid SwapNpadAssignment invalid id
+PermitVibration: 0
+ok: hid PermitVibration false
+IsVibrationPermitted: 0 00000000
+ok: hid IsVibrationPermitted rc
+ok: hid IsVibrationPermitted false
+BeginPermitVibrationSession: 0
+ok: hid BeginPermitVibrationSession
+IsVibrationPermitted: 0 00000001
+ok: hid IsVibrationPermitted after session
+ok: hid IsVibrationPermitted true
+SendVibrationGcErmCommand: 0
+ok: hid SendVibrationGcErmCommand
+GetActualVibrationGcErmCommand: 0 00000005 00000000
+ok: hid GetActualVibrationGcErmCommand rc
+ok: hid GetActualVibrationGcErmCommand val
+SetSevenSixAxisSensorFusionStrength: 0
+ok: hid SetSevenSixAxisSensorFusionStrength
+GetSevenSixAxisSensorFusionStrength: 0 3E800000
+ok: hid GetSevenSixAxisSensorFusionStrength rc
+ok: hid GetSevenSixAxisSensorFusionStrength val
+IsUsbFullKeyControllerEnabled: 0 00000001
+ok: hid IsUsbFullKeyControllerEnabled rc
+ok: hid IsUsbFullKeyControllerEnabled val
+CreateActiveVibrationDeviceList: 0 handles E8018
+ActivateVibrationDevice: 0
+ok: IActiveVibrationDeviceList ActivateVibrationDevice
 [exit 0]

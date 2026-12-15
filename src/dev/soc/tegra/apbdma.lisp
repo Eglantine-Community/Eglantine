@@ -66,13 +66,15 @@
 (defmacro tapb-ch (ch off) `(+ #x1000 (* ,ch #x40) ,off))
 
 (defun tapb-reset (d)
-  "the controller at its reset values ([T210TRM] 21.2.5, 21.2.6), no channel busy"
+  "the controller at its reset values ([T210TRM] 21.2.5, 21.2.6; CHAN_WT_REG0..3 per alula/tegra_slopemu apb_dma.h, UNVERIFIED), no channel busy"
   (declare (type tegra-apbdma d))
   (dev-reset d)
+  (setf (tapb-r d #x44) #x11111111 (tapb-r d #x48) #x11111111
+        (tapb-r d #x4C) #x11111111 (tapb-r d #x50) #x11111111)
   (dotimes (ch +tapb-channels+)
     (setf (tapb-r d (tapb-ch ch #x14)) #x26000000 (tapb-r d (tapb-ch ch #x1C)) #x20010000
           (aref (tapb-done d) ch) 0))
-  (setf (tapb-busy d) 0 (tapb-eoc d) 0 (tapb-pong d) 0 (tapb-mask d) 0 (tapb-blocks d) 0)
+  (setf (tapb-busy d) 0 (tapb-eoc d) 0 (tapb-pong d) 0 (tapb-mask d) 0 (tapb-blocks d) 0 (dev-irq d) 0)
   nil)
 
 (defun tapb-irq-bits (d intr-enb)

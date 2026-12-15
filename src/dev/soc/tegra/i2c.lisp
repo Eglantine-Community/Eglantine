@@ -66,11 +66,14 @@
 (defmacro ti2c-r (c off) `(dev-reg ,c ,off))
 
 (defun ti2c-reset (c)
-  "reset the controller's registers, FIFOs, and attached slave table"
+  "reset the controller's registers, FIFOs, and attached slave table (T210 defaults per alula/tegra_slopemu i2c.c, UNVERIFIED)"
   (declare (type tegra-i2c c))
   (dev-reset c)
+  (setf (ti2c-r c #x20) #x00000004
+        (ti2c-r c #x6C) #x00190001
+        (ti2c-r c #x84) #x00090004)
   (setf (ti2c-rxn c) 0 (ti2c-rxr c) 0 (ti2c-txn c) 0 (ti2c-stage c) 0 (ti2c-sent c) 0
-        (ti2c-open c) 0 (ti2c-cont c) 0 (ti2c-rleft c) 0 (ti2c-rsize c) 0)
+        (ti2c-open c) 0 (ti2c-cont c) 0 (ti2c-rleft c) 0 (ti2c-rsize c) 0 (dev-irq c) 0)
   (dotimes (i 8) (setf (aref (ti2c-rx c) i) 0 (aref (ti2c-txq c) i) 0))
   (dotimes (i 3) (setf (aref (ti2c-hdr c) i) 0))
   (let ((bus (ti2c-bus c)))
@@ -242,6 +245,7 @@
            (setf (ti2c-rxn c) 0 (ti2c-rxr c) 0 (ti2c-rleft c) 0))
          (when (logbitp 1 v) (setf (ti2c-txn c) 0 (ti2c-stage c) 0 (ti2c-sent c) 0 (ti2c-cont c) 0)))
         ((= off #x68) (dev-w1c c off v mask))
+        ((= off #x78) (dev-set-bits c #x68 (logand v mask)))  ; INTERRUPT_SET (T210; alula/tegra_slopemu i2c.c, UNVERIFIED)
         ((= off #x8C)
          ;; a configuration load with the bus clear enabled clears the bus: nine clocks, done
          (when (and (logbitp 0 v) (logbitp 0 (ti2c-r c #x84)))
