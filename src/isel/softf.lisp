@@ -501,11 +501,20 @@
                  (bit-mask-tpl (k)
                    (or (gethash k bmask-cache)
                        (setf (gethash k bmask-cache)
-                             ;; (if (logbitp k x) (ones W) 0): move bit k to W-1, then arithmetic right shift by W-1
+                             ;; (if (logbitp k x) (ones W) 0): move bit k to W-1, then arithmetic right shift by W-1.
+                             ;; A rotate or a left shift moves it: the cheaper by HOST's cost, as a host with no
+                             ;; rotate tile covers one as two shifts and an OR (RV64I)
                              (let ((shift (- (1- w) k)))
-                               (cond ((= shift 0) (sar-tpl (1- w)))
-                                     (has-rotl (softf-subst-plan (sar-tpl (1- w)) (list (cons '%a (rotl-tpl shift)))))
-                                     (t (softf-subst-plan (sar-tpl (1- w)) (list (cons '%a (shl-tpl shift))))))))))
+                               (if (= shift 0)
+                                   (sar-tpl (1- w))
+                                   (let ((cands (append (and has-rotl (list (rotl-tpl shift)))
+                                                        (and (or has-shl (not has-rotl)) (list (shl-tpl shift))))))
+                                     (softf-subst-plan (sar-tpl (1- w))
+                                                       (list (cons '%a (reduce (lambda (x y)
+                                                                                 (if (< (softf-plan-tile-cost y host)
+                                                                                        (softf-plan-tile-cost x host))
+                                                                                     y x))
+                                                                               cands))))))))))
                  (bit-mask-plan (xplan k)
                    (softf-subst-plan (bit-mask-tpl k) (list (cons '%a xplan)))))
           (setq basis
