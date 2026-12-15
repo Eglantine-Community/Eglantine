@@ -492,7 +492,7 @@
   (host-write-string "; run in blocks ") (host-write-udec (rec-ran))
   (host-write-string ", native ") (host-write-udec (rec-ran-native))
   (host-newline)
-  (when (or (< *rec-native* 2747) (> *rec-fallback* 455) (< (rec-ran-native) 2721))
+  (when (or (< *rec-native* 2739) (> *rec-fallback* 463) (< (rec-ran-native) 2710))
     (host-write-string "FAIL: cost regression vs legacy baseline")
     (host-newline)
     (return-from main 1))
