@@ -190,7 +190,7 @@
   "Find cached pipeline handle matching KEY -> handle or 0"
   (declare (type present p) (type u64 key))
   (dotimes (i (pr-pipe-count p))
-    (when (= (aref (pr-pipe-key p) i) key)
+    (when (and (/= (aref (pr-pipe-handle p) i) 0) (= (aref (pr-pipe-key p) i) key))
       (return-from present-pipeline-find (aref (pr-pipe-handle p) i))))
   0)
 

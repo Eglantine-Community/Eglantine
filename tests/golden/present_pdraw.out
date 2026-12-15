@@ -26,4 +26,26 @@ ok divisor=3 first-instance=3 expanded bytes
 ok divisor=0 staged buffer
 ok divisor=0 expanded bytes
 ok present-frame auto-flushes near upload limit
+ok clear-draw out-of-room refuses cleanly
+ok clear-draw out-of-room leaves pr-upload <= pr-upload-size
+ok present-frame with pr-upload >= limit does not underflow
+ok nan viewport refused
+ok nan viewport reason 1
+ok invalid index type refused
+ok invalid index type reason 2
+ok index span wrap refused
+ok index span wrap reason 2
+ok attr offset past buffer refused
+ok attr offset past buffer reason 3
+ok non-indexed first past buffer refused
+ok non-indexed first past buffer reason 3
+ok oob attribute binding refused
+ok oob attribute binding reason 3
+ok divisor small guest buffer refused
+ok divisor small guest buffer reason 3
+ok divisor failure clears staged size
+ok divisor u64 overflow clears vb buffer
+ok divisor u64 overflow clears staged size
+ok valid draw succeeds
+ok bound vertex buffer exact size
 [exit 0]

@@ -123,6 +123,8 @@ void CTIL_N(host_vkp_pass_barrier)(void);
 void CTIL_N(host_vkp_pass_barrier_domains)(uint32_t domains);
 void CTIL_N(host_vkp_bind_programs)(uint32_t vp_offset, uint32_t fp_offset);
 void CTIL_N(host_vkp_bind_gcn)(uint32_t offset);
+void CTIL_N(host_vkp_bind_vertex_buffer)(uint64_t command_buffer, uint32_t binding, uint64_t buffer,
+	uint64_t offset, uint64_t size);
 uint32_t CTIL_N(host_vkp_shade_debug)(void);
 int32_t CTIL_N(host_vkp_frame_end)(uint32_t image);
 uint32_t CTIL_N(host_vkp_pixel)(uint32_t x, uint32_t y);

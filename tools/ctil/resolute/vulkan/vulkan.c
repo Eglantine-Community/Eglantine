@@ -51,37 +51,51 @@ void CTIL_N(host_vk_cmd_set_scissor)(uint64_t command_buffer, uint32_t first_sci
 
 void CTIL_N(host_vk_cmd_set_depth_test_enable)(uint64_t command_buffer, uint32_t depth_test_enable)
 {
+	if (!command_buffer)
+		return;
 	vkCmdSetDepthTestEnable((VkCommandBuffer)(uintptr_t)command_buffer, depth_test_enable);
 }
 
 void CTIL_N(host_vk_cmd_set_depth_write_enable)(uint64_t command_buffer, uint32_t depth_write_enable)
 {
+	if (!command_buffer)
+		return;
 	vkCmdSetDepthWriteEnable((VkCommandBuffer)(uintptr_t)command_buffer, depth_write_enable);
 }
 
 void CTIL_N(host_vk_cmd_set_depth_compare_op)(uint64_t command_buffer, uint32_t depth_compare_op)
 {
+	if (!command_buffer)
+		return;
 	vkCmdSetDepthCompareOp((VkCommandBuffer)(uintptr_t)command_buffer, (VkCompareOp)depth_compare_op);
 }
 
 void CTIL_N(host_vk_cmd_set_cull_mode)(uint64_t command_buffer, uint32_t cull_mode)
 {
+	if (!command_buffer)
+		return;
 	vkCmdSetCullMode((VkCommandBuffer)(uintptr_t)command_buffer, cull_mode);
 }
 
 void CTIL_N(host_vk_cmd_set_front_face)(uint64_t command_buffer, uint32_t front_face)
 {
+	if (!command_buffer)
+		return;
 	vkCmdSetFrontFace((VkCommandBuffer)(uintptr_t)command_buffer, (VkFrontFace)front_face);
 }
 
 void CTIL_N(host_vk_cmd_set_stencil_reference)(uint64_t command_buffer, uint32_t face_mask,
 	uint32_t reference)
 {
+	if (!command_buffer)
+		return;
 	vkCmdSetStencilReference((VkCommandBuffer)(uintptr_t)command_buffer, face_mask, reference);
 }
 
 void CTIL_N(host_vk_cmd_set_blend_constants)(uint64_t command_buffer, uint64_t blend_constants)
 {
+	if (!command_buffer || !blend_constants)
+		return;
 	vkCmdSetBlendConstants((VkCommandBuffer)(uintptr_t)command_buffer,
 		(const float *)(uintptr_t)blend_constants);
 }
@@ -89,10 +103,15 @@ void CTIL_N(host_vk_cmd_set_blend_constants)(uint64_t command_buffer, uint64_t b
 void CTIL_N(host_vk_cmd_set_color_blend_equation_ext)(uint64_t command_buffer,
 	uint32_t first_attachment, uint32_t attachment_count, uint64_t p_color_blend_equations)
 {
+	static VkDevice fn_dev;
 	static PFN_vkCmdSetColorBlendEquationEXT fn;
-	if (!fn && CTIL_N(vk_device))
-		fn = (PFN_vkCmdSetColorBlendEquationEXT)vkGetDeviceProcAddr(CTIL_N(vk_device),
-			"vkCmdSetColorBlendEquationEXT");
+	if (!command_buffer || attachment_count == 0 || !p_color_blend_equations)
+		return;
+	if (fn_dev != CTIL_N(vk_device)) {
+		fn_dev = CTIL_N(vk_device);
+		fn = fn_dev ? (PFN_vkCmdSetColorBlendEquationEXT)vkGetDeviceProcAddr(fn_dev,
+			"vkCmdSetColorBlendEquationEXT") : NULL;
+	}
 	if (fn)
 		fn((VkCommandBuffer)(uintptr_t)command_buffer, first_attachment, attachment_count,
 			(const VkColorBlendEquationEXT *)(uintptr_t)p_color_blend_equations);
@@ -161,6 +180,8 @@ void CTIL_N(host_vk_cmd_draw_indexed)(uint64_t command_buffer, uint32_t index_co
 int32_t CTIL_N(host_vk_create_graphics_pipelines)(uint64_t device, uint64_t pipeline_cache,
 	uint32_t create_info_count, uint64_t p_create_infos, uint64_t p_allocator, uint64_t p_pipelines)
 {
+	if (!device || create_info_count == 0 || !p_create_infos || !p_pipelines)
+		return (int32_t)VK_ERROR_INITIALIZATION_FAILED;
 	if (!g_pipeline_record.on && !g_pipeline_record.inner)
 		return (int32_t)vkCreateGraphicsPipelines((VkDevice)(uintptr_t)device,
 			(VkPipelineCache)(uintptr_t)pipeline_cache, create_info_count,
@@ -187,7 +208,10 @@ int32_t CTIL_N(host_vk_create_shader_module)(uint64_t device, uint64_t p_create_
 {
 	const VkShaderModuleCreateInfo *info = (const VkShaderModuleCreateInfo *)(uintptr_t)p_create_info;
 	VkShaderModule *out = (VkShaderModule *)(uintptr_t)p_shader_module;
-	VkResult r = vkCreateShaderModule((VkDevice)(uintptr_t)device, info,
+	VkResult r;
+	if (!device || !info || !out || info->codeSize == 0 || (info->codeSize & 3u) != 0 || !info->pCode)
+		return (int32_t)VK_ERROR_INITIALIZATION_FAILED;
+	r = vkCreateShaderModule((VkDevice)(uintptr_t)device, info,
 		(const VkAllocationCallbacks *)(uintptr_t)p_allocator, out);
 	if (r == VK_SUCCESS && g_pipeline_record.on)
 		vk_record_module_add(*out, info);
@@ -197,6 +221,8 @@ int32_t CTIL_N(host_vk_create_shader_module)(uint64_t device, uint64_t p_create_
 void CTIL_N(host_vk_destroy_shader_module)(uint64_t device, uint64_t shader_module, uint64_t p_allocator)
 {
 	VkShaderModule m = (VkShaderModule)(uintptr_t)shader_module;
+	if (!device || !m)
+		return;
 	if (g_pipeline_record.on)
 		vk_record_module_drop(m);
 	vkDestroyShaderModule((VkDevice)(uintptr_t)device, m, (const VkAllocationCallbacks *)(uintptr_t)p_allocator);
@@ -205,6 +231,8 @@ void CTIL_N(host_vk_destroy_shader_module)(uint64_t device, uint64_t shader_modu
 void CTIL_N(host_vk_destroy_pipeline)(uint64_t device, uint64_t pipeline, uint64_t p_allocator)
 {
 	VkPipeline p = (VkPipeline)(uintptr_t)pipeline;
+	if (!device || !p)
+		return;
 	if (g_pipeline_record.on)
 		vk_record_library_drop(p);
 	vkDestroyPipeline((VkDevice)(uintptr_t)device, p, (const VkAllocationCallbacks *)(uintptr_t)p_allocator);
@@ -215,7 +243,10 @@ int32_t CTIL_N(host_vk_create_sampler)(uint64_t device, uint64_t p_create_info, 
 {
 	const VkSamplerCreateInfo *info = (const VkSamplerCreateInfo *)(uintptr_t)p_create_info;
 	VkSampler *out = (VkSampler *)(uintptr_t)p_sampler;
-	VkResult r = vkCreateSampler((VkDevice)(uintptr_t)device, info,
+	VkResult r;
+	if (!device || !info || !out)
+		return (int32_t)VK_ERROR_INITIALIZATION_FAILED;
+	r = vkCreateSampler((VkDevice)(uintptr_t)device, info,
 		(const VkAllocationCallbacks *)(uintptr_t)p_allocator, out);
 	if (r == VK_SUCCESS && g_pipeline_record.on)
 		vk_record_sampler_add(*out, info);
@@ -265,11 +296,15 @@ void CTIL_N(host_vk_destroy_image_view)(uint64_t device, uint64_t image_view, ui
 void CTIL_N(host_vk_cmd_push_descriptor_set)(uint64_t command_buffer, uint32_t pipeline_bind_point,
 	uint64_t layout, uint32_t set, uint32_t descriptor_write_count, uint64_t p_descriptor_writes)
 {
+	static VkDevice fn_dev;
 	static PFN_vkCmdPushDescriptorSetKHR fn;
 	if (!command_buffer || !layout || descriptor_write_count == 0 || !p_descriptor_writes)
 		return;
-	if (!fn && CTIL_N(vk_device))
-		fn = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(CTIL_N(vk_device), "vkCmdPushDescriptorSetKHR");
+	if (fn_dev != CTIL_N(vk_device)) {
+		fn_dev = CTIL_N(vk_device);
+		fn = fn_dev ? (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(fn_dev,
+			"vkCmdPushDescriptorSetKHR") : NULL;
+	}
 	if (fn)
 		fn((VkCommandBuffer)(uintptr_t)command_buffer, (VkPipelineBindPoint)pipeline_bind_point,
 			(VkPipelineLayout)(uintptr_t)layout, set, descriptor_write_count,

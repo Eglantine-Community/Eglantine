@@ -50,8 +50,8 @@ add_test(NAME present_unorm_check
 xspe_eval_test(present_fit ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${present_t}/fit.lisp)
 # unread page buckets skipped on writes while asked buckets invalidate readers (texcache.lisp, progs.lisp)
 xspe_eval_test(present_texcache_unread ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${present_t}/texcache_unread.lisp)
-# pdraw.lisp topology/restart/divisor handling and frame.lisp upload headroom auto-flush
-xspe_eval_test(present_pdraw ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${present_t}/pdraw.lisp)
+# pdraw.lisp topology/restart/divisor handling, bounds checks, and frame.lisp upload headroom auto-flush
+xspe_eval_test(present_pdraw ${XSPE_CORE} ${present_t}/pdrawfmt.lisp ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${present_t}/pdraw.lisp)
 # deferred LOAD_OP_CLEAR target visibility, pr-sampled reset, skip clearing, and present-pass fast-path count sync
 xspe_eval_test(present_deferclear ${XSPE_CORE} ${present_t}/deferclearfmt.lisp ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT}
     ${present_t}/deferclear.lisp)

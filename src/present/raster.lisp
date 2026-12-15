@@ -322,7 +322,8 @@
   "the next parameter block in the upload buffer -> its offset; the frame is flushed first when full"
   (let ((p *present*))
     (present-frame p)
-    (when (> (+ (pr-upload p) (* 2 +raster-param-bytes+)) (pr-upload-size p))
+    (when (or (>= (pr-upload p) (pr-upload-size p))
+              (> (* 2 +raster-param-bytes+) (- (pr-upload-size p) (pr-upload p))))
       (present-flush p)
       (present-frame p))
     (let ((at (logand (+ (pr-upload p) (- +raster-param-bytes+ 1)) (lognot (- +raster-param-bytes+ 1)))))
@@ -543,13 +544,19 @@
   "room for W x H texels in the upload buffer -> the offset to PUT16 (PUT32 in a 32-bit memory) them at
    (rows packed)"
   (declare (type u32 w h))
-  (let* ((p *present*) (bytes (* (if (= *vkr-bits* 32) 4 2) w h)))
+  (let* ((p *present*)
+         (bytes64 (* (the u64 (if (= *vkr-bits* 32) 4 2)) (the u64 w) (the u64 h))))
+    (declare (type u64 bytes64))
     (present-frame p)
-    (when (> (+ (pr-upload p) bytes 16) (pr-upload-size p))
+    (when (<= (+ bytes64 16) (pr-upload-chunk p))
+      (present-upload-room p (wrap 32 (+ bytes64 16))))
+    (when (or (>= (pr-upload p) (pr-upload-size p))
+              (> (+ bytes64 16) (- (pr-upload-size p) (pr-upload p))))
       (present-flush p)
       (present-frame p))
     (let ((at (logand (+ (pr-upload p) 15) (lognot 15))))
-      (setf (pr-upload p) (+ at bytes))
+      (declare (type u32 at))
+      (setf (pr-upload p) (wrap 32 (+ at bytes64)))
       at)))
 
 (defun present-raster-upload (x y w h at)

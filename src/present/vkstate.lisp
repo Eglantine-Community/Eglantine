@@ -53,6 +53,10 @@
    :type (simple-array (unsigned-byte 64) (16)))
   (vb-off (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (16)))
+  (vb-size (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (16)))
+  (vb-staged (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (16)))
   ;; index buffer binding kept across indexed draws on the same command buffer
   (ib-cb 0 :type u64) (ib-buf 0 :type u64) (ib-off 0 :type u64) (ib-type 0 :type u8)
   (ib-binds 0 :type u64) (ib-kept 0 :type u64)

@@ -76,7 +76,10 @@
   (dotimes (i 4)
     (setf (aref (pr-pass-caddr p) i) 0 (aref (pr-pass-cfmt p) i) 0 (aref (pr-cont-why p) i) 0
           (aref (pr-pclear-color p) i) 0))
-  (dotimes (i 16) (setf (aref (pr-pclear-rgba p) i) 0.0))
+  (dotimes (i 16)
+    (setf (aref (pr-vb-buf p) i) 0 (aref (pr-vb-off p) i) 0
+          (aref (pr-vb-size p) i) 0 (aref (pr-vb-staged p) i) 0)
+    (setf (aref (pr-pclear-rgba p) i) 0.0))
   (dotimes (i 5) (setf (aref (pr-ib-why p) i) 0))
   nil)
 
@@ -134,16 +137,31 @@
     (setf (pr-dyn-valid p) 1))
   nil)
 
-(defun present-emit-vertex-buffer (p a cb b vbuf voff)
-  "bind vertex buffer VBUF at VOFF on binding B only when not already bound on CB"
-  (declare (type present p) (type vk-arena a) (type u64 cb vbuf voff) (type u32 b))
-  (when (or (= (logand (pr-vb-valid p) (ash 1 b)) 0)
-            (/= (aref (pr-vb-buf p) b) vbuf)
-            (/= (aref (pr-vb-off p) b) voff))
-    (vk-emit-vertex-buffer a cb b vbuf voff)
+(defhost host-vkp-bind-vertex-buffer ((command-buffer u64) (binding u32) (buffer u64) (offset u64) (size u64)) nil
+  (present-ref-trace "bind-vertex-buffer" binding buffer offset size)
+  (when isa.vk:*vk-reference-model*
+    (let ((g (isa.vk::vkm-gfx isa.vk:*vk-reference-model*)))
+      (when (< binding 16)
+        (setf (gfx-ref g vertex-buffer binding buffer) buffer
+              (gfx-ref g vertex-buffer binding offset) offset
+              (gfx-ref g vertex-buffer binding size) (if (> size 0) size (isa.vk::vk-value VK_WHOLE_SIZE))))))
+  nil)
+
+(defun present-emit-vertex-buffer (p a cb b vbuf voff &optional (vsize 0))
+  "bind vertex buffer VBUF at VOFF (and optional byte range VSIZE via vkCmdBindVertexBuffers2) on binding B only when not already bound on CB"
+  (declare (type present p) (type vk-arena a) (type u64 cb vbuf voff vsize) (type u32 b))
+  (when (and (< b 16)
+             (or (= (logand (pr-vb-valid p) (ash 1 b)) 0)
+                 (/= (aref (pr-vb-buf p) b) vbuf)
+                 (/= (aref (pr-vb-off p) b) voff)
+                 (/= (aref (pr-vb-size p) b) vsize)))
+    (if (> vsize 0)
+        (host-vkp-bind-vertex-buffer cb b vbuf voff vsize)
+        (vk-emit-vertex-buffer a cb b vbuf voff))
     (setf (pr-vb-valid p) (logior (pr-vb-valid p) (ash 1 b))
           (aref (pr-vb-buf p) b) vbuf
-          (aref (pr-vb-off p) b) voff))
+          (aref (pr-vb-off p) b) voff
+          (aref (pr-vb-size p) b) vsize))
   nil)
 
 (defun present-reset (p)
@@ -278,7 +296,8 @@
       (declare (type u32 half base slot-size headroom))
       (when (and (> (pr-upload p) base)
                  (> headroom 0)
-                 (< (- (pr-upload-limit p) (pr-upload p)) headroom))
+                 (or (>= (pr-upload p) (pr-upload-limit p))
+                     (< (- (pr-upload-limit p) (pr-upload p)) headroom)))
         (present-flush p))))
   (when (= (pr-cb p) 0)
     (let* ((half (if (= (pr-in-flight p) 2) (ash (pr-upload-total p) -1) (pr-upload-total p)))
@@ -1102,7 +1121,9 @@
           (gfx-ref cg vertex-attribute 0 format) rgba (gfx-ref cg vertex-attribute 0 offset) 0
           (gfx-ref cg vertex-attribute 3 enable) 1 (gfx-ref cg vertex-attribute 3 binding) 0
           (gfx-ref cg vertex-attribute 3 format) colfmt (gfx-ref cg vertex-attribute 3 offset) 16)
-    (let ((pipeline (present-pipeline p cg)) (at (present-align p)))
+    (let ((pipeline (present-pipeline p cg))
+          (at (logand (+ (pr-upload p) 15) (lognot 15))))
+      (declare (type u64 pipeline) (type u32 at))
       (when (or (= pipeline 0) (> (+ at (* 6 32)) (pr-upload-size p)))
         (setf (pr-skipped p) (+ (pr-skipped p) 1))
         (return-from present-clear-draw nil))
@@ -1121,7 +1142,7 @@
       (vk-emit-raster a cb (gfx-code cull-mode none) (gfx-code front-face counter-clockwise))
       (vk-emit-stencil-reference a cb 3 (if (/= stencil-mask 0) stencil-ref 0))
       (vk-emit-blend-constants a cb 0.0 0.0 0.0 0.0)
-      (vk-emit-vertex-buffer a cb 0 (present-upload-buffer-of p at) (present-upload-local p at))
+      (host-vkp-bind-vertex-buffer cb 0 (present-upload-buffer-of p at) (present-upload-local p at) 192)
       (vk-emit-draw a cb 6 1 0 0)
       (vka-reset a)
       (setf (pr-clears p) (+ (pr-clears p) 1))))

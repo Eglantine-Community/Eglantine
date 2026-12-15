@@ -290,6 +290,7 @@ static struct {
 	uint32_t up_local;                /* 1: it is DEVICE_LOCAL memory the host writes (never reads) */
 	uint32_t up_cached;               /* 1: the upload memory type has VK_MEMORY_PROPERTY_HOST_CACHED_BIT */
 	VkPipelineLayout layout;
+	PFN_vkCmdBindVertexBuffers2 cmd_bind_vb2;
 	/* translated programs: set 1 = the constant banks (dynamic offsets into
 	   the upload buffer); set 0 is empty without push descriptors */
 	VkDescriptorSetLayout prog_layout;
@@ -407,8 +408,13 @@ static int make_buffer_in(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryP
 		return -1;
 	}
 	vkBindBufferMemory(P.dev, *buf, *mem, 0);
-	if (vkMapMemory(P.dev, *mem, 0, size, 0, &p) != VK_SUCCESS)
+	if (vkMapMemory(P.dev, *mem, 0, size, 0, &p) != VK_SUCCESS) {
+		vkDestroyBuffer(P.dev, *buf, NULL);
+		vkFreeMemory(P.dev, *mem, NULL);
+		*buf = VK_NULL_HANDLE;
+		*mem = VK_NULL_HANDLE;
 		return -1;
+	}
 	*ptr = p;
 	return 0;
 }
@@ -629,8 +635,11 @@ static int make_layered_image(struct target *t, uint32_t width, uint32_t height,
 		return -1;
 	}
 	vkGetImageMemoryRequirements(P.dev, t->image, &req);
-	if (alloc_bind(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t->mem))
+	if (alloc_bind(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t->mem)) {
+		vkDestroyImage(P.dev, t->image, NULL);
+		t->image = VK_NULL_HANDLE;
 		return -1;
+	}
 	vkBindImageMemory(P.dev, t->image, t->mem, 0);
 	t->width = width;
 	t->height = height;
@@ -695,6 +704,17 @@ static void drain_retire(uint32_t s)
 	P.nretire_samplers[s] = 0;
 }
 
+static uint32_t active_retire_slot(void)
+{
+	if (P.recording)
+		return P.slot;
+	if (P.submitted[P.last_submit_slot])
+		return P.last_submit_slot;
+	if (P.in_flight > 1u && P.submitted[P.last_submit_slot ^ 1u])
+		return P.last_submit_slot ^ 1u;
+	return P.slot;
+}
+
 static void retire_or_destroy_image_view(VkDevice dev, VkImageView v, const VkAllocationCallbacks *alloc)
 {
 	uint32_t s;
@@ -704,7 +724,7 @@ static void retire_or_destroy_image_view(VkDevice dev, VkImageView v, const VkAl
 		vkDestroyImageView(dev, v, alloc);
 		return;
 	}
-	s = P.recording ? P.slot : P.last_submit_slot;
+	s = active_retire_slot();
 	if (P.nretire_views[s] == P.cap_retire_views[s]) {
 		uint32_t ncap = P.cap_retire_views[s] ? P.cap_retire_views[s] * 2u : 64u;
 		VkImageView *np = (VkImageView *)realloc(P.retire_views[s], (size_t)ncap * sizeof *np);
@@ -730,7 +750,7 @@ static void retire_or_destroy_sampler(VkDevice dev, VkSampler smp, const VkAlloc
 		vkDestroySampler(dev, smp, alloc);
 		return;
 	}
-	s = P.recording ? P.slot : P.last_submit_slot;
+	s = active_retire_slot();
 	if (P.nretire_samplers[s] == P.cap_retire_samplers[s]) {
 		uint32_t ncap = P.cap_retire_samplers[s] ? P.cap_retire_samplers[s] * 2u : 64u;
 		VkSampler *np = (VkSampler *)realloc(P.retire_samplers[s], (size_t)ncap * sizeof *np);
@@ -1124,7 +1144,7 @@ static int make_device(void)
 	uint32_t nq = 16, i, next = 0;
 	VkExtensionProperties ext[512];
 	uint32_t next_n = 512;
-	const char *names[20];
+	const char *names[32];
 	float prio = 1.0f;
 	VkDeviceQueueCreateInfo qi;
 	VkDeviceCreateInfo di;
@@ -1259,6 +1279,7 @@ static int make_device(void)
 	f2.features.shaderClipDistance = KIT_VK_FEATURE_SHADER_CLIP_DISTANCE; /* translated vertex programs */
 	/* the GS's rasterizer (raster.lisp's 32-bit memory) needs it; asked of this device, not the build's */
 	vkGetPhysicalDeviceFeatures(P.pd, &has);
+	f2.features.robustBufferAccess = !key_off("robustBufferAccess") ? has.robustBufferAccess : VK_FALSE;
 	f2.features.independentBlend = has.independentBlend;
 	f2.features.largePoints = has.largePoints;
 	f2.features.occlusionQueryPrecise = has.occlusionQueryPrecise;
@@ -1348,6 +1369,13 @@ static int make_device(void)
 #endif
 	vkGetDeviceQueue(P.dev, P.family, 0, &P.queue);
 	CTIL_N(vk_device) = P.dev;
+	P.cmd_bind_vb2 = NULL;
+	if (!key_off("vkCmdBindVertexBuffers2")) {
+		P.cmd_bind_vb2 = (PFN_vkCmdBindVertexBuffers2)vkGetDeviceProcAddr(P.dev, "vkCmdBindVertexBuffers2");
+		if (!P.cmd_bind_vb2 && !key_off("vkCmdBindVertexBuffers2EXT"))
+			P.cmd_bind_vb2 = (PFN_vkCmdBindVertexBuffers2)vkGetDeviceProcAddr(P.dev,
+				"vkCmdBindVertexBuffers2EXT");
+	}
 	return 0;
 }
 
@@ -1670,6 +1698,31 @@ void CTIL_N(host_vkp_bind_gcn)(uint32_t offset)
 		bind_program_set(P.cb[P.slot], VK_PIPELINE_BIND_POINT_GRAPHICS, P.layout, prog_offsets, up_index(offset));
 }
 
+void CTIL_N(host_vkp_bind_vertex_buffer)(uint64_t command_buffer, uint32_t binding, uint64_t buffer,
+	uint64_t offset, uint64_t size)
+{
+	VkBuffer buf = (VkBuffer)(uintptr_t)buffer;
+	VkDeviceSize off = (VkDeviceSize)offset;
+	VkDeviceSize sz = (VkDeviceSize)size;
+	uint32_t k;
+	if (!P.open || !command_buffer || !buf || binding >= 16)
+		return;
+	for (k = 0; k < P.up_n; k++) {
+		if (buf == P.up_buf[k]) {
+			if (off >= P.up_chunk)
+				return;
+			if (sz == 0 || sz > (VkDeviceSize)P.up_chunk - off)
+				sz = (VkDeviceSize)P.up_chunk - off;
+			break;
+		}
+	}
+	if (P.cmd_bind_vb2)
+		P.cmd_bind_vb2((VkCommandBuffer)(uintptr_t)command_buffer, binding, 1, &buf, &off,
+			sz ? &sz : NULL, NULL);
+	else
+		vkCmdBindVertexBuffers((VkCommandBuffer)(uintptr_t)command_buffer, binding, 1, &buf, &off);
+}
+
 int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 {
 	VkApplicationInfo app;
@@ -1840,6 +1893,8 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 			return -1;
 		memset(P.read_ptr, 0, (size_t)width * height * 4);
 		cb = one_shot_begin();
+		if (!cb)
+			return -1;
 		barrier(cb, P.out.image, P.out.format, VK_IMAGE_LAYOUT_UNDEFINED,
 			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 		one_shot_end(cb);
@@ -2128,6 +2183,10 @@ uint32_t CTIL_N(host_vkp_image_layers)(uint32_t width, uint32_t height, uint32_t
 		range.levelCount = 1;
 		range.layerCount = layers;
 		cb = P.recording ? P.cb[P.slot] : one_shot_begin();
+		if (!cb) {
+			destroy_image(t);
+			return 0;
+		}
 		barrier(cb, t->image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 		if (is_depth(format)) {
 			VkClearDepthStencilValue dz;
@@ -2157,7 +2216,7 @@ uint32_t CTIL_N(host_vkp_image)(uint32_t width, uint32_t height, uint32_t format
 
 uint64_t CTIL_N(host_vkp_image_view)(uint32_t image)
 {
-	if (image == 0 || image > P.nimg)
+	if (!P.open || image == 0 || image > P.nimg)
 		return 0;
 	return (uint64_t)(uintptr_t)P.img[image - 1].view;
 }
@@ -2167,7 +2226,7 @@ uint64_t CTIL_N(host_vkp_image_layer_view)(uint32_t image, uint32_t layer)
 	struct target *t;
 	VkImageViewCreateInfo vi;
 	VkResult r;
-	if (image == 0 || image > P.nimg || !P.img[image - 1].image)
+	if (!P.open || image == 0 || image > P.nimg || !P.img[image - 1].image)
 		return 0;
 	t = &P.img[image - 1];
 	if (layer >= t->layers)
@@ -3081,6 +3140,10 @@ static int show_picture(uint32_t w)
 		    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
 		return -1;
 	cb = one_shot_begin();
+	if (!cb) {
+		destroy_image(&sw->show);
+		return -1;
+	}
 	barrier(cb, sw->show.image, sw->show.format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 	clear_black(cb, sw->show.image);
 	barrier(cb, sw->show.image, sw->show.format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -3242,6 +3305,11 @@ static VkResult frame_present_direct(VkCommandBuffer cb, struct target *src, uin
 		index[n] = i;
 		n++;
 	}
+	if (P.q_active && P.qpool[s]) {
+		vkCmdEndQuery(cb, P.qpool[s], P.q_used[s]);
+		P.q_used[s]++;
+		P.q_active = 0;
+	}
 	vkEndCommandBuffer(cb);
 	si->waitSemaphoreCount = n;
 	si->pWaitSemaphores = waits;
@@ -3364,6 +3432,11 @@ int32_t CTIL_N(host_vkp_frame_end)(uint32_t image)
 	{
 		uint32_t s = P.slot;
 		VkCommandBuffer cb = P.cb[s];
+		if (P.q_active && P.qpool[s]) {
+			vkCmdEndQuery(cb, P.qpool[s], P.q_used[s]);
+			P.q_used[s]++;
+			P.q_active = 0;
+		}
 		memset(&si, 0, sizeof si);
 		si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 		si.commandBufferCount = 1;
@@ -3519,7 +3592,8 @@ uint32_t CTIL_N(host_vkp_texture)(uint32_t width, uint32_t height, uint32_t dept
 	VkMemoryRequirements req;
 	struct target *t;
 	uint32_t slot = free_slot();
-	if (!P.open || slot >= MAX_IMAGES || width == 0 || height == 0)
+	if (!P.open || slot >= MAX_IMAGES || width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED ||
+	    ((flags & 2) && depth == 0))
 		return 0;
 	t = &P.img[slot];
 	memset(t, 0, sizeof *t);
@@ -3569,7 +3643,7 @@ uint32_t CTIL_N(host_vkp_texture)(uint32_t width, uint32_t height, uint32_t dept
 /* forget IMAGE (a texture's; deferred until the active frame slot's fence completes) */
 void CTIL_N(host_vkp_image_free)(uint32_t image)
 {
-	uint32_t s = P.slot;
+	uint32_t s = active_retire_slot();
 	if (image == 0 || image > P.nimg || !P.img[image - 1].image)
 		return;
 	if (image == P.last_shown_img) {
@@ -3848,7 +3922,8 @@ int32_t CTIL_N(host_vkp_read_image_rect)(uint32_t image, uint32_t x, uint32_t y,
 	struct target *t;
 	VkBufferImageCopy c;
 	VkImageLayout was;
-	if (!P.open || image == 0 || image > P.nimg || !P.img[image - 1].image || width == 0 || height == 0)
+	if (!P.open || image == 0 || image > P.nimg || !P.img[image - 1].image || width == 0 || height == 0 ||
+	    texel_bytes == 0)
 		return -1;
 	t = &P.img[image - 1];
 	if ((uint64_t)x + width > t->width || (uint64_t)y + height > t->height)
@@ -4280,6 +4355,10 @@ int32_t CTIL_N(host_vkp_raster_open)(uint32_t width, uint32_t height, uint32_t b
 	range.levelCount = 1;
 	range.layerCount = 1;
 	cb = one_shot_begin();
+	if (!cb) {
+		destroy_image(&P.raster);
+		return -1;
+	}
 	barrier(cb, P.raster.image, P.raster.format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 	vkCmdClearColorImage(cb, P.raster.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
 	one_shot_end(cb);
@@ -4474,7 +4553,9 @@ void CTIL_N(host_vkp_raster_barrier)(uint32_t kind, uint32_t src_stage, uint32_t
    buffer; caller emits the exact pre-pass hazard barrier via host_vkp_raster_barrier */
 void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy)
 {
-	if (!P.raster_layout || !pipeline || gx == 0 || gy == 0)
+	if (!P.open || !P.raster_layout || !pipeline || gx == 0 || gy == 0 ||
+	    P.up_chunk == 0 || (offset / P.up_chunk) >= P.up_n ||
+	    (uint64_t)(offset % P.up_chunk) + RASTER_PARAMS_BYTES > P.up_chunk)
 		return;
 	CTIL_N(host_vkp_frame_begin)();
 	vkCmdBindPipeline(P.cb[P.slot], VK_PIPELINE_BIND_POINT_COMPUTE, (VkPipeline)(uintptr_t)pipeline);
@@ -4489,7 +4570,9 @@ void CTIL_N(host_vkp_raster_dispatch)(uint64_t pipeline, uint32_t offset, uint32
 void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, uint32_t gx, uint32_t gy)
 {
 	VkDescriptorSet set;
-	if (!P.raster_layout || !pipeline || gx == 0 || gy == 0)
+	if (!P.open || !P.raster_layout || !pipeline || gx == 0 || gy == 0 ||
+	    P.up_chunk == 0 || (offset / P.up_chunk) >= P.up_n ||
+	    (uint64_t)(offset % P.up_chunk) + RASTER_PARAMS_BYTES > P.up_chunk)
 		return;
 	CTIL_N(host_vkp_frame_begin)();
 	vkCmdBindPipeline(P.cb[P.slot], VK_PIPELINE_BIND_POINT_COMPUTE, (VkPipeline)(uintptr_t)pipeline);
@@ -4507,7 +4590,12 @@ void CTIL_N(host_vkp_raster_dispatch_recs)(uint64_t pipeline, uint32_t offset, u
 void CTIL_N(host_vkp_raster_upload)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t offset)
 {
 	VkBufferImageCopy c;
-	if (!P.raster.image || w == 0 || h == 0 || x + w > P.raster.width || y + h > P.raster.height)
+	uint64_t bytes;
+	if (!P.open || !P.raster.image || w == 0 || h == 0 || P.up_chunk == 0 || (offset / P.up_chunk) >= P.up_n ||
+	    (uint64_t)x + w > P.raster.width || (uint64_t)y + h > P.raster.height)
+		return;
+	bytes = (uint64_t)w * h * (P.raster.format == VK_FORMAT_R16_UINT ? 2u : 4u);
+	if ((uint64_t)(offset % P.up_chunk) + bytes > P.up_chunk)
 		return;
 	CTIL_N(host_vkp_frame_begin)();
 	memset(&c, 0, sizeof c);
@@ -4527,7 +4615,8 @@ void CTIL_N(host_vkp_raster_upload)(uint32_t x, uint32_t y, uint32_t w, uint32_t
 int32_t CTIL_N(host_vkp_raster_read)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t offset)
 {
 	VkBufferImageCopy c;
-	if (!P.raster.image || x + w > P.raster.width || y + h > P.raster.height ||
+	if (!P.open || !P.raster.image || w == 0 || h == 0 ||
+	    (uint64_t)x + w > P.raster.width || (uint64_t)y + h > P.raster.height ||
 	    (uint64_t)offset + (uint64_t)w * h * (P.raster.format == VK_FORMAT_R16_UINT ? 2u : 4u) > WRITEBACK_SIZE)
 		return -1;
 	CTIL_N(host_vkp_frame_begin)();
@@ -4623,6 +4712,10 @@ uint32_t CTIL_N(host_vkp_raster_output)(uint32_t w, uint32_t h)
 		barrier(P.cb[P.slot], t->image, t->format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 	} else {
 		VkCommandBuffer cb = one_shot_begin();
+		if (!cb) {
+			destroy_image(t);
+			return 0;
+		}
 		barrier(cb, t->image, t->format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 		one_shot_end(cb);
 	}
@@ -4808,6 +4901,11 @@ void CTIL_N(host_vkp_flush)(void)
 	uint32_t s = P.slot;
 	if (!P.open || !P.recording)
 		return;
+	if (P.q_active && P.qpool[s]) {
+		vkCmdEndQuery(P.cb[s], P.qpool[s], P.q_used[s]);
+		P.q_used[s]++;
+		P.q_active = 0;
+	}
 	vkEndCommandBuffer(P.cb[s]);
 	memset(&si, 0, sizeof si);
 	si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;

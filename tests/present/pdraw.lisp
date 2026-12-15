@@ -12,6 +12,10 @@
       (setf (aref *present-idx-scratch* k) (aref *test-guest* (+ base k)))))
   1)
 
+(defun present-guest-put (at address bytes)
+  (declare (type u32 at bytes) (type u64 address) (ignorable at))
+  (if (and (/= address 0) (<= (+ (logand address #xFFF) bytes) (length *test-guest*))) 1 0))
+
 (defun test-put-guest-u16s (base vals)
   (loop for v in vals for i from 0 do
         (setf (aref *test-guest* (+ base (* 2 i))) (logand v #xFF)
@@ -141,7 +145,135 @@
              (and (> (pr-uploads p) gen-before) (< (pr-upload p) (pr-upload-limit p)))
              t))
 
-    (present-close))
+    ;; 7. Masked clear out-of-room leaves upload offset uncorrupted and present-frame safe from underflow
+    (setf (pr-upload p) (- (pr-upload-size p) 64))
+    (check "clear-draw out-of-room refuses cleanly"
+           (present-clear-draw p g 0 #x5 0 0 (pr-vs p) (pr-fs p) 0 0 0 64 64)
+           nil)
+    (check "clear-draw out-of-room leaves pr-upload <= pr-upload-size"
+           (<= (pr-upload p) (pr-upload-size p))
+           t)
+    (let ((gen-before (pr-uploads p)))
+      (setf (pr-upload p) (+ (pr-upload-limit p) 64))
+      (present-frame p)
+      (check "present-frame with pr-upload >= limit does not underflow"
+             (and (> (pr-uploads p) gen-before) (< (pr-upload p) (pr-upload-limit p)))
+             t))
+
+    (present-close)
+
+    ;; 8. Issue #1999 Phase 2 draw bounds, NaN viewport, u64 divisor overflow, and vkCmdBindVertexBuffers2 size
+    (let* ((m (isa.vk:make-vk-model))
+           (mg (isa.vk:vkm-gfx m)))
+      (setq *present-arena* (isa.vk:vkm-arena m)
+            isa.vk:*vk-reference-model* m)
+      (present-open 64 64 0)
+      (present-frame p)
+      (flet ((setup-valid-draw ()
+               (setf (gfx-ref g viewport count) 1
+                     (gfx-ref g viewport 0 x) 0.0
+                     (gfx-ref g viewport 0 y) 0.0
+                     (gfx-ref g viewport 0 width) 64.0
+                     (gfx-ref g viewport 0 height) 64.0
+                     (gfx-ref g viewport 0 min-depth) 0.0
+                     (gfx-ref g viewport 0 max-depth) 1.0
+                     (gfx-ref g scissor count) 1
+                     (gfx-ref g scissor 0 x) 0
+                     (gfx-ref g scissor 0 y) 0
+                     (gfx-ref g scissor 0 width) 64
+                     (gfx-ref g scissor 0 height) 64
+                     (gfx-ref g pass width) 64
+                     (gfx-ref g pass height) 64
+                     (gfx-ref g color-target count) 1
+                     (gfx-ref g color-target 0 format) #x1F200
+                     (gfx-ref g attachment 0 address) #x1000
+                     (gfx-ref g blend count) 1
+                     (gfx-ref g blend 0 write-enable) 1
+                     (gfx-ref g blend 0 write-mask) #xF
+                     (gfx-ref g primitive topology) (gfx-code topology triangle-list)
+                     (gfx-ref g draw kind) (gfx-code draw-kind direct)
+                     (gfx-ref g draw count) 3
+                     (gfx-ref g draw first) 0
+                     (gfx-ref g draw instances) 1
+                     (gfx-ref g draw first-instance) 0
+                     (gfx-ref g vertex-binding count) 1
+                     (gfx-ref g vertex-binding 0 input-rate) (gfx-code input-rate vertex)
+                     (gfx-ref g vertex-binding 0 divisor) 1
+                     (gfx-ref g vertex-binding 0 stride) 16
+                     (gfx-ref g vertex-buffer 0 address) 64
+                     (gfx-ref g vertex-buffer 0 size) 48
+                     (gfx-ref g vertex-buffer 0 buffer) 0
+                     (gfx-ref g vertex-buffer 0 offset) 0
+                     (gfx-ref g vertex-attribute 0 enable) 1
+                     (gfx-ref g vertex-attribute 0 binding) 0
+                     (gfx-ref g vertex-attribute 0 offset) 0
+                     (gfx-ref g vertex-attribute 0 format) #x1F201)))
+        ;; 8a. NaN viewport rejected (reason 1)
+        (setup-valid-draw)
+        (setf (gfx-ref g viewport 0 min-depth) (bits-f32 #x7FC00000))
+        (check "nan viewport refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "nan viewport reason 1" *present-draw-why* 1)
+
+        ;; 8b. Invalid index type & 64-bit address wrap rejected (reason 2)
+        (setup-valid-draw)
+        (setf (gfx-ref g draw kind) (gfx-code draw-kind indexed)
+              (gfx-ref g index type) 7)
+        (check "invalid index type refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "invalid index type reason 2" *present-draw-why* 2)
+        (setf (gfx-ref g index type) (gfx-code index-type uint32)
+              (gfx-ref g index address) #xFFFFFFFFFFFFFFF0
+              (gfx-ref g draw count) 10)
+        (check "index span wrap refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "index span wrap reason 2" *present-draw-why* 2)
+
+        ;; 8c. Vertex attribute offset + format bytes past staged size (reason 3)
+        (setup-valid-draw)
+        (setf (gfx-ref g vertex-buffer 0 size) 16
+              (gfx-ref g vertex-attribute 0 offset) 4
+              (gfx-ref g draw count) 1)
+        (check "attr offset past buffer refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "attr offset past buffer reason 3" *present-draw-why* 3)
+
+        ;; 8d. Non-indexed draw first vertex past staged size (reason 3)
+        (setup-valid-draw)
+        (setf (gfx-ref g vertex-buffer 0 size) 32
+              (gfx-ref g draw first) 2
+              (gfx-ref g draw count) 1)
+        (check "non-indexed first past buffer refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "non-indexed first past buffer reason 3" *present-draw-why* 3)
+
+        ;; 8e. vertex-binding count > 16 safely clamped & OOB attribute binding refused (reason 3)
+        (setup-valid-draw)
+        (setf (gfx-ref g vertex-binding count) 99
+              (gfx-ref g vertex-attribute 0 binding) 16)
+        (check "oob attribute binding refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "oob attribute binding reason 3" *present-draw-why* 3)
+
+        ;; 8f. Divisor expansion rejects OOB guest buffer & u64 size wrap (reason 3)
+        (setup-valid-draw)
+        (setf (gfx-ref g vertex-binding 0 input-rate) (gfx-code input-rate instance)
+              (gfx-ref g vertex-binding 0 divisor) 2
+              (gfx-ref g vertex-buffer 0 size) 4)
+        (check "divisor small guest buffer refused" (present-draw p g (pr-vs p) (pr-fs p)) 0)
+        (check "divisor small guest buffer reason 3" *present-draw-why* 3)
+        (check "divisor failure clears staged size" (aref (pr-vb-staged p) 0) 0)
+
+        (setup-valid-draw)
+        (setf (gfx-ref g vertex-binding 0 input-rate) (gfx-code input-rate instance)
+              (gfx-ref g vertex-binding 0 divisor) 1
+              (gfx-ref g vertex-binding 0 stride) #x10000000
+              (gfx-ref g draw instances) #x10000000)
+        (present-draw-expand-divisors p g)
+        (check "divisor u64 overflow clears vb buffer" (gfx-ref g vertex-buffer 0 buffer) 0)
+        (check "divisor u64 overflow clears staged size" (aref (pr-vb-staged p) 0) 0)
+
+        ;; 8g. Valid draw succeeds and binds exact staged vertex byte range on reference model
+        (setup-valid-draw)
+        (check "valid draw succeeds" (present-draw p g (pr-vs p) (pr-fs p)) 1)
+        (check "bound vertex buffer exact size" (gfx-ref mg vertex-buffer 0 size) 48))
+      (present-frame-end p 0)
+      (present-close)
+      (setq isa.vk:*vk-reference-model* nil)))
   nil)
 
 (pdraw-main)
