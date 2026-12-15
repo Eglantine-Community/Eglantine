@@ -1238,15 +1238,22 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
             bc_encoder_pass.emplace(device, scheduler, descriptor_pool,
                                     compute_pass_descriptor_queue);
             // AMD's proprietary driver derives wrong BC blocks from the fused transcode (#969),
-            // while RADV and the two-pass path are correct. The variable still overrides.
+            // and Intel's Windows driver produces mosaic output from it, while the two-pass path
+            // is correct on both. The variable still overrides.
             const bool amd_proprietary = device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY;
-            bool fused = !amd_proprietary;
+            const bool intel_windows =
+                device.GetDriverID() == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
+            bool fused = !amd_proprietary && !intel_windows;
             if (const char* fusion = std::getenv("EDEN_NX2_ASTC_FUSED"); fusion != nullptr) {
                 fused = fusion[0] != '0';
             } else if (amd_proprietary) {
                 LOG_WARNING(Render_Vulkan,
                             "ASTC: fused BC transcode disabled on AMD's proprietary driver "
                             "(#969); EDEN_NX2_ASTC_FUSED=1 forces it");
+            } else if (intel_windows) {
+                LOG_WARNING(Render_Vulkan,
+                            "ASTC: fused BC transcode disabled on Intel's Windows driver "
+                            "(mosaic output); EDEN_NX2_ASTC_FUSED=1 forces it");
             }
             SetAstcFusion(fused);
         }
