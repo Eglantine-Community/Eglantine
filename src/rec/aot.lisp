@@ -125,6 +125,28 @@
 ;; a character's code, as a constant
 (defmacro aot-ch (c) (char-code c))
 
+;; A call effect of the bitcode (a DEFCALL of its state: sys's cbc-sys, src/isa/cbc/sys.lisp) is a plan's
+;; call of the call's entry (gen.lisp, rec-emit-call), which the runtime defines under its prefix, aot, as it
+;; defines the step: the object names it so (aot_cbc_sys), one symbol for each entry it calls
+(declaim (type (simple-array u32 (16)) *aot-call-sym*))
+(defparameter *aot-call-sym* (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0)
+  "each call effect's symbol, 0 before its first call")
+
+(defmacro aot-call-symbol (addr)
+  "the symbol of the call effect whose entry is at ADDR in this program -> its index, 0 for no call of the bitcode's"
+  (let ((calls (loop for c in (core::all-calls)
+                     when (eq (core::call-state-type c) 'isa.cbc::cbc) collect c)))
+    (when (> (length calls) 16)
+      (error "aot-call-symbol: the bitcode has ~D call effects, past the 16 of *aot-call-sym*" (length calls)))
+    `(cond ,@(loop for c in calls for i from 0
+                   collect `((= ,addr (entry-address ,(core::call-name c)))
+                             (when (= (aref *aot-call-sym* ,i) 0)
+                               (setf (aref *aot-call-sym* ,i)
+                                     (aot-symbol ,(concatenate 'string "aot_" (core::call-c-name c))
+                                                 elfout:+elf-undef+ 0 0 elfout:+elf-func+ 1)))
+                             (aref *aot-call-sym* ,i)))
+           (t 0))))
+
 ;;; ---- the image ---------------------------------------------------------------------------------
 
 (defun aot-load (arg)
@@ -273,16 +295,20 @@
   (let ((at elfout:*elf-ntext*))
     (declare (type u32 at))
     (dotimes (i *rec-pos*) (elfout:elf-text-byte (aref *rec-code* i)))
-    ;; each a rel32: a call of the step (kind 0) or a host function (2, its symbol noted), a relocation;
-    ;; a jump to another block (3, its pc noted), patched once every block has its place (aot-link-all);
-    ;; the address of cbc_aot_table or cbc_aot_text (4, its symbol noted), a PC32 relocation;
-    ;; a call effect's entry (1) has no name in the object
+    ;; each a rel32: a call of the step (kind 0), a call effect's entry (1, its address noted: the runtime's
+    ;; aot_ name of it) or a host function (2, its symbol noted), a relocation; a jump to another block (3,
+    ;; its pc noted), patched once every block has its place (aot-link-all); the address of cbc_aot_table or
+    ;; cbc_aot_text (4, its symbol noted), a PC32 relocation
     (dotimes (k *rec-aot-nrel*)
       (let ((kind (aref *rec-aot-rel-kind* k)))
-        (cond ((= kind 1)
+        (cond ((and (= kind 1) (= (aot-call-symbol (aref *rec-aot-rel-addr* k)) 0))
                (aot-refuse-start) (host-write-string "the block at ") (host-write-hex key 8)
-               (host-write-string " calls a call effect's entry, which the object has no name for")
-               (host-newline))
+               (host-write-string " calls the entry at ") (host-write-hex (aref *rec-aot-rel-addr* k) 16)
+               (host-write-string ", no call effect of the bitcode's") (host-newline))
+              ((= kind 1)
+               (elfout:elf-reloc elfout:+elf-text+ (+ at (aref *rec-aot-rel-pos* k))
+                                 (aot-call-symbol (aref *rec-aot-rel-addr* k))
+                                 elfout:+r-x86-64-plt32+ (ldb (byte 64 0) -4)))
               ((= kind 3)
                (aot-fix (+ at (aref *rec-aot-rel-pos* k)) (aref *rec-aot-rel-addr* k)))
               ((= kind 5)

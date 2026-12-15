@@ -301,8 +301,11 @@ and at each address of a code word that a `li` or a data word holds; the
 runtime interprets one instruction where no block starts. The image's words
 are mapped at their base, an address being the host's own (the native
 memory mode); the stack, the TLS block and the pages `map` gives come from
-the host. The instructions without a plan (division, the floating ones, sys)
-call the interpreter's step; an `hcall` calls its host function by SysV.
+the host. The instructions without a plan (division, the floating ones)
+call the interpreter's step; `sys`, whose plan is its call effect
+(`cbc-sys`, `src/isa/cbc/sys.lisp`), calls that call's entry, which the
+runtime defines as `aot_cbc_sys`; an `hcall` calls its host function by
+SysV.
 The runtime's C names take a prefix of their own, `aot_`, so that it links
 with a kit, whose names (`kit_rec_step`, `kit_state`) and resolute are its
 own; `libcbcaot_lib.a`, for a kit, carries the runtime's resolute without a
