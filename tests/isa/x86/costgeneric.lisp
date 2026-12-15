@@ -3,7 +3,7 @@
 
 (in-package :isa.x86)
 
-(format t "generic-cpu against znver4 (units):~%")
+(format t "generic-cpu against x86v4 (units):~%")
 (dolist (name '(add.r/m64.r64 lea.r64.m shl.r/m64.cl imul.r64.r/m64 mul.r/m64 div.r/m32 div.r/m64
                 popcnt.r64.r/m64 cmovne.r64.r/m64 sete.r/m8 adc.r/m64.r64 pdep.r64a.r64b.r/m64
                 movbe.m64.r64 crc32.r32.r/m8 cvtsi2sd.xmm.r/m64 movd.r/m32.xmm
@@ -13,9 +13,9 @@
                 vsqrtss.xmm.xmm.xmm/m32 roundps.xmm.xmm/m128.imm8 cvtdq2ps.xmm.xmm/m128
                 vpmaskmovd.m128.xmm.xmm aesenc.xmm.xmm/m128 gf2p8mulb.xmm.xmm/m128 cpuid))
   (multiple-value-bind (e class width) (x86-form-cost name 'generic-cpu)
-    (format t "~(~a~) ~(~a~) ~(~a~) -> ~(~a~): ~a, znver4 ~a~%" name (or class "unpriced") width
+    (format t "~(~a~) ~(~a~) ~(~a~) -> ~(~a~): ~a, x86v4 ~a~%" name (or class "unpriced") width
             (x86-class-kind (or class *x86-unpriced-class*) 'generic-cpu)
-            (or (cost-units e) "-") (or (x86-form-cost-units name 'znver4) "-"))))
+            (or (cost-units e) "-") (or (x86-form-cost-units name 'x86v4) "-"))))
 
 ;; every class an x86 form has is a kind of the generic model
 (let ((none nil))

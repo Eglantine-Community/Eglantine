@@ -1,4 +1,4 @@
-;; R5900 (a PS2 build's, its loads and stores through a machine's bus) -> x86-64 (znver4's costs): each instruction
+;; R5900 (a PS2 build's, its loads and stores through a machine's bus) -> x86-64 (x86v4's costs): each instruction
 ;; with one GPR result, a guest register's low 64 bits a host register; the conditions of the branches a block holds
 ;; and the loads and stores it runs to and from the machine's memory; every plan proved against the guest's
 ;; semantics, and each load's and store's address error against the block's alignment test

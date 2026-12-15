@@ -1,7 +1,7 @@
 ;;;; lanes.lisp - the prices of a value in a lane of a wider x86 register (src/isel/lanes.lisp, LANE-PRICE).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; On the pinned selection (every feature, znver4's costs): the upper 128-bit lane of a ymm register (its
+;;;; On the pinned selection (every feature, x86v4's costs): the upper 128-bit lane of a ymm register (its
 ;;;; ymmh unit) is got by an extract and put by an insert, each the cheapest form proved for its immediate,
 ;;;; a VEX one for ymm0-15 and an EVEX one (VEXTRACTI32X4, VINSERTI32X4: 5-bit fields) for ymm16-31;
 ;;;; the lane at bit 0 is the xmm register itself; no form gets or puts a lane of a zmm register above bit

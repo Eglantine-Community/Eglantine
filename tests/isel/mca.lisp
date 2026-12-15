@@ -5,7 +5,7 @@
 (in-package :isel)
 (setq *print-pretty* nil)
 
-;; 1. x86 plan MCA ranking invariants (znver4)
+;; 1. x86 plan MCA ranking invariants (x86v4)
 (let* ((ra '(:leaf (:reg isa.ppc::ra)))
        (rb '(:leaf (:reg isa.ppc::rb)))
        (rc '(:leaf (:reg isa.ppc::rc)))
@@ -63,15 +63,15 @@
             c-mca c-old (= c-mca c-old) (length fb)))
   ;; 3b. Unclassed form (cpuid -> :libm fallback in x86-form-cost)
   (x86-mca-reset-fallback)
-  (let* ((c-mca (x86-plan-cost cpuid-p :i64 'znver4))
+  (let* ((c-mca (x86-plan-cost cpuid-p :i64 'x86v4))
          (c-old (x86-cost-1 'isa.x86::cpuid))
          (fb (x86-mca-fallback-list)))
     (format t "unclassed cpuid fallback: cost ~D == scalar ~D (~A), recorded ~S~%"
             c-mca c-old (= c-mca c-old) fb))
   ;; 3c. Mixed plan (priced add + unpriced cpuid)
   (x86-mca-reset-fallback)
-  (let* ((c-mca (x86-plan-cost mix-p :i64 'znver4))
-         (expect (+ (x86-plan-cost add-p :i64 'znver4) (x86-cost-1 'isa.x86::cpuid)))
+  (let* ((c-mca (x86-plan-cost mix-p :i64 'x86v4))
+         (expect (+ (x86-plan-cost add-p :i64 'x86v4) (x86-cost-1 'isa.x86::cpuid)))
          (fb (x86-mca-fallback-list)))
     (format t "mixed add+cpuid fallback: cost ~D == ~D (~A), recorded ~S~%"
             c-mca expect (= c-mca expect) fb))
@@ -86,8 +86,8 @@
          (fb (x86-mca-fallback-list)))
     (format t "empty-ports fallback: cost ~D == scalar ~D (~A), recorded ~S~%"
             c-mca c-old (= c-mca c-old) fb))
-  ;; restore *cost-cpu* to znver4
-  (setq *cost-cpu* 'znver4))
+  ;; restore *cost-cpu* to x86v4
+  (setq *cost-cpu* 'x86v4))
 
 ;; 3. PPU plans: MCA-priced vs scalar-priced on representative instructions
 (let ((names '(isa.ppc::add isa.ppc::addic isa.ppc::andc isa.ppc::cmp isa.ppc::rlwinm
@@ -106,5 +106,5 @@
             (when md (incf mca-dag (first md)))
             (when or-res (incf old-cyc (first or-res)))
             (when od (incf old-dag (first od)))))))
-    (format t "ppu sample: variants > 0 (~A), znver4 fallbacks ~D, mca-dag <= old-dag (~A), mca-cyc <= old-cyc (~A)~%"
+    (format t "ppu sample: variants > 0 (~A), x86v4 fallbacks ~D, mca-dag <= old-dag (~A), mca-cyc <= old-cyc (~A)~%"
             (> variants 0) fb-n (<= mca-dag (+ old-dag 1.0d-9)) (<= mca-cyc (+ old-cyc 1.0d-9)))))

@@ -1,4 +1,4 @@
-;; VR4300 (an HLE build's) -> x86-64 (znver4's costs): each instruction with one GPR result, a guest register a
+;; VR4300 (an HLE build's) -> x86-64 (x86v4's costs): each instruction with one GPR result, a guest register a
 ;; host register; the conditions of the branches a block holds and the loads it runs from RDRAM; every plan
 ;; proved against the guest's semantics (src/isel/mipsx86.lisp, guest-mips.lisp)
 (in-package :isel)

@@ -52,11 +52,19 @@
 (format t "1. block termination & machine-call checks: ok~%")
 
 ;; 2. Native x86-64 emission + x86-decode checks (with call-hook off and on)
+(defparameter +gpr-to-xmm+ '(isa.x86::movq.xmm.r/m64 isa.x86::vmovq.xmm.r64/m64))
+(defparameter +xmm-to-gpr+ '(isa.x86::movq.r/m64.xmm isa.x86::vmovq.r64/m64.xmm))
+(defparameter +place+ '(isa.x86::pshufb.xmm.xmm/m128 isa.x86::vpshufb.xmm.xmm.xmm/m128 isa.x86::vpshufb.xmm.xmm.xmm/m128~2
+                        isa.x86::pslldq.xmm.imm8 isa.x86::vpslldq.xmm.xmm/m128.imm8 isa.x86::vpslldq.xmm.xmm.imm8
+                        isa.x86::psrldq.xmm.imm8 isa.x86::vpsrldq.xmm.xmm/m128.imm8 isa.x86::vpsrldq.xmm.xmm.imm8))
 (dolist (hook '(0 1))
   (spu-rec-set-lockstep hook)
-  (dolist (spec `((isa.spu::rdch t t (isa.x86::call.r/m64 isa.x86::test.r/m32.imm32 isa.x86::je.rel32 isa.x86::movq.xmm.r/m64 isa.x86::pshufb.xmm.xmm/m128))
-                  (isa.spu::wrch t nil (isa.x86::pshufb.xmm.xmm/m128 isa.x86::movq.r/m64.xmm isa.x86::call.r/m64 isa.x86::test.r/m32.imm32 isa.x86::je.rel32))
-                  (isa.spu::rchcnt nil t (isa.x86::call.r/m64 isa.x86::movq.xmm.r/m64 isa.x86::pshufb.xmm.xmm/m128))))
+  ;; a step of a sequence is a form or a list of forms that each do it: the cost model the tests pin picks between
+  ;; the legacy and the VEX encodings, and between a byte shuffle and a byte shift to place the slot (steps 4 to 8
+  ;; run the code and compare it with the interpreter)
+  (dolist (spec `((isa.spu::rdch t t (isa.x86::call.r/m64 isa.x86::test.r/m32.imm32 isa.x86::je.rel32 ,+gpr-to-xmm+ ,+place+))
+                  (isa.spu::wrch t nil (,+place+ ,+xmm-to-gpr+ isa.x86::call.r/m64 isa.x86::test.r/m32.imm32 isa.x86::je.rel32))
+                  (isa.spu::rchcnt nil t (isa.x86::call.r/m64 ,+gpr-to-xmm+ ,+place+))))
     (destructuring-bind (name has-exit has-ret seq) spec
       (declare (ignore has-ret))
       (let ((word (isa-encode 'isa.spu::spu name :rt 3 :ra 29)))
@@ -68,7 +76,7 @@
         (check-true (spu-rec-native word t) "~A not native" name)
         (let ((ops (decoded 0 *rec-pos*))
               (rem seq))
-          (dolist (op ops) (when (and rem (eq op (car rem))) (pop rem)))
+          (dolist (op ops) (when (and rem (if (consp (car rem)) (member op (car rem)) (eq op (car rem)))) (pop rem)))
           (check-true (null rem) "~A decoded missing sequence ~S in ~S" name rem ops)
           (if has-exit
               (check-true (member 'isa.x86::test.r/m32.imm32 ops) "~A missing exit check" name)

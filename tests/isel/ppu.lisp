@@ -1,5 +1,5 @@
 ;; PPU -> x86-64: covering each single-result PPU instruction with x86-64 forms,
-;; cheapest first (znver4 by default), each covering checked against the PPU
+;; cheapest first (x86v4 by default), each covering checked against the PPU
 (in-package :isel)
 (print-ppu-x86 8)
 ;; a form is no tile when its destination is left as it was or it writes a

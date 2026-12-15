@@ -1,7 +1,7 @@
 ;;;; slotmodel.lisp - a host's vector slots as regclass's file model (src/isel/slotmodel.lisp), solved.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; On the pinned selection (every feature, znver4's costs), with a register move and a spill priced by the
+;;;; On the pinned selection (every feature, x86v4's costs), with a register move and a spill priced by the
 ;;;; same model (MOVDQA; a MOVDQU store and load):
 ;;;;   - x86-64 with AVX-512: :vec xmm0-15, :wide xmm16-31, :park the ymmh of ymm0-15 (VEXTRACTF128 and
 ;;;;     VINSERTF128); 23 128-bit temporaries live at once, each read three times by any form: 16 in :vec, 7

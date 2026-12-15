@@ -7,7 +7,7 @@
 * [The build CPU](#the-build-cpu)
 * [Where the numbers come from](#where-the-numbers-come-from)
 * [The interface](#the-interface)
-* [Coverage (znver4, gp108; printed by the tests `x86_cost` and `spirv_cost`)](#coverage-znver4-gp108-printed-by-the-tests-x86_cost-and-spirv_cost)
+* [Coverage (x86v4, generic GPU; printed by the tests `x86_cost` and `spirv_cost`)](#coverage-x86v4-generic-gpu-printed-by-the-tests-x86_cost-and-spirv_cost)
 * [Known gaps (ucas data as it is)](#known-gaps-ucas-data-as-it-is)
 
 The matcher ([isel.md](isel.md)) picks the cheapest host translation of each
@@ -503,15 +503,15 @@ Each target maps its own forms onto classes:
   `rsx_bidir`, `rsx_cost`, `ps3_cell_dispatch`, `ps3_cellbench_export`,
   `lower_cell_dispatch`).
 
-## Coverage (znver4, gp108; printed by the tests `x86_cost` and `spirv_cost`)
+## Coverage (x86v4, generic GPU; printed by the tests `x86_cost` and `spirv_cost`)
 
-* x86: 1549 of 1840 forms have a class, including 1423 of the 1497 with
-  semantics. 555 mnemonics are named by ucas's class descriptions and 213 are
-  added here. The forms without a class are x87, system, string, SHA,
+* x86: 2066 of 2569 forms have a class, including 2064 of the 2500 with
+  semantics; 35 of them are priced but lacking in x86v4. 594 mnemonics are
+  named by ucas's class descriptions and 260 are added here. The forms without a class are x87, system, string, SHA,
   VNNI/IFMA and similar, mostly `:unread`. `x86_costall` prints a sample
   from every model and how many priced forms each cannot run.
-* SPIR-V: ucas gives a class to 89 of the 877 core instructions, including 68
-  of the 80 with semantics. 25 more get an added class.
+* SPIR-V: ucas gives a class to 90 of the 877 core instructions, all of them
+  with semantics. 25 more get an added class.
 * Under `generic-cpu` every x86 form with a class is priced (1549 of 1840,
   `x86_costgeneric`); `spirv_costall` prints a sample from every GPU model
   and the generic one's rows.

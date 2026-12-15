@@ -367,7 +367,12 @@ xspe_ctil_opts(TESTS rec_spua64 OPTS --workers ${XSPE_CTIL_WORKERS})
 # each SPU instruction's price on the CPU host and on the GPU, and programs
 # priced whole at a job chain's parallelism (place.lisp), in the
 # pinned selection: the prices are the same on any building CPU
-xspe_eval_test(rec_place ${rec_lisp_pinned} ${rec_t}/place.lisp)
+# rec_place places code on the GPU, which needs a GPU model with a warp. The generic GPU model has none: it keeps only
+# the parameters every measured card has, and the M5 gives no warp (src/isa/spirv/cost/generic.lisp). So this test
+# takes a measured card's model in its place, the GT 1030's (gp108, warp 32)
+list(TRANSFORM rec_lisp_pinned REPLACE "/spirv/cost/generic\\.lisp$" "/spirv/cost/nvidia/pascal/gp108.lisp"
+    OUTPUT_VARIABLE rec_lisp_place)
+xspe_eval_test(rec_place ${rec_lisp_place} ${rec_t}/place.lisp)
 # the SPU plan search these two share (src/rec/spux86.lisp's define-rec-guest, in the pinned selection)
 xspe_search_fixture(rec_search_pinned TESTS rec_enc rec_place INPUT ${rec_lisp_pinned})
 # the refusals below, on every host: the pinned selection in the build's mode (gen/build.lisp), whose warnings come
