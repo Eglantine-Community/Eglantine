@@ -659,6 +659,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 argument = static_cast<u32>(head >> 32);
         auto* const engine = back_engine;
+        Nx2Profile::t_last_method = method;
         if (engine->native_compute &&
             method == KEPLER_COMPUTE_REG_INDEX(data_upload) &&
             (head & (HasSegment | RepeatMask)) == 0 && (head & IsLast) != 0) {
@@ -770,6 +771,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         const u32 amount = static_cast<u32>(head >> 32);
         const size_t data = (head & HasSegment) != 0 ? 3 : 2;
         auto* const engine = back_engine;
+        Nx2Profile::t_last_method = method;
         Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
         engine->ConsumeSink(*system);
         if ((head & HasSegment) != 0) {
