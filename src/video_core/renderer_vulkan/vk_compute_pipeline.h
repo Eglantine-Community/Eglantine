@@ -81,6 +81,11 @@ public:
         return shader_hash;
     }
 
+    /// Whether the shader's guest tensor operations run on hardware cooperative matrices.
+    [[nodiscard]] bool UsesCooperativeMatrix() const noexcept {
+        return info.uses_cooperative_matrix;
+    }
+
     /// Storage images written by the last configured dispatch, kept while a frame dump runs.
     [[nodiscard]] std::span<const VideoCommon::ImageViewId> WrittenImages() const noexcept {
         return written_images;

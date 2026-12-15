@@ -274,9 +274,11 @@ public:
         return upload_state.CanBatchLinearData(words);
     }
     /// NVIDIA DLSS (DLAA and Super Resolution) in place of Ocarina of Time's post-tonemap
-    /// anti-aliasing / upscaling (ocarina_upscale.h), when the setting is on: true when it
-    /// replaced this dispatch (the network's last pass).
-    bool ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash);
+    /// anti-aliasing / upscaling (ocarina_upscale.h), when the setting is on, or a bilinear copy
+    /// when the game's tensor AA would run as software HMMA emulation: true when it replaced this
+    /// dispatch (the network's last pass).
+    bool ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash,
+                               bool uses_cooperative_matrix);
     /// Whether the current native dispatch belongs to a recognized game DLSS evaluation.
     bool IsDlssDispatch() const {
         return native_mode && dlss_chain.active;

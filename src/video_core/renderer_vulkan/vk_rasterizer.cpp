@@ -2334,7 +2334,8 @@ void RasterizerVulkan::DispatchCompute() {
     }
     if (kepler_compute->IsNativeMode() &&
         kepler_compute->ProcessOcarinaUpscale(Settings::GetCurrentProgramID(), native_key,
-                                              pipeline->ShaderHash())) {
+                                              pipeline->ShaderHash(),
+                                              pipeline->UsesCooperativeMatrix())) {
         return;
     }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};

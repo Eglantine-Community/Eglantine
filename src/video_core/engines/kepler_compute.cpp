@@ -1142,7 +1142,8 @@ bool KeplerCompute::FinishDlssEvaluation() {
     return UpscaleInsteadOfNativeProgram();
 }
 
-bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash) {
+bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash,
+                                          bool uses_cooperative_matrix) {
     using namespace VideoCommon::OcarinaUpscale;
     const bool input_pass = IsInputPass(native_key, shader_hash);
     const bool output_pass = IsOutputPass(native_key, shader_hash);
@@ -1157,14 +1158,24 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
                      rasterizer->UsesNvidiaDlss());
         }
     }
-    // Without DLSS the game's own anti-aliasing runs: 14.8 ms a frame on an RX 580 at 1440p
-    // (37% of the GPU's time in Ocarina of Time). EDEN_NX2_OOT_AA=0 (Performance > GPU) puts a
-    // bilinear copy of its input in its place.
-    const bool dlss = rasterizer->UsesNvidiaDlss();
-    static const bool copy_aa = [] {
+    // Without hardware cooperative matrices the game's own anti-aliasing runs its tensor
+    // operations as software warp-shuffle emulation: 14.8 ms a frame on an RX 580 at 1440p
+    // (37% of the GPU's time in Ocarina of Time) and about 33 ms on an Arc A770. EDEN_NX2_OOT_AA:
+    // unset replaces it automatically on those devices with a bilinear copy of its input (the
+    // emulator's own anti-aliasing still applies to the output); "0" replaces it on any device;
+    // any other value keeps the game's own anti-aliasing.
+    enum class OotAaMode { Auto, Replace, Game };
+    static const OotAaMode oot_aa_mode = [] {
         const char* env = std::getenv("EDEN_NX2_OOT_AA");
-        return env != nullptr && env[0] == '0';
+        if (env == nullptr) {
+            return OotAaMode::Auto;
+        }
+        return env[0] == '0' ? OotAaMode::Replace : OotAaMode::Game;
     }();
+    const bool dlss = rasterizer->UsesNvidiaDlss();
+    const bool copy_aa =
+        oot_aa_mode == OotAaMode::Replace ||
+        (oot_aa_mode == OotAaMode::Auto && !uses_cooperative_matrix);
     if (program_id != Common::GameIds::OcarinaOfTimeProgramId || (!input_pass && !output_pass) ||
         (!dlss && !copy_aa)) {
         return false;
@@ -1271,8 +1282,11 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
         reported = true;
         LOG_INFO(HW_GPU,
                  "Ocarina of Time anti-aliasing {}x{} -> {}x{} replaced by a bilinear copy: {} "
-                 "(EDEN_NX2_OOT_AA=0)",
-                 input->Width(), input->Height(), output->Width(), output->Height(), copied);
+                 "({})",
+                 input->Width(), input->Height(), output->Width(), output->Height(), copied,
+                 oot_aa_mode == OotAaMode::Replace
+                     ? "EDEN_NX2_OOT_AA=0"
+                     : "automatic: the game's tensor AA would run as software HMMA");
     }
     return copied;
 }

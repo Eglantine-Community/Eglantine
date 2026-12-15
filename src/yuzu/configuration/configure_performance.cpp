@@ -127,9 +127,13 @@ std::vector<Feature> FeaturesFor(Platform platform) {
     features.push_back(
         {"EDEN_NX2_OOT_AA", "0", QT_TR_NOOP("Replace Ocarina of Time's anti-aliasing"),
          QT_TR_NOOP("Without DLSS, Ocarina of Time's own anti-aliasing pass runs after "
-                    "tonemapping (14.8 ms a frame at 1440p on an RX 580). This replaces it with "
-                    "a bilinear copy of its input: faster, with more aliasing. With DLSS active "
-                    "it changes nothing. Meant for GPUs that cannot keep up."),
+                    "tonemapping and uses tensor operations: about 33 ms a frame at 1440p on an "
+                    "Arc A770, 14.8 ms on an RX 580 when they run as software emulation. The "
+                    "emulator replaces it automatically on GPUs without hardware cooperative-"
+                    "matrix support with a bilinear copy of its input; the Anti-aliasing "
+                    "setting still applies to the final image. Tick this to force the "
+                    "replacement on GPUs with hardware tensor support too. Set "
+                    "EDEN_NX2_OOT_AA=1 in the environment to force the game's own antialiasing."),
          false, [](const Context&) {
              Verdict verdict;
              verdict.note = QObject::tr("Lower image quality; leave it off on GPUs that keep up.");
