@@ -123,8 +123,8 @@ Flush: 0
    00000000
 
 ---- IStorage of a system data the kit has none of
-fs: the system data 0100000000000823 is none the kit has: an archive with no file
-OpenDataStorageByDataId 0100000000000823: an archive with no file: 0
+fs: the system data 0100000000000824 is none the kit has: an archive with no file
+OpenDataStorageByDataId 0100000000000824: an archive with no file: 0
    00000000 (a handle)
 GetSize: the data's start, 200h: 0
    00000000 00001234 00000200
@@ -133,6 +133,16 @@ Read its header: 0
    bytes 50 00 00 00 00 00 00 00 50 00 00 00 00 00 00 00 0C 00 00 00 00 00 00 00 5C 00 00 00 00 00 00 00 18 00 00 00 00 00 00 00 74 00 00 00 00 00 00 00 0C 00 00 00 00 00 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00
 Read past its end: OutOfRange: 0
    00177A02
+
+---- IStorage of synthesized NgWord2 (0100000000000823)
+fs: provided synthesized NgWord2 system archive 0100000000000823 (5524 bytes)
+OpenDataStorageByDataId 0100000000000823: NgWord2: 0
+   00000000 (a handle)
+GetSize: NgWord2 size: 0
+   00000000 00001234 00001594
+Read NgWord2 RomFS header: 0
+   00000000
+   bytes 50 00 00 00 00 00 00 00 50 00 00 00 00 00 00 00
 
 ---- a save, made by the test
 OpenSaveDataFileSystem, the user's: 0

@@ -113,3 +113,70 @@
     (put-wstr wb "0.25")
     (format t "wide wcstod=~16,'0X rem=~C wcstof=~8,'0X~%"
             wd (code-char (wr32 (wr64 end))) (hk/libc-wcstof *cpu* wb 0))))
+
+;; 5. Address-keyed nn::os::MutexType / nn::os::Mutex & ConditionVariableType
+(sync-mtx-reset)
+(let ((m1 (+ +base+ #x1000))
+      (m2 (+ +base+ #x1040))
+      (m3 (+ +base+ #x1080))
+      (cv (+ +base+ #x10C0)))
+  (dotimes (i #x40) (ww8 (+ m1 i) 0) (ww8 (+ m2 i) 0) (ww8 (+ m3 i) 0))
+  ;; Normal recursive mutex
+  (hk/os-mutex-init *cpu* m1 1 0)
+  (hk/os-mutex-lock *cpu* m1)
+  (let ((try-rec (hk/os-mutex-trylock *cpu* m1))
+        (mine1 (hk/os-mutex-mine *cpu* m1)))
+    (hk/os-mutex-unlock *cpu* m1)
+    (let ((mine-mid (hk/os-mutex-mine *cpu* m1)))
+      (hk/os-mutex-unlock *cpu* m1)
+      (format t "mtx rec try=~D mine=(~D ~D ~D)~%"
+              try-rec mine1 mine-mid (hk/os-mutex-mine *cpu* m1))))
+  ;; Statically-zeroed mutex without InitializeMutex, plus moved address m2, plus unowned unlock
+  (hk/os-mutex-lock *cpu* m2)
+  (let ((zero-mine (hk/os-mutex-mine *cpu* m2))
+        (zero-try (hk/os-mutex-trylock *cpu* m2))
+        (m2-bytes-zero (loop for i below 32 always (= (wr8 (+ m2 i)) 0))))
+    (hk/os-mutex-unlock *cpu* m2)
+    (hk/os-mutex-unlock *cpu* m2) ; unowned unlock does not abort
+    (hk/os-mutex-unlock *cpu* m3) ; uninitialized unlock does not abort
+    (hk/os-mutex-lock *cpu* m3)   ; moved / new address works cleanly
+    (let ((moved-mine (hk/os-mutex-mine *cpu* m3)))
+      (hk/os-mutex-unlock *cpu* m3)
+      (hk/os-mutex-fini *cpu* m1)
+      (hk/os-mutex-fini *cpu* m2)
+      (hk/os-mutex-fini *cpu* m3)
+      (format t "mtx zero mine=~D try=~D untouched=~A moved=~D after-fini=~D~%"
+              zero-mine zero-try m2-bytes-zero moved-mine (hk/os-mutex-mine *cpu* m3))))
+  ;; Two-thread contention & CV wake across thread slots 0 and 1
+  (let ((cpu1 (make-a64)))
+    (setf (aref *k-cpu* 0) *cpu* (aref *k-cpu* 1) cpu1
+          (aref *thr-state* 0) thread-ready (aref *thr-state* 1) thread-ready)
+    (setq *thr-current* 0)
+    (hk/os-mutex-init *cpu* m1 0 0)
+    (hk/os-mutex-lock *cpu* m1)
+    (setq *thr-current* 1)
+    (let ((t1-try-busy (hk/os-mutex-trylock cpu1 m1)))
+      (hk/os-mutex-lock cpu1 m1)
+      (let ((t1-blocked (= (aref *thr-state* 1) thread-waiting)))
+        (setq *thr-current* 0)
+        (hk/os-mutex-unlock *cpu* m1)
+        (let ((t1-woken (= (aref *thr-state* 1) thread-ready))
+              (t1-owns (progn (setq *thr-current* 1) (hk/os-mutex-mine cpu1 m1))))
+          ;; Thread 1 waits on CV (releasing m1), thread 0 signals CV, thread 1 reacquires m1
+          (hk/os-cv-type-timed-wait cpu1 cv m1 1000000)
+          (let ((t1-cv-wait (= (aref *thr-state* 1) thread-waiting))
+                (t1-released (progn (setq *thr-current* 0) (hk/os-mutex-mine *cpu* m1))))
+            (hk/os-cv-type-signal *cpu* cv)
+            (let ((t1-cv-woken (= (aref *thr-state* 1) thread-ready)))
+              (setq *thr-current* 1)
+              (setf (aref (a64-x cpu1) 0) rc-ok)
+              (setq *hook-resumed* 1 *hook-woke* rc-ok)
+              (let ((cv-ret (hk/os-cv-type-timed-wait cpu1 cv m1 1000000)))
+                (setq *hook-resumed* 0)
+                (let ((t1-reacq (hk/os-mutex-mine cpu1 m1)))
+                  (hk/os-mutex-unlock cpu1 m1)
+                  (hk/os-mutex-fini cpu1 m1)
+                  (setq *thr-current* 0)
+                  (format t "mtx contend busy=~D blk=~A wake=~A owns=~D cv=(~A ~D ~A ~D ~D)~%"
+                          t1-try-busy t1-blocked t1-woken t1-owns
+                          t1-cv-wait t1-released t1-cv-woken cv-ret t1-reacq))))))))))

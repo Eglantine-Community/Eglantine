@@ -8,7 +8,11 @@ the file table's chain, the last with none after it: ok
 each file in its name's hash bucket: ok
 the Low SRGB file the Low Linear one's bytes: ok
 the same id again: the image already made: ok
-fs: the system data 0100000000000823 is none the kit has: an archive with no file
+fs: provided synthesized NgWord2 system archive 0100000000000823 (5524 bytes)
+NgWord2, 0100000000000823: made: ok
+NgWord2 header and root dir valid: ok
+NgWord2 has 51 gzip ac_* files, version.dat, and all in buckets: ok
+fs: the system data 0100000000000824 is none the kit has: an archive with no file
 another id: an archive with no file: ok
 its root folder has no file, its size its data's start: ok
 all ok

@@ -172,13 +172,22 @@
 (format t "~%---- IStorage of a system data the kit has none of~%")
 ;; OpenDataStorageByDataId: its storage id (a byte), then the data id at 8; the MiiModel's (0100000000000802) is
 ;; lower_horizon_sysdata's, which takes minutes evaluated
-(request 4 202 (list 0 0 (lo #x0100000000000823) (hi #x0100000000000823)))
-(defparameter *empty* (call *fsp* "OpenDataStorageByDataId 0100000000000823: an archive with no file" 1))
+(request 4 202 (list 0 0 (lo #x0100000000000824) (hi #x0100000000000824)))
+(defparameter *empty* (call *fsp* "OpenDataStorageByDataId 0100000000000824: an archive with no file" 1))
 (request 4 4 '())
 (call *empty* "GetSize: the data's start, 200h" 3)
 (storage-read *empty* "Read its header" 0 #x50 #x50)
 (show-bytes +buf+ #x50)
 (storage-read *empty* "Read past its end: OutOfRange" #x1FE 4 4)
+
+(format t "~%---- IStorage of synthesized NgWord2 (0100000000000823)~%")
+(request 4 202 (list 0 0 (lo #x0100000000000823) (hi #x0100000000000823)))
+(defparameter *ngword2* (call *fsp* "OpenDataStorageByDataId 0100000000000823: NgWord2" 1))
+(request 4 4 '())
+(call *ngword2* "GetSize: NgWord2 size" 3)
+(storage-read *ngword2* "Read NgWord2 RomFS header" 0 #x50 #x50)
+(show-bytes +buf+ #x10)
+(handle-close *ngword2*)
 
 ;;; ---- a save ---------------------------------------------------------------------------------
 

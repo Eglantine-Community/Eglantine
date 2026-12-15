@@ -14,4 +14,7 @@ wide class=(1 1 1) case=0 cmp=-1 len=3
 wide cat="AbCabc" tol=a tou=Z
 wide wcstol=-42 rem=!
 wide wcstod=C029000000000000 rem=! wcstof=3E800000
+mtx rec try=1 mine=(1 1 0)
+mtx zero mine=1 try=0 untouched=T moved=1 after-fini=0
+mtx contend busy=0 blk=T wake=T owns=1 cv=(T 0 T 1 1)
 [exit 0]

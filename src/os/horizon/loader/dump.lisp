@@ -49,10 +49,6 @@
 (defconstant dump-none 0)
 (defconstant dump-nsp 1)
 (defconstant dump-xci 2)
-(defconstant bk-node #x4000)
-(defconstant bk-reloc-bytes #x14)
-(defconstant bk-sub-bytes #x10)
-(defconstant bk-comp-bytes #x18)
 
 (declaim (type (simple-array (signed-byte 32) (2)) *dump-h*)
          (type (simple-array u32 (2)) *dump-kind* *dump-table* *dump-path* *dump-path-len*)
@@ -64,7 +60,7 @@
                *comp-cache-tbl* *comp-cache-idx*)
          (type (signed-byte 32) *dump-error*)
          (type u64 *exefs-at* *dump-romfs-at* *dump-romfs-size* *bk-end* *bk-data-end* *bk-sub-end* *dump-xci-at*
-               *bk-staged-end* *exefs-comp-end* *romfs-comp-end*))
+               *exefs-comp-end* *romfs-comp-end*))
 (defparameter *dump-h* (make-array 2 :element-type '(signed-byte 32) :initial-element -1))
 (defparameter *dump-kind* (make-array 2 :element-type 'u32 :initial-element 0))
 (defparameter *dump-table* (make-array 2 :element-type 'u32 :initial-element 0))   ; the NCAs' partition, staged
@@ -92,7 +88,6 @@
 (defparameter *bk-sub-n* 0)
 (defparameter *bk-data-end* 0)        ; the end of the update's data: the tables' offset
 (defparameter *bk-sub-end* 0)         ; the counter table's end: past it the section's own counter
-(defparameter *bk-staged-end* 0)      ; BK-STAGE's tree's end
 (defparameter *dump-xci-at* 0)        ; where an XCI's header starts: 0, or 1000h after the card's key area
 (defparameter *dump-staged-size* 0)   ; DUMP-EXEFS-STAGE's file's size
 (defparameter *exefs-comp* 0)
@@ -286,17 +281,6 @@
 
 ;;; ---- the update's tables ----------------------------------------------------------------------------
 
-(defun bk-find (tbl n esz off)
-  "the last of the N entries of ESZ bytes at TBL whose offset is at most OFF"
-  (declare (type u32 tbl n esz) (type u64 off))
-  (let ((lo 0) (hi n))
-    (declare (type u32 lo hi))
-    (loop while (> (- hi lo) 1) do
-      (let ((mid (+ lo (ash (- hi lo) -1))))
-        (declare (type u32 mid))
-        (if (<= (at64 tbl (* mid esz)) off) (setq lo mid) (setq hi mid))))
-    lo))
-
 (defun bk-data-read (off ea n)
   "N bytes at OFF of the update's data (its section 1 before the tables) to EA: each run of the counter table with
    its generation, or plain when its entry says so (its byte 8 not 0); past the table's end, the section's own
@@ -315,7 +299,7 @@
               (setq m (wrap 32 (min m (- end cur))))
               (setq r (if (= (mem-read 8 (+ e 8)) 0)
                           (nca-ctr-read 1 *romfs-upd-sec* cur (+ ea done) m 1 (at32 e #xC))
-                          (ncz-raw-read 1 (+ (nca-sec-start 1 *romfs-upd-sec*) cur) (+ ea done) m)))))
+                          (nca-sec-raw-read 1 *romfs-upd-sec* cur (+ ea done) m)))))
         (setq done (+ done m))))
     r))
 
@@ -357,49 +341,17 @@
   (declare (type u32 k sec ea n) (type u64 off))
   (if (and (= k 1) (= sec *romfs-upd-sec*) (= *dump-romfs-mode* 1)) (bk-read off ea n) (nca-read k sec off ea n)))
 
-(defun bk-read-node (mode k sec off ea)
-  (declare (type u32 mode k sec ea) (type u64 off))
-  (if (= mode 0)
-      (nca-ctr-read k sec off ea bk-node 0 0)
-      (dump-sec-read k sec off ea bk-node)))
+(defun bk-read-ctr (k sec off ea n)
+  (declare (type u32 k sec ea n) (type u64 off))
+  (nca-ctr-read k sec off ea n 0 0))
 
 (defun bk-stage-from (mode k sec at size esz count)
   "the bucket tree of COUNT entries of ESZ bytes at AT (SIZE bytes) read via MODE (0 raw CTR, 1 dump-sec-read):
    its entries staged in order -> their address, its end in *BK-STAGED-END*; 0 when it is not a tree (said)"
   (declare (type u32 mode k sec esz count) (type u64 at size))
-  (let* ((per (floor (- bk-node #x10) esz)) (sets (ceiling count per)) (offs (floor (- bk-node #x10) 8))
-         (l2-est (if (<= sets offs) 0 (ceiling sets offs)))
-         (l2 (if (<= sets offs) 0 (ceiling (- sets (- offs (- l2-est 1))) offs)))
-         (nodes (* bk-node (+ 1 l2))) (top *stage-top*)
-         (out (if (= count 0) 0 (stage-alloc (* esz count))))
-         (node-top *stage-top*) (node (if (= out 0) 0 (stage-alloc bk-node))) (got 0) (bad 0))
-    (declare (type u32 per sets offs l2-est l2 nodes top out node-top node got bad))
-    (cond
-      ((or (= count 0) (> l2-est offs) (< size (+ nodes (* sets bk-node))) (= out 0) (= node 0)) (setq bad 1))
-      ((/= (bk-read-node mode k sec at node) 0) (setq bad 1))
-      ((or (/= (at32 node 0) 0) (= (at32 node 4) 0)) (setq bad 1))
-      (t (setq *bk-staged-end* (at64 node 8))
-         (dotimes (s sets)
-           (when (= bad 0)
-             (if (/= (bk-read-node mode k sec (+ at nodes (* s bk-node)) node) 0)
-                 (setq bad 1)
-                 (let ((m (at32 node 4)))
-                   (declare (type u32 m))
-                   (if (or (/= (at32 node 0) s) (= m 0) (> m per) (> (+ got m) count))
-                       (setq bad 1)
-                       (progn (guest-move (+ out (* got esz)) (+ node #x10) (* m esz))
-                              (setq got (+ got m))))))))
-         (when (or (/= got count) (/= (at64 out 0) 0)) (setq bad 1))
-         (dotimes (i (- count 1))
-           (when (> (at64 out (* i esz)) (at64 out (* (+ i 1) esz))) (setq bad 1)))
-         (when (and (= bad 0) (>= (at64 out (* (- count 1) esz)) *bk-staged-end*)) (setq bad 1))))
-    (if (= bad 1)
-        (progn (setq *stage-top* top)
-               (say-on 0 "dump: ") (say-nca k)
-               (say 0 ": the bucket tree at " (hex at 10) " (" (udec count) " entries) is not valid")
-               0)
-        (progn (setq *stage-top* node-top)
-               out))))
+  (if (= mode 0)
+      (bk-stage-using k at size esz count bk-read-ctr k sec)
+      (bk-stage-using k at size esz count dump-sec-read k sec)))
 
 (defun bk-stage (at size esz count)
   "the update's bucket tree of COUNT entries of ESZ bytes at AT of slot 1's RomFS section (SIZE bytes)"
