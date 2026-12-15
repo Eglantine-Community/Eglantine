@@ -74,6 +74,14 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
 Exit 0 when each selected test passed, 1 when one did not, 2 when refused. `ci_run_tests` runs it on a
 throwaway project.
 
+A ctest run names its tests. Every test requires the fixture `xspe_ctest_scope`, whose setup
+(`tools/ci/ctest-scope.py`, `cmake/ctestscope.cmake`) reads the command line of the ctest that started it. With no
+`-R`, `-L`, `-I`, `--tests-from-file` or `--rerun-failed` it fails, and ctest runs no test. To run every test on
+purpose, name them all: `ctest -R .`. For agents, `.claude/hooks/guard.py` also stops a ctest with no selection or
+with `-R .`, and `make test`, `ninja test` and `--target test`. The gate fixture writes nothing a test reads, so
+`affected-tests.py` leaves it out of what the tests that require it read. `ci_ctest_scope` tests the command lines
+and a throwaway project.
+
 ## Golden tests
 
 Most tests run ctil and compare what comes out with a checked-in file

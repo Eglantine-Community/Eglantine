@@ -48,6 +48,11 @@ MSG_PGREP_KILL = (
     'kill with pgrep -f matches the shell that runs the command, because its command line holds the pattern. '
     'List the processes with `pgrep -a NAME`. Then run `kill PID` with the numbers in a separate command.'
 )
+MSG_CTEST = (
+    'Name the tests a run runs: ctest -R, -L, -I or --tests-from-file with a real selection, or tools/ci/run-tests.py '
+    'with a commit range, -R, -L or names (docs/tests.md, "Running tests"). A whole-suite run (no selection, -R ., '
+    'make test, ninja test, --target test) is not allowed.'
+)
 MSG_SUDO = 'Do not use sudo. The user installs system packages. Tell the user what you need and why.'
 MSG_UPLOAD = 'Disc images, executables, keys and dumps of a game never leave this machine.'
 
@@ -202,6 +207,43 @@ def check_upload(word, args):
     return any(' ' not in s and is_game_path(s) for s in sent)
 
 
+CTEST_SELECT = ('-R', '--tests-regex', '-L', '--label-regex', '-I', '--tests-information', '--tests-from-file',
+                '--rerun-failed')
+CTEST_NO_RUN = ('-N', '--show-only', '--print-labels', '--help', '-h', '--version')
+EVERYTHING = {'', '.', '.*', '^.*$', '^.*', '.*$', '.+'}
+
+
+def ctest_whole(args):
+    """Whether ctest ARGS run the whole suite: no selection, or a regular expression that every name matches."""
+    if any(a in CTEST_NO_RUN or a.split('=', 1)[0] in CTEST_NO_RUN for a in args):
+        return False
+    for k, a in enumerate(args):
+        key, _, attached = a.partition('=')
+        if a in CTEST_SELECT:
+            value = args[k + 1] if k + 1 < len(args) else ''
+        elif key in CTEST_SELECT and _:
+            value = attached
+        elif len(a) > 2 and a[:2] in ('-R', '-L', '-I'):
+            value = a[2:]
+        else:
+            continue
+        if value.strip('\'"') not in EVERYTHING:
+            return False
+    return True
+
+
+def check_tests(word, args):
+    """Whether a command runs the whole test suite: ctest anywhere in it (lock.sh build ctest ...), or the test
+    target of make, ninja or cmake --build."""
+    words = [word] + args
+    for k, w in enumerate(words):
+        if os.path.basename(w) == 'ctest' and ctest_whole(words[k + 1 :]):
+            return True
+    if word in ('make', 'ninja', 'gmake') and 'test' in args:
+        return True
+    return word == 'cmake' and '--build' in args and 'test' in option_values(args, ('--target', '-t'))
+
+
 def check_bash(command):
     cmds = list(simple_commands(command))
     for wrappers, word, args in cmds:
@@ -215,6 +257,8 @@ def check_bash(command):
                 return msg
         if word in UPLOADERS and check_upload(word, args):
             return MSG_UPLOAD
+        if check_tests(word, args):
+            return MSG_CTEST
     # kill $(pgrep -f ...), pgrep -f ... | xargs kill, a loop over pgrep -f
     pgrep_f = any(w == 'pgrep' and any(a == '--full' or 'f' in short_flags(a) for a in args) for _, w, args in cmds)
     if pgrep_f and any(w == 'kill' for _, w, _ in cmds):

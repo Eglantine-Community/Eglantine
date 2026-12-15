@@ -1572,6 +1572,10 @@ if(Python3_Interpreter_FOUND)
     endif()
     add_test(NAME ci_affected_tests COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-affected-tests.py
         ${CMAKE_COMMAND} ${xspe_ci_ninja})
+    # a ctest run that names no tests stops before any test runs (tools/ci/ctest-scope.py, cmake/ctestscope.cmake):
+    # the command lines, then a throwaway project run by this build's ctest
+    add_test(NAME ci_ctest_scope COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-ctest-scope.py
+        ${CMAKE_COMMAND} ${CMAKE_CTEST_COMMAND})
     # one command that builds and runs the tests a selection names and no others (tools/ci/run-tests.py), on a
     # throwaway project with this build's CMake and Ninja
     if(xspe_ci_ninja)

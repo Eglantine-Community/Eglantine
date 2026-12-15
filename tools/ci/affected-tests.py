@@ -16,7 +16,7 @@ A test reaches a changed file when it reads it:
 - for a file the build makes (ctil, the kit, the tiles and plans): what ninja reads to make it (ninja -t
   inputs), the headers each object of it was compiled with (ninja -t deps, once the tree is built) and the
   source files its compile definitions name (ctil's prelude.lisp and clsyms.lisp);
-- what the setup tests of a fixture it requires read.
+- what the setup tests of a fixture it requires read (a gate fixture's aside: GATE_FIXTURES).
 A changed file the configure step reads (CMakeLists.txt, a .cmake file, cpmfile.json): a change to its comments
 or layout alone reaches nothing; any other reaches the tests that are new, or whose command line, build inputs
 or configure-written files differ from a tree configured from the merge base (suite-set.py's comparison). That
@@ -44,6 +44,10 @@ TEXT_COMMANDS = {'message', 'string'}
 # the cache keys of the build itself a base tree takes from DIR (the rest of CMAKE_* is CMake's own)
 CMAKE_KEYS = {'CMAKE_C_COMPILER', 'CMAKE_BUILD_TYPE', 'CMAKE_C_FLAGS', 'CMAKE_MAKE_PROGRAM'}
 BASE_DIR = 'affected-base'
+
+
+# fixtures whose setup only decides whether the run goes on, and writes nothing a test reads
+GATE_FIXTURES = {'xspe_ctest_scope'}
 
 
 class Refused(Exception):
@@ -409,12 +413,16 @@ class Reads:
             )
             r['own'] = {'files': r['files'] | r['hfiles'], 'prefixes': r['prefixes'] | r['hprefixes']}
             tests[t['name']] = r
-        # a fixture's setup tests write what the tests that require it read: those read what the setups read
+        # a fixture's setup tests write what the tests that require it read: those read what the setups read. A gate
+        # fixture's setup writes nothing a test reads (xspe_ctest_scope: it only stops a ctest run that names no
+        # tests, cmake/ctestscope.cmake): the tests that require it do not read what it reads
         changed = True
         while changed:
             changed = False
             for r in tests.values():
                 for f in r['requires']:
+                    if f in GATE_FIXTURES:
+                        continue
                     for s in tests.values():
                         if f in s['setup'] and s is not r:
                             before = sum(len(r[k]) for k in ('files', 'prefixes', 'written', 'hfiles', 'hprefixes', 'built_outs', 'lisp_inputs'))
