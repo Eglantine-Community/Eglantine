@@ -374,7 +374,9 @@ list(TRANSFORM rec_lisp_pinned REPLACE "/spirv/cost/generic\\.lisp$" "/spirv/cos
     OUTPUT_VARIABLE rec_lisp_place)
 xspe_eval_test(rec_place ${rec_lisp_place} ${rec_t}/place.lisp)
 # the SPU plan search these two share (src/rec/spux86.lisp's define-rec-guest, in the pinned selection)
-xspe_search_fixture(rec_search_pinned TESTS rec_enc rec_place INPUT ${rec_lisp_pinned})
+xspe_search_fixture(rec_search_pinned TESTS rec_enc INPUT ${rec_lisp_pinned})
+# rec_place reads the GT 1030's GPU model in the generic one's place (above): its search is its own
+xspe_search_fixture(rec_search_place TESTS rec_place INPUT ${rec_lisp_place})
 # the refusals below, on every host: the pinned selection in the build's mode (gen/build.lisp), whose warnings come
 # before them as they come before the kit's
 set(rec_lisp_pinned_mode ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86}

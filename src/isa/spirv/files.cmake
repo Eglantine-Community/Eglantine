@@ -2,12 +2,19 @@
 # the ISA's name in pair file names (src/isel/spuspv.lisp ...)
 set(XSPE_PAIR_NAME_spirv spv)
 # XSPE_COST_GPU: the SPIR-V cost model the build loads (cost/<vendor>/<family>/<chip>.lisp, a chip's, or
-# cost/generic.lisp; docs/cost.md) when SPIR-V is a GPU host of the build; else its default.
+# cost/generic.lisp; docs/cost.md) when SPIR-V is a GPU host of the build, or when it is named (not auto); else gp108.
 # auto (the default): the model of the build's Vulkan GPU (cmake/hostgpu.cmake),
 # generic (the median of the measured cards) when it has none
 include(${CMAKE_CURRENT_LIST_DIR}/../../../cmake/costauto.cmake)
 xspe_cost_gpu_models(xspe_gpu_models ${CMAKE_CURRENT_LIST_DIR}/../../..)
 set(xspe_spirv_cost gp108)
+# a model named explicitly holds in a build without SPIR-V as a GPU host too (the tests pin theirs in a variable,
+# tests/CMakeLists.txt): their printed GPU prices must not depend on whether the testing machine has a Vulkan GPU
+if(NOT "spirv" IN_LIST XSPE_GPU_ISAS AND DEFINED XSPE_COST_GPU AND NOT XSPE_COST_GPU STREQUAL "auto"
+   AND NOT XSPE_COST_GPU STREQUAL "")
+    set(xspe_spirv_cost ${XSPE_COST_GPU})
+    xspe_cost_gpu_known(${xspe_spirv_cost} ${CMAKE_CURRENT_LIST_DIR}/../../..)
+endif()
 if("spirv" IN_LIST XSPE_GPU_ISAS)
     set(XSPE_COST_GPU auto CACHE STRING
         "SPIR-V cost model: a chip's (src/isa/spirv/cost/<vendor>/<family>/<chip>.lisp), generic, or auto")
