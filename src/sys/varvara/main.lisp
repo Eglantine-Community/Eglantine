@@ -93,7 +93,9 @@
   (say 1 "run: instructions " (udec *insns*) ", vectors " (udec *vectors*) ", frames " (udec *frames*))
   (when (/= *audio-notes* 0)
     (say 0 "run: " (udec *audio-notes*) " audio notes not played (the Audio devices are not described yet)"))
-  (say-run-times (vv-clock-usec) real-us *frames* *insns*)
+  ;; the times go to standard output, the program's: only when asked, and never with --deterministic
+  (when (and (= *deterministic* 0) (>= *fmt-verbose* 1))
+    (say-run-times (vv-clock-usec) real-us *frames* *insns*))
   nil)
 
 (define-machine-entry)
