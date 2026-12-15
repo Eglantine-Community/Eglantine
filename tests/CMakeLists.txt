@@ -155,11 +155,13 @@ ctil_golden(eval_err_defmacro_over_defun --eval ${xspe_tests}/eval/defmacro_over
 #
 # Tests that run the recompiler's machine code (rec_diff, rec_bench,
 # rec_disc, and each guest's recompiled-against-interpreted run in
-# tests/rec/tests.cmake: rec_vr4300_x86, rec_a64_x86, rec_cbc_x86 ...) take
+# tests/rec/tests.cmake: rec_vr4300_x86, rec_cbc_x86 ...) take
 # the build's own x86 selection, XSPE_X86_BUILD: its cost model and the
 # building CPU's features, so they run the code the kit runs and no form
 # the CPU lacks (an AVX-512 form on a CPU without it is an illegal
-# instruction).
+# instruction). Those of them whose golden lines follow the plans' coverage
+# pin a psABI level instead (the rec_bytes tests x86-64-v3; rec_spuvec,
+# rec_spuvecdl and rec_a64_x86 x86-64-v4: below).
 # Every other test pins the selection the golden files were made with: the
 # znver4 cost model and a CPU with every feature (src/isa/x86/hostall.lisp),
 # and the gp108 GPU model, so that printed plans and costs do not change
@@ -193,55 +195,67 @@ if(XSPE_X86_BUS OR XSPE_X86_SYSTEM OR XSPE_I386_BUS OR XSPE_I386_SYSTEM)
     set(XSPE_I386_BUS ${xspe_i386_bus_kept})
     set(XSPE_I386_SYSTEM ${xspe_i386_sys_kept})
 endif()
-# The rec_bytes tests (tests/rec/tests.cmake, tests/rec/bytes.lisp) hash the host bytes of blocks they run, so they
-# can take neither the building CPU's selection (its features and cost model change the bytes from one machine to
-# the next) nor hostall's (no CPU runs every form). They pin a level of the x86-64 psABI instead, as a build model
-# names it (cmake/buildmodel.cmake): x86-64-v3's features and the x86v3 cost model, XSPE_X86_BYTES. A building CPU
-# without the level registers none of them (XSPE_REC_BYTES off).
-set(XSPE_REC_BYTES OFF)
-set(XSPE_X86_BYTES)
-if(XSPE_HOST STREQUAL "x86")
-    if(NOT xspe_x86_level_3)
-        message(FATAL_ERROR "tests/CMakeLists.txt: no xspe_x86_level_3 (cmake/buildmodel.cmake), the rec_bytes tests' features")
+# xspe_x86_level(LEVEL WHO FILES OK): the x86 selection of a level of the x86-64 psABI, as a build model names it
+# (cmake/buildmodel.cmake): x86-64-v<LEVEL>'s features (a generated hostv<LEVEL>.lisp, "WHO CPU") and the x86v<LEVEL> cost
+# model, in FILES; OK on when the building CPU has the level's features, so that a test that runs its code can
+# run it. Off (FILES empty) on a host that is not x86 or a CPU without them
+function(xspe_x86_level level who files ok)
+    set(${ok} OFF PARENT_SCOPE)
+    set(${files} "" PARENT_SCOPE)
+    if(NOT XSPE_HOST STREQUAL "x86")
+        return()
     endif()
-    set(XSPE_REC_BYTES ON)
+    if(NOT xspe_x86_level_${level})
+        message(FATAL_ERROR "tests/CMakeLists.txt: no xspe_x86_level_${level} (cmake/buildmodel.cmake)")
+    endif()
     if(NOT xspe_hc_features STREQUAL "all")
-        foreach(f ${xspe_x86_level_3})
+        foreach(f ${xspe_x86_level_${level}})
             if(NOT f IN_LIST xspe_hc_features)
-                set(XSPE_REC_BYTES OFF)
+                return()
             endif()
         endforeach()
     endif()
-    if(XSPE_REC_BYTES)
-        list(TRANSFORM xspe_x86_level_3 PREPEND ":" OUTPUT_VARIABLE kw)
-        list(JOIN kw " " kw)
-        set(text ";;;; hostv3.lisp - the rec_bytes tests' CPU: x86-64-v3 (tests/CMakeLists.txt). GENERATED at configure time.
+    list(TRANSFORM xspe_x86_level_${level} PREPEND ":" OUTPUT_VARIABLE kw)
+    list(JOIN kw " " kw)
+    set(text ";;;; hostv${level}.lisp - ${who} CPU: x86-64-v${level} (tests/CMakeLists.txt). GENERATED at configure time.
 (in-package :isa.x86)
-(defmodel host :family x86 :isa x86 :role :host :vendor \"any\" :cpu-family 0 :cpu-model 0 :march \"x86-64-v3\"
-  :source \"x86-64-v3\" :features (${kw}))
+(defmodel host :family x86 :isa x86 :role :host :vendor \"any\" :cpu-family 0 :cpu-model 0 :march \"x86-64-v${level}\"
+  :source \"x86-64-v${level}\" :features (${kw}))
 ")
-        set(f ${XSPE_GEN_DIR}/hostv3.lisp)
-        set(old "")
-        if(EXISTS ${f})
-            file(READ ${f} old)
-        endif()
-        if(NOT old STREQUAL "${text}")
-            file(WRITE ${f} "${text}")
-        endif()
-        block(PROPAGATE XSPE_X86_BYTES)
-            set(XSPE_COST_CPU x86v3)
-            set(XSPE_HOST_CPU_LISP ${f})
-            set(XSPE_X86_BUS OFF)
-            set(XSPE_X86_SYSTEM OFF)
-            set(XSPE_I386_BUS OFF)
-            set(XSPE_I386_SYSTEM OFF)
-            set(XSPE_LISP)
-            include(${PROJECT_SOURCE_DIR}/src/isa/x86/files.cmake)
-            set(XSPE_X86_BYTES ${XSPE_LISP})
-        endblock()
-    else()
-        message(STATUS "rec_bytes tests not registered: the building CPU's features (XSPE_X86_FEATURES) lack x86-64-v3's")
+    set(f ${XSPE_GEN_DIR}/hostv${level}.lisp)
+    set(old "")
+    if(EXISTS ${f})
+        file(READ ${f} old)
     endif()
+    if(NOT old STREQUAL "${text}")
+        file(WRITE ${f} "${text}")
+    endif()
+    set(XSPE_COST_CPU x86v${level})
+    set(XSPE_HOST_CPU_LISP ${f})
+    set(XSPE_X86_BUS OFF)
+    set(XSPE_X86_SYSTEM OFF)
+    set(XSPE_I386_BUS OFF)
+    set(XSPE_I386_SYSTEM OFF)
+    set(XSPE_LISP)
+    include(${PROJECT_SOURCE_DIR}/src/isa/x86/files.cmake)
+    set(${files} ${XSPE_LISP} PARENT_SCOPE)
+    set(${ok} ON PARENT_SCOPE)
+endfunction()
+# The rec_bytes tests (tests/rec/tests.cmake, tests/rec/bytes.lisp) hash the host bytes of blocks they run, so they
+# can take neither the building CPU's selection (its features and cost model change the bytes from one machine to
+# the next) nor hostall's (no CPU runs every form). They pin x86-64-v3 instead, XSPE_X86_BYTES. A building CPU
+# without the level registers none of them (XSPE_REC_BYTES off).
+xspe_x86_level(3 "the rec_bytes tests'" XSPE_X86_BYTES XSPE_REC_BYTES)
+if(XSPE_HOST STREQUAL "x86" AND NOT XSPE_REC_BYTES)
+    message(STATUS "rec_bytes tests not registered: the building CPU's features (XSPE_X86_FEATURES) lack x86-64-v3's")
+endif()
+# The rec tests that print what recompiled code did against the interpreter on golden lines, with the AVX-512
+# plans in them (rec_spuvec, rec_spuvecdl, rec_a64_x86): those lines follow the plans' coverage, so they pin
+# x86-64-v4 and the x86v4 cost model, XSPE_X86_V4, not the building CPU's selection. A building CPU without the
+# level registers none of them (XSPE_REC_V4 off).
+xspe_x86_level(4 "the pinned v4 rec tests'" XSPE_X86_V4 XSPE_REC_V4)
+if(XSPE_HOST STREQUAL "x86" AND NOT XSPE_REC_V4)
+    message(STATUS "rec_spuvec, rec_spuvecdl, rec_a64_x86 not registered: the building CPU's features (XSPE_X86_FEATURES) lack x86-64-v4's")
 endif()
 # xspe_x86_bytes(OUT LIST...): LIST, a rec test's files, with the build's x86 selection (XSPE_X86_BUILD) replaced
 # by the rec_bytes tests' (XSPE_X86_BYTES)

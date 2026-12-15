@@ -254,8 +254,10 @@ xspe_lower_run(rec_spui386_space rec_spui386_space NO_ECL ${rec_spu_i386_lisp}
 # A64 recompiled onto x86-64 (src/rec/a64x86.lisp, a64x86m.lisp) against its interpreter (a64diff.lisp), in any
 # build on an x86-64 machine: the blocks are x86-64 code reading the wide space; Horizon's part is
 # tests/rec/a64hz.lisp's
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    set(rec_a64_x86_lisp ${XSPE_CORE} ${XSPE_A64_EL0} ${CMAKE_CURRENT_LIST_DIR}/a64hz.lisp ${XSPE_X86_BUILD}
+# In the pinned x86-64-v4 selection (XSPE_X86_V4, tests/CMakeLists.txt), so that its golden lines do not follow the
+# building CPU
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND XSPE_REC_V4)
+    set(rec_a64_x86_lisp ${XSPE_CORE} ${XSPE_A64_EL0} ${CMAKE_CURRENT_LIST_DIR}/a64hz.lisp ${XSPE_X86_V4}
         ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_A64X86} ${CMAKE_CURRENT_LIST_DIR}/a64plans.lisp)
     foreach(f package regmap a64x86m hosts emit emitx86 vec space gen genx86 block lcode guest place a64x86)
         list(APPEND rec_a64_x86_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
@@ -500,10 +502,13 @@ if(XSPE_REC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
     xspe_lower_run(rec_threads rec_threads ${rec_lisp_build} ${rec_t}/threads.lisp ${rec_t}/threads.h ${rec_t}/threads.c)
     # 128-bit operands and a declared space in recompiled code: every SPU instruction isel covers on the
     # x86-64 table, emitted from its plan and run against the interpreter (the recompiler's core with the
-    # test's own SPU glue: the build's PowerPC pair is not in it)
-    xspe_lower_run(rec_spuvec rec_spuvec ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BUILD} ${rec_spu} ${rec_t}/spuvec.lisp)
-    # its SPU plan search (spuglue.lisp's, in the build's selection)
-    xspe_search_fixture(rec_spuvec_search TESTS rec_spuvec INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_BUILD} ${rec_spu})
+    # test's own SPU glue: the build's PowerPC pair is not in it). In the pinned x86-64-v4 selection (XSPE_X86_V4,
+    # tests/CMakeLists.txt), so that its golden lines do not follow the building CPU
+    if(XSPE_REC_V4)
+        xspe_lower_run(rec_spuvec rec_spuvec ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_V4} ${rec_spu} ${rec_t}/spuvec.lisp)
+        # its SPU plan search (spuglue.lisp's, in that selection)
+        xspe_search_fixture(rec_spuvec_search TESTS rec_spuvec INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86_V4} ${rec_spu})
+    endif()
     # the same on the single-precision instructions alone, in an hle build (no FPSCR flags): fm, fa and fs
     # and fma on random states and on every pair of edge lanes, with squares and a result over an operand
     set(rec_spuf_search ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/../isa/spu/hlebuild.lisp ${XSPE_SPU} ${XSPE_X86_BUILD}
@@ -536,14 +541,17 @@ if(XSPE_REC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
     xspe_search_fixture(rec_spuvecd_search TESTS rec_spuvecd INPUT ${rec_spud_search})
     # the doubles again with no build model (the FPSCR's flags kept, as an lle build keeps them): the same edge
     # doublewords, the FPSCR compared with the registers; the flags' plans read the two directed results, EVEX forms
-    # with embedded rounding, so a build CPU without AVX-512F has no emitter for the arithmetic and says so
-    set(rec_spudl_search ${XSPE_CORE} ${XSPE_SPU_PXC8I} ${XSPE_X86_BUILD}
-        ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_SPUX86} ${rec_t}/spudouble.lisp)
-    xspe_lower_run(rec_spuvecdl rec_spuvecdl ${rec_spudl_search}
-        ${rec_core}/package.lisp ${rec_core}/regmap.lisp ${rec_t}/spuvecm.lisp ${rec_core}/hosts.lisp
-        ${rec_core}/emit.lisp ${rec_core}/emitx86.lisp ${rec_core}/vec.lisp ${rec_core}/space.lisp ${rec_core}/gen.lisp ${rec_core}/genx86.lisp ${rec_core}/guest.lisp
-        ${rec_t}/spuglue.lisp ${rec_t}/spuvec.lisp)
-    xspe_search_fixture(rec_spuvecdl_search TESTS rec_spuvecdl INPUT ${rec_spudl_search})
+    # with embedded rounding (AVX-512F), so it takes the pinned x86-64-v4 selection (XSPE_X86_V4,
+    # tests/CMakeLists.txt) and a building CPU without it does not register it
+    if(XSPE_REC_V4)
+        set(rec_spudl_search ${XSPE_CORE} ${XSPE_SPU_PXC8I} ${XSPE_X86_V4}
+            ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_SPUX86} ${rec_t}/spudouble.lisp)
+        xspe_lower_run(rec_spuvecdl rec_spuvecdl ${rec_spudl_search}
+            ${rec_core}/package.lisp ${rec_core}/regmap.lisp ${rec_t}/spuvecm.lisp ${rec_core}/hosts.lisp
+            ${rec_core}/emit.lisp ${rec_core}/emitx86.lisp ${rec_core}/vec.lisp ${rec_core}/space.lisp ${rec_core}/gen.lisp ${rec_core}/genx86.lisp ${rec_core}/guest.lisp
+            ${rec_t}/spuglue.lisp ${rec_t}/spuvec.lisp)
+        xspe_search_fixture(rec_spuvecdl_search TESTS rec_spuvecdl INPUT ${rec_spudl_search})
+    endif()
 
     # the real disc (tests/sys/ps3/loader/tests.cmake's XSPE_TEST_DISC), compiled,
     # interpreted and recompiled: both runs must end alike. A game run
