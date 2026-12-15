@@ -162,14 +162,17 @@ ctil_golden(eval_err_defmacro_over_defun --eval ${xspe_tests}/eval/defmacro_over
 # instruction). Those of them whose golden lines follow the plans' coverage
 # pin a psABI level instead (the rec_bytes tests x86-64-v3; rec_spuvec,
 # rec_spuvecdl and rec_a64_x86 x86-64-v4: below).
-# Every other test pins the selection the golden files were made with: the
-# znver4 cost model and a CPU with every feature (src/isa/x86/hostall.lisp),
-# and the gp108 GPU model, so that printed plans and costs do not change
+# Every other test pins the selection the golden files were made with: generic
+# cost models, of no one machine (x86v4, the generic x86-64-v4 model with the
+# MCA parameters whole plans are priced with, src/isa/x86/cost/x86v4.lisp;
+# core's generic-cpu has none; the median of the measured GPUs,
+# src/isa/spirv/cost/generic.lisp) and a CPU with every feature
+# (src/isa/x86/hostall.lisp), so that printed plans and costs do not change
 # with the machine.
 include(${PROJECT_SOURCE_DIR}/src/files.cmake)
 set(XSPE_X86_BUILD ${XSPE_X86})
-set(XSPE_COST_CPU znver4)
-set(XSPE_COST_GPU gp108)
+set(XSPE_COST_CPU x86v4)
+set(XSPE_COST_GPU generic)
 set(XSPE_HOST_CPU_LISP ${PROJECT_SOURCE_DIR}/src/isa/x86/hostall.lisp)
 include(${PROJECT_SOURCE_DIR}/src/files.cmake)
 # The x86-64 and flat IA-32 tests are the flat guests': a machine's bus and system level (x86-bus, x86-sys,
