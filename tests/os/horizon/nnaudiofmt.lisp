@@ -122,7 +122,7 @@
   (dotimes (i #x40) (ww8 (+ mx i) 0) (ww8 (+ rm i) 0) (ww8 (+ cv i) 0))
   (hk/sync-mutex-lock *cpu* mx)
   (let ((try1 (hk/sync-mutex-try-lock *cpu* mx))
-        (tag (wr32 (+ mx 4))))
+        (bytes (wr32 (+ mx 4))))
     (ww64 ts 0) (ww64 (+ ts 8) 0)
     (let ((tw (hk/sync-pthread-cond-timedwait *cpu* cv mx ts)))
       (hk/sync-mutex-unlock *cpu* mx)
@@ -130,15 +130,16 @@
         (hk/sync-mutex-unlock *cpu* mx)
         (hk/sync-cond-notify-one *cpu* cv)
         (hk/sync-cond-notify-all *cpu* cv)
-        (format t "cv mutex try=(~D ~D) tag=~8,'0X timed=~D post=~8,'0X~%"
-                try1 try2 tag tw (wr32 mx)))))
+        (format t "cv mutex try=(~D ~D) bytes=~8,'0X timed=~D post=~8,'0X~%"
+                try1 try2 bytes tw (wr32 mx)))))
   (hk/sync-recursive-init *cpu* rm)
   (hk/sync-recursive-lock *cpu* rm)
   (hk/sync-recursive-lock *cpu* rm)
   (let ((rt (hk/sync-recursive-try-lock *cpu* rm))
-        (cnt (wr32 (+ rm 4))))
+        (holds (aref *cvm-depth* (cvm-find rm))))
     (dotimes (i 3) (hk/sync-recursive-unlock *cpu* rm))
-    (format t "cv rec try=~D cnt=~D after=~8,'0X/~D~%" rt cnt (wr32 rm) (wr32 (+ rm 4)))))
+    (format t "cv rec try=~D holds=~D after=~8,'0X/~D free=~A~%" rt holds (wr32 rm) (wr32 (+ rm 4))
+            (= (cvm-find rm) cvm-max))))
 
 ;; 5. audioapplet & audiodev
 (let ((vol (+ +base+ #x600))

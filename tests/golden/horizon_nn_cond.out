@@ -1,0 +1,23 @@
+thread 1 holds the mutex whose first word is 1: ok
+thread 2 waits for it: ok
+thread 1 runs at thread 2's priority: ok
+thread 1 waits on the condition variable: ok
+the mutex handed to thread 2, which runs: ok
+thread 1 at its own priority again: ok
+thread 1 woken, waits for the mutex thread 2 holds: ok
+the unlock hands it to thread 1, which runs: ok
+free after thread 1's unlock: ok
+the guest objects' bytes are the SDK's still: ok
+recursive: try_lock by its owner: ok
+  held three times: ok
+  try_lock by another thread fails: ok
+  held once after two unlocks: ok
+  free after the third: ok
+std::mutex: try_lock by its owner fails: ok
+pthread_cond_timedwait past its deadline: ETIMEDOUT: ok
+  the mutex still thread 1's: ok
+pthread_cond_wait on a mutex not in the table: the function's own code (here none: 0): ok
+three addresses with one first entry: ok
+  after the middle one's unlock, the others held, it free: ok
+  all free: ok
+[exit 0]

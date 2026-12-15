@@ -10,8 +10,8 @@ fmt puts=hi
 fmt sscanf=3 vals=(42 "abc" -16 n=12)
 str sso="abcDEF" cmp=1 find=3 at0=a
 str long="abcxxxx" copied=(6 "bcxxxx") rfind=6
-cv mutex try=(0 1) tag=4E584D4E timed=110 post=00000000
-cv rec try=1 cnt=3 after=00000000/0
+cv mutex try=(0 1) bytes=00000000 timed=110 post=00000000
+cv rec try=1 holds=3 after=00000000/0 free=T
 aud app=(0 0 0 3F800000) dev=(1 "AudioTvOutput" ch=2 "AudioTvOutput" v=3F000000/3F800000 tune=1)
 aud ev=(fade=0 attach-fn=0 destroy-fn=0)
 audout open=(1 "DeviceOut" bad=299 ok=0 dup=1299 rate=48000 ch=2 fmt=2 st=1 nm="DeviceOut")

@@ -400,6 +400,10 @@ xspe_eval_test(horizon_nn_batch ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_ar
     ${XSPE_LISP} ${hz_t}/nnbatch.lisp)
 xspe_eval_test(horizon_nn_audio_fmt ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
     ${XSPE_LISP} ${hz_t}/nnaudiofmt.lisp)
+# the C++ library's mutexes and condition variable (src/os/horizon/nn/condvar.lisp): two threads on a std::mutex
+# and a condition variable whose first word is the SDK's 1, by the table of the mutexes held, the bytes untouched
+xspe_eval_test(horizon_nn_cond ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
+    ${XSPE_LISP} ${hz_t}/nncond.lisp)
 xspe_eval_test(horizon_bringup ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
     ${XSPE_LISP} ${hz_t}/ipcmsg.lisp ${hz_t}/svcmsg.lisp ${hz_t}/bringup.lisp)
 xspe_eval_test(horizon_bringup_w2 ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}

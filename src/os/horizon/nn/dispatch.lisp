@@ -633,6 +633,7 @@
   (ww32 (+ +hook-base+ 4) (hook-svc-word +hook-call-ret+))              ; the guest-callback return sentinel
   (alloc-reset)                                                         ; the allocator's window empty
   (libc-reset)                                                          ; strtok at no string
+  (condvar-reset)                                                       ; no C++ library mutex held
   (libc-num-reset)                                                      ; rand at its first seed
   (pl-nn-reset)
   (gs-reset)

@@ -136,23 +136,21 @@
 (call-svc #'os.horizon.kernel::svc-set-heap-size 0 #x200000)
 (let* ((s1 (os.horizon.kernel::thread-new #x08000000 0 #x07000000 44 0))
        (s2 (os.horizon.kernel::thread-new #x08000000 0 #x07010000 44 0))
-       (h2 (aref *k-handle* s2))
        (m-addr +heap-region-base+)
        (cv-addr (+ +heap-region-base+ 8)))
   (setf (aref *thr-state* s1) thread-ready
         (aref *thr-state* s2) thread-ready)
   (ww32 m-addr 0)
-  (ww32 (+ m-addr 4) +condvar-mutex-tag+)
   (ww32 cv-addr 0)
   ;; Thread 1 acquires mutex and starts timed CV wait
   (setq *thr-current* s1 *hook-site* 1)
-  (lock-enter (aref *k-cpu* s1) m-addr 0)
+  (cvm-lock (aref *k-cpu* s1) m-addr 0 0)
   (condvar-wait-on (aref *k-cpu* s1) cv-addr m-addr 1000 1)
   (check-eq "thread 1 waiting on CV" (aref *thr-wait* s1) wait-cv)
   ;; Thread 2 acquires the now-free mutex
   (setq *thr-current* s2)
-  (check-eq "thread 2 acquires mutex while thread 1 waits" (lock-enter (aref *k-cpu* s2) m-addr 0) t)
-  (check-eq "mutex held by thread 2" (wr32 m-addr) h2)
+  (check-eq "thread 2 acquires mutex while thread 1 waits" (cvm-lock (aref *k-cpu* s2) m-addr 0 0) t)
+  (check-eq "mutex held by thread 2" (aref *cvm-owner* (cvm-find m-addr)) s2)
   ;; Simulate CV timeout waking thread 1 with rc-timed-out while mutex is contended
   (setq *thr-current* s1)
   (setf (aref *thr-state* s1) thread-ready
@@ -164,7 +162,7 @@
   (check-eq "contended timeout flag recorded" (aref *condvar-timed-out* s1) 1)
   ;; Thread 2 releases mutex -> hands to thread 1 -> thread 1 resumes and gets ETIMEDOUT (110)
   (setq *thr-current* s2)
-  (lock-leave m-addr)
+  (cvm-unlock m-addr)
   (check-eq "thread 1 woken with mutex" (aref *thr-state* s1) thread-ready)
   (setq *thr-current* s1)
   (let* ((*hook-resumed* 1)

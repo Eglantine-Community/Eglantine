@@ -1908,6 +1908,14 @@ they belong to.
   `9ef32632dafe236dc06939e93b9ac1e3a4e366fd` (2026-11-29): with the
   roots before that change it gives src/isa/a64/gen byte for byte as
   the commit above did.
+  The C++ library's mutexes and condition variable
+  (src/os/horizon/nn/condvar.lisp) as the cond_var family of commit
+  `0f247545850ba123ba0e30045d08fa2c74bbc99e` (2026-12-14) keeps them:
+  `src/nx/nn/sync.c` and `src/nx/nn/hooks.hook` (each object by its guest
+  address, its bytes unread and unwritten, a std::mutex's constructor the
+  compiler's, inlined; pthread_cond_* on a mutex of the family's waits as
+  the condition variable's own, on any other runs the function's own
+  code).
 - **[SCARLETNX-ANDROID]** ScarletNX, https://github.com/scarletnx/ScarletNX, commit
   `0f247545850ba123ba0e30045d08fa2c74bbc99e` (2026-12-14), GPL-3.0-or-later:
   `src/android/framework`, the Java side of its Android app driver (its `android.*`,
