@@ -227,11 +227,13 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
             "-DEXPECT_ERR=samplerAnisotropy taken as absent.*BC1_RGBA_UNORM_BLOCK: not on the device"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texgpu_dynoff -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texgpu_dynoff PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
-    # the DXT formats with random interpolated blocks: the CPU decode under the pinned spec limits (texbc.lisp)
+    # the DXT formats with random interpolated blocks: the GPU decode under the pinned spec limits with BC turned off
+    # via KIT_VK_OFF (texbc.lisp; present_texgpu already samples BC1..3 natively without vendor interpolation rounding)
     add_test(NAME present_texbc
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texbc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/texbc.lisp;${present_t}/texgpu.lisp"
+            "-DKIT_ENV=KIT_VK_OFF=VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK"
             -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texbc.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texbc -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texbc PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)

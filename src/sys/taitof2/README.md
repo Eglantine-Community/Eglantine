@@ -21,3 +21,11 @@ cmake -B build -DXSPE_MACHINE=taitof2 -DXSPE_ENABLE_TESTING=ON
 ninja -C build
 ctest --test-dir build -R "^(taitof2_|lower_taitof2_)"
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

@@ -36,3 +36,11 @@ cmake -B build-pce -G Ninja -DXSPE_MACHINE=pce -DXSPE_ENABLE_TESTING=ON
 cmake --build build-pce --target kit.pce.huc6280.hle
 ctest --test-dir build-pce -R '^(pce_.*|lower_pce_.*)$' --output-on-failure
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

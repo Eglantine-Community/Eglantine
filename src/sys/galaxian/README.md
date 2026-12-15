@@ -20,3 +20,11 @@ cmake -B build -DXSPE_MACHINE=galaxian -DXSPE_ENABLE_TESTING=ON
 ninja -C build
 ctest --test-dir build -R "^(galaxian_|lower_galaxian_)"
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

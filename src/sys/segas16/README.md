@@ -20,3 +20,11 @@ In `tests/sys/segas16/tests.cmake`:
 - `segas16_dev`: System 16B 15-bit palette decoding, dual BG/FG scroll planes, sprite rendering, 68k-to-Z80 sound latch & YM2151 wiring
 - `segas16_low` / `lower_segas16_low`: dual-CPU 68000 + Z80 bundle drawing BG/FG tiles + sprites, handling Level 4 VBlank IRQs and triggering YM2151 FM notes via Z80 NMI
 - `segas16_mkrom` / `segas16_kit`: executable kit check verifying deterministic 320×224 frame hash and 68000 Work RAM peek
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

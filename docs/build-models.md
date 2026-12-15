@@ -173,15 +173,15 @@ the custom border) uses them. `vk-limit`, `vk-feature` and `vk-extension` stay c
 (`src/isel/rsxvkpg.lisp`'s uniform alignment, `src/isel/pm4vkwg.lisp`'s shared memory) are made at build time for
 the floor.
 
-**Formats: the device's native format first, in every build.** A baked build plans each guest texture format on
-the formats its device (or the spec, or the profile) has, a native BC or ASTC format before the decode on the GPU
-(checked: a device build on lavapipe plans DXT1/3/5 on `VK_FORMAT_BC1..3`, a spec build decodes them). A dynamic
-build compiles both plans of each block-compressed guest format: the native one on an optional BC or ASTC LDR
-format, and the decode. When the presenter opens, `present-pick-formats` (`src/present/frame.lisp`) asks the device
-for each optional format it can use (sampled and a copy destination, and no driver table line or `KIT_VK_OFF`
-turning it off) and sets `*vk-format-on*`; `vk-format-of`, `vk-texture-channel` and the upload read it. Each format
-is said on stderr ("sampled natively" or "decoded on the GPU"). ETC has no host plan in any build yet: its guests
-are decoded.
+**Formats: the device's native format first, in every build.** A device build plans each guest texture format on the
+formats its own device has, a native BC or ASTC format before the decode on the GPU, and checks nothing at run time.
+Every build whose table is the spec's or a profile's — `spec`, a profile, and `dynamic` — compiles both plans of
+each block-compressed guest format: the native one on an optional BC or ASTC LDR format, and the decode. When the
+presenter opens, `present-pick-formats` (`src/present/frame.lisp`) asks the device for each optional format it can
+use (sampled and a copy destination, and no driver table line or `KIT_VK_OFF` turning it off) and sets
+`*vk-format-on*`; `vk-format-of`, `vk-texture-channel` and the upload read it. Each format is said on stderr
+("sampled natively", or "decoded on the GPU" when the device lacks it or the driver table turns it off). ETC has no
+host plan in any build yet: its guests are decoded.
 
 **Cost models.** A baseline takes the generic model of its API family (`src/isa/spirv/cost/generic`,
 `docs/cost.md`, "The generic models"): `vkdesk` for `vk-1.3-desktop`, `vkmobile` for `vk-1.3-mobile`, `applegpu` for

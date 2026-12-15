@@ -41,3 +41,12 @@ cmake -B build-amiga -G Ninja -DXSPE_MACHINE=amiga -DXSPE_ENABLE_TESTING=ON
 cmake --build build-amiga --target kit.amiga.m68000.hle
 ctest --test-dir build-amiga -R '^(amiga_.*|lower_amiga_.*)$' --output-on-failure
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |
+| `--kickstart FILE` | none | optional 256 KiB or 512 KiB Kickstart ROM |

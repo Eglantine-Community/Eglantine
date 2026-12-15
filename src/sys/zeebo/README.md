@@ -35,3 +35,11 @@ The Zeebo machine (`-DXSPE_MACHINE=zeebo`, target `kit.zeebo.arm11.hle`), built 
   and reading Adreno 130 MMIO ID, verifying deterministic frame hash and pixels.
 - `zeebo_mkimg`, `zeebo_kit_mod`, `zeebo_kit_elf`: builds both a BREW `.mod` and an ARM `ELF32` image
   and runs them end-to-end through `kit.zeebo.arm11.hle`.
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the display picture every N frames |

@@ -109,10 +109,15 @@
 (defun air-bidir-tile-cost (op kind)
   (or (isa.air:air-op-cost-units op (air-lane-type kind) :model 'isa.air:air-generic-gpu) 1000000))
 
+(defvar *bidir-param-kinds* nil)
+
 (defun bidir-leaf-p (expr kind leaves)
-  (or (member expr leaves)
-      (and (member kind '(:u32 :f32)) (integerp expr))
-      (and (eq kind :bool) (member expr '(0 1)))))
+  (let ((pk (and *bidir-param-kinds* (cdr (assoc expr *bidir-param-kinds*)))))
+    (if pk
+        (eq pk kind)
+        (or (member expr leaves)
+            (and (member kind '(:u32 :f32)) (integerp expr))
+            (and (eq kind :bool) (member expr '(0 1)))))))
 
 ;;; ---- Evaluate covered plan trees directly through AIR / SPIR-V semantics -----------------
 
@@ -206,7 +211,8 @@
 
 (defun check-spv-to-air (op rkind okinds lanes &optional masked-shift)
   (multiple-value-bind (params raw-body rt ops) (spv-subject op rkind okinds lanes)
-    (let* ((body (if masked-shift (bidir-masked-shift-body raw-body params) raw-body))
+    (let* ((*bidir-param-kinds* (mapcar #'cons params okinds))
+           (body (if masked-shift (bidir-masked-shift-body raw-body params) raw-body))
            (tiles (air-bidir-tiles lanes)))
       (with-isel-host ((list :tiles (lambda () tiles)
                              :leaf-p #'bidir-leaf-p
@@ -235,11 +241,12 @@
 
 (defun check-air-to-spv (op rkind okinds lanes &optional masked-shift)
   (multiple-value-bind (params raw-body rt ops) (air-subject op rkind okinds lanes)
-    (let* ((body (if masked-shift (bidir-masked-shift-body raw-body params) raw-body))
+    (let* ((*bidir-param-kinds* (mapcar #'cons params okinds))
+           (body (if masked-shift (bidir-masked-shift-body raw-body params) raw-body))
            (tiles (spv-bidir-tiles lanes)))
       (with-isel-host ((list :tiles (lambda () tiles)
                              :leaf-p #'bidir-leaf-p
-                             :cost #'spv-tile-cost))
+                             :cost (if (= lanes 1) #'spv-scalar-tile-cost #'spv-tile-cost)))
         (multiple-value-bind (cost plan) (cover (explicit-conditions body) rkind params (make-hash-table :test 'equal))
           (unless cost
             (error "AIR -> SPIR-V failed to cover ~S (~D lanes): ~S" op lanes body))

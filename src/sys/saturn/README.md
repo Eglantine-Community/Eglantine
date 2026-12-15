@@ -40,3 +40,12 @@ cmake -B build-saturn -G Ninja -DXSPE_MACHINE=saturn -DXSPE_ENABLE_TESTING=ON
 cmake --build build-saturn --target kit.saturn.sh2.hle
 ctest --test-dir build-saturn -R '^(saturn_.*|lower_saturn_.*)$' --output-on-failure
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |
+| `--load ADDR` | 0: 06004000h | load/entry address in decimal for raw binaries |

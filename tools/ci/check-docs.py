@@ -112,6 +112,7 @@ OPTION_FORM = re.compile(r'\(:(flag|number|setting|paths|path|word|rest|shorthan
 # a machine's (:shorthand "--hda" VAR "FILE" "what" :through "--hdz"): the shorthands --hda to --hdz, and the
 # catalog's (:qemu "--hda" "--hdz" "what") or (:qemu "--cdrom" nil "what"): every shorthand (src/run/machine.lisp)
 THROUGH = re.compile(r':through\s+"(--[a-z0-9-]+)"')
+RW = re.compile(r':rw\b')
 QEMU_FORM = re.compile(r'\(:qemu\s+"(--[a-z0-9-]+|-[a-z])"\s+(?:"(--[a-z0-9-]+)"|nil)')
 # a table row's run of options, `--hda FILE` .. `--hdz FILE`: each from the first to the last
 RANGE_ROW = re.compile(r'`(--[a-z0-9-]*[a-z])(?: [^`]*)?`\s*(?:\.\.|…)\s*`(--[a-z0-9-]*[a-z])(?: [^`]*)?`')
@@ -444,13 +445,17 @@ def form_text(code, at):
 
 
 def option_range(first, last):
-    """the option names from FIRST to LAST, the same but their last letters (--hda .. --hdz), as cli.lisp's
-    range-names makes them"""
+    """the option names from FIRST to LAST, differing at one letter (--hda .. --hdz, --hda-rw .. --hdz-rw),
+    as cli.lisp's range-names makes them"""
     if not last:
         return [first]
-    if len(first) != len(last) or first[:-1] != last[:-1] or first[-1] > last[-1]:
+    if len(first) != len(last):
         return [first, last]
-    return [first[:-1] + chr(c) for c in range(ord(first[-1]), ord(last[-1]) + 1)]
+    diffs = [i for i, (a, b) in enumerate(zip(first, last)) if a != b]
+    if len(diffs) != 1 or first[diffs[0]] > last[diffs[0]]:
+        return [first, last]
+    i = diffs[0]
+    return [first[:i] + chr(c) + first[i + 1 :] for c in range(ord(first[i]), ord(last[i]) + 1)]
 
 
 def row_names(cell):
@@ -485,9 +490,15 @@ class Declared:
             line = code.count('\n', 0, m.start()) + 1
             self.options.setdefault(m.group(2), line)
             if m.group(1) == 'shorthand':
-                t = THROUGH.search(form_text(code, m.start()))
-                for n in option_range(m.group(2), t.group(1)) if t else ():
+                form = form_text(code, m.start())
+                t = THROUGH.search(form)
+                names = option_range(m.group(2), t.group(1)) if t else [m.group(2)]
+                for n in names:
                     self.options.setdefault(n, line)
+                if RW.search(form):
+                    for n in names:
+                        self.options.setdefault(f'{n}-rw', line)
+                    self.options.setdefault('--commit', line)
             if m.group(1) == 'setting':
                 self.settings.setdefault(m.group(3), (line, m.group(2)))
             elif m.group(1) == 'word':

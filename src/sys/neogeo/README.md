@@ -50,3 +50,16 @@ In a `neogeo` build (`tests/sys/neogeo/tests.cmake`):
   deterministic framebuffer pixels and hash.
 - `neogeo_kit`: runs a generated `.neo` container image through the `neogeo` binary with `--peek` and
   `--frame-hash 1`.
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |
+| `--aes` | off (MVS) | emulate home AES mode instead of arcade MVS |
+| `--bios FILE` | none | optional 128 KiB System BIOS ROM |
+| `--srom FILE` | none | optional Fix layer S-ROM |
+| `--crom FILE` | none | optional Sprite C-ROM |
+| `--mrom FILE` | none | optional Z80 M1 sound ROM |

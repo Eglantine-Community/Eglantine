@@ -49,6 +49,12 @@ static void statefs_read(int32_t h, const char *what)
 	printf("%s: read %lld, \"%s\"\n", what, (long long)n, b);
 }
 
+static int32_t statefs_save(const char *state)
+{
+	statefs_setenv(CTIL_ENV("LOAD_STATE"), state);
+	return CTIL_N(host_state_save)();
+}
+
 static int32_t statefs_load(const char *state, const char *root)
 {
 	statefs_setenv(CTIL_ENV("LOAD_STATE"), state);
@@ -137,8 +143,7 @@ void CTIL_N(host_test_statefs)(void)
 	memcpy(CTIL_N(mem) + STATEFS_PATH_EA, guest, sizeof guest - 1);
 	h = CTIL_N(host_fs_open)(STATEFS_PATH_EA, (uint32_t)(sizeof guest - 1), 0);
 	printf("opened %s under statefs/a: handle %d, at %lld\n", guest, h, (long long)CTIL_N(host_fs_seek)((uint32_t)h, 4, 0));
-	statefs_setenv(CTIL_ENV("LOAD_STATE"), "statefs/s4.st");
-	printf("saved: %d\n", CTIL_N(host_state_save)());
+	printf("saved: %d\n", statefs_save("statefs/s4.st"));
 	statefs_read(h, "under statefs/a, after the save");
 	printf("loaded under statefs/b: %d\n", statefs_load("statefs/s4.st", "statefs/b"));
 	statefs_read(h, "the handle, reopened under statefs/b");
@@ -168,8 +173,7 @@ void CTIL_N(host_test_statefs)(void)
 		const uint64_t at = UINT64_C(0x2C0001000), later = UINT64_C(0x100000000);
 		CTIL_N(host_wmem_reserve)(34);
 		memset(CTIL_N(wmem) + at, 0x5A, 4096);
-		statefs_setenv(CTIL_ENV("LOAD_STATE"), "statefs/w.st");
-		printf("wide: saved: %d\n", CTIL_N(host_state_save)());
+		printf("wide: saved: %d\n", statefs_save("statefs/w.st"));
 		memset(CTIL_N(wmem) + at, 0x11, 4096);
 		memset(CTIL_N(wmem) + later, 0x22, 4096);
 		printf("wide: loaded: %d\n", statefs_load("statefs/w.st", "statefs/b"));

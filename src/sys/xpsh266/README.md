@@ -67,3 +67,17 @@ These are not described. Each is said when the program reaches it, or counted:
   other inputs read 1.
 - No NMI source: a HLT with IF clear and no SMI pending stops the run, with a message.
 - INIT resets the whole CPU, its MTRRs too (*unverified*: [SDM3] keeps them).
+
+<!-- modes -->
+Modes: `lle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--bios FILE` | none: refused | the flash's contents (Dell's BIOS: the whole 256 KiB, or the update's 232 KiB) |
+| `--hda FILE` .. `--hdd FILE` | none | a hard disk's image, read-only, its writes in its overlay `IMAGE.xov` (`docs/run.md`, "Disks"): `--hda`, `--hdb` primary IDE master/slave, `--hdc`, `--hdd` secondary |
+| `--hda-rw FILE` .. `--hdd-rw FILE` | none | the same, the image written in place: no overlay |
+| `--commit [NAME]` | none | commit the disks' overlays (`IMAGE.xov`) into their images before the run starts: all, or the one `NAME` names |
+| `--cdrom FILE` | none | the CD-ROM's image (an ISO): an ATAPI drive, the secondary channel's master |
+| `--vgabios FILE` | QEMU's `vgabios-stdvga.bin` | the VGA card's option ROM |
+| `-m SIZE` | 64 MiB | the DRAM, one of the board's: 8, 16, 24, 32, 40, 48, 64, 72, 80, 96 or 128 MiB |

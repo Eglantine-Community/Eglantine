@@ -30,3 +30,11 @@ In `tests/sys/sms/tests.cmake`:
 - `sms_dev`: VDP CRAM/VRAM, Mode 4 tile/sprite rendering, Sega mapper banking, SN76489 I/O
 - `sms_low` / `lower_sms_low`: Z80 ROM programming CRAM, Mode 4 tiles, sprites, H-scroll, VBlank IRQ and SN76489 audio
 - `sms_mkrom` / `sms_kit`: end-to-end executable kit check with deterministic frame hash and RAM peek
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

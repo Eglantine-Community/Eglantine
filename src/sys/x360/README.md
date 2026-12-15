@@ -56,3 +56,11 @@ ctest --test-dir build-x360 -R '^(x360_|lower_x360_)' --output-on-failure
 ## References
 
 Cited in `docs/refs.md` under *Xbox 360 (src/sys/x360)* (`[FREE60]`, `[XENIA]`, `[PPCISA]`).
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the display picture every N frames |

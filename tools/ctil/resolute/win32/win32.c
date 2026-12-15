@@ -562,6 +562,18 @@ static FILE *setting_file(const char *setting, const char *path, const char *mod
 	return f;
 }
 
+static FILE *setting_env_file(const char *setting, const char *var, const char *mode, const char *without)
+{
+	const char *path = getenv(var);
+	return path && *path ? setting_file(setting, path, mode, without) : NULL;
+}
+
+static const char *setting_nonempty(const char *var)
+{
+	const char *v = getenv(var);
+	return v && *v ? v : NULL;
+}
+
 static int setting_word(const char *var, const char *word, int *said, const char *with)
 {
 	const char *v = getenv(var);
@@ -2108,9 +2120,9 @@ static int fs_error(int e)
 static const char *fs_root(void)
 {
 	static int made;
-	const char *root = getenv(CTIL_ENV("FS_ROOT"));
+	const char *root = setting_nonempty(CTIL_ENV("FS_ROOT"));
 	char p[4096];
-	if (!root || !*root)
+	if (!root)
 		root = CTIL_NAME "-fs";
 	if (!made) {
 		static const char *const mounts[] = {"/dev_hdd0", "/dev_hdd1", "/dev_usb000", "/dev_bdvd", "/app_home"};
@@ -2135,11 +2147,11 @@ static void fs_flash_said(const char *flash, const char *dir)
 	said = 1;
 	dump = !win32_stat(dir, &st) && ((st.st_mode & _S_IFMT) == _S_IFDIR);
 	if (flash && *flash)
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV("FLASH") "=%s (--flash): %s\n", flash,
+		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "FLASH=%s (--flash): %s\n", flash,
 			dump ? "/dev_flash is this firmware dump, read-only"
 			     : "not a directory, so /dev_flash has no firmware dump: only the HLE's own files of it open");
 	else
-		fprintf(stderr, CTIL_NAME ": /dev_flash: " CTIL_ENV("FLASH") " (--flash) is not set, so its default "
+		fprintf(stderr, CTIL_NAME ": /dev_flash: " CTIL_ENV_PREFIX "FLASH (--flash) is not set, so its default "
 			"FS-ROOT/dev_flash, %s, is in effect: %s\n",
 			dir,
 			dump ? "a firmware dump, read-only"
@@ -2148,17 +2160,17 @@ static void fs_flash_said(const char *flash, const char *dir)
 
 static char *fs_host_path(const char *g, char *buf, size_t size)
 {
-	const char *bdvd = getenv(CTIL_ENV("BDVD")), *home = getenv(CTIL_ENV("APP_HOME"));
+	const char *bdvd = setting_nonempty(CTIL_ENV("BDVD")), *home = setting_nonempty(CTIL_ENV("APP_HOME"));
 	int n;
-	if (bdvd && *bdvd && !strncmp(g, "/dev_bdvd", 9) && (g[9] == 0 || g[9] == '/'))
+	if (bdvd && !strncmp(g, "/dev_bdvd", 9) && (g[9] == 0 || g[9] == '/'))
 		n = snprintf(buf, size, "%s%s", bdvd, g + 9);
-	else if (home && *home && !strncmp(g, "/app_home", 9) && (g[9] == 0 || g[9] == '/'))
+	else if (home && !strncmp(g, "/app_home", 9) && (g[9] == 0 || g[9] == '/'))
 		n = snprintf(buf, size, "%s%s", home, g + 9);
 	else if (!strncmp(g, "/dev_flash", 10) && (g[10] == 0 || g[10] == '/')) {
-		const char *flash = getenv(CTIL_ENV("FLASH"));
+		const char *flash = setting_nonempty(CTIL_ENV("FLASH"));
 		char dir[4096];
-		int d = flash && *flash ? snprintf(dir, sizeof dir, "%s", flash)
-					: snprintf(dir, sizeof dir, "%s/dev_flash", fs_root());
+		int d = flash ? snprintf(dir, sizeof dir, "%s", flash)
+			      : snprintf(dir, sizeof dir, "%s/dev_flash", fs_root());
 		if (d < 0 || (size_t)d >= sizeof dir)
 			return NULL;
 		fs_flash_said(flash, dir);
@@ -2912,9 +2924,8 @@ uint32_t CTIL_N(host_tty_write)(uint32_t ch, uint32_t ea, uint32_t len)
 	uint32_t i;
 	(void)ch;
 	if (!opened) {
-		const char *path = getenv(CTIL_ENV("TTY_OUT"));
 		opened = 1;
-		tty = path && *path ? setting_file("TTY_OUT", path, "ab", "the guest's TTY goes to stdout") : NULL;
+		tty = setting_env_file("TTY_OUT", CTIL_ENV("TTY_OUT"), "ab", "the guest's TTY goes to stdout");
 	}
 	for (i = 0; i < len; i++)
 		putc(*CTIL_N(mem_at)((uint32_t)(ea + i)), tty ? tty : stdout);
@@ -2937,8 +2948,8 @@ void CTIL_N(host_ps1_gpu_record)(uint32_t port, uint32_t w)
 	static FILE *out;
 	static int state; /* 0 not yet opened, 1 open, 2 off */
 	if (state == 0) {
-		const char *path = getenv(CTIL_ENV("PS1_GPU_RECORD"));
-		out = path && *path ? setting_file("PS1_GPU_RECORD", path, "w", "the GPU's words are not recorded") : NULL;
+		out = setting_env_file("PS1_GPU_RECORD", CTIL_ENV("PS1_GPU_RECORD"), "w",
+				       "the GPU's words are not recorded");
 		state = out ? 1 : 2;
 	}
 	if (state == 1) {
@@ -2954,8 +2965,8 @@ void CTIL_N(host_gb_serial_out)(uint32_t b)
 	static FILE *out;
 	static int state; /* 0 not yet opened, 1 open, 2 off */
 	if (state == 0) {
-		const char *path = getenv(CTIL_ENV("GB_SERIAL_OUT"));
-		out = path && *path ? setting_file("GB_SERIAL_OUT", path, "wb", "the link port's bytes are not written") : NULL;
+		out = setting_env_file("GB_SERIAL_OUT", CTIL_ENV("GB_SERIAL_OUT"), "wb",
+				       "the link port's bytes are not written");
 		state = out ? 1 : 2;
 	}
 	if (state == 1) {
@@ -2972,21 +2983,21 @@ static uint32_t rdp_record_from, rdp_record_to;
 
 static void rdp_record_open(void)
 {
-	const char *path = getenv(CTIL_ENV("N64_RDP_RECORD"));
 	const char *frames = getenv(CTIL_ENV("N64_RDP_FRAMES"));
 	unsigned long from = 0, to = 0;
 	if (frames && *frames) {
 		int n = sscanf(frames, "%lu-%lu", &from, &to);
 		if (n < 1) {
 			from = to = 0;
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV("N64_RDP_FRAMES") "=%s is not A-B or A (frame numbers): the "
+			fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "N64_RDP_FRAMES=%s is not A-B or A (frame numbers): the "
 				"frames recorded are 0-0\n", frames);
 		} else if (n < 2)
 			to = from;
 	}
 	rdp_record_from = (uint32_t)from;
 	rdp_record_to = (uint32_t)to;
-	rdp_record = path && *path ? setting_file("N64_RDP_RECORD", path, "w", "the RDP's lists are not recorded") : NULL;
+	rdp_record = setting_env_file("N64_RDP_RECORD", CTIL_ENV("N64_RDP_RECORD"), "w",
+				      "the RDP's lists are not recorded");
 	rdp_record_state = rdp_record ? 1 : 2;
 }
 
@@ -3015,9 +3026,9 @@ static unsigned dump_words, dump_count[4];
 
 int32_t CTIL_N(host_rsx_dump_open)(uint32_t kind, uint64_t id)
 {
-	const char *dir = getenv(CTIL_ENV("RSX_DUMP"));
+	const char *dir = setting_nonempty(CTIL_ENV("RSX_DUMP"));
 	char path[4096];
-	if (!dir || !*dir)
+	if (!dir)
 		return -1;
 	if (kind == 2 || kind > 3)
 		return 0;
@@ -3132,10 +3143,10 @@ static int audio_opened;
 static void audio_open(void)
 {
 	static int said;
-	const char *path = getenv(CTIL_ENV("AUDIO_OUT"));
+	const char *path = setting_nonempty(CTIL_ENV("AUDIO_OUT"));
 	int none = setting_none(CTIL_ENV("AUDIO"), &said, "the audio plays");
 	audio_opened = 1;
-	if (path && *path) {
+	if (path) {
 		audio_out = setting_file("AUDIO_OUT", path, "wb", "the audio is neither written nor played");
 		return;
 	}
@@ -3443,8 +3454,8 @@ static void mem_reset_zero(void)
 
 static const char *state_path(void)
 {
-	const char *p = getenv(CTIL_ENV("LOAD_STATE"));
-	return control_path[0] ? control_path : p && *p ? p : NULL;
+	const char *p = setting_nonempty(CTIL_ENV("LOAD_STATE"));
+	return control_path[0] ? control_path : p;
 }
 
 uint8_t CTIL_N(host_state_given)(void)
@@ -4341,12 +4352,16 @@ int32_t CTIL_N(host_arg_setting)(const char *name, uint32_t i)
 	return _putenv_s(var, CTIL_N(argv)[i + 1]) == 0 ? 0 : -1;
 }
 
-uint8_t CTIL_N(host_setting_given)(const char *name)
+static const char *host_setting_val(const char *name)
 {
 	char var[256];
-	const char *v;
 	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	v = getenv(var);
+	return getenv(var);
+}
+
+uint8_t CTIL_N(host_setting_given)(const char *name)
+{
+	const char *v = host_setting_val(name);
 	return v != NULL && *v != 0;
 }
 
@@ -4423,10 +4438,7 @@ int32_t CTIL_N(host_setting_fresh_dir)(const char *name)
 
 int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
 {
-	char var[256];
-	const char *v;
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	v = getenv(var);
+	const char *v = host_setting_val(name);
 	if (v == NULL || *v == 0)
 		return -2;
 	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;

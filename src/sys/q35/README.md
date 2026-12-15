@@ -61,7 +61,9 @@ Modes: `lle` (`-DXSPE_MODE`).
 |---|---|---|
 | `--bios FILE` | none: refused | the BIOS image (SeaBIOS's `bios-256k.bin`), at the top of 4 GiB and its last 128 KiB below 1 MiB |
 | `--ovmf CODE VARS` | none | OVMF's code, at the top of 4 GiB as `--bios`, and its variable store, a flash below it |
-| `--hda FILE` .. `--hdz FILE` | none | a hard disk's image, raw or Android sparse, its writes in an overlay for the run |
+| `--hda FILE` .. `--hdz FILE` | none | a hard disk's image, raw or Android sparse, its writes in its overlay `IMAGE.xov` (`docs/run.md`, "Disks") |
+| `--hda-rw FILE` .. `--hdz-rw FILE` | none | the same, the image written in place: no overlay |
+| `--commit [NAME]` | none | commit the disks' overlays (`IMAGE.xov`) into their images before the run starts: all, or the one `NAME` names |
 | `--cdrom FILE` | IMAGE, else none | the CD-ROM's image (an ISO): the ATAPI drive on AHCI port 2 |
 | `--vgabios FILE` | QEMU's `vgabios-stdvga.bin` | the std VGA's option ROM |
 | `-m SIZE` | 128 MiB | the RAM, 16 MiB to 126 GiB (MiB, or a M, G or T suffix): below 4 GiB up to 2816 MiB, else 2 GiB below 4 GiB and the rest from 4 GiB, as QEMU 11.1.2's q35 splits it |

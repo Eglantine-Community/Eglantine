@@ -19,3 +19,11 @@ In `tests/sys/mc10/tests.cmake`:
 - `mc10_dev`: MC6803 internal RAM & timer OCF IRQ, `BFFFh` VDG/sound latch, MC6847 SG4/CG6/RG6 rendering
 - `mc10_low` / `lower_mc10_low`: MC6803 program using `LDD`/`STD`/`MUL`/`ABX`, drawing MC6847 graphics, toggling 1-bit audio and servicing MC6803 Output Compare (`FFF4h`) timer IRQs
 - `mc10_mkrom` / `mc10_kit`: end-to-end executable kit run verifying deterministic 256×192 frame hash and internal RAM peek
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

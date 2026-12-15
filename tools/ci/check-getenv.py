@@ -39,13 +39,14 @@ ALLOWED = re.compile(
     r'TMPDIR|TEMP|TMP|PATH|PATHEXT|SHELL|USER|USERNAME|LOGNAME|LANG|LC_[A-Z]+|TERM|'
     r'XDG_[A-Z_]+|DISPLAY|WAYLAND_DISPLAY|WAYLAND_SOCKET|'
     r'VK_DRIVER_FILES|VK_ICD_FILENAMES|VK_LAYER_PATH|VK_ADD_LAYER_PATH|VULKAN_SDK|'
+    r'SDL_ORIENTATIONS|'
     r'CCACHE_DIR|CPM_SOURCE_CACHE|CPM_DONT_UPDATE_MODULE_PATH|CMAKE_BUILD_PARALLEL_LEVEL|'
     r'CLAUDE_PROJECT_DIR)$'
 )
 
 NOT_READS = re.compile(
-    r'^(src/os/win32/dll/|tools/xcc/libc/|tests/xcc/|cmake/cpmutil/|src/os/orbis/gen/nids\.lisp$|'
-    r'tools/ci/check-getenv\.py$|tools/ci/test-check-getenv\.py$)'
+    r'^(src/os/win32/dll/|tools/xcc/libc/|tests/xcc/|tests/win32/w9xtest\.c$|cmake/cpmutil/|'
+    r'src/os/orbis/gen/nids\.lisp$|tools/ci/check-getenv\.py$|tools/ci/test-check-getenv\.py$)'
 )
 
 LEFT = 'tools/ci/getenv-left.txt'

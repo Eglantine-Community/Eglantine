@@ -51,3 +51,15 @@ In a `c64` build (`tests/sys/c64/tests.cmake`):
   raster IRQ handler at `$FFFE/$FFFF` that changes `$D020` mid-frame for a raster split and counts IRQs,
   and verifies deterministic screen pixels and frame hash.
 - `c64_kit`: runs a generated `.prg` file through the `c64` binary and checks `--peek` and `--frame-hash 1`.
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |
+| `--entry ADDR` | 0: auto from SYS or load address | override PRG start address in decimal |
+| `--basic FILE` | none | optional 8 KiB BASIC ROM |
+| `--kernal FILE` | none | optional 8 KiB KERNAL ROM |
+| `--chargen FILE` | none | optional 4 KiB Character ROM |

@@ -45,3 +45,12 @@ GO=1) is cleanly refused by name until the JRISC ISA is added.
 
 - Local Boot ROM (`--boot-rom`) and cartridge/ABS images (local only; never committed).
 - Tests generate synthetic MC68000 programs at test time (`tests/sys/jaguar/`).
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the 320x240 display every N frames |
+| `--boot-rom FILE` | none | optional 128 KiB Jaguar Boot ROM ($E00000) |

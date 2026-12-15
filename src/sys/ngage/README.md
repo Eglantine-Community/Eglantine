@@ -34,3 +34,11 @@ cmake -B build-ngage -G Ninja -DXSPE_MACHINE=ngage -DXSPE_ENABLE_TESTING=ON
 cmake --build build-ngage --target kit.ngage.arm7tdmi.hle
 ctest --test-dir build-ngage -R '^(ngage_.*|lower_ngage_.*)$' --output-on-failure
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the 176x208 LCD every N frames |

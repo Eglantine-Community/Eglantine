@@ -40,3 +40,11 @@ the unified IA-32 system-level CPU in `src/isa/x86/ia32` (`XSPE_I386_BUS`, `XSPE
   `INT 90h`, Layer 0 + Layer 1 + Sprite rendering, and verifies deterministic frame hash and pixels.
 - `towns_mkimg`, `towns_kit_exp`, `towns_kit_elf`: builds both a Phar Lap `MP` `.exp` and an
   IA-32 `ELF32` executable and runs them end-to-end through `kit.towns.i486.hle`.
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the 320x240 display every N frames |

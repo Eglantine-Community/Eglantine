@@ -22,3 +22,11 @@ cmake -B build -DXSPE_MACHINE=dkong -DXSPE_ENABLE_TESTING=ON
 ninja -C build
 ctest --test-dir build -R "^(dkong_|lower_dkong_)"
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

@@ -6,6 +6,9 @@ A Gen9 (GDK) title is a native x86-64 PE32+ executable that imports the console'
 interpreter and answers the DLLs' functions with HLE. Build: `-DXSPE_MACHINE=xsx` (mode `hle`).
 Run: `build-xsx/kit.xsx.x86.hle --no-gpu IMAGE.exe`.
 
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
 ## What is there
 
 | File | What |

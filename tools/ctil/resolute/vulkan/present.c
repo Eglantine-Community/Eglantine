@@ -468,18 +468,20 @@ static int make_upload(void)
 		why = "the driver's maximum allocation size";
 	}
 	/* KIT_VK_UPLOAD_CHUNK=<MB>: chunks of at most that many megabytes (a power of two; for tests) */
-	if (getenv(CTIL_ENV("VK_UPLOAD_CHUNK"))) {
+	{
 		const char *given = getenv(CTIL_ENV("VK_UPLOAD_CHUNK"));
-		char *end;
-		unsigned long mb = strtoul(given, &end, 10);
-		if (end == given || *end || mb == 0)
-			fprintf(stderr, "present: " CTIL_ENV("VK_UPLOAD_CHUNK") "=%s is not a number of megabytes from 1: the "
-				"chunks stay %llu MB\n", given, (unsigned long long)(chunk >> 20));
-		else {
-			while (chunk > UPLOAD_SIZE / UPLOAD_CHUNKS && (chunk >> 20) > mb)
-				chunk >>= 1;
-			if (chunk < UPLOAD_SIZE)
-				why = "KIT_VK_UPLOAD_CHUNK";
+		if (given) {
+			char *end;
+			unsigned long mb = strtoul(given, &end, 10);
+			if (end == given || *end || mb == 0)
+				fprintf(stderr, "present: KIT_VK_UPLOAD_CHUNK=%s is not a number of megabytes from 1: the "
+					"chunks stay %llu MB\n", given, (unsigned long long)(chunk >> 20));
+			else {
+				while (chunk > UPLOAD_SIZE / UPLOAD_CHUNKS && (chunk >> 20) > mb)
+					chunk >>= 1;
+				if (chunk < UPLOAD_SIZE)
+					why = "KIT_VK_UPLOAD_CHUNK";
+			}
 		}
 	}
 	memset(&bi, 0, sizeof bi);
@@ -487,6 +489,8 @@ static int make_upload(void)
 	bi.size = chunk;
 	bi.usage = usage;
 	vkGetPhysicalDeviceMemoryProperties(P.pd, &mp);
+	const char *up_host_env = getenv(CTIL_ENV("VK_UPLOAD_HOST"));
+	int up_host_off = up_host_env && strcmp(up_host_env, "0") != 0;
 	/* device memory the host writes (mode 16): a DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT type on a heap of
 	   16 x UPLOAD_SIZE or more, so the buffer is at most a sixteenth of it (a 256 MB BAR without resizable BAR
 	   is not taken) */
@@ -495,7 +499,7 @@ static int make_upload(void)
 		vkDestroyBuffer(P.dev, probe, NULL);
 		host_t = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 		t = memory_type(req.memoryTypeBits, bar);
-		if (getenv(CTIL_ENV("VK_UPLOAD_HOST")) && strcmp(getenv(CTIL_ENV("VK_UPLOAD_HOST")), "0") != 0)
+		if (up_host_off)
 			local_why = CTIL_ENV("VK_UPLOAD_HOST");
 		else if (t < 0)
 			local_why = "no DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT memory type";
@@ -551,8 +555,7 @@ static int make_upload(void)
 			local ? local : (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
 		P.up_cached = (ut >= 0 && (mp.memoryTypes[ut].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ? 1u : 0u;
 		bt = memory_type(ureq.memoryTypeBits, bar);
-		P.vram_visible = (bt >= 0 &&
-			!(getenv(CTIL_ENV("VK_UPLOAD_HOST")) && strcmp(getenv(CTIL_ENV("VK_UPLOAD_HOST")), "0") != 0) &&
+		P.vram_visible = (bt >= 0 && !up_host_off &&
 			mp.memoryHeaps[mp.memoryTypes[bt].heapIndex].size >= 16ull * UPLOAD_SIZE) ? 1u : 0u;
 	}
 	if (P.up_want_local) {
@@ -1775,10 +1778,12 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 		for (i = 0; i < n && next < 8; i++)
 			exts[next++] = se[i];
 		P.window = 1;
-		if (getenv(CTIL_ENV("PRESENT_DUMP")))
-			fprintf(stderr, "present: --dump-frames (" CTIL_ENV("PRESENT_DUMP") "=%s) writes the frames of a headless "
-				"run, and this one shows them in a window: none is written (give --headless)\n",
-				getenv(CTIL_ENV("PRESENT_DUMP")));
+		{
+			const char *dump = getenv(CTIL_ENV("PRESENT_DUMP"));
+			if (dump)
+				fprintf(stderr, "present: --dump-frames (" CTIL_ENV("PRESENT_DUMP") "=%s) writes the frames of a headless "
+					"run, and this one shows them in a window: none is written (give --headless)\n", dump);
+		}
 	}
 #else
 	if (kind == 1) {
@@ -1904,9 +1909,10 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 	P.open = 1;
 	CTIL_N(vk_retire_sampler_fn) = retire_or_destroy_sampler;
 	CTIL_N(vk_retire_image_view_fn) = retire_or_destroy_image_view;
-	P.sync_wb = (getenv(CTIL_ENV("VK_SYNC_WRITEBACK")) && strcmp(getenv(CTIL_ENV("VK_SYNC_WRITEBACK")), "0") != 0)
-			    ? 1u
-			    : 0u;
+	{
+		const char *wb = getenv(CTIL_ENV("VK_SYNC_WRITEBACK"));
+		P.sync_wb = (wb && strcmp(wb, "0") != 0) ? 1u : 0u;
+	}
 	return 0;
 }
 

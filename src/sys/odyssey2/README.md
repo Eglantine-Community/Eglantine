@@ -20,3 +20,11 @@ cmake -B build -DXSPE_MACHINE=odyssey2 -DXSPE_ENABLE_TESTING=ON
 ninja -C build
 ctest --test-dir build -R "^(odyssey2_|lower_odyssey2_)"
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

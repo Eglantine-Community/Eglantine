@@ -48,3 +48,6 @@ In a `wii` build (`tests/sys/wii/tests.cmake`):
   and IOS IPC via `--peek 0x10200000`, and checking identical frame hashes between interpreted and recompiled runs).
 
 Sources: `[DOLPHIN]` (`docs/refs.md`).
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).

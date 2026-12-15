@@ -160,3 +160,13 @@ Under (B) the HLE is where Wine's PE side calls its Unix side:
    such files. Not done: it touches the xsx agent's files (xmem.lisp, xgr.lisp).
 6. Rebase on main: main's tools/winspec rewrote every dll/*.lisp stub section; keep the forms above
    `;;; STUBS` and run `python3 -I tools/winspec/winspec.py --wine ~/wine --out src/os/win32/dll`.
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--args TEXT` | none | the program's command line after its name, as one argument |
+| `--dll-dir DIRS` | none | directories of real PE32+ DLLs (split by `:`) that take the place of the virtual DLLs of their names |
+| `--dll-override NAMES` | all | the DLLs `--dll-dir` overrides: `all` or file names split by `,` (`kernel32.dll,ucrtbase.dll`) |

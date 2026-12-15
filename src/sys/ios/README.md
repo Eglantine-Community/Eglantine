@@ -51,3 +51,11 @@ the shared ISA-parametric Darwin/XNU OS/HLE layer ([src/os/darwin](../../os/darw
 
 - Local decrypted ARM64 Mach-O executables or raw AArch64 binaries (local only; never committed).
 - Tests generate synthetic ARM64 Mach-O executables at test time (`tests/sys/ios/`).
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the 320x240 display every N frames |

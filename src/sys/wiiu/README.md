@@ -44,3 +44,11 @@ cmake -B build-wiiu -G Ninja -DXSPE_MACHINE=wiiu -DXSPE_ENABLE_TESTING=ON
 cmake --build build-wiiu --target kit.wiiu.espresso.hle
 ctest --test-dir build-wiiu -R '^(wiiu_.*|lower_wiiu_.*)$' --output-on-failure
 ```
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the TV picture every N frames |

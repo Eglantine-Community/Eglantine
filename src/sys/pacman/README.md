@@ -19,3 +19,11 @@ In `tests/sys/pacman/tests.cmake`:
 - `pacman_dev`: hardware VRAM mapping, 2-bpp tile & 16×16 sprite rendering, colour PROM decoding, WSG register routing, IM 2 vector latch
 - `pacman_low` / `lower_pacman_low`: Z80 program writing tiles, sprites, Namco WSG melody, and servicing IM 2 VBlank IRQs
 - `pacman_mkrom` / `pacman_kit`: end-to-end executable kit run checking deterministic 224×288 frame hash and Work RAM peek
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |

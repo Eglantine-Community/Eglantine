@@ -55,3 +55,14 @@ In a `dc` build (`tests/sys/dc/tests.cmake`):
   and frame hash.
 - `dc_kit`: runs a generated `1ST_READ.BIN` and ELF32 through the `dc` binary and checks `--peek`
   and `--frame-hash 1`.
+
+<!-- modes -->
+Modes: `hle` (`-DXSPE_MODE`).
+
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--frame-hash N` | 0: never | print a hash of the screen every N frames |
+| `--cpi N` | 1 | SH-4 cycles per instruction, 1 to 64 |
+| `--bios FILE` | none | optional 2 MiB Boot ROM |
+| `--flash FILE` | none | optional 128 KiB Flash ROM |
