@@ -61,6 +61,31 @@ On Intel driver 101.9175 (Arc A770) float cases agree 10/10; the only difference
 integers, which is undefined for these instructions in SPIR-V. `EDEN_NX2_NO_CLAMP_WORKAROUND=1`
 disables the rewrite at translation time so the emitted shader can be diffed against the default.
 
+## Debug knob bits
+
+`debug_knobs` is a 16-bit mask (Debug tab, or `debug_knobs` over MCP). Each bit flips the switch whose
+`EDEN_NX2_*` variable sets it at start, so a change can be A/B'd without a relaunch. The live bits:
+
+| bit | switch | what it does |
+| --- | --- | --- |
+| 3 | `EDEN_NX2_INLINE_DEFER` | invalidate the caches one at a time |
+| 5 | `EDEN_NX2_FLUSH_DRAWS` | submit to the host GPU every 32 draws while set; also arms the stall diagnostics |
+| 6 | `EDEN_NX2_FLUSH_DRAWS` | the same at 512 draws (bit 5 wins if both are set) |
+| 9 | `EDEN_NX2_BACK_WAIT` | at a present, wait for the back thread to finish the frame's commands rather than this frame's fence |
+| 10 | `EDEN_NX2_HOST_IMPORT` | 64 KiB native uniform banks read the guest's pages in place, no copy |
+| 11 | `EDEN_NX2_NAN_SAFE_MIN_MAX` | saturate/clamp/FMNMX ignore a NaN operand as the guest GPU does (on unless the variable is 0) |
+| 12 | `FreshBuffers` | re-upload every bound range the GPU has not written, past the memo and host import (slow; for stale-data bugs) |
+| 13 | `EDEN_NX2_TERRAIN_TRACE` | bounded emulated-GPU terrain resource history; inert on VTX-HLE |
+| 14 | `EDEN_NX2_SKIP_MKW_MOVIE_UPLOAD` | skip publishing 640x360 NV12 movie frames on emulated Vulkan |
+
+Bits 0-2, 4, 7 and 8 are free: their switches were removed. Bit 5 is the only one that turns on two
+things at once.
+
+Setting a bit from the configuration (per game, because that is where `debug_knobs` is read) needs
+`debug_knobs\use_global=false`, `debug_knobs\default=false` and `debug_knobs=<mask>` in
+`config/custom/<title id>.ini`; without both flags the value is reset to its default and the bit does
+nothing. Over MCP, `debug_knobs set [5]` applies live.
+
 ## Limits
 
 - Vulkan only for `capture_frame`, `reject_shaders` and `read_gpu_memory`: the drain point is in

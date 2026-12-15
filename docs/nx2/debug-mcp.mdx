@@ -153,3 +153,61 @@ Conditional rendering on the host can still suppress it. The intake file is capp
 :::note[Backend and counters]
 Frame dumps and `read_gpu_memory` require Vulkan. `capture_frame`, `reject_shaders`, and GPU-memory reads are handled at the Vulkan frame drain point. `status` FPS and injected input progress count Switch 2 presented frames, not elapsed wall-clock frames.
 :::
+
+## Stall diagnostics
+
+The completion thread can wait on a submission with no driver error to explain it. Enable **debug
+knob 5** (Debug tab, or `debug_knobs` over MCP) and it logs, every two seconds, the flight it is
+waiting on with the timeline value it wants, the semaphore's counter value and the semaphore handle,
+plus a warning when the head flight was never submitted at all. Off by default: multi-second waits
+are normal during cold shader compiles.
+
+Note that bit 5 is shared with `FlushDraws32` (see below), so a "knob 5" run also submits every 32
+draws: it is two changes, not one. Diagnostics for a wedge are therefore best read by comparing
+runs that differ in nothing else, or by arming the bit live over MCP at the moment of interest.
+
+`vk_batch` timeline events (`EDEN_NX2_NVN_TIMELINE=1`) carry each submission's signal semaphore
+handle and values, so a stalled wait can be matched to the submission that carries its value. Each
+queue keeps its own timeline, so matching by value alone picks the wrong queue.
+
+## Driver clamp workaround
+
+The translator rewrites `OpFClamp`/`OpUClamp`/`OpSClamp` into min/max pairs on Intel's Windows driver
+(`has_broken_spirv_clamp`). Whether that is still needed is measurable rather than assumed:
+`EDEN_NX2_CLAMP_PROBE=1` runs one compute dispatch when the replay starts, evaluates both spellings
+on 22 raw-bit cases (NaN value/lo/hi, +/-Inf, -0.0, out of range, `lo > hi`, unsigned and signed) and
+logs every difference.
+
+On Intel driver 101.9175 (Arc A770) float cases agree 10/10; the only differences are `lo > hi` for
+integers, which is undefined for these instructions in SPIR-V. `EDEN_NX2_NO_CLAMP_WORKAROUND=1`
+disables the rewrite at translation time so the emitted shader can be diffed against the default.
+
+If a title runs in slow motion below 60 fps despite the built-in "Real-time speed" patch being on,
+read the graphics path line in the log first: the delta that patch feeds the game is written by the
+VTX-HLE present path as well as the emulated one (see [built-in patches](./patches)).
+
+## Debug knob bits
+
+`debug_knobs` is a 16-bit mask (Debug tab, or `debug_knobs` over MCP). Each bit flips the switch whose
+`EDEN_NX2_*` variable sets it at start, so a change can be A/B'd without a relaunch. The live bits:
+
+| bit | switch | what it does |
+| --- | --- | --- |
+| 3 | `EDEN_NX2_INLINE_DEFER` | invalidate the caches one at a time |
+| 5 | `EDEN_NX2_FLUSH_DRAWS` | submit to the host GPU every 32 draws while set; also arms the stall diagnostics |
+| 6 | `EDEN_NX2_FLUSH_DRAWS` | the same at 512 draws (bit 5 wins if both are set) |
+| 9 | `EDEN_NX2_BACK_WAIT` | at a present, wait for the back thread to finish the frame's commands rather than this frame's fence |
+| 10 | `EDEN_NX2_HOST_IMPORT` | 64 KiB native uniform banks read the guest's pages in place, no copy |
+| 11 | `EDEN_NX2_NAN_SAFE_MIN_MAX` | saturate/clamp/FMNMX ignore a NaN operand as the guest GPU does (on unless the variable is 0) |
+| 12 | `FreshBuffers` | re-upload every bound range the GPU has not written, past the memo and host import (slow; for stale-data bugs) |
+| 13 | `EDEN_NX2_TERRAIN_TRACE` | bounded emulated-GPU terrain resource history; inert on VTX-HLE |
+| 14 | `EDEN_NX2_SKIP_MKW_MOVIE_UPLOAD` | skip publishing 640x360 NV12 movie frames on emulated Vulkan |
+
+Bits 0-2, 4, 7 and 8 are free: their switches were removed. Bit 5 is the only one that turns on two
+things at once.
+
+Setting a bit from the configuration (per game, because that is where `debug_knobs` is read) needs
+`debug_knobs\use_global=false`, `debug_knobs\default=false` and `debug_knobs=<mask>` in
+`config/custom/<title id>.ini`; without both flags the value is reset to its default and the bit does
+nothing. Over MCP, `debug_knobs set [5]` applies live.
+
