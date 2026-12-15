@@ -193,7 +193,7 @@
               (scci (vk-alloc *a* VkSwapchainCreateInfoKHR))
               (scout (vk-alloc *a* VkSwapchainKHR))
               (scimg (vk-alloc *a* "uint32_t"))
-              (pi (vk-alloc *a* VkPresentInfoKHR))
+              (present (vk-alloc *a* VkPresentInfoKHR))
               (pid (vk-alloc *a* VkPresentIdKHR))
               (pidv (vk-alloc *a* "uint64_t")))
           (vk-set *a* VkQueryPoolCreateInfo qpci :query-type 2 :query-count 4)
@@ -227,8 +227,8 @@
               (let ((i1 (vk-read *a* "uint32_t" scimg)))
                 (vk-set *a* "uint64_t" pidv 7)
                 (vk-set *a* VkPresentIdKHR pid :swapchain-count 1 :p-present-ids pidv)
-                (vk-set *a* VkPresentInfoKHR pi :p-next pid :swapchain-count 1 :p-swapchains scout :p-image-indices scimg)
-                (vk/queue-present-khr *m* (vk-read *a* VkQueue q-out) pi)
+                (vk-set *a* VkPresentInfoKHR present :p-next pid :swapchain-count 1 :p-swapchains scout :p-image-indices scimg)
+                (vk/queue-present-khr *m* (vk-read *a* VkQueue q-out) present)
                 (format t "tpl-view ~X pdata ~X acq ~D,~D wait-present ~D~%"
                         (gfx-ref (vkm-gfx *m*) descriptor 2 view)
                         (vk-read *a* "uint64_t" pdval) i0 i1
