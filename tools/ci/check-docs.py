@@ -93,6 +93,13 @@ OTHER_OPTIONS = {
     '--disassemble': 'llvm-mc',
     '--cpu-caches': 'the aether64 emulator',
     '--base-build': 'tools/ci/affected-tests.py',
+    '--local-cache': 'tools/ci/run-tests.py',
+    '--accept': 'tools/ci/run-tests.py',
+    '--dry-run': 'tools/ci/run-tests.py',
+    '--wrap': 'tools/ci/run-tests.py',
+    '--timeout': 'tools/ci/run-tests.py and ctest',
+    '--tests-from-file': 'ctest',
+    '--rerun-failed': 'ctest',
 }
 
 FENCE = re.compile(r'^\s*(```|~~~)')
