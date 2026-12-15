@@ -3,6 +3,7 @@
 ## Index
 
 * [Game content](#game-content)
+* [Running tests](#running-tests)
 * [Golden tests](#golden-tests)
   * [Accepting new output](#accepting-new-output)
 * [The ECL oracle](#the-ecl-oracle)
@@ -16,8 +17,8 @@
 
 The tests are configured only in a tree given `-DXSPE_ENABLE_TESTING=ON`: a new tree takes OFF, so a
 user's build makes no test target and registers no test (configure says so once). A tree configured before
-the option existed keeps its tests (ON), and says why. In a tree with the tests,
-`ctest --test-dir build` runs everything; nothing needs ECL. `tests/`
+the option existed keeps its tests (ON), and says why. A run names the tests it runs ([Running
+tests](#running-tests)); nothing needs ECL. `tests/`
 mirrors `src/`: `tests/isa/<isa>`, `tests/sys/ps3/{lv2,loader,auto}`,
 `tests/isel`, `tests/rec`, `tests/present`, `tests/core`; `tests/lower`
 lowers the areas to C, `tests/reader`, `tests/eval` and `tests/reject`
@@ -45,6 +46,33 @@ cannot distribute them.
   a game to reproduce a bug stays outside the tree (a local directory or
   the build tree), and the committed test reproduces the behaviour with a
   program of its own.
+
+## Running tests
+
+`tools/ci/run-tests.py` builds and runs the tests a selection names, and no others. It is Python 3 and calls
+cmake, ctest, ninja and git with no shell, so it is the same command on Linux, the BSDs, macOS and Windows:
+
+```sh
+tools/ci/run-tests.py --build build origin/main..HEAD     # the tests the change reaches (affected-tests.py)
+tools/ci/run-tests.py --build build -R '^isel_spua64$'    # by name (ctest -R)
+tools/ci/run-tests.py --build build -L golden             # by label (ctest -L)
+tools/ci/run-tests.py --build build vk_bans isel_tile     # these tests
+tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens, then check them
+```
+
+* A selection is required: there is no form that runs the whole suite.
+* It builds only the targets the selected tests read (the map of [The tests a change
+  reaches](#the-tests-a-change-reaches)); a test whose read it cannot place builds the whole tree, and says so.
+* It refuses a tree whose ctil run cache or plan-search cache is the tree's own: a test that runs ctil again on
+  inputs another tree has run already costs minutes. Configure with `-C cmake/dev-cache.cmake`, or give
+  `--local-cache`.
+* `--accept` configures `-DXSPE_ACCEPT=ON`, runs the selection, configures back to `OFF` (also when the run stops),
+  lists the files the run wrote, and runs the selection again as the check.
+* `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD (a machine
+  lock); `-j` and `--timeout` go to the build and ctest.
+
+Exit 0 when each selected test passed, 1 when one did not, 2 when refused. `ci_run_tests` runs it on a
+throwaway project.
 
 ## Golden tests
 

@@ -1572,6 +1572,12 @@ if(Python3_Interpreter_FOUND)
     endif()
     add_test(NAME ci_affected_tests COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-affected-tests.py
         ${CMAKE_COMMAND} ${xspe_ci_ninja})
+    # one command that builds and runs the tests a selection names and no others (tools/ci/run-tests.py), on a
+    # throwaway project with this build's CMake and Ninja
+    if(xspe_ci_ninja)
+        add_test(NAME ci_run_tests COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-run-tests.py
+            ${CMAKE_COMMAND} ${xspe_ci_ninja})
+    endif()
     # the documentation held to the checkout (tools/ci/check-docs.py): each option and setting the binary's
     # declarations have is in docs/run.md and back, the modes, links, indexes; then the check itself on small
     # trees; then the build's own binary, each option and setting its --help lists
