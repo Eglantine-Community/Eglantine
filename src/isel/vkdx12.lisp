@@ -60,29 +60,19 @@
 
 ;;; ---- 2. Derived core:gfx state synchronization (defvk -> core:gfx -> DX12) ----
 
-(defmacro define-vk->dx12-copy-gfx ()
-  "Generate static-Lisp copy of core:gfx from guest vk-model, converting VkFormat fields via vk->dx12-format."
-  (let ((fmt-fields '(("COLOR-TARGET" "FORMAT")
-                      ("DEPTH-TARGET" "FORMAT")
-                      ("DEPTH-TARGET" "STENCIL-FORMAT")
-                      ("VERTEX-ATTRIBUTE" "FORMAT"))))
-    `(defun vk->dx12-copy-gfx (src dst)
-       (declare (type core:gfx src dst))
-       ,@(mapcar (lambda (f)
-                   (let* ((acc (core::gfx-sym 'gfx (core::gff-slot f)))
-                          (is-fmt (member (list (symbol-name (core::gff-group f))
-                                                (symbol-name (core::gff-name f)))
-                                          fmt-fields :test #'equal)))
-                     (if (and (core::gff-index f) (not (core::gff-count f)))
-                         `(dotimes (i ,(core::gff-index f))
-                            (setf (aref (,acc dst) i)
-                                  ,(if is-fmt `(vk->dx12-format (aref (,acc src) i)) `(aref (,acc src) i))))
-                         `(setf (,acc dst)
-                                ,(if is-fmt `(vk->dx12-format (,acc src)) `(,acc src))))))
-                 core::*gfx-fields*)
-       0)))
-
-(define-vk->dx12-copy-gfx)
+(defun vk->dx12-copy-gfx (src dst)
+  "Copy core:gfx state SRC into DST, converting VkFormat fields via vk->dx12-format."
+  (declare (type core:gfx src dst))
+  (present:present-copy-gfx dst src)
+  (dotimes (i 8)
+    (setf (core:gfx-ref dst color-target i format)
+          (vk->dx12-format (core:gfx-ref src color-target i format))))
+  (setf (core:gfx-depth-target-format dst) (vk->dx12-format (core:gfx-depth-target-format src))
+        (core:gfx-depth-target-stencil-format dst) (vk->dx12-format (core:gfx-depth-target-stencil-format src)))
+  (dotimes (i 32)
+    (setf (core:gfx-ref dst vertex-attribute i format)
+          (vk->dx12-format (core:gfx-ref src vertex-attribute i format))))
+  0)
 
 ;;; ---- 3. Derived state-change lowering from isa.vk writes -> isa.dx12 plan ----
 
@@ -210,16 +200,16 @@
           (present:present-pipeline dg)
           (setf (vx-pso-dirty s) 0))
         (present:present-pass dg)
-        (if (= (core:gfx-draw-kind vg) (core:gfx-code draw-kind direct))
-            (present:present-draw dg
-                                  (core:gfx-draw-count vg) (core:gfx-draw-instances vg)
-                                  (core:gfx-draw-first vg) (core:gfx-draw-first-instance vg)
-                                  0 0 0 0)
-            (present:present-draw dg
-                                  0 (core:gfx-draw-instances vg)
-                                  0 (core:gfx-draw-first-instance vg)
-                                  1 (core:gfx-draw-count vg)
-                                  (core:gfx-draw-first vg) (core:gfx-draw-vertex-offset vg)))))
+        (let ((direct (= (core:gfx-draw-kind vg) (core:gfx-code draw-kind direct))))
+          (present:present-draw dg
+                                (if direct (core:gfx-draw-count vg) 0)
+                                (core:gfx-draw-instances vg)
+                                (if direct (core:gfx-draw-first vg) 0)
+                                (core:gfx-draw-first-instance vg)
+                                (if direct 0 1)
+                                (if direct 0 (core:gfx-draw-count vg))
+                                (if direct 0 (core:gfx-draw-first vg))
+                                (if direct 0 (core:gfx-draw-vertex-offset vg))))))
     0))
 
 (defun vkdx12-step (vk-cmd-id)
@@ -292,50 +282,50 @@
                           (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_COMMON")))
                 (uoff (present:present-upload 256 256)))
             (declare (type u64 pso uav-buf) (type u32 uoff))
-            (when (or (= pso 0) (= uav-buf 0))
-              (when (/= pso 0) (isa.dx12:host-dx12-release pso))
-              (when (/= uav-buf 0) (isa.dx12:host-dx12-release uav-buf))
-              (isa.dx12:host-dx12-release rs)
-              (return-from vkdx12-dispatch-uav 0))
-            (present:present-put32 uoff w0)
-            (present:present-put32 (wrap 32 (+ uoff 4)) w1)
-            (present:present-put32 (wrap 32 (+ uoff 8)) 0)
-            (present:present-put32 (wrap 32 (+ uoff 12)) 0)
-            (isa.dx12:host-dx12-cmd-copy-buffer-region
-             cmd uav-buf 0 (present:host-dx12p-upload-buffer 0) uoff 256)
-            (isa.dx12:host-dx12-cmd-resource-barrier-transition
-             cmd uav-buf
-             (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_COPY_DEST")
-             (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_UNORDERED_ACCESS")
-             #xFFFFFFFF)
-            (isa.dx12:host-dx12-cmd-set-compute-root-signature cmd rs)
-            (isa.dx12:host-dx12-cmd-set-pipeline-state cmd pso)
-            (isa.dx12:host-dx12-cmd-set-compute-root-unordered-access-view
-             cmd 0 (isa.dx12:host-dx12-resource-gpu-virtual-address uav-buf))
-            (isa.dx12:host-dx12-cmd-dispatch cmd 1 1 1)
-            (isa.dx12:host-dx12-cmd-resource-barrier-uav cmd uav-buf)
-            (isa.dx12:host-dx12-cmd-resource-barrier-transition
-             cmd uav-buf
-             (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_UNORDERED_ACCESS")
-             (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_COPY_SOURCE")
-             #xFFFFFFFF)
-            (present:present-target-use out-img 3) ; COPY_DEST
-            (let ((dst-loc (isa.dx12:dx12-alloc ar "Dx12TextureCopyLoc"))
-                  (src-loc (isa.dx12:dx12-alloc ar "Dx12TextureCopyLoc")))
-              (isa.dx12:dx12-set ar "Dx12TextureCopyLoc" dst-loc
-                                 :resource (present:present-target-handle out-img)
-                                 :is-footprint 0
-                                 :subresource-index 0)
-              (isa.dx12:dx12-set ar "Dx12TextureCopyLoc" src-loc
-                                 :resource uav-buf
-                                 :is-footprint 1
-                                 :offset 0
-                                 :format (isa.dx12:dx12-value "DXGI_FORMAT_R8G8B8A8_UNORM")
-                                 :width 4 :height 1 :depth 1 :row-pitch 256)
-              (isa.dx12:host-dx12-cmd-copy-texture-region cmd dst-loc 0 0 0 src-loc 0))
-            (present:present-target-use out-img 0) ; RENDER_TARGET
-            (present:present-frame-end p out-img)
-            (isa.dx12:host-dx12-release pso)
-            (isa.dx12:host-dx12-release uav-buf)
-            (isa.dx12:host-dx12-release rs)
-            1))))))
+            (flet ((release-all ()
+                     (when (/= pso 0) (isa.dx12:host-dx12-release pso))
+                     (when (/= uav-buf 0) (isa.dx12:host-dx12-release uav-buf))
+                     (isa.dx12:host-dx12-release rs)))
+              (when (or (= pso 0) (= uav-buf 0))
+                (release-all)
+                (return-from vkdx12-dispatch-uav 0))
+              (present:present-put32 uoff w0)
+              (present:present-put32 (wrap 32 (+ uoff 4)) w1)
+              (present:present-put32 (wrap 32 (+ uoff 8)) 0)
+              (present:present-put32 (wrap 32 (+ uoff 12)) 0)
+              (isa.dx12:host-dx12-cmd-copy-buffer-region
+               cmd uav-buf 0 (present:host-dx12p-upload-buffer 0) uoff 256)
+              (isa.dx12:host-dx12-cmd-resource-barrier-transition
+               cmd uav-buf
+               (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_COPY_DEST")
+               (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_UNORDERED_ACCESS")
+               #xFFFFFFFF)
+              (isa.dx12:host-dx12-cmd-set-compute-root-signature cmd rs)
+              (isa.dx12:host-dx12-cmd-set-pipeline-state cmd pso)
+              (isa.dx12:host-dx12-cmd-set-compute-root-unordered-access-view
+               cmd 0 (isa.dx12:host-dx12-resource-gpu-virtual-address uav-buf))
+              (isa.dx12:host-dx12-cmd-dispatch cmd 1 1 1)
+              (isa.dx12:host-dx12-cmd-resource-barrier-uav cmd uav-buf)
+              (isa.dx12:host-dx12-cmd-resource-barrier-transition
+               cmd uav-buf
+               (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_UNORDERED_ACCESS")
+               (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_COPY_SOURCE")
+               #xFFFFFFFF)
+              (present:present-target-use out-img 3) ; COPY_DEST
+              (let ((dst-loc (isa.dx12:dx12-alloc ar "Dx12TextureCopyLoc"))
+                    (src-loc (isa.dx12:dx12-alloc ar "Dx12TextureCopyLoc")))
+                (isa.dx12:dx12-set ar "Dx12TextureCopyLoc" dst-loc
+                                   :resource (present:present-target-handle out-img)
+                                   :is-footprint 0
+                                   :subresource-index 0)
+                (isa.dx12:dx12-set ar "Dx12TextureCopyLoc" src-loc
+                                   :resource uav-buf
+                                   :is-footprint 1
+                                   :offset 0
+                                   :format (isa.dx12:dx12-value "DXGI_FORMAT_R8G8B8A8_UNORM")
+                                   :width 4 :height 1 :depth 1 :row-pitch 256)
+                (isa.dx12:host-dx12-cmd-copy-texture-region cmd dst-loc 0 0 0 src-loc 0))
+              (present:present-target-use out-img 0) ; RENDER_TARGET
+              (present:present-frame-end p out-img)
+              (release-all)
+              1)))))))

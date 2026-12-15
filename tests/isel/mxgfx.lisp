@@ -768,6 +768,22 @@
             (progn
               (setf (gfx-ref g2 dispatch buffer) 0)
               (mxgfx-dispatch-indirect g2 #x10000000000 0 1 1 1 0)
+              (= (gfx-ref g2 dispatch buffer) 0))))
+  (setf (gfx-ref g2 viewport count) 1
+        (gfx-ref g2 viewport 0 width) 64.0
+        (gfx-ref g2 viewport 0 height) 64.0
+        (gfx-ref g2 viewport 0 min-depth) -0.5
+        (gfx-ref g2 viewport 0 max-depth) 2.0)
+  (mxgfx-normalize-viewports g2)
+  (chk "s8z24-viewport-clamp-u64-overflow-guards"
+       (and (= (mxgfx-texfmt-num-kind (isa.sm53::mx-zeta-texfmt (isa.sm53:mxv :3d isa.sm53::set-zt-format isa.sm53::v isa.sm53::z24s8))) 0)
+            (= (mxgfx-texfmt-num-kind (isa.sm53::mx-zeta-texfmt (isa.sm53:mxv :3d isa.sm53::set-zt-format isa.sm53::v isa.sm53::s8z24))) 0)
+            (= (gfx-ref g2 viewport 0 min-depth) 0.0)
+            (= (gfx-ref g2 viewport 0 max-depth) 1.0)
+            (= (mxgfx-draw-indirect +ch+ g2 0 0 #x1000 #xFFFFFFFFFFFFF000 1 16) 0)
+            (progn
+              (setf (gfx-ref g2 dispatch buffer) 0)
+              (mxgfx-dispatch-indirect g2 #x1000 #xFFFFFFFFFFFFF000 1 1 1 0)
               (= (gfx-ref g2 dispatch buffer) 0)))))
 
 (format t "isel_mxgfx: ~D checks, ~D fails~%" *checks* *fails*)

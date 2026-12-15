@@ -48,11 +48,12 @@
       (let ((code (core::tf-code f)))
         (when (>= code isa.sm53::+mx-texfmt-first+)
           (let* ((fields (core::texfmt-fields f))
-                 (first-kind (and fields (third (first fields))))
-                 (kname (and first-kind (symbol-name first-kind)))
-                 (nk (cond ((and kname (string= kname "UINT")) 1)
-                           ((and kname (string= kname "SINT")) 2)
-                           (t 0)))
+                 (nk (if (or (null fields)
+                             (some (lambda (c) (member (symbol-name (first c)) '("D" "S") :test #'string=)) fields))
+                         0
+                         (cond ((some (lambda (c) (string= (symbol-name (third c)) "UINT")) fields) 1)
+                               ((some (lambda (c) (string= (symbol-name (third c)) "SINT")) fields) 2)
+                               (t 0))))
                  (bytes (core::texfmt-block-bytes f)))
             (when (/= nk 0)
               (push `(,code ,nk) num-clauses))
@@ -114,23 +115,25 @@
   (declare (type single-float v fallback))
   (if (/= (logand (f32-bits v) #x7F800000) #x7F800000) v fallback))
 
+(defun mxgfx-normalize-cmp (ch m val)
+  "Write default compare VAL to channel CH register M and its shadow when still 0."
+  (declare (type (unsigned-byte 32) ch m val))
+  (when (and (< ch isa.sm53::+channels+) (= (isa.sm53::mx-r3d ch m) 0))
+    (setf (isa.sm53::mx-r3d ch m) val)
+    (when (< m isa.sm53::+m3d-shadow-regs+)
+      (setf (isa.sm53::mx-r3d-shadow ch m) val)))
+  nil)
+
 (defun mxgfx-reset-defaults (ch)
   "Populate Maxwell 3D reset defaults omitted by mx-3d-reset (e.g. SET_ALPHA_FUNC -> OGL_ALWAYS) on channel CH."
   (declare (type (unsigned-byte 32) ch))
   (when (< ch isa.sm53::+channels+)
     (let ((always (isa.sm53:mxv :3d isa.sm53::set-alpha-func isa.sm53::v isa.sm53::ogl-always)))
       (declare (type (unsigned-byte 32) always))
-      (macrolet ((init-cmp (reg)
-                   `(let ((m (isa.sm53:mxr :3d ,reg)))
-                      (declare (type (unsigned-byte 32) m))
-                      (when (= (isa.sm53::mx-r3d ch m) 0)
-                        (setf (isa.sm53::mx-r3d ch m) always)
-                        (when (< m isa.sm53::+m3d-shadow-regs+)
-                          (setf (isa.sm53::mx-r3d-shadow ch m) always))))))
-        (init-cmp isa.sm53::set-alpha-func)
-        (init-cmp isa.sm53::set-depth-func)
-        (init-cmp isa.sm53::set-stencil-func)
-        (init-cmp isa.sm53::set-back-stencil-func))))
+      (mxgfx-normalize-cmp ch (isa.sm53:mxr :3d isa.sm53::set-alpha-func) always)
+      (mxgfx-normalize-cmp ch (isa.sm53:mxr :3d isa.sm53::set-depth-func) always)
+      (mxgfx-normalize-cmp ch (isa.sm53:mxr :3d isa.sm53::set-stencil-func) always)
+      (mxgfx-normalize-cmp ch (isa.sm53:mxr :3d isa.sm53::set-back-stencil-func) always)))
   nil)
 
 (defun mxgfx-decode-pb-header (w)
@@ -270,16 +273,11 @@
    Normalizes omitted SET_ALPHA_FUNC reset state (0x0000 -> OGL_ALWAYS) when alpha-test is disabled."
   (declare (type (unsigned-byte 32) ch) (type gfx gfx))
   (when (and (< ch isa.sm53::+channels+)
-             (= (isa.sm53::reg-3d ch isa.sm53::set-alpha-func) 0)
              (= (isa.sm53:mxf :3d isa.sm53::set-alpha-test isa.sm53::enable
                               (isa.sm53::reg-3d ch isa.sm53::set-alpha-test))
                 0))
-    (let ((always (isa.sm53:mxv :3d isa.sm53::set-alpha-func isa.sm53::v isa.sm53::ogl-always))
-          (m (isa.sm53:mxr :3d isa.sm53::set-alpha-func)))
-      (declare (type (unsigned-byte 32) always m))
-      (setf (isa.sm53::mx-r3d ch m) always)
-      (when (< m isa.sm53::+m3d-shadow-regs+)
-        (setf (isa.sm53::mx-r3d-shadow ch m) always))))
+    (mxgfx-normalize-cmp ch (isa.sm53:mxr :3d isa.sm53::set-alpha-func)
+                         (isa.sm53:mxv :3d isa.sm53::set-alpha-func isa.sm53::v isa.sm53::ogl-always)))
   (isa.sm53::mx-derive-tests ch gfx))
 
 (defun mxgfx-sync-blend (ch gfx)
@@ -618,7 +616,7 @@
   nil)
 
 (defun mxgfx-normalize-viewports (gfx)
-  "Flip any negative viewport width/height in GFX into positive extents while adjusting origin x/y."
+  "Flip any negative viewport width/height in GFX into positive extents while adjusting origin x/y and clamping depths."
   (declare (type gfx gfx))
   (let ((n (max 1 (min (gfx-ref gfx viewport count) 16))))
     (declare (type (unsigned-byte 32) n))
@@ -627,7 +625,9 @@
             (vh (mxgfx-finite-f32 (gfx-ref gfx viewport i height) 0.0)))
         (declare (type single-float vw vh))
         (setf (gfx-ref gfx viewport i width) vw
-              (gfx-ref gfx viewport i height) vh)
+              (gfx-ref gfx viewport i height) vh
+              (gfx-ref gfx viewport i min-depth) (mxgfx-clamp01 (gfx-ref gfx viewport i min-depth))
+              (gfx-ref gfx viewport i max-depth) (mxgfx-clamp01 (gfx-ref gfx viewport i max-depth)))
         (when (< vw 0.0)
           (setf (gfx-ref gfx viewport i x) (+ (mxgfx-finite-f32 (gfx-ref gfx viewport i x) 0.0) vw)
                 (gfx-ref gfx viewport i width) (- 0.0 vw)))
@@ -659,7 +659,7 @@
            (type gfx gfx))
   (when (or (not (isa.sm53::mx-render-on-p ch))
             (= (mxgfx-valid-va-p buffer) 0)
-            (>= (+ buffer offset) +mxgfx-va-limit+))
+            (>= offset (- +mxgfx-va-limit+ buffer)))
     (return-from mxgfx-draw-indirect 0))
   (let ((topo (isa.sm53::mx-draw-topology ch op)))
     (declare (type (unsigned-byte 32) topo))
@@ -773,13 +773,19 @@
   (gfx-flip gfx buffer address width height pitch (mxgfx-nv-color-texfmt nv-fmt))
   nil)
 
-(defun mxgfx-dispatch (gfx x y z block-x block-y block-z shared-memory &optional (base-x 0) (base-y 0) (base-z 0))
-  "Emit a direct core:gfx compute dispatch with workgroup dimensions and shared memory size."
-  (declare (type gfx gfx) (type (unsigned-byte 32) x y z block-x block-y block-z shared-memory base-x base-y base-z))
+(defun mxgfx-set-dispatch-dims (gfx block-x block-y block-z shared-memory)
+  "Set workgroup dimensions and shared memory size on GFX's dispatch state."
+  (declare (type gfx gfx) (type (unsigned-byte 32) block-x block-y block-z shared-memory))
   (setf (gfx-ref gfx dispatch block-x) block-x
         (gfx-ref gfx dispatch block-y) block-y
         (gfx-ref gfx dispatch block-z) block-z
         (gfx-ref gfx dispatch shared-memory) shared-memory)
+  nil)
+
+(defun mxgfx-dispatch (gfx x y z block-x block-y block-z shared-memory &optional (base-x 0) (base-y 0) (base-z 0))
+  "Emit a direct core:gfx compute dispatch with workgroup dimensions and shared memory size."
+  (declare (type gfx gfx) (type (unsigned-byte 32) x y z block-x block-y block-z shared-memory base-x base-y base-z))
+  (mxgfx-set-dispatch-dims gfx block-x block-y block-z shared-memory)
   (gfx-dispatch gfx x y z)
   (setf (gfx-ref gfx dispatch base-x) base-x
         (gfx-ref gfx dispatch base-y) base-y
@@ -790,12 +796,9 @@
   "Emit an indirect core:gfx compute dispatch with workgroup dimensions and shared memory size."
   (declare (type gfx gfx) (type (unsigned-byte 64) buffer offset)
            (type (unsigned-byte 32) block-x block-y block-z shared-memory))
-  (when (or (= (mxgfx-valid-va-p buffer) 0) (>= (+ buffer offset) +mxgfx-va-limit+))
+  (when (or (= (mxgfx-valid-va-p buffer) 0) (>= offset (- +mxgfx-va-limit+ buffer)))
     (return-from mxgfx-dispatch-indirect nil))
-  (setf (gfx-ref gfx dispatch block-x) block-x
-        (gfx-ref gfx dispatch block-y) block-y
-        (gfx-ref gfx dispatch block-z) block-z
-        (gfx-ref gfx dispatch shared-memory) shared-memory)
+  (mxgfx-set-dispatch-dims gfx block-x block-y block-z shared-memory)
   (gfx-dispatch-indirect gfx buffer offset)
   nil)
 
@@ -866,6 +869,11 @@
 (defun mxgfx-btag-off2 (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 14 25) tag))
 (defun mxgfx-btag-imm (tag) (declare (type (unsigned-byte 64) tag)) (ldb (byte 32 20) tag))
 
+(defun mxgfx-btag-apply (op a b)
+  "Apply bindless handle combine OP (0 OR, 1 ADD) over 32-bit operands A and B."
+  (declare (type (unsigned-byte 8) op) (type (unsigned-byte 32) a b))
+  (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF))
+
 (defun mxgfx-combine-tags (op t1 t2)
   "Combine two bindless handle tags T1 and T2 by OP (0 OR, 1 ADD), returning 0 when unrepresentable."
   (declare (type (unsigned-byte 8) op) (type (unsigned-byte 64) t1 t2))
@@ -873,10 +881,8 @@
   (let ((m1 (mxgfx-btag-mode t1)) (m2 (mxgfx-btag-mode t2)))
     (declare (type (unsigned-byte 8) m1 m2))
     (when (and (= m1 3) (= m2 3))
-      (let* ((a (mxgfx-btag-imm t1)) (b (mxgfx-btag-imm t2))
-             (v (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF)))
-        (declare (type (unsigned-byte 32) a b v))
-        (return-from mxgfx-combine-tags (mxgfx-btag-make 3 0 0 0 0 0 v))))
+      (return-from mxgfx-combine-tags
+        (mxgfx-btag-make 3 0 0 0 0 0 (mxgfx-btag-apply op (mxgfx-btag-imm t1) (mxgfx-btag-imm t2)))))
     (when (and (= m2 3) (= (mxgfx-btag-imm t2) 0)) (return-from mxgfx-combine-tags t1))
     (when (and (= m1 3) (= (mxgfx-btag-imm t1) 0)) (return-from mxgfx-combine-tags t2))
     (when (and (= m1 3) (/= m2 3))
@@ -887,10 +893,8 @@
           ((and (= m1 1) (= m2 3))
            (mxgfx-btag-make 4 op (mxgfx-btag-bank1 t1) (mxgfx-btag-off1 t1) 0 0 (mxgfx-btag-imm t2)))
           ((and (= m1 4) (= m2 3) (= (mxgfx-btag-op t1) op))
-           (let* ((a (mxgfx-btag-imm t1)) (b (mxgfx-btag-imm t2))
-                  (v (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF)))
-             (declare (type (unsigned-byte 32) a b v))
-             (mxgfx-btag-make 4 op (mxgfx-btag-bank1 t1) (mxgfx-btag-off1 t1) 0 0 v)))
+           (mxgfx-btag-make 4 op (mxgfx-btag-bank1 t1) (mxgfx-btag-off1 t1) 0 0
+                            (mxgfx-btag-apply op (mxgfx-btag-imm t1) (mxgfx-btag-imm t2))))
           (t 0))))
 
 (defun mxgfx-cbuf-word (gfx stage bank word-off)
@@ -922,18 +926,15 @@
     (declare (type (unsigned-byte 8) mode op))
     (cond ((= mode 1)
            (mxgfx-cbuf-word gfx stage (mxgfx-btag-bank1 tag) (mxgfx-btag-off1 tag)))
-          ((= mode 2)
-           (let ((a (mxgfx-cbuf-word gfx stage (mxgfx-btag-bank1 tag) (mxgfx-btag-off1 tag)))
-                 (b (mxgfx-cbuf-word gfx stage (mxgfx-btag-bank2 tag) (mxgfx-btag-off2 tag))))
-             (declare (type (unsigned-byte 32) a b))
-             (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF)))
+          ((or (= mode 2) (= mode 4))
+           (mxgfx-btag-apply
+            op
+            (mxgfx-cbuf-word gfx stage (mxgfx-btag-bank1 tag) (mxgfx-btag-off1 tag))
+            (if (= mode 2)
+                (mxgfx-cbuf-word gfx stage (mxgfx-btag-bank2 tag) (mxgfx-btag-off2 tag))
+                (mxgfx-btag-imm tag))))
           ((= mode 3)
            (mxgfx-btag-imm tag))
-          ((= mode 4)
-           (let ((a (mxgfx-cbuf-word gfx stage (mxgfx-btag-bank1 tag) (mxgfx-btag-off1 tag)))
-                 (b (mxgfx-btag-imm tag)))
-             (declare (type (unsigned-byte 32) a b))
-             (logand (if (= op 0) (logior a b) (+ a b)) #xFFFFFFFF)))
           (t 0))))
 
 ;;; ---- block-linear mip geometry & program hashing ---------------------------------------------------
