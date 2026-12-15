@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""tools/ci/affected-tests.py on a throwaway project (test ci_affected_tests): a git repository with four tests
+"""tools/ci/affected-tests.py on a throwaway project (test ci_affected_tests): a git repository with five tests
 (a fixture's setup, one that requires it, one whose program the build makes), configured with CMake and Ninja and
 never built, and ranges of one and two commits; prints OK, or each case that differs.
 
@@ -51,6 +51,9 @@ add_test(NAME t_run COMMAND ${CMAKE_BINARY_DIR}/runme ${CMAKE_SOURCE_DIR}/e.lisp
 if(XSPE_REGEN AND TARGET fakegen)
     add_test(NAME fake_regen COMMAND $<TARGET_FILE:fakegen>)
 endif()
+# a test whose input list is a response file the configure step writes (xspe_search_fixture's tests/rsp/*.rsp)
+file(WRITE ${CMAKE_BINARY_DIR}/inputs.rsp "${CMAKE_SOURCE_DIR}/f.lisp\n")
+add_test(NAME t_rsp COMMAND ${CMAKE_COMMAND} -E echo @${CMAKE_BINARY_DIR}/inputs.rsp)
 if(FAKE_X)
     add_test(NAME t_x COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/sub.cmake)
 endif()
@@ -65,7 +68,7 @@ message("${shown}")
     'tools/fakegen/CMakeLists.txt': 'add_executable(fakegen main.c)\n',
     'tools/fakegen/main.c': 'int main(void) { return 0; }\n',
     'runme.in': '#!/bin/sh\n', 'e.lisp': '(e)\n', 'prelude.lisp': '(defconstant +k+ #x10)\n',
-    'a.lisp': '(a)\n', 'b.lisp': '(b)\n', 'c.lisp': '(c)\n', 'gen.in': 'g\n', 'golden/t_lisp.out': 'a b\n',
+    'a.lisp': '(a)\n', 'f.lisp': '(f)\n', 'b.lisp': '(b)\n', 'c.lisp': '(c)\n', 'gen.in': 'g\n', 'golden/t_lisp.out': 'a b\n',
     'README.md': 'fake\n',
 }
 
@@ -155,7 +158,7 @@ with tempfile.TemporaryDirectory() as tmp:
     configure(repo, build)
     case('two commits', tool('--build', build, base + '..HEAD'),
          has=["ctest --test-dir %s -R '^(t_lisp)$'" % os.path.realpath(build),
-              '  t_lisp: b.lisp, golden/t_lisp.out\n', 'reached: 1 of 4 tests; 3 reach none of the changed files',
+              '  t_lisp: b.lisp, golden/t_lisp.out\n', 'reached: 1 of 5 tests; 4 reach none of the changed files',
               'not reached: README.md: no test of this tree reads it, nor its configure step'])
     # B alone: against origin/main's merge base, the same answer
     case('B alone', tool('--build', build, 'HEAD'), has=["-R '^(t_lisp)$'", 'since the merge base ' + base[:12]])
@@ -180,7 +183,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # a generator nothing in this tree builds: said, with the regen test of the configuration that builds it
     commit(repo, 'gen tool', tools__fakegen__main_dot_c='int main(void) { return 1; }\n')
     case('generator', tool('--build', build, 'HEAD~1..HEAD'),
-         has=['reached: 0 of 4 tests', 'not reached: tools/fakegen/main.c: no test of this tree reads it; '
+         has=['reached: 0 of 5 tests', 'not reached: tools/fakegen/main.c: no test of this tree reads it; '
               'XSPE_REGEN=ON runs the regen: fake_regen (under if(XSPE_REGEN AND TARGET fakegen))'])
 
     # refusals, each naming the value given
@@ -196,12 +199,15 @@ with tempfile.TemporaryDirectory() as tmp:
     case('unknown option', tool('--build', build, '--bogus', 'HEAD'), rc=2, has=['unrecognized arguments: --bogus'])
 
     # a comment of a file the configure step reads: refused until configured again, then nothing, no base tree
+    commit(repo, 'rsp input', f_dot_lisp='(f 2)\n')
+    case('a file named in a response file', tool('--build', build, 'HEAD~1..HEAD'), has=["-R '^(t_rsp)$'"])
+
     commit(repo, 'comment', tests_dot_cmake=FILES['tests.cmake'].replace('# two Lisp files', '# the two Lisp files'))
     case('configure stale', tool('--build', build, 'HEAD~1..HEAD'), rc=2,
          has=['needs its configure step again', 'run cmake on it first'])
     configure(repo, build)
     case('comments only', tool('--build', build, 'HEAD~1..HEAD'),
-         has=['reached: 0 of 4 tests', 'comments only: tests.cmake'], hasnot=['base tree'])
+         has=['reached: 0 of 5 tests', 'comments only: tests.cmake'], hasnot=['base tree'])
     if os.path.exists(os.path.join(build, 'affected-base')):
         bad += 1
         print('FAIL comments only: a base tree was made')
@@ -288,8 +294,8 @@ with tempfile.TemporaryDirectory() as tmp:
     build_flash = os.path.join(tmp, 'build-flash')
     configure(repo, build_flash, '-DXSPE_MACHINE=flash')
     case('new machine added in range', tool('--build', build_flash, 'HEAD~1..HEAD'),
-         has=["-R '^(t_gen|t_lisp|t_py|t_run|t_tool|t_use|t_x)$'",
-              'reached: 7 of 7 tests; 0 reach none of the changed files',
+         has=["-R '^(t_gen|t_lisp|t_py|t_rsp|t_run|t_tool|t_use|t_x)$'",
+              'reached: 8 of 8 tests; 0 reach none of the changed files',
               'base tree not configured: XSPE_MACHINE=flash has no src/sys/flash/machine.cmake at the merge base '
               + mb_mach[:12] + ' (every test is new)'],
          hasnot=['no src/sys/flash/machine.cmake\n'])
@@ -299,7 +305,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # same when an affected-base worktree is already present from an earlier run
     os.makedirs(os.path.join(build_flash, 'affected-base'), exist_ok=True)
     case('new machine with kept affected-base', tool('--build', build_flash, 'HEAD~1..HEAD'),
-         has=['reached: 7 of 7 tests; 0 reach none of the changed files',
+         has=['reached: 8 of 8 tests; 0 reach none of the changed files',
               'base tree not configured: XSPE_MACHINE=flash has no src/sys/flash/machine.cmake'])
     sh('git', '-C', repo, 'worktree', 'remove', '--force', os.path.join(build, 'affected-base', 'src'))
 

@@ -29,7 +29,7 @@ configure step does not read is said, with the tests that run its folder's targe
 Prints the ctest command, each test with the changed files that reach it, how many tests reach none, and each
 changed file that reaches no test, with why. Exit 0; 1 when git, cmake, ctest or ninja fails (its words); 2 on
 an argument refused (named, with the value given and the one in effect)."""
-import argparse, hashlib, importlib.util, json, ntpath, os, re, subprocess, sys, tempfile, time
+import argparse, hashlib, importlib.util, json, ntpath, os, re, shlex, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True  # the source tree stays as it is
 _spec = importlib.util.spec_from_file_location(
@@ -63,6 +63,23 @@ def run(cmd, cwd=None, env=None):
     if r.returncode != 0:
         raise Failed('%s failed (%d): %s' % (' '.join(cmd), r.returncode, (r.stderr or r.stdout).strip()[-600:]))
     return r.stdout
+
+
+def expand_rsp(cmd):
+    """CMD with each @FILE argument (a response file: xspe_search_fixture's input list, a test's ctil options) followed
+    by the arguments its lines hold, so the files a test reads through one are read too; the @FILE stays, as the file
+    the configure step wrote"""
+    out = []
+    for a in cmd:
+        out.append(a)
+        if a.startswith('@') and os.path.isfile(a[1:]):
+            with open(a[1:], encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    try:
+                        out += shlex.split(line)
+                    except ValueError:
+                        out += line.split()
+    return out
 
 
 def cache_entries(build):
@@ -360,7 +377,7 @@ class Reads:
         tests, written = {}, None
         for t in j['tests']:
             props = {p['name']: p['value'] for p in t.get('properties', [])}
-            cmd = t.get('command')
+            cmd = expand_rsp(t.get('command') or [])
             if not cmd:
                 # ctest leaves out the command of a test whose program is not built yet (ctil, a C test)
                 written = self._ctest_files() if written is None else written
