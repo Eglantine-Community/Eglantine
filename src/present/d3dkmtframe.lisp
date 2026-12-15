@@ -325,12 +325,20 @@
     (return-from d3dkmt-nv-launch-qmd 0))
   (present-nv-sync))
 
+(defun present-nv-compute-at (prog-gpu gx gy gz bx by bz cb0-bytes &optional (gpr-count 32) (shared-bytes 0) (sync-p 1))
+  "Execute SM89 kernel at resident GPU VA PROG-GPU with c[0] at +cb0-off+ on RTX 4090 (sync or queued) -> 1 or 0."
+  (declare (type u64 prog-gpu) (type u32 gx gy gz bx by bz cb0-bytes gpr-count shared-bytes sync-p))
+  (when (or (= (present-nv-gpu) 0) (= prog-gpu 0)) (return-from present-nv-compute-at 0))
+  (if (/= sync-p 0)
+      (d3dkmt-nv-launch-qmd prog-gpu gx gy gz bx by bz cb0-bytes gpr-count shared-bytes)
+      (d3dkmt-nv-queue-qmd prog-gpu gx gy gz bx by bz cb0-bytes gpr-count shared-bytes)))
+
 (defun present-nv-compute (gx gy gz bx by bz cb0-bytes &optional (gpr-count 32) (shared-bytes 0))
   "Execute caller-uploaded SM89 kernel at +kern-off+ with c[0] at +cb0-off+ on RTX 4090 -> 1 or 0."
   (declare (type u32 gx gy gz bx by bz cb0-bytes gpr-count shared-bytes))
   (when (= (present-nv-gpu) 0) (return-from present-nv-compute 0))
-  (d3dkmt-nv-launch-qmd (+ (d3dnvx-cmd-gpu-va *d3dkmt-nv-exec*) +d3dkmt-nvx-kern-off+)
-                        gx gy gz bx by bz cb0-bytes gpr-count shared-bytes))
+  (present-nv-compute-at (+ (d3dnvx-cmd-gpu-va *d3dkmt-nv-exec*) +d3dkmt-nvx-kern-off+)
+                         gx gy gz bx by bz cb0-bytes gpr-count shared-bytes 1))
 
 (defun present-nv-fill-gpu (dst-gpu width height pitch-dwords val write-mask)
   "Launch the pre-uploaded SM89 2D fill/masked-clear kernel on GPU buffer DST-GPU -> 1 or 0."

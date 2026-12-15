@@ -121,32 +121,7 @@
                                    ,(ad-emit-call plan 'x (lambda (n) `(grv-arg-of x ,n)))
                                    1))
                (t 0))))
-     (defun grvadreno-fuse-match (x)
-       "the fusion (its number + 1) whose pattern node X is the root of, or 0"
-       (declare (type u32 x))
-       (let ((k (aref *grv-kind* x)))
-         (declare (type u32 k))
-         (cond ,@(loop for (p cost plan) in fusions for i from 1
-                       collect `((and (= k ,(grv-kind-number (first p))) ,@(nth-value 0 (grv-p-fuse-pattern-tests p 'x))) ,i))
-               (t 0))))
-     (defun grvadreno-fuse-inner (x n)
-       (declare (type u32 x n))
-       (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect `((= n ,i) ,(nth-value 2 (grv-p-fuse-pattern-tests p 'x))))
-             (t 0)))
-     (defun grvadreno-fuse-emit (x n)
-       (declare (type u32 x n))
-       (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect (let ((leaves (nth-value 1 (grv-p-fuse-pattern-tests p 'x))))
-                               `((= n ,i) ,(ad-emit-call plan 'x (lambda (l) (cdr (assoc l leaves)))))))
-             (t nil))
-       nil)
-     (defun grvadreno-fuse-leaf (x n k)
-       (declare (type u32 x n k))
-       (cond ,@(loop for (p cost plan) in fusions for i from 1
-                     collect (let ((leaves (nth-value 1 (grv-p-fuse-pattern-tests p 'x))))
-                               `((= n ,i) (cond ,@(loop for (l . f) in leaves collect `((= k ,l) ,f)) (t +grv-none+)))))
-             (t +grv-none+)))))
+     (define-grv-fuse-switches grvadreno ,fusions ad-emit-call)))
 
 ;;; ---- the run time's state
 

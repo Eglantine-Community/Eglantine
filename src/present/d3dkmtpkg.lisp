@@ -13,7 +13,7 @@
     #:present-nv-kern-cpu #:present-nv-cb0-cpu #:present-nv-buf-cpu #:present-nv-buf-gpu #:present-nv-buf-cap
     #:present-nv-fill-gpu #:present-nv-fill-guest
     #:present-nv-blit-gpu #:present-nv-blit-guest #:present-nv-draw-tri-gpu
-    #:present-nv-compute #:present-nv-status
+    #:present-nv-compute #:present-nv-compute-at #:present-nv-status
     #:present-nv-pack-color #:present-nv-pack-color16 #:present-nv-pack-mask
     #:present-nv-prmt-sel #:present-nv-prmt-alpha-or #:present-nv-prmt-compose
     #:define-d3dkmt-clear-pack

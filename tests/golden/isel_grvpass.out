@@ -56,4 +56,7 @@ theta64: 64-bit bounds, non-neg sdiv64/srem64/asr64, LICM, and grvrun match: 1
 w6 carry-kb, recursive ref-arith, and one-sided signed ref: 1
 w6 store-to-load fwd, disjoint-bypass CSE, guards, and load LICM: 1
 w6 bool-gamma, linear/bitfield, float-idemp, and 64->32 narrowing: 1
+w7 signed clamp/abs bounds + IV stride+narrowing: 1
+w7 magic div/rem32+64, pack/unpack scalarization, and select fold: 1
+w7 image-load fwd/bypass, addr64 disjointness, and gamma LICM: 1
 [exit 0]

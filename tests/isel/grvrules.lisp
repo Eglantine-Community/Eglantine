@@ -246,3 +246,37 @@
                       (grv-eval-rule-expr '("fquant16" a) env)))
         (setq ok 0))))
   (grtr-say "w6 linear/bitfield/pack64 SAT + counterexamples + IEEE exact float rules" ok))
+
+;; 10. SAT-prove Wave 7 pack/unpack scalarization, bit-blend, select const-arm pushdown, magic-div + counterexamples
+(let ((rules-w7
+       '(("and" (("or" ("and" x #xFF) ("shl" y 8)) #xFF) (:node "and" x (:const #xFF)))
+         ("shr" (("or" ("and" x #xFF) ("shl" ("and" y #xFF) 8)) 8) (:node "and" y (:const #xFF)))
+         ("shr" (("shl" ("and" z #xFFF) 8) 12) (:node "shr" (:node "and" z (:const #xFFF)) (:const 4)))
+         ("or" (("and" c a) ("and" ("not" c) a)) a)
+         ("select" (("eq" x 0) x 0) (:const 0))
+         ("select" (("ne" x 0) 0 x) (:const 0))
+         ("add" (("select" c 10 20) 5) (:node "select" c (:const 15) (:const 25)))
+         ("ult" (("select" c 10 20) 15) c)
+         ("slt" (("select" c #xFFFFFFF6 5) 0) c)
+         ("not" (("select" c 1 2)) (:node "select" c (:const #xFFFFFFFE) (:const #xFFFFFFFD)))))
+      (unsound-ok
+       (and (not (eq (car (op-prove-plan-eq '(logand (logior x (wrap 32 (ash y 7))) #xFF)
+                                            '(logand x #xFF) '((x . 32) (y . 32)) nil))
+                     :proved))
+            (not (eq (car (op-prove-plan-eq '(ash (wrap 32 (ash z 8)) -12)
+                                            '(ash z -4) '((z . 32)) nil))
+                     :proved))))
+      (magic-ok 1)
+      (ok 1))
+  (dolist (r rules-w7)
+    (unless (grv-prove-rule r) (setq ok 0)))
+  ;; Verify bounded magic-div algebra exhaustively across domains:
+  ;; a<=1024 / 3 -> (a*1366)>>12; a<=65535 / 3 -> (a*43691)>>17; a<=50000 / 10 -> ((a>>1)*52429)>>18
+  (dotimes (a 1025)
+    (unless (= (ash (* a 1366) -12) (floor a 3)) (setq magic-ok 0)))
+  (dotimes (a 65536)
+    (unless (= (ash (* a 43691) -17) (floor a 3)) (setq magic-ok 0)))
+  (dotimes (a 50001)
+    (unless (= (ash (* (ash a -1) 52429) -18) (floor a 10)) (setq magic-ok 0)))
+  (unless (and unsound-ok (= magic-ok 1)) (setq ok 0))
+  (grtr-say "w7 pack/select/blend SAT + bounded magic-div + counterexamples" ok))

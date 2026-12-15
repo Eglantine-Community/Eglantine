@@ -3,4 +3,5 @@ unsafe approx-ok frcp/frsq/fdiv: 1
 optimized grvx64 end-to-end: 1
 w5 64-bit opt grvx64 end-to-end: 1
 w6 opt grvx64 end-to-end: 1
+w7 opt grvx64 end-to-end: 1
 wrong 0
