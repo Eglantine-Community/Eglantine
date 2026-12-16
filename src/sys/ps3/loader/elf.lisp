@@ -13,7 +13,8 @@
 ;;;; names a library, its FNID table and its stub slot table; the slot of
 ;;;; FNID i receives the OPD address of the HLE function (or of an unbound
 ;;;; entry that logs the call). The results are the *ELF-* and *PROC-*
-;;;; globals below; the entry is the address of the entry OPD.
+;;;; globals below; the entry is the address of the entry OPD. Then the
+;;;; RTTI reader is fed from its segments and symbols (rtti.lisp).
 ;;;; Layouts follow RPCS3's Emu/Cell/PPUModule.cpp and lv2/sys_process.h
 ;;;; (facts only).
 
@@ -209,4 +210,6 @@
        " toc " (hex (mem-read 32 (+ *elf-entry* 4)) 8))
   (say 1 "elf: " (dec *elf-imports*) " imports from " (dec *elf-libs*) " libraries, "
        (dec *elf-unknown*) " not in the HLE")
+  ;; the RTTI reader's ranges and vtable symbols (rtti.lisp)
+  (ldr-rtti-elf elf size)
   ldr-ok)

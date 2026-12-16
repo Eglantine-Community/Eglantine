@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The loader: crypto and inflate vectors, ISO 9660 / PARAM.SFO, SELF
-# decryption of a SELF built here, ELF loading and import binding, boot.
+# decryption of a SELF built here, ELF loading and import binding, boot,
+# the RTTI reader fed from an executable's symbols (rtti).
 # Each checks itself; ctil --eval prints its golden output.
 set(ldr_tests ${CMAKE_CURRENT_LIST_DIR})
-foreach(t crypto elf self iso prx mle edat pup)
+foreach(t crypto elf self iso prx mle edat pup rtti)
     xspe_eval_test(loader_${t} ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2} ${XSPE_LOADER}
         ${ldr_tests}/check.lisp ${ldr_tests}/mkelf.lisp ${ldr_tests}/${t}.lisp)
 endforeach()

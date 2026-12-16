@@ -123,8 +123,10 @@ map's window inline in every access.
      guarded call's host code (compare the vptr or the slot's word, a direct call, the indirect one where it
      differs), then the target into the same call decision as a static call's (item 2: dethunking, `:inline`);
    - slots to recompiled entries (docs/relaxations.md, "Function entries are function starts");
-   - the loaders give the reader its ranges and symbols (Horizon's NSO/NRO loader: the `_ZTV` exports and the
-     type_info classes' `_ZTV` imports; Orbis's, the PS3's, the Vita's), each machine its `define-rtti`;
+   - the loaders give the reader its ranges and symbols, each machine its `define-rtti`: the PS3's executable is
+     fed (`src/sys/ps3/loader/rtti.lisp`, through `define-rtti-symbols`, `src/lib/rttisym.lisp`); left: the PS3's
+     PRX modules (loaded and unloaded at run time), Horizon's NSO/NRO loader (the `_ZTV` exports and the type_info
+     classes' `_ZTV` imports, read once the modules are relocated), Orbis's, the Vita's;
    - `:via :vtable` in a platform's ways (the Switch's `*hook-nx-vias*`) and its install (the slot rewrite);
    - the fold made for the other ISAs whose symexec it reads (PowerPC, A32, x86-64: its memory operands through
      ModRM are not one GPR plus a constant yet);

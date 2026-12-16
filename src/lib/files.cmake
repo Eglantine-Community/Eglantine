@@ -26,6 +26,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/keyfile.lisp
     ${CMAKE_CURRENT_LIST_DIR}/png.lisp
     ${CMAKE_CURRENT_LIST_DIR}/elf.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/rttisym.lisp
     ${CMAKE_CURRENT_LIST_DIR}/jclass.lisp
     ${CMAKE_CURRENT_LIST_DIR}/swf.lisp
     ${CMAKE_CURRENT_LIST_DIR}/abc.lisp

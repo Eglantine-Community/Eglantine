@@ -1,0 +1,68 @@
+elf: load 00010000 size 00000100 flags 00000005
+elf: load 00020000 size 00001000 flags 00000006
+elf: entry OPD 00020000 -> 00010000 toc 00028000
+elf: 0 imports from 0 libraries, 0 not in the HLE
+rtti: _ZTV5Extra [000202A0, 000202B0) overlaps _ZTV7Overlap [000202A8, 000202B8): refused
+rtti: _ZTV7Overlap [000202A8, 000202B8) overlaps _ZTV5Extra [000202A0, 000202B0): refused
+rtti: _ZTV5Alias [00020240, 0002024C) is an alias of _ZTV5Other
+rtti: _ZTV5Outer [00030000, 00030010) leaves the module's image: refused
+rtti: _ZTV8Straddle [00020FF8, 00021008) leaves the module's image: refused
+rtti: _ZTV4Tiny [000202C0, 000202C4) is smaller than a vtable's header (8 bytes): refused
+rtti: 13 vtable symbols, 7 accepted, 5 refused, 1 aliased; 8 vtables, 4 classes
+ok loaded
+ok the static symbol table
+ok vtable symbols kept: the defined ones whose names are vtables'
+ok accepted, refused, aliases
+ok the type_info classes' vtables from their symbols
+ok _ZTV4Base [20200, 20214): its vtables
+ok _ZTV7Derived [20220, 20234): its vtables
+ok _ZTV5Other [20240, 2024C): its vtables
+ok _ZTV3Mix [20260, 20284): its vtables
+ok _ZTV5Extra [202A0, 202B0): its vtables
+ok Mix's secondary vtable: offset to top -4, one slot
+ok the type_info classes' vtables, of no class: two slots each
+ok vtables and classes
+ok Extra refused with its overlap: no class
+ok the bases
+ok the derived counts
+ok Derived's vptr proven, slot 1: direct to the entry of Base's function, its TOC
+ok Derived's vptr seen, slot 2: guarded, a leaf class
+elf: load 00010000 size 00000100 flags 00000005
+elf: load 00020000 size 00001000 flags 00000006
+elf: entry OPD 00020000 -> 00010000 toc 00028000
+elf: 0 imports from 0 libraries, 0 not in the HLE
+ok loaded, no symbol table
+ok no vtable symbol
+ok the type_info classes' vtables learnt from the type_infos' shape
+ok every vtable found by shape, Extra's too
+ok Extra's
+elf: load 00010000 size 00000100 flags 00000005
+elf: load 00020000 size 00001000 flags 00000006
+elf: entry OPD 00020000 -> 00010000 toc 00028000
+elf: 0 imports from 0 libraries, 0 not in the HLE
+rtti: the static symbol table lies outside the file: its symbols are not read
+ok loaded, the symbol table outside the file
+ok no symbol read, the vtables by shape
+elf: load 00010000 size 00000100 flags 00000005
+elf: load 00020000 size 00001000 flags 00000006
+elf: entry OPD 00020000 -> 00010000 toc 00028000
+elf: 0 imports from 0 libraries, 0 not in the HLE
+rtti: _ZTV5Extra [000202A0, 000202B0) overlaps _ZTV7Overlap [000202A8, 000202B8): refused
+rtti: _ZTV7Overlap [000202A8, 000202B8) overlaps _ZTV5Extra [000202A0, 000202B0): refused
+rtti: _ZTV5Outer [00030000, 00030010) leaves the module's image: refused
+rtti: _ZTV8Straddle [00020FF8, 00021008) leaves the module's image: refused
+rtti: _ZTV4Tiny [000202C0, 000202C4) is smaller than a vtable's header (8 bytes): refused
+ok loaded again, with its symbols
+ok its static symbol table
+rtti: _ZTV5Alias is past the 9 vtable symbols the table holds: refused
+rtti: _ZTV5Outer is past the 9 vtable symbols the table holds: refused
+rtti: _ZTV8Straddle is past the 9 vtable symbols the table holds: refused
+rtti: _ZTV4Tiny is past the 9 vtable symbols the table holds: refused
+ok the symbols past the table's 9, refused
+rtti: _ZTV5Extra [000202A0, 000202B0) overlaps _ZTV7Overlap [000202A8, 000202B8): refused
+rtti: _ZTV7Overlap [000202A8, 000202B8) overlaps _ZTV5Extra [000202A0, 000202B0): refused
+ok refused: those 4, Extra and its overlap
+rtti: the reader's tables are full, additions refused: 9 vtables (it holds 3), 5 classes (2), 0 bases (4)
+ok the reader holds its capacities
+ok and counts what it refused
+[exit 0]

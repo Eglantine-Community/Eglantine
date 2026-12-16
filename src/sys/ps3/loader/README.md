@@ -16,7 +16,8 @@ and key values only; no code is translated from it.
 | `keys.lisp` | the APP and NPDRM SELF key tables, the klicensee and `.rap` constants, and the PUP / SCE PKG keys (data from RPCS3's key_vault) |
 | `self.lisp` | SCE/SELF: headers, NPDRM layer, metadata (AES-256-CBC, AES-128-CTR), sections, zlib, the plain ELF |
 | `pup.lisp` | `PS3UPDAT.PUP`: `SCEUF` container validation (HMAC-SHA1), `update_files.tar` streaming, SCE PKG decryption + zlib inflate, cached `/dev_flash` extraction |
-| `elf.lisp` | ELF64 PPU executables (headers and PT_LOAD by `src/lib/elf.lisp`): PT_TLS, `sys_process_param`, the libstub import table bound to HLE thunks |
+| `rtti.lisp` | the PS3's RTTI reader (`define-rtti` of ppc64-elf, `src/core/rtti.lisp`) fed from the executable: its segments, its code, the vtable symbols of its static symbol table, each range checked (`define-rtti-symbols`, `src/lib/rttisym.lisp`), else its vtables by shape in its segments that are not executable |
+| `elf.lisp` | ELF64 PPU executables (headers and PT_LOAD by `src/lib/elf.lisp`): PT_TLS, `sys_process_param`, the libstub import table bound to HLE thunks, then the RTTI reader fed (`rtti.lisp`) |
 | `psf.lisp` | PARAM.SFO |
 | `disc.lisp` | the PS3 disc over `src/lib/iso.lisp`: the region table, disc sector decryption (`iso-read` defined again), `iso-open`, `/dev_bdvd` |
 | `prx.lisp` | `prx-load-image`, which `_sys_prx_load_module` calls: a PRX's SELF to its ELF (type 0xFFA4), its segments in the PRX arena, its relocations (`R_PPC64_` ADDR32, ADDR16_LO/HI/HA, REL24, REL14, ADDR64, REL64, ADDR16_LO_DS), its module information, its imports bound |

@@ -76,6 +76,10 @@
     ;; ELF64 (elf.lisp)
     #:elf-magic #:pt-load #:pt-tls #:et-exec #:em-ppc64 #:elf64-shdr-size #:elf64-ehdr #:elf64-phdr
     #:*elf-low* #:*elf-high* #:elf-check #:elf-phdr #:elf-load-segments
+    #:elf64-sym-size #:sht-symtab #:sht-strtab #:shn-loreserve #:elf64-shdr #:elf64-sym #:*elf-symbols*
+    #:*elf-symbol-count* #:*elf-names* #:*elf-names-size* #:elf-symtab
+    ;; a program's vtable symbols checked and the RTTI reader fed (rttisym.lisp)
+    #:define-rtti-symbols
     ;; Java class files (jclass.lisp)
     #:jclass-magic #:jclass-parse #:*jclass-end* #:jclass-cp-offset #:jclass-utf8= #:ju8 #:ju16 #:ju32
     #:jclass-ix-minor #:jclass-ix-major #:jclass-ix-cpcount #:jclass-ix-access #:jclass-ix-this #:jclass-ix-super

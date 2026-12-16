@@ -19,7 +19,8 @@ uses it and adds what is its own.
 | `zstd.lisp` | Zstandard frames ([RFC8878]) and ZBIC frames (`zbic-frame`, `zstd-frame-wide`, `zbic-frame-wide`) unpacked, guest to guest (flat or wide), their XXH64 checked |
 | `keyfile.lisp` | a keys file of `name = hex` lines (the Switch's prod.keys and title.keys, the 3DS's aes_keys.txt): staged whole, a key found by its name, the first line of a name taken and a later one with another value said |
 | `png.lisp` | PNG: the chunks (CRCs checked), every colour type and depth, the five filters, Adam7, tRNS; decoded to 8-bit RGBA or ARGB |
-| `elf.lisp` | ELF64 headers, program headers, `elf-check` (for a machine), PT_LOAD segments |
+| `elf.lisp` | ELF64 headers, program headers, `elf-check` (for a machine), PT_LOAD segments, the static symbol table and its names (`elf-symtab`) |
+| `rttisym.lisp` | `define-rtti-symbols`: a program's modules (their loaded ranges, code, where their vtables are looked for by shape) and their vtable symbols (named as the ABI's object model says), each range checked (refused by name when it leaves its module's image or overlaps another), and the RTTI reader (`src/core/rtti.lisp`) fed from them |
 | `cfi.lisp` | DWARF call frame information of a loaded module: `.eh_frame_hdr`'s table, `.eh_frame`'s CIEs and FDEs, each function's CFA rows and saved registers, its LSDA's call sites and landing pads (`XSPE_CFI`, not in every build) |
 | `jclass.lisp` | Java class files ([JVMS21] chapter 4): the version, the constant pool, fields, methods and their `Code` attributes, indexed in guest memory; the `StackMapTable` located, not read or trusted (no verifier) |
 | `iso.lisp` | ISO 9660: the volume, directories, multi-extent files, lookup by path, the Joliet tree for a machine that asks for it; `iso-read`, which a machine with encrypted discs defines again |
@@ -38,7 +39,8 @@ sources read and written as dtc 1.7.1 does, and a machine's tree built from Lisp
 a kernel with a devicetree and by `tools/fdt`.
 
 Tests: `lib_cipher` and `lower_lib_cipher` (XTS and SHA-256 against known answers, `tests/lib/cipher.lisp`),
-`tests/sys/ps3/loader/*.lisp` (through the PS3 loader), `hle_nid`
+`tests/sys/ps3/loader/*.lisp` (through the PS3 loader; `loader_rtti`: the static symbol table and
+`define-rtti-symbols`), `hle_nid`
 (SHA-1), `hle_pngdec` and `lower_png` (PNG), `jvm_clsread` (Java class files), `lib_loopnet` and
 `lower_lib_loopnet` (the loopback network, `tests/lib/loopnet.lisp`), `lib_net`, `lower_lib_net` and `lib_net_off`
 (the network state, `tests/lib/net.lisp`, `tests/lib/netoff.lisp`).
