@@ -102,7 +102,10 @@
   (lstamp +sat-vars1+) (lmark)          ; a level is in the clause when LSTAMP is LMARK
   ;; the watch lists: per literal, the clauses that watch its negation
   (whead +sat-lits+) (wtail +sat-lits+) (wnext)
-  (wclause +sat-cells+) (wlink +sat-cells+))
+  (wclause +sat-cells+) (wlink +sat-cells+)
+  ;; AIG-CONE-HASH's walk (prove.lisp's memo): a node's number in it, 0 when not met; the nodes in the
+  ;; walk's order, from 1; how many
+  (kid +sat-nodes+) (kord +sat-nodes+) (ksize))
 
 (defmacro satg (slot &optional (index nil index-p))
   "the store's counter SLOT, or element INDEX of its array SLOT"
@@ -665,6 +668,58 @@
 (sat-entry aig-xor "xor" (a b)
   (declare (type u32 a b))
   (if (and (= (satk-lit-ok a) 1) (= (satk-lit-ok b) 1)) (satk-xor a b) 0))
+
+(sat-entry aig-fanins "fanins" (l)
+  "the operands of L's node as the graph keeps them, the first in the high 32 bits: (+ (* 2^32 a) b); 0 for
+   an input or the constant. It reads the graph alone, no solver state (prove.lisp's SAT-CONE-KEY)"
+  (declare (type u32 l))
+  (if (= (satk-lit-ok l) 0)
+      0
+      (let ((v (ash l -1)))
+        (declare (type u32 v))
+        (logior (ash (satg f0 v) 32) (satg f1 v)))))
+
+(defun satk-knum (lit)
+  "LIT in AIG-CONE-HASH's numbers, + 2 (the constants 2 and 3); a node met for the first time is numbered"
+  (declare (type u32 lit))
+  (let ((v (ash lit -1)))
+    (declare (type u32 v))
+    (if (= v 0)
+        (+ 2 (logand lit 1))
+        (progn
+          (when (= (satg kid v) 0)
+            (setf (satg ksize) (+ (satg ksize) 1) (satg kid v) (satg ksize) (satg kord (satg ksize)) v))
+          (+ 2 (* 2 (satg kid v)) (logand lit 1))))))
+
+(defun satk-fnv (h w)
+  "32-bit FNV-1a: hash H, then the number W"
+  (declare (type u64 h) (type u32 w))
+  (logand (* (logxor h w) 16777619) #xFFFFFFFF))
+
+(sat-entry aig-cone-hash "conehash" (goal)
+  "the 32-bit FNV-1a of GOAL's question with no node numbers (prove.lisp's SAT-CONE-KEY, the same walk and
+   numbers); AIG-CONE-SIZE then gives its cone's nodes. 0 for a constant. It reads the graph alone"
+  (declare (type u32 goal))
+  (if (or (< goal 2) (= (satk-lit-ok goal) 0))
+      0
+      (let ((h 2166136261) (k 1))
+        (declare (type u64 h) (type u32 k))
+        (setf (satg ksize) 1 (satg kid (ash goal -1)) 1 (satg kord 1) (ash goal -1))
+        (loop while (<= k (satg ksize))
+              do (let* ((v (satg kord k)) (a (satg f0 v)) (b (satg f1 v)))
+                   (declare (type u32 v a b))
+                   (if (and (= a 0) (= b 0))
+                       (setq h (satk-fnv (satk-fnv h 0) 0))
+                       (let ((x (satk-knum a)))
+                         (declare (type u32 x))
+                         (setq h (satk-fnv (satk-fnv h x) (satk-knum b)))))
+                   (setq k (+ k 1))))
+        (setq h (satk-fnv h (logand goal 1)))
+        ;; the numbers back to 0, for the next walk
+        (dotimes (i (satg ksize)) (setf (satg kid (satg kord (+ i 1))) 0))
+        h)))
+
+(sat-entry aig-cone-size "conesize" () "the nodes of the cone of the last AIG-CONE-HASH" (satg ksize))
 
 (sat-entry aig-mux "mux" (s a b)
   "-> A when S, else B"

@@ -322,6 +322,18 @@ can differ. The graph and the solver are the engine `src/isel/satcore.lisp`
 * **The host side** is the plan's forms composed, each operand as the
   machine holds it: a register `(wrap 64 x)`, an immediate its encoded
   bits, sign-extended where the encoding says so.
+* **A question asked again** is answered from a memo (`aig-sat-memo`): a
+  search proves a plan more than once (A64 SHA1M's cover asks 38 questions it
+  asked before, 0.44 s). The key is the question's cone as the solver walks
+  it, its nodes numbered in the walk's order and not the graph's, and the
+  budget. The solver compares no node numbers, so the memo gives the answer
+  and counts it would give again: UNSAT, and UNKNOWN at a budget, never a
+  model. satcore's `aig-cone-hash` walks the cone in C; a question is noted
+  by that hash, its budget and size, and its exact key is made (in Lisp)
+  and kept only when that shape comes back, so a run whose questions do not
+  repeat makes no key. The entries hold as many numbers as 8 per node of
+  the largest graph met, those used longest ago leaving first
+  (`isel_satmemo`: the same plans with it off and on).
 
 So the normalisers and the memory model (big-endian guest bytes against
 `MOVBE` and `[r9 + addr]`) are proved too, not assumed. What stays trusted

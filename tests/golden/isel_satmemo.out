@@ -1,0 +1,12 @@
+a*b = b*a at 7 bits: unsat, the solver; the solver without the memo unsat, counts the same
+the same, its nodes numbered otherwise: unsat, the solver; the solver without the memo unsat, counts the same
+the same a third time, numbered otherwise again: unsat, the memo; the solver without the memo unsat, counts the same
+the same within 1000 conflicts: unknown, the solver; the solver without the memo unknown, counts the same
+the same within 1000 conflicts, numbered otherwise: unknown, the solver; the solver without the memo unknown, counts the same
+the same within 1000 conflicts a third time: unknown, the memo; the solver without the memo unknown, counts the same
+a*b = b*a at 6 bits: unsat, the solver; the solver without the memo unsat, counts the same
+35 as a product of two 6-bit factors: sat, the solver; the solver without the memo sat, counts the same
+the same, numbered otherwise: sat, the solver; the solver without the memo sat, counts the same
+keys: a*b = b*a at 5 bits equal numbered otherwise, differ to it at 4 bits; satcore's hash and size agree
+A64 -> x86-64, 4 instructions: 3 with a plan, 1 refused; with the memo on (18 answers from it), the plans and refusals are the same; on again (20 answers from it), the same
+[exit 0]

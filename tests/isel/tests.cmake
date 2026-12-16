@@ -808,6 +808,11 @@ xspe_eval_test(isel_a64x86 ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_
     ${CMAKE_CURRENT_LIST_DIR}/a64x86.lisp)
 set_tests_properties(isel_a64x86 PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 xspe_ctil_opts(TESTS isel_a64x86 OPTS --workers ${XSPE_CTIL_WORKERS})
+# the prover's memo of SAT questions (src/isel/prove.lisp, AIG-SAT-MEMO): a question asked again, its nodes numbered
+# otherwise, answered from the memo as the solver answers it; then A64 searches with the memo off, on and on again,
+# the same plans each time
+xspe_eval_test(isel_satmemo ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_A64X86}
+    ${CMAKE_CURRENT_LIST_DIR}/satmemo.lisp)
 # every A64 instruction on the x86-64 table with no list (src/isel/autopair.lisp, the recompiler's plans): which have a
 # proved plan, and each refusal's reason; a sixteenth of the instructions per test (ctil --set part=K)
 foreach(k RANGE 0 15)

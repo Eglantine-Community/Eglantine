@@ -62,10 +62,15 @@
   ;; The graph and the solver are satcore.lisp's, an engine: ctil runs them as the C it lowers them
   ;; to, ECL as Lisp. Here, what their integers mean.
 
+  (defvar *sat-memo-last* nil
+    "the memo's entry (SAT-MEMO-FIND) that answered the last question, nil when the solver did: AIG-STATS
+     gives its counts")
+
   (defun aig-sat (l budget)
     "can literal L be true? -> :SAT (AIG-VALUE then reads the model), :UNSAT, or :UNKNOWN when
      BUDGET conflicts are spent (a BUDGET that is not a positive integer: no limit) or when the
      graph or the clauses fill one of satcore.lisp's capacities"
+    (setq *sat-memo-last* nil)
     (let ((r (aig-solve l (if (and (integerp budget) (> budget 0)) budget 0))))
       (cond ((= r +sat-sat+) :sat)
             ((= r +sat-unsat+) :unsat)
@@ -76,8 +81,143 @@
                :unknown))))
 
   (defun aig-stats ()
-    "(nodes conflicts decisions): of the graph, and of the last AIG-SAT"
-    (list (aig-nodes) (aig-conflicts) (aig-decisions)))
+    "(nodes conflicts decisions): of the graph, and of the last AIG-SAT (or AIG-SAT-MEMO's, the solve it
+     kept when the memo answered)"
+    (if *sat-memo-last*
+        (list (aig-nodes) (svref *sat-memo-last* 3) (svref *sat-memo-last* 4))
+        (list (aig-nodes) (aig-conflicts) (aig-decisions))))
+
+  ;; ---- the memo of SAT questions -----------------------------------------------------
+  ;; The prover asks one question again, in a graph of its own: a search proves a plan more than once
+  ;; (A64 SHA1M's cover asks 38 questions it asked before), and so does a check of the variants it found.
+  ;; The memo keeps the answers that are no model (UNSAT, and UNKNOWN at a budget) under the question's
+  ;; shape (SAT-CONE-KEY): the cone as satcore's solver walks it, with no node numbers. The
+  ;; solver compares no node numbers (its choices follow activities, levels, LBDs and the places of
+  ;; clauses, all from the cone's shape), so a question of the same shape and budget gets the answer and
+  ;; the counts the solver would give again: the memo on or off, the same results (isel_satmemo).
+  ;; A question is noted (its hash, budget and size) when the solver answers it, and kept with its key
+  ;; when a question of that hash, budget and size comes back: a key is made only for a shape asked again
+  ;; (in isel_spux86f's float proofs no shape comes back, and keys of their 620000-node cones made at
+  ;; once cost 15 s).
+  ;; It assumes satcore's capacities as the store has them (AIG-LIMIT, a test's, unset).
+
+  (defvar *prove-sat-memo* t
+    "nil: AIG-SAT-MEMO asks the solver every time (isel_satmemo compares both ways)")
+
+  (defvar *sat-memo* (make-hash-table)
+    "a key's hash (SAT-CONE-KEY) -> its entries, #(key budget answer conflicts decisions nodes): KEY nil for a
+     question only noted")
+  (defvar *sat-memo-order* nil
+    "the entries' hashes and entries, the last used first: the one used longest ago leaves first")
+  (defvar *sat-memo-words* 0 "the 32-bit numbers of the keys kept, and 6 for each entry")
+  (defvar *sat-memo-hits* 0 "the questions the memo answered (in this process: a worker counts its own)")
+  (defvar *sat-memo-kept* 0 "the questions the memo kept with their keys (in this process)")
+  (defvar *sat-memo-room* 0
+    "the most numbers the entries may hold: 8 for each node of the largest graph met, the keys (2 numbers a
+     node) of four cones as large as it (a miter and its float lemma, of two questions)")
+  (defvar *sat-key-id* (make-array 0 :element-type '(unsigned-byte 32))
+    "SAT-CONE-KEY's scratch: a node's number in the walk, 0 when not met")
+  (defvar *sat-key-order* (make-array 0 :element-type '(unsigned-byte 32))
+    "SAT-CONE-KEY's scratch: the nodes in the order the walk met them, from 1")
+
+  (defun sat-cone-key (goal)
+    "GOAL's question with no node numbers -> (values key hash): its cone walked from GOAL, each node numbered
+     as the walk first meets it (GOAL's 1; a node's operands, the first then the second as the graph keeps
+     them, met when the node is taken, in the order of the numbers), and the key the operands of each node in
+     that order, their literals (2 * number + negated) + 2, or 0 0 for an input, then GOAL's sign; the hash
+     its 32-bit FNV-1a. satcore's AIG-CONE-HASH walks the same way in C: its size makes the key's room"
+    (aig-cone-hash goal)
+    (let* ((n (aig-nodes))
+           (m (aig-cone-size))
+           (key (make-array (+ (* 2 m) 1) :element-type '(unsigned-byte 32) :initial-element 0)))
+      ;; the scratch grows to twice the graph, so that a graph that grows a little needs no new one
+      (when (< (length *sat-key-id*) n)
+        (let ((c (max n (* 2 (length *sat-key-id*)))))
+          (setq *sat-key-id* (make-array c :element-type '(unsigned-byte 32) :initial-element 0)
+                *sat-key-order* (make-array (1+ c) :element-type '(unsigned-byte 32) :initial-element 0))))
+      (let ((id *sat-key-id*) (order *sat-key-order*) (met 1) (k 1) (h 2166136261))
+        (flet ((number-of (lit)
+                 ;; the literal LIT in the walk's numbers, + 2; a node met first is numbered
+                 (let ((v (ash lit -1)))
+                   (if (= v 0)
+                       (+ 2 (logand lit 1))
+                       (progn
+                         (when (= (aref id v) 0)
+                           (incf met)
+                           (setf (aref id v) met (aref order met) v))
+                         (+ 2 (* 2 (aref id v)) (logand lit 1)))))))
+          (setf (aref id (ash goal -1)) 1 (aref order 1) (ash goal -1))
+          (loop while (<= k met)
+                do (let ((ab (aig-fanins (* 2 (aref order k)))))
+                     (unless (= ab 0)
+                       (let ((a (number-of (ash ab -32))))
+                         (setf (aref key (- (* 2 k) 2)) a
+                               (aref key (- (* 2 k) 1)) (number-of (logand ab #xFFFFFFFF))))))
+                   (incf k))
+          (unless (= met m)
+            (error "prove: the cone of literal ~D has ~D nodes here and ~D in satcore's AIG-CONE-HASH" goal met m))
+          (setf (aref key (* 2 m)) (logand goal 1))
+          (dotimes (i (length key)) (setq h (logand (* (logxor h (aref key i)) 16777619) #xFFFFFFFF)))
+          ;; the scratch numbers back to 0, for the next walk
+          (loop for i from 1 to met do (setf (aref id (aref order i)) 0))
+          (values key h)))))
+
+  (defun sat-memo-find (key hash budget)
+    "the kept entry of KEY (its HASH) under BUDGET, or nil; one found is the last used"
+    (dolist (e (gethash hash *sat-memo*) nil)
+      (let ((k (svref e 0)))
+        (when (and k (eql (svref e 1) budget) (= (length k) (length key))
+                   (dotimes (i (length k) t) (unless (= (aref k i) (aref key i)) (return nil))))
+          (let ((at (find e *sat-memo-order* :key #'cdr :test #'eq)))
+            (setq *sat-memo-order* (cons at (remove at *sat-memo-order* :test #'eq))))
+          (return e)))))
+
+  (defun sat-memo-words (e) "the numbers entry E holds" (+ 6 (if (svref e 0) (length (svref e 0)) 0)))
+
+  (defun sat-memo-drop (hash e)
+    "entry E (of HASH) out of the memo"
+    (setq *sat-memo-order* (remove e *sat-memo-order* :key #'cdr :test #'eq))
+    (setf (gethash hash *sat-memo*) (remove e (gethash hash *sat-memo*) :test #'eq))
+    (unless (gethash hash *sat-memo*) (remhash hash *sat-memo*))
+    (decf *sat-memo-words* (sat-memo-words e)))
+
+  (defun sat-memo-keep (key hash budget answer nodes)
+    "keep ANSWER (the solver's, its counts the last solve's) under HASH and BUDGET, with KEY (nil: only
+     noted), in place of the entry noted for its shape (NODES its cone's nodes); the entries used longest
+     ago leave past *SAT-MEMO-ROOM*"
+    (let ((noted (find-if (lambda (e) (and (null (svref e 0)) (eql (svref e 1) budget) (eql (svref e 5) nodes)))
+                          (gethash hash *sat-memo*))))
+      (when noted (sat-memo-drop hash noted)))
+    (let ((e (vector key budget answer (aig-conflicts) (aig-decisions) nodes)))
+      (setq *sat-memo-room* (max *sat-memo-room* (* 8 (aig-nodes))))
+      (loop while (and *sat-memo-order* (> (+ *sat-memo-words* (sat-memo-words e)) *sat-memo-room*))
+            do (let ((old (car (last *sat-memo-order*)))) (sat-memo-drop (car old) (cdr old))))
+      (when key (incf *sat-memo-kept*))
+      (push e (gethash hash *sat-memo*))
+      (push (cons hash e) *sat-memo-order*)
+      (incf *sat-memo-words* (sat-memo-words e))))
+
+  (defun aig-sat-memo (l budget)
+    "AIG-SAT's answer to L, from the memo when a question of the same shape (SAT-CONE-KEY) and budget was
+     kept with an answer that is no model. satcore's AIG-CONE-HASH (the same walk, in C) finds the entries
+     of its hash, budget and size; the key is made here only when one of them is kept (to compare) or when
+     the shape comes back (to keep it). A question the solver answers is noted, and kept when its shape was
+     noted before"
+    (if (or (not *prove-sat-memo*) (< l 2) (/= (aig-failed) 0))
+        (aig-sat l budget)
+        (let* ((b (if (and (integerp budget) (> budget 0)) budget 0))
+               (hash (aig-cone-hash l))
+               (nodes (aig-cone-size))
+               (near (remove-if-not (lambda (e) (and (eql (svref e 1) b) (eql (svref e 5) nodes)))
+                                    (gethash hash *sat-memo*)))
+               (key (and (some (lambda (e) (svref e 0)) near) (sat-cone-key l)))
+               (hit (and key (sat-memo-find key hash b))))
+          (if hit
+              (progn (setq *sat-memo-last* hit) (incf *sat-memo-hits*) (svref hit 2))
+              (let ((r (aig-sat l b)))
+                (when (and (member r '(:unsat :unknown)) (= (aig-failed) 0))
+                  (sat-memo-keep (and near (or key (sat-cone-key l))) hash b r nodes))
+                r)))))
 
   ;; ---- bit vectors ------------------------------------------------------------
   ;; A vector of literals, least significant first, sign-extended: bit i of a
@@ -2115,7 +2255,7 @@
       (when others
         (let ((any 0))
           (dolist (o others) (setq any (aig-or any o)))
-          (case (aig-sat (aig-and context any) *prove-budget*)
+          (case (aig-sat-memo (aig-and context any) *prove-budget*)
             (:unsat "host float results no NaN")
             (:sat "a host float result may be a NaN")
             (t "host float results' NaN unknown (past the SAT budget)"))))))
@@ -2129,7 +2269,7 @@
     (when (fboundp 'fflags-residual-facts) (fflags-residual-facts))
     (let* ((context (aig-and assume (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (float-facts))))))
            (goal (aig-and differ context))
-           (r (aig-sat goal *prove-budget*)))
+           (r (aig-sat-memo goal *prove-budget*)))
       (case r
         (:unsat (let ((lemma (host-float-lemma context))
                       ;; each exact case the proof trusted, sampled in this run (fexact.lisp)
@@ -2368,7 +2508,7 @@
            (prove-slices (va vb context slice-w sides assume-test &optional (refute-p t))
              (labels ((solve-range (lo width sw)
                         (let* ((diff (bv-slice-differ va vb lo width))
-                               (r (aig-sat (aig-and diff context) *prove-budget*)))
+                               (r (aig-sat-memo (aig-and diff context) *prove-budget*)))
                           (case r
                             (:unsat :unsat)
                             (:sat (if refute-p (refute sides assume-test) :sat))
@@ -2416,7 +2556,7 @@
                                      (when (fboundp 'fflags-residual-facts) (fflags-residual-facts))
                                      (let* ((context (aig-and pre (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (aig-and (float-facts) (bv-div-ackermann)))))))
                                             (goal (aig-and (logxor 1 (bv-eq va vb)) context))
-                                            (sat (aig-sat goal *prove-budget*)))
+                                            (sat (aig-sat-memo goal *prove-budget*)))
                                        (cond ((eq sat :unsat) (list :proved))
                                              ((> (max (length va) (length vb)) 32)
                                               (if (eq (prove-slices va vb context 32 sides assume nil) :unsat)
