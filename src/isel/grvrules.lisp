@@ -335,13 +335,19 @@
     "the tile of form PLAN's name"
     (find (first plan) tiles :key (lambda (tl) (getf tl :op)) :test #'equal))
 
-  (defun grv-plan-ok-p (name plan tiles)
-    "true when the written PLAN of kind NAME is one form (the back ends write one) of an exact tile, or of
-     an approximate one (:approx: gen 9's MATH) for a kind of :approx-ok under the unsafe float model"
-    (and (consp plan) (every (lambda (x) (or (not (consp x)) (eq (car x) :const))) (rest plan))
-         (let ((tl (grv-plan-tile plan tiles)))
-           (or (not (getf tl :approx))
-               (and (eq *grv-float-model* :unsafe) (grv-kind-prop name :approx-ok))))))
+  (defun grv-plan-ok-p (name plan tiles &optional trees)
+    "true when the written PLAN of kind NAME is one form (the back ends write one; TREES, a host table's
+     :trees, a tree of forms: SPIR-V's) of exact tiles, or of approximate ones (:approx: gen 9's MATH) for a
+     kind of :approx-ok under the unsafe float model"
+    (and (consp plan)
+         (or trees (every (lambda (x) (or (not (consp x)) (eq (car x) :const))) (rest plan)))
+         (labels ((ok (p)
+                    (or (not (consp p)) (eq (car p) :const)
+                        (and (let ((tl (grv-plan-tile p tiles)))
+                               (or (not (getf tl :approx))
+                                   (and (eq *grv-float-model* :unsafe) (grv-kind-prop name :approx-ok))))
+                             (every #'ok (rest p))))))
+           (ok plan))))
 
   (defun grv-kind-undefined-p (name)
     (labels ((has (f) (or (equal f '(undefined-behavior)) (and (consp f) (some #'has f)))))
@@ -387,7 +393,7 @@
               (op-match-on lam rkind okinds host))
         (when (eq status :proved)
           (let ((w (grv-plan-written plan (grv-kind-prop name :params))))
-            (when (or (not floats) (grv-plan-ok-p name w (funcall (host-entry host :tiles))))
+            (when (or (not floats) (grv-plan-ok-p name w (funcall (host-entry host :tiles)) (getf host :trees)))
               (list c w)))))))
 
   (defvar *grv-host-expand* nil "GRV-HOST-KIND-PLANS's kinds of no plan that grvexp.lisp expands")

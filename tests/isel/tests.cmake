@@ -171,6 +171,56 @@ xspe_eval_test(isel_grvfm_unsafe ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/pac
 # a graphics graph on eight lanes by its kinds' meanings (src/isel/grvrun.lisp), the CPU back end's reference
 xspe_eval_test(isel_grvrun ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${CMAKE_CURRENT_LIST_DIR}/grvrun.lisp)
+# grv's SPIR-V back end (src/isel/grvspv.lisp): its plans proved as a kit's build makes them (cmake/grvspv.lisp, the
+# target grvspv_plans), tests/isel/grvspvk.lisp's graphs of integers, regions, memory and floats compiled, each
+# module checked by spirv-val; isel_grvspv_gpu runs them on the Vulkan device (lavapipe's, by VK_ICD_FILENAMES)
+# against grvrun.lisp's reference, bit for bit (gpurun.c); lower_grvspv the back end lowered to C, the same modules.
+# Each in the exact float model whatever XSPE_FLOAT_MODEL the build takes; isel_grvspv_unsafe the unsafe model's
+# plans and modules, its approximate forms counted (not run: they are no equality)
+foreach(model exact unsafe)
+    string(TOUPPER ${model} m)
+    set(grvspv_grv_${model} ${XSPE_ISEL_FMODEL_${m}} ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp)
+    set(grvspv_plans_${model} ${CMAKE_CURRENT_BINARY_DIR}/grvspvpl_${model}.lisp)
+    set(grvspv_plans_in_${model} ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_${model}}
+        ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp)
+    add_custom_command(OUTPUT ${grvspv_plans_${model}}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${grvspv_plans_in_${model}}"
+            -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/grvspv.lisp -DOUT=${grvspv_plans_${model}}
+            ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+        DEPENDS ctil ${grvspv_plans_in_${model}} ${PROJECT_SOURCE_DIR}/cmake/grvspv.lisp
+            ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+        COMMENT "isel: grv's plans on SPIR-V, the ${model} float model (the tests')"
+        VERBATIM)
+    set(grvspv_in_${model} ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_${model}}
+        ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_${model}}
+        ${CMAKE_CURRENT_LIST_DIR}/grvspvk.lisp ${CMAKE_CURRENT_LIST_DIR}/grvspv.lisp)
+endforeach()
+add_custom_target(grvspv_plans ALL DEPENDS ${grvspv_plans_exact} ${grvspv_plans_unsafe})
+foreach(model exact unsafe)
+    set(t isel_grvspv)
+    if(model STREQUAL "unsafe")
+        set(t isel_grvspv_unsafe)
+    endif()
+    add_test(NAME ${t}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/${t}.rsp
+            -DVAL=${XSPE_SPIRV_VAL} -DPLANS=${grvspv_plans_${model}} "-DINPUT=${grvspv_in_${model}}"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t} -DEXPECTED=${XSPE_GOLDEN_DIR}/${t}.out
+            -DACCEPT=${XSPE_ACCEPT} -DBIN=${PROJECT_BINARY_DIR} -DSRC=${PROJECT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_LIST_DIR}/grvspv.cmake)
+    set_tests_properties(${t} PROPERTIES LABELS golden)
+endforeach()
+if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
+    add_test(NAME isel_grvspv_gpu
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvspv_gpu.rsp
+            ${XSPE_VK_PINNED_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB} -DVAL=${XSPE_SPIRV_VAL}
+            -DPLANS=${grvspv_plans_exact} "-DINPUT=${grvspv_in_exact}" -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpurun.c
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/grvspvgpu -P ${CMAKE_CURRENT_LIST_DIR}/grvspv.cmake)
+    set_tests_properties(isel_grvspv_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+endif()
+xspe_lower_test(grvspv ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_exact}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_exact} ${CMAKE_CURRENT_LIST_DIR}/grvspvk.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/grvspvl.lisp)
 # 64-bit integer and IEEE binary64 float kinds in grv: folding, rules, f64 expansions, and 8-lane grvrun compute
 xspe_eval_test(isel_grv64 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${CMAKE_CURRENT_LIST_DIR}/grv64.lisp)

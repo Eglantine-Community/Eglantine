@@ -15,10 +15,15 @@ yet run on a device); BC1-7 and E5B9G9R9 decoders match. Open:
    linear scratch first, hardware scratch once measured; the linear frame lacks a per-thread index on 2-D
    dispatch and needs new data-port messages, while Mesa's hardware scratch (MEDIA_VFE_STATE per-thread scratch,
    scratch block messages) is simpler to emit. Proposal: ask whether to go straight to hardware scratch.
-2. **grv to SPIR-V and the reference test.** A full grv → SPIR-V back end (all kinds, γ/θ as structured
-   control flow, memory, images, atomics, barriers, codec-call frames), texdec.lisp moved into tests/ as the
-   reference, and the metrics test (exact diffs, max abs diff, PSNR, SSIM or ΔE) on lavapipe and i915. About
-   1.5-2.5k lines.
+2. **grv to SPIR-V and the reference test.** Started: src/isel/grvspv.lisp lowers the integer and bool kinds,
+   γ/θ as structured control flow, storage buffers, atomics, the barrier and the exact float kinds (its plans
+   the build's on the host table :spv-grv, a float form's NaN results the kit's quiet NaN); isel_grvspv_gpu runs
+   its graphs on lavapipe against grvrun.lisp, bit for bit. Open: images, the graphics stage's kinds (inputs,
+   outputs, kill, constant banks, samples, derivatives), 64-bit kinds, codec-call frames, the kit's wiring
+   (cmake/kit.cmake's plans, a caller), texdec.lisp moved into tests/ as the reference and the metrics test
+   (exact diffs, max abs diff, PSNR, SSIM or ΔE) on lavapipe and i915. A device whose
+   shaderDenormPreserveFloat32 is false (lavapipe) flushes f32 subnormals whatever the module declares: refuse
+   the float kinds there, or plan them to the flushed meaning as the Adreno does (a question for the user).
 3. **Transcendentals in exact builds** are refused, since core's fex2/flg2/fsin/fcos come from the host libm and
    are not correctly rounded. Proposal: make core's versions correctly rounded (src/core/fwide.lisp is close),
    then derive exact sequences.

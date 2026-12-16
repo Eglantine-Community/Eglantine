@@ -32,7 +32,12 @@
  *
  * A module that declares the capability FMAKHR (OpFmaKHR, SPV_KHR_fma) runs where the device has
  * VK_KHR_shader_fma with shaderFmaFloat32, which gpurun then enables; elsewhere its case is not run, and not
- * counted as a difference. */
+ * counted as a difference.
+ *
+ * NAME.sub, when there is one (the layout of NAME.skip), names the lanes whose reference read or made an f32
+ * subnormal (tests/isel/grvspv.lisp). On a device whose shaderDenormPreserveFloat32 is false (lavapipe) a
+ * module's DenormPreserve is not kept, so those lanes are counted, not compared, and the count is said; on a
+ * device that keeps subnormals they are compared as the others. */
 #define _POSIX_C_SOURCE 200809L /* clock_gettime */
 #include <vulkan/vulkan.h>
 #include <math.h>
@@ -55,6 +60,7 @@ static VkQueue queue;
 static uint32_t family;
 static const char *dump_ext; /* gpurun DIR EXT: each case's result buffer to DIR/NAME.EXT */
 static int have_fma;          /* the device was made with VK_KHR_shader_fma and shaderFmaFloat32 */
+static int keeps_denorms;     /* the device's shaderDenormPreserveFloat32 (Vulkan 1.2) */
 
 /* NAME.EXT when it exists (n bytes), else NULL and n = 0 */
 static void *slurp_optional(const char *dir, const char *name, const char *ext, size_t *n);
@@ -223,6 +229,17 @@ static int open_device(void)
 		pd = pds[pick];
 		vkGetPhysicalDeviceProperties(pd, &pp);
 		fprintf(stderr, "gpurun: Vulkan device %d of %u, %s\n", pick, (unsigned)n, pp.deviceName);
+		if (pp.apiVersion >= VK_API_VERSION_1_2) {
+			VkPhysicalDeviceVulkan12Properties p12;
+			VkPhysicalDeviceProperties2 p2;
+			memset(&p12, 0, sizeof p12);
+			p12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+			memset(&p2, 0, sizeof p2);
+			p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+			p2.pNext = &p12;
+			vkGetPhysicalDeviceProperties2(pd, &p2);
+			keeps_denorms = p12.shaderDenormPreserveFloat32 == VK_TRUE;
+		}
 	}
 	vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
 	for (family = 0; family < nq; family++)
@@ -432,10 +449,11 @@ static int run_case(const char *dir, const char *name, uint32_t invocations, uin
 	void *u0 = slurp(dir, name, ".u0", &nu0), *u1 = slurp(dir, name, ".u1", &nu1);
 	void *in = slurp(dir, name, ".in", &nin);
 	uint32_t *want = slurp(dir, name, ".want", &nwant);
-	size_t nskip = 0, nst = 0;
+	size_t nskip = 0, nst = 0, nsub = 0;
 	uint32_t *skip = slurp_optional(dir, name, ".skip", &nskip);
 	void *st = slurp_optional(dir, name, ".st", &nst);
-	uint32_t skipped = 0;
+	uint32_t *subn = keeps_denorms ? NULL : slurp_optional(dir, name, ".sub", &nsub);
+	uint32_t skipped = 0, subs = 0;
 	struct buf b0, b1, bs, bt;
 	struct pipe p;
 	VkCommandBuffer cb;
@@ -495,6 +513,10 @@ static int run_case(const char *dir, const char *name, uint32_t invocations, uin
 					skipped++;
 					continue;
 				}
+				if (subn && (size_t)(g * 64 + 32 + k) < nsub / 4 && (subn[g * 64 + 32 + k] >> c & 1u)) {
+					subs++;
+					continue;
+				}
 				memcpy(&b, &want[at], 4);
 				if (abs_tol < 0) {
 					/* bit for bit: the words are integers */
@@ -519,16 +541,20 @@ static int run_case(const char *dir, const char *name, uint32_t invocations, uin
 	if (bad)
 		rc = 1;
 	else
-		printf("%s: %u invocations agree%s", name, invocations, skipped ? "" : "\n");
+		printf("%s: %u invocations agree%s", name, invocations, skipped || subs ? "" : "\n");
 	if (!bad && skipped)
-		printf(", %u lanes not compared (a NaN or an infinity on the interpreter's path)\n", skipped);
+		printf(", %u lanes not compared (a NaN or an infinity on the interpreter's path)%s", skipped,
+		       subs ? "" : "\n");
+	if (!bad && subs)
+		printf(", %u lanes not compared (an f32 subnormal on the reference's path; the device's "
+		       "shaderDenormPreserveFloat32 is false)\n", subs);
 	free_pipe(&p);
 	free_buffer(&b0);
 	free_buffer(&b1);
 	free_buffer(&bs);
 	if (st)
 		free_buffer(&bt);
-	free(spv), free(u0), free(u1), free(in), free(want), free(skip), free(st);
+	free(spv), free(u0), free(u1), free(in), free(want), free(skip), free(st), free(subn);
 	return rc;
 }
 
