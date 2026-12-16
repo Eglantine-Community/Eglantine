@@ -1,7 +1,8 @@
-;; a texture whose guest format has no Vulkan format in this build (the
-;; tests' pinned limits are the spec's: no BC): a BC format (DXT1, DXT45)
-;; is decoded on the CPU into R8G8B8A8, counted and said once per format;
-;; one with no format at all is drawn without it, counted and said once
+;; a texture whose guest format has no Vulkan format here (the tests' pinned
+;; limits are the spec's, and no device has picked an optional BC format: no
+;; presenter opens in this eval): a BC format (DXT1, DXT45) is decoded on the
+;; GPU into R8G8B8A8, counted and said once per format; one with no format at
+;; all is drawn without it, counted and said once
 
 (in-package :rsxvk)
 

@@ -56,39 +56,13 @@ yet run on a device); BC1-7 and E5B9G9R9 decoders match. Open:
 
 Build models (`docs/build-models.md`). Branch `dynbuild`, worktree `~/lisp-ps3-dyn`.
 
-1. **Finish the native-format pick in spec and profile builds** (commit "vk: WIP the native-format pick in spec
-   and profile builds too"). Why: the user's rule is to always prefer the device's native formats, and the user
-   chose a run-time pick for the baseline builds too. A device build stays check-free.
-   - Done: both plans are compiled in every build whose format table is the spec's, `KIT_VK_FORMAT_PICK` is in
-     `vklimits.h` for spec, profile and dynamic, and `present.c` enables BC and ASTC LDR as the device has them.
-   - Where it stopped: the scoped test run was stopped before it ended, so no results are known and the goldens
-     are not updated.
-   - Next: run the tests below on lavapipe and look at each diff. On lavapipe (which has BC), the spec builds'
-     present tests now sample DXT natively. Expect `present_texgpu`, `present_textrace` and
-     `present_notexformat` to lose their "decoded on the GPU" lines; check that the pixels do not change, then
-     accept the goldens.
-   - `present_texbc` exists to test the GPU decode of random DXT blocks. Keep it on the decode path: pass
-     `-DKIT_ENV=KIT_VK_OFF=VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK` (see
-     `present_texgpu_dynoff` in `tests/present/tests.cmake`). Then add a second test that samples natively.
-   - The reference device (`host-vkp-format-features` in `src/present/hosts.lisp`) has every format, so the
-     Lisp eval tests of a spec build now take the native plan. Check the eval goldens that print texture paths
-     (for example `present_textrace`).
-   - Commands. The maxwell present tests take about 45 minutes each, so leave them out unless the change
-     touches them:
-
-     ```sh
-     cmake -S ~/lisp-ps3-dyn -B ~/.cache/dynbuild/b-ps3 -G Ninja -DXSPE_VK_GPU=1 \
-         -DCPM_SOURCE_CACHE=$HOME/.cache/cpm -DXSPE_ENABLE_TESTING=ON
-     ninja -C ~/.cache/dynbuild/b-ps3 ctil
-     L=/usr/local/share/vulkan/icd.d/lvp_icd.x86_64.json
-     cd ~/.cache/dynbuild/b-ps3 && env VK_ICD_FILENAMES=$L VK_DRIVER_FILES=$L ctest -R \
-         '^(present_(gpu|texgpu|texbc|textrace|noformat|notexformat|gpu_dyn|texgpu_dyn|texgpu_dynoff)|rsx_plan|rsx_fmtdiff|maxwell_(formats|ticfmt|rtvk)|pm4_spec_tex|vk_bans)$'
-     ```
-
-   - Always set `VK_ICD_FILENAMES` and `VK_DRIVER_FILES` to the lavapipe ICD. Without them the presenter takes
-     GPU 0, the Intel iGPU, whatever `XSPE_VK_GPU` says.
-   - Then update `docs/build-models.md` ("Formats: the device's native format first"): spec and profile builds
-     pick at run time too, and only a device build checks nothing.
+1. **A native-sampling twin of `present_texbc`** (the rest of the spec and profile native-format pick, whose
+   goldens hold on lavapipe and RADV). `present_texbc` stays on the decode (`KIT_VK_OFF` of BC1..3): its random
+   DXT blocks sampled by the device's own decoder differ from the exact decode (`src/core/codec/bc.lisp`) by up
+   to 1 per channel on lavapipe (255 of 384 texels) and up to 2 on RADV (242 of 384). A native twin needs a
+   per-channel tolerance on its `format NN:` lines (`tests/present/gpu.cmake` takes one only on `(x,y)` pixel
+   lines, and only 1). Ask the Track 3 owner first; `present_texgpu` already samples BC1..3 natively on
+   endpoint-only blocks.
 2. **Metal has no dynamic form.** Baselines and dynamic builds take the spec tables (apple7).
 3. **The mobile and Apple generic GPU cost models have one member each** (`vkmobile` = Mali-G715, `applegpu` =
    M5). Measure an Adreno and an older Apple GPU through ucas, then run the targets `cost_mean_<family>-regen`.
