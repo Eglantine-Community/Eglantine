@@ -62,7 +62,7 @@
                (declare (type (unsigned-byte 64) v))
                (setq *fmt-stack* (+ *fmt-stack* 8))
                v)))
-        ((< *fmt-gr* (length *hook-arg-regs*))
+        ((< *fmt-gr* (hook-arg-count))
          (let ((r *fmt-gr*))
            (declare (type (unsigned-byte 8) r))
            (setq *fmt-gr* (+ r 1))

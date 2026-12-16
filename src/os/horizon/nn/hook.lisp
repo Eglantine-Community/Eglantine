@@ -84,6 +84,7 @@
   (defparameter *hook-link-reg*
     (abi-reg-number 'aapcs64 (abi 'aapcs64 :link))))
 (defmacro hook-arg-reg (i) (nth i *hook-arg-regs*))
+(defmacro hook-arg-count () (length *hook-arg-regs*))
 (defmacro hook-res-reg () *hook-res-reg*)
 (defmacro hook-sp-reg () *hook-sp-reg*)
 (defmacro hook-link-reg () *hook-link-reg*)
