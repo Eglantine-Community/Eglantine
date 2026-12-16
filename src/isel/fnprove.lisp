@@ -146,13 +146,16 @@
                    (past (third (first args)) (format nil "at ~D" (third (first args))))))
               ((member name '("WRAP" "SEXT" "ROTL" "ROTR" "BSWAP" "CLZ") :test #'string=)
                (wide (first args) (format nil "of width ~D" (first args))))
-              ;; a product of two's complement factors: the sum of their lengths and one for each (-2^a)(-2^b)
-              ;; is 2^(a + b))
+              ;; the bounds below are ucas's exact ranges over operands of integer-length a, b, ... (x in -2^a ..
+              ;; 2^a - 1, every point; PR #2157): a product of any number of factors, the sum of their lengths
+              ;; plus one ((-2^a)(-2^b) is 2^(a + b)); a sum or a difference of n operands, the longest plus
+              ;; integer-length (n - 1), at least one (a negation's too); a magnitude or a quotient, the
+              ;; dividend's plus one (-2^a's magnitude, and its quotient by -1, is 2^a)
               ((string= name "*")
-               (past (+ (reduce #'+ (mapcar #'len args)) (length args)) "of a product"))
+               (past (+ (reduce #'+ (mapcar #'len args)) 1) "of a product"))
               ((member name '("+" "-") :test #'string=)
-               (past (+ (reduce #'max (mapcar #'len args) :initial-value 0) (length args)) "of a sum"))
-              ;; -2^1023's magnitude, or its quotient by -1, is 2^1023
+               (past (+ (reduce #'max (mapcar #'len args) :initial-value 0) (max 1 (integer-length (- (length args) 1))))
+                     "of a sum"))
               ((string= name "ABS") (past (+ (len (first args)) 1) "of a magnitude"))
               ((member name '("FLOOR" "CEILING" "MOD" "REM") :test #'string=)
                (if (eql (second args) 0)

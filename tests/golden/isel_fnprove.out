@@ -89,9 +89,12 @@ fn-fold (ones 2000): (ones ...) of 2000 bits: up to 2000 bits, past the 1023 tha
 fn-fold (ones 1023): computed, 1023 bits
 fn-fold (ones 1024): (ones ...) of 1024 bits: up to 1024 bits, past the 1023 that are computed
 fn-fold (ones 8 4): computed, 4080
-fn-fold (* -2 -2^1022): (* ...) of a product: up to 1025 bits, past the 1023 that are computed
-fn-fold (* -1 -2^1023): (* ...) of a product: up to 1025 bits, past the 1023 that are computed
+fn-fold (* -2 -2^1022): (* ...) of a product: up to 1024 bits, past the 1023 that are computed
+fn-fold (* -1 -2^1023): (* ...) of a product: up to 1024 bits, past the 1023 that are computed
 fn-fold (* 3 5): computed, 15
+fn-fold (* -2 -2^1021): computed, 1023 bits
+fn-fold (+ -2^1022 -2^1022): computed, 1023 bits
+fn-fold (- -2^1023): (- ...) of a sum: up to 1024 bits, past the 1023 that are computed
 fn-fold (ash 5 -3000000000): computed, 0
 fn-fold (ash -5 -3000000000): computed, -1
 fn-fold (ash 5 -1023): computed, 0
