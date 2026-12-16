@@ -1,0 +1,41 @@
+vtables: #x101208 #x101220 #x101238 #x101250 #x101260 #x10127C #x10128C
+-- a constructor's store, a copy of the object's register, then the call: proven, a T32 target
+  movw r2, #0x1220 (Derived's vtable)
+  movt r2, #16
+  str r2, [r0]
+  mov r4, r0
+  ldr r3, [r4]
+  ldr r3, [r3, #4] (slot 1)
+  blx r3: direct, target base-foo, T32, why 1
+-- a slot of a vtable whose address is a constant, called where Z is clear: an A32 target
+  movw r5, #0x1220
+  movt r5, #16
+  ldr r6, [r5, #8]
+  blxne r6: direct, target der-bar, A32, why 1
+-- an object at a known address: its vptr seen now (Leaf's), the call guarded
+  movw r1, #0x3800
+  movt r1, #16
+  ldr r2, [r1]
+  ldr r3, [r2, #8]
+  blx r3: guarded on the vptr #x101238, target leaf-bar, T32, why 2
+-- a load under a condition: the register unknown
+  ldrne r3, [r2, #4]
+  blx r3
+-- an object not known: slot 3, which one vtable has; a tail call through BX
+  ldr r3, [r0]
+  ldr r3, [r3, #12]
+  bx r3: guarded on the vptr #x101260, target mix-extra, T32, why 5
+-- the same through a write of the pc (mov pc, r3: ALUWritePC interworks on v7)
+  ldr r3, [r0]
+  ldr r3, [r3, #12]
+  mov pc, r3: guarded on the vptr #x101260, target mix-extra, T32, why 5
+-- an object not known: slot 1, one function in every vtable that has it, in two instruction sets
+  ldr r3, [r0]
+  ldr r3, [r3, #4]
+  mov r12, r3
+  blx r12: refused (mode), given #x100021, active #x100020
+-- a load straight into the pc: no cell, nothing decided
+  ldr r3, [r0]
+  ldr pc, [r3, #12]
+branches through a slot 6: none 1 (of them refused 1), direct 2, guarded on the vptr 3, guarded on the slot 0
+[exit 0]

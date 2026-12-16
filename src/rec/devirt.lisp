@@ -57,13 +57,18 @@
 ;;;; At an indirect branch through a cell that holds a slot (an entry), the
 ;;;; decision is RT-DEVIRT's, and the branch's own expression of the cell (a
 ;;;; mask of its low bits) is computed on the word the cell holds where the
-;;;; target is taken: a target other than the slot's code is refused. A
-;;;; refusal is named in PREFIX-REFUSED (*DV-REFUSALS*: 1 target, 2
-;;;; descriptor), with the value given and the one it should have been in
-;;;; PREFIX-GIVEN and PREFIX-ACTIVE; the step then gives 0, counted among the
-;;;; none and in PREFIX-COUNTS's last entry. An ABI whose function pointers
-;;;; select an instruction set by a mode bit is refused when the fold is made,
-;;;; as the fold does not follow it.
+;;;; target is taken (PREFIX-CVAL): a target other than the slot's code is
+;;;; refused. Where the ABI's function pointer carries a mode bit (:mode-bit
+;;;; B, A32/T32 interworking), that word is the slot's own, read from the
+;;;; vtable the decision names (from every vtable that has the slot when it
+;;;; names none, refused where their bit B differs); the branch must write
+;;;; other state from the cell alone that changes with bit B (BX's CPSR.T),
+;;;; and PREFIX-MODE is then bit B, the target's instruction set; a branch
+;;;; that selects none (no interworking) is refused. A refusal is named in
+;;;; PREFIX-REFUSED (*DV-REFUSALS*: 1 target, 2 descriptor, 3 mode), with
+;;;; the value given and the one it should have been in PREFIX-GIVEN and
+;;;; PREFIX-ACTIVE; the step then gives 0, counted among the none and in
+;;;; PREFIX-COUNTS's last entry.
 ;;;;
 ;;;; The decision then feeds the same call decision as any statically known
 ;;;; call (dethunking, an :inline hook's plan, a :via :vtable hook's slot):
@@ -180,10 +185,11 @@
 ;;; value read from state no cell holds is :unknown before the split (DV-LEAN), so a vector instruction is not split.
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defparameter *dv-refusals* '("" "target" "descriptor")
+  (defparameter *dv-refusals* '("" "target" "descriptor" "mode")
     "the names of the fold's refusals, by their number in PREFIX-REFUSED (the header): 1 the branch's target, its
      expression of the slot's word, is not the slot's code; 2 a branch through a slot's word where the ABI's function
-     pointer is a descriptor's address (the code is its entry)")
+     pointer is a descriptor's address (the code is its entry); 3 where the ABI's function pointer carries a mode
+     bit, the branch selects no instruction set from it, or the vtables' words for the slot differ in it")
 
   (defun dv-call-with-insn (insn fn)
     "FN called with isel's view of INSN's fields bound: the state readers pure, the fields' widths, deep splits"
@@ -193,15 +199,18 @@
            (isel::*static-split-depth* 16))
       (funcall fn)))
 
-  (defun dv-fold-write-p (key isa)
+  (defun dv-fold-write-p (key isa branch)
     "is a write to KEY one the fold reads: a GPR, the next pc, a register of one register (no GPR, no scratch), an
-     effect (a store, a call), a body not read? A flag's, a register file's element's (FP, vector) are not"
+     effect (a store, a call), a body not read; with BRANCH (the instruction writes the next pc) any place, as the
+     state an interworking branch selects from the target's word (A32's CPSR.T)? A flag's, a register file's
+     element's (FP, vector) are not otherwise"
     (let ((npc (getf (find-control isa nil) :npc)))
       (cond ((eq key :unsupported) t)
             ((atom key) nil)
             ((member (car key) '(:reg :effect)) t)
             ((not (eq (car key) :place)) nil)
             ((equal (second key) npc) t)
+            (branch t)
             ((and (consp (second key)) (eq (car (second key)) :rf) (= (length (second key)) 2)
                   (symbolp (second (second key))))
              (let ((f (core::regs-file isa (second (second key)) nil)))
@@ -210,28 +219,29 @@
 
   (defun dv-opaque-p (x pc)
     "does X read what no cell holds (a flag, an element of a register file, other state but the pc and a register of
-     one register) or memory more than once? Each shared form walked once"
-    (let ((seen (make-hash-table :test 'eq)) (reads nil))
-      (labels ((walk (y)
+     one register) on every path of the tests its fields decide? A path that does not is split, its value kept. Each
+     shared form answered once"
+    (let ((memo (make-hash-table :test 'eq)))
+      (labels ((op (y)
                  (cond ((eq y :unknown) t)
                        ((atom y) nil)
-                       ((gethash y seen) nil)
-                       (t (setf (gethash y seen) t)
-                          (cond ((equal y pc) nil)
-                                ((eq (car y) 'quote) nil)
-                                ((eq (car y) :reg) (not (= (length y) 2)))
-                                ((eq (car y) :rf) (not (and (= (length y) 2) (symbolp (second y)))))
-                                ((member (car y) '(:flag :slot :unknown)) t)
-                                ((dv-mem-read-p y)
-                                 (pushnew y reads :test #'equal)
-                                 (or (cdr reads) (some #'walk (cdr y))))
-                                ((some (lambda (a) (and (symbolp a) a (string= (symbol-name a) "CPU"))) (cdr y)) t)
-                                (t (some #'walk (cdr y))))))))
-        (walk x))))
+                       ((nth-value 1 (gethash y memo)) (gethash y memo))
+                       (t (setf (gethash y memo) (op-1 y)))))
+               (op-1 (y)
+                 (cond ((equal y pc) nil)
+                       ((eq (car y) 'quote) nil)
+                       ((eq (car y) :reg) (not (= (length y) 2)))
+                       ((eq (car y) :rf) (not (and (= (length y) 2) (symbolp (second y)))))
+                       ((member (car y) '(:flag :slot :unknown)) t)
+                       ((some (lambda (a) (and (symbolp a) a (string= (symbol-name a) "CPU"))) (cdr y)) t)
+                       ((and (eq (car y) 'if) (= (length y) 4) (isel::static-p (second y)))
+                        (and (op (third y)) (op (fourth y))))
+                       (t (some #'op (cdr y))))))
+        (op x))))
 
   (defun dv-lean (p pc)
     "the write P with a value the fold cannot read made :unknown, its conditions kept (DV-CONDS): an effect other than
-     a store, a register's value read from what no cell holds (DV-OPAQUE-P), a store's value so read"
+     a store, a value read from what no cell holds on every path (DV-OPAQUE-P), a store's value so read"
     (let* ((key (car p))
            (old (cond ((and (consp key) (eq (car key) :place)) (second key))
                       ((and (consp key) (eq (car key) :effect)) :none)
@@ -257,10 +267,12 @@
            (isel::*static-guards* nil)
            (isel::*guarded-effects* (append '("MEM-WRITE" "WMEM-WRITE") isel::*guarded-effects*))
            (pc (getf (find-control (insn-isa insn) nil) :pc))
-           (w (ignore-errors (list (isel::guest-writes insn assume :traps t)))))
+           (npc (list :place (getf (find-control (insn-isa insn) nil) :npc)))
+           (w (ignore-errors (list (isel::guest-writes insn assume :traps t))))
+           (branch (and w (assoc npc (first w) :test #'equal) t)))
       (values (if w
                   (loop for p in (first w)
-                        when (dv-fold-write-p (car p) (insn-isa insn)) collect (dv-lean p pc))
+                        when (dv-fold-write-p (car p) (insn-isa insn) branch) collect (dv-lean p pc))
                   (list (cons :unsupported :unknown)))
               (reverse isel::*static-guards*))))
 
@@ -324,8 +336,10 @@
      (lambda ()
        (let* ((base (remove-if (lambda (a) (isel::guest-flag-field-p insn (car a))) (isel::guest-assumptions insn)))
               (reading (dv-reading insn base))
-              (used (let ((out nil))
+              (used (let ((out nil) (seen (make-hash-table :test 'eq)))
                       (labels ((walk (y) (cond ((atom y))
+                                               ((gethash y seen))
+                                               ((progn (setf (gethash y seen) t) nil))
                                                ((and (eq (car y) :reg) (symbolp (second y))) (pushnew (second y) out))
                                                (t (walk (car y)) (walk (cdr y))))))
                         (mapc #'walk (dv-leaves (second reading))))
@@ -481,7 +495,8 @@
   (defun dv-leaf-ops (w ctx)
     "the fold's operations for a leaf's writes W (latest first), in program order: (:all) (every cell unknown: a
      call, an effect, a body not read), (:cell C CONDS . kind) (DV-CELL-KIND), (:store ...) or (:store-any CONDS)
-     (DV-STORE-OP), (:branch CONDS C E) (the next pc E, an expression of the one cell C); a write of other state is
+     (DV-STORE-OP), (:branch CONDS C E) (the next pc E, an expression of the one cell C), (:side CONDS PLACE E) (a
+     branch's write of other state from cells only, E: CPSR.T from the target's bit 0); a write of other state is
      not the fold's"
     (let ((ops nil) (npc (getf ctx :npc)))
       (dolist (p (reverse w) (nreverse ops))
@@ -510,7 +525,14 @@
                (multiple-value-bind (conds new) (dv-conds v old)
                  (cond ((equal new old))
                        ((eq new :unknown) (push (list :cell c conds :unknown) ops))
-                       (t (push (list* :cell c conds (dv-cell-kind new ctx)) ops)))))))))))
+                       (t (push (list* :cell c conds (dv-cell-kind new ctx)) ops))))))
+            ;; other state an instruction that writes the next pc writes from cells
+            ((eq (car key) :place)
+             (multiple-value-bind (conds new) (dv-conds v (second key))
+               (unless (equal new (second key))
+                 (multiple-value-bind (cells opaque) (dv-reads new ctx)
+                   (when (and cells (not opaque))
+                     (push (list :side conds (second key) new) ops)))))))))))
 
   (defun dv-branch-places (insn tree isa)
     "the names of the registers of one register (no GPR) that an indirect branch of TREE reads (DV-SPLIT's)"
@@ -589,6 +611,7 @@
          (om (or (abi-object-model abi) (error "define-rec-devirt: the ABI ~(~A~) has no C++ object model" abi)))
          (fp (getf om :function-pointer))
          (desc (eq (getf fp :kind) :descriptor))
+         (mb (getf fp :mode-bit))
          (vptr-off (getf om :vptr)) (pbytes (getf om :pointer-bytes)) (pbits (* 8 pbytes))
          (vt (getf om :vtable)) (slot0 (getf vt :slot0)) (sb (getf vt :slot-bytes))
          (gpr-file (find :gpr (core::find-regs isa-sym nil) :key #'core::rf-role))
@@ -599,9 +622,6 @@
     (unless (member (getf fp :kind) '(:address :descriptor))
       (error "define-rec-devirt: the ABI ~(~A~)'s function pointers are ~S; the fold reads (:kind :address) and ~
               (:kind :descriptor)" abi fp))
-    (when (getf fp :mode-bit)
-      (error "define-rec-devirt: the ABI ~(~A~)'s function pointers select an instruction set by bit ~D (:mode-bit), ~
-              which the fold does not follow (an interworking branch's target set)" abi (getf fp :mode-bit)))
     (let* ((insns (isa-insn-list isa-sym))
            (readings (mapcar (lambda (i) (cons i (dv-readings i))) insns))
            (places (sort (remove-duplicates
@@ -626,7 +646,7 @@
            (sl (funcall n "SL")) (so (funcall n "SO")) (sf (funcall n "SF")) (sv (funcall n "SV")) (en (funcall n "EN"))
            (cs (funcall n "CS")) (cv (funcall n "CV")) (counts (funcall n "COUNTS"))
            (refused (funcall n "REFUSED")) (given (funcall n "GIVEN")) (active (funcall n "ACTIVE"))
-           (cval (funcall n "CVAL"))
+           (cval (funcall n "CVAL")) (mode (funcall n "MODE")) (raw (funcall n "RAW"))
            (clear (funcall n "CLEAR")) (keep (funcall n "KEEP")) (known (funcall n "KNOWN")) (load (funcall n "LOAD"))
            (store (funcall n "STORE")) (all (funcall n "ALL")) (decide (funcall n "DECIDE"))
            (refuse (funcall n "REFUSE")) (count (funcall n "COUNT")) (commit (funcall n "COMMIT"))
@@ -663,6 +683,20 @@
                                                      `(let ((dv-x ,(tri-of (car c)))) (if (= dv-x 2) 2 (- 1 dv-x)))))
                                      conds))))
                (val (e) `(wrap 64 ,(dv-expr e ctx kv)))
+               (mode-check (ops c)
+                 ;; the branch through cell C selects the target's instruction set from the word's mode bit: one of
+                 ;; its writes of other state (:side) from C alone changes where the bit does
+                 (let ((sides (loop for o in ops
+                                    when (and (eq (first o) :side) (equal (dv-reads (fourth o) ctx) (list c)))
+                                      collect (fourth o))))
+                   `((when (> dv-k 0)
+                       (let ((dv-flip (logxor ,cval ,(ash 1 mb))))
+                         (declare (type u64 dv-flip) (ignorable dv-flip))
+                         (if (or ,@(mapcar (lambda (e) `(/= (wrap 64 ,(dv-expr e ctx kv c cval))
+                                                            (wrap 64 ,(dv-expr e ctx kv c 'dv-flip))))
+                                           sides))
+                             (setq ,mode (ldb (byte 1 ,mb) ,cval))
+                             (setq dv-k (,refuse 3 ,cval ,(funcall rt "TARGET")))))))))
                (leaf-code (ops)
                  (let* ((conds (remove-duplicates (loop for o in ops unless (eq (first o) :all) collect (op-conds o))
                                                   :test #'equal))
@@ -685,6 +719,7 @@
                                                    (let ((dv-to (wrap 64 ,(dv-expr e ctx kv c cval))))
                                                      (unless (= dv-to ,(funcall rt "TARGET"))
                                                        (setq dv-k (,refuse 1 dv-to ,(funcall rt "TARGET"))))))
+                                                 ,@(when mb (mode-check ops c))
                                                  (,count dv-k)
                                                  (setq result dv-k))))))
                       ;; each cell's new facts, into its scratch cell
@@ -781,7 +816,7 @@
         (let ((cases (loop for (i . p) in plans
                            collect (dv-call-with-insn i (lambda () (insn-code i p))))))
           `(progn
-             (declaim (type u64 ,kn ,vp ,sl ,en ,cs ,given ,active ,cval) (type u8 ,refused)
+             (declaim (type u64 ,kn ,vp ,sl ,en ,cs ,given ,active ,cval) (type u8 ,refused ,mode)
                       (type (simple-array u64 (,ncells)) ,kv ,vv ,so ,sv ,cv)
                       (type (simple-array u8 (,ncells)) ,vf ,sf) (type (simple-array u64 (6)) ,counts))
              (defparameter ,kn ,(ash 1 z) "a bit for each cell whose value is known (Z's always)")
@@ -805,6 +840,9 @@
              (defparameter ,refused 0 "why the last step refused a decision (*DV-REFUSALS*), 0 none")
              (defparameter ,given 0 "the refused value") (defparameter ,active 0 "the value it should have been")
              (defparameter ,cval 0 "the word the branch's cell holds where the decision's target is taken")
+             (defparameter ,mode 0
+               "where the ABI's function pointer carries a mode bit: that bit of CVAL at a decision, the target's
+                instruction set (the branch selects it from the word: checked); else 0")
 
              (defun ,clear (c)
                (declare (type u32 c))
@@ -902,14 +940,36 @@
                (declare (type u8 why) (type u64 g a))
                (setq ,refused why ,given g ,active a)
                0)
+             ,@(when mb
+                 `((defun ,raw (c)
+                     "the word slot cell C holds where the decision's target is taken: the slot's word in the vtable
+                      the decision names, else in every vtable that has the slot (a refusal where they differ)"
+                     (declare (type u32 c))
+                     (let ((i (floor (- (aref ,so c) ,slot0) ,sb)))
+                       (declare (type u32 i))
+                       (cond ((> (aref ,sf c) 0) (,(funcall rt "SLOT-RAW") (aref ,sv c) i))
+                             ((/= ,(funcall rt "GUARD") 0) (,(funcall rt "SLOT-RAW") ,(funcall rt "GUARD") i))
+                             (t (let ((w 0) (seen 0))
+                                  (declare (type u64 w) (type u8 seen))
+                                  (dotimes (u ,(funcall rt "NVT"))
+                                    (when (> (aref ,(funcall rt "VT-NSLOTS") u) i)
+                                      (let ((r (,(funcall rt "SLOT-RAW") (aref ,(funcall rt "VT-AP") u) i)))
+                                        (cond ((= seen 0) (setq w r seen 1))
+                                              ((and (/= r w) (= ,refused 0)) (,refuse 3 w r))))))
+                                  w)))))))
              (defun ,decide (c)
                "the decision at an indirect branch through cell C -> RT-DEVIRT's (and the word C holds where its target
                 is taken in CVAL), a refusal's 0, or 255 where C holds no slot"
                (declare (type u32 c))
-               (setq ,refused 0 ,given 0 ,active 0 ,cval 0)
+               (setq ,refused 0 ,given 0 ,active 0 ,cval 0 ,mode 0)
                (cond ((logbitp c ,(if desc en sl))
                       (let ((k (,(funcall rt "DEVIRT") (aref ,sf c) (aref ,sv c) (aref ,so c))))
-                        (setq ,cval ,(funcall rt "TARGET"))
+                        ,(if mb
+                             ;; the slot's word, its mode bit with the code
+                             `(when (> k 0)
+                                (setq ,cval (,raw c))
+                                (when (> ,refused 0) (setq k 0)))
+                             `(setq ,cval ,(funcall rt "TARGET")))
                         k))
                      ,@(when desc
                          ;; a branch through the slot's word: a descriptor's address, no code

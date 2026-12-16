@@ -368,6 +368,13 @@ endif()
 # RTTI reader of the aapcs64 object model over a hand-built Itanium image: direct, guarded and unknown calls
 xspe_eval_test(rec_devirt ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
     ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/devirtimg.lisp ${CMAKE_CURRENT_LIST_DIR}/devirt.lisp)
+# the same fold made from the A32 description on the Vita's model, a9, whatever the build's XSPE_A32_MODELS, the
+# aapcs32 model (a function pointer's bit 0 selecting T32): each instruction's condition, BX and BLX interworking,
+# the target's instruction set from the slot's word, the fold's refusals
+xspe_isa_with_models(rec_devirt_a32_isa a32 ${PROJECT_SOURCE_DIR}/src/isa/a32 a9 ${XSPE_A32})
+xspe_eval_test(rec_devirt_a32 ${XSPE_CORE} ${rec_devirt_a32_isa} ${XSPE_ISEL_CORE}
+    ${PROJECT_SOURCE_DIR}/src/rec/package.lisp ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/devirtimg.lisp ${CMAKE_CURRENT_LIST_DIR}/devirta32.lisp)
 # the same fold made from the PPU description, the ppc64-elf model (the PS3: 4-byte pointers, a slot an OPD's
 # address): the vptr, the slot, the OPD's entry, the call through CTR or LR; conditional calls, the fold's refusals
 xspe_eval_test(rec_devirt_ppc ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
