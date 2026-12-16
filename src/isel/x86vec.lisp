@@ -272,11 +272,15 @@
           (t (mapcar #'x86-reset-mxcsr-form x))))
 
   (defun x86-exact-lane-body (body params)
-    "BODY, a lane's (OP FMT MODE p1 p2) of PARAMS (fadd fsub fmul fdiv) or (ffma FMT MODE p q r), as x86's
-     exact value of that lane (fp.lisp's X86-FP-EXACT-FORM, X86-FP-FMA-EXACT-FORM); nil for another body"
+    "BODY, a lane's (OP FMT MODE p1 p2) of PARAMS (fadd fsub fmul fdiv), (fsqrt FMT MODE p) or (ffma FMT MODE
+     p q r), as x86's exact value of that lane (fp.lisp's X86-FP-EXACT-FORM, X86-FP-SQRT-EXACT-FORM,
+     X86-FP-FMA-EXACT-FORM); nil for another body"
     (cond ((and (consp body) (member (car body) '(fadd fsub fmul fdiv)) (= (length body) 5)
                 (member (second body) '(:f32 :f64)) (keywordp (third body)) (equal (cdddr body) params))
            (simp (isa.x86:x86-fp-exact-form (first body) (third body) (fourth body) (fifth body) (second body))))
+          ((and (consp body) (eq (car body) 'fsqrt) (= (length body) 4)
+                (member (second body) '(:f32 :f64)) (keywordp (third body)) (equal (cdddr body) params))
+           (simp (isa.x86:x86-fp-sqrt-exact-form (third body) (fourth body) (second body))))
           ((and (consp body) (eq (car body) 'ffma) (= (length body) 6)
                 (member (second body) '(:f32 :f64)) (keywordp (third body))
                 (every (lambda (x) (member x params)) (cdddr body))

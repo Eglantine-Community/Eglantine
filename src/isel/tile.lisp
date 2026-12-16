@@ -2320,12 +2320,16 @@
                           (fp-lane-flush-alternatives expr w)
                           (fp-lane-default-nan-alternatives expr w)
                           (fp-lane-nan-rule-alternatives expr w)
+                          (fp-lane-mode-nan-alternatives expr w)
                           (fp-lane-fma-rule-alternatives expr w)
                           host
                           ;; fields of one value moved and summed (tile.lisp)
                           (field-sum-alternatives expr)
                           (field-move-alternatives expr)
-                          (choice-common-alternatives expr))))
+                          (choice-common-alternatives expr)
+                          ;; a choice on (and p q), (or p q), (not p) as choices on p and q, as a scalar's
+                          ;; (the lane's masks are then and-ed: the choice with 0 below)
+                          (choice-alternatives expr))))
         ;; a reader of single precision off the quotient to nearest even
         ;; (fexact.lisp): its value is no binary64, so a lane of any width,
         ;; and in a choice's test as well
@@ -2353,6 +2357,16 @@
                  (neg-count (y) (cond ((and (integerp y) (< y 0)) (- y))
                                       ((and (consp y) (eq (car y) '-) (= (length y) 2) (count-p (second y)))
                                        (second y)))))
+          ;; a choice of a lane and 0 is the lane and-ed with the test's mask (all ones where it holds):
+          ;; (if p x 0) = (logand (if p ones 0) x), (if p 0 x) = (logand (logxor (if p ones 0) ones) x), x of w
+          ;; bits; a test of two tests is then the and of their masks (a host's compares give masks, PAND
+          ;; joins them)
+          (when (and (eq (car expr) 'if) (= (length expr) 4) (consp (second expr)))
+            (let ((ones (1- (ash 1 w))) (p (second expr)) (a (third expr)) (b (fourth expr)))
+              (cond ((and (eql b 0) (not (eql a ones)) (not (eql a 0)) (fits a))
+                     (push `(logand (if ,p ,ones 0) ,a) out))
+                    ((and (eql a 0) (not (eql b ones)) (not (eql b 0)) (fits b))
+                     (push `(logand (logxor (if ,p ,ones 0) ,ones) ,b) out)))))
           ;; left shift
           (when (and (eq (car expr) 'wrap) (eql (second expr) w) (consp (third expr))
                      (eq (car (third expr)) 'ash) (count-p (third (third expr))))

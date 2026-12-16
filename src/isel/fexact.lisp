@@ -1588,7 +1588,7 @@
   (defvar *host-exact-lane-cache* nil "(tiles . hash-table): the exact lane tiles of *TILE-SOURCE* by operation")
 
   (defun host-exact-lane-entry (tl)
-    "when TL is an exact lane tile (:exact, a lane kind) whose body is OP of fadd fsub fmul fdiv ffma in FMT
+    "when TL is an exact lane tile (:exact, a lane kind) whose body is OP of fadd fsub fmul fdiv fsqrt ffma in FMT
      and MODE with the first NaN of its operands quieted and a constant IND where it is invalid: ((OP FMT
      MODE) :params P :order NANS :ind IND :body B), its operands P in OP's order, NANS in the order its NaN
      rule tests them; else nil"
@@ -1608,9 +1608,9 @@
             (setq nans (nreverse nans))
             (when (and fmt (consp cur) (eq (car cur) 'if) (= (length cur) 4) (integerp (third cur)))
               (let ((prim (fourth cur)))
-                (when (and (consp prim) (member (car prim) '(fadd fsub fmul fdiv ffma)) (eq (second prim) fmt)
+                (when (and (consp prim) (member (car prim) '(fadd fsub fmul fdiv fsqrt ffma)) (eq (second prim) fmt)
                            (keywordp (third prim))
-                           (= (length (cdddr prim)) (if (eq (car prim) 'ffma) 3 2))
+                           (= (length (cdddr prim)) (case (car prim) (ffma 3) (fsqrt 1) (t 2)))
                            (equal (cdddr prim) nans)
                            (= (length (remove-duplicates nans)) (length nans)))
                   (cons (list (car prim) fmt (third prim))

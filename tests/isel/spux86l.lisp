@@ -63,6 +63,13 @@
                  '(b2i (< x y)) '(wrap 32 (ash (if (< x y) 4294967295 0) (- 31))) xy)
   (show-identity "a complement is an exclusive or with all ones"
                  '(wrap 32 (lognot x)) '(logxor x 4294967295) '((x . 32)))
+  (show-identity "a choice of a lane and 0 is the lane and-ed with the test's mask"
+                 '(if (> x y) z 0) '(logand (if (> x y) 4294967295 0) z) '((x . 32) (y . 32) (z . 32)))
+  (show-identity "a choice of 0 and a lane is the lane and-ed with the mask's complement"
+                 '(if (> x y) 0 z) '(logand (logxor (if (> x y) 4294967295 0) 4294967295) z)
+                 '((x . 32) (y . 32) (z . 32)))
+  (show-identity "  with the mask not complemented (wrong)"
+                 '(if (> x y) 0 z) '(logand (if (> x y) 4294967295 0) z) '((x . 32) (y . 32) (z . 32)))
   (show-identity "a bit field is a shift and a mask"
                  '(bit-field x 5 9) '(logand (wrap 32 (ash x (- 5))) 511) '((x . 32)))
   ;; a bit test whose index the index vectors give (fsm, fsmh, fsmb: X86-NARROW-BIT-TESTS)

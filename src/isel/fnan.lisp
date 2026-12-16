@@ -122,16 +122,46 @@
             (when (and ops q (fp-snan-first-arm-p fmt test nan ops))
               (multiple-value-bind (x ind) (host-exact-fmt-inst tail)
                 (when x
-                  (destructuring-bind (mag inf quiet) (fp-fmt-bits fmt)
-                    (let ((v `(if (= ,x ,ind)
-                                  ,(reduce (lambda (o rest) `(if (= ,o ,ind) ,x ,rest)) ops :from-end t :initial-value q)
-                                  ,x)))
-                      (list (simp
-                             (if (second ops)
-                                 (let ((a (first ops)) (b (second ops)))
-                                   `(if (if (>= (logand ,a ,mag) ,(logior inf quiet))
-                                            (if (> (logand ,b ,mag) ,inf) (< (logand ,b ,mag) ,(logior inf quiet)) nil)
-                                            nil)
-                                        (logior ,b ,quiet)
-                                        ,v))
-                                 v))))))))))))))
+                  (list (fp-snan-first-repair fmt ops x ind q))))))))))
+
+  (defun fp-snan-first-repair (fmt ops x ind q &optional lane)
+    "the :snan-first value of OPS (the header) from the host's exact value X, IND its indefinite NaN and Q
+     the guest's default NaN. LANE true: each magnitude compared as a signed lane (below 2^(w-1), the same
+     order), as a host's lane compares are"
+    (destructuring-bind (mag inf quiet) (fp-fmt-bits fmt)
+      (let* ((w (if (eq fmt :f32) 32 64))
+             (gt (lambda (m c) (if lane `(> (sext ,w ,m) (sext ,w ,c)) `(> ,m ,c))))
+             (v `(if (= ,x ,ind)
+                     ,(reduce (lambda (o rest) `(if (= ,o ,ind) ,x ,rest)) ops :from-end t :initial-value q)
+                     ,x)))
+        ;; a lane's signed compares are left as they are: SIMP drops the SEXT of a value below the sign bit
+        (funcall (if lane #'identity #'simp)
+                 (if (second ops)
+                     (let ((a (first ops)) (b (second ops)))
+                       `(if (if ,(funcall gt `(logand ,a ,mag) (1- (logior inf quiet)))
+                                (if ,(funcall gt `(logand ,b ,mag) inf)
+                                    ,(if lane
+                                         `(> (sext ,w ,(logior inf quiet)) (sext ,w (logand ,b ,mag)))
+                                         `(< (logand ,b ,mag) ,(logior inf quiet)))
+                                    nil)
+                                nil)
+                            (logior ,b ,quiet)
+                            ,(simp v)))
+                     (simp v))))))
+
+  (defun fp-lane-mode-nan-alternatives (expr w)
+    "FP-MODE-NAN-ALTERNATIVES for a lane of W bits: a guest's binary32 or binary64 lane operation under the
+     :snan-first NaN rule (A64's Advanced SIMD, src/isa/a64/vfp.lisp) as the host's exact lane value repaired
+     the same way (fexact.lisp's HOST-EXACT-LANE-INST); nil for any other"
+    (let* ((isa *prove-isa*)
+           (rule (and isa (float-mode-key isa :nan-rule))))
+      (when (and (eq rule :snan-first) (consp expr) (eq (car expr) 'if) (= (length expr) 4))
+        (destructuring-bind (test nan tail) (cdr expr)
+          (let* ((tail (if (and (consp tail) (eq (car tail) 'wrap) (eql (second tail) w)) (third tail) tail))
+                 (ops (fp-mode-operands tail))
+                 (fmt (and ops (second tail)))
+                 (q (and fmt (= w (if (eq fmt :f32) 32 64)) (float-mode-default-nan isa fmt))))
+            (when (and ops q (fp-snan-first-arm-p fmt test nan ops))
+              (multiple-value-bind (x ind) (host-exact-lane-inst (car tail) fmt (third tail) ops)
+                (when x
+                  (list (fp-snan-first-repair fmt ops x ind q t)))))))))))
