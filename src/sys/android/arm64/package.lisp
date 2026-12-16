@@ -7,7 +7,7 @@
     ;; machine state and clock (sched.lisp, loop.lisp)
     #:*cpu* #:cur-cpu #:*now* #:*insns* #:*frames* #:*cpi* #:*frame-limit* #:*insn-limit*
     #:*android-stop* #:*exit-code* #:*last-exc* #:*last-exc-pc*
-    #:+cpu-hz+ #:+cntfrq+ #:+cnt-ratio+ #:+frame-cycles+
+    #:+cpu-hz+ #:+cpu-hz-x4+ #:+cpu-hz-a720+ #:+cpu-hz-a520+ #:+cntfrq+ #:+frame-cycles+
     #:android-clock-usec #:android-reset #:android-run #:android-boot
     ;; re-exported OS.ANDROID memory, display, SVC/bionic HLE and ELF64 loader symbols
     #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+

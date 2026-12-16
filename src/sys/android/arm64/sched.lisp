@@ -1,12 +1,21 @@
-;;;; sched.lisp - AArch64 EL0 CPU state, 2.84 GHz clock, 19.2 MHz generic timer and 60 Hz VSync.
+;;;; sched.lisp - AArch64 EL0 CPU state, the Pixel 9's clocks, 19.2 MHz generic timer and 60 Hz VSync.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :sys.android)
 
-(defconstant +cpu-hz+ 2840000000)       ; 2.84 GHz ARMv8-A prime core clock
-(defconstant +cntfrq+ 19200000)         ; 19.2 MHz ARM Generic Timer (CNTPCT_EL0)
-(defconstant +cnt-ratio+ 148)           ; 2840000000 / 19200000 ~= 148
-(defconstant +frame-cycles+ 47333333)   ; 60 Hz display frame (2.84 GHz / 60)
+;; The reference device's three clusters (Pixel 9, Tensor G4; /sys cpufreq and cpu_capacity, 2026-12-14). The virtual
+;; core is not pinned to one, so its clock is the fastest cluster's: a top clock, an upper bound on the time a
+;; frame takes. The counter converts from +cntfrq+ by the reduced exact ratio (+cnt-num+/+cnt-den+).
+(defconstant +cpu-hz-x4+ 3105000000)   ; Cortex-X4 prime core, 3.105 GHz
+(defconstant +cpu-hz-a720+ 2600000000) ; Cortex-A720, 2.6 GHz
+(defconstant +cpu-hz-a520+ 1950000000) ; Cortex-A520, 1.95 GHz
+(defconstant +cpu-hz+ +cpu-hz-x4+)     ; the virtual core: the fastest cluster
+(defconstant +cntfrq+ 19200000)        ; 19.2 MHz ARM Generic Timer (CNTPCT_EL0)
+;; +cntfrq+ / +cpu-hz+ reduced (192/31050): the counter in the core's cycles, without a product that overflows
+;; a 64-bit integer on a long run
+(defconstant +cnt-num+ 32)
+(defconstant +cnt-den+ 5175)
+(defconstant +frame-cycles+ 51750000)  ; 60 Hz display frame (3.105 GHz / 60)
 
 (declaim (type a64 *cpu*)
          (type u8 *last-exc*)
@@ -42,4 +51,4 @@
 ;; Machine generic timer hook (redefines ISA.A64:A64-COUNTER)
 (defun a64-counter (cpu)
   (declare (type a64 cpu) (ignore cpu))
-  (floor *now* +cnt-ratio+))
+  (floor (* *now* +cnt-num+) +cnt-den+))

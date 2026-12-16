@@ -97,6 +97,18 @@
   (android-write16 #x00101000 #xF800) ; pure red
   (chk "fb-rgb565-px" (android-pixel 0 0) #xFF0000)
 
+  ;; 4. the reference device's clocks (Pixel 9, Tensor G4): the virtual core is the X4's and the generic timer is
+  ;; converted by the exact ratio, one second of the core's cycles being one second of the 19.2 MHz counter
+  (chk "clock-x4" +cpu-hz-x4+ 3105000000)
+  (chk "clock-a720" +cpu-hz-a720+ 2600000000)
+  (chk "clock-a520" +cpu-hz-a520+ 1950000000)
+  (chk "clock" +cpu-hz+ +cpu-hz-x4+)
+  (chk "frame-cycles" +frame-cycles+ 51750000)
+  (let ((now *now*))
+    (setq *now* +cpu-hz+)
+    (chk "counter-one-second" (a64-counter *cpu*) +cntfrq+)
+    (setq *now* now))
+
   (format t "android_dev: ~D failures~%" *fail*))
 
 (run-dev-tests)
