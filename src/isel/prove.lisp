@@ -415,8 +415,31 @@
         v
         (bv-make (max 1 (- (length v) k)) (lambda (i) (bv-bit v (+ i k))))))
 
-  (defun bv-shl-var (v c need)
-    "V shifted left by the unsigned value C (an exact vector, sign 0)"
+  (defvar *prove-count-budget* 1000
+    "conflicts each question of BV-COUNT-BOUND may take (one per high bit of a count)")
+
+  (defun bv-count-bound (c used)
+    "C, an unsigned shift count (sign 0) of more than 8 bits, without its high bits that are 0 wherever
+     the question's assumption (*PROVE-PRE*) holds and the shift's result is used (the literal USED): each
+     such bit, from the top, is 0 there by a SAT question that is UNSAT, so the count has the bits of its
+     values, not of its vector. A value of a few field bits (DecodeBitMasks' element size, (ash 1 len),
+     a vector of 65 bits whose values are 2 to 64) is shifted by it in an exact context. A bit the solver
+     does not decide within *PROVE-COUNT-BUDGET* conflicts is kept"
+    (let* ((c (bv-trim c)) (n (1- (length c))) (where (aig-and *prove-pre* used)))
+      (if (or (<= n 8) *prove-run*)
+          c
+          (progn
+            (loop while (and (> n 0)
+                             (let ((b (svref c (1- n))))
+                               (or (eql b 0) (eq (aig-sat (aig-and where b) *prove-count-budget*) :unsat))))
+                  do (decf n))
+            (bv-make (1+ n) (lambda (i) (if (< i n) (svref c i) 0)))))))
+
+  (defun bv-shl-var (v c need &optional (used 1))
+    "V shifted left by the unsigned value C (an exact vector, sign 0); in an exact context (NEED nil) the
+     count bounded first (BV-COUNT-BOUND: USED the literal where the result is used), past 8 bits not proved"
+    (when (and (null need) (> (1- (length c)) 8))
+      (setq c (bv-count-bound c used)))
     (when (and (null need) (> (1- (length c)) 8))
       (throw 'unprovable '(:unsupported "a left shift by a count of more than 8 bits, in an exact context")))
     (let* ((cbits (1- (length c)))
@@ -1026,7 +1049,8 @@
                      ((eql sign 1) (bv-shr-var (blast x env nil) (bv-neg cv nil)))
                      (t (let ((v (blast x env nil)))
                           (bv-mux sign (bv-shr-var v (bv-low (bv-neg cv nil) (length cv)))
-                                  (bv-shl-var v (bv-low cv (length cv)) need)
+                                  ;; used where the count is not negative
+                                  (bv-shl-var v (bv-low cv (length cv)) need (logxor 1 sign))
                                   need)))))))))
 
   (defun blast-bool (x env)
@@ -1140,6 +1164,29 @@
         ((member (car x) '(let let*))
          (multiple-value-bind (new names) (blast-bindings (car x) (second x) env)
            (let ((*fexact-bindings* names)) (blast-store (car (last (cddr x))) new))))
+        ;; a static choice of stores (a plan's (:static test a b), PLAN-EXPR): the branch the question's
+        ;; assumption leaves (the other, often a case of no cover, 0, unreachable under the path), else
+        ;; both, byte by byte under the test: the same count of bytes in the same space
+        ((eq (car x) 'if)
+         (let ((c (blast-bool (second x) env)))
+           (flet ((dead-p (lit)
+                    (and (not (eql *blast-path* 1)) (null env)
+                         (eq (aig-sat (aig-and *blast-path* lit) 10000) :unsat))))
+             (cond ((eql c 1) (blast-store (third x) env))
+                   ((eql c 0) (blast-store (fourth x) env))
+                   ((dead-p (logxor 1 c)) (blast-store (third x) env))
+                   ((dead-p c) (blast-store (fourth x) env))
+                   (t (multiple-value-bind (ba spa) (let ((*blast-path* (aig-and *blast-path* c)))
+                                                      (blast-store (third x) env))
+                        (multiple-value-bind (bb spb) (let ((*blast-path* (aig-and *blast-path* (logxor 1 c))))
+                                                        (blast-store (fourth x) env))
+                          (unless (and (equal spa spb) (= (length ba) (length bb)))
+                            (unprovable (format nil "a choice of stores of ~D and ~D bytes, in spaces ~S and ~S"
+                                                (length ba) (length bb) spa spb)
+                                        x))
+                          (values (loop for (aa . ab) in ba for (ca . cb) in bb
+                                        collect (cons (bv-mux c aa ca nil) (bv-mux c ab cb nil)))
+                                  spa))))))))
         ((or (string= name "MEM-WRITE") (string= name "LE-STORE"))
          (let* ((n (const-int (second x) nil)) (k (floor n 8))
                 (be (and (string= name "MEM-WRITE") (not (member (fifth x) '(:le :little)))))
@@ -2210,9 +2257,10 @@
   (defun prove-store-same (a b &key fields (reg-width 64) slots assume (isa *prove-isa*))
     "as PROVE-SAME for two stores: the same bytes at the same addresses in the same space"
     (with-prover (fields reg-width slots isa)
-      (multiple-value-bind (sa spa) (blast-store a nil)
-        (multiple-value-bind (sb spb) (let ((*prove-host* t)) (blast-store b nil))
-          (let ((pre (if assume (blast-bool assume nil) 1)))
+      ;; the assumption first: a static choice of stores keeps the branch it leaves (BLAST-STORE)
+      (let* ((pre (if assume (blast-bool assume nil) 1)) (*prove-pre* pre) (*blast-path* pre))
+        (multiple-value-bind (sa spa) (blast-store a nil)
+          (multiple-value-bind (sb spb) (let ((*prove-host* t)) (blast-store b nil))
             (cond ((not (equal spa spb))
                    (list :refuted (list (cons :space (list spa spb)))))
                   ((= (length sa) (length sb))

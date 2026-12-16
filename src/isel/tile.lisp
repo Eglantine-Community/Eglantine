@@ -2624,6 +2624,17 @@
                     (open-p (x) (and (not (static-p x)) (not (uwidth x)))))
                (cond ((and (bounded b) (open-p a)) (push `(logand (wrap 64 ,a) ,b) out))
                      ((and (bounded a) (open-p b)) (push `(logand ,a (wrap 64 ,b)) out))))))
+         ;; a mask by a value of w bits (known when it runs) reads the other operand's low w bits only: a
+         ;; static one whose width nothing bounds (A64's DecodeBitMasks immediate, a product of field
+         ;; functions) as those bits, an immediate or a constant the host loads
+         (when (and (eq (car expr) 'logand) (= (length expr) 3))
+           (destructuring-bind (a b) (cdr expr)
+             (flet ((narrow (x) (and (not (static-p x)) (let ((u (uwidth x))) (and u (<= 1 u 64) u))))
+                    (wide-static-p (x w)
+                      (and (static-p x) (not (integerp x)) (let ((u (uwidth x))) (or (null u) (> u w))))))
+               (let ((wa (narrow a)) (wb (narrow b)))
+                 (cond ((and wa (wide-static-p b wa)) (push `(logand ,a (wrap ,wa ,b)) out))
+                       ((and wb (wide-static-p a wb)) (push `(logand (wrap ,wb ,a) ,b) out)))))))
          ;; a bit field within the low 64 bits of a wider value is that field of its low 64 bits (VMX's
          ;; octet shifts count by bits of a vector register's last byte)
          (when (and (eq (car expr) 'bit-field) (= (length expr) 4) (integerp (third expr)) (integerp (fourth expr))
@@ -2674,6 +2685,15 @@
                     (integerp (second (second (third expr)))) (< (second (second (third expr))) 64)
                     (not (static-p (third (second (third expr))))))
            (push `(wrap 64 (ash (sext 64 (wrap 64 ,(second (third expr)))) ,(third (third expr)))) out))
+         ;; a rotate takes its count modulo its width n (core's ROTL and ROTR): a static count wider than a
+         ;; width 2^k needs (A64's 32-bit SBFM and UBFM rotate by immr, a 6-bit field) as its low k bits, the
+         ;; count a host's rotate by an immediate takes
+         (when (and (member (car expr) '(rotl rotr)) (= (length expr) 4) (integerp (second expr))
+                    (<= 2 (second expr) 64) (= (logcount (second expr)) 1)
+                    (static-p (fourth expr)) (not (integerp (fourth expr))))
+           (let ((k (1- (integer-length (second expr)))) (u (uwidth (fourth expr))))
+             (when (or (null u) (> u k))
+               (push `(,(car expr) ,(second expr) ,(third expr) (wrap ,k ,(fourth expr))) out))))
          ;; a rotate by a count known when the code runs: the value shifted up by the count and down by
          ;; the rest, n - count (n for a count of 0, where a shift of the n-bit value in a wider register
          ;; gives 0), cut to n bits. The count is at most n - 1 (its width says so): ROTL takes it modulo n

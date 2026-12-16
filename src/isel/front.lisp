@@ -905,7 +905,17 @@
                                    (let ((a assume) (s static-guards))
                                      (lambda ()
                                        (let ((*pure-fns* (guest-readers isa :extra extra-readers)))
-                                         (append (guest-guards insn #'guest-writes a) s))))
+                                         (flet ((writes (i a)
+                                                  ;; read as GUEST-EFFECTS reads the body: a test of fields alone
+                                                  ;; decided, its raising branch left out (A64's register-offset STR,
+                                                  ;; undefined for option<1> = 0), a trap on data a trap condition.
+                                                  ;; Raw, such a store is :UNKNOWN whatever the fields, so no change
+                                                  ;; of one (Rt the zero register) would make a guard
+                                                  (let ((*field-widths* (guest-field-widths isa i))
+                                                        (*static-test-p* #'static-p) (*static-guards* nil)
+                                                        (*trap-place* (and (member isa *trap-guests*) *guest-trap-place*)))
+                                                    (guest-writes i a))))
+                                           (append (guest-guards insn #'writes a) s)))))
                                    seed-guards)
                              out))
                      effects)))
