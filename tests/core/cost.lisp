@@ -43,3 +43,34 @@
                 ((set-reg gpr rd (mod (reg gpr rs1) 24)))))
   (multiple-value-bind (e kind) (cost-sem-entry body)
     (format t "~s: ~(~a~) -> ~(~a~) units ~d~%" body (cost-sem-kinds body) kind (cost-units e))))
+
+;; a LAMBDA's parameters are the values it is applied to: a VMAP of register lanes (:rf, a register file's
+;; register) is its operation's kind, not :alu (an SPU multiply, a reciprocal's divide, a funcall's square);
+;; a VMAP of a constant vector's lanes (A64's lane index) keeps its index arithmetic the decoder's
+(dolist (body '(((set-reg vreg rt (vmap 32 (lambda (x y) (wrap 32 (* (sext 16 x) (sext 16 y))))
+                                      (:rf vreg ra) (:rf vreg rb))))
+                ((set-reg vreg rt (vmap 32 (lambda (x) (fdiv :f32 rm 1065353216 x)) (:rf vreg ra))))
+                ((set-reg gpr rd (funcall (lambda (v) (wrap 64 (* v v))) (reg gpr rs1))))
+                ((set-reg vreg rd (vmap 8 (lambda (e) (lane-le 8 (:rf vreg rn) (* 2 e)))
+                                        20011376718272490338853433276725592320)))))
+  (multiple-value-bind (e kind) (cost-sem-entry body)
+    (format t "~s: ~(~a~) -> ~(~a~) units ~d~%" body (cost-sem-kinds body) kind (cost-units e))))
+
+;; an operation on state keeps its kind whatever its operands: a load from an absolute address and a
+;; branch to an absolute target (the SPU's lqa and bra), unlike a value computed from constants alone
+(dolist (body '(((set-reg gpr rd (mem 64 4096)))
+                ((branch-to 4096))
+                ((set-mem 64 4096 (reg gpr rs1)))
+                ((set-reg gpr rd (wrap 64 (* 4096 16))))))
+  (multiple-value-bind (e kind) (cost-sem-entry body)
+    (format t "~s: ~(~a~) -> ~(~a~) units ~d~%" body (cost-sem-kinds body) kind (cost-units e))))
+
+;; a variable the body binds is what its binding makes it: a field shadowed by a LET or a LAMBDA of the
+;; same name bound to a value is a value, and so is a temporary set to one after its binding (x86's CMPS
+;; and SCAS: TEMP bound to 0, then PSETQ'd to a difference of loads); arithmetic on fields alone is free
+(dolist (body '(((set-reg gpr rd (wrap 64 (+ (reg gpr rn) (* imm12 (ash 1 (* 12 sh)))))))
+                ((let ((sh (reg gpr rn))) (set-reg gpr rd (wrap 64 (* sh 12)))))
+                ((set-reg gpr rd (funcall (lambda (sh) (wrap 64 (* sh 12))) (reg gpr rn))))
+                ((let ((temp 0)) (psetq temp (reg gpr rn)) (set-reg gpr rd (b2i (= temp 0)))))))
+  (multiple-value-bind (e kind) (cost-sem-entry body)
+    (format t "~s: ~(~a~) -> ~(~a~) units ~d~%" body (cost-sem-kinds body) kind (cost-units e))))

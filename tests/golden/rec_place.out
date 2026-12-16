@@ -31,7 +31,7 @@ xshw x86 5646 gpu -
 xswd x86 5646 gpu -
 absdb x86 5646 gpu -
 avgb x86 5770 gpu -
-sumb x86 6272 gpu -
+sumb x86 5770 gpu -
 and x86 5646 gpu 4000
 or x86 5646 gpu 4000
 xor x86 5646 gpu 4000
@@ -52,7 +52,7 @@ xorbi x86 5646 gpu -
 orx x86 5646 gpu -
 il x86 5646 gpu -
 ilh x86 5646 gpu -
-ilhu x86 5770 gpu -
+ilhu x86 5646 gpu -
 ila x86 5646 gpu -
 iohl x86 5646 gpu 4000
 fsmbi x86 5646 gpu -
@@ -90,17 +90,17 @@ rotmai x86 5770 gpu -
 rotmahi x86 5770 gpu -
 rotqby x86 6272 gpu -
 rotqbybi x86 6272 gpu -
-rotqbyi x86 6272 gpu -
+rotqbyi x86 5770 gpu -
 rotqbi x86 5770 gpu -
 rotqbii x86 5770 gpu -
 rotqmby x86 6272 gpu -
 rotqmbybi x86 6272 gpu -
-rotqmbyi x86 6272 gpu -
+rotqmbyi x86 5770 gpu -
 rotqmbi x86 5770 gpu -
 rotqmbii x86 5770 gpu -
 shlqby x86 6272 gpu -
 shlqbybi x86 6272 gpu -
-shlqbyi x86 6272 gpu -
+shlqbyi x86 5770 gpu -
 shlqbi x86 5770 gpu -
 shlqbii x86 5770 gpu -
 ceq x86 5646 gpu 16000
@@ -149,10 +149,10 @@ fesd x86 6273 gpu -
 frds x86 6273 gpu -
 fscrrd x86 5646 gpu -
 fscrwr x86 5646 gpu -
-lqd x86 5770 gpu -
+lqd x86 5603 gpu -
 lqx x86 5603 gpu -
-lqa x86 5770 gpu -
-lqr x86 5770 gpu -
+lqa x86 5603 gpu -
+lqr x86 5603 gpu -
 stqd x86 5770 gpu -
 stqx x86 5770 gpu -
 stqa x86 5770 gpu -
@@ -195,7 +195,7 @@ wrch x86 5646 gpu -
 rchcnt x86 5646 gpu -
 spu: 194 instructions, 30 with a GPU price
 byte loop, 10 words, 1 instances:
-place: program at 04C00, 10 instructions in 2 blocks: x86 57458, not on the gpu: lqd at 04C00: x86
+place: program at 04C00, 10 instructions in 2 blocks: x86 57291, not on the gpu: lqd at 04C00: x86
   window 4096 bytes, gpu cheaper: 0
 lane maps, 8 words, 1 instances:
 place: program at 04C00, 8 instructions in 1 blocks: x86 45168, gpu 432900756 per instance at 1 (K 25683 ppm, dispatch 330637929, a window of 4096 bytes 102261800; measured on an RX 6700 XT): x86

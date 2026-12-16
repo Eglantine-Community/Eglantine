@@ -87,4 +87,16 @@ generic-cpu: generic cpu, median of skl skx glc rpl znver1 znver2 znver3 znver4
 ((SET-REG GPR RD (MOD (REG GPR RS1) 32))): (alu) -> alu units 377
 ((SET-REG GPR RD (FLOOR (REG GPR RS1) 8))): (shift) -> shift units 501
 ((SET-REG GPR RD (MOD (REG GPR RS1) 24))): (div64) -> div64 units 9515
+((SET-REG VREG RT (VMAP 32 (LAMBDA (X Y) (WRAP 32 (* (SEXT 16 X) (SEXT 16 Y)))) (:RF VREG RA) (:RF VREG RB)))): (mul) -> mul units 1003
+((SET-REG VREG RT (VMAP 32 (LAMBDA (X) (FDIV :F32 RM 1065353216 X)) (:RF VREG RA)))): (fdiv32) -> fdiv32 units 3010
+((SET-REG GPR RD (FUNCALL (LAMBDA (V) (WRAP 64 (* V V))) (REG GPR RS1)))): (mul) -> mul units 1003
+((SET-REG VREG RD (VMAP 8 (LAMBDA (E) (LANE-LE 8 (:RF VREG RN) (* 2 E))) 20011376718272490338853433276725592320))): nil -> alu units 377
+((SET-REG GPR RD (MEM 64 4096))): (load) -> load units 334
+((BRANCH-TO 4096)): (branch) -> branch units 501
+((SET-MEM 64 4096 (REG GPR RS1))): (store) -> store units 501
+((SET-REG GPR RD (WRAP 64 (* 4096 16)))): nil -> alu units 377
+((SET-REG GPR RD (WRAP 64 (+ (REG GPR RN) (* IMM12 (ASH 1 (* 12 SH))))))): (alu) -> alu units 377
+((LET ((SH (REG GPR RN))) (SET-REG GPR RD (WRAP 64 (* SH 12))))): (mul) -> mul units 1003
+((SET-REG GPR RD (FUNCALL (LAMBDA (SH) (WRAP 64 (* SH 12))) (REG GPR RN)))): (mul) -> mul units 1003
+((LET ((TEMP 0)) (PSETQ TEMP (REG GPR RN)) (SET-REG GPR RD (B2I (= TEMP 0))))): (setcc alu) -> setcc units 501
 [exit 0]

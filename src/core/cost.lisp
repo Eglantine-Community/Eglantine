@@ -211,28 +211,83 @@
     "operators of core's vocabulary that compute a value from their operands alone, reading no state: an
      operation on constants and encoding fields through them is the encoding's, not the core's work")
 
-  (defun cost-sem-static-p (x dynamic)
-    "is X a constant of the encoding: a number or a field (a free variable not in DYNAMIC, the variables bound
-     to a state's values), or a pure operation (a kind's operator, *COST-SEM-PURE*'s, CL's function, an ISA's
-     macro so expanded) on such constants. A read of state (REG, MEM ...) or another call is not"
+  (defparameter *cost-sem-effect-kinds* '(:load :store :branch)
+    "the kinds of operations on state (a memory read or write, a branch): each is its kind whatever its
+     operands, an absolute address or target too. Only a value computed from constants of the encoding alone
+     is the decoder's (COST-SEM-STATIC-P)")
+
+  ;; An environment of the static test: the variables bound inside the body, innermost first, each a symbol
+  ;; (bound to a value) or (symbol . :static) (bound to a constant of the encoding). A variable the body
+  ;; binds is what its binding makes it (a field it shadows too); a free one is a field of the encoding.
+
+  (defun cost-sem-var-static-p (x env)
+    "is the variable X a constant of the encoding in ENV: bound so, or free (a field)"
+    (let ((b (member-if (lambda (e) (if (consp e) (eq (car e) x) (eq e x))) env)))
+      (if b (consp (car b)) t)))
+
+  (defun cost-sem-assigned-p (var forms)
+    "is VAR a target of a SETQ, PSETQ or SETF in FORMS (a value it takes after its binding)?"
+    (labels ((walk (x)
+               (and (consp x) (not (eq (car x) 'quote))
+                    (or (and (member (car x) '(setq psetq setf))
+                             (loop for (target) on (cdr x) by #'cddr thereis (eq target var)))
+                        (and (listp (cdr x)) (some #'walk (cdr x)))))))
+      (some #'walk forms)))
+
+  (defun cost-sem-let-env (x env)
+    "ENV with the bindings of the LET or LET* X: a variable bound to a constant of the encoding and never
+     assigned after is static, any other a value"
+    (let ((d env))
+      (dolist (b (second x) d)
+        (let ((v (if (consp b) (first b) b)) (init (and (consp b) (second b))))
+          (when (symbolp v)
+            (setq d (cons (if (and (cost-sem-static-p init (if (eq (car x) 'let*) d env))
+                                   (not (cost-sem-assigned-p v (cddr x))))
+                              (cons v :static)
+                              v)
+                          d)))))))
+
+  (defun cost-sem-lambda-vars (x)
+    "the variables a LAMBDA form X binds (its lambda list's symbols but the &-keywords)"
+    (loop for v in (second x)
+          for s = (if (consp v) (car v) v)
+          when (and (symbolp s) s (char/= (char (symbol-name s) 0) #\&)) collect s))
+
+  (defun cost-sem-lambda-env (x args env)
+    "ENV with the variables of the LAMBDA form X, applied to ARGS (a VMAP's operands after it): each static
+     when its operand is a constant of the encoding (a lane index of a constant vector), else a value (a lane
+     of a register); every one a value when ARGS do not match them one to one"
+    (let ((vars (cost-sem-lambda-vars x)))
+      (if (and args (= (length vars) (length args)) (= (length vars) (length (second x))))
+          (append (loop for v in vars for a in args
+                        collect (if (cost-sem-static-p a env) (cons v :static) v))
+                  env)
+          (append vars env))))
+
+  (defun cost-sem-static-p (x env)
+    "is X a constant of the encoding: a number, a field (a free variable) or a variable ENV binds to such a
+     constant and never sets after (COST-SEM-VAR-STATIC-P), or a pure operation (a kind's operator,
+     *COST-SEM-PURE*'s, CL's function, an ISA's macro so expanded) on such constants. A read of state (REG,
+     MEM ...), a memory write, a branch or another call is not"
     (cond ((or (numberp x) (keywordp x) (null x) (eq x t)) t)
-          ((symbolp x) (not (member x dynamic)))
+          ((symbolp x) (cost-sem-var-static-p x env))
           ((atom x) t)
           ((eq (car x) 'quote) t)
           ((not (symbolp (car x))) nil)
-          ((cost-sem-expand-p (car x)) (cost-sem-static-p (macroexpand-1 x) dynamic))
+          ((cost-sem-expand-p (car x)) (cost-sem-static-p (macroexpand-1 x) env))
+          ;; a LAMBDA's parameters are bound to values it is applied to, not fields of the encoding
+          ((eq (car x) 'lambda)
+           (every (lambda (f) (cost-sem-static-p f (append (cost-sem-lambda-vars x) env))) (cddr x)))
           ((member (car x) '(let let*))
-           (let ((d dynamic))
-             (dolist (b (second x))
-               (when (consp b)
-                 (unless (cost-sem-static-p (second b) (if (eq (car x) 'let*) d dynamic))
-                   (push (first b) d))))
+           (let ((d (cost-sem-let-env x env)))
              (every (lambda (f) (cost-sem-static-p f d)) (cddr x))))
+          ;; a memory read or write, a branch: an effect, never the encoding's
+          ((member (cost-sem-op-kind (car x)) *cost-sem-effect-kinds*) nil)
           ((or (cost-sem-op-kind (car x))
                (member (symbol-name (car x)) *cost-sem-pure* :key #'symbol-name :test #'string=)
                (and (eq (symbol-package (car x)) (find-package :common-lisp)) (fboundp (car x))
                     (not (macro-function (car x)))))
-           (every (lambda (a) (cost-sem-static-p a dynamic)) (cdr x)))
+           (every (lambda (a) (cost-sem-static-p a env)) (cdr x)))
           (t nil)))
 
   (defun cost-sem-kinds (body &optional (width 64) isa)
@@ -265,13 +320,15 @@
                              (c (model-clause (cdr x) (lambda (k) (same-name-p k m)))))
                         (when c (dolist (f (cdr c)) (walk f w dyn)))))
                      ((member (car x) '(let let*))
+                      ;; each init in the variables bound before it (LET*) or none (LET), the body in all
                       (let ((d dyn))
                         (dolist (b (second x))
                           (when (consp b)
-                            (dolist (init (cdr b)) (walk init w (if (eq (car x) 'let*) d dyn)))
-                            (unless (cost-sem-static-p (second b) (if (eq (car x) 'let*) d dyn))
-                              (push (first b) d))))
-                        (dolist (f (cddr x)) (walk f w d))))
+                            (dolist (init (cdr b)) (walk init w d))
+                            (when (eq (car x) 'let*)
+                              (setq d (cost-sem-let-env (list* 'let* (list b) (cddr x)) d)))))
+                        (let ((body-env (if (eq (car x) 'let*) d (cost-sem-let-env x dyn))))
+                          (dolist (f (cddr x)) (walk f w body-env)))))
                      ;; a MACROLET: each definition's body and its own body, a definition
                      ;; no call (the 680x0's WITH-EA defines %EA-FIELDS, a global macro too)
                      ((eq (car x) 'macrolet)
@@ -281,7 +338,17 @@
                      ((member (car x) '(dotimes dolist))
                       (when (consp (second x))
                         (dolist (e (cdr (second x))) (walk e w dyn)))
-                      (dolist (f (cddr x)) (walk f w dyn)))
+                      ;; its variable: a constant of the encoding when its count or list is one
+                      (let ((d (if (and (consp (second x)) (symbolp (first (second x))))
+                                   (cons (if (cost-sem-static-p (second (second x)) dyn)
+                                             (cons (first (second x)) :static)
+                                             (first (second x)))
+                                         dyn)
+                                   dyn)))
+                        (dolist (f (cddr x)) (walk f w d))))
+                     ;; a LAMBDA reached alone: its parameters hold values (WALK-OP pairs a VMAP's with its operands)
+                     ((eq (car x) 'lambda)
+                      (dolist (f (cddr x)) (walk f w (append (cost-sem-lambda-vars x) dyn))))
                      ((cost-sem-expand-p (car x))
                       (walk (macroexpand-1 x) w dyn))
                      ;; an ISA's function of (state args...) whose expansion it declares (A64's DEFFP helpers)
@@ -295,7 +362,8 @@
                           (kind (cost-sem-op-kind op)))
                      (when (and (member name '("SET-REG" "SET-REG-EXT") :test #'equal) (symbolp (second x)))
                        (pushnew (second x) written :test #'same-name-p))
-                     (when (and kind (every (lambda (a) (cost-sem-static-p a dyn)) (cdr x)))
+                     (when (and kind (not (member kind *cost-sem-effect-kinds*))
+                                (every (lambda (a) (cost-sem-static-p a dyn)) (cdr x)))
                        (setq kind nil))
                      (case kind
                        (:div (setq kind (cond ((not (cost-sem-pow2-p (third x))) (if (<= w 32) :div32 :div64))
@@ -309,7 +377,14 @@
                      (let ((w (if (and (member name '("WRAP" "SEXT") :test #'equal) (integerp (second x)))
                                   (second x)
                                   w)))
-                       (do ((y (cdr x) (cdr y))) ((not (consp y))) (walk (car y) w dyn))))))
+                       (do ((y (cdr x) (cdr y))) ((not (consp y)))
+                         (let ((a (car y)))
+                           (if (and (consp a) (eq (car a) 'lambda) (listp (cdr y)))
+                               ;; a LAMBDA applied to the operands after it (a VMAP's lanes): its parameters
+                               ;; are the values they hold, a lane of a register dynamic, a constant's lane not
+                               (dolist (f (cddr a))
+                                 (walk f w (cost-sem-lambda-env a (cdr y) dyn)))
+                               (walk a w dyn))))))))
         (dolist (form body) (walk form width nil)))
       (values (nreverse out) written)))
 
