@@ -32,6 +32,13 @@ add_test(NAME t_golden COMMAND ${CMAKE_COMMAND} -DGOT=${CMAKE_SOURCE_DIR}/b.txt
     -DEXPECTED=${CMAKE_SOURCE_DIR}/golden/t_golden.out -DACCEPT=${XSPE_ACCEPT} -P ${CMAKE_SOURCE_DIR}/golden.cmake)
 set_tests_properties(t_golden PROPERTIES LABELS golden)
 add_test(NAME t_made COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_BINARY_DIR}/made.txt -P ${CMAKE_SOURCE_DIR}/pass.cmake)
+# a test that reads a target's output through a folder (no file of it on its command line) and names the target
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/dir/made2.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/made.in ${CMAKE_BINARY_DIR}/dir/made2.txt
+    DEPENDS ${CMAKE_SOURCE_DIR}/made.in)
+add_custom_target(made2 DEPENDS ${CMAKE_BINARY_DIR}/dir/made2.txt)
+add_test(NAME t_label COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_BINARY_DIR}/dir -P ${CMAKE_SOURCE_DIR}/indir.cmake)
+set_tests_properties(t_label PROPERTIES LABELS build:made2)
 add_test(NAME t_serial1 COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/a.txt -P ${CMAKE_SOURCE_DIR}/pass.cmake)
 add_test(NAME t_serial2 COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/fail.cmake)
 set_tests_properties(t_serial1 t_serial2 PROPERTIES RUN_SERIAL ON LABELS serial FIXTURES_REQUIRED sfx)
@@ -57,6 +64,7 @@ set_tests_properties(t_skip PROPERTIES SKIP_REGULAR_EXPRESSION "skip-this")
     'pass.cmake': 'file(READ ${IN} t)\nmessage("read: ${t}")\n',
     'fail.cmake': 'message(FATAL_ERROR "this test fails")\n',
     'skip.cmake': 'message("skip-this")\n',
+    'indir.cmake': 'file(READ ${DIR}/made2.txt t)\nmessage("read: ${t}")\n',
     'golden.cmake': '''file(READ ${GOT} got)
 if(ACCEPT)
     file(WRITE ${EXPECTED} "${got}")
@@ -145,6 +153,10 @@ def main():
         case('-L a failing test', rc, out, 1, '1 test(s): t_fail', 'did not pass: t_fail')
         rc, out = tool(build, '--dry-run', 't_made')
         case('the target a test reads', rc, out, 0, 'targets: ', 'made', absent=('$ ', 'targets: all'))
+        rc, out = tool(build, '--dry-run', 't_label')
+        case('the target a test names (build:made2)', rc, out, 0, 'targets: made2', absent=('$ ', 'targets: all'))
+        rc, out = tool(build, 't_label')
+        case('a test that names its target passes, the target built', rc, out, 0, '--target made2', '1 of 1 passed')
         rc, out = tool(build, 't_made', 't_pass')
         case('built, then run', rc, out, 0, '--target', '2 of 2 passed')
 

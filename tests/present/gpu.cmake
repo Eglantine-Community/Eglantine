@@ -286,7 +286,7 @@ else()
                 _xspe_res_stale(stale ${obj})
                 if(stale)
                     message(FATAL_ERROR "${obj} is missing or older than ${src} or a header it includes: build the "
-                        "GPU tests' resolute objects first (ninja; tests/present/resolute.cmake)")
+                        "test's build:<target> label first (tools/ci/run-tests.py does; tests/present/resolute.cmake)")
                 endif()
             else()
                 # ... or when the compiler or its flags changed (the command in <obj>.cmd)

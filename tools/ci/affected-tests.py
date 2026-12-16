@@ -16,6 +16,9 @@ A test reaches a changed file when it reads it:
 - for a file the build makes (ctil, the kit, the tiles and plans): what ninja reads to make it (ninja -t
   inputs), the headers each object of it was compiled with (ninja -t deps, once the tree is built) and the
   source files its compile definitions name (ctil's prelude.lisp and clsyms.lisp);
+- a build target it names with a label build:<target> (a test that reads the target's outputs through a folder
+  its command line names, which this map cannot place: tests/present/resolute.cmake's objects): what ninja reads
+  to make it, as above; run-tests.py builds that target before the test runs;
 - what the setup tests of a fixture it requires read (a gate fixture's aside: GATE_FIXTURES).
 A changed file the configure step reads (CMakeLists.txt, a .cmake file, cpmfile.json): a change to its comments
 or layout alone reaches nothing; any other reaches the tests that are new, or whose command line, build inputs
@@ -48,6 +51,8 @@ BASE_DIR = 'affected-base'
 
 # fixtures whose setup only decides whether the run goes on, and writes nothing a test reads
 GATE_FIXTURES = {'xspe_ctest_scope'}
+# a test's label that names a build target it needs (Reads.load)
+BUILD_LABEL = 'build:'
 
 
 class Refused(Exception):
@@ -415,6 +420,15 @@ class Reads:
             wd = props.get('WORKING_DIRECTORY')
             if wd:
                 self._arg(wd, r, root_ok=False)
+            # a build target the test declares (LABELS build:<target>): it reads what the target makes; a name that is
+            # no output of build.ninja stays as it is, and resolve_targets makes the whole build for it
+            for lab in props.get('LABELS') or []:
+                if lab.startswith(BUILD_LABEL):
+                    tgt = lab[len(BUILD_LABEL):]
+                    if tgt in self.outputs:
+                        self._built_reads(os.path.join(self.build, tgt), r)
+                    else:
+                        r['built_outs'].add(tgt)
             # a script run by its interpreter reads what it opens, which its command line does not say
             if cmd and re.match(r'^(python[0-9.]*|sh|bash|dash|perl)(\.exe)?$', os.path.basename(cmd[0]), re.I):
                 own = [self.tree.rel(a) for a in cmd[1:] if is_abs(a) and os.path.isfile(a)]

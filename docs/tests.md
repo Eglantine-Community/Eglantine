@@ -138,6 +138,12 @@ A test that takes minutes on the build machine also carries the label
 `slow` (`set_property(TEST name APPEND PROPERTY LABELS slow)`), so that a
 quick run can leave it out: `ctest -LE slow`. Today: `voodoo_combine`
 (the combine matcher's search and proofs, about 9 minutes).
+A test that reads what a build target makes through a folder, not a file
+on its command line, names that target with the label `build:<target>`;
+`tools/ci/run-tests.py` builds it before the test runs, and
+`tools/ci/affected-tests.py` counts its sources as the test's. Today: the GPU
+tests that link the resolute objects of `tests/present/resolute.cmake`
+(`build:xspe_vk_resolute`, `build:xspe_vk_resolute_pinned`).
 
 ### Accepting new output
 

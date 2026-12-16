@@ -20,8 +20,8 @@
   --wrap CMD      run each build and ctest under CMD
 
 A selection is required: there is no form that runs the whole suite. Each step prints the command it runs. Only the
-targets the selected tests read are built (affected-tests.py's map of what each test reads; the whole build when a
-test reads a file it cannot place). Python 3, on Linux, the BSDs, macOS and Windows: it calls cmake, ctest, ninja
+targets the selected tests read are built (affected-tests.py's map of what each test reads, and each target a test
+names with a label build:<target>; the whole build when a test reads a file it cannot place). Python 3, on Linux, the BSDs, macOS and Windows: it calls cmake, ctest, ninja
 and git and no shell. Exit 0 when each selected test passed, 1 when one did not, 2 when refused.
 
 A fixture whose setup did not pass is said once, as the cause: "fixture X failed (its setup S did not pass): N
