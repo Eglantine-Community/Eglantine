@@ -1,0 +1,33 @@
+sysv-x86-64, 4096 classes: learnt 2 of 3 (the image has no __vmi); 4096 vtables
+  4096 classes, 4096 vtables, 3072 bases; refused 0 0 0 0
+  the image's vtables found where laid, their class and slots: 4096 of 4096
+  each vtable found again by its address point: 4096 of 4096
+  each class by its type_info: 4096, by its name's hash: 4096; still 4096 classes
+  lookups that answer as the walk: 28672 of 28672
+  a vtable's second slot, #x149130: none
+  a vtable's type_info word, #x149120: none
+  a type_info, #x1200A8: none
+  a class name, #x138070: none
+  below the read-only data, #x11FFF8: none
+  the read-only data's end, #x172000: none
+  past the image, #x174000: none
+  0, #x0: none
+  all ones, #xFFFFFFFFFFFFFFFF: none
+  the vtables' index: 4096 of 16384 slots filled, the longest run 1
+  class 2049's vptr proven, slot 0: direct, target #x108020, why 1
+  class 4095's vptr seen (a leaf), slot 1: guarded on the vptr, target #x11BFF0, why 2
+  class 1's vptr seen, slot 1 (one function in its hierarchy): guarded on the vptr, target #x118000, why 3
+  vptr unknown, slot 0 (every vtable's, all different): none, why 0
+  a vptr past the image: none, why 0
+  hook on class 4's slot 1: class 4, 4 slot(s): #x1490B8 #x1490E0 #x149108 #x149130
+a reader of 1000 vtables, 1500 classes, 600 bases, 2 sites: 1000 vtables, 1500 classes, 600 bases
+  refused: 3096 vtables, 2596 classes, 525 bases
+  the kept vtables found by address: 1000; the refused ones none: 3096
+  hook on class 4's slot 1: 2 slot(s) of 2, 2 refused
+  reset: 0 vtables, 0 classes, refused 0 0 0 0; class 4's vtable by address: 4294967295
+win64, a reader of 1 base: 3 vftables
+  class 0: 1 base(s) 1, 0 derived, vftable at #x102408
+  class 1: 0 base(s), 1 derived, vftable at #x102428
+  class 2: 0 base(s), 0 derived, vftable at #x102448
+  1 base(s) kept, 2 refused; C by its name's hash: class 0
+[exit 0]

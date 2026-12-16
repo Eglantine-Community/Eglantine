@@ -26,6 +26,23 @@
 ;;;; "Read-only data is immutable") and its code (where a slot's function
 ;;;; must be).
 ;;;;
+;;;; Bounds and lookups. Each of :classes, :vtables, :bases and :sites is a
+;;;; table's capacity, from 1 to +RTTI-MAX-ENTRIES+ (else DEFINE-RTTI refuses
+;;;; it, naming the value and the bound), in PREFIX-MAX-CLASSES and the
+;;;; others. An entry past a capacity is refused and counted in
+;;;; PREFIX-REFUSED (0 vtables, 1 classes, 2 bases, 3 hook sites: each a count
+;;;; of refused additions), never written past the table. The lookups by
+;;;; address go through an index, not a walk: a vtable by its address point
+;;;; (PREFIX-VTABLE-OF, which the scan asks at each vtable it finds and the
+;;;; fold at each value it follows), a class by its type information's address
+;;;; (PREFIX-CLASS) and by its name's hash (PREFIX-CLASS-BY-HASH). Each index
+;;;; is open addressing over twice its table's capacity (linear probing from a
+;;;; multiplicative hash, 0 an empty slot, else the entry's index + 1), so a
+;;;; probe always meets an empty slot, and is bounded by the index's size
+;;;; anyway; an entry whose key is already there is not added, so a lookup
+;;;; answers the first entry added with that key, as a walk over the table
+;;;; would.
+;;;;
 ;;;; Discovery. With symbols the loader gives what they name: the type_info
 ;;;; classes' vtables (PREFIX-SET-TYPEINFO-VTABLE kind address, the _ZTV
 ;;;; symbol's address, from :typeinfo-vtables) and the classes' vtables
@@ -90,10 +107,59 @@
   (defun rtti-fact (plist key what)
     (let ((v (getf plist key :absent)))
       (when (eq v :absent) (error "define-rtti: the object model gives no ~(~A~) of ~A" key what))
-      v)))
+      v))
+
+  (defconstant +rtti-max-entries+ (ash 1 20)
+    "the most entries of one table of a reader: indices are u32 (#xFFFFFFFF none) and each index is twice its
+     table's capacity, so 2^21 slots of u32 at most")
+
+  (defun rtti-capacity (key n)
+    "N, a table's capacity given as KEY, when it is an integer from 1 to +RTTI-MAX-ENTRIES+; else refused"
+    (unless (and (integerp n) (<= 1 n +rtti-max-entries+))
+      (error "define-rtti: ~(~S~) ~S is outside 1 to ~D, a reader table's bound" key n +rtti-max-entries+))
+    n)
+
+  (defun rtti-index-forms (index find put clear keys capacity)
+    "the forms of the index INDEX over the key array KEYS of a table of CAPACITY entries (header, \"Bounds and
+     lookups\"): FIND (KEY) -> the first entry whose key is KEY, #xFFFFFFFF none; PUT (KEY I) adds entry I;
+     CLEAR () empties it"
+    (let* ((bits (integer-length (1- (* 2 capacity)))) (size (ash 1 bits)) (mask (1- size))
+           (slot `(ash (wrap 64 (* key #x9E3779B97F4A7C15)) ,(- bits 64))))
+      `((declaim (type (simple-array u32 (,size)) ,index))
+        (defparameter ,index (make-array ,size :element-type '(unsigned-byte 32) :initial-element 0)
+          "0 an empty slot, else an entry's index + 1")
+        (defun ,find (key)
+          "the first entry whose key is KEY, #xFFFFFFFF none: probed from KEY's slot to an empty one"
+          (declare (type u64 key))
+          (let ((s ,slot) (n 0) (r #xFFFFFFFF))
+            (declare (type u32 s n r))
+            (loop while (< n ,size)
+                  do (let ((e (aref ,index s)))
+                       (declare (type u32 e))
+                       (cond ((= e 0) (setq n ,size))
+                             ((= (aref ,keys (- e 1)) key) (setq r (- e 1) n ,size))
+                             (t (setq s (logand (+ s 1) ,mask) n (+ n 1))))))
+            r))
+        (defun ,put (key i)
+          "entry I, whose key is KEY, in the index, unless an entry with that key is there (the first stays)"
+          (declare (type u64 key) (type u32 i))
+          (let ((s ,slot) (n 0))
+            (declare (type u32 s n))
+            (loop while (< n ,size)
+                  do (let ((e (aref ,index s)))
+                       (declare (type u32 e))
+                       (cond ((= e 0) (setf (aref ,index s) (+ i 1)) (setq n ,size))
+                             ((= (aref ,keys (- e 1)) key) (setq n ,size))
+                             (t (setq s (logand (+ s 1) ,mask) n (+ n 1))))))
+            nil))
+        (defun ,clear ()
+          (dotimes (k ,size) (setf (aref ,index k) 0))
+          nil)))))
 
 (defmacro define-rtti (prefix &key abi variant read (classes 8192) (vtables 16384) (bases 16384) (sites 256))
-  (let* ((om (or (abi-object-model abi variant)
+  (let* ((classes (rtti-capacity :classes classes)) (vtables (rtti-capacity :vtables vtables))
+         (bases (rtti-capacity :bases bases)) (sites (rtti-capacity :sites sites))
+         (om (or (abi-object-model abi variant)
                  (error "define-rtti: the ABI ~(~A~) has no C++ object model (src/core/abi.lisp)" abi)))
          (kind (getf om :kind))
          (w (rtti-fact om :pointer-bytes abi))
@@ -123,7 +189,11 @@
                  (type (simple-array u64 (4)) %r-tiv)
                  (type (simple-array u64 (,sites)) %r-sites)
                  (type (simple-array u32 (64)) %r-stack) (type (simple-array u64 (8)) %r-xs)
-                 (type (simple-array u32 (32)) %r-votes))
+                 (type (simple-array u32 (32)) %r-votes) (type (simple-array u32 (4)) %r-refused))
+        (defconstant %r-max-vtables ,vtables) (defconstant %r-max-classes ,classes)
+        (defconstant %r-max-bases ,bases) (defconstant %r-max-sites ,sites)
+        (defparameter %r-refused (make-array 4 :element-type '(unsigned-byte 32) :initial-element 0)
+          "the additions refused past a capacity: 0 vtables, 1 classes, 2 bases, 3 hook sites")
         (defparameter %r-stack (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
         (defparameter %r-xs (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
           "%R-LEARN's vptrs of type_infos")
@@ -164,11 +234,22 @@
         (defparameter %r-target 0) (defparameter %r-guard 0) (defparameter %r-toc 0) (defparameter %r-why 0)
         (defparameter %r-nsites 0)
         (defparameter %r-sites (make-array ,sites :element-type '(unsigned-byte 64) :initial-element 0))
+        ;; the lookups' indexes (header, "Bounds and lookups")
+        ,@(rtti-index-forms '%r-vt-index '%r-vt-find '%r-vt-put '%r-vt-clear '%r-vt-ap vtables)
+        ,@(rtti-index-forms '%r-cls-index '%r-cls-find '%r-cls-put '%r-cls-clear '%r-cls-ti classes)
+        ,@(rtti-index-forms '%r-name-index '%r-name-find '%r-name-put '%r-name-clear '%r-cls-hash classes)
 
         (defun %r-reset ()
           (setq %r-ncls 0 %r-nvt 0 %r-nbase 0 %r-nsites 0)
-          (dotimes (k 4) (setf (aref %r-tiv k) 0))
+          (dotimes (k 4) (setf (aref %r-tiv k) 0 (aref %r-refused k) 0))
           (dotimes (k ,classes) (setf (aref %r-cls-vt k) #xFFFFFFFF))
+          (%r-vt-clear) (%r-cls-clear) (%r-name-clear)
+          nil)
+
+        (defun %r-refuse (k)
+          "one more addition refused past the capacity K counts (%R-REFUSED)"
+          (declare (type u8 k))
+          (setf (aref %r-refused k) (min #xFFFFFFFF (+ (aref %r-refused k) 1)))
           nil)
 
         (defun %r-ranges (img-lo img-hi ro-lo ro-hi code-lo code-hi)
@@ -248,42 +329,61 @@
             h))
 
         (defun %r-class (ti kind)
-          "the class whose type information is at TI (added, of KIND, when new); #xFFFFFFFF when the table is full"
+          "the class whose type information is at TI (added, of KIND, when new); #xFFFFFFFF when the table is full
+           (refused, counted)"
           (declare (type u64 ti) (type u8 kind))
-          (let ((c #xFFFFFFFF))
+          (let ((c (%r-cls-find ti)))
             (declare (type u32 c))
-            (dotimes (k %r-ncls) (when (and (= c #xFFFFFFFF) (= (aref %r-cls-ti k) ti)) (setq c k)))
-            (when (and (= c #xFFFFFFFF) (< %r-ncls ,classes))
-              (setq c %r-ncls %r-ncls (+ %r-ncls 1))
-              (setf (aref %r-cls-ti c) ti (aref %r-cls-kind c) kind (aref %r-cls-aux c) 0
-                    (aref %r-cls-nbase c) 0 (aref %r-cls-derived c) 0 (aref %r-cls-root c) c
-                    (aref %r-cls-vt c) #xFFFFFFFF
-                    (aref %r-cls-hash c)
-                    (%r-hash ,(if (eq kind :itanium)
-                                  `(%r-word (wrap 64 (+ ti ,(getf ti :name))))
-                                  `(wrap 64 (+ ti ,(getf (getf om :type-descriptor) :name)))))))
+            (when (= c #xFFFFFFFF)
+              (if (< %r-ncls ,classes)
+                  (progn
+                    (setq c %r-ncls %r-ncls (+ %r-ncls 1))
+                    (setf (aref %r-cls-ti c) ti (aref %r-cls-kind c) kind (aref %r-cls-aux c) 0
+                          (aref %r-cls-nbase c) 0 (aref %r-cls-derived c) 0 (aref %r-cls-root c) c
+                          (aref %r-cls-vt c) #xFFFFFFFF
+                          (aref %r-cls-hash c)
+                          (%r-hash ,(if (eq kind :itanium)
+                                        `(%r-word (wrap 64 (+ ti ,(getf ti :name))))
+                                        `(wrap 64 (+ ti ,(getf (getf om :type-descriptor) :name))))))
+                    (%r-cls-put ti c)
+                    (%r-name-put (aref %r-cls-hash c) c))
+                  (%r-refuse 1)))
             c))
 
         (defun %r-add-vtable (ap top c n)
+          "the vtable whose address point is AP, of class C (#xFFFFFFFF none), N slots; refused, counted, when the
+           table is full"
           (declare (type u64 ap top) (type u32 c n))
-          (when (< %r-nvt ,vtables)
-            (setf (aref %r-vt-ap %r-nvt) ap (aref %r-vt-top %r-nvt) top (aref %r-vt-class %r-nvt) c
-                  (aref %r-vt-nslots %r-nvt) n)
-            (when (and (= top 0) (/= c #xFFFFFFFF) (= (aref %r-cls-vt c) #xFFFFFFFF)) (setf (aref %r-cls-vt c) %r-nvt))
-            (setq %r-nvt (+ %r-nvt 1)))
+          (if (< %r-nvt ,vtables)
+              (progn
+                (setf (aref %r-vt-ap %r-nvt) ap (aref %r-vt-top %r-nvt) top (aref %r-vt-class %r-nvt) c
+                      (aref %r-vt-nslots %r-nvt) n)
+                (when (and (= top 0) (/= c #xFFFFFFFF) (= (aref %r-cls-vt c) #xFFFFFFFF))
+                  (setf (aref %r-cls-vt c) %r-nvt))
+                (%r-vt-put ap %r-nvt)
+                (setq %r-nvt (+ %r-nvt 1)))
+              (%r-refuse 0))
+          nil)
+
+        (defun %r-push-base (c b)
+          "B, a type information's address (Itanium a type_info, MSVC a TypeDescriptor), a base of class C; refused,
+           counted, when the table is full"
+          (declare (type u32 c) (type u64 b))
+          (if (< %r-nbase ,bases)
+              (progn (setf (aref %r-base-ti %r-nbase) b)
+                     (setq %r-nbase (+ %r-nbase 1))
+                     (setf (aref %r-cls-nbase c) (+ (aref %r-cls-nbase c) 1)))
+              (%r-refuse 2))
           nil)
 
         (defun %r-vtable-of (ap)
-          "the vtable whose address point is AP, #xFFFFFFFF none"
+          "the vtable whose address point is AP (the first added), #xFFFFFFFF none"
           (declare (type u64 ap))
-          (let ((v #xFFFFFFFF))
-            (declare (type u32 v))
-            (dotimes (k %r-nvt) (when (and (= v #xFFFFFFFF) (= (aref %r-vt-ap k) ap)) (setq v k)))
-            v))
+          (%r-vt-find ap))
 
         ,@(if (eq kind :itanium)
-              (itanium-rtti-forms om ti r w rel bases)
-              (msvc-rtti-forms om r bases))
+              (itanium-rtti-forms om ti r w rel)
+              (msvc-rtti-forms om r))
 
         (defun %r-finish ()
           "every class's bases (and their classes), derived counts and hierarchies"
@@ -376,12 +476,9 @@
                             (t 0)))))))
 
         (defun %r-class-by-hash (h)
-          "the class whose name has the RTTI-NAME-HASH H, #xFFFFFFFF none"
+          "the class whose name has the RTTI-NAME-HASH H (the first added), #xFFFFFFFF none"
           (declare (type u64 h))
-          (let ((c #xFFFFFFFF))
-            (declare (type u32 c))
-            (dotimes (k %r-ncls) (when (and (= c #xFFFFFFFF) (= (aref %r-cls-hash k) h)) (setq c k)))
-            c))
+          (%r-name-find h))
 
         (defun %r-hook-slots (c i)
           "the slot words a hook on slot I of class C rewrites, in %R-SITES -> how many (header)"
@@ -394,14 +491,16 @@
                 (dotimes (u %r-nvt)
                   (let ((d (aref %r-vt-class u)))
                     (when (and (/= d #xFFFFFFFF) (= (aref %r-vt-top u) 0) (> (aref %r-vt-nslots u) i)
-                               (< %r-nsites ,sites) (= (%r-slot (aref %r-vt-ap u) i) f) (= (%r-is-a d c) 1))
-                      (setf (aref %r-sites %r-nsites) (wrap 64 (+ (aref %r-vt-ap u) ,slot0 (* i ,sb))))
-                      (setq %r-nsites (+ %r-nsites 1))))))))
+                               (= (%r-slot (aref %r-vt-ap u) i) f) (= (%r-is-a d c) 1))
+                      (if (< %r-nsites ,sites)
+                          (progn (setf (aref %r-sites %r-nsites) (wrap 64 (+ (aref %r-vt-ap u) ,slot0 (* i ,sb))))
+                                 (setq %r-nsites (+ %r-nsites 1)))
+                          (%r-refuse 3))))))))
           %r-nsites))
      prefix)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun itanium-rtti-forms (om ti r w rel bases)
+  (defun itanium-rtti-forms (om ti r w rel)
     "the Itanium layout's own run-time forms (DEFINE-RTTI's, %R- names)"
     (let* ((vt (getf om :vtable)) (ott (getf vt :offset-to-top)) (tio (getf vt :typeinfo))
            (name (getf ti :name)) (sib (getf ti :si-base)) (vf (getf ti :vmi-flags)) (vc (getf ti :vmi-count))
@@ -533,17 +632,9 @@
             (dotimes (j (aref %r-cls-nbase c))
               (let ((b (aref %r-base-ti (+ (aref %r-cls-base0 c) j))))
                 (when (= (%r-ti-p b) 1) (%r-class b (%r-ti-kind b))))))
-          nil)
-
-        (defun %r-push-base (c b)
-          (declare (type u32 c) (type u64 b))
-          (when (< %r-nbase ,bases)
-            (setf (aref %r-base-ti %r-nbase) b)
-            (setq %r-nbase (+ %r-nbase 1))
-            (setf (aref %r-cls-nbase c) (+ (aref %r-cls-nbase c) 1)))
           nil))))
 
-  (defun msvc-rtti-forms (om r bases)
+  (defun msvc-rtti-forms (om r)
     "MSVC's layout's own run-time forms (DEFINE-RTTI's, %R- names)"
     (let* ((vt (getf om :vtable)) (loc (getf vt :locator)) (l (getf om :locator)) (td (getf om :type-descriptor))
            (h (getf om :hierarchy)) (bd (getf om :base-descriptor)))
@@ -603,9 +694,7 @@
                       do (let ((b (%r-rva (wrap 64 (+ arr (* j 4))))))
                            (when (= (%r-in b %r-ro-lo %r-ro-hi ,(+ (getf bd :hierarchy) 4)) 1)
                              (let ((bt (%r-rva (wrap 64 (+ b ,(getf bd :type))))))
-                               (setf (aref %r-base-ti %r-nbase) bt)
-                               (setq %r-nbase (+ %r-nbase 1))
-                               (setf (aref %r-cls-nbase c) (+ (aref %r-cls-nbase c) 1))
+                               (%r-push-base c bt)
                                ;; the base as a class, its hierarchy descriptor too
                                (let ((k (%r-class bt 4)))
                                  (declare (type u32 k))

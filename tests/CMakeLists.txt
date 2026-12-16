@@ -589,6 +589,15 @@ xspe_eval_test(core_abi ${XSPE_CORE} ${xspe_tests}/core/abi.lisp)
 # the C++ object model readers (src/core/rtti.lisp) on hand-built Itanium, Arm, PS3 and MSVC images: classes, vtables,
 # hierarchy, devirtualisation, the slots a :via :vtable hook rewrites
 xspe_eval_test(core_rtti ${XSPE_CORE} ${xspe_tests}/core/rtti.lisp)
+# a reader's table capacity past its bound (src/core/rtti.lisp, "Bounds and lookups") is refused at expansion,
+# with the value given and the bound
+add_test(NAME core_rtti_cap
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_rtti_cap.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/rtti_cap.lisp)
+set_tests_properties(core_rtti_cap PROPERTIES
+    PASS_REGULAR_EXPRESSION "define-rtti: :vtables 2000000 is outside 1 to 1048576, a reader table's bound")
+# thousands of vtables read, each found again by address through the reader's indexes as a walk would find it;
+# addresses that are none, and readers of smaller capacities that count what they refused (Itanium and MSVC)
+xspe_eval_test(core_rtti_many ${XSPE_CORE} ${xspe_tests}/core/rtti_many.lisp)
 add_test(NAME core_rtti_none
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_rtti_none.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/rtti_none.lisp)
 set_tests_properties(core_rtti_none PROPERTIES
