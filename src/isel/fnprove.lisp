@@ -119,36 +119,56 @@
     "the widest integer FN-FOLD computes: ctil's at transpile time are 1024-bit two's complement
      (tools/btil/src/lisp.h), an operation past that an error (builtin.c, CHK-OVF)")
 
+  (defconstant +fn-fold-mask-bits+ 510
+    "the widest mask ctil makes at transpile time (builtin.c's LOW-MASK: a byte size past 510 is an error), so
+     the widest WRAP, SEXT, LDB, ROTL, ROTR, BSWAP and CLZ that FN-FOLD computes")
+
   (defvar *fn-fold-refused* nil "why FN-FOLD left an operation of integers uncomputed, or nil")
 
   (defun fn-fold-past (y)
-    "why Y, an operation of integers, could give an integer wider than +FN-FOLD-BITS+ (its shift count or
-     width named), or nil"
+    "why computing Y, an operation of integers, could stop ctil (a result wider than +FN-FOLD-BITS+, a mask
+     wider than +FN-FOLD-MASK-BITS+, a division by zero), its shift count or width named; or nil"
     (let ((name (symbol-name (car y))) (args (cdr y)))
       (flet ((len (v) (if (integerp v) (integer-length v) 0))
              (past (n what) (and (> n +fn-fold-bits+)
                                  (format nil "(~(~A~) ...) ~A: up to ~D bits, past the ~D that are computed"
-                                         (car y) what n +fn-fold-bits+))))
+                                         (car y) what n +fn-fold-bits+)))
+             (wide (n what) (and (integerp n) (> n +fn-fold-mask-bits+)
+                                 (format nil "(~(~A~) ...) ~A: a mask past the ~D bits that are made"
+                                         (car y) what +fn-fold-mask-bits+))))
         (cond ((string= name "ASH")
                (and (integerp (second args)) (> (second args) 0)
                     (past (+ (len (first args)) (second args)) (format nil "by ~D" (second args)))))
               ((string= name "ONES")
                (past (+ (or (first args) 0) (or (second args) 0)) (format nil "of ~D bits" (first args))))
               ((string= name "LDB")
-               (past (max (second (first args)) (third (first args)))
-                     (format nil "of ~D bits at ~D" (second (first args)) (third (first args)))))
+               (or (wide (second (first args)) (format nil "of ~D bits" (second (first args))))
+                   (past (third (first args)) (format nil "at ~D" (third (first args))))))
               ((member name '("WRAP" "SEXT" "ROTL" "ROTR" "BSWAP" "CLZ") :test #'string=)
-               (past (first args) (format nil "of width ~D" (first args))))
+               (wide (first args) (format nil "of width ~D" (first args))))
+              ;; a product of two's complement factors: the sum of their lengths and one for each (-2^a)(-2^b)
+              ;; is 2^(a + b))
               ((string= name "*")
-               (past (reduce #'+ (mapcar #'len args)) "of a product"))
+               (past (+ (reduce #'+ (mapcar #'len args)) (length args)) "of a product"))
               ((member name '("+" "-") :test #'string=)
                (past (+ (reduce #'max (mapcar #'len args) :initial-value 0) (length args)) "of a sum"))
+              ;; -2^1023's magnitude, or its quotient by -1, is 2^1023
+              ((string= name "ABS") (past (+ (len (first args)) 1) "of a magnitude"))
+              ((member name '("FLOOR" "CEILING" "MOD" "REM") :test #'string=)
+               (if (eql (second args) 0)
+                   (format nil "(~(~A~) ...) by zero" (car y))
+                   (past (+ (len (first args)) 1) "of a quotient")))
+              ((string= name "LOGBITP")
+               (and (integerp (first args)) (or (< (first args) 0) (> (first args) +fn-fold-bits+))
+                    (format nil "(logbitp ~D ...): no bit of the ~D that are computed" (first args) +fn-fold-bits+)))
               (t nil)))))
 
   (defun fn-fold (x)
     "X with each operation of *FN-FOLD-OPS* whose operands are integers (LDB's byte specifier of integers)
-     computed: the fields' values make most of a description's field arithmetic constant. A shift count or a
-     width that could give an integer past +FN-FOLD-BITS+ is not computed: *FN-FOLD-REFUSED* says which"
+     computed: the fields' values make most of a description's field arithmetic constant. An operation that
+     could stop ctil (FN-FOLD-PAST) is not computed: *FN-FOLD-REFUSED* says which. ONES is computed as
+     (ash (lognot (ash -1 n)) pos), whose steps are no wider than its result, and a right shift by more
+     than +FN-FOLD-BITS+ as the sign it leaves (ctil's ASH takes no count past 32 bits)"
     (if (or (atom x) (eq (car x) 'quote))
         x
         (let ((y (cons (car x) (mapcar #'fn-fold (cdr x)))))
@@ -156,10 +176,14 @@
                    (every (lambda (a) (or (integerp a)
                                           (and (consp a) (eq (car a) 'byte) (every #'integerp (cdr a)))))
                           (cdr y)))
-              (let ((past (fn-fold-past y)))
-                (if past
-                    (progn (setq *fn-fold-refused* past) y)
-                    (let ((v (eval y))) (if (integerp v) v y))))
+              (let ((past (fn-fold-past y)) (name (symbol-name (car y))))
+                (cond (past (setq *fn-fold-refused* past) y)
+                      ((and (string= name "ONES") (<= 1 (length (cdr y)) 2) (>= (second y) 0)
+                            (or (null (cddr y)) (>= (third y) 0)))
+                       (ash (lognot (ash -1 (second y))) (or (third y) 0)))
+                      ((and (string= name "ASH") (< (third y) (- +fn-fold-bits+)))
+                       (if (< (second y) 0) -1 0))
+                      (t (let ((v (eval y))) (if (integerp v) v y)))))
               y))))
 
   (defun fn-step (isa w pc regs others stores &key decode)

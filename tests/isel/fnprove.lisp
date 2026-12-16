@@ -11,9 +11,11 @@
 ;;;; CBZ guard and a string's length are proved; the fill declared to stop one pass late is refuted (the pass
 ;;;; where the code leaves and the meaning goes on); the fill whose :at leaves out the count x2 (carried from
 ;;;; pass to pass), a read after the fill's loop, and a byte copy, which reads and stores in its loop, are
-;;;; refused. Each prints its verdict and its rows. Last, FN-FOLD's bound: a shift giving 1023 bits is
-;;;; computed; one giving 1024 bits, and 2000 ones, are not (ctil's integers at transpile time are 1024-bit
-;;;; two's complement), and are said.
+;;;; refused. Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
+;;;; none stopping the run: ctil's integers at transpile time are 1024-bit two's complement (a result past
+;;;; 1023 bits: a shift, ONES, a product, a magnitude, a quotient), its masks at most 510 bits (WRAP, SEXT,
+;;;; LDB, ROTL, CLZ), its shift counts 32-bit (a right shift past 1023 bits is its sign), and no division by
+;;;; zero.
 
 (in-package :isel)
 
@@ -87,6 +89,20 @@
       (dolist (r rows)
         (format t "    ~A: ~(~S~)~%" (first r) (second r))))))
 
-(dolist (x '((ash 1 1022) (ash 1 1023) (ones 2000)))
-  (let* ((*fn-fold-refused* nil) (v (fn-fold x)))
-    (format t "fn-fold ~(~S~): ~A~%" x (or *fn-fold-refused* (format nil "computed, ~D bits" (integer-length v))))))
+(dolist (c `(("(ash 1 1022)" (ash 1 1022)) ("(ash 1 1023)" (ash 1 1023)) ("(ones 2000)" (ones 2000))
+              ("(ones 1023)" (ones 1023)) ("(ones 1024)" (ones 1024)) ("(ones 8 4)" (ones 8 4))
+              ("(* -2 -2^1022)" ,(list '* -2 (- (ash 1 1022)))) ("(* -1 -2^1023)" ,(list '* -1 (ash -1 1023)))
+              ("(* 3 5)" (* 3 5))
+              ("(ash 5 -3000000000)" (ash 5 -3000000000)) ("(ash -5 -3000000000)" (ash -5 -3000000000))
+              ("(ash 5 -1023)" (ash 5 -1023))
+              ("(wrap 600 5)" (wrap 600 5)) ("(wrap 510 5)" (wrap 510 5)) ("(ldb (byte 600 0) 5)" (ldb (byte 600 0) 5))
+              ("(sext 1023 5)" (sext 1023 5)) ("(clz 600 5)" (clz 600 5)) ("(rotl 600 5 1)" (rotl 600 5 1))
+              ("(abs -2^1023)" ,(list 'abs (ash -1 1023))) ("(abs -5)" (abs -5))
+              ("(floor -2^1023 -1)" ,(list 'floor (ash -1 1023) -1)) ("(floor 7 0)" (floor 7 0))
+              ("(logbitp 2000 5)" (logbitp 2000 5))))
+  (let* ((*fn-fold-refused* nil) (v (fn-fold (second c))))
+    (format t "fn-fold ~A: ~A~%" (first c)
+            (cond (*fn-fold-refused*)
+                  ((and (integerp v) (> (integer-length v) 64)) (format nil "computed, ~D bits" (integer-length v)))
+                  ((integerp v) (format nil "computed, ~D" v))
+                  (t "left as it is")))))

@@ -86,4 +86,24 @@ memcpy: cbz x2, 2f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; subs x2, x2, #1; b.
 fn-fold (ash 1 1022): computed, 1023 bits
 fn-fold (ash 1 1023): (ash ...) by 1023: up to 1024 bits, past the 1023 that are computed
 fn-fold (ones 2000): (ones ...) of 2000 bits: up to 2000 bits, past the 1023 that are computed
+fn-fold (ones 1023): computed, 1023 bits
+fn-fold (ones 1024): (ones ...) of 1024 bits: up to 1024 bits, past the 1023 that are computed
+fn-fold (ones 8 4): computed, 4080
+fn-fold (* -2 -2^1022): (* ...) of a product: up to 1025 bits, past the 1023 that are computed
+fn-fold (* -1 -2^1023): (* ...) of a product: up to 1025 bits, past the 1023 that are computed
+fn-fold (* 3 5): computed, 15
+fn-fold (ash 5 -3000000000): computed, 0
+fn-fold (ash -5 -3000000000): computed, -1
+fn-fold (ash 5 -1023): computed, 0
+fn-fold (wrap 600 5): (wrap ...) of width 600: a mask past the 510 bits that are made
+fn-fold (wrap 510 5): computed, 5
+fn-fold (ldb (byte 600 0) 5): (ldb ...) of 600 bits: a mask past the 510 bits that are made
+fn-fold (sext 1023 5): (sext ...) of width 1023: a mask past the 510 bits that are made
+fn-fold (clz 600 5): (clz ...) of width 600: a mask past the 510 bits that are made
+fn-fold (rotl 600 5 1): (rotl ...) of width 600: a mask past the 510 bits that are made
+fn-fold (abs -2^1023): (abs ...) of a magnitude: up to 1024 bits, past the 1023 that are computed
+fn-fold (abs -5): computed, 5
+fn-fold (floor -2^1023 -1): (floor ...) of a quotient: up to 1024 bits, past the 1023 that are computed
+fn-fold (floor 7 0): (floor ...) by zero
+fn-fold (logbitp 2000 5): (logbitp 2000 ...): no bit of the 1023 that are computed
 [exit 0]
