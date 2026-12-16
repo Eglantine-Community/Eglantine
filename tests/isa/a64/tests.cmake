@@ -13,6 +13,11 @@ xspe_eval_test(a64_vsem ${XSPE_CORE} ${XSPE_A64_A78C} ${a64_t}/vsem.lisp)
 # the A78C has not are UNDEFINED in both
 xspe_eval_test(a64_undef_a78c ${XSPE_CORE} ${XSPE_A64_A78C} ${a64_t}/undef.lisp)
 xspe_eval_test(a64_undef_el0 ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/undef.lisp)
+# the Tensor G4 model (the Pixel 9): the device's features, and the HWCAP words and vector length they came with
+xspe_eval_test(a64_g4 ${XSPE_CORE} ${XSPE_A64_G4} ${a64_t}/g4.lisp)
+# GMI (FEAT_MTE) runs on the g4 model and is undefined on el0, which has no MTE
+xspe_eval_test(a64_mte ${XSPE_CORE} ${XSPE_A64_G4} ${a64_t}/mte.lisp)
+xspe_eval_test(a64_mte_el0 ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/mte.lisp)
 xspe_eval_test(a64_prog ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/prog.lisp ${a64_t}/run.lisp)
 xspe_lower_test(a64 ${XSPE_CORE} ${XSPE_A64_EL0} ${a64_t}/prog.lisp)
 # the same for a program of SIMD and FP instructions

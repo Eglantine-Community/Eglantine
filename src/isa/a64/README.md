@@ -23,7 +23,7 @@ the semantics are written by hand in the normalized vocabulary
 | `bus.lisp` | a57: `a64-bus-read8` .. `a64-bus-write64` (PA, NS) and `a64-excl-global`, notinline: the machine's |
 | `mmu.lisp` | a57: stage 1 translation of the 4 KiB granule (EL1&0, EL2, EL3), the TLB, the data accesses of the bodies (`a64-va-read8` ..), the fetch, AT, DC ZVA |
 | `defa.lisp` | `defa64enc` (a generated encoding), `defa64`, `defa64w` (the 32-bit and 64-bit encodings of one body) |
-| `gen/enc.lisp` | 933 encodings, one for each root decode clause of ScarletNX's `a64.roots` and of `tools/sailscaf/a64.roots` (B and BL; ERET, HVC, SMC, MSR (immediate), SYSL for the a57 model; UDF, and every ARMv8.0 FP, Advanced SIMD, crypto and CRC32 clause; SQRDMLAH, SQRDMLSH, SDOT, UDOT and FEAT_FP16's AdvSIMD forms for the a78c model), two where `sf` is free (`-32`, `-64`), from `tools/sailscaf --a64`. A second decode function of one name gets a suffix: the scalar (sisd) form keeps the plain name (`add-advsimd`), the vector form is `-single-simd`, `-int-simd` ..., and the FEAT_FP16 forms keep `-fp16` |
+| `gen/enc.lisp` | 962 encodings, one for each root decode clause of ScarletNX's `a64.roots` and of `tools/sailscaf/a64.roots` (B and BL; ERET, HVC, SMC, MSR (immediate), SYSL for the a57 model; UDF, and every ARMv8.0 FP, Advanced SIMD, crypto and CRC32 clause; SQRDMLAH, SQRDMLSH, SDOT, UDOT and FEAT_FP16's AdvSIMD forms for the a78c model; GMI, ADDG, SUBG and IRG for FEAT_MTE and USDOT/SUDOT for FEAT_I8MM and EOR3, SQADD, SQSUB, UQADD and UQSUB for FEAT_SVE2, the predicated ADD, SUB, AND, ORR, EOR, BIC, ABS, NEG, SABD, UABD, SMAX, SMIN, UMAX, UMIN and MUL for FEAT_SVE and SABA/UABA for FEAT_SVE2, from sail-arm's Armv9.4-A model), two where `sf` is free (`-32`, `-64`), from `tools/sailscaf --a64`. A second decode function of one name gets a suffix: the scalar (sisd) form keeps the plain name (`add-advsimd`), the vector form is `-single-simd`, `-int-simd` ..., and the FEAT_FP16 forms keep `-fp16` |
 | `gen/stubs.lisp` | not loaded: each encoding's decode and execute functions as comments, the Sail primitives they reach with their norm forms, and a `(todo)` body |
 | `int.lisp` | ADD, ADDS, SUB, SUBS (immediate, shifted register, extended register), ADC, ADCS, SBC, SBCS, AND, ANDS, ORR, EOR (immediate), AND, ANDS, ORR, EOR, EON, BIC, BICS, ORN (shifted register), LSLV, LSRV, ASRV, RORV, CLS, CLZ, RBIT, REV, REV16, REV32, UDF |
 | `move.lisp` | MOVZ, MOVN, MOVK; SBFM, BFM, UBFM (LSL, LSR, ASR, SBFX, UBFX, BFI, BFXIL, SXTB, UXTH ... are these); EXTR (ROR immediate) |
@@ -118,14 +118,23 @@ and MRS SSBS, DIT) and MSR PAN and UAO at EL0 are undefined in both.
 
 ## Feature gating and coverage
 
-All 933 encodings in `gen/enc.lisp` have explicit `defa64` / `defa64x` /
+All 962 encodings in `gen/enc.lisp` have explicit `defa64` / `defa64x` /
 `defa64w` semantics (100%). Encodings of features neither the Cortex-A57
 ([A57TRM]) nor the Cortex-A78C implements are gated by their model features
 (`:hbc` for `BC.cond`, `:bf16` for `BFCVT`, `:jscvt` for `FJCVTZS`,
-`:frintts` for `FRINT32X/Z` and `FRINT64X/Z`, and `:bti`/`:chk`/`:clrbhb`/
-`:csdb`/`:dgh`/`:gcs` for the system hints), so they remain undefined (or
-hint-space NOPs) on `el0`, `a57` and `a78c`, while `a64_extfeat` tests them
-directly. The A78C's features after ARMv8.0 (LSE, the ordered accesses, RDM,
+`:frintts` for `FRINT32X/Z` and `FRINT64X/Z`, `:bti`/`:chk`/`:clrbhb`/
+`:csdb`/`:dgh`/`:gcs` for the system hints, `:mte` for `GMI`, `ADDG`,
+`SUBG` and `IRG`, and `:i8mm` for `USDOT` and `SUDOT`, `:sve2` for `EOR3`, `SQADD`, `SQSUB`, `UQADD`, `UQSUB`, `SABA` and `UABA`, and `:sve` for the predicated `ADD`, `SUB`, `AND`, `ORR`, `EOR`, `BIC`, `ABS`, `NEG`, `SABD`, `UABD`, `SMAX`, `SMIN`, `UMAX`, `UMIN` and `MUL`), so they
+remain undefined (or hint-space NOPs) on `el0`, `a57` and `a78c`, while
+`a64_g4` and `a64_mte` exercise the new extensions. The MTE forms are from sail-arm's Armv9.4-A
+model and the Arm ARM's shared pseudocode. The EL1 tag state that EL0 cannot
+see (`GCR_EL1.Exclude`/`RRND`, PSTATE.TCO, the access enables) is the HLE OS's
+and is a model fact (`g4`: access on, no excluded tags, `RRND` on, so
+`RGSR_EL1` is never read); `RandomTag` is the generic counter's low four bits
+(`mte.lisp`). SVE's Z registers are the V file at the described 128-bit vector
+length, its predicate registers P0-P15 and FFR are declared only in a model
+with SVE (`defregs`' `:when`, state.lisp), and a model with another length is
+refused by name (`sve.lisp`). The A78C's features after ARMv8.0 (LSE, the ordered accesses, RDM,
 DotProd, FP16, FlagM, ESB, PAuth) are the a78c model's: in `el0` and `a57`
 they stay undefined too, their hints NOPs. The roots leave out vector BF16,
 FCMLA, FCADD, FMLAL, USDOT, SUDOT, SHA512, SHA3, SM3 and SM4
@@ -134,7 +143,11 @@ FCMLA, FCADD, FMLAL, USDOT, SUDOT, SHA512, SHA3, SM3 and SM4
 ## Models
 
 `XSPE_A64_MODEL` (src/isa/a64/files.cmake) is `el0` (the default),
-`a78c` or `a57`; the nx machine's lle mode selects `a57`
+`a78c`, `a57` or `g4` (the Pixel 9's Tensor G4: its measured HWCAP
+features, SVE2 at a 128-bit vector length, i8mm, BF16 and MTE; the
+features with no instruction description yet are facts for a later
+one, and SVE is used only where predication pays, since 128 bits is
+not faster than NEON); the nx machine's lle mode selects `a57`
 (src/sys/nx/machine.cmake), the ounce machine `a78c`
 (src/sys/ounce/machine.cmake). The choice is made when the description is
 built (`feature-case`, `when-a64-has`, an instruction's `:feature`): the

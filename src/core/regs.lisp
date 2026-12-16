@@ -344,9 +344,16 @@
 (defmacro defregs (state &rest files)
   "declare the register files of the state type STATE (docs/norm.md, topic 1):
    each (name &key count width storage zero zero-reads slot role scratch names fields uniform doc), or a view
-   of others' bits (name &key count width alias join doc)"
+   of others' bits (name &key count width alias join doc), or (:when CONDITION FILE...) for the files a
+   model has (CONDITION read when the description loads, with the model in scope)"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (install-regs ',state ',files)
+     (install-regs ',state
+       (append ,@(mapcar (lambda (f)
+                           (if (and (consp f) (eq (car f) :when))
+                               `(when ,(second f)
+                                  (list ,@(mapcar (lambda (x) `',x) (cddr f))))
+                               `(list ',f)))
+                         files)))
      ',state))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)

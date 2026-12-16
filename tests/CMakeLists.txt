@@ -840,6 +840,8 @@ set(XSPE_A64_A78C ${XSPE_A64})
 list(TRANSFORM XSPE_A64_A78C REPLACE "/model/${XSPE_A64_MODEL}\\.lisp$" "/model/a78c.lisp")
 set(XSPE_A64_A57 ${XSPE_A64})
 list(TRANSFORM XSPE_A64_A57 REPLACE "/model/${XSPE_A64_MODEL}\\.lisp$" "/model/a57.lisp")
+set(XSPE_A64_G4 ${XSPE_A64})
+list(TRANSFORM XSPE_A64_G4 REPLACE "/model/${XSPE_A64_MODEL}\\.lisp$" "/model/g4.lisp")
 # signature patterns written in the A64 description's terms (src/core/sigmatch.lisp, SIGMATCH-INSNS) over
 # llvm-mc's words: the tree's hits equal the naive scan's, each hit decodes as its pattern's instructions
 xspe_eval_test(core_sigisa ${XSPE_CORE} ${XSPE_A64_EL0} ${xspe_tests}/core/sigisa.lisp)

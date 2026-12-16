@@ -132,11 +132,16 @@
 ;; the a78c model's): each 32-bit element of Vd plus the four products of the
 ;; bytes of the same element of Vn and Vm, signed (U 0) or unsigned (U 1),
 ;; modulo 2^32. Size 10 only
-(defmacro dot4 (u x y z)
+(defmacro dot4-mixed (ux uy x y z)
   `(+ ,z ,@(loop for i below 4
-                 collect `(* (int-of 8 (bit-field ,x ,(* 8 i) 8) ,u) (int-of 8 (bit-field ,y ,(* 8 i) 8) ,u)))))
+                 collect `(* (int-of 8 (bit-field ,x ,(* 8 i) 8) ,ux)
+                             (int-of 8 (bit-field ,y ,(* 8 i) 8) ,uy)))))
+(defmacro dot4 (u x y z) `(dot4-mixed ,u ,u ,x ,y ,z))
 (defa64 sdot-advsimd-vec (:doc "sdot (vector)") (:feature :dotprod) (v3 (2) (dot4 0 x y z)))
 (defa64 udot-advsimd-vec (:doc "udot (vector)") (:feature :dotprod) (v3 (2) (dot4 1 x y z)))
+;; USDOT: unsigned Vn bytes times signed Vm bytes (FEAT_I8MM); no size field, the 32-bit lane fixed
+(defa64 usdot-advsimd-vec (:doc "usdot (vector)") (:feature :i8mm)
+  (a64-vmap 32 ((x rn) (y rm) (z rd)) (dot4-mixed 1 0 x y z)))
 
 ;;; ---- pairwise ---------------------------------------------------------------------------------
 ;; element K of the concatenation Vm:Vn at the datasize, A and B the values

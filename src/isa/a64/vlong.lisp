@@ -189,5 +189,10 @@
 ;; every element of Vn. Size 10 only
 (defmacro dot-elt (u)
   `(vsized (2) (with-elt esize (a64-vmap esize ((x rn) (z rd)) (dot4 ,u x sc z)))))
+(defmacro dot-elt-mixed (ux uy)
+  `(with-elt 32 (a64-vmap 32 ((x rn) (z rd)) (dot4-mixed ,ux ,uy x sc z))))
 (defa64 sdot-advsimd-elt (:doc "sdot (by element)") (:feature :dotprod) (dot-elt 0))
 (defa64 udot-advsimd-elt (:doc "udot (by element)") (:feature :dotprod) (dot-elt 1))
+;; SUDOT: signed Vn bytes times unsigned Vm element; USDOT: unsigned times signed (FEAT_I8MM)
+(defa64 sudot-advsimd-elt (:doc "sudot (by element)") (:feature :i8mm) (dot-elt-mixed 0 1))
+(defa64 usdot-advsimd-elt (:doc "usdot (by element)") (:feature :i8mm) (dot-elt-mixed 1 0))

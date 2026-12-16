@@ -35,7 +35,8 @@
 (defmacro define-a64-state (&rest slots)
   `(defstruct (a64 (:conc-name a64-))
      ,@slots
-     ,@(when (a64-has :el3) (a57-slots))))
+     ,@(when (a64-has :el3) (a57-slots))
+     ,@(when (a64-has :sve) (a64-sve-slots))))
 
 ;; the a57 model's state (el.lisp, mmu.lisp, sys.lisp): one struct per core
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -86,6 +87,14 @@
       (pmcnten 0 :type (unsigned-byte 32))
       (pmovs 0 :type (unsigned-byte 32))
       (pmint 0 :type (unsigned-byte 32)))))
+
+;; SVE's predicate registers (sve.lisp): P0-P15 and FFR, VL/8 bits each, one bit a vector byte (the
+;; 128-bit vector length described is 16)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun a64-sve-slots ()
+    '((pred (make-array 16 :element-type '(unsigned-byte 16) :initial-element 0)
+       :type (simple-array (unsigned-byte 16) (16)))
+      (ffr 0 :type (unsigned-byte 16)))))
 
 (define-a64-state
   (x (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0)
@@ -148,7 +157,12 @@
   (excl-addr :width 64 :slot a64-excl-addr)
   (excl-size :width 8 :slot a64-excl-size)
   (excl-lo :width 64 :slot a64-excl-lo)
-  (excl-hi :width 64 :slot a64-excl-hi))
+  (excl-hi :width 64 :slot a64-excl-hi)
+  ;; SVE's predicate registers P0-P15 and FFR, only in a model that has SVE: VL/8 bits each, one a byte of
+  ;; the vector (the 128-bit vector length described is 16; sve.lisp refuses another)
+  (:when (model-has-all (isa-model 'a64) '(:sve))
+    (p :count 16 :width 16 :slot a64-pred)
+    (ffr :width 16 :slot a64-ffr)))
 
 ;; the register fields of the encodings: Rd, Rn, Rm, Rt (and Ra, Rt2) are 5 bits, for the general registers
 ;; and the SIMD and floating-point ones alike (Arm ARM C4.1)

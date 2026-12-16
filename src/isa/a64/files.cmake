@@ -13,7 +13,7 @@
 # and bus.lisp are loaded for every model and define nothing without the a57 model's features.
 file(GLOB xspe_a64_models RELATIVE ${CMAKE_CURRENT_LIST_DIR}/model ${CMAKE_CURRENT_LIST_DIR}/model/*.lisp)
 list(TRANSFORM xspe_a64_models REPLACE "\\.lisp$" "")
-set(XSPE_A64_MODEL el0 CACHE STRING "AArch64 CPU model: src/isa/a64/model/<model>.lisp (el0, a78c, a57)")
+set(XSPE_A64_MODEL el0 CACHE STRING "AArch64 CPU model: src/isa/a64/model/<model>.lisp (el0, a78c, a57, g4)")
 set_property(CACHE XSPE_A64_MODEL PROPERTY STRINGS ${xspe_a64_models})
 if(NOT XSPE_A64_MODEL IN_LIST xspe_a64_models)
     message(FATAL_ERROR "XSPE_A64_MODEL=${XSPE_A64_MODEL}: no such model (${xspe_a64_models})")
@@ -37,6 +37,8 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/lse.lisp
     ${CMAKE_CURRENT_LIST_DIR}/pauth.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sys.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/mte.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/sve.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fp.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fpmode.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fpu.lisp
