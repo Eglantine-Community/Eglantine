@@ -1532,7 +1532,7 @@ static const struct {
 	    "#define XCC_SYS_POLL 21\n#define XCC_SYS_SIGNAL 22\n#define XCC_SYS_ALARM 23\n"
 	    "#define XCC_SYS_PARENT_DEATH 24\n#define XCC_SYS_CPUS 25\n#define XCC_SYS_STAT 26\n"
 	    "#define XCC_SYS_DIR 27\n#define XCC_SYS_TOUCH 28\n#define XCC_SYS_EXEC 29\n"
-	    "#define XCC_SYS_UMASK 30\n#define XCC_SYS_CHMOD 31\n"},
+	    "#define XCC_SYS_UMASK 30\n#define XCC_SYS_CHMOD 31\n#define XCC_SYS_GETCWD 32\n"},
 	{"stdarg.h",
 	    /* xcc's convention (lower.c): the variable arguments are in an
 	     * area of the caller's frame, each in a multiple of 8 bytes */

@@ -78,6 +78,9 @@
 ;;;;                                   environment is the process's
 ;;;;  30 umask (mask)               -> the mask before
 ;;;;  31 chmod (path mode)          -> 0
+;;;;  32 getcwd (buf max)           -> the bytes of the working directory's path
+;;;;                                   with its ending zero, at buf; -ERANGE when
+;;;;                                   they do not fit max
 ;;;;
 ;;;; A path is a string ending in a zero byte.
 
@@ -115,6 +118,7 @@
 (defconstant +sys-exec+ 29)
 (defconstant +sys-umask+ 30)
 (defconstant +sys-chmod+ 31)
+(defconstant +sys-getcwd+ 32)
 (defconstant +sys-enoent+ 2)
 (defconstant +sys-ebadf+ 9)
 (defconstant +sys-enosys+ 38)

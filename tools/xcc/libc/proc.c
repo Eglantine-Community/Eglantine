@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * proc.c: POSIX's calls of a process ([POSIX]) through the bitcode's sys
- * calls 14 to 31 (src/isa/cbc/sys.lisp, <xcc/sys.h>): fork, exec and wait, pipes
+ * calls 14 to 32 (src/isa/cbc/sys.lisp, <xcc/sys.h>): fork, exec and wait, pipes
  * and descriptors, poll, signals and their sets, alarm, the parent's death
  * (Linux's prctl), the processors, stat and the names of a directory.
  * What the sys calls cannot do is refused with an errno, and said on stderr
@@ -192,6 +192,18 @@ execvp(const char *f, char *const a[])
 /* ---- files and directories ---- */
 
 mode_t umask(mode_t m) { return (mode_t)__xcc_sys(XCC_SYS_UMASK, m, 0, 0, 0, 0, 0); }
+
+/* the working directory's path into B, N bytes with its ending zero: B, or NULL with errno (ERANGE where it does
+ * not fit, EINVAL for no room at all). POSIX leaves a null B open; glibc's allocation for it is not done here */
+char *
+getcwd(char *b, size_t n)
+{
+	if (b == NULL || n == 0) {
+		errno = EINVAL;
+		return NULL;
+	}
+	return proc_ret(__xcc_sys(XCC_SYS_GETCWD, (long long)(uintptr_t)b, (long long)n, 0, 0, 0, 0)) < 0 ? NULL : b;
+}
 
 int
 chmod(const char *p, mode_t m)

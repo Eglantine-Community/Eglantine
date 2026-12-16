@@ -77,11 +77,13 @@ if(POSIX)
     endif()
     file(REMOVE_RECURSE ${OUT}-posix.d)
     file(MAKE_DIRECTORY ${OUT}-posix.d)
-    execute_process(COMMAND ${OUT}-posix ${OUT}-posix.d OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    execute_process(COMMAND ${OUT}-posix ${OUT}-posix.d WORKING_DIRECTORY ${OUT}-posix.d
+        OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
     string(CONCAT want "strdup posix abc\n" "fseeko 4 5\n"
         "pthread lock 0 trylock EBUSY unlock 0 signal 0 create EAGAIN\n" "signal member 1 got 10 same 1\n"
         "fork poll 1 read exited 1 status 5 atfork 11\n" "kill signaled 1 signal 15\n"
-        "stat size 10 reg 1 dir found 1 touch 0 cpus 1 alarm 0\n" "sigsetjmp 1\n")
+        "stat size 10 reg 1 dir found 1 touch 0 cpus 1 alarm 0\n" "getcwd here 1 erange 1 einval 1\n"
+        "sigsetjmp 1\n")
     set(want_e "xcc libc: pthread_create: the bitcode starts no thread (tools/xcc/README.md, B3): EAGAIN\n")
     if(NOT rc EQUAL 0 OR NOT o STREQUAL want OR NOT e STREQUAL want_e)
         message(FATAL_ERROR "${OUT}-posix ended with ${rc} (want 0), and printed:\n${o}${e}(want ${want}${want_e})")

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* process.c: the POSIX calls of xcc's library (tools/xcc/libc/proc.c, pthread.c, B3 to B9) in an executable of
  * xcc -o: strdup and fseeko, the pthread types of one thread, sigaction and a handler that runs, fork, pipes,
- * dup2, poll, waitpid's status, kill, stat, a directory's names, futimens, sysconf, sigsetjmp. Argument 1 is an
- * empty directory of its own. Each line is what the test (exec.cmake) wants; the status is 0. */
+ * dup2, poll, waitpid's status, kill, stat, a directory's names, futimens, sysconf, getcwd, sigsetjmp. Argument 1
+ * is an empty directory of its own, and exec.cmake runs it there. Each line is what the test (exec.cmake) wants;
+ * the status is 0. */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -29,7 +30,7 @@ static void *never(void *p) { return p; }
 int
 main(int argc, char **argv)
 {
-	char path[512], buf[64], *d;
+	char path[512], buf[64], cwd[4096], small[2], *d;
 	struct sigaction sa, old;
 	struct pollfd pf;
 	struct stat st;
@@ -119,6 +120,11 @@ main(int argc, char **argv)
 	printf("stat size %lld reg %d dir found %d touch %d cpus %d alarm %u\n", (long long)st.st_size,
 	       S_ISREG(st.st_mode), found, futimens(s, NULL), sysconf(_SC_NPROCESSORS_ONLN) >= 1, alarm(0));
 	close(s);
+	/* getcwd: the directory it runs in, argument 1's last name; a buffer too small; none */
+	d = strrchr(argv[1], '/');
+	n = getcwd(cwd, sizeof cwd) == cwd && d != NULL && strcmp(strrchr(cwd, '/'), d) == 0;
+	s = getcwd(small, sizeof small) == NULL && errno == ERANGE;
+	printf("getcwd here %d erange %d einval %d\n", n, s, getcwd(cwd, 0) == NULL && errno == EINVAL);
 	/* sigsetjmp and siglongjmp */
 	if (sigsetjmp(jb, 1) == 0) {
 		jumps++;
