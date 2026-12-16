@@ -1402,6 +1402,8 @@ xspe_lower_test(wide512 ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/wide512.l
 xspe_lower_test(wideldb ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/wideldb.lisp)
 xspe_lower_test(growdpb ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/growdpb.lisp)
 xspe_lower_test(wideabs ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/wideabs.lisp)
+# the exact product of two values that fit a signed word: one signed widening multiply (<prefix>_mul_s64x64)
+xspe_lower_test(muls64 ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/muls64.lisp)
 # ASH of negative values by run-time counts; one whose result needs more
 # than 128 bits must still trap
 xspe_lower_test(ashneg ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/ashneg.lisp)

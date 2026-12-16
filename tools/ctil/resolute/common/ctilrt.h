@@ -1238,6 +1238,22 @@ CTIL_INLINE CTIL_N(u128) CTIL_N(mul64x64)(uint64_t a, uint64_t b)
 }
 
 /* the product modulo 2^128 */
+/* the exact product of two signed 64-bit values, two's complement in 128 bits (lower.c's arith2, for operands that
+   fit a signed word): one signed widening multiply (MUL and SMULH on AArch64), where MUL128 of the two sign-extended
+   values is four multiplies and the sign masks' products */
+CTIL_INLINE CTIL_N(u128) CTIL_N(mul_s64x64)(int64_t a, int64_t b)
+{
+#ifdef __SIZEOF_INT128__
+	__extension__ unsigned __int128 p = (unsigned __int128)((__int128)a * b);
+	return CTIL_N(mk128)((uint64_t)(p >> 64), (uint64_t)p);
+#else
+	CTIL_N(u128) r = CTIL_N(mul64x64)((uint64_t)a, (uint64_t)b);
+	/* the unsigned product less 2^64 x b where a is negative, and 2^64 x a where b is (mod 2^128) */
+	r.hi -= (a < 0 ? (uint64_t)b : 0) + (b < 0 ? (uint64_t)a : 0);
+	return r;
+#endif
+}
+
 CTIL_INLINE CTIL_N(u128) CTIL_N(mul128)(CTIL_N(u128) a, CTIL_N(u128) b)
 {
 	CTIL_N(u128) r = CTIL_N(mul64x64)(a.lo, b.lo);

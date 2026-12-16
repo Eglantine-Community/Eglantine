@@ -1470,6 +1470,10 @@ static cv arith2(fctx *c, int op, cv a, cv b, L form)
 			return CV(fmt("%s(%s, %s)", WN(w, PFX "sub128"), tow(a, w), tow(b, w)), lt_int(1, bits));
 		if (!sgn && !is_wide(a) && !is_wide(b))
 			return CV(fmt(PFX "mul64x64((uint64_t)(%s), (uint64_t)(%s))", a.e, b.e), lt_int(0, bits));
+		/* two operands that fit a signed word (an unsigned one of 63 bits at most): one signed widening multiply,
+		   the product exact in 128 bits as MUL128 of the sign-extended operands gives it */
+		if (w == 128 && !is_wide(a) && !is_wide(b) && sbits(a.t) <= 64 && sbits(b.t) <= 64)
+			return CV(fmt(PFX "mul_s64x64((int64_t)(%s), (int64_t)(%s))", a.e, b.e), lt_int(sgn, bits));
 		return CV(fmt("%s(%s, %s)", WN(w, PFX "mul128"), tow(a, w), tow(b, w)), lt_int(sgn, bits));
 	}
 	if (is_wide(a) || is_wide(b) || bits > 128) {
