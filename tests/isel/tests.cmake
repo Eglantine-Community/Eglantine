@@ -363,6 +363,12 @@ xspe_eval_test(isel_rules ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/rules.li
 xspe_eval_test(isel_poly ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/poly.lisp)
 # CEGIS with SAT holes, GF(2) affine solver, constant templates, and O(1) snippet DB (holecore.lisp)
 xspe_eval_test(isel_holes ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/holes.lisp)
+# affine holes over GF(2) (gf2.lisp): the elimination, sketches' holes, the x86-64 forms with affine holes on
+# znver4's tiles (GFNI), lane maps as VGF2P8AFFINEQB, and A64's RBIT (vector) on x86-64, each plan proved
+xspe_eval_test(isel_gf2 ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_X86} ${PROJECT_SOURCE_DIR}/src/isa/x86/cost/znver4.lisp
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_A64X86} ${CMAKE_CURRENT_LIST_DIR}/gf2.lisp)
+set_tests_properties(isel_gf2 PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_gf2 OPTS --workers ${XSPE_CTIL_WORKERS})
 # STOKE MCMC superoptimizer (stokecore.lisp's chains + CEGIS SAT)
 xspe_eval_test(isel_stoke ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/stoke.lisp)
 # Unified ported engines wired into isel plan search (PPU + SPU + CEGIS)

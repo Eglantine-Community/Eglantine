@@ -1,0 +1,43 @@
+solve unique: (3 3)
+solve contradiction: (NIL 1)
+solve free unknown: (1 1)
+solve random 64: rank 64, every row holds T, the drawn solution T
+map bitrev 8: (#(128 64 32 16 8 4 2 1) 0)
+map aes affine: c0 #x63
+map x*x: NIL
+map rotl 128 by 13: T
+map x + 1 (128 bits): NIL
+spec rbit of the low 8 bytes: T
+spec a lane map over the lane index: T
+spec 255 / each byte (a division by the operand): NIL
+spec 1 shifted by the operand: NIL
+spec two operands: NIL
+spec a field: NIL
+fit bitrev of each byte as GF2P8AFFINEQB: #x8040201008040201 #x0
+fit aes affine as GF2P8AFFINEQB: #xF1E3C78F1F3E7CF8 #x63
+fit x xor #x1234 as x xor h: #x1234
+fit a select as (x and h1) or (not x and h2): #xF0F0 #xFF
+fit rotl 3 as a rotate by a hole (not affine in it): NIL
+fit bitrev of each byte as x xor h (no hole value): NIL
+form gf2p8affineqb.xmm.xmm/m128.imm8: holes (1 2) of widths (128 8), bilinear
+form gf2p8affineqb.xmm.xmm/m128.imm8: holes (0 2) of widths (128 8), bilinear
+form vgf2p8affineqb.xmm.xmm.xmm/m128.imm8: holes (1 2) of widths (128 8), bilinear
+form vgf2p8affineqb.xmm.xmm.xmm/m128.imm8: holes (0 2) of widths (128 8), bilinear
+a bitwise form, vpand, has affine holes: T
+forms whose holes move and mix bits: gf2p8affineqb.xmm.xmm/m128.imm8 vgf2p8affineqb.xmm.xmm.xmm/m128.imm8
+rbit [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:reg a) #x80402010080402018040201008040201 #x0, proved
+aes affine [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:reg a) #xF1E3C78F1F3E7CF8F1E3C78F1F3E7CF8 #x63, proved
+parity of each byte [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:reg a) #xFF00000000000000FF00000000000000 #x0, proved
+byte shift left 3 [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:reg a) #x1020408100000000102040810 #x0, proved
+byte arithmetic shift right 2 [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:reg a) #x4081020408080800408102040808080 #x0, proved
+rbit of the low 8 bytes [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:reg a) #x8040201008040201 #x0, proved
+x * x of each byte [3272]: por.xmm.xmm/m128 (vpshufb.xmm.xmm.xmm/m128~2 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 255) (vpmullw.xmm.xmm.xmm/m128~2 (vpmovzxbw.xmm.xmm/m64~2 (:reg a)) (vpmovzxbw.xmm.xmm/m64~2 (:reg a)))) #x80808080808080800E0C0A0806040200) (vpshufb.xmm.xmm.xmm/m128~2 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 255) (vpmullw.xmm.xmm.xmm/m128~2 (vpshufb.xmm.xmm.xmm/m128~2 (:reg a) #x800F800E800D800C800B800A80098008) (vpshufb.xmm.xmm.xmm/m128~2 (:reg a) #x800F800E800D800C800B800A80098008))) #xE0C0A08060402008080808080808080), proved
+rbit of each word (a byte permute and GF2P8AFFINEQB): no plan
+rbit without GFNI [2265]: vpaddb.xmm.xmm.xmm/m128~2 (vpshufb.xmm.xmm.xmm/m128 #xF070B030D0509010E060A020C040800 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 3855) (vpsrlw.xmm.xmm/m128.imm8 (:reg a) #x4))) (vpshufb.xmm.xmm.xmm/m128 #xF070B030D0509010E060A020C0408000 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 3855) (:reg a))), proved
+rbit-advsimd, GF2-COVER off: 0 refused
+  rbit-advsimd when ((= isa.a64::q 0)) [2517]: vmovq.xmm.xmm/m64~2 (vpaddb.xmm.xmm.xmm/m128~2 (vpshufb.xmm.xmm.xmm/m128 #xF070B030D0509010E060A020C040800 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 3855) (vpsrlw.xmm.xmm/m128.imm8 (:rf vreg isa.a64::rn) #x4))) (vpshufb.xmm.xmm.xmm/m128 #xF070B030D0509010E060A020C0408000 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 3855) (:rf vreg isa.a64::rn))))
+  rbit-advsimd when ((= isa.a64::q 1)) [2265]: vpaddb.xmm.xmm.xmm/m128~2 (vpshufb.xmm.xmm.xmm/m128 #xF070B030D0509010E060A020C040800 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 3855) (vpsrlw.xmm.xmm/m128.imm8 (:rf vreg isa.a64::rn) #x4))) (vpshufb.xmm.xmm.xmm/m128 #xF070B030D0509010E060A020C0408000 (vpandd.xmm.xmm.xmm/m128 (vsplat 16 3855) (:rf vreg isa.a64::rn)))
+rbit-advsimd, proved plans: 0 refused
+  rbit-advsimd when ((= isa.a64::q 0)) [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:rf vreg isa.a64::rn) #x8040201008040201 #x0
+  rbit-advsimd when ((= isa.a64::q 1)) [756]: vgf2p8affineqb.xmm.xmm.xmm/m128.imm8 (:rf vreg isa.a64::rn) #x80402010080402018040201008040201 #x0
+[exit 0]

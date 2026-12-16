@@ -894,6 +894,34 @@ width is that one (`perm-byte`). The lane tables are made in each
 process at the first use: a few dozen substitutions into one small
 expression for each lane, where #1736 ran the whole form 256 times for
 each lane and kept the result in the tiles file.
+
+**An affine map over GF(2)** (`gf2-cover` in gf2.lisp, for every host;
+x86's `:lane-cover` calls it with its other covers' best cost as a bound): a
+128-bit value of one operand whose bits are XORs of the operand's bits and
+of a constant (a bit reversal of each byte, a byte shift, the parity of a
+byte, the AES affine map) is a spec (`gf2-spec`), and a form some of whose
+operands are constants, its result affine in them for any value of its
+data operand, has affine holes (`gf2-hole-forms`). No form is named: the
+forms are the tiles whose body, run on pseudo-random operands, is affine in
+the constants and in the data. The cover tries those whose holes move and
+mix bits (`gf2-moving-forms`: x86's GF2P8AFFINEQB, its matrix and imm8),
+not a fixed map plus a constant (an unpack with a constant), a bitwise
+form (an AND with a constant) or a gather by a control (VPERMILPD: the
+permute cover's), for a spec that moves bits of an operand as wide as a
+vector (a GPR's or a flag's maps are the scalar cover's), and a form only
+when the spec moves no bit past where the form can move it (`gf2-reach`).
+The fits of a map are kept for the process. An
+expression is run on samples only when its operations have a value on
+every sample and can be affine (`gf2-walk`: no carry, compare or division
+by the operand). Each sample of the operand gives one equation over GF(2) for each result
+bit, in the bits of the holes, and Gaussian elimination solves them
+(`gf2-fit-holes`, `gf2-solve`): no search. A solution that misses a fresh
+sample adds it, as CEGIS adds a counterexample. The holes become constant
+leaves, the plan is priced by the cost model and proved as every covering
+is. A64's RBIT (vector) on x86-64 with GFNI is one VGF2P8AFFINEQB
+(`isel_gf2`), in place of the two nibble lookups. Only forms that mix
+bits are tried, so a build CPU without GFNI (the tests' x86-64-v4) has no
+such form and no plan changes.
 lqa and stqa are (:smem
 MOVDQA) and PSHUFB, proved; a
 non-temporal store (VMOVNTDQ as MOVNTDQ) is never selected.

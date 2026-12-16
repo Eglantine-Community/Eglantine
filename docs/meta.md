@@ -199,7 +199,12 @@ they need not be trusted.
      candidates are the guest's own field-only subterms, which the
      emitter computes at translation time. GF(2) linear algebra solves
      affine holes (bit permutations, `pshufb`-like tables) when the
-     catalogue has such forms;
+     catalogue has such forms: a value of one operand that is affine over
+     GF(2), on a form whose result is affine in its constant operands
+     (GF2P8AFFINEQB's matrix and imm8), gets them by Gaussian elimination
+     over the samples' equations, a missed sample added as a
+     counterexample (`src/isel/gf2.lisp`, `gf2-cover`; the byte
+     permutations are `src/isel/permute.lisp`'s);
    * a host form whose immediate picks the function it computes
      (VPTERNLOGD's truth table) is a hole too, where the cover cannot
      reach it: for a vector write dearer than the threshold, each of its

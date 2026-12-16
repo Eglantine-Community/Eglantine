@@ -4,7 +4,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; ISA-neutral interface to the hole solvers and snippet DBs of holecore.lisp (an engine),
-;;;; the GF(2) affine solver for GF2P8AFFINEQB (HOLES-GF2-AFFINE), plus SYNTH-SAT-HOLES which solves arbitrary (:hole name width) sketches by
+;;;; GF2P8AFFINEQB's matrix of a byte table (HOLES-GF2-AFFINE, on gf2.lisp's solver), plus SYNTH-SAT-HOLES which solves arbitrary (:hole name width) sketches by
 ;;;; counterexample-guided inductive synthesis (CEGIS) using PROVE.LISP's AIG/CDCL
 ;;;; solver and verifies every synthesized candidate for ALL inputs via PROVE-SAME.
 
@@ -20,7 +20,7 @@
     "When non-nil, SYNTH-COVER tries constant-hole templates and snippet DB
      lookup before level-2 tile enumeration (every candidate still SAT-proved).")
 
-  ;; ---- GF(2) affine solver (as ucas src/cf_synth.c:solve_affine) ----
+  ;; ---- GF(2) affine map of a byte table (as ucas src/cf_synth.c:solve_affine) ----
 
   (defun holes-gf2-eval (x mat imm)
     "Evaluate GF2P8AFFINEQB on byte X with 8x8 matrix MAT and xor byte IMM."
@@ -33,22 +33,19 @@
 
   (defun holes-gf2-affine (lut256)
     "Given 256-entry byte table LUT256, return (mat . imm) for exact GF2P8AFFINEQB
-     mapping or NIL if the byte function is not GF(2)-affine."
-    (let* ((v (if (vectorp lut256) lut256 (coerce lut256 'vector)))
-           (c0 (logand (svref v 0) 255))
-           (cols (make-array 8 :initial-element 0))
-           (mat 0))
-      (dotimes (j 8)
-        (setf (svref cols j) (logand (logxor (svref v (ash 1 j)) c0) 255)))
-      (dotimes (i 8)
-        (let ((row 0))
-          (dotimes (j 8)
-            (when (logbitp i (svref cols j))
-              (setq row (logior row (ash 1 j)))))
-          (setq mat (logior mat (ash row (* 8 (- 7 i)))))))
-      (dotimes (x 256 (cons mat c0))
-        (unless (= (holes-gf2-eval x mat c0) (logand (svref v x) 255))
-          (return nil)))))
+     mapping or NIL if the byte function is not GF(2)-affine (gf2.lisp's GF2-AFFINE-MAP,
+     every byte checked)."
+    (let ((v (if (vectorp lut256) lut256 (coerce lut256 'vector))))
+      (multiple-value-bind (cols c0) (gf2-affine-map (lambda (x) (logand (svref v x) 255)) 8)
+        (when cols
+          ;; row i of the matrix (byte 7 - i of its qword) holds bit i of each column
+          (let ((mat 0))
+            (dotimes (i 8 (cons mat c0))
+              (let ((row 0))
+                (dotimes (j 8)
+                  (when (logbitp i (svref cols j))
+                    (setq row (logior row (ash 1 j)))))
+                (setq mat (logior mat (ash row (* 8 (- 7 i))))))))))))
 
   ;; ---- holecore.lisp's solvers and snippet DBs ----
 
