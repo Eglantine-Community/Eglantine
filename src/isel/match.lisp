@@ -863,15 +863,23 @@
      complement (tools/btil/src/lisp.h), an operation past that an error that ends the run (builtin.c,
      CHK-OVF)")
 
+  (defconstant +simp-ldb-bits+ 510
+    "the widest SEXT whose bounds SIMP computes (an LDB of its constant, a range): ctil's LOW_MASK
+     (tools/btil/src/builtin.c) refuses a byte size past 510, an error that ends the run")
+
   (defun simp-fold-past (x)
     "could X, an operation of integers that SIMP computes ((ONES n [pos]), + - * ASH LOGAND LOGIOR
      LOGXOR), give an integer wider than +SIMP-FOLD-BITS+? (fnprove.lisp's FN-FOLD-PAST, the same bounds)"
     (flet ((len (v) (if (integerp v) (integer-length v) 0)))
       (> (cond ((eq (car x) 'ones) (+ (or (second x) 0) (or (third x) 0)))
                ((eq (car x) 'ash)
-                (if (and (integerp (third x)) (> (third x) 0)) (+ (len (second x)) (third x)) (len (second x))))
-               ((eq (car x) '*) (reduce #'+ (mapcar #'len (cdr x))))
-               ((member (car x) '(+ -)) (+ (reduce #'max (mapcar #'len (cdr x)) :initial-value 0) (length (cdr x))))
+                (cond ((not (integerp (third x))) (len (second x)))
+                      ((> (third x) 0) (+ (len (second x)) (third x)))
+                      ((< (third x) (- +simp-fold-bits+)) (1+ +simp-fold-bits+))
+                      (t (len (second x)))))
+               ((eq (car x) '*) (1+ (reduce #'+ (mapcar #'len (cdr x)))))
+               ((member (car x) '(+ -))
+                (+ (reduce #'max (mapcar #'len (cdr x)) :initial-value 0) (max 1 (integer-length (1- (length (cdr x)))))))
                (t (reduce #'max (mapcar #'len (cdr x)) :initial-value 0)))
          +simp-fold-bits+)))
 
@@ -959,7 +967,7 @@
                      ((and (eq (car x) 'ones) (integerp (second x)) (<= 0 (second x))
                            (or (null (cddr x)) (and (integerp (third x)) (<= 0 (third x)) (null (cdddr x))))
                            (not (simp-fold-past x)))
-                      (ash (1- (ash 1 (second x))) (or (third x) 0)))
+                      (ash (lognot (ash -1 (second x))) (or (third x) 0)))
                      ;; arithmetic on constants, left as it is where the value could be past
                      ;; +SIMP-FOLD-BITS+ (SIMP-FOLD-PAST)
                      ((and (member (car x) '(+ - * ash logand logior logxor))
@@ -981,12 +989,14 @@
                           (simp (list 'wrap (1- (integer-length (third x))) (second x)))))
                      ;; a mask that keeps every bit a value can have
                      ((and (eq (car x) 'logand) (= (length x) 3) (integerp (third x)) (> (third x) 0)
+                           (< (integer-length (third x)) +simp-fold-bits+)
                            (= (logand (third x) (1+ (third x))) 0)
                            (uwidth (second x)) (<= (uwidth (second x)) (integer-length (third x))))
                       (second x))
                      ;; a sign extension of a value whose range is below the sign bit changes nothing: the
                      ;; 1219's RSHA reads (sext 36 a), a guest's a clean 32-bit value (CONST-RANGE)
                      ((and (eq (car x) 'sext) (integerp (second x)) (= (length x) 3) (consp (third x))
+                           (<= (second x) +simp-ldb-bits+)
                            (range-within-p (third x) 0 (1- (ash 1 (1- (second x))))))
                       (third x))
                      ;; (min a b) is a where a's range lies at or below b's: the 1219's count (min k 36), k a
@@ -1010,9 +1020,11 @@
                            (eq (car (third x)) 'sext) (integerp (second (third x)))
                            (<= (second (third x)) (second x)))
                       (third x))
-                     ;; signed values are equal when their bits are
+                     ;; signed values are equal when their bits are (no wider than ctil's LDB takes,
+                     ;; +SIMP-LDB-BITS+)
                      ((and (member (car x) '(= /=)) (= (length x) 3)
                            (consp (second x)) (eq (car (second x)) 'sext) (integerp (second (second x)))
+                           (<= (second (second x)) +simp-ldb-bits+)
                            (integerp (third x))
                            (<= (- (ash 1 (1- (second (second x))))) (third x) (1- (ash 1 (1- (second (second x)))))))
                       (simp (list (car x) (list 'wrap (second (second x)) (third (second x)))

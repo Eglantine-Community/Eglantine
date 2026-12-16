@@ -175,3 +175,13 @@
 (let ((*print-pretty* nil))
   (dolist (x '((ash 1 100) (ash 1 1500) (ones 64 8) (ones 1500) (* 3 5) (+ 1 2 3)))
     (format t "simp ~S: ~S~%" x (simp x))))
+;; the bound's edges: (ones 1023) is its value; a product of -1 and -2^1023, a shift by a count
+;; outside ctil's int32 and a sext compare or mask past ctil's widths stay as they are
+(let ((*print-pretty* nil))
+  (dolist (x (list '(ones 1023) (list '* -1 (ash -1 1023)) '(ash 5 -3000000000) '(ash 0 -3000000000)
+                   '(= (sext 600 r) 5) (list 'logand 'r (lognot (ash -1 1023)))))
+    (format t "simp ~S: ~S~%" x (simp x))))
+;; a sum of n operands is at most the longest plus integer-length (n - 1) bits (fnprove.lisp's
+;; FN-FOLD-PAST, #2157): three of -2^1021 fold
+(let ((*print-pretty* nil) (x (list '+ (ash -1 1021) (ash -1 1021) (ash -1 1021))))
+  (format t "simp sum of three -2^1021: ~S bits~%" (integer-length (simp x))))
