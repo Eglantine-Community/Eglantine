@@ -2302,8 +2302,73 @@
               (if (member (car plain) '(:proved :refuted)) plain r))
             r))))
 
+  (defun store-static-test (x fields)
+    "the test of the fields (STATIC-P, FIELDS their widths) that X, a store, chooses by at its top, (if TEST a
+     b), else nil: the size field of A64's STR (SIMD&FP) picks a store of 8 to 128 bits"
+    (cond ((atom x) nil)
+          ((eq (car x) '%plan-node) (store-static-test (third x) fields))
+          ((and (eq (car x) 'if) (= (length x) 4) (fboundp 'static-p)
+                (let ((*field-widths* (or fields *field-widths*))) (static-p (second x))))
+           (second x))
+          (t nil)))
+
+  (defun store-static-take (x test value)
+    "X, a store, with its choices by TEST at its top made as TEST's VALUE (t or nil) says"
+    (cond ((atom x) x)
+          ((eq (car x) '%plan-node) (store-static-take (third x) test value))
+          ((and (eq (car x) 'if) (= (length x) 4) (equal (second x) test))
+           (store-static-take (if value (third x) (fourth x)) test value))
+          ((and (eq (car x) 'if) (= (length x) 4))
+           (list 'if (second x) (store-static-take (third x) test value) (store-static-take (fourth x) test value)))
+          (t x)))
+
+  (defun static-test-pre (assume test value)
+    "ASSUME (a test, or nil) with TEST holding (VALUE t) or not"
+    (let ((c (if value test `(not ,test)))) (if assume `(and ,assume ,c) c)))
+
+  (defun static-sides-proved (r1 r2)
+    "the status of a proof by a static test's two values, R1 and R2 the status of each: the first not proved,
+     else (:proved) with the :exact forms of both and the first :lemma of either"
+    (cond ((not (eq (car r1) :proved)) r1)
+          ((not (eq (car r2) :proved)) r2)
+          (t (let ((exact (union (getf (cdr r1) :exact) (getf (cdr r2) :exact) :test #'equal))
+                   (lemma (or (getf (cdr r1) :lemma) (getf (cdr r2) :lemma))))
+               (append (list :proved) (and exact (list :exact exact)) (and lemma (list :lemma lemma)))))))
+
+  (defun static-pre-unsat-p (pre fields reg-width slots isa)
+    "can no values of FIELDS and the state make the test PRE hold (a way of a static choice the guards do not
+     take: a lane its field's value cannot name)?"
+    (eq (with-prover (fields reg-width slots isa) (aig-sat (blast-bool pre nil) 100000)) :unsat))
+
+  (defun static-field-take (x test value fields)
+    "X with the field TEST, (= f k), gives a value written in: k where it holds; for a field of one bit (FIELDS'
+     width), the other bit where it does not; else X"
+    (if (and (consp test) (member (car test) '(= eql)) (= (length test) 3) (symbolp (second test))
+             (assoc (second test) fields)
+             (let ((k (third test))) (or (integerp k) (and (consp k) (eq (car k) 'quote) (integerp (second k))))))
+        (let ((f (second test)) (k (let ((k (third test))) (if (consp k) (second k) k))))
+          (cond (value (field-value-in x f k))
+                ((eql (cdr (assoc f fields)) 1) (field-value-in x f (- 1 k)))
+                (t x)))
+        x))
+
   (defun prove-store-same (a b &key fields (reg-width 64) slots assume (isa *prove-isa*))
-    "as PROVE-SAME for two stores: the same bytes at the same addresses in the same space"
+    "as PROVE-SAME for two stores: the same bytes at the same addresses in the same space. A store that a
+     test of the fields chooses (STORE-STATIC-TEST: one of a size its size field gives) is proved for each
+     of the test's values, under it"
+    (let ((test (or (store-static-test a fields) (store-static-test b fields))))
+      (when test
+        (return-from prove-store-same
+          (flet ((side (value)
+                   (let ((pre (static-test-pre assume test value)))
+                     ;; a way the guards do not take (a lane the field's value cannot name): nothing to prove
+                     (if (static-pre-unsat-p pre fields reg-width slots isa)
+                         (list :proved)
+                         (prove-store-same (static-field-take (store-static-take a test value) test value fields)
+                                           (store-static-take b test value)
+                                           :fields fields :reg-width reg-width :slots slots :isa isa :assume pre)))))
+            (let ((r (side t)))
+              (if (eq (car r) :proved) (static-sides-proved r (side nil)) r))))))
     (with-prover (fields reg-width slots isa)
       ;; the assumption first: a static choice of stores keeps the branch it leaves (BLAST-STORE)
       (let* ((pre (if assume (blast-bool assume nil) 1)) (*prove-pre* pre) (*blast-path* pre))

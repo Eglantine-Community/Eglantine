@@ -1256,8 +1256,13 @@
            (has-gpr-write (and (> (length main) 1) (some (lambda (w) (eq (caar w) :gpr)) main)))
            (staged 0)
            (emit nil) (commit nil) (vars nil))
-      (when (> stores 1)
-        (error "a variant stores ~D times into a declared space: one write hook call an instruction" stores))
+      ;; the hook of a space held in the state (DEFMEM :slot) hears of one store an instruction; the wide
+      ;; space's (DEFMEM :space with no :slot: A64's STP and ST1-ST4) does nothing, so any number is taken
+      (when (and (> stores 1)
+                 (let ((m (and isel::*prove-isa* (core::find-mem isel::*prove-isa* nil))))
+                   (not (and m (getf m :space) (null (getf m :slot))))))
+        (error "a variant stores ~D times into a declared space with a write hook (~S's): one hook call an ~
+                instruction" stores isel::*prove-isa*))
       (when (> (length calls) 1)
         (error "a variant makes ~D calls: at most one defcall per instruction" (length calls)))
       (labels ((emit-write (w &key no-commit)

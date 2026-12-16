@@ -440,16 +440,18 @@
                                              (equal (third (cdr p)) (third (cdr (first stores))))))
                             (cdr stores)))
             (setq w (remove-if (lambda (p) (and (member p stores) (not (eq p (first stores))))) w)))))
-      ;; two stores into a declared space lowered to host :space-write (A64's STP on x86-64): gen.lisp
-      ;; emits at most one space write hook per instruction; flat-memory stores and unlowered effects keep
-      ;; every store in execution order
+      ;; two stores into a space with a write hook (a DEFMEM :slot space: the SPU's local store) lowered to
+      ;; host :space-write: gen.lisp calls the hook once per instruction, for one store. The wide space
+      ;; (WMEM-WRITE: A64's STP and ST1-ST4) has no hook, and its stores, as flat memory's and unlowered
+      ;; effects, are each kept in execution order
       (when (and host (not (eq mmodel #'identity))
                  (let ((mem (getf host :memory))) (and mem (getf mem :space-write)))
                  (> (count-if (lambda (p) (and (consp (car p)) (eq (car (car p)) :effect)
-                                               (member (second (car p)) '(wmem-write smem-write))))
+                                               (eq (second (car p)) 'smem-write)))
                               w)
                     1))
-        (return-from guest-effects (guest-effects-fail "two or more stores (STP: the front takes one)")))
+        (return-from guest-effects
+          (guest-effects-fail "two or more stores into a space with a write hook (the front takes one)")))
       (dolist (p w)
         (let* ((place (car p)) (v (cdr p))
                (store-p (and (consp place) (eq (car place) :effect)
