@@ -123,7 +123,7 @@ def counted(lines, rx, groups):
     for l in lines:
         m = rx.search(l)
         if m:
-            out[section(l)] = tuple(int(m.group(g)) for g in groups)
+            out[section(l)] = (tuple(int(m.group(g)) for g in groups), l)
     return out
 
 
@@ -177,11 +177,12 @@ def classify(want, got):
                              (SAMPLED, (1,), 'variants'), (SAMPLED, (2,), 'fail a sample')):
         a, b = counted(wl, rx, groups), counted(gl, rx, groups)
         for k in sorted(set(a) & set(b)):
-            if a[k] == b[k]:
+            (na, _), (nb, lb) = a[k], b[k]
+            if na == nb:
                 continue
             rising_bad = what in ('refuted', 'fail a sample')
-            worse = b[k] > a[k] if rising_bad else b[k] < a[k]
-            line = '%s %d -> %d: %s' % (what, a[k][0], b[k][0], k.replace('#', 'N'))
+            worse = nb > na if rising_bad else nb < na
+            line = '%s %d -> %d: %s' % (what, na[0], nb[0], lb)
             if worse:
                 r['refuted' if rising_bad else 'lost'].append(line)
             else:
