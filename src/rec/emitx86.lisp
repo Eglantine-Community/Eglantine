@@ -579,11 +579,49 @@
   (rec-x86 (rec-form jne.rel32) 0 0 0 0)
   *rec-pos*)
 
+;; An exit to a known pc (guest.lisp's guarded call: the target a devirtualised call goes to) has a cell of its own,
+;; which the run loop fills only with the block at that pc (rec-link-pending: the pc the exit left is the cell's),
+;; so its link compares no key and has one way (*rec-link-known* 1). REC-EMIT-PC-GUARD writes the pc it goes to,
+;; after the guard; REC-EXIT-PC-UNITS prices that against the exit whose pc is npc's, for the translator's choice.
+(declaim (type u8 *rec-link-known*))
+(defparameter *rec-link-known* 0
+  "1: the exit being written goes to a known pc in a cell of its own, which names no other block: rec-emit-link
+   tests no key and takes one way (x86-64)")
+
+(defun rec-emit-pc-guard (target)
+  "the guest's pc = TARGET where its npc is TARGET (a native branch wrote npc), else a jump: RAX = TARGET, compared
+   with npc, a JNE, then pc = RAX (x86-64; the aliases stored before it, as it takes RAX) -> where the JNE's rel32
+   ends"
+  (declare (type u64 target))
+  (let ((at 0))
+    (declare (type u32 at))
+    (rec-x86 (rec-form mov.r64.imm64) 0 0 0 target)                         ; rax: the target
+    (rec-x86-ctx (if (= *rec-pc-bytes* 8) (rec-form cmp.r64.r/m64) (rec-form cmp.r32.r/m32)) 0 (rec-npc-off))
+    (rec-x86 (rec-form jne.rel32) 0 0 0 0)                                  ; npc another: the indirect exit
+    (setq at *rec-pos*)
+    (rec-x86-ctx (if (= *rec-pc-bytes* 8) (rec-glue :store 64) (rec-glue :store 32)) 0 (rec-pc-off))
+    at))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rec-exit-pc-units (kind)
+    "build time: the cost-model units (FORM-UNITS) of the forms by which a linked exit after a native branch
+     differs as its pc is known or not, the rest of its link the same: :npc, pc copied from npc (rec-emit-end)
+     and the link's key test (rec-emit-link-key-test); :guarded, REC-EMIT-PC-GUARD and no key test. Nil on IA-32,
+     whose exits have no known-pc link"
+    (unless (rec-i386-p)
+      (let ((load (form-units (rec-glue-form-name :load 64))) (store (form-units (rec-glue-form-name :store 64)))
+            (mov (form-units 'mov.r64.imm64)) (cmp (form-units 'cmp.r64.r/m64)) (jne (form-units 'jne.rel32)))
+        (ecase kind
+          (:npc (+ load store load cmp jne))
+          (:guarded (+ mov cmp jne store)))))))
+
 (defun rec-emit-link (n cost)
   "a linked block's normal end, its pc stored: N added to the chain's total and COST (N, or the
    share of a budget the guest counts in another unit: rec-chain-cost) taken from what is left;
    then straight on to the block its cell names when there is one, the guest's pc is its and its
-   share fits in what is left; else return, with the cell recorded for the run loop"
+   share fits in what is left; else return, with the cell recorded for the run loop. With
+   *rec-link-known* 1 (an exit to a known pc, whose cell names only the block there) the pc is
+   not compared and the cell has one way"
   (declare (type u32 n cost))
   (rec-host-case
     :x86-64 (
@@ -615,7 +653,8 @@
         (rec-x86 (rec-form test.r/m64.r64) 0 0 0 0)
         (rec-x86 (rec-form je.rel32) 0 0 0 0)
         (setq none0 *rec-pos*)
-        (setq other0 (rec-emit-link-key-test))                                  ; Way 0 pc == guest pc?
+        (unless (= *rec-link-known* 1)                                          ; a known pc's cell: no key
+          (setq other0 (rec-emit-link-key-test)))                               ; Way 0 pc == guest pc?
         (when (= *rec-cell-per-inst* 1)
           (rec-x86-at (rec-glue :load 64) 8 2 24 0)                        ; r8: the epoch it was filled in
           (rec-x86-at (rec-glue :load 64) 6 1 48 0)                        ; rsi: this instance's page stamps
@@ -639,7 +678,7 @@
         (rec-emit-pops)
         (rec-x86 (rec-glue :jump-reg) 0 0 0 0)
         ;; Way 1 (in the same 64-byte cache line, at [rdx + 32]): checked when Way 0 held another pc
-        (when (= *rec-link-ways* 2)
+        (when (and (= *rec-link-ways* 2) (= *rec-link-known* 0))
           (rec-patch-rel32 other0)
           (rec-x86 (rec-form add.r/m64.imm8) 0 2 0 32)                     ; rdx: Way 1 cell
           (rec-x86-at (rec-glue :load 64) 0 2 0 0)                         ; rax: its entry
@@ -668,13 +707,14 @@
         (unless (= stale0 0) (rec-patch-rel32 stale0))
         (unless (= stale1 0) (rec-patch-rel32 stale1))
         (rec-patch-rel32 short0)
-        (if (= *rec-link-ways* 2)
-            (progn (rec-patch-rel32 none1)
-                   (rec-patch-rel32 other1)
-                   (unless (= stale10 0) (rec-patch-rel32 stale10))
-                   (unless (= stale11 0) (rec-patch-rel32 stale11))
-                   (rec-patch-rel32 short1))
-            (rec-patch-rel32 other0))
+        (cond ((= *rec-link-known* 1) nil)
+              ((= *rec-link-ways* 2)
+               (rec-patch-rel32 none1)
+               (rec-patch-rel32 other1)
+               (unless (= stale10 0) (rec-patch-rel32 stale10))
+               (unless (= stale11 0) (rec-patch-rel32 stale11))
+               (rec-patch-rel32 short1))
+              (t (rec-patch-rel32 other0)))
         (rec-x86-at (rec-glue :store 64) 2 1 8 0)                          ; the missed cell, for the run loop
         (unless (= guard 0) (rec-patch-rel32 guard))                       ; guarded exit: leave last = 0
         (rec-x86 (rec-form mov.r32.imm32) 0 0 0 0)                              ; n is in the total
