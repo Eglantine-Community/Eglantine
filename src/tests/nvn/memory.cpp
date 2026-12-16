@@ -912,6 +912,15 @@ public:
         static_cast<void>(id);
         return epoch;
     }
+    bool AnyWritten(u64 id, u64 va, u64 size) override {
+        static_cast<void>(id);
+        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
+            if (dirty_pages.contains(page)) {
+                return true;
+            }
+        }
+        return false;
+    }
     void CpuWriteBytes(u64 va, const void* src, size_t size) {
         REQUIRE(inner.Write(va, src, size));
         if (!tracked || size == 0) {
@@ -3944,6 +3953,77 @@ TEST_CASE("NVN storage trim keeps overlap sources across interleaved submissions
     }
 }
 
+TEST_CASE("NVN storage trim spreads a cold burst across presents and rechecks new users",
+          "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    constexpr u64 bytes = 4 * 4 * 4;
+    constexpr u64 count = 600;
+    for (u64 i = 0; i < count; ++i) {
+        auto storage = std::make_shared<Nvn::Storage>();
+        storage->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        storage->pool_offset = i * bytes;
+        storage->pool_serial = i >= 140 && i < 145 ? 2 : 1;
+        storage->vram_bytes = bytes;
+        Impl::StorageKey key{};
+        key.pool_serial = storage->pool_serial;
+        key.offset = storage->pool_offset;
+        key.size = bytes;
+        impl.CacheStorage(key, storage);
+        REQUIRE(impl.EnsureImage(*storage));
+        storage->origin = Nvn::StorageOrigin::Cpu;
+        storage->last_used_seq = i + 1;
+        storage->touched_seq = i + 1;
+    }
+    impl.completed_seq.store(count);
+    impl.stats.presents.store(count);
+    impl.storage_cache_budget = 460 * bytes;
+    impl.trim_next_present = 0;
+    impl.TrimStorageCache();
+    const size_t first = count - impl.resident_count;
+    REQUIRE(first > 0);
+    REQUIRE(first <= 128);
+    REQUIRE(impl.storage_cache_bytes > impl.storage_cache_budget);
+
+    // A second allocation in the same frame cannot run a second full batch.
+    impl.trim_floor_bytes = 0;
+    impl.TrimStorageCache();
+    CHECK(impl.resident_count == count - first);
+
+    // Destroy a pool while some of its images are still queued.
+    REQUIRE_FALSE(impl.trim_candidates.empty());
+    const auto expired = impl.storage_cache.rbegin()->second->pool_serial;
+    REQUIRE(expired == 2);
+    std::weak_ptr<Nvn::Storage> deleted = impl.storage_cache.rbegin()->second;
+    impl.EvictPoolStorages(expired);
+    CHECK(deleted.expired());
+
+    // The next oldest image is in use again before the following pass.
+    auto reused = impl.storage_cache.begin()->second;
+    reused->last_used_present = count;
+    reused->last_used_seq = count + 1;
+    reused->touched_seq = count + 1;
+    for (u64 frame = count + 1; frame <= count + 12; ++frame) {
+        impl.stats.presents.store(frame);
+        const auto before = impl.resident_count;
+        impl.TrimStorageCache(true, frame);
+        CHECK(before - impl.resident_count <= 128);
+    }
+    CHECK(impl.storage_cache_bytes <= impl.storage_cache_budget / 10 * 9);
+    CHECK(impl.storage_cache_bytes == impl.resident_count * bytes);
+    CHECK(impl.storage_cache.size() == impl.resident_count);
+    CHECK(reused->image);
+    CHECK(reused->cached);
+    CHECK_FALSE(impl.trim_budget_pending);
+    CHECK(impl.trim_candidates.empty());
+}
+
 TEST_CASE("NVN storage trim applies age and budget eviction to the same snapshot",
           "[nvn][nvn-views]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -3990,6 +4070,71 @@ TEST_CASE("NVN storage trim applies age and budget eviction to the same snapshot
     CHECK(impl.storage_cache.rbegin()->first.offset == 3 * bytes);
 }
 
+TEST_CASE("NVN sparse tile verification preserves GPU writes until guest bytes change",
+          "[nvn][sparse][mkw]") {
+    Nvn::Pool source{};
+    source.serial = 4;
+    source.cpu_write_gen = 5;
+    source.page_write_gen.resize(32);
+    const Nvn::SparseGuestSnapshot tile{
+        .pool_serial = 4, .tracked_offset = 64_KiB, .generation = 5};
+    CHECK_FALSE(tile.TrackedWrite(source));
+    // A CPU store to the neighbouring tile before verification is harmless.
+    source.page_write_gen[15] = ++source.cpu_write_gen;
+    CHECK_FALSE(tile.TrackedWrite(source));
+    // The same store one page later must not be mistaken for the initial baseline.
+    source.page_write_gen[16] = source.cpu_write_gen;
+    CHECK(tile.TrackedWrite(source));
+}
+
+TEST_CASE("NVN sparse overwrite detects CPU writes before alias verification", "[nvn][sparse]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 address = 0x1000'0000;
+    FakeMemory memory;
+    u8* const bytes = memory.Add(address, 128_KiB);
+    TrackedMemory tracked{memory};
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&tracked);
+    impl.tex_hash_tracked = true;
+    impl.mirror_hash_tracked = true;
+    Nvn::Pool source{};
+    source.address = address;
+    source.size = 128_KiB;
+    source.serial = 4;
+    source.flags = POOL_CPU_CACHED;
+    Nvn::SparseGuestSnapshot tile;
+    const auto capture = [&] {
+        std::array<Nvn::SparseTileSource, 3> tiles{{{&source, 0}, {&source, 64_KiB},
+                                                    {&source, 128_KiB}}};
+        Nvn::TrackSparseTiles(impl, tiles);
+        CHECK_FALSE(tiles.back().physical);
+        CHECK(tiles.front().generation == tiles[1].generation);
+        tile.CaptureOverwrite(impl, tiles[1]);
+    };
+    capture();
+    CHECK(tracked.arm_calls == 1);
+    REQUIRE_FALSE(tile.has_hash);
+    REQUIRE(tile.generation != 0);
+    tracked.CpuWrite(address + 64_KiB, 0x12345678);
+    REQUIRE(impl.TakePoolCpuWrites(source));
+    CHECK(tile.TrackedWrite(source));
+
+    impl.tex_hash_tracked = false;
+    capture();
+    REQUIRE(tile.has_hash);
+    tracked.CpuWrite(address + 64_KiB, 0x87654321);
+    CHECK(tile.hash != Common::CityHash64(reinterpret_cast<const char*>(bytes + 64_KiB), 64_KiB));
+
+    source.flags = POOL_CPU_NO_ACCESS;
+    capture();
+    CHECK_FALSE(tile.has_hash);
+    CHECK(tile.generation == 0);
+}
+
 TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget key hits",
           "[nvn][sparse]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -4008,9 +4153,16 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     CHECK(pool.IsShared(page));
     CHECK_FALSE(pool.HasRoom());
 
-    CHECK(pool.AcquireShared(key_a, ~0u, 2, reused, false) == page);
+    // A second atlas view shares the comparison point even after the first view
+    // writes new texels on the GPU and releases its page.
+    pool.GuestSnapshot(page) = {.hash = 77, .pool_serial = 3, .generation = 9, .has_hash = true};
+    const u32 alias = pool.AcquireShared(key_a, ~0u, 2, reused, false);
+    REQUIRE(alias == page);
     CHECK(reused);
     pool.Free(page);
+    CHECK(pool.GuestSnapshot(alias).hash == 77);
+    CHECK(pool.GuestSnapshot(alias).pool_serial == 3);
+    CHECK(pool.GuestSnapshot(alias).generation == 9);
 
     CHECK(pool.AcquireShared(key_b, ~0u, 2, reused, false) == Nvn::SparsePagePool::NoPage);
     CHECK_FALSE(reused);
@@ -4020,8 +4172,10 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     CHECK_FALSE(reused);
     pool.Free(page);
 
+    pool.GuestSnapshot(alias) = {.hash = 88, .pool_serial = 3, .generation = 10, .has_hash = true};
     pool.ClearSharedStale(page);
     CHECK(pool.AcquireShared(key_a, ~0u, 3, reused, false) == page);
+    CHECK(pool.GuestSnapshot(page).hash == 88);
     CHECK(reused);
     pool.Free(page);
 
@@ -4032,6 +4186,9 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     const u32 priv = pool.Allocate(~0u);
     REQUIRE(priv != Nvn::SparsePagePool::NoPage);
     CHECK_FALSE(pool.IsShared(priv));
+    REQUIRE(priv == page);
+    CHECK_FALSE(pool.GuestSnapshot(priv).has_hash);
+    CHECK(pool.GuestSnapshot(priv).generation == 0);
     pool.Free(priv);
 }
 
@@ -4340,6 +4497,88 @@ TEST_CASE("nvn memory: initial texture upload arms lazy tracked pages for later 
                                      tile_d, 0, true);
 
     REQUIRE(read_back(READ_POOL_VA + 16_KiB) == expected_texels);
+    CHECK(context.Stats().cpu_changes >= 1);
+    CHECK(context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("nvn memory: a tracked CPU write wakes a backed-off texture at its next use",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 TEX_POOL_VA = 0x1000'0000;
+    constexpr u64 READ_POOL_VA = 0x2000'0000;
+    constexpr u32 SIZE = 64; // 64x64 RGBA8 = 16 KiB (4 tracked pages)
+
+    FakeMemory backing;
+    u8* tex_mem = backing.Add(TEX_POOL_VA, 64_KiB);
+    u8* read_mem = backing.Add(READ_POOL_VA, 64_KiB);
+    TrackedMemory tracked{backing};
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.allow_host_import = false,
+                          .background_backing = false,
+                          .flush_tracked = true,
+                          .mirror_hash_tracked = true});
+    context.SetGuestMemory(&tracked);
+    context.CreatePool(
+        {.serial = 1, .guest_address = TEX_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool(
+        {.serial = 2, .guest_address = READ_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreateTexture(MakeTexture(10, 1, 0, NVN_FORMAT_RGBA8, SIZE, SIZE));
+
+    Nvn::Storage reference = MakeStorage(NVN_FORMAT_RGBA8, SIZE, SIZE, 1, PixelFormat::A8B8G8R8_UNORM,
+                                         VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const std::vector<u8> initial_texels = Gradient(SIZE, SIZE, 1);
+    const std::vector<u8> initial_guest = SwizzleLevel0(reference, initial_texels, 4, SIZE, SIZE);
+    std::memcpy(tex_mem, initial_guest.data(), initial_guest.size());
+
+    u64 seq = 0;
+    const auto read_back = [&] {
+        std::memset(read_mem, 0xCD, SIZE * SIZE * 4);
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(READ_POOL_VA, 10, SIZE, SIZE));
+        Run(context, seq, std::move(list));
+        return std::vector<u8>(read_mem, read_mem + SIZE * SIZE * 4);
+    };
+
+    REQUIRE(read_back() == initial_texels);
+    // Let the unchecked storage back off without changing it again.
+    for (int i = 0; i < 16; ++i) {
+        context.Present({.seq = ++seq,
+                         .queue = 0,
+                         .texture_serial = 0,
+                         .window_slot = 0,
+                         .present_interval = 1});
+        REQUIRE(read_back() == initial_texels);
+    }
+
+    // A glyph-atlas style CPU write, with no flush notification: the page tracker saw it, and
+    // the next use must pick it up without waiting for the backed-off schedule.
+    const std::vector<u8> updated_texels = Gradient(SIZE, SIZE, 2);
+    const std::vector<u8> updated_guest = SwizzleLevel0(reference, updated_texels, 4, SIZE, SIZE);
+    constexpr u64 PAGE2_OFFSET = 2 * 4096;
+    constexpr u64 PATCH_SIZE = 256;
+    tracked.CpuWriteBytes(TEX_POOL_VA + PAGE2_OFFSET, updated_guest.data() + PAGE2_OFFSET,
+                          PATCH_SIZE);
+    std::vector<u8> expected_texels(SIZE * SIZE * 4);
+    std::vector<u8> patched_guest = initial_guest;
+    std::memcpy(patched_guest.data() + PAGE2_OFFSET, updated_guest.data() + PAGE2_OFFSET,
+                PATCH_SIZE);
+    u32 tile_h = 0;
+    u32 tile_d = 0;
+    Nvn::TextureLevelTiles(reference.desc, 0, tile_h, tile_d);
+    Tegra::Texture::UnswizzleTexture(expected_texels, patched_guest, 4, SIZE, SIZE, 1, tile_h,
+                                     tile_d, 0, true);
+
+    const std::vector<u8> got = read_back();
+    size_t diff = 0;
+    for (size_t i = 0; i < got.size(); ++i) {
+        diff += got[i] != expected_texels[i];
+    }
+    INFO("diff bytes " << diff << " cpu_changes " << context.Stats().cpu_changes << " uploads "
+                      << context.Stats().uploads << " cpu_checks " << context.Stats().cpu_checks);
+    REQUIRE(diff == 0);
     CHECK(context.Stats().cpu_changes >= 1);
     CHECK(context.Stats().ops_failed == 0);
 }

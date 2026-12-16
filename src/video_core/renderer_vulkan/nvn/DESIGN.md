@@ -711,21 +711,20 @@ hold by who keeps those textures (below).
 
 ### Memory line, texture holders, synthetic lists, strict device-local memory
 
-**`[nvn] memory:`** (every heartbeat, 10 s; `EDEN_NX2_NVN_MEMORY_LOG=0` turns it off). Recorder
-part: the lists at synthetic command memory (count, MiB, the byte cap and how many it and the
-65,536 count cap dropped), the finalized textures that only lists keep (synthetic or guest command
-memory) or that wait for their submissions, the re-initialised textures still alive and
-`reinitialized_objects`. Replay part (`Sink::DescribeMemory`): process private bytes, private
+**`[nvn] memory:`** runs every ten seconds. Set `EDEN_NX2_NVN_MEMORY_LOG=0` to disable it.
+The recorder reports the count and size of synthetic lists, their byte cap, evictions by size
+and count, and `reinitialized_objects`. The replay (`Sink::DescribeMemory`) adds process private bytes, private
 working set and shared commit; every Vulkan heap (device or host) with the driver's budget and the
 process's usage (VK_EXT_memory_budget) and the replay allocator's blocks and allocations in it (the
 host heaps' usage is the Vulkan memory that sits in system RAM); the spills: allocations that asked
 for device-local memory (images, DeviceLocal and Stream buffers) and got a memory type without
 DEVICE_LOCAL, count and MiB per kind (storage images, pool buffers, shadows, mirrors, arenas,
 staging, other; cumulative, `MemoryAllocator::TrackSpills`); the strict mode's counters; the
-texture storages (and their scaled twins) by their strongest holder; the storage cache; the
-imported chunks (kept until the context goes); pipelines and lowered programs (never evicted).
+storage cache, imported chunks, pipelines and lowered programs.
 
-**Texture holders.** The heartbeat asks the recorder (`Recorder::PublishTextureHolders`) for every
+**Texture holders.** Set `EDEN_NX2_NVN_MEMORY_LOG=1` or enable the storage census to include the
+detailed breakdown of texture ownership. This walks the recorder's lists and the replay's textures
+and can stall a frame. The heartbeat asks the recorder (`Recorder::PublishTextureHolders`) for every
 texture the game no longer names and why it lives: *re-initialised* (the game initialized its
 object again without a finalize: nothing will finalize the old one, so it is never destroyed;
 this round only counts them), *synthetic lists* / *guest lists* (finalized, a recorded list
@@ -2192,7 +2191,18 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   (input WxH -> OxP twin|native)` line per input size and stage; `native: <reason>` names why the twin was
   not used (does not fit the output / never drawn scaled / stale / lacks guest bytes / image not created)
   and `twin, far-plane depth (<reason>)` when only the depth twin is missing. The prepass dispatches still
-  run (cheap, unused).
+  run (cheap, unused). Resource checks require only the texture storages: `Storage::image` is
+  created lazily by `HostEnsureContents`, so rejecting a null image before that call skips the
+  replacement on the texture's first use (Splatoon Raiders' title output under GPU clock scaling).
+- **sRGB-decoding programs.** A game's upscale program can decode its result from sRGB to linear
+  before storing it, as Splatoon Raiders' NDSR program does: SM86 `HSETP2` (opcode 0x434) against the
+  0.04045 threshold immediate 0x292d292d and `HMUL2` (opcode 0x832) by the 2.4 exponent immediate
+  0x40cc40cc (`CodeDecodesSrgb`, cached per program hash). Writing the input's encoded values
+  unchanged made later passes encode them a second time, leaving outdoor scenes washed out with a
+  pale sky and white haze. When the code carries the pattern, the FSR1 result or bilinear sample is
+  written through a full-screen fragment pass (`UpscaleDecodeSrgb`, the legacy piecewise-decode
+  shader) that decodes the colour channels and leaves alpha unchanged; programs without it (DK,
+  Kirby Air Riders) keep the plain copy. The replacement log line ends in `, sRGB decode`.
 
 ## The game's own DLSS (`Op::EvaluateDlss`, `nvn_upscale.cpp`, `core/hle/nvn/functions_dlss.cpp`)
 
