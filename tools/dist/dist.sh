@@ -666,6 +666,10 @@ if [ "$target" = android-arm64 ]; then
 	xaw=$work/xcc-a64
 	xgen=''
 	command -v ninja >/dev/null 2>&1 && xgen='-G Ninja'
+	# a new cache each run: in a WORK used again (-w) with another CC_FOR_BUILD, CMake drops its cache for the new
+	# compiler with every -D below and configures the default machine, which has no xcc_a64_dist. Only the
+	# configure starts over: the outputs and ctil's caches in $xaw stay
+	rm -rf "$xaw/CMakeCache.txt" "$xaw/CMakeFiles"
 	echo "dist.sh: xcc for the app: configure and build xcc_a64_dist in $xaw"
 	# shellcheck disable=SC2086
 	cmake -S "$tree" -B "$xaw" $xgen -DCMAKE_C_COMPILER="$hostcc" -DCMAKE_BUILD_TYPE=Release -DXSPE_MACHINE=cbc \
