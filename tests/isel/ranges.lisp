@@ -78,6 +78,16 @@
     (format t "the same where it does not: ~S~%" (unify '(ldb (byte 5 0) c) k '(c) nil)))
   (format t "an (ldb (byte 5 0) x) is matched as written: ~S~%"
           (unify '(ldb (byte 5 0) c) '(ldb (byte 5 0) x) '(c) nil)))
+
+;; a count read through a mask of k bits, x86's SHR r/m32, CL once STRIP-OPERAND-WRAPS (host.lisp) drops CL's
+;; own wrap under it: UNIFY takes (logand c 2^k - 1) as (wrap k c), the guest's count (wrap 5 (- y)) of the
+;; SPU's ROTHM binding c to (- y) (another width: no match), and MODULAR-WIDTH says the tile reads c modulo
+;; 2^5, so a 32-bit register may hold (- y) wrapped (host.lisp's bind targets); unmasked, it says nothing
+(let ((*print-pretty* nil))
+  (format t "unify (logand c 31) (wrap 5 (- y)): ~S~%" (unify '(logand c 31) '(wrap 5 (- y)) '(c) nil))
+  (format t "unify (logand c 31) (wrap 6 (- y)): ~S~%" (unify '(logand c 31) '(wrap 6 (- y)) '(c) nil))
+  (format t "c's modular width in (ash d (- (logand c 31))): ~S~%" (modular-width 'c '(ash d (- (logand c 31)))))
+  (format t "c's modular width in (ash d (- c)): ~S~%" (modular-width 'c '(ash d (- c)))))
 ;; one less than a power of two by a field (a mask of the field's width: the PowerPC's srawi carry): 0 to 2^31 - 1
 (let ((*print-pretty* nil) (*field-widths* '((sh . 5))))
   (format t "range of (1- (ash 1 sh)), sh a 5-bit field: ~S~%" (multiple-value-list (const-range '(1- (ash 1 sh))))))

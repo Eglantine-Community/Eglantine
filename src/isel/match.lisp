@@ -1374,6 +1374,16 @@
                                               (values (second pattern) (third pattern))
                                               (values (third pattern) (second pattern)))
                  (setq r (unify v (logxor subject c) vars bindings))))
+             ;; (logand v 2^k - 1) is (wrap k v), the same value: a tile's count read to k bits (x86's
+             ;; SHR r/m32, CL, (logand cl 31) once STRIP-OPERAND-WRAPS drops CL's own wrap under the
+             ;; mask, host.lisp) is the guest's count written (wrap k c), (wrap 5 (- y)) for the SPU's
+             ;; ROTHM, with v the count c itself
+             (when (and (eq r :fail) (consp pattern) (eq (car pattern) 'logand) (= (length pattern) 3)
+                        (member (second pattern) vars) (integerp (third pattern)) (> (third pattern) 0)
+                        (= (logand (third pattern) (1+ (third pattern))) 0)
+                        (consp subject) (eq (car subject) 'wrap) (= (length subject) 3)
+                        (eql (second subject) (integer-length (third pattern))))
+               (setq r (unify (second pattern) (third subject) vars bindings)))
              ;; (ldb (byte w 0) v) is the value itself where its range is within w bits: a tile's shift count
              ;; read to five bits, the guest's a count the choice around it bounds below 32 (CONST-RANGE under
              ;; *RANGE-FACTS*, tile.lisp's COVER-BRANCH)

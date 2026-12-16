@@ -311,16 +311,25 @@
       (walk form nil)))
 
   (defun modular-width (var form)
-    "w when every use of VAR in FORM is under a (wrap v ...), v <= w, through
-     + - *, the logic operations and left shifts only (the largest such v);
-     else nil"
+    "w when every use of VAR in FORM is under a (wrap v ...), v <= w, or
+     masked by a non-negative integer of v bits, through + - *, the logic
+     operations and left shifts only (the largest such v); else nil. The mask
+     is STRIP-OPERAND-WRAPS's: x86's SHR r/m32, CL reads (logand cl 31) once
+     CL's own wrap is gone, a count used modulo 2^5"
     (let ((most 0))
       (labels ((walk (x m)
                  (cond ((eq x var) (if m (progn (setq most (max most m)) t) nil))
                        ((atom x) t)
                        ((and (eq (car x) 'wrap) (integerp (second x)))
                         (walk (third x) (if m (min m (second x)) (second x))))
-                       ((member (car x) '(+ - * logand logior logxor lognot))
+                       ((eq (car x) 'logand)
+                        (let ((mw m))
+                          (dolist (y (cdr x))
+                            (when (and (integerp y) (>= y 0))
+                              (let ((uw (integer-length y)))
+                                (setq mw (if mw (min mw uw) uw)))))
+                          (every (lambda (y) (walk y mw)) (cdr x))))
+                       ((member (car x) '(+ - * logior logxor lognot))
                         (every (lambda (y) (walk y m)) (cdr x)))
                        ((and (eq (car x) 'ash) (integerp (third x)) (>= (third x) 0))
                         (walk (second x) m))
