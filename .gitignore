@@ -11,6 +11,7 @@ tools/gui/ctil0
 tools/gui/ui.c
 tools/gui/uitest
 tools/gui/wavetest
+tools/gui/pathtest
 tools/gui/w64/
 tools/gui/fontgen
 tools/gui/xspe_icon.h

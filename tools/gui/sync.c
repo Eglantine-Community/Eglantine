@@ -248,10 +248,11 @@ static int one_branch_remote(git_remote **out, git_repository *repo, const char 
 	return git_remote_create_with_fetchspec(out, repo, name, url, spec);
 }
 
-/* a path or a file:// URL, which libgit2's local transport takes (it refuses a shallow fetch) */
+/* a path or a file:// URL, which libgit2's local transport takes (it refuses a shallow fetch); a path from a root
+   (port.h's path_root: "/", or on Windows "C:\", "C:/" and "\") or from "." */
 static int url_local(const char *url)
 {
-	return !strncmp(url, "file://", 7) || url[0] == '/' || url[0] == '.';
+	return !strncmp(url, "file://", 7) || path_root(url, GUI_PATH_DOS) > 0 || url[0] == '.';
 }
 
 int xspe_sync_is_repo(const char *dir)

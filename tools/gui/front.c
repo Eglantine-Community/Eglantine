@@ -234,28 +234,31 @@ int resolve_src_path(const char *path, char *out, size_t size)
 		return 0;
 	if (errno != ENOENT)
 		return -1;
-	/* target folder does not exist yet (e.g. --src src before auto-clone): resolve its parent */
+	/* target folder does not exist yet (e.g. --src src before auto-clone): resolve its parent, which is the
+	   current folder for a name alone; on Windows "sub\dir", "C:\dir" and "C:dir" too (port.h's path_split) */
 	char copy[PATH_MAX], pbuf[PATH_MAX];
 	snprintf(copy, sizeof copy, "%s", path);
-	size_t len = strlen(copy);
-	while (len > 1 && copy[len - 1] == '/')
-		copy[--len] = 0;
-	char *sl = strrchr(copy, '/');
-	const char *base = sl ? sl + 1 : copy;
-	if (!sl) {
+	size_t parent, name, end = path_split(copy, GUI_PATH_DOS, &parent, &name);
+	copy[end] = 0;
+	if (name == end) {
+		errno = ENOENT;
+		return -1;
+	}
+	if (parent == 0) {
 		if (!getcwd(pbuf, sizeof pbuf))
 			return -1;
-		snprintf(out, size, "%s/%s", pbuf, base);
-		return 0;
+	} else {
+		char dir[PATH_MAX];
+		snprintf(dir, sizeof dir, "%.*s", (int)parent, copy);
+		if (!realpath(dir, pbuf))
+			return -1;
 	}
-	if (sl == copy) {
-		snprintf(out, size, "/%s", base);
-		return 0;
-	}
-	*sl = 0;
-	if (!realpath(copy, pbuf))
-		return -1;
-	snprintf(out, size, "%s/%s", pbuf, base);
+	size_t n = strlen(pbuf);
+	snprintf(out, size, "%s%s%s", pbuf, n && path_sep(pbuf[n - 1], GUI_PATH_DOS) ? "" : "/", copy + name);
+	/* the '/' of realpath's paths on Windows (win/winport.c), also where getcwd gave '\' */
+	for (char *c = out; GUI_PATH_DOS && *c; c++)
+		if (*c == '\\')
+			*c = '/';
 	return 0;
 }
 
@@ -271,10 +274,12 @@ void default_src_for(const char *self, char *out, size_t size)
 				snprintf(out, size, "%s", walk);
 				return;
 			}
-			char *s = strrchr(walk, '/');
-			if (!s || s == walk)
+			/* up one folder, never past the root ("/", or "C:\" on Windows) */
+			size_t parent, name;
+			path_split(walk, GUI_PATH_DOS, &parent, &name);
+			if (parent == 0 || name <= path_root(walk, GUI_PATH_DOS))
 				break;
-			*s = 0;
+			walk[parent] = 0;
 		}
 		snprintf(cand, sizeof cand, "%s/src", d);
 		if (is_tree(cand)) {
@@ -286,9 +291,10 @@ void default_src_for(const char *self, char *out, size_t size)
 #ifndef __ANDROID__
 	/* On Android /proc/self/exe is /system/bin/app_process*, never an xspe directory. */
 	if (self && self[0]) {
-		const char *sl = strrchr(self, '/');
-		if (sl && sl > self) {
-			snprintf(exesrc, sizeof exesrc, "%.*s/src", (int)(sl - self), self);
+		size_t parent, name;
+		path_split(self, GUI_PATH_DOS, &parent, &name);
+		if (parent > path_root(self, GUI_PATH_DOS)) {
+			snprintf(exesrc, sizeof exesrc, "%.*s/src", (int)parent, self);
 			if (is_tree(exesrc)) {
 				snprintf(out, size, "%s", exesrc);
 				return;

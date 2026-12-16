@@ -107,6 +107,9 @@ uihost.o: uihost.c ui/xmbhost.h
 wavetest: tests/wavetest.c wave.o wave.h
 	$(CC) $(CFLAGS) -o wavetest tests/wavetest.c wave.o -lm
 
+pathtest: tests/pathtest.c port.h
+	$(CC) $(CFLAGS) -o pathtest tests/pathtest.c
+
 uitest: tests/uitest.c ui.o uihost.o
 	$(CC) $(CFLAGS) -I. -o uitest tests/uitest.c ui.o uihost.o -lm
 cli.o: cli.c port.h cli.h cmk.h front.h isa.h mach.h
@@ -149,9 +152,11 @@ WINFLAGS = $(CFLAGS) -Iwin -DGUI_SRC=\"\"
 
 win-xmb: w64/xmb.exe
 
-w64/xmb.exe: xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c wave.c $(WINCORE) *.h win/*.h win/sys/*.h
+# xspe_icon.h: Wimsy for the window's icon and the boot (sdlfe.c's xp_mark), drawn on this machine as sdlfe.o's
+w64/xmb.exe: xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c wave.c $(WINCORE) *.h win/*.h win/sys/*.h \
+		xspe_icon.h
 	mkdir -p w64
-	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` \
+	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` `test -f xspe_icon.h && echo -DGUI_HAVE_ICON` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
 		-I$(CTILRT) -o w64/xmb.exe xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c wave.c $(WINCORE) \
 		`$(WINPKG) --libs sdl3 freetype2` \
@@ -165,8 +170,9 @@ fonts: fontgen
 	./fontgen small fontgen.s.pcf > font.h
 	rm -f fontgen.s.pcf
 
-check: xmbtools wavetest
+check: xmbtools wavetest pathtest
 	./wavetest
+	./pathtest
 	./xmbtools -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
 	./xmbtools -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
 	./xmbtools -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
@@ -194,5 +200,5 @@ check-ui: uitest
 	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
 
 clean:
-	rm -f xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest wavetest
+	rm -f xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest wavetest pathtest
 	rm -rf w64
