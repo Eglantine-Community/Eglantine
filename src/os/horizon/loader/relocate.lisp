@@ -24,10 +24,14 @@
 ;;;; *REL-UNRESOLVED* (the HLE will bind the SDK's to its own functions). A
 ;;;; RELR entry ([ELF] gABI, DT_RELR): an even word is the offset of a word to
 ;;;; relocate by B, and the bitmaps after it cover the 63 words that follow
-;;;; it, bit i the word i words on. The loader does not call this: on the
-;;;; console the program relocates itself (program.lisp). It is for a linker
-;;;; that runs in place of rtld, as ScarletNX's own_linker ([SCARLETNX] linker.c),
-;;;; and horizon_load checks it against the test rtld (tests/os/horizon/rtld.s).
+;;;; it, bit i the word i words on. The loader does not keep what this
+;;;; writes: on the console the program relocates itself (program.lisp). It
+;;;; is for a linker that runs in place of rtld, as ScarletNX's own_linker
+;;;; ([SCARLETNX] linker.c), and horizon_load checks it against the test rtld
+;;;; (tests/os/horizon/rtld.s). A reader of the program as rtld leaves it (the
+;;;; RTTI reader, rtti.lisp) relocates with a journal (RELOCATE-JOURNAL): each
+;;;; word's value is kept before it is written, and RELOCATE-UNDO writes them
+;;;; back, the last first, so the program's rtld starts from the file's words.
 
 (in-package :os.horizon)
 
@@ -65,6 +69,60 @@
   "reset all modules' static TLS offsets to the AArch64 Variant I TCB size"
   (dotimes (m +max-modules+) (setf (aref *mod-tls-off* m) +tcb-size+))
   nil)
+
+;;; ---- the journal: what a relocation writes, kept to be put back ----------------------------
+
+(declaim (type u32 *rel-journal* *rel-journal-n* *rel-journal-max* *rel-journal-lost*))
+(defparameter *rel-journal* 0 "where the words written are kept (16 bytes each: the address, its old value), 0 none")
+(defparameter *rel-journal-n* 0)
+(defparameter *rel-journal-max* 0)
+(defparameter *rel-journal-lost* 0 "words written past the journal's room, not kept")
+
+(defun relocate-journal (at max)
+  "the words relocations write kept from now on at AT, room for MAX (AT 0: no longer kept)"
+  (declare (type u32 at max))
+  (setq *rel-journal* at *rel-journal-n* 0 *rel-journal-max* (if (= at 0) 0 max) *rel-journal-lost* 0)
+  nil)
+
+(defun rel-keep (a)
+  "the word at A kept in the journal before a relocation writes it"
+  (declare (type u64 a))
+  (when (/= *rel-journal* 0)
+    (if (< *rel-journal-n* *rel-journal-max*)
+        (let ((e (+ *rel-journal* (* 16 *rel-journal-n*))))
+          (declare (type u32 e))
+          (mem-write 64 e a)
+          (mem-write 64 (+ e 8) (wr64 a))
+          (setq *rel-journal-n* (+ *rel-journal-n* 1)))
+        (setq *rel-journal-lost* (+ *rel-journal-lost* 1))))
+  nil)
+
+(defmacro rel-w64 (a v)
+  (let ((x (gensym "A"))) `(let ((,x ,a)) (declare (type u64 ,x)) (rel-keep ,x) (ww64 ,x ,v))))
+(defmacro rel-w32 (a v)
+  (let ((x (gensym "A"))) `(let ((,x ,a)) (declare (type u64 ,x)) (rel-keep ,x) (ww32 ,x ,v))))
+
+(defun relocate-undo ()
+  "every word the journal kept written back, the last first; the journal off -> how many"
+  (let ((k *rel-journal-n*) (n *rel-journal-n*))
+    (declare (type u32 k n))
+    (loop while (> k 0)
+          do (setq k (- k 1))
+             (let ((e (+ *rel-journal* (* 16 k))))
+               (declare (type u32 e))
+               (ww64 (mem-read 64 e) (mem-read 64 (+ e 8)))))
+    (relocate-journal 0 0)
+    n))
+
+(defun relocate-bound ()
+  "the most words RELOCATE-ALL writes: one for each entry of a module's RELA, REL and jump slot tables (taken
+   as 16 bytes each), 63 for each word of its RELR table"
+  (let ((n 0))
+    (declare (type u64 n))
+    (dotimes (m *mod-count*)
+      (setq n (+ n (floor (aref *mod-relasz* m) 16) (floor (aref *mod-relsz* m) 16)
+                 (floor (aref *mod-pltrelsz* m) 16) (* 63 (floor (aref *mod-relrsz* m) 8)))))
+    n))
 
 (defun str= (a b)
   "T when the NUL-terminated strings at A and B (wide) are equal"
@@ -416,12 +474,12 @@
       (cond ((<= status 1)
              ;; Found (status 0) -> addr + addend; unresolved weak (status 1) -> addend
              (if (= type +r-abs32+)
-                 (ww32 (+ base offset) (wrap 32 (+ addr addend)))
-                 (ww64 (+ base offset) (wrap 64 (+ addr addend)))))
+                 (rel-w32 (+ base offset) (wrap 32 (+ addr addend)))
+                 (rel-w64 (+ base offset) (wrap 64 (+ addr addend)))))
             ;; derived from ScarletNX relocate.c (link_one) —
             ;; unresolved non-weak JUMP_SLOT keeps base + lazy PLT0 stub; ABS64/ABS32/GLOB_DAT stay untouched
             ((= type +r-jump-slot+)
-             (ww64 (+ base offset) (wrap 64 (+ base (wr64 (+ base offset))))))))
+             (rel-w64 (+ base offset) (wrap 64 (+ base (wr64 (+ base offset))))))))
     (cond ((or (= type +r-abs64+) (= type +r-abs32+)) (setq *rel-abs* (+ *rel-abs* 1)))
           ((= type +r-glob-dat+) (setq *rel-glob* (+ *rel-glob* 1)))
           ((= type +r-jump-slot+) (setq *rel-jump* (+ *rel-jump* 1)))))
@@ -463,11 +521,11 @@
       (declare (type u32 def-m) (type u64 val) (type (unsigned-byte 8) status))
       (when (<= status 1)
         (cond ((= type +r-tls-dtpmod64+)
-               (ww64 (+ base offset) (wrap 64 (+ def-m 1))))
+               (rel-w64 (+ base offset) (wrap 64 (+ def-m 1))))
               ((= type +r-tls-dtprel64+)
-               (ww64 (+ base offset) (wrap 64 (+ val addend))))
+               (rel-w64 (+ base offset) (wrap 64 (+ val addend))))
               ((= type +r-tls-tprel64+)
-               (ww64 (+ base offset) (wrap 64 (+ (aref *mod-tls-off* def-m) val addend))))))))
+               (rel-w64 (+ base offset) (wrap 64 (+ (aref *mod-tls-off* def-m) val addend))))))))
   (setq *rel-tls* (+ *rel-tls* 1))
   nil)
 
@@ -477,7 +535,7 @@
   (let ((base (aref *mod-base* m)))
     (when (< (+ offset 8) (+ (aref *mod-size* m) 1))
       (cond ((= type +r-relative+)
-             (ww64 (+ base offset) (wrap 64 (+ base addend)))
+             (rel-w64 (+ base offset) (wrap 64 (+ base addend)))
              (setq *rel-relative* (+ *rel-relative* 1)))
             ((or (= type +r-abs64+) (= type +r-abs32+) (= type +r-glob-dat+) (= type +r-jump-slot+))
              (relocate-symbol m offset type sym addend))
@@ -506,7 +564,7 @@
         (if (= (logand e 1) 0)
             (progn
               (when (< (+ e 8) (+ mod-size 1))
-                (ww64 (+ base e) (wrap 64 (+ base (wr64 (+ base e)))))
+                (rel-w64 (+ base e) (wrap 64 (+ base (wr64 (+ base e)))))
                 (setq *rel-relr* (+ *rel-relr* 1)))
               (setq where (+ e 8)))
             (progn
@@ -515,7 +573,7 @@
                   (let ((off (+ where (* 8 k))))
                     (declare (type u64 off))
                     (when (< (+ off 8) (+ mod-size 1))
-                      (ww64 (+ base off) (wrap 64 (+ base (wr64 (+ base off)))))
+                      (rel-w64 (+ base off) (wrap 64 (+ base (wr64 (+ base off)))))
                       (setq *rel-relr* (+ *rel-relr* 1))))))
               (setq where (+ where (* 63 8)))))))))
 

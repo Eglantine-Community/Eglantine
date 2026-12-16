@@ -18,6 +18,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/loader/npdm.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader/mod0.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader/relocate.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/loader/rtti.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader/pfs.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader/keys.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader/nca.lisp

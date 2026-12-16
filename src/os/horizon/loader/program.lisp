@@ -24,7 +24,9 @@
 ;;;; instruction, PROGRAM-FINISH zeroes each module's BSS, runs
 ;;;; RELOCATE-ALL, appends a 1-page synthetic bootstrap module calling
 ;;;; nn::init::Start with the loaded modules' DT_INIT and DT_FINI tables,
-;;;; and enters there.
+;;;; and enters there. Then the RTTI reader is fed from the modules
+;;;; (rtti.lisp), relocated for it and put back where the program relocates
+;;;; itself.
 
 (in-package :os.horizon)
 
@@ -234,8 +236,10 @@
         fmt-ok))))
 
 (defun program-finish ()
-  "read each module's MOD0; relocate and emit a bootstrap stub when no rtld is present -> FMT-OK or FMT-E-"
-  (let ((r fmt-ok))
+  "read each module's MOD0; relocate and emit a bootstrap stub when no rtld is present; feed the RTTI reader
+   (rtti.lisp) -> FMT-OK or FMT-E-"
+  (let ((r fmt-ok) (relocated 0))
+    (declare (type u8 relocated))
     (dotimes (m *mod-count*)
       (when (= r fmt-ok) (setq r (mod0-read m))))
     (when (= r fmt-ok)
@@ -243,9 +247,10 @@
           (let ((start (find-nn-init-start)))
             (declare (type u64 start))
             (if (/= start 0)
-                (setq r (bootstrap-no-rtld start))
+                (setq r (bootstrap-no-rtld start) relocated 1)
                 (setq *program-entry* (aref *mod-base* 0))))
           (setq *program-entry* (aref *mod-base* 0))))
+    (when (= r fmt-ok) (program-rtti relocated))
     r))
 
 (defun program-load-nro (path len)

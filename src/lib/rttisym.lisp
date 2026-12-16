@@ -12,7 +12,8 @@
 ;;;; machine's: (BYTE ADDRESS), the byte at ADDRESS of a symbol's name; D the hex digits of an address
 ;;;; in what is said (default 8). The names of the symbols come from the ABI's object model
 ;;;; (src/core/abi.lisp): the type_info classes' vtables (:typeinfo-vtables) and the classes' (the
-;;;; :vtable prefix of :symbols), so nothing here names an ABI.
+;;;; :vtable prefix of :symbols), so nothing here names an ABI. Each N is a table's capacity: an
+;;;; integer, or a constant's name, from 1 to 2^20.
 ;;;;
 ;;;;   (PREFIX-RESET)                         no module, no symbol
 ;;;;   (PREFIX-MODULE CODE-LO CODE-HI) -> the module, #xFFFFFFFF when the table is full (said): its
@@ -30,7 +31,8 @@
 ;;;;   (PREFIX-FEED) -> the reader's vtables: the reader reset, the type_info classes' vtables of
 ;;;;       the symbols given (one of each kind for the program: a second is said at the check), then
 ;;;;       each module: each vtable group its symbols name (the reader's read-only data that group's
-;;;;       range: its primary vtable from the symbol, its secondary ones by their shape), or, for a
+;;;;       range, the code every module's since a slot may give an import: its primary vtable from the
+;;;;       symbol, its secondary ones by their shape), or, for a
 ;;;;       module that names none (not even one refused), each of its pieces whose VT is 1 by shape
 ;;;;       (PREFIX-LEARN, then PREFIX-SCAN, that piece the reader's read-only data); then the classes'
 ;;;;       bases across modules (the reader's image the modules' hull). What the reader's tables could
@@ -53,6 +55,13 @@
           ((consp form) (cons (rttisym-rename (car form) prefix rtti) (rttisym-rename (cdr form) prefix rtti)))
           (t form)))
 
+  (defun rttisym-count (key n)
+    "N, a table's capacity given as KEY: an integer from 1 to 2^20, or a constant's name that holds one; else refused"
+    (let ((v (if (and (symbolp n) n (boundp n)) (symbol-value n) n)))
+      (unless (and (integerp v) (<= 1 v (ash 1 20)))
+        (error "define-rtti-symbols: ~(~S~) ~S is not a count from 1 to ~D" key n (ash 1 20)))
+      v))
+
   (defun rttisym-name-test (name byte str end)
     "the test that the name at NAME is STR (END :nul: and ends there; :prefix: starts with it)"
     `(and ,@(loop for ch across str for k from 0 collect `(= (,byte (wrap 64 (+ ,name ,k))) ,(char-code ch)))
@@ -60,7 +69,9 @@
 
 (defmacro define-rtti-symbols (prefix &key rtti abi variant byte (digits 8) (modules 64) (pieces 256)
                                            (symbols 16384))
-  (let* ((om (or (abi-object-model abi variant)
+  (let* ((modules (rttisym-count :modules modules)) (pieces (rttisym-count :pieces pieces))
+         (symbols (rttisym-count :symbols symbols))
+         (om (or (abi-object-model abi variant)
                  (error "define-rtti-symbols: the ABI ~(~A~) has no C++ object model (src/core/abi.lisp)" abi)))
          (itanium (eq (getf om :kind) :itanium))
          (vt-prefix (or (getf (getf om :symbols) :vtable)
@@ -346,27 +357,30 @@
           (let ((all-lo #xFFFFFFFFFFFFFFFF) (all-hi 0) (ro-lo #xFFFFFFFFFFFFFFFF) (ro-hi 0)
                 (code-lo #xFFFFFFFFFFFFFFFF) (code-hi 0))
             (declare (type u64 all-lo all-hi ro-lo ro-hi code-lo code-hi))
+            ;; the program's image and code: the modules' hulls
+            (dotimes (m %s-nmod)
+              (when (< (aref %s-mod-lo m) (aref %s-mod-hi m))
+                (setq all-lo (min all-lo (aref %s-mod-lo m)) all-hi (max all-hi (aref %s-mod-hi m))))
+              (when (< (aref %s-mod-code-lo m) (aref %s-mod-code-hi m))
+                (setq code-lo (min code-lo (aref %s-mod-code-lo m)) code-hi (max code-hi (aref %s-mod-code-hi m)))))
             (dotimes (m %s-nmod)
               (let ((named 0) (lo (aref %s-mod-lo m)) (hi (aref %s-mod-hi m))
                     (clo (aref %s-mod-code-lo m)) (chi (aref %s-mod-code-hi m)))
                 (declare (type u32 named) (type u64 lo hi clo chi))
                 ;; whether it names a vtable, accepted or refused
                 (dotimes (s %s-nsym) (when (= (aref %s-sym-mod s) m) (setq named (+ named 1))))
-                (when (< lo hi)
-                  (setq all-lo (min all-lo lo) all-hi (max all-hi hi)))
-                (when (< clo chi)
-                  (setq code-lo (min code-lo clo) code-hi (max code-hi chi)))
-                ;; each group its symbols name: its range the reader's read-only data
+                ;; each group its symbols name: its range the reader's read-only data; a slot there may give
+                ;; another module's function (an import), so the code is the program's
                 (dotimes (j %s-nsorted)
                   (let ((s (aref %s-order j)))
                     (declare (type u32 s))
                     (when (and (= (aref %s-sym-mod s) m) (= (aref %s-sym-state s) 1))
-                      (%r-ranges lo hi (aref %s-sym-lo s) (aref %s-sym-hi s) clo chi)
+                      (%r-ranges lo hi (aref %s-sym-lo s) (aref %s-sym-hi s) (min code-lo code-hi) code-hi)
                       (%r-add-vtable-symbol (aref %s-sym-lo s))
                       (%r-scan)
                       (setq ro-lo (min ro-lo (aref %s-sym-lo s)) ro-hi (max ro-hi (aref %s-sym-hi s))))))
                 ;; a module that names no vtable (none refused either): its vtables by their shape, in each piece
-                ;; where they may be
+                ;; where they may be, each slot giving the module's own code
                 (when (= named 0)
                   (dotimes (p %s-npiece)
                     (when (and (= (aref %s-piece-mod p) m) (= (aref %s-piece-vt p) 1)

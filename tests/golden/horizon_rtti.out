@@ -1,0 +1,39 @@
+rtti: _ZTV5Extra [0008005080, 00080050A0) overlaps _ZTV7Overlap [0008005090, 00080050A8): refused
+rtti: _ZTV8Straddle [0008005028, 0009005028) leaves the module's image: refused
+rtti: _ZTV7Overlap [0008005090, 00080050A8) overlaps _ZTV5Extra [0008005080, 00080050A0): refused
+rtti: the modules relocated as the program will relocate them, read, and put back (33 words at most)
+rtti: 22 words written
+rtti: 3 modules, 8 vtable symbols, 5 accepted, 3 refused, 0 aliased; 5 vtables, 2 classes
+load the ExeFS                                   0000000000000000
+modules: rtld, main, sdk                         0000000000000003
+entry: rtld (the program relocates itself)       0000000008000000
+vtable symbols kept                              0000000000000008
+  accepted: 3 of the sdk's, Base, Derived        0000000000000005
+  refused: Extra, Overlap, Straddle              0000000000000003
+type_info class __class: the sdk's export + 16   0000000008008010
+type_info class __si                             0000000008008030
+type_info class __vmi                            0000000008008050
+vtables                                          0000000000000005
+classes                                          0000000000000002
+Base's vtable: its class Base                    0000000000000000
+  3 slots, the third the sdk's ext_virtual       0000000000000003
+Derived's vtable: its class Derived              0000000000000001
+  4 slots                                        0000000000000004
+Derived's base: Base                             0000000000000000
+Base derived from once                           0000000000000001
+the sdk's type_info classes' vtables, of no class 0000000000000003
+Extra's vtable: refused with its overlap, not read 00000000FFFFFFFF
+Base's type_info word before the run: the file's 0000000000000000
+Base's third slot before the run: the file's     0000000000000000
+Base's type_info's vptr before the run: the file's 0000000000000000
+stopped at svc                                   0000000000000002
+  svc #0x7                                       0000000000000007
+Base's type_info word: Base's type_info          0000000008005000
+Base's third slot: ext_virtual                   0000000008006008
+Derived's vptr proven, slot 3: direct            0000000000000001
+  to derived_f3                                  000000000800301C
+Derived's vptr seen, slot 1: guarded             0000000000000002
+  to base_f1                                     0000000008003014
+  why: a leaf class                              0000000000000002
+PASS
+[exit 0]
