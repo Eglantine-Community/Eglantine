@@ -41,6 +41,13 @@ if(XSPE_TEST_ANDROID_NDKS)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vkconfigure "-DGEN=${CMAKE_GENERATOR}" -DCC=${CMAKE_C_COMPILER}
             "-DCPM=${CPM_SOURCE_CACHE}" -P ${CMAKE_CURRENT_LIST_DIR}/vkconfigure.cmake)
     set_tests_properties(android_vulkan_configure PROPERTIES LABELS android)
+    # a kit's wait host at API 35: auto leaves io_uring out and says why, explicit io_uring builds
+    # (tests/android/waitconfigure.cmake)
+    add_test(NAME android_wait_configure
+        COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DNDK=${XSPE_TEST_ANDROID_NDKS}/ndk-r30
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/waitconfigure "-DGEN=${CMAKE_GENERATOR}" -DCC=${CMAKE_C_COMPILER}
+            "-DCPM=${CPM_SOURCE_CACHE}" -P ${CMAKE_CURRENT_LIST_DIR}/waitconfigure.cmake)
+    set_tests_properties(android_wait_configure PROPERTIES LABELS android)
     add_test(NAME android_levels
         COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DNDKS=${XSPE_TEST_ANDROID_NDKS}
             -DOUT=${CMAKE_BINARY_DIR}/android-levels -DLDPATH=${XSPE_TEST_ANDROID_LD_LIBRARY_PATH}

@@ -744,7 +744,12 @@ again once it completed, and one `TIMEOUT` to the absolute deadline
 the one `io_uring_enter` that waits. The native model builds it where
 `<linux/io_uring.h>` has `IORING_TIMEOUT_ABS`, `kernel.io_uring_disabled`
 is 0 and the kernel is 5.5 or newer, else `auto` goes on to epoll and an
-explicit `XSPE_WAIT_HOST=io_uring` is refused naming what it needs. A
+explicit `XSPE_WAIT_HOST=io_uring` is refused naming what it needs.
+Android's `auto` leaves it out (epoll from API 35, else poll), and says
+so at configure: its app seccomp filter refuses io_uring (Android 13 and
+later), and a refused run loses the table; an explicit
+`XSPE_WAIT_HOST=io_uring` builds it there, for a run outside an app's
+filter (`android_wait_configure`). A
 run whose kernel refuses it (no io_uring, a seccomp filter, a kernel
 before 5.5) says so once at its start, naming the build's wait host, the
 step and the errno, and runs with the table off (pace-wait's order, as

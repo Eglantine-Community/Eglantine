@@ -349,7 +349,7 @@ static void hf_open(void)
 		int r = hf_uring_open(&what);
 		if (r != 0) {
 			why = r == -ENOSYS ? "no io_uring in this kernel" :
-			      r == -EPERM  ? "kernel.io_uring_disabled or a seccomp filter" :
+			      r == -EPERM  ? "kernel.io_uring_disabled, a seccomp filter (an Android app's) or SELinux" :
 			      r == -EINVAL ? "a kernel before Linux 5.5" : "";
 			fprintf(stderr, "frame: XSPE_WAIT_HOST is io_uring, and this host refuses %s (%d, %s%s%s): the frame "
 				"table off, the run loop keeps pace-wait (KIT_FRAME_TABLE=0's order); a build for this host: "

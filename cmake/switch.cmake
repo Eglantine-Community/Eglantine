@@ -1326,6 +1326,8 @@ xspe_switch(window-mux VAR XSPE_WINDOW_MUXED DOC "a window a screen (XSPE_WINDOW
 if(XSPE_PLATFORM STREQUAL "dos" OR XSPE_ON_WINDOWS)
     set(xspe_wait_auto =native)
 elseif(XSPE_PLATFORM STREQUAL "android")
+    # io_uring left out: Android's app seccomp filter refuses it (Android 13 and later), and a run it refuses loses
+    # the frame table (framewait.h); XSPE_WAIT_HOST=io_uring still builds it, for a run outside an app's filter
     set(xspe_wait_auto =epoll,poll,select)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     if(xspe_host_native)
@@ -1355,25 +1357,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XSPE_PLATFORM STREQUAL "unix" AND CMAK
         set(XSPE_HOST_WHY_XSPE_WAIT_HOST_epoll "epoll_pwait2 in <sys/epoll.h> (Linux 5.11 / glibc 2.35)")
     endif()
 endif()
-# io_uring (framewait.h by uring.h's system calls): <linux/io_uring.h> with the absolute TIMEOUT (Linux 5.5's
-# headers); on the native model also a kernel that allows it (kernel.io_uring_disabled, read above for the network
-# host) and has the absolute TIMEOUT (5.5). Another model builds it, and its run says when the kernel refuses it
-# (a seccomp filter, an older kernel): the frame table off, pace-wait's order
+# io_uring (framewait.h by uring.h's system calls), on Linux's unix platform and on Android: <linux/io_uring.h> with
+# the absolute TIMEOUT (Linux 5.5's headers); on the unix platform's native model also a kernel that allows it
+# (kernel.io_uring_disabled, read above for the network host) and has the absolute TIMEOUT (5.5). Another model, and
+# Android, build it, and a run says when the kernel refuses it (a seccomp filter, SELinux, an older kernel): the
+# frame table off, pace-wait's order
 set(xspe_wait_uring_why "")
-if(NOT xspe_have_uring_hdr)
-    set(xspe_wait_uring_why "<linux/io_uring.h> (Linux's unix platform)")
-elseif(CMAKE_C_COMPILER_LOADED)
+if(CMAKE_C_COMPILER_LOADED AND ((XSPE_PLATFORM STREQUAL "unix" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        OR XSPE_PLATFORM STREQUAL "android"))
     include(CheckSymbolExists)
     check_symbol_exists(IORING_TIMEOUT_ABS "linux/io_uring.h" XSPE_HAVE_IORING_TIMEOUT_ABS)
     if(NOT XSPE_HAVE_IORING_TIMEOUT_ABS)
         set(xspe_wait_uring_why "IORING_TIMEOUT_ABS in <linux/io_uring.h> (Linux 5.5's headers)")
     endif()
 endif()
-if(xspe_wait_uring_why STREQUAL "" AND NOT xspe_net_uring_kernel)
+if(xspe_wait_uring_why STREQUAL "" AND XSPE_PLATFORM STREQUAL "unix" AND NOT xspe_net_uring_kernel)
     set(xspe_wait_uring_why "a kernel that allows io_uring (kernel.io_uring_disabled is ${xspe_uring_off})")
 endif()
-if(xspe_wait_uring_why STREQUAL "" AND xspe_host_native AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
-        AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(xspe_wait_uring_why STREQUAL "" AND xspe_host_native AND XSPE_PLATFORM STREQUAL "unix"
+        AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     string(REGEX MATCH "^[0-9]+\\.[0-9]+" xspe_kernel_version "${CMAKE_HOST_SYSTEM_VERSION}")
     if(xspe_kernel_version AND xspe_kernel_version VERSION_LESS 5.5)
         set(xspe_wait_uring_why "Linux 5.5 (an absolute IORING_OP_TIMEOUT); this kernel is ${CMAKE_HOST_SYSTEM_VERSION}")
@@ -1392,7 +1394,7 @@ xspe_host_option(XSPE_WAIT_HOST auto
     ROWS
     "kevent|unix:FreeBSD,unix:DragonFly,unix:NetBSD,unix:OpenBSD,unix:Darwin|kqueue's kevent: the fds' EVFILT_READ changes and the wait in one call, the deadline its timeout"
     "epoll|unix:Linux,android>=35|epoll_pwait2 with a timespec deadline (bionic has it from API 35)"
-    "io_uring|unix:Linux|io_uring: the fds' POLL_ADD and an absolute TIMEOUT for the deadline in one io_uring_enter, completions from the CQ ring"
+    "io_uring|unix:Linux,android|io_uring: the fds' POLL_ADD and an absolute TIMEOUT for the deadline in one io_uring_enter, completions from the CQ ring (Android's auto leaves it out: its app seccomp filter refuses it)"
     "poll|unix,android|poll(2) with a millisecond timeout, the last millisecond slept by clock_nanosleep: the portable floor"
     "select|unix,android|select(2) with a timeval: the oldest floor"
     "port|unix:SunOS|Solaris and illumos event ports: port_associate, port_getn with a timespec (declared)"
@@ -1400,6 +1402,10 @@ xspe_host_option(XSPE_WAIT_HOST auto
     "pollset|unix:AIX|AIX's pollset_poll (declared)"
     "native|dos,unix:Windows,win32|the platform's own: DOS polls the clock and the retrace, Windows its waitable timer and WaitForMultipleObjectsEx"
     "auto|${xspe_wait_auto}|the platform's best that builds")
+if(XSPE_PLATFORM STREQUAL "android" AND XSPE_WAIT_HOST STREQUAL "auto")
+    message(STATUS "XSPE_WAIT_HOST=auto leaves io_uring out on Android: Android's app seccomp filter refuses it "
+        "(XSPE_WAIT_HOST=io_uring builds it, and its run says a refusal)")
+endif()
 
 # ---- <build>/gen/build.lisp ----
 
