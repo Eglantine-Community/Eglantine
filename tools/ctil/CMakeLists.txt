@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ctil's C is btil's (tools/btil/src, the bootstrap in C99), until ctil in Lisp passes the tests: this
 # file builds it with ctil's Lisp files (lisp/), engines and resolutes, and the target ctil is its binary.
+if(CMAKE_CROSSCOMPILING)
+    # a cross build runs a ctil of the building machine (host.cmake) and makes none for the target
+    include(${CMAKE_CURRENT_SOURCE_DIR}/host.cmake)
+    return()
+endif()
 set(btil_src ${PROJECT_SOURCE_DIR}/tools/btil/src)
 # Every source but the one that says where the tree's Lisp files are (paths.c), compiled once: ctil is
 # these and its paths, and ctil_moved the same ctil with the Lisp files somewhere else, as another tree's

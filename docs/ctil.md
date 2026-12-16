@@ -8,6 +8,7 @@
 * [The input digest](#the-input-digest)
 * [The run cache](#the-run-cache)
 * [Engines](#engines)
+* [Cross builds](#cross-builds)
 * [Usage](#usage)
 * [Lowering](#lowering)
   * [Integers: exact, or trap](#integers-exact-or-trap)
@@ -331,6 +332,45 @@ the lowering itself uses no engine, so both stages give the same C
 one built with the engines' own speed. The build lists each engine with its
 C prefix and the files it is lowered from (`ctil_engines`,
 `ctil_engine_prefix_<name>`, `ctil_engine_lisp_<name>`).
+
+## Cross builds
+
+ctil runs during the build: every step that lowers Lisp to C (the kit,
+the plans, the tables, the tests' ctil) runs `$<TARGET_FILE:ctil>`. In a
+cross build (a toolchain file, `CMAKE_CROSSCOMPILING`) the build's C
+compiler makes programs for the target, which the building machine cannot
+run. There `ctil`, `ctil2` and `ctil_moved` are imported targets, programs
+of the building machine (`tools/ctil/host.cmake`), and the steps name them
+as in a native build. A native build does not change: it makes ctil in
+its three stages, as above.
+
+* By default the build makes them in the external project `ctil_host`
+  (`tools/ctil/host`, in `<build>/tools/ctil/host`): ctil's three stages,
+  made by the building machine's C compiler, before the first step that
+  runs ctil. That compiler (`cmake/buildcc.cmake`) is the first of
+  `-DXSPE_BUILD_CC`, `CC_FOR_BUILD`, `HOSTCC` (the variables
+  `tools/dist/dist.sh` and `tools/gui/Makefile` take), and `cc`, `gcc` or
+  `clang` on the PATH. Its flags are `CFLAGS_FOR_BUILD` and
+  `LDFLAGS_FOR_BUILD`: the environment's `CFLAGS` and `LDFLAGS` are the
+  target's. Configure says which compiler it found
+  (`-- Cross build: ...`). `cmake/hostcpu.cmake`'s probe of the building
+  CPU is made by it too.
+* `-DXSPE_HOST_CTIL=<ctil>` gives a ctil of the building machine that is
+  already built, from the same revision (another tree's `ctil`): the build
+  makes none, and runs it for `ctil`, `ctil2` and `ctil_moved`.
+* A cross build makes no ctil for the target, and not the tests
+  `tools/ctil/CMakeLists.txt` adds (`ctil_stages_*`, `ctil_value`,
+  `present_handover`). `XSPE_TOOLS_CC=xcc` is refused: xcc would make
+  ctil for the target.
+
+```sh
+cmake -S . -B build-aarch64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=aarch64.cmake
+CC_FOR_BUILD=clang cmake -S . -B build-sun -G Ninja -DCMAKE_TOOLCHAIN_FILE=sun.cmake
+cmake -S . -B build-sun2 -G Ninja -DCMAKE_TOOLCHAIN_FILE=sun.cmake -DXSPE_HOST_CTIL=$PWD/build/tools/ctil/ctil
+```
+
+`cmake_host_ctil` checks the three: a native build's stages, a cross
+build's `ctil_host`, and a given `XSPE_HOST_CTIL`.
 
 ## Usage
 

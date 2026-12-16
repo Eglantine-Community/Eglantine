@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# cmake -DROOT=<source> -DBIN=<dir> -P host_ctil.cmake: the ctil that a step of the build runs
+# (tools/ctil/host.cmake, docs/ctil.md "Cross builds"), in the project tests/cmake/host_ctil/, configured and
+# built dry (ninja -n):
+#   native               ctil's three stages, and the step runs <ctil>/ctil
+#   cross                no stage; ctil_host (the external project) is made before the step, which runs its ctil
+#   cross, XSPE_HOST_CTIL no stage and no ctil_host; the step runs the given program
+cmake_minimum_required(VERSION 3.28)
+find_program(NINJA ninja REQUIRED)
+function(configure dir)
+    execute_process(COMMAND ${CMAKE_COMMAND} -S ${ROOT}/tests/cmake/host_ctil -B ${dir} -G Ninja -DROOT=${ROOT}
+                            ${ARGN}
+                    OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE r)
+    if(NOT r EQUAL 0)
+        message(FATAL_ERROR "configuring ${dir} ${ARGN}: exit ${r}\n${o}\n${e}")
+    endif()
+endfunction()
+# the commands a build of the step would run, in order
+function(dry dir out)
+    execute_process(COMMAND ${NINJA} -C ${dir} -n -v lowered OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE r)
+    if(NOT r EQUAL 0)
+        message(FATAL_ERROR "ninja -n in ${dir}: exit ${r}\n${o}\n${e}")
+    endif()
+    set(${out} "${o}" PARENT_SCOPE)
+endfunction()
+function(expect what)
+    if(NOT (${ARGN}))
+        message(FATAL_ERROR "${what}: no")
+    endif()
+    message("ok ${what}")
+endfunction()
+file(REMOVE_RECURSE ${BIN}/native ${BIN}/cross ${BIN}/given)
+
+configure(${BIN}/native)
+dry(${BIN}/native o)
+string(FIND "${o}" "engine-egcore-2.c" stage2)
+string(FIND "${o}" "${BIN}/native/ctil/ctil --read" step)
+string(FIND "${o}" "ctil_host" host)
+expect("native: the stages, the step runs the build's ctil, no ctil_host"
+    ${stage2} GREATER -1 AND ${step} GREATER ${stage2} AND ${host} EQUAL -1)
+
+configure(${BIN}/cross -DCROSS=ON)
+dry(${BIN}/cross o)
+string(FIND "${o}" "engine-egcore-2.c" stage2)
+string(FIND "${o}" "--target ctil ctil2 ctil_moved" built)
+string(FIND "${o}" "${BIN}/cross/ctil/host/ctil/ctil --read" step)
+expect("cross: no stage, ctil_host made before the step, which runs its ctil"
+    ${stage2} EQUAL -1 AND ${built} GREATER -1 AND ${step} GREATER ${built})
+
+file(WRITE ${BIN}/given-ctil "")
+configure(${BIN}/given -DCROSS=ON -DXSPE_HOST_CTIL=${BIN}/given-ctil)
+dry(${BIN}/given o)
+string(FIND "${o}" "engine-egcore-2.c" stage2)
+string(FIND "${o}" "ctil_host" host)
+string(FIND "${o}" "${BIN}/given-ctil --read" step)
+expect("cross, XSPE_HOST_CTIL: no stage, no ctil_host, the step runs the given ctil"
+    ${stage2} EQUAL -1 AND ${host} EQUAL -1 AND ${step} GREATER -1)

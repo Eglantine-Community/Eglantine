@@ -385,7 +385,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     # xcc builds ctil (#967): the ctil target's own C by xcc -o, with xcc's library and no system cc or linker (L1,
     # B3 to B9), into a binary that lowers this tree's machine to the kit.c the build's ctil wrote, byte for byte.
     # With __unix__: the worker processes and the run cache are the unix path (#967 item 8)
-    if(TARGET cbcaot AND TARGET ctil AND kit_c)
+    if(TARGET cbcaot AND TARGET ctil_objs AND kit_c)
         get_target_property(cc_ctil_objs ctil_objs SOURCES)
         get_target_property(cc_ctil_engines ctil_engines3 SOURCES)
         # the engines' include directories (tools/btil/src and the resolutes' common headers) serve every file
