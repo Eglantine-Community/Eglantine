@@ -635,13 +635,17 @@
 
   (defun perm-maps-by-count (expr n)
     "-> ((value . map) ...) of EXPR for each value of N (its CONST-RANGE) and the one operand they share, or
-     nil when a value gives no gather of that operand"
+     nil when a value gives no gather of that operand (from the first such value: the values after it are
+     not read)"
     (let ((operand nil))
       (multiple-value-bind (lo hi) (const-range n)
         (let ((maps (loop for v from lo to hi
                           collect (multiple-value-bind (m o) (perm-goal (simp (dag-subst v n expr :test #'equal)))
-                                    (and m (or (null operand) (equal o operand)) (setq operand o) (cons v m))))))
-          (and operand (every #'identity maps) (values maps operand))))))
+                                    (unless (and m o (or (null operand) (equal o operand)))
+                                      (return-from perm-maps-by-count nil))
+                                    (setq operand o)
+                                    (cons v m)))))
+          (and operand (values maps operand))))))
 
   (defun perm-static-plan (tiles maps n operand leaves memo)
     "-> cost and plan of OPERAND through the cheapest gather form whose controls give each map of MAPS
@@ -705,27 +709,27 @@
     "-> cost and plan of EXPR, a byte gather of one value by a map known at translation (or by a count in a
      register), as a gather form of TILES on that value; nil otherwise"
     (when (and (eq kind :v128) (consp expr) (member (car expr) '(bswap dpb logior ash ldb bit-field rotl wrap)))
-      (let ((*perm-opaque-memo* (perm-opaque-memo memo)))
-        (multiple-value-bind (map operand) (perm-goal expr)
-          ;; a map that depends on a count known at translation: one per value
-          ;; (the whole expression reads as one opaque operand otherwise)
-          (let ((n (perm-static-count expr)))
+      (let ((*perm-opaque-memo* (perm-opaque-memo memo)) (map nil) (operand nil))
+        ;; a map that depends on a count known at translation: one per value
+        ;; (the whole expression reads as one opaque operand otherwise: its own map is not read)
+        (let ((n (perm-static-count expr)))
+          (if n
+              (multiple-value-bind (maps o) (perm-maps-by-count expr n)
+                (when maps
+                  (return-from perm-cover (perm-static-plan tiles maps n o leaves memo))))
+              (multiple-value-setq (map operand) (perm-goal expr))))
+        ;; a count in a register in 0..31 (a rotate or a shift by bytes)
+        (when (or (null map) (equal map *perm-identity*))
+          (let ((n (perm-dynamic-count expr)))
             (when n
               (setq map nil operand nil)
               (multiple-value-bind (maps o) (perm-maps-by-count expr n)
                 (when maps
-                  (return-from perm-cover (perm-static-plan tiles maps n o leaves memo))))))
-          ;; a count in a register in 0..31 (a rotate or a shift by bytes)
-          (when (and (or (null map) (equal map *perm-identity*)) (perm-dynamic-count expr))
-            (setq map nil operand nil)
-            (let ((n (perm-dynamic-count expr)))
-              (multiple-value-bind (maps o) (perm-maps-by-count expr n)
-                (when maps
-                  (return-from perm-cover (perm-dynamic-plan tiles maps n o leaves memo))))))
-          (when (and map (not (equal map *perm-identity*)))
-            (multiple-value-bind (oc oplan) (cover operand :v128 leaves memo)
-              (when oc
-                (perm-best-one tiles map oplan oc (perm-cover-operand (list operand) leaves memo)))))))))
+                  (return-from perm-cover (perm-dynamic-plan tiles maps n o leaves memo)))))))
+        (when (and map (not (equal map *perm-identity*)))
+          (multiple-value-bind (oc oplan) (cover operand :v128 leaves memo)
+            (when oc
+              (perm-best-one tiles map oplan oc (perm-cover-operand (list operand) leaves memo))))))))
 
   (defvar *perm-split* nil "true while the halves of a two-value gather are covered (no split again)")
 
