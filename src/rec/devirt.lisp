@@ -585,14 +585,25 @@
                :check (getf readings :check))))))
 
   (defun dv-tri-tree (c)
-    "the code of the test C's value per word, 1 true, 0 false, 2 not known when translated (isel's STATIC-SPLIT)"
-    (labels ((walk (x)
+    "the code of the test C's value per word, 1 true, 0 false, 2 not known when translated (isel's STATIC-SPLIT). A
+     test that reads the guest's state, which isel's guest readers make pure (a form of CPU: A64's exclusive
+     monitor), or a register is not known: the fold's step has neither"
+    (labels ((state-p (x)
+               (cond ((symbolp x) (and x (string= (symbol-name x) "CPU")))
+                     ((atom x) nil)
+                     ((eq (car x) 'quote) nil)
+                     ((member (car x) '(:reg :rf :flag :slot :unknown)) t)
+                     (t (or (state-p (car x)) (state-p (cdr x))))))
+             (known-p (x) (and (isel::static-p x) (not (state-p x))))
+             (walk (x)
                (cond ((and (consp x) (eq (car x) 'if) (= (length x) 4))
                       (let ((a (walk (third x))) (b (walk (fourth x))))
-                        (if (equal a b) a `(if ,(second x) ,a ,b))))
+                        (cond ((equal a b) a)
+                              ((known-p (second x)) `(if ,(second x) ,a ,b))
+                              (t 2))))
                      ((eq x t) 1)
                      ((null x) 0)
-                     ((isel::static-p x) `(if ,x 1 0))
+                     ((known-p x) `(if ,x 1 0))
                      (t 2))))
       (walk (isel::static-split c)))))
 
