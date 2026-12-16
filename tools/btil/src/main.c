@@ -296,29 +296,56 @@ int ctil_cache_verify;
 /* The options of take_options that are no input of a kept run's key as they were given (runcache.c): the ones
  * whose value a run's output does not show (--workers: the output is the same with any count; --time and the
  * profile: on stderr after the run is kept, or with no cache), and --set, which is an input each time the Lisp
- * reads it (%SETTING), not before. Every other option is an input as it was given: an option added to
- * take_options is part of the key until it is put here */
+ * reads it (%SETTING), not before. Every other option is an input with its last value, the options in one order:
+ * an option added to take_options is part of the key until it is put here */
 static const char *const unkeyed_options[] = {"--workers", "--time", "--profile", "--profile-us", "--set", NULL};
 
-/* option A (with its value V, or NULL) into ctil_opt.keyed unless it is one of unkeyed_options */
+/* the options of the key, "OPTION TAB VALUE" each: an option given again replaces its line, as its value does */
+static char **keyed_lines;
+static int nkeyed;
+
+/* option A (with its value V, or NULL) among the key's options unless it is one of unkeyed_options */
 static void key_option(const char *a, const char *v)
 {
-	static size_t cap, n;
-	size_t need;
+	char *line;
 	int k;
 	for (k = 0; unkeyed_options[k]; k++)
 		if (!strcmp(a, unkeyed_options[k]))
 			return;
-	need = n + strlen(a) + (v ? strlen(v) : 0) + 3;
-	if (need > cap) {
-		char *more = realloc(ctil_opt.keyed, cap = need * 2);
-		if (!more) {
-			fprintf(stderr, "ctil: no memory for the option %s\n", a);
-			exit(1);
-		}
-		ctil_opt.keyed = more;
+	line = malloc(strlen(a) + (v ? strlen(v) : 0) + 3);
+	if (!line || !(keyed_lines = realloc(keyed_lines, (size_t)(nkeyed + 1) * sizeof *keyed_lines))) {
+		fprintf(stderr, "ctil: no memory for the option %s\n", a);
+		exit(1);
 	}
-	n += (size_t)sprintf(ctil_opt.keyed + n, "%s\t%s\n", a, v ? v : "");
+	sprintf(line, "%s\t%s\n", a, v ? v : "");
+	for (k = 0; k < nkeyed; k++)
+		if (!strncmp(keyed_lines[k], line, strlen(a) + 1)) {
+			free(keyed_lines[k]);
+			keyed_lines[k] = line;
+			return;
+		}
+	keyed_lines[nkeyed++] = line;
+}
+
+static int line_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+
+/* ctil_opt.keyed: the key's options in one order, whatever the order they were given in */
+static void key_options_end(void)
+{
+	size_t n = 1;
+	int k;
+	if (!nkeyed)
+		return;
+	qsort(keyed_lines, (size_t)nkeyed, sizeof *keyed_lines, line_cmp);
+	for (k = 0; k < nkeyed; k++)
+		n += strlen(keyed_lines[k]);
+	if (!(ctil_opt.keyed = malloc(n))) {
+		fputs("ctil: no memory for the options\n", stderr);
+		exit(1);
+	}
+	ctil_opt.keyed[0] = 0;
+	for (k = 0; k < nkeyed; k++)
+		strcat(ctil_opt.keyed, keyed_lines[k]);
 }
 
 const char *ctil_setting(const char *name)
@@ -396,6 +423,7 @@ static void take_options(int *argc, char **argv)
 		}
 		key_option(a, i > at ? argv[i] : NULL);
 	}
+	key_options_end();
 	argv[o] = NULL;
 	*argc = o;
 }

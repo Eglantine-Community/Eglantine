@@ -5,7 +5,9 @@
 # (c) editing one part's Lisp input invalidates only that part while the other part still hits,
 # (d) editing a header in a -I include directory invalidates both parts cleanly,
 # (e) editing a header in a folder of an -I directory (cfg.h includes sub/deep.h), which no list of headers by
-#     hand held, invalidates both parts: the compiler says each header it opened (-H), and they are the key.
+#     hand held, invalidates both parts: the compiler says each header it opened (-H), and they are the key,
+# (f) a header in no folder of the tree, the compiler or the system (another tree could not read it as its own):
+#     the parts are not kept.
 # cmake -DCTIL=<ctil> -DCTIL_OPTS=@<rsp> -DPREFIX=<prefix> "-DCC=<cc>" -DRT=<resolute>
 #       -DLOWCMP=<lowcmp.cmake> "-DCORE=<src/core files>" -DOUT=<dir> -P lowcmp_parts.cmake
 cmake_minimum_required(VERSION 3.28)
@@ -182,3 +184,15 @@ if(NOT deep EQUAL 2)
     message(FATAL_ERROR "${deep} lists of ${OUT}/cache/parts say sub/deep.h from its -I folder, not 2")
 endif()
 message("a header below an -I folder: both parts invalidated by its edit, said from the folder")
+
+# (f) A header outside every folder of the tree and of the compiler (cfg.h includes it by its path): not kept
+file(MAKE_DIRECTORY ${OUT}/loose)
+file(WRITE ${OUT}/loose/l.h "#define LOWCMP_LOOSE 0\n")
+file(WRITE ${OUT}/tree_b/inc/cfg.h "#include \"${OUT}/loose/l.h\"\n#include \"sub/deep.h\"\n"
+    "#define LOWCMP_PART_TAG (9 + LOWCMP_DEEP + LOWCMP_LOOSE)\n")
+run_lowcmp(tree_b ${OUT}/expected_4.out run_f1)
+run_lowcmp(tree_b ${OUT}/expected_4.out run_f2)
+if(run_f2 MATCHES "lowcmp part [^:]+: run-cache hit" OR NOT run_f1 MATCHES "lowcmp part alpha: not kept, [^\n]*loose/l.h is in no folder")
+    message(FATAL_ERROR "a part with a header in no folder of the tree was kept or taken:\n${run_f1}\n${run_f2}")
+endif()
+message("a header in no folder of the tree, the compiler or the system: the parts not kept")

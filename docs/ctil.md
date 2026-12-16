@@ -189,7 +189,7 @@ besides: a setting (`--set`), a file that it opens, loads or probes.
   resolutes and the prefix, and of each file its bytes and its name after the
   last `/` (the emitted C says `name:line` where a check may fail). The
   folders of the files are no input. The key also holds every option of
-  every mode as it was given (`main.c`'s `key_option`), but `--workers`,
+  every mode with its last value, in one order (`main.c`'s `key_option`), but `--workers`,
   `--time`, `--profile`, `--profile-us` (their values the output does not
   show) and `--set` (an input when the Lisp reads it): `--gc-stats`,
   `--gc-stress`, `--independent` (the C `--emit` writes), `--indep-debug`,
@@ -218,11 +218,12 @@ besides: a setting (`--set`), a file that it opens, loads or probes.
   reads the same now evaluates all the same, takes no plan search from its
   cache (`%cache-read` gives NIL, `%cache-write` writes nothing), and holds
   what it gives to the kept result: the emitted file and stdout byte for
-  byte, and what it read besides line for line. Either one that differs
-  stops ctil (exit 1) with both named, this run's bytes in
-  `DIR/<kept>.differs`: an input of the run is not in its key, a false
-  green. A run with no kept run of its inputs exits 3 before it evaluates
-  anything. It keeps nothing. `tools/ci/cache-verify.py` starts a few kept
+  byte (stderr is not held, as between two kept runs), and what it read
+  besides line for line. Either one that differs stops ctil (exit 1) with
+  both named, this run's bytes in `DIR/<kept>.differs`: an input of the run
+  is not in its key, a false green. A run with no kept run of its inputs
+  exits 3 before it evaluates anything, and one whose inputs changed while
+  it ran (another tree's checkout) exits 3 at its end. It keeps nothing. `tools/ci/cache-verify.py` starts a few kept
   runs again this way, from their `cmd` lines (`ci_cache_verify`, docs/tests.md).
 * What a run reads that is in neither, and why it cannot change the bytes:
   * `ctil --workers`: the plans are the same with any count (`isel_workers`),

@@ -197,6 +197,13 @@ foreach(o "--independent;serial" "--indep-debug" "--plan-debug")
 endforeach()
 run(r OPTS --independent serial ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
 check("--independent serial again" r TAKEN NO quiet)
+# ... with its last value, in one order: an option given again, or the options in another order, is the same key
+run(r OPTS --independent all --independent serial ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
+check("--independent all, then serial" r TAKEN NO quiet)
+run(r OPTS --indep-debug --plan-debug ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
+check("--indep-debug --plan-debug" r KEPT YES quiet)
+run(r OPTS --plan-debug --indep-debug ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
+check("--plan-debug --indep-debug" r TAKEN NO quiet)
 
 file(WRITE ${OUT}/data.txt "one\n")
 run(one ARGS --eval ${OUT}/open.lisp)

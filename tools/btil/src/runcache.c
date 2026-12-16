@@ -22,17 +22,19 @@
  * Two runs with the same inputs give the same bytes: a result that differs from the one kept under its
  * name (the file, or stdout) is an error that names both.
  *
- * The options in the key are those main.c's take_options keeps as they were given (ctil_opt.keyed): every option
- * but the ones whose values the output does not show, so an option added there is in the key by itself. Each
+ * The options in the key are those main.c's take_options keeps (ctil_opt.keyed: each with its last value, in one
+ * order): every option but the ones whose values the output does not show, so an option added there is in the
+ * key by itself. Each
  * run of a list ends with how it was started, to run it again: "cmd TAB us TAB N" (its microseconds), "cmd TAB
  * search TAB N" (the plan searches it took from their cache, %CACHE-READ), "cmd TAB cwd TAB PATH" and a "cmd TAB
  * arg TAB A" line for each argument, @FILEs read (none when one holds a newline). They are no input.
  *
  * --cache-verify: a run whose key has a kept run that reads the same now is run again all the same, with no plan
  * search taken from its cache, and what it gives is held to the kept result: the emitted file and stdout byte
- * for byte, and what it read besides line for line. Either one that differs is an error that names both (this
- * run's bytes in <result>.differs): an input the run reads is not in its key. A run with no kept run to hold it
- * to exits 3 before it evaluates anything. Such a run keeps nothing.
+ * for byte (stderr is not held, as between two kept runs), and what it read besides line for line. Either one that
+ * differs is an error that names both (this run's bytes in <result>.differs): an input the run reads is not in its
+ * key. A run with no kept run to hold it to exits 3 before it evaluates anything, and one whose inputs changed
+ * while it ran (another tree's checkout) exits 3 at its end. Such a run keeps nothing.
  *
  * Of the path of a file ctil was started with, only the name after the last '/' or '\' is an input (the
  * emitted C says "name:line" where a check may fail), with its bytes: a tree elsewhere whose files hold the
@@ -952,7 +954,7 @@ int runcache_take(const char *dir, long max_mib, const char *mode, const char *o
 	add_bytes(&s, mode, strlen(mode));
 	add_bytes(&s, resolutes, strlen(resolutes));
 	add_bytes(&s, prefix, strlen(prefix));
-	/* the options a run's output may show, as they were given (main.c's key_option: --gc-stats, --gc-stress,
+	/* the options a run's output may show, with their last values (main.c's key_option: --gc-stats, --gc-stress,
 	 * --independent, --indep-debug, --plan-debug and any option added later); --workers is none, the output is the
 	 * same with any count. The --set values are keyed by the Lisp's reads of them (%SETTING: ctil_note_setting) */
 	add_bytes(&s, ctil_opt.keyed ? ctil_opt.keyed : "", ctil_opt.keyed ? strlen(ctil_opt.keyed) : 0);
@@ -1194,8 +1196,43 @@ static char *notes_text(const note *v, long n)
 	return t;
 }
 
+/* --cache-verify: the first input of the kept run's list (LIST) that reads another way now than the list says, into
+ * OUT: 1, else 0. The run began when each read as the list says (runcache_take): one that reads otherwise now
+ * changed while the run ran */
+static int input_moved(const char *list, char *out, size_t cap)
+{
+	const char *p = list;
+	while (*p) {
+		const char *nl = strchr(p, '\n'), *e = nl ? nl : p + strlen(p), *t1 = memchr(p, '\t', (size_t)(e - p)),
+			   *t2 = t1 ? memchr(t1 + 1, '\t', (size_t)(e - t1 - 1)) : NULL;
+		if (t2 && strncmp(p, "cmd\t", 4)) {
+			char kind[64], state[65], name[CTIL_LISP_PATH_MAX];
+			if ((size_t)(t1 - p) < sizeof kind && (size_t)(t2 - t1 - 1) < sizeof state &&
+			    (size_t)(e - t2 - 1) < sizeof name) {
+				memcpy(kind, p, (size_t)(t1 - p));
+				kind[t1 - p] = 0;
+				memcpy(state, t1 + 1, (size_t)(t2 - t1 - 1));
+				state[t2 - t1 - 1] = 0;
+				memcpy(name, t2 + 1, (size_t)(e - t2 - 1));
+				name[e - t2 - 1] = 0;
+				{
+					char now[65];
+					state_now(kind, name, now);
+					if (strcmp(now, state)) {
+						snprintf(out, cap, "%s %s", kind, name);
+						return 1;
+					}
+				}
+			}
+		}
+		p = nl ? nl + 1 : e;
+	}
+	return 0;
+}
+
 /* --cache-verify: this run (its result NAME: EMITTED, NO bytes of the file, SOUT, NS of stdout; V, N what it
- * read besides) held to the kept result rc.verify_name. The same: said on stderr. Another: an error that names
+ * read besides) held to the kept result rc.verify_name. An input of the kept run that changed while this run ran
+ * (another tree's checkout) leaves nothing to verify (exit 3). The same: said on stderr. Another: an error that names
  * the kept result and this run's bytes (<kept>.differs), or an input one read and the other did not */
 static void verify_end(const char *name, const unsigned char *emitted, size_t no, const unsigned char *sout,
 		       size_t ns, const note *v, long n)
@@ -1212,6 +1249,11 @@ static void verify_end(const char *name, const unsigned char *emitted, size_t no
 		exit(3);
 	}
 	run_parts(kept, k, nk, &ko, &at, &ks, &ke);
+	if (rc.verify_notes && input_moved(rc.verify_notes, line, sizeof line)) {
+		say("ctil: --cache-verify: %s reads another way than when this run began: it changed while the run ran, "
+		    "nothing to verify%s\n", line, "");
+		exit(3);
+	}
 	if ((ko >= 0) != (rc.out != NULL) || (ko >= 0 && ((size_t)ko != no || memcmp(k + at, emitted, no))) ||
 	    ks != ns || memcmp(k + at + (ko < 0 ? 0 : (size_t)ko), sout, ns)) {
 		char *mine = path_of(rc.dir, rc.verify_name, ".differs");
@@ -1262,6 +1304,14 @@ void runcache_keep(void)
 	}
 	ctil_sha_end(&rc.loaded, now);
 	if (memcmp(now, rc.key, 32)) {
+		if (ctil_cache_verify) { /* another tree's checkout, say: no fault of the kept run's */
+			close_saved_fds();
+			drop_tmp();
+			rc.on = 0;
+			say("ctil: --cache-verify: a file ctil was started with changed while it ran: nothing to verify%s%s\n",
+			    "", "");
+			exit(3);
+		}
 		unkept("a file ctil was started with changed while it ran, or was loaded another number of times%s", "");
 		return;
 	}

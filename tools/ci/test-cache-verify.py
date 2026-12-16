@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/ci/cache-verify.py and ctil --cache-verify on a throwaway run cache (test ci_cache_verify_selftest): a run
 kept, then verified; its result changed by hand, then found different; an input its key's list forgot (a false
-green: the next run takes the stale result), then found different; a run whose file is gone, nothing to verify;
+green: the next run takes the stale result), then found different; an input that changes while the check runs,
+a run whose file is gone, nothing to verify;
 --cache-verify without --cache, refused. Prints OK, or each case that differs.
 
   test-cache-verify.py CTIL"""
-import os, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True  # the source tree stays as it is
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -100,10 +101,25 @@ def main():
         case('ctil --cache-verify names the kept result and this run\'s bytes', rc, out + err, 1,
              'read two', '.differs this run\'s')
 
+        # an input that changes while the check runs (another tree's checkout): nothing to verify, not a difference
+        slow = os.path.join(work, 'slow.lisp')
+        write(slow, '(let ((s (%%open "%s" nil nil))) (format t "read ~A~%%" (read-line s)) (close s))\n'
+                    '(let ((end (+ (get-internal-real-time) 1500000))) (loop while (< (get-internal-real-time) end)))\n'
+              % data)
+        rc, out, err = ctil(exe, work, '--eval', '--cache', cache, 'slow.lisp')
+        case('the slow run kept', rc, out + err, 0, 'read two', 'this run is kept in the run cache')
+        p = subprocess.Popen([exe, '--eval', '--cache', cache, '--cache-verify', 'slow.lisp'], cwd=work,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(0.7)
+        write(data, 'three\n')
+        out, err = p.communicate()
+        case('an input changed while the check ran', p.returncode, out + err, 3, 'nothing to verify',
+             absent=('other bytes', 'other inputs'))
+
         # nothing to verify: a run whose file is gone, a key with no kept run; --cache-verify with no --cache
         os.remove(os.path.join(work, 'a.lisp'))
         rc, out = tool(exe, cache)
-        case('a run whose file is gone', rc, out, 0, '0 verified, 0 differ, 1 with nothing to verify')
+        case('a run whose file is gone', rc, out, 0, '0 verified, 0 differ, 2 with nothing to verify')
         write(os.path.join(work, 'b.lisp'), '(format t "b~%")\n')
         rc, out, err = ctil(exe, work, '--eval', '--cache', cache, '--cache-verify', 'b.lisp')
         case('a key with no kept run', rc, out + err, 3, 'nothing to verify', absent=('b\n',))

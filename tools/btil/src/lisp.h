@@ -655,8 +655,8 @@ struct ctil_opts {
 	int nsets;               /* --set NAME=VALUE: the settings the Lisp reads with %SETTING */
 	const char *set_name[CTIL_SETS_MAX], *set_value[CTIL_SETS_MAX];
 	size_t set_name_len[CTIL_SETS_MAX];
-	char *keyed;             /* the options a kept run's key holds as they were given, "OPTION TAB VALUE\n" each
-				  * (main.c's unkeyed_options are not), or NULL */
+	char *keyed;             /* the options a kept run's key holds, "OPTION TAB VALUE\n" each, sorted, the last
+				  * value of an option given again (main.c's unkeyed_options are not), or NULL */
 };
 extern struct ctil_opts ctil_opt;
 /* --cache-verify (main.c): a kept run is run again and held to this run; the plan-search cache is not read nor
