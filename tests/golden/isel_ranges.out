@@ -39,6 +39,10 @@ the same where (< k 32) holds: ((C BIT-FIELD WORD 20 6))
 (ldb (byte 4 0) c) there: :FAIL
 the same where it does not: :FAIL
 an (ldb (byte 5 0) x) is matched as written: ((C . X))
+unify (logand c 31) (wrap 5 (- y)): ((C - Y))
+unify (logand c 31) (wrap 6 (- y)): :FAIL
+c's modular width in (ash d (- (logand c 31))): 5
+c's modular width in (ash d (- c)): NIL
 range of (1- (ash 1 sh)), sh a 5-bit field: (0 2147483647)
 range of (lognot 15): (-16 -16)
 field immediate esize: range (0 64), by its forms (NIL)
@@ -50,7 +54,7 @@ field immediate (floor 64 (logand imms 3)): range (0 64), by its forms (NIL)
 field immediate (+ (wrap 64 (:reg 1)) (ones imms)): range (0 27670116110564327422), by its forms (0 27670116110564327422)
 field immediate (logand word (ones imms)), word 32 bits: range (0 4294967295), by its forms (0 4294967295)
 x or wmask against x or (wrap 64 wmask): (:PROVED)
-rotate (rotr 32 (:reg 1) immr): ((rotr 32 (:reg 1) (logand immr 31)))
-rotate (rotl 64 (:reg 1) immr): nil
-rotate (rotr 32 (:reg 1) sh): nil
+rotate (rotr 32 (:reg 1) immr): ((rotr 32 (:reg 1) (wrap 5 immr)) (rotr 32 (:reg 1) (logand immr 31)))
+rotate (rotl 64 (:reg 1) immr): ((rotl 64 (wrap 64 (:reg 1)) immr) (rotl 64 (:reg 1) (wrap 6 immr)))
+rotate (rotr 32 (:reg 1) sh): ((rotr 32 (:reg 1) (wrap 5 sh)))
 [exit 0]
