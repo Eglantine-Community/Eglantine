@@ -1,6 +1,6 @@
-r3000a -> a64: 64 of 115 instructions with a proved plan (88 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 51 refused
+r3000a -> a64: 66 of 115 instructions with a proved plan (90 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 49 refused
   8 no case: a write it cannot take: (:EFFECT ISA.MIPS::GTE-NC): ncs nct nccs ncct ncds ncdt cc cdp
-  7 no covering: the host's tiles cover none of its cases: add addi sub div divu rfe c0
+  5 no covering: the host's tiles cover none of its cases: add addi sub div divu
   4 no case: a write it cannot take: (:EFFECT RAISE): syscall break bc0f bc0t
   4 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE32): sw swl swr swc2
   3 no case: a write it cannot take: (:EFFECT ISA.MIPS:GTE-WRITE): mtc2 ctc2 lwc2
@@ -22,5 +22,5 @@ r3000a -> a64: 64 of 115 instructions with a proved plan (88 variants), 0 of the
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE16): sh
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-WRITE8): sb
   1 no case: a write it cannot take: (:EFFECT ISA.MIPS:MIPS-BUS-READ32): lw
-with a plan: addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu mult multu mfhi mflo mthi mtlo beq bne blez bgtz bltz bgez bltzal bgezal j jal jr jalr mfc0 mtc0 lwc0 swc0 mfc1 mtc1 cfc1 ctc1 bc1f bc1t lwc1 swc1 c1 mfc3 mtc3 cfc3 ctc3 bc3f bc3t lwc3 swc3 c3 bc2f bc2t c2
+with a plan: addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu mult multu mfhi mflo mthi mtlo beq bne blez bgtz bltz bgez bltzal bgezal j jal jr jalr mfc0 mtc0 rfe c0 lwc0 swc0 mfc1 mtc1 cfc1 ctc1 bc1f bc1t lwc1 swc1 c1 mfc3 mtc3 cfc3 ctc3 bc3f bc3t lwc3 swc3 c3 bc2f bc2t c2
 [exit 0]
