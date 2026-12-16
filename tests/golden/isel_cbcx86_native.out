@@ -1,3 +1,6 @@
+cbc -> x86-64: 160 of 165 instructions with a proved plan (160 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 5 refused
+  4 no case: a value symexec cannot follow: (:EFFECT WMEM-WRITE): cas8 cas16 cas32 cas64
+  1 no case: a write it cannot take: (:EFFECT RAISE): halt
 x86 tiles: 1936 (cost model x86v4)
 add8 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%2 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RB)) (%3 ISA.X86::ADD.R/M64.R64 %1 %2) (%4 ISA.X86::MOVZX.R32.R/M8 %3) verified 64/64
 add16 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%2 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RB)) (%3 ISA.X86::ADD.R/M64.R64 %1 %2) (%4 ISA.X86::MOVZX.R32.R/M16 %3) verified 64/64
@@ -41,15 +44,15 @@ xor32 [252] (:GPR ISA.CBC::RD): (%1 ISA.X86::XOR.R/M32.R32 (:REG ISA.CBC::RA) (:
 xor64 [252] (:GPR ISA.CBC::RD): (%1 ISA.X86::XOR.R/M64.R64 (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 shl8 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 7) (%3 ISA.X86::SHLX.R64A.R/M64.R64B %1 %2) (%4 ISA.X86::MOVZX.R32.R/M8 %3) verified 64/64
 shl16 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 15) (%3 ISA.X86::SHLX.R64A.R/M64.R64B %1 %2) (%4 ISA.X86::MOVZX.R32.R/M16 %3) verified 64/64
-shl32 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 31) (%3 ISA.X86::SHLX.R64A.R/M64.R64B %1 %2) (%4 ISA.X86::MOV.R/M32.R32 %3) verified 64/64
+shl32 [504] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 ISA.X86::SHLX.R32A.R/M32.R32B %1 (:REG ISA.CBC::RB)) verified 64/64
 shl64 [502] (:GPR ISA.CBC::RD): (%1 ISA.X86::SHLX.R64A.R/M64.R64B (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
-shru8 [755] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 7) (%3 ISA.X86::SHRX.R64A.R/M64.R64B %1 %2) verified 64/64
-shru16 [755] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 15) (%3 ISA.X86::SHRX.R64A.R/M64.R64B %1 %2) verified 64/64
-shru32 [755] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOV.R/M32.R32 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 31) (%3 ISA.X86::SHRX.R64A.R/M64.R64B %1 %2) verified 64/64
+shru8 [755] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M8 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 7) (%3 ISA.X86::SHRX.R32A.R/M32.R32B %1 %2) verified 64/64
+shru16 [755] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVZX.R32.R/M16 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 15) (%3 ISA.X86::SHRX.R32A.R/M32.R32B %1 %2) verified 64/64
+shru32 [502] (:GPR ISA.CBC::RD): (%1 ISA.X86::SHRX.R32A.R/M32.R32B (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 shru64 [502] (:GPR ISA.CBC::RD): (%1 ISA.X86::SHRX.R64A.R/M64.R64B (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 shrs8 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVSX.R64.R/M8 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 7) (%3 ISA.X86::SARX.R64A.R/M64.R64B %1 %2) (%4 ISA.X86::MOVZX.R32.R/M8 %3) verified 64/64
 shrs16 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVSX.R64.R/M16 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 15) (%3 ISA.X86::SARX.R64A.R/M64.R64B %1 %2) (%4 ISA.X86::MOVZX.R32.R/M16 %3) verified 64/64
-shrs32 [1007] (:GPR ISA.CBC::RD): (%1 ISA.X86::MOVSXD.R64.R/M32 (:REG ISA.CBC::RA)) (%2 ISA.X86::AND.R/M64.IMM8 (:REG ISA.CBC::RB) 31) (%3 ISA.X86::SARX.R64A.R/M64.R64B %1 %2) (%4 ISA.X86::MOV.R/M32.R32 %3) verified 64/64
+shrs32 [502] (:GPR ISA.CBC::RD): (%1 ISA.X86::SARX.R32A.R/M32.R32B (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 shrs64 [502] (:GPR ISA.CBC::RD): (%1 ISA.X86::SARX.R64A.R/M64.R64B (:REG ISA.CBC::RA) (:REG ISA.CBC::RB)) verified 64/64
 eq8 [1006] (:GPR ISA.CBC::RD): (%1 (:CC ISA.X86::CMP.R/M8.R8 ISA.X86::CMOVE.R64.R/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 1 0) verified 64/64
 eq16 [1006] (:GPR ISA.CBC::RD): (%1 (:CC ISA.X86::CMP.R/M16.R16 ISA.X86::CMOVE.R64.R/M64) (:REG ISA.CBC::RA) (:REG ISA.CBC::RB) 1 0) verified 64/64
@@ -257,6 +260,135 @@ cbc sys 2905631750: the reference answers only write, getpid, map, unmap, arg an
 cbc sys 2778697508: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
 cbc sys 2778697508: the reference answers only write, getpid, map, unmap, arg and env: -ENOSYS
  verified 64/64
+hcall [5773] (:CALL-ARG ISA.CBC::CBC-HCALL 0 32): (:LEAF ISA.CBC::IMM) (:CALL ISA.CBC::CBC-HCALL): (:CALL ISA.CBC::CBC-HCALL) (:GPR 0): (:LEAF (:CALL-RESULT ISA.CBC::CBC-HCALL 64))cbc hcall 1686411219: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1686411219: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 824952697: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 824952697: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1574903823: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1574903823: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1101471509: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1101471509: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 332373515: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 332373515: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 38023793: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 38023793: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 248221127: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 248221127: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1870257549: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1870257549: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1483877187: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1483877187: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 617528425: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 617528425: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 977826431: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 977826431: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 787819269: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 787819269: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 439689083: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 439689083: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 27739489: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 27739489: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1891413559: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1891413559: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1833101181: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1833101181: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 352148147: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 352148147: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 807775577: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 807775577: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1516970223: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1516970223: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 2143875829: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 2143875829: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1011596523: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1011596523: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 631100497: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 631100497: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 317893287: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 317893287: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 195636589: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 195636589: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 247277091: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 247277091: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1423940169: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1423940169: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1959668575: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1959668575: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1564571365: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1564571365: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1502246491: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1502246491: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1035394881: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1035394881: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1423213335: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1423213335: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 799780701: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 799780701: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1812499859: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1812499859: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1818985273: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1818985273: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 767070671: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 767070671: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1681766101: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1681766101: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 992496587: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 992496587: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1765893681: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1765893681: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 998848391: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 998848391: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 705260877: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 705260877: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1962316035: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1962316035: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 402155561: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 402155561: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 120673343: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 120673343: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 358396613: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 358396613: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 68959547: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 68959547: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 122448161: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 122448161: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1643628535: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1643628535: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 658597693: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 658597693: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 56504435: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 56504435: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 812992793: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 812992793: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1358918319: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1358918319: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1157458613: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1157458613: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 555567787: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 555567787: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 648472593: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 648472593: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1757885543: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1757885543: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 529702189: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 529702189: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1926654947: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1926654947: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 915482121: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 915482121: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 413789471: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 413789471: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 188669605: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 188669605: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 950170651: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 950170651: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1977606913: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1977606913: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1717468375: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1717468375: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1190924061: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+cbc hcall 1190924061: this machine calls no host function (an ahead-of-time object does): -ENOSYS
+ verified 64/64
 lda8 [508] (:GPR ISA.CBC::RD): (%1 (:SMEM ISA.X86::MOVZX.R32.R/M8) (:REG ISA.CBC::RA) :WIDE) verified 64/64
 lda16 [508] (:GPR ISA.CBC::RD): (%1 (:SMEM ISA.X86::MOVZX.R32.R/M16) (:REG ISA.CBC::RA) :WIDE) verified 64/64
 lda32 [508] (:GPR ISA.CBC::RD): (%1 (:SMEM ISA.X86::MOV.R32.R/M32) (:REG ISA.CBC::RA) :WIDE) verified 64/64
@@ -286,8 +418,8 @@ amoxchg16 [1510] (:STORE): (%2 (:SMEM ISA.X86::MOV.R/M16.R16) (:REG ISA.CBC::RB)
 amoxchg32 [1510] (:STORE): (%2 (:SMEM ISA.X86::MOV.R/M32.R32) (:REG ISA.CBC::RB) (:REG ISA.CBC::RA) :WIDE) (:GPR ISA.CBC::RD): (%1 (:SMEM ISA.X86::MOV.R32.R/M32) (:REG ISA.CBC::RA) :WIDE) verified 64/64
 amoxchg64 [1510] (:STORE): (%2 (:SMEM ISA.X86::MOV.R/M64.R64) (:REG ISA.CBC::RB) (:REG ISA.CBC::RA) :WIDE) (:GPR ISA.CBC::RD): (%1 (:SMEM ISA.X86::MOV.R64.R/M64) (:REG ISA.CBC::RA) :WIDE) verified 64/64
 fence [0] verified 64/64
-cbc: 165 instructions, 159 with native code
-not native: halt cas8 cas16 cas32 cas64 hcall
+cbc: 160 instructions, 160 with native code
+not native:
 add8: proved
 add16: proved
 add32: proved
@@ -418,6 +550,7 @@ ftoi64: proved
 ftou32: proved
 ftou64: proved
 sys: proved
+hcall: proved
 lda8: proved
 lda16: proved
 lda32: proved
@@ -447,6 +580,6 @@ amoxchg16: proved
 amoxchg32: proved
 amoxchg64: proved
 fence: proved
-cbc -> x86-64: 159 coverings, 159 proved, 0 refuted, 0 unknown, 0 unsupported
+cbc -> x86-64: 160 coverings, 160 proved, 0 refuted, 0 unknown, 0 unsupported
 cbc -> x86-64: 0 proved only under the variant's register numbers
 [exit 0]
