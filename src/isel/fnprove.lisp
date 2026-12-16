@@ -44,7 +44,7 @@
 ;;;; The loop. A branch back to an earlier word H, from the word B, with no
 ;;;; other branch in H .. B, is a loop; the meaning declares it:
 ;;;;
-;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X)
+;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N])
 ;;;;
 ;;;; REG an ABI register name, E its value at H after K passes (K a variable),
 ;;;; the stores one pass makes, and X: the pass K is the last when X holds.
@@ -59,6 +59,15 @@
 ;;;; one of its conditions; the meaning's results may name K. A loop that
 ;;;; both reads and stores memory is refused: each pass's reads would have to
 ;;;; be apart from the earlier passes' stores (not yet).
+;;;;
+;;;; Termination. These rows prove partial correctness: where the loop ends,
+;;;; it ends as the meaning says, but a loop that never ends is not refuted
+;;;; (it would hang where a replacement returns). A counted loop declares
+;;;; :passes N, an expression over the arguments, and three rows prove that
+;;;; it ends after exactly N passes: N is not 0, X(N - 1) holds, and no X(K)
+;;;; holds for K below N - 1. A loop whose end depends on memory (a string's
+;;;; length) has no such N: its meaning names the same end (the first K with
+;;;; X(K)), and its proof stays partial.
 ;;;;
 ;;;;   (fn-prove ISA ABI WORDS MEANING :decode DECODE [:org ORG])
 ;;;;     -> (values VERDICT ROWS)
@@ -492,6 +501,16 @@
                          (push (list "loop goes on unless its exit holds"
                                      (prove (list 'b2i cont) (list 'b2i (list 'not (at-k (getf loop-spec :exit) pass))) conds))
                                rows)
+                         ;; termination: the loop runs N passes, its exit at N - 1 and at none before
+                         (let ((nn (getf loop-spec :passes)))
+                           (when nn
+                             (let* ((nn (at-k nn pass)) (last (list 'wrap 64 (list '- nn 1)))
+                                    (x (getf loop-spec :exit)))
+                               (push (list "loop runs at least once" (prove (list 'b2i (list '/= nn 0)) 1 conds)) rows)
+                               (push (list "loop ends at pass N - 1" (prove (list 'b2i (at-k x last)) 1 conds)) rows)
+                               (push (list "loop ends at no pass before N - 1"
+                                           (prove (list 'b2i (list 'or (list '>= pass last) (list 'not (at-k x pass)))) 1 conds))
+                                     rows))))
                          ;; after the loop: the pass K the last, the :at registers at K + 1
                          (values (append (mapcar (lambda (a) (cons (car a) (at-k (cdr a) k1))) at)
                                          (remove-if (lambda (x) (assoc (car x) at)) r2))

@@ -8,8 +8,9 @@
 ;;;; subtract declared as an add, and a function that changes the callee-saved x19, are refuted with their
 ;;;; counterexamples; a call and a read after a store are refused. Branches: a CBZ is two paths, refuted against
 ;;;; "a + 1" (x0 = 0) and proved against what it does. Loops, by induction on the passes: a byte fill behind its
-;;;; CBZ guard and a string's length are proved; the fill declared to stop one pass late is refuted (the pass
-;;;; where the code leaves and the meaning goes on); the fill whose :at leaves out the count x2 (carried from
+;;;; CBZ guard, n passes exactly (:passes, so it ends), and a string's length are proved; the fill declared
+;;;; to run n + 1 passes is refuted (its exit is at pass n - 1), and so is the fill declared to stop one pass
+;;;; late (the pass where the code leaves and the meaning goes on); the fill whose :at leaves out the count x2 (carried from
 ;;;; pass to pass), a read after the fill's loop, and a byte copy, which reads and stores in its loop, are
 ;;;; refused. Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
 ;;;; none stopping the run: ctil's integers at transpile time are 1024-bit two's complement (a result past
@@ -53,7 +54,12 @@
      (:args (dst v n) :results ()
       :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
              :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
-             :exit (= (wrap 64 (- n k 1)) 0))))
+             :exit (= (wrap 64 (- n k 1)) 0) :passes n)))
+    ("memset declared to run n + 1 passes" (#xb4000082 #x38001401 #xf1000442 #x54ffffc1 #xd65f03c0)
+     (:args (dst v n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
+             :exit (= (wrap 64 (- n k 1)) 0) :passes (wrap 64 (+ n 1)))))
     ("strlen: mov x1, x0; 1: ldrb w2, [x1], #1; cbnz w2, 1b; sub x0, x1, x0; sub x0, x0, #1; ret"
      (#xaa0003e1 #x38401422 #x35ffffe2 #xcb000020 #xd1000400 #xd65f03c0)
      (:args (s) :results ((wrap 64 k))
