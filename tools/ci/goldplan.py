@@ -8,8 +8,10 @@ WANT is the checked-in golden file, GOT what the test printed. Every line that m
 
   fails   lost     a plan, a variant of a plan or a proof that WANT has and GOT has not (an instruction that leaves
                    an auto pair's "with a plan:" list or joins a "not covered:" list, a priced record gone, a proved
-                   line no longer proved, a count of plans or proofs that went down)
-          dearer   a priced record or variant (`name [price]`, `...: cost N`, `bytes addr N hash`) whose price went up
+                   line no longer proved, a count of plans or proofs that went down, `N of M instructions covered`
+                   too)
+          dearer   a priced record or variant (`name [price]`, `...: cost N`, `bytes addr N hash`, an e-graph's
+                   `cheaper: name A < B, proved` priced A) whose price went up
           refuted  a proof refuted that was not (a claim marked "(false" or "(not proved" is expected to be refuted)
           crash    the exit status changed
           timeout  a new line that says "timed out" (machine-local: run the test again on an unloaded machine)
@@ -33,6 +35,9 @@ NATIVE = re.compile(r'^(\S+): (\d+) instructions, (\d+) with native code')
 COVERED = re.compile(r'^(.*?), (\d+) covered$')
 SAMPLED = re.compile(r'(\d+) variants, (\d+) fail a sample')
 PRICE = re.compile(r'^(\S.*?)=(\d+|NIL)$')
+# the e-graph's plan cheaper than the tree cover's (isel_egraph): priced by the e-graph's, A; the tree's, B, may move
+EGRAPH = re.compile(r'^(cheaper: \S+) (\d+) < \d+, proved$')
+INSNS_COVERED = re.compile(r'^(.*?): (\d+) of (\d+) instructions covered$')
 TIMEOUT = re.compile(r'timed out', re.I)
 # the lists of the instructions with no plan
 NOT_PLANNED = ('not covered:', 'not native:')
@@ -42,6 +47,11 @@ INFO = (re.compile(r'^\S+ tiles: \d+'), re.compile(r'^lane tiles of \d+ bits: \d
 FAILS = ('lost', 'dearer', 'refuted', 'crash', 'timeout', 'other')
 PASSES = ('cheaper', 'gained', 'equal')
 EXPECTED_FALSE = ('(false', '(not proved')
+
+
+def priced(line):
+    """the match of LINE as a priced record (group 1 its name, group 2 its price), or None"""
+    return RECORD.match(line) or COST.match(line) or PRICE.match(line) or EGRAPH.match(line)
 
 
 def section(line):
@@ -73,7 +83,7 @@ def records(lines):
     """(section, name) -> [(variant, price), ...] of the priced records, in order; a NIL price as None"""
     out, head = {}, ''
     for l in lines:
-        m = RECORD.match(l) or COST.match(l) or PRICE.match(l)
+        m = priced(l)
         if m:
             p = None if m.group(2) == 'NIL' else int(m.group(2))
             out.setdefault((head, m.group(1)), []).append((variant(l, m), p))
@@ -109,7 +119,7 @@ def names_after(lines, head):
 def statuses(lines):
     out = {}
     for l in lines:
-        if RECORD.match(l) or COST.match(l) or PRICE.match(l):
+        if priced(l):
             continue
         m = STATUS.match(l)
         if m:
@@ -174,6 +184,7 @@ def classify(want, got):
     # the counts of plans and proofs
     for rx, groups, what in ((COUNTS, (2,), 'proved'), (COUNTS, (3,), 'refuted'), (AUTO, (2,), 'planned'),
                              (NATIVE, (3,), 'with native code'), (COVERED, (2,), 'covered'),
+                             (INSNS_COVERED, (2,), 'instructions covered'),
                              (SAMPLED, (1,), 'variants'), (SAMPLED, (2,), 'fail a sample')):
         a, b = counted(wl, rx, groups), counted(gl, rx, groups)
         for k in sorted(set(a) & set(b)):
@@ -193,7 +204,7 @@ def classify(want, got):
     wr, gr = records(wl), records(gl)
     moved_keys = set()
     for l in gone + new:
-        m = RECORD.match(l) or COST.match(l) or PRICE.match(l)
+        m = priced(l)
         if m:
             read.add(l)
     for key in set(wr) | set(gr):
@@ -224,9 +235,9 @@ def classify(want, got):
                     k = i - 1
                     while k >= 0 and lines[k][:1].isspace():
                         k -= 1
-                    if k >= 0 and (RECORD.match(lines[k]) or COST.match(lines[k]) or PRICE.match(lines[k])):
+                    if k >= 0 and priced(lines[k]):
                         read.add(lines[i])
-    moved_names = {(RECORD.match(l) or COST.match(l) or PRICE.match(l)).group(1) for l in gone + new if RECORD.match(l) or COST.match(l) or PRICE.match(l)}
+    moved_names = {priced(l).group(1) for l in gone + new if priced(l)}
     for key in sorted(set(wr) & set(gr)):
         if key not in moved_keys and key[1] in moved_names:
             r['equal'].append('%s [%s]: another plan, the same price'
@@ -266,7 +277,7 @@ def classify(want, got):
             r['equal'].append(line)
     for l in gone + new:
         m = STATUS.match(l)
-        if m and not (RECORD.match(l) or COST.match(l) or PRICE.match(l)):
+        if m and not priced(l):
             read.add(l)
 
     # what only counts the host's tiles or lists the forms used

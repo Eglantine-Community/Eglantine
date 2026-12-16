@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The one-sided plan golden files (tools/ci/goldplan.py, tests/goldcmp.cmake; test ci_goldplan): fake golden pairs,
 each through goldplan.py and through goldcmp.cmake's GOLDEN_CHECK in cmake -P. A cheaper, equal or gained plan
-passes and keeps the .got; a dearer or lost plan, a refuted proof, a changed exit status, a timed-out line or a line
-goldplan cannot read fails; a golden file that is not a plan's (lower_*) is compared exactly; -DACCEPT=ON writes
-the file as before. Prints OK, or each case that differs.
+passes and keeps the .got (an e-graph's plan cheaper than the tree cover's is priced by its own price, a count of
+instructions covered by its count); a dearer or lost plan, a refuted proof, a changed exit status, a timed-out line
+or a line goldplan cannot read fails; a golden file that is not a plan's (lower_*) is compared exactly; -DACCEPT=ON
+writes the file as before. Prints OK, or each case that differs.
 
   test-goldplan.py CMAKE"""
 import os
@@ -30,6 +31,9 @@ slw: proved
 a + b = b + a (64): proved
 the clamp (false): refuted ((X . 1))
 ppu -> x86-64: 2 coverings, 2 proved, 0 refuted, 0 unknown, 0 unsupported
+ppu -> x86-64 in a PS3 build: 191 of 194 instructions covered
+rlwinm tiled over its classes: cost 755, forms rol.r/m32.imm8 and.r/m64.r64
+cheaper: subf 4778 < 5030, proved
 [exit 0]
 """
 
@@ -67,6 +71,20 @@ CASES = [
     ('a line it cannot read', BASE.replace('x86 tiles: 3106 (cost model x86v4)\n',
                                            'x86 tiles: 3106 (cost model x86v4)\nsomething new\n'), 1, ['other']),
     ('the host\'s tile count', BASE.replace('x86 tiles: 3106', 'x86 tiles: 3110'), 0, ['pass']),
+    ('more instructions covered', BASE.replace('191 of 194', '192 of 194'), 0,
+     ['gained', 'instructions covered 191 -> 192']),
+    ('fewer instructions covered', BASE.replace('191 of 194', '190 of 194'), 1,
+     ['lost', 'instructions covered 191 -> 190']),
+    ('a cost line cheaper', BASE.replace('cost 755, forms rol.r/m32.imm8 and.r/m64.r64',
+                                         'cost 504, forms rol.r/m32.imm8 and.r/m32.imm32'), 0,
+     ['cheaper', '[755] -> [504]']),
+    ('the e-graph\'s plan cheaper', BASE.replace('subf 4778 < 5030', 'subf 4500 < 5030'), 0,
+     ['cheaper', 'cheaper: subf [4778] -> [4500]']),
+    ('the tree cover cheaper, the e-graph\'s plan the same', BASE.replace('subf 4778 < 5030', 'subf 4778 < 4900'), 0,
+     ['equal']),
+    ('the e-graph\'s plan dearer', BASE.replace('subf 4778 < 5030', 'subf 4900 < 5030'), 1,
+     ['dearer', 'cheaper: subf [4778] -> [4900]']),
+    ('the e-graph\'s plan no longer cheaper', BASE.replace('cheaper: subf 4778 < 5030, proved\n', ''), 1, ['lost']),
 ]
 
 
