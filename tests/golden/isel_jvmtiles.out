@@ -13,6 +13,6 @@ JVM jdk102 tiles: 77 stack tiles, 20 local moves, gpr-width 32
   fadd insn=fadd fields=nil pops=2 delta=-1 traps=0 body=(FADD :F32 :RNE ISA.JVM::S2 ISA.JVM::S1)
   iaload insn=iaload fields=nil pops=2 delta=-1 traps=2 body=(MEM-READ 32 (WRAP 32 (+ ISA.JVM::S2 ISA.JVM:+OBJ-HEADER+ (ASH ISA.JVM::S1 2))))
   iastore insn=iastore fields=nil pops=3 delta=-3 traps=2 body=(MEM-WRITE 32 (WRAP 32 (+ ISA.JVM::S3 ISA.JVM:+OBJ-HEADER+ (ASH ISA.JVM::S2 2))) ISA.JVM::S1)
-  bastore insn=bastore fields=nil pops=3 delta=-3 traps=2 body=(MEM-WRITE 8 (WRAP 32 (+ ISA.JVM::S3 ISA.JVM:+OBJ-HEADER+ (ASH ISA.JVM::S2 0))) (IF (= (MEM-READ 32 (+ ISA.JVM::S3 ISA.JVM:+OBJ-KLASS+)) ISA.JVM:+T-BOOLEAN+) (LOGAND ISA.JVM::S1 1) (WRAP 8 ISA.JVM::S1)))
+  bastore insn=bastore fields=nil pops=3 delta=-3 traps=2 body=(MEM-WRITE 8 (WRAP 32 (+ ISA.JVM::S3 ISA.JVM:+OBJ-HEADER+ ISA.JVM::S2)) (IF (= (MEM-READ 32 (+ ISA.JVM::S3 ISA.JVM:+OBJ-KLASS+)) ISA.JVM:+T-BOOLEAN+) (LOGAND ISA.JVM::S1 1) (WRAP 8 ISA.JVM::S1)))
   arraylength insn=arraylength fields=nil pops=1 delta=+0 traps=1 body=(MEM-READ 32 (WRAP 32 (+ ISA.JVM::S1 ISA.JVM:+OBJ-LENGTH+)))
 [exit 0]
