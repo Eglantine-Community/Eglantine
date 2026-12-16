@@ -198,6 +198,37 @@ function(xspe_android_cc ndk api abi ccv flagsv errv)
     set(${errv} "${err}" PARENT_SCOPE)
 endfunction()
 
+# xspe_android_vulkan(<ndk> <api> <abi> <include var> <library var> <err var>): the folder of the NDK's vulkan/vulkan.h
+# and its libvulkan.so for API and ABI (the NDK has libvulkan from API 24, docs/android.md "Back ends by level"),
+# never the building system's: a kit for Android compiles and links against the NDK's sysroot. ERR says why there is
+# none (an API below 24, an NDK without them). A function of its arguments alone (tests/android/vulkan.cmake).
+function(xspe_android_vulkan ndk api abi incv libv errv)
+    set(inc "")
+    set(lib "")
+    set(err "")
+    if(abi STREQUAL "arm64-v8a")
+        set(t aarch64-linux-android)
+    elseif(abi STREQUAL "armeabi-v7a" OR abi STREQUAL "armeabi")
+        set(t arm-linux-androideabi)
+    elseif(abi STREQUAL "x86")
+        set(t i686-linux-android)
+    else()
+        set(t x86_64-linux-android)
+    endif()
+    set(sr ${ndk}/toolchains/llvm/prebuilt/linux-x86_64/sysroot)
+    if(api LESS 24)
+        set(err "API ${api}: the NDK's libvulkan is from API 24")
+    elseif(NOT EXISTS ${sr}/usr/include/vulkan/vulkan.h OR NOT EXISTS ${sr}/usr/lib/${t}/${api}/libvulkan.so)
+        set(err "the NDK at ${ndk} has no vulkan/vulkan.h and ${t}/${api}/libvulkan.so in its sysroot")
+    else()
+        set(inc ${sr}/usr/include)
+        set(lib ${sr}/usr/lib/${t}/${api}/libvulkan.so)
+    endif()
+    set(${incv} "${inc}" PARENT_SCOPE)
+    set(${libv} "${lib}" PARENT_SCOPE)
+    set(${errv} "${err}" PARENT_SCOPE)
+endfunction()
+
 # xspe_android_cpu_flags(<abi> <cpu> <in flags> <out flags var> <err var>): apply XSPE_ANDROID_CPU to an ABI's
 # compiler flags. ARM ABIs take -mcpu=<cpu> (replacing any baseline -march=armv* / -mtune=xscale so the chosen core
 # drives both architecture and tuning); x86 and x86_64 take -march=<cpu> (clang refuses -mcpu= on x86 targets).

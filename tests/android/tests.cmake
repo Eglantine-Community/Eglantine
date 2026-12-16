@@ -5,6 +5,11 @@
 add_test(NAME android_hostrow
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_LIST_DIR}/hostrow.cmake)
 set_tests_properties(android_hostrow PROPERTIES LABELS android)
+# the Vulkan of a kit for Android: the NDK's sysroot's, not the building system's (cmake/androidapi.cmake)
+add_test(NAME android_vulkan
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vulkan
+        -P ${CMAKE_CURRENT_LIST_DIR}/vulkan.cmake)
+set_tests_properties(android_vulkan PROPERTIES LABELS android)
 # tools/android/apk.sh's refusals (no SDK needed: it refuses before it looks for one)
 add_test(NAME android_apk_refuse
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/apk_refuse
