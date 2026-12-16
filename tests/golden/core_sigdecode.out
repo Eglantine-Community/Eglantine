@@ -1,0 +1,19 @@
+DAC00800/FFFFF800 rev-64
+00000000/00000000 any
+00000000/00000000 any
+00000000/00000000 any
+D65F03C0/FFFFFFFF any
+D65F03C0/FFFFFFFF ret
+no option: naive 4 hits
+no option: tree at every position 4 hits, the same
+no option: tree and shifts 4 hits, the same
+  bswap64 at 080 (rev x3, x3): rev-64 ret, the pattern's instructions
+  bswap64 at 180 (rev32 x5, x5): rev32-int ret, NOT the pattern's instructions
+  shl4s at 380 (shl v2.4s, v2.4s, #3): shl-advsimd-left-simd ret, the pattern's instructions
+  shl4s at 480 (orr v1.4s, #1, lsl #16): orr-advsimd-imm ret, NOT the pattern's instructions
+:decoder a64-decode: naive 2 hits
+:decoder a64-decode: tree at every position 2 hits, the same
+:decoder a64-decode: tree and shifts 2 hits, the same
+  bswap64 at 080 (rev x3, x3): rev-64 ret, the pattern's instructions
+  shl4s at 380 (shl v2.4s, v2.4s, #3): shl-advsimd-left-simd ret, the pattern's instructions
+[exit 0]

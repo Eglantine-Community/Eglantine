@@ -34,7 +34,13 @@
 ;;;; :encoder: x86, Thumb) is refused. A word matches by those bits alone:
 ;;;; where the ISA decodes some of them as another instruction (a more
 ;;;; specific encoding), the pattern matches those too, as an assembler's
-;;;; pattern does.
+;;;; pattern does. DEFSIGMATCH-ISA's option :decoder D (the ISA's
+;;;; DEFINE-DECODER, (D word) -> the index of the word's instruction) drops
+;;;; them: a hit's words then decode as the instructions its elements name,
+;;;; as the decoder reads them (A64's REV with its opc bit free also
+;;;; matches REV32's words, a vector shift with immh free the modified
+;;;; immediates'). The decoder runs last, on a candidate whose masked words
+;;;; and captures all matched, once for each instruction element.
 ;;;;
 ;;;; At transpile time SIGMATCH-TREE builds one decision tree over all the
 ;;;; patterns of a set: each node tests the word at an offset from the
@@ -81,7 +87,8 @@
       (list v m)))
 
   (defun sigmatch-insn-word (isa info x)
-    "the (VALUE MASK [CAPS]) of the instruction element X, (NAME FIELD VALUE ...), of ISA (INFO its description)"
+    "the (VALUE MASK [CAPS]) of the instruction element X, (NAME FIELD VALUE ...), of ISA (INFO its description);
+     second value the instruction"
     (let* ((name (car x)) (plist (cdr x))
            (insn (find (symbol-name name) (isa-insns info) :key (lambda (i) (symbol-name (insn-name i)))
                        :test #'string=)))
@@ -109,29 +116,50 @@
                            (t (error "sigmatch-insns: ~(~A~)'s field ~(~A~) is ~D bits; ~S is no value of it ~
                                       (an integer from ~D to ~D, _ or %NAME)"
                                      name f width v (- (ash 1 (1- width))) (1- (ash 1 width))))))))
-        (if caps (list value mask (reverse caps)) (list value mask)))))
+        (values (if caps (list value mask (reverse caps)) (list value mask)) insn))))
 
   (defun sigmatch-insns (isa pattern)
-    "the words of PATTERN, a list of elements in the terms of ISA's description (the header's), for a matcher"
-    (let* ((info (find-isa isa)) (bits (isa-word-bits info)) (ones (1- (ash 1 bits))))
+    "the words of PATTERN, a list of elements in the terms of ISA's description (the header's), for a matcher;
+     second value, for each word, 1 + the index (DEFINE-DECODER's) of the instruction its element names, 0 for a
+     word of any value or a raw word"
+    (let* ((info (find-isa isa)) (bits (isa-word-bits info)) (ones (1- (ash 1 bits))) (words nil) (wants nil))
       (when (or (isa-encoder info) (/= bits (isa-width info)) (> bits 32) (/= (mod bits 8) 0))
         (error "sigmatch-insns: ~(~A~)'s encodings are ~D-bit words in ~D-bit units~:[~;, through an encoder~]; ~
                 a pattern element is one unit of 8, 16, 24 or 32 bits"
                isa bits (isa-width info) (isa-encoder info)))
-      (flet ((star-p (s) (and (symbolp s) (string= (symbol-name s) "*"))))
-        (loop for x in pattern
-              append (cond ((star-p x) (list (list 0 0)))
-                           ((and (consp x) (star-p (car x)))
-                            (unless (and (integerp (second x)) (> (second x) 0) (null (cddr x)))
-                              (error "sigmatch-insns: ~S is no (* N), N words of any value" x))
-                            (loop repeat (second x) collect (list 0 0)))
-                           ((integerp x)
-                            (unless (<= 0 x ones)
-                              (error "sigmatch-insns: the word ~S is not ~D bits (0 to ~D)" x bits ones))
-                            (list (list x ones)))
-                           ((and (consp x) (symbolp (car x))) (list (sigmatch-insn-word isa info x)))
-                           (t (error "sigmatch-insns: ~S is no element of a pattern of ~(~A~): (NAME FIELD VALUE ...), ~
-                                      *, (* N) or a word" x isa)))))))
+      (flet ((star-p (s) (and (symbolp s) (string= (symbol-name s) "*")))
+             (put (w want) (push w words) (push want wants)))
+        (dolist (x pattern)
+          (cond ((star-p x) (put (list 0 0) 0))
+                ((and (consp x) (star-p (car x)))
+                 (unless (and (integerp (second x)) (> (second x) 0) (null (cddr x)))
+                   (error "sigmatch-insns: ~S is no (* N), N words of any value" x))
+                 (loop repeat (second x) do (put (list 0 0) 0)))
+                ((integerp x)
+                 (unless (<= 0 x ones)
+                   (error "sigmatch-insns: the word ~S is not ~D bits (0 to ~D)" x bits ones))
+                 (put (list x ones) 0))
+                ((and (consp x) (symbolp (car x)))
+                 (multiple-value-bind (w insn) (sigmatch-insn-word isa info x)
+                   (put w (+ (insn-index insn) 1))))
+                (t (error "sigmatch-insns: ~S is no element of a pattern of ~(~A~): (NAME FIELD VALUE ...), ~
+                           *, (* N) or a word" x isa)))))
+      (values (reverse words) (reverse wants))))
+
+  (defun sigmatch-isa-options (args)
+    "DEFSIGMATCH-ISA's options before its patterns in ARGS: (values decoder patterns), DECODER nil when none"
+    (let ((decoder nil))
+      (loop while (keywordp (car args))
+            do (let ((k (pop args)))
+                 (unless (string= (symbol-name k) "DECODER")
+                   (error "defsigmatch-isa: no option ~(~S~); the options: :decoder" k))
+                 (when decoder
+                   (error "defsigmatch-isa: :decoder given twice (~(~S~), then ~(~S~))" decoder (car args)))
+                 (unless (and (car args) (symbolp (car args)) (not (keywordp (car args))))
+                   (error "defsigmatch-isa: :decoder ~S is no function name; give the ISA's DEFINE-DECODER, ~
+                           (NAME insn) -> the index of its instruction" (car args)))
+                 (setq decoder (pop args))))
+      (values decoder args)))
 
   (defun sigmatch-word (pat k)
     "the (VALUE MASK) of word K of PAT, (0 0) past its end"
@@ -219,10 +247,17 @@
                              (if e (setf (cdr e) (min (cdr e) tt)) (push (cons k tt) table)))))))
           (values (sort (remove-if (lambda (e) (>= (cdr e) cap)) table) #'< :key #'car) cap))))
 
-  (defun sigmatch-forms (name read word-bytes pats max-hits)
+  (defun sigmatch-forms (name read word-bytes pats max-hits &optional decoder wants)
     "the forms of the matcher NAME over PATS (each a list of words as above): its constant arrays, its
      results (*NAME-HITS*, *NAME-HIT-PAT*, *NAME-HIT-ADDR*, at most MAX-HITS) and (NAME-SCAN BASE BYTES MODE)
-     -> the number of hits, (READ ADDR) reading the word at ADDR"
+     -> the number of hits, (READ ADDR) reading the word at ADDR. With DECODER, (DECODER word) -> an
+     instruction's index or -1, a hit's word K of pattern P also decodes as the instruction (nth K (nth P
+     WANTS)) - 1 names, 0 there for any"
+    (when (and decoder (not (and (= (length wants) (length pats))
+                                 (every (lambda (w p) (= (length w) (length p))) wants pats))))
+      (error "sigmatch-forms: ~(~A~)'s decoder ~(~A~) needs an instruction (or 0) for each word: ~D patterns of ~
+              ~{~D~^, ~} words, wants for ~D of ~{~D~^, ~}"
+             name decoder (length pats) (mapcar #'length pats) (length wants) (mapcar #'length wants)))
     (flet ((sym (fmt) (intern (format nil fmt (symbol-name name)))))
       (multiple-value-bind (nodes edges leaves shifts cap)
           (let ((tree (sigmatch-tree pats (loop for i below (length pats) collect i) nil)))
@@ -242,7 +277,7 @@
                (n-ne (sym "+~A-NODE-NEDGE+")) (n-def (sym "+~A-NODE-DEFAULT+")) (n-lf (sym "+~A-NODE-LEAF+"))
                (n-nl (sym "+~A-NODE-NLEAF+")) (e-key (sym "+~A-EDGE-KEY+")) (e-to (sym "+~A-EDGE-TO+"))
                (l-pat (sym "+~A-LEAF-PAT+")) (p-first (sym "+~A-PAT-FIRST+")) (p-len (sym "+~A-PAT-LEN+"))
-               (w-val (sym "+~A-WORD-VALUE+")) (w-mask (sym "+~A-WORD-MASK+"))
+               (w-val (sym "+~A-WORD-VALUE+")) (w-mask (sym "+~A-WORD-MASK+")) (w-insn (sym "+~A-WORD-INSN+"))
                (s-key (sym "+~A-SHIFT-KEY+")) (s-by (sym "+~A-SHIFT-BY+"))
                (check (sym "~A-CHECK")) (scan (sym "~A-SCAN")))
           `(progn
@@ -251,6 +286,7 @@
                                       s-key s-by)
                                 (list nodes nodes nodes nodes nodes nodes nodes edges edges leaves pats pats pwords pwords
                                       shifts shifts))
+                      ,@(when decoder `((type (simple-array (unsigned-byte 32) (,(max 1 (length pwords)))) ,w-insn)))
                       (type (unsigned-byte 32) ,hits)
                       (type (simple-array (unsigned-byte 32) (,max-hits)) ,hpat)
                       (type (simple-array (unsigned-byte 64) (,max-hits)) ,haddr))
@@ -268,6 +304,7 @@
              (defparameter ,p-len ,(funcall u32s (mapcar #'length pats)))
              (defparameter ,w-val ,(funcall u32s (mapcar #'first pwords)))
              (defparameter ,w-mask ,(funcall u32s (mapcar #'second pwords)))
+             ,@(when decoder `((defparameter ,w-insn ,(funcall u32s (apply #'append wants)))))
              (defparameter ,s-key ,(funcall u32s (mapcar #'car shifts)))
              (defparameter ,s-by ,(funcall u32s (mapcar #'cdr shifts)))
              (defparameter ,hits 0)
@@ -295,6 +332,13 @@
                                                     `(unless (= v0 (ldb (byte ,(fourth c) ,(third c)) (,read (+ a ,(* word-bytes (second c))))))
                                                        (setq ok 0)))
                                                   (cdr fields)))))
+                 ;; the decoder's reading: each word an instruction element gave decodes as that instruction
+                 ,@(when decoder
+                     `((when (= ok 1)
+                         (dotimes (k n)
+                           (when (and (= ok 1) (/= (aref ,w-insn (+ f k)) 0))
+                             (unless (= (+ (,decoder (,read (+ a (* k ,word-bytes)))) 1) (aref ,w-insn (+ f k)))
+                               (setq ok 0)))))))
                  ok))
              (defun ,scan (base bytes mode)
                ,(format nil "the hits of the patterns in the BYTES at BASE (MODE 0: the tree and its shifts, 1: every ~
@@ -353,8 +397,13 @@
    at ADDR (SIGMATCH-FORMS)"
   (sigmatch-forms name read word-bytes pats max-hits))
 
-(defmacro defsigmatch-isa (name read isa max-hits &rest patterns)
+(defmacro defsigmatch-isa (name read isa max-hits &rest options-and-patterns)
   "the matcher NAME (DEFSIGMATCH) over PATTERNS, each a list of elements in the terms of ISA's description
-   (SIGMATCH-INSNS), one instruction word of ISA's width per element"
-  (sigmatch-forms name read (floor (isa-word-bits (find-isa isa)) 8)
-                  (mapcar (lambda (p) (sigmatch-insns isa p)) patterns) max-hits))
+   (SIGMATCH-INSNS), one instruction word of ISA's width per element; before them the option :decoder D, ISA's
+   DEFINE-DECODER, holds each hit's instruction words to D's reading (the header)"
+  (multiple-value-bind (decoder patterns) (sigmatch-isa-options options-and-patterns)
+    (let ((pats nil) (wants nil))
+      (dolist (p patterns)
+        (multiple-value-bind (w want) (sigmatch-insns isa p) (push w pats) (push want wants)))
+      (sigmatch-forms name read (floor (isa-word-bits (find-isa isa)) 8) (reverse pats) max-hits
+                      decoder (and decoder (reverse wants))))))

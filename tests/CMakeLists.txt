@@ -403,6 +403,11 @@ add_test(NAME core_sigisa_err
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_sigisa_err.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/sigerr.lisp)
 set_tests_properties(core_sigisa_err PROPERTIES WILL_FAIL FALSE
     PASS_REGULAR_EXPRESSION "ld's field rt is 5 bits; 32 is no value of it \\(an integer from -16 to 31, _ or %NAME\\)")
+# DEFSIGMATCH-ISA refuses an option it does not have, naming it and its options (the :decoder one: core_sigdecode)
+add_test(NAME core_sigdecode_err
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_sigdecode_err.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/sigdecerr.lisp)
+set_tests_properties(core_sigdecode_err PROPERTIES WILL_FAIL FALSE
+    PASS_REGULAR_EXPRESSION "defsigmatch-isa: no option :decode; the options: :decoder")
 xspe_eval_test(core_hookclob ${XSPE_CORE} ${xspe_tests}/core/hookclob.lisp)
 add_test(NAME core_hookclob_none
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_hookclob_none.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/hookclob_none.lisp)
@@ -801,6 +806,9 @@ list(TRANSFORM XSPE_A64_A57 REPLACE "/model/${XSPE_A64_MODEL}\\.lisp$" "/model/a
 # signature patterns written in the A64 description's terms (src/core/sigmatch.lisp, SIGMATCH-INSNS) over
 # llvm-mc's words: the tree's hits equal the naive scan's, each hit decodes as its pattern's instructions
 xspe_eval_test(core_sigisa ${XSPE_CORE} ${XSPE_A64_EL0} ${xspe_tests}/core/sigisa.lisp)
+# DEFSIGMATCH-ISA's :decoder option: REV with its opc bit free and SHL (vector) with immh free hit REV32's and
+# ORR (vector, immediate)'s words without it, their own alone with it (src/core/sigmatch.lisp)
+xspe_eval_test(core_sigdecode ${XSPE_CORE} ${XSPE_A64_EL0} ${xspe_tests}/core/sigdecode.lisp)
 # the register families and lanes the descriptions' views give (REGS-FAMILY, REGS-LANES): where a 128-bit value
 # can live on x86-64 with AVX-512 and on A64, and which register and lane names each place
 xspe_eval_test(core_reglanes ${XSPE_CORE} ${XSPE_X86} ${XSPE_A64_EL0} ${xspe_tests}/core/reglanes.lisp)
