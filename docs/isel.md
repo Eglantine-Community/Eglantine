@@ -64,6 +64,13 @@ A64's), and a hook that names none may read through every form, so its
 patterns keep no shape. A candidate whose shape does not fit the node fails
 UNIFY, so the cover leaves it out, and the plans are the same.
 
+The matches of a node are one batch (`tile-matches`): each candidate's
+match reads the node, the tile and the pair's hooks alone, never a cover or
+what another candidate's match left, so its items can run in any order, on
+any thread. The cover then covers each match's operands in the order of the
+candidates, and a later one replaces the best only where it is better
+(`cover-better-p`): of two equal covers the first in that order wins.
+
 For the match to work, guest and host must spell one meaning the same way.
 That is why `src/core` is small and why its forms are canonical.
 

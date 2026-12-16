@@ -969,6 +969,25 @@
             (cover x kind leaves (make-hash-table :test 'equal)))
           (cover x kind leaves memo))))
 
+  (defun tile-match (tile expr)
+    "the bindings under which TILE's body is EXPR (UNIFY under the pair's hook), where the tile is defined
+     there (its guard false: TILE-DEFINED-BODY), else :fail"
+    (multiple-value-bind (body guard) (tile-defined-body tile)
+      (let ((b (unify body expr (getf tile :params) nil)))
+        (if (or (eq b :fail) (null guard) (guard-false-p (sublis b guard))) b :fail))))
+
+  (defun tile-matches (expr kind)
+    "((tile . bindings) ...): the tiles of result KIND that match EXPR (TILE-MATCH), in the order of
+     TILES-FOR. The match of each candidate reads EXPR, the tile and the pair's hooks alone, never a
+     cover or what the match of another candidate left: the candidates are one batch, whose items may
+     be matched in any order with the same answers. COVER-1 then covers each match's operands in this
+     order, and a later match replaces the best only where it is better (COVER-BETTER-P): of two equal
+     covers the first tile in this order wins, a canonical order that no match changes"
+    (loop for tile in (tiles-for expr kind)
+          for b = (tile-match tile expr)
+          unless (eq b :fail)
+            collect (cons tile b)))
+
   (defun cover-1 (expr kind leaves memo)
     (let ((key (list expr kind)))
       (multiple-value-bind (hit found) (gethash key memo)
@@ -1060,27 +1079,24 @@
               (when (and c (cover-better-p c plan best best-plan kind nil t))
                 (setq best c best-plan plan rewritten t))))
           (unless (eql best 0)
-            (dolist (tile (tiles-for expr kind))
-              (let ((b (multiple-value-bind (body guard) (tile-defined-body tile)
-                         (let ((b (unify body expr (getf tile :params) nil)))
-                           (if (or (eq b :fail) (null guard) (guard-false-p (sublis b guard))) b :fail)))))
-                (unless (eq b :fail)
-                  (let ((total (funcall *tile-cost* (getf tile :op) (getf tile :rkind))) (plans nil) (ok t))
-                    (loop for p in (getf tile :params) for k in (getf tile :okinds)
-                          while ok
-                          do (let* ((sub (assoc p b))
-                                    (target (and sub (if *bind-target*
-                                                         (funcall *bind-target* tile p k (cdr sub))
-                                                         (cdr sub)))))
-                               (if (or (null sub) (eq target :reject))
-                                   (setq ok nil)
-                                   (multiple-value-bind (c plan) (cover target k leaves memo)
-                                     (if c (progn (incf total c) (push plan plans)) (setq ok nil))))))
-                    (when ok
-                      (let* ((cand (list* :op (getf tile :op) kind (getf tile :okinds) (nreverse plans)))
-                             (cost (if *plan-cost* (funcall *plan-cost* cand kind) total)))
-                        (when (cover-better-p cost cand best best-plan kind rewritten)
-                          (setq best cost best-plan cand rewritten nil)))))))))
+            (dolist (m (tile-matches expr kind))
+              (let ((tile (car m)) (b (cdr m)))
+                (let ((total (funcall *tile-cost* (getf tile :op) (getf tile :rkind))) (plans nil) (ok t))
+                  (loop for p in (getf tile :params) for k in (getf tile :okinds)
+                        while ok
+                        do (let* ((sub (assoc p b))
+                                  (target (and sub (if *bind-target*
+                                                       (funcall *bind-target* tile p k (cdr sub))
+                                                       (cdr sub)))))
+                             (if (or (null sub) (eq target :reject))
+                                 (setq ok nil)
+                                 (multiple-value-bind (c plan) (cover target k leaves memo)
+                                   (if c (progn (incf total c) (push plan plans)) (setq ok nil))))))
+                  (when ok
+                    (let* ((cand (list* :op (getf tile :op) kind (getf tile :okinds) (nreverse plans)))
+                           (cost (if *plan-cost* (funcall *plan-cost* cand kind) total)))
+                      (when (cover-better-p cost cand best best-plan kind rewritten)
+                        (setq best cost best-plan cand rewritten nil))))))))
           (setf (car pending) nil)
           (cover-keep memo key best best-plan)
           (setq *cover-cycle* (or outer *cover-cycle*)
