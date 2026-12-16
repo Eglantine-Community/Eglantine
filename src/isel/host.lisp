@@ -489,8 +489,10 @@
     "what the host instruction INSN writes under the field values ASSUME, latest first, and its trap
      conditions (GUEST-WRITES with :traps). When one condition always holds (ALWAYS-TRAPS-P) it writes
      nothing: the form can only raise, so it is no tile. Each tile builder reads a host instruction
-     through this function, and none through GUEST-WRITES, so that none of them can make such a tile"
-    (multiple-value-bind (w traps) (guest-writes insn assume :traps t)
+     through this function, and none through GUEST-WRITES, so that none of them can make such a tile. A lane
+     map's writes are read as its body wrote them (symexec.lisp's *SX-FOLD-LANE-WRITES*): the builders count
+     an instruction's writes, and a lane's flags folded after the map are one more (A64's NEON tiles, QC)"
+    (multiple-value-bind (w traps) (let ((*sx-fold-lane-writes* nil)) (guest-writes insn assume :traps t))
       (values (if (always-traps-p traps) nil w) traps)))
 
   (defun insn-result (insn)

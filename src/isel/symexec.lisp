@@ -213,6 +213,11 @@
   ;; in any order. A value that reads no lane variable and not the place is the same in each lane. Any
   ;; other write in a lane (a sum into the place, a lane's own memory store) is not modelled.
 
+  (defvar *sx-fold-lane-writes* t
+    "true: a lane map's writes are read as its lanes leave them (SX-LANE-WRITES); nil: as its body wrote
+     them, once, as before that reading (host.lisp's TILE-WRITES binds it so: a host's tile is its
+     instruction's value write, and the tile builders refuse an instruction by the writes they see)")
+
   (defun sx-holds-p (x sub)
     "does X hold SUB (EQUAL) as a subform, outside a quote? A form met again in a DAG is not walked again"
     (let ((seen (make-hash-table :test 'eq)))
@@ -500,7 +505,7 @@
                         (push (sx-primary v) args))))
          ;; what the body wrote, as its lanes leave it (SX-LANE-WRITES): VLANES-LE's count, VLANES' 128 bits
          (let ((new (sx-writes-after w base)))
-           (when new
+           (when (and new *sx-fold-lane-writes*)
              (let* ((fwd (reverse args))
                     (n (if (= k 2) (sublis *assume* (second fwd)) (and (integerp (first fwd)) (floor 128 (first fwd)))))
                     (lanes (and (integerp n) (> n 0) n)))
@@ -517,7 +522,8 @@
          (values (cons (car form) (nreverse args)) w)))
       ;; a VMAP whose lane body writes state (CANON's lane map of a VLANES-LE: match.lisp): the body run with
       ;; its parameters as symbols, the map of its value, and its writes as its lanes leave them
-      ((and (eq (car form) 'vmap) (integerp (second form)) (consp (third form)) (eq (car (third form)) 'lambda)
+      ((and *sx-fold-lane-writes*
+            (eq (car form) 'vmap) (integerp (second form)) (consp (third form)) (eq (car (third form)) 'lambda)
             (consp (cdr (third form))) (listp (second (third form)))
             (= (length (second (third form))) (length (cdddr form)))
             (not (lane-body-pure-p (cddr (third form)))))
