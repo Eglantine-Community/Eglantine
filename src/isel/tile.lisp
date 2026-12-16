@@ -3770,6 +3770,7 @@
            (dolist (r (fp-scalar-alternatives expr)) (push r out)))
          (dolist (r (scalar-fp-cmp-alternatives expr)) (push r out))
          (dolist (r (saturating-cvt-alternatives expr)) (push r out))
+         (dolist (r (narrow-saturating-cvt-alternatives expr)) (push r out))
          (dolist (r (narrow-division-alternatives expr)) (push r out))
          (when (and (eq (car expr) 'if) (= (length expr) 4))
            (let ((spelled (fexact-spell-test (second expr))))
@@ -3939,6 +3940,26 @@
       (unless (eq (car *trunc-cvt-tile-cache*) tiles)
         (setq *trunc-cvt-tile-cache* (cons tiles (loop for tl in tiles for info = (truncating-cvt-tile-info tl) when info collect info))))
       (cdr *trunc-cvt-tile-cache*)))
+
+  (defun narrow-saturating-cvt-alternatives (expr)
+    "a float converted to an integer saturated to a range [LO, HI] inside the signed 64-bit one, narrower
+     than it ((fcvt-to-int FMT RM A LO HI): A64's FCVTZS to a W register, FCVTZU, …), as the conversion
+     saturated to the signed 64-bit range clamped to [LO, HI]: saturating to the wider range first changes
+     no value the clamp keeps, and a NaN is 0 in both. The wider conversion is the host's truncating
+     conversion with its indefinite value repaired (SATURATING-CVT-ALTERNATIVES). Its 64-bit wrap too, as a
+     64-bit register binds it (a 32-bit move's operand, X86-BIND-TARGET): the clamp is a 64-bit pattern"
+    (let ((expr (if (and (consp expr) (eq (car expr) 'wrap) (eql (second expr) 64)) (third expr) expr)))
+     (when (and (consp expr) (eq (car expr) 'fcvt-to-int) (= (length expr) 6) (member (second expr) '(:f64 :f32))
+               (keywordp (third expr)))
+      (destructuring-bind (fmt rm a lo hi) (cdr expr)
+        (let ((min64 (- (ash 1 63))) (max64 (1- (ash 1 63))))
+          (when (and (integerp lo) (integerp hi) (<= min64 lo hi max64)
+                     (not (and (eql lo min64) (eql hi max64))))
+            ;; the register's 64 bits: the wider conversion W, compared as signed; a bound as its pattern
+            (let* ((w `(wrap 64 (fcvt-to-int ,fmt ,rm ,a ,min64 ,max64)))
+                   (pat (lambda (k) (ldb (byte 64 0) k))))
+              (list `(if (< (sext 64 ,w) (sext 64 ,(funcall pat lo))) ,(funcall pat lo)
+                         (if (> (sext 64 ,w) (sext 64 ,(funcall pat hi))) ,(funcall pat hi) ,w))))))))))
 
   (defun saturating-cvt-alternatives (expr)
     "a FMT value truncated to an integer saturated to the signed or unsigned 64-bit range, 0 for a
