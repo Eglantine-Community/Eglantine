@@ -223,7 +223,7 @@
     "Derive one 128-bit :v128 tile (and its per-lane views) from SPU DEFINSN INSN, or nil when INSN
      accesses memory, control flow, channels, or unmodelled state."
     (let ((isa (insn-isa insn)))
-      (multiple-value-bind (w0 traps) (guest-writes insn (guest-assumptions insn) :traps t)
+      (multiple-value-bind (w0 traps) (tile-writes insn (guest-assumptions insn))
         (let* ((w0 (latest-writes w0))
                (clob-fpscr (some #'spu-fpscr-write-p w0))
                (w (remove-if #'spu-fpscr-write-p w0))
@@ -315,7 +315,7 @@
                (fixed (when has-rc (list (cons rc-sym 0))))
                (base (remove-if (lambda (a) (assoc (car a) fixed)) (guest-assumptions insn)))
                (assume (append fixed base)))
-          (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
+          (multiple-value-bind (w0 traps) (tile-writes insn assume)
             (let* ((w0 (latest-writes w0))
                    (clob-sat (some #'vmx-vscr-sat-write-p w0))
                    (w (remove-if #'vmx-vscr-sat-write-p w0))

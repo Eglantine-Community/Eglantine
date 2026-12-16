@@ -83,7 +83,7 @@
   (defun alpha-insn-result-assume (insn assume)
     "-> the key of INSN's one write besides PCC, LOCK and FPCR under ASSUME, its value,
      the trap conditions, and the clobbers (:pcc, :lock, :fpcr); nil otherwise"
-    (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
+    (multiple-value-bind (w0 traps) (tile-writes insn assume)
       (let* ((isa (insn-isa insn))
              (w1 (latest-writes w0))
              (lock (some (lambda (x) (alpha-rf-write-p x "LOCK")) w1))

@@ -40,7 +40,7 @@
     "-> the key of INSN's one write besides SR's bits ((:reg f) or (:effect
      mem-write)), its value, the trap conditions, and whether it writes an
      SR bit; nil when it writes anything else or reads other state (T)"
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (let* ((sr (some #'sr-write-p w))
              (w (remove-if #'sr-write-p w))
              (key (car (first w))) (e (cdr (first w))))

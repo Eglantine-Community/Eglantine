@@ -19,7 +19,7 @@
     "-> the key of INSN's single pure write ((:reg f) or (:effect mem-write)),
      its value expression, and trap conditions; nil when it writes control
      registers/multiple destinations or reads other state."
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (when (and (listp w) (every #'consp w))
         (let* ((w (latest-writes w))
                (key (car (first w)))

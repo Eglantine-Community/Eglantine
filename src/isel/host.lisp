@@ -473,6 +473,26 @@
             unless (member (car x) seen :test #'equal)
               collect (progn (push (car x) seen) x))))
 
+  (defun always-traps-p (traps)
+    "does one of TRAPS, an instruction's trap conditions, hold whatever its operands are: true once
+     simplified (SIMP, then FOLD-TEST with no field assumed), as (= 0 0) is? The form never completes
+     (A32 T32's LDR (immediate) with P 0 and W 0, UNDEFINED), so it is no tile, however symexec spelled it"
+    (some (lambda (tr)
+            (and (not (eq tr :unknown))
+                 (let ((v (simp tr)))
+                   (cond ((eq v t) t)
+                         ((integerp v) (/= v 0))
+                         ((consp v) (let ((*assume* nil)) (eq (fold-test v) :true)))))))
+          traps))
+
+  (defun tile-writes (insn assume)
+    "what the host instruction INSN writes under the field values ASSUME, latest first, and its trap
+     conditions (GUEST-WRITES with :traps). When one condition always holds (ALWAYS-TRAPS-P) it writes
+     nothing: the form can only raise, so it is no tile. Each tile builder reads a host instruction
+     through this function, and none through GUEST-WRITES, so that none of them can make such a tile"
+    (multiple-value-bind (w traps) (guest-writes insn assume :traps t)
+      (values (if (always-traps-p traps) nil w) traps)))
+
   (defun insn-result (insn)
     "-> the key of INSN's one write ((:reg f), (:rf F f) of the :fpr file, or
      (:effect mem-write)), its value, and the trap conditions (GUEST-WRITES
@@ -482,7 +502,7 @@
 
   (defun insn-result-under (insn assume)
     "INSN-RESULT of INSN with its fields' values ASSUME"
-    (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
+    (multiple-value-bind (w0 traps) (tile-writes insn assume)
       (let* ((w (latest-writes w0))
              (isa (insn-isa insn)) (key (and w (result-key (first w) isa))) (e (cdr (first w))))
         (when (and (= (length w) 1) (not (eq e :unknown)) (consp key) (not (member :unknown traps))
@@ -555,7 +575,7 @@
     (let* ((isa (insn-isa insn))
            (scratch (guest-scratch-registers isa))
            (asm (or assume (guest-assumptions insn))))
-      (multiple-value-bind (w0 traps) (guest-writes insn asm :traps t)
+      (multiple-value-bind (w0 traps) (tile-writes insn asm)
         (let* ((w (remove-if (lambda (x)
                                (let ((k (car x)))
                                  (and (consp k) (eq (car k) :place) (consp (second k))
@@ -873,31 +893,20 @@
                                                                    clobbers)
                                                         out))))))))))))))))))))))))
 
-  (defun always-traps-p (traps)
-    "does one of TRAPS, an instruction's trap conditions, hold whatever its operands are: true once
-     simplified (SIMP, then FOLD-TEST with no field assumed), as (= 0 0) is? The form never completes
-     (A32 T32's LDR (immediate) with P 0 and W 0, UNDEFINED), so it is no tile, however symexec spelled it"
-    (some (lambda (tr)
-            (and (not (eq tr :unknown))
-                 (let ((v (simp tr)))
-                   (cond ((eq v t) t)
-                         ((integerp v) (/= v 0))
-                         ((consp v) (let ((*assume* nil)) (eq (fold-test v) :true)))))))
-          traps))
-
   (defun insn-tile (insn &optional (result #'insn-result))
     "the tile of INSN (a DEFINSN instruction of a host), or nil; RESULT
      gives its one write (INSN-RESULT, or a host layer's own). A form that always traps
-     (ALWAYS-TRAPS-P) has none"
+     has none: RESULT reads INSN through TILE-WRITES"
     (multiple-value-bind (key e traps) (funcall result insn)
-      (when (and key (not (always-traps-p traps)))
+      (when key
         (build-insn-tile insn key e traps))))
 
-  (defun insn-results (insn)
+  (defun insn-results (insn &optional (writes #'tile-writes))
     "-> ((key . value) ...) of INSN's writes when it has two or more and each is a result (RESULT-KEY-P: a
      register of an operand class, or a store), in the order it makes them, each value in normal form, and its
-     trap conditions; nil otherwise (one write is INSN-RESULT's)"
-    (multiple-value-bind (w0 traps) (guest-writes insn (guest-assumptions insn) :traps t)
+     trap conditions; nil otherwise (one write is INSN-RESULT's). WRITES (insn assume) -> its writes and trap
+     conditions: TILE-WRITES for a host instruction, GUEST-WRITES with :traps for a guest's (PAIR.LISP)"
+    (multiple-value-bind (w0 traps) (funcall writes insn (guest-assumptions insn))
       (let ((isa (insn-isa insn)) (w (latest-writes w0)))
         (when (and (>= (length w) 2) (not (member :unknown traps))
                    (notany (lambda (tr) (reads-other-state-p tr isa)) traps)

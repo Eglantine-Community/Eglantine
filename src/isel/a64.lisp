@@ -280,7 +280,7 @@
              (*a64-fixed-bits* (cons (logior (insn-mask insn) (loop for (b . v) in bits sum (ash 1 b)))
                                      (logior (logandc2 (insn-match insn) (loop for (b . v) in bits sum (ash 1 b)))
                                              (loop for (b . v) in bits sum (ash v b))))))
-        (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
+        (multiple-value-bind (w0 traps) (tile-writes insn assume)
           (let* ((writes (latest-writes w0))
                  (w (and (= (length writes) 1) (equal (caar writes) '(:reg isa.a64::rd)) (first writes))))
             (when (and w (not (eq (cdr w) :unknown))

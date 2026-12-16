@@ -72,7 +72,7 @@
 
   (defun ppc-insn-result-1 (insn)
     (let ((*pure-fns* (ppu-readers)))
-      (multiple-value-bind (w0 traps) (guest-writes insn (guest-assumptions insn) :traps t)
+      (multiple-value-bind (w0 traps) (tile-writes insn (guest-assumptions insn))
         (let* ((w0 (latest-writes w0))
                (isa (insn-isa insn))
                (cr (some (lambda (x) (ppc-flag-write-p x "CR")) w0))

@@ -92,7 +92,7 @@
      (sp moves by an amount not constant), :writes (more than one place: a
      two-slot result, a shuffle), :control (npc or pc), :state (it reads cp,
      a link or other state), :unknown (symexec cannot see it)"
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (let* ((d (jvm-sp-delta w))
              (rest (remove-if (lambda (x) (and (consp (car x)) (eq (caar x) :place) (jvm-rf-p (second (car x)) "SP")))
                               w))
@@ -121,7 +121,7 @@
      named (JVM-STACK-NORMAL), and sp's delta; nil when JVM-WHY-NOT says why
      not"
     (unless (jvm-why-not insn)
-      (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+      (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
         (let* ((rest (remove-if (lambda (x) (and (consp (car x)) (eq (caar x) :place)
                                                  (jvm-rf-p (second (car x)) "SP")))
                                 w))

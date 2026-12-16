@@ -96,14 +96,14 @@
   (defun mips-build-tile (isa insn &optional op fixed)
     "derive one tile from MIPS DEFINSN INSN with FIXED ((field . val) ...) assignments,
      recording :insn, :dest, :tied, :fixed, :fields, and :raw for soundness verification;
-     nil for a form that always traps (ALWAYS-TRAPS-P), which can only run as its exception"
+     nil for a form that always traps (TILE-WRITES), which can only run as its exception"
     (let* ((zreg (mips-zero-reg isa))
            (base (remove-if (lambda (a) (assoc (car a) fixed)) (guest-assumptions insn)))
            (assume (append fixed base))
            (zsub (loop for (f . v) in fixed
                        when (and zreg (eql v zreg))
                          collect (cons (list :reg f) 0))))
-      (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
+      (multiple-value-bind (w0 traps) (tile-writes insn assume)
         (let* ((w (latest-writes w0))
                (key (and w (result-key (first w) isa)))
                (e0 (and w (cdr (first w))))
@@ -113,7 +113,6 @@
                           (mapcar (lambda (tr) (mips-fold-zero (sublis zsub tr :test #'equal))) traps)
                           traps)))
           (when (and (= (length w) 1) (not (eq e :unknown)) (consp key) (not (member :unknown traps))
-                     (not (always-traps-p traps))
                      (not (reads-other-state-p e isa))
                      (notany (lambda (tr) (reads-other-state-p tr isa)) traps)
                      (result-key-p key e))

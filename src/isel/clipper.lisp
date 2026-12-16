@@ -45,7 +45,7 @@
     "-> the key of INSN's one write besides PSW ((:reg f) or (:effect
      mem-write)), its value, the trap conditions, and whether it writes PSW;
      nil when it writes anything else or reads other state (a flag)"
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (when (and (listp w) (every #'consp w))
         (let* ((w (latest-writes w))
                (w (remove-if #'clipper-pure-call-p w))

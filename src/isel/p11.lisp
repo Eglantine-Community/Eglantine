@@ -52,7 +52,7 @@
      or (:effect mem-write)), its value, the trap conditions, and whether
      it writes a condition code; nil when it writes anything else or reads
      other state (C)"
-    (multiple-value-bind (w0 traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w0 traps) (tile-writes insn (guest-assumptions insn))
       (let* ((flags-name (p11-flags-name (insn-isa insn)))
              (always (let ((*assume* (guest-assumptions insn)))
                        ;; a trap every instance takes (WRTLCK's register

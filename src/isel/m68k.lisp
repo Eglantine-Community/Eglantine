@@ -44,14 +44,13 @@
     "-> the key of INSN's one write besides the CCR ((:reg f) or (:effect
      mem-write)), its value, the trap conditions, and whether it writes the
      CCR; nil when it writes anything else, reads other state (the CCR) or
-     always traps (ALWAYS-TRAPS-P: a mode its operand category forbids, ADD Dn,<ea>
+     always traps (TILE-WRITES: a mode its operand category forbids, ADD Dn,<ea>
      with <ea> a data register, whose encoding is ADDX's)"
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (let* ((ccr (some #'ccr-write-p w))
              (w (remove-if #'ccr-write-p w))
              (key (car (first w))) (e (cdr (first w))))
         (when (and (= (length w) 1) (not (eq e :unknown)) (consp key) (not (member :unknown traps))
-                   (not (always-traps-p traps))
                    (not (reads-other-state-p e)) (notany #'reads-other-state-p traps)
                    (or (and (eq (car key) :reg) (symbolp (second key)))
                        (and (eq (car key) :effect) (eq (second key) 'mem-write) (consp e))))

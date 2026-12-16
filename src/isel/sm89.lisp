@@ -300,7 +300,7 @@
            (dest-key (if pred-p
                          '(:place (:flag isa.sm89::pr isa.sm89::p isa.sm89::pred-d))
                          '(:reg isa.sm89::rd))))
-      (multiple-value-bind (w0 traps) (guest-writes insn asm :traps t)
+      (multiple-value-bind (w0 traps) (tile-writes insn asm)
         (let* ((w (latest-writes w0))
                (target (and (= (length w) 1) (equal (caar w) dest-key) (car w))))
           (when (and target (every (lambda (tr) (sm89-trap-dead-p tr asm)) traps)
@@ -405,7 +405,7 @@
     "Derive one single-result DEFINSN tile for SM89 with :insn, :dest, :tied, :fields, and :raw metadata."
     (let* ((isa 'isa.sm89::sm89)
            (assume (guest-assumptions insn)))
-      (multiple-value-bind (w0 traps) (guest-writes insn assume :traps t)
+      (multiple-value-bind (w0 traps) (tile-writes insn assume)
         (let* ((w (latest-writes w0))
                (key (and w (result-key (first w) isa)))
                (e (and w (cdr (first w)))))

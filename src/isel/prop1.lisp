@@ -34,7 +34,7 @@
   (defun prop1-insn-result (insn)
     "-> (:reg d), the value that INSN writes into D under CON = always, and its traps; nil when it is no tile"
     (multiple-value-bind (w traps)
-        (guest-writes insn (append *prop1-tile-assumptions* (guest-assumptions insn)) :traps t)
+        (tile-writes insn (append *prop1-tile-assumptions* (guest-assumptions insn)))
       (when (and (listp w) (every #'consp w) (null traps))
         (let* ((w (latest-writes w))
                (val (find-if (lambda (x) (prop1-place-p x 'isa.prop1::prop1-wbval)) w))

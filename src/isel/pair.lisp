@@ -185,7 +185,7 @@
               ;; that reads its instructions whole (*SX-STATE-VIEW*; its printer and verification take the
               ;; plans of every result)
               (when (and (not e) *sx-state-view*)
-                (multiple-value-bind (ws traps) (insn-results insn)
+                (multiple-value-bind (ws traps) (insn-results insn (lambda (i a) (guest-writes i a :traps t)))
                   (when ws
                     (let ((*uwidth-leaf* (cond ((functionp uwidth) (funcall uwidth insn))
                                                (uwidth (guest-uwidth-leaf insn))
