@@ -35,6 +35,8 @@
           (field-sum-alternatives '(logior (bit-field x 0 8) (ash (bit-field x 8 8) 9))) '((x . 32)))
     (show "a sign moved up" '(ash (bit-at x 31) 63) (field-move-alternatives '(ash (bit-at x 31) 63)) '((x . 32)))
     (show "a field moved down" '(ash (bit-at r 63) 31) (field-move-alternatives '(ash (bit-at r 63) 31)) '((r . 64)))
+    ;; a field alone, as SIMP leaves (ash F 0) (#2140: an M68K shift's last bit out, into SR's C)
+    (show "a field alone" '(bit-at r 32) (field-move-alternatives '(bit-at r 32)) '((r . 64)))
     (show "a choice of a term or more" '(if (= (bit-field x 23 8) 0) (ash (bit-at x 31) 63) (logior (ash (bit-at x 31) 63) (ash (bit-field x 0 23) 29)))
           (choice-common-alternatives '(if (= (bit-field x 23 8) 0) (ash (bit-at x 31) 63) (logior (ash (bit-at x 31) 63) (ash (bit-field x 0 23) 29))))
           '((x . 32)))

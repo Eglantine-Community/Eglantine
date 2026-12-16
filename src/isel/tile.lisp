@@ -1693,10 +1693,16 @@
 
   (defun field-move-alternatives (expr)
     "(ash F n), F a field of size s at p of V and n >= 0: V masked where the field is, then moved by n - p;
-     or V moved by n - p, then masked where the field lands"
-    (when (and (consp expr) (eq (car expr) 'ash) (= (length expr) 3) (integerp (third expr)) (>= (third expr) 0))
-      (let ((f (field-of (second expr))) (n (third expr)))
-        (when (and f (not (eq (car (second expr)) 'wrap)))
+     or V moved by n - p, then masked where the field lands. A field F alone is (ash F 0): SIMP drops a
+     shift by 0, so a bit inserted at bit 0 (an M68K shift's carry into SR's C) is the field alone, and
+     must have the same spelling (V shifted down by p and masked) as the field moved anywhere else"
+    (multiple-value-bind (field n)
+        (cond ((and (consp expr) (eq (car expr) 'ash) (= (length expr) 3) (integerp (third expr)) (>= (third expr) 0))
+               (values (second expr) (third expr)))
+              ((and (consp expr) (member (car expr) '(bit-field bit-at ldb)))
+               (values expr 0)))
+      (let ((f (and field (field-of field))))
+        (when (and f (not (eq (car field) 'wrap)))
           (destructuring-bind (v p s) f
             (let ((mask (1- (ash 1 s))))
               (list (cond ((= n p) `(logand ,v ,(ash mask p)))

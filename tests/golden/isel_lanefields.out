@@ -10,6 +10,8 @@ a sign moved up: (ASH (BIT-AT X 31) 63)
   (ASH (LOGAND X 2147483648) 32): proved
 a field moved down: (ASH (BIT-AT R 63) 31)
   (LOGAND (ASH R -32) 2147483648): proved
+a field alone: (BIT-AT R 32)
+  (LOGAND (ASH R -32) 1): proved
 a choice of a term or more: (IF (= (BIT-FIELD X 23 8) 0) (ASH (BIT-AT X 31) 63) (LOGIOR (ASH (BIT-AT X 31) 63) (ASH (BIT-FIELD X 0 23) 29)))
   (LOGIOR (ASH (BIT-AT X 31) 63) (IF (= (BIT-FIELD X 23 8) 0) 0 (ASH (BIT-FIELD X 0 23) 29))): proved
 a choice of two sums with a term in common: (IF (= C 0) (+ A B) (+ B D))
