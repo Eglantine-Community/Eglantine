@@ -26,6 +26,9 @@ void CTIL_N(frame_on_wake)(void (*fn)(void));
    number); frame SEQ shown at the vblank of NS (CLOCK_MONOTONIC), its counter MSC or 0 */
 void CTIL_N(frame_blocked)(uint64_t ns);
 uint64_t CTIL_N(frame_shown)(void);
+/* the number frame_shown gives next: a window back end's show, which its caller marks shown just after, keeps it
+   with the show's own serial, for the frame_vblank of that show's completion */
+uint64_t CTIL_N(frame_next)(void);
 void CTIL_N(frame_vblank)(uint64_t seq, uint64_t ns, uint64_t msc);
 /* the vblank the frame running now aims at (CLOCK_MONOTONIC ns; the table's HA_VBLANK row, one period after the
    last aimed at least), or 0 when it aims at none: a window back end's commit target (wayland_raw's commit timer) */

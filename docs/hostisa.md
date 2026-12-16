@@ -694,7 +694,12 @@ The grid: `frame_vblank(seq, ns, msc)` from a presenter's stamps (the
 period over the longest baseline, the phase the lower envelope of the
 last 32). The row: `frame_crtc(real)` from the window back end, or
 `KIT_FRAME_CRTC=fake|real`; until a back end says, row 0 (fake) is
-assumed and the statistics say "(assumed)". `KIT_FRAME_TABLE=0` keeps
+assumed and the statistics say "(assumed)". x11_xcb and x11_xlib
+(winx11.c) say it from RandR 1.4's providers beside their display
+query (a display's server has one, a GPU's driver; Xvfb none), and
+refuse by name where the server has no RandR 1.4; window 0's Present
+completions (not skipped) are `frame_vblank`'s stamps, each of the
+frame it showed (`frame_next` at its PresentPixmap, under its serial). `KIT_FRAME_TABLE=0` keeps
 today's order (pace-wait, the display thread) to compare;
 `KIT_FRAME_STATS=1` (2: each Vulkan call too) says at the exit the
 latency from a frame's start to the vblank that showed it (its present's
@@ -877,19 +882,18 @@ Decisions for the user:
 1. **The real CRTC's latch** stays declared (`:latch-real`, unverified):
    it needs a display that may be driven. Recommended: measure it on a
    spare display or a VM with a real KMS driver before trusting row 1.
-2. **Who says the CRTC's kind**: the window back end (`frame_crtc`).
-   Recommended: winx11.c (branch x11) calls it from RandR's providers
-   (Xvfb has none) when it adds Present.
-3. **Present in x11_xcb**: needed for a stamp on X11 (sw kits).
-   Recommended: yes (branch x11), then its `:kit-scanout` goes.
-4. **lavapipe's blocking present**: its software WSI copies and blocks
+2. **x11_xcb's `:kit-scanout`**: winx11.c has Present, says the CRTC's
+   kind and gives its stamps to `frame_vblank`; the kit's frame still
+   shows by `:kit-scanout` (CopyArea, no vblank to aim at).
+   Recommended: drop it, so that the kit aims at Present's vblanks.
+3. **lavapipe's blocking present**: its software WSI copies and blocks
    inside `vkQueuePresentKHR` (p99 68 ms). Recommended: price a device's
    present by its build-time facts (vklimits.h's extensions: no
    present_wait means no vblank anchor) instead of one model.
-5. **io_uring in the kit**: measured in a harness (29 us late against
+4. **io_uring in the kit**: measured in a harness (29 us late against
    epoll's 77). Recommended: write framewait.h's branch from
    tests/hostisa/waitlinux.c when a Linux kit can be tested.
-6. **The NES samples its pads at the frame's end** (before the wait):
+5. **The NES samples its pads at the frame's end** (before the wait):
    with the table that adds the wait to input latency. Recommended: the
    machine samples at its frame's start (after the wait), or the input
    hostisas' sample point is placed there.

@@ -166,6 +166,9 @@ uint64_t CTIL_N(frame_shown)(void)
 	return s;
 }
 
+/* the number frame_shown gives next (hostframe.h) */
+uint64_t CTIL_N(frame_next)(void) { return HF.seq; }
+
 /* the vblank this frame aims at, 0 none (hostframe.h) */
 uint64_t CTIL_N(frame_aimed)(void) { return HF.aimed; }
 

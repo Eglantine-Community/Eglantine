@@ -33,6 +33,10 @@
 
 uint64_t CTIL_N(host_real_usec)(void) { return 1; }
 uint64_t CTIL_N(hid_clock_ns)(void) { return CTIL_N(win_now_ns)(); }
+#if defined(CTIL_WINDOW_X11_XCB) || defined(CTIL_WINDOW_X11_XLIB)
+/* the frame's table, which winx11.c tells the display's kind and its shows' vblanks: none here */
+#include "framenone.h"
+#endif
 
 static int failed;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); \

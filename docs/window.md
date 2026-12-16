@@ -556,8 +556,16 @@ thread between frames (screen.c's `win_pic_show`, timed into the frame's
 statistics as blocked time), and the run loop's one deadline wait watches
 its connection's fd. A back end that learns the display's kind says it
 with `frame_crtc(real)` (row 1, a real CRTC's latch), and one that gets a
-vblank's stamp (X11 Present's CompleteNotify, once x11_xcb has it) gives
-it to `frame_vblank(seq, ns, msc)`; neither is called yet.
+vblank's stamp gives it to `frame_vblank(seq, ns, msc)`. x11_xcb and
+x11_xlib do both: the kind from RandR 1.4's providers (GetProviders),
+asked once beside the display's query (a display's server has a
+provider, a GPU's driver; Xvfb has none, its CRTC Present's timer), and
+refused by name where the server has no RandR 1.4 (the row then stays
+the assumed one); each Present completion of window 0 (the machine's
+frames) that showed a picture (not skipped) is the stamp of the frame it
+showed, whose number
+(`frame_next`, the one screen.c's `frame_shown` gives the show) the
+PresentPixmap keeps under its serial.
 
 [XPROTO] [XCB] [ICCCM] [EWMH] [MIT-SHM] [RENDER] [RANDR] [PRESENT] [DRI3PROTO] [XI2PROTO] [XFIXES] [BIGREQ]
 [XLIB-XCB] [VK-WSI] [VK-DMABUF] [SDL3] [XVFB] [VK-WIN32] [VBE3] [BOCHSVBE] [W32-MSG]

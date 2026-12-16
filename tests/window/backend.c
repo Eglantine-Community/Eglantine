@@ -16,6 +16,9 @@
  *   Vulkan      (CTIL_TEST_VK, lavapipe through VK_DRIVER_FILES) the window's surface made and supported
  *   Present     (CTIL_TEST_PRESENT: x11_raw, x11_xcb) the shows completed: the vsync stamp (UST) and MSC set,
  *               the MSC rising; the connection's fd given (CTIL_WIN_NATIVE_FD)
+ *   the frame   (x11_xcb, x11_xlib: the frame's table, hostframe.h, played here as framewait.h and screen.c play
+ *               it) the display's kind said from RandR's providers (Xvfb: none, a server's timer), and each shown
+ *               completion the frame_vblank of the frame it showed: the vsync stamp's UST and MSC
  */
 #define _XOPEN_SOURCE 700 /* struct timespec and nanosleep under -std=c99, as tests/audio/oss.c */
 #include <stdint.h>
@@ -34,6 +37,10 @@
 #include <windows.h>
 #endif
 #include "window.h"
+#if defined(CTIL_WINDOW_X11_XCB) || defined(CTIL_WINDOW_X11_XLIB)
+#include "hostframe.h"
+#define T_FRAME 1
+#endif
 
 /* the platform's clock (unix.c's): window.c's none back end reads it */
 uint64_t CTIL_N(host_real_usec)(void) { return 1; }
@@ -46,6 +53,29 @@ void CTIL_N(sdl3_hid_event)(const union SDL_Event *e) { (void)e; }
 static int failed;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); \
 	printf("\n"); failed++; } } while (0)
+
+#ifdef T_FRAME
+/* the frame's table as the back end sees it (framewait.h's side): what it says, kept for the checks; t_seq the
+   frames shown (screen.c's frame_shown after each show) */
+static int t_crtc_said = -1, t_crtc_calls;
+static uint64_t t_seq, t_vblanks, t_vb_seq, t_vb_ns, t_vb_msc, t_vb_bad;
+void CTIL_N(frame_crtc)(int real)
+{
+	t_crtc_said = real;
+	t_crtc_calls++;
+}
+uint64_t CTIL_N(frame_next)(void) { return t_seq; }
+void CTIL_N(frame_vblank)(uint64_t seq, uint64_t ns, uint64_t msc)
+{
+	/* each frame once at most, in order, after it was shown, at a later or equal vblank */
+	if (seq >= t_seq || (t_vblanks && (seq <= t_vb_seq || msc < t_vb_msc || ns < t_vb_ns)))
+		t_vb_bad++;
+	t_vblanks++;
+	t_vb_seq = seq;
+	t_vb_ns = ns;
+	t_vb_msc = msc;
+}
+#endif
 
 static void sleep_ms(int ms)
 {
@@ -170,6 +200,10 @@ static void show(uint32_t w, uint32_t pw, uint32_t ph)
 		for (x = 0; x < pw; x++)
 			p[y * pw + x] = CTIL_WIN_PIC(pattern(x, y, w));
 	CHECK(CTIL_N(win_pic_show)(w, pw, ph) == 0, "window %u: the show failed", w);
+#ifdef T_FRAME
+	if (w == 0)
+		t_seq++;   /* screen.c's frame_shown: window 0's shows are the machine's frames */
+#endif
 }
 
 #ifdef CTIL_TEST_VK
@@ -219,6 +253,12 @@ int main(void)
 		CHECK(dw > 0 && dh > 0, "X11 display size unknown (%ux%u)", dw, dh);
 		CHECK(CTIL_N(win).display == d, "state display %08x != win_display_now %08x", CTIL_N(win).display, d);
 		printf("display: %ux%u\n", dw, dh);
+#ifdef T_FRAME
+		/* the display's kind beside the display's query, once: Xvfb's RandR has no provider (a server's timer) */
+		CHECK(t_crtc_calls == 1 && t_crtc_said == 0, "the display's kind: frame_crtc called %d times, said %d (Xvfb: "
+		      "once, 0)", t_crtc_calls, t_crtc_said);
+		printf("the display's kind: %s (RandR's providers)\n", t_crtc_said ? "a display's CRTC" : "a server's timer");
+#endif
 #if CTIL_SCREENS > 1
 		{
 			struct ctil_win_layout l;
@@ -327,6 +367,31 @@ int main(void)
 		msc1 = CTIL_N(host_win_stamp)(w, CTIL_WIN_STAMP_MSC);
 		CHECK(msc1 >= msc0 + 3, "window %u: FIFO shows did not take a vblank each (MSC %llu -> %llu)", w,
 		      (unsigned long long)msc0, (unsigned long long)msc1);
+#ifdef T_FRAME
+		if (w == 0) {
+			/* the frame's table: the completions that showed a picture as frame_vblank, in order; the last frame
+			   shown (never skipped: none came after it) gets its own, the vsync stamp */
+			for (k = 0; k < 400 && !(t_vblanks && t_vb_seq + 1 == t_seq); k++) {
+				CTIL_N(host_win_pump)();
+				sleep_ms(5);
+			}
+			CHECK(t_vblanks && t_vb_seq + 1 == t_seq, "window 0: the last frame shown (%llu) has no frame_vblank (the "
+			      "last of %llu was frame %llu)", (unsigned long long)(t_seq - 1), (unsigned long long)t_vblanks,
+			      (unsigned long long)t_vb_seq);
+			CHECK(t_vb_bad == 0, "window 0: %llu frame_vblank calls out of order or of a frame not shown",
+			      (unsigned long long)t_vb_bad);
+			/* the same vblank as the vsync stamp (whose UST a skipped show's completion, at that MSC too, may
+			   have set a few microseconds later) */
+			CHECK(t_vb_ns && t_vb_msc == CTIL_N(host_win_stamp)(0, CTIL_WIN_STAMP_MSC),
+			      "window 0: the last frame_vblank (%llu ns, MSC %llu) is not the vsync stamp's vblank (%llu ns, MSC %llu)",
+			      (unsigned long long)t_vb_ns, (unsigned long long)t_vb_msc,
+			      (unsigned long long)CTIL_N(host_win_stamp)(0, CTIL_WIN_STAMP_VSYNC),
+			      (unsigned long long)CTIL_N(host_win_stamp)(0, CTIL_WIN_STAMP_MSC));
+			printf("the frame: %llu frames shown, %llu frame_vblank calls, the last frame %llu at MSC %llu\n",
+			       (unsigned long long)t_seq, (unsigned long long)t_vblanks, (unsigned long long)t_vb_seq,
+			       (unsigned long long)t_vb_msc);
+		}
+#endif
 		printf("window %u: Present: MSC %llu -> %llu, vsync %llu us ago, refresh %u mHz\n", w,
 		       (unsigned long long)msc0, (unsigned long long)msc1,
 		       (unsigned long long)((CTIL_N(host_win_now)() - CTIL_N(host_win_stamp)(w, CTIL_WIN_STAMP_VSYNC)) / 1000),

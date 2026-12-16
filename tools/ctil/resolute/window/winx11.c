@@ -34,6 +34,13 @@
  * IdleNotify on a special event queue of their own (xcb_register_for_special_xge, polled by the pump): the
  * completion's UST and MSC the vsync stamp, the IdleNotify the segment's free signal in place of GetInputFocus.
  *
+ * The frame's table (hostframe.h, docs/hostisa.md "The run time"): window 0's shows are the machine's frames
+ * (screen.c), and each of its completions that showed a picture (not skipped) is the vblank's stamp of the frame it
+ * showed (frame_vblank: each PresentPixmap keeps frame_next, the number its caller's frame_shown gives it, under its
+ * serial). The display's kind is RandR 1.4's providers', said once beside the display's query (frame_crtc: a
+ * display's server has one, a GPU's driver; Xvfb none, its CRTC Present's timer); a server with no RandR 1.4 cannot
+ * say it: refused by name, and the table's row stays the assumed one.
+ *
  * x11_xlib (winxlib.c includes this file with CTIL_WINDOW_X11_XLIB): the connection is Xlib's (XOpenDisplay), XCB's
  * under it taken with XGetXCBConnection and its event queue given to XCB (XSetEventQueueOwner), so every path here
  * is the same; Vulkan's surface is VK_KHR_xlib_surface on the Display.
@@ -86,6 +93,7 @@
 
 #include "window.h"
 #include "xfacts.h"
+#include "hostframe.h"
 
 #ifdef CTIL_XCB_INPUT
 /* the input back end's (hidxcb.c): a device event at NS; XI's major opcode, 0 without XI2 */
@@ -122,6 +130,9 @@ static int has_present;
 static xcb_special_event_t *present_q[CTIL_WIN_N];
 static uint64_t last_target[CTIL_WIN_N], last_msc[CTIL_WIN_N], first_msc[CTIL_WIN_N], first_ust[CTIL_WIN_N];
 static uint32_t present_serial, refresh_now[CTIL_WIN_N];
+/* the frame (frame_next) each PresentPixmap of window 0 shows, by its serial: the completion's frame_vblank */
+#define PRESENT_SEQS 16
+static uint64_t present_seq[PRESENT_SEQS];
 #endif
 
 /* a window: its id, the size the server last said, the mode asked for; its two pictures */
@@ -288,7 +299,51 @@ int CTIL_N(win_available)(void)
 	return d && *d && connect_once() == 0 && screen && screen->root_depth == 24;
 }
 
-/* the primary output's CRTC (else the first active CRTC, else the root screen) -> state's DISPLAY and origin */
+/* the display's kind, once, for the frame's table (frame_crtc): RandR 1.4's providers (GetProviders), which a
+   display's server has (a GPU's driver) and Xvfb has none (its CRTC Present's timer). Refused by name where RandR
+   cannot say: the table's row stays the assumed one (KIT_FRAME_CRTC gives it) */
+static void crtc_kind_ask(void)
+{
+	static int asked;
+	if (asked)
+		return;
+	asked = 1;
+#ifdef CTIL_HAVE_XCB_RANDR
+	if (!has_randr) {
+		fprintf(stderr, "window: %s: the X server has no RANDR: the display's kind is not said (frame_crtc), "
+			"a server's timer assumed (KIT_FRAME_CRTC=real says otherwise)\n", CTIL_WINDOW_HOST);
+		return;
+	}
+	{
+		xcb_randr_query_version_reply_t *v = xcb_randr_query_version_reply(conn,
+			xcb_randr_query_version(conn, 1, 4), NULL);
+		uint32_t major = v ? v->major_version : 0, minor = v ? v->minor_version : 0;
+		xcb_randr_get_providers_reply_t *p;
+		free(v);
+		if (major < 1 || (major == 1 && minor < 4)) {
+			fprintf(stderr, "window: %s: the X server's RANDR is %u.%u, and its providers (GetProviders) are "
+				"1.4's: the display's kind is not said (frame_crtc), a server's timer assumed "
+				"(KIT_FRAME_CRTC=real says otherwise)\n", CTIL_WINDOW_HOST, major, minor);
+			return;
+		}
+		p = xcb_randr_get_providers_reply(conn, xcb_randr_get_providers(conn, screen->root), NULL);
+		if (!p) {
+			fprintf(stderr, "window: %s: RANDR %u.%u's GetProviders gave no reply: the display's kind is not "
+				"said (frame_crtc), a server's timer assumed (KIT_FRAME_CRTC=real says otherwise)\n",
+				CTIL_WINDOW_HOST, major, minor);
+			return;
+		}
+		CTIL_N(frame_crtc)(p->num_providers > 0);
+		free(p);
+	}
+#else
+	fprintf(stderr, "window: %s: built without xcb-randr (CTIL_HAVE_XCB_RANDR): the display's kind is not said "
+		"(frame_crtc), a server's timer assumed (KIT_FRAME_CRTC=real says otherwise)\n", CTIL_WINDOW_HOST);
+#endif
+}
+
+/* the primary output's CRTC (else the first active CRTC, else the root screen) -> state's DISPLAY and origin; the
+   display's kind beside it, the first time */
 static uint32_t display_ask(void)
 {
 	uint32_t w = 0, h = 0;
@@ -355,6 +410,7 @@ static uint32_t display_ask(void)
 	display_x = ox;
 	display_y = oy;
 	CTIL_N(win).display = (w & 0xFFFF) | (h & 0xFFFF) << 16;
+	crtc_kind_ask();
 	return CTIL_N(win).display;
 }
 
@@ -681,6 +737,9 @@ static void present_event(uint32_t i, const xcb_present_generic_event_t *e, uint
 		if (c->kind != XCB_PRESENT_COMPLETE_KIND_PIXMAP)
 			return;
 		CTIL_N(win_vsync)(i, c->ust * 1000u, c->msc);
+		/* the frame's table: the vblank that showed the machine's frame (a skipped show showed nothing) */
+		if (i == 0 && c->mode != XCB_PRESENT_COMPLETE_MODE_SKIP)
+			CTIL_N(frame_vblank)(present_seq[c->serial % PRESENT_SEQS], c->ust * 1000u, c->msc);
 		if (!first_msc[i]) {
 			first_msc[i] = c->msc;
 			first_ust[i] = c->ust;
@@ -942,6 +1001,9 @@ int CTIL_N(win_pic_show)(uint32_t w, uint32_t width, uint32_t height)
 			target = last_target[i] + 1 > last_msc[i] + 1 ? last_target[i] + 1 : last_msc[i] + 1;
 			last_target[i] = target;
 		}
+		/* the frame this show is: its caller (screen.c) marks it shown (frame_shown) just after */
+		if (i == 0)
+			present_seq[(present_serial + 1) % PRESENT_SEQS] = CTIL_N(frame_next)();
 		xcb_present_pixmap(conn, window[i], shown, ++present_serial, XCB_NONE, XCB_NONE, 0, 0, XCB_NONE, XCB_NONE,
 				   XCB_NONE, mode == CTIL_WIN_IMMEDIATE ? XCB_PRESENT_OPTION_ASYNC : 0, target, 0, 0, 0,
 				   NULL);
