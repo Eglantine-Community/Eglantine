@@ -68,9 +68,10 @@ run folders --key pgdn --key enter
 run folders_move --key pgdn --key enter --key down --key enter --key enter
 run folders_remove --key pgdn --key enter --key enter --key right --key right --key enter
 
-# the look: the colours shown before ENTER keeps them, the background, a category moved, hidden, or not hidden
+# the look: the colours shown before ENTER keeps them, the background, a category moved, hidden, or not hidden; a
+# job count of their own, as the Settings column they show would give this computer's CPUs (ncpu) otherwise
 L="$S --key pgdn --key up --key enter"
-for c in look_preview look_theme look_bg look_move look_hide look_nohide look_settings; do printf 'games.0=%s\n' "$work/g1" > "$work/$c.cfg"; done
+for c in look_preview look_theme look_bg look_move look_hide look_nohide look_settings; do printf 'games.0=%s\njobs=4\n' "$work/g1" > "$work/$c.cfg"; done
 run look_preview $L --key enter --key right
 run look_theme $L --key enter --key right --key enter
 run look_bg $L --key down --key enter --key right --key right --key enter
