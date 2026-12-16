@@ -1,7 +1,6 @@
-a64 -> x86-64, part 1 of 16: 29 of 46 instructions (835 in all) with a proved plan (63 variants), 1 of them partial; 1 with only plans that write nothing (1 variants); 16 refused
+a64 -> x86-64, part 1 of 16: 29 of 46 instructions (835 in all) with a proved plan (64 variants), 0 of them partial; 1 with only plans that write nothing (1 variants); 16 refused
   11 no covering: the host's tiles cover none of its cases: umull-advsimd-vec sqxtn-advsimd uzp1-advsimd tbx-advsimd frinti-advsimd fcvtnu-advsimd fcvtmu-advsimd-bulk-simd fcvtzs-advsimd-fix fmaxv-advsimd fmla-advsimd-elt sha256su1-advsimd
   2 no case: a value symexec cannot follow: :UNSUPPORTED: st3-sngl-s st4-sngl-s-post
-  1 partial: no covering of one of its cases: a write to (:SLOT FPSR 32): fcmlt-advsimd
   1 trivial: no covering of one of its cases: a write to (:GPR ISA.A64::RD): fcvtps-float-32
   1 no case: a value symexec cannot follow: (:EFFECT WMEM-WRITE): stxp-32
   1 no case: two or more stores (STP: the front takes one): stp-32-off
