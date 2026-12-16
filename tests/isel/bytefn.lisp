@@ -6,7 +6,8 @@
 ;;;;     minimum over those of top bit 0 (it is sign-symmetric), a square none;
 ;;;;  2. CLS-ALTERNATIVES proved equal to the sign-bit count at 8, 16, 32 and 64 bits (PROVE-SAME);
 ;;;;  3. the x86-64 covers of A64's CNT, RBIT, CLZ and CLS lanes and of a 32- and 64-bit CLS (the build CPU of
-;;;;     the tests has no VPOPCNTB, GF2P8AFFINEQB or CLS): their forms, each plan proved.
+;;;;     the tests has no VPOPCNTB, GF2P8AFFINEQB or CLS): their forms, each plan proved. The CLZ of words
+;;;;     stays VPLZCNTD (AVX-512CD): the nibble lookups are tried only where no lane tile covers a byte map.
 
 (in-package :isel)
 
@@ -51,6 +52,7 @@
   (bf-cover "cnt of 16 bytes" `(vmap 8 (lambda (x) (wrap 8 (popcnt 8 x))) ,r) :v128)
   (bf-cover "rbit of 16 bytes" `(vmap 8 (lambda (x) (wrap 8 (bitrev 8 x))) ,r) :v128)
   (bf-cover "clz of 16 bytes" `(vmap 8 (lambda (x) (wrap 8 (clz 8 x))) ,r) :v128)
+  (bf-cover "clz of 4 words" `(vmap 32 (lambda (x) (wrap 32 (clz 32 x))) ,r) :v128)
   (bf-cover "cls of 16 bytes" `(vmap 8 (lambda (x) (wrap 8 (cls 8 x))) ,r) :v128)
   (bf-cover "cls of 4 words" `(vmap 32 (lambda (x) (wrap 32 (cls 32 x))) ,r) :v128)
   (bf-cover "cls of a word" `(wrap 32 (cls 32 (wrap 32 ,r))) :i64)

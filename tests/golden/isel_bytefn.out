@@ -12,6 +12,7 @@ the byte lookup tile: vpshufb
 cnt of 16 bytes: vpsrlw vpandd vpshufb vpandd vpshufb vpaddb; proved
 rbit of 16 bytes: vpsrlw vpandd vpshufb vpandd vpshufb vpaddb; proved
 clz of 16 bytes: vpandd vpshufb vpsrlw vpandd vpshufb vpminub; proved
+clz of 4 words: vplzcntd; proved
 cls of 16 bytes: vpcmpgtb vpxord vpandd vpshufb vpsrlw vpandd vpshufb vpminub; proved
 cls of 4 words: vpsrad vpxord vplzcntd vpsubd; proved
 cls of a word: mov sar xor lzcnt add; proved
