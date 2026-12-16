@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define MAXWORD 128
 #define OPBITS 16 /* the decode file gives 16 bits: SM53's 63..48, SM86's 15..0 */
@@ -525,6 +526,39 @@ static void lisp_name(char* out, size_t size, const char* name) {
 }
 
 /* the encoding string, MSB first: the opcode's fixed bits, then the named fields; the rest '.' */
+/* the values a decode function leaves to another encoding: its first items of the form
+   if FIELD == 0bBITS then { throw(Error_See(...)) } (A64's shifts by immediate, immh 0b0000 the modified
+   immediates'), written FIELD:N!BITS in the encoding, which the decoders take as every value but BITS */
+static struct {
+    char name[32];
+    unsigned value, width;
+} g_see[8];
+static int g_see_count;
+
+static int is_see_throw(unsigned n) {
+    if (n && NODE(n).kind == N_BLOCK) n = NODE(n).a;
+    if (!n || NODE(n).kind != N_THROW) return 0;
+    unsigned c = NODE(n).a;
+    return c && NODE(c).kind == N_CALL && !strcmp(sg_str(NODE(c).name), "Error_See");
+}
+
+static void see_exclusions(unsigned body) {
+    g_see_count = 0;
+    if (!body || NODE(body).kind != N_BLOCK) return;
+    for (unsigned n = NODE(body).a; n; n = NODE(n).next) {
+        if (NODE(n).kind == N_LET || NODE(n).kind == N_VAR) continue;
+        if (NODE(n).kind != N_IF || !is_see_throw(NODE(n).b)) break;
+        unsigned t = NODE(n).a;
+        if (NODE(t).kind != N_BINOP || strcmp(sg_str(NODE(t).name), "==")) break;
+        unsigned id = NODE(t).a, bits = NODE(t).b;
+        if (NODE(id).kind != N_ID || NODE(bits).kind != N_BITS || g_see_count >= 8) break;
+        snprintf(g_see[g_see_count].name, sizeof g_see[0].name, "%s", sg_str(NODE(id).name));
+        g_see[g_see_count].value = (unsigned)NODE(bits).value;
+        g_see[g_see_count].width = NODE(bits).width;
+        ++g_see_count;
+    }
+}
+
 static void encoding(char* out, const Opcode* op) {
     char owner[MAXWORD]; /* field index + 1 that owns a bit, 0 none, -1 the opcode */
     memset(owner, 0, sizeof owner);
@@ -558,6 +592,12 @@ static void encoding(char* out, const Opcode* op) {
         if (owner[b] > 0) {
             Field* f = &all[owner[b] - 1];
             at += (size_t)sprintf(out + at, "%s:%d", f->name, f->n);
+            /* a value the decode function leaves to another encoding (SEE_EXCLUSIONS) */
+            for (int k = 0; k < g_see_count; ++k)
+                if (!strcasecmp(g_see[k].name, f->name) && (int)g_see[k].width == f->n) {
+                    out[at++] = '!';
+                    for (int i = f->n - 1; i >= 0; --i) out[at++] = (g_see[k].value >> i) & 1 ? '1' : '0';
+                }
             last = 1;
             b = f->lo - 1;
         } else {
@@ -791,8 +831,10 @@ static int a64_main(const char* roots, const char* names_path, const char* enc_p
             for (int f = 0; f < field_count; ++f)
                 if (strcmp(fields[f].name, "sf")) add_field(fields[f].lo, fields[f].n, fields[f].name);
             apply_names(name, callee);
+            see_exclusions(dd ? g_parse.defs[dd].body : 0);
             char enc_text[640];
             encoding(enc_text, &op);
+            g_see_count = 0;
             fprintf(enc, "(defa64enc %s \"%s\" :sail \"%s\")\n", name, enc_text, callee);
             fprintf(stubs, "(defa64 %s (:doc \"%s\")\n", name, name);
             for (int x = 0; x < partial_count; ++x)
