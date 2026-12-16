@@ -5,6 +5,7 @@
 #   native               ctil's three stages, and the step runs <ctil>/ctil
 #   cross                no stage; ctil_host (the external project) is made before the step, which runs its ctil
 #   cross, XSPE_HOST_CTIL no stage and no ctil_host; the step runs the given program
+#   cross, XSPE_BUILD_CC  a value of two words is a program and its argument, as CC_FOR_BUILD's is
 cmake_minimum_required(VERSION 3.28)
 find_program(NINJA ninja REQUIRED)
 function(configure dir)
@@ -14,6 +15,7 @@ function(configure dir)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "configuring ${dir} ${ARGN}: exit ${r}\n${o}\n${e}")
     endif()
+    set(configured "${o}" PARENT_SCOPE)
 endfunction()
 # the commands a build of the step would run, in order
 function(dry dir out)
@@ -29,7 +31,7 @@ function(expect what)
     endif()
     message("ok ${what}")
 endfunction()
-file(REMOVE_RECURSE ${BIN}/native ${BIN}/cross ${BIN}/given)
+file(REMOVE_RECURSE ${BIN}/native ${BIN}/cross ${BIN}/given ${BIN}/split)
 
 configure(${BIN}/native)
 dry(${BIN}/native o)
@@ -55,3 +57,11 @@ string(FIND "${o}" "ctil_host" host)
 string(FIND "${o}" "${BIN}/given-ctil --read" step)
 expect("cross, XSPE_HOST_CTIL: no stage, no ctil_host, the step runs the given ctil"
     ${stage2} EQUAL -1 AND ${host} EQUAL -1 AND ${step} GREATER -1)
+
+find_program(ENV_PROGRAM env REQUIRED)
+configure(${BIN}/split -DCROSS=ON "-DXSPE_BUILD_CC=${ENV_PROGRAM} cc")
+string(FIND "${configured}" "C compiler is ${ENV_PROGRAM} cc (XSPE_BUILD_CC)" said)
+# ctil_host is given the program and its argument as a list, not one name with a space
+file(READ ${BIN}/split/build.ninja ninja)
+string(FIND "${ninja}" "CMAKE_C_COMPILER=${ENV_PROGRAM};cc" split)
+expect("cross, XSPE_BUILD_CC of two words: split as CC_FOR_BUILD is" ${said} GREATER -1 AND ${split} GREATER -1)

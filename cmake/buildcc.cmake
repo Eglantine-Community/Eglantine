@@ -7,8 +7,8 @@
 #   $CC_FOR_BUILD, $HOSTCC         the environment, as tools/dist/dist.sh and tools/gui/Makefile take them
 #   cc, gcc, clang                 on the PATH (never the sysroot's: NO_CMAKE_FIND_ROOT_PATH)
 #
-# Sets xspe_build_cc: the compiler as a list (the program, then the arguments an environment value gives, as in
-# CC_FOR_BUILD="zig cc").
+# Sets xspe_build_cc: the compiler as a list (the program, then the arguments a value gives, as in
+# CC_FOR_BUILD="zig cc" or -DXSPE_BUILD_CC="zig cc").
 include_guard(GLOBAL)
 if(NOT CMAKE_CROSSCOMPILING)
     set(xspe_build_cc ${CMAKE_C_COMPILER})
@@ -16,7 +16,8 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 set(XSPE_BUILD_CC "" CACHE STRING
     "cross builds: the C compiler of the building machine (else CC_FOR_BUILD, HOSTCC, cc, gcc or clang)")
-set(xspe_build_cc ${XSPE_BUILD_CC})
+# a given value is split as the environment's are: -DXSPE_BUILD_CC="zig cc" is the program zig and its argument cc
+separate_arguments(xspe_build_cc UNIX_COMMAND "${XSPE_BUILD_CC}")
 set(xspe_build_cc_from "XSPE_BUILD_CC")
 foreach(var CC_FOR_BUILD HOSTCC)
     if(NOT xspe_build_cc AND NOT "$ENV{${var}}" STREQUAL "")
