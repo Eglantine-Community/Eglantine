@@ -67,7 +67,9 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
   inputs another tree has run already costs minutes. Configure with `-C cmake/dev-cache.cmake`, or give
   `--local-cache`.
 * `--accept` configures `-DXSPE_ACCEPT=ON`, runs the selection, configures back to `OFF` (also when the run stops),
-  lists the files the run wrote, and runs the selection again as the check.
+  lists the files the run wrote, and runs the selection again as the check. A selected test whose command passes
+  no `-DACCEPT=ON` (`xspe_golden_args`, read by `tests/golden.cmake`) cannot write a golden: each is named in a
+  line of its own.
 * A test with `RUN_SERIAL` (the GPU's: ctest runs each alone and leaves the other CPUs idle) gets a ctest of its
   own, side by side beside the ctest of the others, all within one budget of `-j` (half of it for the
   `RUN_SERIAL` tests when there are both kinds). The setups of the fixtures they require run once, first, and each
@@ -75,7 +77,10 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
   `<build>/Testing/run-tests/`, so no run reads another's results.
 * SIGTERM stops it as an interrupt does: `--accept` still configures the tree back to `OFF`.
 * `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD (a machine
-  lock); `-j` and `--timeout` go to the build and ctest.
+  lock); `-j` and `--timeout` go to the build and ctest. Without `-j`, under `--wrap "lock.sh ..."` no `-j` is
+  passed, so the lock gives each build and ctest its own count as it starts (`LOCK_JOBS`,
+  `CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL`); otherwise the count is `LOCK_JOBS`, then
+  `CTEST_PARALLEL_LEVEL` (run-tests inside a lock), then the CPUs.
 
 Exit 0 when each selected test passed, 1 when one did not, 2 when refused. `ci_run_tests` runs it on a
 throwaway project.
