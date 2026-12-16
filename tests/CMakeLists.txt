@@ -80,7 +80,7 @@ foreach(f ${reader_rejects})
     get_filename_component(t ${f} NAME_WE)
     ctil_golden(reader_${t} --read ${xspe_tests}/reader/${t}.out ${xspe_tests}/reader/${f})
 endforeach()
-foreach(t basic package menv shadow native estack coerce exits closures circle bounds ival strgc readeval fmtflt seqpos hashdag keylong)
+foreach(t basic package menv shadow native estack coerce exits closures circle bounds ival strgc readeval fmtflt seqpos seqlist hashdag keylong)
     ctil_golden(eval_${t} --eval ${xspe_tests}/eval/${t}.out ${xspe_tests}/eval/${t}.lisp)
     if(XSPE_ECL_ORACLE)
         add_test(NAME eval_${t}_ecl
@@ -89,6 +89,9 @@ foreach(t basic package menv shadow native estack coerce exits closures circle b
         set_tests_properties(eval_${t}_ecl PROPERTIES LABELS oracle)
     endif()
 endforeach()
+# a list of 100000 into an array walks the list once (a second); ELT from its head for each element (N^2) took
+# over a minute
+set_tests_properties(eval_seqlist PROPERTIES TIMEOUT 30)
 # the same, collecting every 2000 conses: a cons of the evaluator's stack kept by a heap object
 # or a root stops ctil there
 ctil_golden(eval_estack_gc --eval ${xspe_tests}/eval/estack.out ${xspe_tests}/eval/estack.lisp)

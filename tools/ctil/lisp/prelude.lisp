@@ -1150,10 +1150,14 @@
           (t (%list-to-vector r)))))
 
 (%defun map-into (result fn &rest seqs)
-  (let ((lists (mapcar #'%seq-list seqs)))
+  ;; a list result walked once, as REPLACE's
+  (let ((lists (mapcar #'%seq-list seqs)) (at (and (listp result) result)))
     (dotimes (i (length result) result)
       (when (%any-endp lists) (return result))
-      (setf (elt result i) (apply fn (%cars lists)))
+      (let ((v (apply fn (%cars lists))))
+        (if (listp result)
+            (progn (rplaca at v) (setq at (cdr at)))
+            (setf (elt result i) v)))
       (setq lists (%cdrs lists)))))
 
 (%defun concatenate (result-type &rest seqs)
@@ -1175,16 +1179,37 @@
                 ((not (funcall tf (car la) (car lb))) (return i)))
           (setq la (cdr la) lb (cdr lb) i (1+ i)))))
 
+(%defun %list-from (fn what l start end)
+  "the cell of list L at START, when L holds START .. END; else an error that names FN, WHAT, the range and L's
+   length (ELT past a list's end gives NIL, which a copy would take as an element)"
+  (let ((n (length l)))
+    (when (> end n)
+      (error "~A: ~A ~D .. ~D is past the end of a list of ~D elements" fn what start end n))
+    (nthcdr start l)))
+
 (%defun fill (seq item &key (start 0) end)
-  (let ((e (or end (length seq))))
+  ;; a list walked once, as REPLACE's
+  (let* ((e (or end (length seq)))
+         (at (and (listp seq) (> e start) (%list-from "FILL" "the range" seq start e))))
     (do ((i start (1+ i))) ((>= i e) seq)
-      (setf (elt seq i) item))))
+      (if (listp seq)
+          (progn (rplaca at item) (setq at (cdr at)))
+          (setf (elt seq i) item)))))
 
 (%defun replace (dst src &key (start1 0) end1 (start2 0) end2)
+  ;; a list on either side walked once from its start (NTHCDR, then a CDR an element): ELT walks a list from its
+  ;; head each time, N^2 over a long one (MAKE-ARRAY's :INITIAL-CONTENTS). A list shorter than its range is an
+  ;; error, as a vector's (ELT)
   (let* ((e1 (or end1 (length dst))) (e2 (or end2 (length src)))
-         (n (min (- e1 start1) (- e2 start2))))
+         (n (min (- e1 start1) (- e2 start2)))
+         (d (and (listp dst) (> n 0) (%list-from "REPLACE" "the destination's range" dst start1 (+ start1 n))))
+         (s (and (listp src) (> n 0) (%list-from "REPLACE" "the source's range" src start2 (+ start2 n)))))
     (dotimes (i n dst)
-      (setf (elt dst (+ start1 i)) (elt src (+ start2 i))))))
+      (let ((v (if (listp src) (car s) (elt src (+ start2 i)))))
+        (when (listp src) (setq s (cdr s)))
+        (if (listp dst)
+            (progn (rplaca d v) (setq d (cdr d)))
+            (setf (elt dst (+ start1 i)) v))))))
 
 (%defun copy-seq (seq) (if (listp seq) (copy-list seq) (subseq seq 0)))
 
