@@ -341,6 +341,14 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND XSPE_PLATFORM STR
     set_tests_properties(rec_elffull PROPERTIES LABELS golden TIMEOUT 300)
 endif()
 
+# aotopt's value numbering (src/rec/aot.lisp, #1300) read from the C bitcode's description: each instruction a value,
+# a store or neither, its sources and its operation; segments through the pass, the floating values and sext64 a
+# list of opcode numbers missed, addi 0, a load after a store, a dead write, a division and an atomic load
+xspe_eval_test(rec_aotvn ${XSPE_CORE} ${XSPE_CBC} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/lib/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/lib/hosts.lisp ${PROJECT_SOURCE_DIR}/src/run/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/run/hosts.lisp ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/rec/elfout.lisp ${PROJECT_SOURCE_DIR}/src/rec/aot.lisp ${CMAKE_CURRENT_LIST_DIR}/aotvn.lisp)
+
 # The C bitcode recompiled onto x86-64 (src/rec/cbcx86.lisp, cbcx86m.lisp) against its interpreter (cbcdiff.lisp),
 # in any build on an x86-64 machine: 256 registers, the first 64 held in host registers and the rest in the state
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")

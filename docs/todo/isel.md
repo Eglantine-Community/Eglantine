@@ -214,9 +214,9 @@ are complete. What is left of the remaining items:
    PPC CR/XER, A64 NZCV, m68k CCR to give the hooks.
 6. **Idle loops**: the self-loop's recognition is mips.lisp's (`define-rec-self-loop`), the N64's only use.
     Cycle accounting stays glue: the PS1's and the Mega Drive's share no step (docs/rec.md).
-7. **AOT value numbering** (`aot.lisp`): open. The pass reads cbc's opcode numbers (`aot-opt-pure-p`) and its
-    operand fields; it needs purity (no effect, no raise) and the operands from the description first, a change
-    of behaviour to test on its own, not an extraction.
+7. **AOT value numbering** (`aot.lisp`): done. Purity (no effect, no raise, no memory order) and the operands
+    come from each instruction's description (`define-aot-vn`, isel's `guest-writes`), a node's operation is the
+    instruction's meaning; the floating-point instructions and sext64 join the pass (`rec_aotvn`).
 
 **Test status (2026-12-10, one batch, fbsd-srv i5-9400).** Pass: rec_vr4300_x86 (47 s from empty caches, 8.5 s
 warm; it ran over 69 minutes on one core before the PCLMULQDQ tile cap and the ctil EQUAL fix), rec_vr4300_i486,

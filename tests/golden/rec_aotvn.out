@@ -1,0 +1,208 @@
+add8: rd = operation 1 of ra rb
+add16: rd = operation 2 of ra rb
+add32: rd = operation 3 of ra rb
+add64: rd = operation 4 of ra rb
+sub8: rd = operation 5 of ra rb
+sub16: rd = operation 6 of ra rb
+sub32: rd = operation 7 of ra rb
+sub64: rd = operation 8 of ra rb
+mul8: rd = operation 9 of ra rb
+mul16: rd = operation 10 of ra rb
+mul32: rd = operation 11 of ra rb
+mul64: rd = operation 12 of ra rb
+divu8: neither: it raises
+divu16: neither: it raises
+divu32: neither: it raises
+divu64: neither: it raises
+divs8: neither: it raises
+divs16: neither: it raises
+divs32: neither: it raises
+divs64: neither: it raises
+remu8: neither: it raises
+remu16: neither: it raises
+remu32: neither: it raises
+remu64: neither: it raises
+rems8: neither: it raises
+rems16: neither: it raises
+rems32: neither: it raises
+rems64: neither: it raises
+and8: rd = operation 13 of ra rb
+and16: rd = operation 14 of ra rb
+and32: rd = operation 15 of ra rb
+and64: rd = operation 16 of ra rb
+or8: rd = operation 17 of ra rb
+or16: rd = operation 18 of ra rb
+or32: rd = operation 19 of ra rb
+or64: rd = operation 20 of ra rb
+xor8: rd = operation 21 of ra rb
+xor16: rd = operation 22 of ra rb
+xor32: rd = operation 23 of ra rb
+xor64: rd = operation 24 of ra rb
+shl8: rd = operation 25 of ra rb
+shl16: rd = operation 26 of ra rb
+shl32: rd = operation 27 of ra rb
+shl64: rd = operation 28 of ra rb
+shru8: rd = operation 29 of ra rb
+shru16: rd = operation 30 of ra rb
+shru32: rd = operation 31 of ra rb
+shru64: rd = operation 32 of ra rb
+shrs8: rd = operation 33 of ra rb
+shrs16: rd = operation 34 of ra rb
+shrs32: rd = operation 35 of ra rb
+shrs64: rd = operation 36 of ra rb
+eq8: rd = operation 37 of ra rb
+eq16: rd = operation 38 of ra rb
+eq32: rd = operation 39 of ra rb
+eq64: rd = operation 40 of ra rb
+ne8: rd = operation 41 of ra rb
+ne16: rd = operation 42 of ra rb
+ne32: rd = operation 43 of ra rb
+ne64: rd = operation 44 of ra rb
+ltu8: rd = operation 45 of ra rb
+ltu16: rd = operation 46 of ra rb
+ltu32: rd = operation 47 of ra rb
+ltu64: rd = operation 48 of ra rb
+lts8: rd = operation 49 of ra rb
+lts16: rd = operation 50 of ra rb
+lts32: rd = operation 51 of ra rb
+lts64: rd = operation 52 of ra rb
+leu8: rd = operation 53 of ra rb
+leu16: rd = operation 54 of ra rb
+leu32: rd = operation 55 of ra rb
+leu64: rd = operation 56 of ra rb
+les8: rd = operation 57 of ra rb
+les16: rd = operation 58 of ra rb
+les32: rd = operation 59 of ra rb
+les64: rd = operation 60 of ra rb
+zext8: rd = operation 61 of ra
+zext16: rd = operation 62 of ra
+zext32: rd = operation 63 of ra
+zext64: rd = copy of ra
+sext8: rd = operation 64 of ra
+sext16: rd = operation 65 of ra
+sext32: rd = operation 66 of ra
+sext64: rd = copy of ra
+li: rd = operation 67 of imm
+lih: rd = operation 68 of rd imm
+addi: rd = operation 69 of ra imm; a copy of ra where the immediate is 0
+ld8: rd = operation 70 of ra imm, a load of 8 bits
+ld16: rd = operation 71 of ra imm, a load of 16 bits
+ld32: rd = operation 72 of ra imm, a load of 32 bits
+ld64: rd = operation 73 of ra imm, a load of 64 bits
+st8: store of 8 bits, from ra rb imm
+st16: store of 16 bits, from ra rb imm
+st32: store of 32 bits, from ra rb imm
+st64: store of 64 bits, from ra rb imm
+br: neither: it branches
+bnz: neither: it branches
+bz: neither: it branches
+call: neither: it branches
+callr: neither: it branches
+jr: neither: it branches
+halt: neither: it raises
+fadd32: rd = operation 74 of ra rb
+fadd64: rd = operation 75 of ra rb
+fsub32: rd = operation 76 of ra rb
+fsub64: rd = operation 77 of ra rb
+fmul32: rd = operation 78 of ra rb
+fmul64: rd = operation 79 of ra rb
+fdiv32: rd = operation 80 of ra rb
+fdiv64: rd = operation 81 of ra rb
+fsqrt32: rd = operation 82 of ra
+fsqrt64: rd = operation 83 of ra
+feq32: rd = operation 84 of ra rb
+feq64: rd = operation 85 of ra rb
+fne32: rd = operation 86 of ra rb
+fne64: rd = operation 87 of ra rb
+flt32: rd = operation 88 of ra rb
+flt64: rd = operation 89 of ra rb
+fle32: rd = operation 90 of ra rb
+fle64: rd = operation 91 of ra rb
+fcvt32: rd = operation 92 of ra
+fcvt64: rd = operation 93 of ra
+itof32: rd = operation 94 of ra
+itof64: rd = operation 95 of ra
+utof32: rd = operation 96 of ra
+utof64: rd = operation 97 of ra
+ftoi32: rd = operation 98 of ra
+ftoi64: rd = operation 99 of ra
+ftou32: rd = operation 100 of ra
+ftou64: rd = operation 101 of ra
+sys: neither: it raises
+hcall: neither: it calls cbc-hcall
+lda8: neither: an atomic access, acquire
+lda16: neither: an atomic access, acquire
+lda32: neither: an atomic access, acquire
+lda64: neither: an atomic access, acquire
+stl8: neither: an atomic access, release
+stl16: neither: an atomic access, release
+stl32: neither: an atomic access, release
+stl64: neither: an atomic access, release
+cas8: neither: an atomic access, seq-cst
+cas16: neither: an atomic access, seq-cst
+cas32: neither: an atomic access, seq-cst
+cas64: neither: an atomic access, seq-cst
+amoadd8: neither: an atomic access, seq-cst
+amoadd16: neither: an atomic access, seq-cst
+amoadd32: neither: an atomic access, seq-cst
+amoadd64: neither: an atomic access, seq-cst
+amoand8: neither: an atomic access, seq-cst
+amoand16: neither: an atomic access, seq-cst
+amoand32: neither: an atomic access, seq-cst
+amoand64: neither: an atomic access, seq-cst
+amoor8: neither: an atomic access, seq-cst
+amoor16: neither: an atomic access, seq-cst
+amoor32: neither: an atomic access, seq-cst
+amoor64: neither: an atomic access, seq-cst
+amoxor8: neither: an atomic access, seq-cst
+amoxor16: neither: an atomic access, seq-cst
+amoxor32: neither: an atomic access, seq-cst
+amoxor64: neither: an atomic access, seq-cst
+amoxchg8: neither: an atomic access, seq-cst
+amoxchg16: neither: an atomic access, seq-cst
+amoxchg32: neither: an atomic access, seq-cst
+amoxchg64: neither: an atomic access, seq-cst
+fence: neither: an atomic access, seq-cst
+ld8 after st8: operation 61 of the stored register, zext8's
+ld16 after st16: operation 62 of the stored register, zext16's
+ld32 after st32: operation 63 of the stored register, zext32's
+ld64 after st64: a copy of the stored register
+101 operations; 107 instructions a value or a store, 58 neither
+a product twice: 1 copied, 0 dropped
+  4230000300010002 fmul64 rd=3 ra=1 rb=2
+  1830000400030000 zext64 rd=4 ra=3
+  4030000500030003 fadd64 rd=5 ra=3 rb=3
+sext64, a copy: 1 copied, 0 dropped
+  1830000300010000 zext64 rd=3 ra=1
+  0130000400010002 add64 rd=4 ra=1 rb=2
+addi 0, a copy; addi 8 not: 1 copied, 0 dropped
+  1830000300010000 zext64 rd=3 ra=1
+  1C00000400010008 addi rd=4 ra=1 imm=8
+  0130000500010004 add64 rd=5 ra=1 rb=4
+a load after a store: 1 copied, 0 dropped
+  2120000000010002 st32 ra=1 rb=2
+  1820000300020000 zext32 rd=3 ra=2
+  1830000400030000 zext64 rd=4 ra=3
+  0130000500030003 add64 rd=5 ra=3 rb=3
+a load after a store elsewhere: 1 copied, 0 dropped
+  2120000400010002 st32 imm=4 ra=1 rb=2
+  2020000400010000 ld32 rd=4 ra=1
+  1830000500040000 zext64 rd=5 ra=4
+a dead write: 0 copied, 1 dropped
+  0130000300010002 add64 rd=3 ra=1 rb=2 (emptied)
+  0130000300010001 add64 rd=3 ra=1 rb=1
+  0230000400030002 sub64 rd=4 ra=3 rb=2
+a word of no instruction ends a segment: 0 copied, 0 dropped
+  0130000500010002 add64 rd=5 ra=1 rb=2
+  0130010300010002 ?
+  0130000300010001 add64 rd=3 ra=1 rb=1
+a division ends a segment: 0 copied, 0 dropped
+  0330000300010002 mul64 rd=3 ra=1 rb=2
+  0430000400010002 divu64 rd=4 ra=1 rb=2
+  0330000500010002 mul64 rd=5 ra=1 rb=2
+an acquire load ends a segment: 1 copied, 0 dropped
+  2230000300010000 lda64 rd=3 ra=1
+  2230000400010000 lda64 rd=4 ra=1
+  2030000500010000 ld64 rd=5 ra=1
+  1830000600050000 zext64 rd=6 ra=5
+[exit 0]

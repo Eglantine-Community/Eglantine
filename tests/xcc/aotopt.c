@@ -2,11 +2,14 @@
 /* What cbcaot's aotopt (src/rec/aot.lisp) changes in a block must not change a program's answers: a value
  * copied and read through the copy, the same address or sum worked out twice, a load repeated with a store
  * between (to the same object and to another), a register written twice before it is read, 64-bit constants
- * (li and lih), a write a following store needs, a loop's values across its blocks. check(k) is one answer
- * each (driver.c); the AOT run must give the C compiler's. */
+ * (li and lih), a write a following store needs, a loop's values across its blocks; a product, a quotient and a
+ * conversion of floating values worked out twice (the pass reads them as values from their description, #1300).
+ * check(k) is one answer each (driver.c), the bits of a floating one; the AOT run must give the C compiler's. */
 #include <stdint.h>
 
 static int64_t g[8] = {3, 1, 4, 1, 5, 9, 2, 6};
+static double fv[4] = {1.5, -2.25, -7.25, 3.5};	/* read at run time: nothing folds them */
+static float ff[2] = {1.0f, 3.0f};
 
 static int64_t
 twice_sum(int64_t a, int64_t b)
@@ -54,7 +57,55 @@ narrow(int64_t v)
 	return a - b + (int32_t)(v >> 1);
 }
 
-const int ncheck = 8;
+static uint64_t
+dbits(double v)
+{
+	union {
+		double d;
+		uint64_t u;
+	} b;
+
+	b.d = v;
+	return b.u;
+}
+
+static uint32_t
+fbits(float v)
+{
+	union {
+		float f;
+		uint32_t u;
+	} b;
+
+	b.f = v;
+	return b.u;
+}
+
+static double
+fprod(double a, double b)
+{
+	double x = a * b, y = a * b;	/* the same product twice */
+
+	return x + y + a * b;
+}
+
+static float
+fquot(float a, float b)
+{
+	float x = a / b, y = a / b;	/* the same quotient twice */
+
+	return x * 3.0f - y;
+}
+
+static int64_t
+fconv(double a, double b)
+{
+	int64_t i = (int64_t)(a * b), j = (int64_t)(a * b);	/* the same conversion twice */
+
+	return i * 100 + j;
+}
+
+const int ncheck = 11;
 
 uint64_t
 check(int k)
@@ -74,6 +125,9 @@ check(int k)
 
 		return (uint64_t)(d * c);
 	}
+	case 8: return dbits(fprod(fv[0], fv[1]));
+	case 9: return fbits(fquot(ff[0], ff[1]));
+	case 10: return (uint64_t)fconv(fv[2], fv[3]);
 	}
 	return 0;
 }

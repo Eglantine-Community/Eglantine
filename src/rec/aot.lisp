@@ -580,21 +580,318 @@
 ;;; runtime runs and interprets, was written before); a dropped one is emptied (+aot-mark+ bit 3) and its
 ;;; block writes nothing for it (rec-aot-own). Without axioms the store only shares equal terms: proved
 ;;; identities come with the next step.
+;;;
+;;; What the pass knows of an instruction is its description's (#1300: src/isa/cbc read by the symexec of its
+;;; semantics, isel's GUEST-WRITES), not a list of opcode numbers. An instruction is
+;;;   - a value: its one write is a register field's, of an expression of register fields, at most one other field
+;;;     (an immediate) and at most one memory read at an address of those (a load): no effect, no raise, no other
+;;;     state (the pc);
+;;;   - a store: its one write is memory's, of one register field's bits at an address of register fields and at
+;;;     most one immediate;
+;;;   - neither, which ends a segment: a raise (a division by zero), a branch, a call, another effect, and an
+;;;     atomic access, whose memory order the description declares (+CBC-ORDERS+): another thread orders it.
+;;; A value's operation is its meaning: its expression simplified (isel's SIMP, a register as wide as its file)
+;;; with its register fields and its immediate made place-holders, one number for each distinct one, so that two
+;;; instructions of one meaning make one node. One whose meaning is a source register is a copy of it (zext64,
+;;; sext64); one whose meaning is a source register where its immediate is 0, a copy there (addi). A load at the
+;;; address form and width of the last store reads its own expression with the store's bits in place of its
+;;; memory read, simplified (the byte orders cancel): an operation on the stored register, or a copy of it.
+;;; DEFINE-AOT-VN writes the pass's view of each word (AOT-VN-INSN, then the AOT-VN- readers of what it is) from
+;;; the description at build time; AOT-VN-DESCRIBE says it, an instruction a line (tests/rec/aotvn.lisp).
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *aot-vn-isa* 'isa.cbc::cbc "the ISA whose words aotopt reads")
+  (defparameter *aot-vn-max-srcs* 4 "the most register fields one instruction the pass models reads (*aot-opt-cls*)")
+
+  (defun aot-vn-named-p (x name)
+    "is X a symbol named NAME (core's MEM-READ, MEM-WRITE and RAISE, as the symexec writes them)?"
+    (and (symbolp x) x (string= (symbol-name x) name)))
+
+  (defun aot-vn-fields (insn) (mapcar #'first (insn-fields insn)))
+
+  (defun aot-vn-simp (insn x)
+    "X, an expression of INSN's fields, simplified: a sign extension and a wrap of an integer folded, then isel's
+     SIMP with INSN's field widths and a register (:reg F) as wide as its file"
+    (let* ((isa (insn-isa insn))
+           (file (find :gpr (core::find-regs isa) :key #'core::rf-role))
+           (w (and file (core::rf-width file)))
+           (isel::*pure-fns* (isel::guest-readers isa))
+           (isel::*field-widths* (isel::guest-field-widths isa insn))
+           (isel::*uwidth-leaf* (lambda (y) (and w (consp y) (eq (car y) :reg) w))))
+      (labels ((fold (y)
+                 (if (or (atom y) (eq (car y) 'quote))
+                     y
+                     (let ((y (cons (car y) (mapcar #'fold (cdr y)))))
+                       (if (and (member (car y) '(wrap sext)) (= (length y) 3) (integerp (second y))
+                                (> (second y) 0) (integerp (third y)))
+                           (let ((v (ldb (byte (second y) 0) (third y))))
+                             (if (and (eq (car y) 'sext) (logbitp (1- (second y)) v)) (- v (ash 1 (second y))) v))
+                           y)))))
+        (isel::simp (fold x)))))
+
+  (defun aot-vn-scan (x fields)
+    "what X reads -> (values REGS IMMS MEMS ODD): the fields of FIELDS it reads as registers ((:reg F)) and as
+     values (an immediate), each in FIELDS' order; its memory reads (MEM-READ n a); true when it reads anything
+     else (state such as the pc, a register no field names, a value the symexec does not know)"
+    (let ((regs nil) (imms nil) (mems nil) (odd nil))
+      (labels ((walk (y)
+                 (cond ((member y '(t nil)) nil)
+                       ((keywordp y) (when (eq y :unknown) (setq odd t)))
+                       ((symbolp y) (cond ((member y fields) (pushnew y imms))
+                                          ((and (constantp y) (integerp (symbol-value y))) nil)
+                                          (t (setq odd t))))
+                       ((atom y) nil)
+                       ((eq (car y) 'quote) nil)
+                       ((eq (car y) :reg)
+                        (if (and (= (length y) 2) (member (second y) fields)) (pushnew (second y) regs) (setq odd t)))
+                       ((aot-vn-named-p (car y) "MEM-READ") (pushnew y mems :test #'equal) (mapc #'walk (cddr y)))
+                       (t (mapc #'walk (cdr y))))))
+        (walk x))
+      (values (remove-if-not (lambda (f) (member f regs)) fields)
+              (remove-if-not (lambda (f) (member f imms)) fields)
+              mems odd)))
+
+  (defun aot-vn-place (x regs imms)
+    "X with each register field of REGS a place-holder (:src K), K its place in REGS, and each field of IMMS :imm"
+    (sublis (append (loop for f in regs for k from 0 collect (cons (list :reg f) (list :src k)))
+                    (mapcar (lambda (f) (cons f :imm)) imms))
+            x :test #'equal))
+
+  (defun aot-vn-ordered (insn)
+    "the memory order the description declares for INSN (+CBC-ORDERS+, by its name without the width), or nil"
+    (cdr (assoc (string-right-trim "0123456789" (symbol-name (insn-name insn))) isa.cbc::+cbc-orders+
+                :key #'symbol-name :test #'string=)))
+
+  (defun aot-vn-reading (insn)
+    "INSN as aotopt reads it (the section's header): (:value DST SRCS IMM X LOAD), X its expression simplified and
+     LOAD its memory read (MEM-READ n a) or nil; (:store BITS SRCS IMM ADDR VALUE), SRCS the address's register
+     fields then the value's one; or (:none WHY)"
+    (let* ((fields (aot-vn-fields insn))
+           (order (aot-vn-ordered insn))
+           (npc (list :place (getf (find-control (insn-isa insn) nil) :npc)))
+           (w (and (not order) (ignore-errors (isel::guest-writes insn (isel::guest-assumptions insn)))))
+           (key (car (first w))) (x (cdr (first w)))
+           ;; its effects' names: a raise, a memory write, a call
+           (effects (loop for q in w when (and (consp (car q)) (eq (car (car q)) :effect)) collect (second (car q))))
+           (call (find-if-not (lambda (f) (or (aot-vn-named-p f "RAISE") (aot-vn-named-p f "MEM-WRITE"))) effects)))
+      (cond
+        (order (list :none (format nil "an atomic access, ~(~A~)" order)))
+        ((assoc :unsupported w) (list :none "its body is not read"))
+        ((null w) (list :none "it writes nothing"))
+        ((find-if (lambda (f) (aot-vn-named-p f "RAISE")) effects) (list :none "it raises"))
+        ((assoc npc w :test #'equal) (list :none "it branches"))
+        (call (list :none (format nil "it calls ~(~A~)" call)))
+        ((cdr w) (list :none (format nil "it writes ~D places" (length w))))
+        ;; a value: one register field written
+        ((and (consp key) (eq (car key) :reg) (= (length key) 2) (member (second key) fields))
+         (let ((s (aot-vn-simp insn x)))
+           (multiple-value-bind (regs imms mems odd) (aot-vn-scan s fields)
+             (cond (odd (list :none "its value reads more than its fields"))
+                   ((cdr imms) (list :none "its value reads two immediates"))
+                   ((cdr mems) (list :none "its value reads memory twice"))
+                   ((and mems (or (not (integerp (second (first mems))))
+                                  (nth-value 2 (aot-vn-scan (third (first mems)) fields))))
+                    (list :none "its load's width or address is more than its fields"))
+                   ((> (length regs) *aot-vn-max-srcs*)
+                    (list :none (format nil "it reads ~D registers, past ~D" (length regs) *aot-vn-max-srcs*)))
+                   (t (list :value (second key) regs (first imms) s (first mems)))))))
+        ;; a store: one memory write
+        ((and (consp key) (eq (car key) :effect) (aot-vn-named-p (second key) "MEM-WRITE")
+              (consp x) (= (length x) 4) (integerp (second x)))
+         (multiple-value-bind (aregs aimms amems aodd) (aot-vn-scan (third x) fields)
+           (multiple-value-bind (vregs vimms vmems vodd) (aot-vn-scan (fourth x) fields)
+             (cond ((or aodd vodd amems vmems) (list :none "its store reads more than its fields"))
+                   ((or vimms (/= (length vregs) 1)) (list :none "it stores more than one register's value"))
+                   ((cdr aimms) (list :none "its address reads two immediates"))
+                   ((> (1+ (length aregs)) *aot-vn-max-srcs*)
+                    (list :none (format nil "it reads ~D registers, past ~D" (1+ (length aregs)) *aot-vn-max-srcs*)))
+                   (t (list :store (second x) (append aregs vregs) (first aimms)
+                            (aot-vn-simp insn (third x)) (aot-vn-simp insn (fourth x))))))))
+        ((and (consp key) (eq (car key) :effect)) (list :none "its store's width is not a number"))
+        (t (list :none "it writes state other than a register field and memory")))))
+
+  (defun aot-vn-check-fields (insn names)
+    "each register field of INSN in NAMES within the 8 bits of the pass's 256 registers, else an error naming it"
+    (dolist (f (insn-fields insn))
+      (when (and (member (first f) names) (> (third f) 8))
+        (error "aotopt: ~A's register field ~A is ~D bits, past the 8 of the pass's 256 registers"
+               (insn-name insn) (first f) (third f)))))
+
+  (defun aot-vn-forward (l lr s sr op-of)
+    "what a load L (its reading LR) reads right after a store S (SR): 1 a copy of the stored register, the code of
+     an operation on it (its OP-OF + 1), or nil where the width or the address form differ, or the load's value
+     reads more than its memory read"
+    (let* ((m (sixth lr)) (lf (aot-vn-fields l)) (sf (aot-vn-fields s)) (vreg (car (last (third sr)))))
+      (multiple-value-bind (lregs limms) (aot-vn-scan (third m) lf)
+        (multiple-value-bind (sregs simms) (aot-vn-scan (fifth sr) sf)
+          (when (and (eql (second m) (second sr)) (= (length lregs) 1) (= (length sregs) 1)
+                     (equal (aot-vn-place (third m) lregs limms) (aot-vn-place (fifth sr) sregs simms))
+                     (multiple-value-bind (r i ms o) (aot-vn-scan (subst 0 m (fifth lr) :test #'equal) lf)
+                       (not (or r i ms o))))
+            (let ((y (aot-vn-simp s (subst (sixth sr) m (fifth lr) :test #'equal))))
+              (multiple-value-bind (r i ms o) (aot-vn-scan y sf)
+                (when (and (equal r (list vreg)) (not (or i ms o)))
+                  (let ((form (aot-vn-place y r nil)))
+                    (if (equal form '(:src 0)) 1 (1+ (funcall op-of form))))))))))))
+
+  (defvar *aot-vn-table* nil "AOT-VN-TABLE's answer, once made")
+
+  (defun aot-vn-table ()
+    "the pass's view of *AOT-VN-ISA* -> (ENTRIES FORMS FWD): ENTRIES each instruction that is a value or a store,
+     (insn reading op copy copy-src), its number K its place + 1: OP a value's operation (its form's place in
+     FORMS + 1; 0 for a copy), COPY 1 for a copy of source COPY-SRC, 2 for one where its immediate is 0; FWD
+     ((kl ks . code) ...) what load kl reads right after store ks (AOT-VN-FORWARD)"
+    (or *aot-vn-table*
+        (let ((forms nil) (entries nil) (fwd nil))
+          (labels ((op-of (form)
+                     (1+ (or (position form forms :test #'equal)
+                             (progn (setq forms (append forms (list form))) (1- (length forms)))))))
+            (dolist (i (isa-insn-list *aot-vn-isa*))
+              (let ((r (aot-vn-reading i)))
+                (case (first r)
+                  (:value
+                   (destructuring-bind (dst srcs imm x load) (rest r)
+                     (declare (ignore load))
+                     (aot-vn-check-fields i (cons dst srcs))
+                     (let* ((form (aot-vn-place x srcs (and imm (list imm))))
+                            (x0 (and imm (aot-vn-simp i (subst 0 imm x))))
+                            (always (and (consp form) (eq (car form) :src) (second form)))
+                            (at0 (and (consp x0) (eq (car x0) :reg) (position (second x0) srcs))))
+                       (push (list i r (if always 0 (op-of form)) (cond (always 1) (at0 2) (t 0)) (or always at0 0))
+                             entries))))
+                  (:store (aot-vn-check-fields i (third r)) (push (list i r 0 0 0) entries)))))
+            (setq entries (nreverse entries))
+            (loop for l in entries for kl from 1
+                  when (and (eq (first (second l)) :value) (sixth (second l)))
+                    do (loop for s in entries for ks from 1
+                             when (eq (first (second s)) :store)
+                               do (let ((code (aot-vn-forward (first l) (second l) (first s) (second s) #'op-of)))
+                                    (when code (push (list* kl ks code) fwd))))))
+          (setq *aot-vn-table* (list entries forms (nreverse fwd))))))
+
+  (defun aot-vn-copy-entry ()
+    "the entry of the instruction aotopt writes a copy as: one whose meaning is its one source register, with no
+     field but that and its destination"
+    (or (find-if (lambda (e) (and (= (fourth e) 1) (= (length (insn-fields (first e))) 2)
+                                  (not (eq (second (second e)) (first (third (second e)))))))
+                 (first (aot-vn-table)))
+        (error "aotopt: ~A has no instruction whose meaning is its one source register, to write a copy as"
+               *aot-vn-isa*)))
+
+  (defun aot-vn-describe ()
+    "the pass's view of each instruction (the section's header), a line each, then what a load reads right after
+     a store, then the count of operations"
+    (destructuring-bind (entries forms fwd) (aot-vn-table)
+      (flet ((nm (x) (string-downcase (symbol-name x))))
+        (dolist (i (isa-insn-list *aot-vn-isa*))
+          (let* ((e (find i entries :key #'first)) (r (if e (second e) (aot-vn-reading i))))
+            (format t "~A: " (nm (insn-name i)))
+            (case (first r)
+              (:none (format t "neither: ~A" (second r)))
+              (:store (format t "store of ~D bits, from~{ ~A~}~@[ ~A~]" (second r) (mapcar #'nm (third r))
+                              (and (fourth r) (nm (fourth r)))))
+              (t (if (= (fourth e) 1)
+                     (format t "~A = copy of ~A" (nm (second r)) (nm (nth (fifth e) (third r))))
+                     (format t "~A = operation ~D of~{ ~A~}~@[ ~A~]~@[, a load of ~D bits~]~@[; a copy of ~A where the immediate is 0~]"
+                             (nm (second r)) (third e) (mapcar #'nm (third r)) (and (fourth r) (nm (fourth r)))
+                             (and (sixth r) (second (sixth r)))
+                             (and (= (fourth e) 2) (nm (nth (fifth e) (third r))))))))
+            (terpri)))
+        (dolist (f fwd)
+          (let ((l (first (nth (1- (first f)) entries))) (s (first (nth (1- (second f)) entries)))
+                (sharer (find (1- (cddr f)) entries :key #'third)))
+            (format t "~A after ~A: ~A~%" (nm (insn-name l)) (nm (insn-name s))
+                    (if (= (cddr f) 1)
+                        "a copy of the stored register"
+                        (format nil "operation ~D of the stored register~@[, ~A's~]" (1- (cddr f))
+                                (and sharer (nm (insn-name (first sharer)))))))))
+        (format t "~D operations; ~D instructions a value or a store, ~D neither~%" (length forms) (length entries)
+                (- (length (isa-insn-list *aot-vn-isa*)) (length entries)))))))
+
+;; the pass's view of a word, as functions of its number K (AOT-VN-INSN's: 0 neither a value nor a store, else the
+;; place + 1 of its entry in AOT-VN-TABLE), J a source's place in its fields (AOT-VN-READING's SRCS), W the word
+(defmacro define-aot-vn ()
+  (destructuring-bind (entries forms fwd) (aot-vn-table)
+    (declare (ignore forms))
+    (labels ((field (i name) (find name (insn-fields i) :key #'first))
+             (by-k (fn &optional (default 0))
+               `(case k ,@(loop for e in entries for k from 1 for v = (funcall fn e)
+                                unless (eql v default) collect `(,k ,v))
+                  (t ,default)))
+             (by-k-j (fn &optional (default 0))
+               `(case k ,@(loop for e in entries for k from 1
+                                collect `(,k (case j ,@(loop for f in (third (second e)) for j from 0
+                                                             collect `(,j ,(funcall fn e f)))
+                                               (t ,default))))
+                  (t ,default)))
+             (get (i name) (let ((f (field i name))) `(ldb (byte ,(third f) ,(second f)) w)))
+             (put (i name) (let ((f (field i name))) `(dpb v (byte ,(third f) ,(second f)) w))))
+      (let* ((copy (aot-vn-copy-entry)) (ci (first copy))
+             (cd (field ci (second (second copy)))) (cs (field ci (nth (fifth copy) (third (second copy))))))
+        `(progn
+           (defun aot-vn-insn (insn)
+             "the pass's number of the instruction word INSN (the comment above): 0 neither a value nor a store"
+             (declare (type u64 insn))
+             ,(core::decode-tree (isa-insn-list *aot-vn-isa*) 0
+                                 (lambda (i) (let ((k (position i entries :key #'first))) (if k (1+ k) 0)))
+                                 0))
+           (defun aot-vn-kind (k) "1 a value, 2 a store" (declare (type u32 k))
+             ,(by-k (lambda (e) (if (eq (first (second e)) :value) 1 2))))
+           (defun aot-vn-op (k) "a value's operation, the op of its node (0 a copy's)" (declare (type u32 k))
+             ,(by-k #'third))
+           (defun aot-vn-copy (k) "1 a copy of source AOT-VN-COPY-SRC, 2 one where its immediate is 0"
+             (declare (type u32 k))
+             ,(by-k #'fourth))
+           (defun aot-vn-copy-src (k) (declare (type u32 k)) ,(by-k #'fifth))
+           (defun aot-vn-nsrc (k) "the register fields it reads: a store's address's, then its value's"
+             (declare (type u32 k))
+             ,(by-k (lambda (e) (length (third (second e))))))
+           (defun aot-vn-load (k) "1 a value that reads memory" (declare (type u32 k))
+             ,(by-k (lambda (e) (if (and (eq (first (second e)) :value) (sixth (second e))) 1 0))))
+           (defun aot-vn-imm-p (k) "1 when it reads an immediate" (declare (type u32 k))
+             ,(by-k (lambda (e) (if (fourth (second e)) 1 0))))
+           (defun aot-vn-src-is-dst (k j) "1 when source J's field is the value's destination too (it stays)"
+             (declare (type u32 k j))
+             ,(by-k-j (lambda (e f) (if (eq f (second (second e))) 1 0))))
+           (defun aot-vn-src (k j w) "the register source J of word W names" (declare (type u32 k j) (type u64 w))
+             ,(by-k-j (lambda (e f) (get (first e) f))))
+           (defun aot-vn-set-src (k j w v) "word W with source J's field set to register V"
+             (declare (type u32 k j) (type u64 w v))
+             ,(by-k-j (lambda (e f) (put (first e) f)) 'w))
+           (defun aot-vn-dst (k w) "the register a value of word W writes" (declare (type u32 k) (type u64 w))
+             ,(by-k (lambda (e) (if (eq (first (second e)) :value) (get (first e) (second (second e))) 0))))
+           (defun aot-vn-imm (k w) "the bits of word W's immediate" (declare (type u32 k) (type u64 w))
+             ,(by-k (lambda (e) (if (fourth (second e)) (get (first e) (fourth (second e))) 0))))
+           (defun aot-vn-fwd (kl ks) "what load KL reads right after store KS (AOT-VN-FORWARD): 0 nothing known"
+             (declare (type u32 kl ks))
+             (case kl
+               ,@(loop for kl in (remove-duplicates (mapcar #'first fwd))
+                       collect `(,kl (case ks ,@(loop for f in fwd when (= (first f) kl) collect `(,(second f) ,(cddr f)))
+                                       (t 0))))
+               (t 0)))
+           (defun aot-vn-copy-word (d s)
+             ,(format nil "the word of a copy of register S into register D: ~(~A~)" (insn-name ci))
+             (declare (type u64 d s))
+             (logior ,(insn-match ci) (ash (ldb (byte ,(third cd) 0) d) ,(second cd))
+                     (ash (ldb (byte ,(third cs) 0) s) ,(second cs)))))))))
+
+(define-aot-vn)
 
 (defconstant +aot-opt-max+ 64 "a segment's most words: a block's (block.lisp, +rec-max-insns+)")
 (declaim (type (simple-array u32 (256)) *aot-opt-reg*)
          (type (simple-array u16 (16384)) *aot-opt-holder*)
          (type (simple-array u8 (64)) *aot-opt-kind* *aot-opt-dst*)
-         (type (simple-array u32 (64)) *aot-opt-src*)
+         (type (simple-array u32 (64)) *aot-opt-src* *aot-opt-ins*)
+         (type (simple-array u32 (4)) *aot-opt-cls*)
          (type (simple-array u64 (64)) *aot-opt-imm*)
          (type u32 *aot-opt-mem* *aot-opt-nimm* *aot-opt-dropped* *aot-opt-copied*)
          (type u8 *aot-opt-failed*) (type (simple-array u64 (4)) *aot-opt-live*)
-         (type u32 *aot-opt-fwd-a* *aot-opt-fwd-v* *aot-opt-fwd-mem*) (type u64 *aot-opt-fwd-off*) (type u8 *aot-opt-fwd-w*))
-(defparameter *aot-opt-fwd-a* 65535 "the last store's address class, 65535 none: a load of the same address,
-   offset and width at the memory version it left reads its value")
-(defparameter *aot-opt-fwd-off* 0)
-(defparameter *aot-opt-fwd-w* 0)
-(defparameter *aot-opt-fwd-v* 0 "the value class it stored")
+         (type u32 *aot-opt-fwd-k* *aot-opt-fwd-a* *aot-opt-fwd-v* *aot-opt-fwd-mem*) (type u64 *aot-opt-fwd-off*))
+(defparameter *aot-opt-fwd-k* 0 "the last store's number (AOT-VN-INSN), 0 none: a load it names (AOT-VN-FWD) at
+   the same address and the memory version it left reads its value")
+(defparameter *aot-opt-fwd-a* 0 "its address register's class")
+(defparameter *aot-opt-fwd-off* 0 "its immediate")
+(defparameter *aot-opt-fwd-v* 0 "the class of the register it stored")
 (defparameter *aot-opt-fwd-mem* 0 "the memory version it left")
 (defparameter *aot-opt-failed* 0 "1: the store failed in this segment: its operands rewritten so far stand, nothing dropped")
 (defparameter *aot-opt-live* (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0)
@@ -604,9 +901,13 @@
 (defparameter *aot-opt-holder* (make-array 16384 :element-type '(unsigned-byte 16) :initial-element 256)
   "each class's first register that still holds it, 256 none")
 (defparameter *aot-opt-kind* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0)
-  "each word's: 0 kept as it is, 1 a copy (zext64) of the source *aot-opt-src*, 2 a store")
+  "each word's: 0 kept as it is, 1 a copy of the source *aot-opt-src*, 2 a store, 3 its register holds its value")
 (defparameter *aot-opt-dst* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0) "the register it writes")
 (defparameter *aot-opt-src* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *aot-opt-ins* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
+  "each word's number (AOT-VN-INSN)")
+(defparameter *aot-opt-cls* (make-array 4 :element-type '(unsigned-byte 32) :initial-element 0)
+  "the classes of the word's sources, in AOT-VN-SRC's order (*aot-vn-max-srcs*)")
 (defparameter *aot-opt-imm* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
   "the segment's immediates, each a leaf once (+aot-opt-imm-leaf+ + its place)")
 (defparameter *aot-opt-mem* 0 "the memory's version in the segment: a store moves it on")
@@ -615,18 +916,6 @@
 (defparameter *aot-opt-copied* 0 "words made a copy, the whole image")
 (defconstant +aot-opt-mem-leaf+ 256 "the leaf of memory version v: 256 + v")
 (defconstant +aot-opt-imm-leaf+ 65536 "the leaf of an immediate: 65536 + its place in *aot-opt-imm*")
-
-(defun aot-opt-pure-p (op w)
-  "an instruction the pass models as a value of its operands: ALU and compares (but division and remainder,
-   which the interpreter's step runs and may raise), the extensions, li, lih, addi, ld"
-  (declare (type u8 op w) (ignore w))
-  (or (and (>= op #x01) (<= op #x03)) (and (>= op #x08) (<= op #x0D)) (and (>= op #x10) (<= op #x15))
-      (= op #x18) (= op #x19) (= op #x1A) (= op #x1B) (= op #x1C) (= op #x20)))
-
-(defun aot-opt-modelled-p (op w)
-  "an instruction a segment holds: a modelled value, or a store"
-  (declare (type u8 op w))
-  (or (aot-opt-pure-p op w) (= op #x21)))
 
 (defun aot-opt-answer (status)
   "the store's question on a leaf answered until it is done -> the term's class, or 65535 when the store failed"
@@ -667,25 +956,18 @@
       (setq *aot-opt-nimm* (+ k 1)))
     (+ +aot-opt-imm-leaf+ k)))
 
-(defun aot-opt-term (op w a b imm nimm)
-  "the class of op OP (width W) on classes A and B (65535: none), the immediate IMM when NIMM is 1, and the
-   memory's version for a load"
-  (declare (type u8 op w nimm) (type u32 a b) (type u64 imm))
-  (let ((from (isel::egc-program)) (n 0) (code (+ (* 4 op) w)))
-    (declare (type u32 from n code))
-    (when (/= a 65535) (isel::egc-instruction isel::+ins-class+ a 0) (setq n (+ n 1)))
-    (when (/= b 65535) (isel::egc-instruction isel::+ins-class+ b 0) (setq n (+ n 1)))
-    (when (= nimm 1) (isel::egc-instruction isel::+ins-leaf+ (aot-opt-imm-leaf imm) 0) (setq n (+ n 1)))
-    (when (= op #x20) (isel::egc-instruction isel::+ins-leaf+ (+ +aot-opt-mem-leaf+ *aot-opt-mem*) 0) (setq n (+ n 1)))
-    (isel::egc-op code 0 0)
-    (isel::egc-instruction isel::+ins-node+ code n)
+(defun aot-opt-term (op n imm nimm mem)
+  "the class of operation OP (AOT-VN-OP) on the classes *aot-opt-cls* 0 to N - 1, then the leaf of the immediate
+   IMM when NIMM is 1 and the memory's version's when MEM is 1"
+  (declare (type u32 op n mem) (type u64 imm) (type u8 nimm))
+  (let ((from (isel::egc-program)) (m n))
+    (declare (type u32 from m))
+    (dotimes (j n) (isel::egc-instruction isel::+ins-class+ (aref *aot-opt-cls* j) 0))
+    (when (= nimm 1) (isel::egc-instruction isel::+ins-leaf+ (aot-opt-imm-leaf imm) 0) (setq m (+ m 1)))
+    (when (= mem 1) (isel::egc-instruction isel::+ins-leaf+ (+ +aot-opt-mem-leaf+ *aot-opt-mem*) 0) (setq m (+ m 1)))
+    (isel::egc-op op 0 0)
+    (isel::egc-instruction isel::+ins-node+ op m)
     (aot-opt-answer (isel::egc-add from))))
-
-(defun aot-opt-set-field (k shift r)
-  "word K of the segment at LO (+aot-load+), its register field at bit SHIFT, to R"
-  (declare (type u64 k) (type u8 shift) (type u32 r))
-  (mem-write 8 (+ k (floor shift 8)) r)
-  nil)
 
 (defun aot-opt-live (r v)
   "register R read before its next write (V 1) or not (0)"
@@ -699,6 +981,22 @@
   (declare (type u64 r))
   (logbitp (logand r 63) (aref *aot-opt-live* (ash (logand r 255) -6))))
 
+(defun aot-opt-value (k w)
+  "the class of the value word W (number K) computes, its sources' classes in *aot-opt-cls*: the last store's
+   value where it reads it back (AOT-VN-FWD), its source's where it is a copy, else its term"
+  (declare (type u32 k) (type u64 w))
+  (let ((f (if (and (/= *aot-opt-fwd-k* 0) (= (aot-vn-load k) 1) (= *aot-opt-fwd-mem* *aot-opt-mem*)
+                    (= (aref *aot-opt-cls* 0) *aot-opt-fwd-a*) (= (aot-vn-imm k w) *aot-opt-fwd-off*)
+                    (< *aot-opt-fwd-v* 16384))
+               (aot-vn-fwd k *aot-opt-fwd-k*)
+               0))
+        (copy (aot-vn-copy k)))
+    (declare (type u32 f copy))
+    (cond ((= f 1) *aot-opt-fwd-v*)
+          ((> f 1) (setf (aref *aot-opt-cls* 0) *aot-opt-fwd-v*) (aot-opt-term (- f 1) 1 0 0 0))
+          ((or (= copy 1) (and (= copy 2) (= (aot-vn-imm k w) 0))) (aref *aot-opt-cls* (aot-vn-copy-src k)))
+          (t (aot-opt-term (aot-vn-op k) (aot-vn-nsrc k) (aot-vn-imm k w) (aot-vn-imm-p k) (aot-vn-load k))))))
+
 (defun aot-opt-segment (lo n)
   "the N words from code word LO (the comment above)"
   (declare (type u32 lo n))
@@ -706,92 +1004,74 @@
   (dotimes (c (min (isel::egc-classes) 16384)) (setf (aref *aot-opt-holder* c) 256))
   (isel::egc-reset)
   (dotimes (r 256) (setf (aref *aot-opt-reg* r) 0))
-  (setq *aot-opt-mem* 0 *aot-opt-nimm* 0 *aot-opt-failed* 0 *aot-opt-fwd-a* 65535)
+  (setq *aot-opt-mem* 0 *aot-opt-nimm* 0 *aot-opt-failed* 0 *aot-opt-fwd-k* 0)
   ;; forward: classes, operands to their first holder, repeats made copies
   (dotimes (i n)
     (when (= *aot-opt-failed* 0)
-    (let* ((at (+ +aot-load+ (* 8 (+ lo i)))) (w (aot-word at)) (op (ldb (byte 8 56) w)) (wc (ldb (byte 4 52) w))
-           (d (ldb (byte 8 32) w)) (a (ldb (byte 8 16) w)) (b (ldb (byte 8 0) w)) (imm16 (ldb (byte 16 0) w))
-           (imm32 (ldb (byte 32 0) w)) (c 65535) (ca 65535) (cb 65535))
-      (declare (type u64 at w d a b imm16 imm32) (type u8 op wc) (type u32 c ca cb))
-      (setf (aref *aot-opt-kind* i) 0 (aref *aot-opt-dst* i) d)
-      ;; the sources: each read as its class's first holder
-      (cond ((or (and (>= op #x01) (<= op #x15)))                        ; d = a op b
-             (setq ca (aot-opt-reg-class a) cb (aot-opt-reg-class b)))
-            ((or (= op #x18) (= op #x19) (= op #x1C) (= op #x20))           ; d = f(a), addi and ld an immediate
-             (setq ca (aot-opt-reg-class a)))
-            ((= op #x1B) (setq ca (aot-opt-reg-class d)))                    ; lih reads d
-            ((= op #x21) (setq ca (aot-opt-reg-class a) cb (aot-opt-reg-class b))))  ; st: base a, value b
-      ;; lih reads and writes d: its field stays
-      (when (and (/= ca 65535) (< ca 16384) (/= op #x1B))
-        (let ((h (aref *aot-opt-holder* ca)))
-          (declare (type u16 h))
-          (when (and (< h 256) (/= h a))
-            (aot-opt-set-field at 16 h))))
-      (when (and (/= cb 65535) (< cb 16384) (/= op #x1C) (/= op #x20))
-        (let ((h (aref *aot-opt-holder* cb)))
-          (declare (type u16 h))
-          (when (and (< h 256) (/= h b)) (aot-opt-set-field at 0 h))))
-      ;; the value
-      (cond ((= op #x21)
-             (setf (aref *aot-opt-kind* i) 2)
-             (setq *aot-opt-mem* (+ *aot-opt-mem* 1))
-             ;; st's offset is its d field's 16 bits (xcc's word: off, base, value)
-             (setq *aot-opt-fwd-a* ca *aot-opt-fwd-off* (ldb (byte 16 32) w) *aot-opt-fwd-w* wc *aot-opt-fwd-v* cb
-                   *aot-opt-fwd-mem* *aot-opt-mem*))
-            ((and (= op #x20) (/= *aot-opt-fwd-a* 65535) (= *aot-opt-fwd-mem* *aot-opt-mem*) (= ca *aot-opt-fwd-a*)
-                  (= imm16 *aot-opt-fwd-off*) (= wc *aot-opt-fwd-w*) (< *aot-opt-fwd-v* 16384))
-             ;; the value just stored there: itself at 64 bits, else its low bits zero-extended
-             (setq c (if (= wc 3) *aot-opt-fwd-v* (aot-opt-term #x18 wc *aot-opt-fwd-v* 65535 0 0))))
-            ((or (and (= op #x18) (= wc 3)) (and (= op #x1C) (= imm16 0)))  ; zext64, addi 0: a copy
-             (setq c ca))
-            ((or (and (>= op #x01) (<= op #x15)))
-             (setq c (aot-opt-term op wc ca cb 0 0)))
-            ((or (= op #x18) (= op #x19)) (setq c (aot-opt-term op wc ca 65535 0 0)))
-            ((or (= op #x1C) (= op #x20)) (setq c (aot-opt-term op wc ca 65535 imm16 1)))
-            ((= op #x1A) (setq c (aot-opt-term op 0 65535 65535 imm32 1)))
-            ((= op #x1B) (setq c (aot-opt-term op 0 ca 65535 imm32 1))))
-      (when (and (/= op #x21) (< c 16384))
-        (let ((h (aref *aot-opt-holder* c)) (old (aref *aot-opt-reg* d)))
-          (declare (type u16 h) (type u32 old))
-          ;; a value a register already holds: a copy from it (or nothing to do, d holding it)
-          (when (and (< h 256) (/= h d))
-            (setf (aref *aot-opt-kind* i) 1 (aref *aot-opt-src* i) h))
-          (when (and (< h 256) (= h d) (/= op #x1B))
-            (setf (aref *aot-opt-kind* i) 3))
-          ;; d's old value: d no longer holds it
-          (when (and (/= old 0) (< (- old 1) 16384) (= (aref *aot-opt-holder* (- old 1)) d))
-            (setf (aref *aot-opt-holder* (- old 1)) 256))
-          (setf (aref *aot-opt-reg* d) (+ c 1))
-          (when (= (aref *aot-opt-holder* c) 256) (setf (aref *aot-opt-holder* c) d))))
-      (when (and (/= op #x21) (>= c 16384))
-        ;; the store failed (full): what was rewritten stands, each a register that held the value
-        (setq *aot-opt-failed* 1)))))
+    (let* ((at (+ +aot-load+ (* 8 (+ lo i)))) (w (aot-word at)) (k (aot-vn-insn w)) (kind (aot-vn-kind k))
+           (ns (aot-vn-nsrc k)) (d (if (= kind 1) (aot-vn-dst k w) 0)) (nw w) (c 65535))
+      (declare (type u64 at w d nw) (type u32 k ns c) (type u8 kind))
+      (setf (aref *aot-opt-kind* i) 0 (aref *aot-opt-dst* i) d (aref *aot-opt-ins* i) k)
+      (when (= k 0)
+        (setq *aot-opt-failed* 1))
+      ;; the sources: each its class, read as its class's first holder (a field that names the destination too stays)
+      (dotimes (j ns)
+        (let* ((r (aot-vn-src k j w)) (cl (aot-opt-reg-class r)))
+          (declare (type u64 r) (type u32 cl))
+          (setf (aref *aot-opt-cls* j) cl)
+          (if (>= cl 16384)
+              (setq *aot-opt-failed* 1)
+              (let ((h (aref *aot-opt-holder* cl)))
+                (declare (type u16 h))
+                (when (and (< h 256) (/= h r) (= (aot-vn-src-is-dst k j) 0))
+                  (setq nw (aot-vn-set-src k j nw h)))))))
+      (when (/= nw w) (aot-put-word at nw))
+      (when (= *aot-opt-failed* 0)
+        (if (= kind 2)
+            ;; a store: memory's next version; the address's class and immediate and the stored value's class kept
+            (progn (setf (aref *aot-opt-kind* i) 2)
+                   (setq *aot-opt-mem* (+ *aot-opt-mem* 1))
+                   (setq *aot-opt-fwd-k* k *aot-opt-fwd-a* (aref *aot-opt-cls* 0) *aot-opt-fwd-off* (aot-vn-imm k w)
+                         *aot-opt-fwd-v* (aref *aot-opt-cls* (- ns 1)) *aot-opt-fwd-mem* *aot-opt-mem*))
+            (progn
+              (setq c (aot-opt-value k w))
+              (if (>= c 16384)
+                  ;; the store failed (full): what was rewritten stands, each a register that held the value
+                  (setq *aot-opt-failed* 1)
+                  (let ((h (aref *aot-opt-holder* c)) (old (aref *aot-opt-reg* d)))
+                    (declare (type u16 h) (type u32 old))
+                    ;; a value a register already holds: a copy from it (or nothing to do, d holding it)
+                    (when (and (< h 256) (/= h d))
+                      (setf (aref *aot-opt-kind* i) 1 (aref *aot-opt-src* i) h))
+                    (when (and (< h 256) (= h d))
+                      (setf (aref *aot-opt-kind* i) 3))
+                    ;; d's old value: d no longer holds it
+                    (when (and (/= old 0) (< (- old 1) 16384) (= (aref *aot-opt-holder* (- old 1)) d))
+                      (setf (aref *aot-opt-holder* (- old 1)) 256))
+                    (setf (aref *aot-opt-reg* d) (+ c 1))
+                    (when (= (aref *aot-opt-holder* c) 256) (setf (aref *aot-opt-holder* c) d))))))))))
   (when (= *aot-opt-failed* 1)
     (return-from aot-opt-segment nil))
   ;; backward: every register live at the end; a write no kept word reads before the next one is dropped
   (dotimes (k 4) (setf (aref *aot-opt-live* k) (ldb (byte 64 0) -1)))
-  (dotimes (k n)
-    (let* ((q (- n 1 k)) (at (+ +aot-load+ (* 8 (+ lo q)))) (w (aot-word at)) (op (ldb (byte 8 56) w))
-           (d (ldb (byte 8 32) w)) (a (ldb (byte 8 16) w)) (b (ldb (byte 8 0) w)) (kind (aref *aot-opt-kind* q)))
-      (declare (type u32 q) (type u64 at w d a b) (type u8 op kind))
+  (dotimes (q0 n)
+    (let* ((q (- n 1 q0)) (at (+ +aot-load+ (* 8 (+ lo q)))) (w (aot-word at)) (k (aref *aot-opt-ins* q))
+           (ns (aot-vn-nsrc k)) (kind (aref *aot-opt-kind* q)) (d (aref *aot-opt-dst* q)))
+      (declare (type u32 q k ns) (type u64 at w d) (type u8 kind))
       (cond ((= kind 2)                                                ; a store: kept
-             (aot-opt-live a 1) (aot-opt-live b 1))
+             (dotimes (j ns) (aot-opt-live (aot-vn-src k j w) 1)))
             ((or (= kind 3) (not (aot-opt-live-p d)))                   ; d holds it already, or nobody reads it
              (mem-write 8 (+ +aot-mark+ (+ lo q)) (logior (mem-read 8 (+ +aot-mark+ (+ lo q))) 8))
              (setq *aot-opt-dropped* (+ *aot-opt-dropped* 1)))
             ((= kind 1)                                                ; a copy from its holder
              (let ((src (aref *aot-opt-src* q)))
                (declare (type u32 src))
-               (dotimes (j 8)
-                 (mem-write 8 (+ at j) (ldb (byte 8 (* 8 j)) (logior (ash #x18 56) (ash 3 52) (ash d 32) (ash src 16)))))
+               (aot-put-word at (aot-vn-copy-word d src))
                (setq *aot-opt-copied* (+ *aot-opt-copied* 1))
                (aot-opt-live d 0) (aot-opt-live src 1)))
             (t
              (aot-opt-live d 0)
-             (cond ((and (>= op #x01) (<= op #x15)) (aot-opt-live a 1) (aot-opt-live b 1))
-                   ((or (= op #x18) (= op #x19) (= op #x1C) (= op #x20)) (aot-opt-live a 1))
-                   ((= op #x1B) (aot-opt-live d 1)))))))
+             (dotimes (j ns) (aot-opt-live (aot-vn-src k j w) 1))))))
   nil)
 
 (defun aot-opt-all ()
@@ -800,13 +1080,12 @@
   (let ((lo 0) (n 0))
     (declare (type u32 lo n))
     (dotimes (i *aot-ncode*)
-      (let* ((w (aot-word (+ +aot-load+ (* 8 i)))) (op (ldb (byte 8 56) w)) (wc (ldb (byte 4 52) w))
-             (m (mem-read 8 (+ +aot-mark+ i))))
-        (declare (type u64 w) (type u8 op wc m))
-        (when (and (> n 0) (or (/= (logand m 1) 0) (not (aot-opt-modelled-p op wc)) (>= n +aot-opt-max+)))
+      (let* ((k (aot-vn-insn (aot-word (+ +aot-load+ (* 8 i))))) (m (mem-read 8 (+ +aot-mark+ i))))
+        (declare (type u32 k) (type u8 m))
+        (when (and (> n 0) (or (/= (logand m 1) 0) (= k 0) (>= n +aot-opt-max+)))
           (when (> n 1) (aot-opt-segment lo n))
           (setq n 0))
-        (if (aot-opt-modelled-p op wc)
+        (if (/= k 0)
             (progn (when (= n 0) (setq lo i)) (setq n (+ n 1)))
             (setq n 0))))
     (when (> n 1) (aot-opt-segment lo n)))
