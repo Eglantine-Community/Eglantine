@@ -25,9 +25,13 @@ clob19: mov x19, x0; add x0, x19, #1; ret
     x0: (:proved)
     x19 kept: (:refuted (((:reg 0) . 0) ((:reg 19) . 9223372036854775808)))
 call: bl call; ret
-  (:refused "word 0 (94000000, bl): it writes the pc (a branch or a call): not a straight-line leaf")
+  (:refused "94000000 at 1000: a call to 1000 (it writes the link register): not a leaf")
 branch: cbz x0, 1f; add x0, x0, #1; 1: ret
-  (:refused "word 0 (b4000040, cbz-64): it writes the pc (a branch or a call): not a straight-line leaf")
+  (:refuted "path 1: x0" (((:reg 0) . 0)))
+    path 1: returns: (:proved)
+    path 1: x0: (:refuted (((:reg 0) . 0)))
+    path 2: returns: (:proved)
+    path 2: x0: (:proved)
 subs2: subs x0, x0, x1; ret
   (:proved)
     returns: (:proved)
@@ -37,7 +41,48 @@ eq2: cmp x0, x1; cset x0, eq; ret
     returns: (:proved)
     x0: (:proved)
 storeload: str x1, [x0]; ldr x0, [x2]; ret
-  (:refused "word 1 (f9400040, ldr-64-uimm): a read of memory after a store (memory order is not modelled yet)")
+  (:refused "f9400040 at 1004 (ldr-64-uimm): a read of memory after a store (memory order is not modelled yet)")
+branch as what it does: cbz x0, 1f; add x0, x0, #1; 1: ret
+  (:proved)
+    path 1: returns: (:proved)
+    path 1: x0: (:proved)
+    path 2: returns: (:proved)
+    path 2: x0: (:proved)
+memset: cbz x2, 2f; 1: strb w1, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret
+  (:proved)
+    path 1: returns: (:proved)
+    path 2: loop entry x0: (:proved)
+    path 2: loop entry x2: (:proved)
+    path 2: loop step x0: (:proved)
+    path 2: loop step x2: (:proved)
+    path 2: loop store 0's address: (:proved)
+    path 2: loop store 0's value: (:proved)
+    path 2: loop goes on unless its exit holds: (:proved)
+    path 2: returns: (:proved)
+strlen: mov x1, x0; 1: ldrb w2, [x1], #1; cbnz w2, 1b; sub x0, x1, x0; sub x0, x0, #1; ret
+  (:proved)
+    loop entry x1: (:proved)
+    loop step x1: (:proved)
+    loop goes on unless its exit holds: (:proved)
+    returns: (:proved)
+    x0: (:proved)
+memset declared to stop one pass late
+  (:refuted "path 2: loop goes on unless its exit holds" (((:reg 2) . 4611686018427387907) ((:slot fn-pass) . 4611686018427387906)))
+    path 1: returns: (:proved)
+    path 2: loop entry x0: (:proved)
+    path 2: loop entry x2: (:proved)
+    path 2: loop step x0: (:proved)
+    path 2: loop step x2: (:proved)
+    path 2: loop store 0's address: (:proved)
+    path 2: loop store 0's value: (:proved)
+    path 2: loop goes on unless its exit holds: (:refuted (((:reg 2) . 4611686018427387907) ((:slot fn-pass) . 4611686018427387906)))
+    path 2: returns: (:proved)
+memset declared without x2
+  (:refused "(:reg 2) carries a value from one pass to the next; the loop's :at does not name it")
+fill, then a read: cbz x2, 2f; 1: strb w1, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ldrb w0, [x3]; ret
+  (:refused "39400060 at 1010 (ldrb-uimm): a read of memory after a store (memory order is not modelled yet)")
+memcpy: cbz x2, 2f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret
+  (:refused "a loop that reads and stores memory (each pass's reads apart from the earlier passes' stores): not yet")
 fn-fold (ash 1 1022): computed, 1023 bits
 fn-fold (ash 1 1023): (ash ...) by 1023: up to 1024 bits, past the 1023 that are computed
 fn-fold (ones 2000): (ones ...) of 2000 bits: up to 2000 bits, past the 1023 that are computed

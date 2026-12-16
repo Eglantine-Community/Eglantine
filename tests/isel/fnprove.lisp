@@ -2,15 +2,18 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Each function is llvm-mc 23.1.6's words (-triple=aarch64 -filetype=obj, then llvm-objdump -d), its meaning
-;;;; written over the AAPCS64 arguments. Proved: an add, a scaled sum through a temporary register (x8, and a
-;;;; shift that the description gives as UBFM), a 32-bit multiply, a copy of a word between two pointers (a load
-;;;; and a store, their addresses as the el0 model computes them: 39 bits). Not: a subtract declared as an add
-;;;; (refuted, with its counterexample), a function that changes the callee-saved x19 (refuted), and three
-;;;; refused: one that calls, one that branches, one that reads memory after a store. A subtract that sets the
-;;;; flags, and a compare whose flags a CSET reads, are proved: AAPCS64 keeps no flag (its :callee-saved-bits
-;;;; names no NZCV), so the flags written are the caller's, as a scratch register is. Each prints its verdict
-;;;; and its rows. Last, FN-FOLD's bound: a shift giving 1023 bits is computed; one giving 1024 bits, and 2000 ones, are not
-;;;; (ctil's integers at transpile time are 1024-bit two's complement), and are said.
+;;;; written over the AAPCS64 arguments, the el0 model's addresses (39 bits) in its memory forms. Straight
+;;;; line: an add, a scaled sum through x8 and a shift the description gives as UBFM, a 32-bit multiply, a word
+;;;; copy (a load and a store), a SUBS and a CMP whose flags a CSET reads (AAPCS64 keeps no flag) are proved; a
+;;;; subtract declared as an add, and a function that changes the callee-saved x19, are refuted with their
+;;;; counterexamples; a call and a read after a store are refused. Branches: a CBZ is two paths, refuted against
+;;;; "a + 1" (x0 = 0) and proved against what it does. Loops, by induction on the passes: a byte fill behind its
+;;;; CBZ guard and a string's length are proved; the fill declared to stop one pass late is refuted (the pass
+;;;; where the code leaves and the meaning goes on); the fill whose :at leaves out the count x2 (carried from
+;;;; pass to pass), a read after the fill's loop, and a byte copy, which reads and stores in its loop, are
+;;;; refused. Each prints its verdict and its rows. Last, FN-FOLD's bound: a shift giving 1023 bits is
+;;;; computed; one giving 1024 bits, and 2000 ones, are not (ctil's integers at transpile time are 1024-bit
+;;;; two's complement), and are said.
 
 (in-package :isel)
 
@@ -39,7 +42,42 @@
     ("eq2: cmp x0, x1; cset x0, eq; ret" (#xeb01001f #x9a9f17e0 #xd65f03c0)
      (:args (a b) :results ((if (= a b) 1 0))))
     ("storeload: str x1, [x0]; ldr x0, [x2]; ret" (#xf9000001 #xf9400040 #xd65f03c0)
-     (:args (p v q) :results ((wmem-read 64 ,(fpa 'q))) :stores ((64 ,(fpa 'p) v))))))
+     (:args (p v q) :results ((wmem-read 64 ,(fpa 'q))) :stores ((64 ,(fpa 'p) v))))
+    ("branch as what it does: cbz x0, 1f; add x0, x0, #1; 1: ret" (#xb4000040 #x91000400 #xd65f03c0)
+     (:args (a) :results ((if (= a 0) 0 (wrap 64 (+ a 1))))))
+    ;; loops, by induction on the passes done (K)
+    ("memset: cbz x2, 2f; 1: strb w1, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret"
+     (#xb4000082 #x38001401 #xf1000442 #x54ffffc1 #xd65f03c0)
+     (:args (dst v n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
+             :exit (= (wrap 64 (- n k 1)) 0))))
+    ("strlen: mov x1, x0; 1: ldrb w2, [x1], #1; cbnz w2, 1b; sub x0, x1, x0; sub x0, x0, #1; ret"
+     (#xaa0003e1 #x38401422 #x35ffffe2 #xcb000020 #xd1000400 #xd65f03c0)
+     (:args (s) :results ((wrap 64 k))
+      :loop (:pass k :at (("X1" (wrap 64 (+ s k)))) :exit (= (wmem-read 8 ,(fpa '(+ s k))) 0))))
+    ("memset declared to stop one pass late" (#xb4000082 #x38001401 #xf1000442 #x54ffffc1 #xd65f03c0)
+     (:args (dst v n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
+             :exit (= (wrap 64 (- n k)) 0))))
+    ("memset declared without x2" (#xb4000082 #x38001401 #xf1000442 #x54ffffc1 #xd65f03c0)
+     (:args (dst v n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
+             :exit (= (wrap 64 (- n k 1)) 0))))
+    ("fill, then a read: cbz x2, 2f; 1: strb w1, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ldrb w0, [x3]; ret"
+     (#xb4000082 #x38001401 #xf1000442 #x54ffffc1 #x39400060 #xd65f03c0)
+     (:args (dst v n p) :results ((wmem-read 8 ,(fpa 'p)))
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
+             :exit (= (wrap 64 (- n k 1)) 0))))
+    ("memcpy: cbz x2, 2f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret"
+     (#xb40000a2 #x38401423 #x38001403 #xf1000442 #x54ffffa1 #xd65f03c0)
+     (:args (dst src n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X1" (wrap 64 (+ src k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wmem-read 8 ,(fpa '(+ src k)))))
+             :exit (= (wrap 64 (- n k 1)) 0))))))
 
 (dolist (c *fp-cases*)
   (destructuring-bind (name words meaning) c
