@@ -52,10 +52,10 @@ frame end to show 16.6 to 1.7 ms (sw) and 15.0 to 3.0 ms (vk).
    (H.264 clause 8.2) and derive it; keep medmfx.c's version as the oracle until then.
 3. **The tiled output:** the engine writes Y-tiled NV12 and the CPU detiles it (about 200 us a 720p picture).
    Proposal: the presenter imports the tiled surface (same GPU), the detile kept for read-back only.
-4. **The submit's price:** a submit lists only the buffers its batch names (its own and its references',
-   media_mfxcs), but `submit` in src/hostisa/media/i915.lisp is still the measurement of a list of every buffer of
-   the stream (about 186 us at 720p). Proposal: measure it again on the model's GPU (media_mfx) and replace the
-   rows.
+4. **A buffer's first submit binds it:** `submit` in src/hostisa/media/i915.lisp prices a submit whose buffers
+   were bound before (popola, HD 620: 17 us at QCIF, 36 us at 720p). A stream's first 3 to 5 submits list
+   buffers for the first time and take 0.1 to 0.3 ms each at QCIF, about 1 ms at 720p (medians), and no row
+   prices them. Proposal: bind the surfaces when the stream's size is known, priced as a row of their own.
 5. **No HLE drains yet:** `host-media-flush` is in the interface (docs/media.md, "The state"), but no machine's
    video HLE calls it at its end of stream. Proposal: the first video HLE that reorders (H.264 in output order)
    calls it at the guest's end of sequence.

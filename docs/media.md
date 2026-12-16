@@ -361,13 +361,14 @@ the planes are the presenter's to sample ([Presenting video](#presenting-video))
 
 Blocking: the submit returns before the engine starts. The back end waits (GEM_WAIT, 2 s at most, then the
 stream is given up) only on a picture it gives (before the detile) and on a staging buffer or batch before it
-uses it again, three of each in turn. src/hostisa/media/i915.lisp prices the steps; the times, fbsd-srv, means
-(the submit's measured when it listed every buffer of the stream, before its list was the batch's):
+uses it again, three of each in turn. src/hostisa/media/i915.lisp prices the steps; the times, fbsd-srv, means,
+but the submit's popola's (HD 620), the median of a submit whose buffers were all bound before (a buffer's first
+submit binds it: a stream's first submit 0.3 ms at 320x240, 1.1 ms at 1280x720, not in the table):
 
 | step | kind | 320x240 | 1280x720 |
 |---|---|---|---|
 | build (parse, batch, check) | CPU | 10 us | 19 us |
-| submit (execbuffer2) | issue | 35 us | 186 us |
+| submit (execbuffer2) | issue | 18 us | 36 us |
 | engine (submit to the end of the batch, idle before) | GPU | 1.56 ms | 1.08 ms |
 | detile | CPU | 17 us | 200 us |
 
