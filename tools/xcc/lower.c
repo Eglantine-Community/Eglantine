@@ -134,6 +134,8 @@ static struct {
 	 * its signature ("r:aa...", host_sig); hostoff its place in the data
 	 * (laid out at the end of the first pass), NOOFF before */
 	int host;
+	/* CC_LOWER_CODE_PAGE: the code's words to a whole page */
+	int code_page;
 	uint32_t *hostname, nhost, chost, hostoff;
 	char **hostsig;
 	uint32_t nrefused, nrefused_fn;
@@ -4111,6 +4113,7 @@ cc_lower(struct cf_unit **units, uint32_t nunit, const struct cc_target *tg,
 	L.note = err;
 	L.keep_going = (flags & CC_LOWER_KEEP_GOING) != 0;
 	L.host = (flags & CC_LOWER_HOST) != 0;
+	L.code_page = (flags & (CC_LOWER_HOST | CC_LOWER_CODE_PAGE)) != 0;
 	L.hostoff = NOOFF;
 	if (tg->big_endian) {
 		sb_printf(L.err, "%s: not lowered: a big-endian target", units[0]->path);
@@ -4203,10 +4206,10 @@ cc_lower(struct cf_unit **units, uint32_t nunit, const struct cc_target *tg,
 			continue;
 		}
 		if (L.pass == 1) {
-			/* with --native the data starts on the page after the code's last, so that an
-			 * ahead-of-time runtime can make the code's pages executable apart from the data's
-			 * (tools/cbcaot/runtime.c) */
-			L.codewords = L.host ? (L.nw + 511) / 512 * 512 : L.nw;
+			/* with --native and in the link the data starts on the page after the code's last, so
+			 * that an ahead-of-time runtime can make the code's pages executable apart from the
+			 * data's (tools/cbcaot/runtime.c) */
+			L.codewords = L.code_page ? (L.nw + 511) / 512 * 512 : L.nw;
 			L.ndata_fixed = L.ndata;
 		}
 	}

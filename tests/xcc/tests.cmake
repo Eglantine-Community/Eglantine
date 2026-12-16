@@ -282,7 +282,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_ccline -P ${cc_t}/ccline.cmake)
     add_test(NAME xcc_warn
         COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${PROJECT_SOURCE_DIR}
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_warn -P ${cc_t}/warn.cmake)
+            -DGEN=${PROJECT_BINARY_DIR}/tools/xcc/gen -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_warn -P ${cc_t}/warn.cmake)
     # the link (tools/xcc/README.md, "The link"): a program and xcc's C library to the image cbcaot --exec takes,
     # with cbcstub.sh for that cbcaot (xcc_exec runs the real one)
     if(NOT WIN32)
@@ -294,7 +294,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     if(TARGET cbcaot)
         add_test(NAME xcc_exec
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c -DSTART=${cc_t}/start.c
-                -DPOSIX=${cc_t}/process.c
+                -DDATAPAGE=${cc_t}/datapage.c -DPOSIX=${cc_t}/process.c
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_exec -P ${cc_t}/exec.cmake)
     endif()
     # xcc with no system C compiler (nocc.cmake): a dist's xcc (no XCC_LIBC_DIR, no XCC_CBCAOT) links with the

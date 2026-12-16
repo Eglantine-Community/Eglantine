@@ -372,6 +372,11 @@ struct cc_image {
 /* CC_LOWER_HOST (--native): a call of a function no file defines is the
  * bitcode's hcall K, the function entry K of the image's host table */
 #define CC_LOWER_HOST 4
+/* CC_LOWER_CODE_PAGE (--native, the link): the data starts on the 4096-byte
+ * page after the code's last word, zeros between (the image's flags bit 1),
+ * so that an ahead-of-time runtime makes the code's pages executable apart
+ * from the data's; CC_LOWER_HOST asks for it too */
+#define CC_LOWER_CODE_PAGE 8
 int cc_lower(struct cf_unit **units, uint32_t nunit, const struct cc_target *tg,
     uint64_t base, struct cc_image *img, struct sbuf *listing, struct sbuf *err,
     int flags);

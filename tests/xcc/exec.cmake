@@ -2,7 +2,8 @@
 # xcc -o with cbcaot --exec (L1, src/rec/elfexe.lisp): the executable written with no linker and no C compiler
 # (the PATH has none), a static ELF of x86-64 (no interpreter: its first program header is PT_PHDR, its second a
 # PT_LOAD), run with arguments: what it prints and its status.
-# cmake -DXCC=... -DSRC=tests/xcc/exec.c [-DSTART=tests/xcc/start.c] [-DPOSIX=tests/xcc/process.c] -DOUT=... -P exec.cmake
+# cmake -DXCC=... -DSRC=tests/xcc/exec.c [-DSTART=tests/xcc/start.c] [-DDATAPAGE=tests/xcc/datapage.c]
+#     [-DPOSIX=tests/xcc/process.c] -DOUT=... -P exec.cmake
 cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${CMAKE_COMMAND} -E env PATH=/nonexistent ${XCC} -o ${OUT} ${SRC}
     OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
@@ -39,6 +40,19 @@ if(START)
         "start: counter 42\nstart: atexit 2\nstart: atexit 1\n")
     if(NOT rc EQUAL 23 OR NOT o STREQUAL want OR NOT e STREQUAL "")
         message(FATAL_ERROR "${OUT}-start a b ended with ${rc} (want 23), and printed:\n${o}${e}(want ${want})")
+    endif()
+endif()
+# the data from the page after the code (tests/xcc/datapage.c): its first object written, the code's pages executable
+if(DATAPAGE)
+    execute_process(COMMAND ${CMAKE_COMMAND} -E env PATH=/nonexistent ${XCC} -o ${OUT}-datapage ${DATAPAGE}
+        OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "xcc -o of ${DATAPAGE} ended with ${rc}:\n${o}${e}")
+    endif()
+    execute_process(COMMAND ${OUT}-datapage OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    set(want "datapage: 43 42\n")
+    if(NOT rc EQUAL 0 OR NOT o STREQUAL want OR NOT e STREQUAL "")
+        message(FATAL_ERROR "${OUT}-datapage ended with ${rc} (want 0), and printed:\n${o}${e}(want ${want})")
     endif()
 endif()
 # the calls of a process (B3 to B9, tests/xcc/process.c): in a directory of its own, which it lists

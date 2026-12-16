@@ -8,7 +8,7 @@
 # - missing return, empty return in non-void, value return in void (-Wreturn-type);
 # - -Werror, -Werror=NAME and -Wno-error=NAME;
 # - xcc's own C compiles cleanly with -Wall -Wextra -Wno-unused-parameter -Werror.
-# cmake -DXCC=... -DSRC=<the source tree> -DOUT=<a directory> -P warn.cmake
+# cmake -DXCC=... -DSRC=<the source tree> -DGEN=<the build's tools/xcc/gen> -DOUT=<a directory> -P warn.cmake
 cmake_minimum_required(VERSION 3.28)
 set(t ${SRC}/tests/xcc)
 file(REMOVE_RECURSE ${OUT})
@@ -118,12 +118,13 @@ expect_sub(werr_one "${err}" "error: conversion from 'long' to 'int' may change 
 check_run(werr_bad NZ -Werror=no-such-warning -c ${t}/warn.c)
 expect_sub(werr_bad "${err}" "xcc: -Werror=no-such-warning is not taken: warnings")
 
-# 9. xcc's own C compiles cleanly with -Wall -Wextra -Wno-unused-parameter -Werror
+# 9. xcc's own C compiles cleanly with -Wall -Wextra -Wno-unused-parameter -Werror (GEN: the build's tools/xcc/gen,
+# cpu.c's cpumodel.h)
 file(GLOB xcc_self ${SRC}/tools/xcc/*.c)
 list(SORT xcc_self)
 foreach(f ${xcc_self})
     get_filename_component(b ${f} NAME_WE)
-    execute_process(COMMAND ${XCC} -Wall -Wextra -Wno-unused-parameter -Werror -c ${f} -o ${OUT}/self_${b}.o
+    execute_process(COMMAND ${XCC} -Wall -Wextra -Wno-unused-parameter -Werror -I ${GEN} -c ${f} -o ${OUT}/self_${b}.o
         ERROR_VARIABLE se RESULT_VARIABLE src)
     if(NOT src EQUAL 0 OR se)
         string(APPEND bad "self ${b}.c gave ${src}:\n${se}\n")

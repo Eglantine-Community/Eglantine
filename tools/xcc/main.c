@@ -54,6 +54,7 @@ cc_exec_ok(const char *p)
 #include <sys/wait.h>
 #endif
 #include <unistd.h>
+#if defined(__DJGPP__)
 static int
 cc_exists(const char *p)
 {
@@ -64,6 +65,24 @@ cc_exec_ok(const char *p)
 {
 	return access(p, X_OK) == 0;
 }
+#else
+/* by stat, as xcc's own C library has no access (README.md, B1) and xcc built by xcc asks the same: a file that is
+ * there; one that may be run, a regular file with an execute bit, as a shell's search of the PATH takes it */
+static int
+cc_exists(const char *p)
+{
+	struct stat st;
+
+	return stat(p, &st) == 0;
+}
+static int
+cc_exec_ok(const char *p)
+{
+	struct stat st;
+
+	return stat(p, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111) != 0;
+}
+#endif
 #define CC_PATH_SEP ':'
 #endif
 
@@ -316,7 +335,7 @@ code(struct cf_unit **u, uint32_t nu, const struct cc_target *tg, uint64_t base,
 
 	i = (uint32_t)cc_lower(u, nu, tg, base, &img, lisp || exe_file ? NULL : &out, &err,
 	    (frame_only ? 0 : CC_LOWER_REGS) | (keep_going ? CC_LOWER_KEEP_GOING : 0) |
-	    (native_memory ? CC_LOWER_HOST : 0));
+	    (native_memory ? CC_LOWER_HOST : 0) | (link_mode ? CC_LOWER_CODE_PAGE : 0));
 	if (keep_going || !i) {
 		fprintf(stderr, "%s\n", sb_str(&err));
 		return !i;
