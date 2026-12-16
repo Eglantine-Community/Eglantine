@@ -3101,6 +3101,23 @@
                          (not (and (= views 1) (symbolp rw))))
                 (simp `(wrap 64 (vmap 64 (lambda ,params (wrap 64 ,rw)) ,@regs))))))))))
 
+  (defun pass-through-lane-of (x)
+    "the value whose lane X passes through at its own place, (ash (wrap w (ash v (- s))) s) or, at place 0,
+     (wrap w v): its V; else nil"
+    (cond ((and (consp x) (eq (car x) 'ash) (= (length x) 3) (integerp (third x)) (>= (third x) 0))
+           (let ((y (second x)) (s (third x)))
+             (and (consp y) (eq (car y) 'wrap) (= (length y) 3) (integerp (second y))
+                  (let ((z (third y)))
+                    (cond ((and (consp z) (eq (car z) 'ash) (= (length z) 3) (eql (third z) (- s))) (second z))
+                          ((= s 0) z))))))
+          ((and (consp x) (eq (car x) 'wrap) (= (length x) 3) (integerp (second x))) (third x))))
+
+  (defun pass-through-lanes-p (args)
+    "do two or more of ARGS (an OR's operands) pass lanes of one value through at their own place
+     (PASS-THROUGH-LANE-OF)?"
+    (let ((vs (remove nil (mapcar #'pass-through-lane-of args))))
+      (loop for (v . rest) on vs thereis (member v rest :test #'equal))))
+
   (defun vocabulary-alternatives (expr kind)
     "other spellings of EXPR as a 64-bit register operand (KIND :i64) or a
      128-bit vector operand (KIND :v128), identities of the core vocabulary
@@ -3114,7 +3131,13 @@
            (push `(wrap ,(second expr) ,expr) out))
          (when (and (member (car expr) '(logand logior logxor)) (= (length expr) 3))
            (push (list (car expr) (third expr) (second expr)) out))
-         (when (and (member (car expr) '(logand logior logxor)) (> (length expr) 3))
+         ;; an operation of 3 or more operands regrouped as pairs (SHA1SU1's four words, PADSBH's eight
+         ;; halfwords), but not a packing that passes two or more lanes of one value through at their own
+         ;; place (PASS-THROUGH-LANES-P: a lane put in at a lane its fields choose, the other 15 bytes ORed
+         ;; with it): that is an insert or a blend of the value, covered whole, and its fold's 15 nested
+         ;; nodes, each tried with its alternatives for each choice, filled ctil's cons container
+         (when (and (member (car expr) '(logand logior logxor)) (> (length expr) 3)
+                    (not (pass-through-lanes-p (cdr expr))))
            (let ((op (car expr)) (args (cdr expr)))
              (if (= (length args) 3)
                  (destructuring-bind (a b c) args
