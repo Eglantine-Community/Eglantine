@@ -12,7 +12,10 @@
 (in-package :core)
 
 (defcostmodel lavapipe :isa :spirv :role :gpu :unit :fadd
-  :doc "Mesa lavapipe (llvmpipe, LLVM 19, 256-bit) on fbsd-srv's i5-9400: the present's commands' CPU only")
+  :doc "Mesa lavapipe (llvmpipe, LLVM 19, 256-bit) on fbsd-srv's i5-9400: the present's commands' CPU only"
+  ;; the device it was measured on (VkPhysicalDeviceProperties' vendorID, deviceID: VK_VENDOR_ID_MESA, 0): a
+  ;; present's paths are priced by it for this device alone (src/isel/hostisa.lisp, HOSTISA-PATHS-UNPRICED)
+  :props (:vk-device (#x10005 0)))
 
 ;; tests/hostisa/kitrun.sh, the NES kit (256 x 240 into a 256 x 240 swapchain, FIFO), 600 frames with the frame's
 ;; table, 2026-12-09: medians (stderr not taken: 0). vkQueuePresentKHR does the WSI's copy on the calling thread

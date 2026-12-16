@@ -6,7 +6,9 @@
 ;;;; VK_KHR_present_id and VK_KHR_present_wait, lavapipe's (neither), a spec build's (no extension guaranteed) and a
 ;;;; dynamic build's (the run's device decides): the anchors the solver may take, its best, and the kit's header.
 ;;;; Then the paths for a MAILBOX run, each its own frame: copied (two copies, the show's fence) and direct (one copy,
-;;;; its present lavapipe's own measure, a frame skipped with no free image): each one's best, the order, the C.
+;;;; its present lavapipe's own measure, a frame skipped with no free image): each one's best, the order, the C. The
+;;;; paths are priced only for the device their cost model was measured on: lavapipe's build chooses, RADV's and a
+;;;; spec build's (no device) keep the run's own path, the C saying for which device they are unpriced.
 
 (in-package :isel)
 
@@ -48,4 +50,12 @@
                                (hostisa-step-ns 'vulkan (assoc 'present (getf (hostisa-frame (cdr f)) :steps)))
                                (hostisa-step-ns 'vulkan (assoc 'present (getf (hostisa-frame (cdr f)) :steps)) :p99)))
     (host-newline))
-  (hostisa-emit-paths 'vulkan (hostisa-path-choose 'vulkan frames)))
+  (dolist (d '(("llvmpipe (10005:0)" (#x10005 0)) ("AMD Radeon RX 6700 XT (RADV NAVI22) (1002:73df)" (#x1002 #x73df))
+               ("no device of this build's (XSPE_VK_LIMITS spec)" nil)))
+    (let ((unpriced (hostisa-paths-unpriced 'vulkan (second d))))
+      (host-write-string (format nil "== the paths for ~A: models~{ ~(~A~)~}; unpriced by~{ ~(~A~)~}" (first d)
+                                 (hostisa-path-models 'vulkan) (or unpriced '("none"))))
+      (host-newline)
+      (if unpriced
+          (hostisa-emit-paths 'vulkan nil (first d))
+          (hostisa-emit-paths 'vulkan (hostisa-path-choose 'vulkan frames))))))

@@ -1484,7 +1484,8 @@ static int make_swapchain(uint32_t w)
 }
 
 /* every window's swapchain, and whether the frames go to them directly: MAILBOX or IMMEDIATE on all of them, and
-   the direct path the one the build's table priced best (else copied in every mode, said once) */
+   the direct path the one the build's table priced best (else copied in every mode, said once); with the paths
+   unpriced for the build's device (HOSTISA_VULKAN_PATH 0), the mode's path, said once */
 static int make_swapchains(void)
 {
 	uint32_t w;
@@ -1498,6 +1499,15 @@ static int make_swapchains(void)
 			P.direct = 0;
 	}
 #if defined(HOSTISA_VULKAN_PATH) && defined(HC_VULKAN_PATH_DIRECT)
+#if HOSTISA_VULKAN_PATH == 0
+	/* the paths are priced on another device than the build's: the path the mode gives is kept, said once */
+	{
+		static int said;
+		if (!said++)
+			fprintf(stderr, "present: present path unpriced for %s: %s kept (src/hostisa/gpu/vk.lisp :paths, no cost "
+					"model measured on this device)\n", HOSTISA_VULKAN_PATH_UNPRICED, P.direct ? "direct" : "copied");
+	}
+#else
 	if (P.direct && HOSTISA_VULKAN_PATH != HC_VULKAN_PATH_DIRECT) {
 		static int said;
 		P.direct = 0;
@@ -1505,6 +1515,7 @@ static int make_swapchains(void)
 			fprintf(stderr, "present: MAILBOX or IMMEDIATE, the frames copied, not direct: the build's table priced the "
 					"copied path better (HOSTISA_VULKAN_PATH, src/hostisa/gpu/vk.lisp)\n");
 	}
+#endif
 #endif
 	P.use_direct = (uint32_t)P.direct;
 	return 0;

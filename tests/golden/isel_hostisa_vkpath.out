@@ -57,9 +57,22 @@ static const struct hostisa_row hostisa_rows[2] = {
 == paths, a MAILBOX run on lavapipe's measures
 copied: the present 189009 ns (p99 67905301)
 direct: the present 21000000 ns (p99 46000000)
+== the paths for llvmpipe (10005:0): models lavapipe; unpriced by none
 /* hostisa path copied of vulkan: pace in-frame mux, repeats 0, latency 4191.6 us, waste 0.0 us, cpu 0.0 us */
 /* hostisa path direct of vulkan: pace in-frame mux, repeats 0, latency 25002.3 us, waste 0.0 us, cpu 0.0 us */
 #define HC_VULKAN_PATH_COPIED 1
 #define HC_VULKAN_PATH_DIRECT 2
 #define HOSTISA_VULKAN_PATH HC_VULKAN_PATH_COPIED
+== the paths for AMD Radeon RX 6700 XT (RADV NAVI22) (1002:73df): models lavapipe; unpriced by lavapipe
+/* hostisa paths of vulkan: unpriced for AMD Radeon RX 6700 XT (RADV NAVI22) (1002:73df) (its models lavapipe were measured on another device): the run keeps its own path */
+#define HC_VULKAN_PATH_COPIED 1
+#define HC_VULKAN_PATH_DIRECT 2
+#define HOSTISA_VULKAN_PATH 0
+#define HOSTISA_VULKAN_PATH_UNPRICED "AMD Radeon RX 6700 XT (RADV NAVI22) (1002:73df)"
+== the paths for no device of this build's (XSPE_VK_LIMITS spec): models lavapipe; unpriced by lavapipe
+/* hostisa paths of vulkan: unpriced for no device of this build's (XSPE_VK_LIMITS spec) (its models lavapipe were measured on another device): the run keeps its own path */
+#define HC_VULKAN_PATH_COPIED 1
+#define HC_VULKAN_PATH_DIRECT 2
+#define HOSTISA_VULKAN_PATH 0
+#define HOSTISA_VULKAN_PATH_UNPRICED "no device of this build's (XSPE_VK_LIMITS spec)"
 [exit 0]

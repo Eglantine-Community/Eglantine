@@ -157,8 +157,8 @@ commits on a real lease are not tested: no test may lease a connector of this ma
 
 **The present copy.** Under FIFO the frame blits into a show image, and the show thread acquires, copies and
 presents, so the frame never waits for a vblank. Under MAILBOX or IMMEDIATE on every window (`P.direct`), where the
-build's table priced the direct path best (`HOSTISA_VULKAN_PATH`, docs/hostisa.md; on lavapipe's prices it does
-not, and the frames are copied, said once), the frame
+build's table did not price the copied path better (`HOSTISA_VULKAN_PATH`, docs/hostisa.md: on a lavapipe build
+it does, and the frames are copied, said once; a device with no measured paths keeps this path, said once), the frame
 acquires each window's image with a timeout of 0, blits into it in the frame's command buffer, and presents all the
 windows with one vkQueuePresentKHR on the frame's thread. A window with no free image skips that frame (counted).
 `KIT_PRESENT_TIMING=1` prints, at the end, the time from the frame's end to the present's return, average and

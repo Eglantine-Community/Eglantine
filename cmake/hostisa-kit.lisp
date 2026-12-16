@@ -37,6 +37,19 @@
               ((eq src :dynamic) :dynamic)
               (t nil))))))
 
+;; The build's device for the present's paths (HOSTISA-PATHS-UNPRICED): a Vulkan build's (VENDOR DEVICE) and its name
+;; where the build has a device's facts; nil and what the build has in its place otherwise
+(defun kit-gpu-device ()
+  (let ((p (find-package :isa.vk)))
+    (if (null p)
+        (list nil "this build's GPU host")
+        (let ((src (symbol-value (find-symbol "*VK-LIMITS-SOURCE*" p)))
+              (info (symbol-value (find-symbol "*VK-LIMITS-INFO*" p))))
+          (if (and (eq src :device) (getf info :vendor-id))
+              (list (list (getf info :vendor-id) (getf info :device-id))
+                    (format nil "~A (~(~x:~x~))" (getf info :name) (getf info :vendor-id) (getf info :device-id)))
+              (list nil (format nil "no device of this build's (XSPE_VK_LIMITS ~(~A~))" src)))))))
+
 (defun kit-frame (name present gpu threads wait scanout issue work)
   "the kit's frame NAME: the guest's, the GPU host's :work commands, the scanout's ISSUE calls in order"
   (eval `(defhostframe ,name :isa ,present :threads ,threads :wait ,wait :cpu ,*kit-host-cpu* :refresh 16666667
@@ -98,8 +111,11 @@
         (when (eq facts :dynamic)
           (host-write-string (format nil "/* hostisa: ~(~A~)'s vblank source kept: a dynamic build's run device decides (without it no stamps, and the frame paces) */" present))
           (host-newline))
-        ;; a present with more than one way to the display: a frame of each, the best said
-        (when (hostisa-prop present :paths)
+        ;; a present with more than one way to the display: a frame of each, the best said; where its prices are
+        ;; not the build device's own, none chosen, and the run says so
+        (when (and (hostisa-prop present :paths) (hostisa-paths-unpriced present (first (kit-gpu-device))))
+          (hostisa-emit-paths present nil (second (kit-gpu-device))))
+        (when (and (hostisa-prop present :paths) (null (hostisa-paths-unpriced present (first (kit-gpu-device)))))
           (hostisa-emit-paths present
                               (hostisa-path-choose present
                                                    (loop for p in (hostisa-prop present :paths)

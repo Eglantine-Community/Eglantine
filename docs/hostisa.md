@@ -691,13 +691,18 @@ for a run in MAILBOX or IMMEDIATE (FIFO is always copied):
 
 | path | calls | copies | its present on lavapipe | taken |
 |---|---|---|---|---|
-| `copied` | acquire (timeout 0, a fence), the fence, the copy's submit, present | 2 | 189 us (the call's median, KIT_FRAME_STATS=2) | yes |
+| `copied` | acquire (timeout 0, a fence), the fence, the copy's submit, present | 2 | 189 us (the call's median, KIT_FRAME_STATS=2) | yes, on lavapipe |
 | `direct` | acquire (timeout 0), the frame's submit, present; a frame with no free image not shown | 1 | 21 ms (KIT_PRESENT_TIMING's average, its most 46 ms: docs/todo/gpu.md) | no: its frame misses a vblank |
 
-present.c reads the constant (the header's constants only, `HOSTISA_CONSTANTS_ONLY`: the rows are
-framewait.h's): a MAILBOX or IMMEDIATE run whose table took `copied` copies its frames, and says so once.
-Test: `isel_hostisa_vkpath`. Lavapipe is the only device priced (cmake/hostisa.cmake), so every Vulkan
-build takes its prices until another device's are measured.
+A path's prices are its device's own: each cost model of the paths' calls says the device it was measured
+on (`:vk-device (VENDOR DEVICE)` in its `defcostmodel` `:props`; lavapipe's is Mesa's `10005:0`), and the
+paths are chosen only for a build of that device (`hostisa-paths-unpriced`). Any other build (RADV, Turnip,
+a spec or dynamic build) gets `HOSTISA_VULKAN_PATH 0` and `HOSTISA_VULKAN_PATH_UNPRICED`, its device's
+name: the run keeps the path its present mode gives and says once "present path unpriced for <device>:
+<path> kept". present.c reads the constants (the header's constants only, `HOSTISA_CONSTANTS_ONLY`: the
+rows are framewait.h's): a MAILBOX or IMMEDIATE run whose table took `copied` copies its frames, and says
+so once. Test: `isel_hostisa_vkpath`. The frame's rows are still priced by lavapipe's calls for every
+device (cmake/hostisa.cmake).
 
 ## The run time: one deadline wait a frame
 

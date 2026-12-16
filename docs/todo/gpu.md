@@ -38,10 +38,11 @@ yet run on a device); BC1-7 and E5B9G9R9 decoders match. Open:
    free image), FIFO copied 0.2-0.8 ms with none skipped; the headless surface offers no IMMEDIATE, so that run
    fell back to FIFO. A real display with a compositor and scanout is not measured. Done as option (c): copy
    against direct is a priced choice of the present command ISA (`:paths` in src/hostisa/gpu/vk.lisp,
-   docs/hostisa.md), lavapipe's measures its first prices, so the copied path is taken; present.c follows
-   `HOSTISA_VULKAN_PATH`. Left: only lavapipe is priced (ANV's runs are in no cost model yet), and a direct
-   present's price is one average, not a fit of each call. Proposal: measure each device's direct present with
-   KIT_FRAME_STATS=2 and add its group to its cost model.
+   docs/hostisa.md), each device by its own measures: lavapipe's are the first, so a lavapipe build copies;
+   present.c follows `HOSTISA_VULKAN_PATH`. A device with no measured paths (RADV, Turnip, ANV) keeps today's
+   path, said once. Left: a direct present's price is one average, not a fit of each call. Proposal: measure
+   each device's present paths with KIT_FRAME_STATS=2 (Turnip on the Poco M3 first), as its cost model's groups
+   and `:vk-device`.
 2. **DOS VBE.** (a) The 4F07h flip at vertical retrace against tearing (needs a second page): when a game shows
    tearing. (b) Done: `dosvbe.h`, `dosscr.c`, `screen.h`, and `dosload.S` (`X_VBE`) read the mode's
    `ModeInfoBlock` RGB mask sizes and field positions (`RedMaskSize`..`BlueFieldPosition` at +31..+36, or VBE 3.0

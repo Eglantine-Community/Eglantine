@@ -495,10 +495,38 @@
                               ((hostisa-better-p (second b) (second a)) nil)
                               (t (hostisa-price-less (cddr a) (cddr b)))))))))
 
-(defun hostisa-emit-paths (isa ordered)
+;; The paths' prices are a device's own: the cost model of each call of the paths (:price) says the device it was
+;; measured on (:vk-device (VENDOR DEVICE) in its DEFCOSTMODEL :props). The paths are chosen only for a build of that
+;; device; for any other, or with no device known at build time, the run keeps the path it takes without a choice,
+;; and says that the paths are unpriced for its device.
+(defun hostisa-path-models (isa)
+  "the cost models that price the calls of ISA's paths"
+  (let ((out nil))
+    (dolist (p (hostisa-prop isa :paths) (reverse out))
+      (dolist (c (getf (cdr p) :issue))
+        (let ((price (hostcmd-prop isa (if (listp c) (first c) c) :price)))
+          (when (and price (not (member (first price) out)))
+            (push (first price) out)))))))
+
+(defun hostisa-paths-unpriced (isa device)
+  "the models of ISA's paths not measured on DEVICE, (VENDOR DEVICE) or nil for none known: nil when every one was"
+  (remove-if (lambda (m) (and device (equal (getf (costm-props (find-cost-model m)) :vk-device) device)))
+             (hostisa-path-models isa)))
+
+(defun hostisa-emit-paths (isa ordered &optional unpriced-for)
   "ISA's paths, ORDERED best first (HOSTISA-PATH-CHOOSE), as C: HC_<ISA>_PATH_<PATH> a path's number (its
-   declaration's, from 1), HOSTISA_<ISA>_PATH the best"
+   declaration's, from 1), HOSTISA_<ISA>_PATH the best. UNPRICED-FOR, a device's name: no path chosen,
+   HOSTISA_<ISA>_PATH 0 and HOSTISA_<ISA>_PATH_UNPRICED the name, which the run says"
   (flet ((line (s) (host-write-string s) (host-newline)))
+    (when unpriced-for
+      (line (format nil "/* hostisa paths of ~A: unpriced for ~A (its models~{ ~(~A~)~} were measured on another device): the run keeps its own path */"
+                    (string-downcase (symbol-name isa)) unpriced-for (hostisa-path-models isa)))
+      (loop for p in (hostisa-prop isa :paths) for k from 1
+            do (line (format nil "#define HC_~A ~D" (hostisa-c-name isa 'path (first p)) k)))
+      (line (format nil "#define HOSTISA_~A 0" (hostisa-c-name isa 'path)))
+      (line (format nil "#define HOSTISA_~A_UNPRICED \"~A\"" (hostisa-c-name isa 'path)
+                    (remove-if (lambda (ch) (find ch "\"\\")) unpriced-for)))
+      (return-from hostisa-emit-paths nil))
     (dolist (e ordered)
       (let ((c (second e)))
         (line (format nil "/* hostisa path ~A of ~A: ~A ~A ~A, repeats ~D, latency ~A us, waste ~A us, cpu ~A us */"
