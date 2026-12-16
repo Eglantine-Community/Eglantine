@@ -15,4 +15,14 @@ find-if :key (2 B)
 one value: ((1 2)) ((2 . B)) (2) (((2)))
 find-if vector 2 :from-end 4 :start 4
 33000 random checks, 0 differ
+some T NIL 30 T
+every T NIL T T
+some/every vectors 7 T T
+mapcar (2 3 4) NIL (11 22)
+mapcar one value (1 2)
+string= T NIL T T
+search 1 0 NIL 3 1
+search vectors 2 2 1
+33000 random checks, 0 differ
+search long list 99998 NIL
 [exit 0]

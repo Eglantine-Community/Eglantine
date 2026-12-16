@@ -551,7 +551,7 @@
                   (setq specs (hp-cdr specs)))
          +nil+))
       ((= k +p-native-eval+)
-       ;; btil runs a C version of these 5 functions (builtin.c's natives), which gives what the Lisp
+       ;; btil runs a C version of these 10 functions (builtin.c's natives), which gives what the Lisp
        ;; gives; here the Lisp runs: only btil's checks are made
        (cond ((not (and (h-symbolp a0) (ev-sym-flag-p a0 +sf-fbound+) (ev-fn-p (hps fn (h-index a0)))))
               (ev-error-start form) (pr-lit "%NATIVE-EVAL: ") (pr-obj a0) (pr-lit " is not a Lisp function")
@@ -559,7 +559,9 @@
              ((let ((n (sym-name a0)))
                 (declare (type u32 n))
                 (or (= n (nm-literal "ENDP")) (= n (nm-literal "MEMBER")) (= n (nm-literal "ASSOC"))
-                    (= n (nm-literal "GETF")) (= n (nm-literal "FIND-IF"))))
+                    (= n (nm-literal "GETF")) (= n (nm-literal "FIND-IF")) (= n (nm-literal "SOME"))
+                    (= n (nm-literal "EVERY")) (= n (nm-literal "MAPCAR")) (= n (nm-literal "STRING="))
+                    (= n (nm-literal "SEARCH"))))
               a0)
              (t (ev-error-start form) (pr-lit "%NATIVE-EVAL: no native for ") (pr-name (sym-name a0))
                 (pr-lit " (builtin.c's natives[] names them)") (ev-error-form form) +nil+)))

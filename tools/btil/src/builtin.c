@@ -991,7 +991,8 @@ DEF(p_values_list) { return call_values(A0); }
 DEF(p_identity) { return A0; }
 
 /* ---- natives: C versions of prelude functions, for the evaluator -----------------------------
- * The prelude defines MEMBER, ASSOC, GETF, ENDP and FIND-IF in Lisp: that is what the lowering
+ * The prelude defines MEMBER, ASSOC, GETF, ENDP, FIND-IF, SOME, EVERY, MAPCAR, STRING= and SEARCH in Lisp: that
+ * is what the lowering
  * compiles and what ECL compares. Interpreted, each element of a list costs them a Lisp call or
  * two and their keyword arguments a parse, and they are most of the transpile time (MEMBER alone
  * makes a third of every allocation while the PPU plans are searched). (%NATIVE-EVAL 'NAME) after
@@ -1169,6 +1170,114 @@ static L native_find_if(L fn, L args, L form)
 	return l == NIL ? NIL : native_not_list(l);
 }
 
+/* a string's or a vector's length, and its element I (a string's as a character, as %SEQ-LIST gives it) */
+static size_t native_seq_n(L x) { return STRP(x) ? STR_N(x) : arr_n(x); }
+static L native_seq_ref(L x, size_t i) { return STRP(x) ? mk_chr((unsigned char)STR_P(x)[i]) : arr_ref(x, i); }
+
+/* (some pred seq) and (every pred seq), one sequence: PRED of each element in order, as the prelude's DOLIST over
+ * it (a string or a vector by its index, not copied into a list first: CLHS 3.6 leaves a PRED that changes the
+ * sequence undefined); more than one sequence runs the Lisp definition */
+static L native_some(L fn, L args, L form)
+{
+	L pred, l;
+	(void)form;
+	if (!CONSP(args) || !CONSP(CDR(args)) || CDR(CDR(args)) != NIL)
+		return apply_lisp(fn, args);
+	pred = CAR(args);
+	l = CAR(CDR(args));
+	if (STRP(l) || arrp(l)) {
+		size_t i;
+		for (i = 0; i < native_seq_n(l); i++) {
+			L v = call1(pred, native_seq_ref(l, i));
+			if (v != NIL)
+				return v;
+		}
+		return NIL;
+	}
+	for (; CONSP(l); l = CDR(l)) {
+		L v = call1(pred, CAR(l));
+		if (v != NIL)
+			return v;
+	}
+	return l == NIL ? NIL : native_not_list(l);
+}
+
+static L native_every(L fn, L args, L form)
+{
+	L pred, l;
+	(void)form;
+	if (!CONSP(args) || !CONSP(CDR(args)) || CDR(CDR(args)) != NIL)
+		return apply_lisp(fn, args);
+	pred = CAR(args);
+	l = CAR(CDR(args));
+	if (STRP(l) || arrp(l)) {
+		size_t i;
+		for (i = 0; i < native_seq_n(l); i++)
+			if (call1(pred, native_seq_ref(l, i)) == NIL)
+				return NIL;
+		return T;
+	}
+	for (; CONSP(l); l = CDR(l))
+		if (call1(pred, CAR(l)) == NIL)
+			return NIL;
+	return l == NIL ? T : native_not_list(l);
+}
+
+/* (mapcar fn list), one list: FN of each element in order, the results a new list in that order (the C stack
+ * keeps the list made so far, ctil's GC scans it); more lists run the Lisp definition */
+static L native_mapcar(L fn, L args, L form)
+{
+	L f, l, head = NIL, tail = NIL;
+	(void)form;
+	if (!CONSP(args) || !CONSP(CDR(args)) || CDR(CDR(args)) != NIL)
+		return apply_lisp(fn, args);
+	f = CAR(args);
+	for (l = CAR(CDR(args)); CONSP(l); l = CDR(l)) {
+		L c = cons(call1(f, CAR(l)), NIL);
+		if (tail == NIL)
+			head = c;
+		else
+			CDR(tail) = c;
+		tail = c;
+	}
+	return l == NIL ? head : native_not_list(l);
+}
+
+/* (string= a b), no bounds, each a string or a symbol: %STRING='s compare; bounds, or another designator (whose
+ * error the Lisp gives), run the Lisp definition */
+static L native_string_eq(L fn, L args, L form)
+{
+	L a, b;
+	if (!CONSP(args) || !CONSP(CDR(args)) || CDR(CDR(args)) != NIL)
+		return apply_lisp(fn, args);
+	a = CAR(args);
+	b = CAR(CDR(args));
+	if (!(STRP(a) || SYMBOLP(a)) || !(STRP(b) || SYMBOLP(b)))
+		return apply_lisp(fn, args);
+	return btil_string_eq(a, b, form);
+}
+
+/* (search needle haystack), two strings and no keyword: the index of NEEDLE's first place in HAYSTACK, or NIL, its
+ * characters compared as EQL compares them (their codes); anything else runs the Lisp definition */
+static L native_search(L fn, L args, L form)
+{
+	L a, b;
+	size_t n, h, i;
+	(void)form;
+	if (!CONSP(args) || !CONSP(CDR(args)) || CDR(CDR(args)) != NIL)
+		return apply_lisp(fn, args);
+	a = CAR(args);
+	b = CAR(CDR(args));
+	if (!STRP(a) || !STRP(b))
+		return apply_lisp(fn, args);
+	n = STR_N(a);
+	h = STR_N(b);
+	for (i = 0; i + n <= h; i++)
+		if (memcmp(STR_P(b) + i, STR_P(a), n) == 0)
+			return mk_int64((int64_t)i);
+	return NIL;
+}
+
 static struct native {
 	const char *name;
 	native_fn fn;
@@ -1178,7 +1287,12 @@ static struct native {
 	       {"MEMBER", native_member, 0, ABSENT},
 	       {"ASSOC", native_assoc, 0, ABSENT},
 	       {"GETF", native_getf, 0, ABSENT},
-	       {"FIND-IF", native_find_if, 0, ABSENT}};
+	       {"FIND-IF", native_find_if, 0, ABSENT},
+	       {"SOME", native_some, 0, ABSENT},
+	       {"EVERY", native_every, 0, ABSENT},
+	       {"MAPCAR", native_mapcar, 0, ABSENT},
+	       {"STRING=", native_string_eq, 0, ABSENT},
+	       {"SEARCH", native_search, 0, ABSENT}};
 
 static int natives_on = 1;
 

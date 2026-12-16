@@ -10,6 +10,7 @@
   (if (if (eql start1 0) (if (null end1) (if (eql start2 0) (null end2) nil) nil) nil)
       (%string= a b)
       (%string= (subseq (string a) start1 end1) (subseq (string b) start2 end2))))
+(%native-eval 'string=)                 ; two strings or symbols, no bounds: builtin.c's C version
 
 (%defun string-equal (a b &key (start1 0) end1 (start2 0) end2)
   (if (if (eql start1 0) (if (null end1) (if (eql start2 0) (null end2) nil) nil) nil)
@@ -955,6 +956,7 @@
         (loop (when (%any-endp lists) (return (nreverse r)))
               (push (apply fn (%cars lists)) r)
               (setq lists (%cdrs lists))))))
+(%native-eval 'mapcar)                  ; one list: builtin.c's C version
 
 (%defun %cars (lists) (let ((r nil)) (dolist (l lists (nreverse r)) (push (car l) r))))
 (%defun %cdrs (lists) (let ((r nil)) (dolist (l lists (nreverse r)) (push (cdr l) r))))
@@ -1010,6 +1012,7 @@
               (unless (apply pred (%cars lists)) (return nil))
               (setq lists (%cdrs lists))))
       (dolist (x (%seq-list seq) t) (unless (funcall pred x) (return nil)))))
+(%native-eval 'every)                   ; one sequence: builtin.c's C version, a vector not copied
 
 (%defun some (pred seq &rest more)
   (if more
@@ -1018,6 +1021,7 @@
               (let ((v (apply pred (%cars lists)))) (when v (return v)))
               (setq lists (%cdrs lists))))
       (dolist (x (%seq-list seq) nil) (let ((v (funcall pred x))) (when v (return v))))))
+(%native-eval 'some)                    ; one sequence: builtin.c's C version, a vector not copied
 
 (%defun notany (pred seq &rest more) (not (apply #'some pred seq more)))
 (%defun notevery (pred seq &rest more) (not (apply #'every pred seq more)))
@@ -1167,10 +1171,21 @@
         (t (%list-to-vector (apply #'append (mapcar #'%seq-list seqs))))))
 
 (%defun search (needle haystack &key test (start2 0))
-  (let ((n (length needle)) (h (length haystack)) (tf (or test #'eql)))
+  ;; each place compared where it is: a list haystack walked once from START2, a vector's elements by their index
+  ;; (a SUBSEQ and two lists made for each place were N x M conses, and a list's SUBSEQ walked it from its head)
+  (let* ((n (length needle)) (h (length haystack)) (tf (or test #'eql)) (nl (%seq-list needle))
+         (p (and (listp haystack) (nthcdr start2 haystack))))
     (do ((i start2 (1+ i))) ((> (+ i n) h) nil)
-      (when (every tf (%seq-list needle) (%seq-list (subseq haystack i (+ i n))))
-        (return i)))))
+      (when (if (listp haystack)
+                (do ((a nl (cdr a)) (b p (cdr b))) ((null a) t)
+                  (unless (funcall tf (car a) (car b)) (return nil)))
+                (let ((j i))
+                  (dolist (a nl t)
+                    (unless (funcall tf a (elt haystack j)) (return nil))
+                    (setq j (1+ j)))))
+        (return i))
+      (setq p (cdr p)))))
+(%native-eval 'search)                  ; two strings, no keyword: builtin.c's C version
 
 (%defun mismatch (a b &key test)
   (let ((la (%seq-list a)) (lb (%seq-list b)) (i 0) (tf (or test #'eql)))
