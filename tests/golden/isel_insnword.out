@@ -13,4 +13,12 @@ lcap: ((SETF (:RF WIDE (WRAP 2 CORE::RD)) (VLANES-LE 16 4 (#:G1) (+ (LANE-LE 16 
 stk: ((CASE CORE::K (0 (MEM-WRITE 32 (WRAP 16 (:REG CORE::RA)) (BSWAP 32 (WRAP 32 (:REG CORE::RB))))) (T (RAISE :ILLEGAL))))
   writes (((:EFFECT MEM-WRITE) MEM-WRITE 32 (WRAP 16 (:REG CORE::RA)) (BSWAP 32 (WRAP 32 (:REG CORE::RB)))))
   guards ((EQL CORE::K '0))
+stn: writes (((:EFFECT MEM-WRITE) . :UNKNOWN))
+  count tests ((EQL CORE::N '0))
+  case ((CORE::N . 0) (CORE::RA . 1) (CORE::RB . 2))
+    effects (((:STORE) MEM-WRITE 16 (WRAP 16 (:REG CORE::RA)) (BSWAP 16 (WRAP 16 (:REG CORE::RB)))))
+    guards ((= CORE::N 0))
+  case ((CORE::N . 1) (CORE::RA . 1) (CORE::RB . 2))
+    effects (((:STORE) MEM-WRITE 8 (WRAP 16 (:REG CORE::RA)) (ASH (:REG CORE::RB) -8)) ((:STORE) MEM-WRITE 8 (WRAP 16 (WRAP 16 (+ (:REG CORE::RA) 1))) (:REG CORE::RB)))
+    guards ((= CORE::N 1))
 [exit 0]

@@ -189,6 +189,21 @@
     (some (lambda (p) (and (consp (car p)) (eq (caar p) :effect) (member (second (car p)) '(mem-write wmem-write smem-write))))
           (sx-writes-after w base)))
 
+  (defvar *sx-count-tests* nil
+    "nil, or a list cell whose car SYMEXEC pushes each static test onto whose two branches store into one
+     space a different number of times (A64's ST1-ST4 of multiple structures: a lane's store for each
+     element, their count by size): MERGE-WRITES makes such a store :UNKNOWN, and a front splits the
+     instruction on the fields the test reads, a variant for each value (front.lisp, GUEST-FRONT)")
+
+  (defun sx-store-counts-differ-p (wa wb base)
+    "do the branches whose writes are WA and WB (BASE the writes before the test) store into one space a
+     different number of times?"
+    (let ((na (sx-writes-after wa base)) (nb (sx-writes-after wb base)))
+      (some (lambda (p)
+              (and (consp (car p)) (eq (caar p) :effect) (member (second (car p)) '(mem-write wmem-write smem-write))
+                   (/= (count (car p) na :key #'car :test #'equal) (count (car p) nb :key #'car :test #'equal))))
+            (append na nb))))
+
   (defun sx-static-dead-p (tests)
     "do no values of the fields that TESTS (static tests, each to hold) read, each within its width
      (*FIELD-WIDTHS*; not the values *ASSUME* gives them, which a variant's guards widen), make them all hold?
@@ -548,6 +563,10 @@
                                (return-from sx (values a (cons (cons (list :effect 'trap-cond)
                                                                      (list 'trap-cond `(not ,tv)))
                                                                wa)))))))
+                    ;; a test on fields whose branches store a different number of times: the store is
+                    ;; :UNKNOWN below (MERGE-WRITES), and a front may split on the fields the test reads
+                    (when (and static *sx-count-tests* (sx-store-counts-differ-p wa wb w1))
+                      (pushnew tv (car *sx-count-tests*) :test #'equal))
                     ;; variables: equal in both branches, or chosen by the test
                     (loop for cell in env for x in after-a
                           unless (equal (car (cdr cell)) (cdr x))

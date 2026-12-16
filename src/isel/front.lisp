@@ -867,10 +867,34 @@
                   (values :fail nil)
                   (values folded static (mapcar (lambda (sd) (cons 'seed sd)) used))))))))
 
+  (defconstant +front-split-bits+ 4
+    "the most bits of fields GUEST-FRONT splits one instruction on, a variant for each of their values")
+
+  (defun front-split-fields (insn tests assume split)
+    "((field . width) ...): the fields of INSN, in its field order, that TESTS (static tests whose branches
+     store a different number of times, *SX-COUNT-TESTS*) read and neither ASSUME nor SPLIT (the fields split
+     on so far, (field . value) ...) give a value; nil when there are none or when they and SPLIT's hold more
+     than +FRONT-SPLIT-BITS+ bits"
+    (let* ((given (append split assume))
+           (fields (loop for f in (insn-fields insn)
+                         when (and (not (assoc (first f) given))
+                                   (some (lambda (x) (static-mentions-p x (first f))) tests))
+                           collect (cons (first f) (third f))))
+           (bits (+ (reduce #'+ fields :key #'cdr)
+                    (reduce #'+ split :key (lambda (a) (third (find (car a) (insn-fields insn) :key #'first)))))))
+      (and fields (<= bits +front-split-bits+) fields)))
+
   (defun guest-front (isa host &key no-stores slots files extra-readers drop-flags fpr-compat seeds (combine 1))
     "front function (insn -> ((assume effects guards seed-guards) ...)) for
      SEARCH-VARIANTS, driven entirely from ISA's declarations; with SEEDS, an
-     instruction its slots leave out is planned under them (above). COMBINE:
+     instruction its slots leave out is planned under them (above). A test
+     of small fields that chooses how many times the instruction stores
+     (A64's ST1-ST4 of multiple structures: a store for each lane, their
+     count by size) makes the store :UNKNOWN (symexec.lisp,
+     *SX-COUNT-TESTS*): the instruction is then planned at each value of
+     those fields (FRONT-SPLIT-FIELDS), each value a variant whose guards
+     are (= field value), and a value whose effects the front takes none of
+     (an encoding that raises) is no variant: the interpreter runs it. COMBINE:
      the most field changes one variant makes. At 1, each change alone (a flag
      set, a register its special); above, also every set of up to COMBINE of
      the changes that alone give other effects than the base's (an SM53 FFMA
@@ -884,43 +908,67 @@
                (singles (guest-variant-assumptions insn))
                (base (first singles))
                (most (if (listp combine) (reduce #'max (mapcar #'length combine) :initial-value 1) combine)))
-          (flet ((variant (assume)
-                   ;; ASSUME's effects (:fail for none), a variant when no other had them
-                   (multiple-value-bind (effects static-guards seed-guards)
+          (labels ((variant (assume &optional split)
+                   ;; ASSUME's effects (:fail for none), a variant when no other had them. SPLIT ((field .
+                   ;; value) ...): the fields the variant is planned at one value each, its guards
+                   ;; (FRONT-SPLIT-FIELDS: a test of them chooses how many times it stores)
+                   (multiple-value-bind (effects static-guards seed-guards tests)
                        (let ((keys (list :host host :slots sl :files fl :extra-readers extra-readers
-                                         :drop-flags drop-flags :fpr-compat fpr-compat)))
-                         (multiple-value-bind (e st) (apply #'guest-effects isa insn assume keys)
-                           (cond ((and (eq e :fail) seeds)
-                                  (apply #'guest-seeded-effects isa insn assume seeds keys))
-                                 ;; a seed's slot the pair holds (the SPU's FPSCR, its moves native): an
-                                 ;; instruction reading it only through the seeds' fields is planned under them
-                                 ((and seeds (listp e) (seeds-read-p e seeds))
-                                  (multiple-value-bind (se sst sg)
-                                      (apply #'guest-seeded-effects isa insn assume seeds keys)
-                                    (if (eq se :fail) (values e st nil) (values se sst sg))))
-                                 (t (values e st nil)))))
-                     (unless (or (eq effects :fail)
-                                 (member effects seen :test #'equal)
-                                 (and no-stores (assoc :store effects :test #'equal)))
-                       (push effects seen)
-                       (push (list assume effects
-                                   (let ((a assume) (s static-guards))
-                                     (lambda ()
-                                       (let ((*pure-fns* (guest-readers isa :extra extra-readers)))
-                                         (flet ((writes (i a)
-                                                  ;; read as GUEST-EFFECTS reads the body: a test of fields alone
-                                                  ;; decided, its raising branch left out (A64's register-offset STR,
-                                                  ;; undefined for option<1> = 0), a trap on data a trap condition.
-                                                  ;; Raw, such a store is :UNKNOWN whatever the fields, so no change
-                                                  ;; of one (Rt the zero register) would make a guard
-                                                  (let ((*field-widths* (guest-field-widths isa i))
-                                                        (*static-test-p* #'static-p) (*static-guards* nil)
-                                                        (*trap-place* (and (member isa *trap-guests*) *guest-trap-place*)))
-                                                    (guest-writes i a))))
-                                           (append (guest-guards insn #'writes a) s)))))
-                                   seed-guards)
-                             out))
-                     effects)))
+                                         :drop-flags drop-flags :fpr-compat fpr-compat))
+                             (at (append split assume))
+                             (*sx-count-tests* (list nil)))
+                         (multiple-value-bind (e st) (apply #'guest-effects isa insn at keys)
+                           (multiple-value-bind (e st sg)
+                               (cond ((and (eq e :fail) seeds)
+                                      (apply #'guest-seeded-effects isa insn at seeds keys))
+                                     ;; a seed's slot the pair holds (the SPU's FPSCR, its moves native): an
+                                     ;; instruction reading it only through the seeds' fields is planned under them
+                                     ((and seeds (listp e) (seeds-read-p e seeds))
+                                      (multiple-value-bind (se sst sg)
+                                          (apply #'guest-seeded-effects isa insn at seeds keys)
+                                        (if (eq se :fail) (values e st nil) (values se sst sg))))
+                                     (t (values e st nil)))
+                             (values e st sg (car *sx-count-tests*)))))
+                     (let ((more (and (eq effects :fail) (front-split-fields insn tests assume split))))
+                       (cond
+                         ;; a store whose count a test of small fields chooses: a variant for each value of them
+                         (more
+                          (let ((got :fail))
+                            (dotimes (k (ash 1 (reduce #'+ more :key #'cdr)) got)
+                              (let* ((pos 0)
+                                     (vals (mapcar (lambda (f) (prog1 (cons (car f) (ldb (byte (cdr f) pos) k))
+                                                                 (incf pos (cdr f))))
+                                                   more))
+                                     (e (variant assume (append split vals))))
+                                (when (eq got :fail) (setq got e))))))
+                         (t
+                          ;; a split variant is new where no other of its split values had its effects: its
+                          ;; guards hold those values
+                          (unless (or (eq effects :fail)
+                                      (member (cons split effects) seen :test #'equal)
+                                      (and no-stores (assoc :store effects :test #'equal)))
+                            (push (cons split effects) seen)
+                            (push (list (append split assume) effects
+                                        (let ((a assume) (sp split) (s static-guards))
+                                          (lambda ()
+                                            (let ((*pure-fns* (guest-readers isa :extra extra-readers)))
+                                              (flet ((writes (i a)
+                                                       ;; read as GUEST-EFFECTS reads the body: a test of fields alone
+                                                       ;; decided, its raising branch left out (A64's register-offset STR,
+                                                       ;; undefined for option<1> = 0), a trap on data a trap condition.
+                                                       ;; Raw, such a store is :UNKNOWN whatever the fields, so no change
+                                                       ;; of one (Rt the zero register) would make a guard. The split
+                                                       ;; fields stay their values: their guards are the variant's own
+                                                       (let ((*field-widths* (guest-field-widths isa i))
+                                                             (*static-test-p* #'static-p) (*static-guards* nil)
+                                                             (*trap-place* (and (member isa *trap-guests*) *guest-trap-place*)))
+                                                         (guest-writes i (append sp a)))))
+                                                (append (mapcar (lambda (f) `(= ,(car f) ,(cdr f))) sp)
+                                                        (guest-guards insn #'writes a)
+                                                        s)))))
+                                        seed-guards)
+                                  out))
+                          effects))))))
             (let ((single-effects nil)
                   (combine-ok (and (listp host) (getf host :combine-ok))))
               (dolist (assume singles)
@@ -1471,7 +1519,9 @@
                                    (or (guest-flag-field-p insn (car a))
                                        ;; a mode field stays its mode: the plan is the register's
                                        (guest-mode-field-p insn (car a))
-                                       (member (cdr a) (cdr (assoc (car a) specials)))))
+                                       (member (cdr a) (cdr (assoc (car a) specials)))
+                                       ;; a field the variant is split on (GUEST-FRONT): its guard holds it so
+                                       (member `(= ,(car a) ,(cdr a)) guards :test #'equal)))
                                  assume))
            (targets (mapcar #'car writes))
            ;; a seeded variant's (SEARCH-VARIANTS): the effects under its seeds, as it was planned
