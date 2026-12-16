@@ -7,7 +7,7 @@
 ;;;;  - R0..R31 are 32-bit GPRs (:reg n) with no hard-wired zero register.
 ;;;;  - Pure full-32-bit GPR ALU/shift/min/max/bit/immediate/load instructions
 ;;;;    and 32-bit memory stores are extracted directly from DEFPRU semantics
-;;;;    via GUEST-WRITES, filtering out carry flag writes (mirroring ceva.lisp).
+;;;;    via TILE-WRITES (host.lisp), filtering out carry flag writes (mirroring ceva.lisp).
 ;;;;  - Costs come from ISA.PRU:PRU-INSN-COST-UNITS (core:cost + fetch width).
 
 (in-package :isel)
@@ -28,7 +28,7 @@
     "-> the key of INSN's single non-carry pure write ((:reg f) or (:effect mem-write)),
      its value expression, and trap conditions; nil when it reads carry or other
      control state or performs multi-destination/burst writes."
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (when (and (listp w) (every #'consp w))
         (let* ((w (remove-if #'pru-carry-write-p (latest-writes w)))
                (key (car (first w)))

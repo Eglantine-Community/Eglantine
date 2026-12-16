@@ -7,7 +7,7 @@
 ;;;;  - R0..R31 are 32-bit GPRs (:reg n) with no hard-wired zero register
 ;;;;    ($r29=$fp, $r30=$cc, $r31=$sp are architectural aliases).
 ;;;;  - Pure GPR ALU/shift/bitfield/mul/immediate/load instructions and memory stores
-;;;;    are extracted directly from DEFFT32 semantics via GUEST-WRITES.
+;;;;    are extracted directly from DEFFT32 semantics via TILE-WRITES (host.lisp).
 ;;;;  - Costs come from ISA.FT32:FT32-INSN-COST-UNITS (core:cost + fetch width).
 
 (in-package :isel)
@@ -19,7 +19,7 @@
     "-> the key of INSN's single pure write ((:reg f) or (:effect mem-write)),
      its value expression, and trap conditions; nil when it writes fixed
      registers/multiple destinations or reads other state."
-    (multiple-value-bind (w traps) (guest-writes insn (guest-assumptions insn) :traps t)
+    (multiple-value-bind (w traps) (tile-writes insn (guest-assumptions insn))
       (when (and (listp w) (every #'consp w))
         (let* ((w (latest-writes w))
                (key (car (first w)))
