@@ -4,6 +4,9 @@
  * host_media_plane says, are held byte for byte to libavcodec's own decode of the same packets; the copies are
  * counted by path (decoded into the target, or decoded into a slot and its planes copied). The unsafe build also
  * shows its risk: a guest that writes over a target the decoder still predicts from changes later pictures.
+ * Each stream ends with the state's drain (host_media_flush), the pictures H.264 holds for output order put into
+ * the target as the decoded ones; a packet while the stream drains is refused, and a drained stream takes the
+ * stream again and gives the same pictures.
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Usage: media_target DATA-DIR (tests/media/data)
  */
@@ -43,8 +46,10 @@ static void reference(const char *codec, const struct medtest_file *f, const str
 	AVBufferRef *buf = medtest_buf(f);
 	int i, p, y;
 	nwant = 0;
-	for (i = 0; i < n && nwant < MAXF; i++)
-		if (medtest_decode(ctx, pkt, fr, buf, f->p + u[i].at, u[i].n) == 1) {
+	/* the packets, then the drain (a packet of none) */
+	for (i = 0; i <= n && nwant < MAXF; i++)
+		while (medtest_decode(ctx, pkt, fr, buf, i < n ? f->p + u[i].at : NULL, i < n ? u[i].n : 0) == 1 &&
+		       nwant < MAXF) {
 			const AVPixFmtDescriptor *d = av_pix_fmt_desc_get((enum AVPixelFormat)fr->format);
 			for (p = 0; p < 3; p++) {
 				want_w[p] = p ? AV_CEIL_RSHIFT(fr->width, d->log2_chroma_w) : fr->width;
@@ -55,6 +60,8 @@ static void reference(const char *codec, const struct medtest_file *f, const str
 					       (size_t)want_w[p]);
 			}
 			nwant++;
+			if (i < n)
+				break;
 		}
 	av_buffer_unref(&buf);
 	av_frame_free(&fr);
@@ -73,20 +80,23 @@ static int run(const char *what, uint32_t codec, const struct medtest_file *f, c
 	if (h < 0)
 		return -1;
 	memcpy(CTIL_N(mem) + STREAM, f->p, f->n);
-	for (i = 0; i < n; i++) {
+	/* the packets, then the drain: a call each picture the decoder held, until it answers 0 */
+	for (i = 0; i <= n; i++) {
 		uint32_t t = TARGETS + (mode ? (uint32_t)(i % NTARGETS) : 0u) * TARGET_BYTES;
 		int32_t r;
 		if (CTIL_N(host_media_target)((uint32_t)h, t, TARGET_BYTES) != 0)
 			return -1;
-		if (CTIL_N(host_media_input)((uint32_t)h, STREAM + u[i].at, u[i].n) != (int32_t)u[i].n)
+		if (i < n && CTIL_N(host_media_input)((uint32_t)h, STREAM + u[i].at, u[i].n) != (int32_t)u[i].n)
 			return -1;
-		r = CTIL_N(host_media_decode)((uint32_t)h, u[i].n);
+		r = i < n ? CTIL_N(host_media_decode)((uint32_t)h, u[i].n) : CTIL_N(host_media_flush)((uint32_t)h);
 		if (r < 0)
 			return -1;
 		if (scribble && i == 0)
 			memset(CTIL_N(mem) + TARGETS, 0x80, TARGET_BYTES);
 		if (r != 1)
 			continue;
+		if (i == n)
+			i--;   /* drained: the next call is the drain's again */
 		if (k >= nwant)
 			return -1;
 		differs = 0;
@@ -115,6 +125,60 @@ static int run(const char *what, uint32_t codec, const struct medtest_file *f, c
 		printf("FAIL %s: %d pictures, libavcodec's %d\n", what, k, nwant);
 		return -1;
 	}
+	return bad;
+}
+
+/* stream H's picture, read where the state says its planes are, the same as libavcodec's picture K -> 1, or 0 */
+static int same(int32_t h, int k)
+{
+	const struct ctil_media_state *s = &CTIL_N(media);
+	int p, y;
+	if (k >= nwant)
+		return 0;
+	for (p = 0; p < 3; p++)
+		for (y = 0; y < want_h[p]; y++)
+			if (!s->plane[p][h] || s->pitch[p][h] < want_w[p] ||
+			    memcmp(s->plane[p][h] + (size_t)y * (size_t)s->pitch[p][h], want[k][p] + (size_t)y * want_w[p],
+				   (size_t)want_w[p]))
+				return 0;
+	return 1;
+}
+
+/* the drain's rules on an H.264 stream with pictures held for output order: a packet while the stream drains is
+ * refused, and the drained stream, given the stream again, gives every picture again -> the failures */
+static int drain_rules(const struct medtest_file *f, const struct medtest_pkt *u, int n)
+{
+	int32_t h = CTIL_N(host_media_open)(CTIL_MEDIA_H264), r, refused = 0;
+	int pass, i, k = 0, bad = 0, held = 0;
+	if (h < 0)
+		return 1;
+	memcpy(CTIL_N(mem) + STREAM, f->p, f->n);
+	for (pass = 0; pass < 2 && !bad; pass++) {
+		k = held = 0;
+		for (i = 0; i < n && !bad; i++) {
+			r = CTIL_N(host_media_input)((uint32_t)h, STREAM + u[i].at, u[i].n) == (int32_t)u[i].n
+				? CTIL_N(host_media_decode)((uint32_t)h, u[i].n) : -100;
+			if (r < 0 || (r == 1 && !same(h, k++)))
+				bad = 1;
+		}
+		while (!bad && (r = CTIL_N(host_media_flush)((uint32_t)h)) == 1) {
+			bad = !same(h, k++);
+			/* the drain begun: the stream's first packet again is refused, the drain goes on */
+			if (held++ == 0 && pass == 0)
+				refused = CTIL_N(host_media_input)((uint32_t)h, STREAM + u[0].at, u[0].n) == (int32_t)u[0].n
+					? CTIL_N(host_media_decode)((uint32_t)h, u[0].n) : -100;
+		}
+		if (bad || r != 0 || k != nwant || held == 0 || refused != CTIL_MEDIA_INVALID) {
+			printf("FAIL H.264 drain, pass %d: %d pictures of %d (%d held at the end), the drain's last answer %d, a "
+			       "packet while draining %d (want %d)%s\n", pass + 1, k, nwant, held, (int)r, (int)refused,
+			       CTIL_MEDIA_INVALID, bad ? ", a picture unlike libavcodec's" : "");
+			bad = 1;
+		}
+	}
+	CTIL_N(host_media_close)((uint32_t)h);
+	if (!bad)
+		printf("ok H.264 drain: %d pictures, %d of them held to the end and given by the drain; a packet while "
+		       "draining refused; the drained stream gave them all again\n", nwant, held);
 	return bad;
 }
 
@@ -148,6 +212,7 @@ int main(int argc, char **argv)
 	h264 = medtest_read(argv[1], "qcif.h264");
 	n = medtest_h264_units(&h264, u, 256);
 	reference("h264", &h264, u, n);
+	bad += drain_rules(&h264, u, n);
 	for (mode = CTIL_MEDIA_UNSAFE_DECODE; mode < 2; mode++) {
 		const char *how = mode ? "a target a packet" : "one target";
 		r = run("H.264", CTIL_MEDIA_H264, &h264, u, n, mode, 0, &direct, &copied);

@@ -20,3 +20,5 @@
 (format t "send-packet kind ~(~a~), with frame threads ~s~%" (hostcmd-prop 'ffmpeg 'send-packet :kind)
         (cdr (assoc :frame-threads (hostcmd-prop 'ffmpeg 'send-packet :on-mode))))
 (format t "decode splits: ~(~a~)~%" (mapcar #'car (hostcmd-prop 'ffmpeg 'decode :splits)))
+(format t "flush splits: ~(~a~): h264 ~d ns a held picture~%" (mapcar #'car (hostcmd-prop 'ffmpeg 'flush :splits))
+        (media-codec-cost 'receive-frame 'h264 :cpu))

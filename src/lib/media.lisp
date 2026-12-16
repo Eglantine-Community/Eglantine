@@ -17,7 +17,8 @@
 ;;;; (HOST-MEDIA-PUT: from an SPU's local store, say) or from guest memory
 ;;;; (HOST-MEDIA-INPUT), then decoded (HOST-MEDIA-DECODE: for audio the
 ;;;; samples per channel, for a picture 1, 0 when it gave nothing yet, or a
-;;;; HOST-MEDIA- error). Audio comes back as signed 16-bit samples
+;;;; HOST-MEDIA- error); at the stream's end HOST-MEDIA-FLUSH gives what the
+;;;; decoder still holds, one output a call. Audio comes back as signed 16-bit samples
 ;;;; (HOST-MEDIA-SAMPLE); a picture's size is HOST-MEDIA-WIDTH and -HEIGHT,
 ;;;; its coded colour components and model HOST-MEDIA-COMPONENTS and -COLOR,
 ;;;; and HOST-MEDIA-IMAGE writes it to guest memory in a MEDIA-PIXEL- format.
@@ -97,6 +98,13 @@
 ;; decode the N-byte packet staged for H -> samples per channel, 0, or a negative HOST-MEDIA- code
 (defhost host-media-decode ((h u32) (n u32)) s32
   (if (< n 4) host-media-invalid 4))
+
+;; the end of H's stream: what the decoder still holds (H.264's pictures kept for output order) given, one a call,
+;; as a decode gives it -> samples per channel or 1, 0 when nothing is left (H then takes a new stream), or a
+;; negative HOST-MEDIA- code (HOST-MEDIA-UNBUILT where no decoder can drain). From the first call until one gives
+;; 0, a decode of H is refused (HOST-MEDIA-INVALID). Reference: the stand-in decoder holds nothing
+(defhost host-media-flush ((h u32)) s32
+  0)
 
 ;; the channels of the samples the last decode of H gave
 (defhost host-media-channels ((h u32)) u32

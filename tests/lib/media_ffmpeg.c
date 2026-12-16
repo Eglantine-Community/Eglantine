@@ -4,6 +4,8 @@
  * Three MPEG-1 layer III frames (128 kbit/s, 48 kHz, stereo: a 440 Hz sine on the left, 660 Hz on the right,
  * encoded by LAME 3.100 without bit reservoir) go through the media layer's handle, a byte at a time as the HLE
  * stages them, and through a libavcodec decoder of their own; every sample must be the same, and the sine there.
+ * The stream ends with the layer's drain (host_media_flush), held to that decoder's own drain, and a frame decodes
+ * after it.
  * A 16x8 picture, pixel (x, y) of colour (16x, 32y, 128), as a JPEG (4:4:4, quality 2: each channel within 6 of
  * it), read from guest memory and written back as ARGB, RGBA, RGB and grey (BT.601 luma), with its 3 colour
  * components and model (YCbCr). PNG is not FFmpeg's: its codec number (5) is refused.
@@ -297,6 +299,29 @@ int main(void)
 					peak = abs(ref);
 			}
 		total += n;
+	}
+	/* the stream's end: the layer's drain gives what FFmpeg's own decoder gives at its drain, a frame a call, then
+	 * 0; a frame after it decodes again */
+	{
+		int32_t n;
+		int want, calls = 0, gone = avcodec_send_packet(ctx, NULL) != 0;
+		do {
+			n = CTIL_N(host_media_flush)((uint32_t)h);
+			want = !gone && avcodec_receive_frame(ctx, frame) == 0 ? frame->nb_samples : 0;
+			if (n != want) {
+				printf("FAIL drain call %d: %d samples, FFmpeg's own %d\n", calls, (int)n, want);
+				return 1;
+			}
+		} while (n > 0 && ++calls < 8);
+		for (f = 0; f < 384; f++)
+			CTIL_N(host_media_put)((uint32_t)h, (uint32_t)f, mp3[f]);
+		n = CTIL_N(host_media_decode)((uint32_t)h, 384);
+		if (n < 0 || calls == 8) {
+			printf("FAIL: drained in %d calls, a frame after it %d\n", calls, (int)n);
+			return 1;
+		}
+		printf("ok MP3 drain: %d frames held at the end, as FFmpeg's own; a frame after it decoded (%d samples)\n",
+		       calls, (int)n);
 	}
 	CTIL_N(host_media_close)((uint32_t)h);
 	av_frame_free(&frame);

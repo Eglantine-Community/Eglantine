@@ -168,6 +168,7 @@ int32_t CTIL_N(host_media_open_config)(uint32_t codec, uint32_t ea, uint32_t n, 
 void CTIL_N(host_media_close)(uint32_t h);
 void CTIL_N(host_media_put)(uint32_t h, uint32_t i, uint32_t b);
 int32_t CTIL_N(host_media_decode)(uint32_t h, uint32_t n);
+int32_t CTIL_N(host_media_flush)(uint32_t h);
 uint32_t CTIL_N(host_media_channels)(uint32_t h);
 int32_t CTIL_N(host_media_sample)(uint32_t h, uint32_t ch, uint32_t i);
 int32_t CTIL_N(host_media_input)(uint32_t h, uint32_t ea, uint32_t n);

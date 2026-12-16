@@ -39,6 +39,7 @@ are held to.
   location: left, centre, top-left), sample range (limited, full) and Y'CbCr matrix (BT.601, BT.709, BT.2020,
   RGB); an audio frame's samples a channel, channels and rate; its timestamp (`pts`: the packet number it came
   from: H.264's B-frames come out in another order than they go in); the packets and outputs counted.
+- **The drain** (`draining[h]`): set by the stream's first `host-media-flush`, cleared when one answers 0.
 - **The input**: the staging, the back end's memory (`in[h]`, `in_size[h]`), with `CTIL_MEDIA_PAD` (64) zero bytes
   after a packet for a bit reader's overread.
 - **The copies**: `copies[path][h]` and `copied[path][h]` (bytes) by path ([Copies](#copies)).
@@ -50,12 +51,24 @@ presenter may read the planes in place: they stay as they are until the stream's
 The guest's HLE is unchanged: the interface (open, open-config, put, input, decode, channels, sample, width,
 height, components, color, image) answers as before, and every test that covered it gives the same.
 
+**The end of a stream** (`host-media-flush`): what the decoder still holds, H.264's pictures kept for output
+order, is given one output a call, described (and put into the guest's target) as a decode's: 1 a picture or an
+audio frame's samples a channel, 0 when nothing is left, or a HOST-MEDIA- answer. From the first call until one
+answers 0 the stream drains and a decode is refused (HOST-MEDIA-INVALID): a packet's output would mix with the
+held ones. After 0 the stream takes packets again, a new stream from its start (an IDR, a key frame). A back end
+that cannot drain answers HOST-MEDIA-UNBUILT, never 0 (the none back end's `mediab_flush`, the dos resolute's
+`host-media-flush`). The ffmpeg back end sends a packet of none (`avcodec_send_packet` with NULL) on the drain's
+first call, hands one held frame over a call, and at `AVERROR_EOF` calls `avcodec_flush_buffers`; in decode
+order (NVDEC's jobs, `host-media-open-config`'s align 1) every picture was given at its decode, so the drain lets
+the held ones go and answers 0. The i915 back end submits a picture still open, then gives the held pictures in
+output order (C.4.5.3 with every picture let go).
+
 ## Back ends
 
 `XSPE_MEDIA_HOST` is an `xspe_host_option` (cmake/switch.cmake): one back end a build, never a run-time switch.
 unix/media.c, the one file every platform build and test compiles, includes media/media.c and the back end's file
-before it, so media.c calls `mediab_open`, `mediab_room`, `mediab_decode`, `mediab_convert`, `mediab_close` with
-no indirection.
+before it, so media.c calls `mediab_open`, `mediab_room`, `mediab_decode`, `mediab_flush`, `mediab_convert`,
+`mediab_close` with no indirection.
 
 | `XSPE_MEDIA_HOST` | is | file | builds on |
 |---|---|---|---|
@@ -171,6 +184,8 @@ over. So `host-media-decode` is synchronous CPU work and never waits on another 
   fbsd-srv while it was shared (load 15 on 6 cores) the slice threads gained nothing (640x360, four slices: 516
   µs a picture on one thread, 525-530 on 2 to 6): they pay off only with idle cores. The other codecs (JPEG, the
   audio ones) have no slice threads in libavcodec, and `state.threads` says what a stream got.
+- `host-media-flush` is synchronous and decodes nothing: the frames it gives were decoded by the packets before
+  (`receive-frame`'s hand-over).
 - libswscale's `sws_scale` is synchronous on the caller. `avcodec_open2` is synchronous and builds the codec's
   tables: AAC's costs 254 µs, so a stream is opened once.
 
@@ -178,8 +193,8 @@ over. So `host-media-decode` is synchronous CPU work and never waits on another 
 
 src/hostisa/media/ffmpeg.lisp declares the back end's calls (docs/hostisa.md): `open`, `stage` (by the byte),
 `send-packet` (`:sync` with one thread, `:issue` with frame threads), `receive-frame` (`:sync`, or `:wait` on the
-worker with frame threads), `decode` with its splits, `sws-scale` (by the pixel) and `plane-copy`, with the
-resources they hold (the staging until the decode, the picture slots) and their measured costs a codec
+worker with frame threads), `decode` and `flush` with their splits, `sws-scale` (by the pixel) and `plane-copy`,
+with the resources they hold (the staging until the decode, the picture slots) and their measured costs a codec
 (`:cost-by-codec`, from tests/media/bench.c). The media state's calls are the HLE's, made when the guest makes
 them; the table is what a solver prices when it schedules a decode against the frame (a decode off the guest's
 thread, a conversion moved to the presenter). isel_hostisa_media prices each codec's decode from the splits:
@@ -297,7 +312,7 @@ What is derived, and from what:
 | part | from | made by |
 |---|---|---|
 | the NAL units, SPS, PPS and slice header | the H.264 description (src/lib/mediafmt/h264.lisp: the reference list modifications, prediction weights, marking operations and scaling lists kept as arrays) | tools/isagen/mfmt.lisp -> gen/mfmt.h |
-| the commands, their fields and defaults, the batch check (each command allowed, its length, every address in a buffer of the stream), the kernel's structures and ioctls | the i915 description (genxml gen 9 in gen/cmds.lisp, kmd.lisp) | tools/isagen/mfx.lisp -> gen/mfxcmd.h |
+| the commands, their fields and defaults, the batch check (each command allowed, its length, every address in a buffer of the stream: the buffers those addresses fall in are the submit's list), the kernel's structures and ioctls | the i915 description (genxml gen 9 in gen/cmds.lisp, kmd.lisp) | tools/isagen/mfx.lisp -> gen/mfxcmd.h |
 | which H.264 field each command field takes (`MFX_PIPE_MODE_SELECT`, `MFX_SURFACE_STATE`, `MFX_AVC_IMG_STATE`, `MFX_AVC_SLICE_STATE`, `MFD_AVC_BSD_OBJECT`) | src/isa/i915/mfx.lisp: `defmfx-map`, data | tools/isagen/mfx.lisp -> `mfxm_*` in gen/mfxcmd.h |
 
 tools/isagen/mfxgen.cmake makes both headers at build time (never committed). Written in medmfx.c: H.264's
@@ -333,15 +348,21 @@ The facts the engine showed, each held by a test:
   its POCs are the references' top and bottom at twice their frame store id, the current picture's at 32 and 33.
 
 Buffers: each is a GEM buffer mapped write-back (the GPU writes through the LLC: coherent), softpinned at an
-address of the back end's from 4 GiB up, every buffer of the stream in each execbuffer. The surfaces are NV12,
-tiled Y-major (128 x 32 byte tiles), the chroma from a multiple of 32 rows. The staging the guest's bytes go to
-is the GPU buffer itself: the one copy is the stage. A picture given is detiled into linear NV12, a copy
+address of the back end's from 4 GiB up. An execbuffer lists the batch and the buffers its addresses fall in,
+which the batch check finds as it reads them: the picture's own (its staging, the row stores, its surface and
+direct-mode buffer, written) and its references' surfaces and direct-mode buffers (read). A picture that only
+waits to be given, or a free slot, is in no list, so a later batch adds no fence to it and its wait before the
+detile waits for the batches that wrote or read it alone (5 buffers and 2 a reference; 13 at most in
+media_mfxcs's streams, which held up to 55). The surfaces are NV12, tiled Y-major (128 x 32 byte tiles), the
+chroma from a multiple of 32 rows. The staging the guest's bytes go to is the GPU buffer itself: the one copy is
+the stage. A picture given is detiled into linear NV12, a copy
 counted as `CTIL_MEDIA_COPY_DETILE`, its crop applied by the plane addresses. `mediab_convert` converts nothing:
 the planes are the presenter's to sample ([Presenting video](#presenting-video)); grey is media.c's own.
 
 Blocking: the submit returns before the engine starts. The back end waits (GEM_WAIT, 2 s at most, then the
 stream is given up) only on a picture it gives (before the detile) and on a staging buffer or batch before it
-uses it again, three of each in turn. src/hostisa/media/i915.lisp prices the steps; the times, fbsd-srv, means:
+uses it again, three of each in turn. src/hostisa/media/i915.lisp prices the steps; the times, fbsd-srv, means
+(the submit's measured when it listed every buffer of the stream, before its list was the batch's):
 
 | step | kind | 320x240 | 1280x720 |
 |---|---|---|---|
@@ -361,8 +382,8 @@ built, submitted, waited, detiled; the stream opened and closed in it) against l
 
 Refused: field pictures and MBAFF, 4:0:0, 4:2:2 and 4:4:4, more than 8 bits, slice groups, SP and SI slices,
 redundant pictures (skipped: the primary is decoded), gaps in `frame_num`, a size change with pictures still to
-give, avcC configuration (Annex B only). A stream ends with `medmfx_flush`, which gives the pictures still held
-(the HLE's end of stream has no call of the state yet).
+give, avcC configuration (Annex B only). A stream ends with `host-media-flush` (`mediab_flush`), which gives the
+pictures still held (no machine's HLE calls it yet).
 
 The device: the first render node whose driver is i915 and whose `I915_PARAM_CHIPSET_ID` is the model's, with
 `I915_PARAM_HAS_BSD`; a context of its own that is not recoverable (a hang bans it, nothing replays).
@@ -465,30 +486,35 @@ no HLE calls yet.
 
 ## Tests
 
-- `media_ffmpeg`: MP3 frames as FFmpeg's own decoder gives them; a JPEG in four pixel formats; the copies counted
-  (staged once, decoded into the stream's slot, three conversions into guest memory, grey as the Y plane, nothing
-  bounced or foreign).
+- `media_ffmpeg`: MP3 frames as FFmpeg's own decoder gives them, the drain as its own, a frame after it; a JPEG in
+  four pixel formats; the copies counted (staged once, decoded into the stream's slot, three conversions into guest
+  memory, grey as the Y plane, nothing bounced or foreign).
 - `media_nvdec_vp9`: verifies FFmpeg's VP9 `0x534e5856` (`"SNXV"`) NVDEC patch (`last_invisible`, probability table
-  injection), plus NVDEC decode-order `host_media_open_config` / `host_media_sample` readback for VP9 (`"SNXV"`), VP8, and H.264.
+  injection), plus NVDEC decode-order `host_media_open_config` / `host_media_sample` readback for VP9 (`"SNXV"`), VP8, and H.264
+  (drained with nothing left, then decoded again).
 - `media_target`, `media_target_unsafe`: pictures into the guest's target without and with
   `CTIL_MEDIA_UNSAFE_DECODE`, bit-exact against libavcodec, the copies counted, the risk shown
-  ([Decoding into guest memory](#decoding-into-guest-memory)).
+  ([Decoding into guest memory](#decoding-into-guest-memory)); each stream drained at its end, the held pictures
+  into the target too; a packet while draining refused, and a drained stream given the stream again.
 - `media_atrac` (with `-DXSPE_MEDIA_SAMPLES=ON`): FFmpeg's FATE samples, fetched at configure time into the
   package cache and never committed (cmake/mediasamples.cmake, pinned in cpmfile.json by SHA-512): ATRAC3 in a
   WAVE file (mc_sich_at3_132_small.wav: the derived WAVE extradata against the block align, 130 frames each
   starting with a sound unit) and ATRAC3plus in an OpenMG file (at3p_sample1.oma: the derived EA3 header, 451
   frames of 1488 bytes each starting with a channel unit), both decoded within 1 of FATE's PCM, FATE's own
   "oneoff" comparison (266240 and 1847296 samples). FATE has no ATRAC9 sample.
-- `media_none`: every open unbuilt, a handle never made refused; linked without FFmpeg.
+- `media_none`: every open unbuilt, a handle never made refused (its drain too), the back end's drain unbuilt;
+  linked without FFmpeg.
 - `media_fmt`: the derived parsers against libavcodec ([Format descriptions](#format-descriptions)).
-- `isel_hostisa_media`: the command table priced.
+- `isel_hostisa_media`: the command table priced, the drain's splits.
 - `media_mfx` (the model's GPU; skipped without its render node): the i915 back end against libavcodec on
   tests/media/data/mfx, 0 differences in every picture of 12 streams: I-only CAVLC and CABAC, P (CAVLC,
   CABAC with explicit weights), B (CABAC pyramid with implicit weights and spatial direct; CAVLC with temporal
   direct), JVT and own scaling lists, 4 slices a picture, 98x70 and 250x142 (cropped), 1280x720.
 - `media_mfxcs` (no GPU, no FFmpeg): the i915 back end's batches alone, buffers in host memory at a device's
-  addresses, each picture's commands held to tests/media/data/mfx/cs.txt (a review's view of a change, no proof).
-- `isel_hostisa_mfx`: the i915 back end's command table priced.
+  addresses, each picture's commands held to tests/media/data/mfx/cs.txt (a review's view of a change, no proof);
+  each submit's list held to its batch: every address in a listed buffer, every listed buffer but the batch named
+  by an address (a list of every buffer of the stream fails it).
+- `isel_hostisa_mfx`: the i915 back end's command table priced, the drain's splits.
 - `media_bench` (label bench): [The benchmark](#the-benchmark).
 - The users': `hle_codec`, `hle_jpgdec`, `lower_jpgdec`; the Vita's `vita_sys` (audiodec, in a vita build).
 

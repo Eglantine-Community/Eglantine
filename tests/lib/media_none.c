@@ -1,6 +1,6 @@
 /* media_none.c - the media state's none back end (XSPE_MEDIA_HOST=none; tools/ctil/resolute/media/media.c): every
- * codec's open answers HOST-MEDIA-UNBUILT, a handle never made is refused, and the program links with nothing of
- * FFmpeg (it is built without it).
+ * codec's open answers HOST-MEDIA-UNBUILT, a handle never made is refused (its drain too), the back end's drain is
+ * refused as unbuilt (never "nothing left"), and the program links with nothing of FFmpeg (it is built without it).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <stdint.h>
@@ -36,11 +36,15 @@ int main(void)
 	}
 	if (CTIL_N(host_media_input)(0, 0x100, 16) != CTIL_MEDIA_INVALID || CTIL_N(host_media_decode)(0, 16) != CTIL_MEDIA_INVALID ||
 	    CTIL_N(host_media_image)(0, 0x100, 64, 1) != CTIL_MEDIA_INVALID || CTIL_N(host_media_width)(0) != 0 ||
-	    CTIL_N(host_media_channels)(0) != 0) {
+	    CTIL_N(host_media_channels)(0) != 0 || CTIL_N(host_media_flush)(0) != CTIL_MEDIA_INVALID) {
 		printf("FAIL: handle 0, never made, was taken\n");
 		bad++;
 	}
+	if (CTIL_N(mediab_flush)(0) != CTIL_MEDIA_UNBUILT) {
+		printf("FAIL: the none back end's drain answered %d, want -1 (unbuilt)\n", (int)CTIL_N(mediab_flush)(0));
+		bad++;
+	}
 	if (!bad)
-		printf("ok none: codecs 0-%u unbuilt (-1), handle 0 refused\n", (unsigned)CTIL_MEDIA_CODECS);
+		printf("ok none: codecs 0-%u unbuilt (-1), handle 0 refused, the drain unbuilt\n", (unsigned)CTIL_MEDIA_CODECS);
 	return bad != 0;
 }

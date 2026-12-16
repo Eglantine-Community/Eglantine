@@ -56,7 +56,8 @@ enum {
 	MEDMFX_BATCH = 256 << 10,
 	MEDMFX_RBSP = 4096,             /* a header's bytes unescaped at most */
 	MEDMFX_MOCS = 2 << 1,           /* gen 9 MOCS index 2: write-back, LLC (Mesa isl's internal value) */
-	MEDMFX_WAIT_NS = 2000000000     /* a batch's time at most, then the stream is given up */
+	MEDMFX_WAIT_NS = 2000000000,    /* a batch's time at most, then the stream is given up */
+	MEDMFX_LIST = 2 * MEDMFX_PAIRS + 1 + 2 * MEDMFX_SLOTS /* a submit's buffers at most: every one of a stream */
 };
 #define MEDMFX_VA0 ((uint64_t)1 << 32) /* softpinned addresses from here */
 
@@ -115,7 +116,8 @@ static struct {
 	int fail;              /* the line of medmfx.c that refused in the last call: a test's diagnostic */
 	uint32_t ctx;
 	uint64_t next_va;
-	void (*record)(const uint32_t *batch, uint32_t dwords);
+	void (*record)(const uint32_t *batch, uint32_t dwords, const uint64_t *va, const uint64_t *size, uint32_t n,
+		       uint32_t held);
 	struct medmfx_stream *s[CTIL_MEDIA_MAX];
 } medmfx = {-1, 0, 0, 0, 0, MEDMFX_VA0, NULL, {NULL}};
 #define MEDMFX_FAIL (medmfx.fail = medmfx.fail ? medmfx.fail : __LINE__, -1) /* the innermost line kept */
@@ -267,23 +269,55 @@ static int bo_wait(const struct medmfx_bo *b)
 }
 
 /* ---- the batch check: every command one the table allows, at its length, every address in a buffer of the
- * stream (or 0) -> 0, or -1 */
+ * stream (or 0). The buffers the addresses fall in are the submit's list: the picture's own (its staging, the row
+ * stores, its surface and direct-mode buffer) and its references', no other picture's */
 
-static int medmfx_in_bo(const struct medmfx_stream *s, uint64_t a)
+/* a submit's buffers, the batch first */
+struct medmfx_list {
+	const struct medmfx_bo *bo[MEDMFX_LIST];
+	uint32_t n;
+};
+
+/* the buffer of S address A lies in: from its start up to its end, or A its end (an upper bound) -> it, or NULL */
+static const struct medmfx_bo *medmfx_bo_at(const struct medmfx_stream *s, uint64_t a)
 {
-	int i;
-	if (a == 0)
-		return 1;
-#define IN(b) ((b).map && a >= (b).va && a <= (b).va + (b).size)
-	for (i = 0; i < MEDMFX_PAIRS; i++)
-		if (IN(s->stage[i]) || IN(s->batch[i]))
-			return 1;
-	if (IN(s->rows))
-		return 1;
-	for (i = 0; i < MEDMFX_SLOTS; i++)
-		if (IN(s->slot[i].surf) || IN(s->slot[i].dmv))
-			return 1;
+	int i, end;
+	for (end = 0; end < 2; end++) {
+#define IN(b) ((b).map && a >= (b).va && (end ? a == (b).va + (b).size : a < (b).va + (b).size))
+		for (i = 0; i < MEDMFX_PAIRS; i++) {
+			if (IN(s->stage[i]))
+				return &s->stage[i];
+			if (IN(s->batch[i]))
+				return &s->batch[i];
+		}
+		if (IN(s->rows))
+			return &s->rows;
+		for (i = 0; i < MEDMFX_SLOTS; i++) {
+			if (IN(s->slot[i].surf))
+				return &s->slot[i].surf;
+			if (IN(s->slot[i].dmv))
+				return &s->slot[i].dmv;
+		}
 #undef IN
+	}
+	return NULL;
+}
+
+/* address A of the batch: 0, or in a buffer of the stream, which joins the list L -> 0, or -1 */
+static int medmfx_list_add(const struct medmfx_stream *s, struct medmfx_list *l, uint64_t a)
+{
+	const struct medmfx_bo *b;
+	uint32_t i;
+	if (a == 0)
+		return 0;
+	if (!(b = medmfx_bo_at(s, a)))
+		return MEDMFX_FAIL;
+	for (i = 0; i < l->n; i++)
+		if (l->bo[i] == b)
+			return 0;
+	if (l->n == MEDMFX_LIST)
+		return MEDMFX_FAIL;
+	l->bo[l->n++] = b;
 	return 0;
 }
 
@@ -296,9 +330,13 @@ static uint64_t medmfx_bits(const uint32_t *p, unsigned lo, unsigned hi)
 	return v;
 }
 
-static int medmfx_check(const struct medmfx_stream *s, const uint32_t *p, uint32_t n)
+/* batch P of N dwords, the stream's batch B: checked, its addresses' buffers listed in L after B -> 0, or -1 */
+static int medmfx_check(const struct medmfx_stream *s, const struct medmfx_bo *b, const uint32_t *p, uint32_t n,
+			struct medmfx_list *l)
 {
 	uint32_t at = 0, k, a;
+	l->bo[0] = b;
+	l->n = 1;
 	while (at < n) {
 		const struct mfxc_allowed *c = NULL;
 		uint32_t len;
@@ -313,8 +351,8 @@ static int medmfx_check(const struct medmfx_stream *s, const uint32_t *p, uint32
 		if (len != c->dwords || at + len > n)
 			return MEDMFX_FAIL;
 		for (a = c->addr_first; a < (uint32_t)c->addr_first + c->addr_count; a++)
-			if (!medmfx_in_bo(s, medmfx_bits(p + at, mfxc_allowed_addr[a][0], mfxc_allowed_addr[a][1])
-					      << mfxc_allowed_addr[a][2]))
+			if (medmfx_list_add(s, l, medmfx_bits(p + at, mfxc_allowed_addr[a][0], mfxc_allowed_addr[a][1])
+						      << mfxc_allowed_addr[a][2]) < 0)
 				return MEDMFX_FAIL;
 		if (c->opcode == MFXC_MI_BATCH_BUFFER_END_OPCODE)
 			return 0;
@@ -987,37 +1025,50 @@ static int medmfx_next_out(const struct medmfx_stream *s, int all)
 
 /* ---- a picture's batch submitted */
 
+/* the buffers S holds now: what a submit listed before the list was the batch's (the record's comparison) */
+static uint32_t medmfx_held(const struct medmfx_stream *s)
+{
+	uint32_t n = 0;
+	int i;
+	for (i = 0; i < MEDMFX_PAIRS; i++)
+		n += (s->stage[i].map != NULL) + (s->batch[i].map != NULL);
+	n += s->rows.map != NULL;
+	for (i = 0; i < MEDMFX_SLOTS; i++)
+		n += (s->slot[i].surf.map != NULL) + (s->slot[i].dmv.map != NULL);
+	return n;
+}
+
+/* the batch checked and submitted with the buffers it names, written: the picture's surface and direct-mode
+ * buffer, the row stores */
 static int medmfx_exec(struct medmfx_stream *s, uint32_t dwords)
 {
-	uint8_t objs[(2 + 1 + 2 * MEDMFX_SLOTS) * MFXK_DRM_I915_GEM_EXEC_OBJECT2__SIZEOF];
+	uint8_t objs[MEDMFX_LIST * MFXK_DRM_I915_GEM_EXEC_OBJECT2__SIZEOF];
 	uint8_t eb[MFXK_DRM_I915_GEM_EXECBUFFER2__SIZEOF] = {0};
-	const struct medmfx_bo *list[2 + 1 + 2 * MEDMFX_SLOTS];
-	uint32_t n = 0, i;
-	if (medmfx_check(s, (const uint32_t *)s->batch[s->bi].map, dwords) < 0)
+	struct medmfx_list l;
+	uint32_t i;
+	if (medmfx_check(s, &s->batch[s->bi], (const uint32_t *)s->batch[s->bi].map, dwords, &l) < 0)
 		return MEDMFX_FAIL;
-	if (medmfx.record)
-		medmfx.record((const uint32_t *)s->batch[s->bi].map, dwords);
+	if (medmfx.record) {
+		uint64_t va[MEDMFX_LIST], size[MEDMFX_LIST];
+		for (i = 0; i < l.n; i++) {
+			va[i] = l.bo[i]->va;
+			size[i] = l.bo[i]->size;
+		}
+		medmfx.record((const uint32_t *)s->batch[s->bi].map, dwords, va, size, l.n, medmfx_held(s));
+	}
 	if (medmfx.dry)
 		return 0;
-	list[n++] = &s->batch[s->bi];
-	list[n++] = &s->stage[s->sp];
-	list[n++] = &s->rows;
-	for (i = 0; i < MEDMFX_SLOTS; i++)
-		if (s->slot[i].surf.map) {
-			list[n++] = &s->slot[i].surf;
-			list[n++] = &s->slot[i].dmv;
-		}
 	memset(objs, 0, sizeof objs);
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < l.n; i++) {
 		uint8_t *o = objs + i * MFXK_DRM_I915_GEM_EXEC_OBJECT2__SIZEOF;
-		int write = list[i] == &s->slot[s->cur].surf || list[i] == &s->slot[s->cur].dmv || list[i] == &s->rows;
-		kput32(o, MFXK_DRM_I915_GEM_EXEC_OBJECT2__HANDLE, list[i]->handle);
-		kput64(o, MFXK_DRM_I915_GEM_EXEC_OBJECT2__OFFSET, list[i]->va);
+		int write = l.bo[i] == &s->slot[s->cur].surf || l.bo[i] == &s->slot[s->cur].dmv || l.bo[i] == &s->rows;
+		kput32(o, MFXK_DRM_I915_GEM_EXEC_OBJECT2__HANDLE, l.bo[i]->handle);
+		kput64(o, MFXK_DRM_I915_GEM_EXEC_OBJECT2__OFFSET, l.bo[i]->va);
 		kput64(o, MFXK_DRM_I915_GEM_EXEC_OBJECT2__FLAGS, MFXK_EXEC_OBJECT_PINNED | MFXK_EXEC_OBJECT_SUPPORTS_48B_ADDRESS |
 		       (write ? MFXK_EXEC_OBJECT_WRITE : 0));
 	}
 	kput64(eb, MFXK_DRM_I915_GEM_EXECBUFFER2__BUFFERS_PTR, (uint64_t)(uintptr_t)objs);
-	kput32(eb, MFXK_DRM_I915_GEM_EXECBUFFER2__BUFFER_COUNT, n);
+	kput32(eb, MFXK_DRM_I915_GEM_EXECBUFFER2__BUFFER_COUNT, l.n);
 	kput32(eb, MFXK_DRM_I915_GEM_EXECBUFFER2__BATCH_LEN, dwords * 4);
 	kput64(eb, MFXK_DRM_I915_GEM_EXECBUFFER2__FLAGS, MFXK_I915_EXEC_BSD | MFXK_I915_EXEC_NO_RELOC | MFXK_I915_EXEC_BATCH_FIRST);
 	kput64(eb, MFXK_DRM_I915_GEM_EXECBUFFER2__RSVD1, medmfx.ctx);
@@ -1394,13 +1445,15 @@ int32_t CTIL_N(mediab_decode)(uint32_t h, uint32_t n)
 	return 0;
 }
 
-/* the end of the stream: the pictures still held given one a call -> 1, or 0 when none is left */
+/* the line of medmfx.c that refused in the last call (a test's diagnostic), 0 for none */
 int CTIL_N(medmfx_fail)(void)
 {
 	return medmfx.fail;
 }
 
-int32_t CTIL_N(medmfx_flush)(uint32_t h)
+/* the end of the stream (host_media_flush): an open picture submitted, the pictures still held given one a call
+ * in output order -> 1, or 0 when none is left (the references stay: the next stream starts with an IDR) */
+int32_t CTIL_N(mediab_flush)(uint32_t h)
 {
 	struct medmfx_stream *s = medmfx.s[h];
 	int i;
@@ -1414,8 +1467,10 @@ int32_t CTIL_N(medmfx_flush)(uint32_t h)
 }
 
 /* the batches only: no device, buffers in host memory at the softpin addresses a device would have, each
- * picture's batch given to RECORD before its submit would be (the command-stream test, tests/media/mfxcs.c) */
-void CTIL_N(medmfx_record)(void (*record)(const uint32_t *batch, uint32_t dwords))
+ * picture's batch given to RECORD before its submit would be (the command-stream test, tests/media/mfxcs.c), with
+ * the submit's list (N buffers' VA and SIZE, the batch first) and the buffers the stream HELD then */
+void CTIL_N(medmfx_record)(void (*record)(const uint32_t *batch, uint32_t dwords, const uint64_t *va,
+					 const uint64_t *size, uint32_t n, uint32_t held))
 {
 	medmfx.dry = 1;
 	medmfx.record = record;

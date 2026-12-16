@@ -2,7 +2,9 @@
  * in host memory at the addresses a device would have (medmfx_record); each picture's batch, already passed by
  * the back end's batch check, is written one command a line (its name from the check's table, its dwords) and
  * held to a golden file. A golden file is no proof of the decode (media_mfx is, on the GPU): it shows each change
- * to the commands in a review.
+ * to the commands in a review. Each submit's buffer list is held to its batch: every address the batch holds in a
+ * listed buffer, and every listed buffer but the batch named by one of them (the picture's own buffers and its
+ * references', no picture's that only waits to be given); the stream then holds more buffers than a submit lists.
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Usage: media_mfxcs DATA-DIR [-w]   (tests/media/data/mfx; -w writes the golden file cs.txt again)
  */
@@ -21,9 +23,9 @@ uint8_t *CTIL_N(mem);
 uint8_t **CTIL_N(fmem_soft);
 #endif
 
-int32_t CTIL_N(medmfx_flush)(uint32_t h);
 int CTIL_N(medmfx_fail)(void);
-void CTIL_N(medmfx_record)(void (*record)(const uint32_t *batch, uint32_t dwords));
+void CTIL_N(medmfx_record)(void (*record)(const uint32_t *batch, uint32_t dwords, const uint64_t *va,
+					 const uint64_t *size, uint32_t n, uint32_t held));
 
 /* the streams and their first pictures: B pictures with weights and spatial direct (CABAC), and scaling
  * matrices */
@@ -32,6 +34,9 @@ static const struct { const char *name; int pictures; } streams[] = {{"b_cabac.h
 static char *out;
 static size_t out_n, out_cap;
 static int batches, limit;
+/* the submits' lists: held to their batches, wrong ones, ones shorter than what the stream held, the longest */
+static int submits, lists_bad, lists_fewer;
+static uint32_t list_most, held_most;
 
 static void put(const char *fmt, ...)
 {
@@ -52,9 +57,70 @@ static void put(const char *fmt, ...)
 	out_n += (size_t)n;
 }
 
-static void record(const uint32_t *p, uint32_t n)
+static uint64_t bits(const uint32_t *p, unsigned lo, unsigned hi)
+{
+	uint64_t v = 0;
+	unsigned i;
+	for (i = hi + 1; i-- > lo;)
+		v = v << 1 | ((p[i >> 5] >> (i & 31)) & 1u);
+	return v;
+}
+
+/* the listed buffer address A lies in (from its start up to its end, or A its end: an upper bound) -> its index,
+ * or -1 */
+static int listed(uint64_t a, const uint64_t *va, const uint64_t *size, uint32_t n)
+{
+	uint32_t i;
+	int end;
+	for (end = 0; end < 2; end++)
+		for (i = 0; i < n; i++)
+			if (a >= va[i] && (end ? a == va[i] + size[i] : a < va[i] + size[i]))
+				return (int)i;
+	return -1;
+}
+
+/* the submit's list against batch P: every address in a listed buffer, every listed buffer but the batch named */
+static void list_check(const uint32_t *p, uint32_t n, const uint64_t *va, const uint64_t *size, uint32_t nl,
+		       uint32_t held)
+{
+	uint8_t named[128] = {0};
+	uint32_t at = 0, i, k, a;
+	int bad = nl == 0 || nl > sizeof named;
+	submits++;
+	while (!bad && at < n) {
+		const struct mfxc_allowed *c = NULL;
+		for (k = 0; k < MFXC_ALLOWED; k++)
+			if ((p[at] & mfxc_allowed[k].mask) == mfxc_allowed[k].opcode)
+				c = &mfxc_allowed[k];
+		if (!c)
+			break;
+		for (a = c->addr_first; a < (uint32_t)c->addr_first + c->addr_count; a++) {
+			uint64_t v = bits(p + at, mfxc_allowed_addr[a][0], mfxc_allowed_addr[a][1]) << mfxc_allowed_addr[a][2];
+			int j = v ? listed(v, va, size, nl) : 0;
+			if (j < 0) {
+				printf("FAIL submit %d: address %llx in no listed buffer\n", submits, (unsigned long long)v);
+				bad = 1;
+			} else if (v)
+				named[j] = 1;
+		}
+		at += c->dwords;
+	}
+	for (i = 1; !bad && i < nl; i++)
+		if (!named[i]) {
+			printf("FAIL submit %d: listed buffer %u (at %llx) named by no address of the batch\n", submits, i,
+			       (unsigned long long)va[i]);
+			bad = 1;
+		}
+	lists_bad += bad;
+	lists_fewer += nl < held;
+	list_most = nl > list_most ? nl : list_most;
+	held_most = held > held_most ? held : held_most;
+}
+
+static void record(const uint32_t *p, uint32_t n, const uint64_t *va, const uint64_t *size, uint32_t nl, uint32_t held)
 {
 	uint32_t at = 0, i, k;
+	list_check(p, n, va, size, nl, held);
 	if (batches++ >= limit)
 		return;
 	put("batch %d: %lu dwords\n", batches, (unsigned long)n);
@@ -97,6 +163,7 @@ int main(int argc, char **argv)
 			printf("FAIL %s: open\n", path);
 			return 1;
 		}
+		CTIL_N(media).codec[0] = CTIL_MEDIA_H264; /* the stream the state's flush drains */
 		fclose(fp);
 		memset(in + n, 0, CTIL_MEDIA_PAD);
 		put("stream %s\n", streams[k].name);
@@ -105,13 +172,20 @@ int main(int argc, char **argv)
 		/* the whole stream one packet: the back end ends a picture at the next one's first slice */
 		r = CTIL_N(mediab_decode)(0, (uint32_t)n);
 		while (r > 0)
-			r = CTIL_N(medmfx_flush)(0);
+			r = CTIL_N(host_media_flush)(0);
 		CTIL_N(mediab_close)(0);
 		if (r < 0 || batches < limit) {
 			printf("FAIL %s: %d batches, answer %d (medmfx.c:%d)\n", streams[k].name, batches, r, CTIL_N(medmfx_fail)());
 			return 1;
 		}
 	}
+	if (lists_bad || !lists_fewer) {
+		printf("FAIL: %d of %d submits list a buffer their batch does not name or miss one it does; %d list fewer "
+		       "buffers than the stream held\n", lists_bad, submits, lists_fewer);
+		return 1;
+	}
+	printf("ok: %d submits each list their batch, its picture's own buffers and its references' (at most %u); %d "
+	       "of them fewer than the stream held (at most %u)\n", submits, list_most, lists_fewer, held_most);
 	snprintf(path, sizeof path, "%s/cs.txt", argv[1]);
 	if (argc > 2 && strcmp(argv[2], "-w") == 0) {
 		fp = fopen(path, "wb");

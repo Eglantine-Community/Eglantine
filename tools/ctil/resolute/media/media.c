@@ -69,6 +69,13 @@ int32_t CTIL_N(mediab_decode)(uint32_t h, uint32_t n)
 	return CTIL_MEDIA_INVALID;
 }
 
+/* no decoder holds anything to drain: refused as unbuilt, never "nothing left" */
+int32_t CTIL_N(mediab_flush)(uint32_t h)
+{
+	(void)h;
+	return CTIL_MEDIA_UNBUILT;
+}
+
 int32_t CTIL_N(mediab_convert)(uint32_t h, uint8_t *dst, uint32_t pitch, uint32_t format)
 {
 	(void)h;
@@ -101,6 +108,7 @@ static int32_t media_open(uint32_t codec, const uint8_t *extra, uint32_t n, uint
 	if (r < 0)
 		return r;
 	CTIL_N(media).codec[h] = (uint8_t)codec;
+	CTIL_N(media).draining[h] = 0;
 	CTIL_N(media).pts[h] = -1;
 	CTIL_N(media).packets[h] = CTIL_N(media).frames[h] = 0;
 	/* the copies counted from the stream's open */
@@ -138,6 +146,7 @@ void CTIL_N(host_media_close)(uint32_t h)
 	media_clear_output(h);
 	CTIL_N(media).codec[h] = 0;
 	CTIL_N(media).kind[h] = CTIL_MEDIA_KIND_NONE;
+	CTIL_N(media).draining[h] = 0;
 	CTIL_N(media).in[h] = NULL;
 	CTIL_N(media).in_size[h] = 0;
 	CTIL_N(media).target_ea[h] = CTIL_N(media).target_bytes[h] = 0;
@@ -209,20 +218,51 @@ static int32_t media_to_target(uint32_t h)
 	return 0;
 }
 
+/* a decode's or a flush's answer R for H: an output counted, a picture put into the guest's target when it was
+ * not decoded there -> R, or CTIL_MEDIA_INVALID when the target is too small */
+static int32_t media_given(uint32_t h, int32_t r)
+{
+	struct ctil_media_state *s = &CTIL_N(media);
+	if (r > 0)
+		s->frames[h]++;
+	if (r > 0 && s->kind[h] == CTIL_MEDIA_KIND_PICTURE && s->target_ea[h] && !s->out_ea[0][h] && media_to_target(h) < 0)
+		return CTIL_MEDIA_INVALID;
+	return r;
+}
+
+/* a packet while the stream drains is refused: the drain's outputs would mix with the new packet's */
 int32_t CTIL_N(host_media_decode)(uint32_t h, uint32_t n)
 {
 	int32_t r;
-	if (!media_live(h) || n == 0 || n > CTIL_N(media).in_size[h])
+	if (!media_live(h) || n == 0 || n > CTIL_N(media).in_size[h] || CTIL_N(media).draining[h])
 		return CTIL_MEDIA_INVALID;
 	memset(CTIL_N(media).in[h] + n, 0, CTIL_MEDIA_PAD);
 	r = CTIL_N(mediab_decode)(h, n);
 	CTIL_N(media).packets[h]++;
-	if (r > 0)
-		CTIL_N(media).frames[h]++;
-	if (r > 0 && CTIL_N(media).kind[h] == CTIL_MEDIA_KIND_PICTURE && CTIL_N(media).target_ea[h] &&
-	    !CTIL_N(media).out_ea[0][h] && media_to_target(h) < 0)
+	return media_given(h, r);
+}
+
+/* The end of H's stream (host-media-flush): what the decoder still holds (H.264's pictures kept for output
+ * order) given one output a call, described and put into the guest's target as a decode's -> samples a channel
+ * or 1, 0 when nothing is left (the output then described as none, and the stream takes packets again), or a
+ * CTIL_MEDIA_ answer. From the first call until one answers 0 the stream drains: a decode is refused */
+int32_t CTIL_N(host_media_flush)(uint32_t h)
+{
+	struct ctil_media_state *s = &CTIL_N(media);
+	int32_t r;
+	int p;
+	if (!media_live(h))
 		return CTIL_MEDIA_INVALID;
-	return r;
+	r = CTIL_N(mediab_flush)(h);
+	s->draining[h] = r != 0;
+	if (r == 0) {
+		s->width[h] = s->height[h] = s->samples[h] = 0;
+		for (p = 0; p < CTIL_MEDIA_PLANES; p++) {
+			s->plane[p][h] = NULL;
+			s->out_ea[p][h] = 0;
+		}
+	}
+	return media_given(h, r);
 }
 
 uint32_t CTIL_N(host_media_channels)(uint32_t h)

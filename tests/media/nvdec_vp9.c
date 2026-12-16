@@ -232,8 +232,15 @@ static int test_media_h264_nvdec(void)
 		int32_t v = CTIL_N(host_media_sample)((uint32_t)h, 2, 0);
 		CHECK(y > 0 && y < 80 && u > 200 && v < 130); /* BT.601 blue */
 	}
+	/* the drain in decode order: the picture was given at its decode, nothing is left to give; the drained
+	 * stream takes the stream again */
+	CHECK(CTIL_N(host_media_flush)((uint32_t)h) == 0 && CTIL_N(host_media_width)((uint32_t)h) == 0);
+	for (i = 0; i < sizeof h264_idr; i++)
+		CTIL_N(host_media_put)((uint32_t)h, i, h264_idr[i]);
+	CHECK(CTIL_N(host_media_decode)((uint32_t)h, (uint32_t)sizeof h264_idr) == 1);
+	CHECK(CTIL_N(host_media_width)((uint32_t)h) == 16 && CTIL_N(host_media_height)((uint32_t)h) == 16);
 	CTIL_N(host_media_close)((uint32_t)h);
-	printf("ok media H.264 NVDEC decode-order output\n");
+	printf("ok media H.264 NVDEC decode-order output, drained with nothing left and decoded again\n");
 	return 0;
 }
 

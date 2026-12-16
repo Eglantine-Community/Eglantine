@@ -560,6 +560,32 @@ int32_t CTIL_N(mediab_decode)(uint32_t h, uint32_t n)
 	return CTIL_N(media).kind[h] == CTIL_MEDIA_KIND_PICTURE ? 1 : f->nb_samples;
 }
 
+/* the end of the stream: libavcodec drained (a packet of none, avcodec_send_packet with NULL, on the drain's first
+ * call), the frames it still holds given one a call; at the drain's end (AVERROR_EOF) the decoder flushed
+ * (avcodec_flush_buffers) so that it takes a new stream. In decode order (NVDEC's jobs) every picture was given at
+ * its decode: what the decoder held is let go and nothing is given */
+int32_t CTIL_N(mediab_flush)(uint32_t h)
+{
+	AVFrame *f = medffm.frame[h];
+	int r;
+	if (!CTIL_N(media).draining[h] && avcodec_send_packet(medffm.ctx[h], NULL) < 0)
+		return CTIL_MEDIA_INVALID;
+	for (;;) {
+		av_frame_unref(f);
+		r = avcodec_receive_frame(medffm.ctx[h], f);
+		if (r == AVERROR_EOF) {
+			avcodec_flush_buffers(medffm.ctx[h]);
+			return 0;
+		}
+		if (r < 0)
+			return CTIL_MEDIA_INVALID;
+		if (!medffm.nvdec[h])
+			break;
+	}
+	medffm_describe(h, f);
+	return CTIL_N(media).kind[h] == CTIL_MEDIA_KIND_PICTURE ? 1 : f->nb_samples;
+}
+
 int32_t CTIL_N(mediab_convert)(uint32_t h, uint8_t *dst, uint32_t pitch, uint32_t format)
 {
 	AVFrame *f = medffm.nvdec[h] ? medffm.cur[h] : medffm.frame[h];

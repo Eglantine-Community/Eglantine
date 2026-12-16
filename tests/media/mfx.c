@@ -1,7 +1,8 @@
 /* mfx.c - the i915 MFX back end (tools/ctil/resolute/media/medmfx.c) against libavcodec: each stream of
  * tests/media/data/mfx (make.sh: I, P and B pictures, CAVLC and CABAC, weighted prediction, both direct modes,
- * scaling matrices, odd sizes, 720p) decoded by both, access unit by access unit and drained at the end; every
- * picture's Y, Cb and Cr held byte for byte (0 differences), and the time a picture of each.
+ * scaling matrices, odd sizes, 720p) decoded by both, access unit by access unit and drained at the end (the
+ * state's host_media_flush); every picture's Y, Cb and Cr held byte for byte (0 differences), and the time a
+ * picture of each.
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Usage: media_mfx DATA-DIR (tests/media/data/mfx). Exit 77 (skipped) without the model's GPU.
  */
@@ -19,7 +20,6 @@ uint8_t *CTIL_N(mem);
 uint8_t **CTIL_N(fmem_soft);
 #endif
 
-int32_t CTIL_N(medmfx_flush)(uint32_t h);
 int CTIL_N(medmfx_fail)(void);
 
 enum { MAXP = 4096, MAXF = 512 };
@@ -142,7 +142,7 @@ int main(int argc, char **argv)
 				CTIL_N(media).packets[0]++;
 				r = CTIL_N(mediab_decode)(0, u[i].n);
 			} else
-				r = CTIL_N(medmfx_flush)(0);
+				r = CTIL_N(host_media_flush)(0);
 			for (;;) {
 				if (r < 0) {
 					printf("FAIL %s: access unit %d: %d (medmfx.c:%d)\n", streams[k], i, r, CTIL_N(medmfx_fail)());
@@ -160,7 +160,7 @@ int main(int argc, char **argv)
 				got++;
 				if (i < n)
 					break;
-				r = CTIL_N(medmfx_flush)(0);
+				r = CTIL_N(host_media_flush)(0);
 			}
 		}
 		tm = now() - t0;

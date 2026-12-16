@@ -128,6 +128,7 @@ struct ctil_media_state {
 	uint64_t packets[CTIL_MEDIA_MAX];       /* packets decoded */
 	uint64_t frames[CTIL_MEDIA_MAX];        /* outputs given */
 	uint8_t threads[CTIL_MEDIA_MAX];        /* the decoder's threads: 1, or its slice threads */
+	uint8_t draining[CTIL_MEDIA_MAX];       /* 1 from a flush until one answers 0: no packet taken meanwhile */
 	/* the staged input: the back end's memory, CTIL_MEDIA_PAD bytes past its size */
 	uint8_t *in[CTIL_MEDIA_MAX];
 	uint32_t in_size[CTIL_MEDIA_MAX];
@@ -163,13 +164,16 @@ static inline int ctil_media_direct_ok(uint32_t codec)
  * for N bytes and CTIL_MEDIA_PAD more, what it held before kept -> its memory (also in the state's in and
  * in_size), or NULL. decode: the N bytes staged for H (CTIL_MEDIA_PAD zero bytes after them) -> samples a
  * channel, 1 for a picture, 0 for nothing yet, or a CTIL_MEDIA_ answer; the output described in the state.
- * convert: H's picture into DST (host memory, rows PITCH bytes apart) in media.lisp's MEDIA-PIXEL- FORMAT -> 0,
- * or a CTIL_MEDIA_ answer. */
+ * flush: the end of H's stream, what the decoder still holds given one output a call (the state's draining[h] 0
+ * on the first call of a drain) -> as decode, 0 when nothing is left: the decoder then takes a new stream; a back
+ * end that cannot drain answers CTIL_MEDIA_UNBUILT, never 0. convert: H's picture into DST (host memory, rows
+ * PITCH bytes apart) in media.lisp's MEDIA-PIXEL- FORMAT -> 0, or a CTIL_MEDIA_ answer. */
 int32_t CTIL_N(mediab_open)(uint32_t h, uint32_t codec, const uint8_t *extra, uint32_t n, uint32_t align,
 			    uint32_t channels, uint32_t rate);
 void CTIL_N(mediab_close)(uint32_t h);
 uint8_t *CTIL_N(mediab_room)(uint32_t h, uint32_t n);
 int32_t CTIL_N(mediab_decode)(uint32_t h, uint32_t n);
+int32_t CTIL_N(mediab_flush)(uint32_t h);
 int32_t CTIL_N(mediab_convert)(uint32_t h, uint8_t *dst, uint32_t pitch, uint32_t format);
 
 /* A picture as a presenter samples it (docs/media.md, "Presenting video"): Vulkan's sampler Y'CbCr conversion

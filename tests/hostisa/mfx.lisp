@@ -22,3 +22,5 @@
         (hostcmd-prop 'mfx-i915 'submit :kind) (hostcmd-prop 'mfx-i915 'submit :gives)
         (hostcmd-prop 'mfx-i915 'wait :kind) (hostcmd-prop 'mfx-i915 'wait :takes))
 (format t "decode splits: ~(~a~)~%" (mapcar #'car (hostcmd-prop 'mfx-i915 'decode :splits)))
+(format t "flush splits: ~(~a~), ~d ns a 720p picture's CPU~%" (mapcar #'car (hostcmd-prop 'mfx-i915 'flush :splits))
+        (hostcmd-cpu 'mfx-i915 'flush (list 'bytes 1382400)))

@@ -2,4 +2,5 @@ qvga: CPU stage 90 + build 10300 + submit 35200 + detile 16704 = 62294 ns; engin
 hd720: CPU stage 1066 + build 18800 + submit 185900 + detile 200448 = 406214 ns; engine 1079300 ns; blocked 873534 ns
 submit issue gives decoded; wait wait takes decoded
 decode splits: (stage build submit wait detile)
+flush splits: (wait detile), 200448 ns a 720p picture's CPU
 [exit 0]

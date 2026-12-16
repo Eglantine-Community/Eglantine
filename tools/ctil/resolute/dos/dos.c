@@ -1768,6 +1768,13 @@ int32_t CTIL_N(host_media_decode)(uint32_t h, uint32_t n)
 	(void)h, (void)n;
 	return -1;
 }
+/* no decoder to drain: refused as unbuilt (HOST-MEDIA-UNBUILT), never "nothing left" */
+int32_t CTIL_N(host_media_flush)(uint32_t h)
+{
+	(void)h;
+	REFUSE("the media layer's drain (no FFmpeg)");
+	return -1;
+}
 uint32_t CTIL_N(host_media_channels)(uint32_t h)
 {
 	(void)h;

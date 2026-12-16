@@ -4,4 +4,5 @@ mp3: stage 31 + send-packet 28594 + receive-frame 336 = decode 28961 ns (p99 375
 aac: stage 21 + send-packet 7339 + receive-frame 331 = decode 7691 ns (p99 11446); convert 0 ns
 send-packet kind sync, with frame threads (:ISSUE T :GIVES FRAME-DONE :DELAY-PACKETS (- THREADS 1))
 decode splits: (stage send-packet receive-frame)
+flush splits: (receive-frame): h264 428 ns a held picture
 [exit 0]

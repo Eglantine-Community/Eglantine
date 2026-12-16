@@ -61,6 +61,13 @@
   :kind :sync :on :cpu
   :splits ((stage staging) (send-packet staging :gives decoded) (receive-frame decoded)))
 
+;; the stream's end as the HLE asks it (host_media_flush), one held frame a call: a packet of none sent on the
+;; drain's first call (nothing decoded: the frames held for output order are decoded already), the frame handed
+;; over; at the drain's end avcodec_flush_buffers, and the stream takes packets again
+(defhostcmd ffmpeg flush
+  :kind :sync :on :cpu
+  :splits ((receive-frame decoded)))
+
 ;; libswscale into guest memory (host_media_image), for the images a guest reads back: SWS_BILINEAR |
 ;; FULL_CHR_H_INT to RGBA, the SIMD path (subsampled chroma repeated), its context kept a stream; 0.48 ns a pixel
 ;; (176x144 and 320x240 alike; the accurate path, SWS_ACCURATE_RND, 6.2). Video is not converted here: its planes

@@ -51,10 +51,13 @@ frame end to show 16.6 to 1.7 ms (sw) and 15.0 to 3.0 ms (vk).
    (H.264 clause 8.2) and derive it; keep medmfx.c's version as the oracle until then.
 3. **The tiled output:** the engine writes Y-tiled NV12 and the CPU detiles it (about 200 us a 720p picture).
    Proposal: the presenter imports the tiled surface (same GPU), the detile kept for read-back only.
-4. **A drain call:** the media state has none, so held pictures are given at end of stream only in the tests
-   (`medmfx_flush`). Proposal: `host-media-flush` in src/lib/media.lisp for both back ends.
-5. **The submit lists every buffer of the stream** (about 186 us at 720p, split not measured). Proposal: list only
-   the picture's references and its own buffers, and measure.
+4. **The submit's price:** a submit lists only the buffers its batch names (its own and its references',
+   media_mfxcs), but `submit` in src/hostisa/media/i915.lisp is still the measurement of a list of every buffer of
+   the stream (about 186 us at 720p). Proposal: measure it again on the model's GPU (media_mfx) and replace the
+   rows.
+5. **No HLE drains yet:** `host-media-flush` is in the interface (docs/media.md, "The state"), but no machine's
+   video HLE calls it at its end of stream. Proposal: the first video HLE that reorders (H.264 in output order)
+   calls it at the guest's end of sequence.
 6. **Long or short slice format:** long is used (the driver gives the header's fields); anv uses short on gen 12.
    Proposal: keep long.
 7. **Where MFX's prices live:** src/hostisa/media/i915.lisp as the back end's steps; the ioctl layouts stay in

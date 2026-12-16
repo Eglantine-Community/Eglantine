@@ -37,7 +37,9 @@
   :kind :work :reads (staging) :writes (batch)
   :cost-by-size ((qcif :cpu 22700) (qvga :cpu 10300) (hd720 :cpu 18800)))
 
-;; execbuffer2 on I915_EXEC_BSD, every buffer softpinned: returns at once, the engine decodes after it
+;; execbuffer2 on I915_EXEC_BSD with the buffers the picture's batch names (its own, its references'), softpinned:
+;; returns at once, the engine decodes after it. Measured when every buffer of the stream was listed (up to 71):
+;; upper bounds for a list of 5 buffers and 2 a reference
 (defhostcmd mfx-i915 submit
   :kind :issue :on :cpu :reads (batch staging) :writes (picture) :gives decoded
   :holds (staging :until decoded)                ; and its batch: both waited on before their next use
@@ -63,3 +65,9 @@
 (defhostcmd mfx-i915 decode
   :kind :sync :on :cpu
   :splits ((stage staging) (build batch) (submit batch :gives decoded) (wait decoded) (detile picture)))
+
+;; the stream's end as the HLE asks it (host_media_flush), one held picture a call in output order: waited for
+;; and detiled (a packet ends its pictures, so no batch is left to submit)
+(defhostcmd mfx-i915 flush
+  :kind :sync :on :cpu
+  :splits ((wait decoded) (detile picture)))
