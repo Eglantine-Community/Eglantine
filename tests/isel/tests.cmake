@@ -136,6 +136,10 @@ xspe_eval_test(isel_prove_rv64 ${XSPE_CORE} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSP
 # equal to declared meanings over AAPCS64's registers, or refuted with a counterexample, or refused
 xspe_eval_test(isel_fnprove ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fnprove.lisp)
+# PowerPC leaf functions as one unit (src/isel/fnprove.lisp): the return through LR, a conditional return, the CR
+# written by fields and whole, and ppc64-elf's and ppc32-eabi's kept CR2-CR4, F14-F31 and V20-V31
+xspe_eval_test(isel_fnprove_ppc ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/fnppc.lisp)
 # the e-graph (src/isel/egraph.lisp): every axiom proved by SAT, saturation,
 # and PPU plans tiled over its classes against the tree cover's
 set(isel_ppcx86_lisp ${XSPE_CORE} ${XSPE_PPC} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${XSPE_ISEL_PPCX86})
@@ -435,8 +439,8 @@ xspe_eval_test(isel_r3krv64 ${XSPE_CORE} ${isel_r3k} ${XSPE_RV64} ${XSPE_ISEL_CO
 # and host-neutral cross-ISA covering (VR4300 -> CDC 6600 and VR4300 -> R3000A) with no pair file
 xspe_mips_files(isel_vr_r3k "vr4300;r3000a" OFF)
 # MIPS leaf functions as one unit (src/isel/fnprove.lisp): the R3000A's delay slots, its load delay and its traps
-# proved under the meaning's :assume, a loop each pass of which has both; a jump in a delay slot, the R5900's
-# branch-likely and the VR4300's calls no DEFCALL declares refused
+# proved under the meaning's :assume, a loop each pass of which has both; the VR4300's leaves through its declared
+# calls (DEFCALL); a jump in a delay slot and the R5900's branch-likely refused
 xspe_mips_files(isel_fn_mips "vr4300;r3000a;r5900" OFF)
 xspe_eval_test(isel_fnprove_mips ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/vrhle.lisp ${isel_fn_mips}
     ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp ${CMAKE_CURRENT_LIST_DIR}/fnmips.lisp)

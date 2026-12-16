@@ -1,0 +1,74 @@
+add2: add r3, r3, r4; blr
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+load4: lwz r3, 4(r3); blr
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+store: stw r4, 0(r3); blr
+  (:proved)
+    returns: (:proved)
+    store 0's address: (:proved)
+    store 0's value: (:proved)
+cr0: cmpw r3, r4; li r3, 0; blr
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+    (:RF ISA.PPC::CR) kept: (:proved)
+cr2: cmpw cr2, r3, r4; blr
+  (:refuted "(:rf isa.ppc::cr) kept" (((:reg 3) . 4294967295) ((:reg 4) . 0) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+    returns: (:proved)
+    r3: (:proved)
+    (:RF ISA.PPC::CR) kept: (:refuted (((:reg 3) . 4294967295) ((:reg 4) . 0) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+cr2 put back: mfcr r12; cmpw cr2, r3, r4; mtcrf 32, r12; blr
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+    (:RF ISA.PPC::CR) kept: (:proved)
+eq: cmpw r3, r4; li r3, 0; bne 1f; li r3, 1; 1: blr
+  (:proved)
+    path 1: returns: (:proved)
+    path 1: r3: (:proved)
+    path 1: (:RF ISA.PPC::CR) kept: (:proved)
+    path 2: returns: (:proved)
+    path 2: r3: (:proved)
+    path 2: (:RF ISA.PPC::CR) kept: (:proved)
+eq declared as not-equal
+  (:refuted "path 1: r3" (((:reg 3) . 0) ((:reg 4) . 2147483648) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+    path 1: returns: (:proved)
+    path 1: r3: (:refuted (((:reg 3) . 0) ((:reg 4) . 2147483648) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+    path 1: (:RF ISA.PPC::CR) kept: (:proved)
+    path 2: returns: (:proved)
+    path 2: r3: (:refuted (((:reg 3) . 0) ((:reg 4) . 0) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+    path 2: (:RF ISA.PPC::CR) kept: (:proved)
+eqlr: cmpw r3, r4; li r3, 1; beqlr; li r3, 0; blr
+  (:proved)
+    path 1: returns: (:proved)
+    path 1: r3: (:proved)
+    path 1: (:RF ISA.PPC::CR) kept: (:proved)
+    path 2: returns: (:proved)
+    path 2: r3: (:proved)
+    path 2: (:RF ISA.PPC::CR) kept: (:proved)
+f0: fmr f0, f1; blr
+  (:proved)
+    returns: (:proved)
+f14: fmr f14, f1; blr
+  (:refuted "(:rf isa.ppc::fpr 14) kept" (((:rf isa.ppc::fpr 1) . 0) ((:rf isa.ppc::fpr 14) . 9223372036854775808)))
+    returns: (:proved)
+    (:RF ISA.PPC::FPR 14) kept: (:refuted (((:rf isa.ppc::fpr 1) . 0) ((:rf isa.ppc::fpr 14) . 9223372036854775808)))
+v20: vmr v20, v2; blr
+  (:refuted "(:rf isa.ppc::vr 20) kept" (((:rf isa.ppc::vr 2) . 0) ((:rf isa.ppc::vr 20) . 170141183460469231731687303715884105728)))
+    returns: (:proved)
+    (:RF ISA.PPC::VR 20) kept: (:refuted (((:rf isa.ppc::vr 2) . 0) ((:rf isa.ppc::vr 20) . 170141183460469231731687303715884105728)))
+cr2 under ppc32-eabi: cmpw cr2, r3, r4; blr
+  (:refuted "(:rf isa.ppc::cr) kept" (((:reg 3) . 4294967295) ((:reg 4) . 0) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+    returns: (:proved)
+    r3: (:proved)
+    (:RF ISA.PPC::CR) kept: (:refuted (((:reg 3) . 4294967295) ((:reg 4) . 0) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
+cr2 put back under ppc32-eabi
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+    (:RF ISA.PPC::CR) kept: (:proved)
+[exit 0]

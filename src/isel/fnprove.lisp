@@ -19,10 +19,16 @@
 ;;;; word's field values (FN-STEP), each register or other place it reads the
 ;;;; value the instructions before it left there, the pc the word's address,
 ;;;; the field arithmetic computed (FN-FOLD), the GPR file's :zero register
-;;;; read as 0. Its next pc gives the control: the next word; a jump forward;
+;;;; read as 0. A register of one that is written by fields and whole
+;;;; (PowerPC's CR: cmpw's CR field, mfcr and mtcrf the whole) is two places
+;;;; that hold one value: a read of it, or of a field, sees every write of it
+;;;; before, in order (FN-REG-READ). Its next pc gives the control: the next word; a jump forward;
 ;;;; a conditional branch forward, whose two targets are two paths, each with
-;;;; its condition; or an address the function does not give (a return
-;;;; through a register), which ends the path. DEFCONTROL's places say the
+;;;; its condition; an address the function does not give (a return
+;;;; through a register), which ends the path; or the two, a conditional
+;;;; return (PowerPC's beqlr), whose path that takes it ends. The link is the
+;;;; ABI's :link, a general register or a register of its own (PowerPC's LR,
+;;;; (:rf lr)); a jump that writes it is a call. DEFCONTROL's places say the
 ;;;; rest (MIPS): a branch that writes the delayed next pc (:nnpc) takes
 ;;;; effect after its delay slot, the next word, which runs first; a load
 ;;;; that writes :load-delay's register and value lands after the next
@@ -123,12 +129,15 @@
 ;;;; ("path N: " before each when there are several): the loop's rows; each
 ;;;; word's trap conditions false ("does not raise"); the
 ;;;; next pc is the link register's value at the entry, in DEFCONTROL's
-;;;; :addr-width bits where the pc is that narrow (the function returns);
+;;;; :addr-width bits where the pc is that narrow, the link taken as an
+;;;; instruction's address (aligned to :insn-bytes, as a call writes it:
+;;;; PowerPC's blr clears its low two bits) (the function returns);
 ;;;; each result is its meaning; the stack pointer and every callee-saved
 ;;;; register written hold their entry value; the stores outside the loop are
 ;;;; the meaning's, one for one, but for the function's own frame; a flag or a register of another file written
 ;;;; is the caller's to keep (as a scratch register is) unless the ABI's
-;;;; :callee-saved-bits names it, whose bits then hold their entry value; no
+;;;; :callee-saved-bits names it, whose bits then hold their entry value (a
+;;;; register written by fields, its value after them all: PowerPC's CR2-CR4); no
 ;;;; other place is written. VERDICT is :proved when every row is, else the
 ;;;; first row's verdict that is not (:refuted, with its counterexample,
 ;;;; :unknown or :unsupported), or :refused with FN-WALK's reason.
@@ -157,6 +166,50 @@
 
   (defvar *fn-zero* nil "the register FN-STEP's ISA reads as 0 (its GPR file's :zero, MIPS's r0), or nil")
 
+  (defvar *fn-isa* nil "the ISA FN-STEP runs, whose registers' fields FN-REG-SPAN places (FIELD-POSITION), or nil")
+
+  (defun fn-key (x fields)
+    "the place X with its instruction's FIELDS' values in it (a register's number, a field's index)"
+    (cond ((and (symbolp x) (assoc x fields)) (cdr (assoc x fields)))
+          ((atom x) x)
+          ((eq (car x) 'quote) x)
+          (t (cons (fn-key (car x) fields) (fn-key (cdr x) fields)))))
+
+  (defun fn-reg-span (place)
+    "PLACE as bits of a register of *FN-ISA*: a field (:flag F f [i]) -> (values F pos width), the whole of a file
+     of one register (:rf F) -> (values F 0 nil); nil for another place"
+    (cond ((null *fn-isa*) nil)
+          ((and (consp place) (eq (car place) :rf) (symbolp (second place)) (null (cddr place)))
+           (let ((f (core::regs-file *fn-isa* (second place) nil)))
+             (and f (null (core::rf-count f)) (values (second place) 0 nil))))
+          ((and (consp place) (eq (car place) :flag) (symbolp (second place)))
+           (multiple-value-bind (w p) (field-position *fn-isa* place)
+             (and (integerp w) (integerp p) (values (second place) p w))))))
+
+  (defun fn-reg-whole (f others)
+    "register F after OTHERS' writes of it (newest first, by fields or whole), from its entry value (:rf F)"
+    (let ((v (list :rf f)))
+      (dolist (o (reverse others) v)
+        (multiple-value-bind (g q w) (fn-reg-span (car o))
+          (when (and g (core::same-name-p g f))
+            (setq v (if w (list 'dpb (cdr o) (list 'byte w q) v) (cdr o))))))))
+
+  (defun fn-reg-read (x others)
+    "the value of X (a place FN-REG-SPAN reads) after the writes OTHERS (newest first): the latest write of X
+     itself, or of the whole register (its bits); where a write of another field that shares bits with X
+     comes after those, the register's every write put in in order over its entry value (FN-REG-WHOLE). A
+     field (PowerPC's CR0) and the whole register (mfcr, mtcrf) are two places that hold one value"
+    (multiple-value-bind (f p w) (fn-reg-span x)
+      (flet ((bits (whole) (if w (list 'ldb (list 'byte w p) whole) whole)))
+        (dolist (o others x)
+          (multiple-value-bind (g q v) (fn-reg-span (car o))
+            (when (and g (core::same-name-p g f))
+              (cond ((equal (car o) x) (return (cdr o)))
+                    ((null v) (return (bits (cdr o))))
+                    ;; another field: past it when it shares no bit with X
+                    ((or (null w) (and (< q (+ p w)) (< p (+ q v))))
+                     (return (bits (fn-reg-whole f others)))))))))))
+
   (defun fn-subst (x fields pc bytes regs others &optional nnpc)
     "X, an expression of one instruction's symexec under the state view (*SX-STATE-VIEW*), with its FIELDS'
      values, the pc (the symbol PC) the word's address PC, the next pc ((:slot npc)) the next word's and the
@@ -173,6 +226,12 @@
              (cond ((and (integerp n) (eql n *fn-zero*)) 0)
                    ((integerp n) (let ((v (assoc n regs))) (if v (cdr v) (list :reg n))))
                    (t (list :reg n)))))
+          ;; a register of another file, or a field: its number or index from FIELDS, then the latest write of it
+          ((member (car x) '(:rf :flag))
+           (let ((k (fn-fold (fn-key x fields))))
+             (cond ((fn-reg-span k) (fn-reg-read k others))
+                   ((assoc k others :test #'equal) (cdr (assoc k others :test #'equal)))
+                   (t k))))
           ((assoc x others :test #'equal) (cdr (assoc x others :test #'equal)))
           (t (cons (fn-subst (car x) fields pc bytes regs others nnpc)
                    (fn-subst (cdr x) fields pc bytes regs others nnpc)))))
@@ -455,7 +514,7 @@
             (flet ((why (text)
                      (return-from fn-step
                        (values nil nil nil nil (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) text))))
-                   (sub (e) (let ((*fn-fold-refused* nil) (*fn-zero* zero))
+                   (sub (e) (let ((*fn-fold-refused* nil) (*fn-zero* zero) (*fn-isa* isa))
                               (multiple-value-bind (r why) (fn-resolve (fn-subst e fields pc bytes regs others nnpc)
                                                                        stores isa width assume)
                                 (when why
@@ -545,8 +604,9 @@
                                ((and ldr (equal key (list :place ldr))) (setq load-reg (sub (cdr x))))
                                ((and ldv (equal key (list :place ldv))) (setq load-val (sub (cdr x))))
                                ((and (eq (car key) :place) (member (second key) skip :test #'equal)))
-                               ((eq (car key) :place) (push (cons (second key) (sub (cdr x))) new-others))
-                               (t (push (cons (sub key) (sub (cdr x))) new-others)))))))
+                               ;; a place's numbers and indices from the fields; the place itself is not read
+                               ((eq (car key) :place) (push (cons (fn-fold (fn-key (second key) fields)) (sub (cdr x))) new-others))
+                               (t (push (cons (fn-fold (fn-key key fields)) (sub (cdr x))) new-others)))))))
               (when (and next nnext)
                 (why "it writes the next pc and the delayed one (a slot run on one path only): not yet"))
               (when (and load-reg (not (integerp load-reg)))
@@ -567,12 +627,16 @@
 
   (defun fn-target (next pc bytes &optional (fall (+ pc bytes)))
     "NEXT, an instruction's next pc at PC (FALL: the address that goes on in order), as control: (:fall),
-     (:jump target), (:cond test taken not-taken), or (:leave next) (an address the function does not give: a
-     return, through a register)"
+     (:jump target), (:cond test taken not-taken), (:leave next) (an address the function does not give: a
+     return, through a register), or (:leave-if test next not-taken) (a conditional return: PowerPC's beqlr)"
     (cond ((null next) (list :fall))
           ((integerp next) (if (= next fall) (list :fall) (list :jump next)))
           ((and (consp next) (eq (car next) 'if) (= (length next) 4) (integerp (third next)) (integerp (fourth next)))
            (list :cond (second next) (third next) (fourth next)))
+          ((and (consp next) (eq (car next) 'if) (= (length next) 4) (integerp (fourth next)))
+           (list :leave-if (second next) (third next) (fourth next)))
+          ((and (consp next) (eq (car next) 'if) (= (length next) 4) (integerp (third next)))
+           (list :leave-if (list 'not (second next)) (fourth next) (third next)))
           (t (list :leave next))))
 
   (defun fn-control-of (next nnext pc bytes)
@@ -582,19 +646,37 @@
         (values (fn-target nnext pc bytes (+ pc bytes bytes)) t)
         (values (fn-target next pc bytes) nil)))
 
+  (defun fn-link-place (isa abi-name)
+    "the place of ABI-NAME's link register in the state view: (:reg n) for a general register, (:rf F) for a
+     register of its own (PowerPC's LR); (values nil why) when it has none (the return address on the stack)"
+    (let ((l (abi abi-name :link)))
+      (cond ((position (string l) (abi-isa-names (abi abi-name :isa) :gprs) :test #'string-equal)
+             (list :reg (abi-reg-number abi-name l)))
+            ((let ((f (and (not (eq l :stack)) (core::regs-file isa l nil))))
+               (and f (null (core::rf-count f)) (list :rf (core::rf-name f)))))
+            (t (values nil (format nil "the ABI ~(~A~)'s link, ~(~A~), is no register of the ISA: not yet" abi-name l))))))
+
+  (defun fn-wrote-link-p (link r o regs others)
+    "did a word whose writes left R and O (from REGS and OTHERS) write the place LINK (FN-LINK-PLACE)?"
+    (if (eq (car link) :reg)
+        (not (eq (assoc (second link) r) (assoc (second link) regs)))
+        (not (eq (assoc link o :test #'equal) (assoc link others :test #'equal)))))
+
   (defun fn-loop-of (isa abi-name words org decode)
     "the one loop of WORDS: (values header back-edge delayed) as word indices (DELAYED: its branch back has a
      delay slot, the word after it, which each pass runs), (values nil nil nil) when there is none, or (values
      nil nil nil why): a call (a jump that writes ABI-NAME's link register), or a branch back whose loop is not
      one straight run of words"
-    (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4)) (back nil) (delayed nil) (n (length words))
-           (lr (abi-reg-number abi-name (abi abi-name :link))))
-      (loop for w in words for k from 0 for pc = (+ org (* k bytes))
+    (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4)) (back nil) (delayed nil) (n (length words)))
+      (multiple-value-bind (lr why) (fn-link-place isa abi-name)
+        (unless lr (return-from fn-loop-of (values nil nil nil why))))
+      (loop with lr = (fn-link-place isa abi-name)
+            for w in words for k from 0 for pc = (+ org (* k bytes))
             do (multiple-value-bind (r o st next why nnext) (fn-step isa w pc nil nil nil :decode decode)
-                 (declare (ignore o st))
+                 (declare (ignore st))
                  (when why (return-from fn-loop-of (values nil nil nil why)))
                  (multiple-value-bind (c d) (fn-control-of next nnext pc bytes)
-                   (when (and (eq (first c) :jump) (assoc lr r))
+                   (when (and (eq (first c) :jump) (fn-wrote-link-p lr r o nil nil))
                      (return-from fn-loop-of
                        (values nil nil nil (format nil "~8,'0X at ~X: a call to ~X (it writes the link register): not a leaf"
                                                    w pc (second c)))))
@@ -648,7 +730,7 @@
      (:conds (test ...) :regs alist :others alist :stores list :next e :rows loop-rows :traps ((pc test) ...))"
     (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4))
            (n (length words)) (done nil)
-           (lr (abi-reg-number abi-name (abi abi-name :link)))
+           (lr (fn-link-place isa abi-name))
            (env (loop for a in (getf meaning :args) for r in (abi-args abi-name :int)
                       collect (cons a (list :reg (abi-reg-number abi-name r)))))
            (assume (mapcar (lambda (a) (sublis env a)) (getf meaning :assume)))
@@ -674,7 +756,7 @@
                                                                                       :decode decode :width rwidth
                                                                                       :assume (append conds assume))
                        (when why (return-from fn-walk (values nil why)))
-                       (let ((called (not (eq (assoc lr r) (assoc lr regs)))))
+                       (let ((called (fn-wrote-link-p lr r o regs others)))
                          (when pl
                            (unless (eq (assoc (car pl) r) (assoc (car pl) regs))
                              (return-from fn-walk
@@ -870,6 +952,21 @@
                                                         :steps steps :pl pl :pb nil :traps traps)
                                                   todo)
                                             (setq conds (append conds (list (second c))) k (index (third c))))
+                                           (:leave-if
+                                            ;; a conditional return: the path that takes it leaves, the other goes on
+                                            (when called
+                                              (return-from fn-walk
+                                                (values nil (format nil "a call through a register at ~X (it writes the link register): not a leaf" pc))))
+                                            (when pl
+                                              (return-from fn-walk
+                                                (values nil (format nil "a load into R~D still in flight at the return at ~X: not yet"
+                                                                    (car pl) pc))))
+                                            (when (>= (+ (length done) (length todo)) paths-max)
+                                              (return-from fn-walk (values nil (format nil "more than ~D paths" paths-max))))
+                                            (push (list :conds (append conds (list (second c))) :regs regs :others others
+                                                        :stores stores :next (third c) :rows rows :traps traps)
+                                                  done)
+                                            (setq conds (append conds (list (list 'not (second c)))) k (index (fourth c))))
                                            (:leave
                                             (when pl
                                               (return-from fn-walk
@@ -945,6 +1042,8 @@
                             (let ((k (getf (getf meaning :loop) :pass))) (and k (list (cons k (list :slot 'fn-pass)))))))
                (width (fn-reg-bits isa abi-name))
                (aw (getf (find-control isa nil) :addr-width))
+               (ib (getf (find-control isa nil) :insn-bytes))
+               (link (fn-link-place isa abi-name))
                (clobbers (getf meaning :clobbers))
                (rows nil))
           (loop for p in paths for i from 1
@@ -963,11 +1062,18 @@
                        ;; each word's trap conditions: the path's writes are those when none holds
                        (dolist (tp (getf p :traps))
                          (row (format nil "~X does not raise" (first tp)) (list 'b2i (second tp)) 0))
-                       ;; the next pc as wide as DEFCONTROL's :addr-width says the pc is (the VR4300's 32 bits)
-                       (let ((next (getf p :next)) (link (list :reg (funcall num (abi abi-name :link)))))
-                         (if (and (integerp aw) (< aw width))
-                             (row "returns" (list 'wrap aw next) (list 'wrap aw link))
-                             (row "returns" next link)))
+                       ;; the next pc as wide as DEFCONTROL's :addr-width says the pc is (the VR4300's 32 bits); the link
+                       ;; at the entry a return address, which a call writes as an instruction's (aligned to
+                       ;; :insn-bytes: PowerPC's blr goes to LR with its low two bits clear)
+                       (let* ((next (getf p :next))
+                              (ra (if (and (integerp ib) (> ib 1))
+                                      (cons 'and (append conds (list (list '= (list 'logand link (- ib 1)) 0))))
+                                      assume))
+                              (a (if (and (integerp aw) (< aw width)) (list 'wrap aw next) next))
+                              (b (if (and (integerp aw) (< aw width)) (list 'wrap aw link) link)))
+                         (push (list (concatenate 'string pre "returns")
+                                     (prove-same a b :reg-width width :isa isa :assume ra :slots (fn-slots isa a b ra)))
+                               rows))
                        (loop for e in results for r in (abi-results abi-name :int)
                              do (row (format nil "~(~A~)" r) (value (funcall num r)) (fn-meaning-calls (sublis env e))))
                        (dolist (r (cons (abi abi-name :sp) (abi abi-name :callee-saved)))
@@ -1002,9 +1108,24 @@
                                                  (row (format nil "store ~D's value" j) (list 'wrap (first g) (third g))
                                                       (list 'wrap (first g) (fn-meaning-calls (sublis env (third m))))))))))
                        ;; the other places: a flag or a register of another file is the caller's to keep unless the
-                       ;; ABI's :callee-saved-bits names it (as a scratch register is); anything else, no meaning declares
+                       ;; ABI's :callee-saved-bits names it (as a scratch register is); anything else, no meaning declares.
+                       ;; A register of one written by fields or whole (FN-REG-SPAN): its value after them all, in
+                       ;; the bits the ABI keeps (PowerPC's CR2-CR4)
+                       (let ((*fn-isa* isa) (files nil))
+                         (dolist (o (getf p :others))
+                           (let ((f (fn-reg-span (car o))))
+                             (when f (pushnew f files :test #'core::same-name-p))))
+                         (dolist (f (reverse files))
+                           (let ((kept (fn-kept abi-name (list :rf f))) (whole (fn-reg-whole f (getf p :others))))
+                             (when (consp kept)
+                               (dolist (b kept)
+                                 (row (format nil "~S kept" (list :rf f))
+                                      (list 'ldb (list 'byte (second b) (first b)) whole)
+                                      (list 'ldb (list 'byte (second b) (first b)) (list :rf f))))))))
                        (dolist (o (getf p :others))
-                         (let ((kept (fn-kept abi-name (car o))))
+                         (let ((kept (if (let ((*fn-isa* isa)) (fn-reg-span (car o)))
+                                         nil
+                                         (fn-kept abi-name (car o)))))
                            (cond ((null kept))
                                  ;; a place the meaning leaves to the function (:clobbers), by its name
                                  ((and (consp (car o)) (member (car (car o)) '(:slot :rf)) (symbolp (second (car o)))

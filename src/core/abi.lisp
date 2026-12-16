@@ -32,7 +32,8 @@
 ;;;;     :callee-saved (REG...)  what a called function preserves (general registers)
 ;;;;     :callee-saved-bits ((FILE FIRST LAST LSB WIDTH) ...)  what it preserves of other register files:
 ;;;;                             bits LSB .. LSB + WIDTH - 1 of FILE's registers FIRST .. LAST (FILE a DEFREGS
-;;;;                             file of the ISA's state, compared by name; ABI-CALLEE-SAVED-SLOTS)
+;;;;                             file of the ISA's state, compared by name; ABI-CALLEE-SAVED-SLOTS; a file of
+;;;;                             one register, PowerPC's CR, FIRST and LAST 0)
 ;;;;     :reserved ((ROLE REG) ...)  registers the ABI gives a fixed use (:zero :toc :tls :gp :platform :kernel
 ;;;;                             :assembler :veneer): never a value's)
 ;;;;     :host T                 the convention the recompiler's blocks keep on a CPU host of its ISA (the
@@ -152,7 +153,9 @@
   (defun abi-callee-saved-slots (name state)
     "-> ((unit lsb width) ...): the bits of STATE's units (REGS-UNITS) ABI NAME's :callee-saved-bits keep"
     (loop for (file first last lsb width) in (abi name :callee-saved-bits)
-          append (loop for n from first to last collect (list (regs-unit state file n) lsb width))))
+          ;; a file of one register (no :count) has it as register 0 here, as REGS-UNIT's nil
+          for one = (null (rf-count (regs-file state file)))
+          append (loop for n from first to last collect (list (regs-unit state file (if one nil n)) lsb width))))
 
   (defun abi-fixed-regs (name)
     "the registers of ABI NAME that never hold a value a function computes: the stack pointer, the reserved ones,
@@ -356,6 +359,9 @@
   :results (:int ("R3" "R4") :float ("F1"))
   :callee-saved ("R14" "R15" "R16" "R17" "R18" "R19" "R20" "R21" "R22" "R23" "R24" "R25" "R26" "R27" "R28"
                  "R29" "R30" "R31")
+  ;; CR2-CR4 (the CR's bits 12-23, CR0 its top nibble) and F14-F31 (the FPRs; a paired single's ps1 half is
+  ;; no DEFREGS file)
+  :callee-saved-bits ((cr 0 0 12 12) (fpr 14 31 0 64))
   :reserved ((:sda2 "R2") (:sda "R13"))
   :object-model nil)
 
@@ -471,6 +477,9 @@
   :results (:int ("R3") :float ("F1") :vec ("V2"))
   :callee-saved ("R14" "R15" "R16" "R17" "R18" "R19" "R20" "R21" "R22" "R23" "R24" "R25" "R26" "R27" "R28"
                  "R29" "R30" "R31")
+  ;; CR2-CR4 (the CR's bits 12-23, CR0 its top nibble), F14-F31, V20-V31 and VRSAVE ([PPC64ELF] 3.2.1, the
+  ;; registers' roles)
+  :callee-saved-bits ((cr 0 0 12 12) (fpr 14 31 0 64) (vr 20 31 0 128) (vrsave 0 0 0 32))
   :reserved ((:toc "R2") (:tls "R13"))
 ;; Itanium as the PS3's PPU programs have it: 4-byte pointers (the lv2 ABI's 32-bit addresses), and a
 ;; function pointer (a vtable's slot too) the address of an 8-byte OPD, the entry then the TOC, two words
