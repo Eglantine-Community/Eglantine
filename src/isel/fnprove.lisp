@@ -31,10 +31,21 @@
 ;;;; instruction whose writes the state view cannot describe (a raise, an
 ;;;; unaligned store) is taken again with its trap conditions split off
 ;;;; (GUEST-WRITES :traps): its writes are those when none holds, and each
-;;;; condition is a row "does not raise", proved false. Refused, naming the word: a word no instruction decodes; a write
+;;;; condition is a row "does not raise", proved false.
+;;;;
+;;;; Memory. The stores are kept in order. A read of memory is resolved
+;;;; against them, the newest first (FN-RESOLVE): a store of the same form
+;;;; (WMEM-WRITE for WMEM-READ, MEM-WRITE for MEM-READ, the same byte order),
+;;;; the same width and the same address (PROVE-SAME) gives the value read; a
+;;;; store proved apart (the distance between the two addresses, modulo the
+;;;; form's address width, at least the store's bytes and at most the room
+;;;; left by the read's) is passed over; past them all the read is of the
+;;;; memory as it was at the entry. A store that is neither (an address it
+;;;; may or may not share, a narrower read inside a wider store) refuses the
+;;;; read, and so does a loop's stores (their passes are not kept apart). Refused, naming the word: a word no instruction decodes; a write
 ;;;; the description does not give (:unknown) or that may raise; an effect
-;;;; other than a store; a read of memory after a store (memory order is not
-;;;; modelled yet); a call (a jump that writes the link register); a branch
+;;;; other than a store; a read of memory that a store before it may or may
+;;;; not overlap (below); a call (a jump that writes the link register); a branch
 ;;;; back but the one loop's; a branch in a delay slot, or one that may
 ;;;; raise; a write to a register a load still loads (its delay slot), a load
 ;;;; in flight at the return or at the loop's branch back; field arithmetic whose result could be wider than 1023
@@ -74,10 +85,14 @@
 ;;;;     -> (values VERDICT ROWS)
 ;;;;
 ;;;; MEANING is (:args (NAME ...) :results (E ...) [:stores ((BITS A V) ...)]
-;;;; [:loop ...] [:assume (TEST ...)]): each NAME the ABI's next integer
+;;;; [:loop ...] [:assume (TEST ...)] [:frame N]): each NAME the ABI's next integer
 ;;;; argument register's value at the entry, each TEST of :assume a
 ;;;; precondition over them (every row is proved where they hold: an aligned
-;;;; pointer, for a load that raises on an unaligned one), each E the value of the ABI's next integer result register,
+;;;; pointer, for a load that raises on an unaligned one), N the bytes below
+;;;; the entry's stack pointer that are the function's own frame (a store
+;;;; proved to lie there, in its address's view, is a row "in the frame" and
+;;;; is not compared: the memory below the stack pointer is no place the
+;;;; caller has; register saves), each E the value of the ABI's next integer result register,
 ;;;; written in core's vocabulary (memory read in the guest's own form, its
 ;;;; address as the description computes it). ROWS are (WHAT RESULT) for each
 ;;;; check, by PROVE-SAME (prove.lisp), on each path under its conditions
@@ -86,7 +101,7 @@
 ;;;; next pc is the link register's value at the entry (the function returns);
 ;;;; each result is its meaning; the stack pointer and every callee-saved
 ;;;; register written hold their entry value; the stores outside the loop are
-;;;; the meaning's, one for one; a flag or a register of another file written
+;;;; the meaning's, one for one, but for the function's own frame; a flag or a register of another file written
 ;;;; is the caller's to keep (as a scratch register is) unless the ABI's
 ;;;; :callee-saved-bits names it, whose bits then hold their entry value; no
 ;;;; other place is written. VERDICT is :proved when every row is, else the
@@ -233,12 +248,60 @@
               (remove nil (mapcar (lambda (p) (fn-place-slot isa p))
                                   (list (getf c :taken) (getf ds :flag) (getf ds :taken) (getf ld :copy)))))))
 
-  (defun fn-step (isa w pc regs others stores &key decode)
+  (defun fn-addr-view (addr bits)
+    "ADDR, an address the description computed, as (values width sum): its view's low WIDTH bits (an outer
+     (ldb (byte w 0) sum) or (wrap w sum)) and the sum inside; else BITS, the memory form's, and ADDR"
+    (cond ((and (consp addr) (symbolp (car addr)) (string= (symbol-name (car addr)) "LDB")
+                (consp (second addr)) (eq (car (second addr)) 'byte) (integerp (second (second addr)))
+                (eql (third (second addr)) 0))
+           (values (second (second addr)) (third addr)))
+          ((and (consp addr) (eq (car addr) 'wrap) (integerp (second addr)))
+           (values (second addr) (third addr)))
+          (t (values bits addr))))
+
+  (defun fn-apart (a an b bn bits isa width)
+    "are the AN bytes at A and the BN bytes at B apart in a memory of BITS-bit addresses, for every value
+     (PROVE-SAME)? their distance from B to A, modulo 2^BITS, is at least BN and at most 2^BITS - AN"
+    (let* ((d (list 'wrap bits (list '- a b)))
+           (test (list 'and (list '>= d bn) (list '<= d (- (ash 1 bits) an)))))
+      (eq (first (prove-same (list 'b2i test) 1 :reg-width width :isa isa :slots (fn-slots isa a b)))
+          :proved)))
+
+  (defun fn-resolve (x stores isa width)
+    "X with each read of memory resolved against the STORES before it (oldest first; :LOOP a loop's stores):
+     the newest store of the same form, width and address (proved) gives the value read; one proved apart
+     is passed over; a read reaches the memory as it was at the entry past them all -> (values x why), WHY
+     when a store is neither (or a loop's)"
+    (labels ((walk (x)
+               (if (or (atom x) (eq (car x) 'quote))
+                   x
+                   (let ((y (cons (car x) (mapcar #'walk (cdr x)))))
+                     (if (fn-mem-read-p y) (read y) y))))
+             (read (r)
+               (let* ((rname (symbol-name (car r))) (n (second r)) (a (third r)) (order (fourth r))
+                      (wname (if (string= rname "WMEM-READ") "WMEM-WRITE" "MEM-WRITE"))
+                      (bits (if (string= rname "WMEM-READ") 64 32)))
+                 (dolist (s (reverse stores) r)
+                   (when (eq s :loop)
+                     (return-from fn-resolve
+                       (values nil (format nil "a read of ~D bits at ~S after a loop that stores (memory order across passes is not modelled yet)" n a))))
+                   (destructuring-bind (sb sa sv sname sorder) s
+                     (cond ((and (string= sname wname) (equal sorder order) (eql sb n) (integerp n)
+                                 (eq (first (prove-same a sa :reg-width width :isa isa :slots (fn-slots isa a sa))) :proved))
+                            (return-from read sv))
+                           ((and (integerp n) (integerp sb) (fn-apart a (floor n 8) sa (floor sb 8) bits isa width)))
+                           (t (return-from fn-resolve
+                                (values nil (format nil "a read of ~D bits at ~S after a store of ~D bits at ~S, neither the same place nor apart (proved): not yet"
+                                                    n a sb sa))))))))))
+      (values (walk x) nil)))
+
+  (defun fn-step (isa w pc regs others stores &key decode (width 64))
     "the instruction W at PC of ISA run on REGS and OTHERS (alists: register number or place -> value), after the
      STORES so far -> (values regs others new-stores next why nnext load traps): NEXT the next pc it writes (nil:
      none), WHY a refusal naming the word, NNEXT the delayed next pc (a branch with a delay slot), LOAD
      (register . value) a load whose value lands after the next instruction, TRAPS the conditions under which
-     it raises (GUEST-WRITES with :traps: the writes are those when none holds)"
+     it raises (GUEST-WRITES with :traps: the writes are those when none holds). Each read of memory is
+     resolved against STORES (FN-RESOLVE), WIDTH the registers' for its proofs"
     (let* ((control (find-control isa nil))
            (bytes (or (getf control :insn-bytes) 4))
            (gpr (find :gpr (core::find-regs isa nil) :key #'core::rf-role))
@@ -272,18 +335,22 @@
                                 (return-from fn-step
                                   (values nil nil nil nil
                                           (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) *fn-fold-refused*))))
-                              (simp v))))
+                              (multiple-value-bind (r why) (fn-resolve (simp v) stores isa width)
+                                (when why
+                                  (return-from fn-step
+                                    (values nil nil nil nil (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) why))))
+                                r))))
               (dolist (x ws)
                 (when (eq (cdr x) :unknown)
                   (why (format nil "its write of ~S is not described" (car x))))
-                (when (and stores (fn-reads-memory-p (cdr x)))
-                  (why "a read of memory after a store (memory order is not modelled yet)")))
+                )
               ;; latest first: a place written twice keeps its latest write; the stores in order
               (dolist (x ws)
                 (let ((key (car x)))
                   (cond ((fn-store-p key)
                          (let ((s (cdr x)))
-                           (push (list (second s) (sub (third s)) (sub (fourth s))) new-stores)))
+                           (push (list (second s) (sub (third s)) (sub (fourth s)) (symbol-name (first s)) (fifth s))
+                                 new-stores)))
                         ((and (consp key) (eq (car key) :effect))
                          (why (format nil "an effect, ~(~A~), other than a store: a call no DEFCALL declares the effects of"
                                       (second key))))
@@ -407,7 +474,7 @@
                    ;; as it was -> (values regs others new-stores next nnext load traps called)
                    (let ((pc (+ org (* k bytes))))
                      (multiple-value-bind (r o st next why nnext load traps) (fn-step isa (nth k words) pc regs others stores
-                                                                                      :decode decode)
+                                                                                      :decode decode :width width)
                        (when why (return-from fn-walk (values nil why)))
                        (let ((called (not (eq (assoc lr r) (assoc lr regs)))))
                          (when pl
@@ -523,16 +590,16 @@
                                  (append conds (list (at-k (getf loop-spec :exit) pass)))
                                  (reverse rows)
                                  st2))))))
-          ;; a path: index, registers, other places, stores, conditions, the loop's rows, steps, STORED (its loop
-          ;; stored: a read after it is a read after a store), PL (a load in flight), PB (a branch taking effect
-          ;; after this word, its delay slot: (control . called)), TRAPS ((pc test) ...)
+          ;; a path: index, registers, other places, stores (in order, :LOOP where a loop stored), conditions, the
+          ;; loop's rows, steps, PL (a load in flight), PB (a branch taking effect after this word, its delay
+          ;; slot: (control . called)), TRAPS ((pc test) ...)
           (let ((todo (list (list :k 0 :regs nil :others nil :stores nil :conds nil :rows nil :steps 0
-                                  :stored nil :pl nil :pb nil :traps nil))))
+                                  :pl nil :pb nil :traps nil))))
             (loop while todo
                   do (let* ((p (pop todo))
                             (k (getf p :k)) (regs (getf p :regs)) (others (getf p :others)) (stores (getf p :stores))
                             (conds (getf p :conds)) (rows (getf p :rows)) (steps (getf p :steps))
-                            (stored (getf p :stored)) (pl (getf p :pl)) (pb (getf p :pb)) (traps (getf p :traps)))
+                            (pl (getf p :pl)) (pb (getf p :pb)) (traps (getf p :traps)))
                        (loop
                          (when (>= steps max) (return-from fn-walk (values nil (format nil "no return in ~D steps" max))))
                          (when (or (< k 0) (>= k n))
@@ -542,12 +609,13 @@
                                (when (or pl pb)
                                  (return-from fn-walk (values nil "a load or a branch in flight at the loop's header: not yet")))
                                (multiple-value-bind (r o c lrows lst) (run-loop regs others stores conds)
-                                 (when lst (setq stored t))
+                                 ;; the loop's stores, in their place: a read after them is refused
+                                 (when lst (setq stores (append stores (list :loop))))
                                  (setq regs r others o conds c rows (append rows lrows)
                                        k (+ back (if delayed 2 1)) steps (+ steps 1))))
                              (let ((pc (+ org (* k bytes))))
                                (multiple-value-bind (r o st next nnext load tr called)
-                                   (exec k regs others (if stored (cons :loop stores) stores) pl)
+                                   (exec k regs others stores pl)
                                  (setq regs r others o stores (append stores st) steps (+ steps 1)
                                        pl load traps (append traps tr))
                                  (let ((c nil))
@@ -579,7 +647,7 @@
                                               (return-from fn-walk (values nil (format nil "more than ~D paths" paths-max))))
                                             (push (list :k (index (fourth c)) :regs regs :others others :stores stores
                                                         :conds (append conds (list (list 'not (second c)))) :rows rows
-                                                        :steps steps :stored stored :pl pl :pb nil :traps traps)
+                                                        :steps steps :pl pl :pb nil :traps traps)
                                                   todo)
                                             (setq conds (append conds (list (second c))) k (index (third c))))
                                            (:leave
@@ -615,7 +683,7 @@
             ((cdr paths) (values nil (format nil "~D paths (it branches): FN-PROVE takes them" (length paths))))
             (t (let ((p (first paths)))
                  (values (list :regs (sort (copy-list (getf p :regs)) #'< :key #'car) :others (getf p :others)
-                               :stores (getf p :stores) :next (getf p :next))
+                               :stores (remove :loop (getf p :stores)) :next (getf p :next))
                          nil))))))
 
   (defun fn-prove (isa abi-name words meaning &key decode (org 0))
@@ -664,7 +732,21 @@
                          (let ((n (funcall num r)))
                            (when (assoc n regs)
                              (row (format nil "~(~A~) kept" r) (value n) (list :reg n)))))
-                       (let ((got (getf p :stores)) (want (getf meaning :stores)))
+                       ;; the function's own frame (:frame N): a store whose bytes lie in the N below the entry's stack
+                       ;; pointer, in its address's view (FN-ADDR-VIEW), is no place the caller has
+                       (let ((got nil) (want (getf meaning :stores)) (frame (getf meaning :frame))
+                             (sp (list :reg (funcall num (abi abi-name :sp)))))
+                         (loop for g in (remove :loop (getf p :stores)) for j from 0
+                               do (if (and frame (integerp (first g)))
+                                      (multiple-value-bind (w e) (fn-addr-view (second g) (if (string= (fourth g) "WMEM-WRITE") 64 32))
+                                        (let* ((d (list 'wrap w (list '- sp e)))
+                                               (in (list 'b2i (list 'and (list '>= d (floor (first g) 8)) (list '<= d frame))))
+                                               (r (prove-same in 1 :reg-width width :isa isa :assume assume
+                                                                   :slots (fn-slots isa in assume))))
+                                          (push (list (format nil "~Astore ~D in the frame" pre j) r) rows)
+                                          (unless (eq (first r) :proved) (push g got))))
+                                      (push g got)))
+                         (setq got (reverse got))
                          (if (/= (length got) (length want))
                              (fail "stores" (format nil "~D stores, the meaning has ~D" (length got) (length want)))
                              (loop for g in got for m in want for j from 0

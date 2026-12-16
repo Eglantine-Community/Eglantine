@@ -41,7 +41,38 @@ eq2: cmp x0, x1; cset x0, eq; ret
     returns: (:proved)
     x0: (:proved)
 storeload: str x1, [x0]; ldr x0, [x2]; ret
-  (:refused "f9400040 at 1004 (ldr-64-uimm): a read of memory after a store (memory order is not modelled yet)")
+  (:refused "f9400040 at 1004 (ldr-64-uimm): a read of 64 bits at (wrap 39 (:reg 2)) after a store of 64 bits at (wrap 39 (:reg 0)), neither the same place nor apart (proved): not yet")
+save: stp x19, x20, [sp, #-16]!; mov x19, x0; add x20, x1, x19; add x0, x19, x20; ldp x19, x20, [sp], #16; ret
+  (:proved)
+    returns: (:proved)
+    x0: (:proved)
+    sp kept: (:proved)
+    x19 kept: (:proved)
+    x20 kept: (:proved)
+    store 0 in the frame: (:proved)
+    store 1 in the frame: (:proved)
+save with no :frame
+  (:refuted "stores" "2 stores, the meaning has 0")
+    returns: (:proved)
+    x0: (:proved)
+    sp kept: (:proved)
+    x19 kept: (:proved)
+    x20 kept: (:proved)
+    stores: (:refuted "2 stores, the meaning has 0")
+fwd: str x1, [x0]; ldr x0, [x0]; ret
+  (:proved)
+    returns: (:proved)
+    x0: (:proved)
+    store 0's address: (:proved)
+    store 0's value: (:proved)
+apart: str x1, [x0]; ldr x0, [x0, #8]; ret
+  (:proved)
+    returns: (:proved)
+    x0: (:proved)
+    store 0's address: (:proved)
+    store 0's value: (:proved)
+partial: str x1, [x0]; ldr w0, [x0, #4]; ret
+  (:refused "b9400400 at 1004 (ldr-32-uimm): a read of 32 bits at (wrap 39 (+ (:reg 0) 4)) after a store of 64 bits at (wrap 39 (:reg 0)), neither the same place nor apart (proved): not yet")
 branch as what it does: cbz x0, 1f; add x0, x0, #1; 1: ret
   (:proved)
     path 1: returns: (:proved)
@@ -99,7 +130,7 @@ memset declared to stop one pass late
 memset declared without x2
   (:refused "(:reg 2) carries a value from one pass to the next; the loop's :at does not name it")
 fill, then a read: cbz x2, 2f; 1: strb w1, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ldrb w0, [x3]; ret
-  (:refused "39400060 at 1010 (ldrb-uimm): a read of memory after a store (memory order is not modelled yet)")
+  (:refused "39400060 at 1010 (ldrb-uimm): a read of 8 bits at (wrap 39 (:reg 3)) after a loop that stores (memory order across passes is not modelled yet)")
 memcpy: cbz x2, 2f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret
   (:refused "a loop that reads and stores memory (each pass's reads apart from the earlier passes' stores): not yet")
 fn-fold (ash 1 1022): computed, 1023 bits

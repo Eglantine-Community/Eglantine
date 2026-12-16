@@ -6,7 +6,11 @@
 ;;;; line: an add, a scaled sum through x8 and a shift the description gives as UBFM, a 32-bit multiply, a word
 ;;;; copy (a load and a store), a SUBS and a CMP whose flags a CSET reads (AAPCS64 keeps no flag) are proved; a
 ;;;; subtract declared as an add, and a function that changes the callee-saved x19, are refuted with their
-;;;; counterexamples; a call and a read after a store are refused. Branches: a CBZ is two paths, refuted against
+;;;; counterexamples; a call, and a read after a store at an address it may or may not share, are refused.
+;;;; Memory: x19 and x20 saved with STP below the stack pointer and loaded back with LDP are kept (each load
+;;;; takes its store's value), the two stores in the function's :frame 16; with no :frame they are stores the
+;;;; meaning lacks (refuted); a load at a store's address takes its value, one 8 bytes past it the memory as
+;;;; it was; a 4-byte load inside the 8-byte store is refused. Branches: a CBZ is two paths, refuted against
 ;;;; "a + 1" (x0 = 0) and proved against what it does. Loops, by induction on the passes: a byte fill behind its
 ;;;; CBZ guard, n passes exactly (:passes, so it ends), and a string's length are proved; the fill declared
 ;;;; to run n + 1 passes is refuted (its exit is at pass n - 1), one whose :passes names k is refused (N
@@ -47,6 +51,18 @@
      (:args (a b) :results ((if (= a b) 1 0))))
     ("storeload: str x1, [x0]; ldr x0, [x2]; ret" (#xf9000001 #xf9400040 #xd65f03c0)
      (:args (p v q) :results ((wmem-read 64 ,(fpa 'q))) :stores ((64 ,(fpa 'p) v))))
+    ;; memory read after stores, and register saves in the frame
+    ("save: stp x19, x20, [sp, #-16]!; mov x19, x0; add x20, x1, x19; add x0, x19, x20; ldp x19, x20, [sp], #16; ret"
+     (#xa9bf53f3 #xaa0003f3 #x8b130034 #x8b140260 #xa8c153f3 #xd65f03c0)
+     (:args (a b) :frame 16 :results ((wrap 64 (+ a (+ b a))))))
+    ("save with no :frame" (#xa9bf53f3 #xaa0003f3 #x8b130034 #x8b140260 #xa8c153f3 #xd65f03c0)
+     (:args (a b) :results ((wrap 64 (+ a (+ b a))))))
+    ("fwd: str x1, [x0]; ldr x0, [x0]; ret" (#xf9000001 #xf9400000 #xd65f03c0)
+     (:args (p v) :results (v) :stores ((64 ,(fpa 'p) v))))
+    ("apart: str x1, [x0]; ldr x0, [x0, #8]; ret" (#xf9000001 #xf9400400 #xd65f03c0)
+     (:args (p v) :results ((wmem-read 64 ,(fpa '(+ p 8)))) :stores ((64 ,(fpa 'p) v))))
+    ("partial: str x1, [x0]; ldr w0, [x0, #4]; ret" (#xf9000001 #xb9400400 #xd65f03c0)
+     (:args (p v) :results (0) :stores ((64 ,(fpa 'p) v))))
     ("branch as what it does: cbz x0, 1f; add x0, x0, #1; 1: ret" (#xb4000040 #x91000400 #xd65f03c0)
      (:args (a) :results ((if (= a 0) 0 (wrap 64 (+ a 1))))))
     ;; loops, by induction on the passes done (K)
