@@ -1820,7 +1820,10 @@ guest's `define-rec-guest` (`define-rec-guest-devirt GUEST FOLD RTTI`), and the 
 in its first pass. A block whose last instruction is an indirect branch through a slot the fold decided, written
 natively, ends in two exits: the guest's npc compared with the target; where they are equal, pc the target and a
 link through a cell of the exit's own, which names only the block there (no key test, one way); where not, the
-block's plain exit (pc = npc, its own cells). The compare is of the word the branch goes to, the slot's: exact for
+block's plain exit (pc = npc, its own cells). That cell is given out the first time since the last drop, the run
+loop fills it only with the block at the pc the exit left (`rec-link-pending`), and until the next drop no block
+that takes a cell again (the cells' count wrapped) goes in (`block.lisp`'s `rec-full-cause` 4: every block is
+dropped, cells from 0); code that goes drops every block, the exit's with it. The compare is of the word the branch goes to, the slot's: exact for
 each decision with nothing loaded again (the vptr's register is most often the slot's by then), and kept for a
 proven decision too. Both exits count the block's instructions and take its cost from the budget as the plain end
 does (`rec-emit-end`, in JIT and ahead of time). The host's emitter prices the two by its cost model

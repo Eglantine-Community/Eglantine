@@ -215,9 +215,14 @@
 ;;; the fold decided (RTTI-devirt's 1 to 3, the target in RTTI-target), written natively (it wrote npc), ends in
 ;;; two exits: npc compared with the target, the direct exit where they are equal (pc the target, linked through
 ;;; a cell of its own, which names only the block there: no key test), the block's plain exit where not (pc =
-;;; npc, its own cells). The compare is of the word the branch goes to, the slot's: exact for each decision with
-;;; nothing loaded again (the vptr's register is most often the slot's by then), and kept for a decision the fold
-;;; proved, as one compare keeps the exit exact whatever the fold's facts missed. Both exits count the block's
+;;; npc, its own cells). That cell is pc-unique: it is given out the first time since the last drop (*rec-cells*
+;;; below +code-links+), no block that takes a cell again goes in until the next drop (*rec-cells-once*,
+;;; block.lisp's rec-full-cause 4: every block is dropped and cells start from 0), and the run loop fills it only
+;;; with the block at the pc the exit left (rec-link-pending: the pending pc and generation); a drop of every block
+;;; (code gone, the region or the table full) takes the exit's block with it, and the new block at the pc is
+;;; translated with a new cell. The compare is of the word the branch goes to, the slot's: exact for each decision
+;;; with nothing loaded again (the vptr's register is most often the slot's by then), and kept for a decision the
+;;; fold proved, as one compare keeps the exit exact whatever the fold's facts missed. Both exits count the block's
 ;;; instructions and take its cost from the budget as the plain end does (rec-emit-end, in JIT and ahead of time
 ;;; alike). The host's emitter prices the two exits by its cost model (REC-EXIT-PC-UNITS, emitx86.lisp's): on a
 ;;; host with no price, or whose guarded exit does not cost less than its plain one, the translator keeps the
@@ -281,6 +286,8 @@
                 (rec-flush-dirty)
                 (let ((other (rec-emit-pc-guard target)) (plain *rec-cell-now*))
                   (declare (type u32 other plain))
+                  ;; its cell, given out once, takes no key test: no cell is given out again until the next drop
+                  (unless (or (= cell 0) (= cell +code-full+)) (setq *rec-cells-once* 1))
                   (setq *rec-npc-set* 0 *rec-cell-now* cell *rec-link-known* 1)
                   (rec-emit-end target n t)
                   (setq *rec-npc-set* 1 *rec-cell-now* plain *rec-link-known* 0
@@ -380,7 +387,7 @@
                             ;; written natively
                             ,@(when dv-exit
                                 `((when (and (/= dvk 0) (= dvw 1) (> n 0) (logbitp (- n 1) mask) (= *rec-npc-set* 1)
-                                             (= *rec-aot-frame* 0) (rec-room-p))
+                                             (= *rec-aot-frame* 0) (rec-room-p) (< *rec-cells* +code-links+))
                                     (,dv-exit dvt n (if (and (= *rec-chain* 1) (/= cell +code-full+)) (rec-new-cell) cell)))))
                             (rec-emit-end ,(funcall at 'n) n nil)
                             (rec-commit-block pc n entry mask cell first-hook)))))))))

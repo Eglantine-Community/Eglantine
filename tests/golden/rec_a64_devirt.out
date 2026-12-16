@@ -4,4 +4,7 @@ the same object, its vptr Derived's: the plain exit, x0 5; first block then the 
 the same object, Leaf's again: the direct exit, x0 7; first block then the rest same, whole same linked, one at a time same
 an object not known, a Leaf, slot 1: the direct exit, x0 2; first block then the rest same, whole same linked, one at a time same
 an object not known, another vtable's slot 1: the plain exit, x0 8; first block then the rest same, whole same linked, one at a time same
-guarded exits written 6; branches through a slot 8: none 2, direct 1, guarded on the vptr 1, guarded on the slot 4
+the target's code gone, other code there: the direct exit, x0 77; first block then the rest same, whole same linked, one at a time same
+a constructor's vptr, the link cells taken again: the direct exit, x0 2; first block then the rest same, whole same linked, one at a time same
+every block dropped for the link cells 1, link cells given out since then 22
+guarded exits written 11; branches through a slot 16: none 4, direct 3, guarded on the vptr 2, guarded on the slot 7

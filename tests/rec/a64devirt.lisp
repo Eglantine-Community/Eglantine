@@ -6,7 +6,10 @@
 ;; (guarded on the slot). Each runs with the vtable the fold proved and, the block kept, with another vtable word
 ;; where one may be given: its first block alone (which of its two exits it left by: the direct one, through its
 ;; own cell, or the plain one, through the block's), then the rest; whole again, through the cells the first run
-;; filled; one instruction at a time; each against the interpreter from the same state.
+;; filled; one instruction at a time; each against the interpreter from the same state. Then the direct exit's cell
+;; (guest.lisp, "the guarded call": pc-unique): the target's code gone and other code there (every block dropped, a
+;; new block at the target, the exit's cell a new one), and a cell given out again while a direct exit lives (the
+;; block that took it does not go in: every block dropped, cells from 0 again).
 (in-package :rec)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -91,6 +94,8 @@
     `(progn
        (defconstant +vc-der-vt+ ,(nth 1 aps) "Derived's vtable")
        (defconstant +vc-leaf-vt+ ,(nth 2 aps) "Leaf's vtable")
+       (defconstant +vc-leaf-bar+ ,(vc-fn :leaf-bar) "Leaf's bar, slot 2 of its vtable")
+       (defconstant +vc-new-movz+ ,(vc-word 'isa.a64::movz-64 :rd 0 :imm16 77 :hw 0) "other code for Leaf's bar")
        (declaim (type (simple-array u8 (16384)) *vc-image*))
        (defparameter *vc-image* (make-array 16384 :element-type '(unsigned-byte 8)
                                                   :initial-contents ',(coerce img 'list))))))
@@ -178,6 +183,17 @@
   (vc-phase "the same object, Leaf's again" #x100840 0 5)
   (vc-phase "an object not known, a Leaf, slot 1" #x100880 #x103820 3)
   (vc-phase "an object not known, another vtable's slot 1" #x100880 #x103830 3)
+  ;; the target's code gone (as Horizon's OS-CODE-GONE says) and other code there: every block dropped
+  (host-wmem-write32 +vc-leaf-bar+ +vc-new-movz+)
+  (os.horizon.kernel::os-code-gone +vc-leaf-bar+ 8)
+  (rec-drop-stale)
+  (vc-phase "the target's code gone, other code there" #x100840 0 5)
+  ;; the link cells' count at its end, a direct exit living (the one above): the next block's cells are given
+  ;; out again, so it does not go in, every block is dropped, and it goes in again with cells from 0
+  (setq *rec-cells* (- +code-links+ 1))
+  (vc-phase "a constructor's vptr, the link cells taken again" #x100800 #x103800 6)
+  (host-write-string "every block dropped for the link cells ") (host-write-udec *rec-resets-cells*)
+  (host-write-string ", link cells given out since then ") (host-write-udec *rec-cells*) (host-newline)
   (host-write-string "guarded exits written ") (host-write-udec *rec-devirt-exits*)
   (host-write-string "; branches through a slot ") (host-write-udec (aref dvf-counts 0))
   (host-write-string ": none ") (host-write-udec (aref dvf-counts 1))

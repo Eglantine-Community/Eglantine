@@ -119,6 +119,11 @@
 
 (defparameter *rec-held* 0 "blocks in the table")
 (defparameter *rec-cells* 0 "link cells given out since the last drop")
+(declaim (type u8 *rec-cells-once*))
+(defparameter *rec-cells-once* 0
+  "1: an exit written since the last drop links through a cell with no key test (guest.lisp's guarded call), which
+   names only the block at its pc as long as no other exit takes it: until the next drop no block that took a cell
+   again (*rec-cells* past +code-links+, its count wrapped) goes in (rec-full-cause 4)")
 (defparameter *rec-gen* 0 "drops so far")
 (defparameter *rec-unlinks-due* 0 "1: rec-drop dropped a block since the cells were last checked")
 (defparameter *rec-unlinked* 0 "cells emptied because the block they named was dropped (rec-unlink-dropped)")
@@ -152,13 +157,15 @@
 
 ;; why the region was emptied, the numbers at the last time of each cause (the run's summary)
 (declaim (type u32 *rec-region-limit* *rec-reset-used* *rec-reset-held*)
-         (type u64 *rec-resets-region* *rec-resets-table* *rec-resets-local*))
+         (type u64 *rec-resets-region* *rec-resets-table* *rec-resets-local* *rec-resets-cells*))
 (defparameter *rec-region-limit* +code-size+
   "bytes of the code region the blocks may take: a reset comes when the next block would pass them (one
    block always goes in after a reset, whatever the limit)")
 (defparameter *rec-resets-region* 0 "resets because a block did not fit in the region")
 (defparameter *rec-resets-table* 0 "resets because the table was half full")
 (defparameter *rec-resets-local* 0 "resets because a local code table was full (lcode.lisp)")
+(defparameter *rec-resets-cells* 0
+  "resets because a block took a link cell again while an exit with no key test lived (*rec-cells-once*)")
 (defparameter *rec-reset-used* 0 "the region's bytes in use at the last reset for the region")
 (defparameter *rec-reset-held* 0 "the table's blocks at the last reset for the table")
 
@@ -205,7 +212,7 @@
    or looking up one)"
   (dotimes (k 2) (setf (aref *rec-used-by* k) 0))
   (dotimes (i +rec-slots+) (setf (aref *rec-tag* i) 0))
-  (setq *rec-held* 0 *rec-cells* 0 *rec-gen* (wrap 32 (+ *rec-gen* 1)))
+  (setq *rec-held* 0 *rec-cells* 0 *rec-cells-once* 0 *rec-gen* (wrap 32 (+ *rec-gen* 1)))
   (host-code-reset)
   (rec-reset-others)
   nil)
@@ -274,10 +281,12 @@
   "why a block of LEN bytes cannot go in now: 0 it can, 1 the region (its
    blocks would pass *rec-region-limit*, or the region's size; an empty
    region takes any block), 2 the table, 3 the local code table (LOCAL 1: it
-   is full)"
+   is full), 4 the link cells: a cell given out again while an exit with no
+   key test lives (*rec-cells-once*)"
   (declare (type u32 len) (type u8 local))
   (cond ((and (> (host-code-used) 0) (> (+ (host-code-used) len) (min *rec-region-limit* +code-size+))) 1)
         ((>= *rec-held* +rec-held-max+) 2)
+        ((and (= *rec-cells-once* 1) (> *rec-cells* +code-links+)) 4)
         ((= local 1) 3)
         (t 0)))
 
@@ -286,6 +295,7 @@
   (declare (type u8 cause))
   (cond ((= cause 1) (setq *rec-resets-region* (+ *rec-resets-region* 1) *rec-reset-used* (host-code-used)))
         ((= cause 2) (setq *rec-resets-table* (+ *rec-resets-table* 1) *rec-reset-held* *rec-held*))
+        ((= cause 4) (setq *rec-resets-cells* (+ *rec-resets-cells* 1)))
         (t (setq *rec-resets-local* (+ *rec-resets-local* 1))))
   (setq *rec-resets* (+ *rec-resets* 1))
   (rec-reset))
@@ -301,7 +311,10 @@
     (host-write-string "), table full ") (host-write-udec *rec-resets-table*)
     (host-write-string " (") (host-write-udec *rec-reset-held*) (host-write-string " blocks of ")
     (host-write-udec +rec-held-max+) (host-write-string "), a local code table full ")
-    (host-write-udec *rec-resets-local*) (host-newline))
+    (host-write-udec *rec-resets-local*)
+    (unless (= *rec-resets-cells* 0)
+      (host-write-string ", link cells taken again ") (host-write-udec *rec-resets-cells*))
+    (host-newline))
   (host-write-string "run: code cache at the end: region ") (host-write-udec (floor (host-code-used) 1024))
   (host-write-string " KiB used of ") (host-write-udec (floor (min *rec-region-limit* +code-size+) 1024))
   (host-write-string " (blocks found by address ") (host-write-udec (floor (aref *rec-used-by* +rec-by-address+) 1024))
