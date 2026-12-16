@@ -29,12 +29,7 @@
     (error "~A: translation failed with why=~D pc=~D op=~D"
            name (sm86spv-why x) (sm86spv-fail-pc x) (sm86spv-fail-op x)))
   (when (boundp '*usseval-dir*)
-    (let ((dir (symbol-value '*usseval-dir*)))
-      (with-open-file (f (format nil "~A/~A.spv" dir name)
-                         :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
-        (dotimes (i m)
-          (let ((w (aref (sm86spv-words x) i)))
-            (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) w) f))))))))
+    (file-out-words (format nil "~A.spv" name) (loop for i below m collect (aref (sm86spv-words x) i)))))
 
 (let ((x (make-sm86spv-xl)))
   ;; 1. Compute harness: combined modifiers, int/float/transcendental/f2i, lepc, flow

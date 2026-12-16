@@ -5,7 +5,8 @@
 ;;;; typical operands: temporaries, inputs, constants, a swizzle, a
 ;;;; condition), modules for control flow, half registers, precisions,
 ;;;; textures of every kind, and GTA SA's programs, into *RSXVAL-DIR*;
-;;;; rsxval.cmake runs spirv-val on each. Prints each module's size and the
+;;;; rsxval.cmake runs spirv-val on each: the modules are printed, and the
+;;;; script writes them there (fileout.lisp). Prints each module's size and the
 ;;;; instructions it could not translate.
 
 (in-package :isel)
@@ -15,9 +16,7 @@
 
 (defun write-module (name)
   (let ((n (rss-count *rs*)))
-    (with-open-file (f (format nil "~A/~A.spv" *rsxval-dir* name) :direction :output
-                                                                   :element-type '(unsigned-byte 8) :if-exists :supersede)
-      (dotimes (i n) (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) (aref (rss-words *rs*) i)) f))))
+    (file-out-words (format nil "~A.spv" name) (loop for i below n collect (aref (rss-words *rs*) i)))
     (incf *modules*)
     (format t "~A ~D words~:[~; (~D not translated)~]~%" name n (> (rss-failures *rs*) 0) (rss-failures *rs*))))
 

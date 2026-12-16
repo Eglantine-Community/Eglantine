@@ -8,14 +8,18 @@ if(CTIL_OPTS)
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 file(MAKE_DIRECTORY ${OUT})
-file(WRITE ${OUT}/out-ctil.lisp "(setf (symbol-value (quote isel::*dxilspv-out*)) \"${OUT}/dxilspv-ctil.spv\")\n")
+# the run prints the file (fileout.lisp, loaded before the test's file), which this writes in OUT
+# (xspe_files_from_out): ctil's run cache keeps such a run
+file(WRITE ${OUT}/out-ctil.lisp "(setf (symbol-value (quote isel::*dxilspv-out*)) \"dxilspv-ctil.spv\")\n")
 file(REMOVE ${OUT}/dxilspv-ctil.spv)
 list(POP_BACK INPUT test)
-execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${OUT}/out-ctil.lisp ${test}
-    OUTPUT_QUIET ERROR_VARIABLE err RESULT_VARIABLE rc)
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${CMAKE_CURRENT_LIST_DIR}/fileout.lisp
+        ${OUT}/out-ctil.lisp ${test}
+    OUTPUT_FILE ${OUT}/ctil.out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil failed (${rc}): ${err}")
 endif()
+xspe_files_from_out(${OUT}/ctil.out ${OUT})
 if(ACCEPT)
     file(COPY_FILE ${OUT}/dxilspv-ctil.spv ${EXPECTED})
     message("accepted ${EXPECTED}")

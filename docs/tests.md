@@ -166,6 +166,10 @@ the last one gave, a compilation of the same bytes takes its object.
   its C with `xspe_cc_build` (each source compiled alone, which ccache can keep, then linked), and takes ctil's
   lines about the cache out of a stderr it compares (`xspe_runcache_quiet`). `tests/lowcmp.cmake` compiles in one
   command yet: a part's key holds the headers that command opened (`-H`).
+* ctil keeps no run whose Lisp opens a file for writing. A test whose evaluation makes files (the SPIR-V
+  modules of `tests/isel/usseval.cmake` and `rsxgpu.cmake`, the containers of the `*val.cmake` scripts) prints
+  them instead (`tests/isel/fileout.lisp`: a line `#xspe-file NAME HEX` each), and its script writes them
+  (`xspe_files_from_out`, `tests/fileout.c`), so the run is kept and the next one takes the same bytes.
 * A test that runs ctil without the cache on purpose (it tests a cache, a profile or ctil's command line) gives
   `-DRUN_CACHE=OFF`.
 

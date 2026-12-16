@@ -1,7 +1,7 @@
 ;;;; rsxgpu.lisp - differential GPU tests: RSX programs through the reference interpreters and through SPIR-V (isel_rsxspv_gpu).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Writes into *RSXGPU-DIR* pseudo-random straight-line vertex and
+;;;; Prints, for rsxgpu.cmake to write (tests/isel/fileout.lisp), pseudo-random straight-line vertex and
 ;;;; fragment programs and structured fragment programs, each translated in
 ;;;; the harness mode (a compute shader on a storage buffer, set 2), with 64
 ;;;; invocations' inputs and what the reference interpreters (VP-RUN,
@@ -30,9 +30,7 @@
 
 (defun write-words (name ext words)
   "WORDS (a list or vector of u32) as little-endian bytes"
-  (with-open-file (f (format nil "~A/~A.~A" *rsxgpu-dir* name ext) :direction :output
-                                                                    :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (map nil (lambda (w) (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) w) f))) words)))
+  (file-out-words (format nil "~A.~A" name ext) words))
 
 (defun vec4-words (v) (loop for k below 4 collect (vec4-ref v k)))
 
@@ -140,12 +138,13 @@
   (let ((address #x30000) (inputs nil) (outputs nil) (skips nil))
     (loop for w in (isa.rsx::fp-memory-words slots) for a from address by 4 do (mem-write 32 a w))
     (write-words name "fp" (isa.rsx::fp-memory-words slots))
-    (with-open-file (f (format nil "~A/~A.txt" *rsxgpu-dir* name) :direction :output :if-exists :supersede)
-      (let ((s 0))
-        (loop (let ((insn (isa.rsx:fp-fetch address s)))
-                (format f "~2D ~A~%" s (isa.rsx::fp-disassemble insn))
-                (setq s (+ s 1 (isa.rsx:fp-has-constant insn)))
-                (when (logbitp 96 insn) (return))))))
+    (file-out-text (format nil "~A.txt" name)
+                   (with-output-to-string (f)
+                     (let ((s 0))
+                       (loop (let ((insn (isa.rsx:fp-fetch address s)))
+                               (format f "~2D ~A~%" s (isa.rsx::fp-disassemble insn))
+                               (setq s (+ s 1 (isa.rsx:fp-has-constant insn)))
+                               (when (logbitp 96 insn) (return)))))))
     (setf (rss-harness *rs*) 1 (rsk-shader-control (rss-key *rs*)) #x40 (rsk-targets (rss-key *rs*)) 4)
     (rsx-fp-translate *rs* address)
     (dotimes (g +n+)
@@ -195,6 +194,5 @@
 (dotimes (i 24) (vp-case (format nil "vp~2,'0D" i) (random-vp)))
 (dotimes (i 24) (fp-case (format nil "fp~2,'0D" i) (random-fp)))
 (dotimes (i 4) (fp-case (format nil "flow~D" i) (fp-flow-program)))
-(with-open-file (f (format nil "~A/cases" *rsxgpu-dir*) :direction :output :if-exists :supersede)
-  (dolist (c (reverse *cases*)) (format f "~A~%" c)))
+(file-out-text "cases" (with-output-to-string (f) (dolist (c (reverse *cases*)) (format f "~A~%" c))))
 (format t "~D cases written~%" (length *cases*))

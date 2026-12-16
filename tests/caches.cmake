@@ -15,6 +15,13 @@
 #                               source, never a compile and a link in one command), then CC links the objects and
 #                               the LINK arguments (libraries, linker options) into <exe>; a -pthread in LINK
 #                               compiles each source too, as it did in one command
+#   xspe_files_from_out(<file> <dir> [REST <rest>])
+#                               the files a ctil run printed on stdout (<file>: tests/isel/fileout.lisp's lines)
+#                               written in <dir> by tests/fileout.c, built here through CC_LAUNCHER; with REST, what
+#                               the run printed besides, as it printed it, in <rest>. ctil's run cache keeps no run
+#                               that opens a file for writing, and keeps one that prints its files
+#   xspe_printed_text(<file> <var>)
+#                               <var>: what a run printed in <file> but the files (a failure's message)
 # tools/ci/check-ctil-cache.py holds the tests to it: each test whose command runs ctil gives -DRUN_CACHE.
 set(ctil_cache_args)
 if(RUN_CACHE AND NOT RUN_CACHE STREQUAL "OFF")
@@ -70,4 +77,29 @@ function(xspe_cc_build exe)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "linking ${exe} failed (${rc}): ${err}${out}")
     endif()
+endfunction()
+
+function(xspe_files_from_out file dir)
+    cmake_parse_arguments(PARSE_ARGV 2 fo "" "REST" "")
+    if(fo_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "xspe_files_from_out(${file} ${dir}): '${fo_UNPARSED_ARGUMENTS}' follows no REST")
+    endif()
+    set(sfx)
+    if(CMAKE_HOST_WIN32)
+        set(sfx .exe)
+    endif()
+    set(tool ${dir}/.fileout/fileout${sfx})
+    file(MAKE_DIRECTORY ${dir}/.fileout)
+    xspe_cc_build(${tool} FLAGS -std=c99 -O2 -Wall -Wextra -Werror SOURCES ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/fileout.c)
+    execute_process(COMMAND ${tool} ${file} ${dir} ${fo_REST} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "${tool} ${file} ${dir} ${fo_REST} failed (${rc}): ${err}${out}")
+    endif()
+endfunction()
+
+function(xspe_printed_text file var)
+    file(STRINGS ${file} lines)
+    list(FILTER lines EXCLUDE REGEX "^#xspe-file ")
+    list(JOIN lines "\n" text)
+    set(${var} "${text}" PARENT_SCOPE)
 endfunction()

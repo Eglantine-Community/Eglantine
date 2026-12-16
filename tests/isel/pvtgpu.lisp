@@ -12,7 +12,6 @@
 
 (in-package :isel)
 
-(defvar *pvt-dir* (if (boundp '*rsxgpu-dir*) (symbol-value '*rsxgpu-dir*) (symbol-value '*usseval-dir*)))
 ;; *SEED* is tile.lisp's (isel, loaded first: a DEFVAR here never set it), so these samples continue its sequence
 ;; RND is tile.lisp's
 (defun rfloat (lo hi) (+ lo (/ (float (mod (rnd 16) (round (* 64 (- hi lo))))) 64.0)))
@@ -25,9 +24,7 @@
 (defconstant +inf+ #x7F800000)
 
 (defun write-words (name ext words)
-  (with-open-file (f (format nil "~A/~A.~A" *pvt-dir* name ext) :direction :output
-                                                               :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (map nil (lambda (w) (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) w) f))) words)))
+  (file-out-words (format nil "~A.~A" name ext) words))
 
 (defun pa (name &rest fields) (apply #'isa.pica:pica-assemble (intern (symbol-name name) :isa.pica) fields))
 (defun desc (&rest keys) (apply #'isa.pica:pica-opdesc-word keys))
@@ -183,6 +180,5 @@
 (run-case "flow" (flow-program) #x28 '((0 0 0) (4 1 2) (0 0 0) (0 0 0)) (float-inputs))
 (run-case "flow2" (flow-program) 0 '((0 0 0) (4 1 2) (0 0 0) (0 0 0)) (float-inputs))
 
-(with-open-file (f (format nil "~A/cases" *pvt-dir*) :direction :output :if-exists :supersede)
-  (dolist (c (reverse *cases*)) (format f "~A~%" c)))
+(file-out-text "cases" (with-output-to-string (f) (dolist (c (reverse *cases*)) (format f "~A~%" c))))
 (format t "~D cases written~%" (length *cases*))

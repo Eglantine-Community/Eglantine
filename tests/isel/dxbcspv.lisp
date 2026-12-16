@@ -45,12 +45,5 @@
   (unless (and (> nwords 5) (= (aref words 0) #x07230203))
     (error "isel_dxbcspv: bad SPIR-V header (~D words, magic ~X)" nwords (aref words 0)))
   (when *dxbcspv-out*
-    (with-open-file (f *dxbcspv-out* :direction :output :element-type '(unsigned-byte 8)
-                                     :if-exists :supersede)
-      (dotimes (i nwords)
-        (let ((w (aref words i)))
-          (write-byte (ldb (byte 8 0) w) f)
-          (write-byte (ldb (byte 8 8) w) f)
-          (write-byte (ldb (byte 8 16) w) f)
-          (write-byte (ldb (byte 8 24) w) f)))))
+    (file-out-words *dxbcspv-out* (loop for i below nwords collect (aref words i))))
   (format t "dxbc->spv translate: ok (~D words, ~D bytes)~%" nwords (* 4 nwords)))

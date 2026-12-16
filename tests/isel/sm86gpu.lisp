@@ -9,7 +9,6 @@
 
 (in-package :isel)
 
-(defvar *x86g-dir* (if (boundp '*rsxgpu-dir*) (symbol-value '*rsxgpu-dir*) (symbol-value '*usseval-dir*)))
 (defvar *x86g-seed* 20261210)
 (defun x86g-rnd (bits)
   (let ((r 0))
@@ -28,9 +27,7 @@
 (defvar *x86g-cases* nil)
 
 (defun x86g-write (name ext words)
-  (with-open-file (f (format nil "~A/~A.~A" *x86g-dir* name ext) :direction :output
-                                                                :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (map nil (lambda (w) (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) w) f))) words)))
+  (file-out-words (format nil "~A.~A" name ext) words))
 
 (defun x86g-inputs ()
   "64 invocations' input words (two warps): R0..R60 random per lane, UR0..UR63 and UPR uniform per warp, PR random with PT"
@@ -222,6 +219,5 @@
       (error "txq handle tracking: expected m>0 and tex-word[0]=0x4008, got m=~D word=0x~X"
              m (aref (sm86tex-tex-word x) 0)))))
 
-(with-open-file (f (format nil "~A/cases" *x86g-dir*) :direction :output :if-exists :supersede)
-  (dolist (c (reverse *x86g-cases*)) (format f "~A~%" c)))
+(file-out-text "cases" (with-output-to-string (f) (dolist (c (reverse *x86g-cases*)) (format f "~A~%" c))))
 (format t "~D cases written~%" (length *x86g-cases*))

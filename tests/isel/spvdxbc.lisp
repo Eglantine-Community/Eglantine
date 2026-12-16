@@ -53,7 +53,5 @@
     (unless (and (> len 64) (= magic #x43425844))
       (error "isel_spvdxbc: invalid DXBC container (~D bytes, magic ~X)" len magic)))
   (when *spvdxbc-out*
-    (with-open-file (f *spvdxbc-out* :direction :output :element-type '(unsigned-byte 8)
-                                     :if-exists :supersede)
-      (dotimes (i len) (write-byte (aref bytes i) f))))
+    (file-out-bytes *spvdxbc-out* bytes len))
   (format t "spv->dxbc translate: ok (~D bytes)~%" len))

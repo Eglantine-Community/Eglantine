@@ -29,7 +29,6 @@
 
 (in-package :isel)
 
-(defvar *xg-dir* (if (boundp '*rsxgpu-dir*) (symbol-value '*rsxgpu-dir*) (symbol-value '*usseval-dir*)))
 (defvar *xg-seed* 20261206)
 (defun xg-rnd (bits)
   (let ((r 0))
@@ -47,9 +46,7 @@
 (defvar *xg-cases* nil)
 
 (defun xg-write (name ext words)
-  (with-open-file (f (format nil "~A/~A.~A" *xg-dir* name ext) :direction :output
-                                                              :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (map nil (lambda (w) (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) w) f))) words)))
+  (file-out-words (format nil "~A.~A" name ext) words))
 
 (defun xg-inputs ()
   "64 invocations' input words: R0-R124 random (a few small, for the shifts and compares), PR with PT, CC,
@@ -214,6 +211,5 @@
         (unless (= m 0)
           (xg-write (first p) "spv" (loop for i below m collect (aref (sm53io-words x) i))))))))
 
-(with-open-file (f (format nil "~A/cases" *xg-dir*) :direction :output :if-exists :supersede)
-  (dolist (c (reverse *xg-cases*)) (format f "~A~%" c)))
+(file-out-text "cases" (with-output-to-string (f) (dolist (c (reverse *xg-cases*)) (format f "~A~%" c))))
 (format t "~D cases written~%" (length *xg-cases*))

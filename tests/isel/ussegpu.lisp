@@ -1,7 +1,7 @@
 ;;;; ussegpu.lisp - differential GPU tests: USSE programs through the interpreter and through SPIR-V (isel_ussespv_gpu).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Writes into *RSXGPU-DIR* (tests/isel/rsxgpu.cmake's runner, shared with
+;;;; Prints, for tests/isel/rsxgpu.cmake to write (fileout.lisp; its runner, shared with
 ;;;; the RSX) programs of our own, each translated in the harness mode (a
 ;;;; compute shader on a storage buffer: src/isel/ussespvt.lisp), with 64
 ;;;; invocations' inputs (PA words 0-63 in slots 0-15, SA words 0-63 in
@@ -22,9 +22,7 @@
 (defvar *cases* nil)
 
 (defun write-words (name ext words)
-  (with-open-file (f (format nil "~A/~A.~A" *rsxgpu-dir* name ext) :direction :output
-                                                                    :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (map nil (lambda (w) (dotimes (b 4) (write-byte (ldb (byte 8 (* 8 b)) w) f))) words)))
+  (file-out-words (format nil "~A.~A" name ext) words))
 
 (defun asm (name &rest fields) (apply #'isa.usse:usse-assemble (intern (symbol-name name) :isa.usse) fields))
 (defun nmad (name &rest fields)
@@ -161,6 +159,5 @@
                 (asm 'vmov :data-type 5 :repeat-count 1 :dest-n 22 :src1-bank 2 :src1-n 4 :src0-swiz 4 :mask 3))
           0 (float-inputs))
 
-(with-open-file (f (format nil "~A/cases" *rsxgpu-dir*) :direction :output :if-exists :supersede)
-  (dolist (c (reverse *cases*)) (format f "~A~%" c)))
+(file-out-text "cases" (with-output-to-string (f) (dolist (c (reverse *cases*)) (format f "~A~%" c))))
 (format t "~D cases written~%" (length *cases*))

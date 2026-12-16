@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Translate tests/isel/rsxval.lisp's programs with ctil (--eval), compare its
 # listing with the golden file EXPECTED, and validate every module written
-# with spirv-val (Vulkan 1.2: float controls).
+# with spirv-val (Vulkan 1.2: float controls). The run prints the modules (fileout.lisp, loaded before the
+# test's file) and this writes them in OUT (xspe_files_from_out): ctil's run cache keeps such a run.
 # cmake -DCTIL=... -DVAL=<spirv-val> -DINPUT="files" -DOUT=dir -DEXPECTED=... [-DACCEPT=ON] -P rsxval.cmake
 cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
@@ -12,13 +13,15 @@ include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../goldcmp.cmake)
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
-file(WRITE ${OUT}/dir.lisp "(defvar isel::*rsxval-dir* \"${OUT}\")\n")
 list(POP_BACK INPUT test)
-execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${OUT}/dir.lisp ${test}
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${CMAKE_CURRENT_LIST_DIR}/fileout.lisp ${test}
+    OUTPUT_FILE ${OUT}/ctil.out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
+    xspe_printed_text(${OUT}/ctil.out out)
     message(FATAL_ERROR "ctil failed (${rc}): ${out}${err}")
 endif()
+xspe_files_from_out(${OUT}/ctil.out ${OUT} REST ${OUT}/listing.out)
+file(READ ${OUT}/listing.out out)
 golden_check("${out}" ${EXPECTED})
 if(NOT VAL)
     message(STATUS "spirv-val not found: modules not validated")
