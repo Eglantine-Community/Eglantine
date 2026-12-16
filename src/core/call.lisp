@@ -360,6 +360,12 @@
 ;;; holds (or a field of it), and by :memory :write naming the DEFMEM space S holds (its bits, or :ls);
 ;;; :mem and :wide by those keys, :wide also by the bits of a DEFMEM space with no slot. DEFCALL runs it.
 ;;; It is ctil's: another Lisp (the ECL oracle) has no %FN-LAMBDA to read a definition with.
+;;;
+;;; A known limit: the check reads the definitions in effect when the DEFCALL is loaded. A function the
+;;; body calls that a machine or a recompiler defines again later (a notinline I/O function: SUBLEQ-INPUT
+;;; in src/sys/subleq, UXN-DEVICE-OUT in src/sys/varvara, SPU-TIMEBASE in the PS3's lv2) is not checked
+;;; again: the ISA's declaration names what each machine's definition writes (it holds for every machine),
+;;; and a machine's definition that writes more goes unseen.
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *call-space-writers*

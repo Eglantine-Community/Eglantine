@@ -95,7 +95,9 @@
    :doc "A byte to the output (the I/O convention of the model, model.lisp)")
   (subleq-output cpu v))
 
+;; the main memory: the machine's SUBLEQ-INPUT reads its byte from a file into the memory below +SQ-BASE+
+;; (HOST-FILE-READ) and back from there. The reference touches none, but the declaration is every machine's
 (defcall subleq-in (cpu subleq) () s32
-  (:memory nil :channels nil :blocking nil :registers nil :flags nil :end-block nil
+  (:memory (:read (:mem) :write (:mem)) :channels nil :blocking nil :registers nil :flags nil :end-block nil
    :doc "A byte from the input, or -1 at its end")
   (subleq-input cpu))
