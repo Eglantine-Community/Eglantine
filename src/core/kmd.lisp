@@ -112,7 +112,9 @@
 ;;;
 ;;;   (host-dev-open path n)          open PATH (PATH and N in decimal when N >= 0): an fd, or -errno
 ;;;   (host-dev-close fd)
-;;;   (host-dev-ioctl fd request)     ioctl(FD, REQUEST, the block): 0, or -errno
+;;;   (host-dev-ioctl fd request)     ioctl(FD, REQUEST, the block): 0, or -errno. REQUEST in Linux's encoding
+;;;                                   (KMD-IOC's :linux), which the resolute re-encodes on the BSDs and macOS
+;;;                                   (unix/devioc.h); one with no form there (over 8191 bytes) is refused
 ;;;   (host-dev-arg-clear) (host-dev-arg-set32 off v) (host-dev-arg-set64 off v)
 ;;;   (host-dev-arg-get32 off) (host-dev-arg-get64 off)
 ;;;   (host-dev-arg-addr off)         the block's address plus OFF (a pointer an argument struct holds)

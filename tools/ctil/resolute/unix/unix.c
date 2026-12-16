@@ -5199,6 +5199,8 @@ void CTIL_N(host_wait_run)(uint64_t ns, uint8_t way, uint32_t mhz)
 
 /* ---- a device node's driver: open, ioctl, mmap over the argument block (unix.h) ------------------------- */
 
+#include "devioc.h" /* a request in Linux's encoding as this OS takes it */
+
 #define DEV_ARG_BYTES 4096
 #define DEV_MAPS 32
 
@@ -5280,9 +5282,24 @@ void CTIL_N(host_dev_close)(int32_t fd) { close(fd); }
 
 int32_t CTIL_N(host_dev_ioctl)(int32_t fd, uint64_t request)
 {
-    int rc;
+    unsigned long req;
+    int rc = devioc_host(request, &req);
+    if (rc != 0) {
+        if (rc == EINVAL && request > 0xffffffffu)
+            fprintf(stderr, CTIL_NAME ": the ioctl request %llx is wider than a request's 32 bits: refused\n",
+                    (unsigned long long)request);
+        else if (rc == EINVAL)
+            fprintf(stderr, CTIL_NAME ": the ioctl request %llx has an argument of %u bytes, over the %u that " DEVIOC_OS
+                    "'s encoding holds (IOCPARM_MASK): refused\n", (unsigned long long)request,
+                    (unsigned)devioc_size(request), (unsigned)DEVIOC_BSD_SIZE_MAX);
+        else
+            fprintf(stderr, CTIL_NAME ": the ioctl request %llx is in Linux's encoding, and " DEVIOC_OS
+                    "'s is neither Linux's nor the BSDs' (devioc.h): refused\n", (unsigned long long)request);
+        dev_last_errno = rc;
+        return -rc;
+    }
     do
-        rc = ioctl(fd, (unsigned long)request, dev_block.b);
+        rc = ioctl(fd, req, dev_block.b);
     while (rc == -1 && (errno == EINTR || errno == EAGAIN));
     if (rc == -1) {
         dev_last_errno = errno;

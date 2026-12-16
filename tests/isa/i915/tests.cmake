@@ -52,6 +52,14 @@ xspe_eval_test(i915_kmd ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_t}/kmd.lisp)
 # the model kbl as the host reads it (its properties, gen 9's from devinfo.lisp) and the chip check: its own device
 # taken, cfl's (3E98) refused with both ids named
 xspe_eval_test(i915_chip ${XSPE_CORE} ${XSPE_I915_KBL} ${i915_t}/chip.lisp)
+# the request numbers (Linux's, kmd.lisp's) as the unix resolute hands them to this OS's kernel (unix/devioc.h):
+# each against this OS's own ioctl macros, the BSDs' re-encoding against KMD-IOC's :freebsd, 8192 bytes refused there
+if(NOT WIN32)
+    add_test(NAME i915_devioc
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/i915_devioc.rsp ${XSPE_CC_ARG}
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute "-DINPUT=${XSPE_CORE};${XSPE_I915_CFL};${i915_t}/devioc.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/i915_devioc -P ${i915_t}/devioc.cmake)
+endif()
 # the freebsd-drm host's steps against the reference kernel: the smoke batch (MI_STORE_DATA_IMM) run and read back
 xspe_eval_test(i915_drm ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_t}/smoke.lisp ${i915_t}/drm.lisp)
 # the same on the xe driver (the model lnl, Xe2): DEVICE_QUERY, a VM, a queue, binds, syncobj waits

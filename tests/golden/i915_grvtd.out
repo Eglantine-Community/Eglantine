@@ -10,7 +10,7 @@ ioctl DRM_IOCTL_I915_GEM_MMAP_OFFSET (C0206464) on fd 3: handle=2 pad=0 offset=0
 ioctl DRM_IOCTL_I915_GEM_CREATE (C010645B) on fd 3: size=40000 handle=0 pad=0
 ioctl DRM_IOCTL_I915_GEM_MMAP_OFFSET (C0206464) on fd 3: handle=3 pad=0 offset=0 flags=1 extensions=0
 BC1: kernel instructions 255
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -31,7 +31,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC1 texels 32 differ 0
 BC2: kernel instructions 244
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -52,7 +52,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC2 texels 32 differ 0
 BC3: kernel instructions 296
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -73,7 +73,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC3 texels 32 differ 0
 BC4-UNORM-R16: kernel instructions 235
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -94,7 +94,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC4-UNORM-R16 texels 15 differ 0
 BC4-SNORM-R16: kernel instructions 363
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -115,7 +115,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC4-SNORM-R16 texels 15 differ 0
 BC4-UNORM-F32: kernel instructions 236
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -136,7 +136,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC4-UNORM-F32 texels 2 differ 0
 BC4-SNORM-F32: kernel instructions 304
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -157,7 +157,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC4-SNORM-F32 texels 2 differ 0
 BC5-UNORM: kernel instructions 193
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -178,7 +178,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC5-UNORM texels 16 differ 0
 BC5-SNORM: kernel instructions 321
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -199,7 +199,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC5-SNORM texels 16 differ 0
 BC5-UNORM-F32: kernel instructions 429
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -220,7 +220,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC5-UNORM-F32 texels 1 differ 0
 BC6H-UF16: kernel instructions 804
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -241,7 +241,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC6H-UF16 texels 32 differ 0
 BC6H-SF16: kernel instructions 851
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -262,7 +262,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC6H-SF16 texels 32 differ 0
 BC7: kernel instructions 938
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -283,7 +283,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 BC7 texels 48 differ 0
 E5B9G9R9: kernel instructions 177
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -306,7 +306,7 @@ E5B9G9R9 texels 4 differ 0
 ASTC-4x4-UNORM not lowered, why 2
 ASTC-4x4-SRGB not lowered, why 2
 ASTC-8x8-UNORM not lowered, why 2
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=1 pad=0
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=2 pad=0
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=3 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=1 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=2 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=3 pad=0
 [exit 0]

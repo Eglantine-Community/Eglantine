@@ -62,7 +62,7 @@ compiler. `tools/isagen/i915.lisp` reads them and writes `gen/`.
 | `gpgpu.lisp` | a compute dispatch on gen 9 (`cfl`, `kbl`): the kernel, the interface descriptor and the CURBE in a state buffer, a batch of PIPELINE_SELECT GPGPU, STATE_BASE_ADDRESS (the general state at the data buffer: stateless A32 offsets are the data buffer's), MEDIA_VFE_STATE, the media loads, GPGPU_WALKER of one SIMD8 or SIMD16 thread a group, the flushes; the surfaces of a dispatch (`i915-cs-surface`): a RENDER_SURFACE_STATE each (linear 2D R32_UINT) and the binding table the interface descriptor points at |
 | `kmd.lisp` | the kernel's drivers, i915 and xe: 41 argument structs (drm.h's version and gem_close are core's), 32 request numbers (Linux and FreeBSD), the constants; over core's `defkmd-struct` and `kmd-ioc` (src/core/kmd.lisp) |
 | `bcheck.lisp` | the batch check: every batch I915-DRM-EXEC is given is first walked in Lisp (allowed commands only, lengths, address fields inside our buffers, no global-GTT write, MI_LOAD_REGISTER_IMM to allowed registers only, STATE_BASE_ADDRESS and the media loads inside our buffers, each interface descriptor's binding table and surface states inside the surface state, each surface linear 2D and its rows inside one buffer, GPGPU_WALKER bounded, an MI_BATCH_BUFFER_END); a refused batch is not submitted |
-| `drm.lisp` | the freebsd-drm host: the driver's steps on i915 or xe, picked by its name (open the render node, check the device, a context or a VM and a queue, buffers mapped write-combined at addresses of their own, a batch, a wait of one second at most) over core's `host-dev-*` primitives (the unix resolute's open, ioctl, mmap and clock); FreeBSD's request numbers; a reference kernel for `ctil --eval` of either driver that runs MI_STORE_DATA_IMM and, on gen 9, GPGPU_WALKER on the EU guest |
+| `drm.lisp` | the freebsd-drm host: the driver's steps on i915 or xe, picked by its name (open the render node, check the device, a context or a VM and a queue, buffers mapped write-combined at addresses of their own, a batch, a wait of one second at most) over core's `host-dev-*` primitives (the unix resolute's open, ioctl, mmap and clock); Linux's request numbers, re-encoded by the resolute on the BSDs; a reference kernel for `ctil --eval` of either driver that runs MI_STORE_DATA_IMM and, on gen 9, GPGPU_WALKER on the EU guest |
 
 Each generated form carries `:gens`, the generations on which it reads the same. The forms per generation:
 
@@ -148,6 +148,7 @@ Regenerate: `cmake -S . -B build -DXSPE_REGEN=ON && cmake --build build --target
 | `i915_tables_<model>` (15) | the forms per kind; every command's header read back to the command on its engines (`i915-cmd-of`); the headers, opcodes, lengths and engines of the common commands; every register by offset; the macros, where the generation has the command |
 | `i915_eu_<model>` (15) | the model's encoding: its fields, its opcodes (each number names one opcode), every field written and read back (a field whose ranges share a bit named, not written) |
 | `i915_kmd` | every request number on Linux and FreeBSD, every struct's layout |
+| `i915_devioc` | every request of `kmd.lisp`, one of no argument and the BSDs' size bound as the unix resolute hands them to this OS (`unix/devioc.h`), against the OS's own `_IO`/`_IOR`/`_IOW`/`_IOWR`; the BSDs' re-encoding against KMD-IOC's `:freebsd`; 8192 bytes refused there |
 | `i915_chip` | the model `kbl` as the host reads it (its own properties and gen 9's from `devinfo.lisp`) and the chip check against the reference kernel: its own device 5921 taken, `cfl`'s 3E98 refused with both ids named |
 | `i915_drm`, `i915_drm_xe` | the smoke program's steps against the reference kernel, on i915 (`cfl`) and on xe (`lnl`) |
 | `i915_euenc` | the encoder against fourteen instructions of Mesa's own EU tests (`src/intel/compiler/gen/tests`, the lines of `skl`): ALU forms with registers, regions, immediates (`:v` too), negation, the condition modifier, WE_all, a predicate, sends to the data port and the thread spawner with EOT, if, else, endif, while and break |
@@ -168,10 +169,13 @@ Regenerate: `cmake -S . -B build -DXSPE_REGEN=ON && cmake --build build --target
 
 ## The freebsd-drm host
 
-`drm.lisp` talks to the kernel's i915 driver (FreeBSD's drm-kmod `i915kms`) with no Mesa and no Vulkan
+`drm.lisp` talks to the kernel's i915 driver (Linux's drm/i915, FreeBSD's drm-kmod `i915kms`) with no Mesa and no Vulkan
 between, through core's device primitives (`src/core/kmd.lisp`: `host-dev-open`, `-ioctl`, `-map` ...,
 which the unix resolute gives on every POSIX host). It is not a resolute of its own: the steps are Lisp,
-the request numbers FreeBSD's.
+the request numbers Linux's, which the unix resolute re-encodes on FreeBSD (and the other BSDs and macOS) as
+`sys/ioccom.h` makes them (`tools/ctil/resolute/unix/devioc.h`: the direction bits swapped, no argument as
+IOC_VOID, an argument over 8191 bytes refused). The test `i915_devioc` checks every request against the
+OS's own macros.
 
 The driver is picked by its name (DRM_IOCTL_VERSION): the first render node whose driver is `i915` or
 `xe`. On xe the same steps take its own ioctls: the device id from DEVICE_QUERY's CONFIG, a VM, the
@@ -199,10 +203,7 @@ group `video`.
 
 The programs for the device (the targets `i915_smoke`, `_filldev`, `_csdev` and `_grv*dev`) are built for
 the build's model, whose device id they check: `-DXSPE_I915_MODEL=kbl` for an HD 620 (8086:5921). Those of
-gen 9's EU take `cfl` when the build's model is of another generation, said at configure. On Linux the
-request numbers are not yet the kernel's: with `kbl` on an HD 620 (2026-12-16) the chip check passes and
-GEM_EXECBUFFER2 is refused (EINVAL), as each request written by the caller only (FreeBSD's IOC_IN is
-Linux's read bit).
+gen 9's EU take `cfl` when the build's model is of another generation, said at configure.
 
 The reference kernel refuses a command that the genxml tables do not name, an MI_STORE_DATA_IMM whose
 length does not agree with its "Store Qword" bit, and a qword store that is not 8-aligned. Every batch

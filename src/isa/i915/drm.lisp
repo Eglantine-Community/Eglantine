@@ -4,8 +4,9 @@
 ;;;; The GPU with no Mesa and no Vulkan between: these steps open the driver's render node, check its chip
 ;;;; against the build's model, make a context, allocate and map buffers, submit a batch buffer and wait.
 ;;;; They use core's device primitives (HOST-DEV-*, src/core/kmd.lisp; tools/ctil/resolute/unix) and the
-;;;; structs, numbers and constants of kmd.lisp. The host is FreeBSD's: the request numbers are FreeBSD's
-;;;; (sys/ioccom.h's direction bits, [FBSDIOC]), fixed when the description is lowered.
+;;;; structs, numbers and constants of kmd.lisp. The request numbers are Linux's (KMD-IOC's), fixed when the
+;;;; description is lowered; on FreeBSD the unix resolute re-encodes each as sys/ioccom.h makes it ([FBSDIOC]:
+;;;; the direction bits swapped, no argument as IOC_VOID; tools/ctil/resolute/unix/devioc.h).
 ;;;;
 ;;;; The driver is picked by its name (DRM_IOCTL_VERSION): the first render node whose driver is i915 or xe.
 ;;;; The steps are the same for both; each takes the driver's own ioctls:
@@ -49,7 +50,7 @@
 (defconstant +drm-bos+ 8)
 (defconstant +drm-slot+ #x1000000 "the GPU address space of one buffer: buffer i at (i + 1) * 16 MiB")
 
-(defmacro drm-ioctl (name) (i915-ioctl-number name :freebsd))
+(defmacro drm-ioctl (name) (i915-ioctl-number name :linux))
 
 ;; a struct at BASE (its byte offset in the argument block)
 (defmacro drm-put (base struct field value)
@@ -477,7 +478,7 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun drm-ioctl-named (request)
-    (or (find request *i915-ioctls* :key (lambda (i) (i915-ioctl-number (first i) :freebsd)))
+    (or (find request *i915-ioctls* :key (lambda (i) (i915-ioctl-number (first i) :linux)))
         (error "the reference kernel has no ioctl ~8,'0X" request)))
   (defun drm-trace-struct (base struct)
     (format t "~{ ~{~A=~X~}~}" (mapcar (lambda (f) (list (first f) (dev-ref-get (+ base (second f)) (min 8 (third f)))))

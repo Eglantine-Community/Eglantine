@@ -1312,7 +1312,9 @@ CTIL_N(u128) CTIL_N(host_wmem_cmpxchg128)(uint64_t ea, CTIL_N(u128) v, CTIL_N(u1
 /* open PATH (followed by N in decimal when N >= 0) read-write, close-on-exec: an fd, or -errno */
 int32_t CTIL_N(host_dev_open)(const char *path, int32_t n);
 void CTIL_N(host_dev_close)(int32_t fd);
-/* ioctl(FD, REQUEST, the argument block): 0, or -errno (EINTR and EAGAIN retried) */
+/* ioctl(FD, REQUEST, the argument block): 0, or -errno (EINTR and EAGAIN retried). REQUEST is in Linux's encoding
+ * (src/core/kmd.lisp's KMD-IOC), re-encoded for the BSDs and macOS (devioc.h); one with no form on this OS is
+ * refused, said on stderr: -EINVAL (over the BSDs' 8191 bytes) or -ENOSYS (an OS of neither encoding) */
 int32_t CTIL_N(host_dev_ioctl)(int32_t fd, uint64_t request);
 /* the argument block (4 KiB): cleared, written, read little-endian at a byte offset; its address plus OFF */
 void CTIL_N(host_dev_arg_clear)(void);

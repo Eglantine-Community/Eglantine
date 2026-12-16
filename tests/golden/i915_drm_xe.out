@@ -9,24 +9,24 @@ ioctl DRM_IOCTL_XE_EXEC_QUEUE_CREATE (C0306446) on fd 3: extensions=0 width=1 nu
 ioctl DRM_IOCTL_SYNCOBJ_CREATE (C00864BF) on fd 3: handle=0 flags=0
 ioctl DRM_IOCTL_XE_GEM_CREATE (C0386441) on fd 3: extensions=0 size=1000 placement=1 flags=0 vm_id=0 handle=0 cpu_caching=2 pad=0 reserved=0
 ioctl DRM_IOCTL_XE_GEM_MMAP_OFFSET (C0286442) on fd 3: extensions=0 handle=1 flags=0 offset=0 reserved=0
-ioctl DRM_IOCTL_XE_VM_BIND (80886445) on fd 3: extensions=0 vm_id=1 exec_queue_id=0 pad=0 num_binds=1 bind=0 pad2=0 num_syncs=1 syncs=7F0000000400 reserved=0
+ioctl DRM_IOCTL_XE_VM_BIND (40886445) on fd 3: extensions=0 vm_id=1 exec_queue_id=0 pad=0 num_binds=1 bind=0 pad2=0 num_syncs=1 syncs=7F0000000400 reserved=0
   bind 1000000: buffer 1, 1000 bytes
 ioctl DRM_IOCTL_SYNCOBJ_WAIT (C02864C3) on fd 3: handles=7F0000000400 timeout_nsec=7744D640 count_handles=1 flags=3 first_signaled=0 pad=0 deadline_nsec=0
 ioctl DRM_IOCTL_XE_GEM_CREATE (C0386441) on fd 3: extensions=0 size=1000 placement=1 flags=0 vm_id=0 handle=0 cpu_caching=2 pad=0 reserved=0
 ioctl DRM_IOCTL_XE_GEM_MMAP_OFFSET (C0286442) on fd 3: extensions=0 handle=2 flags=0 offset=0 reserved=0
-ioctl DRM_IOCTL_XE_VM_BIND (80886445) on fd 3: extensions=0 vm_id=1 exec_queue_id=0 pad=0 num_binds=1 bind=0 pad2=0 num_syncs=1 syncs=7F0000000400 reserved=0
+ioctl DRM_IOCTL_XE_VM_BIND (40886445) on fd 3: extensions=0 vm_id=1 exec_queue_id=0 pad=0 num_binds=1 bind=0 pad2=0 num_syncs=1 syncs=7F0000000400 reserved=0
   bind 2000000: buffer 2, 1000 bytes
 ioctl DRM_IOCTL_SYNCOBJ_WAIT (C02864C3) on fd 3: handles=7F0000000400 timeout_nsec=77541880 count_handles=1 flags=3 first_signaled=0 pad=0 deadline_nsec=0
 i915: device 64A0, context 1
-ioctl DRM_IOCTL_XE_EXEC (80386449) on fd 3: extensions=0 exec_queue_id=1 num_syncs=1 syncs=7F0000000400 address=1000000 num_batch_buffer=1 pad=0 reserved=0
+ioctl DRM_IOCTL_XE_EXEC (40386449) on fd 3: extensions=0 exec_queue_id=1 num_syncs=1 syncs=7F0000000400 address=1000000 num_batch_buffer=1 pad=0 reserved=0
   MI_STORE_DATA_IMM 2000010 <- C0FFEE15
   MI_BATCH_BUFFER_END
 ioctl DRM_IOCTL_SYNCOBJ_WAIT (C02864C3) on fd 3: handles=7F0000000400 timeout_nsec=77635AC0 count_handles=1 flags=3 first_signaled=0 pad=0 deadline_nsec=0
 i915: the target holds C0FFEE15
 i915: PASS
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=1 pad=0
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=2 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=1 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=2 pad=0
 ioctl DRM_IOCTL_SYNCOBJ_DESTROY (C00864C0) on fd 3: handle=7 pad=0
-ioctl DRM_IOCTL_XE_EXEC_QUEUE_DESTROY (80186447) on fd 3: exec_queue_id=1 pad=0 reserved=0
-ioctl DRM_IOCTL_XE_VM_DESTROY (80186444) on fd 3: vm_id=1 pad=0 reserved=0
+ioctl DRM_IOCTL_XE_EXEC_QUEUE_DESTROY (40186447) on fd 3: exec_queue_id=1 pad=0 reserved=0
+ioctl DRM_IOCTL_XE_VM_DESTROY (40186444) on fd 3: vm_id=1 pad=0 reserved=0
 [exit 0]

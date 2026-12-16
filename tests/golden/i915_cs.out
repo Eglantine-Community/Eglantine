@@ -20,7 +20,7 @@ kernel  7: 0000000000000024 20C0020C00600001
 kernel  8: 04026EFD060000A0 000002040C610031
 kernel  9: 00000000008D0000 2FE0020C00600001
 kernel 10: 8200001006000FE0 0000020407600031
-ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
+ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (40406469) on fd 3: buffers_ptr=7F0000000100 buffer_count=3 batch_start_offset=0 batch_len=158 dr1=0 dr4=0 num_cliprects=0 cliprects_ptr=0 flags=40801 rsvd1=1 rsvd2=0
   object 0: handle=1 relocation_count=0 relocs_ptr=0 alignment=0 offset=1000000 flags=10 rsvd1=0 rsvd2=0
   object 1: handle=2 relocation_count=0 relocs_ptr=0 alignment=0 offset=2000000 flags=14 rsvd1=0 rsvd2=0
   object 2: handle=3 relocation_count=0 relocs_ptr=0 alignment=0 offset=3000000 flags=14 rsvd1=0 rsvd2=0
@@ -41,7 +41,7 @@ ioctl DRM_IOCTL_I915_GEM_EXECBUFFER2 (80406469) on fd 3: buffers_ptr=7F000000010
 ioctl DRM_IOCTL_I915_GEM_WAIT (C010646C) on fd 3: bo_handle=1 flags=0 timeout_ns=3B9ACA00
 run: 1
 data: 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 C0FFEE15 00000000 00000000 00000000
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=1 pad=0
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=2 pad=0
-ioctl DRM_IOCTL_GEM_CLOSE (80086409) on fd 3: handle=3 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=1 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=2 pad=0
+ioctl DRM_IOCTL_GEM_CLOSE (40086409) on fd 3: handle=3 pad=0
 [exit 0]
