@@ -4530,9 +4530,8 @@
 ;;; choose it: each choice's lanes are constants, which the cover takes as it takes any other. A field a
 ;;; guard of the case gives a value is written so and not chosen by (the variant runs only there). The
 ;;; cover tries it only where it found no plan for the expression as it is (COVER-STRATEGY), so that no
-;;; plan found before changes. An expression of float operations is not chosen so: its lanes are the float
-;;; model's cover (a float multiply by an element, covered by scalar forms for each of its eight choices,
-;;; fills ctil's cons container).
+;;; plan found before changes. An expression of float operations is chosen so too (FMUL, FMLA, FMLS and FMULX
+;;; by an element: each choice a vector lane op under A64's NaN rule, fnan.lisp).
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -4569,22 +4568,10 @@
                           (if (and (eq a (car y)) (eq d (cdr y))) y (cons a d)))))))
       (walk x)))
 
-  (defun float-forms-p (x)
-    "does X hold a float operation, a form whose first argument is a float format (core's *FLOAT-FORMATS*:
-     (fmul :f32 :rne a b))? A DAG walked once"
-    (let ((seen (make-hash-table :test 'eq)))
-      (labels ((walk (y)
-                 (and (consp y) (not (eq (car y) 'quote)) (not (gethash y seen))
-                      (progn (setf (gethash y seen) t)
-                             (or (and (consp (cdr y)) (keywordp (second y)) (assoc (second y) core::*float-formats*) t)
-                                 (and (listp (cdr y)) (some #'walk (cdr y))))))))
-        (walk x))))
-
   (defun static-split-lanes (x &optional guards)
     "X as a tree of (if (= f k) ...) over the values of the fields its lanes' indexes read (LANE-INDEX-FIELDS),
-     each choice with them written in; nil when they read none, or more than *LANE-SPLIT-BITS* bits of them, or
-     when X holds a float operation (FLOAT-FORMS-P). A field that one of GUARDS, (= f k) or (eql f 'k), gives
-     a value is written so, not chosen by"
+     each choice with them written in; nil when they read none, or more than *LANE-SPLIT-BITS* bits of them.
+     A field that one of GUARDS, (= f k) or (eql f 'k), gives a value is written so, not chosen by"
     (let* ((fixed (loop for g in guards
                         when (and (consp g) (member (car g) '(= eql)) (= (length g) 3) (symbolp (second g))
                                   (assoc (second g) *field-widths*)
@@ -4594,7 +4581,7 @@
            (lanes (lane-index-fields x))
            (fixed (remove-if-not (lambda (f) (assoc (car f) lanes)) fixed))
            (fields (remove-if (lambda (f) (assoc (car f) fixed)) lanes)))
-      (when (and lanes (<= (reduce #'+ fields :key #'cdr) *lane-split-bits*) (not (float-forms-p x)))
+      (when (and lanes (<= (reduce #'+ fields :key #'cdr) *lane-split-bits*))
         (labels ((split (y fs)
                    (if (null fs)
                        (simp y)
