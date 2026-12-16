@@ -237,13 +237,17 @@
   (defun fp-flag-nan-arm-alternatives (expr)
     "EXPR, a guest's flags register after an operation, (if NAN (if (fsnan-p FMT S) (logior F 1) F) (logior F
      FLAGS)): its NaN case (NAN and S tests and choices of FLAGS' operands alone) the invalid flag where an
-     operand is signaling, as FLAGS gives it there (6.2, BLAST-FFLAGS) -> ((logior F FLAGS)); nil for another"
+     operand is signaling, as FLAGS gives it there (6.2, BLAST-FFLAGS) -> ((logior F FLAGS)); nil for another.
+     The flags one operation adds, (if NAN (if (fsnan-p FMT S) 1 0) FLAGS) (a lane's, symexec.lisp's
+     SX-LANE-WRITES), are the same with F 0, written as 0 or not -> (FLAGS)"
     (when (and (consp expr) (eq (car expr) 'if) (= (length expr) 4))
       (destructuring-bind (test nan-arm tail) (cdr expr)
-        (let ((parts (and (consp tail) (eq (car tail) 'logior) (= (length tail) 3) (fflags-parts (third tail)))))
+        (let* ((alone (fflags-parts tail))
+               (parts (or alone
+                          (and (consp tail) (eq (car tail) 'logior) (= (length tail) 3) (fflags-parts (third tail))))))
           (when (and parts (not (eq (first parts) 'fcvt))
                      (consp nan-arm) (eq (car nan-arm) 'if) (= (length nan-arm) 4))
-            (let* ((f (second tail)) (ops (third parts)) (fmt (second (second parts)))
+            (let* ((f (if alone 0 (second tail))) (ops (third parts)) (fmt (second (second parts)))
                    (sn (second nan-arm)))
               (flet ((of-ops (x)
                        ;; X reads FLAGS' operands only, through NaN tests and choices
@@ -255,9 +259,10 @@
                                                 (t nil))))
                            (ok y)))))
                 (when (and (consp sn) (eq (car sn) 'fsnan-p) (eq (second sn) fmt)
-                           (equal (third nan-arm) `(logior ,f 1)) (equal (fourth nan-arm) f)
+                           (or (equal (third nan-arm) `(logior ,f 1)) (and (eql f 0) (eql (third nan-arm) 1)))
+                           (equal (fourth nan-arm) f)
                            (of-ops test) (of-ops (third sn)))
-                  (list tail)))))))))
+                  (list (if (and (not alone) (eql f 0)) (third tail) tail))))))))))
 
   ;; ---- the cover: a flags word from a host's flag tile -------------------------------------------------
 

@@ -202,6 +202,100 @@
           (t
            (list 'nth-value k (cons (car x) (cdr x))))))
 
+  ;; ---- a lane map's writes: each lane's, one after another --------------------------------------
+  ;; A lane map's body runs once for each lane (core's VLANES-LE, a VMAP's lambda), lane 0 first. Where
+  ;; it writes state (A64's FP lanes or their flags into FPSR: src/isa/a64/fp.lisp's FP-RAISE), the write
+  ;; after the map is that of every lane in turn. The body runs once here, its lane variables symbols; a
+  ;; place it writes is read after the map as the lanes leave it when its value in the lane is the place's
+  ;; value before the lane or-ed with a value D that does not read the place (a cumulative flag word, as
+  ;; IEEE 754's flags are: SX-OR-DELTA): or being associative, commutative and idempotent, the lanes leave
+  ;; the place's value before the map or-ed with each lane's D (that lane's index put for its variables),
+  ;; in any order. A value that reads no lane variable and not the place is the same in each lane. Any
+  ;; other write in a lane (a sum into the place, a lane's own memory store) is not modelled.
+
+  (defun sx-holds-p (x sub)
+    "does X hold SUB (EQUAL) as a subform, outside a quote? A form met again in a DAG is not walked again"
+    (let ((seen (make-hash-table :test 'eq)))
+      (labels ((walk (y)
+                 (cond ((equal y sub) t)
+                       ((atom y) nil)
+                       ((eq (car y) 'quote) nil)
+                       ((gethash y seen) nil)
+                       (t (setf (gethash y seen) t)
+                          (loop for tail on y thereis (walk (car tail)))))))
+        (walk x))))
+
+  (defun sx-logior (args)
+    "(logior ARGS...) without its zeros and repeats, an or among ARGS put in: 0 for none, the one for one"
+    (let ((xs (remove-duplicates (remove 0 (loop for a in args
+                                                 append (if (and (consp a) (eq (car a) 'logior)) (cdr a) (list a))))
+                                 :test #'equal :from-end t)))
+      (cond ((null xs) 0) ((null (cdr xs)) (car xs)) (t (cons 'logior xs)))))
+
+  (defun sx-or-clean (d)
+    "D, a lane's added bits (SX-OR-DELTA), with each or in it and its choices' arms without zeros and repeats"
+    (cond ((atom d) d)
+          ((eq (car d) 'logior) (sx-logior (mapcar #'sx-or-clean (cdr d))))
+          ((and (eq (car d) 'if) (= (length d) 4))
+           (sx-choose (second d) (sx-or-clean (third d)) (sx-or-clean (fourth d))))
+          (t d)))
+
+  (defun sx-or-delta (v p0)
+    "V as (logior P0 D), D not reading P0: D; or :none where V is not so written (a choice on a test
+     that does not read P0 of two such values, P0 itself, an or of one such value and others, or a
+     constant with each bit P0 can have set)"
+    (cond ((equal v p0) 0)
+          ;; a constant with every bit the place can hold (a one-bit flag set: A64's QC, simd.lisp's SET-QC)
+          ((integerp v)
+           (let ((n (or (and (consp p0) (eq (car p0) :flag) *sx-field-position* (funcall *sx-field-position* p0))
+                        (uwidth p0))))
+             (if (and (integerp n) (>= v 0) (= (logand v (1- (ash 1 n))) (1- (ash 1 n)))) v :none)))
+          ((atom v) :none)
+          ((and (eq (car v) 'logior) (cdr v))
+           (let ((with (remove-if-not (lambda (a) (sx-holds-p a p0)) (cdr v))))
+             (if (= (length with) 1)
+                 (let ((d (sx-or-delta (car with) p0)))
+                   (if (eq d :none) :none (sx-logior (cons d (remove (car with) (cdr v) :test #'eq)))))
+                 :none)))
+          ((and (eq (car v) 'if) (= (length v) 4) (not (sx-holds-p (second v) p0)))
+           (let ((a (sx-or-delta (third v) p0)) (b (sx-or-delta (fourth v) p0)))
+             (if (or (eq a :none) (eq b :none)) :none (sx-choose (second v) a b))))
+          (t :none)))
+
+  (defun sx-lane-writes (new base vars lanes lane-of)
+    "BASE with the writes NEW a lane map's body made after it (pushed on it), as the map's LANES lanes
+     leave them (the section's header): VARS the body's lane variables, LANE-OF a function of a lane's
+     index k -> the alist of each variable to its value in lane k. Throws UNSUPPORTED for a write it
+     does not model"
+    (let ((w base) (done nil))
+      (dolist (p new)
+        (let ((key (car p)))
+          (unless (member key done :test #'equal)
+            (push key done)
+            (let ((v (cdr p)))
+              (cond ((not (mentions-p v vars))
+                     ;; the same in each lane: where it reads the place, each lane reads the last one's,
+                     ;; the same value again only for an or into it
+                     (let* ((before (assoc key base :test #'equal))
+                            (p0 (cond (before (cdr before)) ((and (consp key) (eq (car key) :place)) (second key))
+                                      (t key))))
+                       (when (and (consp key) (member (car key) '(:place :reg)) (sx-holds-p v p0)
+                                  (eq (sx-or-delta v p0) :none))
+                         (throw 'unsupported :unsupported)))
+                     (push p w))
+                    ((not (and (consp key) (member (car key) '(:place :reg))))
+                     (throw 'unsupported :unsupported))
+                    (t
+                     (let* ((before (assoc key base :test #'equal))
+                            (p0 (cond (before (cdr before)) ((eq (car key) :place) (second key)) (t key)))
+                            (d (sx-or-delta v p0)))
+                       (when (or (eq d :none) (null lanes)) (throw 'unsupported :unsupported))
+                       (setq d (sx-or-clean d))
+                       (push (cons key (sx-logior (cons p0 (loop for k below lanes
+                                                                  collect (sublis (funcall lane-of k) d)))))
+                             w))))))))
+      w))
+
   (defun sx (form env w)
     "-> value expression and writes, symbolically executing FORM in ENV
      (alist var -> (expr)); the cells of ENV are updated"
@@ -402,14 +496,53 @@
       ((sx-lane-binder-position form)
        (let* ((k (sx-lane-binder-position form))
               (var (first (nth (1+ k) form)))
-              (args nil))
+              (args nil)
+              (base nil))
          (loop for a in (cdr form) for j from 0
-               do (if (= j k)
+               do (when (= j (1+ k)) (setq base w))
+                  (if (= j k)
                       (push a args)
                       (multiple-value-bind (v w2) (sx a (if (> j k) (cons (list var var) env) env) w)
                         (setq w w2)
                         (push (sx-primary v) args))))
+         ;; what the body wrote, as its lanes leave it (SX-LANE-WRITES): VLANES-LE's count, VLANES' 128 bits
+         (let ((new (sx-writes-after w base)))
+           (when new
+             (let* ((fwd (reverse args))
+                    (n (if (= k 2) (sublis *assume* (second fwd)) (and (integerp (first fwd)) (floor 128 (first fwd)))))
+                    (lanes (and (integerp n) (> n 0) n)))
+               (setq w (sx-lane-writes new base (list var) lanes (lambda (i) (list (cons var i)))))
+               ;; the value, its body now pure, as CANON reads a pure VLANES-LE (match.lisp): a lane map of
+               ;; the 128 bits, its low W * N bits where the map has fewer lanes
+               (let ((lw (first fwd)) (body (fourth fwd)))
+                 (when (and (= k 2) (integerp lw) (> lw 0) lanes (zerop (mod 128 lw)) (<= (* lw lanes) 128)
+                            (lane-body-pure-p body))
+                   (let ((iota 0))
+                     (dotimes (j (floor 128 lw)) (setq iota (logior iota (ash j (* lw j)))))
+                     (let ((m (list 'vmap lw (list 'lambda (list var) body) iota)))
+                       (return-from sx (values (if (= (* lw lanes) 128) m (list 'wrap (* lw lanes) m)) w)))))))))
          (values (cons (car form) (nreverse args)) w)))
+      ;; a VMAP whose lane body writes state (CANON's lane map of a VLANES-LE: match.lisp): the body run with
+      ;; its parameters as symbols, the map of its value, and its writes as its lanes leave them
+      ((and (eq (car form) 'vmap) (integerp (second form)) (consp (third form)) (eq (car (third form)) 'lambda)
+            (consp (cdr (third form))) (listp (second (third form)))
+            (= (length (second (third form))) (length (cdddr form)))
+            (not (lane-body-pure-p (cddr (third form)))))
+       (let* ((lw (second form))
+              (params (second (third form)))
+              (vectors (loop for a in (cdddr form)
+                             collect (multiple-value-bind (v w2) (sx a env w) (setq w w2) (sx-primary v))))
+              (base w))
+         (multiple-value-bind (v w2) (sx-body (remove-if #'declare-form-p (cddr (third form)))
+                                              (append (mapcar (lambda (p) (list p p)) params) env) w)
+           (setq w (sx-lane-writes (sx-writes-after w2 base) base params (floor 128 lw)
+                                   (lambda (i)
+                                     (mapcar (lambda (p a)
+                                               (cons p (if (integerp a)
+                                                           (ldb (byte lw (* lw i)) a)
+                                                           (list 'lane-le lw a i))))
+                                             params vectors))))
+           (values (list* 'vmap lw (list 'lambda params (sx-primary v)) vectors) w))))
       ((eq (car form) 'lambda)
        (values (list* 'lambda (second form)
                       (mapcar (lambda (x) (sublis (mapcar (lambda (b) (cons (car b) (car (cdr b))))
