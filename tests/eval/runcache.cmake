@@ -7,7 +7,8 @@
 # kept beside the other; STOKE's Vulkan device is listed for a run that asks it. A run that fails or that writes a file is not kept and says why; a result that differs from the
 # one kept for the same inputs, a result cut short and a folder that is none are errors that name their
 # values; a file that takes stdout is whole when ctil ends; over --cache-max the result taken or kept
-# longest ago goes.
+# longest ago goes, the limit counting the blocks a file takes (a sparse one's holes none), its size while
+# the file is of the last minute.
 # cmake -DCTIL=<ctil> -DMOVED=<ctil_moved> "-DCORE=<src/core files>" -DOUT=<dir> -P runcache.cmake
 cmake_minimum_required(VERSION 3.28)
 file(REMOVE_RECURSE ${OUT})
@@ -387,6 +388,72 @@ if(NOT "${said}" STREQUAL "big KEPT;big2 KEPT;big TAKEN;big3 KEPT;big TAKEN;big2
         "removes the second (the first was taken since), which then runs again")
 endif()
 message("--cache-max 2 with results of 0.7 MiB: ${said}; ${n} results left")
+
+# ---- --cache-max counts the blocks a file takes, its size while it is of the last minute (the results above) ----
+# A sparse result of 64 MiB, its holes no blocks, stays under a limit of 2 MiB; an older file of 3 MiB of random
+# bytes (its blocks those of its size on any file system) goes. A file system that compresses or allocates late
+# (ZFS, btrfs) gives a file's blocks once they reach the disk: the test waits for du to see the 3 MiB.
+if(CMAKE_HOST_WIN32)
+    message("--cache-max in blocks: not checked on Windows (CMake makes no sparse file there)")
+else()
+    find_program(DD dd)
+    find_program(DU du)
+    find_program(TOUCH touch)
+    if(NOT DD OR NOT DU OR NOT TOUCH)
+        message(FATAL_ERROR "--cache-max in blocks needs dd, du and touch (POSIX): dd '${DD}', du '${DU}', touch '${TOUCH}'")
+    endif()
+    set(A ${OUT}/blocks)
+    file(REMOVE_RECURSE ${A})
+    file(MAKE_DIRECTORY ${A})
+    set(sparse ${A}/5555555555555555555555555555555555555555555555555555555555555555.run)
+    set(dense ${A}/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.run)
+    execute_process(COMMAND ${DD} if=/dev/null of=${sparse} bs=1048576 seek=64 count=0 RESULT_VARIABLE rc ERROR_VARIABLE err)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "dd, a sparse file of 64 MiB: exit ${rc}, '${err}'")
+    endif()
+    execute_process(COMMAND ${DD} if=/dev/urandom of=${dense} bs=1048576 count=3 RESULT_VARIABLE rc ERROR_VARIABLE err)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "dd, 3 MiB of random bytes: exit ${rc}, '${err}'")
+    endif()
+    # du -k: the KiB of a file's blocks
+    function(blocks_kib file var)
+        execute_process(COMMAND ${DU} -k ${file} OUTPUT_VARIABLE o RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0 OR NOT o MATCHES "^([0-9]+)")
+            message(FATAL_ERROR "du -k ${file}: exit ${rc}, '${o}'")
+        endif()
+        set(${var} ${CMAKE_MATCH_1} PARENT_SCOPE)
+    endfunction()
+    foreach(i RANGE 120)
+        blocks_kib(${dense} dense_kib)
+        if(dense_kib GREATER_EQUAL 3072)
+            break()
+        endif()
+        execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 0.5)
+    endforeach()
+    blocks_kib(${sparse} sparse_kib)
+    file(SIZE ${sparse} sparse_size)
+    if(NOT dense_kib GREATER_EQUAL 3072 OR NOT sparse_kib LESS 1024 OR NOT sparse_size EQUAL 67108864)
+        message(FATAL_ERROR "--cache-max in blocks: the random file takes ${dense_kib} KiB after 60 s (3072 written), the "
+            "sparse one ${sparse_size} bytes in ${sparse_kib} KiB (64 MiB in less than 1024): ${A}'s file system "
+            "keeps no holes, or gives no blocks")
+    endif()
+    # older than the minute: the random file first, then the sparse one
+    execute_process(COMMAND ${TOUCH} -t 199901010000 ${dense})
+    execute_process(COMMAND ${TOUCH} -t 200001010000 ${sparse})
+    run(r ARGS --eval --cache ${A} --cache-max 2 ${OUT}/quiet.lisp)
+    if(NOT r_rc EQUAL 0 OR NOT r_said STREQUAL "KEPT")
+        message(FATAL_ERROR "--cache-max in blocks: exit ${r_rc}, the cache said ${r_said} (${r_why}), stderr '${r_err}'")
+    endif()
+    file(GLOB runs ${A}/*.run)
+    list(LENGTH runs n)
+    if(EXISTS ${dense} OR NOT EXISTS ${sparse} OR NOT n EQUAL 2)
+        message(FATAL_ERROR "--cache-max 2 with an old random file of ${dense_kib} KiB and an old sparse one of 64 MiB "
+            "in ${sparse_kib} KiB: the random one is there: ${dense}; the sparse one: ${sparse}; ${n} results left "
+            "(${runs}), not the sparse one and the run's. The limit counts blocks: the random file alone is over it")
+    endif()
+    message("--cache-max 2 in blocks: an old sparse result of 64 MiB in ${sparse_kib} KiB stays, an old one of "
+        "${dense_kib} KiB goes, the run's is kept")
+endif()
 
 # ---- worktree-root canonicalization: $SRC/... in runcache .inputs ----
 list(GET CORE 0 core0)

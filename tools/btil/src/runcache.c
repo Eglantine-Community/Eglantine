@@ -28,9 +28,10 @@
  * "path:line") is kept for the runs started with the same paths alone. ctil --workers is no input, nor what
  * %CACHE-READ reads.
  *
- * --cache-max: the most DIR's results may take, in MiB (0: no limit). Past it, a run that keeps a result
- * removes the ones taken or kept longest ago. Needs fork or Win32 threads (the copy of the streams): where
- * there is neither (MS-DOS) --cache is refused.
+ * --cache-max: the most DIR's results may take, in MiB (0: no limit), counted in what they take on the disk
+ * (their blocks, a fraction of their size where the file system compresses); a file written in the last minute
+ * counts its size. Past it, a run that keeps a result removes the ones taken or kept longest ago. Needs fork
+ * or Win32 threads (the copy of the streams): where there is neither (MS-DOS) --cache is refused.
  */
 #define _POSIX_C_SOURCE 200809L /* fork, pipe, poll, dup2, opendir, futimens: ctil is C99 */
 #ifdef __APPLE__
@@ -572,7 +573,15 @@ static int take_result(const char *dir, const char *name, const char *mode, cons
 }
 
 /* Over the limit, the cache loses the results and the inputs' lists touched longest ago, and what a run that
- * died left a day ago or more. Another run may remove the same files at once: one that is gone is gone. */
+ * died left a day ago or more. Another run may remove the same files at once: one that is gone is gone.
+ *
+ * A file counts what it takes on the disk, its blocks, not its size: a result is C text, which a file system
+ * that compresses (ZFS, btrfs, NTFS) keeps in a fraction of it (ZFS's zstd: an eighth), and a sparse file's
+ * holes take nothing. One written less than FRESH_SECONDS ago counts its size: such a file system gives a
+ * file's blocks once they reach the disk (ZFS: at its next transaction group, seconds after the write), and
+ * until then says it takes next to none. */
+#define FRESH_SECONDS 60
+
 typedef struct {
 	char *name;
 	unsigned long long size;
@@ -654,7 +663,10 @@ static int sweep(const char *dir, long max_mib, const char *mine)
 #else
 		ns = st.st_mtim.tv_nsec;
 #endif
-		sweep_push(dir, &v, &n, &cap, path, (unsigned long long)st.st_size,
+		/* st_blocks: in 512 bytes on Linux, the BSDs and macOS */
+		sweep_push(dir, &v, &n, &cap, path,
+			   now - st.st_mtime < FRESH_SECONDS ? (unsigned long long)st.st_size
+							      : (unsigned long long)st.st_blocks * 512ULL,
 			   (uint64_t)st.st_mtime * 1000000000ULL + (uint64_t)ns, &total);
 	}
 	closedir(d);
@@ -685,6 +697,15 @@ static int sweep(const char *dir, long max_mib, const char *mine)
 					_unlink(path);
 				free(path);
 				continue;
+			}
+			if (now_100ns > at && now_100ns - at >= FRESH_SECONDS * 10000000ULL) {
+				/* what it takes on the disk, compressed or sparse */
+				DWORD hi = 0, lo = GetCompressedFileSizeA(path, &hi);
+				if (lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR) {
+					free(path); /* gone since the listing */
+					continue;
+				}
+				sz = ((unsigned long long)hi << 32) | lo;
 			}
 			sweep_push(dir, &v, &n, &cap, path, sz, at, &total);
 		} while (FindNextFileA(h, &fd));

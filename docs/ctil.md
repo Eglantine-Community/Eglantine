@@ -231,8 +231,12 @@ besides: a setting (`--set`), a file that it opens, loads or probes.
   from the one kept under its name (the file, or stdout) stops ctil with
   both named: the second is left in `DIR/<result>.differs`.
 * `--cache-max MIB` is the most DIR's files may take (0, the default: no
-  limit). Past it, a run that keeps a result removes the files taken or kept
-  longest ago, and what a run that died left a day ago or more
+  limit), counted in the blocks they take on the disk: a file system that
+  compresses (ZFS, btrfs, NTFS) keeps a result, C text, in a fraction of its
+  size, and a sparse file's holes take nothing. A file written in the last
+  minute counts its size, as such a file system gives its blocks only once
+  they reach the disk. Past it, a run that keeps a result removes the files
+  taken or kept longest ago, and what a run that died left a day ago or more
   (`*.tmp`). Nothing else is removed: delete the folder to empty it.
 * The copy of the streams is a process of its own (or threads of its own on
   Windows): where there is neither (MS-DOS) `--cache` is refused.

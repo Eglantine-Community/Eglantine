@@ -10,8 +10,9 @@
 #                  (the trees' ctil binaries the same but for where their sources are: the same sources,
 #                  compiler and flags, no debug information, which holds paths)
 #   OFF            nothing kept: every run runs
-# XSPE_CTIL_CACHE_MAX: the most the folder's results may take, in MiB (0: no limit). Past it, a run that
-# keeps a result removes the ones taken or kept longest ago.
+# XSPE_CTIL_CACHE_MAX: the most the folder's results may take on the disk, in MiB (0: no limit): their blocks,
+# a fraction of their size where the file system compresses. Past it, a run that keeps a result removes the
+# ones taken or kept longest ago.
 # ctil copies a run's streams through a process of its own (or threads on Windows): a host with neither
 # keeps none.
 set(XSPE_CTIL_CACHE "" CACHE STRING
