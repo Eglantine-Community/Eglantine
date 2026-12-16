@@ -25,6 +25,15 @@ Phase 1 starts only after `main` builds and passes its tests and in-flight draft
 | Track 2 — Microarch Tiling & Solver | `track-2` | Phee | `src/isel/{cover,simp,unify,rewrite,match,tile,port,host,x86*,a64*,pair,autopair,plancore,mcacore,holecore,stokecore,prove,vux86}.lisp`, `src/isa/*/cost.lisp`, `tools/ctil/`, `tools/isameas/`, `src/rec/{regmap,spillsat,place,vec*,emit*,gen*,ps2*,ppu*,spu*}.lisp` pair glue | Dynamic vectors, GF(2) / unusual arithmetic, restartable `ctil3` searches, Solaris build fix, non-hardcoded CPU pair retirement | `#2020`, `#2009`, `#2019` |
 | Track 3 — Abstract GFX/Audio/Input & Path Solver | `track-3` | GidoNeon | `src/core/gfx/`, `src/core/audio/`, `src/core/texfmt.lisp`, `src/core/shade.lisp`, `src/isel/{mxgfx,grv*,host-gpu,hostisa}.lisp`, thinning/retiring `src/isel/{mxdx12,dxil*,vkdx12}.lisp` and `src/present/`, `src/hostisa/{input,gpu,window,wait}/`, retiring `tools/hidgen/i486ops/` | Derive host graphics/audio/input paths by latency/cost instead of hand paths (verified on Windows + RTX 4090; leave native RDNA/Adreno hardware paths alone while Gena is offline) | `#2094` |
 
+### Shared Track 1 / Track 2 Item: Same Host and Guest, Host with Newer Extensions
+
+After the generalised-solver work (retiring the remaining ISA-specific code in `src/isa/`), Tracks 1 and 2 take the same ISA as guest and host, the host with newer extensions: e.g., amd64 at a Core 2 level as the guest (`core2`) and amd64 at a Zen 5 level as the host (`znver5`).
+
+- **Why:** guest and host semantics are identical, so every guest instruction's ideal plan costs at most its own form (the identity). Any plan dearer than the identity, or one that misses a newer-extension form (fused operations, BMI, AVX-512 lanes), points at a missing generic optimisation, not at a pair to tune by hand.
+- **Method:** prove the cheaper form equal on its whole domain (ucas style), then make the solver find it by itself; measure every plan with the cost models ([cost.md](cost.md)).
+- **First test:** a cost report over the guest's instruction set, the identity's cost against the chosen plan's for each instruction, flagging every plan dearer than the identity.
+- **Ownership:** Track 2 the tiling and solver side (tiles, search, cost models); Track 1 the macro side (guest sequences a newer form covers as one proved unit: `src/isel/fnprove.lisp`, e-graph rewrites).
+
 ## Phase 2: Console Semantics and Amberlith Verification (`phase-2`)
 
 After Phase 1 stabilizes, verify existing consoles against Amberlith under LLE and MLE with HLE commercial baselines (PS2 vs PS3 ordering confirmed by maintainers/owners). Qwen fills standalone stub, platform, and ISA gaps outside `src/core/`, `src/isel/`, and `src/rec/`.
