@@ -317,8 +317,9 @@ static struct {
 	uint8_t *recs_ptr;
 	uint32_t recs_size;
 	uint32_t recs_kind;
-	uint32_t raster_data_range;        /* binding 3's bytes from a chunk's start: the chunk, or less when
-	                                      maxStorageBufferRange is (lavapipe: 128 MiB of a 256 MiB chunk) */
+	uint32_t raster_data_range;        /* binding 3's bytes from a chunk's start: the chunk (make_upload
+	                                      keeps a chunk within maxStorageBufferRange), less only when
+	                                      that range is under UPLOAD_SIZE / UPLOAD_CHUNKS */
 	VkPipeline raster_pipes[RASTER_PIPES]; /* the compute pipelines made, destroyed at close */
 	uint32_t nraster_pipes;
 	/* GCN compute programs (host_vkp_compute_*): set 0 = the textures and storage images, a set of
@@ -473,6 +474,15 @@ static int make_upload(void)
 		while (chunk > m3.maxMemoryAllocationSize && chunk > UPLOAD_SIZE / UPLOAD_CHUNKS)
 			chunk >>= 1;
 		why = "the driver's maximum allocation size";
+	}
+	/* a chunk binding 3 of the raster's set reaches whole (host_vkp_raster_data_range counts from a chunk's
+	   start): else the offsets past maxStorageBufferRange are refused, and each frame of the second slot is
+	   flushed at its first slice (lavapipe: 128 MiB of a 256 MiB chunk), so a frame's use of the space and the
+	   frames submitted depend on the device */
+	if (pp.properties.limits.maxStorageBufferRange < chunk) {
+		while (chunk > pp.properties.limits.maxStorageBufferRange && chunk > UPLOAD_SIZE / UPLOAD_CHUNKS)
+			chunk >>= 1;
+		why = "the driver's maximum storage buffer range";
 	}
 	/* KIT_VK_UPLOAD_CHUNK=<MB>: chunks of at most that many megabytes (a power of two; for tests) */
 	{
