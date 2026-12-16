@@ -108,6 +108,34 @@
           (t (dotimes (i (length a) nil)
                (unless (eql (svref a i) (svref b i)) (return (< (svref a i) (svref b i))))))))
 
+  (defun bv-minmax (op a b need)
+    "(OP a b), OP MIN or MAX of the vectors A and B: the two in BV-BEFORE's order, so that (max a b),
+     (max b a) and a choice spelled as either (IF-MINMAX-OP) are the same literals"
+    (multiple-value-bind (lo hi) (if (bv-before b a) (values b a) (values a b))
+      (bv-mux (bv-lt lo hi) (if (eq op 'min) lo hi) (if (eq op 'min) hi lo) need)))
+
+  (defun if-minmax-op (test then else)
+    "MAX or MIN when (if TEST THEN ELSE) is the greater or the lesser of the two TEST compares
+     ((> a b), (< a b), (>= a b), (<= a b)), THEN and ELSE those two: equal, either is the other; else nil"
+    (when (and (consp test) (member (car test) '(< <= > >=)) (= (length test) 3)
+               (not (equal (second test) (third test))))
+      (let ((a (second test)) (b (third test)))
+        (cond ((and (equal then a) (equal else b)) (if (member (car test) '(> >=)) 'max 'min))
+              ((and (equal then b) (equal else a)) (if (member (car test) '(> >=)) 'min 'max))
+              (t nil)))))
+
+  (defun if-minmax-signed (test then else)
+    "MAX or MIN when (if TEST THEN ELSE) compares (sext w THEN) and (sext w ELSE) (either order) and takes
+     the greater or the lesser: its value the low w bits of that of the two sign-extended, where THEN and
+     ELSE are of w bits (the caller's to know); else nil"
+    (when (and (consp test) (member (car test) '(< <= > >=)) (= (length test) 3))
+      (flet ((sx (x) (and (consp x) (eq (car x) 'sext) (= (length x) 3) (integerp (second x)) x)))
+        (let ((a (sx (second test))) (b (sx (third test))))
+          (when (and a b (eql (second a) (second b)) (not (equal a b)))
+            (cond ((and (equal then (third a)) (equal else (third b))) (if (member (car test) '(> >=)) 'max 'min))
+                  ((and (equal then (third b)) (equal else (third a))) (if (member (car test) '(> >=)) 'min 'max))
+                  (t nil)))))))
+
   (defun bv-unsigned (bits)
     "BITS (a vector of literals) as an unsigned value: a 0 sign bit appended"
     (bv-make (1+ (length bits)) (lambda (i) (if (< i (length bits)) (svref bits i) 0))))
@@ -776,6 +804,22 @@
                          (svval (if p (bv-shl-const vlow p need) (bv-shl-var vlow pv need))))
                     (bv-logic #'aig-or (bv-logic #'aig-and old (bv-not smask) need) svval need))))
                (t (unprovable "a variable field size" spec))))))
+        ;; a choice of the greater or the lesser of what it compares is MAX or MIN (a host's PMAXUB lane,
+        ;; (if (> a b) a b)), blasted as they are (BV-MINMAX), so that its spelling is not the proof's work
+        ((and (eq op 'if) (if-minmax-op (first args) (second args) (third args)))
+         (bv-minmax (if-minmax-op (first args) (second args) (third args))
+                    (blast (second (first args)) env nil) (blast (third (first args)) env nil) need))
+        ;; ... and of two w-bit values compared signed, (if (> (sext w a) (sext w b)) a b) (PMAXSB's lane): the
+        ;; low w bits of the MAX or MIN of the two, where A and B are of w bits
+        ((and (eq op 'if) (if-minmax-signed (first args) (second args) (third args))
+              (let ((w (second (second (first args)))))
+                (flet ((fits (x) (let ((v (bv-trim (blast x env nil))))
+                                   (and (<= (length v) (1+ w)) (eql (svref v (1- (length v))) 0)))))
+                  (and (fits (second args)) (fits (third args))))))
+         (let ((w (second (second (first args)))))
+           (bv-low (bv-minmax (if-minmax-signed (first args) (second args) (third args))
+                              (blast (second (first args)) env nil) (blast (third (first args)) env nil) nil)
+                   w)))
         ((eq op 'if)
          (let ((c (blast-bool (first args) env)))
            (flet ((ub-branch-p (br)
@@ -853,8 +897,7 @@
                      (bv-shr-const (blast (first args) env nil) k)))
                (bv-divrem (blast (first args) env nil) (blast (second args) env nil) op))))
         ((member op '(min max))
-         (let ((a (blast (first args) env nil)) (b (blast (second args) env nil)))
-           (bv-mux (bv-lt a b) (if (eq op 'min) a b) (if (eq op 'min) b a) need)))
+         (bv-minmax op (blast (first args) env nil) (blast (second args) env nil) need))
         ((eq op 'abs)
          (let ((a (blast (first args) env nil)))
            (bv-mux (svref a (1- (length a))) (bv-neg a nil) a need)))

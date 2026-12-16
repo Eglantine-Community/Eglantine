@@ -2259,6 +2259,72 @@
                   (push `(logior (wrap ,w (ash ,x ,n)) (ash ,x (- (wrap ,w (- ,w ,n))))) out))))))
         (nreverse out))))
 
+  (defun lane-fold-tree (expr)
+    "EXPR, (wrap w F) with F the lanes 0 .. n-1 of one register (n a power of 2, at least 2, n w bits at
+     most 128), each (lane-le w R k), or each (sext w (lane-le w R k)), folded by MAX or by MIN in any
+     order (A64's UMAXV, UMINV, SMAXV and SMINV: their loop unrolled, a chain from lane 0), or F alone of
+     the unsigned lanes (SIMP drops the wrap of a value that fits it) -> the same fold
+     as a tree of lane maps: the lanes of R and those n/2 lanes up (R shifted down by their bits) taken by
+     the operation lane by lane, then of that the lanes and those n/4 up, ... down to one lane, its lane 0
+     (x86's PMAXUB ... PMINSD beside a shift down of the register; the operation is associative and
+     commutative, so the order of the fold is not its value); more than 4 lanes of more than 64 bits
+     (8 halfwords, 16 bytes), lane 0 taken with each lane in turn, the fold's own order (the prover
+     follows no tree of them against the chain); nil for any other EXPR"
+    (let* ((wrapped (and (consp expr) (eq (car expr) 'wrap) (= (length expr) 3) (member (second expr) '(8 16 32 64))))
+           (f (if wrapped (third expr) expr))
+           (w (if wrapped (second expr)
+                  ;; F alone: the width of its lanes
+                  (let ((l f))
+                    (loop while (and (consp l) (member (car l) '(max min))) do (setq l (second l)))
+                    (and (consp l) (member (car l) '(lane-le wrap)) (second l))))))
+      (when (and (member w '(8 16 32 64)) (consp f) (member (car f) '(max min)))
+        (let* ((op (car f)) (reg nil) (signed :unset) (lanes nil))
+          (labels ((index (k)
+                     (if (integerp k) k (let ((s (simp k))) (and (integerp s) s))))
+                   (leaf (x)
+                     ;; the lane's index, its register and its signedness those of the other leaves: lane k
+                     ;; of R as (lane-le w R k), or as SIMP writes it, R's low w bits (wrap w R) or (sext w R)
+                     ;; for lane 0, and (wrap w (ash R -kw)), (sext w (ash R -kw)) for lane k, the top lane of
+                     ;; R (R of (k + 1)w bits) (ash R -kw) alone
+                     (let* ((s (and (consp x) (eq (car x) 'sext) (= (length x) 3) (eql (second x) w)))
+                            (y (cond (s (third x))
+                                     ((and (consp x) (eq (car x) 'wrap) (= (length x) 3) (eql (second x) w)) (third x))
+                                     ((and (consp x) (eq (car x) 'lane-le) (= (length x) 4) (eql (second x) w)) x)
+                                     ((and (consp x) (eq (car x) 'ash) (= (length x) 3) (integerp (third x))
+                                           (< (third x) 0) (= (mod (third x) w) 0)
+                                           (let ((u (uwidth (second x)))) (and u (<= u (- w (third x))))))
+                                      x)))
+                            (r-k (cond ((null y) nil)
+                                       ((and (consp y) (eq (car y) 'lane-le) (= (length y) 4) (eql (second y) w))
+                                        (let ((k (index (fourth y)))) (and k (cons (third y) k))))
+                                       ((and (consp y) (eq (car y) 'ash) (= (length y) 3) (integerp (third y))
+                                             (< (third y) 0) (= (mod (third y) w) 0))
+                                        (cons (second y) (floor (- (third y)) w)))
+                                       (t (cons y 0)))))
+                       (when (and r-k (or (null reg) (equal reg (car r-k))) (or (eq signed :unset) (eq signed s)))
+                         (setq reg (car r-k) signed s)
+                         (cdr r-k))))
+                   (walk (x)
+                     (if (and (consp x) (eq (car x) op))
+                         (every #'walk (cdr x))
+                         (let ((k (leaf x))) (and k (push k lanes) t)))))
+            (when (and (walk f) (or wrapped (not signed)))
+              (let ((n (length lanes)))
+                (when (and (>= n 2) (= (logcount n) 1) (<= (* n w) 128)
+                           (equal (sort (copy-list lanes) #'<) (loop for i below n collect i)))
+                  (let ((body (if signed `(wrap ,w (,op (sext ,w a) (sext ,w b))) `(wrap ,w (,op a b))))
+                        (x reg))
+                    (if (or (<= n 4) (<= (* n w) 64))
+                        (loop for half = (floor n 2) then (floor half 2)
+                              while (>= half 1)
+                              do (setq x `(vmap ,w (lambda (a b) ,body) ,x (ash ,x ,(- (* w half))))))
+                        ;; 8 or 16 lanes of a whole register a lane at a time, as the fold is written: the
+                        ;; prover finds no proof of a tree of them against the chain within its budget (the
+                        ;; host's lane bodies spell the operation their own way), and proves this one at once
+                        (loop for k from 1 below n
+                              do (setq x `(vmap ,w (lambda (a b) ,body) ,x (ash ,reg ,(- (* w k)))))))
+                    `(wrap ,w ,x))))))))))
+
   (defun vocabulary-alternatives (expr kind)
     "other spellings of EXPR as a 64-bit register operand (KIND :i64) or a
      128-bit vector operand (KIND :v128), identities of the core vocabulary
@@ -2277,6 +2343,9 @@
          ;; a 128-bit byte swap is each 64-bit half byte-swapped, then the two halves swapped
          (when (and (eq (car expr) 'bswap) (eql (second expr) 128) (= (length expr) 3))
            (push `(rotl 128 (vmap 64 (lambda (q) (bswap 64 q)) ,(third expr)) 64) out))
+         ;; the lanes of a register folded by MAX or MIN (A64's UMAXV ... SMINV): a tree of lane maps
+         (let ((tree (lane-fold-tree expr)))
+           (when tree (push tree out)))
          ;; a lane map that only moves whole lanes (each lane a register's lane at an index its own index
          ;; computes, chosen by tests of that index: VMX's merges) moves bytes: byte j of element l (the
          ;; index vector numbers elements from the top, as big-endian lanes) is byte j of the lane it

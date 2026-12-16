@@ -1,0 +1,70 @@
+max of 8 unsigned lanes of 8 bits: 3 maps, 3 shifts; proved
+max of 4 unsigned lanes of 16 bits: 2 maps, 2 shifts; proved
+max of 2 unsigned lanes of 32 bits: 1 maps, 1 shifts; proved
+max of 16 unsigned lanes of 8 bits: 15 maps, 15 shifts; proved
+max of 8 unsigned lanes of 16 bits: 7 maps, 7 shifts; proved
+max of 4 unsigned lanes of 32 bits: 2 maps, 2 shifts; proved
+min of 8 signed lanes of 8 bits: 3 maps, 3 shifts; proved
+min of 8 signed lanes of 16 bits: 7 maps, 7 shifts; proved
+min of 4 signed lanes of 32 bits: 2 maps, 2 shifts; proved
+min of 16 signed lanes of 8 bits: 15 maps, 15 shifts; proved
+max of 16 signed lanes of 8 bits: 15 maps, 15 shifts; proved
+min of 8 unsigned lanes of 16 bits: 7 maps, 7 shifts; proved
+the chain of 16 bytes as SIMP writes it: lane 0 (WRAP 8 (:REG 1)), lane 1 (WRAP 8 (ASH (:REG 1) -8)), lane 15 (ASH (:REG 1) -120); a fold: yes
+a lane missing: NIL
+two registers: NIL
+three lanes: NIL
+signed lanes with no wrap: NIL
+umaxv of 16 bytes: 33 forms
+  (%1 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%2 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%3 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%4 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%5 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%6 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%7 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%8 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%9 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%10 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%11 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%12 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%13 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%14 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%15 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%16 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%17 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%18 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%19 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%20 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%21 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%22 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%23 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%24 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%25 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%26 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%27 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%28 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%29 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%30 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
+  (%31 ISA.X86::VMOVQ.R64/M64.XMM)
+  (%32 ISA.X86::MOVZX.R32.R/M8)
+  (%33 ISA.X86::VMOVD.XMM.R32/M32)
+sminv of 8 halfwords: 17 forms
+  (%1 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%2 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%3 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%4 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%5 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%6 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%7 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%8 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%9 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%10 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%11 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%12 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%13 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%14 ISA.X86::VPMINSW.XMM.XMM.XMM/M128~2)
+  (%15 ISA.X86::VMOVQ.R64/M64.XMM)
+  (%16 ISA.X86::MOVZX.R32.R/M16)
+  (%17 ISA.X86::VMOVD.XMM.R32/M32)
+[exit 0]

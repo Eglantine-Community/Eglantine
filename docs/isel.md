@@ -517,6 +517,21 @@ k)` as `(b2i (= (bit-at x k) 1))`, `dpb` at a static place as mask, shift
 and or, a choice on `and`/`or`/`not` as two choices, Book I's rotl32x
 masked within the low word as a 32-bit rotate).
 
+**Lanes folded.** A64's UMAXV, UMINV, SMAXV and SMINV fold the lanes of a
+register by MAX or MIN from lane 0 up, a chain once their loop is
+unrolled. `lane-fold-tree` (tile.lisp) spells such a fold as lane maps of
+the register and itself shifted down, which a host's lane tiles take
+(x86-64's PMAXUB ... PMINSD beside PALIGNR): a tree for up to 4 lanes or 64
+bits of them (8 bytes in 3 maps), else a lane at a time in the chain's own
+order, since the prover finds no proof of a tree of 8 halfwords or 16 bytes
+against the chain within its budget. The prover blasts MAX and MIN with
+their operands in one order (`bv-minmax`, prove.lisp), and a choice of the
+greater or the lesser of what it compares, `(if (> a b) a b)`, or of two
+w-bit values compared signed, as MAX or MIN too (`if-minmax-op`,
+`if-minmax-signed`): a host's lane spelling then gives the guest's
+literals, and the chain against its plan is proved at once
+(isel_lanefold).
+
 **Widths on a path.** Whether a subtree is a value of 64 bits or fewer is
 what the cover knows of its width (`uwidth`, match.lisp, with `const-range`,
 tile.lisp): a field's, a wrap's, a bit field's; one bit for a float's sign
