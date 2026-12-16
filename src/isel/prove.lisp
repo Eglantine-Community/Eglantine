@@ -118,6 +118,8 @@
 
   (defun bv-width (len need) (if need (max 1 (min need len)) len))
 
+  (defvar *prove-modular* t
+    "true: blast sums and slices with the modular tables (*PROVE-BV-SUMS*, *PROVE-BV-SLICES*)")
   (defvar *prove-bv-sums* nil
     "EQ table while blasting: bit-vector -> (width . sorted-trimmed-summands),
      so wrapped or nested sums flatten across LET/VMAP/LDB boundaries.")
@@ -1951,8 +1953,8 @@
            (*prove-isa* ,isa) (*prove-inputs* nil) (*prove-bytes* nil) (*prove-space-bytes* nil)
            (*prove-floats* nil) (*prove-fflags* nil) (*prove-uf-before* nil) (*prove-flag-spellings* nil) (*prove-directed* nil) (*fexact-bindings* nil) (*prove-exact* nil) (*prove-float-facts* nil)
            (*prove-fround-nans* nil) (*prove-host* nil) (*prove-node-memo* (make-hash-table :test 'equal))
-           (*prove-bv-sums* (make-hash-table :test 'eq))
-           (*prove-bv-slices* (make-hash-table :test 'eq)))
+           (*prove-bv-sums* (and *prove-modular* (make-hash-table :test 'eq)))
+           (*prove-bv-slices* (and *prove-modular* (make-hash-table :test 'eq))))
        (aig-reset)
        (catch 'unprovable ,@body)))
 
@@ -2131,9 +2133,16 @@
                     assume (if assume (if same `(and ,assume ,same) assume) same)
                     r (attempt a b fields assume nil)))))
         ;; multi-multiply plans that still exhaust SAT budget: try modular bv-mul congruence abstraction
-        (if (eq (car r) :unknown)
-            (let ((ar (attempt a b fields assume t)))
-              (if (eq (car ar) :proved) ar r))
+        (when (eq (car r) :unknown)
+          (let ((ar (attempt a b fields assume t)))
+            (when (eq (car ar) :proved) (setq r ar))))
+        ;; still unknown: again without the modular tables (*PROVE-MODULAR*). They flatten and sort a sum's
+        ;; terms, so a side that reads its partial sums (a carry out of IADD3's (+ ra rb rc 1)) shares no
+        ;; adder with the other side's sorted one, and the SAT question is one of reassociated adders over
+        ;; its budget; blasted as written, both sides share the adders (isel_sm86spv's iadd3 /3)
+        (if (and (eq (car r) :unknown) *prove-modular*)
+            (let ((plain (let ((*prove-modular* nil)) (attempt a b fields assume nil))))
+              (if (member (car plain) '(:proved :refuted)) plain r))
             r))))
 
   (defun prove-store-same (a b &key fields (reg-width 64) slots assume (isa *prove-isa*))
