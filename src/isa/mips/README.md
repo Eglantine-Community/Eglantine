@@ -47,12 +47,12 @@ See [docs/isa.md](../../../docs/isa.md) for the general recipe.
 | `allegrex.lisp` | the Allegrex's own instructions, its IEEE single-precision FPU, its refusals [MIPS32R2] [PPSSPP] |
 | `vfpu.lisp` | the Allegrex's VFPU (coprocessor 2): lanes of vectors and matrices, the prefixes, moves, loads and stores, the measured arithmetic and dot product, compares, conversions, matrices; the rest refused by name [PPSSPP] |
 | `model/vr4300.lisp` | the N64's CPU: MIPS III, 64-bit, big-endian, `:translate`, `:fpu64`, `:caches` (not a default model: its own tests) |
-| `vrdefs.lisp` | the VR4300's Status/Cause bits, `vr4300-mode`, `with-cop`, the physical accesses (loaded before `mips1.lisp` when `vr4300` is a model) |
+| `vrdefs.lisp` | the VR4300's Status/Cause bits, `vr4300-mode`, `with-cop`, the gaps, `vr4300-pc-target` (a jump's target, a `defcall`), the physical accesses (loaded before `mips1.lisp` when `vr4300` is a model) |
 | `icache3k.lisp` | the R3000A's instruction cache as a timing model: the tags a machine owns, which fetch hits, the words a miss refills ([PSXSPX] "i-Cache") |
 | `timing3k.lisp` | the R3000A's multiplier and the GTE as a timing model: the cycles a multiply, a divide or a GTE command keeps its unit, and which instructions wait for it ([PSXSPX] "Multiply/divide", "GTE") |
 | `cache4k.lisp` | the VR4300's caches (LLE only): lines, fills, write-backs, `vr4300-cache-op`, CACHE [AETHER64] |
 | `mips4k.lisp` | the VR4300's own integer instructions: MULT/DIV's 35-bit operands, DMULT/DDIV, LL/SC/LLD/SCD, the COP2 latch [AETHER64] |
-| `mmu4k.lisp` | the VR4300's translation: segments, the 32-entry TLB, address and TLB exceptions, `vr4300-translate`, `vr4300-vtop`, the fetch [AETHER64] |
+| `mmu4k.lisp` | the VR4300's translation: segments, the 32-entry TLB, address and TLB exceptions, `vr4300-translate` (a `defcall`), `vr4300-vtop`, the fetch [AETHER64] |
 | `cop0r4k.lisp` | the VR4300's COP0: registers and moves, Random, TLB instructions, ERET, `vr4300-take-exception`, interrupts, `vr4300-count`, `vr4300-reset` [AETHER64] |
 | `fpu4k.lisp` | the VR4300's FPU: MIPS III's S/D/W/L, FR=0/1, the unimplemented-operation rules around `fcsr.lisp`'s FCR31 [AETHER64] |
 | `defmips.lisp` | `defmipsenc` (the table), `defmips` (semantics, per model) |
@@ -227,7 +227,11 @@ model: a build of it (the N64's) names it alone or with `rsp`
 * **Shared bodies.** mips1.lisp and mips3.lisp serve the VR4300 too:
   `vaddr` is 64 bits wide with `:translate`; `with-vaddr` translates
   every load and store (`vr4300-translate`), so the machine's bus sees
-  **physical** addresses; sra/srav shift all 64 bits of rt
+  **physical** addresses. That call and a jump's `vr4300-pc-target` are
+  declared call effects (`defcall`, src/core/call.lisp): every slot and
+  register file each reads and writes is named, and `mips_vrcall` /
+  `mips_vrcall_hle` (tests/isa/mips/vrcall.lisp) hold each body, in each
+  build, to its declaration; sra/srav shift all 64 bits of rt
   (`sra-source`); `op64` reserves the 64-bit operations in 32-bit user
   and supervisor mode. multu/divu are shared with the R3000A; mult/div
   (35-bit operands), dmult/ddiv, ll/sc/lld/scd and the COP2 latch are

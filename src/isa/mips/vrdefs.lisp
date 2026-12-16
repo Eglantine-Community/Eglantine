@@ -110,11 +110,26 @@
 ;; is the 64-bit address V a sign-extended 32-bit one
 (defmacro vr-addr32-p (v) `(= ,v (wrap 64 (sext 32 ,v))))
 
-(defun vr4300-pc-target (cpu v)
-  "the pc slot's value (32 bits) for the 64-bit target address V, its x
-   word to nnpcx (state.lisp VR-PC64); in an HLE build, a V that is not a
-   sign-extended 32-bit address is refused (+vr-gap-pc64+)"
-  (declare (type mips cpu) (type (unsigned-byte 64) v))
+;; A jump's target as a call effect (core's DEFCALL, src/core/call.lisp):
+;; every place it reads or writes is declared, so that isel and fnprove can
+;; take the call as a described effect, its body unread
+;; (tests/isa/mips/vrcall.lisp holds the body to the declaration in each
+;; build). It reads no memory and no register; in an HLE build a refused
+;; target writes the gap's count, why and the pending exception
+;; (VR4300-REFUSE: +exc-unsupported+; the gap's name is said once on the
+;; kit's output), in an LLE build every target writes nnpcx. It never
+;; stalls, halts or yields, and a jump ends its block by its own write of
+;; nnpc, not by this call.
+(defcall vr4300-pc-target (cpu mips) ((v (unsigned-byte 64))) (unsigned-byte 32)
+  (:memory nil
+   :channels (:read (gaps) :write (exc why gaps nnpcx))
+   :blocking nil
+   :registers nil
+   :flags nil
+   :end-block nil
+   :doc "the pc slot's value (32 bits) for the 64-bit target address V, its x
+         word to nnpcx (state.lisp VR-PC64); in an HLE build, a V that is not a
+         sign-extended 32-bit address is refused (+vr-gap-pc64+)")
   (build-case
     (:hle (unless (vr-addr32-p v) (vr4300-refuse cpu +vr-gap-pc64+)))
     ;; LLE: the 64-bit pc (no game runs from a 64-bit address)

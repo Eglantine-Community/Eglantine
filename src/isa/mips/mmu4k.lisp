@@ -153,12 +153,33 @@
                 ((= outcome 2) (if (= access 1) (raise :tlb-refill :access :store) (raise :tlb-refill :access :load)))
                 (t (if (= access 1) (raise :tlb-invalid :access :store) (raise :tlb-invalid :access :load))))))))
 
-(defun vr4300-translate (cpu va access bytes fault)
-  "the physical address of an access of BYTES bytes (1 2 4 8) at the
-   virtual address VA for ACCESS (0 load, 1 store, 2 fetch); a misaligned
-   VA, an unmapped one or a TLB fault raises its exception instead (FAULT
-   the address it reports) and gives 0"
-  (declare (type mips cpu) (type (unsigned-byte 64) va fault) (type (unsigned-byte 8) access bytes))
+;; The translation as a call effect (core's DEFCALL, src/core/call.lisp):
+;; every place it reads or writes is declared, so that isel and fnprove can
+;; take what a load or a store does through it as a described effect, its
+;; body unread (tests/isa/mips/vrcall.lisp holds the body to the
+;; declaration in each build). It reads no memory: Status (cop0 12),
+;; EntryHi's ASID (cop0w 10) and the TLB (tlbw), in an LLE build reverse
+;; endian (re). An address or TLB exception writes BadVAddr, Context,
+;; XContext and EntryHi (cop0w 8, 4, 20, 10) and the pending exception
+;; (exc); an HLE build's refusal the gap's count, why and exc
+;; (VR4300-REFUSE; the gap's name is said once on the kit's output); an
+;; LLE build's access the cache attribute and the address kept for the
+;; data cache (cached, lastva). It never stalls, halts or yields, and ends
+;; no block: a raised exception is left in exc for the run loop, as every
+;; raise of the description is.
+(defcall vr4300-translate (cpu mips)
+    ((va (unsigned-byte 64)) (access (unsigned-byte 8)) (bytes (unsigned-byte 8)) (fault (unsigned-byte 64)))
+    (unsigned-byte 32)
+  (:memory nil
+   :channels (:read (tlbw re gaps) :write (exc why gaps cached lastva))
+   :blocking nil
+   :registers (:read (cop0 cop0w) :write (cop0w))
+   :flags nil
+   :end-block nil
+   :doc "the physical address of an access of BYTES bytes (1 2 4 8) at the
+         virtual address VA for ACCESS (0 load, 1 store, 2 fetch); a misaligned
+         VA, an unmapped one or a TLB fault raises its exception instead (FAULT
+         the address it reports) and gives 0")
   (cond
     ((build-case (:hle (or (/= (vr4300-mode (vr-status)) 0)
                             (and (not (vr-addr32-p va)) (/= (ldb (byte 2 62) va) 2)

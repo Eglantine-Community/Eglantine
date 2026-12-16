@@ -1,0 +1,27 @@
+build: LLE
+vr4300-translate
+  declared reads:  cop0 cop0w gaps re tlbw
+  declared writes: cached cop0w exc gaps lastva why
+  body reads:  cop0 cop0w re tlbw
+  body writes: cached cop0w exc lastva
+  body memory: none; host calls: none
+  declared, not in this build's body: reads gaps, writes gaps why
+  undeclared: none
+vr4300-pc-target
+  declared reads:  gaps
+  declared writes: exc gaps nnpcx why
+  body reads:  none
+  body writes: nnpcx
+  body memory: none; host calls: none
+  declared, not in this build's body: reads gaps, writes exc gaps why
+  undeclared: none
+vr4300-translate, against vr4300-pc-target's declaration
+  declared reads:  gaps
+  declared writes: exc gaps nnpcx why
+  body reads:  cop0 cop0w re tlbw
+  body writes: cached cop0w exc lastva
+  body memory: none; host calls: none
+  declared, not in this build's body: reads gaps, writes gaps nnpcx why
+  undeclared: read cop0, read cop0w, read re, read tlbw, write cached, write cop0w, write lastva
+vr4300 call effects: 0 wrong
+[exit 0]
