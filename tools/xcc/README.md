@@ -826,6 +826,16 @@ configure must refuse with xcc (K1). The CMake path
 (`-DCMAKE_C_COMPILER=xcc`) also needs an archiver (A1): CMake's test of the
 compiler stops at `CMAKE_AR-NOTFOUND` where no `ar` is.
 
+In the Android app (2026-12-15, a Poco M3, the test package of `dist.sh
+--android-package`), the kit build that the app starts (`libxspe_cli.so
+--build a2600`, in the app's own `untrusted_app` domain) takes the
+`libxcc.so` beside it and makes the compiler check's program with it
+(`Check for working C compiler: .../libxcc.so - works`: xcc, then
+`libcbcaot_a64.so` and its runtime). It stops at the configure's
+`check_c_compiler_flag` of `-march=native` (Q2). Past the configure, a kit
+that xcc links is a file of the app's data, which the app may not run
+(N2c).
+
 ### Not there yet
 
 | Name | What | Size, estimated |
@@ -835,6 +845,7 @@ compiler stops at `CMAKE_AR-NOTFOUND` where no `ar` is.
 | C6 | `-M`, `-MP`, `-MQ`, `-imacros`, `-iquote` | 60 lines |
 | C7 | cbcaot takes `--march`, `--features` and `--mtune` of the link and lowers for them: its CPU is the build's now (`gen/hostcpu.lisp`), its forms chosen at ctil's time (xcc's side is there; cbcaot says once which forms of its build's CPU an executable may use past `--features`; the runtime `cbcaot_exe` is built for that CPU too) | 300 lines of Lisp |
 | Q1 | `-march=native` in an xcc that a compiler without `<cpuid.h>` built (xcc built by xcc): CPUID as a `sys` of the bitcode, or a call of the host | 50 lines |
+| Q2 | `-march=native -mtune=native` for an AArch64 target: xcc refuses any `-march` there (`cpu.c`), and the configure checks `XSPE_NATIVE_CFLAGS` before anything else is built, so a kit by xcc on an AArch64 host (the Android app) stops at `CMakeLists.txt`'s `check_c_compiler_flag`: native as the CPU that cbcaot_a64 lowers for (ARMv8.0, with its `__ARM_FEATURE_*` macros), or no native flags for xcc on AArch64 | 30 lines |
 | H1 | a `#include <...>` that is not built in is left out, with no message, and `-I` and `-isystem` are searched for `"..."` only: a header of a library on the disk (Vulkan, SDL 3) is not read | 40 lines |
 | B10 | `setitimer` (ctil's `--profile` only): refused with `ENOSYS`, said once | a `sys` for an interval timer |
 | B11 | `stat`'s nanoseconds of the times are 0; `readdir`'s `d_ino` 0 and `d_type` `DT_UNKNOWN` | the `sys` numbers 26 and 27 with them |
@@ -848,7 +859,8 @@ compiler stops at `CMAKE_AR-NOTFOUND` where no `ar` is.
 | K1 | configure refuses the hosts that need the system's C library with `XSPE_KIT_CC=xcc` | 50 lines of CMake |
 | R1 | the resolutes by xcc: `__thread` (the image's own), the inline assembly (`cmpxchg16b`, `monitorx` in `unix.c`, the thunk of `runtime.c`) as plans, the headers from the library | 1500 lines |
 | R2 | `cbcaot_lib`'s C by xcc, or no runtime at all once P1 is there | small |
-| N2b | `xcc-a64/` in `tools/dist/dist.sh`'s `android-arm64` and `linux-arm64` dists and the app's package (it is a build target of an x86-64 tree now, "AArch64"); a build on an AArch64 host itself (`tools/cbcaot/CMakeLists.txt`'s x86-64 guard) | 100 lines of shell and CMake |
+| N2b | `xcc-a64/` in `tools/dist/dist.sh`'s `linux-arm64` dist (the `android-arm64` APK has it: `libxcc.so`, `libcbcaot_a64.so` and `libcbcaot_exe_a64.so` in its `lib/arm64-v8a`, the library in its assets); a build on an AArch64 host itself (`tools/cbcaot/CMakeLists.txt`'s x86-64 guard) | 60 lines of shell and CMake |
+| N2c | a kit as a shared library, for the Android app: an app that targets SDK 29 or later may run the files of its `lib/<abi>` only, and a kit it builds is a file of its data. `cbcaot_a64 --shared` writes an `ET_DYN` beside `elfexe.lisp`'s executable: `.dynamic`, `.dynsym` and a hash table for one entry, `cbc_aot_main(argc, argv, envp)`, which runs the image's entry on a thread's state as `cbc_aot_enter` runs a function for cbcaot_lib's thunks; `DT_NEEDED` of the runtime, cbcaot_lib built as a shared library for the APK's `lib/arm64-v8a` (`libcbcaot_lib_a64.so`), its functions reached through a GOT that the loader fills; the object's own addresses in its data as `R_AARCH64_RELATIVE`; the image's words at their base, as now. The app's `libxspe_cli.so` makes the kit read-only, `dlopen`s it from the app's data and calls the entry, in a process of its own as a kit runs on a computer | 300 lines of Lisp, 100 of C |
 | N3b | cbcaot_lib on AArch64: the thunks and the ways in (`cbc_aot_enter`'s stubs) are written, and no host has called through them yet (a kit by xcc on the phone, N2); `hcall` not yet run on hardware; veneers: a `BL` to the runtime or a `B` between blocks past 128 MiB (an object's `.text` past about 127 MiB) is refused, with its distance | a test on the phone; 100 lines of Lisp |
 | N4 | a COFF writer, and an executable of Windows | 1000 lines of Lisp |
 | N5 | a Mach-O writer, and an executable of macOS | 1000 lines of Lisp |
