@@ -80,7 +80,7 @@ foreach(f ${reader_rejects})
     get_filename_component(t ${f} NAME_WE)
     ctil_golden(reader_${t} --read ${xspe_tests}/reader/${t}.out ${xspe_tests}/reader/${f})
 endforeach()
-foreach(t basic package menv shadow native estack coerce exits closures circle bounds ival strgc readeval fmtflt seqpos seqlist hashdag hashspread keylong)
+foreach(t basic package menv shadow native estack coerce exits closures circle bounds ival strgc readeval fmtflt seqpos seqlist setops hashdag hashspread keylong)
     ctil_golden(eval_${t} --eval ${xspe_tests}/eval/${t}.out ${xspe_tests}/eval/${t}.lisp)
     if(XSPE_ECL_ORACLE)
         add_test(NAME eval_${t}_ecl
@@ -95,6 +95,9 @@ set_tests_properties(eval_seqlist PROPERTIES TIMEOUT 30)
 # 200000 integer keys of a stride of 4096 and 100000 float keys in a few seconds; a slot from the hash's low
 # bits put each in one cluster of probes (N^2: most of a minute)
 set_tests_properties(eval_hashspread PROPERTIES TIMEOUT 30)
+# REMOVE-DUPLICATES of 100000 elements and the set functions on lists of 50000, by hash tables, in seconds; a
+# MEMBER for each element (N^2/2 for 100000) took hours
+set_tests_properties(eval_setops PROPERTIES TIMEOUT 30)
 # the same, collecting every 2000 conses: a cons of the evaluator's stack kept by a heap object
 # or a root stops ctil there
 ctil_golden(eval_estack_gc --eval ${xspe_tests}/eval/estack.out ${xspe_tests}/eval/estack.lisp)

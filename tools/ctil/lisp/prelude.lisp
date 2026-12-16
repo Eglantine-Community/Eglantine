@@ -907,26 +907,70 @@
       list
       (cons item list)))
 
+;; The set functions and REMOVE-DUPLICATES look a key up in a hash table of the other list's keys when the test is
+;; one a table holds and that list is long: a MEMBER for each element was N x M (REMOVE-DUPLICATES: N^2/2)
+(defconstant +%set-hash-min+ 32 "a list of more elements than this is looked up by a hash table; a shorter by MEMBER")
+
+(%defun %hash-test (test test-not)
+  "the test of a hash table that holds as TEST does, with no TEST-NOT: EQL for EQL (the default) and EQ, EQUAL for
+   EQUAL; NIL for another (EQUALP's table hashes 1 and 1.0 apart, which EQUALP holds the same)"
+  (and (null test-not)
+       (cond ((or (null test) (eq test 'eql) (eq test #'eql) (eq test 'eq) (eq test #'eq)) 'eql)
+             ((or (eq test 'equal) (eq test #'equal)) 'equal))))
+
+(%defun %proper-longer-p (l n)
+  "T when L is a proper list of more than N elements (a dotted one is walked by MEMBER, which signals its end)"
+  (let ((k 0))
+    (loop (cond ((null l) (return (> k n)))
+                ((atom l) (return nil)))
+          (setq l (cdr l) k (1+ k)))))
+
+(%defun %key-counts (l kf test test-not)
+  "a hash table of the keys (KF x) of the elements x of L, each to how many elements have it, when TEST (and
+   TEST-NOT) is one a table holds (%HASH-TEST) and L is a proper list longer than +%SET-HASH-MIN+; else NIL. NIL too
+   for EQ when a key is a boxed number: EQ tells two floats of one value apart, as EQL and its table do not, and of
+   two boxed integers (below 0 or past 2^31 - 1, config.h's immediates) a Lisp's EQ may too, though btil's compares
+   their values; such keys stay MEMBER's, whatever EQ makes of them"
+  (let ((ht (%hash-test test test-not)))
+    (when (and ht (%proper-longer-p l +%set-hash-min+))
+      (let ((h (%make-hash-table ht)) (eqp (or (eq test 'eq) (eq test #'eq))))
+        (dolist (x l h)
+          (let ((k (funcall kf x)))
+            (when (and eqp (or (floatp k) (and (integerp k) (not (<= 0 k #x7FFFFFFF))))) (return nil))
+            (setf (gethash k h) (1+ (gethash k h 0)))))))))
+
 (%defun union (a b &key key test test-not)
-  (let ((r b))
-    (dolist (x a r)
-      (unless (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)
-        (push x r)))))
+  (let ((r b) (s (%key-counts b (%key-fn key) test test-not)))
+    (if s
+        (dolist (x a r)
+          (unless (gethash (funcall (%key-fn key) x) s) (push x r)))
+        (dolist (x a r)
+          (unless (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)
+            (push x r))))))
 
 (%defun intersection (a b &key key test test-not)
-  (let ((r nil))
-    (dolist (x a (nreverse r))
-      (when (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)
-        (push x r)))))
+  (let ((r nil) (s (%key-counts b (%key-fn key) test test-not)))
+    (if s
+        (dolist (x a (nreverse r))
+          (when (gethash (funcall (%key-fn key) x) s) (push x r)))
+        (dolist (x a (nreverse r))
+          (when (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)
+            (push x r))))))
 
 (%defun set-difference (a b &key key test test-not)
-  (let ((r nil))
-    (dolist (x a (nreverse r))
-      (unless (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)
-        (push x r)))))
+  (let ((r nil) (s (%key-counts b (%key-fn key) test test-not)))
+    (if s
+        (dolist (x a (nreverse r))
+          (unless (gethash (funcall (%key-fn key) x) s) (push x r)))
+        (dolist (x a (nreverse r))
+          (unless (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)
+            (push x r))))))
 
 (%defun subsetp (a b &key key test test-not)
-  (every (lambda (x) (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)) a))
+  (let ((s (%key-counts b (%key-fn key) test test-not)))
+    (if s
+        (every (lambda (x) (gethash (funcall (%key-fn key) x) s)) a)
+        (every (lambda (x) (member (funcall (%key-fn key) x) b :key key :test test :test-not test-not)) a))))
 
 (%defun tree-equal (a b &key test)
   (cond ((and (consp a) (consp b))
@@ -1113,13 +1157,25 @@
 (%defun delete-if-not (pred seq &rest keys) (apply #'remove-if-not pred seq keys))
 
 (%defun remove-duplicates (seq &key key test test-not from-end)
-  (let ((tf (%test-fn test test-not)) (kf (%key-fn key)) (r nil)
-        (l (%seq-list seq)))
-    (if from-end
-        (dolist (x l)
-          (unless (member (funcall kf x) r :key kf :test tf) (push x r)))
-        (do ((p l (cdr p))) ((endp p))
-          (unless (member (funcall kf (car p)) (cdr p) :key kf :test tf) (push (car p) r))))
+  ;; a long list by the count of each key (%KEY-COUNTS): an element is kept at its key's last element (the first
+  ;; with FROM-END), as MEMBER of the rest (of what was kept) keeps it
+  (let* ((tf (%test-fn test test-not)) (kf (%key-fn key)) (r nil)
+         (l (%seq-list seq)) (counts (%key-counts l kf test test-not)))
+    (cond ((and counts from-end)
+           (dolist (x l)
+             (let ((k (funcall kf x)))
+               (when (> (gethash k counts) 0) (setf (gethash k counts) 0) (push x r)))))
+          (counts
+           (dolist (x l)
+             (let* ((k (funcall kf x)) (c (1- (gethash k counts))))
+               (setf (gethash k counts) c)
+               (when (= c 0) (push x r)))))
+          (from-end
+           (dolist (x l)
+             (unless (member (funcall kf x) r :key kf :test tf) (push x r))))
+          (t
+           (do ((p l (cdr p))) ((endp p))
+             (unless (member (funcall kf (car p)) (cdr p) :key kf :test tf) (push (car p) r)))))
     (%list-as seq (nreverse r))))
 
 (%defun delete-duplicates (seq &rest keys) (apply #'remove-duplicates seq keys))
