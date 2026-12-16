@@ -240,13 +240,15 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun rec-devirt-plan (devirt local explore)
-    "the guarded call of a translator given DEVIRT ((fold rtti), DEFINE-REC-GUEST-DEVIRT's, or nil): (the fold's
-     begin, its step, the RTTI reader's target) where the host's guarded exit costs less than its plain one
-     (REC-EXIT-PC-UNITS), the table is the address one and the translator not the explorer's; else nil"
+    "the guarded call of a translator given DEVIRT ((fold rtti pc-bytes): DEFINE-REC-GUEST-DEVIRT's and the guest's
+     pc width, or nil): (the fold's begin, its step, the RTTI reader's target) where the host's guarded exit costs
+     less than its plain one (REC-EXIT-PC-UNITS), the table is the address one and the translator not the
+     explorer's; else nil"
     (when (and devirt (not local) (not explore) (fboundp 'rec-exit-pc-units))
-      (let ((plain (rec-exit-pc-units :npc)) (guarded (rec-exit-pc-units :guarded)))
+      (let ((plain (rec-exit-pc-units :npc (third devirt))) (guarded (rec-exit-pc-units :guarded (third devirt))))
         (when (and plain guarded (< guarded plain))
-          (destructuring-bind (fold rtti) devirt
+          (destructuring-bind (fold rtti pc-bytes) devirt
+            (declare (ignore pc-bytes))
             (list (intern (format nil "~A-BEGIN" (symbol-name fold)) :rec)
                   (intern (format nil "~A-STEP" (symbol-name fold)) :rec)
                   (intern (format nil "~A-TARGET" (symbol-name rtti)) (symbol-package rtti))))))))
@@ -486,8 +488,10 @@
                                  ;; a byte of the state that must be 0 for an exit to follow its link
                                  (if chain-guard `(slot-offset ,state ,chain-guard) -1)
                                  call-hook call-hook-if stop-p nil no-chain
-                                 ;; its devirtualisation fold, when one was declared for it (the guarded call)
-                                 (cdr (assoc guest *rec-guest-devirt*)))
+                                 ;; its devirtualisation fold, when one was declared for it (the guarded call),
+                                 ;; and its pc's width, which the exits' prices read
+                                 (let ((d (cdr (assoc guest *rec-guest-devirt*))))
+                                   (and d (append d (list (getf c :pc-bytes))))))
          ;; --explore (explore.lisp): the same translator on the explorer's words, in a build with the switch
          ;; that loads explore.lisp (a test of the recompiler alone does not)
          ,@(when (and (eq table :address) (member :explore (core::build-features)) (boundp '*rec-explore-guest*))

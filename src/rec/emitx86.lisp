@@ -603,16 +603,19 @@
     at))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun rec-exit-pc-units (kind)
+  (defun rec-exit-pc-units (kind pc-bytes)
     "build time: the cost-model units (FORM-UNITS) of the forms by which a linked exit after a native branch
-     differs as its pc is known or not, the rest of its link the same: :npc, pc copied from npc (rec-emit-end)
-     and the link's key test (rec-emit-link-key-test); :guarded, REC-EMIT-PC-GUARD and no key test. Nil on IA-32,
-     whose exits have no known-pc link"
+     differs as its pc is known or not, the rest of its link the same, for a guest whose pc and npc are PC-BYTES
+     wide (4 or 8, the forms REC-PC-BYTES picks): :npc, pc copied from npc (rec-emit-end) and the link's key test
+     (rec-emit-link-key-test: the cell's key a 64-bit load); :guarded, REC-EMIT-PC-GUARD and no key test. Nil on
+     IA-32, whose exits have no known-pc link"
     (unless (rec-i386-p)
-      (let ((load (form-units (rec-glue-form-name :load 64))) (store (form-units (rec-glue-form-name :store 64)))
-            (mov (form-units 'mov.r64.imm64)) (cmp (form-units 'cmp.r64.r/m64)) (jne (form-units 'jne.rel32)))
+      (let* ((w (if (= pc-bytes 8) 64 32))
+             (load (form-units (rec-glue-form-name :load w))) (store (form-units (rec-glue-form-name :store w)))
+             (key (form-units (rec-glue-form-name :load 64))) (mov (form-units 'mov.r64.imm64))
+             (cmp (form-units (if (= w 64) 'cmp.r64.r/m64 'cmp.r32.r/m32))) (jne (form-units 'jne.rel32)))
         (ecase kind
-          (:npc (+ load store load cmp jne))
+          (:npc (+ load store key cmp jne))
           (:guarded (+ mov cmp jne store)))))))
 
 (defun rec-emit-link (n cost)
