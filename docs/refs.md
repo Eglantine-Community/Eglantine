@@ -6849,6 +6849,12 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   13(1):1–12, 1994. doi:10.1109/43.273754 (DOI from memory, not checked).
   K-feasible cuts: the cones of K inputs that one K-input LUT computes
   (src/isel/fusecore.lisp).
+- **[HORSPOOL80]** R. N. Horspool. Practical fast searching in strings.
+  *Software: Practice and Experience* 10(6):501–506, 1980.
+  doi:10.1002/spe.4380100608 *(unverified: from memory, not checked)*. The
+  shift by the text's character under the window's end: src/core/sigmatch.lisp
+  `sigmatch-shifts`, by the word the tree's root reads, over masked words and a
+  set of patterns.
 - **[ERH94]** Ana M. Erosa and Laurie J. Hendren. "Taming Control Flow: A
   Structured Approach to Eliminating Goto Statements", Proceedings of the
   1994 International Conference on Computer Languages (ICCL '94), IEEE

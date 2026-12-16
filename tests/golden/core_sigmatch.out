@@ -1,4 +1,7 @@
-sigmatch: naive 44 hits, tree 44 hits, the same
+sigmatch: the root reads word 0 under FFE00000; the shifts: any other key by 1
+sigmatch: naive 44 hits, 53418 words read for 4096 positions
+sigmatch: tree at every position 44 hits, 8500 words read, the same
+sigmatch: tree and shifts 44 hits, 8500 words read, the same
   pattern 0 at 7C
   pattern 0 at DC
   pattern 10 at 424

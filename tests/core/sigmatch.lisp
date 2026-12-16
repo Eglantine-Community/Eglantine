@@ -3,8 +3,9 @@
 ;;;;
 ;;;; Twelve patterns of 32-bit words (shared prefixes, wildcards, a capture that must be equal in two words,
 ;;;; one a prefix of another) are planted in a segment of 4096 random words, each a few times, with near
-;;;; misses (one cared-for bit flipped, the capture unequal). The tree's scan (src/core/sigmatch.lisp) and
-;;;; the naive scan (every pattern at every position) must give the same hits, in the same order.
+;;;; misses (one cared-for bit flipped, the capture unequal). The tree's scan (src/core/sigmatch.lisp), at
+;;;; every position and with its shifts, and the naive scan (every pattern at every position) must give the same
+;;;; hits, in the same order; each scan's words read are counted.
 
 (in-package :core)
 
@@ -57,24 +58,37 @@
      (defparameter *smt-seg* (make-array 4096 :element-type '(unsigned-byte 32) :initial-contents ',(smt-segment)))
      (defsigmatch smt smt-rd 4 256 ,@*smt-pats*)))
 
-(defmacro smt-rd (a) `(aref *smt-seg* (floor ,a 4)))
+(declaim (type u64 *smt-reads*))
+(defparameter *smt-reads* 0 "the words the scans read")
+(defmacro smt-rd (a) `(progn (setq *smt-reads* (+ *smt-reads* 1)) (aref *smt-seg* (floor ,a 4))))
 
 (smt-define)
 
 (defun smt-run ()
-  (let ((n (smt-scan 0 16384 1)) (same 1))
-    (declare (type (unsigned-byte 32) n same))
-    (let ((pats (make-array 256 :element-type '(unsigned-byte 32) :initial-element 0))
-          (addrs (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0)))
-      (dotimes (i n) (setf (aref pats i) (aref *smt-hit-pat* i) (aref addrs i) (aref *smt-hit-addr* i)))
-      (let ((m (smt-scan 0 16384 0)))
-        (declare (type (unsigned-byte 32) m))
+  (let ((pats (make-array 256 :element-type '(unsigned-byte 32) :initial-element 0))
+        (addrs (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
+        (n 0))
+    (declare (type (unsigned-byte 32) n))
+    (let ((tree (sigmatch-tree *smt-pats* (loop for i below (length *smt-pats*) collect i) nil)))
+      (multiple-value-bind (shifts cap) (sigmatch-shifts *smt-pats* tree)
+        (format t "sigmatch: the root reads word ~D under ~8,'0X; the shifts: ~{~A~^, ~}~%" (second tree) (third tree)
+                (append (mapcar (lambda (e) (format nil "~8,'0X by ~D" (car e) (cdr e))) shifts)
+                        (list (format nil "any other key by ~D" cap))))))
+    (setq *smt-reads* 0 n (smt-scan 0 16384 1))
+    (dotimes (i n) (setf (aref pats i) (aref *smt-hit-pat* i) (aref addrs i) (aref *smt-hit-addr* i)))
+    (format t "sigmatch: naive ~D hits, ~D words read for 4096 positions~%" n *smt-reads*)
+    (dolist (mode '(2 0))
+      (setq *smt-reads* 0)
+      (let ((m (smt-scan 0 16384 mode)) (same 1))
+        (declare (type (unsigned-byte 32) m same))
         (unless (= m n) (setq same 0))
         (dotimes (i (min n m))
           (unless (and (= (aref pats i) (aref *smt-hit-pat* i)) (= (aref addrs i) (aref *smt-hit-addr* i)))
             (setq same 0)))
-        (format t "sigmatch: naive ~D hits, tree ~D hits, ~A~%" n m (if (= same 1) "the same" "DIFFERENT"))
-        (dotimes (i m)
-          (format t "  pattern ~D at ~X~%" (aref *smt-hit-pat* i) (aref *smt-hit-addr* i)))))))
+        (format t "sigmatch: ~A ~D hits, ~D words read, ~A~%"
+                (if (= mode 2) "tree at every position" "tree and shifts") m *smt-reads*
+                (if (= same 1) "the same" "DIFFERENT"))))
+    (dotimes (i n)
+      (format t "  pattern ~D at ~X~%" (aref *smt-hit-pat* i) (aref *smt-hit-addr* i)))))
 
 (smt-run)

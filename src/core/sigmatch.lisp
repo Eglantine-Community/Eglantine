@@ -44,12 +44,29 @@
 ;;;; about those bits going down every branch (and the default). A leaf
 ;;;; holds the patterns left; each is then checked whole, its captures last.
 ;;;; The tree, the patterns' words and their captures become constant
-;;;; arrays, walked by one small scanner (SIGMATCH-FORMS) at each aligned
-;;;; position of a code segment: the work at a position is the tree's depth
-;;;; and the leaf's checks, whatever the number of patterns. The same
-;;;; scanner with NAIVE 1 checks every pattern at every position (the
-;;;; tests compare the two). Not yet: failure links (Aho-Corasick), which
-;;;; would skip positions a failed walk already read.
+;;;; arrays, walked by one small scanner (SIGMATCH-FORMS) at the aligned
+;;;; positions of a code segment: the work at a position is the tree's depth
+;;;; and the leaf's checks, whatever the number of patterns.
+;;;;
+;;;; The scanner then skips the positions where no pattern can start, by
+;;;; the word the root read, as Horspool's shift does for one string
+;;;; [HORSPOOL80]: once the word at the root's offset O has key K under the
+;;;; root's mask M, a pattern can start T positions further (1 <= T <= O)
+;;;; only if its word O - T has key K under M, or does not care about all
+;;;; of M's bits, or does not exist (the pattern ends before it). At T = O + 1
+;;;; the word lies before the pattern's start, so a pattern can always start
+;;;; there. SIGMATCH-SHIFTS gives, for each key some pattern's word has,
+;;;; the least such T, and the CAP for every other key: no position a shift
+;;;; passes over can hold a hit. Aho-Corasick's failure links would read
+;;;; each word once (a deterministic automaton over masked words, whose
+;;;; states are sets of pattern prefixes), but the tree already reads about
+;;;; one word a position (1.03 to 1.28 on 200000 words of A64 code with 16
+;;;; and 64 patterns made from its function starts); the shift reads 0.54
+;;;; and 0.39 there.
+;;;;
+;;;; (NAME-SCAN BASE BYTES MODE): MODE 0 is the tree with the shifts; 1
+;;;; checks every pattern at every position and 2 walks the tree at every
+;;;; position (the tests compare the three).
 
 (in-package :core)
 
@@ -186,12 +203,32 @@
         (walk tree))
       (values (mapcar #'cdr (sort nodes #'< :key #'car)) edges leaves)))
 
+  (defun sigmatch-shifts (pats tree)
+    "the shifts after the root of TREE read its word (the header): (values ((key . shift) ...) cap), the
+     keys in order, each with the least shift at which a pattern of PATS can start, below CAP; CAP that of
+     every other key; (values nil 1) when the root reads no word"
+    (if (eq (first tree) :leaf)
+        (values nil 1)
+        (let* ((o (second tree)) (m (third tree)) (cap (+ o 1)) (table nil))
+          (dolist (q pats)
+            (loop for tt from 1 to o
+                  do (let ((w (nth (- o tt) q)))
+                       (if (or (null w) (/= (logand (second w) m) m))
+                           (setq cap (min cap tt))
+                           (let* ((k (logand (first w) m)) (e (assoc k table)))
+                             (if e (setf (cdr e) (min (cdr e) tt)) (push (cons k tt) table)))))))
+          (values (sort (remove-if (lambda (e) (>= (cdr e) cap)) table) #'< :key #'car) cap))))
+
   (defun sigmatch-forms (name read word-bytes pats max-hits)
     "the forms of the matcher NAME over PATS (each a list of words as above): its constant arrays, its
-     results (*NAME-HITS*, *NAME-HIT-PAT*, *NAME-HIT-ADDR*, at most MAX-HITS) and (NAME-SCAN BASE BYTES NAIVE)
+     results (*NAME-HITS*, *NAME-HIT-PAT*, *NAME-HIT-ADDR*, at most MAX-HITS) and (NAME-SCAN BASE BYTES MODE)
      -> the number of hits, (READ ADDR) reading the word at ADDR"
     (flet ((sym (fmt) (intern (format nil fmt (symbol-name name)))))
-      (multiple-value-bind (nodes edges leaves) (sigmatch-flatten (sigmatch-tree pats (loop for i below (length pats) collect i) nil))
+      (multiple-value-bind (nodes edges leaves shifts cap)
+          (let ((tree (sigmatch-tree pats (loop for i below (length pats) collect i) nil)))
+            (multiple-value-bind (nodes edges leaves) (sigmatch-flatten tree)
+              (multiple-value-bind (shifts cap) (sigmatch-shifts pats tree)
+                (values nodes edges leaves shifts cap))))
         (let* ((pfirst (let ((a 0)) (mapcar (lambda (p) (prog1 a (incf a (length p)))) pats)))
                (pwords (apply #'append pats))
                (caps (loop for p in pats for pix from 0
@@ -206,11 +243,14 @@
                (n-nl (sym "+~A-NODE-NLEAF+")) (e-key (sym "+~A-EDGE-KEY+")) (e-to (sym "+~A-EDGE-TO+"))
                (l-pat (sym "+~A-LEAF-PAT+")) (p-first (sym "+~A-PAT-FIRST+")) (p-len (sym "+~A-PAT-LEN+"))
                (w-val (sym "+~A-WORD-VALUE+")) (w-mask (sym "+~A-WORD-MASK+"))
+               (s-key (sym "+~A-SHIFT-KEY+")) (s-by (sym "+~A-SHIFT-BY+"))
                (check (sym "~A-CHECK")) (scan (sym "~A-SCAN")))
           `(progn
              (declaim ,@(mapcar (lambda (v l) `(type (simple-array (unsigned-byte 32) (,(max 1 (length l)))) ,v))
-                                (list n-off n-mask n-ef n-ne n-def n-lf n-nl e-key e-to l-pat p-first p-len w-val w-mask)
-                                (list nodes nodes nodes nodes nodes nodes nodes edges edges leaves pats pats pwords pwords))
+                                (list n-off n-mask n-ef n-ne n-def n-lf n-nl e-key e-to l-pat p-first p-len w-val w-mask
+                                      s-key s-by)
+                                (list nodes nodes nodes nodes nodes nodes nodes edges edges leaves pats pats pwords pwords
+                                      shifts shifts))
                       (type (unsigned-byte 32) ,hits)
                       (type (simple-array (unsigned-byte 32) (,max-hits)) ,hpat)
                       (type (simple-array (unsigned-byte 64) (,max-hits)) ,haddr))
@@ -228,6 +268,8 @@
              (defparameter ,p-len ,(funcall u32s (mapcar #'length pats)))
              (defparameter ,w-val ,(funcall u32s (mapcar #'first pwords)))
              (defparameter ,w-mask ,(funcall u32s (mapcar #'second pwords)))
+             (defparameter ,s-key ,(funcall u32s (mapcar #'car shifts)))
+             (defparameter ,s-by ,(funcall u32s (mapcar #'cdr shifts)))
              (defparameter ,hits 0)
              (defparameter ,hpat (make-array ,max-hits :element-type '(unsigned-byte 32) :initial-element 0))
              (defparameter ,haddr (make-array ,max-hits :element-type '(unsigned-byte 64) :initial-element 0))
@@ -254,14 +296,16 @@
                                                        (setq ok 0)))
                                                   (cdr fields)))))
                  ok))
-             (defun ,scan (base bytes naive)
-               ,(format nil "the hits of the patterns in the BYTES at BASE (NAIVE 1: every pattern at every position)")
-               (declare (type (unsigned-byte 64) base bytes) (type (unsigned-byte 32) naive))
+             (defun ,scan (base bytes mode)
+               ,(format nil "the hits of the patterns in the BYTES at BASE (MODE 0: the tree and its shifts, 1: every ~
+                             pattern at every position, 2: the tree at every position)")
+               (declare (type (unsigned-byte 64) base bytes) (type (unsigned-byte 32) mode))
                (setq ,hits 0)
-               (let ((a base) (end (+ base bytes)))
-                 (declare (type (unsigned-byte 64) a end))
+               (let ((a base) (end (+ base bytes)) (adv 1))
+                 (declare (type (unsigned-byte 64) a end) (type (unsigned-byte 32) adv))
                  (loop while (< a end)
-                       do (if (= naive 1)
+                       do (setq adv 1)
+                          (if (= mode 1)
                               (dotimes (p ,(length pats))
                                 (when (and (= (,check p a end) 1) (< ,hits ,max-hits))
                                   (setf (aref ,hpat ,hits) p (aref ,haddr ,hits) a)
@@ -289,9 +333,19 @@
                                                          do (let ((mid (floor (+ lo hi) 2)))
                                                               (cond ((= (aref ,e-key mid) key) (setq next (aref ,e-to mid) lo hi))
                                                                     ((< (aref ,e-key mid) key) (setq lo (+ mid 1)))
-                                                                    (t (setq hi mid)))))))
+                                                                    (t (setq hi mid)))))
+                                                   ;; the root's word: the shift by its key (SIGMATCH-SHIFTS), the
+                                                   ;; keys sorted
+                                                   ,@(when (> cap 1)
+                                                       `((when (and (= node 0) (= mode 0))
+                                                           (setq adv ,cap lo 0 hi ,(length shifts))
+                                                           (loop while (< lo hi)
+                                                                 do (let ((mid (floor (+ lo hi) 2)))
+                                                                      (cond ((= (aref ,s-key mid) key) (setq adv (aref ,s-by mid) lo hi))
+                                                                            ((< (aref ,s-key mid) key) (setq lo (+ mid 1)))
+                                                                            (t (setq hi mid))))))))))
                                                (setq node next))))))
-                          (setq a (+ a ,word-bytes))))
+                          (setq a (+ a (* adv ,word-bytes)))))
                ,hits)))))))
 
 (defmacro defsigmatch (name read word-bytes max-hits &rest pats)
