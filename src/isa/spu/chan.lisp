@@ -256,6 +256,20 @@
    :doc "Write VAL to SPU channel CH; stalls when count is zero, halts on MFC error [SPUISA].")
   (spu-wrch cpu ch val))
 
+;; The pending events the mask lets through, as ctl.lisp's bisled reads them: a call into the machine, since
+;; looking for the decrementer's underflow (SPU-EVENTS) reads the time base and may record SPU_EVENT_TM.
+;; Its declaration is everything the call does to the state: no memory, no register, no stall
+(defcall spu-event-pending (cpu spu) () u32
+  (:memory nil
+   :channels (:read (event-stat event-mask dec dec-tb dec-frozen insn-count)
+              :write (event-stat dec-tb))
+   :blocking nil
+   :registers nil
+   :flags nil
+   :end-block t
+   :doc "The pending SPU events the event mask lets through (SPU_RdEventStat's value) [SPUISA].")
+  (spu-events cpu))
+
 ;; the channel number sits in the ra field [SPUISA]
 (defspu rdch :rr #x00d (rt (ch ra))
   (let ((v (spu-chan-read cpu ra)))

@@ -224,7 +224,7 @@
   (agc-channel-input cpu kc))
 
 (defcall agc-ch-out (cpu agc) ((kc u16) (w u16)) nil
-  (:memory nil :channels nil :blocking nil :registers nil :flags nil :end-block nil
+  (:memory nil :channels (:read nil :write (chan)) :blocking nil :registers nil :flags nil :end-block nil
    :doc "A word to an I/O channel (WRITE, WAND, WOR)")
   (agc-channel-output cpu kc w))
 

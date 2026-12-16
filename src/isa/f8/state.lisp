@@ -108,7 +108,7 @@
   (f8-port-input cpu port))
 
 (defcall f8-port-out (cpu f8) ((port u8) (v u8)) nil
-  (:memory nil :channels nil :blocking nil :registers nil :flags nil :end-block nil
+  (:memory nil :channels (:read nil :write (latch io)) :blocking nil :registers nil :flags nil :end-block nil
    :doc "A byte to an I/O port (OUTS, OUT)")
   (f8-port-output cpu port v))
 

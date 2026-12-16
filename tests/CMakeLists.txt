@@ -413,14 +413,27 @@ add_test(NAME core_hookclob_none
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_hookclob_none.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/hookclob_none.lisp)
 set_tests_properties(core_hookclob_none PROPERTIES
     PASS_REGULAR_EXPRESSION "nes-hook: the ABI :NONE gives no result registers")
+# a body that writes what its declaration does not name, or calls a function not defined yet (CHECK-CALL-WRITES)
+add_test(NAME core_call_err_mem
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_mem.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_mem.lisp)
+set_tests_properties(core_call_err_mem PROPERTIES WILL_FAIL FALSE
+    PASS_REGULAR_EXPRESSION "DEFCALL BAD-MEM: its body writes the main memory \\(:mem\\), which its declaration does not name \\(it names :channels :write NIL")
 add_test(NAME core_call_err_missing
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_missing.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_missing.lisp)
 set_tests_properties(core_call_err_missing PROPERTIES WILL_FAIL FALSE
     PASS_REGULAR_EXPRESSION "missing required side-effect key :MEMORY")
+add_test(NAME core_call_err_order
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_order.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_order.lisp)
+set_tests_properties(core_call_err_order PROPERTIES WILL_FAIL FALSE
+    PASS_REGULAR_EXPRESSION "DEFCALL BAD-ORDER: its writes cannot be read from \\(ECALL5-LATER CPU\\): ECALL5-LATER is not defined yet")
 add_test(NAME core_call_err_slot
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_slot.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_slot.lisp)
 set_tests_properties(core_call_err_slot PROPERTIES WILL_FAIL FALSE
     PASS_REGULAR_EXPRESSION "NONEXISTENT is not a slot of state \\(slots in effect:")
+add_test(NAME core_call_err_write
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_write.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_write.lisp)
+set_tests_properties(core_call_err_write PROPERTIES WILL_FAIL FALSE
+    PASS_REGULAR_EXPRESSION "DEFCALL BAD-WRITE: its body writes slot box of ecall3 \\(through ecall3-push\\), which its declaration does not name \\(it names :channels :write \\(CNT\\)")
 xspe_eval_test(core_vecmem ${XSPE_CORE} ${xspe_tests}/core/vecmem.lisp)
 xspe_eval_test(core_wmem ${XSPE_CORE} ${xspe_tests}/core/wmem.lisp ${xspe_tests}/core/run.lisp)
 # two views of the same pages of the flat memory (src/core/mem.lisp, HOST-FMEM-ALIAS): the reference

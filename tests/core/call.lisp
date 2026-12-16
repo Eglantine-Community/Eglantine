@@ -62,6 +62,30 @@
   (setf (tcall-ch-val cpu) val)
   nil)
 
+;; every kind of place a body writes, each named by its declaration (CHECK-CALL-WRITES): a register file's slot
+;; (:registers), a field of the flags file (:flags), the space the state holds (:memory 8) with its write hook,
+;; the main memory (:memory :mem); through a function, a loop, an alias of a slot's array, a local function
+(defun tcall-fill (cpu n)
+  (declare (type tcall cpu) (type (unsigned-byte 32) n))
+  (let ((g (tcall-gpr cpu)))
+    (dotimes (i n) (setf (aref g (logand i 3)) i)))
+  nil)
+
+(defcall tcall-mix (cpu tcall) ((a u8) (v u32)) nil
+  (:memory (:read nil :write (8 :mem))
+   :channels nil
+   :blocking nil
+   :registers (:read nil :write (gpr))
+   :flags (:read nil :write (z))
+   :end-block nil
+   :doc "Every kind of write, declared.")
+  (flet ((flag (z) (setf (tcall-flags cpu) (logior (logandc2 (tcall-flags cpu) 1) z))))
+    (tcall-fill cpu 4)
+    (with-isa (tcall) (set-mem 8 a v))
+    (mem-write 8 (+ #x100 a) v)
+    (flag (if (= v 0) 1 0)))
+  nil)
+
 (let ((r (find-call 'tcall-read t))
       (w (find-call 'tcall-write t)))
   (format t "read c-name ~A bits ~S~%" (call-c-name r) (call-result-bits r))
@@ -85,4 +109,13 @@
   (format t "read2 ~8,'0X status ~X wait ~D npc ~X~%"
           (tcall-read cpu 29) (tcall-status cpu) (tcall-wait-ch cpu) (tcall-npc cpu))
   (tcall-write cpu 5 #x12345678)
-  (format t "write ~8,'0X~%" (tcall-ch-val cpu)))
+  (format t "write ~8,'0X~%" (tcall-ch-val cpu))
+  (tcall-mix cpu 7 #x5A)
+  (format t "mix gpr ~S ls ~X mem ~X flags ~D~%" (tcall-gpr cpu) (aref (tcall-ls cpu) 7) (mem-read 8 #x107)
+          (tcall-flags cpu)))
+
+;; what each body writes, read from it (CALL-WRITES): the place and the functions it is written through
+(dolist (n '(tcall-read tcall-write tcall-mix))
+  (format t "~(~A~) writes~%" n)
+  (dolist (w (call-writes (find-call n t)))
+    (format t "  ~A~@[ through ~{~(~A~)~^, ~}~]~%" (call-place-text (car w) 'tcall) (cdr w))))

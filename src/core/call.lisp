@@ -17,6 +17,10 @@
 ;;;;
 ;;;; Every parameter and return width is fixed (1..64 bits; nil return is
 ;;;; void). Errors name both the value given and the value in effect.
+;;;;
+;;;; The declaration is checked against the body (CHECK-CALL-WRITES, below):
+;;;; a place the body may write that the declaration does not name fails
+;;;; the DEFCALL, naming the call, the place and the declaration.
 
 (in-package :core)
 
@@ -35,7 +39,8 @@
     (registers nil :type list)
     (flags nil :type list)
     (end-block-p nil)
-    (doc nil))
+    (doc nil)
+    (body nil :type list))
 
   (defvar *calls* (make-hash-table :test 'eq)
     "call-effect symbol -> CALL-INFO")
@@ -284,7 +289,7 @@
           (list :read (chk (getf flags :read) :read)
                 :write (chk (getf flags :write) :write))))))
 
-  (defun parse-call-spec (name state-var state-type params result spec)
+  (defun parse-call-spec (name state-var state-type params result spec &optional body)
     (let* ((who (format nil "DEFCALL ~S" name))
            (valid-slots (call-state-slots state-type who)))
       (unless (and (symbolp name) (not (keywordp name)))
@@ -328,7 +333,320 @@
            :registers (call-validate-registers (getf spec :registers) state-type who)
            :flags (call-validate-flags (getf spec :flags) state-type valid-slots who)
            :end-block-p (getf spec :end-block)
-           :doc (getf spec :doc)))))))
+           :doc (getf spec :doc)
+           :body body))))))
+
+;;; ---- what a call's body writes, against its declaration -------------------------------------------
+;;;
+;;; CALL-WRITES reads the places a call's body may write from the body itself and from the Lisp definition
+;;; of every function it reaches (%FN-LAMBDA, as isel's PURE-DEFINITION-P reads one), down to the leaves:
+;;;
+;;;   (:slot S)     slot S of the state: a write of (ACCESSOR state), or of an element of the array the slot
+;;;                 holds, reached through a variable, a parameter or a function's result;
+;;;   (:space :mem) the flat main memory, (:space :wide) the wide space: core's memory vocabulary (mem.lisp:
+;;;                 MEM-WRITE, MEM-CAS, WMEM-WRITE, WMEM-CAS, WMEM-CAS128, an atomic RMW-MEM; SET-MEM and
+;;;                 CAS-MEM expand to these). A space the state holds (DEFMEM :slot) is its slot.
+;;;
+;;; Symexec (isel) gives the value an instruction leaves, and refuses a loop; a call's body loops (a DMA's
+;;; bytes), so here the places are a may-write set: every path, every pass. A write of a global variable is
+;;; the host's, no place of the guest's state. A function of Common Lisp is a primitive: one that changes
+;;; its first argument (*CALL-CHANGERS*) writes what that argument holds, the others write nothing.
+;;; What the walk cannot see is an error naming it: a function not defined yet (a DEFCALL comes after the
+;;; functions its body calls), a call of a function value, SYMBOL-MACROLET.
+;;;
+;;; CHECK-CALL-WRITES fails, naming the call, each place and the functions it is written through, and the
+;;; declaration, when the declaration does not name a place: slot S is named by :channels :write,
+;;; :blocking :slots or :flags :write, by :registers :write or :flags :write naming the register file S
+;;; holds (or a field of it), and by :memory :write naming the DEFMEM space S holds (its bits, or :ls);
+;;; :mem and :wide by those keys, :wide also by the bits of a DEFMEM space with no slot. DEFCALL runs it.
+;;; It is ctil's: another Lisp (the ECL oracle) has no %FN-LAMBDA to read a definition with.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *call-space-writers*
+    '((mem-write . :mem) (mem-cas . :mem) (wmem-write . :wide) (wmem-cas . :wide) (wmem-cas128 . :wide))
+    "core's memory vocabulary (mem.lisp) that writes a space beyond the state, and the space")
+
+  (defparameter *call-changers*
+    '(fill replace map-into sort stable-sort nreverse nreconc nconc rplaca rplacd delete delete-if
+      delete-if-not delete-duplicates nsubstitute nsubstitute-if nsubstitute-if-not clrhash)
+    "Common Lisp's functions that change the object given as their first argument")
+
+  (defvar *cw-call* nil "the CALL-INFO being walked")
+  (defvar *cw-accessors* nil "((accessor slot . object-p) ...) of the state's slots")
+  (defvar *cw-writes* nil "((place . through) ...): the places the function being walked writes")
+  (defvar *cw-memo* nil "(function . argument roots) -> (result roots . writes)")
+  (defvar *cw-active* nil "the (function . argument roots) being walked: a recursion reads no further")
+  (defvar *cw-cut* nil
+    "t once a walk met a recursion it read no further: what it found is its outer activation's, kept by
+     that one, so no function walked inside it is kept in *CW-MEMO*")
+  (defvar *cw-blocks* nil "((name . roots) ...): what a RETURN-FROM gives each block")
+  (defvar *cw-fns* nil "((name lambda-list body env) ...): FLET's and LABELS' functions")
+  (defvar *cw-macros* nil "MACROLET's binding lists, the innermost first")
+
+  (defmacro %cw-expand-1 (form &environment env)
+    "FORM expanded once in the macro environment it is put in (a MACROLET's: WITH-ISA's %ISA)"
+    `',(macroexpand-1 form env))
+
+  (defun cw-union (a b) (union a b :test #'equal))
+
+  (defun cw-refuse (form why)
+    (error "DEFCALL ~S: its writes cannot be read from ~S: ~A"
+           (call-name *cw-call*) form why))
+
+  (defun cw-note (place &optional through)
+    (unless (assoc place *cw-writes* :test #'equal)
+      (push (cons place through) *cw-writes*)))
+
+  (defun cw-note-roots (roots form)
+    "a write of an object whose roots are ROOTS: a slot's, the state's itself is no place a primitive names"
+    (dolist (r roots)
+      (cond ((eq r :state) (cw-refuse form "a primitive changes the state itself, and names no slot of it"))
+            ((consp r) (cw-note r)))))
+
+  (defun cw-accessor-table (type)
+    "((accessor slot . object-p) ...): TYPE's slot readers, OBJECT-P when the slot holds an object (an
+     array) rather than an integer"
+    (let ((conc #+ctil (get type '%struct-conc) #-ctil (concatenate 'string (symbol-name type) "-")))
+      (loop for (name ty) in (struct-slot-specs type)
+            for acc = (find-symbol (concatenate 'string conc (symbol-name name)) (symbol-package type))
+            when acc collect (list* acc name (not (int-type-bits ty))))))
+
+  (defun cw-slot-of (accessor)
+    "the slot ACCESSOR (a state accessor, as DEFREGS' :slot and DEFMEM's :slot) reads, or nil"
+    (second (assoc accessor *cw-accessors*)))
+
+  (defun cw-body (forms env)
+    (let ((r nil))
+      (dolist (f forms r) (setq r (cw-form f env)))))
+
+  (defun cw-bind (params args env)
+    "ENV with the variables of the lambda list PARAMS bound to the roots ARGS (a list per argument)"
+    (let ((mode :required))
+      (dolist (p params env)
+        (if (member p '(&optional &rest &body &key &aux &allow-other-keys &whole &environment))
+            (setq mode p)
+            (let ((var (cond ((atom p) p) ((consp (car p)) (second (car p))) (t (car p))))
+                  (init (and (consp p) (second p))))
+              (push (cons var (case mode
+                                ((:required &optional) (if args (pop args) (cw-form init env)))
+                                ((&rest &body) (prog1 (reduce #'cw-union args :initial-value nil) (setq args nil)))
+                                (&key (cw-union (reduce #'cw-union args :initial-value nil) (cw-form init env)))
+                                (t (cw-form init env))))
+                    env))))))
+
+  (defun cw-lambda (params body args env)
+    (cw-body body (cw-bind params args env)))
+
+  (defun cw-merge (fn writes)
+    "WRITES of the function FN, made through FN where it is called"
+    (dolist (w writes) (cw-note (car w) (cons fn (cdr w)))))
+
+  (defun cw-apply (fn def args)
+    "the roots of what FN, whose definition is DEF ((params . body)), returns given ARGS; its writes noted"
+    (let* ((key (cons fn args)) (hit (gethash key *cw-memo*)))
+      (cond (hit (cw-merge fn (cdr hit)) (car hit))
+            ((member key *cw-active* :test #'equal) (setq *cw-cut* t) nil)
+            (t (multiple-value-bind (r w cut)
+                   (let ((*cw-active* (cons key *cw-active*)) (*cw-writes* nil) (*cw-cut* nil)
+                         (*cw-blocks* nil) (*cw-fns* nil) (*cw-macros* nil))
+                     (values (cw-lambda (car def) (cdr def) args nil) *cw-writes* *cw-cut*))
+                 (if cut
+                     (setq *cw-cut* t)
+                     (setf (gethash key *cw-memo*) (cons r w)))
+                 (cw-merge fn w)
+                 r)))))
+
+  (defun cw-cl-p (fn)
+    (let ((p (symbol-package fn)))
+      (and p (string= (package-name p) "COMMON-LISP"))))
+
+  (defun cw-call (fn args form)
+    "the roots of the call FORM of the global function FN on arguments of roots ARGS; its writes noted"
+    (let ((acc (assoc fn *cw-accessors*)))
+      (cond ((and acc (member :state (first args)))
+             (and (cddr acc) (list (list :slot (second acc)))))
+            ;; a reader of the state's type on a part of a slot (a struct a slot holds): that slot
+            (acc (remove :state (first args)))
+            ((not (fboundp fn))
+             (cw-refuse form (format nil "~S is not defined yet: a DEFCALL comes after the functions its body calls"
+                                     fn)))
+            ((cw-cl-p fn)
+             (when (member fn *call-changers*) (cw-note-roots (first args) form))
+             nil)
+            (t (let ((def #+ctil (%fn-lambda fn) #-ctil nil))
+                 (if def
+                     (cw-apply fn def args)
+                     (cw-refuse form (format nil "~S has no Lisp definition to read" fn))))))))
+
+  (defun cw-setf-call (name args form)
+    "(funcall #'(setf NAME) new . place-args): ARGS the roots of the place's arguments"
+    (let ((acc (assoc name *cw-accessors*)))
+      (if acc
+          (dolist (r (first args))
+            (cond ((eq r :state) (cw-note (list :slot (second acc))))
+                  ((consp r) (cw-note r))))
+          ;; a primitive place (AREF, GETHASH, another struct's slot): the object it is of
+          (dolist (a args) (cw-note-roots a form)))))
+
+  (defun cw-funcall (x env)
+    "(FUNCALL f . args), (APPLY f . args), (MULTIPLE-VALUE-CALL f . forms), F naming its function"
+    (let* ((f (second x)) (g (and (consp f) (member (car f) '(function quote)) (second f)))
+           (args (mapcar (lambda (a) (cw-form a env)) (cddr x))))
+      (cond ((and (consp g) (eq (car g) 'setf)) (cw-setf-call (second g) (cdr args) x) nil)
+            ((and (consp g) (eq (car g) 'lambda)) (cw-lambda (second g) (cddr g) args env))
+            ((and g (symbolp g) (assoc g *cw-fns*)) (cw-local g args env))
+            ((and g (symbolp g)) (cw-call g args x))
+            (t (cw-refuse x "it calls a function value, whose definition the walk cannot see")))))
+
+  (defun cw-local (name args env)
+    (declare (ignore env))
+    (let ((def (cdr (assoc name *cw-fns*))))
+      (if (member (list :local name) *cw-active* :test #'equal)
+          nil
+          (let ((*cw-active* (cons (list :local name) *cw-active*)))
+            (cw-lambda (first def) (second def) args (third def))))))
+
+  (defun cw-expand (x)
+    (if *cw-macros*
+        ;; the innermost MACROLET nearest the form, the outer ones around it
+        (eval (let ((f `(%cw-expand-1 ,x)))
+                (dolist (b *cw-macros* f)
+                  (setq f `(macrolet ,b ,f)))))
+        (macroexpand-1 x)))
+
+  (defun cw-form (x env)
+    "the roots of what form X gives in ENV ((var . roots) ...): :state, the state itself, and (:slot S),
+     the object slot S holds; the writes of X noted"
+    (cond ((symbolp x) (cdr (assoc x env)))
+          ((atom x) nil)
+          ((consp (car x))
+           (if (eq (car (car x)) 'lambda)
+               (cw-lambda (second (car x)) (cddr (car x)) (mapcar (lambda (a) (cw-form a env)) (cdr x)) env)
+               (cw-refuse x "its operator is no symbol and no lambda")))
+          (t (cw-op x env))))
+
+  (defun cw-op (x env)
+    (let ((op (car x)))
+      (case op
+        ((quote declare go load-time-value) nil)
+        ;; a function as a value: what it writes called with arguments the walk does not know (none of the
+        ;; state), its memory writes among them
+        (function (let ((f (second x)))
+                    (cond ((and (consp f) (eq (car f) 'lambda)) (cw-lambda (second f) (cddr f) nil env))
+                          ((and (symbolp f) (assoc f *cw-fns*)) (cw-local f nil env))
+                          ((symbolp f) (cw-call f nil x)))
+                    nil))
+        (lambda (cw-lambda (second x) (cddr x) nil env) nil)
+        (setq (let ((r nil))
+                (loop for (v e) on (cdr x) by #'cddr
+                      do (setq r (cw-form e env))
+                         (let ((b (assoc v env)))
+                           (when b (setf (cdr b) (cw-union (cdr b) r)))))
+                r))
+        ((let let*)
+         (let ((inner env))
+           (dolist (b (second x))
+             (let* ((var (if (consp b) (car b) b))
+                    (r (and (consp b) (cw-form (second b) (if (eq op 'let*) inner env)))))
+               (push (cons var r) inner)))
+           (cw-body (cddr x) inner)))
+        (multiple-value-bind
+         (let ((r (cw-form (third x) env)))
+           (cw-body (cdddr x) (append (mapcar (lambda (v) (cons v r)) (second x)) env))))
+        ((progn locally) (cw-body (cdr x) env))
+        (eval-when (cw-body (cddr x) env))
+        (if (cw-form (second x) env)
+            (cw-union (cw-form (third x) env) (cw-form (fourth x) env)))
+        (the (cw-form (third x) env))
+        (block (let ((*cw-blocks* (cons (cons (second x) nil) *cw-blocks*)))
+                 (let ((r (cw-body (cddr x) env)))
+                   (cw-union r (cdr (first *cw-blocks*))))))
+        (return-from (let ((r (cw-form (third x) env)) (b (assoc (second x) *cw-blocks*)))
+                       (when b (setf (cdr b) (cw-union (cdr b) r)))
+                       nil))
+        (tagbody (dolist (s (cdr x) nil) (unless (atom s) (cw-form s env))))
+        (catch (cw-form (second x) env) (cw-body (cddr x) env))
+        (throw (cw-form (second x) env) (cw-form (third x) env) nil)
+        ((unwind-protect multiple-value-prog1)
+         (prog1 (cw-form (second x) env) (cw-body (cddr x) env)))
+        ((flet labels)
+         (let ((*cw-fns* *cw-fns*))
+           (dolist (d (second x))
+             (push (list (first d) (second d) (cddr d) env) *cw-fns*))
+           (cw-body (cddr x) env)))
+        (macrolet (let ((*cw-macros* (cons (second x) *cw-macros*)))
+                    (cw-body (cddr x) env)))
+        ((funcall apply multiple-value-call) (cw-funcall x env))
+        (t (cond ((special-operator-p op) (cw-refuse x (format nil "the walk does not read ~S" op)))
+                 ((assoc op *cw-fns*)
+                  (cw-local op (mapcar (lambda (a) (cw-form a env)) (cdr x)) env))
+                 ((and *cw-macros* (some (lambda (b) (assoc op b)) *cw-macros*))
+                  (cw-form (cw-expand x) env))
+                 ((and (macro-function op) (assoc op *call-space-writers*))
+                  (cw-note (list :space (cdr (assoc op *call-space-writers*))))
+                  (cw-form (cw-expand x) env))
+                 ;; an atomic RMW-MEM is the wide space's alone, and calls the host's read-modify-write
+                 ((and (eq op 'rmw-mem) (getf (nthcdr 5 x) :atomic t))
+                  (cw-note (list :space :wide))
+                  (cw-form (cw-expand x) env))
+                 ((macro-function op) (cw-form (cw-expand x) env))
+                 (t (cw-call op (mapcar (lambda (a) (cw-form a env)) (cdr x)) x)))))))
+
+  (defun call-writes (info)
+    "-> ((place . through) ...): the places the body of the call INFO may write, in the order met, each
+     with the functions it is written through (outermost first; nil, the body itself)"
+    (let ((*cw-call* info)
+          (*cw-accessors* (cw-accessor-table (call-state-type info)))
+          (*cw-writes* nil) (*cw-memo* (make-hash-table :test 'equal)) (*cw-active* nil) (*cw-cut* nil)
+          (*cw-blocks* nil) (*cw-fns* nil) (*cw-macros* nil))
+      (cw-lambda (cons (call-state-var info) (mapcar #'first (call-params info)))
+                 (call-body info)
+                 (cons (list :state) (mapcar (constantly nil) (call-params info)))
+                 nil)
+      (reverse *cw-writes*)))
+
+  (defun call-names-write-p (info place)
+    "does the declaration of the call INFO name PLACE, (:slot S) or (:space K)?"
+    (let* ((type (call-state-type info))
+           (*cw-accessors* (cw-accessor-table type))
+           (m (find-mem type nil))
+           (mem-w (getf (call-memory info) :write))
+           (named (append (getf (call-registers info) :write) (getf (call-flags info) :write))))
+      (ecase (first place)
+        (:space (or (member (second place) mem-w)
+                    (and (eq (second place) :wide) m (getf m :space) (not (getf m :slot))
+                         (member (getf m :space) mem-w))))
+        (:slot (let ((s (second place)))
+                 (or (find s (call-writes-slots info) :test #'same-name-p)
+                     (some (lambda (f)
+                             (and (same-name-p (cw-slot-of (rf-slot f)) s)
+                                  (or (find (rf-name f) named :test #'same-name-p)
+                                      (some (lambda (fd) (find (first fd) named :test #'same-name-p))
+                                            (rf-fields f)))))
+                           (find-regs type nil))
+                     (and m (getf m :slot) (same-name-p (cw-slot-of (getf m :slot)) s)
+                          (or (member (getf m :space) mem-w) (member :ls mem-w)))))))))
+
+  (defun call-place-text (place type)
+    (ecase (first place)
+      (:slot (format nil "slot ~(~A~) of ~(~A~)" (second place) type))
+      (:space (if (eq (second place) :mem) "the main memory (:mem)" "the wide space (:wide)"))))
+
+  (defun check-call-writes (info)
+    "fail when the body of the call INFO writes a place its declaration does not name (CALL-WRITES,
+     CALL-NAMES-WRITE-P), naming each such place, the functions it is written through, and the declaration"
+    (let ((bad (remove-if (lambda (w) (call-names-write-p info (car w))) (call-writes info))))
+      (when bad
+        (error "DEFCALL ~S: its body writes ~{~A~^; ~}, which its declaration does not name (it names :channels :write ~S, :blocking :slots ~S, :flags :write ~S, :registers :write ~S, :memory :write ~S)"
+               (call-name info)
+               (mapcar (lambda (w)
+                         (format nil "~A~@[ (through ~{~(~A~)~^, ~})~]"
+                                 (call-place-text (car w) (call-state-type info)) (cdr w)))
+                       bad)
+               (getf (call-channels info) :write) (getf (call-blocking info) :slots)
+               (getf (call-flags info) :write) (getf (call-registers info) :write)
+               (getf (call-memory info) :write)))
+      info)))
 
 (defmacro defcall (name state-spec params result spec &body body)
   "Declare a callable side-effecting guest operation NAME with complete
@@ -354,7 +672,8 @@
     `(progn
        (eval-when (:compile-toplevel :load-toplevel :execute)
          (setf (gethash ',name *calls*)
-               (parse-call-spec ',name ',state-var ',state-type ',params ',result ',spec)))
+               (parse-call-spec ',name ',state-var ',state-type ',params ',result ',spec ',body))
+         #+ctil (check-call-writes (gethash ',name *calls*)))
        (define-entry ,name ,cname ,arg-names
          ,@decls
          ,@wrapped-body))))

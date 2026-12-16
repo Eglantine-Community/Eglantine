@@ -8,4 +8,17 @@ entries "tcall_read" "tcall_custom_write"
 read1 CAFEBABE status 1 cnt 0
 read2 00000000 status 8 wait 29 npc 20
 write 12345678
+mix gpr #(0 1 2 3) ls 5A mem 5A flags 0
+tcall-read writes
+  slot npc of tcall
+  slot wait-ch of tcall
+  slot status of tcall
+  slot ch-cnt of tcall
+tcall-write writes
+  slot ch-val of tcall
+tcall-mix writes
+  slot gpr of tcall through tcall-fill
+  slot ls of tcall
+  the main memory (:mem)
+  slot flags of tcall
 [exit 0]

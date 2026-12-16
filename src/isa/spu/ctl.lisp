@@ -69,21 +69,8 @@
     (set-reg gpr rt (link-value))
     (branch-ind target)))
 (defspu iret :rr #x1aa () (branch-ind (reg srr0)))
-;; The pending events the mask lets through, as bisled reads them: a call into the machine, since looking
-;; for the decrementer's underflow (chan.lisp, SPU-EVENTS) reads the time base and may record SPU_EVENT_TM.
-;; Its declaration is everything the call does to the state: no memory, no register, no stall
-(defcall spu-event-pending (cpu spu) () u32
-  (:memory nil
-   :channels (:read (event-stat event-mask dec dec-tb dec-frozen insn-count)
-              :write (event-stat dec-tb))
-   :blocking nil
-   :registers nil
-   :flags nil
-   :end-block t
-   :doc "The pending SPU events the event mask lets through (SPU_RdEventStat's value) [SPUISA].")
-  (spu-events cpu))
-
-;; branch indirect and set link if an (unmasked) event is pending
+;; branch indirect and set link if an (unmasked) event is pending: SPU-EVENT-PENDING, a call declared in
+;; chan.lisp after the functions it calls (a DEFCALL's body is checked against its declaration there)
 (defspu bisled :rr #x1ab (rt ra)
   (let ((target (slot32 ra))
         (events (spu-event-pending cpu)))
