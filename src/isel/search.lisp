@@ -90,6 +90,7 @@
     (let ((variants nil) (*static-memo* (make-hash-table :test 'eq)) (*uwidth-memo* (make-hash-table :test 'eq))
           (*const-range-memo* (make-hash-table :test 'equal))
           (*simp-memo* (list nil)) (*simp-lane-leaves* (list nil)) (*mentions-memo* (make-hash-table :test 'eq))
+          (*perm-memo* (make-hash-table :test 'equal))
           (*plan-cost-scope* (list (insn-name insn))))
       (dolist (item (funcall front insn) (nreverse variants))
         (destructuring-bind (assume effects guards &optional seed-guards) item

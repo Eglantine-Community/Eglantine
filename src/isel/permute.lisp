@@ -34,6 +34,24 @@
 
   ;; ---- the goal: each byte of a value as a byte of an operand, or 0 -------------------------------------
 
+  (defvar *perm-memo* nil
+    "while a search runs (SEARCH-VARIANTS, one instruction), an EQUAL table: a goal's key -> the context
+     (uwidth-leaf field-widths sized-forms range-leaf) it was read in and its answer, so that the covers of
+     one instruction read each goal once; nil: none kept")
+
+  (defun perm-memo (key thunk)
+    "THUNK's value, kept in *PERM-MEMO* for KEY with the context that SIMP, UWIDTH and CONST-RANGE read (as
+     their memos are); not kept under a choice's facts (*RANGE-FACTS*)"
+    (if (and *perm-memo* (null *range-facts*))
+        (let ((m (gethash key *perm-memo*)))
+          (if (and m (eq (first m) *uwidth-leaf*) (eq (second m) *field-widths*) (eq (third m) *sized-forms*)
+                   (eq (fourth m) *range-leaf*))
+              (fifth m)
+              (let ((v (funcall thunk)))
+                (memo-keep *perm-memo* key (list *uwidth-leaf* *field-widths* *sized-forms* *range-leaf* v))
+                v)))
+        (funcall thunk)))
+
   (defvar *perm-opaque-memo* nil
     "nil, or an EQ table for one cover (its memo's :PERM-OPAQUE): a form -> (its kind, its opaque operands
      (PERM-OPAQUE-ENTRY) . its forms with them named, ((names . form) ...)), so that the gathers of a
@@ -635,14 +653,18 @@
 
   (defun perm-maps-by-count (expr n)
     "-> ((value . map) ...) of EXPR for each value of N (its CONST-RANGE) and the one operand they share, or
-     nil when a value gives no gather of that operand (from the first such value: the values after it are
-     not read)"
+     nil when a value gives no gather of that operand; kept while a search runs (PERM-MEMO)"
+    (values-list (perm-memo (list :maps expr n)
+                            (lambda () (multiple-value-list (perm-maps-by-count-1 expr n))))))
+
+  (defun perm-maps-by-count-1 (expr n)
+    "PERM-MAPS-BY-COUNT, without the memo: nil at the first value that gives no gather of the operand"
     (let ((operand nil))
       (multiple-value-bind (lo hi) (const-range n)
         (let ((maps (loop for v from lo to hi
                           collect (multiple-value-bind (m o) (perm-goal (simp (dag-subst v n expr :test #'equal)))
                                     (unless (and m o (or (null operand) (equal o operand)))
-                                      (return-from perm-maps-by-count nil))
+                                      (return-from perm-maps-by-count-1 nil))
                                     (setq operand o)
                                     (cons v m)))))
           (and operand (values maps operand))))))
