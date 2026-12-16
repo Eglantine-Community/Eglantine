@@ -54,7 +54,7 @@ a bit set where a test holds, else kept = the value or'd with the test: proved
 (satu-p 8 (- a b)) in the low 64 bits = the lanes clamped differ from the lanes wrapped: proved
 (b2i (= (sats-p 16 (+ (sext 16 a) (sext 16 b))) 1)) in the low 64 bits = the lanes clamped differ from the lanes wrapped: proved
   the low 64 bits' flags against all 128 bits' difference (false): refuted ((X . 241294628108608330027515904) (Y . 2564298717427558280025373952))
-  the clamp at 7 bits against the lanes wrapped (false): refuted ((X . 1) (Y . 238))
+  the clamp at 7 bits against the lanes wrapped (false): refuted ((X . 169473963133173273960190490760135540606) (Y . 169473963133173273960190490760135540607))
 a vector's high quadword = it masked to 64 bits: proved
   masked to 63 bits (false): refuted ((X . 170141183460469231731687303715884105728))
 a vector is nonzero = the or of its quadwords is: proved
@@ -338,6 +338,8 @@ stwbrx: proved
 stwbrx/2: proved
 stdbrx: proved
 stdbrx/2: proved
+dcbz: proved
+dcbz/2: proved
 lfs: proved
 lfs/2: proved
 lfsu: proved
@@ -492,7 +494,7 @@ lvrx: proved
 lvrx/2: proved
 lvrxl: proved
 lvrxl/2: proved
-ppu -> x86-64: 380 coverings, 380 proved, 0 refuted, 0 unknown, 0 unsupported
+ppu -> x86-64: 382 coverings, 382 proved, 0 refuted, 0 unknown, 0 unsupported
 ppu -> x86-64: 0 proved only under the variant's register numbers
 add's plan for subf (false): refuted
 rlwinm's plan for rlwimi (false): refuted

@@ -35,8 +35,8 @@ sra [756] when (/= rd 0)
   (gpr rd): (%1 movsxd.r64.r/m32 (reg rt)) (%2 sar.r/m64.imm8 %1 sa) (%3 movsxd.r64.r/m32 %2)
 sllv [756] when (/= rd 0)
   (gpr rd): (%1 and.r/m64.imm8 (reg rs) 31) (%2 shlx.r64a.r/m64.r64b (reg rt) %1) (%3 movsxd.r64.r/m32 %2)
-srlv [1007] when (/= rd 0)
-  (gpr rd): (%1 mov.r/m32.r32 (reg rt)) (%2 and.r/m64.imm8 (reg rs) 31) (%3 shrx.r64a.r/m64.r64b %1 %2) (%4 movsxd.r64.r/m32 %3)
+srlv [504] when (/= rd 0)
+  (gpr rd): (%1 shrx.r32a.r/m32.r32b (reg rt) (reg rs)) (%2 movsxd.r64.r/m32 %1)
 srav [1007] when (/= rd 0)
   (gpr rd): (%1 movsxd.r64.r/m32 (reg rt)) (%2 and.r/m64.imm8 (reg rs) 31) (%3 sarx.r64a.r/m64.r64b %1 %2) (%4 movsxd.r64.r/m32 %3)
 slt [756] when (/= rd 0)
@@ -109,6 +109,8 @@ psubuh [502] when (/= rd 0)
   (rf gprq rd): (%1 vpsubusw.xmm.xmm.xmm/m128~2 (rf gprq rs) (rf gprq rt))
 psubub [502] when (/= rd 0)
   (rf gprq rd): (%1 vpsubusb.xmm.xmm.xmm/m128~2 (rf gprq rs) (rf gprq rt))
+padsbh [19604] when (/= rd 0)
+  (rf gprq rd): (%1 vpextrw.reg.xmm.imm8 (rf gprq rs) 7) (%2 vpextrw.reg.xmm.imm8 (rf gprq rt) 7) (%3 add.r/m64.r64 %1 %2) (%4 vmovq.xmm.r64/m64 %3) (%5 vpslldq.xmm.xmm/m128.imm8 %4 14) (%6 vpextrd.r32/m32.xmm.imm8 (rf gprq rs) 3) (%7 vpextrd.r32/m32.xmm.imm8 (rf gprq rt) 3) (%8 add.r/m64.r64 %6 %7) (%9 movzx.r32.r/m16 %8) (%10 vmovd.xmm.r32/m32 %9) (%11 vpslldq.xmm.xmm/m128.imm8 %10 12) (%12 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rs) 10) (%13 vmovq.r64/m64.xmm %12) (%14 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rt) 10) (%15 vmovq.r64/m64.xmm %14) (%16 add.r/m64.r64 %13 %15) (%17 movzx.r32.r/m16 %16) (%18 vmovd.xmm.r32/m32 %17) (%19 vpslldq.xmm.xmm/m128.imm8 %18 10) (%20 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rs) 6) (%21 vmovq.r64/m64.xmm %20) (%22 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rt) 6) (%23 vmovq.r64/m64.xmm %22) (%24 sub.r/m64.r64 %21 %23) (%25 movzx.r32.r/m16 %24) (%26 sal.r/m64.imm8 %25 48) (%27 vmovq.r64/m64.xmm (rf gprq rs)) (%28 vmovq.r64/m64.xmm (rf gprq rt)) (%29 sub.r/m64.r64 %27 %28) (%30 movzx.r32.r/m16 %29) (%31 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rs) 2) (%32 vmovq.r64/m64.xmm %31) (%33 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rt) 2) (%34 vmovq.r64/m64.xmm %33) (%35 sub.r/m64.r64 %32 %34) (%36 movzx.r32.r/m16 %35) (%37 sal.r/m32.imm8 %36 16) (%38 or.r/m32.r32 %30 %37) (%39 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rs) 4) (%40 vmovq.r64/m64.xmm %39) (%41 vpsrldq.xmm.xmm/m128.imm8 (rf gprq rt) 4) (%42 vmovq.r64/m64.xmm %41) (%43 sub.r/m64.r64 %40 %42) (%44 movzx.r32.r/m16 %43) (%45 sal.r/m64.imm8 %44 32) (%46 or.r/m64.r64 %38 %45) (%47 or.r/m64.r64 %26 %46) (%48 vmovq.xmm.r64/m64 %47) (%49 vpextrq.r64/m64.xmm.imm8 (rf gprq rs) 1) (%50 vpextrq.r64/m64.xmm.imm8 (rf gprq rt) 1) (%51 add.r/m64.r64 %49 %50) (%52 movzx.r32.r/m16 %51) (%53 vmovd.xmm.r32/m32 %52) (%54 vpunpcklqdq.xmm.xmm.xmm/m128~2 %48 %53) (%55 vpor.xmm.xmm.xmm/m128 %19 %54) (%56 vpor.xmm.xmm.xmm/m128 %11 %55) (%57 vpor.xmm.xmm.xmm/m128 %5 %56)
 pceqw [503] when (/= rd 0)
   (rf gprq rd): (%1 vpcmpeqd.xmm.xmm.xmm/m128 (rf gprq rt) (rf gprq rs))
 pceqh [503] when (/= rd 0)
@@ -153,10 +155,10 @@ psrlw [502] when (/= rd 0)
   (rf gprq rd): (%1 vpsrld.xmm.xmm/m128.imm8 (rf gprq rt) sa)
 psraw [502] when (/= rd 0)
   (rf gprq rd): (%1 vpsrad.xmm.xmm/m128.imm8 (rf gprq rt) sa)
-psllvw [6043] when (/= rd 0)
-  (rf gprq rd): (%1 vpslldq.xmm.xmm/m128.imm8 (rf gprq rt) 8) (%2 vmovq.r64/m64.xmm (rf gprq rs)) (%3 and.r/m64.imm8 %2 31) (%4 vmovd.xmm.r32/m32 %3) (%5 vmovddup.xmm.xmm/m64~2 %4) (%6 vpshldvq.xmm.xmm.xmm/m128 (rf gprq rt) %1 %5) (%7 vmovq.r64/m64.xmm %6) (%8 movsxd.r64.r/m32 %7) (%9 vmovq.xmm.r64/m64 %8) (%10 vpextrq.r64/m64.xmm.imm8 (rf gprq rt) 1) (%11 vpextrq.r64/m64.xmm.imm8 (rf gprq rs) 1) (%12 and.r/m64.imm8 %11 31) (%13 shlx.r64a.r/m64.r64b %10 %12) (%14 movsxd.r64.r/m32 %13) (%15 vmovq.xmm.r64/m64 %14) (%16 vpunpcklqdq.xmm.xmm.xmm/m128~2 %9 %15)
-psrlvw [4532] when (/= rd 0)
-  (rf gprq rd): (%1 vmovd.r32/m32.xmm (rf gprq rt)) (%2 vmovq.r64/m64.xmm (rf gprq rs)) (%3 and.r/m64.imm8 %2 31) (%4 shrx.r64a.r/m64.r64b %1 %3) (%5 movsxd.r64.r/m32 %4) (%6 vmovq.xmm.r64/m64 %5) (%7 vpextrd.r32/m32.xmm.imm8 (rf gprq rt) 2) (%8 vpextrq.r64/m64.xmm.imm8 (rf gprq rs) 1) (%9 and.r/m64.imm8 %8 31) (%10 shrx.r64a.r/m64.r64b %7 %9) (%11 movsxd.r64.r/m32 %10) (%12 vmovq.xmm.r64/m64 %11) (%13 vpunpcklqdq.xmm.xmm.xmm/m128~2 %6 %12)
+psllvw [5366] when (/= rd 0)
+  (rf gprq rd): (%1 vpslldq.xmm.xmm/m128.imm8 (rf gprq rt) 8) (%2 vpandq.xmm.xmm.xmm/m128 (vsplat 64 31) (rf gprq rs)) (%3 vmovq.xmm.xmm/m64~2 %2) (%4 vmovddup.xmm.xmm/m64~2 %3) (%5 vpshldvq.xmm.xmm.xmm/m128 (rf gprq rt) %1 %4) (%6 vmovq.r64/m64.xmm %5) (%7 movsxd.r64.r/m32 %6) (%8 vmovq.xmm.r64/m64 %7) (%9 vpextrq.r64/m64.xmm.imm8 (rf gprq rt) 1) (%10 vpextrq.r64/m64.xmm.imm8 (rf gprq rs) 1) (%11 and.r/m64.imm8 %10 31) (%12 shlx.r64a.r/m64.r64b %9 %11) (%13 movsxd.r64.r/m32 %12) (%14 vmovq.xmm.r64/m64 %13) (%15 vpunpcklqdq.xmm.xmm.xmm/m128~2 %8 %14)
+psrlvw [4530] when (/= rd 0)
+  (rf gprq rd): (%1 vmovd.r32/m32.xmm (rf gprq rt)) (%2 vmovq.r64/m64.xmm (rf gprq rs)) (%3 and.r/m64.imm8 %2 31) (%4 shrx.r64a.r/m64.r64b %1 %3) (%5 movsxd.r64.r/m32 %4) (%6 vmovq.xmm.r64/m64 %5) (%7 vpextrq.r64/m64.xmm.imm8 (rf gprq rt) 1) (%8 vpextrq.r64/m64.xmm.imm8 (rf gprq rs) 1) (%9 shrx.r32a.r/m32.r32b %7 %8) (%10 movsxd.r64.r/m32 %9) (%11 vmovq.xmm.r64/m64 %10) (%12 vpunpcklqdq.xmm.xmm.xmm/m128~2 %6 %11)
 psravw [4531] when (/= rd 0)
   (rf gprq rd): (%1 vmovq.r64/m64.xmm (rf gprq rt)) (%2 movsxd.r64.r/m32 %1) (%3 vmovq.r64/m64.xmm (rf gprq rs)) (%4 and.r/m64.imm8 %3 31) (%5 sarx.r64a.r/m64.r64b %2 %4) (%6 vmovq.xmm.r64/m64 %5) (%7 vpextrq.r64/m64.xmm.imm8 (rf gprq rt) 1) (%8 movsxd.r64.r/m32 %7) (%9 vpextrq.r64/m64.xmm.imm8 (rf gprq rs) 1) (%10 and.r/m64.imm8 %9 31) (%11 sarx.r64a.r/m64.r64b %8 %10) (%12 vmovq.xmm.r64/m64 %11) (%13 vpunpcklqdq.xmm.xmm.xmm/m128~2 %6 %12)
 plzcw [3523] when (/= rd 0)
@@ -205,8 +207,8 @@ pext5 [5007] when (/= rd 0)
   (rf gprq rd): (%1 vpandd.xmm.xmm.xmm/m128 (vsplat 32 32768) (rf gprq rt)) (%2 vpslld.xmm.xmm/m128.imm8 %1 16) (%3 vpandd.xmm.xmm.xmm/m128 (vsplat 32 31744) (rf gprq rt)) (%4 vpslld.xmm.xmm/m128.imm8 %3 9) (%5 vpandd.xmm.xmm.xmm/m128 (vsplat 32 992) (rf gprq rt)) (%6 vpslld.xmm.xmm/m128.imm8 %5 6) (%7 vpandd.xmm.xmm.xmm/m128 (vsplat 32 31) (rf gprq rt)) (%8 vpslld.xmm.xmm/m128.imm8 %7 3) (%9 vpord.xmm.xmm.xmm/m128 %6 %8) (%10 vpord.xmm.xmm.xmm/m128 %4 %9) (%11 vpord.xmm.xmm.xmm/m128 %2 %10)
 ppac5 [5007] when (/= rd 0)
   (rf gprq rd): (%1 vpsrld.xmm.xmm/m128.imm8 (rf gprq rt) 16) (%2 vpandd.xmm.xmm.xmm/m128 (vsplat 32 32768) %1) (%3 vpsrld.xmm.xmm/m128.imm8 (rf gprq rt) 9) (%4 vpandd.xmm.xmm.xmm/m128 (vsplat 32 31744) %3) (%5 vpsrld.xmm.xmm/m128.imm8 (rf gprq rt) 6) (%6 vpandd.xmm.xmm.xmm/m128 (vsplat 32 992) %5) (%7 vpsrld.xmm.xmm/m128.imm8 (rf gprq rt) 3) (%8 vpandd.xmm.xmm.xmm/m128 (vsplat 32 31) %7) (%9 vpord.xmm.xmm.xmm/m128 %6 %8) (%10 vpord.xmm.xmm.xmm/m128 %4 %9) (%11 vpord.xmm.xmm.xmm/m128 %2 %10)
-r5900: 108 instructions with one GPR result, 103 covered
-not covered: paddsw psubsw padduw psubuw padsbh
+r5900: 108 instructions with one GPR result, 104 covered
+not covered: paddsw psubsw padduw psubuw
 to r0, nothing written (no code): addu addiu subu and or xor nor andi ori xori lui sll srl sra sllv srlv srav slt sltu slti sltiu daddu daddiu dsubu dsll dsrl dsra dsll32 dsrl32 dsra32 dsllv dsrlv dsrav movn movz paddw paddh paddb psubw psubh psubb paddsw paddsh paddsb psubsw psubsh psubsb padduw padduh paddub psubuw psubuh psubub padsbh pceqw pceqh pceqb pcgtw pcgth pcgtb pmaxw pmaxh pminw pminh pabsw pabsh pand por pxor pnor psllh psrlh psrah psllw psrlw psraw psllvw psrlvw psravw plzcw pextlw pextuw pextlh pextuh pextlb pextub ppacw ppach ppacb pinth pinteh pcpyld pcpyud pcpyh pexch pexcw pexeh pexew prevh prot3w pext5 ppac5
 add: proved
 addi: proved
@@ -263,6 +265,7 @@ padduh: proved
 paddub: proved
 psubuh: proved
 psubub: proved
+padsbh: proved
 pceqw: proved
 pceqh: proved
 pceqb: proved
@@ -311,7 +314,7 @@ prevh: proved
 prot3w: proved
 pext5: proved
 ppac5: proved
-r5900 -> x86-64: 103 coverings, 103 proved, 0 refuted, 0 unknown, 0 unsupported
+r5900 -> x86-64: 104 coverings, 104 proved, 0 refuted, 0 unknown, 0 unsupported
 beq: when (= (:reg isa.mips::rs) (:reg isa.mips::rt)), target (wrap 32 (+ (isa.mips:mips-pc cpu) 4 (ash (sext 16 isa.mips::offset) 2)))
 bne: when (/= (:reg isa.mips::rs) (:reg isa.mips::rt)), target (wrap 32 (+ (isa.mips:mips-pc cpu) 4 (ash (sext 16 isa.mips::offset) 2)))
 blez: when (<= (sext 64 (:reg isa.mips::rs)) 0), target (wrap 32 (+ (isa.mips:mips-pc cpu) 4 (ash (sext 16 isa.mips::offset) 2)))
