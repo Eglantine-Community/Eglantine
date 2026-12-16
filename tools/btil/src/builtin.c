@@ -2151,6 +2151,23 @@ DEF(p_sort)
 
 static unsigned long hash_obj_in(L x, int test, int *budget);
 
+/* A hash's slot: all of its bits mixed into the low ones the mask keeps (MurmurHash3's 64-bit finalizer, fmix64).
+ * The hashes below multiply by an odd constant, whose low bits depend only on the key's low bits: keys that share
+ * K trailing zero bits (addresses, pages, a stride of 4 or 4096) all took slots that are multiples of 2^K, and a
+ * float's bits (1.0, 2.0, ...) mostly have the low ones clear, so their probes ran in one cluster, a table of N
+ * such keys N^2 probes. Each step is a bijection on 64 bits (a shift right by 33 xored in is its own inverse; an
+ * odd multiplier has one, ucas: 0xff51afd7ed558ccd * 0x4f74430c22a54005 and 0xc4ceb9fe1a85ec53 *
+ * 0x9cb4b2f8129337db are 1 mod 2^64), so two hashes that differ still differ before the mask */
+static size_t hash_spread(uint64_t h)
+{
+	h ^= h >> 33;
+	h *= 0xff51afd7ed558ccdull;
+	h ^= h >> 33;
+	h *= 0xc4ceb9fe1a85ec53ull;
+	h ^= h >> 33;
+	return (size_t)h;
+}
+
 static unsigned long hash_obj(L x, int test)
 {
 	int budget = HASH_CONS_BUDGET;
@@ -2170,8 +2187,10 @@ static unsigned long hash_obj_in(L x, int test, int *budget)
 	case K_CHR:
 		return (unsigned long)CHR_CODE(x) * 31u;
 	case K_FLT: {
-		uint64_t u;
-		memcpy(&u, &FLT_V(x), 8);
+		/* -0.0 hashes as 0.0: EQL holds them the same (eql, ==), and a key read back as the other was not found */
+		uint64_t u = 0;
+		if (FLT_V(x) != 0.0)
+			memcpy(&u, &FLT_V(x), 8);
 		return (unsigned long)(u * 0x9E3779B97F4A7C15ull);
 	}
 	case K_STR:
@@ -2226,10 +2245,7 @@ static size_t hash_slot(L h, L key, int *found)
 	if (test <= 1) {
 		int knd = KIND(key);
 		if (IMMP(key) || (knd != K_INT && knd != K_FLT && knd != K_CHR)) {
-			size_t i = (IMMP(key)
-					? (unsigned long)((uint64_t)ctil_imm_decode(key) * 0x9E3779B97F4A7C15ull)
-					: (unsigned long)key * 2654435761u) &
-				   mask;
+			size_t i = hash_spread(IMMP(key) ? (uint64_t)ctil_imm_decode(key) : (uint64_t)key) & mask;
 			for (;;) {
 				L k = keys[i];
 				if (k == key) {
@@ -2247,7 +2263,7 @@ static size_t hash_slot(L h, L key, int *found)
 		}
 	}
 	{
-		size_t i = hash_obj(key, test) & mask;
+		size_t i = hash_spread(hash_obj(key, test)) & mask;
 		for (;;) {
 			L k = keys[i];
 			if (k == ABSENT) {
