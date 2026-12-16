@@ -265,36 +265,29 @@
   (defun sx-lane-writes (new base vars lanes lane-of)
     "BASE with the writes NEW a lane map's body made after it (pushed on it), as the map's LANES lanes
      leave them (the section's header): VARS the body's lane variables, LANE-OF a function of a lane's
-     index k -> the alist of each variable to its value in lane k. Throws UNSUPPORTED for a write it
-     does not model"
-    (let ((w base) (done nil))
+     index k -> the alist of each variable to its value in lane k. A write it does not model (an effect,
+     such as a call of an ISA's FP function that A64's tile derivation inlines itself: a64vec.lisp's
+     A64-FILTER-FP-WRITES; a place written other than by an or) stays as the body wrote it, its
+     readers' to judge: refusing it here took the tiles of A64's FP vector forms away"
+    (let ((out nil) (done nil))
       (dolist (p new)
         (let ((key (car p)))
+          ;; a place folded once, from its latest write in the lane: its earlier ones are that lane's steps
           (unless (member key done :test #'equal)
-            (push key done)
-            (let ((v (cdr p)))
-              (cond ((not (mentions-p v vars))
-                     ;; the same in each lane: where it reads the place, each lane reads the last one's,
-                     ;; the same value again only for an or into it
-                     (let* ((before (assoc key base :test #'equal))
-                            (p0 (cond (before (cdr before)) ((and (consp key) (eq (car key) :place)) (second key))
-                                      (t key))))
-                       (when (and (consp key) (member (car key) '(:place :reg)) (sx-holds-p v p0)
-                                  (eq (sx-or-delta v p0) :none))
-                         (throw 'unsupported :unsupported)))
-                     (push p w))
-                    ((not (and (consp key) (member (car key) '(:place :reg))))
-                     (throw 'unsupported :unsupported))
-                    (t
-                     (let* ((before (assoc key base :test #'equal))
-                            (p0 (cond (before (cdr before)) ((eq (car key) :place) (second key)) (t key)))
-                            (d (sx-or-delta v p0)))
-                       (when (or (eq d :none) (null lanes)) (throw 'unsupported :unsupported))
-                       (setq d (sx-or-clean d))
-                       (push (cons key (sx-logior (cons p0 (loop for k below lanes
-                                                                  collect (sublis (funcall lane-of k) d)))))
-                             w))))))))
-      w))
+            (let* ((v (cdr p))
+                   (place-p (and (consp key) (member (car key) '(:place :reg))))
+                   (before (assoc key base :test #'equal))
+                   (p0 (cond (before (cdr before)) ((and (consp key) (eq (car key) :place)) (second key)) (t key)))
+                   (d (and place-p lanes (mentions-p v vars) (sx-or-delta v p0))))
+              (if (and d (not (eq d :none)))
+                  (let ((d (sx-or-clean d)))
+                    (push key done)
+                    (push (cons key (sx-logior (cons p0 (loop for k below lanes
+                                                               collect (sublis (funcall lane-of k) d)))))
+                          out))
+                  (push p out))))))
+      ;; the writes in the order the body made them, the latest first, as SX keeps them
+      (append (nreverse out) base)))
 
   (defun sx (form env w)
     "-> value expression and writes, symbolically executing FORM in ENV
