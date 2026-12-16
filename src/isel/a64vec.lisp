@@ -1125,8 +1125,8 @@
 
   (defun a64-build-neon-tile (op insn fixed0 imms0 &key same bits widths exprs)
     "Derive one 128-bit NEON (or NEON <-> GPR) tile from DEFINSN INSN with FIXED0 fixed fields and IMMS0
-     immediates, or nil when the specialisation traps, writes state other than Vd/Rd (e.g. FPSR.QC), or
-     leaves unmodelled state."
+     immediates, or nil when the specialisation traps, writes state other than Vd/Rd and its flags, or
+     leaves unmodelled state. A flag it writes as well (FPSR.QC) is a clobber of the tile (:clobbers)."
     (flet ((a64-sym (f) (intern (symbol-name f) :isa.a64)))
       (let* ((fixed (loop for (f . v) in fixed0 collect (cons (a64-sym f) v)))
              (fnames (mapcar #'first (insn-fields insn)))
@@ -1145,12 +1145,20 @@
                                              (loop for (b . v) in bits sum (ash v b))))))
         (multiple-value-bind (w0 traps) (tile-writes insn assume)
           (let* ((writes (a64-filter-fp-writes (latest-writes w0)))
-                 (w (and (= (length writes) 1) (first writes)))
+                 (result-p (lambda (x) (member (car x) '((:place (:rf isa.a64::vreg isa.a64::rd)) (:reg isa.a64::rd))
+                                               :test #'equal)))
+                 ;; a flag the form also writes (FPSR.QC where a lane saturates) is no result: the tile
+                 ;; clobbers it (DISCARDABLE-SIDE-EFFECT-P, INSN-MULTI-RESULT-TILES' :clobbers)
+                 (flag-p (lambda (x) (let ((k (car x)))
+                                       (and (discardable-side-effect-p k)
+                                            (or (eq (car k) :flag)
+                                                (and (eq (car k) :place) (eq (car (second k)) :flag)))))))
+                 (results (remove-if-not result-p writes))
+                 (clobbers (mapcar #'car (remove-if result-p writes)))
+                 (w (and (= (length results) 1) (every flag-p (remove-if result-p writes)) (first results)))
                  (place (and w (car w)))
                  (rhs0 (and w (cdr w))))
-            (when (and w (not (eq rhs0 :unknown))
-                       (or (equal place '(:place (:rf isa.a64::vreg isa.a64::rd)))
-                           (equal place '(:reg isa.a64::rd))))
+            (when (and w (not (eq rhs0 :unknown)))
               (let* ((to-gpr (equal place '(:reg isa.a64::rd)))
                      (rhs1 (a64-vlanes-to-vmap
                             (a64-simplify-tbl-len0
@@ -1192,6 +1200,7 @@
                 (when (and (null live-traps) (not (tree-has :a64-kept-flag rhs1)))
                   (let* ((raw (a64-fp-cmp-clean (a64-fp-inline (sublis full-sub rhs1 :test #'equal)))))
                     (when (and params (a64-vec-body-closed-p raw))
+                      (a64-tile-clobbers clobbers
                       (cond
                         ;; NEON -> GPR extraction (UMOV, SMOV): keep (lane-le w s0 idx) matching guest-effects
                         (to-gpr
@@ -1236,7 +1245,11 @@
                                    :fields (append (mapcar #'first src-specs) imms)
                                    :same same :bits bits :exprs exprs))))
                         ;; Other 128-bit vector forms (e.g. VLONG/VNARROW/etc.)
-                        (t nil))))))))))))
+                        (t nil)))))))))))))
+
+  (defun a64-tile-clobbers (clobbers tile)
+    "TILE with the places it CLOBBERS (writes no plan reads) under :clobbers, where it has any"
+    (if (and tile clobbers) (append tile (list :clobbers clobbers)) tile))
 
   (defun a64-derive-neon-insn (insn all-insns)
     "Derive all 128-bit NEON (and NEON <-> GPR) tiles for DEFINSN INSN from its field signature."

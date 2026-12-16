@@ -185,3 +185,18 @@
 ;; FN-FOLD-PAST, #2157): three of -2^1021 fold
 (let ((*print-pretty* nil) (x (list '+ (ash -1 1021) (ash -1 1021) (ash -1 1021))))
   (format t "simp sum of three -2^1021: ~S bits~%" (integer-length (simp x))))
+;; A lane that sets a sticky bit where its test holds (A64's FPSR.QC; match.lisp, LANE-STICKY-SPLIT): its
+;; value without the write, a lane of 0 or 1 where it writes, and the one write. A write of a value that
+;; depends on the lane, two writes of different values, and a value that reads the place, are not split
+(let ((*print-pretty* nil)
+      (qc '(let ((f 1)) (setf (bit-at (:slot fpsr) 27) f))))
+  (dolist (b (list `(let ((s (+ (lane-le 8 (:rf vreg n) e) (lane-le 8 (:rf vreg m) e))))
+                      (progn (when (= (satu-p 8 s) 1) ,qc) (satu 8 s)))
+                   `(wrap 16 (let ((s (* 2 (lane-le 16 (:rf vreg n) e))))
+                               (let ((u (+ (lane-le 16 (:rf vreg d) e) (progn (when (= (sats-p 16 s) 1) ,qc) (sats 16 s)))))
+                                 (progn (when (= (sats-p 16 u) 1) ,qc) (sats 16 u)))))
+                   `(let ((s (lane-le 8 (:rf vreg n) e))) (progn (when (= (satu-p 4 s) 1) (setf (bit-at (:slot fpsr) e) 1)) s))
+                   `(let ((s (lane-le 8 (:rf vreg n) e)))
+                      (progn (when (= (satu-p 4 s) 1) ,qc) (when (= s 0) (setf (bit-at (:slot fpsr) 27) 0)) s))
+                   `(let ((s (lane-le 8 (:rf vreg n) e))) (progn (when (= (satu-p 4 s) 1) ,qc) (+ s (:slot fpsr))))))
+    (format t "sticky split ~S~%  -> ~S~%" b (multiple-value-list (lane-sticky-split b 'e)))))

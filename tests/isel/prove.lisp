@@ -195,6 +195,21 @@
             (prove-same `(b2i (/= ,v 0)) `(b2i (/= ,(saturation-flags-differ v) 0)) :fields '((x . 128) (y . 128)))))))
 (show "  a product's flags: none (the product reaches the clamp's bounds modulo 2^8)"
       (saturation-flags-differ '(vmap 8 (lambda (a b) (wrap 8 (satu-p 8 (* a b)))) x y)))
+;; A64's lanes (match.lisp, LANE-STICKY-SPLIT): a flag that is a test of 1, and the low lanes of a
+;; 64-bit arrangement
+(dolist (c '((8 (b2i (= (satu-p 8 (+ a b)) 1)) nil) (16 (b2i (= (sats-p 16 (- (sext 16 a) (sext 16 b))) 1)) nil)
+             (8 (satu-p 8 (- a b)) 64) (16 (b2i (= (sats-p 16 (+ (sext 16 a) (sext 16 b))) 1)) 64)))
+  (destructuring-bind (w flag low) c
+    (let* ((m `(vmap ,w (lambda (a b) (wrap ,w ,flag)) x y))
+           (v (if low `(wrap ,low ,m) m))
+           (alt (find-if (lambda (r) (and (consp r) (eq (car r) 'b2i) (mentions-p r '(logxor))))
+                         (vocabulary-alternatives `(b2i (/= ,v 0)) :i64))))
+      (show (format nil "~(~S~)~@[ in the low ~D bits~] = the lanes clamped differ from the lanes wrapped" flag low)
+            (and alt (prove-same `(b2i (/= ,v 0)) alt :fields '((x . 128) (y . 128))))))))
+(show "  the low 64 bits' flags against all 128 bits' difference (false)"
+      (prove-same '(b2i (/= (wrap 64 (vmap 8 (lambda (a b) (wrap 8 (satu-p 8 (+ a b)))) x y)) 0))
+                  `(b2i (/= ,(saturation-flags-differ '(vmap 8 (lambda (a b) (wrap 8 (satu-p 8 (+ a b)))) x y)) 0))
+                  :fields '((x . 128) (y . 128))))
 (show "  the clamp at 7 bits against the lanes wrapped (false)"
       (prove-same '(b2i (/= (vmap 8 (lambda (a b) (wrap 8 (satu-p 8 (+ a b)))) x y) 0))
                   '(b2i (/= (logxor (vmap 8 (lambda (a b) (wrap 8 (satu 7 (+ a b)))) x y)

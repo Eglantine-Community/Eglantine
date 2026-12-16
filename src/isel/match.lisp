@@ -94,6 +94,113 @@
            nil)
           (t (every #'lane-body-pure-p x))))
 
+  ;; A lane that sets a sticky bit (A64's FPSR.QC where it saturates) writes one place a constant where
+  ;; its test holds. Each lane writes the same, and no lane reads that place, so the map's writes are
+  ;; one: the place set where some lane's test holds. LANE-STICKY-SPLIT takes a canonical lane body
+  ;; apart so: its value with the writes left out, and a lane of 0 or 1, 1 where it writes.
+
+  (defun lane-sticky-write (x bound)
+    "(setf P k) when X writes the constant k to the place P, as (setf P k) or (let ((g k)) (setf P g)),
+     and P names no variable of BOUND; else nil"
+    (flet ((place-p (p) (and (consp p) (not (mentions-p p bound)))))
+      (cond ((and (consp x) (eq (car x) 'setf) (= (length x) 3) (integerp (third x)) (place-p (second x)))
+             x)
+            ((and (consp x) (eq (car x) 'let) (= (length x) 3) (consp (second x)) (null (cdr (second x)))
+                  (consp (first (second x))) (= (length (first (second x))) 2)
+                  (integerp (second (first (second x))))
+                  (consp (third x)) (eq (car (third x)) 'setf) (= (length (third x)) 3)
+                  (eq (third (third x)) (first (first (second x)))) (place-p (second (third x))))
+             (list 'setf (second (third x)) (second (first (second x)))))
+            (t nil))))
+
+  (defun lane-sticky-split (body var)
+    "BODY, a canonical lane body of the lane variable VAR, whose writes are each the same sticky write
+     (LANE-STICKY-WRITE) under a test of values, read by no value or test:
+     -> (values its value, its flag (0 or 1) and the write); nil for another body"
+    (let ((write nil))
+      (labels ((fail () (return-from lane-sticky-split nil))
+               (any (fs)
+                 (let ((fs (remove 0 fs)))
+                   (cond ((null fs) 0) ((null (cdr fs)) (car fs)) (t (cons 'logior fs)))))
+               ;; X -> (values its value, its flag), BOUND the variables bound around it
+               (split (x bound)
+                 (cond ((lane-body-pure-p x) (values x 0))
+                       ((member (car x) '(let let*))
+                        (let ((names (mapcar (lambda (b) (if (consp b) (first b) b)) (second x)))
+                              (binds nil) (flags nil) (seen bound))
+                          ;; the flag reads every init's name at once: no name bound twice
+                          (unless (= (length names) (length (remove-duplicates names))) (fail))
+                          (dolist (b (second x))
+                            (if (consp b)
+                                (multiple-value-bind (v f) (split (second b) (if (eq (car x) 'let*) seen bound))
+                                  ;; a LET's inits read the names outside it
+                                  (when (and (eq (car x) 'let) (mentions-p f names)) (fail))
+                                  (push (list (first b) v) binds)
+                                  (push f flags))
+                                (push b binds))
+                            (push (if (consp b) (first b) b) seen))
+                          (multiple-value-bind (v f) (split-forms (cddr x) (append names bound))
+                            (let ((f (any (cons f (reverse flags)))))
+                              (values (list* (car x) (reverse binds) v)
+                                      (if (eql f 0) 0 (list (car x) (reverse binds) f)))))))
+                       ((eq (car x) 'progn)
+                        (multiple-value-bind (v f) (split-forms (cdr x) bound)
+                          (values (if (cdr v) (cons 'progn v) (car v)) f)))
+                       ;; the write where a test holds
+                       ((and (eq (car x) 'when) (= (length x) 3) (lane-body-pure-p (second x))
+                             (lane-sticky-write (third x) (cons var bound)))
+                        (let ((w (lane-sticky-write (third x) (cons var bound))))
+                          (when (and write (not (equal w write))) (fail))
+                          (setq write w)
+                          (values nil (list 'b2i (second x)))))
+                       ((and (eq (car x) 'if) (= (length x) 4) (lane-body-pure-p (second x)))
+                        (multiple-value-bind (a fa) (split (third x) bound)
+                          (multiple-value-bind (b fb) (split (fourth x) bound)
+                            (values (list 'if (second x) a b)
+                                    (if (and (eql fa 0) (eql fb 0)) 0 (list 'if (second x) fa fb))))))
+                       ;; a function of core's or Lisp's: its arguments, each run, in any order (no value
+                       ;; reads the place)
+                       ((and (symbolp (car x))
+                             (not (member (car x) '(quote function lambda setf setq when unless cond case and or)))
+                             (member (symbol-package (car x)) (list (find-package :cl) (find-package :core))))
+                        (let ((args nil) (flags nil))
+                          (dolist (a (cdr x))
+                            (multiple-value-bind (v f) (split a bound) (push v args) (push f flags)))
+                          (values (cons (car x) (reverse args)) (any (reverse flags)))))
+                       (t (fail))))
+               ;; forms run in order, those before the last for their writes: -> (values the forms kept, flag)
+               (split-forms (forms bound)
+                 (let ((vals nil) (flags nil))
+                   (loop for (x . more) on forms
+                         do (multiple-value-bind (v f) (split x bound)
+                              (push f flags)
+                              (when (or (null more) (consp v)) (push v vals))))
+                   (values (reverse vals) (any (reverse flags))))))
+        (multiple-value-bind (v f) (split body nil)
+          (when (and write (not (eql f 0)))
+            ;; the state the write names (its leaves: (:slot fpsr) ...), which no value or test may read
+            (let ((leaves nil))
+              (labels ((walk (y) (when (consp y) (if (keywordp (car y)) (push y leaves) (mapc #'walk y))))
+                       (has (y l) (or (equal y l) (and (consp y) (not (eq (car y) 'quote))
+                                                       (some (lambda (z) (has z l)) y)))))
+                (walk (second write))
+                (unless (some (lambda (l) (or (has v l) (has f l))) leaves)
+                  (values v f write)))))))))
+
+  (defun canon-vlanes-le (w n var body)
+    "(vlanes-le W N (VAR) BODY), BODY canonical, as isel reads it: a map over the vector of the lanes'
+     indices where its lanes fill 128 bits, or where they fill fewer of a 128-bit register and BODY only
+     computes a value (the low bits of that map); else the form itself"
+    (let ((iota 0))
+      (cond ((and (= (* w n) 128) (core-vocabulary-p body))
+             (dotimes (k n) (setq iota (logior iota (ash k (* w k)))))
+             (list 'vmap w (list 'lambda (list var) body) iota))
+            ((and (eql *canon-place-bits* 128) (zerop (mod 128 w)) (< 0 (* w n) 128)
+                  (core-vocabulary-p body) (lane-body-pure-p body))
+             (dotimes (k (floor 128 w)) (setq iota (logior iota (ash k (* w k)))))
+             (list 'wrap (* w n) (list 'vmap w (list 'lambda (list var) body) iota)))
+            (t (list 'core::vlanes-le w n (list var) body)))))
+
   (defun canon-norm (form)
     "FORM, one of the core's normalized forms, as isel reads it; or :none"
     (let ((op (and (consp form) (symbolp (car form))
@@ -149,6 +256,18 @@
          (let* ((w (second form)) (n (floor 128 w)) (iota 0))
            (dotimes (k n) (setq iota (logior iota (ash k (* w (- n 1 k))))))
            (list 'vmap w (list 'lambda (third form) (canon (fourth form))) iota)))
+        ;; lanes that set a sticky bit where a test holds (LANE-STICKY-SPLIT): the map of their values,
+        ;; and the bit set where a lane of the map of their tests is not 0
+        ((and (string= op "VLANES-LE") (integerp (second form)) (integerp (third form))
+              (consp (fourth form)) (= (length (fourth form)) 1) (symbolp (first (fourth form)))
+              (let ((b (canon (fifth form))))
+                (and (core-vocabulary-p b) (not (lane-body-pure-p b)) (lane-sticky-split b (first (fourth form))))))
+         (destructuring-bind (w n (var) body) (cdr form)
+           (declare (ignore body))
+           (multiple-value-bind (v f write) (lane-sticky-split (canon (fifth form)) var)
+             (list 'progn
+                   (list 'when (list '/= (canon-vlanes-le w n var f) 0) write)
+                   (canon-vlanes-le w n var v)))))
         ((and (string= op "VLANES-LE") (integerp (second form)) (integerp (third form))
               (= (* (second form) (third form)) 128) (consp (fourth form)) (= (length (fourth form)) 1)
               (core-vocabulary-p (canon (fifth form))))

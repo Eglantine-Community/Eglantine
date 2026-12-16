@@ -1,7 +1,6 @@
 a64 -> x86-64, part 16 of 16: 30 of 51 instructions (835 in all) with a proved plan (73 variants), 0 of them partial; 1 with only plans that write nothing (1 variants); 20 refused
-  13 no covering: the host's tiles cover none of its cases: fcvt-float frintn-float sqdmulh-advsimd-vec umaxp-advsimd sqabs-advsimd-sat-simd usubl-advsimd saddw-advsimd smull-advsimd-elt sqshrn-advsimd sqxtun-advsimd fcvtmu-advsimd fcvtzs-advsimd-fix-float-simd fminp-advsimd-pair
+  14 no covering: the host's tiles cover none of its cases: fcvt-float frintn-float sqdmulh-advsimd-vec umaxp-advsimd sqabs-advsimd-sat-simd usubl-advsimd saddw-advsimd smull-advsimd-elt sqshrn-advsimd sqxtun-advsimd uqshl-advsimd-reg-shift-simd fcvtmu-advsimd fcvtzs-advsimd-fix-float-simd fminp-advsimd-pair
   4 no case: a value symexec cannot follow: :UNSUPPORTED: st3-advsimd-mult ld3-sngl-s st1-sngl-h st4-sngl-h-post
-  1 no covering: a shift by a register count, which the host's tiles do not cover: uqshl-advsimd-reg-shift-simd
   1 trivial: no covering of one of its cases: a write to (:GPR ISA.A64::RD): fcvtzs-float-fix-64
   1 no case: a write it cannot take: (:EFFECT RAISE): hlt
   1 no case: a value symexec cannot follow: (:EFFECT WMEM-WRITE): stlxp-64

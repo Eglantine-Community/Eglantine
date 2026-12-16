@@ -49,6 +49,11 @@ a bit set where a test holds, else kept = the value or'd with the test: proved
 (satu-p 16 (- a b)) on any lane = the lanes clamped differ from the lanes wrapped: proved
 (sats-p 16 (+ (sext 16 a) (sext 16 b))) on any lane = the lanes clamped differ from the lanes wrapped: proved
   a product's flags: none (the product reaches the clamp's bounds modulo 2^8): nil
+(b2i (= (satu-p 8 (+ a b)) 1)) = the lanes clamped differ from the lanes wrapped: proved
+(b2i (= (sats-p 16 (- (sext 16 a) (sext 16 b))) 1)) = the lanes clamped differ from the lanes wrapped: proved
+(satu-p 8 (- a b)) in the low 64 bits = the lanes clamped differ from the lanes wrapped: proved
+(b2i (= (sats-p 16 (+ (sext 16 a) (sext 16 b))) 1)) in the low 64 bits = the lanes clamped differ from the lanes wrapped: proved
+  the low 64 bits' flags against all 128 bits' difference (false): refuted ((X . 241294628108608330027515904) (Y . 2564298717427558280025373952))
   the clamp at 7 bits against the lanes wrapped (false): refuted ((X . 1) (Y . 238))
 a vector's high quadword = it masked to 64 bits: proved
   masked to 63 bits (false): refuted ((X . 170141183460469231731687303715884105728))
