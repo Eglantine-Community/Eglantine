@@ -939,6 +939,7 @@ foreach(area
         sys/threedo
         sys/pce
         sys/pcfx
+        sys/vb
         sys/towns
         sys/ngage
         sys/ios
