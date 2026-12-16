@@ -950,6 +950,45 @@ const char *kit_unhonoured(const char *name)
 
 static char conf_err[1024]; /* configure's last error */
 
+/* CC makes a program of a small C file in OUT/CMakeFiles before the CMake files are read, as CMake's project()
+   checks its compiler: one that cannot (xcc with no cbcaot or library beside it, a sandbox that refuses its
+   programs) is said here with its exit status, before a check or a file of the kit. Once a process: the GPUs of
+   kit_options configure again with the same compiler. 0 when it works */
+static int cc_works(const char *cc, const char *out)
+{
+	static char done[PATH_MAX];
+	static int rc;
+	if (!strcmp(done, cc))
+		return rc;
+	char src[PATH_MAX], exe[PATH_MAX];
+	snprintf(src, sizeof src, "%s/CMakeFiles/cctest.c", out);
+	snprintf(exe, sizeof exe, "%s/CMakeFiles/cctest", out);
+	printf("-- Check for working C compiler: %s\n", cc);
+	fflush(stdout);
+	FILE *f = fopen(src, "w");
+	if (!f || fputs("#include <stdio.h>\nint main(void)\n{\n\tputs(\"hello\");\n\treturn 0;\n}\n", f) < 0) {
+		snprintf(conf_err, sizeof conf_err, "cannot write CMakeFiles/cctest.c: %s", strerror(errno));
+		printf("error: %s (%s)\n", conf_err, src);
+		if (f)
+			fclose(f);
+		return 1;
+	}
+	fclose(f);
+	char *argv[] = {(char *)cc, "-o", exe, src, NULL};
+	rc = run_capture(argv, NULL, NULL, NULL, 0);
+	if (rc) {
+		snprintf(conf_err, sizeof conf_err, "the C compiler cannot make a program of CMakeFiles/cctest.c: exit "
+			 "status %d", rc);
+		printf("error: %s (%s, its messages are above)\n", conf_err, cc);
+	} else {
+		printf("-- Check for working C compiler: %s - works\n", cc);
+	}
+	fflush(stdout);
+	remove(exe);
+	snprintf(done, sizeof done, "%s", cc);
+	return rc;
+}
+
 static Cmk *configure(const BuildOpts *o, char **ccp)
 {
 	char tmp[PATH_MAX];
@@ -987,6 +1026,11 @@ static Cmk *configure(const BuildOpts *o, char **ccp)
 	char id[64], ver[64];
 	compiler_id(cc, id, sizeof id, ver, sizeof ver);
 	printf("-- the C compiler: %s (%s %s)\n", cc, id, ver);
+	if (cc_works(cc, o->out)) {
+		cmk_free(m);
+		free(cc);
+		return NULL;
+	}
 	static const char *dirs[] = {"CMAKE_SOURCE_DIR", "PROJECT_SOURCE_DIR", "CMAKE_CURRENT_SOURCE_DIR",
 				     "xspe_SOURCE_DIR", NULL};
 	static const char *bdirs[] = {"CMAKE_BINARY_DIR", "PROJECT_BINARY_DIR", "CMAKE_CURRENT_BINARY_DIR",

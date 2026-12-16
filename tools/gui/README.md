@@ -536,7 +536,11 @@ files and does not copy any of them.
    XCC, as `cmake/xccid.cmake` names it) and the version that the CMake files
    test. xcc links with the cbcaot and the C library beside it
    (`tools/xcc/README.md`, "With no system C compiler"), which is how far a
-   kit's build goes with no system C compiler today.
+   kit's build goes with no system C compiler today. Before the CMake files,
+   the compiler makes a program of a small C file in `<build>/CMakeFiles`
+   (`cctest.c`), as CMake's `project()` checks it: the log says
+   `Check for working C compiler: CC - works`, or the compiler's messages
+   and its exit status, and the build stops there.
 2. **Configure.** `cmk.c` reads the CMake language ([CMAKE]) and runs the
    top `CMakeLists.txt`. It starts with the cache that a first
    `cmake -S SRC -B OUT` would have, plus these settings:

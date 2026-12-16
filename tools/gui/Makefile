@@ -3,7 +3,8 @@
 #   make            xmb, the GUI, which also has the tools of the command line (cli.c): --build, --options, ...
 #   make xmbtools   xmb with no window (nofe.c): the tools of the command line, with the system's cc alone
 #   make check      the tests through xmbtools (tests/: the regular expressions, file(RELATIVE_PATH), cmake_path and the
-#                   source checks against cmake's answers, a machine's options read from its description)
+#                   source checks against cmake's answers, a machine's options read from its description, a C compiler
+#                   that makes no program)
 #   make fonts      font.h again from the misc-fixed 5x8 PCF file (fontgen.c)
 #   make dos        xmb.exe, xmb on MS-DOS under a DPMI host (dosfe.c, the flat look), with DJGPP's cross compiler
 #   make xmbflat    xmb on SDL 3 with the flat look of MS-DOS and its 8x8 letters, to see that look without DOS
@@ -175,6 +176,10 @@ check: xmbtools wavetest
 	sh tests/mopts.sh ./xmbtools 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
 	sh tests/accuracy.sh ./xmbtools 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
 	sh tests/sync.sh ./xmbtools && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
+	@out=$$(CC=false ./xmbtools --build a2600 --configure-only --out $${TMPDIR:-/tmp}/gui-check-cc 2>&1) && exit 1; \
+		case $$out in *'cannot make a program of'*'CMakeFiles/cctest.c: exit status 1'*) ;; \
+		*) printf '%s\n' "$$out"; exit 1 ;; esac; \
+		echo 'cc: a compiler that makes no program stops the build before the CMake files'
 	@for m in nx ps3 n64; do \
 		./xmbtools --options $$m --out $${TMPDIR:-/tmp}/gui-check-$$m 2>/dev/null | sh tests/options/strip.sh | \
 			diff tests/options/$$m.lh - || exit 1; \
