@@ -12,7 +12,9 @@
 ;;;;    the next block runs (REC-CODE-CHECK).
 ;;;;  - Time. Every native instruction in M68K-X86-TILINGS is a 1-word (2-byte)
 ;;;;    register or short-branch instruction whose exact bus cost is one
-;;;;    opcode fetch (+BUS-CLOCKS+ = 28 master clocks). A block only runs when
+;;;;    opcode fetch (+BUS-CLOCKS+ = 28 master clocks): the auto pair's
+;;;;    plans read off for it (src/isel/m68kx86.lisp, M68K-X86-BLOCK-VARIANT-P:
+;;;;    no memory access, no trap condition, one opcode word). A block only runs when
 ;;;;    all of its leading native instructions finish strictly before
 ;;;;    *NEXT-EVENT*, when no interrupt is pending, SR.T1 (trace) is 0, and
 ;;;;    STOP is 0. REC-ACCOUNT charges those native instructions before any
