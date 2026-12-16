@@ -6932,6 +6932,13 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   the sequence's published first words from seed 0 (0xE220A8397B1DCDAF,
   0x6E789E6AA1B965F4, 0x06C45D188009454F; tests/sys/ps3/lv2/libs.lisp). The
   bytes of `sys_get_random_number` (src/sys/ps3/lv2/prx4user.lisp).
+- **[ZIMMERMANN99]** P. Zimmermann. Karatsuba square root. INRIA Research
+  Report RR-3805, 1999 *(report number from memory, unverified)*. The
+  square root and remainder of a number of four digits from those of its
+  upper two: the remainder and the next digit divided by twice the root,
+  the quotient's square taken away, at most one correction when that goes
+  below zero. src/isel/grvexp.lisp's `fsqrt` (a root of 16 bits, then 9
+  more by one division).
 
 ## Projects read as facts references
 

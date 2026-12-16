@@ -1,6 +1,6 @@
 ;;;; the grv plans of :i915, written by src/isel/grvrules.lisp when the kit is built
 ;;;; grv.lisp's 89 rules proved; the float model exact
-;;;; no plan, refused: fsqrt fex2 flg2 fsin fcos fpow
+;;;; no plan, refused: fex2 flg2 fsin fcos fpow
 (in-package :isel)
 (define-grv-host-plans :I915
   (("add" 2 ("add" 0 1))
@@ -68,5 +68,5 @@
    (("bnot" ("ule" 0 1)) 2 ("cmp.l.ud" 1 0))
    (("bnot" ("slt" 0 1)) 2 ("cmp.le.d" 1 0))
    (("bnot" ("sle" 0 1)) 2 ("cmp.l.d" 1 0)))
-  ("fmad" "fdiv" "fmin2" "fmax2" "frcp" "frsq" "ffract" "fne" "fquant16" "fpack-unorm8" "funpack-unorm8"))
+  ("fmad" "fdiv" "fsqrt" "fmin2" "fmax2" "frcp" "frsq" "ffract" "fne" "fquant16" "fpack-unorm8" "funpack-unorm8"))
 [exit 0]

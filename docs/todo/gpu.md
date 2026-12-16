@@ -6,7 +6,8 @@ Back to [docs/todo.md](../todo.md).
 
 ## grv on i915
 
-Every exact float kind passes on the UHD 630; BC1-7 and E5B9G9R9 decoders match. Open:
+Every exact float kind passes on the UHD 630 (fsqrt and frsq, expanded since, on the EU guest only: i915_grvfdev not
+yet run on a device); BC1-7 and E5B9G9R9 decoders match. Open:
 
 1. **Register spilling, then ASTC.** The three ASTC decoders run out of registers. Proposed design: spill
    everywhere (store after the definition, reload at each use), victims with the furthest last use, retry on each
@@ -21,13 +22,11 @@ Every exact float kind passes on the UHD 630; BC1-7 and E5B9G9R9 decoders match.
 3. **Transcendentals in exact builds** are refused, since core's fex2/flg2/fsin/fcos come from the host libm and
    are not correctly rounded. Proposal: make core's versions correctly rounded (src/core/fwide.lisp is close),
    then derive exact sequences.
-4. **fsqrt/frsq in exact builds** are refused. Proposal: an integer square-root expansion like fdiv's (about
-   100 instructions).
-5. **NaN canonicalization** costs 2 instructions per float op in exact builds; `XSPE_FLOAT_MODEL=unsafe` now
+4. **NaN canonicalization** costs 2 instructions per float op in exact builds; `XSPE_FLOAT_MODEL=unsafe` now
    drops it in `src/isel/grvi915.lisp` (any NaN payload), keeping `0x7FC00000` / `0x7E00` in exact builds.
    Verified on the EU guest (`-2` instructions per float op across `i915_grvf` / `isel_grvi915_unsafe`);
    not yet measured on the device.
-6. **The plan for transcoding** (ASTC ↔ BC as a solver problem) is in docs/transcode.md, not started.
+5. **The plan for transcoding** (ASTC ↔ BC as a solver problem) is in docs/transcode.md, not started.
 
 ## Windows and present
 

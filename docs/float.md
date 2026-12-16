@@ -446,13 +446,20 @@ the forms:
   `fmin2`/`fmax2` (a compare and a blend), `fdiv` and `frcp` by integer
   long division (four `udiv` steps for 26 quotient bits and a sticky bit,
   rounding to nearest even, subnormal and overflowing results, the special
-  operands), the unorm8 packings;
-* `fsqrt`, `frsq` and the transcendentals have no plan in an exact build:
-  a graph of them is refused (the core's `fex2 flg2 fsin fcos` are the
-  host libm's, not correctly rounded, so no EU sequence equals them).
+  operands), `fsqrt` by an integer root (the significand moved up to 32
+  bits with an even exponent, two Newton steps of a `udiv` each and one
+  taken back, then one `udiv` for 9 bits more, Zimmermann's step
+  [ZIMMERMANN99]: 25 bits that round to nearest with no tie), `frsq` as
+  `fdiv(1, fsqrt(a))` (the core's two roundings), the unorm8 packings;
+* the transcendentals have no plan in an exact build: a graph of them is
+  refused (the core's `fex2 flg2 fsin fcos` are the host libm's, not
+  correctly rounded, so no EU sequence equals them).
 
 Tests: isel_grvexp (each expansion folded against GRV-FOLD on special and
-random operands), i915_grvf (every float kind on the EU guest, lanes of
+random operands; `fsqrt` also at squares, either side of a midpoint's
+square, each subnormal's leading bit and the significand's ends, and
+`fsqrt` and `frsq` expanded in a graph and run on lanes by grvrun.lisp),
+i915_grvf (every float kind on the EU guest, lanes of
 loaded and of uniform operands), the target i915_grvfdev (the same on the
 device).
 

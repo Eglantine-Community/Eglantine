@@ -19,7 +19,11 @@
 ;;;;   fdiv      integers: the significands' quotient by four integer divisions (26 bits and a sticky
 ;;;;             bit), rounded to nearest even, subnormal and overflowing results, the special operands
 ;;;;             (IEEE 754-2019 7.2 and 7.3; a NaN result the kit's quiet NaN, docs/float.md "NaN results")
-;;;;   frcp      fdiv(1, a);  frsq  fdiv(1, fsqrt(a));  funpack-unorm8  fdiv(u2f(a & 255), 255)
+;;;;   fsqrt     integers: the integer root of the significand moved up to 32 bits (two Newton steps, each
+;;;;             an integer division), then 9 bits more by one division (Zimmermann's step), 25 bits that
+;;;;             round to nearest with no tie; subnormal operands normalized by clz, +-0 and +inf
+;;;;             themselves, a NaN or a number below -0 the kit's quiet NaN (IEEE 754-2019 5.4.1 and 7.2)
+;;;;   frcp      fdiv(1, a);  frsq  fdiv(1, fsqrt(a)), core's two roundings;  funpack-unorm8  fdiv(u2f(a & 255), 255)
 ;;;;   fpack-unorm8  fsat, * 255, then to the nearest integer, ties to even, from trunc and the fraction
 ;;;; and the integer kinds a host with no divider or bit counter lacks (the Adreno's ir3), for a host table that
 ;;;; asks for them (:expand t, src/isel/grvrules.lisp):
@@ -383,6 +387,55 @@
 (defgrv-expand "frcp" (a) (grvx-fdiv (gx #x3F800000) a))
 (defgrv-expand "frsq" (a) (grvx-fdiv (gx #x3F800000) (grv "fsqrt" a)))
 (defgrv-expand "funpack-unorm8" (a) (grvx-fdiv (grv "u2f" (grv "and" a (gx 255))) (gx #x437F0000)))
+
+;;; ---- square root
+
+(defun grvx-isqrt-step (h x)
+  "a step of Newton's method for floor(sqrt(H)) from X > 0: floor((X + floor(H / X)) / 2), never below the root's floor"
+  (declare (type u32 h x))
+  (grv "shr" (grv "add" x (grv "udiv" h x)) (gx 1)))
+
+(defun grvx-fsqrt (a)
+  "sqrt(A), binary32, rounded to nearest even, of integer kinds"
+  (declare (type u32 a))
+  (let* ((aa (grv "and" a (gx #x7FFFFFFF)))
+         ;; a NaN, or a number below -0: the kit's quiet NaN; +-0 and +inf: A
+         (nan (grv "bor" (grv "ult" (gx #x7F800000) aa) (grv "ult" (gx #x80000000) a)))
+         (same (grv "bor" (grv "eq" aa (gx 0)) (grv "eq" a (gx #x7F800000))))
+         ;; the significand MF (a subnormal's without its unit bit), of unit 2^(E1 - 150), moved up S places
+         ;; to H in [2^30, 2^32) with E1 - S even: sqrt(A) = sqrt(H) * 2^((E1 - S - 150) / 2)
+         (e (grv "shr" aa (gx 23)))
+         (m (grv "and" aa (gx #x7FFFFF)))
+         (ez (grv "eq" e (gx 0)))
+         (mf (grvx-sel ez m (grv "or" m (gx #x800000))))
+         (z (grv "clz" mf))
+         (e1 (grvx-sel ez (gx 1) e))
+         (s (grv "sub" z (grv "and" (grv "add" e1 z) (gx 1))))
+         (h (grv "shl" mf s))
+         ;; R1 = floor(sqrt(H)), in [2^15, 2^16): from the tangent of sqrt at 2^31 (above it, by 6.1% at most),
+         ;; two Newton steps (within 0.1 above the root: its floor or one past it), one past taken back (H - X2^2
+         ;; below 0, of 32 bits: X2 = 2^16 squares to 0, and H then is above 2^31)
+         (x0 (grv "add" (grv "shr" (grv "mul" (grv "shr" h (gx 16)) (gx 46341)) (gx 16)) (gx 23173)))
+         (x2 (grvx-isqrt-step h (grvx-isqrt-step h x0)))
+         (over (grv "slt" (grv "sub" h (grv "mul" x2 x2)) (gx 0)))
+         (r1 (grvx-sel over (grv "sub" x2 (gx 1)) x2))
+         (rem1 (grv "sub" h (grv "mul" r1 r1)))
+         ;; R = floor(sqrt(H * 2^18)) in [2^24, 2^25): Zimmermann's step [ZIMMERMANN99], R1 * 2^9 + Q with
+         ;; Q = floor(REM1 * 2^9 / (2 R1)), one too many where the remainder 2^10 D - Q^2 is below 0
+         (n (grv "shl" rem1 (gx 8)))
+         (q (grv "udiv" n r1))
+         (d (grv "sub" n (grv "mul" q r1)))
+         (r (grv "add" (grv "shl" r1 (gx 9)) q))
+         (over2 (grv "slt" (grv "sub" (grv "shl" d (gx 10)) (grv "mul" q q)) (gx 0)))
+         ;; R's 25 bits are the significand and a round bit, never a tie (H * 2^18 = R^2 has R even): to nearest
+         ;; is (R + 1) / 2, a carry out of it moving the exponent; the exponent field below the significand's
+         ;; unit bit (E1 - S + 132) / 2
+         (sig (grv "shr" (grvx-sel over2 r (grv "add" r (gx 1))) (gx 1)))
+         (fin (grv "add" (grv "shl" (grv "add" (grv "sub" e1 s) (gx 132)) (gx 22)) sig)))
+    (declare (type u32 aa nan same e m ez mf z e1 s h x0 x2 over r1 rem1 n q d r over2 sig fin))
+    (grvx-sel nan (gx #x7FC00000) (grvx-sel same a fin))))
+
+(defgrv-expand "fsqrt" (a) (grvx-fsqrt a))
 
 ;;; ---- packing
 

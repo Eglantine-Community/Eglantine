@@ -7,7 +7,8 @@
 ;;;; of exponents near each other: quotients near 1, results near the subnormal range and the overflow),
 ;;;; and its constant compared with GRV-FOLD of the kind on the same operands. The integer expansions (division,
 ;;;; popcnt, clz) on edge values and random ones, where the kind is defined. h2f on every 16-bit pattern, f2h at
-;;;; halves and the midpoints between them.
+;;;; halves and the midpoints between them. fsqrt also at squares, either side of a midpoint's square, each
+;;;; subnormal's leading bit and the significand's ends.
 
 (in-package :isel)
 
@@ -110,6 +111,126 @@
     (host-write-udec bad)
     (host-newline)))
 
+(defun gx-f32 (sig e)
+  "the float of the 24-bit significand SIG (its unit bit set) and biased exponent E"
+  (declare (type u32 sig e))
+  (logior (ash e 23) (logand sig #x7FFFFF)))
+
+(declaim (type (simple-array u32 (2048)) *gx-sq*))
+(defparameter *gx-sq* (make-array 2048 :element-type 'u32 :initial-element 0) "GX-SQRT-OPERANDS' operands")
+(defparameter *gx-nsq* 0 "how many of *GX-SQ* are set")
+
+(defun gx-sq-put (a)
+  (declare (type u32 a))
+  (when (< *gx-nsq* 2048)
+    (setf (aref *gx-sq* *gx-nsq*) a)
+    (setq *gx-nsq* (+ *gx-nsq* 1)))
+  nil)
+
+(defun gx-shift (e)
+  "a random even shift of the biased exponent E (127 or 128), kept in 1 .. 254"
+  (declare (type u32 e))
+  (- (+ e (* 2 (mod (gx-rnd) 126))) 126))
+
+(defun gx-sqrt-operands ()
+  "fsqrt's operands where its integer root decides, into *GX-SQ*: squares (exact roots), the floats either
+   side of the square of a midpoint between two floats (the rounding's edge), each leading bit of a
+   subnormal, significands near either end (the moved-up significand near 2^30 and near 2^32), each of either
+   exponent parity; then the 26 specials and random words"
+  (setq *gx-nsq* 0)
+  (dotimes (i *gx-n*)
+    ;; Y^2 of a 12-bit Y: exact, its root Y
+    (let* ((y (logior #x800 (logand (gx-rnd) #xFFF))) (y2 (* y y)) (l (integer-length y2)))
+      (declare (type u32 y y2 l))
+      (gx-sq-put (gx-f32 (ash y2 (- 24 l)) (gx-shift (+ 127 (logand (- l 1) 1))))))
+    ;; T^2 of T = 2Y + 1 (Y a significand, T / 2 the midpoint above it): 49 or 50 bits, odd, so its
+    ;; 24-bit truncation lies below and the next float above
+    (let* ((y (logior #x800000 (logand (gx-rnd) #x7FFFFF))) (tt (+ (* 2 y) 1)) (t2 (* tt tt))
+           (l (integer-length t2)) (lo (gx-f32 (ash t2 (- 24 l)) (gx-shift (+ 127 (logand (- l 1) 1))))))
+      (declare (type u32 y lo l) (type u64 tt t2))
+      (gx-sq-put lo)
+      (gx-sq-put (+ lo 1))))
+  (dotimes (b 23)
+    (dotimes (i 8) (gx-sq-put (logior (ash 1 b) (logand (gx-rnd) (- (ash 1 b) 1))))))
+  (dotimes (i *gx-n*)
+    (let ((e (+ 1 (mod (gx-rnd) 254))))
+      (declare (type u32 e))
+      (gx-sq-put (gx-f32 (- #xFFFFFF (logand (gx-rnd) #x3FF)) e))
+      (gx-sq-put (gx-f32 (logior #x800000 (logand (gx-rnd) #x3FF)) e))))
+  (dotimes (i 26) (gx-sq-put (aref *gx-special* i)))
+  (dotimes (i *gx-n*) (gx-sq-put (gx-rnd)))
+  nil)
+
+(defun gx-sqrt-edges ()
+  "fsqrt's expansion folded on *GX-SQ*'s operands against GRV-FOLD: one line"
+  (let ((bad 0) (k (grv-kind "fsqrt")))
+    (declare (type u32 bad k))
+    (dotimes (i *gx-nsq*) (setq bad (+ bad (- 1 (gx-one k (aref *gx-sq* i) 0 0 1)))))
+    (host-write-string "fsqrt at squares, midpoints' squares, subnormals' leading bits and the significand's ends: cases ")
+    (host-write-udec *gx-nsq*)
+    (host-write-string ", differ ")
+    (host-write-udec bad)
+    (host-newline)))
+
+(declaim (type (simple-array u32 (8192)) *gx-frame*) (type (simple-array u32 (4096)) *gx-banks*))
+(defvar *gx-frame* (make-array 8192 :element-type 'u32 :initial-element 0))
+(defvar *gx-banks* (make-array 4096 :element-type 'u32 :initial-element 0))
+
+(defun gx-live-roots ()
+  "the live nodes of a kind expanded here (fsqrt, frsq): 0 once the graph is expanded"
+  (let ((n 0))
+    (declare (type u32 n))
+    (dotimes (x *grv-n*)
+      (when (and (grv-live-p x)
+                 (or (= (aref *grv-kind* x) (grv-kind "fsqrt")) (= (aref *grv-kind* x) (grv-kind "frsq"))))
+        (setq n (+ n 1))))
+    n))
+
+(defun gx-run-lanes (name kind)
+  "the graph of one input and KIND on it, KIND expanded as a back end does (GRV-EXPAND-GRAPH), run by GRVRUN
+   eight lanes at a time on *GX-SQ*'s operands; each lane against GRV-FOLD of KIND: one line"
+  (declare (type string name) (type u32 kind))
+  (grv-reset)
+  (let* ((s (grv "state0" :imm 0)) (a (grv "input" :imm 0))
+         (x (grv-node kind +grv-u32+ 0 a 0 0 1))
+         (bad 0) (runs 0) (live 0))
+    (declare (type u32 s a x bad runs live))
+    (grv-root (grv "output" s x :imm 0))
+    (grv-expand-graph (grv-expand-table-for :grvexp-run) (grv-expand-slot-for :grvexp-run))
+    (grv-dead)
+    (dotimes (y *grv-n*) (when (grv-live-p y) (setq live (+ live 1))))
+    (setf (aref *gx-frame* +gf-ctl+) 255 (aref *gx-frame* (+ +gf-ctl+ 1)) 255)
+    (let ((i 0))
+      (declare (type u32 i))
+      (loop
+        (when (>= i *gx-nsq*) (return))
+        (dotimes (l 8)
+          (setf (aref *gx-frame* (+ +gf-in+ l)) (aref *gx-sq* (min (+ i l) (- *gx-nsq* 1))))
+          (setf (aref *gx-frame* (+ +gf-out+ l)) #xDEADBEEF))
+        (when (/= (grvrun *gx-frame* *gx-banks*) 0) (setq bad (+ bad 8)))
+        (setq runs (+ runs 1))
+        (dotimes (l 8)
+          (let* ((op (aref *gx-frame* (+ +gf-in+ l))) (got (aref *gx-frame* (+ +gf-out+ l)))
+                 (want (wrap 32 (grv-fold kind op 0 0))))
+            (declare (type u32 op got want))
+            (unless (= got want)
+              (when (< bad 6)
+                (host-write-string "  lanes differ: ") (host-write-hex op 8)
+                (host-write-string " got ") (host-write-hex got 8)
+                (host-write-string " want ") (host-write-hex want 8) (host-newline))
+              (setq bad (+ bad 1)))))
+        (setq i (+ i 8))))
+    (host-write-string name)
+    (host-write-string " expanded in a graph (live nodes ")
+    (host-write-udec live)
+    (host-write-string ", fsqrt or frsq ")
+    (host-write-udec (gx-live-roots))
+    (host-write-string "), by grvrun: lanes ")
+    (host-write-udec (* 8 runs))
+    (host-write-string ", differ ")
+    (host-write-udec bad)
+    (host-newline)))
+
 (defun gx-test ()
   (grv-reset)
   (gx-int-kind "udiv" (grv-kind "udiv") 2)
@@ -145,6 +266,13 @@
     (host-write-string "f2h at every 16th half and its midpoints: differ ") (host-write-udec bad) (host-newline))
   (gx-kind "fdiv" (grv-kind "fdiv") 2)
   (gx-kind "frcp" (grv-kind "frcp") 1)
+  (gx-kind "fsqrt" (grv-kind "fsqrt") 1)
+  (gx-sqrt-operands)
+  (gx-sqrt-edges)
+  (gx-kind "frsq" (grv-kind "frsq") 1)
+  (grv-register-expand :grvexp-run '("fsqrt" "frsq"))
+  (gx-run-lanes "fsqrt" (grv-kind "fsqrt"))
+  (gx-run-lanes "frsq" (grv-kind "frsq"))
   (gx-kind "funpack-unorm8" (grv-kind "funpack-unorm8") 1)
   (gx-kind "fpack-unorm8" (grv-kind "fpack-unorm8") 1)
   ;; every 16-bit integer over 65535 and 32767 (BC4's and BC5's float outputs)
