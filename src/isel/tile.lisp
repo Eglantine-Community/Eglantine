@@ -449,6 +449,9 @@
   ;;   :leaf-p :cost :leaf-cost :call-cost :unify-hook :bind-target
   ;;                  *LEAF-P*, *TILE-COST*, *LEAF-COST*, *CALL-COST*, *UNIFY-HOOK*,
   ;;                  *BIND-TARGET*
+  ;;   :tile-local-choice (tile bindings) -> the name of the local choice
+  ;;                  (NOTE-LOCAL-CHOICE) a match of TILE under BINDINGS is, or nil
+  ;;                  (*TILE-LOCAL-CHOICE*); absent: no tile's match is one
   ;;   :operand       (kind expr) -> the operand as a tile sees it (PLAN-EXPR)
   ;;   :memory        (:order o :read r :write w :address-width n [:word-bits wb :word-bytes kb] [:base b :offset-width ow]):
   ;;                  the host's accesses to guest memory. Byte-addressed hosts use (r n a) and
@@ -541,6 +544,11 @@
     "a function (expr kind leaves memo) -> cost and plan of a VMAP covered lane
      by lane (a host table's :lane-cover); nil: none")
 
+  (defvar *tile-local-choice* nil
+    "a function (tile bindings) -> the name of the local choice (NOTE-LOCAL-CHOICE) a match of TILE under
+     BINDINGS is, or nil (a host table's :tile-local-choice): COVER-1 notes it when the tile's cover is the
+     best of its node, and takes no such match while the choice is off (COVER's second cover); nil: none")
+
   (defmacro with-isel-host ((host) &body body)
     "BODY with the cover's hooks bound from HOST, a table (*ISEL-HOST*)"
     (let ((h (gensym "HOST")))
@@ -552,6 +560,7 @@
               (*leaf-cost* (host-entry ,h :leaf-cost nil))
               (*call-cost* (host-entry ,h :call-cost nil))
               (*unify-hook* (host-entry ,h :unify-hook nil))
+              (*tile-local-choice* (host-entry ,h :tile-local-choice nil))
               (*bind-target* (host-entry ,h :bind-target nil))
               (*lane-cover* (host-entry ,h :lane-cover nil))
               (*alternatives* (host-entry ,h :alternatives *alternatives*)))
@@ -1033,7 +1042,8 @@
      but only NOT is the Z test's operand too).
      The same for a choice a cover hook made by its subtree's price (NOTE-LOCAL-CHOICE): the host's price
      of the whole is not the sum of its subtrees' (x86's MCA), so a subtree that is cheaper alone can
-     make the whole dearer (the SPU's ROTQBY: its count's byte moved by VPALIGNR, not read by VPEXTRD).
+     make the whole dearer (the SPU's ROTQBY: its count's byte moved by VPALIGNR, not read by VPEXTRD;
+     a tile's match the host names so too, *TILE-LOCAL-CHOICE*: x86's byte shift by a static count).
      When the whole plan holds such a subtree, the cover again without those choices (*LOCAL-CHOICES-OFF*),
      kept when its whole price is lower"
     (if (not *cover-top*)
@@ -1232,8 +1242,11 @@
                 (setq best c best-plan plan rewritten t))))
           (unless (eql best 0)
             (dolist (m (tile-matches expr kind))
-              (let ((tile (car m)) (b (cdr m)))
-                (let ((total (funcall *tile-cost* (getf tile :op) (getf tile :rkind))) (plans nil) (ok t))
+              (let* ((tile (car m)) (b (cdr m))
+                     ;; a match the host names a local choice (*TILE-LOCAL-CHOICE*): none while it is off
+                     (lc (and *tile-local-choice* (funcall *tile-local-choice* tile b))))
+                (let ((total (funcall *tile-cost* (getf tile :op) (getf tile :rkind))) (plans nil)
+                      (ok (not (and lc (local-choice-off-p lc)))))
                   (loop for p in (getf tile :params) for k in (getf tile :okinds)
                         while ok
                         do (let* ((sub (assoc p b))
@@ -1248,7 +1261,8 @@
                     (let* ((cand (list* :op (getf tile :op) kind (getf tile :okinds) (nreverse plans)))
                            (cost (if *plan-cost* (funcall *plan-cost* cand kind) total)))
                       (when (cover-better-p cost cand best best-plan kind rewritten)
-                        (setq best cost best-plan cand rewritten nil))))))))
+                        (setq best cost best-plan cand rewritten nil)
+                        (when lc (note-local-choice lc cand)))))))))
           (setf (car pending) nil)
           (cover-keep memo key best best-plan)
           (setq *cover-cycle* (or outer *cover-cycle*)

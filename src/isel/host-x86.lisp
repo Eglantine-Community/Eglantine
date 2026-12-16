@@ -245,6 +245,25 @@
              (and (view-chain pattern vars) t)
              (dshift-unify-hook-opens pattern vars))))
 
+  (defun x86-byte-shift-clamp-var (x)
+    "the immediate V of the first byte shift's count clamp (if (> v 15) 16 v) in X (PSLLDQ, PSRLDQ), or nil"
+    (cond ((atom x) nil)
+          ((and (eq (car x) 'if) (= (length x) 4) (consp (second x)) (eq (car (second x)) '>)
+                (= (length (second x)) 3) (symbolp (second (second x))) (eql (third (second x)) 15)
+                (eql (third x) 16) (eq (fourth x) (second (second x))))
+           (fourth x))
+          (t (some #'x86-byte-shift-clamp-var x))))
+
+  (defun x86-tile-local-choice (tile bindings)
+    "the local choice (tile.lisp, NOTE-LOCAL-CHOICE) a match of TILE under BINDINGS is: :perm-move where TILE
+     shifts whole bytes by a static count (PSLLDQ, PSRLDQ: the count clamp above bound to an integer), a
+     byte move as permute.lisp's (PERM-BEST-MOVE) are; else nil. Such a subtree can be cheaper alone where
+     the whole plan is dearer (x86's MCA: the SPU's SHLQBY and ROTQBY, their count's word moved down in the
+     XMM register, 3675 and 4008, not read by VPEXTRD into a GPR, 3353 and 3686), so COVER covers again
+     without it and keeps the cheaper whole"
+    (let ((v (x86-byte-shift-clamp-var (getf tile :body))))
+      (and v (integerp (cdr (assoc v bindings))) :perm-move)))
+
   (define-unify-hook-opens x86-unify-hook x86-unify-hook-opens))
 
 ;; ---- a declared secondary space, which both hosts address alike -------------------
