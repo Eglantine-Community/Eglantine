@@ -1,0 +1,48 @@
+slotadd: jr $ra; addu $v0, $a0, $a1
+  (:proved)
+    returns: (:proved)
+    r2: (:proved)
+add2: addu $v0, $a0, $a1; jr $ra; nop
+  (:proved)
+    returns: (:proved)
+    r2: (:proved)
+load4: lw $v0, 4($a0); jr $ra; nop, a0 + 4 aligned
+  (:proved)
+    80010000 does not raise: (:proved)
+    returns: (:proved)
+    r2: (:proved)
+load4 with no :assume
+  (:refuted "80010000 does not raise" (((:reg 4) . 2)))
+    80010000 does not raise: (:refuted (((:reg 4) . 2)))
+    returns: (:proved)
+    r2: (:proved)
+hazard: lw $t0, 0($a0); addu $v0, $t0, $a1; jr $ra; nop, as if the load were there at once
+  (:refuted "r2" (((:reg 4) . 0) ((:reg 8) . 0) ((:reg 5) . 0) (:memory (0 . 0) (1 . 0) (2 . 0) (3 . 128))))
+    80010000 does not raise: (:proved)
+    returns: (:proved)
+    r2: (:refuted (((:reg 4) . 0) ((:reg 8) . 0) ((:reg 5) . 0) (:memory (0 . 0) (1 . 0) (2 . 0) (3 . 128))))
+hazard, as the R3000A runs it: the addu reads t0 as it was
+  (:proved)
+    80010000 does not raise: (:proved)
+    returns: (:proved)
+    r2: (:proved)
+branch: beqz $a0, 1f; move $v0, $zero; addiu $v0, $a0, 1; 1: jr $ra; nop
+  (:proved)
+    path 1: returns: (:proved)
+    path 1: r2: (:proved)
+    path 2: returns: (:proved)
+    path 2: r2: (:proved)
+slotwrite: lw $v0, 0($a0); addiu $v0, $v0, 1; jr $ra; nop
+  (:refused "24420001 at 80010004 writes r2, which the load before it still loads (its delay slot): not yet")
+inflight: jr $ra; lw $v0, 0($a0)
+  (:refused "a load into r2 still in flight at the return at 80010004: not yet")
+strlen: move $v0, $a0; 1: lbu $t0, 0($v0); addiu $v0, $v0, 1; bnez $t0, 1b; nop; subu $v0, $v0, $a0; jr $ra; addiu $v0, $v0, -1
+  (:proved)
+    loop entry r2: (:proved)
+    loop step r2: (:proved)
+    loop goes on unless its exit holds: (:proved)
+    returns: (:proved)
+    r2: (:proved)
+VR4300: jr $ra; addu $v0, $a0, $a1
+  (:refused "03e00008 at 80010000 (jr): an effect, vr4300-pc-target, other than a store: a call no defcall declares the effects of")
+[exit 0]

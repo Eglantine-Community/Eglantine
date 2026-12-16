@@ -18,16 +18,26 @@
 ;;;; and of memory. Each instruction's writes are its GUEST-WRITES with the
 ;;;; word's field values (FN-STEP), each register or other place it reads the
 ;;;; value the instructions before it left there, the pc the word's address,
-;;;; the field arithmetic computed (FN-FOLD). Its next pc gives the control:
-;;;; the next word; a jump forward; a conditional branch forward, whose two
-;;;; targets are two paths, each with its condition; or an address the
-;;;; function does not give (a return through a register), which ends the
-;;;; path. Refused, naming the word: a word no instruction decodes; a write
+;;;; the field arithmetic computed (FN-FOLD), the GPR file's :zero register
+;;;; read as 0. Its next pc gives the control: the next word; a jump forward;
+;;;; a conditional branch forward, whose two targets are two paths, each with
+;;;; its condition; or an address the function does not give (a return
+;;;; through a register), which ends the path. DEFCONTROL's places say the
+;;;; rest (MIPS): a branch that writes the delayed next pc (:nnpc) takes
+;;;; effect after its delay slot, the next word, which runs first; a load
+;;;; that writes :load-delay's register and value lands after the next
+;;;; instruction, which reads the register as it was; the :taken and
+;;;; :delay-state places are the interpreter's and are skipped. An
+;;;; instruction whose writes the state view cannot describe (a raise, an
+;;;; unaligned store) is taken again with its trap conditions split off
+;;;; (GUEST-WRITES :traps): its writes are those when none holds, and each
+;;;; condition is a row "does not raise", proved false. Refused, naming the word: a word no instruction decodes; a write
 ;;;; the description does not give (:unknown) or that may raise; an effect
 ;;;; other than a store; a read of memory after a store (memory order is not
 ;;;; modelled yet); a call (a jump that writes the link register); a branch
-;;;; back but the one loop's; an ISA with delay slots (DEFCONTROL :delay,
-;;;; MIPS: not yet); field arithmetic whose result could be wider than 1023
+;;;; back but the one loop's; a branch in a delay slot, or one that may
+;;;; raise; a write to a register a load still loads (its delay slot), a load
+;;;; in flight at the return or at the loop's branch back; field arithmetic whose result could be wider than 1023
 ;;;; bits (FN-FOLD names the shift count or width: ctil's integers at
 ;;;; transpile time are 1024 bits); more than 16 paths or 256 steps.
 ;;;;
@@ -54,12 +64,15 @@
 ;;;;     -> (values VERDICT ROWS)
 ;;;;
 ;;;; MEANING is (:args (NAME ...) :results (E ...) [:stores ((BITS A V) ...)]
-;;;; [:loop ...]): each NAME the ABI's next integer argument register's value
-;;;; at the entry, each E the value of the ABI's next integer result register,
+;;;; [:loop ...] [:assume (TEST ...)]): each NAME the ABI's next integer
+;;;; argument register's value at the entry, each TEST of :assume a
+;;;; precondition over them (every row is proved where they hold: an aligned
+;;;; pointer, for a load that raises on an unaligned one), each E the value of the ABI's next integer result register,
 ;;;; written in core's vocabulary (memory read in the guest's own form, its
 ;;;; address as the description computes it). ROWS are (WHAT RESULT) for each
 ;;;; check, by PROVE-SAME (prove.lisp), on each path under its conditions
-;;;; ("path N: " before each when there are several): the loop's rows; the
+;;;; ("path N: " before each when there are several): the loop's rows; each
+;;;; word's trap conditions false ("does not raise"); the
 ;;;; next pc is the link register's value at the entry (the function returns);
 ;;;; each result is its meaning; the stack pointer and every callee-saved
 ;;;; register written hold their entry value; the stores outside the loop are
@@ -92,23 +105,27 @@
     (and (consp key) (eq (car key) :effect) (symbolp (second key))
          (member (symbol-name (second key)) '("WMEM-WRITE" "MEM-WRITE") :test #'string=)))
 
-  (defun fn-subst (x fields pc bytes regs others)
+  (defvar *fn-zero* nil "the register FN-STEP's ISA reads as 0 (its GPR file's :zero, MIPS's r0), or nil")
+
+  (defun fn-subst (x fields pc bytes regs others &optional nnpc)
     "X, an expression of one instruction's symexec under the state view (*SX-STATE-VIEW*), with its FIELDS'
-     values, the pc (the symbol PC) the word's address PC and the next pc ((:slot npc)) the next word's, each
-     register (:reg n) the value REGS gives it and each other place the value OTHERS gives it"
+     values, the pc (the symbol PC) the word's address PC, the next pc ((:slot npc)) the next word's and the
+     delayed one (NNPC, DEFCONTROL :nnpc's slot) the word's after, each register (:reg n) the value REGS gives
+     it (*FN-ZERO* 0) and each other place the value OTHERS gives it"
     (cond ((and (symbolp x) (assoc x fields)) (cdr (assoc x fields)))
           ((eq x 'pc) pc)
           ((atom x) x)
           ((eq (car x) 'quote) x)
           ((equal x '(:slot npc)) (+ pc bytes))
+          ((and nnpc (equal x nnpc)) (+ pc bytes bytes))
           ((eq (car x) :reg)
-           (let ((n (fn-subst (second x) fields pc bytes regs others)))
-             (if (integerp n)
-                 (let ((v (assoc n regs))) (if v (cdr v) (list :reg n)))
-                 (list :reg n))))
+           (let ((n (fn-subst (second x) fields pc bytes regs others nnpc)))
+             (cond ((and (integerp n) (eql n *fn-zero*)) 0)
+                   ((integerp n) (let ((v (assoc n regs))) (if v (cdr v) (list :reg n))))
+                   (t (list :reg n)))))
           ((assoc x others :test #'equal) (cdr (assoc x others :test #'equal)))
-          (t (cons (fn-subst (car x) fields pc bytes regs others)
-                   (fn-subst (cdr x) fields pc bytes regs others)))))
+          (t (cons (fn-subst (car x) fields pc bytes regs others nnpc)
+                   (fn-subst (cdr x) fields pc bytes regs others nnpc)))))
 
   ;; the operations FN-FOLD computes when every operand is an integer: core's integer vocabulary
   (defparameter *fn-fold-ops*
@@ -189,105 +206,159 @@
                       (t (let ((v (eval y))) (if (integerp v) v y)))))
               y))))
 
+  (defun fn-place-slot (isa place)
+    "PLACE, a DEFCONTROL place (accessor cpu), as the state view names it, (:slot s); nil when it is none"
+    (and (consp place) (let ((e (assoc (car place) (state-fields isa)))) (and e (list :slot (second e))))))
+
+  (defun fn-control (isa)
+    "ISA's control places in the state view: (values nnpc ldr ldv skip): the delayed next pc (DEFCONTROL
+     :nnpc), the register and the value of a load in flight (:load-delay), and SKIP, the places a step keeps
+     for the next one that this file reads from those three alone (:taken, :delay-state, the load's :copy)"
+    (let* ((c (find-control isa nil)) (ld (getf c :load-delay)) (ds (getf c :delay-state)))
+      (values (fn-place-slot isa (getf c :nnpc))
+              (fn-place-slot isa (getf ld :reg))
+              (fn-place-slot isa (getf ld :value))
+              (remove nil (mapcar (lambda (p) (fn-place-slot isa p))
+                                  (list (getf c :taken) (getf ds :flag) (getf ds :taken) (getf ds :kind)
+                                        (getf ds :target) (getf ld :copy)))))))
+
   (defun fn-step (isa w pc regs others stores &key decode)
     "the instruction W at PC of ISA run on REGS and OTHERS (alists: register number or place -> value), after the
-     STORES so far -> (values regs others new-stores next why): NEXT the next pc it writes (nil: none), WHY a
-     refusal naming the word"
+     STORES so far -> (values regs others new-stores next why nnext load traps): NEXT the next pc it writes (nil:
+     none), WHY a refusal naming the word, NNEXT the delayed next pc (a branch with a delay slot), LOAD
+     (register . value) a load whose value lands after the next instruction, TRAPS the conditions under which
+     it raises (GUEST-WRITES with :traps: the writes are those when none holds)"
     (let* ((control (find-control isa nil))
            (bytes (or (getf control :insn-bytes) 4))
+           (gpr (find :gpr (core::find-regs isa nil) :key #'core::rf-role))
+           (zero (and gpr (core::rf-zero gpr)))
            (insn (find (funcall decode w) (isa-insns (find-isa isa)) :key #'insn-index)))
       (unless insn
         (return-from fn-step (values nil nil nil nil (format nil "~8,'0X at ~X: no instruction" w pc))))
-      (let* ((fields (mapcar (lambda (f) (cons (first f) (ldb (byte (third f) (second f)) w))) (insn-fields insn)))
-             (ws (let ((*sx-state-view* t)) (guest-writes insn fields)))
-             (seen nil) (new-regs nil) (new-others nil) (new-stores nil) (next nil))
-        (flet ((why (text)
-                 (return-from fn-step
-                   (values nil nil nil nil (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) text))))
-               (sub (e) (let* ((*fn-fold-refused* nil) (v (fn-fold (fn-subst e fields pc bytes regs others))))
-                          (when *fn-fold-refused*
-                            (return-from fn-step
-                              (values nil nil nil nil
-                                      (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) *fn-fold-refused*))))
-                          (simp v))))
-          (dolist (x ws)
-            (when (eq (cdr x) :unknown)
-              (why (format nil "its write of ~S is not described" (car x))))
-            (when (and stores (fn-reads-memory-p (cdr x)))
-              (why "a read of memory after a store (memory order is not modelled yet)")))
-          ;; latest first: a place written twice keeps its latest write; the stores in order
-          (dolist (x ws)
-            (let ((key (car x)))
-              (cond ((fn-store-p key)
-                     (let ((s (cdr x)))
-                       (push (list (second s) (sub (third s)) (sub (fourth s))) new-stores)))
-                    ((and (consp key) (eq (car key) :effect))
-                     (why (format nil "an effect, ~(~A~), other than a store" (second key))))
-                    ((member key seen :test #'equal))
-                    (t
-                     (push key seen)
-                     (cond ((eq (car key) :reg)
-                            (let ((n (sub (second key))))
-                              (unless (integerp n) (why (format nil "a register write to ~S" key)))
-                              (push (cons n (sub (cdr x))) new-regs)))
-                           ((equal key '(:place (:slot npc))) (setq next (sub (cdr x))))
-                           ((eq (car key) :place) (push (cons (second key) (sub (cdr x))) new-others))
-                           (t (push (cons (sub key) (sub (cdr x))) new-others)))))))
-          ;; the instruction's writes all read the state before it
-          (dolist (r new-regs) (setq regs (cons r (remove (car r) regs :key #'car))))
-          (dolist (o new-others) (setq others (cons o (remove (car o) others :key #'car :test #'equal))))
-          (values regs others new-stores next nil)))))
+      (multiple-value-bind (nnpc ldr ldv skip) (fn-control isa)
+        (let ((fields (mapcar (lambda (f) (cons (first f) (ldb (byte (third f) (second f)) w))) (insn-fields insn))))
+        ;; the writes in the state view; an instruction with a write that view cannot describe (a raise, or a
+        ;; store only an aligned address makes) is taken again with its trap conditions split off (GUEST-WRITES
+        ;; :traps): its writes when none holds. Not a branch: under :traps, a branch writing a control slot on
+        ;; one side only (MIPS's nnpc) is read as a rare path, a trap (SX-LONE-SLOT-WRITES)
+        (multiple-value-bind (ws traps)
+            (let* ((*sx-state-view* t) (plain (guest-writes insn fields)))
+              (cond ((notany (lambda (x) (eq (cdr x) :unknown)) plain) (values plain nil))
+                    ((some (lambda (x) (or (equal (car x) '(:place (:slot npc))) (and nnpc (equal (car x) (list :place nnpc)))))
+                           plain)
+                     (values (list (cons (list :branch-that-raises) :unknown)) nil))
+                    (t (guest-writes insn fields :traps t))))
+          (let ((seen nil) (new-regs nil) (new-others nil) (new-stores nil) (next nil) (nnext nil)
+                (load-reg nil) (load-val nil))
+            (flet ((why (text)
+                     (return-from fn-step
+                       (values nil nil nil nil (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) text))))
+                   (sub (e) (let* ((*fn-fold-refused* nil) (*fn-zero* zero)
+                                   (v (fn-fold (fn-subst e fields pc bytes regs others nnpc))))
+                              (when *fn-fold-refused*
+                                (return-from fn-step
+                                  (values nil nil nil nil
+                                          (format nil "~8,'0X at ~X (~(~A~)): ~A" w pc (insn-name insn) *fn-fold-refused*))))
+                              (simp v))))
+              (dolist (x ws)
+                (when (eq (cdr x) :unknown)
+                  (why (format nil "its write of ~S is not described" (car x))))
+                (when (and stores (fn-reads-memory-p (cdr x)))
+                  (why "a read of memory after a store (memory order is not modelled yet)")))
+              ;; latest first: a place written twice keeps its latest write; the stores in order
+              (dolist (x ws)
+                (let ((key (car x)))
+                  (cond ((fn-store-p key)
+                         (let ((s (cdr x)))
+                           (push (list (second s) (sub (third s)) (sub (fourth s))) new-stores)))
+                        ((and (consp key) (eq (car key) :effect))
+                         (why (format nil "an effect, ~(~A~), other than a store: a call no DEFCALL declares the effects of"
+                                      (second key))))
+                        ((member key seen :test #'equal))
+                        (t
+                         (push key seen)
+                         (cond ((eq (car key) :reg)
+                                (let ((n (sub (second key))))
+                                  (unless (integerp n) (why (format nil "a register write to ~S" key)))
+                                  (unless (eql n zero) (push (cons n (sub (cdr x))) new-regs))))
+                               ((equal key '(:place (:slot npc))) (setq next (sub (cdr x))))
+                               ((and nnpc (equal key (list :place nnpc))) (setq nnext (sub (cdr x))))
+                               ((and ldr (equal key (list :place ldr))) (setq load-reg (sub (cdr x))))
+                               ((and ldv (equal key (list :place ldv))) (setq load-val (sub (cdr x))))
+                               ((and (eq (car key) :place) (member (second key) skip :test #'equal)))
+                               ((eq (car key) :place) (push (cons (second key) (sub (cdr x))) new-others))
+                               (t (push (cons (sub key) (sub (cdr x))) new-others)))))))
+              (when (and load-reg (not (integerp load-reg)))
+                (why (format nil "a load into ~S, no register" load-reg)))
+              ;; the instruction's writes all read the state before it
+              (dolist (r new-regs) (setq regs (cons r (remove (car r) regs :key #'car))))
+              (dolist (o new-others) (setq others (cons o (remove (car o) others :key #'car :test #'equal))))
+              (values regs others new-stores next nil nnext
+                      (and load-reg (not (eql load-reg zero)) (cons load-reg load-val))
+                      (mapcar #'sub traps)))))))))
 
-  (defun fn-target (next pc bytes)
-    "NEXT, an instruction's next pc at PC, as control: (:fall), (:jump target), (:cond test taken not-taken),
-     or (:leave next) (an address the function does not give: a return, through a register)"
+  (defun fn-target (next pc bytes &optional (fall (+ pc bytes)))
+    "NEXT, an instruction's next pc at PC (FALL: the address that goes on in order), as control: (:fall),
+     (:jump target), (:cond test taken not-taken), or (:leave next) (an address the function does not give: a
+     return, through a register)"
     (cond ((null next) (list :fall))
-          ((integerp next) (if (= next (+ pc bytes)) (list :fall) (list :jump next)))
+          ((integerp next) (if (= next fall) (list :fall) (list :jump next)))
           ((and (consp next) (eq (car next) 'if) (= (length next) 4) (integerp (third next)) (integerp (fourth next)))
            (list :cond (second next) (third next) (fourth next)))
           (t (list :leave next))))
 
+  (defun fn-control-of (next nnext pc bytes)
+    "the control of an instruction at PC: its next pc's (FN-TARGET), or its delayed one's, which takes effect
+     after the delay slot (the word after the slot going on in order) -> (values control delayed)"
+    (if nnext
+        (values (fn-target nnext pc bytes (+ pc bytes bytes)) t)
+        (values (fn-target next pc bytes) nil)))
+
   (defun fn-loop-of (isa abi-name words org decode)
-    "the one loop of WORDS: (values header back-edge) as word indices, (values nil nil) when there is none,
-     or (values nil nil why): a call (a jump that writes ABI-NAME's link register), or a branch back whose loop
-     is not one straight run of words"
-    (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4)) (back nil) (n (length words))
+    "the one loop of WORDS: (values header back-edge delayed) as word indices (DELAYED: its branch back has a
+     delay slot, the word after it, which each pass runs), (values nil nil nil) when there is none, or (values
+     nil nil nil why): a call (a jump that writes ABI-NAME's link register), or a branch back whose loop is not
+     one straight run of words"
+    (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4)) (back nil) (delayed nil) (n (length words))
            (lr (abi-reg-number abi-name (abi abi-name :link))))
       (loop for w in words for k from 0 for pc = (+ org (* k bytes))
-            do (multiple-value-bind (r o st next why) (fn-step isa w pc nil nil nil :decode decode)
+            do (multiple-value-bind (r o st next why nnext) (fn-step isa w pc nil nil nil :decode decode)
                  (declare (ignore o st))
-                 (when why (return-from fn-loop-of (values nil nil why)))
-                 (let ((c (fn-target next pc bytes)))
+                 (when why (return-from fn-loop-of (values nil nil nil why)))
+                 (multiple-value-bind (c d) (fn-control-of next nnext pc bytes)
                    (when (and (eq (first c) :jump) (assoc lr r))
                      (return-from fn-loop-of
-                       (values nil nil (format nil "~8,'0X at ~X: a call to ~X (it writes the link register): not a leaf"
-                                               w pc (second c)))))
+                       (values nil nil nil (format nil "~8,'0X at ~X: a call to ~X (it writes the link register): not a leaf"
+                                                   w pc (second c)))))
                    (dolist (to (case (first c) (:jump (list (second c))) (:cond (cddr c))))
                      (when (<= to pc)
                        (when back
-                         (return-from fn-loop-of (values nil nil (format nil "a second branch back, at ~X: not yet" pc))))
+                         (return-from fn-loop-of (values nil nil nil (format nil "a second branch back, at ~X: not yet" pc))))
                        (unless (and (>= to org) (zerop (mod (- to org) bytes)))
-                         (return-from fn-loop-of (values nil nil (format nil "a branch back to ~X, no word's start" to))))
-                       (setq back (cons (floor (- to org) bytes) k))))
-                   )))
+                         (return-from fn-loop-of (values nil nil nil (format nil "a branch back to ~X, no word's start" to))))
+                       (setq back (cons (floor (- to org) bytes) k) delayed d))))))
       (when back
-        ;; the loop's words run straight: no other branch in them
-        (loop for k from (car back) below (cdr back) for pc = (+ org (* k bytes))
-              do (multiple-value-bind (r o st next) (fn-step isa (nth k words) pc nil nil nil :decode decode)
-                   (declare (ignore r o st))
-                   (unless (eq (first (fn-target next pc bytes)) :fall)
-                     (return-from fn-loop-of
-                       (values nil nil (format nil "a branch at ~X inside the loop of ~X to ~X: not yet"
-                                               pc (+ org (* bytes (car back))) (+ org (* bytes (cdr back))))))))))
-      (when (and back (>= (cdr back) n)) (setq back nil))
-      (if back (values (car back) (cdr back)) (values nil nil))))
+        (when (>= (+ (cdr back) (if delayed 1 0)) n)
+          (return-from fn-loop-of (values nil nil nil (format nil "the loop's branch back at ~X has no delay slot word"
+                                                             (+ org (* bytes (cdr back)))))))
+        ;; the loop's words run straight: no other branch in them, nor in the branch back's delay slot
+        (loop for k from (car back) to (+ (cdr back) (if delayed 1 0)) for pc = (+ org (* k bytes))
+              unless (= k (cdr back))
+                do (multiple-value-bind (r o st next why nnext) (fn-step isa (nth k words) pc nil nil nil :decode decode)
+                     (declare (ignore r o st why))
+                     (unless (eq (first (fn-control-of next nnext pc bytes)) :fall)
+                       (return-from fn-loop-of
+                         (values nil nil nil (format nil "a branch at ~X inside the loop of ~X to ~X: not yet"
+                                                     pc (+ org (* bytes (car back))) (+ org (* bytes (cdr back))))))))))
+      (if back (values (car back) (cdr back) delayed) (values nil nil nil))))
 
   (defun fn-tree-has (x leaf)
     (cond ((equal x leaf) t) ((atom x) nil) (t (or (fn-tree-has (car x) leaf) (fn-tree-has (cdr x) leaf)))))
 
   (defun fn-slots (isa &rest xs)
-    "the (:slot name) leaves of XS with their widths: the ISA's state fields', 64 for the ones this file makes"
-    (let ((names nil) (fields (mapcar (lambda (f) (cons (first f) (second f))) (state-fields isa))))
+    "the (:slot name) leaves of XS with their widths: the ISA's state fields' (STATE-FIELDS: (accessor slot .
+     bits)), 64 for the ones this file makes"
+    (let ((names nil) (fields (mapcar (lambda (f) (cons (second f) (cddr f))) (state-fields isa))))
       (labels ((walk (x) (cond ((atom x))
                                ((and (eq (car x) :slot) (symbolp (second x))) (pushnew (second x) names))
                                (t (walk (car x)) (walk (cdr x))))))
@@ -296,23 +367,64 @@
 
   (defun fn-walk (isa abi-name words meaning &key decode (org 0) (max 256) (paths-max 16))
     "the paths of the leaf function WORDS from its entry (the header): (values paths why), each path a plist
-     (:conds (test ...) :regs alist :others alist :stores list :next e :rows loop-rows :pass leaf)"
+     (:conds (test ...) :regs alist :others alist :stores list :next e :rows loop-rows :traps ((pc test) ...))"
     (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4))
            (n (length words)) (done nil)
+           (lr (abi-reg-number abi-name (abi abi-name :link)))
            (env (loop for a in (getf meaning :args) for r in (abi-args abi-name :int)
                       collect (cons a (list :reg (abi-reg-number abi-name r)))))
+           (assume (mapcar (lambda (a) (sublis env a)) (getf meaning :assume)))
            (loop-spec (getf meaning :loop))
            (pass (list :slot 'fn-pass))
            (width (or (abi abi-name :word-bits) 64)))
-      (multiple-value-bind (head back why) (fn-loop-of isa abi-name words org decode)
+      (multiple-value-bind (head back delayed why) (fn-loop-of isa abi-name words org decode)
         (when why (return-from fn-walk (values nil why)))
         (when (and head (null loop-spec))
           (return-from fn-walk (values nil (format nil "a loop from ~X to ~X, and the meaning declares none"
                                                    (+ org (* bytes head)) (+ org (* bytes back))))))
         (labels ((at-k (e k) (sublis (cons (cons (getf loop-spec :pass) k) env) e))
                  (prove (a b conds)
-                   (prove-same a b :reg-width width :isa isa :assume (and conds (cons 'and conds))
-                                   :slots (fn-slots isa a b conds)))
+                   (let ((all (append conds assume)))
+                     (prove-same a b :reg-width width :isa isa :assume (and all (cons 'and all))
+                                     :slots (fn-slots isa a b all))))
+                 (exec (k regs others stores pl)
+                   ;; the word K, then the value of the load in flight PL (register . value), which the word read
+                   ;; as it was -> (values regs others new-stores next nnext load traps called)
+                   (let ((pc (+ org (* k bytes))))
+                     (multiple-value-bind (r o st next why nnext load traps) (fn-step isa (nth k words) pc regs others stores
+                                                                                      :decode decode)
+                       (when why (return-from fn-walk (values nil why)))
+                       (let ((called (not (eq (assoc lr r) (assoc lr regs)))))
+                         (when pl
+                           (unless (eq (assoc (car pl) r) (assoc (car pl) regs))
+                             (return-from fn-walk
+                               (values nil (format nil "~8,'0X at ~X writes R~D, which the load before it still loads (its delay slot): not yet"
+                                                   (nth k words) pc (car pl)))))
+                           (setq r (cons (cons (car pl) (cdr pl)) (remove (car pl) r :key #'car))))
+                         (values r o st next nnext load (mapcar (lambda (c) (list pc c)) traps) called)))))
+                 (run-body (regs others stores)
+                   ;; the loop's words once, from the header: (values regs others stores continue traps)
+                   (let ((st nil) (cont nil) (pl nil) (pb nil) (tr nil)
+                         (last (+ back (if delayed 1 0))) (hpc (+ org (* bytes head))))
+                     (loop for k from head to last
+                           do (multiple-value-bind (r o s next nnext load traps) (exec k regs others (append stores st) pl)
+                                (setq regs r others o st (append st s) pl load tr (append tr traps))
+                                (cond ((= k back)
+                                       (let ((c (fn-control-of next nnext (+ org (* k bytes)) bytes)))
+                                         (unless (eq (first c) :cond)
+                                           (return-from fn-walk
+                                             (values nil (format nil "the loop's branch back at ~X is not conditional"
+                                                                 (+ org (* k bytes))))))
+                                         (setq pb c)))
+                                      ((and (= k last) delayed)))
+                                (when (and (= k last) pb)
+                                  (setq cont (cond ((eql (third pb) hpc) (second pb))
+                                                   ((eql (fourth pb) hpc) (list 'not (second pb)))
+                                                   (t (return-from fn-walk
+                                                        (values nil (format nil "the loop's branch back does not go to ~X" hpc)))))))))
+                     (when pl
+                       (return-from fn-walk (values nil "a load in flight at the loop's branch back: not yet")))
+                     (values regs others st cont tr)))
                  (run-loop (regs others stores conds)
                    ;; the loop by induction on the passes done, K (the header)
                    (let* ((at (mapcar (lambda (x) (cons (abi-reg-number abi-name (first x)) (second x)))
@@ -339,9 +451,9 @@
                                           (remove-if (lambda (x) (or (assoc (car x) at) (assoc (car x) carry))) regs)))
                            (hothers (append (remove-if #'integerp carry :key #'car)
                                             (remove-if (lambda (x) (assoc (car x) carry :test #'equal)) others))))
-                       (multiple-value-bind (r2 o2 st2 cont why) (run-body hregs hothers stores)
-                         (when why (return-from fn-walk (values nil why)))
-                         (let ((outs (append (mapcar (lambda (a) (cdr (assoc (car a) r2))) at) st2 (list cont))))
+                       (multiple-value-bind (r2 o2 st2 cont traps) (run-body hregs hothers stores)
+                         (let ((outs (append (mapcar (lambda (a) (cdr (assoc (car a) r2))) at) st2 (list cont)
+                                             (mapcar #'second traps))))
                            (dolist (c carry)
                              (when (fn-tree-has outs (cdr c))
                                (return-from fn-walk
@@ -368,6 +480,10 @@
                                                                (prove (second g) (at-k (second m) pass) conds)) rows)
                                                    (push (list (format nil "loop store ~D's value" i)
                                                                (prove (third g) (at-k (third m) pass) conds)) rows))))))
+                         (dolist (tp traps)
+                           (push (list (format nil "loop: ~X does not raise" (first tp))
+                                       (prove (list 'b2i (second tp)) 0 conds))
+                                 rows))
                          (push (list "loop goes on unless its exit holds"
                                      (prove (list 'b2i cont) (list 'b2i (list 'not (at-k (getf loop-spec :exit) pass))) conds))
                                rows)
@@ -377,67 +493,74 @@
                                  o2
                                  (append conds (list (at-k (getf loop-spec :exit) pass)))
                                  (reverse rows)
-                                 st2)))))
-                 (run-body (regs others stores)
-                   ;; the loop's words once, from the header: (values regs others stores continue why)
-                   (let ((st nil) (cont nil))
-                     (loop for k from head to back for pc = (+ org (* k bytes))
-                           do (multiple-value-bind (r o s next why) (fn-step isa (nth k words) pc regs others (append stores st)
-                                                                             :decode decode)
-                                (when why (return-from run-body (values nil nil nil nil why)))
-                                (setq regs r others o st (append st s))
-                                (when (= k back)
-                                  (let ((c (fn-target next pc bytes)) (hpc (+ org (* bytes head))))
-                                    (setq cont (cond ((and (eq (first c) :cond) (eql (third c) hpc)) (second c))
-                                                     ((and (eq (first c) :cond) (eql (fourth c) hpc)) (list 'not (second c)))
-                                                     (t (return-from run-body
-                                                          (values nil nil nil nil (format nil "the loop's branch back at ~X is not conditional" pc))))))))))
-                     (values regs others st cont nil))))
-          ;; a path: (index regs others stores conds rows steps stored), STORED when its loop stored (a read
-          ;; after it is then a read after a store)
-          (let ((todo (list (list 0 nil nil nil nil nil 0 nil))))
+                                 st2))))))
+          ;; a path: index, registers, other places, stores, conditions, the loop's rows, steps, STORED (its loop
+          ;; stored: a read after it is a read after a store), PL (a load in flight), PB (a branch taking effect
+          ;; after this word, its delay slot: (control . called)), TRAPS ((pc test) ...)
+          (let ((todo (list (list :k 0 :regs nil :others nil :stores nil :conds nil :rows nil :steps 0
+                                  :stored nil :pl nil :pb nil :traps nil))))
             (loop while todo
-                  do (destructuring-bind (k regs others stores conds rows steps stored) (pop todo)
+                  do (let* ((p (pop todo))
+                            (k (getf p :k)) (regs (getf p :regs)) (others (getf p :others)) (stores (getf p :stores))
+                            (conds (getf p :conds)) (rows (getf p :rows)) (steps (getf p :steps))
+                            (stored (getf p :stored)) (pl (getf p :pl)) (pb (getf p :pb)) (traps (getf p :traps)))
                        (loop
                          (when (>= steps max) (return-from fn-walk (values nil (format nil "no return in ~D steps" max))))
                          (when (or (< k 0) (>= k n))
                            (return-from fn-walk (values nil (format nil "a path runs to ~X, past the words" (+ org (* k bytes))))))
                          (if (and head (= k head))
-                             (multiple-value-bind (r o c lrows lst) (run-loop regs others stores conds)
-                               (when lst (setq stored t))
-                               (setq regs r others o conds c rows (append rows lrows) k (+ back 1) steps (+ steps 1)))
+                             (progn
+                               (when (or pl pb)
+                                 (return-from fn-walk (values nil "a load or a branch in flight at the loop's header: not yet")))
+                               (multiple-value-bind (r o c lrows lst) (run-loop regs others stores conds)
+                                 (when lst (setq stored t))
+                                 (setq regs r others o conds c rows (append rows lrows)
+                                       k (+ back (if delayed 2 1)) steps (+ steps 1))))
                              (let ((pc (+ org (* k bytes))))
-                               (multiple-value-bind (r o st next why) (fn-step isa (nth k words) pc regs others
-                                                                                 (if stored (cons :loop stores) stores)
-                                                                                 :decode decode)
-                                 (when why (return-from fn-walk (values nil why)))
-                                 (let ((c (fn-target next pc bytes))
-                                       (called (let ((lr (abi-reg-number abi-name (abi abi-name :link))))
-                                                 (not (eq (assoc lr r) (assoc lr regs))))))
-                                   (setq regs r others o stores (append stores st) steps (+ steps 1))
+                               (multiple-value-bind (r o st next nnext load tr called)
+                                   (exec k regs others (if stored (cons :loop stores) stores) pl)
+                                 (setq regs r others o stores (append stores st) steps (+ steps 1)
+                                       pl load traps (append traps tr))
+                                 (let ((c nil))
+                                   (cond (pb
+                                          (when (or next nnext)
+                                            (return-from fn-walk
+                                              (values nil (format nil "~8,'0X at ~X: a branch in a delay slot" (nth k words) pc))))
+                                          (setq c (car pb) called (cdr pb) pb nil))
+                                         (nnext (setq pb (cons (fn-control-of nil nnext pc bytes) called)))
+                                         (t (setq c (fn-target next pc bytes))))
                                    (flet ((index (to)
                                             (unless (and (> to pc) (zerop (mod (- to org) bytes)))
                                               (return-from fn-walk (values nil (format nil "a branch at ~X to ~X: not a forward one to a word" pc to))))
                                             (floor (- to org) bytes)))
-                                     (ecase (first c)
-                                       (:fall (setq k (+ k 1)))
-                                       (:jump
-                                        ;; a jump that writes the link register is a call
-                                        (when called
-                                          (return-from fn-walk
-                                            (values nil (format nil "~8,'0X at ~X: a call to ~X (it writes the link register): not a leaf"
-                                                                (nth k words) pc (second c)))))
-                                        (setq k (index (second c))))
-                                       (:cond
-                                        (when (>= (length done) paths-max)
-                                          (return-from fn-walk (values nil (format nil "more than ~D paths" paths-max))))
-                                        (push (list (index (fourth c)) regs others stores (append conds (list (list 'not (second c)))) rows steps stored)
-                                              todo)
-                                        (setq conds (append conds (list (second c))) k (index (third c))))
-                                       (:leave
-                                        (push (list :conds conds :regs regs :others others :stores stores :next (second c) :rows rows)
-                                              done)
-                                        (return)))))))))))
+                                     (if (null c)
+                                         (setq k (+ k 1))   ; the delay slot is next
+                                         (ecase (first c)
+                                           (:fall (setq k (+ k 1)))
+                                           (:jump
+                                            ;; a jump that writes the link register is a call
+                                            (when called
+                                              (return-from fn-walk
+                                                (values nil (format nil "a call to ~X at ~X (it writes the link register): not a leaf"
+                                                                    (second c) pc))))
+                                            (setq k (index (second c))))
+                                           (:cond
+                                            (when (>= (+ (length done) (length todo)) paths-max)
+                                              (return-from fn-walk (values nil (format nil "more than ~D paths" paths-max))))
+                                            (push (list :k (index (fourth c)) :regs regs :others others :stores stores
+                                                        :conds (append conds (list (list 'not (second c)))) :rows rows
+                                                        :steps steps :stored stored :pl pl :pb nil :traps traps)
+                                                  todo)
+                                            (setq conds (append conds (list (second c))) k (index (third c))))
+                                           (:leave
+                                            (when pl
+                                              (return-from fn-walk
+                                                (values nil (format nil "a load into R~D still in flight at the return at ~X: not yet"
+                                                                    (car pl) pc))))
+                                            (push (list :conds conds :regs regs :others others :stores stores :next (second c)
+                                                        :rows rows :traps traps)
+                                                  done)
+                                            (return))))))))))))
             (values (reverse done) nil))))))
 
   (defun fn-kept (abi-name place)
@@ -489,7 +612,7 @@
                (width (or (abi abi-name :word-bits) 64))
                (rows nil))
           (loop for p in paths for i from 1
-                do (let* ((conds (getf p :conds))
+                do (let* ((conds (append (getf p :conds) (mapcar (lambda (a) (sublis env a)) (getf meaning :assume))))
                           (assume (and conds (cons 'and conds)))
                           (pre (if (cdr paths) (format nil "path ~D: " i) ""))
                           (regs (getf p :regs)))
@@ -501,6 +624,9 @@
                                     rows))
                             (fail (what why) (push (list (concatenate 'string pre what) (list :refuted why)) rows)))
                        (dolist (r (getf p :rows)) (push (list (concatenate 'string pre (first r)) (second r)) rows))
+                       ;; each word's trap conditions: the path's writes are those when none holds
+                       (dolist (tp (getf p :traps))
+                         (row (format nil "~X does not raise" (first tp)) (list 'b2i (second tp)) 0))
                        (row "returns" (getf p :next) (list :reg (funcall num (abi abi-name :link))))
                        (loop for e in results for r in (abi-results abi-name :int)
                              do (row (format nil "~(~A~)" r) (value (funcall num r)) (sublis env e)))

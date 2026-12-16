@@ -1,0 +1,59 @@
+;;;; fnmips.lisp - MIPS leaf functions proved as one unit (src/isel/fnprove.lisp): delay slots, the load delay, traps.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; The R3000A (the PS1's CPU) under the o32 ABI, each function llvm-mc 23.1.6's words (-triple=mipsel
+;;;; -mcpu=mips1, .set noreorder, then llvm-objdump -d), its meaning over a0-a3. A branch takes effect after
+;;;; its delay slot (DEFCONTROL :nnpc), and a load's value lands after the next instruction (:load-delay),
+;;;; which reads the register as it was; each word's trap conditions (GUEST-WRITES :traps, an unaligned lw)
+;;;; are rows proved false under the path and the meaning's :assume.
+;;;;
+;;;; Proved: an add in jr's delay slot; an add before jr; a load of an aligned word (:assume); what the load
+;;;; delay does (the addu after a lw reads the old t0); a beq whose slot runs on both paths; a string's length,
+;;;; its loop with a load delay and a delay slot each pass. Refuted: the load without :assume (an unaligned
+;;;; pointer raises), and the load delay declared as if the value were there at once. Refused: a write to the
+;;;; loaded register in its delay slot, a load still in flight at the return, and the VR4300's jr, whose
+;;;; target goes through VR4300-PC-TARGET, a call no DEFCALL declares.
+
+(in-package :isel)
+
+(defparameter *fm-r3k* (isa.mips::mips-model-isa :r3000a))
+(defparameter *fm-vr* (isa.mips::mips-model-isa :vr4300))
+
+(defparameter *fm-cases*
+  `((:r3k "slotadd: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
+     (:args (a b) :results ((wrap 32 (+ a b)))))
+    (:r3k "add2: addu $v0, $a0, $a1; jr $ra; nop" (#x00851021 #x03e00008 #x00000000)
+     (:args (a b) :results ((wrap 32 (+ a b)))))
+    (:r3k "load4: lw $v0, 4($a0); jr $ra; nop, a0 + 4 aligned" (#x8c820004 #x03e00008 #x00000000)
+     (:args (a) :assume ((= (wrap 2 (+ a 4)) 0))
+      :results ((wrap 32 (bswap 32 (mem-read 32 (wrap 32 (+ a 4))))))))
+    (:r3k "load4 with no :assume" (#x8c820004 #x03e00008 #x00000000)
+     (:args (a) :results ((wrap 32 (bswap 32 (mem-read 32 (wrap 32 (+ a 4))))))))
+    (:r3k "hazard: lw $t0, 0($a0); addu $v0, $t0, $a1; jr $ra; nop, as if the load were there at once"
+     (#x8c880000 #x01051021 #x03e00008 #x00000000)
+     (:args (a b) :assume ((= (wrap 2 a) 0))
+      :results ((wrap 32 (+ (wrap 32 (bswap 32 (mem-read 32 (wrap 32 a)))) b)))))
+    (:r3k "hazard, as the R3000A runs it: the addu reads t0 as it was" (#x8c880000 #x01051021 #x03e00008 #x00000000)
+     (:args (a b) :assume ((= (wrap 2 a) 0)) :results ((wrap 32 (+ (:reg 8) b)))))
+    (:r3k "branch: beqz $a0, 1f; move $v0, $zero; addiu $v0, $a0, 1; 1: jr $ra; nop"
+     (#x10800002 #x00001025 #x24820001 #x03e00008 #x00000000)
+     (:args (a) :results ((if (= a 0) 0 (wrap 32 (+ a 1))))))
+    (:r3k "slotwrite: lw $v0, 0($a0); addiu $v0, $v0, 1; jr $ra; nop" (#x8c820000 #x24420001 #x03e00008 #x00000000)
+     (:args (a) :assume ((= (wrap 2 a) 0)) :results (0)))
+    (:r3k "inflight: jr $ra; lw $v0, 0($a0)" (#x03e00008 #x8c820000)
+     (:args (a) :assume ((= (wrap 2 a) 0)) :results (0)))
+    (:r3k "strlen: move $v0, $a0; 1: lbu $t0, 0($v0); addiu $v0, $v0, 1; bnez $t0, 1b; nop; subu $v0, $v0, $a0; jr $ra; addiu $v0, $v0, -1"
+     (#x00801025 #x90480000 #x24420001 #x1500fffd #x00000000 #x00441023 #x03e00008 #x2442ffff)
+     (:args (s) :results ((wrap 32 k))
+      :loop (:pass k :at (("R2" (wrap 32 (+ s k)))) :exit (= (mem-read 8 (wrap 32 (+ s k))) 0))))
+    (:vr "VR4300: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
+     (:args (a b) :results ((wrap 64 (sext 32 (+ a b))))))))
+
+(dolist (c *fm-cases*)
+  (destructuring-bind (cpu name words meaning) c
+    (multiple-value-bind (verdict rows)
+        (fn-prove (if (eq cpu :r3k) *fm-r3k* *fm-vr*) 'mips-o32 words meaning
+                  :decode (if (eq cpu :r3k) #'isa.mips::r3000a-decode #'isa.mips::vr4300-decode) :org #x80010000)
+      (format t "~A~%  ~(~S~)~%" name verdict)
+      (dolist (r rows)
+        (format t "    ~A: ~(~S~)~%" (first r) (second r))))))
