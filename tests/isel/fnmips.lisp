@@ -14,8 +14,12 @@
 ;;;; pointer raises), and the load delay declared as if the value were there at once. Refused: a write to the
 ;;;; loaded register in its delay slot, a load still in flight at the return, a jump in a delay slot
 ;;;; (undefined on MIPS), the R5900's branch-likely (its slot runs only when it is taken: the description's
-;;;; (nullify) on the other path, an effect not described), and the VR4300's jr, whose target goes through
-;;;; VR4300-PC-TARGET, a call no DEFCALL declares.
+;;;; (nullify) on the other path, an effect not described). The VR4300 (the N64), its jump target and its
+;;;; address translation declared calls (DEFCALL): jr ra with an add in its slot, a lw and a sw are proved,
+;;;; the target run from its definition (its HLE refusal of an address that is not sign-extended a row that
+;;;; it does not raise, ra taken as sign-extended by :assume; the return compared in the pc's 32 bits), the
+;;;; translation kept as a term the meaning names, its raise a trap the meaning takes as not happening and the
+;;;; places it may write declared (:clobbers); with ra not taken as sign-extended, the jr's row is refuted.
 
 (in-package :isel)
 
@@ -61,8 +65,26 @@
     (:ee "R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)"
      (#x50800002 #x24820001 #x00001025 #x03e00008 #x00000000)
      (:args (a) :results ((if (= a 0) (wrap 64 (sext 32 (+ a 1))) 0))))
-    (:vr "VR4300: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
-     (:args (a b) :results ((wrap 64 (sext 32 (+ a b))))))))
+    ;; the VR4300 (the N64) under o32, its jump target and its address translation declared calls (DEFCALL):
+    ;; ra sign-extended (a 32-bit address, as o32 code on the 64-bit core keeps it); each translation that
+    ;; the meaning takes as not raising, named as the load or store computes it
+    (:vr "N64: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
+     (:args (a b) :assume ((= (:reg 31) (wrap 64 (sext 32 (:reg 31)))))
+      :results ((wrap 64 (sext 32 (+ a b))))))
+    (:vr "N64: jr $ra; addu $v0, $a0, $a1, ra not taken as sign-extended" (#x03e00008 #x00851021)
+     (:args (a b) :results ((wrap 64 (sext 32 (+ a b))))))
+    (:vr "N64: lw $v0, 4($a0); jr $ra; nop" (#x8c820004 #x03e00008 #x00000000)
+     (:args (a) :assume ((= (:reg 31) (wrap 64 (sext 32 (:reg 31))))
+                         (not (raises isa.mips:vr4300-translate (wrap 64 (+ a 4)) 0 4 (wrap 64 (+ a 4)))))
+      :clobbers (why gaps cached lastva)
+      :results ((wrap 64 (sext 32 (mem-read 32 (wrap 32 (call isa.mips:vr4300-translate (wrap 64 (+ a 4)) 0 4
+                                                                (wrap 64 (+ a 4))))))))))
+    (:vr "N64: sw $a1, 0($a0); jr $ra; nop" (#xac850000 #x03e00008 #x00000000)
+     (:args (a b) :assume ((= (:reg 31) (wrap 64 (sext 32 (:reg 31))))
+                           (not (raises isa.mips:vr4300-translate (wrap 64 a) 1 4 (wrap 64 a))))
+      :clobbers (why gaps cached lastva)
+      :results ()
+      :stores ((32 (wrap 32 (call isa.mips:vr4300-translate (wrap 64 a) 1 4 (wrap 64 a))) (wrap 32 b)))))))
 
 (dolist (c *fm-cases*)
   (destructuring-bind (cpu name words meaning) c
