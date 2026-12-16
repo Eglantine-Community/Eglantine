@@ -1,0 +1,13 @@
+8 lanes of 8 bits at 8 bits: 9 forms, proved
+16 lanes of 8 bits at 8 bits: 11 forms, proved
+4 lanes of 16 bits at 16 bits: 7 forms, proved
+8 lanes of 16 bits at 16 bits: 9 forms, proved
+4 lanes of 32 bits at 32 bits: 5 forms, proved
+8 unsigned lanes of 8 bits at 16 bits: 10 forms, proved
+16 unsigned lanes of 8 bits at 16 bits: 12 forms, proved
+8 unsigned lanes of 16 bits at 32 bits: 8 forms, proved
+16 signed lanes of 8 bits at 16 bits: 13 forms, proved
+8 signed lanes of 16 bits at 32 bits: 11 forms, proved
+4 signed lanes of 32 bits at 64 bits: 11 forms, proved
+8 lanes of 8 bits against a sum with lane 1 twice: 9 forms, refuted
+[exit 0]

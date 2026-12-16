@@ -690,12 +690,25 @@
             (let ((s (car (gethash v *prove-bv-sums*))))
               (when (and (integerp s) (or (null need) (<= (+ k s) need)))
                 (push (list k s v) (gethash res *prove-bv-slices*)))))
+          ;; V's own slices of sums, K bits up (a lane of sums moved with its register)
+          (when *prove-bv-slices*
+            (dolist (e (gethash v *prove-bv-slices*))
+              (when (or (null need) (<= (+ k (first e) (second e)) need))
+                (push (list (+ k (first e)) (second e) (third e)) (gethash res *prove-bv-slices*)))))
           res)))
 
   (defun bv-shr-const (v k)
     (if (= k 0)
         v
-        (bv-make (max 1 (- (length v) k)) (lambda (i) (bv-bit v (+ i k))))))
+        (let ((res (bv-make (max 1 (- (length v) k)) (lambda (i) (bv-bit v (+ i k))))))
+          ;; V's slices of sums at or above bit K, K bits down: a sum that a shift of its register down
+          ;; (a byte shift, x86's PSRLDQ or PALIGNR) brings to a lower lane stays a sum there, so that a
+          ;; tree of lane maps flattens to the summands of its lanes as a chain of them does
+          (when *prove-bv-slices*
+            (dolist (e (gethash v *prove-bv-slices*))
+              (when (>= (first e) k)
+                (push (list (- (first e) k) (second e) (third e)) (gethash res *prove-bv-slices*)))))
+          res)))
 
   (defvar *prove-count-budget* 1000
     "conflicts each question of BV-COUNT-BOUND may take (one per high bit of a count)")
@@ -1053,7 +1066,8 @@
                      (let* ((vx (blast (second args) env (+ s p)))
                             (res (bv-low (bv-shr-const vx p) s)))
                        (when *prove-bv-slices*
-                         (let ((hit (find-if (lambda (e) (and (= (first e) p) (= (second e) s)))
+                         ;; a slice at P of S bits or more: these S bits are the sum's low ones
+                         (let ((hit (find-if (lambda (e) (and (= (first e) p) (>= (second e) s)))
                                              (gethash vx *prove-bv-slices*))))
                            (when hit
                              (let ((sum (gethash (third hit) *prove-bv-sums*)))
@@ -1089,6 +1103,11 @@
                     (dolist (e (gethash old *prove-bv-slices*))
                       (when (or (<= (+ (first e) (second e)) p) (>= (first e) (+ p s)))
                         (bv-record-slice-if-valid res (first e) (second e) (third e))))
+                    ;; V's own slices of sums, at P up (a register of sums deposited whole: x86's
+                    ;; PALIGNR writes its shifted pair so)
+                    (dolist (e (gethash v *prove-bv-slices*))
+                      (when (<= (+ (first e) (second e)) s)
+                        (bv-record-slice-if-valid res (+ p (first e)) (second e) (third e))))
                     (bv-record-slice-if-valid res p s v))
                   res))
                (s
@@ -1361,7 +1380,11 @@
                        (if (< n (length cv)) (bv-make n (lambda (i) (bv-bit cv i))) cv))))))))
 
   (defun blast-ash (x c env need)
-    (let ((k (const-int c nil)))
+    ;; a count that is a constant once its operands are (a tile's immediate bound in ENV: x86's PSRLDQ
+    ;; and PALIGNR shift by (* imm 8)) is shifted as a constant, which keeps the slices of sums it moves
+    (let ((k (or (const-int c nil)
+                 (and c (or (consp c) (symbolp c))
+                      (let ((f (field-const c env))) (and f (<= (abs f) 1024) f))))))
       (cond ((and k (>= k 0)) (bv-shl-const (blast x env (and need (max 0 (- need k)))) k need))
             (k (bv-shr-const (blast x env (and need (+ need (- k)))) (- k)))
             (t

@@ -141,6 +141,9 @@ xspe_eval_test(isel_prove_rv64 ${XSPE_CORE} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSP
 # the prover where a value or a store is read only where an assumption or a choice holds: a shift count
 # bounded by the assumption (A64's DecodeBitMasks), a static choice of stores, refusals where it cannot
 xspe_eval_test(isel_proveguard ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/proveguard.lisp)
+# sums the prover flattens through byte shifts and deposits: x86-64 trees of lane adds (PADDB ... beside PSRLDQ and
+# PALIGNR) proved against the chain of the lanes' sum, at the lanes' width and at twice it; a wrong sum refuted
+xspe_eval_test(isel_provesums ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/provesums.lisp)
 # leaf functions as one unit (src/isel/fnprove.lisp): A64 functions' effects from the description, proved
 # equal to declared meanings over AAPCS64's registers, or refuted with a counterexample, or refused
 xspe_eval_test(isel_fnprove ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp
