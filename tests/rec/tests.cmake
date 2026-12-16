@@ -367,7 +367,12 @@ endif()
 # devirtualisation (src/rec/devirt.lisp): the fold made from the A64 description over a block of virtual calls, the
 # RTTI reader of the aapcs64 object model over a hand-built Itanium image: direct, guarded and unknown calls
 xspe_eval_test(rec_devirt ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
-    ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/devirt.lisp)
+    ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/devirtimg.lisp ${CMAKE_CURRENT_LIST_DIR}/devirt.lisp)
+# the same fold made from the PPU description, the ppc64-elf model (the PS3: 4-byte pointers, a slot an OPD's
+# address): the vptr, the slot, the OPD's entry, the call through CTR or LR; conditional calls, the fold's refusals
+xspe_eval_test(rec_devirt_ppc ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/devirtimg.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/devirtppc.lisp)
 # the units and slots of the hosts' register files and views, their encodings' reach, and the vector lists the
 # recompiler derives from them (x86-64 with AVX-512, A64, SPU), against the manuals' values; the weighted
 # preferences of a derived map

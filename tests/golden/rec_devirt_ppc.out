@@ -1,0 +1,55 @@
+vtables: #x101208 #x101220 #x101238 #x101250 #x101260 #x10127C #x10128C
+-- a constructor's store, a copy of the object's register, then the call through CTR: proven
+  lis r9, 16 (addis r9, 0, 16: RA 0 reads 0)
+  ori r9, r9, 0x1220 (Derived's vtable)
+  stw r9, 0(r3)
+  mr r31, r3 (or r31, r3, r3)
+  lwz r9, 0(r31)
+  lwz r9, 4(r9) (slot 1: an OPD's address)
+  lwz r0, 0(r9) (the OPD's entry)
+  std r2, 40(r1)
+  lwz r2, 4(r9) (the OPD's TOC)
+  mtctr r0
+  bctrl: direct, target base-foo, TOC #x1F0001, why 1
+  ld r2, 40(r1)
+-- a slot of a vtable whose address is a constant, called where CR0's EQ bit is clear
+  lis r10, 16
+  ori r10, r10, 0x1220
+  lwz r11, 8(r10)
+  lwz r12, 0(r11)
+  mtctr r12
+  bnectrl: direct, target der-bar, TOC #x1F0004, why 1
+-- an object at a known address: its vptr seen now (Leaf's), the call guarded
+  lis r4, 16
+  ori r4, r4, 0x3800
+  lwz r5, 0(r4)
+  lwz r5, 8(r5)
+  lwz r0, 0(r5)
+  mtctr r0
+  bctrl: guarded on the vptr #x101238, target leaf-bar, TOC #x1F0006, why 2
+-- the slot's word itself in CTR: an OPD's address, no code
+  mtctr r5
+  bctr: refused (descriptor), given #x103030, active #x100070
+-- an object not known: slot 3, which one vtable has, its OPD's entry not word-aligned
+  lwz r9, 0(r3)
+  lwz r9, 12(r9)
+  lwz r0, 0(r9)
+  mtctr r0
+  bctrl: refused (target), given #x1000A0, active #x1000A2
+-- an object not known: slot 1, the same function in every vtable that has it, called through LR
+  lwz r9, 0(r3)
+  lwz r9, 4(r9)
+  lwz r0, 0(r9)
+  mtlr r0
+  blrl: guarded on the slot, target base-foo, TOC #x1F0001, why 6
+-- LR written by the call: its slot gone
+  mflr r0
+  mtctr r0
+  bctr
+-- the (RA|0) form as an address: lwz r9, 8(0) reads address 8, no vptr
+  lwz r9, 8(0)
+  lwz r0, 0(r9)
+  mtctr r0
+  bctr
+branches through a slot 6: none 2 (of them refused 2), direct 2, guarded on the vptr 1, guarded on the slot 1
+[exit 0]
