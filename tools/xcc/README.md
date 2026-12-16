@@ -432,7 +432,7 @@ unit's C after the preprocessor.
 | x86-64 | ELF | the link: the program and the library to an image, then `cbcaot --exec` | L1, P1, R3 |
 | x86-64 | PE/COFF (Windows) | none | N2, N4 |
 | x86-64 | Mach-O (macOS on Intel) | none | N2, N5 |
-| arm64 | ELF (Linux, Android) | none | N2, N3, N6 |
+| arm64 | ELF (Linux, Android) | the link with `-t aarch64-aapcs` on an x86-64 build host, and on the device itself with `xcc-a64/`: the program and the library to an image, then `cbcaot_a64 --exec` ("AArch64") | N2b, B1 to B8 |
 | arm64 | Mach-O (macOS, iOS) | none | N2, N3, N5 |
 | arm64 | PE/COFF (Windows on Arm) | none | N2, N3, N4 |
 
@@ -473,8 +473,11 @@ or other output):
    environment's `XCC_CBCAOT`, else of `XCC_CBCAOT` as xcc was built with
    it (`tools/xcc/CMakeLists.txt`: the build's cbcaot, where it is built).
    When cbcaot ends with 0 the image is removed and OUT is made executable;
-   else the image stays and xcc says with what cbcaot ended. The link is refused for a target that is not
-   `x86_64-sysv`: cbcaot writes executables for x86-64 only (N2).
+   else the image stays and xcc says with what cbcaot ended. For
+   `aarch64-aapcs` it runs `cbcaot_a64 --exec OUT OUT.img` the same way
+   (`XCC_CBCAOT_A64`, "AArch64"), with no x86 CPU. The link is refused for
+   another target: cbcaot writes executables for x86-64 and AArch64 only
+   (N2).
 4. When `-g` is on the link's line or in an object's head, the link says
    once that the executable has no debug information (C4).
 
@@ -554,7 +557,8 @@ the link gives cbcaot.
 ### The executable (L1)
 
 `cbcaot [--runtime FILE] --exec OUT IMAGE` writes a static ELF executable
-for Linux and x86-64 ([ELF], [X86PSABI]), with no linker, no C compiler and
+for Linux and x86-64 ([ELF], [X86PSABI]), and `cbcaot_a64` one for Linux and
+Android on AArch64 ([AAELF64]; "AArch64"), with no linker, no C compiler and
 no dynamic loader (`src/rec/elfexe.lisp`). The maintainer chose (c): L1
 first, then R3 and B3 to B6, with ctil as the first full program.
 
@@ -567,8 +571,10 @@ first, then R3 and B3 to B6, with ctil as the first full program.
   through `cbc_aot_link`, a table in its `.data` whose first word is a
   magic.
 - cbcaot copies the runtime's file, adds the object's `.text` as a segment
-  that is read and run, and its `.data` and `.bss` as one that is read and
-  written, after the runtime's last address. It writes each relocation's
+  that is read and run, below the runtime (an AArch64 `BL` reaches 128 MiB,
+  and the runtime's `.bss`, its 256 states, is larger), and its `.data` and
+  `.bss` as one that is read and written, after the runtime's last
+  address. It writes each relocation's
   value itself: the object's own symbols, `aot_rec_step` (the interpreter's
   step for an instruction with no plan, P1) and any other name that the
   object calls, from the runtime's global symbols. A name that the runtime
@@ -576,9 +582,11 @@ first, then R3 and B3 to B6, with ctil as the first full program.
   for example). Then it writes the sections' addresses into the link
   table.
 - The file starts with a new ELF header and new program headers (`PT_PHDR`
-  first), in a segment of their own on the page below the runtime: the
-  kernel gives their address as `AT_PHDR`, from which the runtime's C
-  library finds its TLS segment. The runtime's segments keep their
+  first), in the first loadable segment, below the object's `.text`: the
+  kernel gives their address as `AT_PHDR` (Linux 4.19 from the first
+  `PT_LOAD`'s address and place in the file), from which the runtime's C
+  library finds its TLS segment. A runtime's own `PT_PHDR` (lld writes one)
+  is left out; the new segments are aligned as the runtime's are. The runtime's segments keep their
   addresses; only their place in the file moves. There are no section
   headers.
 - The image's words are not a segment: the runtime maps them at their
@@ -632,6 +640,55 @@ That table is a description of the host (`src/hostisa`), not C: the
 cbcx86 pair finds each `sys K`'s code from it, as it finds the other
 instructions' (P1).
 
+
+### AArch64
+
+`xcc -t aarch64-aapcs -o OUT FILE.c...` writes a static AArch64 executable
+for Linux and Android, on an x86-64 build host (N3, N6): the same image as
+for x86-64, translated by `cbcaot_a64`, the cbcaot lowered with the A64
+host's recompiler in the x86 one's place.
+
+- The plans: `src/isel/guest-cbc.lisp`, cbc as a guest of any host (the
+  generic front's search over the host's tiles, `src/isa/a64` here, the
+  proved variants), which the recompiler takes where no pair file names a
+  host's plans (`src/rec/guest.lisp`, `rec-host-tilings`), with its A64
+  layer (`src/rec/emita64.lisp`, `gena64.lisp`) and its auto glue; no pair
+  file and no instruction written by hand.
+- The object's own words (`src/rec/aota64.lisp`, beside `aotx86.lisp`;
+  `aot.lisp` is the part they share): a block's end goes on to the next
+  block with `B` (its frame undone, the state in `x0`, the memory in `x1`),
+  a stored next pc in `x17` is compared with each known target, a
+  return's is looked up in `cbc_aot_table` (`ADRP`, `ADD`, `LDR`, `BR`);
+  the atomics are `LDAXR`/`STLXR` loops (ARMv8.0: the Cortex-A53 and A73
+  have no LSE) and the fence `DMB ISH`; `hcall` passes `x0` to `x7` and
+  `d0` to `d7` by AAPCS64; a thunk saves `x0` to `x5` and `d0` to `d7` as
+  `cbc_aot_call` reads them. The relocations are `CALL26`,
+  `ADR_PREL_PG_HI21` with `ADD_ABS_LO12_NC`, and `ABS64`, which
+  `elfexe.lisp` writes itself.
+- The runtime, `cbcaot_exe_a64`: `cbcaot_exe`'s sources, compiled and
+  linked static at 0x70000000 by `XSPE_XCC_A64_CC`, an AArch64 C compiler
+  with its C library (the NDK's `aarch64-linux-android30-clang`, whose
+  bionic `libc.a` makes an executable that also runs on Linux; lld places it
+  by `--image-base`, GNU ld by `-Ttext-segment`). `runtime.c`'s way in for
+  a host is a `B` over the function's first word to a stub (`adr x17`,
+  `ldr x16`, `br x16`) that enters `cbc_aot_enter` with the descriptor.
+- `xcc_a64_exehead` makes `tests/xcc/exec.c` for AArch64 and checks its
+  headers; with `XSPE_XCC_A64_RUN`, a command that runs an AArch64
+  executable (`tests/xcc/a64run-adb.sh SERIAL` over adb, or
+  `qemu-aarch64`), `xcc_a64_exec` runs it and `start.c` as `xcc_exec`
+  does. 2026-12-15: on a Poco M3 (Snapdragon 662, Android 17, Linux 4.19,
+  4 KiB pages), `hello.c` and a program of loops, recursion, calls through
+  a table, `qsort`, `malloc` and `printf` of doubles give the x86-64
+  build's output and status.
+- On the device (N2): with `XSPE_XCC_A64_CC` the target `xcc_a64_dist`
+  makes `xcc-a64/` in the build tree, xcc and `cbcaot_a64` built by that
+  compiler (cbcaot_a64's C is ctil's for this build), with
+  `cbcaot_exe_a64` and the library beside them, where an xcc with no
+  `XCC_LIBC_DIR` and no `XCC_CBCAOT_A64` takes them. An xcc built for
+  AArch64 writes AArch64 programs with no `-t`, as a C compiler's default
+  target is its host's. On the Poco M3, `xcc-a64/xcc -o OUT FILE.c` takes
+  0.26 s for `hello.c`, and its executables are the bytes the build host's
+  cross link writes.
 
 ### The C library of xcc for a kit
 
@@ -791,11 +848,10 @@ compiler stops at `CMAKE_AR-NOTFOUND` where no `ar` is.
 | K1 | configure refuses the hosts that need the system's C library with `XSPE_KIT_CC=xcc` | 50 lines of CMake |
 | R1 | the resolutes by xcc: `__thread` (the image's own), the inline assembly (`cmpxchg16b`, `monitorx` in `unix.c`, the thunk of `runtime.c`) as plans, the headers from the library | 1500 lines |
 | R2 | `cbcaot_lib`'s C by xcc, or no runtime at all once P1 is there | small |
-| N2 | cbcaot on hosts other than x86-64 with the unix resolute | depends on N3 to N6 |
-| N3 | a cbc to AArch64 pair (AArch64 is a host already: `src/rec/emita64.lisp`, `ppca64`) | 1000 lines of Lisp |
+| N2b | `xcc-a64/` in `tools/dist/dist.sh`'s `android-arm64` and `linux-arm64` dists and the app's package (it is a build target of an x86-64 tree now, "AArch64"); a build on an AArch64 host itself (`tools/cbcaot/CMakeLists.txt`'s x86-64 guard) | 100 lines of shell and CMake |
+| N3b | cbcaot_lib on AArch64: the thunks and the ways in (`cbc_aot_enter`'s stubs) are written, and no host has called through them yet (a kit by xcc on the phone, N2); `hcall` not yet run on hardware; veneers: a `BL` to the runtime or a `B` between blocks past 128 MiB (an object's `.text` past about 127 MiB) is refused, with its distance | a test on the phone; 100 lines of Lisp |
 | N4 | a COFF writer, and an executable of Windows | 1000 lines of Lisp |
 | N5 | a Mach-O writer, and an executable of macOS | 1000 lines of Lisp |
-| N6 | the AArch64 relocations and executable of the ELF writer ([AAELF64]) | 300 lines of Lisp |
 
 ### What is there
 

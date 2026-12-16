@@ -718,21 +718,39 @@
 
 (defmacro define-rec-block-exit (result skip)
   `(progn
+    ;; an ahead-of-time block's end, its pc stored (and after a native branch in the register rec-copy-npc-to-pc
+    ;; loads it into): the host's part of aot.lisp (aota64.lisp) redefines it; here, a return. Every host that
+    ;; takes this exit has it; x86-64's and IA-32's rec-emit-end and default are emitx86.lisp's
+    (declaim (notinline rec-aot-end))
+    (defun rec-aot-end (pc n)
+      (declare (type u64 pc) (type u32 n) (ignore pc))
+      (rec-mov-imm ,result n)
+      (rec-emit-epilogue)
+      nil)
+
     (defun rec-emit-end (pc n done &optional (cost n))
       "the block's normal end: store what was written, pc = npc = PC, N run; after a native branch (it set npc),
        pc = npc; DONE true: the guest's glue wrote the pc. A linked block takes COST from its run's budget
-       (rec-emit-link)"
+       (rec-emit-link). An ahead-of-time block goes straight on to the block its next pc names (rec-aot-end,
+       aot.lisp's host part); in a function's frame the aliases stay for its own blocks, and an instruction the
+       object writes itself may have ended the block with its own jumps (*rec-aot-ended*)"
       (declare (type u64 pc) (type u32 n cost))
-      (rec-flush-dirty)
+      (when (= *rec-aot-ended* 1)
+        (rec-space-flush-cold)
+        (rec-pool-flush)
+        (return-from rec-emit-end nil))
+      (unless (= *rec-aot-frame* 1)
+        (rec-flush-dirty))
       (cond (done nil)
+            ((and (= *rec-npc-set* 0) (rec-aot-frame-pc-p pc)) nil)
             ((= *rec-npc-set* 1) (rec-copy-npc-to-pc))
             (t (rec-store-pc (rec-pc-off) pc)
                (rec-store-pc (rec-npc-off) pc)
                (rec-npc-sync pc)))
-      (if (= *rec-chain* 1)
-          (rec-emit-link n cost)
-          (progn (rec-mov-imm ,result n)
-                 (rec-emit-epilogue)))
+      (cond ((= *rec-chain* 1) (rec-emit-link n cost))
+            ((= *rec-aot* 1) (rec-aot-end pc n))
+            (t (rec-mov-imm ,result n)
+               (rec-emit-epilogue)))
       (rec-space-flush-cold)
       (rec-pool-flush)
       nil)
@@ -769,6 +787,9 @@
        the instructions run before it); a nonzero C bool leaves the block with I + 1 run. Context and membase are
        callee-saved: they survive the call"
       (declare (type u64 pc step insn) (type u32 i))
+      ;; an instruction an ahead-of-time object writes itself (aot.lisp): its own code instead
+      (when (and (= *rec-aot* 1) (rec-aot-own-p insn))
+        (return-from rec-emit-fallback (rec-aot-own pc i insn)))
       (rec-flush-dirty)
       (rec-store-pc (rec-pc-off) pc)
       (if (= *rec-no-sync* 1)

@@ -315,7 +315,11 @@
     (rec-a64 (a64w stp-64-off :rt 27 :rt2 28 :rn +a64-zr+ :imm7 10))
     (rec-mov (rec-reg :context) 0)                        ; x0: the state
     (rec-mov (rec-reg :membase) 1)                        ; x1: guest memory
-    (rec-load-hot-entry)
+    (if (= *rec-aot-frame* 1) (rec-load-hot) (rec-load-hot-entry))
+    ;; a block of an ahead-of-time function's frame is entered here from the function's other blocks, which
+    ;; may have written any alias: each is stored at an exit (aot.lisp)
+    (when (= *rec-aot-frame* 1)
+      (setq *rec-aot-inner* *rec-pos* *rec-dirty* (1- (ash 1 *rec-nalias*))))
     entry))
 
 (defmacro a64-skip () '(rec-a64 (a64w b-uncond :imm26 0)))
@@ -484,10 +488,14 @@
 ;;; ---- calls ---------------------------------------------------------------------------------------------
 
 (defun rec-emit-entry-call (addr kind)
-  "call the runtime entry at ADDR: its address in X16, BLR X16 (no ahead-of-time output on this host)"
-  (declare (type u64 addr) (type u8 kind) (ignore kind))
-  (rec-mov-imm +a64-ip0+ addr)
-  (rec-a64 (a64w blr :rn +a64-ip0+))
+  "call the runtime entry at ADDR: its address in X16, BLR X16; in an ahead-of-time block a BL whose imm26 the
+   object's relocation fills, noted as KIND (rec-aot-note: the BL is the word before *rec-pos*)"
+  (declare (type u64 addr) (type u8 kind))
+  (if (= *rec-aot* 1)
+      (progn (rec-a64 (a64w bl :imm26 0))
+             (rec-aot-note addr kind))
+      (progn (rec-mov-imm +a64-ip0+ addr)
+             (rec-a64 (a64w blr :rn +a64-ip0+))))
   nil)
 
 (defun rec-a64-save-args (nargs a0 a1 a2 a3 a4)

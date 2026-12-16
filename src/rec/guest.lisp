@@ -717,9 +717,18 @@
                      thereis (or (let ((s (find-symbol (format nil "~A-~A-VEC-TILINGS" p (symbol-name ih)) pkg)))
                                    (and s (fboundp s) s))
                                  (let ((s (find-symbol (format nil "~A-~A-TILINGS" p (symbol-name ih)) pkg)))
-                                   (and s (fboundp s) s))))))
+                                   (and s (fboundp s) s)))))
+           ;; else the guest's own layer for any host (guest-<isa>.lisp: guest-cbc.lisp's CBC-HOST-TILINGS),
+           ;; given the host
+           (any (and (not fn)
+                     (loop for p in prefixes
+                           thereis (let ((s (find-symbol (format nil "~A-HOST-TILINGS" p) pkg)))
+                                     (and s (fboundp s) s))))))
+      (when any
+        (return-from rec-host-tilings (funcall any ih)))
       (unless fn
-        (error "no isel tilings function found for ~S (host ~S)" isa ih))
+        (error "no isel tilings function found for ~S (host ~S): no ~A-~A-TILINGS, and no ~A-HOST-TILINGS of a guest layer"
+               isa ih (first prefixes) (symbol-name ih) (first prefixes)))
       (funcall fn)))
 
   (defun rec-calls-end-block-p (insn)

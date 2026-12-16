@@ -41,7 +41,10 @@
 
 ;; the features of cbcaot's CPU that the list at EA (N bytes) does not hold, said on one line -> 1 when any
 (defmacro aot-cpu-missing (ea n)
-  (let ((fs (core::model-features 'isa.x86::host)))
+  ;; the x86 CPU of cbcaot's build (gen/hostcpu.lisp); cbcaot_a64 lowers for AArch64's base and takes no x86
+  ;; features: it says nothing
+  (let* ((host (and (find-package :isa.x86) (find-symbol "HOST" :isa.x86)))
+         (fs (and host (core::find-model host nil) (core::model-features host))))
     (if (eq fs :all)
         `(progn (host-write-string "cbcaot: the executable may use any x86 form (cbcaot's build has XSPE_X86_FEATURES=all), past --features (C7)")
                 (host-newline) 1)
@@ -84,9 +87,11 @@
         (lib::host-file-close h)
         (return-from aot-exec 2))
       (lib::host-file-close h)
+      ;; the image's memory, then the ways in that runtime.c maps after it (16 bytes a function on x86-64, 32 on
+      ;; AArch64; at most a function a code word)
       (let* ((page #x1000)
              (limit (+ (* page (ceiling (+ *aot-base* (* 8 *aot-words*) *aot-bss*) page))
-                       (* page (ceiling (* 16 *aot-ncode*) page))))
+                       (* page (ceiling (* 32 *aot-ncode*) page))))
              (size (elfout:elf-exec-write +aot-tpl+ tsize +aot-out+ (- +aot-tpl+ +aot-out+) limit)))
         (declare (type u64 page limit size))
         (when (= size 0)

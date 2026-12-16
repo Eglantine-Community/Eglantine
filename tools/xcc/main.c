@@ -1055,28 +1055,42 @@ cc_libc_dir(void)
 	return NULL;
 }
 
+/* is TG a target whose executables the link writes: x86-64, and AArch64 (N3, N6), each with a cbcaot of its
+ * own (cc_link_exec) */
+static int
+cc_link_target(const struct cc_target *tg)
+{
+	return tg->x86 == 64 || strcmp(tg->name, "aarch64-aapcs") == 0;
+}
+
 /* the image IMAGE to the executable OUT: cbcaot --march=NAME
  * --features=LIST --mtune=CORE --exec OUT IMAGE (L1, C7), the
  * cbcaot of the environment's XCC_CBCAOT, else XCC_CBCAOT as the build
- * defines it. 1, or 0 after saying why */
+ * defines it. For AArch64 (A64 1) the cbcaot that writes AArch64,
+ * cbcaot_a64, the same way from XCC_CBCAOT_A64, with no x86 CPU. 1, or 0
+ * after saying why */
 static int
-cc_link_exec(const char *image, const char *out)
+cc_link_exec(const char *image, const char *out, int a64)
 {
-	const char *cb = getenv("XCC_CBCAOT"), *rt = NULL;
+	const char *var = a64 ? "XCC_CBCAOT_A64" : "XCC_CBCAOT", *cb = getenv(var), *rt = NULL;
 	static char beside[4200], rtbuf[4200];
 
 #ifdef XCC_CBCAOT
-	if ((cb == NULL || !*cb) && cc_exec_ok(XCC_CBCAOT))
+	if (!a64 && (cb == NULL || !*cb) && cc_exec_ok(XCC_CBCAOT))
 		cb = XCC_CBCAOT;
 #endif
+#ifdef XCC_CBCAOT_A64
+	if (a64 && (cb == NULL || !*cb) && cc_exec_ok(XCC_CBCAOT_A64))
+		cb = XCC_CBCAOT_A64;
+#endif
 	/* a dist's: cbcaot and its runtime cbcaot_exe beside this xcc (tools/dist/dist.sh) */
-	if ((cb == NULL || !*cb) && cc_beside(beside, sizeof beside, "cbcaot")) {
+	if ((cb == NULL || !*cb) && cc_beside(beside, sizeof beside, a64 ? "cbcaot_a64" : "cbcaot")) {
 		cb = beside;
-		rt = cc_beside(rtbuf, sizeof rtbuf, "cbcaot_exe");
+		rt = cc_beside(rtbuf, sizeof rtbuf, a64 ? "cbcaot_exe_a64" : "cbcaot_exe");
 	}
 	if (cb == NULL || !*cb) {
-		fprintf(stderr, "xcc: the link of %s needs cbcaot, and this xcc knows none: none is beside it, "
-		    "set XCC_CBCAOT " CC_DOC "\n", out);
+		fprintf(stderr, "xcc: the link of %s needs %s, and this xcc knows none: none is beside it, "
+		    "set %s " CC_DOC "\n", out, a64 ? "cbcaot_a64" : "cbcaot", var);
 		return 0;
 	}
 #if defined(_WIN32)
@@ -1090,21 +1104,23 @@ cc_link_exec(const char *image, const char *out)
 #else
 	{
 		char *args[10];
-		int k = 4;
+		int k = 1;
 		struct sbuf march = {0}, feat = {0}, tune = {0};
 		pid_t pid;
 		int st = 0;
 
 		/* the CPU cbcaot lowers for (README.md, "The CPU of the link"): the name, its features as the x86
-		 * forms' :cpuid keywords, and the core of the cost model */
-		sb_printf(&march, "--march=%s", cpu.name);
-		sb_puts(&feat, "--features=");
-		cc_cpu_features(&feat, &cpu);
-		sb_printf(&tune, "--mtune=%s", tune_model);
+		 * forms' :cpuid keywords, and the core of the cost model; cbcaot_a64 lowers for AArch64's base */
 		args[0] = (char *)cb;
-		args[1] = (char *)sb_str(&march);
-		args[2] = (char *)sb_str(&feat);
-		args[3] = (char *)sb_str(&tune);
+		if (!a64) {
+			sb_printf(&march, "--march=%s", cpu.name);
+			sb_puts(&feat, "--features=");
+			cc_cpu_features(&feat, &cpu);
+			sb_printf(&tune, "--mtune=%s", tune_model);
+			args[k++] = (char *)sb_str(&march);
+			args[k++] = (char *)sb_str(&feat);
+			args[k++] = (char *)sb_str(&tune);
+		}
 		if (rt) {
 			args[k++] = (char *)"--runtime";
 			args[k++] = (char *)rt;
@@ -1419,7 +1435,13 @@ cc_print_steps(int argc, char **argv)
 int
 main(int argc, char **argv)
 {
+	/* the host's target, as a C compiler's default is: an xcc built for AArch64 (the dist of
+	 * tools/cbcaot, xcc-a64/) writes AArch64 programs */
+#if defined(__aarch64__)
+	const struct cc_target *tg = cc_target_find("aarch64-aapcs");
+#else
 	const struct cc_target *tg = cc_target_nth(0);
+#endif
 	const char *to = NULL, **path, **incdir;
 	struct cf_unit **u;
 	struct sbuf out = {0}, defs = {0}, includes = {0}, cpudefs = {0};
@@ -1707,7 +1729,7 @@ main(int argc, char **argv)
 	/* a C compiler's command line on Linux (C3; XCC_HOST_LINUX: tools/xcc/CMakeLists.txt, tools/dist/dist.sh):
 	 * the link writes a Linux executable, whose system the program may ask for by GCC's macros ([GCC16]); not
 	 * __gnu_linux__, as xcc's library is not glibc */
-	if ((link_mode || want_c || want_e) && tg->x86)
+	if ((link_mode || want_c || want_e) && (tg->x86 || cc_link_target(tg)))
 		sb_puts(&cpudefs, "#define __linux__ 1\n#define __linux 1\n#define __unix__ 1\n#define __unix 1\n"
 		    "#define __ELF__ 1\n");
 #endif
@@ -1755,10 +1777,10 @@ main(int argc, char **argv)
 			    "and --bitcode " CC_DOC "\n");
 			return 2;
 		}
-		/* cbcaot writes an executable for x86-64 only (N2) */
-		if (tg->x86 != 64) {
-			fprintf(stderr, "xcc: the link of a program for %s: cbcaot writes executables for x86-64 only (N2) "
-			    CC_DOC "\n", tg->name);
+		/* cbcaot writes an executable for x86-64, cbcaot_a64 one for AArch64 (N2) */
+		if (!cc_link_target(tg)) {
+			fprintf(stderr, "xcc: the link of a program for %s: cbcaot writes executables for x86-64 and "
+			    "AArch64 only (N2) " CC_DOC "\n", tg->name);
 			return 2;
 		}
 		if (!no_libc && dir == NULL) {
@@ -1910,7 +1932,7 @@ main(int argc, char **argv)
 		if (debug_info)
 			fprintf(stderr, "xcc: %s has no debug information: xcc writes no DWARF yet (C4) " CC_DOC "\n",
 			    link_out);
-		return code(u, nu, tg, base, 0, NULL) == 0 && cc_link_exec(exe_file, link_out) ? 0 : 1;
+		return code(u, nu, tg, base, 0, NULL) == 0 && cc_link_exec(exe_file, link_out, !tg->x86) ? 0 : 1;
 	}
 	if (want_code)
 		return code(u, npath, tg, base, want_code == 2, to);

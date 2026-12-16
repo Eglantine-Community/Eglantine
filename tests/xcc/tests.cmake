@@ -297,6 +297,25 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
                 -DDATAPAGE=${cc_t}/datapage.c -DPOSIX=${cc_t}/process.c
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_exec -P ${cc_t}/exec.cmake)
     endif()
+    # the same for AArch64 (cbcaot_a64 and its runtime, XSPE_XCC_A64_CC: N3, N6): the executable and its headers
+    # here; with XSPE_XCC_A64_RUN, a command that runs an AArch64 executable with its arguments
+    # (tests/xcc/a64run-adb.sh SERIAL, qemu-aarch64), its run, the start's and the data page's (as xcc_exec's)
+    set(XSPE_XCC_A64_RUN "" CACHE STRING
+        "a command that runs an AArch64 executable of xcc's (tests/xcc/a64run-adb.sh SERIAL, qemu-aarch64): xcc_a64_exec")
+    if(TARGET cbcaot_a64_runtime)
+        add_test(NAME xcc_a64_exehead
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c -DXCC_TARGET=aarch64-aapcs
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_a64_exehead -P ${cc_t}/exec.cmake)
+        if(XSPE_XCC_A64_RUN)
+            separate_arguments(cc_a64_run UNIX_COMMAND "${XSPE_XCC_A64_RUN}")
+            add_test(NAME xcc_a64_exec
+                COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DSRC=${cc_t}/exec.c -DSTART=${cc_t}/start.c
+                    -DDATAPAGE=${cc_t}/datapage.c -DXCC_TARGET=aarch64-aapcs "-DRUN=${cc_a64_run}"
+                    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_a64_exec
+                    -P ${cc_t}/exec.cmake)
+            set_tests_properties(xcc_a64_exec PROPERTIES RUN_SERIAL ON)
+        endif()
+    endif()
     # xcc with no system C compiler (nocc.cmake): a dist's xcc (no XCC_LIBC_DIR, no XCC_CBCAOT) links with the
     # library and cbcaot beside it, and answers cmake/hostcpu.cmake as hostcpu.c does
     if(TARGET cbcaot AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

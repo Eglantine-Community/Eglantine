@@ -160,7 +160,7 @@ endif()
 # -m32: the target i386-sysv, whose link cbcaot cannot make yet (N2)
 execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} -m32 -march=pentium3 ${t}/hello.c -o ${OUT}/m32
     ERROR_VARIABLE e RESULT_VARIABLE rc)
-if(rc EQUAL 0 OR NOT e MATCHES "the link of a program for i386-sysv: cbcaot writes executables for x86-64 only")
+if(rc EQUAL 0 OR NOT e MATCHES "the link of a program for i386-sysv: cbcaot writes executables for x86-64 and AArch64 only")
     string(APPEND bad "the link with -m32 gave ${rc}:\n${e}\n")
 endif()
 

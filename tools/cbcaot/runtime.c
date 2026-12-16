@@ -11,10 +11,10 @@
  * thread gets a slot (a state of runtime.lisp's), and a thunk's call runs its function there.
  *
  * A host may be given the address of a function of the image (a kit hands its recompiler the steps its blocks
- * call) and call it: load writes `call [rip+slot]` over the first word of each function the object lists
- * (cbc_aot_fns: one whose address the code or the data holds), in pages it maps after the image, the slot
- * holding cbc_aot_enter and the function's descriptor; the code's pages are then executable and no longer
- * writable. The address stays the bitcode's own, so the host and the bitcode compare, store and call the same
+ * call) and call it: load writes `call [rip+slot]` (x86-64) or `b stub` (AArch64) over the first word of each
+ * function the object lists (cbc_aot_fns: one whose address the code or the data holds), in pages it maps after
+ * the image, the slot or stub holding cbc_aot_enter and the function's descriptor; the code's pages are then
+ * executable and no longer writable. The address stays the bitcode's own, so the host and the bitcode compare, store and call the same
  * value; an instruction is read from the object's copy of the words, never from there. */
 #define _GNU_SOURCE /* memfd_create */
 #include <errno.h>
@@ -93,6 +93,7 @@ uint64_t cbc_aot_call(const uint8_t *desc, const uint64_t *regs);
  * (aot.lisp, aot-thunk): rdi to r9 and xmm0 to xmm7 saved below rsp, cbc_aot_call, r0 in rax and xmm0. The
  * pop leaves the host's return address on top, rsp 8 past a multiple of 16, as at any function's start */
 __attribute__((visibility("hidden"))) void cbc_aot_enter(void);
+#if defined(__x86_64__)
 __asm__(".text\n"
 	".p2align 4\n"
 	".globl cbc_aot_enter\n"
@@ -124,6 +125,37 @@ __asm__(".text\n"
 	"	add $120, %rsp\n"
 	"	ret\n"
 	".size cbc_aot_enter, .-cbc_aot_enter\n");
+#define WAY_BYTES 16u /* a slot: cbc_aot_enter, the descriptor */
+#elif defined(__aarch64__)
+/* AArch64: the `b stub` that load wrote over the function's first word went to its stub (ways_in), whose adr left
+ * the stub's address in x17, its descriptor at x17 + 24; then as a thunk (aota64.lisp, aot-thunk): x0 to x5
+ * and d0 to d7 saved below sp, cbc_aot_call, r0 in x0 and d0. x30 is still the host's return address */
+__asm__(".text\n"
+	".p2align 4\n"
+	".globl cbc_aot_enter\n"
+	".hidden cbc_aot_enter\n"
+	".type cbc_aot_enter, %function\n"
+	"cbc_aot_enter:\n"
+	"	stp x29, x30, [sp, #-128]!\n"
+	"	mov x29, sp\n"
+	"	stp x0, x1, [sp, #16]\n"
+	"	stp x2, x3, [sp, #32]\n"
+	"	stp x4, x5, [sp, #48]\n"
+	"	stp d0, d1, [sp, #64]\n"
+	"	stp d2, d3, [sp, #80]\n"
+	"	stp d4, d5, [sp, #96]\n"
+	"	stp d6, d7, [sp, #112]\n"
+	"	ldr x0, [x17, #24]\n"
+	"	add x1, sp, #16\n"
+	"	bl cbc_aot_call\n"
+	"	fmov d0, x0\n"
+	"	ldp x29, x30, [sp], #128\n"
+	"	ret\n"
+	".size cbc_aot_enter, .-cbc_aot_enter\n");
+#define WAY_BYTES 32u /* a stub: adr x17, .; ldr x16, [x17, #16]; br x16; nop; cbc_aot_enter; the descriptor */
+#else
+#error "cbcaot's runtime has a way in for x86-64 and AArch64 only (tools/xcc/README.md, N2)"
+#endif
 
 /* the descriptor after D (cbc_aot_fns) */
 static const uint8_t *desc_next(const uint8_t *d)
@@ -138,7 +170,7 @@ static const uint8_t *desc_next(const uint8_t *d)
  * after saying why */
 static int ways_in(uint64_t base, uint64_t after, int noreplace)
 {
-	uint64_t n = cbc_aot_fns[0], code = 8 * cbc_aot_desc[3], room = (16 * n + 4095) & ~(uint64_t)4095, i;
+	uint64_t n = cbc_aot_fns[0], code = 8 * cbc_aot_desc[3], room = (WAY_BYTES * n + 4095) & ~(uint64_t)4095, i;
 	uint64_t pages = (code + 4095) & ~(uint64_t)4095; /* to the data's page (cbcaot checks the image's flags) */
 	const uint8_t *d = (const uint8_t *)&cbc_aot_fns[1];
 	void *want = (void *)(uintptr_t)after, *m;
@@ -159,29 +191,57 @@ static int ways_in(uint64_t base, uint64_t after, int noreplace)
 	for (i = 0; i < n; i++, d = desc_next(d)) {
 		uint64_t pc;
 		int64_t disp;
-		int32_t d32;
 		uint8_t *at;
 
 		memcpy(&pc, d, 8);
+#if defined(__x86_64__)
 		disp = (int64_t)((uint64_t)(uintptr_t)&slot[2 * i] - (pc + 6));
 		if (pc < base || pc - base >= code || (pc & 7) != 0 || disp != (int32_t)disp) {
+#else
+		disp = (int64_t)((uint64_t)(uintptr_t)&slot[4 * i] - pc);
+		if (pc < base || pc - base >= code || (pc & 7) != 0 || disp >= (1 << 27) || disp < -(1 << 27)) {
+#endif
 			fprintf(stderr, "cbcaot: the function %s at 0x%" PRIx64 " is no word of the code from 0x%" PRIx64
-				" to 0x%" PRIx64 " within 2 GiB of its slot at %p\n", (const char *)d + 8 +
-				strlen((const char *)d + 8) + 1, pc, base, base + code, (void *)&slot[2 * i]);
+				" to 0x%" PRIx64 " within %s of its way in at %p\n", (const char *)d + 8 +
+				strlen((const char *)d + 8) + 1, pc, base, base + code,
+				WAY_BYTES == 16 ? "2 GiB" : "128 MiB", (void *)&slot[WAY_BYTES / 8 * i]);
 			return -1;
 		}
-		slot[2 * i] = (uint64_t)(uintptr_t)cbc_aot_enter;
-		slot[2 * i + 1] = (uint64_t)(uintptr_t)d;
 		at = (uint8_t *)(uintptr_t)pc;
-		d32 = (int32_t)disp;
-		/* call [rip+disp32]: 6 bytes, inside the function's own first word of 8, so never over the next
-		 * function; the blocks and the interpreter never read it (the comment at the top) */
-		at[0] = 0xFF;
-		at[1] = 0x15;
-		memcpy(at + 2, &d32, 4);
+#if defined(__x86_64__)
+		{
+			int32_t d32 = (int32_t)disp;
+
+			slot[2 * i] = (uint64_t)(uintptr_t)cbc_aot_enter;
+			slot[2 * i + 1] = (uint64_t)(uintptr_t)d;
+			/* call [rip+disp32]: 6 bytes, inside the function's own first word of 8, so never over the next
+			 * function; the blocks and the interpreter never read it (the comment at the top) */
+			at[0] = 0xFF;
+			at[1] = 0x15;
+			memcpy(at + 2, &d32, 4);
+		}
+#else
+		{
+			/* the stub: adr x17, .; ldr x16, [x17, #16]; br x16; nop; then its two words. Over the function's
+			 * first word, b to it: 4 bytes of the 8, as on x86-64 */
+			uint32_t stub[4] = {0x10000011u, 0xF9400A30u, 0xD61F0200u, 0xD503201Fu};
+			uint32_t b = 0x14000000u | ((uint32_t)(disp >> 2) & 0x03FFFFFFu);
+
+			memcpy(&slot[4 * i], stub, 16);
+			slot[4 * i + 2] = (uint64_t)(uintptr_t)cbc_aot_enter;
+			slot[4 * i + 3] = (uint64_t)(uintptr_t)d;
+			memcpy(at, &b, 4);
+		}
+#endif
 	}
-	if (mprotect(m, (size_t)room, PROT_READ) != 0) {
-		fprintf(stderr, "cbcaot: the slots at %p, 0x%" PRIx64 " bytes, do not become read-only: %s\n", m, room,
+#if defined(__aarch64__)
+	/* the stubs and the words written over are code: the instruction cache must see them */
+	__builtin___clear_cache((char *)m, (char *)m + WAY_BYTES * n);
+	__builtin___clear_cache((char *)(uintptr_t)base, (char *)(uintptr_t)(base + code));
+#endif
+	/* x86-64's slots are data, AArch64's stubs code */
+	if (mprotect(m, (size_t)room, WAY_BYTES == 16 ? PROT_READ : PROT_READ | PROT_EXEC) != 0) {
+		fprintf(stderr, "cbcaot: the ways in at %p, 0x%" PRIx64 " bytes, do not become read-only: %s\n", m, room,
 			strerror(errno));
 		return -1;
 	}
