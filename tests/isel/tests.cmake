@@ -12,8 +12,8 @@ xspe_eval_test(isel_x86vec_dedup ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XS
 # a value assembled field by field: fields of one value merged, a constant added once, a common term out of a
 # choice (tile.lisp's FIELD-SUM-ALTERNATIVES ...), each spelling proved, the x86-64 lane cover of a float's fields
 xspe_eval_test(isel_lanefields ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/lanefields.lisp)
-# the lanes of a register folded by max or min (A64's UMAXV ... SMINV) as lane maps beside shifts down (tile.lisp's
-# LANE-FOLD-TREE): each lane count and width proved against the chain, and the x86-64 cover of two of them
+# the lanes of a register folded by max, min or + (A64's UMAXV ... SMINV, ADDV, SADDLV, UADDLV) as lane maps beside
+# shifts down (tile.lisp's LANE-FOLD-TREE): each lane count and width proved against the chain, the x86-64 covers
 xspe_eval_test(isel_lanefold ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/lanefold.lisp)
 # a 32-bit lane map through binary64: its even and odd lanes in 64-bit lanes (a mask and a shift), not byte gathers
 xspe_eval_test(isel_widen ${XSPE_CORE} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${CMAKE_CURRENT_LIST_DIR}/widen.lisp)

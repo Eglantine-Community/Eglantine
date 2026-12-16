@@ -2770,25 +2770,32 @@
         (nreverse out))))
 
   (defun lane-fold-tree (expr)
-    "EXPR, (wrap w F) with F the lanes 0 .. n-1 of one register (n a power of 2, at least 2, n w bits at
-     most 128), each (lane-le w R k), or each (sext w (lane-le w R k)), folded by MAX or by MIN in any
-     order (A64's UMAXV, UMINV, SMAXV and SMINV: their loop unrolled, a chain from lane 0), or F alone of
-     the unsigned lanes (SIMP drops the wrap of a value that fits it) -> the same fold
-     as a tree of lane maps: the lanes of R and those n/2 lanes up (R shifted down by their bits) taken by
-     the operation lane by lane, then of that the lanes and those n/4 up, ... down to one lane, its lane 0
-     (x86's PMAXUB ... PMINSD beside a shift down of the register; the operation is associative and
-     commutative, so the order of the fold is not its value); more than 4 lanes of more than 64 bits
-     (8 halfwords, 16 bytes), lane 0 taken with each lane in turn, the fold's own order (the prover
-     follows no tree of them against the chain); nil for any other EXPR"
+    "EXPR, (wrap W F) with F the lanes 0 .. n-1 of one register (n a power of 2, at least 2, n w bits at
+     most 128), each (lane-le w R k), or each (sext w (lane-le w R k)), folded by MAX, MIN or + in any
+     order (A64's UMAXV, UMINV, SMAXV, SMINV and ADDV, W = w; SADDLV and UADDLV, W = 2w: their loop
+     unrolled, a chain from lane 0), or F alone of the unsigned lanes (SIMP drops the wrap of a value that
+     fits it) -> the same fold as a tree of lane maps: the lanes of R and those n/2 lanes up (R shifted
+     down by their bits) taken by the operation lane by lane, then of that the lanes and those n/4 up, ...
+     down to one lane, its lane 0 (x86's PMAXUB ... PMINSD or PADDB ... PADDQ beside a shift down of the
+     register; the operation is associative and commutative, so the order of the fold is not its value).
+     A sum of 2w bits (W = 2w, or F alone: n lanes of w bits sum below 2^2w) first adds each lane pair
+     (2k, 2k + 1) in a lane of 2w bits, each half extended as the lanes are, then folds those n/2 lanes
+     at 2w bits, where no sum wraps. MAX and MIN of more than 4 lanes of more than 64 bits (8
+     halfwords, 16 bytes): lane 0 taken with each lane in turn, the fold's own order (the prover follows
+     no tree of them against the chain). Nil for any other EXPR"
     (let* ((wrapped (and (consp expr) (eq (car expr) 'wrap) (= (length expr) 3) (member (second expr) '(8 16 32 64))))
            (f (if wrapped (third expr) expr))
-           (w (if wrapped (second expr)
-                  ;; F alone: the width of its lanes
-                  (let ((l f))
-                    (loop while (and (consp l) (member (car l) '(max min))) do (setq l (second l)))
-                    (and (consp l) (member (car l) '(lane-le wrap)) (second l))))))
-      (when (and (member w '(8 16 32 64)) (consp f) (member (car f) '(max min)))
-        (let* ((op (car f)) (reg nil) (signed :unset) (lanes nil))
+           (op (and (consp f) (member (car f) '(max min +)) (car f)))
+           ;; the width of the lanes: the first leaf's (the top lane's shift alone gives none)
+           (w (let ((l f))
+                (loop while (and (consp l) (eq (car l) op)) do (setq l (second l)))
+                (and (consp l) (member (car l) '(lane-le wrap sext)) (second l))))
+           ;; a sum at twice the lanes' width
+           (long (and (eq op '+) w (<= (* 2 w) 64) (if wrapped (eql (second expr) (* 2 w)) t))))
+      ;; a sum with no wrap only as a long one (it does not fit w bits)
+      (when (and op (member w '(8 16 32 64))
+                 (or long (and (not wrapped) (not (eq op '+))) (and wrapped (eql (second expr) w))))
+        (let* ((reg nil) (signed :unset) (lanes nil))
           (labels ((index (k)
                      (if (integerp k) k (let ((s (simp k))) (and (integerp s) s))))
                    (leaf (x)
@@ -2817,23 +2824,39 @@
                    (walk (x)
                      (if (and (consp x) (eq (car x) op))
                          (every #'walk (cdr x))
-                         (let ((k (leaf x))) (and k (push k lanes) t)))))
+                         (let ((k (leaf x))) (and k (push k lanes) t))))
+                   (tree (x n lw body)
+                     ;; the fold of N lanes of LW bits of X by the lane map BODY of (a b), halving
+                     (loop for half = (floor n 2) then (floor half 2)
+                           while (>= half 1)
+                           do (setq x `(vmap ,lw (lambda (a b) ,body) ,x (ash ,x ,(- (* lw half))))))
+                     `(wrap ,lw ,x)))
             (when (and (walk f) (or wrapped (not signed)))
               (let ((n (length lanes)))
                 (when (and (>= n 2) (= (logcount n) 1) (<= (* n w) 128)
                            (equal (sort (copy-list lanes) #'<) (loop for i below n collect i)))
-                  (let ((body (if signed `(wrap ,w (,op (sext ,w a) (sext ,w b))) `(wrap ,w (,op a b))))
-                        (x reg))
-                    (if (or (<= n 4) (<= (* n w) 64))
-                        (loop for half = (floor n 2) then (floor half 2)
-                              while (>= half 1)
-                              do (setq x `(vmap ,w (lambda (a b) ,body) ,x (ash ,x ,(- (* w half))))))
-                        ;; 8 or 16 lanes of a whole register a lane at a time, as the fold is written: the
-                        ;; prover finds no proof of a tree of them against the chain within its budget (the
-                        ;; host's lane bodies spell the operation their own way), and proves this one at once
-                        (loop for k from 1 below n
-                              do (setq x `(vmap ,w (lambda (a b) ,body) ,x (ash ,reg ,(- (* w k)))))))
-                    `(wrap ,w ,x))))))))))
+                  (cond
+                    (long
+                     ;; each pair of lanes extended and added in a lane of 2w bits, then those n/2 lanes summed
+                     (let* ((w2 (* 2 w))
+                            (pairs `(vmap ,w2 (lambda (a)
+                                                (wrap ,w2 ,(if signed
+                                                               `(+ (sext ,w a) (sext ,w (ash a ,(- w))))
+                                                               `(+ (wrap ,w a) (ash a ,(- w))))))
+                                          ,reg)))
+                       (tree pairs (floor n 2) w2 `(wrap ,w2 (+ a b)))))
+                    ((eq op '+) (tree reg n w `(wrap ,w (+ a b))))
+                    (t
+                     (let ((body (if signed `(wrap ,w (,op (sext ,w a) (sext ,w b))) `(wrap ,w (,op a b)))))
+                       (if (or (<= n 4) (<= (* n w) 64))
+                           (tree reg n w body)
+                           ;; 8 or 16 lanes of a whole register a lane at a time, as the fold is written: the
+                           ;; prover finds no proof of a tree of them against the chain within its budget (the
+                           ;; host's lane bodies spell the operation their own way), and proves this one at once
+                           (let ((x reg))
+                             (loop for k from 1 below n
+                                   do (setq x `(vmap ,w (lambda (a b) ,body) ,x (ash ,reg ,(- (* w k))))))
+                             `(wrap ,w ,x))))))))))))))
 
   (defun packed-lanes-128 (expr)
     "If EXPR is a 128-bit packed (logior l0 (ash l1 w) ...), return (values w lanes)."
@@ -3300,7 +3323,8 @@
          ;; a 128-bit byte swap is each 64-bit half byte-swapped, then the two halves swapped
          (when (and (eq (car expr) 'bswap) (eql (second expr) 128) (= (length expr) 3))
            (push `(rotl 128 (vmap 64 (lambda (q) (bswap 64 q)) ,(third expr)) 64) out))
-         ;; the lanes of a register folded by MAX or MIN (A64's UMAXV ... SMINV): a tree of lane maps
+         ;; the lanes of a register folded by MAX, MIN or + (A64's UMAXV ... SMINV, ADDV, SADDLV, UADDLV): a tree
+         ;; of lane maps
          (let ((tree (lane-fold-tree expr)))
            (when tree (push tree out)))
          ;; a lane map that only moves whole lanes (each lane a register's lane at an index its own index

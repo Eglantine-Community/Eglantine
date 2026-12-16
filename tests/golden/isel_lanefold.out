@@ -10,11 +10,30 @@ min of 4 signed lanes of 32 bits: 2 maps, 2 shifts; proved
 min of 16 signed lanes of 8 bits: 15 maps, 15 shifts; proved
 max of 16 signed lanes of 8 bits: 15 maps, 15 shifts; proved
 min of 8 unsigned lanes of 16 bits: 7 maps, 7 shifts; proved
++ of 8 unsigned lanes of 8 bits, at 8 bits: 3 maps, 3 shifts; proved
++ of 4 unsigned lanes of 16 bits, at 16 bits: 2 maps, 2 shifts; proved
++ of 4 unsigned lanes of 32 bits, at 32 bits: 2 maps, 2 shifts; proved
++ of 16 unsigned lanes of 8 bits, at 8 bits: 4 maps, 4 shifts; proved
++ of 8 unsigned lanes of 16 bits, at 16 bits: 3 maps, 3 shifts; proved
++ of 8 signed lanes of 8 bits, at 16 bits: 3 maps, 3 shifts; proved
++ of 4 signed lanes of 16 bits, at 32 bits: 2 maps, 2 shifts; proved
++ of 4 signed lanes of 32 bits, at 64 bits: 2 maps, 2 shifts; proved
++ of 16 signed lanes of 8 bits, at 16 bits: 4 maps, 4 shifts; proved
++ of 8 signed lanes of 16 bits, at 32 bits: 3 maps, 3 shifts; proved
++ of 8 unsigned lanes of 8 bits, at 16 bits: 3 maps, 3 shifts; proved
++ of 4 unsigned lanes of 32 bits, at 64 bits: 2 maps, 2 shifts; proved
++ of 16 unsigned lanes of 8 bits, not wrapped: 4 maps, 4 shifts; proved
++ of 8 unsigned lanes of 16 bits, not wrapped: 3 maps, 3 shifts; proved
++ of 4 unsigned lanes of 32 bits, not wrapped: 2 maps, 2 shifts; proved
 the chain of 16 bytes as SIMP writes it: lane 0 (WRAP 8 (:REG 1)), lane 1 (WRAP 8 (ASH (:REG 1) -8)), lane 15 (ASH (:REG 1) -120); a fold: yes
 a lane missing: NIL
 two registers: NIL
 three lanes: NIL
 signed lanes with no wrap: NIL
+the sum of 16 bytes at 16 bits as SIMP writes it: not wrapped; a fold: yes
+a signed sum with no wrap: NIL
+a sum of two 64-bit lanes with no wrap: NIL
+a sum of bytes at 32 bits: NIL
 umaxv of 16 bytes: 33 forms
   (%1 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
   (%2 ISA.X86::VPMAXUB.XMM.XMM.XMM/M128~2)
@@ -67,4 +86,41 @@ sminv of 8 halfwords: 17 forms
   (%15 ISA.X86::VMOVQ.R64/M64.XMM)
   (%16 ISA.X86::MOVZX.R32.R/M16)
   (%17 ISA.X86::VMOVD.XMM.R32/M32)
+addv of 16 bytes: 11 forms, the plan proved against the chain
+  (%1 ISA.X86::VPALIGNR.XMM.XMM.XMM/M128.IMM8~2)
+  (%2 ISA.X86::VPADDB.XMM.XMM.XMM/M128~2)
+  (%3 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%4 ISA.X86::VPADDB.XMM.XMM.XMM/M128~2)
+  (%5 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%6 ISA.X86::VPADDB.XMM.XMM.XMM/M128~2)
+  (%7 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%8 ISA.X86::VPADDB.XMM.XMM.XMM/M128~2)
+  (%9 ISA.X86::VMOVQ.R64/M64.XMM)
+  (%10 ISA.X86::MOVZX.R32.R/M8)
+  (%11 ISA.X86::VMOVD.XMM.R32/M32)
+uaddlv of 16 bytes: 12 forms, the plan proved against the chain
+  (%1 ISA.X86::VPSRLW.XMM.XMM/M128.IMM8)
+  (%2 ISA.X86::VPANDD.XMM.XMM.XMM/M128)
+  (%3 ISA.X86::VPADDW.XMM.XMM.XMM/M128~2)
+  (%4 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%5 ISA.X86::VPADDW.XMM.XMM.XMM/M128~2)
+  (%6 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%7 ISA.X86::VPADDW.XMM.XMM.XMM/M128~2)
+  (%8 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%9 ISA.X86::VPADDW.XMM.XMM.XMM/M128~2)
+  (%10 ISA.X86::VMOVQ.R64/M64.XMM)
+  (%11 ISA.X86::MOVZX.R32.R/M16)
+  (%12 ISA.X86::VMOVD.XMM.R32/M32)
+saddlv of 8 halfwords: 11 forms, the plan proved against the chain
+  (%1 ISA.X86::VPSRLD.XMM.XMM/M128.IMM8)
+  (%2 ISA.X86::VPSLLD.XMM.XMM/M128.IMM8)
+  (%3 ISA.X86::VPSRAD.XMM.XMM/M128.IMM8)
+  (%4 ISA.X86::VPSLLD.XMM.XMM/M128.IMM8)
+  (%5 ISA.X86::VPSRAD.XMM.XMM/M128.IMM8)
+  (%6 ISA.X86::VPADDD.XMM.XMM.XMM/M128~2)
+  (%7 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%8 ISA.X86::VPADDD.XMM.XMM.XMM/M128~2)
+  (%9 ISA.X86::VPSRLDQ.XMM.XMM/M128.IMM8)
+  (%10 ISA.X86::VPADDD.XMM.XMM.XMM/M128~2)
+  (%11 ISA.X86::VINSERTPS.XMM.XMM.XMM/M32.IMM8~2)
 [exit 0]
