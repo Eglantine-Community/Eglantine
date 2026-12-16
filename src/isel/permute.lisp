@@ -34,23 +34,77 @@
 
   ;; ---- the goal: each byte of a value as a byte of an operand, or 0 -------------------------------------
 
-  (defvar *perm-opaque* nil "((subexpression . symbol) ...): the operands PERM-GOAL reads as opaque")
+  (defvar *perm-opaque-memo* nil
+    "nil, or an EQ table for one cover (its memo's :PERM-OPAQUE): a form -> (its kind, its opaque operands
+     (PERM-OPAQUE-ENTRY) . its forms with them named, ((names . form) ...)), so that the gathers of a
+     cover's nested forms read each form once, not once for each form above it")
 
-  (defun perm-opaque-operands (x)
-    "X with every subexpression that is not a byte-level form (a register, a load ...) as a symbol of
-     *PERM-OPAQUE*"
-    (cond ((integerp x) x)
-          ((and (consp x) (member (car x) '(dpb bit-field wrap ldb logand logior logxor lognot if bswap byte))
-                (not (eq (car x) 'quote)))
-           (cons (car x) (mapcar #'perm-opaque-operands (cdr x))))
-          ((and (consp x) (eq (car x) 'ash) (not (free-symbols-p (third x))))
-           (list 'ash (perm-opaque-operands (second x)) (third x)))
-          ((and (consp x) (eq (car x) 'rotl) (not (free-symbols-p (fourth x))))
-           (list 'rotl (second x) (perm-opaque-operands (third x)) (fourth x)))
-          (t (or (cdr (assoc x *perm-opaque* :test #'equal))
-                 (let ((v (intern (format nil "OPQ~D" (length *perm-opaque*)) :isel)))
-                   (push (cons x v) *perm-opaque*)
-                   v)))))
+  (defun perm-opaque-kind (x)
+    "how PERM-GOAL reads X: :INT, :ALL (a byte-level form: each operand), :ASH or :ROTL (by a constant: the
+     value operand), or :OPAQUE (a register, a load ...: an operand)"
+    (cond ((integerp x) :int)
+          ((and (consp x) (member (car x) '(dpb bit-field wrap ldb logand logior logxor lognot if bswap byte)))
+           :all)
+          ((and (consp x) (eq (car x) 'ash) (not (free-symbols-p (third x)))) :ash)
+          ((and (consp x) (eq (car x) 'rotl) (not (free-symbols-p (fourth x)))) :rotl)
+          (t :opaque)))
+
+  (defun perm-opaque-union (a b)
+    "A's opaque operands, then those of B that A does not hold (EQUAL), or :MANY past two"
+    (if (or (eq a :many) (eq b :many))
+        :many
+        (let ((u a))
+          (dolist (o b) (unless (member o u :test #'equal) (setq u (append u (list o)))))
+          (if (> (length u) 2) :many u))))
+
+  (defun perm-opaque-entry (x memo)
+    "-> the entry of X in MEMO (*PERM-OPAQUE-MEMO*), made from its operands' entries: (kind operands .
+     variants), the operands the subexpressions of X that are not byte-level forms in the order a walk
+     from the left meets them, each once (EQUAL), or :MANY when there are more than two"
+    (or (gethash x memo)
+        (setf (gethash x memo)
+              (let ((kind (perm-opaque-kind x)))
+                (list* kind
+                       (case kind
+                         (:int nil)
+                         (:opaque (list x))
+                         (:all (let ((u nil))
+                                 (dolist (c (cdr x) u)
+                                   (setq u (perm-opaque-union u (perm-opaque-operands c memo))))))
+                         (:ash (perm-opaque-operands (second x) memo))
+                         (t (perm-opaque-operands (third x) memo)))
+                       nil)))))
+
+  (defun perm-opaque-operands (x memo)
+    "the opaque operands of X (PERM-OPAQUE-ENTRY), or :MANY"
+    (if (integerp x) nil (second (perm-opaque-entry x memo))))
+
+  (defun perm-opaque-memo (memo)
+    "the *PERM-OPAQUE-MEMO* of the cover whose memo is MEMO"
+    (or (gethash :perm-opaque memo) (setf (gethash :perm-opaque memo) (make-hash-table :test 'eq))))
+
+  (defun perm-opaque-name (i)
+    "the symbol of a gather's opaque operand I (0 or 1: PERM-OPAQUE-UNION)"
+    (nth i '(opq0 opq1)))
+
+  (defun perm-opaque-form (x names memo)
+    "X with each of its opaque operands as its symbol of NAMES ((operand . symbol) ...), kept in MEMO by the
+     symbols of its own operands (two gathers that name them alike share the form)"
+    (if (integerp x)
+        x
+        (let* ((entry (perm-opaque-entry x memo))
+               (syms (mapcar (lambda (o) (cdr (assoc o names :test #'equal))) (second entry))))
+          (if (eq (first entry) :opaque)
+              (first syms)
+              (let ((v (assoc syms (cddr entry) :test #'equal)))
+                (if v
+                    (cdr v)
+                    (let ((form (case (first entry)
+                                  (:all (cons (car x) (mapcar (lambda (c) (perm-opaque-form c names memo)) (cdr x))))
+                                  (:ash (list 'ash (perm-opaque-form (second x) names memo) (third x)))
+                                  (t (list 'rotl (second x) (perm-opaque-form (third x) names memo) (fourth x))))))
+                      (setf (cdr (cdr entry)) (acons syms form (cddr entry)))
+                      form)))))))
 
   (defun perm-byte (b widths)
     "B, a byte LANE-FIELD read, without what a LOGIOR of it ORs in that is 0: a 0, a byte of an operand at or
@@ -66,26 +120,27 @@
   (defun perm-goal-bytes (expr n)
     "-> the 16 source bytes of EXPR, each (i . j) (byte j of operand i) or nil (a byte 0), and its N opaque
      operands, when EXPR reads exactly N opaque operands and each byte is one of theirs or 0; else nil"
-    (let* ((*perm-opaque* nil)
-           (e (perm-opaque-operands expr))
-           (pairs (reverse *perm-opaque*))
-           (ops (mapcar #'cdr pairs)))
-      (when (= (length ops) n)
-        (catch 'not-lanes
-          (let ((*lane-field-memo* (make-hash-table :test 'eq)) (map nil)
-                ;; an operand's bits from its width up are 0 (a quadword shifted right)
-                (us (mapcar (lambda (p) (uwidth (car p))) pairs)))
-            (dotimes (k 16)
-              (let* ((b (perm-byte (simp (lane-field e (* 8 k) 8 ops nil)) (mapcar #'cons ops us)))
-                     (i (and (consp b) (eq (car b) 'bit-field) (position (second b) ops))))
-                (cond ((eql b 0) (push nil map))
-                      ((and i (integerp (third b)) (eql (fourth b) 8) (= (mod (third b) 8) 0))
-                       (let ((u (nth i us)))
-                         (cond ((and u (>= (third b) u)) (push nil map))
-                               ((< (third b) 128) (push (cons i (floor (third b) 8)) map))
-                               (t (throw 'not-lanes nil)))))
-                      (t (throw 'not-lanes nil)))))
-            (values (nreverse map) (mapcar #'car pairs)))))))
+    (let* ((memo (or *perm-opaque-memo* (make-hash-table :test 'eq)))
+           (found (perm-opaque-operands expr memo)))
+      (when (and (listp found) (= (length found) n))
+        (let* ((pairs (loop for o in found for i from 0 collect (cons o (perm-opaque-name i))))
+               (e (perm-opaque-form expr pairs memo))
+               (ops (mapcar #'cdr pairs)))
+          (catch 'not-lanes
+            (let ((*lane-field-memo* (make-hash-table :test 'eq)) (map nil)
+                  ;; an operand's bits from its width up are 0 (a quadword shifted right)
+                  (us (mapcar (lambda (p) (uwidth (car p))) pairs)))
+              (dotimes (k 16)
+                (let* ((b (perm-byte (simp (lane-field e (* 8 k) 8 ops nil)) (mapcar #'cons ops us)))
+                       (i (and (consp b) (eq (car b) 'bit-field) (position (second b) ops))))
+                  (cond ((eql b 0) (push nil map))
+                        ((and i (integerp (third b)) (eql (fourth b) 8) (= (mod (third b) 8) 0))
+                         (let ((u (nth i us)))
+                           (cond ((and u (>= (third b) u)) (push nil map))
+                                 ((< (third b) 128) (push (cons i (floor (third b) 8)) map))
+                                 (t (throw 'not-lanes nil)))))
+                        (t (throw 'not-lanes nil)))))
+              (values (nreverse map) (mapcar #'car pairs))))))))
 
   (defun perm-goal (expr)
     "-> the 16 source bytes of EXPR (byte k from byte j of the one operand: j, or nil for a byte 0) and that
@@ -650,26 +705,27 @@
     "-> cost and plan of EXPR, a byte gather of one value by a map known at translation (or by a count in a
      register), as a gather form of TILES on that value; nil otherwise"
     (when (and (eq kind :v128) (consp expr) (member (car expr) '(bswap dpb logior ash ldb bit-field rotl wrap)))
-      (multiple-value-bind (map operand) (perm-goal expr)
-        ;; a map that depends on a count known at translation: one per value
-        ;; (the whole expression reads as one opaque operand otherwise)
-        (let ((n (perm-static-count expr)))
-          (when n
+      (let ((*perm-opaque-memo* (perm-opaque-memo memo)))
+        (multiple-value-bind (map operand) (perm-goal expr)
+          ;; a map that depends on a count known at translation: one per value
+          ;; (the whole expression reads as one opaque operand otherwise)
+          (let ((n (perm-static-count expr)))
+            (when n
+              (setq map nil operand nil)
+              (multiple-value-bind (maps o) (perm-maps-by-count expr n)
+                (when maps
+                  (return-from perm-cover (perm-static-plan tiles maps n o leaves memo))))))
+          ;; a count in a register in 0..31 (a rotate or a shift by bytes)
+          (when (and (or (null map) (equal map *perm-identity*)) (perm-dynamic-count expr))
             (setq map nil operand nil)
-            (multiple-value-bind (maps o) (perm-maps-by-count expr n)
-              (when maps
-                (return-from perm-cover (perm-static-plan tiles maps n o leaves memo))))))
-        ;; a count in a register in 0..31 (a rotate or a shift by bytes)
-        (when (and (or (null map) (equal map *perm-identity*)) (perm-dynamic-count expr))
-          (setq map nil operand nil)
-          (let ((n (perm-dynamic-count expr)))
-            (multiple-value-bind (maps o) (perm-maps-by-count expr n)
-              (when maps
-                (return-from perm-cover (perm-dynamic-plan tiles maps n o leaves memo))))))
-        (when (and map (not (equal map *perm-identity*)))
-          (multiple-value-bind (oc oplan) (cover operand :v128 leaves memo)
-            (when oc
-              (perm-best-one tiles map oplan oc (perm-cover-operand (list operand) leaves memo))))))))
+            (let ((n (perm-dynamic-count expr)))
+              (multiple-value-bind (maps o) (perm-maps-by-count expr n)
+                (when maps
+                  (return-from perm-cover (perm-dynamic-plan tiles maps n o leaves memo))))))
+          (when (and map (not (equal map *perm-identity*)))
+            (multiple-value-bind (oc oplan) (cover operand :v128 leaves memo)
+              (when oc
+                (perm-best-one tiles map oplan oc (perm-cover-operand (list operand) leaves memo)))))))))
 
   (defvar *perm-split* nil "true while the halves of a two-value gather are covered (no split again)")
 
@@ -677,7 +733,7 @@
     "-> cost and plan of EXPR, a byte gather of two values by a known map (PERM-GOAL2), as the logior of each
      value's own gather (the other's bytes 0); nil otherwise"
     (unless *perm-split*
-      (multiple-value-bind (map ops) (perm-goal2 expr)
+      (multiple-value-bind (map ops) (let ((*perm-opaque-memo* (perm-opaque-memo memo))) (perm-goal2 expr))
         (when (and map (some (lambda (m) (and m (= (car m) 0))) map) (some (lambda (m) (and m (= (car m) 1))) map))
           (flet ((half (i)
                    (cons 'logior (loop for m in map for k from 0
