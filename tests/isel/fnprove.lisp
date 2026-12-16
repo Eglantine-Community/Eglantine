@@ -10,7 +10,10 @@
 ;;;; Memory: x19 and x20 saved with STP below the stack pointer and loaded back with LDP are kept (each load
 ;;;; takes its store's value), the two stores in the function's :frame 16; with no :frame they are stores the
 ;;;; meaning lacks (refuted); a load at a store's address takes its value, one 8 bytes past it the memory as
-;;;; it was; a 4-byte load inside the 8-byte store is refused. Branches: a CBZ is two paths, refuted against
+;;;; it was; a 4-byte load inside the 8-byte store is refused. The two saves in the frame and one store the
+;;;; caller sees, declared, are proved where the store is apart from the frame (:assume); with no :assume
+;;;; the store may hit a save, and the load back is refused; a store of 8 bytes at 2^39 - 4 and a load at 0 are not apart in the
+;;;; 39-bit address view (the store wraps onto 0 .. 3), so the load is refused. Branches: a CBZ is two paths, refuted against
 ;;;; "a + 1" (x0 = 0) and proved against what it does. Loops, by induction on the passes: a byte fill behind its
 ;;;; CBZ guard, n passes exactly (:passes, so it ends), and a string's length are proved; the fill declared
 ;;;; to run n + 1 passes is refuted (its exit is at pass n - 1), one whose :passes names k is refused (N
@@ -57,6 +60,17 @@
      (:args (a b) :frame 16 :results ((wrap 64 (+ a (+ b a))))))
     ("save with no :frame" (#xa9bf53f3 #xaa0003f3 #x8b130034 #x8b140260 #xa8c153f3 #xd65f03c0)
      (:args (a b) :results ((wrap 64 (+ a (+ b a))))))
+    ("saveput: stp x19, x20, [sp, #-16]!; str x0, [x1]; ldp x19, x20, [sp], #16; ret"
+     (#xa9bf53f3 #xf9000020 #xa8c153f3 #xd65f03c0)
+     (:args (a b) :frame 16 :results () :stores ((64 ,(fpa 'b) a))
+      ;; b's 8 bytes apart from the 16 of the frame, in the 39-bit view
+      :assume ((>= (wrap 39 (- b (wrap 64 (+ (:reg 31) -16)))) 16)
+               (<= (wrap 39 (- b (wrap 64 (+ (:reg 31) -16)))) ,(- (ash 1 39) 8)))))
+    ("saveput with no :assume (b may point into the frame)" (#xa9bf53f3 #xf9000020 #xa8c153f3 #xd65f03c0)
+     (:args (a b) :frame 16 :results () :stores ((64 ,(fpa 'b) a))))
+    ("wrap39: 8 bytes stored at 2^39 - 4, 8 read at 0 (in the 39-bit view the store wraps onto 0 .. 3)"
+     (#xd29fff83 #xf2bfffe3 #xf2c00fe3 #xf9000061 #xd2800004 #xf9400080 #xd65f03c0)
+     (:args (a v) :results ((wmem-read 64 0)) :stores ((64 ,(- (ash 1 39) 4) v))))
     ("fwd: str x1, [x0]; ldr x0, [x0]; ret" (#xf9000001 #xf9400000 #xd65f03c0)
      (:args (p v) :results (v) :stores ((64 ,(fpa 'p) v))))
     ("apart: str x1, [x0]; ldr x0, [x0, #8]; ret" (#xf9000001 #xf9400400 #xd65f03c0)
