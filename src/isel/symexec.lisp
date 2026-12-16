@@ -24,7 +24,14 @@
 ;;;;    struct's readers) are values, not effects;
 ;;;;  - CL macros (when, cond, case, and, or ...) are expanded as they come;
 ;;;;  - a DOTIMES whose count names a field (not a constant) with a small
-;;;;    bound, is unrolled: the body for each pass k, under count > k;
+;;;;    bound, is unrolled: the body for each pass k, under count > k; one
+;;;;    of a constant count too, when no test in its body reads the pass
+;;;;    (A64's LD1-LD4 and ST1-ST4: their registers and structure elements,
+;;;;    straight-line work), while a loop that chooses by the pass (the
+;;;;    PowerPC's eight CR fields, a register list's bits) stays unsupported;
+;;;;  - a register's index, (:rf F idx), is read in its simplest form
+;;;;    (SIMP) where it is built of fields and constants alone, so that one
+;;;;    register is one place whichever sum of an unrolled pass names it;
 ;;;;  - a block is its body while no return-from in it is reached, (the
 ;;;;    type x) is x; any other special operator (loops, a return-from
 ;;;;    reached, flet ...) makes the whole program unsupported: every write
@@ -51,6 +58,34 @@
      one whole write of F (SX-FOLD-REGISTERS)")
 
   (defconstant +sx-unroll+ 16 "the most passes of a DOTIMES that SYMEXEC unrolls")
+
+  (defun sx-tests-var-p (forms var)
+    "does a test in FORMS (a loop's body) read the variable VAR: an IF's, WHEN's or UNLESS's test, a COND
+     clause's, a CASE's key, an AND's or OR's operand (each but the last is a test)? A form met again in a
+     DAG is not walked again"
+    (let ((seen (make-hash-table :test 'eq)))
+      (labels ((reads-p (x)
+                 (cond ((eq x var) t)
+                       ((atom x) nil)
+                       ((eq (car x) 'quote) nil)
+                       (t (some #'reads-p x))))
+               (walk (x)
+                 (cond ((atom x) nil)
+                       ((eq (car x) 'quote) nil)
+                       ((gethash x seen) nil)
+                       (t (setf (gethash x seen) t)
+                          (or (and (member (car x) '(if when unless case ecase ccase typecase etypecase))
+                                   (consp (cdr x)) (reads-p (second x)))
+                              (and (eq (car x) 'cond)
+                                   (some (lambda (c) (and (consp c) (reads-p (car c)))) (cdr x)))
+                              (and (member (car x) '(and or)) (some #'reads-p (butlast (cdr x))))
+                              (some #'walk (if (listp (cdr x)) (cdr x) nil)))))))
+        (some #'walk forms))))
+
+  (defun sx-index (v)
+    "V, the index of a register (:rf F V) or a field's lane, in its simplest form where it is built of fields
+     and constants alone (PLAIN-CALLS-P): an unrolled pass's (+ rt (* 0 1) 0) and (+ rt 0) are one index"
+    (if (and (consp v) (not (eq (car v) 'quote)) (plain-calls-p v)) (simp v) v))
 
   (defun cell (env var) (cdr (assoc var env)))
 
@@ -148,6 +183,44 @@
   (defvar *static-path* nil
     "the static tests (or their negations) on the way to the form symexec
      runs, innermost first")
+
+  (defun sx-own-store-p (w base)
+    "does a branch whose writes are W (BASE the writes before the test) store to memory, a write of its own?"
+    (some (lambda (p) (and (consp (car p)) (eq (caar p) :effect) (member (second (car p)) '(mem-write wmem-write smem-write))))
+          (sx-writes-after w base)))
+
+  (defun sx-static-dead-p (tests)
+    "do no values of the fields that TESTS (static tests, each to hold) read, each within its width
+     (*FIELD-WIDTHS*; not the values *ASSUME* gives them, which a variant's guards widen), make them all hold?
+     Nil when they read anything else or more than 8 bits of fields: a CASE on a 2-bit size that lists its
+     four values has a fifth way that no size takes"
+    (let* ((fields (remove-if-not (lambda (f) (static-mentions-p tests (car f))) *field-widths*))
+           (bits (reduce #'+ fields :key #'cdr)))
+      (and fields (integerp bits) (<= bits 8)
+           (let ((vars (mapcar #'car fields)))
+             (dotimes (k (ash 1 bits) t)
+               (let* ((pos 0)
+                      (alist (mapcar (lambda (f) (prog1 (cons (car f) (ldb (byte (cdr f) pos) k)) (incf pos (cdr f))))
+                                     fields))
+                      (xs (sublis alist tests)))
+                 (unless (and (not (static-mentions-any-p xs vars)) (every #'sx-constant-test-p xs))
+                   (return nil))
+                 (when (every (lambda (x) (eval x)) xs)
+                   (return nil))))))))
+
+  (defun sx-constant-test-p (x)
+    "is X a test of constants alone: numbers, quoted data, T and NIL, under ordinary functions (PLAIN-CALLS-P's)
+     and IF, AND, OR, NOT (a CASE's or an AND's expansion)?"
+    (cond ((member x '(t nil)) t)
+          ((atom x) (not (symbolp x)))
+          ((eq (car x) 'quote) t)
+          ((member (car x) '(if and or not)) (every #'sx-constant-test-p (cdr x)))
+          (t (and (plain-calls-p (cons (car x) (mapcar (lambda (y) (declare (ignore y)) 0) (cdr x))))
+                  (every #'sx-constant-test-p (cdr x))))))
+
+  (defun static-mentions-any-p (x names)
+    "does X name one of NAMES out of a quote?"
+    (some (lambda (n) (static-mentions-p x n)) names))
 
   (defun path-guard (path guard)
     "GUARD, taken for granted where the static tests PATH hold: it holds,
@@ -384,9 +457,10 @@
                                      ((consp place)
                                       (list :place (cons (car place)
                                                          (loop for a in (cdr place) for k from 0
-                                                               collect (if (state-name-arg-p place k)
-                                                                           a
-                                                                           (sx-primary (sx a env w)))))))
+                                                               collect (cond ((state-name-arg-p place k) a)
+                                                                             ((member (car place) '(:rf :flag))
+                                                                              (sx-index (sx-primary (sx a env w))))
+                                                                             (t (sx-primary (sx a env w))))))))
                                      (t (list :place (sx-primary (sx place env w)))))))
                     (push (cons where v) w)))
          (values v w)))
@@ -421,6 +495,14 @@
                     ;; becomes a guard
                     (when static
                       (let ((ea (lone-effect-p wa wb w1)) (eb (lone-effect-p wb wa w1)))
+                        ;; a branch with a store of its own, beside one that no value of the fields
+                        ;; takes (a CASE on a 2-bit size listing its four values: the fifth way does
+                        ;; nothing): the store's branch is the instruction, not left out for the other
+                        (cond ((and ea (sx-own-store-p wa w1) (sx-static-dead-p (cons `(not ,tv) path)))
+                               (restore env after-a)
+                               (return-from sx (values a wa)))
+                              ((and eb (sx-own-store-p wb w1) (sx-static-dead-p (cons tv path)))
+                               (return-from sx (values b wb))))
                         ;; both branches have an effect of their own (a store beside a raise: A64's
                         ;; STR (SIMD&FP) by its size): the branch whose own effects only raise ends
                         ;; the instruction, and is the one left out
@@ -560,10 +642,12 @@
                          n
                          (multiple-value-bind (lo hi) (const-range n) (and lo hi (>= lo 0) hi))))
                  (body (remove-if #'declare-form-p (cddr form))))
-             ;; a constant count in the source (the PPC's eight CR fields) is not unrolled: its
-             ;; loops stay as they were (not modelled), until their plans are proved with the
-             ;; values they leave undefined
-             (when (or (null hi) (> hi +sx-unroll+) (not (free-symbols-p (list nil count))))
+             ;; a constant count in the source is unrolled when no test in the body reads the pass
+             ;; (SX-TESTS-VAR-P: A64's structure loads and stores, straight-line work); one that
+             ;; chooses by the pass (the PPC's eight CR fields, which leave values undefined) stays
+             ;; unsupported, as it is not modelled
+             (when (or (null hi) (> hi +sx-unroll+)
+                       (and (not (free-symbols-p (list nil count))) (sx-tests-var-p body var)))
                (throw 'unsupported :unsupported))
              (sx `(progn ,@(loop for k below hi
                                  collect (if (integerp n)
@@ -609,7 +693,9 @@
          (dolist (a (cdr form))
            (if (state-name-arg-p form k)
                (push a args)
-               (multiple-value-bind (v w2) (sx a env w) (setq w w2) (push (sx-primary v) args)))
+               (multiple-value-bind (v w2) (sx a env w)
+                 (setq w w2)
+                 (push (if (member (car form) '(:rf :flag)) (sx-index (sx-primary v)) (sx-primary v)) args)))
            (setq k (+ k 1)))
          (let ((call (sx-simp-call (cons (car form) (nreverse args)))))
            ;; a read of a place written before reads what was written
@@ -962,12 +1048,27 @@
     "the writes after two branches: a place written differently is (if TEST a
      b); one written by one branch only keeps its old value in the other
      (the place itself: (:reg r), or the place form); a variable written by
-     one branch only, or an effect done by one only, is :unknown"
+     one branch only, or an effect done by one only, is :unknown. A store
+     each branch does the same number of times (A64's STP: two stores of a
+     size its opc chooses; STR (SIMD&FP): one of the size its size field
+     chooses) is that many stores in their order, the k-th of one branch
+     chosen with the k-th of the other"
     (let ((out base) (done nil))
       (dolist (p (append wa wb))
         (unless (or (member p base :test #'eq) (member (car p) done :test #'equal))
           (push (car p) done)
-          (let ((a (assoc (car p) wa :test #'equal)) (b (assoc (car p) wb :test #'equal)))
+          (let* ((a (assoc (car p) wa :test #'equal)) (b (assoc (car p) wb :test #'equal))
+                 ;; an effect's own occurrences in each branch, the oldest first
+                 (many (and (consp (car p)) (eq (caar p) :effect)
+                            (member (second (car p)) '(mem-write wmem-write smem-write))
+                            (flet ((own (w) (reverse (remove-if-not (lambda (q) (equal (car q) (car p)))
+                                                                    (sx-writes-after w base)))))
+                              (let ((sa (own wa)) (sb (own wb)))
+                                (and sa (= (length sa) (length sb)) (cons sa sb)))))))
+            (if many
+                (loop for x in (car many) for y in (cdr many)
+                      do (push (cons (car p) (if (equal (cdr x) (cdr y)) (cdr x) (sx-choose test (cdr x) (cdr y))))
+                               out))
             (push (cons (car p)
                         (cond ((and a b (equal (cdr a) (cdr b))) (cdr a))
                               ((and (consp (car p)) (eq (caar p) :effect)
@@ -982,7 +1083,7 @@
                                (let ((old (second (car p))))
                                  (if a (sx-choose test (cdr a) old) (sx-choose test old (cdr b)))))
                               (t :unknown)))
-                  out))))
+                  out)))))
       out))
 
   ;; ---- trap conditions, for every ISA (docs/norm.md, topic 3) -------------------
