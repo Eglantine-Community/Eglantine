@@ -74,8 +74,8 @@
 ;; population count of an n-bit value
 (defmacro popcnt (n x) `(logcount (ldb (byte ,n 0) ,x)))
 
-;; a mask of n ones at bit pos
-(defmacro ones (n &optional (pos 0)) `(ash (1- (ash 1 ,n)) ,pos))
+;; a mask of n ones at bit pos, no step wider than the mask (ctil computes 1023 bits at most)
+(defmacro ones (n &optional (pos 0)) `(ash (lognot (ash -1 ,n)) ,pos))
 
 ;; carry out of an n-bit addition a + b + cin
 (defmacro carry-out (n a b &optional (cin 0))
