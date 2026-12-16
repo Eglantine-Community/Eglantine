@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -240,11 +241,17 @@ try
                                 "Graphics path to Emulated GPU to use them)",
                                 fmt::join(gaps, "; "));
                 }
-                if (Settings::GetCurrentProgramID() == Settings::MarioKartWorldProgramId &&
-                    !present_manager.UsesPresentThread()) {
+                // Present on the Vulkan presentation worker for every game: presenting on the
+                // replay thread blocked it in vkQueuePresentKHR (Zelda OoT: ~22 % of its time,
+                // ~25 fps in Kokiri Forest). First enabled for Mario Kart World only.
+                // EDEN_NX2_NVN_PRESENT_WORKER=0 keeps the setting's choice.
+                const char* worker = std::getenv("EDEN_NX2_NVN_PRESENT_WORKER");
+                const bool want_worker = worker == nullptr || worker[0] != '0' ||
+                                         Settings::GetCurrentProgramID() ==
+                                             Settings::MarioKartWorldProgramId;
+                if (want_worker && !present_manager.UsesPresentThread()) {
                     present_manager.EnablePresentThread();
-                    LOG_INFO(Render_Vulkan,
-                             "[nvn] Mario Kart World: using the Vulkan presentation worker");
+                    LOG_INFO(Render_Vulkan, "[nvn] using the Vulkan presentation worker");
                 }
             } catch (const std::exception& exception) {
                 nvn_context.reset();

@@ -7,6 +7,8 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
+#include <chrono>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -147,6 +149,24 @@ void DynarmicCallbacks64::InstructionCacheOperationRaised(Dynarmic::A64::Instruc
     m_parent.m_jit->HaltExecution(Dynarmic::HaltReason::CacheInvalidation);
 }
 
+namespace {
+// A jump to a null pointer while the game starts up (MKW, rarely: a heap allocation it made at
+// boot came back empty). The yuzu_cmd supervisor (EDEN_NX2_CHILD=1) starts the game again when
+// this process exits with code 75. Later crashes are left to the usual handling.
+const auto process_start = std::chrono::steady_clock::now();
+void RequestEarlyCrashRestart(u64 pc) {
+    const char* child = std::getenv("EDEN_NX2_CHILD");
+    if (child == nullptr || child[0] != '1' || pc >= 0x10000 ||
+        std::chrono::steady_clock::now() - process_start > std::chrono::seconds{60}) {
+        return;
+    }
+    LOG_CRITICAL(Core_ARM, "[nx2] null jump during start-up: exiting with code 75 for a restart");
+    std::this_thread::sleep_for(std::chrono::milliseconds{300});
+    Common::Log::Stop();
+    std::_Exit(75);
+}
+} // namespace
+
 void DynarmicCallbacks64::ExceptionRaised(u64 pc, Dynarmic::A64::Exception exception) {
     switch (exception) {
     case Dynarmic::A64::Exception::WaitForInterrupt:
@@ -158,6 +178,7 @@ void DynarmicCallbacks64::ExceptionRaised(u64 pc, Dynarmic::A64::Exception excep
         return;
     case Dynarmic::A64::Exception::NoExecuteFault:
         LOG_CRITICAL(Core_ARM, "Cannot execute instruction at unmapped address {:#016x}", pc);
+        RequestEarlyCrashRestart(pc);
         ReturnException(pc, PrefetchAbort);
         return;
     default:

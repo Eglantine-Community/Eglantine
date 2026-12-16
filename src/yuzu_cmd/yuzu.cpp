@@ -619,7 +619,95 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
+// Like the Qt frontend (yuzu/main.cpp LoadNx2Switches), read the NX2 switches
+// from nx2_switches.txt ("NAME=VALUE" lines, '#' comments) in the user folder (portable: <exe>\user).
+// A variable already set in the real environment wins.
+static void LoadNx2SwitchFile() {
+    std::ifstream file{Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir) / "nx2_switches.txt"};
+    std::string line;
+    while (file && std::getline(file, line)) {
+        constexpr const char* blank = " \t\r";
+        line.erase(0, line.find_first_not_of(blank));
+        line.erase(line.find_last_not_of(blank) + 1);
+        const auto eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) {
+            continue;
+        }
+        std::string name = line.substr(0, eq);
+        std::string value = line.substr(eq + 1);
+        name.erase(name.find_last_not_of(blank) + 1);
+        value.erase(0, value.find_first_not_of(blank));
+        if (name.empty() || std::getenv(name.c_str()) != nullptr) {
+            continue;
+        }
+#ifdef _WIN32
+        _putenv_s(name.c_str(), value.c_str());
+#else
+        setenv(name.c_str(), value.c_str(), 1);
+#endif
+    }
+}
+
+#ifdef _WIN32
+// Supervisor: run the emulator as a child process and start it again (at most 3 times) when it
+// exits with code 75, the code a null jump during the game's start-up uses (see
+// arm_dynarmic_64.cpp). The supervisor itself never emulates; it returns the child's exit code.
+// EDEN_NX2_RESTART=0 turns it off.
+static void SuperviseEarlyCrashes() {
+    const char* child = std::getenv("EDEN_NX2_CHILD");
+    const char* off = std::getenv("EDEN_NX2_RESTART");
+    if ((child != nullptr && child[0] == '1') || (off != nullptr && off[0] == '0')) {
+        return;
+    }
+    SetEnvironmentVariableW(L"EDEN_NX2_CHILD", L"1");
+    std::wstring command_line = GetCommandLineW();
+    DWORD exit_code = 1;
+    // The child goes when the supervisor goes (closed by a launcher, killed by a timeout).
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job != nullptr) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        SetEnvironmentVariableW(L"EDEN_NX2_ATTEMPT", std::to_wstring(attempt).c_str());
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        std::vector<wchar_t> buffer(command_line.begin(), command_line.end());
+        buffer.push_back(L'\0');
+        if (!CreateProcessW(nullptr, buffer.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr,
+                            &startup, &process)) {
+            SetEnvironmentVariableW(L"EDEN_NX2_CHILD", nullptr);
+            return; // run in this process as before
+        }
+        if (job != nullptr) {
+            AssignProcessToJobObject(job, process.hProcess);
+        }
+        ResumeThread(process.hThread);
+        WaitForSingleObject(process.hProcess, INFINITE);
+        GetExitCodeProcess(process.hProcess, &exit_code);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        if (exit_code != 75) {
+            break;
+        }
+        // Keep the log of the failed start next to the new one.
+        std::error_code ec;
+        const auto log_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir);
+        std::filesystem::copy_file(log_dir / "eden_log.txt",
+                                   log_dir / ("eden_log.restart" + std::to_string(attempt + 1) + ".txt"),
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+    }
+    ExitProcess(exit_code);
+}
+#endif
+
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+#ifdef _WIN32
+    SuperviseEarlyCrashes();
+#endif
+    LoadNx2SwitchFile();
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif

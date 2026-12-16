@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/srw_shared_mutex.h"
 #include "common/boot_counter.h"
 #include "common/container/unordered_map.h"
 #include "common/logging.h"
@@ -114,6 +115,8 @@ public:
     }
 
     T* Allocate() {
+        // Construct outside the slab mutex: guest cores make and drop objects concurrently.
+        std::unique_ptr<T> fresh{new T};
         std::lock_guard lock{mutex};
         u32 index;
         if (!free_slots.empty()) {
@@ -133,7 +136,7 @@ public:
             chunks[chunk_index].store(chunk, std::memory_order_release);
         }
         Slot& slot = chunk->slots[index % CHUNK_SLOTS];
-        T* object = new T;
+        T* object = fresh.release();
         object->serial = MakeSerial(kind, slot.generation.load(), index);
         slot.object.store(object, std::memory_order_release);
         return object;
@@ -172,8 +175,22 @@ public:
     }
 
     void Free(u64 serial) {
-        std::lock_guard lifetime{live_locks[serial % live_locks.size()]};
-        std::lock_guard lock{mutex};
+        // The oldest graveyard half is deleted after the locks are released: deleting thousands
+        // of objects under the slab mutex stalled every core making or dropping one (Zelda OoT
+        // drops thousands of buffers per frame).
+        std::vector<T*> expired;
+        {
+            std::lock_guard lifetime{live_locks[serial % live_locks.size()]};
+            std::lock_guard lock{mutex};
+            FreeLocked(serial, expired);
+        }
+        for (T* object : expired) {
+            delete object;
+        }
+    }
+
+private:
+    void FreeLocked(u64 serial, std::vector<T*>& expired) {
         const u32 index = static_cast<u32>(serial);
         const u32 chunk_index = index / CHUNK_SLOTS;
         if (SerialKind(serial) != kind || chunk_index >= MAX_CHUNKS) {
@@ -201,15 +218,12 @@ public:
         graveyard.push_back(object);
         if (graveyard.size() > GRAVEYARD_LIMIT) {
             const size_t half = graveyard.size() / 2;
-            for (size_t i = 0; i < half; ++i) {
-                delete graveyard[i];
-            }
+            expired.assign(graveyard.begin(), graveyard.begin() + half);
             graveyard.erase(graveyard.begin(), graveyard.begin() + half);
         }
         free_slots.push_back(index);
     }
 
-private:
     static constexpr u32 CHUNK_SLOTS = 1024;
     static constexpr u32 MAX_CHUNKS = 4096;
 
@@ -534,7 +548,13 @@ struct Recorder::Impl {
     };
     static constexpr u64 BUFFER_SPAN_CHUNK_SHIFT = 20; // 1 MiB buckets
     static constexpr u64 BUFFER_SPAN_LARGE_LIMIT = u64{16} << 20;
-    std::shared_mutex buffer_spans_mutex;
+    // Small buffers go in 4 KiB buckets: games that make and drop thousands of small buffers in
+    // the same MiB each frame (Zelda OoT) kept 1 MiB buckets thousands long, and every
+    // finalize scanned one under the exclusive lock while the other guest cores waited.
+    static constexpr u64 BUFFER_SPAN_FINE_SHIFT = 12;
+    static constexpr u64 BUFFER_SPAN_FINE_LIMIT = u64{4} << 10;
+    Common::SharedMutex buffer_spans_mutex;
+    std::unordered_map<u64, std::vector<BufferSpan>> buffer_span_fine;
     std::unordered_map<u64, std::vector<BufferSpan>> buffer_span_chunks;
     std::vector<BufferSpan> buffer_spans_large;
     /// Bytes from `address` to the end of the largest live buffer object that holds it, saturated

@@ -2033,10 +2033,13 @@ bool Recorder::BufferInitialize(u64 buffer_va, u64 memory_pool_va, u64 offset, u
         if (size > Impl::BUFFER_SPAN_LARGE_LIMIT) {
             impl->buffer_spans_large.push_back({begin, end, buffer->serial});
         } else {
-            const u64 first_chunk = begin >> Impl::BUFFER_SPAN_CHUNK_SHIFT;
-            const u64 last_chunk = (end - 1) >> Impl::BUFFER_SPAN_CHUNK_SHIFT;
+            const bool fine = size <= Impl::BUFFER_SPAN_FINE_LIMIT;
+            const u64 shift = fine ? Impl::BUFFER_SPAN_FINE_SHIFT : Impl::BUFFER_SPAN_CHUNK_SHIFT;
+            auto& buckets = fine ? impl->buffer_span_fine : impl->buffer_span_chunks;
+            const u64 first_chunk = begin >> shift;
+            const u64 last_chunk = (end - 1) >> shift;
             for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-                impl->buffer_span_chunks[chunk].push_back({begin, end, buffer->serial});
+                buckets[chunk].push_back({begin, end, buffer->serial});
             }
         }
     }
@@ -2062,16 +2065,20 @@ void Recorder::BufferFinalize(u64 buffer_va) {
             if (end - begin > Impl::BUFFER_SPAN_LARGE_LIMIT) {
                 erase_serial(impl->buffer_spans_large);
             } else {
-                const u64 first_chunk = begin >> Impl::BUFFER_SPAN_CHUNK_SHIFT;
-                const u64 last_chunk = (end - 1) >> Impl::BUFFER_SPAN_CHUNK_SHIFT;
+                const bool fine = end - begin <= Impl::BUFFER_SPAN_FINE_LIMIT;
+                const u64 shift =
+                    fine ? Impl::BUFFER_SPAN_FINE_SHIFT : Impl::BUFFER_SPAN_CHUNK_SHIFT;
+                auto& buckets = fine ? impl->buffer_span_fine : impl->buffer_span_chunks;
+                const u64 first_chunk = begin >> shift;
+                const u64 last_chunk = (end - 1) >> shift;
                 for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-                    const auto it = impl->buffer_span_chunks.find(chunk);
-                    if (it == impl->buffer_span_chunks.end()) {
+                    const auto it = buckets.find(chunk);
+                    if (it == buckets.end()) {
                         continue;
                     }
                     erase_serial(it->second);
                     if (it->second.empty()) {
-                        impl->buffer_span_chunks.erase(it);
+                        buckets.erase(it);
                     }
                 }
             }
@@ -2083,6 +2090,14 @@ void Recorder::BufferFinalize(u64 buffer_va) {
 u32 Recorder::Impl::BufferBytesFrom(u64 address) {
     const std::shared_lock lock{buffer_spans_mutex};
     u64 end = 0;
+    if (const auto it = buffer_span_fine.find(address >> BUFFER_SPAN_FINE_SHIFT);
+        it != buffer_span_fine.end()) {
+        for (const BufferSpan& span : it->second) {
+            if (span.begin <= address && address < span.end) {
+                end = (std::max)(end, span.end);
+            }
+        }
+    }
     if (const auto it = buffer_span_chunks.find(address >> BUFFER_SPAN_CHUNK_SHIFT);
         it != buffer_span_chunks.end()) {
         for (const BufferSpan& span : it->second) {

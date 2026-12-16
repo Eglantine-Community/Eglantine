@@ -718,10 +718,10 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
         return;
     }
     s.standin_class = channels;
-    SetStandin(s, SmartStandinFor(channels,
+    SetStandin(s, SmartFilterFor(s, SmartStandinFor(channels,
                                   VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format) ||
                                       s.standin_srgb_view,
-                                  smart_bc));
+                                  smart_bc)));
 }
 
 void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {
@@ -2291,9 +2291,17 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
         storage.trim_checked_gen = gen;
         return false;
     };
-    // Keep transient targets reused every frame unless the cache itself needs room.
+    // Keep transient targets reused every frame. Above the cache budget alone they stay too:
+    // games alias one memory range between several targets each frame (MKW), so evicting the
+    // "superseded" one only recreates it next frame and the cache thrashes. Only real device
+    // pressure (plan.pressure) lets the trim take them. EDEN_NX2_NVN_KEEP_HOT=0: old behaviour.
+    static const bool keep_hot_over_budget = [] {
+        const char* v = std::getenv("EDEN_NX2_NVN_KEEP_HOT");
+        return v == nullptr || v[0] != '0';
+    }();
     const auto kept_recently_used = [&](const Storage& storage) {
-        return storage_cache_bytes <= budget_target &&
+        return (storage_cache_bytes <= budget_target ||
+                (keep_hot_over_budget && !plan.pressure)) &&
                presents >= storage.last_used_present &&
                presents - storage.last_used_present < PRESSURE_KEEP_PRESENTS;
     };
