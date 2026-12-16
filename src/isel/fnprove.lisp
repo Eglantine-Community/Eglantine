@@ -70,8 +70,12 @@
 ;;;; from pass to pass, and :at must name it). After the loop the path goes on
 ;;;; from B's next word with each REG at E(K + 1), K now the last pass, X(K)
 ;;;; one of its conditions; the meaning's results may name K. A loop that
-;;;; both reads and stores memory is refused: each pass's reads would have to
-;;;; be apart from the earlier passes' stores (not yet).
+;;;; both reads and stores memory must give :passes N: each read of a pass
+;;;; (of the memory as the loop found it, past its own pass's stores, which
+;;;; FN-RESOLVE took) is proved apart from each store of every earlier pass,
+;;;; a second pass variable K' with K' < K < N (rows "loop read I apart from
+;;;; an earlier pass's store J"). A copy's meaning then assumes its two
+;;;; ranges apart in the address view (:assume).
 ;;;;
 ;;;; Termination. These rows prove partial correctness: where the loop ends,
 ;;;; it ends as the meaning says, but a loop that never ends is not refuted
@@ -454,6 +458,16 @@
                                                      pc (+ org (* bytes (car back))) (+ org (* bytes (cdr back))))))))))
       (if back (values (car back) (cdr back) delayed) (values nil nil nil))))
 
+  (defun fn-reads (x)
+    "the reads of memory in X, each once"
+    (let ((out nil))
+      (labels ((walk (x) (cond ((atom x))
+                               ((eq (car x) 'quote))
+                               ((fn-mem-read-p x) (pushnew x out :test #'equal) (walk (cdr x)))
+                               (t (walk (car x)) (walk (cdr x))))))
+        (walk x))
+      (reverse out)))
+
   (defun fn-tree-has (x leaf)
     (cond ((equal x leaf) t) ((atom x) nil) (t (or (fn-tree-has (car x) leaf) (fn-tree-has (cdr x) leaf)))))
 
@@ -562,9 +576,29 @@
                                (return-from fn-walk
                                  (values nil (format nil "~S carries a value from one pass to the next; the loop's :at does not name it"
                                                      (if (integerp (car c)) (list :reg (car c)) (car c))))))))
-                         (when (and st2 (some #'fn-reads-memory-p (append (mapcar #'cdr r2) (mapcar #'cdr o2) st2 (list cont))))
-                           (return-from fn-walk
-                             (values nil "a loop that reads and stores memory (each pass's reads apart from the earlier passes' stores): not yet")))
+                         ;; a loop that reads and stores: each pass's reads (of the memory as the loop found it, those
+                         ;; its own pass did not store) apart from every earlier pass's stores, K' < K < N
+                         (let ((reads (fn-reads (append (mapcar #'cdr r2) (mapcar #'cdr o2) st2 (list cont)
+                                                        (mapcar #'second traps)))))
+                           (when (and st2 reads)
+                             (let ((nn (getf loop-spec :passes)) (pass2 (list :slot 'fn-pass2)))
+                               (when (or (null nn) (fn-tree-has nn (getf loop-spec :pass)))
+                                 (return-from fn-walk
+                                   (values nil "a loop that reads and stores memory needs :passes N over the arguments (each pass's reads kept apart from the earlier passes' stores, K' < K < N)")))
+                               (setq nn (sublis env nn))
+                               (loop for r in reads for i from 0
+                                     do (loop for st in st2 for j from 0
+                                              do (let* ((bits (if (string= (symbol-name (car r)) "WMEM-READ") 64 32))
+                                                        (test (fn-apart-test (third r) (floor (second r) 8)
+                                                                             (fn-addr-view (third r) bits)
+                                                                             (subst pass2 pass (second st) :test #'equal)
+                                                                             (floor (first st) 8) (sixth st))))
+                                                   (push (list (format nil "loop read ~D apart from an earlier pass's store ~D" i j)
+                                                               (if test
+                                                                   (prove (list 'b2i test) 1
+                                                                          (append conds (list (list '< pass2 pass) (list '< pass nn))))
+                                                                   (list :refuted "the read's and the store's address views differ")))
+                                                         rows)))))))
                          (dolist (a at)
                            (push (list (format nil "loop step ~(~A~)" (cdr (assoc (car a) names)))
                                        (prove (or (cdr (assoc (car a) r2)) (list :reg (car a))) (at-k (cdr a) k1) conds))

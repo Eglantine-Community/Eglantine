@@ -19,8 +19,10 @@
 ;;;; to run n + 1 passes is refuted (its exit is at pass n - 1), one whose :passes names k is refused (N
 ;;;; depends on the arguments alone), and the fill declared to stop one pass
 ;;;; late (the pass where the code leaves and the meaning goes on); the fill whose :at leaves out the count x2 (carried from
-;;;; pass to pass), a read after the fill's loop, and a byte copy, which reads and stores in its loop, are
-;;;; refused. Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
+;;;; pass to pass), a read after the fill's loop, and a byte copy (reads and stores in its loop) with no
+;;;; :passes are refused. The byte copy with :passes n, its two ranges apart in the 39-bit view (:assume), is
+;;;; proved: each pass's read apart from every earlier pass's store; with no :assume that row is refuted (the
+;;;; ranges overlap). Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
 ;;;; none stopping the run: ctil's integers at transpile time are 1024-bit two's complement (a result past
 ;;;; 1023 bits: a shift, ONES, a product, a magnitude, a quotient), its masks at most 510 bits (WRAP, SEXT,
 ;;;; LDB, ROTL, CLZ), its shift counts 32-bit (a right shift past 1023 bits is its sign), and no division by
@@ -116,12 +118,25 @@
       :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
              :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
              :exit (= (wrap 64 (- n k 1)) 0))))
-    ("memcpy: cbz x2, 2f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret"
+    ("memcpy: cbz x2, 2f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret, no :passes"
      (#xb40000a2 #x38401423 #x38001403 #xf1000442 #x54ffffa1 #xd65f03c0)
      (:args (dst src n) :results ()
       :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X1" (wrap 64 (+ src k))) ("X2" (wrap 64 (- n k))))
              :stores ((8 ,(fpa '(+ dst k)) (wmem-read 8 ,(fpa '(+ src k)))))
-             :exit (= (wrap 64 (- n k 1)) 0))))))
+             :exit (= (wrap 64 (- n k 1)) 0))))
+    ("memcpy, n passes, the two ranges apart in the 39-bit view (:assume)"
+     (#xb40000a2 #x38401423 #x38001403 #xf1000442 #x54ffffa1 #xd65f03c0)
+     (:args (dst src n) :results ()
+      :assume ((>= (wrap 39 (- src dst)) n) (>= (wrap 39 (- dst src)) n))
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X1" (wrap 64 (+ src k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wmem-read 8 ,(fpa '(+ src k)))))
+             :exit (= (wrap 64 (- n k 1)) 0) :passes n)))
+    ("memcpy, n passes, no :assume (the ranges may overlap)"
+     (#xb40000a2 #x38401423 #x38001403 #xf1000442 #x54ffffa1 #xd65f03c0)
+     (:args (dst src n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X1" (wrap 64 (+ src k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wmem-read 8 ,(fpa '(+ src k)))))
+             :exit (= (wrap 64 (- n k 1)) 0) :passes n)))))
 
 (dolist (c *fp-cases*)
   (destructuring-bind (name words meaning) c
