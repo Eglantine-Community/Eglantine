@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The one-sided plan golden files (tools/ci/goldplan.py, tests/goldcmp.cmake; test ci_goldplan): fake golden pairs,
+each through goldplan.py and through goldcmp.cmake's GOLDEN_CHECK in cmake -P. A cheaper, equal or gained plan
+passes and keeps the .got; a dearer or lost plan, a refuted proof, a changed exit status, a timed-out line or a line
+goldplan cannot read fails; a golden file that is not a plan's (lower_*) is compared exactly; -DACCEPT=ON writes
+the file as before. Prints OK, or each case that differs.
+
+  test-goldplan.py CMAKE"""
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True  # the source tree stays as it is
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLAN = os.path.join(HERE, 'goldplan.py')
+GOLDCMP = os.path.join(HERE, '..', '..', 'tests', 'goldcmp.cmake')
+cmake = sys.argv[1] if len(sys.argv) > 1 else 'cmake'
+bad = []
+
+BASE = """x86 tiles: 3106 (cost model x86v4)
+addi [252] (:GPR ISA.PPC::RT): (%1 ADD.R/M64.IMM32 (:REG RA) SI) when (/= RA 0) verified 8/8
+addi [252] (:GPR ISA.PPC::RT): (:LEAF SI) when (= RA 0) verified 8/8
+slw [6540] (:GPR ISA.PPC::RA): (%1 AND.R/M64.IMM8 (:REG RB) 63) (%2 SHLX (:REG RS) %1) verified 8/8
+  (%3 MOV.R/M32.R32 %2)
+not covered: rothm
+addi: proved
+slw: proved
+a + b = b + a (64): proved
+the clamp (false): refuted ((X . 1))
+ppu -> x86-64: 2 coverings, 2 proved, 0 refuted, 0 unknown, 0 unsupported
+[exit 0]
+"""
+
+# (name, the text that came out, goldplan's exit, words its output must hold)
+CASES = [
+    ('the same', BASE, 0, ['pass']),
+    ('cheaper', BASE.replace('slw [6540]', 'slw [6289]'), 0, ['cheaper', 'slw [6540] -> [6289]']),
+    ('cheaper, another plan', BASE.replace('slw [6540]', 'slw [502]').replace('  (%3 MOV.R/M32.R32 %2)\n', ''), 0,
+     ['cheaper']),
+    ('equal price, another plan', BASE.replace('(%1 ADD.R/M64.IMM32 (:REG RA) SI)', '(%1 LEA (:REG RA) SI)'), 0,
+     ['equal']),
+    ('gained', BASE.replace('not covered: rothm\n', 'rothm [20056] (:GPR RT): (%1 NEG (:REG RB)) verified 8/8\n'
+                            'not covered:\n').replace('slw: proved\n', 'slw: proved\nrothm: proved\n')
+     .replace('2 coverings, 2 proved', '3 coverings, 3 proved'), 0, ['gained', 'rothm']),
+    ('a new variant', BASE.replace('slw [6540]', 'slw [100] (:GPR ISA.PPC::RA): (%1 SHLX) when (= RB 0) verified '
+                                   '8/8\nslw [6540]'), 0, ['gained']),
+    ('dearer', BASE.replace('slw [6540]', 'slw [7000]'), 1, ['FAIL', 'dearer', 'slw [6540] -> [7000]']),
+    ('a dearer variant beside a cheaper one', BASE.replace('addi [252] (:GPR ISA.PPC::RT): (%1', 'addi [100] '
+                                                           '(:GPR ISA.PPC::RT): (%1')
+     .replace('addi [252] (:GPR ISA.PPC::RT): (:LEAF', 'addi [400] (:GPR ISA.PPC::RT): (:LEAF'), 1,
+     ['dearer', 'cheaper']),
+    ('lost', BASE.replace('slw [6540] (:GPR ISA.PPC::RA): (%1 AND.R/M64.IMM8 (:REG RB) 63) (%2 SHLX (:REG RS) %1) '
+                          'verified 8/8\n  (%3 MOV.R/M32.R32 %2)\n', '').replace('not covered: rothm',
+                                                                                 'not covered: rothm slw')
+     .replace('slw: proved\n', '').replace('2 coverings, 2 proved', '1 coverings, 1 proved'), 1, ['FAIL', 'lost',
+                                                                                                 'slw']),
+    ('lost variant', BASE.replace('addi [252] (:GPR ISA.PPC::RT): (:LEAF SI) when (= RA 0) verified 8/8\n', ''), 1,
+     ['lost']),
+    ('refuted', BASE.replace('a + b = b + a (64): proved', 'a + b = b + a (64): refuted ((A . 1))'), 1,
+     ['refuted']),
+    ('a false claim refuted otherwise', BASE.replace('refuted ((X . 1))', 'refuted ((X . 7))'), 0, ['equal']),
+    ('crash', BASE.replace('[exit 0]', 'ctil: stack overflow\n[exit 1]'), 1, ['crash']),
+    ('timed out', BASE.replace('not covered: rothm', 'not covered: rothm\n  1 timed out: past the clock: slw'), 1,
+     ['timeout']),
+    ('a line it cannot read', BASE.replace('x86 tiles: 3106 (cost model x86v4)\n',
+                                           'x86 tiles: 3106 (cost model x86v4)\nsomething new\n'), 1, ['other']),
+    ('the host\'s tile count', BASE.replace('x86 tiles: 3106', 'x86 tiles: 3110'), 0, ['pass']),
+]
+
+
+def write(d, name, text):
+    p = os.path.join(d, name)
+    with open(p, 'w') as f:
+        f.write(text)
+    return p
+
+
+def plan(d, got):
+    want = write(d, 'want.out', BASE)
+    path = write(d, 'got.out', got)
+    p = subprocess.run([sys.executable, PLAN, want, path], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def golden_check(d, golden, text, accept=False):
+    """GOLDEN_CHECK of TEXT against the file GOLDEN in D (cmake -P): -> exit status, output, .got kept"""
+    textf = write(d, 'text.txt', text)
+    script = write(d, 'check.cmake', 'include(%s)\nfile(READ "%s" t)\ngolden_check("${t}" "%s")\n'
+                   % (GOLDCMP.replace('\\', '/'), textf.replace('\\', '/'), golden.replace('\\', '/')))
+    p = subprocess.run([cmake] + (['-DACCEPT=ON'] if accept else []) + ['-P', script], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr, os.path.exists(golden + '.got')
+
+
+for name, got, want_rc, words in CASES:
+    d = tempfile.mkdtemp(prefix='goldplan-')
+    rc, out = plan(d, got)
+    if rc != want_rc or any(w not in out for w in words):
+        bad.append('goldplan.py, %s: exit %d (want %d), output:\n%s' % (name, rc, want_rc, out))
+    # the same pair through goldcmp.cmake, as a plan golden file
+    golden = write(d, 'isel_fake.out', BASE)
+    rc, out, kept = golden_check(d, golden, got)
+    if (rc == 0) != (want_rc == 0) or (rc == 0 and got != BASE and not kept):
+        bad.append('goldcmp, %s: exit %d (want %s), .got kept %s, output:\n%s'
+                   % (name, rc, 'success' if want_rc == 0 else 'failure', kept, out))
+
+# a golden file that is not a plan's: any change fails, a cheaper plan too
+d = tempfile.mkdtemp(prefix='goldplan-')
+rc, out, _ = golden_check(d, write(d, 'lower_fake.out', BASE), BASE.replace('slw [6540]', 'slw [6289]'))
+if rc == 0 or 'output differs' not in out:
+    bad.append('goldcmp, lower_fake.out cheaper: exit %d (want failure), output:\n%s' % (rc, out))
+# the accept switch writes the file, dearer or not
+d = tempfile.mkdtemp(prefix='goldplan-')
+g = write(d, 'isel_fake.out', BASE)
+rc, out, _ = golden_check(d, g, BASE.replace('slw [6540]', 'slw [7000]'), accept=True)
+with open(g) as f:
+    if rc != 0 or 'slw [7000]' not in f.read():
+        bad.append('goldcmp -DACCEPT=ON: exit %d, the file not written, output:\n%s' % (rc, out))
+
+if bad:
+    print('\n'.join(bad))
+    sys.exit(1)
+print('OK: %d golden pairs through goldplan.py and goldcmp.cmake, an exact file, the accept switch' % len(CASES))

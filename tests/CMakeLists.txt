@@ -1703,6 +1703,10 @@ if(Python3_Interpreter_FOUND)
     # "No getenv"): the tree against the reads still to remove (tools/ci/getenv-left.txt), and the check on small trees
     add_test(NAME getenv_ban COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/check-getenv.py ${PROJECT_SOURCE_DIR})
     add_test(NAME ci_check_getenv COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-getenv.py)
+    # the one-sided plan golden files (tools/ci/goldplan.py, tests/goldcmp.cmake): fake golden pairs, cheaper and
+    # gained passing, dearer and lost failing, through goldplan.py and through goldcmp.cmake in cmake -P
+    add_test(NAME ci_goldplan COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-goldplan.py
+        ${CMAKE_COMMAND})
     # each host tile builder reads its instruction through TILE-WRITES, the always-trap guard (src/isel/host.lisp;
     # tools/ci/check-tile-writes.py): no call of guest-writes :traps in src/ outside it but the guest readers it
     # lists; then the check itself on small trees

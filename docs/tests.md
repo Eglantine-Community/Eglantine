@@ -109,6 +109,17 @@ Most tests run ctil and compare what comes out with a checked-in file
 the checkout lives. A mismatch leaves the output in
 `build/tests/golden/<file>.got` and prints the `diff -u` to run.
 
+A plan golden file (`isel_*.out`, `rec_*.out`) is one-sided: `tools/ci/goldplan.py` reads each moved line as a
+priced plan record (`name [price]`, `...: cost N`, `name=price`, `bytes addr N hash`), a variant of one (its write
+and guard), a proof's status, a list of what has no plan (`with a plan:`, `not covered:`, `not native:`) or a count
+of plans and proofs. The test fails on a lost plan, variant or proof, a dearer plan or variant, a refuted proof
+(a claim marked `(false` or `(not proved` is expected to be refuted), a changed exit status, a new `timed out`
+line (machine-local: run it again on an unloaded machine) or a moved line goldplan cannot read. When every moved
+line is the same price, cheaper or gained, it passes, prints the improvements and keeps the `.got` to accept:
+a golden file holds the best plans known, so a loss stays red until it is fixed. With no `python3` such a file is
+compared exactly, and the failure says so. Every other golden file is compared exactly. `ci_goldplan` checks both
+ways on fake golden pairs.
+
 * **ctil's own checks** (`ctil_golden`): `tests/reader/*.lisp` through
   `ctil --read`, `tests/eval/*.lisp` through `ctil --eval`, and
   `tests/reject/*.lisp` (after `src/core`) through `ctil --emit`. Each

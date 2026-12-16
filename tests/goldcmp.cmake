@@ -18,6 +18,17 @@
 # golden file is records, a line in column 0 and the indented lines after
 # it; the records whose first line matches <regex> are kept. Such a run
 # cannot accept: it would cut the golden file down to its own part.
+#
+# A plan golden file (isel_*.out, rec_*.out) is one-sided: tools/ci/goldplan.py
+# classifies each moved line, and the test fails only on a lost plan, variant
+# or proof, a dearer plan or variant, a refuted proof, a changed exit status,
+# a new "timed out" line, or a moved line it cannot read; when every moved
+# line is the same price, cheaper or gained, the test passes, prints the
+# improvements and keeps the .got file to accept. With no python3 on the
+# machine such a file is compared exactly, and the failure says so. Every
+# other golden file is compared exactly.
+set(_goldcmp_dir ${CMAKE_CURRENT_LIST_DIR})
+find_program(_goldcmp_python NAMES python3)
 function(golden_check text expected)
     if(BIN)
         string(REPLACE "${BIN}" "<bin>" text "${text}")
@@ -70,6 +81,28 @@ function(golden_check text expected)
     endif()
     if(NOT text STREQUAL want)
         file(WRITE "${got}" "${text}")
+        get_filename_component(gfile "${expected}" NAME)
+        if(gfile MATCHES "^(isel|rec)_" AND NOT _goldcmp_python)
+            message(FATAL_ERROR "output differs from ${expected} (no python3 for tools/ci/goldplan.py: compared "
+                "exactly)\n  got: ${got}\n  diff -u ${expected} ${got}")
+        elseif(gfile MATCHES "^(isel|rec)_")
+            set(wantf "${expected}")
+            if(KEEP)
+                set(wantf "${got}.want")
+                file(WRITE "${wantf}" "${want}")
+            endif()
+            execute_process(COMMAND ${_goldcmp_python} ${_goldcmp_dir}/../tools/ci/goldplan.py "${wantf}" "${got}"
+                OUTPUT_VARIABLE plan ERROR_VARIABLE plan RESULT_VARIABLE prc)
+            if(KEEP)
+                file(REMOVE "${wantf}")
+            endif()
+            if(prc EQUAL 0)
+                message("${plan}  got: ${got}")
+                return()
+            endif()
+            message(FATAL_ERROR "output differs from ${expected}, and not only by better plans:\n${plan}"
+                "  got: ${got}\n  diff -u ${expected} ${got}")
+        endif()
         message(FATAL_ERROR "output differs from ${expected}\n  got: ${got}\n  diff -u ${expected} ${got}")
     endif()
     file(REMOVE "${got}")
