@@ -423,13 +423,25 @@
     "the place ISA's pending exception goes to (DEFEXCEPTIONS :place), as its description writes it, or nil"
     (let ((tbl (core::find-exceptions isa nil))) (and tbl (core::exct-place tbl))))
 
-  (defun fn-insn-writes (insn fields traps-p exc)
+  (defun fn-constants (x)
+    "X with each symbol that names an integer constant (DEFCONSTANT: PowerPC's +SPR-LR+) its value"
+    (cond ((and (symbolp x) x (not (keywordp x)) (not (eq x t)) (boundp x) (constantp x)
+                (integerp (symbol-value x)))
+           (symbol-value x))
+          ((atom x) x)
+          ((eq (car x) 'quote) x)
+          (t (cons (fn-constants (car x)) (fn-constants (cdr x))))))
+
+  (defun fn-insn-writes (insn fields traps-p exc &optional constants)
     "INSN's writes (GUEST-WRITES, under the state view, its trap conditions split off with TRAPS-P), its body's
      reads of the exception place EXC read as 0: an instruction runs with no exception pending, and a declared
-     call in it that may raise has a row that it does not (FN-STEP), so the place still holds 0 after it"
-    (if (and exc (fn-tree-has (insn-canon insn) exc))
-        (let ((copy (copy-insn-info insn)) (*insn-canon-memo* (make-hash-table :test 'eq)))
-          (setf (gethash copy *insn-canon-memo*) (subst 0 exc (insn-canon insn) :test #'equal))
+     call in it that may raise has a row that it does not (FN-STEP), so the place still holds 0 after it. With
+     CONSTANTS, its body's named constants their values (FN-CONSTANTS), so that a test of a field against one
+     folds with the word's FIELDS (mfspr's SPR number against +SPR-LR+)"
+    (if (or constants (and exc (fn-tree-has (insn-canon insn) exc)))
+        (let ((copy (copy-insn-info insn)) (*insn-canon-memo* (make-hash-table :test 'eq))
+              (canon (if exc (subst 0 exc (insn-canon insn) :test #'equal) (insn-canon insn))))
+          (setf (gethash copy *insn-canon-memo*) (if constants (fn-constants canon) canon))
           (guest-writes copy fields :traps traps-p))
         (guest-writes insn fields :traps traps-p)))
 
@@ -516,7 +528,12 @@
         ;; :traps): its writes when none holds. Not a branch: under :traps, a branch writing a control slot on
         ;; one side only (MIPS's nnpc) is read as a rare path, a trap (SX-LONE-SLOT-WRITES)
         (multiple-value-bind (ws traps)
-            (let* ((*sx-state-view* t) (exc (fn-exc-place isa)) (plain (fn-insn-writes insn fields nil exc)))
+            (let* ((*sx-state-view* t) (exc (fn-exc-place isa)) (plain (fn-insn-writes insn fields nil exc))
+                   ;; a write it cannot describe: taken again with its named constants' values, whose tests of
+                   ;; a field then fold (mfspr's SPR number), and taken as that where it then describes them all
+                   (folded (and (some (lambda (x) (eq (cdr x) :unknown)) plain) (fn-insn-writes insn fields nil exc t))))
+              (when (and folded (notany (lambda (x) (eq (cdr x) :unknown)) folded))
+                (setq plain folded))
               (cond ((notany (lambda (x) (eq (cdr x) :unknown)) plain) (values plain nil))
                     ;; a branch with a write it cannot describe (a branch-likely's nullified slot, (:effect
                     ;; nullify)) stays as it is: the write is refused by its name below

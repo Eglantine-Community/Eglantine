@@ -61,6 +61,19 @@ v20: vmr v20, v2; blr
   (:refuted "(:rf isa.ppc::vr 20) kept" (((:rf isa.ppc::vr 2) . 0) ((:rf isa.ppc::vr 20) . 170141183460469231731687303715884105728)))
     returns: (:proved)
     (:RF ISA.PPC::VR 20) kept: (:refuted (((:rf isa.ppc::vr 2) . 0) ((:rf isa.ppc::vr 20) . 170141183460469231731687303715884105728)))
+lr saved: mflr r0; std r0, 16(r1); add r3, r3, r4; ld r0, 16(r1); mtlr r0; blr
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+    store 0's address: (:proved)
+    store 0's value: (:proved)
+lr kept in r12: mflr r12; add r3, r3, r4; mtlr r12; blr
+  (:proved)
+    returns: (:proved)
+    r3: (:proved)
+lr changed: mflr r12; addi r12, r12, 4; mtlr r12; blr
+  (:refuted "returns" (((:rf isa.ppc::lr) . 0)))
+    returns: (:refuted (((:rf isa.ppc::lr) . 0)))
 cr2 under ppc32-eabi: cmpw cr2, r3, r4; blr
   (:refuted "(:rf isa.ppc::cr) kept" (((:reg 3) . 4294967295) ((:reg 4) . 0) ((:rf isa.ppc::xer) . 0) ((:rf isa.ppc::cr) . 0)))
     returns: (:proved)

@@ -12,8 +12,9 @@
 ;;;; Proved: an add; a load and a store (big-endian, as the guest's memory form gives them); a compare into CR0,
 ;;;; which the caller keeps; CR2 written and put back (mfcr before, mtcrf after); an equality by a bne over one
 ;;;; word, and by a conditional return (beqlr: the path that takes it leaves); F0 written; CR2 put back under
-;;;; ppc32-eabi. Refuted: CR2 written and left (under both ABIs), F14 and V20 written, and the equality declared
-;;;; as its opposite.
+;;;; ppc32-eabi; LR saved in the caller's frame (mflr, std at 16(r1), ld, mtlr: the store the meaning's) and in
+;;;; r12. Refuted: CR2 written and left (under both ABIs), F14 and V20 written, the equality declared as its
+;;;; opposite, and LR changed (mtlr of another value: the return row).
 
 (in-package :isel)
 
@@ -44,6 +45,14 @@
     (ppc64-elf "f14: fmr f14, f1; blr" (#xfdc00890 #x4e800020)
      (:args () :results ()))
     (ppc64-elf "v20: vmr v20, v2; blr" (#x12821484 #x4e800020)
+     (:args () :results ()))
+    ;; LR saved: mflr and mtlr (mfspr and mtspr, their SPR number tested against named constants that fold)
+    (ppc64-elf "lr saved: mflr r0; std r0, 16(r1); add r3, r3, r4; ld r0, 16(r1); mtlr r0; blr"
+     (#x7c0802a6 #xf8010010 #x7c632214 #xe8010010 #x7c0803a6 #x4e800020)
+     (:args (a b) :results ((wrap 64 (+ a b))) :stores ((64 (wrap 64 (+ (:reg 1) 16)) (:rf isa.ppc::lr)))))
+    (ppc64-elf "lr kept in r12: mflr r12; add r3, r3, r4; mtlr r12; blr" (#x7d8802a6 #x7c632214 #x7d8803a6 #x4e800020)
+     (:args (a b) :results ((wrap 64 (+ a b)))))
+    (ppc64-elf "lr changed: mflr r12; addi r12, r12, 4; mtlr r12; blr" (#x7d8802a6 #x398c0004 #x7d8803a6 #x4e800020)
      (:args () :results ()))
     (ppc32-eabi "cr2 under ppc32-eabi: cmpw cr2, r3, r4; blr" (#x7d032000 #x4e800020)
      (:args (a b) :results (a)))
