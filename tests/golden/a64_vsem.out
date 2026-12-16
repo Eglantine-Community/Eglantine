@@ -22,6 +22,9 @@ ushll2 v0.2d, v1.4s, #4              00000000000001000000000FFFFFFFF0
 sqxtun b0, h1                        000000000000000000000000000000FF
   fpsr                               00000000000000000000000008000000
 movi v0.4s, #0x12, msl #8            000012FF000012FF000012FF000012FF
+movi v0.4s, #7                       00000007000000070000000700000007
+mvni v0.4s, #7                       FFFFFFF8FFFFFFF8FFFFFFF8FFFFFFF8
+movi v0.4s, #7, lsl #8               00000700000007000000070000000700
 pmull v0.1q, v1.1d, v2.1d            00000000000000018000000000000003
 fadd v0.4s, v1.4s, v2.4s             40400000404000004040000040400000
 frecpe s0, s1                        0000000000000000000000003F7F8000
@@ -126,5 +129,7 @@ frecps h0, h1, h2 (2-1.5*2)          0000000000000000000000000000BC00
 frecpx h0, h1 (-2.0)                 0000000000000000000000000000BC00
 frsqrte h0, h1 (2.0)                 000000000000000000000000000039A4
 frsqrts h0, inf, 0                   00000000000000000000000000003E00
+movi-advsimd: 524288 words, 131072 decode as it, the others as bic-advsimd-imm fmov-advsimd mvni-advsimd orr-advsimd-imm
+mvni-advsimd: 262144 words, 131072 decode as it, the others as bic-advsimd-imm fmov-advsimd
 PASS
 [exit 0]

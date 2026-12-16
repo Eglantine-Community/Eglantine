@@ -102,6 +102,11 @@
 (want "  fpsr" (fpsr) #x08000000)
 ;; movi v0.4s, #0x12, msl #8: ones shifted in
 (a64-execute *cpu* #x4F00C640) (want "movi v0.4s, #0x12, msl #8" (v 0) (lanes 32 #x12FF))
+;; the modified immediates whose cmode and o2 spell a shift by immediate's opcode, immh 0000 (which the
+;; shifts' encodings leave to them): movi #7 (sshr's), mvni #7 (ushr's), movi #7, lsl #8 (srshr's)
+(run-word #x4F0004E0 'movi-advsimd) (want "movi v0.4s, #7" (v 0) (lanes 32 7))
+(run-word #x6F0004E0 'mvni-advsimd) (want "mvni v0.4s, #7" (v 0) (lanes 32 #xFFFFFFF8))
+(run-word #x4F0024E0 'movi-advsimd) (want "movi v0.4s, #7, lsl #8" (v 0) (lanes 32 #x700))
 ;; pmull v0.1q, v1.1d, v2.1d: (x^63 + 1)(x + 1)
 (setv 1 #x8000000000000001) (setv 2 3)
 (run-word #x0EE2E020 'pmull-advsimd) (want "pmull v0.1q, v1.1d, v2.1d" (v 0) #x18000000000000003)
@@ -369,5 +374,26 @@
 (run-word #x7EF9D820 'frsqrte-advsimd-fp16) (want "frsqrte h0, h1 (2.0)" (v 0) #x39A4)
 (setv 1 #x7C00) (setv 2 0)
 (run-word #x5EC23C20 'frsqrts-advsimd-fp16) (want "frsqrts h0, inf, 0" (v 0) #x3E00)
+
+;;; ---- the modified immediates' words ----------------------------------------------------------
+;; every word of MOVI's and MVNI's encodings: none decodes as a shift by immediate (whose encodings
+;; exclude immh 0000, the modified immediates' space); the others decode as the more specific of the
+;; modified immediates (MVNI, ORR, BIC, FMOV), as the Arm ARM's table has them
+(dolist (name '(movi-advsimd mvni-advsimd))
+  (let* ((i (find name (isa-insns (find-isa 'a64)) :key #'insn-name))
+         (free (logand (lognot (insn-mask i)) #xFFFFFFFF)) (s 0) (n 0) (own 0) (by nil))
+    (loop
+      (let ((k (a64-decode (logior (insn-match i) s))))
+        (incf n)
+        (if (= k (insn-index i))
+            (incf own)
+            (let ((o (if (< k 0) :none (insn-name (find k (isa-insns (find-isa 'a64)) :key #'insn-index)))))
+              (unless (member o by) (push o by)))))
+      (setq s (logand (- s free) free))
+      (when (= s 0) (return)))
+    (unless (every (lambda (o) (member o '(movi-advsimd mvni-advsimd orr-advsimd-imm bic-advsimd-imm fmov-advsimd))) by)
+      (incf *fails*))
+    (format t "~(~A~): ~D words, ~D decode as it, the others as~{ ~(~A~)~}~%" name n own
+            (sort (mapcar #'symbol-name by) #'string<))))
 
 (format t "~:[FAIL (~D)~;PASS~]~%" (= *fails* 0) *fails*)

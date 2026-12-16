@@ -77,6 +77,7 @@
 
   (defstruct (insn-info (:conc-name insn-))
     name isa encoding (mask 0) (match 0) fields asm doc index fn
+    excludes  ; ((mask . value) ...): the words whose bits under a MASK are that VALUE are not this encoding's
     body      ; the semantics forms, unexpanded (for instruction selection)
     operands  ; (:operands ...): the operands' roles, classes, widths and access, as the ISA writes them
     props)    ; (:props ...): a plist of the ISA's facts of the instruction
@@ -99,8 +100,11 @@
         (error "unknown instruction ~S in ISA ~S" name isa)))
 
   (defun parse-encoding (string width)
-    "-> mask, match, fields ((name lsb-position width) ...) in MSB-first order"
-    (let ((pos width) (mask 0) (match 0) (fields nil) (i 0) (n (length string)))
+    "-> mask, match, fields ((name lsb-position width) ...) in MSB-first order, and the excluded values
+     ((mask . value) ...): a field written name:w!bits (immh:4!0000) is any value but BITS (w binary
+     digits), as a decode clause that leaves that value to another encoding (A64's shifts by immediate,
+     whose immh 0000 is the modified immediates')"
+    (let ((pos width) (mask 0) (match 0) (fields nil) (excludes nil) (i 0) (n (length string)))
       (loop
         (loop while (and (< i n) (member (char string i) '(#\Space #\Tab #\|))) do (incf i))
         (when (>= i n) (return))
@@ -109,12 +113,18 @@
           (let* ((tok (subseq string start i))
                  (colon (position #\: tok)))
             (if colon
-                (let ((w (parse-integer tok :start (1+ colon)))
-                      (fname (intern (string-upcase (subseq tok 0 colon)))))
+                (let* ((bang (position #\! tok :start colon))
+                       (w (parse-integer tok :start (1+ colon) :end bang))
+                       (fname (intern (string-upcase (subseq tok 0 colon)))))
                   (when (find fname fields :key #'first)
                     (error "field ~A appears twice in ~S" fname string))
                   (decf pos w)
-                  (push (list fname pos w) fields))
+                  (push (list fname pos w) fields)
+                  (when bang
+                    (let ((bits (subseq tok (1+ bang))))
+                      (unless (and (= (length bits) w) (every (lambda (c) (member c '(#\0 #\1))) bits))
+                        (error "field ~A of ~S excludes ~S: not ~D binary digits" fname string bits w))
+                      (push (cons (ash (1- (ash 1 w)) pos) (ash (parse-integer bits :radix 2) pos)) excludes))))
                 (loop for c across tok do
                   (decf pos)
                   (case c
@@ -125,17 +135,25 @@
                     (t (error "bad character ~S in encoding ~S" c string))))))))
       (unless (= pos 0)
         (error "encoding ~S has ~D bits, the ISA ~D" string (- width pos) width))
-      (values mask match (nreverse fields))))
+      (values mask match (nreverse fields) (nreverse excludes))))
+
+  (defun insn-excluded-p (insn word)
+    "is WORD one of the values INSN's encoding leaves to another (PARSE-ENCODING's excluded values)?"
+    (some (lambda (x) (= (logand word (car x)) (cdr x))) (insn-excludes insn)))
+
+  (defun insn-word-p (insn word)
+    "is WORD an encoding of INSN: its fixed bits match, and it is none of the values the encoding excludes?"
+    (and (= (logand word (insn-mask insn)) (insn-match insn)) (not (insn-excluded-p insn word))))
 
   (defun insn-fn-name (isa name)
     (intern (concatenate 'string (symbol-name isa) "/" (symbol-name name))))
 
   (defun register-insn (isa name encoding asm doc &optional body operands props)
     (let ((info (find-isa isa)))
-      (multiple-value-bind (mask match fields) (parse-encoding encoding (isa-word-bits info))
+      (multiple-value-bind (mask match fields excludes) (parse-encoding encoding (isa-word-bits info))
         (let ((old (find name (isa-insns info) :key #'insn-name))
               (new (make-insn-info :name name :isa isa :encoding encoding :mask mask
-                                   :match match :fields fields :asm asm :doc doc :body body
+                                   :match match :fields fields :excludes excludes :asm asm :doc doc :body body
                                    :operands operands :props props
                                    :fn (insn-fn-name isa name))))
           (if old
@@ -164,7 +182,8 @@
                (match (logand (ldb (byte width pos) (insn-match i)) m)) (free (logandc2 (1- size) m)) (s 0))
           (loop
             (let ((k (logior match s)))
-              (when (> bits (aref best-bits k))
+              ;; a value the encoding leaves to another (its excluded values, in the window too) is not I's
+              (when (and (> bits (aref best-bits k)) (not (insn-excluded-p i (ash k pos))))
                 (setf (aref best k) i (aref best-bits k) bits)))
             (setq s (logand (- s free) free))
             (when (= s 0) (return)))))
@@ -178,6 +197,14 @@
                    (sort clauses #'< :key (lambda (c) (car (last c)))))
          (otherwise ,default))))
 
+  (defun insn-decoded-bits (insn)
+    "the bits of the word INSN's decode reads: its fixed bits and those of its excluded values"
+    (reduce #'logior (insn-excludes insn) :key #'car :initial-value (insn-mask insn)))
+
+  (defun insn-excludes-test (insn)
+    "the forms that hold of INSN (the word) where it is none of the values INSN's encoding excludes"
+    (mapcar (lambda (x) `(/= (logand insn ,(car x)) ,(cdr x))) (insn-excludes insn)))
+
   (defun ctz-int (x)
     "-> the position of X's lowest 1 bit (X > 0)"
     (1- (integer-length (logand x (- x)))))
@@ -190,18 +217,18 @@
     (cond
       ((null insns) default)
       ((and *decode-flat* (= known 0) (cdr insns)
-            (let ((all (reduce #'logior (mapcar #'insn-mask insns))))
+            (let ((all (reduce #'logior (mapcar #'insn-decoded-bits insns))))
               (and (/= all 0) (<= (logcount all) 12)
                    (= all (ash (1- (ash 1 (logcount all))) (ctz-int all))))))
-       (let ((all (reduce #'logior (mapcar #'insn-mask insns))))
+       (let ((all (reduce #'logior (mapcar #'insn-decoded-bits insns))))
          (decode-flat insns (ctz-int all) (logcount all) leaf default)))
       ((null (cdr insns))
-       (let* ((i (car insns)) (rest (logandc2 (insn-mask i) known)))
-         (if (= rest 0)
+       (let* ((i (car insns)) (rest (logandc2 (insn-mask i) known))
+              (tests (append (and (/= rest 0) `((= (logand insn ,rest) ,(logand (insn-match i) rest))))
+                             (insn-excludes-test i))))
+         (if (null tests)
              (funcall leaf i)
-             `(if (= (logand insn ,rest) ,(logand (insn-match i) rest))
-                  ,(funcall leaf i)
-                  ,default))))
+             `(if ,(if (cdr tests) `(and ,@tests) (car tests)) ,(funcall leaf i) ,default))))
       (t
        (let ((common (logandc2 (reduce #'logand (mapcar #'insn-mask insns)) known)))
          (if (/= common 0)
@@ -223,7 +250,9 @@
                                         :key (lambda (i) (logcount (logandc2 (insn-mask i) known))))))
                `(cond ,@(mapcar (lambda (i)
                                   (let ((m (logandc2 (insn-mask i) known)))
-                                    `((= (logand insn ,m) ,(logand (insn-match i) m))
+                                    `(,(if (insn-excludes i)
+                                           `(and (= (logand insn ,m) ,(logand (insn-match i) m)) ,@(insn-excludes-test i))
+                                           `(= (logand insn ,m) ,(logand (insn-match i) m)))
                                       ,(funcall leaf i))))
                                 sorted)
                       (t ,default))))))))
@@ -308,7 +337,7 @@
     "WORD as text, for people and not for another tool: in hex, the name of
      the instruction of ISA that matches it (of those that do, the one with
      the most fixed bits) and its nonzero fields; ? where none matches"
-    (let ((i (find-if (lambda (i) (= (logand word (insn-mask i)) (insn-match i)))
+    (let ((i (find-if (lambda (i) (insn-word-p i word))
                       (sort (copy-list (isa-insn-list isa)) #'> :key (lambda (i) (logcount (insn-mask i))))))
           (digits (ceiling (isa-word-bits (find-isa isa)) 4)))
       (if (null i)

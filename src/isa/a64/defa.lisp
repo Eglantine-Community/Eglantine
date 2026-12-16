@@ -38,7 +38,7 @@
                      (nreverse toks)))
         (let ((colon (position #\: tok)))
           (if colon
-              (let* ((width (parse-integer tok :start (+ colon 1)))
+              (let* ((width (parse-integer tok :start (+ colon 1) :end (position #\! tok)))
                      (fix (assoc (- pos 1) fixes)))
                 (when (and fix (/= width 1))
                   (error "a64-encoding-with: bit ~D of ~S is in the field ~A" (car fix) name tok))

@@ -217,8 +217,12 @@ A fixed-width ISA writes each instruction as a `definsn`
 ```
 
 The encoding string runs MSB first. `0`/`1` are fixed bits, `.` or `-` are
-bits that are not decoded, and `name:width` is a field. The widths must add
-up to `:width`. Each field is bound as `(unsigned-byte width)` in the body,
+bits that are not decoded, and `name:width` is a field. A field written
+`name:width!bits` takes every value but `bits` (width binary digits): the
+decoders leave a word with that value to the other encodings that match it,
+as a decode clause that says "see" another for it does (A64's shifts by
+immediate, `immh:4!0000`: immh 0000 is the modified immediates' MOVI, MVNI,
+ORR and BIC). The widths must add up to `:width`. Each field is bound as `(unsigned-byte width)` in the body,
 alongside `cpu` and `insn`. The function is `ISA/NAME` (`RV64/ADD`), and
 `(isa-encode 'rv64 'add :rd 1 :rs1 2 :rs2 3)` and `(isa-fields-of 'rv64 'add
 word)` encode and take apart words at compile time.
