@@ -873,11 +873,24 @@
                                                                    clobbers)
                                                         out))))))))))))))))))))))))
 
+  (defun always-traps-p (traps)
+    "does one of TRAPS, an instruction's trap conditions, hold whatever its operands are: true once
+     simplified (SIMP, then FOLD-TEST with no field assumed), as (= 0 0) is? The form never completes
+     (A32 T32's LDR (immediate) with P 0 and W 0, UNDEFINED), so it is no tile, however symexec spelled it"
+    (some (lambda (tr)
+            (and (not (eq tr :unknown))
+                 (let ((v (simp tr)))
+                   (cond ((eq v t) t)
+                         ((integerp v) (/= v 0))
+                         ((consp v) (let ((*assume* nil)) (eq (fold-test v) :true)))))))
+          traps))
+
   (defun insn-tile (insn &optional (result #'insn-result))
     "the tile of INSN (a DEFINSN instruction of a host), or nil; RESULT
-     gives its one write (INSN-RESULT, or a host layer's own)"
+     gives its one write (INSN-RESULT, or a host layer's own). A form that always traps
+     (ALWAYS-TRAPS-P) has none"
     (multiple-value-bind (key e traps) (funcall result insn)
-      (when key
+      (when (and key (not (always-traps-p traps)))
         (build-insn-tile insn key e traps))))
 
   (defun insn-results (insn)
