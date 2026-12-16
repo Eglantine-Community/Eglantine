@@ -16,6 +16,26 @@
 ;;;; a wildcard word being (0 0). Raw hex (SIGMATCH-HEX: "27BDFF??", a `?`
 ;;;; for a nibble of any value) is the form for an ISA with no assembler.
 ;;;;
+;;;; SIGMATCH-INSNS writes a pattern in the terms of any ISA's description,
+;;;; with no assembler of its own (DEFSIGMATCH-ISA makes a matcher of such
+;;;; patterns). Each element is
+;;;;
+;;;;   (NAME FIELD VALUE ...)  an instruction: NAME the ISA's DEFINSN, each
+;;;;                           FIELD a field of its encoding, VALUE the
+;;;;                           field's bits (a negative one its two's
+;;;;                           complement), `_` any value (as a field not
+;;;;                           named) or `%name` a captured one
+;;;;   *  (* N)  WORD          a word of any value, N of them, a raw word
+;;;;
+;;;; the word's mask the encoding's fixed bits and the fields given. One
+;;;; element is one instruction word, so the ISA's encodings are one unit of
+;;;; at most 32 bits (A64, PowerPC, MIPS, A32's ARM state, the SPU); an ISA
+;;;; whose instructions are several units or a normalised word (an
+;;;; :encoder: x86, Thumb) is refused. A word matches by those bits alone:
+;;;; where the ISA decodes some of them as another instruction (a more
+;;;; specific encoding), the pattern matches those too, as an assembler's
+;;;; pattern does.
+;;;;
 ;;;; At transpile time SIGMATCH-TREE builds one decision tree over all the
 ;;;; patterns of a set: each node tests the word at an offset from the
 ;;;; position under the mask every remaining pattern cares about there, and
@@ -42,6 +62,59 @@
                (unless (char= c #\?)
                  (setq v (+ v (digit-char-p c 16)) m (+ m 15))))
       (list v m)))
+
+  (defun sigmatch-insn-word (isa info x)
+    "the (VALUE MASK [CAPS]) of the instruction element X, (NAME FIELD VALUE ...), of ISA (INFO its description)"
+    (let* ((name (car x)) (plist (cdr x))
+           (insn (find (symbol-name name) (isa-insns info) :key (lambda (i) (symbol-name (insn-name i)))
+                       :test #'string=)))
+      (unless insn (error "sigmatch-insns: ~(~A~) has no instruction ~(~A~)" isa name))
+      (unless (evenp (length plist))
+        (error "sigmatch-insns: ~(~A~)'s fields ~S are not FIELD VALUE pairs" name plist))
+      (let ((value (insn-match insn)) (mask (insn-mask insn)) (caps nil) (seen nil))
+        (loop for (f v) on plist by #'cddr
+              do (let ((fd (and (symbolp f)
+                                (find (symbol-name f) (insn-fields insn) :key (lambda (d) (symbol-name (first d)))
+                                      :test #'string=))))
+                   (unless fd
+                     (error "sigmatch-insns: ~(~A~) has no field ~(~A~); its fields: ~{~(~A~)~^ ~}"
+                            name f (mapcar #'first (insn-fields insn))))
+                   (when (member (first fd) seen)
+                     (error "sigmatch-insns: ~(~A~)'s field ~(~A~) given twice in ~S" name f x))
+                   (push (first fd) seen)
+                   (let ((pos (second fd)) (width (third fd)))
+                     (cond ((and (symbolp v) (string= (symbol-name v) "_")))
+                           ((and (symbolp v) (> (length (symbol-name v)) 1) (char= (char (symbol-name v) 0) #\%))
+                            (push (list (intern (subseq (symbol-name v) 1) :keyword) pos width) caps))
+                           ((and (integerp v) (<= (- (ash 1 (1- width))) v (1- (ash 1 width))))
+                            (setq value (dpb v (byte width pos) value)
+                                  mask (logior mask (ash (1- (ash 1 width)) pos))))
+                           (t (error "sigmatch-insns: ~(~A~)'s field ~(~A~) is ~D bits; ~S is no value of it ~
+                                      (an integer from ~D to ~D, _ or %NAME)"
+                                     name f width v (- (ash 1 (1- width))) (1- (ash 1 width))))))))
+        (if caps (list value mask (reverse caps)) (list value mask)))))
+
+  (defun sigmatch-insns (isa pattern)
+    "the words of PATTERN, a list of elements in the terms of ISA's description (the header's), for a matcher"
+    (let* ((info (find-isa isa)) (bits (isa-word-bits info)) (ones (1- (ash 1 bits))))
+      (when (or (isa-encoder info) (/= bits (isa-width info)) (> bits 32) (/= (mod bits 8) 0))
+        (error "sigmatch-insns: ~(~A~)'s encodings are ~D-bit words in ~D-bit units~:[~;, through an encoder~]; ~
+                a pattern element is one unit of 8, 16, 24 or 32 bits"
+               isa bits (isa-width info) (isa-encoder info)))
+      (flet ((star-p (s) (and (symbolp s) (string= (symbol-name s) "*"))))
+        (loop for x in pattern
+              append (cond ((star-p x) (list (list 0 0)))
+                           ((and (consp x) (star-p (car x)))
+                            (unless (and (integerp (second x)) (> (second x) 0) (null (cddr x)))
+                              (error "sigmatch-insns: ~S is no (* N), N words of any value" x))
+                            (loop repeat (second x) collect (list 0 0)))
+                           ((integerp x)
+                            (unless (<= 0 x ones)
+                              (error "sigmatch-insns: the word ~S is not ~D bits (0 to ~D)" x bits ones))
+                            (list (list x ones)))
+                           ((and (consp x) (symbolp (car x))) (list (sigmatch-insn-word isa info x)))
+                           (t (error "sigmatch-insns: ~S is no element of a pattern of ~(~A~): (NAME FIELD VALUE ...), ~
+                                      *, (* N) or a word" x isa)))))))
 
   (defun sigmatch-word (pat k)
     "the (VALUE MASK) of word K of PAT, (0 0) past its end"
@@ -225,3 +298,9 @@
   "the matcher NAME over the literal patterns PATS (lists of (VALUE MASK [CAPS]) words), (READ ADDR) the word
    at ADDR (SIGMATCH-FORMS)"
   (sigmatch-forms name read word-bytes pats max-hits))
+
+(defmacro defsigmatch-isa (name read isa max-hits &rest patterns)
+  "the matcher NAME (DEFSIGMATCH) over PATTERNS, each a list of elements in the terms of ISA's description
+   (SIGMATCH-INSNS), one instruction word of ISA's width per element"
+  (sigmatch-forms name read (floor (isa-word-bits (find-isa isa)) 8)
+                  (mapcar (lambda (p) (sigmatch-insns isa p)) patterns) max-hits))

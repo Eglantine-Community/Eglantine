@@ -379,6 +379,11 @@ xspe_eval_test(core_isa ${XSPE_CORE} ${xspe_tests}/core/isa.lisp)
 xspe_eval_test(core_isaword ${XSPE_CORE} ${xspe_tests}/core/isaword.lisp)
 xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)
+# a pattern in an ISA's own terms (SIGMATCH-INSNS) refuses a value its field cannot hold (the A64 one: core_sigisa)
+add_test(NAME core_sigisa_err
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_sigisa_err.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/sigerr.lisp)
+set_tests_properties(core_sigisa_err PROPERTIES WILL_FAIL FALSE
+    PASS_REGULAR_EXPRESSION "ld's field rt is 5 bits; 32 is no value of it \\(an integer from -16 to 31, _ or %NAME\\)")
 xspe_eval_test(core_hookclob ${XSPE_CORE} ${xspe_tests}/core/hookclob.lisp)
 add_test(NAME core_hookclob_none
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_hookclob_none.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/hookclob_none.lisp)
@@ -762,6 +767,9 @@ set(XSPE_A64_A78C ${XSPE_A64})
 list(TRANSFORM XSPE_A64_A78C REPLACE "/model/${XSPE_A64_MODEL}\\.lisp$" "/model/a78c.lisp")
 set(XSPE_A64_A57 ${XSPE_A64})
 list(TRANSFORM XSPE_A64_A57 REPLACE "/model/${XSPE_A64_MODEL}\\.lisp$" "/model/a57.lisp")
+# signature patterns written in the A64 description's terms (src/core/sigmatch.lisp, SIGMATCH-INSNS) over
+# llvm-mc's words: the tree's hits equal the naive scan's, each hit decodes as its pattern's instructions
+xspe_eval_test(core_sigisa ${XSPE_CORE} ${XSPE_A64_EL0} ${xspe_tests}/core/sigisa.lisp)
 # can the compiler build and run a 32-bit i486 program (the lower_*_i486 tests below, rec_vr4300_i486)?
 include(CheckCSourceRuns)
 set(CMAKE_REQUIRED_FLAGS "-m32 -march=i486")

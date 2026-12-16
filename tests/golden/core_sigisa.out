@@ -1,0 +1,28 @@
+vcall:
+  ldr-64-uimm F9400000/FFFFFC00 %vp@0:5
+  ldr-64-uimm F9400000/FFC00000 %fn@0:5 %vp@5:5
+  blr D63F0000/FFFFFC1F %fn@5:5
+strlen:
+  orr-log-shift-64 AA0003E0/FFE0FFE0 %p@0:5 %s@16:5
+  ldrb-post 38401400/FFFFFC00 %c@0:5 %p@5:5
+  cbnz-32 35FFFFE0/FFFFFFE0 %c@0:5
+  sub-addsub-shift-64 CB000000/FFE0FC1F %p@5:5 %s@16:5
+  sub-addsub-imm-64 D1000400/FFFFFFFF
+  ret D65F03C0/FFFFFFFF
+memset:
+  cbz-64 B4000080/FFFFFFE0 %n@0:5
+  strb-post 38001400/FFFFFC00
+  subs-addsub-imm-64 F1000400/FFFFFC00 %n@0:5 %n@5:5
+  b-cond 54FFFFC1/FFFFFFFF
+  ret D65F03C0/FFFFFFFF
+tpidrro:
+  mrs D53BD060/FFFFFFFF
+  ret D65F03C0/FFFFFFFF
+sigisa: naive 6 hits, tree 6 hits, the same
+  vcall at 0100 (vcall): ldr-64-uimm ldr-64-uimm blr, the pattern's instructions
+  vcall at 0700 (vcall, other registers, slot 5): ldr-64-uimm ldr-64-uimm blr, the pattern's instructions
+  strlen at 0A00 (strlen): orr-log-shift-64 ldrb-post cbnz-32 sub-addsub-shift-64 sub-addsub-imm-64 ret, the pattern's instructions
+  memset at 1000 (memset): cbz-64 strb-post subs-addsub-imm-64 b-cond ret, the pattern's instructions
+  memset at 1600 (memset, other registers): cbz-64 strb-post subs-addsub-imm-64 b-cond ret, the pattern's instructions
+  tpidrro at 1900 (tpidrro): mrs ret, the pattern's instructions
+[exit 0]
