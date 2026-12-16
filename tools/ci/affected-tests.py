@@ -379,9 +379,10 @@ class Reads:
             props = {p['name']: p['value'] for p in t.get('properties', [])}
             cmd = expand_rsp(t.get('command') or [])
             if not cmd:
-                # ctest leaves out the command of a test whose program is not built yet (ctil, a C test)
+                # ctest leaves out the command of a test whose program is not built yet (ctil, a C test, every test
+                # of the base tree, which is never built): CTestTestfile.cmake's, its response files read as ctest's
                 written = self._ctest_files() if written is None else written
-                cmd = written.get(t['name'], [])
+                cmd = expand_rsp(written.get(t['name'], []))
             r = {'argv': [self.tree.norm(a) for a in cmd], 'files': set(), 'prefixes': set(), 'written': {},
                  'hfiles': set(), 'hprefixes': set(), 'unbuilt': set(), 'whole': [],
                  'built_outs': set(), 'lisp_inputs': set(),
@@ -847,12 +848,16 @@ def make_base(head, rng, declared):
 
 
 def compare(head, base):
-    """the tests a configure change reaches: test -> why; and the tests it removed"""
+    """the tests a configure change reaches: test -> why; and the tests it removed. A test with no command in one tree
+    (in neither ctest's list nor CTestTestfile.cmake) has nothing to compare: it is reached only by the files it
+    reads"""
     out = {}
     for n, h in head.tests.items():
         b = base.tests.get(n)
         if b is None:
             out[n] = 'new'
+        elif not h['argv'] or not b['argv']:
+            continue
         elif h['argv'] != b['argv']:
             out[n] = 'its command line changed'
         elif h['files'] != b['files'] or h['prefixes'] != b['prefixes']:

@@ -51,9 +51,10 @@ add_test(NAME t_run COMMAND ${CMAKE_BINARY_DIR}/runme ${CMAKE_SOURCE_DIR}/e.lisp
 if(XSPE_REGEN AND TARGET fakegen)
     add_test(NAME fake_regen COMMAND $<TARGET_FILE:fakegen>)
 endif()
-# a test whose input list is a response file the configure step writes (xspe_search_fixture's tests/rsp/*.rsp)
+# a test whose input list is a response file the configure step writes (xspe_search_fixture's tests/rsp/*.rsp, a
+# test's ctil options), run by a program the build makes (ctil): without it, its command is CTestTestfile.cmake's
 file(WRITE ${CMAKE_BINARY_DIR}/inputs.rsp "${CMAKE_SOURCE_DIR}/f.lisp\n")
-add_test(NAME t_rsp COMMAND ${CMAKE_COMMAND} -E echo @${CMAKE_BINARY_DIR}/inputs.rsp)
+add_test(NAME t_rsp COMMAND ${CMAKE_BINARY_DIR}/runme @${CMAKE_BINARY_DIR}/inputs.rsp)
 if(FAKE_X)
     add_test(NAME t_x COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/sub.cmake)
 endif()
@@ -139,6 +140,16 @@ if at.ctest_regex(['a.b', 'c+d']) != r'^(a\.b|c\+d)$':
 if at.cache_keys_declared('option(K "k" ON)\nset(L 1 CACHE STRING "l")\nset(M 2)\n') != {'K', 'L'}:
     bad += 1
     print('FAIL cache_keys_declared')
+# a test with no command in one tree (in neither ctest's list nor CTestTestfile.cmake): nothing to compare, so no
+# "command line changed"; one with a command in both is compared
+class FakeReads:
+    def __init__(self, tests):
+        self.tests = {n: {'argv': a, 'files': set(f), 'prefixes': set(), 'written': {}} for n, (a, f) in tests.items()}
+got, gone = at.compare(FakeReads({'t_none': (['$B/prog', 'x'], ['x.lisp']), 't_cmd': (['$B/prog', 'y'], [])}),
+                       FakeReads({'t_none': ([], []), 't_cmd': (['$B/prog', 'z'], [])}))
+if got != {'t_cmd': 'its command line changed'} or gone:
+    bad += 1
+    print('FAIL compare with a test that has no command in the base tree: %s, %s' % (got, gone))
 
 if not CMAKE or not NINJA:
     sys.exit('this test needs cmake and ninja: cmake is %s, ninja is %s' % (CMAKE, NINJA))
@@ -174,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # a program the build makes, not built: its command from CTestTestfile.cmake, what ninja makes it from
     commit(repo, 'runme', runme_dot_in='#!/bin/sh\nexit 0\n', e_dot_lisp='(e 2)\n')
     case('program not built', tool('--build', build, 'HEAD~1..HEAD'),
-         has=["-R '^(t_run)$'", '  t_run: e.lisp, runme.in\n'])
+         has=["-R '^(t_rsp|t_run)$'", '  t_run: e.lisp, runme.in\n', '  t_rsp: runme.in\n'])
     # a folder a script is given: only the file it names under it
     commit(repo, 'data', data__one_dot_txt='1 2\n', data__two_dot_txt='2 2\n')
     case('folder given to a script', tool('--build', build, 'HEAD~1..HEAD'),
@@ -231,6 +242,9 @@ with tempfile.TemporaryDirectory() as tmp:
            sub_dot_cmake='execute_process(COMMAND ${CMAKE_COMMAND} -S ${SRC}/sub -DXSPE_SRC=${SRC})\n',
            check_dot_py='print(open("README.md").read())\n', tools__faketool__notes_dot_txt='notes\n')
     configure(repo, build, '--fresh')  # a tree keeps an option's old default in its cache: a new tree takes ON
+    # the tree's program built, the base tree's not (it is never built): t_rsp's command is ctest's in one,
+    # CTestTestfile.cmake's in the other, the same command, not a change
+    sh(NINJA, '-C', build, 'make_runme')
     mb = sh('git', '-C', repo, 'rev-parse', 'HEAD~1').strip()
     got = tool('--build', build, 'HEAD~1..HEAD')
     case('configure: base tree made', got,
@@ -239,7 +253,7 @@ with tempfile.TemporaryDirectory() as tmp:
               '  t_x: the configure step (CMakeLists.txt, tests.cmake): new',
               'base tree configured in %s' % os.path.realpath(os.path.join(build, 'affected-base', 'build')),
               'note: FAKE_X is ON in the tree and OFF in the base tree, which takes its own default'],
-         hasnot=['t_lisp:', 't_gen:', 'FAKE_GOLDEN'])
+         hasnot=['t_lisp:', 't_gen:', 'FAKE_GOLDEN', 't_rsp:', 't_run:'])
     at = subprocess.run(['git', '-C', os.path.join(build, 'affected-base', 'src'), 'rev-parse', 'HEAD'],
                         capture_output=True, text=True).stdout.strip()
     if at != mb:
