@@ -141,7 +141,14 @@
   (b :count 32 :width 8 :alias (vreg 0))
   (fpcr :width 32 :slot a64-fpcr :fields ((ahp 26) (dn 25) (fz 24) (rmode 22 2)))
   (fpsr :width 32 :role :flags :slot a64-fpsr
-        :fields ((n 31) (z 30) (c 29) (v 28) (qc 27) (idc 7) (ixc 4) (ufc 3) (ofc 2) (dzc 1) (ioc 0))))
+        :fields ((n 31) (z 30) (c 29) (v 28) (qc 27) (idc 7) (ixc 4) (ufc 3) (ofc 2) (dzc 1) (ioc 0)))
+  ;; the exclusive monitor (the slots above): state as the registers are, so that a load- or
+  ;; store-exclusive's writes of it are a pair's slot writes
+  (excl-on :width 1 :slot a64-excl-on)
+  (excl-addr :width 64 :slot a64-excl-addr)
+  (excl-size :width 8 :slot a64-excl-size)
+  (excl-lo :width 64 :slot a64-excl-lo)
+  (excl-hi :width 64 :slot a64-excl-hi))
 
 ;; the register fields of the encodings: Rd, Rn, Rm, Rt (and Ra, Rt2) are 5 bits, for the general registers
 ;; and the SIMD and floating-point ones alike (Arm ARM C4.1)
