@@ -1727,7 +1727,7 @@ thin glue, and the table says so ("glue").
 | Idle loops (a branch to itself with a no-op slot: run the rest of the budget at once) | the branch's static target, the slot's semantics (writes nothing) | `n64.lisp:210` (`rec-self-loop`) | extracted for MIPS: `define-rec-self-loop` (`mips.lisp`), used by the N64; other ISAs need a declared branch kind and target |
 | Block ends | instructions that write npc or always raise (semantics); hooks; `:stop-p` from the memory map | shared in `define-rec-guest`; per-guest predicates `ppu-ends-block-p`, `a64-ends-block-p`, `cbc-ends-block-p`, `mips-outside-p` are the same walk for `npc` | extracted: `rec-names-npc-p` (walk for `defcontrol` :npc) and `rec-always-raises-p` (`guest.lisp`) for A64 and cbc; the PPU's stays on its effects list (it also finds its HLE hooks) |
 | Constant folding, call decisions, dethunking, call-site specialisation, :inline hooks | read-only data, hook effects, relaxations | `mips.lisp` (`define-mips-fold`, `rec-call-decide`), `n64.lisp`, `hook.lisp`, `sigmatch.lisp` | sce-hooks's work: not part of this plan |
-| RTTI devirtualisation (below, "Devirtualisation") | the ABI's C++ object model (`abi.lisp` :object-model); the instructions' semantics (isel's symexec: register results, memory reads and writes, the next pc); read-only data | none before | the decision and its counts: `define-rtti` (`core/rtti.lisp`), `define-rec-devirt` (`devirt.lisp`), on no translator yet |
+| RTTI devirtualisation (below, "Devirtualisation") | the ABI's C++ object model (`abi.lisp` :object-model); the instructions' semantics (isel's symexec: register results, memory reads and writes, the next pc); read-only data | none before | the decision and its counts: `define-rtti` (`core/rtti.lisp`), `define-rec-devirt` (`devirt.lisp`); the guarded call (`guest.lisp`, `define-rec-guest-devirt`), x86-64's exit (`emitx86.lisp`) |
 | Direct guest stack, leaf frames, cold exceptions | ABI (`abi.lisp`), `XSPE_MACHINE_STACK_RAM`, `.eh_frame` facts | `mips.lisp` ("The direct guest stack"), `ps1.lisp` (`rec-sp-mode`), `regmap.lisp` stack-host | ehframe-leaf's work: not part of this plan |
 | Summary line | the counters block.lisp keeps | `rec-summary` in `n64.lisp:344`, `ps1.lisp:444`, `ps2.lisp:201`, `psp.lisp:188`, `md.lisp:151` | extracted: `rec-say-blocks`, `rec-say-chains` (`block.lisp`), `rec-say-mips-code` (`mips.lisp`), used by the N64, PS1, PS2, PSP and MD |
 
@@ -1764,9 +1764,11 @@ target and t1's selector are caller-saved under o32, so nothing past the call re
 
 ### Devirtualisation
 
-Status (branch rtti): the facts, the reader, the decision and its counts are in place and tested (`core_rtti`,
-`rec_devirt`); no translator calls the fold yet, and no host emits the guarded call (docs/todo.md, "Shared
-hooks").
+Status: the facts, the reader, the decision and its counts are in place and tested (`core_rtti`, `rec_devirt`).
+A guest's translator runs the fold where its machine declares one (`define-rec-guest-devirt`, `src/rec/guest.lisp`,
+"the guarded call"), and x86-64 writes the guarded call (`rec_a64_devirt`, A64 first). No machine declares a fold
+yet: the PS3's loader feeds its reader (`src/sys/ps3/loader/rtti.lisp`), the other loaders not yet (docs/todo.md,
+"Shared hooks").
 
 **The facts are the ABI's.** A C++ object model belongs to the ABI, so each `defabi` gives one
 (`src/core/abi.lisp`, `:object-model`): where the vptr sits, the vtable's layout (offset to top, the type
@@ -1812,6 +1814,20 @@ or sets the next pc from a GPR (an indirect branch); the register values the des
 make a result unknown. A64 is the first ISA it is made for (`rec_devirt`: 7 sites, 3 direct, 2 guarded, 2 not).
 The target then goes to the same decision as a static call's (a hook's `:inline` plan, dethunking, a `:via
 :vtable` hook's slot).
+
+**The guarded call** (`src/rec/guest.lisp`): a machine declares its guest's fold and RTTI reader before the
+guest's `define-rec-guest` (`define-rec-guest-devirt GUEST FOLD RTTI`), and the guest's translator runs the fold
+in its first pass. A block whose last instruction is an indirect branch through a slot the fold decided, written
+natively, ends in two exits: the guest's npc compared with the target; where they are equal, pc the target and a
+link through a cell of the exit's own, which names only the block there (no key test, one way); where not, the
+block's plain exit (pc = npc, its own cells). The compare is of the word the branch goes to, the slot's: exact for
+each decision with nothing loaded again (the vptr's register is most often the slot's by then), and kept for a
+proven decision too. Both exits count the block's instructions and take its cost from the budget as the plain end
+does (`rec-emit-end`, in JIT and ahead of time). The host's emitter prices the two by its cost model
+(`rec-exit-pc-units`: on x86-64, pc copied from npc and the key test against the compare and the known pc); a host
+with no price (IA-32, A64), or whose guarded exit is not cheaper, keeps the plain exit and does not run the fold.
+`rec_a64_devirt`: A64 on x86-64, one call of each decision with the vtable the fold proved (the direct exit) and,
+the block kept, with another vtable word (the plain exit), each against the interpreter.
 
 **Measured** (2026-12-11) on two Switch titles' main modules, relocated from module dumps as rtld would and read by
 the reader under ctil's evaluator (harness ~/.cache/rtti/nx: reloc.py, measure.lisp, sites.lisp; a block ends

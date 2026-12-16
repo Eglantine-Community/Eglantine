@@ -32,6 +32,10 @@
 ;;;;
 ;;;; With :stop-p F (a function of a guest address), a block ends before
 ;;;; an address where F is true (the GameCube's: code no block may hold).
+;;;; With a devirtualisation fold for the guest (DEFINE-REC-GUEST-DEVIRT,
+;;;; below), its translator's first pass runs the fold over the block, and a
+;;;; block that ends in a call through a slot it decided (devirt.lisp) gets a
+;;;; guarded call where the host's cost model prices it below the plain exit.
 ;;;; With :chain t its blocks' normal exits link (hosts.lisp): each block
 ;;;; gets a cell, and its run loop runs them with host-code-run-chain and
 ;;;; fills the cells. A local table's block gets a cell per instance, each
@@ -199,24 +203,89 @@
          (eval-when (:compile-toplevel :load-toplevel :execute)
            (defun ,(rec-guest-name prefix "COVERED-NAMES") () ',names))))))
 
+;;; ---- the guarded call: a call through a slot made direct where the fold knows its target ----------------
+;;; A guest's devirtualisation fold (devirt.lisp's DEFINE-REC-DEVIRT, made from its description) and the RTTI
+;;; reader whose decisions it gives (core's DEFINE-RTTI, the machine's, fed by its loader) are declared for the
+;;; guest before its DEFINE-REC-GUEST:
+;;;
+;;;   (define-rec-guest-devirt GUEST FOLD RTTI)
+;;;
+;;; Its translator (an address table's) then runs the fold in its first pass: (FOLD-begin) at the block's start,
+;;; (FOLD-step insn pc) for each instruction. A block whose last instruction is an indirect branch through a slot
+;;; the fold decided (RTTI-devirt's 1 to 3, the target in RTTI-target), written natively (it wrote npc), ends in
+;;; two exits: npc compared with the target, the direct exit where they are equal (pc the target, linked through
+;;; a cell of its own, which names only the block there: no key test), the block's plain exit where not (pc =
+;;; npc, its own cells). The compare is of the word the branch goes to, the slot's: exact for each decision with
+;;; nothing loaded again (the vptr's register is most often the slot's by then), and kept for a decision the fold
+;;; proved, as one compare keeps the exit exact whatever the fold's facts missed. Both exits count the block's
+;;; instructions and take its cost from the budget as the plain end does (rec-emit-end, in JIT and ahead of time
+;;; alike). The host's emitter prices the two exits by its cost model (REC-EXIT-PC-UNITS, emitx86.lisp's): on a
+;;; host with no price, or whose guarded exit does not cost less than its plain one, the translator keeps the
+;;; plain exit and does not run the fold. *REC-DEVIRT-EXITS* counts the guarded exits written.
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *rec-guest-devirt* nil "((guest fold rtti) ...): DEFINE-REC-GUEST-DEVIRT's, read by DEFINE-REC-GUEST"))
+
+(defmacro define-rec-guest-devirt (guest fold rtti)
+  "GUEST's translator runs the fold FOLD (a DEFINE-REC-DEVIRT prefix), whose decisions are the RTTI reader RTTI's
+   (a DEFINE-RTTI prefix): before GUEST's DEFINE-REC-GUEST (the section's header)"
+  (when (assoc guest *rec-guest-hooked*)
+    (error "define-rec-guest-devirt: ~S's DEFINE-REC-GUEST came before it, so its translator would not run ~S"
+           guest fold))
+  (setq *rec-guest-devirt* (cons (list guest fold rtti) (remove guest *rec-guest-devirt* :key #'first)))
+  '(progn))
+
+(declaim (type u64 *rec-devirt-exits*))
+(defparameter *rec-devirt-exits* 0 "blocks written with a guarded call's two exits (the section's header)")
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rec-devirt-plan (devirt local explore)
+    "the guarded call of a translator given DEVIRT ((fold rtti), DEFINE-REC-GUEST-DEVIRT's, or nil): (the fold's
+     begin, its step, the RTTI reader's target) where the host's guarded exit costs less than its plain one
+     (REC-EXIT-PC-UNITS), the table is the address one and the translator not the explorer's; else nil"
+    (when (and devirt (not local) (not explore) (fboundp 'rec-exit-pc-units))
+      (let ((plain (rec-exit-pc-units :npc)) (guarded (rec-exit-pc-units :guarded)))
+        (when (and plain guarded (< guarded plain))
+          (destructuring-bind (fold rtti) devirt
+            (list (intern (format nil "~A-BEGIN" (symbol-name fold)) :rec)
+                  (intern (format nil "~A-STEP" (symbol-name fold)) :rec)
+                  (intern (format nil "~A-TARGET" (symbol-name rtti)) (symbol-package rtti))))))))
+
   (defun rec-guest-translator (table chain begin translate lookup fetch hook native ends step-address ib
-                               &optional (guard -1) call-hook call-hook-if stop-p explore no-chain)
+                               &optional (guard -1) call-hook call-hook-if stop-p explore no-chain devirt)
     "a guest's translator and lookup: in block.lisp's table (TABLE :address,
      PC a guest address), or in its local code table (:local, lcode.lisp:
      INST its instance, MEM its memory, PC an address in it, wrapping); with
      CHAIN, each block of the address table gets a link cell (hosts.lisp).
      With EXPLORE (explore.lisp, an address table's): the translator alone, its
      words the explorer's (REC-EXPLORE-FETCH, to REC-EXPLORE-STOP-P), each
-     instruction's start marked, the block written and not committed"
+     instruction's start marked, the block written and not committed. With
+     DEVIRT, the guarded call (the section's header; REC-DEVIRT-PLAN)"
     (when explore
       (setq fetch 'rec-explore-fetch stop-p 'rec-explore-stop-p))
     (let* ((local (eq table :local))
            (args (if local '(inst mem pc) '(pc)))
            (decl (if local `(declare (type u32 inst pc) (type ,*lcode-mem-type* mem)) '(declare (type u64 pc))))
            (at (lambda (k) (if local `(logand (+ pc (* ,ib ,k)) +lcode-addr-mask+) `(wrap 64 (+ pc (* ,ib ,k))))))
-           (word (lambda (a) (if local `(,fetch mem ,a) `(,fetch ,a)))))
-      `((defun ,translate ,args
+           (word (lambda (a) (if local `(,fetch mem ,a) `(,fetch ,a))))
+           (dv (rec-devirt-plan devirt local explore))
+           (dv-exit (and dv (intern (format nil "~A-DEVIRT-EXIT" (symbol-name translate)) :rec))))
+      `(,@(when dv-exit
+            `((defun ,dv-exit (target n cell)
+                "the guarded call's direct exit, before the block's plain one (the section's header): the aliases
+                 stored, npc compared with TARGET, pc TARGET and N run through CELL, its own; where npc differs the
+                 compare's jump lands after it"
+                (declare (type u64 target) (type u32 n cell))
+                (rec-flush-dirty)
+                (let ((other (rec-emit-pc-guard target)) (plain *rec-cell-now*))
+                  (declare (type u32 other plain))
+                  (setq *rec-npc-set* 0 *rec-cell-now* cell *rec-link-known* 1)
+                  (rec-emit-end target n t)
+                  (setq *rec-npc-set* 1 *rec-cell-now* plain *rec-link-known* 0
+                        *rec-devirt-exits* (+ *rec-devirt-exits* 1))
+                  (rec-patch-rel32 other))
+                nil)))
+        (defun ,translate ,args
           "translate the block at PC -> its slot"
           ,decl
           (,begin)
@@ -233,12 +302,14 @@
                                          `(if ,call-hook-if (entry-address ,call-hook) 0)
                                          `(entry-address ,call-hook))
                                      0))
-          (let ((n 0) (first-hook 0) (end nil))
-            (declare (type u32 n) (type u8 first-hook))
+          (let ((n 0) (first-hook 0) (end nil) ,@(when dv-exit '((dvk 0) (dvt 0) (dvw 0))))
+            (declare (type u32 n) (type u8 first-hook) ,@(when dv-exit '((type u8 dvk dvw) (type u64 dvt))))
             ;; pass 1: the block's extent and its register uses
             (dotimes (g *rec-gprs-held*) (setf (aref *rec-uses* g) 0))
             (setq *rec-temps-max* 0)
             (rec-vbegin-block)
+            ;; the devirtualisation fold over the same instructions: the decision at the last one, its target
+            ,@(when dv-exit `((,(first dv))))
             (loop
               (when (or end (>= n +rec-max-insns+)) (return))
               (let ((insn ,(funcall word (funcall at 'n))))
@@ -249,6 +320,8 @@
                     (progn
                       (setq *rec-insn-pc* ,(funcall at 'n))
                       (,native insn nil)
+                      ,@(when dv-exit
+                          `((setq dvk (,(second dv) insn *rec-insn-pc*) dvt (if (= dvk 0) 0 ,(third dv)))))
                       (setq end (,ends insn))
                       (setq n (+ n 1))
                       ;; STOP-P (a guest's, of an address): no block holds the code there
@@ -275,6 +348,7 @@
                       (progn (rec-emit-fallback at i insn (,step-address insn))
                              ,@(unless local '((setq *rec-fallback* (+ *rec-fallback* 1)))))))
                 (setq i (+ i 1)))
+              ,@(when dv-exit '((setq dvw (if (= i n) 1 0))))
               (setq n i)
               ,@(let ((no-link (if (and chain no-chain) `(and (> n 0) (,no-chain *rec-insn-word*)) nil)))
                   (if explore
@@ -300,6 +374,12 @@
                                                 ,(if (rec-i386-p) '(rec-new-cell) '(rec-new-cell-pair)))
                                            0)))
                             (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
+                            ;; the guarded call: the block whole, its last instruction the branch the fold decided,
+                            ;; written natively
+                            ,@(when dv-exit
+                                `((when (and (/= dvk 0) (= dvw 1) (> n 0) (logbitp (- n 1) mask) (= *rec-npc-set* 1)
+                                             (= *rec-aot-frame* 0) (rec-room-p))
+                                    (,dv-exit dvt n (if (and (= *rec-chain* 1) (/= cell +code-full+)) (rec-new-cell) cell)))))
                             (rec-emit-end ,(funcall at 'n) n nil)
                             (rec-commit-block pc n entry mask cell first-hook)))))))))
         ,@(cond
@@ -405,7 +485,9 @@
          ,@(rec-guest-translator table chain begin translate lookup fetch hook native ends step-address ib
                                  ;; a byte of the state that must be 0 for an exit to follow its link
                                  (if chain-guard `(slot-offset ,state ,chain-guard) -1)
-                                 call-hook call-hook-if stop-p nil no-chain)
+                                 call-hook call-hook-if stop-p nil no-chain
+                                 ;; its devirtualisation fold, when one was declared for it (the guarded call)
+                                 (cdr (assoc guest *rec-guest-devirt*)))
          ;; --explore (explore.lisp): the same translator on the explorer's words, in a build with the switch
          ;; that loads explore.lisp (a test of the recompiler alone does not)
          ,@(when (and (eq table :address) (member :explore (core::build-features)) (boundp '*rec-explore-guest*))

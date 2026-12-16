@@ -319,7 +319,25 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND XSPE_REC_V4)
     set_tests_properties(rec_a64_x86 PROPERTIES LABELS golden ${xspe_rec_props})
     set_property(GLOBAL PROPERTY xspe_input_rec_a64_x86 "${rec_a64_x86_lisp};${CMAKE_CURRENT_LIST_DIR}/a64diff.lisp")
     xspe_ctil_opts(TESTS rec_a64_x86 OPTS --workers ${xspe_rec_workers})
-    xspe_rec_sharded_search(rec_a64_x86_search 8 TESTS rec_a64_x86 INPUT ${rec_a64_x86_search_lisp})
+    # the guarded call (src/rec/guest.lisp) on the same pair: the A64 fold (src/rec/devirt.lisp, a64devirtfold.lisp)
+    # in the translator's first pass, calls through a slot with the vtable the fold proved (the direct exit) and
+    # with another (the plain one), each against the interpreter (a64devirt.lisp). Its files are rec_a64_x86's,
+    # the fold's before the A64 glue, whose DEFINE-REC-GUEST reads it
+    set(rec_a64_devirt_lisp ${rec_a64_x86_lisp})
+    list(FIND rec_a64_devirt_lisp ${PROJECT_SOURCE_DIR}/src/rec/a64x86.lisp at)
+    if(at LESS 0)
+        message(FATAL_ERROR "rec_a64_devirt: rec_a64_x86's files have no src/rec/a64x86.lisp to put the fold before")
+    endif()
+    list(INSERT rec_a64_devirt_lisp ${at} ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/a64devirtfold.lisp)
+    add_test(NAME rec_a64_devirt
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rec_a64_devirt.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
+            "-DINPUT=${rec_a64_devirt_lisp};${CMAKE_CURRENT_LIST_DIR}/a64devirt.lisp" -DNAME=rec_a64_devirt
+            -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_a64_devirt.out ${xspe_golden_args} ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
+    set_tests_properties(rec_a64_devirt PROPERTIES LABELS golden ${xspe_rec_props})
+    set_property(GLOBAL PROPERTY xspe_input_rec_a64_devirt "${rec_a64_devirt_lisp};${CMAKE_CURRENT_LIST_DIR}/a64devirt.lisp")
+    xspe_ctil_opts(TESTS rec_a64_devirt OPTS --workers ${xspe_rec_workers})
+    xspe_rec_sharded_search(rec_a64_x86_search 8 TESTS rec_a64_x86 rec_a64_devirt INPUT ${rec_a64_x86_search_lisp})
 endif()
 
 # the ahead-of-time output's object writer (src/rec/elfout.lisp), linked with a C driver by the build's C

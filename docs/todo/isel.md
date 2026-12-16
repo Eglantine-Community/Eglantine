@@ -111,9 +111,10 @@ map's window inline in every access.
    thunks (inlined by the `:inline` cost decision, also for devirtualised slots), tested on MIPS and A64.
 3. **RTTI and devirtualisation follow-ups** (the reader `src/core/rtti.lisp`, fold `src/rec/devirt.lisp`, and
    `:via :vtable` landed; docs/rec.md, "Devirtualisation"). Left:
-   - the fold called by a translator (A64's first: `define-rec-guest` has no first-pass hook for it yet) and the
-     guarded call's host code (compare the vptr or the slot's word, a direct call, the indirect one where it
-     differs), then the target into the same call decision as a static call's (item 2: dethunking, `:inline`);
+   - the guarded call is in place (`define-rec-guest-devirt`, x86-64's exit; docs/rec.md, "Devirtualisation"):
+     a machine declares its fold once its loader feeds the reader (the PS3's does: its PPU first, devirt.lisp then
+     in its build's files); the A64 host's and IA-32's exits (their own price, the known-pc link); the target into
+     the same call decision as a static call's (item 2: dethunking, `:inline`);
    - slots to recompiled entries (docs/relaxations.md, "Function entries are function starts");
    - the loaders give the reader its ranges and symbols, each machine its `define-rtti`: the PS3's executable is
      fed (`src/sys/ps3/loader/rtti.lisp`, through `define-rtti-symbols`, `src/lib/rttisym.lisp`); left: the PS3's

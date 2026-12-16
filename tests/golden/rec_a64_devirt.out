@@ -1,0 +1,7 @@
+a constructor's vptr, proven: the direct exit, x0 2; first block then the rest same, whole same linked, one at a time same
+a known object's vptr seen, Leaf's: the direct exit, x0 7; first block then the rest same, whole same linked, one at a time same
+the same object, its vptr Derived's: the plain exit, x0 5; first block then the rest same, whole same linked, one at a time same
+the same object, Leaf's again: the direct exit, x0 7; first block then the rest same, whole same linked, one at a time same
+an object not known, a Leaf, slot 1: the direct exit, x0 2; first block then the rest same, whole same linked, one at a time same
+an object not known, another vtable's slot 1: the plain exit, x0 8; first block then the rest same, whole same linked, one at a time same
+guarded exits written 6; branches through a slot 8: none 2, direct 1, guarded on the vptr 1, guarded on the slot 4
