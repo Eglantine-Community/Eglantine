@@ -17,33 +17,40 @@
  * thread that is not ctil's: the iteration ends there, the iterations not started are not run, and the
  * loop's caller signals the first trap when every worker is back.
  *
- * Where there are no POSIX threads (MS-DOS, Windows, the xcc build: CTIL_NO_POOL), a loop is a C loop.
+ * On Windows the pool is the same, on the system's threads, locks and condition variables (Vista and
+ * later, as the win32 resolute's pool), with setjmp in place of sigsetjmp: its size is the processors
+ * of GetSystemInfo over the processes that share them. Where there are no threads (MS-DOS, the xcc
+ * build: CTIL_NO_POOL), a loop is a C loop.
  */
 #if !defined(__FreeBSD__)
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "engine.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__DJGPP__) && !defined(__MSDOS__) && !defined(CTIL_NO_POOL)
-#include <setjmp.h>
-#include <unistd.h>
+#define POOL_POSIX 1
+#elif defined(_WIN32) && !defined(CTIL_NO_POOL)
+#define POOL_WIN32 1
+#endif
 
-#include "ctilpool.h"
+#if defined(POOL_POSIX) || defined(POOL_WIN32)
+#include <setjmp.h>
 
 int ctil_worker_share(void); /* worker.c: the processes that share the CPUs with this one */
 
 #define POOL_MAX 32 /* CTIL_PAR_WORKERS_MAX (ctilrt.h) */
 
-struct pool_job {
-	void (*fn)(void *, uint32_t);
-	void *ctx;
-};
+#ifdef POOL_POSIX
+#include <unistd.h>
 
-static int pool_trapped; /* a trap in this loop: no iteration starts after it */
-static const char *trap_engine, *trap_what, *trap_where;
-static CTIL_POOL_OWN sigjmp_buf *pool_jb; /* the iteration that runs on this thread, while one does */
+#include "ctilpool.h"
+
+#define POOL_JMP sigjmp_buf
+#define POOL_SETJMP(jb) sigsetjmp(jb, 0)
+#define POOL_LONGJMP(jb) siglongjmp(jb, 1)
 
 static uint32_t pool_size(void)
 {
@@ -67,13 +74,148 @@ static uint32_t pool_size(void)
 	return (uint32_t)cpus;
 }
 
+#else /* POOL_WIN32: ctilpool.h's pool on Windows' threads */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600 /* SRW locks and condition variables: Vista */
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#define CTIL_POOL_OWN __thread
+#define POOL_JMP jmp_buf
+#define POOL_SETJMP(jb) setjmp(jb)
+#define POOL_LONGJMP(jb) longjmp(jb, 1)
+
+typedef void (*ctil_pool_fn)(void *ctx, uint32_t i);
+
+static SRWLOCK ctil_pool_lock = SRWLOCK_INIT;
+static SRWLOCK ctil_pool_mu = SRWLOCK_INIT;
+static CONDITION_VARIABLE ctil_pool_go = CONDITION_VARIABLE_INIT, ctil_pool_idle = CONDITION_VARIABLE_INIT;
+static uint32_t ctil_pool_workers;   /* 0 until the pool is made */
+static uint64_t ctil_pool_gen;       /* the job's generation: a worker runs each once */
+static uint32_t ctil_pool_busy;      /* helpers still in the job */
+static ctil_pool_fn ctil_pool_job_fn;
+static void *ctil_pool_job_ctx;
+static uint32_t ctil_pool_job_n, ctil_pool_next;
+static CTIL_POOL_OWN uint32_t ctil_pool_me;      /* this thread's worker number */
+static CTIL_POOL_OWN uint32_t ctil_pool_inside;  /* 1 while this thread runs a job's iterations */
+
+static void ctil_pool_run(ctil_pool_fn fn, void *ctx, uint32_t n)
+{
+	uint32_t i;
+	ctil_pool_inside = 1;
+	while ((i = __atomic_fetch_add(&ctil_pool_next, 1, __ATOMIC_RELAXED)) < n)
+		fn(ctx, i);
+	ctil_pool_inside = 0;
+}
+
+static DWORD WINAPI ctil_pool_main(LPVOID arg)
+{
+	uint64_t seen = 0;
+	ctil_pool_me = (uint32_t)(uintptr_t)arg;
+	AcquireSRWLockExclusive(&ctil_pool_mu);
+	for (;;) {
+		while (ctil_pool_gen == seen)
+			SleepConditionVariableSRW(&ctil_pool_go, &ctil_pool_mu, INFINITE, 0);
+		seen = ctil_pool_gen;
+		ReleaseSRWLockExclusive(&ctil_pool_mu);
+		ctil_pool_run(ctil_pool_job_fn, ctil_pool_job_ctx, ctil_pool_job_n);
+		AcquireSRWLockExclusive(&ctil_pool_mu);
+		if (--ctil_pool_busy == 0)
+			WakeConditionVariable(&ctil_pool_idle);
+	}
+	return 0;
+}
+
+static void ctil_pool_make(uint32_t w)
+{
+	uint32_t k;
+	ctil_pool_workers = 1;
+	for (k = 1; k < w; k++) {
+		HANDLE h = CreateThread(NULL, 0, ctil_pool_main, (LPVOID)(uintptr_t)k, 0, NULL);
+		if (h) {
+			CloseHandle(h);
+			ctil_pool_workers++;
+		}
+	}
+}
+
+static void ctil_pool_for(ctil_pool_fn fn, void *ctx, uint32_t n, uint32_t w)
+{
+	uint32_t i;
+	if (n == 0)
+		return;
+	if (ctil_pool_inside || n == 1) {
+		uint32_t was = ctil_pool_inside;
+		ctil_pool_inside = 1;
+		for (i = 0; i < n; i++)
+			fn(ctx, i);
+		ctil_pool_inside = was;
+		return;
+	}
+	AcquireSRWLockExclusive(&ctil_pool_lock);
+	if (ctil_pool_workers == 0)
+		ctil_pool_make(w < 1 ? 1 : w);
+	if (ctil_pool_workers == 1) {
+		ReleaseSRWLockExclusive(&ctil_pool_lock);
+		ctil_pool_next = 0;
+		ctil_pool_run(fn, ctx, n);
+		return;
+	}
+	AcquireSRWLockExclusive(&ctil_pool_mu);
+	ctil_pool_job_fn = fn;
+	ctil_pool_job_ctx = ctx;
+	ctil_pool_job_n = n;
+	ctil_pool_next = 0;
+	ctil_pool_busy = ctil_pool_workers - 1;
+	ctil_pool_gen++;
+	WakeAllConditionVariable(&ctil_pool_go);
+	ReleaseSRWLockExclusive(&ctil_pool_mu);
+	ctil_pool_run(fn, ctx, n);
+	AcquireSRWLockExclusive(&ctil_pool_mu);
+	while (ctil_pool_busy != 0)
+		SleepConditionVariableSRW(&ctil_pool_idle, &ctil_pool_mu, INFINITE, 0);
+	ReleaseSRWLockExclusive(&ctil_pool_mu);
+	ReleaseSRWLockExclusive(&ctil_pool_lock);
+}
+
+static uint32_t ctil_pool_self(void) { return ctil_pool_me; }
+
+/* Windows has no fork: a worker (worker.c) is a process of its own, which makes its pool afresh */
+static uint32_t pool_size(void)
+{
+	SYSTEM_INFO si;
+	long cpus;
+	int share = ctil_worker_share();
+	GetSystemInfo(&si);
+	cpus = (long)si.dwNumberOfProcessors;
+	if (share < 1)
+		share = 1;
+	cpus /= share;
+	if (cpus < 1)
+		cpus = 1;
+	if (cpus > POOL_MAX)
+		cpus = POOL_MAX;
+	return (uint32_t)cpus;
+}
+#endif
+
+struct pool_job {
+	void (*fn)(void *, uint32_t);
+	void *ctx;
+};
+
+static int pool_trapped; /* a trap in this loop: no iteration starts after it */
+static const char *trap_engine, *trap_what, *trap_where;
+static CTIL_POOL_OWN POOL_JMP *pool_jb; /* the iteration that runs on this thread, while one does */
+
 static void pool_item(void *p, uint32_t i)
 {
 	struct pool_job *j = p;
-	sigjmp_buf jb, *outer = pool_jb;
+	POOL_JMP jb, *outer = pool_jb;
 	if (__atomic_load_n(&pool_trapped, __ATOMIC_ACQUIRE))
 		return;
-	if (sigsetjmp(jb, 0) == 0) {
+	if (POOL_SETJMP(jb) == 0) {
 		pool_jb = &jb;
 		j->fn(j->ctx, i);
 	}
@@ -89,7 +231,7 @@ int ctil_engine_pool_trap(const char *engine, const char *what, const char *wher
 		trap_engine = engine, trap_what = what, trap_where = where;
 		__atomic_store_n(&pool_trapped, 1, __ATOMIC_RELEASE);
 	}
-	siglongjmp(*pool_jb, 1);
+	POOL_LONGJMP(*pool_jb);
 }
 
 void ctil_engine_par_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n)

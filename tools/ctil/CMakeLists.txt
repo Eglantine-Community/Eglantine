@@ -28,7 +28,7 @@ add_library(ctil_objs OBJECT
     ${btil_src}/digest.c
     ${btil_src}/runcache.c)
 target_compile_options(ctil_objs PRIVATE -Wall -Wextra -Wno-unused-parameter)
-# pool.c: the pool of the resolutes' common ctilpool.h, on POSIX threads (none on Windows: a C loop)
+# pool.c: the pool of the resolutes' common ctilpool.h, on POSIX threads, and on Windows' own threads
 target_include_directories(ctil_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/resolute/common
     ${CMAKE_CURRENT_SOURCE_DIR}/resolute/vulkan)
 if(NOT XSPE_TOOLS_CC STREQUAL "xcc")
