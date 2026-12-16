@@ -33,57 +33,20 @@ typedef struct VkGpuId {
 /* driver/provider tier for exposing all candidates as data; measured cost beats tier once probed */
 enum { VKGPU_TIER_SOFTWARE = 0, VKGPU_TIER_WRAPPER = 1, VKGPU_TIER_NATIVE = 2 };
 
-/* Named Khronos VkDriverId constants (from vulkan_core.h when included, else standalone header fallback) */
-#ifdef VK_DRIVER_ID_GOOGLE_SWIFTSHADER
-#define VKGPU_DRV_GOOGLE_SWIFTSHADER VK_DRIVER_ID_GOOGLE_SWIFTSHADER
-#else
-#define VKGPU_DRV_GOOGLE_SWIFTSHADER 10u
-#endif
-#ifdef VK_DRIVER_ID_MESA_LLVMPIPE
-#define VKGPU_DRV_MESA_LLVMPIPE VK_DRIVER_ID_MESA_LLVMPIPE
-#else
-#define VKGPU_DRV_MESA_LLVMPIPE 13u
-#endif
-#ifdef VK_DRIVER_ID_MESA_VENUS
-#define VKGPU_DRV_MESA_VENUS VK_DRIVER_ID_MESA_VENUS
-#else
-#define VKGPU_DRV_MESA_VENUS 22u
-#endif
-#ifdef VK_DRIVER_ID_MESA_DOZEN
-#define VKGPU_DRV_MESA_DOZEN VK_DRIVER_ID_MESA_DOZEN
-#else
-#define VKGPU_DRV_MESA_DOZEN 23u
-#endif
-#ifdef VK_DRIVER_ID_MESA_KOSMICKRISP
-#define VKGPU_DRV_MESA_KOSMICKRISP VK_DRIVER_ID_MESA_KOSMICKRISP
-#else
-#define VKGPU_DRV_MESA_KOSMICKRISP 28u
-#endif
-#ifdef VK_DRIVER_ID_MESA_GFXSTREAM
-#define VKGPU_DRV_MESA_GFXSTREAM VK_DRIVER_ID_MESA_GFXSTREAM
-#else
-#define VKGPU_DRV_MESA_GFXSTREAM 29u
-#endif
-#ifdef VK_DRIVER_ID_NVIDIA_PROPRIETARY
-#define VKGPU_DRV_NVIDIA_PROPRIETARY VK_DRIVER_ID_NVIDIA_PROPRIETARY
-#else
-#define VKGPU_DRV_NVIDIA_PROPRIETARY 4u
-#endif
-#ifdef VK_DRIVER_ID_AMD_PROPRIETARY
-#define VKGPU_DRV_AMD_PROPRIETARY VK_DRIVER_ID_AMD_PROPRIETARY
-#else
-#define VKGPU_DRV_AMD_PROPRIETARY 1u
-#endif
-#ifdef VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA
-#define VKGPU_DRV_INTEL_OPEN_SOURCE_MESA VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA
-#else
-#define VKGPU_DRV_INTEL_OPEN_SOURCE_MESA 6u
-#endif
-#ifdef VK_DRIVER_ID_MESA_NVK
-#define VKGPU_DRV_MESA_NVK VK_DRIVER_ID_MESA_NVK
-#else
-#define VKGPU_DRV_MESA_NVK 24u
-#endif
+/* Named Khronos VkDriverId constants (vk.xml / vulkan_core.h enum VkDriverId);
+ * plain constants so gpupick.h works cleanly with or without <vulkan/vulkan.h>. */
+enum {
+	VKGPU_DRV_AMD_PROPRIETARY = 1,
+	VKGPU_DRV_NVIDIA_PROPRIETARY = 4,
+	VKGPU_DRV_INTEL_OPEN_SOURCE_MESA = 6,
+	VKGPU_DRV_GOOGLE_SWIFTSHADER = 10,
+	VKGPU_DRV_MESA_LLVMPIPE = 13,
+	VKGPU_DRV_MESA_VENUS = 22,
+	VKGPU_DRV_MESA_DOZEN = 23,
+	VKGPU_DRV_MESA_NVK = 24,
+	VKGPU_DRV_MESA_KOSMICKRISP = 28,
+	VKGPU_DRV_MESA_GFXSTREAM = 29
+};
 
 static inline int vkgpu_driver_tier(uint32_t driver_id, int is_cpu)
 {
