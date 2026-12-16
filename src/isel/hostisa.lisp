@@ -150,11 +150,25 @@
 
 (defun hostisa-frame (name) (or (cdr (assoc name *hostframes*)) (error "no host frame ~A" name)))
 
+;; A step's command is (ISA CALL), or (ISA CALL :group G :p99 NS): the call priced by its cost model's group G instead
+;; of its own (a present path's own measure of the call: src/hostisa/gpu/vk.lisp's :paths), its 99th percentile NS
+(defun hostisa-cmd-ns (cmd counts which)
+  "the CPU of step command CMD, (ISA CALL [:group G :p99 NS]), at COUNTS: WHICH :cpu or :p99"
+  (let* ((isa (first cmd)) (call (second cmd)) (group (getf (cddr cmd) :group)))
+    (if (null group)
+        (hostcmd-cpu isa call counts which)
+        (let* ((price (or (hostcmd-prop isa call :price)
+                          (error "host command ~A of ~A has no cost model (:price) for the group ~S" call isa group)))
+               (ns (or (cost-command-price (first price) (hostcmd-string call) :group group :counts counts :metric :cpu)
+                       (error "cost model ~A has no price of ~A in the group ~S (its groups are its DEFVKCOST rows)"
+                              (first price) call group))))
+          (if (eq which :p99) (or (getf (cddr cmd) :p99) (floor ns)) (floor ns))))))
+
 (defun hostisa-step-ns (isa step &optional (which :cpu))
   "the time of STEP on its thread: a work's ns, or a command's CPU"
   (let ((props (cdr step)))
     (cond ((getf props :work) (getf props :work))
-          ((getf props :cmd) (hostcmd-cpu (first (getf props :cmd)) (second (getf props :cmd)) (getf props :counts) which))
+          ((getf props :cmd) (hostisa-cmd-ns (getf props :cmd) (getf props :counts) which))
           (t (error "host frame step ~A: neither :work nor :cmd (~A)" (car step) isa)))))
 
 (defun hostisa-price (frame anchor mix way &optional (crtc :fake))
@@ -439,6 +453,62 @@
         (push (hostisa-input-price isa thr place way guest rest refresh poll-at fiber-ns) out)))
     (sort out (lambda (a b) (or (< (hi-age a) (hi-age b))
                                 (and (= (hi-age a) (hi-age b)) (< (hi-cpu a) (hi-cpu b))))))))
+
+;;; ---- what the build's facts let a scanout aim at, and a present's paths
+
+;; A vblank source may need facts of the host (:needs (FACT ...) in its :sources entry: Vulkan's present_wait stamps
+;; need the device's VK_KHR_present_id and VK_KHR_present_wait). Where the build's facts lack one, the scanout has no
+;; source and no completion: no :vblank or :completion anchor, the frame paces (HOSTISA-SOLVE), and the kit's header
+;; names what was lacking. FACTS :dynamic: the run's device decides (a device without them gives no stamps, and the
+;; run paces with no grid), so the source is kept.
+(defun hostisa-scanout-lacks (isa scanout facts)
+  "the facts FACTS lack that ISA's SCANOUT's vblank source needs (its :needs), nil when it has them all or FACTS
+   is :dynamic"
+  (let* ((src (getf scanout :source)) (needs (and src (hostsource-prop isa src :needs))))
+    (if (eq facts :dynamic) nil (remove-if (lambda (n) (member n facts :test #'equal)) needs))))
+
+(defun hostisa-scanout-held (isa scanout facts)
+  "ISA's SCANOUT as FACTS let it be: its :source, :complete and :poll gone when the source needs a fact FACTS lack"
+  (if (null (hostisa-scanout-lacks isa scanout facts))
+      scanout
+      (loop for tl on scanout by #'cddr
+            unless (member (car tl) '(:source :complete :poll)) append (list (car tl) (cadr tl)))))
+
+;; A present ISA that has more than one way to the display declares them (:paths in DEFHOSTISA):
+;;   :paths ((PATH :issue (CALL ...) :copies N :degrades D) ...)
+;; each a scanout's calls in order (a call may be (CALL :group G :p99 NS), HOSTISA-CMD-NS), the pictures it copies a
+;; frame, and :degrades 1 when it may give less than was asked (a frame not shown). The caller makes a frame of each
+;; path (the kit's, with the path's calls: cmake/hostisa-kit.lisp); HOSTISA-PATH-CHOOSE orders the paths by their
+;; frames' best choices, by the frame's objective (repeats, latency, waste, CPU: HOSTISA-BETTER-P), then by the
+;; choice vocabulary's (copies, degrades), then the declaration's order: the measures price the paths first.
+(defun hostisa-path-choose (isa frames &optional (crtc :fake))
+  "ISA's paths, FRAMES ((PATH . FRAME-NAME) ...) a frame of each, ordered best first -> ((PATH HSCHED) ...)"
+  (let ((out (loop for p in (hostisa-prop isa :paths) for k from 0
+                   collect (list (first p)
+                                 (first (hostisa-solve (cdr (or (assoc (first p) frames)
+                                                                (error "hostisa ~A: no frame of the path ~A" isa (first p))))
+                                                       crtc))
+                                 (getf (cdr p) :copies 0) (getf (cdr p) :degrades 0) k))))
+    (mapcar (lambda (e) (list (first e) (second e)))
+            (sort out (lambda (a b)
+                        (cond ((hostisa-better-p (second a) (second b)) t)
+                              ((hostisa-better-p (second b) (second a)) nil)
+                              (t (hostisa-price-less (cddr a) (cddr b)))))))))
+
+(defun hostisa-emit-paths (isa ordered)
+  "ISA's paths, ORDERED best first (HOSTISA-PATH-CHOOSE), as C: HC_<ISA>_PATH_<PATH> a path's number (its
+   declaration's, from 1), HOSTISA_<ISA>_PATH the best"
+  (flet ((line (s) (host-write-string s) (host-newline)))
+    (dolist (e ordered)
+      (let ((c (second e)))
+        (line (format nil "/* hostisa path ~A of ~A: ~A ~A ~A, repeats ~D, latency ~A us, waste ~A us, cpu ~A us */"
+                      (string-downcase (symbol-name (first e))) (string-downcase (symbol-name isa))
+                      (string-downcase (symbol-name (hs-anchor c))) (string-downcase (symbol-name (hs-mix c)))
+                      (string-downcase (symbol-name (hs-way c))) (hs-repeats c) (hostisa-us (hs-latency c))
+                      (hostisa-us (hs-waste c)) (hostisa-us (hs-cpu c))))))
+    (loop for p in (hostisa-prop isa :paths) for k from 1
+          do (line (format nil "#define HC_~A ~D" (hostisa-c-name isa 'path (first p)) k)))
+    (line (format nil "#define HOSTISA_~A HC_~A" (hostisa-c-name isa 'path) (hostisa-c-name isa 'path (first (first ordered)))))))
 
 ;;; ---- a back end's choices
 

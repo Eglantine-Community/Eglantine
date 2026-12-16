@@ -22,3 +22,9 @@
 (defvkcost lavapipe "vkGetFenceStatus" "signalled" :cpu (:points 600 :resid 0 :terms ((:a 221 0))))
 (defvkcost lavapipe "vkQueueSubmit" "one copy, 256 x 240" :cpu (:points 600 :resid 0 :terms ((:a 569 0))))
 (defvkcost lavapipe "vkQueuePresentKHR" "FIFO, X11 software WSI" :cpu (:points 600 :resid 0 :terms ((:a 189009 0))))
+;; the direct path (MAILBOX: the frame acquires with timeout 0, blits into the image and presents on its own thread;
+;; src/hostisa/gpu/vk.lisp :paths), docs/todo/gpu.md "Windows and present" item 1, Xvfb: the frame's end to the
+;; present's return, KIT_PRESENT_TIMING's average 21 ms (its most 46 ms), against 6-23 ms copied. One average, not a
+;; fit of each call: the whole of the direct path's issue is put on its present, where the X11 software WSI's copy
+;; and its wait for the server are. Its sample count was not kept (:points 0)
+(defvkcost lavapipe "vkQueuePresentKHR" "direct, MAILBOX" :cpu (:points 0 :resid 0 :terms ((:a 21000000 0))))

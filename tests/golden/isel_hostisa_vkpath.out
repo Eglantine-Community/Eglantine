@@ -1,0 +1,65 @@
+== present_wait: lacks nothing; anchors completion pace vblank; best completion helper, latency 16662.6 us
+/* hostisa: the kit's frame on vulkan, made by src/isel/hostisa.lisp (cmake/hostisa.cmake): do not edit */
+#define HOSTISA_KIT 1
+#define HOSTISA_PRESENT "vulkan"
+#define HOSTISA_VBLANK 1
+#define HOSTISA_REFRESH_NS 16666667ull
+#define HOSTISA_REAL_LATCH_VERIFIED 0
+enum { HA_VBLANK, HA_COMPLETION, HA_PACE };
+enum { HW_BLOCK, HW_HELPER, HW_FIBER, HW_POLL, HW_MUX };
+struct hostisa_row { unsigned char anchor, way, mix_after; unsigned long long guest_ns, rest_ns, latch_ns, margin_ns; };
+static const struct hostisa_row hostisa_rows[2] = {
+	{ HA_COMPLETION, HW_HELPER, 0, 4000000ull, 9891611ull, 9700000ull, 0ull }, /* fake: latency 16662.6 us, waste 12470.9 us, cpu 8.1 us */
+	{ HA_PACE, HW_MUX, 0, 4000000ull, 891611ull, 700000ull, 0ull }, /* real: latency 13224.9 us, waste 0.0 us, cpu 0.0 us */
+};
+== lavapipe: lacks VK_KHR_present_id VK_KHR_present_wait; anchors pace; best pace mux, latency 4191.6 us
+/* hostisa: the kit's frame on vulkan, made by src/isel/hostisa.lisp (cmake/hostisa.cmake): do not edit */
+#define HOSTISA_KIT 1
+#define HOSTISA_PRESENT "vulkan"
+#define HOSTISA_VBLANK 0
+#define HOSTISA_REFRESH_NS 16666667ull
+#define HOSTISA_REAL_LATCH_VERIFIED 0
+enum { HA_VBLANK, HA_COMPLETION, HA_PACE };
+enum { HW_BLOCK, HW_HELPER, HW_FIBER, HW_POLL, HW_MUX };
+struct hostisa_row { unsigned char anchor, way, mix_after; unsigned long long guest_ns, rest_ns, latch_ns, margin_ns; };
+static const struct hostisa_row hostisa_rows[2] = {
+	{ HA_PACE, HW_MUX, 0, 4000000ull, 191611ull, 0ull, 0ull }, /* fake: latency 4191.6 us, waste 0.0 us, cpu 0.0 us */
+	{ HA_PACE, HW_MUX, 0, 4000000ull, 191611ull, 0ull, 0ull }, /* real: latency 4191.6 us, waste 0.0 us, cpu 0.0 us */
+};
+== spec: lacks VK_KHR_present_id VK_KHR_present_wait; anchors pace; best pace mux, latency 4191.6 us
+/* hostisa: the kit's frame on vulkan, made by src/isel/hostisa.lisp (cmake/hostisa.cmake): do not edit */
+#define HOSTISA_KIT 1
+#define HOSTISA_PRESENT "vulkan"
+#define HOSTISA_VBLANK 0
+#define HOSTISA_REFRESH_NS 16666667ull
+#define HOSTISA_REAL_LATCH_VERIFIED 0
+enum { HA_VBLANK, HA_COMPLETION, HA_PACE };
+enum { HW_BLOCK, HW_HELPER, HW_FIBER, HW_POLL, HW_MUX };
+struct hostisa_row { unsigned char anchor, way, mix_after; unsigned long long guest_ns, rest_ns, latch_ns, margin_ns; };
+static const struct hostisa_row hostisa_rows[2] = {
+	{ HA_PACE, HW_MUX, 0, 4000000ull, 191611ull, 0ull, 0ull }, /* fake: latency 4191.6 us, waste 0.0 us, cpu 0.0 us */
+	{ HA_PACE, HW_MUX, 0, 4000000ull, 191611ull, 0ull, 0ull }, /* real: latency 4191.6 us, waste 0.0 us, cpu 0.0 us */
+};
+== dynamic: lacks nothing; anchors completion pace vblank; best completion helper, latency 16662.6 us
+/* hostisa: the kit's frame on vulkan, made by src/isel/hostisa.lisp (cmake/hostisa.cmake): do not edit */
+#define HOSTISA_KIT 1
+#define HOSTISA_PRESENT "vulkan"
+#define HOSTISA_VBLANK 1
+#define HOSTISA_REFRESH_NS 16666667ull
+#define HOSTISA_REAL_LATCH_VERIFIED 0
+enum { HA_VBLANK, HA_COMPLETION, HA_PACE };
+enum { HW_BLOCK, HW_HELPER, HW_FIBER, HW_POLL, HW_MUX };
+struct hostisa_row { unsigned char anchor, way, mix_after; unsigned long long guest_ns, rest_ns, latch_ns, margin_ns; };
+static const struct hostisa_row hostisa_rows[2] = {
+	{ HA_COMPLETION, HW_HELPER, 0, 4000000ull, 9891611ull, 9700000ull, 0ull }, /* fake: latency 16662.6 us, waste 12470.9 us, cpu 8.1 us */
+	{ HA_PACE, HW_MUX, 0, 4000000ull, 891611ull, 700000ull, 0ull }, /* real: latency 13224.9 us, waste 0.0 us, cpu 0.0 us */
+};
+== paths, a MAILBOX run on lavapipe's measures
+copied: the present 189009 ns (p99 67905301)
+direct: the present 21000000 ns (p99 46000000)
+/* hostisa path copied of vulkan: pace in-frame mux, repeats 0, latency 4191.6 us, waste 0.0 us, cpu 0.0 us */
+/* hostisa path direct of vulkan: pace in-frame mux, repeats 0, latency 25002.3 us, waste 0.0 us, cpu 0.0 us */
+#define HC_VULKAN_PATH_COPIED 1
+#define HC_VULKAN_PATH_DIRECT 2
+#define HOSTISA_VULKAN_PATH HC_VULKAN_PATH_COPIED
+[exit 0]

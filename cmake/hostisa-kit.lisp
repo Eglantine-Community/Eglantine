@@ -8,6 +8,10 @@
 ;;;; (:shows-picture: a picture in memory, the software rasterizer's, through the window back end), else the
 ;;;; platform's own display (DOS's VBE). The frame: the guest's (its host time the build's estimate, the run's
 ;;;; measure replacing it), the GPU host's :work commands (the software rasterizer's raster), the present's issue.
+;;;;
+;;;; The GPU host's facts (KIT-GPU-FACTS: a Vulkan build's device extensions) decide whether the scanout's vblank
+;;;; source may be aimed at (HOSTISA-SCANOUT-HELD); a present ISA with :paths gets a frame of each, and the header
+;;;; says the best (HOSTISA-PATH-CHOOSE). The kit's rows are the scanout's frame (Vulkan: the copied path, FIFO's).
 
 (in-package :isel)
 
@@ -22,20 +26,52 @@
       (car (find-if (lambda (i) (let ((r (getf (cdr i) :row))) (and r (string= (first r) var) (string= (second r) (second row)))))
                     *hostisas*)))))
 
+;; The GPU host's facts for its sources' :needs: a Vulkan build's (gen/vklimits.lisp, src/isa/vk/limits.lisp), its
+;; device's extensions where the build has a device's (XSPE_VK_LIMITS device or profile), none for spec (no extension
+;; is guaranteed), :dynamic for dynamic (the run's device says); nil for any other GPU host
+(defun kit-gpu-facts ()
+  (let ((p (find-package :isa.vk)))
+    (when p
+      (let ((src (symbol-value (find-symbol "*VK-LIMITS-SOURCE*" p))))
+        (cond ((eq src :device) (symbol-value (find-symbol "*VK-DEVICE-EXTENSIONS*" p)))
+              ((eq src :dynamic) :dynamic)
+              (t nil))))))
+
+(defun kit-frame (name present gpu threads wait scanout issue work)
+  "the kit's frame NAME: the guest's, the GPU host's :work commands, the scanout's ISSUE calls in order"
+  (eval `(defhostframe ,name :isa ,present :threads ,threads :wait ,wait :cpu ,*kit-host-cpu* :refresh 16666667
+           :scanout ,scanout
+           :steps ((guest :work ,*kit-guest-ns* :jitter 500000)
+                   ,@(mapcar (lambda (c) `(,(intern (string-upcase (car c)) :isel) :cmd (,gpu ,(car c)) :counts (:pixels 307200))) work)
+                   ;; the scanout's calls in order (a list: the API's, src/isa's; a call may carry its path's
+                   ;; price group, (CALL :group G :p99 NS)), the last shows
+                   ,@(let ((calls (if (listp issue) issue (list issue))))
+                       (loop for c in calls for i from 1
+                             collect (let ((cmd (if (listp c) (cons present c) (list present c))))
+                                       (if (= i (length calls))
+                                           `(present :cmd ,cmd :scanout t)
+                                           `(,(intern (format nil "CALL~D" i) :isel) :cmd ,cmd))))))
+           :fibers ((machine :gpr 6 :mxcsr t :errno t :canary t :thread 0)
+                    (present-tail :gpr 2 :errno t :thread 0)))))
+
 (let* ((gpu (kit-isa "XSPE_GPU")) (win (kit-isa "XSPE_WINDOW_HOST")) (plat (kit-isa "XSPE_PLATFORM"))
        (wait (kit-isa "XSPE_WAIT_HOST"))
        (present (cond ((and gpu (hostisa-prop gpu :presents)) gpu)
                       ((and win (hostisa-prop win :shows-picture)) win)
                       ((and plat (hostisa-prop plat :shows-picture)) plat)))
        (threads (or plat (error "hostisa-kit: no platform table (src/hostisa/platform/<XSPE_PLATFORM>.lisp)")))
-       (scanout (and present (hostisa-prop present :scanout)))
+       (facts (and present (eq present gpu) (kit-gpu-facts)))
+       (declared (and present (hostisa-prop present :scanout)))
+       (scanout (and declared (hostisa-scanout-held present declared facts)))
+       (lacks (and declared (hostisa-scanout-lacks present declared facts)))
        (issue (and scanout (getf scanout :issue)))
        (work (and gpu (not (eq gpu present))
                   (remove-if-not (lambda (c) (eq (getf (cdr c) :kind) :work)) (hostisa-calls gpu)))))
   (if (not issue)
       ;; nothing shows a frame on a schedule (no table for this GPU host and window): the table says so, and the run
       ;; loop keeps pace-wait
-      (progn (host-write-string "/* hostisa: no present path with a command table in this build: the run loop paces */")
+      (progn (host-write-string "#ifndef HOSTISA_CONSTANTS_ONLY") (host-newline)
+             (host-write-string "/* hostisa: no present path with a command table in this build: the run loop paces */")
              (host-newline)
              (host-write-string "#define HOSTISA_KIT 0") (host-newline)
              (host-write-string "#define HOSTISA_VBLANK 0") (host-newline)
@@ -44,21 +80,37 @@
              (host-write-string "enum { HA_VBLANK, HA_COMPLETION, HA_PACE };") (host-newline)
              (host-write-string "enum { HW_BLOCK, HW_HELPER, HW_FIBER, HW_POLL, HW_MUX };") (host-newline)
              (host-write-string "struct hostisa_row { unsigned char anchor, way, mix_after; unsigned long long guest_ns, rest_ns, latch_ns, margin_ns; };") (host-newline)
-             (host-write-string "static const struct hostisa_row hostisa_rows[2] = { { HA_PACE, HW_HELPER, 0, 0, 0, 0, 0 }, { HA_PACE, HW_HELPER, 0, 0, 0, 0, 0 } };") (host-newline))
+             (host-write-string "static const struct hostisa_row hostisa_rows[2] = { { HA_PACE, HW_HELPER, 0, 0, 0, 0, 0 }, { HA_PACE, HW_HELPER, 0, 0, 0, 0, 0 } };") (host-newline)
+             (host-write-string "#endif") (host-newline))
       (progn
-        (eval `(defhostframe kit :isa ,present :threads ,threads :wait ,wait :cpu ,*kit-host-cpu* :refresh 16666667
-                 :scanout ,scanout
-                 :steps ((guest :work ,*kit-guest-ns* :jitter 500000)
-                                                  ,@(mapcar (lambda (c) `(,(intern (string-upcase (car c)) :isel) :cmd (,gpu ,(car c)) :counts (:pixels 307200))) work)
-                         ;; the scanout's calls in order (a list: the API's, src/isa's), the last shows
-                         ,@(let ((calls (if (listp issue) issue (list issue))))
-                             (loop for c in calls for i from 1
-                                   collect (if (= i (length calls))
-                                               `(present :cmd (,present ,c) :scanout t)
-                                               `(,(intern (format nil "CALL~D" i) :isel) :cmd (,present ,c))))))
-                 :fibers ((machine :gpr 6 :mxcsr t :errno t :canary t :thread 0)
-                          (present-tail :gpr 2 :errno t :thread 0))))
-        (hostisa-emit-kit 'kit))))
+        (kit-frame 'kit present gpu threads wait scanout issue work)
+        ;; the rows are framewait.h's: a unit that reads only the table's constants (present.c, its path) leaves
+        ;; them out, unused there
+        (host-write-string "#ifndef HOSTISA_CONSTANTS_ONLY") (host-newline)
+        (hostisa-emit-kit 'kit)
+        (host-write-string "#endif") (host-newline)
+        ;; the vblank source the build's facts lack: said, the frame paces (no :vblank or :completion row)
+        (when lacks
+          (host-write-string (format nil "/* hostisa: ~(~A~)'s vblank source ~(~A~) needs ~{~A~^, ~}, which this build's facts (~A) lack: no vblank anchor, the frame paces */"
+                                     present (getf declared :source) lacks
+                                     (if (find-package :isa.vk) "gen/vklimits.lisp" "the build's")))
+          (host-newline))
+        (when (eq facts :dynamic)
+          (host-write-string (format nil "/* hostisa: ~(~A~)'s vblank source kept: a dynamic build's run device decides (without it no stamps, and the frame paces) */" present))
+          (host-newline))
+        ;; a present with more than one way to the display: a frame of each, the best said
+        (when (hostisa-prop present :paths)
+          (hostisa-emit-paths present
+                              (hostisa-path-choose present
+                                                   (loop for p in (hostisa-prop present :paths)
+                                                         collect (let ((name (intern (format nil "KIT-~A" (symbol-name (first p))) :isel)))
+                                                                   (kit-frame name present gpu threads wait
+                                                                              (append (list :issue (getf (cdr p) :issue))
+                                                                                      (loop for tl on scanout by #'cddr
+                                                                                            unless (eq (car tl) :issue)
+                                                                                              append (list (car tl) (cadr tl))))
+                                                                              (getf (cdr p) :issue) work)
+                                                                   (cons (first p) name)))))))))
 
 ;; The input host's sample point (src/hostisa/input/<host>.lisp): the guest reads its input at its frame's end
 ;; (the NES; a machine that says otherwise a property of its own later), the platform's threads priced as above.

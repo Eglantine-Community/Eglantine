@@ -156,7 +156,9 @@ commits on a real lease are not tested: no test may lease a connector of this ma
 | wayland_raw, display memory in place (`guest` `dmabuf`) | 0: the compositor samples the guest's display buffer, a udmabuf of guest memory's own pages | 0 past the compositor's own (a flip where it can scan the buffer out) | none: a buffer that the window holds still is not shown in place, and that frame is copied (counted, said once) |
 
 **The present copy.** Under FIFO the frame blits into a show image, and the show thread acquires, copies and
-presents, so the frame never waits for a vblank. Under MAILBOX or IMMEDIATE on every window (`P.direct`), the frame
+presents, so the frame never waits for a vblank. Under MAILBOX or IMMEDIATE on every window (`P.direct`), where the
+build's table priced the direct path best (`HOSTISA_VULKAN_PATH`, docs/hostisa.md; on lavapipe's prices it does
+not, and the frames are copied, said once), the frame
 acquires each window's image with a timeout of 0, blits into it in the frame's command buffer, and presents all the
 windows with one vkQueuePresentKHR on the frame's thread. A window with no free image skips that frame (counted).
 `KIT_PRESENT_TIMING=1` prints, at the end, the time from the frame's end to the present's return, average and

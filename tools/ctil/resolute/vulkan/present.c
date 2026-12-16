@@ -111,6 +111,12 @@
 #define PRESENT_WINDOW 1
 #include "../window/window.h"
 #include "hostframe.h"      /* the frame's deadline wait: its stamps, the way it shows (docs/hostisa.md) */
+#ifdef CTIL_HOSTISA_TABLE
+/* the build's table, its constants only (its rows are framewait.h's): the present path it priced for MAILBOX and
+   IMMEDIATE (HOSTISA_VULKAN_PATH, src/hostisa/gpu/vk.lisp :paths) */
+#define HOSTISA_CONSTANTS_ONLY 1
+#include CTIL_HOSTISA_TABLE
+#endif
 
 /* window I's size in pixels to W and H, as the state has it (left as they are before the window says one) */
 static void win_pixel_size(uint32_t i, uint32_t *w, uint32_t *h)
@@ -1477,7 +1483,8 @@ static int make_swapchain(uint32_t w)
 	return 0;
 }
 
-/* every window's swapchain, and whether the frames go to them directly: MAILBOX or IMMEDIATE on all of them */
+/* every window's swapchain, and whether the frames go to them directly: MAILBOX or IMMEDIATE on all of them, and
+   the direct path the one the build's table priced best (else copied in every mode, said once) */
 static int make_swapchains(void)
 {
 	uint32_t w;
@@ -1490,6 +1497,15 @@ static int make_swapchains(void)
 		if (P.win[w].mode == CTIL_WIN_FIFO || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT))
 			P.direct = 0;
 	}
+#if defined(HOSTISA_VULKAN_PATH) && defined(HC_VULKAN_PATH_DIRECT)
+	if (P.direct && HOSTISA_VULKAN_PATH != HC_VULKAN_PATH_DIRECT) {
+		static int said;
+		P.direct = 0;
+		if (!said++)
+			fprintf(stderr, "present: MAILBOX or IMMEDIATE, the frames copied, not direct: the build's table priced the "
+					"copied path better (HOSTISA_VULKAN_PATH, src/hostisa/gpu/vk.lisp)\n");
+	}
+#endif
 	P.use_direct = (uint32_t)P.direct;
 	return 0;
 }

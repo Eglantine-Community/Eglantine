@@ -30,6 +30,7 @@
 * [The boundary: src/isa or src/hostisa](#the-boundary-srcisa-or-srchostisa)
 * [The kit's table (cmake/hostisa.cmake)](#the-kits-table-cmakehostisacmake)
   * [A back end's choices (`:choices`)](#a-back-ends-choices-choices)
+  * [What the device's facts let the present aim at, and its paths](#what-the-devices-facts-let-the-present-aim-at-and-its-paths)
 * [The run time: one deadline wait a frame](#the-run-time-one-deadline-wait-a-frame)
 * [Wait hosts (XSPE_WAIT_HOST)](#wait-hosts-xspe_wait_host)
 * [Measured in kits (tests/hostisa/kitrun.sh)](#measured-in-kits-testshostisakitrunsh)
@@ -668,6 +669,36 @@ sources and other properties where it gives none, and its own `:row` and
 `hostisa_kit.h` gets the parent's choices under the parent's names, then
 the table's own.
 
+### What the device's facts let the present aim at, and its paths
+
+A vblank source may need facts of the host: Vulkan's `presented` (the stamps of VK_KHR_present_wait) has
+`:needs ("VK_KHR_present_id" "VK_KHR_present_wait")`. The kit takes a Vulkan build's facts from its
+`gen/vklimits.lisp`: the device's extensions (`XSPE_VK_LIMITS` device or profile), none for `spec` (no
+extension is guaranteed), `:dynamic` for `dynamic`. Where they lack a need, the scanout has no source and no
+completion (`hostisa-scanout-held`): no `:vblank` or `:completion` row, the frame paces, and `hostisa_kit.h`
+says which extensions were lacking. A dynamic build keeps the source: the run's device decides (without
+present_wait it gives no stamps, and the frame paces with no grid). Lavapipe has neither, so a build for it
+no longer aims at a vblank it can never see.
+
+A present that has more than one way to the display declares them as `:paths`: each its scanout's calls
+in order, the pictures it copies a frame and `:degrades` 1 where a frame may go unshown. A call may be
+`(CALL :group G :p99 NS)`: priced by its cost model's group G, the path's own measure of the call
+(`hostisa-cmd-ns`). The kit makes a frame of each path and `hostisa-path-choose` orders them by their
+best choices, by the frame's objective (repeats, latency, waste, CPU), then by (copies, degrades), then
+the declaration's order: the measures first. `hostisa_kit.h` gets `HC_<ISA>_PATH_<PATH>` and
+`HOSTISA_<ISA>_PATH`, each path's best row in a comment. Vulkan's two (docs/window.md, "Present paths"),
+for a run in MAILBOX or IMMEDIATE (FIFO is always copied):
+
+| path | calls | copies | its present on lavapipe | taken |
+|---|---|---|---|---|
+| `copied` | acquire (timeout 0, a fence), the fence, the copy's submit, present | 2 | 189 us (the call's median, KIT_FRAME_STATS=2) | yes |
+| `direct` | acquire (timeout 0), the frame's submit, present; a frame with no free image not shown | 1 | 21 ms (KIT_PRESENT_TIMING's average, its most 46 ms: docs/todo/gpu.md) | no: its frame misses a vblank |
+
+present.c reads the constant (the header's constants only, `HOSTISA_CONSTANTS_ONLY`: the rows are
+framewait.h's): a MAILBOX or IMMEDIATE run whose table took `copied` copies its frames, and says so once.
+Test: `isel_hostisa_vkpath`. Lavapipe is the only device priced (cmake/hostisa.cmake), so every Vulkan
+build takes its prices until another device's are measured.
+
 ## The run time: one deadline wait a frame
 
 `src/run/machine.lisp`'s `run-until`: with the table on
@@ -812,7 +843,7 @@ The present's calls on lavapipe (KIT_FRAME_STATS=2): acquire with timeout
 | Back end | State |
 |---|---|
 | sw + x11_xcb | measured before Present (above); table-driven, aimed at Present's vblanks (`HA_VBLANK`) |
-| Vulkan | measured on lavapipe; table-driven; present_wait stamps written, not exercised (lavapipe lacks it) |
+| Vulkan | measured on lavapipe; table-driven; present_wait stamps written, not exercised (lavapipe lacks it: its builds have no vblank anchor); copied against direct priced as paths for the device their prices were measured on (lavapipe: copied taken; other devices keep their path) |
 | i915 raw (KMS) | declared (`gpu/i915.lisp`, `src/isa/i915/wait.lisp`); never driven here |
 | Adreno raw (KGSL) | measured on two phones (`src/isa/adreno/wait.lisp`, the model's `:kgsl-calls`; `gpu/adreno.lisp`) |
 | Mali raw | declared (`src/isa/mali/wait.lisp`) |
@@ -912,9 +943,10 @@ Decisions for the user:
    it needs a display that may be driven. Recommended: measure it on a
    spare display or a VM with a real KMS driver before trusting row 1.
 2. **lavapipe's blocking present**: its software WSI copies and blocks
-   inside `vkQueuePresentKHR` (p99 68 ms). Recommended: price a device's
-   present by its build-time facts (vklimits.h's extensions: no
-   present_wait means no vblank anchor) instead of one model.
+   inside `vkQueuePresentKHR` (p99 68 ms). Done in part: a build whose
+   device lacks present_wait has no vblank anchor ("What the device's facts
+   let the present aim at"); the frame's calls are still priced by
+   lavapipe's for every device until another is measured.
 3. **io_uring in the kit**: measured in a harness (29 us late against
    epoll's 77). Recommended: write framewait.h's branch from
    tests/hostisa/waitlinux.c when a Linux kit can be tested.

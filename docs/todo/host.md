@@ -11,8 +11,10 @@ frame end to show 16.6 to 1.7 ms (sw) and 15.0 to 3.0 ms (vk).
 
 1. **The real CRTC's latch** stays declared and unverified. Proposal: measure it on a display that may be
    driven before trusting its row.
-2. **A device without present_wait** (lavapipe) blocks inside vkQueuePresentKHR. Proposal: no vblank anchor for
-   it; price the present from the build's vklimits extensions.
+2. **A device without present_wait** (lavapipe) blocks inside vkQueuePresentKHR. The anchor is done: a build
+   whose vklimits lack VK_KHR_present_id or VK_KHR_present_wait has none (docs/hostisa.md). Left: the present's
+   price is lavapipe's for every device. Proposal: measure RADV's and ANV's present calls (KIT_FRAME_STATS=2) as
+   cost models of their own.
 3. **Wait hosts still declared:** event ports, /dev/poll, pollset; frame waits on win32 and dos (table off
    there; `winwin.c` now reports `frame_crtc` and `frame_vblank` via DXGI/D3DKMT). io_uring is in the kit
    (framewait.h, tests/hostisa/framewait.c); its `:late` is still waitlinux.c's on an idle Linux 6.12 host.
