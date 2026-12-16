@@ -140,6 +140,10 @@ xspe_eval_test(isel_fnprove ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PRO
 # written by fields and whole, and ppc64-elf's and ppc32-eabi's kept CR2-CR4, F14-F31 and V20-V31
 xspe_eval_test(isel_fnprove_ppc ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fnppc.lisp)
+# proved A64 loops taken as plans, the hooks' :inline forms (src/isel/fnprove.lisp, FN-PLAN): a fill and a copy with
+# its guard; no plan for a refuted meaning, a loop with no :passes, a function that returns a value
+xspe_eval_test(isel_fnplan ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/fnplan.lisp)
 # the e-graph (src/isel/egraph.lisp): every axiom proved by SAT, saturation,
 # and PPU plans tiled over its classes against the tree cover's
 set(isel_ppcx86_lisp ${XSPE_CORE} ${XSPE_PPC} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${XSPE_ISEL_PPCX86})

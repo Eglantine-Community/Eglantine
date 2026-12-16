@@ -1220,3 +1220,76 @@
           (let ((bad (find-if-not (lambda (r) (eq (first (second r)) :proved)) rows)))
             (values (if bad (cons (first (second bad)) (cons (first bad) (rest (second bad)))) (list :proved))
                     rows)))))))
+
+;;;; The plan. A proved leaf function whose one loop stores one byte a pass
+;;;; for exactly N passes is a plan (the hooks' :inline form, src/core/hook.lisp,
+;;;; which a call site's host code is in place of the call, or a host call):
+;;;; (:fill DST N BYTE), the byte a constant or an argument, or (:move DST SRC
+;;;; N), the byte read at SRC + K. FN-PLAN takes it from the meaning FN-PROVE
+;;;; proved, each part a proof: the stores' address is DST + K in its view, the
+;;;; byte the argument's (or a constant), the read's address SRC + K, :passes N
+;;;; an argument, and on each path that runs no pass N is 0. GUARD is the
+;;;; meaning's :assume, which the call site checks before it takes the plan (a
+;;;; forward copy is a move where its two ranges are apart).
+;;;;
+;;;;   (fn-plan ISA ABI WORDS MEANING :decode DECODE [:org ORG])
+;;;;     -> (values PLAN GUARD ROWS) or (values nil WHY ROWS)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (export '(fn-plan))
+
+  (defun fn-plan (isa abi-name words meaning &key decode (org 0))
+    "the plan the leaf function WORDS of ISA under ABI-NAME is, from MEANING proved (the header's plan)"
+    (multiple-value-bind (verdict rows) (fn-prove isa abi-name words meaning :decode decode :org org)
+      (flet ((no (why) (return-from fn-plan (values nil why rows))))
+        (unless (eq (first verdict) :proved)
+          (no (format nil "the meaning is not proved: ~(~S~)" (if (stringp (second verdict)) (second verdict) (first verdict)))))
+        (let* ((lp (getf meaning :loop)) (args (getf meaning :args)) (k (getf lp :pass)) (n (getf lp :passes))
+               (st (getf lp :stores))
+               (env (append (loop for a in args for r in (abi-args abi-name :int)
+                                  collect (cons a (list :reg (abi-reg-number abi-name r))))
+                            (and k (list (cons k (list :slot 'fn-pass))))))
+               (width (fn-reg-bits isa abi-name))
+               (as (mapcar (lambda (a) (sublis env a)) (getf meaning :assume))))
+          (unless lp (no "no loop: a plan is a loop's"))
+          (when (getf meaning :results)
+            (no (format nil "~D result~:P: a plan's function returns none" (length (getf meaning :results)))))
+          (when (getf meaning :stores) (no "stores outside the loop: a plan's are its loop's alone"))
+          (unless n (no "no :passes N: a plan writes exactly N bytes, its loop proved to end after N passes"))
+          (unless (and st (null (cdr st)) (eql (first (first st)) 8))
+            (no (format nil "the loop's stores, ~(~S~), are not one byte a pass" st)))
+          (labels ((proved-p (a b w conds)
+                     (let ((x (list 'wrap w (sublis env a))) (y (list 'wrap w (sublis env b))) (c (append conds as)))
+                       (eq (first (prove-same x y :reg-width width :isa isa :assume (and c (cons 'and c))
+                                                  :slots (fn-slots isa x y c)))
+                           :proved)))
+                   (arg (e w) (find-if (lambda (x) (proved-p e x w nil)) args))
+                   (plus-k (addr)
+                     ;; the argument X whose X + K is ADDR in ADDR's view
+                     (multiple-value-bind (w e) (fn-addr-view addr width)
+                       (find-if (lambda (x) (proved-p e (list '+ x k) w nil)) args)))
+                   (read-of (v)
+                     ;; the byte read V is, (MEM-READ 8 A) or (WMEM-READ 8 A) under WRAP 8s, or nil
+                     (cond ((and (consp v) (eq (car v) 'wrap) (eql (second v) 8)) (read-of (third v)))
+                           ((and (fn-mem-read-p v) (eql (second v) 8)) v))))
+            (let* ((s (first st)) (dst (plus-k (second s))) (count (arg n width)) (v (third s)) (rd (read-of v))
+                   (byte (let ((c (fn-fold (simp (sublis env (list 'wrap 8 v)))))) (if (integerp c) c (arg v 8))))
+                   (plan (cond ((null dst) (no (format nil "the store's address ~(~S~) is no argument plus ~(~A~)"
+                                                       (second s) k)))
+                               ((null count) (no (format nil ":passes ~(~S~) is no argument" n)))
+                               (rd (let ((src (plus-k (third rd))))
+                                     (unless src
+                                       (no (format nil "the read's address ~(~S~) is no argument plus ~(~A~)" (third rd) k)))
+                                     (list :move dst src count)))
+                               (byte (list :fill dst count byte))
+                               (t (no (format nil "the byte ~(~S~) is no constant, argument or read" v))))))
+              ;; each path that runs no pass: N is 0 there (the plan then writes nothing)
+              (multiple-value-bind (paths why) (fn-walk isa abi-name words meaning :decode decode :org org)
+                (unless paths (no why))
+                (loop for p in paths for i from 1
+                      unless (some (lambda (r) (search "loop" (first r))) (getf p :rows))
+                        do (let ((ok (proved-p n 0 width (getf p :conds))))
+                             (setq rows (append rows (list (list (format nil "path ~D runs no pass: ~(~A~) is 0" i count)
+                                                                 (if ok '(:proved) '(:refuted))))))
+                             (unless ok (no (format nil "path ~D runs no pass, and ~(~A~) may not be 0 there" i count))))))
+              (values plan (getf meaning :assume) rows))))))))

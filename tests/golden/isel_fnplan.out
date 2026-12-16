@@ -1,0 +1,16 @@
+bzero: cbz x1, 2f; 1: strb wzr, [x0], #1; subs x1, x1, #1; b.ne 1b; 2: ret
+  plan (:fill dst n 0), guard nil
+    path 1 runs no pass: n is 0: (:proved)
+memset: cbz x2, 2f; 1: strb w1, [x0], #1; subs x2, x2, #1; b.ne 1b; 2: ret
+  plan (:fill dst n v), guard nil
+    path 1 runs no pass: n is 0: (:proved)
+memcpy, the two ranges apart in the 39-bit view
+  plan (:move dst src n), guard ((>= (wrap 39 (- src dst)) n) (>= (wrap 39 (- dst src)) n))
+    path 1 runs no pass: n is 0: (:proved)
+memcpy with no :assume
+  no plan: the meaning is not proved: "path 2: loop read 0 apart from an earlier pass's store 0"
+bzero with no :passes
+  no plan: no :passes N: a plan writes exactly N bytes, its loop proved to end after N passes
+memcmp (a result)
+  no plan: 1 result: a plan's function returns none
+[exit 0]
