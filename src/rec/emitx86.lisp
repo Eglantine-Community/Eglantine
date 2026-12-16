@@ -464,12 +464,21 @@
                    (when (>= i *rec-ntemp*) (setq *rec-ntemp* (+ i 1)))
                    (aref *rec-scratch* i)))))))
 
+(declaim (notinline rec-link-guard-regs))
+(defun rec-link-guard-regs ()
+  "the host registers (a bit each) the guest's own test before a linked block's exit writes (rec-emit-link-guard;
+   its machine's glue redefines both): a callee-saved one among them is saved at the entry of a block that links,
+   as one the block uses. None by default"
+  0)
+
 (defun rec-choose-saved ()
-  "the callee-saved registers the block's trampolines save: those it uses; every one in an ahead-of-time
-   function's frame, whose blocks jump to each other past this"
+  "the callee-saved registers the block's trampolines save: those it uses, and those its exit's link guard
+   writes (rec-link-guard-regs); every one in an ahead-of-time function's frame, whose blocks jump to each other
+   past this"
   (setq *rec-npush* 0)
   (dotimes (i (length *rec-saved*))
-    (when (or (= *rec-aot-frame* 1) (rec-reg-used-p (aref *rec-saved* i)))
+    (when (or (= *rec-aot-frame* 1) (rec-reg-used-p (aref *rec-saved* i))
+              (and (= *rec-chain* 1) (logbitp (aref *rec-saved* i) (rec-link-guard-regs))))
       (setf (aref *rec-push* *rec-npush*) (aref *rec-saved* i))
       (setq *rec-npush* (+ *rec-npush* 1))))
   nil)

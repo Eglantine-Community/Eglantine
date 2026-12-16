@@ -319,6 +319,12 @@
   (declare (type u64 pc) (type u32 n))
   (rec-worst pc (+ n 1)))
 
+(defun rec-link-guard-regs ()
+  "the registers the guard below writes besides RAX (EAX): R8 on x86-64, caller-saved; EBX on IA-32, which cdecl's
+   callee keeps, so a block that links saves it at its entry (emitx86.lisp, rec-choose-saved) even when its own
+   instructions take fewer than four temporaries"
+  (rec-host-case :x86-64 ((ash 1 8)) :i386 ((ash 1 3))))
+
 (defun rec-emit-link-guard ()
   "before an exit goes on (emit.lisp, RCX and RDX kept, ECX and EDX on IA-32): back to the run loop unless no
    load is in flight (ldr 0, lfv as ldv) and SR.IsC is clear (header), the three tested at once in RAX, R8 a

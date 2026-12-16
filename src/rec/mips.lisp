@@ -96,8 +96,8 @@
          (reg (getf ld :reg)) (copy (getf ld :copy)) (value (getf ld :value)))
     (cond ((null ld) (error "REC-LOAD-BOUNDARY requires a declared load delay"))
           ;; emitted: RAX (EAX) not 0 unless no load is in flight and lfv is ldv; a second register (R8 on
-          ;; x86-64, EBX on IA-32, both scratch at a block's exit) clobbered. On IA-32 the 64-bit slots are
-          ;; compared a word at a time
+          ;; x86-64, EBX on IA-32) clobbered, which the caller names in its rec-link-guard-regs (ps1.lisp):
+          ;; EBX is callee-saved. On IA-32 the 64-bit slots are compared a word at a time
           (emit
            `(rec-host-case
              :x86-64 ((rec-x86-ctx (rec-form mov.r64.r/m64) 0 ,(mips-control-off copy))
