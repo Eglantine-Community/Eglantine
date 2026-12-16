@@ -6,7 +6,9 @@
 ;;;; static tests (on the fields) taken as guards, as a guest's front reads it (GUEST-EFFECTS):
 ;;;;  - WBIT and WFLD read the word INSN: a bit the encoding fixes is its constant, a bit of a field
 ;;;;    is that field's (CANON-INSN-WORD), so the raise on it is a static guard; a bit the encoding
-;;;;    does not decode stays a read of INSN, and its raise is no guard;
+;;;;    does not decode stays a read of INSN, which is known when the word is translated as the
+;;;;    fields are (GUEST-FIELD-WIDTHS names it where the body reads it), so its raise is a static
+;;;;    guard too;
 ;;;;  - LMAP is a lane map whose lane variable is named as a field (E): the binding list is no call
 ;;;;    (no write of an effect E), and LCAP's read of the field E by the word, inside that map, stays
 ;;;;    the field (the lane variable is named afresh);

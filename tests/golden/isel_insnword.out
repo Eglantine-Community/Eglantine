@@ -2,8 +2,8 @@ wbit: ((IF (= (BIT-AT CORE::S 1) 1) (RAISE :ILLEGAL) (UNLESS (= CORE::RD 0) (SET
   writes (((:REG CORE::RD) :REG CORE::RA))
   guards ((NOT (= (BIT-AT CORE::S 1) 1)))
 wfld: ((IF (= (BIT-AT INSN 3) 1) (RAISE :ILLEGAL) (UNLESS (= CORE::RD 0) (SETF (:REG CORE::RD) (WRAP 32 (+ (:REG CORE::RA) 0 CORE::K (BIT-FIELD INSN 2 3)))))))
-  writes (((:EFFECT RAISE) . :UNKNOWN) ((:REG CORE::RD) IF (= (BIT-AT INSN 3) 1) (:REG CORE::RD) (WRAP 32 (+ (:REG CORE::RA) 0 CORE::K (BIT-FIELD INSN 2 3)))))
-  guards NIL
+  writes (((:REG CORE::RD) WRAP 32 (+ (:REG CORE::RA) 0 CORE::K (BIT-FIELD INSN 2 3))))
+  guards ((NOT (= (BIT-AT INSN 3) 1)))
 lmap: ((SETF (:RF WIDE (WRAP 2 CORE::RD)) (VLANES-LE 16 4 (CORE::E) (LANE-LE 16 (:RF WIDE (WRAP 2 CORE::RA)) CORE::E))))
   writes (((:PLACE (:RF WIDE (WRAP 2 CORE::RD))) VLANES-LE 16 4 (CORE::E) (LANE-LE 16 (:RF WIDE (WRAP 2 CORE::RA)) CORE::E)))
   guards NIL

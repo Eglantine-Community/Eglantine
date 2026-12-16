@@ -424,9 +424,15 @@ each bit that the encoding names as its constant or as the bit of its field
 (`canon-insn-word`, match.lisp): the decoder took the word only where its
 fixed bits match, and it binds each field to its bits. A test on those bits
 is then a test on the fields. A bit that the encoding does not decode (`.`)
-stays a read of `insn`, and a raise on it is no guard (A64's REV with bit
-10 set, refused). A body variable named as a field (A64's lane variable `e`
-beside MOVI's field `e`) is named again where it is bound, so that a field
+stays a read of `insn`, which is known when the word is translated as the
+fields are: where the body reads it, `guest-field-widths` names the word
+(`insn`, the ISA's width), so a test on such a bit is a static choice and a
+raise on it a static guard (A64's REV (32-bit) with bit 10 set; ORR and BIC
+(vector, immediate) by cmode's free bits). The recompiler's emitters bind
+`insn` to the word (gen.lisp), the samples draw its free bits
+(`verify-plans`), and the prover reads it as one more field. A body
+variable named as a field (A64's lane variable `e` beside MOVI's field
+`e`) is named again where it is bound, so that a field
 put in its scope stays the field. The binding list of core's lane maps,
 `(vlanes w (i) expr)` and `(vlanes-le w n (i) expr)`, names the lane
 variable, and symexec does not read it as a call (`isel_insnword`).

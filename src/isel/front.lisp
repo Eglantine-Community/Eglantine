@@ -145,10 +145,23 @@
         `(wrap ,(getf ctrl :addr-width) (+ ,(getf ctrl :pc) ,(getf ctrl :insn-bytes))))))
 
   (defun guest-field-widths (isa insn)
-    "((pc . addr-width) (field . width) ...) for INSN of ISA"
+    "((pc . addr-width) (field . width) ...) for INSN of ISA, and (insn . width) where its canonical body
+     reads a bit of the word that the encoding does not decode (CANON-INSN-WORD: A64's REV with bit 10
+     set, ORR and BIC (vector, immediate) by cmode's free bits): the word is known when the instruction
+     is translated, as its fields are, so a test on that bit is a static choice, and a raise on it a
+     static guard (the recompiler's emitters bind INSN to the word, gen.lisp); the word's other bits read
+     as the fields they are"
     (let ((ctrl (find-control isa nil)))
       (cons (cons 'pc (or (and ctrl (getf ctrl :addr-width)) 64))
-            (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn)))))
+            (append (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn))
+                    (and (insn-word-read-p insn)
+                         (list (cons 'insn (core::isa-width (find-isa (insn-isa insn))))))))))
+
+  (defun insn-word-read-p (insn)
+    "does INSN's canonical body read the word INSN itself, a bit of it no field names (CANON-INSN-WORD
+     rewrote each other read)?"
+    (let ((canon (insn-canon insn)))
+      (and (mentions-p canon '(insn)) (not (insn-word-rebinds-p canon)))))
 
   (defun guest-uwidth-leaf-for (isa &key slots)
     "extended UWIDTH leaf function for ISA: GPR width, file widths, SLOTS

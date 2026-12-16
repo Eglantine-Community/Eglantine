@@ -465,7 +465,17 @@
            ;; variable-length ISA: the 680x0's)
            (bytes (or bytes (let ((b (getf control :insn-bytes))) (if (integerp b) b 2))))
            (fields (mapcar #'first (insn-fields insn)))
-           (args (append (cons 'pc fields) (mapcar #'car statics)))
+           ;; plans or guards that read a bit of the word no field names (front.lisp, GUEST-FIELD-WIDTHS):
+           ;; the word an argument too, after the fields, its bits that no field and no fixed bit hold drawn
+           (word-read (mentions-p (list guards (mapcar #'cdr plans) traps (mapcar #'cdr exprs) (mapcar #'cdr values))
+                                  '(insn)))
+           (word-free (if word-read
+                          (logandc2 (1- (ash 1 (core::isa-width (find-isa isa))))
+                                    (reduce #'logior (insn-fields insn)
+                                            :key (lambda (f) (ash (1- (ash 1 (third f))) (second f)))
+                                            :initial-value (insn-mask insn)))
+                          0))
+           (args (append (cons 'pc fields) (and word-read '(insn)) (mapcar #'car statics)))
            (plan-fns (mapcar (lambda (w)
                                (if (eq (caar w) :call)
                                    (constantly :call)
@@ -507,9 +517,16 @@
       (multiple-value-bind (pc-ref pc-set) (state-access isa 'pc)
         (declare (ignore pc-ref))
         (dotimes (s samples (values ok applied))
-          (let* ((fv (flet ((draw () (mapcar (lambda (f) (let ((a (assoc (first f) assume)))
-                                                           (if a (cdr a) (rnd (third f)))))
-                                             (insn-fields insn))))
+          (let* ((fv (flet ((draw () (let ((vs (mapcar (lambda (f) (let ((a (assoc (first f) assume)))
+                                                                     (if a (cdr a) (rnd (third f)))))
+                                                       (insn-fields insn))))
+                                       ;; the word, its fields these values, its free bits drawn
+                                       (if word-read
+                                           (append vs (list (logior (apply #'isa-encode isa (insn-name insn)
+                                                                           (loop for f in fields for v in vs
+                                                                                 append (list (intern (symbol-name f) :keyword) v)))
+                                                                    (logand (rnd (integer-length word-free)) word-free))))
+                                           vs))))
                        (let ((vs (draw)))
                          (dotimes (i 256 vs)
                            (when (apply guard-fn nil 0 (append vs (mapcar (function cdr) statics))) (return vs))
@@ -670,9 +687,11 @@
                   (incf applied)
                   (let ((before (span-bytes)) (exc0 (and exc-read (funcall exc-read cpu))))
                     (funcall (insn-fn insn) cpu
-                             (apply #'isa-encode isa (insn-name insn)
-                                    (loop for f in fields for v in fv
-                                          append (list (intern (symbol-name f) :keyword) v))))
+                             (if word-read
+                                 (car (last fv))
+                                 (apply #'isa-encode isa (insn-name insn)
+                                        (loop for f in fields for v in fv
+                                              append (list (intern (symbol-name f) :keyword) v)))))
                     (let ((raised (and exc-read
                                        (not (eql (funcall exc-read cpu)
                                                  (if cpu-call (funcall exc-read cpu-call) exc0)))))

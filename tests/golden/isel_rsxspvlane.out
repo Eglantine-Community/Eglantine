@@ -7,5 +7,5 @@ fp-scale-lane: 312 choices x lanes, the cover computes the lane function on all
 fp-half-if: 78 choices x lanes, the cover computes the lane function on all
 fp-result-precision: 1248 choices x lanes, the cover computes the lane function on all
 20027 lanes (the specials and random bits): the lane functions and the old precision functions differ on 0
-keeping those failures, lane functions with an uncovered choice: 1 of 4
+keeping those failures, lane functions with an uncovered choice: 0 of 4
 [exit 0]

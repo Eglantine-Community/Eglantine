@@ -1,63 +1,63 @@
 lr2 -> lr2: 20 lr2 tiles (prices: the generic CPU model)
-a=0/a [1003] (%1 a=0/a (reg 0)) verified 50/50
-a=b/a [1003] (%1 a=b/a (reg 0) (reg 1)) verified 50/50
-a=c/a [1003] (%1 a=c/a (reg 0) (reg 2)) verified 50/50
+a=0/a [377] (%1 a=0/a (reg 0)) verified 50/50
+a=b/a [377] (%1 a=b/a (reg 0) (reg 1)) verified 50/50
+a=c/a [377] (%1 a=c/a (reg 0) (reg 2)) verified 50/50
 abit=0/n [377] (%1 abit=0/n (reg 0) n) verified 50/50
 abit=1/n [377] (%1 abit=1/n (reg 0) n) verified 50/50
 aslc [501] (%1 aslc (reg 0)) verified 50/50
-b=0/a [1003] (%1 b=0/a (reg 1)) verified 50/50
-b=a/a [1003] (%1 b=a/a (reg 0) (reg 1)) verified 50/50
-b=c/a [1003] (%1 b=c/a (reg 1) (reg 2)) verified 50/50
+b=0/a [377] (%1 b=0/a (reg 1)) verified 50/50
+b=a/a [377] (%1 b=a/a (reg 0) (reg 1)) verified 50/50
+b=c/a [377] (%1 b=c/a (reg 1) (reg 2)) verified 50/50
 bslc [501] (%1 bslc (reg 1)) verified 50/50
-c=0/a [1003] (%1 c=0/a (reg 2)) verified 50/50
-c=a/a [1003] (%1 c=a/a (reg 0) (reg 2)) verified 50/50
-c=b/a [1003] (%1 c=b/a (reg 1) (reg 2)) verified 50/50
-c=d/a [1003] (%1 c=d/a (reg 2) (reg 3)) verified 50/50
+c=0/a [377] (%1 c=0/a (reg 2)) verified 50/50
+c=a/a [377] (%1 c=a/a (reg 0) (reg 2)) verified 50/50
+c=b/a [377] (%1 c=b/a (reg 1) (reg 2)) verified 50/50
+c=d/a [377] (%1 c=d/a (reg 2) (reg 3)) verified 50/50
 cbit=0/n [377] (%1 cbit=0/n (reg 2) n) verified 50/50
 cbit=1/n [377] (%1 cbit=1/n (reg 2) n) verified 50/50
 cslc [501] (%1 cslc (reg 2)) verified 50/50
-d=0/a [1003] (%1 d=0/a (reg 3)) verified 50/50
-d=c/a [1003] (%1 d=c/a (reg 2) (reg 3)) verified 50/50
+d=0/a [377] (%1 d=0/a (reg 3)) verified 50/50
+d=c/a [377] (%1 d=c/a (reg 2) (reg 3)) verified 50/50
 dslc [501] (%1 dslc (reg 3)) verified 50/50
 lr2: 20 instructions with one result, 20 covered
 not covered:
 400 others: no result to cover (the Carry, P, the mode, memory, the stack, two places)
 lf2 -> lf2: 16 lf2 tiles (prices: the generic CPU model)
-a=0/a [1003] (%1 a=0/a (reg 0)) verified 50/50
-a=b/a [1003] (%1 a=b/a (reg 0) (reg 1)) verified 50/50
-a=c/a [1003] (%1 a=c/a (reg 0) (reg 2)) verified 50/50
+a=0/a [377] (%1 a=0/a (reg 0)) verified 50/50
+a=b/a [377] (%1 a=b/a (reg 0) (reg 1)) verified 50/50
+a=c/a [377] (%1 a=c/a (reg 0) (reg 2)) verified 50/50
 aslc [501] (%1 aslc (reg 0)) verified 50/50
-b=0/a [1003] (%1 b=0/a (reg 1)) verified 50/50
-b=a/a [1003] (%1 b=a/a (reg 0) (reg 1)) verified 50/50
-b=c/a [1003] (%1 b=c/a (reg 1) (reg 2)) verified 50/50
+b=0/a [377] (%1 b=0/a (reg 1)) verified 50/50
+b=a/a [377] (%1 b=a/a (reg 0) (reg 1)) verified 50/50
+b=c/a [377] (%1 b=c/a (reg 1) (reg 2)) verified 50/50
 bslc [501] (%1 bslc (reg 1)) verified 50/50
-c=0/a [1003] (%1 c=0/a (reg 2)) verified 50/50
-c=a/a [1003] (%1 c=a/a (reg 0) (reg 2)) verified 50/50
-c=b/a [1003] (%1 c=b/a (reg 1) (reg 2)) verified 50/50
-c=d/a [1003] (%1 c=d/a (reg 2) (reg 3)) verified 50/50
+c=0/a [377] (%1 c=0/a (reg 2)) verified 50/50
+c=a/a [377] (%1 c=a/a (reg 0) (reg 2)) verified 50/50
+c=b/a [377] (%1 c=b/a (reg 1) (reg 2)) verified 50/50
+c=d/a [377] (%1 c=d/a (reg 2) (reg 3)) verified 50/50
 cslc [501] (%1 cslc (reg 2)) verified 50/50
-d=0/a [1003] (%1 d=0/a (reg 3)) verified 50/50
-d=c/a [1003] (%1 d=c/a (reg 2) (reg 3)) verified 50/50
+d=0/a [377] (%1 d=0/a (reg 3)) verified 50/50
+d=c/a [377] (%1 d=c/a (reg 2) (reg 3)) verified 50/50
 dslc [501] (%1 dslc (reg 3)) verified 50/50
 lf2: 16 instructions with one result, 16 covered
 not covered:
 342 others: no result to cover (the Carry, P, the mode, memory, the stack, two places)
 lf2 -> lr2: 20 lr2 tiles (prices: the generic CPU model)
-a=0/a [1003] (%1 a=0/a (reg 0)) verified 50/50
-a=b/a [1003] (%1 a=b/a (reg 0) (reg 1)) verified 50/50
-a=c/a [1003] (%1 a=c/a (reg 0) (reg 2)) verified 50/50
+a=0/a [377] (%1 a=0/a (reg 0)) verified 50/50
+a=b/a [377] (%1 a=b/a (reg 0) (reg 1)) verified 50/50
+a=c/a [377] (%1 a=c/a (reg 0) (reg 2)) verified 50/50
 aslc [501] (%1 aslc (reg 0)) verified 50/50
-b=0/a [1003] (%1 b=0/a (reg 1)) verified 50/50
-b=a/a [1003] (%1 b=a/a (reg 0) (reg 1)) verified 50/50
-b=c/a [1003] (%1 b=c/a (reg 1) (reg 2)) verified 50/50
+b=0/a [377] (%1 b=0/a (reg 1)) verified 50/50
+b=a/a [377] (%1 b=a/a (reg 0) (reg 1)) verified 50/50
+b=c/a [377] (%1 b=c/a (reg 1) (reg 2)) verified 50/50
 bslc [501] (%1 bslc (reg 1)) verified 50/50
-c=0/a [1003] (%1 c=0/a (reg 2)) verified 50/50
-c=a/a [1003] (%1 c=a/a (reg 0) (reg 2)) verified 50/50
-c=b/a [1003] (%1 c=b/a (reg 1) (reg 2)) verified 50/50
-c=d/a [1003] (%1 c=d/a (reg 2) (reg 3)) verified 50/50
+c=0/a [377] (%1 c=0/a (reg 2)) verified 50/50
+c=a/a [377] (%1 c=a/a (reg 0) (reg 2)) verified 50/50
+c=b/a [377] (%1 c=b/a (reg 1) (reg 2)) verified 50/50
+c=d/a [377] (%1 c=d/a (reg 2) (reg 3)) verified 50/50
 cslc [501] (%1 cslc (reg 2)) verified 50/50
-d=0/a [1003] (%1 d=0/a (reg 3)) verified 50/50
-d=c/a [1003] (%1 d=c/a (reg 2) (reg 3)) verified 50/50
+d=0/a [377] (%1 d=0/a (reg 3)) verified 50/50
+d=c/a [377] (%1 d=c/a (reg 2) (reg 3)) verified 50/50
 dslc [501] (%1 dslc (reg 3)) verified 50/50
 lf2: 16 instructions with one result, 16 covered
 not covered:
