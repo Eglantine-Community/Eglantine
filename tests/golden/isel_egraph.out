@@ -9,6 +9,7 @@ and-split: proved, 1 instances
 and-split<: proved, 1 instances
 or-split: proved, 1 instances
 or-split<: proved, 1 instances
+or-split-4: proved, 1 instances
 +-assoc: proved, 1 instances
 +-assoc<: proved, 1 instances
 and-assoc: proved, 1 instances
@@ -45,6 +46,20 @@ sext-wrap: proved, 10 instances
 sext-sext: proved, 10 instances
 wrap-and: proved, 4 instances
 wrap-or: proved, 4 instances
+bswap-as-32: proved, 2 instances
+bswap-as-64: proved, 3 instances
+bswap-16-is-shifts: proved, 1 instances
+bswap-16-is-shifts<: proved, 1 instances
+sext-of-shift-down: proved, 20 instances
+rotl-is-shifts: proved, 9 instances
+shifts-are-rotl: proved, 6 instances
+max-is-select: proved, 1 instances
+max-is-select<: proved, 1 instances
+min-is-select: proved, 1 instances
+min-is-select<: proved, 1 instances
+abs-is-select: proved, 1 instances
+abs-is-select<: proved, 1 instances
+three-way-compare-field: proved, 1 instances
 carry-out-compare: proved for operands of its :widths ((a w)), 4 instances (wider operands: refuted)
 carry-out-compare-wide: proved, 4 instances
 carry-out-zero-cin: proved, 4 instances
@@ -65,16 +80,16 @@ b2i-is-one: proved, 1 instances
 one-minus-is-one: proved, 1 instances
 b2i-is-zero: proved, 1 instances
 not-equal: proved, 1 instances
-bit-field-is-shift-and-mask: proved, 64 instances
+bit-field-is-shift-and-mask: proved, 16 instances
 bit-field-is-wrapped-shift: proved, 16 instances
 unordered-is-self-unequal: proved, 1 instances
 unordered-zero-is-self-unequal: proved, 1 instances
 srem-as-sdiv-mul-sub: proved, 4 instances
-wrap-dec-is-add: proved, 16 instances
+wrap-dec-is-add: proved, 4 instances
 sub-borrow-is-add: proved, 4 instances
-sub-is-add-complement: proved, 16 instances
-wrapped-not-is-xor: proved, 16 instances
-zero-test-is-carry: proved, 16 instances
+sub-is-add-complement: proved, 4 instances
+wrapped-not-is-xor: proved, 4 instances
+zero-test-is-carry: proved, 4 instances
 carry-out-is-sum-bit: proved for operands of its :widths ((a w) (b w) (c 1)), 4 instances (wider operands: refuted)
 not-borrow-is-sum-bit: proved for operands of its :widths ((a w) (b w) (c 1)), 4 instances (wider operands: refuted)
 add-overflow-cin-signs: proved for operands of its :widths ((c 1)), 4 instances (wider operands: refuted)
@@ -94,14 +109,32 @@ add-lt-is-borrow: proved for operands of its :widths ((c w) (d w)), 4 instances 
 add-carry-lt-is-carry-out: proved for operands of its :widths ((c w)), 4 instances (wider operands: refuted)
 sub-lt-is-borrow-flat: proved for operands of its :widths ((c w) (d w)), 4 instances (wider operands: refuted)
 sub-lt-is-borrow-group: proved for operands of its :widths ((c w) (d w)), 4 instances (wider operands: refuted)
-axioms: 96, 0 not proved
+axioms: 111, 0 not proved
 a false axiom, (a | b) & m = a | (b & m): refuted
 a false axiom on a test, b2i (b2i t = 1) = b2i (not t): refuted
+a false axiom, sext n (x >> k) = sext (n + k - 1) x >> k: refuted
 ~a + b + 1 and b - a: apart before saturation, one class after 5 rounds
 carry-out-compare in the e-graph: a register apart, a 4-bit value joined
+(bswap 16 (:reg a)) and (ash (bswap 64 (:reg a)) -48): one class
+(logior (ash (wrap 8 (:reg a)) 8) (wrap 8 (ash (:reg a) -8))) and (ash (bswap 32 (:reg a)) -16): one class
+(sext 16 (bswap 16 (:reg a))) and (ash (sext 64 (bswap 64 (:reg a))) -48): one class
+(wrap 32 (logior (ash (:reg a) 8) (ash (wrap 32 (:reg a)) -24))) and (rotl 32 (:reg a) 8): one class
+(wrap 32 (logior (ash (:reg a) 8) (ash (wrap 32 (:reg a)) -23))) and (rotl 32 (:reg a) 8): apart
+(max (:reg a) (:reg b)) and (if (> (:reg a) (:reg b)) (:reg a) (:reg b)): one class
+(if (< (:reg a) (:reg b)) (:reg a) (:reg b)) and (min (:reg a) (:reg b)): one class
+(if (< (:reg a) (:reg b)) (:reg b) (:reg a)) and (min (:reg a) (:reg b)): apart
+(abs (:reg a)) and (if (< (:reg a) 0) (- (:reg a)) (:reg a)): one class
+(logior (ash (b2i (< (:reg a) (:reg b))) 3) (ash (b2i (> (:reg a) (:reg b))) 2) (ash (b2i (not (if (< (:reg a) (:reg b)) (< (:reg a) (:reg b)) (> (:reg a) (:reg b))))) 1) (:reg so)) and (logior (+ 2 (* 2 (b2i (> (:reg a) (:reg b)))) (* 6 (b2i (< (:reg a) (:reg b))))) (:reg so)): one class
 rlwinm's write: 4 rounds, 51 classes, 158 nodes
 rlwinm tiled over its classes: cost 755, forms rol.r/m32.imm8 and.r/m64.r64
 cheaper: subf 4778 < 5030, proved
-cheaper: andc 6285 < 6288, proved
-ppu e-graph tiling: 10 variants as cheap as the tree cover's, 2 cheaper, 0 new, 0 dearer, 0 lost
+cheaper: subf 5033 < 6035, proved
+cheaper: cmp 4780 < 5782, proved
+cheaper: andc 5283 < 6288, proved
+cheaper: extsb 5032 < 6034, proved
+cheaper: rlwinm 7043 < 8798, proved
+cheaper: rldicl 5788 < 7041, proved
+cheaper: lha 1264 < 1516, proved
+cheaper: lha 1264 < 1516, proved
+ppu e-graph tiling: 6 variants as cheap as the tree cover's, 9 cheaper, 0 new, 0 dearer, 0 lost
 [exit 0]

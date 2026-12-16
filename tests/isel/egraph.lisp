@@ -8,9 +8,13 @@
 ;;    saturation applies as axioms) is proved for every value of its
 ;;    operands: each operand any 72-bit signed integer, wider than every width
 ;;    an instance names; its width parameters (the first operand of wrap,
-;;    sext, carry-out, the size of a bit field) at 8, 16, 32 and 64, its shift
-;;    counts (the second of ash, the place of a bit field) at 0, 1, 7 and 63,
-;;    where its condition allows them. An axiom that
+;;    sext, carry-out, borrow-out, rotl, rotr, bswap, the size of a bit field) at 8, 16,
+;;    32 and 64, its places and rotate counts (the place of a bit field, the
+;;    count of rotl and rotr) at 0, 1, 7 and 63, its shift counts (the second
+;;    of ash) at those and at -1, -7, -15, -31 and -63 (a right shift by 1 and
+;;    by one less than each width), where its condition allows them. A
+;;    variable that is a parameter in two places (a width that is also a shift
+;;    count, (ash 1 w)) takes the kind of its first. An axiom that
 ;;    holds only for operands of its own width (unsigned, as a rewrite of
 ;;    carry-out reads them) is proved there, says so, and counts as not
 ;;    proved: the cover and the saturation apply it to wider operands too
@@ -20,21 +24,30 @@
 ;;    the axiom uses as a test (b2i's, not's) is a test of a 72-bit operand.
 (defparameter *axiom-widths* '(8 16 32 64))
 (defparameter *axiom-shifts* '(0 1 7 63))
+(defparameter *axiom-counts* '(0 1 7 63 -1 -7 -15 -31 -63))
 
 (defun axiom-params (vars forms)
-  "((var . :width) or (var . :shift) ...): the VARS that FORMS use as a width or a shift count"
+  "((var . :width), (var . :shift) or (var . :count) ...): the VARS that FORMS use as a width, a
+   place or rotate count, or a shift count, each var once (the kind of its first use)"
   (let ((out nil))
-    (labels ((walk (y)
+    (labels ((param (v kind)
+               (when (and (member v vars) (not (assoc v out)))
+                 (push (cons v kind) out)))
+             (walk (y)
                (when (and (consp y) (not (eq (car y) 'quote)))
                  (let ((n (and (symbolp (car y)) (symbol-name (car y)))))
-                   (cond ((and (member n '("WRAP" "SEXT" "CARRY-OUT" "ADD-OVERFLOW" "SUB-OVERFLOW") :test #'equal) (member (second y) vars))
-                          (pushnew (cons (second y) :width) out :test #'equal))
-                         ((and (eq (car y) 'ash) (member (third y) vars))
-                          (pushnew (cons (third y) :shift) out :test #'equal))
+                   (cond ((member n '("WRAP" "SEXT" "CARRY-OUT" "BORROW-OUT" "ADD-OVERFLOW" "SUB-OVERFLOW" "BSWAP")
+                                  :test #'equal)
+                          (param (second y) :width))
+                         ;; a rotate's width, and its count, taken modulo the width
+                         ((member n '("ROTL" "ROTR") :test #'equal)
+                          (param (second y) :width)
+                          (param (fourth y) :shift))
+                         ((eq (car y) 'ash) (param (third y) :count))
                          ;; a bit field's place is a count, its size a width
-                         ((and (equal n "BIT-FIELD") (member (third y) vars))
-                          (pushnew (cons (third y) :shift) out :test #'equal)
-                          (when (member (fourth y) vars) (pushnew (cons (fourth y) :width) out :test #'equal)))))
+                         ((equal n "BIT-FIELD")
+                          (param (third y) :shift)
+                          (param (fourth y) :width))))
                  (mapc #'walk (cdr y)))))
       (mapc #'walk forms))
     (nreverse out)))
@@ -44,7 +57,7 @@
   (let ((out (list nil)))
     (dolist (p params)
       (setq out (loop for a in out
-                      nconc (loop for v in (if (eq (cdr p) :width) *axiom-widths* *axiom-shifts*)
+                      nconc (loop for v in (ecase (cdr p) (:width *axiom-widths*) (:shift *axiom-shifts*) (:count *axiom-counts*))
                                   collect (append a (list (cons (car p) v)))))))
     (remove-if-not (lambda (a) (or (null when) (apply when (mapcar (lambda (v) (cdr (assoc v a))) vars))))
                    out)))
@@ -122,7 +135,11 @@
           (car (prove-axiom '(wrong (a b m) (logand (logior a b) m) (logior a (logand b m)) nil))))
   ;; and one whose operand is a test
   (format t "a false axiom on a test, b2i (b2i t = 1) = b2i (not t): ~(~A~)~%"
-          (car (prove-axiom '(wrong (tt) (b2i (= (b2i tt) 1)) (b2i (not tt)) nil)))))
+          (car (prove-axiom '(wrong (tt) (b2i (= (b2i tt) 1)) (b2i (not tt)) nil))))
+  ;; and one off by a bit at its right shifts (the counts below 0)
+  (format t "a false axiom, sext n (x >> k) = sext (n + k - 1) x >> k: ~(~A~)~%"
+          (car (prove-axiom (list 'wrong '(n x k) '(sext n (ash x k)) '(ash (sext (- n k 1) x) k)
+                                  (lambda (n x k) (declare (ignore x)) (and n k (< k 0))))))))
 
 ;; Check the low product against the independent restoring remainder for
 ;; every signed five-bit pair, including zero divisors and the minimum / -1.
@@ -153,6 +170,26 @@
   (format t "carry-out-compare in the e-graph: a register ~:[apart~;joined~], a 4-bit value ~:[apart~;joined~]~%"
           (joined '(:reg a)) (joined '(wrap 4 (:reg a)))))
 
+;; 3b. The macro rewrites join a form written as several operations with its other
+;;     spelling: each pair in one class after saturation, and a near miss (a rotate's
+;;     shifts that do not add up to its width, the select of the other operand) apart
+(dolist (pair '(((bswap 16 (:reg a)) (ash (bswap 64 (:reg a)) -48))
+                ((logior (ash (wrap 8 (:reg a)) 8) (wrap 8 (ash (:reg a) -8))) (ash (bswap 32 (:reg a)) -16))
+                ((sext 16 (bswap 16 (:reg a))) (ash (sext 64 (bswap 64 (:reg a))) -48))
+                ((wrap 32 (logior (ash (:reg a) 8) (ash (wrap 32 (:reg a)) -24))) (rotl 32 (:reg a) 8))
+                ((wrap 32 (logior (ash (:reg a) 8) (ash (wrap 32 (:reg a)) -23))) (rotl 32 (:reg a) 8))
+                ((max (:reg a) (:reg b)) (if (> (:reg a) (:reg b)) (:reg a) (:reg b)))
+                ((if (< (:reg a) (:reg b)) (:reg a) (:reg b)) (min (:reg a) (:reg b)))
+                ((if (< (:reg a) (:reg b)) (:reg b) (:reg a)) (min (:reg a) (:reg b)))
+                ((abs (:reg a)) (if (< (:reg a) 0) (- (:reg a)) (:reg a)))
+                ((logior (ash (b2i (< (:reg a) (:reg b))) 3) (ash (b2i (> (:reg a) (:reg b))) 2)
+                         (ash (b2i (not (if (< (:reg a) (:reg b)) (< (:reg a) (:reg b)) (> (:reg a) (:reg b))))) 1)
+                         (:reg so))
+                 (logior (+ 2 (* 2 (b2i (> (:reg a) (:reg b)))) (* 6 (b2i (< (:reg a) (:reg b))))) (:reg so)))))
+  (let* ((g (eg-new)) (x (eg-add g (first pair))) (y (eg-add g (second pair))) (*print-pretty* nil))
+    (eg-saturate g)
+    (format t "~(~S~) and ~(~S~): ~:[apart~;one class~]~%" (first pair) (second pair) (= (eg-find g x) (eg-find g y)))))
+
 (x86-tiles)
 (let* ((insn (find-insn 'isa.ppc::ppu 'isa.ppc::rlwinm)) (*field-widths* (ppu-field-widths insn)))
   (with-ppu-x86
@@ -171,8 +208,13 @@
 ;; 4. The PPU search with every write tiled over its e-graph, against the
 ;;    tree cover's plans (ppcx86e.lisp): the same plans at equal cost, the
 ;;    cheaper ones (each proved against the PPU semantics), the dearer and
-;;    the lost (what the axioms and the seeding do not reach yet)
-(print-ppu-eg-compare '(isa.ppc::subf isa.ppc::andc isa.ppc::addic isa.ppc::rlwinm isa.ppc::rldicl isa.ppc::extsb))
+;;    the lost (what the axioms and the seeding do not reach yet). lha's sign-extended,
+;;    byte-swapped halfword is the 64-bit swap shifted down arithmetically (the macro
+;;    rewrites BSWAP-AS-64 and SEXT-OF-SHIFT-DOWN), one operation fewer than the tree
+;;    cover's; cmp's CR field and a record form's (rlwinm.) are a sum of two flags
+;;    (THREE-WAY-COMPARE-FIELD)
+(print-ppu-eg-compare '(isa.ppc::subf isa.ppc::andc isa.ppc::addic isa.ppc::rlwinm isa.ppc::rldicl isa.ppc::extsb
+                        isa.ppc::lha isa.ppc::cmp))
 
 ;; The pinned vector WRAP group exceeded both pattern arrays as separate
 ;; trees. Exercise it even when the scalar comparisons above do not need it.

@@ -803,6 +803,8 @@
 (defaxiom +-split (a b c) (+ a b c) (+ (+ a b) c) :both t)
 (defaxiom and-split (a b c) (logand a b c) (logand (logand a b) c) :both t)
 (defaxiom or-split (a b c) (logior a b c) (logior (logior a b) c) :both t)
+;; four operands: the first three as one (a field of three bits and a fourth, PowerPC's CR)
+(defaxiom or-split-4 (a b c d) (logior a b c d) (logior (logior a b c) d))
 (defaxiom +-assoc (a b c) (+ (+ a b) c) (+ a (+ b c)) :both t)
 (defaxiom and-assoc (a b c) (logand (logand a b) c) (logand a (logand b c)) :both t)
 (defaxiom or-assoc (a b c) (logior (logior a b) c) (logior a (logior b c)) :both t)
@@ -833,3 +835,39 @@
 (defaxiom sext-sext (n m x) (sext n (sext m x)) (sext n x) :when (and n m (<= n m)))
 (defaxiom wrap-and (w a b) (wrap w (logand a b)) (logand (wrap w a) (wrap w b)))
 (defaxiom wrap-or (w a b) (wrap w (logior a b)) (logior (wrap w a) (wrap w b)))
+
+;;; ---- macro rewrites: several operations and one -----------------------------------
+;;; A description writes an operation as one core form or as the operations it is made
+;;; of, and a host's tile may be written the other way; these join the two. Each is
+;;; proved by tests/isel/egraph.lisp as the algebra above is, and a constant operand
+;;; (a width, a count) is tested in WHEN, so a static field's value is not assumed.
+
+;; byte swaps: the swap of the low n bits is the top n bits of a wider swap (the bytes
+;; above the n bits land below them and are shifted out). A host with no swap of n bits
+;; swaps wider and shifts: a big-endian halfword load on x86-64 is MOVZX, BSWAP and a
+;; shift, its sign extension one arithmetic shift of the 64-bit swap (SEXT-OF-SHIFT-DOWN)
+(defaxiom bswap-as-32 (n x) (bswap n x) (ash (bswap 32 x) (- n 32)) :when (and n (< 0 n 32) (= (mod n 8) 0)))
+(defaxiom bswap-as-64 (n x) (bswap n x) (ash (bswap 64 x) (- n 64)) :when (and n (< 0 n 64) (= (mod n 8) 0)))
+;; a halfword's swap as the shifts and masks a description with no swap writes
+(defaxiom bswap-16-is-shifts (x) (bswap 16 x) (logior (ash (wrap 8 x) 8) (wrap 8 (ash x -8))) :both t)
+;; sign extension after a right shift by -k: bits -k to n - k - 1, the top one copied up,
+;; are an arithmetic right shift of the sign extension of n - k bits
+(defaxiom sext-of-shift-down (n x k) (sext n (ash x k)) (ash (sext (- n k) x) k) :when (and n k (< k 0)))
+;; a rotate by a constant as two shifts and their or (x86's RORX is described so, and a
+;; description with no rotate writes it so), and back
+(defaxiom rotl-is-shifts (w x k) (rotl w x k) (wrap w (logior (ash x k) (ash (wrap w x) (- k w))))
+  :when (and w k (< 0 k w)))
+(defaxiom shifts-are-rotl (w x k j) (wrap w (logior (ash x k) (ash (wrap w x) j))) (rotl w x k)
+  :when (and w k j (< 0 k w) (= (- k j) w)))
+;; the larger, the smaller and the magnitude as a compare and a select: guests' MAX, MIN
+;; and ABS and the hosts' forms written as a select (x86's PMAXSD, PMINUD), either way
+(defaxiom max-is-select (a b) (max a b) (if (> a b) a b) :both t)
+(defaxiom min-is-select (a b) (min a b) (if (< a b) a b) :both t)
+(defaxiom abs-is-select (a) (abs a) (if (< a 0) (- a) a) :both t)
+;; a three-way compare as a one-hot field, less at bit 3, greater at 2 and neither at 1
+;; (PowerPC's CR field, of every compare and every record form): exactly one test holds,
+;; so the field is 2 + 2 greater + 6 less: two flags, two products and two sums where the
+;; field is three flags, three shifts and two ors
+(defaxiom three-way-compare-field (a b)
+  (logior (ash (b2i (< a b)) 3) (ash (b2i (> a b)) 2) (ash (b2i (not (if (< a b) (< a b) (> a b)))) 1))
+  (+ 2 (* 2 (b2i (> a b))) (* 6 (b2i (< a b)))))
