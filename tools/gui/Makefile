@@ -2,8 +2,8 @@
 # tools/gui: xspe's kit builder (README.md). POSIX make and the system's cc.
 #   make            xmb, the GUI, which also has the tools of the command line (cli.c): --build, --options, ...
 #   make xmbtools   xmb with no window (nofe.c): the tools of the command line, with the system's cc alone
-#   make check      the tests through xmbtools (tests/: the regular expressions and file(RELATIVE_PATH) against cmake's answers,
-#                   a machine's options read from its description)
+#   make check      the tests through xmbtools (tests/: the regular expressions, file(RELATIVE_PATH), cmake_path and the
+#                   source checks against cmake's answers, a machine's options read from its description)
 #   make fonts      font.h again from the misc-fixed 5x8 PCF file (fontgen.c)
 #   make dos        xmb.exe, xmb on MS-DOS under a DPMI host (dosfe.c, the flat look), with DJGPP's cross compiler
 #   make xmbflat    xmb on SDL 3 with the flat look of MS-DOS and its 8x8 letters, to see that look without DOS
@@ -163,6 +163,9 @@ check: xmbtools
 	./xmbtools -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
 	./xmbtools -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
 	./xmbtools -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
+	./xmbtools -P tests/cmakepath.cmake 2>&1 | diff - tests/cmakepath.txt && echo 'cmake_path: the same as cmake'
+	./xmbtools -P tests/srccheck.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/srccheck.txt && \
+		echo 'check_c_source_compiles, cmake_push_check_state: the same answers as cmake'
 	sh tests/mopts.sh ./xmbtools 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
 	sh tests/accuracy.sh ./xmbtools 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
 	sh tests/sync.sh ./xmbtools && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'

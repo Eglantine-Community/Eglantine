@@ -1,0 +1,7 @@
+plain [1] error [] (a cached answer stays)
+definitions and flags [1] library [1]
+a warning [1] with a FAIL_REGEX that matches it []
+reset [] []
+pop [-DB]
+pop [-DA] [m] [-std=c99 -O1]
+pop with nothing pushed [-DA]

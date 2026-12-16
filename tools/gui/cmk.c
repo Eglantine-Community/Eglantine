@@ -2805,6 +2805,125 @@ static int cm_get_filename_component(Cmk *m, Strs *a)
 	return ST_OK;
 }
 
+/* cmake_path's normal form, by the words of the path (no links followed), as CMake's "Normalization": one "/"
+   between words, "." taken out, a word and the ".." after it taken out (a ".." just below the root too), "/" kept
+   at the end where a word was taken out there or the path ended with one, but not after ".."; "." for nothing */
+static char *path_normal(const char *p)
+{
+	if (!*p)
+		return xstrdup("");
+	int abs = p[0] == '/', trail = 0;
+	Strs w = {0};
+	for (const char *s = p; *s;) {
+		while (*s == '/')
+			s++;
+		if (!*s) {
+			trail = 1;
+			break;
+		}
+		const char *e = strchr(s, '/');
+		size_t n = e ? (size_t)(e - s) : strlen(s);
+		if (n == 1 && s[0] == '.') {
+			trail = 1;
+		} else if (n == 2 && s[0] == '.' && s[1] == '.') {
+			if (w.n && strcmp(w.v[w.n - 1], "..")) {
+				free(w.v[--w.n]);
+				trail = 1;
+			} else if (!abs) {
+				strs_push(&w, "..");
+				trail = 0;
+			} else {
+				trail = 1;
+			}
+		} else {
+			char *x = xstrndup(s, n);
+			strs_push(&w, x);
+			free(x);
+			trail = 0;
+		}
+		s += n;
+	}
+	Buf b = {0};
+	if (abs)
+		buf_putc(&b, '/');
+	for (size_t i = 0; i < w.n; i++) {
+		if (i)
+			buf_putc(&b, '/');
+		buf_puts(&b, w.v[i]);
+	}
+	if (trail && w.n && strcmp(w.v[w.n - 1], ".."))
+		buf_putc(&b, '/');
+	if (!b.n)
+		buf_putc(&b, '.');
+	strs_free(&w);
+	return buf_take(&b);
+}
+
+/* cmake_path(SET <var> [NORMALIZE] <input>), cmake_path(GET <var> PARENT_PATH|FILENAME <out>) and
+   cmake_path(ABSOLUTE_PATH <var> [BASE_DIRECTORY <dir>] [NORMALIZE] [OUTPUT_VARIABLE <out>]), on the words of
+   the path as CMake's; the other forms are refused by name */
+static int cm_cmake_path(Cmk *m, Strs *a)
+{
+	if (need(m, a, 2))
+		return ST_FATAL;
+	const char *op = a->v[0], *var = a->v[1];
+	if (!strcmp(op, "SET")) {
+		int norm = a->n > 3 && !strcmp(a->v[2], "NORMALIZE");
+		if (a->n != (size_t)(3 + norm))
+			return fail(m, "cmake_path(SET %s) wants [NORMALIZE] and one path", var);
+		char *v = norm ? path_normal(a->v[3]) : xstrdup(a->v[2]);
+		setvar(m, var, v);
+		free(v);
+		return ST_OK;
+	}
+	const char *in = lookup(m, var);
+	if (!in)
+		in = "";
+	if (!strcmp(op, "GET")) {
+		if (a->n != 4)
+			return fail(m, "cmake_path(GET %s) wants a component and an output variable", var);
+		const char *what = a->v[2], *slash = strrchr(in, '/');
+		char *v;
+		if (!strcmp(what, "FILENAME"))
+			v = xstrdup(slash ? slash + 1 : in);
+		else if (!strcmp(what, "PARENT_PATH")) {
+			/* the path without its last word, and the "/" before it but for the root's */
+			size_t n = slash ? (size_t)(slash - in) : 0;
+			while (slash && slash[1] && n > 0 && in[n - 1] == '/')
+				n--;
+			v = n == 0 && in[0] == '/' ? xstrdup("/") : xstrndup(in, n);
+		} else
+			return fail(m, "cmake_path(GET %s %s): the GUI's reader takes PARENT_PATH and FILENAME", var, what);
+		setvar(m, a->v[3], v);
+		free(v);
+		return ST_OK;
+	}
+	if (!strcmp(op, "ABSOLUTE_PATH")) {
+		const char *base = cur_src(m), *out = var;
+		int norm = 0;
+		for (size_t i = 2; i < a->n; i++) {
+			if (!strcmp(a->v[i], "NORMALIZE"))
+				norm = 1;
+			else if (!strcmp(a->v[i], "BASE_DIRECTORY") && i + 1 < a->n)
+				base = a->v[++i];
+			else if (!strcmp(a->v[i], "OUTPUT_VARIABLE") && i + 1 < a->n)
+				out = a->v[++i];
+			else
+				return fail(m, "cmake_path(ABSOLUTE_PATH %s): %s is not read here", var, a->v[i]);
+		}
+		char *v = in[0] == '/' ? xstrdup(in) : path_join(base, in);
+		if (norm) {
+			char *x = path_normal(v);
+			free(v);
+			v = x;
+		}
+		setvar(m, out, v);
+		free(v);
+		return ST_OK;
+	}
+	return fail(m, "cmake_path(%s): the GUI's reader takes SET, GET and ABSOLUTE_PATH", op);
+}
+
 static int run_file(Cmk *m, const char *path);
 
 static int cm_include(Cmk *m, Strs *a)
@@ -3957,6 +4076,7 @@ static const struct {
 	{"message", cm_message},
 	{"file", cm_file},
 	{"get_filename_component", cm_get_filename_component},
+	{"cmake_path", cm_cmake_path},
 	{"include", cm_include},
 	{"include_guard", cm_include_guard},
 	{"add_subdirectory", cm_add_subdirectory},
