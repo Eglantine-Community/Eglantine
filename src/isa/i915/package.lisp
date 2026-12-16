@@ -4,8 +4,8 @@
 (defpackage :isa.i915
   (:use :cl :core)
   (:export
-    ;; the model (model/<name>.lisp)
-    #:i915-model #:i915-gen #:i915-encoding
+    ;; the model (model/<name>.lisp) and its generation's facts (devinfo.lisp)
+    #:i915-model #:i915-gen #:i915-encoding #:defi915-model #:*i915-gen-facts* #:i915-gen-facts
     ;; genxml: enums, structs, commands, registers (genxml.lisp, gen/structs.lisp, gen/cmds.lisp, gen/mmio.lisp)
     #:defi915-enum #:defi915-struct #:defi915-cmd #:defi915-reg
     #:*i915-enums* #:*i915-structs* #:*i915-cmds* #:*i915-regs*

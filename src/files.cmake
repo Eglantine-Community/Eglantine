@@ -124,6 +124,9 @@ if(XSPE_GPU MATCHES "^(voodoo|sgx|pica|i915|amdgpu|d3dkmt_nv|sw|adreno|agx)$")
 else()
     set(XSPE_GPU_RAW OFF)
 endif()
+# the Intel GPU model and its generation (XSPE_I915_MODEL, XSPE_I915_GEN), read by the capabilities below and by
+# every build's src/isa/i915 (its tables are loaded for the tests whatever the GPU host)
+include(${CMAKE_CURRENT_LIST_DIR}/isa/i915/model.cmake)
 # Declarative GPU host capabilities (used by src/isel/files.cmake and machines instead of per-backend name lists):
 #   XSPE_GPU_HAS_VK     Vulkan presenter + isa.vk pairs are loaded
 #   XSPE_GPU_HAS_RASTER host provides the PRESENT-RASTER-* SX compute rasterizer surface (PS1, PS2)
@@ -133,7 +136,7 @@ else()
     set(XSPE_GPU_HAS_VK OFF)
 endif()
 if(XSPE_GPU MATCHES "^(vk|vk-cuda|cuda|vk-cuda-rop|vk-rocm|rocm|amdgpu|sw|adreno)$"
-   OR (XSPE_GPU STREQUAL "i915" AND (NOT DEFINED XSPE_I915_MODEL OR XSPE_I915_MODEL STREQUAL "" OR XSPE_I915_MODEL STREQUAL "cfl")))
+   OR (XSPE_GPU STREQUAL "i915" AND XSPE_I915_GEN EQUAL 90))
     set(XSPE_GPU_HAS_RASTER ON)
 else()
     set(XSPE_GPU_HAS_RASTER OFF)

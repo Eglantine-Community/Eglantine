@@ -1,0 +1,91 @@
+model kbl: gen 90, the Pre_Xe encoding, device 8086:5921
+enum: 12 forms
+struct: 46 forms
+cmd: 228 forms, 294 fields or groups past the length
+reg: 55 forms
+render: 141 commands, 141 read back by their header
+compute: 24 commands, 24 read back by their header
+video: 111 commands, 111 read back by their header
+blitter: 27 commands, 27 read back by their header
+MI_NOOP: header 00000000, opcode 00000000/FF800000, 1 dwords, bias 1, (render compute video blitter)
+MI_BATCH_BUFFER_START: header 18800001, opcode 18800000/FF800000, 3 dwords, bias 2, (render compute video blitter)
+MI_BATCH_BUFFER_END: header 05000000, opcode 05000000/FF800000, 1 dwords, bias 1, (render compute video blitter)
+MI_LOAD_REGISTER_IMM: header 11000001, opcode 11000000/FF800000, 3 dwords, bias 2, (render compute video blitter)
+MI_LOAD_REGISTER_REG: header 15000001, opcode 15000000/FF800000, 3 dwords, bias 2, (render compute video blitter)
+MI_STORE_REGISTER_MEM: header 12000002, opcode 12000000/FF800000, 4 dwords, bias 2, (render compute video blitter)
+MI_STORE_DATA_IMM: header 10000002, opcode 10000000/FF800000, 4 dwords, bias 2, (render compute video blitter)
+MI_MATH: header 0D000000, opcode 0D000000/FF800000, no fixed length, bias 2, (render compute video blitter)
+PIPE_CONTROL: header 7A000004, opcode 7A000000/FFFF0000, 6 dwords, bias 2, (render)
+PIPELINE_SELECT: header 69040000, opcode 69040000/FFFF0000, 1 dwords, bias 1, (render)
+STATE_BASE_ADDRESS: header 61010011, opcode 61010000/FFFF0000, 19 dwords, bias 2, (render)
+3DSTATE_VF: header 780C0000, opcode 780C0000/FFFF0000, 2 dwords, bias 2, (render)
+3DPRIMITIVE: header 7B000005, opcode 7B000000/FFFF0000, 7 dwords, bias 2, (render)
+GPGPU_WALKER: header 7105000D, opcode 71050000/FFFF0000, 15 dwords, bias 2, (render)
+COMPUTE_WALKER: not on gen 90
+MEDIA_VFE_STATE: header 70000007, opcode 70000000/FFFF0000, 9 dwords, bias 2, (render)
+CFE_STATE: not on gen 90
+MI_FLUSH_DW: header 13000003, opcode 13000000/FF800000, 5 dwords, bias 2, (blitter video)
+XY_BLOCK_COPY_BLT: not on gen 90
+0203C RCS_RING_BUFFER_CTL (dwords 1, fields 5)
+0205C ACTHD_UDW (dwords 1, fields 1)
+0206C INSTDONE_1 (dwords 1, fields 22)
+020D8 CS_DEBUG_MODE2 (dwords 1, fields 8)
+02290 CS_INVOCATION_COUNT (dwords 2, fields 1)
+02300 HS_INVOCATION_COUNT (dwords 2, fields 1)
+02308 DS_INVOCATION_COUNT (dwords 2, fields 1)
+02310 IA_VERTICES_COUNT (dwords 2, fields 1)
+02318 IA_PRIMITIVES_COUNT (dwords 2, fields 1)
+02320 VS_INVOCATION_COUNT (dwords 2, fields 1)
+02328 GS_INVOCATION_COUNT (dwords 2, fields 1)
+02330 GS_PRIMITIVES_COUNT (dwords 2, fields 1)
+02338 CL_INVOCATION_COUNT (dwords 2, fields 1)
+02340 CL_PRIMITIVES_COUNT (dwords 2, fields 1)
+02348 PS_INVOCATION_COUNT (dwords 2, fields 1)
+02500 GPGPU_DISPATCHDIMX (dwords 1, fields 1)
+02504 GPGPU_DISPATCHDIMY (dwords 1, fields 1)
+02508 GPGPU_DISPATCHDIMZ (dwords 1, fields 1)
+02580 CS_CHICKEN1 (dwords 1, fields 4)
+04094 FAULT_REG (dwords 1, fields 5)
+040A0 GFX_ARB_ERROR_RPT (dwords 1, fields 15)
+05200 SO_NUM_PRIMS_WRITTEN0 (dwords 2, fields 1)
+05208 SO_NUM_PRIMS_WRITTEN1 (dwords 2, fields 1)
+05210 SO_NUM_PRIMS_WRITTEN2 (dwords 2, fields 1)
+05218 SO_NUM_PRIMS_WRITTEN3 (dwords 2, fields 1)
+05240 SO_PRIM_STORAGE_NEEDED0 (dwords 2, fields 1)
+05248 SO_PRIM_STORAGE_NEEDED1 (dwords 2, fields 1)
+05250 SO_PRIM_STORAGE_NEEDED2 (dwords 2, fields 1)
+05258 SO_PRIM_STORAGE_NEEDED3 (dwords 2, fields 1)
+05280 SO_WRITE_OFFSET0 (dwords 1, fields 1)
+05284 SO_WRITE_OFFSET1 (dwords 1, fields 1)
+05288 SO_WRITE_OFFSET2 (dwords 1, fields 1)
+0528C SO_WRITE_OFFSET3 (dwords 1, fields 1)
+07000 CACHE_MODE_0 (dwords 1, fields 20)
+07004 CACHE_MODE_1 (dwords 1, fields 26)
+07008 GT_MODE (dwords 1, fields 4)
+07014 COMMON_SLICE_CHICKEN2 (dwords 1, fields 2)
+07034 L3CNTLREG (dwords 1, fields 5)
+07100 SC_INSTDONE (dwords 1, fields 23)
+0731C SLICE_COMMON_ECO_CHICKEN1 (dwords 1, fields 2)
+091B8 PERFCNT1 (dwords 2, fields 6)
+091C0 PERFCNT2 (dwords 2, fields 6)
+0A01C RPSTAT0 (dwords 1, fields 2)
+0E160 SAMPLER_INSTDONE (dwords 1, fields 20)
+0E164 ROW_INSTDONE (dwords 1, fields 15)
+1203C VCS2_RING_BUFFER_CTL (dwords 1, fields 6)
+1203C VCS_RING_BUFFER_CTL (dwords 1, fields 6)
+1205C VCS_ACTHD_UDW (dwords 1, fields 1)
+1206C VCS_INSTDONE (dwords 1, fields 32)
+1A03C VECS_RING_BUFFER_CTL (dwords 1, fields 6)
+1A05C VECS_ACTHD_UDW (dwords 1, fields 1)
+1A06C VECS_INSTDONE (dwords 1, fields 3)
+2203C BCS_RING_BUFFER_CTL (dwords 1, fields 6)
+2205C BCS_ACTHD_UDW (dwords 1, fields 1)
+2206C BCS_INSTDONE (dwords 1, fields 4)
+3DSTATE_VF dword 0, indexed cut enabled: 780C0100
+3DSTATE_VF dword 1, cut index 65535: 0000FFFF
+3DSTATE_VF dword 0, the sub opcode from a form (7): 78070000
+MI_NOOP 00000000, MI_BATCH_BUFFER_END 05000000, PIPE_CONTROL 7A000004 (6 dwords)
+PIPE_CONTROL's header's DWord Length: 4
+TRILIST 4, LEQUAL 4
+CACHE_MODE_1 at 7004
+[exit 0]

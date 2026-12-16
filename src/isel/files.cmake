@@ -109,7 +109,7 @@ set(XSPE_ISEL_CORE
 list(APPEND XSPE_LISP ${XSPE_ISEL_CORE})
 # a raw GPU host builds its shaders as grv graphs (no SPIR-V): grv.lisp and the back end; its plans are the
 # build's (cmake/kit.cmake runs grvrules.lisp, cmake/grvi915.lisp) and come right after the back end
-if(XSPE_GPU STREQUAL "i915" AND XSPE_I915_MODEL STREQUAL "cfl")
+if(XSPE_GPU STREQUAL "i915" AND XSPE_I915_GEN EQUAL 90)
     list(APPEND XSPE_LISP ${XSPE_ISEL_GRV} ${CMAKE_CURRENT_LIST_DIR}/grvi915.lisp)
 endif()
 # on an Adreno (XSPE_GPU=adreno) a machine's fragment programs are grv graphs lowered to ir3 (grvadreno.lisp, its forms

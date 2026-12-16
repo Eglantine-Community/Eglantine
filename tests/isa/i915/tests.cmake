@@ -6,7 +6,7 @@
 set(i915_t ${CMAKE_CURRENT_LIST_DIR})
 set(i915_src ${PROJECT_SOURCE_DIR}/src/isa/i915)
 # each model and its genxml files (the generation's, its ray-tracing one where it has one)
-set(i915_models i965 g4x ilk snb ivb hsw bdw cfl icl tgl mtl lnl ptl nvl)
+set(i915_models i965 g4x ilk snb ivb hsw bdw kbl cfl icl tgl mtl lnl ptl nvl)
 set(i915_xml_i965 gen40.xml)
 set(i915_xml_g4x gen45.xml)
 set(i915_xml_ilk gen50.xml)
@@ -14,6 +14,7 @@ set(i915_xml_snb gen60.xml)
 set(i915_xml_ivb gen70.xml)
 set(i915_xml_hsw gen75.xml)
 set(i915_xml_bdw gen80.xml)
+set(i915_xml_kbl gen90.xml)
 set(i915_xml_cfl gen90.xml)
 set(i915_xml_icl gen110.xml)
 set(i915_xml_tgl gen120.xml)
@@ -23,14 +24,34 @@ set(i915_xml_ptl xe3.xml xe3_rt.xml)
 set(i915_xml_nvl xe3p.xml xe3p_rt.xml)
 foreach(m ${i915_models})
     string(TOUPPER ${m} M)
-    set(XSPE_I915_${M} ${i915_src}/package.lisp ${i915_src}/model/${m}.lisp ${i915_src}/genxml.lisp
-        ${i915_src}/gen/structs.lisp ${i915_src}/gen/cmds.lisp ${i915_src}/gen/mmio.lisp ${i915_src}/defeu.lisp
-        ${i915_src}/gen/eu.lisp ${i915_src}/kmd.lisp ${i915_src}/drm.lisp ${i915_src}/bcheck.lisp)
+    set(XSPE_I915_${M} ${i915_src}/package.lisp ${i915_src}/devinfo.lisp ${i915_src}/model/${m}.lisp
+        ${i915_src}/genxml.lisp ${i915_src}/gen/structs.lisp ${i915_src}/gen/cmds.lisp ${i915_src}/gen/mmio.lisp
+        ${i915_src}/defeu.lisp ${i915_src}/gen/eu.lisp ${i915_src}/kmd.lisp ${i915_src}/drm.lisp ${i915_src}/bcheck.lisp)
     xspe_eval_test(i915_tables_${m} ${XSPE_CORE} ${XSPE_I915_${M}} ${i915_t}/tables.lisp)
     xspe_eval_test(i915_eu_${m} ${XSPE_CORE} ${XSPE_I915_${M}} ${i915_t}/eu.lisp)
 endforeach()
+# the programs for the device (not ctests: the targets i915_smoke, _filldev, _csdev, _grvdev, _grvfdev, _grvdetdev,
+# _grvtddev) are for the GPU the build describes (XSPE_I915_MODEL, src/isa/i915/model.cmake): the device id they
+# check is its. Those of gen 9's EU (csdev and the grv kernels) need a model of gen 9: with one of another
+# generation they take cfl, said here, and a device that is not cfl's is refused by its id
+string(TOUPPER ${XSPE_I915_MODEL} i915_M)
+if(NOT DEFINED XSPE_I915_${i915_M})
+    message(FATAL_ERROR "XSPE_I915_MODEL=${XSPE_I915_MODEL}: no such model in tests/isa/i915/tests.cmake's i915_models "
+        "(${i915_models})")
+endif()
+set(i915_dev ${XSPE_I915_${i915_M}})
+if(XSPE_I915_GEN EQUAL 90)
+    set(i915_dev9 ${i915_dev})
+else()
+    set(i915_dev9 ${XSPE_I915_CFL})
+    message(STATUS "i915: the device programs of gen 9's EU take the model cfl (gen 90): XSPE_I915_MODEL="
+        "${XSPE_I915_MODEL} is gen ${XSPE_I915_GEN}")
+endif()
 # the kernel's interface does not depend on the model
 xspe_eval_test(i915_kmd ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_t}/kmd.lisp)
+# the model kbl as the host reads it (its properties, gen 9's from devinfo.lisp) and the chip check: its own device
+# taken, cfl's (3E98) refused with both ids named
+xspe_eval_test(i915_chip ${XSPE_CORE} ${XSPE_I915_KBL} ${i915_t}/chip.lisp)
 # the freebsd-drm host's steps against the reference kernel: the smoke batch (MI_STORE_DATA_IMM) run and read back
 xspe_eval_test(i915_drm ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_t}/smoke.lisp ${i915_t}/drm.lisp)
 # the same on the xe driver (the model lnl, Xe2): DEVICE_QUERY, a VM, a queue, binds, syncobj waits
@@ -55,8 +76,8 @@ xspe_eval_test(i915_fill ${XSPE_CORE} ${XSPE_I915_CFL} ${PROJECT_SOURCE_DIR}/src
 # freebsd-drm host", runs it): build the target i915_smoke, run build/tests/i915_smoke
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_smoke.c
     COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_smoke.c --prefix ${XSPE_PREFIX} -R unix ${XSPE_CORE}
-        ${XSPE_I915_CFL} ${i915_t}/smoke.lisp
-    DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_t}/smoke.lisp
+        ${i915_dev} ${i915_t}/smoke.lisp
+    DEPENDS ctil ${XSPE_CORE} ${i915_dev} ${i915_t}/smoke.lisp
     COMMENT "the i915 smoke run's C")
 set(i915_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
 add_executable(i915_smoke EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_smoke.c ${i915_rt}/unix/unix.c
@@ -70,8 +91,8 @@ set(i915_present ${PROJECT_SOURCE_DIR}/src/present/i9pkg.lisp ${PROJECT_SOURCE_D
     ${PROJECT_SOURCE_DIR}/src/present/i9frame.lisp)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_filldev.c
     COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_filldev.c --prefix ${XSPE_PREFIX} -R unix,screen ${XSPE_CORE}
-        ${XSPE_I915_CFL} ${i915_present} ${i915_t}/filldev.lisp
-    DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_present} ${i915_t}/filldev.lisp
+        ${i915_dev} ${i915_present} ${i915_t}/filldev.lisp
+    DEPENDS ctil ${XSPE_CORE} ${i915_dev} ${i915_present} ${i915_t}/filldev.lisp
     COMMENT "the i915 fill run's C")
 add_executable(i915_filldev EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_filldev.c ${i915_rt}/unix/unix.c
     ${i915_rt}/unix/media.c ${i915_rt}/unix/oss.c ${i915_rt}/screen/screen.c)
@@ -115,8 +136,8 @@ endif()
 # the fill kernel on the device in steps, then the control-flow kernel (not a ctest): build the target i915_csdev, run build/tests/i915_csdev
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_csdev.c
     COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_csdev.c --prefix ${XSPE_PREFIX} -R unix ${XSPE_CORE}
-        ${XSPE_I915_CFL} ${i915_src}/euenc.lisp ${i915_src}/gpgpu.lisp ${i915_t}/csflow.lisp ${i915_t}/csfill.lisp
-    DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_src}/euenc.lisp ${i915_src}/gpgpu.lisp ${i915_t}/csflow.lisp
+        ${i915_dev9} ${i915_src}/euenc.lisp ${i915_src}/gpgpu.lisp ${i915_t}/csflow.lisp ${i915_t}/csfill.lisp
+    DEPENDS ctil ${XSPE_CORE} ${i915_dev9} ${i915_src}/euenc.lisp ${i915_src}/gpgpu.lisp ${i915_t}/csflow.lisp
         ${i915_t}/csfill.lisp
     COMMENT "the i915 compute fill's C")
 add_executable(i915_csdev EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_csdev.c ${i915_rt}/unix/unix.c
@@ -126,7 +147,8 @@ target_compile_definitions(i915_csdev PRIVATE CTIL_PREFIX=${XSPE_PREFIX})
 target_compile_options(i915_csdev PRIVATE -w)
 target_link_libraries(i915_csdev PRIVATE m pthread)
 # grv's plans on gen 9's EU (src/isel/grvrules.lisp, proved by SAT), written once a build as the kit's
-# would be: the back end (src/isel/grvi915.lisp) loads them
+# would be: the back end (src/isel/grvi915.lisp) loads them. They are the generation's EU forms, no model's:
+# the device programs of any gen 9 model (i915_dev9) load the same
 if(DEFINED XSPE_ISEL_I915)
     set(i915_grvplans ${CMAKE_CURRENT_BINARY_DIR}/grvi915pl.lisp)
     set(i915_grvplans_in ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_src}/eusem.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I915}
@@ -154,8 +176,8 @@ if(DEFINED XSPE_ISEL_I915)
     # the same kernels on the device (not a ctest): build the target i915_grvdev, run build/tests/i915_grvdev
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_grvdev.c
         COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_grvdev.c --prefix ${XSPE_PREFIX} -R unix ${XSPE_CORE}
-            ${XSPE_I915_CFL} ${i915_grv} ${i915_t}/grvdev.lisp
-        DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_grv} ${i915_t}/grvdev.lisp
+            ${i915_dev9} ${i915_grv} ${i915_t}/grvdev.lisp
+        DEPENDS ctil ${XSPE_CORE} ${i915_dev9} ${i915_grv} ${i915_t}/grvdev.lisp
         COMMENT "the i915 grv kernels' C")
     add_executable(i915_grvdev EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_grvdev.c ${i915_rt}/unix/unix.c
         ${i915_rt}/unix/media.c ${i915_rt}/unix/oss.c)
@@ -171,8 +193,8 @@ if(DEFINED XSPE_ISEL_I915)
     endif()
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_grvfdev.c
         COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_grvfdev.c --prefix ${XSPE_PREFIX} -R unix ${XSPE_CORE}
-            ${XSPE_I915_CFL} ${i915_grv} ${i915_t}/grvfk.lisp ${i915_t}/grvfdev.lisp
-        DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_grv} ${i915_t}/grvfk.lisp ${i915_t}/grvfdev.lisp
+            ${i915_dev9} ${i915_grv} ${i915_t}/grvfk.lisp ${i915_t}/grvfdev.lisp
+        DEPENDS ctil ${XSPE_CORE} ${i915_dev9} ${i915_grv} ${i915_t}/grvfk.lisp ${i915_t}/grvfdev.lisp
         COMMENT "the i915 grv float kernels' C")
     add_executable(i915_grvfdev EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_grvfdev.c ${i915_rt}/unix/unix.c
         ${i915_rt}/unix/media.c ${i915_rt}/unix/oss.c)
@@ -190,8 +212,8 @@ if(DEFINED XSPE_ISEL_I915)
     endif()
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_grvdetdev.c
         COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_grvdetdev.c --prefix ${XSPE_PREFIX} -R unix ${XSPE_CORE}
-            ${XSPE_I915_CFL} ${i915_grv} ${i915_det} ${i915_t}/grvdetdev.lisp
-        DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_grv} ${i915_det} ${i915_t}/grvdetdev.lisp
+            ${i915_dev9} ${i915_grv} ${i915_det} ${i915_t}/grvdetdev.lisp
+        DEPENDS ctil ${XSPE_CORE} ${i915_dev9} ${i915_grv} ${i915_det} ${i915_t}/grvdetdev.lisp
         COMMENT "the i915 detile kernel's C")
     add_executable(i915_grvdetdev EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_grvdetdev.c ${i915_rt}/unix/unix.c
         ${i915_rt}/unix/media.c ${i915_rt}/unix/oss.c)
@@ -212,8 +234,8 @@ if(DEFINED XSPE_ISEL_I915)
     # on the device (not a ctest): build the target i915_grvtddev, run build/tests/i915_grvtddev
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/i915_grvtddev.c
         COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/i915_grvtddev.c --prefix ${XSPE_PREFIX} -R unix ${XSPE_CORE}
-            ${XSPE_I915_CFL} ${i915_grv} ${i915_td} ${i915_t}/grvtddev.lisp
-        DEPENDS ctil ${XSPE_CORE} ${XSPE_I915_CFL} ${i915_grv} ${i915_td} ${i915_t}/grvtddev.lisp
+            ${i915_dev9} ${i915_grv} ${i915_td} ${i915_t}/grvtddev.lisp
+        DEPENDS ctil ${XSPE_CORE} ${i915_dev9} ${i915_grv} ${i915_td} ${i915_t}/grvtddev.lisp
         COMMENT "the i915 texture decoders' C")
     add_executable(i915_grvtddev EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/i915_grvtddev.c ${i915_rt}/unix/unix.c
         ${i915_rt}/unix/media.c ${i915_rt}/unix/oss.c)

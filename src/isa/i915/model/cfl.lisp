@@ -7,14 +7,12 @@
 ;;;; :eu-encoding is the EU instruction encoding Mesa writes for it (gen_compact.cpp: ver < 12 is
 ;;;; Pre_Xe). :device-id is the PCI id of the i5-9400's GPU, 8086:3E98, which iris_pci_ids.h names
 ;;;; cfl_gt2, "Intel(R) UHD Graphics 630" ([MESAPCI]; the id read on fbsd-srv, pciconf, 0:2:0). The rest
-;;;; are intel_device_info_cfl_gt2's: GT 2, one slice of 3 subslices of 8 EUs (24), 4 L3 banks, 7
-;;;; threads per EU, 32-byte GRF registers, a 12 MHz timestamp, the thread limits of GFX9_MAX_THREADS.
+;;;; are intel_device_info_cfl_gt2's: GT 2, one slice of 3 subslices of 8 EUs (24), 4 L3 banks; the threads
+;;;; per EU, the GRF's size, the timestamp's clock and the thread limits are gen 9's (devinfo.lisp).
 
 (in-package :isa.i915)
 
-(defmodel cfl :family i915 :isa i915 :role :gpu
+(defi915-model cfl
   :doc "Coffee Lake GT2 (gen 9.5): Intel UHD Graphics 630"
   :gen 90 :eu-encoding "Pre_Xe" :device-id #x3E98 :platform "CFL" :gt 2
-  :num-slices 1 :num-subslices 3 :max-eus-per-subslice 8 :l3-banks 4 :num-thread-per-eu 7 :grf-size 32
-  :timestamp-frequency 12000000 :max-vs-threads 336 :max-gs-threads 336 :max-tcs-threads 336
-  :max-tes-threads 336 :max-cs-threads 56 :has-llc t :has-64bit-float t :has-64bit-int t)
+  :num-slices 1 :num-subslices 3 :max-eus-per-subslice 8 :l3-banks 4)

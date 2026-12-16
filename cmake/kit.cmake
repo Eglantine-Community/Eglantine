@@ -179,7 +179,7 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
     endif()
     # grv's plans on gen 9's EU (src/isel/grvrules.lisp, cmake/grvi915.lisp), proved once per change of what
     # they depend on and loaded right after the back end that turns them into its switches
-    if(XSPE_GPU STREQUAL "i915" AND XSPE_I915_MODEL STREQUAL "cfl")
+    if(XSPE_GPU STREQUAL "i915" AND XSPE_I915_GEN EQUAL 90)
         set(kit_grvplans ${XSPE_GEN_DIR}/grvi915pl.lisp)
         set(kit_grvplans_in ${XSPE_CORE} ${XSPE_I915} ${XSPE_ISEL_CORE} ${XSPE_ISEL_I915} ${XSPE_ISEL_GRV}
             ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp)

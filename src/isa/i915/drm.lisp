@@ -455,7 +455,7 @@
 ;;; ---- the reference kernel (ctil --eval) ---------------------------------------------------------------
 ;;;
 ;;; core's DEV-REF-OPEN and DEV-REF-IOCTL defined again: renderD128 is the node of *DRM-REF-DRIVER* ("i915" or
-;;; "xe") on the model's device, the others absent; each ioctl is printed with its struct and answered with
+;;; "xe") on the model's device (or *DRM-REF-CHIP*'s), the others absent; each ioctl is printed with its struct and answered with
 ;;; fixed handles; a buffer's mmap offset is its handle times 1 MiB; a batch runs MI_STORE_DATA_IMM (to a
 ;;; pinned or bound buffer) and ends at MI_BATCH_BUFFER_END; the commands of *DRM-REF-STATE* are printed and
 ;;; kept, and GPGPU_WALKER's threads run on the EU guest where the model has one (euexec.lisp, gen 9); any
@@ -469,6 +469,7 @@
 (defvar *drm-ref-alloc-wb* 0 "reference count of WB mmap_offset allocations")
 (defvar *drm-ref-alloc-wc* 0 "reference count of WC mmap_offset allocations")
 (defvar *drm-ref-driver* "i915" "the reference node's driver")
+(defvar *drm-ref-chip* 0 "the device id the reference node reports: 0 the model's own, else another device's")
 (defvar *drm-ref-binds* nil "xe: ((address . handle) ...), the VM's binds")
 (defvar *drm-ref-state* '("PIPE_CONTROL" "PIPELINE_SELECT" "STATE_BASE_ADDRESS" "MEDIA_VFE_STATE" "MEDIA_CURBE_LOAD"
                           "MEDIA_INTERFACE_DESCRIPTOR_LOAD" "GPGPU_WALKER" "MEDIA_STATE_FLUSH")
@@ -481,6 +482,9 @@
   (defun drm-trace-struct (base struct)
     (format t "~{ ~{~A=~X~}~}" (mapcar (lambda (f) (list (first f) (dev-ref-get (+ base (second f)) (min 8 (third f)))))
                                       (fourth (kmd-struct struct)))))
+  (defun drm-ref-chip ()
+    "the device id the reference node reports (*DRM-REF-CHIP*, 0 the model's)"
+    (if (= *drm-ref-chip* 0) (model-prop (i915-model) :device-id) *drm-ref-chip*))
   (defun drm-ref-map-of (handle)
     "the reference map of the buffer HANDLE (its mmap offset handle * 1 MiB)"
     (or (find (* handle #x100000) *dev-maps* :key #'second) (error "buffer ~D is not mapped" handle)))
@@ -547,7 +551,7 @@
                (setf (aref *dev-arg* (+ at n)) 0)
                (put "name_len" n)))
             ((string= name "DRM_IOCTL_I915_GETPARAM")
-             (dev-ref-set (- (dev-ref-get 8 8) +dev-arg-base+) 4 (model-prop (i915-model) :device-id)))
+             (dev-ref-set (- (dev-ref-get 8 8) +dev-arg-base+) 4 (drm-ref-chip)))
             ((string= name "DRM_IOCTL_I915_GEM_CONTEXT_CREATE_EXT") (put "ctx_id" 1))
             ((string= name "DRM_IOCTL_I915_GEM_CREATE") (put "handle" (incf *drm-ref-handles*)))
             ((string= name "DRM_IOCTL_I915_GEM_MMAP_OFFSET")
@@ -580,7 +584,7 @@
                (unless (= data 0)
                  (let ((at (- data +dev-arg-base+)))
                    (if (= q (i915-kmd-constant "DRM_XE_DEVICE_QUERY_CONFIG"))
-                       (progn (dev-ref-set at 4 5) (dev-ref-set (+ at 8) 8 (model-prop (i915-model) :device-id)))
+                       (progn (dev-ref-set at 4 5) (dev-ref-set (+ at 8) 8 (drm-ref-chip)))
                        ;; one region: system memory, instance 0
                        (progn (dev-ref-set at 4 1) (dev-ref-set (+ at 8) 2 0) (dev-ref-set (+ at 10) 2 0)))))))
             ((string= name "DRM_IOCTL_XE_VM_CREATE") (put "vm_id" 1))

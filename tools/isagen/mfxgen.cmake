@@ -9,8 +9,9 @@ function(xspe_mfxgen dir target)
     set(fmt_in ${PROJECT_SOURCE_DIR}/src/core/package.lisp ${PROJECT_SOURCE_DIR}/src/lib/package.lisp ${XSPE_MEDIAFMT}
         ${PROJECT_SOURCE_DIR}/tools/isagen/mfmt.lisp)
     set(i9 ${PROJECT_SOURCE_DIR}/src/isa/i915)
-    set(mfx_in ${XSPE_CORE} ${i9}/package.lisp ${i9}/model/${XSPE_I915_MODEL}.lisp ${i9}/genxml.lisp
-        ${i9}/gen/structs.lisp ${i9}/gen/cmds.lisp ${i9}/kmd.lisp ${i9}/mfx.lisp ${PROJECT_SOURCE_DIR}/tools/isagen/mfx.lisp)
+    set(mfx_in ${XSPE_CORE} ${i9}/package.lisp ${i9}/devinfo.lisp ${i9}/model/${XSPE_I915_MODEL}.lisp
+        ${i9}/genxml.lisp ${i9}/gen/structs.lisp ${i9}/gen/cmds.lisp ${i9}/kmd.lisp ${i9}/mfx.lisp
+        ${PROJECT_SOURCE_DIR}/tools/isagen/mfx.lisp)
     set(outs)
     foreach(pair "mfmt.h|fmt_in|the media formats' parsers" "mfxcmd.h|mfx_in|the MFX back end's tables")
         string(REPLACE "|" ";" pair "${pair}")

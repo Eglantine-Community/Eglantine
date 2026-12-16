@@ -6,8 +6,10 @@ with no Mesa in between on FreeBSD and Linux: the kit writes the batch buffers a
 and the freebsd-drm host hands them to the kernel's driver, i915 or xe. The tables cover every generation
 Mesa's genxml describes, gen 4 to Xe3P; the EU's encodings every generation Mesa's compilers write.
 
-There is a model for each generation; `XSPE_I915_MODEL` selects one (default `cfl`, the UHD 630 of
-fbsd-srv's i5-9400). The ids are from Mesa's PCI tables ([MESAPCI]: `crocus_pci_ids.h` to gen 7.5,
+There is a model for each generation, and `kbl` beside `cfl` for gen 9.5; `XSPE_I915_MODEL` selects one
+(default `cfl`, the UHD 630 of fbsd-srv's i5-9400). What the build loads for it follows the model's `:gen`
+(`model.cmake` reads it into `XSPE_I915_GEN`): on gen 9 (90) the EU's encoder, semantics and guest, the grv
+back end and the compute rasterizer. The ids are from Mesa's PCI tables ([MESAPCI]: `crocus_pci_ids.h` to gen 7.5,
 `iris_pci_ids.h` from gen 8):
 
 | Model | GPU | Device | :gen | :eu-encoding |
@@ -19,6 +21,7 @@ fbsd-srv's i5-9400). The ids are from Mesa's PCI tables ([MESAPCI]: `crocus_pci_
 | `ivb` | Ivy Bridge GT2, HD 4000 | 0162 | 70 | Gen7 |
 | `hsw` | Haswell GT2, HD 4600 | 0412 | 75 | Gen75 |
 | `bdw` | Broadwell GT2, HD 5500 | 1616 | 80 | Gen8 |
+| `kbl` | Kaby Lake GT2, HD 620 | 5921 | 90 | Pre_Xe |
 | `cfl` | Coffee Lake GT2, UHD 630 | 3E98 | 90 | Pre_Xe |
 | `icl` | Ice Lake GT2, Iris Plus | 8A52 | 110 | Pre_Xe |
 | `tgl` | Tiger Lake GT2, Iris Xe | 9A49 | 120 | Xe |
@@ -27,8 +30,10 @@ fbsd-srv's i5-9400). The ids are from Mesa's PCI tables ([MESAPCI]: `crocus_pci_
 | `ptl` | Panther Lake (Xe3), Arc B390 | B080 | 300 | Xe2 |
 | `nvl` | Nova Lake P (Xe3P) | D750 | 350 | Xe3P |
 
-`cfl` and `tgl` also have Mesa's topology (slices, EUs, threads); the others give the generation, the
-encoding, the id and, where the xe driver runs them (`tgl` on), `:pat-wc`, the PAT index a VM_BIND of a
+`cfl`, `kbl` and `tgl` also have Mesa's topology (slices, EUs, threads); `cfl` and `kbl` take the threads
+per EU, the GRF's size, the timestamp's clock and the thread limits from gen 9's entry in `devinfo.lisp`
+(Mesa's GFX9_FEATURES and GFX9_MAX_THREADS, which KBL_CONFIG and CFL_CONFIG share) and declare their own
+id, GT and topology. The others give the generation, the encoding, the id and, where the xe driver runs them (`tgl` on), `:pat-wc`, the PAT index a VM_BIND of a
 write-combined buffer takes.
 
 The name: "i915" is the kernel driver of gens 4 to 12.5; Xe2 and later run on the xe driver only, and
@@ -42,17 +47,19 @@ compiler. `tools/isagen/i915.lisp` reads them and writes `gen/`.
 | File | What |
 |---|---|
 | `package.lisp` | `ISA.I915` |
-| `model/<name>.lisp` | the models (core `defmodel`, role `:gpu`), one a generation: `:gen` (genxml's generation as Mesa's verx10: 40 to 350), `:eu-encoding`, the device ID, `:pat-wc` (gen 12 on) and, for `cfl` and `tgl`, Mesa's device properties |
+| `model.cmake` | `XSPE_I915_MODEL` and `XSPE_I915_GEN`, the model file's `:gen`, which decides the gen 9 files below and the GPU host's back end and rasterizer |
+| `devinfo.lisp` | `*i915-gen-facts*`, what a generation's devices share (gen 9's from Mesa's GFX9_FEATURES and GFX9_MAX_THREADS), and `defi915-model`: core's `defmodel` of role `:gpu` with the model's properties, then its generation's that it does not give |
+| `model/<name>.lisp` | the models (core `defmodel` or `defi915-model`, role `:gpu`), one a generation and `kbl` beside `cfl`: `:gen` (genxml's generation as Mesa's verx10: 40 to 350), `:eu-encoding`, the device ID, `:pat-wc` (gen 12 on) and, for `cfl`, `kbl` and `tgl`, Mesa's device properties |
 | `genxml.lisp` | `defi915-enum`, `-struct`, `-cmd`, `-reg`, their registries, the lookups on the model's generation (`i915-cmd-spec`, `i915-field-spec`, `i915-pack-dword`, `i915-cmd-opcode`, `i915-cmd-of` ...); the run-time macros `i915-emit` (every dword of a command or struct, run-time values of any width), `i915-cmd-header`, `i915-cmd-length`, `i915-dword`, `i915-reg`, `i915-field`, `i915-enum-value` |
 | `gen/structs.lisp` | the enums and structs (generated): 29 enum forms, 163 struct forms |
 | `gen/cmds.lisp` | the commands (generated): 774 forms |
 | `gen/mmio.lisp` | the MMIO registers (generated): 159 forms |
 | `defeu.lisp` | `defi915-encoding`, `defi915-op`, the lookups (`i915-encoding-spec`, `i915-eu-field-spec`, `i915-op-hw`, `i915-op-of-hw`), `i915-eu-put` / `i915-eu-get` (fields to and from the 128-bit word as two 64-bit halves); the run-time macros `i915-eu-word`, `i915-eu-opcode` |
 | `gen/eu.lisp` | the EU (generated): 12 encodings (elk's Gen4, Gen45, Gen5, Gen6, Gen7, Gen75, Gen8; Pre_Xe, Xe, Xe2, Xe3P, Xe3P_64bit) with their fields, sub-fields and compact fields, 92 opcodes with each encoding's number, format, sources and properties |
-| `euenc.lisp` | whole EU instructions of the Pre_Xe encoding as gen 9 reads it, written at run time: operands (file, register, subregister, type, region), the ALU forms of one and two sources, send, the branches (if, else, endif, while, break, continue); the sub-fields' places by path, as Mesa's encoder names them (`gen_encoding_pre_xe.cpp`). Loaded for `cfl` only |
+| `euenc.lisp` | whole EU instructions of the Pre_Xe encoding as gen 9 reads it, written at run time: operands (file, register, subregister, type, region), the ALU forms of one and two sources, send, the branches (if, else, endif, while, break, continue); the sub-fields' places by path, as Mesa's encoder names them (`gen_encoding_pre_xe.cpp`). Loaded for a gen 9 model (`cfl`, `kbl`) |
 | `eusem.lisp` | EU instruction semantics across all 92 opcodes of `gen/eu.lisp`: gen 9's scalar host forms (add, mul, logic, shifts, sel, math, cmp, floats, conversions) exposed as tiles in `src/isel/i915.lisp` (`isel_spvi915`: 34/34 proved by SAT), plus bit-manipulation (`bfrev`, `fbl`, `fbh`, `rol`, `ror`, `bfi1`, `bfi2`, `bfe`), float/dot/plane (`frc`, `rndu`, `lrp`, `madm`, `cmpn`, `csel`, `dp2`–`dph`, `line`, `pln`), accumulator/Xe/Xe2/Xe3P (`avg`, `addc`, `subb`, `mac`, `mach`, `macl`, `mullh`, `add3`, `bfn`, `dp4a`, `srnd`, `dpas`), control-flow, send/sync, and legacy ELK forms |
-| `euexec.lisp` | gen 9's EU as a guest: the Pre_Xe decoder (gen/eu.lisp's fields by euenc's paths), a thread of SIMD8 and SIMD16 lanes on eusem's forms, flags, predication, per-channel control flow, untyped surface messages against a modelled data port, typed surface messages (SIMD8 halves) to the binding table's linear 2D R32_UINT surfaces, EOT; the reference kernel's GPGPU_WALKER run on it. Loaded for `cfl` only |
-| `gpgpu.lisp` | a compute dispatch on gen 9 (`cfl`): the kernel, the interface descriptor and the CURBE in a state buffer, a batch of PIPELINE_SELECT GPGPU, STATE_BASE_ADDRESS (the general state at the data buffer: stateless A32 offsets are the data buffer's), MEDIA_VFE_STATE, the media loads, GPGPU_WALKER of one SIMD8 or SIMD16 thread a group, the flushes; the surfaces of a dispatch (`i915-cs-surface`): a RENDER_SURFACE_STATE each (linear 2D R32_UINT) and the binding table the interface descriptor points at |
+| `euexec.lisp` | gen 9's EU as a guest: the Pre_Xe decoder (gen/eu.lisp's fields by euenc's paths), a thread of SIMD8 and SIMD16 lanes on eusem's forms, flags, predication, per-channel control flow, untyped surface messages against a modelled data port, typed surface messages (SIMD8 halves) to the binding table's linear 2D R32_UINT surfaces, EOT; the reference kernel's GPGPU_WALKER run on it. Loaded for a gen 9 model |
+| `gpgpu.lisp` | a compute dispatch on gen 9 (`cfl`, `kbl`): the kernel, the interface descriptor and the CURBE in a state buffer, a batch of PIPELINE_SELECT GPGPU, STATE_BASE_ADDRESS (the general state at the data buffer: stateless A32 offsets are the data buffer's), MEDIA_VFE_STATE, the media loads, GPGPU_WALKER of one SIMD8 or SIMD16 thread a group, the flushes; the surfaces of a dispatch (`i915-cs-surface`): a RENDER_SURFACE_STATE each (linear 2D R32_UINT) and the binding table the interface descriptor points at |
 | `kmd.lisp` | the kernel's drivers, i915 and xe: 41 argument structs (drm.h's version and gem_close are core's), 32 request numbers (Linux and FreeBSD), the constants; over core's `defkmd-struct` and `kmd-ioc` (src/core/kmd.lisp) |
 | `bcheck.lisp` | the batch check: every batch I915-DRM-EXEC is given is first walked in Lisp (allowed commands only, lengths, address fields inside our buffers, no global-GTT write, MI_LOAD_REGISTER_IMM to allowed registers only, STATE_BASE_ADDRESS and the media loads inside our buffers, each interface descriptor's binding table and surface states inside the surface state, each surface linear 2D and its rows inside one buffer, GPGPU_WALKER bounded, an MI_BATCH_BUFFER_END); a refused batch is not submitted |
 | `drm.lisp` | the freebsd-drm host: the driver's steps on i915 or xe, picked by its name (open the render node, check the device, a context or a VM and a queue, buffers mapped write-combined at addresses of their own, a batch, a wait of one second at most) over core's `host-dev-*` primitives (the unix resolute's open, ioctl, mmap and clock); FreeBSD's request numbers; a reference kernel for `ctil --eval` of either driver that runs MI_STORE_DATA_IMM and, on gen 9, GPGPU_WALKER on the EU guest |
@@ -138,9 +145,10 @@ Regenerate: `cmake -S . -B build -DXSPE_REGEN=ON && cmake --build build --target
 
 | Test | What |
 |---|---|
-| `i915_tables_<model>` (14) | the forms per kind; every command's header read back to the command on its engines (`i915-cmd-of`); the headers, opcodes, lengths and engines of the common commands; every register by offset; the macros, where the generation has the command |
-| `i915_eu_<model>` (14) | the model's encoding: its fields, its opcodes (each number names one opcode), every field written and read back (a field whose ranges share a bit named, not written) |
+| `i915_tables_<model>` (15) | the forms per kind; every command's header read back to the command on its engines (`i915-cmd-of`); the headers, opcodes, lengths and engines of the common commands; every register by offset; the macros, where the generation has the command |
+| `i915_eu_<model>` (15) | the model's encoding: its fields, its opcodes (each number names one opcode), every field written and read back (a field whose ranges share a bit named, not written) |
 | `i915_kmd` | every request number on Linux and FreeBSD, every struct's layout |
+| `i915_chip` | the model `kbl` as the host reads it (its own properties and gen 9's from `devinfo.lisp`) and the chip check against the reference kernel: its own device 5921 taken, `cfl`'s 3E98 refused with both ids named |
 | `i915_drm`, `i915_drm_xe` | the smoke program's steps against the reference kernel, on i915 (`cfl`) and on xe (`lnl`) |
 | `i915_euenc` | the encoder against fourteen instructions of Mesa's own EU tests (`src/intel/compiler/gen/tests`, the lines of `skl`): ALU forms with registers, regions, immediates (`:v` too), negation, the condition modifier, WE_all, a predicate, sends to the data port and the thread spawner with EOT, if, else, endif, while and break |
 | `i915_euexec` | the EU guest (`euexec.lisp`): the fill kernel thread by thread, and the SIMD16 kernel of control flow (`tests/isa/i915/csflow.lisp`: if and else, a loop with break, integer division in SIMD8 halves, lane 15 not dispatched), each lane against Lisp; a refused instruction (Align16) |
@@ -156,7 +164,7 @@ Regenerate: `cmake -S . -B build -DXSPE_REGEN=ON && cmake --build build --target
 | `i915_refuse_cmd`, `_field`, `_fit`, `_enum`, `_op` | the refusals: a command not on the generation, an unknown field, a value too wide, an unknown enum value, an opcode not in the encoding |
 | `i915_regen` (REGEN) | `gen/` regenerated is identical |
 | `i915_kmd_layout` (REGEN) | `kmd.lisp` against Mesa's `i915_drm.h`, `xe_drm.h` and `drm.h`: sizes, offsets, request numbers (the OS the test runs on), constants |
-| `i915_pack_<model>` (14, REGEN) | the tables against Mesa's own pack and unpack functions (`gen_pack_header.py` on the same genxml files): lengths, biases, offsets, each command's header, each field packed alone (where it starts) and unpacked from all ones (where it ends); on `ivb` and `hsw` the pack alone (Mesa's `--unpack` fails there) |
+| `i915_pack_<model>` (15, REGEN) | the tables against Mesa's own pack and unpack functions (`gen_pack_header.py` on the same genxml files): lengths, biases, offsets, each command's header, each field packed alone (where it starts) and unpacked from all ones (where it ends); on `ivb` and `hsw` the pack alone (Mesa's `--unpack` fails there) |
 
 ## The freebsd-drm host
 
@@ -188,6 +196,13 @@ and every wait has a timeout of one second.
 
 The render node (`/dev/dri/renderD128`) is `root:video 0660`: the user that runs it must be in the
 group `video`.
+
+The programs for the device (the targets `i915_smoke`, `_filldev`, `_csdev` and `_grv*dev`) are built for
+the build's model, whose device id they check: `-DXSPE_I915_MODEL=kbl` for an HD 620 (8086:5921). Those of
+gen 9's EU take `cfl` when the build's model is of another generation, said at configure. On Linux the
+request numbers are not yet the kernel's: with `kbl` on an HD 620 (2026-12-16) the chip check passes and
+GEM_EXECBUFFER2 is refused (EINVAL), as each request written by the caller only (FreeBSD's IOC_IN is
+Linux's read bit).
 
 The reference kernel refuses a command that the genxml tables do not name, an MI_STORE_DATA_IMM whose
 length does not agree with its "Store Qword" bit, and a qword store that is not 8-aligned. Every batch

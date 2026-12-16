@@ -144,7 +144,7 @@ if(XSPE_GPU STREQUAL "voodoo")
     list(APPEND XSPE_LISP ${XSPE_PRESENT_VD})
 elseif(XSPE_GPU STREQUAL "i915")
     list(APPEND XSPE_LISP ${XSPE_PRESENT_I9})
-    if(XSPE_I915_MODEL STREQUAL "cfl")
+    if(XSPE_I915_GEN EQUAL 90)
         list(APPEND XSPE_LISP
             ${CMAKE_CURRENT_LIST_DIR}/sxgrv.lisp
             ${CMAKE_CURRENT_LIST_DIR}/i9raster.lisp
