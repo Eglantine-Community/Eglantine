@@ -1,0 +1,19 @@
+population count: :add
+bit reversal: :add
+leading zeros: :min
+trailing zeros: :min
+sign bits: nil, sign-symmetric: (:min) over the top bit clear
+square: nil
+cls 8: proved
+cls 16: proved
+cls 32: proved
+cls 64: proved
+the byte lookup tile: vpshufb
+cnt of 16 bytes: vpsrlw vpandd vpshufb vpandd vpshufb vpaddb; proved
+rbit of 16 bytes: vpsrlw vpandd vpshufb vpandd vpshufb vpaddb; proved
+clz of 16 bytes: vpandd vpshufb vpsrlw vpandd vpshufb vpminub; proved
+cls of 16 bytes: vpcmpgtb vpxord vpandd vpshufb vpsrlw vpandd vpshufb vpminub; proved
+cls of 4 words: vpsrad vpxord vplzcntd vpsubd; proved
+cls of a word: mov sar xor lzcnt add; proved
+cls of a doubleword: sar xor lzcnt dec; proved
+[exit 0]

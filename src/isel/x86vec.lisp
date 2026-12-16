@@ -591,9 +591,10 @@
     nil)
 
   (defun x86-scalar-alternatives (expr kind)
-    "the x86 host's scalar alternatives now live in the host-neutral core (VOCABULARY-ALTERNATIVES,
-     tile.lisp and fexact.lisp)"
-    (vocabulary-alternatives expr kind))
+    "the x86 host's scalar alternatives: the host-neutral core's (VOCABULARY-ALTERNATIVES, tile.lisp and
+     fexact.lisp), and a sign-bit count as a leading-zero count (bytefn.lisp's CLS-ALTERNATIVES: x86 has
+     LZCNT, no CLS)"
+    (append (vocabulary-alternatives expr kind) (and (eq kind :i64) (cls-alternatives expr))))
 
   (defvar *x86-vec-tiles* nil "(x86 tiles . their lane tiles)")
 
@@ -644,7 +645,8 @@
                (*uwidth-leaf* (if *lane-leaves* (simp-lane-leaf w *lane-leaves* outer) outer))
                (core (mapcar (lambda (r)
                                (if *lane-leaves* (x86-strip-lane-wrap (x86-lane-canonicalize r w) w) r))
-                             (lane-alternatives expr w nil)))
+                             ;; with a sign-bit count as a leading-zero count (bytefn.lisp: VPLZCNTD, no CLS)
+                             (append (lane-alternatives expr w nil) (cls-alternatives expr w))))
                (host (x86-lane-cmp-alternatives expr w)))
           (remove-duplicates (remove expr (append host core) :test #'equal) :test #'equal)))))
 
@@ -1138,6 +1140,94 @@
                                           (if *leaf-cost* (funcall *leaf-cost* imm8 '(:imm 8 :zext)) 0)))))
                         (values cost plan))))))))))))
 
+  ;; ---- a byte function as two nibble lookups (the :lane-cover too) ---------------------------------
+  ;; A unary map of byte lanes that no lane tile computes (A64's CNT and RBIT, CLS and CLZ of bytes, on a
+  ;; build CPU with no VPOPCNTB or GF2P8AFFINEQB) is one lane operation of two lookups of 16-byte tables, one
+  ;; per nibble (bytefn.lisp, NIBBLE-SPLIT): each nibble put in its byte's low bits (the low ones an and, the
+  ;; high ones a 16-bit shift and an and: x86 shifts no byte), looked up by the tile that reads a byte of its
+  ;; table at each byte's low nibble (PSHUFB, found by its semantics, X86-BYTE-LOOKUP-TILE-P), the two joined
+  ;; by the operation's lane tile. A sign-symmetric function (CLS) looks up the byte with its sign spread
+  ;; xor'ed in (a compare with 0 and an exclusive or). The parts are the cover's (X86-WHOLE-PLAN); the plan
+  ;; is proved as any is. Tried only where the lane tiles cover nothing.
+
+  (defun x86-byte-lookup-tile-p (tl)
+    "T when tile TL (:v128 x :v128 -> :v128) reads, for each byte of its second operand below 16, the byte of
+     its first at that index: a lookup in a table of 16 bytes (PSHUFB)"
+    (and (symbolp (getf tl :op))
+         (eq (getf tl :rkind) :v128)
+         (equal (getf tl :okinds) '(:v128 :v128))
+         (= (length (getf tl :params)) 2)
+         (not (getf tl :finite)) (not (getf tl :exact))
+         ;; its byte lanes read a whole operand's lane at an index (X86-LANE-RENAME's lane-le): no other is run
+         (let ((l8 (assoc 8 (getf tl :lanes))))
+           (and l8 (mentions-p (third l8) '(lane-le))))
+         (let ((fn (eval `(function (lambda ,(getf tl :params) ,(getf tl :body)))))
+               (table #x8F7E6D5C4B3A29180716253443526170))
+           (flet ((at (v k) (ldb (byte 8 (* 8 k)) v)))
+             (loop for idx in (list #x000102030405060708090A0B0C0D0E0F #x0F0E0D0C0B0A09080706050403020100
+                                    #x03030303070707070B0B0B0B0F0F0F0F #x0E0C0A0806040200010305070D0B0907)
+                   always (let ((r (funcall fn table idx)))
+                            (and (integerp r)
+                                 (loop for k below 16 always (= (at r k) (at table (at idx k)))))))))))
+
+  (defvar *x86-byte-lookup-cache* nil "(tiles . the byte lookup tile or nil)")
+
+  (defun x86-byte-lookup-tile ()
+    "the byte lookup tile (X86-BYTE-LOOKUP-TILE-P) of the x86 tiles, VEX before legacy SSE, then the cheapest"
+    (let ((tiles (x86-tiles)))
+      (unless (eq (car *x86-byte-lookup-cache*) tiles)
+        (setq *x86-byte-lookup-cache*
+              (cons tiles (x86-pick-special (remove-if-not #'x86-byte-lookup-tile-p tiles)))))
+      (cdr *x86-byte-lookup-cache*)))
+
+  (defun x86-vec-nibble-cover (parts leaves memo)
+    "-> cost and plan of a unary map of byte lanes PARTS (w params body args) as two nibble lookups and a lane
+     operation (above); nil when it is no such map, NIBBLE-SPLIT finds no split, or a part has no cover"
+    (multiple-value-bind (parts whole) (lane-registers parts)
+      (destructuring-bind (w params body args) parts
+        (let* ((used (remove-if-not (lambda (p) (mentions-p body (list p))) params))
+               (p (first used))
+               (arg (and p (nth (position p params) args)))
+               (look (and (= w 8) (null whole) (= (length used) 1) arg (not (integerp arg))
+                          (x86-byte-lookup-tile)))
+               (table (and look (byte-function-table body p))))
+          (when table
+            (let* ((fold nil)
+                   (split (or (nibble-split table)
+                              (and (nibble-sign-symmetric-p table)
+                                   (setq fold t)
+                                   (nibble-split table :highs 8)))))
+              (when split
+                (multiple-value-bind (ac aplan) (cover arg :v128 leaves memo)
+                  (when ac
+                    (destructuring-bind (op lt ht) split
+                      (flet ((bytes (l) (loop for b in l for k from 0 sum (ash b (* 8 k))))
+                             (cov (e holes) (x86-whole-plan e holes)))
+                        (let* ((x '(:reg %nib-x)) (y '(:reg %nib-y)) (a '(:reg %nib-a)) (b '(:reg %nib-b))
+                               (yplan (if fold
+                                          (cov `(vmap 8 (lambda (q) (logxor q (if (> 0 (sext 8 q)) 255 0))) ,x)
+                                                 (list (cons x aplan)))
+                                          aplan))
+                               (lo (and yplan (cov `(vmap 16 (lambda (q) (logand q 3855)) ,y) (list (cons y yplan)))))
+                               (hi (and yplan (cov `(vmap 16 (lambda (q) (logand (ash q -4) 3855)) ,y)
+                                                     (list (cons y yplan)))))
+                               (ops (getf look :okinds))
+                               (plan (and lo hi
+                                          (cov `(vmap 8 (lambda (u v) ,(ecase op
+                                                                            (:add '(wrap 8 (+ u v)))
+                                                                            (:or '(logior u v))
+                                                                            (:xor '(logxor u v))
+                                                                            (:min '(min u v))
+                                                                            (:max '(max u v))))
+                                                        ,a ,b)
+                                                 (list (cons a (list :op (getf look :op) :v128 ops (list :leaf (bytes lt)) lo))
+                                                       (cons b (list :op (getf look :op) :v128 ops (list :leaf (bytes ht)) hi)))))))
+                          (if plan
+                              (values (writes-shared-cost (list (cons '(:v128) plan))
+                                                          (lambda (target) (declare (ignore target)) :v128))
+                                      plan)
+                              (values nil nil))))))))))))))
+
   (defun x86-vec-lane-cover (expr kind leaves memo)
     "-> cost and plan of EXPR, (vmap w (lambda params body) args...) or a
      whole-register logic form over registers and 32-bit splats (read as a
@@ -1168,4 +1258,7 @@
               (setq best-c bc best-p bplan))
             (when (and gc (or (null best-c) (< gc best-c)))
               (setq best-c gc best-p gfplan))
+            ;; no tile's lanes: two nibble lookups
+            (unless best-c
+              (multiple-value-setq (best-c best-p) (x86-vec-nibble-cover parts leaves memo)))
             (if best-c (values best-c best-p) (values nil nil))))))))))

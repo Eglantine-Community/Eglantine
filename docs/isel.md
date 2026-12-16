@@ -946,6 +946,24 @@ shufb, fsm, fsmh, fsmb and sumb are covered and proved this way. gb, gbh and
 gbb gather each lane's low bit as orx gathers its words, a term per lane. The tree cover repeats a value a
 plan uses twice (the splat, a mask): sharing them is open.
 
+**A byte function as two nibble lookups** (`x86-vec-nibble-cover`, and
+bytefn.lisp for any host). A unary map of byte lanes that no lane tile
+covers (A64's CNT, RBIT and the byte CLZ and CLS, the SPU's cntb, on a build
+CPU with no VPOPCNTB or GF2P8AFFINEQB) is split, from its 256 values, as one
+lane operation of two 16-byte tables read at the byte's low and high nibble
+(`nibble-split`: a sum for the population count and the bit reversal, an
+unsigned minimum for the leading zeros; the tables are the only candidates
+for each operation, and the split is checked on every byte). A function the
+same at x and at its complement for each negative x (CLS) is split over the
+bytes of top bit 0, after the byte's sign is xor'ed in. The lookup is the
+tile that reads a byte of its first operand at each byte's low nibble
+(PSHUFB, found by running the tiles' semantics), each nibble put low by the
+cover (an AND; a 16-bit shift and an AND for the high one), the two joined
+by the operation's lane tile. It is tried only where the other lane covers
+find nothing. A sign-bit count of any width is the leading-zero count of the
+value with its sign spread xor'ed in, less 1 (`cls-alternatives`, a lane and
+a scalar alternative on x86: VPLZCNTD, LZCNT).
+
 **The domain crossing.** A float-domain form (ANDPS, XORPS, EXTRACTPS: the SSE
 forms the SDM names for packed or scalar single or double values) between
 integer forms costs a bypass cycle (`*x86-domain-bypass-cycles*`), which the
