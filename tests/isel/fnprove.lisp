@@ -25,7 +25,9 @@
 ;;;; ranges overlap). A byte compare (memcmp) leaves its loop from inside the body (b.ne past it) or at the
 ;;;; count's end: each exit a path after the loop, proved; with the difference declared the other way it is
 ;;;; refuted on the inner exit's path, with the exit declared as the count's alone on "loop goes on", and its
-;;;; :passes n is refused (it may leave before n passes). Termination by a measure (:measure M, falling on each
+;;;; :passes n is refused (it may leave before n passes). Two loops one after another (:loops), a zero by
+;;;; words and then the bytes left, are proved, the second's entry counted from the first's last pass; the bytes
+;;;; declared from dst are refuted (loop entry), one loop declared for the two is refused. Termination by a measure (:measure M, falling on each
 ;;;; pass the loop goes on): n - 1 - k proves memcmp and the fill end; k does not fall (refuted), nor does a
 ;;;; string's 2^39 - k (refuted at k = 2^39: its bytes may all be nonzero). Each prints its verdict and
 ;;;; its rows. Last, FN-FOLD's bounds, each case computed or said and
@@ -176,7 +178,21 @@
     ("strlen with :measure 2^39 - k" (#xaa0003e1 #x38401422 #x35ffffe2 #xcb000020 #xd1000400 #xd65f03c0)
      (:args (s) :results ((wrap 64 k))
       :loop (:pass k :at (("X1" (wrap 64 (+ s k)))) :exit (= (wmem-read 8 ,(fpa '(+ s k))) 0)
-             :measure (- ,(expt 2 39) k))))))
+             :measure (- ,(expt 2 39) k))))
+    ;; two loops one after another (a zero by words, then the bytes left): each by induction, the second's entry
+    ;; counted from the first's last pass, n/8 - 1 (its :passes)
+    ,@(let ((words '(#xd343fc22 #xb4000082 #xf800841f #xf1000442 #x54ffffc1 #x92400821 #xb4000081 #x3800141f
+                     #xf1000421 #x54ffffc1 #xd65f03c0))
+            (w1 `(:pass k :at (("X0" (wrap 64 (+ dst (* 8 k)))) ("X2" (wrap 64 (- (ash n -3) k))))
+                  :stores ((64 ,(fpa '(+ dst (* 8 k))) 0)) :exit (= (wrap 64 (- (ash n -3) k 1)) 0) :passes (ash n -3))))
+        (flet ((bytes (start)
+                 `(:pass j :at (("X0" (wrap 64 (+ ,start j))) ("X1" (wrap 64 (- (logand n 7) j))))
+                   :stores ((8 ,(fpa `(+ ,start j)) 0)) :exit (= (wrap 64 (- (logand n 7) j 1)) 0) :passes (logand n 7))))
+          `(("bzero by words then bytes: lsr x2, x1, #3; cbz x2, 2f; 1: str xzr, [x0], #8; subs x2, x2, #1; b.ne 1b; 2: and x1, x1, #7; cbz x1, 4f; 3: strb wzr, [x0], #1; subs x1, x1, #1; b.ne 3b; 4: ret"
+             ,words (:args (dst n) :results () :loops (,w1 ,(bytes '(+ dst (* 8 (ash n -3)))))))
+            ("bzero by words then bytes, the bytes declared from dst" ,words
+             (:args (dst n) :results () :loops (,w1 ,(bytes 'dst))))
+            ("bzero by words then bytes, one loop declared" ,words (:args (dst n) :results () :loop ,w1)))))))
 
 (dolist (c *fp-cases*)
   (destructuring-bind (name words meaning) c

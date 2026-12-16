@@ -85,6 +85,12 @@
 ;;;;
 ;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N] [:measure M])
 ;;;;
+;;;; Loops one after another (each header after the one before's last word)
+;;;; are declared in order as :loops (SPEC ...), each SPEC as :loop's, its own
+;;;; pass variable; after a counted loop (:passes N, its rows proved) its
+;;;; pass K is N - 1, from which a later loop's meaning may count (a zero by
+;;;; words, then the bytes left). A loop inside or across another is refused.
+;;;;
 ;;;; REG an ABI register name, E its value at H after K passes (K a variable),
 ;;;; the stores one pass makes, and X: the pass K is the last when X holds.
 ;;;; Proved by induction, each row under the path's conditions: at the first
@@ -705,11 +711,13 @@
         (not (eq (assoc link o :test #'equal) (assoc link others :test #'equal)))))
 
   (defun fn-loop-of (isa abi-name words org decode)
-    "the one loop of WORDS: (values header back-edge delayed) as word indices (DELAYED: its branch back has a
-     delay slot, the word after it, which each pass runs), (values nil nil nil) when there is none, or (values
-     nil nil nil why): a call (a jump that writes ABI-NAME's link register), or a branch back whose loop is not
-     one straight run of words"
-    (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4)) (back nil) (delayed nil) (n (length words)))
+    "the loops of WORDS, one after another: (values header back-edge delayed why loops), the first's as word
+     indices (DELAYED: its branch back has a delay slot, the word after it, which each pass runs) and LOOPS
+     every one's ((header back-edge delayed) ...) in order; (values nil nil nil) when there is none, or (values
+     nil nil nil why): a call (a jump that writes ABI-NAME's link register), a branch back whose loop is not
+     one straight run of words, or a loop inside or across another"
+    (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4)) (back nil) (delayed nil) (n (length words))
+           (loops nil))
       (multiple-value-bind (lr why) (fn-link-place isa abi-name)
         (unless lr (return-from fn-loop-of (values nil nil nil why))))
       (loop with lr = (fn-link-place isa abi-name)
@@ -724,12 +732,18 @@
                                                    w pc (second c)))))
                    (dolist (to (case (first c) (:jump (list (second c))) (:cond (cddr c))))
                      (when (<= to pc)
-                       (when back
-                         (return-from fn-loop-of (values nil nil nil (format nil "a second branch back, at ~X: not yet" pc))))
                        (unless (and (>= to org) (zerop (mod (- to org) bytes)))
                          (return-from fn-loop-of (values nil nil nil (format nil "a branch back to ~X, no word's start" to))))
-                       (setq back (cons (floor (- to org) bytes) k) delayed d))))))
-      (when back
+                       ;; a loop starts after the one before it ends (its branch back's delay slot too)
+                       (let ((prev (car loops)))
+                         (when (and prev (<= (floor (- to org) bytes) (+ (second prev) (if (third prev) 1 0))))
+                           (return-from fn-loop-of
+                             (values nil nil nil (format nil "a branch back at ~X into or across the loop of ~X to ~X: not yet"
+                                                         pc (+ org (* bytes (first prev))) (+ org (* bytes (second prev))))))))
+                       (push (list (floor (- to org) bytes) k d) loops))))))
+      (setq loops (reverse loops))
+      (dolist (lp loops)
+       (setq back (cons (first lp) (second lp)) delayed (third lp))
         (when (>= (+ (cdr back) (if delayed 1 0)) n)
           (return-from fn-loop-of (values nil nil nil (format nil "the loop's branch back at ~X has no delay slot word"
                                                              (+ org (* bytes (cdr back)))))))
@@ -750,7 +764,9 @@
                        (return-from fn-loop-of
                          (values nil nil nil (format nil "a branch at ~X inside the loop of ~X to ~X: not yet"
                                                      pc (+ org (* bytes (car back))) (+ org (* bytes (cdr back))))))))))
-      (if back (values (car back) (cdr back) delayed) (values nil nil nil))))
+      (if loops
+          (values (first (first loops)) (second (first loops)) (third (first loops)) nil loops)
+          (values nil nil nil))))
 
   (defun fn-reads (x)
     "the reads of memory in X, each once"
@@ -775,24 +791,42 @@
         (dolist (x xs) (walk x)))
       (mapcar (lambda (n) (cons n (let ((f (assoc n fields))) (if (and f (integerp (cdr f))) (cdr f) 64)))) names)))
 
+  (defun fn-loop-specs (meaning)
+    "MEANING's loops, in order: its :loops, or its one :loop"
+    (or (getf meaning :loops) (and (getf meaning :loop) (list (getf meaning :loop)))))
+
+  (defun fn-pass-slot (i)
+    "the leaf of the I-th loop's pass variable: (:slot fn-pass) for the first, (:slot fn-pass-I) after it"
+    (list :slot (if (= i 0) 'fn-pass (intern (format nil "FN-PASS-~D" i) :isel))))
+
+  (defun fn-pass-env (meaning)
+    "each of MEANING's loops' pass variable -> its leaf (FN-PASS-SLOT)"
+    (loop for sp in (fn-loop-specs meaning) for i from 0
+          when (getf sp :pass) collect (cons (getf sp :pass) (fn-pass-slot i))))
+
   (defun fn-walk (isa abi-name words meaning &key decode (org 0) (max 256) (paths-max 16))
     "the paths of the leaf function WORDS from its entry (the header): (values paths why), each path a plist
      (:conds (test ...) :regs alist :others alist :stores list :next e :rows loop-rows :traps ((pc test) ...))"
     (let* ((bytes (or (getf (find-control isa nil) :insn-bytes) 4))
            (n (length words)) (done nil)
            (lr (fn-link-place isa abi-name))
-           (env (loop for a in (getf meaning :args) for r in (abi-args abi-name :int)
-                      collect (cons a (list :reg (abi-reg-number abi-name r)))))
+           (env (append (loop for a in (getf meaning :args) for r in (abi-args abi-name :int)
+                              collect (cons a (list :reg (abi-reg-number abi-name r))))
+                        ;; every loop's pass variable: a later loop's meaning may name an earlier one's last pass
+                        (fn-pass-env meaning)))
            (assume (mapcar (lambda (a) (sublis env a)) (getf meaning :assume)))
-           (loop-spec (getf meaning :loop))
-           (pass (list :slot 'fn-pass))
+           (specs (fn-loop-specs meaning))
+           (loop-spec (first specs))
+           (pass (fn-pass-slot 0))
            (width (or (abi abi-name :word-bits) 64))
            (rwidth (fn-reg-bits isa abi-name)))
-      (multiple-value-bind (head back delayed why) (fn-loop-of isa abi-name words org decode)
+      (multiple-value-bind (head back delayed why loops) (fn-loop-of isa abi-name words org decode)
         (when why (return-from fn-walk (values nil why)))
         (when (and head (null loop-spec))
           (return-from fn-walk (values nil (format nil "a loop from ~X to ~X, and the meaning declares none"
                                                    (+ org (* bytes head)) (+ org (* bytes back))))))
+        (when (/= (length loops) (length specs))
+          (return-from fn-walk (values nil (format nil "~D loops, the meaning declares ~D" (length loops) (length specs)))))
         (labels ((at-k (e k) (sublis (cons (cons (getf loop-spec :pass) k) env) e))
                  (prove (a b conds)
                    (let ((all (append conds assume)))
@@ -989,7 +1023,12 @@
                                          (remove-if (lambda (x) (assoc (car x) at)) r2))
                                  o2
                                  (append conds (mapcar (lambda (e) (list 'not (first e))) exits)
-                                         (list (at-k (getf loop-spec :exit) pass)))
+                                         (list (at-k (getf loop-spec :exit) pass))
+                                         ;; a counted loop's last pass is N - 1 (its rows prove it): a later loop's
+                                         ;; meaning may count from there
+                                         (let ((nn (getf loop-spec :passes)))
+                                           (and nn (null exits)
+                                                (list (list '= pass (list 'wrap width (list '- (sublis env nn) 1)))))))
                                  (reverse rows)
                                  st2
                                  (mapcar (lambda (e) (list (second e) (third e) (fourth e)
@@ -1009,7 +1048,12 @@
                          (when (>= steps max) (return-from fn-walk (values nil (format nil "no return in ~D steps" max))))
                          (when (or (< k 0) (>= k n))
                            (return-from fn-walk (values nil (format nil "a path runs to ~X, past the words" (+ org (* k bytes))))))
-                         (if (and head (= k head))
+                         (if (let ((li (position k loops :key #'first)))
+                               ;; a loop's header: the loop's words, its meaning and its pass variable
+                               (when li
+                                 (setq head (first (nth li loops)) back (second (nth li loops)) delayed (third (nth li loops))
+                                       loop-spec (nth li specs) pass (fn-pass-slot li)))
+                               li)
                              (progn
                                (when (or pl pb)
                                  (return-from fn-walk (values nil "a load or a branch in flight at the loop's header: not yet")))
@@ -1150,7 +1194,7 @@
                ;; the arguments, and the loop's pass: after the loop, the last pass
                (env (append (loop for a in args for r in (abi-args abi-name :int)
                                   collect (cons a (list :reg (funcall num r))))
-                            (let ((k (getf (getf meaning :loop) :pass))) (and k (list (cons k (list :slot 'fn-pass)))))))
+                            (fn-pass-env meaning)))
                (width (fn-reg-bits isa abi-name))
                (aw (getf (find-control isa nil) :addr-width))
                (ib (getf (find-control isa nil) :insn-bytes))
@@ -1281,6 +1325,7 @@
                             (and k (list (cons k (list :slot 'fn-pass))))))
                (width (fn-reg-bits isa abi-name))
                (as (mapcar (lambda (a) (sublis env a)) (getf meaning :assume))))
+          (when (cdr (fn-loop-specs meaning)) (no "several loops: a plan is one loop's"))
           (unless lp (no "no loop: a plan is a loop's"))
           (when (getf meaning :results)
             (no (format nil "~D result~:P: a plan's function returns none" (length (getf meaning :results)))))
