@@ -163,7 +163,7 @@
           `(aref (,reader *satg*) ,inst))))
 
   (defparameter *sat-inline-bases*
-    '((satk-lval bn) (satk-assign bn) (satk-act-less bn) (satk-append bl bw))
+    '((satk-lval bn) (satk-assign bn) (satk-act-less bn) (satk-append bl bw) (satk-eval bn) (satk-watch bl bw))
     "the bases that the inline helpers read")
 
   (defun %sat-bases-of (form)
@@ -315,23 +315,26 @@
              (declare (type u32 p))
              (satk-or p (satk-and (logxor s 1) y))))))
 
-(defun satk-eval (si l)
-  "L's value in the model"
-  (declare (type sat-inst si) (type u32 l))
-  (logxor (satx si val (ash l -1)) (logand l 1)))
+(defmacro satk-eval (si l)
+  "L's value in the model (inline: WITH-SAT-BASES)"
+  (let ((lv (gensym "L")))
+    `(let ((,lv ,l))
+       (declare (type u32 ,lv))
+       (logxor (satx ,si val (ash ,lv -1)) (logand ,lv 1)))))
 
 (defun satk-model-to (si end)
   "the model over nodes NVAL to END - 1: an input's value from the solver (0 past it), a gate's
    from its operands (a node's operands come before it)"
   (declare (type sat-inst si) (type u32 end))
-  (loop for i from (satx si nval) below end
-        do (setf (satx si val i)
-                 (cond ((= i 0) 0)
-                       ((and (= (satg f0 i) 0) (= (satg f1 i) 0))
-                        (if (and (< i (satx si nv)) (= (satx si as i) 1)) 1 0))
-                       (t (logand (satk-eval si (satg f0 i)) (satk-eval si (satg f1 i)))))))
-  (setf (satx si nval) end)
-  0)
+  (with-sat-bases (si)
+    (loop for i from (satx si nval) below end
+          do (setf (satx si val i)
+                   (cond ((= i 0) 0)
+                         ((and (= (satg f0 i) 0) (= (satg f1 i) 0))
+                          (if (and (< i (satx si nv)) (= (satx si as i) 1)) 1 0))
+                         (t (logand (satk-eval si (satg f0 i)) (satk-eval si (satg f1 i)))))))
+    (setf (satx si nval) end)
+    0))
 
 ;;; ---- the solver ---------------------------------------------------------------------------
 
@@ -354,13 +357,13 @@
        (setf (satx ,si wtail ,lv) ,c)
        0)))
 
-(defun satk-watch (si l c)
-  "clause C on literal L's watch list"
-  (declare (type sat-inst si) (type u32 l c))
-  (let ((cell (satx si wnext)))
-    (declare (type u32 cell))
-    (setf (satx si wnext) (+ cell 1) (satx si wclause cell) c)
-    (satk-append si l cell)))
+(defmacro satk-watch (si l c)
+  "clause C on literal L's watch list (inline: WITH-SAT-BASES)"
+  (let ((lv (gensym "L")) (cv (gensym "C")) (cell (gensym "CELL")))
+    `(let* ((,lv ,l) (,cv ,c) (,cell (satx ,si wnext)))
+       (declare (type u32 ,lv ,cv ,cell))
+       (setf (satx ,si wnext) (+ ,cell 1) (satx ,si wclause ,cell) ,cv)
+       (satk-append ,si ,lv ,cell))))
 
 (defmacro satk-act-less (si u v)
   "T when variable U has less activity than V (inline: WITH-SAT-BASES)"
@@ -403,20 +406,22 @@
 
 (defun satk-hpush (si v)
   (declare (type sat-inst si) (type u32 v))
-  (when (= (satx si hpos v) 0)
-    (setf (satx si heap (satx si nheap)) v (satx si nheap) (+ (satx si nheap) 1) (satx si hpos v) (satx si nheap))
-    (satk-hup si (- (satx si nheap) 1)))
-  0)
+  (with-sat-bases (si)
+    (when (= (satx si hpos v) 0)
+      (setf (satx si heap (satx si nheap)) v (satx si nheap) (+ (satx si nheap) 1) (satx si hpos v) (satx si nheap))
+      (satk-hup si (- (satx si nheap) 1)))
+    0))
 
 (defun satk-hpop (si)
   (declare (type sat-inst si))
-  (let ((v (satx si heap 0)))
-    (declare (type u32 v))
-    (setf (satx si hpos v) 0 (satx si nheap) (- (satx si nheap) 1))
-    (when (> (satx si nheap) 0)
-      (setf (satx si heap 0) (satx si heap (satx si nheap)) (satx si hpos (satx si heap 0)) 1)
-      (satk-hdown si 0))
-    v))
+  (with-sat-bases (si)
+    (let ((v (satx si heap 0)))
+      (declare (type u32 v))
+      (setf (satx si hpos v) 0 (satx si nheap) (- (satx si nheap) 1))
+      (when (> (satx si nheap) 0)
+        (setf (satx si heap 0) (satx si heap (satx si nheap)) (satx si hpos (satx si heap 0)) 1)
+        (satk-hdown si 0))
+      v)))
 
 (defun satk-bump (si v)
   (declare (type sat-inst si) (type u32 v))
@@ -441,31 +446,33 @@
 (defun satk-clause (si n)
   "the clause of the first N literals of LEARNT; one of one literal is assigned, not kept"
   (declare (type sat-inst si) (type u32 n))
-  (when (= (satx si unsat) 0)
-    (if (= n 1)
-        (let ((x (satk-lval si (satx si learnt 0))))
-          (declare (type u32 x))
-          (cond ((= x 0) (setf (satx si unsat) 1))
-                ((= x +sat-free+) (satk-assign si (satx si learnt 0) 0))))
-        (cond ((>= (satx si ncl) (satx si cap-cl)) (satk-sfail si +sat-full-clauses+))
-              ((> (+ (satx si nar) n) (satx si cap-ar)) (satk-sfail si +sat-full-arena+))
-              ;; a lane's own room, past which instance 0 would still go on
-              ((and (/= si 0) (or (>= (satx si ncl) (satg rc si)) (> (+ (satx si nar) n) (satg ra si))))
-               (satk-sfail si +sat-full-lane+))
-              (t (let ((c (satx si ncl)) (at (satx si nar)))
-                   (declare (type u32 c at))
-                   (setf (satx si cst c) at (satx si clen c) n)
-                   (dotimes (k n) (setf (satx si ar (+ at k)) (satx si learnt k)))
-                   (setf (satx si nar) (+ at n) (satx si ncl) (+ c 1))
-                   (satk-watch si (logxor (satx si learnt 0) 1) c)
-                   (satk-watch si (logxor (satx si learnt 1) 1) c))))))
-  0)
+  (with-sat-bases (si)
+    (when (= (satx si unsat) 0)
+      (if (= n 1)
+          (let ((x (satk-lval si (satx si learnt 0))))
+            (declare (type u32 x))
+            (cond ((= x 0) (setf (satx si unsat) 1))
+                  ((= x +sat-free+) (satk-assign si (satx si learnt 0) 0))))
+          (cond ((>= (satx si ncl) (satx si cap-cl)) (satk-sfail si +sat-full-clauses+))
+                ((> (+ (satx si nar) n) (satx si cap-ar)) (satk-sfail si +sat-full-arena+))
+                ;; a lane's own room, past which instance 0 would still go on
+                ((and (/= si 0) (or (>= (satx si ncl) (satg rc si)) (> (+ (satx si nar) n) (satg ra si))))
+                 (satk-sfail si +sat-full-lane+))
+                (t (let ((c (satx si ncl)) (at (satx si nar)))
+                     (declare (type u32 c at))
+                     (setf (satx si cst c) at (satx si clen c) n)
+                     (dotimes (k n) (setf (satx si ar (+ at k)) (satx si learnt k)))
+                     (setf (satx si nar) (+ at n) (satx si ncl) (+ c 1))
+                     (satk-watch si (logxor (satx si learnt 0) 1) c)
+                     (satk-watch si (logxor (satx si learnt 1) 1) c))))))
+    0))
 
 (defun satk-clause-of (si a b c n)
   "the clause of literals A, B and C, the first N of them"
   (declare (type sat-inst si) (type u32 a b c n))
-  (setf (satx si learnt 0) a (satx si learnt 1) b (satx si learnt 2) c)
-  (satk-clause si n))
+  (with-sat-bases (si)
+    (setf (satx si learnt 0) a (satx si learnt 1) b (satx si learnt 2) c)
+    (satk-clause si n)))
 
 (defun satk-propagate (si)
   "the literals the clauses imply, from QHEAD on: -> a clause they make false + 1, or 0"
@@ -590,12 +597,13 @@
   "the use of clauses and literals that starts the next reduction: 15/16 of the room the cone leaves
    for learnt clauses, or half way from the use of now to the capacity when that is less"
   (declare (type sat-inst si))
-  (let ((cl (- (satx si cap-cl) (ash (- (satx si cap-cl) (satx si norig)) -4)))
-        (ar (- (satx si cap-ar) (ash (- (satx si cap-ar) (satx si norar)) -4))))
-    (declare (type u32 cl ar))
-    (setf (satx si red-cl) (min cl (+ (satx si ncl) (ash (- (satx si cap-cl) (satx si ncl)) -1)))
-          (satx si red-ar) (min ar (+ (satx si nar) (ash (- (satx si cap-ar) (satx si nar)) -1))))
-    0))
+  (with-sat-bases (si)
+    (let ((cl (- (satx si cap-cl) (ash (- (satx si cap-cl) (satx si norig)) -4)))
+          (ar (- (satx si cap-ar) (ash (- (satx si cap-ar) (satx si norar)) -4))))
+      (declare (type u32 cl ar))
+      (setf (satx si red-cl) (min cl (+ (satx si ncl) (ash (- (satx si cap-cl) (satx si ncl)) -1)))
+            (satx si red-ar) (min ar (+ (satx si nar) (ash (- (satx si cap-ar) (satx si nar)) -1))))
+      0)))
 
 (defun satk-reduce (si)
   "delete about half of the learnt clauses that can go (not the reasons of the trail; not the
@@ -603,62 +611,63 @@
    first and, in the class of the cut, the oldest first; then compact the arena, move the reasons
    of the trail to the clauses' new places and make the watch lists again"
   (declare (type sat-inst si))
-  (let ((lo (satx si norig)) (hi (satx si ncl)) (cand 0) (left 0) (b 0) (w 0) (wat (satx si norar))
-        (kcl 0) (kar 0) (keep 1))
-    (declare (type u32 lo hi cand left w wat kcl kar keep) (type (signed-byte 64) b))
-    ;; the binary clauses and those of LBD 2 or less stay, unless they alone fill half of the room
-    (loop for c from lo below hi
-          do (when (or (<= (satx si clen c) 2) (<= (satx si lbd c) 2))
-               (setq kcl (+ kcl 1) kar (+ kar (satx si clen c)))))
-    (when (or (> kcl (ash (- (satx si cap-cl) lo) -1)) (> kar (ash (- (satx si cap-ar) wat) -1)))
-      (setq keep 0))
-    ;; CMAP: 0 a clause that can go, 1 one that stays, 2 one that goes
-    (loop for c from lo below hi
-          do (setf (satx si cmap c) (if (and (= keep 1) (or (<= (satx si clen c) 2) (<= (satx si lbd c) 2))) 1 0)))
-    (dotimes (i (satx si ntrail))
-      (let ((r (satx si rsn (ash (satx si trail i) -1))))
-        (declare (type u32 r))
-        (when (> r lo) (setf (satx si cmap (- r 1)) 1))))
-    (dotimes (i +sat-lbds+) (setf (satx si lbdn i) 0))
-    (loop for c from lo below hi
-          do (when (= (satx si cmap c) 0)
-               (let ((g (min (satx si lbd c) (- +sat-lbds+ 1))))
-                 (declare (type u32 g))
-                 (setf (satx si lbdn g) (+ (satx si lbdn g) 1)))
-               (setq cand (+ cand 1))))
-    ;; the cut: the classes above B go; LEFT clauses of class B go too
-    (setq left (ash cand -1) b (- +sat-lbds+ 1))
-    (loop while (and (> left 0) (>= b 0) (<= (satx si lbdn b) left))
-          do (setq left (- left (satx si lbdn b)) b (- b 1)))
-    (loop for c from lo below hi
-          do (when (= (satx si cmap c) 0)
-               (let ((g (min (satx si lbd c) (- +sat-lbds+ 1))))
-                 (declare (type u32 g))
-                 (cond ((> g b) (setf (satx si cmap c) 2))
-                       ((and (= g b) (> left 0)) (setf (satx si cmap c) 2) (setq left (- left 1)))))))
-    ;; the clauses that stay, in their order, to the front: a clause never moves up
-    (setq w lo)
-    (loop for c from lo below hi
-          do (when (/= (satx si cmap c) 2)
-               (let ((at (satx si cst c)) (len (satx si clen c)))
-                 (declare (type u32 at len))
-                 (dotimes (k len) (setf (satx si ar (+ wat k)) (satx si ar (+ at k))))
-                 (setf (satx si cst w) wat (satx si clen w) len (satx si lbd w) (satx si lbd c) (satx si cmap c) (+ w 1))
-                 (setq wat (+ wat len) w (+ w 1)))))
-    (setf (satx si ncl) w (satx si nar) wat (satx si reductions) (+ (satx si reductions) 1))
-    (dotimes (i (satx si ntrail))
-      (let* ((v (ash (satx si trail i) -1)) (r (satx si rsn v)))
-        (declare (type u32 v r))
-        (when (> r lo) (setf (satx si rsn v) (satx si cmap (- r 1))))))
-    ;; the watch lists again: each clause watches its first two literals, as before
-    (dotimes (l (* 2 (satx si nv))) (setf (satx si whead l) 0 (satx si wtail l) 0))
-    (setf (satx si wnext) 1)
-    (dotimes (c w)
-      (let ((at (satx si cst c)))
-        (declare (type u32 at))
-        (satk-watch si (logxor (satx si ar at) 1) c)
-        (satk-watch si (logxor (satx si ar (+ at 1)) 1) c)))
-    (satk-red-limits si)))
+  (with-sat-bases (si)
+    (let ((lo (satx si norig)) (hi (satx si ncl)) (cand 0) (left 0) (b 0) (w 0) (wat (satx si norar))
+          (kcl 0) (kar 0) (keep 1))
+      (declare (type u32 lo hi cand left w wat kcl kar keep) (type (signed-byte 64) b))
+      ;; the binary clauses and those of LBD 2 or less stay, unless they alone fill half of the room
+      (loop for c from lo below hi
+            do (when (or (<= (satx si clen c) 2) (<= (satx si lbd c) 2))
+                 (setq kcl (+ kcl 1) kar (+ kar (satx si clen c)))))
+      (when (or (> kcl (ash (- (satx si cap-cl) lo) -1)) (> kar (ash (- (satx si cap-ar) wat) -1)))
+        (setq keep 0))
+      ;; CMAP: 0 a clause that can go, 1 one that stays, 2 one that goes
+      (loop for c from lo below hi
+            do (setf (satx si cmap c) (if (and (= keep 1) (or (<= (satx si clen c) 2) (<= (satx si lbd c) 2))) 1 0)))
+      (dotimes (i (satx si ntrail))
+        (let ((r (satx si rsn (ash (satx si trail i) -1))))
+          (declare (type u32 r))
+          (when (> r lo) (setf (satx si cmap (- r 1)) 1))))
+      (dotimes (i +sat-lbds+) (setf (satx si lbdn i) 0))
+      (loop for c from lo below hi
+            do (when (= (satx si cmap c) 0)
+                 (let ((g (min (satx si lbd c) (- +sat-lbds+ 1))))
+                   (declare (type u32 g))
+                   (setf (satx si lbdn g) (+ (satx si lbdn g) 1)))
+                 (setq cand (+ cand 1))))
+      ;; the cut: the classes above B go; LEFT clauses of class B go too
+      (setq left (ash cand -1) b (- +sat-lbds+ 1))
+      (loop while (and (> left 0) (>= b 0) (<= (satx si lbdn b) left))
+            do (setq left (- left (satx si lbdn b)) b (- b 1)))
+      (loop for c from lo below hi
+            do (when (= (satx si cmap c) 0)
+                 (let ((g (min (satx si lbd c) (- +sat-lbds+ 1))))
+                   (declare (type u32 g))
+                   (cond ((> g b) (setf (satx si cmap c) 2))
+                         ((and (= g b) (> left 0)) (setf (satx si cmap c) 2) (setq left (- left 1)))))))
+      ;; the clauses that stay, in their order, to the front: a clause never moves up
+      (setq w lo)
+      (loop for c from lo below hi
+            do (when (/= (satx si cmap c) 2)
+                 (let ((at (satx si cst c)) (len (satx si clen c)))
+                   (declare (type u32 at len))
+                   (dotimes (k len) (setf (satx si ar (+ wat k)) (satx si ar (+ at k))))
+                   (setf (satx si cst w) wat (satx si clen w) len (satx si lbd w) (satx si lbd c) (satx si cmap c) (+ w 1))
+                   (setq wat (+ wat len) w (+ w 1)))))
+      (setf (satx si ncl) w (satx si nar) wat (satx si reductions) (+ (satx si reductions) 1))
+      (dotimes (i (satx si ntrail))
+        (let* ((v (ash (satx si trail i) -1)) (r (satx si rsn v)))
+          (declare (type u32 v r))
+          (when (> r lo) (setf (satx si rsn v) (satx si cmap (- r 1))))))
+      ;; the watch lists again: each clause watches its first two literals, as before
+      (dotimes (l (* 2 (satx si nv))) (setf (satx si whead l) 0 (satx si wtail l) 0))
+      (setf (satx si wnext) 1)
+      (dotimes (c w)
+        (let ((at (satx si cst c)))
+          (declare (type u32 at))
+          (satk-watch si (logxor (satx si ar at) 1) c)
+          (satk-watch si (logxor (satx si ar (+ at 1)) 1) c)))
+      (satk-red-limits si))))
 
 (defun satk-luby (x)
   "term X of the Luby sequence 1 1 2 1 1 2 4 ..., at most 2^20"
@@ -721,40 +730,42 @@
 (defun satk-cone (si goal)
   "the Tseitin clauses of GOAL's cone, its variables on the heap, then GOAL as a unit clause"
   (declare (type sat-inst si) (type u32 goal))
-  (let ((top 0))
-    (declare (type u32 top))
-    (satk-clause-of si 1 0 0 1)            ; variable 0 is false
-    (setf (satx si stack 0) (ash goal -1) (satx si in (ash goal -1)) 1 top 1)
-    (loop while (> top 0)
-          do (setq top (- top 1))
-             (let* ((v (satx si stack top)) (a (satg f0 v)) (b (satg f1 v)))
-               (declare (type u32 v a b))
-               (when (/= v 0)
-                 (satk-hpush si v)
-                 (unless (and (= a 0) (= b 0))
-                   (let ((o (* 2 v)))
-                     (declare (type u32 o))
-                     (satk-clause-of si (logxor o 1) a 0 2)
-                     (satk-clause-of si (logxor o 1) b 0 2)
-                     (satk-clause-of si o (logxor a 1) (logxor b 1) 3))
-                   (when (= (satx si in (ash a -1)) 0)
-                     (setf (satx si in (ash a -1)) 1 (satx si stack top) (ash a -1) top (+ top 1)))
-                   (when (= (satx si in (ash b -1)) 0)
-                     (setf (satx si in (ash b -1)) 1 (satx si stack top) (ash b -1) top (+ top 1)))))))
-    (satk-clause-of si goal 0 0 1)))
+  (with-sat-bases (si)
+    (let ((top 0))
+      (declare (type u32 top))
+      (satk-clause-of si 1 0 0 1)            ; variable 0 is false
+      (setf (satx si stack 0) (ash goal -1) (satx si in (ash goal -1)) 1 top 1)
+      (loop while (> top 0)
+            do (setq top (- top 1))
+               (let* ((v (satx si stack top)) (a (satg f0 v)) (b (satg f1 v)))
+                 (declare (type u32 v a b))
+                 (when (/= v 0)
+                   (satk-hpush si v)
+                   (unless (and (= a 0) (= b 0))
+                     (let ((o (* 2 v)))
+                       (declare (type u32 o))
+                       (satk-clause-of si (logxor o 1) a 0 2)
+                       (satk-clause-of si (logxor o 1) b 0 2)
+                       (satk-clause-of si o (logxor a 1) (logxor b 1) 3))
+                     (when (= (satx si in (ash a -1)) 0)
+                       (setf (satx si in (ash a -1)) 1 (satx si stack top) (ash a -1) top (+ top 1)))
+                     (when (= (satx si in (ash b -1)) 0)
+                       (setf (satx si in (ash b -1)) 1 (satx si stack top) (ash b -1) top (+ top 1)))))))
+      (satk-clause-of si goal 0 0 1))))
 
 (defun satk-start (si nv)
   "an empty solver for variables 0 to NV - 1"
   (declare (type sat-inst si) (type u32 nv))
-  (setf (satx si nv) nv (satx si unsat) 0 (satx si inc) 1d0 (satx si nheap) 0 (satx si ntrail) 0 (satx si qhead) 0
-        (satx si nlev) 0 (satx si ncl) 0 (satx si nar) 0 (satx si wnext) 1 (satx si reductions) 0
-        (satx si cap-cl) +sat-clauses+ (satx si cap-ar) +sat-arena+)
-  (dotimes (i nv)
-    (setf (satx si as i) +sat-free+ (satx si lev i) 0 (satx si rsn i) 0 (satx si phase i) 0 (satx si act i) 0d0
-          (satx si hpos i) 0 (satx si seen i) 0 (satx si in i) 0
-          (satx si whead (* 2 i)) 0 (satx si wtail (* 2 i)) 0
-          (satx si whead (+ (* 2 i) 1)) 0 (satx si wtail (+ (* 2 i) 1)) 0))
-  0)
+  (with-sat-bases (si)
+    (setf (satx si nv) nv (satx si unsat) 0 (satx si inc) 1d0 (satx si nheap) 0 (satx si ntrail) 0 (satx si qhead) 0
+          (satx si nlev) 0 (satx si ncl) 0 (satx si nar) 0 (satx si wnext) 1 (satx si reductions) 0
+          (satx si cap-cl) +sat-clauses+ (satx si cap-ar) +sat-arena+)
+    (dotimes (i nv)
+      (setf (satx si as i) +sat-free+ (satx si lev i) 0 (satx si rsn i) 0 (satx si phase i) 0 (satx si act i) 0d0
+            (satx si hpos i) 0 (satx si seen i) 0 (satx si in i) 0
+            (satx si whead (* 2 i)) 0 (satx si wtail (* 2 i)) 0
+            (satx si whead (+ (* 2 i) 1)) 0 (satx si wtail (+ (* 2 i) 1)) 0))
+    0))
 
 ;;; ---- the entries: what prove.lisp calls ---------------------------------------------------
 
