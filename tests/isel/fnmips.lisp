@@ -9,7 +9,8 @@
 ;;;;
 ;;;; Proved: an add in jr's delay slot; an add before jr; a load of an aligned word (:assume); what the load
 ;;;; delay does (the addu after a lw reads the old t0); a beq whose slot runs on both paths; a string's length,
-;;;; its loop with a load delay and a delay slot each pass. Refuted: the load without :assume (an unaligned
+;;;; its loop with a load delay and a delay slot each pass; a byte fill of n passes exactly (:passes, its rows
+;;;; in the ABI's 32 bits), the pointer's step in the branch back's delay slot. Refuted: the load without :assume (an unaligned
 ;;;; pointer raises), and the load delay declared as if the value were there at once. Refused: a write to the
 ;;;; loaded register in its delay slot, a load still in flight at the return, a jump in a delay slot
 ;;;; (undefined on MIPS), the R5900's branch-likely (its slot runs only when it is taken: the description's
@@ -49,6 +50,12 @@
      (#x00801025 #x90480000 #x24420001 #x1500fffd #x00000000 #x00441023 #x03e00008 #x2442ffff)
      (:args (s) :results ((wrap 32 k))
       :loop (:pass k :at (("R2" (wrap 32 (+ s k)))) :exit (= (mem-read 8 (wrap 32 (+ s k))) 0))))
+    (:r3k "fill: beqz $a2, 2f; nop; 1: sb $a1, 0($a0); addiu $a2, $a2, -1; bnez $a2, 1b; addiu $a0, $a0, 1; 2: jr $ra; nop"
+     (#x10c00005 #x00000000 #xa0850000 #x24c6ffff #x14c0fffd #x24840001 #x03e00008 #x00000000)
+     (:args (a v n) :results ()
+      :loop (:pass k :at (("R4" (wrap 32 (+ a k))) ("R6" (wrap 32 (- n k))))
+             :stores ((8 (wrap 32 (+ a k)) (wrap 8 v)))
+             :exit (= (wrap 32 (- n k 1)) 0) :passes n)))
     (:r3k "slotjump: jr $ra; jr $a0 (a jump in the delay slot)" (#x03e00008 #x00800008)
      (:args (a) :results (0)))
     (:ee "R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)"

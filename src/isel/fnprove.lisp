@@ -63,7 +63,8 @@
 ;;;; Termination. These rows prove partial correctness: where the loop ends,
 ;;;; it ends as the meaning says, but a loop that never ends is not refuted
 ;;;; (it would hang where a replacement returns). A counted loop declares
-;;;; :passes N, an expression over the arguments, and three rows prove that
+;;;; :passes N, an expression over the arguments alone (one that names K is
+;;;; refused), and three rows prove that
 ;;;; it ends after exactly N passes: N is not 0, X(N - 1) holds, and no X(K)
 ;;;; holds for K below N - 1. A loop whose end depends on memory (a string's
 ;;;; length) has no such N: its meaning names the same end (the first K with
@@ -504,7 +505,11 @@
                          ;; termination: the loop runs N passes, its exit at N - 1 and at none before
                          (let ((nn (getf loop-spec :passes)))
                            (when nn
-                             (let* ((nn (at-k nn pass)) (last (list 'wrap 64 (list '- nn 1)))
+                             (when (fn-tree-has nn (getf loop-spec :pass))
+                               (return-from fn-walk
+                                 (values nil (format nil "the loop's :passes ~S names its pass variable ~(~A~): N depends on the arguments alone"
+                                                     nn (getf loop-spec :pass)))))
+                             (let* ((nn (sublis env nn)) (last (list 'wrap width (list '- nn 1)))
                                     (x (getf loop-spec :exit)))
                                (push (list "loop runs at least once" (prove (list 'b2i (list '/= nn 0)) 1 conds)) rows)
                                (push (list "loop ends at pass N - 1" (prove (list 'b2i (at-k x last)) 1 conds)) rows)

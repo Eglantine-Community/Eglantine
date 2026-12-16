@@ -83,6 +83,8 @@ strlen: mov x1, x0; 1: ldrb w2, [x1], #1; cbnz w2, 1b; sub x0, x1, x0; sub x0, x
     loop goes on unless its exit holds: (:proved)
     returns: (:proved)
     x0: (:proved)
+memset whose :passes names its pass variable
+  (:refused "the loop's :passes (wrap 64 (+ n k)) names its pass variable k: n depends on the arguments alone")
 memset declared to stop one pass late
   (:refuted "path 2: loop goes on unless its exit holds" (((:reg 2) . 4611686018427387907) ((:slot fn-pass) . 4611686018427387906)))
     path 1: returns: (:proved)
