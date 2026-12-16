@@ -1169,6 +1169,80 @@
                        (some #'walk (cdr y)))))))
       (walk expr)))
 
+  ;; ---- divisions a choice keeps from their traps ---------------------------------------------
+  ;; A guest's division may be total where a host's traps: A64's UDIV and SDIV give 0 for a divisor of
+  ;; 0 (and SDIV -x for -1), a choice on the divisor around the division. The cover makes such a choice a
+  ;; select, which computes both branches, so a host division that traps (x86's DIV, the host's
+  ;; :trap-tiles) would run on the divisor the choice leaves out. GUARD-DIVISORS spells the division's
+  ;; divisor as it is where the choices around it lead there, 1 elsewhere: the same value where the
+  ;; division is read, and a divisor the host's division takes everywhere. The prover holds every
+  ;; trapping tile of such a plan to 0 (PROVE-NO-HOST-TRAPS).
+
+  (defun state-leaves (x)
+    "the reads of state in X ((:reg r), (:rf F n), (:slot s), (:fpr n), (:flag ...)), each once"
+    (let ((out nil))
+      (labels ((walk (y)
+                 (cond ((atom y) nil)
+                       ((eq (car y) 'quote) nil)
+                       ((member (car y) '(:reg :rf :slot :fpr :flag)) (pushnew y out :test #'equal))
+                       (t (mapc #'walk (if (symbolp (car y)) (cdr y) y))))))
+        (walk x))
+      out))
+
+  (defun division-by-state-p (x)
+    "does X divide (TRUNCATE, REM, FLOOR, MOD) by a value that reads the state?"
+    (and (consp x) (not (eq (car x) 'quote))
+         (or (and (member (car x) '(truncate rem floor mod)) (= (length x) 3) (state-leaves (third x)) t)
+             (some #'division-by-state-p (if (symbolp (car x)) (cdr x) x)))))
+
+  (defun guard-divisors (x)
+    "X with the divisor of each division by state (DIVISION-BY-STATE-P) under dynamic choices whose
+     tests read its state, (if t ...), as that divisor where each such test leads to the division and 1
+     where one does not: (if (= d 0) 0 (truncate n d)) is (if (= d 0) 0 (truncate n (if (= d 0) 1 d))).
+     A divisor (wrap w y) or (sext w y) has the choice on y"
+    (labels ((safe (d path)
+               (let ((leaves (state-leaves d)))
+                 (flet ((guarded (y)
+                          (let ((v y))
+                            ;; innermost test first: the outermost choice is the outer select
+                            (dolist (c path v)
+                              (let ((neg (and (consp c) (eq (car c) 'not))))
+                                (when (some (lambda (l) (mentions-form-p (if neg (second c) c) l)) leaves)
+                                  (setq v (if neg `(if ,(second c) 1 ,v) `(if ,c ,v 1)))))))))
+                   (if (and (consp d) (member (car d) '(wrap sext)) (integerp (second d)) (= (length d) 3))
+                       (list (car d) (second d) (guarded (third d)))
+                       (guarded d)))))
+             (walk (x path)
+               (cond ((atom x) x)
+                     ((eq (car x) 'quote) x)
+                     ((and (eq (car x) 'if) (= (length x) 4) (not (static-p (second x))))
+                      (list 'if (second x)
+                            (walk (third x) (cons (second x) path))
+                            (walk (fourth x) (cons `(not ,(second x)) path))))
+                     ((and (member (car x) '(truncate rem floor mod)) (= (length x) 3) (state-leaves (third x)))
+                      (list (car x) (walk (second x) path) (safe (walk (third x) path) path)))
+                     ((symbolp (car x)) (cons (car x) (mapcar (lambda (y) (walk y path)) (cdr x))))
+                     (t (mapcar (lambda (y) (walk y path)) x)))))
+      (walk x nil)))
+
+  (defun mentions-form-p (x form)
+    "does X hold FORM (EQUAL)?"
+    (or (equal x form)
+        (and (consp x) (not (eq (car x) 'quote))
+             (some (lambda (y) (mentions-form-p y form)) (if (symbolp (car x)) (cdr x) x)))))
+
+  (defun prove-no-host-traps (writes host assume keys)
+    "-> (:proved), or the status of the first trap condition of a tile of WRITES' plans ((target . plan)
+     ...) that traps itself (PLAN-TRAP-EXPRS) not proved 0 where ASSUME holds, with :host-tile-traps;
+     KEYS as PROVE-SAME's"
+    (dolist (w writes (list :proved))
+      (let ((trs (catch 'unprovable (plan-trap-exprs (cdr w) host))))
+        (when (and (consp trs) (eq (car trs) :unsupported)) (return trs))
+        (dolist (tr trs)
+          (let ((r (apply #'prove-same tr 0 :assume assume keys)))
+            (unless (eq (car r) :proved)
+              (return-from prove-no-host-traps (list* (car r) :host-tile-traps (cdr r)))))))))
+
   (defun guest-search (isa host &key names (strategy :cover) no-stores slots files extra-readers drop-flags fpr-compat
                                     seeds narrow-scalar (combine 1) limit failed why budget fresh
                                     (part 0) (parts 1))
@@ -1277,19 +1351,20 @@
                                    (uncovered (and why (not (eq strategy :best)) (list nil)))
                                    (items (let ((*search-uncovered* uncovered)) (funcall front insn)))
                                    (port-memo *port-cover-memo*))
-                              (flet ((search-with (source memo-table port)
-                                       ;; a cover's memos hold what one tile set found
+                              (flet ((search-with (source memo-table port &optional (cases items))
+                                       ;; a cover's memos hold what one tile set found; CASES the front's
+                                       ;; (ITEMS), or those with their divisors guarded
                                        (let ((*tile-source* source) (*port-cover-memo* port)
                                              (*synth-cache* (make-hash-table :test 'equal))
                                              (*search-uncovered* uncovered))
                                          (if (eq strategy :best)
                                              (best-search-variants
-                                              insn items (cover-strategy (guest-memo isa insn memo-table) cover-slots hw) sl isa
+                                              insn cases (cover-strategy (guest-memo isa insn memo-table) cover-slots hw) sl isa
                                               (lambda (v)
                                                 (prove-guest-variant isa host (insn-name insn) v
                                                                      :slots sl :files fl :extra-readers extra-readers
                                                                      :fpr-compat fpr-compat)))
-                                             (search-variants insn (lambda (i) (declare (ignore i)) items)
+                                             (search-variants insn (lambda (i) (declare (ignore i)) cases)
                                                               (ecase strategy
                                                                 (:cover (cover-strategy (guest-memo isa insn memo-table) cover-slots hw))
                                                                 (:egraph (egraph-strategy))
@@ -1301,6 +1376,20 @@
                                                   (some (lambda (it) (assoc *guest-trap-place* (second it) :test #'equal))
                                                         items))
                                              (search-with trap-source trap-memos trap-port-memo))
+                                            ;; a division total where the host's traps (A64's UDIV, SDIV): the
+                                            ;; host's divisions, each divisor as its choices leave it
+                                            ;; (GUARD-DIVISORS); the prover holds their traps to 0
+                                            ((and trap-source
+                                                  (some (lambda (it) (some (lambda (e) (division-by-state-p (cdr e)))
+                                                                           (second it)))
+                                                        items))
+                                             (let ((items (mapcar (lambda (it)
+                                                                    (list* (first it)
+                                                                           (mapcar (lambda (e) (cons (car e) (guard-divisors (cdr e))))
+                                                                                   (second it))
+                                                                           (cddr it)))
+                                                                  items)))
+                                               (search-with trap-source trap-memos trap-port-memo items)))
                                             ((or (null narrow-source) (guest-wide-state-p isa items sl fl))
                                              (search-with pair-source memos port-memo))
                                             (t (search-with narrow-source narrow-memos narrow-port-memo)))
@@ -1413,15 +1502,21 @@
                                               `(and ,@(remove-if #'seed-guard-p guards) ,@(and pin (list pin)))
                                               isa)
                            pin))
-                  ;; a seed is in the effects already (GUEST-PROOF-EFFECTS folds it): no test of the plans
+                  ;; a seed is in the effects already (GUEST-PROOF-EFFECTS folds it): no test of the plans.
+                  ;; On a host with tiles that trap (:trap-tiles: x86's DIV under a guest's choice,
+                  ;; GUARD-DIVISORS), none of them traps where the variant runs (PROVE-NO-HOST-TRAPS)
                   (t
-                   (values (prove-writes effects writes :host host
-                                                        :fields (guest-field-widths isa insn)
-                                                        :slots sl
-                                                        :assume `(and ,@(remove-if #'seed-guard-p guards)
-                                                                      ,@(and pin (list pin)))
-                                                        :isa isa)
-                           pin))))))))
+                   (let* ((assume `(and ,@(remove-if #'seed-guard-p guards) ,@(and pin (list pin))))
+                          (r (prove-writes effects writes :host host
+                                                          :fields (guest-field-widths isa insn)
+                                                          :slots sl :assume assume :isa isa)))
+                     (values (if (and (eq (car r) :proved) (host-entry host :trap-tiles nil))
+                                 (let ((tr (prove-no-host-traps writes host assume
+                                                                (list :fields (guest-field-widths isa insn) :slots sl
+                                                                      :isa isa :reg-width (target-width isa '(:gpr nil))))))
+                                   (if (eq (car tr) :proved) r tr))
+                                 r)
+                             pin)))))))))
 
   (defun prove-trap-writes (effects writes host fields slots assume isa)
     "PROVE-WRITES of a variant with trap conditions, (:trap) among EFFECTS and WRITES: its plan's low 32 bits

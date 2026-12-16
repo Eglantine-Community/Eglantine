@@ -322,9 +322,39 @@
             (values (bv-make n (lambda (i) (aig-mux sign (bv-bit neg i) (bv-bit tv i))))
                     sign)))))
 
+  (defvar *prove-div-abstract* nil
+    "nil, or in the division congruence attempt (PROVE-SAME) a cell whose car is the divisions blasted,
+     ((kind a b . result) ...), each result a fresh vector (BV-DIVREM)")
+
+  (defun bv-div-ackermann ()
+    "the literal: abstracted divisions (*PROVE-DIV-ABSTRACT*) of one kind with equal operands have equal
+     results (Ackermann's constraints for an uninterpreted function)"
+    (let ((r 1))
+      (loop for (e . rest) on (car *prove-div-abstract*)
+            do (dolist (f rest)
+                 (when (eq (first e) (first f))
+                   (setq r (aig-and r (aig-or (logxor 1 (aig-and (bv-eq (second e) (second f)) (bv-eq (third e) (third f))))
+                                              (bv-eq (cdddr e) (cdddr f))))))))
+      r))
+
   (defun bv-divrem (a b kind)
     "Exact signed/unsigned Common Lisp TRUNCATE, REM, FLOOR, or MOD of two's-complement
-     bitvectors A and B via restoring unsigned division (BV-UDIVREM)."
+     bitvectors A and B via restoring unsigned division (BV-UDIVREM). In the division congruence
+     attempt (*PROVE-DIV-ABSTRACT*) a fresh value instead, one per operands (the same vectors give the
+     same value), wide enough for any result (its magnitude at most the larger operand's): BV-DIV-ACKERMANN
+     ties those of equal operands, so two divisions of one value by divisors that differ only where the
+     other's choice does not read them (a guarded divisor, front.lisp's GUARD-DIVISORS) are one value
+     where they are read, which two divider circuits are not to CDCL"
+    (when *prove-div-abstract*
+      (let* ((ta (bv-trim a)) (tb (bv-trim b))
+             (hit (find-if (lambda (e) (and (eq (first e) kind) (lits-equal (second e) ta) (lits-equal (third e) tb)))
+                           (car *prove-div-abstract*))))
+        (return-from bv-divrem
+          (if hit
+              (cdddr hit)
+              (let ((v (bv-make (1+ (max (length ta) (length tb))) (lambda (i) (declare (ignore i)) (aig-input)))))
+                (push (list* kind ta tb v) (car *prove-div-abstract*))
+                v)))))
     (multiple-value-bind (ma sa) (bv-mag-u a)
       (multiple-value-bind (mb sb) (bv-mag-u b)
         (let* ((qr (bv-udivrem ma mb))
@@ -2141,6 +2171,12 @@
                                                        (= ,v1 ,v2))))))
           (values a2 b2 vars (and same `(and ,@same)))))))
 
+  (defun division-form-p (x)
+    "does X divide (TRUNCATE, REM, FLOOR, MOD) by a divisor that is no constant? (A LET's bindings too)"
+    (and (consp x) (not (eq (car x) 'quote))
+         (or (and (member (car x) '(truncate rem floor mod)) (= (length x) 3) (not (integerp (third x))))
+             (some #'division-form-p (if (symbolp (car x)) (cdr x) x)))))
+
   (defun prove-same (a b &key fields (reg-width 64) slots assume (isa *prove-isa*))
     "-> (:proved), (:refuted counterexample [:values (a b)] [:fed forms]
      [:other t] [:sampled t] [:unpaired counts] [:not-run why]), (:unknown [why]) or
@@ -2191,11 +2227,13 @@
                             (unless (eq sub :unsat) (return-from prove-slices sub)))
                           (incf lo slice-w))
                  :unsat)))
-           (attempt (a b fields assume &optional abstract-muls)
+           (attempt (a b fields assume &optional abstract)
+             ;; ABSTRACT: nil, :muls (products by congruence) or :divs (divisions by congruence)
              (with-prover (fields reg-width slots isa)
-               (let ((*prove-mul-memo* (and abstract-muls (make-hash-table :test 'equal)))
+               (let ((*prove-mul-memo* (and (eq abstract :muls) (make-hash-table :test 'equal)))
                      (*prove-mul-entries* nil)
-                     (*prove-mul-hits* 0))
+                     (*prove-mul-hits* 0)
+                     (*prove-div-abstract* (and (eq abstract :divs) (list nil))))
                  (let ((pre 1) (pre-exact nil))
                    (when assume
                      (let ((*prove-exact* nil))
@@ -2205,15 +2243,18 @@
                           (*blast-path* pre)
                           (va (blast a nil nil)) (vb (let ((*prove-host* t)) (blast b nil nil))))
                      (dolist (e (nreverse pre-exact)) (pushnew e *prove-exact* :test #'string=))
-                     (when abstract-muls
-                       (when (or (zerop *prove-mul-hits*) *prove-floats* *prove-exact*)
+                     (when abstract
+                       (when (or (if (eq abstract :divs)
+                                     (null (car *prove-div-abstract*))
+                                     (zerop *prove-mul-hits*))
+                                 *prove-floats* *prove-exact*)
                          (return-from attempt (list :unknown))))
                      (let* ((sides (lambda () (list (bv-constant (blast a nil nil))
                                                     (let ((*prove-host* t)) (bv-constant (blast b nil nil))))))
-                            (r (if abstract-muls
+                            (r (if abstract
                                    (progn
                                      (when (fboundp 'fflags-residual-facts) (fflags-residual-facts))
-                                     (let* ((context (aig-and pre (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (float-facts))))))
+                                     (let* ((context (aig-and pre (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (aig-and (float-facts) (bv-div-ackermann)))))))
                                             (goal (aig-and (logxor 1 (bv-eq va vb)) context))
                                             (sat (aig-sat goal *prove-budget*)))
                                        (cond ((eq sat :unsat) (list :proved))
@@ -2225,14 +2266,21 @@
                                    (miter (logxor 1 (bv-eq va vb)) pre
                                           :assume-test assume
                                           :sides sides))))
-                       (if (and (not abstract-muls) (eq (car r) :unknown)
+                       (if (and (not abstract) (eq (car r) :unknown)
                                 (> (max (length va) (length vb)) 32))
                            (let ((context (aig-and pre (aig-and (ackermann) (aig-and (float-ackermann) (aig-and (float-directed-facts) (float-facts))))))
                                  (sr nil))
                              (setq sr (prove-slices va vb context 32 sides assume))
                              (if (eq sr :unsat) (miter-result context) sr))
                            r))))))))
-      (let ((r (attempt a b fields assume nil)))
+      (let ((r (or
+                ;; a division on each side (a guest's, a host's under a guarded divisor): first as
+                ;; uninterpreted functions (BV-DIVREM), kept when that proves; two divider circuits are a
+                ;; question past CDCL's budget
+                (and (division-form-p a) (division-form-p b)
+                     (let ((dr (attempt a b fields assume :divs)))
+                       (and (eq (car dr) :proved) dr)))
+                (attempt a b fields assume nil))))
         ;; unsupported, and a pure function the prover does not know is called: again, one variable per
         ;; distinct call (ABSTRACT-PURE-CALLS); a proof the calls themselves allow stays as it was
         (when (eq (car r) :unsupported)
@@ -2243,7 +2291,7 @@
                     r (attempt a b fields assume nil)))))
         ;; multi-multiply plans that still exhaust SAT budget: try modular bv-mul congruence abstraction
         (when (eq (car r) :unknown)
-          (let ((ar (attempt a b fields assume t)))
+          (let ((ar (attempt a b fields assume :muls)))
             (when (eq (car ar) :proved) (setq r ar))))
         ;; still unknown: again without the modular tables (*PROVE-MODULAR*). They flatten and sort a sum's
         ;; terms, so a side that reads its partial sums (a carry out of IADD3's (+ ra rb rc 1)) shares no

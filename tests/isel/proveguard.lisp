@@ -47,3 +47,26 @@
       (prove-store-same '(mem-write 32 (:reg a) (:reg b))
                         '(if (= f 1) (mem-write 16 (:reg a) (:reg b)) (mem-write 32 (:reg a) (:reg b)))
                         :fields '((f . 1))))
+
+;; 3. a division total where a host's traps (A64's UDIV and SDIV): its divisor guarded by the choices
+;;    around it (front.lisp's GUARD-DIVISORS), and the two divisions proved one value by congruence
+;;    (BV-DIVREM's uninterpreted functions), not as two divider circuits
+(let ((*print-pretty* nil))
+  (format t "guarded: ~S~%"
+          (guard-divisors '(if (= (wrap 32 (:reg d)) 0) 0
+                            (if (= (wrap 32 (:reg d)) 4294967295) (wrap 32 (- (:reg n)))
+                                (wrap 32 (truncate (sext 32 (:reg n)) (sext 32 (:reg d)))))))))
+(show "a 64-bit division by a divisor guarded against 0"
+      (prove-same '(if (= (:reg d) 0) 0 (truncate (:reg n) (:reg d)))
+                  '(if (= (:reg d) 0) 0 (truncate (:reg n) (if (= (:reg d) 0) 1 (:reg d))))))
+(show "a signed 32-bit division by a divisor guarded against 0 and -1"
+      (prove-same '(wrap 32 (if (= (wrap 32 (:reg d)) 0) 0
+                             (if (= (wrap 32 (:reg d)) 4294967295) (wrap 32 (- (:reg n)))
+                                 (truncate (sext 32 (:reg n)) (sext 32 (:reg d))))))
+                  `(wrap 32 ,(guard-divisors '(if (= (wrap 32 (:reg d)) 0) 0
+                                               (if (= (wrap 32 (:reg d)) 4294967295) (wrap 32 (- (:reg n)))
+                                                   (truncate (sext 32 (:reg n)) (sext 32 (:reg d)))))))))
+(show "an 8-bit division by a divisor guarded by another test (false)"
+      (list (car (prove-same '(if (= (wrap 8 (:reg d)) 0) 0 (truncate (wrap 8 (:reg n)) (wrap 8 (:reg d))))
+                             '(if (= (wrap 8 (:reg d)) 0) 0
+                                  (truncate (wrap 8 (:reg n)) (wrap 8 (if (= (wrap 8 (:reg d)) 1) 2 (:reg d)))))))))

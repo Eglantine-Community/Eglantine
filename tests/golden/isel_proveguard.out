@@ -6,4 +6,8 @@ the same with no assumption (a branch with no store: not proved): unsupported "n
 a store at a + 4f, a choice of two stores: proved
 the same, its branches swapped (false): refuted
 a choice of stores of 4 and 2 bytes (not proved): unsupported "a choice of stores of 2 and 4 bytes, in spaces :FLAT and :FLAT: (IF (= F 1) (MEM-WRITE 16 (:REG A) (:REG B)) (MEM-WRITE 32 (:REG A) (:REG B)))"
+guarded: (IF (= (WRAP 32 (:REG D)) 0) 0 (IF (= (WRAP 32 (:REG D)) 4294967295) (WRAP 32 (- (:REG N))) (WRAP 32 (TRUNCATE (SEXT 32 (:REG N)) (SEXT 32 (IF (= (WRAP 32 (:REG D)) 0) 1 (IF (= (WRAP 32 (:REG D)) 4294967295) 1 (:REG D))))))))
+a 64-bit division by a divisor guarded against 0: proved
+a signed 32-bit division by a divisor guarded against 0 and -1: proved
+an 8-bit division by a divisor guarded by another test (false): refuted
 [exit 0]
