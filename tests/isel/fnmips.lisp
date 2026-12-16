@@ -20,12 +20,16 @@
 ;;;; it does not raise, ra taken as sign-extended by :assume; the return compared in the pc's 32 bits), the
 ;;;; translation kept as a term the meaning names, its raise a trap the meaning takes as not happening and the
 ;;;; places it may write declared (:clobbers); with ra not taken as sign-extended, the jr's row is refuted.
+;;;; The R5900 (the PS2's EE) under mips-eabi64 and the Allegrex (the PSP's CPU) under mips-eabi32, each its
+;;;; own ABI: a daddu, an addu (its word sign-extended to the 64-bit GPR), an aligned ld, sw and lw are
+;;;; proved; the R5900's addu declared as a daddu and the Allegrex's lw with no :assume are refuted.
 
 (in-package :isel)
 
 (defparameter *fm-r3k* (isa.mips::mips-model-isa :r3000a))
 (defparameter *fm-vr* (isa.mips::mips-model-isa :vr4300))
 (defparameter *fm-ee* (isa.mips::mips-model-isa :r5900))
+(defparameter *fm-alx* (isa.mips::mips-model-isa :allegrex))
 
 (defparameter *fm-cases*
   `((:r3k "slotadd: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
@@ -65,6 +69,27 @@
     (:ee "R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)"
      (#x50800002 #x24820001 #x00001025 #x03e00008 #x00000000)
      (:args (a) :results ((if (= a 0) (wrap 64 (sext 32 (+ a 1))) 0))))
+    ;; the R5900 (the PS2's EE) under mips-eabi64: its GPRs' low 64 bits, a word op's result sign-extended
+    ;; (llvm-mc -triple=mips64el -mcpu=mips3)
+    (:ee "PS2: jr $ra; daddu $v0, $a0, $a1" (#x03e00008 #x0085102d)
+     (:args (a b) :results ((wrap 64 (+ a b)))))
+    (:ee "PS2: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
+     (:args (a b) :results ((wrap 64 (sext 32 (+ a b))))))
+    (:ee "PS2: jr $ra; addu $v0, $a0, $a1, declared as daddu" (#x03e00008 #x00851021)
+     (:args (a b) :results ((wrap 64 (+ a b)))))
+    (:ee "PS2: ld $v0, 8($a0); jr $ra; nop, a0 + 8 aligned" (#xdc820008 #x03e00008 #x00000000)
+     (:args (a) :assume ((= (wrap 3 (+ a 8)) 0)) :results ((bswap 64 (mem-read 64 (wrap 32 (+ a 8)))))))
+    (:ee "PS2: sw $a1, 0($a0); jr $ra; nop, a0 aligned" (#xac850000 #x03e00008 #x00000000)
+     (:args (a b) :assume ((= (wrap 2 a) 0)) :results () :stores ((32 (wrap 32 a) (bswap 32 (wrap 32 b))))))
+    ;; the Allegrex (the PSP's CPU) under mips-eabi32, user code at 08804000
+    (:alx "PSP: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
+     (:args (a b) :results ((wrap 32 (+ a b)))))
+    (:alx "PSP: lw $v0, 4($a0); jr $ra; nop, a0 + 4 aligned" (#x8c820004 #x03e00008 #x00000000)
+     (:args (a) :assume ((= (wrap 2 (+ a 4)) 0)) :results ((wrap 32 (bswap 32 (mem-read 32 (wrap 32 (+ a 4))))))))
+    (:alx "PSP: lw with no :assume" (#x8c820004 #x03e00008 #x00000000)
+     (:args (a) :results ((wrap 32 (bswap 32 (mem-read 32 (wrap 32 (+ a 4))))))))
+    (:alx "PSP: sw $a1, 0($a0); jr $ra; nop, a0 aligned" (#xac850000 #x03e00008 #x00000000)
+     (:args (a b) :assume ((= (wrap 2 a) 0)) :results () :stores ((32 (wrap 32 a) (bswap 32 (wrap 32 b))))))
     ;; the VR4300 (the N64) under o32, its jump target and its address translation declared calls (DEFCALL):
     ;; ra sign-extended (a 32-bit address, as o32 code on the 64-bit core keeps it); each translation that
     ;; the meaning takes as not raising, named as the load or store computes it
@@ -89,10 +114,11 @@
 (dolist (c *fm-cases*)
   (destructuring-bind (cpu name words meaning) c
     (multiple-value-bind (verdict rows)
-        (fn-prove (case cpu (:r3k *fm-r3k*) (:ee *fm-ee*) (t *fm-vr*)) 'mips-o32 words meaning
+        (fn-prove (case cpu (:r3k *fm-r3k*) (:ee *fm-ee*) (:alx *fm-alx*) (t *fm-vr*))
+                  (case cpu (:ee 'mips-eabi64) (:alx 'mips-eabi32) (t 'mips-o32)) words meaning
                   :decode (case cpu (:r3k #'isa.mips::r3000a-decode) (:ee #'isa.mips::r5900-decode)
-                            (t #'isa.mips::vr4300-decode))
-                  :org #x80010000)
+                            (:alx #'isa.mips::allegrex-decode) (t #'isa.mips::vr4300-decode))
+                  :org (case cpu (:ee #x00100000) (:alx #x08804000) (t #x80010000)))
       (format t "~A~%  ~(~S~)~%" name verdict)
       (dolist (r rows)
         (format t "    ~A: ~(~S~)~%" (first r) (second r))))))

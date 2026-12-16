@@ -60,7 +60,50 @@ fill: beqz $a2, 2f; nop; 1: sb $a1, 0($a0); addiu $a2, $a2, -1; bnez $a2, 1b; ad
 slotjump: jr $ra; jr $a0 (a jump in the delay slot)
   (:refused "00800008 at 80010004: a branch or a jump in a delay slot (undefined on mips)")
 R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)
-  (:refused "50800002 at 80010000 (beql): its write of (:effect nullify) is not described")
+  (:refused "50800002 at 100000 (beql): its write of (:effect nullify) is not described")
+PS2: jr $ra; daddu $v0, $a0, $a1
+  (:proved)
+    returns: (:proved)
+    r2: (:proved)
+PS2: jr $ra; addu $v0, $a0, $a1
+  (:proved)
+    returns: (:proved)
+    r2: (:proved)
+PS2: jr $ra; addu $v0, $a0, $a1, declared as daddu
+  (:refuted "r2" (((:reg 4) . 1) ((:reg 5) . 9223372036854775807)))
+    returns: (:proved)
+    r2: (:refuted (((:reg 4) . 1) ((:reg 5) . 9223372036854775807)))
+PS2: ld $v0, 8($a0); jr $ra; nop, a0 + 8 aligned
+  (:proved)
+    100000 does not raise: (:proved)
+    returns: (:proved)
+    r2: (:proved)
+PS2: sw $a1, 0($a0); jr $ra; nop, a0 aligned
+  (:proved)
+    100000 does not raise: (:proved)
+    returns: (:proved)
+    store 0's address: (:proved)
+    store 0's value: (:proved)
+PSP: jr $ra; addu $v0, $a0, $a1
+  (:proved)
+    returns: (:proved)
+    r2: (:proved)
+PSP: lw $v0, 4($a0); jr $ra; nop, a0 + 4 aligned
+  (:proved)
+    8804000 does not raise: (:proved)
+    returns: (:proved)
+    r2: (:proved)
+PSP: lw with no :assume
+  (:refuted "8804000 does not raise" (((:reg 4) . 2)))
+    8804000 does not raise: (:refuted (((:reg 4) . 2)))
+    returns: (:proved)
+    r2: (:proved)
+PSP: sw $a1, 0($a0); jr $ra; nop, a0 aligned
+  (:proved)
+    8804000 does not raise: (:proved)
+    returns: (:proved)
+    store 0's address: (:proved)
+    store 0's value: (:proved)
 N64: jr $ra; addu $v0, $a0, $a1
   (:proved)
     80010000 does not raise: (:proved)
