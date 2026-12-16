@@ -79,7 +79,9 @@
 ;;;; transpile time are 1024 bits); more than 16 paths or 256 steps.
 ;;;;
 ;;;; The loop. A branch back to an earlier word H, from the word B, with no
-;;;; other branch in H .. B, is a loop; the meaning declares it:
+;;;; other branch in H .. B but exits (a conditional branch before B, with no
+;;;; delay slot, to a word after the loop: memcmp's b.ne), is a loop; the
+;;;; meaning declares it:
 ;;;;
 ;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N])
 ;;;;
@@ -93,7 +95,14 @@
 ;;;; may read before it writes it (else refused: the place carries a value
 ;;;; from pass to pass, and :at must name it). After the loop the path goes on
 ;;;; from B's next word with each REG at E(K + 1), K now the last pass, X(K)
-;;;; one of its conditions; the meaning's results may name K. A loop that
+;;;; one of its conditions; the meaning's results may name K. Each exit from
+;;;; inside the body is a path of its own from its target, its test true at
+;;;; the last pass K and the earlier exits' false, its registers as the pass
+;;;; left them there; the loop goes on when no exit's test holds and the
+;;;; branch back's does, and its words after an exit run (their traps too)
+;;;; where that exit's test is false. Such a loop may leave before N passes:
+;;;; :passes N (exactly N) is refused for it, and so is one that stores (not
+;;;; yet). A loop that
 ;;;; both reads and stores memory must give :passes N: each read of a pass
 ;;;; (of the memory as the loop found it, past its own pass's stores, which
 ;;;; FN-RESOLVE took) is proved apart from each store of every earlier pass,
@@ -646,6 +655,15 @@
         (values (fn-target nnext pc bytes (+ pc bytes bytes)) t)
         (values (fn-target next pc bytes) nil)))
 
+  (defun fn-loop-exit (c pc bytes last-pc)
+    "the control C of a word at PC inside a loop whose last word is at LAST-PC, as an exit from it: a conditional
+     branch to after the loop that otherwise goes on in order -> (values test target), the test under which it
+     leaves; nil for another control"
+    (when (eq (first c) :cond)
+      (destructuring-bind (test taken not-taken) (cdr c)
+        (cond ((and (= not-taken (+ pc bytes)) (> taken last-pc)) (values test taken))
+              ((and (= taken (+ pc bytes)) (> not-taken last-pc)) (values (list 'not test) not-taken))))))
+
   (defun fn-link-place (isa abi-name)
     "the place of ABI-NAME's link register in the state view: (:reg n) for a general register, (:rf F) for a
      register of its own (PowerPC's LR); (values nil why) when it has none (the return address on the stack)"
@@ -691,12 +709,17 @@
         (when (>= (+ (cdr back) (if delayed 1 0)) n)
           (return-from fn-loop-of (values nil nil nil (format nil "the loop's branch back at ~X has no delay slot word"
                                                              (+ org (* bytes (cdr back)))))))
-        ;; the loop's words run straight: no other branch in them, nor in the branch back's delay slot
-        (loop for k from (car back) to (+ (cdr back) (if delayed 1 0)) for pc = (+ org (* k bytes))
+        ;; the loop's words run straight: no other branch in them, nor in the branch back's delay slot, but an
+        ;; exit (FN-LOOP-EXIT) before the branch back, with no delay slot, to a word after the loop
+        (loop with last-pc = (+ org (* bytes (+ (cdr back) (if delayed 1 0))))
+              for k from (car back) to (+ (cdr back) (if delayed 1 0)) for pc = (+ org (* k bytes))
               unless (= k (cdr back))
                 do (multiple-value-bind (r o st next why nnext) (fn-step isa (nth k words) pc nil nil nil :decode decode)
                      (declare (ignore r o st why))
-                     (unless (eq (first (fn-control-of next nnext pc bytes)) :fall)
+                     (unless (or (eq (first (fn-control-of next nnext pc bytes)) :fall)
+                                 (and (null nnext) (< k (cdr back))
+                                      (multiple-value-bind (test to) (fn-loop-exit (fn-control-of next nil pc bytes) pc bytes last-pc)
+                                        (and test (< to (+ org (* bytes n))) (zerop (mod (- to org) bytes))))))
                        (return-from fn-loop-of
                          (values nil nil nil (format nil "a branch at ~X inside the loop of ~X to ~X: not yet"
                                                      pc (+ org (* bytes (car back))) (+ org (* bytes (cdr back))))))))))
@@ -765,13 +788,32 @@
                            (setq r (cons (cons (car pl) (cdr pl)) (remove (car pl) r :key #'car))))
                          (values r o st next nnext load (mapcar (lambda (c) (list pc c)) traps) called)))))
                  (run-body (regs others stores conds)
-                   ;; the loop's words once, from the header: (values regs others stores continue traps)
-                   (let ((st nil) (cont nil) (pl nil) (pb nil) (tr nil)
+                   ;; the loop's words once, from the header: (values regs others stores continue traps exits), the
+                   ;; continue test false where an exit (FN-LOOP-EXIT) leaves, each exit (test target regs others
+                   ;; negs) at its word, NEGS the tests of the exits before it, false there, as they are for the
+                   ;; words after them (their traps under them too)
+                   (let ((st nil) (cont nil) (pl nil) (pb nil) (tr nil) (exits nil) (negs nil)
                          (last (+ back (if delayed 1 0))) (hpc (+ org (* bytes head))))
                      (loop for k from head to last
-                           do (multiple-value-bind (r o s next nnext load traps) (exec k regs others (append stores st) pl conds)
-                                (setq regs r others o st (append st s) pl load tr (append tr traps))
-                                (cond ((= k back)
+                           do (multiple-value-bind (r o s next nnext load traps) (exec k regs others (append stores st) pl
+                                                                                       (append conds negs))
+                                (setq regs r others o st (append st s) pl load
+                                      tr (append tr (if negs
+                                                        (mapcar (lambda (tp) (list (first tp) (cons 'and (append negs (list (second tp))))))
+                                                                traps)
+                                                        traps)))
+                                (cond ((and (< k back) (not nnext))
+                                       (multiple-value-bind (test to)
+                                           (fn-loop-exit (fn-control-of next nil (+ org (* k bytes)) bytes) (+ org (* k bytes)) bytes
+                                                         (+ org (* bytes last)))
+                                         (when test
+                                           (when pl
+                                             (return-from fn-walk
+                                               (values nil (format nil "a load in flight at the loop's exit at ~X: not yet"
+                                                                   (+ org (* k bytes))))))
+                                           (push (list test to regs others negs) exits)
+                                           (setq negs (append negs (list (list 'not test)))))))
+                                      ((= k back)
                                        (let ((c (fn-control-of next nnext (+ org (* k bytes)) bytes)))
                                          (unless (eq (first c) :cond)
                                            (return-from fn-walk
@@ -786,7 +828,7 @@
                                                         (values nil (format nil "the loop's branch back does not go to ~X" hpc)))))))))
                      (when pl
                        (return-from fn-walk (values nil "a load in flight at the loop's branch back: not yet")))
-                     (values regs others st cont tr)))
+                     (values regs others st (if negs (cons 'and (append negs (list cont))) cont) tr (reverse exits))))
                  (run-loop (regs others stores conds)
                    ;; the loop by induction on the passes done, K (the header)
                    (let* ((at (mapcar (lambda (x) (cons (abi-reg-number abi-name (first x)) (second x)))
@@ -813,9 +855,18 @@
                                           (remove-if (lambda (x) (or (assoc (car x) at) (assoc (car x) carry))) regs)))
                            (hothers (append (remove-if #'integerp carry :key #'car)
                                             (remove-if (lambda (x) (assoc (car x) carry :test #'equal)) others))))
-                       (multiple-value-bind (r2 o2 st2 cont traps) (run-body hregs hothers stores conds)
+                       (multiple-value-bind (r2 o2 st2 cont traps exits) (run-body hregs hothers stores conds)
+                         (when (and exits st2)
+                           (return-from fn-walk
+                             (values nil "a loop that stores and leaves from inside its body (an exit before the branch back): not yet")))
+                         (when (and exits (getf loop-spec :passes))
+                           (return-from fn-walk
+                             (values nil "a loop that leaves from inside its body runs at most N passes, not N: :passes N says exactly N")))
                          (let ((outs (append (mapcar (lambda (a) (cdr (assoc (car a) r2))) at) st2 (list cont)
-                                             (mapcar #'second traps))))
+                                             (mapcar #'second traps)
+                                             ;; what an exit leaves the path after the loop: its test, registers, places
+                                             (mapcar #'first exits) (mapcar (lambda (e) (mapcar #'cdr (third e))) exits)
+                                             (mapcar (lambda (e) (mapcar #'cdr (fourth e))) exits))))
                            (dolist (c carry)
                              (when (fn-tree-has outs (cdr c))
                                (return-from fn-walk
@@ -885,13 +936,19 @@
                                (push (list "loop ends at no pass before N - 1"
                                            (prove (list 'b2i (list 'or (list '>= pass last) (list 'not (at-k x pass)))) 1 conds))
                                      rows))))
-                         ;; after the loop: the pass K the last, the :at registers at K + 1
+                         ;; after the loop: the pass K the last, the :at registers at K + 1; each exit from inside the
+                         ;; body (target regs others conds), the pass K the last there too, its test true and the
+                         ;; earlier exits' false
                          (values (append (mapcar (lambda (a) (cons (car a) (at-k (cdr a) k1))) at)
                                          (remove-if (lambda (x) (assoc (car x) at)) r2))
                                  o2
-                                 (append conds (list (at-k (getf loop-spec :exit) pass)))
+                                 (append conds (mapcar (lambda (e) (list 'not (first e))) exits)
+                                         (list (at-k (getf loop-spec :exit) pass)))
                                  (reverse rows)
-                                 st2))))))
+                                 st2
+                                 (mapcar (lambda (e) (list (second e) (third e) (fourth e)
+                                                           (append conds (fifth e) (list (first e)))))
+                                         exits)))))))
           ;; a path: index, registers, other places, stores (in order, :LOOP where a loop stored), conditions, the
           ;; loop's rows, steps, PL (a load in flight), PB (a branch taking effect after this word, its delay
           ;; slot: (control . called)), TRAPS ((pc test) ...)
@@ -910,7 +967,15 @@
                              (progn
                                (when (or pl pb)
                                  (return-from fn-walk (values nil "a load or a branch in flight at the loop's header: not yet")))
-                               (multiple-value-bind (r o c lrows lst) (run-loop regs others stores conds)
+                               (multiple-value-bind (r o c lrows lst exits) (run-loop regs others stores conds)
+                                 ;; each exit from inside the loop's body a path of its own, from its target
+                                 (dolist (e exits)
+                                   (when (>= (+ (length done) (length todo)) paths-max)
+                                     (return-from fn-walk (values nil (format nil "more than ~D paths" paths-max))))
+                                   (push (list :k (floor (- (first e) org) bytes) :regs (second e) :others (third e)
+                                               :stores stores :conds (fourth e) :rows (append rows lrows)
+                                               :steps (+ steps 1) :pl nil :pb nil :traps traps)
+                                         todo))
                                  ;; the loop's stores, in their place: a read after them is refused
                                  (when lst (setq stores (append stores (list :loop))))
                                  (setq regs r others o conds c rows (append rows lrows)

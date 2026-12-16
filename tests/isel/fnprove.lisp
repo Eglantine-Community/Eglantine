@@ -22,7 +22,10 @@
 ;;;; pass to pass), a read after the fill's loop, and a byte copy (reads and stores in its loop) with no
 ;;;; :passes are refused. The byte copy with :passes n, its two ranges apart in the 39-bit view (:assume), is
 ;;;; proved: each pass's read apart from every earlier pass's store; with no :assume that row is refuted (the
-;;;; ranges overlap). Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
+;;;; ranges overlap). A byte compare (memcmp) leaves its loop from inside the body (b.ne past it) or at the
+;;;; count's end: each exit a path after the loop, proved; with the difference declared the other way it is
+;;;; refuted on the inner exit's path, with the exit declared as the count's alone on "loop goes on", and its
+;;;; :passes n is refused (it may leave before n passes). Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
 ;;;; none stopping the run: ctil's integers at transpile time are 1024-bit two's complement (a result past
 ;;;; 1023 bits: a shift, ONES, a product, a magnitude, a quotient), its masks at most 510 bits (WRAP, SEXT,
 ;;;; LDB, ROTL, CLZ), its shift counts 32-bit (a right shift past 1023 bits is its sign), and no division by
@@ -136,7 +139,24 @@
      (:args (dst src n) :results ()
       :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X1" (wrap 64 (+ src k))) ("X2" (wrap 64 (- n k))))
              :stores ((8 ,(fpa '(+ dst k)) (wmem-read 8 ,(fpa '(+ src k)))))
-             :exit (= (wrap 64 (- n k 1)) 0) :passes n)))))
+             :exit (= (wrap 64 (- n k 1)) 0) :passes n)))
+    ;; memcmp: an exit inside the loop's body (b.ne to after it) beside the count's at the branch back; each a path
+    ;; after the loop, K the last pass, its test true there (and the earlier exits' false)
+    ,@(let ((words '(#xb40000e2 #x38401403 #x38401424 #x6b040065 #x540000a1 #xf1000442 #x54ffff61 #x52800000
+                     #xd65f03c0 #x2a0503e0 #xd65f03c0))
+            (at '(("X0" (wrap 64 (+ a k))) ("X1" (wrap 64 (+ b k))) ("X2" (wrap 64 (- n k)))))
+            (ak `(wmem-read 8 ,(fpa '(+ a k)))) (bk `(wmem-read 8 ,(fpa '(+ b k)))))
+        (flet ((m (result exit &rest more)
+                 `(:args (a b n) :results ((if (= n 0) 0 (if (= ,ak ,bk) 0 ,result)))
+                   :loop (:pass k :at ,at :exit ,exit ,@more))))
+          (let ((exit `(or (/= ,ak ,bk) (= (wrap 64 (- n k 1)) 0))))
+            `(("memcmp: cbz x2, 3f; 1: ldrb w3, [x0], #1; ldrb w4, [x1], #1; subs w5, w3, w4; b.ne 2f; subs x2, x2, #1; b.ne 1b; 3: mov w0, #0; ret; 2: mov w0, w5; ret"
+               ,words ,(m `(wrap 32 (- ,ak ,bk)) exit))
+              ("memcmp, the difference declared the other way" ,words ,(m `(wrap 32 (- ,bk ,ak)) exit))
+              ("memcmp, its exit declared as the count's alone" ,words
+               ,(m `(wrap 32 (- ,ak ,bk)) '(= (wrap 64 (- n k 1)) 0)))
+              ("memcmp with :passes n (it may leave before n passes)" ,words
+               ,(m `(wrap 32 (- ,ak ,bk)) exit :passes 'n))))))))
 
 (dolist (c *fp-cases*)
   (destructuring-bind (name words meaning) c
