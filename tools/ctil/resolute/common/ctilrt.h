@@ -164,6 +164,26 @@ struct ctil_state_var {
 #define CTIL_INLINE static inline
 #endif
 
+/* the part of an accessor a fast path rarely takes (a word across the memory's top or an aliased page): out of
+   line and cold, so that only the fast path is inlined where the accessor is used */
+#if defined(__GNUC__)
+#define CTIL_SPLIT static __attribute__((noinline, cold, unused))
+#else
+#define CTIL_SPLIT static
+#endif
+
+/* a global the kit's code reads on every guest access (guest memory's base, its alias tables): hidden, so that
+   it is reached PC-relative and not through the GOT, which a shared library (Android's kit is one) or a position
+   independent executable loads its address from first. Hidden is safe because the kit is one module: each is
+   defined in the kit's own C (unix.c) and every user (the kit's C, the resolutes) is linked into that same program
+   or shared library (cmake/kit.cmake), and nothing outside it names them. A build that put a user in another
+   shared object would fail to link (an undefined hidden symbol), not run with two copies */
+#if defined(__GNUC__) && !defined(_WIN32) && !defined(__CYGWIN__)
+#define CTIL_KIT_GLOBAL __attribute__((visibility("hidden")))
+#else
+#define CTIL_KIT_GLOBAL
+#endif
+
 /* a helper too large to inline everywhere (256-bit division and products) */
 #if defined(__GNUC__)
 #define CTIL_HELPER static __attribute__((unused))

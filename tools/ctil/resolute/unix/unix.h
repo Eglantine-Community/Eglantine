@@ -346,7 +346,7 @@ void CTIL_N(host_n64_rdp_record)(uint32_t kind, uint32_t a, uint32_t b);
  *            host has something there), CTIL_N(mem) is 0, so an offset is a
  *            host address; an access outside them faults
  * CTIL_MEM_TOP is the last offset there is. */
-extern uint8_t *CTIL_N(mem);
+extern uint8_t *CTIL_N(mem) CTIL_KIT_GLOBAL;
 #ifndef CTIL_FORCE_SOFT_ALIAS
 #define CTIL_FORCE_SOFT_ALIAS 0
 #endif
@@ -364,7 +364,10 @@ extern uint8_t *CTIL_N(mem);
 #endif
 #endif
 #if CTIL_SOFT_ALIAS
-extern uint8_t **CTIL_N(fmem_soft);
+/* the 4 KiB software page table of guest memory, NULL until an alias needs it (hosts of larger pages, unix.c's
+   fmem_soft_ensure): an access reads the pointer with a plain load, and only a table it sees after an acquire fence,
+   which pairs with the release store that published the table (C11 7.17.4) */
+extern uint8_t **CTIL_N(fmem_soft) CTIL_KIT_GLOBAL;
 #endif
 #if defined(CTIL_MEM_REGIONS)
 #define CTIL_MEM_TOP 0xFFFFFFFFu
@@ -411,7 +414,7 @@ static inline uint8_t *CTIL_N(mem_placed)(uint32_t ea)
 /* an access at offset EA past the window: reports it and stops */
 void CTIL_N(host_mem_outside)(uint32_t ea);
 /* the host address of offset EA (one byte) */
-static inline uint8_t *CTIL_N(mem_at)(uint32_t ea)
+CTIL_INLINE uint8_t *CTIL_N(mem_at)(uint32_t ea)
 {
 #ifdef CTIL_MEM_CHECKED
 	if (ea > CTIL_MEM_TOP)
@@ -419,9 +422,11 @@ static inline uint8_t *CTIL_N(mem_at)(uint32_t ea)
 #endif
 #if CTIL_SOFT_ALIAS
 	{
-		uint8_t **tab = __atomic_load_n(&CTIL_N(fmem_soft), __ATOMIC_ACQUIRE);
+		uint8_t **tab = __atomic_load_n(&CTIL_N(fmem_soft), __ATOMIC_RELAXED);
 		if (__builtin_expect(tab != NULL, 0)) {
-			uint8_t *pg = __atomic_load_n(&tab[ea >> 12], __ATOMIC_ACQUIRE);
+			uint8_t *pg;
+			__atomic_thread_fence(__ATOMIC_ACQUIRE);
+			pg = __atomic_load_n(&tab[ea >> 12], __ATOMIC_ACQUIRE);
 			if (__builtin_expect(pg != NULL, 0))
 				return pg + (ea & 4095u);
 		}
@@ -430,7 +435,7 @@ static inline uint8_t *CTIL_N(mem_at)(uint32_t ea)
 	return CTIL_MEM_PTR(ea);
 }
 /* the host pointer for N contiguous bytes at EA when they sit in one backing block, else NULL */
-static inline uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n);
+CTIL_INLINE uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n);
 /* P, from mem_span, is a span. Without the software page table mem_span cannot fail: this is the constant 1,
  * and the byte-at-a-time path after it is not compiled. A test of P against NULL is wrong there: in the regions
  * layout (CTIL_N(mem) is 0) the span at offset 0 is the host address 0, and gcc 16 took the path where P is
@@ -440,14 +445,15 @@ static inline uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n);
 #else
 #define CTIL_MEM_SPAN_OK(p) 1
 #endif
-static inline uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n)
+CTIL_INLINE uint8_t *CTIL_N(mem_span)(uint32_t ea, uint32_t n)
 {
 #if CTIL_SOFT_ALIAS
-	uint8_t **tab = __atomic_load_n(&CTIL_N(fmem_soft), __ATOMIC_ACQUIRE);
+	uint8_t **tab = __atomic_load_n(&CTIL_N(fmem_soft), __ATOMIC_RELAXED);
 	if (__builtin_expect(tab != NULL, 0)) {
 		uint8_t *pg;
 		if (n > 4096u - (ea & 4095u))
 			return NULL;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		pg = __atomic_load_n(&tab[ea >> 12], __ATOMIC_ACQUIRE);
 		return pg ? pg + (ea & 4095u) : CTIL_MEM_PTR(ea);
 	}
@@ -650,8 +656,8 @@ uint32_t CTIL_N(host_fmem_gen)(void);
 void CTIL_N(host_fmem_alias)(uint32_t to, uint32_t from, uint32_t size);
 void CTIL_N(host_fmem_unalias)(uint32_t to, uint32_t size);
 
-static inline uint8_t CTIL_N(host_mem_read8)(uint32_t ea) { return *CTIL_N(mem_at)(ea); }
-static inline void CTIL_N(host_mem_write8)(uint32_t ea, uint8_t v) { *CTIL_N(mem_at)(ea) = v; }
+CTIL_INLINE uint8_t CTIL_N(host_mem_read8)(uint32_t ea) { return *CTIL_N(mem_at)(ea); }
+CTIL_INLINE void CTIL_N(host_mem_write8)(uint32_t ea, uint8_t v) { *CTIL_N(mem_at)(ea) = v; }
 
 /* N bytes between host memory and guest memory at EA (ctil's %mem-get and %mem-put: an SPU's DMA, a loop
  * of bytes in the description): one copy where the range does not run past the top, else a byte at a time
@@ -689,85 +695,158 @@ static inline void CTIL_N(host_mem_put)(const uint8_t *src, uint32_t ea, uint32_
 	CTIL_N(host_mem_put_wrapped)(src, ea, n);
 }
 
-static inline uint16_t CTIL_N(host_mem_read16)(uint32_t ea)
+/* no software page table in use (CTIL_SOFT_ALIAS): a word at EA that fits is at CTIL_MEM_PTR(EA), with no span
+   to test (mem_span's NULL is the table's); 0 without the table, where mem_span is that pointer already */
+#if CTIL_SOFT_ALIAS
+#define CTIL_MEM_PLAIN() __builtin_expect(__atomic_load_n(&CTIL_N(fmem_soft), __ATOMIC_RELAXED) == NULL, 1)
+#else
+#define CTIL_MEM_PLAIN() 0
+#endif
+
+/* a word's bytes one at a time, where they are not one span (past the memory's top, or across an aliased page): out
+   of line (CTIL_SPLIT), so that each use inlines only the one load or store and its byte swap */
+CTIL_SPLIT uint16_t CTIL_N(host_mem_read16_split)(uint32_t ea)
+{
+	return (uint16_t)((unsigned)CTIL_N(host_mem_read8)(ea) << 8 | CTIL_N(host_mem_read8)((uint32_t)(ea + 1)));
+}
+
+CTIL_INLINE uint16_t CTIL_N(host_mem_read16)(uint32_t ea)
 {
 	uint16_t v;
 	if (CTIL_MEM_FITS(ea, 2)) {
-		uint8_t *p = CTIL_N(mem_span)(ea, 2);
+		uint8_t *p;
+		if (CTIL_MEM_PLAIN()) {
+			memcpy(&v, CTIL_MEM_PTR(ea), 2);
+			return __builtin_bswap16(v);
+		}
+		p = CTIL_N(mem_span)(ea, 2);
 		if (__builtin_expect(CTIL_MEM_SPAN_OK(p), 1)) {
 			memcpy(&v, p, 2);
 			return __builtin_bswap16(v);
 		}
 	}
-	return (uint16_t)((unsigned)CTIL_N(host_mem_read8)(ea) << 8 | CTIL_N(host_mem_read8)((uint32_t)(ea + 1)));
+	return CTIL_N(host_mem_read16_split)(ea);
 }
 
-static inline uint32_t CTIL_N(host_mem_read32)(uint32_t ea)
+CTIL_SPLIT uint32_t CTIL_N(host_mem_read32_split)(uint32_t ea)
+{
+	return (uint32_t)CTIL_N(host_mem_read16)(ea) << 16 | CTIL_N(host_mem_read16)((uint32_t)(ea + 2));
+}
+
+CTIL_INLINE uint32_t CTIL_N(host_mem_read32)(uint32_t ea)
 {
 	uint32_t v;
 	if (CTIL_MEM_FITS(ea, 4)) {
-		uint8_t *p = CTIL_N(mem_span)(ea, 4);
+		uint8_t *p;
+		if (CTIL_MEM_PLAIN()) {
+			memcpy(&v, CTIL_MEM_PTR(ea), 4);
+			return __builtin_bswap32(v);
+		}
+		p = CTIL_N(mem_span)(ea, 4);
 		if (__builtin_expect(CTIL_MEM_SPAN_OK(p), 1)) {
 			memcpy(&v, p, 4);
 			return __builtin_bswap32(v);
 		}
 	}
-	return (uint32_t)CTIL_N(host_mem_read16)(ea) << 16 | CTIL_N(host_mem_read16)((uint32_t)(ea + 2));
+	return CTIL_N(host_mem_read32_split)(ea);
 }
 
-static inline uint64_t CTIL_N(host_mem_read64)(uint32_t ea)
+CTIL_SPLIT uint64_t CTIL_N(host_mem_read64_split)(uint32_t ea)
+{
+	return (uint64_t)CTIL_N(host_mem_read32)(ea) << 32 | CTIL_N(host_mem_read32)((uint32_t)(ea + 4));
+}
+
+CTIL_INLINE uint64_t CTIL_N(host_mem_read64)(uint32_t ea)
 {
 	uint64_t v;
 	if (CTIL_MEM_FITS(ea, 8)) {
-		uint8_t *p = CTIL_N(mem_span)(ea, 8);
+		uint8_t *p;
+		if (CTIL_MEM_PLAIN()) {
+			memcpy(&v, CTIL_MEM_PTR(ea), 8);
+			return __builtin_bswap64(v);
+		}
+		p = CTIL_N(mem_span)(ea, 8);
 		if (__builtin_expect(CTIL_MEM_SPAN_OK(p), 1)) {
 			memcpy(&v, p, 8);
 			return __builtin_bswap64(v);
 		}
 	}
-	return (uint64_t)CTIL_N(host_mem_read32)(ea) << 32 | CTIL_N(host_mem_read32)((uint32_t)(ea + 4));
+	return CTIL_N(host_mem_read64_split)(ea);
 }
 
-static inline void CTIL_N(host_mem_write16)(uint32_t ea, uint16_t v)
+CTIL_SPLIT void CTIL_N(host_mem_write16_split)(uint32_t ea, uint16_t v)
+{
+	CTIL_N(host_mem_write8)(ea, (uint8_t)(v >> 8));
+	CTIL_N(host_mem_write8)((uint32_t)(ea + 1), (uint8_t)v);
+}
+
+CTIL_INLINE void CTIL_N(host_mem_write16)(uint32_t ea, uint16_t v)
 {
 	if (CTIL_MEM_FITS(ea, 2)) {
-		uint8_t *p = CTIL_N(mem_span)(ea, 2);
+		uint8_t *p;
+		if (CTIL_MEM_PLAIN()) {
+			v = __builtin_bswap16(v);
+			memcpy(CTIL_MEM_PTR(ea), &v, 2);
+			return;
+		}
+		p = CTIL_N(mem_span)(ea, 2);
 		if (__builtin_expect(CTIL_MEM_SPAN_OK(p), 1)) {
 			v = __builtin_bswap16(v);
 			memcpy(p, &v, 2);
 			return;
 		}
 	}
-	CTIL_N(host_mem_write8)(ea, (uint8_t)(v >> 8));
-	CTIL_N(host_mem_write8)((uint32_t)(ea + 1), (uint8_t)v);
+	CTIL_N(host_mem_write16_split)(ea, v);
 }
 
-static inline void CTIL_N(host_mem_write32)(uint32_t ea, uint32_t v)
+CTIL_SPLIT void CTIL_N(host_mem_write32_split)(uint32_t ea, uint32_t v)
+{
+	CTIL_N(host_mem_write16)(ea, (uint16_t)(v >> 16));
+	CTIL_N(host_mem_write16)((uint32_t)(ea + 2), (uint16_t)v);
+}
+
+CTIL_INLINE void CTIL_N(host_mem_write32)(uint32_t ea, uint32_t v)
 {
 	if (CTIL_MEM_FITS(ea, 4)) {
-		uint8_t *p = CTIL_N(mem_span)(ea, 4);
+		uint8_t *p;
+		if (CTIL_MEM_PLAIN()) {
+			v = __builtin_bswap32(v);
+			memcpy(CTIL_MEM_PTR(ea), &v, 4);
+			return;
+		}
+		p = CTIL_N(mem_span)(ea, 4);
 		if (__builtin_expect(CTIL_MEM_SPAN_OK(p), 1)) {
 			v = __builtin_bswap32(v);
 			memcpy(p, &v, 4);
 			return;
 		}
 	}
-	CTIL_N(host_mem_write16)(ea, (uint16_t)(v >> 16));
-	CTIL_N(host_mem_write16)((uint32_t)(ea + 2), (uint16_t)v);
+	CTIL_N(host_mem_write32_split)(ea, v);
 }
 
-static inline void CTIL_N(host_mem_write64)(uint32_t ea, uint64_t v)
+CTIL_SPLIT void CTIL_N(host_mem_write64_split)(uint32_t ea, uint64_t v)
+{
+	CTIL_N(host_mem_write32)(ea, (uint32_t)(v >> 32));
+	CTIL_N(host_mem_write32)((uint32_t)(ea + 4), (uint32_t)v);
+}
+
+CTIL_INLINE void CTIL_N(host_mem_write64)(uint32_t ea, uint64_t v)
 {
 	if (CTIL_MEM_FITS(ea, 8)) {
-		uint8_t *p = CTIL_N(mem_span)(ea, 8);
+		uint8_t *p;
+		if (CTIL_MEM_PLAIN()) {
+			v = __builtin_bswap64(v);
+			memcpy(CTIL_MEM_PTR(ea), &v, 8);
+			return;
+		}
+		p = CTIL_N(mem_span)(ea, 8);
 		if (__builtin_expect(CTIL_MEM_SPAN_OK(p), 1)) {
 			v = __builtin_bswap64(v);
 			memcpy(p, &v, 8);
 			return;
 		}
 	}
-	CTIL_N(host_mem_write32)(ea, (uint32_t)(v >> 32));
-	CTIL_N(host_mem_write32)((uint32_t)(ea + 4), (uint32_t)v);
+	CTIL_N(host_mem_write64_split)(ea, v);
 }
 
 static inline CTIL_N(u128) CTIL_N(host_mem_read128)(uint32_t ea)
@@ -808,10 +887,11 @@ void CTIL_N(host_wait_run)(uint64_t ns, uint8_t way, uint32_t mhz);
  * touched), with a page past its end so that an access at its top end stays
  * in the reservation. The description masks each address to the space's
  * bits before the access. Its accesses are little-endian. */
-extern uint8_t *CTIL_N(wmem);
+extern uint8_t *CTIL_N(wmem) CTIL_KIT_GLOBAL;
 #if CTIL_SOFT_ALIAS
-extern uint8_t ***CTIL_N(wmem_soft);
-extern size_t CTIL_N(wmem_soft_n);
+/* its software page table, as guest memory's (fmem_soft): a plain load of the pointer, an acquire fence once seen */
+extern uint8_t ***CTIL_N(wmem_soft) CTIL_KIT_GLOBAL;
+extern size_t CTIL_N(wmem_soft_n) CTIL_KIT_GLOBAL;
 #endif
 void CTIL_N(host_wmem_reserve)(uint8_t bits);
 /* two views of the same pages (src/core/mem.lisp, HOST-WMEM-ALIAS): the size bytes at to are
@@ -834,12 +914,13 @@ static inline uint8_t *CTIL_N(wmem_span)(uint64_t ea, uint32_t n)
 	return (uint8_t *)(uintptr_t)ea;
 }
 #else
-static inline uint8_t *CTIL_N(wmem_at)(uint64_t ea)
+CTIL_INLINE uint8_t *CTIL_N(wmem_at)(uint64_t ea)
 {
 #if CTIL_SOFT_ALIAS
-	uint8_t ***l1 = __atomic_load_n(&CTIL_N(wmem_soft), __ATOMIC_ACQUIRE);
+	uint8_t ***l1 = __atomic_load_n(&CTIL_N(wmem_soft), __ATOMIC_RELAXED);
 	if (__builtin_expect(l1 != NULL, 0)) {
 		size_t i1 = (size_t)(ea >> 24);
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		if (i1 < CTIL_N(wmem_soft_n)) {
 			uint8_t **l2 = __atomic_load_n(&l1[i1], __ATOMIC_ACQUIRE);
 			if (l2 != NULL) {
@@ -853,14 +934,15 @@ static inline uint8_t *CTIL_N(wmem_at)(uint64_t ea)
 	return CTIL_N(wmem) + ea;
 }
 
-static inline uint8_t *CTIL_N(wmem_span)(uint64_t ea, uint32_t n)
+CTIL_INLINE uint8_t *CTIL_N(wmem_span)(uint64_t ea, uint32_t n)
 {
 #if CTIL_SOFT_ALIAS
-	uint8_t ***l1 = __atomic_load_n(&CTIL_N(wmem_soft), __ATOMIC_ACQUIRE);
+	uint8_t ***l1 = __atomic_load_n(&CTIL_N(wmem_soft), __ATOMIC_RELAXED);
 	if (__builtin_expect(l1 != NULL, 0)) {
 		size_t i1;
 		if (n > 4096u - (uint32_t)(ea & 4095u))
 			return NULL;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		i1 = (size_t)(ea >> 24);
 		if (i1 < CTIL_N(wmem_soft_n)) {
 			uint8_t **l2 = __atomic_load_n(&l1[i1], __ATOMIC_ACQUIRE);
