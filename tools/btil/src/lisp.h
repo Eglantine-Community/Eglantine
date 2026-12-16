@@ -582,6 +582,8 @@ extern const char ctil_lisp_paths[2][CTIL_LISP_PATH_MAX];
 int runcache_take(const char *dir, long max_mib, const char *mode, const char *out, const char *resolutes,
 		  const char *prefix, int nfiles, char **files);
 void runcache_keep(void);
+void runcache_command(int argc, char **argv); /* main.c: the command line, @FILEs read, for a kept run's "cmd" lines */
+void runcache_search_hit(const char *path); /* digest.c: %CACHE-READ found PATH (counted in the "cmd" lines) */
 void runcache_static_load(void); /* main.c: the next load is of a file ctil was started with */
 int runcache_notes(void); /* whether this run's inputs are noted for the cache */
 void runcache_note_load(const char *path, const void *bytes, size_t n, const char *hex);
@@ -653,8 +655,13 @@ struct ctil_opts {
 	int nsets;               /* --set NAME=VALUE: the settings the Lisp reads with %SETTING */
 	const char *set_name[CTIL_SETS_MAX], *set_value[CTIL_SETS_MAX];
 	size_t set_name_len[CTIL_SETS_MAX];
+	char *keyed;             /* the options a kept run's key holds as they were given, "OPTION TAB VALUE\n" each
+				  * (main.c's unkeyed_options are not), or NULL */
 };
 extern struct ctil_opts ctil_opt;
+/* --cache-verify (main.c): a kept run is run again and held to this run; the plan-search cache is not read nor
+ * written (%CACHE-READ gives NIL, %CACHE-WRITE writes nothing) */
+extern int ctil_cache_verify;
 const char *ctil_setting(const char *name); /* --set NAME's value, or NULL */
 
 /* --time: the wall time of each step on stderr, the dearest first when ctil ends; ctil_now_us is a

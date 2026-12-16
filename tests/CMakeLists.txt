@@ -1662,6 +1662,17 @@ if(Python3_Interpreter_FOUND)
     # "No getenv"): the tree against the reads still to remove (tools/ci/getenv-left.txt), and the check on small trees
     add_test(NAME getenv_ban COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/check-getenv.py ${PROJECT_SOURCE_DIR})
     add_test(NAME ci_check_getenv COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-getenv.py)
+    # ctil's run cache held to runs without it (tools/ci/cache-verify.py, ctil --cache-verify): a few runs of this
+    # build's ctil that the cache keeps, run again with nothing taken from a cache; then the check itself on a
+    # throwaway cache, with a false green made by hand
+    if(TARGET ctil AND (CMAKE_HOST_UNIX OR CMAKE_HOST_WIN32))
+        if(xspe_ctil_cache)
+            add_test(NAME ci_cache_verify COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/cache-verify.py
+                --ctil $<TARGET_FILE:ctil> --cache ${xspe_ctil_cache})
+        endif()
+        add_test(NAME ci_cache_verify_selftest COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tools/ci/test-cache-verify.py $<TARGET_FILE:ctil>)
+    endif()
     # pull request sign-off contract checker (tools/ci/check-pr-contract.py, .github/PULL_REQUEST_TEMPLATE.md)
     add_test(NAME ci_check_pr_contract COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-pr-contract.py)
     # tools/vkcost's scripts: aggregate.py joins runs of one case set, device and driver and refuses the rest;

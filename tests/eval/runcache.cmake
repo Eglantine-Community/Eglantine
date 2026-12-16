@@ -2,7 +2,8 @@
 # eval_runcache: ctil's run cache (ctil --cache, tools/btil/src/runcache.c). A run with a cache gives what the
 # run without one gives, byte for byte, when it is kept and when it is taken (--eval's streams, --emit's
 # file); a run that is taken evaluates nothing; the same bytes in another folder, and the ctil of another
-# tree (ctil_moved), take it; a changed byte, another file name, another option, a setting read (--set)
+# tree (ctil_moved), take it; a changed byte, another file name, another option (each but --workers and --set,
+# --independent and the debug options too), a setting read (--set)
 # (in a worker too, or by ctil's own C), a file opened or probed that reads another way do not, and each is
 # kept beside the other; STOKE's Vulkan device is listed for a run that asks it. A run that fails or that writes a file is not kept and says why; a result that differs from the
 # one kept for the same inputs, a result cut short and a folder that is none are errors that name their
@@ -188,6 +189,14 @@ run(r OPTS --gc-stress 300 ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
 check("--gc-stress given" r KEPT YES stress)
 run(r ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
 check("neither set again" r TAKEN NO quiet)
+# every other option of every mode is in the key as it was given (main.c's key_option), the lowering's too:
+# --independent changes the C --emit writes
+foreach(o "--independent;serial" "--indep-debug" "--plan-debug")
+    run(r OPTS ${o} ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
+    check("${o} given" r KEPT YES quiet)
+endforeach()
+run(r OPTS --independent serial ARGS --eval --cache ${C} ${OUT}/quiet.lisp)
+check("--independent serial again" r TAKEN NO quiet)
 
 file(WRITE ${OUT}/data.txt "one\n")
 run(one ARGS --eval ${OUT}/open.lisp)

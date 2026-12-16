@@ -2,11 +2,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  *   ctil --read FILE...            print every form read (reader tests)
- *   ctil --eval [--cache DIR [--cache-max MIB]] [-P PRELUDE] FILE...
+ *   ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...
  *                                    load the CL prelude, then evaluate the
  *                                    files (evaluator tests: golden output)
- *   ctil --emit OUT.c [--cache DIR [--cache-max MIB]] [-P PRELUDE] [-R RESOLUTES] [--prefix NAME]
- *              [--engine ENGINE] FILE...
+ *   ctil --emit OUT.c [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] [-R RESOLUTES]
+ *              [--prefix NAME] [--engine ENGINE] FILE...
  *                                    evaluate the files, then lower every
  *                                    function reachable from the entries
  *                                    (define-entry) to C99; RESOLUTES is a
@@ -35,7 +35,10 @@
  *
  * --cache DIR: a run with the same inputs as one DIR keeps takes its output from there and evaluates
  * nothing; another is kept there when it ends well (runcache.c). --cache-max MIB: the most DIR's results
- * may take (0, the default: no limit).
+ * may take (0, the default: no limit). --cache-verify: a run that DIR keeps is run again, the run cache and the
+ * plan-search cache unread, and what it gives is held to what DIR keeps (exit 1 when it differs, 3 when DIR keeps
+ * no run of these inputs); nothing is kept. Every option of every mode but --workers, --time, --profile,
+ * --profile-us and --set is an input of a kept run's key as it was given; --set is one when the Lisp reads it.
  */
 #include "lisp.h"
 #include "lower.h"
@@ -51,9 +54,9 @@ void eval_prims_init(void);
 static void usage(void)
 {
 	fputs("usage: ctil --read FILE...\n"
-	      "       ctil --eval [--cache DIR [--cache-max MIB]] [-P PRELUDE] FILE...\n"
-	      "       ctil --emit OUT.c [--cache DIR [--cache-max MIB]] [-P PRELUDE] [-R RESOLUTES] [--prefix NAME]\n"
-	      "                         [--engine ENGINE] FILE...\n"
+	      "       ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...\n"
+	      "       ctil --emit OUT.c [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] [-R RESOLUTES]\n"
+	      "                         [--prefix NAME] [--engine ENGINE] FILE...\n"
 	      "       @FILE reads whitespace-separated arguments from FILE (quotes kept)\n"
 	      "  options of every mode: --workers N, --set NAME=VALUE, --time, --gc-stats, --gc-stress N,\n"
 	      "                         --independent serial|workers|lanes|all, --indep-debug, --plan-debug,\n"
@@ -263,6 +266,23 @@ static int run_taken(const char *cache, long cache_max, const char *mode, const 
 	return taken;
 }
 
+/* --cache-verify checks a kept run against this one: there is none without --cache, nor with --profile (a run
+ * with a profile keeps nothing and takes nothing) */
+static void verify_needs(const char *cache)
+{
+	if (!ctil_cache_verify)
+		return;
+	if (!cache) {
+		fputs("ctil: --cache-verify checks the run cache's result of this run: give --cache DIR\n", stderr);
+		exit(2);
+	}
+	if (ctil_opt.profile) {
+		fprintf(stderr, "ctil: --cache-verify with --profile %s: a run with a profile uses no run cache\n",
+			ctil_opt.profile);
+		exit(2);
+	}
+}
+
 /* a file ctil was started with: its bytes are in the run's key, not among what the Lisp read besides */
 static void load_started_with(const char *path)
 {
@@ -271,6 +291,35 @@ static void load_started_with(const char *path)
 }
 
 struct ctil_opts ctil_opt = {.workers = 1};
+int ctil_cache_verify;
+
+/* The options of take_options that are no input of a kept run's key as they were given (runcache.c): the ones
+ * whose value a run's output does not show (--workers: the output is the same with any count; --time and the
+ * profile: on stderr after the run is kept, or with no cache), and --set, which is an input each time the Lisp
+ * reads it (%SETTING), not before. Every other option is an input as it was given: an option added to
+ * take_options is part of the key until it is put here */
+static const char *const unkeyed_options[] = {"--workers", "--time", "--profile", "--profile-us", "--set", NULL};
+
+/* option A (with its value V, or NULL) into ctil_opt.keyed unless it is one of unkeyed_options */
+static void key_option(const char *a, const char *v)
+{
+	static size_t cap, n;
+	size_t need;
+	int k;
+	for (k = 0; unkeyed_options[k]; k++)
+		if (!strcmp(a, unkeyed_options[k]))
+			return;
+	need = n + strlen(a) + (v ? strlen(v) : 0) + 3;
+	if (need > cap) {
+		char *more = realloc(ctil_opt.keyed, cap = need * 2);
+		if (!more) {
+			fprintf(stderr, "ctil: no memory for the option %s\n", a);
+			exit(1);
+		}
+		ctil_opt.keyed = more;
+	}
+	n += (size_t)sprintf(ctil_opt.keyed + n, "%s\t%s\n", a, v ? v : "");
+}
 
 const char *ctil_setting(const char *name)
 {
@@ -300,6 +349,7 @@ static void take_options(int *argc, char **argv)
 	int i, o = 1;
 	for (i = 1; i < *argc; i++) {
 		const char *a = argv[i], *v = i + 1 < *argc ? argv[i + 1] : NULL;
+		int at = i;
 		if (!strcmp(a, "--time"))
 			ctil_time_on = 1;
 		else if (!strcmp(a, "--gc-stats"))
@@ -340,8 +390,11 @@ static void take_options(int *argc, char **argv)
 			if (k == ctil_opt.nsets)
 				ctil_opt.nsets++;
 			i++;
-		} else
+		} else {
 			argv[o++] = argv[i];
+			continue;
+		}
+		key_option(a, i > at ? argv[i] : NULL);
 	}
 	argv[o] = NULL;
 	*argc = o;
@@ -382,6 +435,9 @@ static int run(int argc, char **argv)
 			if (i + 1 < argc && !strcmp(argv[i], "--cache")) {
 				cache = argv[i + 1];
 				i += 2;
+			} else if (i < argc && !strcmp(argv[i], "--cache-verify")) {
+				ctil_cache_verify = 1;
+				i++;
 			} else if (i + 1 < argc && !strcmp(argv[i], "--cache-max")) {
 				cache_max = cache_max_arg(argv[i + 1]);
 				i += 2;
@@ -391,6 +447,7 @@ static int run(int argc, char **argv)
 			} else
 				break;
 		}
+		verify_needs(cache);
 		if (!worker_is_child() && !ctil_opt.profile && run_taken(cache, cache_max, "eval", NULL, "", "", prelude, argc - i, argv + i))
 			return 0;
 		eval_init();
@@ -423,6 +480,9 @@ static int run(int argc, char **argv)
 			if (i + 1 < argc && !strcmp(argv[i], "--cache")) {
 				cache = argv[i + 1];
 				i += 2;
+			} else if (i < argc && !strcmp(argv[i], "--cache-verify")) {
+				ctil_cache_verify = 1;
+				i++;
 			} else if (i + 1 < argc && !strcmp(argv[i], "--cache-max")) {
 				cache_max = cache_max_arg(argv[i + 1]);
 				i += 2;
@@ -453,6 +513,7 @@ static int run(int argc, char **argv)
 			/* the engine lowered is part of the run's key: the same files give another C for another */
 			char mode[96];
 			snprintf(mode, sizeof mode, "emit%s%.80s", engine ? " --engine " : "", engine ? engine : "");
+			verify_needs(cache);
 			if (!worker_is_child() && !ctil_opt.profile && run_taken(cache, cache_max, mode, outp, res, ctil_prefix, prelude, argc - i, argv + i))
 				return 0;
 		}
@@ -505,6 +566,7 @@ int main(int argc, char **argv)
 	expand_rsp(&argc, &argv);
 	if (argc < 2)
 		usage();
+	runcache_command(argc, argv); /* the command again, for a check of a kept run (runcache.c, "cmd" lines) */
 	take_options(&argc, argv);
 	if (argc < 2)
 		usage();

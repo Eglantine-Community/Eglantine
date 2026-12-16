@@ -188,12 +188,19 @@ besides: a setting (`--set`), a file that it opens, loads or probes.
   the run's key: ctil as the input digest has it, `--eval` or `--emit`, the
   resolutes and the prefix, and of each file its bytes and its name after the
   last `/` (the emitted C says `name:line` where a check may fail). The
-  folders of the files are no input. The key also holds the options of
-  ctil's own C that a run's output shows, `--gc-stats` and `--gc-stress`.
+  folders of the files are no input. The key also holds every option of
+  every mode as it was given (`main.c`'s `key_option`), but `--workers`,
+  `--time`, `--profile`, `--profile-us` (their values the output does not
+  show) and `--set` (an input when the Lisp reads it): `--gc-stats`,
+  `--gc-stress`, `--independent` (the C `--emit` writes), `--indep-debug`,
+  `--plan-debug`, and an option added later, until `unkeyed_options` names
+  it.
 * `DIR/<key>.inputs` lists, for each run kept under the key, what that run
   read besides (a line for each: its kind, how it read, its name) and the
-  name of its result. `DIR/<result>.run` is a result: the emitted file, then
-  stdout, then stderr.
+  name of its result, then how the run was started, which is no input: its
+  time, the plan searches it took from their cache, its folder and its
+  arguments (`cmd` lines). `DIR/<result>.run` is a result: the emitted file,
+  then stdout, then stderr.
 * A run whose key has a kept run that read besides what reads the same now
   takes that result: it writes the file, prints both streams, says on stderr
   `ctil: the run cache had this run: <file>`, and evaluates nothing. Any other
@@ -207,6 +214,16 @@ besides: a setting (`--set`), a file that it opens, loads or probes.
 * A run that names a folder of its files in what it gives (a warning's
   `path:line`) is kept for the runs started with the same paths alone:
   another tree runs its own and is kept beside it.
+* `--cache-verify` runs a kept run again: a run whose key has a kept run that
+  reads the same now evaluates all the same, takes no plan search from its
+  cache (`%cache-read` gives NIL, `%cache-write` writes nothing), and holds
+  what it gives to the kept result: the emitted file and stdout byte for
+  byte, and what it read besides line for line. Either one that differs
+  stops ctil (exit 1) with both named, this run's bytes in
+  `DIR/<kept>.differs`: an input of the run is not in its key, a false
+  green. A run with no kept run of its inputs exits 3 before it evaluates
+  anything. It keeps nothing. `tools/ci/cache-verify.py` starts a few kept
+  runs again this way, from their `cmd` lines (`ci_cache_verify`, docs/tests.md).
 * What a run reads that is in neither, and why it cannot change the bytes:
   * `ctil --workers`: the plans are the same with any count (`isel_workers`),
     and what the workers read is noted as what ctil reads.
@@ -376,10 +393,10 @@ build's `ctil_host`, and a given `XSPE_HOST_CTIL`.
 
 ```
 ctil --read FILE...                print every form read
-ctil --eval [--cache DIR [--cache-max MIB]] [-P PRELUDE] FILE...
+ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...
                                    evaluate files after the prelude
-ctil --emit OUT.c [--cache DIR [--cache-max MIB]] [-P PRELUDE] [-R unix,...]
-     [--prefix NAME] [--engine ENGINE] FILE...
+ctil --emit OUT.c [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE]
+     [-R unix,...] [--prefix NAME] [--engine ENGINE] FILE...
                                    evaluate, then lower every function
                                    reachable from the entries to C99;
                                    NAME (default kit) is the C prefix;

@@ -22,6 +22,18 @@
  * Two runs with the same inputs give the same bytes: a result that differs from the one kept under its
  * name (the file, or stdout) is an error that names both.
  *
+ * The options in the key are those main.c's take_options keeps as they were given (ctil_opt.keyed): every option
+ * but the ones whose values the output does not show, so an option added there is in the key by itself. Each
+ * run of a list ends with how it was started, to run it again: "cmd TAB us TAB N" (its microseconds), "cmd TAB
+ * search TAB N" (the plan searches it took from their cache, %CACHE-READ), "cmd TAB cwd TAB PATH" and a "cmd TAB
+ * arg TAB A" line for each argument, @FILEs read (none when one holds a newline). They are no input.
+ *
+ * --cache-verify: a run whose key has a kept run that reads the same now is run again all the same, with no plan
+ * search taken from its cache, and what it gives is held to the kept result: the emitted file and stdout byte
+ * for byte, and what it read besides line for line. Either one that differs is an error that names both (this
+ * run's bytes in <result>.differs): an input the run reads is not in its key. A run with no kept run to hold it
+ * to exits 3 before it evaluates anything. Such a run keeps nothing.
+ *
  * Of the path of a file ctil was started with, only the name after the last '/' or '\' is an input (the
  * emitted C says "name:line" where a check may fail), with its bytes: a tree elsewhere whose files hold the
  * same bytes takes the same result. A run that names a folder of its files in what it gives (a warning's
@@ -40,6 +52,7 @@
 #include "lisp.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +75,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <fcntl.h>
 #include <io.h>
+#include <direct.h>
 #include <process.h>
 #include <sys/stat.h>
 #include <windows.h>
@@ -89,6 +103,8 @@ void runcache_note_load(const char *path, const void *bytes, size_t n, const cha
 }
 void runcache_note(const char *kind, const char *name, const char *state) { (void)kind, (void)name, (void)state; }
 void runcache_wrote(const char *path) { (void)path; }
+void runcache_command(int argc, char **argv) { (void)argc, (void)argv; }
+void runcache_search_hit(const char *path) { (void)path; }
 const char *runcache_notes_path(void) { return NULL; }
 void runcache_attach_notes(const char *path) { (void)path; }
 
@@ -123,6 +139,12 @@ static struct {
 	char **files;           /* the files ctil was started with */
 	int nfiles;
 	char paths_hex[65];     /* the digest of their paths */
+	uint64_t t0;            /* when the run began (ctil_now_us), for its "cmd" lines */
+	char verify_name[65];   /* --cache-verify: the kept result this run is held to */
+	char *verify_notes;     /* ... and its list of what it read besides ("kind TAB state TAB name" lines) */
+	int cmd_argc;           /* the command line (runcache_command), for its "cmd" lines */
+	char **cmd_argv;
+	long searches;          /* the plan searches this run took from their cache */
 } rc;
 
 static void die(const char *fmt, const char *a, const char *b)
@@ -438,6 +460,18 @@ void runcache_note_load(const char *path, const void *bytes, size_t n, const cha
 
 void runcache_wrote(const char *path) { runcache_note("wrote", path, "-"); }
 
+/* a plan search taken from its cache: no input, counted in the run's "cmd" lines (a check of it searches again) */
+void runcache_search_hit(const char *path) { runcache_note("search", path, "-"); }
+
+void runcache_command(int argc, char **argv)
+{
+	rc.cmd_argv = malloc((size_t)argc * sizeof *rc.cmd_argv);
+	if (rc.cmd_argv) {
+		memcpy(rc.cmd_argv, argv, (size_t)argc * sizeof *rc.cmd_argv);
+		rc.cmd_argc = argc;
+	}
+}
+
 const char *runcache_notes_path(void) { return rc.on ? rc.notes_path : NULL; }
 
 void runcache_attach_notes(const char *path)
@@ -540,6 +574,18 @@ static void write_stream(int std_fd, FILE *f, const unsigned char *p, size_t n, 
 	if (h == INVALID_HANDLE_VALUE || write_all_handle(h, p, n) < 0)
 		die("cannot write %s as the run cache's %s has it", what, path);
 #endif
+}
+
+/* whether the cache still has the result NAME (the limit, or a hand, may have removed it since its list) */
+static int result_there(const char *dir, const char *name)
+{
+	char *path = path_of(dir, name, ".run");
+	FILE *f = fopen(path, "rb");
+	free(path);
+	if (!f)
+		return 0;
+	fclose(f);
+	return 1;
 }
 
 /* the kept result NAME, when the cache still has it, as this run's: 1, else 0 */
@@ -896,6 +942,7 @@ int runcache_take(const char *dir, long max_mib, const char *mode, const char *o
 		die("--cache %s: cannot list the folder (%s)", dir,
 		    attr == INVALID_FILE_ATTRIBUTES ? "no such folder" : "not a folder");
 #endif
+	rc.t0 = ctil_now_us();
 	if (!ctil_self_digest(self))
 		die("--cache %s: ctil cannot read its own binary (/proc/self/exe, nor %s): no key for this run", dir,
 		    ctil_argv0 ? ctil_argv0 : "a path it was started by");
@@ -905,14 +952,10 @@ int runcache_take(const char *dir, long max_mib, const char *mode, const char *o
 	add_bytes(&s, mode, strlen(mode));
 	add_bytes(&s, resolutes, strlen(resolutes));
 	add_bytes(&s, prefix, strlen(prefix));
-	/* the options of ctil's own C that a run's output may show (obj.c: each collection printed, collections
-	 * forced); --workers is none, the output is the same with any count. The --set values are keyed by the
-	 * Lisp's reads of them (%SETTING: ctil_note_setting) */
-	{
-		char o[64];
-		snprintf(o, sizeof o, "gc-stats %d gc-stress %ld", ctil_opt.gc_stats, ctil_opt.gc_stress);
-		add_bytes(&s, o, strlen(o));
-	}
+	/* the options a run's output may show, as they were given (main.c's key_option: --gc-stats, --gc-stress,
+	 * --independent, --indep-debug, --plan-debug and any option added later); --workers is none, the output is the
+	 * same with any count. The --set values are keyed by the Lisp's reads of them (%SETTING: ctil_note_setting) */
+	add_bytes(&s, ctil_opt.keyed ? ctil_opt.keyed : "", ctil_opt.keyed ? strlen(ctil_opt.keyed) : 0);
 	rc.loaded = s;
 	ctil_sha_init(&paths);
 	rc.files = malloc((size_t)nfiles * sizeof *rc.files);
@@ -920,6 +963,10 @@ int runcache_take(const char *dir, long max_mib, const char *mode, const char *o
 		die("--cache %s: no memory for the list of the files ctil was started with%s", dir, "");
 	for (i = 0; i < nfiles; i++) {
 		unsigned char *bytes = ctil_read_whole(files[i], &n);
+		if (!bytes && ctil_cache_verify) {
+			say("ctil: --cache-verify: cannot read %s: nothing to verify\n", files[i], "");
+			exit(3);
+		}
 		if (!bytes)
 			return 0; /* the load says what it cannot read: a run that fails, not kept */
 		add_file(&s, files[i], bytes, n);
@@ -957,21 +1004,38 @@ int runcache_take(const char *dir, long max_mib, const char *mode, const char *o
 				char *nl = memchr(stop, '\n', (size_t)(end - stop));
 				stop = nl ? nl + 1 : end;
 			}
+			if (ctil_cache_verify && !rc.verify_name[0]) { /* the lines, before notes_of cuts them */
+				free(rc.verify_notes);
+				rc.verify_notes = malloc((size_t)(stop - p) + 1);
+				if (!rc.verify_notes)
+					die("--cache %s: no memory for the list of %s", dir, name);
+				memcpy(rc.verify_notes, p, (size_t)(stop - p));
+				rc.verify_notes[stop - p] = 0;
+			}
 			if (stop >= end || (count = notes_of(p, stop, &v)) < 0)
 				die("the run cache's %s holds a run's inputs that do not end, or a line that is none of "
 				    "\"kind TAB state TAB name\": remove it%s", inputs, "");
 			for (k = 0; k < count && same; k++) {
+				if (!strcmp(v[k].kind, "cmd"))
+					continue; /* how the run was started: no input */
 				state_now(v[k].kind, v[k].name, state);
 				same = !strcmp(state, v[k].state);
 			}
 			free(v);
-			if (same && take_result(dir, name, mode, out, inputs))
+			if (same && ctil_cache_verify && !rc.verify_name[0] && result_there(dir, name))
+				memcpy(rc.verify_name, name, 65); /* the result this run is held to */
+			else if (same && !ctil_cache_verify && take_result(dir, name, mode, out, inputs))
 				return 1;
 			p = stop + 4;
 		}
 		free(text);
 	}
 	free(inputs);
+	if (ctil_cache_verify && !rc.verify_name[0]) {
+		say("ctil: --cache-verify: %s keeps no run of these inputs that reads as it read then: "
+		    "nothing to verify%s\n", dir, "");
+		exit(3);
+	}
 
 	/* none: this run goes on, noted and copied */
 	rc.notes_path = tmp_of(dir, rc.key_hex, ".notes");
@@ -1045,12 +1109,138 @@ int runcache_take(const char *dir, long max_mib, const char *mode, const char *o
 
 static void unkept(const char *why, const char *a)
 {
+	if (ctil_cache_verify) { /* the kept run was kept: this one would not be */
+		char text[1200];
+		snprintf(text, sizeof text, why, a);
+		close_saved_fds();
+		drop_tmp();
+		rc.on = 0;
+		die("--cache-verify: the run cache keeps %s for these inputs, and this run would not be kept: %s",
+		    rc.verify_name, text);
+	}
 	say("ctil: this run is not kept in the run cache: ", "", "");
 	say(why, a, "");
 	say("\n", "", "");
 	close_saved_fds();
 	drop_tmp();
 	rc.on = 0;
+}
+
+/* how this run was started, as the lines that end its run in the key's list (F): its time, the searches it took
+ * from their cache, the folder and each argument. None when ctil has no command line, or an argument or the
+ * folder holds a newline: a line could not say it */
+static void cmd_lines(FILE *f)
+{
+	char cwd[CTIL_LISP_PATH_MAX];
+	int i;
+#ifdef CTIL_HAVE_FORK
+	if (!getcwd(cwd, sizeof cwd))
+#else
+	if (!_getcwd(cwd, (int)sizeof cwd))
+#endif
+		return;
+	if (!rc.cmd_argv || strchr(cwd, '\n'))
+		return;
+	for (i = 0; i < rc.cmd_argc; i++)
+		if (strchr(rc.cmd_argv[i], '\n'))
+			return;
+	fprintf(f, "cmd\tus\t%llu\ncmd\tsearch\t%ld\ncmd\tcwd\t%s\n", (unsigned long long)(ctil_now_us() - rc.t0),
+		rc.searches, cwd);
+	for (i = 0; i < rc.cmd_argc; i++)
+		fprintf(f, "cmd\targ\t%s\n", rc.cmd_argv[i]);
+}
+
+/* the first line of A that B has not (each a text of whole lines; a "cmd" line of either is none), into OUT with
+ * its tabs as spaces: 1, else 0 */
+static int line_not_in(const char *a, const char *b, char *out, size_t cap)
+{
+	size_t nb = strlen(b);
+	while (*a) {
+		const char *nl = strchr(a, '\n'), *q = b;
+		size_t m = nl ? (size_t)(nl - a) + 1 : strlen(a);
+		int found = !strncmp(a, "cmd\t", 4);
+		while (!found && q && (size_t)(q - b) + m <= nb) {
+			found = !memcmp(q, a, m);
+			q = strchr(q, '\n');
+			q = q ? q + 1 : NULL;
+		}
+		if (!found && m > 1) {
+			snprintf(out, cap, "%.*s", (int)(nl ? m - 1 : m), a);
+			for (; *out; out++)
+				if (*out == '\t')
+					*out = ' ';
+			return 1;
+		}
+		a += m;
+	}
+	return 0;
+}
+
+/* V's N notes (sorted) as the key's list has them: each kind and name once */
+static char *notes_text(const note *v, long n)
+{
+	size_t len = 1;
+	long i;
+	char *t, *p;
+	for (i = 0; i < n; i++)
+		len += strlen(v[i].kind) + strlen(v[i].state) + strlen(v[i].name) + 3;
+	p = t = malloc(len);
+	if (!t)
+		die("--cache %s: no memory for the notes of %s", rc.dir, rc.notes_path);
+	*p = 0;
+	for (i = 0; i < n; i++)
+		if (!i || strcmp(v[i].kind, v[i - 1].kind) || strcmp(v[i].name, v[i - 1].name))
+			p += sprintf(p, "%s\t%s\t%s\n", v[i].kind, v[i].state, v[i].name);
+	return t;
+}
+
+/* --cache-verify: this run (its result NAME: EMITTED, NO bytes of the file, SOUT, NS of stdout; V, N what it
+ * read besides) held to the kept result rc.verify_name. The same: said on stderr. Another: an error that names
+ * the kept result and this run's bytes (<kept>.differs), or an input one read and the other did not */
+static void verify_end(const char *name, const unsigned char *emitted, size_t no, const unsigned char *sout,
+		       size_t ns, const note *v, long n)
+{
+	char *kept = path_of(rc.dir, rc.verify_name, ".run"), line[600], what[700];
+	size_t nk, at, ks, ke;
+	long long ko;
+	unsigned char *k = ctil_read_whole(kept, &nk);
+	close_saved_fds();
+	drop_tmp();
+	rc.on = 0;
+	if (!k) {
+		say("ctil: --cache-verify: %s went while this run ran: nothing to verify\n", kept, "");
+		exit(3);
+	}
+	run_parts(kept, k, nk, &ko, &at, &ks, &ke);
+	if ((ko >= 0) != (rc.out != NULL) || (ko >= 0 && ((size_t)ko != no || memcmp(k + at, emitted, no))) ||
+	    ks != ns || memcmp(k + at + (ko < 0 ? 0 : (size_t)ko), sout, ns)) {
+		char *mine = path_of(rc.dir, rc.verify_name, ".differs");
+		FILE *f = fopen(mine, "wb");
+		if (f) {
+			if (emitted)
+				fwrite(emitted, 1, no, f);
+			fwrite(sout, 1, ns, f);
+			fclose(f);
+		}
+		die("--cache-verify: this run gave other bytes than the run cache keeps for its inputs: %s has the "
+		    "kept result, %s this run's (the emitted file, then stdout); an input of the run is not in its key",
+		    kept, mine);
+	}
+	if (strcmp(name, rc.verify_name)) {
+		char *mine = notes_text(v, n);
+		const char *theirs = rc.verify_notes ? rc.verify_notes : "";
+		if (line_not_in(theirs, mine, line, sizeof line))
+			snprintf(what, sizeof what, "the kept run read \"%s\", this run did not", line);
+		else if (line_not_in(mine, theirs, line, sizeof line))
+			snprintf(what, sizeof what, "this run read \"%s\", the kept run did not", line);
+		else
+			snprintf(what, sizeof what, "the paths of the files ctil was started with");
+		die("--cache-verify: this run gave the bytes of %s but read other inputs: %s; what a run reads must "
+		    "follow from its key", kept, what);
+	}
+	say("ctil: --cache-verify: this run gave the bytes the run cache keeps: %s\n", kept, "");
+	free(k);
+	free(kept);
 }
 
 void runcache_keep(void)
@@ -1060,7 +1250,7 @@ void runcache_keep(void)
 	size_t ntext, no = 0, ns, ne, nold;
 	ctil_sha256 s;
 	note *v = NULL;
-	long count, k;
+	long count, k, j, searches = 0;
 	int fd, copied;
 	if (!rc.on || ctil_pid() != rc.owner)
 		return;
@@ -1096,6 +1286,13 @@ void runcache_keep(void)
 	count = notes_of(text, text + ntext, &v);
 	if (count < 0)
 		die("--cache %s: %s holds a line that is no note", rc.dir, rc.notes_path);
+	for (k = j = 0; k < count; k++) /* the searches taken from their cache: counted, no input */
+		if (!strcmp(v[k].kind, "search"))
+			searches++;
+		else
+			v[j++] = v[k];
+	count = j;
+	rc.searches = searches;
 	qsort(v, (size_t)count, sizeof *v, note_cmp);
 	ctil_sha_init(&s);
 	add_bytes(&s, rc.key, sizeof rc.key);
@@ -1121,6 +1318,15 @@ void runcache_keep(void)
 	}
 	ctil_sha_end(&s, now);
 	ctil_sha_hex(now, name);
+	if (ctil_cache_verify) {
+		verify_end(name, emitted, no, sout, ns, v, count);
+		free(emitted);
+		free(sout);
+		free(serr);
+		free(v);
+		free(text);
+		return;
+	}
 
 	result = path_of(rc.dir, name, ".run");
 	old = ctil_read_whole(result, &nold);
@@ -1194,6 +1400,7 @@ void runcache_keep(void)
 		for (k = 0; k < count; k++)
 			if (!k || strcmp(v[k].kind, v[k - 1].kind) || strcmp(v[k].name, v[k - 1].name))
 				fprintf(f, "%s\t%s\t%s\n", v[k].kind, v[k].state, v[k].name);
+		cmd_lines(f);
 		fputs("end\n", f);
 		if (ferror(f) || fclose(f) != 0 || replace_file(tmp, inputs) != 0) {
 			unlink_file(tmp);

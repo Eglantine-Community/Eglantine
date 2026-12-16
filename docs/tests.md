@@ -12,6 +12,7 @@
 * [Game runs](#game-runs)
 * [Continuous integration](#continuous-integration)
 * [The tests a change reaches](#the-tests-a-change-reaches)
+* [The run cache's check](#the-run-caches-check)
 * [The documentation's check](#the-documentations-check)
 * [The sys/ boundary check](#the-sys-boundary-check)
 
@@ -390,6 +391,27 @@ tests reach none, each changed file that only the tests reading the whole tree r
 reaches no test, with why. `ci_affected_tests` runs it on a
 throwaway project: a git repository with four tests (a fixture's setup, a test that requires it, one whose
 program the build makes), never built, ranges of one and two commits, and its refusals.
+
+## The run cache's check
+
+A test that takes ctil's output from the run cache (docs/ctil.md, "The run cache") passes on a stale result
+when the run reads an input that its key does not hold. `ci_cache_verify` runs `tools/ci/cache-verify.py` on
+the tree's run cache (`XSPE_CTIL_CACHE`): a few runs that the cache keeps start again with this build's ctil
+and `ctil --cache-verify`, which takes nothing from the run cache or the plan-search cache and holds the
+emitted file, stdout and what the run read to the kept run. A run that differs fails the test, named with
+its folder, its command and the two results. The candidates are the runs of this build's ctil first, then the
+lists written last; none that took a plan search from its cache (it would search again), none that took more
+than 5 seconds when it was kept. Three runs, within 30 seconds (`--runs`, `--budget`, `--max-run`). A run of
+another ctil, or one whose file is gone or changed, has nothing to verify and is counted apart.
+
+```sh
+tools/ci/cache-verify.py --ctil build/tools/ctil/ctil --cache ~/.cache/xspe/ctil-cache --runs 10 --budget 120
+```
+
+`ci_cache_verify_selftest` runs the check and `ctil --cache-verify` on a throwaway cache: a run kept and
+verified, the cache the same after; its result changed by hand, found; a false green made by hand (the key's
+list forgets the file the run opens, the file changes, a run takes the stale result), found; a run whose file
+is gone, and a key with no kept run, nothing to verify.
 
 ## The documentation's check
 

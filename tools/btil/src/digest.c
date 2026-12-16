@@ -12,8 +12,9 @@
  *   (%input-digest NAME)   -> the digest as 64 hex digits (an error when ctil cannot read its own
  *                            binary: /proc/self/exe, else the path it was started by)
  *   (%cache-read PATH)     -> the whole file PATH as a string, NIL when there is none; not an input
+ *                            (NIL under ctil --cache-verify, which runs the search again)
  *   (%cache-write PATH STR) -> STR written to PATH through a temporary file renamed over it, so that a
- *                            reader sees the whole file or none; T
+ *                            reader sees the whole file or none; T (nothing written under --cache-verify)
  *
  * What the Lisp reads from the cache is no input of the digest: a search that ran and one that was
  * read back leave the same notes for what comes after.
@@ -599,12 +600,15 @@ DEF(p_cache_read)
 	const char *path = string_arg(A0, &plen, form);
 	unsigned char *p = NULL;
 	L r;
+	if (ctil_cache_verify)
+		return NIL; /* the search runs again, and its result is held to the kept run's */
 	if (!worker_replay_cache_read(&p, &n)) {
 		p = ctil_read_whole(path, &n);
 		worker_record_cache_read(p, n);
 	}
 	if (!p)
 		return NIL;
+	runcache_search_hit(path);
 	r = mk_str((const char *)p, n);
 	free(p);
 	return r;
@@ -617,7 +621,7 @@ DEF(p_cache_write)
 	const char *text = string_arg(A1, &n, form);
 	char *tmp;
 	FILE *f;
-	if (worker_in_replay())
+	if (worker_in_replay() || ctil_cache_verify)
 		return T;
 	tmp = malloc(plen + 32);
 	if (!tmp)
