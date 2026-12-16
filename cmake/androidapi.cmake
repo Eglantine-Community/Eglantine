@@ -229,6 +229,23 @@ function(xspe_android_vulkan ndk api abi incv libv errv)
     set(${errv} "${err}" PARENT_SCOPE)
 endfunction()
 
+# xspe_android_vulkan_refuse(<gpu> <needs vk> <with vk> <api> <include> <library> <why> <err var>): a kit for Android
+# whose GPU host GPU draws through Vulkan (NEEDS_VK: "vk" among its ISAs, src/files.cmake's XSPE_GPU_HAS_VK; WITH_VK:
+# XSPE_WITH_VULKAN) has the NDK's Vulkan or no configure: never the building system's, never a kit without its
+# presenter. ERR is the refusal, naming the API and the library (WHY: xspe_android_vulkan's), else empty. A function
+# of its arguments alone (tests/android/vulkan.cmake).
+function(xspe_android_vulkan_refuse gpu needs_vk with_vk api inc lib why errv)
+    set(err "")
+    if(needs_vk AND with_vk AND (NOT inc OR NOT lib))
+        if(why STREQUAL "")
+            set(why "XSPE_VULKAN_INCLUDE=${inc}, XSPE_VULKAN_LIB=${lib}")
+        endif()
+        string(CONCAT err "XSPE_GPU=${gpu} draws through Vulkan, and a kit for Android API ${api} has no "
+            "libvulkan.so (${why}): -DXSPE_ANDROID_API=24 or more, or a GPU host without Vulkan (-DXSPE_GPU=adreno or sw)")
+    endif()
+    set(${errv} "${err}" PARENT_SCOPE)
+endfunction()
+
 # xspe_android_cpu_flags(<abi> <cpu> <in flags> <out flags var> <err var>): apply XSPE_ANDROID_CPU to an ABI's
 # compiler flags. ARM ABIs take -mcpu=<cpu> (replacing any baseline -march=armv* / -mtune=xscale so the chosen core
 # drives both architecture and tuning); x86 and x86_64 take -march=<cpu> (clang refuses -mcpu= on x86 targets).

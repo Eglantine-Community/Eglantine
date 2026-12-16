@@ -34,6 +34,13 @@ set_tests_properties(android_java_read PROPERTIES LABELS android)
 set(XSPE_TEST_ANDROID_NDKS "" CACHE PATH "a folder holding ndk-r10e, ndk-r14b, ndk-r23c and ndk-r30, for the Android level tests")
 set(XSPE_TEST_ANDROID_LD_LIBRARY_PATH "" CACHE PATH "LD_LIBRARY_PATH for the old NDKs' clang (libncurses.so.5)")
 if(XSPE_TEST_ANDROID_NDKS)
+    # a kit's configure below API 24, where the NDK has no libvulkan: vk refused, the raw hosts and sw with no Vulkan
+    # of the building system's (tests/android/vkconfigure.cmake)
+    add_test(NAME android_vulkan_configure
+        COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DNDK=${XSPE_TEST_ANDROID_NDKS}/ndk-r30
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vkconfigure "-DGEN=${CMAKE_GENERATOR}" -DCC=${CMAKE_C_COMPILER}
+            "-DCPM=${CPM_SOURCE_CACHE}" -P ${CMAKE_CURRENT_LIST_DIR}/vkconfigure.cmake)
+    set_tests_properties(android_vulkan_configure PROPERTIES LABELS android)
     add_test(NAME android_levels
         COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DNDKS=${XSPE_TEST_ANDROID_NDKS}
             -DOUT=${CMAKE_BINARY_DIR}/android-levels -DLDPATH=${XSPE_TEST_ANDROID_LD_LIBRARY_PATH}
