@@ -87,6 +87,7 @@ set(ctil_engine_lisp_satcore
     ${PROJECT_SOURCE_DIR}/src/core/package.lisp
     ${PROJECT_SOURCE_DIR}/src/core/types.lisp
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/par.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/satcore.lisp)
 set(ctil_engine_lisp_fegcore

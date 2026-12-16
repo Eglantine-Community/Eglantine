@@ -65,8 +65,30 @@
 (defconstant +sat-full-clauses+ 3 "+SAT-CLAUSES+")
 (defconstant +sat-full-arena+ 4 "+SAT-ARENA+")
 (defconstant +sat-bad-model+ 5 "the model does not make the goal true: an error of this file")
+(defconstant +sat-full-lane+ 6 "a lane's room (AIG-LANES-CARVE): the question is instance 0's to answer")
+(defconstant +sat-no-lane+ 7 "no such lane, or the graph has more nodes than at the carve")
 
 (defconstant +sat-free+ 2 "the value of a variable that has none")
+
+;;; ---- the instances ------------------------------------------------------------------------
+
+;; One graph, and solvers on it: instance 0, the one AIG-SOLVE and AIG-VALUE use, and lanes
+;; (instances 1 to AIG-LANES-CARVE's count, at most +PAR-WORKERS-MAX+: one for each thread of
+;; ctil's pool), so that a batch of questions on one graph runs on more threads, one solver each.
+;; The store keeps the capacities above, and no other: AIG-LANES-CARVE cuts the lanes' rooms out of
+;; it, from the graph that they solve on and the count of lanes. Instance 0's arrays start at 0
+;; (SATX: each instance's base of each kind of array); a lane's per-node arrays start past
+;; instance 0's model, at the graph's nodes. Between two solves an instance keeps only its model,
+;; so a lane's room is instance 0's dead room, and instance 0's next solve takes it back.
+;;
+;; A lane solves with instance 0's capacities (its learnt clauses reduced at the same points), so
+;; its answer, model and counts are instance 0's, by construction. When its own room is too small
+;; for that, the solve ends with +SAT-FULL-LANE+: the question is to be asked of instance 0. Only
+;; that depends on the room, never an answer. A lane's model holds while the graph has the nodes
+;; of the carve; instance 0's full capacity fails the graph, as it always did, a lane's only the
+;; lane's solve (AIG-FAILED-ON).
+(defconstant +sat-insts+ (+ core::+par-workers-max+ 1) "instance 0 and a lane for each thread of the pool")
+(defconstant +sati-lbds+ (* +sat-insts+ +sat-lbds+) "LBDN of each instance")
 
 ;;; ---- the store ----------------------------------------------------------------------------
 
@@ -76,47 +98,89 @@
   (n) (hcap) (hstamp)
   (f0 +sat-nodes+) (f1 +sat-nodes+)     ; a node's operands; an input's are 0 and 0
   (table +sat-table+) (table-at +sat-table+)      ; node + 1, when TABLE-AT is HSTAMP
+  (lim-cl) (lim-ar)                     ; AIG-LIMIT's room for learnt clauses; 0: the store's
+  ;; each instance's (SATX): a counter in element INST, an array in its region
+  (sfail +sat-insts+)                   ; a lane's cause of failure in its last solve
+  ;; each instance's bases: of the per-node arrays (VAL ... STACK), of TLIM, LEARNT and LSTAMP, of
+  ;; WHEAD and WTAIL, of the clauses, of AR, of the watch cells, of LBDN; a lane's room of nodes,
+  ;; clauses and literals of clauses (0 for instance 0: the store's), the graph's nodes at the carve
+  (bn +sat-insts+) (bv +sat-insts+) (bl +sat-insts+) (bc +sat-insts+) (ba +sat-insts+)
+  (bw +sat-insts+) (bb +sat-insts+) (rn +sat-insts+) (rc +sat-insts+) (ra +sat-insts+)
+  (carved) (carve-n)                    ; the lanes of the carve, and the graph's nodes then
   ;; the last model: a value per node, for the first NVAL nodes
-  (model) (nval) (val +sat-nodes+ (unsigned-byte 8))
-  (conflicts nil (unsigned-byte 64)) (decisions nil (unsigned-byte 64))
-  ;; the solver of one AIG-SOLVE, for its NV variables
-  (nv) (unsat)
-  (as +sat-nodes+ (unsigned-byte 8))    ; 0, 1 or +SAT-FREE+
-  (lev +sat-nodes+) (rsn +sat-nodes+)   ; level; reason clause + 1, or 0
+  (model +sat-insts+) (nval +sat-insts+) (val +sat-nodes+ (unsigned-byte 8))
+  (conflicts +sat-insts+ (unsigned-byte 64)) (decisions +sat-insts+ (unsigned-byte 64))
+  ;; the solver of one solve, for its NV variables
+  (nv +sat-insts+) (unsat +sat-insts+)
+  (as +sat-nodes+ (unsigned-byte 8))   ; 0, 1 or +SAT-FREE+
+  (lev +sat-nodes+) (rsn +sat-nodes+) ; level; reason clause + 1, or 0
   (phase +sat-nodes+ (unsigned-byte 8))
-  (act +sat-nodes+ double-float) (inc nil double-float)
-  (heap +sat-nodes+) (hpos +sat-nodes+) (nheap)   ; HPOS: place in HEAP + 1, or 0
-  (trail +sat-nodes+) (ntrail) (qhead)
-  (tlim +sat-vars1+) (nlev)
+  (act +sat-nodes+ double-float) (inc +sat-insts+ double-float)
+  (heap +sat-nodes+) (hpos +sat-nodes+) (nheap +sat-insts+)   ; HPOS: place in HEAP + 1, or 0
+  (trail +sat-nodes+) (ntrail +sat-insts+) (qhead +sat-insts+)
+  (tlim +sat-vars1+) (nlev +sat-insts+)
   (seen +sat-nodes+ (unsigned-byte 8)) (in +sat-nodes+ (unsigned-byte 8)) (stack +sat-nodes+)
-  (learnt +sat-vars1+) (bt)             ; a clause to add; the level ANALYZE goes back to
+  (learnt +sat-vars1+) (bt +sat-insts+) ; a clause to add; the level ANALYZE goes back to
   ;; clauses: their literals in AR from CST, CLEN of them
-  (ncl) (nar)
+  (ncl +sat-insts+) (nar +sat-insts+)
   (cst +sat-clauses+) (clen +sat-clauses+) (ar +sat-arena+)
   ;; the clause database's reduction: the cone's clauses (NORIG) and literals (NORAR), the learnt
   ;; after them; the capacities of this solve (CAP-CL, CAP-AR) and the use that starts a reduction
   ;; (RED-CL, RED-AR); a learnt clause's LBD; a clause's place after a reduction + 1, or a mark
-  (norig) (norar) (cap-cl) (cap-ar) (red-cl) (red-ar) (reductions)
-  (lim-cl) (lim-ar)                     ; AIG-LIMIT's room for learnt clauses; 0: the store's
-  (lbd +sat-clauses+) (cmap +sat-clauses+) (lbdn +sat-lbds+)
-  (lstamp +sat-vars1+) (lmark)          ; a level is in the clause when LSTAMP is LMARK
+  (norig +sat-insts+) (norar +sat-insts+) (cap-cl +sat-insts+) (cap-ar +sat-insts+)
+  (red-cl +sat-insts+) (red-ar +sat-insts+) (reductions +sat-insts+)
+  (lbd +sat-clauses+) (cmap +sat-clauses+) (lbdn +sati-lbds+)
+  (lstamp +sat-vars1+)                  ; 1: a level SATK-LBD has met in the clause
   ;; the watch lists: per literal, the clauses that watch its negation
-  (whead +sat-lits+) (wtail +sat-lits+) (wnext)
+  (whead +sat-lits+) (wtail +sat-lits+) (wnext +sat-insts+)
   (wclause +sat-cells+) (wlink +sat-cells+)
   ;; AIG-CONE-HASH's walk (prove.lisp's memo): a node's number in it, 0 when not met; the nodes in the
   ;; walk's order, from 1; how many
   (kid +sat-nodes+) (kord +sat-nodes+) (ksize))
 
 (defmacro satg (slot &optional (index nil index-p))
-  "the store's counter SLOT, or element INDEX of its array SLOT"
+  "the store's counter SLOT, or element INDEX of its array SLOT: the graph's"
   (let ((reader (intern (format nil "SATG-~A" slot) :isel)))
     (if index-p `(aref (,reader *satg*) ,index) `(,reader *satg*))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *sat-inst-bases*
+    '((val . bn) (as . bn) (lev . bn) (rsn . bn) (phase . bn) (act . bn) (heap . bn) (hpos . bn)
+      (trail . bn) (seen . bn) (in . bn) (stack . bn) (tlim . bv) (learnt . bv) (lstamp . bv)
+      (whead . bl) (wtail . bl) (cst . bc) (clen . bc) (lbd . bc) (cmap . bc) (ar . ba)
+      (wclause . bw) (wlink . bw) (lbdn . bb))
+    "the base of each array of an instance"))
+
+(defmacro satx (inst slot &optional (index nil index-p))
+  "the counter SLOT of instance INST, or element INDEX of its array SLOT (from INST's base)"
+  (let ((reader (intern (format nil "SATG-~A" slot) :isel)))
+    (if index-p
+        (let ((base (or (cdr (assoc slot *sat-inst-bases* :test #'string=))
+                        (error "SATX: ~S is not an array of an instance" slot))))
+          `(aref (,reader *satg*) (+ (satg ,base ,inst) ,index)))
+        `(aref (,reader *satg*) ,inst))))
 
 (defun satk-fail (why)
   "the graph cannot go on, because of WHY; the first cause is kept"
   (declare (type u32 why))
   (when (= (satg failed) 0) (setf (satg failed) why))
   0)
+
+(defun satk-sfail (si why)
+  "the solve of instance SI cannot go on, because of WHY: instance 0's fails the graph, a lane's itself"
+  (declare (type u32 si why))
+  (if (= si 0)
+      (satk-fail why)
+      (progn (when (= (satx si sfail) 0) (setf (satx si sfail) why)) 0)))
+
+(defun satk-bad (si)
+  "0, or why the solve of instance SI cannot go on"
+  (declare (type u32 si))
+  (if (= si 0) (satg failed) (satx si sfail)))
+
+(defun satk-room-nodes (si) (declare (type u32 si)) (if (= si 0) +sat-nodes+ (satg rn si)))
+(defun satk-room-clauses (si) (declare (type u32 si)) (if (= si 0) +sat-clauses+ (satg rc si)))
+(defun satk-room-arena (si) (declare (type u32 si)) (if (= si 0) +sat-arena+ (satg ra si)))
 
 (defun satk-lit-ok (l)
   "1 when L is a literal of a node of the graph, else 0 (the graph then fails)"
@@ -136,8 +200,9 @@
   0)
 
 (defun satk-reset ()
-  (setf (satg started) 1 (satg failed) 0 (satg n) 1 (satg hcap) 4096 (satg model) 0 (satg nval) 0
-        (satg f0 0) 0 (satg f1 0) 0)
+  (setf (satg started) 1 (satg failed) 0 (satg n) 1 (satg hcap) 4096 (satg f0 0) 0 (satg f1 0) 0)
+  ;; every instance's model was of the graph before
+  (dotimes (u +sat-insts+) (setf (satx u model) 0 (satx u nval) 0))
   (satk-new-stamp))
 
 (defun satk-node-new (a b)
@@ -216,334 +281,341 @@
              (declare (type u32 p))
              (satk-or p (satk-and (logxor s 1) y))))))
 
-(defun satk-eval (l)
+(defun satk-eval (si l)
   "L's value in the model"
-  (declare (type u32 l))
-  (logxor (satg val (ash l -1)) (logand l 1)))
+  (declare (type u32 si l))
+  (logxor (satx si val (ash l -1)) (logand l 1)))
 
-(defun satk-model-to (end)
+(defun satk-model-to (si end)
   "the model over nodes NVAL to END - 1: an input's value from the solver (0 past it), a gate's
    from its operands (a node's operands come before it)"
-  (declare (type u32 end))
-  (loop for i from (satg nval) below end
-        do (setf (satg val i)
+  (declare (type u32 si end))
+  (loop for i from (satx si nval) below end
+        do (setf (satx si val i)
                  (cond ((= i 0) 0)
                        ((and (= (satg f0 i) 0) (= (satg f1 i) 0))
-                        (if (and (< i (satg nv)) (= (satg as i) 1)) 1 0))
-                       (t (logand (satk-eval (satg f0 i)) (satk-eval (satg f1 i)))))))
-  (setf (satg nval) end)
+                        (if (and (< i (satx si nv)) (= (satx si as i) 1)) 1 0))
+                       (t (logand (satk-eval si (satg f0 i)) (satk-eval si (satg f1 i)))))))
+  (setf (satx si nval) end)
   0)
 
 ;;; ---- the solver ---------------------------------------------------------------------------
 
-(defun satk-lval (l)
+(defun satk-lval (si l)
   "0 or 1, L's value; +SAT-FREE+ when its variable has none"
-  (declare (type u32 l))
-  (let ((a (satg as (ash l -1))))
+  (declare (type u32 si l))
+  (let ((a (satx si as (ash l -1))))
     (declare (type u32 a))
     (if (= a +sat-free+) a (logxor a (logand l 1)))))
 
-(defun satk-append (l cell)
+(defun satk-append (si l cell)
   "CELL at the end of literal L's watch list"
-  (declare (type u32 l cell))
-  (setf (satg wlink cell) 0)
-  (if (= (satg wtail l) 0)
-      (setf (satg whead l) cell)
-      (setf (satg wlink (satg wtail l)) cell))
-  (setf (satg wtail l) cell)
+  (declare (type u32 si l cell))
+  (setf (satx si wlink cell) 0)
+  (if (= (satx si wtail l) 0)
+      (setf (satx si whead l) cell)
+      (setf (satx si wlink (satx si wtail l)) cell))
+  (setf (satx si wtail l) cell)
   0)
 
-(defun satk-watch (l c)
+(defun satk-watch (si l c)
   "clause C on literal L's watch list"
-  (declare (type u32 l c))
-  (let ((cell (satg wnext)))
+  (declare (type u32 si l c))
+  (let ((cell (satx si wnext)))
     (declare (type u32 cell))
-    (setf (satg wnext) (+ cell 1) (satg wclause cell) c)
-    (satk-append l cell)))
+    (setf (satx si wnext) (+ cell 1) (satx si wclause cell) c)
+    (satk-append si l cell)))
 
-(defun satk-act-less (u v)
+(defun satk-act-less (si u v)
   "T when variable U has less activity than V"
-  (declare (type u32 u v))
-  (< (satg act u) (satg act v)))
+  (declare (type u32 si u v))
+  (< (satx si act u) (satx si act v)))
 
-(defun satk-hup (i)
-  (declare (type u32 i))
-  (let ((v (satg heap i)))
+(defun satk-hup (si i)
+  (declare (type u32 si i))
+  (let ((v (satx si heap i)))
     (declare (type u32 v))
-    (loop while (and (> i 0) (satk-act-less (satg heap (ash (- i 1) -1)) v))
+    (loop while (and (> i 0) (satk-act-less si (satx si heap (ash (- i 1) -1)) v))
           do (let ((up (ash (- i 1) -1)))
                (declare (type u32 up))
-               (setf (satg heap i) (satg heap up) (satg hpos (satg heap i)) (+ i 1))
+               (setf (satx si heap i) (satx si heap up) (satx si hpos (satx si heap i)) (+ i 1))
                (setq i up)))
-    (setf (satg heap i) v (satg hpos v) (+ i 1))
+    (setf (satx si heap i) v (satx si hpos v) (+ i 1))
     0))
 
-(defun satk-hdown (i)
-  (declare (type u32 i))
-  (let ((v (satg heap i)) (more t))
+(defun satk-hdown (si i)
+  (declare (type u32 si i))
+  (let ((v (satx si heap i)) (more t))
     (declare (type u32 v))
     (loop while more
           do (let ((c (+ (* 2 i) 1)))
                (declare (type u32 c))
-               (if (>= c (satg nheap))
+               (if (>= c (satx si nheap))
                    (setq more nil)
                    (progn
-                     (when (and (< (+ c 1) (satg nheap))
-                                (satk-act-less (satg heap c) (satg heap (+ c 1))))
+                     (when (and (< (+ c 1) (satx si nheap))
+                                (satk-act-less si (satx si heap c) (satx si heap (+ c 1))))
                        (setq c (+ c 1)))
-                     (if (not (satk-act-less v (satg heap c)))
+                     (if (not (satk-act-less si v (satx si heap c)))
                          (setq more nil)
                          (progn
-                           (setf (satg heap i) (satg heap c) (satg hpos (satg heap i)) (+ i 1))
+                           (setf (satx si heap i) (satx si heap c) (satx si hpos (satx si heap i)) (+ i 1))
                            (setq i c)))))))
-    (setf (satg heap i) v (satg hpos v) (+ i 1))
+    (setf (satx si heap i) v (satx si hpos v) (+ i 1))
     0))
 
-(defun satk-hpush (v)
-  (declare (type u32 v))
-  (when (= (satg hpos v) 0)
-    (setf (satg heap (satg nheap)) v (satg nheap) (+ (satg nheap) 1) (satg hpos v) (satg nheap))
-    (satk-hup (- (satg nheap) 1)))
+(defun satk-hpush (si v)
+  (declare (type u32 si v))
+  (when (= (satx si hpos v) 0)
+    (setf (satx si heap (satx si nheap)) v (satx si nheap) (+ (satx si nheap) 1) (satx si hpos v) (satx si nheap))
+    (satk-hup si (- (satx si nheap) 1)))
   0)
 
-(defun satk-hpop ()
-  (let ((v (satg heap 0)))
+(defun satk-hpop (si)
+  (declare (type u32 si))
+  (let ((v (satx si heap 0)))
     (declare (type u32 v))
-    (setf (satg hpos v) 0 (satg nheap) (- (satg nheap) 1))
-    (when (> (satg nheap) 0)
-      (setf (satg heap 0) (satg heap (satg nheap)) (satg hpos (satg heap 0)) 1)
-      (satk-hdown 0))
+    (setf (satx si hpos v) 0 (satx si nheap) (- (satx si nheap) 1))
+    (when (> (satx si nheap) 0)
+      (setf (satx si heap 0) (satx si heap (satx si nheap)) (satx si hpos (satx si heap 0)) 1)
+      (satk-hdown si 0))
     v))
 
-(defun satk-bump (v)
-  (declare (type u32 v))
-  (setf (satg act v) (+ (satg act v) (satg inc)))
-  (when (> (satg act v) 1d100)
-    (dotimes (i (satg nv)) (setf (satg act i) (* (satg act i) 1d-100)))
-    (setf (satg inc) (* (satg inc) 1d-100)))
-  (when (/= (satg hpos v) 0) (satk-hup (- (satg hpos v) 1)))
+(defun satk-bump (si v)
+  (declare (type u32 si v))
+  (setf (satx si act v) (+ (satx si act v) (satx si inc)))
+  (when (> (satx si act v) 1d100)
+    (dotimes (i (satx si nv)) (setf (satx si act i) (* (satx si act i) 1d-100)))
+    (setf (satx si inc) (* (satx si inc) 1d-100)))
+  (when (/= (satx si hpos v) 0) (satk-hup si (- (satx si hpos v) 1)))
   0)
 
-(defun satk-assign (l reason)
+(defun satk-assign (si l reason)
   "literal L true at the level of now, because of clause REASON - 1 (0: a decision or a unit)"
-  (declare (type u32 l reason))
+  (declare (type u32 si l reason))
   (let ((v (ash l -1)))
     (declare (type u32 v))
-    (setf (satg as v) (logxor 1 (logand l 1)) (satg lev v) (satg nlev) (satg rsn v) reason
-          (satg trail (satg ntrail)) l (satg ntrail) (+ (satg ntrail) 1))
+    (setf (satx si as v) (logxor 1 (logand l 1)) (satx si lev v) (satx si nlev) (satx si rsn v) reason
+          (satx si trail (satx si ntrail)) l (satx si ntrail) (+ (satx si ntrail) 1))
     0))
 
-(defun satk-clause (n)
+(defun satk-clause (si n)
   "the clause of the first N literals of LEARNT; one of one literal is assigned, not kept"
-  (declare (type u32 n))
-  (when (= (satg unsat) 0)
+  (declare (type u32 si n))
+  (when (= (satx si unsat) 0)
     (if (= n 1)
-        (let ((x (satk-lval (satg learnt 0))))
+        (let ((x (satk-lval si (satx si learnt 0))))
           (declare (type u32 x))
-          (cond ((= x 0) (setf (satg unsat) 1))
-                ((= x +sat-free+) (satk-assign (satg learnt 0) 0))))
-        (cond ((>= (satg ncl) (satg cap-cl)) (satk-fail +sat-full-clauses+))
-              ((> (+ (satg nar) n) (satg cap-ar)) (satk-fail +sat-full-arena+))
-              (t (let ((c (satg ncl)) (at (satg nar)))
+          (cond ((= x 0) (setf (satx si unsat) 1))
+                ((= x +sat-free+) (satk-assign si (satx si learnt 0) 0))))
+        (cond ((>= (satx si ncl) (satx si cap-cl)) (satk-sfail si +sat-full-clauses+))
+              ((> (+ (satx si nar) n) (satx si cap-ar)) (satk-sfail si +sat-full-arena+))
+              ;; a lane's own room, past which instance 0 would still go on
+              ((and (/= si 0) (or (>= (satx si ncl) (satg rc si)) (> (+ (satx si nar) n) (satg ra si))))
+               (satk-sfail si +sat-full-lane+))
+              (t (let ((c (satx si ncl)) (at (satx si nar)))
                    (declare (type u32 c at))
-                   (setf (satg cst c) at (satg clen c) n)
-                   (dotimes (k n) (setf (satg ar (+ at k)) (satg learnt k)))
-                   (setf (satg nar) (+ at n) (satg ncl) (+ c 1))
-                   (satk-watch (logxor (satg learnt 0) 1) c)
-                   (satk-watch (logxor (satg learnt 1) 1) c))))))
+                   (setf (satx si cst c) at (satx si clen c) n)
+                   (dotimes (k n) (setf (satx si ar (+ at k)) (satx si learnt k)))
+                   (setf (satx si nar) (+ at n) (satx si ncl) (+ c 1))
+                   (satk-watch si (logxor (satx si learnt 0) 1) c)
+                   (satk-watch si (logxor (satx si learnt 1) 1) c))))))
   0)
 
-(defun satk-clause-of (a b c n)
+(defun satk-clause-of (si a b c n)
   "the clause of literals A, B and C, the first N of them"
-  (declare (type u32 a b c n))
-  (setf (satg learnt 0) a (satg learnt 1) b (satg learnt 2) c)
-  (satk-clause n))
+  (declare (type u32 si a b c n))
+  (setf (satx si learnt 0) a (satx si learnt 1) b (satx si learnt 2) c)
+  (satk-clause si n))
 
-(defun satk-propagate ()
+(defun satk-propagate (si)
   "the literals the clauses imply, from QHEAD on: -> a clause they make false + 1, or 0"
+  (declare (type u32 si))
   (block propagate
-    (loop while (< (satg qhead) (satg ntrail))
-          do (let* ((p (satg trail (satg qhead))) (fl (logxor p 1)) (prev 0) (cell (satg whead p)))
+    (loop while (< (satx si qhead) (satx si ntrail))
+          do (let* ((p (satx si trail (satx si qhead))) (fl (logxor p 1)) (prev 0) (cell (satx si whead p)))
                (declare (type u32 p fl prev cell))
-               (setf (satg qhead) (+ (satg qhead) 1))
+               (setf (satx si qhead) (+ (satx si qhead) 1))
                (loop while (/= cell 0)
-                     do (let* ((next (satg wlink cell)) (c (satg wclause cell))
-                               (at (satg cst c)) (len (satg clen c)) (moved nil))
+                     do (let* ((next (satx si wlink cell)) (c (satx si wclause cell))
+                               (at (satx si cst c)) (len (satx si clen c)) (moved nil))
                           (declare (type u32 next c at len))
-                          (when (= (satg ar at) fl)
-                            (setf (satg ar at) (satg ar (+ at 1)) (satg ar (+ at 1)) fl))
-                          (if (= (satk-lval (satg ar at)) 1)
+                          (when (= (satx si ar at) fl)
+                            (setf (satx si ar at) (satx si ar (+ at 1)) (satx si ar (+ at 1)) fl))
+                          (if (= (satk-lval si (satx si ar at)) 1)
                               (setq prev cell)
                               (let ((k 2))
                                 (declare (type u32 k))
                                 (loop while (and (< k len) (not moved))
-                                      do (if (/= (satk-lval (satg ar (+ at k))) 0)
+                                      do (if (/= (satk-lval si (satx si ar (+ at k))) 0)
                                              (progn
                                                ;; the clause watches literal K now: the cell leaves P's
                                                ;; list for the end of that literal's
-                                               (setf (satg ar (+ at 1)) (satg ar (+ at k)) (satg ar (+ at k)) fl)
+                                               (setf (satx si ar (+ at 1)) (satx si ar (+ at k)) (satx si ar (+ at k)) fl)
                                                (if (= prev 0)
-                                                   (setf (satg whead p) next)
-                                                   (setf (satg wlink prev) next))
-                                               (when (= (satg wtail p) cell) (setf (satg wtail p) prev))
-                                               (satk-append (logxor (satg ar (+ at 1)) 1) cell)
+                                                   (setf (satx si whead p) next)
+                                                   (setf (satx si wlink prev) next))
+                                               (when (= (satx si wtail p) cell) (setf (satx si wtail p) prev))
+                                               (satk-append si (logxor (satx si ar (+ at 1)) 1) cell)
                                                (setq moved t))
                                              (setq k (+ k 1))))
                                 (unless moved
                                   (setq prev cell)
-                                  (if (= (satk-lval (satg ar at)) 0)
+                                  (if (= (satk-lval si (satx si ar at)) 0)
                                       (return-from propagate (+ c 1))
-                                      (satk-assign (satg ar at) (+ c 1))))))
+                                      (satk-assign si (satx si ar at) (+ c 1))))))
                           (setq cell next)))))
     0))
 
-(defun satk-backtrack (lev)
+(defun satk-backtrack (si lev)
   "undo the levels above LEV"
-  (declare (type u32 lev))
-  (when (> (satg nlev) lev)
-    (loop while (> (satg ntrail) (satg tlim lev))
-          do (let* ((l (satg trail (- (satg ntrail) 1))) (v (ash l -1)))
+  (declare (type u32 si lev))
+  (when (> (satx si nlev) lev)
+    (loop while (> (satx si ntrail) (satx si tlim lev))
+          do (let* ((l (satx si trail (- (satx si ntrail) 1))) (v (ash l -1)))
                (declare (type u32 l v))
-               (setf (satg ntrail) (- (satg ntrail) 1)
-                     (satg phase v) (satg as v) (satg as v) +sat-free+)
-               (satk-hpush v)))
-    (setf (satg qhead) (satg ntrail) (satg nlev) lev))
+               (setf (satx si ntrail) (- (satx si ntrail) 1)
+                     (satx si phase v) (satx si as v) (satx si as v) +sat-free+)
+               (satk-hpush si v)))
+    (setf (satx si qhead) (satx si ntrail) (satx si nlev) lev))
   0)
 
-(defun satk-analyze (confl)
+(defun satk-analyze (si confl)
   "first-UIP learning from clause CONFL: the learnt clause in LEARNT, its asserting literal first
    and a literal of the level to go back to (BT) second -> its length"
-  (declare (type u32 confl))
-  (let ((path 0) (n 1) (idx (- (satg ntrail) 1)) (p 0) (first t) (c confl) (more t))
+  (declare (type u32 si confl))
+  (let ((path 0) (n 1) (idx (- (satx si ntrail) 1)) (p 0) (first t) (c confl) (more t))
     (declare (type u32 path n p c) (type (signed-byte 64) idx))
     (loop while more
-          do (let ((at (satg cst c)) (len (satg clen c)))
+          do (let ((at (satx si cst c)) (len (satx si clen c)))
                (declare (type u32 at len))
                (loop for k from (if first 0 1) below len
-                     do (let* ((l (satg ar (+ at k))) (v (ash l -1)))
+                     do (let* ((l (satx si ar (+ at k))) (v (ash l -1)))
                           (declare (type u32 l v))
-                          (unless (or (= (satg seen v) 1) (= (satg lev v) 0))
-                            (setf (satg seen v) 1)
-                            (satk-bump v)
-                            (if (>= (satg lev v) (satg nlev))
+                          (unless (or (= (satx si seen v) 1) (= (satx si lev v) 0))
+                            (setf (satx si seen v) 1)
+                            (satk-bump si v)
+                            (if (>= (satx si lev v) (satx si nlev))
                                 (setq path (+ path 1))
-                                (setf (satg learnt n) l n (+ n 1))))))
-               (loop while (= (satg seen (ash (satg trail idx) -1)) 0) do (setq idx (- idx 1)))
-               (setq p (satg trail idx) idx (- idx 1) first nil path (- path 1))
-               (let ((r (satg rsn (ash p -1))))
+                                (setf (satx si learnt n) l n (+ n 1))))))
+               (loop while (= (satx si seen (ash (satx si trail idx) -1)) 0) do (setq idx (- idx 1)))
+               (setq p (satx si trail idx) idx (- idx 1) first nil path (- path 1))
+               (let ((r (satx si rsn (ash p -1))))
                  (declare (type u32 r))
-                 (setf (satg seen (ash p -1)) 0)
+                 (setf (satx si seen (ash p -1)) 0)
                  (if (= path 0)
                      (setq more nil)
                      (when (/= r 0)
                        ;; P first in its reason, which the next turn reads from its second literal on
                        (setq c (- r 1))
-                       (let ((rat (satg cst c)))
+                       (let ((rat (satx si cst c)))
                          (declare (type u32 rat))
-                         (when (/= (satg ar rat) p)
+                         (when (/= (satx si ar rat) p)
                            (block find
-                             (loop for k from 1 below (satg clen c)
-                                   do (when (= (satg ar (+ rat k)) p)
-                                        (setf (satg ar (+ rat k)) (satg ar rat) (satg ar rat) p)
+                             (loop for k from 1 below (satx si clen c)
+                                   do (when (= (satx si ar (+ rat k)) p)
+                                        (setf (satx si ar (+ rat k)) (satx si ar rat) (satx si ar rat) p)
                                         (return-from find 0)))))))))))
-    (setf (satg learnt 0) (logxor p 1) (satg bt) 0)
+    (setf (satx si learnt 0) (logxor p 1) (satx si bt) 0)
     (loop for k from 1 below n
-          do (let ((v (ash (satg learnt k) -1)))
+          do (let ((v (ash (satx si learnt k) -1)))
                (declare (type u32 v))
-               (setf (satg seen v) 0)
-               (when (> (satg lev v) (satg bt))
-                 (let ((x (satg learnt 1)))
+               (setf (satx si seen v) 0)
+               (when (> (satx si lev v) (satx si bt))
+                 (let ((x (satx si learnt 1)))
                    (declare (type u32 x))
-                   (setf (satg bt) (satg lev v) (satg learnt 1) (satg learnt k) (satg learnt k) x)))))
+                   (setf (satx si bt) (satx si lev v) (satx si learnt 1) (satx si learnt k) (satx si learnt k) x)))))
     n))
 
-(defun satk-lbd (n)
-  "the LBD of the first N literals of LEARNT: the number of their levels [GLUCOSE09]"
-  (declare (type u32 n))
-  (when (= (satg lmark) #xFFFFFFFF)
-    (dotimes (i +sat-vars1+) (setf (satg lstamp i) 0))
-    (setf (satg lmark) 0))
-  (setf (satg lmark) (+ (satg lmark) 1))
+(defun satk-lbd (si n)
+  "the LBD of the first N literals of LEARNT: the number of their levels [GLUCOSE09]. Each level
+   is marked once in LSTAMP and the marks are taken off again, so that LSTAMP is all 0 between two
+   calls, whichever instance used that memory before"
+  (declare (type u32 si n))
   (let ((g 0))
     (declare (type u32 g))
     (dotimes (k n)
-      (let ((lv (satg lev (ash (satg learnt k) -1))))
+      (let ((lv (satx si lev (ash (satx si learnt k) -1))))
         (declare (type u32 lv))
-        (when (/= (satg lstamp lv) (satg lmark))
-          (setf (satg lstamp lv) (satg lmark) g (+ g 1)))))
+        (when (= (satx si lstamp lv) 0)
+          (setf (satx si lstamp lv) 1 g (+ g 1)))))
+    (dotimes (k n)
+      (setf (satx si lstamp (satx si lev (ash (satx si learnt k) -1))) 0))
     g))
 
-(defun satk-red-limits ()
+(defun satk-red-limits (si)
   "the use of clauses and literals that starts the next reduction: 15/16 of the room the cone leaves
    for learnt clauses, or half way from the use of now to the capacity when that is less"
-  (let ((cl (- (satg cap-cl) (ash (- (satg cap-cl) (satg norig)) -4)))
-        (ar (- (satg cap-ar) (ash (- (satg cap-ar) (satg norar)) -4))))
+  (declare (type u32 si))
+  (let ((cl (- (satx si cap-cl) (ash (- (satx si cap-cl) (satx si norig)) -4)))
+        (ar (- (satx si cap-ar) (ash (- (satx si cap-ar) (satx si norar)) -4))))
     (declare (type u32 cl ar))
-    (setf (satg red-cl) (min cl (+ (satg ncl) (ash (- (satg cap-cl) (satg ncl)) -1)))
-          (satg red-ar) (min ar (+ (satg nar) (ash (- (satg cap-ar) (satg nar)) -1))))
+    (setf (satx si red-cl) (min cl (+ (satx si ncl) (ash (- (satx si cap-cl) (satx si ncl)) -1)))
+          (satx si red-ar) (min ar (+ (satx si nar) (ash (- (satx si cap-ar) (satx si nar)) -1))))
     0))
 
-(defun satk-reduce ()
+(defun satk-reduce (si)
   "delete about half of the learnt clauses that can go (not the reasons of the trail; not the
    binary ones and those of LBD 2 or less, unless they fill half of the room), the highest LBDs
    first and, in the class of the cut, the oldest first; then compact the arena, move the reasons
    of the trail to the clauses' new places and make the watch lists again"
-  (let ((lo (satg norig)) (hi (satg ncl)) (cand 0) (left 0) (b 0) (w 0) (wat (satg norar))
+  (declare (type u32 si))
+  (let ((lo (satx si norig)) (hi (satx si ncl)) (cand 0) (left 0) (b 0) (w 0) (wat (satx si norar))
         (kcl 0) (kar 0) (keep 1))
     (declare (type u32 lo hi cand left w wat kcl kar keep) (type (signed-byte 64) b))
     ;; the binary clauses and those of LBD 2 or less stay, unless they alone fill half of the room
     (loop for c from lo below hi
-          do (when (or (<= (satg clen c) 2) (<= (satg lbd c) 2))
-               (setq kcl (+ kcl 1) kar (+ kar (satg clen c)))))
-    (when (or (> kcl (ash (- (satg cap-cl) lo) -1)) (> kar (ash (- (satg cap-ar) wat) -1)))
+          do (when (or (<= (satx si clen c) 2) (<= (satx si lbd c) 2))
+               (setq kcl (+ kcl 1) kar (+ kar (satx si clen c)))))
+    (when (or (> kcl (ash (- (satx si cap-cl) lo) -1)) (> kar (ash (- (satx si cap-ar) wat) -1)))
       (setq keep 0))
     ;; CMAP: 0 a clause that can go, 1 one that stays, 2 one that goes
     (loop for c from lo below hi
-          do (setf (satg cmap c) (if (and (= keep 1) (or (<= (satg clen c) 2) (<= (satg lbd c) 2))) 1 0)))
-    (dotimes (i (satg ntrail))
-      (let ((r (satg rsn (ash (satg trail i) -1))))
+          do (setf (satx si cmap c) (if (and (= keep 1) (or (<= (satx si clen c) 2) (<= (satx si lbd c) 2))) 1 0)))
+    (dotimes (i (satx si ntrail))
+      (let ((r (satx si rsn (ash (satx si trail i) -1))))
         (declare (type u32 r))
-        (when (> r lo) (setf (satg cmap (- r 1)) 1))))
-    (dotimes (i +sat-lbds+) (setf (satg lbdn i) 0))
+        (when (> r lo) (setf (satx si cmap (- r 1)) 1))))
+    (dotimes (i +sat-lbds+) (setf (satx si lbdn i) 0))
     (loop for c from lo below hi
-          do (when (= (satg cmap c) 0)
-               (let ((g (min (satg lbd c) (- +sat-lbds+ 1))))
+          do (when (= (satx si cmap c) 0)
+               (let ((g (min (satx si lbd c) (- +sat-lbds+ 1))))
                  (declare (type u32 g))
-                 (setf (satg lbdn g) (+ (satg lbdn g) 1)))
+                 (setf (satx si lbdn g) (+ (satx si lbdn g) 1)))
                (setq cand (+ cand 1))))
     ;; the cut: the classes above B go; LEFT clauses of class B go too
     (setq left (ash cand -1) b (- +sat-lbds+ 1))
-    (loop while (and (> left 0) (>= b 0) (<= (satg lbdn b) left))
-          do (setq left (- left (satg lbdn b)) b (- b 1)))
+    (loop while (and (> left 0) (>= b 0) (<= (satx si lbdn b) left))
+          do (setq left (- left (satx si lbdn b)) b (- b 1)))
     (loop for c from lo below hi
-          do (when (= (satg cmap c) 0)
-               (let ((g (min (satg lbd c) (- +sat-lbds+ 1))))
+          do (when (= (satx si cmap c) 0)
+               (let ((g (min (satx si lbd c) (- +sat-lbds+ 1))))
                  (declare (type u32 g))
-                 (cond ((> g b) (setf (satg cmap c) 2))
-                       ((and (= g b) (> left 0)) (setf (satg cmap c) 2) (setq left (- left 1)))))))
+                 (cond ((> g b) (setf (satx si cmap c) 2))
+                       ((and (= g b) (> left 0)) (setf (satx si cmap c) 2) (setq left (- left 1)))))))
     ;; the clauses that stay, in their order, to the front: a clause never moves up
     (setq w lo)
     (loop for c from lo below hi
-          do (when (/= (satg cmap c) 2)
-               (let ((at (satg cst c)) (len (satg clen c)))
+          do (when (/= (satx si cmap c) 2)
+               (let ((at (satx si cst c)) (len (satx si clen c)))
                  (declare (type u32 at len))
-                 (dotimes (k len) (setf (satg ar (+ wat k)) (satg ar (+ at k))))
-                 (setf (satg cst w) wat (satg clen w) len (satg lbd w) (satg lbd c) (satg cmap c) (+ w 1))
+                 (dotimes (k len) (setf (satx si ar (+ wat k)) (satx si ar (+ at k))))
+                 (setf (satx si cst w) wat (satx si clen w) len (satx si lbd w) (satx si lbd c) (satx si cmap c) (+ w 1))
                  (setq wat (+ wat len) w (+ w 1)))))
-    (setf (satg ncl) w (satg nar) wat (satg reductions) (+ (satg reductions) 1))
-    (dotimes (i (satg ntrail))
-      (let* ((v (ash (satg trail i) -1)) (r (satg rsn v)))
+    (setf (satx si ncl) w (satx si nar) wat (satx si reductions) (+ (satx si reductions) 1))
+    (dotimes (i (satx si ntrail))
+      (let* ((v (ash (satx si trail i) -1)) (r (satx si rsn v)))
         (declare (type u32 v r))
-        (when (> r lo) (setf (satg rsn v) (satg cmap (- r 1))))))
+        (when (> r lo) (setf (satx si rsn v) (satx si cmap (- r 1))))))
     ;; the watch lists again: each clause watches its first two literals, as before
-    (dotimes (l (* 2 (satg nv))) (setf (satg whead l) 0 (satg wtail l) 0))
-    (setf (satg wnext) 1)
+    (dotimes (l (* 2 (satx si nv))) (setf (satx si whead l) 0 (satx si wtail l) 0))
+    (setf (satx si wnext) 1)
     (dotimes (c w)
-      (let ((at (satg cst c)))
+      (let ((at (satx si cst c)))
         (declare (type u32 at))
-        (satk-watch (logxor (satg ar at) 1) c)
-        (satk-watch (logxor (satg ar (+ at 1)) 1) c)))
-    (satk-red-limits)))
+        (satk-watch si (logxor (satx si ar at) 1) c)
+        (satk-watch si (logxor (satx si ar (+ at 1)) 1) c)))
+    (satk-red-limits si)))
 
 (defun satk-luby (x)
   "term X of the Luby sequence 1 1 2 1 1 2 4 ..., at most 2^20"
@@ -555,89 +627,89 @@
           do (setq size (ash (- size 1) -1) seq (- seq 1) x (mod x size)))
     (ash 1 (min seq 20))))
 
-(defun satk-solve (budget)
+(defun satk-solve (si budget)
   "CDCL on the clauses -> +SAT-SAT+, +SAT-UNSAT+, +SAT-UNKNOWN+ (BUDGET conflicts, 0: no limit)
    or +SAT-FAILED+"
-  (declare (type u64 budget))
+  (declare (type u32 si) (type u64 budget))
   (let ((confl 0) (dec 0) (restarts 0) (limit (* 100 (satk-luby 0))) (since 0) (r +sat-unknown+) (more t))
     (declare (type u64 confl dec) (type u32 restarts limit since r))
-    (when (= (satg unsat) 1) (setq r +sat-unsat+ more nil))
+    (when (= (satx si unsat) 1) (setq r +sat-unsat+ more nil))
     (loop while more
-          do (let ((c (satk-propagate)))
+          do (let ((c (satk-propagate si)))
                (declare (type u32 c))
                (cond ((/= c 0)
                       (setq confl (+ confl 1) since (+ since 1))
-                      (if (= (satg nlev) 0)
+                      (if (= (satx si nlev) 0)
                           (setq r +sat-unsat+ more nil)
-                          (let ((n (satk-analyze (- c 1))))
+                          (let ((n (satk-analyze si (- c 1))))
                             (declare (type u32 n))
-                            (satk-backtrack (satg bt))
+                            (satk-backtrack si (satx si bt))
                             (if (= n 1)
-                                (satk-assign (satg learnt 0) 0)
-                                (let ((g (satk-lbd n)))
+                                (satk-assign si (satx si learnt 0) 0)
+                                (let ((g (satk-lbd si n)))
                                   (declare (type u32 g))
-                                  (when (or (> (+ (satg ncl) 1) (satg red-cl)) (> (+ (satg nar) n) (satg red-ar)))
-                                    (satk-reduce))
-                                  (satk-clause n)
-                                  (when (= (satg failed) 0) (setf (satg lbd (- (satg ncl) 1)) g))
-                                  (satk-assign (satg learnt 0) (satg ncl))))
-                            (setf (satg inc) (* (satg inc) 1.05d0))
-                            (cond ((/= (satg failed) 0) (setq r +sat-failed+ more nil))
+                                  (when (or (> (+ (satx si ncl) 1) (satx si red-cl)) (> (+ (satx si nar) n) (satx si red-ar)))
+                                    (satk-reduce si))
+                                  (satk-clause si n)
+                                  (when (= (satk-bad si) 0) (setf (satx si lbd (- (satx si ncl) 1)) g))
+                                  (satk-assign si (satx si learnt 0) (satx si ncl))))
+                            (setf (satx si inc) (* (satx si inc) 1.05d0))
+                            (cond ((/= (satk-bad si) 0) (setq r +sat-failed+ more nil))
                                   ((and (> budget 0) (>= confl budget)) (setq more nil))))))
                      ((>= since limit)
                       (setq since 0 restarts (+ restarts 1) limit (* 100 (satk-luby restarts)))
-                      (satk-backtrack 0))
+                      (satk-backtrack si 0))
                      (t
                       (let ((v 0) (found nil))
                         (declare (type u32 v))
-                        (loop while (and (not found) (> (satg nheap) 0))
-                              do (setq v (satk-hpop))
-                                 (when (= (satg as v) +sat-free+) (setq found t)))
+                        (loop while (and (not found) (> (satx si nheap) 0))
+                              do (setq v (satk-hpop si))
+                                 (when (= (satx si as v) +sat-free+) (setq found t)))
                         (if (not found)
                             (setq r +sat-sat+ more nil)
                             (progn
                               (setq dec (+ dec 1))
-                              (setf (satg tlim (satg nlev)) (satg ntrail) (satg nlev) (+ (satg nlev) 1))
-                              (satk-assign (logior (* 2 v) (if (= (satg phase v) 1) 0 1)) 0))))))))
-    (setf (satg conflicts) confl (satg decisions) dec)
+                              (setf (satx si tlim (satx si nlev)) (satx si ntrail) (satx si nlev) (+ (satx si nlev) 1))
+                              (satk-assign si (logior (* 2 v) (if (= (satx si phase v) 1) 0 1)) 0))))))))
+    (setf (satx si conflicts) confl (satx si decisions) dec)
     r))
 
-(defun satk-cone (goal)
+(defun satk-cone (si goal)
   "the Tseitin clauses of GOAL's cone, its variables on the heap, then GOAL as a unit clause"
-  (declare (type u32 goal))
+  (declare (type u32 si goal))
   (let ((top 0))
     (declare (type u32 top))
-    (satk-clause-of 1 0 0 1)            ; variable 0 is false
-    (setf (satg stack 0) (ash goal -1) (satg in (ash goal -1)) 1 top 1)
+    (satk-clause-of si 1 0 0 1)            ; variable 0 is false
+    (setf (satx si stack 0) (ash goal -1) (satx si in (ash goal -1)) 1 top 1)
     (loop while (> top 0)
           do (setq top (- top 1))
-             (let* ((v (satg stack top)) (a (satg f0 v)) (b (satg f1 v)))
+             (let* ((v (satx si stack top)) (a (satg f0 v)) (b (satg f1 v)))
                (declare (type u32 v a b))
                (when (/= v 0)
-                 (satk-hpush v)
+                 (satk-hpush si v)
                  (unless (and (= a 0) (= b 0))
                    (let ((o (* 2 v)))
                      (declare (type u32 o))
-                     (satk-clause-of (logxor o 1) a 0 2)
-                     (satk-clause-of (logxor o 1) b 0 2)
-                     (satk-clause-of o (logxor a 1) (logxor b 1) 3))
-                   (when (= (satg in (ash a -1)) 0)
-                     (setf (satg in (ash a -1)) 1 (satg stack top) (ash a -1) top (+ top 1)))
-                   (when (= (satg in (ash b -1)) 0)
-                     (setf (satg in (ash b -1)) 1 (satg stack top) (ash b -1) top (+ top 1)))))))
-    (satk-clause-of goal 0 0 1)))
+                     (satk-clause-of si (logxor o 1) a 0 2)
+                     (satk-clause-of si (logxor o 1) b 0 2)
+                     (satk-clause-of si o (logxor a 1) (logxor b 1) 3))
+                   (when (= (satx si in (ash a -1)) 0)
+                     (setf (satx si in (ash a -1)) 1 (satx si stack top) (ash a -1) top (+ top 1)))
+                   (when (= (satx si in (ash b -1)) 0)
+                     (setf (satx si in (ash b -1)) 1 (satx si stack top) (ash b -1) top (+ top 1)))))))
+    (satk-clause-of si goal 0 0 1)))
 
-(defun satk-start (nv)
+(defun satk-start (si nv)
   "an empty solver for variables 0 to NV - 1"
-  (declare (type u32 nv))
-  (setf (satg nv) nv (satg unsat) 0 (satg inc) 1d0 (satg nheap) 0 (satg ntrail) 0 (satg qhead) 0
-        (satg nlev) 0 (satg ncl) 0 (satg nar) 0 (satg wnext) 1 (satg reductions) 0
-        (satg cap-cl) +sat-clauses+ (satg cap-ar) +sat-arena+)
+  (declare (type u32 si nv))
+  (setf (satx si nv) nv (satx si unsat) 0 (satx si inc) 1d0 (satx si nheap) 0 (satx si ntrail) 0 (satx si qhead) 0
+        (satx si nlev) 0 (satx si ncl) 0 (satx si nar) 0 (satx si wnext) 1 (satx si reductions) 0
+        (satx si cap-cl) +sat-clauses+ (satx si cap-ar) +sat-arena+)
   (dotimes (i nv)
-    (setf (satg as i) +sat-free+ (satg lev i) 0 (satg rsn i) 0 (satg phase i) 0 (satg act i) 0d0
-          (satg hpos i) 0 (satg seen i) 0 (satg in i) 0
-          (satg whead (* 2 i)) 0 (satg wtail (* 2 i)) 0
-          (satg whead (+ (* 2 i) 1)) 0 (satg wtail (+ (* 2 i) 1)) 0))
+    (setf (satx si as i) +sat-free+ (satx si lev i) 0 (satx si rsn i) 0 (satx si phase i) 0 (satx si act i) 0d0
+          (satx si hpos i) 0 (satx si seen i) 0 (satx si in i) 0
+          (satx si whead (* 2 i)) 0 (satx si wtail (* 2 i)) 0
+          (satx si whead (+ (* 2 i) 1)) 0 (satx si wtail (+ (* 2 i) 1)) 0))
   0)
 
 ;;; ---- the entries: what prove.lisp calls ---------------------------------------------------
@@ -726,45 +798,96 @@
   (declare (type u32 s a b))
   (if (and (= (satk-lit-ok s) 1) (= (satk-lit-ok a) 1) (= (satk-lit-ok b) 1)) (satk-mux s a b) 0))
 
+(defun satk-solve-goal (si goal budget)
+  "can GOAL be true, on the solver of instance SI? -> +SAT-SAT+ (the model is kept), +SAT-UNSAT+,
+   +SAT-UNKNOWN+ (BUDGET conflicts spent; 0: no limit) or +SAT-FAILED+. It writes only the
+   region of SI, and reads the graph"
+  (declare (type u32 si goal) (type u64 budget))
+  (setf (satx si conflicts) 0 (satx si decisions) 0)
+  (when (/= si 0) (setf (satx si sfail) 0 (satx si model) 0 (satx si reductions) 0))
+  (cond ((/= (satg failed) 0) +sat-failed+)
+        ((and (= si 0) (= (satk-lit-ok goal) 0)) +sat-failed+)
+        ((and (/= si 0) (or (= (satg started) 0) (>= (ash goal -1) (satg n))))
+         (satk-sfail si +sat-bad-literal+)
+         +sat-failed+)
+        ((and (/= si 0) (or (> si (satg carved)) (> (satg n) (satg carve-n))))
+         (satk-sfail si +sat-no-lane+)
+         +sat-failed+)
+        ((= goal 0) +sat-unsat+)
+        ((> (satg n) (satk-room-nodes si)) (satk-sfail si +sat-full-lane+) +sat-failed+)
+        (t (satk-start si (satg n))
+           (satk-cone si goal)
+           ;; the capacities of the learnt clauses: the instance's, or AIG-LIMIT's past the cone
+           (setf (satx si norig) (satx si ncl) (satx si norar) (satx si nar))
+           (when (/= (satg lim-cl) 0)
+             (setf (satx si cap-cl) (min +sat-clauses+ (+ (satx si ncl) (satg lim-cl)))))
+           (when (/= (satg lim-ar) 0)
+             (setf (satx si cap-ar) (min +sat-arena+ (+ (satx si nar) (satg lim-ar)))))
+           (satk-red-limits si)
+           (if (/= (satk-bad si) 0)
+               +sat-failed+
+               (let ((r (satk-solve si budget)))
+                 (declare (type u32 r))
+                 (when (= r +sat-sat+)
+                   ;; the inputs from the solver, the gates evaluated; then checked against the goal
+                   (setf (satx si nval) 0 (satx si model) 1)
+                   (satk-model-to si (satx si nv))
+                   (when (/= (satk-eval si goal) 1)
+                     (satk-sfail si +sat-bad-model+)
+                     (setq r +sat-failed+)))
+                 r)))))
+
+(defun satk-value (si l)
+  "0 or 1: L in the last model of instance SI (nodes made after it: their value from their operands, an
+   input's 0); a lane's model is 0 once the graph has more nodes than at the carve"
+  (declare (type u32 si l))
+  (cond ((= (satk-lit-ok l) 0) 0)
+        ((= (satx si model) 0) 0)
+        ((and (/= si 0) (> (satg n) (satg carve-n))) 0)
+        (t (when (>= (ash l -1) (satx si nval))
+             (setf (satx si nv) 0)
+             (satk-model-to si (satg n)))
+           (satk-eval si l))))
+
+(defun satk-inst-ok (inst)
+  "1 when INST is instance 0 or a lane of the carve, else 0"
+  (declare (type u32 inst))
+  (if (<= inst (satg carved)) 1 0))
+
+(defun satk-carve (count)
+  "COUNT lanes, at most +SAT-INSTS+ - 1 and as many as have room for the graph's nodes past
+   instance 0's model: the store's room shared among them -> their count"
+  (declare (type u32 count))
+  (let* ((n (satg n))
+         (k (min count (- +sat-insts+ 1) (floor (- +sat-nodes+ n) (+ n 1)))))
+    (declare (type u32 n k))
+    (setf (satg carved) 0 (satg carve-n) n)
+    (when (> k 0)
+      (let ((rn (- (floor (- +sat-nodes+ n) k) 1))
+            (rc (floor (- (+ (* 2 +sat-clauses+) 1) k) (* 2 k)))
+            (ra (floor +sat-arena+ k)))
+        (declare (type u32 rn rc ra))
+        (loop for j from 1 to k
+              do (let ((i (- j 1)))
+                   (declare (type u32 i))
+                   (setf (satg bn j) (+ n (* i rn)) (satg bv j) (+ n 1 (* i (+ rn 1)))
+                         (satg bl j) (* 2 (+ n (* i rn))) (satg bc j) (* i rc) (satg ba j) (* i ra)
+                         (satg bw j) (* i (+ (* 2 rc) 1)) (satg bb j) (* j +sat-lbds+)
+                         (satg rn j) rn (satg rc j) rc (satg ra j) ra
+                         (satx j model) 0 (satx j nval) 0 (satx j sfail) 0)))
+        (setf (satg carved) k)))
+    k))
+
 (sat-entry aig-solve "solve" (goal budget)
   "can GOAL be true? -> +SAT-SAT+ (the model is kept), +SAT-UNSAT+, +SAT-UNKNOWN+ (BUDGET conflicts
    spent; 0: no limit) or +SAT-FAILED+"
   (declare (type u32 goal) (type u64 budget))
-  (setf (satg conflicts) 0 (satg decisions) 0)
-  (cond ((/= (satg failed) 0) +sat-failed+)
-        ((= (satk-lit-ok goal) 0) +sat-failed+)
-        ((= goal 0) +sat-unsat+)
-        (t (satk-start (satg n))
-           (satk-cone goal)
-           ;; the capacities of the learnt clauses: the store's, or AIG-LIMIT's past the cone
-           (setf (satg norig) (satg ncl) (satg norar) (satg nar))
-           (when (/= (satg lim-cl) 0)
-             (setf (satg cap-cl) (min +sat-clauses+ (+ (satg ncl) (satg lim-cl)))))
-           (when (/= (satg lim-ar) 0)
-             (setf (satg cap-ar) (min +sat-arena+ (+ (satg nar) (satg lim-ar)))))
-           (satk-red-limits)
-           (if (/= (satg failed) 0)
-               +sat-failed+
-               (let ((r (satk-solve budget)))
-                 (declare (type u32 r))
-                 (when (= r +sat-sat+)
-                   ;; the inputs from the solver, the gates evaluated; then checked against the goal
-                   (setf (satg nval) 0 (satg model) 1)
-                   (satk-model-to (satg nv))
-                   (when (/= (satk-eval goal) 1)
-                     (satk-fail +sat-bad-model+)
-                     (setq r +sat-failed+)))
-                 r)))))
+  (satk-solve-goal 0 goal budget))
 
 (sat-entry aig-value "value" (l)
   "-> 0 or 1: L in the last model (nodes made after it: their value from their operands, an input's 0)"
   (declare (type u32 l))
-  (cond ((= (satk-lit-ok l) 0) 0)
-        ((= (satg model) 0) 0)
-        (t (when (>= (ash l -1) (satg nval))
-             (setf (satg nv) 0)
-             (satk-model-to (satg n)))
-           (satk-eval l))))
+  (satk-value 0 l))
 
 (sat-entry aig-failed "failed" ()
   "0, or why the graph cannot go on until the next AIG-RESET (+SAT-BAD-LITERAL+, +SAT-FULL-...+)"
@@ -778,10 +901,48 @@
   (setf (satg lim-cl) clauses (satg lim-ar) literals)
   1)
 
-(sat-entry aig-reductions "reductions" () "of the learnt clauses, in the last AIG-SOLVE" (satg reductions))
+(sat-entry aig-reductions "reductions" () "of the learnt clauses, in the last AIG-SOLVE" (satx 0 reductions))
 (sat-entry aig-nodes "nodes" () "the nodes of the graph, node 0 included" (satg n))
-(sat-entry aig-conflicts "conflicts" () "of the last AIG-SOLVE" (satg conflicts))
-(sat-entry aig-decisions "decisions" () "of the last AIG-SOLVE" (satg decisions))
+(sat-entry aig-conflicts "conflicts" () "of the last AIG-SOLVE" (satx 0 conflicts))
+(sat-entry aig-decisions "decisions" () "of the last AIG-SOLVE" (satx 0 decisions))
+
+;; the instances: INST 0 is the one above, 1 to AIG-LANES the lanes (a smaller solver each)
+(sat-entry aig-lanes-carve "lanes_carve" (count)
+  "COUNT lanes on the graph of now, the store's room shared among them -> how many: fewer when
+   the graph leaves no room for more, at most one for each thread of the pool. The lanes of a
+   carve before are gone"
+  (declare (type u32 count))
+  (satk-carve count))
+
+(sat-entry aig-lanes "lanes" () "the lanes of the last carve" (satg carved))
+
+(sat-entry aig-solve-on "solve_on" (inst goal budget)
+  "AIG-SOLVE on instance INST: the same answer, model and counts, or +SAT-FAILED+ with
+   +SAT-FULL-LANE+ (AIG-FAILED-ON) when a lane's room is too small: then ask instance 0"
+  (declare (type u32 inst goal) (type u64 budget))
+  (if (= (satk-inst-ok inst) 0) +sat-failed+ (satk-solve-goal inst goal budget)))
+
+(sat-entry aig-value-on "value_on" (inst l)
+  "AIG-VALUE in the last model of instance INST"
+  (declare (type u32 inst l))
+  (if (= (satk-inst-ok inst) 0) 0 (satk-value inst l)))
+
+(sat-entry aig-failed-on "failed_on" (inst)
+  "0, or why the last solve of instance INST failed (+SAT-NO-LANE+: no such lane); instance 0's is AIG-FAILED"
+  (declare (type u32 inst))
+  (if (= (satk-inst-ok inst) 0) +sat-no-lane+ (satk-bad inst)))
+
+(sat-entry aig-reductions-on "reductions_on" (inst)
+  (declare (type u32 inst))
+  (if (= (satk-inst-ok inst) 0) 0 (satx inst reductions)))
+
+(sat-entry aig-conflicts-on "conflicts_on" (inst)
+  (declare (type u32 inst))
+  (if (= (satk-inst-ok inst) 0) 0 (satx inst conflicts)))
+
+(sat-entry aig-decisions-on "decisions_on" (inst)
+  (declare (type u32 inst))
+  (if (= (satk-inst-ok inst) 0) 0 (satx inst decisions)))
 
 ;; the evaluator runs ctil's C of the entries above from here on, when ctil was built from this file
 #+ctil (%engine 'satcore)

@@ -291,7 +291,13 @@ They come later. Today a program's price is the sum of its forms' prices
 **Integers: SAT.** `src/isel/prove.lisp` bit-blasts both sides into an
 and-inverter graph and asks a CDCL solver [GRASP99] [CHAFF01] whether they
 can differ. The graph and the solver are the engine `src/isel/satcore.lisp`
-(ctil.md, "Engines"), after ucas's `sat.c` and `nodesat.c` [UCAS].
+(ctil.md, "Engines"), after ucas's `sat.c` and `nodesat.c` [UCAS]. There is
+one graph, and solvers on it: instance 0, which `aig-sat` uses, and the lanes
+that `aig-lanes-carve` cuts out of the same store for a batch of questions
+(`aig-solve-on`), one for each thread of ctil's pool. A lane solves with
+instance 0's capacities, so its answer, counts and model are instance 0's; a
+lane whose room is too small says so (`+sat-full-lane+`), and the question
+goes to instance 0 (`isel_satinst`).
 * **Integers** are exact, not machine words: a value is a sign-extended
   vector of literals, so `(- x)`, `lognot`, comparisons and right shifts are
   exact on negatives. An operation computes only the low bits its consumer

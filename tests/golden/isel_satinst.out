@@ -1,0 +1,6 @@
+satinst: 32 lanes carved; 24 questions on one graph (22 sat, 2 unsat, 0 unknown), 7 at a time on instances 3 1 32 0 7 2 5: the same answers, counts and models as one after the other on instance 0; the C and the Lisp agree; 0 reductions
+a*b = b*a at 6 bits, room for 100 learnt clauses: instance 0 (0 9901 11747 573), lane 2 (0 9901 11747 573) (answer conflicts decisions reductions)
+carve 2 lanes: 2; lane 3 answers 3 (failed 7)
+a node after the carve: lane 1 answers 3 (failed 7)
+a conjunction of 400000 inputs: 0 lanes carved, lane 1 answers 3 (failed 7), the graph failed 0, instance 0 sat
+[exit 0]

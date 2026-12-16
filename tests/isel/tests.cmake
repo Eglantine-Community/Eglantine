@@ -366,6 +366,8 @@ target_link_libraries(grv_bench PRIVATE m pthread)
 xspe_eval_test(isel_egnative ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/egnative.lisp)
 # the prover's graph and solver (satcore.lisp) as ctil runs their lowered C, against their Lisp
 xspe_eval_test(isel_satnative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/satnative.lisp)
+# the solver as instances on one graph (satcore.lisp): K at a time, interleaved, as one after the other
+xspe_eval_test(isel_satinst ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/satinst.lisp)
 # the flat e-graph (fegcore.lisp) as ctil runs its lowered C, against its Lisp
 xspe_eval_test(isel_fegnative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/fegnative.lisp)
 # the fusion cover (fusecore.lisp) and the light region tests (regcore.lisp) as ctil runs their lowered C, against
