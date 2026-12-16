@@ -58,6 +58,7 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/holecore.lisp
     ${CMAKE_CURRENT_LIST_DIR}/stokecore.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mcacore.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/matchcore.lisp
     ${CMAKE_CURRENT_LIST_DIR}/match.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mca.lisp
     ${CMAKE_CURRENT_LIST_DIR}/regclass.lisp

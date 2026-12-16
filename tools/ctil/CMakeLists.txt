@@ -65,7 +65,7 @@ endfunction()
 # itself. ctil1 has none and lowers them into ctil2; ctil2 lowers them into ctil, the one every other step runs
 # (an unoptimised ctil is molasses to run, so ctil gives itself its own optimisations). Each engine: its
 # name, the C prefix of its lowered code and the Lisp files it is lowered from, in load order.
-set(ctil_engines egcore satcore fegcore fusecore regcore holecore stokecore mcacore plancore ctilcore)
+set(ctil_engines egcore satcore fegcore fusecore regcore holecore stokecore mcacore matchcore plancore ctilcore)
 set(ctil_engine_prefix_egcore egc)
 set(ctil_engine_prefix_satcore satc)
 set(ctil_engine_prefix_fegcore fegc)
@@ -74,6 +74,7 @@ set(ctil_engine_prefix_regcore regc)
 set(ctil_engine_prefix_holecore hlc)
 set(ctil_engine_prefix_stokecore stk)
 set(ctil_engine_prefix_mcacore mcac)
+set(ctil_engine_prefix_matchcore mtcc)
 set(ctil_engine_prefix_plancore plnc)
 set(ctil_engine_prefix_ctilcore ctc)
 set(ctil_engine_lisp_egcore
@@ -124,6 +125,13 @@ set(ctil_engine_lisp_mcacore
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/mcacore.lisp)
+set(ctil_engine_lisp_matchcore
+    ${PROJECT_SOURCE_DIR}/src/core/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/types.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/host.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/par.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/matchcore.lisp)
 # plancore, the plan of an independent loop (lower.c's lw_independent asks it), prices with the cost model
 # of the BUILD CPU, the one that runs ctil: cmake/hostcpu.cmake's XSPE_HOST_COST_CPU (not XSPE_COST_CPU,
 # the model of the kit's host, which another build can set to another CPU), the model file as it is,

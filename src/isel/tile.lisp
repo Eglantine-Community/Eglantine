@@ -83,11 +83,154 @@
           b
           :fail)))
 
+  ;; ---- the match batch (matchcore.lisp) ------------------------------------------------------
+  ;; A node's candidates (tiles or rewrites) are matched as one batch on the engine: their patterns are
+  ;; loaded into its pool once (MATCH-ENTRY's row), and the node's parts are put once for each batch. Each
+  ;; candidate's answer is UNIFY's (matchcore.lisp): MATCH with its bindings, FAIL, or ASK, which UNIFY
+  ;; decides in Lisp. Where the engine cannot hold a batch, its candidates whose shape fits (SHAPE-FITS-P)
+  ;; are asked.
+
+  ;; Which path a batch takes is the cost model's choice: the Lisp match (a price per candidate) or the
+  ;; engine's batch (a launch: putting the node and the pool's dispatch; a price per item). The engine's
+  ;; dispatch waits for its items, so the two run one after the other: the engine takes the batch where
+  ;; its launch and items cost less than the Lisp path's candidates. (A device that runs the items beside
+  ;; the CPU, the kernel dispatch to come, is a split among slots instead: core's GPU-SPLIT.) A model with no
+  ;; entry here takes the Lisp path. The prices are measured, as src/core/cost/pool.lisp's are, in the
+  ;; model's unit (cycles of the core):
+  ;;   :lisp-item    a candidate matched in Lisp: its shape checked, UNIFY where it fits: the time of the
+  ;;                 cover's matches over the candidates tried
+  ;;   :batch-start  a batch's dispatch: MTCG-RUN's time over its calls (the pool's wake, the run, the
+  ;;                 count)
+  ;;   :batch-item   an item more: putting the node's parts, the item, its answer read back, UNIFY on ASK
+  ;; How: isel_a64x86auto_8, cold, 8 workers, ctil --profile and a count of each in COVER-1 (#2381). The
+  ;; machine was loaded (load 14 to 23 on 32 threads): repeat it on an idle machine.
+  (defparameter *match-costs*
+    '(;; AMD Ryzen 9 9950X3D (Zen 5, 16 cores / 32 threads), Linux 7.3, 2026-12-16: 1.45 us a candidate in
+      ;; Lisp (53.9 s over 37.2M); 17.6 us a dispatch (24 s over about 1.36M: two batches for each of the
+      ;; 678k nodes with candidates); 2.86 us an item (136 s over
+      ;; 47.5M); at 4.8 cycles/ns
+      ("ZNVER5" :lisp-item 7000 :batch-start 85000 :batch-item 13700
+       :machine "Ryzen 9 9950X3D, Linux 7.3, isel_a64x86auto_8 2026-12-16"))
+    "(model :lisp-item L :batch-start S :batch-item I :machine TEXT) for each cost model measured; the
+     header above says what each is and how it was measured")
+
+  (defun match-batch-p (n)
+    "does a batch of N candidates go to the engine: the build CPU's model (*MATCH-COSTS*) prices its launch
+     and items below the Lisp path's candidates"
+    (let ((c (and *cost-cpu* (cdr (assoc (string-upcase (string *cost-cpu*)) *match-costs* :test #'string=)))))
+      (and c (> n 0)
+           (< (+ (getf c :batch-start) (* n (getf c :batch-item))) (* n (getf c :lisp-item))))))
+
+  (defvar *match-atoms* (make-hash-table :test 'equal) "an atom of a pattern loaded -> its id (1, 2, ...)")
+  (defvar *match-epoch* 0 "how many times the engine's pool was emptied: an entry's row holds in its epoch")
+  (defvar *match-depth* 0
+    "one more than the depth of the deepest rigid form of the patterns loaded in this epoch: a node's
+     parts deeper than it are not put, a form there being one part")
+
+  (defun match-entry (item pattern vars opens)
+    "a candidate: (item pattern vars shape opens epoch row), its pattern over VARS under the hook of OPENS,
+     SHAPE its UNIFY-SHAPE, ROW its row in the pool in EPOCH (none yet)"
+    (list item pattern vars (unify-shape pattern vars opens) opens -1 0))
+
+  (defun match-atom-id (x)
+    "atom X's id in the engine's pool"
+    (or (gethash x *match-atoms*) (setf (gethash x *match-atoms*) (1+ (hash-table-count *match-atoms*)))))
+
+  (defun match-reset ()
+    "the engine's pool emptied: a new epoch"
+    (mtcg-reset)
+    (setq *match-epoch* (1+ *match-epoch*) *match-depth* 0))
+
+  (defun match-load-pattern (p vars opens)
+    "load pattern P over VARS, under the hook of OPENS, into the pool -> its first node"
+    (labels ((load (p depth)
+               (cond ((member p vars) (mtcg-node +mtc-var+ (position p vars)))
+                     ((atom p) (mtcg-node +mtc-atom+ (match-atom-id p)))
+                     ((not (unify-rigid-p p vars opens)) (mtcg-node +mtc-open+ 0))
+                     (t (setq *match-depth* (max *match-depth* (1+ depth)))
+                        (let ((i (mtcg-node +mtc-form+ (length p))))
+                          (dolist (x p) (load x (1+ depth)))
+                          (mtcg-skip i (mtcg-pool-count))
+                          i)))))
+      (load p 0)))
+
+  (defun entries-load (buckets)
+    "load the entries of BUCKETS that this epoch has not, in a pool emptied first when they do not fit
+     -> true when all are loaded together"
+    (flet ((all ()
+             (let ((epoch *match-epoch*))
+               (dolist (b buckets (and (= (mtcg-failed) 0) (= epoch *match-epoch*)))
+                 (dolist (e b)
+                   (unless (= (sixth e) epoch)
+                     (let ((r (mtcg-row (match-load-pattern (second e) (third e) (fifth e)) (length (third e)))))
+                       (setf (sixth e) epoch (seventh e) r))))))))
+      (or (all) (progn (match-reset) (all)))))
+
+  (defun match-put-node (x box ids)
+    "put X's parts after the batch's last (BOX, (count . parts): the batch's parts, the last first; IDS,
+     EQUAL parts' ids) -> its first part, or nil when the batch is full"
+    (let ((deep *match-depth*) (root (car box)))
+      (labels ((id (x) (or (gethash x ids) (setf (gethash x ids) (hash-table-count ids))))
+               (put (x depth)
+                 (push x (cdr box))
+                 (setf (car box) (1+ (car box)))
+                 (if (and (consp x) (< depth deep) (listp (cdr (last x))))
+                     (let ((i (mtcg-part +mtc-form+ (length x) (id x))))
+                       (dolist (y x) (put y (1+ depth)))
+                       (mtcg-part-skip i (car box)))
+                     (mtcg-part +mtc-atom+ (if (consp x) 0 (gethash x *match-atoms* 0)) (id x)))))
+        (put x 0)
+        (and (= (mtcg-failed) 0) root))))
+
+  (defun batch-match (buckets expr)
+    "((entry . answer) ...): the entries (MATCH-ENTRY) of BUCKETS, lists of them, in their order, whose
+     pattern may match EXPR: ANSWER the bindings, or :ask where UNIFY decides. In Lisp, or as one batch of
+     the engine (MATCH-BATCH-P): EXPR's parts, and an item for each entry"
+    (let ((out nil))
+      (unless (match-batch-p (loop for b in buckets sum (length b)))
+        (dolist (b buckets)
+          (dolist (e b)
+            (when (shape-fits-p (fourth e) expr) (push (cons e :ask) out))))
+        (return-from batch-match (nreverse out)))
+      (when (some #'identity buckets)
+        (let* ((box (cons 0 nil))
+               (items nil)
+               (ok (and (entries-load buckets)
+                        (progn (mtcg-batch) t)
+                        (let ((root (match-put-node expr box (make-hash-table :test 'equal))))
+                          (and root
+                               (dolist (b buckets t)
+                                 (dolist (e b) (mtcg-item (seventh e) root) (push e items)))
+                               (= (mtcg-failed) 0)))))
+               (parts (coerce (reverse (cdr box)) 'vector))
+               (items (coerce (nreverse items) 'vector)))
+          (if (not ok)
+              (progn
+                (mtcg-batch)
+                (dolist (b buckets)
+                  (dolist (e b)
+                    (when (shape-fits-p (fourth e) expr) (push (cons e :ask) out)))))
+              (let ((n (length items)))
+                (unless (= (mtcg-run) 0)
+                  (loop for i = (mtcg-hit 0) then (mtcg-hit (1+ i))
+                        while (< i n)
+                        do (let ((e (aref items i)))
+                             (push (cons e (if (= (mtcg-code i) +mtc-ask+)
+                                               :ask
+                                               (let ((bs nil))
+                                                 (loop for v in (third e) for k from 0
+                                                       for part = (mtcg-bind i k)
+                                                       unless (= part +mtc-unset+)
+                                                         do (push (cons v (aref parts part)) bs))
+                                                 bs)))
+                                   out))))))))
+      (nreverse out)))
+
   (defvar *rewrite-index* nil
     "(rewrites opens table any): *REWRITES* (the list REWRITE-INDEX was made from) under the unify hook
      whose UNIFY-HOOK-OPENS is OPENS, by what their pattern needs of a form: TABLE (head . length) -> the
-     rewrites whose pattern is such a form, ANY the others; each (i shape rewrite), I its place in
-     *REWRITES*, SHAPE its pattern's UNIFY-SHAPE")
+     entries (MATCH-ENTRY) of the rewrites whose pattern is such a form, ANY those of the others; an
+     entry's item (i . rewrite), I its place in *REWRITES*")
 
   (defun rewrite-index ()
     "*REWRITE-INDEX*, made again when *REWRITES* or the unify hook changed"
@@ -97,8 +240,8 @@
           (dolist (r *rewrites*)
             (destructuring-bind (name vars pattern &rest more) r
               (declare (ignore name more))
-              (let* ((shape (unify-shape pattern vars opens))
-                     (e (list i shape r)))
+              (let* ((e (match-entry (cons i r) pattern vars opens))
+                     (shape (fourth e)))
                 (if (and (eq (car shape) :form) (eq (car (third shape)) :eq) (symbolp (second (third shape))))
                     (push e (gethash (cons (second (third shape)) (second shape)) table))
                     (push e any))))
@@ -108,25 +251,25 @@
       *rewrite-index*))
 
   (defun rewrites-of (expr)
-    "the forms EXPR rewrites to: those of the rewrites whose pattern binds EXPR, in the order of
-     *REWRITES* (REWRITE-INDEX leaves out the rest, whose pattern cannot)"
+    "the forms EXPR rewrites to: those of the rewrites whose pattern binds EXPR (REWRITE-APPLIES), in the
+     order of *REWRITES*, matched as one batch (BATCH-MATCH)"
     (let* ((index (rewrite-index))
            (mine (and (consp expr) (symbolp (car expr)) (listp (cdr (last expr)))
                       (gethash (cons (car expr) (length expr)) (third index))))
-           (any (fourth index))
-           (out nil))
-      (loop
-        (let ((e (cond ((null mine) (pop any))
-                       ((null any) (pop mine))
-                       ((< (first (car mine)) (first (car any))) (pop mine))
-                       (t (pop any)))))
-          (when (null e) (return (nreverse out)))
-          (when (shape-fits-p (second e) expr)
-            (destructuring-bind (name vars pattern replacement &optional widths) (third e)
-              (declare (ignore name))
-              (let ((b (rewrite-applies vars pattern widths expr)))
-                (unless (eq b :fail)
-                  (push (sublis b replacement) out)))))))))
+           (hits (sort (batch-match (list mine (fourth index)) expr) #'< :key (lambda (h) (car (first (car h)))))))
+      (loop for (e . answer) in hits
+            for b = (destructuring-bind (name vars pattern replacement &optional widths) (cdr (first e))
+                      (declare (ignore name replacement))
+                      (cond ((eq answer :ask) (rewrite-applies vars pattern widths expr))
+                            ((or (null widths)
+                                 (rewrite-widths-hold-p
+                                  widths
+                                  (lambda (v) (let ((x (cdr (assoc v answer)))) (and (integerp x) x)))
+                                  (lambda (v) (uwidth (cdr (assoc v answer))))))
+                             answer)
+                            (t :fail)))
+            unless (eq b :fail)
+              collect (sublis b (fourth (cdr (first e)))))))
 
   (defun rewrite-normal (expr names)
     "EXPR with the rewrites NAMES applied bottom-up wherever they match (the
@@ -287,8 +430,8 @@
 
   (defvar *tile-index* nil
     "(tiles opens table): the tiles of *TILE-SOURCE* (TILES) under the unify hook whose UNIFY-HOOK-OPENS is
-     OPENS, by their result kind and the shape of their body (TILE-KEY): (kind key) -> ((tile . shape)
-     ...), SHAPE the body's UNIFY-SHAPE")
+     OPENS, by their result kind and the shape of their body (TILE-KEY): (kind key) -> their entries
+     (MATCH-ENTRY, TILE-ENTRY)")
 
   ;; ---- host tables ---------------------------------------------------------------
   ;; A host ISA declares once, as a table, what every pair onto it uses
@@ -734,40 +877,36 @@
                          (and lo (if strict (>= lo n) (> lo n))))))))
             (t nil))))
 
-  (defvar *tile-shapes* (make-hash-table :test 'eq)
-    "tile -> (opens . shape): its body's UNIFY-SHAPE under the hook of OPENS, made once for a tile that
-     many sets hold (a lane cover's tiles are a set made again at each cover, of the same tiles)")
+  (defvar *tile-entries* (make-hash-table :test 'eq)
+    "tile -> its entry (MATCH-ENTRY), made once for a tile that many sets hold (a lane cover's tiles are a
+     set made again at each cover, of the same tiles), again where the hook changed")
 
-  (defun tile-shape (tile body opens)
-    "TILE's BODY's UNIFY-SHAPE under the hook of OPENS (*TILE-SHAPES*)"
-    (let ((hit (gethash tile *tile-shapes*)))
-      (if (and hit (eq (car hit) opens))
-          (cdr hit)
-          (cdr (setf (gethash tile *tile-shapes*) (cons opens (unify-shape body (getf tile :params) opens)))))))
+  (defun tile-entry (tile body opens)
+    "TILE's entry (MATCH-ENTRY): BODY over its params under the hook of OPENS (*TILE-ENTRIES*)"
+    (let ((e (gethash tile *tile-entries*)))
+      (if (and e (eq (fifth e) opens))
+          e
+          (setf (gethash tile *tile-entries*) (match-entry tile body (getf tile :params) opens)))))
 
-  (defun tiles-for (expr kind)
-    "the tiles of result KIND whose body could match EXPR: those of its shape, those whose first operand
-     is an operand (any shape below the head), and bare operands, in that order. A tile whose body is an
-     operand's view matches more than its shape (the unify hook): those are kept with every head they
-     can match. Each is left out where its body's UNIFY-SHAPE does not fit EXPR: UNIFY would fail"
+  (defun tile-buckets (expr kind)
+    "the entries (MATCH-ENTRY) of the tiles of result KIND whose body could match EXPR, as lists: those
+     of its shape, those whose first operand is an operand (any shape below the head), and bare operands,
+     in that order. A tile whose body is an operand's view matches more than its shape (the unify hook):
+     those are kept with every head they can match"
     (let ((tiles (funcall *tile-source*)) (opens (unify-hook-opens)))
       (unless (and *tile-index* (eq (first *tile-index*) tiles) (eq (second *tile-index*) opens))
         (let ((table (make-hash-table :test 'equal)))
           (dolist (tl (reverse tiles))
             (let* ((body (tile-defined-body tl))
                    (k (tile-key body)))
-              (push (cons tl (tile-shape tl body opens))
-                    (gethash (list (getf tl :rkind) k) table))))
+              (push (tile-entry tl body opens) (gethash (list (getf tl :rkind) k) table))))
           (setq *tile-index* (list tiles opens table))))
-      (let ((k (tile-key expr)) (table (third *tile-index*)) (out nil))
-        (flet ((take (entries)
-                 (dolist (e entries)
-                   (when (shape-fits-p (cdr e) expr) (push (car e) out)))))
-          (unless (eq k :any)
-            (take (gethash (list kind k) table))
-            (unless (eq (cdr k) :any) (take (gethash (list kind (cons (car k) :any)) table))))
-          (take (gethash (list kind :any) table)))
-        (nreverse out))))
+      (let ((k (tile-key expr)) (table (third *tile-index*)))
+        (if (eq k :any)
+            (list (gethash (list kind :any) table))
+            (list (gethash (list kind k) table)
+                  (and (not (eq (cdr k) :any)) (gethash (list kind (cons (car k) :any)) table))
+                  (gethash (list kind :any) table))))))
 
   (defvar *length-ties* t "may COVER-BETTER-P decide a tie by length (PLAN-SHORTER-P)")
   (defvar *length-tie-count* 0 "how many ties COVER-BETTER-P decided by length")
@@ -969,24 +1108,25 @@
             (cover x kind leaves (make-hash-table :test 'equal)))
           (cover x kind leaves memo))))
 
-  (defun tile-match (tile expr)
-    "the bindings under which TILE's body is EXPR (UNIFY under the pair's hook), where the tile is defined
-     there (its guard false: TILE-DEFINED-BODY), else :fail"
+  (defun tile-match (tile expr &optional (b :ask))
+    "the bindings under which TILE's body is EXPR (UNIFY under the pair's hook where B is :ask, else B),
+     where the tile is defined there (its guard false: TILE-DEFINED-BODY), else :fail"
     (multiple-value-bind (body guard) (tile-defined-body tile)
-      (let ((b (unify body expr (getf tile :params) nil)))
+      (let ((b (if (eq b :ask) (unify body expr (getf tile :params) nil) b)))
         (if (or (eq b :fail) (null guard) (guard-false-p (sublis b guard))) b :fail))))
 
   (defun tile-matches (expr kind)
     "((tile . bindings) ...): the tiles of result KIND that match EXPR (TILE-MATCH), in the order of
-     TILES-FOR. The match of each candidate reads EXPR, the tile and the pair's hooks alone, never a
-     cover or what the match of another candidate left: the candidates are one batch, whose items may
-     be matched in any order with the same answers. COVER-1 then covers each match's operands in this
-     order, and a later match replaces the best only where it is better (COVER-BETTER-P): of two equal
-     covers the first tile in this order wins, a canonical order that no match changes"
-    (loop for tile in (tiles-for expr kind)
-          for b = (tile-match tile expr)
+     TILE-BUCKETS, matched as one batch (BATCH-MATCH): the match of each candidate reads EXPR, the tile
+     and the pair's hooks alone, never a cover or what the match of another candidate left, so the
+     items may be matched in any order with the same answers. COVER-1 then covers each match's
+     operands in this order, and a later match replaces the best only where it is better
+     (COVER-BETTER-P): of two equal covers the first tile in this order wins, a canonical order that no
+     match changes"
+    (loop for (e . answer) in (batch-match (tile-buckets expr kind) expr)
+          for b = (tile-match (first e) expr answer)
           unless (eq b :fail)
-            collect (cons tile b)))
+            collect (cons (first e) b)))
 
   (defun cover-1 (expr kind leaves memo)
     (let ((key (list expr kind)))

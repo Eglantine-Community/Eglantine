@@ -1432,6 +1432,12 @@
                   (consp (second p)) (eq (car (second p)) 'byte) (integerp (second (second p)))
                   (eql (third (second p)) 0)))))
 
+  (defun unify-rigid-p (p vars opens)
+    "does UNIFY read form P (over VARS) only as written, under the hook whose OPENS UNIFY-HOOK-OPENS
+     gives: no view of UNIFY's and none of the hook's reads through it"
+    (not (or (not (listp (cdr (last p)))) (unify-reads-through-p p vars)
+             (eq opens t) (and opens (funcall opens p vars)))))
+
   (defun unify-shape (p vars opens)
     "what PATTERN P (over VARS) needs of every subject UNIFY binds it to, under the hook whose OPENS
      UNIFY-HOOK-OPENS gives: nil, nothing; (:eq x), the atom x itself (EQUAL); (:len n), a form of n
@@ -1439,9 +1445,7 @@
      the hook may read through needs nothing"
     (cond ((member p vars) nil)
           ((atom p) (list :eq p))
-          ((or (not (listp (cdr (last p)))) (unify-reads-through-p p vars)
-               (eq opens t) (and opens (funcall opens p vars)))
-           nil)
+          ((not (unify-rigid-p p vars opens)) nil)
           (t (let ((parts (mapcar (lambda (x) (unify-shape x vars opens)) p)))
                (if (every #'null parts)
                    (list :len (length p))

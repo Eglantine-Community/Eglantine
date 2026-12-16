@@ -54,7 +54,7 @@ operation, the cheapest sequence of host operations with the same meaning.
    lowered semantics function. That is always correct, only slower.
 
 The cover tries at each node the tiles of its result kind and of its shape
-(`tiles-for`, an index made once for each tile set and unify hook) and every
+(`tile-buckets`, an index made once for each tile set and unify hook) and every
 rewrite of its head and length (`rewrites-of`, likewise indexed). Of each, a
 pattern's shape (`unify-shape`, match.lisp) holds what any subject it unifies
 with must have: the atoms and the form lengths that no view can read through.
@@ -70,6 +70,21 @@ what another candidate's match left, so its items can run in any order, on
 any thread. The cover then covers each match's operands in the order of the
 candidates, and a later one replaces the best only where it is better
 (`cover-better-p`): of two equal covers the first in that order wins.
+
+The batch runs on the engine `matchcore` (`src/isel/matchcore.lisp`,
+`batch-match` in tile.lisp), one kernel item per candidate
+(`mtck-item`, an independent loop): the patterns are flat arrays in its pool,
+each loaded once (a tile that many sets hold, once for all of them), and the
+node's parts are put once for each batch. An item answers MATCH with its bindings, FAIL, or ASK where the
+pattern has a form that UNIFY or the hook may read through; UNIFY decides an
+ASK in Lisp. Each answer is UNIFY's by construction, and `isel_matchnative`
+checks it against UNIFY, as C and as Lisp. A batch may hold several nodes,
+each item naming its node, so that one dispatch can carry many. Where the
+engine cannot hold the batch, the candidates whose shape fits are asked.
+Which path a batch takes is the build CPU model's choice (`match-batch-p`,
+prices measured as `src/core/cost/pool.lisp`'s, `*match-costs*`): the
+dispatch waits for its items, and with one node a batch the Lisp path costs
+less, so the cover takes it; a model with no prices takes it too.
 
 For the match to work, guest and host must spell one meaning the same way.
 That is why `src/core` is small and why its forms are canonical.
