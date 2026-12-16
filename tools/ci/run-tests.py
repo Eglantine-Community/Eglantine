@@ -7,9 +7,9 @@
   run-tests.py --build DIR -L LABEL           the tests with the label (ctest's -L)
   run-tests.py --build DIR NAME...            these tests
 
-  -j N            jobs for the build and for ctest. Without it: under --wrap "lock.sh ...", no -j is passed and the
-                  lock gives each build and ctest its own (LOCK_JOBS, CMAKE_BUILD_PARALLEL_LEVEL, CTEST_PARALLEL_LEVEL);
-                  else $LOCK_JOBS, then $CTEST_PARALLEL_LEVEL (inside a lock), then the CPUs
+  -j N            jobs for the build and for ctest. Without it, CMake's own variables: CMAKE_BUILD_PARALLEL_LEVEL
+                  set, no --parallel goes to the build; CTEST_PARALLEL_LEVEL set, no -j goes to ctest, and its value
+                  is the budget of the RUN_SERIAL split; each unset, the CPUs
   --timeout S     each test's limit in seconds (default 1800)
   --accept        write the selected tests' goldens (-DXSPE_ACCEPT=ON), then configure back to OFF and run them
                   again as the check; the goldens that changed are listed, and each selected test whose command does
@@ -17,7 +17,7 @@
   --no-build      run without building first
   --dry-run       say what would be built and run, and stop
   --local-cache   allow a tree whose ctil run cache or plan-search cache is its own (docs/tests.md, "Running tests")
-  --wrap CMD      run each build and ctest under CMD (a lock: --wrap "lock.sh build")
+  --wrap CMD      run each build and ctest under CMD
 
 A selection is required: there is no form that runs the whole suite. Each step prints the command it runs. Only the
 targets the selected tests read are built (affected-tests.py's map of what each test reads; the whole build when a
@@ -148,7 +148,7 @@ def run(tree, names, a, wrap):
         if os.path.exists(junit):
             os.remove(junit)
         # a RUN_SERIAL test's ctest skips the fixture setups, which ran once before (-FS)
-        jobs = ['-j', str(a.jobs if tag == 'setup' else plain_jobs if tag == 'plain' else 1)] if a.pass_jobs else []
+        jobs = ['-j', str(a.jobs if tag == 'setup' else plain_jobs if tag == 'plain' else 1)] if a.ctest_jobs else []
         r = call([tree.ctest, '--test-dir', tree.build, '-R', at.ctest_regex(group)] + jobs +
                  ['--timeout', str(a.timeout), '--output-on-failure', '--output-junit', junit] +
                  (['-FS', '.*'] if tag.startswith('serial-') else []), wrap, check=False)
@@ -164,7 +164,7 @@ def run(tree, names, a, wrap):
     failed = []
     if serial:
         say('%d test(s) with RUN_SERIAL, each in a ctest of its own (up to %d at once, the others at %s): %s'
-            % (len(serial), side, ('-j %d' % plain_jobs) if a.pass_jobs else "the lock's jobs", ' '.join(serial)))
+            % (len(serial), side, ('-j %d' % plain_jobs) if a.ctest_jobs else 'CTEST_PARALLEL_LEVEL', ' '.join(serial)))
         # the setups of the fixtures they require run once, first: a ctest of its own per test would run each
         # setup again in every one of them (a 17-minute setup 15 times, gidoneon)
         every = json.loads(call([tree.ctest, '--test-dir', tree.build, '--show-only=json-v1'],
@@ -186,30 +186,26 @@ def run(tree, names, a, wrap):
     return sorted(set(failed))
 
 
-def jobs_given(a, wrap):
-    """a.jobs, the budget of jobs (-j, else LOCK_JOBS, else CTEST_PARALLEL_LEVEL, else the CPUs), and a.pass_jobs,
-    whether -j goes to the build and ctest: not under a lock.sh wrap without -j, so that the lock's count applies to
-    each of them as it starts. A variable that is not a whole number from 1 is refused, named"""
-    lock = any(os.path.basename(w) == 'lock.sh' for w in wrap)
-    a.pass_jobs = a.jobs is not None or not lock
+def jobs_given(a):
+    """a.jobs, the budget of jobs, and a.build_jobs and a.ctest_jobs, whether -j goes to cmake --build and to ctest.
+    -j N goes to both. Without it, CMake's own variables: CMAKE_BUILD_PARALLEL_LEVEL set (not empty), cmake --build
+    reads it and gets no --parallel; CTEST_PARALLEL_LEVEL set, ctest reads it and gets no -j, and its value is the
+    budget of the RUN_SERIAL split; each unset, the CPUs, passed. A CTEST_PARALLEL_LEVEL that is not a whole number
+    from 1 is refused, named"""
     if a.jobs is not None:
         if a.jobs < 1:
             raise Refused('-j %d is not a number of jobs from 1' % a.jobs)
+        a.build_jobs = a.ctest_jobs = True
         return '-j %d' % a.jobs
-    for var in ('LOCK_JOBS', 'CTEST_PARALLEL_LEVEL'):
-        v = os.environ.get(var, '')
-        if v:
-            if not re.fullmatch(r'[1-9][0-9]*', v):
-                raise Refused('%s=%r is not a whole number of jobs from 1: unset it, or give -j N' % (var, v))
-            a.jobs = int(v)
-            how = '%d, from %s' % (a.jobs, var)
-            break
-    else:
-        a.jobs = os.cpu_count() or 1
-        how = '%d, the CPUs' % a.jobs
-    if lock:
-        return "lock.sh gives each build and ctest its own (no -j passed); %s for RUN_SERIAL's split" % how
-    return how
+    cpus = os.cpu_count() or 1
+    build = os.environ.get('CMAKE_BUILD_PARALLEL_LEVEL', '')
+    ctest = os.environ.get('CTEST_PARALLEL_LEVEL', '')
+    if ctest and not re.fullmatch(r'[1-9][0-9]*', ctest):
+        raise Refused('CTEST_PARALLEL_LEVEL=%r is not a whole number of jobs from 1: unset it, or give -j N' % ctest)
+    a.build_jobs, a.ctest_jobs = not build, not ctest
+    a.jobs = int(ctest) if ctest else cpus
+    return 'the build %s, ctest %s' % ('CMAKE_BUILD_PARALLEL_LEVEL=%s' % build if build else '-j %d (the CPUs)' % cpus,
+                                       'CTEST_PARALLEL_LEVEL=%s' % ctest if ctest else '-j %d (the CPUs)' % cpus)
 
 
 def no_accept(tree, names):
@@ -283,11 +279,11 @@ def main(argv):
             targets = targets_for(tree, names)
         say('%d test(s): %s' % (len(names), ' '.join(names[:40]) + (' ...' if len(names) > 40 else '')))
         say('targets: %s' % (' '.join(targets) if targets else 'none'))
-        say('jobs: %s' % jobs_given(a, wrap))
+        say('jobs: %s' % jobs_given(a))
         if a.dry_run:
             return 0
         if targets and not a.no_build:
-            call([tree.cmake, '--build', tree.build] + (['--parallel', str(a.jobs)] if a.pass_jobs else []) +
+            call([tree.cmake, '--build', tree.build] + (['--parallel', str(a.jobs)] if a.build_jobs else []) +
                  ['--target'] + targets, wrap)
         if a.accept:
             before = changed(tree)

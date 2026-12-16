@@ -5,7 +5,7 @@ that fails, a golden test that -DXSPE_ACCEPT=ON writes, and one that reads a fil
 CMake and Ninja; prints OK, or each case that differs.
 
   test-run-tests.py [CMAKE [NINJA]]   (default: cmake and ninja on PATH)"""
-import os, re, shlex, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 sys.dont_write_bytecode = True  # the source tree stays as it is
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -68,11 +68,8 @@ def write(repo, name, text):
         f.write(text)
 
 
-# the job counts a machine lock exports (lock.sh): none from the shell this runs in, only those a case gives
-JOB_VARS = ('LOCK_JOBS', 'CMAKE_BUILD_PARALLEL_LEVEL', 'CTEST_PARALLEL_LEVEL', 'MAKEFLAGS')
-
-# a stand-in for the machine lock, as --wrap "lock.sh build" runs it: drops the mode and runs the command
-FAKE_LOCK = 'import subprocess, sys\nsys.exit(subprocess.run(sys.argv[2:]).returncode)\n'
+# CMake's and CTest's parallel levels: none from the shell this runs in, only those a case gives
+JOB_VARS = ('CMAKE_BUILD_PARALLEL_LEVEL', 'CTEST_PARALLEL_LEVEL')
 
 
 def tool(build, *args, env=None):
@@ -137,27 +134,31 @@ def main():
 
         rc, out = tool(build, '-j', '4', 't_pass', 't_serial1', 't_serial2')
         case('one -j budget for both kinds', rc, out, 1, 'up to 2 at once, the others at -j 2')
-        # the jobs without -j: the lock's (LOCK_JOBS), then CTEST_PARALLEL_LEVEL, as the budget; a bad one refused
-        rc, out = tool(build, 't_pass', 't_serial1', 't_serial2', env={'LOCK_JOBS': '4', 'CTEST_PARALLEL_LEVEL': '9'})
-        case('LOCK_JOBS as the budget', rc, out, 1, 'jobs: 4, from LOCK_JOBS', 'up to 2 at once, the others at -j 2')
-        rc, out = tool(build, 't_pass', 't_serial1', 't_serial2', env={'CTEST_PARALLEL_LEVEL': '4'})
-        case('CTEST_PARALLEL_LEVEL as the budget', rc, out, 1, 'jobs: 4, from CTEST_PARALLEL_LEVEL',
-             'up to 2 at once, the others at -j 2')
-        rc, out = tool(build, '-R', '^t_pass$', env={'LOCK_JOBS': 'x'})
-        case('a LOCK_JOBS that is no number', rc, out, 2, "LOCK_JOBS='x' is not a whole number of jobs from 1")
-        # under a lock.sh wrap without -j, no -j goes to the build or ctest: the lock gives each its own
-        fake = os.path.join(top, 'lock.sh')
-        write(top, 'lock.sh', FAKE_LOCK)
-        wrap = '%s %s build' % (shlex.quote(sys.executable), shlex.quote(fake))
-        rc, out = tool(build, '--wrap', wrap, 't_made', 't_pass', 't_serial1', 't_serial2', env={'LOCK_JOBS': '4'})
-        steps = [l for l in out.splitlines() if l.startswith('run-tests: $ ')]
-        case('under lock.sh, no -j', rc, out, 1, "lock.sh gives each build and ctest its own (no -j passed)",
-             "the others at the lock's jobs", '--target', 'did not pass: t_serial2')
-        if not steps or any(' -j ' in l or '--parallel' in l for l in steps) or not all(fake in l for l in steps):
+        # without -j, CMake's own variables: each one set, its tool reads it and gets no -j; CTEST_PARALLEL_LEVEL is
+        # the budget of the RUN_SERIAL split; a bad one refused; -j still goes to both
+        def steps(out, tool_word):
+            return [l for l in out.splitlines() if l.startswith('run-tests: $ ') and tool_word in l]
+
+        rc, out = tool(build, 't_made', 't_pass', 't_serial1', 't_serial2', env={'CTEST_PARALLEL_LEVEL': '4'})
+        case('CTEST_PARALLEL_LEVEL as the budget', rc, out, 1, 'ctest CTEST_PARALLEL_LEVEL=4',
+             'up to 2 at once, the others at CTEST_PARALLEL_LEVEL', 'did not pass: t_serial2')
+        if not steps(out, '--target') or not all('--parallel' in l for l in steps(out, '--target')) or \
+                any(' -j ' in l for l in steps(out, '--output-junit')):
             bad += 1
-            print('FAIL under lock.sh, a step passes -j or runs outside the wrap:\n%s' % '\n'.join(steps))
-        rc, out = tool(build, '--wrap', wrap, '-j', '3', 't_made', 't_pass')
-        case('under lock.sh, -j given', rc, out, 0, 'jobs: -j 3', '--parallel 3', ' -j 3 ', '2 of 2 passed')
+            print('FAIL with CTEST_PARALLEL_LEVEL, ctest gets a -j or the build no --parallel:\n%s' % out)
+        rc, out = tool(build, 't_made', 't_pass', env={'CMAKE_BUILD_PARALLEL_LEVEL': '3'})
+        case('CMAKE_BUILD_PARALLEL_LEVEL for the build', rc, out, 0, 'the build CMAKE_BUILD_PARALLEL_LEVEL=3',
+             '2 of 2 passed')
+        if not steps(out, '--target') or any('--parallel' in l for l in steps(out, '--target')) or \
+                not all(' -j ' in l for l in steps(out, '--output-junit')):
+            bad += 1
+            print('FAIL with CMAKE_BUILD_PARALLEL_LEVEL, the build gets a --parallel or ctest no -j:\n%s' % out)
+        rc, out = tool(build, '-j', '3', 't_made', 't_pass',
+                       env={'CMAKE_BUILD_PARALLEL_LEVEL': '5', 'CTEST_PARALLEL_LEVEL': '5'})
+        case('-j over both variables', rc, out, 0, 'jobs: -j 3', '--parallel 3', ' -j 3 ', '2 of 2 passed')
+        rc, out = tool(build, '-R', '^t_pass$', env={'CTEST_PARALLEL_LEVEL': 'x'})
+        case('a CTEST_PARALLEL_LEVEL that is no number', rc, out, 2,
+             "CTEST_PARALLEL_LEVEL='x' is not a whole number of jobs from 1")
 
         rc, out = tool(build, '-L', 'serial')
         case('their fixture set up once', rc, out, 1, 'the setups of their fixtures, once: t_setup')

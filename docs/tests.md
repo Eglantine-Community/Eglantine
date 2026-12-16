@@ -76,11 +76,11 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
   `RUN_SERIAL` ctest skips them (`-FS`); each ctest writes its own JUnit file under
   `<build>/Testing/run-tests/`, so no run reads another's results.
 * SIGTERM stops it as an interrupt does: `--accept` still configures the tree back to `OFF`.
-* `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD (a machine
-  lock); `-j` and `--timeout` go to the build and ctest. Without `-j`, under `--wrap "lock.sh ..."` no `-j` is
-  passed, so the lock gives each build and ctest its own count as it starts (`LOCK_JOBS`,
-  `CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL`); otherwise the count is `LOCK_JOBS`, then
-  `CTEST_PARALLEL_LEVEL` (run-tests inside a lock), then the CPUs.
+* `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD; `-j` and
+  `--timeout` go to the build and ctest. Without `-j`, CMake's own variables count: with
+  `CMAKE_BUILD_PARALLEL_LEVEL` set the build gets no job count from run-tests (`cmake --build` reads the variable),
+  and with `CTEST_PARALLEL_LEVEL` set neither does ctest, and its value is the budget of the `RUN_SERIAL` split;
+  each unset, the CPUs.
 
 Exit 0 when each selected test passed, 1 when one did not, 2 when refused. `ci_run_tests` runs it on a
 throwaway project.

@@ -233,7 +233,7 @@ def ctest_whole(args):
 
 
 def check_tests(word, args):
-    """Whether a command runs the whole test suite: ctest anywhere in it (lock.sh build ctest ...), or the test
+    """Whether a command runs the whole test suite: ctest anywhere in it (timeout 600 ctest ...), or the test
     target of make, ninja or cmake --build."""
     words = [word] + args
     for k, w in enumerate(words):
