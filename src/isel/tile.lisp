@@ -83,12 +83,50 @@
           b
           :fail)))
 
+  (defvar *rewrite-index* nil
+    "(rewrites opens table any): *REWRITES* (the list REWRITE-INDEX was made from) under the unify hook
+     whose UNIFY-HOOK-OPENS is OPENS, by what their pattern needs of a form: TABLE (head . length) -> the
+     rewrites whose pattern is such a form, ANY the others; each (i shape rewrite), I its place in
+     *REWRITES*, SHAPE its pattern's UNIFY-SHAPE")
+
+  (defun rewrite-index ()
+    "*REWRITE-INDEX*, made again when *REWRITES* or the unify hook changed"
+    (let ((opens (unify-hook-opens)))
+      (unless (and *rewrite-index* (eq (first *rewrite-index*) *rewrites*) (eq (second *rewrite-index*) opens))
+        (let ((table (make-hash-table :test 'equal)) (any nil) (i 0))
+          (dolist (r *rewrites*)
+            (destructuring-bind (name vars pattern &rest more) r
+              (declare (ignore name more))
+              (let* ((shape (unify-shape pattern vars opens))
+                     (e (list i shape r)))
+                (if (and (eq (car shape) :form) (eq (car (third shape)) :eq) (symbolp (second (third shape))))
+                    (push e (gethash (cons (second (third shape)) (second shape)) table))
+                    (push e any))))
+            (incf i))
+          (maphash (lambda (k v) (setf (gethash k table) (nreverse v))) table)
+          (setq *rewrite-index* (list *rewrites* opens table (nreverse any)))))
+      *rewrite-index*))
+
   (defun rewrites-of (expr)
-    "the forms EXPR rewrites to"
-    (loop for (name vars pattern replacement widths) in *rewrites*
-          for b = (rewrite-applies vars pattern widths expr)
-          unless (eq b :fail)
-            collect (sublis b replacement)))
+    "the forms EXPR rewrites to: those of the rewrites whose pattern binds EXPR, in the order of
+     *REWRITES* (REWRITE-INDEX leaves out the rest, whose pattern cannot)"
+    (let* ((index (rewrite-index))
+           (mine (and (consp expr) (symbolp (car expr)) (listp (cdr (last expr)))
+                      (gethash (cons (car expr) (length expr)) (third index))))
+           (any (fourth index))
+           (out nil))
+      (loop
+        (let ((e (cond ((null mine) (pop any))
+                       ((null any) (pop mine))
+                       ((< (first (car mine)) (first (car any))) (pop mine))
+                       (t (pop any)))))
+          (when (null e) (return (nreverse out)))
+          (when (shape-fits-p (second e) expr)
+            (destructuring-bind (name vars pattern replacement &optional widths) (third e)
+              (declare (ignore name))
+              (let ((b (rewrite-applies vars pattern widths expr)))
+                (unless (eq b :fail)
+                  (push (sublis b replacement) out)))))))))
 
   (defun rewrite-normal (expr names)
     "EXPR with the rewrites NAMES applied bottom-up wherever they match (the
@@ -247,7 +285,10 @@
       (dolist (e *host-space-writes* nil)
         (when (string= (car e) name) (return (cdr e))))))
 
-  (defvar *tile-index* nil "(tiles . table): the tiles of *tile-source* by the head of their body")
+  (defvar *tile-index* nil
+    "(tiles opens table): the tiles of *TILE-SOURCE* (TILES) under the unify hook whose UNIFY-HOOK-OPENS is
+     OPENS, by their result kind and the shape of their body (TILE-KEY): (kind key) -> ((tile . shape)
+     ...), SHAPE the body's UNIFY-SHAPE")
 
   ;; ---- host tables ---------------------------------------------------------------
   ;; A host ISA declares once, as a table, what every pair onto it uses
@@ -693,24 +734,40 @@
                          (and lo (if strict (>= lo n) (> lo n))))))))
             (t nil))))
 
-  (defun tiles-for (expr)
-    "the tiles whose body could match EXPR: those of its shape, those whose
-     first operand is an operand (any shape below the head), and bare
-     operands. A tile whose body is an operand's view matches more than its
-     shape (the unify hook): those are kept with every head they can match"
-    (let ((tiles (funcall *tile-source*)))
-      (unless (and *tile-index* (eq (car *tile-index*) tiles))
-        (let ((table (make-hash-table :test 'equal)) (any nil))
+  (defvar *tile-shapes* (make-hash-table :test 'eq)
+    "tile -> (opens . shape): its body's UNIFY-SHAPE under the hook of OPENS, made once for a tile that
+     many sets hold (a lane cover's tiles are a set made again at each cover, of the same tiles)")
+
+  (defun tile-shape (tile body opens)
+    "TILE's BODY's UNIFY-SHAPE under the hook of OPENS (*TILE-SHAPES*)"
+    (let ((hit (gethash tile *tile-shapes*)))
+      (if (and hit (eq (car hit) opens))
+          (cdr hit)
+          (cdr (setf (gethash tile *tile-shapes*) (cons opens (unify-shape body (getf tile :params) opens)))))))
+
+  (defun tiles-for (expr kind)
+    "the tiles of result KIND whose body could match EXPR: those of its shape, those whose first operand
+     is an operand (any shape below the head), and bare operands, in that order. A tile whose body is an
+     operand's view matches more than its shape (the unify hook): those are kept with every head they
+     can match. Each is left out where its body's UNIFY-SHAPE does not fit EXPR: UNIFY would fail"
+    (let ((tiles (funcall *tile-source*)) (opens (unify-hook-opens)))
+      (unless (and *tile-index* (eq (first *tile-index*) tiles) (eq (second *tile-index*) opens))
+        (let ((table (make-hash-table :test 'equal)))
           (dolist (tl (reverse tiles))
-            (let ((k (tile-key (tile-defined-body tl))))
-              (if (eq k :any) (push tl any) (push tl (gethash k table)))))
-          (setq *tile-index* (list tiles table any))))
-      (let ((k (tile-key expr)) (table (second *tile-index*)))
-        (if (eq k :any)
-            (third *tile-index*)
-            (append (gethash k table)
-                    (and (not (eq (cdr k) :any)) (gethash (cons (car k) :any) table))
-                    (third *tile-index*))))))
+            (let* ((body (tile-defined-body tl))
+                   (k (tile-key body)))
+              (push (cons tl (tile-shape tl body opens))
+                    (gethash (list (getf tl :rkind) k) table))))
+          (setq *tile-index* (list tiles opens table))))
+      (let ((k (tile-key expr)) (table (third *tile-index*)) (out nil))
+        (flet ((take (entries)
+                 (dolist (e entries)
+                   (when (shape-fits-p (cdr e) expr) (push (car e) out)))))
+          (unless (eq k :any)
+            (take (gethash (list kind k) table))
+            (unless (eq (cdr k) :any) (take (gethash (list kind (cons (car k) :any)) table))))
+          (take (gethash (list kind :any) table)))
+        (nreverse out))))
 
   (defvar *length-ties* t "may COVER-BETTER-P decide a tie by length (PLAN-SHORTER-P)")
   (defvar *length-tie-count* 0 "how many ties COVER-BETTER-P decided by length")
@@ -1003,28 +1060,27 @@
               (when (and c (cover-better-p c plan best best-plan kind nil t))
                 (setq best c best-plan plan rewritten t))))
           (unless (eql best 0)
-            (dolist (tile (tiles-for expr))
-              (when (equal (getf tile :rkind) kind)
-                (let ((b (multiple-value-bind (body guard) (tile-defined-body tile)
-                           (let ((b (unify body expr (getf tile :params) nil)))
-                             (if (or (eq b :fail) (null guard) (guard-false-p (sublis b guard))) b :fail)))))
-                  (unless (eq b :fail)
-                    (let ((total (funcall *tile-cost* (getf tile :op) (getf tile :rkind))) (plans nil) (ok t))
-                      (loop for p in (getf tile :params) for k in (getf tile :okinds)
-                            while ok
-                            do (let* ((sub (assoc p b))
-                                      (target (and sub (if *bind-target*
-                                                           (funcall *bind-target* tile p k (cdr sub))
-                                                           (cdr sub)))))
-                                 (if (or (null sub) (eq target :reject))
-                                     (setq ok nil)
-                                     (multiple-value-bind (c plan) (cover target k leaves memo)
-                                       (if c (progn (incf total c) (push plan plans)) (setq ok nil))))))
-                      (when ok
-                        (let* ((cand (list* :op (getf tile :op) kind (getf tile :okinds) (nreverse plans)))
-                               (cost (if *plan-cost* (funcall *plan-cost* cand kind) total)))
-                          (when (cover-better-p cost cand best best-plan kind rewritten)
-                            (setq best cost best-plan cand rewritten nil))))))))))
+            (dolist (tile (tiles-for expr kind))
+              (let ((b (multiple-value-bind (body guard) (tile-defined-body tile)
+                         (let ((b (unify body expr (getf tile :params) nil)))
+                           (if (or (eq b :fail) (null guard) (guard-false-p (sublis b guard))) b :fail)))))
+                (unless (eq b :fail)
+                  (let ((total (funcall *tile-cost* (getf tile :op) (getf tile :rkind))) (plans nil) (ok t))
+                    (loop for p in (getf tile :params) for k in (getf tile :okinds)
+                          while ok
+                          do (let* ((sub (assoc p b))
+                                    (target (and sub (if *bind-target*
+                                                         (funcall *bind-target* tile p k (cdr sub))
+                                                         (cdr sub)))))
+                               (if (or (null sub) (eq target :reject))
+                                   (setq ok nil)
+                                   (multiple-value-bind (c plan) (cover target k leaves memo)
+                                     (if c (progn (incf total c) (push plan plans)) (setq ok nil))))))
+                    (when ok
+                      (let* ((cand (list* :op (getf tile :op) kind (getf tile :okinds) (nreverse plans)))
+                             (cost (if *plan-cost* (funcall *plan-cost* cand kind) total)))
+                        (when (cover-better-p cost cand best best-plan kind rewritten)
+                          (setq best cost best-plan cand rewritten nil)))))))))
           (setf (car pending) nil)
           (cover-keep memo key best best-plan)
           (setq *cover-cycle* (or outer *cover-cycle*)

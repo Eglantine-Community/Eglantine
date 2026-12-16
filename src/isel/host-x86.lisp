@@ -231,7 +231,20 @@
                              (view-maps-p views (- lo m) (- hi m) lo hi)))
                       (acons var `(- ,subject ,(ash 1 (second (first views)))) bindings))
                      (t :none))))
-            (t :none)))))
+            (t :none))))
+
+  (defun x86-unify-hook-opens (pattern vars)
+    "may X86-UNIFY-HOOK bind PATTERN: a negation, a product, a count's clamp or an imm8 selector bit (an
+     IF of four), a bit's read, an operand under views (VIEW-CHAIN), or what DSHIFT-UNIFY-HOOK binds"
+    (and (consp pattern)
+         (or (and (eq (car pattern) '-) (= (length pattern) 2))
+             (and (eq (car pattern) '*) (= (length pattern) 3))
+             (and (eq (car pattern) 'if) (= (length pattern) 4))
+             (and (eq (car pattern) 'bit-at) (= (length pattern) 3))
+             (and (view-chain pattern vars) t)
+             (dshift-unify-hook-opens pattern vars))))
+
+  (define-unify-hook-opens x86-unify-hook x86-unify-hook-opens))
 
 ;; ---- a declared secondary space, which both hosts address alike -------------------
 (eval-when (:compile-toplevel :load-toplevel :execute)

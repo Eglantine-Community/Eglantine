@@ -102,6 +102,15 @@
          (bind-count (second pattern) (third pattern) subject))
         (t :none))))
 
+  (defun dshift-unify-hook-opens (pattern vars)
+    "may DSHIFT-UNIFY-HOOK bind PATTERN: a difference or a negation, or (wrap w v)"
+    (and (consp pattern)
+         (or (and (eq (car pattern) '-) (member (length pattern) '(2 3)))
+             (and (eq (car pattern) 'wrap) (= (length pattern) 3) (integerp (second pattern))
+                  (member (third pattern) vars) t))))
+
+  (define-unify-hook-opens dshift-unify-hook dshift-unify-hook-opens)
+
   ;; ---- bit-loop symbolic unroller for DEFX86 double-shift forms (SHLD / SHRD) -----------
   ;; Intel SDM describes SHLD and SHRD with bit-by-bit (loop for i from A to/downto B do
   ;; (setq tempdest (dpb ...))) over COUNT = (wrap cw src2). For any concrete shift count k

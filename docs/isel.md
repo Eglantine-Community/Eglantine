@@ -53,6 +53,17 @@ operation, the cheapest sequence of host operations with the same meaning.
 4. A guest operation that no tiling covers falls back to a call to its
    lowered semantics function. That is always correct, only slower.
 
+The cover tries at each node the tiles of its result kind and of its shape
+(`tiles-for`, an index made once for each tile set and unify hook) and every
+rewrite of its head and length (`rewrites-of`, likewise indexed). Of each, a
+pattern's shape (`unify-shape`, match.lisp) holds what any subject it unifies
+with must have: the atoms and the form lengths that no view can read through.
+UNIFY's own readings of a constant and the pair's unify hook can read through
+some forms; each hook names them (`define-unify-hook-opens`: x86-64's and
+A64's), and a hook that names none may read through every form, so its
+patterns keep no shape. A candidate whose shape does not fit the node fails
+UNIFY, so the cover leaves it out, and the plans are the same.
+
 For the match to work, guest and host must spell one meaning the same way.
 That is why `src/core` is small and why its forms are canonical.
 

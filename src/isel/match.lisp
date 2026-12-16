@@ -1391,6 +1391,71 @@
                    (if (eq h :none) :fail h))
                  r)))))
 
+  ;; ---- what a pattern needs of any subject it unifies with -----------------------
+  ;; The cover unifies a node with each tile a host has for its shape and with each rewrite (TILES-FOR,
+  ;; REWRITES-OF), and most of those fail. UNIFY fails at once where a part of the pattern that no
+  ;; reading through (the constant and LDB readings above, the pair's *UNIFY-HOOK*) can match is not the
+  ;; subject's: the pattern's SHAPE (UNIFY-SHAPE), checked without a binding (SHAPE-FITS-P). A candidate
+  ;; whose shape does not fit fails UNIFY, so the cover leaves it out with the same result.
+
+  (defvar *unify-hook-opens* nil
+    "((hook . opens) ...): for a unify hook HOOK (a function), the function (pattern vars) -> true when
+     HOOK may bind PATTERN, a form, to some subject (DEFINE-UNIFY-HOOK-OPENS). A hook with no entry may
+     bind any form")
+
+  (defmacro define-unify-hook-opens (hook opens)
+    "declare that the unify hook HOOK (a function name) binds only a pattern for which OPENS (a function
+     name: (pattern vars) -> true) is true, and returns :none for every other"
+    `(eval-when (:compile-toplevel :load-toplevel :execute)
+       (setq *unify-hook-opens*
+             (cons (cons ',hook ',opens) (remove ',hook *unify-hook-opens* :key #'car)))
+       ',hook))
+
+  (defun unify-hook-opens ()
+    "-> the function (pattern vars) -> true where *UNIFY-HOOK* may bind PATTERN; nil when there is no
+     hook (it binds nothing); t when it may bind any form"
+    (cond ((null *unify-hook*) nil)
+          ((loop for (h . o) in *unify-hook-opens*
+                 when (and (fboundp h) (eq (symbol-function h) *unify-hook*))
+                   return (symbol-function o)))
+          (t t)))
+
+  (defun unify-reads-through-p (p vars)
+    "does UNIFY read form P through a view when the subject differs: (sext w v), (wrap w v) and (logxor v c)
+     against a constant, (ldb (byte w 0) v) against a value in range, (sext w v) against a sum's sext"
+    (and (= (length p) 3)
+         (or (and (member (car p) '(sext wrap)) (integerp (second p)) (member (third p) vars))
+             (and (eq (car p) 'logxor)
+                  (or (and (member (second p) vars) (integerp (third p)))
+                      (and (member (third p) vars) (integerp (second p)))))
+             (and (eq (car p) 'ldb) (member (third p) vars)
+                  (consp (second p)) (eq (car (second p)) 'byte) (integerp (second (second p)))
+                  (eql (third (second p)) 0)))))
+
+  (defun unify-shape (p vars opens)
+    "what PATTERN P (over VARS) needs of every subject UNIFY binds it to, under the hook whose OPENS
+     UNIFY-HOOK-OPENS gives: nil, nothing; (:eq x), the atom x itself (EQUAL); (:len n), a form of n
+     elements; (:form n shape...), a form of n elements whose elements fit the shapes. A form UNIFY or
+     the hook may read through needs nothing"
+    (cond ((member p vars) nil)
+          ((atom p) (list :eq p))
+          ((or (not (listp (cdr (last p)))) (unify-reads-through-p p vars)
+               (eq opens t) (and opens (funcall opens p vars)))
+           nil)
+          (t (let ((parts (mapcar (lambda (x) (unify-shape x vars opens)) p)))
+               (if (every #'null parts)
+                   (list :len (length p))
+                   (list* :form (length p) parts))))))
+
+  (defun shape-fits-p (shape x)
+    "does X fit SHAPE (UNIFY-SHAPE)?"
+    (case (car shape)
+      ((nil) t)
+      (:eq (equal (second shape) x))
+      (:len (and (consp x) (= (length x) (second shape))))
+      (t (and (consp x) (= (length x) (second shape))
+              (loop for s in (cddr shape) for y in x always (shape-fits-p s y))))))
+
   (defun vmap-parts (form)
     "-> width, lane params, lane body (one form), operands; or nil"
     (when (and (consp form) (eq (car form) 'vmap))
