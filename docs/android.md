@@ -6,6 +6,7 @@ level, the ABI, rooted or not, and the window, audio and input back ends. Nothin
 ## Index
 
 * [Building](#building)
+* [The device's CPU facts](#the-devices-cpu-facts)
 * [Level bands](#level-bands)
 * [Rooted and non-rooted](#rooted-and-non-rooted)
 * [Back ends by level](#back-ends-by-level)
@@ -52,6 +53,26 @@ against the NDK's clang at configure time so an unknown core fails before the bu
 (Snapdragon 662), `cortex-a76`, `oryon-1` (Snapdragon 8 Elite), `skylake` (`x86_64`), `silvermont` (`x86`).
 
 SDL 3 and FFmpeg are off on Android (they are refused if given ON).
+
+## The device's CPU facts
+
+`XSPE_HOST` follows the ABI, but a cross build cannot run the target's probe: the kit's CPU features are the ABI's
+baseline unless the device's are given. `tools/android/hostfacts.sh` builds `cmake/hostcpu.c` for the device with
+the NDK, runs it there, and prints the arguments:
+
+```sh
+cmake -S . -B build-android -G Ninja -DXSPE_PLATFORM=android -DXSPE_ANDROID_NDK=... \
+  -DXSPE_MACHINE=<machine> $(tools/android/hostfacts.sh)
+```
+
+| Cache variable | Meaning |
+|---|---|
+| `XSPE_A64_FEATURES` | the A64 host's features: `native` (AT_HWCAP/AT_HWCAP2 of the building CPU, on a native A64 build), `all`, or a list such as the script's `fp16;...;sve2;i8mm;bf16;mte` |
+| `XSPE_CPU_SYSFS` | where `cmake/cputopo.cmake` reads the processor's clusters: empty (the building CPU), a pulled tree's path, or `adb` (the attached device) |
+| `XSPE_HOSTISA_DEVICE` | a device's measured rows over its host's table (`src/hostisa/<option>/<host>-<device>.lisp`), e.g. `tensor-g4` |
+
+On the Pixel 9 the script reports HWCAP `0xefffffff`, HWCAP2 `0x805ef3ff`, SVE at a 128-bit vector length, three
+clusters (Cortex-A520 at 1.95 GHz, A720 at 2.6, X4 at 3.105) and the Tensor G4 rows.
 
 ## Level bands
 

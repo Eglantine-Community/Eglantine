@@ -615,6 +615,12 @@ set_property(GLOBAL PROPERTY xspe_input_cost_manifest "${xspe_cost_manifest_in}"
 # the compilers the configure refuses, and the text it says (cmake/compilercheck.cmake)
 add_test(NAME cmake_compiler_check COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
     -P ${xspe_tests}/core/compilercheck.cmake)
+# the processor's clusters from sysfs (cmake/cputopo.cmake): a Pixel-shaped tree, and one with no sysfs
+add_test(NAME cmake_cputopo COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
+    -P ${xspe_tests}/core/cputopo.cmake)
+# the A64 host's model from cmake/hostcpu.cmake: its package, features and C defines, with no x86 cost model
+add_test(NAME cmake_hostcpu_a64 COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
+    -P ${xspe_tests}/core/hostcpu.cmake)
 # the window's parts the binary gets (SDL 3, the icon), and what the configure says of one left out (cmake/window.cmake)
 add_test(NAME cmake_window_check COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
     -P ${xspe_tests}/core/windowcheck.cmake)

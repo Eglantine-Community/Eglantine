@@ -1,16 +1,23 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * hostcpu.c - the building CPU's x86-64 features, for cmake/hostcpu.cmake.
+ * hostcpu.c - the building CPU's features, for cmake/hostcpu.cmake.
  *
- * Prints one line per fact: "vendor <name>", "family <n>", "model <n>",
- * then "feature <name>" for each feature the CPU has and the OS enables,
- * named as the x86 forms' (:cpuid ...) keywords (src/isa/x86/gen/*.lisp).
- * CPUID leaves and bits: [SDM] (docs/refs.md; Vol. 2, 325383-093US), the
- * CPUID page's feature tables. The OS saves the vector state when XCR0[2:1]
- * = 11b (read with XGETBV): VEX instructions raise #UD otherwise ([SDM],
- * chapter 2, the VEX exception tables); the AVX-512 state (the opmasks and
- * the upper ZMM halves and registers) when XCR0[7:5] = 111b too, without
- * which EVEX instructions raise #UD ([SDM] Vol. 2A, 2.7.11.1, Table 2-39:
- * 111xx111b).
+ * Prints one line per fact: "isa <name>" (x86 or a64), "vendor <name>",
+ * "family <n>", "model <n>", then "feature <name>" for each feature the CPU
+ * has and the OS enables.
+ *
+ * x86-64: named as the x86 forms' (:cpuid ...) keywords
+ * (src/isa/x86/gen/<name>.lisp). CPUID leaves and bits: [SDM] (docs/refs.md;
+ * Vol. 2, 325383-093US), the CPUID page's feature tables. The OS saves the
+ * vector state when XCR0[2:1] = 11b (read with XGETBV): VEX instructions
+ * raise #UD otherwise ([SDM], chapter 2, the VEX exception tables); the
+ * AVX-512 state (the opmasks and the upper ZMM halves and registers) when
+ * XCR0[7:5] = 111b too, without which EVEX instructions raise #UD ([SDM]
+ * Vol. 2A, 2.7.11.1, Table 2-39: 111xx111b).
+ *
+ * AArch64: the kernel's AT_HWCAP and AT_HWCAP2 bits [LINUX-HWCAP] (the
+ * kernel's arch/arm64/include/uapi/asm/hwcap.h), the SVE vector length
+ * (PR_SVE_GET_VL) and the tagged-address state (PR_GET_TAGGED_ADDR_CTRL,
+ * MTE). The names are the A64 model's feature keywords (src/isa/a64).
  */
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +65,7 @@ int main(void)
     model = (l1[0] >> 4) & 15;
     if (fam == 15) fam += (l1[0] >> 20) & 255;
     if (fam == 6 || fam >= 15) model |= ((l1[0] >> 16) & 15) << 4;
-    printf("vendor %s\nfamily %u\nmodel %u\n", vendor, fam, model);
+    printf("isa x86\nvendor %s\nfamily %u\nmodel %u\n", vendor, fam, model);
 
     /* OSXSAVE and XCR0[2:1] = 11b: the OS saves the xmm and ymm state */
     if (BIT(l1[2], 27)) ymm = (xgetbv0() & 6) == 6, zmm = ymm && (xgetbv0() & 0xE0) == 0xE0;
@@ -116,10 +123,135 @@ int main(void)
 #undef F
     return 0;
 }
+#elif defined(__aarch64__)
+#include <sys/auxv.h>
+#include <sys/prctl.h>
+#if defined(__has_include)
+#if __has_include(<asm/hwcap.h>)
+#include <asm/hwcap.h>
+#endif
+#endif
+
+/* the kernel's AArch64 HWCAP bits (arch/arm64/include/uapi/asm/hwcap.h), for
+ * an older libc header that lacks a name */
+#ifndef HWCAP_FP
+#define HWCAP_FP (1UL << 1)
+#endif
+#ifndef HWCAP_ASIMD
+#define HWCAP_ASIMD (1UL << 2)
+#endif
+#ifndef HWCAP_ATOMICS
+#define HWCAP_ATOMICS (1UL << 8)
+#endif
+#ifndef HWCAP_FPHP
+#define HWCAP_FPHP (1UL << 9)
+#endif
+#ifndef HWCAP_ASIMDHP
+#define HWCAP_ASIMDHP (1UL << 10)
+#endif
+#ifndef HWCAP_ASIMDRDM
+#define HWCAP_ASIMDRDM (1UL << 12)
+#endif
+#ifndef HWCAP_JSCVT
+#define HWCAP_JSCVT (1UL << 13)
+#endif
+#ifndef HWCAP_LRCPC
+#define HWCAP_LRCPC (1UL << 15)
+#endif
+#ifndef HWCAP_ASIMDDP
+#define HWCAP_ASIMDDP (1UL << 20)
+#endif
+#ifndef HWCAP_SVE
+#define HWCAP_SVE (1UL << 22)
+#endif
+#ifndef HWCAP_FLAGM
+#define HWCAP_FLAGM (1UL << 24)
+#endif
+#ifndef HWCAP_ILRCPC
+#define HWCAP_ILRCPC (1UL << 26)
+#endif
+#ifndef HWCAP_PACA
+#define HWCAP_PACA (1UL << 30)
+#endif
+#ifndef HWCAP_PACG
+#define HWCAP_PACG (1UL << 31)
+#endif
+#ifndef HWCAP2_SVE2
+#define HWCAP2_SVE2 (1UL << 1)
+#endif
+#ifndef HWCAP2_SVEI8MM
+#define HWCAP2_SVEI8MM (1UL << 9)
+#endif
+#ifndef HWCAP2_SVEBF16
+#define HWCAP2_SVEBF16 (1UL << 12)
+#endif
+#ifndef HWCAP2_I8MM
+#define HWCAP2_I8MM (1UL << 13)
+#endif
+#ifndef HWCAP2_BF16
+#define HWCAP2_BF16 (1UL << 14)
+#endif
+#ifndef HWCAP2_BTI
+#define HWCAP2_BTI (1UL << 17)
+#endif
+#ifndef HWCAP2_MTE
+#define HWCAP2_MTE (1UL << 18)
+#endif
+
+/* prctl options and masks (linux/prctl.h), for a libc header that lacks them */
+#ifndef PR_SVE_GET_VL
+#define PR_SVE_GET_VL 51
+#endif
+#ifndef PR_SVE_VL_LEN_MASK
+#define PR_SVE_VL_LEN_MASK 0xffff
+#endif
+#ifndef PR_GET_TAGGED_ADDR_CTRL
+#define PR_GET_TAGGED_ADDR_CTRL 56
+#endif
+
+#define BIT(w, n) (((w) >> (n)) & 1UL)
+
+int main(void)
+{
+    unsigned long h1 = getauxval(AT_HWCAP), h2 = getauxval(AT_HWCAP2);
+    long vl, tag;
+
+    printf("isa a64\nvendor Arm\nfamily 0\nmodel 0\n");
+    printf("hwcap 0x%lx\nhwcap2 0x%lx\n", h1, h2);
+    /* SVE's vector length in bytes (128 on the Pixel 9: 4 fp32 lanes) */
+    if (BIT(h1, 22)) {
+        vl = prctl(PR_SVE_GET_VL, 0, 0, 0, 0);
+        if (vl >= 0) printf("sve-vl %ld\n", vl & PR_SVE_VL_LEN_MASK);
+    }
+    /* the tagged-address ABI: bit 0 enabled, bits 2:1 the MTE check mode
+     * (0 none, 1 sync, 2 async, 3 asymmetric). The five arguments are
+     * passed because prctl reads all of them (a missing one is EINVAL). */
+    tag = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+    if (tag >= 0) printf("tagged-addr 0x%lx\n", (unsigned long)tag);
+
+#define F(cond, name) do { if (cond) printf("feature %s\n", name); } while (0)
+    F(BIT(h1, 9) && BIT(h1, 10), "fp16");     /* FPHP and AdvSIMDHP */
+    F(BIT(h1, 8), "lse");                     /* ATOMICS */
+    F(BIT(h1, 12), "rdm");
+    F(BIT(h1, 13), "jscvt");
+    F(BIT(h1, 15), "rcpc");                   /* LRCPC: LDAPR */
+    F(BIT(h1, 20), "dotprod");
+    F(BIT(h1, 24), "flagm");
+    F(BIT(h1, 26), "rcpc2");                  /* ILRCPC: LDAPUR, STLUR */
+    F(BIT(h1, 30) && BIT(h1, 31), "pauth");   /* PACA and PACG */
+    F(BIT(h1, 22), "sve");
+    F(BIT(h2, 1), "sve2");
+    F(BIT(h2, 9) || BIT(h2, 13), "i8mm");     /* SVE I8MM or AdvSIMD I8MM */
+    F(BIT(h2, 12) || BIT(h2, 14), "bf16");    /* SVE BF16 or AdvSIMD BF16 */
+    F(BIT(h2, 17), "bti");
+    F(BIT(h2, 18), "mte");
+#undef F
+    return 0;
+}
 #else
 int main(void)
 {
-    printf("vendor none\nfamily 0\nmodel 0\n");
+    printf("isa none\nvendor none\nfamily 0\nmodel 0\n");
     return 0;
 }
 #endif

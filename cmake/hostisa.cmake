@@ -10,6 +10,8 @@
 # XSPE_HOSTISA_GUEST_US: the build's estimate of a guest frame's host time, until the run measures it.
 set(XSPE_HOSTISA_GUEST_US 4000 CACHE STRING
     "the build's estimate of a guest frame's host microseconds for the frame's schedule (docs/hostisa.md); the run's measure replaces it")
+set(XSPE_HOSTISA_DEVICE "" CACHE STRING
+    "the device whose measured rows override its host's table (src/hostisa/<option>/<host>-<device>.lisp), e.g. tensor-g4 for Android; empty: the table's own")
 if(NOT XSPE_HOSTISA_GUEST_US MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "XSPE_HOSTISA_GUEST_US=${XSPE_HOSTISA_GUEST_US}: microseconds")
 endif()
@@ -36,6 +38,11 @@ function(xspe_hostisa_table target)
                 list(APPEND files ${PROJECT_SOURCE_DIR}/src/hostisa/${opt}/${ext}.lisp)
             endif()
             list(APPEND files ${f})
+            # the device's measured rows over the host's table (a later DEFHOSTCMD replaces the call's props)
+            if(XSPE_HOSTISA_DEVICE AND EXISTS ${PROJECT_SOURCE_DIR}/src/hostisa/${opt}/${host}-${XSPE_HOSTISA_DEVICE}.lisp)
+                list(APPEND files ${PROJECT_SOURCE_DIR}/src/hostisa/${opt}/${host}-${XSPE_HOSTISA_DEVICE}.lisp)
+                message(STATUS "hostisa: ${host} (${opt}) with the device's rows: ${XSPE_HOSTISA_DEVICE}")
+            endif()
             string(APPEND rows " (\"${var}\" \"${host}\")")
         endif()
     endforeach()

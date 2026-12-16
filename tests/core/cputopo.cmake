@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# cputopo.cmake: cmake/cputopo.cmake on a sysfs tree as the Pixel 9's (3 clusters: A520, A720, X4) and on one with
+# no online file, in script mode. cmake -DSRC=<source> -P cputopo.cmake
+cmake_minimum_required(VERSION 3.28)
+include(${SRC}/cmake/cputopo.cmake)
+set(XSPE_CPU_SYSFS ${CMAKE_CURRENT_BINARY_DIR}/cputopo-sysfs)
+set(fails 0)
+
+macro(want what got expect)
+    if(NOT "${got}" STREQUAL "${expect}")
+        message(SEND_ERROR "${what}: \"${got}\", not \"${expect}\"")
+        math(EXPR fails "${fails} + 1")
+    endif()
+endmacro()
+
+# the Pixel 9's eight CPUs: 0-3 A520 at 1.95 GHz, 4-6 A720 at 2.6 GHz, 7 X4 at 3.105 GHz
+file(REMOVE_RECURSE ${XSPE_CPU_SYSFS})
+file(MAKE_DIRECTORY ${XSPE_CPU_SYSFS})
+file(WRITE ${XSPE_CPU_SYSFS}/online "0-7\n")
+foreach(n RANGE 0 7)
+    if(n LESS 4)
+        set(midr 0x00000000410fd801)
+        set(mhz 1950000)
+        set(cap 191)
+    elseif(n LESS 7)
+        set(midr 0x00000000410fd811)
+        set(mhz 2600000)
+        set(cap 741)
+    else()
+        set(midr 0x00000000410fd821)
+        set(mhz 3105000)
+        set(cap 1024)
+    endif()
+    file(MAKE_DIRECTORY ${XSPE_CPU_SYSFS}/cpu${n}/topology ${XSPE_CPU_SYSFS}/cpu${n}/regs/identification
+        ${XSPE_CPU_SYSFS}/cpu${n}/cpufreq)
+    file(WRITE ${XSPE_CPU_SYSFS}/cpu${n}/topology/core_cpus_list "${n}\n")
+    file(WRITE ${XSPE_CPU_SYSFS}/cpu${n}/regs/identification/midr_el1 "${midr}\n")
+    file(WRITE ${XSPE_CPU_SYSFS}/cpu${n}/cpufreq/cpuinfo_max_freq "${mhz}\n")
+    file(WRITE ${XSPE_CPU_SYSFS}/cpu${n}/cpu_capacity "${cap}\n")
+endforeach()
+
+xspe_cpu_topology(n lines)
+want("the Pixel's clusters" ${n} 3)
+list(GET lines 0 l0)
+list(GET lines 1 l1)
+list(GET lines 2 l2)
+want("A520" "${l0}" "(defcpucluster 0 :kind \"arm-0x41-0xd80\" :cpus (0 1 2 3) :cores 4 :smt 1 :clock-mhz 1950 :capacity 191)")
+want("A720" "${l1}" "(defcpucluster 1 :kind \"arm-0x41-0xd81\" :cpus (4 5 6) :cores 3 :smt 1 :clock-mhz 2600 :capacity 741)")
+want("X4" "${l2}" "(defcpucluster 2 :kind \"arm-0x41-0xd82\" :cpus (7) :cores 1 :smt 1 :clock-mhz 3105 :capacity 1024)")
+
+# no online file (no sysfs): no clusters
+file(REMOVE ${XSPE_CPU_SYSFS}/online)
+xspe_cpu_topology(n2 lines2)
+want("no sysfs" ${n2} 0)
+want("no lines" "${lines2}" "")
+
+if(fails GREATER 0)
+    message(FATAL_ERROR "cputopo: ${fails} failed")
+endif()

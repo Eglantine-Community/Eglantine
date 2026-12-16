@@ -179,11 +179,13 @@ if(XSPE_GPUS STREQUAL "auto")
     message(STATUS "GPU slots: XSPE_GPUS=auto (XSPE_GPU_MODEL=${XSPE_GPU_MODEL}) gives ${xspe_slots}")
 endif()
 
-# the processor's clusters (cmake/cputopo.cmake) on a native build: a slot sw is one slot a cluster of like cores
-# (sw:K names cluster K), so that a P core's and an E core's work, or two CCDs', are priced and placed apart
+# the processor's clusters (cmake/cputopo.cmake) on a native build, or on an Android build whose device is read
+# (XSPE_CPU_SYSFS=adb): a slot sw is one slot a cluster of like cores (sw:K names cluster K), so that a P core's
+# and an E core's work, or two CCDs', are priced and placed apart
 set(xspe_nclusters 0)
 set(xspe_cluster_lines)
-if(XSPE_CPU_MODEL STREQUAL "native" AND "${xspe_slots}" MATCHES "(^|;)sw(:|;|$)")
+if((XSPE_CPU_MODEL STREQUAL "native" OR XSPE_CPU_SYSFS STREQUAL "adb")
+   AND "${xspe_slots}" MATCHES "(^|;)sw(:|;|$)")
     xspe_cpu_topology(xspe_nclusters xspe_cluster_lines)
     if(xspe_nclusters GREATER 0)
         set(xspe_exp)

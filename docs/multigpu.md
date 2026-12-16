@@ -70,8 +70,10 @@ A processor is not one pool of equal cores: big.LITTLE and DynamIQ clusters (Cor
 cores, AMD's CCDs (a 9950X3D has 96 MiB of L3 on one CCD and 32 MiB on the other). A **cluster** is the logical CPUs
 of one kind of core (Intel's `cpu_core` or `cpu_atom`, an Arm MIDR's implementer and part), one top clock
 (`cpuinfo_max_freq`), one last-level cache (`cache/index3`'s id) and one capacity (`cpu_capacity`, Arm's relative
-speed of a core). [cmake/cputopo.cmake](../cmake/cputopo.cmake) reads them from sysfs on a native build and writes
-`<build>/gen/cputopo.lisp`, one `defcpucluster` a cluster ([src/core/cputopo.lisp](../src/core/cputopo.lisp)).
+speed of a core). [cmake/cputopo.cmake](../cmake/cputopo.cmake) reads them from sysfs (`XSPE_CPU_SYSFS`: the
+building CPU's, a pulled tree, or `adb` for an attached Android device, where the kit runs on the phone and the
+cross build cannot read its sysfs directly) and writes `<build>/gen/cputopo.lisp`, one `defcpucluster` a cluster
+([src/core/cputopo.lisp](../src/core/cputopo.lisp)).
 
 Each cluster is an `sw` slot, priced at its own clock and cores, by its kind's own cost model when one exists (no E
 core or Arm core has one yet: such a cluster is priced by the build's CPU model, and configure names it).
