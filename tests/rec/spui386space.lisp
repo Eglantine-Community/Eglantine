@@ -37,11 +37,13 @@
                (let ((next (+ p (isa.i386::i386i-len insn))))
                  (cond ((= idx 1) (setq after-jne (+ next (sext 32 (isa.i386::i386i-imm insn)))))
                        ((= idx 3) (setq skip-target (+ next (sext 32 (isa.i386::i386i-imm insn)))))
-                       ((= idx 4) (setq sub-at p))
+                       ;; the body's esp is 8 mod 16 (rec-stack-pad): 12 bytes of padding below the three
+                       ;; 4-byte arguments make the call 16-aligned, and the add takes the 24 back
+                       ((= idx 4) (setq sub-at p) (when (/= (isa.i386::i386i-imm insn) 12) (setq ok nil)))
                        ((= idx 5) (when (/= (isa.i386::i386i-imm insn) 16) (setq ok nil)))
                        ((= idx 6) (when (/= (isa.i386::i386i-rm insn) 2) (setq ok nil)))
                        ((= idx 7) (when (/= (isa.i386::i386i-rm insn) (rec-reg :context)) (setq ok nil)))
-                       ((= idx 10) (when (/= (isa.i386::i386i-imm insn) 16) (setq ok nil)))
+                       ((= idx 10) (when (/= (isa.i386::i386i-imm insn) 24) (setq ok nil)))
                        ((= idx 12) (setq patch-target (+ next (sext 8 (isa.i386::i386i-imm insn))))))
                  (setq p next idx (+ idx 1)))))
     (and ok (= idx n) (= p end)

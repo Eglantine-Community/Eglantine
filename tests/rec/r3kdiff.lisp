@@ -332,6 +332,8 @@
   (when (= (rec-step-address 0) (entry-address rec-step))
     (host-write-string "decoded instruction uses the full step")
     (return-from main 1))
+  ;; a call into C from a block on a misaligned stack stops at its INT3 (emit.lisp), whatever the C compiler
+  (setq *rec-stack-check* 1)
   (dotimes (k +nprogs+)
     (host-write-string "prog ") (host-write-dec k)
     (compare (if (= (mod k 3) 2) (+ #xA0000000 +org+) (+ #x80000000 +org+)) (* k +rlen+) +rlen+ k))

@@ -250,10 +250,15 @@
 
 (declaim (type u64 *rec-call-hook*)
          (type u64 *rec-insn-word*)
-         (type u8 *rec-call-hook-on* *rec-call-result* *rec-insn-bytes*))
+         (type u8 *rec-call-hook-on* *rec-call-result* *rec-insn-bytes* *rec-stack-check*))
 (defparameter *rec-call-hook* 0
   "host entry (cpu insn) called right before a native defcall, or 0 for none")
 (defparameter *rec-call-hook-on* 0 "1: emit the *REC-CALL-HOOK* call before a native defcall")
+(defparameter *rec-stack-check* 0
+  "1: a block tests, before each call into C, that the stack is as aligned as the host's ABI wants at a call
+   (cdecl's 16 bytes on IA-32, which a compiler's aligned SSE spills rely on) and stops at a breakpoint where
+   it is not (emitx86.lisp, rec-i386-call-check). The rec tests turn it on (r3kdiff.lisp, vrdiff.lisp); a kit
+   leaves it off, its blocks without the test")
 (defparameter *rec-insn-word* 0 "the word of the guest instruction being translated")
 (defparameter *rec-call-result* +no-reg+ "scratch register holding the latest native defcall result")
 (defparameter *rec-insn-bytes* 4 "the guest instruction's byte size, for pre-call npc")

@@ -24,8 +24,9 @@
 ;;;; callee's to keep) the same, with no membase: entry pushes the
 ;;;; callee-saved registers the block uses, pads the stack so that a call
 ;;;; with two arguments finds it 16-aligned, and loads context from its
-;;;; first argument; an interpreter call pushes the instruction word and
-;;;; the state and pops them after.
+;;;; first argument; a call into C (an interpreter step) pushes its arguments
+;;;; above the padding that keeps the call 16-aligned (rec-i386-call-pad)
+;;;; and pops both after.
 ;;;; A linked block (define-rec-guest :chain t) takes a third argument, its host
 ;;;; thread's chain record (hosts.lisp), and keeps it at [rsp] (sub rsp, 16 after
 ;;;; the alignment), passing it on in rdx to the block it goes on to. On IA-32
@@ -492,6 +493,27 @@
       '(logand (- 4 (* 4 *rec-npush*)) 15)
       '(if (evenp *rec-npush*) 8 0)))
 
+(defun rec-i386-call-pad (args)
+  "IA-32: the bytes a call into C pushes below its ARGS bytes of cdecl arguments, so that the call finds esp
+   16-aligned: the block's body keeps esp at 8 mod 16 (rec-stack-pad), so the two together are 8 mod 16"
+  (declare (type u32 args))
+  (logand (- 8 args) 15))
+
+(defun rec-i386-call-check ()
+  "IA-32, with *rec-stack-check*: right before a call into C, esp tested for cdecl's 16-byte alignment, an INT3
+   where it is not, so that a misaligned call stops at its own place in any build (a compiler whose code has no
+   aligned stack spill on that path would run on)"
+  (rec-host-case
+    :x86-64 (nil)
+    :i386 ((when (= *rec-stack-check* 1)
+             (rec-x86 (rec-form test.r/m32.imm32) 0 4 0 15)                   ; test esp, 15
+             (rec-x86 (rec-form je.rel8) 0 0 0 0)
+             (let ((patch (- *rec-pos* 1)))
+               (declare (type u32 patch))
+               (rec-x86 (rec-form int3) 0 0 0 0)
+               (setf (aref *rec-code* patch) (- *rec-pos* (+ patch 1)))))))
+  nil)
+
 (defun rec-chain-arg ()
   "where a linked block's chain record's address is, from the stack pointer after the entry: x86-64
    at [rsp] (rec-emit-prologue), IA-32 its third argument, above the pushes, the alignment, the
@@ -943,28 +965,31 @@
              (rec-x86 (rec-glue :pop) 0 (rec-reg :context) 0 0)
              (rec-x86 (rec-glue :pop) 0 (rec-reg :membase) 0 0))
     ;; cdecl: the arguments pushed right to left, popped by the caller;
-    ;; context (callee-saved) survives the call. With a third argument, the
-    ;; run's place (*rec-step-pos*), a word of padding where the three do not
-    ;; fill 16 bytes, so that the call finds the stack as aligned as with two
+    ;; context (callee-saved) survives the call. The arguments (the state, the
+    ;; word, with *rec-step-pos* the run's place) sit above the padding
+    ;; rec-i386-call-pad gives, so that the call finds esp 16-aligned
     :i386 ((let* ((wb (if (= *rec-insn-bytes* 8) 8 4))
-                  (pad (if (and (= *rec-step-pos* 1) (= wb 4)) 4 0)))
-             (declare (type u32 wb pad))
+                  (args (+ 4 wb (if (= *rec-step-pos* 1) 4 0)))
+                  (pad (rec-i386-call-pad args)))
+             (declare (type u32 wb args pad))
+             ;; eax: the run's place, read before the padding moves esp (rec-chain-arg is from the body's esp)
              (when (= *rec-step-pos* 1)
                (if (= *rec-chain* 1)
                    (progn (rec-x86-at (rec-glue :load 32) 0 4 (rec-chain-arg) 0)
                           (rec-x86-at (rec-glue :load 32) 0 0 0 0)
                           (rec-x86 (rec-form add.r/m32.imm32) 0 0 0 i))
-                   (rec-x86 (rec-form mov.r32.imm32) 0 0 0 i))
-               (when (> pad 0) (rec-x86 (rec-form sub.r/m32.imm8) 0 4 0 pad))
-               (rec-x86 (rec-glue :push) 0 0 0 0))
+                   (rec-x86 (rec-form mov.r32.imm32) 0 0 0 i)))
+             (when (> pad 0) (rec-x86 (rec-form sub.r/m32.imm8) 0 4 0 pad))
+             (when (= *rec-step-pos* 1) (rec-x86 (rec-glue :push) 0 0 0 0))
              (when (= wb 8)
                (rec-x86 (rec-form push.imm32) 0 0 0 (ldb (byte 32 32) insn)))   ; a 64-bit word's high half
              (rec-x86 (rec-form push.imm32) 0 0 0 (ldb (byte 32 0) insn))
              (rec-x86 (rec-glue :push) 0 (rec-reg :context) 0 0)
              (rec-x86 (rec-form mov.r32.imm32) 0 0 0 step)
              (rec-bytes-address 4)
+             (rec-i386-call-check)
              (rec-x86 (rec-glue :call-reg) 0 0 0 0)
-             (rec-x86 (rec-form add.r/m32.imm8) 0 4 0 (+ 4 wb (if (= *rec-step-pos* 1) 4 0) pad)))))
+             (rec-x86 (rec-form add.r/m32.imm8) 0 4 0 (+ args pad)))))
   (rec-x86 (rec-form test.r/m8.r8) 0 0 0 0)                ; the result is a C bool in al
   (rec-x86 (rec-form je.rel8) 0 0 0 0)
   (let ((patch (- *rec-pos* 1)))

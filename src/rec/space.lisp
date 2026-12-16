@@ -232,7 +232,8 @@
                   (rec-x86 (rec-glue :call-reg) 0 0 0 0)
                   (rec-x86 (rec-glue :pop) 0 (rec-reg :context) 0 0)
                   (rec-x86 (rec-glue :pop) 0 (rec-reg :membase) 0 0))
-                 ;; cdecl: 4-byte pad keeps esp 16-aligned across 3 pushed args; context (ebp) is callee-saved
+                 ;; cdecl: three 4-byte arguments above rec-i386-call-pad's padding, so that the call finds esp
+                 ;; 16-aligned; context (ebp) is callee-saved
                  :i386
                  (,@(when wanted
                       (if (<= wanted-bits 32)
@@ -247,14 +248,15 @@
                               (setq skip *rec-pos*)
                               (rec-patch-rel32 hi-nz)))))
                   (rec-flush-dirty)
-                  (rec-x86 (rec-form sub.r/m32.imm8) 0 4 0 4)
+                  (rec-x86 (rec-form sub.r/m32.imm8) 0 4 0 (rec-i386-call-pad 12))
                   (rec-x86 (rec-form push.imm32) 0 0 0 *rec-store-bytes*)
                   (rec-x86 (rec-glue :push) 0 *rec-store-reg* 0 0)
                   (rec-x86 (rec-glue :push) 0 (rec-reg :context) 0 0)
                   (rec-x86 (rec-form mov.r32.imm32) 0 0 0 (wrap 32 (entry-address rec-space-wrote)))
                   (rec-bytes-address 4)
+                  (rec-i386-call-check)
                   (rec-x86 (rec-glue :call-reg) 0 0 0 0)
-                  (rec-x86 (rec-form add.r/m32.imm8) 0 4 0 16)))
+                  (rec-x86 (rec-form add.r/m32.imm8) 0 4 0 (+ 12 (rec-i386-call-pad 12)))))
                (rec-x86 (rec-form test.r/m8.r8) 0 0 0 0)                ; the result is a C bool in al
                (rec-x86 (rec-form je.rel8) 0 0 0 0)
                (let ((patch (- *rec-pos* 1)))
