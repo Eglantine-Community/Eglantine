@@ -22,7 +22,12 @@
 A selection is required: there is no form that runs the whole suite. Each step prints the command it runs. Only the
 targets the selected tests read are built (affected-tests.py's map of what each test reads; the whole build when a
 test reads a file it cannot place). Python 3, on Linux, the BSDs, macOS and Windows: it calls cmake, ctest, ninja
-and git and no shell. Exit 0 when each selected test passed, 1 when one did not, 2 when refused."""
+and git and no shell. Exit 0 when each selected test passed, 1 when one did not, 2 when refused.
+
+A fixture whose setup did not pass is said once, as the cause: "fixture X failed (its setup S did not pass): N
+test(s) not run because of it: ...". Each of those tests counts as one that did not pass, never as a pass; the count
+line names the tests that failed themselves and only counts those a fixture held back. A skipped test (its
+SKIP_RETURN_CODE or SKIP_REGULAR_EXPRESSION, or DISABLED) is named as skipped, and counts as neither."""
 import argparse, concurrent.futures, importlib.util, json, os, re, shlex, signal, subprocess, sys
 import xml.etree.ElementTree as ET
 
@@ -70,6 +75,7 @@ class Tree:
         self.cmake = self.value('CMAKE_COMMAND', 'cmake')
         self.ctest = self.value('CMAKE_CTEST_COMMAND', 'ctest')
         self.generator = self.value('CMAKE_GENERATOR')
+        self._props = None
 
     def value(self, key, default=''):
         return self.cache.get(key, ('', default))[1] or default
@@ -86,6 +92,14 @@ class Tree:
             if path == self.build or path.startswith(self.build + os.sep):
                 own.append('%s=%s' % (key, v or '(empty: %s)' % path))
         return own
+
+    def props(self):
+        """{test: {property: value}} for every test of the tree, read once (ctest --show-only=json-v1)"""
+        if self._props is None:
+            every = json.loads(call([self.ctest, '--test-dir', self.build, '--show-only=json-v1'],
+                                    capture=True).stdout).get('tests', [])
+            self._props = {t['name']: {p['name']: p['value'] for p in t.get('properties', [])} for t in every}
+        return self._props
 
     def listed(self, *select):
         """the names ctest lists for SELECT (-R REGEX or -L LABEL)"""
@@ -126,11 +140,49 @@ def from_range(tree, rng, a):
     return names, targets
 
 
+# what became of a test in a ctest run, from its JUnit file: the worst of its runs counts (WORSE)
+PASS, SKIP, BLOCKED, FAIL = 'pass', 'skip', 'blocked', 'fail'
+WORSE = {PASS: 0, SKIP: 1, BLOCKED: 2, FAIL: 3}
+# ctest's reason for a test it did not run because the setup of a fixture the test requires did not pass
+FIXTURE_FAILED = 'Fixture dependency failed'
+
+
+def junit_states(junit):
+    """{name: (state, why)} for each test of the JUnit file a ctest wrote. PASS; SKIP when the test said so
+    (SKIP_RETURN_CODE, SKIP_REGULAR_EXPRESSION) or is DISABLED; BLOCKED when ctest did not run it because the setup
+    of a fixture it requires did not pass (why: those setups, from ctest's "Failed test dependencies:"); FAIL when it
+    failed, or ctest did not run it for any other reason (no executable, a required file missing: why says it)"""
+    states = {}
+    for case in ET.parse(junit).getroot().iter('testcase'):
+        name, status = case.get('name'), case.get('status')
+        skipped = case.find('skipped')
+        message = (skipped.get('message') or '') if skipped is not None else ''
+        if case.find('failure') is not None or case.find('error') is not None or status == 'fail':
+            states[name] = (FAIL, '')
+        elif status == 'run':
+            states[name] = (PASS, '')
+        elif status == 'notrun' and message == FIXTURE_FAILED:
+            m = re.search(r'Failed test dependencies: *(.*)', case.findtext('system-out') or '')
+            states[name] = (BLOCKED, m.group(1).split() if m else [])
+        elif status == 'disabled' or (status == 'notrun' and message.startswith('SKIP_')):
+            states[name] = (SKIP, message or 'disabled')
+        else:
+            states[name] = (FAIL, 'not run: %s' % (message or status or 'no status'))
+    return states
+
+
+def merge(states, more):
+    """MORE's states into STATES, the worse of the two where a test has both (a setup that ran in two ctests)"""
+    for n, s in more.items():
+        if n not in states or WORSE[s[0]] > WORSE[states[n][0]]:
+            states[n] = s
+
+
 def run(tree, names, a, wrap):
-    """ctest on NAMES, named one by one; the names that did not pass. The tests with RUN_SERIAL (ctest runs each
-    alone, every other CPU idle: the GPU's) each get a ctest of their own, up to -j of them side by side, beside
-    the ctest of the others: they share the GPU as correctness tests do. Each ctest writes its own JUnit file, so
-    no run reads another's results"""
+    """ctest on NAMES, named one by one; {name: (state, why)} for every test the ctests ran (junit_states), each of
+    NAMES among them. The tests with RUN_SERIAL (ctest runs each alone, every other CPU idle: the GPU's) each get a
+    ctest of their own, up to -j of them side by side, beside the ctest of the others: they share the GPU as
+    correctness tests do. Each ctest writes its own JUnit file, so no run reads another's results"""
     listed = json.loads(call([tree.ctest, '--test-dir', tree.build, '--show-only=json-v1', '-R',
                               at.ctest_regex(names)], capture=True).stdout).get('tests', [])
     serial = sorted(t['name'] for t in listed if t['name'] in names and any(
@@ -153,38 +205,93 @@ def run(tree, names, a, wrap):
                  ['--timeout', str(a.timeout), '--output-on-failure', '--output-junit', junit] +
                  (['-FS', '.*'] if tag.startswith('serial-') else []), wrap, check=False)
         if not os.path.exists(junit):
-            return list(group) if r.returncode else []
-        bad = []
-        for case in ET.parse(junit).getroot().iter('testcase'):
-            if case.get('name') in group and (case.find('failure') is not None or case.get('status') == 'fail'
-                                              or case.find('error') is not None):
-                bad.append(case.get('name'))
-        return bad if (bad or r.returncode == 0) else [n for n in group]
+            return {n: (FAIL, 'ctest exited %d and wrote no JUnit file' % r.returncode) for n in group}
+        states = junit_states(junit)
+        for n in group:
+            states.setdefault(n, (FAIL, 'not in the JUnit file of its ctest (exit %d)' % r.returncode))
+        if r.returncode != 0 and all(s[0] in (PASS, SKIP) for s in states.values()):
+            # ctest says one did not pass, its JUnit file names none: none of them counts as a pass
+            for n in group:
+                states[n] = (FAIL, 'ctest exited %d, its JUnit file names no test that did not pass' % r.returncode)
+        return states
 
-    failed = []
+    states = {}
     if serial:
         say('%d test(s) with RUN_SERIAL, each in a ctest of its own (up to %d at once, the others at %s): %s'
             % (len(serial), side, ('-j %d' % plain_jobs) if a.pass_jobs else "ctest's own CTEST_PARALLEL_LEVEL",
                ' '.join(serial)))
         # the setups of the fixtures they require run once, first: a ctest of its own per test would run each
         # setup again in every one of them (a 17-minute setup 15 times, gidoneon)
-        every = json.loads(call([tree.ctest, '--test-dir', tree.build, '--show-only=json-v1'],
-                                capture=True).stdout).get('tests', [])
-        props = {t['name']: {p['name']: p['value'] for p in t.get('properties', [])} for t in every}
+        props = tree.props()
         wanted = set()
         for n in serial:
             wanted |= set(props.get(n, {}).get('FIXTURES_REQUIRED') or []) - set(at.GATE_FIXTURES)
         setups = sorted(n for n, p in props.items() if wanted & set(p.get('FIXTURES_SETUP') or []))
         if setups:
             say('the setups of their fixtures, once: %s' % ' '.join(setups))
-            failed += one(setups, 'setup')
+            merge(states, one(setups, 'setup'))
             plain = [n for n in plain if n not in setups]
+            # a RUN_SERIAL ctest skips the setups (-FS): one whose fixture's setup did not pass is not run, as ctest
+            # does not run it when it runs the setup itself
+            down = {s for s in setups if states.get(s, (FAIL,))[0] in (FAIL, BLOCKED)}
+            for n in list(serial):
+                need = set(props.get(n, {}).get('FIXTURES_REQUIRED') or [])
+                cause = sorted(s for s in down if need & set(props.get(s, {}).get('FIXTURES_SETUP') or []))
+                if cause:
+                    states[n] = (BLOCKED, cause)
+                    serial.remove(n)
     with concurrent.futures.ThreadPoolExecutor(max_workers=1 + side) as pool:
         jobs = ([pool.submit(one, plain, 'plain')] if plain else []) + \
                [pool.submit(one, [n], 'serial-' + n) for n in serial]
         for j in jobs:
-            failed += j.result()
-    return sorted(set(failed))
+            merge(states, j.result())
+    return states
+
+
+def roots(name, states, seen=None):
+    """the tests at the root of NAME's not being run: the setups that did not pass, followed through the setups
+    that were not run themselves (a fixture whose setup requires another fixture)"""
+    seen = set() if seen is None else seen
+    state, why = states.get(name, (FAIL, ''))
+    if state != BLOCKED or name in seen:
+        return {name}
+    seen.add(name)
+    got = set()
+    for d in why:
+        got |= roots(d, states, seen)
+    return got
+
+
+def report(tree, names, states):
+    """the lines that say what became of NAMES, one cause once: each fixture whose setup did not pass, with the
+    tests not run because of it; then the count. -> the names that did not pass (a test not run is one)"""
+    failed = [n for n in names if states[n][0] == FAIL]
+    blocked = [n for n in names if states[n][0] == BLOCKED]
+    skipped = [n for n in names if states[n][0] == SKIP]
+    by_root = {}
+    for n in blocked:
+        for r in roots(n, states):
+            by_root.setdefault(r, []).append(n)
+    props = tree.props() if by_root else {}
+    for r in sorted(by_root):
+        fixtures = ', '.join(sorted(props.get(r, {}).get('FIXTURES_SETUP') or [])) or '(no FIXTURES_SETUP)'
+        why = states.get(r, (FAIL, ''))[1]
+        say('fixture %s failed (its setup %s did not pass%s): %d test(s) not run because of it: %s'
+            % (fixtures, r, (': ' + why) if why and isinstance(why, str) else '', len(by_root[r]),
+               ' '.join(sorted(by_root[r]))))
+    for n in failed:
+        if states[n][1]:
+            say('%s: %s' % (n, states[n][1]))
+    if skipped:
+        say('%d skipped, neither passed nor failed: %s' % (len(skipped), ' '.join(
+            '%s (%s)' % (n, states[n][1]) for n in skipped)))
+    if failed or blocked:
+        parts = ([' '.join(failed)] if failed else []) + (
+            ['%d not run because a fixture failed (above)' % len(blocked)] if blocked else [])
+        say('%d of %d did not pass: %s' % (len(failed) + len(blocked), len(names), '; '.join(parts)))
+    else:
+        say('%d of %d passed' % (len(names) - len(skipped), len(names)))
+    return failed + blocked
 
 
 def jobs_given(a):
@@ -299,12 +406,7 @@ def main(argv):
             for n in blind:
                 say("--accept cannot write %s's golden: its test does not pass the golden args (see tests/golden.cmake)"
                     % n)
-        failed = run(tree, names, a, wrap)
-        if failed:
-            say('%d of %d did not pass: %s' % (len(failed), len(names), ' '.join(failed)))
-            return 1
-        say('%d of %d passed' % (len(names), len(names)))
-        return 0
+        return 1 if report(tree, names, run(tree, names, a, wrap)) else 0
     except Refused as e:
         print('run-tests: refused: %s' % e, file=sys.stderr)
         return 2

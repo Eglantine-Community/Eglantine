@@ -74,7 +74,13 @@ tools/ci/run-tests.py --build build --accept -R '^isel_'  # write their goldens,
   own, side by side beside the ctest of the others, all within one budget of `-j` (half of it for the
   `RUN_SERIAL` tests when there are both kinds). The setups of the fixtures they require run once, first, and each
   `RUN_SERIAL` ctest skips them (`-FS`); each ctest writes its own JUnit file under
-  `<build>/Testing/run-tests/`, so no run reads another's results.
+  `<build>/Testing/run-tests/`, so no run reads another's results. A `RUN_SERIAL` test whose fixture's setup did
+  not pass is not run, as ctest does not run it when it runs the setup itself.
+* A fixture whose setup did not pass is said once, as the cause: `fixture X failed (its setup S did not pass): N
+  test(s) not run because of it: ...`, followed through a fixture whose own setup needs it. Each of those tests
+  counts as one that did not pass, never as a pass, and the count line names only the tests that failed
+  themselves. A skipped test (`SKIP_RETURN_CODE`, `SKIP_REGULAR_EXPRESSION`, `DISABLED`) is named as skipped, and
+  counts as neither.
 * SIGTERM stops it as an interrupt does: `--accept` still configures the tree back to `OFF`.
 * `--dry-run` says the tests and targets and stops; `--wrap CMD` runs each build and ctest under CMD; `-j` and
   `--timeout` go to the build and ctest. Without `-j` and with `CMAKE_BUILD_PARALLEL_LEVEL` set, neither the build

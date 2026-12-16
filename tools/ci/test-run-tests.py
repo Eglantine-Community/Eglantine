@@ -38,9 +38,25 @@ set_tests_properties(t_serial1 t_serial2 PROPERTIES RUN_SERIAL ON LABELS serial 
 # the serial tests' fixture: its setup appends a line each time it runs
 add_test(NAME t_setup COMMAND ${CMAKE_COMMAND} -E echo setup-ran)
 set_tests_properties(t_setup PROPERTIES FIXTURES_SETUP sfx)
+# a fixture whose setup fails (a kit that does not build): the tests that need it, plain, RUN_SERIAL, and through a
+# second fixture whose setup needs the first; a test that skips itself
+add_test(NAME t_kit_setup COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/fail.cmake)
+set_tests_properties(t_kit_setup PROPERTIES FIXTURES_SETUP kit LABELS kit)
+add_test(NAME t_kit1 COMMAND ${CMAKE_COMMAND} -E echo kit1-ran)
+add_test(NAME t_kit2 COMMAND ${CMAKE_COMMAND} -E echo kit2-ran)
+set_tests_properties(t_kit1 t_kit2 PROPERTIES FIXTURES_REQUIRED kit LABELS kit)
+add_test(NAME t_kit_serial COMMAND ${CMAKE_COMMAND} -E echo kit-serial-ran)
+set_tests_properties(t_kit_serial PROPERTIES RUN_SERIAL ON FIXTURES_REQUIRED kit)
+add_test(NAME t_kit2_setup COMMAND ${CMAKE_COMMAND} -E echo kit2-setup-ran)
+set_tests_properties(t_kit2_setup PROPERTIES FIXTURES_SETUP kit2 FIXTURES_REQUIRED kit)
+add_test(NAME t_kit3 COMMAND ${CMAKE_COMMAND} -E echo kit3-ran)
+set_tests_properties(t_kit3 PROPERTIES FIXTURES_REQUIRED kit2)
+add_test(NAME t_skip COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/skip.cmake)
+set_tests_properties(t_skip PROPERTIES SKIP_REGULAR_EXPRESSION "skip-this")
 ''',
     'pass.cmake': 'file(READ ${IN} t)\nmessage("read: ${t}")\n',
     'fail.cmake': 'message(FATAL_ERROR "this test fails")\n',
+    'skip.cmake': 'message("skip-this")\n',
     'golden.cmake': '''file(READ ${GOT} got)
 if(ACCEPT)
     file(WRITE ${EXPECTED} "${got}")
@@ -169,6 +185,37 @@ def main():
             print('FAIL the fixture set up %d times, not once:\n%s' % (runs, '\n'.join(l for l in out.splitlines() if 't_setup' in l or '$ ' in l)))
         case('RUN_SERIAL tests, each in a ctest of its own', rc, out, 1, 'with RUN_SERIAL, each in a ctest of its own',
              "-R '^(t_serial1)$'", "-R '^(t_serial2)$'", 'did not pass: t_serial2', absent=("-R '^(t_serial1|t_serial2)$'",))
+        # a fixture whose setup fails: named once as the cause, with the tests it held back, each counted as not
+        # passed and none listed as a failure of its own; a test beside them that passed is not among them
+        held = 'fixture kit failed (its setup t_kit_setup did not pass): '
+        rc, out = tool(build, 't_kit1', 't_kit2', 't_pass')
+        case('a failed fixture, its setup not selected', rc, out, 1,
+             held + '2 test(s) not run because of it: t_kit1 t_kit2',
+             '2 of 3 did not pass: 2 not run because a fixture failed (above)',
+             absent=('did not pass: t_kit', 't_pass;', 'kit1-ran', 'of 3 passed'))
+        rc, out = tool(build, '-L', 'kit')
+        case('a failed fixture, its setup selected', rc, out, 1,
+             held + '2 test(s) not run because of it: t_kit1 t_kit2',
+             '3 of 3 did not pass: t_kit_setup; 2 not run because a fixture failed (above)')
+        if out.count('fixture kit failed') != 1:
+            bad += 1
+            print('FAIL the failed fixture is said %d times, not once:\n%s' % (out.count('fixture kit failed'), out))
+        # a RUN_SERIAL test runs in a ctest that skips the setups (-FS): it is not run when its setup did not pass
+        rc, out = tool(build, 't_kit_serial', 't_pass')
+        case('a failed fixture, a RUN_SERIAL test that needs it', rc, out, 1,
+             'the setups of their fixtures, once: t_kit_setup',
+             held + '1 test(s) not run because of it: t_kit_serial',
+             '1 of 2 did not pass: 1 not run because a fixture failed (above)',
+             absent=("-R '^(t_kit_serial)$'", 'kit-serial-ran'))
+        # through a second fixture whose setup needs the failed one: the cause is the first
+        rc, out = tool(build, 't_kit3', 't_kit1')
+        case('a failed fixture, through another fixture', rc, out, 1,
+             held + '2 test(s) not run because of it: t_kit1 t_kit3',
+             '2 of 2 did not pass: 2 not run because a fixture failed (above)', absent=('fixture kit2 failed',))
+        rc, out = tool(build, 't_skip', 't_pass')
+        case('a skipped test', rc, out, 0, '1 skipped, neither passed nor failed: t_skip (SKIP_REGULAR_EXPRESSION',
+             '1 of 2 passed')
+
         rc, out = tool(build, '-L', 'golden')
         case('a stale golden', rc, out, 1, 'did not pass: t_golden')
         rc, out = tool(build, '--accept', '-L', 'golden')
