@@ -25,6 +25,19 @@ Phase 1 starts only after `main` builds and passes its tests and in-flight draft
 | Track 2 — Microarch Tiling & Solver | `track-2` | Phee | `src/isel/{cover,simp,unify,rewrite,match,tile,port,host,x86*,a64*,pair,autopair,plancore,mcacore,holecore,stokecore,prove,vux86}.lisp`, `src/isa/*/cost.lisp`, `tools/ctil/`, `tools/isameas/`, `src/rec/{regmap,spillsat,place,vec*,emit*,gen*,ps2*,ppu*,spu*}.lisp` pair glue | Dynamic vectors, GF(2) / unusual arithmetic, restartable `ctil3` searches, Solaris build fix, non-hardcoded CPU pair retirement | `#2020`, `#2009`, `#2019` |
 | Track 3 — Abstract GFX/Audio/Input & Path Solver | `track-3` | GidoNeon | `src/core/gfx/`, `src/core/audio/`, `src/core/texfmt.lisp`, `src/core/shade.lisp`, `src/isel/{mxgfx,grv*,host-gpu,hostisa}.lisp`, thinning/retiring `src/isel/{mxdx12,dxil*,vkdx12}.lisp` and `src/present/`, `src/hostisa/{input,gpu,window,wait}/`, retiring `tools/hidgen/i486ops/` | Derive host graphics/audio/input paths by latency/cost instead of hand paths (verified on Windows + RTX 4090; leave native RDNA/Adreno hardware paths alone while Gena is offline) | `#2094` |
 
+### Track 2 Item: A64 → x86-64 Coverage of the Automatic Pair
+
+The automatic A64 → x86-64 pair (`isel_a64x86auto_0..3`) plans 395 of 835 A64 instructions (47%), each proved; the search budget cuts none of the rest. No hand-written A64 → x86-64 pair remains. The 440 without a plan, by reason, and the generic fix each needs (expected gain):
+
+| # | Reason | Count | Generic fix | Gain |
+|---|---|---|---|---|
+| 1 | Floating point: lane maps (FPSR written with a free lane variable, a dead branch left in `vmap`), class predicates used as values (`fnan-p`, `finf-p`, `fquiet`), saturating `fcvt-to-int` | 132 (+11 partial) | FPSR as an OR over the lanes; SIMP inside lane lambdas; class predicates as integer bit tests; a clamp rule for `fcvt-to-int` | +90–120 |
+| 2 | Small fields used as a lane index or loop bound (Q, H:L:M, imm4/imm5, rpt/selem), and two or more stores | 146 | static splits on such fields; symexec unrolls a loop with a static bound; the front takes N ordered stores | +130 |
+| 3 | Saturating integer SIMD and FPSR.QC; the exclusive monitor | 51 + 25 | `sats`/`satu` lane rules with QC as an OR over the lanes; the exclusive monitor as state slots | +45, +25 |
+| 4 | Shift by a register, prover limits, crypto, CRC, missing lane tiles, others | 86 | per item (see the analysis) | — |
+
+Rows 1–3 take the pair to about 80% of A64. The per-instruction list is kept with the analysis; each row is split into PRs as it is taken.
+
 ### Shared Track 1 / Track 2 Item: Same Host and Guest, Host with Newer Extensions
 
 After the generalised-solver work (retiring the remaining ISA-specific code in `src/isa/`), Tracks 1 and 2 take the same ISA as guest and host, the host with newer extensions: e.g., amd64 at a Core 2 level as the guest (`core2`) and amd64 at a Zen 5 level as the host (`znver5`).
