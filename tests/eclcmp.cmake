@@ -6,11 +6,12 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/caches.cmake)
 set(ecl_args)
 foreach(f ${INPUT})
     list(APPEND ecl_args --load ${f})
 endforeach()
-execute_process(COMMAND ${CTIL} --eval ${INPUT}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT}
     OUTPUT_VARIABLE ctil_out ERROR_VARIABLE ctil_err RESULT_VARIABLE ctil_rc)
 execute_process(COMMAND ${ECL} --norc -q
         --eval "(setq *debugger-hook* (lambda (c h) (declare (ignore h)) (format *error-output* \"~A~%\" c) (ext:quit 1)))"

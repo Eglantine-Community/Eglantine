@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
 if(WIN32)
@@ -21,20 +22,17 @@ else()
     set(plat_libs -lm -pthread)
     set(out_bin ${OUT}/optc)
 endif()
-execute_process(COMMAND ${CTIL} --emit ${OUT}/optc.c -R ${plat_res} ${ctil_prefix} ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/optc.c ${ctil_cache_args} -R ${plat_res} ${ctil_prefix} ${INPUT}
     OUTPUT_VARIABLE emit_out ERROR_VARIABLE emit_err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed (${rc}): ${emit_err}${emit_out}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror
-        -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter -Wno-unused-function
-        -Wno-unused-but-set-variable ${cc_prefix}
-        -I${RT}/common ${plat_inc} ${OUT}/optc.c ${plat_src}
-        ${plat_libs} -o ${out_bin}
-    OUTPUT_VARIABLE cc_out ERROR_VARIABLE cc_err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling optc.c failed (${rc}): ${cc_err}${cc_out}")
-endif()
+xspe_cc_build(${out_bin}
+    FLAGS -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
+        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} -I${RT}/common
+        ${plat_inc}
+    SOURCES ${OUT}/optc.c ${plat_src}
+    LINK ${plat_libs})
 execute_process(COMMAND ${out_bin} OUTPUT_VARIABLE run_out ERROR_VARIABLE run_err RESULT_VARIABLE rc)
 string(REPLACE "\r\n" "\n" run_out "${run_out}")
 if(NOT rc EQUAL 0 OR NOT run_out STREQUAL "spirv_opt_c ok\n")

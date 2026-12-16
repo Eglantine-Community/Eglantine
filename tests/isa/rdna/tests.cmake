@@ -82,7 +82,7 @@ find_program(XSPE_LLVM_MC NAMES llvm-mc llvm-mc19 HINTS ${xspe_cc_dir})
 find_program(XSPE_LLVM_MC_NEW NAMES llvm-mc23 llvm-mc22 llvm-mc21 llvm-mc20)
 # the same instructions judged by llvm-mc's disassembler: its text for each bytes must be the encoder's
 add_test(NAME rdna_encode_llvm
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_encode_llvm.rsp -DLLVM_MC=${XSPE_LLVM_MC} -DMCPU=gfx1030
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_encode_llvm.rsp -DLLVM_MC=${XSPE_LLVM_MC} -DMCPU=gfx1030
         "-DINPUT=${XSPE_CORE};${XSPE_RDNA_GFX1030};${rdna_t}/encode.lisp" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_encode_llvm
         -P ${rdna_t}/encode.cmake)
 set_tests_properties(rdna_encode_llvm PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: ")
@@ -91,7 +91,7 @@ if(XSPE_LLVM_MC_NEW)
     set(xspe_mc12 ${XSPE_LLVM_MC_NEW})
 endif()
 add_test(NAME rdna_encode_llvm_gfx1201
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_encode_llvm_gfx1201.rsp -DLLVM_MC=${xspe_mc12} -DMCPU=gfx1201
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_encode_llvm_gfx1201.rsp -DLLVM_MC=${xspe_mc12} -DMCPU=gfx1201
         "-DINPUT=${XSPE_CORE};${XSPE_RDNA_GFX1201};${rdna_t}/encode12.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_encode_llvm_gfx1201 -P ${rdna_t}/encode.cmake)
 set_tests_properties(rdna_encode_llvm_gfx1201 PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: ")
@@ -103,7 +103,7 @@ if(XSPE_REGEN AND XSPE_LLVM_MC)
             set(xspe_mc ${XSPE_LLVM_MC_NEW})
         endif()
         add_test(NAME rdna_llvm_${m}
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_llvm_${m}.rsp -DLLVM_MC=${xspe_mc} -DMCPU=${m}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_llvm_${m}.rsp -DLLVM_MC=${xspe_mc} -DMCPU=${m}
                 "-DINPUT=${XSPE_CORE};${XSPE_RDNA_${M}};${rdna_t}/llvm.lisp" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_llvm_${m}
                 -P ${rdna_t}/llvm.cmake)
         set_tests_properties(rdna_llvm_${m} PROPERTIES TIMEOUT 900)
@@ -117,7 +117,7 @@ endif()
 if(NOT XSPE_ROCM_DIR)
     message(STATUS "the ROCm host's GPU tests (rdna_hsa, rdna_sem_gpu, isel_sm53rdna_gpu) will SKIP: XSPE_ROCM_DIR is not set")
 endif()
-set(xspe_rocm_args -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil>
+set(xspe_rocm_args -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil> "${xspe_test_caches}"
     -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DRUNNER=${PROJECT_SOURCE_DIR}/tests/isel/hsarun.c)
 add_test(NAME rdna_hsa
     COMMAND ${CMAKE_COMMAND} ${xspe_rocm_args} -DSMOKE=ON "-DINPUT=${XSPE_CORE};${XSPE_RDNA_GFX1030};${rdna_t}/hsasmoke.lisp"
@@ -136,7 +136,7 @@ xspe_eval_test(rdna_elf_refuse ${XSPE_CORE} ${XSPE_RDNA_GFX1030} ${rdna_t}/elfer
 xspe_lower_test(rdna_elf ${XSPE_CORE} ${XSPE_RDNA_GFX1030} ${rdna_t}/elflow.lisp)
 find_program(XSPE_LLVM_READELF NAMES llvm-readelf HINTS ${xspe_cc_dir})
 add_test(NAME rdna_elf_llvm
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_elf_llvm.rsp -DREADELF=${XSPE_LLVM_READELF}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_elf_llvm.rsp -DREADELF=${XSPE_LLVM_READELF}
         "-DINPUT=${XSPE_CORE};${XSPE_RDNA_GFX1030};${rdna_t}/elf.lisp" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_elf_llvm
         -P ${rdna_t}/elf.cmake)
 set_tests_properties(rdna_elf_llvm PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: ")
@@ -163,7 +163,7 @@ if(NOT EXISTS /dev/kfd)
         ${amdgpu_rt}/amdgpu.h ${amdgpu_rt}/amdgpu.c)
 endif()
 add_test(NAME rdna_kmd_layout
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_kmd_layout.rsp ${XSPE_CC_ARG}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_kmd_layout.rsp ${XSPE_CC_ARG}
         "-DINPUT=${XSPE_CORE};${XSPE_RDNA_GFX1033};${rdna_t}/kmdlayout.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_kmd_layout -P ${rdna_t}/kmdlayout.cmake)
 set_tests_properties(rdna_kmd_layout PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: ")
@@ -230,7 +230,7 @@ if(EXISTS ${rdna_grvplans})
         ${PROJECT_SOURCE_DIR}/src/present/swpkg.lisp ${PROJECT_SOURCE_DIR}/src/present/sxgrv.lisp
         ${PROJECT_SOURCE_DIR}/src/isel/guest-gs.lisp)
     add_test(NAME isel_grvrdna_llvm
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvrdna_llvm.rsp -DLLVM_MC=${XSPE_LLVM_MC} -DMCPU=gfx1036
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvrdna_llvm.rsp -DLLVM_MC=${XSPE_LLVM_MC} -DMCPU=gfx1036
             "-DINPUT=${rdna_grv_gs};${PROJECT_SOURCE_DIR}/tests/grv/kernels.lisp;${rdna_t}/grvllvm.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_grvrdna_llvm
             -P ${rdna_t}/grvllvm.cmake)
@@ -280,7 +280,7 @@ if(EXISTS ${rdna_grvplans})
         ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp ${PROJECT_SOURCE_DIR}/src/present/amraster.lisp
         ${PROJECT_SOURCE_DIR}/src/isel/guest-gs.lisp ${PROJECT_SOURCE_DIR}/tests/grv/kernels.lisp)
     add_test(NAME isel_grvrdna_llvm_gfx1201
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvrdna_llvm_gfx1201.rsp -DLLVM_MC=${xspe_mc12} -DMCPU=gfx1201
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvrdna_llvm_gfx1201.rsp -DLLVM_MC=${xspe_mc12} -DMCPU=gfx1201
             "-DINPUT=${rdna_gfx12_gs};${rdna_t}/grvllvm12.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_grvrdna_llvm_gfx1201
             -P ${rdna_t}/grvllvm.cmake)

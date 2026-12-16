@@ -6,8 +6,9 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY "${OUT}")
-execute_process(COMMAND ${CTIL} --eval ${INPUT}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT}
     OUTPUT_FILE "${OUT}/layout.c" ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil failed (${rc}): ${err}")
@@ -18,12 +19,9 @@ if(NOT WIN32 AND EXISTS "${DXINC}/wsl/stubs")
     list(APPEND dx_inc_flags "-I${DXINC}/wsl/stubs")
 endif()
 
-execute_process(COMMAND ${CC} -std=c11 -Wall -Wextra -Werror ${dx_inc_flags}
-        "${OUT}/layout.c" -o "${OUT}/layout"
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling Direct3D 12 layout checks failed: ${err}")
-endif()
+xspe_cc_build("${OUT}/layout"
+    FLAGS -std=c11 -Wall -Wextra -Werror ${dx_inc_flags}
+    SOURCES "${OUT}/layout.c")
 execute_process(COMMAND "${OUT}/layout" OUTPUT_VARIABLE out RESULT_VARIABLE rc)
 message(STATUS "${out}")
 if(NOT rc EQUAL 0)

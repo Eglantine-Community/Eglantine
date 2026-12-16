@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY "${OUT}")
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 
@@ -28,34 +29,30 @@ else()
     set(rt_libs -lm -pthread)
 endif()
 
-execute_process(COMMAND ${CTIL} --eval ${LISP} ${TRACEH}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${LISP} ${TRACEH}
     OUTPUT_FILE ${OUT}/dx12trace.h ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil (traceh) failed (${rc}): ${err}")
 endif()
 
-execute_process(COMMAND ${CTIL} --eval ${LISP} ${TRACEC}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${LISP} ${TRACEC}
     OUTPUT_FILE ${OUT}/trace.c ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil (tracec) failed (${rc}): ${err}")
 endif()
 
-execute_process(COMMAND ${CTIL} --emit ${OUT}/emit.c -R ${rt_os},dx12trace ${ctil_prefix} ${LISP} ${EMIT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/emit.c ${ctil_cache_args} -R ${rt_os},dx12trace ${ctil_prefix} ${LISP} ${EMIT}
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed (${rc}): ${err}")
 endif()
 
 set(trace_exe ${OUT}/emit${CMAKE_EXECUTABLE_SUFFIX})
-execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror
-        -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter
-        -Wno-unused-function -Wno-unused-but-set-variable
-        ${cc_prefix} ${rt_inc}
-        ${OUT}/emit.c ${OUT}/trace.c ${rt_srcs} ${rt_libs} -o ${trace_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "C compiler failed (${rc}): ${err}")
-endif()
+xspe_cc_build(${trace_exe}
+    FLAGS -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
+        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} ${rt_inc}
+    SOURCES ${OUT}/emit.c ${OUT}/trace.c ${rt_srcs}
+    LINK ${rt_libs})
 
 execute_process(COMMAND ${trace_exe} OUTPUT_VARIABLE c_out ERROR_VARIABLE c_err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)

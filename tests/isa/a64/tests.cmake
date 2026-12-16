@@ -72,7 +72,7 @@ foreach(mode hle mle)
             ${xspe_lowcmp_cache} -P ${xspe_tests}/lowcmp.cmake)
     set_tests_properties(lower_a64pac_${mode} PROPERTIES LABELS golden)
     add_test(NAME a64_pacfold_${mode}
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_pacfold_${mode}.rsp -DPREFIX=${XSPE_PREFIX}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_pacfold_${mode}.rsp -DPREFIX=${XSPE_PREFIX}
             "-DINPUT=${XSPE_CORE};${a64_pac_build};${XSPE_A64_A78C};${a64_t}/pacprog.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/pacfold_${mode}.c -P ${a64_t}/pacfold.cmake)
 endforeach()
@@ -95,24 +95,24 @@ if(XSPE_QEMU_AARCH64 AND XSPE_LLVM_MC AND XSPE_LD_LLD AND XSPE_LLVM_OBJCOPY)
     string(REPLACE ";" "\;" a64_qemu_a78c_lisp "${a64_qemu_a78c_lisp}")
     add_test(NAME a64_qemu
         COMMAND ${CMAKE_COMMAND} "-DQEMU=${XSPE_QEMU_AARCH64}" -DMC=${XSPE_LLVM_MC} -DLD=${XSPE_LD_LLD}
-            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu.rsp "-DLISP=${a64_qemu_lisp}"
+            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu.rsp "-DLISP=${a64_qemu_lisp}"
             -DSRC=${a64_t}/qemu -DOUT=${CMAKE_CURRENT_BINARY_DIR}/a64_qemu -P ${a64_t}/qemu/qemu.cmake)
     # the same routines, the atomics (qemu/lse.s: FEAT_LSE) and RDM, DotProd and FlagM (qemu/a78c.s) on the
     # a78c model, in a CPU of qemu's that has every EL0 feature of the Switch 2's Cortex-A78C
     # (src/sys/ounce/README.md); qemu has no A78C of its own
     add_test(NAME a64_qemu_a78c
         COMMAND ${CMAKE_COMMAND} "-DQEMU=${XSPE_QEMU_AARCH64}" -DCPU=neoverse-v1 -DBODIES=body,lse,a78c
-            -DMC=${XSPE_LLVM_MC} -DLD=${XSPE_LD_LLD} -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu_a78c.rsp
+            -DMC=${XSPE_LLVM_MC} -DLD=${XSPE_LD_LLD} -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu_a78c.rsp
             "-DLISP=${a64_qemu_a78c_lisp}" -DSRC=${a64_t}/qemu -DOUT=${CMAKE_CURRENT_BINARY_DIR}/a64_qemu_a78c
             -P ${a64_t}/qemu/qemu.cmake)
     # the SIMD and FP groups: a record after each checked instruction (qemu/simd.cmake)
     add_test(NAME a64_qemu_simd
         COMMAND ${CMAKE_COMMAND} "-DQEMU=${XSPE_QEMU_AARCH64}" -DMC=${XSPE_LLVM_MC} -DLD=${XSPE_LD_LLD}
-            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu_simd.rsp "-DLISP=${a64_qemu_lisp}"
+            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu_simd.rsp "-DLISP=${a64_qemu_lisp}"
             -DSRC=${a64_t}/qemu -DOUT=${CMAKE_CURRENT_BINARY_DIR}/a64_qemu_simd -P ${a64_t}/qemu/simd.cmake)
     add_test(NAME a64_qemu_vec
         COMMAND ${CMAKE_COMMAND} -DNAME=vec "-DQEMU=${XSPE_QEMU_AARCH64}" -DMC=${XSPE_LLVM_MC} -DLD=${XSPE_LD_LLD}
-            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu_vec.rsp "-DLISP=${a64_qemu_lisp}"
+            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qemu_vec.rsp "-DLISP=${a64_qemu_lisp}"
             -DSRC=${a64_t}/qemu -DOUT=${CMAKE_CURRENT_BINARY_DIR}/a64_qemu_vec -P ${a64_t}/qemu/simd.cmake)
 else()
     message(STATUS "a64_qemu: not registered, it needs qemu-aarch64, llvm-mc, ld.lld and llvm-objcopy")
@@ -130,7 +130,7 @@ if(XSPE_QEMU_SYSTEM_AARCH64 AND XSPE_LLVM_MC AND XSPE_LLVM_OBJCOPY)
     string(REPLACE ";" "\;" a64_qsys_lisp "${a64_qsys_lisp}")
     add_test(NAME a64_qsys
         COMMAND ${CMAKE_COMMAND} "-DQEMU=${XSPE_QEMU_SYSTEM_AARCH64}" -DMC=${XSPE_LLVM_MC}
-            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qsys.rsp "-DLISP=${a64_qsys_lisp}"
+            -DOBJCOPY=${XSPE_LLVM_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/a64_qsys.rsp "-DLISP=${a64_qsys_lisp}"
             -DSRC=${a64_t}/qsys -DOUT=${CMAKE_CURRENT_BINARY_DIR}/a64_qsys -P ${a64_t}/qsys/qsys.cmake)
 else()
     message(STATUS "a64_qsys: not registered, it needs qemu-system-aarch64, llvm-mc and llvm-objcopy")

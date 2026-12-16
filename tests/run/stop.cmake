@@ -12,21 +12,21 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/stop.c -R unix,vulkan ${ctil_prefix} ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/stop.c ${ctil_cache_args} -R unix,vulkan ${ctil_prefix} ${INPUT}
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${err}")
 endif()
 set(flags -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter
     -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix})
-execute_process(COMMAND ${CC} ${flags} -I${RT}/common -I${RT}/unix -I${RT}/vulkan -I${VKINC}
-        ${OUT}/stop.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c ${RT}/vulkan/vulkan.c ${RT}/vulkan/present.c ${VKLIB} -lm -pthread -o ${OUT}/stop
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the binary failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/stop
+    FLAGS ${flags} -I${RT}/common -I${RT}/unix -I${RT}/vulkan -I${VKINC}
+    SOURCES ${OUT}/stop.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c ${RT}/vulkan/vulkan.c
+        ${RT}/vulkan/present.c
+    LINK ${VKLIB} -lm -pthread)
 # One SIGTERM after 1 s (sh's kill; coreutils' timeout signals the process
 # group too, which is two), KILL 20 s later if the binary is still there
 # (then the status is 137 and the test fails)

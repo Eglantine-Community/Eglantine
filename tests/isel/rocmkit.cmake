@@ -10,6 +10,7 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 if(NOT ROCM)
     message("SKIP: no ROCm runtime: configure with -DXSPE_ROCM_DIR=<a prefix with lib/libhsa-runtime64.so.1 and "
@@ -23,19 +24,17 @@ foreach(f lib/libhsa-runtime64.so.1 include/hsa/hsa.h)
     endif()
 endforeach()
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/kit.c -R unix,hsa ${ctil_prefix} ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/kit.c ${ctil_cache_args} -R unix,hsa ${ctil_prefix} ${INPUT}
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed (${rc}): ${err}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable
-        -Wno-unused-label -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix}
-        -I${RT}/common -I${RT}/unix -I${RT}/hsa -I${ROCM}/include ${OUT}/kit.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c
-        ${RT}/hsa/hsa.c -lm -pthread -ldl -o ${OUT}/kit
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the generated C with the hsa resolute failed (${rc}): ${err}${out}")
-endif()
+xspe_cc_build(${OUT}/kit
+    FLAGS -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
+        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} -I${RT}/common
+        -I${RT}/unix -I${RT}/hsa -I${ROCM}/include
+    SOURCES ${OUT}/kit.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c ${RT}/hsa/hsa.c
+    LINK -lm -pthread -ldl)
 execute_process(COMMAND ${CMAKE_COMMAND} -E env ${prefix_env}_HSA_RUNTIME=${ROCM}/lib/libhsa-runtime64.so.1 ${OUT}/kit
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("${out}${err}")

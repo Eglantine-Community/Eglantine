@@ -16,6 +16,7 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 set(d_INVOCATIONS 65536)
 set(d_LENGTH 1024)
 set(d_ITERS 1024)
@@ -52,12 +53,10 @@ else()
     file(MAKE_DIRECTORY ${OUT})
 endif()
 set(runtime ${ROCM}/lib/libhsa-runtime64.so.1)
-execute_process(COMMAND ${CC} -std=c99 -O2 -Wall -Wextra -Werror -I${ROCM}/include -I${RT}/common -I${RT}/hsa
-        ${RUNNER} ${RT}/hsa/hsa.c -ldl -o ${OUT}/hsarun
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling hsarun failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/hsarun
+    FLAGS -std=c99 -O2 -Wall -Wextra -Werror -I${ROCM}/include -I${RT}/common -I${RT}/hsa
+    SOURCES ${RUNNER} ${RT}/hsa/hsa.c
+    LINK -ldl)
 execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -I${VKINC} ${GPURUN} ${VKLIB} -lm
         -o ${OUT}/gpurun
     ERROR_VARIABLE err RESULT_VARIABLE rc)
@@ -78,7 +77,7 @@ file(WRITE ${OUT}/dir.lisp "(in-package :cl-user)\n(defvar *rocmgpu-dir* \"${OUT
     "(defvar *rocmbench-iters* ${ITERS})\n")
 if(NOT REUSE)
     list(POP_BACK INPUT test)
-    execute_process(COMMAND ${CTIL} --eval ${INPUT} ${OUT}/dir.lisp ${test}
+    execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${OUT}/dir.lisp ${test}
         OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
     message("${out}")
     if(NOT rc EQUAL 0)

@@ -278,7 +278,7 @@ set(XSPE_LISP ${XSPE_LISP_SAVED})
 # the IPC declarations as an outside tool collects them (tools/ipclist) against ctil's table of them
 find_program(XSPE_PYTHON3 python3)
 add_test(NAME horizon_ipclist
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/horizon_ipclist.rsp -DPYTHON=${XSPE_PYTHON3}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/horizon_ipclist.rsp -DPYTHON=${XSPE_PYTHON3}
         -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py -DDIR=${PROJECT_SOURCE_DIR}/src/os/horizon
         "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_A64_EL0};${hz_area_svc};${hz_kernel_ipc};${hz_t}/ipclist.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${hz_t}/ipclist.cmake)

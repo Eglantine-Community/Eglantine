@@ -6,18 +6,17 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY "${OUT}")
-execute_process(COMMAND ${CTIL} --eval ${INPUT}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT}
     OUTPUT_FILE "${OUT}/layout.m" ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil failed (${rc}): ${err}")
 endif()
-execute_process(COMMAND ${CC} -x objective-c -fno-objc-arc -std=gnu11 -Wall -Wextra -Werror
-        -framework Metal -framework Foundation "${OUT}/layout.m" -o "${OUT}/layout"
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling Metal layout checks failed: ${err}")
-endif()
+xspe_cc_build("${OUT}/layout"
+    FLAGS -x objective-c -fno-objc-arc -std=gnu11 -Wall -Wextra -Werror
+    SOURCES "${OUT}/layout.m"
+    LINK -framework Metal -framework Foundation)
 execute_process(COMMAND "${OUT}/layout" OUTPUT_VARIABLE out RESULT_VARIABLE rc)
 message(STATUS "${out}")
 if(NOT rc EQUAL 0)

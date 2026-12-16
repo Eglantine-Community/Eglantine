@@ -6,8 +6,9 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --eval ${INPUT}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT}
     OUTPUT_FILE ${OUT}/layout.c ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil failed (${rc}): ${err}")
@@ -21,11 +22,9 @@ if(bad_src STREQUAL src)
     message(FATAL_ERROR "VkOffset2D SIZE check not found in layout.c")
 endif()
 file(WRITE ${OUT}/layout_bad.c "${bad_src}")
-execute_process(COMMAND ${CC} -std=c11 -Wall -Wextra -Werror -I${VKINC} ${OUT}/layout_bad.c -o ${OUT}/layout_bad
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling layout_bad.c failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/layout_bad
+    FLAGS -std=c11 -Wall -Wextra -Werror -I${VKINC}
+    SOURCES ${OUT}/layout_bad.c)
 execute_process(COMMAND ${OUT}/layout_bad OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(rc EQUAL 0 OR NOT out MATCHES "VkOffset2D: size 8 align 4, Lisp 999 4")
     message(FATAL_ERROR "expected layout mismatch failure, got rc=${rc}: ${out} ${err}")

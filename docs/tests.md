@@ -6,6 +6,7 @@
 * [Running tests](#running-tests)
 * [Golden tests](#golden-tests)
   * [Accepting new output](#accepting-new-output)
+  * [The run cache and ccache](#the-run-cache-and-ccache)
 * [The ECL oracle](#the-ecl-oracle)
 * [Other tests](#other-tests)
 * [Discs: Amberlith](#discs-amberlith)
@@ -152,6 +153,25 @@ compile or exits non-zero still fails. The files in `tests/golden/` hold
 the output of the default build selection (`XSPE_PPC_MODEL`,
 `XSPE_COST_CPU`, `XSPE_COST_GPU`, ...); a build that selects other models
 sets `-DXSPE_GOLDEN_DIR=<dir>` and accepts its own there.
+
+### The run cache and ccache
+
+Every test that runs ctil keeps its runs in ctil's run cache (`XSPE_CTIL_CACHE`, [ctil.md](ctil.md#the-run-cache)),
+and compiles the C ctil emits through the build's launcher (`XSPE_CCACHE`): a run on the same inputs takes what
+the last one gave, a compilation of the same bytes takes its object.
+
+* A test that runs ctil itself puts `${xspe_ctil_cache_args}` after the mode (`ctil --eval`, `ctil --emit <file>`).
+* A test whose script runs ctil gives it `${xspe_test_caches}` (`-DRUN_CACHE`, `-DRUN_CACHE_MAX`,
+  `-DCC_LAUNCHER`). The script includes `tests/caches.cmake`, puts `${ctil_cache_args}` after ctil's mode, builds
+  its C with `xspe_cc_build` (each source compiled alone, which ccache can keep, then linked), and takes ctil's
+  lines about the cache out of a stderr it compares (`xspe_runcache_quiet`). `tests/lowcmp.cmake` compiles in one
+  command yet: a part's key holds the headers that command opened (`-H`).
+* A test that runs ctil without the cache on purpose (it tests a cache, a profile or ctil's command line) gives
+  `-DRUN_CACHE=OFF`.
+
+`ci_ctil_cache` (`tools/ci/check-ctil-cache.py`) reads the build's tests from ctest and refuses one that runs
+ctil with neither, a script given the cache that does not read it, and a script that compiles C with no
+`-DCC_LAUNCHER`; `ci_check_ctil_cache` tests the check.
 
 ## The ECL oracle
 

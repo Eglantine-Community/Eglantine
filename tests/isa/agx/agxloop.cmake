@@ -8,6 +8,7 @@
 # It skips (exit 77, with the reason) when a tool is missing or the program cannot run with /dev/dri empty (a
 # user and mount namespace, unshare -r -m): it never runs where the real nodes are.
 cmake_minimum_required(VERSION 3.28)
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 function(skip why)
     message("skipped: ${why}")
     cmake_language(EXIT 77)
@@ -38,7 +39,7 @@ if(NOT rc EQUAL 0)
     skip("vkfill.c does not build here (no Vulkan headers or loader?): ${e}")
 endif()
 # the guest's C and the library
-execute_process(COMMAND ${CTIL} --emit ${OUT}/agxguest.c --prefix agxg -R agxshim ${INPUT} RESULT_VARIABLE rc ERROR_VARIABLE e)
+execute_process(COMMAND ${CTIL} --emit ${OUT}/agxguest.c ${ctil_cache_args} --prefix agxg -R agxshim ${INPUT} RESULT_VARIABLE rc ERROR_VARIABLE e)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${e}")
 endif()
@@ -46,14 +47,14 @@ set(mesa_libs ${MESA_BUILD}/src/drm-shim/libdrm_shim.a ${MESA_BUILD}/src/util/li
     ${MESA_BUILD}/src/util/libmesa_util_clflush.a ${MESA_BUILD}/src/util/libmesa_util_clflushopt.a
     ${MESA_BUILD}/src/util/libmesa_util_simd.a ${MESA_BUILD}/src/util/blake3/libblake3.a
     ${MESA_BUILD}/src/c11/impl/libmesa_util_c11.a)
-execute_process(COMMAND ${CC} -O2 -fPIC -std=c11 -D_GNU_SOURCE -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -Wall -Wextra
+execute_process(COMMAND ${CC_LAUNCHER} ${CC} -O2 -fPIC -std=c11 -D_GNU_SOURCE -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -Wall -Wextra
         -Wno-unused-parameter -I${RT} -I${T} -I${MESA_SRC}/src -I${MESA_SRC}/include -I${MESA_BUILD}/src
         -I/usr/include/libdrm -c ${T}/agxshim.c -o ${OUT}/agxshim.o
     RESULT_VARIABLE rc ERROR_VARIABLE e)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "agxshim.c: ${e}")
 endif()
-execute_process(COMMAND ${CC} -O2 -fPIC -std=c99 -ffp-contract=off -Wall -Wno-unused-variable -Wno-unused-label
+execute_process(COMMAND ${CC_LAUNCHER} ${CC} -O2 -fPIC -std=c99 -ffp-contract=off -Wall -Wno-unused-variable -Wno-unused-label
         -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-parameter -I${RT} -I${T}
         -c ${OUT}/agxguest.c -o ${OUT}/agxguest.o
     RESULT_VARIABLE rc ERROR_VARIABLE e)

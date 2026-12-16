@@ -9,24 +9,22 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 if(NOT EXISTS "${DISC}")
     message(FATAL_ERROR "no disc image at ${DISC}")
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/rec_disc.c ${ctil_prefix} ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/rec_disc.c ${ctil_cache_args} ${ctil_prefix} ${INPUT}
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${err}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
-        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix}
-        ${host_inc} ${OUT}/rec_disc.c ${host_src} ${host_libs}
-        -o ${OUT}/rec_disc${host_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the generated C failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/rec_disc${host_exe}
+    FLAGS -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
+        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} ${host_inc}
+    SOURCES ${OUT}/rec_disc.c ${host_src}
+    LINK ${host_libs})
 # level 0: to the first HLE function without a body; 2: past every stub.
 # Interpreted twice, then recompiled: each run from an empty guest file
 # system of its own (./kit-fs: what one run writes, the next would read), so

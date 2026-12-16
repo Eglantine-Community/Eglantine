@@ -10,12 +10,13 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 file(MAKE_DIRECTORY "${OUT}")
 
 function(ctil_eval out)
-    execute_process(COMMAND ${CTIL} --eval ${ARGN} OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
+    execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${ARGN} OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE rc)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "ctil --eval failed (${rc}): ${e}")
     endif()
@@ -37,7 +38,7 @@ elseif(PART STREQUAL "device")
     require_ok("${o}" mtl_limits_device)
 elseif(PART STREQUAL "fold")
     ctil_eval(want ${LISP} ${T}/limfold.lisp ${T}/limrun.lisp)
-    execute_process(COMMAND ${CTIL} --emit ${OUT}/limfold.c ${ctil_prefix} ${LISP} ${T}/limfold.lisp
+    execute_process(COMMAND ${CTIL} --emit ${OUT}/limfold.c ${ctil_cache_args} ${ctil_prefix} ${LISP} ${T}/limfold.lisp
         ERROR_VARIABLE e RESULT_VARIABLE rc)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "ctil --emit failed: ${e}")
@@ -50,22 +51,19 @@ elseif(PART STREQUAL "fold")
             message(FATAL_ERROR "${OUT}/limfold.c mentions '${trace}': a Metal limit is not a constant")
         endif()
     endforeach()
-    execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
-            -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix}
-            -I${RT}/common -I${RT}/unix ${OUT}/limfold.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c -lm -pthread -o ${OUT}/limfold
-        ERROR_VARIABLE e RESULT_VARIABLE rc)
-    if(NOT rc EQUAL 0)
-        message(FATAL_ERROR "compiling the generated C failed: ${e}")
-    endif()
+    xspe_cc_build(${OUT}/limfold
+        FLAGS -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
+            -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} -I${RT}/common
+            -I${RT}/unix
+        SOURCES ${OUT}/limfold.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c
+        LINK -lm -pthread)
     execute_process(COMMAND ${OUT}/limfold OUTPUT_VARIABLE got RESULT_VARIABLE rc)
     if(NOT rc EQUAL 0 OR NOT got STREQUAL want)
         message(FATAL_ERROR "the lowered program (${rc}):\n${got}\nctil --eval:\n${want}")
     endif()
-    execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -Wall -Wextra -Werror "-DMTLL(x)=${prefix_env}_MTL_##x" -I${GEN}
-            ${T}/limitsh.c -o ${OUT}/limitsh ERROR_VARIABLE e RESULT_VARIABLE rc)
-    if(NOT rc EQUAL 0)
-        message(FATAL_ERROR "compiling limitsh.c against ${GEN}/mtllimits.h failed: ${e}")
-    endif()
+    xspe_cc_build(${OUT}/limitsh
+        FLAGS -std=c99 -ffp-contract=off -Wall -Wextra -Werror "-DMTLL(x)=${prefix_env}_MTL_##x" -I${GEN}
+        SOURCES ${T}/limitsh.c)
     execute_process(COMMAND ${OUT}/limitsh OUTPUT_VARIABLE goth RESULT_VARIABLE rc)
     if(NOT rc EQUAL 0 OR NOT goth STREQUAL want)
         message(FATAL_ERROR "mtllimits.h (${rc}):\n${goth}\nctil --eval:\n${want}")

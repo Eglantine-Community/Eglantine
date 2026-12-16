@@ -52,7 +52,7 @@ endforeach()
 # against ctil's table of them
 find_program(XSPE_PYTHON3 python3)
 add_test(NAME nx_hooklist
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/nx_hooklist.rsp -DPYTHON=${XSPE_PYTHON3} -DMODE=--hooks
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/nx_hooklist.rsp -DPYTHON=${XSPE_PYTHON3} -DMODE=--hooks
         -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py
         "-DDIR=${PROJECT_SOURCE_DIR}/src/os/horizon/nn;${PROJECT_SOURCE_DIR}/src/sys/nx/nvn"
         "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_A64_EL0};${XSPE_MME};${XSPE_SM53_GM20B};${nx_nvn_hz};${nx_nvn_kern};${nx_nvn_nn};${CMAKE_CURRENT_LIST_DIR}/hooklist.lisp"

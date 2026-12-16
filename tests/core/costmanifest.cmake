@@ -5,6 +5,7 @@
 # shared-bus contention registries; verifies byte-for-byte determinism, strict JSON validity,
 # coverage across every peripheral domain, unmeasured-gap tracking, and zero local paths.
 cmake_minimum_required(VERSION 3.28)
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 
 file(MAKE_DIRECTORY "${OUT}")
 set(run1 "${OUT}/cost-manifest-1.json")
@@ -17,7 +18,7 @@ endif()
 
 foreach(idx 1 2)
     execute_process(
-        COMMAND "${CTIL}" "${CTIL_OPTS}" --eval ${INPUT}
+        COMMAND "${CTIL}" "${CTIL_OPTS}" --eval ${ctil_cache_args} ${INPUT}
         RESULT_VARIABLE rc
         OUTPUT_VARIABLE json_${idx}
         ERROR_VARIABLE err_${idx}

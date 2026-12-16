@@ -373,7 +373,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
             VERBATIM)
         list(APPEND cc_images ${cc_ctil_exe})
         add_test(NAME xcc_stage3
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/xcc_stage3.rsp -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/xcc_stage3.rsp -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
                 -DEXE=${cc_ctil_exe} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/stage3
                 "-DINPUT=${XSPE_CORE};${XSPE_CBC};${PROJECT_SOURCE_DIR}/tests/isa/cbc/prog.lisp" -P ${cc_t}/stage3.cmake)
         set_tests_properties(xcc_stage3 PROPERTIES TIMEOUT 1800)
@@ -421,8 +421,9 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
             COMMENT "xcc: ctil's C by xcc -o, with xcc's library and no system cc"
             VERBATIM)
         list(APPEND cc_images ${cc_ctil_aot})
+        # a run cache of its own (ctilkit.cmake), none of the build's (-DRUN_CACHE=OFF)
         add_test(NAME xcc_ctil_kit
-            COMMAND ${CMAKE_COMMAND} -DCTIL=${cc_ctil_aot} -DKITC=${kit_c} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ctil_kit
+            COMMAND ${CMAKE_COMMAND} -DCTIL=${cc_ctil_aot} -DRUN_CACHE=OFF -DKITC=${kit_c} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ctil_kit
                 -DSEARCH=${xspe_search_cache} -DWORKERS=${XSPE_CTIL_WORKERS}
                 "-DARGS=-R;${xspe_resolutes};--prefix;${XSPE_PREFIX};${kit_lisp};${XSPE_MAIN}"
                 -P ${cc_t}/ctilkit.cmake)

@@ -72,7 +72,7 @@ function(xspe_isagen_tests)
         endif()
         set(got ${CMAKE_BINARY_DIR}/isagen/${name})
         add_test(NAME ${name}_regen
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${input}" -DSETFILE=${sets} ${pdf_args}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} "-DINPUT=${input}" -DSETFILE=${sets} ${pdf_args}
                 -DOUT=${got} -DREF=${out} -P ${XSPE_ISAGEN_DIR}/run.cmake)
         set_tests_properties(${name}_regen PROPERTIES LABELS regen)
         if(XSPE_ECL_ORACLE)

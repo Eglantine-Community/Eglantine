@@ -6,7 +6,7 @@ xspe_eval_test(spirv_grammar ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/grammar.lisp)
 # the committed src/isa/spirv/gen against a fresh run of its generator: spirv_<part>_regen (tools/isagen/sources.cmake)
 xspe_eval_test(spirv_sem ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/sem.lisp)
 add_test(NAME spirv_reference COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_reference.rsp
-    --eval ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/ref.lisp)
+    --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/ref.lisp)
 
 # every componentwise semantics on many types and float environments,
 # vector lanes against the scalar instances
@@ -17,7 +17,7 @@ xspe_eval_test(spirv_semall ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/semall.lisp)
 # (under XSPE_ECL_ORACLE also with the one ECL writes) and validated
 xspe_eval_test(spirv_module ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/module.lisp)
 find_program(XSPE_SPIRV_VAL spirv-val)
-set(modval_args -DCTIL=$<TARGET_FILE:ctil> -DVAL=${XSPE_SPIRV_VAL})
+set(modval_args -DCTIL=$<TARGET_FILE:ctil> "${xspe_test_caches}" -DVAL=${XSPE_SPIRV_VAL})
 set(modval_input ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/module.lisp)
 add_test(NAME spirv_module_val
     COMMAND ${CMAKE_COMMAND} ${modval_args} -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_module_val.rsp "-DINPUT=${modval_input}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spirv
@@ -43,17 +43,17 @@ xspe_eval_test(spirv_vkcost ${XSPE_CORE} ${XSPE_SPIRV} ${spv_cost}/nvidia/ampere
     ${spv_cost}/amd/rdna2/vangogh.lisp ${spv_cost}/amd/rdna2/navi22.lisp ${spv_dir}/vkcost.lisp)
 
 # post-emission SPIR-V peepholes (ScarletNX#3174): eval tests, C99 lowering, SAT equivalence proofs, and spirv-val
-add_test(NAME spirv_opt COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_opt.rsp --eval ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/opt.lisp)
+add_test(NAME spirv_opt COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_opt.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/opt.lisp)
 add_test(NAME spirv_opt_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_opt_c.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_opt_c.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spv_opt_c
         "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${spv_dir}/optc.lisp"
         -P ${spv_dir}/optc.cmake)
 add_test(NAME spirv_opt_sem
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_opt_sem.rsp --eval ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${spv_dir}/optsem.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_opt_sem.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${spv_dir}/optsem.lisp)
 if(XSPE_SPIRV_VAL)
     add_test(NAME spirv_opt_val
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_opt_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_opt_val.rsp -DVAL=${XSPE_SPIRV_VAL}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${spv_dir}/opt.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spv_opt
             -P ${spv_dir}/optval.cmake)
@@ -62,10 +62,10 @@ endif()
 # shader builder: float-control NoContraction and TXQ-before-use promotion (+ spirv-val)
 add_test(NAME spirv_shade
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/spirv_shade.rsp
-        --eval ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/shade.lisp)
+        --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_SPIRV} ${spv_dir}/shade.lisp)
 if(XSPE_SPIRV_VAL)
     add_test(NAME spirv_shade_val
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_shade_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/spirv_shade_val.rsp -DVAL=${XSPE_SPIRV_VAL}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${spv_dir}/shade.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spv_shade
             -P ${spv_dir}/shadeval.cmake)

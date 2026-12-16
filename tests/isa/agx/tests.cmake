@@ -31,7 +31,7 @@ endfunction()
 # kmd.lisp's structs, numbers and constants against the fork's asahi_drm.h and drm.h
 agx_list(agx_in ${XSPE_CORE} ${XSPE_AGX} ${agx_t}/kmdlayout.lisp)
 agx_mesa_test(agx_kmd_layout XSPE_AGX_MESA_SRC
-    ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${XSPE_CC_ARG} -DDRMINC=${XSPE_AGX_MESA_SRC}/include/drm-uapi
+    ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} ${XSPE_CC_ARG} -DDRMINC=${XSPE_AGX_MESA_SRC}/include/drm-uapi
         "-DINPUT=${agx_in}"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/agx_kmd_layout -P ${PROJECT_SOURCE_DIR}/tests/isa/i915/kmdlayout.cmake)
 # gen/ against a fresh run of its generator: agx_<part>_regen (tools/isagen/sources.cmake)
@@ -50,7 +50,7 @@ foreach(c "64;3;7;5127144c" "1024;5;11;5044c7f5")
     list(GET c 2 add)
     list(GET c 3 hash)
     agx_mesa_test(agx_mesa_vkfill_${n} ${agx_loop_need}
-        ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${XSPE_CC_ARG} "-DINPUT=${agx_loop_in}"
+        ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} ${XSPE_CC_ARG} "-DINPUT=${agx_loop_in}"
             -DMESA_SRC=${XSPE_AGX_MESA_SRC} -DMESA_BUILD=${XSPE_AGX_MESA_BUILD} -DT=${agx_t}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common -DOUT=${CMAKE_CURRENT_BINARY_DIR}/agx_mesa_vkfill_${n}
             -DGLSLANG=${XSPE_GLSLANG} -DN=${n} -DMUL=${mul} -DADD=${add} -DEXPECT_HASH=${hash}

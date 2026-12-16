@@ -34,12 +34,20 @@ function(xspe_ctil_opts)
         set_property(GLOBAL APPEND PROPERTY xspe_ctil_opts_${t} ${co_OPTS})
     endforeach()
 endfunction()
-# ctil's run cache (cmake/ctilcache.cmake) for the lowered tests (tests/lowcmp.cmake): none when it is OFF
+# ctil's run cache (cmake/ctilcache.cmake) and the C compiler's launcher (cmake/ccache.cmake) for every test that runs
+# ctil or compiles the C it emits: xspe_test_caches gives a script both (-DRUN_CACHE, -DRUN_CACHE_MAX and
+# -DCC_LAUNCHER, which tests/caches.cmake reads), and xspe_ctil_cache_args (cmake/ctilcache.cmake) goes after the mode
+# of a test that runs ctil itself. -DRUN_CACHE=OFF when the build keeps no runs, and in a test that runs ctil without
+# the cache on purpose (it tests a cache); ci_ctil_cache (tools/ci/check-ctil-cache.py) finds a test that gives
+# neither. xspe_lowcmp_cache is the same, the name the lowered tests (tests/lowcmp.cmake) give it.
 if(xspe_ctil_cache)
-    set(xspe_lowcmp_cache -DRUN_CACHE=${xspe_ctil_cache} -DRUN_CACHE_MAX=${XSPE_CTIL_CACHE_MAX})
+    set(xspe_test_caches -DRUN_CACHE=${xspe_ctil_cache} -DRUN_CACHE_MAX=${XSPE_CTIL_CACHE_MAX})
 else()
-    set(xspe_lowcmp_cache)
+    set(xspe_test_caches -DRUN_CACHE=OFF)
 endif()
+string(REPLACE ";" "\\;" xspe_cc_launcher_esc "${CMAKE_C_COMPILER_LAUNCHER}")
+list(APPEND xspe_test_caches "-DCC_LAUNCHER=${xspe_cc_launcher_esc}")
+set(xspe_lowcmp_cache "${xspe_test_caches}")
 
 # The ECL oracle (off by default): every xspe_eval_test and xspe_lower_test
 # also runs as <name>_ecl, the same files loaded in ECL, which must print the
@@ -58,7 +66,7 @@ endif()
 # rejection tests, whose golden files sit beside their inputs).
 function(ctil_golden name mode expected)
     add_test(NAME ${name}
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}.rsp "-DMODE=${mode}" "-DINPUT=${ARGN}"
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}.rsp "-DMODE=${mode}" "-DINPUT=${ARGN}"
             -DEXPECTED=${expected} -DGOT=${name}.out ${xspe_golden_args} -P ${xspe_tests}/golden.cmake)
     set_tests_properties(${name} PROPERTIES LABELS golden)
     # the files it evaluates, in order: what a search fixture it requires must read first (xspe_search_fixture);
@@ -84,7 +92,7 @@ foreach(t basic package menv shadow native estack coerce exits closures circle b
     ctil_golden(eval_${t} --eval ${xspe_tests}/eval/${t}.out ${xspe_tests}/eval/${t}.lisp)
     if(XSPE_ECL_ORACLE)
         add_test(NAME eval_${t}_ecl
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_${t}_ecl.rsp -DECL=${XSPE_ECL}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_${t}_ecl.rsp -DECL=${XSPE_ECL}
                 -DINPUT=${xspe_tests}/eval/${t}.lisp -P ${xspe_tests}/eclcmp.cmake)
         set_tests_properties(eval_${t}_ecl PROPERTIES LABELS oracle)
     endif()
@@ -117,27 +125,29 @@ xspe_ctil_opts(TESTS eval_strgc_gc OPTS --gc-stress 1)
 # ctil's own primitive: no ECL oracle
 ctil_golden(eval_fnlambda --eval ${xspe_tests}/eval/fnlambda.out ${xspe_tests}/eval/fnlambda.lisp)
 # %INPUT-DIGEST over what an evaluation read, and the cache's file reads and writes (tools/btil/src/digest.c);
-# the digest the same from the ctil of another tree (ctil_moved: tools/btil/src/paths.c)
-add_test(NAME eval_digest COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_digest.rsp -DMOVED=$<TARGET_FILE:ctil_moved>
+# the digest the same from the ctil of another tree (ctil_moved: tools/btil/src/paths.c). This test and the ctil
+# tests below give -DRUN_CACHE=OFF (tests/caches.cmake): they test a cache, a profile or ctil's command line, each
+# run as it runs without the run cache
+add_test(NAME eval_digest COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_digest.rsp -DMOVED=$<TARGET_FILE:ctil_moved>
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/digest -P ${xspe_tests}/eval/digest.cmake)
 # ctil --cache (tools/btil/src/runcache.c): a run kept and taken gives the bytes of a run without a cache
 if(CMAKE_HOST_UNIX OR CMAKE_HOST_WIN32)
-    add_test(NAME eval_runcache COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_runcache.rsp -DMOVED=$<TARGET_FILE:ctil_moved>
+    add_test(NAME eval_runcache COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_runcache.rsp -DMOVED=$<TARGET_FILE:ctil_moved>
         "-DCORE=${XSPE_CORE}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/runcache -P ${xspe_tests}/eval/runcache.cmake)
-    add_test(NAME eval_lowcmp_parts COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_lowcmp_parts.rsp
+    add_test(NAME eval_lowcmp_parts COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_lowcmp_parts.rsp
         -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}" -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DLOWCMP=${xspe_tests}/lowcmp.cmake
         "-DCORE=${XSPE_CORE}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lowcmp_parts -P ${xspe_tests}/eval/lowcmp_parts.cmake)
 endif()
 # ctil --profile (tools/btil/src/prof.c): the Lisp functions' CPU time, in ctil and in its workers (SIGPROF: not Windows)
 if(NOT WIN32)
-    add_test(NAME eval_profile COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_profile.rsp
+    add_test(NAME eval_profile COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_profile.rsp
         "-DCORE=${XSPE_CORE}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/profile -P ${xspe_tests}/eval/profile.cmake)
     # samples of 10 ms, as FreeBSD gives them at kern.hz=100: each weighs its CPU time, not 1 ms
-    add_test(NAME eval_profile_tick COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_profile.rsp
+    add_test(NAME eval_profile_tick COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/eval_profile.rsp
         "-DCORE=${XSPE_CORE}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/profile_tick -DUS=10000 -P ${xspe_tests}/eval/profile.cmake)
 endif()
 # ctil @response-file expansion (tools/btil/src/main.c): quoting, nested @files, >32KB Windows cmdlines with workers, and errors
-add_test(NAME ctil_rspfile COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ctil_rspfile.rsp
+add_test(NAME ctil_rspfile COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/ctil_rspfile.rsp
     "-DCORE=${XSPE_CORE}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rspfile -P ${xspe_tests}/eval/rspfile.cmake)
 file(GLOB eval_rejects RELATIVE ${xspe_tests}/eval ${xspe_tests}/eval/err_*.lisp)
 foreach(f ${eval_rejects})
@@ -325,7 +335,7 @@ function(xspe_eval_test name)
     ctil_golden(${name} --eval ${XSPE_GOLDEN_DIR}/${name}.out ${ARGN})
     if(XSPE_ECL_ORACLE)
         add_test(NAME ${name}_ecl
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}_ecl.rsp -DECL=${XSPE_ECL}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}_ecl.rsp -DECL=${XSPE_ECL}
                 "-DINPUT=${ARGN}" -P ${xspe_tests}/eclcmp.cmake)
         set_tests_properties(${name}_ecl PROPERTIES LABELS oracle)
     endif()
@@ -366,7 +376,7 @@ foreach(t ctil_read ctil_read_ecl ctil_eval ctil_eval_ecl)
     endif()
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${t})
     add_test(NAME ${t}
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${t}.rsp ${ecl}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/${t}.rsp ${ecl}
             "-DENGINE=${ctil_read_engine}" "-DFILES=${files}" ${how} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t} -P ${xspe_tests}/ctil/rdcmp.cmake)
     set_tests_properties(${t} PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endforeach()
@@ -390,20 +400,20 @@ xspe_eval_test(core_call ${XSPE_CORE} ${xspe_tests}/core/call.lisp)
 xspe_eval_test(core_sigmatch ${XSPE_CORE} ${xspe_tests}/core/sigmatch.lisp)
 # a pattern in an ISA's own terms (SIGMATCH-INSNS) refuses a value its field cannot hold (the A64 one: core_sigisa)
 add_test(NAME core_sigisa_err
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_sigisa_err.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/sigerr.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_sigisa_err.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/sigerr.lisp)
 set_tests_properties(core_sigisa_err PROPERTIES WILL_FAIL FALSE
     PASS_REGULAR_EXPRESSION "ld's field rt is 5 bits; 32 is no value of it \\(an integer from -16 to 31, _ or %NAME\\)")
 xspe_eval_test(core_hookclob ${XSPE_CORE} ${xspe_tests}/core/hookclob.lisp)
 add_test(NAME core_hookclob_none
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_hookclob_none.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/hookclob_none.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_hookclob_none.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/hookclob_none.lisp)
 set_tests_properties(core_hookclob_none PROPERTIES
     PASS_REGULAR_EXPRESSION "nes-hook: the ABI :NONE gives no result registers")
 add_test(NAME core_call_err_missing
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_missing.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/callerr_missing.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_missing.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_missing.lisp)
 set_tests_properties(core_call_err_missing PROPERTIES WILL_FAIL FALSE
     PASS_REGULAR_EXPRESSION "missing required side-effect key :MEMORY")
 add_test(NAME core_call_err_slot
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_slot.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/callerr_slot.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_call_err_slot.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/callerr_slot.lisp)
 set_tests_properties(core_call_err_slot PROPERTIES WILL_FAIL FALSE
     PASS_REGULAR_EXPRESSION "NONEXISTENT is not a slot of state \\(slots in effect:")
 xspe_eval_test(core_vecmem ${XSPE_CORE} ${xspe_tests}/core/vecmem.lisp)
@@ -568,7 +578,7 @@ set(xspe_cost_manifest_in ${XSPE_CORE}
     ${xspe_tests}/core/costmanifest.lisp)
 list(REMOVE_DUPLICATES xspe_cost_manifest_in)
 add_test(NAME cost_manifest
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/cost_manifest.rsp
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/cost_manifest.rsp
         -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/cost_manifest
         "-DINPUT=${xspe_cost_manifest_in}" -P ${xspe_tests}/core/costmanifest.cmake)
 set_property(GLOBAL PROPERTY xspe_input_cost_manifest "${xspe_cost_manifest_in}")
@@ -592,14 +602,14 @@ xspe_eval_test(core_rtti ${XSPE_CORE} ${xspe_tests}/core/rtti.lisp)
 # a reader's table capacity past its bound (src/core/rtti.lisp, "Bounds and lookups") is refused at expansion,
 # with the value given and the bound
 add_test(NAME core_rtti_cap
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_rtti_cap.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/rtti_cap.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_rtti_cap.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/rtti_cap.lisp)
 set_tests_properties(core_rtti_cap PROPERTIES
     PASS_REGULAR_EXPRESSION "define-rtti: :vtables 2000000 is outside 1 to 1048576, a reader table's bound")
 # thousands of vtables read, each found again by address through the reader's indexes as a walk would find it;
 # addresses that are none, and readers of smaller capacities that count what they refused (Itanium and MSVC)
 xspe_eval_test(core_rtti_many ${XSPE_CORE} ${xspe_tests}/core/rtti_many.lisp)
 add_test(NAME core_rtti_none
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_rtti_none.rsp --eval ${XSPE_CORE} ${xspe_tests}/core/rtti_none.lisp)
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/core_rtti_none.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${xspe_tests}/core/rtti_none.lisp)
 set_tests_properties(core_rtti_none PROPERTIES
     PASS_REGULAR_EXPRESSION "ps1-method: :via :vtable, and the ABI :MIPS-O32 gives no C\\+\\+ object model")
 # the old XSPE_THREADS in a tree's cache: read as XSPE_THREADS_HOST, a note once (cmake/threads.cmake)
@@ -718,7 +728,7 @@ function(xspe_search_fixture fixture)
     if(xspe_search_cache)
         set(fx_rsp ${CMAKE_CURRENT_BINARY_DIR}/rsp/${fixture}.rsp)
         xspe_write_rsp(${fx_rsp} ${fx_INPUT})
-        add_test(NAME ${fixture} COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/${fixture}.rsp --eval @${fx_rsp})
+        add_test(NAME ${fixture} COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/${fixture}.rsp --eval ${xspe_ctil_cache_args} @${fx_rsp})
         set_tests_properties(${fixture} PROPERTIES FIXTURES_SETUP ${fixture} PROCESSORS ${fx_WORKERS})
         xspe_ctil_opts(TESTS ${fixture} OPTS --workers ${fx_WORKERS} ${fx_OPTS})
         set_property(TEST ${fx_TESTS} APPEND PROPERTY FIXTURES_REQUIRED ${fixture})
@@ -989,16 +999,17 @@ set_tests_properties(cmake_cpm_semicolon PROPERTIES PASS_REGULAR_EXPRESSION "PAS
 # bytes, a NUL and 0xff among them, and a wrong count refused
 add_test(NAME cmake_ctr_fontgen
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/ctrfgen
-        -DCTIL=$<TARGET_FILE:ctil> -P ${CMAKE_CURRENT_SOURCE_DIR}/ctrfgen.cmake)
+        -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -P ${CMAKE_CURRENT_SOURCE_DIR}/ctrfgen.cmake)
 set_tests_properties(cmake_ctr_fontgen PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 # Horizon's shared font stand-ins (cmake/plfont.cmake) without network or with an empty XSPE_PL_FONT_DIR
 add_test(NAME cmake_pl_font
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/plfont
         -P ${CMAKE_CURRENT_SOURCE_DIR}/plfont.cmake)
-# cmake/ctr.cmake in two differently named build trees makes identical gen/ctrfont.lisp and lowered C (#816)
+# cmake/ctr.cmake in two differently named build trees makes identical gen/ctrfont.lisp and lowered C (#816); with
+# no run cache (-DRUN_CACHE=OFF), which would give the second tree the first one's C
 add_test(NAME cmake_ctr_repro
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/ctrrepro
-        -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/cmake_ctr_repro.rsp -DCC=${CMAKE_C_COMPILER} -DGEN=${CMAKE_GENERATOR}
+        -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/cmake_ctr_repro.rsp -DCC=${CMAKE_C_COMPILER} -DGEN=${CMAKE_GENERATOR}
         "-DLISP=${XSPE_CORE};${XSPE_LIB}" -P ${CMAKE_CURRENT_SOURCE_DIR}/ctrrepro.cmake)
 
 xspe_lower_test(basic ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/basic.lisp)
@@ -1046,7 +1057,7 @@ set_tests_properties(lower_wait PROPERTIES LABELS golden)
 # reference's loop (lower_memcopy), and the C has the copies (lower_memcopy_c)
 xspe_lower_test(memcopy ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/memcopy.lisp)
 add_test(NAME lower_memcopy_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_memcopy_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=memcopy_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_memcopy_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=memcopy_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/memcopy.lisp"
         "-DMATCH=_host_mem_get\\(;_host_mem_put\\(" -P ${xspe_tests}/cmatch.cmake)
 # loop unswitching, loop fission for bulk host_mem_get fusion, and 64-bit byte-compare widening
@@ -1054,7 +1065,7 @@ add_test(NAME lower_memcopy_c
 # positive equivalence and negative soundness checks (lower_loopopts), plus C pattern checks (lower_loopopts_c)
 xspe_lower_test(loopopts ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/loopopts.lisp)
 add_test(NAME lower_loopopts_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=loopopts_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=loopopts_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/loopopts.lisp"
         "-DMATCH=_host_mem_get\\(;_host_mem_put\\(;_be_word64\\(;_host_mem_read64\\("
         -P ${xspe_tests}/cmatch.cmake)
@@ -1063,7 +1074,7 @@ add_test(NAME lower_loopopts_c
 # sums as ECL's (lower_indep), and in the C the workers' calls and the lanes' pragma (lower_indep_c)
 xspe_lower_test(indep ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/indep.lisp)
 add_test(NAME lower_indep_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_indep_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=indep_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_indep_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=indep_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/indep.lisp"
         "-DMATCH=CTIL_PAR_FOR\\(.*_parfn1, ;CTIL_PAR_FOR\\(f_core__id_split_[0-9]+_parfn1, ;CTIL_LANES$;struct .*_par1 { int8_t p_core__bias; int8_t p_core__scale;"
         -P ${xspe_tests}/cmatch.cmake)
@@ -1071,14 +1082,14 @@ add_test(NAME lower_indep_c
 # the loop that stores nothing opens, not the loop that changes the table (lower_paged_c)
 xspe_lower_test(paged ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/paged.lisp)
 add_test(NAME lower_paged_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_paged_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=paged_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_paged_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=paged_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/paged.lisp"
         "-DMATCH=pgo_core__pg_look = 1.$;->gen = pgg_core__pg_look. pe"
         "-DNOMATCH=pgo_core__pg_look_st = 1"
         -P ${xspe_tests}/cmatch.cmake)
 # a kit that loads an engine's file lowers none of the engine (src/core/host.lisp, DEFINE-ENGINE-ENTRY)
 add_test(NAME lower_engine_apart
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_engine_apart.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=engine_apart
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_engine_apart.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=engine_apart
         "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/src/isel/package.lisp;${PROJECT_SOURCE_DIR}/src/isel/egcore.lisp;${CMAKE_CURRENT_SOURCE_DIR}/lower/engineapart.lisp"
         "-DMATCH=kit_main\\(void\\)"
         "-DNOMATCH=egc_;ctil_engine;EGCORE"
@@ -1088,7 +1099,7 @@ add_test(NAME lower_engine_apart
 # (lower_fmacro_c)
 xspe_lower_test(fmacro ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/fmacro.lisp)
 add_test(NAME lower_fmacro_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_fmacro_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=fmacro_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_fmacro_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=fmacro_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/fmacro.lisp"
         "-DMATCH=_fmul64\\(;_fadd64\\(;_fsub64\\("
         "-DNOMATCH=f_core__ieee_mul_;f_core__ieee_add_;f_core__ieee_sub_"
@@ -1098,7 +1109,7 @@ add_test(NAME lower_fmacro_c
 # shared binding in the C (lower_vmapfuse_c)
 xspe_lower_test(vmapfuse ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/vmapfuse.lisp)
 add_test(NAME lower_vmapfuse_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_vmapfuse_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=vmapfuse_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_vmapfuse_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=vmapfuse_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/vmapfuse.lisp"
         "-DMATCH=v_shared_[0-9]+ = "
         -P ${xspe_tests}/cmatch.cmake)
@@ -1110,14 +1121,14 @@ xspe_lower_test(ifbot ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/ifbot.lisp)
 # generated C free of the comparisons a compiler sees as always true or false, the constant
 # on either side; one at its range's end is emitted as an equality
 add_test(NAME lower_fold_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_fold_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=fold_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_fold_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=fold_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/fold.lisp"
         "-DMATCH=\\(\\(0\\) \\? \\(\\(uint8_t\\)|\\(\\(1\\) \\? \\(\\(uint8_t\\)"
         "-DNOMATCH=\\(\\(uint64_t\\)\\(t[0-9]+\\) < \\(uint64_t\\)\\(UINT64_C\\(0x0\\)\\)\\);\\(\\(uint64_t\\)\\(t[0-9]+\\) >= \\(uint64_t\\)\\(UINT64_C\\(0x0\\)\\)\\)"
         -P ${xspe_tests}/cmatch.cmake)
 xspe_lower_test(fold ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/fold.lisp)
 add_test(NAME lower_gzero_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gzero_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=gzero_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gzero_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=gzero_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/gzero.lisp"
         "-DMATCH=^static struct s_core__gz g_core__SgzS\\;$;ctil_globals_init;g_core__SgzS\\.base\\.f_core__id = ;^static uint8_t g_core__Sgz_denseS\\[70000\\] = ;^static struct s_core__z_nest g_core__Sz_empty_vecS\\[8\\] = \\{0\\};$;^static int g_core__Sz_boolS\\[4\\] = \\{1, 1, 0, 0\\};$"
         "-DNOMATCH=^static struct s_core__gz g_core__SgzS = ;^static struct s_core__z_nest g_core__Sz_empty_vecS\\[8\\] = \\{\\{"
@@ -1128,7 +1139,7 @@ add_test(NAME lower_gzero_c
 xspe_lower_test(gfill ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gfill.lisp)
 xspe_eval_test(lower_gfill_eval ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gfill.lisp ${xspe_tests}/core/run.lisp)
 add_test(NAME lower_gfill_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gfill_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=gfill_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gfill_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=gfill_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/gfill.lisp"
         "-DMATCH=^static uint8_t g_core__Sgf_fillS\\[1048576\\]\\;$;^\tfor \\(size_t i = 0\\; i < 1048576\\; i\\+\\+\\)$;^\t\t\\(g_core__Sgf_fillS\\)\\[i\\] = UINT64_C\\(0xA5\\)\\;$;^\t\t\\(g_core__Sgf_tagsS\\)\\[i\\] = UINT64_C\\(0xFFFFFFFFFFFFFFFF\\)\\;$;^\t\t\\(g_core__Sgf_formS\\)\\[i\\] = INT64_C\\(-1\\)\\;$;^\t\t\\(g_core__Sgf_onS\\)\\[i\\] = 1\\;$;^\t\t\\(g_core__Sgf_halfS\\)\\[i\\] = 0\\.5f\\;$;^\t\t\\(g_core__Sgf_negzS\\)\\[i\\] = -0\\.0\\;$;^\t\tg_core__Sgf_boxS\\.f_core__tab\\[i\\] = UINT64_C\\(0x3\\)\\;$;^static uint16_t g_core__Sgf_runsS\\[70000\\]\\;$;^\tfor \\(size_t i = 5000\\; i < 5064\\; i\\+\\+\\)$;^\t\\(g_core__Sgf_runsS\\)\\[6062\\] = UINT64_C\\(0x77\\)\\;$;^static uint8_t g_core__Sgf_edgeS\\[70000\\]\\;$;^\tfor \\(size_t i = 60000\\; i < 70000\\; i\\+\\+\\)$;^static uint8_t g_core__Sgf_overS\\[70000\\] = "
         "-DNOMATCH=^static uint8_t g_core__Sgf_fillS\\[1048576\\] = ;UINT64_C\\(0xA5\\), ;^\t\\(g_core__Sgf_fillS\\)\\[;^\tfor \\(size_t i = 6000\\; ;^\t\\(g_core__Sgf_runsS\\)\\[(0|1000|1999)\\] = "
@@ -1137,7 +1148,7 @@ add_test(NAME lower_gfill_c
 # the evaluator reads characters) and its C (lower_gfillstr_c)
 xspe_lower_run(lower_gfillstr gfillstr NO_ECL ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gfillstr.lisp)
 add_test(NAME lower_gfillstr_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gfillstr_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=gfillstr_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gfillstr_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=gfillstr_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/gfillstr.lisp"
         "-DMATCH=^static uint8_t g_core__Sgf_textS\\[70000\\]\\;$;^\t\\(g_core__Sgf_textS\\)\\[4\\] = 65\\;$;^\t\\(g_core__Sgf_textS\\)\\[5\\] = 66\\;$;^\tfor \\(size_t i = 6\\; i < 1000\\; i\\+\\+\\)$;^\tfor \\(size_t i = 2000\\; i < 69999\\; i\\+\\+\\)$;^\t\t\\(g_core__Sgf_textS\\)\\[i\\] = 65\\;$;^\t\\(g_core__Sgf_textS\\)\\[69999\\] = 67\\;$"
         "-DNOMATCH=^static uint8_t g_core__Sgf_textS\\[70000\\] = ;^\t\\(g_core__Sgf_textS\\)\\[(6|1000|1999)\\] = "
@@ -1155,7 +1166,7 @@ set_tests_properties(lower_basic_perturbed PROPERTIES LABELS golden
     ENVIRONMENT "MALLOC_PERTURB_=165;MALLOC_MMAP_THRESHOLD_=67108864")
 # the same lowered with a collection forced every 5000 and every 100000 allocations: the same C, byte for byte
 add_test(NAME lower_gcnames
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gcnames.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_gcnames.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/basic.lisp;${CMAKE_CURRENT_SOURCE_DIR}/lower/gcnames.lisp"
         "-DSTRESS=5000;100000"
         -P ${xspe_tests}/gcnames.cmake)
@@ -1167,7 +1178,7 @@ xspe_lower_test(wmem ${XSPE_CORE} ${xspe_tests}/core/wmem.lisp)
 xspe_lower_test(fmalias ${XSPE_CORE} ${xspe_tests}/core/fmalias.lisp)
 xspe_lower_test(aliasedge ${XSPE_CORE} ${xspe_tests}/core/aliasedge.lisp)
 add_test(NAME lower_softalias
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_softalias.rsp -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}"
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_softalias.rsp -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}"
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
         -DTESTS=${xspe_tests} -DLOWCMP=${xspe_tests}/lowcmp.cmake -DGOLDEN=${XSPE_GOLDEN_DIR}
         "-DINPUT_FMALIAS=${XSPE_CORE};${xspe_tests}/core/fmalias.lisp"
@@ -1347,7 +1358,7 @@ endif()
 xspe_lower_test(spu ${XSPE_CORE} ${XSPE_SPU} ${CMAKE_CURRENT_SOURCE_DIR}/lower/spu.lisp)
 # untouched src/isa/spu/mfc.lisp witness: mfc-line-same widens to 64-bit loads and getllar splits into host_mem_get
 add_test(NAME lower_spu_loopopts_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_spu_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=spu_loopopts_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_spu_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=spu_loopopts_c
         "-DINPUT=${XSPE_CORE};${XSPE_SPU};${CMAKE_CURRENT_SOURCE_DIR}/lower/spu.lisp"
         "-DMATCH=_be_word64\\(;_host_mem_read64\\(;_host_mem_get\\("
         -P ${xspe_tests}/cmatch.cmake)
@@ -1362,7 +1373,7 @@ xspe_lower_test(ppu ${XSPE_CORE} ${XSPE_PPC} ${CMAKE_CURRENT_SOURCE_DIR}/lower/p
 xspe_lower_test(rsx ${XSPE_CORE} ${XSPE_RSX} ${CMAKE_CURRENT_SOURCE_DIR}/lower/rsx.lisp)
 # untouched src/isa/rsx/nv406e.lisp witness: rsx-display-check unswitches (logbitp 0 w) out of the y loop
 add_test(NAME lower_rsx_loopopts_c
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_rsx_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=rsx_loopopts_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_rsx_loopopts_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=rsx_loopopts_c
         "-DINPUT=${XSPE_CORE};${XSPE_RSX};${CMAKE_CURRENT_SOURCE_DIR}/lower/rsx.lisp"
         "-DMATCH=if \\(\\(\\(\\(uint64_t\\)\\(v_rsx__w_[0-9]+\\)\\) >> 0\\) & 1\\);uint32_t v_n_[0-9]+ = \\(\\(uint32_t\\)\\(v_n_[0-9]+\\)\\);"
         -P ${xspe_tests}/cmatch.cmake)
@@ -1562,7 +1573,7 @@ add_test(NAME lower_stop_world
 set_tests_properties(lower_stop_world PROPERTIES LABELS golden TIMEOUT 300)
 # the watchdog's dump on host threads: said in the run's next turn, the units at work, not parked
 add_test(NAME lower_dump_host
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_dump_host.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_dump_host.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower/dumphost
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/sched/hostmode.lisp;${XSPE_LIB};${XSPE_PPC};${XSPE_SPU};${XSPE_RSX};${XSPE_LV2};${CMAKE_CURRENT_SOURCE_DIR}/sys/ps3/lv2/schedprg.lisp;${CMAKE_CURRENT_SOURCE_DIR}/sys/ps3/lv2/casprg.lisp;${CMAKE_CURRENT_SOURCE_DIR}/sys/ps3/lv2/spucas.lisp;${CMAKE_CURRENT_SOURCE_DIR}/sys/ps3/lv2/spuhost.lisp;${CMAKE_CURRENT_SOURCE_DIR}/lower/dumphost.lisp"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/sched/dumphost.cmake)
@@ -1594,9 +1605,10 @@ if(xspe_ccache AND CMAKE_HOST_UNIX)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ccache -P ${xspe_tests}/ccache.cmake)
 endif()
 # the build's kit.c, made with ctil's run cache (cmake/ctilcache.cmake), against the one ctil gives without
+# (-DRUN_CACHE=OFF)
 if(xspe_ctil_cache AND kit_c)
     add_test(NAME kit_runcache
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/kit_runcache.rsp -DKIT=${kit_c} -DWORKERS=${XSPE_CTIL_WORKERS}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/kit_runcache.rsp -DKIT=${kit_c} -DWORKERS=${XSPE_CTIL_WORKERS}
             "-DARGS=-R;${xspe_resolutes};--prefix;${XSPE_PREFIX};@${kit_rsp}"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/kitcache -P ${xspe_tests}/kitcache.cmake)
 endif()
@@ -1678,6 +1690,14 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME ci_cache_verify_selftest COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/tools/ci/test-cache-verify.py $<TARGET_FILE:ctil>)
     endif()
+    # every test that runs ctil keeps its runs in ctil's run cache and compiles through the build's launcher
+    # (tools/ci/check-ctil-cache.py, tests/caches.cmake): this build's tests as its ctest lists them, when the build
+    # has a run cache; and the check on small listings
+    if(xspe_ctil_cache)
+        add_test(NAME ci_ctil_cache COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/check-ctil-cache.py
+            --ctest ${CMAKE_CTEST_COMMAND} --build ${PROJECT_BINARY_DIR})
+    endif()
+    add_test(NAME ci_check_ctil_cache COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-ctil-cache.py)
     # pull request sign-off contract checker (tools/ci/check-pr-contract.py, .github/PULL_REQUEST_TEMPLATE.md)
     add_test(NAME ci_check_pr_contract COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/ci/test-check-pr-contract.py)
     # tools/vkcost's scripts: aggregate.py joins runs of one case set, device and driver and refuses the rest;

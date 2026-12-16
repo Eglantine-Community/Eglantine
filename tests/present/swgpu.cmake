@@ -17,23 +17,22 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT}/sw ${OUT}/vk)
 set(flags -std=c99 -ffp-contract=off -O2 -w ${cc_prefix})
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
 xspe_write_rsp(${OUT}/sw/sw.rsp ${SWINPUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/sw/sw.c -R unix,screen ${ctil_prefix} @${OUT}/sw/sw.rsp
+execute_process(COMMAND ${CTIL} --emit ${OUT}/sw/sw.c ${ctil_cache_args} -R unix,screen ${ctil_prefix} @${OUT}/sw/sw.rsp
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 file(REMOVE ${OUT}/sw/sw.rsp)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit (sw) failed: ${err}")
 endif()
-execute_process(COMMAND ${CC} ${flags} -DCTIL_SDL3_NO_VULKAN ${host_inc} -I${RT}/screen
-        ${OUT}/sw/sw.c ${host_src} ${RT}/screen/screen.c ${host_libs} -o ${OUT}/sw/sw${host_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the sw frame failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/sw/sw${host_exe}
+    FLAGS ${flags} -DCTIL_SDL3_NO_VULKAN ${host_inc} -I${RT}/screen
+    SOURCES ${OUT}/sw/sw.c ${host_src} ${RT}/screen/screen.c
+    LINK ${host_libs})
 execute_process(COMMAND ${OUT}/sw/sw${host_exe} WORKING_DIRECTORY ${OUT}/sw
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("${out}${err}")
@@ -54,19 +53,16 @@ if(NOT TOL)
     set(TOL 1)
 endif()
 xspe_write_rsp(${OUT}/vk/vk.rsp ${VKINPUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/vk/vk.c -R unix,vulkan ${ctil_prefix} @${OUT}/vk/vk.rsp
+execute_process(COMMAND ${CTIL} --emit ${OUT}/vk/vk.c ${ctil_cache_args} -R unix,vulkan ${ctil_prefix} @${OUT}/vk/vk.rsp
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 file(REMOVE ${OUT}/vk/vk.rsp)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit (vk) failed: ${err}")
 endif()
-execute_process(COMMAND ${CC} ${flags} ${host_inc} -I${RT}/vulkan -I${VKINC}
-        ${OUT}/vk/vk.c ${host_src} ${RT}/vulkan/vulkan.c ${RT}/vulkan/present.c ${VKLIB} ${host_libs}
-        -o ${OUT}/vk/vk${host_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the vk frame failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/vk/vk${host_exe}
+    FLAGS ${flags} ${host_inc} -I${RT}/vulkan -I${VKINC}
+    SOURCES ${OUT}/vk/vk.c ${host_src} ${RT}/vulkan/vulkan.c ${RT}/vulkan/present.c
+    LINK ${VKLIB} ${host_libs})
 # the loader sees the named ICD only, and its first device
 execute_process(COMMAND ${CMAKE_COMMAND} -E env VK_DRIVER_FILES=${VK_ICD} VK_ICD_FILENAMES=${VK_ICD}
         ${prefix_env}_VK_DEVICE=0 ${OUT}/vk/vk${host_exe}
@@ -78,10 +74,9 @@ endif()
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "the vk frame failed (${rc})")
 endif()
-execute_process(COMMAND ${CC} -O2 ${T}/ppmdiff.c -o ${OUT}/ppmdiff${host_exe} ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling ppmdiff failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/ppmdiff${host_exe}
+    FLAGS -O2
+    SOURCES ${T}/ppmdiff.c)
 execute_process(COMMAND ${OUT}/ppmdiff${host_exe} ${OUT}/sw/swscene.ppm ${OUT}/vk/swscene.ppm ${TOL} 32 ${OUT}/diff.ppm
     OUTPUT_VARIABLE dout RESULT_VARIABLE rc)
 message("sw against vk (${VK_ICD}): ${dout}")

@@ -11,22 +11,20 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/shot.c -R ${host_res},vulkan ${ctil_prefix} ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/shot.c ${ctil_cache_args} -R ${host_res},vulkan ${ctil_prefix} ${INPUT}
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${err}")
 endif()
 set(flags -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter
     -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix})
-execute_process(COMMAND ${CC} ${flags} ${host_inc} -I${RT}/vulkan -I${VKINC}
-        ${OUT}/shot.c ${host_src} ${RT}/vulkan/vulkan.c ${RT}/vulkan/present.c ${VKLIB} ${host_libs}
-        -o ${OUT}/shot${host_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the binary failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/shot${host_exe}
+    FLAGS ${flags} ${host_inc} -I${RT}/vulkan -I${VKINC}
+    SOURCES ${OUT}/shot.c ${host_src} ${RT}/vulkan/vulkan.c ${RT}/vulkan/present.c
+    LINK ${VKLIB} ${host_libs})
 set(failed "")
 # --shot at the end
 file(REMOVE ${OUT}/kit-shot.ppm)

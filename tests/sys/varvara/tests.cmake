@@ -24,7 +24,7 @@ if(XSPE_MACHINE STREQUAL "varvara" AND TARGET ${XSPE_PREFIX})
     function(varvara_rom name tal)
         add_test(NAME varvara_rom_${name}
             COMMAND $<TARGET_FILE:ctil> --set tal=${tal} --set rom=${vv_b}/${name}.rom
-                --eval ${XSPE_CORE} ${XSPE_UXN} ${vv_t}/rom.lisp)
+                --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_UXN} ${vv_t}/rom.lisp)
         set_tests_properties(varvara_rom_${name} PROPERTIES FIXTURES_SETUP varvara_rom_${name})
     endfunction()
     # varvara_run(TEST ROM ARGS...): the kit on vv_b/ROM.rom checked against vv_t/TEST.out

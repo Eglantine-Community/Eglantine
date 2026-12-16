@@ -7,10 +7,11 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY ${OUT})
 file(WRITE ${OUT}/set-outdir.lisp "(setf (symbol-value (quote isa.air::*air-out-dir*)) \"${OUT}\")\n")
 
-execute_process(COMMAND ${CTIL} --eval ${LISP} ${OUT}/set-outdir.lisp ${EMIT}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${LISP} ${OUT}/set-outdir.lisp ${EMIT}
     OUTPUT_VARIABLE emit_out ERROR_VARIABLE emit_err RESULT_VARIABLE emit_rc)
 if(NOT emit_rc EQUAL 0)
     message(FATAL_ERROR "air emit failed (${emit_rc}): ${emit_err}\n${emit_out}")

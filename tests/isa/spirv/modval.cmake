@@ -10,11 +10,12 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY ${OUT})
 file(WRITE ${OUT}/out-ctil.lisp "(defvar isa.spirv::*spv-out* \"${OUT}/module-ctil.spv\")\n")
 file(REMOVE ${OUT}/module-ctil.spv ${OUT}/module-ecl.spv)
 list(POP_BACK INPUT test)
-execute_process(COMMAND ${CTIL} --eval ${INPUT} ${OUT}/out-ctil.lisp ${test}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${OUT}/out-ctil.lisp ${test}
     OUTPUT_QUIET ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil failed (${rc}): ${err}")

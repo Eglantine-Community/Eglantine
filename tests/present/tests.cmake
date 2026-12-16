@@ -114,7 +114,7 @@ if(present_rsx)
         set(present_sw_vkin ${present_lisp_pinned} ${present_t}/swscene.lisp ${present_t}/swscene_vk.lisp)
     endif()
     add_test(NAME present_swgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_swgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_swgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DT=${present_t}
             "-DSWINPUT=${present_sw_lisp};${present_t}/swscene.lisp;${present_t}/swscene_sw.lisp"
             "-DVKINPUT=${present_sw_vkin}" -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
@@ -130,7 +130,7 @@ if(present_rsx)
             ${XSPE_GEN_DIR}/grvx64pl.lisp ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentsw.lisp
             ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp ${PROJECT_SOURCE_DIR}/src/sys/ps3/presentswgrv.lisp)
         add_test(NAME present_swgpu_grv
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_swgpu_grv.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_swgpu_grv.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DT=${present_t}
                 "-DSWINPUT=${present_swgrv_lisp};${present_t}/swscene.lisp;${present_t}/swscene_sw.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_swgpu.out
@@ -138,7 +138,7 @@ if(present_rsx)
         set_tests_properties(present_swgpu_grv PROPERTIES RUN_SERIAL TRUE)
         # the frame twice, the code region reset between (the recompiler's reset): the programs compiled again
         add_test(NAME present_swgpu_grv_reset
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_swgpu_grv_reset.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_swgpu_grv_reset.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DT=${present_t}
                 "-DSWINPUT=${present_swgrv_lisp};${present_t}/swscene.lisp;${present_t}/swscene_swreset.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_swgpu_grv_reset.out
@@ -154,7 +154,7 @@ else()
 endif()
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
     add_test(NAME present_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/frame.lisp" -DEXPECTED=${present_t}/gpu.out
             # the device opened is the build's (cmake/vkgpuid.cmake): its name, said by the presenter
@@ -163,35 +163,35 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
     set_tests_properties(present_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the same frame with its arrays interleaved: the same pixels (interleave.lisp)
     add_test(NAME present_interleavegpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_interleavegpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_interleavegpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/interleave.lisp" -DEXPECTED=${present_t}/gpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/interleavegpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_interleavegpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the arrays reused in a run and copied again in the next: the next run's new colours (reuse.lisp)
     add_test(NAME present_reusegpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_reusegpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_reusegpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/reuse.lisp" -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_reusegpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/reusegpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_reusegpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the colours of the constants each draw had, the bank put in one call (consts.lisp)
     add_test(NAME present_constsgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_constsgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_constsgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/consts.lisp" -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_constsgpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/constsgpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_constsgpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the same frame from index arrays: the same pixels, more commands (indices.lisp)
     add_test(NAME present_indicesgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_indicesgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_indicesgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/indices.lisp" -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_indicesgpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/indicesgpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_indicesgpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # textures, vertex formats, render to texture, write-back (texgpu.lisp)
     add_test(NAME present_texgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/texgpu.lisp" -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texgpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texgpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
@@ -209,7 +209,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
             set(want ${PROJECT_SOURCE_DIR}/tests/golden/present_texgpu_dyn.out)
         endif()
         add_test(NAME present_${t}_dyn
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_${t}_dyn.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_DYN_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_${t}_dyn.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_DYN_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${present_lisp_dyn};${in}" -DEXPECTED=${want}
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t}_dyn -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
@@ -219,7 +219,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
     # does (KIT_VK_OFF): the DXT textures take the decode plan, the run's facts lose the feature (the driver
     # table at run time, kit_vk_rt_bans); the pixels of present_texgpu_dyn
     add_test(NAME present_texgpu_dynoff
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texgpu_dynoff.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_DYN_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texgpu_dynoff.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_DYN_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_dyn};${present_t}/texgpu.lisp"
             -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texgpu_dynoff.out
@@ -230,7 +230,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
     # the DXT formats with random interpolated blocks: the GPU decode under the pinned spec limits with BC turned off
     # via KIT_VK_OFF (texbc.lisp; present_texgpu already samples BC1..3 natively without vendor interpolation rounding)
     add_test(NAME present_texbc
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texbc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texbc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/texbc.lisp;${present_t}/texgpu.lisp"
             "-DKIT_ENV=KIT_VK_OFF=VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK"
@@ -239,14 +239,14 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
     set_tests_properties(present_texbc PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the masked clear's pixels: the channels it masks keep the first clear's (clearmask.lisp)
     add_test(NAME present_cleargpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_cleargpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_cleargpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/clearmask.lisp" -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_cleargpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/cleargpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_cleargpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # a viewport over a space of its own: positions outside [-1, 1] drawn, cut at the clip (viewport.lisp)
     add_test(NAME present_viewgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_viewgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_viewgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/viewport.lisp" -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_viewgpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/viewgpu -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
@@ -263,7 +263,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the PS1 GPU's random command streams drawn by the exact compute rasterizer against its
     # reference rasterizer, VRAM compared (raster.lisp); a validation layer's message fails it
     add_test(NAME present_raster
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_raster.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_raster.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_PSXGPU};${present_t}/raster.lisp"
             -DEXPECTED=${present_t}/raster.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/raster -DVALIDATE=ON
@@ -272,7 +272,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # sx's 64-bit integers, bulk data (UP) and atomics on a 32-bit raster memory, against Lisp's
     # arithmetic word for word (sxgpu.lisp); a validation layer's message fails it
     add_test(NAME present_sxgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_sxgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_sxgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${present_t}/sxgpu.lisp"
             -DEXPECTED=${present_t}/sxgpu.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sxgpu -DVALIDATE=ON
@@ -281,7 +281,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the GS's local memory on the device (src/isel/gsvk.lisp): random transfers of every format, copies and
     # sprites, memory and pictures against the reference's (gsgpu.lisp); a validation layer's message fails it
     add_test(NAME present_gsgpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsgpu.lisp"
             -DEXPECTED=${present_t}/gsgpu.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsgpu -DVALIDATE=ON
@@ -290,7 +290,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the GS's primitives on the device against the reference (gsraster.lisp): random states and primitives,
     # memory compared with HLE's float bounds; a validation layer's message fails it
     add_test(NAME present_gsraster
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsraster.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsraster.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsraster.lisp"
             -DEXPECTED=${present_t}/gsraster.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsraster -DVALIDATE=ON
@@ -300,7 +300,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # (and once a frame), not 1 KiB of it each dispatch; the upload space's bytes and the copies counted, the
     # memory equal to the reference's
     add_test(NAME present_gsclut
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsclut.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsclut.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsclut.lisp"
             -DEXPECTED=${present_t}/gsclut.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsclut -DVALIDATE=ON
@@ -309,7 +309,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # a CLUT loaded from pages the device drew (gsclutd.lisp, the hooks of --gs gpu): loaded there, in the
     # queue's order, with no read back; the CLUT brought back and the device's memory hashed
     add_test(NAME present_gsclutd
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsclutd.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsclutd.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsclutd.lisp"
             -DEXPECTED=${present_t}/gsclutd.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsclutd -DVALIDATE=ON
@@ -319,7 +319,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # blending, 32- and 16-bit frames, points, a sprite sampling pages the batch wrote; the memory equal to the
     # reference's, 801 primitives in 3 dispatches
     add_test(NAME present_gsbatch
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsbatch.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsbatch.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsbatch.lisp"
             -DEXPECTED=${present_t}/gsbatch.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsbatch -DVALIDATE=ON
@@ -329,7 +329,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # queued but before a load of pages it writes and a load into a row it reads; the memory equal to the
     # reference's, 1201 loads and 3 batches
     add_test(NAME present_gsring
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsring.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsring.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsring.lisp"
             -DEXPECTED=${present_t}/gsring.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsring -DVALIDATE=ON
@@ -339,7 +339,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the page of the one before, CLUT loads of pages just sent, words cut into chunks; the memory equal to the
     # reference's, 210 transfers in 65 dispatches
     add_test(NAME present_gsxfer
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsxfer.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsxfer.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsxfer.lisp"
             -DEXPECTED=${present_t}/gsxfer.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsxfer -DVALIDATE=ON
@@ -349,7 +349,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # rectangles; a batch drawn for the reason of its lowest page, a sampled one or one of two buffers; the
     # memory equal to the reference's
     add_test(NAME present_gspages
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gspages.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gspages.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gspages.lisp"
             -DEXPECTED=${present_t}/gspages.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gspages -DVALIDATE=ON
@@ -359,7 +359,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # PSMs the GS does not name, ZBUF and the texture in such PSMs; the memory equal to the reference's, none
     # declined
     add_test(NAME present_gspsm
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gspsm.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gspsm.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gspsm.lisp"
             -DEXPECTED=${present_t}/gspsm.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gspsm -DVALIDATE=ON
@@ -369,7 +369,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # one base, an indexed sprite, random ones over each pair of formats, drawn page by page in the reference's
     # order; the memory equal to the reference's; a ZBUF a page past FRAME's and a line still declined
     add_test(NAME present_gsshare
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsshare.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsshare.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsshare.lisp"
             -DEXPECTED=${present_t}/gsshare.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsshare -DVALIDATE=ON
@@ -380,7 +380,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the texels as they are or from a copy where the reference's order allows it; the memory equal to the
     # reference's
     add_test(NAME present_gsfeed
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsfeed.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsfeed.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsfeed.lisp"
             -DEXPECTED=${present_t}/gsfeed.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsfeed -DVALIDATE=ON
@@ -391,7 +391,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # buffer's chunks of 32 MB; the memory equal to the reference's. Opened with mode 16: the buffer in device
     # memory the host writes where the device has resizable BAR (said either way)
     add_test(NAME present_gsspan
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsspan.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsspan.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsspan.lisp"
             -DEXPECTED=${present_t}/gsspan.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsspan -DVALIDATE=ON
@@ -401,7 +401,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     set_tests_properties(present_gsspan PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the same with the upload buffer kept in host memory (KIT_VK_UPLOAD_HOST): the same words, the same memory
     add_test(NAME present_gsspanhost
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsspanhost.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsspanhost.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsspan.lisp"
             -DEXPECTED=${present_t}/gsspan.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsspanhost -DVALIDATE=ON
@@ -412,7 +412,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # written, each transfer ended where the reference's does, one read back for a local to host transfer of
     # one, a transfer read back in its middle newer on the device again; then all of it equal to the reference's
     add_test(NAME present_gsmirror
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsmirror.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gsmirror.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsmirror.lisp"
             -DEXPECTED=${present_t}/gsmirror.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsmirror -DVALIDATE=ON
@@ -421,7 +421,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # headless frames not waited for at their end (frdefer.lisp): two in flight, the shown frame's pixels the
     # last frame's when read
     add_test(NAME present_frdefer
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_frdefer.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_frdefer.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/frdefer.lisp"
             -DEXPECTED=${present_t}/frdefer.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/frdefer -DVALIDATE=ON
@@ -430,7 +430,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the device's picture hashed by the device layer in one call (gshash.lisp): each frame's hash, and a row's
     # alone, the FNV-1a the CPU makes of the same picture
     add_test(NAME present_gshash
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gshash.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gshash.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gshash.lisp"
             -DEXPECTED=${present_t}/gshash.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gshash -DVALIDATE=ON
@@ -439,7 +439,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # the device's picture hashed once its frame has run, not waited for (gshashlater.lisp): two frames in flight,
     # the hashes made at their slots' next waits, in the frames' order, each the CPU's; one hashed at once
     add_test(NAME present_gshashlater
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gshashlater.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gshashlater.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gshashlater.lisp"
             -DEXPECTED=${present_t}/gshashlater.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gshashlater -DVALIDATE=ON
@@ -449,7 +449,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # "raster check copy C: EFB equal") and the pixel the CPU then reads (gxgpu.lisp); in a build with GX
     if(XSPE_ISEL_GXVK)
         add_test(NAME present_gxgpu
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gxgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gxgpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_GX};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_GXVK};${present_t}/gxgpu.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_gxgpu.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gxgpu
@@ -458,7 +458,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         # GX's copies kept on the GPU against the same copies made on the CPU's side: each format's bytes once
         # written back, a kept copy sampled, a display copy's image, a CPU write inside a kept copy (gxcopy.lisp)
         add_test(NAME present_gxcopy
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gxcopy.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_gxcopy.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_GX};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_GXVK};${present_t}/gxcopy.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_gxcopy.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gxcopy
@@ -469,7 +469,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # (picagpu.lisp); in a build with the PICA (src/isel/picavk.lisp)
     if(XSPE_ISEL_PICAVK)
         add_test(NAME present_picagpu
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picagpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picagpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_PICA};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_PICAVK};${present_t}/picagpu.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_picagpu.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/picagpu
@@ -479,7 +479,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         set_tests_properties(present_picagpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
         # a D24S8 depth buffer loaded from and written back to guest memory, texture levels (picadep.lisp)
         add_test(NAME present_picadep
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picadep.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picadep.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_PICA};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_PICAVK};${present_t}/picadep.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_picadep.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/picadep
@@ -487,7 +487,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         set_tests_properties(present_picadep PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
         # the procedural texture against its description (picaproc.lisp)
         add_test(NAME present_picaproc
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picaproc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picaproc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_PICA};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_PICAVK};${present_t}/picaproc.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_picaproc.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/picaproc
@@ -495,7 +495,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         set_tests_properties(present_picaproc PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
         # cube, projected and shadow textures (picacube.lisp)
         add_test(NAME present_picacube
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picacube.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picacube.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_PICA};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_PICAVK};${present_t}/picacube.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_picacube.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/picacube
@@ -503,7 +503,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         set_tests_properties(present_picacube PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
         # fragment lighting's shadow and bump map (picalit.lisp)
         add_test(NAME present_picalit
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picalit.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_picalit.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
                 -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
                 "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_PICA};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_PICAVK};${present_t}/picalit.lisp"
                 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_picalit.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/picalit
@@ -580,7 +580,7 @@ function(_present_mx_trace_test name expected)
         FIXTURES_REQUIRED present_mx_trace_kit)
     if(XSPE_ECL_ORACLE)
         add_test(NAME ${name}_ecl
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}_ecl.rsp -DECL=${XSPE_ECL}
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}_ecl.rsp -DECL=${XSPE_ECL}
                 "-DINPUT=${ARGN}" -P ${xspe_tests}/eclcmp.cmake)
         set_tests_properties(${name}_ecl PROPERTIES LABELS oracle)
     endif()
@@ -604,7 +604,7 @@ find_program(XSPE_SPIRV_VAL spirv-val)
 set(XSPE_TEST_SM53_CORPUS "" CACHE PATH "a folder of ScarletNX shader corpus files (*.snxs) for sm53spv_corpus")
 if(XSPE_TEST_SM53_CORPUS)
     add_test(NAME sm53spv_corpus
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/sm53spv_corpus.rsp -DVAL=${XSPE_SPIRV_VAL} -DCORPUS=${XSPE_TEST_SM53_CORPUS}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/sm53spv_corpus.rsp -DVAL=${XSPE_SPIRV_VAL} -DCORPUS=${XSPE_TEST_SM53_CORPUS}
             "-DINPUT=${present_mx_lisp};${present_t}/sm53corp.lisp" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm53corp
             -P ${present_t}/corpus.cmake)
     set_property(GLOBAL PROPERTY xspe_input_sm53spv_corpus "${present_mx_lisp};${present_t}/sm53corp.lisp")
@@ -624,11 +624,8 @@ set(present_nx_search_tests present_mx_trace_kit present_mxcubemipintt present_t
 if(XSPE_TEST_SM53_CORPUS)
     list(APPEND present_nx_search_tests sm53spv_corpus)
 endif()
-set(present_cc_launcher_arg)
-if(CMAKE_C_COMPILER_LAUNCHER)
-    string(REPLACE ";" "\\;" present_cc_launcher_esc "${CMAKE_C_COMPILER_LAUNCHER}")
-    set(present_cc_launcher_arg "-DCC_LAUNCHER=${present_cc_launcher_esc}")
-endif()
+# the C compiler's launcher, as xspe_test_caches gives it (tests/CMakeLists.txt): empty for none
+set(present_cc_launcher_arg "-DCC_LAUNCHER=${xspe_cc_launcher_esc}")
 function(_present_vk_gpu_test name cc_arg res_dir res_fixture input expected out)
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}.rsp
@@ -728,7 +725,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         ${CMAKE_CURRENT_BINARY_DIR}/mxwriteback)
     # masked colour clears on UINT and SINT targets (UINT/SINT shader pair & Flat varyings)
     add_test(NAME present_clearint
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_clearint.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_clearint.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${present_t}/clearintfmt.lisp;${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT_VK};${present_t}/clearint.lisp"
             -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_clearint.out
@@ -736,14 +733,14 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     set_tests_properties(present_clearint PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # GPU compute decode shaders (src/present/texdec.lisp): execute BC1..BC7, E5B9G9R9 and ASTC on the device
     add_test(NAME present_texdec_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texdec_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texdec_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT_VK};${present_t}/texdecgpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/present_texdecgpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texdecgpu -DVALIDATE=ON -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texdec_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     add_test(NAME present_dsaspect
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_dsaspect.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_dsaspect.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT_VK};${present_t}/dsaspect.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/present_dsaspect.out
@@ -778,7 +775,7 @@ xspe_eval_test(present_mxdetile_ga10f_spv ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tes
     ${present_t}/t239det.lisp)
 # GPU compute decode shaders (src/present/texdec.lisp): SPIR-V modules for BC1..BC7, E5B9G9R9, ASTC + spirv-val
 add_test(NAME present_texdec
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texdec.rsp -DVAL=${XSPE_SPIRV_VAL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texdec.rsp -DVAL=${XSPE_SPIRV_VAL}
         "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT_VK};${present_t}/texdec.lisp"
         -DEXPECTED=${XSPE_GOLDEN_DIR}/present_texdec.out
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texdec -P ${present_t}/texdec.cmake)
@@ -829,7 +826,7 @@ xspe_eval_test(present_mtl_trace ${XSPE_CORE} ${present_t}/mtlvfmt.lisp ${XSPE_A
     ${present_t}/mtltrace.lisp)
 if(APPLE AND xspe_mtl_probe_ok)
     add_test(NAME present_mtl_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_mtl_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_mtl_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
             "-DINPUT=${XSPE_CORE};${present_t}/mtlvfmt.lisp;${XSPE_AIR};${XSPE_MTL};${XSPE_PRESENT_MTL};${present_t}/mtlgpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/present_mtl_gpu.out
@@ -837,7 +834,7 @@ if(APPLE AND xspe_mtl_probe_ok)
             -P ${present_t}/mtlgpu.cmake)
     set_tests_properties(present_mtl_gpu PROPERTIES LABELS golden RUN_SERIAL TRUE)
     add_test(NAME present_mtl_cleargpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_mtl_cleargpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_mtl_cleargpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
             "-DINPUT=${XSPE_CORE};${XSPE_AIR};${XSPE_MTL};${XSPE_PRESENT_MTL};${present_t}/mtlcleargpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/present_mtl_cleargpu.out

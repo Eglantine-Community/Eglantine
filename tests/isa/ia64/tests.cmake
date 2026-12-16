@@ -39,7 +39,7 @@ if(XSPE_IA64_AS AND XSPE_IA64_LD AND XSPE_IA64_OBJCOPY)
     string(REPLACE ";" "\;" ia64_qemu_lisp "${ia64_qemu_lisp}")
     if(XSPE_IA64_OBJDUMP)
         add_test(NAME ia64_enc
-            COMMAND ${CMAKE_COMMAND} -DAS=${XSPE_IA64_AS} -DOBJDUMP=${XSPE_IA64_OBJDUMP} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ia64_enc.rsp
+            COMMAND ${CMAKE_COMMAND} -DAS=${XSPE_IA64_AS} -DOBJDUMP=${XSPE_IA64_OBJDUMP} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/ia64_enc.rsp
                 "-DLISP=${ia64_qemu_lisp}" -DSRC=${ia64_t} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ia64_enc -P ${ia64_t}/enc.cmake)
     endif()
     foreach(ref QEMU NEPHRITE)
@@ -47,7 +47,7 @@ if(XSPE_IA64_AS AND XSPE_IA64_LD AND XSPE_IA64_OBJCOPY)
             string(TOLOWER ${ref} r)
             add_test(NAME ia64_${r}
                 COMMAND ${CMAKE_COMMAND} -DREF=${XSPE_IA64_${ref}} -DABI=${XSPE_IA64_REF_ABI} -DAS=${XSPE_IA64_AS} -DLD=${XSPE_IA64_LD}
-                    -DOBJCOPY=${XSPE_IA64_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ia64_${r}.rsp "-DLISP=${ia64_qemu_lisp}"
+                    -DOBJCOPY=${XSPE_IA64_OBJCOPY} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/ia64_${r}.rsp "-DLISP=${ia64_qemu_lisp}"
                     -DSRC=${ia64_t}/qemu -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ia64_${r} -DBODIES=${ia64_bodies}
                     -P ${ia64_t}/qemu/qemu.cmake)
         else()

@@ -27,7 +27,7 @@ xspe_eval_test(hexagon_cost ${XSPE_CORE} ${XSPE_HEXAGON} ${hexagon_t}/cost.lisp)
 # Linux mainline <misc/fastrpc.h> C struct sizes, field offsets, ioctl numbers, and UAPI constants
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME hexagon_kmd_layout
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/hexagon_kmd_layout.rsp ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/hexagon_kmd_layout.rsp ${XSPE_CC_ARG}
             "-DINPUT=${XSPE_CORE};${XSPE_HEXAGON};${hexagon_t}/kmdlayout.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hexagon_kmd_layout -P ${hexagon_t}/kmdlayout.cmake)
     set(fastrpc_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/fastrpc)

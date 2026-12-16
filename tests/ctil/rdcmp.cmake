@@ -7,8 +7,14 @@
 # cmake -DCTIL=... [-DCTIL_OPTS=@file] [-DECL=...] [-DMODE=--read] [-DLISTVAR=*rd-files*] "-DENGINE=a.lisp;..."
 #       "-DFILES=x.lisp;..." [-DPRELOAD=helpers.lisp] -DDRIVER=read.lisp -DOUT=dir -P rdcmp.cmake
 cmake_minimum_required(VERSION 3.28)
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 if(NOT MODE)
     set(MODE --read)
+endif()
+# ctil's run cache after --eval (tests/caches.cmake); --read takes none
+set(mode_args ${MODE})
+if(MODE STREQUAL "--eval")
+    list(APPEND mode_args ${ctil_cache_args})
 endif()
 if(NOT LISTVAR)
     set(LISTVAR *rd-files*)
@@ -21,7 +27,8 @@ set(list "(in-package :ctil)\n(setq ${LISTVAR} (list")
 # an item of FILES may name several files joined by "+": one run loads them in order
 foreach(f ${FILES})
     string(REPLACE "+" ";" fl "${f}")
-    execute_process(COMMAND ${CTIL} ${opts} ${MODE} ${fl} OUTPUT_VARIABLE o ERROR_VARIABLE e)
+    execute_process(COMMAND ${CTIL} ${opts} ${mode_args} ${fl} OUTPUT_VARIABLE o ERROR_VARIABLE e)
+    xspe_runcache_quiet(e)
     string(APPEND btil "${o}${e}")
     string(APPEND list "\n \"${f}\"")
 endforeach()
@@ -37,7 +44,7 @@ endif()
 file(WRITE ${OUT}/rdfiles.lisp "${list}")
 # the list is loaded after the package's file (the ENGINE's) and PRELOAD (a driver's helpers), before DRIVER
 set(input ${ENGINE} ${PRELOAD} ${OUT}/rdfiles.lisp ${DRIVER})
-execute_process(COMMAND ${CTIL} ${opts} --eval ${input} OUTPUT_VARIABLE lisp ERROR_VARIABLE err RESULT_VARIABLE rc)
+execute_process(COMMAND ${CTIL} ${opts} --eval ${ctil_cache_args} ${input} OUTPUT_VARIABLE lisp ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --eval failed (${rc}): ${err}")
 endif()

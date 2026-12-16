@@ -14,7 +14,7 @@ xspe_eval_test(x86_semall ${XSPE_CORE} ${XSPE_X86} ${x86_t}/semall.lisp)
 xspe_lower_test(x86 ${XSPE_CORE} ${XSPE_X86} ${x86_t}/lower.lisp)
 # ... and given a register its form cannot encode, lowered and run: said as encrefuse's, the run stopped
 add_test(NAME x86_encrefuse_lower
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/x86_encrefuse_lower.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/x86_encrefuse_lower.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/encrefuse
         "-DINPUT=${XSPE_CORE};${XSPE_X86};${x86_t}/encrefusel.lisp" -P ${x86_t}/encrefuse.cmake)
 # forms whose temporaries are wider than 64 bits, lowered and run (lowerwide.lisp)
@@ -57,7 +57,7 @@ endif()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # the files joined with |: a ; would split the argument
     string(REPLACE ";" "|" x86meas_input "${XSPE_CORE};${XSPE_X86}")
-    set(x86meas_args -DCTIL=$<TARGET_FILE:ctil> -DCC=${CMAKE_C_COMPILER} -DINPUT=${x86meas_input})
+    set(x86meas_args -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCC=${CMAKE_C_COMPILER} -DINPUT=${x86meas_input}) # it times this CPU
     add_test(NAME x86meas
         COMMAND ${CMAKE_COMMAND} ${x86meas_args} -DBASE=znver4 -DNAME=x86meastest
             "-DDOC=the test x86meas; a doc with a semicolon, as Zen 5's"

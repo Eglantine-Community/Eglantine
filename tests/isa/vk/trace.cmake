@@ -12,27 +12,26 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --eval ${LISP} ${TRACEC}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${LISP} ${TRACEC}
     OUTPUT_FILE ${OUT}/trace.c ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil (tracec) failed (${rc}): ${err}")
 endif()
-execute_process(COMMAND ${CTIL} --emit ${OUT}/emit.c -R ${host_res},vulkan ${ctil_prefix} ${LISP} ${EMIT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/emit.c ${ctil_cache_args} -R ${host_res},vulkan ${ctil_prefix} ${LISP} ${EMIT}
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${err}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
-        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix}
-        ${host_inc} -I${RT}/vulkan -I${VKINC}
-        ${OUT}/emit.c ${OUT}/trace.c ${host_src} ${host_libs} -o ${OUT}/emit${host_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the emitter and the trace failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/emit${host_exe}
+    FLAGS -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
+        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} ${host_inc}
+        -I${RT}/vulkan -I${VKINC}
+    SOURCES ${OUT}/emit.c ${OUT}/trace.c ${host_src}
+    LINK ${host_libs})
 execute_process(COMMAND ${OUT}/emit${host_exe} OUTPUT_VARIABLE c_out ERROR_VARIABLE c_err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "the emitter failed (${rc}): ${c_err}")

@@ -61,7 +61,7 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         if(TEST kit_state)
             add_test(NAME xcc_kit_state
                 COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}> -DTWIN=$<TARGET_FILE:${XSPE_PREFIX}_xcc>
-                    -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/xcc_kit_state.rsp "-DINPUT=${kit_state_input}" -DPYTHON=${XSPE_PYTHON3}
+                    -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/xcc_kit_state.rsp "-DINPUT=${kit_state_input}" -DPYTHON=${XSPE_PYTHON3}
                     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xcc_kit_state -P ${PROJECT_SOURCE_DIR}/tests/run/state.cmake)
             set_tests_properties(xcc_kit_state PROPERTIES TIMEOUT 900)
         endif()

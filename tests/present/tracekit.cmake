@@ -39,11 +39,7 @@ if(CTIL_OPTS)
 endif()
 
 file(MAKE_DIRECTORY "${OUT}")
-set(ctil_cache_args)
-if(RUN_CACHE AND NOT RUN_CACHE STREQUAL "OFF")
-    set(ctil_cache_args --cache ${RUN_CACHE} --cache-max ${RUN_CACHE_MAX})
-endif()
-
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
 set(rsp "${OUT}/tracekit.rsp")
 xspe_write_rsp("${rsp}" ${INPUT})
@@ -52,9 +48,8 @@ execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} "@${rsp}"
 file(REMOVE "${rsp}")
 
 # Strip ctil's run-cache status notice on stderr; any other stderr output is unexpected.
-string(REGEX REPLACE
-    "ctil: (this run is kept in the run cache|the run cache had this run|this run is not kept in the run cache): [^\n]*\n"
-    "" err_clean "${err}")
+set(err_clean "${err}")
+xspe_runcache_quiet(err_clean)
 
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "tracekit.cmake: ctil --eval failed (exit ${rc}):\n${err_clean}")

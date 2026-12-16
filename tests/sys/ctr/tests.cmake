@@ -8,7 +8,7 @@ if(XSPE_MACHINE STREQUAL "ctr")
         list(SUBLIST XSPE_LISP 0 ${ctr_last} ctr_ipc_in)
         find_program(XSPE_PYTHON3 python3)
         add_test(NAME ctr_ipclist
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ctr_ipclist.rsp -DPYTHON=${XSPE_PYTHON3} -DMODE=--ctr-sizes
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/ctr_ipclist.rsp -DPYTHON=${XSPE_PYTHON3} -DMODE=--ctr-sizes
                 -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py -DDIR=${PROJECT_SOURCE_DIR}/src/sys/ctr
                 "-DINPUT=${ctr_ipc_in};${CMAKE_CURRENT_LIST_DIR}/ipclist.lisp" -DOUT=${CMAKE_CURRENT_BINARY_DIR}
                 -P ${PROJECT_SOURCE_DIR}/tests/os/horizon/ipclist.cmake)

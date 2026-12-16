@@ -8,6 +8,7 @@
 # The settings reach ctil in a response file (SETFILE.rsp) and ECL in a file it loads (SETFILE.lisp), both in
 # the build, never on the command line, whose arguments have a limit of length.
 cmake_minimum_required(VERSION 3.28)
+include(${CMAKE_CURRENT_LIST_DIR}/../../tests/caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
 string(REPLACE "|" ";" INPUT "${INPUT}")
 file(STRINGS ${SETFILE} SETS)
@@ -36,7 +37,7 @@ if(CTIL)
         list(APPEND rsp --set ${s})
     endforeach()
     xspe_write_rsp(${SETFILE}.rsp ${rsp})
-    set(cmd ${CTIL} @${SETFILE}.rsp --eval ${INPUT})
+    set(cmd ${CTIL} @${SETFILE}.rsp --eval ${ctil_cache_args} ${INPUT})
 else()
     # ECL: the settings as isagen::*settings*, bound after the package exists
     set(alist "")

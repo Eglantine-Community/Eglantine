@@ -10,28 +10,24 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${T}/../prefix.cmake)
 set(dir ${OUT}/dispmem)
 file(MAKE_DIRECTORY ${dir})
-execute_process(COMMAND ${CTIL} --emit ${dir}/dispmem.c -R unix,screen ${ctil_prefix} ${INPUT} ERROR_VARIABLE err RESULT_VARIABLE rc)
+execute_process(COMMAND ${CTIL} --emit ${dir}/dispmem.c ${ctil_cache_args} -R unix,screen ${ctil_prefix} ${INPUT} ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${err}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -O1 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label
-        -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} -DCTIL_WINDOW_WAYLAND
-        -DCTIL_WINDOW_NO_VULKAN "-DCTIL_HOSTISA_TABLE=\"dispkit.h\"" -I${T} ${host_inc} -I${RT}/window -I${RT}/screen
-        ${dir}/dispmem.c ${host_src} ${RT}/screen/screen.c ${RT}/window/winwlraw.c ${host_libs} -o ${dir}/dispmem
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "the program does not build: ${err}${out}")
-endif()
-execute_process(COMMAND ${CC} -std=c99 -O1 -Wall -Wextra -Werror -DCTIL_PREFIX=t_ -DCTIL_WINDOW_WAYLAND -DWL_TEST_MODE=4
-        -DCTIL_WINDOW_NO_VULKAN -I${RT}/common -I${RT}/window ${T}/wayland.c ${RT}/window/window.c
-        ${RT}/window/winwlraw.c -o ${dir}/server
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "the server does not build: ${err}")
-endif()
+xspe_cc_build(${dir}/dispmem
+    FLAGS -std=c99 -O1 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter
+        -Wno-unused-function -Wno-unused-but-set-variable ${cc_prefix} -DCTIL_WINDOW_WAYLAND -DCTIL_WINDOW_NO_VULKAN
+        "-DCTIL_HOSTISA_TABLE=\"dispkit.h\"" -I${T} ${host_inc} -I${RT}/window -I${RT}/screen
+    SOURCES ${dir}/dispmem.c ${host_src} ${RT}/screen/screen.c ${RT}/window/winwlraw.c
+    LINK ${host_libs})
+xspe_cc_build(${dir}/server
+    FLAGS -std=c99 -O1 -Wall -Wextra -Werror -DCTIL_PREFIX=t_ -DCTIL_WINDOW_WAYLAND -DWL_TEST_MODE=4
+        -DCTIL_WINDOW_NO_VULKAN -I${RT}/common -I${RT}/window
+    SOURCES ${T}/wayland.c ${RT}/window/window.c ${RT}/window/winwlraw.c)
 execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=WAYLAND_DISPLAY --unset=WAYLAND_SOCKET
         ${dir}/server ${dir}/dispmem
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)

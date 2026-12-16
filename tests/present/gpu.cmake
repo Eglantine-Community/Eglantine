@@ -230,10 +230,7 @@ else()
     endif()
 
     file(MAKE_DIRECTORY ${OUT})
-    set(ctil_cache_args)
-    if(RUN_CACHE AND NOT RUN_CACHE STREQUAL "OFF")
-        set(ctil_cache_args --cache ${RUN_CACHE} --cache-max ${RUN_CACHE_MAX})
-    endif()
+    include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
     include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
     xspe_write_rsp(${OUT}/present.rsp ${INPUT})
     execute_process(COMMAND ${CTIL} --emit ${OUT}/present.c ${ctil_cache_args} -R ${plat_res},vulkan ${ctil_prefix} @${OUT}/present.rsp

@@ -10,18 +10,17 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/dumpchk.c ${ctil_prefix} ${INPUT} ERROR_VARIABLE err RESULT_VARIABLE rc)
+execute_process(COMMAND ${CTIL} --emit ${OUT}/dumpchk.c ${ctil_cache_args} ${ctil_prefix} ${INPUT} ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed: ${err}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -O2 -w ${cc_prefix} ${host_inc} ${OUT}/dumpchk.c
-        ${host_src} ${host_libs} -o ${OUT}/dumpchk${host_exe}
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling the generated C failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/dumpchk${host_exe}
+    FLAGS -std=c99 -O2 -w ${cc_prefix} ${host_inc}
+    SOURCES ${OUT}/dumpchk.c ${host_src}
+    LINK ${host_libs})
 if(NOT KEYS)
     set(KEYS -)
 endif()

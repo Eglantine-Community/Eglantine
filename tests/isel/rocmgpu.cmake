@@ -14,6 +14,7 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 if(NOT ROCM)
     message("SKIP: no ROCm runtime: configure with -DXSPE_ROCM_DIR=<a prefix with lib/libhsa-runtime64.so.1 and "
         "include/hsa/hsa.h>")
@@ -28,12 +29,10 @@ endforeach()
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 set(runtime ${ROCM}/lib/libhsa-runtime64.so.1)
-execute_process(COMMAND ${CC} -std=c99 -O2 -Wall -Wextra -Werror -I${ROCM}/include -I${RT}/common -I${RT}/hsa
-        ${RUNNER} ${RT}/hsa/hsa.c -ldl -o ${OUT}/hsarun
-    ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling hsarun failed: ${err}")
-endif()
+xspe_cc_build(${OUT}/hsarun
+    FLAGS -std=c99 -O2 -Wall -Wextra -Werror -I${ROCM}/include -I${RT}/common -I${RT}/hsa
+    SOURCES ${RUNNER} ${RT}/hsa/hsa.c
+    LINK -ldl)
 execute_process(COMMAND ${OUT}/hsarun ${runtime} --isa OUTPUT_VARIABLE isa ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(isa MATCHES "SKIP: ")
     message("${isa}")
@@ -47,7 +46,7 @@ endif()
 file(WRITE ${OUT}/dir.lisp
     "(in-package :cl-user)\n(defvar *rocmgpu-dir* \"${OUT}\")\n(defvar *rocmgpu-isa* \"${isa}\")\n")
 list(POP_BACK INPUT test)
-execute_process(COMMAND ${CTIL} --eval ${INPUT} ${OUT}/dir.lisp ${test}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${INPUT} ${OUT}/dir.lisp ${test}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("${out}")
 if(NOT rc EQUAL 0)

@@ -39,7 +39,7 @@ xspe_eval_test(isel_rsxspv ${rsxspv_lisp} ${CMAKE_CURRENT_LIST_DIR}/rsxspv.lisp)
 # every operation and GTA SA's programs translated; each module through spirv-val
 find_program(XSPE_SPIRV_VAL spirv-val)
 add_test(NAME isel_rsxspv_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_rsxspv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_rsxspv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
         "-DINPUT=${rsxspv_lisp_pinned};${PROJECT_SOURCE_DIR}/tests/isa/rsx/gta.lisp;${CMAKE_CURRENT_LIST_DIR}/rsxval.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rsxval -DEXPECTED=${XSPE_GOLDEN_DIR}/isel_rsxspv_val.out
         -DACCEPT=${XSPE_ACCEPT} -DBIN=${PROJECT_BINARY_DIR} -DSRC=${PROJECT_SOURCE_DIR}
@@ -58,7 +58,7 @@ xspe_lower_test(rsxspv ${rsxspv_lisp_pinned} ${PROJECT_SOURCE_DIR}/tests/isa/rsx
 find_library(XSPE_VULKAN_LIB vulkan)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME isel_rsxspv_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_rsxspv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_rsxspv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${rsxspv_lisp_pinned};${CMAKE_CURRENT_LIST_DIR}/rsxgpu.lisp" -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpurun.c
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rsxgpu -P ${CMAKE_CURRENT_LIST_DIR}/rsxgpu.cmake)
@@ -272,11 +272,11 @@ xspe_eval_test(isel_mcanative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIS
 # they replace
 xspe_eval_test(isel_stokenative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/stokenative.lisp)
 # the store's failures named, each with its value: a width it cannot keep, a capacity reached
-add_test(NAME isel_egwidth COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_egwidth.rsp --eval ${XSPE_CORE} ${XSPE_ISEL_CORE}
+add_test(NAME isel_egwidth COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_egwidth.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_ISEL_CORE}
     ${CMAKE_CURRENT_LIST_DIR}/egwidth.lisp)
 set_tests_properties(isel_egwidth PROPERTIES
     PASS_REGULAR_EXPRESSION "e-graph: class [0-9]+ got a width bound of 1099511627784 bits; the store keeps 0 to 2\\^31 - 2")
-add_test(NAME isel_egfull COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_egfull.rsp --eval ${XSPE_CORE} ${XSPE_ISEL_CORE}
+add_test(NAME isel_egfull COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_egfull.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_ISEL_CORE}
     ${CMAKE_CURRENT_LIST_DIR}/egfull.lisp)
 set_tests_properties(isel_egfull PROPERTIES
     PASS_REGULAR_EXPRESSION "e-graph: the store holds 65536 merges of a round at most \\(\\+EG-TODO\\+, egcore.lisp\\)")
@@ -316,9 +316,9 @@ xspe_eval_test(isel_x86alltiles ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/x8
 # X86-COST's kept answers against those computed now, the tables, the model, the forms and the tiles changed
 xspe_eval_test(isel_x86costanswers ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/x86costanswers.lisp)
 # PAIR-SEARCH through a search cache of its own: searched once, read back, nothing kept when OFF, plans that
-# do not read back refused
+# do not read back refused; each run searches, with no run cache (-DRUN_CACHE=OFF)
 add_test(NAME isel_searchcache
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_searchcache.rsp "-DINPUT=${XSPE_CORE};${XSPE_ISEL_CORE};${CMAKE_CURRENT_LIST_DIR}/searchcache.lisp"
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_searchcache.rsp "-DINPUT=${XSPE_CORE};${XSPE_ISEL_CORE};${CMAKE_CURRENT_LIST_DIR}/searchcache.lisp"
         -DTEST=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/searchcache
         -P ${CMAKE_CURRENT_LIST_DIR}/searchcache.cmake)
 # X86-TILE-OF by a table per tile list against the search of the lists, a list made again
@@ -568,12 +568,12 @@ set(ussespv_lisp ${XSPE_CORE} ${XSPE_USSE} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSP
 xspe_eval_test(isel_ussespv ${ussespv_lisp} ${CMAKE_CURRENT_LIST_DIR}/ussespv.lisp)
 xspe_lower_test(ussespv ${ussespv_lisp} ${CMAKE_CURRENT_LIST_DIR}/usselow.lisp)
 add_test(NAME isel_ussespv_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_ussespv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_ussespv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
         "-DINPUT=${ussespv_lisp};${CMAKE_CURRENT_LIST_DIR}/usselow.lisp;${CMAKE_CURRENT_LIST_DIR}/usseval.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/usseval -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME isel_ussespv_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_ussespv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_ussespv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${ussespv_lisp};${CMAKE_CURRENT_LIST_DIR}/ussegpu.lisp" -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpurun.c
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ussegpu -P ${CMAKE_CURRENT_LIST_DIR}/rsxgpu.cmake)
@@ -591,12 +591,12 @@ xspe_eval_test(isel_picaspv ${picaspv_lisp} ${CMAKE_CURRENT_LIST_DIR}/picaspv.li
 # modules valid (spirv-val); and on the device against the interpreter (pvtgpu.lisp, the RSX's runner)
 xspe_lower_test(picaspvt ${picaspv_lisp} ${CMAKE_CURRENT_LIST_DIR}/pvtlow.lisp)
 add_test(NAME isel_picaspvt_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_picaspvt_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_picaspvt_val.rsp -DVAL=${XSPE_SPIRV_VAL}
         "-DINPUT=${picaspv_lisp};${CMAKE_CURRENT_LIST_DIR}/pvtgpu.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/pvtval -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME isel_picaspvt_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_picaspvt_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_picaspvt_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${picaspv_lisp};${CMAKE_CURRENT_LIST_DIR}/pvtgpu.lisp" -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpurun.c
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/pvtgpu -P ${CMAKE_CURRENT_LIST_DIR}/rsxgpu.cmake)
@@ -717,12 +717,12 @@ xspe_eval_test(isel_spvxl_modes ${sm53spv_lisp} ${CMAKE_CURRENT_LIST_DIR}/spvxlm
 # device against the interpreter, bit for bit (sm53gpu.lisp, the RSX's runner)
 xspe_lower_test(sm53spv ${sm53spv_lisp} ${CMAKE_CURRENT_LIST_DIR}/sm53xl.lisp ${CMAKE_CURRENT_LIST_DIR}/sm53low.lisp)
 add_test(NAME isel_sm53spv_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm53spv_val.rsp -DVAL=${XSPE_SPIRV_VAL} -DSPV_ENV=vulkan1.2
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm53spv_val.rsp -DVAL=${XSPE_SPIRV_VAL} -DSPV_ENV=vulkan1.2
         "-DINPUT=${sm53spv_lisp};${CMAKE_CURRENT_LIST_DIR}/sm53xl.lisp;${CMAKE_CURRENT_LIST_DIR}/sm53gpu.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm53val -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME isel_sm53spv_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm53spv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm53spv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${sm53spv_lisp};${CMAKE_CURRENT_LIST_DIR}/sm53xl.lisp;${CMAKE_CURRENT_LIST_DIR}/sm53gpu.lisp"
             -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpurun.c -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm53gpu
@@ -757,7 +757,7 @@ if(TARGET dxilval)
     endif()
 endif()
 add_test(NAME isel_sm53dxil_xl
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm53dxil_xl.rsp
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm53dxil_xl.rsp
         -DDXC=${XSPE_DXC} -DDXILVAL=${sm53dxil_dxilval_target} -DDXIL_DLL=${sm53dxil_dxil_dll}
         "-DINPUT=${sm53dxil_lisp};${CMAKE_CURRENT_LIST_DIR}/sm53dxilxl.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm53dxilxl
@@ -784,7 +784,7 @@ set_tests_properties(isel_sm53rdna_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:
 # what a kit with the ROCm host does, lowered whole with the hsa resolute (sm53rxkit.lisp, rocmkit.cmake): the
 # translator, the code object writer and the dispatch in C, each program against the interpreter (lowered too)
 add_test(NAME rdna_kit_gpu
-    COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_kit_gpu.rsp
+    COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_kit_gpu.rsp
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DPREFIX=${XSPE_PREFIX}
         "-DINPUT=${sm53rx_lisp};${PROJECT_SOURCE_DIR}/src/isa/rdna/host.lisp;${CMAKE_CURRENT_LIST_DIR}/sm53rxkit.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_kit_gpu -P ${CMAKE_CURRENT_LIST_DIR}/rocmkit.cmake)
@@ -793,7 +793,7 @@ set_tests_properties(rdna_kit_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RU
 # test (`ninja rocm_bench`; -DXSPE_ROCM_BENCH_ARGS="-DINVOCATIONS=...;-DLENGTH=...;-DITERS=...;-DROUNDS=...;-DPASSES=..."),
 # as a time decides nothing here; isel_sm53rdna_bench runs it small, so the bench keeps working and every
 # timed run keeps agreeing with the interpreter
-set(xspe_rocm_bench_args -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil>
+set(xspe_rocm_bench_args -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil> "${xspe_test_caches}"
     -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/hsarun.c)
 set(xspe_rocm_bench_input "${sm53rx_lisp};${CMAKE_CURRENT_LIST_DIR}/sm53xl.lisp;${CMAKE_CURRENT_LIST_DIR}/sm53bench.lisp")
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
@@ -836,14 +836,14 @@ xspe_eval_test(isel_sm86spv_f64 ${sm86spv_lisp} ${CMAKE_CURRENT_LIST_DIR}/sm86sp
 xspe_ctil_opts(TESTS isel_sm86spv_f64 OPTS --workers ${XSPE_CTIL_WORKERS})
 set_tests_properties(isel_sm86spv_f64 PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 add_test(NAME isel_sm86spv_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm86spv_val.rsp -DVAL=${XSPE_SPIRV_VAL} -DSPV_ENV=vulkan1.2
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm86spv_val.rsp -DVAL=${XSPE_SPIRV_VAL} -DSPV_ENV=vulkan1.2
         "-DINPUT=${sm86spv_lisp};${CMAKE_CURRENT_LIST_DIR}/sm86xl.lisp;${CMAKE_CURRENT_LIST_DIR}/sm86gpu.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm86val -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 xspe_ctil_opts(TESTS isel_sm86spv_val OPTS --workers ${XSPE_CTIL_WORKERS})
 set_tests_properties(isel_sm86spv_val PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME isel_sm86spv_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm86spv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm86spv_gpu.rsp ${XSPE_VK_PINNED_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${sm86spv_lisp};${CMAKE_CURRENT_LIST_DIR}/sm86xl.lisp;${CMAKE_CURRENT_LIST_DIR}/sm86gpu.lisp"
             -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpurun.c -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm86gpu
@@ -855,7 +855,7 @@ endif()
 # combined modifiers, bindless handle tracking, and runtime refusals, validated through spirv-val
 set(sm86spv_core_lisp ${sm86spv_lisp} ${XSPE_ISEL_SM86SPV})
 add_test(NAME isel_sm86spv_core_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm86spv_core_val.rsp -DVAL=${XSPE_SPIRV_VAL} -DSPV_ENV=vulkan1.2
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_sm86spv_core_val.rsp -DVAL=${XSPE_SPIRV_VAL} -DSPV_ENV=vulkan1.2
         "-DINPUT=${sm86spv_core_lisp};${CMAKE_CURRENT_LIST_DIR}/sm86spvcore.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm86coreval -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 xspe_ctil_opts(TESTS isel_sm86spv_core_val OPTS --workers ${XSPE_CTIL_WORKERS})
@@ -869,16 +869,17 @@ xspe_eval_test(isel_pairsearch ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_
 xspe_ctil_opts(TESTS isel_pairsearch OPTS --workers 1)
 # the same limit in 4 workers: the search stops, and the error names the work, an instruction and the limit
 add_test(NAME isel_pairsearchw
-    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_pairsearchw.rsp --eval ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_pairsearchw.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
         ${XSPE_ISEL_SPUX86} ${CMAKE_CURRENT_LIST_DIR}/pairsearch.lisp)
 set_tests_properties(isel_pairsearchw PROPERTIES
     PASS_REGULAR_EXPRESSION "the spu plan search: [a-z0-9]+, in one of 4 workers, failed: [^\n]*search ran past its limit of 0 s"
     FAIL_REGULAR_EXPRESSION "not reached")
 xspe_ctil_opts(TESTS isel_pairsearchw OPTS --workers 4)
 # SPU-X86-TILINGS-OF through a search cache of its own: an instruction list asked twice in one evaluation is
-# searched once, and the next evaluation on the same inputs searches none (tests/isel/spucache.cmake)
+# searched once, and the next evaluation on the same inputs searches none (tests/isel/spucache.cmake); each run
+# evaluates, with no run cache (-DRUN_CACHE=OFF)
 add_test(NAME isel_spucache
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spucache.rsp
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DRUN_CACHE=OFF -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spucache.rsp
         "-DINPUT=${XSPE_CORE};${XSPE_SPU};${XSPE_X86};${XSPE_ISEL_CORE};${XSPE_ISEL_X86};${XSPE_ISEL_SPUX86};${CMAKE_CURRENT_LIST_DIR}/spucache.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spucache -P ${CMAKE_CURRENT_LIST_DIR}/spucache.cmake)
 # the MCA price of a plan holding a subplan many times (x86.lisp, X86-PLAN-COST): the tree's, had walking the
@@ -985,7 +986,7 @@ if(TARGET dxilval)
     endif()
 endif()
 add_test(NAME isel_spvdxil_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spvdxil_val.rsp -DDXC=${XSPE_DXC_ISEL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spvdxil_val.rsp -DDXC=${XSPE_DXC_ISEL}
         -DDXILVAL=${isel_dxilval_target} -DDXIL_DLL=${isel_dxil_dll}
         "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${XSPE_ISEL_SPVDXIL};${CMAKE_CURRENT_LIST_DIR}/spvdxil.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spvdxil
@@ -1001,7 +1002,7 @@ xspe_eval_test(isel_dxilrdna ${xspe_dxilrdna_lisp} ${CMAKE_CURRENT_LIST_DIR}/dxi
 # the same kernels read back by llvm-mc (gfx1030): another assembler's text, not our decoder's
 find_program(XSPE_LLVM_MC NAMES llvm-mc llvm-mc19)
 add_test(NAME isel_dxilrdna_llvm
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_dxilrdna_llvm.rsp -DLLVM_MC=${XSPE_LLVM_MC} -DMCPU=gfx1030
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_dxilrdna_llvm.rsp -DLLVM_MC=${XSPE_LLVM_MC} -DMCPU=gfx1030
         "-DINPUT=${xspe_dxilrdna_lisp};${CMAKE_CURRENT_LIST_DIR}/dxilrdnallvm.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_dxilrdna_llvm ${xspe_golden_args}
         -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/isel_dxilrdna_llvm.out
@@ -1039,7 +1040,7 @@ target_compile_definitions(dx12rdna_dev PRIVATE CTIL_PREFIX=${XSPE_PREFIX} CTIL_
 target_compile_options(dx12rdna_dev PRIVATE -w)
 target_link_libraries(dx12rdna_dev PRIVATE m pthread)
 add_test(NAME isel_dxilspv_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_dxilspv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_dxilspv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
         "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${XSPE_ISEL_SPVDXIL};${XSPE_ISEL_DXILSPV};${CMAKE_CURRENT_LIST_DIR}/dxilspv.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/dxilspv
         -DEXPECTED=${XSPE_GOLDEN_DIR}/isel_dxilspv_val.spv
@@ -1068,7 +1069,7 @@ xspe_eval_test(vkdx12_trace ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} $
     ${XSPE_PRESENT_DX12} ${XSPE_ISEL_VKDX12} ${CMAKE_CURRENT_LIST_DIR}/vkdx12.lisp)
 if(WIN32)
     add_test(NAME vk_to_dx12_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_to_dx12_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_to_dx12_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${XSPE_ISEL_SPVDXIL};${XSPE_PRESENT_DX12};${XSPE_ISEL_VKDX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/vk_to_dx12_gpu.out
@@ -1081,7 +1082,7 @@ xspe_eval_test(dx12vk_trace ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} $
     ${XSPE_PRESENT_VK} ${XSPE_ISEL_DX12VK} ${CMAKE_CURRENT_LIST_DIR}/dx12vk.lisp)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME dx12_to_vk_gpu
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_to_vk_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_to_vk_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${XSPE_ISEL_SPVDXIL};${XSPE_ISEL_DXILSPV};${XSPE_PRESENT_VK};${XSPE_ISEL_DX12VK};${CMAKE_CURRENT_LIST_DIR}/dx12vkgpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/dx12_to_vk_gpu.out
@@ -1112,7 +1113,7 @@ if(TARGET dxbcval)
     endif()
 endif()
 add_test(NAME isel_spvdxbc_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spvdxbc_val.rsp -DFXC=${XSPE_FXC}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spvdxbc_val.rsp -DFXC=${XSPE_FXC}
         -DDXBCVAL=${isel_dxbcval_target} -DDXBC_DLL=${isel_dxbc_dll}
         "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXBC};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXBC};${XSPE_ISEL_SPVDXBC};${CMAKE_CURRENT_LIST_DIR}/spvdxbc.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spvdxbc
@@ -1120,7 +1121,7 @@ add_test(NAME isel_spvdxbc_val
         -DACCEPT=${XSPE_ACCEPT} -P ${CMAKE_CURRENT_LIST_DIR}/spvdxbcval.cmake)
 set_tests_properties(isel_spvdxbc_val PROPERTIES LABELS golden)
 add_test(NAME isel_dxbcspv_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_dxbcspv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_dxbcspv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
         "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXBC};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXBC};${XSPE_ISEL_DXBCSPV};${CMAKE_CURRENT_LIST_DIR}/dxbcspv.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/dxbcspv
         -DEXPECTED=${XSPE_GOLDEN_DIR}/isel_dxbcspv_val.spv

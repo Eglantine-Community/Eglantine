@@ -6,10 +6,11 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY ${OUT})
 file(WRITE ${OUT}/set-outdir.lisp "(setf (symbol-value (quote isa.air::*air-math-out-dir*)) \"${OUT}\")\n")
 
-execute_process(COMMAND ${CTIL} --eval ${LISP} ${OUT}/set-outdir.lisp ${GEN}
+execute_process(COMMAND ${CTIL} --eval ${ctil_cache_args} ${LISP} ${OUT}/set-outdir.lisp ${GEN}
     OUTPUT_VARIABLE gen_out ERROR_VARIABLE gen_err RESULT_VARIABLE gen_rc)
 if(NOT gen_rc EQUAL 0)
     message(FATAL_ERROR "air math_strict gen failed (${gen_rc}): ${gen_err}\n${gen_out}")

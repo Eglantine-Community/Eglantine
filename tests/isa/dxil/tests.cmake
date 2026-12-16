@@ -18,7 +18,7 @@ if(WIN32)
 endif()
 
 add_test(NAME dxil_emit_val
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/dxil_emit_val.rsp -DDXC=${XSPE_DXC}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/dxil_emit_val.rsp -DDXC=${XSPE_DXC}
         -DDXILVAL=${dxil_val_target} -DDXIL_DLL=${dxil_dll_path}
         "-DINPUT=${XSPE_CORE};${XSPE_DXIL};${dxil_dir}/emit.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/dxil

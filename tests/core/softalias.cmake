@@ -8,6 +8,7 @@ set(soft_cc ${CC} -DCTIL_FORCE_SOFT_ALIAS=1)
 function(run_soft name input expected)
     execute_process(COMMAND ${CMAKE_COMMAND}
             -DCTIL=${CTIL} -DCTIL_OPTS=${CTIL_OPTS} -DPREFIX=${PREFIX} "-DCC=${soft_cc}"
+            -DRUN_CACHE=${RUN_CACHE} -DRUN_CACHE_MAX=${RUN_CACHE_MAX} "-DCC_LAUNCHER=${CC_LAUNCHER}"
             -DRT=${RT} -DOUT=${OUT}
             "-DINPUT=${input}" -DNAME=${name}
             -DEXPECTED=${expected} -P ${LOWCMP}

@@ -22,11 +22,11 @@ else()
 endif()
 if(XSPE_VULKAN_INCLUDE)
     add_test(NAME vk_layout
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_layout.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_layout.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} "-DINPUT=${XSPE_CORE};${XSPE_VK};${vk_dir}/layout.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vklayout -P ${vk_dir}/layout.cmake)
     add_test(NAME vk_layout_check
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_layout_check.rsp ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_layout_check.rsp ${XSPE_CC_ARG}
             -DVKINC=${XSPE_VULKAN_INCLUDE} "-DINPUT=${XSPE_CORE};${XSPE_VK};${vk_dir}/layout.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vklayoutchk -P ${vk_dir}/layoutchk.cmake)
 endif()
@@ -54,7 +54,7 @@ if(XSPE_VULKAN_INCLUDE)
     # the emitter lowered to C, against a trace resolute built from vulkan.h:
     # the calls it makes against tests/golden/vk_trace.out (and, under
     # XSPE_ECL_ORACLE, against the reference trace ECL prints)
-    set(trace_args -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}"
+    set(trace_args -DCTIL=$<TARGET_FILE:ctil> "${xspe_test_caches}" -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}"
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE}
         -DTRACEC=${vk_dir}/tracec.lisp -DEMIT=${vk_dir}/emit.lisp)
     set(trace_lisp ${XSPE_CORE} ${XSPE_VK} ${vk_dir}/state.lisp)
@@ -82,7 +82,7 @@ endif()
 # in vklimits.h, a device meets the spec, the spec's values (ctil only)
 function(vk_limits_test name part)
     add_test(NAME ${name}
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DGEN=${XSPE_GEN_DIR} -DT=${vk_dir}
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vklimits "-DLISP=${XSPE_CORE};${XSPE_VK}" -DPART=${part}
             -DSPEC=${PROJECT_SOURCE_DIR}/src/isa/vk/gen/limits.lisp -DAPI=1.3
@@ -98,7 +98,7 @@ endif()
 
 find_program(XSPE_VK_BANS_VAL spirv-val)
 add_test(NAME vk_bans
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_bans.rsp -DSRC=${PROJECT_SOURCE_DIR}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_bans.rsp -DSRC=${PROJECT_SOURCE_DIR}
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vkbans
         "-DLISP=${XSPE_CORE};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV}"
         -DSPEC=${PROJECT_SOURCE_DIR}/src/isa/vk/gen/limits.lisp -DAPI=1.3 -DPREFIX=${XSPE_PREFIX}

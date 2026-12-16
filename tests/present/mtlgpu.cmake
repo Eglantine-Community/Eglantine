@@ -7,19 +7,20 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
 file(MAKE_DIRECTORY "${OUT}")
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
 xspe_write_rsp("${OUT}/mtl_gpu.rsp" ${INPUT})
 
-execute_process(COMMAND ${CTIL} --emit "${OUT}/mtl_gpu.c" -R unix,metal ${ctil_prefix} "@${OUT}/mtl_gpu.rsp"
+execute_process(COMMAND ${CTIL} --emit "${OUT}/mtl_gpu.c" ${ctil_cache_args} -R unix,metal ${ctil_prefix} "@${OUT}/mtl_gpu.rsp"
     ERROR_VARIABLE err RESULT_VARIABLE rc)
 file(REMOVE "${OUT}/mtl_gpu.rsp")
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed (${rc}): ${err}")
 endif()
 
-execute_process(COMMAND ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror
+execute_process(COMMAND ${CC_LAUNCHER} ${CC} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror
         -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable
         ${cc_prefix} -c ${OUT}/mtl_gpu.c
         -I${RT}/common -I${RT}/unix -I${RT}/metal -I${OUT}
@@ -31,7 +32,7 @@ endif()
 
 foreach(src unix.c media.c)
     get_filename_component(stem ${src} NAME_WE)
-    execute_process(COMMAND ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
+    execute_process(COMMAND ${CC_LAUNCHER} ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
             -c ${RT}/unix/${src} -I${RT}/common -I${RT}/unix -I${RT}/metal -I${OUT}
             -o ${OUT}/${stem}.o
         ERROR_VARIABLE err RESULT_VARIABLE rc)
@@ -40,7 +41,7 @@ foreach(src unix.c media.c)
     endif()
 endforeach()
 
-execute_process(COMMAND ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
+execute_process(COMMAND ${CC_LAUNCHER} ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
         -c ${RT}/metal/guest.c -I${RT}/common -I${RT}/unix -I${RT}/vulkan -I${RT}/metal -I${OUT}
         -o ${OUT}/guest.o
     ERROR_VARIABLE err RESULT_VARIABLE rc)
@@ -50,7 +51,7 @@ endif()
 
 foreach(src metal.m present.m)
     get_filename_component(stem ${src} NAME_WE)
-    execute_process(COMMAND ${CC} -x objective-c -fno-objc-arc -O2 -Wall -Wextra -Werror ${cc_prefix}
+    execute_process(COMMAND ${CC_LAUNCHER} ${CC} -x objective-c -fno-objc-arc -O2 -Wall -Wextra -Werror ${cc_prefix}
             -c ${RT}/metal/${src} -I${RT}/common -I${RT}/metal -I${OUT}
             -o ${OUT}/${stem}.o
         ERROR_VARIABLE err RESULT_VARIABLE rc)

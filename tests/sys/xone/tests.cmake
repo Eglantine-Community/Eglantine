@@ -11,7 +11,7 @@ if(XSPE_MACHINE STREQUAL "xone")
     set(xone_hookdecl_in ${XSPE_LISP})
     list(FILTER xone_hookdecl_in EXCLUDE REGEX "/src/rec/|/src/isel/(recplans|synth|stoke|search|egraph)")
     add_test(NAME xone_hookdecl
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/xone_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/xone_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
             -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py
             "-DDIR=${PROJECT_SOURCE_DIR}/src/sys/xsx/hle;${PROJECT_SOURCE_DIR}/src/sys/xsx/gen"
             "-DINPUT=${xone_hookdecl_in};${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.lisp"

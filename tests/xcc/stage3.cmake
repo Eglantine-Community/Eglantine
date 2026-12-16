@@ -10,8 +10,9 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CTIL} --emit ${OUT}/stage2.c --prefix kit ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/stage2.c ${ctil_cache_args} --prefix kit ${INPUT}
     RESULT_VARIABLE rc2 OUTPUT_VARIABLE out2 ERROR_VARIABLE err2 TIMEOUT 600)
 if(NOT rc2 EQUAL 0)
     message(FATAL_ERROR "ctil (the C compiler's) ended with ${rc2}:\n${out2}${err2}")

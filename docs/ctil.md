@@ -262,7 +262,8 @@ besides: a setting (`--set`), a file that it opens, loads or probes.
 
 The build passes `XSPE_CTIL_CACHE` and `XSPE_CTIL_CACHE_MAX`
 (`cmake/ctilcache.cmake`) to the runs that cost the most: the machine's C
-(`kit.c`) and the plans and tables of `cmake/isplans.cmake`.
+(`kit.c`) and the plans and tables of `cmake/isplans.cmake`; and to every
+test that runs ctil ([tests.md](tests.md#the-run-cache-and-ccache)).
 
 * empty (the default): `<build>/ctil-cache`, so each tree
   keeps its own: a branch switched back, a change taken back;
@@ -275,7 +276,8 @@ The build passes `XSPE_CTIL_CACHE` and `XSPE_CTIL_CACHE_MAX`
 tests the cache against runs without one, and `kit_runcache` emits the
 build's `kit.c` again without it and compares the bytes.
 
-The C that ctil emits is compiled through ccache when it is installed
+The C that ctil emits is compiled through ccache when it is installed, in the
+build and in the tests
 (`XSPE_CCACHE`, `cmake/ccache.cmake`: empty for that, `ON` to require it,
 `OFF` for none; a `CMAKE_C_COMPILER_LAUNCHER` that is set stays). ccache's
 base directory is the build tree, and `kit.c`'s compile names no path outside

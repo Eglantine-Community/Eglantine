@@ -8,29 +8,26 @@ cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
+execute_process(COMMAND ${CC_LAUNCHER} ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
         ${host_inc} -I${RT}/d3dkmt -c ${RT}/d3dkmt/d3dkmt.c -o ${OUT}/d3dkmt_standalone.o
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "compiling standalone d3dkmt.c failed (${rc}): ${err}${out}")
 endif()
-execute_process(COMMAND ${CTIL} --emit ${OUT}/d3dkmt_probe.c ${ctil_prefix} -R ${host_res},d3dkmt,d3dkmt_nv ${INPUT}
+execute_process(COMMAND ${CTIL} --emit ${OUT}/d3dkmt_probe.c ${ctil_cache_args} ${ctil_prefix} -R ${host_res},d3dkmt,d3dkmt_nv ${INPUT}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --emit failed (${rc}): ${err}${out}")
 endif()
-execute_process(COMMAND ${CC} -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix}
-        ${host_inc} -I${RT}/d3dkmt -I${RT}/d3dkmt_nv -I${RT}/window
-        ${RT}/d3dkmt/d3dkmt.c ${RT}/d3dkmt_nv/d3dkmt_nv.c ${host_src}
-        -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable
-        ${OUT}/d3dkmt_probe.c
-        ${host_libs} -o ${OUT}/d3dkmt_probe${host_exe}
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "compiling d3dkmt_probe failed (${rc}): ${err}${out}")
-endif()
+xspe_cc_build(${OUT}/d3dkmt_probe${host_exe}
+    FLAGS -std=c99 -O2 -Wall -Wextra -Werror ${cc_prefix} ${host_inc} -I${RT}/d3dkmt -I${RT}/d3dkmt_nv
+        -I${RT}/window -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter -Wno-unused-function
+        -Wno-unused-but-set-variable
+    SOURCES ${RT}/d3dkmt/d3dkmt.c ${RT}/d3dkmt_nv/d3dkmt_nv.c ${host_src} ${OUT}/d3dkmt_probe.c
+    LINK ${host_libs})
 execute_process(COMMAND ${OUT}/d3dkmt_probe${host_exe} OUTPUT_VARIABLE run_out ERROR_VARIABLE run_err RESULT_VARIABLE rc)
 message(STATUS "${run_out}${run_err}")
 if(NOT rc EQUAL 0 OR "${run_out}" MATCHES "d3dkmt_nv: FAIL")

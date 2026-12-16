@@ -87,7 +87,7 @@ if(XSPE_REGEN AND XSPE_MESA_DIR)
     # gen/ against a fresh run of its generator: i915_<part>_regen (tools/isagen/sources.cmake)
     # kmd.lisp's structs, numbers and constants against Mesa's i915_drm.h and drm.h, on this host's OS
     add_test(NAME i915_kmd_layout
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/i915_kmd_layout.rsp ${XSPE_CC_ARG} -DDRMINC=${XSPE_MESA_DIR}/include/drm-uapi
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/i915_kmd_layout.rsp ${XSPE_CC_ARG} -DDRMINC=${XSPE_MESA_DIR}/include/drm-uapi
             "-DINPUT=${XSPE_CORE};${XSPE_I915_CFL};${i915_t}/kmdlayout.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/i915_kmd_layout -P ${i915_t}/kmdlayout.cmake)
     # every command's, struct's and register's length, header, MMIO offset and top-level field bits against
@@ -105,7 +105,7 @@ if(XSPE_REGEN AND XSPE_MESA_DIR)
             string(TOUPPER ${m} M)
             string(REPLACE ";" "," xml "${i915_xml_${m}}")
             add_test(NAME i915_pack_${m}
-                COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/i915_pack_${m}.rsp ${XSPE_CC_ARG} -DPYTHON=${XSPE_PYTHON3}
+                COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/i915_pack_${m}.rsp ${XSPE_CC_ARG} -DPYTHON=${XSPE_PYTHON3}
                     -DMESA=${XSPE_MESA_DIR} -DXML=${xml} ${i915_endian_arg}
                     "-DINPUT=${XSPE_CORE};${XSPE_I915_${M}};${i915_t}/packjudge.lisp"
                     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/i915_pack_${m} -P ${i915_t}/packjudge.cmake)

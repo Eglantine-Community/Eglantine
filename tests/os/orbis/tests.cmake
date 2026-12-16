@@ -14,7 +14,7 @@ if(XSPE_MACHINE STREQUAL "ps4" OR XSPE_MACHINE STREQUAL "ps5")
     set(orbis_hookdecl_in ${XSPE_LISP})
     list(FILTER orbis_hookdecl_in EXCLUDE REGEX "/src/rec/|/src/isel/(recplans|synth|stoke|search|egraph)")
     add_test(NAME orbis_hookdecl
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/orbis_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/orbis_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
             -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py "-DDIR=${orbis_hle_dirs}"
             "-DINPUT=${orbis_hookdecl_in};${CMAKE_CURRENT_LIST_DIR}/hookdecl.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${CMAKE_CURRENT_LIST_DIR}/hookdecl.cmake)

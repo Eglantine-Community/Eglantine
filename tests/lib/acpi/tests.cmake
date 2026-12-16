@@ -28,7 +28,7 @@ endif()
 # machine that names them (runopt.lisp): --help, the header options, a merged dump, refusals
 if(TARGET acpiasm AND XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME acpi_options
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/acpi_options.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/acpi_options.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_ACPI};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_RUN};${CMAKE_CURRENT_LIST_DIR}/runopt.lisp"
             -DASM=$<TARGET_FILE:acpiasm> -DSRC=${CMAKE_CURRENT_LIST_DIR}

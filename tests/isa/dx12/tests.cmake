@@ -31,12 +31,12 @@ else()
 endif()
 if(XSPE_DX12_INCLUDE)
     add_test(NAME dx12_layout
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_layout.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_layout.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DDXINC=${XSPE_DX12_INCLUDE} "-DINPUT=${XSPE_CORE};${XSPE_BUILD_LISP};${XSPE_DX12_FL12_0};${dx12_dir}/layout.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/dx12layout -P ${dx12_dir}/layout.cmake)
 endif()
 add_test(NAME dx12_wchar_layout
-    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_wchar_layout.rsp "-DCORE=${XSPE_CORE}" "-DLISP=${XSPE_DX12_FL12_0}"
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_wchar_layout.rsp "-DCORE=${XSPE_CORE}" "-DLISP=${XSPE_DX12_FL12_0}"
         -DWCHAR=${dx12_dir}/wchar.lisp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/dx12wchar
         -P ${dx12_dir}/wchar.cmake)
 
@@ -61,7 +61,7 @@ xspe_eval_test(dx12_emit_sem ${XSPE_CORE} ${XSPE_DX12_FL12_0} ${dx12_dir}/emitse
 # compiled C trace of the DX12 emitter through ctil --emit
 add_test(NAME dx12_trace
     COMMAND ${CMAKE_COMMAND}
-        -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_trace.rsp
+        -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_trace.rsp
         ${XSPE_CC_ARG}
         -DPREFIX=${XSPE_PREFIX}
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute

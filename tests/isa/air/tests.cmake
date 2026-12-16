@@ -20,7 +20,7 @@ if(APPLE)
     find_program(XSPE_METAL_READOBJ metal-readobj)
     find_program(XSPE_LLVM_DIS llvm-dis HINTS /opt/homebrew/opt/llvm/bin)
     add_test(NAME air_val
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/air_val.rsp ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/air_val.rsp ${XSPE_CC_ARG}
             "-DLISP=${XSPE_CORE};${XSPE_AIR}" -DEMIT=${air_dir}/emit.lisp
             -DTESTSRC=${air_dir}/val_test.m -DOUT=${CMAKE_CURRENT_BINARY_DIR}/airval
             -DREADOBJ=${XSPE_METAL_READOBJ} -DLLVMDIS=${XSPE_LLVM_DIS}
@@ -28,7 +28,7 @@ if(APPLE)
     set_tests_properties(air_val PROPERTIES RUN_SERIAL TRUE)
 
     add_test(NAME air_math_strict
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/air_math_strict.rsp ${XSPE_CC_ARG}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/air_math_strict.rsp ${XSPE_CC_ARG}
             "-DLISP=${XSPE_CORE};${XSPE_AIR}" -DGEN=${air_dir}/math_strict.lisp
             -DTESTSRC=${air_dir}/math_strict.m -DOUT=${CMAKE_CURRENT_BINARY_DIR}/airmath
             -P ${air_dir}/math_strict.cmake)

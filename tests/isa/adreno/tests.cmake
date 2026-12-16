@@ -206,7 +206,7 @@ if(XSPE_REGEN AND XSPE_MESA_DIR)
     endforeach()
     # kmd.lisp's structs and numbers against Mesa's msm_drm.h and its copy of KGSL's msm_kgsl.h
     add_test(NAME adreno_kmd_layout
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/adreno_kmd_layout.rsp ${XSPE_CC_ARG} -DDRMINC=${XSPE_MESA_DIR}/include/drm-uapi
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/adreno_kmd_layout.rsp ${XSPE_CC_ARG} -DDRMINC=${XSPE_MESA_DIR}/include/drm-uapi
             -DKGSLINC=${XSPE_MESA_DIR}/src/freedreno/vulkan "-DINPUT=${XSPE_CORE};${XSPE_ADRENO_A610};${adreno_t}/kmdlayout.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/adreno_kmd_layout -P ${adreno_t}/kmdlayout.cmake)
     add_executable(adreno_mkrd ${adreno_t}/mkrd.c)
@@ -239,7 +239,7 @@ if(XSPE_REGEN AND XSPE_MESA_DIR)
             # isel's search's stream decoded by cffdump, judged as the reference decodes are
             set(plan ${CMAKE_CURRENT_BINARY_DIR}/adreno_plan_${m}.lisp)
             add_test(NAME adreno_plan_stream_${m}
-                COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/adreno_plan_stream_${m}.rsp
+                COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/adreno_plan_stream_${m}.rsp
                     "-DINPUT=${XSPE_CORE};${XSPE_ADRENO_${M}};${XSPE_ISEL_CORE};${XSPE_ISEL_ADRENO};${adreno_t}/planstream.lisp"
                     -DMKRD=$<TARGET_FILE:adreno_mkrd> -DCFFDUMP=${XSPE_MESA_CFFDUMP} -DMESALOG=$<TARGET_FILE:adreno_mesalog>
                     -DOUT=${plan} -P ${adreno_t}/plan.cmake)
@@ -251,7 +251,7 @@ if(XSPE_REGEN AND XSPE_MESA_DIR)
         if(XSPE_MESA_IR3_DISASM)
             set(words ${CMAKE_CURRENT_BINARY_DIR}/adreno_disasm_${m}.lisp)
             add_test(NAME adreno_disasm_words_${m}
-                COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/adreno_disasm_words_${m}.rsp
+                COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/adreno_disasm_words_${m}.rsp
                     "-DINPUT=${XSPE_CORE};${XSPE_ADRENO_${M}};${adreno_t}/words.lisp" -DDISASM=${XSPE_MESA_IR3_DISASM}
                     -DCHIP=${adreno_chip_${m}} -DOUT=${words} -P ${adreno_t}/disasm.cmake)
             set_tests_properties(adreno_disasm_words_${m} PROPERTIES FIXTURES_SETUP adreno_disasm_${m})
