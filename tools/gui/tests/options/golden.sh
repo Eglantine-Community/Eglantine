@@ -5,7 +5,7 @@
 # configured as the GUI configures it, values removed (they are the host's: found
 # programs, vulkaninfo, the memory XSPE_CTIL_WORKERS is computed from), and
 # CMAKE_INSTALL_PREFIX left out (CMake's own, from project(); the GUI installs nothing).
-# Run from tools/gui with cmake (3.31.12 made the committed ones) on the PATH:
+# Run from tools/gui with cmake (4.3.4 made the committed ones) on the PATH:
 #   sh tests/options/golden.sh [machine...]      (default: nx ps3 n64)
 # It only configures (cmake -G Ninja, no build): a few seconds each.
 set -e
