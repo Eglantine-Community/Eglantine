@@ -134,6 +134,10 @@ void xp_close(XpView *v)
 
 Canvas *xp_canvas(XpView *v) { return &v->cv; }
 int xp_begin(XpView *v) { return (void)v, 0; }
+double xp_render_scale(XpView *v, double rs) { return (void)v, (void)rs, 1; } /* the VGA's 320x200 */
+XpJob *xp_job(void (*fn)(void *), void *arg) { return fn(arg), NULL; } /* no threads in DJGPP's C library */
+const uint32_t *xp_mark(XpView *v, int *w, int *h) { return (void)v, *w = *h = 0, NULL; }
+int xp_job_done(XpJob *j) { return (void)j, 1; }
 Rect xp_safe_area(XpView *v) { return (void)v, (Rect){0, 0, W, H}; }
 double xp_scale(XpView *v, double override_scale) { return (void)v, override_scale > 0 ? override_scale : 1; }
 
@@ -145,7 +149,7 @@ void xp_colours(XpView *v, const uint32_t *col, int n)
 		dac();
 }
 
-void xp_present(XpView *v)
+void xp_present(XpView *v, Rect r)
 {
 	if (!v->screen)
 		return;
@@ -153,11 +157,15 @@ void xp_present(XpView *v)
 		v->lut = pal_lut();
 		dac();
 	}
+	/* the rows of R: the others are on the VGA already */
+	int y0 = r.y < 0 ? 0 : r.y, y1 = r.y + r.h > H ? H : r.y + r.h;
+	if (y1 <= y0)
+		return;
 	const uint32_t *s = v->cv.px;
-	for (int i = 0; i < W * H; i++)
+	for (int i = y0 * W; i < y1 * W; i++)
 		v->vram[i] = v->lut[PAL_CELL(s[i])];
 	mouse_show(v, 0);
-	dosmemput(v->vram, sizeof v->vram, 0xa0000ul);
+	dosmemput(v->vram + y0 * W, (size_t)(y1 - y0) * W, 0xa0000ul + (unsigned long)y0 * W);
 	mouse_show(v, 1);
 }
 

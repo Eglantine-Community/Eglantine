@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   sync.c: source-tree clone and fast-forward update via libgit2 (sync.h). */
+   sync.c: source-tree clone of one branch and its update via libgit2 (sync.h). */
 #include "port.h"
 #include "sync.h"
 
@@ -216,6 +216,44 @@ static int worktree_has_tracked_changes(git_repository *repo)
 
 int xspe_sync_supported(void) { return 1; }
 
+int xspe_sync_branch_ok(const char *name)
+{
+	char ref[300];
+	int ok = 0;
+	if (!name || !name[0] || strlen(name) > 200)
+		return 0;
+	snprintf(ref, sizeof ref, "refs/heads/%s", name);
+	if (git_reference_name_is_valid(&ok, ref) < 0)
+		return 0;
+	return ok;
+}
+
+static int branch_refused(const char *branch, SyncStatus *st)
+{
+	if (xspe_sync_branch_ok(branch))
+		return 0;
+	if (st) {
+		st->code = SYNC_ERR;
+		snprintf(st->msg, sizeof st->msg, "'%.200s' is not a branch's name", branch);
+	}
+	return 1;
+}
+
+/* the clone's origin fetches BRANCH alone (git_clone_options.remote_cb) */
+static int one_branch_remote(git_remote **out, git_repository *repo, const char *name, const char *url, void *payload)
+{
+	const char *branch = payload;
+	char spec[512];
+	snprintf(spec, sizeof spec, "+refs/heads/%s:refs/remotes/%s/%s", branch, name, branch);
+	return git_remote_create_with_fetchspec(out, repo, name, url, spec);
+}
+
+/* a path or a file:// URL, which libgit2's local transport takes (it refuses a shallow fetch) */
+static int url_local(const char *url)
+{
+	return !strncmp(url, "file://", 7) || url[0] == '/' || url[0] == '.';
+}
+
 int xspe_sync_is_repo(const char *dir)
 {
 	if (!dir || !dir[0])
@@ -250,14 +288,23 @@ int xspe_sync_head(const char *dir, char *out, size_t size)
 	return ok;
 }
 
-SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch, SyncProgressFn cb, void *ctx,
-			   SyncStatus *st)
+SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch, int depth, SyncProgressFn cb,
+			   void *ctx, SyncStatus *st)
 {
 	status_clear(st);
 	if (!url || !url[0])
 		url = XSPE_SYNC_DEFAULT_URL;
 	if (!branch || !branch[0])
 		branch = XSPE_SYNC_DEFAULT_BRANCH;
+	if (branch_refused(branch, st))
+		return SYNC_ERR;
+	if (depth < 0) {
+		if (st) {
+			st->code = SYNC_ERR;
+			snprintf(st->msg, sizeof st->msg, "clone: depth %d: 0 (the whole history) or more", depth);
+		}
+		return SYNC_ERR;
+	}
 	if (!dir || !dir[0]) {
 		if (st) {
 			st->code = SYNC_ERR;
@@ -274,8 +321,14 @@ SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch,
 	git_clone_options opts;
 	git_clone_options_init(&opts, GIT_CLONE_OPTIONS_VERSION);
 	opts.checkout_branch = branch;
+	opts.remote_cb = one_branch_remote;
+	opts.remote_cb_payload = (void *)branch;
 	opts.fetch_opts.callbacks.transfer_progress = fetch_progress_cb;
 	opts.fetch_opts.callbacks.payload = &bridge;
+	if (depth > 0) {
+		opts.fetch_opts.depth = depth;
+		opts.fetch_opts.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE;
+	}
 	opts.checkout_opts.checkout_strategy = GIT_CHECKOUT_SAFE;
 	opts.checkout_opts.progress_cb = checkout_progress_cb;
 	opts.checkout_opts.progress_payload = &bridge;
@@ -302,6 +355,9 @@ SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch,
 			}
 		} else {
 			set_git_err(st, "Clone failed", err);
+			if (st && depth > 0 && url_local(url))
+				snprintf(st->msg + strlen(st->msg), sizeof st->msg - strlen(st->msg),
+					 " (a local URL takes depth 0, the whole history)");
 		}
 		sync_lib_done();
 		return SYNC_ERR;
@@ -316,95 +372,49 @@ SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch,
 	if (st) {
 		st->code = SYNC_OK;
 		st->updated = 1;
-		snprintf(st->msg, sizeof st->msg, "Cloned %s (%s)", branch, st->head[0] ? st->head : "HEAD");
+		snprintf(st->msg, sizeof st->msg, "Cloned %.200s (%s)%s", branch, st->head[0] ? st->head : "HEAD",
+			 depth == 1 ? ", its last commit" : depth > 1 ? ", its last commits" : "");
 	}
 	return SYNC_OK;
 }
 
-SyncResult xspe_sync_update(const char *dir, const char *branch, SyncProgressFn cb, void *ctx, SyncStatus *st)
+/* the fetch of origin's BRANCH into refs/remotes/origin/BRANCH; DEPTH 0: the history the repository lacks */
+static int fetch_branch(git_repository *repo, const char *branch, int depth, ProgressBridge *bridge,
+			SyncProgressFn cb, void *ctx, SyncStatus *st)
 {
-	status_clear(st);
-	if (!branch || !branch[0])
-		branch = XSPE_SYNC_DEFAULT_BRANCH;
-	if (!dir || !dir[0]) {
-		if (st) {
-			st->code = SYNC_ERR;
-			snprintf(st->msg, sizeof st->msg, "update: source folder is empty");
-		}
-		return SYNC_ERR;
-	}
-	if (sync_lib_init() < 0) {
-		set_git_err(st, "libgit2 init failed", -1);
-		return SYNC_ERR;
-	}
-
-	SyncResult rc = SYNC_ERR;
-	git_repository *repo = NULL;
 	git_remote *remote = NULL;
-	git_reference *remote_ref = NULL;
-	git_annotated_commit *target = NULL;
-	git_object *target_obj = NULL;
-	git_reference *head_ref = NULL;
-	git_reference *updated_ref = NULL;
-
-	int err = git_repository_open_ext(&repo, dir, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL);
-	if (err != 0) {
-		set_git_err(st, "Cannot open git repository", err);
-		goto done;
-	}
-
-	git_oid prev_oid;
-	if (repo_head_oid(repo, &prev_oid) && st) {
-		format_short_oid(&prev_oid, st->prev_head, sizeof st->prev_head);
-		snprintf(st->head, sizeof st->head, "%s", st->prev_head);
-	}
-
-	int dirty = worktree_has_tracked_changes(repo);
-	if (dirty < 0) {
-		set_git_err(st, "Cannot inspect working tree status", -1);
-		goto done;
-	}
-	if (dirty) {
-		rc = SYNC_DIRTY;
-		if (st) {
-			st->code = SYNC_DIRTY;
-			snprintf(st->msg, sizeof st->msg,
-				 "Local changes in tracked files; commit or stash them before updating");
-		}
-		goto done;
-	}
-
-	err = git_remote_lookup(&remote, repo, "origin");
+	int err = git_remote_lookup(&remote, repo, "origin");
 	if (err != 0) {
 		set_git_err(st, "Remote 'origin' not found", err);
-		goto done;
+		return -1;
 	}
-
-	ProgressBridge bridge = {cb, ctx, 0};
 	git_fetch_options fopts;
 	git_fetch_options_init(&fopts, GIT_FETCH_OPTIONS_VERSION);
 	fopts.callbacks.transfer_progress = fetch_progress_cb;
-	fopts.callbacks.payload = &bridge;
-
+	fopts.callbacks.payload = bridge;
+	if (depth > 0) {
+		fopts.depth = depth;
+		fopts.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE;
+	}
 	if (cb) {
 		SyncProgress p = {"Fetching origin", 0, 0, 0};
 		if (cb(ctx, &p) != 0) {
+			git_remote_free(remote);
 			if (st) {
 				st->code = SYNC_ERR;
 				snprintf(st->msg, sizeof st->msg, "Update cancelled");
 			}
-			goto done;
+			return -1;
 		}
 	}
-
-	char refspec_buf[256];
-	snprintf(refspec_buf, sizeof refspec_buf, "+refs/heads/%s:refs/remotes/origin/%s", branch, branch);
-	char *refspecs_arr[1] = {refspec_buf};
-	git_strarray refspecs = {refspecs_arr, 1};
-
+	char spec[512];
+	snprintf(spec, sizeof spec, "+refs/heads/%s:refs/remotes/origin/%s", branch, branch);
+	char *specs[1] = {spec};
+	git_strarray refspecs = {specs, 1};
 	err = git_remote_fetch(remote, &refspecs, &fopts, "xspe sync");
+	git_remote_free(remote);
 	if (err != 0) {
-		if (bridge.cancelled) {
+		if (bridge->cancelled) {
 			if (st) {
 				st->code = SYNC_ERR;
 				snprintf(st->msg, sizeof st->msg, "Update cancelled");
@@ -412,12 +422,125 @@ SyncResult xspe_sync_update(const char *dir, const char *branch, SyncProgressFn 
 		} else {
 			set_git_err(st, "Fetch from origin failed", err);
 		}
+		return -1;
+	}
+	return 0;
+}
+
+static SyncResult refuse(SyncStatus *st, SyncResult code, const char *msg)
+{
+	if (st) {
+		st->code = code;
+		snprintf(st->msg, sizeof st->msg, "%s", msg);
+	}
+	return code;
+}
+
+/* a shallow clone's update: HEAD, on a branch at its origin's commit, goes to origin's BRANCH's last commit (the
+   same branch or another). The history is too short for a merge analysis: the clone's commits of its own are
+   found by HEAD against the origin's commit that it was cloned or last updated at */
+static SyncResult update_shallow(git_repository *repo, const char *branch, ProgressBridge *bridge, SyncProgressFn cb,
+				 void *ctx, SyncStatus *st)
+{
+	SyncResult rc = SYNC_ERR;
+	git_reference *head = NULL, *moved = NULL;
+	git_object *target_obj = NULL;
+	char msg[512], name[512], cur[256];
+	git_oid track, target, head_oid;
+	if (git_repository_head(&head, repo) != 0 || !git_reference_is_branch(head) || !git_reference_target(head)) {
+		rc = refuse(st, SYNC_DIVERGED, "src/'s HEAD is not on a branch; update it with git");
 		goto done;
 	}
+	snprintf(cur, sizeof cur, "%s", git_reference_shorthand(head));
+	git_oid_cpy(&head_oid, git_reference_target(head));
+	snprintf(name, sizeof name, "refs/remotes/origin/%s", cur);
+	if (git_reference_name_to_id(&track, repo, name) != 0 || !git_oid_equal(&track, &head_oid)) {
+		snprintf(msg, sizeof msg, "src/ has commits of its own on %.200s (not on origin/%.200s); update it with git",
+			 cur, cur);
+		rc = refuse(st, SYNC_DIVERGED, msg);
+		goto done;
+	}
+	if (fetch_branch(repo, branch, 1, bridge, cb, ctx, st) != 0)
+		goto done;
+	snprintf(name, sizeof name, "refs/remotes/origin/%s", branch);
+	int err = git_reference_name_to_id(&target, repo, name);
+	if (err != 0) {
+		set_git_err(st, "Remote branch not found after fetch", err);
+		goto done;
+	}
+	if (!strcmp(cur, branch) && git_oid_equal(&target, &head_oid)) {
+		snprintf(msg, sizeof msg, "Already up to date (%s)", st && st->head[0] ? st->head : branch);
+		rc = refuse(st, SYNC_UP_TO_DATE, msg);
+		goto done;
+	}
+	err = git_object_lookup(&target_obj, repo, &target, GIT_OBJECT_COMMIT);
+	if (err != 0) {
+		set_git_err(st, "Cannot load target commit", err);
+		goto done;
+	}
+	git_checkout_options copts;
+	git_checkout_options_init(&copts, GIT_CHECKOUT_OPTIONS_VERSION);
+	copts.checkout_strategy = GIT_CHECKOUT_SAFE;
+	copts.progress_cb = checkout_progress_cb;
+	copts.progress_payload = bridge;
+	err = git_checkout_tree(repo, target_obj, &copts);
+	if (err != 0) {
+		set_git_err(st, "Checkout failed", err);
+		goto done;
+	}
+	snprintf(name, sizeof name, "refs/heads/%s", branch);
+	err = git_reference_create(&moved, repo, name, &target, 1, "xspe sync");
+	if (err == 0)
+		err = git_repository_set_head(repo, name);
+	if (err != 0) {
+		set_git_err(st, "Updating HEAD failed", err);
+		goto done;
+	}
+	rc = SYNC_OK;
+	if (st) {
+		st->code = SYNC_OK;
+		st->updated = 1;
+		format_short_oid(&target, st->head, sizeof st->head);
+		if (strcmp(cur, branch))
+			snprintf(st->msg, sizeof st->msg, "Switched from %.100s (%s) to %.100s (%s)", cur, st->prev_head,
+				 branch, st->head);
+		else
+			snprintf(st->msg, sizeof st->msg, "Updated %s -> %s", st->prev_head, st->head);
+	}
+done:
+	git_reference_free(moved);
+	git_object_free(target_obj);
+	git_reference_free(head);
+	return rc;
+}
+
+/* a full clone's update: fast-forward its own branch, BRANCH, to origin's */
+static SyncResult update_full(git_repository *repo, const char *branch, ProgressBridge *bridge, SyncProgressFn cb,
+			      void *ctx, SyncStatus *st)
+{
+	SyncResult rc = SYNC_ERR;
+	git_reference *remote_ref = NULL, *head_ref = NULL, *updated_ref = NULL;
+	git_annotated_commit *target = NULL;
+	git_object *target_obj = NULL;
+	char msg[512];
+
+	if (git_repository_head(&head_ref, repo) == 0 && git_reference_is_branch(head_ref) &&
+	    strcmp(git_reference_shorthand(head_ref), branch)) {
+		snprintf(msg, sizeof msg,
+			 "src/ is a full clone on %.150s, not %.150s: switch it with git, or remove src/ and download it "
+			 "again",
+			 git_reference_shorthand(head_ref), branch);
+		rc = refuse(st, SYNC_DIVERGED, msg);
+		goto done;
+	}
+	git_reference_free(head_ref);
+	head_ref = NULL;
+	if (fetch_branch(repo, branch, 0, bridge, cb, ctx, st) != 0)
+		goto done;
 
 	char remote_refname[256];
 	snprintf(remote_refname, sizeof remote_refname, "refs/remotes/origin/%s", branch);
-	err = git_reference_lookup(&remote_ref, repo, remote_refname);
+	int err = git_reference_lookup(&remote_ref, repo, remote_refname);
 	if (err != 0) {
 		set_git_err(st, "Remote branch not found after fetch", err);
 		goto done;
@@ -439,23 +562,14 @@ SyncResult xspe_sync_update(const char *dir, const char *branch, SyncProgressFn 
 	}
 
 	if (analysis & GIT_MERGE_ANALYSIS_UP_TO_DATE) {
-		rc = SYNC_UP_TO_DATE;
-		if (st) {
-			st->code = SYNC_UP_TO_DATE;
-			st->updated = 0;
-			snprintf(st->msg, sizeof st->msg, "Already up to date (%s)",
-				 st->head[0] ? st->head : branch);
-		}
+		snprintf(msg, sizeof msg, "Already up to date (%s)", st && st->head[0] ? st->head : branch);
+		rc = refuse(st, SYNC_UP_TO_DATE, msg);
 		goto done;
 	}
 
 	if (!(analysis & (GIT_MERGE_ANALYSIS_FASTFORWARD | GIT_MERGE_ANALYSIS_UNBORN))) {
-		rc = SYNC_DIVERGED;
-		if (st) {
-			st->code = SYNC_DIVERGED;
-			snprintf(st->msg, sizeof st->msg,
-				 "Local branch diverged from origin/%s; update manually with git", branch);
-		}
+		snprintf(msg, sizeof msg, "Local branch diverged from origin/%.200s; update manually with git", branch);
+		rc = refuse(st, SYNC_DIVERGED, msg);
 		goto done;
 	}
 
@@ -470,7 +584,7 @@ SyncResult xspe_sync_update(const char *dir, const char *branch, SyncProgressFn 
 	git_checkout_options_init(&copts, GIT_CHECKOUT_OPTIONS_VERSION);
 	copts.checkout_strategy = GIT_CHECKOUT_SAFE;
 	copts.progress_cb = checkout_progress_cb;
-	copts.progress_payload = &bridge;
+	copts.progress_payload = bridge;
 
 	err = git_checkout_tree(repo, target_obj, &copts);
 	if (err != 0) {
@@ -513,17 +627,69 @@ done:
 	git_object_free(target_obj);
 	git_annotated_commit_free(target);
 	git_reference_free(remote_ref);
-	git_remote_free(remote);
+	return rc;
+}
+
+SyncResult xspe_sync_update(const char *dir, const char *branch, SyncProgressFn cb, void *ctx, SyncStatus *st)
+{
+	status_clear(st);
+	if (!branch || !branch[0])
+		branch = XSPE_SYNC_DEFAULT_BRANCH;
+	if (branch_refused(branch, st))
+		return SYNC_ERR;
+	if (!dir || !dir[0]) {
+		if (st) {
+			st->code = SYNC_ERR;
+			snprintf(st->msg, sizeof st->msg, "update: source folder is empty");
+		}
+		return SYNC_ERR;
+	}
+	if (sync_lib_init() < 0) {
+		set_git_err(st, "libgit2 init failed", -1);
+		return SYNC_ERR;
+	}
+
+	SyncResult rc = SYNC_ERR;
+	git_repository *repo = NULL;
+	int err = git_repository_open_ext(&repo, dir, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL);
+	if (err != 0) {
+		set_git_err(st, "Cannot open git repository", err);
+		goto done;
+	}
+
+	git_oid prev_oid;
+	if (repo_head_oid(repo, &prev_oid) && st) {
+		format_short_oid(&prev_oid, st->prev_head, sizeof st->prev_head);
+		snprintf(st->head, sizeof st->head, "%s", st->prev_head);
+	}
+
+	int dirty = worktree_has_tracked_changes(repo);
+	if (dirty < 0) {
+		set_git_err(st, "Cannot inspect working tree status", -1);
+		goto done;
+	}
+	if (dirty) {
+		rc = refuse(st, SYNC_DIRTY, "Local changes in tracked files; commit or stash them before updating");
+		goto done;
+	}
+
+	ProgressBridge bridge = {cb, ctx, 0};
+	if (git_repository_is_shallow(repo) == 1)
+		rc = update_shallow(repo, branch, &bridge, cb, ctx, st);
+	else
+		rc = update_full(repo, branch, &bridge, cb, ctx, st);
+
+done:
 	git_repository_free(repo);
 	sync_lib_done();
 	return rc;
 }
 
-SyncResult xspe_sync_ensure(const char *url, const char *dir, const char *branch, SyncProgressFn cb, void *ctx,
-			    SyncStatus *st)
+SyncResult xspe_sync_ensure(const char *url, const char *dir, const char *branch, int depth, SyncProgressFn cb,
+			    void *ctx, SyncStatus *st)
 {
 	if (dir_missing_or_empty(dir))
-		return xspe_sync_clone(url, dir, branch, cb, ctx, st);
+		return xspe_sync_clone(url, dir, branch, depth, cb, ctx, st);
 	if (xspe_sync_is_repo(dir))
 		return xspe_sync_update(dir, branch, cb, ctx, st);
 	status_clear(st);
@@ -541,9 +707,77 @@ SyncResult xspe_sync_ensure(const char *url, const char *dir, const char *branch
 	return SYNC_ERR;
 }
 
+SyncResult xspe_sync_branches(const char *url, const char *dir, SyncBranchFn each, void *ctx, SyncStatus *st)
+{
+	status_clear(st);
+	if (sync_lib_init() < 0) {
+		set_git_err(st, "libgit2 init failed", -1);
+		return SYNC_ERR;
+	}
+	char own[1024] = "";
+	if ((!url || !url[0]) && dir && dir[0]) {
+		git_repository *repo = NULL;
+		git_remote *origin = NULL;
+		if (git_repository_open_ext(&repo, dir, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL) == 0 &&
+		    git_remote_lookup(&origin, repo, "origin") == 0 && git_remote_url(origin))
+			snprintf(own, sizeof own, "%s", git_remote_url(origin));
+		git_remote_free(origin);
+		git_repository_free(repo);
+	}
+	if (!url || !url[0])
+		url = own[0] ? own : XSPE_SYNC_DEFAULT_URL;
+	SyncResult rc = SYNC_ERR;
+	git_remote *remote = NULL;
+	int err = git_remote_create_detached(&remote, url);
+	if (err != 0) {
+		set_git_err(st, "Branches", err);
+		goto done;
+	}
+	git_remote_callbacks cbs;
+	git_remote_init_callbacks(&cbs, GIT_REMOTE_CALLBACKS_VERSION);
+	err = git_remote_connect(remote, GIT_DIRECTION_FETCH, &cbs, NULL, NULL);
+	if (err != 0) {
+		set_git_err(st, "Cannot reach the remote", err);
+		goto done;
+	}
+	const git_remote_head **heads = NULL;
+	size_t n = 0, nb = 0;
+	err = git_remote_ls(&heads, &n, remote);
+	if (err != 0) {
+		set_git_err(st, "Cannot list the remote's branches", err);
+		goto done;
+	}
+	for (size_t i = 0; i < n; i++)
+		if (!strncmp(heads[i]->name, "refs/heads/", 11)) {
+			if (each)
+				each(ctx, heads[i]->name + 11);
+			nb++;
+		}
+	rc = SYNC_OK;
+	if (st) {
+		st->code = SYNC_OK;
+		snprintf(st->msg, sizeof st->msg, "%zu branch%s in %.400s", nb, nb == 1 ? "" : "es", url);
+	}
+done:
+	git_remote_free(remote);
+	sync_lib_done();
+	return rc;
+}
+
 #else /* !XSPE_HAVE_LIBGIT2 */
 
 int xspe_sync_supported(void) { return 0; }
+
+int xspe_sync_branch_ok(const char *name)
+{
+	/* without libgit2 no branch is taken: the name's form alone (git-check-ref-format's plainest rules) */
+	if (!name || !name[0] || strlen(name) > 200 || name[0] == '-' || name[0] == '/' || strstr(name, ".."))
+		return 0;
+	for (const char *p = name; *p; p++)
+		if ((unsigned char)*p <= ' ' || strchr("~^:?*[\\", *p))
+			return 0;
+	return 1;
+}
 
 int xspe_sync_is_repo(const char *dir)
 {
@@ -563,10 +797,10 @@ int xspe_sync_head(const char *dir, char *out, size_t size)
 	return 0;
 }
 
-SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch, SyncProgressFn cb, void *ctx,
-			   SyncStatus *st)
+SyncResult xspe_sync_clone(const char *url, const char *dir, const char *branch, int depth, SyncProgressFn cb,
+			   void *ctx, SyncStatus *st)
 {
-	(void)url, (void)dir, (void)branch, (void)cb, (void)ctx;
+	(void)url, (void)dir, (void)branch, (void)depth, (void)cb, (void)ctx;
 	status_clear(st);
 	if (st) {
 		st->code = SYNC_UNAVAILABLE;
@@ -594,10 +828,10 @@ SyncResult xspe_sync_update(const char *dir, const char *branch, SyncProgressFn 
 	return SYNC_UNAVAILABLE;
 }
 
-SyncResult xspe_sync_ensure(const char *url, const char *dir, const char *branch, SyncProgressFn cb, void *ctx,
-			    SyncStatus *st)
+SyncResult xspe_sync_ensure(const char *url, const char *dir, const char *branch, int depth, SyncProgressFn cb,
+			    void *ctx, SyncStatus *st)
 {
-	(void)url, (void)branch, (void)cb, (void)ctx;
+	(void)url, (void)branch, (void)depth, (void)cb, (void)ctx;
 	status_clear(st);
 	if (dir_is_xspe_tree(dir)) {
 		if (st) {
@@ -619,6 +853,17 @@ SyncResult xspe_sync_ensure(const char *url, const char *dir, const char *branch
 		snprintf(st->msg, sizeof st->msg, "%s is not an xspe source tree", dir);
 	}
 	return SYNC_ERR;
+}
+
+SyncResult xspe_sync_branches(const char *url, const char *dir, SyncBranchFn each, void *ctx, SyncStatus *st)
+{
+	(void)url, (void)dir, (void)each, (void)ctx;
+	status_clear(st);
+	if (st) {
+		st->code = SYNC_UNAVAILABLE;
+		snprintf(st->msg, sizeof st->msg, "Built without libgit2; list the branches with git");
+	}
+	return SYNC_UNAVAILABLE;
 }
 
 #endif

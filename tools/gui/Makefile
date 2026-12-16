@@ -20,7 +20,7 @@ CORE = front.o build.o cmk.o mach.o rx.o sexp.o mopts.o proc.o sync.o
 CLIOBJS = cli.o isa.o
 # xmb on MS-DOS: the back end dosfe.c, the 8x8 letters of bfont.c, the flat look (XMB_FLAT); ui.c (ctil0 on this
 # machine) is compiled on its own, as ui.o is
-XMBDOSSRCS = xmb.c uihost.c xargs.c dosfe.c bfont.c ftlay.c draw.c metro.c icons.c front.c build.c cmk.c mach.c \
+XMBDOSSRCS = xmb.c uihost.c xargs.c dosfe.c bfont.c ftlay.c draw.c metro.c icons.c wave.c front.c build.c cmk.c mach.c \
 	rx.c sexp.c mopts.c proc.c sync.c cli.c isa.c spawn.c
 DJGPP = i586-pc-msdosdjgpp-gcc
 FONTDIR = /usr/local/share/fonts/misc
@@ -28,12 +28,12 @@ PKG_CONFIG = pkg-config
 USE_LIBGIT2 = auto
 RSVG = rsvg-convert
 # xmb's objects apart from its back end (xplat.h) and its letters (ftext.h)
-XMBCORE = xmb.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o icons.o
+XMBCORE = xmb.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o icons.o wave.o
 XMBOBJS = $(XMBCORE) sdlfe.o ftext.o
 # the same xmb with no screen (nofe.c) and the 8x8 letters (bfont.c): only the tools, for make check
 XMBTOBJS = $(XMBCORE) nofe.o bfont.o
 # xmb on SDL 3 with the look of MS-DOS (XMB_FLAT, bfont.c), to see that look without DOS
-XMBFOBJS = xmbflat.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o icons.o sdlfe.o bfont.o
+XMBFOBJS = xmbflat.o ui.o uihost.o xargs.o $(CORE) $(CLIOBJS) draw.o metro.o ftlay.o icons.o wave.o sdlfe.o bfont.o
 # xmb's logic in Lisp (ui/, the static subset, README.md "The Lisp UI"): ctil0, the C99 ctil of tools/btil built
 # with this cc, lowers it to ui.c with the prefix gui; its host calls are in ui/xmbhost.h, its trap in uihost.c
 BTIL = ../btil/src
@@ -81,10 +81,10 @@ xmbtools: $(XMBTOBJS)
 xmbflat: $(XMBFOBJS)
 	$(CC) $(CFLAGS) -o xmbflat $(XMBFOBJS) `$(PKG_CONFIG) --libs sdl3` \
 		`test "$(USE_LIBGIT2)" != 0 && $(PKG_CONFIG) --exists libgit2 && $(PKG_CONFIG) --libs libgit2` -lm
-xmbflat.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h ui/xmbhost.h
+xmbflat.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h wave.h ui/xmbhost.h
 	$(CC) $(CFLAGS) -DXMB_FLAT=1 -o xmbflat.o -c xmb.c
 
-xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h ui/xmbhost.h
+xmb.o: xmb.c port.h front.h proc.h cmk.h mach.h draw.h metro.h ftext.h icons.h mopts.h xplat.h wave.h ui/xmbhost.h
 	$(CC) $(CFLAGS) -c xmb.c
 xargs.o: xargs.c port.h xplat.h draw.h front.h cli.h cmk.h
 	$(CC) $(CFLAGS) -c xargs.c
@@ -103,12 +103,17 @@ ui.o: ui.c
 	$(CC) -std=c99 -O2 -w -I$(CTILRT) -c ui.c
 uihost.o: uihost.c ui/xmbhost.h
 	$(CC) $(CFLAGS) -c uihost.c
+wavetest: tests/wavetest.c wave.o wave.h
+	$(CC) $(CFLAGS) -o wavetest tests/wavetest.c wave.o -lm
+
 uitest: tests/uitest.c ui.o uihost.o
 	$(CC) $(CFLAGS) -I. -o uitest tests/uitest.c ui.o uihost.o -lm
 cli.o: cli.c port.h cli.h cmk.h front.h isa.h mach.h
 	$(CC) $(CFLAGS) -c cli.c
 metro.o: metro.c port.h metro.h draw.h
 	$(CC) $(CFLAGS) -c metro.c
+wave.o: wave.c wave.h
+	$(CC) $(CFLAGS) -c wave.c
 xspe_icon.h: ../../dist/mascot.svg
 	@if command -v $(RSVG) >/dev/null 2>&1; then \
 		$(RSVG) -w 256 -h 256 ../../dist/mascot.svg | \
@@ -143,11 +148,11 @@ WINFLAGS = $(CFLAGS) -Iwin -DGUI_SRC=\"\"
 
 win-xmb: w64/xmb.exe
 
-w64/xmb.exe: xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c $(WINCORE) *.h win/*.h win/sys/*.h
+w64/xmb.exe: xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c wave.c $(WINCORE) *.h win/*.h win/sys/*.h
 	mkdir -p w64
 	$(WINCC) $(WINFLAGS) `$(WINPKG) --cflags sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && echo -DXSPE_HAVE_LIBGIT2 && $(WINPKG) --cflags libgit2` \
-		-I$(CTILRT) -o w64/xmb.exe xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c $(WINCORE) \
+		-I$(CTILRT) -o w64/xmb.exe xmb.c ui.c uihost.c xargs.c sdlfe.c draw.c metro.c ftext.c ftlay.c icons.c wave.c $(WINCORE) \
 		`$(WINPKG) --libs sdl3 freetype2` \
 		`test "$(USE_LIBGIT2)" != 0 && $(WINPKG) --exists libgit2 && $(WINPKG) --libs libgit2` -lm
 
@@ -159,7 +164,8 @@ fonts: fontgen
 	./fontgen small fontgen.s.pcf > font.h
 	rm -f fontgen.s.pcf
 
-check: xmbtools
+check: xmbtools wavetest
+	./wavetest
 	./xmbtools -P tests/regex.cmake 2>&1 | diff - tests/regex.txt && echo 'regex: the same as cmake'
 	./xmbtools -P tests/relpath.cmake 2>&1 | diff - tests/relpath.txt && echo 'relpath: the same as cmake'
 	./xmbtools -P tests/proc.cmake 2>&1 | grep -v '^\$$ ' | diff - tests/proc.txt && echo 'proc: execute_process the same as cmake'
@@ -183,5 +189,5 @@ check-ui: uitest
 	./uitest | diff -u tests/ui.txt - && echo 'ui: each entry gives what tests/ui.txt says'
 
 clean:
-	rm -f xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest
+	rm -f xmb.exe xmb xmbtools xmbflat fontgen xspe_icon.h *.o ui.c ctil0 uitest wavetest
 	rm -rf w64

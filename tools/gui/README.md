@@ -34,7 +34,19 @@ The program finds the source tree in this order:
 4. The tree the program was built in.
 5. Otherwise `<program>/src` (or `./src`), where the GUI can automatically
    clone `https://github.com/scarletnx/xspe.git` via `libgit2` when built
-   with `libgit2` support (`--sync ensure|clone|update|status`).
+   with `libgit2` support (`--sync ensure|clone|update|status|branches`).
+
+The clone takes one branch (main, or Settings, Sources branch:
+`sync.branch` in the configuration) and its last commit only (a shallow
+clone, `--depth 1`): about 13 000 objects and 30 MiB, where the whole
+history of all the branches was about 88 000 objects, 52 MiB to download
+and 1.1 GiB to inflate and hash (2026-12-15). Update fetches the branch's
+last commit, checks its tree out and moves HEAD to it; it refuses changed
+tracked files and commits of the clone's own, and keeps the untracked files
+(`build-kit/`). The branch can be another one: the clone then switches to
+it. A full clone (a checkout of your own, or `--depth 0`) is fast-forwarded
+on its own branch only, as before. libgit2's local transport refuses a
+shallow clone, so a path or a `file://` URL needs `--depth 0`.
 
 xspe does not compile itself yet, so the builder needs the sources: it reads
 the tree when it runs, and it builds from that tree.
@@ -59,7 +71,7 @@ xmb --options MACHINE [MODE] [--format lh|gui|panel] [-D NAME=VALUE]...
 xmb --machine-options MACHINE FEATURES      the console's own options, read from its description
 xmb --accuracy MACHINE [MODE]               the accuracy preset and its CMake options
 xmb --isa-list ISA|all                      the reading of src/isa
-xmb --sync [ensure|clone|update|status] [--url URL] [--branch NAME]
+xmb --sync [ensure|clone|update|status|branches] [--url URL] [--branch NAME] [--depth N]
 xmb -P SCRIPT | -E COMMAND...               the build's own `cmake -P` and `cmake -E`
 ```
 
@@ -204,6 +216,39 @@ or `nofe.c` (no screen). The command line and
 `xmb.c`, and a part of its logic is in Lisp (see
 [The Lisp UI](#the-lisp-ui)). Its choices go in `xmb.cfg`.
 
+### The start
+
+The window shows its first picture before the consoles are read: the
+shell reads the configuration, and a job of the back end (`xp_job`: an SDL
+thread; at once on MS-DOS and with no screen) reads the tree's consoles,
+their groups and the sources' commit (`fe_tree_read`). They land in the
+running window (`fe_tree_take`): the bar gets its groups, the category of
+the last time (`ui.cat`) comes back unless a key or a press came first, and
+the question about the sources comes when there are none. `--shot`,
+`--bench`, `--machine`, `--screen`, `--dialog` and `--log` read them at
+once, as they need them.
+
+The first pictures are xmb's boot, in its own look: the background fades in
+from black with xspe's mark (Wimsy, `dist/mascot.svg`, the PNG that the
+build draws for the window's icon) in the middle, then the bar slides in to
+its category and the items fade in as the mark fades out. It does not wait
+for the consoles or for anything else, and the input works from the first
+picture. `--shot` and `--bench` draw the cross bar as it is after it.
+
+The boot's whole pictures also measure the render scale, once. The first
+is not timed (it renders the glyphs and makes the texture); the next 4 give
+the time of a picture of the screen's whole size (the time goes as the area,
+so a picture at a scale S is divided by S squared). Auto is the scale whose
+picture fits a frame of a 60 Hz screen, `sqrt(1/60 s / time)`, snapped down
+to 1, 3/4, 2/3 or 1/2, from the next picture on; Messages says what it
+measured. Settings, Render scale (`ui.rscale=auto|100|75|50`) keeps Auto or
+a fixed share. Below 1 the canvas is that share of the screen's dots in each
+direction, and the GPU scales it up with a linear filter (the renderer of
+[How it draws](#how-it-draws)); the layout and the letters' least sizes
+follow it, so the picture has the same layout. A POCO M3 (2026-12-15, its
+2340x1080 dots) sits at the budget's edge: one start measured 16.5 ms
+(Auto 100%), another more than 16.7 ms (Auto 75%); a desktop is 100%.
+
 ### Games folders
 
 The games come from one or more folders. The last item of Games, **Games
@@ -282,8 +327,9 @@ the new value before Enter keeps it:
   RetroArch's default (below); Midnight, Forest, Sunset and Graphite are
   xspe's own. Kept as `ui.theme=NAME`.
 - **Background**: the gradient and the wave, the gradient alone, or one
-  colour (the mean of the corners). The wave is drawn for each picture, so
-  one colour costs the least. Kept as `ui.bg=wave|gradient|flat`.
+  colour (the mean of the corners). The wave's next picture comes 33 ms
+  after the last one (as before), and only the rows that it covers are drawn
+  again; the gradient and one colour draw nothing while nothing changes. Kept as `ui.bg=wave|gradient|flat`.
 - **Categories of the bar**: each category, in the order of the bar. Enter,
   then Up and Down move it, and Left and Right show or hide it. Settings
   cannot be hidden, because this list is in it. Kept as
@@ -340,7 +386,10 @@ differences, and the pass over the rows adds them up. Each pixel of the
 background is written once, with the gradient times 1.05 to the power of
 the number of bands over it, from a table. Rows with no band get the
 gradient alone. There is no blur, and no pixel is read many times.
-`xmb --bench N` draws N pictures and prints the mean time. On the build
+`xmb --bench N` draws N pictures and prints the mean time; then N pictures
+that only the wave changes, in its rows only (as the window draws them when
+nothing else moves), each eighth one drawn whole again at the same time: the
+dots must be the same (else the exit status is 1). On the build
 machine: 1.4 to 1.5 ms at 1280x720, 0.7 to 0.8 ms at 640x480 (0.16 to
 0.19 ms and 0.06 to 0.14 ms with the gradient alone). Of 1.4 ms, about
 0.26 ms is the points, 0.29 ms the spans, and the rest the pixels.
@@ -352,7 +401,7 @@ machine: 1.4 to 1.5 ms at 1280x720, 0.7 to 0.8 ms at 640x480 (0.16 to
   row, button or line of Messages. Enter or Space opens; Escape or
   Backspace goes back (at the top: the Quit dialog). The category of the
   bar at the end is the first one at the next start (`ui.cat`).
-- A setting with a value (Jobs at once, Graphics limits, an on-off option
+- A setting with a value (Jobs at once, Graphics limits, Render scale, an on-off option
   of a console) does not change while you move through the list. Enter
   starts the change: the value shows between `<` and `>`, and Left and
   Right (Page Up and Page Down: 8 for a number, the wheel: 1) change it.
@@ -414,10 +463,18 @@ use SDL's offscreen driver).
 ### How it draws
 
 The program writes 32-bit pixels (0x00RRGGBB) into memory, with `draw.h`'s
-`Canvas`. When the window surface is 32-bit XRGB, the canvas is the
-surface's own pixels, and there is no copy. Else the canvas is the
-program's own memory, and `SDL_BlitSurface` converts it once for each
-picture. SDL's GPU renderer is not used.
+`Canvas`. When the window surface is 32-bit XRGB (X11, Windows, SDL's
+offscreen driver), the canvas is the surface's own pixels, and
+`SDL_UpdateWindowSurfaceRects` shows the rows that changed. Elsewhere SDL
+makes the window's surface a GPU texture of another format (on Android
+GLES2's ARGB8888) and would convert each whole picture to it. There the
+canvas is the program's own memory, its changed rows go into a streaming
+texture of the canvas's own format (`SDL_UpdateTexture`, no conversion), and
+an `SDL_Renderer` draws the texture on the window. A render scale below 1
+([The start](#the-start)) takes this renderer on every system, the canvas
+at that share of the window's pixels and the texture scaled up with a linear
+filter; the renderer's logical size is the canvas's, so the pointer comes in
+the canvas's dots.
 
 The letters come from the system's FreeType (`ftext.c`). The fonts are the
 system's: fontconfig's choice for `sans-serif` (regular, bold and light)
@@ -428,7 +485,15 @@ Windows). `--font FILE` gives one file for all. When no font is found, the
 program stops and names the paths it tried. No font is in the tree.
 
 Each glyph is rendered once for each size and kept. A picture is drawn only
-when something changes: an event, a child's output, or a fade that runs.
+when something changes: an event, a child's output (at most 10 times a
+second), a dialog, the screen's loss of its picture, or what moves by
+itself (the motions, the fades, a press held, the build's bar while it
+configures). With the wave and nothing else moving, a picture 33 ms after
+the last one (the old loop's pace: the wave follows the clock, so a slow
+computer shows fewer of its pictures, not a slower wave) draws only the rows
+of the wave's last and new place (`Canvas.lim`, which every clip stays in);
+the other rows keep their dots. A source sync
+does not make the window draw more often.
 
 ### The Lisp UI
 
@@ -543,7 +608,7 @@ libraries, and custom commands and targets.
 |---|---|
 | `cli.c`, `cli.h` | The tools of the command line: `--build`, `--options`, `--list`, `--describe`, `--machine-options`, `--accuracy`, `--isa-list`, `--sync`, `-P`, `-E` |
 | `front.c`, `front.h` | What the front ends share: the program's path, the source tree and the build folder, the kits built, the children, `--build`, `--accuracy`, `--sync` and `--machine-options`; friendly accuracy presets (`Fast (HLE)` / `Balanced (MLE)` / `Accurate (LLE)`); and the shell of xmb: the consoles and kits, the games and their file extensions, the configuration, the build, source sync, a game and the options child, a file that a mode needs |
-| `sync.c`, `sync.h` | Source-tree auto-clone into `src/` and fast-forward pull of `origin/main` via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
+| `sync.c`, `sync.h` | Source-tree auto-clone of one branch into `src/` (shallow by default), its update or switch to another branch, and the remote's branches, via `libgit2` (`#ifdef XSPE_HAVE_LIBGIT2`), with an offline/no-libgit2 fallback for MS-DOS and minimal builds |
 | `xplat.h` | What xmb needs of a system: the screen, the events, the time and the file dialogs. One back end is in each build |
 | `sdlfe.c` | xmb's back end on SDL 3: the window and its canvas, the keys, the mouse, the gamepads and the file dialogs |
 | `dosfe.c` | xmb's back end on MS-DOS: DJGPP, DPMI, VGA mode 13h, the BIOS's 8x8 font, int 33h, int 16h |
@@ -552,6 +617,7 @@ libraries, and custom commands and targets.
 | `mopts.c`, `mopts.h` | A console's own options, read from its `define-machine-options` with the build's switches (`--machine-options MACHINE FEATURES` prints them) |
 | `xmb.c` | The cross-bar GUI: its bar, column and panels, its pictures and background, its input |
 | `metro.c`, `metro.h` | xmb's flat drawing with alpha, and its palette |
+| `wave.c`, `wave.h` | a row of the wave's background: the bands over each dot and their brightness from a table, NEON on arm64 (`tests/wavetest.c`, in `make check`, checks it against the plain C) |
 | `ftext.c`, `ftext.h` | xmb's letters: the system's FreeType, and the system's fonts through fontconfig or a list of paths |
 | `bfont.c` | xmb's letters from an 8x8 bitmap font, with no FreeType: the BIOS's on MS-DOS, `font.h`'s stand-in in `xmbtools` and `xmbflat` |
 | `ftlay.c` | The lines of xmb's text for each source of letters: UTF-8, the widths, a line cut with "...", the wraps |
@@ -559,7 +625,7 @@ libraries, and custom commands and targets.
 | `proc.c`, `proc.h` | The children: one interface, one code path for POSIX and one for Windows |
 | `win/` | The POSIX headers and names that Windows' C library has not (`winport.c`) |
 | `spawn.c`, `spawn.h` | MS-DOS's way to run a command: `spawnvp` to its end, its output to a file |
-| `draw.c`, `draw.h`, `font.h` | xmb's picture in memory: the clip, the PPM of `--shot`, the VGA's palette, and the 5x8 stand-in of the BIOS font |
+| `draw.c`, `draw.h`, `font.h` | xmb's picture in memory: the clip (within the part drawn now, `lim`), the PPM of `--shot`, the VGA's palette, and the 5x8 stand-in of the BIOS font |
 | `mach.c`, `mach.h` | The consoles and their components, read from the tree; the board's parts; the kit's name |
 | `cmk.c`, `cmk.h` | The CMake reader and `-P`/`-E` ([CMAKE]); SHA-512 for `file(SHA512)` ([FIPS180]) |
 | `rx.c`, `rx.h` | CMake's regular expressions, with CMake's matching: the first alternative that matches wins, not the longest as in POSIX |

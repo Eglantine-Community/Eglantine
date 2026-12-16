@@ -28,8 +28,9 @@ enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_OK, K_BACK, K_PGUP, K_PGDN, K_HOME, K_EN
    XE_MOVE    the pointer at (X, Y)
    XE_UP      the main button released at (X, Y); TOUCH: by a finger, which leaves no pointer
    XE_WHEEL   the wheel turned by (WX, WY), up and right positive
-   XE_PICKED  a file dialog has an answer (xp_pick_take) */
-enum { XE_NONE, XE_QUIT, XE_SCALE, XE_LEAVE, XE_KEY, XE_DOWN, XE_MOVE, XE_UP, XE_WHEEL, XE_PICKED };
+   XE_PICKED  a file dialog has an answer (xp_pick_take)
+   XE_REDRAW  the screen lost its picture (shown again, resized, its GPU's textures reset): draw all of it */
+enum { XE_NONE, XE_QUIT, XE_SCALE, XE_LEAVE, XE_KEY, XE_DOWN, XE_MOVE, XE_UP, XE_WHEEL, XE_PICKED, XE_REDRAW };
 
 typedef struct {
 	int type, key, x, y, touch;
@@ -84,10 +85,23 @@ double xp_now(void);
    scale */
 XpView *xp_open(const XpArgs *o, const char *prog, double *scale_out);
 void xp_close(XpView *v);
-/* the picture that xmb draws into; xp_begin sizes it to the screen (1 when the size changed) */
+/* the picture that xmb draws into, kept from one picture to the next; xp_begin sizes it to the screen (1 when its
+   size or its memory changed: draw all of it) */
 Canvas *xp_canvas(XpView *v);
 int xp_begin(XpView *v);
-void xp_present(XpView *v);
+/* show the picture; R: the part that changed since the last one (all of it after xp_begin's 1 or XE_REDRAW) */
+void xp_present(XpView *v, Rect r);
+/* xspe's mark (Wimsy, dist/mascot.svg, as the build drew it into a PNG): its dots (0xAARRGGBB, not premultiplied)
+   and size, or NULL where the build has none */
+const uint32_t *xp_mark(XpView *v, int *w, int *h);
+/* FN(ARG) on a thread of its own where the back end has threads, else at once -> its handle (NULL: FN ran at
+   once); xp_job_done: 1 once FN has returned (the handle is gone then), 0 while it runs */
+typedef struct XpJob XpJob;
+XpJob *xp_job(void (*fn)(void *), void *arg);
+int xp_job_done(XpJob *j);
+/* the canvas at RS (1/2 to 1) of the screen's dots in each direction, which the GPU scales up to the screen with a
+   linear filter, from the next xp_begin (which says 1) -> the RS in effect: 1 where the back end cannot */
+double xp_render_scale(XpView *v, double rs);
 /* the part of the screen that is not under a notch or a bar, in the canvas's dots */
 Rect xp_safe_area(XpView *v);
 /* the display's scale, or OVERRIDE when it is above 0 */

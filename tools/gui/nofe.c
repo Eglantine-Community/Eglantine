@@ -30,7 +30,11 @@ XpView *xp_open(const XpArgs *o, const char *prog, double *scale_out)
 void xp_close(XpView *v) { (void)v; }
 Canvas *xp_canvas(XpView *v) { return &v->cv; }
 int xp_begin(XpView *v) { return (void)v, 0; }
-void xp_present(XpView *v) { (void)v; }
+void xp_present(XpView *v, Rect r) { (void)v, (void)r; }
+double xp_render_scale(XpView *v, double rs) { return (void)v, (void)rs, 1; }
+XpJob *xp_job(void (*fn)(void *), void *arg) { return fn(arg), NULL; }
+const uint32_t *xp_mark(XpView *v, int *w, int *h) { return (void)v, *w = *h = 0, NULL; }
+int xp_job_done(XpJob *j) { return (void)j, 1; }
 Rect xp_safe_area(XpView *v) { return (Rect){0, 0, v->cv.w, v->cv.h}; }
 double xp_scale(XpView *v, double override_scale) { return (void)v, override_scale > 0 ? override_scale : 1; }
 int xp_poll(XpView *v, XpEv *e) { return (void)v, (void)e, 0; }

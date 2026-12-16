@@ -35,8 +35,9 @@ run() {
 	echo "== $name"
 	SDL_VIDEODRIVER=offscreen "$XMB" --src "$tree" --conf "$work/$name.cfg" --dump "$work/$name.txt" \
 		--wait 0 "$@" 2>&1 | sed "s|$work|WORK|g"
-	# the sources' item says whether this program has libgit2: not the same on each computer
-	sed -e "s|$work|WORK|g" -e "/xspe sources = /d" "$work/$name.txt"
+	# the sources' items say whether this program has libgit2 (Sources branch is there only with it): not the same
+	# on each computer
+	sed -e "s|$work|WORK|g" -e "/xspe sources = /d" -e "/item Sources branch = /d" "$work/$name.txt"
 }
 
 printf 'games=%s\n' "$work/g1" > "$work/start.cfg"

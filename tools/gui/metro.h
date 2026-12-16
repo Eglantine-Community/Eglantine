@@ -44,6 +44,9 @@ void mt_dot(Canvas *c, int x, int y, uint32_t col, int a);
 void mt_line(Canvas *c, int x0, int y0, int x1, int y1, int t, uint32_t col, int a);
 /* the picture SRC (the canvas's size) over C at opacity A: a screen that fades out */
 void mt_over(Canvas *c, const uint32_t *src, int a);
+/* the picture IMG (IW x IH dots, 0xAARRGGBB, its alpha not premultiplied) into R, with A (0 to 255) times its
+   alpha, each dot of R from the four nearest of IMG (bilinear) */
+void mt_image(Canvas *c, const uint32_t *img, int iw, int ih, Rect r, int a);
 /* the ease of a fade: T from 0 to 1, slow at both ends */
 double mt_ease(double t);
 

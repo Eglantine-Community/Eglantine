@@ -90,6 +90,40 @@ void mt_over(Canvas *c, const uint32_t *src, int a)
 		c->px[i] = mt_mix(c->px[i], src[i], a);
 }
 
+void mt_image(Canvas *c, const uint32_t *img, int iw, int ih, Rect r, int a)
+{
+	a = opacity(a);
+	Rect d = r;
+	if (!a || !img || iw < 1 || ih < 1 || r.w < 1 || r.h < 1 || !clip(c, &d))
+		return;
+	for (int y = d.y; y < d.y + d.h; y++) {
+		/* the dot's centre in the picture, 16.16 */
+		int fy = (int)(((y - r.y + 0.5) * ih / r.h - 0.5) * 65536);
+		int y0 = fy < 0 ? 0 : fy >> 16, wy = fy < 0 ? 0 : (fy >> 8) & 255, y1 = y0 + 1 < ih ? y0 + 1 : ih - 1;
+		uint32_t *p = c->px + (size_t)y * (size_t)c->w;
+		for (int x = d.x; x < d.x + d.w; x++) {
+			int fx = (int)(((x - r.x + 0.5) * iw / r.w - 0.5) * 65536);
+			int x0 = fx < 0 ? 0 : fx >> 16, wx = fx < 0 ? 0 : (fx >> 8) & 255, x1 = x0 + 1 < iw ? x0 + 1 : iw - 1;
+			uint32_t q[4] = {img[(size_t)y0 * iw + x0], img[(size_t)y0 * iw + x1], img[(size_t)y1 * iw + x0],
+					 img[(size_t)y1 * iw + x1]};
+			int k[4] = {(256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy};
+			/* the four dots weighted by their alpha (premultiplied), then the colour back from it */
+			unsigned al = 0, ch[3] = {0, 0, 0};
+			for (int i = 0; i < 4; i++) {
+				unsigned qa = q[i] >> 24, w = (unsigned)k[i] * qa;
+				al += w;
+				ch[0] += w * (q[i] >> 16 & 255), ch[1] += w * (q[i] >> 8 & 255), ch[2] += w * (q[i] & 255);
+			}
+			if (!al)
+				continue;
+			uint32_t col = (ch[0] / al) << 16 | (ch[1] / al) << 8 | ch[2] / al;
+			int t = (int)((al >> 16) * (unsigned)a / 255);
+			if (t > 0)
+				p[x] = mt_mix(p[x], col, t > 255 ? 255 : t);
+		}
+	}
+}
+
 double mt_ease(double t)
 {
 	if (t <= 0)

@@ -27,6 +27,7 @@
 #include "icons.h"
 #include "mopts.h"
 #include "xplat.h"
+#include "wave.h"
 #include "ui/xmbhost.h"
 
 #include <ctype.h>
@@ -69,13 +70,13 @@ typedef struct {
 /* what an item or a row does */
 enum {
 	A_NONE, A_PICK_GAMES, A_GAME, A_STOP_GAME, A_CONSOLE, A_ALLCONS, A_TO_CONSOLES, A_LOG, A_BUILD_STOP,
-	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK, A_MINE,
+	A_BUILD_AGAIN, A_LOG_CLEAR, A_JOBS, A_VK, A_SYNC, A_QUIT, A_FOLDERS, A_LOOK, A_MINE, A_BRANCH, A_RSCALE,
 	/* the rows of a panel */
 	P_MODE, P_MAKE, P_PROGRESS, P_TOGAMES, P_GPU, P_FLAG, P_PATH, P_PATH_DIR, P_CLEAR, P_PLAY, P_GDIR, P_GDIR_ADD, P_THEME, P_BG, P_CAT,
-	P_DISK, P_DISK_ADD, P_BOOT, P_MEM, P_DEV, P_MINE_SAVE, P_MINE_DEL
+	P_DISK, P_DISK_ADD, P_BOOT, P_MEM, P_DEV, P_MINE_SAVE, P_MINE_DEL, P_BRANCH, P_BRANCHES_AGAIN
 };
 /* the panels */
-enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS, PN_LOOK };
+enum { PN_NONE, PN_CONSOLE, PN_PLAY, PN_LOG, PN_FOLDERS, PN_LOOK, PN_BRANCH };
 /* what is being changed (App.ed) */
 enum { ED_NONE, ED_ITEM, ED_ROW };
 enum { DL_NONE, DL_QUIT, DL_MSG, DL_NEED, DL_SYNC, DL_GDIR, DL_DISK };
@@ -94,7 +95,7 @@ enum { R_INFO, R_ITEM };
 enum { H_CAT = 1, H_ITEM, H_ROW, H_DBTN, H_BACK, H_SHADE, H_LOG_CLEAR };
 #define HID(k, i) ((k) << 16 | ((i) & 0xffff))
 
-enum { MAXHOT = 512, MAXITEM = 4200, MAXROW = 160 };
+enum { MAXHOT = 512, MAXITEM = 4200, MAXROW = 512 };
 
 /* subtle translucent status tints, harmonious with Electric Blue */
 enum {
@@ -135,9 +136,31 @@ typedef struct {
 	double scale, scale_override, t, last; /* t: clock of animations (1/60 s each in --shot) */
 	int quit, shot, narrow;
 
-	/* ribbon scratch buffers (allocated on resize, freed on exit) */
+	/* ribbon scratch buffers (allocated on resize, freed on exit); the rows that the wave covers now, RB_YMIN to
+	   RB_YMAX + 1, and RB_READY: rb_diff holds its bands for the next background */
 	short *rb_diff, *rb_acc;
-	int rb_w, rb_h;
+	uint16_t *rb_f; /* a row's brightness factors (background, wave_row_f) */
+	int *rb_c0;            /* each column's cell of the strip (ribbon) */
+	int *rb_s0, *rb_s1;    /* a band's span in each column (ribbon) */
+	float *rb_k, *rb_prev; /* each column's place in its cell, and the last band's height there */
+	int rb_w, rb_h, rb_ymin, rb_ymax, rb_ready;
+	int redraw; /* the screen lost its picture (XE_REDRAW) */
+
+	/* the render scale (xp_render_scale): RSEL the setting (ui.rscale: RS_AUTO or a share of the screen's dots),
+	   RS the one in effect, RS_AUTO the start's measure (0 until the boot's pictures gave it), from RS_N pictures
+	   of RS_SUM seconds; BASE_SCALE the display's scale (scale is it times RS) */
+	int rsel, rs_n;
+	double rs, rs_auto, rs_sum, base_scale;
+	/* the start (README.md, "The start"): BOOT the background's fade from black, 0 to 1; the consoles read by
+	   TREE_JOB into TREE while the window starts (TREE_WAIT until they land); CAT_WANT the category of the last
+	   time (ui.cat) when its group comes with the consoles, taken unless a key or a press came first (TOUCHED) */
+	double boot;
+	Tw tw_boot;
+	int booting; /* the window started with the boot (not --shot nor --bench): xspe's mark is in it */
+	FeTree tree;
+	XpJob *tree_job;
+	int tree_wait, touched;
+	char cat_want[16];
 
 	Cat cats[MAXCAT]; /* the bar, from the left */
 	int ncat;
@@ -337,6 +360,50 @@ enum { BG_WAVE, BG_GRADIENT, BG_FLAT, NBG };
 static const char *const bg_name[NBG] = {"Gradient and wave", "Gradient", "One colour"};
 static const char *const bg_key[NBG] = {"wave", "gradient", "flat"};
 
+/* the render scale's settings (ui.rscale): Auto, the measure of the boot's pictures, or a share of the screen's
+   dots in each direction, which the GPU scales up (xp_render_scale) */
+enum { RS_AUTO, NRSEL = 4 };
+static const char *const rs_name[NRSEL] = {"Auto", "100%", "75%", "50%"};
+static const char *const rs_key[NRSEL] = {"auto", "100", "75", "50"};
+static const double rs_val[NRSEL] = {0, 1, 0.75, 0.5};
+/* a picture's time that fits a 60 Hz screen's frame */
+#define FRAME_BUDGET (1 / 60.0)
+/* the boot's pictures that the measure takes, after the first (which renders the glyphs and makes the texture) */
+#define RS_TIMED 4
+
+/* the render scale for a whole picture of the screen's size that takes T seconds: the area that fits the frame
+   budget (the time goes as the area, the square of the scale), snapped down to 1, 3/4, 2/3 or 1/2 */
+static double rs_fit(double t)
+{
+	static const double steps[] = {1, 0.75, 2 / 3.0, 0.5};
+	double s = t > 0 ? sqrt(FRAME_BUDGET / t) : 1;
+	for (int i = 0; i < 4; i++)
+		if (steps[i] <= s + 1e-9)
+			return steps[i];
+	return 0.5;
+}
+
+/* the render scale of the setting (Auto: the measure, 1 until it is there) to the screen, from the next picture;
+   the sizes of the layout follow it (scale) */
+static void apply_rs(App *a)
+{
+	double want = a->rsel == RS_AUTO ? (a->rs_auto > 0 ? a->rs_auto : 1) : rs_val[a->rsel];
+	a->rs = xp_render_scale(a->v, want);
+	a->scale = a->base_scale * a->rs;
+}
+
+/* the setting's words: Auto with what the measure chose */
+static const char *rs_words(const App *a, int sel, char *buf, size_t size)
+{
+	if (sel != RS_AUTO)
+		return rs_name[sel];
+	if (a->rs_auto > 0)
+		snprintf(buf, size, "Auto (%d%%)", (int)(a->rs_auto * 100 + 0.5));
+	else
+		snprintf(buf, size, "Auto");
+	return buf;
+}
+
 /* ---- the simple ribbon ([RETROARCH] legacy_pipeline_xmb_ribbon_simple) ----
 
    Exact same 64 x 64 strip and height function as RetroArch. Since y is always 0 in noise3(x + time/2, 0, 3z),
@@ -344,8 +411,22 @@ static const char *const bg_key[NBG] = {"wave", "gradient", "flat"};
    cuts sin() calls from 32,768 to ~350 per frame with bit-identical heights. */
 
 enum { RB_ROWS = 64, RB_COLS = 64 };
+/* the ribbon has as many bands as wave.c's table has rows */
+typedef char rb_rows_are_wave_rows[(int)RB_ROWS == (int)WAVE_ROWS ? 1 : -1];
 
 static double fract(double v) { return v - floor(v); }
+/* floorf and ceilf of V as an int, exactly, for |V| < 2^31: no call into libm where the CPU's baseline has no
+   rounding instruction (x86-64 before SSE4.1) */
+static int ifloorf(float v)
+{
+	int t = (int)v;
+	return t - (v < (float)t);
+}
+static int iceilf(float v)
+{
+	int t = (int)v;
+	return t + (v > (float)t);
+}
 static double iqhash(double n) { return fract(sin(n) * 43758.5453); }
 
 /* the colours and the background on the screen: the user's, or the value being changed in Look (a preview) */
@@ -353,8 +434,10 @@ static int look_theme(const App *a);
 static int look_bg(const App *a);
 
 /* the ribbon's bands into DIFF: each column of pixels gets the span of rows that each band covers (README.md,
-   "The legacy look"); the rows that any band covers are YMIN to YMAX */
-static void ribbon(const App *a, int w, int h, short *diff, int *ymin_out, int *ymax_out)
+   "The legacy look"); the rows that any band covers are YMIN to YMAX. Band by band, each across the columns: a
+   band's spans of next columns are in the same rows, so DIFF is written along its rows (column by column, each
+   column's 126 writes were 126 rows apart, more pages than a phone's TLB holds). Each span is the same */
+static void ribbon(App *a, int w, int h, short *diff, int *ymin_out, int *ymax_out)
 {
 	int ymin = h, ymax = -1;
 	static float vy[RB_ROWS][RB_COLS];
@@ -393,57 +476,136 @@ static void ribbon(const App *a, int w, int h, short *diff, int *ymin_out, int *
 			vy[r][k] = (float)((1 - ry) * 0.5 * h);
 		}
 	}
+	/* each column's cell of the strip and its place in it; the columns of a cell are a run, RUN[i] to RUN[i + 1] */
+	int *cx = a->rb_c0, *s0 = a->rb_s0, *s1 = a->rb_s1, run[RB_COLS + 1], nrun = 0;
+	float *kx = a->rb_k, *yp = a->rb_prev;
 	for (int x = 0; x < w; x++) {
 		double fc = (x + 0.5) / w * (RB_COLS - 1);
 		int c0 = (int)fc;
 		if (c0 > RB_COLS - 2)
 			c0 = RB_COLS - 2;
-		float k = (float)(fc - c0), prev = 0;
-		for (int r = 0; r < RB_ROWS; r++) {
-			float y = vy[r][c0] + (vy[r][c0 + 1] - vy[r][c0]) * k;
-			if (r) {
+		cx[x] = c0, kx[x] = (float)(fc - c0);
+		if (!x || cx[x - 1] != c0)
+			run[nrun++] = x;
+		yp[x] = vy[0][c0] + (vy[0][c0 + 1] - vy[0][c0]) * kx[x];
+	}
+	run[nrun] = w;
+	for (int r = 1; r < RB_ROWS; r++) {
+		/* the span of each column, a cell's run at a time: its two heights are the run's own, so the loop has no
+		   gather and is vector code (the same a + (b - a) * k as one height at a time) */
+		for (int i = 0; i < nrun; i++) {
+			int c0 = cx[run[i]];
+			float h0 = vy[r][c0], dh = vy[r][c0 + 1] - vy[r][c0];
+			for (int x = run[i]; x < run[i + 1]; x++) {
+				float y = h0 + dh * kx[x], prev = yp[x];
 				float lo = y < prev ? y : prev, hi = y < prev ? prev : y;
-				int y0 = (int)ceilf(lo - 0.5f), y1 = (int)floorf(hi - 0.5f);
-				y0 = y0 < 0 ? 0 : y0, y1 = y1 >= h ? h - 1 : y1;
-				if (y0 <= y1) {
-					ymin = y0 < ymin ? y0 : ymin, ymax = y1 > ymax ? y1 : ymax;
-					diff[(size_t)y0 * w + x]++;
-					diff[(size_t)(y1 + 1) * w + x]--;
-				}
+				int y0 = iceilf(lo - 0.5f), y1 = ifloorf(hi - 0.5f);
+				s0[x] = y0 < 0 ? 0 : y0, s1[x] = y1 >= h ? h - 1 : y1;
+				yp[x] = y;
 			}
-			prev = y;
 		}
+		/* no branch on whether a column has the band (a thin band has it in some columns only: a branch that a
+		   phone's in-order core guesses wrong): a column without it adds 0, in rows within the table. The columns
+		   8 apart, then the next 8 apart: two columns in a row are in one 8-byte word, and a load of a word that
+		   a store still holds waits for it on an in-order core (Cortex-A53). The sums are the same in any order */
+		for (int o = 0; o < 8; o++)
+			for (int x = o; x < w; x += 8) {
+				int on = s0[x] <= s1[x], y0 = s0[x] > h ? h : s0[x], y1 = s1[x] + 1 < 0 ? 0 : s1[x] + 1;
+				ymin = on && y0 < ymin ? y0 : ymin, ymax = on && y1 - 1 > ymax ? y1 - 1 : ymax;
+				diff[(size_t)y0 * w + x] += (short)on;
+				diff[(size_t)y1 * w + x] -= (short)on;
+			}
 	}
 	*ymin_out = ymin, *ymax_out = ymax;
 }
 
+static void rb_size(App *a)
+{
+	int w = a->cv->w, h = a->cv->h;
+	if (w != a->rb_w || h != a->rb_h) {
+		free(a->rb_diff);
+		free(a->rb_acc);
+		free(a->rb_f);
+		free(a->rb_c0);
+		free(a->rb_k);
+		free(a->rb_prev);
+		free(a->rb_s0);
+		free(a->rb_s1);
+		a->rb_s0 = calloc((size_t)w, sizeof *a->rb_s0);
+		a->rb_s1 = calloc((size_t)w, sizeof *a->rb_s1);
+		a->rb_c0 = calloc((size_t)w, sizeof *a->rb_c0);
+		a->rb_k = calloc((size_t)w, sizeof *a->rb_k);
+		a->rb_prev = calloc((size_t)w, sizeof *a->rb_prev);
+		a->rb_diff = calloc((size_t)w * (size_t)(h + 2), sizeof *a->rb_diff);
+		a->rb_acc = calloc((size_t)w, sizeof *a->rb_acc);
+		a->rb_f = calloc((size_t)w, sizeof *a->rb_f);
+		a->rb_w = w, a->rb_h = h;
+		a->rb_ready = 0;
+	}
+}
+
+/* the wave's bands at the time now into rb_diff, and the rows that they cover (rb_ymin, rb_ymax); nothing when the
+   background has no wave */
+static void wave_prepare(App *a)
+{
+	rb_size(a);
+	a->rb_ymin = a->cv->h, a->rb_ymax = -1, a->rb_ready = 0;
+	if (FLAT || look_bg(a) != BG_WAVE)
+		return;
+	ribbon(a, a->cv->w, a->cv->h, a->rb_diff, &a->rb_ymin, &a->rb_ymax);
+	a->rb_ready = 1;
+}
+
+/* the rows that the wave changes (background draws RB_YMIN to RB_YMAX + 1 with it), 0 high when none */
+static Rect wave_rows(const App *a)
+{
+	int h = a->cv->h, y1 = a->rb_ymax + 2 > h ? h : a->rb_ymax + 2;
+	return a->rb_ymax < a->rb_ymin ? (Rect){0, 0, 0, 0} : (Rect){0, a->rb_ymin, a->cv->w, y1 - a->rb_ymin};
+}
+
+/* rb_diff all 0 again, as ribbon wants it: the band rows not drawn (none when the picture's rows held them), the
+   row past the last, and the sums */
+static void wave_done(App *a, int ylo, int yhi)
+{
+	int w = a->cv->w, h = a->cv->h;
+	if (!a->rb_ready)
+		return;
+	for (int y = a->rb_ymin; y <= a->rb_ymax + 1 && y <= h; y++)
+		if (y < ylo || y >= yhi)
+			memset(a->rb_diff + (size_t)y * w, 0, (size_t)w * sizeof *a->rb_diff);
+	memset(a->rb_diff + (size_t)h * w, 0, (size_t)w * sizeof *a->rb_diff);
+	memset(a->rb_acc, 0, (size_t)w * sizeof *a->rb_acc);
+	a->rb_ready = 0;
+}
+
+/* the background of the canvas's lim (its rows; all of them when it has none): the gradient, with the wave of
+   wave_prepare over it */
 static void background(App *a)
 {
 	Canvas *c = a->cv;
 	int w = c->w, h = c->h;
-	if (w != a->rb_w || h != a->rb_h) {
-		free(a->rb_diff);
-		free(a->rb_acc);
-		a->rb_diff = calloc((size_t)w * (size_t)(h + 2), sizeof *a->rb_diff);
-		a->rb_acc = calloc((size_t)w, sizeof *a->rb_acc);
-		a->rb_w = w, a->rb_h = h;
-	}
+	int part = c->lim.w > 0 && c->lim.h > 0, ylo = part ? c->lim.y : 0, yhi = part ? c->lim.y + c->lim.h : h;
+	rb_size(a);
 	short *diff = a->rb_diff, *acc = a->rb_acc;
 	const int(*q)[3] = themes[look_theme(a)].corner;
 	int bg = FLAT ? BG_FLAT : look_bg(a), ymin = h, ymax = -1;
+	/* the boot's fade from black: the corners' colours times FADE (1 after it: the same dots as before) */
+	double fade = a->boot < 1 ? a->boot : 1;
 	if (bg == BG_FLAT) {
 		uint32_t m = theme_flat(look_theme(a));
-		for (size_t i = 0; i < (size_t)w * (size_t)h; i++)
+		if (fade < 1)
+			m = (uint32_t)((m >> 16 & 255) * fade) << 16 | (uint32_t)((m >> 8 & 255) * fade) << 8 |
+			    (uint32_t)((m & 255) * fade);
+		for (size_t i = (size_t)ylo * (size_t)w; i < (size_t)yhi * (size_t)w; i++)
 			c->px[i] = m;
 		return;
 	}
-	if (bg == BG_WAVE)
-		ribbon(a, w, h, diff, &ymin, &ymax);
-	static int32_t pw[RB_ROWS];
-	if (!pw[0])
-		for (int i = 0; i < RB_ROWS; i++)
-			pw[i] = (int32_t)(256 * pow(1.05, i) + 0.5);
-	for (int y = 0; y < h; y++) {
+	if (bg == BG_WAVE) {
+		if (!a->rb_ready)
+			wave_prepare(a);
+		ymin = a->rb_ymin, ymax = a->rb_ymax;
+	}
+	for (int y = ylo; y < yhi; y++) {
 		uint32_t *p = c->px + (size_t)y * (size_t)w;
 		short *d = diff + (size_t)y * w;
 		double v = 1 - (y + 0.5) / h, du = 1.0 / w;
@@ -462,6 +624,8 @@ static void background(App *a)
 				else
 					cv = q[3][ch] + (1 - u) * (q[2][ch] - q[3][ch]) + (1 - v) * (q[1][ch] - q[3][ch]),
 					dc = q[3][ch] - q[2][ch];
+				if (fade < 1)
+					cv *= fade, dc *= fade;
 				col[ch] = (int32_t)(cv * 65536), step[ch] = (int32_t)(dc * du * 65536);
 			}
 			int32_t r = col[0], g = col[1], b = col[2];
@@ -473,19 +637,21 @@ static void background(App *a)
 				}
 				continue;
 			}
+			/* the bands over each dot (the sums down the column) and their brightness (the table), wave.c's (NEON on
+			   arm64); then the gradient's dot times it, a loop that the compiler makes vector code. The same
+			   arithmetic as one loop: r + i * sr is the sum of the steps */
+			uint16_t *ft = a->rb_f;
+			wave_row_f(acc, d, ft, x0, x1);
 			for (int x = x0; x < x1; x++) {
-				int k = acc[x] += d[x];
-				d[x] = 0;
-				int32_t f = pw[k < 0 ? 0 : k >= RB_ROWS ? RB_ROWS - 1 : k];
-				int32_t rr = (r >> 8) * f >> 16, gg = (g >> 8) * f >> 16, bb = (b >> 8) * f >> 16;
+				int32_t i = x - x0, f = ft[x];
+				int32_t rr = ((r + i * sr) >> 8) * f >> 16, gg = ((g + i * sg) >> 8) * f >> 16,
+					bb = ((b + i * sb) >> 8) * f >> 16;
 				p[x] = (uint32_t)(rr > 255 ? 255 : rr) << 16 | (uint32_t)(gg > 255 ? 255 : gg) << 8 |
 				       (uint32_t)(bb > 255 ? 255 : bb);
-				r += sr, g += sg, b += sb;
 			}
 		}
 	}
-	for (int x = 0; x < w; x++)
-		diff[(size_t)h * w + x] = 0, acc[x] = 0;
+	wave_done(a, ylo, yhi);
 }
 
 /* ---- the icons: monochrome XMB glyphs drawn in code ---- */
@@ -1146,6 +1312,19 @@ static void make_items(App *a, int cat)
 		snprintf(it->sub, sizeof it->sub, "%s",
 			 ev ? "Left and right change it. Enter keeps it, Esc does not."
 			    : "Standard limits make an emulator that runs on any computer.");
+		if (!FLAT) {
+			int er = editing(a, ED_ITEM, A_RSCALE, 0);
+			char rbuf[32];
+			it = add(a, A_RSCALE, 0, IK_GLYPH, G_WINDOW);
+			snprintf(it->title, sizeof it->title, "Render scale");
+			snprintf(it->val, sizeof it->val, er ? "< %s >" : "%s", rs_words(a, er ? a->ed_val : a->rsel, rbuf,
+											  sizeof rbuf));
+			it->val_col = er ? X_AMBER : X_SKY;
+			snprintf(it->sub, sizeof it->sub, "%s",
+				 er ? "Left and right change it. Enter keeps it, Esc does not."
+				    : "The share of the screen's dots that xspe draws; the GPU scales it up. Auto: "
+				      "measured at the start.");
+		}
 		{
 			char sbuf[128];
 			it = add(a, A_SYNC, 0, IK_GLYPH, f->s.pid ? G_STOP : G_AGAIN);
@@ -1165,10 +1344,19 @@ static void make_items(App *a, int cat)
 				snprintf(it->val, sizeof it->val, "%s", f->nmach ? "Pull" : "Clone");
 				it->val_col = X_SKY;
 			}
+			char how[200];
+			snprintf(how, sizeof how, "Download or update the last commit of %.100s into src/ via libgit2.",
+				 f->sync_branch);
 			snprintf(it->sub, sizeof it->sub, "%.230s",
-				 f->s.pid || f->sync_msg[0]
-					 ? fe_sync_phase_words(f, sbuf, sizeof sbuf)
-					 : "Clone or fast-forward pull origin/main into src/ via libgit2.");
+				 f->s.pid || f->sync_msg[0] ? fe_sync_phase_words(f, sbuf, sizeof sbuf) : how);
+			if (xspe_sync_supported()) {
+				it = add(a, A_BRANCH, 0, IK_GLYPH, G_WRENCH);
+				snprintf(it->title, sizeof it->title, "Sources branch");
+				snprintf(it->val, sizeof it->val, "%.60s", f->sync_branch);
+				it->val_col = X_SKY;
+				snprintf(it->sub, sizeof it->sub,
+					 "The branch of xspe that Download and Update take. Enter lists the branches.");
+			}
 		}
 		it = add(a, A_LOOK, 0, IK_GLYPH, G_SETTINGS);
 		snprintf(it->title, sizeof it->title, "Look");
@@ -1469,6 +1657,31 @@ static void make_rows(App *a)
 		sync_psel(a);
 		return;
 	}
+	if (a->panel == PN_BRANCH) {
+		snprintf(a->ptitle, sizeof a->ptitle, "Sources branch");
+		snprintf(a->pstatus, sizeof a->pstatus, "%.60s", f->sync_branch);
+		snprintf(a->psub, sizeof a->psub, "Enter on a branch takes its last commit into src/ now.");
+		if (f->br_state == BR_LISTING || (f->br_state == BR_NONE && f->s.pid)) {
+			add_row(a, R_INFO, 0, 0, G_CLOCK, f->br_state == BR_LISTING ? "Listing the branches..." : "Busy",
+				"", f->br_state == BR_LISTING ? "The remote's branches come from origin."
+							      : "The sources are being updated; the list comes after.");
+		} else if (f->br_state == BR_FAILED) {
+			add_row(a, R_ITEM, P_BRANCHES_AGAIN, 0, G_AGAIN, "List the branches again", "", f->br_msg);
+		}
+		int shown = 0;
+		for (int i = 0; i < f->nbr && a->nrows < MAXROW - 1; i++, shown++) {
+			int on = !strcmp(f->branches[i], f->sync_branch);
+			Row *r = add_row(a, R_ITEM, P_BRANCH, i, on ? G_CHECK : G_PAGE, f->branches[i],
+					 on ? "Followed" : "", on ? "The sources follow this branch." : "");
+			r->on = on;
+		}
+		if (shown < f->nbr) {
+			snprintf(t, sizeof t, "%d more", f->nbr - shown);
+			add_row(a, R_INFO, 0, 0, G_INFO, t, "", "Only the first ones fit in this list.");
+		}
+		sync_psel(a);
+		return;
+	}
 	if (a->panel == PN_FOLDERS) {
 		snprintf(a->ptitle, sizeof a->ptitle, "Games folders");
 		snprintf(a->pstatus, sizeof a->pstatus, "%d game%s", f->ng, f->ng == 1 ? "" : "s");
@@ -1750,6 +1963,8 @@ static void ed_step(App *a, int d)
 	   colours and the background go round, an on-off value turns on an odd step */
 	if (a->ed_act == A_JOBS) {
 		a->ed_val = gui_ed_next(GUI_ED_CLAMP, a->ed_val, d, 1, 256);
+	} else if (a->ed_act == A_RSCALE) {
+		a->ed_val = gui_ed_next(GUI_ED_ROUND, a->ed_val, d, 0, NRSEL - 1);
 	} else if (a->ed_act == P_MEM) {
 		int sz[MAXMEM], ns = mem_sizes(&a->f.mo.v[a->ed_arg], sz);
 		a->ed_val = gui_ed_next(GUI_ED_CLAMP, a->ed_val, d, 0, ns - 1);
@@ -1791,6 +2006,11 @@ static void ed_keep(App *a)
 		f->jobs = a->ed_val;
 		snprintf(v, sizeof v, "%d", f->jobs);
 		fe_conf_put(f, "jobs", v);
+	} else if (a->ed == ED_ITEM && a->ed_act == A_RSCALE) {
+		a->rsel = a->ed_val;
+		fe_conf_put(f, "ui.rscale", a->rsel == RS_AUTO ? NULL : rs_key[a->rsel]);
+		if (!a->shot)
+			apply_rs(a);
 	} else if (a->ed == ED_ITEM && a->ed_act == A_VK) {
 		f->vkdev = a->ed_val;
 		fe_conf_put(f, "vk", f->vkdev ? "device" : NULL);
@@ -1846,6 +2066,11 @@ static void look_load(App *a)
 	for (int i = 0; b && i < NBG; i++)
 		if (!strcmp(b, bg_key[i]))
 			a->bg = i;
+	const char *r = fe_conf_get(&a->f, "ui.rscale");
+	a->rsel = RS_AUTO;
+	for (int i = 0; r && i < NRSEL; i++)
+		if (!strcmp(r, rs_key[i]))
+			a->rsel = i;
 }
 
 static void act_item(App *a, const Item *it)
@@ -1914,6 +2139,14 @@ static void act_item(App *a, const Item *it)
 	case A_VK:
 		ed_start(a, ED_ITEM, A_VK, 0, f->vkdev);
 		break;
+	case A_RSCALE:
+		ed_start(a, ED_ITEM, A_RSCALE, 0, a->rsel);
+		break;
+	case A_BRANCH:
+		open_panel(a, PN_BRANCH, 0);
+		if (f->br_state != BR_LISTED && !f->s.pid)
+			fe_branches_start(f);
+		break;
 	case A_SYNC:
 		if (f->s.pid)
 			fe_sync_stop(f);
@@ -1938,6 +2171,21 @@ static void act_row(App *a, const Row *r)
 	switch (r->act) {
 	case A_TO_CONSOLES:
 		go_kind(a, C_CONSOLES);
+		break;
+	case P_BRANCHES_AGAIN:
+		fe_branches_start(f);
+		break;
+	case P_BRANCH:
+		if (r->arg < 0 || r->arg >= f->nbr || !fe_branch_set(f, f->branches[r->arg]))
+			break;
+		close_panel(a);
+		if (f->s.pid) {
+			f->say(f->ui, "The sources are being updated: Update takes the new branch after.", FE_SAY_SYNC);
+		} else {
+			snprintf(key, sizeof key, "Branch %.100s: taking its last commit into src/.", f->sync_branch);
+			f->say(f->ui, key, FE_SAY_SYNC);
+			fe_sync_start(f, "ensure");
+		}
 		break;
 	case P_PLAY: {
 		char t[128];
@@ -2191,9 +2439,12 @@ static Lay layout(const App *a)
 	l.label_left = (ps3 ? 85 : 76) * l.sf;
 	l.setting_left = (ps3 ? 670 : 540) * l.sf;
 	l.above = -1, l.active = ps3 ? 3 : 2, l.under = ps3 ? 5 : 3;
-	l.font = (int)xmax((ps3 ? 32 : 30) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 14) : 13) : S(a, 15));
-	l.font2 = (int)xmax((ps3 ? 21 : 22) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 11) : 11) : S(a, 12));
-	l.font3 = (int)xmax((ps3 ? 17 : 18) * l.sf, ps3 ? (a->scale > 1.25 ? S(a, 9) : 10) : S(a, 11));
+	/* the letters' least sizes: of the display's scale (base_scale), in the canvas's dots (times the render scale,
+	   as scale is), so that a smaller canvas keeps the same layout */
+	int hi = a->base_scale > 1.25;
+	l.font = (int)xmax((ps3 ? 32 : 30) * l.sf, ps3 ? (hi ? S(a, 14) : 13 * a->rs) : S(a, 15));
+	l.font2 = (int)xmax((ps3 ? 21 : 22) * l.sf, ps3 ? (hi ? S(a, 11) : 11 * a->rs) : S(a, 12));
+	l.font3 = (int)xmax((ps3 ? 17 : 18) * l.sf, ps3 ? (hi ? S(a, 9) : 10 * a->rs) : S(a, 11));
 	if (l.sv < l.font * 1.9)
 		l.sv = l.font * 1.9;
 	l.shadow = clampd(3 * l.sf, 1, 2);
@@ -3023,9 +3274,11 @@ static void draw_hints(App *a, const Lay *l)
 	text_col(a, l, l->safe.x + px, fty, l->safe.w - 2 * px, hints, FT_REG, l->font3, X_ICE, 195);
 }
 
-static void frame(App *a)
+/* the picture, in LIM's rows only when LIM is not 0 wide (the rows that changed: the others keep the last picture) */
+static void frame(App *a, Rect lim)
 {
 	Canvas *c = a->cv;
+	c->lim = lim;
 	Lay l = layout(a);
 	a->narrow = l.safe.w < l.safe.h;
 	a->nhot = 0;
@@ -3033,6 +3286,17 @@ static void frame(App *a)
 	mt_layer = 255;
 	cv_noclip(c);
 	background(a);
+	if (a->booting && a->intro < 1) {
+		/* xspe's mark (Wimsy) in the middle: in with the background, out as the bar comes in */
+		int mw, mh;
+		const uint32_t *mk = xp_mark(a->v, &mw, &mh);
+		double ma = (a->boot < 1 ? a->boot : 1) * (1 - out_circ(a->intro));
+		if (mk && ma > 0.004) {
+			int sz = (int)xmin(l.safe.h * 0.42, l.safe.w * 0.42);
+			mt_image(c, mk, mw, mh, (Rect){l.safe.x + (l.safe.w - sz) / 2, l.safe.y + (l.safe.h - sz) / 2, sz, sz},
+				 (int)(255 * ma));
+		}
+	}
 	int al = (int)(255 * out_circ(a->intro));
 	make_items(a, a->cat);
 	if (a->panel || a->panelv > 0.001)
@@ -3049,6 +3313,28 @@ static void frame(App *a)
 		a->hover_t = a->t;
 	}
 	a->hover_id = nh;
+	c->lim = (Rect){0, 0, 0, 0};
+	cv_noclip(c);
+}
+
+/* the rows of R and S: from the first's top to the last's bottom (0 high: none) */
+static Rect rows_union(Rect r, Rect s)
+{
+	if (r.h <= 0)
+		return s;
+	if (s.h <= 0)
+		return r;
+	int y0 = r.y < s.y ? r.y : s.y, y1 = r.y + r.h > s.y + s.h ? r.y + r.h : s.y + s.h;
+	return (Rect){0, y0, r.w > s.w ? r.w : s.w, y1 - y0};
+}
+
+/* the toast fades in, fades out, or goes (frame drops it after 4 s): it changes the picture by itself */
+static int toast_moving(const App *a)
+{
+	if (!a->toast[0])
+		return 0;
+	double k = a->t - a->toast_t;
+	return k <= XMB_DELAY + 1 / 30.0 || k >= 3.5 - 1 / 30.0;
 }
 
 /* ---- the motion ---- */
@@ -3056,13 +3342,16 @@ static void frame(App *a)
 static int step(App *a)
 {
 	int m = 0;
-	a->catpos = follow(&a->tw_cat, a->catpos, a->cat, a->t, XMB_DELAY, 1, &m);
+	/* the boot (README.md, "The start"): the background and xspe's mark fade in, then the bar slides to its
+	   category and the items fade in (intro) as the mark fades out */
+	a->boot = follow(&a->tw_boot, a->boot, 1, a->t, XMB_DELAY * 2, 0, &m);
+	a->catpos = follow(&a->tw_cat, a->catpos, a->boot >= 1 ? a->cat : a->catpos, a->t, XMB_DELAY, 1, &m);
 	for (int i = 0; i < a->ncat; i++)
 		a->itempos[i] = follow(&a->tw_item[i], a->itempos[i], a->isel[i], a->t, XMB_DELAY, 1, &m);
 	a->ppos = follow(&a->tw_row, a->ppos, a->psel < 0 ? 0 : a->psel, a->t, XMB_DELAY, 1, &m);
 	a->panelv = follow(&a->tw_panel, a->panelv, a->panel ? 1 : 0, a->t, XMB_DELAY, 0, &m);
 	a->dlgv = follow(&a->tw_dlg, a->dlgv, a->dlg ? 1 : 0, a->t, XMB_DELAY, 0, &m);
-	a->intro = follow(&a->tw_intro, a->intro, 1, a->t, XMB_DELAY * 4, 0, &m);
+	a->intro = follow(&a->tw_intro, a->intro, a->boot >= 1 ? 1 : 0, a->t, XMB_DELAY * 4, 0, &m);
 	return m;
 }
 
@@ -3265,15 +3554,21 @@ static void on_event(App *a, const XpEv *e)
 			a->quit = 1;
 		break;
 	case XE_SCALE:
-		a->scale = xp_scale(a->v, a->scale_override);
+		a->base_scale = xp_scale(a->v, a->scale_override);
+		a->scale = a->base_scale * a->rs;
+		break;
+	case XE_REDRAW:
+		a->redraw = 1;
 		break;
 	case XE_LEAVE:
 		a->mx = a->my = -1;
 		break;
 	case XE_KEY:
+		a->touched = 1;
 		nav(a, e->key);
 		break;
 	case XE_DOWN:
+		a->touched = 1;
 		a->down = 1, a->dragging = 0, a->downx = e->x, a->downy = e->y;
 		break;
 	case XE_MOVE:
@@ -3321,12 +3616,14 @@ static void on_event(App *a, const XpEv *e)
 	}
 }
 
-static void take_ask(App *a)
+/* the question of the shell (Fe.ask) as a dialog -> 1 when there was one */
+static int take_ask(App *a)
 {
 	if (!a->f.ask)
-		return;
+		return 0;
 	open_dialog(a, a->f.ask == FE_ASK_NEED ? DL_NEED : a->f.ask == FE_ASK_SYNC ? DL_SYNC : DL_MSG);
 	a->f.ask = FE_ASK_NONE;
+	return 1;
 }
 
 static void say(void *ui, const char *s, int kind)
@@ -3403,25 +3700,90 @@ static int dump(App *a, const char *path)
 	return fclose(f) ? 1 : 0;
 }
 
+/* the wave's next picture when nothing else moves, this long after the last one is shown: the loop's pace before it
+   drew on changes only (a picture, then a wait of 33 ms). The wave follows the clock: a slower computer shows fewer
+   of its pictures, not a slower wave */
+#define WAVE_GAP 0.033
+/* the output of the children (a build's log, the sources' progress) shown at most this often, in seconds */
+#define CHILD_EVERY 0.1
+
+/* the window until it closes. A picture is drawn when something changed: an event, the children's output (at most
+   each CHILD_EVERY), a dialog of the shell, the screen's loss of its picture, or what moves by itself (the motions,
+   the fades, a press held, the build's bar while it configures). Else, with the wave, only the wave's rows are
+   drawn, WAVE_GAP after the last picture: the others hold the same dots. --shot draws each pass whole, as before */
 static int run(App *a, const char *shot, int wait_ms)
 {
-	int nc = 0, frames = 0;
-	double end = -1;
+	int nc = 0, frames = 0, whole = 1, pend = 0;
+	double end = -1, next_wave = 0, child_t = -1;
+	Rect wave_was = {0, 0, 0, 0}; /* the wave's rows in the picture on the screen */
 	a->last = xp_now();
 	while (!a->quit) {
 		XpEv e;
 		while (xp_poll(a->v, &e))
-			on_event(a, &e);
-		fe_read_children(&a->f);
-		take_ask(a);
+			on_event(a, &e), whole = 1;
+		pend |= fe_read_children(&a->f);
+		if (a->tree_wait && xp_job_done(a->tree_job)) {
+			/* the consoles landed: the bar gets their groups, and the category of the last time comes back */
+			a->tree_wait = 0, a->tree_job = NULL;
+			fe_tree_take(&a->f, &a->tree);
+			make_cats(a);
+			for (int i = 0; !a->touched && a->cat_want[0] && i < a->ncat; i++)
+				if (!strcmp(a->cats[i].id, a->cat_want))
+					a->cat = i;
+			whole = 1;
+		}
+		whole |= take_ask(a);
 		double n = xp_now(), dt = shot ? 1 / 60.0 : xmin(0.1, n - a->last);
 		a->last = n;
 		a->t += dt;
+		if (pend && n - child_t >= CHILD_EVERY)
+			whole = 1, pend = 0, child_t = n;
 		int moving = step(a);
-		xp_begin(a->v);
-		frame(a);
-		xp_present(a->v);
-		frames++;
+		int fading_desc = (a->panel && a->panel != PN_LOG &&
+				   (a->t - a->focus_t >= XMB_DESC_DELAY &&
+				    a->t - a->focus_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05)) ||
+				  (a->hover_id && (a->t - a->hover_t >= XMB_DESC_DELAY &&
+						   a->t - a->hover_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05));
+		int busy = moving || fading_desc || a->down || toast_moving(a) ||
+			   (a->f.b.pid && a->f.phase == B_CONFIG);
+		int wave = !FLAT && look_bg(a) == BG_WAVE;
+		if (shot || busy || a->redraw)
+			whole = 1;
+		if (whole || (wave && n >= next_wave)) {
+			double f0 = xp_now();
+			int again = 0; /* the render scale changed: the next picture at its size */
+			int resized = xp_begin(a->v);
+			Rect all = {0, 0, a->cv->w, a->cv->h}, r = all;
+			wave_prepare(a);
+			if (!whole && !resized)
+				r = rows_union(wave_was, wave_rows(a));
+			if (r.h > 0) {
+				frame(a, r.y == 0 && r.h == all.h ? (Rect){0, 0, 0, 0} : r);
+				xp_present(a->v, r);
+			} else {
+				wave_done(a, 0, 0);
+			}
+			/* the start's whole pictures (the boot's) measure the render scale, once: the first not (it renders
+			   the glyphs and makes the texture), the next RS_TIMED, each as at the screen's whole size */
+			if (!shot && a->rs_auto <= 0 && r.h == all.h && ++a->rs_n > 1) {
+				a->rs_sum += xp_now() - f0;
+				if (a->rs_n == RS_TIMED + 1) {
+					double t = a->rs_sum / RS_TIMED / (a->rs * a->rs);
+					char m[160];
+					a->rs_auto = rs_fit(t);
+					snprintf(m, sizeof m, "== render scale: a picture of the screen's %dx%d dots takes %.1f ms; Auto is "
+						 "%d%%", (int)(all.w / a->rs + 0.5), (int)(all.h / a->rs + 0.5), t * 1000,
+						 (int)(a->rs_auto * 100 + 0.5));
+					fe_log_add(&a->f, m);
+					if (a->rsel == RS_AUTO && a->rs_auto != a->rs)
+						apply_rs(a), again = 1;
+				}
+			}
+			wave_was = wave_rows(a);
+			whole = again, a->redraw = 0;
+			next_wave = xp_now() + WAVE_GAP;
+			frames++;
+		}
 		if (shot) {
 			int still = !moving && !a->down;
 			if (nc < a->nstep && frames > 2 && still) {
@@ -3440,7 +3802,7 @@ static int run(App *a, const char *shot, int wait_ms)
 				end = xp_now() + wait_ms / 1000.0;
 			if (end >= 0 && xp_now() >= end) {
 				xp_begin(a->v);
-				frame(a);
+				frame(a, (Rect){0, 0, 0, 0});
 				int rc = a->dump ? dump(a, a->dump) : 0;
 				if (shot[0] && !rc)
 					rc = xp_shot_write(a->cv, shot, "xmb");
@@ -3450,20 +3812,71 @@ static int run(App *a, const char *shot, int wait_ms)
 			xp_delay(4);
 			continue;
 		}
-		int fading_desc = (a->panel && a->panel != PN_LOG &&
-				   (a->t - a->focus_t >= XMB_DESC_DELAY &&
-				    a->t - a->focus_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05)) ||
-				  (a->hover_id && (a->t - a->hover_t >= XMB_DESC_DELAY &&
-						   a->t - a->hover_t <= XMB_DESC_DELAY + XMB_DESC_FADE + 0.05));
-		int busy = moving || fading_desc || a->down || a->f.b.pid || a->f.r.pid || a->f.o.pid || a->f.s.pid;
-		if (xp_wait(a->v, &e, busy ? 16 : 33))
-			on_event(a, &e);
+		/* the wait: to the next picture of what moves, of the wave, or of the children's output (polled each
+		   33 ms while one runs, as their pipes are no events of the screen) */
+		double to = busy ? 0.016 : 0.033;
+		if (wave && next_wave - xp_now() < to)
+			to = next_wave - xp_now();
+		if (pend && child_t + CHILD_EVERY - xp_now() < to)
+			to = child_t + CHILD_EVERY - xp_now();
+		int ms = (int)(to * 1000 + 0.5);
+		if (xp_wait(a->v, &e, ms < 1 ? 1 : ms))
+			on_event(a, &e), whole = 1;
 	}
 	/* the category of the bar, for the next start (ui.cat) */
 	if (a->cat >= 0 && a->cat < a->ncat)
 		fe_conf_put(&a->f, "ui.cat", a->cats[a->cat].kind == C_GAMES ? NULL : a->cats[a->cat].id);
 	fe_quit(&a->f);
 	return 0;
+}
+
+/* the consoles' job (xp_job): fe_tree_read on the tree that it names */
+static void tree_job(void *p) { fe_tree_read(p); }
+
+/* --bench N, the wave's part: N pictures that only the wave changes, drawn in its rows only as run draws them when
+   nothing else moves; each 8th is drawn whole again at the same time, and must be the same dots -> 0, or 1 when one
+   is not */
+static int bench_wave(App *a, int n)
+{
+	if (FLAT || look_bg(a) != BG_WAVE)
+		return 0;
+	a->toast[0] = 0;
+	a->t += 2; /* past the descriptions' fades */
+	for (int k = 0; k < 600 && step(a); k++)
+		a->t += 1 / 60.0;
+	size_t np = (size_t)a->cv->w * (size_t)a->cv->h;
+	uint32_t *part = xmalloc(np * sizeof *part);
+	xp_begin(a->v);
+	wave_prepare(a);
+	frame(a, (Rect){0, 0, 0, 0});
+	Rect was = wave_rows(a);
+	double tw = 0;
+	long rows = 0;
+	int diff = 0;
+	for (int i = 0; i < n; i++) {
+		a->t += 1 / 60.0;
+		step(a);
+		double s = xp_now();
+		wave_prepare(a);
+		Rect r = rows_union(was, wave_rows(a));
+		if (r.h > 0)
+			frame(a, r);
+		else
+			wave_done(a, 0, 0);
+		tw += xp_now() - s;
+		rows += r.h;
+		was = wave_rows(a);
+		if (i % 8 == 7 || i == n - 1) {
+			memcpy(part, a->cv->px, np * sizeof *part);
+			wave_prepare(a);
+			frame(a, (Rect){0, 0, 0, 0});
+			diff += memcmp(part, a->cv->px, np * sizeof *part) != 0;
+		}
+	}
+	free(part);
+	printf("xmb: %d pictures of the wave alone, %.3f ms each, %.1f%% of the rows; drawn whole again: %s\n", n,
+	       tw * 1000.0 / n, 100.0 * rows / ((double)n * a->cv->h), diff ? "NOT the same dots" : "the same dots");
+	return diff != 0;
 }
 
 int main(int argc, char **argv)
@@ -3508,9 +3921,23 @@ int main(int argc, char **argv)
 	a->shot = o.shot != NULL;
 	a->f.say = say, a->f.ui = a;
 	fe_init(&a->f, "xmb", o.self, o.srcbuf, o.conf, !o.shot || o.conf, !o.shot, o.games);
+	/* the consoles: at once for --shot, --bench and the options that name a console or a screen; else on a job,
+	   while the window starts, and they land in run */
+	snprintf(a->tree.src, sizeof a->tree.src, "%s", a->f.src);
+	int now = o.shot || bench > 0 || o.machine || o.screen || o.dialog || o.logp;
+	if (now) {
+		fe_tree_read(&a->tree);
+		fe_tree_take(&a->f, &a->tree);
+	} else {
+		a->tree_wait = 1;
+		a->tree_job = xp_job(tree_job, &a->tree);
+	}
 	take_ask(a);
 	fe_choose_name(&a->f, o.machine, o.mode);
 	look_load(a);
+	a->base_scale = a->scale, a->rs = 1;
+	if (!o.shot && bench <= 0)
+		apply_rs(a); /* a share that the setting names; Auto: 1 until the boot's pictures measure it */
 	a->all = o.more;
 	make_cats(a);
 	a->cat = cat_of(a, C_GAMES, -1);
@@ -3519,6 +3946,8 @@ int main(int argc, char **argv)
 	for (int i = 0; last && i < a->ncat; i++)
 		if (!strcmp(a->cats[i].id, last))
 			a->cat = i, a->catpos = i;
+	if (last && a->tree_wait)
+		snprintf(a->cat_want, sizeof a->cat_want, "%s", last);
 	if (o.screen) {
 		static const char *const names[] = {"games", "consoles", "console", "build", "log", "settings"};
 		static const int cats[] = {C_GAMES, C_CONSOLES, C_CONSOLES, C_MAKE, C_MESSAGES, C_SETTINGS};
@@ -3556,6 +3985,11 @@ int main(int argc, char **argv)
 		a->panelv = 1;
 	if (a->dlg)
 		a->dlgv = 1;
+	/* the boot: the background fades in from black with xspe's mark, then the bar slides in to its category with
+	   the items' fade (intro); --shot and --bench draw the cross bar as it is after it */
+	a->boot = 1;
+	if (!o.shot && bench <= 0)
+		a->boot = 0, a->booting = 1, a->catpos = a->cat + 2;
 	if (bench > 0) {
 		xp_begin(a->v);
 		double t0 = xp_now();
@@ -3563,18 +3997,26 @@ int main(int argc, char **argv)
 			a->t += 1 / 60.0;
 			step(a);
 			xp_begin(a->v);
-			frame(a);
+			frame(a, (Rect){0, 0, 0, 0});
 		}
 		double ms = (xp_now() - t0) * 1000.0 / bench;
 		printf("xmb: %d pictures of %dx%d, %.3f ms each\n", bench, a->cv->w, a->cv->h, ms);
+		rc = bench_wave(a, bench);
 		fe_quit(&a->f);
-		rc = 0;
 	} else {
 		rc = run(a, o.shot, o.wait_ms);
 	}
+	while (a->tree_wait && !xp_job_done(a->tree_job)) /* the consoles' job, when the window closed first */
+		xp_delay(5);
 	xp_close(a->v);
 	free(a->rb_diff);
 	free(a->rb_acc);
+	free(a->rb_f);
+	free(a->rb_c0);
+	free(a->rb_s0);
+	free(a->rb_s1);
+	free(a->rb_k);
+	free(a->rb_prev);
 	free(a->items);
 	free(a);
 	return rc;

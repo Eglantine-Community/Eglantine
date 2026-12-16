@@ -548,6 +548,16 @@ if [ "$os" != dos ]; then
 		build_dep freetype -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
 			-DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HVF=ON
 		git2_https=''
+		# zlib: the bundled one, but on Android the system's libz.so (the NDK's sysroot has it at each API level),
+		# whose inflate has the NEON paths that the bundled plain zlib lacks: libgit2's indexer inflates each object
+		# of a clone. libgit2's .pc then requires zlib, which the pinned prefix gets as a .pc of its own
+		git2_zlib=ON
+		if [ "$os" = android ]; then
+			git2_zlib=OFF
+			mkdir -p "$deps/lib/pkgconfig"
+			printf 'Name: zlib\nDescription: the NDK sysroot libz\nVersion: 1\nLibs: -lz\nCflags:\n' \
+				>"$deps/lib/pkgconfig/zlib.pc"
+		fi
 		case $os in
 		linux | android)
 			build_dep mbedtls -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
@@ -575,7 +585,7 @@ if [ "$os" != dos ]; then
 		# shellcheck disable=SC2086
 		build_dep libgit2 -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DBUILD_EXAMPLES=OFF \
 			-DUSE_SSH=OFF -DUSE_NTLMCLIENT=OFF -DUSE_GSSAPI=OFF -DUSE_ICONV=OFF \
-			-DUSE_BUNDLED_ZLIB=ON -DUSE_HTTP_PARSER=builtin -DREGEX_BACKEND=builtin \
+			-DUSE_BUNDLED_ZLIB=$git2_zlib -DUSE_HTTP_PARSER=builtin -DREGEX_BACKEND=builtin \
 			-DUSE_SHA1=CollisionDetection -DUSE_SHA256=Builtin $git2_https
 		# only the pinned builds: not the machine's own .pc files (and so no fontconfig: ftext.c's list of paths)
 		PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig

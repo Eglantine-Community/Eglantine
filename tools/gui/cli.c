@@ -6,6 +6,7 @@
 #include "front.h"
 #include "isa.h"
 #include "mach.h"
+#include "sync.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -25,8 +26,10 @@ void cli_usage(FILE *f, const char *prog)
 		"       %s --machine-options MACHINE FEATURES   the console's own options, read from its description\n"
 		"       %s --accuracy MACHINE [MODE] [--src DIR]   the accuracy preset and its CMake options\n"
 		"       %s --isa-list ISA|all                 the reading of src/isa: each ISA's entries\n"
-		"       %s --sync [ensure|clone|update|status] [--src DIR] [--url URL] [--branch NAME]\n"
-		"                                              clone or update the source tree with libgit2\n"
+		"       %s --sync [ensure|clone|update|status|branches] [--src DIR] [--url URL] [--branch NAME]\n"
+		"           [--depth N]                       clone or update the source tree with libgit2: the branch\n"
+		"                                              NAME (main) only, its last N commits (1; 0: all, as a\n"
+		"                                              local URL needs); branches lists the remote's\n"
 		"       %s -P SCRIPT | -E COMMAND...          the build's own `cmake -P` and `cmake -E`\n"
 		"The source tree is --src, else the working folder or one above it that has src/sys, else ./src or\n"
 		"<program>/src, else the tree the program was built in. The build folder is --out, else\n"
@@ -103,6 +106,7 @@ int cli_run(int argc, char **argv, const char *prog, const char *self)
 	const char *src = NULL, *out = NULL, *machine = NULL, *mode = NULL, *vk = "spec", *optfmt = NULL;
 	const char *mopt_m = NULL, *mopt_f = NULL, *isalist = NULL, *acc_m = NULL, *acc_mode = NULL;
 	const char *sync_act = NULL, *sync_url = NULL, *sync_branch = NULL;
+	int sync_depth = XSPE_SYNC_DEPTH;
 	int jobs = 0, vkset = 0, cfg = 0, list = 0, desc = 0, build = 0, ndefs = 0, rc = 2;
 	const char **defs = calloc((size_t)argc + 1, sizeof *defs);
 	for (int i = 1; i < argc; i++) {
@@ -156,6 +160,14 @@ int cli_run(int argc, char **argv, const char *prog, const char *self)
 			sync_url = argv[++i];
 		} else if (!strcmp(s, "--branch") && more) {
 			sync_branch = argv[++i];
+		} else if (!strcmp(s, "--depth") && more) {
+			char *end;
+			long d = strtol(argv[++i], &end, 10);
+			if (*end || d < 0 || d > 1000000) {
+				fprintf(stderr, "%s: --depth %s: a number of commits, 0 (all of them) or more\n", prog, argv[i]);
+				goto out;
+			}
+			sync_depth = (int)d;
 		} else {
 			fprintf(stderr, "%s: %s is not an option of the tools\n", prog, s);
 			fprintf(stderr, "usage:\n");
@@ -174,7 +186,7 @@ int cli_run(int argc, char **argv, const char *prog, const char *self)
 		default_src_for(self, srcbuf, sizeof srcbuf);
 	}
 	if (sync_act)
-		rc = front_sync(sync_act, sync_url, srcbuf, sync_branch);
+		rc = front_sync(sync_act, sync_url, srcbuf, sync_branch, sync_depth);
 	else if (mopt_m)
 		rc = front_machine_options(srcbuf, mopt_m, mopt_f);
 	else if (isalist)

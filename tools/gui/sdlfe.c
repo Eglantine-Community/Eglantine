@@ -17,20 +17,33 @@
 #include "xspe_icon.h"
 #endif
 
-/* the window and its canvas: CV.px is the window's own surface when its format is the canvas's, else OWN, which
-   xp_present blits. PAD: the gamepad, PADX and PADY: its left stick's direction now */
+/* the window and its canvas. The canvas is the window's own surface when that is of the canvas's format
+   (XRGB8888: X11, Windows, the offscreen driver), and xp_present updates the rows that changed. Elsewhere (Android,
+   Wayland, macOS) SDL makes the window's surface a texture of another format (GLES2's ARGB8888 first) and would
+   convert each whole picture to it: there the canvas is OWN, its changed rows go to TEX, a streaming texture of
+   the canvas's own format, and REN draws TEX on the window. RS: the canvas's share of the window's dots in each
+   direction (xp_render_scale); below 1 the canvas is always REN's, and the GPU scales TEX up with a linear filter
+   (the renderer's logical size is the canvas's, so the pointer comes in the canvas's dots). BLIT: neither (no
+   renderer): OWN is converted to the window's surface each picture, as the line on stderr says. PAD: the gamepad,
+   PADX and PADY: its left stick's direction now */
 struct XpView {
 	SDL_Window *win;
 	Canvas cv;
 	uint32_t *own;
 	SDL_Surface *surf;
+	SDL_Renderer *ren;
+	SDL_Texture *tex;
+	double rs;
+	uint32_t *mark; /* xp_mark's dots, MW x MH */
+	int mw, mh;
+	int blit;
 	SDL_Gamepad *pad;
 	int padx, pady;
 };
 
 const char xp_name[] = "SDL 3";
 
-double xp_now(void) { return (double)SDL_GetTicks() / 1000.0; }
+double xp_now(void) { return (double)SDL_GetTicksNS() / 1e9; }
 void xp_delay(int ms) { SDL_Delay((Uint32)ms); }
 Canvas *xp_canvas(XpView *v) { return &v->cv; }
 void xp_colours(XpView *v, const uint32_t *col, int n) { (void)v, (void)col, (void)n; } /* true colour */
@@ -48,6 +61,14 @@ Rect xp_safe_area(XpView *v)
 	Rect r = {0, 0, v->cv.w, v->cv.h};
 	SDL_Rect s;
 	if (v->win && SDL_GetWindowSafeArea(v->win, &s) && s.w > 0 && s.h > 0) {
+		/* the safe area is in the window's coordinates; the renderer's canvas is in its pixels */
+		int ww = 0, wh = 0;
+		if (v->ren && SDL_GetWindowSize(v->win, &ww, &wh) && ww > 0 && wh > 0 &&
+		    (ww != v->cv.w || wh != v->cv.h)) {
+			int x1 = (int)((long long)(s.x + s.w) * v->cv.w / ww), y1 = (int)((long long)(s.y + s.h) * v->cv.h / wh);
+			s.x = (int)((long long)s.x * v->cv.w / ww), s.y = (int)((long long)s.y * v->cv.h / wh);
+			s.w = x1 - s.x, s.h = y1 - s.y;
+		}
 		int x0 = s.x < 0 ? 0 : s.x, y0 = s.y < 0 ? 0 : s.y;
 		int x1 = s.x + s.w > v->cv.w ? v->cv.w : s.x + s.w;
 		int y1 = s.y + s.h > v->cv.h ? v->cv.h : s.y + s.h;
@@ -77,6 +98,104 @@ static void set_icon(SDL_Window *win)
 
 static void pick_init(void);
 static void pick_done(void);
+
+const uint32_t *xp_mark(XpView *v, int *w, int *h)
+{
+#ifdef GUI_HAVE_ICON
+	if (!v->mark) {
+		SDL_IOStream *io = SDL_IOFromConstMem(xspe_icon_png, sizeof xspe_icon_png);
+		SDL_Surface *s = io ? SDL_LoadPNG_IO(io, true) : NULL;
+		SDL_Surface *t = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888) : NULL;
+		if (t && SDL_LockSurface(t)) {
+			v->mark = xmalloc((size_t)t->w * (size_t)t->h * 4);
+			for (int y = 0; y < t->h; y++)
+				memcpy(v->mark + (size_t)y * t->w, (const char *)t->pixels + (size_t)y * t->pitch, (size_t)t->w * 4);
+			v->mw = t->w, v->mh = t->h;
+			SDL_UnlockSurface(t);
+		}
+		SDL_DestroySurface(t);
+		SDL_DestroySurface(s);
+	}
+#endif
+	*w = v->mw, *h = v->mh;
+	return v->mark;
+}
+
+/* the canvas to a texture that REN draws, in place of the window's surface (WAS: what the surface was, for the
+   line on stderr when there is no renderer: then the surface, converted to each picture) -> 1, or 0 */
+static int use_renderer(XpView *v, const char *was)
+{
+	SDL_DestroyWindowSurface(v->win);
+	v->surf = NULL;
+	v->ren = SDL_CreateRenderer(v->win, NULL);
+	if (!v->ren) {
+		fprintf(stderr, "xmb: no renderer for the window (%s): each picture is converted to its surface (%s)\n",
+			SDL_GetError(), was);
+		v->blit = 1;
+		return 0;
+	}
+	const SDL_PixelFormat *f = SDL_GetPointerProperty(SDL_GetRendererProperties(v->ren),
+							  SDL_PROP_RENDERER_TEXTURE_FORMATS_POINTER, NULL);
+	int native = 0;
+	for (int i = 0; f && f[i] != SDL_PIXELFORMAT_UNKNOWN; i++)
+		native |= f[i] == SDL_PIXELFORMAT_XRGB8888;
+	if (!native)
+		fprintf(stderr, "xmb: the renderer %s has no XRGB8888 texture: SDL converts each update\n",
+			SDL_GetRendererName(v->ren));
+	v->cv.px = NULL; /* xp_begin: a canvas of the renderer's, the whole picture again */
+	return 1;
+}
+
+struct XpJob {
+	SDL_Thread *thr;
+	SDL_AtomicInt done;
+	void (*fn)(void *);
+	void *arg;
+};
+
+static int SDLCALL job_run(void *p)
+{
+	XpJob *j = p;
+	j->fn(j->arg);
+	SDL_SetAtomicInt(&j->done, 1);
+	return 0;
+}
+
+XpJob *xp_job(void (*fn)(void *), void *arg)
+{
+	XpJob *j = xmalloc(sizeof *j);
+	memset(j, 0, sizeof *j);
+	j->fn = fn, j->arg = arg;
+	j->thr = SDL_CreateThread(job_run, "xmb job", j);
+	if (!j->thr) {
+		fprintf(stderr, "xmb: no thread (%s): the job runs now\n", SDL_GetError());
+		free(j);
+		fn(arg);
+		return NULL;
+	}
+	return j;
+}
+
+int xp_job_done(XpJob *j)
+{
+	if (!j)
+		return 1;
+	if (!SDL_GetAtomicInt(&j->done))
+		return 0;
+	SDL_WaitThread(j->thr, NULL);
+	free(j);
+	return 1;
+}
+
+double xp_render_scale(XpView *v, double rs)
+{
+	rs = rs < 0.5 ? 0.5 : rs > 1 ? 1 : rs;
+	if (rs < 1 && !v->ren && !v->blit && !use_renderer(v, "XRGB8888"))
+		rs = 1;
+	if (rs != v->rs)
+		v->rs = rs, v->cv.px = NULL;
+	return v->rs;
+}
 
 XpView *xp_open(const XpArgs *o, const char *prog, double *scale_out)
 {
@@ -116,6 +235,11 @@ XpView *xp_open(const XpArgs *o, const char *prog, double *scale_out)
 	}
 	set_icon(v->win);
 	v->cv.w = o->w, v->cv.h = o->h;
+	v->rs = 1;
+	SDL_Surface *ws = SDL_GetWindowSurface(v->win);
+	if (!ws || ws->format != SDL_PIXELFORMAT_XRGB8888 || SDL_MUSTLOCK(ws))
+		/* not the canvas's format: a streaming texture of the canvas's format, drawn by the GPU */
+		use_renderer(v, ws ? SDL_GetPixelFormatName(ws->format) : SDL_GetError());
 	if (scale_out)
 		*scale_out = xp_scale(v, o->scale);
 #ifdef SIGPIPE /* Windows has none: a pipe that closed is an error of the write */
@@ -129,6 +253,11 @@ void xp_close(XpView *v)
 	if (v->pad)
 		SDL_CloseGamepad(v->pad);
 	free(v->own);
+	free(v->mark);
+	if (v->tex)
+		SDL_DestroyTexture(v->tex);
+	if (v->ren)
+		SDL_DestroyRenderer(v->ren);
 	if (v->win)
 		SDL_DestroyWindow(v->win);
 	pick_done();
@@ -139,46 +268,88 @@ void xp_close(XpView *v)
 
 /* ---- the canvas on the window ---- */
 
+/* the renderer's texture of the canvas's size: a new one (its old picture is gone) -> 0 when SDL refused it */
+static int make_tex(XpView *v)
+{
+	if (v->tex)
+		SDL_DestroyTexture(v->tex);
+	v->tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, v->cv.w, v->cv.h);
+	if (!v->tex) {
+		fprintf(stderr, "xmb: no %dx%d texture: %s\n", v->cv.w, v->cv.h, SDL_GetError());
+		return 0;
+	}
+	SDL_SetTextureBlendMode(v->tex, SDL_BLENDMODE_NONE);
+	SDL_SetTextureScaleMode(v->tex, SDL_SCALEMODE_LINEAR);
+	/* the renderer's coordinates are the canvas's dots: the texture fills the window, the pointer comes scaled */
+	SDL_SetRenderLogicalPresentation(v->ren, v->cv.w, v->cv.h, SDL_LOGICAL_PRESENTATION_STRETCH);
+	return 1;
+}
+
 int xp_begin(XpView *v)
 {
-	SDL_Surface *s = SDL_GetWindowSurface(v->win);
-	v->surf = s;
-	int w = s ? s->w : v->cv.w, h = s ? s->h : v->cv.h, resized = 0;
+	SDL_Surface *s = NULL;
+	int w = v->cv.w, h = v->cv.h, resized = 0;
+	if (v->ren) {
+		if (SDL_GetCurrentRenderOutputSize(v->ren, &w, &h))
+			w = (int)(w * v->rs + 0.5), h = (int)(h * v->rs + 0.5);
+		else
+			w = v->cv.w, h = v->cv.h;
+	} else {
+		s = SDL_GetWindowSurface(v->win);
+		v->surf = s;
+		if (s)
+			w = s->w, h = s->h;
+	}
 	if (w < 1)
 		w = 1;
 	if (h < 1)
 		h = 1;
-	int direct = s && s->w == w && s->h == h && s->format == SDL_PIXELFORMAT_XRGB8888 && s->pitch == w * 4 &&
-		     !SDL_MUSTLOCK(s);
+	int direct = !v->ren && s && s->format == SDL_PIXELFORMAT_XRGB8888 && s->pitch == w * 4 && !SDL_MUSTLOCK(s);
 	if (w != v->cv.w || h != v->cv.h || !v->cv.px) {
 		free(v->own);
 		v->own = NULL;
 		resized = 1;
 	}
+	v->cv.w = w, v->cv.h = h;
 	if (direct) {
+		resized |= v->cv.px != s->pixels; /* a new surface: its dots are not the last picture's */
 		v->cv.px = s->pixels;
 	} else {
 		if (!v->own)
 			v->own = xmalloc((size_t)w * (size_t)h * 4);
 		v->cv.px = v->own;
 	}
-	v->cv.w = w, v->cv.h = h;
+	if (v->ren && (resized || !v->tex))
+		resized |= make_tex(v);
 	return resized;
 }
 
-void xp_present(XpView *v)
+void xp_present(XpView *v, Rect r)
 {
+	/* whole rows: their dots are one run in the canvas, as SDL_UpdateTexture takes them with no copy */
+	int y0 = r.y < 0 ? 0 : r.y, y1 = r.y + r.h > v->cv.h ? v->cv.h : r.y + r.h;
+	if (y1 <= y0)
+		return;
+	SDL_Rect rows = {0, y0, v->cv.w, y1 - y0};
+	if (v->ren) {
+		if (!v->tex)
+			return;
+		SDL_UpdateTexture(v->tex, &rows, v->cv.px + (size_t)y0 * (size_t)v->cv.w, v->cv.w * 4);
+		SDL_RenderTexture(v->ren, v->tex, NULL, NULL);
+		SDL_RenderPresent(v->ren);
+		return;
+	}
 	SDL_Surface *s = v->surf;
 	if (!s)
 		return;
 	if (v->cv.px != s->pixels) {
 		SDL_Surface *f = SDL_CreateSurfaceFrom(v->cv.w, v->cv.h, SDL_PIXELFORMAT_XRGB8888, v->cv.px, v->cv.w * 4);
 		if (f) {
-			SDL_BlitSurface(f, NULL, s, NULL);
+			SDL_BlitSurface(f, &rows, s, &rows);
 			SDL_DestroySurface(f);
 		}
 	}
-	SDL_UpdateWindowSurface(v->win);
+	SDL_UpdateWindowSurfaceRects(v->win, &rows, 1);
 }
 
 /* ---- the file dialogs ---- */
@@ -312,10 +483,28 @@ static int button_of(int b)
 }
 
 /* SDL's event E as *X -> 1, or 0 when xmb does not take it */
-static int take(XpView *v, const SDL_Event *e, XpEv *x)
+static int take(XpView *v, const SDL_Event *ev, XpEv *x)
 {
 	memset(x, 0, sizeof *x);
+	SDL_Event conv = *ev;
+	const SDL_Event *e = &conv;
+	if (v->ren) /* the pointer in the canvas's dots: the window's coordinates to the renderer's pixels */
+		SDL_ConvertEventToRenderCoordinates(v->ren, &conv);
 	switch (e->type) {
+	case SDL_EVENT_RENDER_DEVICE_RESET:
+		if (v->ren)
+			make_tex(v);
+		x->type = XE_REDRAW;
+		return 1;
+	case SDL_EVENT_WINDOW_EXPOSED:
+	case SDL_EVENT_WINDOW_SHOWN:
+	case SDL_EVENT_WINDOW_RESTORED:
+	case SDL_EVENT_WINDOW_RESIZED:
+	case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+	case SDL_EVENT_DID_ENTER_FOREGROUND:
+	case SDL_EVENT_RENDER_TARGETS_RESET:
+		x->type = XE_REDRAW;
+		return 1;
 	case SDL_EVENT_QUIT:
 	case SDL_EVENT_WINDOW_CLOSE_REQUESTED: x->type = XE_QUIT; return 1;
 	case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: x->type = XE_SCALE; return 1;

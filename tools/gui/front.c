@@ -546,7 +546,13 @@ static int front_sync_cb(void *ctx, const SyncProgress *p)
 	return 0;
 }
 
-int front_sync(const char *action, const char *url, const char *dir, const char *branch)
+static void front_branch_cb(void *ctx, const char *name)
+{
+	(void)ctx;
+	printf("@branch\t%s\n", name);
+}
+
+int front_sync(const char *action, const char *url, const char *dir, const char *branch, int depth)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (!action || !action[0])
@@ -564,13 +570,15 @@ int front_sync(const char *action, const char *url, const char *dir, const char 
 	SyncStatus st;
 	SyncResult r;
 	if (!strcmp(action, "clone"))
-		r = xspe_sync_clone(url, dir, branch, front_sync_cb, &ps, &st);
+		r = xspe_sync_clone(url, dir, branch, depth, front_sync_cb, &ps, &st);
 	else if (!strcmp(action, "update"))
 		r = xspe_sync_update(dir, branch, front_sync_cb, &ps, &st);
 	else if (!strcmp(action, "ensure"))
-		r = xspe_sync_ensure(url, dir, branch, front_sync_cb, &ps, &st);
+		r = xspe_sync_ensure(url, dir, branch, depth, front_sync_cb, &ps, &st);
+	else if (!strcmp(action, "branches"))
+		r = xspe_sync_branches(url, dir, front_branch_cb, NULL, &st);
 	else {
-		fprintf(stderr, "sync: unknown action '%s' (want ensure, clone, update, or status)\n", action);
+		fprintf(stderr, "sync: unknown action '%s' (want ensure, clone, update, status, or branches)\n", action);
 		return 2;
 	}
 	printf("@sync-done\t%d\t%s\t%s\n", (int)r, st.head, st.msg);
@@ -1170,6 +1178,16 @@ static void fe_conf_load(Fe *a)
 	if (j && atoi(j) >= 1 && atoi(j) <= 256)
 		a->jobs = atoi(j);
 	a->vkdev = vk && !strcmp(vk, "device");
+	/* the branch of the sources: a name that is no branch's is said, and main taken */
+	const char *br = fe_conf_get(a, "sync.branch");
+	if (br && xspe_sync_branch_ok(br)) {
+		snprintf(a->sync_branch, sizeof a->sync_branch, "%s", br);
+	} else if (br) {
+		char m[400];
+		snprintf(m, sizeof m, "sync.branch '%.200s' is not a branch's name: the sources follow %s", br,
+			 XSPE_SYNC_DEFAULT_BRANCH);
+		fe_log_add(a, m);
+	}
 }
 
 /* ---- the children: the build, and a game in a kit ---- */
@@ -1566,8 +1584,38 @@ void fe_mo_refresh(Fe *a, const MachInfo *m, const char *mode, const char *kit)
 		a->mokey[0] = 0; /* asked again when the switches come */
 }
 
+/* main first, then by name */
+static int branch_cmp(const void *x, const void *y)
+{
+	const char *p = *(char *const *)x, *q = *(char *const *)y;
+	int pm = !strcmp(p, XSPE_SYNC_DEFAULT_BRANCH), qm = !strcmp(q, XSPE_SYNC_DEFAULT_BRANCH);
+	return pm != qm ? qm - pm : strcmp(p, q);
+}
+
+static void fe_branches_clear(Fe *a)
+{
+	for (int i = 0; i < a->nbr; i++)
+		free(a->branches[i]);
+	free(a->branches);
+	a->branches = NULL, a->nbr = 0;
+}
+
 static void fe_sync_line(Fe *a, const char *s)
 {
+	if (a->sync_job == SJ_BRANCHES) {
+		if (!strncmp(s, "@branch\t", 8)) {
+			a->branches = xrealloc(a->branches, (size_t)(a->nbr + 1) * sizeof *a->branches);
+			a->branches[a->nbr++] = xstrdup(s + 8);
+		} else if (!strncmp(s, "@sync-done\t", 11)) {
+			const char *t1 = strchr(s + 11, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+			a->br_state = atoi(s + 11) == SYNC_OK ? BR_LISTED : BR_FAILED;
+			snprintf(a->br_msg, sizeof a->br_msg, "%s", t2 ? t2 + 1 : "");
+			qsort(a->branches, (size_t)a->nbr, sizeof *a->branches, branch_cmp);
+		} else if (s[0]) {
+			snprintf(a->br_msg, sizeof a->br_msg, "%s", s);
+		}
+		return;
+	}
 	if (!strncmp(s, "@sync\t", 6)) {
 		char stage[64] = "";
 		unsigned int done = 0, total = 0;
@@ -1625,6 +1673,7 @@ void fe_reload_tree(Fe *a)
 typedef struct {
 	char action[16];
 	char src[PATH_MAX];
+	char branch[128];
 	int wfd;
 	volatile sig_atomic_t *cancel;
 } SyncThreadArg;
@@ -1669,6 +1718,15 @@ static int sync_pipe_cb(void *ctx, const SyncProgress *p)
 	return 0;
 }
 
+static void sync_pipe_branch(void *ctx, const char *name)
+{
+	SyncPipeCtx *sc = ctx;
+	char line[320];
+	int len = snprintf(line, sizeof line, "@branch\t%s\n", name);
+	if (len > 0 && (size_t)len < sizeof line)
+		sync_write_all(sc->wfd, line, (size_t)len);
+}
+
 static void *sync_thread_fn(void *vp)
 {
 	SyncThreadArg *arg = vp;
@@ -1676,11 +1734,13 @@ static void *sync_thread_fn(void *vp)
 	SyncStatus st;
 	SyncResult r;
 	if (!strcmp(arg->action, "clone"))
-		r = xspe_sync_clone(NULL, arg->src, NULL, sync_pipe_cb, &sc, &st);
+		r = xspe_sync_clone(NULL, arg->src, arg->branch, XSPE_SYNC_DEPTH, sync_pipe_cb, &sc, &st);
 	else if (!strcmp(arg->action, "update"))
-		r = xspe_sync_update(arg->src, NULL, sync_pipe_cb, &sc, &st);
+		r = xspe_sync_update(arg->src, arg->branch, sync_pipe_cb, &sc, &st);
+	else if (!strcmp(arg->action, "branches"))
+		r = xspe_sync_branches(NULL, arg->src, sync_pipe_branch, &sc, &st);
 	else
-		r = xspe_sync_ensure(NULL, arg->src, NULL, sync_pipe_cb, &sc, &st);
+		r = xspe_sync_ensure(NULL, arg->src, arg->branch, XSPE_SYNC_DEPTH, sync_pipe_cb, &sc, &st);
 	char line[768];
 	int len = snprintf(line, sizeof line, "@sync-done\t%d\t%s\t%s\n", (int)r, st.head, st.msg);
 	if (len > 0)
@@ -1697,6 +1757,8 @@ void fe_sync_start(Fe *a, const char *action)
 		return;
 	if (!action || !action[0])
 		action = "ensure";
+	a->sync_job = !strcmp(action, "branches") ? SJ_BRANCHES : SJ_SYNC;
+	const char *branch = a->sync_branch[0] ? a->sync_branch : XSPE_SYNC_DEFAULT_BRANCH;
 	a->s.npart = 0;
 	a->sync_done = a->sync_total = 0;
 	a->sync_bytes = 0;
@@ -1704,13 +1766,16 @@ void fe_sync_start(Fe *a, const char *action)
 	a->sync_msg[0] = 0;
 #ifdef XSPE_SYNC_THREADED
 	/* Android apps (app_process) and iOS cannot re-exec self; run libgit2 directly in a worker thread. */
-	char cmd[PATH_MAX + 64];
-	snprintf(cmd, sizeof cmd, "$ sync %s --src %s", action, a->src);
+	char cmd[PATH_MAX + 256];
+	snprintf(cmd, sizeof cmd, "$ sync %s --src %s --branch %s", action, a->src, branch);
 	fe_log_add(a, "");
 	fe_log_add(a, cmd);
 	int pfd[2];
 	if (pipe(pfd) != 0) {
-		a->sync_state = S_FAILED;
+		if (a->sync_job == SJ_BRANCHES)
+			a->br_state = BR_FAILED;
+		else
+			a->sync_state = S_FAILED;
 		snprintf(a->sync_msg, sizeof a->sync_msg, "pipe: %s", strerror(errno));
 		fe_log_add(a, a->sync_msg);
 		a->say(a->ui, "Could not start source update.", FE_SAY_SYNC);
@@ -1719,6 +1784,7 @@ void fe_sync_start(Fe *a, const char *action)
 	SyncThreadArg *arg = xmalloc(sizeof *arg);
 	snprintf(arg->action, sizeof arg->action, "%s", action);
 	snprintf(arg->src, sizeof arg->src, "%s", a->src);
+	snprintf(arg->branch, sizeof arg->branch, "%s", branch);
 	arg->wfd = pfd[1];
 	a->sync_cancel = 0;
 	arg->cancel = &a->sync_cancel;
@@ -1727,7 +1793,10 @@ void fe_sync_start(Fe *a, const char *action)
 		close(pfd[0]);
 		close(pfd[1]);
 		free(arg);
-		a->sync_state = S_FAILED;
+		if (a->sync_job == SJ_BRANCHES)
+			a->br_state = BR_FAILED;
+		else
+			a->sync_state = S_FAILED;
 		snprintf(a->sync_msg, sizeof a->sync_msg, "pthread_create: %s", strerror(err));
 		fe_log_add(a, a->sync_msg);
 		a->say(a->ui, "Could not start source update.", FE_SAY_SYNC);
@@ -1735,25 +1804,51 @@ void fe_sync_start(Fe *a, const char *action)
 	}
 	a->s.fd = pfd[0];
 	a->s.pid = 1;
-	a->sync_state = S_RUNNING;
+	if (a->sync_job == SJ_SYNC)
+		a->sync_state = S_RUNNING;
 #else
-	char *argv[] = {a->self, "--sync", (char *)action, "--src", a->src, NULL};
-	char cmd[PATH_MAX * 2];
-	snprintf(cmd, sizeof cmd, "$ %s --sync %s --src %s", a->self, action, a->src);
+	char *argv[] = {a->self, "--sync", (char *)action, "--src", a->src, "--branch", (char *)branch, NULL};
+	char cmd[PATH_MAX * 2 + 256];
+	snprintf(cmd, sizeof cmd, "$ %s --sync %s --src %s --branch %s", a->self, action, a->src, branch);
 	fe_log_add(a, "");
 	fe_log_add(a, cmd);
 	char err[256] = "";
 	a->s.fd = spawn_piped(argv, &a->s.pid, err, sizeof err);
 	if (a->s.fd < 0) {
 		a->s.pid = 0;
-		a->sync_state = S_FAILED;
-		snprintf(a->sync_msg, sizeof a->sync_msg, "%s", err);
+		if (a->sync_job == SJ_BRANCHES) {
+			a->br_state = BR_FAILED;
+			snprintf(a->br_msg, sizeof a->br_msg, "%s", err);
+		} else {
+			a->sync_state = S_FAILED;
+			snprintf(a->sync_msg, sizeof a->sync_msg, "%s", err);
+		}
 		fe_log_add(a, err);
 		a->say(a->ui, "Could not start source update.", FE_SAY_SYNC);
 		return;
 	}
-	a->sync_state = S_RUNNING;
+	if (a->sync_job == SJ_SYNC)
+		a->sync_state = S_RUNNING;
 #endif
+}
+
+void fe_branches_start(Fe *a)
+{
+	if (a->s.pid || a->b.pid)
+		return;
+	fe_branches_clear(a);
+	a->br_state = BR_LISTING;
+	a->br_msg[0] = 0;
+	fe_sync_start(a, "branches");
+}
+
+int fe_branch_set(Fe *a, const char *name)
+{
+	if (!xspe_sync_branch_ok(name))
+		return 0;
+	snprintf(a->sync_branch, sizeof a->sync_branch, "%s", name);
+	fe_conf_put(a, "sync.branch", strcmp(name, XSPE_SYNC_DEFAULT_BRANCH) ? name : NULL);
+	return 1;
 }
 
 void fe_sync_stop(Fe *a)
@@ -1775,6 +1870,24 @@ void fe_sync_stop(Fe *a)
 static void fe_sync_end(Fe *a)
 {
 	int st = 0;
+	if (a->sync_job == SJ_BRANCHES) {
+#ifdef XSPE_SYNC_THREADED
+		pthread_join(a->sync_thr, NULL);
+#else
+		child_wait(a->s.pid, &st);
+#endif
+		a->s.pid = 0;
+		a->sync_job = SJ_SYNC;
+		if (a->br_state == BR_LISTING) {
+			a->br_state = BR_FAILED;
+			if (!a->br_msg[0])
+				snprintf(a->br_msg, sizeof a->br_msg, "The list of branches ended before its end (exit %d).",
+					 st);
+		}
+		if (a->br_state == BR_FAILED)
+			a->say(a->ui, a->br_msg, FE_SAY_SYNC);
+		return;
+	}
 #ifdef XSPE_SYNC_THREADED
 	pthread_join(a->sync_thr, NULL);
 	a->s.pid = 0;
@@ -1842,6 +1955,7 @@ int fe_read_children(Fe *a)
 							 st);
 					}
 				}
+				got = 1; /* its end changes what the screen says */
 				break;
 			}
 			got = 1;
@@ -1864,11 +1978,8 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 	a->b.fd = a->r.fd = a->o.fd = a->s.fd = -1;
 	a->cur = -1;
 	a->jobs = ncpu();
+	snprintf(a->sync_branch, sizeof a->sync_branch, "%s", XSPE_SYNC_DEFAULT_BRANCH);
 	a->follow = 1;
-	a->nmach = mach_list(a->src, &a->machs);
-	a->ngroups = mach_groups(a->src, a->machs, a->nmach, &a->groups);
-	fe_find_kits(a);
-	xspe_sync_head(a->src, a->sync_head, sizeof a->sync_head);
 	a->saveconf = saveconf;
 	if (readconf)
 		fe_conf_load(a);
@@ -1881,6 +1992,23 @@ void fe_init(Fe *a, const char *prog, const char *self, const char *src, const c
 		fe_gdir_push(a, p);
 	}
 	fe_find_games(a);
+}
+
+void fe_tree_read(FeTree *t)
+{
+	t->nmach = mach_list(t->src, &t->machs);
+	t->ngroups = mach_groups(t->src, t->machs, t->nmach, &t->groups);
+	xspe_sync_head(t->src, t->head, sizeof t->head);
+}
+
+void fe_tree_take(Fe *a, FeTree *t)
+{
+	free(a->machs);
+	free(a->groups);
+	a->machs = t->machs, a->nmach = t->nmach, a->groups = t->groups, a->ngroups = t->ngroups;
+	t->machs = NULL, t->groups = NULL;
+	snprintf(a->sync_head, sizeof a->sync_head, "%s", t->head);
+	fe_find_kits(a);
 	if (!a->nmach) {
 		if (xspe_sync_supported()) {
 			snprintf(a->msg, sizeof a->msg,

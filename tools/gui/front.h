@@ -84,8 +84,10 @@ void child_kill(Proc pid);
 int front_machine_options(const char *src, const char *machine, const char *features);
 int front_build(const char *self, const char *src, const char *machine, const char *mode, const char *out,
 		int jobs, const char *vk, int vkset, int cfg, const char **defs, const char *optfmt);
-/* --sync [ensure|clone|update|status]: sync SRC via libgit2, printing progress and status lines -> 0 or 1 */
-int front_sync(const char *action, const char *url, const char *dir, const char *branch);
+/* --sync [ensure|clone|update|status|branches]: sync SRC via libgit2 (BRANCH: NULL main; DEPTH: the commits that
+   a clone takes, sync.h's XSPE_SYNC_DEPTH), printing progress and status lines ("@branch NAME" for each branch of
+   branches) -> 0 or 1 */
+int front_sync(const char *action, const char *url, const char *dir, const char *branch, int depth);
 
 /* ---- the shell: what xmb does, apart from how it looks ----
 
@@ -111,6 +113,9 @@ int game_console(const char *machine);
 enum { B_NONE, B_CONFIG, B_STEPS, B_DONE, B_FAILED, B_STOPPED };
 /* source sync states */
 enum { S_NONE, S_RUNNING, S_DONE, S_UP_TO_DATE, S_FAILED };
+/* the branches' list (Fe.br_state), and the job of the sync channel (Fe.sync_job) */
+enum { BR_NONE, BR_LISTING, BR_LISTED, BR_FAILED };
+enum { SJ_SYNC, SJ_BRANCHES };
 /* the kinds of a log line, for its colour */
 enum { L_TEXT, L_CMD, L_STATUS, L_ERROR, L_WARN, L_GOOD };
 /* the children */
@@ -203,8 +208,14 @@ typedef struct Fe {
 	char owner[48]; /* the user's own machine shown now (BASE~N, fe_owner), or "" */
 	char need_kit[PATH_MAX], need_cons[128], need_key[256], need_mach[64], need_mode[16];
 
-	/* source tree synchronisation child (--sync ensure|update) or background thread (Android/iOS) */
+	/* source tree synchronisation child (--sync ensure|update|branches) or background thread (Android/iOS); the
+	   branch that it takes (sync.branch, main when not set) */
 	Child s;
+	char sync_branch[128];
+	/* the branches of the remote (fe_branches_start): BRANCHES[NBR], their state (BR_*) and its message */
+	char **branches;
+	int nbr, br_state, sync_job; /* sync_job: what the child or the thread does (SJ_*) */
+	char br_msg[512];
 #ifdef XSPE_SYNC_THREADED
 	pthread_t sync_thr;
 	volatile sig_atomic_t sync_cancel;
@@ -215,10 +226,25 @@ typedef struct Fe {
 	char sync_stage[64], sync_head[16], sync_msg[512];
 } Fe;
 
-/* the shell of PROG on the tree SRC (absolute), with this program SELF: the consoles, the kits, the configuration
-   (read when READCONF; written on each change when SAVECONF) and the games of GAMES (NULL: the configuration's) */
+/* the shell of PROG on the tree SRC (absolute), with this program SELF: the configuration (read when READCONF;
+   written on each change when SAVECONF) and the games of GAMES (NULL: the configuration's). The consoles come
+   after, from fe_tree_read and fe_tree_take */
 void fe_init(Fe *a, const char *prog, const char *self, const char *src, const char *conf_file, int readconf,
 	     int saveconf, const char *games);
+
+/* what the source tree SRC has: its consoles, their groups and the sources' commit. fe_tree_read reads them from
+   SRC alone, so a thread may read them while the window starts (no other cmk.c or strtok work runs then: the
+   options and a console's description need the consoles first); fe_tree_take gives them to the shell, with the kits
+   built, and asks for the sources when there are no consoles */
+typedef struct {
+	char src[PATH_MAX];
+	MachInfo *machs;
+	MachGroup *groups;
+	int nmach, ngroups;
+	char head[16];
+} FeTree;
+void fe_tree_read(FeTree *t);
+void fe_tree_take(Fe *a, FeTree *t);
 /* the console of that name, in MODE when it has it (NULL: its default) -> 1, or 0 when there is none */
 int fe_choose_name(Fe *a, const char *machine, const char *mode);
 /* whether A->need expects a directory rather than a single file */
@@ -229,7 +255,7 @@ int fe_need_pick_mode(const Fe *a);
 int fe_need_open_console(Fe *a);
 /* the log in a file, read as a build's output (--log): its progress too -> 0, or -1 */
 int fe_load_log(Fe *a, const char *path);
-/* the output that the children have now -> 1 when there was some */
+/* the output that the children have now -> 1 when there was some, or one of them ended */
 int fe_read_children(Fe *a);
 /* the children stopped, at the end of the program */
 void fe_quit(Fe *a);
@@ -286,5 +312,9 @@ int fe_opts_shown(const Fe *a, const char *mode, int *needed);
 void fe_reload_tree(Fe *a);
 void fe_sync_start(Fe *a, const char *action);
 void fe_sync_stop(Fe *a);
+/* list the remote's branches into A->branches (main first, then by name), on the sync channel */
+void fe_branches_start(Fe *a);
+/* the branch that the sources follow from now on (sync.branch in the configuration); 0 when NAME is no branch's */
+int fe_branch_set(Fe *a, const char *name);
 
 #endif

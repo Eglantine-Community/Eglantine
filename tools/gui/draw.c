@@ -17,14 +17,20 @@ const unsigned char *draw_glyph8(unsigned char ch, unsigned char tmp[8])
 	return tmp;
 }
 
+static Rect bounds(const Canvas *c)
+{
+	return c->lim.w > 0 && c->lim.h > 0 ? c->lim : (Rect){0, 0, c->w, c->h};
+}
+
 void cv_clip(Canvas *c, Rect r)
 {
-	int x0 = r.x < 0 ? 0 : r.x, y0 = r.y < 0 ? 0 : r.y;
-	int x1 = r.x + r.w > c->w ? c->w : r.x + r.w, y1 = r.y + r.h > c->h ? c->h : r.y + r.h;
+	Rect b = bounds(c);
+	int x0 = r.x < b.x ? b.x : r.x, y0 = r.y < b.y ? b.y : r.y;
+	int x1 = r.x + r.w > b.x + b.w ? b.x + b.w : r.x + r.w, y1 = r.y + r.h > b.y + b.h ? b.y + b.h : r.y + r.h;
 	c->clip = (Rect){x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0};
 }
 
-void cv_noclip(Canvas *c) { c->clip = (Rect){0, 0, c->w, c->h}; }
+void cv_noclip(Canvas *c) { c->clip = bounds(c); }
 
 static uint32_t pal[256];
 static int nexact, done;

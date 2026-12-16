@@ -15,6 +15,7 @@ typedef struct {
 	uint32_t *px; /* 0x00RRGGBB */
 	int w, h;
 	Rect clip;
+	Rect lim; /* the part drawn now (xmb's rows that change), which every clip stays in; 0 wide: all of it */
 } Canvas;
 
 /* the 8 rows of character CH (32 to 126) in font.h's 5x8 font, the stand-in of the VGA BIOS's 8x8 font, a dot in
@@ -30,6 +31,7 @@ void pal_exact(const uint32_t *col, int n);
 #define PAL_CELL(v) (((v) >> 9 & 0x7c00) | ((v) >> 6 & 0x3e0) | ((v) >> 3 & 31))
 const unsigned char *pal_lut(void);
 
+/* the clip: R within the canvas and its lim; cv_noclip: the lim (all of the canvas when it has none) */
 void cv_clip(Canvas *c, Rect r);
 void cv_noclip(Canvas *c);
 /* the picture as a binary PPM (P6) */

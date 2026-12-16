@@ -35,6 +35,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
 > item Jobs at once = 4
     about: How many parts the build makes at once. Enter changes it.
   item Graphics limits = Standard
+  item Render scale = Auto
   item Look = Electric Blue
   item Quit
 == set_editing
@@ -42,6 +43,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
 > item Jobs at once = < 6 >
     about: Left and right change it. Enter keeps it, Esc does not.
   item Graphics limits = Standard
+  item Render scale = Auto
   item Look = Electric Blue
   item Quit
 == set_drop
@@ -49,6 +51,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
 > item Jobs at once = 4
     about: How many parts the build makes at once. Enter changes it.
   item Graphics limits = Standard
+  item Render scale = Auto
   item Look = Electric Blue
   item Quit
 == set_keep
@@ -56,6 +59,7 @@ bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messag
   item Jobs at once = 6
 > item Graphics limits = This computer's
     about: Standard limits make an emulator that runs on any computer.
+  item Render scale = Auto
   item Look = Electric Blue
   item Quit
 == flag_keep
@@ -142,6 +146,7 @@ list: Games folders (2 games)
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Electric Blue
   item Quit
 list: Look
@@ -162,6 +167,7 @@ list: Look
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Midnight
   item Quit
 list: Look
@@ -182,6 +188,7 @@ list: Look
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Electric Blue
   item Quit
 list: Look
@@ -202,6 +209,7 @@ list: Look
 bar: Games Arcade Home consoles Handhelds Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Electric Blue
   item Quit
 list: Look
@@ -222,6 +230,7 @@ list: Look
 bar: Games Home consoles Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Electric Blue
   item Quit
 list: Look
@@ -242,6 +251,7 @@ list: Look
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Electric Blue
   item Quit
 list: Look
@@ -262,6 +272,7 @@ list: Look
 bar: Games Home consoles Handhelds Arcade Computers Other machines Making Messages [Settings]
   item Jobs at once = 32
   item Graphics limits = Standard
+  item Render scale = Auto
 > item Look = Electric Blue
   item Quit
 list: Look
