@@ -1,0 +1,9 @@
+the replicating factor of an element of 2^k bits, 1 <= k <= 5, is its table: proved
+the same, one entry wrong (false): refuted
+the same for any k of 6 bits (a shift by up to 2^63: not proved): unsupported "a left shift by a count of more than 8 bits, in an exact context"
+a store, its plan a choice whose other branch the assumption leaves out: proved
+the same with no assumption (a branch with no store: not proved): unsupported "not a store: 0"
+a store at a + 4f, a choice of two stores: proved
+the same, its branches swapped (false): refuted
+a choice of stores of 4 and 2 bytes (not proved): unsupported "a choice of stores of 2 and 4 bytes, in spaces :FLAT and :FLAT: (IF (= F 1) (MEM-WRITE 16 (:REG A) (:REG B)) (MEM-WRITE 32 (:REG A) (:REG B)))"
+[exit 0]

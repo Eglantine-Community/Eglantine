@@ -135,6 +135,9 @@ xspe_eval_test(isel_rv64 ${XSPE_CORE} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSPE_ISEL
 xspe_eval_test(isel_prove ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${XSPE_ISEL_PPCX86} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/prove.lisp)
 xspe_eval_test(isel_prove_rv64 ${XSPE_CORE} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSPE_ISEL_RV64}
     ${CMAKE_CURRENT_LIST_DIR}/proverv.lisp)
+# the prover where a value or a store is read only where an assumption or a choice holds: a shift count
+# bounded by the assumption (A64's DecodeBitMasks), a static choice of stores, refusals where it cannot
+xspe_eval_test(isel_proveguard ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/proveguard.lisp)
 # leaf functions as one unit (src/isel/fnprove.lisp): A64 functions' effects from the description, proved
 # equal to declared meanings over AAPCS64's registers, or refuted with a counterexample, or refused
 xspe_eval_test(isel_fnprove ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp
