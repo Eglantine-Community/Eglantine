@@ -134,31 +134,32 @@ def main():
 
         rc, out = tool(build, '-j', '4', 't_pass', 't_serial1', 't_serial2')
         case('one -j budget for both kinds', rc, out, 1, 'up to 2 at once, the others at -j 2')
-        # without -j, CMake's own variables: each one set, its tool reads it and gets no -j; CTEST_PARALLEL_LEVEL is
-        # the budget of the RUN_SERIAL split; a bad one refused; -j still goes to both
+        # without -j: CMAKE_BUILD_PARALLEL_LEVEL set, no -j to the build or ctest (ctest reads CTEST_PARALLEL_LEVEL
+        # itself) and its value the RUN_SERIAL budget; CTEST_PARALLEL_LEVEL alone is not read; a bad value refused;
+        # -j still goes to both
         def steps(out, tool_word):
             return [l for l in out.splitlines() if l.startswith('run-tests: $ ') and tool_word in l]
 
-        rc, out = tool(build, 't_made', 't_pass', 't_serial1', 't_serial2', env={'CTEST_PARALLEL_LEVEL': '4'})
-        case('CTEST_PARALLEL_LEVEL as the budget', rc, out, 1, 'ctest CTEST_PARALLEL_LEVEL=4',
-             'up to 2 at once, the others at CTEST_PARALLEL_LEVEL', 'did not pass: t_serial2')
-        if not steps(out, '--target') or not all('--parallel' in l for l in steps(out, '--target')) or \
-                any(' -j ' in l for l in steps(out, '--output-junit')):
-            bad += 1
-            print('FAIL with CTEST_PARALLEL_LEVEL, ctest gets a -j or the build no --parallel:\n%s' % out)
-        rc, out = tool(build, 't_made', 't_pass', env={'CMAKE_BUILD_PARALLEL_LEVEL': '3'})
-        case('CMAKE_BUILD_PARALLEL_LEVEL for the build', rc, out, 0, 'the build CMAKE_BUILD_PARALLEL_LEVEL=3',
-             '2 of 2 passed')
+        rc, out = tool(build, 't_made', 't_pass', 't_serial1', 't_serial2',
+                       env={'CMAKE_BUILD_PARALLEL_LEVEL': '4', 'CTEST_PARALLEL_LEVEL': '4'})
+        case('CMAKE_BUILD_PARALLEL_LEVEL as the budget', rc, out, 1, 'jobs: CMAKE_BUILD_PARALLEL_LEVEL=4: no -j',
+             "up to 2 at once, the others at ctest's own CTEST_PARALLEL_LEVEL", 'did not pass: t_serial2')
         if not steps(out, '--target') or any('--parallel' in l for l in steps(out, '--target')) or \
-                not all(' -j ' in l for l in steps(out, '--output-junit')):
+                not steps(out, '--output-junit') or any(' -j ' in l for l in steps(out, '--output-junit')):
             bad += 1
-            print('FAIL with CMAKE_BUILD_PARALLEL_LEVEL, the build gets a --parallel or ctest no -j:\n%s' % out)
+            print('FAIL with CMAKE_BUILD_PARALLEL_LEVEL, the build or ctest gets a -j:\n%s' % out)
+        rc, out = tool(build, 't_made', 't_pass', env={'CTEST_PARALLEL_LEVEL': '3'})
+        case('CTEST_PARALLEL_LEVEL alone is not read: the CPUs', rc, out, 0,
+             'jobs: %d, the CPUs' % (os.cpu_count() or 1), '--parallel', '2 of 2 passed')
+        if not steps(out, '--output-junit') or not all(' -j ' in l for l in steps(out, '--output-junit')):
+            bad += 1
+            print('FAIL with CTEST_PARALLEL_LEVEL alone, a ctest gets no -j:\n%s' % out)
         rc, out = tool(build, '-j', '3', 't_made', 't_pass',
                        env={'CMAKE_BUILD_PARALLEL_LEVEL': '5', 'CTEST_PARALLEL_LEVEL': '5'})
-        case('-j over both variables', rc, out, 0, 'jobs: -j 3', '--parallel 3', ' -j 3 ', '2 of 2 passed')
-        rc, out = tool(build, '-R', '^t_pass$', env={'CTEST_PARALLEL_LEVEL': 'x'})
-        case('a CTEST_PARALLEL_LEVEL that is no number', rc, out, 2,
-             "CTEST_PARALLEL_LEVEL='x' is not a whole number of jobs from 1")
+        case('-j over the variables', rc, out, 0, 'jobs: -j 3', '--parallel 3', ' -j 3 ', '2 of 2 passed')
+        rc, out = tool(build, '-R', '^t_pass$', env={'CMAKE_BUILD_PARALLEL_LEVEL': 'x'})
+        case('a CMAKE_BUILD_PARALLEL_LEVEL that is no number', rc, out, 2,
+             "CMAKE_BUILD_PARALLEL_LEVEL='x' is not a whole number of jobs from 1")
 
         rc, out = tool(build, '-L', 'serial')
         case('their fixture set up once', rc, out, 1, 'the setups of their fixtures, once: t_setup')
