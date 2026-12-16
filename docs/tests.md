@@ -236,7 +236,13 @@ cross-checks, with the label `oracle`:
   names (a colour the test's shader or clear computes, and its copies) may
   differ by `+-1` per interior channel, which the run prints line by line;
   every other line, counts, buffer words, texels carried through and
-  `00`/`FF` included, must match exactly (`present_unorm_check`).
+  `00`/`FF` included, must match exactly (`present_unorm_check`). A test
+  that samples a block-compressed format natively passes `-DTEXEL_TOL=N`
+  (at most 2; 0 by default): each channel of each texel on its `format NN:`
+  lines may be `N` off the exact decode, as the device's own decoder rounds
+  the interpolated texels its way (`present_texbc_native`: 1 on lavapipe, 2 on
+  RADV). The run prints how many it took; its golden holds the exact texels,
+  so `ACCEPT` is refused there.
 * **Input** (`hid_win32_rawinput`, `hid_win32_xinput`, `hid_win32_xinput_dll` on Windows): tests Win32 rawinput
   alone, direct-linked `rawinput_xinput`, and dynamically loaded `rawinput_xinput_dll` XInput polling,
   button/stick/trigger mapping, slot 0 keyboard-as-pad merging, and per-slot `dwPacketNumber` timestamp

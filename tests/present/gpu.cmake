@@ -6,7 +6,7 @@
 # With -DVALIDATE=ON it runs under the Khronos validation layer where that
 # is installed, and any message of the layer fails it.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files"
-#       -DEXPECTED=gpu.out -DOUT=dir [-DACCEPT=ON] [-DVALIDATE=ON] [-DUNORM_TOL=1 -DUNORM_LINES=REGEX]
+#       -DEXPECTED=gpu.out -DOUT=dir [-DACCEPT=ON] [-DVALIDATE=ON] [-DUNORM_TOL=1 -DUNORM_LINES=REGEX] [-DTEXEL_TOL=N]
 #       [-DRUN_CACHE=dir -DRUN_CACHE_MAX=mib] [-DCC_LAUNCHER="..."] [-DRES_DIR=dir] [-DRES_ONLY=ON]
 #       [-DBUILD_ONLY=ON] [-DRUN_ONLY=ON -DBIN=path [-DARGS=args]] -P gpu.cmake
 # With -DUNORM_TOL=1, a pixel line (a coordinate "(x,y)" and a trailing 8-hex-digit RRGGBBAA word) that
@@ -14,14 +14,18 @@
 # Vulkan's float-to-UNORM conversion gives either of the two nearest codes (convertFloatToUint). UNORM_LINES
 # names the lines whose value is such a conversion of a float the test computes (a shader's output, a clear's
 # colour, and their copies); every other line must match exactly, a texel carried through included.
+# With -DTEXEL_TOL=N (0, the default, 1 or 2), each channel of each texel on a "format NN: RRGGBBAA ..." line
+# (texgpu.lisp's read-back of a guest texture format) may be N off the golden's: a device's own block decoder
+# rounds the interpolated texels its way (present_texbc_native: 1 on lavapipe, 2 on RADV). The format, the
+# number of texels and every other line must still match; its golden holds the exact texels, so ACCEPT is refused.
 # With -DKIT_ENV="NAME=value;..." the presenter runs with those settings (KIT_VK_OFF, ...); with
 # -DEXPECT_ERR=REGEX its error stream (what depends on the device) must match REGEX.
 # With -DWANT_DEVICE=NAME the presenter must say it opened the build's device of that name (gpupick.h).
 # With -DACCEPT=ON, EXPECTED is written with the presenter's output instead of compared (the default is OFF).
 # With -DCHECK_ONLY=ON -DGOT=<file> -DEXPECTED=<file>, only run that output check.
-# _xspe_gpu_compare: OK_VAR TRUE when GOT is WANT, or within UNORM_TOL on the UNORM_LINES lines; WHY_VAR the
-# first line that keeps it apart (its number, both texts and why), or, when it passes under the tolerance,
-# each line it took
+# _xspe_gpu_compare: OK_VAR TRUE when GOT is WANT, or within UNORM_TOL on the UNORM_LINES lines and within
+# TEXEL_TOL on the format lines; WHY_VAR the first line that keeps it apart (its number, both texts and why), or,
+# when it passes under a tolerance, each pixel line it took and a count of the texels it took
 cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
@@ -34,7 +38,20 @@ endif()
 if(DEFINED UNORM_LINES AND NOT UNORM_LINES STREQUAL "" AND (NOT DEFINED UNORM_TOL OR UNORM_TOL STREQUAL ""))
     message(FATAL_ERROR "UNORM_LINES=${UNORM_LINES} is given without UNORM_TOL: no line is taken within a code")
 endif()
-function(_xspe_gpu_compare got want unorm_tol unorm_lines ok_var why_var)
+set(texel_tol 0)
+if(DEFINED TEXEL_TOL AND NOT TEXEL_TOL STREQUAL "")
+    if(NOT TEXEL_TOL MATCHES "^[012]$")
+        message(FATAL_ERROR "TEXEL_TOL=${TEXEL_TOL}: 0, 1 or 2 per channel (2, RADV's, is the most a device's own "
+            "block decoder was measured off the exact decode)")
+    endif()
+    set(texel_tol ${TEXEL_TOL})
+endif()
+if(ACCEPT AND texel_tol GREATER 0)
+    message(FATAL_ERROR "ACCEPT=ON with TEXEL_TOL=${texel_tol}: ${EXPECTED} holds the exact texels and this run's "
+        "are the device's own decoder's, so it is not written from the run (present_texbc_native.out is "
+        "present_texbc.out without its three decode lines)")
+endif()
+function(_xspe_gpu_compare got want unorm_tol unorm_lines texel_tol ok_var why_var)
     set(${why_var} "" PARENT_SCOPE)
     if(got STREQUAL want)
         set(${ok_var} TRUE PARENT_SCOPE)
@@ -56,7 +73,13 @@ function(_xspe_gpu_compare got want unorm_tol unorm_lines ok_var why_var)
         return()
     endif()
     set(px "^(.*\\([0-9]+,[0-9]+\\).* )([0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F])$")
+    set(hex8 "[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]")
+    set(fmt "^format [0-9A-F]+:( ${hex8})+$")
     set(took "")
+    set(texel_lines 0)
+    set(texel_off 0)
+    set(texel_by1 0)
+    set(texel_by2 0)
     math(EXPR last "${n_got} - 1")
     foreach(idx RANGE 0 ${last})
         list(GET got_lines ${idx} gline)
@@ -68,6 +91,57 @@ function(_xspe_gpu_compare got want unorm_tol unorm_lines ok_var why_var)
         string(REPLACE "__XSPE_SEMI__" ";" gshow "${gline}")
         string(REPLACE "__XSPE_SEMI__" ";" wshow "${wline}")
         set(at "line ${lineno}: '${gshow}', the golden '${wshow}'")
+        if(texel_tol GREATER 0 AND gline MATCHES "${fmt}" AND wline MATCHES "${fmt}")
+            string(REGEX REPLACE ":.*" "" g_name "${gline}")
+            string(REGEX REPLACE ":.*" "" w_name "${wline}")
+            if(NOT g_name STREQUAL w_name)
+                set(${ok_var} FALSE PARENT_SCOPE)
+                set(${why_var} "${at}: '${g_name}' where the golden has '${w_name}', which must match" PARENT_SCOPE)
+                return()
+            endif()
+            string(REGEX REPLACE "^[^:]*:" "" g_texels "${gline}")
+            string(REGEX REPLACE "^[^:]*:" "" w_texels "${wline}")
+            string(REGEX MATCHALL "${hex8}" g_texels "${g_texels}")
+            string(REGEX MATCHALL "${hex8}" w_texels "${w_texels}")
+            list(LENGTH g_texels n_gt)
+            list(LENGTH w_texels n_wt)
+            if(NOT n_gt EQUAL n_wt)
+                set(${ok_var} FALSE PARENT_SCOPE)
+                set(${why_var} "${at}: ${n_gt} texels, the golden's ${n_wt}, which must match" PARENT_SCOPE)
+                return()
+            endif()
+            math(EXPR tlast "${n_gt} - 1")
+            foreach(t RANGE 0 ${tlast})
+                list(GET g_texels ${t} gt)
+                list(GET w_texels ${t} wt)
+                if(gt STREQUAL wt)
+                    continue()
+                endif()
+                math(EXPR texel_off "${texel_off} + 1")
+                foreach(off 0 2 4 6)
+                    string(SUBSTRING "${gt}" ${off} 2 gb)
+                    string(SUBSTRING "${wt}" ${off} 2 wb)
+                    math(EXPR diff "0x${gb} - 0x${wb}")
+                    if(diff LESS 0)
+                        math(EXPR diff "-${diff}")
+                    endif()
+                    math(EXPR ch "${off} / 2")
+                    if(diff GREATER texel_tol)
+                        set(${ok_var} FALSE PARENT_SCOPE)
+                        set(${why_var} "${at}: texel ${t} channel ${ch} is 0x${gb}, the golden's 0x${wb}, ${diff} apart, past TEXEL_TOL=${texel_tol}"
+                            PARENT_SCOPE)
+                        return()
+                    endif()
+                    if(diff EQUAL 1)
+                        math(EXPR texel_by1 "${texel_by1} + 1")
+                    elseif(diff EQUAL 2)
+                        math(EXPR texel_by2 "${texel_by2} + 1")
+                    endif()
+                endforeach()
+            endforeach()
+            math(EXPR texel_lines "${texel_lines} + 1")
+            continue()
+        endif()
         if(tol LESS_EQUAL 0)
             set(${ok_var} FALSE PARENT_SCOPE)
             set(${why_var} "${at} (UNORM_TOL is not given: every line must match)" PARENT_SCOPE)
@@ -125,9 +199,21 @@ function(_xspe_gpu_compare got want unorm_tol unorm_lines ok_var why_var)
         endforeach()
         list(APPEND took "line ${lineno} ${g_hex} for ${w_hex}")
     endforeach()
-    string(REPLACE ";" ", " took "${took}")
+    set(said "")
+    if(took)
+        string(REPLACE ";" ", " took "${took}")
+        list(APPEND said "UNORM_TOL=${tol} took ${took}")
+    endif()
+    if(texel_lines GREATER 0)
+        set(most 1)
+        if(texel_by2 GREATER 0)
+            set(most 2)
+        endif()
+        list(APPEND said "TEXEL_TOL=${texel_tol} took ${texel_lines} format lines: ${texel_off} texels off, ${texel_by1} channels by 1 and ${texel_by2} by 2 (the most ${most})")
+    endif()
+    string(REPLACE ";" "; " said "${said}")
     set(${ok_var} TRUE PARENT_SCOPE)
-    set(${why_var} "UNORM_TOL=${tol} took ${took}" PARENT_SCOPE)
+    set(${why_var} "${said}" PARENT_SCOPE)
 endfunction()
 if(CHECK_ONLY)
     file(READ ${GOT} out)
@@ -137,7 +223,7 @@ if(CHECK_ONLY)
         return()
     endif()
     file(READ ${EXPECTED} want)
-    _xspe_gpu_compare("${out}" "${want}" "${UNORM_TOL}" "${UNORM_LINES}" ok why)
+    _xspe_gpu_compare("${out}" "${want}" "${UNORM_TOL}" "${UNORM_LINES}" "${texel_tol}" ok why)
     if(NOT ok)
         message(FATAL_ERROR "output differs from ${EXPECTED}: ${why}")
     endif()
@@ -338,7 +424,7 @@ if(NOT EXISTS "${EXPECTED}")
         "configure with -DXSPE_ACCEPT=ON and run the test to write it")
 endif()
 file(READ ${EXPECTED} want)
-_xspe_gpu_compare("${out}" "${want}" "${UNORM_TOL}" "${UNORM_LINES}" ok why)
+_xspe_gpu_compare("${out}" "${want}" "${UNORM_TOL}" "${UNORM_LINES}" "${texel_tol}" ok why)
 if(NOT ok)
     file(WRITE ${OUT}/present.got "${out}")
     message(FATAL_ERROR "the shown frame differs from ${EXPECTED}; see ${OUT}/present.got and present.ppm: ${why}")

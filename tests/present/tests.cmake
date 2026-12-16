@@ -228,7 +228,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texgpu_dynoff -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texgpu_dynoff PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the DXT formats with random interpolated blocks: the GPU decode under the pinned spec limits with BC turned off
-    # via KIT_VK_OFF (texbc.lisp; present_texgpu already samples BC1..3 natively without vendor interpolation rounding)
+    # via KIT_VK_OFF, bit-exact (texbc.lisp; present_texgpu samples BC1..3 natively on endpoint-only blocks)
     add_test(NAME present_texbc
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texbc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
@@ -237,6 +237,17 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
             -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texbc.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texbc -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texbc PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+    # the same blocks sampled natively (VK_FORMAT_BC1..3 on, as on any device with BC): the device's own decoder
+    # rounds the interpolated texels its way, so each channel may be TEXEL_TOL=2 off the exact texels (1 on
+    # lavapipe, 2 on RADV). Its golden is present_texbc.out without the three decode lines, never a run's output
+    # (gpu.cmake refuses ACCEPT with TEXEL_TOL); a device without BC prints those lines and fails, as present_texgpu
+    add_test(NAME present_texbc_native
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texbc_native.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
+            "-DINPUT=${present_lisp_pinned};${present_t}/texbc.lisp;${present_t}/texgpu.lisp"
+            -DTEXEL_TOL=2 -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texbc_native.out
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texbc_native -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
+    set_tests_properties(present_texbc_native PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # the masked clear's pixels: the channels it masks keep the first clear's (clearmask.lisp)
     add_test(NAME present_cleargpu
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_cleargpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}

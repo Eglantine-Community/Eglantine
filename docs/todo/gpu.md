@@ -64,15 +64,8 @@ yet run on a device); BC1-7 and E5B9G9R9 decoders match. Open:
 
 Build models (`docs/build-models.md`). Branch `dynbuild`, worktree `~/lisp-ps3-dyn`.
 
-1. **A native-sampling twin of `present_texbc`** (the rest of the spec and profile native-format pick, whose
-   goldens hold on lavapipe and RADV). `present_texbc` stays on the decode (`KIT_VK_OFF` of BC1..3): its random
-   DXT blocks sampled by the device's own decoder differ from the exact decode (`src/core/codec/bc.lisp`) by up
-   to 1 per channel on lavapipe (255 of 384 texels) and up to 2 on RADV (242 of 384). A native twin needs a
-   per-channel tolerance on its `format NN:` lines (`tests/present/gpu.cmake` takes one only on `(x,y)` pixel
-   lines, and only 1). Ask the Track 3 owner first; `present_texgpu` already samples BC1..3 natively on
-   endpoint-only blocks.
-2. **Metal has no dynamic form.** Baselines and dynamic builds take the spec tables (apple7).
-3. **The mobile and Apple generic GPU cost models have one member each** (`vkmobile` = Mali-G715, `applegpu` =
+1. **Metal has no dynamic form.** Baselines and dynamic builds take the spec tables (apple7).
+2. **The mobile and Apple generic GPU cost models have one member each** (`vkmobile` = Mali-G715, `applegpu` =
    M5). Measure an Adreno and an older Apple GPU through ucas, then run the targets `cost_mean_<family>-regen`.
 
 ## Open GitHub issues
