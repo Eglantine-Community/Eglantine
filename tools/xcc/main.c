@@ -1083,10 +1083,15 @@ cc_link_exec(const char *image, const char *out, int a64)
 	if (a64 && (cb == NULL || !*cb) && cc_exec_ok(XCC_CBCAOT_A64))
 		cb = XCC_CBCAOT_A64;
 #endif
-	/* a dist's: cbcaot and its runtime cbcaot_exe beside this xcc (tools/dist/dist.sh) */
+	/* a dist's: cbcaot and its runtime cbcaot_exe beside this xcc (tools/dist/dist.sh); in an Android app's
+	 * lib/<abi>, where the package's executables are lib<name>.so, libcbcaot_a64.so and libcbcaot_exe_a64.so */
 	if ((cb == NULL || !*cb) && cc_beside(beside, sizeof beside, a64 ? "cbcaot_a64" : "cbcaot")) {
 		cb = beside;
 		rt = cc_beside(rtbuf, sizeof rtbuf, a64 ? "cbcaot_exe_a64" : "cbcaot_exe");
+	}
+	if (a64 && (cb == NULL || !*cb) && cc_beside(beside, sizeof beside, "libcbcaot_a64.so")) {
+		cb = beside;
+		rt = cc_beside(rtbuf, sizeof rtbuf, "libcbcaot_exe_a64.so");
 	}
 	if (cb == NULL || !*cb) {
 		fprintf(stderr, "xcc: the link of %s needs %s, and this xcc knows none: none is beside it, "

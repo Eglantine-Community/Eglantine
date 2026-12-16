@@ -27,6 +27,13 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "runtime.h"
+#if defined(__ANDROID__) && __ANDROID_API__ < 30
+/* bionic declares memfd_create from API 30 on (an app of a lower API level, tools/dist/dist.sh's 28); the kernel's
+ * call is Linux 3.17's */
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+static int memfd_create(const char *name, unsigned int flags) { return (int)syscall(__NR_memfd_create, name, flags); }
+#endif
 
 #ifdef CBCAOT_EXEC
 /* The runtime of an executable that cbcaot writes (cbcaot --exec, src/rec/elfexe.lisp): this file is linked once,

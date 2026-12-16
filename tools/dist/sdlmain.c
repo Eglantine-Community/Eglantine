@@ -21,6 +21,43 @@
 
 int xspe_gui_main(int argc, char **argv);
 
+#if defined(SDL_PLATFORM_ANDROID)
+/* xcc's C library: the APK's assets/xcc/libc (dist.sh, the names in assets/xcc/libc.txt), copied at each start (some
+   200 KB, so an update's library replaces the last) to DATA/xcc/libc, which the app's builds give xcc as
+   XCC_LIBC_DIR: xcc reads the library from a folder, and an app's assets are no files. xcc itself, cbcaot_a64 and its
+   runtime are the APK's lib/arm64-v8a, where an app may run its programs. An APK without xcc has no libc.txt */
+static void unpack_xcc_libc(const char *data)
+{
+	char dir[PATH_MAX], path[PATH_MAX], asset[PATH_MAX];
+	size_t n = 0;
+	char *list = SDL_LoadFile("xcc/libc.txt", &n);
+	if (!list)
+		return;
+	snprintf(dir, sizeof dir, "%s/xcc", data);
+	mkdir(dir, 0700);
+	snprintf(dir, sizeof dir, "%s/xcc/libc", data);
+	mkdir(dir, 0700);
+	for (char *name = strtok(list, "\n"); name; name = strtok(NULL, "\n")) {
+		size_t m = 0;
+		snprintf(asset, sizeof asset, "xcc/libc/%s", name);
+		void *b = SDL_LoadFile(asset, &m);
+		if (!b) {
+			SDL_Log("xspe: the APK's %s does not read: %s", asset, SDL_GetError());
+			continue;
+		}
+		snprintf(path, sizeof path, "%s/%s", dir, name);
+		FILE *f = fopen(path, "wb");
+		if (!f || fwrite(b, 1, m, f) != m)
+			SDL_Log("xspe: xcc's library file %s does not write", path);
+		if (f)
+			fclose(f);
+		SDL_free(b);
+	}
+	SDL_free(list);
+	setenv("XCC_LIBC_DIR", dir, 1);
+}
+#endif
+
 static int get_storage_dir(char *out, size_t size)
 {
 	out[0] = 0;
@@ -71,6 +108,9 @@ int main(int argc, char *argv[])
 		mkdir(tmp, 0700);
 		if (!getenv("TMPDIR"))
 			setenv("TMPDIR", tmp, 1);
+#if defined(SDL_PLATFORM_ANDROID)
+		unpack_xcc_libc(data);
+#endif
 		(void)chdir(data);
 		if (!have_src) {
 			snprintf(src, sizeof src, "%s/src", data);

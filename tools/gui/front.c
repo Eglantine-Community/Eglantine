@@ -24,6 +24,9 @@
 #endif
 #include "spawn.h"
 #include <unistd.h>
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 #if defined(__FreeBSD__) || defined(__DragonFly__)
 #include <sys/sysctl.h>
 #endif
@@ -162,6 +165,20 @@ int front_accuracy_report(const char *src, const char *machine, const char *mode
 void self_path(const char *argv0, char *out, size_t size)
 {
 	out[0] = 0;
+#if defined(__ANDROID__)
+	/* In the app this code is libmain.so in app_process (/proc/self/exe is app_process): the program that runs the
+	   app's builds and options is libxspe_cli.so beside it, in the native library folder, the one folder an app
+	   may run its programs from (tools/dist/dist.sh); in that program, the program itself. */
+	Dl_info di;
+	if (dladdr((void *)self_path, &di) && di.dli_fname && di.dli_fname[0] == '/') {
+		const char *sl = strrchr(di.dli_fname, '/');
+		if (!strcmp(sl, "/libmain.so"))
+			snprintf(out, size, "%.*s/libxspe_cli.so", (int)(sl - di.dli_fname), di.dli_fname);
+		else
+			snprintf(out, size, "%s", di.dli_fname);
+		return;
+	}
+#endif
 #if defined(__FreeBSD__) || defined(__DragonFly__)
 	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
 	size_t n = size;
@@ -1196,16 +1213,6 @@ void fe_build_start(Fe *a)
 {
 	if (a->b.pid || a->cur < 0 || a->machs[a->cur].refused[0])
 		return;
-#ifdef __ANDROID__
-	a->bmach = a->cur;
-	snprintf(a->bmode, sizeof a->bmode, "%s", fe_cur_mode(a));
-	a->phase = B_FAILED;
-	snprintf(a->lastline, sizeof a->lastline,
-		 "Building kits is not available inside the Android app; build a kit on a computer.");
-	fe_log_add(a, a->lastline);
-	a->say(a->ui, "Building kits requires a desktop C compiler.", FE_SAY_BUILD);
-	return;
-#endif
 	MachInfo *m = &a->machs[a->cur];
 	snprintf(a->bmode, sizeof a->bmode, "%s", fe_cur_mode(a));
 	default_out(a->src, m->name, a->bmode, a->bout, sizeof a->bout);
@@ -1480,11 +1487,6 @@ void fe_opts_request(Fe *a)
 	a->ngpu = 0, a->gpudef[0] = 0, a->oerr[0] = 0;
 	mopts_features_free(a->ofeat);
 	a->ofeat = NULL;
-#ifdef __ANDROID__
-	a->ostate = 3;
-	snprintf(a->oerr, sizeof a->oerr, "Build options require a desktop host toolchain.");
-	return;
-#endif
 	char out[PATH_MAX];
 	snprintf(out, sizeof out, "%s/xspe-%s-%ld-options", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", a->prog,
 		 (long)getpid());

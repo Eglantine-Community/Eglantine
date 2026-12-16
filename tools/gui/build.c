@@ -959,13 +959,19 @@ static Cmk *configure(const BuildOpts *o, char **ccp)
 	const char *ccenv = getenv("CC");
 	char *cc = which(ccenv && *ccenv ? ccenv : "cc");
 	if (!cc && !(ccenv && *ccenv)) {
-		/* no system C compiler: the xcc beside this program (a dist's), else on the PATH */
+		/* no system C compiler: the xcc beside this program (a dist's; libxcc.so in an Android app's native
+		   library folder, tools/dist/dist.sh), else on the PATH */
 		char *dir = xstrdup(o->self), *slash = strrchr(dir, '/');
 		if (slash) {
 			*slash = 0;
 			char *x = cat(dir, "/", "xcc");
 			cc = which(x);
 			free(x);
+			if (!cc) {
+				x = cat(dir, "/", "libxcc.so");
+				cc = which(x);
+				free(x);
+			}
 		}
 		free(dir);
 		if (!cc)

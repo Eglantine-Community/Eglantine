@@ -14,6 +14,7 @@
 #   README    how to start xspe, what xcc is for, where the source is
 #
 # usage: dist.sh [-t TARGET] [-o OUT] [-w WORK] [-j JOBS] [-r REV] [-x XCCDIR] [-S|--bundle-src] [--system-deps]
+#                [--android-package ID]
 #
 #   -t TARGET      linux-x86_64 linux-arm64 linux-i686 linux-armhf linux-armel linux-riscv64 linux-ppc64le
 #                  linux-ppc64 linux-ppc linux-s390x linux-loongarch64 linux-mips64el linux-mipsel linux-sparc64
@@ -30,6 +31,8 @@
 #   -x XCCDIR      keep the built xcc in XCCDIR, and use it again while its sources, compiler and flags are the
 #                  same (XCCDIR/xcc.stamp holds them)
 #   -S, --bundle-src  include src/ (git archive) in the archive even when the GUI has libgit2 auto-clone
+#   --android-package ID  the APK's package (dev.xspe.gui): another one installs beside the app, for a test, and is
+#                  debuggable (adb's run-as runs its programs as the app)
 #   --system-deps  SDL 3, FreeType and libgit2 from this machine's pkg-config, not the pinned sources (Linux and
 #                  macOS, the target this machine's own)
 #
@@ -54,7 +57,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-target='' out=$PWD/dist work='' jobs=2 rev=HEAD xccdir='' sysdeps=0 keepwork=0 bundle_src=''
+target='' out=$PWD/dist work='' jobs=2 rev=HEAD xccdir='' sysdeps=0 keepwork=0 bundle_src='' apkid=dev.xspe.gui
 
 die() {
 	echo "dist.sh: $*" >&2
@@ -75,6 +78,7 @@ while [ $# -gt 0 ]; do
 	-x) xccdir=${2:?}; shift 2 ;;
 	-S | --bundle-src) bundle_src=1; shift ;;
 	--system-deps) sysdeps=1; shift ;;
+	--android-package) apkid=${2:?}; shift 2 ;;
 	-h | --help) usage ;;
 	*) echo "dist.sh: $1: not an option" >&2; usage ;;
 	esac
@@ -649,6 +653,36 @@ android | ios)
 	;;
 esac
 
+# ---- xcc in the Android app (arm64) ----
+# The app builds kits with xcc (tools/xcc/README.md, "AArch64"): xcc, cbcaot_a64 and its runtime are the APK's
+# lib/arm64-v8a, libxcc.so, libcbcaot_a64.so and libcbcaot_exe_a64.so, the one folder an app may run its programs
+# from (an app that targets SDK 29 or later may not run files of its own data; extractNativeLibs puts them there),
+# and xcc's library is assets/xcc/libc, which the app copies to its data (sdlmain.c). They are xcc_a64_dist's
+# (tools/cbcaot/CMakeLists.txt): a tree of this machine configured with XSPE_XCC_A64_CC, the target's C compiler,
+# lowers cbcaot_a64 with ctil and builds them. libxspe_cli.so (climain.c) is the GUI's own program, which the app runs
+# for its builds and options (tools/gui/front.c, self_path): the app cannot run itself again.
+if [ "$target" = android-arm64 ]; then
+	[ -n "$hostcc" ] || die "android-arm64: cbcaot_a64 is lowered by ctil on this machine, which has no C compiler (set CC_FOR_BUILD)"
+	xaw=$work/xcc-a64
+	xgen=''
+	command -v ninja >/dev/null 2>&1 && xgen='-G Ninja'
+	echo "dist.sh: xcc for the app: configure and build xcc_a64_dist in $xaw"
+	# shellcheck disable=SC2086
+	cmake -S "$tree" -B "$xaw" $xgen -DCMAKE_C_COMPILER="$hostcc" -DCMAKE_BUILD_TYPE=Release -DXSPE_MACHINE=cbc \
+		-DXSPE_BUILD_XCC=ON -DXSPE_ENABLE_TESTING=OFF "-DXSPE_XCC_A64_CC=$cc" >"$work/xcc-a64.log" 2>&1 || {
+		tail -n 20 "$work/xcc-a64.log"
+		die "xcc for the app: the configure failed"
+	}
+	cmake --build "$xaw" --target xcc_a64_dist -j "$jobs" >>"$work/xcc-a64.log" 2>&1 || {
+		tail -n 20 "$work/xcc-a64.log"
+		die "xcc for the app: the build failed"
+	}
+	echo "dist.sh: tools/gui: libxspe_cli.so"
+	$cc -std=c99 -O2 -c "$here/climain.c" -o "$gui/climain.o"
+	# shellcheck disable=SC2086
+	(cd "$gui" && $cc -o libxspe_cli.so $objs climain.o $libs '-Wl,-rpath,$ORIGIN')
+fi
+
 # ---- the package of the platform ----
 
 ver=$short
@@ -660,6 +694,18 @@ android)
 	mkdir -p "$a/lib/$abi" "$a/classes"
 	cp "$deps/lib/libSDL3.so" "$gui/libmain.so" "$a/lib/$abi/"
 	"$ndkbin/llvm-strip" --strip-unneeded "$a/lib/$abi/libSDL3.so" "$a/lib/$abi/libmain.so"
+	if [ "$target" = android-arm64 ]; then
+		# cbcaot's runtime keeps its symbols: cbcaot_a64 --exec reads aot_rec_step and cbc_aot_link there
+		cp "$xaw/xcc-a64/xcc" "$a/lib/$abi/libxcc.so"
+		cp "$xaw/xcc-a64/cbcaot_a64" "$a/lib/$abi/libcbcaot_a64.so"
+		cp "$xaw/xcc-a64/cbcaot_exe_a64" "$a/lib/$abi/libcbcaot_exe_a64.so"
+		cp "$gui/libxspe_cli.so" "$a/lib/$abi/"
+		"$ndkbin/llvm-strip" --strip-unneeded "$a/lib/$abi/libxcc.so" "$a/lib/$abi/libcbcaot_a64.so" \
+			"$a/lib/$abi/libxspe_cli.so"
+		mkdir -p "$a/assets/xcc/libc"
+		cp "$xaw"/xcc-a64/libc/*.c "$a/assets/xcc/libc/"
+		(cd "$a/assets/xcc/libc" && ls -- *.c) >"$a/assets/xcc/libc.txt"
+	fi
 	sdlsrc=$(ls -d "$work/sdl3"/*/ | head -n 1)
 	javac -nowarn -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d "$a/classes" \
 		"$sdlsrc"android-project/app/src/main/java/org/libsdl/app/*.java
@@ -668,6 +714,9 @@ android)
 		$(find "$a/classes" -name '*.class')
 	icon_attr=''
 	res_zip=''
+	# a test package is debuggable: adb's run-as runs its programs as the app does (its user and sandbox)
+	debuggable=''
+	[ "$apkid" = dev.xspe.gui ] || debuggable=' android:debuggable="true"'
 	if [ -f "$tree/dist/mascot.svg" ] && command -v rsvg-convert >/dev/null 2>&1; then
 		mkdir -p "$a/res/drawable" "$a/res/mipmap-anydpi-v26" \
 			"$a/res/mipmap-mdpi" "$a/res/mipmap-hdpi" "$a/res/mipmap-xhdpi" \
@@ -704,7 +753,7 @@ EOI
 	fi
 	cat >"$a/AndroidManifest.xml" <<EOM
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.xspe.gui"
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$apkid"
     android:versionCode="1" android:versionName="$ver">
   <uses-sdk android:minSdkVersion="$api" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
@@ -712,7 +761,7 @@ EOI
   <uses-feature android:glEsVersion="0x00020000"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <application android:label="xspe"$icon_attr android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
-      android:extractNativeLibs="true" android:hardwareAccelerated="true">
+      android:extractNativeLibs="true" android:hardwareAccelerated="true"$debuggable>
     <activity android:name="org.libsdl.app.SDLActivity" android:exported="true" android:launchMode="singleInstance"
         android:alwaysRetainTaskState="true"
         android:screenOrientation="sensorLandscape"
@@ -731,7 +780,10 @@ EOM
 	else
 		"$ANDROID_BUILD_TOOLS/aapt2" link --manifest "$a/AndroidManifest.xml" -I "$ANDROID_JAR" -o "$a/base.apk"
 	fi
-	(cd "$a" && zip -q -r base.apk classes.dex lib)
+	assets=''
+	[ -d "$a/assets" ] && assets=assets
+	# shellcheck disable=SC2086
+	(cd "$a" && zip -q -r base.apk classes.dex lib $assets)
 	"$ANDROID_BUILD_TOOLS/zipalign" -P 16 -f 4 "$a/base.apk" "$a/aligned.apk"
 	if [ -n "${DIST_KEYSTORE:-}" ]; then
 		ks=$DIST_KEYSTORE pass=${DIST_KEYPASS:?DIST_KEYSTORE needs DIST_KEYPASS}
