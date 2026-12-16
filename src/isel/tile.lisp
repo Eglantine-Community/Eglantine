@@ -158,7 +158,9 @@
 
   (defvar *cover-revalidate* t
     "nil while a failure kept in *COVER-SCRATCH* is covered again (COVER-1): the
-     covers under it read what is kept")
+     covers under it read what is kept. A cover from the top of another memo
+     table (COVER-0) covers its own failures again: it is the same cover there
+     as anywhere, and the memo table under way may keep what it gave")
 
   (defun merge-cycle-keys (keys into)
     "add each still-pending token in KEYS to INTO, deduplicated by EQ"
@@ -862,10 +864,13 @@
     "COVER's cover of EXPR, with MEMO's table of the covers that meet a cycle (*COVER-SCRATCH*)"
     (if (assoc memo *cover-scratch* :test #'eq)
         (cover-1 expr kind leaves memo)
-        ;; (the covers under way it meets are its memo's, which another memo's covers do not depend on)
+        ;; (the covers under way it meets are its memo's, which another memo's covers do not depend on; and it
+        ;; covers its own failures again even while another memo's failure is covered again: the cover that
+        ;; asked for it may keep what it gives in that memo, so it must give its plan alone, isel_coverreval)
         (let ((*cover-scratch* (cons (cons memo nil) *cover-scratch*))
               (*cover-cycle* nil)
-              (*cover-cycle-keys* nil))
+              (*cover-cycle-keys* nil)
+              (*cover-revalidate* t))
           (cover-1 expr kind leaves memo))))
 
   (defvar *held-leaves* nil

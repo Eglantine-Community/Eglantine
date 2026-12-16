@@ -1,0 +1,7 @@
+the lane's body alone: cost 1
+the lane alone: cost 1
+the whole first: cost 3
+the lane after it, the same memo table: cost 1
+the lane first: cost 1
+the whole after it, the same memo table: cost 3
+[exit 0]
