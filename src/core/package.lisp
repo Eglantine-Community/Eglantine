@@ -115,7 +115,7 @@
     #:regfile #:regfile-p #:rf-name #:rf-count #:rf-width #:rf-storage #:rf-zero #:rf-zero-reads
     #:rf-slot #:rf-role #:rf-scratch #:rf-fields #:rf-uniform #:rf-doc
     #:rf-alias #:rf-join #:rf-view-p #:regs-views #:rf-storage-bits
-    #:regs-units #:regs-unit #:regs-slots #:rf-unit-bits #:defreach #:regs-reach #:regs-reached
+    #:regs-units #:regs-unit #:regs-slots #:regs-family #:regs-lanes #:rf-unit-bits #:defreach #:regs-reach #:regs-reached
     ;; flags as registers (regs.lisp): docs/norm.md, topic 2
     #:reg-field #:set-reg-field #:set-reg-fields #:rf-field
     ;; exceptions and traps (exc.lisp): docs/norm.md, topic 3

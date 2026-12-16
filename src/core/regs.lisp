@@ -150,6 +150,76 @@
       (loop for (sf slsb sw) in (rf-storage-bits key f)
             collect (list (regs-unit key (rf-name sf) (and (rf-count sf) n)) slsb sw))))
 
+  ;; ---- families and lanes ----------------------------------------------------------------------
+  ;;
+  ;; The views are the alias facts: x86's ymm is xmm below ymmh, zmm is xmm, ymmh and zmmh; A64's q, d,
+  ;; s, h and b are the low bits of vreg; MMX's mm is the low 64 bits of the x87's st. A file's family is
+  ;; the files and views that share a unit with it, closed over the views (xmm's: xmm ymmh zmmh ymm zmm).
+  ;; A lane of W bits of a register of R bits (W divides R) is its bits i*W .. (i+1)*W - 1, lane i: a
+  ;; place for a W-bit value, the slots those bits are. REGS-LANES gives each place of a family with every
+  ;; register and lane that names it: a 128-bit value in ymmh5 is lane 1 of ymm5 and of zmm5, one in bits
+  ;; 127-0 of zmmh5 lane 2 of zmm5; a 256-bit value in xmm5 and ymmh5 is ymm5 and lane 0 of zmm5. Nothing
+  ;; here reads a model's reach (REGS-REACHED) or a form's price (isel's lanes.lisp): a caller adds them.
+
+  (defun rf-static-bits (key f)
+    "the width of file or view F of KEY for KEY's model"
+    (let ((*isa-context* key)) (static-value (rf-width f) nil)))
+
+  (defun rf-unit-files (key f)
+    "the names of the files with storage whose units hold the bits of file or view F of KEY"
+    (remove-duplicates (mapcar (lambda (s) (rf-name (first s))) (rf-storage-bits key f))
+                       :test #'same-name-p :from-end t))
+
+  (defun regs-family (key file)
+    "-> the names of KEY's files and views that share a unit with FILE (a file or a view), FILE among them,
+     closed over the views: the files with storage in DEFREGS order, then the views in theirs"
+    (let ((held (rf-unit-files key (regs-file key file)))
+          (views (regs-views key)))
+      (loop for grown = nil
+            do (dolist (v views)
+                 (let ((us (rf-unit-files key v)))
+                   (when (intersection us held :test #'same-name-p)
+                     (dolist (u us)
+                       (unless (member u held :test #'same-name-p)
+                         (setq held (append held (list u)) grown t))))))
+            while grown)
+      (append (loop for f in (find-regs key)
+                    when (member (rf-name f) held :test #'same-name-p) collect (rf-name f))
+              (loop for v in views
+                    when (intersection (rf-unit-files key v) held :test #'same-name-p) collect (rf-name v)))))
+
+  (defun regs-lanes (key file width)
+    "-> ((((unit lsb width) ...) (name n lane) ...) ...): each place of WIDTH bits in the units of FILE's family
+     (REGS-FAMILY, of KEY) that is a lane of one of its registers. Lane i of register n of a file or view NAME
+     whose width WIDTH divides is its bits i*WIDTH up: the place is the slots (REGS-SLOTS) they are, from the
+     low bits up. Each place lists every (name n lane) that names it, the narrowest register first (then in
+     REGS-FAMILY order); the places are in the order of their first slot's unit, then its LSB. N is nil for a
+     file of one register"
+    (let* ((order (regs-family key file))
+           (places nil))
+      (dolist (name order)
+        (let* ((f (regs-file key name))
+               (bits (rf-static-bits key f)))
+          (when (and (integerp bits) (>= bits width) (zerop (mod bits width)))
+            (dolist (n (if (rf-count f) (loop for i below (rf-count f) collect i) (list nil)))
+              (let ((slots (regs-slots key name n)))
+                (dotimes (lane (floor bits width))
+                  (let* ((lo (* lane width)) (hi (+ lo width)) (at 0)
+                         (where (loop for (u slsb sw) in slots
+                                      for a = (max lo at) for b = (min hi (+ at sw))
+                                      when (< a b) collect (list u (+ slsb (- a at)) (- b a))
+                                      do (incf at sw)))
+                         (p (assoc where places :test #'equal))
+                         (e (list name n lane bits)))
+                    (if p (push e (cdr p)) (push (list where e) places)))))))))
+      (flet ((rank (e) (+ (* (fourth e) 1024) (position (first e) order :test #'same-name-p))))
+        (mapcar (lambda (p)
+                  (cons (first p) (mapcar #'butlast (sort (copy-list (rest p)) #'< :key #'rank))))
+                (sort places (lambda (a b)
+                               (let ((sa (first (first a))) (sb (first (first b))))
+                                 (or (< (first sa) (first sb))
+                                     (and (= (first sa) (first sb)) (< (second sa) (second sb)))))))))))
+
   ;; ---- reach -----------------------------------------------------------------------------------
   ;;
   ;; Which registers of a file an instruction can name is a fact of its encoding: the width of the

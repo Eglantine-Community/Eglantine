@@ -7,6 +7,7 @@ leaf frames, intrusive vtables, cold exceptions, ...) is listed in [relaxations.
 
 * [From plan to emitter](#from-plan-to-emitter)
 * [Host registers](#host-registers)
+  * [Vector registers from the alias facts](#vector-registers-from-the-alias-facts)
 * [Blocks and trampolines](#blocks-and-trampolines)
 * [The code cache](#the-code-cache)
   * [Code in a guest's own memory](#code-in-a-guests-own-memory)
@@ -345,6 +346,47 @@ nothing from an alias (its load at block entry costs what the direct load
 does), and a block is short, so counting is cheap and fits the block better
 than a static choice (`r1`, `r2`, `r3` ...) would. Other guest registers live
 in the state struct, addressed off `r10`.
+
+### Vector registers from the alias facts
+
+The goal (Track 2, Maty, 2026-12-13): no fixed vector register map. Where a guest vector lives is the solver's
+choice, by costs and weights; aliasing a guest register is a weighted preference, not a pin. The build does the
+work, and the run stays cheap.
+
+**The facts** are the host description's DEFREGS views (`src/core/regs.lisp`): x86's `ymm` is `(:join xmm ymmh)`
+and, with AVX-512, `zmm` is `(:join xmm ymmh zmmh)`; A64's `q d s h b` are `(:alias (vreg 0))`; `mm` is
+`(:alias (st 0))`. Nothing is written per backend. From them:
+
+| Query | Gives |
+|---|---|
+| `regs-units`, `regs-slots` | the storage registers, and a register of any file or view as its slots |
+| `regs-family key file` | the files and views that share storage with FILE (xmm's: xmm ymmh zmmh ymm zmm) |
+| `regs-lanes key file width` | each place of WIDTH bits in the family, with every register and lane that names it: a 128-bit value in ymmh5 is lane 1 of ymm5 and zmm5, one in zmmh5's low bits lane 2 of zmm5 (`core_reglanes`) |
+| `regs-reached` (`defreach`) | the registers an encoding can name for a model (VEX 16, EVEX 32) |
+| `lane-price` (`src/isel/lanes.lisp`) | the proved, cheapest get and put of a lane (VEXTRACTI128, VINSERTI32X4 ...); a lane no form reaches is no place |
+| `slot-file-model` (`src/isel/slotmodel.lisp`) | regclass's model: the files `:vec`, `:wide` and `:park` with their prices |
+
+On x86-64 with AVX-512 this gives 128 places for a 128-bit value (four in each of 32 zmm), so the SPU's 128
+registers could all stay in registers; A64 has 32. The steps that follow, each one PR:
+
+1. **Done (this section's PR):** the query above. No allocator reads it yet; every plan and every byte is as
+   before.
+2. **Packing as a weighted preference.**
+   - (a) `slot-file-model` takes its `:park` places from `regs-lanes` of the vector file at the value's width
+     (all lanes of the family: ymmh n, and zmmh n's two with AVX-512), each priced by `lane-price`; its
+     `park-view` argument goes. Gate: `isel_slotmodel` and `isel_lanes`; no rec golden reads it.
+   - (b) Two guest 128-bit vectors that the block's forms read together get a pair preference to share one ymm
+     (four one zmm): regclass's pair cost (`host-pair-cost`), weighted by the uses a 256-bit or 512-bit form
+     does at once. A packed value's lone use pays the lane's get and put; the solver weighs that against a
+     spill. No weight is infinite, and with no preference the placement is today's.
+   - (c) The recompiler places a block's vector values with `solve-register-placement` on that model instead of
+     `rec-choose-vhot`'s count, and emits the lane moves from `lanes.lisp`'s proved forms. Gate: with packing
+     weighed out (weight 0) `rec_bytes_ppu`, `rec_bytes_spu`, `rec_bytes_vu1`, `rec_plans` are byte-identical;
+     then the packed run's speed by `xspe-profile`.
+3. **Retire the fixed vector maps.** `:vec-scratch` and `:vec-alias` of a derived map, `host-vector-split`,
+   `veca64.lisp`'s `+rec-nvscratch+` and `*rec-valias-extra*`, the A32 pair's pins and `ps2x86m.lisp`'s table
+   become the solver's output or `(:hard ...)`/`(:prefer ...)` constraints with their reasons (the owner approves
+   `ps2x86m.lisp` first). `rec_regmapderive` and `rec_slots` then print the solver's homes.
 
 ## Blocks and trampolines
 
