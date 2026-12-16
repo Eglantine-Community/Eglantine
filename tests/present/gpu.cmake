@@ -7,8 +7,11 @@
 # is installed, and any message of the layer fails it.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files"
 #       -DEXPECTED=gpu.out -DOUT=dir [-DACCEPT=ON] [-DVALIDATE=ON] [-DUNORM_TOL=1 -DUNORM_LINES=REGEX] [-DTEXEL_TOL=N]
-#       [-DRUN_CACHE=dir -DRUN_CACHE_MAX=mib] [-DCC_LAUNCHER="..."] [-DRES_DIR=dir] [-DRES_ONLY=ON]
+#       [-DRUN_CACHE=dir -DRUN_CACHE_MAX=mib] [-DCC_LAUNCHER="..."] [-DRES_DIR=dir]
 #       [-DBUILD_ONLY=ON] [-DRUN_ONLY=ON -DBIN=path [-DARGS=args]] -P gpu.cmake
+# With -DRES_DIR=dir, the presenter links the resolute objects the build made there (xspe_vk_resolute_objs,
+# resolute.cmake) and fails when one is older than its C file or a header it includes; without it, the test compiles
+# them in OUT, again when one of those files, the compiler or its flags changed.
 # With -DUNORM_TOL=1, a pixel line (a coordinate "(x,y)" and a trailing 8-hex-digit RRGGBBAA word) that
 # UNORM_LINES matches may differ by <= 1 per interior channel (excluding 00<->01 and FE<->FF endpoint flips):
 # Vulkan's float-to-UNORM conversion gives either of the two nearest codes (convertFloatToUint). UNORM_LINES
@@ -251,93 +254,74 @@ if(RUN_ONLY)
     set(out_bin ${BIN})
 else()
     include(${CMAKE_CURRENT_LIST_DIR}/../prefix.cmake)
+    include(${CMAKE_CURRENT_LIST_DIR}/resolute.cmake)
+    _xspe_res_vars()
     if(WIN32)
-        set(plat_res win32)
-        set(plat_inc -I${RT}/unix -I${RT}/win32)
-        set(plat_src ${RT}/win32/win32.c)
-        set(plat_libs ${VKLIB} -lpthread)
-        set(plat_cflags)
         set(out_bin ${OUT}/present.exe)
     else()
-        set(plat_res unix)
-        set(plat_inc -I${RT}/unix)
-        set(plat_src ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c)
-        set(plat_libs ${VKLIB} -lm -pthread)
-        # -pthread at each compile too, as the one compile-and-link before the objects were shared: it defines
-        # _REENTRANT, which glibc reads as _POSIX_C_SOURCE 199506L under -std=c99 (present.c's clock_gettime)
-        set(plat_cflags -pthread)
         set(out_bin ${OUT}/present)
     endif()
-    set(vk_rt_src ${RT}/vulkan/vulkan.c ${RT}/vulkan/present.c)
-    set(flags -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-label -Wno-unused-parameter
-        -Wno-unused-function -Wno-unused-but-set-variable ${plat_cflags} ${cc_prefix})
-    set(c_incs -I${RT}/common ${plat_inc} -I${RT}/vulkan -I${VKINC})
+    set(plat_libs ${VKLIB} ${res_libs})
 
+    # in the parent of the object's directory, from which ccache writes the depfile's relative paths (resolute.cmake)
     function(_xspe_gpu_compile_obj src obj)
-        execute_process(COMMAND ${CC_LAUNCHER} ${CC} ${flags} ${c_incs} -c ${src} -o ${obj}
-            ERROR_VARIABLE err RESULT_VARIABLE rc)
+        get_filename_component(obj_dir ${obj} DIRECTORY)
+        get_filename_component(base ${obj_dir} DIRECTORY)
+        execute_process(COMMAND ${CC_LAUNCHER} ${CC} ${res_flags} ${res_incs} ${ARGN} -c ${src} -o ${obj}
+            WORKING_DIRECTORY ${base} ERROR_VARIABLE err RESULT_VARIABLE rc)
         if(NOT rc EQUAL 0)
             message(FATAL_ERROR "compiling ${src} failed: ${err}")
         endif()
     endfunction()
 
-    function(_xspe_gpu_resolute_objs out_var obj_dir fallback_dir force)
-        file(MAKE_DIRECTORY ${obj_dir})
+    # _xspe_gpu_resolute_objs(OUT_VAR): the resolute objects the presenter links. With RES_DIR, the build's
+    # (xspe_vk_resolute_objs, tests/present/resolute.cmake), which must be newer than their C files and headers: a
+    # test that ran without a rebuild after a change to them fails, not tests the old code. Without RES_DIR, this
+    # test's own in OUT, compiled again when one of the files its depfile names changed.
+    function(_xspe_gpu_resolute_objs out_var)
         set(objs)
-        foreach(src IN LISTS plat_src vk_rt_src)
-            get_filename_component(dir ${src} DIRECTORY)
-            get_filename_component(dir_name ${dir} NAME)
-            get_filename_component(stem ${src} NAME_WE)
-            set(obj ${obj_dir}/${dir_name}_${stem}.o)
-            if(force)
-                string(RANDOM LENGTH 8 rand)
-                set(tmp_obj ${obj}.${rand}.tmp.o)
-                _xspe_gpu_compile_obj(${src} ${tmp_obj})
-                set(need_write TRUE)
-                if(EXISTS ${obj})
-                    file(SHA256 ${tmp_obj} h_new)
-                    file(SHA256 ${obj} h_old)
-                    if(h_new STREQUAL h_old)
-                        set(need_write FALSE)
+        foreach(src IN LISTS res_src)
+            if(RES_DIR)
+                _xspe_res_obj(obj ${RES_DIR} ${src})
+                _xspe_res_stale(stale ${obj})
+                if(stale)
+                    message(FATAL_ERROR "${obj} is missing or older than ${src} or a header it includes: build the "
+                        "GPU tests' resolute objects first (ninja; tests/present/resolute.cmake)")
+                endif()
+            else()
+                # ... or when the compiler or its flags changed (the command in <obj>.cmd)
+                _xspe_res_obj(obj ${OUT} ${src})
+                _xspe_res_stale(stale ${obj})
+                set(cmd "${CC};${res_flags};${res_incs}")
+                if(NOT stale AND EXISTS ${obj}.cmd)
+                    file(READ ${obj}.cmd old_cmd)
+                    if(NOT old_cmd STREQUAL cmd)
+                        set(stale TRUE)
                     endif()
+                elseif(NOT EXISTS ${obj}.cmd)
+                    set(stale TRUE)
                 endif()
-                if(need_write)
-                    file(RENAME ${tmp_obj} ${obj})
-                else()
-                    file(REMOVE ${tmp_obj})
+                if(stale)
+                    _xspe_gpu_compile_obj(${src} ${obj} -MD -MF ${obj}.d)
+                    file(WRITE ${obj}.cmd "${cmd}")
                 endif()
-            elseif(NOT EXISTS ${obj})
-                set(obj ${fallback_dir}/${dir_name}_${stem}.o)
-                _xspe_gpu_compile_obj(${src} ${obj})
             endif()
             list(APPEND objs ${obj})
         endforeach()
         set(${out_var} ${objs} PARENT_SCOPE)
     endfunction()
 
-    if(RES_ONLY)
-        if(NOT RES_DIR)
-            message(FATAL_ERROR "gpu.cmake: -DRES_ONLY=ON requires -DRES_DIR=<dir>")
-        endif()
-        _xspe_gpu_resolute_objs(res_objs "${RES_DIR}" "${RES_DIR}" TRUE)
-        return()
-    endif()
-
     file(MAKE_DIRECTORY ${OUT})
     include(${CMAKE_CURRENT_LIST_DIR}/../caches.cmake)
     include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rsp.cmake)
     xspe_write_rsp(${OUT}/present.rsp ${INPUT})
-    execute_process(COMMAND ${CTIL} --emit ${OUT}/present.c ${ctil_cache_args} -R ${plat_res},vulkan ${ctil_prefix} @${OUT}/present.rsp
+    execute_process(COMMAND ${CTIL} --emit ${OUT}/present.c ${ctil_cache_args} -R ${res_plat},vulkan ${ctil_prefix} @${OUT}/present.rsp
         ERROR_VARIABLE err RESULT_VARIABLE rc)
     file(REMOVE ${OUT}/present.rsp)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "ctil --emit failed: ${err}")
     endif()
-    if(RES_DIR)
-        _xspe_gpu_resolute_objs(res_objs "${RES_DIR}" "${OUT}" FALSE)
-    else()
-        _xspe_gpu_resolute_objs(res_objs "${OUT}" "${OUT}" FALSE)
-    endif()
+    _xspe_gpu_resolute_objs(res_objs)
     _xspe_gpu_compile_obj(${OUT}/present.c ${OUT}/present.o)
     execute_process(COMMAND ${CC} ${OUT}/present.o ${res_objs} ${plat_libs} -o ${out_bin}
         ERROR_VARIABLE err RESULT_VARIABLE rc)

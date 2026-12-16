@@ -640,7 +640,7 @@ if(XSPE_TEST_SM53_CORPUS)
 endif()
 # the C compiler's launcher, as xspe_test_caches gives it (tests/CMakeLists.txt): empty for none
 set(present_cc_launcher_arg "-DCC_LAUNCHER=${xspe_cc_launcher_esc}")
-function(_present_vk_gpu_test name cc_arg res_dir res_fixture input expected out)
+function(_present_vk_gpu_test name cc_arg res_dir input expected out)
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/${name}.rsp
             -DPREFIX=${XSPE_PREFIX} ${cc_arg} ${present_cc_launcher_arg}
@@ -648,7 +648,7 @@ function(_present_vk_gpu_test name cc_arg res_dir res_fixture input expected out
             "-DINPUT=${input}" -DEXPECTED=${expected} -DOUT=${out} -DVALIDATE=ON
             -DRES_DIR=${res_dir} ${xspe_lowcmp_cache} ${ARGN} -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(${name} PROPERTIES
-        SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE FIXTURES_REQUIRED ${res_fixture})
+        SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     set_property(GLOBAL PROPERTY xspe_input_${name} "${input}")
 endfunction()
 function(_present_mx_kit_test name case expected out)
@@ -659,18 +659,13 @@ function(_present_mx_kit_test name case expected out)
         SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE FIXTURES_REQUIRED present_mx_kit)
 endfunction()
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
+    # the resolute objects the GPU tests link, built (and built again when their C files or headers change) by the
+    # build: with the pinned vklimits.h and with the build's (tests/present/resolute.cmake)
+    include(${present_t}/resolute.cmake)
     set(present_vk_res_pinned_dir ${CMAKE_CURRENT_BINARY_DIR}/vk-resolute-pinned)
-    add_test(NAME present_vk_resolute_pinned
-        COMMAND ${CMAKE_COMMAND} -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG} ${present_cc_launcher_arg}
-            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
-            -DRES_ONLY=ON -DRES_DIR=${present_vk_res_pinned_dir} -P ${present_t}/gpu.cmake)
-    set_tests_properties(present_vk_resolute_pinned PROPERTIES FIXTURES_SETUP present_vk_res_pinned)
+    xspe_vk_resolute_objs(xspe_vk_resolute_pinned ${present_vk_res_pinned_dir} "${XSPE_VK_PINNED_CC_ARG}")
     set(present_vk_res_dir ${CMAKE_CURRENT_BINARY_DIR}/vk-resolute)
-    add_test(NAME present_vk_resolute
-        COMMAND ${CMAKE_COMMAND} -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG} ${present_cc_launcher_arg}
-            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
-            -DRES_ONLY=ON -DRES_DIR=${present_vk_res_dir} -P ${present_t}/gpu.cmake)
-    set_tests_properties(present_vk_resolute PROPERTIES FIXTURES_SETUP present_vk_res)
+    xspe_vk_resolute_objs(xspe_vk_resolute ${present_vk_res_dir} "${XSPE_CC_ARG}")
     set(present_mx_kit_dir ${CMAKE_CURRENT_BINARY_DIR}/mx-kit)
     if(WIN32)
         set(present_mx_kit_bin ${present_mx_kit_dir}/present.exe)
@@ -702,7 +697,6 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -DRES_DIR=${present_vk_res_pinned_dir} ${xspe_lowcmp_cache} -DBUILD_ONLY=ON -P ${present_t}/gpu.cmake)
     set_tests_properties(present_mx_kit PROPERTIES
         FIXTURES_SETUP present_mx_kit
-        FIXTURES_REQUIRED present_vk_res_pinned
         PROCESSORS ${XSPE_CTIL_WORKERS})
     set_property(GLOBAL PROPERTY xspe_input_present_mx_kit "${present_mx_kit_input}")
     xspe_ctil_opts(TESTS present_mx_kit OPTS --workers ${XSPE_CTIL_WORKERS})
@@ -722,7 +716,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     _present_mx_kit_test(present_mxdetile mxdetile ${PROJECT_SOURCE_DIR}/tests/golden/present_mxdetile.out
         ${CMAKE_CURRENT_BINARY_DIR}/mxdetile)
     # the T239 (GA10F) block linear detile shader on the device against the CPU walk of mx-bl-offset (mxdetile.lisp)
-    _present_vk_gpu_test(present_mxdetile_ga10f "${XSPE_VK_PINNED_CC_ARG}" ${present_vk_res_pinned_dir} present_vk_res_pinned
+    _present_vk_gpu_test(present_mxdetile_ga10f "${XSPE_VK_PINNED_CC_ARG}" ${present_vk_res_pinned_dir}
         "${XSPE_CORE};${PROJECT_SOURCE_DIR}/tests/isa/sm53/hlebuild.lisp;${XSPE_LIB};${XSPE_MME2};${XSPE_SM53_GA10F};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT_VK};${present_t}/t239def.lisp;${present_t}/mxdetile.lisp"
         ${PROJECT_SOURCE_DIR}/tests/golden/present_mxdetile_ga10f.out ${CMAKE_CURRENT_BINARY_DIR}/mxdetile-ga10f)
     # a draw's textures and buffers made ready, the draw refused; the images checked against the CPU (mxready.lisp)
@@ -790,7 +784,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         ${CMAKE_CURRENT_BINARY_DIR}/mxvid -DUNORM_TOL=1 "-DUNORM_LINES=^(inst|pair) ")
     _present_mx_kit_test(present_mxops mxops ${XSPE_GOLDEN_DIR}/present_mxops.out
         ${CMAKE_CURRENT_BINARY_DIR}/mxops)
-    _present_vk_gpu_test(present_mxcubemipint "${XSPE_CC_ARG}" ${present_vk_res_dir} present_vk_res
+    _present_vk_gpu_test(present_mxcubemipint "${XSPE_CC_ARG}" ${present_vk_res_dir}
         "${present_mx_dev_lisp};${present_t}/mxcubemipint.lisp" ${XSPE_GOLDEN_DIR}/present_mxcubemipint.out
         ${CMAKE_CURRENT_BINARY_DIR}/mxcubemipint)
     set(present_mx_gpu_tests present_mxdetile_ga10f present_mxcubemipint)
