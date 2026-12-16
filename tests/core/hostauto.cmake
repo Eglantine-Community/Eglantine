@@ -82,12 +82,12 @@ check_hosts(fbsd-ci-sdl
 # Linux native (raw/lightweight first, even when SDL3 is installed)
 check_hosts(linux-native
     "-DTEST_SYS=Linux;-DTEST_CPU=x86;-DTEST_GPU=amdgpu;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
-    "HOSTS: win=x11_raw in=x11_raw_xi2 aud=(pipewire|alsa|tinyalsa) med=ffmpeg net=(io_uring_raw|sockets) file=(io_uring_raw|mmap) wait=epoll")
+    "HOSTS: win=x11_raw in=x11_raw_xi2 aud=(pipewire|alsa|tinyalsa) med=ffmpeg net=(io_uring_raw|sockets) file=(io_uring_raw|mmap) wait=(io_uring|epoll)")
 
 # Linux native with Vulkan: prefers WSI-capable X11 host (x11_xcb/x11_xlib/sdl3) so present.c has a surface
 check_hosts(linux-native-vk
     "-DTEST_SYS=Linux;-DTEST_CPU=x86;-DTEST_GPU=vk;-DTEST_MODEL=native;-DTEST_WIN_MODEL=native;${yes_sdl}"
-    "HOSTS: win=(x11_xcb|x11_xlib|sdl3) in=(x11_xinput|x11_core|sdl3) aud=(pipewire|alsa|tinyalsa) med=ffmpeg net=(io_uring_raw|sockets) file=(io_uring_raw|mmap) wait=epoll")
+    "HOSTS: win=(x11_xcb|x11_xlib|sdl3) in=(x11_xinput|x11_core|sdl3) aud=(pipewire|alsa|tinyalsa) med=ffmpeg net=(io_uring_raw|sockets) file=(io_uring_raw|mmap) wait=(io_uring|epoll)")
 
 # Linux CI (dynamic) with SDL3: widest coverage (sdl3 window/input/audio, sockets, mmap, poll)
 check_hosts(linux-ci-sdl

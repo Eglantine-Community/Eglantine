@@ -5,9 +5,16 @@
  * src/hostisa/<option>/<host>.lisp) and writes its choice as gen/hostisa_kit.h (CTIL_HOSTISA_TABLE): two rows,
  * the best schedule with a fake CRTC's latch (a server's timer: Xvfb's Present) and with a real display's. The run
  * loop (src/run/machine.lisp) then runs a guest frame at once from its start to its present, and waits between two
- * frames in one kernel wait with a deadline (the build's wait host, XSPE_WAIT_HOST: kevent, epoll, poll's ppoll or
- * select; one a build, never a run-time switch) that also watches the back ends' fds (the window's connection: its
- * events pumped at once).
+ * frames in one kernel wait with a deadline (the build's wait host, XSPE_WAIT_HOST: kevent, io_uring, epoll, poll's
+ * ppoll or select; one a build, never a run-time switch) that also watches the back ends' fds (the window's
+ * connection: its events pumped at once).
+ *
+ * io_uring (Linux 5.5): each watched fd a one-shot IORING_OP_POLL_ADD, queued again at the next wait once it
+ * completed, and one IORING_OP_TIMEOUT to the absolute deadline (CLOCK_MONOTONIC, IORING_TIMEOUT_ABS), all in the
+ * one io_uring_enter that waits; the completions read from the CQ ring (uring.h, the ring the file and network hosts
+ * use too). A kernel that refuses it (no io_uring, kernel.io_uring_disabled, a seccomp filter, a kernel before 5.5
+ * that has no absolute TIMEOUT) is said once at the run's start, naming the build's wait host and what the run does
+ * instead: the table off, pace-wait's order (KIT_FRAME_TABLE=0's); a run never changes the wait host.
  *
  * The start of the next frame (the table's anchor):
  *   HA_VBLANK      the vblank it aims at less the lead: the next vblank V(n) = phase + k period with
@@ -35,9 +42,16 @@
 #elif defined(CTIL_WAIT_EPOLL)
 #include <sys/epoll.h>
 #define HF_EPOLL 1
+#elif defined(CTIL_WAIT_IO_URING)
+/* the system calls, unless the unit has liburing's form already (filerd.h with XSPE_FILE_HOST=io_uring_lib) */
+#if !defined(CTIL_URING_RAW) && !defined(CTIL_URING_LIB)
+#define CTIL_URING_RAW
+#endif
+#include "uring.h"
+#define HF_IO_URING 1
 #elif defined(CTIL_WAIT_SELECT)
 #define HF_SELECT 1
-#elif defined(CTIL_WAIT_IO_URING) || defined(CTIL_WAIT_PORT) || defined(CTIL_WAIT_DEVPOLL) || defined(CTIL_WAIT_POLLSET)
+#elif defined(CTIL_WAIT_PORT) || defined(CTIL_WAIT_DEVPOLL) || defined(CTIL_WAIT_POLLSET)
 #error "this wait host is declared (src/hostisa/wait), not written yet: XSPE_WAIT_HOST=poll"
 #endif
 
@@ -91,6 +105,102 @@ static uint64_t hf_now(void)
 	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
+#if HF_IO_URING
+/* the ring: at most HF_FDS polls and two TIMEOUTs in flight (the deadline's and one a past wait left, about to
+   complete), so its 16 entries and the CQ's 32 never fill */
+#define HF_URING_SQ 16u
+#define HF_URING_TIMEOUT (1ull << 32) /* a TIMEOUT's user data: this bit and its number; a poll's: its fd's index + 1 */
+static struct uring hf_ring;
+static uint32_t hf_armed;    /* bit i: the poll of HF.fd[i] is in flight */
+static uint32_t hf_failed;   /* bit i: its poll failed (said once): left out of the wait */
+static uint64_t hf_tmo_at;   /* the deadline of the TIMEOUT in flight, 0 none */
+static uint32_t hf_tmo_seq;  /* its number */
+static struct __kernel_timespec hf_tmo_ts; /* the kernel copies it when it takes the entry, at the next submit */
+
+/* a TIMEOUT to the absolute DEADLINE queued, its user data DATA -> 0 when the queue is full */
+static int hf_uring_timeout(uint64_t deadline, uint64_t data)
+{
+	struct io_uring_sqe *e = uring_sqe(&hf_ring);
+	if (!e)
+		return 0;
+	hf_tmo_ts.tv_sec = (long long)(deadline / 1000000000ull);
+	hf_tmo_ts.tv_nsec = (long long)(deadline % 1000000000ull);
+	e->opcode = IORING_OP_TIMEOUT;
+	e->addr = (uint64_t)(uintptr_t)&hf_tmo_ts;
+	e->len = 1;
+	e->off = 0; /* the time alone, no count of completions */
+	e->timeout_flags = IORING_TIMEOUT_ABS;
+	e->user_data = data;
+	return 1;
+}
+
+/* the ring, and the kernel's absolute TIMEOUT (Linux 5.5) asked once: one already due completes with -ETIME
+   -> 0, or the negative errno of the refusal; *WHAT the step refused */
+static int hf_uring_open(const char **what)
+{
+	int r, res = 0;
+	*what = "io_uring_setup";
+	r = uring_open(&hf_ring, HF_URING_SQ);
+	if (r != 0)
+		return r;
+	*what = "an absolute IORING_OP_TIMEOUT";
+	hf_uring_timeout(hf_now(), HF_URING_TIMEOUT);
+	r = uring_submit(&hf_ring, 1);
+	if (r != 0)
+		return r;
+	URING_EACH_CQE(&hf_ring, data, cres, {
+		(void)data;
+		res = cres;
+	});
+	return res == -ETIME ? 0 : res ? res : -EIO;
+}
+
+/* one io_uring_enter to the absolute DEADLINE: the polls of the fds with none in flight and the deadline's TIMEOUT
+   (when it has none yet) submitted, and its wait -> the fds woken, or -1 and errno */
+static int hf_uring_wait(uint64_t deadline)
+{
+	struct io_uring_sqe *e;
+	int i, r, woke = 0;
+	for (i = 0; i < HF.nfd; i++) {
+		if ((hf_armed | hf_failed) >> i & 1u)
+			continue;
+		if (!(e = uring_sqe(&hf_ring)))
+			break;
+		e->opcode = IORING_OP_POLL_ADD;
+		e->fd = HF.fd[i];
+		e->poll32_events = POLLIN;
+		e->user_data = (uint64_t)i + 1u;
+		hf_armed |= 1u << i;
+	}
+	/* a TIMEOUT a past wait left is due by now: its completion is dropped, by its number */
+	if (hf_tmo_at != deadline && hf_uring_timeout(deadline, HF_URING_TIMEOUT | (hf_tmo_seq + 1u))) {
+		hf_tmo_seq++;
+		hf_tmo_at = deadline;
+	}
+	r = uring_submit(&hf_ring, 1);
+	if (r != 0) {
+		errno = -r;
+		return -1;
+	}
+	URING_EACH_CQE(&hf_ring, data, res, {
+		if (data & HF_URING_TIMEOUT) {
+			if ((uint32_t)data == hf_tmo_seq)
+				hf_tmo_at = 0;
+		} else if (data >= 1u && data <= (uint64_t)HF.nfd) {
+			i = (int)data - 1;
+			hf_armed &= ~(1u << i);
+			if (res < 0) {
+				hf_failed |= 1u << i;
+				fprintf(stderr, "frame: io_uring's poll of fd %d failed (%d): the wait leaves it out\n", HF.fd[i],
+					(int)res);
+			} else
+				woke++;
+		}
+	});
+	return woke;
+}
+#endif
+
 /* ---- the presenters' side ---- */
 
 /* the display's kind: REAL 1 a display's CRTC, 0 a server's timer (Xvfb's Present); the row follows */
@@ -122,6 +232,7 @@ static void hf_add(int fd)
 	ev.data.fd = fd;
 	epoll_ctl(HF.q, EPOLL_CTL_ADD, fd, &ev);
 #else
+	/* io_uring: its poll queued at the next wait, in the same io_uring_enter (hf_uring_wait) */
 	(void)fd;
 #endif
 }
@@ -232,6 +343,20 @@ static void hf_open(void)
 	HF.q = kqueue();
 #elif HF_EPOLL
 	HF.q = epoll_create1(EPOLL_CLOEXEC);
+#elif HF_IO_URING
+	{
+		const char *what, *why;
+		int r = hf_uring_open(&what);
+		if (r != 0) {
+			why = r == -ENOSYS ? "no io_uring in this kernel" :
+			      r == -EPERM  ? "kernel.io_uring_disabled or a seccomp filter" :
+			      r == -EINVAL ? "a kernel before Linux 5.5" : "";
+			fprintf(stderr, "frame: XSPE_WAIT_HOST is io_uring, and this host refuses %s (%d, %s%s%s): the frame "
+				"table off, the run loop keeps pace-wait (KIT_FRAME_TABLE=0's order); a build for this host: "
+				"XSPE_WAIT_HOST=epoll or poll\n", what, r, strerror(-r), *why ? ": " : "", why);
+			return;
+		}
+	}
 #endif
 	HF.on = 1;
 	/* the fds given before the queue was made */
@@ -278,6 +403,11 @@ static void hf_wait_until(uint64_t deadline)
 			ts.tv_nsec = (long)(d % 1000000000ull);
 			n = HF.q >= 0 ? kevent(HF.q, NULL, 0, ev, HF_FDS, &ts) : (nanosleep(&ts, NULL), 0);
 		}
+#elif HF_IO_URING
+		/* the deadline itself, not 1/16 short: the TIMEOUT is an hrtimer with no slack (Linux's 50 us is poll's,
+		   epoll's and nanosleep's), late 29 us median (tests/hostisa/waitlinux.c) */
+		(void)d;
+		n = hf_uring_wait(deadline);
 #elif HF_EPOLL
 		{
 			struct epoll_event ev[HF_FDS];

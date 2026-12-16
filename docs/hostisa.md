@@ -688,7 +688,8 @@ the loop waits only between two frames, in `host-frame-wait`
 * one kernel wait to that deadline with the back ends' fds
   (`frame_watch_fd`); each timeout is asked 1/16 short and waited again,
   because FreeBSD lets a timeout be late by 5 %
-  (`kern.timecounter.alloweddeviation`: 300 us of 4.7 ms).
+  (`kern.timecounter.alloweddeviation`: 300 us of 4.7 ms); io_uring's
+  absolute `TIMEOUT` is asked for the deadline itself.
 
 The grid: `frame_vblank(seq, ns, msc)` from a presenter's stamps (the
 period over the longest baseline, the phase the lower envelope of the
@@ -729,10 +730,25 @@ swapchain's property (the window state's present want).
 One a build (`cmake/switch.cmake`), `auto` the platform's best: Linux
 io_uring, epoll, poll; the BSDs and macOS kevent, poll; Solaris port,
 devpoll, poll; AIX pollset, poll; elsewhere poll, select. Windows keeps
-its waits and DOS its polling (`native`). Written: kevent, epoll, poll,
-select. Declared only (refused at build): io_uring (in the kit), port,
-devpoll, pollset. Each row's fds: any fd (the X connection, OSS's and
-ALSA's poll descriptors, a DRM fd, evdev); select below FD_SETSIZE.
+its waits and DOS its polling (`native`). Written: kevent, io_uring,
+epoll, poll, select (`tests/hostisa/framewait.c` checks each one this
+host builds: `hostisa_framewait_<host>`). Declared only (refused at
+build): port, devpoll, pollset. Each row's fds: any fd (the X connection,
+OSS's and ALSA's poll descriptors, a DRM fd, evdev); select below
+FD_SETSIZE.
+
+io_uring (`framewait.h` by `uring.h`'s system calls, the ring the file
+and network hosts use too): each watched fd a one-shot `POLL_ADD`, queued
+again once it completed, and one `TIMEOUT` to the absolute deadline
+(`IORING_TIMEOUT_ABS`, not 1/16 short: an hrtimer with no slack), all in
+the one `io_uring_enter` that waits. The native model builds it where
+`<linux/io_uring.h>` has `IORING_TIMEOUT_ABS`, `kernel.io_uring_disabled`
+is 0 and the kernel is 5.5 or newer, else `auto` goes on to epoll and an
+explicit `XSPE_WAIT_HOST=io_uring` is refused naming what it needs. A
+run whose kernel refuses it (no io_uring, a seccomp filter, a kernel
+before 5.5) says so once at its start, naming the build's wait host, the
+step and the errno, and runs with the table off (pace-wait's order, as
+`KIT_FRAME_TABLE=0`); a run never changes the wait host.
 
 | Wait | Late median | p99 | Wake by an fd | Where |
 |---|---|---|---|---|

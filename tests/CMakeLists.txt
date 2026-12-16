@@ -968,6 +968,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/window/tests.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/media/tests.cmake)
 # tools/emummc's
 include(${CMAKE_CURRENT_SOURCE_DIR}/emummc/tests.cmake)
+# the kit's frame wait in each wait host this host builds (tests/hostisa/framewait.c)
+include(${CMAKE_CURRENT_SOURCE_DIR}/hostisa/tests.cmake)
 # Windows WDDM / D3DKMT hostisa's
 include(${CMAKE_CURRENT_SOURCE_DIR}/hostisa/d3dkmt/tests.cmake)
 # Direct3D 8 hostisa
