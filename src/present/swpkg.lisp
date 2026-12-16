@@ -11,7 +11,7 @@
   (:use :cl :core)
   (:export
     ;; the presenter (swframe.lisp, swgrvraster.lisp)
-    #:present-open #:present-close #:present-poll #:present-video-mode #:present-frame-end
+    #:present #:present-open #:present-close #:present-poll #:present-video-mode #:present-frame-end
     ;; pictures a machine makes itself
     #:present-picture #:present-picture-put #:present-picture-guest #:present-show #:present-show-black
     #:present-pair-summary #:present-shot
