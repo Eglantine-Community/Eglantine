@@ -886,6 +886,7 @@
   (if (< size 0)
       +rc-nnfs-negative-size+
       (multiple-value-bind (fb r) (nnfs-create-impl path 0 (wrap 64 size))
+        (declare (type (unsigned-byte 32) fb r))
         (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
         r)))
 
@@ -895,12 +896,14 @@
   (if (< size 0)
       +rc-nnfs-negative-size+
       (multiple-value-bind (fb r) (nnfs-create-impl path 0 (wrap 64 size))
+        (declare (type (unsigned-byte 32) fb r))
         (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
         r)))
 
 (defhook nnfs-create-directory "_ZN2nn2fs15CreateDirectoryEPKc"
   :family nn-fs :ret :u32 :args ((path :addr))
   (multiple-value-bind (fb r) (nnfs-create-impl path 1 0)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
@@ -917,32 +920,37 @@
 (defhook nnfs-delete-file "_ZN2nn2fs10DeleteFileEPKc"
   :family nn-fs :ret :u32 :args ((path :addr))
   (multiple-value-bind (fb r) (nnfs-remove-impl path 0)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
 (defhook nnfs-delete-directory "_ZN2nn2fs15DeleteDirectoryEPKc"
   :family nn-fs :ret :u32 :args ((path :addr))
   (multiple-value-bind (fb r) (nnfs-remove-impl path 1)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
 (defhook nnfs-delete-directory-recursively "_ZN2nn2fs26DeleteDirectoryRecursivelyEPKc"
   :family nn-fs :ret :u32 :args ((path :addr))
   (multiple-value-bind (fb r) (nnfs-remove-impl path 2)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
 (defhook nnfs-clean-directory-recursively "_ZN2nn2fs25CleanDirectoryRecursivelyEPKc"
   :family nn-fs :ret :u32 :args ((path :addr))
   (multiple-value-bind (fb r) (nnfs-remove-impl path 3)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
 (defun nnfs-rename-impl (from to dir)
   (declare (type (unsigned-byte 64) from to) (type (unsigned-byte 32) dir))
   (multiple-value-bind (m1 r1) (nnfs-resolve-path 0 from)
+    (declare (type (unsigned-byte 32) m1 r1))
     (multiple-value-bind (m2 r2) (nnfs-resolve-path 1 to)
-      (declare (type (unsigned-byte 32) m1 r1 m2 r2))
+      (declare (type (unsigned-byte 32) m2 r2))
       (cond ((and (/= r1 0) (/= m1 +nnfs-mounts+)) (values 0 r1))
             ((and (/= r2 0) (/= m2 +nnfs-mounts+)) (values 0 r2))
             ((and (= m1 +nnfs-mounts+) (= m2 +nnfs-mounts+)) (values 1 0))
@@ -954,12 +962,14 @@
 (defhook nnfs-rename-file "_ZN2nn2fs10RenameFileEPKcS2_"
   :family nn-fs :ret :u32 :args ((from :addr) (to :addr))
   (multiple-value-bind (fb r) (nnfs-rename-impl from to 0)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
 (defhook nnfs-rename-directory "_ZN2nn2fs15RenameDirectoryEPKcS2_"
   :family nn-fs :ret :u32 :args ((from :addr) (to :addr))
   (multiple-value-bind (fb r) (nnfs-rename-impl from to 1)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
@@ -1005,12 +1015,14 @@
 (defhook nnfs-get-file-time-stamp "_ZN2nn2fs24GetFileTimeStampForDebugEPNS0_13FileTimeStampEPKc"
   :family nn-fs :ret :u32 :args ((stamp :addr) (path :addr))
   (multiple-value-bind (fb r) (nnfs-time-stamp-impl stamp path 0)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
 (defhook nnfs-get-file-time-stamp-raw "_ZN2nn2fs27GetFileTimeStampRawForDebugEPNS0_16FileTimeStampRawEPKc"
   :family nn-fs :ret :u32 :args ((stamp :addr) (path :addr))
   (multiple-value-bind (fb r) (nnfs-time-stamp-impl stamp path 1)
+    (declare (type (unsigned-byte 32) fb r))
     (when (= fb 1) (when (> *hook-depth* 0) (hook-original cpu)))
     r))
 
