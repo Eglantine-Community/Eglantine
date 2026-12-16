@@ -31,7 +31,8 @@ ALLOWED = {
                                                  'with the guest reader)',
     ('src/isel/pair.lisp', 'prove-insn-pair'): 'the guest side of a pair proof: what the guest instruction writes',
     ('src/isel/split.lisp', 'prove-wide-pair'): 'the guest side of a wide (limb) pair proof',
-    ('src/isel/fnprove.lisp', 'fn-step'): 'runs a guest function one guest instruction at a time',
+    ('src/isel/fnprove.lisp', 'fn-insn-writes'): 'a guest instruction of a guest function FN-STEP runs (its '
+                                                    'traps split off, the exception place read as 0)',
     ('src/isel/guest-mips.lisp', 'mips-writes'): 'the MIPS guest reader (a MIPS host tile reads through '
                                                  'MIPS-BUILD-TILE, which uses TILE-WRITES)',
     ('src/rec/devirt.lisp', 'dv-writes'): 'the recompiler folds a guest instruction (devirtualization)',
