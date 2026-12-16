@@ -551,6 +551,24 @@ spellings of a double's bits (`fexact-alternatives`: the sign is bit 63, a
 zero has no other bit set) are alternatives of the integer vocabulary too.
 lfs and stfs (D, X, update forms) are covered so.
 
+**Field immediates.** A value of an instruction's fields alone is an
+immediate the translator computes when it translates the word: A64's
+DecodeBitMasks makes the masks of its bitfields (SBFM, BFM, UBFM) and of
+its logical immediates from N, immr and imms. Where its forms give it a
+range past 64 bits (the replication of an element,
+`(* x (floor (ones 64) (ones esize)))`, is below 2^64; the product of its
+operands' ranges is past 2^128), or none and one of them has no range rule
+(`ones`, `integer-length`, a division ...), `const-range` computes it at
+each value of the fields it reads, 13 bits of them at most
+(`field-immediate-range`, tile.lisp: a division by 0 counts as 0, a value
+past 512 bits stops it), so the mask is a 64-bit leaf of the plan. The prover takes a shift whose
+count is such a value at the width of the count's values
+(`field-immediate-count`, prove.lisp; with no division in it): a count of
+16 bits, `(ash 1 len)`, shifts by at most 64. A rotate of 2^k bits by a
+static count that may pass 2^k - 1 (UBFM's 32-bit form rotates by immr's
+6 bits) is also the rotate by the count's low k bits, which a host's
+rotate by an immediate reads (`vocabulary-alternatives`; isel_ranges).
+
 `tests/isel/ppu.lisp` checks every variant against the PPU instruction on
 random inputs drawn so that its guards hold: the whole state (GPRs, slots,
 exceptions, the bytes stored). 216 of the 376 PPU instructions have

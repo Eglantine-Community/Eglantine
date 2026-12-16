@@ -1272,6 +1272,103 @@
   (defvar *const-range-memo* nil
     "hash table caching CONST-RANGE-1 results when *RANGE-FACTS* is nil")
 
+  ;; ---- field immediates ------------------------------------------------------
+  ;; A value built of an instruction's fields alone (A64's DecodeBitMasks: the masks of N, imms and immr)
+  ;; is an immediate the translator computes when it translates the word. Few bits of fields take few
+  ;; values, so its range is found exactly by computing it at each of them (FIELD-IMMEDIATE-RANGE), where
+  ;; a range of its forms only bounds it: a replication, (* x (floor (ones 64) (ones e))), is below 2^64,
+  ;; and the product of its operands' ranges is not.
+
+  (defparameter *field-immediate-bits* 13
+    "the most bits of fields an expression may read for FIELD-IMMEDIATE-RANGE to compute it at each of
+     their values: 2^13 computations, the fields of a bitmask immediate (A64's N, immr, imms)")
+
+  (defparameter *field-immediate-forms*
+    '(+ - * 1+ 1- ash logand logior logxor lognot logcount integer-length ones wrap sext bit-at bit-field
+      ldb byte if not and or = /= < <= > >= b2i min max abs floor truncate mod rem)
+    "the forms FIELD-IMMEDIATE-RANGE computes: integer functions of integers, each defined at every value
+     but a division by 0")
+
+  (defparameter *field-immediate-divisions* '(floor truncate mod rem)
+    "the forms of *FIELD-IMMEDIATE-FORMS* not defined at every value: a divisor of 0")
+
+  (defparameter *field-immediate-rangeless* '(ones integer-length logcount floor truncate mod rem min max abs)
+    "the forms of *FIELD-IMMEDIATE-FORMS* that CONST-RANGE-FORMS has no rule for: an expression with one of
+     them and no range by its forms is computed (CONST-RANGE-1); one whose forms all have a rule keeps what
+     they give, none included")
+
+  (defparameter *field-immediate-max-bits* 512
+    "the widest value FIELD-IMMEDIATE-RANGE computes: a shift or a product past it (a field as the count of
+     a shift of a shift) stops the computation, and the expression has no range so")
+
+  (defun field-immediate-reads (x &key (divisions t))
+    "the fields X reads ((name . width) ..., of *FIELD-WIDTHS*), or :no when X is no field immediate: it
+     reads something else (a register, a variable, the pc past *FIELD-IMMEDIATE-BITS*), has a form not of
+     *FIELD-IMMEDIATE-FORMS* (with DIVISIONS nil, one of *FIELD-IMMEDIATE-DIVISIONS*), or a width that is
+     no constant up to *FIELD-IMMEDIATE-MAX-BITS* (of WRAP, SEXT, BIT-FIELD, BYTE)"
+    (let ((out nil))
+      (labels ((no () (return-from field-immediate-reads :no))
+               (width-ok (w) (and (integerp w) (<= 0 w *field-immediate-max-bits*)))
+               (walk (y)
+                 (cond ((integerp y))
+                       ((member y '(t nil)))
+                       ((symbolp y)
+                        (let ((f (assoc y *field-widths*)))
+                          (cond (f (unless (member f out :test #'eq) (push f out)))
+                                ((and (not (keywordp y)) (constantp y) (integerp (symbol-value y))))
+                                (t (no)))))
+                       ((atom y) (no))
+                       ((not (member (car y) *field-immediate-forms*)) (no))
+                       ((and (not divisions) (member (car y) *field-immediate-divisions*)) (no))
+                       ((and (member (car y) '(wrap sext)) (not (width-ok (second y)))) (no))
+                       ((and (member (car y) '(bit-field)) (not (width-ok (fourth y)))) (no))
+                       ((and (eq (car y) 'byte) (not (width-ok (second y)))) (no))
+                       (t (mapc #'walk (cdr y))))))
+        (walk x)
+        (nreverse out))))
+
+  (defun field-immediate-total (x)
+    "X as FIELD-IMMEDIATE-RANGE computes it: each division (*FIELD-IMMEDIATE-DIVISIONS*) by 0 as 0, and a
+     shift or a product whose value would pass *FIELD-IMMEDIATE-MAX-BITS* a throw to FIELD-IMMEDIATE"
+    (labels ((wide (bits form)
+               `(if (> ,bits ,*field-immediate-max-bits*) (throw 'field-immediate nil) ,form))
+             (walk (x)
+               (cond ((atom x) x)
+                     ((eq (car x) 'ones)
+                      (walk `(ash (lognot (ash -1 ,(second x))) ,(or (third x) 0))))
+                     ((and (member (car x) *field-immediate-divisions*) (= (length x) 3))
+                      (let ((d (gensym "D")))
+                        `(let ((,d ,(walk (third x))))
+                           (if (= ,d 0) 0 (,(car x) ,(walk (second x)) ,d)))))
+                     ((and (eq (car x) 'ash) (= (length x) 3))
+                      (let ((a (gensym "A")) (k (gensym "K")))
+                        `(let ((,a ,(walk (second x))) (,k ,(walk (third x))))
+                           ,(wide `(+ (integer-length ,a) ,k) `(ash ,a ,k)))))
+                     ((and (eq (car x) '*) (cddr x))
+                      (reduce (lambda (acc y)
+                                (let ((a (gensym "A")) (b (gensym "B")))
+                                  `(let ((,a ,acc) (,b ,(walk y)))
+                                     ,(wide `(+ (integer-length ,a) (integer-length ,b)) `(* ,a ,b)))))
+                              (cddr x) :initial-value (walk (second x))))
+                     (t (cons (car x) (mapcar #'walk (cdr x)))))))
+      (walk x)))
+
+  (defun field-immediate-range (x &key (divisions t))
+    "-> lo, hi of X, a field immediate (FIELD-IMMEDIATE-READS) of at most *FIELD-IMMEDIATE-BITS* bits of
+     fields: X computed at each of their values, a division by 0 as 0 (DIVISIONS nil: none taken); nil
+     when X is none, a value of it is no integer, or one passes *FIELD-IMMEDIATE-MAX-BITS*"
+    (let ((fields (and (consp x) (field-immediate-reads x :divisions divisions))))
+      (when (and (listp fields) (<= (reduce #'+ fields :key #'cdr) *field-immediate-bits*))
+        (let* ((vars (mapcar #'car fields)) (widths (mapcar #'cdr fields))
+               (fn (eval `(function (lambda ,vars (declare (ignorable ,@vars)) ,(field-immediate-total x)))))
+               (lo nil) (hi nil))
+          (catch 'field-immediate
+            (dotimes (k (ash 1 (reduce #'+ widths)) (values lo hi))
+              (let ((r (apply fn (let ((pos 0))
+                                   (mapcar (lambda (w) (prog1 (ldb (byte w pos) k) (incf pos w))) widths)))))
+                (unless (and (integerp r) (<= (integer-length r) *field-immediate-max-bits*)) (return nil))
+                (setq lo (if lo (min lo r) r) hi (if hi (max hi r) r)))))))))
+
   (defun const-range (x)
     "-> lo, hi of the expression X (a constant's, a field's, a sum's of them ...), or nil when
      unknown; within what *RANGE-FACTS* say of X where a choice's test bounds it"
@@ -1348,7 +1445,21 @@
                    y)))))
 
   (defun const-range-1 (x)
-    "CONST-RANGE without the facts of the choices around X"
+    "CONST-RANGE without the facts of the choices around X: the range of its forms (CONST-RANGE-FORMS),
+     or a field immediate's own (FIELD-IMMEDIATE-RANGE) where they give one past 64 bits, or none and X has
+     a form they have no rule for (*FIELD-IMMEDIATE-RANGELESS*)"
+    (multiple-value-bind (lo hi) (const-range-forms x)
+      (multiple-value-bind (l h) (and (consp x)
+                                      (if lo
+                                          (or (< lo (- (ash 1 63))) (>= hi (ash 1 64)))
+                                          (mentions-p x *field-immediate-rangeless*))
+                                      (field-immediate-range x))
+        (cond (l (values l h))
+              (lo (values lo hi))
+              (t nil)))))
+
+  (defun const-range-forms (x)
+    "CONST-RANGE-1 by X's forms alone"
     (cond ((integerp x) (values x x))
           ((symbolp x)
            (let ((w (cdr (assoc x *field-widths*))))
@@ -2574,6 +2685,16 @@
                        (push `(wrap ,n (logior (wrap 64 (ash ,v ,c)) (ash ,v (- (- ,n ,c))))) out)
                        (when (= n 32)
                          (push `(logior (wrap 32 (ash ,v ,c)) (ash ,v (- (bit-field (wrap 32 (- ,r)) 0 5)))) out)))))))
+           ;; a rotate of n bits (a power of 2) by a count known when the instruction is translated that may
+           ;; pass n - 1 (A64's 32-bit bitfields rotate by immr's 6 bits): the same rotate by the count's low
+           ;; bits, which a host's rotate by an immediate reads (a rotate takes its count modulo n)
+           (when (and (member (car expr) '(rotl rotr)) (= (length expr) 4) (integerp (second expr))
+                      (<= 2 (second expr) 64) (= (logcount (second expr)) 1)
+                      (static-p (fourth expr)) (not (integerp (fourth expr))))
+             (multiple-value-bind (lo hi) (const-range (fourth expr))
+               (unless (and lo (>= lo 0) (< hi (second expr)))
+                 (push (list (car expr) (second expr) (third expr) `(logand ,(fourth expr) ,(1- (second expr))))
+                       out))))
            ;; and a rotate the other way: the value shifted down by the count, or'ed with its low n bits
            ;; shifted up by n - count (none for a count of 0, where the shift up by n leaves no bit of the
            ;; n): no wrap of the whole, which a cover would make a move of its own; the count at most n - 1

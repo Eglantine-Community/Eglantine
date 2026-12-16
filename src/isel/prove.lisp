@@ -992,6 +992,22 @@
       (dolist (f forms v)
         (unless (and (consp f) (eq (car f) 'declare)) (setq v (blast f env need))))))
 
+  (defun field-immediate-count (c env cv)
+    "CV, the vector of the shift count C, at the width of C's values where C is a field immediate of
+     *PROVE-FIELDS* with no division (FIELD-IMMEDIATE-RANGE, tile.lisp) none of whose fields ENV binds
+     (A64's DecodeBitMasks, (ash -1 (ash 1 len))): computed at each value of its fields, C takes no value
+     past that width, so the bits of CV past it only repeat its sign, 0 when C is never negative. CV as it
+     is otherwise"
+    (let* ((*field-widths* *prove-fields*)
+           (reads (field-immediate-reads c :divisions nil)))
+      (if (or (not (consp c)) (not (listp reads)) (some (lambda (f) (assoc (car f) env)) reads))
+          cv
+          (multiple-value-bind (lo hi) (field-immediate-range c :divisions nil)
+            (cond ((null lo) cv)
+                  ((>= lo 0) (if (< (integer-length hi) (1- (length cv))) (bv-low cv (integer-length hi)) cv))
+                  (t (let ((n (1+ (max (integer-length lo) (integer-length hi)))))
+                       (if (< n (length cv)) (bv-make n (lambda (i) (bv-bit cv i))) cv))))))))
+
   (defun blast-ash (x c env need)
     (let ((k (const-int c nil)))
       (cond ((and k (>= k 0)) (bv-shl-const (blast x env (and need (max 0 (- need k)))) k need))
@@ -1001,7 +1017,10 @@
              ;; (- (logand count 31))) shifts down only: no shift up to build, which an exact
              ;; context could not bound
              (let* ((down (and (consp c) (eq (car c) '-) (= (length c) 2) (blast (second c) env nil)))
-                    (cv (if down (bv-neg down nil) (blast c env nil))) (sign (svref cv (1- (length cv)))))
+                    (cv (if down (bv-neg down nil) (blast c env nil)))
+                    ;; a count past 8 bits that is a field immediate: at the width of its values
+                    (cv (if (and (not down) (> (length cv) 9)) (field-immediate-count c env cv) cv))
+                    (sign (svref cv (1- (length cv)))))
                (cond ((and down (eql (svref down (1- (length down))) 0)) (bv-shr-var (blast x env nil) down))
                      ((eql sign 0) (bv-shl-var (blast x env need) cv need))
                      ((eql sign 1) (bv-shr-var (blast x env nil) (bv-neg cv nil)))

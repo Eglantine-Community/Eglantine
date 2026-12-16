@@ -84,3 +84,32 @@
 ;; a complement of a constant (a vector's alignment mask, (lognot 15)): -16
 (let ((*print-pretty* nil))
   (format t "range of (lognot 15): ~S~%" (multiple-value-list (const-range '(lognot 15)))))
+;; a field immediate: a value of an instruction's fields alone, its range found by computing it at each of
+;; their values (FIELD-IMMEDIATE-RANGE) where the range of its forms has none or one past 64 bits. A64's
+;; DecodeBitMasks (src/isa/a64/int.lisp, BIT-MASK) of N, imms and immr, 13 bits: the element size, a mask
+;; of ones, the replicated wmask below 2^64 (its forms' product bound is past 2^128); a shift by a field's
+;; power of two past *FIELD-IMMEDIATE-MAX-BITS*, and a register read, have none
+(let* ((*print-pretty* nil) (*field-widths* '((n . 1) (immr . 6) (imms . 6) (word . 32)))
+       (len '(- (integer-length (logior (ash n 6) (logxor imms 63))) 1))
+       (s `(logand imms (ones ,len))) (r `(logand immr (ones ,len))) (e `(ash 1 ,len))
+       (elem `(logior (ash (ones (+ ,s 1)) (- ,r)) (ash (logand (ones (+ ,s 1)) (ones ,r)) (- ,e ,r))))
+       (wmask `(* ,elem (floor (ones 64) (ones ,e)))))
+  (dolist (c (list (cons "esize" e) (cons "ones(s + 1)" `(ones (+ ,s 1))) (cons "esize - r" `(- ,e ,r))
+                   (cons "wmask" wmask) (cons "(ones (ash 1 immr))" '(ones (ash 1 immr)))
+                   (cons "(floor 64 (logand imms 3))" '(floor 64 (logand imms 3)))
+                   (cons "(+ (wrap 64 (:reg 1)) (ones imms))" '(+ (wrap 64 (:reg 1)) (ones imms)))
+                   (cons "(logand word (ones imms)), word 32 bits" '(logand word (ones imms)))))
+    (format t "field immediate ~A: range ~S, by its forms ~S~%" (car c) (multiple-value-list (const-range (cdr c)))
+            (multiple-value-list (const-range-forms (cdr c)))))
+  ;; the prover: a shift whose count is such a value, in an exact context (the guest's own spelling, A64's
+  ;; ORR (immediate)), its count's vector past 8 bits: at the width of the count's values, so proved
+  (format t "x or wmask against x or (wrap 64 wmask): ~S~%"
+          (prove-same `(logior (wrap 64 (:reg 1)) ,wmask) `(logior (wrap 64 (:reg 1)) (wrap 64 ,wmask))
+                      :fields '((n . 1) (immr . 6) (imms . 6))
+                      :assume `(and (= n 1) (not (= (logand imms (ones ,len)) (ones ,len)))))))
+;; a rotate of a power of two bits by a static count that may pass the width (A64's 32-bit UBFM rotates by
+;; immr's 6 bits): also the rotate by the count's low bits, which a host's rotate by an immediate reads
+(let ((*print-pretty* nil) (*field-widths* '((immr . 6) (sh . 5))))
+  (dolist (x '((rotr 32 (:reg 1) immr) (rotl 64 (:reg 1) immr) (rotr 32 (:reg 1) sh)))
+    (format t "rotate ~(~S~): ~(~S~)~%" x
+            (remove-if-not (lambda (a) (and (consp a) (member (car a) '(rotl rotr)))) (vocabulary-alternatives x :i64)))))
