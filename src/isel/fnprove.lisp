@@ -83,7 +83,7 @@
 ;;;; after the loop: memcmp's b.ne; one with a delay slot leaves after it, the
 ;;;; slot run on both sides, before B too), is a loop; the meaning declares it:
 ;;;;
-;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N] [:measure M])
+;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N] [:bound N] [:measure M])
 ;;;;
 ;;;; Loops one after another (each header after the one before's last word)
 ;;;; are declared in order as :loops (SPEC ...), each SPEC as :loop's, its own
@@ -107,8 +107,10 @@
 ;;;; left them there; the loop goes on when no exit's test holds and the
 ;;;; branch back's does, and its words after an exit run (their traps too)
 ;;;; where that exit's test is false. Such a loop may leave before N passes:
-;;;; :passes N (exactly N) is refused for it, and so is one that stores (not
-;;;; yet). A loop that
+;;;; :passes N (exactly N) is refused for it; :bound N says at most N (a row
+;;;; that X(N - 1) holds), and serves a loop that reads and stores as :passes
+;;;; does (below). An exit from a loop that stores comes after every store of
+;;;; its pass (else refused), and the path after it takes them as the loop's. A loop that
 ;;;; both reads and stores memory must give :passes N: each read of a pass
 ;;;; (of the memory as the loop found it, past its own pass's stores, which
 ;;;; FN-RESOLVE took) is proved apart from each store of every earlier pass,
@@ -869,7 +871,7 @@
                                     (return-from fn-walk
                                       (values nil (format nil "a load in flight at the loop's exit after ~X: not yet"
                                                           (+ org (* k bytes))))))
-                                  (push (list (first pend) (second pend) regs others negs) exits)
+                                  (push (list (first pend) (second pend) regs others negs (length st)) exits)
                                   (setq negs (append negs (list (list 'not (first pend)))) pend nil))
                                 (cond ((< k back)
                                        (multiple-value-bind (test to)
@@ -882,7 +884,7 @@
                                                   (return-from fn-walk
                                                     (values nil (format nil "a load in flight at the loop's exit at ~X: not yet"
                                                                         (+ org (* k bytes))))))
-                                                (push (list test to regs others negs) exits)
+                                                (push (list test to regs others negs (length st)) exits)
                                                 (setq negs (append negs (list (list 'not test))))))))
                                       ((= k back)
                                        (let ((c (fn-control-of next nnext (+ org (* k bytes)) bytes)))
@@ -927,17 +929,21 @@
                            (hothers (append (remove-if #'integerp carry :key #'car)
                                             (remove-if (lambda (x) (assoc (car x) carry :test #'equal)) others))))
                        (multiple-value-bind (r2 o2 st2 cont traps exits) (run-body hregs hothers stores conds)
-                         (when (and exits st2)
-                           (return-from fn-walk
-                             (values nil "a loop that stores and leaves from inside its body (an exit before the branch back): not yet")))
+                         ;; an exit leaves after every store of its pass: the pass's stores are then all the loop's
+                         ;; (the rows below), the path after it takes them as the loop's (:LOOP)
+                         (dolist (e exits)
+                           (when (< (sixth e) (length st2))
+                             (return-from fn-walk
+                               (values nil (format nil "an exit to ~X before the pass's store ~D: not yet" (second e) (sixth e))))))
                          (when (and exits (getf loop-spec :passes))
                            (return-from fn-walk
                              (values nil "a loop that leaves from inside its body runs at most N passes, not N: :passes N says exactly N")))
                          (let ((outs (append (mapcar (lambda (a) (cdr (assoc (car a) r2))) at) st2 (list cont)
                                              (mapcar #'second traps)
-                                             ;; what an exit leaves the path after the loop: its test, registers, places
-                                             (mapcar #'first exits) (mapcar (lambda (e) (mapcar #'cdr (third e))) exits)
-                                             (mapcar (lambda (e) (mapcar #'cdr (fourth e))) exits))))
+                                             ;; an exit's test; the registers and places it leaves the path after the loop
+                                             ;; may hold a carried value (a flag the last pass set), a leaf of its own there:
+                                             ;; any value, so a proof that needs it fails
+                                             (mapcar #'first exits))))
                            (dolist (c carry)
                              (when (fn-tree-has outs (cdr c))
                                (return-from fn-walk
@@ -948,10 +954,10 @@
                          (let ((reads (fn-reads (append (mapcar #'cdr r2) (mapcar #'cdr o2) st2 (list cont)
                                                         (mapcar #'second traps)))))
                            (when (and st2 reads)
-                             (let ((nn (getf loop-spec :passes)) (pass2 (list :slot 'fn-pass2)))
+                             (let ((nn (or (getf loop-spec :passes) (getf loop-spec :bound))) (pass2 (list :slot 'fn-pass2)))
                                (when (or (null nn) (fn-tree-has nn (getf loop-spec :pass)))
                                  (return-from fn-walk
-                                   (values nil "a loop that reads and stores memory needs :passes N over the arguments (each pass's reads kept apart from the earlier passes' stores, K' < K < N)")))
+                                   (values nil "a loop that reads and stores memory needs :passes N or :bound N over the arguments (each pass's reads kept apart from the earlier passes' stores, K' < K < N)")))
                                (setq nn (sublis env nn))
                                (loop for r in reads for i from 0
                                      do (loop for st in st2 for j from 0
@@ -1002,6 +1008,18 @@
                                            (prove (list 'b2i (list 'or (at-k (getf loop-spec :exit) pass) (list '< m1 m0))) 1
                                                   conds))
                                      rows))))
+                         ;; a bound (:bound N): the loop ends by pass N - 1 (it stops at the first K with X(K)), so it
+                         ;; runs at most N passes
+                         (let ((nb (getf loop-spec :bound)))
+                           (when nb
+                             (when (fn-tree-has nb (getf loop-spec :pass))
+                               (return-from fn-walk
+                                 (values nil (format nil "the loop's :bound ~S names its pass variable ~(~A~): N depends on the arguments alone"
+                                                     nb (getf loop-spec :pass)))))
+                             (push (list "loop ends by pass N - 1"
+                                         (prove (list 'b2i (at-k (getf loop-spec :exit) (list 'wrap width (list '- (sublis env nb) 1)))) 1
+                                                conds))
+                                   rows)))
                          ;; termination: the loop runs N passes, its exit at N - 1 and at none before
                          (let ((nn (getf loop-spec :passes)))
                            (when nn
@@ -1063,7 +1081,8 @@
                                    (when (>= (+ (length done) (length todo)) paths-max)
                                      (return-from fn-walk (values nil (format nil "more than ~D paths" paths-max))))
                                    (push (list :k (floor (- (first e) org) bytes) :regs (second e) :others (third e)
-                                               :stores stores :conds (fourth e) :rows (append rows lrows)
+                                               :stores (if lst (append stores (list :loop)) stores) :conds (fourth e)
+                                               :rows (append rows lrows)
                                                :steps (+ steps 1) :pl nil :pb nil :traps traps)
                                          todo))
                                  ;; the loop's stores, in their place: a read after them is refused

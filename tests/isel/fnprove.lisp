@@ -25,9 +25,12 @@
 ;;;; ranges overlap). A byte compare (memcmp) leaves its loop from inside the body (b.ne past it) or at the
 ;;;; count's end: each exit a path after the loop, proved; with the difference declared the other way it is
 ;;;; refuted on the inner exit's path, with the exit declared as the count's alone on "loop goes on", and its
-;;;; :passes n is refused (it may leave before n passes). Two loops one after another (:loops), a zero by
-;;;; words and then the bytes left, are proved, the second's entry counted from the first's last pass; the bytes
-;;;; declared from dst are refuted (loop entry), one loop declared for the two is refused. Termination by a measure (:measure M, falling on each
+;;;; :passes n is refused (it may leave before n passes). Two loops one after another (:loops), a zero by words and
+;;;; then the bytes left, are proved, the second's entry counted from the first's last pass; the bytes declared from
+;;;; dst are refuted (loop entry), one loop declared for the two is refused. A copy that leaves from inside its loop
+;;;; after storing a NUL (strncpy's shape) is proved with :bound n (at most n passes, each pass's read apart from
+;;;; the earlier passes' stores); :bound n + 1 is refuted, and with no bound it is refused. Termination by a measure
+;;;; (:measure M, falling on each
 ;;;; pass the loop goes on): n - 1 - k proves memcmp and the fill end; k does not fall (refuted), nor does a
 ;;;; string's 2^39 - k (refuted at k = 2^39: its bytes may all be nonzero). Each prints its verdict and
 ;;;; its rows. Last, FN-FOLD's bounds, each case computed or said and
@@ -192,7 +195,20 @@
              ,words (:args (dst n) :results () :loops (,w1 ,(bytes '(+ dst (* 8 (ash n -3)))))))
             ("bzero by words then bytes, the bytes declared from dst" ,words
              (:args (dst n) :results () :loops (,w1 ,(bytes 'dst))))
-            ("bzero by words then bytes, one loop declared" ,words (:args (dst n) :results () :loop ,w1)))))))
+            ("bzero by words then bytes, one loop declared" ,words (:args (dst n) :results () :loop ,w1)))))
+    ;; a copy that leaves from inside its loop after storing a NUL (an exit after the pass's store): at most n
+    ;; passes (:bound n), each pass's read apart from the earlier passes' stores (:assume the ranges apart)
+    ,@(let ((words '(#xb40000c2 #x38401423 #x38001403 #x34000063 #xf1000442 #x54ffff81 #xd65f03c0))
+            (sk `(wmem-read 8 ,(fpa '(+ src k)))))
+        (flet ((m (&rest more)
+                 `(:args (dst src n) :results ()
+                   :assume ((>= (wrap 39 (- src dst)) n) (>= (wrap 39 (- dst src)) n))
+                   :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X1" (wrap 64 (+ src k))) ("X2" (wrap 64 (- n k))))
+                          :stores ((8 ,(fpa '(+ dst k)) ,sk)) :exit (or (= ,sk 0) (= (wrap 64 (- n k 1)) 0)) ,@more))))
+          `(("strncpy-like: cbz x2, 3f; 1: ldrb w3, [x1], #1; strb w3, [x0], #1; cbz w3, 3f; subs x2, x2, #1; b.ne 1b; 3: ret"
+             ,words ,(m :bound 'n))
+            ("strncpy-like with :bound n + 1" ,words ,(m :bound '(wrap 64 (+ n 1))))
+            ("strncpy-like with no :bound" ,words ,(m)))))))
 
 (dolist (c *fp-cases*)
   (destructuring-bind (name words meaning) c
