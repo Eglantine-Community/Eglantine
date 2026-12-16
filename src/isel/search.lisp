@@ -286,7 +286,20 @@
                    (w (if (eq (car target) :slot) (third target) 64))
                    (expr (static-split (simp (if store e `(wrap ,(if (eq kind :v128) 128 64) ,e))))))
               (multiple-value-bind (best-c best-p)
-                  (multiple-value-bind (c p) (cover-whole expr kind nil memo)
+                  (multiple-value-bind (c p)
+                      (multiple-value-bind (c p) (cover-whole expr kind nil memo)
+                        ;; no cover: the value for each value of the small fields its lanes' indexes read
+                        ;; (STATIC-SPLIT-LANES: A64's H:L:M of a multiply by an element), the guards' given;
+                        ;; all of them only when the first has a plan (a float lane map has none either way)
+                        (let ((lx (and (null c) (lane-index-fields expr)
+                                       (static-split-lanes expr (and guards (funcall guards))))))
+                          (if (and lx (cover-whole (static-split (loop with y = lx
+                                                                       while (and (consp y) (eq (car y) 'if) (= (length y) 4))
+                                                                       do (setq y (third y))
+                                                                       finally (return y)))
+                                                   kind nil memo))
+                              (cover-whole (static-split lx) kind nil memo)
+                              (values c p))))
                     ;; no cover: the same value with its and-nots as masks (MASK-AND-NOT), the SPU's branch targets
                     (let* ((m (and (null c) (mask-and-not expr)))
                            (alt (and m (not (equal m expr)) (static-split (simp m)))))

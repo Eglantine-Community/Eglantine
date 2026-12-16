@@ -3492,6 +3492,90 @@
                               (let ((*static-live* yes)) (static-split (static-assume x test t) (1+ depth)))
                               (let ((*static-live* no)) (static-split (static-assume x test nil) (1+ depth)))))))))))
 
+;;; ---- lanes chosen by small fields ----------------------------------------------------
+;;; A lane's index that reads small fields of the instruction (A64's H:L:M of a multiply by an element,
+;;; Q:S:size of LD1 and ST1 of a single structure, Q of ZIP2's half) is known when the instruction is
+;;; translated, but a host's form takes a lane by an immediate, or by a mask it reads. STATIC-SPLIT-LANES
+;;; writes the expression once for each value of those fields, that value in it, under the tests that
+;;; choose it: each choice's lanes are constants, which the cover takes as it takes any other. A field a
+;;; guard of the case gives a value is written so and not chosen by (the variant runs only there). The
+;;; cover tries it only where it found no plan for the expression as it is (COVER-STRATEGY), so that no
+;;; plan found before changes. An expression of float operations is not chosen so: its lanes are the float
+;;; model's cover (a float multiply by an element, covered by scalar forms for each of its eight choices,
+;;; fills ctil's cons container).
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+
+  (defparameter *lane-split-bits* 6
+    "the most bits of fields STATIC-SPLIT-LANES chooses by in one expression: 64 choices")
+
+  (defun lane-index-fields (x)
+    "the fields (*FIELD-WIDTHS*, each of at most 4 bits) that a lane's index in X reads, (lane-le w v i) or
+     (set-lane-le w v i y) with I no constant, in the order met; a DAG walked once"
+    (let ((out nil) (seen (make-hash-table :test 'eq)))
+      (labels ((walk (y)
+                 (when (and (consp y) (not (eq (car y) 'quote)) (not (gethash y seen)))
+                   (setf (gethash y seen) t)
+                   (when (and (member (car y) '(lane-le set-lane-le)) (cdddr y) (not (integerp (fourth y))))
+                     (dolist (f *field-widths*)
+                       (when (and (integerp (cdr f)) (<= (cdr f) 4) (static-mentions-p (fourth y) (car f)))
+                         (pushnew f out :test #'equal))))
+                   (when (listp (cdr y)) (mapc #'walk (cdr y))))))
+        ;; a lane's index bound by a LET (ZIP2's k) read through it
+        (walk (let-inline x)))
+      (nreverse out)))
+
+  (defun field-value-in (x f k)
+    "X with the field F's value K written in, the index of each register (:rf F i) that reads F then in its
+     simplest form (SIMP), as symexec reads one (SX-INDEX): A64's M:Rm with M 0 is the register Rm"
+    (labels ((walk (y)
+               (cond ((eq y f) k)
+                     ((atom y) y)
+                     ((eq (car y) 'quote) y)
+                     ((and (eq (car y) :rf) (consp (cdr y)) (consp (cddr y)))
+                      (let ((i (walk (third y))))
+                        (if (eq i (third y)) y (list* :rf (second y) (if (consp i) (simp i) i) (cdddr y)))))
+                     (t (let ((a (walk (car y))) (d (walk (cdr y))))
+                          (if (and (eq a (car y)) (eq d (cdr y))) y (cons a d)))))))
+      (walk x)))
+
+  (defun float-forms-p (x)
+    "does X hold a float operation, a form whose first argument is a float format (core's *FLOAT-FORMATS*:
+     (fmul :f32 :rne a b))? A DAG walked once"
+    (let ((seen (make-hash-table :test 'eq)))
+      (labels ((walk (y)
+                 (and (consp y) (not (eq (car y) 'quote)) (not (gethash y seen))
+                      (progn (setf (gethash y seen) t)
+                             (or (and (consp (cdr y)) (keywordp (second y)) (assoc (second y) core::*float-formats*) t)
+                                 (and (listp (cdr y)) (some #'walk (cdr y))))))))
+        (walk x))))
+
+  (defun static-split-lanes (x &optional guards)
+    "X as a tree of (if (= f k) ...) over the values of the fields its lanes' indexes read (LANE-INDEX-FIELDS),
+     each choice with them written in; nil when they read none, or more than *LANE-SPLIT-BITS* bits of them, or
+     when X holds a float operation (FLOAT-FORMS-P). A field that one of GUARDS, (= f k) or (eql f 'k), gives
+     a value is written so, not chosen by"
+    (let* ((fixed (loop for g in guards
+                        when (and (consp g) (member (car g) '(= eql)) (= (length g) 3) (symbolp (second g))
+                                  (assoc (second g) *field-widths*)
+                                  (let ((k (third g))) (or (integerp k) (and (consp k) (eq (car k) 'quote)
+                                                                             (integerp (second k))))))
+                          collect (cons (second g) (let ((k (third g))) (if (consp k) (second k) k)))))
+           (lanes (lane-index-fields x))
+           (fixed (remove-if-not (lambda (f) (assoc (car f) lanes)) fixed))
+           (fields (remove-if (lambda (f) (assoc (car f) fixed)) lanes)))
+      (when (and lanes (<= (reduce #'+ fields :key #'cdr) *lane-split-bits*) (not (float-forms-p x)))
+        (labels ((split (y fs)
+                   (if (null fs)
+                       (simp y)
+                       (let ((f (car (first fs))) (top (1- (ash 1 (cdr (first fs))))))
+                         (labels ((chain (k)
+                                    (if (= k top)
+                                        (split (field-value-in y f k) (rest fs))
+                                        `(if (= ,f ,k) ,(split (field-value-in y f k) (rest fs)) ,(chain (1+ k))))))
+                           (chain 0))))))
+          (split (reduce (lambda (y fk) (field-value-in y (car fk) (cdr fk))) fixed :initial-value x) fields))))))
+
 ;;; ---- the rewrites --------------------------------------------------------------
 
 ;; the carry out of a w-bit addition: the wrapped sum is below an operand.

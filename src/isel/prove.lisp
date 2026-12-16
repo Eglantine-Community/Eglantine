@@ -2340,12 +2340,16 @@
      take: a lane its field's value cannot name)?"
     (eq (with-prover (fields reg-width slots isa) (aig-sat (blast-bool pre nil) 100000)) :unsat))
 
+  (defun static-field-value-test-p (test fields)
+    "is TEST (= f k) or (eql f 'k), F one of FIELDS and K an integer: a choice by a field's value?"
+    (and (consp test) (member (car test) '(= eql)) (= (length test) 3) (symbolp (second test))
+         (assoc (second test) fields)
+         (let ((k (third test))) (or (integerp k) (and (consp k) (eq (car k) 'quote) (integerp (second k)))))))
+
   (defun static-field-take (x test value fields)
     "X with the field TEST, (= f k), gives a value written in: k where it holds; for a field of one bit (FIELDS'
      width), the other bit where it does not; else X"
-    (if (and (consp test) (member (car test) '(= eql)) (= (length test) 3) (symbolp (second test))
-             (assoc (second test) fields)
-             (let ((k (third test))) (or (integerp k) (and (consp k) (eq (car k) 'quote) (integerp (second k))))))
+    (if (static-field-value-test-p test fields)
         (let ((f (second test)) (k (let ((k (third test))) (if (consp k) (second k) k))))
           (cond (value (field-value-in x f k))
                 ((eql (cdr (assoc f fields)) 1) (field-value-in x f (- 1 k)))

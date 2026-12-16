@@ -171,13 +171,37 @@
              (let* ((w (target-width isa target))
                     (cw (compared-width isa target))
                     (kind (if (> w 64) :v128 :i64))
+                    (rw (or (guest-gpr-held-width isa) (target-width isa '(:gpr nil))))
                     ;; without an image, what the guest stores, as VERIFY-PLANS reads it back (a register of
                     ;; 32 bits in a place of 64 may hold what a wider read gave it: the R3000A's MFHI); with
                     ;; one, the image of its value
                     (g (if (and image (member (car target) '(:gpr :reg))) (funcall image `(wrap ,w ,guest)) guest)))
-               (prove-same `(wrap ,cw ,g) `(wrap ,cw ,(funcall operand kind host))
-                           :fields fields :slots slots :assume assume :isa isa
-                           :reg-width (or (guest-gpr-held-width isa) (target-width isa '(:gpr nil)))))))))
+               (labels ((whole (g h pre)
+                          (prove-same `(wrap ,cw ,g) `(wrap ,cw ,(funcall operand kind h))
+                                      :fields fields :slots slots :assume pre :isa isa :reg-width rw))
+                        (split (g h pre)
+                          (let ((test (store-static-test h fields)))
+                            (if test
+                                (flet ((side (value)
+                                         (let ((p (static-test-pre pre test value)))
+                                           (if (static-pre-unsat-p p fields rw slots isa)
+                                               (list :proved)
+                                               (split (static-field-take g test value fields)
+                                                      (store-static-take h test value) p)))))
+                                  (let ((r (side t))) (if (eq (car r) :proved) (static-sides-proved r (side nil)) r)))
+                                (whole g h pre)))))
+                 ;; a plan that a test of the fields chooses (the cover's choice by a lane's field, tile.lisp's
+                 ;; STATIC-SPLIT-LANES): for each of the test's values under it, the field's value written into
+                 ;; the guest's expression too, so that each proof is of one lane. A choice by a field's value,
+                 ;; (= f k), is so first (whole, MLA by an element is unknown after the whole SAT budget, and
+                 ;; past the clock's stop with it); another, only where the whole proof fails
+                 (let ((test (store-static-test host fields)))
+                   (if (and test (static-field-value-test-p test fields))
+                       (let ((r (split g host assume))) (if (eq (car r) :proved) r (whole g host assume)))
+                       (let ((r (whole g host assume)))
+                         (if (or (eq (car r) :proved) (not test))
+                             r
+                             (let ((r2 (split g host assume))) (if (eq (car r2) :proved) r2 r))))))))))))
 
   (defun prove-writes (writes plans &rest keys &key host fields slots assume isa image)
     "-> (:proved), with :exact, :lemma, and :assume when a proof had float forms
