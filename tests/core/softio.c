@@ -1,4 +1,6 @@
 /* softio.c - runtime checks for 4 KiB software aliasing across C resolute I/O, state, and threads.
+ * The wide space's state: refused while a wide alias lives, saved once none does with the pages the soft table
+ * holds (the pages that were from of an alias), and loaded with the table forgotten.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
 #include <pthread.h>
@@ -243,6 +245,7 @@ static void test_io(void)
 static void test_chain_and_state(void)
 {
 	const char *spath = getenv(CTIL_ENV("SAVE_STATE"));
+	uint32_t wide_total, wide_cross;
 
 	/* soft-alias chained alias: C -> A -> B, unalias A, C and B remain live */
 	CTIL_N(host_mem_write32)(0x30000000u, 0x55667788u);
@@ -261,12 +264,26 @@ static void test_chain_and_state(void)
 	CTIL_N(host_mem_write32)(0x0A000010u, 0x11223344u);
 	CTIL_N(host_mem_write32)(0x0A045010u, 0x55667788u);
 	check(CTIL_N(host_mem_read32)(0x31045010u) == 0x55667788u, "slab2 before state save");
+	/* a wide alias that lives: the state refuses the wide space; once it is gone, the state takes it */
+	CTIL_N(host_wmem_alias)(0x12003000ull, 0x7FF2000000ull, 0x1000ull);
+	check(CTIL_N(host_state_save)() == -4, "host_state_save refused while a wide alias lives");
+	CTIL_N(host_wmem_unalias)(0x12003000ull, 0x1000ull);
+	check(CTIL_N(wmem_soft) != NULL, "the wide soft table outlives its aliases");
+	/* test_threads' pages that were from of a wide alias: their bytes are the soft table's now */
+	wide_total = CTIL_N(host_wmem_read32)(0x7FF2000010ull);
+	wide_cross = CTIL_N(host_wmem_read32)(0x7FF2000FFEull);
+	check(wide_total == 100000u, "wide total before state save");
 	check(CTIL_N(host_state_save)() == 0, "host_state_save");
 
 	CTIL_N(host_mem_write32)(0x0A000010u, 0xDEAD0001u);
 	CTIL_N(host_mem_write32)(0x0A045010u, 0xDEAD0002u);
+	CTIL_N(host_wmem_write32)(0x7FF2000010ull, 0xDEAD0003u);
 	check(CTIL_N(host_state_load)() == 0, "host_state_load");
 	check(CTIL_N(fmem_soft) == NULL, "fmem_forget clears fmem_soft");
+	check(CTIL_N(wmem_soft) == NULL, "wmem_forget clears wmem_soft");
+	check(CTIL_N(host_wmem_read32)(0x7FF2000010ull) == wide_total, "state load wide page from the soft table");
+	check(CTIL_N(host_wmem_read32)(0x7FF2000FFEull) == wide_cross, "state load wide cross-page from the soft table");
+	check(CTIL_N(host_wmem_read32)(0x12000010ull) == 0u, "state load wide unaliased view");
 	check(CTIL_N(host_mem_read32)(0x31000010u) == 0x11223344u, "state load page0");
 	check(CTIL_N(host_mem_read32)(0x31045010u) == 0x55667788u, "state load page69 from");
 	check(CTIL_N(host_mem_read32)(0x0A045010u) == 0x55667788u, "state load page69 to");

@@ -4018,6 +4018,7 @@ struct soft_slab {
 struct soft_pool {
 	struct soft_slab *slabs;
 	struct soft_page *free_list;
+	unsigned shared;   /* pages seen at two places or more: the aliases live now (a state refuses the wide space's) */
 };
 
 static pthread_mutex_t alias_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -4082,12 +4083,21 @@ static uint8_t *soft_page_alloc(struct soft_pool *pool, const uint8_t *src, cons
 	return sp->data;
 }
 
+/* PG seen at one place more */
+static void soft_page_ref(struct soft_pool *pool, uint8_t *pg)
+{
+	if (++((struct soft_page *)(void *)pg)->u.m.refs == 2)
+		pool->shared++;
+}
+
 static void soft_page_release(struct soft_pool *pool, uint8_t *pg)
 {
 	struct soft_page *sp = (struct soft_page *)(void *)pg;
 	if (--sp->u.m.refs == 0) {
 		sp->u.m.next_free = pool->free_list;
 		pool->free_list = sp;
+	} else if (sp->u.m.refs == 1) {
+		pool->shared--;
 	}
 }
 
@@ -4102,6 +4112,7 @@ static void soft_pool_reset(struct soft_pool *pool)
 	}
 	pool->slabs = NULL;
 	pool->free_list = NULL;
+	pool->shared = 0;
 }
 
 static uint8_t **fmem_soft_ensure(const char *who)
@@ -4139,7 +4150,7 @@ static void fmem_soft_alias(uint32_t to, uint32_t from, uint32_t size, const cha
 		old_pg = tab[tp];
 		if (old_pg == pg)
 			continue;
-		((struct soft_page *)(void *)pg)->u.m.refs++;
+		soft_page_ref(&fmem_pool, pg);
 		__atomic_store_n(&tab[tp], pg, __ATOMIC_RELEASE);
 		if (old_pg)
 			soft_page_release(&fmem_pool, old_pg);
@@ -4233,7 +4244,7 @@ static void wmem_soft_alias(uint64_t to, uint64_t from, uint64_t size, const cha
 		old_pg = *tslot;
 		if (old_pg == pg)
 			continue;
-		((struct soft_page *)(void *)pg)->u.m.refs++;
+		soft_page_ref(&wmem_pool, pg);
 		__atomic_store_n(tslot, pg, __ATOMIC_RELEASE);
 		if (old_pg)
 			soft_page_release(&wmem_pool, old_pg);
@@ -4430,9 +4441,11 @@ static int state_wide_refused(void)
 		return 1;
 	}
 #if CTIL_SOFT_ALIAS
-	if (CTIL_N(wmem) && CTIL_N(wmem_soft)) {
-		fprintf(stderr, "state: the wide space has aliases, whose pages a state cannot tell from their views: "
-				"not saved\n");
+	/* a page of the soft table seen at two places: an alias that lives now. The table itself outlives the
+	   aliases (a page that was from of one keeps its soft page), and the save reads those pages there */
+	if (CTIL_N(wmem) && wmem_pool.shared) {
+		fprintf(stderr, "state: the wide space has aliases (%u pages seen at two places or more), whose pages a "
+				"state cannot tell from their views: not saved\n", wmem_pool.shared);
 		return 1;
 	}
 #endif
@@ -4444,6 +4457,19 @@ static int state_wide_refused(void)
 	return 0;
 }
 
+/* the page at OFF of the wide space, W, into the state unless it is all zero */
+static int state_wide_page(FILE *f, uint64_t off, const uint64_t *w)
+{
+	size_t k;
+	for (k = 0; k < STATE_PAGE / 8 && !w[k]; k++)
+		;
+	if (k == STATE_PAGE / 8)
+		return 0;
+	return state_put(f, &off, 8) | state_put(f, w, STATE_PAGE);
+}
+
+/* the wide space's resident pages that are not all zero; with soft aliases (CTIL_SOFT_ALIAS) a page the table
+   holds is the table's (the space's own bytes there are stale), each at one place only (state_wide_refused) */
 static int state_wide_save(FILE *f)
 {
 	const uint64_t chunk = (uint64_t)1 << 30, end = ~(uint64_t)0;
@@ -4451,6 +4477,9 @@ static int state_wide_save(FILE *f)
 	uint64_t size = CTIL_N(wmem) ? wmem_size : 0, at, off;
 	unsigned char *res;
 	int err = state_put(f, &size, 8);
+#if CTIL_SOFT_ALIAS
+	uint8_t ***l1 = size ? __atomic_load_n(&CTIL_N(wmem_soft), __ATOMIC_ACQUIRE) : NULL;
+#endif
 	if (size) {
 		res = malloc((size_t)(chunk / host_page));
 		if (!res)
@@ -4467,21 +4496,55 @@ static int state_wide_save(FILE *f)
 					continue;
 				for (off = at + (uint64_t)i * host_page; off < at + (uint64_t)(i + 1) * host_page;
 				     off += STATE_PAGE) {
-					const uint64_t *w = (const uint64_t *)(const void *)(CTIL_N(wmem) + off);
-					size_t k;
-					for (k = 0; k < STATE_PAGE / 8 && !w[k]; k++)
-						;
-					if (k == STATE_PAGE / 8)
-						continue;
-					err |= state_put(f, &off, 8);
-					err |= state_put(f, w, STATE_PAGE);
+#if CTIL_SOFT_ALIAS
+					uint8_t **slot = wmem_soft_slot_find(l1, off >> 12);
+					if (slot && *slot)
+						continue;   /* the table's page, below */
+#endif
+					err |= state_wide_page(f, off, (const uint64_t *)(const void *)(CTIL_N(wmem) + off));
 				}
 			}
 		}
 		free(res);
+#if CTIL_SOFT_ALIAS
+		if (l1) {
+			size_t i1, i2;
+			for (i1 = 0; i1 < CTIL_N(wmem_soft_n); i1++)
+				for (i2 = 0; l1[i1] && i2 < 4096u; i2++)
+					if (l1[i1][i2])
+						err |= state_wide_page(f, ((uint64_t)i1 << 24) | ((uint64_t)i2 << 12),
+								       (const uint64_t *)(const void *)l1[i1][i2]);
+		}
+#endif
 	}
 	err |= state_put(f, &end, 8);
 	return err;
+}
+
+/* the wide space mapped again (a state load): no range is shared, and no alias is left (as fmem_forget) */
+static void wmem_forget(void)
+{
+	unsigned i;
+#if CTIL_SOFT_ALIAS
+	pthread_mutex_lock(&alias_lock);
+	if (CTIL_N(wmem_soft)) {
+		uint8_t ***l1 = CTIL_N(wmem_soft);
+		size_t host_page = (size_t)sysconf(_SC_PAGESIZE), n1 = CTIL_N(wmem_soft_n), i1;
+		size_t l2_bytes = (4096u * sizeof(uint8_t *) + host_page - 1) & ~(host_page - 1);
+		size_t l1_bytes = ((n1 * sizeof(uint8_t **)) + host_page - 1) & ~(host_page - 1);
+		__atomic_store_n(&CTIL_N(wmem_soft), (uint8_t ***)NULL, __ATOMIC_RELEASE);
+		for (i1 = 0; i1 < n1; i1++)
+			if (l1[i1])
+				munmap(l1[i1], l2_bytes);
+		munmap(l1, l1_bytes);
+		CTIL_N(wmem_soft_n) = 0;
+	}
+	soft_pool_reset(&wmem_pool);
+	pthread_mutex_unlock(&alias_lock);
+#endif
+	for (i = 0; i < wmem_nshared; i++)
+		close(wmem_shared[i].fd);
+	wmem_nshared = 0;
 }
 
 static void state_wide_load(FILE *f, const char *path)
@@ -4510,6 +4573,7 @@ static void state_wide_load(FILE *f, const char *path)
 		if (mmap(CTIL_N(wmem), (size_t)wmem_size, PROT_READ | PROT_WRITE,
 			 MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0) == MAP_FAILED)
 			CTIL_N(trap)("mmap of the wide guest space failed", "CTIL_N(host_state_load)");
+		wmem_forget();
 	} else if (CTIL_N(wmem)) {
 		fprintf(stderr, "state: %s holds no wide space, and this run has one: it keeps this run's pages\n", path);
 	}
