@@ -3,7 +3,9 @@
 # (a) cold run populates ${RUN_CACHE}/parts/*.out and matches expected combined output,
 # (b) second run from a different source/include/resolute/output tree sharing RUN_CACHE hits every part,
 # (c) editing one part's Lisp input invalidates only that part while the other part still hits,
-# (d) editing a header in a -I include directory invalidates both parts cleanly.
+# (d) editing a header in a -I include directory invalidates both parts cleanly,
+# (e) editing a header in a folder of an -I directory (cfg.h includes sub/deep.h), which no list of headers by
+#     hand held, invalidates both parts: the compiler says each header it opened (-H), and they are the key.
 # cmake -DCTIL=<ctil> -DCTIL_OPTS=@<rsp> -DPREFIX=<prefix> "-DCC=<cc>" -DRT=<resolute>
 #       -DLOWCMP=<lowcmp.cmake> "-DCORE=<src/core files>" -DOUT=<dir> -P lowcmp_parts.cmake
 cmake_minimum_required(VERSION 3.28)
@@ -148,3 +150,35 @@ if(NOT n_outs EQUAL 5)
     message(FATAL_ERROR "expected 5 cached part outputs after cfg.h edit, got ${n_outs}")
 endif()
 message("header edit: both parts invalidated cleanly (5 entries)")
+
+# (e) A header the compile opens below an -I folder (sub/deep.h): its edit invalidates both parts
+file(MAKE_DIRECTORY ${OUT}/tree_b/inc/sub)
+file(WRITE ${OUT}/tree_b/inc/sub/deep.h "#define LOWCMP_DEEP 0\n")
+file(WRITE ${OUT}/tree_b/inc/cfg.h "#include \"sub/deep.h\"\n#define LOWCMP_PART_TAG (9 + LOWCMP_DEEP)\n")
+run_lowcmp(tree_b ${OUT}/expected_3.out run_e1)
+run_lowcmp(tree_b ${OUT}/expected_3.out run_e2)
+if(NOT run_e2 MATCHES "lowcmp part alpha: run-cache hit" OR NOT run_e2 MATCHES "lowcmp part beta: run-cache hit")
+    message(FATAL_ERROR "the same headers again missed the part cache:\n${run_e2}")
+endif()
+file(WRITE ${OUT}/tree_b/inc/sub/deep.h "#define LOWCMP_DEEP 2\n")
+file(WRITE ${OUT}/expected_4.out "alpha=21\nbeta=41\n")
+run_lowcmp(tree_b ${OUT}/expected_4.out run_e3)
+if(run_e3 MATCHES "lowcmp part [^:]+: run-cache hit")
+    message(FATAL_ERROR "parts unexpectedly hit after editing sub/deep.h:\n${run_e3}")
+endif()
+file(GLOB part_hdrs "${OUT}/cache/parts/*.hdrs")
+set(deep 0)
+foreach(h IN LISTS part_hdrs)
+    file(READ ${h} text)
+    string(FIND "${text}" "${OUT}/tree_" at)
+    if(NOT at EQUAL -1)
+        message(FATAL_ERROR "${h} says a header of a tree by its path, not from its folder:\n${text}")
+    endif()
+    if(text MATCHES "(^|\n)I[0-9]+/sub/deep\\.h=")
+        math(EXPR deep "${deep} + 1")
+    endif()
+endforeach()
+if(NOT deep EQUAL 2)
+    message(FATAL_ERROR "${deep} lists of ${OUT}/cache/parts say sub/deep.h from its -I folder, not 2")
+endif()
+message("a header below an -I folder: both parts invalidated by its edit, said from the folder")
