@@ -213,14 +213,15 @@
   (defun fn-control (isa)
     "ISA's control places in the state view: (values nnpc ldr ldv skip): the delayed next pc (DEFCONTROL
      :nnpc), the register and the value of a load in flight (:load-delay), and SKIP, the places a step keeps
-     for the next one that this file reads from those three alone (:taken, :delay-state, the load's :copy)"
+     for the next one that this file reads from those three alone (:taken, :delay-state's flag and taken bit,
+     the load's :copy). :delay-state's :kind and :target are not skipped: a branch that writes them (a slot of
+     another kind) is a place the meaning does not declare"
     (let* ((c (find-control isa nil)) (ld (getf c :load-delay)) (ds (getf c :delay-state)))
       (values (fn-place-slot isa (getf c :nnpc))
               (fn-place-slot isa (getf ld :reg))
               (fn-place-slot isa (getf ld :value))
               (remove nil (mapcar (lambda (p) (fn-place-slot isa p))
-                                  (list (getf c :taken) (getf ds :flag) (getf ds :taken) (getf ds :kind)
-                                        (getf ds :target) (getf ld :copy)))))))
+                                  (list (getf c :taken) (getf ds :flag) (getf ds :taken) (getf ld :copy)))))))
 
   (defun fn-step (isa w pc regs others stores &key decode)
     "the instruction W at PC of ISA run on REGS and OTHERS (alists: register number or place -> value), after the
@@ -244,9 +245,11 @@
         (multiple-value-bind (ws traps)
             (let* ((*sx-state-view* t) (plain (guest-writes insn fields)))
               (cond ((notany (lambda (x) (eq (cdr x) :unknown)) plain) (values plain nil))
+                    ;; a branch with a write it cannot describe (a branch-likely's nullified slot, (:effect
+                    ;; nullify)) stays as it is: the write is refused by its name below
                     ((some (lambda (x) (or (equal (car x) '(:place (:slot npc))) (and nnpc (equal (car x) (list :place nnpc)))))
                            plain)
-                     (values (list (cons (list :branch-that-raises) :unknown)) nil))
+                     (values plain nil))
                     (t (guest-writes insn fields :traps t))))
           (let ((seen nil) (new-regs nil) (new-others nil) (new-stores nil) (next nil) (nnext nil)
                 (load-reg nil) (load-val nil))
@@ -288,6 +291,8 @@
                                ((and (eq (car key) :place) (member (second key) skip :test #'equal)))
                                ((eq (car key) :place) (push (cons (second key) (sub (cdr x))) new-others))
                                (t (push (cons (sub key) (sub (cdr x))) new-others)))))))
+              (when (and next nnext)
+                (why "it writes the next pc and the delayed one (a slot run on one path only): not yet"))
               (when (and load-reg (not (integerp load-reg)))
                 (why (format nil "a load into ~S, no register" load-reg)))
               ;; the instruction's writes all read the state before it
@@ -525,7 +530,8 @@
                                    (cond (pb
                                           (when (or next nnext)
                                             (return-from fn-walk
-                                              (values nil (format nil "~8,'0X at ~X: a branch in a delay slot" (nth k words) pc))))
+                                              (values nil (format nil "~8,'0X at ~X: a branch or a jump in a delay slot (undefined on MIPS)"
+                                                                  (nth k words) pc))))
                                           (setq c (car pb) called (cdr pb) pb nil))
                                          (nnext (setq pb (cons (fn-control-of nil nnext pc bytes) called)))
                                          (t (setq c (fn-target next pc bytes))))

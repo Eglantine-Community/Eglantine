@@ -429,8 +429,10 @@ xspe_eval_test(isel_r3krv64 ${XSPE_CORE} ${isel_r3k} ${XSPE_RV64} ${XSPE_ISEL_CO
 # and host-neutral cross-ISA covering (VR4300 -> CDC 6600 and VR4300 -> R3000A) with no pair file
 xspe_mips_files(isel_vr_r3k "vr4300;r3000a" OFF)
 # MIPS leaf functions as one unit (src/isel/fnprove.lisp): the R3000A's delay slots, its load delay and its traps
-# proved under the meaning's :assume, a loop each pass of which has both; the VR4300's calls no DEFCALL declares refused
-xspe_eval_test(isel_fnprove_mips ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/vrhle.lisp ${isel_vr_r3k}
+# proved under the meaning's :assume, a loop each pass of which has both; a jump in a delay slot, the R5900's
+# branch-likely and the VR4300's calls no DEFCALL declares refused
+xspe_mips_files(isel_fn_mips "vr4300;r3000a;r5900" OFF)
+xspe_eval_test(isel_fnprove_mips ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/vrhle.lisp ${isel_fn_mips}
     ${XSPE_ISEL_CORE} ${PROJECT_SOURCE_DIR}/src/isel/fnprove.lisp ${CMAKE_CURRENT_LIST_DIR}/fnmips.lisp)
 xspe_eval_test(isel_split ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/isa/mips/vrhle.lisp ${isel_vr_r3k} ${isel_c60_6600}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_MIPS} ${XSPE_ISEL_C60} ${CMAKE_CURRENT_LIST_DIR}/split.lisp)

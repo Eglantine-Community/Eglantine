@@ -11,13 +11,16 @@
 ;;;; delay does (the addu after a lw reads the old t0); a beq whose slot runs on both paths; a string's length,
 ;;;; its loop with a load delay and a delay slot each pass. Refuted: the load without :assume (an unaligned
 ;;;; pointer raises), and the load delay declared as if the value were there at once. Refused: a write to the
-;;;; loaded register in its delay slot, a load still in flight at the return, and the VR4300's jr, whose
-;;;; target goes through VR4300-PC-TARGET, a call no DEFCALL declares.
+;;;; loaded register in its delay slot, a load still in flight at the return, a jump in a delay slot
+;;;; (undefined on MIPS), the R5900's branch-likely (its slot runs only when it is taken: the description's
+;;;; (nullify) on the other path, an effect not described), and the VR4300's jr, whose target goes through
+;;;; VR4300-PC-TARGET, a call no DEFCALL declares.
 
 (in-package :isel)
 
 (defparameter *fm-r3k* (isa.mips::mips-model-isa :r3000a))
 (defparameter *fm-vr* (isa.mips::mips-model-isa :vr4300))
+(defparameter *fm-ee* (isa.mips::mips-model-isa :r5900))
 
 (defparameter *fm-cases*
   `((:r3k "slotadd: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
@@ -46,14 +49,21 @@
      (#x00801025 #x90480000 #x24420001 #x1500fffd #x00000000 #x00441023 #x03e00008 #x2442ffff)
      (:args (s) :results ((wrap 32 k))
       :loop (:pass k :at (("R2" (wrap 32 (+ s k)))) :exit (= (mem-read 8 (wrap 32 (+ s k))) 0))))
+    (:r3k "slotjump: jr $ra; jr $a0 (a jump in the delay slot)" (#x03e00008 #x00800008)
+     (:args (a) :results (0)))
+    (:ee "R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)"
+     (#x50800002 #x24820001 #x00001025 #x03e00008 #x00000000)
+     (:args (a) :results ((if (= a 0) (wrap 64 (sext 32 (+ a 1))) 0))))
     (:vr "VR4300: jr $ra; addu $v0, $a0, $a1" (#x03e00008 #x00851021)
      (:args (a b) :results ((wrap 64 (sext 32 (+ a b))))))))
 
 (dolist (c *fm-cases*)
   (destructuring-bind (cpu name words meaning) c
     (multiple-value-bind (verdict rows)
-        (fn-prove (if (eq cpu :r3k) *fm-r3k* *fm-vr*) 'mips-o32 words meaning
-                  :decode (if (eq cpu :r3k) #'isa.mips::r3000a-decode #'isa.mips::vr4300-decode) :org #x80010000)
+        (fn-prove (case cpu (:r3k *fm-r3k*) (:ee *fm-ee*) (t *fm-vr*)) 'mips-o32 words meaning
+                  :decode (case cpu (:r3k #'isa.mips::r3000a-decode) (:ee #'isa.mips::r5900-decode)
+                            (t #'isa.mips::vr4300-decode))
+                  :org #x80010000)
       (format t "~A~%  ~(~S~)~%" name verdict)
       (dolist (r rows)
         (format t "    ~A: ~(~S~)~%" (first r) (second r))))))

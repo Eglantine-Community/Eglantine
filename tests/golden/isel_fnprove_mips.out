@@ -43,6 +43,10 @@ strlen: move $v0, $a0; 1: lbu $t0, 0($v0); addiu $v0, $v0, 1; bnez $t0, 1b; nop;
     loop goes on unless its exit holds: (:proved)
     returns: (:proved)
     r2: (:proved)
+slotjump: jr $ra; jr $a0 (a jump in the delay slot)
+  (:refused "00800008 at 80010004: a branch or a jump in a delay slot (undefined on mips)")
+R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)
+  (:refused "50800002 at 80010000 (beql): its write of (:effect nullify) is not described")
 VR4300: jr $ra; addu $v0, $a0, $a1
   (:refused "03e00008 at 80010000 (jr): an effect, vr4300-pc-target, other than a store: a call no defcall declares the effects of")
 [exit 0]
