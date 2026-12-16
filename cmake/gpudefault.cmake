@@ -11,6 +11,13 @@
 # vk on Linux/BSD/Windows/Android, dx12 on Windows without Vulkan), then sw. Never ends the build: any missing
 # device, header, library or machine incompatibility moves on to the next candidate and falls back to sw.
 #
+# Raw is the priority where the device has one: the Adreno's host is the CPU's presenter (src/present/files.cmake:
+# XSPE_PRESENT_A8 is XSPE_PRESENT_SW with a8hosts.lisp's 2D copy through KGSL and a8raster.lisp), so under auto a
+# machine that takes sw takes adreno too, ahead of vk, wherever its device has KGSL. KGSL_DEV is that device: the
+# node on a native build (/dev/kgsl-3d0), or for a kit built here for an Android phone "XSPE_ADRENO_MODEL=<model>",
+# the phone's Adreno as the build describes it (no node of this machine says anything about the phone). amdgpu and
+# i915 still need the machine to name them: their presenters are their own, not the CPU's.
+#
 # A pure function of its arguments so tests/core/gpudefault.cmake runs it in script mode.
 include_guard(GLOBAL)
 include(${CMAKE_CURRENT_LIST_DIR}/costauto.cmake)
@@ -19,8 +26,9 @@ function(xspe_gpu_host_allowed gpu machine_gpus guests ok_var)
     set(ok ON)
     if(NOT machine_gpus STREQUAL "")
         # Under XSPE_GPU=auto, only pick a GPU host the machine explicitly declares in XSPE_MACHINE_GPUS
-        # (do not auto-expand vk -> amdgpu/i915/adreno/d3dkmt_nv for machines whose glue is Vulkan-only, e.g. gc/wii/ctr).
-        if(NOT gpu IN_LIST machine_gpus)
+        # (do not auto-expand vk -> amdgpu/i915/adreno/d3dkmt_nv for machines whose glue is Vulkan-only, e.g. gc/wii/ctr),
+        # but adreno wherever it declares sw: the Adreno's presenter is the CPU's with a copy by its 2D engine
+        if(NOT gpu IN_LIST machine_gpus AND NOT (gpu STREQUAL "adreno" AND "sw" IN_LIST machine_gpus))
             set(ok OFF)
         endif()
     endif()
@@ -132,9 +140,12 @@ function(xspe_default_gpu out why platform system gpu_model sysfs_dir kgsl_dev
         # Native build: raw GPU backends first (only when hardware/driver is probed), then platform GPU API, then sw
         if(platform STREQUAL "android")
             xspe_gpu_host_allowed(adreno "${machine_gpus}" "${guests}" ok_adreno)
-            if(ok_adreno AND NOT kgsl_dev STREQUAL "" AND EXISTS "${kgsl_dev}")
+            if(ok_adreno AND kgsl_dev MATCHES "^XSPE_ADRENO_MODEL=(.+)$")
                 set(pick adreno)
-                set(reason "raw Adreno KGSL (${kgsl_dev})")
+                set(reason "raw Adreno KGSL: the phone's Adreno, ${CMAKE_MATCH_1} (XSPE_ADRENO_MODEL), ahead of Vulkan")
+            elseif(ok_adreno AND NOT kgsl_dev STREQUAL "" AND EXISTS "${kgsl_dev}")
+                set(pick adreno)
+                set(reason "raw Adreno KGSL (${kgsl_dev}), ahead of Vulkan")
             endif()
             if(pick STREQUAL "")
                 xspe_gpu_host_allowed(vk "${machine_gpus}" "${guests}" ok_vk)

@@ -112,8 +112,14 @@ if(XSPE_GPUS STREQUAL "auto")
                 endif()
             endif()
         endif()
+        # the KGSL device: this machine's node, or for a kit for an Android phone the Adreno it describes
+        # (-DXSPE_ADRENO_MODEL): this machine's nodes say nothing about the phone (cmake/gpudefault.cmake)
+        set(xspe_gs_kgsl /dev/kgsl-3d0)
+        if(xspe_gs_plat STREQUAL "android" AND DEFINED CACHE{XSPE_ADRENO_MODEL} AND NOT "$CACHE{XSPE_ADRENO_MODEL}" STREQUAL "")
+            set(xspe_gs_kgsl "XSPE_ADRENO_MODEL=$CACHE{XSPE_ADRENO_MODEL}")
+        endif()
         xspe_default_gpu(xspe_gpu_host xspe_gpu_why "${xspe_gs_plat}" "${xspe_gs_sys}" "${xspe_gs_model}"
-            /sys/bus/pci/devices /dev/kgsl-3d0 "${xspe_gs_have_vk}" "${xspe_gs_have_mtl}" "${xspe_gs_have_dx12}"
+            /sys/bus/pci/devices "${xspe_gs_kgsl}" "${xspe_gs_have_vk}" "${xspe_gs_have_mtl}" "${xspe_gs_have_dx12}"
             "${xspe_gs_mgpus}" "${xspe_gs_guests}" "${PROJECT_SOURCE_DIR}" "${xspe_gs_pciconf}")
         message(STATUS "GPU host: XSPE_GPU=auto resolves to ${xspe_gpu_host} (${xspe_gpu_why})")
     endif()
