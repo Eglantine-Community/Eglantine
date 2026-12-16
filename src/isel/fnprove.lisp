@@ -83,7 +83,7 @@
 ;;;; delay slot, to a word after the loop: memcmp's b.ne), is a loop; the
 ;;;; meaning declares it:
 ;;;;
-;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N])
+;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N] [:measure M])
 ;;;;
 ;;;; REG an ABI register name, E its value at H after K passes (K a variable),
 ;;;; the stores one pass makes, and X: the pass K is the last when X holds.
@@ -116,9 +116,16 @@
 ;;;; :passes N, an expression over the arguments alone (one that names K is
 ;;;; refused), and three rows prove that
 ;;;; it ends after exactly N passes: N is not 0, X(N - 1) holds, and no X(K)
-;;;; holds for K below N - 1. A loop whose end depends on memory (a string's
-;;;; length) has no such N: its meaning names the same end (the first K with
-;;;; X(K)), and its proof stays partial.
+;;;; holds for K below N - 1. A loop that may leave before its count (an exit
+;;;; inside its body, memcmp's) or has no count declares a measure instead,
+;;;; :measure M, an expression of K and the arguments taken as a natural
+;;;; number below 2^width (the ABI's word): a row proves that M(K + 1) <
+;;;; M(K) wherever X(K) does not hold, so M falls on every pass after which
+;;;; the loop goes on and the loop ends within M(0) + 1 passes. A loop with
+;;;; neither proves partial correctness alone; one whose end depends on memory
+;;;; (a string's length, where no NUL may come) has no measure over its
+;;;; arguments: its meaning names the same end (the first K with X(K)), and
+;;;; its proof stays partial.
 ;;;;
 ;;;;   (fn-prove ISA ABI WORDS MEANING :decode DECODE [:org ORG])
 ;;;;     -> (values VERDICT ROWS)
@@ -922,6 +929,15 @@
                          (push (list "loop goes on unless its exit holds"
                                      (prove (list 'b2i cont) (list 'b2i (list 'not (at-k (getf loop-spec :exit) pass))) conds))
                                rows)
+                         ;; termination by a measure (:measure M): M(K), a natural number below 2^width, falls on every
+                         ;; pass after which the loop goes on, so the loop ends within M(0) + 1 passes
+                         (let ((mm (getf loop-spec :measure)))
+                           (when mm
+                             (let ((m0 (list 'wrap width (at-k mm pass))) (m1 (list 'wrap width (at-k mm k1))))
+                               (push (list "loop's measure falls on each pass it goes on"
+                                           (prove (list 'b2i (list 'or (at-k (getf loop-spec :exit) pass) (list '< m1 m0))) 1
+                                                  conds))
+                                     rows))))
                          ;; termination: the loop runs N passes, its exit at N - 1 and at none before
                          (let ((nn (getf loop-spec :passes)))
                            (when nn

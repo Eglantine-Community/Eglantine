@@ -25,7 +25,10 @@
 ;;;; ranges overlap). A byte compare (memcmp) leaves its loop from inside the body (b.ne past it) or at the
 ;;;; count's end: each exit a path after the loop, proved; with the difference declared the other way it is
 ;;;; refuted on the inner exit's path, with the exit declared as the count's alone on "loop goes on", and its
-;;;; :passes n is refused (it may leave before n passes). Each prints its verdict and its rows. Last, FN-FOLD's bounds, each case computed or said and
+;;;; :passes n is refused (it may leave before n passes). Termination by a measure (:measure M, falling on each
+;;;; pass the loop goes on): n - 1 - k proves memcmp and the fill end; k does not fall (refuted), nor does a
+;;;; string's 2^39 - k (refuted at k = 2^39: its bytes may all be nonzero). Each prints its verdict and
+;;;; its rows. Last, FN-FOLD's bounds, each case computed or said and
 ;;;; none stopping the run: ctil's integers at transpile time are 1024-bit two's complement (a result past
 ;;;; 1023 bits: a shift, ONES, a product, a magnitude, a quotient), its masks at most 510 bits (WRAP, SEXT,
 ;;;; LDB, ROTL, CLZ), its shift counts 32-bit (a right shift past 1023 bits is its sign), and no division by
@@ -156,7 +159,24 @@
               ("memcmp, its exit declared as the count's alone" ,words
                ,(m `(wrap 32 (- ,ak ,bk)) '(= (wrap 64 (- n k 1)) 0)))
               ("memcmp with :passes n (it may leave before n passes)" ,words
-               ,(m `(wrap 32 (- ,ak ,bk)) exit :passes 'n))))))))
+               ,(m `(wrap 32 (- ,ak ,bk)) exit :passes 'n))
+              ;; termination by a measure: n - 1 - k falls on each pass the loop goes on (where the count is not
+              ;; at its end, so n - 1 - k is not 0)
+              ("memcmp ends: :measure n - 1 - k" ,words
+               ,(m `(wrap 32 (- ,ak ,bk)) exit :measure '(- n k 1)))
+              ("memcmp with a measure that does not fall, k" ,words
+               ,(m `(wrap 32 (- ,ak ,bk)) exit :measure 'k))))))
+    ("memset ends: :measure n - 1 - k" (#xb4000082 #x38001401 #xf1000442 #x54ffffc1 #xd65f03c0)
+     (:args (dst v n) :results ()
+      :loop (:pass k :at (("X0" (wrap 64 (+ dst k))) ("X2" (wrap 64 (- n k))))
+             :stores ((8 ,(fpa '(+ dst k)) (wrap 8 v)))
+             :exit (= (wrap 64 (- n k 1)) 0) :measure (- n k 1))))
+    ;; a string's end depends on its memory: no measure over the arguments falls on every pass (the bytes may all
+    ;; be nonzero); 2^39 - k falls but at k = 2^39, where it wraps
+    ("strlen with :measure 2^39 - k" (#xaa0003e1 #x38401422 #x35ffffe2 #xcb000020 #xd1000400 #xd65f03c0)
+     (:args (s) :results ((wrap 64 k))
+      :loop (:pass k :at (("X1" (wrap 64 (+ s k)))) :exit (= (wmem-read 8 ,(fpa '(+ s k))) 0)
+             :measure (- ,(expt 2 39) k))))))
 
 (dolist (c *fp-cases*)
   (destructuring-bind (name words meaning) c
