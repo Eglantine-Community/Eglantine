@@ -14,5 +14,6 @@
 
 (let ((part (parse-integer (%setting "part"))))
   (multiple-value-bind (plans refusals) (guest-plans 'isa.a64::a64 (isel-host :x86) :part part :parts 4)
-    (print-auto-pair (format nil "a64 -> x86-64, part ~D of 4" (1+ part)) 'isa.a64::a64 plans refusals)
+    (print-auto-pair (format nil "a64 -> x86-64, part ~D of 4" (1+ part)) 'isa.a64::a64 plans refusals
+                     :part part :parts 4)
     (format t "with a plan:~{ ~(~A~)~}~%" (mapcar #'first plans))))

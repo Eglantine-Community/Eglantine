@@ -178,18 +178,23 @@
     "is REFUSAL (name reason) one the clock stopped, not a refusal of the search?"
     (eql 0 (search "timed out" (second refusal))))
 
-  (defun print-auto-pair (title isa plans refusals)
-    "the coverage of PLANS and REFUSALS (AUTO-PAIR-PLANS's) of ISA: the counts, then each refusal by its reason"
-    (let* ((total (length (isa-insn-list isa)))
+  (defun print-auto-pair (title isa plans refusals &key (part 0) (parts 1))
+    "the coverage of PLANS and REFUSALS (AUTO-PAIR-PLANS's) of ISA: the counts, then each refusal by its reason.
+     Of the PART-th of PARTS (GUEST-PLANS's), the count is out of that part's instructions, and ISA's
+     total follows: \"108 of 209 instructions (835 in all)\", not \"108 of 835\""
+    (let* ((all (length (isa-insn-list isa)))
+           (total (if (= parts 1)
+                      all
+                      (count-if (lambda (i) (= (mod (insn-index i) parts) part)) (isa-insn-list isa))))
            (partial (count-if (lambda (r) (eql 0 (search "partial: " (second r)))) refusals))
            (trivial (loop for r in refusals when (eql 0 (search "trivial: " (second r))) collect (first r)))
            (real (remove-if (lambda (p) (member (first p) trivial)) plans))
            (timed (count-if #'auto-pair-timed-out-p refusals)))
       ;; an instruction whose only plans write nothing (AUTO-PAIR-TRIVIAL-P) is counted apart, not as planned
-      (format t "~A: ~D of ~D instructions with a proved plan (~D variants), ~D of them partial; ~
+      (format t "~A: ~D of ~D instructions~:[~*~; (~D in all)~] with a proved plan (~D variants), ~D of them partial; ~
                  ~D with only plans that write nothing (~D variants); ~D refused~
                  ~:[~;, ~:*~D timed out (the clock's stop, not a refusal: this machine's)~]~%"
-              title (length real) total (reduce #'+ real :key (lambda (p) (length (cdr p))))
+              title (length real) total (/= parts 1) all (reduce #'+ real :key (lambda (p) (length (cdr p))))
               partial (length trivial) (- (reduce #'+ plans :key (lambda (p) (length (cdr p))))
                                           (reduce #'+ real :key (lambda (p) (length (cdr p)))))
               (- (length refusals) partial (length trivial) timed) (and (> timed 0) timed))
