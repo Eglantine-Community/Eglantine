@@ -376,10 +376,23 @@
   (and (= *rec-aot-frame* 1) (>= pc *aot-fn-lo*) (< pc *aot-fn-hi*)))
 
 (defun aot-frame-store ()
-  "before an exit from a function's frame: every alias stored (another block of the frame may have written it)"
+  "before an exit from a function's frame: each alias stored (another block of the frame may have written it)
+   that the exit leaves live: at a call or a return of the convention (the block's last word, aot-lv-exit) those
+   it names (aot-lv-abi-bits), else every one"
   (when (= *rec-aot-frame* 1)
-    (setq *rec-dirty* (1- (ash 1 *rec-nalias*)))
-    (rec-flush-dirty))
+    (let* ((w *rec-insn-word*) (k (aot-lv-insn w)) (x (if (= k 0) 0 (aot-lv-exit k w))) (m 0))
+      (declare (type u64 w m) (type u32 k x))
+      (if (= x 0)
+          (setq m (1- (ash 1 *rec-nalias*)))
+          (progn
+            (aot-lv-abi-bits x)
+            (dotimes (j *rec-nalias*)
+              (let ((g (aref *rec-aot-plan* j)))
+                (declare (type u32 g))
+                (when (and (< g 256) (logbitp (logand g 63) (aref *aot-lv-bits* (ash g -6))))
+                  (setq m (logior m (ash 1 j))))))))
+      (setq *rec-dirty* m)
+      (rec-flush-dirty)))
   nil)
 
 (defun aot-link-all ()
@@ -603,6 +616,7 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *aot-vn-isa* 'isa.cbc::cbc "the ISA whose words aotopt reads")
+  (defparameter *aot-vn-abi* 'core::xcc "the convention its code keeps at a call and a return (src/core/abi.lisp)")
   (defparameter *aot-vn-max-srcs* 4 "the most register fields one instruction the pass models reads (*aot-opt-cls*)")
 
   (defun aot-vn-named-p (x name)
@@ -923,10 +937,34 @@
          (multiple-value-bind (fs ns odd) (aot-lv-regs x fields) (not (or fs ns odd)))
          (labels ((has (y) (or (equal y pc) (and (consp y) (some #'has (cdr y)))))) (has x))))
 
+  (defun aot-lv-link ()
+    "the register number of the convention's link (*AOT-VN-ABI*: where a call leaves the return address)"
+    (core::abi-reg-number *aot-vn-abi* (core::abi *aot-vn-abi* :link)))
+
+  (defun aot-lv-abi-numbers (which)
+    "the registers a function may read past an exit of the convention (*AOT-VN-ABI*), sorted: WHICH :call, those
+     the callee may read at its entry (the arguments, the struct result's and the stack arguments' addresses, the
+     link, the stack pointer, what the callee keeps and the reserved registers that hold a value: not
+     :assembler's, :veneer's); :return, those the caller may read after it (the results, the stack pointer, what
+     the callee keeps, the reserved ones that hold a value)"
+    (let* ((a *aot-vn-abi*)
+           (names (append (if (eq which :call)
+                              (append (core::abi-args a :int)
+                                      (remove nil (list (core::abi a :struct-result) (core::abi a :stack-args)
+                                                        (core::abi a :link))))
+                              (core::abi-results a :int))
+                          (remove nil (list (core::abi a :sp)))
+                          (core::abi a :callee-saved)
+                          (loop for (role reg) in (core::abi a :reserved)
+                                unless (member role '(:assembler :veneer)) collect reg))))
+      (sort (remove-duplicates (mapcar (lambda (r) (core::abi-reg-number a r)) names)) #'<)))
+
   (defun aot-lv-reading (insn)
-    "INSN as the liveness reads it (the section's header): (FLOW TARGET READS NREADS WRITES NWRITES WHY), FLOW
-     :next :jump :branch or :exit (WHY then says why), TARGET the jump's next pc (an expression of the pc place
-     and the fields), READS and WRITES register fields, NREADS and NWRITES fixed register numbers"
+    "INSN as the liveness reads it (the section's header): (FLOW TARGET READS NREADS WRITES NWRITES WHY EXIT),
+     FLOW :next :jump :branch or :exit (WHY then says why), TARGET the jump's next pc (an expression of the pc
+     place and the fields), READS and WRITES register fields, NREADS and NWRITES fixed register numbers, EXIT
+     :call (a jump that writes the convention's link), a register field (a jump to its value: a return where it
+     names the link), or nil"
     (let* ((isa (insn-isa insn)) (fields (aot-vn-fields insn))
            (ctrl (find-control isa nil)) (pc (getf ctrl :pc)) (npc-place (list :place (getf ctrl :npc)))
            (readers (isel::guest-readers isa))
@@ -964,7 +1002,13 @@
                            (t (exit "it jumps to a register's value or a place not known") :exit))))
           (list flow (case flow (:jump v) (:branch (third v)))
                 (remove-if-not (lambda (f) (member f reads)) fields) (sort (copy-list nreads) #'<)
-                (remove-if-not (lambda (f) (member f writes)) fields) (sort (copy-list nwrites) #'<) why)))))
+                (remove-if-not (lambda (f) (member f writes)) fields) (sort (copy-list nwrites) #'<) why
+                ;; a call: a jump that writes the convention's link; a jump to a register field's value, a return
+                ;; where the field names the link (the word decides)
+                (cond ((and npc (member (aot-lv-link) nwrites)) :call)
+                      ((and npc (null writes) (null nwrites)
+                            (let ((x (if (and (consp v) (eq (car v) 'wrap) (eql (second v) 64)) (third v) v)))
+                              (and (consp x) (eq (car x) :reg) (member (second x) fields) (second x)))))))))))
 
   (defvar *aot-lv-table* nil "AOT-LV-TABLE's answer, once made")
 
@@ -982,12 +1026,17 @@
     "the liveness's view of each instruction (the section's header), a line each"
     (flet ((nm (x) (string-downcase (symbol-name x))))
       (dolist (e (aot-lv-table))
-        (destructuring-bind (flow target reads nreads writes nwrites why) (cdr e)
+        (destructuring-bind (flow target reads nreads writes nwrites why exit) (cdr e)
           (declare (ignore target))
-          (format t "~A: ~(~A~)~@[ (~A)~]; reads~:[ nothing~;~:*~{ ~A~}~]; writes~:[ nothing~;~:*~{ ~A~}~]~%"
+          (format t "~A: ~(~A~)~@[ (~A)~]; reads~:[ nothing~;~:*~{ ~A~}~]; writes~:[ nothing~;~:*~{ ~A~}~]~A~%"
                   (nm (insn-name (car e))) flow why
                   (append (mapcar #'nm reads) (mapcar (lambda (n) (format nil "r~D" n)) nreads))
-                  (append (mapcar #'nm writes) (mapcar (lambda (n) (format nil "r~D" n)) nwrites))))))))
+                  (append (mapcar #'nm writes) (mapcar (lambda (n) (format nil "r~D" n)) nwrites))
+                  (cond ((eq exit :call) "; a call")
+                        (exit (format nil "; a return where ~A is r~D" (nm exit) (aot-lv-link)))
+                        (t "")))))
+      (format t "~(~A~): live at a call~{ r~D~}; after a return~{ r~D~}~%" *aot-vn-abi*
+              (aot-lv-abi-numbers :call) (aot-lv-abi-numbers :return)))))
 
 ;; the liveness's view of a word (AOT-LV-TABLE), as functions of its number K (AOT-LV-INSN's: 0 a word of no
 ;; instruction, else its instruction's place + 1), PC its address, W the word
@@ -1029,6 +1078,24 @@
            (dotimes (j 4) (setf (aref *aot-lv-bits* j) 0))
            (case k ,@(loop for e in tab for k from 1
                            when (or (sixth e) (seventh e)) collect `(,k ,(bits (car e) (sixth e) (seventh e)))))
+           nil)
+         (defun aot-lv-exit (k w) "1 a call of the convention (*aot-vn-abi*), 2 a return of it, 0 another exit"
+           (declare (type u32 k) (type u64 w))
+           ,(by-k (lambda (e) (let ((x (ninth e)))
+                                (cond ((eq x :call) 1)
+                                      (x `(if (= ,(get (car e) x) ,(aot-lv-link)) 2 0))
+                                      (t 0))))))
+         (defun aot-lv-abi-bits (x)
+           ,(format nil "the registers live past exit X (aot-lv-exit) by the convention, ~(~A~), into *aot-lv-bits*"
+                    *aot-vn-abi*)
+           (declare (type u32 x))
+           ,@(loop for j below 4
+                   collect `(setf (aref *aot-lv-bits* ,j)
+                                  (if (= x 1)
+                                      ,(reduce #'logior (mapcar (lambda (r) (if (= (ash r -6) j) (ash 1 (logand r 63)) 0))
+                                                                (aot-lv-abi-numbers :call)))
+                                      ,(reduce #'logior (mapcar (lambda (r) (if (= (ash r -6) j) (ash 1 (logand r 63)) 0))
+                                                                (aot-lv-abi-numbers :return))))))
            nil)))))
 
 (declaim (type (simple-array u64 (4)) *aot-lv-bits* *aot-lv-out*))
@@ -1088,9 +1155,13 @@
           do (setq changed 0)
              (dotimes (q (- hi lo))
                (let* ((i (- hi 1 q)) (pc (+ *aot-base* (* 8 i))) (w (aot-word (+ +aot-load+ (* 8 i))))
-                      (k (aot-lv-insn w)) (flow (if (= k 0) 3 (aot-lv-flow k))))
-                 (declare (type u64 i pc w) (type u32 k flow))
+                      (k (aot-lv-insn w)) (flow (if (= k 0) 3 (aot-lv-flow k))) (x (if (= k 0) 0 (aot-lv-exit k w))))
+                 (declare (type u64 i pc w) (type u32 k flow x))
                  (dotimes (j 4) (setf (aref *aot-lv-out* j) 0))
+                 ;; a call or a return of the convention: what it leaves live past it
+                 (when (and (= flow 3) (/= x 0))
+                   (aot-lv-abi-bits x)
+                   (dotimes (j 4) (setf (aref *aot-lv-out* j) (aref *aot-lv-bits* j))))
                  (when (or (= flow 0) (= flow 2))
                    (aot-live-or (+ i 1)))
                  (when (or (= flow 1) (= flow 2))
@@ -1104,7 +1175,7 @@
                  (aot-lv-defs k w)
                  (dotimes (j 4) (setf (aref *aot-lv-out* j) (logandc2 (aref *aot-lv-out* j) (aref *aot-lv-bits* j))))
                  (aot-lv-uses k w)
-                 (when (= flow 3)
+                 (when (and (= flow 3) (= x 0))
                    (dotimes (j 4) (setf (aref *aot-lv-bits* j) (ldb (byte 64 0) -1))))
                  (dotimes (j 4)
                    (let ((v (logior (aref *aot-lv-out* j) (aref *aot-lv-bits* j))) (at (+ +aot-live+ (* 32 (- i lo)) (* 8 j))))

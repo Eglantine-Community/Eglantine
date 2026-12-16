@@ -29,6 +29,10 @@
 ;;;;     :link REG-or-:stack     where a call leaves the return address
 ;;;;     :args (:int (REG...) :float (REG...) :vec (REG...))
 ;;;;     :results (:int (REG...) :float (REG...))
+;;;;     :struct-result REG      where the caller gives the address a struct or union result goes to, when the
+;;;;                             convention passes it outside :args
+;;;;     :stack-args REG         where the caller gives the address of the arguments its registers do not
+;;;;                             carry, when the convention passes it in a register
 ;;;;     :callee-saved (REG...)  what a called function preserves (general registers)
 ;;;;     :callee-saved-bits ((FILE FIRST LAST LSB WIDTH) ...)  what it preserves of other register files:
 ;;;;                             bits LSB .. LSB + WIDTH - 1 of FILE's registers FIRST .. LAST (FILE a DEFREGS
@@ -250,10 +254,34 @@
   :gprs ("R0" "R1" "R2" "R3" "R4" "R5" "R6" "R7" "R8" "R9" "R10" "R11" "R12" "R13" "R14" "R15")
   :dwarf ("R0" "R1" "R2" "R3" "R4" "R5" "R6" "R7" "R8" "R9" "R10" "R11" "R12" "R13" "R14" "R15"))
 
+(defmacro defabi-isa-numbered (isa prefix count)
+  "ISA's COUNT general registers named PREFIX0, PREFIX1 ... in encoding order, and no DWARF numbering"
+  `(defabi-isa ,isa :gprs ,(loop for i below count collect (format nil "~A~D" prefix i))))
+
+;; the C bitcode's 256 registers (src/isa/cbc/state.lisp)
+(defabi-isa-numbered cbc "R" 256)
+
 ;;; ---- the ABIs ----------------------------------------------------------------------------------
 
 ;; no convention: the machine's programs give no facts (header)
 (defabi none :isa nil :ref "none: no convention to cite")
+
+;; tools/xcc's convention for the C bitcode, whose ISA knows only R254, the return address. The first eight named
+;; arguments are in R0 to R7, the result in R0. A call keeps no value in a register: the caller keeps what is live
+;; across it in its frame, and the callee preserves only the stack pointer, R255 (a frame a multiple of 16 bytes).
+;; R8 takes the address a struct result goes to, which the callee gives back in R0; R9 that of the arguments past
+;; the eighth. R252 is the thread pointer, which the host sets and no instruction writes; R253 a big frame's
+;; offset, set before each use
+(defabi xcc :isa cbc :ref "tools/xcc/README.md, \"The convention is lower.c's\""
+  :word-bits 64
+  :sp "R255" :grows :down :align 16
+  :link "R254"
+  :args (:int ("R0" "R1" "R2" "R3" "R4" "R5" "R6" "R7"))
+  :struct-result "R8"
+  :stack-args "R9"
+  :results (:int ("R0"))
+  :callee-saved ("R255")
+  :reserved ((:tls "R252") (:assembler "R253")))
 
 ;; System V AMD64: the PS4/PS5 (orbis) guest, and the x86-64 host on unix
 (defabi sysv-x86-64 :isa x86-64 :ref "[X86PSABI] \"Function Calling Sequence\""
