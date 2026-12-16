@@ -1,4 +1,5 @@
-;;;; elfexe.lisp - a static ELF executable for x86-64 Linux: a runtime's executable with the object's sections added.
+;;;; elfexe.lisp - a static ELF executable for Linux on x86-64 or AArch64: a runtime's executable with the object's
+;;;; sections added.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The writer of an executable (L1, tools/xcc/README.md "The executable"):
@@ -13,8 +14,16 @@
 ;;;; program headers, in a loadable segment of their own below the runtime's
 ;;;; first: the kernel gives the program headers' address from it (AT_PHDR),
 ;;;; and the runtime's C library finds its TLS segment there ([ELF] the gABI,
-;;;; "Program Header"; [X86PSABI] for the relocations). The runtime's own
-;;;; segments keep their addresses: only their place in the file moves.
+;;;; "Program Header"; [X86PSABI] and [AAELF64] for the relocations). The
+;;;; runtime's own segments keep their addresses: only their place in the file
+;;;; moves. A runtime's own PT_PHDR (lld writes one) is left out: the new
+;;;; headers have theirs. The object's .text is below the runtime, near the
+;;;; code that its blocks call (an A64 BL reaches 128 MiB, and the runtime's
+;;;; .bss is larger), the headers below it, its .data and .bss after the
+;;;; runtime. The new
+;;;; segments are aligned as the runtime's are (lld's AArch64 default, 16 KiB,
+;;;; serves kernels of 4 and 16 KiB pages); the runtime and the object are of
+;;;; one machine, the object's (elf-reset).
 ;;;;
 ;;;;   (elf-exec-write tpl tsize ea room) the executable at guest address EA, in
 ;;;;                                      ROOM bytes, from the runtime's TSIZE
@@ -148,8 +157,32 @@
              (place (+ (aref *exe-sec-base* sec) off)) (file (+ (aref *exe-sec-file* sec) off))
              (s (exe-symbol-address (aref *elf-rel-sym* k))) (a (aref *elf-rel-addend* k))
              (type (aref *elf-rel-type* k)))
-        (declare (type u8 sec type) (type u64 off place file s a))
-        (cond ((= type +r-x86-64-64+) (elf-put 8 file (wrap 64 (+ s a))))
+        (declare (type u8 sec) (type u16 type) (type u64 off place file s a))
+        (cond ((or (= type +r-x86-64-64+) (= type +r-aarch64-abs64+)) (elf-put 8 file (wrap 64 (+ s a))))
+              ((or (= type +r-aarch64-call26+) (= type +r-aarch64-jump26+))
+               ;; B and BL: a signed distance in words, 26 bits, less than 128 MiB
+               (let ((v (wrap 64 (- (+ s a) place))))
+                 (declare (type u64 v))
+                 (if (and (>= v #x8000000) (< v #xFFFFFFFFF8000000))
+                     (progn (exe-say "the branch at ") (host-write-hex place 8)
+                            (host-write-string " to ") (host-write-hex (wrap 64 (+ s a)) 8)
+                            (host-write-string " is ")
+                            (host-write-udec (if (< v #x8000000000000000) v (wrap 64 (- 0 v))))
+                            (host-write-string " bytes away, past the 134217728 (128 MiB) a B or BL reaches: no veneer yet")
+                            (host-newline) (setq ok 0))
+                     (elf-put 4 file (logior (logand (exe-get 4 file) #xFC000000) (ldb (byte 26 2) v))))))
+              ((= type +r-aarch64-adr-prel-pg-hi21+)
+               ;; ADRP: the distance between the pages, in pages, 21 bits (immlo at 29, immhi at 5)
+               (let ((v (wrap 64 (- (logand (+ s a) (lognot #xFFF)) (logand place (lognot #xFFF))))))
+                 (declare (type u64 v))
+                 (if (and (>= v #x100000000) (< v #xFFFFFFFF00000000))
+                     (progn (exe-say "an address's page is not within 4 GiB of its ADRP at ")
+                            (host-write-hex place 8) (host-newline) (setq ok 0))
+                     (elf-put 4 file (logior (logand (exe-get 4 file) #x9F00001F)
+                                             (ash (ldb (byte 2 12) v) 29) (ash (ldb (byte 19 14) v) 5))))))
+              ((= type +r-aarch64-add-abs-lo12-nc+)
+               ;; ADD's imm12 at 10: the address's low 12 bits
+               (elf-put 4 file (logior (logand (exe-get 4 file) #xFFC003FF) (ash (ldb (byte 12 0) (+ s a)) 10))))
               (t
                (let ((v (wrap 64 (- (+ s a) place))))
                  (declare (type u64 v))
@@ -191,12 +224,16 @@
     (elf-full "the relocations" *elf-nrel* +elf-max-relocs+)
     (return-from elf-exec-write 0))
   (when (or (< tsize 64) (/= (exe-get 4 tpl) #x464C457F) (/= (mem-read 8 (+ tpl 4)) 2) (/= (mem-read 8 (+ tpl 5)) 1)
-            (/= (exe-get 2 (+ tpl 16)) 2) (/= (exe-get 2 (+ tpl 18)) 62) (/= (exe-get 2 (+ tpl 54)) 56))
-    (exe-say "the runtime is no ELF64 executable (ET_EXEC) for x86-64") (host-newline)
+            (/= (exe-get 2 (+ tpl 16)) 2) (/= (exe-get 2 (+ tpl 18)) *elf-machine*) (/= (exe-get 2 (+ tpl 54)) 56))
+    (exe-say "the runtime is no little-endian ELF64 executable (ET_EXEC) for the object's machine ")
+    (host-write-udec *elf-machine*)
+    (when (>= tsize 64)
+      (host-write-string " (its e_machine is ") (host-write-udec (exe-get 2 (+ tpl 18))) (host-write-string ")"))
+    (host-newline)
     (return-from elf-exec-write 0))
   (let* ((phoff (exe-get 8 (+ tpl 32))) (phnum (exe-get 2 (+ tpl 56))) (shoff (exe-get 8 (+ tpl 40)))
-         (shnum (exe-get 2 (+ tpl 60))) (lo #xFFFFFFFFFFFFFFFF) (hi 0) (align +exe-page+) (bad 0))
-    (declare (type u64 phoff shoff lo hi align) (type u32 phnum shnum) (type u8 bad))
+         (shnum (exe-get 2 (+ tpl 60))) (lo #xFFFFFFFFFFFFFFFF) (hi 0) (align +exe-page+) (bad 0) (own 0))
+    (declare (type u64 phoff shoff lo hi align) (type u32 phnum shnum own) (type u8 bad))
     (when (or (> (+ phoff (* 56 phnum)) tsize) (> (+ shoff (* 64 shnum)) tsize) (> phnum (- +exe-max-phdrs+ 4)))
       (exe-say "the runtime's headers are past its file, or it has more than ")
       (host-write-udec (- +exe-max-phdrs+ 4)) (host-write-string " program headers") (host-newline)
@@ -208,10 +245,11 @@
                (setq lo (min lo (exe-get 8 (+ ph 16)))
                      hi (max hi (+ (exe-get 8 (+ ph 16)) (exe-get 8 (+ ph 40))))
                      align (max align (exe-get 8 (+ ph 48)))))
-              ((or (= type +pt-interp+) (= type +pt-dynamic+) (= type +pt-phdr+))
+              ((= type +pt-phdr+) (setq own (+ own 1)))
+              ((or (= type +pt-interp+) (= type +pt-dynamic+))
                (setq bad 1)))))
     (when (or (= bad 1) (= hi 0))
-      (exe-say "the runtime is not static (it has an interpreter, a dynamic section or its own PT_PHDR)")
+      (exe-say "the runtime is not static (it has an interpreter or a dynamic section)")
       (host-newline)
       (return-from elf-exec-write 0))
     ;; the runtime's symbols: its step, and its link table
@@ -234,16 +272,20 @@
           (exe-say "the runtime has no aot_rec_step or no cbc_aot_link with its magic in its symbol table: it is not ")
           (host-write-string "tools/cbcaot's cbcaot_exe") (host-newline)
           (return-from elf-exec-write 0))
-        ;; the places: the headers' page below the runtime, the object's .text and then its .data and .bss after it
-        (let* ((delta (elf-align (+ 64 (* 56 (+ phnum 4))) align)) (head (- lo delta))
-               (text (elf-align hi +exe-page+)) (data (elf-align (+ text *elf-ntext*) +exe-page+))
+        ;; the places: the object's .text below the runtime, near the runtime's code that its blocks call (an
+        ;; A64 BL reaches 128 MiB, and the runtime's .bss, its states, is past that), and the headers' page below
+        ;; it, the first loadable segment (a kernel takes AT_PHDR from the first one's address and place in the
+        ;; file); the object's .data and .bss after the runtime
+        (let* ((nph (- (+ phnum 4) own)) (delta (elf-align (+ 64 (* 56 nph)) align))
+               (tsz (elf-align *elf-ntext* align)) (text (- lo tsz)) (head (- text delta)) (data (elf-align hi align))
                (bss (elf-align (+ data *elf-ndata*) *elf-bss-align*)) (end (+ bss *elf-nbss*))
-               (ftext (elf-align (+ delta tsize) +exe-page+)) (fdata (elf-align (+ ftext *elf-ntext*) +exe-page+))
-               (size (+ fdata *elf-ndata*)) (nph (+ phnum 4)))
-          (declare (type u64 delta head text data bss end ftext fdata size) (type u32 nph))
-          (when (or (< lo delta) (< head limit))
+               (ftext (elf-align (+ delta tsize) align)) (fdata (elf-align (+ ftext *elf-ntext*) align))
+               (size (+ fdata *elf-ndata*)))
+          (declare (type u64 delta head tsz text data bss end ftext fdata size) (type u32 nph))
+          (when (or (< lo (+ delta tsz)) (< head limit))
             (exe-say "the runtime starts at ") (host-write-hex lo 8)
-            (host-write-string ", and its headers' page would be below the image's memory, which ends at ")
+            (host-write-string ", and its headers' page and the object's code (") (host-write-udec tsz)
+            (host-write-string " bytes) below it would reach the image's memory, which ends at ")
             (host-write-hex limit 8) (host-newline)
             (return-from elf-exec-write 0))
           (when (or (> size room) (>= end #x100000000000))
@@ -271,20 +313,25 @@
             (elf-put 8 (+ at 40) (exe-symbol-address k-home)) (elf-put 8 (+ at 48) (exe-symbol-address k-fns)))
           ;; the header: the runtime's identification and entry, the new program headers, no sections
           (dotimes (i 16) (mem-write 8 (+ ea i) (mem-read 8 (+ tpl i))))
-          (elf-put 2 (+ ea 16) 2) (elf-put 2 (+ ea 18) 62) (elf-put 4 (+ ea 20) 1)
+          (elf-put 2 (+ ea 16) 2) (elf-put 2 (+ ea 18) *elf-machine*) (elf-put 4 (+ ea 20) 1)
           (elf-put 8 (+ ea 24) (exe-get 8 (+ tpl 24))) (elf-put 8 (+ ea 32) 64) (elf-put 8 (+ ea 40) 0)
           (elf-put 4 (+ ea 48) 0) (elf-put 2 (+ ea 52) 64) (elf-put 2 (+ ea 54) 56) (elf-put 2 (+ ea 56) nph)
           (elf-put 2 (+ ea 58) 64) (elf-put 2 (+ ea 60) 0) (elf-put 2 (+ ea 62) 0)
           (let ((ph (+ ea 64)))
             (declare (type u64 ph))
+            ;; in the order of their addresses: the headers, the object's code, the runtime's, the object's data
             (exe-phdr ph +pt-phdr+ 4 64 (+ head 64) (* 56 nph) (* 56 nph) 8)
-            (exe-phdr (+ ph 56) +pt-load+ 4 0 head (+ 64 (* 56 nph)) (+ 64 (* 56 nph)) +exe-page+)
-            (dotimes (i phnum)
-              (let ((from (+ tpl phoff (* 56 i))) (to (+ ph (* 56 (+ i 2)))))
-                (declare (type u64 from to))
-                (dotimes (j 56) (mem-write 8 (+ to j) (mem-read 8 (+ from j))))
-                (when (/= (exe-get 8 (+ from 32)) 0)
-                  (elf-put 8 (+ to 8) (+ (exe-get 8 (+ from 8)) delta)))))
-            (exe-phdr (+ ph (* 56 (+ phnum 2))) +pt-load+ 5 ftext text *elf-ntext* *elf-ntext* +exe-page+)
-            (exe-phdr (+ ph (* 56 (+ phnum 3))) +pt-load+ 6 fdata data *elf-ndata* (- end data) +exe-page+))
+            (exe-phdr (+ ph 56) +pt-load+ 4 0 head (+ 64 (* 56 nph)) (+ 64 (* 56 nph)) align)
+            (exe-phdr (+ ph 112) +pt-load+ 5 ftext text *elf-ntext* *elf-ntext* align)
+            (let ((k 3))
+              (declare (type u32 k))
+              (dotimes (i phnum)
+                (let ((from (+ tpl phoff (* 56 i))) (to (+ ph (* 56 k))))
+                  (declare (type u64 from to))
+                  (unless (= (exe-get 4 from) +pt-phdr+)
+                    (dotimes (j 56) (mem-write 8 (+ to j) (mem-read 8 (+ from j))))
+                    (when (/= (exe-get 8 (+ from 32)) 0)
+                      (elf-put 8 (+ to 8) (+ (exe-get 8 (+ from 8)) delta)))
+                    (setq k (+ k 1))))))
+            (exe-phdr (+ ph (* 56 (- nph 1))) +pt-load+ 6 fdata data *elf-ndata* (- end data) align))
           size)))))

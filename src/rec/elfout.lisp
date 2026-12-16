@@ -1,17 +1,20 @@
-;;;; elfout.lisp - an ELF64 relocatable object for x86-64, written into guest memory: code, data, symbols, relocations.
+;;;; elfout.lisp - an ELF64 relocatable object for x86-64 or AArch64, written into guest memory: code, data, symbols,
+;;;; relocations.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The ahead-of-time output's object file (Liz's C1 (b) on #214: our own
 ;;;; writer, no assembler): what the cbcx86 pair's code becomes so that the
 ;;;; system's linker puts it beside the resolutes. One object has .text,
 ;;;; .data and .bss, a symbol table and the relocations of .text and .data
-;;;; ([ELF64] the System V ABI's gABI, and its AMD64 supplement for the
-;;;; relocation types).
+;;;; ([ELF64] the System V ABI's gABI, and its AMD64 supplement [X86PSABI] or
+;;;; the Arm ELF for the Arm 64-bit Architecture [AAELF64] for the relocation
+;;;; types).
 ;;;;
-;;;;   (elf-reset text data strtab text-room data-room strtab-room)
+;;;;   (elf-reset text data strtab text-room data-room strtab-room machine)
 ;;;;                                        an empty object, its .text, .data and
 ;;;;                                        string table built in guest memory at
-;;;;                                        those addresses, each with its room
+;;;;                                        those addresses, each with its room,
+;;;;                                        for MACHINE (+em-x86-64+, +em-aarch64+)
 ;;;;   (elf-text-byte b) (elf-data-byte b)  append a byte -> its offset
 ;;;;   (elf-bss n align)                    N zeroed bytes at ALIGN -> their offset
 ;;;;   (elf-symbol name len section value size kind global)
@@ -25,7 +28,11 @@
 ;;;;                                        +elf-data+): +r-x86-64-64+ the symbol's
 ;;;;                                        address + ADDEND in 8 bytes,
 ;;;;                                        +r-x86-64-plt32+ a call's 4 bytes,
-;;;;                                        +r-x86-64-pc32+ a relative address's
+;;;;                                        +r-x86-64-pc32+ a relative address's;
+;;;;                                        AArch64's +r-aarch64-abs64+, a BL's
+;;;;                                        +r-aarch64-call26+, an ADRP's page
+;;;;                                        +r-aarch64-adr-prel-pg-hi21+ and the
+;;;;                                        ADD after it +r-aarch64-add-abs-lo12-nc+
 ;;;;   (elf-write ea room)                  the object at guest address EA, in ROOM
 ;;;;                                        bytes -> its size
 ;;;;
@@ -39,7 +46,9 @@
   (:use :cl :core)
   (:export #:elf-reset #:elf-text-byte #:elf-data-byte #:elf-bss #:elf-symbol #:elf-reloc #:elf-write #:elf-exec-write
            #:+elf-text+ #:+elf-data+ #:+elf-bss+ #:+elf-undef+ #:+elf-func+ #:+elf-object+
-           #:+r-x86-64-64+ #:+r-x86-64-pc32+ #:+r-x86-64-plt32+ #:*elf-ntext* #:*elf-ndata*))
+           #:+r-x86-64-64+ #:+r-x86-64-pc32+ #:+r-x86-64-plt32+ #:+r-aarch64-abs64+ #:+r-aarch64-call26+
+           #:+r-aarch64-jump26+ #:+r-aarch64-adr-prel-pg-hi21+ #:+r-aarch64-add-abs-lo12-nc+ #:+em-x86-64+
+           #:+em-aarch64+ #:*elf-ntext* #:*elf-ndata*))
 
 (in-package :elfout)
 
@@ -52,6 +61,13 @@
 (defconstant +r-x86-64-64+ 1)
 (defconstant +r-x86-64-pc32+ 2)
 (defconstant +r-x86-64-plt32+ 4)
+(defconstant +r-aarch64-abs64+ 257)
+(defconstant +r-aarch64-adr-prel-pg-hi21+ 275)
+(defconstant +r-aarch64-add-abs-lo12-nc+ 277)
+(defconstant +r-aarch64-jump26+ 282)
+(defconstant +r-aarch64-call26+ 283)
+(defconstant +em-x86-64+ 62)
+(defconstant +em-aarch64+ 183)
 
 (defconstant +elf-max-syms+ (ash 1 17))
 (defconstant +elf-max-relocs+ (ash 1 20))
@@ -59,12 +75,13 @@
 (defmacro declare-elf-tables ()
   `(declaim (type u64 *elf-text* *elf-data* *elf-strtab* *elf-text-room* *elf-data-room* *elf-strtab-room*
                   *elf-ntext* *elf-ndata* *elf-nstrtab*)
-            (type u32 *elf-nbss* *elf-bss-align* *elf-nsyms* *elf-nrel*)
+            (type u32 *elf-nbss* *elf-bss-align* *elf-nsyms* *elf-nrel*) (type u16 *elf-machine*)
             (type (simple-array u32 (,+elf-max-syms+)) *elf-sym-name* *elf-sym-file*)
             (type (simple-array u8 (,+elf-max-syms+)) *elf-sym-info* *elf-sym-sec*)
             (type (simple-array u64 (,+elf-max-syms+)) *elf-sym-value* *elf-sym-size*)
             (type (simple-array u32 (,+elf-max-relocs+)) *elf-rel-sym*)
-            (type (simple-array u8 (,+elf-max-relocs+)) *elf-rel-type* *elf-rel-sec*)
+            (type (simple-array u16 (,+elf-max-relocs+)) *elf-rel-type*)
+            (type (simple-array u8 (,+elf-max-relocs+)) *elf-rel-sec*)
             (type (simple-array u64 (,+elf-max-relocs+)) *elf-rel-offset* *elf-rel-addend*)))
 (declare-elf-tables)
 (defparameter *elf-text* 0 "the guest address where .text is built")
@@ -80,6 +97,7 @@
 (defparameter *elf-nstrtab* 1)
 (defparameter *elf-nsyms* 1)
 (defparameter *elf-nrel* 0)
+(defparameter *elf-machine* +em-x86-64+ "the object's e_machine, and the executable's (elfexe.lisp)")
 (declaim (type u8 *elf-failed*))
 (defparameter *elf-failed* 0 "1 once something did not fit: elf-write says what and refuses the object")
 (defparameter *elf-sym-name* (make-array +elf-max-syms+ :element-type '(unsigned-byte 32) :initial-element 0))
@@ -89,7 +107,7 @@
 (defparameter *elf-sym-size* (make-array +elf-max-syms+ :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *elf-rel-offset* (make-array +elf-max-relocs+ :element-type '(unsigned-byte 64) :initial-element 0))
 (defparameter *elf-rel-sym* (make-array +elf-max-relocs+ :element-type '(unsigned-byte 32) :initial-element 0))
-(defparameter *elf-rel-type* (make-array +elf-max-relocs+ :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *elf-rel-type* (make-array +elf-max-relocs+ :element-type '(unsigned-byte 16) :initial-element 0))
 (defparameter *elf-rel-sec* (make-array +elf-max-relocs+ :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *elf-rel-addend* (make-array +elf-max-relocs+ :element-type '(unsigned-byte 64) :initial-element 0))
 
@@ -106,8 +124,9 @@
     (host-newline))
   nil)
 
-(defun elf-reset (text data strtab text-room data-room strtab-room)
-  (declare (type u64 text data strtab text-room data-room strtab-room))
+(defun elf-reset (text data strtab text-room data-room strtab-room machine)
+  (declare (type u64 text data strtab text-room data-room strtab-room) (type u16 machine))
+  (setq *elf-machine* machine)
   (setq *elf-text* text *elf-data* data *elf-strtab* strtab
         *elf-text-room* text-room *elf-data-room* data-room *elf-strtab-room* strtab-room)
   (setq *elf-ntext* 0 *elf-ndata* 0 *elf-nbss* 0 *elf-bss-align* 1 *elf-nstrtab* 1 *elf-nsyms* 1 *elf-nrel* 0
@@ -163,7 +182,7 @@
     k))
 
 (defun elf-reloc (section offset symbol type addend)
-  (declare (type u8 section type) (type u64 offset addend) (type u32 symbol))
+  (declare (type u8 section) (type u16 type) (type u64 offset addend) (type u32 symbol))
   (let ((k *elf-nrel*))
     (when (>= k +elf-max-relocs+)
       (setq *elf-failed* 1 *elf-nrel* (+ k 1))
@@ -250,7 +269,7 @@
       (dotimes (i (+ off-shdr (* 10 64))) (mem-write 8 (+ ea i) 0))
       (elf-put 4 ea #x464C457F)
       (mem-write 8 (+ ea 4) 2) (mem-write 8 (+ ea 5) 1) (mem-write 8 (+ ea 6) 1)
-      (elf-put 2 (+ ea 16) 1) (elf-put 2 (+ ea 18) 62) (elf-put 4 (+ ea 20) 1)
+      (elf-put 2 (+ ea 16) 1) (elf-put 2 (+ ea 18) *elf-machine*) (elf-put 4 (+ ea 20) 1)
       (elf-put 8 (+ ea 40) off-shdr) (elf-put 2 (+ ea 52) 64) (elf-put 2 (+ ea 58) 64) (elf-put 2 (+ ea 60) 10)
       (elf-put 2 (+ ea 62) 8)
       ;; the sections' bytes

@@ -17,7 +17,7 @@
   `(progn ,@(mapcar (lambda (b) `(elf-text-byte ,b)) bs) nil))
 
 (define-entry main "main" ()
-  (elf-reset #x10000000 #x20000000 #x30000000 #x10000000 #x10000000 #x10000000)
+  (elf-reset #x10000000 #x20000000 #x30000000 #x10000000 #x10000000 #x10000000 +em-x86-64+)
   ;; aot_answer: mov eax, 42; ret
   (bytes #xB8 42 0 0 0 #xC3)
   (loop while (< *elf-ntext* 16) do (elf-text-byte #xCC))

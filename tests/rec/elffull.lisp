@@ -11,7 +11,7 @@
 (define-entry main "main" ()
   ;; what it says goes to stderr
   (run:host-console-error 1)
-  (elf-reset #x10000000 #x20000000 #x30000000 16 64 4096)
+  (elf-reset #x10000000 #x20000000 #x30000000 16 64 4096 +em-x86-64+)
   (dotimes (i 4040) (elf-text-byte #x90))
   (dotimes (i 8) (elf-data-byte i))
   (mem-write 8 +names+ #x66)                    ; the symbol's name, "f"
