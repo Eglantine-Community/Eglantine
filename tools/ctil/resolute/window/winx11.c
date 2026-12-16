@@ -35,9 +35,11 @@
  * completion's UST and MSC the vsync stamp, the IdleNotify the segment's free signal in place of GetInputFocus.
  *
  * The frame's table (hostframe.h, docs/hostisa.md "The run time"): window 0's shows are the machine's frames
- * (screen.c), and each of its completions that showed a picture (not skipped) is the vblank's stamp of the frame it
- * showed (frame_vblank: each PresentPixmap keeps frame_next, the number its caller's frame_shown gives it, under its
- * serial). The display's kind is RandR 1.4's providers', said once beside the display's query (frame_crtc: a
+ * (screen.c). A FIFO show targets the MSC of the vblank its frame aims at (frame_aimed, the table's HA_VBLANK row:
+ * the last completion's MSC plus the periods since its UST), never before FIFO's next. Each of its completions that
+ * showed a picture (not skipped) is the vblank's stamp of the frame it showed (frame_vblank: each PresentPixmap keeps
+ * frame_next, the number its caller's frame_shown gives it, under its serial), the grid the frames aim at. The
+ * display's kind is RandR 1.4's providers', said once beside the display's query (frame_crtc: a
  * display's server has one, a GPU's driver; Xvfb none, its CRTC Present's timer); a server with no RandR 1.4 cannot
  * say it: refused by name, and the table's row stays the assumed one.
  *
@@ -128,12 +130,15 @@ static Display *dpy;
 #ifdef CTIL_HAVE_XCB_PRESENT
 static int has_present;
 static xcb_special_event_t *present_q[CTIL_WIN_N];
-static uint64_t last_target[CTIL_WIN_N], last_msc[CTIL_WIN_N], first_msc[CTIL_WIN_N], first_ust[CTIL_WIN_N];
+static uint64_t last_target[CTIL_WIN_N], last_msc[CTIL_WIN_N], last_ust[CTIL_WIN_N], first_msc[CTIL_WIN_N],
+	first_ust[CTIL_WIN_N];
 static uint32_t present_serial, refresh_now[CTIL_WIN_N];
 /* the frame (frame_next) each PresentPixmap of window 0 shows, by its serial: the completion's frame_vblank */
 #define PRESENT_SEQS 16
 static uint64_t present_seq[PRESENT_SEQS];
 #endif
+
+static int copy_said;   /* window 0 shown by CopyArea while the frame's table drives: said */
 
 /* a window: its id, the size the server last said, the mode asked for; its two pictures */
 static xcb_window_t window[CTIL_WIN_N];
@@ -571,7 +576,7 @@ int CTIL_N(win_open)(uint32_t w, uint32_t width, uint32_t height, uint32_t flags
 		xcb_present_select_input(conn, eid, window[i], XCB_PRESENT_EVENT_MASK_COMPLETE_NOTIFY |
 					 XCB_PRESENT_EVENT_MASK_IDLE_NOTIFY);
 		present_q[i] = xcb_register_for_special_xge(conn, &xcb_present_id, eid, NULL);
-		last_target[i] = last_msc[i] = first_msc[i] = first_ust[i] = 0;
+		last_target[i] = last_msc[i] = last_ust[i] = first_msc[i] = first_ust[i] = 0;
 	}
 #endif
 	xcb_map_window(conn, window[i]);
@@ -754,12 +759,28 @@ static void present_event(uint32_t i, const xcb_present_generic_event_t *e, uint
 			}
 		}
 		last_msc[i] = c->msc;
+		last_ust[i] = c->ust;
 	} else if (e->evtype == XCB_PRESENT_EVENT_IDLE_NOTIFY) {
 		const xcb_present_idle_notify_event_t *d = (const xcb_present_idle_notify_event_t *)e;
 		for (k = 0; k < PICS; k++)
 			if (pics[i][k].busy_pixmap == d->pixmap)
 				pics[i][k].busy_pixmap = 0;
 	}
+}
+#endif
+
+#ifdef CTIL_HAVE_XCB_PRESENT
+/* the MSC of window 0's vblank at NS (CLOCK_MONOTONIC; frame_aimed's, on the grid frame_vblank's stamps made): the
+   last completion's MSC plus the periods since its UST, the period over the longest baseline (the first
+   completion's to the last's) -> 0 when NS is 0 or there are not two completions yet */
+static uint64_t aimed_msc(uint64_t ns)
+{
+	uint64_t p, at;
+	if (!ns || !first_msc[0] || last_msc[0] <= first_msc[0] || last_ust[0] <= first_ust[0])
+		return 0;
+	p = (last_ust[0] - first_ust[0]) * 1000u / (last_msc[0] - first_msc[0]);
+	at = last_ust[0] * 1000u;
+	return ns > at ? last_msc[0] + (ns - at + p / 2) / p : last_msc[0];
 }
 #endif
 
@@ -999,6 +1020,13 @@ int CTIL_N(win_pic_show)(uint32_t w, uint32_t width, uint32_t height)
 #endif
 		if (mode == CTIL_WIN_FIFO) {
 			target = last_target[i] + 1 > last_msc[i] + 1 ? last_target[i] + 1 : last_msc[i] + 1;
+			/* the frame's table aims the machine's frame at a vblank (frame_aimed): that vblank's MSC, never
+			   before FIFO's next */
+			if (i == 0) {
+				uint64_t a = aimed_msc(CTIL_N(frame_aimed)());
+				if (a > target)
+					target = a;
+			}
 			last_target[i] = target;
 		}
 		/* the frame this show is: its caller (screen.c) marks it shown (frame_shown) just after */
@@ -1030,6 +1058,19 @@ int CTIL_N(win_pic_show)(uint32_t w, uint32_t width, uint32_t height)
 		xcb_copy_area(conn, p->pixmap, window[i], p->gc, 0, 0, 0, 0, (uint16_t)width, (uint16_t)height);
 	(void)ww;
 	(void)wh;
+	/* no Present: the frame's table (x11_xcb's scanout, Present's vblanks) gets no vblank's stamp; said once */
+	if (i == 0 && !copy_said && CTIL_N(frame_driven)()) {
+		copy_said = 1;
+		fprintf(stderr, "window: %s: %s: the machine's frames are shown by CopyArea, with no vblank's stamp for the "
+			"frame's table (its scanout is Present's): no vblank to aim at, each frame starts at the virtual "
+			"clock's due time\n", CTIL_WINDOW_HOST,
+#ifdef CTIL_HAVE_XCB_PRESENT
+			"the X server has no Present"
+#else
+			"built without xcb-present (CTIL_HAVE_XCB_PRESENT)"
+#endif
+		);
+	}
 	p->busy = xcb_get_input_focus(conn).sequence;
 	pic_next[i] = k ^ 1;
 	xcb_flush(conn);

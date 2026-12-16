@@ -569,7 +569,13 @@ the assumed one); each Present completion of window 0 (the machine's
 frames) that showed a picture (not skipped) is the stamp of the frame it
 showed, whose number
 (`frame_next`, the one screen.c's `frame_shown` gives the show) the
-PresentPixmap keeps under its serial. `win_raw` (`winwin.c`) does both too: `frame_crtc` identifies the DXGI
+PresentPixmap keeps under its serial. The kit's table aims its frames
+at those vblanks (x11_xcb's scanout is Present's, its rows
+`HA_VBLANK`), and a FIFO show of window 0 targets the MSC of the vblank
+its frame aims at (`frame_aimed`: the last completion's MSC plus the
+periods since its UST), never before FIFO's next. A server without
+Present shows by CopyArea with no stamp: the frames then start at the
+virtual clock's due time, said once on stderr. `win_raw` (`winwin.c`) does both too: `frame_crtc` identifies the DXGI
 output window 0 is on (`IDXGIFactory1` / `IDXGISwapChain::GetContainingOutput`) and distinguishes a
 DWM-composited desktop (`0`, `DwmIsCompositionEnabled`) from exclusive fullscreen (`GetFullscreenState` /
 `IDXGIOutput::GetFrameStatistics`) or independent-flip mode (`IDXGISwapChainMedia::GetFrameStatisticsMedia`, `1`);

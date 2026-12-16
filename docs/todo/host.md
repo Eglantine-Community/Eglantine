@@ -22,9 +22,6 @@ frame end to show 16.6 to 1.7 ms (sw) and 15.0 to 3.0 ms (vk).
    that form first, then DOS port I/O (VBE, the retrace, the 8042, the gameport).
 5. **Declared, not measured:** i915 raw, Adreno, Mali, Metal, DOS VBE, Android, the sdl3 and none windows,
    every input back end (estimates except SDL's 6 us).
-6. **x11_xcb's `:kit-scanout`** (src/hostisa/window/x11_xcb.lisp): winx11 says the CRTC's kind (RandR's
-   providers) and gives Present's completions to `frame_vblank`, but the kit still shows by CopyArea, with no
-   vblank to aim at. Proposal: drop `:kit-scanout`, so that the kit aims at Present's vblanks.
 
 ## Input paths
 

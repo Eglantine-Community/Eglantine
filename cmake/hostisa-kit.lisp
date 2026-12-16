@@ -8,8 +8,6 @@
 ;;;; (:shows-picture: a picture in memory, the software rasterizer's, through the window back end), else the
 ;;;; platform's own display (DOS's VBE). The frame: the guest's (its host time the build's estimate, the run's
 ;;;; measure replacing it), the GPU host's :work commands (the software rasterizer's raster), the present's issue.
-;;;; A back end shows by its :kit-scanout where the resolute does not yet do its :scanout (x11_xcb: CopyArea until
-;;;; winx11.c has Present).
 
 (in-package :isel)
 
@@ -30,7 +28,7 @@
                       ((and win (hostisa-prop win :shows-picture)) win)
                       ((and plat (hostisa-prop plat :shows-picture)) plat)))
        (threads (or plat (error "hostisa-kit: no platform table (src/hostisa/platform/<XSPE_PLATFORM>.lisp)")))
-       (scanout (and present (or (hostisa-prop present :kit-scanout) (hostisa-prop present :scanout))))
+       (scanout (and present (hostisa-prop present :scanout)))
        (issue (and scanout (getf scanout :issue)))
        (work (and gpu (not (eq gpu present))
                   (remove-if-not (lambda (c) (eq (getf (cdr c) :kind) :work)) (hostisa-calls gpu)))))

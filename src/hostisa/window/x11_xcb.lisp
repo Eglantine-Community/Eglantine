@@ -27,12 +27,12 @@
             ;; with the server's own delay
             (vblank :kind :periodic :fd t :latch 9700000 :latch-real 500000 :latch-real-verified nil))
   ;; a picture in memory (XSPE_GPU=sw and the other screen-resolute hosts) is shown through this window;
-  ;; :scanout is Present's, the schedule aimed at the vblank. winx11.c (branch x11) shows by CopyArea and a
-  ;; GetInputFocus round trip until it has Present: the kit's frame uses that (:kit-scanout), a picture copied
-  ;; at once with no vblank to aim at
+  ;; :scanout is Present's, the schedule aimed at the vblank: winx11.c shows window 0's frames by PresentPixmap
+  ;; at the MSC of the vblank the frame aims at (frame_aimed), and its completions are the vblank's stamps
+  ;; (frame_vblank). A server without Present gets copy-area (no vblank's stamp: the run time's grid stays
+  ;; empty, and the frame starts at the virtual clock's due time)
   :shows-picture t
-  :scanout (:source vblank :complete wait-complete :poll poll-events :issue present-pixmap)
-  :kit-scanout (:issue copy-area :poll poll-events))
+  :scanout (:source vblank :complete wait-complete :poll poll-events :issue present-pixmap))
 
 (defhostcmd x11-xcb present-pixmap
   :kind :issue :operands ((pic :slot) (target-msc :u64)) :reads (pic) :writes (conn window)
@@ -52,4 +52,4 @@
   :cost (:cpu 61000 :p99 122000)               ; win_pic_show, CopyArea + GetInputFocus's reply: KIT_FRAME_STATS'
                                                ; blocked time, its mean, NES 256 x 240 on Xvfb, fbsd-srv
                                                ; 2026-12-09 (600 frames); :p99 not taken: twice the mean
-  :splits ((copy-area-issue pic) (get-input-focus :gives reply) (wait-reply reply)))   ; the window branch's show today
+  :splits ((copy-area-issue pic) (get-input-focus :gives reply) (wait-reply reply)))   ; the show without Present

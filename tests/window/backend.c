@@ -18,7 +18,9 @@
  *               the MSC rising; the connection's fd given (CTIL_WIN_NATIVE_FD)
  *   the frame   (x11_xcb, x11_xlib: the frame's table, hostframe.h, played here as framewait.h and screen.c play
  *               it) the display's kind said from RandR's providers (Xvfb: none, a server's timer), and each shown
- *               completion the frame_vblank of the frame it showed: the vsync stamp's UST and MSC
+ *               completion the frame_vblank of the frame it showed: the vsync stamp's UST and MSC; a frame aimed at
+ *               a vblank three or more periods ahead (frame_aimed, the HA_VBLANK row) shown at that vblank's MSC,
+ *               not at FIFO's next
  */
 #define _XOPEN_SOURCE 700 /* struct timespec and nanosleep under -std=c99, as tests/audio/oss.c */
 #include <stdint.h>
@@ -60,13 +62,16 @@ static int failed;
 /* the frame's table as the back end sees it (framewait.h's side): what it says, kept for the checks; t_seq the
    frames shown (screen.c's frame_shown after each show) */
 static int t_crtc_said = -1, t_crtc_calls;
-static uint64_t t_seq, t_vblanks, t_vb_seq, t_vb_ns, t_vb_msc, t_vb_bad;
+static uint64_t t_seq, t_vblanks, t_vb_seq, t_vb_ns, t_vb_msc, t_vb_bad, t_aimed;
 void CTIL_N(frame_crtc)(int real)
 {
 	t_crtc_said = real;
 	t_crtc_calls++;
 }
 uint64_t CTIL_N(frame_next)(void) { return t_seq; }
+/* the vblank the frame aims at (the table's HA_VBLANK row), 0 none; the table never drives the run here */
+uint64_t CTIL_N(frame_aimed)(void) { return t_aimed; }
+int CTIL_N(frame_driven)(void) { return 0; }
 void CTIL_N(frame_vblank)(uint64_t seq, uint64_t ns, uint64_t msc)
 {
 	/* each frame once at most, in order, after it was shown, at a later or equal vblank */
@@ -400,6 +405,34 @@ int main(void)
 			printf("the frame: %llu frames shown, %llu frame_vblank calls, the last frame %llu at MSC %llu\n",
 			       (unsigned long long)t_seq, (unsigned long long)t_vblanks, (unsigned long long)t_vb_seq,
 			       (unsigned long long)t_vb_msc);
+#if defined(CTIL_WINDOW_X11_XCB) || defined(CTIL_WINDOW_X11_XLIB)
+			{
+				/* winx11.c's aim: a frame aimed at a vblank (the HA_VBLANK row's frame_aimed), K periods after the
+				   last stamp's, at least three ahead of now, so that FIFO's next (the last MSC + 1) is a vblank
+				   before it; the show must wait for the aimed one's MSC */
+				uint32_t r = CTIL_N(host_win_get)(0, CTIL_WIN_GET_REFRESH);
+				uint64_t v = CTIL_N(host_win_stamp)(0, CTIL_WIN_STAMP_VSYNC), m = CTIL_N(host_win_stamp)(0, CTIL_WIN_STAMP_MSC);
+				uint64_t p = r ? 1000000000000ull / r : 0, now = CTIL_N(host_win_now)(), kk;
+				CHECK(r != 0, "window 0: no refresh measured from Present's completions");
+				if (p && now > v) {
+					kk = (now - v) / p + 3;
+					t_aimed = v + kk * p;
+					show(0, 160, 120);
+					t_aimed = 0;
+					for (k = 0; k < 400 && !(t_vb_seq + 1 == t_seq); k++) {
+						CTIL_N(host_win_pump)();
+						sleep_ms(5);
+					}
+					CHECK(t_vb_seq + 1 == t_seq && t_vb_msc == m + kk, "window 0: the frame aimed at MSC %llu (%llu "
+					      "periods after MSC %llu) was shown at MSC %llu (frame %llu of %llu)",
+					      (unsigned long long)(m + kk), (unsigned long long)kk, (unsigned long long)m,
+					      (unsigned long long)t_vb_msc, (unsigned long long)t_vb_seq,
+					      (unsigned long long)t_seq);
+					printf("the frame aimed: %llu periods ahead, at MSC %llu, shown at MSC %llu\n",
+					       (unsigned long long)kk, (unsigned long long)(m + kk), (unsigned long long)t_vb_msc);
+				}
+			}
+#endif
 		}
 #endif
 		printf("window %u: Present: MSC %llu -> %llu, vsync %llu us ago, refresh %u mHz\n", w,

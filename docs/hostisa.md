@@ -406,7 +406,7 @@ that src/isa describes adds only its waits there (below, "The boundary"). It dec
 
 | Back end | Must add |
 |---|---|
-| window x11_xcb (branch window) | Present: `present-pixmap` with a target MSC and the `CompleteNotify` / `IdleNotify` events (a special event queue), in place of `CopyArea` + `GetInputFocus`; the connection's fd for the multiplexed wait; the completion's UST as the vsync stamp |
+| window x11_xcb | done in winx11.c: Present's `present-pixmap` at the target MSC of the vblank the frame aims at, the `CompleteNotify` / `IdleNotify` events (a special event queue) in place of `CopyArea` + `GetInputFocus`, the completion's UST as the vsync stamp and `frame_vblank`'s; still missing: the connection's fd in the frame's deadline wait (`frame_watch_fd`), so the completions are taken at the machine's pump |
 | window sdl3 | strict primitives only; the refresh from `SDL_GetCurrentDisplayMode` |
 | window win | DXGI's present (`:sync` with a waitable object: `:fd`-like through `WaitForMultipleObjects`), frame statistics as the stamp |
 | Vulkan present (`vulkan/present.c`) | acquire with timeout 0 + a fence (split), present with VK_KHR_present_id/present_wait where the device has them (the stamp), FIFO vs MAILBOX as a resource property (MAILBOX: the queue never blocks, a frame may replace another) |
@@ -423,7 +423,7 @@ The scanout of one window/GPU pair, end to end, headless:
 | File | What |
 |---|---|
 | `src/isel/hostisa.lisp` | the forms (`defhostisa`, `defhostcmd`, `defhostcpu`, `defhostframe`), the solver (`hostisa-solve`), the C table (`hostisa-emit-c`), the fiber switches' prices and code forms (`hostisa-switch`, `hostisa-pads`) |
-| `src/hostisa/window/x11_xcb.lisp` | x11_xcb as commands: `present-pixmap`, `wait-complete`, `poll-events`, `copy-area` (the window branch's show today, with its split), the vblank's latch |
+| `src/hostisa/window/x11_xcb.lisp` | x11_xcb as commands: `present-pixmap`, `wait-complete`, `poll-events`, `copy-area` (the show on a server without Present, with its split), the vblank's latch |
 | `src/hostisa/screen/sw.lisp` | the software rasterizer's picture as work, per pixel |
 | `src/hostisa/thread/unix.lisp` | a helper's hand-off, a kernel wait's CPU, the deadline wait's lateness; five host CPUs for fiber switches |
 | `tests/hostisa/x11.lisp` | the frame (the guest's frame, the mixer's period, the raster, the present), solved for a guest of 6 ms and one of 11 ms; the fiber switches' forms. The ctest `isel_hostisa` checks its output |
@@ -431,7 +431,7 @@ The scanout of one window/GPU pair, end to end, headless:
 | `tests/hostisa/run.sh BUILD [DISPLAY]` | the tables, frameloop built with each, every mode on an Xvfb of its own (`:93`) |
 
 The picture is shown with Present's `PresentPixmap` of a MIT-SHM pixmap at a
-target MSC (the window branch's `CopyArea` + `GetInputFocus` has no vblank to
+target MSC (`CopyArea` + `GetInputFocus`, the show without Present, has no vblank to
 aim at); its `CompleteNotify` gives the vblank's UST and MSC, the refresh's
 feedback (`frameloop.c`'s `vblank_at`: the period over the longest
 baseline, the phase the lower envelope of the last 32 stamps, since a stamp
@@ -631,9 +631,7 @@ exists; a Vulkan build also loads `src/isa/vk` and the lavapipe model.
 with `:presents`, else the window's `:shows-picture`, else the
 platform's). The solver runs twice, with a fake CRTC's latch and a real
 one's, and `<gen>/hostisa_kit.h` gets both rows; the kit is compiled
-with `CTIL_HOSTISA_TABLE` and `CTIL_WAIT_<HOST>`. A back end whose
-resolute does not yet do its table's `:scanout` says what it does in
-`:kit-scanout` (x11_xcb: CopyArea until winx11.c has Present).
+with `CTIL_HOSTISA_TABLE` and `CTIL_WAIT_<HOST>`.
 
 ### A back end's choices (`:choices`)
 
@@ -700,7 +698,10 @@ assumed and the statistics say "(assumed)". x11_xcb and x11_xlib
 query (a display's server has one, a GPU's driver; Xvfb none), and
 refuse by name where the server has no RandR 1.4; window 0's Present
 completions (not skipped) are `frame_vblank`'s stamps, each of the
-frame it showed (`frame_next` at its PresentPixmap, under its serial). `win_raw` (`winwin.c`) reports
+frame it showed (`frame_next` at its PresentPixmap, under its serial),
+and a FIFO show of window 0 targets the MSC of the vblank its frame
+aims at (`frame_aimed`: the last completion's MSC plus the periods
+since its UST, never before FIFO's next). `win_raw` (`winwin.c`) reports
 `frame_crtc` from the DXGI output window 0 is on (distinguishing DWM-composited desktop `0` from exclusive
 or independent-flip `1`) and stamps `frame_vblank` (tagged via `frame_next`) from DXGI `GetFrameStatistics`
 (`PresentCount`, `SyncQPCTime` converted to monotonic QPC nanoseconds) or `D3DKMTWaitForVerticalBlankEvent` on the
@@ -792,10 +793,13 @@ On the multiplexer's present.c the lavapipe-priced table's fake row picks
 makes a machine-thread present cost more than a handoff; the frame still
 starts at once after the wait. The machine-thread show is kept for one
 copied window; direct (MAILBOX, IMMEDIATE) presents acquire with no wait
-on the machine's thread already. Neither path has a vblank stamp here: winx11.c shows by CopyArea (no
-Present yet), and lavapipe has neither present_id nor present_wait, so
-both run on the virtual clock's due time (the HA_VBLANK row falls back
-with no grid). Vulkan's p99 is lavapipe's: its X11 software WSI does the
+on the machine's thread already. Neither path had a vblank stamp in these
+runs: winx11.c showed by CopyArea (no Present yet; the sw kit's rows were
+`HA_PACE`), and lavapipe has neither present_id nor present_wait, so
+both ran on the virtual clock's due time (the HA_VBLANK row falls back
+with no grid). winx11.c now shows by Present and gives its completions
+to `frame_vblank`: the sw + x11_xcb kit's rows anchor at the vblank
+(`HA_VBLANK`); the table above predates that. Vulkan's p99 is lavapipe's: its X11 software WSI does the
 copy inside `vkQueuePresentKHR` (median 189 us) and in FIFO blocks for
 the server now and then (p99 68 ms), on whichever thread presents.
 
@@ -807,7 +811,7 @@ The present's calls on lavapipe (KIT_FRAME_STATS=2): acquire with timeout
 
 | Back end | State |
 |---|---|
-| sw + x11_xcb | measured; table-driven; no vblank (CopyArea) until Present |
+| sw + x11_xcb | measured before Present (above); table-driven, aimed at Present's vblanks (`HA_VBLANK`) |
 | Vulkan | measured on lavapipe; table-driven; present_wait stamps written, not exercised (lavapipe lacks it) |
 | i915 raw (KMS) | declared (`gpu/i915.lisp`, `src/isa/i915/wait.lisp`); never driven here |
 | Adreno raw (KGSL) | measured on two phones (`src/isa/adreno/wait.lisp`, the model's `:kgsl-calls`; `gpu/adreno.lisp`) |
@@ -907,18 +911,14 @@ Decisions for the user:
 1. **The real CRTC's latch** stays declared (`:latch-real`, unverified):
    it needs a display that may be driven. Recommended: measure it on a
    spare display or a VM with a real KMS driver before trusting row 1.
-2. **x11_xcb's `:kit-scanout`**: winx11.c has Present, says the CRTC's
-   kind and gives its stamps to `frame_vblank`; the kit's frame still
-   shows by `:kit-scanout` (CopyArea, no vblank to aim at).
-   Recommended: drop it, so that the kit aims at Present's vblanks.
-3. **lavapipe's blocking present**: its software WSI copies and blocks
+2. **lavapipe's blocking present**: its software WSI copies and blocks
    inside `vkQueuePresentKHR` (p99 68 ms). Recommended: price a device's
    present by its build-time facts (vklimits.h's extensions: no
    present_wait means no vblank anchor) instead of one model.
-4. **io_uring in the kit**: measured in a harness (29 us late against
+3. **io_uring in the kit**: measured in a harness (29 us late against
    epoll's 77). Recommended: write framewait.h's branch from
    tests/hostisa/waitlinux.c when a Linux kit can be tested.
-5. **The NES samples its pads at the frame's end** (before the wait):
+4. **The NES samples its pads at the frame's end** (before the wait):
    with the table that adds the wait to input latency. Recommended: the
    machine samples at its frame's start (after the wait), or the input
    hostisas' sample point is placed there.

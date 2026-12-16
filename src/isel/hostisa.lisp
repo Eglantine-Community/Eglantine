@@ -107,9 +107,8 @@
 
 ;; A present path's scanout: :scanout (:source S :complete WAIT :poll POLL) names its vblank's source and the
 ;; commands that wait for and poll the completion. A path with no vblank to aim at (a picture copied at once:
-;; x11_xcb's CopyArea, SDL's texture, offscreen) has no :source, and only the :pace anchor.
-;; A frame may give its own :scanout (a kit's, whose window back end shows by another command than the ISA's
-;; first: x11_xcb's CopyArea until it has Present).
+;; SDL's texture, GDI's StretchBlt, offscreen) has no :source, and only the :pace anchor.
+;; A frame may give its own :scanout (one that shows by another command than its ISA's).
 (defun hostisa-scanout (isa key &optional frame)
   (getf (or (and frame (getf frame :scanout)) (hostisa-prop isa :scanout)
             '(:source vblank :complete wait-complete :poll poll-events))
