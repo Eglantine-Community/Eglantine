@@ -351,6 +351,16 @@ proved by one of:
   and edge-value sampling as a labelled secondary check
   (`verify-*`, which stays for that), and the report counts it apart.
 
+A host float primitive's result is unconstrained where its operands give
+a NaN (`src/isel/prove.lisp` takes it as any value there). A pair proved
+under finite-operand assumptions (`sm89-finite-f32-assumes` for SM89's
+FADD, FMUL and FFMA) is therefore proved for finite inputs: its NaN
+results are not compared. Bit-exact NaNs wait for the float derivation
+by bit-blasting (the `fpsat` step above). A covering whose proof is
+refuted is no plan (`prove-gate-tilings`, `src/isel/pair.lisp`); a
+refutation that holds only once such an unconstrained result takes
+another value than the primitive's is counted as unknown, not refuted.
+
 Today no CPU pair covers float instructions; the RSX → SPIR-V programs
 ([shade.md](shade.md)) are float code checked on samples and on the GPU,
 and are "not proved" in this sense.

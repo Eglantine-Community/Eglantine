@@ -17,7 +17,7 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(insn-pair-result insn-pair-result-from dest-target insn-pair-guards insn-pair-tilings
-            verify-insn-pair prove-insn-pair
+            verify-insn-pair prove-insn-pair prove-gate-tilings print-prove-gate
             simple-cover-strategy cover-or-egraph-strategy fixed-pair-tilings verify-fixed-pair
             print-pair-tilings
             lane-tilings define-pair-plans dump-pair-plans define-host-tiles dump-host-tiles))
@@ -141,7 +141,8 @@
     "GUEST-GUARDS of what INSN writes when no trap condition holds"
     (guest-guards insn (lambda (i a) (guest-writes i a :traps t))))
 
-  (defun insn-pair-tilings (guest host &key (result #'insn-pair-result) uwidth static-fields (static-pc static-fields))
+  (defun insn-pair-tilings (guest host &key (result #'insn-pair-result) uwidth static-fields (static-pc static-fields)
+                                          names)
     "for each GUEST instruction RESULT gives a value of (-> dest, value and
      trap conditions in HOST's terms): (name cost plan dest guards
      traps), cost and plan nil when no covering exists. HOST: a host table;
@@ -152,14 +153,17 @@
      known when it is translated (*FIELD-WIDTHS*: a recompiler's host takes
      them as immediates or constants); with STATIC-PC (defaulting to
      STATIC-FIELDS), DEFCONTROL's :pc place is also treated as the static
-     field PC of width :addr-width"
+     field PC of width :addr-width; with NAMES, only those instructions"
     (let* ((all (funcall (host-entry host :tiles)))
            (safe (remove-if (lambda (tl) (getf tl :traps)) all))
            (out nil))
       (with-isel-host (host)
         (let ((*prove-isa* guest)
               (*port-cover-memo* (or *port-cover-memo* (make-hash-table :test 'equal))))
-          (dolist (insn (isa-insn-list guest) (nreverse out))
+          (dolist (insn (if names
+                            (remove-if-not (lambda (i) (member (insn-name i) names)) (isa-insn-list guest))
+                            (isa-insn-list guest))
+                        (nreverse out))
             (multiple-value-bind (dest e traps) (funcall result insn)
               (when e
                 (let* ((e (if static-pc (guest-static-pc guest e) e))
@@ -248,6 +252,81 @@
                                         (prove-write (dest-target dest) gwrite plan :host host :fields fields
                                                      :slots slots :assume assume :isa guest :image image)))))))
                       (list name r us))))
+
+  ;; ---- a covering is accepted only when its proof is not refuted ---------------------
+  ;; The cover chooses a covering by cost, and sampled runs cannot show that it is right: a NaN or another
+  ;; rare input is seldom among the samples. PROVE-GATE-TILINGS proves each covering (PROVE-INSN-PAIR) and
+  ;; accepts it only when the proof is not refuted. A refuted covering is dropped: the cover is asked again
+  ;; without the host's tiles of the refuted plans (RECOVER), else the instruction has no plan. A proof that
+  ;; is :unknown or :unsupported keeps the covering as before (on its samples), and PRINT-PROVE-GATE tells it.
+
+  (defun plan-tile-ops (plan)
+    "the :op of each host tile in PLAN (a cover's plan)"
+    (let ((ops nil))
+      (labels ((walk (p)
+                 (when (consp p)
+                   (when (and (eq (car p) :op) (consp (cdr p)))
+                     (pushnew (second p) ops :test #'equal))
+                   (loop for x on p while (consp x) do (walk (car x))))))
+        (walk plan)
+        (nreverse ops))))
+
+  (defun host-without-tiles (host ops)
+    "HOST (a table) with no tile whose :op is one of OPS"
+    (let ((tiles (host-entry host :tiles)))
+      (list* :tiles (lambda () (remove-if (lambda (tl) (member (getf tl :op) ops :test #'equal)) (funcall tiles)))
+             host)))
+
+  (defun prove-gate-row (row)
+    "ROW (PROVE-INSN-PAIR's) as the gate reads it: a refutation whose sides differ only once a host float form
+     fed operands whose IEEE result is a NaN gives another value than the primitive's (REFUTE's :other: the
+     prover takes that result as any value) is :unknown, not :refuted; every other row as it is"
+    (let ((st (second row)))
+      (if (and (eq (car st) :refuted) (getf (cddr st) :other))
+          (list (first row)
+                (list :unknown (format nil "refuted only by a host float result the prover leaves free: ~A"
+                                       (refuted-values-text (cddr st))))
+                (third row))
+          row)))
+
+  (defun prove-gate-tilings (guest host tilings &key image raw-fn assume-fn recover (retries 2))
+    "-> (values TILINGS' ROWS): TILINGS (INSN-PAIR-TILINGS of GUEST on HOST) with each covering proved
+     (PROVE-INSN-PAIR, with IMAGE, RAW-FN and ASSUME-FN). A covering whose proof is :refuted is not accepted:
+     RECOVER (names, host -> tilings of those instructions on that host, as INSN-PAIR-TILINGS gives them)
+     covers the instruction again on HOST without the tiles of its refuted plans, up to RETRIES times, and
+     when it gives none (or with no RECOVER) the instruction has no plan (cost and plan nil). A covering whose
+     proof is proved, :unknown or :unsupported is kept, as is one refuted only through a host float result the
+     prover leaves free (PROVE-GATE-ROW: :unknown). ROWS: ((name status microseconds) ...) for each
+     covering proved, as PROVE-REPORT reads them; an instruction's second covering is named NAME/2, and so on"
+    (let ((rows nil) (out nil))
+      (dolist (x tilings)
+        (let ((name (first x)) (try 1) (excluded nil))
+          (loop
+            (unless (third x) (return))
+            (let ((r (prove-gate-row (first (prove-insn-pair guest host (list x) :image image :raw-fn raw-fn
+                                                                           :assume-fn assume-fn)))))
+              (push (if (= try 1) r (cons (format nil "~(~A~)/~D" name try) (cdr r))) rows)
+              (unless (eq (car (second r)) :refuted) (return))
+              (setq excluded (append excluded (plan-tile-ops (third x))))
+              (let ((again (and recover (<= try retries)
+                                (find name (funcall recover (list name) (host-without-tiles host excluded))
+                                      :key #'first))))
+                (incf try)
+                (setq x (if (and again (third again))
+                            again
+                            (list name nil nil (fourth x) nil (sixth x)))))))
+          (push x out)))
+      (values (nreverse out) (nreverse rows))))
+
+  (defun print-prove-gate (title rows)
+    "ROWS (PROVE-GATE-TILINGS's): the coverings not accepted (their proof refuted) and those accepted on
+     their samples alone (their proof :unknown or :unsupported)"
+    (let ((*print-pretty* nil)
+          (refuted (remove-if-not (lambda (r) (eq (car (second r)) :refuted)) rows))
+          (sampled (remove-if-not (lambda (r) (member (car (second r)) '(:unknown :unsupported))) rows)))
+      (format t "~A: ~D refuted coverings not accepted:~{ ~(~A~)~}~%" title (length refuted) (mapcar #'first refuted))
+      (format t "~A: ~D coverings accepted on samples alone, their proof unknown or unsupported:~{ ~(~A~)~}~%"
+              title (length sampled) (mapcar #'first sampled))))
 
   ;; ---- fixed-target and generic pair drivers / printers -----------------------------
 

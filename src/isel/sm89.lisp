@@ -22,7 +22,8 @@
             sm89-float-normalize sm89-match-float sm89-grv-coverage
             *sm89-f64-tiles* sm89-f64-tiles sm89-f64-host sm89-match-f64
             *sm89-grv-ext-specs* sm89-grv-ext-coverage
-            sm89-finite-f32-assumes verify-sm89-scalar-tiles prove-sm89-scalar-tiles)))
+            sm89-finite-f32-assumes sm89-pair-assume sm89-pair-tilings
+            verify-sm89-scalar-tiles prove-sm89-scalar-tiles)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -1291,6 +1292,24 @@
         (dolist (cb (nreverse cbufs))
           (push `(< (bit-field ,cb 23 8) 255) checks))
         (nreverse checks))))
+
+  (defun sm89-pair-assume (insn traps gwrite)
+    "the assumption of an SM89 -> SM89 covering's proof (PROVE-INSN-PAIR's ASSUME-FN): no trap condition
+     holds, and the f32 operands SM89-FINITE-F32-ASSUMES names are finite"
+    (let ((conds (append (mapcar (lambda (tr) `(= ,tr 0)) traps)
+                         (sm89-finite-f32-assumes insn gwrite))))
+      (and conds (if (cdr conds) (cons 'and conds) (car conds)))))
+
+  (defun sm89-pair-tilings (&optional (host (sm89-insn-host)))
+    "-> (values tilings rows): the SM89 -> SM89 identity pair's coverings on HOST (INSN-PAIR-TILINGS; an
+     instruction whose covering is a leaf left out), each accepted only when its proof is not refuted
+     (PROVE-GATE-TILINGS under SM89-PAIR-ASSUME); ROWS the proofs"
+    (flet ((tilings (h &optional names)
+             (remove-if (lambda (x) (and (second x) (consp (third x)) (eq (car (third x)) :leaf)))
+                        (insn-pair-tilings 'isa.sm89::sm89 h :names names))))
+      (prove-gate-tilings 'isa.sm89::sm89 host (tilings host)
+                          :assume-fn #'sm89-pair-assume
+                          :recover (lambda (names h) (tilings h names)))))
 
   (defun verify-sm89-scalar-tiles (&optional (samples 20))
     "Verify every SM89 scalar tile by encoding to a 128-bit word and running SM89-LANE-STEP."

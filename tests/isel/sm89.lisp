@@ -1,11 +1,11 @@
-;;;; sm89.lisp - SM89 -> SM89 identity pair covering and SM89-LANE-STEP verification.
+;;;; sm89.lisp - SM89 -> SM89 identity pair covering, proof-gated, and SM89-LANE-STEP verification.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :isel)
 
+;; the coverings a proof does not refute (SM89-PAIR-TILINGS), each then run on samples
 (let* ((h (sm89-insn-host))
-       (ts (remove-if (lambda (x) (and (second x) (consp (third x)) (eq (car (third x)) :leaf)))
-                      (insn-pair-tilings 'isa.sm89::sm89 h))))
+       (ts (sm89-pair-tilings h)))
   (print-pair-tilings 'isa.sm89::sm89 ts
                       :header (format nil "sm89 tiles: ~D (DocumentSASS sm89-sass cost model)"
                                       (length (sm89-insn-tiles)))

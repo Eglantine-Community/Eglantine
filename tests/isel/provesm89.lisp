@@ -3,18 +3,25 @@
 
 (in-package :isel)
 
-(let* ((host (sm89-insn-host))
-       (ts (remove-if (lambda (x) (and (second x) (consp (third x)) (eq (car (third x)) :leaf)))
-                      (insn-pair-tilings 'isa.sm89::sm89 host)))
-       (rows (prove-insn-pair 'isa.sm89::sm89 host ts
-                              :assume-fn (lambda (insn traps gwrite)
-                                           (let ((conds (append (mapcar (lambda (tr) `(= ,tr 0)) traps)
-                                                                (sm89-finite-f32-assumes insn gwrite))))
-                                             (and conds (if (cdr conds) (cons 'and conds) (car conds))))))))
+;; each covering proved, and accepted only when its proof is not refuted (SM89-PAIR-TILINGS): a refuted one
+;; is printed with its counterexample and is no plan
+(multiple-value-bind (ts rows) (sm89-pair-tilings)
   (prove-report "sm89 -> sm89" rows)
+  (print-prove-gate "sm89 -> sm89" rows)
+  ;; the gate itself: POPC given BREV's plan is refuted, and the instruction is left with no plan
+  (let* ((popc (find 'isa.sm89::popc-rr ts :key #'first))
+         (brev (find 'isa.sm89::brev-rr ts :key #'first)))
+    (multiple-value-bind (gated grows)
+        (prove-gate-tilings 'isa.sm89::sm89 (sm89-insn-host)
+                            (list (list* (first popc) (second brev) (third brev) (cdddr popc)))
+                            :assume-fn #'sm89-pair-assume)
+      (format t "gate: popc-rr with brev-rr's plan: ~(~A~), ~:[a plan kept~;no plan~]~%"
+              (car (second (first grows))) (null (third (first gated))))
+      (unless (and (eq (car (second (first grows))) :refuted) (null (third (first gated))))
+        (error "isel_prove_sm89 FAILED: the gate kept a refuted covering"))))
   (unless (and (every (lambda (r)
                         (let ((st (second r)))
-                          (or (eq (car st) :proved)
+                          (or (member (car st) '(:proved :refuted))
                               (and (eq (car st) :unsupported)
                                    (stringp (second st))
                                    (search ":F16" (second st))))))
