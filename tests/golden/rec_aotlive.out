@@ -1,0 +1,205 @@
+add8: next; reads ra rb; writes rd
+add16: next; reads ra rb; writes rd
+add32: next; reads ra rb; writes rd
+add64: next; reads ra rb; writes rd
+sub8: next; reads ra rb; writes rd
+sub16: next; reads ra rb; writes rd
+sub32: next; reads ra rb; writes rd
+sub64: next; reads ra rb; writes rd
+mul8: next; reads ra rb; writes rd
+mul16: next; reads ra rb; writes rd
+mul32: next; reads ra rb; writes rd
+mul64: next; reads ra rb; writes rd
+divu8: exit (it raises); reads rd ra rb; writes rd
+divu16: exit (it raises); reads rd ra rb; writes rd
+divu32: exit (it raises); reads rd ra rb; writes rd
+divu64: exit (it raises); reads rd ra rb; writes rd
+divs8: exit (it raises); reads rd ra rb; writes rd
+divs16: exit (it raises); reads rd ra rb; writes rd
+divs32: exit (it raises); reads rd ra rb; writes rd
+divs64: exit (it raises); reads rd ra rb; writes rd
+remu8: exit (it raises); reads rd ra rb; writes rd
+remu16: exit (it raises); reads rd ra rb; writes rd
+remu32: exit (it raises); reads rd ra rb; writes rd
+remu64: exit (it raises); reads rd ra rb; writes rd
+rems8: exit (it raises); reads rd ra rb; writes rd
+rems16: exit (it raises); reads rd ra rb; writes rd
+rems32: exit (it raises); reads rd ra rb; writes rd
+rems64: exit (it raises); reads rd ra rb; writes rd
+and8: next; reads ra rb; writes rd
+and16: next; reads ra rb; writes rd
+and32: next; reads ra rb; writes rd
+and64: next; reads ra rb; writes rd
+or8: next; reads ra rb; writes rd
+or16: next; reads ra rb; writes rd
+or32: next; reads ra rb; writes rd
+or64: next; reads ra rb; writes rd
+xor8: next; reads ra rb; writes rd
+xor16: next; reads ra rb; writes rd
+xor32: next; reads ra rb; writes rd
+xor64: next; reads ra rb; writes rd
+shl8: next; reads ra rb; writes rd
+shl16: next; reads ra rb; writes rd
+shl32: next; reads ra rb; writes rd
+shl64: next; reads ra rb; writes rd
+shru8: next; reads ra rb; writes rd
+shru16: next; reads ra rb; writes rd
+shru32: next; reads ra rb; writes rd
+shru64: next; reads ra rb; writes rd
+shrs8: next; reads ra rb; writes rd
+shrs16: next; reads ra rb; writes rd
+shrs32: next; reads ra rb; writes rd
+shrs64: next; reads ra rb; writes rd
+eq8: next; reads ra rb; writes rd
+eq16: next; reads ra rb; writes rd
+eq32: next; reads ra rb; writes rd
+eq64: next; reads ra rb; writes rd
+ne8: next; reads ra rb; writes rd
+ne16: next; reads ra rb; writes rd
+ne32: next; reads ra rb; writes rd
+ne64: next; reads ra rb; writes rd
+ltu8: next; reads ra rb; writes rd
+ltu16: next; reads ra rb; writes rd
+ltu32: next; reads ra rb; writes rd
+ltu64: next; reads ra rb; writes rd
+lts8: next; reads ra rb; writes rd
+lts16: next; reads ra rb; writes rd
+lts32: next; reads ra rb; writes rd
+lts64: next; reads ra rb; writes rd
+leu8: next; reads ra rb; writes rd
+leu16: next; reads ra rb; writes rd
+leu32: next; reads ra rb; writes rd
+leu64: next; reads ra rb; writes rd
+les8: next; reads ra rb; writes rd
+les16: next; reads ra rb; writes rd
+les32: next; reads ra rb; writes rd
+les64: next; reads ra rb; writes rd
+zext8: next; reads ra; writes rd
+zext16: next; reads ra; writes rd
+zext32: next; reads ra; writes rd
+zext64: next; reads ra; writes rd
+sext8: next; reads ra; writes rd
+sext16: next; reads ra; writes rd
+sext32: next; reads ra; writes rd
+sext64: next; reads ra; writes rd
+li: next; reads nothing; writes rd
+lih: next; reads rd; writes rd
+addi: next; reads ra; writes rd
+ld8: next; reads ra; writes rd
+ld16: next; reads ra; writes rd
+ld32: next; reads ra; writes rd
+ld64: next; reads ra; writes rd
+st8: next; reads ra rb; writes nothing
+st16: next; reads ra rb; writes nothing
+st32: next; reads ra rb; writes nothing
+st64: next; reads ra rb; writes nothing
+br: jump; reads nothing; writes nothing
+bnz: branch; reads ra; writes nothing
+bz: branch; reads ra; writes nothing
+call: exit (it jumps and writes a register (a call)); reads nothing; writes r254
+callr: exit (it jumps and writes a register (a call)); reads ra; writes r254
+jr: exit (it jumps to a register's value or a place not known); reads ra; writes nothing
+halt: exit (it raises); reads nothing; writes nothing
+fadd32: next; reads ra rb; writes rd
+fadd64: next; reads ra rb; writes rd
+fsub32: next; reads ra rb; writes rd
+fsub64: next; reads ra rb; writes rd
+fmul32: next; reads ra rb; writes rd
+fmul64: next; reads ra rb; writes rd
+fdiv32: next; reads ra rb; writes rd
+fdiv64: next; reads ra rb; writes rd
+fsqrt32: next; reads ra; writes rd
+fsqrt64: next; reads ra; writes rd
+feq32: next; reads ra rb; writes rd
+feq64: next; reads ra rb; writes rd
+fne32: next; reads ra rb; writes rd
+fne64: next; reads ra rb; writes rd
+flt32: next; reads ra rb; writes rd
+flt64: next; reads ra rb; writes rd
+fle32: next; reads ra rb; writes rd
+fle64: next; reads ra rb; writes rd
+fcvt32: next; reads ra; writes rd
+fcvt64: next; reads ra; writes rd
+itof32: next; reads ra; writes rd
+itof64: next; reads ra; writes rd
+utof32: next; reads ra; writes rd
+utof64: next; reads ra; writes rd
+ftoi32: next; reads ra; writes rd
+ftoi64: next; reads ra; writes rd
+ftou32: next; reads ra; writes rd
+ftou64: next; reads ra; writes rd
+sys: exit (it calls cbc-sys); reads r0; writes r0
+hcall: exit (it calls cbc-hcall); reads nothing; writes r0
+lda8: next; reads ra; writes rd
+lda16: next; reads ra; writes rd
+lda32: next; reads ra; writes rd
+lda64: next; reads ra; writes rd
+stl8: next; reads ra rb; writes nothing
+stl16: next; reads ra rb; writes nothing
+stl32: next; reads ra rb; writes nothing
+stl64: next; reads ra rb; writes nothing
+cas8: exit (it reads a value not known); reads ra; writes rd
+cas16: exit (it reads a value not known); reads ra; writes rd
+cas32: exit (it reads a value not known); reads ra; writes rd
+cas64: exit (it reads a value not known); reads ra; writes rd
+amoadd8: next; reads ra rb; writes rd
+amoadd16: next; reads ra rb; writes rd
+amoadd32: next; reads ra rb; writes rd
+amoadd64: next; reads ra rb; writes rd
+amoand8: next; reads ra rb; writes rd
+amoand16: next; reads ra rb; writes rd
+amoand32: next; reads ra rb; writes rd
+amoand64: next; reads ra rb; writes rd
+amoor8: next; reads ra rb; writes rd
+amoor16: next; reads ra rb; writes rd
+amoor32: next; reads ra rb; writes rd
+amoor64: next; reads ra rb; writes rd
+amoxor8: next; reads ra rb; writes rd
+amoxor16: next; reads ra rb; writes rd
+amoxor32: next; reads ra rb; writes rd
+amoxor64: next; reads ra rb; writes rd
+amoxchg8: next; reads ra rb; writes rd
+amoxchg16: next; reads ra rb; writes rd
+amoxchg32: next; reads ra rb; writes rd
+amoxchg64: next; reads ra rb; writes rd
+fence: next; reads nothing; writes nothing
+a copy both arms overwrite: 0 copied, 1 dropped
+  0130000300010002 add64 rd=3 ra=1 rb=2; dead r0 r3 r4
+  1830000400030000 zext64 rd=4 ra=3 (emptied); dead r0 r4
+  3100000100000018 bnz ra=1 imm=24; dead r0 r4
+  1A00000400000005 li rd=4 imm=5; dead r0 r4
+  3000000000000010 br imm=16; dead r0
+  1A00000400000006 li rd=4 imm=6; dead r0 r4
+  0130000000040003 add64 ra=4 rb=3; dead r0
+  3500000000FE0000 jr ra=254
+the same outside a function: 1 copied, 0 dropped
+  0130000300010002 add64 rd=3 ra=1 rb=2
+  1830000400030000 zext64 rd=4 ra=3
+  3100000100000018 bnz ra=1 imm=24
+  1A00000400000005 li rd=4 imm=5
+  3000000000000010 br imm=16
+  1A00000400000006 li rd=4 imm=6
+  0130000000040003 add64 ra=4 rb=3
+  3500000000FE0000 jr ra=254
+a copy a loop writes again: 0 copied, 1 dropped
+  1A00000300000000 li rd=3; dead r3 r5
+  0130000300030001 add64 rd=3 ra=3 rb=1; dead r5
+  1830000500030000 zext64 rd=5 ra=3 (emptied); dead r5
+  31000002FFFFFFF0 bnz ra=2 imm=4294967280; dead r5
+  1A00000500000000 li rd=5; dead r5
+  3500000000FE0000 jr ra=254
+a copy before a call: 1 copied, 0 dropped
+  0130000300010002 add64 rd=3 ra=1 rb=2; dead r3 r4
+  1830000400030000 zext64 rd=4 ra=3; dead r4
+  3300000000000018 call imm=24
+  1A00000400000000 li rd=4; dead r4
+  3500000000FE0000 jr ra=254
+  3500000000FE0000 jr ra=254
+a compare only its branch reads: 0 copied, 0 dropped
+  1230000300010002 ltu64 rd=3 ra=1 rb=2; dead r3
+  3100000300000018 bnz ra=3 imm=24
+  1A00000300000000 li rd=3; dead r3
+  3500000000FE0000 jr ra=254
+  1A00000300000001 li rd=3 imm=1; dead r3
+  3500000000FE0000 jr ra=254
+[exit 0]

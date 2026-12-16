@@ -42,6 +42,8 @@
                                         ; or the data holds its address (aot-mark-taken), bit 2 where a function
                                         ; of the symbol table starts (its frame: aot-frame-begin), bit 3 a word
                                         ; aotopt emptied
+(defconstant +aot-live+ #xB8000000)     ; the live-in registers of each code word of one function (aot-live-fn),
+                                        ; 32 bytes a word: past the marks of the most code words an image holds
 (defconstant +aot-out+ #xC0000000)      ; the object, up to the top of the 4 GiB
 (defconstant +aot-top+ #x100000000)
 (defconstant +aot-uses+ #x2000)         ; a function's register counts, 256 of 32 bits (aot-frame-begin)
@@ -574,8 +576,8 @@
 ;;; at the version it left, is that value); equal terms share a class (CSE). Then:
 ;;;   - an operand reads the first register that held its class, while that one still does (copy propagation);
 ;;;   - an instruction whose class a register already holds becomes a copy from it;
-;;;   - a write that no kept instruction reads before the register is written again is dropped, every register
-;;;     being live at the segment's end (the words after it, and a block that starts there, see them all).
+;;;   - a write that no kept instruction reads before the register is written again is dropped, a register being
+;;;     live at the segment's end where its function's liveness says so (E3, below), every one outside a function.
 ;;; The words are rewritten where cbcaot reads them (+aot-load+; the object's copy of the image, which the
 ;;; runtime runs and interprets, was written before); a dropped one is emptied (+aot-mark+ bit 3) and its
 ;;; block writes nothing for it (rec-aot-own). Without axioms the store only shares equal terms: proved
@@ -877,6 +879,249 @@
 
 (define-aot-vn)
 
+;;; ---- a function's liveness, from the description (E3) ----------------------------------------------------
+;;; Liz's E3 on #214 (#963, #965): which registers a function of the symbol table reads before it writes them
+;;; again, word by word, so that aotopt drops a write no path of the function reads, not only one its segment
+;;; overwrites (a copy whose register both arms of a branch write first, a 0 or 1 that only the branch after
+;;; it reads). Each instruction is read from its description, as aotopt's are (GUEST-WRITES, the state's
+;;; readers pure): the registers it reads (its register fields and the fixed numbers it names, in a value, an
+;;; address, a condition, the next pc), those it writes, and where it goes on: the next word; its pc-relative
+;;; target alone (br); one of them (bnz, bz); or out of what the analysis sees, where every register is live:
+;;; a call (a jump that writes a register too, the link), a jump through a register, an effect (sys and hcall
+;;; declare they read every register), a raise, a word of no instruction, a target outside the function. A
+;;; word's live-in is (its live-out but what it writes) and what it reads, its live-out its successors'
+;;; live-ins, worked out backward over the function until none changes. A block entered from outside (a
+;;; return, the runtime, a thunk) changes nothing here: a word's live-in holds for every path to it.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun aot-lv-number (r)
+    "the register number R names, a number or a constant's name (+REG-LR+), or nil"
+    (cond ((integerp r) r)
+          ((and (symbolp r) r (not (keywordp r)) (constantp r) (integerp (symbol-value r))) (symbol-value r))
+          (t nil)))
+
+  (defun aot-lv-regs (x fields)
+    "the registers X reads -> (values FIELDS NUMBERS ODD): the register fields of FIELDS, the fixed numbers, and
+     true where it reads one it cannot name or a value the symexec does not know"
+    (let ((fs nil) (ns nil) (odd nil))
+      (labels ((walk (y)
+                 (cond ((eq y :unknown) (setq odd t))
+                       ((atom y) nil)
+                       ((eq (car y) 'quote) nil)
+                       ((eq (car y) :reg)
+                        (cond ((/= (length y) 2) (setq odd t))
+                              ((member (second y) fields) (pushnew (second y) fs))
+                              ((aot-lv-number (second y)) (pushnew (aot-lv-number (second y)) ns))
+                              (t (setq odd t))))
+                       (t (mapc #'walk (cdr y))))))
+        (walk x))
+      (values fs ns odd)))
+
+  (defun aot-lv-target-form (x pc fields)
+    "X, a next pc, as a pc-relative target: true when it reads the pc place PC and fields, and no register"
+    (and (consp x) (not (equal x pc))
+         (multiple-value-bind (fs ns odd) (aot-lv-regs x fields) (not (or fs ns odd)))
+         (labels ((has (y) (or (equal y pc) (and (consp y) (some #'has (cdr y)))))) (has x))))
+
+  (defun aot-lv-reading (insn)
+    "INSN as the liveness reads it (the section's header): (FLOW TARGET READS NREADS WRITES NWRITES WHY), FLOW
+     :next :jump :branch or :exit (WHY then says why), TARGET the jump's next pc (an expression of the pc place
+     and the fields), READS and WRITES register fields, NREADS and NWRITES fixed register numbers"
+    (let* ((isa (insn-isa insn)) (fields (aot-vn-fields insn))
+           (ctrl (find-control isa nil)) (pc (getf ctrl :pc)) (npc-place (list :place (getf ctrl :npc)))
+           (readers (isel::guest-readers isa))
+           (w (let ((isel::*pure-fns* readers))
+                (ignore-errors (isel::guest-writes insn (isel::guest-assumptions insn)))))
+           (npc (find npc-place w :key #'car :test #'equal))
+           (reads nil) (nreads nil) (writes nil) (nwrites nil) (why nil))
+      (flet ((exit (text) (unless why (setq why text)))
+             (reads-of (x) (multiple-value-bind (fs ns odd) (aot-lv-regs x fields)
+                             (setq reads (union reads fs) nreads (union nreads ns))
+                             odd)))
+        (when (assoc :unsupported w) (exit "its body is not read"))
+        (dolist (p w)
+          (let ((key (car p)) (v (cdr p)))
+            (cond ((eq p npc) (reads-of v))
+                  ((and (consp key) (eq (car key) :reg) (= (length key) 2))
+                   (cond ((member (second key) fields) (pushnew (second key) writes))
+                         ((aot-lv-number (second key)) (pushnew (aot-lv-number (second key)) nwrites))
+                         (t (exit "it writes a register no field names")))
+                   (when (reads-of v) (exit "it reads a value not known")))
+                  ((and (consp key) (eq (car key) :effect) (aot-vn-named-p (second key) "MEM-WRITE"))
+                   (when (reads-of v) (exit "it reads a value not known")))
+                  ((and (consp key) (eq (car key) :effect) (aot-vn-named-p (second key) "RAISE")) (exit "it raises"))
+                  ((and (consp key) (eq (car key) :effect) (member (second key) readers)) nil)
+                  ((and (consp key) (eq (car key) :effect)) (exit (format nil "it calls ~(~A~)" (second key))))
+                  (t (exit "it writes state other than registers and memory")))))
+        (let* ((v (cdr npc))
+               (flow (cond (why :exit)
+                           ((null npc) :next)
+                           ((or writes nwrites) (exit "it jumps and writes a register (a call)") :exit)
+                           ((aot-lv-target-form v pc fields) :jump)
+                           ((and (consp v) (eq (car v) 'if) (= (length v) 4) (equal (fourth v) (getf ctrl :npc))
+                                 (aot-lv-target-form (third v) pc fields))
+                            (if (reads-of (second v)) (progn (exit "it reads a value not known") :exit) :branch))
+                           (t (exit "it jumps to a register's value or a place not known") :exit))))
+          (list flow (case flow (:jump v) (:branch (third v)))
+                (remove-if-not (lambda (f) (member f reads)) fields) (sort (copy-list nreads) #'<)
+                (remove-if-not (lambda (f) (member f writes)) fields) (sort (copy-list nwrites) #'<) why)))))
+
+  (defvar *aot-lv-table* nil "AOT-LV-TABLE's answer, once made")
+
+  (defun aot-lv-table ()
+    "each instruction of *AOT-VN-ISA* with its liveness reading: ((insn . reading) ...), its number K its place + 1"
+    (or *aot-lv-table*
+        (setq *aot-lv-table*
+              (mapcar (lambda (i)
+                        (let ((r (aot-lv-reading i)))
+                          (aot-vn-check-fields i (append (third r) (fifth r)))
+                          (cons i r)))
+                      (isa-insn-list *aot-vn-isa*)))))
+
+  (defun aot-lv-describe ()
+    "the liveness's view of each instruction (the section's header), a line each"
+    (flet ((nm (x) (string-downcase (symbol-name x))))
+      (dolist (e (aot-lv-table))
+        (destructuring-bind (flow target reads nreads writes nwrites why) (cdr e)
+          (declare (ignore target))
+          (format t "~A: ~(~A~)~@[ (~A)~]; reads~:[ nothing~;~:*~{ ~A~}~]; writes~:[ nothing~;~:*~{ ~A~}~]~%"
+                  (nm (insn-name (car e))) flow why
+                  (append (mapcar #'nm reads) (mapcar (lambda (n) (format nil "r~D" n)) nreads))
+                  (append (mapcar #'nm writes) (mapcar (lambda (n) (format nil "r~D" n)) nwrites))))))))
+
+;; the liveness's view of a word (AOT-LV-TABLE), as functions of its number K (AOT-LV-INSN's: 0 a word of no
+;; instruction, else its instruction's place + 1), PC its address, W the word
+(defmacro define-aot-lv ()
+  (let ((tab (aot-lv-table)) (pc-place (getf (find-control *aot-vn-isa* nil) :pc)))
+    (labels ((field (i name) (find name (insn-fields i) :key #'first))
+             (get (i name) (let ((f (field i name))) `(ldb (byte ,(third f) ,(second f)) w)))
+             (by-k (fn)
+               `(case k ,@(loop for e in tab for k from 1 for v = (funcall fn e) unless (eql v 0) collect `(,k ,v))
+                  (t 0)))
+             (bits (i fs ns)
+               `(progn ,@(mapcar (lambda (f) `(aot-lv-bit ,(get i f))) fs)
+                       ,@(mapcar (lambda (n) `(aot-lv-bit ,n)) ns))))
+      `(progn
+         (defun aot-lv-insn (insn)
+           "the liveness's number of the instruction word INSN (the comment above): 0 a word of no instruction"
+           (declare (type u64 insn))
+           ,(core::decode-tree (isa-insn-list *aot-vn-isa*) 0
+                               (lambda (i) (1+ (position i tab :key #'car)))
+                               0))
+         (defun aot-lv-flow (k) "0 on to the next word, 1 to its target, 2 to either, 3 out (every register live)"
+           (declare (type u32 k))
+           ,(by-k (lambda (e) (ecase (second e) (:next 0) (:jump 1) (:branch 2) (:exit 3)))))
+         (defun aot-lv-target (k pc w) "where a jump of word W at PC goes" (declare (type u32 k) (type u64 pc w))
+           ,(by-k (lambda (e) (if (third e)
+                                  `(wrap 64 ,(sublis (cons (cons pc-place 'pc)
+                                                           (mapcar (lambda (f) (cons (first f) (get (car e) (first f))))
+                                                                   (insn-fields (car e))))
+                                                     (third e) :test #'equal))
+                                  0))))
+         (defun aot-lv-uses (k w) "the registers word W reads, into *aot-lv-bits* (cleared first)"
+           (declare (type u32 k) (type u64 w))
+           (dotimes (j 4) (setf (aref *aot-lv-bits* j) 0))
+           (case k ,@(loop for e in tab for k from 1
+                           when (or (fourth e) (fifth e)) collect `(,k ,(bits (car e) (fourth e) (fifth e)))))
+           nil)
+         (defun aot-lv-defs (k w) "the registers word W writes, into *aot-lv-bits* (cleared first)"
+           (declare (type u32 k) (type u64 w))
+           (dotimes (j 4) (setf (aref *aot-lv-bits* j) 0))
+           (case k ,@(loop for e in tab for k from 1
+                           when (or (sixth e) (seventh e)) collect `(,k ,(bits (car e) (sixth e) (seventh e)))))
+           nil)))))
+
+(declaim (type (simple-array u64 (4)) *aot-lv-bits* *aot-lv-out*))
+(defparameter *aot-lv-bits* (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0)
+  "a set of registers, a bit each: a word's reads or writes (aot-lv-uses, aot-lv-defs)")
+(defparameter *aot-lv-out* (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0)
+  "the live-out of the word being read")
+
+(defun aot-lv-bit (r)
+  "register R into *aot-lv-bits*"
+  (declare (type u64 r))
+  (let ((k (ash (logand r 255) -6)))
+    (declare (type u32 k))
+    (setf (aref *aot-lv-bits* k) (logior (aref *aot-lv-bits* k) (ash 1 (logand r 63)))))
+  nil)
+
+(define-aot-lv)
+
+(defconstant +aot-live-max+ #x400000 "the most words of a function its liveness holds: (+aot-out+ - +aot-live+) / 32")
+(declaim (type u64 *aot-live-lo* *aot-live-hi*))
+(defparameter *aot-live-lo* 0 "the code words whose live-ins +aot-live+ holds: from this one")
+(defparameter *aot-live-hi* 0 "to this one, past the last; 0 none")
+
+(defun aot-live-in (i k)
+  "the K-th 64 registers of code word I's live-in"
+  (declare (type u64 i) (type u32 k))
+  (aot-word (+ +aot-live+ (* 32 (- i *aot-live-lo*)) (* 8 k))))
+
+(defun aot-live-or (i)
+  "code word I's live-in into *aot-lv-out*: every register where I is outside the function"
+  (declare (type u64 i))
+  (dotimes (k 4)
+    (setf (aref *aot-lv-out* k)
+          (if (and (>= i *aot-live-lo*) (< i *aot-live-hi*))
+              (logior (aref *aot-lv-out* k) (aot-live-in i k))
+              (ldb (byte 64 0) -1))))
+  nil)
+
+(defun aot-live-fn (lo hi)
+  "the live-in registers of each code word from LO to HI, a function's (the comment above), worked out backward
+   until none changes"
+  (declare (type u64 lo hi))
+  (setq *aot-live-lo* lo *aot-live-hi* 0)
+  (when (> (- hi lo) +aot-live-max+)
+    (host-write-string "cbcaot: the function at ") (host-write-hex (+ *aot-base* (* 8 lo)) 8)
+    (host-write-string " has ") (host-write-udec (- hi lo))
+    (host-write-string " words, past the ") (host-write-udec +aot-live-max+)
+    (host-write-string " its liveness holds: aotopt takes every register live at its segments' ends")
+    (host-newline)
+    (return-from aot-live-fn nil))
+  (dotimes (q (* 4 (- hi lo))) (aot-put-word (+ +aot-live+ (* 8 q)) 0))
+  ;; the words of the function are its own while it is worked out: a successor outside it is every register
+  (setq *aot-live-hi* hi)
+  (let ((changed 1))
+    (declare (type u8 changed))
+    (loop while (= changed 1)
+          do (setq changed 0)
+             (dotimes (q (- hi lo))
+               (let* ((i (- hi 1 q)) (pc (+ *aot-base* (* 8 i))) (w (aot-word (+ +aot-load+ (* 8 i))))
+                      (k (aot-lv-insn w)) (flow (if (= k 0) 3 (aot-lv-flow k))))
+                 (declare (type u64 i pc w) (type u32 k flow))
+                 (dotimes (j 4) (setf (aref *aot-lv-out* j) 0))
+                 (when (or (= flow 0) (= flow 2))
+                   (aot-live-or (+ i 1)))
+                 (when (or (= flow 1) (= flow 2))
+                   (let ((to (aot-lv-target k pc w)))
+                     (declare (type u64 to))
+                     (if (aot-code-p to)
+                         (aot-live-or (floor (- to *aot-base*) 8))
+                         (dotimes (j 4) (setf (aref *aot-lv-out* j) (ldb (byte 64 0) -1))))))
+                 ;; live-in: the live-out but what it writes, and what it reads; out of the analysis, every register
+                 ;; (a call declares it reads them all, and writes some after: none is dropped before it)
+                 (aot-lv-defs k w)
+                 (dotimes (j 4) (setf (aref *aot-lv-out* j) (logandc2 (aref *aot-lv-out* j) (aref *aot-lv-bits* j))))
+                 (aot-lv-uses k w)
+                 (when (= flow 3)
+                   (dotimes (j 4) (setf (aref *aot-lv-bits* j) (ldb (byte 64 0) -1))))
+                 (dotimes (j 4)
+                   (let ((v (logior (aref *aot-lv-out* j) (aref *aot-lv-bits* j))) (at (+ +aot-live+ (* 32 (- i lo)) (* 8 j))))
+                     (declare (type u64 v at))
+                     (when (/= v (aot-word at))
+                       (aot-put-word at v)
+                       (setq changed 1))))))))
+  nil)
+
+(defun aot-fn-end (i)
+  "past the last word of the function whose first word is code word I: the next function's first word"
+  (declare (type u64 i))
+  (let ((j (+ i 1)))
+    (declare (type u64 j))
+    (loop while (and (< j *aot-ncode*) (= (logand (mem-read 8 (+ +aot-mark+ j)) 4) 0)) do (setq j (+ j 1)))
+    j))
+
 (defconstant +aot-opt-max+ 64 "a segment's most words: a block's (block.lisp, +rec-max-insns+)")
 (declaim (type (simple-array u32 (256)) *aot-opt-reg*)
          (type (simple-array u16 (16384)) *aot-opt-holder*)
@@ -1052,8 +1297,13 @@
                     (when (= (aref *aot-opt-holder* c) 256) (setf (aref *aot-opt-holder* c) d))))))))))
   (when (= *aot-opt-failed* 1)
     (return-from aot-opt-segment nil))
-  ;; backward: every register live at the end; a write no kept word reads before the next one is dropped
-  (dotimes (k 4) (setf (aref *aot-opt-live* k) (ldb (byte 64 0) -1)))
+  ;; backward: the registers live past the segment (its function's liveness; every one outside a function); a
+  ;; write no kept word reads before the next one is dropped
+  (let ((e (+ lo n)))
+    (declare (type u64 e))
+    (dotimes (k 4)
+      (setf (aref *aot-opt-live* k)
+            (if (and (>= e *aot-live-lo*) (< e *aot-live-hi*)) (aot-live-in e k) (ldb (byte 64 0) -1)))))
   (dotimes (q0 n)
     (let* ((q (- n 1 q0)) (at (+ +aot-load+ (* 8 (+ lo q)))) (w (aot-word at)) (k (aref *aot-opt-ins* q))
            (ns (aot-vn-nsrc k)) (kind (aref *aot-opt-kind* q)) (d (aref *aot-opt-dst* q)))
@@ -1076,7 +1326,9 @@
 
 (defun aot-opt-all ()
   "every segment of the code simplified (the comment above): a segment runs from a word to the next place a
-   block may start (+aot-mark+ bit 0) or an instruction it does not model, which ends it"
+   block may start (+aot-mark+ bit 0) or an instruction it does not model, which ends it; each function's
+   liveness worked out at its first word (+aot-mark+ bit 2)"
+  (setq *aot-live-lo* 0 *aot-live-hi* 0)
   (let ((lo 0) (n 0))
     (declare (type u32 lo n))
     (dotimes (i *aot-ncode*)
@@ -1085,6 +1337,8 @@
         (when (and (> n 0) (or (/= (logand m 1) 0) (= k 0) (>= n +aot-opt-max+)))
           (when (> n 1) (aot-opt-segment lo n))
           (setq n 0))
+        (when (/= (logand m 4) 0)
+          (aot-live-fn i (aot-fn-end i)))
         (if (/= k 0)
             (progn (when (= n 0) (setq lo i)) (setq n (+ n 1)))
             (setq n 0))))
@@ -1116,9 +1370,8 @@
    word, and its plan: each of its registers counted by the fields its instructions read and write (xcc's
    shapes, tools/xcc/lower.c), the most used to the alias registers"
   (declare (type u32 i))
-  (let ((j (+ i 1)))
-    (declare (type u32 j))
-    (loop while (and (< j *aot-ncode*) (= (logand (mem-read 8 (+ +aot-mark+ j)) 4) 0)) do (setq j (+ j 1)))
+  (let ((j (aot-fn-end i)))
+    (declare (type u64 j))
     (setq *aot-fn-lo* (+ *aot-base* (* 8 i)) *aot-fn-hi* (+ *aot-base* (* 8 j)) *aot-fn-k* 0 *rec-aot-frame* 1)
     (dotimes (r 256) (mem-write 32 (+ +aot-uses+ (* 4 r)) 0))
     (dotimes (q (- j i))
