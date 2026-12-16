@@ -79,9 +79,9 @@
 ;;;; transpile time are 1024 bits); more than 16 paths or 256 steps.
 ;;;;
 ;;;; The loop. A branch back to an earlier word H, from the word B, with no
-;;;; other branch in H .. B but exits (a conditional branch before B, with no
-;;;; delay slot, to a word after the loop: memcmp's b.ne), is a loop; the
-;;;; meaning declares it:
+;;;; other branch in H .. B but exits (a conditional branch before B to a word
+;;;; after the loop: memcmp's b.ne; one with a delay slot leaves after it, the
+;;;; slot run on both sides, before B too), is a loop; the meaning declares it:
 ;;;;
 ;;;;   :loop (:pass K :at ((REG E) ...) :stores ((BITS A V) ...) :exit X [:passes N] [:measure M])
 ;;;;
@@ -662,14 +662,14 @@
         (values (fn-target nnext pc bytes (+ pc bytes bytes)) t)
         (values (fn-target next pc bytes) nil)))
 
-  (defun fn-loop-exit (c pc bytes last-pc)
+  (defun fn-loop-exit (c pc bytes last-pc &optional (fall (+ pc bytes)))
     "the control C of a word at PC inside a loop whose last word is at LAST-PC, as an exit from it: a conditional
-     branch to after the loop that otherwise goes on in order -> (values test target), the test under which it
-     leaves; nil for another control"
+     branch to after the loop that otherwise goes on in order at FALL (the word after its delay slot, where it
+     has one) -> (values test target), the test under which it leaves; nil for another control"
     (when (eq (first c) :cond)
       (destructuring-bind (test taken not-taken) (cdr c)
-        (cond ((and (= not-taken (+ pc bytes)) (> taken last-pc)) (values test taken))
-              ((and (= taken (+ pc bytes)) (> not-taken last-pc)) (values (list 'not test) not-taken))))))
+        (cond ((and (= not-taken fall) (> taken last-pc)) (values test taken))
+              ((and (= taken fall) (> not-taken last-pc)) (values (list 'not test) not-taken))))))
 
   (defun fn-link-place (isa abi-name)
     "the place of ABI-NAME's link register in the state view: (:reg n) for a general register, (:rf F) for a
@@ -717,15 +717,18 @@
           (return-from fn-loop-of (values nil nil nil (format nil "the loop's branch back at ~X has no delay slot word"
                                                              (+ org (* bytes (cdr back)))))))
         ;; the loop's words run straight: no other branch in them, nor in the branch back's delay slot, but an
-        ;; exit (FN-LOOP-EXIT) before the branch back, with no delay slot, to a word after the loop
+        ;; exit (FN-LOOP-EXIT) before the branch back to a word after the loop, its delay slot (MIPS) before the
+        ;; branch back too
         (loop with last-pc = (+ org (* bytes (+ (cdr back) (if delayed 1 0))))
               for k from (car back) to (+ (cdr back) (if delayed 1 0)) for pc = (+ org (* k bytes))
               unless (= k (cdr back))
                 do (multiple-value-bind (r o st next why nnext) (fn-step isa (nth k words) pc nil nil nil :decode decode)
                      (declare (ignore r o st why))
                      (unless (or (eq (first (fn-control-of next nnext pc bytes)) :fall)
-                                 (and (null nnext) (< k (cdr back))
-                                      (multiple-value-bind (test to) (fn-loop-exit (fn-control-of next nil pc bytes) pc bytes last-pc)
+                                 (and (< (+ k (if nnext 1 0)) (cdr back))
+                                      (multiple-value-bind (test to)
+                                          (fn-loop-exit (fn-control-of next nnext pc bytes) pc bytes last-pc
+                                                        (+ pc (* bytes (if nnext 2 1))))
                                         (and test (< to (+ org (* bytes n))) (zerop (mod (- to org) bytes))))))
                        (return-from fn-loop-of
                          (values nil nil nil (format nil "a branch at ~X inside the loop of ~X to ~X: not yet"
@@ -799,7 +802,7 @@
                    ;; continue test false where an exit (FN-LOOP-EXIT) leaves, each exit (test target regs others
                    ;; negs) at its word, NEGS the tests of the exits before it, false there, as they are for the
                    ;; words after them (their traps under them too)
-                   (let ((st nil) (cont nil) (pl nil) (pb nil) (tr nil) (exits nil) (negs nil)
+                   (let ((st nil) (cont nil) (pl nil) (pb nil) (tr nil) (exits nil) (negs nil) (pend nil)
                          (last (+ back (if delayed 1 0))) (hpc (+ org (* bytes head))))
                      (loop for k from head to last
                            do (multiple-value-bind (r o s next nnext load traps) (exec k regs others (append stores st) pl
@@ -809,17 +812,27 @@
                                                         (mapcar (lambda (tp) (list (first tp) (cons 'and (append negs (list (second tp))))))
                                                                 traps)
                                                         traps)))
-                                (cond ((and (< k back) (not nnext))
+                                ;; an exit with a delay slot leaves after its slot, which runs on both sides
+                                (when pend
+                                  (when pl
+                                    (return-from fn-walk
+                                      (values nil (format nil "a load in flight at the loop's exit after ~X: not yet"
+                                                          (+ org (* k bytes))))))
+                                  (push (list (first pend) (second pend) regs others negs) exits)
+                                  (setq negs (append negs (list (list 'not (first pend)))) pend nil))
+                                (cond ((< k back)
                                        (multiple-value-bind (test to)
-                                           (fn-loop-exit (fn-control-of next nil (+ org (* k bytes)) bytes) (+ org (* k bytes)) bytes
-                                                         (+ org (* bytes last)))
-                                         (when test
-                                           (when pl
-                                             (return-from fn-walk
-                                               (values nil (format nil "a load in flight at the loop's exit at ~X: not yet"
-                                                                   (+ org (* k bytes))))))
-                                           (push (list test to regs others negs) exits)
-                                           (setq negs (append negs (list (list 'not test)))))))
+                                           (fn-loop-exit (fn-control-of next nnext (+ org (* k bytes)) bytes) (+ org (* k bytes)) bytes
+                                                         (+ org (* bytes last)) (+ org (* bytes (+ k (if nnext 2 1)))))
+                                         (cond ((null test))
+                                               (nnext (setq pend (list test to)))
+                                               (t
+                                                (when pl
+                                                  (return-from fn-walk
+                                                    (values nil (format nil "a load in flight at the loop's exit at ~X: not yet"
+                                                                        (+ org (* k bytes))))))
+                                                (push (list test to regs others negs) exits)
+                                                (setq negs (append negs (list (list 'not test))))))))
                                       ((= k back)
                                        (let ((c (fn-control-of next nnext (+ org (* k bytes)) bytes)))
                                          (unless (eq (first c) :cond)

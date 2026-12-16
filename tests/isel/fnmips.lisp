@@ -10,7 +10,9 @@
 ;;;; Proved: an add in jr's delay slot; an add before jr; a load of an aligned word (:assume); what the load
 ;;;; delay does (the addu after a lw reads the old t0); a beq whose slot runs on both paths; a string's length,
 ;;;; its loop with a load delay and a delay slot each pass; a byte fill of n passes exactly (:passes, its rows
-;;;; in the ABI's 32 bits), the pointer's step in the branch back's delay slot. Refuted: the load without :assume (an unaligned
+;;;; in the ABI's 32 bits), the pointer's step in the branch back's delay slot; a byte compare whose exit (bne
+;;;; out of the loop) has a delay slot, run on both sides, and which ends (:measure), its difference declared
+;;;; the other way refuted. Refuted: the load without :assume (an unaligned
 ;;;; pointer raises), and the load delay declared as if the value were there at once. Refused: a write to the
 ;;;; loaded register in its delay slot, a load still in flight at the return, a jump in a delay slot
 ;;;; (undefined on MIPS), the R5900's branch-likely (its slot runs only when it is taken: the description's
@@ -64,6 +66,18 @@
       :loop (:pass k :at (("R4" (wrap 32 (+ a k))) ("R6" (wrap 32 (- n k))))
              :stores ((8 (wrap 32 (+ a k)) (wrap 8 v)))
              :exit (= (wrap 32 (- n k 1)) 0) :passes n)))
+    ;; memcmp: its exit (bne out of the loop) has a delay slot, which runs on both sides (the difference, kept
+    ;; where the exit is taken); n - 1 - k its measure
+    ,@(let ((words '(#x10c0000a #x00001025 #x90880000 #x90a90000 #x24840001 #x24a50001 #x15090006 #x01091023
+                     #x24c6ffff #x14c0fff8 #x00000000 #x03e00008 #x00001025 #x03e00008 #x00000000))
+            (ak '(mem-read 8 (wrap 32 (+ a k)))) (bk '(mem-read 8 (wrap 32 (+ b k)))))
+        (flet ((m (result)
+                 `(:args (a b n) :results ((if (= n 0) 0 (if (= ,ak ,bk) 0 ,result)))
+                   :loop (:pass k :at (("R4" (wrap 32 (+ a k))) ("R5" (wrap 32 (+ b k))) ("R6" (wrap 32 (- n k))))
+                          :exit (or (/= ,ak ,bk) (= (wrap 32 (- n k 1)) 0)) :measure (- n k 1)))))
+          `((:r3k "memcmp: beqz $a2, 3f; move $v0, $zero; 1: lbu $t0, 0($a0); lbu $t1, 0($a1); addiu $a0, $a0, 1; addiu $a1, $a1, 1; bne $t0, $t1, 2f; subu $v0, $t0, $t1; addiu $a2, $a2, -1; bnez $a2, 1b; nop; 3: jr $ra; move $v0, $zero; 2: jr $ra; nop"
+             ,words ,(m `(wrap 32 (- ,ak ,bk))))
+            (:r3k "memcmp, the difference declared the other way" ,words ,(m `(wrap 32 (- ,bk ,ak)))))))
     (:r3k "slotjump: jr $ra; jr $a0 (a jump in the delay slot)" (#x03e00008 #x00800008)
      (:args (a) :results (0)))
     (:ee "R5900 branch-likely: beqzl $a0, 1f; addiu $v0, $a0, 1; move $v0, $zero; 1: jr $ra; nop (llvm-mc -mcpu=mips3)"
