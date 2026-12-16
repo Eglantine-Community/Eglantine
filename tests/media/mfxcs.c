@@ -1,12 +1,15 @@
 /* mfxcs.c - the i915 MFX back end's command streams alone: no GPU, no FFmpeg. The back end runs with its buffers
  * in host memory at the addresses a device would have (medmfx_record); each picture's batch, already passed by
  * the back end's batch check, is written one command a line (its name from the check's table, its dwords) and
- * held to a golden file. A golden file is no proof of the decode (media_mfx is, on the GPU): it shows each change
- * to the commands in a review. Each submit's buffer list is held to its batch: every address the batch holds in a
- * listed buffer, and every listed buffer but the batch named by one of them (the picture's own buffers and its
- * references', no picture's that only waits to be given); the stream then holds more buffers than a submit lists.
+ * held to a golden file. A golden file is no proof of the decode (media_mfx and media_mfx_jpeg are, on the GPU):
+ * it shows each change to the commands in a review. Each submit's buffer list is held to its batch: every address
+ * the batch holds in a listed buffer, and every listed buffer but the batch named by one of them (the picture's
+ * own buffers and its references', no picture's that only waits to be given); an H.264 stream then holds more
+ * buffers than a submit lists. JPEG: every picture of tests/media/data/mfx/jpeg through the back end, the first
+ * ones' batches held to jpeg/cs.txt, and the pictures the engine cannot decode refused, each by its name.
  * SPDX-License-Identifier: GPL-3.0-or-later
- * Usage: media_mfxcs DATA-DIR [-w]   (tests/media/data/mfx; -w writes the golden file cs.txt again)
+ * Usage: media_mfxcs DATA-DIR [-w]   (tests/media/data/mfx; -w writes the golden files cs.txt and jpeg/cs.txt
+ * again)
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -24,12 +27,24 @@ uint8_t **CTIL_N(fmem_soft);
 #endif
 
 int CTIL_N(medmfx_fail)(void);
+const char *CTIL_N(medmfx_why)(void);
 void CTIL_N(medmfx_record)(void (*record)(const uint32_t *batch, uint32_t dwords, const uint64_t *va,
 					 const uint64_t *size, uint32_t n, uint32_t held));
 
 /* the streams and their first pictures: B pictures with weights and spatial direct (CABAC), and scaling
  * matrices */
 static const struct { const char *name; int pictures; } streams[] = {{"b_cabac.h264", 5}, {"cqm.h264", 2}};
+
+/* the JPEG pictures, the first JPEG_WRITTEN of them written to the golden file, and what a refusal names */
+static const struct { const char *name, *refused; } jpegs[] = {
+	{"y420.jpg", NULL}, {"grey.jpg", NULL}, {"restart.jpg", NULL}, {"scans.jpg", NULL}, {"y422h4y.jpg", NULL},
+	{"y422.jpg", NULL}, {"y444.jpg", NULL}, {"y411.jpg", NULL}, {"y440.jpg", NULL}, {"y422v4y.jpg", NULL},
+	{"restart_grey.jpg", NULL}, {"optimize.jpg", NULL}, {"q100.jpg", NULL}, {"swapped.jpg", NULL},
+	{"hd720.jpg", NULL}, {"progressive.jpg", "SOF2 (progressive DCT, Huffman)"},
+	{"arithmetic.jpg", "SOF9 (extended sequential DCT, arithmetic)"}, {"p12.jpg", "samples of 12 bits"},
+	{"partial.jpg", "all interleaved or all of one component"},
+};
+enum { JPEG_WRITTEN = 5 };
 
 static char *out;
 static size_t out_n, out_cap;
@@ -137,10 +152,90 @@ static void record(const uint32_t *p, uint32_t n, const uint64_t *va, const uint
 	}
 }
 
+/* the streams written (OUT) against golden file PATH, or written to it (WRITE) -> 0, or 1 */
+static int golden(const char *path, int write)
+{
+	size_t i, line = 1;
+	char *g;
+	long gn;
+	FILE *fp;
+	if (write) {
+		fp = fopen(path, "wb");
+		if (!fp || fwrite(out, 1, out_n, fp) != out_n)
+			return 1;
+		fclose(fp);
+		printf("wrote %s (%zu bytes)\n", path, out_n);
+		return 0;
+	}
+	fp = fopen(path, "rb");
+	if (!fp || fseek(fp, 0, SEEK_END) != 0 || (gn = ftell(fp)) < 0) {
+		printf("FAIL %s: no golden file\n", path);
+		return 1;
+	}
+	rewind(fp);
+	g = malloc((size_t)gn + 1);
+	if (!g || fread(g, 1, (size_t)gn, fp) != (size_t)gn)
+		return 1;
+	fclose(fp);
+	for (i = 0; i < out_n && i < (size_t)gn && out[i] == g[i]; i++)
+		line += out[i] == '\n';
+	free(g);
+	if (i != out_n || (size_t)gn != out_n) {
+		printf("FAIL: the command streams differ from %s at line %zu\n", path, line);
+		return 1;
+	}
+	printf("ok: the command streams as %s\n", path);
+	return 0;
+}
+
+/* each JPEG picture through the back end: a picture, or the refusal named -> failures */
+static int jpeg(const char *dir)
+{
+	char path[1024];
+	unsigned k;
+	int fails = 0;
+	for (k = 0; k < sizeof jpegs / sizeof *jpegs; k++) {
+		uint8_t *in;
+		long n;
+		int32_t r;
+		FILE *fp;
+		snprintf(path, sizeof path, "%s/jpeg/%s", dir, jpegs[k].name);
+		fp = fopen(path, "rb");
+		if (!fp || fseek(fp, 0, SEEK_END) != 0 || (n = ftell(fp)) <= 0) {
+			printf("FAIL %s: not read\n", path);
+			return fails + 1;
+		}
+		rewind(fp);
+		if (CTIL_N(mediab_open)(0, CTIL_MEDIA_JPEG, NULL, 0, 0, 0, 0) != 0 ||
+		    !(in = CTIL_N(mediab_room)(0, (uint32_t)n)) || fread(in, 1, (size_t)n, fp) != (size_t)n) {
+			printf("FAIL %s: open\n", path);
+			return fails + 1;
+		}
+		fclose(fp);
+		CTIL_N(media).codec[0] = CTIL_MEDIA_JPEG;
+		memset(in + n, 0, CTIL_MEDIA_PAD);
+		if (k < JPEG_WRITTEN)
+			put("picture %s\n", jpegs[k].name);
+		batches = 0;
+		limit = k < JPEG_WRITTEN;
+		r = CTIL_N(mediab_decode)(0, (uint32_t)n);
+		CTIL_N(mediab_close)(0);
+		if (jpegs[k].refused ? r != CTIL_MEDIA_INVALID || batches || !strstr(CTIL_N(medmfx_why)(), jpegs[k].refused)
+				     : r != 1 || batches != 1) {
+			printf("FAIL %s: answer %d, %d batches, refusal \"%s\" (medmfx.c:%d)\n", jpegs[k].name, r, batches,
+			       CTIL_N(medmfx_why)(), CTIL_N(medmfx_fail)());
+			fails++;
+		} else if (jpegs[k].refused)
+			printf("ok %s: refused (%s)\n", jpegs[k].name, CTIL_N(medmfx_why)());
+	}
+	return fails;
+}
+
 int main(int argc, char **argv)
 {
 	char path[1024];
 	unsigned k;
+	int write, fails;
 	FILE *fp;
 	if (argc < 2) {
 		fprintf(stderr, "usage: media_mfxcs DATA-DIR [-w]\n");
@@ -186,37 +281,17 @@ int main(int argc, char **argv)
 	}
 	printf("ok: %d submits each list their batch, its picture's own buffers and its references' (at most %u); %d "
 	       "of them fewer than the stream held (at most %u)\n", submits, list_most, lists_fewer, held_most);
+	write = argc > 2 && strcmp(argv[2], "-w") == 0;
 	snprintf(path, sizeof path, "%s/cs.txt", argv[1]);
-	if (argc > 2 && strcmp(argv[2], "-w") == 0) {
-		fp = fopen(path, "wb");
-		if (!fp || fwrite(out, 1, out_n, fp) != out_n)
-			return 1;
-		fclose(fp);
-		printf("wrote %s (%zu bytes)\n", path, out_n);
-		return 0;
+	fails = golden(path, write);
+	out_n = 0;
+	lists_bad = 0;
+	fails += jpeg(argv[1]);
+	if (lists_bad) {
+		printf("FAIL: %d JPEG submits list a buffer their batch does not name or miss one it does\n", lists_bad);
+		fails++;
 	}
-	{
-		size_t i, line = 1;
-		char *g;
-		long gn;
-		fp = fopen(path, "rb");
-		if (!fp || fseek(fp, 0, SEEK_END) != 0 || (gn = ftell(fp)) < 0) {
-			printf("FAIL %s: no golden file\n", path);
-			return 1;
-		}
-		rewind(fp);
-		g = malloc((size_t)gn + 1);
-		if (!g || fread(g, 1, (size_t)gn, fp) != (size_t)gn)
-			return 1;
-		fclose(fp);
-		for (i = 0; i < out_n && i < (size_t)gn && out[i] == g[i]; i++)
-			line += out[i] == '\n';
-		if (i != out_n || (size_t)gn != out_n) {
-			printf("FAIL: the command streams differ from %s at line %zu\n", path, line);
-			return 1;
-		}
-		printf("ok: %d streams' command streams as %s\n", (int)(sizeof streams / sizeof *streams), path);
-		free(g);
-	}
-	return 0;
+	snprintf(path, sizeof path, "%s/jpeg/cs.txt", argv[1]);
+	fails += golden(path, write);
+	return fails ? 1 : 0;
 }

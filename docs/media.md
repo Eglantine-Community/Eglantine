@@ -3,7 +3,7 @@
 The abstract media state (src/lib/media.lisp, tools/ctil/resolute/media) is what a run knows of the codecs the
 machines' firmware carried: streams by handle, their staged input, the last decode's output described as data,
 and the copies each path made. One back end decodes, chosen when the build is configured (`XSPE_MEDIA_HOST`):
-FFmpeg, or the Intel GPU's video engine by command streams of our own (H.264), the solver's own decoders later. The back end's calls are
+FFmpeg, or the Intel GPU's video engine by command streams of our own (H.264, JPEG), the solver's own decoders later. The back end's calls are
 priced as a command ISA (docs/hostisa.md), and each covered codec's bitstream is described as data
 (src/lib/mediafmt), from which a build derives what it needs. FFmpeg's decoders are the benchmark the derived ones
 are held to.
@@ -74,7 +74,7 @@ before it, so media.c calls `mediab_open`, `mediab_room`, `mediab_decode`, `medi
 |---|---|---|---|
 | `auto` | default: `ffmpeg` where it builds (native non-i386 unix with `sh` and `make`; without `nasm` on x86-64 builds without x86 asm), else `none` | — | all |
 | `ffmpeg` | FFmpeg 9.0.2's libavcodec decoders (mp3 fixed point, atrac3, atrac3p, atrac9, aac, mjpeg, h264, vp8, vp9 with `.patch/ffmpeg/0001-vp9-nvdec.patch`) and libswscale, built from cpmfile.json's release (cmake/ffmpeg.cmake) | media/medffm.c | unix, win32 (not a cross build, not an IA-32 host) |
-| `i915` | H.264 on the Intel GPU's video engine (MFX, gen 9: the UHD 630), command streams of our own, no library; every other codec answers HOST-MEDIA-UNBUILT ([The i915 MFX back end](#the-i915-mfx-back-end)) | media/medmfx.c | unix (FreeBSD, Linux: the i915 render node) |
+| `i915` | H.264 and JPEG on the Intel GPU's video engine (MFX, gen 9: the UHD 630, the HD 620), command streams of our own, no library; every other codec answers HOST-MEDIA-UNBUILT ([The i915 MFX back end](#the-i915-mfx-back-end)) | media/medmfx.c | unix (FreeBSD, Linux: the i915 render node) |
 | `none` | no decoder: every open answers HOST-MEDIA-UNBUILT, nothing of FFmpeg compiled or linked | media/media.c's own (the dos resolute has its own) | unix, dos |
 
 The default is `auto` (`ffmpeg` where it builds, else `none`). `XSPE_WITH_FFMPEG`, the name before, is a deprecated alias for
@@ -224,7 +224,7 @@ stream is cut: start codes, sync words with the length their header gives, JPEG'
 | File | Describes | From |
 |---|---|---|
 | h264.lisp | Annex B start codes; the NAL unit and its emulation prevention (00 00 03); the SPS with scaling lists, VUI and HRD; the PPS; the RBSP trailing bits; the cropped size derived; the slice header with its reference list modification, weight table and reference marking, to where the slice data starts | [H264] B.1.1, 7.3.1, 7.3.2.1.1, 7.3.2.1.1.1, 7.3.2.2, 7.3.2.11, 7.3.3, 7.3.3.1-7.3.3.3, E.1.1, E.1.2, 7.4.2.1.1, Table 6-1 |
-| jpeg.lisp | the markers (which stand alone, which begin a segment), SOFn, SOS, DQT, DHT, DRI, JFIF's APP0 | [T81] B.1.1.3-B.1.1.5, B.2.2-B.2.4, Table B.1; [JFIF] |
+| jpeg.lisp | the markers (which stand alone, which begin a segment, their names), where a scan's entropy-coded data ends (FF00h stuffing, RSTm inside it); SOFn, SOS, DQT and DHT with their tables kept (each table's destination, elements, code counts and values), DRI, JFIF's APP0; the zig-zag order | [T81] A.3.6, B.1.1.3-B.1.1.5, B.2.2-B.2.4, Table B.1; [JFIF] |
 | mpa.lisp | MPEG audio's frame header, its bitrate and rate tables, the frame's length and samples, layer III's side information (MPEG-1, MPEG-2 LSF, MPEG 2.5) | [MPA1] 2.4.1.3, 2.4.1.7, 2.4.2.3, 2.4.3.1; [MPA2] |
 | aac.lisp | the ADTS fixed and variable headers, the sampling frequency table, AudioSpecificConfig with GASpecificConfig | [AAC2] 6.2; [AAC4] 1.6.2.1, 1.6.3.4, 1.A.2.2, 4.4.1 |
 | atrac.lisp | ATRAC9's configuration word and its tables; ATRAC3's WAVE extradata and sound unit start; ATRAC3plus's channel units; OpenMG's EA3 header (.oma, .aa3: codec, rate, channels, frame size) | [FFMPEG] (no public specification) |
@@ -302,10 +302,10 @@ its streams need, a word read once) is what the "derived" column will measure.
 
 ## The i915 MFX back end
 
-`XSPE_MEDIA_HOST=i915` (tools/ctil/resolute/media/medmfx.c, `CTIL_MEDIA_I915`) decodes H.264 on the video
-engine of the build's i915 model (src/isa/i915, `XSPE_I915_MODEL`: cfl, the UHD 630, device 3E98) with command
-streams of its own: no VA-API, no codec library. Every other codec answers HOST-MEDIA-UNBUILT: no other back end
-is linked beside it.
+`XSPE_MEDIA_HOST=i915` (tools/ctil/resolute/media/medmfx.c, `CTIL_MEDIA_I915`) decodes H.264 and JPEG on the
+video engine of the build's i915 model (src/isa/i915, `XSPE_I915_MODEL`: cfl, the UHD 630, device 3E98; kbl, the
+HD 620, device 5921) with command streams of its own: no VA-API, no codec library. Every other codec answers
+HOST-MEDIA-UNBUILT: no other back end is linked beside it.
 
 What is derived, and from what:
 
@@ -314,6 +314,8 @@ What is derived, and from what:
 | the NAL units, SPS, PPS and slice header | the H.264 description (src/lib/mediafmt/h264.lisp: the reference list modifications, prediction weights, marking operations and scaling lists kept as arrays) | tools/isagen/mfmt.lisp -> gen/mfmt.h |
 | the commands, their fields and defaults, the batch check (each command allowed, its length, every address in a buffer of the stream: the buffers those addresses fall in are the submit's list), the kernel's structures and ioctls | the i915 description (genxml gen 9 in gen/cmds.lisp, kmd.lisp) | tools/isagen/mfx.lisp -> gen/mfxcmd.h |
 | which H.264 field each command field takes (`MFX_PIPE_MODE_SELECT`, `MFX_SURFACE_STATE`, `MFX_AVC_IMG_STATE`, `MFX_AVC_SLICE_STATE`, `MFD_AVC_BSD_OBJECT`) | src/isa/i915/mfx.lisp: `defmfx-map`, data | tools/isagen/mfx.lisp -> `mfxm_*` in gen/mfxcmd.h |
+| JPEG's markers, frame and scan headers, DQT, DHT, DRI, where a scan's data ends, the zig-zag order | the JPEG description (src/lib/mediafmt/jpeg.lisp) | tools/isagen/mfmt.lisp -> gen/mfmt.h |
+| the two JPEG commands genxml has wrong on gen 9 (`MFX_JPEG_HUFF_TABLE_STATE` 831 dwords long, `MFX_JPEG_PIC_STATE`'s decoder fields under the encoder's), the engine's MCU structures, and which JPEG field each command field takes (`MFX_PIPE_MODE_SELECT`, `MFX_SURFACE_STATE`, `MFX_JPEG_PIC_STATE`, `MFX_QM_STATE` with its zig-zag to raster order, `MFX_JPEG_HUFF_TABLE_STATE`, `MFD_JPEG_BSD_OBJECT`) | src/isa/i915/mfx.lisp: `defmfx-cmd` (the PRM's forms, [KBLPRM2A]), `*mfx-jpeg-mcus*` ([KBLPRM8]), `defmfx-map` | tools/isagen/mfx.lisp -> gen/mfxcmd.h |
 
 tools/isagen/mfxgen.cmake makes both headers at build time (never committed). Written in medmfx.c: H.264's
 decoding process that is no syntax ([H264] 8.2.1 picture order counts, 8.2.4 reference lists, 8.2.5 marking,
@@ -386,6 +388,41 @@ redundant pictures (skipped: the primary is decoded), gaps in `frame_num`, a siz
 give, avcC configuration (Annex B only). A stream ends with `host-media-flush` (`mediab_flush`), which gives the
 pictures still held (no machine's HLE calls it yet).
 
+**JPEG** ([T81] sequential DCT with Huffman coding, 8-bit samples: SOF0 and SOF1). A packet is one picture
+(an interchange or abbreviated datastream: DQT, DHT and DRI segments hold from packet to packet, a new image's
+SOI clears the restart interval), and its decode is synchronous: one batch, submitted, waited for (GEM_WAIT on the
+surface) and detiled within the call, which gives the picture (1); `host-media-flush` has nothing to drain. The
+batch: `MI_FLUSH_DW`, `MFX_PIPE_MODE_SELECT` (JPEG, VLD, the pre-deblocking output), `MFX_SURFACE_STATE` (IMC3:
+Y, Cb and Cr planes of one pitch, each from a row a multiple of 32; Y8 for grey), `MFX_PIPE_BUF_ADDR_STATE` (the
+surface only: JPEG needs no row store, [KBLPRM8] p. 123), `MFX_IND_OBJ_BASE_ADDR_STATE`, `MFX_JPEG_PIC_STATE`;
+then for each scan an `MFX_QM_STATE` a component, an `MFX_JPEG_HUFF_TABLE_STATE` an engine table it uses, its
+`MFD_JPEG_BSD_OBJECT`; `MI_FLUSH_DW`, `MI_BATCH_BUFFER_END`. The planes given are the JPEG's as coded (4:2:0,
+4:2:2, 4:4:4, 4:1:1, 4:4:0 or grey: the state's planar layouts), full range, BT.601, centred chroma.
+
+The facts held by media_mfx_jpeg on the HD 620:
+
+- Every MCU structure of [KBLPRM8]'s table decodes (YUV420, YUV422H_2Y, YUV444, YUV411, YUV422V_2Y, YUV422H_4Y,
+  YUV422V_4Y), grey, restart markers, Huffman tables of the picture's own, quality 100, partial MCUs right and
+  down, and a frame of a scan a component (its size in blocks then Y's own, [KBLPRM2A] p. 819).
+- `MFX_QM_STATE` takes a quantisation table in raster order; DQT gives it in zig-zag order. The other order
+  differs by up to 225 in a sample.
+- The engine's two Huffman tables are a component's (Y's; Cb's and Cr's), not a DHT destination's: a JPEG whose
+  Y uses tables 1 and whose chroma uses 0 (swapped.jpg) decodes. Cb and Cr in one scan with different tables are
+  refused.
+- `MFX_JPEG_HUFF_TABLE_STATE` is 53 dwords, as the PRM's table lays it out; genxml's 831 copies the PRM's header,
+  033Dh.
+- The samples are not libavcodec's byte for byte: [T81] A.3.3 defines the IDCT as a formula, and the engine's
+  rounding differs from each of libavcodec's IDCTs by 1 in a few samples, never more (its default, the simple
+  IDCT: 0.2-0.6% of the samples; IJG's integer one: 0.2-0.9%; the float AAN one: 0.02-0.4%). The test holds
+  every sample within 1 of the default's and at most 1 in 100 of them apart.
+
+Refused by name (the reason, with the values given and what the engine takes, kept for `medmfx_why` and said on
+stderr): every SOFn but SOF0 and SOF1 (progressive, lossless, hierarchical, arithmetic), samples of other than 8
+bits, lines from a DNL segment, 2 or 4 components, sampling factors of no MCU structure of the engine's, scans
+that mix interleaved and single components, a table a scan needs that no segment defined, a DC table with codes
+longer than 12 bits or more than 12 values, a quantisation element over 255, a picture over 16384 samples
+across or down (the surface state's).
+
 The device: the first render node whose driver is i915 and whose `I915_PARAM_CHIPSET_ID` is the model's, with
 `I915_PARAM_HAS_BSD`; a context of its own that is not recoverable (a hang bans it, nothing replays).
 
@@ -393,8 +430,8 @@ The device: the first render node whose driver is i915 and whose `I915_PARAM_CHI
 
 FFmpeg decodes on the CPU while the machines have video engines of their own, and so do the hosts. The plan is to
 submit the host engine's command streams where that is plausible, as the GPU back ends do: a back end of this
-state, priced as a command ISA, its commands described as data. i915 MFX's H.264 is built ([The i915 MFX back
-end](#the-i915-mfx-back-end)); the rest of this section is the plan as it was written, JPEG and the other engines
+state, priced as a command ISA, its commands described as data. i915 MFX's H.264 and JPEG are built ([The i915
+MFX back end](#the-i915-mfx-back-end)); the rest of this section is the plan as it was written, the other engines
 still to do.
 
 **i915 MFX on the UHD 630 (gen 9), first.** The VDBOX's MFX pipeline decodes H.264 and JPEG (and MPEG-2, VC-1,
@@ -514,14 +551,21 @@ no HLE calls yet.
 - `media_mfxcs` (no GPU, no FFmpeg): the i915 back end's batches alone, buffers in host memory at a device's
   addresses, each picture's commands held to tests/media/data/mfx/cs.txt (a review's view of a change, no proof);
   each submit's list held to its batch: every address in a listed buffer, every listed buffer but the batch named
-  by an address (a list of every buffer of the stream fails it).
+  by an address (a list of every buffer of the stream fails it). JPEG: every picture of tests/media/data/mfx/jpeg
+  through the back end, the first five's batches held to jpeg/cs.txt, the four the engine cannot decode refused
+  by name.
+- `media_mfx_jpeg` (the model's GPU; skipped without its render node): the i915 back end's JPEG against libavcodec
+  on tests/media/data/mfx/jpeg, 15 pictures each within 1 of libavcodec's in every sample, 4 refused by name
+  ([The i915 MFX back end](#the-i915-mfx-back-end)).
 - `isel_hostisa_mfx`: the i915 back end's command table priced, the drain's splits.
 - `media_bench` (label bench): [The benchmark](#the-benchmark).
 - The users': `hle_codec`, `hle_jpgdec`, `lower_jpgdec`; the Vita's `vita_sys` (audiodec, in a vita build).
 
 tests/media/data: synthetic streams made by tests/media/data/make.sh from FFmpeg's lavfi test sources (no game
 content): H.264 High 176x144 (x264), AAC LC in ADTS, MP3 (LAME), a baseline JPEG. tests/media/data/mfx: the
-H.264 streams of media_mfx, made by its make.sh (x264 through FFmpeg, lavfi's testsrc and testsrc2).
+H.264 streams of media_mfx, made by its make.sh (x264 through FFmpeg, lavfi's testsrc and testsrc2);
+tests/media/data/mfx/jpeg: the JPEG pictures of media_mfx_jpeg, made by its make.sh (lavfi's patterns through
+libjpeg-turbo's cjpeg).
 
 ## Decisions
 
@@ -541,7 +585,7 @@ The maintainer's answers (2026-12-09), and what was done:
 6. **The first raw engine.** i915 MFX on the UHD 630: H.264 done (`XSPE_MEDIA_HOST=i915`, [The i915 MFX back
    end](#the-i915-mfx-back-end)), bit-exact against libavcodec, run under the GPU rules (the render node only,
    never the XFCE session's display, a timeout on every device run, dmesg read after each: no hang or reset).
-   JPEG is next.
+   JPEG done the same way on the HD 620 (`kbl`), each sample within 1 of libavcodec's (the IDCT's rounding).
 7. **Benchmark re-run.** Skipped: FFmpeg is still the decoder, the baseline stays as measured.
 
 ATRAC3 and ATRAC3plus open through `host-media-open-config` with their channel count, sample rate, block size and

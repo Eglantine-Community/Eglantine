@@ -62,6 +62,19 @@ if(TARGET FFmpeg::avcodec)
         target_link_libraries(media_mfx PRIVATE FFmpeg::avcodec)
         add_test(NAME media_mfx COMMAND media_mfx ${CMAKE_CURRENT_LIST_DIR}/data/mfx)
         set_tests_properties(media_mfx PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
+        # media_mfx_jpeg: the i915 MFX back end's JPEG against libavcodec's on tests/media/data/mfx/jpeg, every
+        # sample within 1, and the pictures it cannot decode refused by name (mfxjpeg.c); skipped without the
+        # model's GPU
+        add_executable(media_mfx_jpeg ${CMAKE_CURRENT_LIST_DIR}/mfxjpeg.c
+            ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/unix/media.c ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/unix/oss.c)
+        add_dependencies(media_mfx_jpeg media_mfxcmd)
+        target_compile_definitions(media_mfx_jpeg PRIVATE CTIL_PREFIX=${XSPE_PREFIX} CTIL_MEDIA_I915
+            "CTIL_ENV_PREFIX=\"KIT_\"")
+        target_include_directories(media_mfx_jpeg PRIVATE ${media_gen_dir}/mfx ${CMAKE_CURRENT_LIST_DIR}
+            ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/unix)
+        target_link_libraries(media_mfx_jpeg PRIVATE FFmpeg::avcodec)
+        add_test(NAME media_mfx_jpeg COMMAND media_mfx_jpeg ${CMAKE_CURRENT_LIST_DIR}/data/mfx/jpeg)
+        set_tests_properties(media_mfx_jpeg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
     endif()
     # media_atrac: FFmpeg's FATE samples of ATRAC3 and ATRAC3plus (-DXSPE_MEDIA_SAMPLES=ON, cmake/mediasamples.cmake)
     # read with the derived parsers and decoded within 1 of FATE's PCM (atrac.c)

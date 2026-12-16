@@ -513,8 +513,8 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
         target_link_libraries(${XSPE_PREFIX} PRIVATE FFmpeg::avcodec FFmpeg::swscale)
     endif()
     if(XSPE_MEDIA_HOST_IS STREQUAL "i915")
-        # the media state's i915 back end (tools/ctil/resolute/media/medmfx.c, through unix/media.c): H.264 on
-        # the model's video engine, its headers made from the descriptions (tools/isagen/mfxgen.cmake); no
+        # the media state's i915 back end (tools/ctil/resolute/media/medmfx.c, through unix/media.c): H.264 and
+        # JPEG on the model's video engine, its headers made from the descriptions (tools/isagen/mfxgen.cmake); no
         # library
         include(${PROJECT_SOURCE_DIR}/tools/isagen/mfxgen.cmake)
         xspe_mfxgen(${XSPE_GEN_DIR}/mfx kit_mfxgen)

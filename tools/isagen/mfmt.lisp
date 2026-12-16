@@ -6,7 +6,8 @@
 ;;;; descriptions, as a build-time step. For each syntax with :root t a structure of its kept elements and
 ;;;; `int mfmt_<name>(struct mfmt_bits *b, [params,] struct mfmt_<name> *o)` (0, or -1 for a stream the syntax
 ;;;; refuses: an element out of its range, a check, the bits run out); the other syntaxes as static functions
-;;;; their callers' :sub reach; each table as an array; each framing as a function that finds the next unit;
+;;;; their callers' :sub reach; each table as an array; each framing as a function that finds the next unit
+;;;; (and, for markers with :stuffing, one that finds where a scan's entropy-coded data ends);
 ;;;; the NAL unit's payload unescaped as its :payload says. tests/media/fmt.c holds the parsers to FFmpeg's
 ;;;; reading of the same streams, and tests/media/bench.c times them against FFmpeg's own.
 
@@ -342,7 +343,22 @@
        (dolist (s (getf p :standalone)) (format t "	case 0x~2,'0X:~%" s))
        (format t "		*seg = i;~%		*len = 0;~%		*at = i;~%		return code;~%	default:~%")
        (format t "		if (i + ~d > n)~%			return -1;~%		*seg = i;~%		*len = (uint32_t)p[i] << 8 | p[i + 1];~%" (getf p :length-bytes))
-       (format t "		if (*len < 2 || i + *len > n)~%			return -1;~%		*at = i + *len;~%		return code;~%	}~%}~%"))
+       (format t "		if (*len < 2 || i + *len > n)~%			return -1;~%		*at = i + *len;~%		return code;~%	}~%}~%")
+       ;; a marker's name, and what it is where :names says it -> a string, or NULL (a code :names lacks)
+       (when (getf p :names)
+         (format t "static MFMT_FN const char *mfmt_~a_name(int code)~%{~%	switch (code) {~%" c)
+         (dolist (m (getf p :names))
+           (format t "	case 0x~2,'0X:~%		return \"~a~@[ (~a)~]\";~%" (first m) (second m) (third m)))
+         (format t "	default:~%		return NULL;~%	}~%}~%"))
+       ;; with :stuffing, where the entropy-coded data from AT ends: the first prefix byte (fill bytes after it)
+       ;; whose code is neither the stuffing nor one of :in-scan -> its offset, or N
+       (when (getf p :stuffing)
+         (format t "static MFMT_FN uint32_t mfmt_~a_scan_end(const uint8_t *p, uint32_t n, uint32_t at)~%{~%" c)
+         (format t "	uint32_t i = at, j;~%	while (i < n) {~%		if (p[i] != 0x~2,'0X) {~%			i++;~%			continue;~%		}~%" (getf p :prefix))
+         (format t "		for (j = i + 1; j < n && p[j] == 0x~2,'0X; j++)~%			;~%		if (j >= n)~%			return n;~%" (getf p :prefix))
+         (format t "		switch (p[j]) {~%		case 0x~2,'0X:~%" (getf p :stuffing))
+         (dolist (s (getf p :in-scan)) (format t "		case 0x~2,'0X:~%" s))
+         (format t "			i = j + 1;~%			break;~%		default:~%			return i;~%		}~%	}~%	return n;~%}~%")))
       (:sync
        ;; the next frame from *AT: a sync word at a byte, its header parsed (the unit's syntax), its length taken
        (let ((u (mg-c (getf p :unit))) (bits (getf p :sync-bits)))

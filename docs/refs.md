@@ -954,6 +954,34 @@ they belong to.
   precisions. Read by src/isa/i915/eusem.lisp's float forms, euexec.lisp's
   float lanes and src/isel/grvi915.lisp's float kernels.
 
+- **[KBLPRM2A]** Intel Corporation. *Intel® Open Source HD Graphics and
+  Intel Iris™ Plus Graphics Programmer's Reference Manual For the 2016-2017
+  Intel Core™ Processors, Celeron™ Processors, and Pentium™ Processors based
+  on the "Kaby Lake" Platform, Volume 2a: Command Reference: Instructions
+  (Command Opcodes)*, January 2017, Revision 1.0, Doc Ref #
+  IHD-OS-KBL-Vol 2a-1.17,
+  <https://www.x.org/docs/intel/KBL/intel-gfx-prm-osrc-kbl-vol02a-commandreference-instructions.pdf>
+  (SHA-256 `0f2bd4d5fdcdb502606bda01d91247a4101a076c8f1ffeb620fc42beb3f141a4`).
+  The JPEG decoder's commands, read for src/isa/i915/mfx.lisp and
+  tools/ctil/resolute/media/medmfx.c: MFD_JPEG_BSD_OBJECT (pages 703-705, the
+  layout genxml has), MFX_JPEG_HUFF_TABLE_STATE (pages 812-813: its table
+  ends at dword 52, though its header's DWord Length says 033Dh, which
+  genxml copied), MFX_JPEG_PIC_STATE (pages 814-820: the decoder's fields,
+  Input Format YUV's values, the frame's size in blocks interleaved or not),
+  MFX_QM_STATE (pages 870-871: the matrix in raster order) and
+  MFX_SURFACE_STATE (pages 876-880: IMC1 and IMC3 only for JPEG, the planes'
+  rows, the format as the picture state's, the height whole MCUs).
+
+- **[KBLPRM8]** Intel Corporation. The same manual's *Volume 8: Media VDBOX*,
+  January 2017, Revision 1.0, Doc Ref # IHD-OS-KBL-Vol 8-1.17,
+  <https://www.x.org/docs/intel/KBL/intel-gfx-prm-osrc-kbl-vol08-media_vdbox.pdf>
+  (SHA-256 `496875e6018eac626df30f658ed6ee3bacb5e29550ea47875cea0e407bbd62ee`).
+  JPEG on MFX: VLD only (page 9), where a scan's data starts and how long it is
+  ("JPEG Bitstream Formats", pages 13-14), the command sequence (page 22), the
+  chroma types' table of sampling factors and the block counts of partial
+  MCUs (pages 103-104: src/isa/i915/mfx.lisp's `*mfx-jpeg-mcus*`), no row
+  store (page 123).
+
 - **[MESAINTEL]** The Mesa project. *Mesa 26.3.1*, the same release tarball
   as [MESAFD] (SHA-512 `9d56fe98a0b3199f671363c1e3c195eaf5a7465cff6b4fddf6663ca2272537f950b666c466468f5e94318d660f6ef503c4e523feda42c0d1ef89b31392a26272`,
   pinned in cpmfile.json as `mesa`, fetched only with XSPE_REGEN). Its
@@ -6564,9 +6592,11 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   T.81 (09/92) = ISO/IEC 10918-1, with Corrigendum 1 (01/04) (checked on
   itu.int 2026-12-09). Annex B: B.1.1.1-B.1.1.5 (markers, segments, fill
   bytes, stuffing), Table B.1 (the marker codes), B.2.2 (frame header),
-  B.2.3 (scan header), B.2.4.1 (DQT), B.2.4.2 (DHT), B.2.4.4 (DRI); F.1.2,
-  F.1.4 (the entropy-coded data, not described yet):
-  src/lib/mediafmt/jpeg.lisp. *(Clause text from memory, not re-read.)*
+  B.2.3 (scan header), B.2.4.1 (DQT), B.2.4.2 (DHT), B.2.4.4 (DRI), A.3.6
+  and Figure A.6 (the zig-zag order); F.1.2, F.1.4 (the entropy-coded data,
+  not described yet): src/lib/mediafmt/jpeg.lisp. A.3.3 (the IDCT, a formula
+  with no integer steps: decoders may round apart, media_mfx_jpeg). *(Clause
+  text from memory, not re-read.)*
 - **[JFIF]** Eric Hamilton, C-Cube Microsystems. *JPEG File Interchange
   Format*, version 1.02, 1 September 1992 (later ITU-T T.871): the APP0
   segment's fields. *(unverified: from memory)*
@@ -6600,9 +6630,11 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   (IHD-OS-KBL-Vol 2a, IHD-OS-KBL-Vol 8): the MFX, MFD, HCP and VDENC
   commands' semantics, for the i915 MFX back end (docs/media.md, "The i915
   MFX back end"). *(Titles and document numbers unverified: from memory;
-  not read for the back end, whose facts are [MESAINTEL]'s and [IVAAPI]'s
-  and held by media_mfx.)* The commands' layouts are [MESAINTEL]'s genxml
-  (src/isa/i915/gen/cmds.lisp).
+  not read for the back end's H.264, whose facts are [MESAINTEL]'s and
+  [IVAAPI]'s and held by media_mfx; its JPEG read the Kaby Lake volumes 2a and
+  8, [KBLPRM2A] and [KBLPRM8].)* The commands' layouts are [MESAINTEL]'s genxml
+  (src/isa/i915/gen/cmds.lisp), but for the two JPEG commands
+  src/isa/i915/mfx.lisp takes from [KBLPRM2A].
 - **[MESAANV]** The Mesa project, *Mesa 26.3.1* ([MESAINTEL]'s tarball): its
   Vulkan driver's H.264 decode for gen 12, read for the same commands on gen
   9 (src/isa/i915/mfx.lisp, tools/ctil/resolute/media/medmfx.c):
@@ -6620,8 +6652,17 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   the long-format fields of the AVC commands (the reference list entry
   `get_ref_idx_state_1`, the weight table's layout, the first macroblock's
   bit with the emulation prevention bytes, `avc_get_first_mb_bit_offset_with_epb`).
-  MIT. *(Version and file contents unverified: from memory, not read; each
-  fact used is held by media_mfx's bit-exact decode.)*
+  MIT. *(For H.264: version and file contents unverified, from memory, not
+  read; each fact used is held by media_mfx's bit-exact decode.)* For JPEG,
+  read at commit `fd727a4e9cb8b2878a1e93d4dddc8dd1c1a4e0ea` (2024-10-29),
+  `src/gen8_mfd.c` (SHA-256
+  `aa389ba5c96c5aa0c019e2d2252fae9df2fd38e6d3bec560727ffd129c8782a3`):
+  `gen8_mfd_jpeg_decode_init` (the pre-deblocking output, no row stores),
+  `gen8_mfd_jpeg_huff_table_state` (53 dwords, Huffman table id 1 for Cb and
+  Cr), `gen8_mfd_jpeg_qm_state` (the matrix from zig-zag to raster order, the
+  JPEG kinds for the decoder); gen 9 decodes JPEG with gen 8's code
+  (`src/gen9_mfd.c`), and `JPEG_WA` (a workaround decode before each picture)
+  is not defined for it.
 - **[LIBDRM]** The DRI project. *libdrm 2.4.134* as FreeBSD's package
   installs it (`/usr/local/include/libdrm/i915_drm.h`, SHA-256
   `1eae436196e69c1653004519ec1bc20060959526cf1826f1b60647dc5134cbeb`):

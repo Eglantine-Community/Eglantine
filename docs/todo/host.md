@@ -41,11 +41,17 @@ frame end to show 16.6 to 1.7 ms (sw) and 15.0 to 3.0 ms (vk).
 
 [docs/media.md](../media.md).
 
-1. **JPEG on i915 MFX.** H.264 is done (`XSPE_MEDIA_HOST=i915`, docs/media.md "The i915 MFX back end"); JPEG
-   is the same back end's next codec: `MFX_JPEG_PIC_STATE`, a `MFX_QM_STATE` a DQT table,
-   `MFX_JPEG_HUFF_TABLE_STATE` (the DHT description then keeps its counts and values), a `MFD_JPEG_BSD_OBJECT` a
-   scan, the planar output of the JPEG's sampling. With the GPU rules (render node only, a timeout on each run,
-   the kernel log checked after each run).
+1. **JPEG on i915 MFX, what remains.** Sequential DCT JPEGs of 8-bit samples decode on the engine
+   (`XSPE_MEDIA_HOST=i915`, docs/media.md "The i915 MFX back end"; media_mfx_jpeg on the HD 620). Open:
+   - cellJpgDec's RGBA, ARGB and RGB outputs need `mediab_convert`, which this back end does not do (the planes
+     are the presenter's), so on an i915 build only its grey output (media.c's own) gives a picture. Proposal:
+     the same answer as for H.264's read-back, which the back end does not have either.
+   - A motion JPEG with no DHT (AVI's, which takes [T81] K.3's tables) is refused ("no DHT segment defined").
+     Proposal: K.3's tables as a `defmediatable` in jpeg.lisp, the tables a stream starts with.
+   - An Adobe APP14 JPEG of transform 0 (RGB) is given as Y'CbCr. Proposal: APP14 in jpeg.lisp, its colour
+     model in the state.
+   - The PRM's forms of `MFX_JPEG_HUFF_TABLE_STATE` and `MFX_JPEG_PIC_STATE` are gen 9's only: on gens 7.5, 8
+     and 11 genxml has the same 831-dword form. Proposal: those gens' PRM pages when a model of them decodes.
 2. **H.264's decoding process is hand-written C** in medmfx.c (picture order counts, reference lists, reference
    marking, output order, the scaling-list fallback rules). Only the syntax and the command fields are derived.
    This goes against "codecs are never hand-written". Proposal: describe the process as data beside the syntax

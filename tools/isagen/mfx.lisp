@@ -17,8 +17,9 @@
 ;;;;   - the kernel's interface the back end takes (kmd.lisp): the argument structs' sizes and field offsets,
 ;;;;     the request numbers on FreeBSD and Linux, the constants;
 ;;;;   - the model's device id;
+;;;;   - the JPEG MCU structures the engine decodes (mfx.lisp's *MFX-JPEG-MCUS*): mfxc_jpeg_mcu;
 ;;;;   - the mappings (src/isa/i915/mfx.lisp's DEFMFX-MAP): a C function each that fills its command's
-;;;;     fields from the H.264 description's parsed structures (tools/isagen/mfmt.lisp's mfmt.h).
+;;;;     fields from the H.264 and JPEG descriptions' parsed structures (tools/isagen/mfmt.lisp's mfmt.h).
 
 (in-package :isa.i915)
 
@@ -122,7 +123,7 @@
 (defun mx-command (name)
   (let* ((spec (i915-cmd-spec name)) (c (mx-id name)) (len (getf (second spec) :length))
          (op (i915-cmd-opcode spec)))
-    (format t "~%/* ~A: ~D dwords (genxml gen ~D) */~%" name len (i915-gen))
+    (format t "~%/* ~A: ~D dwords (~A gen ~D) */~%" name len (or (getf (second spec) :source) "genxml") (i915-gen))
     (format t "#define MFXC_~A_DWORDS ~Du~%#define MFXC_~A_OPCODE 0x~8,'0Xu~%#define MFXC_~A_MASK 0x~8,'0Xu~%"
             c len c (first op) c (second op))
     (format t "static MFXC_FN void mfxc_~A(uint32_t *p)~%{~%" (mx-lower name))
@@ -199,6 +200,8 @@
     (format nil "~A->~A" (string-downcase (subseq s 0 dot))
             (substitute #\_ #\- (string-downcase (subseq s (1+ dot)))))))
 
+(defvar *mx-vars* nil "the index variables of the group sets around an expression")
+
 (defun mx-expr (e field)
   "EXPR as C (int64_t), FIELD the genxml field a string names a value of"
   (cond ((integerp e) (format nil "INT64_C(~D)" e))
@@ -206,7 +209,12 @@
          (let ((v (find e (getf (cddddr field) :values) :key #'first :test #'string=)))
            (unless v (error "mfx map: the field ~A has no value ~A" (first field) e))
            (format nil "INT64_C(~D)" (second v))))
+        ((member e *mx-vars*) (format nil "~(~A~)" e))
         ((symbolp e) (format nil "(int64_t)~A" (mx-member e)))
+        ((eq (car e) 'aref) (format nil "(int64_t)~A[~A]" (mx-member (second e)) (mx-expr (third e) field)))
+        ((eq (car e) :table)
+         (format nil "mfmt_tab_~A[~A]" (substitute #\_ #\- (string-downcase (symbol-name (second e))))
+                 (mx-expr (third e) field)))
         (t (let ((a (mapcar (lambda (x) (mx-expr x field)) (cdr e))))
              (flet ((infix (op) (format nil "(~{~A~^ ~A ~})" (loop for x in a for i from 0
                                                                    append (if (= i 0) (list x) (list op x))))))
@@ -230,8 +238,32 @@
                  (if (format nil "(~A ? ~A : ~A)" (first a) (second a) (third a)))
                  (t (error "mfx map: no operator ~A" (car e)))))))))
 
+(defun mx-group-field (spec name)
+  "field NAME of a group of command SPEC: (field count), or an error naming the groups' fields"
+  (let ((all nil))
+    (dolist (it (cddr spec))
+      (when (eq (first it) :group)
+        (dolist (f (remove-if-not #'consp (cddddr it)))
+          (when (string= (first f) name) (return-from mx-group-field (list f (third it))))
+          (push (first f) all))))
+    (error "mfx map: ~A has no group field ~S (its groups' fields: ~{~S~^ ~})" (first spec) name (reverse all))))
+
+(defun mx-group-set (c spec s)
+  "(FIELD (I N [AT]) EXPR): a loop setting the group field's elements"
+  (destructuring-bind (name (var n &optional at) e) s
+    (destructuring-bind (f count) (mx-group-field spec name)
+      (unless (and (integerp n) (<= 1 n count))
+        (error "mfx map: ~A's ~A sets ~A elements, the group has ~D" (first spec) name n count))
+      (let ((*mx-vars* (list var)) (v (string-downcase (symbol-name var))))
+        (format t "	for (int64_t ~A = 0; ~A < ~D; ~A++)" v v n v)
+        (if at
+            ;; an element the index names: one past the group's writes nothing
+            (format t " {~%		int64_t at = ~A;~%		if (at >= 0 && at < ~D)~%			MFXC_~A__~A(p, at, ~A);~%	}~%"
+                    (mx-expr at f) count c (mx-id name) (mx-expr e f))
+            (format t "~%		MFXC_~A__~A(p, ~A, ~A);~%" c (mx-id name) v (mx-expr e f)))))))
+
 (defun mx-maps ()
-  (format t "~%/* the mappings (src/isa/i915/mfx.lisp): each command's fields from the H.264 description's */~%")
+  (format t "~%/* the mappings (src/isa/i915/mfx.lisp): each command's fields from the descriptions' */~%")
   (format t "#ifdef MFXC_MAPS~%")
   (dolist (m *mfx-maps*)
     (destructuring-bind (name cmd args sets) m
@@ -240,16 +272,31 @@
                 name cmd (substitute #\_ #\- (string-downcase (symbol-name name)))
                 (mapcar (lambda (a) (format nil "~A~(~A~)" (second a) (first a))) args) (mx-lower cmd))
         (dolist (s sets)
-          (if (= (length s) 3)
-              (let* ((f (i915-field-spec spec (first s)))
-                     (st (i915-struct-spec (fourth f)))
-                     (sf (i915-field-spec st (second s))))
-                (format t "	MFXS_~A__~A(p, MFXC_~A__~A_BIT, ~A);~%" (mx-id (fourth f)) (mx-id (second s)) c
-                        (mx-id (first s)) (mx-expr (third s) sf)))
-              (let ((f (i915-field-spec spec (first s))))
-                (format t "	MFXC_~A__~A(p, ~A);~%" c (mx-id (first s)) (mx-expr (second s) f)))))
+          (cond ((and (= (length s) 3) (consp (second s))) (mx-group-set c spec s))
+                ((= (length s) 3)
+                 (let* ((f (i915-field-spec spec (first s)))
+                        (st (i915-struct-spec (fourth f)))
+                        (sf (i915-field-spec st (second s))))
+                   (format t "	MFXS_~A__~A(p, MFXC_~A__~A_BIT, ~A);~%" (mx-id (fourth f)) (mx-id (second s)) c
+                           (mx-id (first s)) (mx-expr (third s) sf))))
+                (t
+                 (let ((f (i915-field-spec spec (first s))))
+                   (format t "	MFXC_~A__~A(p, ~A);~%" c (mx-id (first s)) (mx-expr (second s) f))))))
         (format t "}~%"))))
   (format t "#endif~%"))
+
+(defun mx-jpeg-mcus ()
+  "mfx.lisp's *MFX-JPEG-MCUS*: Input Format YUV's value (MFX_JPEG_PIC_STATE's), H1 H2 H3, V1 V2 V3"
+  (let ((f (i915-field-spec (i915-cmd-spec "MFX_JPEG_PIC_STATE") "Input Format YUV")))
+    (format t "~%/* the MCU structures of three components the engine decodes (mfx.lisp's *MFX-JPEG-MCUS*, [KBLPRM8]):~%")
+    (format t " * Input Format YUV, then the frame header's H1 H2 H3 and V1 V2 V3 */~%#define MFXC_JPEG_MCUS ~Du~%"
+            (length *mfx-jpeg-mcus*))
+    (format t "static MFXC_FN const uint8_t mfxc_jpeg_mcu[][7] = {~%")
+    (dolist (m *mfx-jpeg-mcus*)
+      (let ((v (find (first m) (getf (cddddr f) :values) :key #'first :test #'string=)))
+        (unless v (error "*mfx-jpeg-mcus*: Input Format YUV has no value ~A" (first m)))
+        (format t "	{~D~{, ~D~}}, /* ~A */~%" (second v) (rest m) (first m))))
+    (format t "};~%")))
 
 (format t "/* mfxcmd.h - the i915 MFX back end's tables, derived from src/isa/i915 by tools/isagen/mfx.lisp for the
  * model ~(~A~) (genxml gen ~D). Made at build time; do not edit. */~%" (i915-model) (i915-gen))
@@ -275,5 +322,6 @@ static MFXC_FN inline void mfxc_put(uint32_t *p, unsigned lo, unsigned hi, uint6
 (dolist (s (mx-struct-types)) (mx-struct s))
 (mx-check-table)
 (mx-kmd)
+(when (boundp '*mfx-jpeg-mcus*) (mx-jpeg-mcus))
 (when (boundp '*mfx-maps*) (mx-maps))
 (format t "~%#endif~%")

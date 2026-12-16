@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # mfxgen.cmake: the headers the i915 MFX back end (tools/ctil/resolute/media/medmfx.c) includes, made at build
 # time into DIR (never committed): mfmt.h, the media formats' parsers (tools/isagen/mfmt.lisp), and mfxcmd.h, the
-# MFX commands of the model's genxml, the batch check, the kernel's structures and the H.264 mappings
-# (tools/isagen/mfx.lisp). xspe_mfxgen(DIR TARGET): TARGET a custom target that makes both.
+# MFX commands of the model's genxml (and the PRM's forms of src/isa/i915/mfx.lisp), the batch check, the kernel's
+# structures and the H.264 and JPEG mappings (tools/isagen/mfx.lisp). xspe_mfxgen(DIR TARGET): TARGET a custom
+# target that makes both.
 include_guard(GLOBAL)
 include(${PROJECT_SOURCE_DIR}/src/lib/mediafmt/files.cmake)
 function(xspe_mfxgen dir target)

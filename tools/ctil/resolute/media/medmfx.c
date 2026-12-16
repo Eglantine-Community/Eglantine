@@ -1,14 +1,16 @@
-/* medmfx.c - the i915 MFX back end (XSPE_MEDIA_HOST=i915, CTIL_MEDIA_I915): H.264 decoded by the video engine
- * of an Intel gen 9 GPU (the model cfl, src/isa/i915), from command streams of our own: no VA-API, no codec
+/* medmfx.c - the i915 MFX back end (XSPE_MEDIA_HOST=i915, CTIL_MEDIA_I915): H.264 and JPEG decoded by the video
+ * engine of an Intel gen 9 GPU (the model cfl, src/isa/i915), from command streams of our own: no VA-API, no codec
  * library. docs/media.md, "The i915 MFX back end".
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Included by unix/media.c before media.c, as medffm.c is. What is derived and what is written here:
- * - the bitstream's syntax (NAL units, SPS, PPS, slice header) is the H.264 description's
- *   (src/lib/mediafmt/h264.lisp), read by the parser tools/isagen/mfmt.lisp makes (mfmt.h);
+ * - the bitstream's syntax (NAL units, SPS, PPS, slice header; JPEG's markers, frame and scan headers, DQT,
+ *   DHT, DRI and where a scan's data ends) is the H.264 and JPEG descriptions' (src/lib/mediafmt/h264.lisp,
+ *   jpeg.lisp), read by the parsers tools/isagen/mfmt.lisp makes (mfmt.h);
  * - the commands, their fields, the batch check and the kernel's structures are the i915 description's
- *   (src/isa/i915: genxml, kmd.lisp), and the fields each H.264 command takes from the stream are the
- *   mappings of src/isa/i915/mfx.lisp; tools/isagen/mfx.lisp makes them (mfxcmd.h);
+ *   (src/isa/i915: genxml, kmd.lisp, and the PRM's forms of two JPEG commands in mfx.lisp), and the fields each
+ *   command takes from the stream are the mappings of src/isa/i915/mfx.lisp, the JPEG MCU structures its
+ *   table; tools/isagen/mfx.lisp makes them (mfxcmd.h);
  * - written here: H.264's decoding process that is no syntax ([H264] 8.2.1 picture order counts, 8.2.4
  *   reference lists, 8.2.5 reference marking, C.4.5.3 output order, 7.4.2.1.1 Table 7-2 scaling list
  *   fall-back), the buffers, one batch a picture on the VCS ring, and the Y-major detile of the output.
@@ -20,10 +22,19 @@
  *
  * Refused (CTIL_MEDIA_INVALID): field pictures and MBAFF, 4:0:0, 4:2:2 and 4:4:4, more than 8 bits, slice
  * groups, SP and SI slices, gaps in frame_num, a change of picture size with pictures still to give.
- * Every codec but H.264: CTIL_MEDIA_UNBUILT (one back end a build, docs/media.md).
+ *
+ * JPEG ([T81] sequential DCT, Huffman, 8-bit samples): one picture a packet, its batch submitted, waited for and
+ * detiled in the decode (a picture is given at once). Refused by name (medmfx_why, and on stderr), with the
+ * values given and what the engine takes: every SOFn but SOF0 and SOF1 (progressive, lossless, hierarchical,
+ * arithmetic), samples of other than 8 bits, a DNL segment, 2 or 4 components, sampling factors of no MCU
+ * structure of the engine's, scans that mix interleaved and single components, Cb and Cr with different
+ * Huffman tables in one scan, a table a scan needs and no segment defined, a DC table with codes longer than 12
+ * bits or more than 12 values, a quantisation element over 255, a picture over 16384 samples across or down.
+ * Every codec but H.264 and JPEG: CTIL_MEDIA_UNBUILT (one back end a build, docs/media.md).
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +56,27 @@ struct mfxd_slice {
 	uint32_t next_mb, last;         /* where the next slice starts; 1 for the picture's last slice */
 	uint32_t bytes, offset;         /* the NAL unit from its header byte, its offset in the staging */
 	uint32_t first_bit;             /* its first macroblock's bit from there, emulation bytes counted */
+};
+/* a JPEG picture's: its MCU structure (MFX_JPEG_PIC_STATE's Input Format YUV, mfxc_jpeg_mcu's; 0 YUV400, grey),
+ * its size in blocks as the picture state takes it, its surface's layout */
+struct mfxd_jpeg {
+	uint32_t mcu;
+	uint32_t wblocks, hblocks;
+	uint32_t pitch, cb_rows, cr_rows; /* the row bytes; the rows before Cb's plane and before Cr's (0 for grey) */
+};
+struct mfxd_jpeg_qm {
+	uint32_t kind;                  /* the component: 0 Y, 1 Cb, 2 Cr */
+	const uint32_t *q;              /* its DQT table, zig-zag order */
+};
+struct mfxd_jpeg_huff {
+	uint32_t id;                    /* the engine's table: 0 Y's, 1 Cb's and Cr's */
+	const uint32_t *dc_l, *dc_val;  /* the DHT's DC table: its counts of codes a length, its values */
+	const uint32_t *ac_l, *ac_val;
+};
+struct mfxd_scan {
+	uint32_t bytes, offset;         /* its entropy-coded data, its offset in the staging */
+	uint32_t mcus, components;      /* its MCUs; its components, bit 0 the frame's first */
+	uint32_t restart;               /* DRI's restart interval, 0 for none */
 };
 
 #define MFXC_MAPS
@@ -104,7 +136,20 @@ struct medmfx_stream {
 	int prev_mmco5, prev_mmco5_bottom;
 	int32_t max_lt;                 /* MaxLongTermFrameIdx, -1 none */
 	uint64_t epoch;
-	/* the output: linear NV12 */
+	/* JPEG: the codec (CTIL_MEDIA_H264 or _JPEG); the tables the segments defined, which hold from packet to
+	 * packet ([T81] B.5, the abbreviated format), by destination: quantisation (zig-zag order), Huffman by
+	 * class (0 DC, 1 AC) its counts and values; DRI's interval; the frame; its components' plane sizes */
+	uint32_t codec;
+	uint32_t jq[4][64];
+	uint32_t jh_l[2][4][16], jh_val[2][4][256], jh_n[2][4];
+	uint8_t jq_set[4], jh_set[2][4];
+	uint32_t jri;
+	struct mfmt_jpeg_sof sof;
+	struct mfxd_jpeg jpic;
+	uint32_t jrows;                 /* the surface's rows */
+	uint32_t jw[3], jh[3];          /* each plane's samples across and down ([T81] A.1.1) */
+	uint32_t jmode;                 /* the frame's scans: 0 none yet, 1 interleaved, 2 a component each */
+	/* the output: linear NV12 (H.264), planar (JPEG) */
 	uint8_t *lin;
 	size_t lin_size;
 	int broken;
@@ -114,13 +159,28 @@ struct medmfx_stream {
 static struct {
 	int fd, users, dry;
 	int fail;              /* the line of medmfx.c that refused in the last call: a test's diagnostic */
+	char why[256];         /* a refusal by name in the last call (JPEG's): what was given, what the engine takes */
 	uint32_t ctx;
 	uint64_t next_va;
 	void (*record)(const uint32_t *batch, uint32_t dwords, const uint64_t *va, const uint64_t *size, uint32_t n,
 		       uint32_t held);
 	struct medmfx_stream *s[CTIL_MEDIA_MAX];
-} medmfx = {-1, 0, 0, 0, 0, MEDMFX_VA0, NULL, {NULL}};
+} medmfx = {-1, 0, 0, 0, {0}, 0, MEDMFX_VA0, NULL, {NULL}};
 #define MEDMFX_FAIL (medmfx.fail = medmfx.fail ? medmfx.fail : __LINE__, -1) /* the innermost line kept */
+
+/* a refusal by name: FMT's text, the value given and what the engine takes, kept for the caller (medmfx_why)
+ * and said on stderr -> -1 */
+static int medmfx_refuse(int line, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(medmfx.why, sizeof medmfx.why, fmt, ap);
+	va_end(ap);
+	medmfx.fail = medmfx.fail ? medmfx.fail : line;
+	fprintf(stderr, CTIL_NAME ": media (i915 MFX): %s\n", medmfx.why);
+	return -1;
+}
+#define MEDMFX_REFUSE(...) medmfx_refuse(__LINE__, __VA_ARGS__)
 
 /* ---- the kernel (src/isa/i915/kmd.lisp's structures and steps, drm.lisp's order) */
 
@@ -1314,6 +1374,372 @@ static int medmfx_units(uint32_t h, struct medmfx_stream *s, uint32_t n)
 	return 0;
 }
 
+/* ---- JPEG ([T81] sequential DCT, Huffman; one picture a packet) */
+
+static uint32_t medmfx_ceil(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
+
+/* a frame header (SOF0 or SOF1) at SEG: its components' MCU structure, plane sizes and the surface's layout ->
+ * 0, or -1 */
+static int medmfx_jpeg_frame(struct medmfx_stream *s, const uint8_t *seg, uint32_t len)
+{
+	struct mfmt_bits b = {seg, len * 8u, 0, 0, 0, NULL};
+	struct mfmt_jpeg_sof *f = &s->sof;
+	struct mfxd_jpeg *pic = &s->jpic;
+	uint32_t hf[3] = {1, 1, 1}, vf[3] = {1, 1, 1}, hm = 1, vm = 1, mx, my, i, k, crows = 0;
+	if (mfmt_jpeg_sof(&b, f) < 0)
+		return MEDMFX_REFUSE("JPEG frame header: its description refuses it (%s)", b.why ? b.why : "too short");
+	if (f->p != 8)
+		return MEDMFX_REFUSE("JPEG samples of %u bits (the frame header's P): the engine decodes 8-bit samples only",
+				     f->p);
+	if (f->y == 0)
+		return MEDMFX_REFUSE("JPEG lines 0 in the frame header (a DNL segment gives them): the engine takes the "
+				     "frame's size before its first scan");
+	if (f->nf != 1 && f->nf != 3)
+		return MEDMFX_REFUSE("JPEG of %u components: the engine decodes 1 (grey) or 3 (Y, Cb, Cr)", f->nf);
+	pic->mcu = 0;
+	if (f->nf == 3) {
+		for (k = 0; k < MFXC_JPEG_MCUS; k++)
+			if (mfxc_jpeg_mcu[k][1] == f->h[0] && mfxc_jpeg_mcu[k][2] == f->h[1] && mfxc_jpeg_mcu[k][3] == f->h[2] &&
+			    mfxc_jpeg_mcu[k][4] == f->v[0] && mfxc_jpeg_mcu[k][5] == f->v[1] && mfxc_jpeg_mcu[k][6] == f->v[2])
+				break;
+		if (k == MFXC_JPEG_MCUS)
+			return MEDMFX_REFUSE("JPEG sampling factors Y %ux%u, Cb %ux%u, Cr %ux%u: no MCU structure of the "
+					     "engine's (YUV420 2x2 1x1 1x1, YUV422H_2Y 2x1, YUV444 1x1, YUV411 4x1, YUV422V_2Y 1x2, "
+					     "YUV422H_4Y 2x2 1x2 1x2, YUV422V_4Y 2x2 2x1 2x1)", f->h[0], f->v[0], f->h[1],
+					     f->v[1], f->h[2], f->v[2]);
+		pic->mcu = mfxc_jpeg_mcu[k][0];
+		for (i = 0; i < 3; i++) {
+			hf[i] = f->h[i];
+			vf[i] = f->v[i];
+			hm = hf[i] > hm ? hf[i] : hm;
+			vm = vf[i] > vm ? vf[i] : vm;
+		}
+	}
+	/* the MCUs across and down, each component's blocks in them and its samples ([T81] A.1.1, A.2.3); one
+	 * component: an MCU a block (A.2.2) */
+	mx = medmfx_ceil(f->x, 8 * hm);
+	my = medmfx_ceil(f->y, 8 * vm);
+	for (i = 0; i < f->nf; i++) {
+		s->jw[i] = medmfx_ceil(f->x * hf[i], hm);
+		s->jh[i] = medmfx_ceil(f->y * vf[i], vm);
+	}
+	/* the frame in blocks as the picture state takes it ([KBLPRM2A] pp. 819-820): whole MCUs of Y's blocks
+	 * (H1 and V1 of them an MCU) */
+	pic->wblocks = mx * hf[0];
+	pic->hblocks = my * vf[0];
+	/* the surface's width and height fields hold 16384 at most ([KBLPRM2A] pp. 878-879) */
+	if (pic->wblocks > 2048 || pic->hblocks > 2048)
+		return MEDMFX_REFUSE("JPEG of %ux%u samples in whole MCUs: the surface state takes 16384x16384 at most",
+				     pic->wblocks * 8, pic->hblocks * 8);
+	/* IMC3: Y, Cb, Cr one after another down a surface of one pitch, each from a row a multiple of 32 (a tile's) */
+	pic->pitch = (pic->wblocks * 8 + 127) & ~127u;
+	s->jrows = (pic->hblocks * 8 + 31) & ~31u;
+	pic->cb_rows = pic->cr_rows = 0;
+	if (f->nf == 3) {
+		crows = (my * vf[1] * 8 + 31) & ~31u;
+		pic->cb_rows = s->jrows;
+		pic->cr_rows = s->jrows + crows;
+		s->jrows += 2 * crows;
+	}
+	s->jmode = 0;
+	return 0;
+}
+
+/* the picture's commands up to its first scan's: the surface (grown when too small), the batch started */
+static int medmfx_jpeg_start(struct medmfx_stream *s)
+{
+	struct medmfx_slot *c = &s->slot[0];
+	const struct medmfx_bo *st = &s->stage[s->sp];
+	uint64_t need = (uint64_t)s->jpic.pitch * s->jrows;
+	uint32_t *p;
+	s->cur = 0;
+	if (c->surf.map && c->surf.size < need)
+		bo_free(&c->surf);
+	if (!c->surf.map && bo_new(&c->surf, need) < 0)
+		return MEDMFX_FAIL;
+	if (bo_wait(&s->batch[s->bi]) < 0) {
+		s->broken = 1;
+		return MEDMFX_FAIL;
+	}
+	s->bp = (uint32_t *)s->batch[s->bi].map;
+	s->bend = s->bp + MEDMFX_BATCH / 4 - 8;
+	if ((p = EMIT(MFXC_MI_FLUSH_DW_DWORDS))) {
+		mfxc_mi_flush_dw(p);
+		MFXC_MI_FLUSH_DW__VIDEO_PIPELINE_CACHE_INVALIDATE(p, 1);
+	}
+	if ((p = EMIT(MFXC_MFX_PIPE_MODE_SELECT_DWORDS)))
+		mfxm_jpeg_pipe(p);
+	if ((p = EMIT(MFXC_MFX_SURFACE_STATE_DWORDS)))
+		mfxm_jpeg_surface(p, &s->jpic);
+	/* the picture as decoded (no row stores: "JPEG VLD Decoding Mode : no row store is needed", [KBLPRM8]) */
+	if ((p = EMIT(MFXC_MFX_PIPE_BUF_ADDR_STATE_DWORDS))) {
+		mfxc_mfx_pipe_buf_addr_state(p);
+		MFXC_MFX_PIPE_BUF_ADDR_STATE__PRE_DEBLOCKING_DESTINATION_ADDRESS(p, c->surf.va);
+		medmfx_mocs(p, MFXC_MFX_PIPE_BUF_ADDR_STATE__PRE_DEBLOCKING_DESTINATION_ATTRIBUTES_BIT);
+	}
+	if ((p = EMIT(MFXC_MFX_IND_OBJ_BASE_ADDR_STATE_DWORDS))) {
+		mfxc_mfx_ind_obj_base_addr_state(p);
+		MFXC_MFX_IND_OBJ_BASE_ADDR_STATE__MFX_INDIRECT_BITSTREAM_OBJECT_ADDRESS(p, st->va);
+		medmfx_mocs(p, MFXC_MFX_IND_OBJ_BASE_ADDR_STATE__MFX_INDIRECT_BITSTREAM_OBJECT_ATTRIBUTES_BIT);
+		MFXC_MFX_IND_OBJ_BASE_ADDR_STATE__MFX_INDIRECT_BITSTREAM_OBJECT_UPPER_BOUND(p, st->va + st->size);
+	}
+	if ((p = EMIT(MFXC_MFX_JPEG_PIC_STATE_DWORDS)))
+		mfxm_jpeg_pic(p, &s->jpic);
+	return 0;
+}
+
+/* a scan header at SEG (LEN bytes), its entropy-coded data the staging's bytes AT to END: the picture's commands
+ * at its first scan, the scan's components' tables and its object -> 0, or -1 */
+static int medmfx_jpeg_scan(struct medmfx_stream *s, const uint8_t *seg, uint32_t len, uint32_t at, uint32_t end)
+{
+	struct mfmt_bits b = {seg, len * 8u, 0, 0, 0, NULL};
+	const struct mfmt_jpeg_sof *f = &s->sof;
+	struct mfmt_jpeg_sos sos;
+	struct mfxd_scan sc;
+	int tables[2][2] = {{-1, -1}, {-1, -1}}; /* the engine's two tables' DHT destinations (DC, AC), -1 unused */
+	uint32_t comp[4], *p, j, i, k, mode;
+	if (mfmt_jpeg_sos(&b, &sos) < 0)
+		return MEDMFX_REFUSE("JPEG scan header: its description refuses it (%s)", b.why ? b.why : "too short");
+	/* sequential: the whole spectrum, no successive approximation ([T81] B.2.3) */
+	if (sos.ss != 0 || sos.se != 63 || sos.ah != 0 || sos.al != 0)
+		return MEDMFX_REFUSE("JPEG scan of Ss %u, Se %u, Ah %u, Al %u: a sequential scan's are 0, 63, 0, 0", sos.ss,
+				     sos.se, sos.ah, sos.al);
+	mode = f->nf == 1 || sos.ns == 1 ? 2 : sos.ns == f->nf ? 1 : 0;
+	if (!mode || (s->jmode && s->jmode != mode))
+		return MEDMFX_REFUSE("JPEG scan of %u of the frame's %u components after %s: the engine decodes a frame's "
+				     "scans all interleaved or all of one component", sos.ns, f->nf,
+				     s->jmode == 1 ? "an interleaved scan" : s->jmode == 2 ? "a scan of one component" : "none");
+	memset(&sc, 0, sizeof sc);
+	for (j = 0; j < sos.ns; j++) {
+		uint32_t td = sos.td[j], ta = sos.ta[j], id;
+		for (i = 0; i < f->nf && f->c[i] != sos.cs[j]; i++)
+			;
+		if (i == f->nf)
+			return MEDMFX_REFUSE("JPEG scan component %u: the frame has no component of that identifier", sos.cs[j]);
+		comp[j] = i;
+		sc.components |= 1u << i;
+		if (!s->jq_set[f->tq[i]])
+			return MEDMFX_REFUSE("JPEG component %u's quantisation table %u: no DQT segment defined it", i, f->tq[i]);
+		for (k = 0; k < 64; k++)
+			if (s->jq[f->tq[i]][k] > 255)
+				return MEDMFX_REFUSE("JPEG quantisation table %u's element %u is %u: the engine's tables hold 8 bits",
+						     f->tq[i], k, s->jq[f->tq[i]][k]);
+		if (!s->jh_set[0][td] || !s->jh_set[1][ta])
+			return MEDMFX_REFUSE("JPEG component %u's Huffman tables DC %u, AC %u: no DHT segment defined the %s one",
+					     i, td, ta, !s->jh_set[0][td] ? "DC" : "AC");
+		for (k = 12; k < 16; k++)
+			if (s->jh_l[0][td][k])
+				return MEDMFX_REFUSE("JPEG DC Huffman table %u has codes of %u bits: the engine's DC tables hold "
+						     "lengths 1 to 12", td, k + 1);
+		if (s->jh_n[0][td] > 12 || s->jh_n[1][ta] > 162)
+			return MEDMFX_REFUSE("JPEG Huffman tables DC %u of %u values, AC %u of %u: the engine's hold 12 and 162 "
+					     "at most", td, s->jh_n[0][td], ta, s->jh_n[1][ta]);
+		/* the engine's tables are by component: Y's, and one for Cb and Cr ([KBLPRM2A] p. 812) */
+		id = i == 0 ? 0 : 1;
+		if (tables[id][0] >= 0 && (tables[id][0] != (int)td || tables[id][1] != (int)ta))
+			return MEDMFX_REFUSE("JPEG scan of Cb with Huffman tables DC %d, AC %d and Cr with DC %u, AC %u: the "
+					     "engine has one table for both", tables[id][0], tables[id][1], td, ta);
+		tables[id][0] = (int)td;
+		tables[id][1] = (int)ta;
+	}
+	if (end <= at)
+		return MEDMFX_REFUSE("JPEG scan with no entropy-coded data (at byte %u)", at);
+	if (!s->jmode) {
+		/* a frame of single-component scans: its size in blocks Y's own, not whole MCUs ([KBLPRM2A] p. 819:
+		 * "For non-interleaved components, ((X + 7) / 8) - 1") */
+		if (mode == 2) {
+			s->jpic.wblocks = medmfx_ceil(f->x, 8);
+			s->jpic.hblocks = medmfx_ceil(f->y, 8);
+		}
+		if (medmfx_jpeg_start(s) < 0)
+			return MEDMFX_FAIL;
+		s->jmode = mode;
+	}
+	for (j = 0; j < sos.ns; j++) {
+		struct mfxd_jpeg_qm qm;
+		qm.kind = comp[j];
+		qm.q = s->jq[f->tq[comp[j]]];
+		if ((p = EMIT(MFXC_MFX_QM_STATE_DWORDS)))
+			mfxm_jpeg_qm(p, &qm);
+	}
+	for (i = 0; i < 2; i++)
+		if (tables[i][0] >= 0) {
+			struct mfxd_jpeg_huff ht;
+			ht.id = i;
+			ht.dc_l = s->jh_l[0][tables[i][0]];
+			ht.dc_val = s->jh_val[0][tables[i][0]];
+			ht.ac_l = s->jh_l[1][tables[i][1]];
+			ht.ac_val = s->jh_val[1][tables[i][1]];
+			if ((p = EMIT(MFXC_MFX_JPEG_HUFF_TABLE_STATE_DWORDS)))
+				mfxm_jpeg_huff(p, &ht);
+		}
+	/* its MCUs: an interleaved scan's are the frame's; a scan of one component, its blocks ([T81] A.2.2, A.2.3) */
+	if (mode == 1) {
+		uint32_t hm = 1, vm = 1;
+		for (i = 0; i < f->nf; i++) {
+			hm = f->h[i] > hm ? f->h[i] : hm;
+			vm = f->v[i] > vm ? f->v[i] : vm;
+		}
+		sc.mcus = medmfx_ceil(f->x, 8 * hm) * medmfx_ceil(f->y, 8 * vm);
+	} else
+		sc.mcus = medmfx_ceil(s->jw[comp[0]], 8) * medmfx_ceil(s->jh[comp[0]], 8);
+	sc.offset = at;
+	sc.bytes = end - at;
+	sc.restart = s->jri;
+	if ((p = EMIT(MFXC_MFD_JPEG_BSD_OBJECT_DWORDS)))
+		mfxm_jpeg_bsd(p, &sos, &sc);
+	return p ? 0 : MEDMFX_FAIL;
+}
+
+/* ROWS rows of W bytes from row R0 of a surface tiled Y-major, PITCH bytes a row (a tile 128 x 32 bytes: 8
+ * columns of 16 bytes x 32 rows, the columns one after another), into D, DP bytes a row (a multiple of 16) */
+static void medmfx_detile(const uint8_t *t, uint32_t pitch, uint32_t r0, uint32_t rows, uint32_t w, uint8_t *d,
+			  uint32_t dp)
+{
+	uint32_t y, x, tiles = pitch / 128;
+	for (y = 0; y < rows; y++) {
+		uint32_t ty = r0 + y;
+		const uint8_t *row = t + (size_t)(ty >> 5) * tiles * 4096 + (ty & 31) * 16;
+		for (x = 0; x < w; x += 16)
+			memcpy(d + (size_t)y * dp + x, row + (x >> 7) * 4096 + ((x & 127) >> 4) * 512, 16);
+	}
+}
+
+/* the picture's batch ended, checked, submitted and waited for; its planes detiled and described in the state
+ * -> 1, or -1 */
+static int medmfx_jpeg_give(uint32_t h, struct medmfx_stream *s)
+{
+	struct ctil_media_state *ms = &CTIL_N(media);
+	const struct mfmt_jpeg_sof *f = &s->sof;
+	uint32_t *p, dwords, i, dp[3], rows[3] = {0, s->jpic.cb_rows, s->jpic.cr_rows};
+	size_t need = 0, at;
+	uint64_t bytes = 0;
+	if ((p = EMIT(MFXC_MI_FLUSH_DW_DWORDS)))
+		mfxc_mi_flush_dw(p);
+	if ((p = EMIT(1)))
+		mfxc_mi_batch_buffer_end(p);
+	if (((s->bp - (uint32_t *)s->batch[s->bi].map) & 1) && (p = EMIT(1)))
+		mfxc_mi_noop(p);
+	if (!p)
+		return MEDMFX_REFUSE("JPEG picture of more commands than a batch holds (%u bytes)", MEDMFX_BATCH);
+	dwords = (uint32_t)(s->bp - (uint32_t *)s->batch[s->bi].map);
+	if (medmfx_exec(s, dwords) < 0) {
+		s->broken = 1;
+		return MEDMFX_FAIL;
+	}
+	s->bi = (s->bi + 1) % MEDMFX_PAIRS;
+	if (bo_wait(&s->slot[0].surf) < 0) {
+		s->broken = 1;
+		return MEDMFX_FAIL;
+	}
+	for (i = 0; i < f->nf; i++) {
+		dp[i] = (s->jw[i] + 63) & ~63u;
+		need += (size_t)dp[i] * s->jh[i];
+	}
+	if (s->lin_size < need) {
+		uint8_t *n = realloc(s->lin, need);
+		if (!n)
+			return MEDMFX_FAIL;
+		s->lin = n;
+		s->lin_size = need;
+	}
+	for (i = 0; i < CTIL_MEDIA_PLANES; i++) {
+		ms->plane[i][h] = NULL;
+		ms->pitch[i][h] = 0;
+		ms->out_ea[i][h] = 0;
+	}
+	for (i = 0, at = 0; i < f->nf; i++) {
+		medmfx_detile(s->slot[0].surf.map, s->jpic.pitch, rows[i], s->jh[i], s->jw[i], s->lin + at, dp[i]);
+		ms->plane[i][h] = s->lin + at;
+		ms->pitch[i][h] = (int32_t)dp[i];
+		at += (size_t)dp[i] * s->jh[i];
+		bytes += (uint64_t)s->jw[i] * s->jh[i];
+	}
+	ctil_media_count(h, CTIL_MEDIA_COPY_DETILE, bytes);
+	/* the planes as decoded: the chroma's subsampling is Y's factors over Cb's (the MCU structures' are
+	 * 1, 2 or 4 across, 1 or 2 down); JFIF's full range, BT.601 matrix and centred chroma ([JFIF]) */
+	{
+		uint32_t sx = f->nf == 3 ? f->h[0] / f->h[1] : 1, sy = f->nf == 3 ? f->v[0] / f->v[1] : 1;
+		ms->layout[h] = f->nf == 1 ? CTIL_ML_GRAY8 : sx == 2 && sy == 2 ? CTIL_ML_YUV420P : sx == 2 ? CTIL_ML_YUV422P
+			      : sx == 4 ? CTIL_ML_YUV411P : sy == 2 ? CTIL_ML_YUV440P : CTIL_ML_YUV444P;
+	}
+	ms->width[h] = f->x;
+	ms->height[h] = f->y;
+	ms->components[h] = (uint8_t)f->nf;
+	ms->color[h] = f->nf == 1 ? 1 : 2;
+	ms->range[h] = CTIL_MEDIA_RANGE_FULL;
+	ms->matrix[h] = CTIL_MEDIA_MATRIX_BT601;
+	ms->siting[h] = CTIL_MEDIA_SITING_CENTER;
+	ms->pts[h] = (int64_t)ms->packets[h];
+	return 1;
+}
+
+/* the N bytes staged: their markers' segments, the tables kept, the picture's scans decoded and the picture
+ * given (TABLES: a configuration's tables only, no picture) -> 1 (a picture), 0 (TABLES), or -1 */
+static int medmfx_jpeg(uint32_t h, struct medmfx_stream *s, uint32_t n, int tables)
+{
+	const uint8_t *p = s->stage[s->sp].map;
+	uint32_t at = 0, seg, len, k, i;
+	int code, frame = 0;
+	s->jmode = 0;
+	while ((code = mfmt_jpeg_markers_next(p, n, &at, &seg, &len)) >= 0 && code != 0xD9) {
+		struct mfmt_bits b = {p + seg, len * 8u, 0, 0, 0, NULL};
+		const char *name = mfmt_jpeg_markers_name(code);
+		if (code == 0xD8)
+			s->jri = 0; /* a new image: no restart interval until a DRI ([T81] B.2.4.4) */
+		else if (code == 0xC0 || code == 0xC1) {
+			if (tables || frame)
+				return MEDMFX_REFUSE("JPEG %s in %s: one frame a packet", name, tables ? "a configuration" : "a frame");
+			if (medmfx_jpeg_frame(s, p + seg, len) < 0)
+				return MEDMFX_FAIL;
+			frame = 1;
+		} else if ((code >= 0xC2 && code <= 0xCB && code != 0xC4 && code != 0xC8) || (code >= 0xCD && code <= 0xCF)) {
+			return MEDMFX_REFUSE("JPEG %s: the engine decodes SOF0 and SOF1 only (sequential DCT, Huffman)", name);
+		} else if (code == 0xDB) {
+			struct mfmt_jpeg_dqt q;
+			if (mfmt_jpeg_dqt(&b, &q) < 0)
+				return MEDMFX_REFUSE("JPEG DQT: its description refuses it (%s)", b.why ? b.why : "too short");
+			for (k = 0; k < q.tables; k++) {
+				memcpy(s->jq[q.tq[k]], q.q[k], sizeof s->jq[0]);
+				s->jq_set[q.tq[k]] = 1;
+			}
+		} else if (code == 0xC4) {
+			static struct mfmt_jpeg_dht d; /* 9 KiB: not on the stack */
+			if (mfmt_jpeg_dht(&b, &d) < 0)
+				return MEDMFX_REFUSE("JPEG DHT: its description refuses it (%s)", b.why ? b.why : "too short");
+			for (k = 0; k < d.tables; k++) {
+				uint32_t c = d.tc[k], t = d.th[k];
+				memcpy(s->jh_l[c][t], d.l[k], sizeof s->jh_l[0][0]);
+				memcpy(s->jh_val[c][t], d.val[k], sizeof s->jh_val[0][0]);
+				for (s->jh_n[c][t] = 0, i = 0; i < 16; i++)
+					s->jh_n[c][t] += d.l[k][i];
+				s->jh_set[c][t] = 1;
+			}
+		} else if (code == 0xDD) {
+			struct mfmt_jpeg_dri r;
+			if (mfmt_jpeg_dri(&b, &r) < 0)
+				return MEDMFX_REFUSE("JPEG DRI: its description refuses it (%s)", b.why ? b.why : "too short");
+			s->jri = r.ri;
+		} else if (code == 0xDC) {
+			return MEDMFX_REFUSE("JPEG DNL: the engine takes the frame's lines before its first scan");
+		} else if (code == 0xDA) {
+			uint32_t end;
+			if (!frame)
+				return MEDMFX_REFUSE("JPEG SOS before a frame header%s", tables ? " (in a configuration)" : "");
+			end = mfmt_jpeg_markers_scan_end(p, n, seg + len);
+			if (medmfx_jpeg_scan(s, p + seg, len, seg + len, end) < 0)
+				return MEDMFX_FAIL;
+			at = end;
+		}
+		/* SOI, APPn, COM, DAC (its SOFn refused), a stray RSTm: nothing to take */
+	}
+	if (tables)
+		return 0;
+	if (!frame || !s->jmode)
+		return MEDMFX_REFUSE("JPEG packet of %u bytes with no %s", n, frame ? "scan" : "frame header (SOF0, SOF1)");
+	return medmfx_jpeg_give(h, s);
+}
+
 /* ---- the back end's side (media.h) */
 
 int32_t CTIL_N(mediab_open)(uint32_t h, uint32_t codec, const uint8_t *extra, uint32_t n, uint32_t align,
@@ -1325,9 +1751,10 @@ int32_t CTIL_N(mediab_open)(uint32_t h, uint32_t codec, const uint8_t *extra, ui
 	(void)channels;
 	(void)rate;
 	medmfx.fail = 0;
-	if (codec != CTIL_MEDIA_H264)
+	medmfx.why[0] = 0;
+	if (codec != CTIL_MEDIA_H264 && codec != CTIL_MEDIA_JPEG)
 		return CTIL_MEDIA_UNBUILT;   /* no MFX path of ours for it: refused, never another library */
-	if (n && extra[0] == 1)
+	if (codec == CTIL_MEDIA_H264 && n && extra[0] == 1)
 		return CTIL_MEDIA_INVALID;   /* avcC: only Annex B's start codes */
 	if (medmfx_device() < 0)
 		return CTIL_MEDIA_UNBUILT;
@@ -1337,6 +1764,7 @@ int32_t CTIL_N(mediab_open)(uint32_t h, uint32_t codec, const uint8_t *extra, ui
 	for (i = 0; i < MEDMFX_SLOTS; i++)
 		s->slot[i].fsid = -1;
 	s->max_lt = -1;
+	s->codec = codec;
 	medmfx.s[h] = s;
 	medmfx.users++;
 	for (i = 0; i < MEDMFX_PAIRS; i++)
@@ -1348,11 +1776,11 @@ int32_t CTIL_N(mediab_open)(uint32_t h, uint32_t codec, const uint8_t *extra, ui
 	CTIL_N(media).threads[h] = 1;
 	CTIL_N(media).in[h] = s->stage[0].map;
 	CTIL_N(media).in_size[h] = (uint32_t)s->stage[0].size - CTIL_MEDIA_PAD;
-	/* the configuration's parameter sets (Annex B) */
+	/* the configuration's parameter sets (Annex B), or a JPEG's tables ([T81] B.5's abbreviated format) */
 	if (n) {
 		memcpy(s->stage[0].map, extra, n);
 		ctil_media_count(h, CTIL_MEDIA_COPY_STAGE, n);
-		if (medmfx_units(h, s, n) < 0) {
+		if (codec == CTIL_MEDIA_JPEG ? medmfx_jpeg(h, s, n, 1) < 0 : medmfx_units(h, s, n) < 0) {
 			CTIL_N(mediab_close)(h);
 			return CTIL_MEDIA_INVALID;
 		}
@@ -1424,10 +1852,19 @@ int32_t CTIL_N(mediab_decode)(uint32_t h, uint32_t n)
 	struct ctil_media_state *ms = &CTIL_N(media);
 	int i, p;
 	medmfx.fail = 0;
+	medmfx.why[0] = 0;
 	if (!s || s->broken)
 		return CTIL_MEDIA_INVALID;
 	if (ms->in[h] != s->stage[s->sp].map && !CTIL_N(mediab_room)(h, n))
 		return CTIL_MEDIA_INVALID;
+	if (s->codec == CTIL_MEDIA_JPEG) {
+		/* a picture a packet, given at once */
+		i = medmfx_jpeg(h, s, n, 0);
+		s->sp = (s->sp + 1) % MEDMFX_PAIRS;
+		if (!CTIL_N(mediab_room)(h, 0))
+			return CTIL_MEDIA_INVALID;
+		return i == 1 ? 1 : CTIL_MEDIA_INVALID;
+	}
 	if (medmfx_units(h, s, n) < 0 || medmfx_finish(h, s) < 0) {
 		s->open = 0;
 		return CTIL_MEDIA_INVALID;
@@ -1451,6 +1888,12 @@ int CTIL_N(medmfx_fail)(void)
 	return medmfx.fail;
 }
 
+/* the last call's refusal by name (JPEG's), "" for none */
+const char *CTIL_N(medmfx_why)(void)
+{
+	return medmfx.why;
+}
+
 /* the end of the stream (host_media_flush): an open picture submitted, the pictures still held given one a call
  * in output order -> 1, or 0 when none is left (the references stay: the next stream starts with an IDR) */
 int32_t CTIL_N(mediab_flush)(uint32_t h)
@@ -1458,8 +1901,11 @@ int32_t CTIL_N(mediab_flush)(uint32_t h)
 	struct medmfx_stream *s = medmfx.s[h];
 	int i;
 	medmfx.fail = 0;
+	medmfx.why[0] = 0;
 	if (!s || s->broken)
 		return CTIL_MEDIA_INVALID;
+	if (s->codec == CTIL_MEDIA_JPEG)
+		return 0;   /* each picture was given at its decode: none held */
 	if (medmfx_finish(h, s) < 0)
 		return CTIL_MEDIA_INVALID;
 	i = medmfx_next_out(s, 1);
