@@ -96,4 +96,10 @@ data raise: writes (((:REG 2) . 1)) traps ((NOT (/= (:REG 1) 0)))
 data raise: writes (((:REG 2) IF (/= (:REG 1) 0) 1 2)) traps ((AND (/= (:REG 1) 0) (= (:REG 3) 0)))
 data raise: writes (((:REG 2) . 7)) traps ((= (:REG 4) 0) (AND (/= (:REG 1) 0) (= (:REG 3) 0)))
 multi-store: (((:STORE) MEM-WRITE 32 (WRAP 16 (:REG CORE::RA)) (BSWAP 32 (WRAP 32 (:REG CORE::RB)))) ((:STORE) MEM-WRITE 32 (WRAP 16 (WRAP 16 (+ (:REG CORE::RA) 4))) (BSWAP 32 (WRAP 32 (WRAP 32 (+ (:REG CORE::RB) 1))))))
+simp (ASH 1 100): 1267650600228229401496703205376
+simp (ASH 1 1500): (ASH 1 1500)
+simp (ONES 64 8): 4722366482869645213440
+simp (ONES 1500): (ONES 1500)
+simp (* 3 5): 15
+simp (+ 1 2 3): 6
 [exit 0]

@@ -858,6 +858,23 @@
     (multiple-value-bind (a b) (const-range x)
       (and a b (<= lo a) (<= b hi))))
 
+  (defconstant +simp-fold-bits+ 1023
+    "the widest integer SIMP computes from constants: ctil's at transpile time are 1024-bit two's
+     complement (tools/btil/src/lisp.h), an operation past that an error that ends the run (builtin.c,
+     CHK-OVF)")
+
+  (defun simp-fold-past (x)
+    "could X, an operation of integers that SIMP computes ((ONES n [pos]), + - * ASH LOGAND LOGIOR
+     LOGXOR), give an integer wider than +SIMP-FOLD-BITS+? (fnprove.lisp's FN-FOLD-PAST, the same bounds)"
+    (flet ((len (v) (if (integerp v) (integer-length v) 0)))
+      (> (cond ((eq (car x) 'ones) (+ (or (second x) 0) (or (third x) 0)))
+               ((eq (car x) 'ash)
+                (if (and (integerp (third x)) (> (third x) 0)) (+ (len (second x)) (third x)) (len (second x))))
+               ((eq (car x) '*) (reduce #'+ (mapcar #'len (cdr x))))
+               ((member (car x) '(+ -)) (+ (reduce #'max (mapcar #'len (cdr x)) :initial-value 0) (length (cdr x))))
+               (t (reduce #'max (mapcar #'len (cdr x)) :initial-value 0)))
+         +simp-fold-bits+)))
+
   (defun simp (x)
     "X simplified (SIMP-1), the answer kept while a search runs (*SIMP-MEMO*)"
     (if (or (atom x) (null *simp-memo*) *range-facts*)
@@ -939,13 +956,16 @@
                         (append (subseq x 0 k) (list (nth (nth k x) *rounding-modes*)) (nthcdr (1+ k) x))))
                      ;; core's (ones n [pos]) of constants is its value: a description's all-ones
                      ;; (u1219's OC-ADD) is a number, as a guest's is
-                     ((and (eq (car x) 'ones) (integerp (second x)) (<= 0 (second x) 4096)
-                           (or (null (cddr x)) (and (integerp (third x)) (<= 0 (third x) 4096) (null (cdddr x)))))
+                     ((and (eq (car x) 'ones) (integerp (second x)) (<= 0 (second x))
+                           (or (null (cddr x)) (and (integerp (third x)) (<= 0 (third x)) (null (cdddr x))))
+                           (not (simp-fold-past x)))
                       (ash (1- (ash 1 (second x))) (or (third x) 0)))
-                     ;; arithmetic on constants
+                     ;; arithmetic on constants, left as it is where the value could be past
+                     ;; +SIMP-FOLD-BITS+ (SIMP-FOLD-PAST)
                      ((and (member (car x) '(+ - * ash logand logior logxor))
                            (cdr x) (every #'integerp (cdr x))
-                           (or (not (eq (car x) 'ash)) (<= (third x) 4096)))
+                           (or (not (eq (car x) 'ash)) (= (length x) 3))
+                           (not (simp-fold-past x)))
                       (apply (car x) (cdr x)))
                      ;; shifts and rotates by 0, or of 0
                      ((and (eq (car x) 'ash) (= (length x) 3) (or (eql (second x) 0) (eql (third x) 0)))

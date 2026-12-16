@@ -169,3 +169,9 @@
        (insn (find-insn 'core::nrm 'core::st2))
        (effects (guest-effects 'core::nrm insn (guest-assumptions insn))))
   (format t "multi-store: ~S~%" effects))
+
+;; SIMP computes no integer past ctil's 1023 bits (+SIMP-FOLD-BITS+): an overflow there ends the
+;; run. A shift, an all-ones or a product past it stays as it is; one within it is its value
+(let ((*print-pretty* nil))
+  (dolist (x '((ash 1 100) (ash 1 1500) (ones 64 8) (ones 1500) (* 3 5) (+ 1 2 3)))
+    (format t "simp ~S: ~S~%" x (simp x))))
