@@ -40,8 +40,11 @@ if(XSPE_PLATFORM STREQUAL "dos" AND NOT XSPE_MODE STREQUAL "lle")
     set(XSPE_VOODOO_GPU ON)
 endif()
 # the GPU hosts it is described for: Vulkan, and the Voodoo (its pictures and draws through
-# the presenter's planner, src/present/vd*.lisp)
-set(XSPE_MACHINE_GPUS vk mtl voodoo)
+# the presenter's planner, src/present/vd*.lisp); the CPU and an Adreno through KGSL take its
+# picture as any machine's (show.lisp's PRESENT-PICTURE: swframe.lisp, a8hosts.lisp on the Adreno)
+set(XSPE_MACHINE_GPUS vk mtl voodoo sw adreno)
+# XSPE_GPU=auto picks from the hosts it picked before (an explicit -DXSPE_GPU=sw or adreno takes the others)
+set(XSPE_MACHINE_AUTO_GPUS vk mtl voodoo)
 # the binary only: the picture shown through the presenter, the entry
 # (on MS-DOS with no presenter, XSPE_PLATFORM=dos and XSPE_GPU=vk: on the Voodoo2 instead, showvd.lisp)
 if(XSPE_PLATFORM STREQUAL "dos" AND NOT XSPE_GPU STREQUAL "voodoo")
