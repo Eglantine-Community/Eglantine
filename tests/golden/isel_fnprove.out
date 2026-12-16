@@ -28,6 +28,17 @@ call: bl call; ret
   (:refused "word 0 (94000000, bl): it writes the pc (a branch or a call): not a straight-line leaf")
 branch: cbz x0, 1f; add x0, x0, #1; 1: ret
   (:refused "word 0 (b4000040, cbz-64): it writes the pc (a branch or a call): not a straight-line leaf")
+subs2: subs x0, x0, x1; ret
+  (:proved)
+    returns: (:proved)
+    x0: (:proved)
+eq2: cmp x0, x1; cset x0, eq; ret
+  (:proved)
+    returns: (:proved)
+    x0: (:proved)
 storeload: str x1, [x0]; ldr x0, [x2]; ret
   (:refused "word 1 (f9400040, ldr-64-uimm): a read of memory after a store (memory order is not modelled yet)")
+fn-fold (ash 1 1022): computed, 1023 bits
+fn-fold (ash 1 1023): (ash ...) by 1023: up to 1024 bits, past the 1023 that are computed
+fn-fold (ones 2000): (ones ...) of 2000 bits: up to 2000 bits, past the 1023 that are computed
 [exit 0]

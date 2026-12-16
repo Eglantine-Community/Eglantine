@@ -28,7 +28,9 @@
 ;;;; description does not give (:unknown) or that may raise; an effect other
 ;;;; than a store; a read of memory after a store (memory order is not
 ;;;; modelled yet); an ISA with delay slots (DEFCONTROL :delay, MIPS: not
-;;;; yet); no next-pc write in MAX words.
+;;;; yet); field arithmetic whose result could be wider than 1023 bits
+;;;; (FN-FOLD names the shift count or width: ctil's integers at transpile
+;;;; time are 1024 bits); no next-pc write in MAX words.
 ;;;;
 ;;;;   (fn-prove ISA ABI WORDS MEANING :decode DECODE [:org ORG])
 ;;;;     -> (values VERDICT ROWS)
@@ -41,7 +43,10 @@
 ;;;; PROVE-SAME (prove.lisp): the next pc is the link register's value at
 ;;;; the entry (the function returns); each result is its meaning; the stack
 ;;;; pointer and every callee-saved register written hold their entry value;
-;;;; the stores are the meaning's, one for one; no other place is written.
+;;;; the stores are the meaning's, one for one; a flag or a register of
+;;;; another file written is the caller's to keep (as a scratch register is)
+;;;; unless the ABI's :callee-saved-bits names it, whose bits then hold their
+;;;; entry value; no other place is written.
 ;;;; VERDICT is :proved when every row is, else the first row's verdict that
 ;;;; is not (:refuted, with its counterexample, :unknown or :unsupported), or
 ;;;; :refused with FN-EFFECT's reason.
@@ -84,9 +89,40 @@
     '("+" "-" "*" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "ASH" "INTEGER-LENGTH" "FLOOR" "CEILING" "MOD" "REM"
       "ONES" "WRAP" "SEXT" "ROTL" "ROTR" "MIN" "MAX" "ABS" "LOGCOUNT" "LDB" "LOGBITP" "BSWAP" "CLZ"))
 
+  (defconstant +fn-fold-bits+ 1023
+    "the widest integer FN-FOLD computes: ctil's at transpile time are 1024-bit two's complement
+     (tools/btil/src/lisp.h), an operation past that an error (builtin.c, CHK-OVF)")
+
+  (defvar *fn-fold-refused* nil "why FN-FOLD left an operation of integers uncomputed, or nil")
+
+  (defun fn-fold-past (y)
+    "why Y, an operation of integers, could give an integer wider than +FN-FOLD-BITS+ (its shift count or
+     width named), or nil"
+    (let ((name (symbol-name (car y))) (args (cdr y)))
+      (flet ((len (v) (if (integerp v) (integer-length v) 0))
+             (past (n what) (and (> n +fn-fold-bits+)
+                                 (format nil "(~(~A~) ...) ~A: up to ~D bits, past the ~D that are computed"
+                                         (car y) what n +fn-fold-bits+))))
+        (cond ((string= name "ASH")
+               (and (integerp (second args)) (> (second args) 0)
+                    (past (+ (len (first args)) (second args)) (format nil "by ~D" (second args)))))
+              ((string= name "ONES")
+               (past (+ (or (first args) 0) (or (second args) 0)) (format nil "of ~D bits" (first args))))
+              ((string= name "LDB")
+               (past (max (second (first args)) (third (first args)))
+                     (format nil "of ~D bits at ~D" (second (first args)) (third (first args)))))
+              ((member name '("WRAP" "SEXT" "ROTL" "ROTR" "BSWAP" "CLZ") :test #'string=)
+               (past (first args) (format nil "of width ~D" (first args))))
+              ((string= name "*")
+               (past (reduce #'+ (mapcar #'len args)) "of a product"))
+              ((member name '("+" "-") :test #'string=)
+               (past (+ (reduce #'max (mapcar #'len args) :initial-value 0) (length args)) "of a sum"))
+              (t nil)))))
+
   (defun fn-fold (x)
     "X with each operation of *FN-FOLD-OPS* whose operands are integers (LDB's byte specifier of integers)
-     computed: the fields' values make most of a description's field arithmetic constant"
+     computed: the fields' values make most of a description's field arithmetic constant. A shift count or a
+     width that could give an integer past +FN-FOLD-BITS+ is not computed: *FN-FOLD-REFUSED* says which"
     (if (or (atom x) (eq (car x) 'quote))
         x
         (let ((y (cons (car x) (mapcar #'fn-fold (cdr x)))))
@@ -94,7 +130,10 @@
                    (every (lambda (a) (or (integerp a)
                                           (and (consp a) (eq (car a) 'byte) (every #'integerp (cdr a)))))
                           (cdr y)))
-              (let ((v (eval y))) (if (integerp v) v y))
+              (let ((past (fn-fold-past y)))
+                (if past
+                    (progn (setq *fn-fold-refused* past) y)
+                    (let ((v (eval y))) (if (integerp v) v y))))
               y))))
 
   (defun fn-effect (isa words &key decode (org 0) (max 64))
@@ -120,7 +159,13 @@
                    (flet ((why (text)
                             (return-from fn-effect
                               (values nil (format nil "word ~D (~8,'0X, ~(~A~)): ~A" k w (insn-name insn) text))))
-                          (sub (e) (simp (fn-fold (fn-subst e fields pc-form pc regs others)))))
+                          (sub (e) (let* ((*fn-fold-refused* nil)
+                                          (v (fn-fold (fn-subst e fields pc-form pc regs others))))
+                                     (when *fn-fold-refused*
+                                       (return-from fn-effect
+                                         (values nil (format nil "word ~D (~8,'0X, ~(~A~)): ~A"
+                                                             k w (insn-name insn) *fn-fold-refused*))))
+                                     (simp v))))
                      (dolist (x ws)
                        ;; a branch or a call: an effect on the pc's or the next pc's place
                        (when (and (consp (car x)) (eq (car (car x)) :effect)
@@ -161,6 +206,20 @@
                                        :others (reverse others) :stores stores :next next)
                                  nil)))))))
       (values nil (format nil "no return in its ~D words" (length words)))))
+
+  (defun fn-kept (abi-name place)
+    "what ABI ABI-NAME keeps of PLACE across a call: nil (the caller's to keep: a flag or a register of
+     another file that :callee-saved-bits does not name), ((lsb width) ...) (the bits it names), or :none
+     (PLACE is no flag or register: the ABI says nothing of it)"
+    (let ((file (cond ((and (consp place) (eq (car place) :flag) (symbolp (second place))) (second place))
+                      ((and (consp place) (eq (car place) :rf) (symbolp (second place))) (second place))))
+          (n (and (consp place) (eq (car place) :rf) (third place))))
+      (if (null file)
+          :none
+          (loop for (f first last lsb width) in (abi abi-name :callee-saved-bits)
+                when (and (string= (symbol-name f) (symbol-name file))
+                          (or (null n) (and (integerp n) (<= first n last))))
+                  collect (list lsb width)))))
 
   (defun fn-prove (isa abi-name words meaning &key decode (org 0))
     "(values verdict rows): is the leaf function WORDS of ISA under the ABI ABI-NAME equal to MEANING? (the header)"
@@ -204,8 +263,17 @@
                                    rows)
                              (progn (row (format nil "store ~D's address" i) (second g) (sublis env (second m)))
                                     (row (format nil "store ~D's value" i) (third g) (sublis env (third m))))))))
+          ;; the other places: a flag or a register of another file is the caller's to keep unless the ABI's
+          ;; :callee-saved-bits names it (as a scratch register is); anything else, no meaning declares
           (dolist (o (getf eff :others))
-            (push (list (format nil "~S" (car o)) (list :refuted "a place the meaning does not declare")) rows)))
+            (let ((kept (fn-kept abi-name (car o))))
+              (cond ((null kept))
+                    ((eq kept :none)
+                     (push (list (format nil "~S" (car o)) (list :refuted "a place the meaning does not declare")) rows))
+                    (t (dolist (b kept)
+                         (row (format nil "~S kept" (car o))
+                              (list 'ldb (list 'byte (second b) (first b)) (cdr o))
+                              (list 'ldb (list 'byte (second b) (first b)) (car o)))))))))
         (setq rows (reverse rows))
         (let ((bad (find-if-not (lambda (r) (eq (first (second r)) :proved)) rows)))
           (values (if bad (cons (first (second bad)) (cons (first bad) (rest (second bad)))) (list :proved))
