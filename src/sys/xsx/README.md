@@ -36,6 +36,11 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `hle/xmisc.lisp` | the offline areas of QueryApiImpl: XNetworking, XStore (one licensed title, no product), XGameUI (no UI), XPersistentLocalStorage, XDisplay (HDR, shell, capture), XSpeechSynthesizer (silent stream); the async calls with a result use a payload block |
 | `hle/xsapi.lisp` | XSAPI's Xbl calls, offline (the service configuration id, a context, the profile and gamertag, presence, achievements and their list, one statistic, a multiplayer session) |
 | `hle/xwinrt.lisp` | XWinRT, offline: HSTRINGs, the activation-factory registry (20 built-in classes), factories, instances and the typed interface id |
+| `hle/xapu.lisp` | AcpHal's APU heap (device window, first-fit aligned blocks, the address maps) |
+| `hle/xaud2.lisp`, `xapush.lisp`, `xchad.lisp` | xaudio2_9 (a null sink: engines, voices, queues, counters), xapu (the command ring) and chad (convolver streams); XMA2, Opus and a loaded impulse response are refused and counted |
+| `hle/xginput.lisp`, `xgxs.lisp` | GameInput (readings, the keyboard and mouse map, rumble, HID reports; no pad offline) and xg_xs (swizzle choice, buffer layout; the computers and the texture layouts are refused) |
+| `hle/xcurl.lisp`, `xhttp.lisp` | XCurl and libHttpClient, offline (handles, mock rules, the 503 offline answer) |
+| `hle/xdstor.lisp`, `xbink.lisp`, `xffx.lisp`, `xbvh.lisp` | DStorage (queues, memory copies; files, zlib, GDeflate and BCPack refused), Bink2Scarlett (settings and stream state; no decoder), FidelityFX (contexts, queries; dispatch refused) and XboxBvhBuilder (objects; builds refused) |
 | `hle/xuserx.lisp` | XUser's gamer picture (a 70-byte PNG of ours), token and signature (8-bit and UTF-16), resolves with no UI, the sign-out deferral, the change events' tokens |
 | `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |

@@ -21,7 +21,7 @@
  *
  *   xload.exe: XGameRuntimeInitialize() is S_OK; XMemAlloc(64, 0) is not NULL and its memory is zero;
  *              XMemFree of it; an unknown export of xgameruntime.dll returns 0; xaudio2_9.dll's
- *              ordinal 4 (a stub) returns 0; the .data pointer equals the rebased .text.
+ *              ordinal 23 (a stub) returns 0; the .data pointer equals the rebased .text.
  *   xmem.exe:  XMemSetAllocationHooks(f, NULL) is E_INVALIDARG; XMemGetAllocationHooks(&a, &f) is
  *              S_OK; a(32, 0) (the default allocator, called through its pointer) is not NULL; the
  *              block freed with f and a(32, 0) again gives the same block (first fit); XMemGetAll-
@@ -239,7 +239,7 @@ static int xload(const char *dir)
         { "xgameruntime.dll", "XMemAlloc", 0, 0 },
         { "xgameruntime.dll", "XMemFree", 0, 0 },
         { "xgameruntime.dll", "XNoSuchExportForTheTest", 0, 0 },
-        { "xaudio2_9.dll", NULL, 4, 0 },
+        { "xaudio2_9.dll", NULL, 23, 0 },   /* Xma2DecodePacket: a stub (the decoder is not described) */
     };
     headers();
     imports(imps, 5);
@@ -1304,11 +1304,36 @@ static int apu(const char *dir)
     return save(dir, "apu.exe");
 }
 
+/* shim.exe: the refusals and one XCurl answer of the shim DLLs */
+static int shim(const char *dir)
+{
+    struct imp imps[] = {
+        { "xaudio2_9.dll", NULL, 1, 0 },
+        { "xg_xs.dll", "XGGetTexture2DLayout", 0, 0 },
+        { "XCurl.dll", "curl_easy_init", 0, 0 },
+        { "XCurl.dll", "curl_easy_perform", 0, 0 },
+        { "Bink2Scarlett.dll", "BinkGetError", 0, 0 },
+    };
+    const uint32_t H = 0x3100, PP = 0x3110;
+    headers();
+    imports(imps, 5);
+    relocs();
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    lea(RCX, PP); movi(RDX, 0); movi(R8, 0); call_slot(imps[0].slot); want32(0x80004001, 1);
+    movi(RCX, 0); movi(RDX, 0); call_slot(imps[1].slot); want32(0x80004001, 2);
+    call_slot(imps[2].slot); st(H, RAX);
+    ld(RCX, H); call_slot(imps[3].slot); want32(3, 3);                    /* no URL: CURLE_URL_MALFORMAT */
+    call_slot(imps[4].slot); put("\x48\x85\xC0", 3); unless(JNZ, 4);      /* BinkGetError is never NULL */
+    finish();
+    return save(dir, "shim.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]);
 }

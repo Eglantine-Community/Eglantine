@@ -19,6 +19,17 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xsapi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xwinrt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xapu.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xaud2.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xapush.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xchad.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xginput.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xgxs.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xcurl.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xhttp.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xdstor.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xbink.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xffx.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xbvh.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xareas.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xapi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dispatch.lisp)
