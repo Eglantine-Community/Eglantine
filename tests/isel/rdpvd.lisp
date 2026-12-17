@@ -142,4 +142,8 @@
   (run-list *r*)
   (done "an image loaded as a texture in its list" +fb+ (* 32 6 2)))
 (case-image-texture)
+(unless (and (= (rdp-rgb565-to-rgba5551 (rdp-rgba5551-to-rgb565 #xF83F) 1) #xF83F)
+             (= (rdp-rgba5551-to-rgb24 #xF801) #xFF0000)
+             (= (z14-to-z16 (z16-to-z14 #x1230)) #x1230))
+  (error "rdpvd: format conversion check failed"))
 (setq *bad* *checked*)

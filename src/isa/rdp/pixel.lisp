@@ -118,6 +118,31 @@
         (return)))
     (logior (ash e 13) (ash (logand (ash (- z (aref *z-base* e)) (- (aref *z-shift* e))) #x7FF) 2))))
 
+(defun z14-to-z16 (v)
+  "Convert an N64 16-bit Z entry V (14-bit float + 2 range bits) to 16-bit unsigned depth."
+  (declare (type u16 v))
+  (ash (z-decompress v) -2))
+
+(defun z16-to-z14 (v)
+  "Convert 16-bit unsigned depth V to an N64 16-bit Z entry (depth range 0)."
+  (declare (type u16 v))
+  (z-compress (ash v 2)))
+
+(defun rdp-rgba5551-to-rgb565 (v)
+  "Convert an N64 16-bit RGBA5551 pixel V to RGB565 (green low bit replicated from bit 4)."
+  (declare (type u16 v))
+  (texfmt-pack-555-to-565 (ldb (byte 5 11) v) (ldb (byte 5 6) v) (ldb (byte 5 1) v)))
+
+(defun rdp-rgb565-to-rgba5551 (v cvg-bit)
+  "Convert a 16-bit RGB565 word V back to N64 RGBA5551 with coverage bit CVG-BIT (0 or 1)."
+  (declare (type u16 v) (type u8 cvg-bit))
+  (texfmt-rgb565-to-rgba5551 v cvg-bit))
+
+(defun rdp-rgba5551-to-rgb24 (v)
+  "Convert an N64 16-bit RGBA5551 pixel V to 24-bit #x00RRGGBB."
+  (declare (type u16 v))
+  (texfmt-555-to-rgb24 (ldb (byte 5 11) v) (ldb (byte 5 6) v) (ldb (byte 5 1) v)))
+
 (defun log2-16 (v)
   (declare (type u32 v))
   (logior (if (/= (logand v #xFF00) 0) 8 0) (if (/= (logand v #xF0F0) 0) 4 0)

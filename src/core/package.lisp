@@ -104,7 +104,9 @@
     #:tf-block #:tf-channels #:tf-usage #:tf-host #:tf-props #:*texfmts* #:texfmt-register #:texfmt-find
     #:texfmt-fields #:texfmt-field #:texfmt-block-bytes #:texfmt-used-fields #:texfmt-plan #:texfmt-select
     #:texfmt-prefix-p #:texfmt-bridge-pairs #:define-texfmt-bridge #:define-texfmt-num-kind-fn #:define-texfmt-bytes-fn
-    #:texfmt-cost #:texfmt-swizzle #:texfmt-repack-form #:texfmt-widen #:texfmt-f16-f32-bits
+    #:texfmt-cost #:texfmt-swizzle #:texfmt-repack-form #:texfmt-widen #:texfmt-pack-rgb565 #:texfmt-pack-555-to-565
+    #:texfmt-pack-rgba5551 #:texfmt-pack-abgr1555 #:texfmt-rgb565-to-rgba5551 #:texfmt-rgb565-to-abgr1555
+    #:texfmt-pack-rgb888 #:texfmt-555-to-rgb24 #:texfmt-f16-f32-bits
     #:texfmt-f24-f32-bits #:texfmt-f32-unorm #:texfmt-uf-f32-bits #:texfmt-f32-uf #:texfmt-load-form #:texfmt-store-form #:texfmt-store-kind-form #:define-texfmt-texel
     #:defcodec-const #:defcodec-table #:defcodec-fn #:*codec-consts* #:*codec-tables* #:*codec-fns*
     #:bc1-texel #:bc2-texel #:bc2-texel-words #:bc3-texel #:bc3-texel-words #:bc4-unorm-texel #:bc4-snorm-texel #:bc5-unorm-texel #:bc5-snorm-texel #:bc6h-uf16-texel #:bc6h-sf16-texel #:bc6h-texel-words #:*bc6-px* #:bc7-texel #:e5b9g9r9-texel #:e5b9g9r9-texel-words #:astc-texel #:+astc-error-rgba+ #:etc2-rgb-texel #:etc2-rgb-a1-texel #:etc2-rgba-texel #:eac-r11-unorm-texel #:eac-r11-snorm-texel #:eac-rg11-unorm-texel #:eac-rg11-snorm-texel #:*texfmt-codec-decodes* #:texfmt-codec-decode #:texfmt-decode-texfmt #:texfmt-texel #:texfmt-texel-p #:texfmt-texel-bytes #:texfmt-morton-2d #:texfmt-morton-3d #:texfmt-gs-addr32 #:texfmt-gs-addr16 #:texfmt-gs-addr8 #:texfmt-gs-addr4 #:texfmt-field-bits #:texfmt-fits
@@ -314,4 +316,25 @@
     #:gmt-decompresses #:gmt-elided-resolves #:gmt-zbc-hits #:gmt-zbc-misses
     #:gmt-cost-emitted #:gmt-cost-saved
     #:gpumeta-table-init #:gpumeta-register #:gpumeta-unregister #:gpumeta-state
-    #:gpumeta-zbc-lookup-or-alloc #:gpumeta-on-clear #:gpumeta-on-use))
+    #:gpumeta-zbc-lookup-or-alloc #:gpumeta-on-clear #:gpumeta-on-use
+    ;; generic render-target cache, dirty-box sync, and write-epoch tracking (core/gfx/rtcache.lisp)
+    #:+rtcache-entries+ #:+rtepoch-lines+ #:+rtepoch-rows+
+    #:*rtcache* #:rtcache #:make-rtcache #:rtcache-p
+    #:rtc-address #:rtc-width #:rtc-height #:rtc-host-fmt #:rtc-guest-fmt #:rtc-image
+    #:rtc-layout #:rtc-pitch #:rtc-tile-mode #:rtc-span-bytes #:rtc-depth-p #:rtc-dirty
+    #:rtc-write-gen #:rtc-load-box #:rtc-dirty-box #:rtc-next
+    #:rtbox-x0 #:rtbox-y0 #:rtbox-x1 #:rtbox-y1
+    #:rtbox-empty-p #:rtbox-set #:rtbox-clear #:rtbox-copy #:rtbox-union #:rtbox-and #:rtbox-inside-p #:rtbox-align-x
+    #:rtepoch #:make-rtepoch #:rtepoch-p #:rte-line-stamp #:rte-row-stamp #:rte-epoch
+    #:rtepoch-reset #:rtepoch-mark-addr #:rtepoch-mark-all #:rtepoch-stamp-row #:rtepoch-row-stale-p #:rtepoch-advance
+    #:rtcache-clear-slot #:rtcache-reset-of #:rtcache-reset #:rtcache-slot-of #:rtcache-at #:rtcache-dims
+    #:rtcache-host-fmt #:rtcache-write-gen #:rtcache-dirty-p #:rtcache-mark-dirty
+    #:rtcache-overlaps-p #:rtcache-find-match #:rtcache-pick-slot #:rtcache-record-of #:rtcache-record
+    #:rtcache-attached-p #:do-rtcache-overlapping #:rtcache-find-for-cpu #:with-rtcache-slot
+    #:rtcache-load-x0 #:rtcache-load-y0 #:rtcache-load-x1 #:rtcache-load-y1
+    #:rtcache-dirty-x0 #:rtcache-dirty-y0 #:rtcache-dirty-x1 #:rtcache-dirty-y1
+    #:rtcache-load-box-empty-p #:rtcache-dirty-box-empty-p
+    #:rtcache-clear-load-box #:rtcache-clear-dirty-box
+    #:rtcache-set-load-box #:rtcache-mark-dirty-box #:rtcache-box-inside-load-p #:rtcache-union-load-box
+    #:rtcache-dirty-rows-overlap-p #:do-rtcache-uncovered-rows
+    #:rtcache-slot-matches-p #:rtcache-count-stale-rows #:do-rtcache-stale-rows #:rtcache-bind-box))

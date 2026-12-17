@@ -414,3 +414,11 @@
     (host-write-string ", taken over ") (host-write-udec (tcx-evicted c))
     (host-newline))
   nil)
+
+(defun rtcache-finish-writeback (slot gva)
+  "Notify texcache of GPU writeback at GVA and clear dirty flag for target SLOT."
+  (declare (type (unsigned-byte 32) slot) (type (unsigned-byte 64) gva))
+  (let ((rc *rtcache*))
+    (texcache-wrote gva (aref (rtc-span-bytes rc) slot))
+    (setf (aref (rtc-dirty rc) slot) 0))
+  nil)

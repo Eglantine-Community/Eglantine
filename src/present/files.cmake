@@ -28,7 +28,6 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/raster.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sxspr.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/texcache.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/rtcache.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/progs.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/input.lisp
     ${CMAKE_CURRENT_LIST_DIR}/pdraw.lisp
@@ -65,7 +64,6 @@ set(XSPE_PRESENT_DX12
     ${CMAKE_CURRENT_LIST_DIR}/dx12shader.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dx12frame.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/texcache.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/rtcache.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/progs.lisp)
 set(XSPE_PRESENT_DX12_GRV ${CMAKE_CURRENT_LIST_DIR}/dx12grv.lisp)
 # on an Intel GPU (XSPE_GPU=i915): the GPU's fills of guest memory through the freebsd-drm host (i9frame.lisp),

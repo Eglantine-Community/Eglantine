@@ -11,6 +11,7 @@ Loaded directly by `XSPE_CORE` (or on demand by presenters for `bufplan.lisp`):
 |---|---|---|
 | [gfx.lisp](gfx.lisp) | `XSPE_CORE` via [files.cmake](files.cmake) | Canonical abstract graphics state: `defgfxstate`, `defgfxenum`, `gs`, `gfx-draw`, `gfx-clear`, `gfx-clear-masked`, `gfx-flip` ([docs/gfx.md](../../../docs/gfx.md)) |
 | [gpustate.lisp](gpustate.lisp) | `XSPE_CORE` (after `core/passplan.lisp`) | Declarative raw GPU state-shadow, context-roll elimination, hazard-safe draw batching, and fast-clear metadata ([docs/gpustate.md](../../../docs/gpustate.md)) |
+| [rtcache.lisp](rtcache.lisp) | `XSPE_CORE` (after `core/gfx/gpustate.lisp`) | Generic guest render-target cache with dirty-box sync, line write-epoch tracking, overlap checks, and attachment tracking |
 | [bufplan.lisp](bufplan.lisp) | [src/present/files.cmake](../../present/files.cmake) | Zero-copy buffer-flow solver: buffers described by their facts, each flow's strategy derived |
 
 ## Host-agnostic presenter state (`:present`, `:gputrack`)
@@ -22,7 +23,6 @@ Loaded in exact order by [src/present/files.cmake](../../present/files.cmake) af
 | [state.lisp](state.lisp) | `:present` | Shared presenter state struct definition across GPU hosts (Vulkan, Metal) |
 | [common.lisp](common.lisp) | `:present` | Backend-neutral presenter logic shared by Vulkan, Metal, and future backends |
 | [texcache.lisp](texcache.lisp) | `:present` | Generic guest texture cache keyed by address/format/extent with write invalidation |
-| [rtcache.lisp](rtcache.lisp) | `:present` | Generic guest render-target cache with dirty writeback, overlap checks, and attachment tracking |
 | [progs.lisp](progs.lisp) | `:present` | Generic translated shader-program cache with write invalidation |
 | [input.lisp](input.lisp) | `:present` | Generic vertex-input and constant-buffer staging from guest memory |
 | [detilebody.lisp](detilebody.lisp) | `:present` | Sink-agnostic SX detile shader body shared by SPIR-V (`detile.lisp`) and `grv` (`detilegrv.lisp`) |

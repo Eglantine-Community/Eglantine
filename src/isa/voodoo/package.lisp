@@ -27,4 +27,6 @@
    #:vd-display-open #:vd-display-begin #:vd-display-put2 #:vd-display-swap #:vd-display-close
    #:vd-rgb565 #:vd-out #:vd-in #:vd-lfb-in #:vd-lfb-in16 #:vd-fifo-wait #:vd-idle #:*vd-card* #:*vd-ref*
    #:vd-display-use #:vd-display-layout #:vd-out16 #:vd-restore #:*vd-shadow* #:*vd-scale* #:+vd-lfb-base+
+   #:*vd-chip-shadow* #:*vd-chip-shadow-set* #:vd-shadow-reset #:vd-shadow-write #:vd-shadow-write-state
+   #:vd-lfb-out #:vd-lfb-out16 #:vd-lfb-mode-val #:vd-shadow-clip #:vd-shadow-fastfill #:do-vd-lfb-read-box
    #:+vd-screen-w+ #:+vd-screen-h+ #:vd-state-plan #:vd-cost-model #:vd-config-register))

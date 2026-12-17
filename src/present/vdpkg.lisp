@@ -16,9 +16,22 @@
     #:present-show-drawn #:present-pair-summary
     #:present-shot
     ;; a rasterizer's primitives, planned onto the card or the CPU (vdraster.lisp)
+    #:present-clear #:present-raster-sync-dirty
     #:present-raster-open #:present-raster-draw #:present-raster-upload-begin #:present-raster-upload
     #:present-raster-put16 #:present-raster-get #:present-raster-show #:present-raster-read
     #:present-raster-want-x #:present-raster-want-y #:present-raster-want-w #:present-raster-want-h
+    ;; generic render-target cache (core/gfx/rtcache.lisp)
+    #:+rtcache-entries+ #:*rtcache* #:rtcache #:rtc-address #:rtc-width #:rtc-height #:rtc-host-fmt
+    #:rtc-guest-fmt #:rtc-image #:rtc-layout #:rtc-pitch #:rtc-tile-mode #:rtc-span-bytes
+    #:rtc-depth-p #:rtc-dirty #:rtc-write-gen #:rtc-load-box #:rtc-dirty-box #:rtc-next
+    #:rtcache-clear-slot #:rtcache-reset-of #:rtcache-reset #:rtcache-slot-of #:rtcache-at #:rtcache-dims
+    #:rtcache-host-fmt #:rtcache-write-gen #:rtcache-dirty-p #:rtcache-mark-dirty
+    #:rtcache-finish-writeback #:rtcache-overlaps-p #:rtcache-find-match #:rtcache-pick-slot
+    #:rtcache-record-of #:rtcache-record #:rtcache-attached-p #:do-rtcache-overlapping #:rtcache-find-for-cpu
+    #:with-rtcache-slot #:rtcache-load-box-empty-p #:rtcache-dirty-box-empty-p
+    #:rtcache-clear-load-box #:rtcache-clear-dirty-box #:rtcache-set-load-box #:rtcache-mark-dirty-box
+    #:rtcache-box-inside-load-p #:rtcache-union-load-box #:rtcache-dirty-rows-overlap-p #:do-rtcache-uncovered-rows
+    #:rtcache-slot-matches-p #:rtcache-count-stale-rows #:do-rtcache-stale-rows #:rtcache-bind-box
     ;; the platform's screen (vdhosts.lisp)
     #:host-scr-open #:host-scr-begin #:host-scr-put #:host-scr-show #:host-scr-poll #:host-scr-dump #:host-scr-close
     ;; what the run layer's title reads (vdhosts.lisp)

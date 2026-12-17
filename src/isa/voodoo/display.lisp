@@ -285,3 +285,91 @@
   "#xRRGGBBAA as RGB 565 (the high bits of each channel)"
   (declare (type u32 rgba))
   (logior (ash (ldb (byte 5 27) rgba) 11) (ash (ldb (byte 6 18) rgba) 5) (ldb (byte 5 11) rgba)))
+
+;;; ---- chip-indexed register shadow, LFB I/O, and fastfill helpers --------------------------------
+
+(declaim (type (simple-array u32 (1024)) *vd-chip-shadow*)
+         (type (simple-array u8 (1024)) *vd-chip-shadow-set*))
+(defvar *vd-chip-shadow* (make-array 1024 :element-type '(unsigned-byte 32) :initial-element 0))
+(defvar *vd-chip-shadow-set* (make-array 1024 :element-type '(unsigned-byte 8) :initial-element 0))
+
+(defun vd-shadow-reset ()
+  "Clear chip-indexed register shadow valid bits."
+  (dotimes (i 1024) (setf (aref *vd-chip-shadow-set* i) 0))
+  nil)
+
+(defun vd-shadow-write (address v chip)
+  "Write register ADDRESS on CHIP through VD-OUT, record shadow, and return 1."
+  (declare (type u32 address v) (type u8 chip))
+  (let ((i (logand (ash (logior address (ash chip 10)) -2) 1023)))
+    (setf (aref *vd-chip-shadow* i) v (aref *vd-chip-shadow-set* i) 1)
+    (vd-out (logior address (ash chip 10)) v))
+  1)
+
+(defun vd-shadow-write-state (address v chip)
+  "Write register ADDRESS on CHIP only when changed from shadow; return 1 if written, 0 if skipped."
+  (declare (type u32 address v) (type u8 chip))
+  (let ((i (logand (ash (logior address (ash chip 10)) -2) 1023)))
+    (if (and (= (aref *vd-chip-shadow-set* i) 1) (= (aref *vd-chip-shadow* i) v))
+        0
+        (vd-shadow-write address v chip))))
+
+(defun vd-lfb-out (x y c0 c1)
+  "Write pixels (X, Y) and (X + 1, Y) (X even) through the LFB."
+  (declare (type s32 x y) (type u32 c0 c1))
+  (vd-out (+ +vd-lfb-base+ (ash y 11) (ash x 1)) (logior c0 (ash c1 16))))
+
+(defun vd-lfb-out16 (x y v)
+  "Write single 16-bit pixel (X, Y) through the LFB."
+  (declare (type s32 x y) (type u16 v))
+  (vd-out16 (+ +vd-lfb-base+ (ash y 11) (ash x 1)) v))
+
+(defun vd-lfb-mode-val (format write-buf lanes read-buf)
+  "Pack an lfbMode register value from WRITE-FORMAT, WRITE-BUFFER, LANES, and READ-BUFFER."
+  (declare (type u8 format write-buf lanes read-buf))
+  (logior (vd-set-field lfbMode write-format 0 format)
+          (vd-set-field lfbMode write-buffer 0 write-buf)
+          (vd-set-field lfbMode lanes 0 lanes)
+          (vd-set-field lfbMode read-buffer 0 read-buf)))
+
+(defun vd-shadow-clip (x0 y0 x1 y1)
+  "Set clipLeftRight and clipLowYHighY via shadowed writes; return register write count."
+  (declare (type s32 x0 y0 x1 y1))
+  (+ (vd-shadow-write-state (vd-reg-at "clipLeftRight") (logior (ash x0 16) x1) 0)
+     (vd-shadow-write-state (vd-reg-at "clipLowYHighY") (logior (ash y0 16) y1) 0)))
+
+(defun vd-shadow-fastfill (z color-or-z buffer)
+  "Set zaColor (Z=1) or color1 (Z=0) and fbzMode via shadowed writes, emit fastfillCMD, and return write count."
+  (declare (type u8 z buffer) (type u32 color-or-z))
+  (let ((w 0))
+    (declare (type u32 w))
+    (if (= z 1)
+        (setq w (+ (vd-shadow-write-state (vd-reg-at "zaColor") color-or-z 0)
+                   (vd-shadow-write-state (vd-reg-at "fbzMode")
+                                          (logior (vd-set-field fbzMode aux-write 0 1)
+                                                  (vd-set-field fbzMode draw-buffer 0 buffer)
+                                                  (vd-set-field fbzMode clip 0 1))
+                                          0)))
+        (setq w (+ (vd-shadow-write-state (vd-reg-at "color1") color-or-z 0)
+                   (vd-shadow-write-state (vd-reg-at "fbzMode")
+                                          (logior (vd-set-field fbzMode rgb-write 0 1)
+                                                  (vd-set-field fbzMode draw-buffer 0 buffer)
+                                                  (vd-set-field fbzMode clip 0 1))
+                                          0))))
+    (+ w (vd-shadow-write (vd-reg-at "fastfillCMD") 0 0))))
+
+(defmacro do-vd-lfb-read-box ((x y word x0 y0 x1 y1 down-count) &body body)
+  "Read pixel pairs across [X0, X1) x [Y0, Y1) from the LFB, adding 2 per pair to DOWN-COUNT and running BODY per pixel."
+  (let ((x2 (gensym "X2")) (pair (gensym "PAIR")) (i (gensym "I")))
+    `(progn
+       (vd-idle)
+       (loop for ,y from ,y0 below ,y1 do
+         (loop for ,x2 from (logand ,x0 (lognot 1)) below ,x1 by 2 do
+           (let ((,pair (vd-lfb-in (+ +vd-lfb-base+ (ash ,y 11) (ash ,x2 1)))))
+             (setq ,down-count (wrap 64 (+ ,down-count 2)))
+             (dotimes (,i 2)
+               (let ((,x (+ ,x2 ,i)))
+                 (when (and (<= ,x0 ,x) (< ,x ,x1))
+                   (let ((,word (ldb (byte 16 (* 16 ,i)) ,pair)))
+                     (declare (type u16 ,word))
+                     ,@body))))))))))

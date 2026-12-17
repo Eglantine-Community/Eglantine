@@ -144,321 +144,141 @@
                      out))
     (mapcar (lambda (e) (cons (second e) (third e))) (sort out #'< :key #'first)))))
 
-;;; ---- register writes ---------------------------------------------------------------------------
-;;; Through VD-OUT (src/isa/voodoo/display.lisp: the card, or the reference *VD-REF*). The
-;;; state registers are shadowed: RV-WS writes one only when its value changes. Index:
-;;; (address | chip << 10) / 4; chip 2 is TMU0 alone.
-
-(declaim (type (simple-array u32 (1024)) *rv-shadow*) (type (simple-array u8 (1024)) *rv-shadow-set*))
-(defvar *rv-shadow* (make-array 1024 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *rv-shadow-set* (make-array 1024 :element-type '(unsigned-byte 8) :initial-element 0))
-
-(defun rv-write (address v chip)
-  (declare (type u32 address v) (type u8 chip))
-  (let ((i (logand (ash (logior address (ash chip 10)) -2) 1023)))
-    (setq *rv-writes* (wrap 64 (+ *rv-writes* 1)))
-    (setf (aref *rv-shadow* i) v (aref *rv-shadow-set* i) 1)
-    (vd-out (logior address (ash chip 10)) v)))
-
-(defun rv-write-state (address v chip)
-  (declare (type u32 address v) (type u8 chip))
-  (let ((i (logand (ash (logior address (ash chip 10)) -2) 1023)))
-    (unless (and (= (aref *rv-shadow-set* i) 1) (= (aref *rv-shadow* i) v))
-      (rv-write address v chip))))
+;;; ---- register writes (isa.voodoo shadow & LFB) ---------------------------------------------------
 
 (defmacro rv-w (name v &optional (chip 0))
-  "a register write, NAME a constant"
-  `(rv-write (vd-reg-address ,name) (logand ,v #xFFFFFFFF) ,chip))
+  `(progn (setq *rv-writes* (wrap 64 (+ *rv-writes* (vd-shadow-write (vd-reg-address ,name) (logand ,v #xFFFFFFFF) ,chip))))
+          nil))
 
 (defmacro rv-ws (name v &optional (chip 0))
-  "a state register written when its value changes"
-  `(rv-write-state (vd-reg-address ,name) (logand ,v #xFFFFFFFF) ,chip))
+  `(progn (setq *rv-writes* (wrap 64 (+ *rv-writes* (vd-shadow-write-state (vd-reg-address ,name) (logand ,v #xFFFFFFFF) ,chip))))
+          nil))
 
-(defun rv-lfb-out (x y c0 c1)
-  "pixels (X, Y) and (X + 1, Y), X even, through the LFB ([SST1] 5.20: X in address bits
-   10:1, Y in 20:11)"
-  (declare (type s32 x y) (type u32 c0 c1))
-  (vd-out (+ +vd-lfb-base+ (ash y 11) (ash x 1)) (logior c0 (ash c1 16))))
+;;; ---- images: core:rtcache dirty-box + write-epoch sync -------------------------------------------
+;;; Slots 0 (colour) and 1 (Z) in *RV-RTC*; *RV-EPOCH* tracks 256-byte RDRAM line write epochs;
+;;; *RV-BOX* holds scratch boxes +BOX-DRAW+ (0), +BOX-CLIP+ (4), +BOX-T+ (8), +BOX-B+ (12).
 
-;;; ---- images: the colour image in the back buffer, the Z image in the auxiliary one ------------
-;;; A box is four s32 (x0 y0 x1 y1), half-open, empty when x0 >= x1. *RV-BOX*: the boxes, four
-;;; each: +BOX-CI+ the colour image's loaded part, +BOX-CI-DIRTY+ what was drawn into it, the
-;;; same two for the Z image, and scratch ones.
+(defconstant +box-draw+ 0) (defconstant +box-clip+ 4) (defconstant +box-t+ 8) (defconstant +box-b+ 12)
 
-(defconstant +box-ci+ 0) (defconstant +box-ci-dirty+ 4) (defconstant +box-zi+ 8) (defconstant +box-zi-dirty+ 12)
-(defconstant +box-draw+ 16) (defconstant +box-clip+ 20) (defconstant +box-t+ 24) (defconstant +box-b+ 28)
-
-(declaim (type (simple-array s32 (32)) *rv-box*) (type u32 *rv-ci-addr* *rv-zi-addr*)
-         (type u16 *rv-ci-width* *rv-zi-width*) (type u8 *rv-ci-valid* *rv-zi-valid*))
-(defvar *rv-box* (make-array 32 :element-type '(signed-byte 32) :initial-element 0))
-(defvar *rv-ci-addr* 0) (defvar *rv-ci-width* 0) (defvar *rv-ci-valid* 0)
-(defvar *rv-zi-addr* 0) (defvar *rv-zi-width* 0) (defvar *rv-zi-valid* 0)
-
-(defmacro box (b i) `(aref *rv-box* (+ ,b ,i)))
-
-;; RDRAM written by the CPU or a DMA: each 256-byte line's stamp, the epoch of its last write
-;; (the machine's RDRAM writes call RV-RDRAM-WRITTEN: src/sys/n64/rdram.lisp CODE-WRITE). Each
-;; row of the copies has the epoch it was loaded in; the epoch moves on after each load, so a
-;; line written later has a greater stamp.
-(declaim (type (simple-array u32 (32768)) *rv-written*) (type (simple-array u32 (960)) *rv-row-stamp*)
-         (type u32 *rv-epoch*))
-(defvar *rv-written* (make-array 32768 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *rv-row-stamp* (make-array 960 :element-type '(unsigned-byte 32) :initial-element 0)
-  "per row of the colour image's copy, then of the Z image's: the epoch it was loaded in")
-(defvar *rv-epoch* 1)
+(declaim (type rtcache *rv-rtc*) (type rtepoch *rv-epoch*)
+         (type (simple-array s32 (16)) *rv-box*) (type u8 *rv-own*))
+(defvar *rv-rtc* (make-rtcache))
+(defvar *rv-epoch* (make-rtepoch))
+(defvar *rv-box* (make-array 16 :element-type '(signed-byte 32) :initial-element 0))
+(defvar *rv-own* 0 "1 while the pair writes RDRAM itself (its copies stay current)")
 
 (defmacro rv-rdram-written (p)
   "RDRAM at physical P was written by the CPU or a DMA"
-  `(let ((ln (ash ,p -8)))
-     (when (< ln 32768) (setf (aref *rv-written* ln) *rv-epoch*))))
+  `(rtepoch-mark-addr *rv-epoch* ,p 8))
 
 (defun rv-rdram-written-all ()
   "all RDRAM may have been written (a writer that does not say where)"
-  (dotimes (ln 32768) (setf (aref *rv-written* ln) *rv-epoch*))
-  nil)
-
-(defun box-empty (b) (declare (type u8 b)) (or (>= (box b 0) (box b 2)) (>= (box b 1) (box b 3))))
-
-(defun box-set (b x0 y0 x1 y1)
-  (declare (type u8 b) (type s32 x0 y0 x1 y1))
-  (setf (box b 0) x0 (box b 1) y0 (box b 2) x1 (box b 3) y1)
-  nil)
-
-(defun box-clear (b) (declare (type u8 b)) (box-set b 0 0 0 0))
-
-(defun box-copy (to from) (declare (type u8 to from)) (box-set to (box from 0) (box from 1) (box from 2) (box from 3)))
-
-(defun box-union (to b)
-  "box TO grown to hold box B"
-  (declare (type u8 to b))
-  (cond ((box-empty b) nil)
-        ((box-empty to) (box-copy to b))
-        (t (box-set to (min (box to 0) (box b 0)) (min (box to 1) (box b 1)) (max (box to 2) (box b 2))
-                    (max (box to 3) (box b 3))))))
-
-(defun box-and (to b)
-  "box TO cut to box B"
-  (declare (type u8 to b))
-  (box-set to (max (box to 0) (box b 0)) (max (box to 1) (box b 1)) (min (box to 2) (box b 2)) (min (box to 3) (box b 3))))
-
-(defun box-inside (a b)
-  "is box A inside box B?"
-  (declare (type u8 a b))
-  (or (box-empty a)
-      (and (not (box-empty b)) (>= (box a 0) (box b 0)) (>= (box a 1) (box b 1)) (<= (box a 2) (box b 2))
-           (<= (box a 3) (box b 3)))))
-
-(defun rv-565 (v)
-  "a 5551 pixel as the 565 word whose readback (RV-5551) gives its colour again"
-  (declare (type u16 v))
-  (let ((r (ldb (byte 5 11) v)) (g (ldb (byte 5 6) v)) (b (ldb (byte 5 1) v)))
-    (logior (ash r 11) (ash (logior (ash g 1) (ash g -4)) 5) b)))
-
-(defun rv-5551 (v)
-  "a 565 word as a 5551 pixel: green's low bit dropped, the coverage bit 1 (full coverage, the
-   approximation +cvg-bit+)"
-  (declare (type u16 v))
-  (logior (logand v #xF800) (ash (ldb (byte 5 6) v) 6) (ash (ldb (byte 5 0) v) 1) 1))
+  (rtepoch-mark-all *rv-epoch*))
 
 (defun rv-lfb-mode (format read-buffer)
   (declare (type u8 format read-buffer))
-  (rv-ws "lfbMode" (logior (vd-set-field lfbMode write-format 0 format) (vd-set-field lfbMode write-buffer 0 1)
-                           (vd-set-field lfbMode read-buffer 0 read-buffer))))
+  (rv-ws "lfbMode" (vd-lfb-mode-val format 1 0 read-buffer)))
 
 (defun rv-pixel-address (z x y)
   (declare (type u8 z) (type s32 x y))
-  (if (= z 1)
-      (logand (+ *rv-zi-addr* (* 2 (+ (* y *rv-zi-width*) x))) #xFFFFFF)
-      (logand (+ *rv-ci-addr* (* 2 (+ (* y *rv-ci-width*) x))) #xFFFFFF)))
+  (logand (+ (aref (rtc-address *rv-rtc*) z) (* 2 (+ (* y (aref (rtc-width *rv-rtc*) z)) x))) #xFFFFFF))
 
 (defun rv-on-screen (r b)
   "is box B inside the display's buffers (+VD-SCREEN-W+ x +VD-SCREEN-H+), the image's rows too?"
   (declare (type isa.rdp::rdp r) (type u8 b))
-  (and (<= (box b 2) +vd-screen-w+) (<= (box b 3) +vd-screen-h+)
+  (and (<= (rtbox-x1 *rv-box* b) +vd-screen-w+) (<= (rtbox-y1 *rv-box* b) +vd-screen-h+)
        (<= (isa.rdp::rdp-ci-width r) +vd-screen-w+)))
-
-(defun rv-in-rdram (r a)
-  (declare (type isa.rdp::rdp r) (type u32 a))
-  (< (+ a 1) (isa.rdp::rdp-rdram-size r)))
 
 (defun rv-load-pixel (r z x y)
   (declare (type isa.rdp::rdp r) (type u8 z) (type s32 x y))
   (let ((a (rv-pixel-address z x y)))
-    (cond ((not (rv-in-rdram r a)) 0)
-          ((= z 1) (ash (isa.rdp::z-decompress (mem-read 16 a)) -2))
-          (t (rv-565 (mem-read 16 a))))))
+    (cond ((>= (+ a 1) (isa.rdp::rdp-rdram-size r)) 0)
+          ((= z 1) (isa.rdp::z14-to-z16 (mem-read 16 a)))
+          (t (isa.rdp::rdp-rgba5551-to-rgb565 (mem-read 16 a))))))
 
 (defun rv-load-row (r z y x0 x1)
-  "pixels X0..X1 (half-open) of row Y of the colour image (Z 1: the Z image) from RDRAM into
-   the Voodoo; the row's stamp the epoch's"
   (declare (type isa.rdp::rdp r) (type u8 z) (type s32 y x0 x1))
   (loop for x from (logand x0 (lognot 1)) below x1 by 2 do
     (setq *rv-lfb-up* (wrap 64 (+ *rv-lfb-up* 2)))
-    (rv-lfb-out x y (rv-load-pixel r z x y) (rv-load-pixel r z (+ x 1) y)))
+    (vd-lfb-out x y (rv-load-pixel r z x y) (rv-load-pixel r z (+ x 1) y)))
   (when (and (>= y 0) (< y +vd-screen-h+))
-    (setf (aref *rv-row-stamp* (+ (* z +vd-screen-h+) y)) *rv-epoch*))
+    (rtepoch-stamp-row *rv-epoch* (+ (* z +vd-screen-h+) y)))
   nil)
 
-(defun rv-load (r b z)
-  "box B of the colour image (Z 1: of the Z image) from RDRAM into the Voodoo"
-  (declare (type isa.rdp::rdp r) (type u8 b z))
-  (rv-lfb-mode (if (= z 1) 15 0) 1)
-  (loop for y from (box b 1) below (box b 3) do (rv-load-row r z y (box b 0) (box b 2)))
-  ;; what is written from now on is newer than these rows
-  (setq *rv-epoch* (wrap 32 (+ *rv-epoch* 1)))
-  nil)
-
-(defun rv-load-around (r u l z)
-  "box U but for box L (inside U, or empty) from RDRAM into the Voodoo: the rows above and
-   below L, and either side of it"
-  (declare (type isa.rdp::rdp r) (type u8 u l z))
-  (if (box-empty l)
-      (rv-load r u z)
-      (progn
-        (rv-lfb-mode (if (= z 1) 15 0) 1)
-        (loop for y from (box u 1) below (box u 3) do
-          (if (or (< y (box l 1)) (>= y (box l 3)))
-              (rv-load-row r z y (box u 0) (box u 2))
-              (progn
-                (when (< (box u 0) (box l 0)) (rv-load-row r z y (box u 0) (box l 0)))
-                (when (> (box u 2) (box l 2)) (rv-load-row r z y (box l 2) (box u 2))))))
-        (setq *rv-epoch* (wrap 32 (+ *rv-epoch* 1)))))
-  nil)
-
-(defun rv-row-stale (z y x0 x1)
-  "was RDRAM under pixels X0..X1 of row Y written since the row was loaded?"
-  (declare (type u8 z) (type s32 y x0 x1))
-  (let* ((a0 (rv-pixel-address z x0 y)) (a1 (rv-pixel-address z (- x1 1) y))
-         (stamp (aref *rv-row-stamp* (+ (* z +vd-screen-h+) y))) (out nil))
-    (loop for ln from (ash a0 -8) to (min (ash a1 -8) 32767) do
-      (when (> (aref *rv-written* ln) stamp) (setq out t)))
-    out))
-
-(defun rv-refresh (r z)
-  "the rows of the loaded box of the colour image (Z 1: the Z image) whose RDRAM was written
-   since they were loaded, loaded again (what the Voodoo drew written back first)"
+(defun rv-write-back (r z)
+  "dirty box of target Z in *RV-RTC* written back into RDRAM (pixels whose word differs)"
   (declare (type isa.rdp::rdp r) (type u8 z))
-  (let ((b (if (= z 1) +box-zi+ +box-ci+)) (n 0))
-    (declare (type u32 n))
-    (unless (box-empty b)
-      (loop for y from (box b 1) below (box b 3) do
-        (when (rv-row-stale z y (box b 0) (box b 2)) (setq n (+ n 1))))
-      (when (> n 0)
-        (rv-flush r)
-        (rv-lfb-mode (if (= z 1) 15 0) 1)
-        (loop for y from (box b 1) below (box b 3) do
-          (when (rv-row-stale z y (box b 0) (box b 2)) (rv-load-row r z y (box b 0) (box b 2))))
-        (setq *rv-epoch* (wrap 32 (+ *rv-epoch* 1)))))
-    nil))
-
-(declaim (type u8 *rv-own*))
-(defvar *rv-own* 0 "1 while the pair writes RDRAM itself (its copies stay current)")
-
-(defun rv-write-back (r b z)
-  "box B of the Voodoo's buffer into RDRAM: the pixels whose word differs from what RDRAM holds
-   (the others keep their coverage bits)"
-  (declare (type isa.rdp::rdp r) (type u8 b z))
-  (setq *rv-own* 1)
-  (rv-write-back-box r b z)
-  (setq *rv-own* 0)
-  nil)
-
-(defun rv-write-back-box (r b z)
-  (declare (type isa.rdp::rdp r) (type u8 b z))
-  (rv-lfb-mode 0 (if (= z 1) 2 1))
-  ;; what was drawn, done before it is read
-  (vd-idle)
-  (loop for y from (box b 1) below (box b 3) do
-    (loop for x2 from (logand (box b 0) (lognot 1)) below (box b 2) by 2 do
-      (let ((pair (vd-lfb-in (+ +vd-lfb-base+ (ash y 11) (ash x2 1)))))
-        (setq *rv-lfb-down* (wrap 64 (+ *rv-lfb-down* 2)))
-        (dotimes (i 2)
-          (let* ((x (+ x2 i)) (a (rv-pixel-address z x y)))
-            (when (and (<= (box b 0) x) (< x (box b 2)) (rv-in-rdram r a))
-              (let ((v (ldb (byte 16 (* 16 i)) pair)) (old (mem-read 16 a)))
-                (if (= z 1)
-                    (unless (= v (ash (isa.rdp::z-decompress old) -2))
-                      ;; the depth range is not kept: written back as 0 (+z-range+)
-                      (isa.rdp::store16 r a (isa.rdp::z-compress (ash v 2)) 0))
-                    (unless (= v (rv-565 old))
-                      (isa.rdp::store16 r a (rv-5551 v) 3))))))))))
+  (when (= (rtcache-dirty-box-empty-p *rv-rtc* z) 0)
+    (setq *rv-own* 1)
+    (rv-lfb-mode 0 (if (= z 1) 2 1))
+    (do-vd-lfb-read-box (x y v (rtcache-dirty-x0 *rv-rtc* z) (rtcache-dirty-y0 *rv-rtc* z)
+                           (rtcache-dirty-x1 *rv-rtc* z) (rtcache-dirty-y1 *rv-rtc* z) *rv-lfb-down*)
+      (let ((a (rv-pixel-address z x y)))
+        (when (< (+ a 1) (isa.rdp::rdp-rdram-size r))
+          (let ((old (mem-read 16 a)))
+            (if (= z 1)
+                (unless (= v (isa.rdp::z14-to-z16 old))
+                  (isa.rdp::store16 r a (isa.rdp::z16-to-z14 v) 0))
+                (unless (= v (isa.rdp::rdp-rgba5551-to-rgb565 old))
+                  (isa.rdp::store16 r a (isa.rdp::rdp-rgb565-to-rgba5551 v 1) 3)))))))
+    (setq *rv-own* 0)
+    (rtcache-clear-dirty-box *rv-rtc* z))
   nil)
 
 (defun rv-flush (r)
-  "what the Voodoo drew written back into RDRAM"
   (declare (type isa.rdp::rdp r))
-  (unless (box-empty +box-ci-dirty+) (rv-write-back r +box-ci-dirty+ 0) (box-clear +box-ci-dirty+))
-  (unless (box-empty +box-zi-dirty+) (rv-write-back r +box-zi-dirty+ 1) (box-clear +box-zi-dirty+))
-  nil)
-
-(defun rv-image-reads (z a0 a1)
-  "can bytes A0..A1 (half-open, physical) hold pixels of the drawn box of the colour image
-   (Z 1: the Z image)?"
-  (declare (type u8 z) (type u64 a0 a1))
-  (let ((b (if (= z 1) +box-zi-dirty+ +box-ci-dirty+)))
-    (and (not (box-empty b))
-         (or (> a1 #x1000000)          ; past 16 MiB: it wraps, taken as reading anything
-             (let ((i0 (rv-pixel-address z 0 (box b 1))) (i1 (rv-pixel-address z 0 (box b 3))))
-               (or (> i0 i1)           ; the image wraps
-                   (and (< a0 i1) (< i0 a1))))))))
+  (rv-write-back r 0) (rv-write-back r 1))
 
 (defun rv-flush-read (r a0 a1)
-  "what the Voodoo drew written back, of the images that bytes A0..A1 can hold"
   (declare (type isa.rdp::rdp r) (type u64 a0 a1))
-  (when (rv-image-reads 0 a0 a1) (rv-write-back r +box-ci-dirty+ 0) (box-clear +box-ci-dirty+))
-  (when (rv-image-reads 1 a0 a1) (rv-write-back r +box-zi-dirty+ 1) (box-clear +box-zi-dirty+))
+  (when (/= (rtcache-dirty-rows-overlap-p *rv-rtc* 0 a0 a1 2 #x1000000) 0) (rv-write-back r 0))
+  (when (/= (rtcache-dirty-rows-overlap-p *rv-rtc* 1 a0 a1 2 #x1000000) 0) (rv-write-back r 1))
+  nil)
+
+(defun rv-refresh (r z)
+  (declare (type isa.rdp::rdp r) (type u8 z))
+  (when (> (rtcache-count-stale-rows *rv-rtc* z *rv-epoch* (* z +vd-screen-h+) 2 #x1000000 8) 0)
+    (rv-flush r)
+    (rv-lfb-mode (if (= z 1) 15 0) 1)
+    (do-rtcache-stale-rows (y x0 x1 *rv-rtc* z *rv-epoch* (* z +vd-screen-h+) 2 #x1000000 8)
+      (rv-load-row r z y x0 x1))
+    (rtepoch-advance *rv-epoch*))
   nil)
 
 (defun rv-drop (r)
-  "written back, and the Voodoo's copies dropped (RDRAM may change under them)"
   (declare (type isa.rdp::rdp r))
   (rv-flush r)
-  (box-clear +box-ci+) (box-clear +box-zi+)
-  nil)
+  (rtcache-clear-load-box *rv-rtc* 0) (rtcache-clear-load-box *rv-rtc* 1))
 
 (defun rv-bind (r b0 z)
-  "the image (Z 1: the Z image) bound, box B0 of it loaded and marked as drawn; the boxes
-   whole pixel pairs (the LFB's words), so that a load never covers a drawn pixel"
   (declare (type isa.rdp::rdp r) (type u8 b0 z))
-  (box-set +box-b+ (logand (box b0 0) (lognot 1)) (box b0 1) (logand (+ (box b0 2) 1) (lognot 1)) (box b0 3))
-  (let ((b +box-b+) (loaded (if (= z 1) +box-zi+ +box-ci+)) (dirty (if (= z 1) +box-zi-dirty+ +box-ci-dirty+))
-        (addr (if (= z 1) (isa.rdp::rdp-z-image r) (isa.rdp::rdp-ci-addr r))) (width (isa.rdp::rdp-ci-width r)))
-    (unless (if (= z 1)
-                (and (= *rv-zi-valid* 1) (= *rv-zi-addr* addr) (= *rv-zi-width* width))
-                (and (= *rv-ci-valid* 1) (= *rv-ci-addr* addr) (= *rv-ci-width* width)))
-      (rv-flush r)
-      (if (= z 1)
-          (setq *rv-zi-valid* 1 *rv-zi-addr* addr *rv-zi-width* width)
-          (setq *rv-ci-valid* 1 *rv-ci-addr* addr *rv-ci-width* width))
-      (box-clear loaded))
-    (unless (box-inside b loaded)
-      ;; the union loaded, but for the part the copy holds (what was drawn there stays)
-      (box-copy +box-t+ loaded)
-      (box-union +box-t+ b)
-      (rv-load-around r +box-t+ loaded z)
-      (box-copy loaded +box-t+))
-    (box-union dirty b)
-    nil))
+  (macrolet ((load-row (y x0 x1) `(rv-load-row r z ,y ,x0 ,x1)))
+    (rtcache-bind-box *rv-rtc* z *rv-epoch* *rv-box* b0 +box-t+ +box-b+ 2
+                      (if (= z 1) (isa.rdp::rdp-z-image r) (isa.rdp::rdp-ci-addr r))
+                      (isa.rdp::rdp-ci-width r) z
+                      (rv-flush r)
+                      (rv-lfb-mode (if (= z 1) 15 0) 1)
+                      load-row))
+  nil)
 
 (defun rv-sync-full (r)
   "Sync Full: everything drawn is in RDRAM; the copies kept"
   (declare (type isa.rdp::rdp r))
   (rv-flush r))
 
-;;; ---- the scissor -------------------------------------------------------------------------------
-
 (defun rv-scissor-box (r b)
-  "box B the scissor (10.2) as pixels: those whose top-left sample is inside, within the image's
-   width"
   (declare (type isa.rdp::rdp r) (type u8 b))
-  (box-set b (ash (+ (isa.rdp::rdp-scissor-xh r) 3) -2) (ash (+ (isa.rdp::rdp-scissor-yh r) 3) -2)
-           (min (ash (+ (isa.rdp::rdp-scissor-xl r) 3) -2) (isa.rdp::rdp-ci-width r))
-           (ash (+ (isa.rdp::rdp-scissor-yl r) 3) -2)))
+  (rtbox-set *rv-box* b (ash (+ (isa.rdp::rdp-scissor-xh r) 3) -2) (ash (+ (isa.rdp::rdp-scissor-yh r) 3) -2)
+             (min (ash (+ (isa.rdp::rdp-scissor-xl r) 3) -2) (isa.rdp::rdp-ci-width r))
+             (ash (+ (isa.rdp::rdp-scissor-yl r) 3) -2)))
 
 (defun rv-clip (b)
   (declare (type u8 b))
-  (rv-ws "clipLeftRight" (logior (ash (box b 0) 16) (box b 2)))
-  (rv-ws "clipLowYHighY" (logior (ash (box b 1) 16) (box b 3))))
+  (setq *rv-writes*
+        (wrap 64 (+ *rv-writes*
+                     (vd-shadow-clip (rtbox-x0 *rv-box* b) (rtbox-y0 *rv-box* b)
+                                     (rtbox-x1 *rv-box* b) (rtbox-y1 *rv-box* b)))))
+  nil)
 
 ;;; ---- the software path ----------------------------------------------------------------------------
 
@@ -1729,34 +1549,26 @@
     v))
 
 (defun rv-fill-rect (r w)
-  "Fill Rectangle W in fill mode: fastfillCMD over its pixels, both edges in (the colour
-   image's: color1; the Z image's: zaColor into the auxiliary buffer)"
+  "Fill Rectangle W in fill mode: fastfillCMD over its pixels via vd-shadow-fastfill."
   (declare (type isa.rdp::rdp r) (type u64 w))
   (let* ((fill (isa.rdp::rdp-fill-color r)) (hi (ldb (byte 16 16) fill))
          (z (if (= (isa.rdp::rdp-ci-addr r) (isa.rdp::rdp-z-image r)) 1 0)))
-    (box-set +box-draw+ (ash (ldb (byte 12 12) w) -2) (ash (ldb (byte 12 0) w) -2)
-             (+ (ash (ldb (byte 12 44) w) -2) 1) (+ (ash (ldb (byte 12 32) w) -2) 1))
+    (rtbox-set *rv-box* +box-draw+ (ash (ldb (byte 12 12) w) -2) (ash (ldb (byte 12 0) w) -2)
+               (+ (ash (ldb (byte 12 44) w) -2) 1) (+ (ash (ldb (byte 12 32) w) -2) 1))
     (rv-scissor-box r +box-clip+)
-    (box-and +box-draw+ +box-clip+)
+    (rtbox-and *rv-box* +box-draw+ +box-clip+)
     (cond
       ((/= (isa.rdp::rdp-ci-size r) isa.rdp::+siz-16+) (rv-software r +rv-fill-kind+ +rv-r-fill-size+ w))
       ((/= hi (ldb (byte 16 0) fill)) (rv-software r +rv-fill-kind+ +rv-r-fill-colour+ w))
-      ((box-empty +box-draw+) (rv-count +rv-fill-none+))
+      ((/= (rtbox-empty-p *rv-box* +box-draw+) 0) (rv-count +rv-fill-none+))
       ((not (rv-on-screen r +box-draw+)) (rv-software r +rv-fill-kind+ +rv-r-screen+ w))
       (t
        (rv-bind r +box-draw+ z)
        (rv-clip +box-draw+)
-       (if (= z 1)
-           (progn (rv-ws "zaColor" (ash (isa.rdp::z-decompress hi) -2))
-                  (rv-ws "fbzMode" (logior (vd-set-field fbzMode aux-write 0 1) (vd-set-field fbzMode draw-buffer 0 1)
-                                           (vd-set-field fbzMode clip 0 1))))
-           (progn (rv-ws "color1" (logior (ash (isa.rdp::expand5 (ldb (byte 5 11) hi)) 16)
-                                          (ash (isa.rdp::expand5 (ldb (byte 5 6) hi)) 8)
-                                          (isa.rdp::expand5 (ldb (byte 5 1) hi))))
-                  (rv-ws "fbzMode" (logior (vd-set-field fbzMode rgb-write 0 1) (vd-set-field fbzMode draw-buffer 0 1)
-                                           (vd-set-field fbzMode clip 0 1)))
-                  (unless (logbitp 0 hi) (rv-count +rv-a-cvg-bit+))))
-       (rv-w "fastfillCMD" 0)
+       (when (and (= z 0) (not (logbitp 0 hi))) (rv-count +rv-a-cvg-bit+))
+       (setq *rv-writes*
+             (wrap 64 (+ *rv-writes*
+                          (vd-shadow-fastfill z (if (= z 1) (isa.rdp::z14-to-z16 hi) (isa.rdp::rdp-rgba5551-to-rgb24 hi)) 1))))
        (rv-count (if (= z 1) +rv-fill-z+ +rv-fill+))))
     nil))
 
@@ -1918,14 +1730,14 @@
         (rv-scissor-box r +box-clip+)
         (rv-polygon-triangles px)
         ;; the pixels the triangles may reach
-        (box-clear +box-draw+)
+        (rtbox-clear *rv-box* +box-draw+)
         (dotimes (c (* 3 *rv-tris*))
           (let ((x (ash (aref *rv-tri* (* 2 c)) -16)) (y (ash (aref *rv-tri* (+ (* 2 c) 1)) -8)))
-            (box-set +box-t+ x y (+ x 2) (+ y 2))
-            (box-union +box-draw+ +box-t+)))
-        (unless (box-empty +box-draw+) (box-and +box-draw+ +box-clip+))
-        (when (and (not (box-empty +box-draw+)) (not (rv-on-screen r +box-draw+))) (refuse +rv-r-screen+))
-        (when (box-empty +box-draw+)
+            (rtbox-set *rv-box* +box-t+ x y (+ x 2) (+ y 2))
+            (rtbox-union *rv-box* +box-draw+ +box-t+)))
+        (when (= (rtbox-empty-p *rv-box* +box-draw+) 0) (rtbox-and *rv-box* +box-draw+ +box-clip+))
+        (when (and (= (rtbox-empty-p *rv-box* +box-draw+) 0) (not (rv-on-screen r +box-draw+))) (refuse +rv-r-screen+))
+        (when (/= (rtbox-empty-p *rv-box* +box-draw+) 0)
           (rv-count +rv-none+)
           (return-from rv-draw nil))
         ;; the texture
@@ -2041,11 +1853,12 @@
 (defun rv-init ()
   "the pair, on the display VD-DISPLAY-OPEN set up (the card or *VD-REF*: rows of 640 pixels,
    480 of them); drawing into the back buffer"
-  (dotimes (i 1024) (setf (aref *rv-shadow-set* i) 0))
+  (vd-shadow-reset)
   (dotimes (i 64) (setf (aref *rv-plan-set* i) 0))
   (dotimes (i 32) (setf (aref *rv-blend-set* i) 0))
-  (setq *rv-ci-valid* 0 *rv-zi-valid* 0 *rv-tex-gen* 0)
-  (box-clear +box-ci+) (box-clear +box-ci-dirty+) (box-clear +box-zi+) (box-clear +box-zi-dirty+)
+  (setq *rv-tex-gen* 0)
+  (rtcache-reset-of *rv-rtc*)
+  (rtepoch-reset *rv-epoch*)
   (rv-tex-reset)
   (rv-counts-reset)
   (rv-totals-reset)

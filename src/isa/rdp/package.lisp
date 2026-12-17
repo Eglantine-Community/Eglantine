@@ -23,4 +23,5 @@
     #:+gap-image4+ #:+gap-copy32+ #:+gap-beyond+
     ;; the parts, for tests (tmem.lisp, pixel.lisp, raster.lisp)
     #:tmem-load-block #:tmem-load-tile #:tmem-load-tlut #:tex-pipeline
-    #:z-compress #:z-decompress))
+    #:z-compress #:z-decompress #:z14-to-z16 #:z16-to-z14
+    #:rdp-rgba5551-to-rgb565 #:rdp-rgb565-to-rgba5551 #:rdp-rgba5551-to-rgb24))

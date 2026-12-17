@@ -561,6 +561,48 @@
                        collect (if (>= shift 0) `(ash ,v ,shift) `(ash ,v ,shift))
                        while (> shift 0))))))
 
+(defun texfmt-pack-rgb565 (r5 g6 b5)
+  "Pack 5/6/5-bit R G B channels into a 16-bit RGB565 word."
+  (declare (type (unsigned-byte 8) r5 g6 b5))
+  (logior (ash (logand r5 #x1F) 11) (ash (logand g6 #x3F) 5) (logand b5 #x1F)))
+
+(defun texfmt-pack-555-to-565 (r5 g5 b5)
+  "Pack 5-bit R G B channels into RGB565, widening G from 5 to 6 bits by top-bit replication."
+  (declare (type (unsigned-byte 8) r5 g5 b5))
+  (texfmt-pack-rgb565 r5 (texfmt-widen (logand g5 #x1F) 5 6) b5))
+
+(defun texfmt-pack-rgba5551 (r5 g5 b5 a1)
+  "Pack 5/5/5/1-bit R G B A channels into a 16-bit RGBA5551 word."
+  (declare (type (unsigned-byte 8) r5 g5 b5 a1))
+  (logior (ash (logand r5 #x1F) 11) (ash (logand g5 #x1F) 6) (ash (logand b5 #x1F) 1) (logand a1 1)))
+
+(defun texfmt-pack-abgr1555 (a1 b5 g5 r5)
+  "Pack 1/5/5/5-bit A B G R channels into a 16-bit A1B5G5R5 word."
+  (declare (type (unsigned-byte 8) a1 b5 g5 r5))
+  (logior (ash (logand a1 1) 15) (ash (logand b5 #x1F) 10) (ash (logand g5 #x1F) 5) (logand r5 #x1F)))
+
+(defun texfmt-rgb565-to-rgba5551 (v a1)
+  "Convert a 16-bit RGB565 word V to RGBA5551 with low alpha bit A1 (green low bit dropped)."
+  (declare (type (unsigned-byte 16) v) (type (unsigned-byte 8) a1))
+  (texfmt-pack-rgba5551 (ldb (byte 5 11) v) (ldb (byte 5 6) v) (ldb (byte 5 0) v) a1))
+
+(defun texfmt-rgb565-to-abgr1555 (v a1)
+  "Convert a 16-bit RGB565 word V to A1B5G5R5 with top alpha bit A1 (green low bit dropped)."
+  (declare (type (unsigned-byte 16) v) (type (unsigned-byte 8) a1))
+  (texfmt-pack-abgr1555 a1 (ldb (byte 5 0) v) (ldb (byte 5 6) v) (ldb (byte 5 11) v)))
+
+(defun texfmt-pack-rgb888 (r8 g8 b8)
+  "Pack 8-bit R G B channels into 24-bit #x00RRGGBB."
+  (declare (type (unsigned-byte 8) r8 g8 b8))
+  (logior (ash r8 16) (ash g8 8) b8))
+
+(defun texfmt-555-to-rgb24 (r5 g5 b5)
+  "Widen 5-bit R G B channels to 8 bits and pack as #x00RRGGBB."
+  (declare (type (unsigned-byte 8) r5 g5 b5))
+  (let ((r (logand r5 #x1F)) (g (logand g5 #x1F)) (b (logand b5 #x1F)))
+    (declare (type (unsigned-byte 8) r g b))
+    (texfmt-pack-rgb888 (texfmt-widen r 5 8) (texfmt-widen g 5 8) (texfmt-widen b 5 8))))
+
 (defun texfmt-f16-f32-bits (h)
   "the single-float bits of the half float H, exactly"
   (declare (type (unsigned-byte 16) h))

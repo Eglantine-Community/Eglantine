@@ -1,13 +1,16 @@
-;;;; rtcache.lisp - generic guest render-target cache, dirty tracking, and attachment query.
+;;;; rtcache.lisp - generic guest render-target cache, dirty-box sync, write-epoch tracking, and attachment query.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Host-agnostic render-target cache indexed by guest VA, extent, and host
-;;;; format, with write-generation tracking, dirty writeback state, overlap
-;;;; invalidation, and active core:gfx attachment detection.
+;;;; format, with write-generation tracking, 2D dirty/loaded box tracking,
+;;;; line write-epoch tracking, overlap invalidation, and active core:gfx
+;;;; attachment detection.
 
-(in-package :present)
+(in-package :core)
 
 (defmacro +rtcache-entries+ () 128)
+(defmacro +rtepoch-lines+ () 32768)
+(defmacro +rtepoch-rows+ () 2048)
 
 (defstruct (rtcache (:conc-name rtc-))
   (address (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0)
@@ -36,10 +39,150 @@
    :type (simple-array (unsigned-byte 8) (128)))
   (write-gen (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (128)))
+  (load-box (make-array 512 :element-type '(signed-byte 32) :initial-element 0)
+   :type (simple-array (signed-byte 32) (512)))
+  (dirty-box (make-array 512 :element-type '(signed-byte 32) :initial-element 0)
+   :type (simple-array (signed-byte 32) (512)))
   (next 0 :type (unsigned-byte 32)))
 
 (declaim (type rtcache *rtcache*))
 (defparameter *rtcache* (make-rtcache))
+
+;;; ---- generic 2D half-open integer box ops -------------------------------------------------------
+
+(defmacro rtbox-x0 (boxes b) `(aref ,boxes ,b))
+(defmacro rtbox-y0 (boxes b) `(aref ,boxes (+ ,b 1)))
+(defmacro rtbox-x1 (boxes b) `(aref ,boxes (+ ,b 2)))
+(defmacro rtbox-y1 (boxes b) `(aref ,boxes (+ ,b 3)))
+
+(defun rtbox-empty-p (boxes b)
+  "1 when half-open box at offset B in BOXES is empty (x0 >= x1 or y0 >= y1), else 0."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) b))
+  (if (or (>= (rtbox-x0 boxes b) (rtbox-x1 boxes b))
+          (>= (rtbox-y0 boxes b) (rtbox-y1 boxes b)))
+      1 0))
+
+(defun rtbox-set (boxes b x0 y0 x1 y1)
+  "Set half-open box at offset B in BOXES to [X0, X1) x [Y0, Y1)."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) b)
+           (type (signed-byte 32) x0 y0 x1 y1))
+  (setf (rtbox-x0 boxes b) x0 (rtbox-y0 boxes b) y0
+        (rtbox-x1 boxes b) x1 (rtbox-y1 boxes b) y1)
+  nil)
+
+(defun rtbox-clear (boxes b)
+  "Clear half-open box at offset B in BOXES."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) b))
+  (rtbox-set boxes b 0 0 0 0))
+
+(defun rtbox-copy (boxes to from)
+  "Copy box FROM to TO inside BOXES."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) to from))
+  (rtbox-set boxes to (rtbox-x0 boxes from) (rtbox-y0 boxes from)
+             (rtbox-x1 boxes from) (rtbox-y1 boxes from)))
+
+(defun rtbox-union (boxes to b)
+  "Grow box TO in BOXES to hold box B."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) to b))
+  (cond ((/= (rtbox-empty-p boxes b) 0) nil)
+        ((/= (rtbox-empty-p boxes to) 0) (rtbox-copy boxes to b))
+        (t (rtbox-set boxes to
+                      (min (rtbox-x0 boxes to) (rtbox-x0 boxes b))
+                      (min (rtbox-y0 boxes to) (rtbox-y0 boxes b))
+                      (max (rtbox-x1 boxes to) (rtbox-x1 boxes b))
+                      (max (rtbox-y1 boxes to) (rtbox-y1 boxes b))))))
+
+(defun rtbox-and (boxes to b)
+  "Intersect box TO in BOXES with box B."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) to b))
+  (rtbox-set boxes to
+             (max (rtbox-x0 boxes to) (rtbox-x0 boxes b))
+             (max (rtbox-y0 boxes to) (rtbox-y0 boxes b))
+             (min (rtbox-x1 boxes to) (rtbox-x1 boxes b))
+             (min (rtbox-y1 boxes to) (rtbox-y1 boxes b))))
+
+(defun rtbox-inside-p (boxes a b)
+  "1 when box A is empty or completely inside box B in BOXES, else 0."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) a b))
+  (if (or (/= (rtbox-empty-p boxes a) 0)
+          (and (= (rtbox-empty-p boxes b) 0)
+               (>= (rtbox-x0 boxes a) (rtbox-x0 boxes b))
+               (>= (rtbox-y0 boxes a) (rtbox-y0 boxes b))
+               (<= (rtbox-x1 boxes a) (rtbox-x1 boxes b))
+               (<= (rtbox-y1 boxes a) (rtbox-y1 boxes b))))
+      1 0))
+
+(defun rtbox-align-x (boxes to from align)
+  "Copy box FROM to TO in BOXES with X0 rounded down and X1 rounded up to power-of-two ALIGN."
+  (declare (type (simple-array (signed-byte 32) (*)) boxes)
+           (type (unsigned-byte 32) to from) (type (signed-byte 32) align))
+  (let ((mask (- align 1)))
+    (declare (type (signed-byte 32) mask))
+    (rtbox-set boxes to
+               (logand (rtbox-x0 boxes from) (lognot mask))
+               (rtbox-y0 boxes from)
+               (logand (+ (rtbox-x1 boxes from) mask) (lognot mask))
+               (rtbox-y1 boxes from))))
+
+;;; ---- generic write-epoch & line/row stamp tracking -----------------------------------------------
+
+(defstruct (rtepoch (:conc-name rte-))
+  (line-stamp (make-array 32768 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32768)))
+  (row-stamp (make-array 2048 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (2048)))
+  (epoch 1 :type (unsigned-byte 32)))
+
+(defun rtepoch-reset (re)
+  "Clear all line/row write stamps in RE and reset the epoch to 1."
+  (declare (type rtepoch re))
+  (dotimes (i (+rtepoch-lines+)) (setf (aref (rte-line-stamp re) i) 0))
+  (dotimes (i (+rtepoch-rows+)) (setf (aref (rte-row-stamp re) i) 0))
+  (setf (rte-epoch re) 1)
+  nil)
+
+(defmacro rtepoch-mark-addr (re addr &optional (line-shift 8))
+  "Mark the guest memory line containing physical ADDR as written in the current epoch."
+  `(let ((ln (ash ,addr ,(- line-shift))))
+     (when (< ln (+rtepoch-lines+))
+       (setf (aref (rte-line-stamp ,re) ln) (rte-epoch ,re)))))
+
+(defun rtepoch-mark-all (re)
+  "Mark every guest memory line in RE as written in the current epoch."
+  (declare (type rtepoch re))
+  (let ((ep (rte-epoch re)))
+    (declare (type (unsigned-byte 32) ep))
+    (dotimes (ln (+rtepoch-lines+))
+      (setf (aref (rte-line-stamp re) ln) ep)))
+  nil)
+
+(defun rtepoch-stamp-row (re row-idx)
+  "Record the current epoch as the load stamp for ROW-IDX."
+  (declare (type rtepoch re) (type (unsigned-byte 32) row-idx))
+  (when (< row-idx (+rtepoch-rows+))
+    (setf (aref (rte-row-stamp re) row-idx) (rte-epoch re)))
+  nil)
+
+(defun rtepoch-row-stale-p (re row-idx a0 a1 line-shift)
+  "1 when any memory line covering [A0, A1] was written after ROW-IDX was stamped, else 0."
+  (declare (type rtepoch re) (type (unsigned-byte 32) row-idx)
+           (type (unsigned-byte 64) a0 a1) (type (unsigned-byte 8) line-shift))
+  (let* ((stamp (if (< row-idx (+rtepoch-rows+)) (aref (rte-row-stamp re) row-idx) 0))
+         (l0 (ash a0 (- line-shift)))
+         (l1 (min (ash a1 (- line-shift)) (- (+rtepoch-lines+) 1)))
+         (stale 0))
+    (declare (type (unsigned-byte 32) stamp) (type (unsigned-byte 64) l0 l1)
+             (type (unsigned-byte 8) stale))
+    (loop for ln from l0 to l1 do
+      (when (> (aref (rte-line-stamp re) ln) stamp)
+        (setq stale 1)))
+    stale))
+
+(defun rtepoch-advance (re)
+  "Advance the current write epoch so future guest writes outdate prior loads."
+  (declare (type rtepoch re))
+  (setf (rte-epoch re) (wrap 32 (+ (rte-epoch re) 1)))
+  nil)
 
 (defun rtcache-clear-slot (rc slot)
   "Clear all metadata in render-target cache SLOT."
@@ -49,15 +192,23 @@
         (aref (rtc-layout rc) slot) 0 (aref (rtc-pitch rc) slot) 0 (aref (rtc-tile-mode rc) slot) 0
         (aref (rtc-span-bytes rc) slot) 0 (aref (rtc-depth-p rc) slot) 0 (aref (rtc-dirty rc) slot) 0
         (aref (rtc-write-gen rc) slot) 0)
+  (let ((off (* 4 slot)))
+    (declare (type (unsigned-byte 16) off))
+    (rtbox-clear (rtc-load-box rc) off)
+    (rtbox-clear (rtc-dirty-box rc) off))
+  nil)
+
+(defun rtcache-reset-of (rc)
+  "Clear all cached render-target metadata in RC."
+  (declare (type rtcache rc))
+  (dotimes (i (+rtcache-entries+))
+    (rtcache-clear-slot rc i))
+  (setf (rtc-next rc) 0)
   nil)
 
 (defun rtcache-reset ()
   "Clear all cached render-target metadata."
-  (let ((rc *rtcache*))
-    (dotimes (i (+rtcache-entries+))
-      (rtcache-clear-slot rc i))
-    (setf (rtc-next rc) 0))
-  nil)
+  (rtcache-reset-of *rtcache*))
 
 (defun rtcache-slot-of (image)
   "Return render-target cache slot holding IMAGE, or +RTCACHE-ENTRIES+ if none."
@@ -108,13 +259,6 @@
             (aref (rtc-write-gen rc) slot) (+ (aref (rtc-write-gen rc) slot) 1))))
   nil)
 
-(defun rtcache-finish-writeback (slot gva)
-  "Notify texcache of GPU writeback at GVA and clear dirty flag for target SLOT."
-  (declare (type (unsigned-byte 32) slot) (type (unsigned-byte 64) gva))
-  (let ((rc *rtcache*))
-    (texcache-wrote gva (aref (rtc-span-bytes rc) slot))
-    (setf (aref (rtc-dirty rc) slot) 0))
-  nil)
 
 (defun rtcache-overlaps-p (slot gva bytes)
   "1 when cached render target SLOT occupies guest memory overlapping [GVA, GVA + BYTES) (all if BYTES = 0)."
@@ -156,27 +300,225 @@
       (setf (rtc-next rc) (mod (+ slot 1) (+rtcache-entries+))))
     slot))
 
+(defun rtcache-record-of (rc slot image reset-p address width height host-fmt guest-fmt layout pitch tile-mode span-bytes depth-p)
+  "Update metadata for render-target cache SLOT of RC and return IMAGE."
+  (declare (type rtcache rc)
+           (type (unsigned-byte 32) slot image width height host-fmt guest-fmt pitch)
+           (type (unsigned-byte 8) reset-p layout tile-mode depth-p)
+           (type (unsigned-byte 64) address span-bytes))
+  (setf (aref (rtc-guest-fmt rc) slot) guest-fmt
+        (aref (rtc-layout rc) slot) layout
+        (aref (rtc-pitch rc) slot) pitch
+        (aref (rtc-tile-mode rc) slot) tile-mode
+        (aref (rtc-span-bytes rc) slot) span-bytes
+        (aref (rtc-depth-p rc) slot) depth-p)
+  (when (/= reset-p 0)
+    (setf (aref (rtc-address rc) slot) address
+          (aref (rtc-width rc) slot) width
+          (aref (rtc-height rc) slot) height
+          (aref (rtc-host-fmt rc) slot) host-fmt
+          (aref (rtc-image rc) slot) image
+          (aref (rtc-dirty rc) slot) 0
+          (aref (rtc-write-gen rc) slot) 0)
+    (let ((off (* 4 slot)))
+      (declare (type (unsigned-byte 16) off))
+      (rtbox-clear (rtc-load-box rc) off)
+      (rtbox-clear (rtc-dirty-box rc) off)))
+  image)
+
 (defun rtcache-record (slot image reset-p address width height host-fmt guest-fmt layout pitch tile-mode span-bytes depth-p)
   "Update metadata for render-target cache SLOT and return IMAGE."
   (declare (type (unsigned-byte 32) slot image width height host-fmt guest-fmt pitch)
            (type (unsigned-byte 8) reset-p layout tile-mode depth-p)
            (type (unsigned-byte 64) address span-bytes))
-  (let ((rc *rtcache*))
-    (setf (aref (rtc-guest-fmt rc) slot) guest-fmt
-          (aref (rtc-layout rc) slot) layout
-          (aref (rtc-pitch rc) slot) pitch
-          (aref (rtc-tile-mode rc) slot) tile-mode
-          (aref (rtc-span-bytes rc) slot) span-bytes
-          (aref (rtc-depth-p rc) slot) depth-p)
-    (when (/= reset-p 0)
-      (setf (aref (rtc-address rc) slot) address
-            (aref (rtc-width rc) slot) width
-            (aref (rtc-height rc) slot) height
-            (aref (rtc-host-fmt rc) slot) host-fmt
-            (aref (rtc-image rc) slot) image
-            (aref (rtc-dirty rc) slot) 0
-            (aref (rtc-write-gen rc) slot) 0)))
-  image)
+  (rtcache-record-of *rtcache* slot image reset-p address width height host-fmt guest-fmt layout pitch tile-mode span-bytes depth-p))
+
+;;; ---- per-slot dirty/load box tracking -----------------------------------------------------------
+
+(defmacro rtcache-load-x0 (rc slot) `(rtbox-x0 (rtc-load-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-load-y0 (rc slot) `(rtbox-y0 (rtc-load-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-load-x1 (rc slot) `(rtbox-x1 (rtc-load-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-load-y1 (rc slot) `(rtbox-y1 (rtc-load-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-dirty-x0 (rc slot) `(rtbox-x0 (rtc-dirty-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-dirty-y0 (rc slot) `(rtbox-y0 (rtc-dirty-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-dirty-x1 (rc slot) `(rtbox-x1 (rtc-dirty-box ,rc) (* 4 ,slot)))
+(defmacro rtcache-dirty-y1 (rc slot) `(rtbox-y1 (rtc-dirty-box ,rc) (* 4 ,slot)))
+
+(defun rtcache-load-box-empty-p (rc slot)
+  "1 when SLOT's loaded box in RC is empty, else 0."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot))
+  (rtbox-empty-p (rtc-load-box rc) (* 4 slot)))
+
+(defun rtcache-dirty-box-empty-p (rc slot)
+  "1 when SLOT's dirty box in RC is empty, else 0."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot))
+  (rtbox-empty-p (rtc-dirty-box rc) (* 4 slot)))
+
+(defun rtcache-clear-load-box (rc slot)
+  "Clear SLOT's loaded box in RC."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot))
+  (rtbox-clear (rtc-load-box rc) (* 4 slot)))
+
+(defun rtcache-clear-dirty-box (rc slot)
+  "Clear SLOT's dirty box and dirty flag in RC."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot))
+  (setf (aref (rtc-dirty rc) slot) 0)
+  (rtbox-clear (rtc-dirty-box rc) (* 4 slot)))
+
+(defun rtcache-set-load-box (rc slot x0 y0 x1 y1)
+  "Set SLOT's loaded box in RC to [X0, X1) x [Y0, Y1)."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot) (type (signed-byte 32) x0 y0 x1 y1))
+  (rtbox-set (rtc-load-box rc) (* 4 slot) x0 y0 x1 y1))
+
+(defun rtcache-mark-dirty-box (rc slot x0 y0 x1 y1)
+  "Expand SLOT's dirty box in RC to hold [X0, X1) x [Y0, Y1), mark dirty, and bump write-gen."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot) (type (signed-byte 32) x0 y0 x1 y1))
+  (when (and (< x0 x1) (< y0 y1))
+    (let ((off (* 4 slot))
+          (db (rtc-dirty-box rc)))
+      (declare (type (unsigned-byte 16) off))
+      (if (/= (rtbox-empty-p db off) 0)
+          (rtbox-set db off x0 y0 x1 y1)
+          (rtbox-set db off
+                     (min (rtbox-x0 db off) x0) (min (rtbox-y0 db off) y0)
+                     (max (rtbox-x1 db off) x1) (max (rtbox-y1 db off) y1)))
+      (setf (aref (rtc-dirty rc) slot) 1
+            (aref (rtc-write-gen rc) slot) (+ (aref (rtc-write-gen rc) slot) 1))))
+  nil)
+
+(defun rtcache-box-inside-load-p (rc slot x0 y0 x1 y1)
+  "1 when [X0, X1) x [Y0, Y1) is empty or inside SLOT's loaded box in RC, else 0."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot) (type (signed-byte 32) x0 y0 x1 y1))
+  (let ((off (* 4 slot))
+        (lb (rtc-load-box rc)))
+    (declare (type (unsigned-byte 16) off))
+    (if (or (>= x0 x1) (>= y0 y1)
+            (and (= (rtbox-empty-p lb off) 0)
+                 (>= x0 (rtbox-x0 lb off)) (>= y0 (rtbox-y0 lb off))
+                 (<= x1 (rtbox-x1 lb off)) (<= y1 (rtbox-y1 lb off))))
+        1 0)))
+
+(defun rtcache-union-load-box (rc slot x0 y0 x1 y1 dst-boxes dst-b)
+  "Write union of SLOT's loaded box in RC and [X0, X1) x [Y0, Y1) into DST-BOXES at DST-B."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot) (type (signed-byte 32) x0 y0 x1 y1)
+           (type (simple-array (signed-byte 32) (*)) dst-boxes) (type (unsigned-byte 32) dst-b))
+  (let ((off (* 4 slot))
+        (lb (rtc-load-box rc)))
+    (declare (type (unsigned-byte 16) off))
+    (if (/= (rtbox-empty-p lb off) 0)
+        (rtbox-set dst-boxes dst-b x0 y0 x1 y1)
+        (rtbox-set dst-boxes dst-b
+                   (min (rtbox-x0 lb off) x0) (min (rtbox-y0 lb off) y0)
+                   (max (rtbox-x1 lb off) x1) (max (rtbox-y1 lb off) y1)))))
+
+(defun rtcache-dirty-rows-overlap-p (rc slot a0 a1 bpp wrap-bytes)
+  "1 when SLOT's dirty box is non-empty and its row byte span overlaps [A0, A1) modulo WRAP-BYTES, else 0."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot bpp)
+           (type (unsigned-byte 64) a0 a1 wrap-bytes))
+  (if (and (/= (aref (rtc-image rc) slot) 0)
+           (= (rtcache-dirty-box-empty-p rc slot) 0))
+      (let* ((addr (aref (rtc-address rc) slot))
+             (stride (* (aref (rtc-width rc) slot) bpp))
+             (mask (- wrap-bytes 1))
+             (i0 (logand (+ addr (* (rtcache-dirty-y0 rc slot) stride)) mask))
+             (i1 (logand (+ addr (* (rtcache-dirty-y1 rc slot) stride)) mask)))
+        (declare (type (unsigned-byte 64) addr stride mask i0 i1))
+        (if (or (> a1 wrap-bytes) (> i0 i1) (and (< a0 i1) (< i0 a1))) 1 0))
+      0))
+
+(defmacro do-rtcache-uncovered-rows ((y x0 x1 u0 u1 u2 u3 rc slot) &body body)
+  "Run BODY over each horizontal span [X0, X1) of row Y inside [U0, U2) x [U1, U3) not covered by RC SLOT's load-box."
+  (let ((l0 (gensym "L0")) (l1 (gensym "L1")) (l2 (gensym "L2")) (l3 (gensym "L3")) (empty (gensym "EMP")))
+    `(let ((,empty (/= (rtcache-load-box-empty-p ,rc ,slot) 0))
+           (,l0 (rtcache-load-x0 ,rc ,slot))
+           (,l1 (rtcache-load-y0 ,rc ,slot))
+           (,l2 (rtcache-load-x1 ,rc ,slot))
+           (,l3 (rtcache-load-y1 ,rc ,slot)))
+       (declare (type (signed-byte 32) ,l0 ,l1 ,l2 ,l3))
+       (loop for ,y from ,u1 below ,u3 do
+         (if (or ,empty (< ,y ,l1) (>= ,y ,l3))
+             (let ((,x0 ,u0) (,x1 ,u2))
+               (declare (type (signed-byte 32) ,x0 ,x1))
+               ,@body)
+             (progn
+               (when (< ,u0 ,l0)
+                 (let ((,x0 ,u0) (,x1 ,l0))
+                   (declare (type (signed-byte 32) ,x0 ,x1))
+                   ,@body))
+               (when (> ,u2 ,l2)
+                 (let ((,x0 ,l2) (,x1 ,u2))
+                   (declare (type (signed-byte 32) ,x0 ,x1))
+                   ,@body))))))))
+
+(defun rtcache-slot-matches-p (rc slot addr width)
+  "1 when RC SLOT is valid (image /= 0) and matches ADDRESS and WIDTH, else 0."
+  (declare (type rtcache rc) (type (unsigned-byte 32) slot width) (type (unsigned-byte 64) addr))
+  (if (and (/= (aref (rtc-image rc) slot) 0)
+           (= (aref (rtc-address rc) slot) addr)
+           (= (aref (rtc-width rc) slot) width))
+      1 0))
+
+(defun rtcache-count-stale-rows (rc slot re base-row bpp wrap-bytes line-shift)
+  "Count rows in RC SLOT's load-box whose guest memory lines were written after RE's row stamp."
+  (declare (type rtcache rc) (type rtepoch re)
+           (type (unsigned-byte 32) slot base-row bpp) (type (unsigned-byte 64) wrap-bytes)
+           (type (unsigned-byte 8) line-shift))
+  (let ((n 0))
+    (declare (type (unsigned-byte 32) n))
+    (when (= (rtcache-load-box-empty-p rc slot) 0)
+      (let* ((addr (aref (rtc-address rc) slot))
+             (w (aref (rtc-width rc) slot))
+             (mask (- wrap-bytes 1))
+             (x0 (rtcache-load-x0 rc slot)) (y0 (rtcache-load-y0 rc slot))
+             (x1 (rtcache-load-x1 rc slot)) (y1 (rtcache-load-y1 rc slot)))
+        (declare (type (unsigned-byte 64) addr w mask) (type (signed-byte 32) x0 y0 x1 y1))
+        (loop for y from y0 below y1 do
+          (let ((a0 (logand (+ addr (* (+ (* y w) x0) bpp)) mask))
+                (a1 (logand (+ addr (* (+ (* y w) (- x1 1)) bpp)) mask)))
+            (when (/= (rtepoch-row-stale-p re (+ base-row y) a0 a1 line-shift) 0)
+              (setq n (+ n 1)))))))
+    n))
+
+(defmacro do-rtcache-stale-rows ((y x0 x1 rc slot re base-row bpp wrap-bytes line-shift) &body body)
+  "Run BODY for each stale row Y (span [X0, X1)) of RC SLOT's load-box."
+  (let ((addr (gensym "ADDR")) (w (gensym "W")) (mask (gensym "MSK"))
+        (y0 (gensym "Y0")) (y1 (gensym "Y1")) (a0 (gensym "A0")) (a1 (gensym "A1")))
+    `(let* ((,addr (aref (rtc-address ,rc) ,slot))
+            (,w (aref (rtc-width ,rc) ,slot))
+            (,mask (- ,wrap-bytes 1))
+            (,x0 (rtcache-load-x0 ,rc ,slot)) (,y0 (rtcache-load-y0 ,rc ,slot))
+            (,x1 (rtcache-load-x1 ,rc ,slot)) (,y1 (rtcache-load-y1 ,rc ,slot)))
+       (declare (type (unsigned-byte 64) ,addr ,w ,mask) (type (signed-byte 32) ,x0 ,y0 ,x1 ,y1))
+       (loop for ,y from ,y0 below ,y1 do
+         (let ((,a0 (logand (+ ,addr (* (+ (* ,y ,w) ,x0) ,bpp)) ,mask))
+               (,a1 (logand (+ ,addr (* (+ (* ,y ,w) (- ,x1 1)) ,bpp)) ,mask)))
+           (when (/= (rtepoch-row-stale-p ,re (+ ,base-row ,y) ,a0 ,a1 ,line-shift) 0)
+             ,@body))))))
+
+(defmacro rtcache-bind-box (rc slot re scratch-boxes b0 tmp-b scratch-b align addr width depth-p
+                            on-evict on-load-mode on-load-row)
+  "Align B0 by ALIGN, ensure RC SLOT holds (ADDR WIDTH DEPTH-P), load uncovered rows, and mark dirty."
+  (let ((x0 (gensym "X0")) (y0 (gensym "Y0")) (x1 (gensym "X1")) (y1 (gensym "Y1"))
+        (u0 (gensym "U0")) (u1 (gensym "U1")) (u2 (gensym "U2")) (u3 (gensym "U3"))
+        (a (gensym "A")) (w (gensym "W")) (yy (gensym "Y")) (lx0 (gensym "LX0")) (lx1 (gensym "LX1")))
+    `(progn
+       (rtbox-align-x ,scratch-boxes ,scratch-b ,b0 ,align)
+       (let ((,a ,addr) (,w ,width)
+             (,x0 (rtbox-x0 ,scratch-boxes ,scratch-b)) (,y0 (rtbox-y0 ,scratch-boxes ,scratch-b))
+             (,x1 (rtbox-x1 ,scratch-boxes ,scratch-b)) (,y1 (rtbox-y1 ,scratch-boxes ,scratch-b)))
+         (when (= (rtcache-slot-matches-p ,rc ,slot ,a ,w) 0)
+           ,on-evict
+           (rtcache-record-of ,rc ,slot 1 1 ,a ,w 0 0 0 ,w 0 0 ,depth-p))
+         (when (= (rtcache-box-inside-load-p ,rc ,slot ,x0 ,y0 ,x1 ,y1) 0)
+           (rtcache-union-load-box ,rc ,slot ,x0 ,y0 ,x1 ,y1 ,scratch-boxes ,tmp-b)
+           (let ((,u0 (rtbox-x0 ,scratch-boxes ,tmp-b)) (,u1 (rtbox-y0 ,scratch-boxes ,tmp-b))
+                 (,u2 (rtbox-x1 ,scratch-boxes ,tmp-b)) (,u3 (rtbox-y1 ,scratch-boxes ,tmp-b)))
+             ,on-load-mode
+             (do-rtcache-uncovered-rows (,yy ,lx0 ,lx1 ,u0 ,u1 ,u2 ,u3 ,rc ,slot)
+               (,on-load-row ,yy ,lx0 ,lx1))
+             (rtepoch-advance ,re)
+             (rtcache-set-load-box ,rc ,slot ,u0 ,u1 ,u2 ,u3)))
+         (rtcache-mark-dirty-box ,rc ,slot ,x0 ,y0 ,x1 ,y1)))))
 
 (defun rtcache-dirty-p ()
   "1 when any cached render target is currently dirty, else 0."
