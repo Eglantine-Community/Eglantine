@@ -23,8 +23,8 @@ checks that it does). Replace both when the machine's first area is written.
 | PlayStation 3 | `ps3` | `src/sys/ps3` |
 | PlayStation 4 | `ps4` | `src/sys/ps4`, `src/os/orbis` |
 | PlayStation 5 (CPU-drawn programs; no GPU) | `ps5` | `src/sys/ps5`, `src/os/orbis` |
-| Microsoft Xbox Series X\|S (PE32+ titles load and run on the CPU; XMem and XGameRuntime's start; no GPU) | `xsx` | `src/sys/xsx` |
-| Microsoft Xbox One (Gen8 profile on `src/sys/xsx` and `src/sys/x64`: PE32+ titles, XMem and XGameRuntime HLE; no GPU) | `xone` | `src/sys/xone`, `src/sys/xsx` |
+| Microsoft Xbox Series X\|S (PE32+ titles load and run on the CPU; XMem and XGameRuntime's start; no GPU) | `xsx` | `src/sys/xsx`, `src/os/xbox` |
+| Microsoft Xbox One (Gen8 profile on `src/os/xbox` and `src/sys/x64`: PE32+ titles, XMem and XGameRuntime HLE; no GPU) | `xone` | `src/sys/xone`, `src/os/xbox` |
 | Windows x64 (WIP: PE32+ programs load with the virtual DLLs and DLL overrides; transpiles, not yet run or tested) | `win32` | `src/sys/win32`, `src/os/win32` |
 | PlayStation Vita | `vita` | `src/sys/vita` |
 | PlayStation Portable (programs load and run their threads; files, the GE, the display and audio not described yet) | `psp` | `src/sys/psp` |

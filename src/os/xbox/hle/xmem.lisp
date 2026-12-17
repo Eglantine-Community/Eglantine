@@ -75,7 +75,7 @@
 ;;;; A hook is guest code: it is called with GUEST-CALL (src/sys/x64), as
 ;;;; the console's xgameruntime calls it.
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defconstant +e-invalidarg+ #x80070057)
 (defconstant +e-pointer+ #x80004003)

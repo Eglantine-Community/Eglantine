@@ -1,12 +1,12 @@
 ;;;; boot.lisp - a title's start: its executable and DLLs loaded and linked, TLS, the main thread, the entry.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; (xsx-load-title path len): PATH (LEN bytes) is the title's executable.
+;;;; (xbox-load-title path len): PATH (LEN bytes) is the title's executable.
 ;;;; It is module 0; the DLLs it imports that the HLE does not provide are
 ;;;; loaded from its directory when it has them (pe.lisp's LOAD-DEPS), then
 ;;;; every module's imports are bound -> FMT-OK or a negative code.
 ;;;;
-;;;; (xsx-start) makes the main thread and starts the title: its TEB at
+;;;; (xbox-start) makes the main thread and starts the title: its TEB at
 ;;;; +TEB-BASE+, GS pointing at it, with NT_TIB's StackBase (8h) and
 ;;;; StackLimit (10h), its Self (30h), and ThreadLocalStoragePointer (58h)
 ;;;; pointing at the slot array: one block a TLS index, the module's
@@ -18,7 +18,7 @@
 ;;;; executable's entry with the exit thunk as its return address: when it
 ;;;; returns, the program exits with its RAX as the code.
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defconstant +teb-size+ #x2000)
 (defconstant +tls-slots+ #x1000)            ; the slot array's offset in the TEB's page pair (8 bytes an index)
@@ -41,7 +41,7 @@
              (setq *cpu-stopped* 1)))
     nil))
 
-(defun xsx-load-title (path len)
+(defun xbox-load-title (path len)
   (declare (type u32 path len))
   (pe-reset)
   (hle-boot)
@@ -72,7 +72,7 @@
       (mem-write 64 (+ teb +tls-slots+ (* 8 (aref *mod-tls-index* m))) (tls-block m) :le)))
   (setf (isa.x86:x86-gsbase *cpu*) teb))
 
-(defun xsx-start ()
+(defun xbox-start ()
   "start the loaded title: the main thread, the modules attached, the executable's entry (to run)"
   (cpu-clear)
   (setq *tls-next* (+ +teb-base+ +teb-size+))

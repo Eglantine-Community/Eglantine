@@ -100,7 +100,7 @@ cover `XSPE_ECL_ORACLE`, `XSPE_REGEN` and external-tool tests.
 | Recompiler | `src/rec/`: `block`, `emit`, `gen`, `regmap` and pair glue (`docs/rec.md`) |
 | Cost models | `src/isa/x86/cost/`, `src/isa/spirv/cost/`, `src/core/cost/` through `tools/costgen` (`docs/cost.md`) |
 | Machines | `src/sys/<machine>/`: `machine.cmake`, `main.lisp`, machine HLE (`ps3`, `ps1`, `ps2`, `n64`, `ps4`, `ps5`, `nx`, `ounce` and others) |
-| Shared OS layers | `src/os/`: `orbis/` (`ps4`, `ps5`), `horizon/` (`nx`, `ounce`), `android/`, `darwin/`, `win32/` |
+| Shared OS layers | `src/os/`: `orbis/` (`ps4`, `ps5`), `horizon/` (`nx`, `ounce`), `xbox/` (`xsx`, `xone`), `android/`, `darwin/`, `win32/` |
 | Presenter | `src/present/`: abstract graphics state to Vulkan, Metal 4 or Direct3D 12 (`docs/gfx.md`, `docs/shade.md`, `docs/texfmt.md`) |
 | Around a machine | `src/run/` (`define-options`, pace, machine interface), `src/lib/` (ELF, ISO 9660, AES, inflate, PNG, SHA-1, guest structs) |
 | ctil | `tools/btil/src/`, `tools/ctil/lisp/prelude.lisp`, `tools/ctil/resolute/` (`docs/ctil.md`) |

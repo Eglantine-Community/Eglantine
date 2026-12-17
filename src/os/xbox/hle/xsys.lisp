@@ -30,7 +30,7 @@
 ;;;; "en-US", the user's xuid 0009000000000001h and gamertag "xspe", the
 ;;;; title id 58535045h ("XSPE"). The main thread's id is 1.
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defconstant +device-type+ +xbox-device-type+) ; profile.lisp: 7 Series X, 2 Xbox One
 (defconstant +user-handle+ (+ +hobj-base+ #x3000))

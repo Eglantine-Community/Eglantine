@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""xgdkgen: the Xbox Series X|S console DLLs' exports and their prototypes, src/sys/xsx/gen/exports.lisp,
+"""xgdkgen: the Xbox Series X|S console DLLs' exports and their prototypes, src/os/xbox/gen/exports.lisp,
 imported one time and committed: Blackwall is not pinned, so no build step and no test reads its tree.
 A person runs the import again by hand, and the header and docs/refs.md then name the new commit.
 
@@ -414,7 +414,7 @@ def write(dlls, out, frm):
              ';;;; ((VAR T) ...) [:variadic 1]]), in the hook grammar of src/core/hook.lisp; an entry with no plist has',
              ';;;; no prototype the scan could read. Imported one time; made again only by hand (tools/xgdkgen).',
              '',
-             '(in-package :sys.xsx)',
+             '(in-package :os.xbox)',
              '']
     for dll in sorted(dlls, key=str.lower):
         e = dlls[dll]

@@ -59,7 +59,7 @@
 ;;;; (+8) and a signature (+12). At most 32 queues, 256 queued callbacks
 ;;;; and 64 operations at a time (more: E_OUTOFMEMORY, said once).
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defconstant +e-abort+ #x80004004)
 (defconstant +e-fail+ #x80004005)

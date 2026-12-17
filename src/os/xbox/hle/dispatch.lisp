@@ -2,10 +2,10 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The last file of the area (files.cmake): the HLE's state reset at a
-;;;; boot (each body file's), then (define-xsx-dispatch) (hle.lisp): the
+;;;; boot (each body file's), then (define-xbox-dispatch) (hle.lisp): the
 ;;;; table's stubs, the keys, HLE-RESOLVE, HLE-CALL, HLE-NAME.
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defun hle-state-reset ()
   (xmem-reset)
@@ -22,4 +22,4 @@
   (xmem-loaded)
   nil)
 
-(define-xsx-dispatch)
+(define-xbox-dispatch)

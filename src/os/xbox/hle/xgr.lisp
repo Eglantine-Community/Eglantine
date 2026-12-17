@@ -13,7 +13,7 @@
 ;;;;   XAsync 1, XUser 2, XGameSave 3, XSystem 4, XMem 5, XThread 6, else
 ;;;;   false; S_OK.
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (declaim (type u8 *xgr-initialised*))
 (defparameter *xgr-initialised* 0)

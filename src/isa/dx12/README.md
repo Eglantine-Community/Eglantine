@@ -6,7 +6,7 @@ acting on `src/core/gfx/gfx.lisp`, mirroring `src/isa/vk/` and `src/isa/mtl/`.
 
 ## As a guest
 
-Direct3D 12 is also a guest API: the Xbox Series X and S (`src/sys/xsx`)
+Direct3D 12 is also a guest API: the Xbox Series X and S (`src/sys/xsx`, `src/os/xbox`)
 and a future Windows API layer run a program's D3D12 calls. A machine
 names `dx12` in `XSPE_GUESTS`, and nothing else. `files.cmake` declares
 that D3D12's programs are DXIL (`XSPE_GUEST_PROGRAMS_dx12`), so the build

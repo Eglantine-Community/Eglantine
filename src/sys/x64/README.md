@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # src/sys/x64: an x86-64 guest run by the interpreter
 
-The area a machine with an x86-64 CPU and an HLE system loads as its `XSPE_MACHINE_BASE`
-(the Xbox Series X|S, `src/sys/xsx`). Package `SYS.X64`.
+The area a machine with an x86-64 CPU and an HLE system loads, as its `XSPE_MACHINE_BASE` or
+through its OS layer (the Xbox Series X|S, `src/sys/xsx`, through `src/os/xbox`). Package `SYS.X64`.
 
 - `package.lisp`: the package.
 - the machine's `params.lisp` (`XSPE_X64_PARAMS`): `+thunk-base+`, `+thunk-size+` (the HLE

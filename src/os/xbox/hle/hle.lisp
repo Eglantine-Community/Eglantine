@@ -8,7 +8,7 @@
 ;;;; function exported by several) with its prototype in the shared grammar
 ;;;; of hooks (src/core/hook.lisp: :ret, :args, :variadic, :effects, :via,
 ;;;; :install), and defines its HLE. A form with no :ret takes the
-;;;; prototype of the table (src/sys/xsx/gen/exports.lisp, tools/xgdkgen:
+;;;; prototype of the table (src/os/xbox/gen/exports.lisp, tools/xgdkgen:
 ;;;; the documented signatures [BLACKWALL]), which a later file must not
 ;;;; contradict. The body runs when the guest calls the function, each
 ;;;; argument bound where the Windows x64 ABI passes it (:win64, [MSX64ABI]:
@@ -30,13 +30,13 @@
 ;;;;
 ;;;; The keys (pe.lisp): an import by name is found by the key of (DLL,
 ;;;; name), one by ordinal by the key of (DLL, ordinal) when the table gives
-;;;; the ordinal. The last file of the area calls (define-xsx-dispatch):
+;;;; the ordinal. The last file of the area calls (define-xbox-dispatch):
 ;;;; HLE-RESOLVE (key -> index, a binary search of the sorted keys),
 ;;;; HLE-DLL-P, HLE-CALL (index -> run it), HLE-NAME, the call counts. This
 ;;;; area is detachable: without it the loader binds every import of a
 ;;;; console DLL to an unknown thunk (pe.lisp's hooks).
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defstruct (xhle (:conc-name xh-)) dll name ordinal proto sym body todo index)
@@ -72,7 +72,7 @@
              old)
             (t (let ((d (make-xhle :dll dll :name name :ordinal ordinal :proto proto :todo todo
                                    :sym (intern (format nil "HLE/~A/~A" (string-upcase dll) (string-upcase name))
-                                                :sys.xsx))))
+                                                :os.xbox))))
                  (push d *xhle-defs*)
                  d)))))
 
@@ -100,7 +100,7 @@
       (unless (getf plist :ret)
         (error "defxhle ~A!~A: no :ret, and the table has no prototype for it" (first dlls) name))
       (dolist (dll dlls) (xhle-proto dll name plist))
-      (let* ((sym (intern (format nil "HLE/~A" (string-upcase name)) :sys.xsx))
+      (let* ((sym (intern (format nil "HLE/~A" (string-upcase name)) :os.xbox))
              (args (getf plist :args)) (ret (getf plist :ret))
              (bound (loop for a in args for place in (hook-layout :win64 args)
                           unless (and (eq (first place) :stack) (not (xhle-names-p (first a) body)))
@@ -136,7 +136,7 @@
 (declaim (type u8 *hle-log*))
 (defparameter *hle-log* 0)       ; 1: every HLE call
 
-(defmacro define-xsx-dispatch ()
+(defmacro define-xbox-dispatch ()
   ;; the table's exports, each a stub unless defined, with its prototype declared
   (dolist (e (reverse *xdll-table*))
     (destructuring-bind (dll name ordinal proto) e

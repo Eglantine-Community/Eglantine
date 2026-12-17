@@ -32,8 +32,8 @@ and the HLE declarations of the Orbis libraries (src/os/orbis/hle/hle.lisp) and 
   (defhle-todo "LIB" "NAME" ["NAME" :ret TYPE :args (...)] ...)
   (defvhle "NAME" :ret TYPE :args (...) BODY...)   (defvhle-nid NID "NAME" :ret ...)   (defvhle-todo "NAME" ...)
 
-and the Xbox Series X|S's (src/sys/xsx/hle/hle.lisp), ABI :win64, a defxhle with no :ret taking its table's
-prototype (src/sys/xsx/gen/exports.lisp):
+and the Xbox Series X|S's (src/os/xbox/hle/hle.lisp), ABI :win64, a defxhle with no :ret taking its table's
+prototype (src/os/xbox/gen/exports.lisp):
 
   (defxdll "DLL" ("NAME" ORDINAL :ret TYPE :args (...)) ...)
   (defxhle "DLL" "NAME" [:ret TYPE :args (...)] BODY...)   (defxhle ("DLL" ...) "NAME" ...)   (defxhle-todo "DLL" ...)
@@ -362,7 +362,7 @@ def collect(dirs):
                             hle_decl(":aapcs32", name, {"ret": Sym(":U32"), "args": [[x, Sym(":U32")] for x in params]},
                                      None, Sym(":IMPORT"))
     for dlls, name, p in xpending:
-        # a form with no :ret takes the table's prototype (src/sys/xsx/hle/hle.lisp)
+        # a form with no :ret takes the table's prototype (src/os/xbox/hle/hle.lisp)
         if "ret" not in p:
             p = dict(xtable.get((str(dlls[0]).lower(), name), {}), **p)
         hle_decl(":win64", name, p, None, Sym(":IMPORT"))

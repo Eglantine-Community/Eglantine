@@ -133,6 +133,7 @@ machine unless it is one:
 | `OS.HORIZON.KERNEL` | `src/os/horizon/kernel`: Horizon's kernel, its threads and their synchronization |
 | `OS.HORIZON.IPC` | `src/os/horizon/ipc`: Horizon's IPC (HIPC, CMIF, domains, sessions), loaded inside the kernel's area |
 | `OS.HORIZON.SERVICE` | `src/os/horizon/service`: Horizon's services (sm, set), their IPC commands, each declared with its body (`defipc-command`) |
+| `OS.XBOX` | `src/os/xbox`: the Xbox One's and Series X|S's shared memory map, title start and console DLL HLE |
 | `OS.ORBIS`, `SYS.PS4` | `src/os/orbis`: the PS4's and PS5's shared loader and kernel HLE; `src/sys/ps4`: the PS4 |
 | `PRESENT`, `ISEL`, `REC` | the presenter, instruction selection, the recompiler |
 

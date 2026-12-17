@@ -8,7 +8,7 @@
 ;;;; ((VAR T) ...) [:variadic 1]]), in the hook grammar of src/core/hook.lisp; an entry with no plist has
 ;;;; no prototype the scan could read. Imported one time; made again only by hand (tools/xgdkgen).
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defxdll "AcpHal.dll"
   ("AcpHalAllocateShapeContexts" nil :ret :i32 :args ((num-contexts :addr)))

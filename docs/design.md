@@ -582,6 +582,7 @@ src/sys/ps2       the PlayStation 2: the EE's bus and devices (DMAC, INTC, timer
                   kernel and the IOP's modules as HLE, the loader, main.lisp (docs/run.md, "The PS2")
 src/os/horizon   Horizon, the Switch's OS: its loader; kernel/, its kernel's threads and sync (HLE)
 src/os/orbis     the Orbis OS family (PS4, PS5): SELF/ELF and PRX loading, NIDs, the kernel HLE they share
+src/os/xbox      the Xbox family (Xbox One, Series X|S): the memory map, the start of a title, the console DLLs' HLE
 src/sys/ps4       the PlayStation 4: params.lisp (its constants for os/orbis), its libraries, main.lisp
 src/sys/gbads     what the Game Boy Advance and the DS share (their XSPE_MACHINE_BASE): the board's clock,
                   events and interrupts, the CPU's run loop, the BIOS calls both have, the run functions

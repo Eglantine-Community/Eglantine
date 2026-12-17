@@ -20,7 +20,7 @@
 ;;;;   80000000-F0000000  XMemVirtualAlloc's range in 64 KiB granules; physical pages are mapped
 ;;;;                      in it (XMemMapPhysicalPages: aliases of the store's pages)
 
-(in-package :sys.xsx)
+(in-package :os.xbox)
 
 (defconstant +stack-base+ #x20000000)
 (defconstant +stack-end+ #x22000000)

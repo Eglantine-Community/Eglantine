@@ -22,7 +22,7 @@
 ;;;;                               0 for none
 ;;;;
 ;;;; Its users: the PS3's LV2 and HLE (src/sys/ps3/lv2/alloc.lisp) and the
-;;;; Xbox Series X|S's XMem (src/sys/xsx/hle/xmem.lisp).
+;;;; Xbox Series X|S's XMem (src/os/xbox/hle/xmem.lisp).
 
 (in-package :lib)
 

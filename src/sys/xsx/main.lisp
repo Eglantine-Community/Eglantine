@@ -9,14 +9,14 @@
 ;;;; program exits or faults.
 
 (defpackage :sys.xsx.main
-  (:use :cl :core :lib :sys.x64 :sys.xsx :run))
+  (:use :cl :core :lib :sys.x64 :os.xbox :run))
 
 (in-package :sys.xsx.main)
 
 (define-machine-options "IMAGE: an Xbox title's executable (a PE32+ image)")
 
 ;; the machine's state, for save states
-(define-state :packages (:sys.x64 :sys.xsx))
+(define-state :packages (:sys.x64 :os.xbox))
 
 (defun apply-options ()
   (setq *fmt-verbose* (min *opt-log* 3)))
@@ -31,11 +31,11 @@
   (let* ((p (stage-alloc 4096)) (n (host-arg *opt-image* p 4096)))
     (if (<= n 0)
         fmt-e-io
-        (let ((r (xsx-load-title p (wrap 32 n))))
+        (let ((r (xbox-load-title p (wrap 32 n))))
           (when (= r fmt-ok)
             (xbox-say 0 "entry " (hex (aref *mod-entry* 0) 8) " of " (udec *mod-count*) " modules; imports: "
                       (udec *link-module*) " from modules, " (udec *link-hle*) " HLE, " (udec *link-unknown*) " unknown")
-            (xsx-start))
+            (xbox-start))
           r))))
 
 (defun machine-exit-status ()

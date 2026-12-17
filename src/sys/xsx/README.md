@@ -13,17 +13,21 @@ Modes: `hle` (`-DXSPE_MODE`).
 
 | File | What |
 |---|---|
-| `machine.cmake` | the guest `x86`; the base `src/sys/x64` (the shared x86-64 CPU area) with `params.lisp`; the HLE area `hle` |
+| `machine.cmake` | the guest `x86`; the OS layer `src/os/xbox` (`XSPE_MACHINE_OS`), which loads the shared x86-64 CPU area `src/sys/x64` with `params.lisp`; the HLE area `src/os/xbox/hle` |
 | `params.lisp` | the shared area's parameters: the Windows x64 ABI (`:win64`, [MSX64ABI]), the thunks at `10000h` |
-| `package.lisp` | `SYS.XSX` |
+| `profile.lisp` | the Series X profile: device type 7, the title working set, no ESRAM, the log tag |
+| `main.lisp` | the machine as a program: the run interface's hooks |
+
+The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
+
+| File | What |
+|---|---|
+| `package.lisp` | `OS.XBOX` |
 | `layout.lisp` | the memory map in the core's flat 4 GiB (images, stacks, TEBs, the HLE's objects, the XMem heap, store and range) |
-| `pe.lisp` | the PE32+ loader ([PECOFF]): map, rebase, imports by name and ordinal, delay-load imports, API-set names, the DLLs a title ships, TLS, `.pdata` kept |
-| `layout.lisp` | the memory map in the core's flat 4 GiB (images, stacks, TEBs, the XMem heap and ranges) |
 | `../x64/pe.lisp` (shared with win32) | the PE32+ loader ([PECOFF]): map, rebase, imports by name and ordinal, delay-load imports, API-set names, the DLLs a title ships, TLS, `.pdata` kept |
 | `boot.lisp` | the main thread (TEB, GS, TLS slots), TLS callbacks, DllMain, the entry; the thunks (exit, HLE, unknown) |
-| `main.lisp` | the machine as a program: the run interface's hooks |
 | `gen/exports.lisp` | every console DLL export with its prototype, imported one time from Blackwall 776d652 by `tools/xgdkgen` ([BLACKWALL]) |
-| `hle/hle.lisp` | `defxhle`, `defxhle-todo`, `defxdll`, the dispatch (`define-xsx-dispatch`) |
+| `hle/hle.lisp` (in `src/os/xbox`) | `defxhle`, `defxhle-todo`, `defxdll`, the dispatch (`define-xbox-dispatch`) |
 | `hle/xmem.lisp` | XMemAlloc/Free, the default allocator (a heap over src/lib/arena.lisp), the allocation hooks; XMemVirtualAlloc/Free/Query; the physical pages (allocate, map, map scatter, unmap, free: aliases of a store, `host-fmem-alias`); the working set statistics, XMemTransferMemory, XMemGetPageSize |
 | `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |

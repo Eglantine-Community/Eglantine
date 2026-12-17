@@ -21,7 +21,7 @@ if(XSPE_MACHINE STREQUAL "xsx")
     add_test(NAME xsx_hookdecl
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/xsx_hookdecl.rsp -DPYTHON=${XSPE_PYTHON3}
             -DIPCLIST=${PROJECT_SOURCE_DIR}/tools/ipclist/ipclist.py
-            "-DDIR=${PROJECT_SOURCE_DIR}/src/sys/xsx/hle;${PROJECT_SOURCE_DIR}/src/sys/xsx/gen"
+            "-DDIR=${PROJECT_SOURCE_DIR}/src/os/xbox/hle;${PROJECT_SOURCE_DIR}/src/os/xbox/gen"
             "-DINPUT=${xsx_hookdecl_in};${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/tests/os/orbis/hookdecl.cmake)
     set_tests_properties(xsx_hookdecl PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
