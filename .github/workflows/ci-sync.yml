@@ -77,6 +77,8 @@ jobs:
       - name: Todo and issues drift report (hard-fail on broken links only)
         env:
           FORGE_TOKEN: ${{ github.token }}
+          # the gh CLI that todo-sync.py runs on GitHub reads its own token from the environment
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           printf '%s\n' "$FORGE_TOKEN" | python3 tools/ci/todo-sync.py --repo "${{ github.repository }}" \
