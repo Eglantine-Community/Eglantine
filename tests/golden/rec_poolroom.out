@@ -1,0 +1,3 @@
+at 513 reads, past the values' bound: room yes
+at 16129 reads, past the reads' bound: room no
+[exit 0]
