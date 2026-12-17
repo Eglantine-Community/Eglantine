@@ -34,6 +34,7 @@ lines.
 | `lower.c` | The tree to the bitcode of `src/isa/cbc`: words, then the data |
 | `util.c` | Memory, string buffers, interned names, and the targets |
 | `main.c` | The command line |
+| `ebnf/` | The EBNF parser generator of the front ends, in Lisp ([ebnf/README.md](ebnf/README.md)): the C parser in Lisp, and later Rust and C++, are built on it |
 
 The preprocessor and the parser come from ucas's cfront ([UCAS-CFRONT] in
 `docs/refs.md`), without the parts that rewrite C into C.

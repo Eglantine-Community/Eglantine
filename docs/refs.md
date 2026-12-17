@@ -7061,6 +7061,15 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   the quotient's square taken away, at most one correction when that goes
   below zero. src/isel/grvexp.lisp's `fsqrt` (a root of 16 bits, then 9
   more by one division).
+- **[ISO14977]** ISO/IEC 14977:1996, *Information technology — Syntactic
+  metalanguage — Extended BNF*. The syntax of the grammars of
+  tools/xcc/ebnf (read.lisp): `=`, `;`, `|`, `[ ]`, `{ }`, `( )`, `(* *)`
+  and `? ?` *(unverified: from memory, not checked against the text)*.
+- **[LLK70]** D. J. Rosenkrantz and R. E. Stearns. Properties of
+  deterministic top-down grammars. *Information and Control* 17(3):226-256,
+  October 1970. LL(k), and the strong LL(k) test by FIRST-k and FOLLOW-k
+  sets of tools/xcc/ebnf (first.lisp) *(unverified: from memory, not
+  checked against the paper)*.
 
 ## Projects read as facts references
 

@@ -1,0 +1,46 @@
+1+2*3: ok 7
+(1+2)*-3: ok -9
+10-4-3: ok 3
+1+*: fails at 2, expected (1 4 6)
+(1: fails at 2, expected (7)
+T x; y = 1;: ok
+  decls 1 assigns 1
+y x;: fails at 1, expected (9)
+a = 1: ok
+  decls 0 assigns 1
+a ( ): ok
+  decls 1 assigns 0
+a 1: fails at 0, expected (2)
+a b c ?: ok 3
+  decls 0 assigns 1, words ran 1 time
+a !: ok 1
+  decls 1 assigns 0, words ran 1 time
+if if a else b: ok
+  elses 1 ids 2
+LL(1) conflict:
+  the rule s: alternatives 1 and 2 both start with ID at k = 1
+the same at k = 2:
+a guard on the later alternative:
+  the rule s: alternatives 1 and 2 both start with ID at k = 1
+left recursion:
+  the rule s calls itself before it consumes a token (left recursion)
+indirect left recursion:
+  the rule s calls itself before it consumes a token (left recursion)
+  the rule t calls itself before it consumes a token (left recursion)
+an empty loop:
+  the rule s: a repetition { } whose body can consume nothing
+an unknown rule and token:
+  the rule t is used and not defined
+  the token "+" is not in :literals
+the dangling else, not greedy:
+  the rule st, [ ]: its body and what follows both start with "else" at k = 1
+a repetition and what follows:
+  the rule s, { }: its body and what follows both start with ID at k = 1
+fine:
+e
+  first  ID "("
+  follow $ "="
+t
+  first  ID "("
+  follow $ "="
+[exit 0]
