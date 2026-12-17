@@ -30,6 +30,7 @@ struct ctil_gpu_slot {
 	uint32_t compute_queues;
 	uint32_t shared_mem_bytes;
 	uint32_t max_wg_invocations;
+	uint32_t subgroup_size;
 	uint32_t wg_size;
 	uint64_t vram_mib;
 	char name[256];
@@ -48,7 +49,7 @@ struct ctil_gpu_probe {
 	uint64_t copy_mbps;     /* host-visible -> device-local copy rate (MB/s), 0 if UMA/unmeasured */
 	uint64_t stage_mbps;    /* host-visible staging memcpy rate (MB/s) */
 	uint64_t cost_fs;       /* composite 64-WG reference batch cost (launch_fs + 64 * wg_fs, fs) */
-	uint32_t wg_size;       /* preferred compute workgroup size (subgroup/device-limit derived) */
+	uint32_t wg_size;       /* calibrated compute workgroup size (fastest probed multiple of subgroup size) */
 };
 
 struct ctil_cpu_probe {
@@ -74,8 +75,8 @@ int ctil_gpu_split(uint64_t n, uint64_t gran, uint32_t nslots,
 
 struct ctil_gpu_dispatch_desc {
 	uint32_t slot_index;       /* discovered Vulkan slot index */
-	const uint32_t *spv_words; /* GLCompute SPIR-V module words */
-	uint32_t spv_word_count;
+	const void *code;          /* GLCompute SPIR-V module bytes */
+	uint32_t code_bytes;
 	const uint32_t *u0_words;  /* set 1 binding 0 uniform buffer words (or NULL) */
 	uint32_t u0_word_count;
 	uint32_t *buf_words;       /* set 2 binding 0 storage buffer words (in/out) */
@@ -120,8 +121,6 @@ struct ctil_gpu_kernel_blob {
 };
 
 struct ctil_gpu_kernel_desc {
-	const uint32_t *spv_words;
-	uint32_t spv_word_count;
 	const struct ctil_gpu_buf_desc *bufs;
 	uint32_t nbufs;
 	const struct ctil_gpu_scalar_desc *scalars;
@@ -162,7 +161,6 @@ const struct ctil_gpu_backend_ops *ctil_gpu_find_backend(const char *backend);
 const struct ctil_gpu_kernel_blob *ctil_gpu_find_blob(const struct ctil_gpu_kernel_desc *kdesc, const char *backend);
 
 struct ctil_gpu_stats {
-	uint64_t vk_dispatches;
 	uint64_t gpu_dispatches;
 	uint64_t cpu_fallbacks;
 	uint64_t cpu_priced_skips;
@@ -180,6 +178,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 
 void ctil_gpu_get_stats(struct ctil_gpu_stats *out);
 void ctil_gpu_reset_stats(void);
+/* Force GPU fallback for testing: 0 = normal, 1 = pre-launch fallback, 2 = post-launch/pre-commit fallback. */
 void ctil_gpu_force_fail(int fail);
 
 #ifndef CTIL_GPU_FOR_KERNEL

@@ -17,9 +17,21 @@ void kit_trap(const char *what, const char *where)
 	exit(2);
 }
 
+static void (*g_pre_cpu_fallback_fn)(void) = NULL;
+static uint8_t g_mid_expect_u8 = 0;
+static uint16_t g_mid_expect_u16 = 0;
+static uint64_t g_mid_expect_fb = 0;
+static uint64_t g_mid_expect_gpu_disp = 0;
+static int g_mid_pre_check_ok = 0;
+
 void ctil_engine_par_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n)
 {
 	uint32_t i;
+	if (g_pre_cpu_fallback_fn) {
+		void (*cb)(void) = g_pre_cpu_fallback_fn;
+		g_pre_cpu_fallback_fn = NULL;
+		cb();
+	}
 	for (i = 0; i < n; i++)
 		fn(ctx, i);
 }
@@ -54,6 +66,21 @@ static void noop_fn(void *ctx, uint32_t i)
 {
 	(void)ctx;
 	(void)i;
+}
+
+static void verify_midbatch_pre_cpu(void)
+{
+	struct ctil_gpu_stats st;
+	uint32_t i;
+	ctil_gpu_get_stats(&st);
+	if (st.cpu_fallbacks != g_mid_expect_fb || st.gpu_dispatches != g_mid_expect_gpu_disp)
+		return;
+	for (i = 0; i < 100000u; i++) {
+		if (kit_get_u8_out(i) != g_mid_expect_u8 || kit_get_u16_out(i) != g_mid_expect_u16 ||
+		    kit_get_u32(i) != ref_u32(i))
+			return;
+	}
+	g_mid_pre_check_ok = 1;
 }
 
 static int has_viable_vk_compute(void)
@@ -108,14 +135,14 @@ int main(void)
 		return 0;
 	}
 
-	/* (a) Small n = 16: stays on CPU (vk_dispatches == 0, cpu_priced_skips >= 1), exact CPU parity */
+	/* (a) Small n = 16: stays on CPU (gpu_dispatches == 0, cpu_priced_skips >= 1), exact CPU parity */
 	kit_fill_u32(100000u, UINT32_C(0x11223344));
 	ctil_gpu_reset_stats();
 	kit_run_u32(16u);
 	ctil_gpu_get_stats(&st);
-	if (st.vk_dispatches != 0 || st.cpu_priced_skips < 1u) {
-		fprintf(stderr, "FAIL(a): expected CPU skip on n=16, got vk=%llu skips=%llu\n",
-		        (unsigned long long)st.vk_dispatches, (unsigned long long)st.cpu_priced_skips);
+	if (st.gpu_dispatches != 0 || st.cpu_priced_skips < 1u || st.last_backend != NULL) {
+		fprintf(stderr, "FAIL(a): expected CPU skip on n=16, got gpu=%llu skips=%llu\n",
+		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_priced_skips);
 		return 1;
 	}
 	for (i = 0; i < 16u; i++) {
@@ -135,11 +162,12 @@ int main(void)
 	ctil_gpu_reset_stats();
 	kit_run_u32(100000u);
 	ctil_gpu_get_stats(&st);
-	if (st.gpu_dispatches == 0 || st.vk_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_groups_x == 0 ||
+	if (st.gpu_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_groups_x == 0 ||
 	    st.last_exec_counter != st.last_groups_x || !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
-		fprintf(stderr, "FAIL(b): gpu=%llu vk=%llu fb=%llu groups=%u exec=%u\n",
-		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.vk_dispatches,
-		        (unsigned long long)st.cpu_fallbacks, st.last_groups_x, st.last_exec_counter);
+		fprintf(stderr, "FAIL(b): gpu=%llu fb=%llu groups=%u exec=%u backend=%s\n",
+		        (unsigned long long)st.gpu_dispatches,
+		        (unsigned long long)st.cpu_fallbacks, st.last_groups_x, st.last_exec_counter,
+		        st.last_backend ? st.last_backend : "(null)");
 		return 1;
 	}
 	for (i = 0; i < 100000u; i++) {
@@ -157,10 +185,12 @@ int main(void)
 	ctil_gpu_reset_stats();
 	kit_run_wide(100000u);
 	ctil_gpu_get_stats(&st);
-	if (st.vk_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_exec_counter != st.last_groups_x) {
-		fprintf(stderr, "FAIL(c): vk=%llu fb=%llu groups=%u exec=%u\n",
-		        (unsigned long long)st.vk_dispatches, (unsigned long long)st.cpu_fallbacks,
-		        st.last_groups_x, st.last_exec_counter);
+	if (st.gpu_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_exec_counter != st.last_groups_x ||
+	    !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
+		fprintf(stderr, "FAIL(c): gpu=%llu fb=%llu groups=%u exec=%u backend=%s\n",
+		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_fallbacks,
+		        st.last_groups_x, st.last_exec_counter,
+		        st.last_backend ? st.last_backend : "(null)");
 		return 1;
 	}
 	for (i = 0; i < 100000u; i++) {
@@ -181,9 +211,9 @@ int main(void)
 	kit_run_u32(100000u);
 	ctil_gpu_force_fail(0);
 	ctil_gpu_get_stats(&st);
-	if (st.cpu_fallbacks != 1u || st.vk_dispatches != 0) {
-		fprintf(stderr, "FAIL(d): expected cpu_fallbacks=1 vk=0, got fb=%llu vk=%llu\n",
-		        (unsigned long long)st.cpu_fallbacks, (unsigned long long)st.vk_dispatches);
+	if (st.cpu_fallbacks != 1u || st.gpu_dispatches != 0 || st.last_backend != NULL) {
+		fprintf(stderr, "FAIL(d): expected cpu_fallbacks=1 gpu=0, got fb=%llu gpu=%llu\n",
+		        (unsigned long long)st.cpu_fallbacks, (unsigned long long)st.gpu_dispatches);
 		return 1;
 	}
 	for (i = 0; i < 100000u; i++) {
@@ -197,6 +227,7 @@ int main(void)
 		static const uint32_t dummy_spv[1] = {0x07230203u};
 		uint32_t *guard = (uint32_t *)malloc(100000u * sizeof(uint32_t));
 		struct ctil_gpu_buf_desc bd;
+		struct ctil_gpu_kernel_blob kb;
 		struct ctil_gpu_kernel_desc kd;
 		if (!guard)
 			return 1;
@@ -207,14 +238,19 @@ int main(void)
 		bd.len = 100000u;
 		bd.elem_bytes = 4u;
 		bd.flags = CTIL_GPU_BUF_WRITE;
+		memset(&kb, 0, sizeof kb);
+		kb.backend = "vk";
+		kb.code = dummy_spv;
+		kb.code_bytes = (uint32_t)sizeof dummy_spv;
+		kb.ban_opsrem_ok = 1u;
 		memset(&kd, 0, sizeof kd);
-		kd.spv_words = dummy_spv;
-		kd.spv_word_count = 1u;
 		kd.bufs = &bd;
 		kd.nbufs = 1u;
 		kd.ops_per_item = 256u;
 		kd.has_exec_counter = 1u;
 		kd.ban_opsrem_ok = 1u;
+		kd.blobs = &kb;
+		kd.nblobs = 1u;
 		ctil_gpu_force_fail(1);
 		ctil_gpu_for(noop_fn, NULL, 100000u, &kd, 0, 0, 0);
 		ctil_gpu_force_fail(0);
@@ -245,6 +281,82 @@ int main(void)
 		}
 	}
 
-	printf("PASS: gpudispatch_run (a)-(e) verified on Vulkan slot %u\n", st.last_slot);
+	/* (f) Mid-batch forced CPU fallback (both post-launch/pre-commit and pre-launch):
+	 *     seed non-zero values, run step 1 on GPU, force fallback on step 2, and prove host
+	 *     arrays are unchanged before CPU runs + parity + counters. */
+	kit_fill_u32(100000u, UINT32_C(0xCAFEBABE));
+	for (i = 0; i < 100000u; i++)
+		kit_set_u8_in(i, (uint8_t)((i * 13u + 5u) & 0xFFu));
+	kit_fill_wide(100000u, 0x5Au, 0xBEEFu);
+	ctil_gpu_reset_stats();
+	kit_run_u32(100000u);
+	ctil_gpu_get_stats(&st);
+	if (st.gpu_dispatches != 1u || st.cpu_fallbacks != 0 || !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
+		fprintf(stderr, "FAIL(f1): step 1 expected gpu=1 fb=0, got gpu=%llu fb=%llu\n",
+		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_fallbacks);
+		return 1;
+	}
+
+	g_mid_expect_u8 = 0x5Au;
+	g_mid_expect_u16 = 0xBEEFu;
+	g_mid_expect_fb = 1u;
+	g_mid_expect_gpu_disp = 1u;
+	g_mid_pre_check_ok = 0;
+	g_pre_cpu_fallback_fn = verify_midbatch_pre_cpu;
+	ctil_gpu_force_fail(2);
+	kit_run_wide(100000u);
+	ctil_gpu_force_fail(0);
+	g_pre_cpu_fallback_fn = NULL;
+	ctil_gpu_get_stats(&st);
+	if (!g_mid_pre_check_ok || st.cpu_fallbacks != 1u || st.gpu_dispatches != 1u) {
+		fprintf(stderr, "FAIL(f2): post-launch mid-batch fallback pre_ok=%d fb=%llu gpu=%llu\n",
+		        g_mid_pre_check_ok, (unsigned long long)st.cpu_fallbacks,
+		        (unsigned long long)st.gpu_dispatches);
+		return 1;
+	}
+	for (i = 0; i < 100000u; i++) {
+		uint8_t w8 = 0, g8 = kit_get_u8_out(i);
+		uint16_t w16 = 0, g16 = kit_get_u16_out(i);
+		ref_wide(i, (uint8_t)((i * 13u + 5u) & 0xFFu), &w8, &w16);
+		if (g8 != w8 || g16 != w16 || kit_get_u32(i) != ref_u32(i)) {
+			fprintf(stderr, "FAIL(f2): parity mismatch at %u: u8=(%u vs %u) u16=(%u vs %u)\n",
+			        i, g8, w8, g16, w16);
+			return 1;
+		}
+	}
+
+	for (i = 0; i < 100000u; i++)
+		kit_set_u8_in(i, (uint8_t)((i * 17u + 9u) & 0xFFu));
+	kit_fill_wide(100000u, 0xA5u, 0x5A5Au);
+	g_mid_expect_u8 = 0xA5u;
+	g_mid_expect_u16 = 0x5A5Au;
+	g_mid_expect_fb = 2u;
+	g_mid_expect_gpu_disp = 1u;
+	g_mid_pre_check_ok = 0;
+	g_pre_cpu_fallback_fn = verify_midbatch_pre_cpu;
+	ctil_gpu_force_fail(1);
+	kit_run_wide(100000u);
+	ctil_gpu_force_fail(0);
+	g_pre_cpu_fallback_fn = NULL;
+	ctil_gpu_get_stats(&st);
+	if (!g_mid_pre_check_ok || st.cpu_fallbacks != 2u || st.gpu_dispatches != 1u) {
+		fprintf(stderr, "FAIL(f3): pre-launch mid-batch fallback pre_ok=%d fb=%llu gpu=%llu\n",
+		        g_mid_pre_check_ok, (unsigned long long)st.cpu_fallbacks,
+		        (unsigned long long)st.gpu_dispatches);
+		return 1;
+	}
+	for (i = 0; i < 100000u; i++) {
+		uint8_t w8 = 0, g8 = kit_get_u8_out(i);
+		uint16_t w16 = 0, g16 = kit_get_u16_out(i);
+		ref_wide(i, (uint8_t)((i * 17u + 9u) & 0xFFu), &w8, &w16);
+		if (g8 != w8 || g16 != w16 || kit_get_u32(i) != ref_u32(i)) {
+			fprintf(stderr, "FAIL(f3): parity mismatch at %u: u8=(%u vs %u) u16=(%u vs %u)\n",
+			        i, g8, w8, g16, w16);
+			return 1;
+		}
+	}
+
+	printf("PASS: gpudispatch_run (a)-(f) verified on %s slot %u\n",
+	       st.last_backend ? st.last_backend : "unknown", st.last_slot);
 	return 0;
 }

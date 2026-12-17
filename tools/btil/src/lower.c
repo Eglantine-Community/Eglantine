@@ -6139,7 +6139,7 @@ static uint64_t plan_call(const char *name, const uint64_t *a)
 	return e->call(a);
 }
 
-static uint32_t gpu_cal_wg_size = 64u;
+static uint32_t gpu_cal_wg_size = 0u;
 static uint8_t gpu_cal_int64_ok = 1;
 
 static void plan_calibrate_gpu(void)
@@ -6181,7 +6181,8 @@ static void plan_calibrate_gpu(void)
 		a[2] = best->op_fs;
 		a[3] = mbps;
 		a[4] = cp.op_fs;
-		gpu_cal_wg_size = best->wg_size ? best->wg_size : (best_slot && best_slot->wg_size ? best_slot->wg_size : 64u);
+		gpu_cal_wg_size = best->wg_size ? best->wg_size
+		                                : (best_slot ? (best_slot->wg_size ? best_slot->wg_size : best_slot->subgroup_size) : 0u);
 		gpu_cal_int64_ok = best_slot ? best_slot->int64_ok : 1;
 	}
 	plan_call("PLNG-GPU-CAL", a);
@@ -8010,8 +8011,8 @@ static void indep_gpu_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, cons
 	{
 		const char *bufs_arg = gi->nbufs > 0 ? "ctil_bufs_" : "NULL";
 		const char *sc_arg = gi->nscalars > 0 ? fmt("%s_sc", fname) : "NULL";
-		emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s_spv, %uu, %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u, %s_blobs, 1u };",
-		     fname, wcnt, bufs_arg, gi->nbufs, sc_arg, gi->nscalars,
+		emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u, %s_blobs, 1u };",
+		     bufs_arg, gi->nbufs, sc_arg, gi->nscalars,
 		     (unsigned long long)ops_per_item, needs_int64, fname);
 	}
 	emit(c, "CTIL_GPU_FOR_KERNEL(%s, &%s, %s, &ctil_kd_, UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx));",
@@ -11257,7 +11258,7 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		     "struct ctil_gpu_buf_desc { void *host_ptr; uint32_t len; uint8_t elem_bytes; uint8_t signed_elem; uint8_t flags; uint8_t is_float; };\n"
 		     "struct ctil_gpu_scalar_desc { uint32_t ctx_off; uint8_t size_bytes; uint8_t signed_val; uint8_t is_bool; uint8_t is_float; };\n"
 		     "struct ctil_gpu_kernel_blob { const char *backend; const void *code; uint32_t code_bytes; uint8_t needs_int64; uint8_t ban_opsrem_ok; };\n"
-		     "struct ctil_gpu_kernel_desc { const uint32_t *spv_words; uint32_t spv_word_count; const struct ctil_gpu_buf_desc *bufs; uint32_t nbufs; const struct ctil_gpu_scalar_desc *scalars; uint32_t nscalars; uint64_t ops_per_item; uint8_t has_exec_counter; uint8_t needs_int64; uint8_t ban_opsrem_ok; const struct ctil_gpu_kernel_blob *blobs; uint32_t nblobs; };\n"
+		     "struct ctil_gpu_kernel_desc { const struct ctil_gpu_buf_desc *bufs; uint32_t nbufs; const struct ctil_gpu_scalar_desc *scalars; uint32_t nscalars; uint64_t ops_per_item; uint8_t has_exec_counter; uint8_t needs_int64; uint8_t ban_opsrem_ok; const struct ctil_gpu_kernel_blob *blobs; uint32_t nblobs; };\n"
 		     "#endif\n"
 		     "#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) do { (void)(kdesc); (void)(gl); "
 		     "(void)(gp); (void)(cp); CTIL_PAR_FOR((fn), (ctx), (n)); } while (0)\n#endif\n"

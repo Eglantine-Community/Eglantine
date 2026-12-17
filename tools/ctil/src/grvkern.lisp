@@ -4,7 +4,7 @@
 ;;;;
 ;;;; Phase 1.5 PR 4 (Slice 1): exposes the GRVKERN engine (built in ctil stage 2->3) to ctil's C lowerer
 ;;;; (tools/btil/src/lower.c) so eligible (independent) loops compile directly into GLCompute SPIR-V modules
-;;;; with specialization-constant workgroup size (SpecId 0, default 64, BuiltIn WorkgroupSize).
+;;;; with specialization-constant workgroup size (SpecId 0, default from calibrated probe or subgroup size, BuiltIn WorkgroupSize).
 ;;;;
 ;;;; All engine entries take and return fixed-width integers (<= 64 bits, engine.h):
 ;;;;   - Memory binding state (bindings 0..15) and pending-load joins are tracked internally in *GRVK* across
@@ -231,7 +231,7 @@
         *gs-ban-srem* 0
         *gs-spec-wg* 1
         *gs-spec-wg-id* 0
-        *gs-spec-wg-default* 64)
+        *gs-spec-wg-default* 0)
   (setf (grvk-g why) 0 (grvk-g why-kind) 0 (grvk-g gamma-sp) 0 (grvk-g theta-sp) 0)
   (dotimes (b +grvk-bindings+)
     (setf (grvk-g state b) (grv-node (grv-kind "state0") +grv-state+ b 0 0 0 0)
@@ -478,7 +478,7 @@
   (setq *gs-ban-srem* (if (= ban-srem 0) 0 1)
         *gs-spec-wg* 1
         *gs-spec-wg-id* 0
-        *gs-spec-wg-default* (if (= wg-default 0) 64 wg-default))
+        *gs-spec-wg-default* wg-default)
   (the u32 (grvspv-compile :spec-wg 1 :spec-wg-id 0 :spec-wg-default *gs-spec-wg-default*)))
 
 (grvk-entry grvk-why "why" ()

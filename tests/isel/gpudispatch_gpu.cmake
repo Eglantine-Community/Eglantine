@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runnable Phase 1.5 PR 4 Vulkan GPU dispatch integration test:
-# emits C kernels with ctil --emit, links with gpudisp.c + Vulkan, and verifies cases (a)-(e).
+# emits C kernels with ctil --emit, links with gpudisp.c + Vulkan, and verifies cases (a)-(f).
 cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})

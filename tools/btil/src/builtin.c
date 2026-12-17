@@ -3366,6 +3366,8 @@ DEF(p_gpu_slots)
 		pl = cons(intern(":INT64"), cons(s->int64_ok ? T : NIL, pl));
 		pl = cons(intern(":VRAM-MIB"), cons(mk_int64((int64_t)s->vram_mib), pl));
 		pl = cons(intern(":MAX-WG"), cons(mk_int64((int64_t)s->max_wg_invocations), pl));
+		pl = cons(intern(":SUBGROUP-SIZE"), cons(mk_int64((int64_t)s->subgroup_size), pl));
+		pl = cons(intern(":WG-SIZE"), cons(mk_int64((int64_t)s->wg_size), pl));
 		pl = cons(intern(":SHARED-BYTES"), cons(mk_int64((int64_t)s->shared_mem_bytes), pl));
 		pl = cons(intern(":COMPUTE-QUEUES"), cons(mk_int64((int64_t)s->compute_queues), pl));
 		pl = cons(intern(":UMA"), cons(s->uma ? T : NIL, pl));
@@ -3386,6 +3388,7 @@ DEF(p_gpu_slots)
 static L gpu_probe_plist(const struct ctil_gpu_probe *p)
 {
 	L pl = NIL;
+	pl = cons(intern(":WG-SIZE"), cons(mk_int(iv_from_u64(p->wg_size)), pl));
 	pl = cons(intern(":COST-FS"), cons(mk_int(iv_from_u64(p->cost_fs)), pl));
 	pl = cons(intern(":COPY-MBPS"), cons(mk_int(iv_from_u64(p->copy_mbps)), pl));
 	pl = cons(intern(":OP-FS"), cons(mk_int(iv_from_u64(p->op_fs)), pl));
@@ -3454,13 +3457,15 @@ DEF(p_gpu_dispatch)
 	if (KIND(av[1]) != K_PVEC || PVEC_TYPE(av[1]) != 32)
 		type_err(av[1], "a (simple-array (unsigned-byte 32) (*))", form);
 	if (spv_n < 0 || (size_t)spv_n > PVEC_N(av[1]))
-		ctil_error(form, "%%GPU-DISPATCH: spv-n %d out of range [0, %zu]", spv_n, PVEC_N(av[1]));
+		ctil_error(form, "%%GPU-DISPATCH: spv-n %d out of range [0, %llu]", spv_n,
+			   (unsigned long long)PVEC_N(av[1]));
 
 	if (av[3] != NIL) {
 		if (KIND(av[3]) != K_PVEC || PVEC_TYPE(av[3]) != 32)
 			type_err(av[3], "nil or a (simple-array (unsigned-byte 32) (*))", form);
 		if (u0_n < 0 || (size_t)u0_n > PVEC_N(av[3]))
-			ctil_error(form, "%%GPU-DISPATCH: u0-n %d out of range [0, %zu]", u0_n, PVEC_N(av[3]));
+			ctil_error(form, "%%GPU-DISPATCH: u0-n %d out of range [0, %llu]", u0_n,
+				   (unsigned long long)PVEC_N(av[3]));
 	} else {
 		u0_n = 0;
 	}
@@ -3468,15 +3473,16 @@ DEF(p_gpu_dispatch)
 	if (KIND(av[5]) != K_PVEC || PVEC_TYPE(av[5]) != 32)
 		type_err(av[5], "a (simple-array (unsigned-byte 32) (*))", form);
 	if (buf_n < 0 || (size_t)buf_n > PVEC_N(av[5]))
-		ctil_error(form, "%%GPU-DISPATCH: buf-n %d out of range [0, %zu]", buf_n, PVEC_N(av[5]));
+		ctil_error(form, "%%GPU-DISPATCH: buf-n %d out of range [0, %llu]", buf_n,
+			   (unsigned long long)PVEC_N(av[5]));
 
 	if (slot_idx < 0 || spv_n == 0 || buf_n == 0 || groups_x <= 0)
 		return NIL;
 
 	memset(&desc, 0, sizeof desc);
 	desc.slot_index = (uint32_t)slot_idx;
-	desc.spv_words = (const uint32_t *)PVEC_P(av[1]);
-	desc.spv_word_count = (uint32_t)spv_n;
+	desc.code = PVEC_P(av[1]);
+	desc.code_bytes = (uint32_t)spv_n * (uint32_t)sizeof(uint32_t);
 	desc.u0_words = av[3] != NIL ? (const uint32_t *)PVEC_P(av[3]) : NULL;
 	desc.u0_word_count = (uint32_t)u0_n;
 	desc.buf_words = (uint32_t *)PVEC_P(av[5]);
