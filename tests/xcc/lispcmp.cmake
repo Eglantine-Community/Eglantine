@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # xcc in Lisp against the C xcc (tools/xcc/src, README.md "xcc in Lisp"): each C file of DIRS, and each line
-# of LINES as a unit of its own, for each target of TARGETS with the flags MODE (-E, --tree, or -c with
-# warnings, its object written in OUT): the same output, messages, status and object of both.
-# cmake -DXCC=... -DXCCL=... -DDIRS=a;b -DLINES=file -DMODE=-E -DINC=dir -DOUT=dir -DTARGETS=a;b -P lispcmp.cmake
+# of LINES as a unit of its own, for each target of TARGETS with the flags MODE (-E, --tree, -c with
+# warnings, its object written in OUT, or a lowering: --bitcode, --lisp, and with EXE 1 --exe, its image
+# written as -c's object): the same output, messages, status and object or image of both.
+# cmake -DXCC=... -DXCCL=... -DDIRS=a;b -DLINES=file -DMODE=-E [-DEXE=1] -DINC=dir -DOUT=dir -DTARGETS=a;b
+#     -P lispcmp.cmake
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/lines)
 if(NOT MODE)
@@ -45,6 +47,8 @@ foreach(t ${TARGETS})
             set(to)
             if("-c" IN_LIST MODE)
                 set(to -o ${OUT}/${w}.o)
+            elseif(EXE)
+                set(to --exe ${OUT}/${w}.o)
             endif()
             execute_process(COMMAND ${exe} -t ${t} ${MODE} ${inc} ${f} ${to}
                 OUTPUT_FILE ${OUT}/${w}.${t}.${b}.out ERROR_VARIABLE e RESULT_VARIABLE s_${w})

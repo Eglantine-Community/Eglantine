@@ -438,8 +438,8 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         endif()
     endif()
     add_custom_target(xcc_run_images ALL DEPENDS ${cc_images})
-    # xcc in Lisp so far (its preprocessor, CPU and command line): -E of each file for each target, and the
-    # command lines of lispopt.txt
+    # xcc in Lisp so far (its preprocessor, CPU, command line, parser and lowering): -E of each file for each
+    # target, and the command lines of lispopt.txt
     if(TARGET xccl)
         set(cc_lisp_targets "-DTARGETS=x86_64-sysv;aarch64-aapcs;mipsel-o32;arm-aapcs;i386-sysv")
         add_test(NAME xcc_lisp_pp
@@ -461,8 +461,34 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         add_test(NAME xcc_lisp_opt
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl>
                 -DCASES=${cc_t}/lispopt.txt -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispopt -P ${cc_t}/lispopt.cmake)
-        set_tests_properties(xcc_lisp_pp xcc_lisp_opt xcc_lisp_tree xcc_lisp_warn xcc_lisp_parse
-            PROPERTIES TIMEOUT 900)
+        # the lowering (lower.lisp to lout.lisp): the listing, -k's refusals, --frame, the Lisp, and --native's
+        # listing and image of each file and of each line of lisplow.txt, then xcc's own C with its library
+        set(cc_lisp_low -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DDIRS=${cc_t} -DLINES=${cc_t}/lisplow.txt)
+        add_test(NAME xcc_lisp_lower
+            COMMAND ${CMAKE_COMMAND} ${cc_lisp_low} -DMODE=--bitcode -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lisplower
+                "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_lowk
+            COMMAND ${CMAKE_COMMAND} ${cc_lisp_low} "-DMODE=-k;--bitcode" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lisplowk
+                "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_lowframe
+            COMMAND ${CMAKE_COMMAND} ${cc_lisp_low} "-DMODE=--frame;--bitcode"
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lisplowframe "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_lowlisp
+            COMMAND ${CMAKE_COMMAND} ${cc_lisp_low} -DMODE=--lisp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lisplowlisp
+                "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_lowexe
+            COMMAND ${CMAKE_COMMAND} ${cc_lisp_low} -DMODE=--native -DEXE=1
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lisplowexe "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        file(GLOB cc_lisp_self ${PROJECT_SOURCE_DIR}/tools/xcc/*.c)
+        list(SORT cc_lisp_self)
+        list(PREPEND cc_lisp_self -I ${PROJECT_BINARY_DIR}/tools/xcc/gen)
+        set(cc_lisp_self_modes "--native,--bitcode|--native,--exe|--native,--frame,--bitcode|--native,-k,--bitcode")
+        add_test(NAME xcc_lisp_self
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> "-DFILES=${cc_lisp_self}"
+                -DLIBC=${PROJECT_SOURCE_DIR}/tools/xcc/libc "-DMODES=${cc_lisp_self_modes}"
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispself -P ${cc_t}/lispself.cmake)
+        set_tests_properties(xcc_lisp_pp xcc_lisp_opt xcc_lisp_tree xcc_lisp_warn xcc_lisp_parse xcc_lisp_lower
+            xcc_lisp_lowk xcc_lisp_lowframe xcc_lisp_lowlisp xcc_lisp_lowexe xcc_lisp_self PROPERTIES TIMEOUT 900)
     endif()
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/kitc.cmake)

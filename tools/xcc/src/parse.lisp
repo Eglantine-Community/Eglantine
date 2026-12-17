@@ -518,8 +518,8 @@
            (declare (type (signed-byte 64) op a b v) (type (unsigned-byte 32) ot sh) (type (unsigned-byte 64) m ua ub))
            (macrolet ((cmp (test) `(ok (if (if ouns (,test (u64 a) (u64 b)) (,test a b)) 1 0))))
              (cond
-               ((= op 43) (setq v (s64 (u64 (+ ua ub)))))
-               ((= op 45) (setq v (s64 (u64 (- ua ub)))))
+               ((= op 43) (setq v (s64 (ldb (byte 64 0) (+ ua ub)))))
+               ((= op 45) (setq v (s64 (ldb (byte 64 0) (- ua ub)))))
                ((= op 42) (setq v (s64 (ldb (byte 64 0) (* ua ub)))))
                ((or (= op 47) (= op 37))
                 (cond ((= b 0) (return-from const-int 0))

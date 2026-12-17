@@ -35,7 +35,7 @@ lines.
 | `util.c` | Memory, string buffers, interned names, and the targets |
 | `main.c` | The command line |
 | `ebnf/` | The EBNF parser generator of the front ends, in Lisp ([ebnf/README.md](ebnf/README.md)): the C parser in Lisp, and later Rust and C++, are built on it |
-| `src/` | xcc in Lisp, which replaces the C files part by part ("xcc in Lisp" below): the preprocessor, the parser, -E, -c and --tree so far |
+| `src/` | xcc in Lisp, which replaces the C files part by part ("xcc in Lisp" below): the preprocessor, the parser, the lowering, -E, -c, --tree, --bitcode, --lisp and --exe so far |
 
 The preprocessor and the parser come from ucas's cfront ([UCAS-CFRONT] in
 `docs/refs.md`), without the parts that rewrite C into C.
@@ -939,6 +939,7 @@ lowers it where the build's C compiler is xcc (`XSPE_TOOLS_CC=xcc`). `libc/` sta
 | Command line, `@FILE`, `-E`, `-MD`, objects of `xcc -c` as input | `main.lisp` | `main.c` | `xcc_lisp_opt`: each command line of `tests/xcc/lispopt.txt` |
 | Archives of the link, `-l` | `ar.lisp`, `main.lisp` | `ar.c`, `main.c` | `xcc_lisp_opt` (the archives' faults, and the members' `-march` and `-mtune` before the link) |
 | Types, tree, symbols, parser, warnings, `-c`, `--tree` | `ctype.lisp`, `ast.lisp`, `parse.lisp`, `pdecl.lisp`, `pwarn.lisp`, `main.lisp` | `parse.c`, `main.c` | `xcc_lisp_tree` (`--tree` of each `tests/xcc/*.c` for each target), `xcc_lisp_warn` (`-Wall -Wextra -Wconversion -c` of those and of xcc's own C), `xcc_lisp_parse` (the errors of `tests/xcc/lispparse.txt`), `xcc_lisp_opt` |
+| Lowering, `--bitcode`, `--lisp`, `--image`, `--exe`, `-k`, `--frame`, `--native` | `lower.lisp` (words, refusals), `lobj.lisp` (frame, data, host table, initialisers), `lreg.lisp` (object registers), `lexpr.lisp` (expressions, calls), `linl.lisp` (inlining), `lstmt.lisp` (statements, definitions, `cc-lower`), `lout.lisp` (the listing and the files) | `lower.c`, `main.c` | `xcc_lisp_lower`, `xcc_lisp_lowk`, `xcc_lisp_lowframe`, `xcc_lisp_lowlisp`, `xcc_lisp_lowexe` (each `tests/xcc/*.c` and each line of `tests/xcc/lisplow.txt` for each target), `xcc_lisp_self` (xcc's own C with `libc/`, `--native`) |
 
 The store is a structure of arrays of fixed size: no allocation as it runs. pp.c's token buffers are ranges of one
 pool in four regions (`pp.lisp`); a capacity that is full stops the run with the name of its setting (`xcc-tok-t`,
@@ -954,9 +955,14 @@ types are made once in a run, by its target; the nodes, the lists and the symbol
 each, and a unit keeps its tokens' state (`ast.lisp`), as the link wants every unit at once. `strtod` and `strtof`
 of a floating constant are the host's (`host-strtod`), and `--tree` prints a double as glibc's `%a` does.
 
-Not done yet: the contract's tail (`cf_pp_tail`), the grammar of the parser on `ebnf/`, the lowering (with it
-`--bitcode`, `--lisp` and `--exe`) and the link (the members it takes, the C library's directory, cbcaot). `xccl`
-names each of these and stops with 2.
+lower.c's tables of each unit are one table each, by symbol or by node, as the units share one pool. lower.c
+leaves a refused item by `longjmp`; `lower.lisp` keeps the first message, sets `bad`, and each function returns
+after a call that can refuse (with `-k`, `guarded` takes the item's words away and goes on). The listing of
+`--bitcode` is written after the lowering, from the words (each line is a function of its word and address), in
+parts of `xcc-out` bytes, as a program's listing is larger than one buffer.
+
+Not done yet: the contract's tail (`cf_pp_tail`), the grammar of the parser on `ebnf/` and the link (the members
+it takes, the C library's directory, cbcaot). `xccl` names each of these and stops with 2.
 
 ## Not done
 

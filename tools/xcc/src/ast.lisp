@@ -70,10 +70,10 @@
 
 (defstore un *un*
   ;; each unit: its tokens (pp.lisp's state that reads them: FBASE, TBASE, SYNFILE, SYN-BASE, and NTOK), its
-  ;; node 0 and symbol 0, its symbols' end, its top-level list (TOP, NTOP), c23, its warnings in WARN
+  ;; its path (a string of the command line), node 0 and symbol 0, its symbols' end, its top-level list (TOP, NTOP), c23, its warnings in WARN
   (n) (cur)
   (fbase +units-cap+) (tbase +units-cap+) (synfile +units-cap+) (synbase +units-cap+) (ntok +units-cap+)
-  (node0 +units-cap+) (sym0 +units-cap+) (nsym +units-cap+) (top +units-cap+) (ntop +units-cap+)
+  (path +units-cap+) (node0 +units-cap+) (sym0 +units-cap+) (nsym +units-cap+) (top +units-cap+) (ntop +units-cap+)
   (c23 +units-cap+ (unsigned-byte 8))
   (wstart +units-cap+) (wlen +units-cap+) (warn-err +units-cap+ (unsigned-byte 8))
   (nwarn) (warn +warn-cap+ (unsigned-byte 8)))

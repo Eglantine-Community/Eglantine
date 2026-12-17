@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# lisplow.txt: units of one line for tests/xcc/lispcmp.cmake (xcc_lisp_lower and the others of the lowering),
+# each a note of an inline call that stays a call (lower.c's inl_note), a refusal, or a lowering that
+# tests/xcc/*.c reaches little: the same listing, image, messages and status of the C xcc and xcc in Lisp.
+# A '#' line is a note.
+__attribute__((always_inline)) static inline int f(int a, ...) { return a; } int g(void) { return f(1, 2); }
+int setjmp(void *); __attribute__((always_inline)) static inline int f(void) { return setjmp(0); } int g(void) { return f(); }
+__attribute__((always_inline)) static inline int f(int a, int b, int c, int d, int e, int f2, int g2, int h, int i) { return a + i; } int g(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }
+int f9(int x) { return x; } __attribute__((always_inline)) static inline int f8(int x) { return f9(x) + 1; } __attribute__((always_inline)) static inline int f7(int x) { return f8(x) + 1; } __attribute__((always_inline)) static inline int f6(int x) { return f7(x) + 1; } __attribute__((always_inline)) static inline int f5(int x) { return f6(x) + 1; } __attribute__((always_inline)) static inline int f4(int x) { return f5(x) + 1; } __attribute__((always_inline)) static inline int f3(int x) { return f4(x) + 1; } __attribute__((always_inline)) static inline int f2(int x) { return f3(x) + 1; } __attribute__((always_inline)) static inline int f1(int x) { return f2(x) + 1; } __attribute__((always_inline)) static inline int f0(int x) { return f1(x) + 1; } int g(int x) { return f0(x); }
+__attribute__((always_inline)) static inline int f(int x) { return (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x * (x + (x + (x + x * (x - x)) * (x - (x + x * (x - x)))) * (x - (x + (x + x * (x - x)) * (x - (x + x * (x - x)))))))))))))))))))))))))))))))))))); } int g(int x) { return f(x); }
+int f(void) { goto nowhere; }
+int f(int x) { a: x++; a: return x; }
+int g(void); int f(void) { return g(); }
+extern int u; int f(void) { return u; }
+int f(int x) { switch (x) { case 1: return 2; default: return 3; } }
+struct s { int a[40]; }; struct s f(struct s v) { v.a[3] = 1; return v; } int g(void) { struct s z = {0}; return f(z).a[3]; }
+_Thread_local int t = 5; int f(void) { return t; }
+static int h(void) { return 1; } __attribute__((constructor)) static void c(void) { h(); } int f(void) { return 0; }
+int a = 1; int a = 2;
+double sqrt(double); double f(double x) { return sqrt(x) + (float)x; }
+int f(void) { static const char s[] = "abc"; return s[1]; }
+int f(int n) { int v[n]; v[0] = 1; return v[0]; }

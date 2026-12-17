@@ -1223,6 +1223,7 @@
               (let ((ok (cf-parse ntok (mn tg))) (k (un cur)))
                 (declare (type (unsigned-byte 32) ok k))
                 (when (/= (tx full) 0) (return-from run (say-full)))
+                (setf (un path k) pn)
                 (when (= ok 0)
                   (dotimes (j (ps nerr)) (msg-byte (ps err j)))
                   (say "")
@@ -1239,7 +1240,8 @@
               (when (/= (tx full) 0) (return-from run (say-full))))))))
     (when (or (= (mn want-c) 1) (= (mn want-e) 1)) (return-from run 0))
     (when (/= (mn want-code) 0)
-      (return-from run (not-yet "the lowering (lower.c: --bitcode, --lisp, --exe)")))
+      (setf (lw tg) (mn tg) (lw base) (mn base))
+      (return-from run (code)))
     ;; not what the built-in headers declare: the first unit's
     (let ((k 0))
       (declare (type (unsigned-byte 32) k))
