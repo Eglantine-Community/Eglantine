@@ -689,11 +689,6 @@
           (when (or (> score best-score) (and (= score best-score) (>= use best-use)))
             (setq best (+ i 1) best-score score best-use use)))))))
 
-(defun present-target-at (p address)
-  "the render target image at guest ADDRESS -> its slot + 1 in the target cache, 0 for none"
-  (declare (type present p) (type u64 address))
-  (present-target-at-for p address 0))
-
 (defun present-prepare-unit (p g u)
   "unit U's view, sampler and layout for this draw (uploads and layout changes end the rendering)"
   (declare (type present p) (type gfx g) (type u8 u))
