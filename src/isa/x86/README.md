@@ -152,10 +152,14 @@ functions (`X86/name`, `X86M/name`).
   prover, docs/meta.md "Floats"). The test `x86_fpdiff` runs every read float
   form against the building machine's CPU (`tests/isa/x86/fpdiff.c`: its C
   intrinsics on random operands under a random MXCSR): equal results and
-  MXCSR. `x86_hostdiff` (`tests/isa/x86/hostdiff.c`) does the same, on
-  256-bit operands and every immediate, for PHMINPOSUW, PMINSB/W,
-  PMADDUBSW, the F16C conversions, AES-NI and PCLMULQDQ (L-95 to L-102;
-  not the VAES and VPCLMULQDQ ymm forms, which the building CPU may lack).
+  MXCSR. `x86_hostdiff` takes the generated register forms from the
+  registry. For each one the CPU and OS support, it compares 16 seeded
+  cases by default. `tests/isa/x86/hostdiff.lisp` binds the same operands
+  for `x86-emit` and the generated function. `hostrun.S` executes the bytes
+  with those register values. `hostdiff.c` checks the destination widths
+  and MXCSR for floating-point operations. The test writes each skip and
+  its reason, and one example per differing form, to `x86/hostdiff/report`
+  under the tests' build directory. Known differences still run.
 * **EVEX** (AVX-512, [SDM] Vol. 2A, 2.7): `gen/avx512.lisp` holds the
   scalar forms whose rows carry `{er}` (VADDSD, VFMADD231SD, VCVTSD2SS,
   VCVTSI2SD...), one form per rounding EVEX.RC names, `.rn-sae` ... `.rz-sae`

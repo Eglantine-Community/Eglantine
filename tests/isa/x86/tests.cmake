@@ -81,27 +81,13 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
     set_tests_properties(x86_fpdiff_cases PROPERTIES FIXTURES_SETUP x86_fp_cases)
     xspe_eval_test(x86_fpdiff ${XSPE_CORE} ${XSPE_X86} ${x86_fp_cases} ${x86_t}/fpdiff.lisp)
     set_tests_properties(x86_fpdiff PROPERTIES FIXTURES_REQUIRED x86_fp_cases)
-    # the integer, AES, carry-less and F16C vector forms read from override pages, the same way (hostdiff.c:
-    # 256-bit operands, an immediate), where -march=native has AES, PCLMULQDQ, F16C and AVX2
-    include(CheckCSourceCompiles)
-    list(JOIN XSPE_NATIVE_CFLAGS " " CMAKE_REQUIRED_FLAGS)
-    check_c_source_compiles("#if !defined(__AES__) || !defined(__PCLMUL__) || !defined(__F16C__) || !defined(__AVX2__)
-#error no AES, PCLMULQDQ, F16C or AVX2
-#endif
-int main(void) { return 0; }" XSPE_NATIVE_AES_F16C)
-    unset(CMAKE_REQUIRED_FLAGS)
-    if(XSPE_NATIVE_AES_F16C)
-        set(x86_host_cases ${CMAKE_CURRENT_BINARY_DIR}/x86/hostcases.lisp)
-        add_test(NAME x86_hostdiff_cases
-            COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} "-DFLAGS=${XSPE_NATIVE_CFLAGS};${xspe_strict_fp}"
-                -DSRC=${x86_t}/hostdiff.c "-DARGS=200;1" -DOUT=${x86_host_cases} -P ${PROJECT_SOURCE_DIR}/tests/core/fltcases.cmake)
-        set_tests_properties(x86_hostdiff_cases PROPERTIES FIXTURES_SETUP x86_host_cases)
-        xspe_eval_test(x86_hostdiff ${XSPE_CORE} ${XSPE_X86} ${x86_host_cases} ${x86_t}/hostdiff.lisp)
-        set_tests_properties(x86_hostdiff PROPERTIES FIXTURES_REQUIRED x86_host_cases)
-    else()
-        message(STATUS "x86_hostdiff not registered: XSPE_NATIVE_CFLAGS (${XSPE_NATIVE_CFLAGS}) give no AES, "
-            "PCLMULQDQ, F16C or AVX2 on this CPU, which its forms need")
-    endif()
+    # Unlike a golden, this result depends on the executing CPU's CPUID and XCR0.
+    add_test(NAME x86_hostdiff
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCC=${CMAKE_C_COMPILER} -DPROBE=${PROJECT_SOURCE_DIR}/cmake/hostcpu.c
+            -DCTIL_OPTS=@${xspe_ctil_optdir}/x86_hostdiff.rsp
+            "-DINPUT=${XSPE_CORE};${XSPE_X86}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/x86/hostdiff
+            -DCASES=16 -P ${x86_t}/hostdiff.cmake)
+    set_tests_properties(x86_hostdiff PROPERTIES TIMEOUT 300)
     # the EVEX forms with embedded rounding (gen/avx512.lisp) the same way (fpdiff.c -DFPDIFF_EVEX), where
     # -march=native has AVX-512F: a CPU without it cannot run them, and the configure says the test is not there
     include(CheckCSourceCompiles)
