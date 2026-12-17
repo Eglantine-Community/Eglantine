@@ -57,6 +57,8 @@
   (full)
   ;; the files' texts, each with a 0 after it; a file of a unit is its base (FBASE) plus its index
   (ntext) (text +text-cap+ (unsigned-byte 8))
+  ;; the bytes that the last text-read kept, the 0 after them not counted
+  (nread)
   (nfiles) (f-start +files-cap+) (f-len +files-cap+)
   ;; their names (pp.c's strdup'd fname, not interned: the names' ids stay the C xcc's): in FNB
   (f-nstart +files-cap+) (f-nlen +files-cap+) (nfnb) (fnb +fname-bytes-cap+ (unsigned-byte 8))
@@ -245,11 +247,11 @@
   (cond ((> len +stage-max+) 0)
         (t (dotimes (i len) (mem-write 8 (+ +stage+ i) (tx scr (+ off i)))) 1)))
 
-(defun text-read-file (off len)
-  "the file named by the scratch's LEN bytes at OFF, read whole into the text pool with a 0 after it ->
-   its start, or #xFFFFFFFF when it does not open or read. The bytes stop at a 0 byte in the file, as
-   pp.c's read_file (its text is a C string)."
-  (declare (type (unsigned-byte 32) off len))
+(defun text-read (off len whole)
+  "the file named by the scratch's LEN bytes at OFF, read into the text pool with a 0 after it -> its
+   start, or #xFFFFFFFF when it does not open or read; the bytes kept in (TX NREAD). WHOLE 1: all its
+   bytes (ar.c's read_all); 0: up to its first 0 byte, as pp.c's read_file (its text is a C string)."
+  (declare (type (unsigned-byte 32) off len whole))
   (if (= (scr-to-stage off len) 0)
       #xFFFFFFFF
       (let ((h (lib::host-file-open +stage+ len)))
@@ -274,9 +276,16 @@
                     (t ;; up to the first 0 byte, as a C string
                      (let ((n 0))
                        (declare (type (unsigned-byte 64) n))
-                       (loop while (and (< n size) (/= (tx text (+ at n)) 0)) do (setq n (+ n 1)))
-                       (setf (tx text (+ at n)) 0 (tx ntext) (+ at n 1))
+                       (if (= whole 1)
+                           (setq n size)
+                           (loop while (and (< n size) (/= (tx text (+ at n)) 0)) do (setq n (+ n 1))))
+                       (setf (tx text (+ at n)) 0 (tx ntext) (+ at n 1) (tx nread) n)
                        at))))))))
+
+(defun text-read-file (off len)
+  "the file named by the scratch's LEN bytes at OFF as a C string in the text pool (text-read)"
+  (declare (type (unsigned-byte 32) off len))
+  (text-read off len 0))
 
 ;;; ---- messages and output -------------------------------------------------------------------------
 

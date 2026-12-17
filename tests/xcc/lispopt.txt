@@ -80,6 +80,23 @@ p3.o p4.o
 -E p1.o -o x.i -MD
 -E -MD -MF deps.d -MT 'tgt one' -MT two b.c
 -E -MD -o out.i -MT x b.c
+# the link's archives (ar.c) and -l: each ends before the link, in an error
+-L. -lgood b.c
+-L. -lgood -lm -lc -lpthread -lrt -lxnet b.c
+-L nodir -L. -lgood b.c
+-lgood b.c
+-L. -lnosuch b.c
+long.a b.c
+bsd.a b.c
+nonobj.a b.c
+magic.a b.c
+head.a b.c
+past.a b.c
+notable.a b.c
+bsdpast.a b.c
+nosuch.a b.c
+p2.o long.a
+-march=haswell p3.o p2.o bsd.a nonobj.a
 # with the parser (parse.c), not yet in xcc in Lisp:
 # -c -MD b.c
 # -c -MD -MF deps.d -MT 'tgt one' -MT two b.c

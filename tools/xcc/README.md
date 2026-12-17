@@ -937,6 +937,7 @@ lowers it where the build's C compiler is xcc (`XSPE_TOOLS_CC=xcc`). `libc/` sta
 | CPU (`-march`, `-mtune`, `-mcpu`, `native`, `--host-cpu`) | `cpu.lisp`, `gen/cpumodel.lisp` (`cpumodel.cmake`) | `cpu.c`, `gen/cpumodel.h` | `xcc_lisp_pp`, `xcc_lisp_opt` |
 | Preprocessor | `ppdata.lisp`, `pp.lisp`, `ppexpr.lisp`, `ppdir.lisp` | `pp.c` | `xcc_lisp_pp`: `-E` of each `tests/xcc/*.c` for each target |
 | Command line, `@FILE`, `-E`, `-MD`, objects of `xcc -c` as input | `main.lisp` | `main.c` | `xcc_lisp_opt`: each command line of `tests/xcc/lispopt.txt` |
+| Archives of the link, `-l` | `ar.lisp`, `main.lisp` | `ar.c`, `main.c` | `xcc_lisp_opt` (the archives' faults, and the members' `-march` and `-mtune` before the link) |
 
 The store is a structure of arrays of fixed size: no allocation as it runs. pp.c's token buffers are ranges of one
 pool in four regions (`pp.lisp`); a capacity that is full stops the run with the name of its setting (`xcc-tok-t`,
@@ -947,8 +948,8 @@ The host's CPU comes from the host functions `host-cpuid` and `host-xgetbv0` (`s
 constants (`--set xcc-host-linux=1`, `--set xcc-host-aarch64=1`), as `XCC_HOST_LINUX` and `__aarch64__` are to the C.
 
 Not done yet: the contract's tail (`cf_pp_tail`), the parser (on `ebnf/`, and with it `-c`, `--tree`, `--bitcode`,
-`--lisp` and `--exe`), the lowering, the link (the C library's directory, cbcaot) and `ar.c` (`-l` of an archive, the
-archives). `xccl` names each of these and stops with 2.
+`--lisp` and `--exe`), the lowering and the link (the members it takes, the C library's directory, cbcaot). `xccl`
+names each of these and stops with 2.
 
 ## Not done
 

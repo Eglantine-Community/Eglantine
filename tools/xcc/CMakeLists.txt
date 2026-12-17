@@ -45,7 +45,7 @@ foreach(f src/core/package.lisp src/core/types.lisp src/core/bits.lisp src/core/
         tools/xcc/ebnf/package.lisp tools/xcc/ebnf/read.lisp tools/xcc/ebnf/first.lisp tools/xcc/ebnf/emit.lisp
         tools/xcc/src/package.lisp tools/xcc/src/text.lisp tools/xcc/src/str.lisp tools/xcc/src/target.lisp
         gen tools/xcc/src/cpu.lisp tools/xcc/src/ppdata.lisp tools/xcc/src/pp.lisp tools/xcc/src/ppexpr.lisp
-        tools/xcc/src/ppdir.lisp tools/xcc/src/main.lisp)
+        tools/xcc/src/ppdir.lisp tools/xcc/src/ar.lisp tools/xcc/src/main.lisp)
     if(f STREQUAL "gen")
         list(APPEND xccl_lisp ${OUT_LISP})
     else()

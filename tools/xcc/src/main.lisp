@@ -686,6 +686,29 @@
 
 ;;; ---- main ----------------------------------------------------------------------------------------------
 
+(defun find-lib (name)
+  "-lNAME: libNAME.a in the first -L directory that has it -> its path (a string), or 0 for none (main.c's
+   cc_find_lib)"
+  (declare (type (unsigned-byte 32) name))
+  (let ((r 0))
+    (declare (type (unsigned-byte 32) r))
+    (dotimes (k (ag nlibdir))
+      (when (= r 0)
+        (let ((b (st-begin)) (d (ag libdir k)))
+          (declare (type (unsigned-byte 32) b d))
+          (dotimes (q (st-length d)) (st-byte (st-at d q)))
+          (st-byte 47) (st-byte 108) (st-byte 105) (st-byte 98)
+          (dotimes (q (st-length name)) (st-byte (st-at name q)))
+          (st-byte 46) (st-byte 97)
+          (let* ((p (st-end b)) (s (tx nscr)) (h -1))
+            (declare (type (unsigned-byte 32) p s) (type (signed-byte 32) h))
+            (scr-st p)
+            (when (= (scr-to-stage s (- (tx nscr) s)) 1)
+              (setq h (lib::host-file-open +stage+ (- (tx nscr) s))))
+            (setf (tx nscr) s)
+            (when (>= h 0) (lib::host-file-close h) (setq r p))))))
+    r))
+
 (defun libc-part-p (h)
   "-lNAME of a part of the C library, which xcc's own library stands for (the names that POSIX's c17 gives
    the C library's parts, [POSIX], but l and y: lex's and yacc's) (main.c's cc_libc_part)"
@@ -698,9 +721,15 @@
   (let ((om 0) (ot 0) (omp 0) (otp 0))
     (declare (type (unsigned-byte 32) om ot omp otp))
     (block objs
-      (dotimes (k (ag npath))
-        (let* ((pn (ag path k)) (start (st-read-file pn)))
+      (dotimes (k (+ (ag npath) (mb n)))
+        (let* ((member (>= k (ag npath)))
+               (pn (if member (mb name (- k (ag npath))) (ag path k)))
+               (start (if member (mb start (- k (ag npath))) (st-read-file pn))))
           (declare (type (unsigned-byte 32) pn start))
+          (when (and member (or (= start #xFFFFFFFF) (/= (cc-object start) 1)))
+            (say "xcc: " (:st pn) " is not taken: a member that xcc -c did not write: xcc links archives of its own objects only "
+                 :doc)
+            (return-from objs 2))
           (when (and (/= start #xFFFFFFFF) (= (cc-object start) 1))
             (when (= (oh debug) 1) (setf (mn debug-info) 1))
             (cond ((and (/= (oh march) 0) (= om 0)) (setq om (oh march) omp pn))
@@ -906,10 +935,23 @@
            (return-from run 2)))
     ;; the link: -lNAME of the C library is xcc's own; another is libNAME.a of xcc's objects in a -L
     ;; directory, and each archive's members are objects of xcc (ar.c)
+    (setf (mb n) 0)
     (when (= (mn link-mode) 1)
       (dotimes (k (ag nlib))
-        (unless (libc-part-p (ag lib k)) (return-from run (not-yet "-l of an archive (ar.c)"))))
-      (when (> (ag narchive) 0) (return-from run (not-yet "the archives of the link (ar.c)"))))
+        (let ((l (ag lib k)))
+          (declare (type (unsigned-byte 32) l))
+          (unless (libc-part-p l)
+            (let ((p (find-lib l)))
+              (declare (type (unsigned-byte 32) p))
+              (when (= p 0)
+                (say "xcc: -l" (:st l) ": no lib" (:st l) ".a in the -L directories (" (:udec (ag nlibdir))
+                     "): xcc links its own C library (-lc, -lm, -lpthread, -lrt) and archives of its own objects only "
+                     :doc)
+                (return-from run 2))
+              (list-add 5 p)))))
+      (dotimes (k (ag narchive))
+        (when (= (ar-read (ag archive k)) 0) (say "") (return-from run 1)))
+      (when (/= (tx full) 0) (return-from run (say-full))))
     #xFFFFFFFF))
 
 (defun main-cpu ()
