@@ -10,10 +10,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <list>
 #include <map>
 #include <random>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -681,6 +683,7 @@ bool NupContainer::Parse() {
         }
     }
 
+    AdoptUncoveredChildren();
     if (!ValidateDirTree()) {
         status = Loader::ResultStatus::ErrorNUPBadFormat;
         return false;
@@ -694,6 +697,49 @@ bool NupContainer::Parse() {
         }
     }
     return true;
+}
+
+void NupContainer::AdoptUncoveredChildren() {
+    // Every child slot belongs to exactly one directory. A slot no directory lists can only be the
+    // content of a directory whose count was written as 0: some Switch 2 Edition dumps record the
+    // base romfs folder with child_count 0 while its top-level entries sit at its first_child.
+    std::vector<bool> covered(children.size(), false);
+    for (const DirNode& dir : dirs) {
+        std::fill_n(covered.begin() + dir.first_child, dir.child_count, true);
+    }
+    if (std::ranges::all_of(covered, std::identity{})) {
+        return;
+    }
+    // Empty directories whose first_child is an unlisted slot; a slot claimed by two is ambiguous.
+    std::map<u32, u32> claims;
+    std::set<u32> ambiguous;
+    for (u32 index = 0; index < dirs.size(); ++index) {
+        const DirNode& dir = dirs[index];
+        if (dir.child_count != 0 || dir.first_child >= children.size() ||
+            covered[dir.first_child]) {
+            continue;
+        }
+        if (!claims.emplace(dir.first_child, index).second) {
+            ambiguous.insert(dir.first_child);
+        }
+    }
+    for (const auto& [first, index] : claims) {
+        if (ambiguous.contains(first)) {
+            LOG_WARNING(Loader, "NUP: unlisted children at slot {} are claimed by several directories",
+                        first);
+            continue;
+        }
+        u32 count = 0;
+        while (first + count < children.size() && !covered[first + count] &&
+               (count == 0 || !claims.contains(first + count))) {
+            ++count;
+        }
+        dirs[index].child_count = count;
+        std::fill_n(covered.begin() + first, count, true);
+        LOG_WARNING(Loader, "NUP: directory '{}' lists 0 children; adopted the {} unlisted entries "
+                            "at its first child",
+                    dirs[index].name, count);
+    }
 }
 
 bool NupContainer::ValidateDirTree() const {

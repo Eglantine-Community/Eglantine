@@ -404,6 +404,31 @@ TEST_CASE("NUP rejects a directory that contains its own ancestor", "[nup]") {
             }) == Loader::ResultStatus::ErrorNUPBadFormat);
 }
 
+TEST_CASE("NUP adopts the unlisted children of a directory recorded as empty", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    // A dump seen in the wild: the base romfs folder keeps its first_child but says 0 children,
+    // so no directory lists its entries.
+    std::string nup = ReadAll(archive);
+    const u64 toc = Le(nup, 0x08, 8);
+    const u64 dirs = toc + 0x30 + Le(nup, toc + 0x04, 4) * 0x40;
+    const u64 romfs_record = dirs + Le(nup, toc + 0x30 + 0x10, 4) * 0x18;
+    const u64 listed = Le(nup, romfs_record + 0x0C, 4);
+    REQUIRE(listed > 0);
+    SetLe(nup, romfs_record + 0x0C, 0, 4);
+    const auto hash = Sha256(std::string_view{nup}.substr(toc, Le(nup, 0x10, 8)));
+    std::copy(hash.begin(), hash.end(), nup.begin() + 0x18);
+
+    NupContainer container{std::make_shared<FileSys::VectorVfsFile>(
+        std::vector<u8>(nup.begin(), nup.end()), "Game.nup")};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(PackedTree(container.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
+}
+
 TEST_CASE("NUP marks updates standalone when the dump has no base", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
