@@ -29,4 +29,11 @@
    #:vd-display-use #:vd-display-layout #:vd-out16 #:vd-restore #:*vd-shadow* #:*vd-scale* #:+vd-lfb-base+
    #:*vd-chip-shadow* #:*vd-chip-shadow-set* #:vd-shadow-reset #:vd-shadow-write #:vd-shadow-write-state
    #:vd-lfb-out #:vd-lfb-out16 #:vd-lfb-mode-val #:vd-shadow-clip #:vd-shadow-fastfill #:do-vd-lfb-read-box
+   #:vd-texel-encode #:vd-texel-decode-error #:vd-choose-tex-format
+   #:+vd-tex-base-idx+ #:+vd-tex-w+ #:+vd-tex-h+ #:+vd-tex-format+ #:+vd-tex-lod+
+   #:+vd-tex-aspect+ #:+vd-tex-wider+ #:+vd-tex-clamp-s+ #:+vd-tex-clamp-t+
+   #:*vd-tmu-last-texels* #:*vd-tmu-wrapped*
+   #:vd-pow2 #:vd-log2 #:vd-round-div
+   #:vd-tmu-reset #:vd-tmu-regs #:vd-tmu-lod-offset #:vd-tmu-upload
+   #:vd-swap-pair #:vd-shadow-plane #:vd-tri-plane-12 #:vd-tri-vertices #:vd-with-tri-12-4
    #:+vd-screen-w+ #:+vd-screen-h+ #:vd-state-plan #:vd-cost-model #:vd-config-register))

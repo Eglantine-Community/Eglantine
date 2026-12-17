@@ -18,3 +18,43 @@
 (deftexfmt vd-ai88 (:code #x1400D :usage (:texture) :channels (i i i a)) (16 (a 8 unorm) (i 8 unorm)))
 
 (defconstant +vd-format-base+ #x14000)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun vd-texel-encode-form (f)
+    "Compile-time encoder expression for Voodoo DEFTEXFMT F from #xAABBGGRR bytes r g b a."
+    (let* ((word (first (core::tf-words f)))
+           (pos (first word))
+           (terms nil))
+      (dolist (fld (rest word))
+        (let* ((fname (symbol-name (first fld)))
+               (bits (second fld))
+               (src (cond ((string= fname "A") 'a)
+                          ((string= fname "G") 'g)
+                          ((string= fname "B") 'b)
+                          (t 'r)))
+               (shifted (if (= bits 8) src `(ash ,src ,(- bits 8)))))
+          (decf pos bits)
+          (push (if (= pos 0) shifted `(ash ,shifted ,pos)) terms)))
+      (let ((ordered (nreverse terms)))
+        (if (= (length ordered) 1) (first ordered) `(logior ,@ordered))))))
+
+(defmacro define-vd-texel-encode ()
+  "Define (VD-TEXEL-ENCODE format c) from the Voodoo DEFTEXFMTs (#x14000..#x1400F)."
+  (let ((clauses nil)
+        (seen nil))
+    (dolist (f (reverse core::*texfmts*))
+      (let ((code (core::tf-code f)))
+        (when (and (<= +vd-format-base+ code) (< code (+ +vd-format-base+ 16))
+                   (not (member code seen :test #'eql)))
+          (push code seen)
+          (push `(,(- code +vd-format-base+) ,(vd-texel-encode-form f)) clauses))))
+    `(defun vd-texel-encode (format c)
+       "Encode #xAABBGGRR texel C in Voodoo textureMode format FORMAT ([SST1] 5.50)."
+       (declare (type u8 format) (type u32 c))
+       (let ((r (ldb (byte 8 0) c)) (g (ldb (byte 8 8) c))
+             (b (ldb (byte 8 16) c)) (a (ldb (byte 8 24) c)))
+         (declare (type u32 r g b a))
+         (case format
+           ,@(nreverse clauses)
+           (t (logior (ash a 8) r)))))))
+(define-vd-texel-encode)

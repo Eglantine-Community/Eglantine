@@ -1058,30 +1058,22 @@
 
 (defconstant +tex-entries+ 64)
 (defconstant +tex-key-words+ 32)
-;; an entry: base w h format lod aspect wider clamp-s clamp-t off-s off-t (and, in the cache
-;; of uploads, the hash's two halves)
-(defconstant +e-base+ 0) (defconstant +e-w+ 1) (defconstant +e-h+ 2) (defconstant +e-format+ 3) (defconstant +e-lod+ 4)
-(defconstant +e-aspect+ 5) (defconstant +e-wider+ 6) (defconstant +e-clamp-s+ 7) (defconstant +e-clamp-t+ 8)
+;; *RV-TEX* extends isa.voodoo's 9-word TMU descriptor (+vd-tex-base-idx+..+vd-tex-clamp-t+) with off-s, off-t
 (defconstant +e-off-s+ 9) (defconstant +e-off-t+ 10) (defconstant +e-words+ 11)
 
 (declaim (type (simple-array u32 (2048)) *rv-tex-keys*) (type (simple-array u32 (32)) *rv-tex-key*)
-         (type (simple-array u32 (704)) *rv-tex-entry* *rv-up-entry*) (type (simple-array u64 (64)) *rv-up-hash*)
-         (type (simple-array u8 (64)) *rv-tex-set* *rv-up-set*) (type (simple-array u32 (11)) *rv-tex*)
-         (type u32 *rv-tex-gen* *rv-tex-next* *rv-tex-round* *rv-up-round*)
+         (type (simple-array u32 (704)) *rv-tex-entry*)
+         (type (simple-array u8 (64)) *rv-tex-set*) (type (simple-array u32 (11)) *rv-tex*)
+         (type u32 *rv-tex-gen* *rv-tex-round*)
          (type (simple-array u32 (65536)) *rv-texel-buf*) (type (simple-array u16 (65536)) *rv-texel-words*)
          (type (simple-array s32 (12)) *rv-axis*))
 (defvar *rv-tex-keys* (make-array 2048 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rv-tex-key* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rv-tex-entry* (make-array 704 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rv-tex-set* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
-(defvar *rv-up-entry* (make-array 704 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *rv-up-hash* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
-(defvar *rv-up-set* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
 (defvar *rv-tex* (make-array 11 :element-type '(unsigned-byte 32) :initial-element 0) "the texture drawn with")
 (defvar *rv-tex-gen* 0 "bumped by every TMEM load")
-(defvar *rv-tex-next* 0 "the next free byte of TMU0's memory")
 (defvar *rv-tex-round* 0 "the next entry of the cache to replace")
-(defvar *rv-up-round* 0)
 (defvar *rv-texel-buf* (make-array 65536 :element-type '(unsigned-byte 32) :initial-element 0)
   "the texels, R G B A from the low byte")
 (defvar *rv-texel-words* (make-array 65536 :element-type '(unsigned-byte 16) :initial-element 0))
@@ -1089,12 +1081,10 @@
   "per axis (S, T): size clamp mask mirror ext off")
 
 (defun rv-tex-reset ()
-  (dotimes (i 64) (setf (aref *rv-tex-set* i) 0 (aref *rv-up-set* i) 0))
-  (setq *rv-tex-next* 0 *rv-tex-round* 0 *rv-up-round* 0)
+  (dotimes (i 64) (setf (aref *rv-tex-set* i) 0))
+  (setq *rv-tex-round* 0)
+  (vd-tmu-reset)
   nil)
-
-(defun rv-pow2 (n) (declare (type s32 n)) (let ((w 1)) (declare (type s32 w)) (loop while (< w n) do (setq w (* w 2))) w))
-(defun rv-log2 (n) (declare (type s32 n)) (- (integer-length n) 1))
 
 (defun rv-axis (r tile ta copy wfirst wcount)
   "*RV-AXIS* of the S (TA 0) or T axis of TILE -> 0, or a reason: the Voodoo's texel U is the
@@ -1111,13 +1101,13 @@
          (ext (max 0 (- (ash hi -2) (ash lo -2))))
          (off 0) (size 0) (o (* 6 ta)))
     (declare (type s32 ext off size))
-    (cond ((and clamp (or (<= ext 255) (= wcount 0))) (setq size (rv-pow2 (+ ext 1))))
+    (cond ((and clamp (or (<= ext 255) (= wcount 0))) (setq size (vd-pow2 (+ ext 1))))
           (clamp
            ;; the part of 0..EXT the primitive reaches
            (let ((a (min (max wfirst 0) ext)) (b (min (max (+ wfirst wcount -1) 0) ext)))
-             (setq off a size (rv-pow2 (+ (- b a) 1)))))
+             (setq off a size (vd-pow2 (+ (- b a) 1)))))
           ((> mask 0) (setq size (ash 1 (+ (min mask 10) (if (= mirror 1) 1 0)))))
-          ((> wcount 0) (setq off wfirst size (rv-pow2 wcount)))
+          ((> wcount 0) (setq off wfirst size (vd-pow2 wcount)))
           (t (setq size 512)))
     (setf (aref *rv-axis* o) size (aref *rv-axis* (+ o 1)) (if clamp 1 0) (aref *rv-axis* (+ o 2)) mask
           (aref *rv-axis* (+ o 3)) mirror (aref *rv-axis* (+ o 4)) ext (aref *rv-axis* (+ o 5)) off)
@@ -1138,41 +1128,6 @@
   (let ((tp (isa.rdp::px-tp (isa.rdp::rdp-px r))))
     (logior (logand (aref tp 0) #xFF) (ash (logand (aref tp 1) #xFF) 8) (ash (logand (aref tp 2) #xFF) 16)
             (ash (logand (aref tp 3) #xFF) 24))))
-
-(defun rv-encode (format c)
-  "texel C in a Voodoo FORMAT ([SST1] 5.50)"
-  (declare (type u8 format) (type u32 c))
-  (let ((r (ldb (byte 8 0) c)) (g (ldb (byte 8 8) c)) (b (ldb (byte 8 16) c)) (a (ldb (byte 8 24) c)))
-    (case format
-      (2 a) (3 r) (4 (logior (ash (ash a -4) 4) (ash r -4)))
-      (10 (logior (ash (ash r -3) 11) (ash (ash g -2) 5) (ash b -3)))
-      (11 (logior (if (>= a 128) #x8000 0) (ash (ash r -3) 10) (ash (ash g -3) 5) (ash b -3)))
-      (12 (logior (ash (ash a -4) 12) (ash (ash r -4) 8) (ash (ash g -4) 4) (ash b -4)))
-      (t (logior (ash a 8) r)))))
-
-(defun rv-decode-error (format c)
-  (declare (type u8 format) (type u32 c))
-  (let ((d (vd-texel-decode *vd-ref* format (rv-encode format c))))
-    (max (abs (- (vd-ch d 2) (ldb (byte 8 0) c))) (abs (- (vd-ch d 1) (ldb (byte 8 8) c)))
-         (abs (- (vd-ch d 0) (ldb (byte 8 16) c))) (abs (- (vd-ch d 3) (ldb (byte 8 24) c))))))
-
-(declaim (type (simple-array u8 (7)) *rv-formats*))
-(defvar *rv-formats* (make-array 7 :element-type '(unsigned-byte 8) :initial-contents '(2 3 4 10 11 13 12)))
-
-(defun rv-choose-format (n)
-  "the format for the N texels of *RV-TEXEL-BUF*; +texel-precision+ counted when none is exact"
-  (declare (type u32 n))
-  (let ((best 0) (best-e #xFFFFFFFF))
-    (declare (type u32 best-e))
-    (dotimes (j 7)
-      (let ((f (aref *rv-formats* j)) (e 0) (i 0))
-        (declare (type u32 e i))
-        (loop while (and (< i n) (< e best-e)) do
-          (setq e (max e (rv-decode-error f (aref *rv-texel-buf* i))) i (+ i 1)))
-        (when (= e 0) (return-from rv-choose-format f))
-        (when (and (>= f 10) (< e best-e)) (setq best f best-e e))))
-    (rv-count +rv-a-texel-precision+)
-    best))
 
 (defun rv-slot-in (r i)
   "*RV-IN*'s K0 K0A K1 K1A for channel I (0 red ... 3 alpha) under *RV-PLACEMENT*"
@@ -1269,14 +1224,21 @@
               (dotimes (u w)
                 (let ((c (rv-texel r tile (rv-coord 0 u) (rv-coord 1 v))))
                   (setf (aref *rv-texel-buf* (+ (* v w) u)) (if bake (rv-bake-texel r c) c)))))
-            (let* ((format (rv-choose-format n)) (hash 14695981039346656037))
+            (let* ((cf (vd-choose-tex-format *vd-ref* *rv-texel-buf* n))
+                   (format (logand cf #xFF)) (hash 14695981039346656037))
               (declare (type u64 hash))
+              (when (logbitp 8 cf) (rv-count +rv-a-texel-precision+))
               (dotimes (i n)
-                (let ((x (rv-encode format (aref *rv-texel-buf* i))))
+                (let ((x (vd-texel-encode format (aref *rv-texel-buf* i))))
                   (setf (aref *rv-texel-words* i) x)
                   (setq hash (wrap 64 (* (logxor hash x) 1099511628211)))))
               (setq hash (wrap 64 (* (logxor hash (logior w (ash h 9) (ash format 18))) 1099511628211)))
-              (rv-upload w h format hash (aref *rv-axis* 1) (aref *rv-axis* 7))
+              (setq *rv-writes* (wrap 64 (+ *rv-writes* (vd-tmu-upload *rv-tex* *rv-texel-words* w h format hash (aref *rv-axis* 1) (aref *rv-axis* 7))))
+                    *rv-texels* (wrap 64 (+ *rv-texels* *vd-tmu-last-texels*)))
+              (when (= *vd-tmu-wrapped* 1)
+                (dotimes (i 64) (setf (aref *rv-tex-set* i) 0))
+                (setq *rv-tex-round* 0)
+                (rv-count +rv-a-tex-full+))
               (setf (aref *rv-tex* +e-off-s+) (aref *rv-axis* 5) (aref *rv-tex* +e-off-t+) (aref *rv-axis* 11))
               ;; into the cache
               (let ((slot *rv-tex-round*))
@@ -1285,79 +1247,6 @@
                 (dotimes (i +tex-key-words+) (setf (aref *rv-tex-keys* (+ (* slot +tex-key-words+) i)) (aref *rv-tex-key* i)))
                 (dotimes (i +e-words+) (setf (aref *rv-tex-entry* (+ (* slot +e-words+) i)) (aref *rv-tex* i))))))))
     0))
-
-(defun rv-tmu-regs (persp bilinear)
-  "TMU0's textureMode, tLOD, texBaseAddr for *RV-TEX*"
-  (declare (type u8 persp bilinear))
-  (let ((e *rv-tex*))
-    (rv-ws "textureMode"
-           (logior (vd-set-field textureMode tpersp-st 0 persp)
-                   (vd-set-field textureMode tclamps 0 (aref e +e-clamp-s+)) (vd-set-field textureMode tclampt 0 (aref e +e-clamp-t+))
-                   (vd-set-field textureMode tformat 0 (aref e +e-format+))
-                   (vd-set-field textureMode tminfilter 0 bilinear)
-                   (vd-set-field textureMode tmagfilter 0 bilinear)
-                   ;; the texture combine units pass the texel: (0 - local) ... + local
-                   (vd-set-field textureMode tc-zero-other 0 1) (vd-set-field textureMode tc-add-clocal 0 1)
-                   (vd-set-field textureMode tca-zero-other 0 1) (vd-set-field textureMode tca-add-alocal 0 1)
-                   (vd-set-field textureMode seq-8-downld 0 1))
-           2)
-    (rv-ws "tLOD" (logior (vd-set-field tLOD lodmin 0 (* 4 (aref e +e-lod+))) (vd-set-field tLOD lodmax 0 (* 4 (aref e +e-lod+)))
-                          (vd-set-field tLOD lod-aspect 0 (aref e +e-aspect+)) (vd-set-field tLOD lod-s-is-wider 0 (aref e +e-wider+)))
-           2)
-    (rv-ws "texBaseAddr" (aref e +e-base+) 2)))
-
-(defun rv-lod-offset (lod)
-  "the byte offset of level LOD from level 0 for *RV-TEX*'s format and shape: VD-LOD-OFFSET on
-   the reference's TMU0 registers at base 0 (put back after)"
-  (declare (type u8 lod))
-  (let* ((v *vd-ref*) (e *rv-tex*) (tl (vd-t v 0 "tLOD")) (tm (vd-t v 0 "textureMode")) (tb (vd-t v 0 "texBaseAddr")))
-    (setf (vd-t v 0 "tLOD") (logior (vd-set-field tLOD lod-aspect 0 (aref e +e-aspect+)) (vd-set-field tLOD lod-s-is-wider 0 (aref e +e-wider+)))
-          (vd-t v 0 "textureMode") (vd-set-field textureMode tformat 0 (aref e +e-format+))
-          (vd-t v 0 "texBaseAddr") 0)
-    (let ((o (vd-lod-offset v 0 lod)))
-      (setf (vd-t v 0 "tLOD") tl (vd-t v 0 "textureMode") tm (vd-t v 0 "texBaseAddr") tb)
-      o)))
-
-(defun rv-upload (w h format hash clamp-s clamp-t)
-  "the texels of *RV-TEXEL-WORDS* (row by row) into TMU0's memory, unless the same texels are
-   there: *RV-TEX*"
-  (declare (type s32 w h) (type u8 format clamp-s clamp-t) (type u64 hash))
-  (let* ((lw (rv-log2 w)) (lh (rv-log2 h)) (lod (- 8 (max lw lh))) (e *rv-tex*) (found 64))
-    (setf (aref e +e-w+) w (aref e +e-h+) h (aref e +e-format+) format (aref e +e-lod+) lod
-          (aref e +e-aspect+) (abs (- lw lh)) (aref e +e-wider+) (if (>= w h) 1 0)
-          (aref e +e-clamp-s+) clamp-s (aref e +e-clamp-t+) clamp-t)
-    (dotimes (i 64) (when (and (= found 64) (= (aref *rv-up-set* i) 1) (= (aref *rv-up-hash* i) hash)) (setq found i)))
-    (if (< found 64)
-        (setf (aref e +e-base+) (aref *rv-up-entry* (+ (* found +e-words+) +e-base+)))
-        (let* ((bpp (vd-tex-bpp format)) (size (+ (* w h bpp) 8)))
-          (when (> (+ *rv-tex-next* size 8) +vd-tex-bytes+)
-            ;; the ring wraps: what was there is gone
-            (rv-tex-reset)
-            (rv-count +rv-a-tex-full+))
-          ;; texBaseAddr is level 0's address: the levels before LOD subtracted ([SST1] 8);
-          ;; level 0's address (BEFORE below the data) may fall on older textures: it is never read
-          (let* ((before (rv-lod-offset lod))
-                 (at (+ (max *rv-tex-next* before) (mod (- before (max *rv-tex-next* before)) 8)))
-                 (base (ldb (byte 19 0) (ash (- at before) -3))))
-            (setf (aref e +e-base+) base)
-            (rv-tmu-regs 0 0)
-            (setq *rv-tex-next* (+ at size))
-            (let ((per (if (= bpp 1) 4 2)))
-              (dotimes (v h)
-                (loop for u from 0 below w by per
-                      do (let ((data 0))
-                           (declare (type u32 data))
-                           (dotimes (i per)
-                             (when (< (+ u i) w)
-                               (setq data (logior data (ash (aref *rv-texel-words* (+ (* v w) u i)) (* i 8 bpp))))))
-                           (setq *rv-writes* (wrap 64 (+ *rv-writes* 1)))
-                           (vd-out (logior +vd-tex-base+ (ash lod 17) (ash v 9) (ash (floor u per) 2)) data)))))
-            (setq *rv-texels* (wrap 64 (+ *rv-texels* (* w h))))
-            (let ((slot *rv-up-round*))
-              (setq *rv-up-round* (logand (+ slot 1) 63))
-              (setf (aref *rv-up-set* slot) 1 (aref *rv-up-hash* slot) hash)
-              (dotimes (i +e-words+) (setf (aref *rv-up-entry* (+ (* slot +e-words+) i)) (aref e i)))))))
-    nil))
 
 ;;; ---- geometry ----------------------------------------------------------------------------------------
 ;;; The edges as the RDP's walker steps them (src/isa/rdp/raster.lisp WALK-EDGES): X in 16
@@ -1432,13 +1321,6 @@
     (when (> yl ym) (rv-segment px 1 (* 64 ym) (* 64 yl) sign))
     nil))
 
-(defun rv-round (a d)
-  "A / D rounded to the nearest, a half to the even one (CL's ROUND)"
-  (declare (type s64 a d))
-  (let* ((q (floor a d)) (m (- a (* q d))))
-    (declare (type s64 q m))
-    (if (or (> (* 2 m) d) (and (= (* 2 m) d) (logbitp 0 q))) (+ q 1) q)))
-
 ;;; ---- attribute planes ----------------------------------------------------------------------------------
 ;;; Attribute I's value at pixel corner (x, y), times 65536: V * 65536 + DvDx * (x * 65536 - XH)
 ;;; + (DvDe * 65536 - DvDx * DxHDy) * (y - Y0), Y0 the row of YH: the value at the major edge
@@ -1492,18 +1374,13 @@
     (if (= persp 1)
         (let ((wv (rv-plane-at px 6 x y)) (wdx (aref (isa.rdp::px-e-dx px) 6)) (wdy (rv-plane-dy px 6)))
           (declare (type s64 wv wdx wdy))
-          (setq *rv-start* (- (rv-shr (rv-m-shift sv sh) (- 20 lod)) (rv-mul-shr sl wv 32))
-                *rv-ddx* (- (rv-shr (rv-m-shift sdx sh) (- 4 lod)) (rv-mul-shr sl wdx 16))
-                *rv-ddy* (- (rv-shr (rv-m-shift sdy sh) (- 20 lod)) (rv-mul-shr sl wdy 32))))
-        (setq *rv-start* (- (rv-shr (rv-m-shift sv sh) (- 19 lod)) (ash sl 16))
-              *rv-ddx* (rv-shr (rv-m-shift sdx sh) (- 3 lod))
-              *rv-ddy* (rv-shr (rv-m-shift sdy sh) (- 19 lod))))
+          (setq *rv-start* (- (rv-shr (rv-shr sv sh) (- 20 lod)) (rv-mul-shr sl wv 32))
+                *rv-ddx* (- (rv-shr (rv-shr sdx sh) (- 4 lod)) (rv-mul-shr sl wdx 16))
+                *rv-ddy* (- (rv-shr (rv-shr sdy sh) (- 20 lod)) (rv-mul-shr sl wdy 32))))
+        (setq *rv-start* (- (rv-shr (rv-shr sv sh) (- 19 lod)) (ash sl 16))
+              *rv-ddx* (rv-shr (rv-shr sdx sh) (- 3 lod))
+              *rv-ddy* (rv-shr (rv-shr sdy sh) (- 19 lod))))
     nil))
-
-(defun rv-m-shift (v sh)
-  "V >> SH (SH > 0) or V << -SH: the tile's shift, as the RDP applies it first"
-  (declare (type s64 v) (type s32 sh))
-  (ash v (- sh)))
 
 ;;; ---- a primitive -----------------------------------------------------------------------------------------
 
@@ -1635,10 +1512,8 @@
           (d isa.rdp::rdp-t-palette) (d isa.rdp::rdp-t-mask-t) (d isa.rdp::rdp-t-mask-s) (d isa.rdp::rdp-t-shift-s)
           (d isa.rdp::rdp-t-shift-t) (d isa.rdp::rdp-t-sl) (d isa.rdp::rdp-t-tl)))))
 
-(defmacro rv-swap (a b) `(let ((tmp ,a)) (setq ,a ,b ,b tmp)))
-
 (defmacro rv-plane-regs (start ddx ddy)
-  `(progn (rv-w ,start *rv-start*) (rv-w ,ddx *rv-ddx*) (rv-w ,ddy *rv-ddy*)))
+  `(setq *rv-writes* (wrap 64 (+ *rv-writes* (vd-shadow-plane ,start ,ddx ,ddy *rv-start* *rv-ddx* *rv-ddy*)))))
 
 (defun rv-params (r px ax ay textured persp half shade)
   "the Voodoo's start values (at vertex A's pixel) and gradients"
@@ -1656,10 +1531,10 @@
     (rv-plane-regs "startZ" "dZdX" "dZdY")
     (when (= textured 1)
       (rv-tex-scale px 4 x y persp (aref (isa.rdp::rdp-t-shift-s r) tile)
-                    (- (+ (aref (isa.rdp::rdp-t-sl r) tile) (* 4 (aref *rv-tex* +e-off-s+))) half) (aref *rv-tex* +e-lod+))
+                    (- (+ (aref (isa.rdp::rdp-t-sl r) tile) (* 4 (aref *rv-tex* +e-off-s+))) half) (aref *rv-tex* +vd-tex-lod+))
       (rv-plane-regs "startS" "dSdX" "dSdY")
       (rv-tex-scale px 5 x y persp (aref (isa.rdp::rdp-t-shift-t r) tile)
-                    (- (+ (aref (isa.rdp::rdp-t-tl r) tile) (* 4 (aref *rv-tex* +e-off-t+))) half) (aref *rv-tex* +e-lod+))
+                    (- (+ (aref (isa.rdp::rdp-t-tl r) tile) (* 4 (aref *rv-tex* +e-off-t+))) half) (aref *rv-tex* +vd-tex-lod+))
       (rv-plane-regs "startT" "dTdX" "dTdY")
       (rv-scale px 6 x y 2 1)
       (rv-plane-regs "startW" "dWdX" "dWdY"))
@@ -1763,7 +1638,8 @@
             (rv-constants r (if (/= (logand (aref *rv-plan* +p-flags+) 2) 0) 1 0)))
         (rv-ws "color0" *rv-color0*) (rv-ws "color1" *rv-color1*)
         (rv-ws "fbzColorPath" (rv-colour-path textured))
-        (when (= textured 1) (rv-tmu-regs persp bilinear))
+        (when (= textured 1)
+          (setq *rv-writes* (wrap 64 (+ *rv-writes* (vd-tmu-regs *rv-tex* persp bilinear)))))
         (rv-ws "fbzMode"
                (logior (vd-set-field fbzMode clip 0 1) (vd-set-field fbzMode rgb-write 0 1)
                        (vd-set-field fbzMode draw-buffer 0 1)
@@ -1781,20 +1657,15 @@
         ;; the triangles, each with its vertices in 12.4 (half a pixel right and down), by Y
         (let ((shade (floor (aref *rv-plan* +p-colour+) (* 36 +rv-controls+))))
           (dotimes (ti *rv-tris*)
-            (let* ((o (* 6 ti))
-                   (x0 (+ (rv-round (aref *rv-tri* o) 4096) 8)) (y0 (+ (rv-round (aref *rv-tri* (+ o 1)) 16) 8))
-                   (x1 (+ (rv-round (aref *rv-tri* (+ o 2)) 4096) 8)) (y1 (+ (rv-round (aref *rv-tri* (+ o 3)) 16) 8))
-                   (x2 (+ (rv-round (aref *rv-tri* (+ o 4)) 4096) 8)) (y2 (+ (rv-round (aref *rv-tri* (+ o 5)) 16) 8)))
-              (declare (type s64 x0 y0 x1 y1 x2 y2))
-              ;; sorted by Y, the order kept among equal ones
-              (when (< y1 y0) (rv-swap x0 x1) (rv-swap y0 y1))
-              (when (< y2 y1)
-                (rv-swap x1 x2) (rv-swap y1 y2)
-                (when (< y1 y0) (rv-swap x0 x1) (rv-swap y0 y1)))
-              (unless (= 0 (- (* (- x1 x0) (- y2 y0)) (* (- x2 x0) (- y1 y0))))
-                (rv-w "vertexAx" x0) (rv-w "vertexAy" y0)
-                (rv-w "vertexBx" x1) (rv-w "vertexBy" y1)
-                (rv-w "vertexCx" x2) (rv-w "vertexCy" y2)
+            (let ((o (* 6 ti)))
+              (vd-with-tri-12-4 (x0 y0 x1 y1 x2 y2)
+                                 ((+ (vd-round-div (aref *rv-tri* o) 4096) 8)
+                                  (+ (vd-round-div (aref *rv-tri* (+ o 1)) 16) 8)
+                                  (+ (vd-round-div (aref *rv-tri* (+ o 2)) 4096) 8)
+                                  (+ (vd-round-div (aref *rv-tri* (+ o 3)) 16) 8)
+                                  (+ (vd-round-div (aref *rv-tri* (+ o 4)) 4096) 8)
+                                  (+ (vd-round-div (aref *rv-tri* (+ o 5)) 16) 8))
+                                 (:writes *rv-writes*)
                 (rv-params r px x0 y0 textured persp half shade)
                 (rv-w "triangleCMD" 0)))))
         (rv-count (if (= copy 1)

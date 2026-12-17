@@ -496,41 +496,22 @@
 ;;; ---- the primitives ----------------------------------------------------------------------------
 
 (defmacro vx (g i field) `(gfx-ref ,g immediate ,i ,field))
-(defmacro vp-w (name v)
-  `(progn (vd-out (vd-reg-address ,name) (wrap 32 ,v)) (setq *vp-words* (+ *vp-words* 1))))
-
-(defmacro vp-plane (start ddx ddy a b c dx1 dy1 dx2 dy2 det)
-  "a colour channel's start (12.12) and gradients from its values A B C at the sorted vertices"
-  `(let ((a ,a) (b ,b) (c ,c))
-     (declare (type s64 a b c))
-     (vp-w ,start (ash a 12))
-     (vp-w ,ddx (truncate (* 4096 (- (* (- b a) ,dy2) (* (- c a) ,dy1))) ,det))
-     (vp-w ,ddy (truncate (* 4096 (- (* (- c a) ,dx1) (* (- b a) ,dx2))) ,det))))
 
 (defun vp-triangle (x0 y0 c0 x1 y1 c1 x2 y2 c2 alpha)
   "a triangle of whole-pixel vertices (X, Y, colour #xBBGGRR): the CPU's setup, then the draw
    command the planner gives for a direct draw of 3 vertices (triangleCMD)"
   (declare (type s32 x0 y0 x1 y1 x2 y2) (type u32 c0 c1 c2 alpha))
-  (let ((ax x0) (ay y0) (ac c0) (bx x1) (by y1) (bc c1) (cx x2) (cy y2) (cc c2) (tx 0) (ty 0) (tc 0))
-    (declare (type s32 ax ay bx by cx cy tx ty) (type u32 ac bc cc tc))
-    ;; sorted by y: A the top ([SST1] 5.3: vertex A first in y)
-    (when (< by ay) (setq tx ax ty ay tc ac ax bx ay by ac bc bx tx by ty bc tc))
-    (when (< cy ay) (setq tx ax ty ay tc ac ax cx ay cy ac cc cx tx cy ty cc tc))
-    (when (< cy by) (setq tx bx ty by tc bc bx cx by cy bc cc cx tx cy ty cc tc))
-    (let* ((dx1 (- bx ax)) (dy1 (- by ay)) (dx2 (- cx ax)) (dy2 (- cy ay))
-           (det (- (* dx1 dy2) (* dx2 dy1))))
-      (declare (type s64 dx1 dy1 dx2 dy2 det))
-      (unless (= det 0)
-        (vp-plane "startR" "dRdX" "dRdY" (ldb (byte 8 0) ac) (ldb (byte 8 0) bc) (ldb (byte 8 0) cc) dx1 dy1 dx2 dy2 det)
-        (vp-plane "startG" "dGdX" "dGdY" (ldb (byte 8 8) ac) (ldb (byte 8 8) bc) (ldb (byte 8 8) cc) dx1 dy1 dx2 dy2 det)
-        (vp-plane "startB" "dBdX" "dBdY" (ldb (byte 8 16) ac) (ldb (byte 8 16) bc) (ldb (byte 8 16) cc) dx1 dy1 dx2 dy2 det)
-        (vp-w "startA" (ash alpha 12)) (vp-w "dAdX" 0) (vp-w "dAdY" 0)
-        ;; half a pixel: the rules' corner test as the card's centre test
-        (vp-w "vertexAx" (+ (* 16 ax) 8)) (vp-w "vertexAy" (+ (* 16 ay) 8))
-        (vp-w "vertexBx" (+ (* 16 bx) 8)) (vp-w "vertexBy" (+ (* 16 by) 8))
-        (vp-w "vertexCx" (+ (* 16 cx) 8)) (vp-w "vertexCy" (+ (* 16 cy) 8))
-        (vd-out (vp-command draw :kind 0 :count 3) 0)
-        (setq *vp-words* (+ *vp-words* 1)))))
+  (vd-with-tri-12-4 (ax ay bx by cx cy ac bc cc)
+                     (x0 y0 x1 y1 x2 y2 c0 c1 c2)
+                     (:half-pixel t :dx1 dx1 :dy1 dy1 :dx2 dx2 :dy2 dy2 :det det :writes *vp-words*)
+    (setq *vp-words*
+          (+ *vp-words*
+             (vd-tri-plane-12 "startR" "dRdX" "dRdY" (ldb (byte 8 0) ac) (ldb (byte 8 0) bc) (ldb (byte 8 0) cc) dx1 dy1 dx2 dy2 det)
+             (vd-tri-plane-12 "startG" "dGdX" "dGdY" (ldb (byte 8 8) ac) (ldb (byte 8 8) bc) (ldb (byte 8 8) cc) dx1 dy1 dx2 dy2 det)
+             (vd-tri-plane-12 "startB" "dBdX" "dBdY" (ldb (byte 8 16) ac) (ldb (byte 8 16) bc) (ldb (byte 8 16) cc) dx1 dy1 dx2 dy2 det)
+             (vd-shadow-plane "startA" "dAdX" "dAdY" (ash alpha 12) 0 0)))
+    (vd-out (vp-command draw :kind 0 :count 3) 0)
+    (setq *vp-words* (+ *vp-words* 1)))
   nil)
 
 (defmacro vp-colour (g i white)

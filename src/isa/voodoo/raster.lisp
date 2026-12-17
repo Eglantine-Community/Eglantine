@@ -140,6 +140,37 @@
       (13 (let ((i (ldb (byte 8 0) v))) (vd-argb (ldb (byte 8 8) v) i i i)))
       (t (vd-refuse vd texture-format) 0))))
 
+(declaim (type (simple-array u8 (7)) *vd-tex-formats*))
+(defvar *vd-tex-formats*
+  (make-array 7 :element-type '(unsigned-byte 8) :initial-contents '(2 3 4 10 11 13 12)))
+
+(defun vd-texel-decode-error (vd format c)
+  "Max channel decode error of Voodoo FORMAT for #xAABBGGRR texel C."
+  (declare (type vd vd) (type u8 format) (type u32 c))
+  (let ((d (vd-texel-decode vd format (vd-texel-encode format c))))
+    (max (abs (- (vd-ch d 2) (ldb (byte 8 0) c)))
+         (abs (- (vd-ch d 1) (ldb (byte 8 8) c)))
+         (abs (- (vd-ch d 0) (ldb (byte 8 16) c)))
+         (abs (- (vd-ch d 3) (ldb (byte 8 24) c))))))
+
+(defmacro vd-choose-tex-format (vd buf n)
+  "Choose the first Voodoo format in *VD-TEX-FORMATS* whose decode reproduces all N #xAABBGGRR
+   texels in BUF; else the 16-bit format with least max error, with bit 8 (#x100) set."
+  (let ((gv (gensym "VD")) (gb (gensym "BUF")) (gn (gensym "N"))
+        (done (gensym "DONE")) (best (gensym "BEST")) (best-e (gensym "BEST-E"))
+        (j (gensym "J")) (f (gensym "F")) (e (gensym "E")) (i (gensym "I")))
+    `(let ((,gv ,vd) (,gb ,buf) (,gn ,n) (,best 0) (,best-e #xFFFFFFFF))
+       (declare (type vd ,gv) (type u32 ,gn ,best ,best-e))
+       (block ,done
+         (dotimes (,j 7)
+           (let ((,f (aref *vd-tex-formats* ,j)) (,e 0) (,i 0))
+             (declare (type u32 ,e ,i))
+             (loop while (and (< ,i ,gn) (< ,e ,best-e)) do
+               (setq ,e (max ,e (vd-texel-decode-error ,gv ,f (aref ,gb ,i))) ,i (+ ,i 1)))
+             (when (= ,e 0) (return-from ,done ,f))
+             (when (and (>= ,f 10) (< ,e ,best-e)) (setq ,best ,f ,best-e ,e))))
+         (logior ,best #x100)))))
+
 (defun vd-texel (vd tmu s w)
   "TMU's texel for the iterated S and T (S's element 0 and 1, 32 fraction bits) and W, point
    sampled at level LODmin; wrapped or clamped as textureMode says ([SST1] 5.50, 5.51)"
