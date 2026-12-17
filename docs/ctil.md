@@ -20,6 +20,7 @@
   * [Calls once for each page](#calls-once-for-each-page)
   * [Counted loops](#counted-loops)
   * [Independent loops](#independent-loops)
+  * [Recognised loops](#recognised-loops)
   * [Text](#text)
   * [The C prefix](#the-c-prefix)
   * [Resolutes](#resolutes)
