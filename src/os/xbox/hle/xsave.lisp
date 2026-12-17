@@ -49,7 +49,7 @@
 (defconstant +hle-op-gs-folder+ 11)
 (defconstant +hle-op-mount+ 12)                   ; xpack.lisp's MountWithUiAsync
 
-(declaim (notinline package-mount))
+(declaim (notinline package-mount xb-list-work))
 
 (declaim (type (simple-array u8 (1024)) *gs-rname*) (type (simple-array u32 (8)) *gs-rlen* *gs-pref* *gs-proot*)
          (type (simple-array u8 (8192)) *gs-cname*) (type (simple-array u32 (64)) *gs-clen* *gs-croot*)
@@ -766,6 +766,7 @@
             (async-complete s (if (< k 0) +e-invalidarg+ (gs-submit (wrap 32 k))) 0))
           1)
       (11 (async-complete s +e-not-supported+ 0) 1)
+      (14 (xb-list-work s) 1)
       (13 (if (= a0 0)
               (async-complete s +e-outofmemory+ 0)
               (progn (setf (aref *as-result* s) a0) (async-complete s 0 a1)))

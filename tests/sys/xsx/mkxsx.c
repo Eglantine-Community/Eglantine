@@ -62,6 +62,9 @@
  *   xmisc.exe: the offline areas of QueryApiImpl: the network's port, hint and security information, the store's
  *              context, game license, package id and status slots, the game UI's text entry, the persistent local
  *              storage, the HDR and shell, the speech stream.
+ *   xbl.exe:   XSAPI's Xbl calls: the scid, the context, the profile, the gamertag, the presence, the achievements (an
+ *              empty id, the unlocked list, the whole list, skip, an unknown one), a statistic's value, a multiplayer
+ *              session's join, close and leave.
  *
  * usage: mkxsx DIR
  */
@@ -1061,11 +1064,150 @@ static int xmisc(const char *dir)
     return save(dir, "xmisc.exe");
 }
 
+/* xbl.exe: XSAPI's Xbl calls, offline */
+static void imm_slot(uint8_t disp, uint32_t v) { put("\x48\xC7\x44\x24", 4); b1(disp); d32(v); }
+
+enum { X_INIT, X_ISINIT, X_SCID, X_CTXNEW, X_PROF, X_PROFR, X_TAG, X_TAGR, X_PSET, X_PGET, X_PGETR, X_AUPD, X_ALIST,
+       X_ALISTR, X_AGETS, X_ACLOSE, X_A1, X_A1R, X_STAT, X_STATR, X_MCREATE, X_MJOIN, X_MSTATE, X_MCLOSED, X_MLEAVE };
+
+/* the achievement list (unlocked only, skip) in the async block BLK, its result's count into CNT */
+static void emit_list(const struct imp *im, uint32_t ctx, int unl, int skip, uint32_t blk, uint32_t res, uint32_t arr,
+                      uint32_t cnt)
+{
+    ld(RCX, ctx); movi(RDX, 0); movi(R8, 0); movi(R9, 0);
+    put("\x48\x83\xEC\x50", 4); imm_slot(0x20, unl); imm_slot(0x28, 0); imm_slot(0x30, skip); imm_slot(0x38, 0);
+    lea(RAX, blk); put("\x48\x89\x44\x24\x40", 5);
+    call_slot(im[X_ALIST].slot); put("\x48\x83\xC4\x50", 4);
+}
+
+static int xbl(const char *dir)
+{
+    struct imp imps[] = {
+        { "xgameruntime.dll", "XblInitialize", 0, 0 },
+        { "xgameruntime.dll", "XblIsInitialized", 0, 0 },
+        { "xgameruntime.dll", "XblGetScid", 0, 0 },
+        { "xgameruntime.dll", "XblContextCreateHandle", 0, 0 },
+        { "xgameruntime.dll", "XblProfileGetUserProfileAsync", 0, 0 },
+        { "xgameruntime.dll", "XblProfileGetUserProfileResult", 0, 0 },
+        { "xgameruntime.dll", "XblProfileGetGamertagAsync", 0, 0 },
+        { "xgameruntime.dll", "XblProfileGetGamertagResult", 0, 0 },
+        { "xgameruntime.dll", "XblPresenceSetPresenceAsync", 0, 0 },
+        { "xgameruntime.dll", "XblPresenceGetPresenceAsync", 0, 0 },
+        { "xgameruntime.dll", "XblPresenceGetPresenceResult", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsUpdateAchievementAsync", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsGetAchievementsForTitleIdAsync", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsGetAchievementsForTitleIdResult", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsResultGetAchievements", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsResultCloseHandle", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsGetAchievementAsync", 0, 0 },
+        { "xgameruntime.dll", "XblAchievementsGetAchievementResult", 0, 0 },
+        { "xgameruntime.dll", "XblUserStatisticsGetSingleUserStatisticAsync", 0, 0 },
+        { "xgameruntime.dll", "XblUserStatisticsGetSingleUserStatisticResult", 0, 0 },
+        { "xgameruntime.dll", "XblMultiplayerCreateSessionHandle", 0, 0 },
+        { "xgameruntime.dll", "XblMultiplayerSessionJoin", 0, 0 },
+        { "xgameruntime.dll", "XblMultiplayerSessionGetState", 0, 0 },
+        { "xgameruntime.dll", "XblMultiplayerSessionSetClosed", 0, 0 },
+        { "xgameruntime.dll", "XblMultiplayerSessionLeave", 0, 0 },
+    };
+    const uint32_t CTX = 0x3100, SZ = 0x3108, USED = 0x3110, RES = 0x3118, ARR = 0x3120, CNT = 0x3128, SH = 0x3130,
+                   BLK = 0x3A00, BUF = 0x3400, STR = 0x3900;
+    const uint32_t S_A1 = STR, S_A2 = STR + 8, S_EMPTY = STR + 16, S_HI = STR + 24, S_ZZ = STR + 32, S_ABC = STR + 40;
+    const uint32_t INVALID = 0x80070057, SMALL = 0x8007007A;
+    headers();
+    imports(imps, 25);
+    relocs();
+    sstr(S_A1, "A1"); sstr(S_A2, "A2"); sstr(S_EMPTY, ""); sstr(S_HI, "hi"); sstr(S_ZZ, "zz"); sstr(S_ABC, "abc");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* the configuration: the default scid (36 characters), a small buffer */
+    movi(RCX, 0); call_slot(imps[X_INIT].slot); want32(0, 1);
+    lea(RCX, SZ); call_slot(imps[X_ISINIT].slot); want32(0, 2);
+    lea(RAX, SZ); ldx32(0); put("\x0F\xB6\xC0", 3); want(1, 3);
+    movi(RCX, 64); lea(RDX, BUF); lea(R8, USED); call_slot(imps[X_SCID].slot); want32(0, 4);
+    ld(RAX, USED); want(37, 5);
+    lea(RAX, BUF); ldx32(0); want32(0x30303030, 6);
+    movi(RCX, 10); lea(RDX, BUF); lea(R8, USED); call_slot(imps[X_SCID].slot); want32(SMALL, 7);
+    movi(RCX, 0); lea(RDX, CTX); call_slot(imps[X_CTXNEW].slot); want32(INVALID, 8);
+    lea(RCX, SZ); lea(RDX, CTX); call_slot(imps[X_CTXNEW].slot); want32(0, 9);
+    /* the profile: our xuid, the gamerscore */
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, BLK); call_slot(imps[X_PROF].slot); want32(0, 10);
+    lea(RCX, BLK); lea(RDX, BUF + 0x100); call_slot(imps[X_PROFR].slot); want32(0, 11);
+    lea(RAX, BUF + 0x100); ldx(0); movi(RCX, 0x0009000000000001ull); cmpr(RCX); unless(JZ, 12);
+    lea(RAX, BUF + 0x100); ldx32(200); want(1000, 13);
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, BLK + 0x40); call_slot(imps[X_TAG].slot); want32(0, 14);
+    lea(RCX, BLK + 0x40); movi(RDX, 3); lea(R8, BUF + 0x200); lea(R9, USED); call_slot(imps[X_TAGR].slot); want32(SMALL, 15);
+    lea(RCX, BLK + 0x40); movi(RDX, 16); lea(R8, BUF + 0x200); lea(R9, USED); call_slot(imps[X_TAGR].slot); want32(0, 16);
+    lea(RAX, BUF + 0x200); ldx32(0); want32(0x65707378, 17);
+    /* presence: active with a text */
+    ld(RCX, CTX); movi(RDX, 1); lea(R8, S_HI); lea(R9, BLK + 0x80); call_slot(imps[X_PSET].slot); want32(0, 18);
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, BLK + 0xC0); call_slot(imps[X_PGET].slot); want32(0, 19);
+    lea(RCX, BLK + 0xC0); lea(RDX, BUF + 0x300); call_slot(imps[X_PGETR].slot); want32(0, 20);
+    lea(RAX, BUF + 0x300); ldx32(8); want(1, 21);
+    lea(RAX, BUF + 0x300); ldx32(12); put("\x0F\xB7\xC0", 3); want(0x6968, 22);          /* "hi" */
+    /* achievements: an empty id, A1 at 50, A2 at 100 */
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, S_EMPTY); movi(R9, 10); put("\x48\x83\xEC\x30", 4);
+    lea(RAX, BLK + 0x100); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[X_AUPD].slot); put("\x48\x83\xC4\x30", 4); want32(INVALID, 23);
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, S_A1); movi(R9, 50); put("\x48\x83\xEC\x30", 4);
+    lea(RAX, BLK + 0x140); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[X_AUPD].slot); put("\x48\x83\xC4\x30", 4); want32(0, 24);
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, S_A2); movi(R9, 100); put("\x48\x83\xEC\x30", 4);
+    lea(RAX, BLK + 0x180); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[X_AUPD].slot); put("\x48\x83\xC4\x30", 4); want32(0, 25);
+    /* the unlocked list: one, the achieved A2 (state 1, percent 100) */
+    emit_list(imps, CTX, 1, 0, BLK + 0x1C0, RES, ARR, CNT); want32(0, 26);
+    lea(RCX, BLK + 0x1C0); lea(RDX, RES); call_slot(imps[X_ALISTR].slot); want32(0, 27);
+    ld(RCX, RES); lea(RDX, ARR); lea(R8, CNT); call_slot(imps[X_AGETS].slot); want32(0, 28);
+    ld(RAX, CNT); want(1, 29);
+    ld(RAX, ARR); ldx32(196); want(100, 30);
+    ld(RAX, ARR); ldx32(192); want(1, 31);
+    ld(RCX, RES); call_slot(imps[X_ACLOSE].slot);
+    /* the whole list: two; skipping one: one */
+    emit_list(imps, CTX, 0, 0, BLK + 0x200, RES, ARR, CNT); want32(0, 32);
+    lea(RCX, BLK + 0x200); lea(RDX, RES); call_slot(imps[X_ALISTR].slot); want32(0, 33);
+    ld(RCX, RES); lea(RDX, ARR); lea(R8, CNT); call_slot(imps[X_AGETS].slot); want32(0, 34);
+    ld(RAX, CNT); want(2, 35);
+    ld(RCX, RES); call_slot(imps[X_ACLOSE].slot);
+    emit_list(imps, CTX, 0, 1, BLK + 0x240, RES, ARR, CNT); want32(0, 36);
+    lea(RCX, BLK + 0x240); lea(RDX, RES); call_slot(imps[X_ALISTR].slot); want32(0, 37);
+    ld(RCX, RES); lea(RDX, ARR); lea(R8, CNT); call_slot(imps[X_AGETS].slot); want32(0, 38);
+    ld(RAX, CNT); want(1, 39);
+    ld(RCX, RES); call_slot(imps[X_ACLOSE].slot);
+    /* an achievement that is not stored: not started, 0 percent */
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, S_ZZ); lea(R9, BLK + 0x280); call_slot(imps[X_A1].slot); want32(0, 40);
+    lea(RCX, BLK + 0x280); lea(RDX, BUF + 0x400); call_slot(imps[X_A1R].slot); want32(0, 41);
+    lea(RAX, BUF + 0x400); ldx32(192); want(2, 42);
+    lea(RAX, BUF + 0x400); ldx32(196); want(0, 43);
+    lea(RAX, BUF + 0x400); ldx32(64); want32(0x69686341, 44);                          /* "Achi" */
+    /* a statistic: the decimal of the name's FNV-1a modulo 1000000 ("433931" for "abc") */
+    ld(RCX, CTX); movi(RDX, 0); lea(R8, S_ABC); lea(R9, BLK + 0x2C0); call_slot(imps[X_STAT].slot); want32(0, 45);
+    lea(RCX, BLK + 0x2C0); lea(RDX, BUF + 0x500); call_slot(imps[X_STATR].slot); want32(0, 46);
+    lea(RAX, BUF + 0x500); ldx32(64); want32(0x39333334, 47);
+    lea(RAX, BUF + 0x500); ldx32(0); want32(0x00636261, 48);                           /* "abc" */
+    /* a multiplayer session: joined, closed, left */
+    movi(RCX, 0); lea(RDX, S_A1); lea(R8, S_A2); lea(R9, S_HI); put("\x48\x83\xEC\x30", 4);
+    lea(RAX, SH); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[X_MCREATE].slot); put("\x48\x83\xC4\x30", 4); want32(0, 49);
+    ld(RCX, SH); movi(RDX, 0); movi(R8, 0); movi(R9, 0); call_slot(imps[X_MJOIN].slot); want32(0, 50);
+    ld(RCX, SH); lea(RDX, BUF + 0x600); call_slot(imps[X_MSTATE].slot); want32(0, 51);
+    lea(RAX, BUF + 0x600); ldx32(0); want(2, 52);                                      /* visibility 2 */
+    lea(RAX, BUF + 0x600); ldx32(8); want(1, 53);                                      /* member count 1 */
+    lea(RAX, BUF + 0x600); ldx32(12); put("\x0F\xB7\xC0", 3); want(0x0100, 54);       /* joined, not closed */
+    ld(RCX, SH); movi(RDX, 1); call_slot(imps[X_MCLOSED].slot); want32(0, 55);
+    ld(RCX, SH); lea(RDX, BUF + 0x600); call_slot(imps[X_MSTATE].slot); want32(0, 56);
+    lea(RAX, BUF + 0x600); ldx32(12); put("\x0F\xB7\xC0", 3); want(0x0101, 57);
+    ld(RCX, SH); call_slot(imps[X_MLEAVE].slot); want32(0, 58);
+    ld(RCX, SH); lea(RDX, BUF + 0x600); call_slot(imps[X_MSTATE].slot); want32(0, 59);
+    lea(RAX, BUF + 0x600); ldx32(8); want(0, 60);
+    finish();
+    return save(dir, "xbl.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]);
 }

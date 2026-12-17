@@ -18,6 +18,7 @@
   (xsave-reset)
   (xpack-reset)
   (xmisc-reset)
+  (xsapi-reset)
   nil)
 
 (defun hle-slice ()
