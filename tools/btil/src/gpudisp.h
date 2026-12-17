@@ -110,6 +110,7 @@ struct ctil_gpu_scalar_desc {
 	uint8_t signed_val; /* 1 for signed integer */
 	uint8_t is_bool;    /* 1 for boolean */
 	uint8_t is_float;   /* 1 for single-float */
+	const void *addr;   /* not NULL: the value is there (a global, a slot of a global's struct), not in ctx */
 };
 
 struct ctil_gpu_kernel_blob {
@@ -164,6 +165,7 @@ struct ctil_gpu_stats {
 	uint64_t gpu_dispatches;
 	uint64_t cpu_fallbacks;
 	uint64_t cpu_priced_skips;
+	uint64_t trap_fallbacks; /* dispatches an iteration of trapped on the GPU: run again on the CPU */
 	uint32_t last_slot;
 	uint32_t last_groups_x;
 	uint32_t last_exec_counter;
@@ -180,6 +182,9 @@ void ctil_gpu_get_stats(struct ctil_gpu_stats *out);
 void ctil_gpu_reset_stats(void);
 /* Force GPU fallback for testing: 0 = normal, 1 = pre-launch fallback, 2 = post-launch/pre-commit fallback. */
 void ctil_gpu_force_fail(int fail);
+/* For tests that check the GPU's results against the CPU's: 1 runs every kernel the build has on the GPU,
+ * whatever the price (a dispatch still falls back when it fails or traps); 0 = normal, priced. */
+void ctil_gpu_force_gpu(int on);
 
 #ifndef CTIL_GPU_FOR_KERNEL
 #define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) ctil_gpu_for((fn), (ctx), (n), (kdesc), (gl), (gp), (cp))

@@ -396,6 +396,21 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpudispatch_gpu
             -P ${CMAKE_CURRENT_LIST_DIR}/gpudispatch_gpu.cmake)
     set_tests_properties(isel_gpudispatch_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+    # the engines' own loops as GPU kernels, their calls inlined (tools/btil/src/kern.inc): holecore's hole fits
+    # and STOKE's chains, each search on the CPU and on the GPU, the answers compared bit for bit
+    add_test(NAME isel_gpukern
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches}
+            -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_gpukern.rsp
+            ${XSPE_VK_PINNED_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
+            "-DINPUT=${gpudispatch_core};${gpudispatch_model};${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp;${PROJECT_SOURCE_DIR}/src/isel/package.lisp;${PROJECT_SOURCE_DIR}/tools/ctil/src/plancore.lisp;${PROJECT_SOURCE_DIR}/src/isel/holecore.lisp;${PROJECT_SOURCE_DIR}/src/isel/stokecore.lisp;${CMAKE_CURRENT_LIST_DIR}/gpukern.lisp"
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common
+            -DPLATRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/${XSPE_PLATFORM}
+            -DVKRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/vulkan
+            -DBTIL=${PROJECT_SOURCE_DIR}/tools/btil/src
+            -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpukern_run.c
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpukern
+            -P ${CMAKE_CURRENT_LIST_DIR}/gpukern.cmake)
+    set_tests_properties(isel_gpukern PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
 endif()
 # 64-bit integer and IEEE binary64 float kinds in grv: folding, rules, f64 expansions, and 8-lane grvrun compute
 xspe_eval_test(isel_grv64 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}

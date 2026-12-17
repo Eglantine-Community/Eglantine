@@ -117,8 +117,30 @@
 (plng-fact +plnk-alu+ 0 64)
 (assert (/= (plng-decide) +plnk-gpu+))
 
+;; A body that calls the program's functions and has inner loops: refused unless the kernel lowering took it
+;; (+PLNK-FLAG-KERNEL+: its calls inlined, its loops thetas), then priced as any; refused when it refused it
+(plng-begin 0 0 1 1000000 32 0 32)
+(plng-fact +plnk-alu+ 0 64)
+(plng-fact +plnk-call+ 0 2)
+(plng-fact +plnk-wide+ 0 1)
+(assert (/= (plng-decide) +plnk-gpu+))
+(assert (= (plng-gpu-refuse) +plnk-gpu-call+))
+(plng-begin 0 0 1 1000000 32 0 32)
+(plng-fact +plnk-alu+ 0 64)
+(plng-fact +plnk-call+ 0 2)
+(plng-fact +plnk-wide+ 0 1)
+(plng-gpu-flags +plnk-flag-kernel+)
+(assert (= (plng-decide) +plnk-gpu+))
+(plng-begin 1 0 1 1000000 32 0 32)
+(plng-fact +plnk-alu+ 0 64)
+(plng-gpu-flags +plnk-flag-no-kernel+)
+(assert (/= (plng-decide) +plnk-gpu+))
+(assert (= (plng-gpu-refuse) +plnk-gpu-kernel+))
+(assert (= (plng-gpu-ok) 1))
+
 ;; Reset plancore calibration back to CPU default
 (plng-gpu-cal 0 0 0 0 0)
+(assert (= (plng-gpu-ok) 0))
 
 ;;; ---- 4. Rule 3: Same answers (CPU vs GPU on a small grvcover batch) ----
 

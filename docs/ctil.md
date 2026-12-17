@@ -21,6 +21,7 @@
   * [Counted loops](#counted-loops)
   * [Independent loops](#independent-loops)
   * [Recognised loops](#recognised-loops)
+  * [GPU kernels](#gpu-kernels)
   * [Text](#text)
   * [The C prefix](#the-c-prefix)
   * [Resolutes](#resolutes)
@@ -346,7 +347,8 @@ typed arrays, whose capacities the engine's file gives.
   `hlk-try-item`; the cover's candidates, `mtck-item`). ctil recognises such a
   loop from its accesses ([Recognised loops](#recognised-loops)) and plans it
   as an independent loop: STOKE's chains and the bank's items are proved, the
-  cover's batch (its windows loaded from the batch) is not yet.
+  cover's batch (its windows loaded from the batch) is not yet. STOKE's chains
+  and the hole lookup's fits lower to GPU kernels ([GPU kernels](#gpu-kernels)).
 
 ctil is built in three stages (`tools/ctil/CMakeLists.txt`), as a compiler
 that compiles itself: `ctil1` has no engine and lowers them into `ctil2`;
@@ -769,6 +771,42 @@ dependent.
 Tests: `lower_recog` (the sums as the ordinary loops'), `lower_recog_c` (the plans, the count's guard
 and each answer of `--indep-debug`).
 
+### GPU kernels
+
+With a GPU's prices (`ctil --gpu-plan` calibrates the building machine's GPU; `PLNG-GPU-CAL` gives them from
+Lisp), plancore may plan an independent loop on the GPU (`+PLNK-GPU+`). The body becomes a compute kernel,
+one invocation an iteration, which grvkern (`tools/ctil/src/grvkern.lisp`) compiles to SPIR-V; the loop becomes
+a `CTIL_GPU_FOR_KERNEL`, which the dispatcher (`tools/btil/src/gpudisp.c`) runs on the GPU or, when its own price
+says so, runs the workers' function on the CPU. The kernel lowering (`tools/btil/src/kern.inc`) walks the body
+into grvkern's graph:
+
+* A call of a function of the program is inlined, with the types of the specialisation the C lowering made
+  for such arguments; a form the C lowered rewritten (a recognised loop) is walked as the C lowered it. A
+  function that calls itself, a host function, a closure and `&optional`, `&key` or `&rest` parameters are
+  refused.
+* `DOTIMES`, `LOOP` and `DO` become θ regions of the variables the body assigns, `IF` (and the macros that
+  expand to it) γ regions. A `RETURN-FROM`, or a `GO` to a loop's end, sets a flag: the forms after one that
+  may leave run under a γ of the flags, and a θ stops on them.
+* An array is a buffer: a global's, a slot of the struct a global holds (an engine's store), or a variable
+  around the loop. A value the body only reads (a variable around the loop, a global, a store's counter) is a
+  parameter word.
+* Every value is the C's: an integer exact in 32 or 64 bits, or, under a modulus its consumer takes (`LOGAND`
+  of a constant, `LDB`, `THE`, `WRAP`), its low bits. A sum or a difference of 65 bits traps where it passes
+  64; another value that may need more than 64 bits where it is needed exactly is refused.
+* Where the C checks (an index against its array, a narrowing into a variable, a parameter or an element, a
+  divisor of 0), the kernel checks too. An iteration that fails a check sets bit 31 of the dispatch's counter
+  word; the dispatcher then drops the GPU's results and runs the loop on the CPU, which traps where the C does
+  (`trap_fallbacks` of its statistics). The GPU's results are the CPU's, or the CPU's trap.
+
+The walk runs once to learn the kernel's buffers and parameters and whether grvkern takes the body, for
+plancore to price (`+PLNK-FLAG-KERNEL+`, or `+PLNK-FLAG-NO-KERNEL+` and why: `ctil: GPU refused: ...`), and
+again to make the kernel of a loop planned on the GPU. A kernel's calls count in its price as the C's facts
+count them. `ctil --independent gpu` plans on the GPU every loop the price alone keeps off it, to test the
+kernels; `ctil_gpu_force_gpu` (gpudisp.h) runs them there whatever the dispatcher's price.
+
+Tests: `isel_gpudispatch`, `isel_gpudispatch_gpu`, `isel_gpukern` (STOKE's chains and the hole lookup's fits,
+and a body of calls and loops of the test's own, each on the CPU and on the GPU, compared bit for bit; an
+iteration that traps).
 ### Text
 
 ```lisp

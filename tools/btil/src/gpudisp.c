@@ -2189,6 +2189,7 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 
 static struct ctil_gpu_stats g_gpu_stats;
 static int g_gpu_force_fail = 0;
+static int g_gpu_force_gpu = 0;
 static int g_gpu_fallback_logged = 0;
 
 #define CTIL_GPU_BACKENDS_MAX 16
@@ -2346,7 +2347,7 @@ static void pack_kernel_args(uint32_t *dst, const void *ctx, const struct ctil_g
 	const uint8_t *base = (const uint8_t *)ctx;
 	for (i = 0; i < kd->nscalars; i++) {
 		const struct ctil_gpu_scalar_desc *sc = &kd->scalars[i];
-		const uint8_t *p = base ? base + sc->ctx_off : NULL;
+		const uint8_t *p = sc->addr ? (const uint8_t *)sc->addr : base ? base + sc->ctx_off : NULL;
 		if (!p) {
 			dst[pos++] = 0;
 			if (sc->size_bytes == 8)
@@ -2404,6 +2405,13 @@ void ctil_gpu_force_fail(int fail)
 	gpu_unlock();
 }
 
+void ctil_gpu_force_gpu(int on)
+{
+	gpu_lock();
+	g_gpu_force_gpu = on;
+	gpu_unlock();
+}
+
 void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
                   const struct ctil_gpu_kernel_desc *kdesc,
                   uint64_t gl, uint64_t gp, uint64_t cp)
@@ -2418,7 +2426,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	uint64_t up_bytes = 0, rb_bytes = 0, mbps = 0, xfer_fs = 0;
 	uint64_t ops, gpu_launch, gpu_per, cpu_per;
 	uint64_t launch_arr[2], per_arr[2], split_out[2];
-	int force_fail;
+	int force_fail, force_gpu, trapped = 0;
 
 	(void)gl;
 	if (n == 0)
@@ -2426,6 +2434,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 
 	gpu_lock();
 	force_fail = g_gpu_force_fail;
+	force_gpu = g_gpu_force_gpu;
 	gpu_unlock();
 
 	if (!kdesc || kdesc->nblobs == 0 || !kdesc->blobs) {
@@ -2534,8 +2543,8 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	per_arr[1] = cpu_per;
 	split_out[0] = 0;
 	split_out[1] = 0;
-	if (!ctil_gpu_split((uint64_t)n, (uint64_t)wg_size, 2u, launch_arr, per_arr, split_out, NULL) ||
-	    split_out[0] == 0) {
+	if (!force_gpu && (!ctil_gpu_split((uint64_t)n, (uint64_t)wg_size, 2u, launch_arr, per_arr, split_out, NULL) ||
+			   split_out[0] == 0)) {
 		free(buf_byte_offs);
 		free(buf_off_words);
 		free(buf_wcnts);
@@ -2652,9 +2661,12 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		if (ok && ops->readback && !ops->readback(handle, &req))
 			ok = 0;
 		if (ok && kdesc->has_exec_counter) {
+			/* the work groups that ran, and bit 31: an iteration failed a check its C makes (kern.inc) */
 			uint32_t cnt = ops->counter ? ops->counter(handle, &req) : buf_words[0];
 			req.exec_counter_out = cnt;
-			if (cnt != groups_x)
+			if (cnt & UINT32_C(0x80000000))
+				trapped = 1, ok = 0;
+			else if (cnt != groups_x)
 				ok = 0;
 		}
 		if (ok && force_fail == 2)
@@ -2666,8 +2678,14 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 			free(buf_byte_offs);
 			free(buf_off_words);
 			free(buf_wcnts);
-			gpu_log_fallback_once(force_fail == 2 ? "forced mid-batch launch failure"
-			                                      : "GPU backend dispatch failed");
+			if (trapped) {
+				/* the CPU runs it again, and traps where the C does */
+				gpu_lock();
+				g_gpu_stats.trap_fallbacks++;
+				gpu_unlock();
+			} else
+				gpu_log_fallback_once(force_fail == 2 ? "forced mid-batch launch failure"
+				                                      : "GPU backend dispatch failed");
 			ctil_engine_par_for(fn, ctx, n);
 			return;
 		}

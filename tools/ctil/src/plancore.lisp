@@ -42,7 +42,8 @@
 ;;;; For the GPU (Phase 1.5 PR 3): a plan +PLNK-GPU+ priced from calibrated CPU/GPU probe costs
 ;;;; (ctil_cpu_probe / ctil_gpu_probe), launch latency, and transfer bandwidth over loop memory
 ;;;; bytes, taking its place in PLNK-DECIDE beside the workers. Uncalibrated (gpu-ok = 0) defaults
-;;;; strictly to CPU with zero behavior change.
+;;;; strictly to CPU with zero behavior change. The body is the kernel lower.c's kernel lowering
+;;;; (tools/btil/src/kern.inc) makes, its calls inlined: the facts priced are the calls' too.
 
 (in-package :isel)
 
@@ -81,26 +82,28 @@
 (defconstant +plnk-gpu-ok+ 0 "eligible for GPU dispatch")
 (defconstant +plnk-gpu-uncal+ 1 "uncalibrated: no GPU/CPU probe prices")
 (defconstant +plnk-gpu-nest+ 2 "nested inside an enclosing independent loop")
-(defconstant +plnk-gpu-not-leaf+ 3 "non-leaf body (inner loop or non-inline call)")
-(defconstant +plnk-gpu-call+ 4 "calls a Lisp function")
+(defconstant +plnk-gpu-not-leaf+ 3 "non-leaf body (inner loop or call) that no kernel lowering took")
+(defconstant +plnk-gpu-call+ 4 "calls a Lisp function that no kernel lowering inlined")
 (defconstant +plnk-gpu-host+ 5 "calls a host function")
 (defconstant +plnk-gpu-wide+ 6 "integer wider than 64 bits")
 (defconstant +plnk-gpu-f64+ 7 "uses 64-bit float (f64)")
 (defconstant +plnk-gpu-struct+ 8 "uses struct/string/aggregate capture")
 (defconstant +plnk-gpu-global+ 9 "writes global scalar state")
-(defconstant +plnk-gpu-trap+ 10 "contains unproven runtime trap")
-(defconstant +plnk-gpu-indirect+ 11 "uses indirect array/pointer access")
-(defconstant +plnk-gpu-no-int64+ 12 "uses 64-bit integer without device Int64 support")
+(defconstant +plnk-gpu-indirect+ 10 "uses indirect array/pointer access")
+(defconstant +plnk-gpu-no-int64+ 11 "uses 64-bit integer without device Int64 support")
+(defconstant +plnk-gpu-kernel+ 12 "the kernel lowering refused the body (lower.c says why)")
 (defconstant +plnk-gpu-price+ 13 "CPU is cheaper than GPU at loop count/type")
 
-;; Loop GPU-eligibility flags bitmask (PLNG-GPU-FLAGS)
+;; Loop GPU-eligibility flags bitmask (PLNG-GPU-FLAGS), from the kernel lowering (tools/btil/src/kern.inc)
 (defconstant +plnk-flag-f64+ 1)
 (defconstant +plnk-flag-struct+ 2)
 (defconstant +plnk-flag-global+ 4)
-(defconstant +plnk-flag-trap+ 8)
+(defconstant +plnk-flag-no-kernel+ 8 "the kernel lowering refused the body")
 (defconstant +plnk-flag-indirect+ 16)
 (defconstant +plnk-flag-int64+ 32)
-(defconstant +plnk-flag-theta-ok+ 64)
+(defconstant +plnk-flag-kernel+ 64
+  "the kernel lowering took the body: its calls inlined, its inner loops thetas, the checks of its C (an index,
+   a narrowing, a divisor) in the kernel, an iteration that fails one run again on the CPU")
 
 (defconstant +plnk-trip+ 16
   "the iterations of an inner loop whose count is not a constant: no fact says it (a guess; a later
@@ -288,15 +291,19 @@
               +plnk-gpu-uncal+)
              ((/= (plnkg nest) 0) +plnk-gpu-nest+)
              ((> (plnk-class-count +plnk-host+) 0) +plnk-gpu-host+)
-             ((> (plnk-class-count +plnk-call+) 0) +plnk-gpu-call+)
-             ((and (/= (plnkg leaf) 1) (= (logand flags +plnk-flag-theta-ok+) 0))
-              +plnk-gpu-not-leaf+)
-             ((> (plnk-class-count +plnk-wide+) 0) +plnk-gpu-wide+)
+             ((/= (logand flags +plnk-flag-global+) 0) +plnk-gpu-global+)
              ((/= (logand flags +plnk-flag-f64+) 0) +plnk-gpu-f64+)
              ((/= (logand flags +plnk-flag-struct+) 0) +plnk-gpu-struct+)
-             ((/= (logand flags +plnk-flag-global+) 0) +plnk-gpu-global+)
-             ((/= (logand flags +plnk-flag-trap+) 0) +plnk-gpu-trap+)
              ((/= (logand flags +plnk-flag-indirect+) 0) +plnk-gpu-indirect+)
+             ((/= (logand flags +plnk-flag-no-kernel+) 0) +plnk-gpu-kernel+)
+             ;; a kernel the lowering took has its calls inlined and its inner loops as thetas
+             ((and (> (plnk-class-count +plnk-call+) 0) (= (logand flags +plnk-flag-kernel+) 0))
+              +plnk-gpu-call+)
+             ((and (/= (plnkg leaf) 1) (= (logand flags +plnk-flag-kernel+) 0))
+              +plnk-gpu-not-leaf+)
+             ;; a kernel computes in 64 bits, and traps (to the CPU) where a value would pass them
+             ((and (> (plnk-class-count +plnk-wide+) 0) (= (logand flags +plnk-flag-kernel+) 0))
+              +plnk-gpu-wide+)
              ((and (/= (logand flags +plnk-flag-int64+) 0) (= (plnkg gpu-int64-ok) 0))
               +plnk-gpu-no-int64+)
              (t +plnk-gpu-ok+))))
@@ -454,6 +461,10 @@
             (plnkg gpu-op-fs) 0
             (plnkg gpu-copy-mbps) 0
             (plnkg cpu-op-fs) 0))
+  (plnkg gpu-ok))
+
+(plan-entry plng-gpu-ok "gpu_ok" ()
+  "1 when PLNG-GPU-CAL gave the GPU's prices: a loop may be planned +PLNK-GPU+, its kernel worth lowering"
   (plnkg gpu-ok))
 
 (plan-entry plng-gpu-caps "gpu_caps" (int64-ok)
