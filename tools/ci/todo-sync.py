@@ -3,7 +3,7 @@
 """todo-sync.py: bidirectional sync and audit between docs/todo/ and GitHub or Forgejo issues.
 
     tools/ci/todo-sync.py [--root DIR] [--repo OWNER/NAME]
-                          [--forge auto|github|forgejo] [--forge-url URL]
+                          [--forge auto|github|forgejo] [--forge-url URL] [--token-file FILE]
                           [--issues-json FILE | --links-only]
                           [--check-links] [--report] [--strict | --strict-links]
                           [--allow-unlinked]
@@ -12,7 +12,9 @@
                           [--ensure-pr --pr-head BRANCH --pr-base BRANCH --pr-title TITLE]
 
 Supports both GitHub (gh CLI or REST API) and Forgejo/Gitea (e.g. https://git.scarletnx.dev,
-via /api/v1/repos/{owner}/{repo}/issues using stdlib urllib.request only).
+via /api/v1/repos/{owner}/{repo}/issues using stdlib urllib.request only). The forge is --forge-url's,
+else the git origin remote's host; the REST token is --token-file's first line ('-': standard input),
+else none (the forge's anonymous limits).
 
 Modes:
 - Default check: reports closed issues still referenced in active docs/todo/<area>.md and open
@@ -266,17 +268,9 @@ def extract_file_refs(root, text, max_refs=4):
 
 # ---- Forge resolution and API client (GitHub + Forgejo) ----
 def detect_forge_url(root, explicit_url=None):
-    """Determine forge base URL from CLI flag, env vars, or git origin remote."""
+    """Determine forge base URL from the --forge-url flag or the git origin remote."""
     if explicit_url:
         return explicit_url.rstrip('/')
-    for val in (
-        os.environ.get('FORGE_URL', ''),
-        os.environ.get('GITHUB_SERVER_URL', ''),
-        os.environ.get('GITEA_SERVER_URL', ''),
-        os.environ.get('FORGEJO_SERVER_URL', ''),
-    ):
-        if val.strip():
-            return val.strip().rstrip('/')
     try:
         r = subprocess.run(
             ['git', '-C', str(root), 'remote', 'get-url', 'origin'],
@@ -308,17 +302,24 @@ def resolve_forge(forge_arg, forge_url):
     return 'forgejo'
 
 
-def forge_token(forge):
-    """Read auth token from standard environment variables."""
-    gh, github = os.environ.get('GH_TOKEN', ''), os.environ.get('GITHUB_TOKEN', '')
-    if forge == 'github':
-        values = (gh, github)
+FORGE_TOKEN = ''  # --token-file's token; '' for none
+
+
+def forge_token():
+    """The REST token --token-file gave ('' for none: the forge's anonymous limits)."""
+    return FORGE_TOKEN
+
+
+def read_token_file(path):
+    """The first line of PATH ('-': standard input), stripped; raises ValueError naming PATH when it has none."""
+    if path == '-':
+        line = sys.stdin.readline()
     else:
-        values = (os.environ.get('FORGEJO_TOKEN', ''), os.environ.get('GITEA_TOKEN', ''), github, gh)
-    for v in values:
-        if v.strip():
-            return v.strip()
-    return ''
+        with open(path, encoding='utf-8') as f:
+            line = f.readline()
+    if not line.strip():
+        raise ValueError(f'--token-file {path} has no token on its first line')
+    return line.strip()
 
 
 def api_request(url, method='GET', token='', payload=None, forge='forgejo'):
@@ -406,7 +407,7 @@ def load_issues(repo, issues_json, limit, forge='github', forge_url=DEFAULT_FORG
             raise RuntimeError(f'gh returned invalid JSON: {exc}') from exc
     elif forge == 'github':
         base = (api_url or 'https://api.github.com').rstrip('/')
-        tok = forge_token('github')
+        tok = forge_token()
         raw_list = []
         page = 1
         per_page = min(100, max(1, limit))
@@ -421,7 +422,7 @@ def load_issues(repo, issues_json, limit, forge='github', forge_url=DEFAULT_FORG
             page += 1
     else:
         base = (api_url or f'{forge_url}/api/v1').rstrip('/')
-        tok = forge_token('forgejo')
+        tok = forge_token()
         raw_list = []
         page = 1
         per_page = min(50, max(1, limit))
@@ -468,7 +469,7 @@ def create_forge_issue(repo, title, body, forge='github', forge_url=DEFAULT_FORG
         }
     if forge == 'github':
         base = (api_url or 'https://api.github.com').rstrip('/')
-        tok = forge_token('github')
+        tok = forge_token()
         created = api_request(
             f'{base}/repos/{repo}/issues',
             method='POST',
@@ -479,7 +480,7 @@ def create_forge_issue(repo, title, body, forge='github', forge_url=DEFAULT_FORG
         return normalize_issue(created, repo, forge_url)
 
     base = (api_url or f'{forge_url}/api/v1').rstrip('/')
-    tok = forge_token('forgejo')
+    tok = forge_token()
     created = api_request(
         f'{base}/repos/{repo}/issues',
         method='POST',
@@ -525,7 +526,7 @@ def ensure_forge_pr(repo, head, base_branch, title, body, forge='github', forge_
 
     if forge == 'github':
         base = (api_url or 'https://api.github.com').rstrip('/')
-        tok = forge_token('github')
+        tok = forge_token()
         q = urllib.parse.urlencode({'state': 'open', 'head': f'{owner}:{head}', 'base': base_branch})
         prs = api_request(f'{base}/repos/{repo}/pulls?{q}', token=tok, forge='github')
         if isinstance(prs, list) and prs:
@@ -548,7 +549,7 @@ def ensure_forge_pr(repo, head, base_branch, title, body, forge='github', forge_
         return str(cr.get('html_url') or f'{forge_url}/{repo}/pull/{cr["number"]}')
 
     base = (api_url or f'{forge_url}/api/v1').rstrip('/')
-    tok = forge_token('forgejo')
+    tok = forge_token()
     prs = api_request(f'{base}/repos/{repo}/pulls?state=open&limit=50', token=tok, forge='forgejo')
     if isinstance(prs, list):
         for pr in prs:
@@ -1064,7 +1065,8 @@ def main(argv=None):
     ap.add_argument('--root', type=Path, default=ROOT, help="checkout root (default: this script's repo)")
     ap.add_argument('--repo', default=DEFAULT_REPO, help=f'repository owner/name (default: {DEFAULT_REPO})')
     ap.add_argument('--forge', choices=('auto', 'github', 'forgejo'), default='auto', help='issue forge (default: auto)')
-    ap.add_argument('--forge-url', help='forge base URL (e.g. https://git.scarletnx.dev)')
+    ap.add_argument('--forge-url', help='forge base URL (e.g. https://git.scarletnx.dev; default: the git origin remote\'s)')
+    ap.add_argument('--token-file', help="the REST token: FILE's first line, '-' for standard input (default: none)")
     ap.add_argument('--api-url', help='explicit REST API base URL override (primarily for tests)')
     ap.add_argument('--issues-json', type=Path, help='read issues from a JSON snapshot instead of calling the forge')
     ap.add_argument('--limit', type=int, default=DEFAULT_LIMIT, help=f'issue fetch limit (default: {DEFAULT_LIMIT})')
@@ -1098,6 +1100,12 @@ def main(argv=None):
     if args.generate and args.sync:
         ap.error('--generate and --sync are mutually exclusive')
 
+    global FORGE_TOKEN
+    if args.token_file:
+        try:
+            FORGE_TOKEN = read_token_file(args.token_file)
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
     root = args.root.resolve()
     forge_url = detect_forge_url(root, args.forge_url)
     forge = resolve_forge(args.forge, forge_url)

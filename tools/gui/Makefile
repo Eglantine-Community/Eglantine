@@ -182,7 +182,7 @@ check: xmbtools wavetest pathtest
 	sh tests/mopts.sh ./xmbtools 2>&1 | diff - tests/mopts.txt && echo 'machine options: read from the description as wanted'
 	sh tests/accuracy.sh ./xmbtools 2>&1 | diff - tests/accuracy.txt && echo 'accuracy presets: mode and relaxation CMake options match'
 	sh tests/sync.sh ./xmbtools && echo 'sync: libgit2 local bare repo clone/pull/dirty/offline tests passed'
-	@out=$$(CC=false ./xmbtools --build a2600 --configure-only --out $${TMPDIR:-/tmp}/gui-check-cc 2>&1) && exit 1; \
+	@out=$$(./xmbtools --build a2600 --configure-only -D CMAKE_C_COMPILER=false --out $${TMPDIR:-/tmp}/gui-check-cc 2>&1) && exit 1; \
 		case $$out in *'cannot make a program of'*'CMakeFiles/cctest.c: exit status 1'*) ;; \
 		*) printf '%s\n' "$$out"; exit 1 ;; esac; \
 		echo 'cc: a compiler that makes no program stops the build before the CMake files'

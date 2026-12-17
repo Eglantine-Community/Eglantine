@@ -74,9 +74,8 @@ if(SHOT_AFTER)
     file(REMOVE ${OUT}/${NAME}.run/shot.png)
     list(APPEND run_args --shot-after ${SHOT_AFTER} --shot ${OUT}/${NAME}.run/shot.png)
 endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env XSPE_86BOX=${BOX} XSPE_86BOX_ROMS=${ROMS} FREEDOS_ZIP=${FREEDOS}
-        XSPE_DOS_CACHE=${CACHE}
-        ${PYTHON} ${DOS86} --out ${OUT}/${NAME}.run --loader ${LOADER} --prog ${OUT}/${NAME}.elf
+execute_process(COMMAND ${PYTHON} ${DOS86} --box ${BOX} --roms ${ROMS} --freedos-zip ${FREEDOS} --cache ${CACHE}
+        --out ${OUT}/${NAME}.run --loader ${LOADER} --prog ${OUT}/${NAME}.elf
         --timeout ${TIMEOUT} ${run_args} -- ${ARGS}
     OUTPUT_VARIABLE run_out ERROR_VARIABLE run_err RESULT_VARIABLE rc)
 if(NOT EXISTS ${OUT}/${NAME}.run/con.txt)

@@ -196,7 +196,9 @@ static uint64_t main_dev;
 static uint32_t tr_xr24, tr_flags, has_xr24, scanout_xr24;
 /* the main device's render node, for the syncobj timeline; a binary syncobj to import a sync file into */
 static int rfd = -1;
+#if WL_SYNCOBJ
 static uint32_t tmp_sync;
+#endif
 /* the release's eventfd (the kernel has DRM_IOCTL_SYNCOBJ_EVENTFD: ev_ok), and the epoll fd of it and the connection
    that the frame loop waits on (-1 none) */
 static int ev_fd = -1, ep_fd = -1, ev_ok;
@@ -407,6 +409,7 @@ static int on_params(uint32_t id, uint32_t op, const uint32_t *p, uint32_t words
 #ifdef CTIL_WINDOW_WAYLAND_LEASE
 /* wayland_lease (winlease.c): the `display' way, a connector leased */
 #define WL_LEASE 1
+#include "../common/setting.h" /* --wl-lease: the platform's store */
 #include "wllease.c"
 #else
 #define WL_LEASE 0
@@ -672,7 +675,7 @@ static int way_holds(int choice, uint32_t alt)
 		       (WL_EVENTFD && ev_ok && way_latch == HC_WAYLAND_RAW_LATCH_SYNCOBJ);
 #if WL_LEASE
 	case 7:
-		/* wayland_lease's: a connector offered for lease (KIT_WL_LEASE's, where it names one) */
+		/* wayland_lease's: a connector offered for lease (--wl-lease's, where it names one) */
 		return alt != HC_WAYLAND_LEASE_DISPLAY_LEASE || wle_offered(0) >= 0;
 #endif
 	default:
@@ -824,9 +827,9 @@ static void disconnect(void)
 		ioctl(rfd, DRM_IOCTL_SYNCOBJ_DESTROY, &d);
 		close(rfd);
 	}
+	tmp_sync = 0;
 #endif
 	rfd = -1;
-	tmp_sync = 0;
 	if (ep_fd >= 0)
 		close(ep_fd);
 	if (ev_fd >= 0)

@@ -452,8 +452,8 @@ or other output):
    (`tools/xcc/libc`: `start.c`, `stdio.c`, `scanf.c`, `sys.c`, `malloc.c`,
    `string.c`, `ctype.c`, `stdlib.c`, `strtod.c`, `math.c`; none with
    `-nostdlib`) are lowered as one program. The library's directory is
-   `XCC_LIBC_DIR`, which `tools/xcc/CMakeLists.txt` defines, or the
-   environment's.
+   `--libc-dir DIR`'s, else `XCC_LIBC_DIR`, which `tools/xcc/CMakeLists.txt`
+   defines.
    An archive (`LIB.a`, or `libNAME.a` of `-lNAME` in the first `-L`
    directory that has it) is a set of xcc's objects, in ar's format
    ([FBSD-AR5], `ar.c`): the link takes each member that defines a name that
@@ -471,13 +471,13 @@ or other output):
    system only through the bitcode's `sys` (`src/isa/cbc/sys.lisp`), which
    the library's `sys.c` makes. `--native` is refused at the link.
 3. xcc runs `cbcaot --march=NAME --features=LIST --mtune=CORE --exec OUT
-   OUT.img` (L1; the CPU: "The CPU of the link"): the cbcaot of the
-   environment's `XCC_CBCAOT`, else of `XCC_CBCAOT` as xcc was built with
-   it (`tools/xcc/CMakeLists.txt`: the build's cbcaot, where it is built).
+   OUT.img` (L1; the CPU: "The CPU of the link"): the cbcaot `--cbcaot PATH`
+   names, else `XCC_CBCAOT` as xcc was built with it
+   (`tools/xcc/CMakeLists.txt`: the build's cbcaot, where it is built).
    When cbcaot ends with 0 the image is removed and OUT is made executable;
    else the image stays and xcc says with what cbcaot ended. For
    `aarch64-aapcs` it runs `cbcaot_a64 --exec OUT OUT.img` the same way
-   (`XCC_CBCAOT_A64`, "AArch64"), with no x86 CPU. The link is refused for
+   (`--cbcaot-a64 PATH`, else `XCC_CBCAOT_A64`, "AArch64"), with no x86 CPU. The link is refused for
    another target: cbcaot writes executables for x86-64 and AArch64 only
    (N2).
 4. When `-g` is on the link's line or in an object's head, the link says
@@ -783,7 +783,7 @@ The aim: a dist (`tools/dist/dist.sh`) makes a kit where no `cc`, `gcc` or
 - `dist.sh` puts, for `linux-x86_64`, `cbcaot`, its runtime `cbcaot_exe`
   and the library (`libc/`) beside xcc. cbcaot is built for x86-64-v3: its
   x86 pair needs the VEX forms. An xcc with no `XCC_LIBC_DIR` and no
-  `XCC_CBCAOT` built in, and none in the environment, takes `libc/` (else
+  `XCC_CBCAOT` built in, and none given (`--libc-dir`, `--cbcaot`), takes `libc/` (else
   `src/tools/xcc/libc/`) and `cbcaot` beside itself (its own folder from
   `/proc/self/exe` on Linux, else `argv[0]` and the `PATH`), and gives
   cbcaot `--runtime` with the `cbcaot_exe` beside it.

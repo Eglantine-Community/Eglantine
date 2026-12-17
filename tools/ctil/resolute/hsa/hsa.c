@@ -25,6 +25,7 @@
 
 #include "ctilrt.h"
 #include "hsa.h"
+#include "setting.h" /* --hsa-runtime: the platform's store */
 
 #define KERNELS 256
 #define BUFFERS 1024
@@ -238,7 +239,7 @@ static int32_t open_fails(void)
 
 int32_t CTIL_N(host_hsa_open)(void)
 {
-	const char *runtime = getenv(CTIL_ENV("HSA_RUNTIME"));
+	const char *runtime = CTIL_N(setting)("HSA_RUNTIME");
 	hsa_status_t s;
 	char name[64] = {0};
 	if (g_hsa.up)

@@ -23,7 +23,7 @@ function(head file)
     endforeach()
 endfunction()
 
-execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} -Wall -Wextra -O2 ${t}/hello.c -o ${OUT}/hello
+execute_process(COMMAND ${XCC} --cbcaot ${STUB} -Wall -Wextra -O2 ${t}/hello.c -o ${OUT}/hello
     ERROR_VARIABLE e RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0 OR NOT EXISTS ${OUT}/hello OR EXISTS ${OUT}/hello.img)
     string(APPEND bad "the link of hello.c gave ${rc}:\n${e}\n")
@@ -40,7 +40,7 @@ endif()
 
 # the object of -c links to the same bytes as the file
 execute_process(COMMAND ${XCC} -c ${t}/hello.c -o ${OUT}/hello.o RESULT_VARIABLE r1)
-execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} ${OUT}/hello.o -o ${OUT}/hello2
+execute_process(COMMAND ${XCC} --cbcaot ${STUB} ${OUT}/hello.o -o ${OUT}/hello2
     ERROR_VARIABLE e RESULT_VARIABLE r2)
 execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${OUT}/hello ${OUT}/hello2 RESULT_VARIABLE same)
 if(NOT r1 EQUAL 0 OR NOT r2 EQUAL 0 OR NOT same EQUAL 0)
@@ -61,9 +61,9 @@ if(AR)
     file(COPY_FILE ${OUT}/ar_lib.o ${OUT}/ar_lib_with_a_long_name.o)
     execute_process(COMMAND ${AR} rc ${OUT}/libxccar.a ${OUT}/ar_none.o ${OUT}/ar_lib_with_a_long_name.o
         RESULT_VARIABLE rc)
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} -g ${OUT}/ar_main.o -L${OUT} -lxccar -lm
+    execute_process(COMMAND ${XCC} --cbcaot ${STUB} -g ${OUT}/ar_main.o -L${OUT} -lxccar -lm
         -pthread -o ${OUT}/ar1 ERROR_VARIABLE e1 RESULT_VARIABLE r1)
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} ${OUT}/ar_main.o ${OUT}/libxccar.a
+    execute_process(COMMAND ${XCC} --cbcaot ${STUB} ${OUT}/ar_main.o ${OUT}/libxccar.a
         -o ${OUT}/ar2 ERROR_VARIABLE e2 RESULT_VARIABLE r2)
     execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${OUT}/ar1 ${OUT}/ar2 RESULT_VARIABLE same)
     if(NOT rc EQUAL 0 OR NOT r1 EQUAL 0 OR NOT r2 EQUAL 0 OR NOT same EQUAL 0
@@ -75,7 +75,7 @@ if(AR)
             string(APPEND bad "the image of the link with libxccar.a names: ${names}\n")
         endif()
     endif()
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} ${OUT}/ar_main.o ${OUT}/ar_lib.o
+    execute_process(COMMAND ${XCC} --cbcaot ${STUB} ${OUT}/ar_main.o ${OUT}/ar_lib.o
         ${OUT}/ar_none.o -o ${OUT}/ar3 ERROR_VARIABLE e RESULT_VARIABLE rc)
     if(rc EQUAL 0 OR NOT e MATCHES "ar_nobody_defines")
         string(APPEND bad "the link of the same objects one by one gave ${rc}:\n${e}\n")
@@ -89,7 +89,7 @@ if(AR)
         string(REPLACE "|" ";" c "${c}")
         list(GET c -1 want)
         list(REMOVE_AT c -1)
-        execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} ${c} -o ${OUT}/no
+        execute_process(COMMAND ${XCC} --cbcaot ${STUB} ${c} -o ${OUT}/no
             ERROR_VARIABLE e RESULT_VARIABLE rc)
         string(FIND "${e}" "${want}" at)
         if(rc EQUAL 0 OR at EQUAL -1)
@@ -98,17 +98,18 @@ if(AR)
     endforeach()
 endif()
 
-# ENV|ARGS|WORDS: refused, by a message with WORDS
+# CBCAOT|ENV|ARGS|WORDS: refused, by a message with WORDS (ENV: the stub's own, or nothing)
 foreach(c
-        "XCC_CBCAOT=${OUT}/none|${t}/hello.c;-o;${OUT}/a|cannot start ${OUT}/none"
-        "XCC_CBCAOT=${STUB}|-nostdlib;${t}/hello.c;-o;${OUT}/b|the function malloc, which no file defines"
-        "XCC_CBCAOT=${STUB}|--native;${t}/hello.c;-o;${OUT}/c|the link takes xcc's own C library"
-        "CBCSTUB_FAIL=5|${t}/hello.c;-o;${OUT}/d|ended with 5: the image stays")
+        "${OUT}/none||${t}/hello.c;-o;${OUT}/a|cannot start ${OUT}/none"
+        "${STUB}||-nostdlib;${t}/hello.c;-o;${OUT}/b|the function malloc, which no file defines"
+        "${STUB}||--native;${t}/hello.c;-o;${OUT}/c|the link takes xcc's own C library"
+        "${STUB}|CBCSTUB_FAIL=5|${t}/hello.c;-o;${OUT}/d|ended with 5: the image stays")
     string(REPLACE "|" ";" c "${c}")
-    list(GET c 0 env)
+    list(GET c 0 cb)
+    list(GET c 1 env)
     list(GET c -1 want)
-    list(REMOVE_AT c 0 -1)
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${env} ${XCC} ${c} ERROR_VARIABLE e RESULT_VARIABLE rc)
+    list(REMOVE_AT c 0 1 -1)
+    execute_process(COMMAND ${CMAKE_COMMAND} -E env ${env} ${XCC} --cbcaot ${cb} ${c} ERROR_VARIABLE e RESULT_VARIABLE rc)
     string(FIND "${e}" "${want}" at)
     if(rc EQUAL 0 OR at EQUAL -1)
         string(APPEND bad "xcc ${c} (${env}) gave ${rc}, not '${want}':\n${e}\n")

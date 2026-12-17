@@ -17,7 +17,7 @@
  *                                 end) and from before the packet is written to the end of the wait; the
  *                                 last round's results must be the reference
  *
- * RUNTIME is libhsa-runtime64.so.1's path, given to the resolute as KIT_HSA_RUNTIME. Every kernel is
+ * RUNTIME is libhsa-runtime64.so.1's path, the resolute's HSA_RUNTIME (CTIL_N(setting), answered here). Every kernel is
  * "xspe_main" (its descriptor "xspe_main.kd"), one dimension, 64 invocations a workgroup, and takes three
  * pointers as its arguments: the storage buffer of 256 words an invocation (inputs in words 0-127, results
  * in words 128-255) and the two banks (NAME.u0, NAME.u1). Outside --bench all three are system memory the
@@ -30,7 +30,7 @@
  * COMPARE-MASK FFFFFFFF, as SM53's: tests/isel/sm53gpu.lisp); another ABS or mask is refused with its value.
  * Prints one line a case. Exit status: 0 when everything agrees or the runner prints "SKIP: why" (no runtime,
  * no /dev/kfd, no GPU agent), 1 on a difference, 2 when a case cannot run. */
-#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime */
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,6 +40,15 @@
 
 #include "ctilrt.h"
 #include "hsa.h"
+#include "setting.h"
+
+/* the settings a kit's platform keeps (common/setting.h), as hsa.c reads them: RUNTIME, the first argument */
+static const char *runtime;
+
+const char *CTIL_N(setting)(const char *name)
+{
+	return !strcmp(name, "HSA_RUNTIME") ? runtime : NULL;
+}
 
 #define WORDS 256 /* words an invocation has in the storage buffer */
 #define GROUP 64  /* invocations a workgroup */
@@ -320,10 +329,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: hsarun RUNTIME --isa | --smoke CO | DIR [EXT] | --bench DIR ROUNDS\n");
 		return 2;
 	}
-	if (setenv(CTIL_ENV("HSA_RUNTIME"), argv[1], 1) != 0) {
-		fprintf(stderr, "hsarun: setenv %s: %s\n", CTIL_ENV("HSA_RUNTIME"), strerror(errno));
-		return 2;
-	}
+	runtime = argv[1];
 	if (CTIL_N(host_hsa_open)() != 0) {
 		printf("SKIP: %s\n", CTIL_N(hsa_why)()[0] ? CTIL_N(hsa_why)() : "the HSA runtime did not open");
 		return 0;

@@ -23,7 +23,6 @@ static int32_t dos_sys(uint32_t n, uint32_t a0, uint32_t a1, uint32_t a2, uint32
 }
 
 static uint64_t dos_clock(void) { return clock_ticks; }
-static const char *dos_getenv(const char *name) { (void)name; return NULL; }
 
 static uint64_t usec_now(void)
 {
@@ -35,6 +34,14 @@ uint64_t CTIL_N(hid_clock_ns)(void)
 {
 	clock_ns_calls++;
 	return clock_hz ? usec_now() * 1000u : 0;
+}
+
+/* the settings a kit's platform keeps (common/setting.h), as hiddos.c reads them: none (the gameport's 2x2 form) */
+#include "setting.h"
+const char *CTIL_N(setting)(const char *name)
+{
+	(void)name;
+	return NULL;
 }
 
 #define CTIL_INPUT_EXTERN

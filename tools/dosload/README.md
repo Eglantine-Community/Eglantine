@@ -76,10 +76,10 @@ folder's `XSPENAME.LST` (below, "The guest's names"), and comes back
 under its real name (`app_home/output.txt` as itself). The copy back
 says, and does not stop at, an empty folder or a file mcopy refuses.
 dos86.py needs: the 86Box binary with [OPTN64]'s `dos/86box.patch`
-(`XSPE_86BOX`, default `~/86Box/build/src/86Box`), its ROM folder
-(`XSPE_86BOX_ROMS`, default `~/86Box-roms`), the FreeDOS 1.4 Lite USB zip
-(`FREEDOS_ZIP`, default `~/mb/FD14-LiteUSB.zip`). It makes the disks in
-`XSPE_DOS_CACHE` (default `~/.cache/xspe-dos`, not tmpfs): `boot.img`
+(`--box`, default `~/86Box/build/src/86Box`), its ROM folder
+(`--roms`, default `~/86Box-roms`), the FreeDOS 1.4 Lite USB zip
+(`--freedos-zip`, default `~/mb/FD14-LiteUSB.zip`). It makes the disks in
+`--cache` (default `~/.cache/xspe-dos`, not tmpfs): `boot.img`
 (FreeDOS, once) and `data.img` (FAT32, the `--data` files, under a lock).
 The console is `<out>/con.txt`. The interpreted N64 runs in 16 MiB. A recompiled one needs `--mem 65536`. The machine settings: `machine = alfredo`,
 `cpu_family = i486dx2`, `cpu_speed = 66666666`, `cpu_multi = 2`,

@@ -177,7 +177,7 @@ stdout, stderr, exit code and working folder; a program that is not there
 gives 127; `file(GLOB)` and `file(GLOB_RECURSE)` find files from a drive;
 `--machine-options` reads the fixture. Not tested: `xmb` on Windows,
 and a kit's build there. The build needs a C compiler that the Windows
-side can run (`cc` on the `PATH`, or `CC`), and the tree's CMake files and
+side can run (`cc` on the `PATH`, or `-D CMAKE_C_COMPILER=...`), and the tree's CMake files and
 ctil have not been run on Windows.
 
 ## The cross-bar GUI
@@ -530,7 +530,7 @@ them.
 The build's decisions stay in the build's own CMake files. The GUI runs those
 files and does not copy any of them.
 
-1. **The compiler.** `$CC`, or else `cc` from the `PATH`, or else xcc: the
+1. **The compiler.** `-D CMAKE_C_COMPILER=...`'s, or else `cc` from the `PATH`, or else xcc: the
    one beside this program (a dist's, `tools/dist/dist.sh`), then one on the
    `PATH`. Its `--version` gives the compiler ID (Clang, AppleClang, GNU or
    XCC, as `cmake/xccid.cmake` names it) and the version that the CMake files

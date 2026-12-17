@@ -20,6 +20,8 @@
 #include "vkdmabuf.c"
 
 uint64_t CTIL_N(host_real_usec)(void) { return 1; }
+/* the settings a kit's platform keeps (common/setting.h): none given here */
+const char *CTIL_N(setting)(const char *name) { (void)name; return NULL; }
 
 static void sleep_ms(int ms)
 {

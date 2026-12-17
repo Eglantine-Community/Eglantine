@@ -48,6 +48,8 @@
 
 /* the platform's clock (unix.c's): window.c's none back end reads it */
 uint64_t CTIL_N(host_real_usec)(void) { return 1; }
+/* the settings a kit's platform keeps (common/setting.h): none given here */
+const char *CTIL_N(setting)(const char *name) { (void)name; return NULL; }
 #if defined(CTIL_WINDOW_SDL)
 /* the input back end's (hidsdl.c): none here */
 union SDL_Event;

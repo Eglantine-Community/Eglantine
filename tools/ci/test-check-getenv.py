@@ -41,7 +41,8 @@ def case(name, files, want_rc, want_text=(), left=None):
         bad.append(f'{name}: exit {rc} (want {want_rc}), output:\n{out}')
 
 
-case('the platform\'s names', {'a.c': 'char *h = getenv("HOME"); char *x = getenv("XDG_CONFIG_HOME");\n',
+case('the platform\'s names', {'a.c': 'char *h = getenv("HOME"); char *x = getenv("XDG_CONFIG_HOME");\n'
+                               'char *a = getenv("XAUTHORITY"), *s = getenv("SSH_TTY"), *v = getenv("SDL_VIDEODRIVER");\n',
                                'b.cmake': 'set(d "$ENV{HOME}/.cache")\n'}, 0)
 case('a setting of our own in C', {'a.c': 'int f(void)\n{\n\treturn getenv("KIT_FOO") != 0;\n}\n'}, 1,
      ['a.c:3: getenv reads KIT_FOO'])

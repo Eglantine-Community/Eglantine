@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "screen.h"
+#include "../common/setting.h" /* --dump-frames: the platform's store */
 /* the kit's table: the window's `guest' choice (a display buffer of guest memory shown in place) */
 #ifdef CTIL_HOSTISA_TABLE
 #include CTIL_HOSTISA_TABLE
@@ -102,10 +103,10 @@ int32_t CTIL_N(host_scr_open)(uint32_t width, uint32_t height, uint32_t mode)
 			}
 		}
 		S.window = 1;
-		if (getenv(CTIL_ENV("PRESENT_DUMP")))
-			fprintf(stderr, "present: --dump-frames (" CTIL_ENV("PRESENT_DUMP") "=%s) writes the frames of a headless "
+		if (CTIL_N(setting)("PRESENT_DUMP"))
+			fprintf(stderr, "present: --dump-frames %s writes the frames of a headless "
 				"run, and this one shows them in a window: none is written (give --headless)\n",
-				getenv(CTIL_ENV("PRESENT_DUMP")));
+				CTIL_N(setting)("PRESENT_DUMP"));
 	}
 #else
 	(void)width;
@@ -413,7 +414,7 @@ int32_t CTIL_N(host_scr_show)(uint32_t width, uint32_t height)
 		}
 	}
 	{
-		const char *dir = getenv(CTIL_ENV("PRESENT_DUMP"));
+		const char *dir = CTIL_N(setting)("PRESENT_DUMP");
 		if (dir) {
 			char path[1024];
 			snprintf(path, sizeof path, "%s/frame-%05u.ppm", dir, S.frames);

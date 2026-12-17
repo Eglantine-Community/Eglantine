@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ci-sync: fast repository sync and consistency checks in one lightweight job (~15-20 s, no compiler/kit build).
-# Works identically on GitHub Actions and Forgejo Actions (git.scarletnx.dev): todo-sync.py auto-detects the
-# forge from GITHUB_SERVER_URL / FORGE_URL / git origin.
+# Works identically on GitHub Actions and Forgejo Actions (git.scarletnx.dev): the step gives todo-sync.py the
+# forge's URL (--forge-url) and its token on standard input (--token-file -).
 #
 # Runs:
 # - tools/ci unit tests (test-todo-sync.py, test-check-docs.py, test-check-sys.py, test-check-getenv.py, test-check-pr-contract.py, test-suite-set.py, test-affected-tests.py)
@@ -76,13 +76,11 @@ jobs:
 
       - name: Todo and issues drift report (hard-fail on broken links only)
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          FORGEJO_TOKEN: ${{ github.token }}
-          FORGE_URL: ${{ github.server_url }}
+          FORGE_TOKEN: ${{ github.token }}
         run: |
           set +e
-          python3 tools/ci/todo-sync.py --repo "${{ github.repository }}" --check-links --report --strict-links > todo-sync-report.md
+          printf '%s\n' "$FORGE_TOKEN" | python3 tools/ci/todo-sync.py --repo "${{ github.repository }}" \
+            --forge-url "${{ github.server_url }}" --token-file - --check-links --report --strict-links > todo-sync-report.md
           rc=$?
           set -e
           cat todo-sync-report.md

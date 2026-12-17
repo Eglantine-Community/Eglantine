@@ -352,3 +352,6 @@
 (define-host-setting "FB_DEV" "FILE"
   "the framebuffer (default /dev/graphics/fb0, else /dev/fb0)"
   :when :window-android-fbdev)
+(define-host-setting "X11_ERRORS" "1"
+  "say each error the X server sends, with its request and sequence (default: none said)"
+  :when :window-x11-raw)

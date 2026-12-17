@@ -138,7 +138,7 @@ The loader reads it into `*proc-sdk-version*`, `*proc-prio*`, `*proc-stack-size*
   - `/dev_hdd1` (the system cache, through `cellSysCacheMount`)
   - `/app_home` (the directory of the host on dev kits, many games try it)
   - `/dev_usb000`.
-- The cellFs of xspe keeps all paths below the root of the host (`$KIT_FS_ROOT`).
+- The cellFs of xspe keeps all paths below the root of the host (`--fs-root`).
 
 ## 7. Boot
 

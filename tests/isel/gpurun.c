@@ -59,6 +59,7 @@ static VkDevice dev;
 static VkQueue queue;
 static uint32_t family;
 static const char *dump_ext; /* gpurun DIR EXT: each case's result buffer to DIR/NAME.EXT */
+static const char *vk_device; /* gpurun --vk-device N ...: the Vulkan device by index (gpupick.h) */
 static int have_fma;          /* the device was made with VK_KHR_shader_fma and shaderFmaFloat32 */
 static int keeps_denorms;     /* the device's shaderDenormPreserveFloat32 (Vulkan 1.2) */
 
@@ -214,14 +215,14 @@ static int open_device(void)
 	if (vkEnumeratePhysicalDevices(inst, &n, pds) < 0 || n == 0)
 		return -1;
 	{
-		/* the presenter's choice (gpupick.h): KIT_VK_DEVICE, else the build's GPU, else the first discrete */
+		/* the presenter's choice (gpupick.h): --vk-device, else the build's GPU, else the first discrete */
 		VkGpuId ids[8];
 		VkGpuWant want;
 		VkPhysicalDeviceProperties pp;
 		int why, bad, pick, has_want = vkgpu_build_want(&want);
 		for (i = 0; i < n; i++)
 			vkgpu_id_of(pds[i], &ids[i]);
-		pick = vkgpu_choose(ids, n, getenv("KIT_VK_DEVICE"), has_want ? &want : NULL, &why, &bad);
+		pick = vkgpu_choose(ids, n, vk_device, has_want ? &want : NULL, &why, &bad);
 		if (pick < 0) {
 			fprintf(stderr, "gpurun: the build's Vulkan device, %s, is none of this system's %u\n", want.name,
 				(unsigned)n);
@@ -922,6 +923,13 @@ int main(int argc, char **argv)
 {
 	char path[1024], name[256];
 	const char *dir;
+	/* --vk-device N first: the device by index, as the presenter's option (gpupick.h) */
+	if (argc > 2 && strcmp(argv[1], "--vk-device") == 0) {
+		vk_device = argv[2];
+		argv[2] = argv[0];
+		argv += 2;
+		argc -= 2;
+	}
 	FILE *f;
 	unsigned inv, mask;
 	double a, r;

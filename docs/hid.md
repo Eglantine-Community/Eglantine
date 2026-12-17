@@ -398,17 +398,17 @@ buttons are read before the fire (86Box reads them as released while a
 one-shot runs [86BOX]); the axes are timed on the loader's clock (the
 TSC, or the PIT), the loop bounded by 3 ms; an axis still high then, or
 low at the first read, has no pot. A measure costs up to 1.2 ms, so the
-axes are timed at most every `KIT_JOY_MS` ms (default 8) while the
+axes are timed at most every `--joy-ms` ms (default 8) while the
 buttons are read at every poll. Calibration: the centre is averaged over
 four measures at start (the stick let go), the ends come from the pot's
 model (`hid-gameport-lo`, `-hi`: 24.2 and 1124.2 us about 574.2) and
-widen with what is seen; `KIT_JOY_CAL` gives all three. The conversion
+widen with what is seen; `--joy-cal` gives all three. The conversion
 is `hid-gameport-axis` (src/lib/hid.lisp) and the same C in hid.h;
 `lib_hidgame` and `lib_hidgame_c` print the same cases from each against
 one golden. The forms are a table (`joy_layouts`): `2x2`, two joysticks
 (A slot 0, B slot 1; button 1 south, 2 east), and `4axis`, one stick of
 four axes (B's axes the right stick) and four buttons (south, east, west,
-north), as the CH Flightstick and ThrustMaster FCS; `KIT_JOY` picks one.
+north), as the CH Flightstick and ThrustMaster FCS; `--joy` picks one.
 Not decoded yet: the CH Flightstick Pro's hat (button combinations) and
 the ThrustMaster's hat on axis 3 (read as the right stick's y).
 
@@ -421,7 +421,7 @@ ends, taken from the guest. This is computed from those timings, not
 measured: 86Box here has no host joystick behind its gameport, so its axes
 read as absent and `dos_hid` measures nothing. The i486 suffers most: the
 guest has no time to spare there, and with no TSC each step of the loop is
-a call to the loader's PIT clock. `KIT_JOY_MS` trades the axes' latency for
+a call to the loader's PIT clock. `--joy-ms` trades the axes' latency for
 that time. **The remedy, not done yet:** time the axes from an interrupt
 instead. The loader's IRQ 0 stub would fire the one-shots and read 201h
 at a raised PIT rate (or note the PIT count at each bit's fall), so that

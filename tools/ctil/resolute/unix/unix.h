@@ -74,10 +74,10 @@ int32_t CTIL_N(host_swkbd_text)(uint32_t ea, uint32_t max);
 
 /* the host interfaces of src/sys/ps3/lv2 (hosts.lisp, fsdir.lisp,
  * audio.lisp), the PS3's HLE firmware: the log, the console, clocks, pads,
- * the guest file system below a sandbox root ($KIT_FS_ROOT, default
- * ./kit-fs; /dev_bdvd from $KIT_BDVD and /app_home from $KIT_APP_HOME when
- * set, /dev_flash from $KIT_FLASH, else FS-ROOT/dev_flash) and the audio sink ($KIT_AUDIO_OUT: raw 48 kHz stereo s16le, else the
- * samples are dropped). KIT_ is CTIL_ENV_PREFIX. */
+ * the guest file system below a sandbox root (--fs-root, default
+ * ./kit-fs; /dev_bdvd from --bdvd and /app_home from --app-home when
+ * given, /dev_flash from --flash, else FS-ROOT/dev_flash) and the audio sink (--audio-out: raw 48 kHz stereo s16le, else the
+ * samples are dropped). The options are the platform's store (setting.h). */
 void CTIL_N(host_hle_log)(uint32_t what, const char *module, const char *name, uint32_t id);
 uint32_t CTIL_N(host_tty_write)(uint32_t ch, uint32_t ea, uint32_t len);
 uint64_t CTIL_N(host_time_usec)(uint32_t clock);

@@ -41,6 +41,7 @@
 
 #include "xraw.c"
 #include "window.h"
+#include "../common/setting.h" /* --x11-errors: the platform's store */
 
 #ifdef CTIL_XRAW_INPUT
 /* the input back end's (hidxraw.c): a device event, window W's (-1: the root's, XI2's raw events), noted at NS;
@@ -458,7 +459,7 @@ static void xr_on_error(uint32_t seq, const uint8_t *err)
 {
 	(void)seq;
 	xr_check_error(err);
-	if (getenv("XSPE_X11_ERRORS"))
+	if (CTIL_N(setting)("X11_ERRORS"))
 		fprintf(stderr, "window: X error %u on request %u.%u, sequence %u, value 0x%x\n", err[1], err[10],
 			get16(err + 8), seq, get32(err + 4));
 }

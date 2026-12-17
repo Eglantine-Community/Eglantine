@@ -234,7 +234,7 @@ model.
 A kit of either mode is compiled with the hsa resolute
 (`tools/ctil/resolute/hsa`, against the headers of `-DXSPE_ROCM_DIR`, which
 configure asks for): ROCm's HSA runtime opened with `dlopen` when the kit
-first calls `host-hsa-open` (`KIT_HSA_RUNTIME` names another than
+first calls `host-hsa-open` (`--hsa-runtime` names another than
 `libhsa-runtime64.so.1`), code objects loaded, buffers in system memory or
 the GPU's, a kernel dispatched and waited for, its time on the GPU
 (`host.lisp`). `rdna_kit_gpu` lowers the whole path (the translator, the
@@ -336,7 +336,7 @@ compute ring's packets.
 The render node is the model's: a model with `:amdgpu-family` (gfx1033:
 144, gfx1036: 149) takes the first of renderD128 to renderD191 whose
 DEV_INFO family is its own, and closes the others at once; a model with
-none takes the first amdgpu node. `KIT_AMDGPU_DEVICE` names a node,
+none takes the first amdgpu node. `--amdgpu-device` names a node,
 which must also be of the model's family. On a desktop with a discrete
 GPU and an integrated one, the compositor usually draws with the
 discrete GPU, renderD128; a kit of gfx1036 never opens it. The kit's

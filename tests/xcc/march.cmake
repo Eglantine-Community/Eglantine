@@ -142,7 +142,7 @@ file(STRINGS ${OUT}/v3.o h LIMIT_COUNT 1)
 if(NOT r1 EQUAL 0 OR NOT r2 EQUAL 0 OR NOT h STREQUAL "#pragma xcc object 1 x86_64-sysv march=x86-64-v3 mtune=znver4")
     string(APPEND bad "the head of v3.o (${r1}, ${r2}): ${h}\n")
 endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} ${OUT}/v3.o -o ${OUT}/v3
+execute_process(COMMAND ${XCC} --cbcaot ${STUB} ${OUT}/v3.o -o ${OUT}/v3
     ERROR_VARIABLE e RESULT_VARIABLE rc)
 if(EXISTS ${OUT}/v3.cpu)
     file(READ ${OUT}/v3.cpu cpu)
@@ -152,13 +152,13 @@ endif()
 if(NOT rc EQUAL 0 OR NOT cpu MATCHES "^--march=x86-64-v3\n--features=[a-z0-9,-]*avx2[a-z0-9,-]*\n--mtune=znver4\n$")
     string(APPEND bad "the link of v3.o (${rc}) gave cbcaot:\n${cpu}${e}\n")
 endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} ${OUT}/v3.o ${OUT}/v2.o -o ${OUT}/two
+execute_process(COMMAND ${XCC} --cbcaot ${STUB} ${OUT}/v3.o ${OUT}/v2.o -o ${OUT}/two
     ERROR_VARIABLE e RESULT_VARIABLE rc)
 if(rc EQUAL 0 OR NOT e MATCHES "is for -march=x86-64-v3 and .*v2.o for -march=x86-64-v2")
     string(APPEND bad "the link of two levels gave ${rc}:\n${e}\n")
 endif()
 # -m32: the target i386-sysv, whose link cbcaot cannot make yet (N2)
-execute_process(COMMAND ${CMAKE_COMMAND} -E env XCC_CBCAOT=${STUB} ${XCC} -m32 -march=pentium3 ${t}/hello.c -o ${OUT}/m32
+execute_process(COMMAND ${XCC} --cbcaot ${STUB} -m32 -march=pentium3 ${t}/hello.c -o ${OUT}/m32
     ERROR_VARIABLE e RESULT_VARIABLE rc)
 if(rc EQUAL 0 OR NOT e MATCHES "the link of a program for i386-sysv: cbcaot writes executables for x86-64 and AArch64 only")
     string(APPEND bad "the link with -m32 gave ${rc}:\n${e}\n")

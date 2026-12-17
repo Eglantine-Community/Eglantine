@@ -28,12 +28,12 @@ def write(root, rel, text):
     return p
 
 
-def run_tool(root, *extra, env=None):
+def run_tool(root, *extra, env=None, stdin=None):
     cmd = [sys.executable, TOOL, '--root', str(root), *extra]
     full_env = dict(os.environ)
     if env:
         full_env.update(env)
-    return subprocess.run(cmd, capture_output=True, text=True, env=full_env)
+    return subprocess.run(cmd, capture_output=True, text=True, env=full_env, input=stdin)
 
 
 def make_base(root):
@@ -170,9 +170,17 @@ class MockForgeState:
 def start_mock_forge(mode):
     state = MockForgeState(mode, '')
 
+    state.auths = []  # each request's Authorization header ('' for none)
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
+
+        def parse_request(self):
+            ok = super().parse_request()
+            if ok:
+                state.auths.append(self.headers.get('Authorization', ''))
+            return ok
 
         def _send(self, code, obj):
             data = json.dumps(obj).encode('utf-8')
@@ -390,7 +398,9 @@ def main():
                 '--create-issues',
                 '--sync',
                 '--check-links',
-                env={'FORGEJO_TOKEN': 'tok-test'},
+                '--token-file',
+                '-',
+                stdin='tok-test\n',
             )
             check('forgejo_create_sync', r.returncode == 0, f'rc={r.returncode} out={r.stdout!r} err={r.stderr!r}')
             check('forgejo_created_one', len(state.created_issues) == 1, str(state.created_issues))
@@ -403,6 +413,11 @@ def main():
                 )
             isa_txt = (Path(td) / 'docs/todo/isa.md').read_text(encoding='utf-8')
             check('forgejo_written_back', f'[#200]({state.base_url}/scarletnx/xspe/issues/200)' in isa_txt, isa_txt)
+            check(
+                'forgejo_token_from_stdin',
+                state.auths and all(a == 'token tok-test' for a in state.auths),
+                str(state.auths),
+            )
 
             # --ensure-pr creates then updates the same PR
             pr1 = run_tool(
@@ -418,7 +433,9 @@ def main():
                 'main',
                 '--pr-title',
                 'Sync 1',
-                env={'FORGEJO_TOKEN': 'tok-test'},
+                '--token-file',
+                '-',
+                stdin='tok-test\n',
             )
             pr2 = run_tool(
                 td,
@@ -433,7 +450,9 @@ def main():
                 'main',
                 '--pr-title',
                 'Sync 2',
-                env={'FORGEJO_TOKEN': 'tok-test'},
+                '--token-file',
+                '-',
+                stdin='tok-test\n',
             )
             check(
                 'forgejo_ensure_pr',
@@ -446,8 +465,10 @@ def main():
     # 6. Mock GitHub REST: filters out pull_request items, --create-issues + --ensure-pr
     srv_gh, state_gh = start_mock_forge('github')
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as td2:
             make_base(td)
+            tok = Path(td2) / 'token'
+            tok.write_text('gh-test\n', encoding='utf-8')
             r = run_tool(
                 td,
                 '--forge',
@@ -457,10 +478,27 @@ def main():
                 '--api-url',
                 state_gh.base_url,
                 '--check-links',
-                env={'GITHUB_TOKEN': 'gh-test'},
+                '--token-file',
+                str(tok),
             )
             # PR #777 in mock GitHub issues response must NOT be flagged as an unlinked open issue
             check('github_rest_skips_pr', r.returncode == 0, f'rc={r.returncode} out={r.stdout!r} err={r.stderr!r}')
+            check(
+                'github_token_from_file',
+                state_gh.auths and all(a == 'Bearer gh-test' for a in state_gh.auths),
+                str(state_gh.auths),
+            )
+            # a token file with no token is refused by name, before any request
+            empty = Path(td2) / 'empty'
+            empty.write_text('\n', encoding='utf-8')
+            n = len(state_gh.auths)
+            r = run_tool(td, '--forge', 'github', '--forge-url', state_gh.base_url, '--api-url', state_gh.base_url,
+                         '--token-file', str(empty))
+            check(
+                'token_file_empty_refused',
+                r.returncode == 2 and f'--token-file {empty} has no token' in r.stderr and len(state_gh.auths) == n,
+                f'rc={r.returncode} err={r.stderr!r}',
+            )
     finally:
         srv_gh.shutdown()
 

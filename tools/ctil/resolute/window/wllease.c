@@ -11,7 +11,7 @@
  *
  * The connect (winwlraw.c's, its two round trips): each wp_drm_lease_device_v1 bound (LEASE_DEVS at most), its
  * drm_fd closed (the lease's fd is the one used), its connectors (name, connector_id) and done read. The way
- * `lease' holds when a connector is offered that KIT_WL_LEASE names (a name such as DP-2), else any. The open
+ * `lease' holds when a connector is offered that --wl-lease names (a name such as DP-2), else any. The open
  * (wle_lease): a lease of that connector asked (create_lease_request, request_connector, submit), and lease_fd or
  * finished (refused, said) waited for, 2 s at most. A build that compiled no `lease' way binds no lease device.
  */
@@ -105,10 +105,10 @@ static int wle_event(uint32_t id, uint32_t op, const uint32_t *p, uint32_t words
 	return 0;
 }
 
-/* the connector offered that KIT_WL_LEASE names (else the first) -> its index, or -1 (said when SAY) */
+/* the connector offered that --wl-lease names (else the first) -> its index, or -1 (said when SAY) */
 static int wle_offered(int say)
 {
-	const char *want = getenv(CTIL_ENV("WL_LEASE"));
+	const char *want = CTIL_N(setting)("WL_LEASE");
 	uint32_t k;
 	for (k = 0; k < wle.nconn; k++)
 		if (!wle.conn_gone[k] && wle.conn_id[k] && (!want || !*want || !strcmp(want, wle.conn_name[k])))
@@ -120,7 +120,7 @@ static int wle_offered(int say)
 		return -1;
 	}
 	if (want && *want)
-		fprintf(stderr, "window: wayland_lease: the compositor offers no connector %s (KIT_WL_LEASE) for lease; it "
+		fprintf(stderr, "window: wayland_lease: the compositor offers no connector %s (--wl-lease) for lease; it "
 			"offers:", want);
 	else
 		fprintf(stderr, "window: wayland_lease: the compositor offers no connector for lease (it leases none of "

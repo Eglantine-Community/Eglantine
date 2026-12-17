@@ -269,6 +269,7 @@ static void present(struct pic *p, uint32_t serial, uint64_t target)
 
 /* ---- the modes */
 static uint32_t nframes = 600;
+static int fl_debug; /* -d 1: each frame's aim against its vblank said */
 
 static void run_block(void)
 {
@@ -572,7 +573,7 @@ static void calibrate(void)
 			made += r->msc == tg;
 			if (vb - ti < dmin) dmin = vb - ti;
 			if (vb - ti > dmax) dmax = vb - ti;
-			if (getenv("FL_DEBUG"))
+			if (fl_debug)
 				printf("  d %llu: msc - aimed %lld, ust - aimed %lld us\n", (unsigned long long)d,
 				       (long long)(r->msc - tg), ((long long)r->ust - (long long)vb) / 1000);
 		}
@@ -621,7 +622,7 @@ static void report(const char *mode)
 			repeats += (uint32_t)(r->msc - prev_msc - 1);
 		if (r->target && r->msc > r->target) {
 			late++;
-			if (getenv("FL_DEBUG"))
+			if (fl_debug)
 				printf("  late: frame %u msc %llu target %+lld, issued %lld us before the vblank aimed at, "
 				       "%lld us after the frame's start; ust - aimed %lld us\n", i,
 				       (unsigned long long)r->msc, (long long)(r->msc - r->target),
@@ -648,7 +649,8 @@ int main(int argc, char **argv)
 	const char *mode = argc > 1 ? argv[1] : "block";
 	for (int i = 2; i + 1 < argc; i += 2) {
 		uint32_t x = (uint32_t)strtoul(argv[i + 1], NULL, 0);
-		if (!strcmp(argv[i], "-f")) nframes = x < MAXF ? x : MAXF - 1;
+		if (!strcmp(argv[i], "-d")) fl_debug = (int)x;
+		else if (!strcmp(argv[i], "-f")) nframes = x < MAXF ? x : MAXF - 1;
 		else if (!strcmp(argv[i], "-g")) g_us = x;
 		else if (!strcmp(argv[i], "-j")) j_us = x;
 		else if (!strcmp(argv[i], "-G")) g2_us = x;

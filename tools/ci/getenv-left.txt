@@ -1,30 +1,9 @@
 # The environment reads left to remove (tools/ci/check-getenv.py): PATH COUNT a line.
 # A count may only fall. Remove the reads, then run tools/ci/check-getenv.py --update.
 tests/audio/asiostub.c 7
-tests/hostisa/frameloop.c 2
-tests/isa/adreno/ahbprobe.c 1
-tests/isa/hexagon/qemuref.py 1
-tests/isel/gpurun.c 1
-tests/window/input.c 2
-tools/ci/todo-sync.py 8
-tools/ctil/resolute/amdgpu/amdgpu.c 1
-tools/ctil/resolute/d3dkmt/d3dkmt.c 1
-tools/ctil/resolute/dos/dos.c 1
-tools/ctil/resolute/dos/hiddos.c 3
 tools/ctil/resolute/dx12/dx12.c 5
 tools/ctil/resolute/dx12/present.c 2
-tools/ctil/resolute/hsa/hsa.c 1
 tools/ctil/resolute/metal/metal.m 9
 tools/ctil/resolute/metal/present.m 1
-tools/ctil/resolute/screen/screen.c 3
-tools/ctil/resolute/sdl3/sdl3.c 3
 tools/ctil/resolute/win32/framewait.h 3
 tools/ctil/resolute/win32/win32.c 25
-tools/ctil/resolute/window/winkms.c 2
-tools/ctil/resolute/window/winxraw.c 1
-tools/ctil/resolute/window/wllease.c 1
-tools/ctil/resolute/window/xraw.c 1
-tools/dosload/dos86.py 4
-tools/gui/build.c 1
-tools/gui/sdlfe.c 1
-tools/xcc/main.c 3

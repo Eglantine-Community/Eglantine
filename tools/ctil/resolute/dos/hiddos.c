@@ -19,9 +19,9 @@
  * 24.2 us + 0.011 us per ohm of its 0-100 kOhm pot. The buttons are read before the fire (86Box reads them as
  * 1 while a one-shot runs [86BOX]); the axes are timed on the loader's clock in a loop bounded by 3 ms, and an
  * axis still high then, or low at the first read, has no pot. A measure takes up to 1.2 ms, so it is made at
- * most every KIT_JOY_MS milliseconds (default 8); the buttons are read at every poll. An axis's centre is
+ * most every --joy-ms milliseconds (default 8); the buttons are read at every poll. An axis's centre is
  * measured at start, its ends from the pot's model and widened by what is seen (src/lib/hid.lisp
- * HID-GAMEPORT-AXIS), or all three given by KIT_JOY_CAL.
+ * HID-GAMEPORT-AXIS), or all three given by --joy-cal.
  */
 #include "hidset1.h"
 
@@ -51,7 +51,7 @@ static const struct joy_layout {
 	{"4axis", {0, 0, 0, 0}, {0, 1, 2, 3}, {0, 0, 0, 0},
 	 {CTIL_HID_SOUTH, CTIL_HID_EAST, CTIL_HID_WEST, CTIL_HID_NORTH}},
 };
-static const struct joy_layout *joy;            /* NULL: the port not read (KIT_JOY none, or no axis) */
+static const struct joy_layout *joy;            /* NULL: the port not read (--joy none, or no axis) */
 static uint64_t joy_lo[4], joy_mid[4], joy_hi[4]; /* each axis's calibration, ns (mid 0: no pot) */
 static int16_t joy_axis[4];
 static unsigned joy_buttons;                    /* bits 7-4 as read, 1 released */
@@ -100,10 +100,10 @@ static void joy_measure(uint64_t t[4])
 	} while (left && now < limit);
 }
 
-/* KIT_JOY_CAL: "lo:mid:hi" in microseconds for each axis, A-X first, axes apart by commas -> how many read */
+/* --joy-cal: "lo:mid:hi" in microseconds for each axis, A-X first, axes apart by commas -> how many read */
 static int joy_cal_setting(void)
 {
-	const char *v = dos_getenv(CTIL_ENV("JOY_CAL"));
+	const char *v = CTIL_N(setting)("JOY_CAL");
 	int a = 0;
 	while (v && *v && a < 4) {
 		uint64_t x[3] = {0, 0, 0};
@@ -125,7 +125,7 @@ static int joy_cal_setting(void)
 
 static void joy_open(void)
 {
-	const char *name = dos_getenv(CTIL_ENV("JOY")), *ms = dos_getenv(CTIL_ENV("JOY_MS"));
+	const char *name = CTIL_N(setting)("JOY"), *ms = CTIL_N(setting)("JOY_MS");
 	uint64_t t[4], sum[4] = {0, 0, 0, 0};
 	unsigned i, k, n[4] = {0, 0, 0, 0}, any = 0;
 	if (!clock_hz || (name && !strcmp(name, "none")))
@@ -165,7 +165,7 @@ static void joy_open(void)
 		joy = NULL;
 }
 
-/* the buttons now; the axes when KIT_JOY_MS has passed since their last measure */
+/* the buttons now; the axes when --joy-ms has passed since their last measure */
 static void joy_pump(uint64_t now_ns)
 {
 	uint64_t t[4];

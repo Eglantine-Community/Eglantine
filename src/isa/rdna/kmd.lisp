@@ -10,7 +10,7 @@
 ;;;; calls over an 8 KiB argument block:
 ;;;;
 ;;;;   (host-amdgpu-open path n)          open PATH (and N when N >= 0): fd or -errno
-;;;;   (host-amdgpu-open-env)             open KIT_AMDGPU_DEVICE, or -ENOENT
+;;;;   (host-amdgpu-open-env)             open --amdgpu-device's node, or -ENOENT
 ;;;;   (host-amdgpu-close fd)
 ;;;;   (host-amdgpu-ioctl fd request)     ioctl(FD, REQUEST, block): 0 or -errno
 ;;;;   (host-amdgpu-arg-clear) (host-amdgpu-arg-set32/64 off v)
@@ -647,7 +647,7 @@
         (t 0)))
 
 (defun amdgpu-open (g)
-  "open KIT_AMDGPU_DEVICE if set, else the first of /dev/dri/renderD128..191 owned by amdgpu whose family is the
+  "open --amdgpu-device's node if given, else the first of /dev/dri/renderD128..191 owned by amdgpu whose family is the
    model's (:amdgpu-family; any amdgpu node when the model names none) -> 1 or 0, with why. Only that node is
    kept open: a GPU of another family (on a desktop, often the one the compositor draws with) is closed at once"
   (declare (type amdgpu g))
@@ -658,7 +658,7 @@
           (setf (amdgpu-fd g) fd found 1)
           (progn
             (host-amdgpu-close fd)
-            (host-write-string "amdgpu: KIT_AMDGPU_DEVICE is not an amdgpu node of the model's family ")
+            (host-write-string "amdgpu: --amdgpu-device is not an amdgpu node of the model's family ")
             (host-write-udec +amdgpu-model-family+)
             (host-newline)
             (return-from amdgpu-open 0))))

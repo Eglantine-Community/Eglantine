@@ -5533,7 +5533,7 @@ documents, read for facts.
   ~/.cache/qemu-hexagon, `configure
   --target-list=hexagon-softmmu --disable-docs --disable-werror`, FreeBSD
   15, the system cc), `-M V66G_1024`, run by tests/isa/hexagon/qemuref.py
-  (QEMU_HEXAGON names the binary) with `-d cpu,nochain` and one
+  (--qemu names the binary) with `-d cpu,nochain` and one
   instruction per block: the final registers of the programs in
   tests/isa/hexagon/qprog (qemuref.lisp). The machine is a V66. The sys*
   programs start from QEMU's reset (Monitor, SSR.EX): sysprv.s raises

@@ -11,6 +11,7 @@
 
 #include "d3dkmt.h"
 #include "unix.h"
+#include "../common/setting.h" /* --d3dkmt-adapter: the platform's store */
 
 #define D3DKMT_ARG_BYTES 65536u
 #define D3DKMT_MAX_ADAPTERS 32u
@@ -559,7 +560,7 @@ uint32_t CTIL_N(host_d3dkmt_open)(uint32_t vendor_id)
 {
 	struct wddm_d3dkmt_adapterinfo adapters[D3DKMT_MAX_ADAPTERS];
 	struct wddm_d3dkmt_enumadapters2 req;
-	const char *env = getenv(CTIL_ENV("D3DKMT_ADAPTER"));
+	const char *env = CTIL_N(setting)("D3DKMT_ADAPTER");
 	long want_idx = -1;
 	long seen = 0;
 	uint32_t chosen = 0;

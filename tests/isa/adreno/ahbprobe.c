@@ -31,6 +31,8 @@
 
 static uint32_t align(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 
+static int ahb_words; /* --words: each handle's words said */
+
 struct got {
 	int fd;
 	uint32_t magic, flags, nfds, nints, ints[20];
@@ -64,7 +66,7 @@ static int handle_of(AHardwareBuffer *b, struct got *g)
 			struct cmsghdr *c = CMSG_FIRSTHDR(&m);
 			g->nfds = words[10];
 			g->nints = words[11];
-			if (getenv("AHBPROBE_WORDS")) {
+			if (ahb_words) {
 				ssize_t k;
 				for (k = 0; k < n / 4; k++)
 					printf("%s%08x", k % 8 ? " " : (k ? "\n  " : "  "), words[k]);
@@ -90,8 +92,9 @@ static int handle_of(AHardwareBuffer *b, struct got *g)
 	return g->fd >= 0 ? 0 : -1;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	ahb_words = argc > 1 && !strcmp(argv[1], "--words");
 	static const uint32_t sizes[][2] = {
 		{ 1280, 720 }, { 1920, 1080 }, { 2400, 1080 }, { 1080, 2400 }, { 2712, 1220 }, { 1220, 2712 },
 		{ 640, 448 }, { 512, 512 }, { 100, 100 }, { 1, 1 }, { 2049, 129 }, { 4096, 2160 },

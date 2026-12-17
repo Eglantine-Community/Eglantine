@@ -4,11 +4,12 @@
 
   dos86.py --out DIR --loader XSPE.COM --prog PROG.ELF [--data FILE]... [--machine 486|p5|p2]
            [--mem KIB] [--voodoo] [--sound CARD] [--timeout S] [--env NAME=VALUE]... [--shots S] [--regs S]
-           [--keys-after TEXT --keys CODE,...] [--gfx CARD] [--shot-after TEXT --shot PNG] [-- ARGS...]
+           [--keys-after TEXT --keys CODE,...] [--gfx CARD] [--shot-after TEXT --shot PNG]
+           [--cache DIR] [--freedos-zip ZIP] [--box 86BOX] [--roms DIR] [-- ARGS...]
 
 The disks, after [OPTN64] dos/mkdisks.sh and dos/run86.py (commit 75bdb30), made under
-$XSPE_DOS_CACHE (default ~/.cache/xspe-dos), never in the tree:
-  boot.img  FreeDOS 1.4 Lite (the zip $FREEDOS_ZIP, default ~/mb/FD14-LiteUSB.zip) without its
+--cache (default ~/.cache/xspe-dos), never in the tree:
+  boot.img  FreeDOS 1.4 Lite (the zip --freedos-zip, default ~/mb/FD14-LiteUSB.zip) without its
             packages, free space zeroed, made once: FDAUTO.BAT runs C:\\RUN\\RUN.BAT, then powers
             off. DIR/boot.img is the run's copy: C:\\RUN holds XSPE.COM, PROG.ELF, RUN.BAT.
   data.img  FAT32 with a CHS partition (old BIOSes: no LBA, at most 1024 cylinders), each --data
@@ -35,10 +36,11 @@ screenshots folder), copied to the PNG file --shot, once.
 import argparse, hashlib, os, shutil, socket, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CACHE = os.environ.get('XSPE_DOS_CACHE', os.path.expanduser('~/.cache/xspe-dos'))
-FREEDOS_ZIP = os.environ.get('FREEDOS_ZIP', os.path.expanduser('~/mb/FD14-LiteUSB.zip'))
-BOX = os.environ.get('XSPE_86BOX', os.path.expanduser('~/86Box/build/src/86Box'))
-ROMS = os.environ.get('XSPE_86BOX_ROMS', os.path.expanduser('~/86Box-roms'))
+# where the disks are kept, the FreeDOS zip, the 86Box binary and its ROMs (--cache, --freedos-zip, --box, --roms)
+CACHE = os.path.expanduser('~/.cache/xspe-dos')
+FREEDOS_ZIP = os.path.expanduser('~/mb/FD14-LiteUSB.zip')
+BOX = os.path.expanduser('~/86Box/build/src/86Box')
+ROMS = os.path.expanduser('~/86Box-roms')
 DATA_SECTORS = 1000 * 16 * 63           # 1000 cylinders, 16 heads, 63 sectors (~492 MiB)
 MENV = dict(os.environ, MTOOLS_SKIP_CHECK='1')
 
@@ -226,8 +228,14 @@ def main():
     ap.add_argument('--fs', help='a folder copied to C:\\RUN\\FS before the run, and back to OUT/fs after it '
                     '(a guest file system the program writes, such as the PS3\'s --fs-root FS); names that '
                     'are not upper-case 8.3 names go through aliases and XSPENAME.LST lists, both ways')
+    ap.add_argument('--cache', default=CACHE, help='where the disks are kept (not tmpfs: they are large)')
+    ap.add_argument('--freedos-zip', default=FREEDOS_ZIP, help='FreeDOS 1.4 Lite USB (FD14-LiteUSB.zip)')
+    ap.add_argument('--box', default=BOX, help="an 86Box binary with tools/dosload's debug ports")
+    ap.add_argument('--roms', default=ROMS, help="86Box's ROM folder")
     ap.add_argument('args', nargs='*')
     a = ap.parse_args()
+    global CACHE, FREEDOS_ZIP, BOX, ROMS
+    CACHE, FREEDOS_ZIP, BOX, ROMS = a.cache, a.freedos_zip, a.box, a.roms
     os.makedirs(CACHE, exist_ok=True)
     out = os.path.abspath(a.out)
     vm = os.path.join(out, 'vm')

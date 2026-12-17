@@ -166,7 +166,7 @@ In xspe (`pad.lisp`): `cellPadInit`, `End`, `GetData`, `GetInfo2`, `SetPortSetti
 - The errors use the LV2 codes (`CELL_ENOENT`, `EBADF`, `EISDIR` and others).
 - Disc files are read-only (`EROFS` on a write). Games open many files at the same time. In xspe the descriptors
   start at 3, and the limit is 64 (`fs-fd-max`).
-- xspe keeps all paths below the root of the host: `$KIT_FS_ROOT`, by default `./kit-fs`.
+- xspe keeps all paths below the root of the host: `--fs-root`, by default `./kit-fs`.
 - `/dev_bdvd` is the disc image that the game booted from. When the boot is from a host file, `$KIT_BDVD` gives
   `/dev_bdvd`. `$KIT_APP_HOME` gives `/app_home`.
 - xspe resolves `.` and `..` first, and refuses a `..` above the root.

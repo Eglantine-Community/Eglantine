@@ -32,6 +32,8 @@
 #endif
 
 uint64_t CTIL_N(host_real_usec)(void) { return 1; }
+/* the settings a kit's platform keeps (common/setting.h): none given here */
+const char *CTIL_N(setting)(const char *name) { (void)name; return NULL; }
 uint64_t CTIL_N(hid_clock_ns)(void) { return CTIL_N(win_now_ns)(); }
 #if defined(CTIL_WINDOW_X11_XCB) || defined(CTIL_WINDOW_X11_XLIB)
 /* the frame's table, which winx11.c tells the display's kind and its shows' vblanks: none here */
@@ -79,8 +81,10 @@ static int cmp(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	/* --trace: the first rounds' latencies said */
+	int trace = argc > 1 && !strcmp(argv[1], "--trace");
 	static uint64_t lat[2 * ROUNDS];
 	uint32_t e, n = 0, k, events = 0, x, y;
 	uint64_t t0, d, sum = 0;
@@ -119,14 +123,14 @@ int main(void)
 		d = until_key(0x04, 1, t0);
 		CHECK(d, "round %u: A not down", k);
 		lat[n++] = d;
-		if (getenv("INPUT_TRACE") && k < 5)
+		if (trace && k < 5)
 			printf("press %u: %" PRIu64 " ns\n", k, d);
 		t0 = now_ns();
 		fake(XCB_KEY_RELEASE, KC_A, 0, 0);
 		d = until_key(0x04, 0, t0);
 		CHECK(d, "round %u: A not up", k);
 		lat[n++] = d;
-		if (getenv("INPUT_TRACE") && k < 5)
+		if (trace && k < 5)
 			printf("release %u: %" PRIu64 " ns\n", k, d);
 		while (CTIL_N(host_key_event)() != 0)
 			events++;

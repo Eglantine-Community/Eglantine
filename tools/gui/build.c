@@ -995,9 +995,13 @@ static Cmk *configure(const BuildOpts *o, char **ccp)
 	Cmk *m = cmk_new(say, NULL);
 	struct utsname u;
 	uname(&u);
-	const char *ccenv = getenv("CC");
-	char *cc = which(ccenv && *ccenv ? ccenv : "cc");
-	if (!cc && !(ccenv && *ccenv)) {
+	/* the compiler a -D CMAKE_C_COMPILER=... names (CMake's own way), else cc */
+	const char *ccdef = NULL;
+	for (const char **d = o->defs; d && *d; d++)
+		if (!strncmp(*d, "CMAKE_C_COMPILER=", 17))
+			ccdef = *d + 17;
+	char *cc = which(ccdef && *ccdef ? ccdef : "cc");
+	if (!cc && !(ccdef && *ccdef)) {
 		/* no system C compiler: the xcc beside this program (a dist's; libxcc.so in an Android app's native
 		   library folder, tools/dist/dist.sh), else on the PATH */
 		char *dir = xstrdup(o->self), *slash = strrchr(dir, '/');
@@ -1019,7 +1023,8 @@ static Cmk *configure(const BuildOpts *o, char **ccp)
 			printf("-- cc is not on the PATH: the C compiler is xcc, %s\n", cc);
 	}
 	if (!cc) {
-		printf("error: no C compiler: cc is not on the PATH, nor xcc beside this program or on it (or set CC)\n");
+		printf("error: no C compiler: %s is not on the PATH, nor xcc beside this program or on it (or give "
+		       "-D CMAKE_C_COMPILER=...)\n", ccdef && *ccdef ? ccdef : "cc");
 		cmk_free(m);
 		return NULL;
 	}

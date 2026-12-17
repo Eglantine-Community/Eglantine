@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # rdna_kit_gpu: a kit's dispatch through ROCm, lowered whole (tests/isel/sm53rxkit.lisp): ctil --emit with the
-# unix and hsa resolutes, the C compiled against ROCm's headers and run with the runtime of ROCM (KIT_HSA_RUNTIME).
+# unix and hsa resolutes, the C compiled against ROCm's headers and run with the runtime of ROCM (--hsa-runtime).
 #   cmake -DCC=<cc> -DROCM=<prefix> -DRT=<resolute dir> -DCTIL=<ctil> [-DPREFIX=<p>] -DOUT=<dir> "-DINPUT=<files>"
 #         -P rocmkit.cmake
 # Prints "SKIP: why" without ROCm (XSPE_ROCM_DIR), /dev/kfd or a GPU agent; fails unless every program the
@@ -35,7 +35,7 @@ xspe_cc_build(${OUT}/kit
         -I${RT}/unix -I${RT}/hsa -I${ROCM}/include
     SOURCES ${OUT}/kit.c ${RT}/unix/unix.c ${RT}/unix/media.c ${RT}/unix/oss.c ${RT}/hsa/hsa.c
     LINK -lm -pthread -ldl)
-execute_process(COMMAND ${CMAKE_COMMAND} -E env ${prefix_env}_HSA_RUNTIME=${ROCM}/lib/libhsa-runtime64.so.1 ${OUT}/kit
+execute_process(COMMAND ${OUT}/kit --hsa-runtime ${ROCM}/lib/libhsa-runtime64.so.1
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("${out}${err}")
 if(out MATCHES "SKIP: ")

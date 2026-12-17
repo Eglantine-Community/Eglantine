@@ -1079,7 +1079,7 @@ set_tests_properties(isel_sm53rdna_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:
 add_test(NAME rdna_kit_gpu
     COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DROCM=${XSPE_ROCM_DIR} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/rdna_kit_gpu.rsp
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DPREFIX=${XSPE_PREFIX}
-        "-DINPUT=${sm53rx_lisp};${PROJECT_SOURCE_DIR}/src/isa/rdna/host.lisp;${CMAKE_CURRENT_LIST_DIR}/sm53rxkit.lisp"
+        "-DINPUT=${sm53rx_lisp};${PROJECT_SOURCE_DIR}/src/isa/rdna/host.lisp;${CMAKE_CURRENT_LIST_DIR}/rocmmod.lisp;${CMAKE_CURRENT_LIST_DIR}/sm53rxkit.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rdna_kit_gpu -P ${CMAKE_CURRENT_LIST_DIR}/rocmkit.cmake)
 set_tests_properties(rdna_kit_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE TIMEOUT 1800)
 # the same SM53 programs timed through ROCm and through Vulkan (sm53bench.lisp, rocmbench.cmake): a target, not a

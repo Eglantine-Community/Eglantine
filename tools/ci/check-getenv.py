@@ -14,8 +14,9 @@ command line shows, so a run cannot be repeated from what it says. This check fi
   PowerShell           $env:NAME
 
 A read is allowed when its name is one of the platform's (ALLOWED: where the user's files are, the display the
-session has, the search path, MS-DOS's sound cards) or one a host program owns and that xspe reads to talk to it (the
-Vulkan loader's VK_DRIVER_FILES). Every other read is refused.
+session has and its X authority file, whether the session is a remote one (SSH_TTY), the search path, MS-DOS's sound
+cards) or one a host program owns and that xspe reads to talk to it (the Vulkan loader's VK_DRIVER_FILES, SDL's
+SDL_VIDEODRIVER). Every other read is refused.
 
 A read names its variable where it is made: a string literal, or in C CTIL_ENV("NAME") or CTIL_ENV_PREFIX "NAME"
 (a resolute's KIT_NAME). A read of any other argument (a variable, a name built at run time) is refused whatever
@@ -44,9 +45,9 @@ import sys
 ALLOWED = re.compile(
     r'^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|SYSTEMROOT|WINDIR|'
     r'TMPDIR|TEMP|TMP|PATH|PATHEXT|SHELL|USER|USERNAME|LOGNAME|LANG|LC_[A-Z]+|TERM|'
-    r'XDG_[A-Z_]+|DISPLAY|WAYLAND_DISPLAY|WAYLAND_SOCKET|'
+    r'XDG_[A-Z_]+|DISPLAY|WAYLAND_DISPLAY|WAYLAND_SOCKET|XAUTHORITY|SSH_TTY|'
     r'VK_DRIVER_FILES|VK_ICD_FILENAMES|VK_LAYER_PATH|VK_ADD_LAYER_PATH|VULKAN_SDK|'
-    r'SDL_ORIENTATIONS|BLASTER|ULTRASND|'
+    r'SDL_ORIENTATIONS|SDL_VIDEODRIVER|BLASTER|ULTRASND|'
     r'CCACHE_DIR|CPM_SOURCE_CACHE|CPM_DONT_UPDATE_MODULE_PATH|CMAKE_BUILD_PARALLEL_LEVEL|'
     r'CLAUDE_PROJECT_DIR)$'
 )

@@ -277,7 +277,8 @@ static void args_split(void)
 	CTIL_N(argv)[CTIL_N(argc)] = NULL;
 }
 
-/* settings the command line gave (host_arg_setting): before the DOS environment */
+/* the settings the command line gave (host_arg_setting) or the run set (host_setting_set): setting.h's store on
+ * MS-DOS. The DOS environment is the platform's alone (BLASTER, ULTRASND; a bitcode program's own getenv) */
 #define SET_MAX 16
 static struct {
 	char name[40];
@@ -290,10 +291,6 @@ const char *dos_getenv(const char *name)
 {
 	const char *e = (const char *)(uintptr_t)(uint32_t)dos_sys(DOS_X_ENV, 0, 0, 0, 0);
 	size_t n = strlen(name);
-	unsigned i;
-	for (i = 0; i < settings_n; i++)
-		if (!strcmp(settings[i].name, name))
-			return settings[i].value;
 	/* the block: NAME=value strings, an empty one last; DOS keeps names upper case */
 	while (*e) {
 		size_t k = strlen(e);
@@ -342,7 +339,7 @@ uint8_t CTIL_N(host_setting_given)(const char *name)
 	return setting_given(name) != NULL;
 }
 
-/* setting.h's read over this table: hid.c's settings (--pad-script, ...) */
+/* setting.h's read over this table: the resolutes' settings (--pad-script, --fs-root, --joy, ...) */
 const char *CTIL_N(setting)(const char *name)
 {
 	return setting_given(name);
@@ -671,7 +668,7 @@ enum { FS_ENOENT = -1, FS_EEXIST = -2, FS_EISDIR = -3, FS_EBADF = -4, FS_EIO = -
 
 static const char *fs_root(void)
 {
-	const char *root = dos_getenv(CTIL_ENV("FS_ROOT"));
+	const char *root = CTIL_N(setting)("FS_ROOT");
 	return root && *root ? root : "KITFS";
 }
 

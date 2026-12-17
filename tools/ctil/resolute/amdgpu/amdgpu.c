@@ -17,6 +17,7 @@
 
 #include "amdgpu.h"
 #include "unix.h"
+#include "../common/setting.h" /* --amdgpu-device: the platform's store */
 
 #define AMDGPU_ARG_BYTES 8192
 #define AMDGPU_MAPS 32
@@ -115,7 +116,7 @@ int32_t CTIL_N(host_amdgpu_open)(const char *path, int32_t n)
 
 int32_t CTIL_N(host_amdgpu_open_env)(void)
 {
-    const char *p = getenv(CTIL_ENV("AMDGPU_DEVICE"));
+    const char *p = CTIL_N(setting)("AMDGPU_DEVICE");
     if (!p || !*p) {
         last_errno = ENOENT;
         return -ENOENT;

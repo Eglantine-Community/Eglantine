@@ -1033,14 +1033,18 @@ cc_beside(char *buf, size_t n, const char *rel)
 	return buf;
 }
 
-/* the directory of the library: the environment's XCC_LIBC_DIR, else
- * XCC_LIBC_DIR as tools/xcc/CMakeLists.txt defines it, else a dist's
- * (libc or src/tools/xcc/libc beside this xcc); NULL for none */
+/* the programs and the library the link takes, as the command line names them (--cbcaot, --cbcaot-a64,
+ * --libc-dir); NULL: the build's (XCC_CBCAOT, XCC_CBCAOT_A64, XCC_LIBC_DIR) or a dist's, beside this xcc */
+static const char *cc_cbcaot, *cc_cbcaot_a64, *cc_libc_given;
+
+/* the directory of the library: --libc-dir's, else XCC_LIBC_DIR as
+ * tools/xcc/CMakeLists.txt defines it, else a dist's (libc or
+ * src/tools/xcc/libc beside this xcc); NULL for none */
 static const char *
 cc_libc_dir(void)
 {
 	static char buf[4200];
-	const char *d = getenv("XCC_LIBC_DIR");
+	const char *d = cc_libc_given;
 
 	if (d && *d)
 		return d;
@@ -1065,15 +1069,15 @@ cc_link_target(const struct cc_target *tg)
 
 /* the image IMAGE to the executable OUT: cbcaot --march=NAME
  * --features=LIST --mtune=CORE --exec OUT IMAGE (L1, C7), the
- * cbcaot of the environment's XCC_CBCAOT, else XCC_CBCAOT as the build
- * defines it. For AArch64 (A64 1) the cbcaot that writes AArch64,
- * cbcaot_a64, the same way from XCC_CBCAOT_A64, with no x86 CPU. 1, or 0
- * after saying why */
+ * cbcaot --cbcaot names, else XCC_CBCAOT as the build defines it. For
+ * AArch64 (A64 1) the cbcaot that writes AArch64, cbcaot_a64, the same way
+ * from --cbcaot-a64 and XCC_CBCAOT_A64, with no x86 CPU. 1, or 0 after
+ * saying why */
 static int
 cc_link_exec(const char *image, const char *out, int a64)
 {
-	const char *var = a64 ? "XCC_CBCAOT_A64" : "XCC_CBCAOT", *rt = NULL;
-	const char *cb = a64 ? getenv("XCC_CBCAOT_A64") : getenv("XCC_CBCAOT");
+	const char *opt = a64 ? "--cbcaot-a64" : "--cbcaot", *rt = NULL;
+	const char *cb = a64 ? cc_cbcaot_a64 : cc_cbcaot;
 	static char beside[4200], rtbuf[4200];
 
 #ifdef XCC_CBCAOT
@@ -1096,7 +1100,7 @@ cc_link_exec(const char *image, const char *out, int a64)
 	}
 	if (cb == NULL || !*cb) {
 		fprintf(stderr, "xcc: the link of %s needs %s, and this xcc knows none: none is beside it, "
-		    "set %s " CC_DOC "\n", out, a64 ? "cbcaot_a64" : "cbcaot", var);
+		    "give %s PATH " CC_DOC "\n", out, a64 ? "cbcaot_a64" : "cbcaot", opt);
 		return 0;
 	}
 #if defined(_WIN32)
@@ -1181,6 +1185,7 @@ usage(void)
 	    "       xcc [-t TARGET] [-D NAME[=VALUE]] [-U NAME] [-I DIR] [-std=VERSION] [--native]\n"
 	    "           -c|-E [-o OUT] [-MD|-MMD] [-MF FILE] [-MT TARGET] FILE.c...\n"
 	    "       xcc [-t TARGET] [-D NAME[=VALUE]] [-U NAME] [-I DIR] [-nostdlib] [-o OUT] FILE.c|FILE.o...\n"
+	    "           [--cbcaot PATH] [--cbcaot-a64 PATH] [--libc-dir DIR]\n"
 	    "           (the link: the program and xcc's library, then cbcaot --exec)\n"
 	    "       xcc --targets | --version\n");
 	return 2;
@@ -1507,6 +1512,12 @@ main(int argc, char **argv)
 				want_code = 1;
 		} else if (strcmp(argv[a], "--native") == 0) {
 			native_memory = 1;
+		} else if (strcmp(argv[a], "--cbcaot") == 0 && a + 1 < argc) {
+			cc_cbcaot = argv[++a];
+		} else if (strcmp(argv[a], "--cbcaot-a64") == 0 && a + 1 < argc) {
+			cc_cbcaot_a64 = argv[++a];
+		} else if (strcmp(argv[a], "--libc-dir") == 0 && a + 1 < argc) {
+			cc_libc_given = argv[++a];
 		} else if (strcmp(argv[a], "-o") == 0 && a + 1 < argc) {
 			to = argv[++a];
 		} else if (strcmp(argv[a], "--base") == 0 && a + 1 < argc) {

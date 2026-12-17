@@ -293,7 +293,7 @@ words; then this README/handoff commit.
 - With the GPU (--headless) the host dies of SIGFPE (integer divide by zero in libnvidia-eglcore) under
   vk-emit-draw <- present-ps4-draw a few frames after the new draws begin: GPU agent's (reported). No screenshot
   with content yet from this side.
-- Save data lives in KIT_FS_ROOT/ps4/savedata/1/<title>/<dir> (cwd-relative ./kit-fs by default; title from
+- Save data lives in FS-ROOT/ps4/savedata/1/<title>/<dir> (FS-ROOT: --fs-root, cwd-relative ./kit-fs by default; title from
   sce_sys/param.sfo, else the game directory's name: Rain-World-EU has no param.sfo). Second boots see the save.
 - Unknown imports still called (return 0): NpToolkit's system side (sceNp*, sceNpTrophy*, sceNetCtl*, sceNet*,
   sceHttp/Ssl init), sceMove* (Open/GetDeviceInfo/ReadStateRecent), sceSaveDataInitialize3 now HLE, libSceDiscMap
@@ -306,8 +306,8 @@ stacks.py LOG (counts the managed chains of --log 3 lines). Recipe: `kit --log 3
 then stacks.py.
 
 ### Decisions taken this round (to confirm)
-1. Save data on the host below KIT_FS_ROOT (as the PS3's dev_hdd0), not in memory: runs depend on what an
-   earlier run saved (tests should set KIT_FS_ROOT to a fresh directory). Blocks/free space not counted, params and
+1. Save data on the host below --fs-root (as the PS3's dev_hdd0), not in memory: runs depend on what an
+   earlier run saved (tests should give --fs-root a fresh directory). Blocks/free space not counted, params and
    icon kept nowhere.
 2. The save data dialog has no UI: list/message/error dialogs finish at their first update with OK/YES and the
    first item; a progress bar runs until closed.

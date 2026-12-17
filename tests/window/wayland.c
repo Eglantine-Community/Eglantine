@@ -65,6 +65,9 @@
 
 /* the platform's clock (unix.c's): window.c's none back end reads it */
 uint64_t CTIL_N(host_real_usec)(void) { return 1; }
+/* the settings a kit's platform keeps (common/setting.h): the lease cases' --wl-lease */
+static const char *t_wl_lease;
+const char *CTIL_N(setting)(const char *name) { return !strcmp(name, "WL_LEASE") ? t_wl_lease : NULL; }
 /* the frame table's aim (framewait.h's): the test sets the vblank a commit is timed for */
 static uint64_t t_aimed;
 uint64_t CTIL_N(frame_aimed)(void) { return t_aimed; }
@@ -127,7 +130,7 @@ static uint8_t buf_dma[4096];
 static uint32_t s_dma_pics, s_shm_pics, s_gpu_pics, s_probe_created, s_probe_failed, s_srv_id = 0xFF000000u;
 static uint32_t s_hint, s_hints, s_set_barrier, s_wait_barrier, s_barrier_commits, s_stamped;
 static uint64_t s_stamp_ns;
-static uint32_t s_tl_handle, s_acq_set, s_latched, s_unlatched;
+static uint32_t s_tl_handle, s_acq_set, s_latched;
 /* the lease device (cases 8 to 11): its two connectors (DP-8 and DP-9, ids 81 and 92), the connector the client
    asked for, the submits, the lease fds sent, the leases destroyed, the server's objects destroyed */
 #ifndef HOSTISA_WAYLAND_LEASE_DISPLAY
@@ -380,7 +383,6 @@ static void sync_commit(void)
 	a.points = (uint64_t)(uintptr_t)&v;
 	a.count_handles = 1;
 	if (ioctl(s_rfd, DRM_IOCTL_SYNCOBJ_QUERY, &a) || v < s_acq) {
-		s_unlatched++;
 		SFAIL("a commit's acquire point %llu not signalled (the timeline at %llu)", (unsigned long long)s_acq,
 		      (unsigned long long)v);
 		return;
@@ -987,7 +989,7 @@ static int server(int fd)
 		printf(", ping answered, %s\n", s_fail ? "FAILED" : "all as a compositor wants");
 	}
 	if (s_case >= 8 && s_case <= 11) {
-		/* 8: DP-9 (KIT_WL_LEASE) asked, its lease fd sent, then the lease and both connectors destroyed (the
+		/* 8: DP-9 (--wl-lease) asked, its lease fd sent, then the lease and both connectors destroyed (the
 		   client's KMS refused the fd); 9: none named, so the first offered (DP-8) asked, the lease refused
 		   (finished), destroyed; 10: a connector not offered named, so nothing asked; 11: no lease device.
 		   A build of the toplevel way (2) binds no lease device and asks nothing. After a failed lease or none, a
@@ -1364,7 +1366,7 @@ int main(int argc, char **argv)
 				pid_t srv = start_server(1, lc[k].cs, lc[k].has);
 				int got;
 				failed = 0;
-				setenv("KIT_WL_LEASE", lc[k].want, 1);
+				t_wl_lease = lc[k].want;
 				got = CTIL_N(win_open)(0, 320, 240, 0);
 				if (HOSTISA_WAYLAND_LEASE_DISPLAY == 1) {
 					CHECK(got == -1, "lease case %d: the lease's build opened a window", lc[k].cs);

@@ -115,7 +115,7 @@ fd comes from elsewhere: wllease.c asks the compositor for it, on wayland_raw's 
   `display`: `lease` needs `:wl-drm-lease` (tools/wlprobe: a lease device that offers a connector), `toplevel`
   is the floor. A native build bakes the probe's choice: `toplevel` compiles no KMS and binds no lease device,
   and `lease` refuses a compositor that offers no connector, or a lease that fails. A dynamic build chooses at
-  the connect (the connector that `KIT_WL_LEASE` names must be offered), and takes the toplevel when the lease
+  the connect (the connector that `--wl-lease` names must be offered), and takes the toplevel when the lease
   fails at the open; each fallback is said once. winlease.c is one unit: winwlraw.c and winkms.c with their
   window API renamed, and each call sent to the way's.
 
@@ -123,7 +123,7 @@ fd comes from elsewhere: wllease.c asks the compositor for it, on wayland_raw's 
   for lease only connectors that it does not show its desktop on (a head-mounted display, or one that its
   configuration sets aside) *(unverified: wlroots's rule, from memory)*. The lease's fd sees only the leased
   connector, its CRTC and its planes: the kernel refuses an ioctl on any other object.
-- **The connector**: `KIT_WL_LEASE` names it (as the compositor names it, DP-2); else the first one offered. A
+- **The connector**: `--wl-lease` names it (as the compositor names it, DP-2); else the first one offered. A
   name not offered, a compositor with no lease device, or no connector to lease, is said, with the names
   offered: then the toplevel, or a refusal where the build chose the lease.
 - **The lease**: create_lease_request, request_connector, submit, then lease_fd, waited for 2 s at most. finished
@@ -131,7 +131,7 @@ fd comes from elsewhere: wllease.c asks the compositor for it, on wayland_raw's 
   once. At the close, the lease is destroyed: the connector goes back to the compositor.
 - **Not here yet**: input (none or evdev, as wayland_raw), more than one window, Vulkan (no WSI).
 
-`window_wayland_lease` runs it against servers of ours: the connector that `KIT_WL_LEASE` names is asked for,
+`window_wayland_lease` runs it against servers of ours: the connector that `--wl-lease` names is asked for,
 the lease fd is taken and given to KMS (which refuses /dev/null, as there is no device in the test), and the lease
 and the connectors are destroyed. After that, a refused lease, a name not offered and no lease device, the run
 opens a toplevel and shows a picture in it. `window_wayland_leasebaked` (a build of `lease`) refuses each of the

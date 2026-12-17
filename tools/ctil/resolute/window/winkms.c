@@ -3,7 +3,7 @@
  * kernel's display device as window 0, full screen.
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * android_kms (API 21 and later, a kernel with atomic KMS): /dev/dri/card0 (KIT_DRM_DEV) through the DRM ioctls,
+ * android_kms (API 21 and later, a kernel with atomic KMS): /dev/dri/card0 (--drm-dev) through the DRM ioctls,
  * no libdrm [LINUX-KMS], by kmsat.c's core (shared with wayland_lease's leased connector). The first connected connector, its preferred mode, its CRTC and that CRTC's primary plane.
  * Three dumb buffers in XB24 (R G B X bytes, the pictures' order: window.h's CTIL_WIN_PIC) are the pictures and the
  * scanout buffers both: win_scanout_get exports buffer I as a dma-buf (PRIME), which a raw GPU host imports; a show
@@ -16,7 +16,7 @@
  * kernel (EBUSY), and the show then waits for the flip event (poll on the fd, a frame at most), its one blocking
  * point.
  *
- * android_fbdev (every level): /dev/graphics/fb0 (KIT_FB_DEV, else /dev/fb0) mapped; its virtual height twice the
+ * android_fbdev (every level): /dev/graphics/fb0 (--fb-dev, else /dev/fb0) mapped; its virtual height twice the
  * visible one where the driver gives it, the pictures then the two halves, shown by FBIOPAN_DISPLAY (which waits
  * for the vsync on most drivers: the blocking point); else one buffer written in place. No scanout buffers.
  *
@@ -30,6 +30,7 @@
 #define _GNU_SOURCE
 #endif
 #include "window.h"
+#include "../common/setting.h" /* --drm-dev, --fb-dev: the platform's store */
 
 /* WK_KMS: the display through atomic KMS (android_kms, or a leased connector) */
 #if defined(CTIL_WINDOW_ANDROID_KMS) || defined(WK_LEASE)
@@ -93,9 +94,9 @@ uint64_t CTIL_N(win_now_ns)(void)
 static const char *wk_dev(void)
 {
 #if WK_KMS
-	const char *d = getenv(CTIL_ENV("DRM_DEV"));
+	const char *d = CTIL_N(setting)("DRM_DEV");
 #else
-	const char *d = getenv(CTIL_ENV("FB_DEV"));
+	const char *d = CTIL_N(setting)("FB_DEV");
 #endif
 	if (d && *d)
 		return d;
