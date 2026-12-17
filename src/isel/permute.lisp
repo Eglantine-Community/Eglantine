@@ -830,10 +830,10 @@
      (A64's UZP1, ZIP1, TRN1 ... of any element size, a choice on the index taken where the index makes its
      test known: the branch not taken, whose read may be out of its register there, is not read) -> the same
      value as its bytes moved, (logior (ash (wrap 8 (ash R (- 8j))) 8k) ...), which the host's byte gathers
-     take (PERM-COVER, PERM-SPLIT-COVER); nil otherwise, or for a map that moves nothing"
+     take (PERM-COVER, PERM-SPLIT-COVER); nil otherwise, or for a map that moves nothing (nor reads its index)"
     (let ((p (vmap-parts expr)))
       (when (and p (member (first p) '(8 16 32 64)) (= (length (second p)) 1) (= (length (fourth p)) 1)
-                 (eq (iota-p (first (fourth p)) (first p)) :le))
+                 (eq (iota-p (first (fourth p)) (first p)) :le) (mentions-p (third p) (second p)))
         (let* ((w (first p)) (bw (floor w 8))
                (sources (perm-lane-sources (third p) (first (second p)) w)))
           (when (and sources (some #'consp sources)
@@ -863,7 +863,7 @@
      lane maps and by-element forms, which the lane covers take as they are)"
     (let ((p (vmap-parts expr)))
       (when (and p (member (first p) '(8 16 32 64)) (= (length (second p)) 1) (= (length (fourth p)) 1)
-                 (eq (iota-p (first (fourth p)) (first p)) :le))
+                 (eq (iota-p (first (fourth p)) (first p)) :le) (mentions-p (third p) (second p)))
         (let* ((w (first p)) (l (first (second p))) (iota (first (fourth p)))
                (body (lane-normal (third p))) (found nil) (n 0) (moves nil))
           (labels ((gather-p (x)
