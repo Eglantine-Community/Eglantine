@@ -5,8 +5,10 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (setq *spu-x86-tilings*
+  (defvar *spu-glue-tilings* nil)
+  (setq *spu-glue-tilings*
         (pair-search "SPU -> x86-64, the single-precision instructions"
                      (lambda ()
-                       (spu-x86-search (list 'isa.spu::fm 'isa.spu::fa 'isa.spu::fs 'isa.spu::fma 'isa.spu::fms
-                                             'isa.spu::fnms))))))
+                       (auto-pair-search 'isa.spu::spu :x86
+                                         :names (list 'isa.spu::fm 'isa.spu::fa 'isa.spu::fs 'isa.spu::fma 'isa.spu::fms
+                                                      'isa.spu::fnms))))))

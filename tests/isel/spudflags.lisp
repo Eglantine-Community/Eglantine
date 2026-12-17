@@ -54,12 +54,13 @@
 ;;    hle build either, after them
 (defparameter *double-names* (list 'isa.spu::dfa 'isa.spu::dfs 'isa.spu::dfm 'isa.spu::dfma 'isa.spu::dfms
                                     'isa.spu::dfnms 'isa.spu::dfnma 'isa.spu::fesd 'isa.spu::frds))
-(defparameter *double-tilings* (spu-x86-tilings-of *double-names*))
-(print-spu-x86 8 *double-names*)
-(print-spu-x86-proofs *double-names*)
+(defparameter *double-tilings* (auto-pair-tilings-of 'isa.spu::spu :x86 *double-names*))
+(print-auto-pair-tilings 'isa.spu::spu :x86 :samples 8 :names *double-names*)
+(print-auto-pair-proofs "spu -> x86-64" 'isa.spu::spu :x86 :names *double-names*)
 
 ;; 3. one instruction's plan against another's meaning: each must be refuted
 (dolist (m '((isa.spu::dfa . isa.spu::dfm) (isa.spu::dfm . isa.spu::dfa) (isa.spu::dfma . isa.spu::dfnma)
              (isa.spu::dfms . isa.spu::dfnms)))
   (let ((v (second (assoc (car m) *double-tilings*))))
-    (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%" (car m) (cdr m) (and v (car (prove-spu-variant (cdr m) v))))))
+    (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%" (car m) (cdr m)
+            (and v (car (prove-guest-variant 'isa.spu::spu (isel-host :x86) (cdr m) v))))))

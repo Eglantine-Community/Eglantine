@@ -32,9 +32,9 @@
             xsbh xshw avgb and or xor andc orc nand nor eqv andi andhi andbi ori orhi orbi xori xorhi xorbi
             il ilh ilhu ila iohl selb shli shlhi roti rothi rotmi rothmi rotmai rotmahi
             ceq ceqh ceqb ceqi ceqhi ceqbi cgt cgth cgtb cgti cgthi cgtbi clgt clgth clgtb clgti clgthi clgtbi)))
-(defparameter *lane-tilings* (spu-x86-tilings-of *lane-names*))
-(print-spu-x86 0 *lane-names*)
-(print-spu-x86-proofs *lane-names*)
+(defparameter *lane-tilings* (auto-pair-tilings-of 'isa.spu::spu :x86 *lane-names*))
+(print-auto-pair-tilings 'isa.spu::spu :x86 :names *lane-names*)
+(print-auto-pair-proofs "spu -> x86-64" 'isa.spu::spu :x86 :names *lane-names*)
 
 ;; 4. the identities X86-LANE-ALTERNATIVES uses, over 32-bit lanes, and a wrong one of several
 (defun show-identity (what a b fields)
@@ -114,7 +114,7 @@
                                     tl))
                               (x86-tiles))))
     (format t "~(~A~) with ~(~A~)'s ~(~S~) as ~(~S~): ~(~A~)~%" name op from to
-            (if v (car (prove-spu-variant n v)) :not-covered))))
+            (if v (car (prove-guest-variant 'isa.spu::spu (isel-host :x86) n v)) :not-covered))))
 (mutant-proof 'ai "PADDD.XMM.XMM/M128" '+ '-)
 (mutant-proof 'clgt "PCMPGTD.XMM.XMM/M128" '> '>=)
 (mutant-proof 'rotmai "PSRAD.XMM.IMM8" 'sext 'wrap)
@@ -141,8 +141,8 @@
           (and (x86-weakly-ordered-p (isa.x86:find-x86-form 'isa.x86::vmovntdq.m128.xmm)) t)
           (and (x86-weakly-ordered-p (isa.x86:find-x86-form 'isa.x86::movntdq.m128.xmm)) t)
           (and (x86-weakly-ordered-p (isa.x86:find-x86-form 'isa.x86::movdqa.xmm/m128.xmm)) t))
-  (print-spu-x86 0 names)
-  (print-spu-x86-proofs names))
+  (print-auto-pair-tilings 'isa.spu::spu :x86 :names names)
+  (print-auto-pair-proofs "spu -> x86-64" 'isa.spu::spu :x86 :names names))
 
 ;; 7. a lane body CANON reads as a map over the lane index only when, canonical, it is in the
 ;; core vocabulary: an ISA's macro that spells core forms (the SPU's lane-mask) is put in, one

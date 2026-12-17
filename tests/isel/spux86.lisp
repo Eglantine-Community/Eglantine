@@ -39,12 +39,12 @@
 
 ;; 2. Every SPU instruction the tiles cover: its plan (128-bit values in XMM
 ;;    forms the cost model prices), 8 samples of the whole state, then the
-;;    proof of each write. The plans are the auto pair's (spux86.lisp,
+;;    proof of each write. The plans are the auto pair's (autopair.lisp,
 ;;    AUTO-PAIR-PLANS), from the build's search cache when it has them for
 ;;    these inputs: a warm run skips the search.
-(setq *spu-x86-tilings* (spu-x86-tilings))
-(print-spu-x86 8)
-(print-spu-x86-proofs)
+(defparameter *spu-x86-tilings* (auto-pair-plans-for 'isa.spu::spu :x86))
+(print-auto-pair-tilings 'isa.spu::spu :x86 :samples 8)
+(print-auto-pair-proofs "spu -> x86-64" 'isa.spu::spu :x86)
 ;; the count in this build, which has no build model: its float instructions also write the FPSCR's
 ;; flags, as an lle build's do (src/isa/spu/float.lisp, FPSCR-OR); isel_spux86f counts an hle build's
 (format t "spu -> x86-64 with no build model (the FPSCR's flags kept, as in an lle build): ~D of ~D instructions covered~%"
@@ -57,7 +57,8 @@
              (isa.spu::fsmbi . isa.spu::ilh) (isa.spu::fsmb . isa.spu::fsmh) (isa.spu::gbh . isa.spu::gbb)
              (isa.spu::sumb . isa.spu::absdb)))
   (let ((v (second (assoc (car m) *spu-x86-tilings*))))
-    (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%" (car m) (cdr m) (car (prove-spu-variant (cdr m) v)))))
+    (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%" (car m) (cdr m)
+            (car (prove-guest-variant 'isa.spu::spu (isel-host :x86) (cdr m) v)))))
 ;; 4. A plan that depends on a field, run by the x86 model (x86model.lisp) at values of that
 ;;    field against the interpreter: rotqmbyi's byte gather by -i7 mod 32 (16 and up shift
 ;;    every byte out) at every i7 on three registers; fsmbi's mask, a constant of the field, on

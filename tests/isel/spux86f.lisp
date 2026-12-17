@@ -13,7 +13,7 @@
 (defparameter *float-names* (list 'isa.spu::fm 'isa.spu::fa 'isa.spu::fs 'isa.spu::fma 'isa.spu::fms 'isa.spu::fnms
                                    'isa.spu::fceq 'isa.spu::fcgt 'isa.spu::fcmeq 'isa.spu::fcmgt
                                    'isa.spu::csflt 'isa.spu::cuflt 'isa.spu::cflts 'isa.spu::cfltu 'isa.spu::frest 'isa.spu::frsqest))
-(defparameter *all-tilings* (spu-x86-tilings))
+(defparameter *all-tilings* (auto-pair-plans-for 'isa.spu::spu :x86))
 (defparameter *float-tilings* (remove-if-not (lambda (x) (member (car x) *float-names*)) *all-tilings*))
 (format t "spu -> x86-64 in a PS3 build (hle: the FPSCR's flags left out): ~D of ~D instructions covered~%"
         (count-if (lambda (x) (first (cdr x))) *all-tilings*) (length (isa-insn-list 'isa.spu::spu)))
@@ -48,8 +48,9 @@
     ;; counterexample that was the model's is then unknown); proved in neither
     (let ((v (second (assoc (car m) *float-tilings*))))
       (format t "~(~A~)'s plan as ~(~A~): ~(~A~); in an lle build: ~(~A~)~%" (car m) (cdr m)
-              (car (prove-spu-variant (cdr m) v))
-              (let ((*prove-build-mode* :lle)) (car (prove-spu-variant (cdr m) v)))))))
+              (car (prove-guest-variant 'isa.spu::spu (isel-host :x86) (cdr m) v))
+              (let ((*prove-build-mode* :lle))
+                (car (prove-guest-variant 'isa.spu::spu (isel-host :x86) (cdr m) v)))))))
 
 ;; 2. the plans on edge operands, each form run by the x86 model (x86model.lisp)
 (defun spu-run-one (insn ra &optional rb rc)

@@ -10,6 +10,8 @@
 # holds the registers of the models it names: XSPE_REC_PAIR_MODELS_<pair> below, which the map refuses any other
 # model with. A machine whose CPU is not among them has no such pair.
 # The test cmake_rec_pairs (tests/cmake/rec_pairs.cmake) runs it on every machine that names XSPE_MACHINE_REC.
+include(${CMAKE_CURRENT_LIST_DIR}/pairplans.cmake)
+
 set(XSPE_REC_PAIR_MODELS_mipsx86 vr4300 r5900 r3000a allegrex)
 set(XSPE_REC_PAIR_MODELS_mipsi386 vr4300 r3000a)
 set(XSPE_REC_PAIR_MODELS_m68kx86 m68000)
@@ -17,7 +19,9 @@ function(xspe_rec_pairs out recdir host cpu)
     set(pairs)
     foreach(guest ${ARGN})
         if(EXISTS ${recdir}/${guest}${host}m.lisp
-                OR (EXISTS ${recdir}/../isel/${guest}${host}.lisp AND EXISTS ${recdir}/guest.lisp))
+                OR (EXISTS ${recdir}/guest.lisp
+                    AND (EXISTS ${recdir}/../isel/${guest}${host}.lisp
+                         OR DEFINED XSPE_AUTO_PAIR_${guest}${host})))
             if(NOT DEFINED XSPE_REC_PAIR_MODELS_${guest}${host} OR cpu IN_LIST XSPE_REC_PAIR_MODELS_${guest}${host})
                 list(APPEND pairs ${guest}${host})
             endif()

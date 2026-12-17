@@ -5,7 +5,7 @@
 ;;;; register map (spux86m.lisp). Its code is in its local store, which
 ;;;; jobs, DMA, the HLE and its own stores rewrite: its blocks are kept by
 ;;;; their words (lcode.lisp), one table instance per local store. An
-;;;; instruction isel covers on the x86-64 table (isel:spu-x86-tilings) is
+;;;; instruction isel covers on the x86-64 table (auto-pair-plans-for) is
 ;;;; emitted from its plan, its 128-bit registers in XMM temporaries
 ;;;; (vec.lisp) and its local store accesses through the declared space
 ;;;; (space.lisp: a store calls spu-mem-wrote, and a hit on a code page
@@ -176,7 +176,7 @@
 (define-rec-space isa.spu::spu)
 
 (define-rec-guest :spu :isa isa.spu::spu :prefix spu-rec :table :local :decode isa.spu:spu-decode
-  :fetch spu-rec-fetch :plans (isel:spu-x86-tilings) :ends-block-p spu-ends-block-p :hook-p spu-hook-p
+  :fetch spu-rec-fetch :plans (isel:auto-pair-plans-for 'isa.spu::spu :x86) :ends-block-p spu-ends-block-p :hook-p spu-hook-p
   :step spu-step-body :step-default spu-rec-step :chain t :no-chain-p spu-no-chain-p
   :call-hook spu-rec-pre-call :call-hook-if (/= *spu-rec-lockstep* 0))
 

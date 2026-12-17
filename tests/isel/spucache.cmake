@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# isel_spucache: SPU-X86-TILINGS-OF (src/isel/spux86.lisp) through a search cache of its own, twice: the
+# isel_spucache: AUTO-PAIR-TILINGS-OF (src/isel/autopair.lisp) through a search cache of its own, twice: the
 # first evaluation searches each of the two asks of one instruction list (the second's digest holds what the
 # first read), the second evaluation searches none; two entries kept. tests/isel/spucache.lisp says what each
 # run prints.

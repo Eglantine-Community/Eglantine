@@ -19,8 +19,8 @@
   (let ((*package* (find-package :keyword)) (*print-circle* t) (*print-pretty* nil))
     (mapcar #'prin1-to-string tilings)))
 
-(let ((one (printed (let ((*workers* 1)) (spu-x86-search *names*))))
-      (many (printed (spu-x86-search *names*))))
+(let ((one (printed (let ((*workers* 1)) (auto-pair-search 'isa.spu::spu :x86 :names *names*))))
+      (many (printed (auto-pair-search 'isa.spu::spu :x86 :names *names*))))
   (format t "workers: ~D~%" (worker-count))
   (loop for name in *names*
         for a in one

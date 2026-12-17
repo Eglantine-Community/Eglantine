@@ -26,18 +26,52 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(guest-plans auto-pair-plans auto-pair-refusals define-auto-pair print-auto-pair auto-pair-trivial-p
-            auto-pair-plans-for))
+            auto-pair-plans-for auto-pair-search auto-pair-tilings-of
+            print-auto-pair-tilings print-auto-pair-proofs))
 
   (defvar *auto-pairs* nil
     "((guest host plans-function name) ...): each auto pair the build declares (DEFINE-AUTO-PAIR), NAME its
      name (\"spux86\"), for a recompiler's glue to find its plans by the guest ISA and the host key
      (AUTO-PAIR-PLANS-FOR), and for recplans.lisp to ask those of the machine's recompiler")
 
+  (defvar *auto-pair-options* nil
+    "((guest host strategy limit) ...): search options declared by DEFINE-AUTO-PAIR")
+
   (defun auto-pair-plans-for (guest host)
     "the plans ((name variant ...) ...) of the auto pair of GUEST (an ISA) on HOST (an ISEL-HOST key) that the
      build declares, nil when it declares none"
     (let ((e (find-if (lambda (x) (and (eq (first x) guest) (eq (second x) host))) *auto-pairs*)))
       (and e (funcall (third e)))))
+
+  (defun auto-pair-search (guest host &key names (strategy nil strategy-p) (part 0) (parts 1) drop-flags)
+    "GUEST-SEARCH of GUEST on HOST (an ISEL-HOST key) using GUEST's seeds and any strategy declared by
+     DEFINE-AUTO-PAIR (default :cover)"
+    (let* ((opt (find-if (lambda (x) (and (eq (first x) guest) (eq (second x) host))) *auto-pair-options*))
+           (strat (if strategy-p strategy (or (third opt) :cover))))
+      (guest-search guest (isel-host host) :names names :strategy strat :drop-flags drop-flags
+                    :seeds (guest-seeds guest) :part part :parts parts)))
+
+  (defun auto-pair-tilings-of (guest host &optional names)
+    "the auto pair's plans for GUEST on HOST, or with NAMES the plans of those instructions alone through the
+     build's search cache (PAIR-SEARCH)"
+    (if names
+        (pair-search (format nil "~(~A~) -> ~(~A~):~{ ~(~A~)~}" (core::isa-key guest) host names)
+                     (lambda () (auto-pair-search guest host :names names)))
+        (auto-pair-plans-for guest host)))
+
+  (defun print-auto-pair-tilings (guest host &key (samples 0) names)
+    "PRINT-GUEST-TILINGS of GUEST on HOST from AUTO-PAIR-TILINGS-OF (listing every instruction when NAMES is
+     nil, so those with no plan show as not native)"
+    (let ((tilings (if names
+                       (auto-pair-tilings-of guest host names)
+                       (let ((plans (auto-pair-plans-for guest host)))
+                         (loop for i in (isa-insn-list guest)
+                               collect (or (assoc (insn-name i) plans) (list (insn-name i))))))))
+      (print-guest-tilings guest (isel-host host) tilings :samples samples)))
+
+  (defun print-auto-pair-proofs (title guest host &key names)
+    "PRINT-GUEST-PROOFS of GUEST on HOST under TITLE from AUTO-PAIR-TILINGS-OF"
+    (print-guest-proofs title guest (isel-host host) (auto-pair-tilings-of guest host names)))
 
   (defvar *auto-pair-budget* 40000000
     "the steps (core's EFFORT-CHECK) one instruction's search may take in GUEST-PLANS (WITH-EFFORT): past
@@ -291,7 +325,11 @@
          (eval-when (:compile-toplevel :load-toplevel :execute)
            (setq *auto-pairs* (cons (list ',guest ,host ',plans ,name)
                                     (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
-                                               *auto-pairs*))))
+                                               *auto-pairs*)))
+           (setq *auto-pair-options*
+                 (cons (list ',guest ,host ,strategy ,limit)
+                       (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
+                                  *auto-pair-options*))))
          (defun ,dump (&optional (part 0) (parts 1))
            ,(format nil "print part PART of PARTS of the ~A plans as a file that adds them to ~A" name var)
            (let ((r (if (gethash ',guest core::*isas*)

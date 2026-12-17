@@ -134,20 +134,21 @@
 ;;    zero register: no write, or a zero operand), branches as writes of npc; 8
 ;;    samples each, then every write proved. The search is kept in the build's
 ;;    search cache (PAIR-SEARCH).
-(setq *a64-x86-tilings*
-      (pair-search "A64 -> x86-64, isel_a64x86's instructions" (lambda () (a64-x86-search (sample-names)))))
-(print-a64-x86 8)
+(defparameter *a64-x86-tilings*
+  (pair-search "A64 -> x86-64, isel_a64x86's instructions"
+               (lambda () (auto-pair-search 'isa.a64::a64 :x86 :names (sample-names)))))
+(print-guest-tilings 'isa.a64::a64 (isel-host :x86) *a64-x86-tilings* :samples 8)
 ;; the 64-bit shifted-register sums' general variant (a static choice of the shift over a shift amount
 ;; that is a field) is unknown at the prover's budget and proved at 20 times it
 (let ((*prove-budget* (* 20 *prove-budget*)))
-  (print-a64-x86-proofs))
+  (print-guest-proofs "a64 -> x86-64" 'isa.a64::a64 (isel-host :x86) *a64-x86-tilings*))
 ;; a plan proved against effects that are not the instruction's fails its samples, which run the
 ;; semantics: every variant the recompiler takes holds on each of 32
 (let ((n 0) (bad 0))
   (dolist (x *a64-x86-tilings*)
     (dolist (v (cdr x))
       (incf n)
-      (multiple-value-bind (ok k) (verify-a64-x86 (car x) v 32)
+      (multiple-value-bind (ok k) (verify-guest-variant 'isa.a64::a64 (isel-host :x86) (car x) v 32)
         (unless (= ok k)
           (incf bad)
           (format t "~(~A~) fails ~D of ~D samples~%" (car x) (- k ok) k)))))
@@ -177,11 +178,13 @@
              (isa.a64::sshr-advsimd-right-simd . isa.a64::ushr-advsimd-right-simd)
              (isa.a64::trn1-advsimd . isa.a64::trn2-advsimd)))
   (let ((v (second (assoc (car m) *a64-x86-tilings*))))
-    (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%" (car m) (cdr m) (car (prove-a64-variant (cdr m) v)))))
+    (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%" (car m) (cdr m)
+            (car (prove-guest-variant 'isa.a64::a64 (isel-host :x86) (cdr m) v)))))
 
 ;; 5. Two stores (STP): one store's place hid the other's, so a plan of the second store alone was proved;
 ;;    the front refuses such an instruction, and it runs in the interpreter
-(format t "stp-64-off: ~D variants~%" (length (cdr (first (a64-x86-search '(isa.a64::stp-64-off))))))
+(format t "stp-64-off: ~D variants~%"
+        (length (cdr (first (auto-pair-search 'isa.a64::a64 :x86 :names '(isa.a64::stp-64-off))))))
 
 ;; 6. The 64-bit arrangements (src/isel/match.lisp, VLANES-LE): a map of fewer lanes than the 128-bit
 ;;    register it is written to holds is the low bits of the whole register's map, which the lane tiles

@@ -13,8 +13,8 @@
   (let ((*package* (find-package :keyword)) (*print-circle* t) (*print-pretty* nil))
     (prin1-to-string x)))
 
-(let* ((alone (assoc 'isa.spu::lqx (spu-x86-search (list 'isa.spu::lqx))))
-       (after (assoc 'isa.spu::lqx (spu-x86-search (list 'isa.spu::fsm 'isa.spu::lqx)))))
+(let* ((alone (assoc 'isa.spu::lqx (auto-pair-search 'isa.spu::spu :x86 :names (list 'isa.spu::lqx))))
+       (after (assoc 'isa.spu::lqx (auto-pair-search 'isa.spu::spu :x86 :names (list 'isa.spu::fsm 'isa.spu::lqx)))))
   (format t "lqx alone: cost ~D~%" (first (second alone)))
   (format t "lqx after fsm: cost ~D~%" (first (second after)))
   (format t "the same plan: ~:[no~;yes~]~%" (string= (printed alone) (printed after))))

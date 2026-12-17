@@ -37,8 +37,8 @@
     (cons imm det)))
 
 ;; 1. the SPU's bitwise instructions: the plan each gets, and where VPTERNLOGD wins, its immediate
-(dolist (x (spu-x86-tilings-of '(isa.spu::selb isa.spu::nor isa.spu::eqv isa.spu::nand isa.spu::orc
-                             isa.spu::andc isa.spu::xor)))
+(dolist (x (auto-pair-tilings-of 'isa.spu::spu :x86 '(isa.spu::selb isa.spu::nor isa.spu::eqv isa.spu::nand isa.spu::orc
+                                                  isa.spu::andc isa.spu::xor)))
   (let* ((v (second x)) (plan (cdr (first (third v)))) (root (plan-root-imm plan)))
     (if root
         (let ((want (sdm-table (if (eq (car x) 'isa.spu::selb) '(isa.spu::selb 3 1 2 4) (list (car x) 3 1 2))

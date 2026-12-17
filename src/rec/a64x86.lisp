@@ -41,7 +41,7 @@
 
 (define-rec-wide-space isa.a64::a64)
 
-;;; ---- the emitters, from (a64-x86-tilings) ----------------------------------------------
+;;; ---- the emitters, from (auto-pair-plans-for 'a64 :x86) ----------------------------------
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun a64-hook-p (insn)
@@ -73,11 +73,11 @@
 ;; decodes: one step at (a64-pc cpu), which raises :illegal; true when the block must be left
 (define-rec-step-entry a64 a64-step)
 
-;; A64 as a guest of the recompiler (guest.lisp): its emitters from (a64-x86-tilings), its block
+;; A64 as a guest of the recompiler (guest.lisp): its emitters from (auto-pair-plans-for 'a64 :x86), its block
 ;; ends, an interpreter entry per instruction (rec_step_<index>: a direct call the host predicts),
 ;; its translator and lookup, its blocks linked
 (define-rec-guest :a64 :isa a64 :prefix rec :decode a64-decode :fetch rec-fetch
-  :plans (a64-x86-tilings) :ends-block-p a64-ends-block-p :hook-p a64-hook-p
+  :plans (auto-pair-plans-for 'a64 :x86) :ends-block-p a64-ends-block-p :hook-p a64-hook-p
   :step a64-step-body :step-default rec-step :chain t)
 
 ;; a block of A64 code: uint32_t (*)(a64 *cpu, uint8_t *wmem) -> the instructions run. A Lisp

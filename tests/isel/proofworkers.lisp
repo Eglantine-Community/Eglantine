@@ -10,7 +10,7 @@
 
 (defparameter *names* (list 'isa.spu::a 'isa.spu::shufb 'isa.spu::rotqmbyi 'isa.spu::fsmbi 'isa.spu::clgt
                             'isa.spu::mpy 'isa.spu::lqx 'isa.spu::stqd))
-(defparameter *tilings* (spu-x86-tilings-of *names*))
+(defparameter *tilings* (auto-pair-tilings-of 'isa.spu::spu :x86 *names*))
 
 (let ((check (fdefinition 'verify-guest-variant)))
   (setf (fdefinition 'verify-guest-variant)

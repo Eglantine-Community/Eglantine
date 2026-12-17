@@ -843,12 +843,15 @@
                                    (and s (fboundp s) s))
                                  (let ((s (find-symbol (format nil "~A-~A-TILINGS" p (symbol-name ih)) pkg)))
                                    (and s (fboundp s) s)))))
-           ;; else the guest's own layer for any host (guest-<isa>.lisp: guest-cbc.lisp's CBC-HOST-TILINGS),
-           ;; given the host
-           (any (and (not fn)
+           ;; else an auto pair (DEFINE-AUTO-PAIR, autopair.lisp), or the guest's own layer for any host
+           ;; (guest-<isa>.lisp: guest-cbc.lisp's CBC-HOST-TILINGS), given the host
+           (auto (and (not fn) (isel:auto-pair-plans-for isa ih)))
+           (any (and (not fn) (not auto)
                      (loop for p in prefixes
                            thereis (let ((s (find-symbol (format nil "~A-HOST-TILINGS" p) pkg)))
                                      (and s (fboundp s) s))))))
+      (when auto
+        (return-from rec-host-tilings auto))
       (when any
         (return-from rec-host-tilings (funcall any ih)))
       (unless fn

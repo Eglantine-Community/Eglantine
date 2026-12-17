@@ -4,5 +4,5 @@
 (in-package :isel)
 
 (let ((six (mapcar (lambda (n) (intern n :isa.spu)) '("ROTQBI" "ROTQBII" "ROTQMBI" "ROTQMBII" "SHLQBI" "SHLQBII"))))
-  (print-spu-x86 8 six)
-  (print-spu-x86-proofs six))
+  (print-auto-pair-tilings 'isa.spu::spu :x86 :samples 8 :names six)
+  (print-auto-pair-proofs "spu -> x86-64" 'isa.spu::spu :x86 :names six))

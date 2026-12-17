@@ -6,11 +6,11 @@
 (in-package :isel)
 
 (defparameter *chan-names* '(isa.spu::rdch isa.spu::wrch isa.spu::rchcnt isa.spu::bisled))
-(defparameter *chan-tilings* (spu-x86-search *chan-names*))
+(defparameter *chan-tilings* (auto-pair-search 'isa.spu::spu :x86 :names *chan-names*))
 
 (let ((*print-pretty* nil))
-  (print-spu-x86 32 *chan-names*)
-  (print-spu-x86-proofs *chan-names*))
+  (print-auto-pair-tilings 'isa.spu::spu :x86 :samples 32 :names *chan-names*)
+  (print-auto-pair-proofs "spu -> x86-64" 'isa.spu::spu :x86 :names *chan-names*))
 
 ;; 1. Verify every side-effect declaration of the SPU channel call effects
 (dolist (spec `((isa.spu:spu-chan-count nil nil nil nil nil t 1 32)
@@ -51,7 +51,7 @@
              (isa.spu::bisled . isa.spu::rchcnt)))
   (let ((v (second (assoc (car m) *chan-tilings*))))
     (format t "~(~A~)'s plan as ~(~A~): ~(~A~)~%"
-            (car m) (cdr m) (car (prove-spu-variant (cdr m) v)))))
+            (car m) (cdr m) (car (prove-guest-variant 'isa.spu::spu (isel-host :x86) (cdr m) v)))))
 
 ;; 3. Semantic SAT refutations for wrong bit placement, wrong call metadata, and wrong lane extraction
 (let* ((rdch-v (second (assoc 'isa.spu::rdch *chan-tilings*)))

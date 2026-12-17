@@ -18,12 +18,14 @@
 (define-rec-space spu)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar isel::*spu-glue-tilings* nil)
   (defparameter *spu-glue-ready*
-    (isel:run-sharded-plans
-     (list (list :key "spux86" :what "SPU -> x86-64" :isa 'isa.spu::spu :parts 4
-                 :var 'isel::*spu-x86-tilings*
-                 :search (lambda (part parts)
-                           (isel:spu-x86-search nil :best :part part :parts parts)))))))
+    (or (and isel::*spu-glue-tilings* t)
+        (isel:run-sharded-plans
+         (list (list :key "spux86" :what "SPU -> x86-64" :isa 'isa.spu::spu :parts 4
+                     :var 'isel::*spu-glue-tilings*
+                     :search (lambda (part parts)
+                               (isel:auto-pair-search 'isa.spu::spu :x86 :part part :parts parts))))))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (when *spu-glue-ready*
@@ -43,10 +45,8 @@
             nil)
       "the store written for this test (the header)")
 
-    (defparameter *spu-plans* (isel:spu-x86-tilings)
-      "isel's SPU plans, read once here: their search is the one of the tests' search fixtures, under the digest
-       of the files read up to this one (SEARCH-CACHE-FILE). A later file that asks ISEL:SPU-X86-TILINGS again
-       asks under another digest, so it searches again, in its own process and without the fixture's workers")
+    (defparameter *spu-plans* isel::*spu-glue-tilings*
+      "isel's SPU plans, kept once here (either by spufloat.lisp/spudouble.lisp or by run-sharded-plans)")
 
     (defparameter *real-store* (and (cdr (assoc 'isa.spu::stqd *spu-plans*)) t)
       "does isel cover stqd?")

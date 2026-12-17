@@ -4,12 +4,46 @@
 # what they depend on (cmake/isplans.cmake), and so has a host that declares its tiles file (DEFINE-HOST-TILES).
 # Both are found as a line of their own in the pair's or the host's files, so that no rule names a pair.
 #
-#   xspe_lisp_declared(OUT MACRO NAME FILES...)  the line of FILES that starts with (MACRO "NAME", empty when none
-#   xspe_host_tiles(OUT HOST)                    HOST's tiles file, its rule added; empty when HOST declares none
-#   xspe_pair_plans(OUT PAIR TILES)              PAIR's plans files (one per part), their rules added; empty when
-#                                                PAIR declares none. Searched with the build's selection, the
-#                                                guest's and the host's ISA (and the guests it needs), isel, TILES
-#                                                and the pair's files
+# Zero-file auto pairs (src/isel/autopair.lisp, DEFINE-AUTO-PAIR) have no src/isel/<pair>.lisp file:
+# src/isel/files.cmake generates the 1-line (define-auto-pair ...) into <gen_dir>/<pair>.lisp via
+# xspe_auto_pair, and cmake/recpairs.cmake recognizes them as recompiler pairs.
+#
+#   xspe_auto_pair(OUT GEN_DIR PAIR)            generate <GEN_DIR>/<PAIR>.lisp with (define-auto-pair ...)
+#   xspe_lisp_declared(OUT MACRO NAME FILES...) the line of FILES that starts with (MACRO "NAME", empty when none
+#   xspe_host_tiles(OUT HOST)                   HOST's tiles file, its rule added; empty when HOST declares none
+#   xspe_pair_plans(OUT PAIR TILES)             PAIR's plans files (one per part), their rules added; empty when
+#                                               PAIR declares none. Searched with the build's selection, the
+#                                               guest's and the host's ISA (and the guests it needs), isel, TILES
+#                                               and the pair's files
+include_guard(GLOBAL)
+
+set(XSPE_AUTO_PAIR_spux86 ":guest isa.spu::spu :host :x86 :var *spux86-auto* :strategy :best :limit 3600")
+set(XSPE_AUTO_PAIR_cbcx86 ":guest isa.cbc::cbc :host :x86 :var *cbcx86-auto*")
+set(XSPE_AUTO_PAIR_a64x86 ":guest isa.a64::a64 :host :x86 :var *a64x86-auto* :parts 8")
+
+function(xspe_auto_pair_write_if_changed path content)
+    set(_existing "")
+    if(EXISTS "${path}")
+        file(READ "${path}" _existing)
+    endif()
+    if(NOT _existing STREQUAL "${content}")
+        get_filename_component(_dir "${path}" DIRECTORY)
+        file(MAKE_DIRECTORY "${_dir}")
+        file(WRITE "${path}" "${content}")
+    endif()
+endfunction()
+
+function(xspe_auto_pair out gen_dir pair)
+    if(NOT DEFINED XSPE_AUTO_PAIR_${pair})
+        message(FATAL_ERROR "xspe_auto_pair: unknown auto pair ${pair}")
+    endif()
+    set(_path "${gen_dir}/${pair}.lisp")
+    xspe_auto_pair_write_if_changed("${_path}"
+        "(in-package :isel)\n(define-auto-pair \"${pair}\" ${XSPE_AUTO_PAIR_${pair}})\n")
+    set(_list "${${out}}")
+    list(APPEND _list "${_path}")
+    set(${out} "${_list}" PARENT_SCOPE)
+endfunction()
 function(xspe_lisp_declared out macro name)
     set(found "")
     foreach(f ${ARGN})
