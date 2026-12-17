@@ -7972,7 +7972,7 @@ static void indep_gpu_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, cons
 				sb_add(par_out, "\n\t");
 			sb_printf(par_out, "0x%08xu%s", grvk_c1("GRVK-WORD", i), i + 1u < wcnt ? ", " : "");
 		}
-		sb_add(par_out, "\n};\n");
+		sb_add(par_out, "};\n");
 		if (gi->nscalars > 0) {
 			sb_printf(par_out, "static const struct ctil_gpu_scalar_desc %s_sc[] = {\n", fname);
 			for (i = 0; i < (uint32_t)gi->nscalars; i++) {
@@ -7983,7 +7983,11 @@ static void indep_gpu_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, cons
 			}
 			sb_add(par_out, "};\n");
 		}
-		sb_add(par_out, "\n");
+		sb_printf(par_out,
+			  "static const struct ctil_gpu_kernel_blob %s_blobs[] = {\n"
+			  "\t{ \"vk\", %s_spv, %uu * (uint32_t)sizeof(uint32_t), %du, 1u }\n"
+			  "};\n\n",
+			  fname, fname, wcnt, needs_int64);
 	}
 
 	emit(c, "{");
@@ -8006,9 +8010,9 @@ static void indep_gpu_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, cons
 	{
 		const char *bufs_arg = gi->nbufs > 0 ? "ctil_bufs_" : "NULL";
 		const char *sc_arg = gi->nscalars > 0 ? fmt("%s_sc", fname) : "NULL";
-		emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s_spv, %uu, %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u };",
+		emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s_spv, %uu, %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u, %s_blobs, 1u };",
 		     fname, wcnt, bufs_arg, gi->nbufs, sc_arg, gi->nscalars,
-		     (unsigned long long)ops_per_item, needs_int64);
+		     (unsigned long long)ops_per_item, needs_int64, fname);
 	}
 	emit(c, "CTIL_GPU_FOR_KERNEL(%s, &%s, %s, &ctil_kd_, UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx));",
 	     fname, ctx, nv,
@@ -11252,7 +11256,8 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		     "#ifndef CTIL_GPUDISP_H\n"
 		     "struct ctil_gpu_buf_desc { void *host_ptr; uint32_t len; uint8_t elem_bytes; uint8_t signed_elem; uint8_t flags; uint8_t is_float; };\n"
 		     "struct ctil_gpu_scalar_desc { uint32_t ctx_off; uint8_t size_bytes; uint8_t signed_val; uint8_t is_bool; uint8_t is_float; };\n"
-		     "struct ctil_gpu_kernel_desc { const uint32_t *spv_words; uint32_t spv_word_count; const struct ctil_gpu_buf_desc *bufs; uint32_t nbufs; const struct ctil_gpu_scalar_desc *scalars; uint32_t nscalars; uint64_t ops_per_item; uint8_t has_exec_counter; uint8_t needs_int64; uint8_t ban_opsrem_ok; };\n"
+		     "struct ctil_gpu_kernel_blob { const char *backend; const void *code; uint32_t code_bytes; uint8_t needs_int64; uint8_t ban_opsrem_ok; };\n"
+		     "struct ctil_gpu_kernel_desc { const uint32_t *spv_words; uint32_t spv_word_count; const struct ctil_gpu_buf_desc *bufs; uint32_t nbufs; const struct ctil_gpu_scalar_desc *scalars; uint32_t nscalars; uint64_t ops_per_item; uint8_t has_exec_counter; uint8_t needs_int64; uint8_t ban_opsrem_ok; const struct ctil_gpu_kernel_blob *blobs; uint32_t nblobs; };\n"
 		     "#endif\n"
 		     "#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) do { (void)(kdesc); (void)(gl); "
 		     "(void)(gp); (void)(cp); CTIL_PAR_FOR((fn), (ctx), (n)); } while (0)\n#endif\n"

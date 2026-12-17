@@ -111,6 +111,14 @@ struct ctil_gpu_scalar_desc {
 	uint8_t is_float;   /* 1 for single-float */
 };
 
+struct ctil_gpu_kernel_blob {
+	const char *backend; /* "vk", "amdgpu", "dx12", "adreno", ... */
+	const void *code;
+	uint32_t code_bytes;
+	uint8_t needs_int64;
+	uint8_t ban_opsrem_ok;
+};
+
 struct ctil_gpu_kernel_desc {
 	const uint32_t *spv_words;
 	uint32_t spv_word_count;
@@ -122,18 +130,49 @@ struct ctil_gpu_kernel_desc {
 	uint8_t has_exec_counter;
 	uint8_t needs_int64;
 	uint8_t ban_opsrem_ok;
+	const struct ctil_gpu_kernel_blob *blobs;
+	uint32_t nblobs;
 };
+
+struct ctil_gpu_launch_req {
+	uint32_t slot_index;
+	const struct ctil_gpu_kernel_blob *blob;
+	uint32_t wg_size;
+	const uint32_t *u0_words;
+	uint32_t u0_word_count;
+	uint32_t *buf_words;
+	uint32_t buf_word_count;
+	uint32_t groups_x;
+	uint32_t groups_y;
+	uint32_t groups_z;
+	uint32_t exec_counter_out;
+};
+
+struct ctil_gpu_backend_ops {
+	const char *backend;
+	int (*upload)(void **handle, const struct ctil_gpu_launch_req *req);
+	int (*launch)(void *handle, const struct ctil_gpu_launch_req *req);
+	int (*readback)(void *handle, struct ctil_gpu_launch_req *req);
+	uint32_t (*counter)(void *handle, const struct ctil_gpu_launch_req *req);
+	void (*finish)(void *handle);
+};
+
+int ctil_gpu_register_backend(const struct ctil_gpu_backend_ops *ops);
+const struct ctil_gpu_backend_ops *ctil_gpu_find_backend(const char *backend);
+const struct ctil_gpu_kernel_blob *ctil_gpu_find_blob(const struct ctil_gpu_kernel_desc *kdesc, const char *backend);
 
 struct ctil_gpu_stats {
 	uint64_t vk_dispatches;
+	uint64_t gpu_dispatches;
 	uint64_t cpu_fallbacks;
 	uint64_t cpu_priced_skips;
 	uint32_t last_slot;
 	uint32_t last_groups_x;
 	uint32_t last_exec_counter;
+	const char *last_backend;
 };
 
-/* Transactionally execute an independent loop on GPU (via Vulkan + SpecId 0 specialization)
+/* Transactionally execute an independent loop on any calibrated GPU slot via ctil_gpu_backend_ops
  * or fall back to CPU (ctil_engine_par_for) based on calibrated runtime pricing and probes. */
 void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
                   const struct ctil_gpu_kernel_desc *kdesc,

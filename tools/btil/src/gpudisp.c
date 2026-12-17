@@ -1872,6 +1872,8 @@ out:
 	return ok;
 }
 
+static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend);
+
 static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct ctil_gpu_slot *slot_out,
                                    struct ctil_gpu_probe *probe_out, struct ctil_cpu_probe *cpu_out)
 {
@@ -1885,9 +1887,9 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct
 			atexit(vk_global_atexit);
 			g_vk.atexit_reg = 1;
 		}
-		g_vk.nslots = ctil_discover_vk(g_vk.slots, CTIL_GPU_SLOTS_MAX);
+		g_vk.nslots = ctil_gpu_discover(g_vk.slots, CTIL_GPU_SLOTS_MAX);
 		if (g_vk.nslots > 0)
-			g_vk.nprobes = ctil_probe_vk(UINT32_MAX, g_vk.probes, CTIL_GPU_SLOTS_MAX);
+			g_vk.nprobes = ctil_gpu_probe(UINT32_MAX, g_vk.probes, CTIL_GPU_SLOTS_MAX);
 		ctil_cpu_probe(&g_vk.cpu_probe);
 		g_vk.probed = 1;
 	}
@@ -1897,6 +1899,8 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct
 	for (i = 0; i < g_vk.nprobes; i++) {
 		uint32_t idx = g_vk.probes[i].index;
 		const struct ctil_gpu_slot *sl = NULL;
+		const char *bname;
+		const struct ctil_gpu_kernel_blob *blob;
 		if (!g_vk.probes[i].ok)
 			continue;
 		for (j = 0; j < g_vk.nslots; j++) {
@@ -1907,9 +1911,15 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct
 		}
 		if (!sl || sl->shadowed || sl->compute_queues == 0)
 			continue;
-		if (kd && kd->needs_int64 && !sl->int64_ok)
+		bname = sl->backend ? sl->backend : "vk";
+		if (!gpu_find_backend_locked(bname))
 			continue;
-		if (kd && !kd->ban_opsrem_ok && sl->ban_opsrem)
+		blob = kd ? ctil_gpu_find_blob(kd, bname) : NULL;
+		if (kd && !blob)
+			continue;
+		if (blob ? (blob->needs_int64 && !sl->int64_ok) : (kd && kd->needs_int64 && !sl->int64_ok))
+			continue;
+		if (blob ? (!blob->ban_opsrem_ok && sl->ban_opsrem) : (kd && !kd->ban_opsrem_ok && sl->ban_opsrem))
 			continue;
 		if (!best_sl || sl->tier > best_sl->tier ||
 		    (sl->tier == best_sl->tier && sl->discrete > best_sl->discrete) ||
@@ -1962,6 +1972,8 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 	return 0;
 }
 
+static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend);
+
 static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct ctil_gpu_slot *slot_out,
                                    struct ctil_gpu_probe *probe_out, struct ctil_cpu_probe *cpu_out)
 {
@@ -1997,6 +2009,153 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *spv_words, u
 static struct ctil_gpu_stats g_gpu_stats;
 static int g_gpu_force_fail = 0;
 static int g_gpu_fallback_logged = 0;
+
+#define CTIL_GPU_BACKENDS_MAX 16
+static const struct ctil_gpu_backend_ops *g_gpu_backends[CTIL_GPU_BACKENDS_MAX];
+static uint32_t g_gpu_nbackends = 0;
+static int g_gpu_vk_registered = 0;
+
+struct vk_launch_handle {
+	struct ctil_gpu_launch_req req;
+	int executed;
+};
+
+static int vk_backend_upload(void **handle, const struct ctil_gpu_launch_req *req)
+{
+	struct vk_launch_handle *h;
+	if (!handle || !req || !req->blob || !req->blob->code || req->blob->code_bytes < 4u)
+		return 0;
+	h = (struct vk_launch_handle *)calloc(1, sizeof *h);
+	if (!h)
+		return 0;
+	h->req = *req;
+	*handle = h;
+	return 1;
+}
+
+static int vk_backend_launch(void *handle, const struct ctil_gpu_launch_req *req)
+{
+	struct vk_launch_handle *h = (struct vk_launch_handle *)handle;
+	const uint32_t *spv;
+	uint32_t words;
+	if (!h || !req || !req->blob || !req->blob->code)
+		return 0;
+	spv = (const uint32_t *)req->blob->code;
+	words = req->blob->code_bytes / 4u;
+	if (!gpudisp_exec_cached(req->slot_index, spv, words, req->wg_size,
+	                         req->u0_words, req->u0_word_count,
+	                         req->buf_words, req->buf_word_count,
+	                         req->groups_x, req->groups_y, req->groups_z))
+		return 0;
+	h->executed = 1;
+	return 1;
+}
+
+static int vk_backend_readback(void *handle, struct ctil_gpu_launch_req *req)
+{
+	struct vk_launch_handle *h = (struct vk_launch_handle *)handle;
+	(void)req;
+	return h && h->executed ? 1 : 0;
+}
+
+static uint32_t vk_backend_counter(void *handle, const struct ctil_gpu_launch_req *req)
+{
+	(void)handle;
+	return (req && req->buf_words && req->buf_word_count > 0) ? req->buf_words[0] : 0u;
+}
+
+static void vk_backend_finish(void *handle)
+{
+	free(handle);
+}
+
+static const struct ctil_gpu_backend_ops g_vk_backend_ops = {
+	"vk",
+	vk_backend_upload,
+	vk_backend_launch,
+	vk_backend_readback,
+	vk_backend_counter,
+	vk_backend_finish
+};
+
+static void gpu_ensure_default_backends_locked(void)
+{
+	if (!g_gpu_vk_registered) {
+		g_gpu_vk_registered = 1;
+		if (g_gpu_nbackends < CTIL_GPU_BACKENDS_MAX)
+			g_gpu_backends[g_gpu_nbackends++] = &g_vk_backend_ops;
+	}
+}
+
+static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend)
+{
+	uint32_t i;
+	gpu_ensure_default_backends_locked();
+	if (!backend)
+		return NULL;
+	for (i = 0; i < g_gpu_nbackends; i++) {
+		if (g_gpu_backends[i] && g_gpu_backends[i]->backend &&
+		    strcmp(g_gpu_backends[i]->backend, backend) == 0)
+			return g_gpu_backends[i];
+	}
+	return NULL;
+}
+
+int ctil_gpu_register_backend(const struct ctil_gpu_backend_ops *ops)
+{
+	uint32_t i;
+	if (!ops || !ops->backend || !ops->launch)
+		return 0;
+	gpu_lock();
+	gpu_ensure_default_backends_locked();
+	for (i = 0; i < g_gpu_nbackends; i++) {
+		if (g_gpu_backends[i] && g_gpu_backends[i]->backend &&
+		    strcmp(g_gpu_backends[i]->backend, ops->backend) == 0) {
+			g_gpu_backends[i] = ops;
+			gpu_unlock();
+			return 1;
+		}
+	}
+	if (g_gpu_nbackends >= CTIL_GPU_BACKENDS_MAX) {
+		gpu_unlock();
+		return 0;
+	}
+	g_gpu_backends[g_gpu_nbackends++] = ops;
+	gpu_unlock();
+	return 1;
+}
+
+const struct ctil_gpu_backend_ops *ctil_gpu_find_backend(const char *backend)
+{
+	const struct ctil_gpu_backend_ops *ops;
+	gpu_lock();
+	ops = gpu_find_backend_locked(backend);
+	gpu_unlock();
+	return ops;
+}
+
+static struct ctil_gpu_kernel_blob g_vk_compat_blob;
+
+const struct ctil_gpu_kernel_blob *ctil_gpu_find_blob(const struct ctil_gpu_kernel_desc *kdesc, const char *backend)
+{
+	uint32_t i;
+	if (!kdesc || !backend)
+		return NULL;
+	for (i = 0; i < kdesc->nblobs; i++) {
+		const struct ctil_gpu_kernel_blob *b = &kdesc->blobs[i];
+		if (b->backend && b->code && b->code_bytes > 0 && strcmp(b->backend, backend) == 0)
+			return b;
+	}
+	if (strcmp(backend, "vk") == 0 && kdesc->spv_words && kdesc->spv_word_count > 0) {
+		g_vk_compat_blob.backend = "vk";
+		g_vk_compat_blob.code = kdesc->spv_words;
+		g_vk_compat_blob.code_bytes = kdesc->spv_word_count * (uint32_t)sizeof(uint32_t);
+		g_vk_compat_blob.needs_int64 = kdesc->needs_int64;
+		g_vk_compat_blob.ban_opsrem_ok = kdesc->ban_opsrem_ok;
+		return &g_vk_compat_blob;
+	}
+	return NULL;
+}
 
 static void gpu_log_fallback_once(const char *reason)
 {
@@ -2098,7 +2257,8 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	force_fail = g_gpu_force_fail;
 	gpu_unlock();
 
-	if (!kdesc || !kdesc->spv_words || kdesc->spv_word_count == 0) {
+	if (!kdesc || ((kdesc->nblobs == 0 || !kdesc->blobs) &&
+	               (!kdesc->spv_words || kdesc->spv_word_count == 0))) {
 		if (force_fail)
 			gpu_log_fallback_once("forced launch failure");
 		else {
@@ -2283,25 +2443,58 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		}
 	}
 
-	if (!gpudisp_exec_cached(slot.index, kdesc->spv_words, kdesc->spv_word_count, wg_size,
-	                         u0_words, 16u, buf_words, total_words, groups_x, 1u, 1u)) {
-		free(buf_words);
-		free(buf_byte_offs);
-		free(buf_off_words);
-		free(buf_wcnts);
-		gpu_log_fallback_once("Vulkan dispatch failed");
-		ctil_engine_par_for(fn, ctx, n);
-		return;
-	}
-
-	if (kdesc->has_exec_counter && buf_words[0] != groups_x) {
-		free(buf_words);
-		free(buf_byte_offs);
-		free(buf_off_words);
-		free(buf_wcnts);
-		gpu_log_fallback_once("exec_counter mismatch");
-		ctil_engine_par_for(fn, ctx, n);
-		return;
+	{
+		const char *bname = slot.backend ? slot.backend : "vk";
+		const struct ctil_gpu_backend_ops *ops = ctil_gpu_find_backend(bname);
+		const struct ctil_gpu_kernel_blob *blob = ctil_gpu_find_blob(kdesc, bname);
+		struct ctil_gpu_launch_req req;
+		void *handle = NULL;
+		int ok = 1;
+		if (!ops || !blob) {
+			free(buf_words);
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			gpu_lock();
+			g_gpu_stats.cpu_priced_skips++;
+			gpu_unlock();
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
+		memset(&req, 0, sizeof req);
+		req.slot_index = slot.index;
+		req.blob = blob;
+		req.wg_size = wg_size;
+		req.u0_words = u0_words;
+		req.u0_word_count = 16u;
+		req.buf_words = buf_words;
+		req.buf_word_count = total_words;
+		req.groups_x = groups_x;
+		req.groups_y = 1u;
+		req.groups_z = 1u;
+		if (ops->upload && !ops->upload(&handle, &req))
+			ok = 0;
+		if (ok && ops->launch && !ops->launch(handle, &req))
+			ok = 0;
+		if (ok && ops->readback && !ops->readback(handle, &req))
+			ok = 0;
+		if (ok && kdesc->has_exec_counter) {
+			uint32_t cnt = ops->counter ? ops->counter(handle, &req) : buf_words[0];
+			req.exec_counter_out = cnt;
+			if (cnt != groups_x)
+				ok = 0;
+		}
+		if (ops->finish)
+			ops->finish(handle);
+		if (!ok) {
+			free(buf_words);
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			gpu_log_fallback_once("GPU backend dispatch failed");
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
 	}
 
 	for (b = 0; b < kdesc->nbufs; b++) {
@@ -2325,10 +2518,13 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 
 	gpu_lock();
-	g_gpu_stats.vk_dispatches++;
+	g_gpu_stats.gpu_dispatches++;
+	if (!slot.backend || strcmp(slot.backend, "vk") == 0)
+		g_gpu_stats.vk_dispatches++;
 	g_gpu_stats.last_slot = slot.index;
 	g_gpu_stats.last_groups_x = groups_x;
 	g_gpu_stats.last_exec_counter = buf_words[0];
+	g_gpu_stats.last_backend = slot.backend ? slot.backend : "vk";
 	gpu_unlock();
 
 	free(buf_words);

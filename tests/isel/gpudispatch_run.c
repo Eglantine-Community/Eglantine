@@ -76,10 +76,32 @@ static int has_viable_vk_compute(void)
 	return 0;
 }
 
+static int mock_launch(void *handle, const struct ctil_gpu_launch_req *req)
+{
+	(void)handle;
+	(void)req;
+	return 1;
+}
+
+static const struct ctil_gpu_backend_ops g_mock_backend = {
+	"test-mock",
+	NULL,
+	mock_launch,
+	NULL,
+	NULL,
+	NULL
+};
+
 int main(void)
 {
 	struct ctil_gpu_stats st;
 	uint32_t i;
+
+	if (!ctil_gpu_find_backend("vk") || !ctil_gpu_register_backend(&g_mock_backend) ||
+	    ctil_gpu_find_backend("test-mock") != &g_mock_backend) {
+		fprintf(stderr, "FAIL: backend registry check failed\n");
+		return 1;
+	}
 
 	if (!has_viable_vk_compute()) {
 		printf("SKIP: no Vulkan compute device\n");
@@ -113,11 +135,11 @@ int main(void)
 	ctil_gpu_reset_stats();
 	kit_run_u32(100000u);
 	ctil_gpu_get_stats(&st);
-	if (st.vk_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_groups_x == 0 ||
-	    st.last_exec_counter != st.last_groups_x) {
-		fprintf(stderr, "FAIL(b): vk=%llu fb=%llu groups=%u exec=%u\n",
-		        (unsigned long long)st.vk_dispatches, (unsigned long long)st.cpu_fallbacks,
-		        st.last_groups_x, st.last_exec_counter);
+	if (st.gpu_dispatches == 0 || st.vk_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_groups_x == 0 ||
+	    st.last_exec_counter != st.last_groups_x || !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
+		fprintf(stderr, "FAIL(b): gpu=%llu vk=%llu fb=%llu groups=%u exec=%u\n",
+		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.vk_dispatches,
+		        (unsigned long long)st.cpu_fallbacks, st.last_groups_x, st.last_exec_counter);
 		return 1;
 	}
 	for (i = 0; i < 100000u; i++) {
