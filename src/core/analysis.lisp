@@ -4,7 +4,7 @@
 ;;;; The parts of a width analysis that belong to no pair and no ISA: the bits a register of a file holds
 ;;;; (FILE-VALUE-WIDTH), the registers narrower than their places (NARROW-REGISTERS), an invariant that every
 ;;;; instruction's writes keep (WRITES-KEEP-WIDTHS-P), the widths that a declaration of the state gives
-;;;; (STATE-INT-FIELDS, STATE-READ-WIDTH), the bounds of a quotient and a
+;;;; (STATE-INT-FIELDS, STATE-READ-WIDTH) or a call's (DECLARED-CALL-WIDTH), the bounds of a quotient and a
 ;;;; remainder (QUOTIENT-REMAINDER-WIDTH), and a choice read arm by arm under its test's facts (WIDTH-BY-ARMS,
 ;;;; ZERO-TEST-FACTS). The analysis of a value itself (its width, the ranges a test gives) is the caller's
 ;;;; (isel's UWIDTH, CONST-RANGE, TEST-RANGES): each function here takes it as an argument, so that core loads
@@ -90,6 +90,14 @@
           ((and (consp x) (eq (car x) 'aref) (= (length x) 3) (consp (second x)) (= (length (second x)) 2)
                 (symbolp (car (second x))) (symbolp (second (second x))))
            (state-array-element-bits isa (car (second x))))))
+
+  (defun declared-call-width (x)
+    "the bits of X, a call whose declaration gives its result's width: a DEFCALL's result bits, or a bus
+     read's (DEFBUS: :bus-read-bits on its name, a machine's own definition of it too); nil for any other"
+    (and (consp x) (symbolp (car x)) (car x)
+         (let ((info (find-call (car x))))
+           (or (and info (call-result-bits info))
+               (let ((n (get (car x) :bus-read-bits))) (and (integerp n) n))))))
 
   (defun remainder-divisor (a p)
     "B when P is (* (truncate A B) B) or (* B (truncate A B)), so that (- A P) is A's remainder by B; else nil"

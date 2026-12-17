@@ -108,7 +108,8 @@
                                                          (or (funcall single (second x))
                                                              (cdr (assoc (guest-slot-sym (second x)) sl))))
                                                         ((symbolp x) (cdr (assoc x *field-widths*)))
-                                                        (t (state-read-width isa x (state-fields isa))))))
+                                                        (t (or (state-read-width isa x (state-fields isa))
+                                                               (declared-call-width x))))))
                                  (*uwidth-memo* nil))
                              (and (writes-keep-widths-p
                                    (isa-insn-list isa)
