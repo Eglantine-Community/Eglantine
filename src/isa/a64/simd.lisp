@@ -58,8 +58,8 @@
 ;; cut written in it as the x86 forms write theirs (src/isel/match.lisp); the
 ;; 64-bit one has half of them, and EXPR (which may set FPSR.QC) runs for no
 ;; element the arrangement does not have. Only the registers EXPR names are
-;; read.
-(defmacro a64-vmap (esize (&rest bindings) expr)
+;; read. A scalar arrangement has one active lane regardless of Q.
+(defmacro a64-vmap (esize (&rest bindings) expr &optional scalar)
   (labels ((names-p (name form)
              (cond ((eq form name) t)
                    ((consp form) (or (names-p name (car form)) (names-p name (cdr form))))
@@ -74,13 +74,17 @@
                                            gs used))
                             (wrap ,esize ,expr))))))
       `(let (,@(mapcar (lambda (g b) `(,g (vreg ,(second b)))) gs used))
-         (set-reg vreg rd (if (= q 1) ,(funcall elements (* 2 n)) ,(funcall elements n)))))))
+         (set-reg vreg rd ,(if scalar (funcall elements 1)
+                               `(if (= q 1) ,(funcall elements (* 2 n)) ,(funcall elements n))))))))
 
 ;; (smap esize (bindings...) expr): the scalar form: element 0 of each
 ;; register in BINDINGS ((X REG)), V[d] at ESIZE bits EXPR
 (defmacro smap (esize (&rest bindings) expr)
-  `(let ,(mapcar (lambda (b) `(,(first b) (el ,esize (vreg ,(second b)) 0))) bindings)
-     (set-v rd ,esize ,expr)))
+  ;; Keep the sticky write inside the active lane, as for a vector.
+  (if (and (consp expr) (member (car expr) '(ssatq usatq)))
+      `(a64-vmap ,esize ,bindings ,expr t)
+      `(let ,(mapcar (lambda (b) `(,(first b) (el ,esize (vreg ,(second b)) 0))) bindings)
+         (set-v rd ,esize ,expr))))
 
 ;; (velems w n (bindings...) expr): an N-lane value of W-bit lanes, lane e
 ;; (E) EXPR; a binding (X REG EW BASE) binds X to element e + BASE of EW bits
