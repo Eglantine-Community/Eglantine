@@ -6,7 +6,7 @@ m68000 -> x86-64: 108 of 277 instructions with a proved plan (129 variants), 0 o
   4 no case: a write it cannot take: (:EFFECT ISA.M68K::M68000-SET-SR): andiw.i.sr oriw.i.sr eoriw.i.sr rte
   3 T is not an integer: aslb.d.d aslw.d.d asll.d.d
   3 no case: a value symexec cannot follow: (:EFFECT MEM-WRITE): linkw.a.i bsrs.rel bsrw.rel
-  2 unsatisfiable guard: aslw.i.d asll.i.d
+  2 no covering of a case a field value reaches (the variant left is under an unsatisfiable guard): aslw.i.d asll.i.d
   1 no case: a write it cannot take: (:PLACE (ISA.M68K:M68K-RESETS CPU)): reset
   1 no case: a write it cannot take: (:PLACE (ISA.M68K:M68K-STOP CPU)): stop.i
   1 not proved: refuted: abcd.d.d
