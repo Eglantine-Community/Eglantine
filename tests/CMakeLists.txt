@@ -1124,16 +1124,17 @@ add_test(NAME lower_indep_c
         -P ${xspe_tests}/cmatch.cmake)
 # independent loops recognised from their accesses (tools/btil/src/recog.inc), with no (declare (independent)): the
 # sums as the ordinary loops' (lower_recog; its golden is the program lowered without --recognise), and in the C the
-# recognised loops' plans and the hybrid guard of a count, none for the dependent loops, and what --indep-debug says
-# of each loop: static, hybrid with the bound the search found, or dependent with the reason (lower_recog_c)
+# recognised loops' plans and the hybrid guard of a count, a reduction's parts, none for the dependent loops, and
+# what --indep-debug says of each loop: static, hybrid with the bound the search found, the reductions, or dependent
+# with the reason (lower_recog_c)
 xspe_lower_test(recog ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/recog.lisp)
 xspe_ctil_opts(TESTS lower_recog OPTS --recognise)
 add_test(NAME lower_recog_c
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_recog_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=recog_c
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/recog.lisp"
-        "-DMATCH=CTIL_PAR_FOR\\(f_core__rc_gather_[0-9]+_parfn1, ;CTIL_PAR_FOR\\(f_core__rc_chains_[0-9]+_parfn1, ;<= \\(uint64_t\\)\\(UINT64_C\\(0x40\\)\\);CTIL_LANES$"
-        "-DNOMATCH=rc_sum_[0-9]+_parfn;rc_shift_[0-9]+_parfn;rc_window_[0-9]+_parfn"
-        "-DERRMATCH=RC-ROWS:[0-9]+: independent \\(static\\);RC-GATHER:[0-9]+: independent \\(static\\);RC-CHAINS:[0-9]+: independent \\(hybrid: count <= 64\\);RC-SCRATCH:[0-9]+: independent \\(hybrid: \\(%STRUCT-REF CORE::[*]RCS[*] 'CORE::RCS 0\\) <= 12\\);RC-SUM:[0-9]+: dependent: writes a value every iteration shares;RC-SHIFT:[0-9]+: dependent: two iterations meet at once;RC-WINDOW:[0-9]+: dependent: two iterations meet at once"
+        "-DMATCH=CTIL_PAR_FOR\\(f_core__rc_gather_[0-9]+_parfn1, ;CTIL_PAR_FOR\\(f_core__rc_chains_[0-9]+_parfn1, ;CTIL_PAR_FOR\\(f_core__rc_reduce_[0-9]+_parfn1, ;v_core__hits_[0-9]+_red\\[CTIL_PAR_WORKER\\(\\)\\];<= \\(uint64_t\\)\\(UINT64_C\\(0x40\\)\\);CTIL_LANES$"
+        "-DNOMATCH=rc_sum_[0-9]+_parfn;rc_shift_[0-9]+_parfn;rc_window_[0-9]+_parfn;rc_unreduce_[0-9]+_parfn"
+        "-DERRMATCH=RC-ROWS:[0-9]+: independent \\(static\\);RC-GATHER:[0-9]+: independent \\(static\\);RC-CHAINS:[0-9]+: independent \\(hybrid: count <= 64\\);RC-SCRATCH:[0-9]+: independent \\(hybrid: \\(%STRUCT-REF CORE::[*]RCS[*] 'CORE::RCS 0\\) <= 12\\);RC-SUM:[0-9]+: dependent: writes a value every iteration shares;RC-SHIFT:[0-9]+: dependent: two iterations meet at once;RC-WINDOW:[0-9]+: dependent: two iterations meet at once;RC-REDUCE:[0-9]+: independent \\(static; reductions: HITS [+] BITS logior TOP max\\);RC-UNREDUCE:[0-9]+: dependent: assigns a variable of the function around it"
         -P ${xspe_tests}/cmatch.cmake)
 xspe_ctil_opts(TESTS lower_recog_c OPTS --recognise --indep-debug)
 # a DEFINE-PAGED function (src/core/host.lisp): its values as ECL's (lower_paged), and in the C the scope that

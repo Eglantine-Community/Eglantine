@@ -14,6 +14,10 @@
 ;;   rc-sum       a sum into one value every iteration shares: dependent
 ;;   rc-shift     element I + 1 from element I: dependent
 ;;   rc-window    an index loaded from the table (not bounded below the row): dependent
+;;   rc-reduce    a count, a bit mask and a largest value, each only accumulated into in the body: static
+;;                with three reductions, each worker's parts merged after the loop; run with 250 iterations
+;;                of some thousand cycles (the workers' plan) and with 3 (the ordinary loop)
+;;   rc-unreduce  a sum the body also reads for an index: dependent (assigns a variable around it)
 (in-package :core)
 
 (defconstant +rc-row+ 12)
@@ -23,8 +27,8 @@
 (defvar *rc-tab* (make-array 4096 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rc-out* (make-array 256 :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rc-ix* (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 0))
-(declaim (type (simple-array (unsigned-byte 8) (4)) *rc-n*))
-(defvar *rc-n* (make-array 4 :element-type '(unsigned-byte 8) :initial-contents '(60 100 9 14))
+(declaim (type (simple-array (unsigned-byte 8) (6)) *rc-n*))
+(defvar *rc-n* (make-array 6 :element-type '(unsigned-byte 8) :initial-contents '(60 100 9 14 250 3))
   "the counts, from an array: a constant argument would specialise the function to a constant count")
 
 (defstruct (rcs (:conc-name rcs-))
@@ -128,6 +132,28 @@
     (setf (aref (rcs-tmp *rcs*) (+ (* c +rc-row+) (aref *rc-ix* c))) c))
   (aref (rcs-tmp *rcs*) 0))
 
+(defun rc-reduce (n)
+  "how many rows hash above half, their hashes' bits together, the largest: three reductions"
+  (declare (type (unsigned-byte 8) n))
+  (let ((hits 0) (bits 0) (top 0))
+    (declare (type (unsigned-byte 32) hits bits top))
+    (dotimes (i n)
+      (let ((h (rc-work i)))
+        (declare (type (unsigned-byte 32) h))
+        (when (> h #x7FFFFFFF) (incf hits))
+        (setq bits (logior bits (logand h #xFF)))
+        (setq top (max top h))))
+    (logand (+ (* hits 1000003) (* bits 7919) top) #xFFFFFFFFFF)))
+
+(defun rc-unreduce (n)
+  (declare (type (unsigned-byte 8) n))
+  (let ((s 0))
+    (declare (type (unsigned-byte 8) s))
+    (dotimes (i n)
+      (setf (aref *rc-out* (+ s 128)) i)
+      (setq s (logand (+ s 1) #x7F)))
+    s))
+
 (define-entry main "main" ()
   (host-write-string "rows ") (host-write-udec (rc-rows 200)) (host-newline)
   (host-write-string "chains ") (host-write-udec (rc-chains (aref *rc-n* 0))) (host-newline)
@@ -137,4 +163,7 @@
   (host-write-string "gather ") (host-write-udec (rc-gather 250)) (host-newline)
   (host-write-string "sum ") (host-write-udec (rc-sum 100)) (host-newline)
   (host-write-string "shift ") (host-write-udec (rc-shift 100)) (host-newline)
-  (host-write-string "window ") (host-write-udec (rc-window 30)) (host-newline))
+  (host-write-string "window ") (host-write-udec (rc-window 30)) (host-newline)
+  (host-write-string "reduce ") (host-write-udec (rc-reduce (aref *rc-n* 4))) (host-newline)
+  (host-write-string "reduce ") (host-write-udec (rc-reduce (aref *rc-n* 5))) (host-newline)
+  (host-write-string "unreduce ") (host-write-udec (rc-unreduce 100)) (host-newline))

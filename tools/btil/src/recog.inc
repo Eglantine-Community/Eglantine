@@ -109,6 +109,7 @@ typedef struct {
 	} caps[RG_MAXATOM];
 	int ncaps;
 	L hints; /* ((sym lo . hi) ...) of LOOP's FOR clauses */
+	L reds;  /* ((sym . op) ...): variables around the loop the body only accumulates into (rg_red_scan) */
 	L blocks; /* ((name . index) ...) of the BLOCKs walked: RETURN-FROM's values */
 	rgv bres[64];
 	int nblk;
@@ -598,6 +599,36 @@ static rgv rg_atom(rgctx *x, L base, int slot, int64_t lo, int64_t hi, L rform)
 	return v;
 }
 
+/* S's assignment of V is one of its reduction's accumulations: S is a reduction (rg_reductions), and for
+ * a sum, V is s and a term of 0 at least */
+static int rg_red_check(rgctx *x, L s, rgv v, L form)
+{
+	L r;
+	int i;
+	(void)form;
+	for (r = x->reds; CONSP(r); r = CDR(r))
+		if (car(CAR(r)) == s)
+			break;
+	if (!CONSP(r))
+		return 0;
+	if (iv_to_i64(INT_IV(CDR(CAR(r)))) != 1)
+		return 1;
+	/* (+ s e): the value's term of s once, the rest at least 0 */
+	for (i = 0; i < x->natoms; i++)
+		if (x->atoms[i].base == s && x->atoms[i].slot == -3)
+			break;
+	if (i == x->natoms || v.k != RG_INT || v.a != 0)
+		return 0;
+	for (int k = 0; k < v.nt; k++)
+		if (v.at[k] == i) {
+			rgv e = v;
+			e.co[k] -= 1;
+			e = rg_fold(e);
+			return v.co[k] == 1 && e.lo >= 0;
+		}
+	return 0;
+}
+
 /* ---- globals ---------------------------------------------------------------------------------------- */
 
 /* the value of global SYM, read in the body */
@@ -642,6 +673,121 @@ static rgv rg_global(rgctx *x, L sym, L form)
 /* ---- the walk --------------------------------------------------------------------------------------- */
 
 static rgv rg_eval(rgctx *x, L form, L fenv, rgvar **env, int depth);
+
+/* ---- reductions ------------------------------------------------------------------------------------
+ *
+ * A variable around the loop that the body only accumulates into, (setq s (OP s e)) with OP one of +,
+ * LOGIOR, LOGXOR, LOGAND, MIN, MAX on integers and E free of s (INCF's expansion, (let* ((g (OP s e)))
+ * (setq s g)), too), is a reduction: each worker accumulates its iterations into a part of its own,
+ * from OP's identity, and the parts are merged into s after the loop in the workers' order. The ops are
+ * associative and commutative on integers, so s ends the same for any number of workers; a sum's terms
+ * must be at least 0 (checked in the walk), so that no part passes a bound the whole does not. Any other
+ * mention of s in the body, its expansions included (a macro may name it), makes it no reduction: the
+ * assignment is then refused as before. */
+
+static int rg_red_op(L op)
+{
+	const char *n;
+	if (!SYMBOLP(op) || SYM_HOME(op) != pkg_cl)
+		return 0;
+	n = SYM_NAME(op);
+	return !strcmp(n, "+") ? 1 : !strcmp(n, "LOGIOR") ? 2 : !strcmp(n, "LOGXOR") ? 3 : !strcmp(n, "LOGAND") ? 4
+	       : !strcmp(n, "MIN") ? 5 : !strcmp(n, "MAX") ? 6 : !strcmp(n, "1+") ? 1 : 0;
+}
+
+/* E is (OP ... s ...) with s once and the rest free of it -> OP's code, else 0 */
+static int rg_red_rhs(L e, L s, L fenv, int depth);
+static int rg_red_count(L form, L s, L fenv, int *op, int depth);
+
+static int rg_red_rhs(L e, L s, L fenv, int depth)
+{
+	L p;
+	int op, seen = 0, dummy = 0;
+	if (!CONSP(e) || !(op = rg_red_op(CAR(e))))
+		return 0;
+	if (!strcmp(SYM_NAME(CAR(e)), "1+") && list_length(e) != 2)
+		return 0;
+	for (p = CDR(e); CONSP(p); p = CDR(p))
+		if (CAR(p) == s)
+			seen++;
+		else if (rg_red_count(CAR(p), s, fenv, &dummy, depth + 1) != 0)
+			return 0;
+	return seen == 1 ? op : 0;
+}
+
+/* the mentions of S in FORM (macros expanded) that are not accumulations into it; each accumulation's
+ * op into *OP (-1 when two differ) */
+static int rg_red_count(L form, L s, L fenv, int *op, int depth)
+{
+	L h, a, m, p;
+	int n = 0, k;
+	if (depth > 3000)
+		return 1;
+	if (form == s)
+		return 1;
+	if (!CONSP(form))
+		return 0;
+	h = CAR(form);
+	a = CDR(form);
+	if (h == S_QUOTE)
+		return 0;
+	if (SYMBOLP(h) && sym_is(h, NV(SETQ)) && list_length(a) == 2 && CAR(a) == s) {
+		/* (setq s (OP s e)) */
+		if ((k = rg_red_rhs(car(CDR(a)), s, fenv, depth))) {
+			*op = *op == 0 || *op == k ? k : -1;
+			return 0;
+		}
+		return 1 + rg_red_count(car(CDR(a)), s, fenv, op, depth + 1);
+	}
+	if (SYMBOLP(h) && (sym_is(h, NV(LET)) || sym_is(h, NV(LET_star))) && list_length(car(a)) == 1 &&
+	    CONSP(car(car(a))) && list_length(CDR(a)) == 1) {
+		/* (let* ((g (OP s e))) (setq s g)): INCF's */
+		L g = car(car(car(a))), init = car(CDR(car(car(a)))), body = car(CDR(a));
+		if (CONSP(body) && sym_is(CAR(body), NV(SETQ)) && list_length(CDR(body)) == 2 && car(CDR(body)) == s &&
+		    car(CDR(CDR(body))) == g && (k = rg_red_rhs(init, s, fenv, depth))) {
+			*op = *op == 0 || *op == k ? k : -1;
+			return 0;
+		}
+	}
+	if (SYMBOLP(h) && (sym_is(h, NV(LET)) || sym_is(h, NV(LET_star)))) {
+		/* a binding of s hides it in the body */
+		for (p = car(a); CONSP(p); p = CDR(p)) {
+			if (CONSP(CAR(p)))
+				n += rg_red_count(car(CDR(CAR(p))), s, fenv, op, depth + 1);
+			if ((CONSP(CAR(p)) ? CAR(CAR(p)) : CAR(p)) == s)
+				return n;
+		}
+		for (p = cdr(a); CONSP(p); p = CDR(p))
+			n += rg_red_count(CAR(p), s, fenv, op, depth + 1);
+		return n;
+	}
+	if (SYMBOLP(h) && sym_is(h, NV(MACROLET)))
+		fenv = fenv_add_macrolet(car(a), fenv);
+	else if (SYMBOLP(h) && (SYM_FLAGS(h) & SF_MACRO) && (m = mexpand1(form, fenv)) != form)
+		return rg_red_count(m, s, fenv, op, depth + 1);
+	for (p = form; CONSP(p); p = CDR(p))
+		n += rg_red_count(CAR(p), s, fenv, op, depth + 1);
+	return n;
+}
+
+/* the reductions of the loop FORM: the variables around it of an integer type of 64 bits at most that
+ * its body only accumulates into -> ((sym . op) ...) */
+static L rg_reductions(fctx *c, L form)
+{
+	L body = parse_body(CDR(CDR(form)), NULL, NULL), out = NIL, seen = NIL;
+	for (var *v = c->vars; v; v = v->next) {
+		int op = 0, shadowed = 0;
+		for (var *w = c->vars; w != v; w = w->next)
+			if (w->sym == v->sym)
+				shadowed = 1;
+		if (shadowed || pg_member(v->sym, seen) || !v->t || v->t->k != LT_INT || v->t->bits > 64)
+			continue;
+		seen = cons(v->sym, seen);
+		if (rg_red_count(cons(intern("PROGN"), body), v->sym, c->fenv, &op, 0) == 0 && op > 0)
+			out = cons(cons(v->sym, mk_int64(op)), out);
+	}
+	return out;
+}
 
 static rgv rg_progn(rgctx *x, L forms, L fenv, rgvar **env, int depth)
 {
@@ -1117,6 +1263,13 @@ static rgv rg_eval(rgctx *x, L form, L fenv, rgvar **env, int depth)
 		for (var *ov = x->ncall ? NULL : x->c->vars; ov; ov = ov->next)
 			if (ov->sym == form) {
 				int64_t lo, hi;
+				int red = 0;
+				for (L r = x->reds; CONSP(r); r = CDR(r))
+					if (CAR(CAR(r)) == form)
+						red = 1;
+				/* a reduction's variable is the iteration's part: a term of its own, never its value */
+				if (red && rg_lt_range(ov->t, &lo, &hi))
+					return rg_atom(x, form, -3, lo, hi, ABSENT);
 				if (ov->has_const && iv_fits_i64(ov->cval))
 					return rg_int(iv_to_i64(ov->cval), iv_to_i64(ov->cval));
 				if (rg_lt_range(ov->t, &lo, &hi))
@@ -1161,6 +1314,8 @@ static rgv rg_eval(rgctx *x, L form, L fenv, rgvar **env, int depth)
 					rg_fail(x, form, "assigns its loop variable");
 				else if (SYMBOLP(s) && (SYM_FLAGS(s) & SF_SPECIAL))
 					rg_log(x, s, -2, 1, rg_int(0, 0), form);
+				else if (x->ncall == 0 && rg_red_check(x, s, v, form))
+					; /* an accumulation of a reduction */
 				else
 					rg_fail(x, form, "assigns a variable of the function around it");
 			}
@@ -1524,6 +1679,7 @@ typedef struct {
 	rgatom caps[RG_MAXCAP]; /* hi: the guard atom <= hi */
 	const char *why;
 	L why_form;
+	L reds; /* ((sym . op) ...): the loop's reductions, each worker's part merged after it */
 } rgres;
 
 static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rgctx *keep)
@@ -1537,6 +1693,7 @@ static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rg
 	memset(&x, 0, sizeof x);
 	rg_cur = &x;
 	x.c = c;
+	x.reds = rg_reductions(c, form);
 	x.budget = RG_BUDGET;
 	x.lvar = car(spec);
 	x.hints = NIL;
@@ -1566,6 +1723,7 @@ static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rg
 	out->count_hi = chi;
 	out->why = x.why;
 	out->why_form = x.why_form;
+	out->reds = x.reds;
 	if (keep) {
 		keep->natoms = x.natoms;
 		memcpy(keep->atoms, x.atoms, sizeof x.atoms);
@@ -1659,6 +1817,19 @@ static void rg_where(L form, char *buf, size_t n)
 	snprintf(buf, n, "%s:%ld", lowering_fn ? lowering_fn : "?", (long)OBJ_LINE(form));
 }
 
+static void rg_say_reds(const rgres *r)
+{
+	static const char *const ops[] = {"?", "+", "logior", "logxor", "logand", "min", "max"};
+	L p;
+	if (r->reds == NIL)
+		return;
+	fprintf(stderr, "; reductions:");
+	for (p = r->reds; CONSP(p); p = CDR(p)) {
+		int op = (int)iv_to_i64(INT_IV(CDR(CAR(p))));
+		fprintf(stderr, " %s %s", SYM_NAME(CAR(CAR(p))), ops[op >= 1 && op <= 6 ? op : 0]);
+	}
+}
+
 /* --indep-debug: what the recognition says of the loop FORM, DECLARED when it has (declare (independent)) */
 static void rg_say(L form, int declared, const rgres *r)
 {
@@ -1676,7 +1847,9 @@ static void rg_say(L form, int declared, const rgres *r)
 		return;
 	}
 	if (r->count_max == RG_INF && r->ncaps == 0) {
-		fprintf(stderr, "independent (static)\n");
+		fprintf(stderr, "independent (static");
+		rg_say_reds(r);
+		fprintf(stderr, ")\n");
 		return;
 	}
 	fprintf(stderr, "independent (hybrid:");
@@ -1691,6 +1864,7 @@ static void rg_say(L form, int declared, const rgres *r)
 		if (r->caps[i].hi < r->caps[i].thi)
 			fprintf(stderr, " <= %lld", (long long)r->caps[i].hi);
 	}
+	rg_say_reds(r);
 	fprintf(stderr, ")\n");
 }
 
@@ -1736,6 +1910,8 @@ static L rg_rewrite(fctx *c, L form, int apply)
 	}
 	memo_put(plain, RG_MEMO, NIL);
 	memo_put(indep, RG_MEMO + 1, T); /* the solver's, not a mark to report */
+	if (res.reds != NIL)
+		memo_put(indep, RG_MEMO + 2, res.reds); /* lw_independent's reductions */
 	if (res.count_max != RG_INF)
 		guard = cons(list3(cl_sym("<="), nn, mk_int64(res.count_max)), guard);
 	for (i = 0; i < res.ncaps; i++) {

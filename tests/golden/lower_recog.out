@@ -7,3 +7,6 @@ gather 118236133120
 sum 8910
 shift 2048107300
 window 0
+reduce 4403505665
+reduce 3404398098
+unreduce 100

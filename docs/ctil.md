@@ -747,6 +747,16 @@ branch's comparison of a variable, `LOOP`'s `FOR ... FROM ... TO`, a `DOTIMES`'s
 | hybrid | proved while the count is at most D, or a value the loop reads and does not write (a store's counter, a global, a variable around it) is within [L, K] | `(if guards (the independent loop) (the ordinary loop))`, the guards before the loop |
 | dependent | a value every iteration writes (a global, a counter), a write of an unknown array, an element two iterations may touch, an outer variable assigned, a host function called, an exit | the ordinary loop |
 
+A variable around the loop that the body only accumulates into (`(setq s (op s e))` or `INCF`, with `op`
+one of `+`, `LOGIOR`, `LOGXOR`, `LOGAND`, `MIN`, `MAX`, `e` free of `s`, a sum's terms at least 0) is a
+reduction, not an assignment that makes the loop dependent. Each worker accumulates its iterations
+into a part of its own, from the op's identity, and the parts are merged into the variable after the
+loop in the workers' order, lowered as the body's own `(setq s (op s part))`: the ops are associative
+and commutative on integers, so the variable ends the same for any number of workers, and no part
+passes a bound the whole does not. Any other mention of the variable in the body, its macros'
+expansions included, makes it no reduction. A loop with a reduction is not planned on a GPU. A write
+of a global (an effort counter, a statistic) or of a memo table stays dependent.
+
 The hybrid's bounds are a search: every value the loop reads starts at its least, the count's is
 raised first, then each other's, to the largest that still proves the loop (a bisection: a proof
 under a bound holds under a smaller one); a bound that pins a value to one point, or lets the loop

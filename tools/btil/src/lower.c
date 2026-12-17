@@ -6343,6 +6343,7 @@ static int pg_member(L x, L list);
 static int pg_exits(L form, L fenv, L blocks, L tags, int depth);
 
 static int indep_depth;      /* independent loops around the form being lowered, in this function */
+static L indep_reds = NIL;   /* the reductions of the independent loop being lowered: ((sym . op) ...), recog.inc */
 static sbuf *par_out;        /* the outlined functions of the spec being lowered */
 static int par_count;        /* outlined functions of the spec being lowered */
 
@@ -6470,6 +6471,39 @@ static L indep_assigns(L form, L capt, int depth)
 	return NIL;
 }
 
+/* the reduction op of SYM in the loop being lowered (1 +, 2 LOGIOR, 3 LOGXOR, 4 LOGAND, 5 MIN, 6 MAX), or 0 */
+static int indep_red_op(L sym)
+{
+	L p;
+	for (p = indep_reds; CONSP(p); p = CDR(p))
+		if (CAR(CAR(p)) == sym)
+			return (int)iv_to_i64(INT_IV(CDR(CAR(p))));
+	return 0;
+}
+
+/* the identity of SYM's reduction op in type T, as a C literal */
+static const char *indep_red_identity(L sym, lt *t)
+{
+	int op = indep_red_op(sym);
+	int64_t lo = 0, hi = 0;
+	if (t->sgn)
+		lo = t->bits >= 64 ? INT64_MIN : -((int64_t)1 << (t->bits - 1)),
+		hi = t->bits >= 64 ? INT64_MAX : ((int64_t)1 << (t->bits - 1)) - 1;
+	switch (op) {
+	case 4: /* LOGAND: every bit */
+		return t->sgn ? "-1" : t->bits >= 64 ? "UINT64_C(0xFFFFFFFFFFFFFFFF)"
+						     : fmt("UINT64_C(0x%llx)", (unsigned long long)(((uint64_t)1 << t->bits) - 1));
+	case 5: /* MIN: the type's largest */
+		return t->sgn ? fmt("INT64_C(%lld)", (long long)hi)
+			      : t->bits >= 64 ? "UINT64_C(0xFFFFFFFFFFFFFFFF)"
+					      : fmt("UINT64_C(0x%llx)", (unsigned long long)(((uint64_t)1 << t->bits) - 1));
+	case 6: /* MAX: the type's least */
+		return t->sgn ? (t->bits >= 64 ? "INT64_MIN" : fmt("INT64_C(%lld)", (long long)lo)) : "0";
+	default: /* +, LOGIOR, LOGXOR */
+		return "0";
+	}
+}
+
 /* outline the loop's body into a worker/kernel callback FN(ctx, i) */
 static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
 			  char **out_fname, char **out_ctx, char **out_sname)
@@ -6499,6 +6533,15 @@ static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
 				shadowed = 1;
 		if (shadowed || !pg_member(v->sym, capt) || !strcmp(lt_ctype(v->t), "void"))
 			continue;
+		if (indep_red_op(v->sym)) {
+			/* a reduction: a part for each worker, from the op's identity; the iteration accumulates
+			 * into its worker's (indep_workers merges them) */
+			sb_printf(&sb, " %s %s_red[32];", lt_ctype(v->t), v->c);
+			emit(c, "for (uint32_t w_ = 0; w_ < 32u; w_++) %s.%s_red[w_] = (%s)(%s);", ctx, v->c, lt_ctype(v->t),
+			     indep_red_identity(v->sym, v->t));
+			emit(&c2, "%s %s = x_->%s_red[CTIL_PAR_WORKER()];", lt_ctype(v->t), v->c, v->c);
+			continue;
+		}
 		sb_printf(&sb, " %s %s;", lt_ctype(v->t), v->c);
 		emit(c, "%s.%s = %s;", ctx, v->c, v->c);
 		emit(&c2, "%s %s = x_->%s;", lt_ctype(v->t), v->c, v->c);
@@ -6507,8 +6550,22 @@ static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
 	iv2 = bind_local(&c2, lvar, it, 1, form);
 	emit(&c2, "%s %s = (%s)i_;", lt_ctype(it), iv2->c, lt_ctype(it));
 	indep_depth++;
-	(void)lw_progn(&c2, body, 0);
+	{
+		L save_reds = indep_reds;
+		indep_reds = NIL; /* an independent loop inside has its own */
+		(void)lw_progn(&c2, body, 0);
+		indep_reds = save_reds;
+	}
 	indep_depth--;
+	for (v = c->vars; v; v = v->next) {
+		var *w;
+		int shadowed = 0;
+		for (w = c->vars; w != v; w = w->next)
+			if (w->sym == v->sym)
+				shadowed = 1;
+		if (!shadowed && pg_member(v->sym, capt) && indep_red_op(v->sym))
+			emit(&c2, "x_->%s_red[CTIL_PAR_WORKER()] = %s;", v->c, v->c);
+	}
 	c->tmp = c2.tmp;
 	c->changed |= c2.changed;
 	par_out = save_par;
@@ -6526,12 +6583,35 @@ static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
 		*out_sname = sname;
 }
 
-/* the CTIL_PAR_FOR that runs an outlined body (the workers plan) */
+/* the CTIL_PAR_FOR that runs an outlined body (the workers plan), then each reduction's parts merged
+ * into its variable in the workers' order: (setq s (op s part)), lowered as the body's own */
 static void indep_workers(fctx *c, L form, L lvar, L body, L capt, lt *it, const char *nv)
 {
 	char *fname, *ctx;
+	var *v;
 	indep_outline(c, form, lvar, body, capt, it, &fname, &ctx, NULL);
 	emit(c, "CTIL_PAR_FOR(%s, &%s, %s);", fname, ctx, nv);
+	for (v = c->vars; v; v = v->next) {
+		static const char *const opn[] = {"", "+", "LOGIOR", "LOGXOR", "LOGAND", "MIN", "MAX"};
+		var *w, *gv, *saved;
+		int shadowed = 0, op;
+		L g;
+		for (w = c->vars; w != v; w = w->next)
+			if (w->sym == v->sym)
+				shadowed = 1;
+		if (shadowed || !pg_member(v->sym, capt) || !(op = indep_red_op(v->sym)))
+			continue;
+		emit(c, "for (uint32_t w_ = 0; w_ < 32u; w_++) {");
+		c->ind++;
+		saved = c->vars;
+		g = make_symbol("PART");
+		gv = bind_local(c, g, v->t, 1, form);
+		emit(c, "%s %s = %s.%s_red[w_];", lt_ctype(v->t), gv->c, ctx, v->c);
+		(void)lw(c, list3(cl_sym("SETQ"), v->sym, list3(cl_sym(opn[op]), v->sym, g)), 0);
+		c->vars = saved;
+		c->ind--;
+		emit(c, "}");
+	}
 }
 
 enum {
@@ -8056,6 +8136,7 @@ static cv lw_independent(fctx *c, L form, int want)
 	int save_pfd = pf_depth;
 	uint32_t save_pfm = pf_mult;
 	sbuf lb = {0, 0, 0}, *save_out;
+	L save_reds = indep_reds; /* an independent loop in this one's body has its own */
 	if (!SYMBOLP(lvar) || lvar == NIL)
 		ctil_error(form, "an independent DOTIMES needs a variable");
 	if (pg_exits(cons(intern("PROGN"), body), c->fenv, NIL, NIL, 0))
@@ -8079,9 +8160,19 @@ static cv lw_independent(fctx *c, L form, int want)
 					ctxb += lt_bytes(v->t);
 			}
 		}
-		if ((bad = indep_assigns(cons(intern("PROGN"), body), capt, 0)) != NIL)
-			ctil_error(form, "an independent loop assigns the outer variable %s: each worker would change "
-					 "a copy (docs/ctil.md, \"Independent loops\")", SYM_NAME(bad));
+		{
+			/* a reduction the recognition found may be assigned: each worker has its part */
+			L reds = memo_get(form, RG_MEMO + 2), plain = NIL, p;
+			indep_reds = reds == ABSENT ? NIL : reds;
+			for (p = capt; CONSP(p); p = CDR(p))
+				if (indep_red_op(CAR(p)))
+					ctxb += 31 * 8;
+				else
+					plain = cons(CAR(p), plain);
+			if ((bad = indep_assigns(cons(intern("PROGN"), body), plain, 0)) != NIL)
+				ctil_error(form, "an independent loop assigns the outer variable %s: each worker would "
+						 "change a copy (docs/ctil.md, \"Independent loops\")", SYM_NAME(bad));
+		}
 	}
 	n = lw(c, count, 1);
 	if (!is_int(n))
@@ -8139,6 +8230,8 @@ static cv lw_independent(fctx *c, L form, int want)
 		pf_mult = m;
 	}
 	indep_gpu_inspect(c, lvar, body, capt, lb.p, &gi);
+	if (indep_reds != NIL)
+		gi.flags |= PLNK_FLAG_GLOBAL; /* the parts of a reduction are the CPU workers' */
 	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &thr, &small, &item,
 			   &gpu_launch, &gpu_per, &cpu_per, &gpu_refuse);
 	if (gpu_refuse >= 2 && gpu_refuse <= 12) {
@@ -8208,6 +8301,7 @@ static cv lw_independent(fctx *c, L form, int want)
 		pf_cur = save_pf;
 	}
 	free(lb.p);
+	indep_reds = save_reds;
 	if (result != NIL)
 		return lw_tail(c, result, want);
 	return CV("0", lt_k(LT_NIL));
