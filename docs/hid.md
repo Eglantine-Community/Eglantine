@@ -290,7 +290,7 @@ its code is compiled in:
 | `x11_xinput` | unix | the x11_xcb (or x11_xlib) window's XCB connection, XI2's raw events through xcb-xinput (hid/hidxcb.c) |
 | `x11_core` | unix | the x11_xcb (or x11_xlib) window's XCB connection, the core events |
 | `ainput` | Android app (API 21+) | the activity's AInputQueue drained in the pump; unbuffered dispatch from API 30 (`android/ainput.c`, [docs/android.md](android.md#input)) |
-| `evdev` | rooted Android, Linux, FreeBSD | `/dev/input/event*` (or `KIT_INPUT_DEV`), non-blocking reads, CLOCK_MONOTONIC stamps, `KIT_INPUT_GRAB=1` to grab (`unix/evdev.c`) |
+| `evdev` | rooted Android, Linux, FreeBSD | `/dev/input/event*` (or `--input-dev`), non-blocking reads, CLOCK_MONOTONIC stamps, `--input-grab 1` to grab (`unix/evdev.c`) |
 | `rawinput` | Windows | Win32's raw input with the win_raw window host: the keyboard (set 1 to usages), the keyboard as pad 0, and the mouse as the touch panels (`win32/hidraw.c`, below) |
 | `rawinput_xinput` | Windows | the same plus direct-linked XInput gamepads in slots 0..3 (`win32/hidraw.c`, `win32/hidxinput.c`, below) |
 | `rawinput_xinput_dll` | Windows | the same plus dynamically loaded XInput gamepads (`xinput1_4.dll` → `xinput1_3.dll` → `xinput9_1_0.dll`) with Guide button support (`CTIL_XINPUT_DLL`, below) |

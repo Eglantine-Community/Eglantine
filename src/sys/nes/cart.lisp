@@ -119,7 +119,7 @@
 
 ;;; ---- the saves (--saves) -------------------------------------------------------------------------
 
-;; the platform's file system (its root KIT_FS_ROOT), as the Game Boy's saves use it (src/sys/gb/cart.lisp)
+;; the platform's file system (its root --fs-root), as the Game Boy's saves use it (src/sys/gb/cart.lisp)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)
 (defhost host-fs-read ((h u32) (ea u32) (n u64)) s64 0)

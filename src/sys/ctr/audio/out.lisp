@@ -10,7 +10,7 @@
 ;;;; mixed into silence.
 ;;;;
 ;;;; The frames, 32728 Hz, go to the host's sink (lib/hosts.lisp:
-;;;; host-audio-block and -period, every machine's; SDL 3 or KIT_AUDIO_OUT)
+;;;; host-audio-block and -period, every machine's; SDL 3 or --audio-out)
 ;;;; at its 48 kHz, each sample held to the nearest 48 kHz frame, 256 a block.
 
 (in-package :sys.ctr.hle)

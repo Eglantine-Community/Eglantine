@@ -1,7 +1,7 @@
 /* statefs.c - tests/lower/statefs.lisp: a save state's open files under another fs root, a file that cannot be
  * reopened, the guest's clock carried across boots, and the states of earlier versions refused; every path relative
  * to the test's directory, so the output is the same wherever the build is */
-#define _POSIX_C_SOURCE 200809L /* setenv */
+#define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,13 +11,12 @@
 #ifdef _WIN32
 #include <direct.h>
 #define statefs_mkdir(p) _mkdir(p)
-#define statefs_setenv(k, v) _putenv_s((k), (v))
 #else
 #define statefs_mkdir(p) mkdir((p), 0777)
-#define statefs_setenv(k, v) setenv((k), (v), 1)
 #endif
 
 #include "unix.h"
+#include "setting.h" /* the run's settings: LOAD_STATE and FS_ROOT set here as the run sets one */
 
 #define STATEFS_PATH_EA 0x10000u
 #define STATEFS_READ_EA 0x20000u
@@ -51,14 +50,14 @@ static void statefs_read(int32_t h, const char *what)
 
 static int32_t statefs_save(const char *state)
 {
-	statefs_setenv(CTIL_ENV("LOAD_STATE"), state);
+	CTIL_N(setting_put)("LOAD_STATE", NULL, state);
 	return CTIL_N(host_state_save)();
 }
 
 static int32_t statefs_load(const char *state, const char *root)
 {
-	statefs_setenv(CTIL_ENV("LOAD_STATE"), state);
-	statefs_setenv(CTIL_ENV("FS_ROOT"), root);
+	CTIL_N(setting_put)("LOAD_STATE", NULL, state);
+	CTIL_N(setting_put)("FS_ROOT", NULL, root);
 	return CTIL_N(host_state_load)();
 }
 
@@ -139,7 +138,7 @@ void CTIL_N(host_test_statefs)(void)
 	uint64_t clock, tb;
 	statefs_put("statefs/a", "AAAA0123");
 	statefs_put("statefs/b", "BBBB4567");
-	statefs_setenv(CTIL_ENV("FS_ROOT"), "statefs/a");
+	CTIL_N(setting_put)("FS_ROOT", NULL, "statefs/a");
 	memcpy(CTIL_N(mem) + STATEFS_PATH_EA, guest, sizeof guest - 1);
 	h = CTIL_N(host_fs_open)(STATEFS_PATH_EA, (uint32_t)(sizeof guest - 1), 0);
 	printf("opened %s under statefs/a: handle %d, at %lld\n", guest, h, (long long)CTIL_N(host_fs_seek)((uint32_t)h, 4, 0));

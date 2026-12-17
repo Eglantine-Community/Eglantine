@@ -6,9 +6,10 @@
 # -DACCEPT=ON writes it). The log is left in OUT/log.txt. An absent image is
 # an error (configure checked it); "SKIP: ..." only when there is no Vulkan device.
 # With -DPAD=<file> pad 0 follows that pad script (docs/run.md). With
-# -DAUDIO="KIT_AUDIO_RATE=...|..." the sound goes to OUT/audio.raw with those
-# settings, and its frame count and SHA-256 join the lines compared (the
-# audio state's golden: a hash, never the sound).
+# -DAUDIO="--audio-rate|...|..." (options and their values) the sound goes to
+# OUT/audio.raw (--audio-out) with those settings, and its frame count and
+# SHA-256 join the lines compared (the audio state's golden: a hash, never the
+# sound).
 # cmake -DKIT=... -DDISC=... -DEXPECTED=... -DOUT=... -DFRAMES=N -DEVERY=K [-DPAD=...] [-DAUDIO=...] -P boot.cmake
 cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../goldcmp.cmake)
@@ -26,13 +27,13 @@ set(gpu --no-gpu)
 if(RASTER)
     set(gpu --headless --raster 1 --raster-check ${EVERY} --present-every ${EVERY})
 endif()
-set(env)
+set(audio)
 if(AUDIO)
     string(REPLACE "|" ";" AUDIO "${AUDIO}")
-    set(env ${CMAKE_COMMAND} -E env KIT_AUDIO_OUT=${OUT}/audio.raw ${AUDIO})
+    set(audio --audio-out ${OUT}/audio.raw ${AUDIO})
     file(REMOVE ${OUT}/audio.raw)
 endif()
-execute_process(COMMAND ${env} ${KIT} ${gpu} --deterministic --frames ${FRAMES} --frame-hash ${EVERY} ${pad} "${DISC}"
+execute_process(COMMAND ${KIT} ${gpu} --deterministic --frames ${FRAMES} --frame-hash ${EVERY} ${pad} ${audio} "${DISC}"
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 500)
 file(WRITE ${OUT}/log.txt "${out}${err}")
 if(NOT rc EQUAL 0)

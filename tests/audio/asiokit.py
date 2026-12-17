@@ -3,7 +3,7 @@
 """asiokit.py - the audio state's mixer, lowered, on the win32 resolute's ASIO host under wine (docs/audio.md, "ASIO").
 
 tests/audio/asiokit.lisp is emitted twice by ctil: with the unix resolute (run here, its ring written to
-KIT_AUDIO_OUT, s16le) and with the win32 resolute, built by winegcc with CTIL_AUDIO_ASIO and asio.c and run under
+--audio-out's file, s16le) and with the win32 resolute, built by winegcc with CTIL_AUDIO_ASIO and asio.c and run under
 wine on the stub driver (tests/audio/asiostub.c, registered by audio_asio_register) in Int24LSB. Each period the
 stub played must be the unix ring's next periods' (each sample's 16 bits at the top of the 24), in order, and all
 the mixer committed played but 1 in 20 at most (wine is not real-time: an underrun loses a period).
@@ -47,8 +47,7 @@ def main():
     for f in (uraw, wraw):
         if os.path.exists(f):
             os.remove(f)
-    env = dict(os.environ, KIT_AUDIO_OUT=uraw)
-    print("unix: " + run([out + "/asiokit_unix"], env).strip())
+    print("unix: " + run([out + "/asiokit_unix", "--audio-out", uraw]).strip())
     env = dict(os.environ, WINEPREFIX=prefix, WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=", DISPLAY="",
                KIT_ASIO_DRIVER="xspe stub Int24LSB", KIT_AUDIO_PERIOD="512", ASIOSTUB_OUT="Z:" + wraw)
     said = run([wine, out + "/asiokit.exe"], env)

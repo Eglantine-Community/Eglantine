@@ -43,7 +43,7 @@ the watchdog); the virtual clock counts 1000 instructions a microsecond, a nomin
 - No state loads: a program's state is also the host files it opened and the pages the resolute mapped, which
   no state holds. A load is refused with that reason.
 - Each resolute answers the sys call (`HOST-CBC-SYS`: unix, win32, dos). On DOS a path is DOS's as given (8.3
-  names, 127 bytes, no `KIT_FS_ROOT`), the real time is 0 (DOS has no date: said once), and a seek's offset is 32
+  names, 127 bytes, no `--fs-root`), the real time is 0 (DOS has no date: said once), and a seek's offset is 32
   bits (`EOVERFLOW` past it). On Windows a file is opened in binary, and a rename replaces its target as on unix.
 - The first 64 registers are the ones host registers may hold (`src/rec/cbcx86m.lisp`, `:held`); xcc's stack
   pointer, r255, is read from the state where a block uses it.

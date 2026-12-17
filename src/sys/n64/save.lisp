@@ -4,7 +4,7 @@
 ;;;; As [AETHER64] src/frontend/main.c keeps them (load_save, store_save):
 ;;;; each memory whole in its own file, read at boot when the file is
 ;;;; there, written back when it changed. With --saves the files are in the
-;;;; platform's file system root (KIT_FS_ROOT), named by the cartridge's
+;;;; platform's file system root (--fs-root), named by the cartridge's
 ;;;; CRC1 (so each game and version has its own):
 ;;;;
 ;;;;   n64/<CRC1>.sra   the save chip in domain 2 (SRAM or FlashRAM), 128 KiB
@@ -19,7 +19,7 @@
 
 (in-package :sys.n64)
 
-;; the platform's guest file system (unix: below KIT_FS_ROOT; the same
+;; the platform's guest file system (unix: below --fs-root; the same
 ;; host functions as the PS3's, src/sys/ps3/lv2/hosts.lisp, declared again)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)

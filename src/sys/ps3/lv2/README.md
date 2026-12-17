@@ -336,18 +336,18 @@ the interfaces of `hosts.lisp`: the log and tty on stdout (as the
 references print them), clock 0 monotonic from the first query and clock 1
 the real time, `host-process-exit` prints and returns (the run loop stops
 on `*hle-stop*`), pad 0 connected with nothing pressed (input belongs to
-sdl3), and the file system below `$KIT_FS_ROOT` (default `./kit-fs`,
-mount directories created on first use; `/app_home` from `$KIT_APP_HOME`
-when set; `/dev_flash`, read-only, from `$KIT_FLASH`, else `FS-ROOT/dev_flash`
+sdl3), and the file system below `--fs-root` (default `./kit-fs`,
+mount directories created on first use; `/app_home` from `--app-home`
+when set; `/dev_flash`, read-only, from `--flash`, else `FS-ROOT/dev_flash`
 when that is a directory, a firmware dump). `/dev_bdvd` is the disc image the game booted from, read through
 the loader's ISO reader (fs.lisp `disc-lookup`/`disc-read`, redefined in
 src/sys/ps3/loader/iso.lisp); booted from a host file, it is a host directory
 (`--bdvd DIR` when given). Audio is mixed to stereo (centre and surrounds
 folded in at -3 dB) at 48 kHz s16le and played through SDL3 (the sdl3
 resolute, a build with `CTIL_HAVE_SDL3`), or appended raw to
-`$KIT_AUDIO_OUT` when that is set, or dropped (`KIT_AUDIO=none`, or no
+`--audio-out` when that is set, or dropped (`--audio none`, or no
 SDL3). The SDL queue keeps what piled up while the device opened and drops
-a block over 200 ms. With `KIT_AUDIO_QUEUE=adaptive` it is a cushion whose
+a block over 200 ms. With `--audio-queue adaptive` it is a cushion whose
 target starts at 40 ms, goes up each time the device finds the queue short
 (160 ms at most) and comes down
 2 ms a second otherwise; the device starts with the first block, and

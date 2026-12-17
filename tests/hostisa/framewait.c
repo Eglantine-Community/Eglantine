@@ -38,6 +38,13 @@
 #define CTIL_N(name) t_##name
 #define CTIL_ENV(name) "KIT_" name
 uint64_t t_host_real_usec(void);
+/* the settings the run was given (common/setting.h's read): none, so the table is on, its phase automatic, no
+ * statistics */
+static const char *t_setting(const char *name)
+{
+	(void)name;
+	return NULL;
+}
 
 #include "framewait.h"
 

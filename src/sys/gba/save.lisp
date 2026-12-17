@@ -34,7 +34,7 @@
 
 (in-package :sys.gba)
 
-;; the platform's guest file system (unix: below KIT_FS_ROOT), as src/sys/nds/arm7/pxi.lisp declares it
+;; the platform's guest file system (unix: below --fs-root), as src/sys/nds/arm7/pxi.lisp declares it
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)
 (defhost host-fs-read ((h u32) (ea u32) (n u64)) s64 0)

@@ -69,7 +69,7 @@ if(XSPE_MACHINE STREQUAL "ps1")
             DEPENDS ${XSPE_PREFIX} USES_TERMINAL VERBATIM)
         # the same with its sound to a file through the audio state (src/core/audio/audio.lisp): the reference host at
         # 48 kHz by HOLD, at 44.1 kHz (the SPU's own frames, none resampled) and at 48 kHz by SINC; each stream's hash
-        foreach(a "48k;KIT_AUDIO_RATE=48000" "44k;KIT_AUDIO_RATE=44100" "sinc;KIT_AUDIO_RATE=48000|KIT_AUDIO_RESAMPLE=sinc")
+        foreach(a "48k;--audio-rate|48000" "44k;--audio-rate|44100" "sinc;--audio-rate|48000|--audio-resample|sinc")
             list(GET a 0 n)
             list(GET a 1 e)
             add_custom_target(gamerun_ps1_audio_${n}

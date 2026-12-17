@@ -3,10 +3,10 @@
  * [LINUX-GAMEPAD] (docs/hid.md, "Back ends"; docs/android.md, "Input").
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The devices: KIT_INPUT_DEV (paths, comma separated), else every /dev/input/event0 to event31 that opens. Each is
+ * The devices: --input-dev (paths, comma separated), else every /dev/input/event0 to event31 that opens. Each is
  * opened read-only and non-blocking; its kind is asked once (EVIOCGBIT): a keyboard (it has KEY_A), a gamepad
  * (BTN_SOUTH), a touch panel (ABS_MT_POSITION_X, or ABS_X with BTN_TOUCH), or, where the device does not answer
- * (a pipe in a test), all of them. KIT_INPUT_GRAB=1 takes each one alone (EVIOCGRAB: no other reader, the console
+ * (a pipe in a test), all of them. --input-grab 1 takes each one alone (EVIOCGRAB: no other reader, the console
  * and SurfaceFlinger's InputReader included). Its stamps are asked on CLOCK_MONOTONIC (EVIOCSCLOCKID), the clock of
  * hidb_now, so that an event's age is a subtraction.
  *
@@ -38,6 +38,7 @@
 #endif
 
 #include "../hid/hid.h"
+#include "../common/setting.h" /* --input-dev, --input-grab: the platform's store */
 
 #ifndef BTN_SOUTH
 #define BTN_SOUTH 0x130
@@ -174,7 +175,7 @@ static int evdev_kind(int i)
 static void evdev_add(const char *path)
 {
 	int fd, i = ev.n, clk = CLOCK_MONOTONIC;
-	const char *grab = getenv(CTIL_ENV("INPUT_GRAB"));
+	const char *grab = CTIL_N(setting)("INPUT_GRAB");
 	if (ev.n == EVDEV_MAX || (fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0)
 		return;
 	ev.fd[i] = fd;
@@ -195,7 +196,7 @@ static void evdev_add(const char *path)
 
 static void evdev_open(void)
 {
-	const char *list = getenv(CTIL_ENV("INPUT_DEV"));
+	const char *list = CTIL_N(setting)("INPUT_DEV");
 	char path[256];
 	int i;
 	ev.opened = 1;

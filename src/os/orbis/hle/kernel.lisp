@@ -527,13 +527,13 @@
 ;;; Two kinds of descriptor. The game's directory ("/app0/...") is read-only, through the host's
 ;;; file interface (lib/hosts.lisp: each file read whole into the host's memory). A writable mount
 ;;; ("/savedata0" .. "/savedata15": savedata.lisp mounts them; "/data", always there) is a directory
-;;; of the platform's file system on the host (the host-fs functions, below KIT_FS_ROOT, as the PS3's
+;;; of the platform's file system on the host (the host-fs functions, below --fs-root, as the PS3's
 ;;; lv2 uses them), read and written in place. A descriptor keeps its kind, its host handle (+1, 0 when free), its
 ;;; position and (an /app0 file's) size. A directory of a writable mount opened with no write flag is
 ;;; a descriptor of its own (+fd-dirent+), its host path kept at +fd-paths+ for getdents, its position
 ;;; the next entry. Flags and errno values FreeBSD's (sys/fcntl.h, sys/errno.h).
 
-;; the platform's guest file system (unix: below KIT_FS_ROOT; the PS3's src/sys/ps3/lv2/hosts.lisp
+;; the platform's guest file system (unix: below --fs-root; the PS3's src/sys/ps3/lv2/hosts.lisp
 ;; and fsdir.lisp declare them with their reference implementations, declared again here)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)

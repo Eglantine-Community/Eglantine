@@ -4,13 +4,13 @@
 ;;;; The game's folders (boot.lisp's +GAME-APP+ and +GAME-PATCH+) are host
 ;;;; paths read with lib's host-file functions when the game is a folder on
 ;;;; the host, and paths of the platform's file system (the host-fs functions
-;;;; below KIT_FS_ROOT, as hle/io.lisp's ux0: is) when it is a VPK installed
+;;;; below --fs-root, as hle/io.lisp's ux0: is) when it is a VPK installed
 ;;;; into ux0:app/<title ID> (vpk.lisp): *GAME-FS* 1. The loader and app0:
 ;;;; read the game through GAME-OPEN and the rest, whichever it is.
 
 (in-package :sys.vita)
 
-;; the platform's guest file system (unix: below KIT_FS_ROOT; the PS3's src/sys/ps3/lv2/hosts.lisp
+;; the platform's guest file system (unix: below --fs-root; the PS3's src/sys/ps3/lv2/hosts.lisp
 ;; declares them with their reference implementations, declared again here)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)

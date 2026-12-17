@@ -691,7 +691,7 @@ for a run in MAILBOX or IMMEDIATE (FIFO is always copied):
 
 | path | calls | copies | its present on lavapipe | taken |
 |---|---|---|---|---|
-| `copied` | acquire (timeout 0, a fence), the fence, the copy's submit, present | 2 | 189 us (the call's median, KIT_FRAME_STATS=2) | yes, on lavapipe |
+| `copied` | acquire (timeout 0, a fence), the fence, the copy's submit, present | 2 | 189 us (the call's median, --frame-stats 2) | yes, on lavapipe |
 | `direct` | acquire (timeout 0), the frame's submit, present; a frame with no free image not shown | 1 | 21 ms (KIT_PRESENT_TIMING's average, its most 46 ms: docs/todo/gpu.md) | no: its frame misses a vblank |
 
 A path's prices are its device's own: each cost model of the paths' calls says the device it was measured
@@ -728,7 +728,7 @@ the loop waits only between two frames, in `host-frame-wait`
 The grid: `frame_vblank(seq, ns, msc)` from a presenter's stamps (the
 period over the longest baseline, the phase the lower envelope of the
 last 32). The row: `frame_crtc(real)` from the window back end, or
-`KIT_FRAME_CRTC=fake|real`; until a back end says, row 0 (fake) is
+`--frame-crtc fake|real`; until a back end says, row 0 (fake) is
 assumed and the statistics say "(assumed)". x11_xcb and x11_xlib
 (winx11.c) say it from RandR 1.4's providers beside their display
 query (a display's server has one, a GPU's driver; Xvfb none), and
@@ -741,9 +741,9 @@ since its UST, never before FIFO's next). `win_raw` (`winwin.c`) reports
 `frame_crtc` from the DXGI output window 0 is on (distinguishing DWM-composited desktop `0` from exclusive
 or independent-flip `1`) and stamps `frame_vblank` (tagged via `frame_next`) from DXGI `GetFrameStatistics`
 (`PresentCount`, `SyncQPCTime` converted to monotonic QPC nanoseconds) or `D3DKMTWaitForVerticalBlankEvent` on the
-active present path, refusing clearly by name when neither is available. `KIT_FRAME_TABLE=0` keeps
+active present path, refusing clearly by name when neither is available. `--frame-table 0` keeps
 today's order (pace-wait, the display thread) to compare;
-`KIT_FRAME_STATS=1` (2: each Vulkan call too) says at the exit the
+`--frame-stats 1` (2: each Vulkan call too) says at the exit the
 latency from a frame's start to the vblank that showed it (its present's
 return where there is no stamp), late frames, the time blocked in an API
 and asleep by plan. Without the table, a frame's "start" is the last
@@ -790,7 +790,7 @@ filter (`android_wait_configure`). A
 run whose kernel refuses it (no io_uring, a seccomp filter, a kernel
 before 5.5) says so once at its start, naming the build's wait host, the
 step and the errno, and runs with the table off (pace-wait's order, as
-`KIT_FRAME_TABLE=0`); a run never changes the wait host.
+`--frame-table 0`); a run never changes the wait host.
 
 | Wait | Late median | p99 | Wake by an fd | Where |
 |---|---|---|---|---|
@@ -840,7 +840,7 @@ to `frame_vblank`: the sw + x11_xcb kit's rows anchor at the vblank
 copy inside `vkQueuePresentKHR` (median 189 us) and in FIFO blocks for
 the server now and then (p99 68 ms), on whichever thread presents.
 
-The present's calls on lavapipe (KIT_FRAME_STATS=2): acquire with timeout
+The present's calls on lavapipe (--frame-stats 2): acquire with timeout
 0 1.8 us (p99 5.6), the fence 0.22 us, the submit 0.57 us, the present
 189 us (p99 68 ms). x11_xcb's CopyArea + GetInputFocus 61 us (mean).
 

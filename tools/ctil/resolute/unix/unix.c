@@ -52,6 +52,7 @@
 #include "ctilrt.h"
 #include "cpuidrt.h"   /* host_cpuid (src/lib/hosts.lisp) */
 #include "unix.h"
+#include "setting.h" /* the settings the run was given: CTIL_N(setting)("FS_ROOT") */
 #include "../dirent_cache.h"
 #if !defined(CTIL_AUDIO_HOST) && defined(CTIL_HAVE_SDL3)
 #define CTIL_AUDIO_SDL3 1   /* a build that names no audio host (a test's): SDL 3's, as before the option */
@@ -123,29 +124,30 @@ void CTIL_N(host_fresh_line)(void)
 	}
 }
 
-/* The file a setting names (KIT_<SETTING>=PATH), opened: one that does not open is said, with the setting, the
- * path, why, and what the run does WITHOUT it */
+/* The file the setting SETTING names (PATH), opened: one that does not open is said, with the option that gave
+ * it, the path, why, and what the run does WITHOUT it */
 static FILE *setting_file(const char *setting, const char *path, const char *mode, const char *without)
 {
 	FILE *f = fopen(path, mode);
 	if (!f)
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "%s=%s: cannot open it (%s): %s\n", setting, path,
+		fprintf(stderr, CTIL_NAME ": %s %s: cannot open it (%s): %s\n", CTIL_N(setting_said)(setting), path,
 			strerror(errno), without);
 	return f;
 }
 
 #if defined(CTIL_HAVE_SDL3) && defined(CTIL_AUDIO_SDL3)
-/* V, the value of a setting whose one word is WORD (VAR its variable, KIT_<SETTING>) -> 1 when it says WORD.
- * Another word is said once, with what the run does WITH it as it is */
-static int setting_word(const char *var, const char *v, const char *word, int *said, const char *with)
+/* V, the value of the setting NAME, whose one word is WORD -> 1 when it says WORD. Another word is said once,
+ * with what the run does WITH it as it is */
+static int setting_word(const char *name, const char *v, const char *word, int *said, const char *with)
 {
-	if (!v || !*v)
+	if (!v)
 		return 0;
 	if (!strcmp(v, word))
 		return 1;
 	if (!*said) {
 		*said = 1;
-		fprintf(stderr, CTIL_NAME ": %s=%s: the one value it takes is %s: %s\n", var, v, word, with);
+		fprintf(stderr, CTIL_NAME ": %s %s: the one value it takes is %s: %s\n", CTIL_N(setting_said)(name), v,
+			word, with);
 	}
 	return 0;
 }
@@ -910,13 +912,13 @@ static int read_key_file(const char *path, char *hex)
 	return k == 32 ? 0 : -1;
 }
 
-/* the disc key, in this order: $KIT_DISC_KEY as 32 hex digits, or the name of
+/* the disc key, in this order: --dkey as 32 hex digits, or the name of
  * a .dkey file; else <dir>/<image name>.dkey, the image being the host file
- * opened last (the loader asks right after opening it), <dir> $KIT_KEYS_DIR
+ * opened last (the loader asks right after opening it), <dir> --keys
  * or else the directory "keys" beside the image. The key is never printed. */
 int32_t CTIL_N(host_disc_key)(uint32_t ea)
 {
-	const char *k = getenv(CTIL_ENV("DISC_KEY")), *dir = getenv(CTIL_ENV("KEYS_DIR"));
+	const char *k = CTIL_N(setting)("DISC_KEY"), *dir = CTIL_N(setting)("KEYS_DIR");
 	char hex[33], path[8192], image[4096], *base, *dot;
 	int n;
 	if (k && *k)
@@ -942,11 +944,11 @@ int32_t CTIL_N(host_disc_key)(uint32_t ea)
 	return read_key_file(path, hex) == 0 && put_hex_key(hex, ea) == 0 ? 0 : -1;
 }
 
-/* an NPDRM license: $KIT_RAP_DIR/<content id>.rap, else $KIT_KLICENSEE
+/* an NPDRM license: <--rap-dir>/<content id>.rap, else --klicensee
  * (32 hex digits) */
 int32_t CTIL_N(host_npdrm_license)(uint32_t cid, uint32_t ea)
 {
-	const char *dir = getenv(CTIL_ENV("RAP_DIR"));
+	const char *dir = CTIL_N(setting)("RAP_DIR");
 	char id[49], path[4096];
 	if (dir && guest_string(cid, 48, id, sizeof id)) {
 		FILE *f;
@@ -962,7 +964,7 @@ int32_t CTIL_N(host_npdrm_license)(uint32_t cid, uint32_t ea)
 			}
 		}
 	}
-	return put_hex_key(getenv(CTIL_ENV("KLICENSEE")), ea) == 0 ? 2 : -1;
+	return put_hex_key(CTIL_N(setting)("KLICENSEE"), ea) == 0 ? 2 : -1;
 }
 
 /* where ScarletNX reads the Switch's keys files ([SCARLETNX] setup.c, snx_keys_found, and common.c,
@@ -1141,12 +1143,12 @@ int32_t CTIL_N(host_ctr_keys_path)(uint32_t ea, uint32_t max)
 	return n;
 }
 
-/* the text the 3DS's software keyboard answers in the player's place, $KIT_SWKBD_TEXT (--swkbd-text): its bytes
+/* the text the 3DS's software keyboard answers in the player's place, --swkbd-text: its bytes
  * (UTF-8, as given) at EA, MAX at most -> how many it has, more than MAX when it is longer, or -1 when it is not set
  * (src/sys/ctr/service/applets.lisp) */
 int32_t CTIL_N(host_swkbd_text)(uint32_t ea, uint32_t max)
 {
-	const char *t = getenv(CTIL_ENV("SWKBD_TEXT"));
+	const char *t = CTIL_N(setting)("SWKBD_TEXT");
 	size_t n;
 	if (!t)
 		return -1;
@@ -1169,7 +1171,7 @@ void CTIL_N(host_hle_log)(uint32_t what, const char *module, const char *name, u
 	}
 }
 
-/* the TTY on stdout, or appended to the file $KIT_TTY_OUT when it is set */
+/* the TTY on stdout, or appended to the file --tty when it is set */
 uint32_t CTIL_N(host_tty_write)(uint32_t ch, uint32_t ea, uint32_t len)
 {
 	static FILE *tty;
@@ -1177,7 +1179,7 @@ uint32_t CTIL_N(host_tty_write)(uint32_t ch, uint32_t ea, uint32_t len)
 	uint32_t i;
 	(void)ch;
 	if (!opened) {
-		const char *path = getenv(CTIL_ENV("TTY_OUT"));
+		const char *path = CTIL_N(setting)("TTY_OUT");
 		opened = 1;
 		tty = path && *path ? setting_file("TTY_OUT", path, "ab", "the guest's TTY goes to stdout") : NULL;
 	}
@@ -1336,7 +1338,7 @@ static int fs_error(int e)
 static const char *fs_root(void)
 {
 	static int made;
-	const char *root = getenv(CTIL_ENV("FS_ROOT"));
+	const char *root = CTIL_N(setting)("FS_ROOT");
 	char p[4096];
 	if (!root || !*root)
 		root = CTIL_NAME "-fs";
@@ -1355,7 +1357,7 @@ static const char *fs_root(void)
 	return root;
 }
 
-/* /dev_flash's host directory DIR, from FLASH (KIT_FLASH, --flash) or by default FS-ROOT/dev_flash: said
+/* /dev_flash's host directory DIR, from --flash or by default FS-ROOT/dev_flash: said
  * once, the first time the guest looks at the flash, with the setting in effect and whether DIR is a
  * firmware dump (a directory) */
 static void fs_flash_said(const char *flash, const char *dir)
@@ -1368,11 +1370,11 @@ static void fs_flash_said(const char *flash, const char *dir)
 	said = 1;
 	dump = !stat(dir, &st) && S_ISDIR(st.st_mode);
 	if (flash && *flash)
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV("FLASH") "=%s (--flash): %s\n", flash,
+		fprintf(stderr, CTIL_NAME ": --flash %s: %s\n", flash,
 			dump ? "/dev_flash is this firmware dump, read-only"
 			     : "not a directory, so /dev_flash has no firmware dump: only the HLE's own files of it open");
 	else
-		fprintf(stderr, CTIL_NAME ": /dev_flash: " CTIL_ENV("FLASH") " (--flash) is not set, so its default "
+		fprintf(stderr, CTIL_NAME ": /dev_flash: --flash is not given, so its default "
 			"FS-ROOT/dev_flash, %s, is in effect: %s\n", dir,
 			dump ? "a firmware dump, read-only"
 			     : "not a directory, so no firmware dump: only the HLE's own files of it open");
@@ -1382,14 +1384,14 @@ static void fs_flash_said(const char *flash, const char *dir)
  * flash's or the fs root, as they are now; NULL when it does not fit */
 static char *fs_host_path(const char *g, char *buf, size_t size)
 {
-	const char *bdvd = getenv(CTIL_ENV("BDVD")), *home = getenv(CTIL_ENV("APP_HOME"));
+	const char *bdvd = CTIL_N(setting)("BDVD"), *home = CTIL_N(setting)("APP_HOME");
 	int n;
 	if (bdvd && *bdvd && !strncmp(g, "/dev_bdvd", 9) && (g[9] == 0 || g[9] == '/'))
 		n = snprintf(buf, size, "%s%s", bdvd, g + 9);
 	else if (home && *home && !strncmp(g, "/app_home", 9) && (g[9] == 0 || g[9] == '/'))
 		n = snprintf(buf, size, "%s%s", home, g + 9);
 	else if (!strncmp(g, "/dev_flash", 10) && (g[10] == 0 || g[10] == '/')) {
-		const char *flash = getenv(CTIL_ENV("FLASH"));
+		const char *flash = CTIL_N(setting)("FLASH");
 		char dir[4096];
 		int d = flash && *flash ? snprintf(dir, sizeof dir, "%s", flash)
 		                        : snprintf(dir, sizeof dir, "%s/dev_flash", fs_root());
@@ -1892,9 +1894,9 @@ int32_t CTIL_N(host_fs_ftruncate)(uint32_t h, uint64_t size)
 }
 
 /* -- audio: the ports' blocks are mixed to stereo 48 kHz s16le, then
- * written raw to $KIT_AUDIO_OUT when it is set; otherwise played by the
+ * written raw to --audio-out when it is set; otherwise played by the
  * build's audio host (XSPE_AUDIO_HOST: SDL 3, or a device host of
- * pcmhost.h), or dropped. $KIT_AUDIO=none drops it. -- */
+ * pcmhost.h), or dropped. --audio none drops it. -- */
 
 #ifdef CTIL_AUDIO_SDL3
 #define AUDIO_MAX_QUEUED_MS 200 /* the emulator may run ahead of real time */
@@ -1912,24 +1914,24 @@ static pcm_out audio_dev;
 #endif
 
 #if defined(CTIL_AUDIO_DEVICE) || defined(CTIL_AUDIO_SDL3)
-/* KIT_AUDIO_STRETCH: auto (default: smooth WSOLA underrun stretch on live host_audio_period output, and
+/* --audio-stretch: auto (default: smooth WSOLA underrun stretch on live host_audio_period output, and
  * auto-engaged on first underrun for zero-copy host_audio_commit output), on (always active for live playback),
- * or off (legacy direct writes, no stretch). Never alters KIT_AUDIO_OUT file output or emulation timing. */
+ * or off (legacy direct writes, no stretch). Never alters --audio-out file output or emulation timing. */
 static int audio_stretch_mode(void)
 {
 	static int cached = -1;
 	const char *v;
 	if (cached >= 0)
 		return cached;
-	v = getenv(CTIL_ENV("AUDIO_STRETCH"));
+	v = CTIL_N(setting)("AUDIO_STRETCH");
 	if (!v || !*v || !strcmp(v, "auto"))
 		return (cached = 1);
 	if (!strcmp(v, "off") || !strcmp(v, "0"))
 		return (cached = 0);
 	if (!strcmp(v, "on") || !strcmp(v, "1"))
 		return (cached = 2);
-	fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO_STRETCH=%s: auto, on or off is wanted: auto is taken\n",
-		v);
+	fprintf(stderr, CTIL_NAME ": %s %s: auto, on or off is wanted: auto is taken\n",
+		CTIL_N(setting_said)("AUDIO_STRETCH"), v);
 	return (cached = 1);
 }
 
@@ -2072,8 +2074,8 @@ static int audio_pump_start(int use_dev, uint32_t rate, uint32_t period, uint32_
 }
 #endif
 
-/* KIT_AUDIO: none (no sound), or the build's host by its name (XSPE_AUDIO_HOST: sdl, oss, alsa, pulse,
- * pipewire), which plays even with KIT_AUDIO_OUT -> 0 the default (the host, unless KIT_AUDIO_OUT writes a file
+/* --audio: none (no sound), or the build's host by its name (XSPE_AUDIO_HOST: sdl, oss, alsa, pulse,
+ * pipewire), which plays even with --audio-out -> 0 the default (the host, unless --audio-out writes a file
  * instead), 1 none, 2 the host asked by name. The host is the build's: another's name is said and the default
  * taken */
 static int audio_host(void)
@@ -2086,7 +2088,7 @@ static int audio_host(void)
 #else
 	static const char host[] = "none";
 #endif
-	const char *v = getenv(CTIL_ENV("AUDIO"));
+	const char *v = CTIL_N(setting)("AUDIO");
 	if (!v || !*v)
 		return 0;
 	if (!strcmp(v, "none"))
@@ -2095,22 +2097,22 @@ static int audio_host(void)
 		return 2;
 	if (!said) {
 		said = 1;
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO=%s: this build's audio host is %s (XSPE_AUDIO_HOST): "
-			"none or %s is wanted: the default is taken\n", v, host, host);
+		fprintf(stderr, CTIL_NAME ": %s %s: this build's audio host is %s (XSPE_AUDIO_HOST): "
+			"none or %s is wanted: the default is taken\n", CTIL_N(setting_said)("AUDIO"), v, host, host);
 	}
 	return 0;
 }
 
 #ifdef CTIL_AUDIO_DEVICE
-/* the device host plays: KIT_AUDIO names it, or KIT_AUDIO_OUT is not set; in a build with no wait
- * (XSPE_AUDIO_PACE=free: the tests' kits) only when KIT_AUDIO names it */
+/* the device host plays: --audio names it, or --audio-out is not set; in a build with no wait
+ * (XSPE_AUDIO_PACE=free: the tests' kits) only when --audio names it */
 static int audio_dev_wanted(void)
 {
 	int host = audio_host();
 #ifdef CTIL_AUDIO_PACE_FREE
 	return host == 2;
 #else
-	const char *path = getenv(CTIL_ENV("AUDIO_OUT"));
+	const char *path = CTIL_N(setting)("AUDIO_OUT");
 	return host == 2 || (host == 0 && !(path && *path));
 #endif
 }
@@ -2119,7 +2121,7 @@ static int audio_dev_wanted(void)
  * (said) */
 static int audio_pcm_open(unsigned fmt, unsigned rate, unsigned period, unsigned periods)
 {
-	const char *dev = getenv(CTIL_ENV("AUDIO_DEV"));
+	const char *dev = CTIL_N(setting)("AUDIO_DEV");
 	if (audio_pcm)
 		return audio_pcm == 2 ? 0 : -1;
 	if (PCM(open)(&audio_dev, dev, fmt, rate, period, periods) != 0) {
@@ -2144,7 +2146,7 @@ static void audio_open(void)
  * else SDL's device stream */
 static void audio_open_rate(uint32_t rate, uint32_t format)
 {
-	const char *path = getenv(CTIL_ENV("AUDIO_OUT"));
+	const char *path = CTIL_N(setting)("AUDIO_OUT");
 	int none = audio_host() == 1;
 	audio_opened = 1;
 #ifdef CTIL_AUDIO_DEVICE
@@ -2166,8 +2168,8 @@ static void audio_open_rate(uint32_t rate, uint32_t format)
 #ifdef CTIL_AUDIO_SDL3
 	if (!none) {
 		static int said_queue;
-		int adaptive = setting_word(CTIL_ENV("AUDIO_QUEUE"), getenv(CTIL_ENV("AUDIO_QUEUE")), "adaptive",
-		                            &said_queue, "the queue stays as deep as it filled while the device opened");
+		int adaptive = setting_word("AUDIO_QUEUE", CTIL_N(setting)("AUDIO_QUEUE"), "adaptive", &said_queue,
+		                            "the queue stays as deep as it filled while the device opened");
 		audio_sdl = CTIL_N(sdl3_audio_open_rate)(adaptive, rate, format) == 0;
 	}
 #else
@@ -2316,24 +2318,24 @@ void CTIL_N(host_audio_period)(uint64_t counter)
  *   pa_stream_begin_write's memory, a dequeued pw_buffer), the mixer stores each frame there (HOST-AUDIO-STORE,
  *   inline: pcmput.h), and HOST-AUDIO-COMMIT hands it over: no copy of ours on any of them. The device paces the
  *   machine (6 is 1: the mixer waits in HOST-AUDIO-WAIT) and nothing is dropped; in a build with no wait
- *   (XSPE_AUDIO_PACE=free, CTIL_AUDIO_PACE_FREE) 6 is 0, and the device plays only when KIT_AUDIO names it.
+ *   (XSPE_AUDIO_PACE=free, CTIL_AUDIO_PACE_FREE) 6 is 0, and the device plays only when --audio names it.
  *
- * Settings: KIT_AUDIO_RATE (the ring's rate, 8000 to 192000, default 48000; a device host's own rate when
- * unset), KIT_AUDIO_PERIOD (frames, 16 to 8192, default 256), KIT_AUDIO_PERIODS (2 to 64, default 8: the ring, or
- * a device host's buffer), KIT_AUDIO_RESAMPLE (the rule from the mixer's rate to the ring's: hold, nearest, linear,
- * gauss-spu, sinc; default hold), KIT_AUDIO_MIX (ref, the default: the reference resamples; os: the ring is at the
+ * Settings: --audio-rate (the ring's rate, 8000 to 192000, default 48000; a device host's own rate when
+ * unset), --audio-period (frames, 16 to 8192, default 256), --audio-periods (2 to 64, default 8: the ring, or
+ * a device host's buffer), --audio-resample (the rule from the mixer's rate to the ring's: hold, nearest, linear,
+ * gauss-spu, sinc; default hold), --audio-mix (ref, the default: the reference resamples; os: the ring is at the
  * mixer's own rate and the host's mixer resamples: SDL's stream, the kernel's feeder, ALSA's plug or the server;
- * with KIT_AUDIO_OUT and SDL 3 in the build, SDL's conversion to KIT_AUDIO_RATE in the file), KIT_AUDIO_FORMAT
- * (the ring's samples, and so the file's: s16le, the default, s16be, s8, u8), KIT_AUDIO_DEV (a device host's
+ * with --audio-out and SDL 3 in the build, SDL's conversion to --audio-rate in the file), --audio-format
+ * (the ring's samples, and so the file's: s16le, the default, s16be, s8, u8), --audio-dev (a device host's
  * device: OSS's /dev/dsp, ALSA's PCM, PulseAudio's sink, PipeWire's target). -- */
 
 static uint32_t aout_rate = 48000, aout_period = 256, aout_periods = 8, aout_interp, aout_ring_rate;
 static uint32_t aout_format, aout_fbytes = 4;   /* the ring's sample format (AUD-FORMAT), its bytes a frame */
 #if defined(CTIL_AUDIO_SDL3) || defined(CTIL_AUDIO_DEVICE)
-static uint32_t aout_os;        /* KIT_AUDIO_MIX=os: the host's mixer resamples */
+static uint32_t aout_os;        /* --audio-mix os: the host's mixer resamples */
 #endif
 #ifdef CTIL_HAVE_SDL3
-static int aout_conv;           /* os with a file: SDL's conversion to KIT_AUDIO_RATE */
+static int aout_conv;           /* os with a file: SDL's conversion to --audio-rate */
 #endif
 static int aout_read;
 #if defined(CTIL_AUDIO_DEVICE) || defined(CTIL_AUDIO_SDL3)
@@ -2352,7 +2354,7 @@ static int aout_cur_dev;         /* the period begun is the device's buffer */
 static uint64_t aout_host_dropped;  /* frames the device had no room for in a build with no wait */
 #endif
 
-/* V, the value of the setting SETTING (KIT_<NAME>): a number of LO to HI, else DFLT (said when V is another) */
+/* V, the value of the setting SETTING: a number of LO to HI, else DFLT (said when it is another) */
 static uint32_t aout_number(const char *setting, const char *v, uint32_t lo, uint32_t hi, uint32_t dflt)
 {
 	char *end;
@@ -2361,8 +2363,8 @@ static uint32_t aout_number(const char *setting, const char *v, uint32_t lo, uin
 		return dflt;
 	n = strtoul(v, &end, 10);
 	if (*end || n < lo || n > hi) {
-		fprintf(stderr, CTIL_NAME ": %s=%s: a number of %u to %u is wanted: %u is taken\n", setting, v,
-			(unsigned)lo, (unsigned)hi, (unsigned)dflt);
+		fprintf(stderr, CTIL_NAME ": %s %s: a number of %u to %u is wanted: %u is taken\n",
+			CTIL_N(setting_said)(setting), v, (unsigned)lo, (unsigned)hi, (unsigned)dflt);
 		return dflt;
 	}
 	return (uint32_t)n;
@@ -2377,20 +2379,20 @@ static void aout_settings(void)
 		return;
 	aout_read = 1;
 	aout_interp = 255;      /* none asked: the machine's own default (AOUT-RULE) */
-	aout_rate = aout_number(CTIL_ENV("AUDIO_RATE"), getenv(CTIL_ENV("AUDIO_RATE")), 8000, 192000, 48000);
-	aout_period = aout_number(CTIL_ENV("AUDIO_PERIOD"), getenv(CTIL_ENV("AUDIO_PERIOD")), 16, 8192, 256);
-	aout_periods = aout_number(CTIL_ENV("AUDIO_PERIODS"), getenv(CTIL_ENV("AUDIO_PERIODS")), 2, 64, 8);
-	v = getenv(CTIL_ENV("AUDIO_RESAMPLE"));
+	aout_rate = aout_number("AUDIO_RATE", CTIL_N(setting)("AUDIO_RATE"), 8000, 192000, 48000);
+	aout_period = aout_number("AUDIO_PERIOD", CTIL_N(setting)("AUDIO_PERIOD"), 16, 8192, 256);
+	aout_periods = aout_number("AUDIO_PERIODS", CTIL_N(setting)("AUDIO_PERIODS"), 2, 64, 8);
+	v = CTIL_N(setting)("AUDIO_RESAMPLE");
 	if (v && *v) {
 		for (i = 0; i < 5 && strcmp(v, rules[i]); i++)
 			;
 		if (i < 5)
 			aout_interp = i;
 		else
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO_RESAMPLE=%s: hold, nearest, linear, gauss-spu or "
-				"sinc is wanted: the machine's own is taken\n", v);
+			fprintf(stderr, CTIL_NAME ": %s %s: hold, nearest, linear, gauss-spu or "
+				"sinc is wanted: the machine's own is taken\n", CTIL_N(setting_said)("AUDIO_RESAMPLE"), v);
 	}
-	v = getenv(CTIL_ENV("AUDIO_FORMAT"));
+	v = CTIL_N(setting)("AUDIO_FORMAT");
 	if (v && *v) {
 		static const char *const formats[] = { "s16le", "s16be", "s8", "u8" };
 		for (i = 0; i < 4 && strcmp(v, formats[i]); i++)
@@ -2398,30 +2400,31 @@ static void aout_settings(void)
 		if (i < 4)
 			aout_format = i;
 		else
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO_FORMAT=%s: s16le, s16be, s8 or u8 is wanted: "
-				"s16le is taken\n", v);
+			fprintf(stderr, CTIL_NAME ": %s %s: s16le, s16be, s8 or u8 is wanted: "
+				"s16le is taken\n", CTIL_N(setting_said)("AUDIO_FORMAT"), v);
 	}
 	aout_fbytes = aout_format >= 2 ? 2 : 4;
-	v = getenv(CTIL_ENV("AUDIO_MIX"));
+	v = CTIL_N(setting)("AUDIO_MIX");
 	if (v && *v) {
 		if (!strcmp(v, "os"))
 #if defined(CTIL_AUDIO_SDL3) || defined(CTIL_AUDIO_DEVICE)
 			aout_os = 1;
 #else
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO_MIX=os: this build's audio host has no mixer: "
-				"ref is taken\n");
+			fprintf(stderr, CTIL_NAME ": %s os: this build's audio host has no mixer: "
+				"ref is taken\n", CTIL_N(setting_said)("AUDIO_MIX"));
 #endif
 		else if (strcmp(v, "ref"))
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO_MIX=%s: ref or os is wanted: ref is taken\n", v);
+			fprintf(stderr, CTIL_NAME ": %s %s: ref or os is wanted: ref is taken\n",
+				CTIL_N(setting_said)("AUDIO_MIX"), v);
 	}
 	aout_ring_rate = aout_rate;
 #ifdef CTIL_AUDIO_DEVICE
-	/* the device host: the ring as the device granted it. KIT_AUDIO_RATE asks a rate; without it, the device's
+	/* the device host: the ring as the device granted it. --audio-rate asks a rate; without it, the device's
 	   own (FreeBSD's OSS: its vchans' rate, so the driver does not convert); a rate it does not take, it answers
 	   another, and the mixer resamples to that */
 	if (audio_host() != 1 && audio_dev_wanted()) {
-		const char *r = getenv(CTIL_ENV("AUDIO_RATE"));
-		/* the ring's format: KIT_AUDIO_FORMAT asked (the AUD-FORMAT codes are the hosts'), the device's answer
+		const char *r = CTIL_N(setting)("AUDIO_RATE");
+		/* the ring's format: --audio-format asked (the AUD-FORMAT codes are the hosts'), the device's answer
 		   taken */
 		if (audio_pcm_open(aout_format, r && *r ? aout_rate : 0, aout_period, aout_periods) == 0) {
 			aout_pcm = 1;
@@ -2453,10 +2456,10 @@ static void aout_pcm_say(void)
 /* the ring at guest EA: played where it is, else written a period at a time */
 static void aout_pcm_open(uint32_t ea, uint32_t rate)
 {
-	const char *path = getenv(CTIL_ENV("AUDIO_OUT"));
+	const char *path = CTIL_N(setting)("AUDIO_OUT");
 	int changed = 0;
 	if (aout_os && rate) {
-		/* KIT_AUDIO_MIX=os: the ring at the machine's own rate, and the host's mixer converts it */
+		/* --audio-mix os: the ring at the machine's own rate, and the host's mixer converts it */
 		changed = PCM(set_rate)(&audio_dev, rate);
 		aout_ring_rate = audio_dev.rate;
 	}
@@ -2489,7 +2492,7 @@ static void aout_pcm_open(uint32_t ea, uint32_t rate)
 		PCM(describe)(&audio_dev, line, sizeof line);
 		fprintf(stderr, CTIL_NAME ": audio: " PCM_HOST " granted %s\n", line);
 	}
-	/* KIT_AUDIO_OUT with the device: each period as the ring holds it, a copy for a check */
+	/* --audio-out with the device: each period as the ring holds it, a copy for a check */
 	if (path && *path)
 		audio_out = setting_file("AUDIO_OUT", path, "wb", "the frames are played, not written");
 	audio_opened = 1;
@@ -2871,7 +2874,7 @@ uint32_t CTIL_N(host_synth_pending)(void) { return 0; }
 
 static const char *state_path(void)
 {
-	const char *p = getenv(CTIL_ENV("LOAD_STATE"));
+	const char *p = CTIL_N(setting)("LOAD_STATE");
 	return control_path[0] ? control_path : p && *p ? p : NULL;
 }
 
@@ -3631,19 +3634,19 @@ uint32_t CTIL_N(host_code_last_cell)(void)
 	return code_chain.last ? (uint32_t)((struct code_link *)(uintptr_t)code_chain.last - code_links) : CODE_FULL;
 }
 
-/* ---- dumping RSX programs (src/sys/ps3/present.lisp): $KIT_RSX_DUMP/vp-NNNN.txt, fp-NNNN.txt ---- */
+/* ---- dumping RSX programs (src/sys/ps3/present.lisp): <--dump-programs>/vp-NNNN.txt, fp-NNNN.txt ---- */
 
 static FILE *dump_file;
 static unsigned dump_words, dump_count[4];
 
-/* KIT_PS1_GPU_RECORD=FILE: every GPU port word as a Lisp form (w PORT WORD) */
+/* --gpu-record FILE: every GPU port word as a Lisp form (w PORT WORD) */
 static FILE *gpu_record;
 static int gpu_record_state;            /* 0 not yet opened, 1 open, 2 off */
 
 void CTIL_N(host_ps1_gpu_record)(uint32_t port, uint32_t w)
 {
 	if (gpu_record_state == 0) {
-		const char *path = getenv(CTIL_ENV("PS1_GPU_RECORD"));
+		const char *path = CTIL_N(setting)("PS1_GPU_RECORD");
 		gpu_record = path && *path ? setting_file("PS1_GPU_RECORD", path, "w", "the GPU's words are not recorded") : NULL;
 		gpu_record_state = gpu_record ? 1 : 2;
 	}
@@ -3654,13 +3657,13 @@ void CTIL_N(host_ps1_gpu_record)(uint32_t port, uint32_t w)
 	}
 }
 
-/* KIT_GB_SERIAL_OUT=FILE (the Game Boy's --serial): each byte its link port sends */
+/* --serial FILE (the Game Boy's): each byte its link port sends */
 void CTIL_N(host_gb_serial_out)(uint32_t b)
 {
 	static FILE *out;
 	static int state;               /* 0 not yet opened, 1 open, 2 off */
 	if (state == 0) {
-		const char *path = getenv(CTIL_ENV("GB_SERIAL_OUT"));
+		const char *path = CTIL_N(setting)("GB_SERIAL_OUT");
 		out = path && *path ? setting_file("GB_SERIAL_OUT", path, "wb", "the link port's bytes are not written") : NULL;
 		state = out ? 1 : 2;
 	}
@@ -3674,19 +3677,19 @@ static FILE *rdp_record;
 static int rdp_record_state;            /* 0 not yet opened, 1 open, 2 off */
 static uint32_t rdp_record_from, rdp_record_to;
 
-/* the N64 RDP's lists for a replay (src/sys/n64/dp.lisp): KIT_N64_RDP_RECORD=FILE,
-   KIT_N64_RDP_FRAMES=A-B the frames recorded (default 0-0) */
+/* the N64 RDP's lists for a replay (src/sys/n64/dp.lisp): --rdp-record FILE,
+   --rdp-frames A-B the frames recorded (default 0-0) */
 static void rdp_record_open(void)
 {
-	const char *path = getenv(CTIL_ENV("N64_RDP_RECORD"));
-	const char *frames = getenv(CTIL_ENV("N64_RDP_FRAMES"));
+	const char *path = CTIL_N(setting)("N64_RDP_RECORD");
+	const char *frames = CTIL_N(setting)("N64_RDP_FRAMES");
 	unsigned long from = 0, to = 0;
 	if (frames && *frames) {
 		int n = sscanf(frames, "%lu-%lu", &from, &to);
 		if (n < 1) {
 			from = to = 0;
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV("N64_RDP_FRAMES") "=%s is not A-B or A (frame numbers): the "
-				"frames recorded are 0-0\n", frames);
+			fprintf(stderr, CTIL_NAME ": %s %s is not A-B or A (frame numbers): the frames recorded are 0-0\n",
+				CTIL_N(setting_said)("N64_RDP_FRAMES"), frames);
 		} else if (n < 2)
 			to = from;
 	}
@@ -3716,7 +3719,7 @@ void CTIL_N(host_n64_rdp_record)(uint32_t kind, uint32_t a, uint32_t b)
 
 int32_t CTIL_N(host_rsx_dump_open)(uint32_t kind, uint64_t id)
 {
-	const char *dir = getenv(CTIL_ENV("RSX_DUMP"));
+	const char *dir = CTIL_N(setting)("RSX_DUMP");
 	char path[4096];
 	if (!dir || !*dir)
 		return -1;
@@ -3788,12 +3791,12 @@ int32_t CTIL_N(host_arg_file_read)(uint32_t i, uint8_t *buf, uint32_t max)
 /* the settings the run was given (setting.h): host_setting_given and host_setting_byte read them */
 #include "../common/setstore.h"
 
-/* the setting NAME becomes VALUE. The environment keeps a copy, <PREFIX>_NAME, while resolutes still read their
+/* the setting NAME becomes VALUE, OPTION's (NULL: the run's). The environment keeps a copy, <PREFIX>_NAME, while resolutes still read their
  * settings there (getenv(CTIL_ENV(...)), the reads tools/ci/getenv-left.txt counts): it goes with the last of them */
-static int32_t setting_keep(const char *name, const char *value)
+static int32_t setting_keep(const char *name, const char *option, const char *value)
 {
 	char var[256];
-	if (CTIL_N(setting_put)(name, value) != 0)
+	if (CTIL_N(setting_put)(name, option, value) != 0)
 		return -1;
 	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
 	return setenv(var, value, 1) == 0 ? 0 : -1;
@@ -3804,7 +3807,7 @@ int32_t CTIL_N(host_arg_setting)(const char *name, uint32_t i)
 {
 	if ((int64_t)i + 1 >= CTIL_N(argc))
 		return -1;
-	return setting_keep(name, CTIL_N(argv)[i + 1]);
+	return setting_keep(name, CTIL_N(argv)[i], CTIL_N(argv)[i + 1]);
 }
 
 void CTIL_N(host_write_char)(uint32_t c) { putc((int)c, CONSOLE); console_ends((int)c); }
@@ -3843,7 +3846,7 @@ int32_t CTIL_N(host_setting_fresh_dir)(const char *name)
 		return -1;
 	}
 	atexit(fresh_remove);
-	return setting_keep(name, fresh_dir);
+	return setting_keep(name, NULL, fresh_dir);
 }
 
 int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
@@ -3851,7 +3854,7 @@ int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
 	char val[4096];
 	if (!guest_string(ea, len, val, sizeof val))
 		return -1;
-	return setting_keep(name, val);
+	return setting_keep(name, NULL, val);
 }
 
 uint64_t CTIL_N(host_real_usec)(void)
@@ -5419,7 +5422,7 @@ static uint32_t par_size(void)
 	long w = 0;
 	if (size)
 		return size;
-	e = getenv(CTIL_ENV("PAR_WORKERS"));
+	e = CTIL_N(setting)("PAR_WORKERS");
 	if (e && *e)
 		w = strtol(e, NULL, 10);
 	if (w <= 0) {

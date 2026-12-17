@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The folders of the saves and of the SD card are directories of the
-;;;; platform's guest file system, below its root (unix: KIT_FS_ROOT,
+;;;; platform's guest file system, below its root (unix: --fs-root,
 ;;;; `--fs-root`, default ./kit-fs), as the PS3's dev_hdd0 is. The PS3's
 ;;;; src/sys/ps3/lv2/hosts.lisp and fsdir.lisp declare these host interfaces
 ;;;; first; each machine declares them again in its own package (the PS4, the

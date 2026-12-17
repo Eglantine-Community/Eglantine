@@ -84,7 +84,7 @@ and writes itself, as ScarletNX writes it in C, is a `defctr-raw-command`. An ou
 both without Lisp (`tools/ipclist`).
 
 Services: `srv:`, `APT:U`/`APT:A`/`APT:S`, `fs:USER` (with the RomFS, SDMC and save data on the
-host below `KIT_FS_ROOT`), `hid:USER`/`hid:SPVR` (the pad, the touch screen, and the accelerometer and gyroscope of a console
+host below `--fs-root`), `hid:USER`/`hid:SPVR` (the pad, the touch screen, and the accelerometer and gyroscope of a console
 at rest), `ir:rst`, `gsp::Gpu`, `cfg:u`/`cfg:s`/`cfg:i`,
 `ptm:u`/`ptm:sysm`, `ndm:u`, `ac:u`, `csnd:SND`, `y2r:u` (the Y2R engine, `y2r.lisp`, converts
 on the CPU), `dsp::DSP`, and `soc:U`/`soc:P`: the sockets of a console that is offline, which

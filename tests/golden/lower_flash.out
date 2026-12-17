@@ -21,4 +21,4 @@ nothing made 80010006
 stat, the dump gone fs: /dev_flash is on no mount (the mounts: /dev_hdd0, /dev_hdd1, /dev_bdvd, /app_home, /dev_usb000, and /dev_flash with a firmware dump): CELL_ENOTMOUNTED
 8001003A
 process exit 0
-kit: KIT_FLASH=<bin>/tests/lower/flashfs/dev_hdd0/lf (--flash): not a directory, so /dev_flash has no firmware dump: only the HLE's own files of it open
+kit: --flash <bin>/tests/lower/flashfs/dev_hdd0/lf: not a directory, so /dev_flash has no firmware dump: only the HLE's own files of it open

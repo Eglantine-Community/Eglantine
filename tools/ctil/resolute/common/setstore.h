@@ -3,8 +3,9 @@
  * the ones that set a setting (host-arg-setting, host-setting-fresh-dir, host-setting-set) with CTIL_N(setting_put).
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * A table of SETTINGS_MAX settings, index 0 none, each a name and the offset of its value in a pool of SETTING_POOL
- * bytes (offset 0 none). A value set again takes new bytes of the pool: a run sets a handful, once each. */
+ * A table of SETTINGS_MAX settings, index 0 none, each a name, the option that gave it and the offset of its value
+ * in a pool of SETTING_POOL bytes (offset 0 none). A value set again takes new bytes of the pool: a run sets a
+ * handful, once each. */
 #include <stdio.h>
 #include <string.h>
 #include "setting.h"
@@ -15,7 +16,8 @@
 
 static struct {
 	char name[SETTING_NAME_MAX];
-	uint32_t value; /* the offset of its value in setting_pool */
+	uint32_t value;     /* the offset of its value in setting_pool */
+	const char *option; /* the option that gave it (the command line's string), NULL when the run set it */
 } setting_table[SETTINGS_MAX + 1u];
 static uint32_t setting_count;
 static char setting_pool[SETTING_POOL];
@@ -38,7 +40,13 @@ const char *CTIL_N(setting)(const char *name)
 	return v && *v ? v : NULL;
 }
 
-int32_t CTIL_N(setting_put)(const char *name, const char *value)
+const char *CTIL_N(setting_said)(const char *name)
+{
+	uint32_t i = setting_index(name);
+	return i && setting_table[i].option ? setting_table[i].option : name;
+}
+
+int32_t CTIL_N(setting_put)(const char *name, const char *option, const char *value)
 {
 	size_t n = strlen(name), v = strlen(value);
 	uint32_t i = setting_index(name);
@@ -62,6 +70,7 @@ int32_t CTIL_N(setting_put)(const char *name, const char *value)
 	}
 	memcpy(setting_pool + setting_pool_used, value, v + 1u);
 	setting_table[i].value = setting_pool_used;
+	setting_table[i].option = option;
 	setting_pool_used += (uint32_t)v + 1u;
 	return 0;
 }

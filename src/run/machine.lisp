@@ -913,7 +913,7 @@
       (host-write-string "run it with --deterministic"))
     (return-from run-main 2))
   ;; a deterministic run starts from an empty file system (the maintainer's answer D (a)): what an earlier
-  ;; run saved there (a game's save data) would take it another way; a root given (--fs-root, KIT_FS_ROOT)
+  ;; run saved there (a game's save data) would take it another way; a root given (--fs-root)
   ;; is kept
   (when (and (= *opt-deterministic* 1) (= (host-setting-given "FS_ROOT") 0))
     (unless (= (host-setting-fresh-dir "FS_ROOT") 0)

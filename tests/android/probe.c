@@ -2,8 +2,9 @@
  * executable, as a kit is, and run where the host can run it (a static x86 one under FreeBSD's linuxulator).
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * evdev: a pipe given as the device (KIT_INPUT_DEV) carries a key, a gamepad button and a stick; the pump must leave
- * them in the state. tinyalsa: a device that is not there must be refused with a reason, not a crash.
+ * evdev: a pipe given as the device (--input-dev, which the probe answers as a kit's platform does) carries a key,
+ * a gamepad button and a stick; the pump must leave them in the state. tinyalsa: a device that is not there must be
+ * refused with a reason, not a crash.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -21,6 +22,14 @@
 #include "tinyalsa.h"
 
 static int fails;
+
+/* the settings a kit's platform keeps (common/setting.h): the probe's one, the device evdev.c opens */
+static char input_dev[64];
+
+const char *kit_setting(const char *name)
+{
+	return !strcmp(name, "INPUT_DEV") && input_dev[0] ? input_dev : NULL;
+}
 
 static void expect(int ok, const char *what)
 {
@@ -44,7 +53,6 @@ static void put(int fd, int type, int code, int value)
 int main(void)
 {
 	int p[2];
-	char dev[64];
 	uint32_t d = 0, ev = 0;
 	int16_t ax[6];
 	struct tna_out t;
@@ -52,8 +60,7 @@ int main(void)
 		return 2;
 	/* /dev/fd/N without fdescfs is a dup of N: its O_NONBLOCK must be on the pipe itself */
 	fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_NONBLOCK);
-	snprintf(dev, sizeof dev, "/dev/fd/%d", p[0]);
-	setenv("KIT_INPUT_DEV", dev, 1);
+	snprintf(input_dev, sizeof input_dev, "/dev/fd/%d", p[0]);
 	put(p[1], EV_KEY, KEY_A, 1);
 	put(p[1], EV_KEY, 0x130 /* BTN_SOUTH */, 1);
 	put(p[1], EV_ABS, ABS_X, 32767);

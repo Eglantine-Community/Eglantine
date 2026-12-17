@@ -10,7 +10,7 @@
 ;;;;              keeps both folders) [SCARLETNX docs/platforms/vita/README.md]
 ;;;;   ux0:, savedata0:, cache0:, addcont0:, ...
 ;;;;              directories of the platform's file system (the host-fs
-;;;;              functions below KIT_FS_ROOT, as the PS3's lv2 and the Orbis HLE
+;;;;              functions below --fs-root, as the PS3's lv2 and the Orbis HLE
 ;;;;              use them): ux0:x is /vita/ux0/x, savedata0:x the game's save
 ;;;;              data, /vita/ux0/user/00/savedata/<title ID>/x, as the console
 ;;;;              keeps it; another device D: /vita/D/; read and written in place

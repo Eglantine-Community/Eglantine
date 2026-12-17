@@ -608,7 +608,7 @@ deterministic`:
   up to `*frame-ahead*` (100 ms) of virtual time, and the loop waits once
   between frames, to the table's start (the vblank it aims at less the
   frame's lead, or the virtual clock's due time), watching the back ends'
-  fds. `KIT_FRAME_TABLE=0` keeps the 2 ms pace; `KIT_FRAME_STATS=1` says
+  fds. `--frame-table 0` keeps the 2 ms pace; `--frame-stats 1` says
   the frames' latency at the exit. DOS has no table yet.
 * **Deterministic** (`--deterministic`): the virtual clock alone, as fast
   as the host goes. The same image and options give the same instructions,
@@ -719,7 +719,7 @@ own are in its page ("Each machine's page").
 The wait for the audio device is a build option, `-DXSPE_AUDIO_PACE`:
 `device` (the machine waits when the device's ring is full; the default
 with `XSPE_ENABLE_TESTING` OFF) or `free` (no wait is compiled: a full ring
-drops the period, and a device host plays only when `KIT_AUDIO` names it;
+drops the period, and a device host plays only when `--audio` names it;
 the default with `XSPE_ENABLE_TESTING` ON, so the tests' kits run at the
 machine's speed). `nes_pcm_bits` needs `device` and is skipped otherwise
 ([audio.md](audio.md), "Pacing").
@@ -762,15 +762,15 @@ fetched is a warning at configure time, which goes on, and the kit refuses it
 by the name of the font asked for.
 
 With a firmware dump, `/dev_flash` is the dump's directory, read-only:
-`--flash DIR` (`KIT_FLASH`) names it, and without it `FS-ROOT/dev_flash` is
+`--flash DIR` names it, and without it `FS-ROOT/dev_flash` is
 used when that is a directory. Its files open through cellFs as the disc's do,
 and every change is refused with `CELL_EROFS`; a font file the dump has is the
 console's own and opens in place of its stand-in, while the codecs' images
 stay the HLE's (the firmware's are SPU programs the HLE stands in for). The kit
 says, the first time the guest looks at the flash, which setting is in effect
-and whether its directory is there: `kit: KIT_FLASH=DIR (--flash): /dev_flash
-is this firmware dump, read-only`, or `kit: /dev_flash: KIT_FLASH (--flash) is
-not set, so its default FS-ROOT/dev_flash, PATH, is in effect: not a directory,
+and whether its directory is there: `kit: --flash DIR: /dev_flash
+is this firmware dump, read-only`, or `kit: /dev_flash: --flash is
+not given, so its default FS-ROOT/dev_flash, PATH, is in effect: not a directory,
 so no firmware dump: only the HLE's own files of it open`.
 
 ## Keys
@@ -779,8 +779,8 @@ A disc image that is still encrypted needs its disc key (Redump's `.dkey`
 files hold it as 32 hex digits). The loader asks the host for it
 (`host-disc-key`); the unix resolute looks in this order:
 
-1. `KIT_DISC_KEY` (`--dkey`): the 32 hex digits, or the path of a `.dkey` file;
-2. `KIT_KEYS_DIR/<image name>.dkey` (`--keys`), the image name being the
+1. `--dkey`: the 32 hex digits, or the path of a `.dkey` file;
+2. `<--keys>/<image name>.dkey`, the image name being the
    image's file name without its extension;
 3. `keys/<image name>.dkey` in the image's directory. For
    `/tank/ps3/<title>.iso`, that is `/tank/ps3/keys/<title>.dkey`.
@@ -1399,7 +1399,7 @@ it never gets ahead of real time. The pad (pad 0, port 1) is a digital
 pad: the keyboard and gamepad of the PS3's table, or a pad script; the
 PS3's L3, R3 and sticks are not used. The audio (CD-DA, XA-ADPCM and the
 SPU) goes through the audio state ([audio.md](audio.md)) to SDL, or raw stereo s16le
-at `KIT_AUDIO_RATE` (default 48 kHz; 44100 gives the SPU's own frames) to `KIT_AUDIO_OUT`.
+at `--audio-rate` (default 48 kHz; 44100 gives the SPU's own frames) to `--audio-out`.
 
 The summary:
 
@@ -1421,7 +1421,7 @@ build-ps1/kit.ps1.r3000a.hle --headless --deterministic --frames 3000 --present-
     --width 512 --height 240 --dump-frames /tmp/vib \
     "/tank/ps1/Vib Ribbon (Europe) (En,Fr,De,Es,It)/Vib-Ribbon (Europe) (En,Fr,De,Es,It).cue"
 # into its first stage with a pad script (tests/sys/ps1/game.pad), sound to a file
-KIT_AUDIO_OUT=/tmp/vib.raw build-ps1/kit.ps1.r3000a.hle --no-gpu --deterministic --frames 3000 \
+build-ps1/kit.ps1.r3000a.hle --audio-out /tmp/vib.raw --no-gpu --deterministic --frames 3000 \
     --pad-script tests/sys/ps1/game.pad "/tank/ps1/Vib Ribbon (Europe) (En,Fr,De,Es,It)/Vib-Ribbon (Europe) (En,Fr,De,Es,It).cue"
 ```
 
@@ -1492,7 +1492,7 @@ cycle counts are not described); the RSP runs in step, 2/3 of them. Power
 on clears RDRAM; a reset keeps it, as the console's does. The pad is controller 1, with a Controller Pak: A is
 Cross, B Square, Z L2 or R2, L and R L1 and R1, the C buttons the right
 stick (and C-up Triangle, C-down Circle), the stick the left stick. The
-AI's samples go through the audio state ([audio.md](audio.md)) to SDL, or raw to `KIT_AUDIO_OUT` at `KIT_AUDIO_RATE`.
+AI's samples go through the audio state ([audio.md](audio.md)) to SDL, or raw to `--audio-out` at `--audio-rate`.
 
 The summary:
 
@@ -1894,7 +1894,7 @@ HLE call and every unknown call. Its own options are in its page,
 The guest's clock is its instructions at 444 MHz; an HLE call counts as
 one. Threads run one at a time on a deterministic scheduler, so a run is
 the same every time. ux0: and savedata0: are directories below the
-platform's root (`KIT_FS_ROOT`/`--fs-root`): `vita/ux0/...`, the save data
+platform's root (`--fs-root`): `vita/ux0/...`, the save data
 in `vita/ux0/user/00/savedata/<title ID>`. Pad 0 is the PS3's table's
 keyboard and gamepad (L1 and R1 are the Vita's L and R). The window's
 mouse touches the front panel with its left button and the rear panel with

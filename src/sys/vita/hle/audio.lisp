@@ -16,7 +16,7 @@
 ;;;; they play, scaled by the port's volumes (0 to 32768 a channel); the
 ;;;; frames that have played go to the host's sink, 256 at a time
 ;;;; (lib/hosts.lisp's host-audio-block and host-audio-period, the one sink of
-;;;; every machine: SDL 3, or the raw file of KIT_AUDIO_OUT). The frames mixed
+;;;; every machine: SDL 3, or the raw file of --audio-out). The frames mixed
 ;;;; and sent are counted (--log 2's summary).
 ;;;;
 ;;;; SceAudioIn: one port, mono, at 16 or 48 kHz, whose microphone hears

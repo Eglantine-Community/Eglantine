@@ -25,7 +25,7 @@
 ;;;;       2Bh, 00h for each of 8 bytes, their xor, the terminator; 06h 07h
 ;;;;       0Bh, and the others, 2Bh and the terminator at the transfer's end
 ;;;; With --cards, the cards are the files ps2/mcard0.bin and mcard1.bin of the
-;;;; platform's file system root (KIT_FS_ROOT), each 16384 sectors of 528
+;;;; platform's file system root (--fs-root), each 16384 sectors of 528
 ;;;; bytes, made blank when absent (MCMAN's format of an empty card,
 ;;;; mcfs.lisp, as the PS1's --cards makes its cards blank) and written back a
 ;;;; sector at a time;
@@ -48,7 +48,7 @@
 (defparameter *mc-buf* 0)                ; staging: the path, a sector
 (defparameter *mc-said* 0)               ; transfers of a command without a description
 
-;; the platform's guest file system (unix: below KIT_FS_ROOT; the same host functions as the PS3's,
+;; the platform's guest file system (unix: below --fs-root; the same host functions as the PS3's,
 ;; src/sys/ps3/lv2/hosts.lisp, and the PS1's cards', declared again)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)

@@ -10,7 +10,7 @@
 ;;;; The software keyboard (401h, 201h): StartLibraryApplet gives its
 ;;;; configuration (400h bytes: libctru's SwkbdState) and the memory block
 ;;;; its text goes in. It answers the text the player gave ahead (--swkbd-text,
-;;;; KIT_SWKBD_TEXT: UTF-8, U+FFFD for a byte that makes no character, as
+;;;; --swkbd-text: UTF-8, U+FFFD for a byte that makes no character, as
 ;;;; ScarletNX's swkbd_text), else the game's own initial text, else the
 ;;;; console's user name (cfg's, "xspe"), cut to the game's length (said,
 ;;;; with both lengths), with the rightmost button (OK); a text that breaks the configuration's input rule
@@ -40,7 +40,7 @@
 
 (defconstant +swkbd-given-max+ #x2000) ; 2047 UTF-16 units take 8188 bytes of UTF-8 at most
 
-;; the platform's KIT_SWKBD_TEXT (--swkbd-text): its UTF-8 bytes at EA (at most MAX) -> how many it has (more than
+;; the platform's --swkbd-text: its UTF-8 bytes at EA (at most MAX) -> how many it has (more than
 ;; MAX when it is longer), or -1 when it is not set. The reference: *REF-SWKBD-TEXT*, set by the tests
 (defvar *ref-swkbd-text* nil "Reference only: the text --swkbd-text gives, as a string of bytes")
 (defhost host-swkbd-text ((ea u32) (max u32)) s32

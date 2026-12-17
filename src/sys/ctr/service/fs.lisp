@@ -12,7 +12,7 @@
 ;;;;               no update with one ([AZAHAR] self_ncch_archive.cpp,
 ;;;;               ReadUpdateRomFS; [SCARLETNX] fs.c, open_self)
 ;;;;   4 SaveData  the application's save data: /3ds/save/<title ID>/ below the
-;;;;               host's KIT_FS_ROOT, made when it is first opened (it is then
+;;;;               host's --fs-root, made when it is first opened (it is then
 ;;;;               never "not formatted")
 ;;;;   6, 7 ExtSaveData: /3ds/extdata/<its ID>/
 ;;;;   9 SDMC      the SD card: /3ds/sdmc/
@@ -33,7 +33,7 @@
 
 (in-package :sys.ctr.hle)
 
-;; the platform's guest file system, below KIT_FS_ROOT (the unix resolute; src/sys/ps3/lv2/hosts.lisp
+;; the platform's guest file system, below --fs-root (the unix resolute; src/sys/ps3/lv2/hosts.lisp
 ;; declares them with their reference implementations, declared again here as each machine does)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)

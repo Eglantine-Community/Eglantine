@@ -193,7 +193,7 @@ The mixer's store directly into the callback's period (the store mode, docs/audi
 | Back end | Copies | Latency | Notes |
 |---|---|---|---|
 | `ainput` | the event's fields read in place by the AInputEvent getters | one frame below API 30 (the input is batched per frame); none from 30 (unbuffered dispatch asked through JNI) | the back, home and volume keys stay the system's |
-| `evdev` | `read` of 64 events at a time | the kernel's | stamps on CLOCK_MONOTONIC (EVIOCSCLOCKID); `KIT_INPUT_GRAB=1` takes the devices alone |
+| `evdev` | `read` of 64 events at a time | the kernel's | stamps on CLOCK_MONOTONIC (EVIOCSCLOCKID); `--input-grab 1` takes the devices alone |
 
 Keys are HID usages (page 07h). Gamepad buttons are mapped by place (south = cross, east = circle) [LINUX-GAMEPAD].
 

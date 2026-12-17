@@ -177,7 +177,7 @@
   nil)
 
 ;; the output: the mix at 44.1 kHz, the state's clock, to the ring's rate by the rule the host asks for (HOLD, as
-;; before the audio state, unless KIT_AUDIO_RESAMPLE says another)
+;; before the audio state, unless --audio-resample says another)
 (defvar *spu-rs* (make-aud-rs) "44.1 kHz to the ring's rate")
 (declaim (type u8 *spu-out*))
 (defparameter *spu-out* 0)              ; 1: the output is open, 2: none

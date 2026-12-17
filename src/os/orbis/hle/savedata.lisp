@@ -5,7 +5,7 @@
 ;;;; most 32 bytes), each mounted at "/savedataN" while the game reads and
 ;;;; writes its files there with the kernel's file calls. Here a save data
 ;;;; directory is the host directory ps4/savedata/1/<TITLE_ID>/<dirName> of
-;;;; the platform's file system root (KIT_FS_ROOT, default ./kit-fs; the
+;;;; the platform's file system root (--fs-root, default ./kit-fs; the
 ;;;; title id from the game's sce_sys/param.sfo, or the game directory's
 ;;;; name when it has none), made when the game mounts
 ;;;; it with a create mode; kernel.lisp's "/savedataN" descriptors read and

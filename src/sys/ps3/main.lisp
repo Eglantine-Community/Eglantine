@@ -262,7 +262,7 @@
              ,n)))))
 
 (defun prepare-flash-pup ()
-  "when FLASH (--flash / KIT_FLASH) names a PS3UPDAT.PUP file, unpack its dev_flash into
+  "when FLASH (--flash) names a PS3UPDAT.PUP file, unpack its dev_flash into
    <FS_ROOT>/.pup-cache/<sha256>/dev_flash (reusing an existing cache) and point FLASH there -> 0 or < 0"
   (stage-reset)
   (let* ((flash-ea (stage-alloc 4096))

@@ -56,7 +56,7 @@ The loader does not look at the name. The emulator binary of an
 
 The command line is at most 126 bytes. `SET XSPECON=1` copies the console
 to port 0xE9. `SET XSPEEXIT=1` writes the exit code to port 0xEA. Settings
-are `KIT_<NAME>` variables (`SET KIT_FS_ROOT=C:\SAVE`): DOS keeps the
+are `KIT_<NAME>` variables (`SET --fs-root C:\SAVE`): DOS keeps the
 names in upper case. At the end the loader writes LOG.TXT (the console)
 and the `xspe-dos:` report lines.
 
@@ -157,7 +157,7 @@ The dos resolute implements all of `unix.h`. These parts work:
   and the BIOS's IRQ 1 handler has the keyboard again.
 - Host files (`host-file-*`): open, size, read. A read of 64 KiB or more
   on page boundaries maps the file (X_MAPFILE) and does not copy it.
-- The guest file system below `KIT_FS_ROOT` (default `KITFS`): open,
+- The guest file system below `--fs-root` (default `KITFS`): open,
   read, write, seek, size, stat, mkdir, unlink (int 21h 41h), rmdir
   (3Ah), rename (56h; the target removed first), directory entries
   (4Eh, 4Fh), times (the find's date and time), ftruncate (40h with

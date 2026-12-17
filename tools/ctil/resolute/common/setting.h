@@ -16,6 +16,9 @@
 
 /* the value the setting NAME was given, or NULL when it was given none or an empty one */
 const char *CTIL_N(setting)(const char *name);
-/* the setting NAME becomes VALUE (copied) -> 0, or -1 after saying why the store does not take it */
-int32_t CTIL_N(setting_put)(const char *name, const char *value);
+/* how a message names the setting NAME: the option that gave it ("--tty"), else NAME (the run set it, or none) */
+const char *CTIL_N(setting_said)(const char *name);
+/* the setting NAME becomes VALUE (copied), given by OPTION (the command line's own string, kept) or by the run
+ * (NULL) -> 0, or -1 after saying why the store does not take it */
+int32_t CTIL_N(setting_put)(const char *name, const char *option, const char *value);
 #endif

@@ -3,8 +3,8 @@
 """nes_pcm_bits: the build's device host's frames are the reference host's, bit for bit (docs/audio.md, "Hosts").
 
 pcmbits.py KIT OUT HOST DEV: OUT/tone.nes made here (its program sets the APU's pulse 1 to about 440 Hz at volume 1
-of 15, quiet, and stops), then two runs of 30 frames (half a second): the reference host writing KIT_AUDIO_OUT, and
-KIT_AUDIO=HOST (the build's XSPE_AUDIO_HOST: oss, alsa, pulse, pipewire) on DEV with KIT_AUDIO_OUT, which then
+of 15, quiet, and stops), then two runs of 30 frames (half a second): the reference host writing --audio-out, and
+--audio HOST (the build's XSPE_AUDIO_HOST: oss, alsa, pulse, pipewire) on DEV (--audio-dev) with --audio-out, which then
 holds each period read back from the ring as the device took it. The two files must be the same, and not silence;
 the device run must say what the device granted and drop nothing. DEV "-" is the host's default; DEV empty, or a
 device that does not open: skipped (77)."""
@@ -39,11 +39,9 @@ def image():
     return b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8) + bytes(prg) + bytes(8192)
 
 
-def run(kit, rom, env):
-    e = {k: v for k, v in os.environ.items() if not k.startswith("KIT_AUDIO")}
-    e.update(env)
-    p = subprocess.run([kit, "--no-gpu", "--headless", "--deterministic", "--frames", "30", rom],
-                       capture_output=True, text=True, timeout=120, env=e)
+def run(kit, rom, settings):
+    p = subprocess.run([kit, "--no-gpu", "--headless", "--deterministic", "--frames", "30"] + settings + [rom],
+                       capture_output=True, text=True, timeout=120)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -58,15 +56,15 @@ def main():
     rom, ref, tap = (os.path.join(out, n) for n in ("tone.nes", "ref.raw", host + ".raw"))
     with open(rom, "wb") as f:
         f.write(image())
-    rc, log = run(kit, rom, {"KIT_AUDIO_OUT": ref})
+    rc, log = run(kit, rom, ["--audio-out", ref])
     if rc != 0:
         print(log)
         print(f"FAIL: the reference run exited {rc}")
         return 1
-    env = {"KIT_AUDIO": host, "KIT_AUDIO_OUT": tap}
+    settings = ["--audio", host, "--audio-out", tap]
     if dev != "-":
-        env["KIT_AUDIO_DEV"] = dev
-    rc, log = run(kit, rom, env)
+        settings += ["--audio-dev", dev]
+    rc, log = run(kit, rom, settings)
     print(log.strip())
     if "the audio is not played" in log:
         print(f"{dev} did not open: skipped")

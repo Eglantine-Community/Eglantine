@@ -10,7 +10,7 @@
 ;;;; "MC", fifteen free directory frames A0h, twenty broken-sector frames
 ;;;; FFFFFFFFh, the write test frame 63 as frame 0; each with its checksum at
 ;;;; 7Fh). With --cards the two cards are the files ps1/card1.mcd and
-;;;; ps1/card2.mcd of the platform's file system root (KIT_FS_ROOT; made
+;;;; ps1/card2.mcd of the platform's file system root (--fs-root; made
 ;;;; blank when absent), written back a frame at a time; without, no card
 ;;;; answers (the default: a run then never depends on files).
 
@@ -26,7 +26,7 @@
 (defparameter *card-flag* (make-array 2 :element-type '(unsigned-byte 8) :initial-element 8))
 (defparameter *card-buf* 0)             ; staging: a path, a frame
 
-;; the platform's guest file system (unix: below KIT_FS_ROOT; the same
+;; the platform's guest file system (unix: below --fs-root; the same
 ;; host functions as the PS3's, src/sys/ps3/lv2/hosts.lisp, declared again)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)

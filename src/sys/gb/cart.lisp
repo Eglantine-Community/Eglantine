@@ -29,7 +29,7 @@
 ;;;; the program reads.
 ;;;;
 ;;;; The saves (--saves): battery RAM, and the clock's registers after it, in the
-;;;; file gb/NAME.sav of the platform's file system root (KIT_FS_ROOT), NAME the
+;;;; file gb/NAME.sav of the platform's file system root (--fs-root), NAME the
 ;;;; image's file name; read at boot (a missing file leaves the RAM at $FF, a
 ;;;; choice) and written back once a frame when the RAM changed. Without --saves
 ;;;; nothing is kept and the RAM starts at $FF every run.
@@ -275,7 +275,7 @@
 
 ;;; ---- the saves (--saves) -------------------------------------------------------------------------
 
-;; the platform's file system (its root KIT_FS_ROOT), as the PS1's memory cards use it (src/sys/ps1/card.lisp)
+;; the platform's file system (its root --fs-root), as the PS1's memory cards use it (src/sys/ps1/card.lisp)
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32 -1)
 (defhost host-fs-close ((h u32)) s32 0)
 (defhost host-fs-read ((h u32) (ea u32) (n u64)) s64 0)

@@ -14,7 +14,7 @@
  * one io_uring_enter that waits; the completions read from the CQ ring (uring.h, the ring the file and network hosts
  * use too). A kernel that refuses it (no io_uring, kernel.io_uring_disabled, a seccomp filter, a kernel before 5.5
  * that has no absolute TIMEOUT) is said once at the run's start, naming the build's wait host and what the run does
- * instead: the table off, pace-wait's order (KIT_FRAME_TABLE=0's); a run never changes the wait host.
+ * instead: the table off, pace-wait's order (--frame-table 0's); a run never changes the wait host.
  *
  * The start of the next frame (the table's anchor):
  *   HA_VBLANK      the vblank it aims at less the lead: the next vblank V(n) = phase + k period with
@@ -27,10 +27,10 @@
  * VK_KHR_present_wait, a DRM page-flip event): the period the mean over the longest baseline, the phase the lower
  * envelope of the last 32 stamps (a stamp is never early). Until there are two, the window state's refresh.
  *
- * KIT_FRAME_TABLE=0 turns the table off (today's order: pace-wait's sleep, the presenter's display thread), to
- * compare; KIT_FRAME_STATS=1 says at the exit what the frames cost (latency from a frame's start to the vblank that
+ * --frame-table 0 turns the table off (today's order: pace-wait's sleep, the presenter's display thread), to
+ * compare; --frame-stats 1 says at the exit what the frames cost (latency from a frame's start to the vblank that
  * showed it, or to its present's return where there is no vblank; late frames; time blocked in an API; asleep by
- * plan). KIT_FRAME_CRTC=fake|real gives the display's kind where the back end cannot tell. */
+ * plan). --frame-crtc fake|real gives the display's kind where the back end cannot tell. */
 
 #include <errno.h>
 #include <poll.h>
@@ -92,7 +92,7 @@ static struct {
 	uint64_t guest_ns;     /* the guest's frame, fed back: up at once, down by 1/8 */
 	uint64_t seq;          /* frames shown */
 	uint64_t prev_issue;   /* without the table: the last present's issue, the next frame's start */
-	/* statistics (KIT_FRAME_STATS) */
+	/* statistics (--frame-stats) */
 	int stats;
 	uint64_t f_start[HF_RING], f_aim[HF_RING], f_issue[HF_RING], f_shown[HF_RING];
 	uint64_t blocked_ns, asleep_ns, late, repeats, wakes;
@@ -326,8 +326,8 @@ static void hf_say(void);
 
 static void hf_open(void)
 {
-	const char *t = getenv(CTIL_ENV("FRAME_TABLE")), *c = getenv(CTIL_ENV("FRAME_CRTC")),
-		   *s = getenv(CTIL_ENV("FRAME_STATS"));
+	const char *t = CTIL_N(setting)("FRAME_TABLE"), *c = CTIL_N(setting)("FRAME_CRTC"),
+		   *s = CTIL_N(setting)("FRAME_STATS");
 	int i;
 	HF.stats = s && *s && *s != '0';
 	if (HF.stats)
@@ -352,7 +352,7 @@ static void hf_open(void)
 			      r == -EPERM  ? "kernel.io_uring_disabled, a seccomp filter (an Android app's) or SELinux" :
 			      r == -EINVAL ? "a kernel before Linux 5.5" : "";
 			fprintf(stderr, "frame: XSPE_WAIT_HOST is io_uring, and this host refuses %s (%d, %s%s%s): the frame "
-				"table off, the run loop keeps pace-wait (KIT_FRAME_TABLE=0's order); a build for this host: "
+				"table off, the run loop keeps pace-wait (--frame-table 0's order); a build for this host: "
 				"XSPE_WAIT_HOST=epoll or poll\n", what, r, strerror(-r), *why ? ": " : "", why);
 			return;
 		}
@@ -525,7 +525,7 @@ static int hf_cmp(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* KIT_FRAME_STATS: what the frames cost, at the exit (the first 10 left out) */
+/* --frame-stats: what the frames cost, at the exit (the first 10 left out) */
 static void hf_say(void)
 {
 	static uint64_t lat[HF_RING];

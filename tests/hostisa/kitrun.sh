@@ -1,8 +1,8 @@
 #!/bin/sh
 # kitrun.sh KIT [FRAMES] - a kit's frame schedule measured (docs/hostisa.md, "Measured in kits"): an NROM image whose
 # program turns the PPU's rendering on and spins (the NES draws a frame of its own every 1/60 s), run on an Xvfb of
-# its own (tests/window/xvfb.sh: from :90 up, never the desktop's) with KIT_FRAME_STATS=2, the table on and off
-# (KIT_FRAME_TABLE=0: pace-wait and the display thread). Vulkan on lavapipe alone (VK_DRIVER_FILES). Scratch in
+# its own (tests/window/xvfb.sh: from :90 up, never the desktop's) with --frame-stats 2, the table on and off
+# (--frame-table 0: pace-wait and the display thread). Vulkan on lavapipe alone (VK_DRIVER_FILES). Scratch in
 # ~/.cache/cmdisa2/kitrun.
 # SPDX-License-Identifier: GPL-3.0-or-later
 kit=${1:?kitrun.sh KIT [FRAMES]}
@@ -22,8 +22,9 @@ open(sys.argv[1], "wb").write(b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8) + byte
 EOF
 icd=/usr/local/share/vulkan/icd.d/lvp_icd.x86_64.json
 for table in 0 1; do
-	echo "== KIT_FRAME_TABLE=$table"
-	VK_DRIVER_FILES=$icd VK_ICD_FILENAMES=$icd KIT_FRAME_TABLE=$table KIT_FRAME_STATS=2 \
-		"$src/tests/window/xvfb.sh" "$out/x$table" "$kit" --frames "$frames" "$out/spin.nes" 2>&1 |
+	echo "== --frame-table $table"
+	VK_DRIVER_FILES=$icd VK_ICD_FILENAMES=$icd \
+		"$src/tests/window/xvfb.sh" "$out/x$table" "$kit" --frame-table "$table" --frame-stats 2 --frames "$frames" \
+		"$out/spin.nes" 2>&1 |
 		grep -E "^(frame|present|run: paced)"
 done

@@ -6,4 +6,4 @@ a flash file
 close 00000000
 open for writing 80010026
 process exit 0
-kit: /dev_flash: KIT_FLASH (--flash) is not set, so its default FS-ROOT/dev_flash, <bin>/tests/lower/flashdefaultfs/dev_flash, is in effect: a firmware dump, read-only
+kit: /dev_flash: --flash is not given, so its default FS-ROOT/dev_flash, <bin>/tests/lower/flashdefaultfs/dev_flash, is in effect: a firmware dump, read-only

@@ -168,7 +168,7 @@ endif()
 file(WRITE ${OUT}/pad.txt "press cross\nquit\n")
 execute_process(COMMAND ${OUT}/options --no-gpu --control --control-log ${OUT}/no-such-folder/control.log image
     INPUT_FILE ${OUT}/pad.txt OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-set(want "kit: KIT_CONTROL_LOG=${OUT}/no-such-folder/control.log: cannot open it (No such file or directory): the pad commands are not logged\n")
+set(want "kit: --control-log ${OUT}/no-such-folder/control.log: cannot open it (No such file or directory): the pad commands are not logged\n")
 if(NOT rc EQUAL 0 OR NOT err STREQUAL "${want}")
     string(APPEND failed "\n  a control log that does not open: exit ${rc}, stderr [${err}], wanted [${want}]:\n${out}")
 endif()
