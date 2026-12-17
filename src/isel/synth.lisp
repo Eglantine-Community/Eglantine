@@ -348,11 +348,17 @@
                  ;; alone; LOADED for a constant loaded into a register
                  (let ((nums (mapcar (lambda (x) (operand-number k x)) sig)))
                    (list cost plan sig (first nums) nums loaded)))
-               (choices (k p pool imm-ok)
+               (choices (tile k p pool imm-ok)
                  ;; the operand choices for parameter P of kind K
                  (cond ((consp k)
-                        (loop for (term . sig) in imms
-                              when (and imm-ok (imm-fits term k)) collect (choice k 0 (list :leaf term) sig)))
+                        (when imm-ok
+                          (loop for (term . sig) in imms
+                                for target = (cond ((imm-fits term k) term)
+                                                   (*bind-target*
+                                                    (let ((t1 (funcall *bind-target* tile p k term)))
+                                                      (and (not (eq t1 :reject)) (not (equal t1 term))
+                                                           (imm-fits t1 k) t1))))
+                                when target collect (choice k 0 (list :leaf target) sig))))
                        ((eq p 'addr)
                         (loop for v in pool when (val-addr v) collect (choice k (val-cost v) (val-plan v) (val-sig v))))
                        (t (append (loop for v in pool collect (choice k (val-cost v) (val-plan v) (val-sig v)))
@@ -382,7 +388,7 @@
         ;; level 1: components over the starting values
         (dolist (tile tiles)
           (let ((pools (loop for p in (getf tile :params) for k in (getf tile :okinds)
-                             collect (choices k p vals t))))
+                             collect (choices tile k p vals t))))
             (each tile pools
                   (lambda (args cost)
                     (let ((sig (apply-tile tile args)))
@@ -419,7 +425,7 @@
                   (loop for i from 0 below (length params)
                         when (eq (nth i kinds) :i64)
                           do (dolist (o (combos (loop for p in params for k in kinds for j from 0
-                                                      collect (if (= j i) (list hole) (choices k p vals t)))
+                                                      collect (if (= j i) (list hole) (choices tile k p vals t)))
                                                 0))
                                (let* ((base (+ tc (car o))) (argl (mapcar #'fourth (cdr o))) (cell (nthcdr i argl)))
                                  (dolist (v l1c)

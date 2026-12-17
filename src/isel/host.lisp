@@ -285,7 +285,8 @@
     (cc-candidates x y w))
 
   (defun modular-only-p (var form &optional (max-width 64))
-    "is every use of VAR in FORM under (wrap w ...) or (sext w ...) (w <=
+    "is every use of VAR in FORM under (wrap w ...), (sext w ...), or
+     carry-out/borrow-out/add-overflow/sub-overflow at width w (w <=
      MAX-WIDTH) through + - *, the logic operations and left shifts only?
      A sign extension from bit w reads the low w bits alone, as a wrap
      does (MOVSXD's (sext 32 v))"
@@ -294,6 +295,10 @@
                      ((atom x) t)
                      ((and (member (car x) '(wrap sext)) (integerp (second x)) (<= (second x) max-width))
                       (walk (third x) t))
+                     ((and (member (car x) '(carry-out borrow-out add-overflow sub-overflow))
+                           (integerp (second x)) (<= (second x) max-width) (<= 4 (length x) 5))
+                      (and (walk (third x) t) (walk (fourth x) t)
+                           (or (null (fifth x)) (walk (fifth x) nil))))
                      ((and (eq (car x) 'bit-field) (integerp (third x)) (integerp (fourth x))
                            (>= (third x) 0) (>= (fourth x) 0) (<= (+ (third x) (fourth x)) max-width))
                       (walk (second x) t))
@@ -311,7 +316,8 @@
       (walk form nil)))
 
   (defun modular-width (var form)
-    "w when every use of VAR in FORM is under a (wrap v ...), v <= w, or
+    "w when every use of VAR in FORM is under a (wrap v ...), (sext v ...),
+     carry-out/borrow-out/add-overflow/sub-overflow at width v (v <= w), or
      masked by a non-negative integer of v bits, through + - *, the logic
      operations and left shifts only (the largest such v); else nil. The mask
      is STRIP-OPERAND-WRAPS's: x86's SHR r/m32, CL reads (logand cl 31) once
@@ -320,8 +326,13 @@
       (labels ((walk (x m)
                  (cond ((eq x var) (if m (progn (setq most (max most m)) t) nil))
                        ((atom x) t)
-                       ((and (eq (car x) 'wrap) (integerp (second x)))
+                       ((and (member (car x) '(wrap sext)) (integerp (second x)))
                         (walk (third x) (if m (min m (second x)) (second x))))
+                       ((and (member (car x) '(carry-out borrow-out add-overflow sub-overflow))
+                             (integerp (second x)) (> (second x) 0) (<= 4 (length x) 5))
+                        (and (walk (third x) (second x))
+                             (walk (fourth x) (second x))
+                             (or (null (fifth x)) (walk (fifth x) nil))))
                        ((eq (car x) 'logand)
                         (let ((mw m))
                           (dolist (y (cdr x))
