@@ -710,7 +710,7 @@
                       (let ((e (sublis narrow e)))
                         (when (< (fourth o) gpr-w)
                           (setq e `(wrap ,(fourth o) ,(sublis (list (cons (first o) `(wrap ,(fourth o) ,(first o)))) e))))
-                        (push (list (first o) (tidy e gpr-w) (fourth o)) out))))))
+                        (push (list (first o) (tidy e gpr-w) gpr-w) out))))))
               (loop for (k . v) in w
                     do (cond ((and (x86-mode-implicit-gpr-p mode k) (usable v))
                               (push (list k (tidy (sublis narrow v) gpr-w) gpr-w) out))
@@ -734,12 +734,13 @@
            (notany (lambda (o) (member (fifth o) '(:w :rw))) ops)
            (= (length ops) 2))))
 
-  (defun x86-mode-carry-tiles (mode)
+  (defun x86-mode-carry-tiles (mode &key (search-only t))
     "derive (:cf prod cons), (:cfout prod cons), (:ofout prod cons), (:cfout1 form), and
      (:ofout1 form) tiles generically for any DEFX86 MODE (:i386 or :x86)"
     (multiple-value-bind (forms usable-fn okind-fn gpr-w) (x86-mode-form-helpers mode)
       (when forms
-        (let ((producers nil) (consumers nil) (out nil))
+        (let ((producers nil) (consumers nil) (out nil)
+              (extra (when search-only '(:search-only t))))
           (dolist (p forms)
             (when (x86-mode-only-flags-p p usable-fn okind-fn)
               (let ((cf (cdr (find-if #'x86-mode-cf-sym-p (x86-flag-values p) :key #'car))))
@@ -759,6 +760,7 @@
                   (dolist (pair (list (cons :cfout1 cfo) (cons :ofout1 ofo)))
                     (let* ((kind (car pair)) (r (cdr pair)) (e (and r (second r))))
                       (when (and e (not (free-flags-p e))
+                                 (notany (lambda (sym) (x86-mode-implicit-gpr-p mode sym)) (flatten-symbols e))
                                  (consp e) (member (car e) '(carry-out borrow-out add-overflow sub-overflow)))
                         (let* ((params (remove-if-not (lambda (o) (mentions-p e (list (first o)))) ops))
                                (okinds (mapcar okind-fn params)))
@@ -766,15 +768,17 @@
                                                              (equal (getf tl :body) e)
                                                              (equal (getf tl :okinds) okinds)))
                                            out)
-                            (push (list :op (list kind (csh-call "ISA.X86" "X86F-NAME" c))
-                                        :rkind :i64 :cover-only t :search-only t
-                                        :params (mapcar #'first params)
-                                        :okinds okinds
-                                        :body e)
+                            (push (append (list :op (list kind (csh-call "ISA.X86" "X86F-NAME" c))
+                                                :rkind :i64 :cover-only t)
+                                          extra
+                                          (list :params (mapcar #'first params)
+                                                :okinds okinds
+                                                :body e))
                                   out)))))))
                 ;; Carry-in consumer forms (ADC, SBB, ...)
-                (when (and v (= (count-if (lambda (r) (> (third r) 1)) rs) 1)
+                (when (and v (= (count-if (lambda (r) (eql (third r) gpr-w)) rs) 1)
                            (x86-mode-mentions-name-p (second v) "CF")
+                           (notany (lambda (sym) (x86-mode-implicit-gpr-p mode sym)) (flatten-symbols (second v)))
                            (let ((cfs (find-if #'x86-mode-cf-sym-p (flatten-symbols (second v)))))
                              (and cfs (not (free-flags-p (subst 0 cfs (second v)))))))
                   (push (list c (second v) (and cfo (second cfo)) (and ofo (second ofo))) consumers)))))
@@ -797,12 +801,13 @@
                                                                       (equal (getf tl :body) e)
                                                                       (equal (getf tl :okinds) okinds)))
                                                     out))
-                                 (push (list :op (list kind (csh-call "ISA.X86" "X86F-NAME" (car p))
-                                                       (csh-call "ISA.X86" "X86F-NAME" cf))
-                                             :rkind :i64 :cover-only t :search-only t
-                                             :params (append '(pa pb) (mapcar #'first cparams))
-                                             :okinds okinds
-                                             :body e)
+                                 (push (append (list :op (list kind (csh-call "ISA.X86" "X86F-NAME" (car p))
+                                                               (csh-call "ISA.X86" "X86F-NAME" cf))
+                                                     :rkind :i64 :cover-only t)
+                                               extra
+                                               (list :params (append '(pa pb) (mapcar #'first cparams))
+                                                     :okinds okinds
+                                                     :body e))
                                        out)))))
                       (add :cf (funcall put ve))
                       (when co (add :cfout (funcall put co)))

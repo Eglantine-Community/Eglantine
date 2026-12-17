@@ -257,7 +257,7 @@
     (or *x86-scalar-tiles*
         (setq *x86-scalar-tiles*
               (append (mapcan #'x86-tile (remove-if #'x86-vector-form-p (isa.x86:x86-form-list)))
-                      (x86-cc-tiles) (x86-carry-tiles) (x86-flag-out-tiles)
+                      (x86-cc-tiles) (x86-mode-carry-tiles :x86 :search-only nil)
                       (remove-if-not #'x86-out-placed-p (x86-out-tiles))
                       ;; the scalar float forms on general registers, and their comparisons (x86vec.lisp)
                       (x86-scalar-gpr-tiles) (x86-cmp-gpr-tiles)
@@ -545,85 +545,6 @@
                                                  :key #'first)))
                                     (and o (eq (third o) 'isa.x86::gpr) (eql (fourth o) 64))))
                                 (getf s :ins)))))))))
-
-  (defun x86-carry-tiles ()
-    "(:cf producer consumer), (:cfout producer consumer) and (:ofout
-     producer consumer) tiles, one per meaning"
-    (let ((producers nil) (consumers nil) (out nil))
-      (dolist (p (remove-if-not #'x86-only-flags-p (isa.x86:x86-form-list)))
-        (let ((cf (cdr (find-if #'x86-cf-p (x86-flag-values p) :key #'car))))
-          (when (and cf (not (mentions-name-p cf "UNDEFINED")) (not (free-flags-p cf)))
-            (push (cons p cf) producers))))
-      (dolist (c (isa.x86:x86-form-list))
-        (when (x86-register-form-p c)
-          (let* ((rs (x86-results c))
-                 (v (find-if (lambda (r) (and (= (third r) 64) (not (x86-implicit-gpr-p (first r))))) rs))
-                 (cfo (find-if #'x86-cf-p rs :key #'first))
-                 (ofo (find-if #'x86-of-p rs :key #'first)))
-            (when (and v (= (count-if (lambda (r) (= (third r) 64)) rs) 1)
-                       (mentions-name-p (second v) "CF")
-                       (not (free-flags-p (subst 0 (find-if #'x86-cf-p (flatten-symbols (second v))) (second v))))
-                       (null (x86-implicit-reads (second v))))
-              (push (list c (second v) (and cfo (second cfo)) (and ofo (second ofo))) consumers)))))
-      (dolist (p (reverse producers) (nreverse out))
-        (let* ((pops (isa.x86:x86f-operands (car p)))
-               (rename (list (cons (first (first pops)) 'pa) (cons (first (second pops)) 'pb)))
-               (cfv (sublis rename (cdr p))))
-          (dolist (c (reverse consumers))
-            (destructuring-bind (cf ve co oo) c
-              (let* ((cops (isa.x86:x86f-operands cf))
-                     (put (lambda (e) (search-shape (simp (sublis (list (cons (find-if #'x86-cf-p (flatten-symbols e)) cfv)) e)))))
-                     (pkinds (mapcar #'x86-operand-kind pops)))
-                (flet ((add (kind e)
-                         ;; one tile per meaning and operand kinds (BT with a
-                         ;; register or an immediate index are two)
-                         (let* ((cparams (remove-if-not (lambda (o) (mentions-p e (list (first o)))) cops))
-                                (okinds (append pkinds (mapcar #'x86-operand-kind cparams))))
-                           (unless (or (free-flags-p e)
-                                       (find-if (lambda (tl) (and (eq (car (getf tl :op)) kind) (equal (getf tl :body) e)
-                                                                  (equal (getf tl :okinds) okinds)))
-                                                out))
-                             (push (list :op (list kind (isa.x86:x86f-name (car p)) (isa.x86:x86f-name cf))
-                                         :rkind :i64 :cover-only t
-                                         :params (append '(pa pb) (mapcar #'first cparams))
-                                         :okinds okinds
-                                         :body e)
-                                   out)))))
-                  (add :cf (funcall put ve))
-                  (when co (add :cfout (funcall put co)))
-                  (when oo (add :ofout (funcall put oo)))))))))))
-
-  (defun x86-flag-out-tiles ()
-    "(:ofout1 form) and (:cfout1 form) tiles: a single flag-producing form
-     (ADD, SUB, ...) followed by SETO or SETB and MOVZX r32, r/m8, when the
-     flag depends on no input flags"
-    (let ((out nil))
-      (dolist (f (isa.x86:x86-form-list) (nreverse out))
-        (when (x86-register-form-p f)
-          (let ((ops (isa.x86:x86f-operands f)))
-            (when (<= (length ops) 2)
-              (let ((rs (x86-results f)))
-                (dolist (pair (list (cons :ofout1 (find-if #'x86-of-p rs :key #'first))
-                                    (cons :cfout1 (find-if #'x86-cf-p rs :key #'first))))
-                  (let* ((kind (car pair)) (r (cdr pair)) (e (and r (second r))))
-                    (when (and e (not (free-flags-p e)) (null (x86-implicit-reads e))
-                               (consp e) (member (car e) '(add-overflow sub-overflow carry-out borrow-out)))
-                      (let* ((params (remove-if-not (lambda (o) (mentions-p e (list (first o)))) ops))
-                             (okinds (mapcar #'x86-operand-kind params)))
-                        (unless (find-if (lambda (tl) (and (eq (car (getf tl :op)) kind)
-                                                           (equal (getf tl :body) e)
-                                                           (equal (getf tl :okinds) okinds)))
-                                         out)
-                          (push (list :op (list kind (isa.x86:x86f-name f))
-                                      :rkind :i64 :cover-only t
-                                      :params (mapcar #'first params)
-                                      :okinds okinds
-                                      :body e)
-                                out)))))))))))))
-
-  (defun x86-only-flags-gpr-p (f)
-    (and (x86-only-flags-p f)
-         (every (lambda (o) (not (eq (x86-operand-kind o) :v128))) (isa.x86:x86f-operands f))))
 
   (defvar *x86-search-tiles* nil)
 
