@@ -2327,6 +2327,8 @@
                           (fp-lane-mode-nan-alternatives expr w)
                           (fp-lane-mode-fma-alternatives expr w)
                           (fp-lane-fma-rule-alternatives expr w)
+                          ;; a lane converted to an integer of its width, saturated (CVTTPS2DQ repaired)
+                          (lane-saturating-cvt-alternatives expr w)
                           host
                           ;; fields of one value moved and summed (tile.lisp)
                           (field-sum-alternatives expr)
@@ -3996,6 +3998,37 @@
                                            ,v)
                                       `(if (= ,v ,(1- (ash 1 64)))
                                            (if (> ,bits ,(if (= w 64) #x7FF0000000000000 #x7F800000)) 0 ,(1- (ash 1 64)))
+                                           ,v)))))))))))
+
+  (defun lane-saturating-cvt-alternatives (expr w)
+    "a W-bit lane of a binary32 or binary64 value (W its width) converted to an integer in a mode RM saturated
+     to the signed or the unsigned W-bit range, 0 for a NaN ((fcvt-to-int FMT RM A LO HI), or its W-bit
+     wrap), as each host lane conversion of that width, signedness and mode (TRUNCATING-CVT-TILE-INFO: x86's
+     CVTTPS2DQ, VCVTTPD2UQQ ...) with its indefinite value replaced, as SATURATING-CVT-ALTERNATIVES does a
+     register's: 0 for a NaN, else the bound on A's side. A's sign and its NaN test are signed lane
+     compares (a magnitude is below 2^(W-1))"
+    (let ((c (if (and (consp expr) (eq (car expr) 'wrap) (eql (second expr) w)) (third expr) expr)))
+      (when (and (consp c) (eq (car c) 'fcvt-to-int) (= (length c) 6) (member (second c) '(:f64 :f32))
+                 (eql (float-width (second c)) w) (keywordp (third c)))
+        (destructuring-bind (fmt rm a lo hi) (cdr c)
+          (let* ((signedness (cond ((and (eql lo (- (ash 1 (1- w)))) (eql hi (1- (ash 1 (1- w))))) :signed)
+                                   ((and (eql lo 0) (eql hi (1- (ash 1 w)))) :unsigned)))
+                 (inf (if (= w 64) #x7FF0000000000000 #x7F800000))
+                 (nan `(> (sext ,w (logand ,a ,(1- (ash 1 (1- w))))) (sext ,w ,inf)))
+                 (neg `(< (sext ,w ,a) 0)))
+            (when signedness
+              (loop for entry in (host-truncating-cvt-tiles)
+                    when (and (eq (first entry) fmt) (eq (second entry) signedness) (eq (sixth entry) rm)
+                              (eql (seventh entry) w) (null (fourth entry)))
+                      collect (destructuring-bind (efmt esign param aw body emode ew) entry
+                                (declare (ignore efmt esign aw emode ew))
+                                (let ((v (sublis (list (cons param a)) body)))
+                                  (if (eq signedness :signed)
+                                      `(if (= ,v ,(ash 1 (1- w)))
+                                           (if ,nan 0 (if ,neg ,(ash 1 (1- w)) ,(1- (ash 1 (1- w)))))
+                                           ,v)
+                                      `(if (= ,v ,(1- (ash 1 w)))
+                                           (if ,neg 0 (if ,nan 0 ,(1- (ash 1 w))))
                                            ,v)))))))))))
 
   (defun choice-alternatives (expr)

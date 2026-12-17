@@ -328,7 +328,8 @@
   (defun x86-float-tiles ()
     "the :v128 tiles of the float forms of xmm operands under MXCSR's reset
      value (above), with their lane bodies: arithmetic forms :finite, comparisons
-     (CMPPS/CMPPD/VCMPPS/VCMPPD, read through X86-FP-CMP) :exact"
+     (CMPPS/CMPPD/VCMPPS/VCMPPD, read through X86-FP-CMP) and conversions of a lane's
+     width to an integer or from one (CVTTPS2DQ, CVTDQ2PS) :exact"
     (or *x86-float-tiles*
         (setq *x86-float-tiles*
               (let ((out nil))
@@ -342,7 +343,7 @@
                       (let* ((forms (x86-reset-mxcsr-form (isa.x86:x86f-body f)))
                              (lanes (loop for w in '(32 64)
                                           for (params body) = (multiple-value-list (x86-lane-body f w forms))
-                                          when (and params (mentions-p body '(fadd fsub fmul ffma fdiv fsqrt funord)))
+                                          when (and params (mentions-p body '(fadd fsub fmul ffma fdiv fsqrt funord fcvt-to-int int-to-f)))
                                             collect (list w params body
                                                           (mapcar (lambda (p) (if (x86-imm-operand-p (find p ops :key #'first))
                                                                                   (list :imm 8 :zext) (lane-kind w)))
@@ -354,7 +355,13 @@
                                  (env (catch 'not-lanes
                                         (x86-dag-run forms (mapcar (lambda (o) (cons (first o) (if (eq (fifth o) :w) 0 (first o))))
                                                                    ops))))
-                                 (cmp-p (and (= (length lanes) 1) (mentions-p (third (first lanes)) '(funord))))
+                                 ;; a lane map of a comparison, or of a conversion to an integer or from one of
+                                 ;; the lane's width (CVTTPS2DQ, CVTDQ2PS: x86's indefinite integer included,
+                                 ;; every lane exact)
+                                 (cmp-p (and (= (length lanes) 1)
+                                             (or (mentions-p (third (first lanes)) '(funord))
+                                                 (and (mentions-p (third (first lanes)) '(fcvt-to-int int-to-f))
+                                                      (not (mentions-p (third (first lanes)) '(fadd fsub fmul ffma fdiv fsqrt fcvt)))))))
                                  ;; a lane map of a comparison or of a sum, difference, product or quotient: each
                                  ;; lane x86's exact value, NaNs included, which a plan through its lane tiles is
                                  (body (and env
