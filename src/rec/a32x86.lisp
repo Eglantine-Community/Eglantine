@@ -63,10 +63,12 @@
 ;; a register of a file of the state (isel's (:rf d n): a D register, N an
 ;; expression of the instruction's fields): its offset, and its bits
 (defmacro rec-file-off (file n)
-  (unless (member file isel::*a32-files*) (error "no AArch32 register file ~S" file))
+  (unless (member file isel::*a32-files* :test #'core::same-name-p)
+    (error "no AArch32 register file ~S" file))
   `(rec-fpr-off ,n))
 (defmacro rec-file-width (file)
-  (unless (member file isel::*a32-files*) (error "no AArch32 register file ~S" file))
+  (unless (member file isel::*a32-files* :test #'core::same-name-p)
+    (error "no AArch32 register file ~S" file))
   64)
 
 (defmacro define-a32-emitters ()

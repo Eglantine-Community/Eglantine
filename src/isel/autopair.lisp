@@ -296,18 +296,27 @@
         (dolist (e (sort reasons #'> :key (lambda (e) (length (cdr e)))))
           (format t "  ~D ~A:~{ ~(~A~)~}~%" (length (cdr e)) (car e) (reverse (cdr e)))))))
 
-  (defmacro define-auto-pair (name &key guest host var (parts 1) (strategy :cover) limit
+  (defun sort-multi-plans-by-insn (guests entries)
+    "ENTRIES ((name isa ...) ...) grouped in GUESTS order and sorted by INSN-INDEX within each ISA"
+    (loop for g in guests
+          when (gethash g core::*isas*)
+            append (sort (loop for e in entries when (eq (second e) g) collect e)
+                         #'< :key (lambda (e) (insn-index (find-insn g (first e)))))))
+
+  (defmacro define-auto-pair (name &key guest guests host var (parts 1) (strategy :cover) limit
                                        slots files extra-readers fpr-compat addr-slots narrow-scalar)
-    "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA) on HOST (an ISEL-HOST key) with no list, its
-     mode fields planned at one value each (GUEST-SEEDS, seeds.lisp), searched with STRATEGY (GUEST-PLANS's:
-     :cover, or :best), each instruction stopped by the clock at LIMIT seconds (*AUTO-PAIR-LIMIT* without
-     it), its scalar instructions with the narrower tiles where NARROW-SCALAR (GUEST-SEARCH's). VAR
-     holds (plans . refusals) once known: the build's plans files (PARTS of them, searched at once,
-     DEFINE-PAIR-PLANS) append to it, else the first call of (NAME-PLANS) searches. Defines NAME-PLANS (the
-     recompiler's plans), NAME-REFUSALS and DUMP-NAME-PLANS"
+    "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA, or GUESTS for a multi-ISA guest state) on
+     HOST (an ISEL-HOST key) with no list, its mode fields planned at one value each (GUEST-SEEDS, seeds.lisp),
+     searched with STRATEGY (GUEST-PLANS's: :cover, or :best), each instruction stopped by the clock at LIMIT
+     seconds (*AUTO-PAIR-LIMIT* without it), its scalar instructions with the narrower tiles where
+     NARROW-SCALAR (GUEST-SEARCH's). VAR holds (plans . refusals) once known: the build's plans files (PARTS
+     of them, searched at once, DEFINE-PAIR-PLANS) append to it, else the first call of (NAME-PLANS) searches.
+     Defines NAME-PLANS (the recompiler's plans), NAME-REFUSALS and DUMP-NAME-PLANS"
     (let ((plans (intern (format nil "~:@(~A~)-PLANS" name)))
           (refusals (intern (format nil "~:@(~A~)-REFUSALS" name)))
           (dump (intern (format nil "DUMP-~:@(~A~)-PLANS" name)))
+          (multi (not (null guests)))
+          (isa-list (or guests (list guest)))
           (what (format nil "~(~A~) -> ~(~A~), every instruction" guest host)))
       `(progn
          (defvar ,var nil ,(format nil "the ~A plans and refusals of this build: (plans . refusals)" name))
@@ -315,36 +324,87 @@
            ,(format nil "the ~A recompiler's plans: every ~(~A~) instruction searched, checked and proved" name guest)
            (car (or ,var
                     ;; a build without the guest (a pair file every model of its ISA loads): no plans
-                    (and (not (gethash ',guest core::*isas*)) (setq ,var (cons nil nil)))
-                    (setq ,var (let ((all (loop for k from 0 below ,parts
-                                                collect (auto-pair-plans ,what ',guest (isel-host ,host)
-                                                                         :part k :parts ,parts :strategy ,strategy
-                                                                         :limit (or ,limit *auto-pair-limit*)
-                                                                         :slots ,slots :files ,files
-                                                                         :extra-readers ,extra-readers
-                                                                         :fpr-compat ,fpr-compat
-                                                                         :addr-slots ,addr-slots
-                                                                         :narrow-scalar ,narrow-scalar))))
-                                 (cons (sort-plans-by-insn ',guest (loop for a in all append (car a)))
-                                       (sort-plans-by-insn ',guest (loop for a in all append (cdr a)))))))))
+                    (and (not (some (lambda (g) (gethash g core::*isas*)) ',isa-list))
+                         (setq ,var (cons nil nil)))
+                    (setq ,var
+                          ,(if multi
+                               `(let ((pls nil) (refs nil))
+                                  (dotimes (k ,parts)
+                                    (dolist (g ',isa-list)
+                                      (when (gethash g core::*isas*)
+                                        (let* ((w (format nil "~(~A~) -> ~(~A~), every instruction" g ,host))
+                                               (r (auto-pair-plans w g (isel-host ,host)
+                                                                   :part k :parts ,parts :strategy ,strategy
+                                                                   :limit (or ,limit *auto-pair-limit*)
+                                                                   :slots ,slots :files ,files
+                                                                   :extra-readers ,extra-readers
+                                                                   :fpr-compat ,fpr-compat
+                                                                   :addr-slots ,addr-slots
+                                                                   :narrow-scalar ,narrow-scalar)))
+                                          (dolist (e (car r)) (push (list* (first e) g (cdr e)) pls))
+                                          (dolist (e (cdr r)) (push (list (first e) g (second e)) refs))))))
+                                  (cons (sort-multi-plans-by-insn ',isa-list pls)
+                                        (sort-multi-plans-by-insn ',isa-list refs)))
+                               `(let ((all (loop for k from 0 below ,parts
+                                                 collect (auto-pair-plans ,what ',guest (isel-host ,host)
+                                                                          :part k :parts ,parts :strategy ,strategy
+                                                                          :limit (or ,limit *auto-pair-limit*)
+                                                                          :slots ,slots :files ,files
+                                                                          :extra-readers ,extra-readers
+                                                                          :fpr-compat ,fpr-compat
+                                                                          :addr-slots ,addr-slots
+                                                                          :narrow-scalar ,narrow-scalar))))
+                                  (cons (sort-plans-by-insn ',guest (loop for a in all append (car a)))
+                                        (sort-plans-by-insn ',guest (loop for a in all append (cdr a))))))))))
          (defun ,refusals () (,plans) (cdr ,var))
          (eval-when (:compile-toplevel :load-toplevel :execute)
-           (setq *auto-pairs* (cons (list ',guest ,host ',plans ,name)
-                                    (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
-                                               *auto-pairs*)))
-           (setq *auto-pair-options*
-                 (cons (list ',guest ,host ,strategy ,limit ,narrow-scalar)
-                       (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
-                                  *auto-pair-options*))))
+           ,@(if multi
+                 (loop for g in isa-list
+                       append `((setq *auto-pairs*
+                                      (cons (list ',g ,host
+                                                  (lambda ()
+                                                    (loop for x in (,plans)
+                                                          when (eq (second x) ',g)
+                                                            collect (cons (first x) (cddr x))))
+                                                  ,name)
+                                            (remove-if (lambda (x) (and (eq (first x) ',g) (eq (second x) ,host)))
+                                                       *auto-pairs*)))
+                                (setq *auto-pair-options*
+                                      (cons (list ',g ,host ,strategy ,limit ,narrow-scalar)
+                                            (remove-if (lambda (x) (and (eq (first x) ',g) (eq (second x) ,host)))
+                                                       *auto-pair-options*)))))
+                 `((setq *auto-pairs* (cons (list ',guest ,host ',plans ,name)
+                                            (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
+                                                       *auto-pairs*)))
+                   (setq *auto-pair-options*
+                         (cons (list ',guest ,host ,strategy ,limit ,narrow-scalar)
+                               (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
+                                          *auto-pair-options*))))))
          (defun ,dump (&optional (part 0) (parts 1))
            ,(format nil "print part PART of PARTS of the ~A plans as a file that adds them to ~A" name var)
-           (let ((r (if (gethash ',guest core::*isas*)
-                        (auto-pair-plans ,what ',guest (isel-host ,host) :part part :parts parts :strategy ,strategy
-                                         :limit (or ,limit *auto-pair-limit*)
-                                         :slots ,slots :files ,files :extra-readers ,extra-readers
-                                         :fpr-compat ,fpr-compat :addr-slots ,addr-slots
-                                         :narrow-scalar ,narrow-scalar)
-                        (cons nil nil)))
+           (let ((r ,(if multi
+                         `(let ((pls nil) (refs nil))
+                            (dolist (g ',isa-list)
+                              (when (gethash g core::*isas*)
+                                (let* ((w (format nil "~(~A~) -> ~(~A~), every instruction" g ,host))
+                                       (one (auto-pair-plans w g (isel-host ,host)
+                                                             :part part :parts parts :strategy ,strategy
+                                                             :limit (or ,limit *auto-pair-limit*)
+                                                             :slots ,slots :files ,files
+                                                             :extra-readers ,extra-readers
+                                                             :fpr-compat ,fpr-compat
+                                                             :addr-slots ,addr-slots
+                                                             :narrow-scalar ,narrow-scalar)))
+                                  (dolist (e (car one)) (push (list* (first e) g (cdr e)) pls))
+                                  (dolist (e (cdr one)) (push (list (first e) g (second e)) refs)))))
+                            (cons (nreverse pls) (nreverse refs)))
+                         `(if (gethash ',guest core::*isas*)
+                              (auto-pair-plans ,what ',guest (isel-host ,host) :part part :parts parts :strategy ,strategy
+                                               :limit (or ,limit *auto-pair-limit*)
+                                               :slots ,slots :files ,files :extra-readers ,extra-readers
+                                               :fpr-compat ,fpr-compat :addr-slots ,addr-slots
+                                               :narrow-scalar ,narrow-scalar)
+                              (cons nil nil))))
                  (*print-pretty* nil))
              (format t ";;;; ~(~A~)pl~D.lisp - the ~A plans of this build, part ~D of ~D (cmake/isplans.cmake). GENERATED.~%"
                      ,name part ,name (1+ part) parts)

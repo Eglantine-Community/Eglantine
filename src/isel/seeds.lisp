@@ -173,31 +173,39 @@
   (defun guest-seeds (isa)
     "ISA's seeds, ((slot pos width value) ...): each field of a mode register that the expansions of its
      functions read, or that its instructions read as a float rule (the header), at its start value
-     (SEED-START-VALUE); nil for an ISA with none"
+     (SEED-START-VALUE); nil for an ISA with none. When ISA names a state type rather than a single DEFISA
+     (e.g. a multi-ISA guest state), merges seeds across its ISAs"
     (let* ((key (cons isa (seed-start-state)))
            (hit (assoc key *guest-seeds-memo* :test #'equal)))
       (if hit
           (cdr hit)
-          (let ((calls nil) (seeds nil))
-            (let ((*canon-expand-calls* nil))
-              (dolist (insn (isa-insn-list isa))
-                (let ((body (cons 'progn (insn-canon insn))))
-                  (dolist (c (seed-expansion-calls isa body))
-                    (pushnew c calls :test #'equal))
-                  (dolist (f (seed-float-mode-fields isa body))
-                    (destructuring-bind (reg pos width) f
-                      (pushnew (list reg pos width (ldb (byte width pos) (seed-start-value isa reg))) seeds
-                               :test #'equal))))))
-            (dolist (c calls)
-              (destructuring-bind (fn reg nargs) c
-                (let* ((mark (make-symbol "MODE"))
-                       (args (loop for k below nargs collect (make-symbol (format nil "A~D" k))))
-                       (body (let ((*isa-context* isa) (*canon-expand-calls* t))
-                               (canon (macroexpand-1 (list* (get fn :expansion) mark args)))))
-                       (reset (seed-start-value isa reg)))
-                  (dolist (fw (seed-fields-read body mark))
-                    (let ((s (list reg (first fw) (second fw) (ldb (byte (second fw) (first fw)) reset))))
-                      (pushnew s seeds :test #'equal))))))
+          (let ((seeds nil))
+            (if (not (gethash isa core::*isas*))
+                (maphash (lambda (k v)
+                           (when (eq (core::isa-state v) isa)
+                             (dolist (s (guest-seeds k))
+                               (pushnew s seeds :test #'equal))))
+                         core::*isas*)
+                (let ((calls nil))
+                  (let ((*canon-expand-calls* nil))
+                    (dolist (insn (isa-insn-list isa))
+                      (let ((body (cons 'progn (insn-canon insn))))
+                        (dolist (c (seed-expansion-calls isa body))
+                          (pushnew c calls :test #'equal))
+                        (dolist (f (seed-float-mode-fields isa body))
+                          (destructuring-bind (reg pos width) f
+                            (pushnew (list reg pos width (ldb (byte width pos) (seed-start-value isa reg))) seeds
+                                     :test #'equal))))))
+                  (dolist (c calls)
+                    (destructuring-bind (fn reg nargs) c
+                      (let* ((mark (make-symbol "MODE"))
+                             (args (loop for k below nargs collect (make-symbol (format nil "A~D" k))))
+                             (body (let ((*isa-context* isa) (*canon-expand-calls* t))
+                                     (canon (macroexpand-1 (list* (get fn :expansion) mark args)))))
+                             (reset (seed-start-value isa reg)))
+                        (dolist (fw (seed-fields-read body mark))
+                          (let ((s (list reg (first fw) (second fw) (ldb (byte (second fw) (first fw)) reset))))
+                            (pushnew s seeds :test #'equal))))))))
             (let ((sorted (sort seeds (lambda (a b) (or (string< (symbol-name (first a)) (symbol-name (first b)))
                                                         (and (string= (symbol-name (first a)) (symbol-name (first b)))
                                                              (< (second a) (second b))))))))

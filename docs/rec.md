@@ -862,8 +862,9 @@ build with `-DXSPE_MACHINE_INTERP=ON`, interprets. Its known gap (a
 recompiled game run whose state is not yet compared with the
 interpreter's) is in `src/sys/vita/README.md`, "Open items".
 
-The second guest: A32, T32 and T16 on one state (`src/isa/a32`), the pair
-`src/isel/a32x86.lisp` (the front, as the PowerPC's) and
+The second guest: A32, T32 and T16 on one state (`src/isa/a32`), the auto pair
+`src/isel/a32x86.lisp` (`define-auto-pair "a32x86"` over `front.lisp` / `autopair.lisp`,
+searching A32, T32 and T16 with `:strategy :best`, `:limit 3600`) and
 `src/rec/a32x86m.lisp`, `a32x86.lisp` (the map and the glue). The generic
 parts gained what a second guest needs, each a constant of the build:
 
@@ -887,7 +888,7 @@ first (`rec-block-counted`, a hook of `block.lisp`), each one's dead flags
 are those no instruction after it reads (its plans, its condition, an
 interpreter call: every flag) before one writes them, and the block's end
 reads them all; a flag an instruction writes with its own value (Thumb's
-MOVS and ANDS keep C) is neither written nor read there (`a32-effects`
+MOVS and ANDS keep C) is neither written nor read there (`guest-effects`
 leaves that write out). The instruction is counted and emitted with them: their
 commits, each a read-modify-write of the CPSR word, are left out, and a
 variant isel made under the contract that they are dead may be the one

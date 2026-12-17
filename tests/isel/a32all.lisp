@@ -1,10 +1,10 @@
-;; AArch32 -> x86-64 over the whole table, as a kit build searches it (src/isel/a32x86.lisp, cmake/kit.cmake):
+;; AArch32 -> x86-64 over the whole table, as a kit build searches it (src/isel/a32x86.lisp, define-auto-pair):
 ;; each plan run against the guest instruction on 16 samples (VERIFY-A32), and each plan no sample reaches
 ;; proved by SAT (a32x86p.lisp). A variant that differs on a sample, or that no sample reaches and SAT does
-;; not prove, is named. The plans are searched in XSPE_CTIL_WORKERS workers (read back from the build's search
-;; cache when it has them: PAIR-SEARCH), and checked there too.
+;; not prove, is named. The plans come from the auto pair's sharded search cache (A32-X86-TILINGS), and are
+;; checked across XSPE_CTIL_WORKERS workers too.
 (in-package :isel)
-(setq *a32-x86-tilings* (pair-search "A32 -> x86-64" #'a32-x86-search))
+(setq *a32-x86-tilings* (a32-x86-tilings))
 (x86-tiles)
 (let* ((items (loop for x in *a32-x86-tilings*
                     append (loop for v in (cddr x) for j from 1
