@@ -15,6 +15,7 @@
 #include <string.h>
 
 #import "metal_priv.h"
+#include "../common/setting.h" /* --mtl-capture: the platform's store */
 
 /* the window: the window state's (tools/ctil/resolute/window), its sdl3 back end's layer (XSPE_WINDOW_HOST=sdl;
    cmake/switch.cmake refuses Metal with another) */
@@ -177,16 +178,16 @@ static int make_upload_ring(void)
 
 static void start_capture_if_requested(void)
 {
-	const char *cap_path = getenv(CTIL_ENV("MTL_CAPTURE"));
+	const char *cap_path = CTIL_N(setting)("MTL_CAPTURE");
 	if (!cap_path || !cap_path[0])
 		return;
 	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 	MTLCaptureManager *mgr = [MTLCaptureManager sharedCaptureManager];
 	if (![mgr supportsDestination:MTLCaptureDestinationGPUTraceDocument]) {
 		fprintf(stderr,
-			CTIL_NAME ": %s=\"%s\" requested, but MTLCaptureDestinationGPUTraceDocument is unavailable "
-			"(set MTL_CAPTURE_ENABLED=1 before device creation) [MTLPROF]\n",
-			CTIL_ENV("MTL_CAPTURE"), cap_path);
+			CTIL_NAME ": %s \"%s\" asked for a capture, but MTLCaptureDestinationGPUTraceDocument is unavailable "
+			"(Metal's MTL_CAPTURE_ENABLED=1 in the environment enables it) [MTLPROF]\n",
+			CTIL_N(setting_said)("MTL_CAPTURE"), cap_path);
 		[pool drain];
 		return;
 	}

@@ -3791,15 +3791,10 @@ int32_t CTIL_N(host_arg_file_read)(uint32_t i, uint8_t *buf, uint32_t max)
 /* the settings the run was given (setting.h): host_setting_given and host_setting_byte read them */
 #include "../common/setstore.h"
 
-/* the setting NAME becomes VALUE, OPTION's (NULL: the run's). The environment keeps a copy, <PREFIX>_NAME, while resolutes still read their
- * settings there (getenv(CTIL_ENV(...)), the reads tools/ci/getenv-left.txt counts): it goes with the last of them */
+/* the setting NAME becomes VALUE, OPTION's (NULL: the run's): the store alone, which every resolute on unix reads */
 static int32_t setting_keep(const char *name, const char *option, const char *value)
 {
-	char var[256];
-	if (CTIL_N(setting_put)(name, option, value) != 0)
-		return -1;
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	return setenv(var, value, 1) == 0 ? 0 : -1;
+	return CTIL_N(setting_put)(name, option, value) != 0 ? -1 : 0;
 }
 
 /* the setting NAME becomes command-line argument I, the value of the option before it */

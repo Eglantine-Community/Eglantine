@@ -905,9 +905,7 @@ starts with `#define CTIL_PREFIX kit` and `#define CTIL_ENV_PREFIX "KIT_"`;
 the resolutes spell the shared names `CTIL_N(name)`. A setting the run was
 given (an option of the binary, `host-arg-setting`) is read from the
 platform's store, `CTIL_N(setting)("FS_ROOT")`
-(`resolute/common/setting.h`); a resolute that does not read the store yet
-reads it as an environment variable, `CTIL_ENV("FS_ROOT")` (`KIT_FS_ROOT`,
-which the platform sets from the option). A resolute compiled on its
+(`resolute/common/setting.h`), not from the environment. A resolute compiled on its
 own takes the same `-DCTIL_PREFIX=... -DCTIL_ENV_PREFIX=...` (or the
 defaults). Names private to the generated file (`f_core__wrap_3`, `g_...`,
 `s_...`) are static or struct tags and carry no prefix.

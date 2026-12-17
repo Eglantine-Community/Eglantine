@@ -1,4 +1,2 @@
 # The environment reads left to remove (tools/ci/check-getenv.py): PATH COUNT a line.
 # A count may only fall. Remove the reads, then run tools/ci/check-getenv.py --update.
-tools/ctil/resolute/metal/metal.m 9
-tools/ctil/resolute/metal/present.m 1

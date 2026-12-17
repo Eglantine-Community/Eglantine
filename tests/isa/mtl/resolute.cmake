@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Compiles metal.h as pure C99, compiles metal.m and present.m with
 # -fno-objc-arc -Wall -Wextra -Werror, runs the offscreen Metal 4 test under
-# strict [MTLVAL] Tier 3 validation, and verifies KIT_MTL_CAPTURE .gputrace.
+# strict [MTLVAL] Tier 3 validation, and verifies --mtl-capture's .gputrace.
 cmake_minimum_required(VERSION 3.28)
 include(${CMAKE_CURRENT_LIST_DIR}/../../prefix.cmake)
 file(MAKE_DIRECTORY ${OUT})
@@ -67,8 +67,7 @@ set(cap_path ${OUT}/capture.gputrace)
 file(REMOVE_RECURSE ${cap_path})
 execute_process(COMMAND ${CMAKE_COMMAND} -E env
         MTL_CAPTURE_ENABLED=1
-        ${prefix_env}_MTL_CAPTURE=${cap_path}
-        ${OUT}/resolute_test
+        ${OUT}/resolute_test --mtl-capture ${cap_path}
     OUTPUT_VARIABLE cap_out ERROR_VARIABLE cap_err RESULT_VARIABLE cap_rc)
 if(NOT cap_rc EQUAL 0 OR NOT cap_out MATCHES "mtl_resolute ok")
     message(FATAL_ERROR "resolute_test capture run failed (${cap_rc}): ${cap_out}\n${cap_err}")

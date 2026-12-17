@@ -5,14 +5,36 @@
  * target, MTLStorageModeMemoryless depth target, MTLStorageModeShared upload
  * ring, MTL4RenderPassDescriptor clear pass, MTL4ArgumentTable / depth-stencil
  * / sampler creation, pass barrier, pixel readback, PPM dump, and MRC cleanup.
+ *
+ * resolute_test [--mtl-capture FILE] [PPM]
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #import "metal_priv.h"
+#include "setting.h"
+
+/* the settings a kit's platform keeps (common/setting.h), as present.m reads them: --mtl-capture's FILE */
+static const char *t_capture;
+
+const char *CTIL_N(setting)(const char *name)
+{
+	return !strcmp(name, "MTL_CAPTURE") ? t_capture : NULL;
+}
+
+const char *CTIL_N(setting_said)(const char *name)
+{
+	return !strcmp(name, "MTL_CAPTURE") ? "--mtl-capture" : name;
+}
 
 int main(int argc, char **argv)
 {
+	if (argc > 2 && !strcmp(argv[1], "--mtl-capture")) {
+		t_capture = argv[2];
+		argv += 2;
+		argc -= 2;
+	}
 	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 	if (CTIL_N(host_mtlp_open)(64, 64, 2) != 0) {
 		fprintf(stderr, "host_mtlp_open failed\n");

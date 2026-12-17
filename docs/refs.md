@@ -721,7 +721,7 @@ they belong to.
   and Xcode Metal Debugger (`MTLCaptureManager`, macOS SDK `27.2`, read
   2026-12-04): `MTL_CAPTURE_ENABLED`, `MTLCaptureDescriptor`, and
   `MTLCaptureDestinationGPUTraceDocument` for programmatic `.gputrace`
-  capture via `KIT_MTL_CAPTURE` (`tools/ctil/resolute/metal/present.m`,
+  capture via `--mtl-capture` (`tools/ctil/resolute/metal/present.m`,
   `tests/isa/mtl/resolute.cmake`).
 
 ### Host: Metal IR (src/isa/air)

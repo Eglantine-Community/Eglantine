@@ -12,6 +12,7 @@
 #include <string.h>
 
 #import "metal_priv.h"
+#include "../common/setting.h" /* --mtl-device, --mtl-off, --mtl-archive: the platform's store */
 
 _Static_assert(sizeof(MTLResourceID) == sizeof(uint64_t), "MTLResourceID must be 64 bits");
 
@@ -45,7 +46,7 @@ uint64_t CTIL_N(host_mtl_arena_base)(uint8_t *bytes)
 
 uint32_t CTIL_N(host_mtl_on)(uint32_t key)
 {
-	const char *off = getenv(CTIL_ENV("MTL_OFF"));
+	const char *off = CTIL_N(setting)("MTL_OFF");
 	const char *p = off;
 	while (p && *p) {
 		const char *sep = strchr(p, ',');
@@ -78,7 +79,7 @@ void CTIL_N(mtl_log_validation_status)(id<MTLDevice> dev)
 	int dbg_on = mtl_truthy(dbg);
 	int sval_on = mtl_truthy(sval);
 	CTIL_N(mtl_validation_active) = (dbg_on || sval_on) ? 1 : 0;
-	/* [MTLVAL]: validation env vars must be set before MTLDevice creation. */
+	/* [MTLVAL]: Metal's own validation variables, read by Metal at the device's creation: said here as they were */
 	fprintf(stderr,
 		CTIL_NAME ": Metal 4 device \"%s\" (MTL_DEBUG_LAYER=%s, error=%s, warning=%s, unretained=%s, "
 		"MTL_SHADER_VALIDATION=%s, MTL_CAPTURE_ENABLED=%s, encoderExecutionStatus=%s)\n",
@@ -96,12 +97,13 @@ id<MTLDevice> CTIL_N(mtl_select_device)(void)
 {
 	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 	unsigned long idx = 0;
-	const char *env_dev = getenv(CTIL_ENV("MTL_DEVICE"));
+	const char *env_dev = CTIL_N(setting)("MTL_DEVICE");
 	if (env_dev && env_dev[0]) {
 		char *end = NULL;
 		idx = strtoul(env_dev, &end, 10);
 		if (end && *end) {
-			fprintf(stderr, CTIL_NAME ": invalid %s=%s\n", CTIL_ENV("MTL_DEVICE"), env_dev);
+			fprintf(stderr, CTIL_NAME ": %s %s is not a device's index (0, 1, ...)\n", CTIL_N(setting_said)("MTL_DEVICE"),
+				env_dev);
 			[pool drain];
 			return nil;
 		}
@@ -143,7 +145,7 @@ id<MTLDevice> CTIL_N(mtl_select_device)(void)
 id<MTLBinaryArchive> CTIL_N(mtl_open_binary_archive)(id<MTLDevice> dev, char *out_path, size_t path_cap)
 {
 	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-	const char *path = getenv(CTIL_ENV("MTL_ARCHIVE"));
+	const char *path = CTIL_N(setting)("MTL_ARCHIVE");
 	if (out_path && path_cap > 0)
 		out_path[0] = '\0';
 	if (!dev || !path || !path[0]) {
