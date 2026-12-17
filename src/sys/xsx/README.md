@@ -32,6 +32,7 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable; InitializeApiImpl(Ex, Ex2), UninitializeApiImpl, XErrorReport; the app state and constrained notifications (tokens only: the routine is never called) |
 | `hle/xcom.lisp`, `xareas.lisp`, `xapi.lisp` | QueryApiImpl: an API area is a COM object (16 bytes of the title's heap) whose vtable holds HLE thunks; a slot that is a flat export is an adapter (arguments one place down), a slot with no method is E_NOTIMPL. Areas: ApiImpl (XAsync, XTaskQueue, XThread), XGame, XSystem, XUser (and the gamertag's own interface), XFeature, XGameEvent |
 | `hle/xsave.lisp` | XGameSave (33 flat exports and the table's interface): providers by configuration id, containers, updates, blob data, in memory for the run (named limit: 8 configurations, 64 containers, 256 blobs, names of 127 characters); the folder is E_NOT_SUPPORTED |
+| `hle/xpack.lisp` | XPackage's interface (39 slots, and the older 40-slot one): the one package, chunks listed as none, monitors, mounts, write stats; install calls E_NOTIMPL |
 | `hle/xuserx.lisp` | XUser's gamer picture (a 70-byte PNG of ours), token and signature (8-bit and UTF-16), resolves with no UI, the sign-out deferral, the change events' tokens |
 | `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |
@@ -75,7 +76,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 - XUser is offline: one local user; its xuid, gamertag ("xspe"), the device and console ids,
   the versions (10.0.0.0), the locale ("en-US") and the title id (58535045h) are ours. The
   table has one XPackage function (XPackageGetUserLocale).
-- Not yet: the QueryApiImpl areas XPackage, XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay and XSpeechSynthesizer, and the other functions Blackwall's runtime adds
+- Not yet: the QueryApiImpl areas XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay and XSpeechSynthesizer, and the other functions Blackwall's runtime adds
   (stubs); threads; the unwinder over `.pdata`; the GPU (D3D12 as the `dx12*` pairs,
   `src/isa/dx12/README.md`).
 - The TEB's offsets (StackBase 8h, StackLimit 10h, Self 30h, ThreadLocalStoragePointer 58h)

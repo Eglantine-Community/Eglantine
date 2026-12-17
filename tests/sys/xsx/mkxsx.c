@@ -728,7 +728,7 @@ static int xapi(const char *dir)
     };
     const uint32_t O = 0x3100, SZ = 0x3180, BUF = 0x3200, G = 0x3800;
     const uint32_t G_UNK = G, G_GAME = G + 16, G_SYS = G + 32, G_FEAT = G + 48, G_USER = G + 64, G_GT = G + 80,
-                   G_EVT = G + 96, G_API = G + 112, G_IUNK = G + 128;
+                   G_EVT = G + 96, G_API = G + 112, G_IUNK = G + 128, G_PKG = G + 144, G_PKGO = G + 160;
     const uint32_t NOINT = 0x80004002, POINTER = 0x80004003, INVALID = 0x80070057, SMALL = 0x8007007A;
     headers();
     imports(imps, 1);
@@ -741,6 +741,8 @@ static int xapi(const char *dir)
     wguid(G_GT, 0xCEF4FAC0, 0x7676, 0x4A94, "\xA1\x19\x4C\x43\xF9\xEB\x5B\x74");
     wguid(G_EVT, 0xBBFBDCC7, 0xBFE7, 0x409B, "\xA5\xCA\xED\xF0\x54\x96\x0B\x4D");
     wguid(G_API, 0x073B7DCB, 0x1FCF, 0x4030, "\x94\xBE\xE3\xC9\xEB\x62\x34\x28");
+    wguid(G_PKG, 0xAF406016, 0xE850, 0x4AA8, "\xA8\x8D\x2F\x3D\xCB\x9D\xAC\x7E");
+    wguid(G_PKGO, 0x0B9D556E, 0xAB70, 0x43F4, "\xBA\xA0\x99\x99\xAC\x4C\xB0\x40");
     wguid(G_IUNK, 0x00000000, 0x0000, 0x0000, "\xC0\x00\x00\x00\x00\x00\x00\x46");
     pc = 0x1000;
     put("\x48\x83\xEC\x28", 4);
@@ -801,6 +803,25 @@ static int xapi(const char *dir)
     call_vt(3);
     put("\x48\x83\xC4\x30", 4); want32(0, 36);
     lea(RAX, BUF + 0x10); ldx32(0); want32(0x65707378, 37);                       /* "xspe" */
+    /* XPackage: the one package; the older interface of the same API is another object */
+    query(G_PKG, G_PKG, O + 80, &imps[0]); want32(0, 38);
+    ld(RCX, O + 80); lea(RDX, BUF + 0x20); call_vt(3); want32(0, 39);
+    lea(RAX, BUF + 0x20); ldx32(0); put("\x0F\xB6\xC0", 3); want(1, 40);
+    ld(RCX, O + 80); movi(RDX, 43); lea(R8, BUF + 0x40); call_vt(4); want32(0, 41);
+    lea(RAX, BUF + 0x40); ldx32(0); want32(0x65707358, 42);                /* "Xspe" */
+    ld(RCX, O + 80); movi(RDX, 10); lea(R8, BUF + 0x40); call_vt(4); want32(SMALL, 43);
+    ld(RCX, O + 80); movi(RDX, 9); lea(R8, BUF + 0x60); call_vt(12); want32(0x80070006, 44);   /* no monitor */
+    lea(RAX, G + 0xC0); movi(RCX, 0x6B70); stx();                               /* "pk" */
+    ld(RCX, O + 80); lea(RDX, G + 0xC0); lea(R8, O + 88); call_vt(23); want32(0, 45);
+    ld(RAX, O + 88); movi(RCX, 0x5041434B00000001ull); cmpr(RCX); unless(JZ, 46);
+    ld(RCX, O + 80); ld(RDX, O + 88); lea(R8, SZ); call_vt(27); want32(0, 47);
+    ld(RAX, SZ); want(15, 48);
+    query(G_PKG, G_PKGO, O + 96, &imps[0]); want32(0, 49);
+    ld(RAX, O + 96); cmpm(O + 80); unless(JNZ, 50);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, O + 96); movi(RDX, 0); movi(R8, 0); movi(R9, 0); zero_slot(0x20);
+    call_vt(39);
+    put("\x48\x83\xC4\x30", 4); want32(INVALID, 51);
     finish();
     return save(dir, "xapi.exe");
 }

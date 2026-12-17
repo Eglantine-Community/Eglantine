@@ -47,6 +47,9 @@
 (defconstant +hle-op-gs-read+ 9)
 (defconstant +hle-op-gs-submit+ 10)
 (defconstant +hle-op-gs-folder+ 11)
+(defconstant +hle-op-mount+ 12)                   ; xpack.lisp's MountWithUiAsync
+
+(declaim (notinline package-mount))
 
 (declaim (type (simple-array u8 (1024)) *gs-rname*) (type (simple-array u32 (8)) *gs-rlen* *gs-pref* *gs-proot*)
          (type (simple-array u8 (8192)) *gs-cname*) (type (simple-array u32 (64)) *gs-clen* *gs-croot*)
@@ -763,6 +766,11 @@
             (async-complete s (if (< k 0) +e-invalidarg+ (gs-submit (wrap 32 k))) 0))
           1)
       (11 (async-complete s +e-not-supported+ 0) 1)
+      (12 (let ((m (package-mount a0)))
+            (if (= m 0)
+                (async-complete s +e-outofmemory+ 0)
+                (progn (setf (aref *as-result* s) m) (async-complete s 0 8))))
+          1)
       (otherwise 0))))
 
 ;;; ---- the API area: XGameSave's interface (slot order [BLACKWALL2]) ---------------------------------------

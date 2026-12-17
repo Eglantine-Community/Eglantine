@@ -84,6 +84,9 @@
             ((stringp s)
              (push `(defxcom-adapter ,s) forms)
              (push (xcom-thunk-name "flat" s) keys))
+            ((and (consp s) (eq (first s) :thunk))
+             ;; (:thunk "key"): an HLE function of the DLL that has its own name, called as it is
+             (push (second s) keys))
             ((and (consp s) (eq (first s) :method))
              (destructuring-bind (name args &rest body) (rest s)
                (let ((tn (xcom-thunk-name (string-downcase (symbol-name area)) name)))
