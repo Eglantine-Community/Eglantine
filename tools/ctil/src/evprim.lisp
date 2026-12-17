@@ -73,6 +73,7 @@
   ("BYTE-POSITION" 1 1 +p-byte-position+) ("LDB" 2 2 +p-ldb+) ("DPB" 3 3 +p-dpb+)
   ("%SET-FDEFINITION" 2 2 +p-set-fdefinition+) ("FDEFINITION" 1 1 +p-fdefinition+)
   ("MACRO-FUNCTION" 1 2 +p-macro-function+) ("%DEFINE-VARIABLE" 2 2 +p-define-variable+)
+  ("MACROEXPAND-1" 1 2 +p-macroexpand-1+)
   ("EQUALP" 2 2 +p-equalp+) ("INTERN" 1 2 +p-intern+) ("FIND-PACKAGE" 1 1 +p-find-package+)
   ("FIND-SYMBOL" 1 2 +p-find-symbol+) ("PACKAGE-NAME" 1 1 +p-package-name+)
   ("SYMBOL-PACKAGE" 1 1 +p-symbol-package+) ("%FN-NAME-SYM" 1 1 +p-fn-name-sym+) ("%NATIVE-EVAL" 1 1 +p-native-eval+)

@@ -65,6 +65,7 @@
 (defconstant +f-mvcall+ 25 "A the argument forms left, B the function, C the values so far (last first)")
 (defconstant +f-destructure+ 26 "%DESTRUCTURE-VALUES: A the variables, B the mark of the special bindings")
 (defconstant +f-mcall+ 27 "a macro call, its expansion evaluated: A the macro call around it (btil's macro_call_form)")
+(defconstant +f-mexpand+ 28 "MACROEXPAND-1 of a macro call: A the call; FENV what its &ENVIRONMENT takes")
 
 ;; the states of a lambda list's binding (slot D of +f-bind+), and its flags
 (defconstant +b-req+ 0)
@@ -943,6 +944,15 @@
       ((= op +f-tagbody+) (ev-tagbody-step i))
       ((= op +f-unbind+) (ev-unbind-to (evs fa i)) (setf (evs csp) i))
       ((= op +f-mcall+) (setf (evs mcf) (evs fa i) (evs csp) i))
+      ((= op +f-mexpand+)
+       ;; the expansion and T, which keeps the place of the call (btil's macroexpand_1)
+       (let ((form (evs fa i)) (x (evs acc)))
+         (declare (type u32 form x))
+         (when (and (h-consp x) (= (hp-line x) 0))
+           (hp-set-line x (hp-line form))
+           (setf (hps file (h-index x)) (hp-file form)))
+         (setf (evs csp) i)
+         (setf (evs mode) +m-ret+ (evs acc) x (evs vals 0) x (evs vals 1) (hps s-t) (evs nvals) 2)))
       ((= op +f-destructure+)
        ;; the environment of the pattern: each variable's value (a special's from the symbol), then the
        ;; special bindings undone (btil's p_destructure_values)
@@ -1086,6 +1096,22 @@
       (setf (evs fenv-v f) (ev-bind-var (ev-cadr ll) val +nil+) (evs fa f) (ev-cddr ll)))
     (ev-bind-step f)
     (if (= (evs mode) +m-ret+) (evs acc) +nil+)))
+
+(defun ev-macroexpand-1 (form fenv)
+  "(MACROEXPAND-1 FORM FENV): FORM and NIL when it is no macro call in FENV, else its macro applied, in a frame
+   +f-mexpand+ whose FENV is FENV (the &ENVIRONMENT of the macro), which gives the expansion and T (btil's
+   macroexpand_1). The value when the expansion ends at once, else the machine goes on"
+  (declare (type u32 form fenv))
+  (let ((m (if (h-consp form) (ev-macro-of (hp-car form) fenv) +absent+)))
+    (declare (type u32 m))
+    (cond ((= m +absent+)
+           (setf (evs vals 0) form (evs vals 1) +nil+ (evs nvals) 2)
+           form)
+          (t (let ((d (ev-push +f-mexpand+ form)))
+               (declare (type u32 d))
+               (setf (evs fenv-f d) fenv (evs args) (hp-cdr form) (evs call) form)
+               (ev-apply-closure m form 1)
+               (if (= (evs mode) +m-ret+) (evs acc) +nil+))))))
 
 (defun ev-find-key (args kw)
   "the cons after KW in the plist ARGS, or ABSENT"

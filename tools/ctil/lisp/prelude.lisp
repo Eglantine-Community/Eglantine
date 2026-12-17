@@ -165,16 +165,26 @@
          (go next)))
     (nreverse r)))
 
+;; the local macros (MACROLET) of the place being expanded: a setf expander's inner place (ldb's) is
+;; expanded in them too (defvar is defined below)
+(%define-variable '*%setf-env* :variable)
+(%mark-special '*%setf-env*)
+(set '*%setf-env* nil)
+
 (%defun get-setf-expansion (place &optional env)
-  (declare (ignore env))
+  (let ((*%setf-env* (or env *%setf-env*)))
+    (%setf-expansion place)))
+
+(%defun %setf-expansion (place)
   (cond ((symbolp place)
          (let ((g (gensym "NEW")))
            (values nil nil (list g) (list 'setq place g) place)))
         ((and (consp place) (get (car place) '%setf-expander))
          (funcall (get (car place) '%setf-expander) place))
-        ((and (consp place) (macro-function (car place))
-              (not (fboundp (list 'setf (car place)))))
-         (get-setf-expansion (macroexpand-1 place)))
+        ((and (consp place) (not (fboundp (list 'setf (car place))))
+              (nth-value 1 (macroexpand-1 place *%setf-env*)))
+         ;; a global macro or a MACROLET's
+         (%setf-expansion (macroexpand-1 place *%setf-env*)))
         ((consp place)
          (let* ((args (cdr place))
                 (temps (%place-temps args))
@@ -197,13 +207,13 @@
                (append (list ',setter) temps (list g))
                (cons ',name temps)))))
 
-(defmacro setf (&rest pairs)
+(defmacro setf (&environment env &rest pairs)
   (cond ((null pairs) nil)
         ((null (cdr (cdr pairs)))
          (let ((place (car pairs)) (value (car (cdr pairs))))
            (if (symbolp place)
                (list 'setq place value)
-               (multiple-value-bind (temps vals stores setter) (get-setf-expansion place)
+               (multiple-value-bind (temps vals stores setter) (get-setf-expansion place env)
                  (if (and (null temps) (null (cdr stores)))
                      `(let ((,(car stores) ,value)) ,setter)
                      `(let* (,@(mapcar #'list temps vals) (,(car stores) ,value))
@@ -223,18 +233,18 @@
          (go again)))
     `(let ,(nreverse binds) ,@(nreverse sets) nil)))
 
-(%defun %modify (place fn-form)
+(%defun %modify (place fn-form &optional env)
   ;; fn-form is a function of the current value form -> new value form
-  (multiple-value-bind (temps vals stores setter getter) (get-setf-expansion place)
+  (multiple-value-bind (temps vals stores setter getter) (get-setf-expansion place env)
     `(let* (,@(mapcar #'list temps vals)
             (,(car stores) ,(funcall fn-form getter)))
        ,setter)))
 
-(defmacro incf (place &optional (delta 1))
-  (%modify place (lambda (g) (list '+ g delta))))
+(defmacro incf (&environment env place &optional (delta 1))
+  (%modify place (lambda (g) (list '+ g delta)) env))
 
-(defmacro decf (place &optional (delta 1))
-  (%modify place (lambda (g) (list '- g delta))))
+(defmacro decf (&environment env place &optional (delta 1))
+  (%modify place (lambda (g) (list '- g delta)) env))
 
 (defmacro push (item place)
   (let ((i (gensym)))

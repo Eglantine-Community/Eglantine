@@ -512,6 +512,7 @@
       ((= k +p-fdefinition+)
        (let ((s (ev-fn-name-sym a0 form))) (declare (type u32 s)) (if (= (evs err) 1) +nil+ (ev-to-fn s form))))
       ((= k +p-fn-name-sym+) (ev-fn-name-sym a0 form))
+      ((= k +p-macroexpand-1+) (ev-macroexpand-1 a0 (if (h-consp (hp-cdr args)) a1 +nil+)))
       ((= k +p-macro-function+)
        (if (and (h-symbolp a0) (ev-sym-flag-p a0 +sf-macro+)) (hps fn (h-index a0)) +nil+))
       ((= k +p-mark-constant+) (sym-set-flag a0 (logior +sf-const+ +sf-bound+)))

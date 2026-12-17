@@ -1074,6 +1074,8 @@ xspe_lower_test(mvalues ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/mvalues.l
 # a macro form shared under two sets of local macros expands once under each, so the
 # types of the function lowering it settle (lower_mexpand)
 xspe_lower_test(mexpand ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/mexpand.lisp)
+# SETF, INCF and DECF of a place a MACROLET names expand it in the call site's local macros (lower_setfmenv)
+xspe_lower_test(setfmenv ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/setfmenv.lisp)
 # a weak section (src/core/lock.lisp): with the weak-locks switch its form runs without the lock, which STRONGLY
 # takes where the code needs it; with no build model the section is its ELSE and the caller takes the lock
 set(xspe_weak_test ${CMAKE_CURRENT_SOURCE_DIR}/lower/weak.h ${CMAKE_CURRENT_SOURCE_DIR}/lower/weak.lisp
