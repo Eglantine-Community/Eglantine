@@ -62,10 +62,10 @@ set(lib_hostfile ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/hostfile.lis
 xspe_eval_test(lib_hostfile ${lib_hostfile} ${CMAKE_CURRENT_LIST_DIR}/run.lisp)
 xspe_lower_run(lower_lib_hostfile lib_hostfile ${lib_hostfile})
 # the unix resolute's fs errors said: a root it cannot make (and its mounts), and a host errno no guest code has
-xspe_lower_run(lower_lib_fsroot lib_fsroot NO_ECL ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/fsroot.lisp)
-set_tests_properties(lower_lib_fsroot PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=/dev/null/xspe-root")
-xspe_lower_run(lower_lib_fslong lib_fslong NO_ECL ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/fslong.lisp)
-set_tests_properties(lower_lib_fslong PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/fslong")
+xspe_lower_run(lower_lib_fsroot lib_fsroot NO_ECL ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/fsroot.lisp
+    ARGS --fs-root /dev/null/xspe-root)
+xspe_lower_run(lower_lib_fslong lib_fslong NO_ECL ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/fslong.lisp
+    ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/fslong)
 # The XDVDFS reader (src/lib/xdvdfs.lisp) on an XISO the test makes: lookups by name and path, the refusals, the
 # preorder walk, the reads, an image that is not one.
 xspe_eval_test(lib_xdvdfs ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/xdvdfs.lisp)

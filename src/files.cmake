@@ -166,6 +166,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/core/mem.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/isa.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/model.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/core/setting.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/abi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/regs.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/lock.lisp

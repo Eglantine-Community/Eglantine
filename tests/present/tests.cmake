@@ -223,7 +223,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_dyn};${present_t}/texgpu.lisp"
             -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texgpu_dynoff.out
-            "-DKIT_ENV=KIT_VK_OFF=VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK,samplerAnisotropy"
+            "-DARGS=--vk-off;VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK,samplerAnisotropy"
             "-DEXPECT_ERR=VK_FORMAT_BC1_RGBA_UNORM_BLOCK off [(]KIT_VK_OFF[)].*samplerAnisotropy taken as absent"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texgpu_dynoff -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texgpu_dynoff PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
@@ -233,7 +233,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB AND present_rsx)
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_texbc.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${present_lisp_pinned};${present_t}/texbc.lisp;${present_t}/texgpu.lisp"
-            "-DKIT_ENV=KIT_VK_OFF=VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK"
+            "-DARGS=--vk-off;VK_FORMAT_BC1_RGBA_UNORM_BLOCK,VK_FORMAT_BC2_UNORM_BLOCK,VK_FORMAT_BC3_UNORM_BLOCK"
             -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/golden/present_texbc.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/texbc -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_texbc PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
@@ -409,7 +409,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsspan.lisp"
             -DEXPECTED=${present_t}/gsspan.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsspan -DVALIDATE=ON
-            "-DKIT_ENV=KIT_VK_UPLOAD_CHUNK=32"
+            "-DARGS=--vk-upload-chunk;32"
             "-DEXPECT_ERR=the upload buffer is 8 allocations of 32 MB.*the upload buffer is in (device memory the host writes|host memory)"
             -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_gsspan PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
@@ -419,7 +419,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${XSPE_GS};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_GSVK};${present_t}/gsspan.lisp"
             -DEXPECTED=${present_t}/gsspan.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gsspanhost -DVALIDATE=ON
-            "-DKIT_ENV=KIT_VK_UPLOAD_HOST=1" "-DEXPECT_ERR=the upload buffer is in host memory [(]memory type [0-9]+[)]: KIT_VK_UPLOAD_HOST"
+            "-DARGS=--vk-upload-host;1" "-DEXPECT_ERR=the upload buffer is in host memory [(]memory type [0-9]+[)]: KIT_VK_UPLOAD_HOST"
             -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
     set_tests_properties(present_gsspanhost PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
     # host to local transfers the device takes stored there alone (gsmirror.lisp): the machine's memory not
@@ -654,10 +654,14 @@ function(_present_vk_gpu_test name cc_arg res_dir res_target input expected out)
     set_property(TEST ${name} APPEND PROPERTY LABELS build:${res_target})
     set_property(GLOBAL PROPERTY xspe_input_${name} "${input}")
 endfunction()
+# _present_mx_kit_test(name case expected out [-D...] [SETTINGS option value...]): the kit run with CASE, then the
+# settings' options (src/core/setting.lisp)
 function(_present_mx_kit_test name case expected out)
+    cmake_parse_arguments(PARSE_ARGV 4 mx "" "" "SETTINGS")
     add_test(NAME ${name}
-        COMMAND ${CMAKE_COMMAND} -DRUN_ONLY=ON -DBIN=${present_mx_kit_bin} -DARGS=${case}
-            -DEXPECTED=${expected} -DOUT=${out} -DVALIDATE=ON ${ARGN} -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
+        COMMAND ${CMAKE_COMMAND} -DRUN_ONLY=ON -DBIN=${present_mx_kit_bin} "-DARGS=${case};${mx_SETTINGS}"
+            -DEXPECTED=${expected} -DOUT=${out} -DVALIDATE=ON ${mx_UNPARSED_ARGUMENTS} -DACCEPT=${XSPE_ACCEPT}
+            -P ${present_t}/gpu.cmake)
     set_tests_properties(${name} PROPERTIES
         SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE FIXTURES_REQUIRED present_mx_kit)
 endfunction()
@@ -764,7 +768,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/present_etc2_dynoff.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_VK_PINNED_DYN_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
             "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/tests/isa/vk/etc2fmt.lisp;${XSPE_SPIRV};${XSPE_VK_PINNED_DYN};${XSPE_PRESENT_VK};${present_t}/etc2pick.lisp"
-            "-DKIT_ENV=KIT_VK_OFF=textureCompressionETC2"
+            "-DARGS=--vk-off;textureCompressionETC2"
             "-DEXPECT_ERR=textureCompressionETC2 off [(]KIT_VK_OFF[)]"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/present_etc2_dyn.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/etc2_dynoff -DVALIDATE=ON -DACCEPT=${XSPE_ACCEPT} -P ${present_t}/gpu.cmake)
@@ -780,7 +784,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     # disable native optional BC4/BC6H picking so texdec-dispatch-block decodes to R32_SFLOAT / RGBA16F
     _present_mx_kit_test(present_mxdec_gpu mxdecgpu ${XSPE_GOLDEN_DIR}/present_mxdecgpu.out
         ${CMAKE_CURRENT_BINARY_DIR}/mxdecgpu
-        "-DKIT_ENV=KIT_VK_OFF=VK_FORMAT_BC6H_UFLOAT_BLOCK,VK_FORMAT_BC4_UNORM_BLOCK")
+        SETTINGS --vk-off VK_FORMAT_BC6H_UFLOAT_BLOCK,VK_FORMAT_BC4_UNORM_BLOCK)
     _present_mx_kit_test(present_mxcorner mxcorner ${XSPE_GOLDEN_DIR}/present_mxcorner.out
         ${CMAKE_CURRENT_BINARY_DIR}/mxcorner)
     _present_mx_kit_test(present_mxtopo mxtopo ${XSPE_GOLDEN_DIR}/present_mxtopo.out

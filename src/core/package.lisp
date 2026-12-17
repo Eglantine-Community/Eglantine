@@ -172,6 +172,11 @@
     ;; calls once for each page (host.lisp, docs/ctil.md) and declarative host settings (host.lisp, model.lisp)
     #:define-paged #:storeless-hosts
     #:*host-settings* #:define-host-setting #:register-host-setting #:host-setting-active-p #:active-host-settings
+    #:host-setting-option
+    ;; the command line and the settings it gives, every binary's (setting.lisp)
+    #:host-arg-byte #:host-arg-setting #:host-setting-given #:host-setting-fresh-dir #:host-setting-byte
+    #:host-setting-set #:host-console-error #:host-exit-status #:*own-command-line* #:settings-parse-form
+    #:*ref-host-args* #:*ref-host-settings* #:*ref-exit-status* #:*ref-console-error*
     ;; the waits (wait.lisp)
     #:defwait #:wait-until #:wait-for #:wait-plan #:wait-price #:host-wait-late #:host-wait-run
     #:wait-way-sleep #:wait-way-spin-pause #:wait-way-spin-mwaitx #:wait-way-sleep-pause #:wait-way-sleep-mwaitx

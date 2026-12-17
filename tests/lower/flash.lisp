@@ -1,7 +1,7 @@
-;; the firmware's flash on the unix resolute: /dev_flash is the directory $KIT_FLASH names (the
-;; kit's --flash DIR), a firmware dump, read through cellFs and never changed; the kit says the
+;; the firmware's flash on the unix resolute: /dev_flash is the directory --flash DIR names, a
+;; firmware dump, read through cellFs and never changed; the kit says the
 ;; setting in effect the first time the guest looks at the flash. The test's dump is a directory it
-;; makes itself through /dev_hdd0, where its KIT_FLASH points (tests/CMakeLists.txt:
+;; makes itself through /dev_hdd0, where its --flash points (tests/CMakeLists.txt:
 ;; FS-ROOT/dev_hdd0/lf), so the first look finds no directory there yet.
 (in-package :sys.ps3.lv2)
 

@@ -24,7 +24,7 @@
 (defvar *ref-host-handles* (make-array 16 :initial-element nil))
 (defvar *ref-host-handle-paths* (make-array 16 :initial-element nil)
   "Reference only: the path of each handle HOST-FILE-CREATE opened (writable), NIL for HOST-FILE-OPEN's")
-(defvar *ref-host-args* nil "Reference only: the command line, a list of strings")
+;; *REF-HOST-ARGS*, the reference's command line, is core's (src/core/setting.lisp)
 
 (defun ref-octets (seq)
   (let ((v (make-array (length seq) :element-type '(unsigned-byte 8))))

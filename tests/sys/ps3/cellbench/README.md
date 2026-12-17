@@ -43,7 +43,7 @@ bit-exact output verification and 5× interleaved 79.8 MHz hardware timebase
 3. Verify bit-exact execution and clean exit inside `xspe`'s PS3 kit:
    ```sh
    mkdir -p <build>/cellbench-ps3/kit-fs/dev_hdd0/game/XSPECELL1/USRDIR
-   KIT_FS_ROOT=<build>/cellbench-ps3/kit-fs <build>/kit.ps3.cell.hle <build>/cellbench-ps3/eboot.elf
+   <build>/kit.ps3.cell.hle --fs-root <build>/cellbench-ps3/kit-fs <build>/cellbench-ps3/eboot.elf
    ```
 4. Plot a captured `cell_silicon_report.json`:
    ```sh

@@ -23,7 +23,7 @@
 # range, 0.03 * 255 = 7.65, so <= 8 per channel; present_texbc_native measured: 1 on lavapipe, 2 on RADV, 3/4/5
 # for BC1/BC2/BC3 on NVIDIA RTX 4090). The format, the number of texels and every other line must still match;
 # its golden holds the exact texels, so ACCEPT is refused.
-# With -DKIT_ENV="NAME=value;..." the presenter runs with those settings (KIT_VK_OFF, ...); with
+# With -DARGS="--vk-off;KEYS;..." the presenter runs with those settings' options (src/core/setting.lisp); with
 # -DEXPECT_ERR=REGEX its error stream (what depends on the device) must match REGEX.
 # With -DWANT_DEVICE=NAME the presenter must say it opened the build's device of that name (gpupick.h).
 # With -DACCEPT=ON, EXPECTED is written with the presenter's output instead of compared (the default is OFF).
@@ -372,9 +372,6 @@ if(VALIDATE)
     else()
         message("NOTE: no Khronos validation layer (VkLayer_khronos_validation.json) in ${dirs}: run without it")
     endif()
-endif()
-if(KIT_ENV)
-    set(run ${CMAKE_COMMAND} -E env ${KIT_ENV} ${run})
 endif()
 execute_process(COMMAND ${run} WORKING_DIRECTORY ${OUT}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)

@@ -684,7 +684,7 @@ endif()
 # KEEP regex: compare only the golden file's records that match it (goldcmp.cmake), for a build that runs part
 # ONLY regex: compare only the program's lines that match it (lowcmp.cmake), for a test of lines of its own
 function(xspe_lower_run test name)
-    cmake_parse_arguments(PARSE_ARGV 2 run "NO_ECL" "GOLDEN;KEEP;ONLY;PARTS" "")
+    cmake_parse_arguments(PARSE_ARGV 2 run "NO_ECL" "GOLDEN;KEEP;ONLY;PARTS" "ARGS;ECL_ARGS")
     if(NOT run_GOLDEN)
         set(run_GOLDEN ${XSPE_GOLDEN_DIR}/${test}.out)
     endif()
@@ -699,17 +699,23 @@ function(xspe_lower_run test name)
         string(REPLACE ";" "," parts_csv "${run_PARTS}")
         list(APPEND keep "-DPARTS=${parts_csv}")
     endif()
+    # ARGS: the program's command line, a setting's option among it (--fs-root DIR: src/core/setting.lisp), after
+    # the files; ECL_ARGS the oracle's run's, when it differs (a root of its own)
+    if(NOT DEFINED run_ECL_ARGS)
+        set(run_ECL_ARGS ${run_ARGS})
+    endif()
     set(args -DCTIL=$<TARGET_FILE:ctil> -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}"
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower)
     add_test(NAME ${test}
         COMMAND ${CMAKE_COMMAND} ${args} -DCTIL_OPTS=@${xspe_ctil_optdir}/${test}.rsp "-DINPUT=${run_UNPARSED_ARGUMENTS}" -DNAME=${name}
-            -DEXPECTED=${run_GOLDEN} ${keep} ${xspe_golden_args} ${xspe_lowcmp_cache} -P ${xspe_tests}/lowcmp.cmake)
+            "-DARGS=${run_ARGS}" -DEXPECTED=${run_GOLDEN} ${keep} ${xspe_golden_args} ${xspe_lowcmp_cache}
+            -P ${xspe_tests}/lowcmp.cmake)
     set_tests_properties(${test} PROPERTIES LABELS golden)
     set_property(GLOBAL PROPERTY xspe_input_${test} "${run_UNPARSED_ARGUMENTS}")
     if(XSPE_ECL_ORACLE AND NOT run_NO_ECL)
         add_test(NAME ${test}_ecl
             COMMAND ${CMAKE_COMMAND} ${args} -DCTIL_OPTS=@${xspe_ctil_optdir}/${test}_ecl.rsp "-DINPUT=${run_UNPARSED_ARGUMENTS}" -DNAME=${name}_ecl -DECL=${XSPE_ECL}
-                ${xspe_lowcmp_cache} -P ${xspe_tests}/lowcmp.cmake)
+                "-DARGS=${run_ECL_ARGS}" ${xspe_lowcmp_cache} -P ${xspe_tests}/lowcmp.cmake)
         set_tests_properties(${test}_ecl PROPERTIES LABELS oracle)
     endif()
 endfunction()
@@ -1229,6 +1235,11 @@ xspe_lower_test(wmem ${XSPE_CORE} ${xspe_tests}/core/wmem.lisp)
 # the same on the unix resolute: a memory with no file behind it, mapped at both places
 xspe_lower_test(fmalias ${XSPE_CORE} ${xspe_tests}/core/fmalias.lisp)
 xspe_lower_test(aliasedge ${XSPE_CORE} ${xspe_tests}/core/aliasedge.lisp)
+# a program with no parse of its own takes the settings' options at its entry (src/core/setting.lisp)
+add_test(NAME core_settings
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/core_settings.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+        -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/core-settings
+        "-DINPUT=${XSPE_CORE};${xspe_tests}/core/settings.lisp" -P ${xspe_tests}/core/settings.cmake)
 add_test(NAME lower_softalias
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_softalias.rsp -DPREFIX=${XSPE_PREFIX} "${XSPE_CC_ARG}"
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
@@ -1486,10 +1497,10 @@ add_test(NAME lower_dirent_cache
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_dirent_cache.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower
         "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/direntcache.lisp"
-        -DNAME=direntcache -DARGS=${CMAKE_CURRENT_BINARY_DIR}/lower/direntfs/dev_hdd0/dc
+        -DNAME=direntcache
+        "-DARGS=${CMAKE_CURRENT_BINARY_DIR}/lower/direntfs/dev_hdd0/dc;--fs-root;${CMAKE_CURRENT_BINARY_DIR}/lower/direntfs"
         -DEXPECTED=${XSPE_GOLDEN_DIR}/lower_dirent_cache.out ${xspe_golden_args} ${xspe_lowcmp_cache} -P ${xspe_tests}/lowcmp.cmake)
-set_tests_properties(lower_dirent_cache PROPERTIES LABELS golden
-    ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/lower/direntfs")
+set_tests_properties(lower_dirent_cache PROPERTIES LABELS golden)
 # the PS3 machine's lowered tests (its areas are in the build only when it is the machine)
 if(XSPE_MACHINE STREQUAL "ps3")
 xspe_lower_test(loader ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2} ${XSPE_LOADER} ${CMAKE_CURRENT_SOURCE_DIR}/lower/loader.lisp)
@@ -1501,21 +1512,16 @@ xspe_lower_test(audstore ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lib/audstore.l
     ${CMAKE_CURRENT_SOURCE_DIR}/lower/audstore.h
     ${CMAKE_CURRENT_SOURCE_DIR}/lower/audstore.lisp)
 # the HLE's host interfaces in the unix resolute: real files below a sandbox root
-xspe_lower_test(hle ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2} ${CMAKE_CURRENT_SOURCE_DIR}/lower/hle.lisp)
-set_tests_properties(lower_hle PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/lower/hlefs")
-if(XSPE_ECL_ORACLE)
-    set_tests_properties(lower_hle_ecl PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/lower/hlefs_ecl")
-endif()
-# the firmware's flash in the unix resolute: /dev_flash is the directory KIT_FLASH names, a dump, read-only, and
-# without KIT_FLASH FS-ROOT/dev_flash; the kit says which is in effect, which the ECL reference does not (NO_ECL)
+xspe_lower_test(hle ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2} ${CMAKE_CURRENT_SOURCE_DIR}/lower/hle.lisp
+    ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/lower/hlefs ECL_ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/lower/hlefs_ecl)
+# the firmware's flash in the unix resolute: /dev_flash is the directory --flash names, a dump, read-only, and
+# without --flash FS-ROOT/dev_flash; the kit says which is in effect, which the ECL reference does not (NO_ECL)
 xspe_lower_run(lower_flash flash NO_ECL ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2}
-    ${CMAKE_CURRENT_SOURCE_DIR}/lower/flash.lisp)
-set_tests_properties(lower_flash PROPERTIES ENVIRONMENT
-    "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/lower/flashfs;${XSPE_ENV_PREFIX}_FLASH=${CMAKE_CURRENT_BINARY_DIR}/lower/flashfs/dev_hdd0/lf")
+    ${CMAKE_CURRENT_SOURCE_DIR}/lower/flash.lisp
+    ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/lower/flashfs --flash ${CMAKE_CURRENT_BINARY_DIR}/lower/flashfs/dev_hdd0/lf)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lower/flashdefaultfs/dev_flash/data/a.txt "a flash file")
 xspe_lower_run(lower_flashdefault flashdefault NO_ECL ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2}
-    ${CMAKE_CURRENT_SOURCE_DIR}/lower/flashdefault.lisp)
-set_tests_properties(lower_flashdefault PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/lower/flashdefaultfs")
+    ${CMAKE_CURRENT_SOURCE_DIR}/lower/flashdefault.lisp ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/lower/flashdefaultfs)
 xspe_lower_test(sched ${XSPE_CORE} ${XSPE_LIB} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX} ${XSPE_LV2} ${CMAKE_CURRENT_SOURCE_DIR}/sys/ps3/lv2/schedprg.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/lower/sched.lisp)
 # the watchdog's dump on the PS3 for a program built to livelock: each thread's state, wait, pc and last call

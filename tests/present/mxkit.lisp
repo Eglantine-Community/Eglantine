@@ -9,18 +9,8 @@
 
 (in-package :present-mx-kit)
 
-;; Byte K of command-line argument I (0 = first after program name)
-;; -> 0..255, -1 past its end, -2 when there is no argument I (tools/ctil/resolute/unix/unix.h).
-(defhost host-arg-byte ((i u32) (k u32)) s32
-  (let ((a (nth i lib:*ref-host-args*)))
-    (cond ((null a) -2)
-          ((>= k (length a)) -1)
-          (t (char-code (char a k))))))
-
-;; Exit status returned by main() when the entry returns (tools/ctil/resolute/unix/unix.h).
-(defhost host-exit-status ((status s32)) nil
-  (declare (ignore status))
-  nil)
+;; host-arg-byte and host-exit-status, the command line's bytes and the status main() returns, are core's
+;; (src/core/setting.lisp)
 
 (defmacro arg-is (i literal)
   "true when command-line argument I equals string LITERAL"

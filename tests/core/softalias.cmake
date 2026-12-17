@@ -32,11 +32,8 @@ if(NOT rc EQUAL 0)
     message(FATAL_ERROR "compiling softio.c failed (${rc}): ${err}${out}")
 endif()
 
-execute_process(COMMAND ${CMAKE_COMMAND} -E env
-        "${prefix_env}_FS_ROOT=${OUT}/softio-tmp"
-        "${prefix_env}_SAVE_STATE=${OUT}/softio-tmp/test.state"
-        "${prefix_env}_LOAD_STATE=${OUT}/softio-tmp/test.state"
-        ${OUT}/softio${host_exe} softio-arg-cross-page
+execute_process(COMMAND ${OUT}/softio${host_exe} softio-arg-cross-page --fs-root ${OUT}/softio-tmp
+        --save-state ${OUT}/softio-tmp/test.state --load-state ${OUT}/softio-tmp/test.state
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 file(REMOVE_RECURSE ${OUT}/softio-tmp)
 if(NOT rc EQUAL 0 OR NOT out STREQUAL "softio ok\n")

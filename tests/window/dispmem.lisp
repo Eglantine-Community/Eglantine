@@ -18,7 +18,6 @@
 (defhost host-scr-poll () s32 0)
 (defhost host-scr-close () nil nil)
 (defhost host-sleep-usec ((us u64)) nil nil)
-(defhost host-exit-status ((status s32)) nil nil)
 
 (defconstant +disp+ #x10000000)
 (defconstant +buf0+ #x10001000)

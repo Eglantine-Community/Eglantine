@@ -1,7 +1,6 @@
 # The environment reads left to remove (tools/ci/check-getenv.py): PATH COUNT a line.
 # A count may only fall. Remove the reads, then run tools/ci/check-getenv.py --update.
 tests/audio/asiostub.c 7
-tests/core/softio.c 2
 tests/hostisa/frameloop.c 2
 tests/isa/adreno/ahbprobe.c 1
 tests/isa/hexagon/qemuref.py 1

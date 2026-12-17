@@ -35,6 +35,42 @@ static void check(int ok, const char *what)
 	}
 }
 
+/* argument I of the command line (host_arg_byte: 0 the first after the program's name) into BUF -> 1, or 0 when
+ * there is none or it does not fit */
+static int softio_arg(uint32_t i, char *buf, size_t size)
+{
+	size_t k;
+	for (k = 0; k + 1 < size; k++) {
+		int32_t c = CTIL_N(host_arg_byte)(i, (uint32_t)k);
+		if (c == -2)
+			return 0;
+		if (c < 0) {
+			buf[k] = 0;
+			return 1;
+		}
+		buf[k] = (char)c;
+	}
+	return 0;
+}
+
+/* the settings the harness is given, as a program's entry takes them (src/core/setting.lisp): --fs-root and
+ * --load-state handed to the platform (host_arg_setting), --save-state the harness's own file */
+static char softio_root[512], softio_state[512];
+
+static void softio_args(void)
+{
+	char a[512];
+	uint32_t i;
+	for (i = 0; softio_arg(i, a, sizeof a); i++) {
+		if (!strcmp(a, "--fs-root") && softio_arg(i + 1, softio_root, sizeof softio_root))
+			check(CTIL_N(host_arg_setting)("FS_ROOT", i + 1) == 0, "--fs-root handed to the platform");
+		else if (!strcmp(a, "--load-state"))
+			check(CTIL_N(host_arg_setting)("LOAD_STATE", i + 1) == 0, "--load-state handed to the platform");
+		else if (!strcmp(a, "--save-state"))
+			softio_arg(i + 1, softio_state, sizeof softio_state);
+	}
+}
+
 struct atomic_arg {
 	uint64_t ea64;
 	uint32_t ea32;
@@ -164,12 +200,12 @@ static void test_io(void)
 {
 	uint8_t src[8224], got[8224];
 	char host_path[512], guest_path[] = "/io.bin";
-	const char *root = getenv(CTIL_ENV("FS_ROOT"));
+	const char *root = softio_root;
 	size_t i;
 	int32_t fh, fsh;
 	int64_t nr;
 
-	check(root != NULL && *root != 0, "KIT_FS_ROOT set");
+	check(*root != 0, "--fs-root given");
 	softio_mkdir(root);
 	snprintf(host_path, sizeof host_path, "%s/io.bin", root);
 	softio_unlink(host_path);
@@ -244,7 +280,7 @@ static void test_io(void)
 
 static void test_chain_and_state(void)
 {
-	const char *spath = getenv(CTIL_ENV("SAVE_STATE"));
+	const char *spath = softio_state;
 	uint32_t wide_total, wide_cross;
 
 	/* soft-alias chained alias: C -> A -> B, unalias A, C and B remain live */
@@ -259,7 +295,7 @@ static void test_chain_and_state(void)
 	CTIL_N(host_fmem_unalias)(0x09004000u, 0x1000u);
 
 	/* multi-slab (>64 pages) state save/load + fmem_forget */
-	check(spath != NULL && *spath != 0, "KIT_SAVE_STATE set");
+	check(*spath != 0, "--save-state given");
 	CTIL_N(host_fmem_alias)(0x0A000000u, 0x31000000u, 0x46000u);
 	CTIL_N(host_mem_write32)(0x0A000010u, 0x11223344u);
 	CTIL_N(host_mem_write32)(0x0A045010u, 0x55667788u);
@@ -298,6 +334,7 @@ static void test_chain_and_state(void)
 
 void CTIL_N(main)(void)
 {
+	softio_args();
 	test_threads();
 	test_io();
 	test_chain_and_state();

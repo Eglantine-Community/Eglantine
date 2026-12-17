@@ -98,6 +98,11 @@
 (defun ref-fs-handle (h)
   (and (< h 32) (aref *ref-fs-handles* h)))
 
+;; the guest's /dev_flash, read-only, that the platform's file system reads below FS_ROOT (src/core/setting.lisp):
+;; a firmware dump directory (the PS3 machine's --flash, which also takes a PS3UPDAT.PUP file, src/sys/ps3/main.lisp)
+(define-host-setting "FLASH" "DIR"
+  "the guest's /dev_flash, read-only: an extracted firmware dump directory (default FS-ROOT/dev_flash, when there is one)")
+
 (defhost host-fs-open ((path u32) (len u32) (flags u32)) s32
   (let* ((p (ref-guest-string path len))
          (data (gethash p *ref-fs-files*))

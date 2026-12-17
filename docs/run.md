@@ -367,7 +367,6 @@ machine's own are in its page ("Each machine's page").
 | `--control` | off | wait for commands on stdin between runs ("Scripted input") |
 | `--control-log FILE` | no log | with `--control`: log the pad commands with their frames, a pad script; refused without `--control` |
 | `--load-state FILE` | none | start from a save state ("Save states") |
-| `--fs-root DIR` | `./kit-fs` | the root of the guest's file systems on the host; with `--deterministic` and no root given, a fresh, empty directory (under `$TMPDIR` or `/tmp`), removed at exit, so that a run does not depend on what an earlier one saved |
 | `--width N`, `--height N` | 0: the machine's size | the presenter's size |
 | `--peek ADDR` | 0: none | at the end: 64 guest words from ADDR, for a disassembler |
 | `--watchdog S` | 60 | after S seconds of running with no new frame, every guest thread's state, once; 0: never |
@@ -641,13 +640,17 @@ as `lle`: refused without the option, booted with it, `--help` without it).
 ## Settings: options and environment variables
 
 Options that configure the platform rather than the machine are *settings*.
-Each is declared once, with the option that sets it: `(:setting "--fs-root"
-"FS_ROOT" ...)` among a machine's options, or a subsystem's
+Each is declared once, with the option that sets it: a subsystem's
 `define-host-setting` (`src/core/host.lisp`), whose option is its name in
-lower case, each `_` a `-` (`VK_DEVICE`: `--vk-device`), and which `--help`
-lists last, as the options of the platform. `define-options` hands the
-option's value to the platform with `host-arg-setting`, which keeps it for
-the resolutes under its name (`tools/ctil/resolute/common/setting.h`). A
+lower case, each `_` a `-` (`VK_DEVICE`: `--vk-device`, `FS_ROOT`:
+`--fs-root`), or `(:setting "--flash" "FLASH" ...)` among a machine's
+options. Every binary takes the options of the settings its subsystems
+declare: a machine's parse lists them last in `--help`, as the options of
+the platform, and the entry of any other program (a test's, say) hands them
+on before its body runs (`src/core/setting.lisp`), its other arguments its
+own. Either hands the option's value to the platform with
+`host-arg-setting`, which keeps it for the resolutes under its name
+(`tools/ctil/resolute/common/setting.h`). A
 resolute that does not read that store yet reads a setting as the
 environment variable `<PREFIX>_<NAME>`, which the platform sets from the
 option too (the option wins); those reads go one resolute at a time
@@ -671,7 +674,7 @@ own are in its page ("Each machine's page").
 | `KIT_JOY_CAL` | `--joy-cal` | MS-DOS: each axis's ends and centre in microseconds, `lo:mid:hi`, A-X, A-Y, B-X, B-Y apart by commas (default: the centre measured at start, the stick let go, the ends from the pot's model and widened by what is seen) |
 | `KIT_CONTROL_LOG` | `--control-log` | a file the control mode's pad commands are logged to (default: none) |
 | `KIT_LOAD_STATE` | `--load-state` | a save state to start from (default: none) |
-| `KIT_FS_ROOT` | `--fs-root` | the guest file systems' root (default `./kit-fs`; with `--deterministic`, a fresh, empty one) |
+| `KIT_FS_ROOT` | `--fs-root` | the root of the guest's file systems on the host (default `./kit-fs`); with `--deterministic` and no root given, a fresh, empty directory (under `$TMPDIR` or `/tmp`), removed at exit, so that a run does not depend on what an earlier one saved |
 | `KIT_VK_DEVICE` | `--vk-device` | the Vulkan physical device by index (default: the build's GPU by its identity in a device build, else the first discrete GPU; [The GPU a run opens](#the-gpu-a-run-opens)) |
 | `KIT_VK_OFF` | `--vk-off` | keys turned off as the driver table (`tools/ctil/resolute/vulkan/bans.h`) turns them off, a comma list: an extension (`VK_KHR_push_descriptor`, `VK_KHR_dynamic_rendering_local_read`, `VK_EXT_depth_clip_control`, ...) or a command (`vkCmdPushDescriptorSet`); the planner takes another plan (a test of it; default: none) |
 | `KIT_VK_UPLOAD_CHUNK` | `--vk-upload-chunk` | the upload buffer in allocations of at most this many MB (a test of the split; default: the driver's maximum allocation) |

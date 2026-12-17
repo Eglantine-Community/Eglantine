@@ -2,66 +2,22 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A binary reads its command line byte by byte (the options are compared
-;;;; with literals by macros, cli.lisp), hands the options that are platform
+;;;; with literals by macros, cli.lisp) and hands the options that are platform
 ;;;; settings to the platform, which keeps them for its resolutes
 ;;;; (tools/ctil/resolute/common/setting.h: PRESENT_DUMP, --dump-frames's,
-;;;; say), and paces the machine's virtual clock to the host's real one
-;;;; (pace.lisp).
+;;;; say), through the command line's host interfaces every binary has
+;;;; (src/core/setting.lisp); it paces the machine's virtual clock to the
+;;;; host's real one (pace.lisp).
 ;;;;
-;;;; The references keep everything in memory: *REF-HOST-ARGS* (src/lib) is
+;;;; The references keep everything in memory: *REF-HOST-ARGS* (src/core) is
 ;;;; the command line, the clock is simulated and sleeping advances it.
 
 (in-package :run)
 
-(defvar *ref-host-settings* (make-hash-table :test 'equal) "Reference only: setting name -> string")
-(defvar *ref-exit-status* 0 "Reference only: the status the binary exits with")
 (defvar *ref-real-usec* 0 "Reference only: the simulated real clock")
 
-;; byte K of command-line argument I (0 = the first after the program name)
-;; -> 0..255, -1 past its end, -2 when there is no argument I
-(defhost host-arg-byte ((i u32) (k u32)) s32
-  (let ((a (nth i lib:*ref-host-args*)))
-    (cond ((null a) -2)
-          ((>= k (length a)) -1)
-          (t (char-code (char a k))))))
-
-;; the platform setting NAME (unix: the environment variable <PREFIX>_NAME)
-;; becomes command-line argument I -> 0, or -1 when there is no argument I
-(defhost host-arg-setting ((name string) (i u32)) s32
-  (let ((a (nth i lib:*ref-host-args*)))
-    (if (null a)
-        -1
-        (progn (setf (gethash name *ref-host-settings*) a) 0))))
-
-;; 1 when the platform setting NAME has a value (from the command line or
-;; the platform's own: unix's environment), 0 when it has none or an empty one
-(defhost host-setting-given ((name string)) u8
-  (let ((a (gethash name *ref-host-settings*)))
-    (if (and a (> (length a) 0)) 1 0)))
-
-;; the platform setting NAME becomes a fresh, empty directory of the platform's own (unix: under $TMPDIR or
-;; /tmp, removed with what is in it at exit) -> 0, or -1 when none could be made
-(defhost host-setting-fresh-dir ((name string)) s32
-  (progn (setf (gethash name *ref-host-settings*) "ref-fresh-dir") 0))
-
-;; byte K of the platform setting NAME's value (unix: the environment variable <PREFIX>_NAME) -> 0..255, -1 past
-;; its end, -2 when it has no value
-(defhost host-setting-byte ((name string) (k u32)) s32
-  (let ((a (gethash name *ref-host-settings*)))
-    (cond ((null a) -2)
-          ((>= k (length a)) -1)
-          (t (char-code (char a k))))))
-
-;; the platform setting NAME becomes the LEN bytes at guest EA -> 0, or -1 when it cannot be set
-(defhost host-setting-set ((name string) (ea u32) (len u32)) s32
-  (progn (setf (gethash name *ref-host-settings*) (lib:ref-host-string ea len)) 0))
-
-;; the console text that follows is an error's (ON 1) or the run's again (ON
-;; 0): unix writes an error's to stderr, after what stdout holds
-(defvar *ref-console-error* 0 "Reference only: 1 while the console text is an error's")
-(defhost host-console-error ((on u8)) nil
-  (setq *ref-console-error* on)
-  nil)
+;; the command line's bytes, the settings it gives, the console's error text and the exit status are every
+;; binary's (src/core/setting.lisp)
 
 ;; monotonic real time: microseconds since the first call
 (defhost host-real-usec () u64
@@ -94,11 +50,6 @@
 (define-host-setting "FRAME_STATS" "1"
   "print frame pacing latency statistics at exit; 2 also logs GPU submission stats on Vulkan (default 0: off)"
   :when (:os :unix :win32))
-
-;; the status the binary exits with once the entry returns
-(defhost host-exit-status ((status s32)) nil
-  (setq *ref-exit-status* status)
-  nil)
 
 ;; the signal that asked the binary to stop (SIGTERM, SIGINT), 0 for none
 (defvar *ref-stop-signal* 0 "Reference only: the signal a test pretends was sent")

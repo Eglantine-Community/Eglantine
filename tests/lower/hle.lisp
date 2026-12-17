@@ -1,5 +1,5 @@
 ;; the HLE's host interfaces lowered to C: the unix resolute (real files below
-;; $KIT_FS_ROOT, the clock, the console, the log) must print what the CL
+;; --fs-root, the clock, the console, the log) must print what the CL
 ;; references print. The test cleans up after an earlier run first.
 (in-package :sys.ps3.lv2)
 

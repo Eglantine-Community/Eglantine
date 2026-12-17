@@ -15,16 +15,28 @@
 (defvar *ctil-hosts* nil
   "Host interfaces: ((name ((param type) ...) result-type) ...).")
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *own-command-line* nil
+    "T once the program declares a parse of its whole command line (define-machine-options), which takes the
+     settings' options itself: its entry \"main\" then has no parse of its own (setting.lisp)"))
+
 ;; (define-entry name c-name lambda-list body...): a function the platform
 ;; calls; ctil emits it as an extern C function named <prefix>_c-name
-;; (ctil --prefix, default kit: "main" is kit_main).
+;; (ctil --prefix, default kit: "main" is kit_main). The entry "main" of a
+;; program that loads setting.lisp first hands the settings' options on the
+;; command line to the platform (SETTINGS-PARSE-FORM), unless the program
+;; parses its whole command line itself (*OWN-COMMAND-LINE*); a missing value
+;; ends it with status 2 before its body runs.
 (defmacro define-entry (name c-name lambda-list &body body)
   ;; the build's exceptions to the form of the page tables name only tables that exist (src/core/pt.lisp)
   (when (fboundp 'pt-forms-check) (funcall 'pt-forms-check))
   `(progn
      (setq *ctil-entries* (cons (cons ',name ,c-name)
                                 (remove ',name *ctil-entries* :key #'car)))
-     (defun ,name ,lambda-list ,@body)))
+     (defun ,name ,lambda-list
+       ,@(if (and (equal c-name "main") (not *own-command-line*) (fboundp 'settings-parse-form))
+             `((if (= ,(funcall 'settings-parse-form) 0) (let () ,@body) nil))
+             body))))
 
 (defvar *ctil-engines* nil
   "ctil's own parts written in the static subset: ((engine (lisp-name . c-name) ...) ...).")

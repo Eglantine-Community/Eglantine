@@ -31,9 +31,8 @@
 (in-package :sys.varvara)
 
 (defhost host-time-usec ((clock u32)) u64 0)
-;; src/run/hosts.lisp's, which loads after the machine: the console text that follows is an error's (ON 1),
-;; to standard error, or the run's again (ON 0)
-(defhost host-console-error ((on u8)) nil (declare (ignore on)) nil)
+;; host-console-error, the console text that follows an error's or the run's again, is core's
+;; (src/core/setting.lisp)
 
 (declaim (type u8 *said-shot* *said-fork* *said-expansion*))
 (defparameter *said-shot* 0)

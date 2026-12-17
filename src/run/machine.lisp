@@ -111,7 +111,6 @@
       (:flag "--control" *opt-control* "commands on stdin: run N, press/release B, stick L|R X Y, shot, status, save F, load F, trace N, quit")
       (:setting "--control-log" "CONTROL_LOG" "FILE" "with --control: log the pad commands with their frames, a pad script (default: no log)")
       (:setting "--load-state" "LOAD_STATE" "FILE" "start from a save state (written by the control mode's save)")
-      (:setting "--fs-root" "FS_ROOT" "DIR" "the platform's file system root (default ./kit-fs; with --deterministic a fresh, empty one, removed at exit)")
       (:number "--width" *opt-width* "N" "the presenter's width (default 0: the machine's)")
       (:number "--height" *opt-height* "N" "the presenter's height (default 0: the machine's)")
       (:number "--peek" *opt-peek* "ADDR" "at the end: 64 guest words from ADDR (for a disassembler)")
@@ -271,7 +270,10 @@
 ;; image, the shared options, the machine's (cli.lisp's forms; its :shorthand
 ;; forms the shorthands it takes, above), then the platform's settings that the
 ;; loaded subsystems declare (define-host-setting, src/core/host.lisp), each an
-;; option: PARSE-ARGS, USAGE and MACHINE-NEEDED-CHECK
+;; option, but those the machine declares itself with a (:setting ...) of its
+;; own (its :needs, say): PARSE-ARGS, USAGE and MACHINE-NEEDED-CHECK. The parse
+;; takes the whole command line, the settings' options among it, so the entry
+;; does not parse them again (core's *OWN-COMMAND-LINE*, src/core/setting.lisp)
 (defmacro define-machine-options (image &rest options)
   "(:video-aspect (W...) \"what\") among OPTIONS: the shared --video-aspect takes the machine's
    words W, the first its default, into *OPT-VIDEO-ASPECT*; (:acpi): the ACPI options (above)"
@@ -283,8 +285,13 @@
                                       (list (shorthand-of o) (commit-option)))
                                      (t (list (shorthand-of o))))))
          (own options)
-         (host-settings (active-host-settings)))
+         (declared (loop for o in (append *shared-options* own)
+                         when (eq (first o) :setting) collect (third o)))
+         (host-settings (remove-if (lambda (s) (member (third s) declared :test #'string=))
+                                   (active-host-settings))))
     `(progn
+      (eval-when (:compile-toplevel :load-toplevel :execute)
+        (setq *own-command-line* t))
       ,(needed-check own)
       (define-options parse-args usage
        (:arg *opt-image* "IMAGE" ,image)

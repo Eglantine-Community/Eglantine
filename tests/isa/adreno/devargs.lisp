@@ -3,7 +3,7 @@
 
 (in-package :isa.adreno)
 
-(defhost host-arg-byte ((i u32) (k u32)) s32 (declare (ignore i k)) -2)
+;; host-arg-byte, the command line's bytes, is core's (src/core/setting.lisp)
 
 (defun arg-num (i)
   "argument I as a decimal number (0 when it is missing or not one)"
