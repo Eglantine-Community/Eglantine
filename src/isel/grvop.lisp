@@ -19,7 +19,9 @@
 ;;;;     nodes; the last result stored to the word after the inputs. A bool input is its word's being non-zero; a
 ;;;;     bool result is stored 1 or 0.
 ;;;;
-;;;; An operation of no plan stops the build, named.
+;;;; A meaning (if C X Y) of no plan is split (GRV-OP-SPLIT): C's plan, and each arm's under its side of C (where
+;;;; the other side may leave a kind undefined, a division by 0), made a γ: only the taken arm runs. An operation of
+;;;; no plan stops the build, named.
 
 (in-package :isel)
 
@@ -83,6 +85,9 @@
       (grv-op-clz (a) (clz 32 a) (- 32 (integer-length a)))
       (grv-op-ctz (a) (ctz 32 a) (logcount (logand (wrap 32 (lognot a)) (wrap 32 (- a 1)))))
       (grv-op-sign (a) (b2i (logbitp 31 a)) (b2i (< (sext 32 a) 0)))
+      (grv-op-ge (a b) (b2i (>= a b)) (b2i (<= b a)))
+      ;; a product's low 32 bits are its operands' (signed or not)
+      (grv-op-smul (a b) (wrap 32 (* (sext 32 a) (sext 32 b))) (wrap 32 (* a b)))
       (grv-op-neg (a) (wrap 32 (- (sext 32 a))) (wrap 32 (- 0 a)))
       (grv-op-abs (a) (wrap 32 (abs (sext 32 a))) (if (= (b2i (< (sext 32 a) 0)) 1) (wrap 32 (- 0 a)) a))
       ;; the highest bit set (31 - clz: below 32 where it is asked)
@@ -129,12 +134,30 @@
           (let* ((oks (mapcar #'grv-op-kind okinds))
                  (*grv-op-leaves* (mapcar #'cons (second (canon (let-inline lam))) oks))
                  (*rewrites* (append *rewrites* *grv-op-rewrites*))
-                 (plan (multiple-value-bind (c p status)
-                           (op-match-on (grv-op-ifs lam) (grv-op-kind rkind) oks (grv-op-host))
-                         (declare (ignore c))
-                         (and (eq status :proved) p))))
+                 (plan (or (multiple-value-bind (c p status)
+                               (op-match-on (grv-op-ifs lam) (grv-op-kind rkind) oks (grv-op-host))
+                             (declare (ignore c))
+                             (and (eq status :proved) p))
+                           (grv-op-split lam rkind okinds))))
             (push (cons key plan) *grv-op-plans*)
             plan))))
+
+  (defun grv-op-split (lam rkind okinds)
+    "a meaning (if (= C 1) X Y) of no plan as a decision: C's plan, X's where C holds, Y's where it does not
+     (an arm's kind may be undefined on the other's side: a division by 0), each proved -> (:gamma c x y), or nil"
+    (let ((l (canon (let-inline (grv-op-ifs lam)))))
+      (multiple-value-bind (def assume) (op-strip-undef (explicit-conditions (car (last (cddr l)))))
+        (when (and (consp def) (eq (car def) 'if) (= (length def) 4)
+                   (consp (second def)) (eq (car (second def)) '=) (eql (third (second def)) 1))
+          (let* ((params (second l)) (c (second (second def)))
+                 (bad (if assume `(not ,assume) nil))
+                 (arm (lambda (off x)
+                        (let ((g (if bad `(or ,bad (= ,c ,off)) `(= ,c ,off))))
+                          (grv-op-plan `(lambda ,params (if ,g (undefined-behavior) ,x)) rkind okinds))))
+                 (cp (grv-op-plan `(lambda ,params ,c) :bool okinds))
+                 (xp (and cp (funcall arm 0 (third def))))
+                 (yp (and xp (funcall arm 1 (fourth def)))))
+            (and yp (list :gamma cp xp yp)))))))
 
   (defun grv-op-const (x kind)
     (if (eq kind :bool) `(grv-make (grv-kind "const") +grv-bool+ ,x 0 0 0 0) `(grv "const" :imm ,x)))
@@ -150,12 +173,34 @@
                               (grv-op-const x kind)
                               (or (cdr (assoc x leafmap)) (error "grvop: a leaf ~S of no operand" x)))))
                        ((cdr (assoc p done :test #'equal)))
+                       ((eq (car p) :gamma)
+                        (let ((v (gensym "G")))
+                          (push (list v (grv-op-gamma-form p kind leafmap)) binds)
+                          (push (cons p v) done)
+                          v))
                        (t (let ((v (gensym "G")))
                             (push (list v `(grv ,(second p) ,@(mapcar #'emit (cddddr p) (fourth p)))) binds)
                             (push (cons p v) done)
                             v)))))
         (let ((r (emit plan kind)))
           (values r (reverse binds))))))
+
+  (defun grv-op-arm-form (plan kind leafmap r)
+    "region R's nodes of PLAN, its result staged, the region closed"
+    (multiple-value-bind (v bs) (grv-op-form plan kind leafmap)
+      `(progn (let* ,bs ,@(and bs `((declare (type u32 ,@(mapcar #'first bs))))) (grv-stage 0 ,v))
+              (grv-region-close ,r 1))))
+
+  (defun grv-op-gamma-form (plan kind leafmap)
+    "the γ of a split plan (:gamma c x y) -> its value's form"
+    (destructuring-bind (c x y) (rest plan)
+      (multiple-value-bind (cv cbs) (grv-op-form c :bool leafmap)
+        (let ((p (gensym "P")) (rt (gensym "T")) (re (gensym "E")))
+          `(let* (,@cbs (,p ,cv) (,rt (grv-region-open))
+                  (,re (progn ,(grv-op-arm-form x kind leafmap rt) (grv-region-open))))
+             (declare (type u32 ,@(mapcar #'first cbs) ,p ,rt ,re))
+             ,(grv-op-arm-form y kind leafmap re)
+             (grv-out (grv-gamma ,p ,rt ,re) 0 ,(if (eq kind :bool) '+grv-bool+ '+grv-u32+)))))))
 
   (defun grv-ops-form (ops lambda-of binding)
     "the form building the graph of OPS (GRV-OPS); LAMBDA-OF (op rkind okinds) gives an operation's lambda"

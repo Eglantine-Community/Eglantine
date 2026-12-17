@@ -23,7 +23,7 @@ containers (`RDEF`, `ISGN`, `OSGN`, `SHEX`, `STAT`), following
 
 - `src/isel/dxbc.lisp`: DXBC host layer (`:dxbc-scalar`, `:dxbc-int`, `dxbc-float-host`, `dxbc-emit-plan`)
 - `src/isel/spvdxbc.lisp`: SPIR-V -> DXBC matcher, SAT proofs (`prove-same`), and DXBC container translator
-- `src/isel/dxbcspv.lisp`: DXBC -> SPIR-V matcher, SAT proofs (`prove-same`), and SPIR-V translator
+- `src/isel/grvop.lisp`: DXBC as a guest of grv: each operation covered by grv's kinds, proved by SAT; `src/isel/grvspv.lisp` lowers the graph to SPIR-V
 
 ## Tests (`tests/isa/dxbc`, `tests/isel`)
 
@@ -31,4 +31,4 @@ containers (`RDEF`, `ISGN`, `OSGN`, `SHEX`, `STAT`), following
 - `dxbc_ctrl`: structured control flow (`if`/`else`/`endif`, `loop`/`endloop`, `break*`, `continue*`, `ret*`) and all `dcl_*` declaration semantics and costs
 - `dxbc_emit` / `dxbc_emit_val`: static-Lisp token-stream decode + DXBC container emission, validated with `d3dcompiler_47.dll` (`D3DDisassemble`) and `fxc.exe`
 - `isel_spvdxbc` / `isel_spvdxbc_val`: SPIR-V -> DXBC tile matching, SAT proofs, validated DXBC translation
-- `isel_dxbcspv` / `isel_dxbcspv_val`: DXBC -> SPIR-V tile matching, SAT proofs, validated SPIR-V translation
+- `isel_dxbcspv` / `isel_dxbcspv_val`: DXBC -> grv plans, each proved by SAT, and the graph's SPIR-V module, validated

@@ -16,7 +16,7 @@
             dxbc-operand-value *dxbc-float-rules* dxbc-float-body dxbc-float-leaf-p
             dxbc-float-host dxbc-scalar-float-host dxbc-emit-plan
             dxbc-strip-undef dxbc-eval-plan dxbc-prove-eq-sat
-            dxbc-synth-derived dxbc-synth-structured)))
+            dxbc-synth-derived dxbc-synth-structured dxbc-op-lambda)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -87,6 +87,14 @@
                               (make-list n :initial-element :u32))
                         out)))))))
       (sort out #'string< :key #'first)))
+
+  (defun dxbc-op-lambda (op rkind okinds)
+    "the DXBC operation OP at RKIND, OKINDS as a lambda in core's vocabulary: a float one's (a float operand or
+     result) in the IEEE environment grv's back ends declare (DXBC-FLOAT-BODY), as a guest's (grvop.lisp)"
+    (if (or (eq rkind :f32) (member :f32 okinds))
+        (multiple-value-bind (params body) (dxbc-float-body op rkind okinds '(:denorm :preserve :nan :preserve) 1)
+          (and params `(lambda ,params ,body)))
+        (isa.dxbc:dxbc-sem-lambda op (dxbc-lane-type rkind 1) :ops (mapcar (lambda (k) (dxbc-lane-type k 1)) okinds))))
 
   (defun dxbc-float-ops ()
     "Derive (op rkind okinds) specs for all DEFDXBC scalar/lane-wise float instructions."
@@ -258,7 +266,7 @@
              (apply #'isa.dxbc::dxbc-emit-inst m op (dxbc-lane-type rkind 1) args))))))
 
   ;; ---- Shared sample-guided CEGIS + structural LET/IF derivation ----
-  ;; Used by both spvdxbc and dxbcspv to derive plans directly from defspirv /
+  ;; Used by spvdxbc to derive plans directly from defspirv /
   ;; defdxbc tile semantics and verify integer equivalence with prove-same.
 
   (defun dxbc-mask32 (v) (ldb (byte 32 0) v))
