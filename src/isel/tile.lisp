@@ -908,6 +908,15 @@
                   (and (not (eq (cdr k) :any)) (gethash (list kind (cons (car k) :any)) table))
                   (gethash (list kind :any) table))))))
 
+  (defun tiles-by-op (tiles &optional memo)
+    "MEMO when it is the table of TILES, else TILES's table: (TILES . an EQUAL table of each operation's
+     first tile), the tile a search of TILES finds"
+    (if (and memo (eq (car memo) tiles))
+        memo
+        (let ((by-op (make-hash-table :test 'equal)))
+          (dolist (tl (reverse tiles) (cons tiles by-op))
+            (setf (gethash (getf tl :op) by-op) tl)))))
+
   (defvar *length-ties* t "may COVER-BETTER-P decide a tie by length (PLAN-SHORTER-P)")
   (defvar *length-tie-count* 0 "how many ties COVER-BETTER-P decided by length")
   (defvar *cover-top* t "is the next COVER one from the top, not a subtree's of a cover under way")

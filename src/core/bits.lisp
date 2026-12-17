@@ -245,3 +245,24 @@
                              (logior ,(minterm 2) ,(minterm 3)))
                      (logior (logior ,(minterm 4) ,(minterm 5))
                              (logior ,(minterm 6) ,(minterm 7)))))))))
+
+;;; ---- expression tree helpers -----------------------------------------------------
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun tree-unfolds-past-p (e limit)
+    "does E unfold to more than LIMIT conses? Counted once per shared cons (an EQ table), capped at LIMIT + 1"
+    (let ((memo (make-hash-table :test 'eq)))
+      (labels ((size (x)
+                 (if (atom x)
+                     0
+                     (multiple-value-bind (n found) (gethash x memo)
+                       (if found
+                           n
+                           (setf (gethash x memo) (min (+ limit 1) (+ 1 (size (car x)) (size (cdr x))))))))))
+        (> (size e) limit))))
+
+  (defun mentions-name-p (x name)
+    "does X mention a symbol named NAME (any package), outside a quote?"
+    (cond ((symbolp x) (string= (symbol-name x) name))
+          ((consp x) (and (not (eq (car x) 'quote)) (some (lambda (y) (mentions-name-p y name)) x)))
+          (t nil))))

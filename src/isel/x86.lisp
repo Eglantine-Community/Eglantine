@@ -69,18 +69,6 @@
      of a tile (SUBLIS, SIMP, the matcher's) visit it unfolded, so it would cost them that many steps and
      conses, and no guest instruction's value is that large")
 
-  (defun x86-unfolds-past-p (e limit)
-    "does E unfold to more than LIMIT conses? Counted once per shared cons (an EQ table), capped at LIMIT + 1"
-    (let ((memo (make-hash-table :test 'eq)))
-      (labels ((size (x)
-                 (if (atom x)
-                     0
-                     (multiple-value-bind (n found) (gethash x memo)
-                       (if found
-                           n
-                           (setf (gethash x memo) (min (+ limit 1) (+ 1 (size (car x)) (size (cdr x))))))))))
-        (> (size e) limit))))
-
   (defun x86-tile-variant (f mem)
     "the tile of form F, its operand MEM (or nil) being memory: a load (MEM
      read: its value is (le-mem w addr)) or a store (MEM the destination:
@@ -120,7 +108,7 @@
             ;; writes a register it does not name would clobber it unseen
             (when (or (eq e (first dest)) (some (lambda (p) (x86-implicit-gpr-p (car p))) w))
               (setq e nil))
-            (when (and e (not (eq e :unknown)) (x86-unfolds-past-p e *x86-tile-max-conses*))
+            (when (and e (not (eq e :unknown)) (tree-unfolds-past-p e *x86-tile-max-conses*))
               (setq e nil))
             ;; a narrower operand reads the low bits of its register; a
             ;; 32-bit result is zero-extended into the 64-bit register
@@ -311,12 +299,6 @@
   ;; are :COVER-ONLY: the covers try them, the enumeration of SYNTH-COVER
   ;; does not (a pair of four operands would multiply its work for every
   ;; spec).
-
-  (defun mentions-name-p (x name)
-    "does X mention a symbol named NAME (any package)?"
-    (cond ((symbolp x) (string= (symbol-name x) name))
-          ((consp x) (and (not (eq (car x) 'quote)) (some (lambda (y) (mentions-name-p y name)) x)))
-          (t nil)))
 
   (defun x86-cf-p (x) (and (symbolp x) (string= (symbol-name x) "CF")))
   (defun x86-of-p (x) (and (symbolp x) (string= (symbol-name x) "OF")))
@@ -553,27 +535,29 @@
     (or *x86-search-tiles* (setq *x86-search-tiles* (remove-if #'x86-out-placed-p (x86-out-tiles)))))
 
   (defvar *x86-all-tiles* nil
-    "(tiles search all by-op): X86-ALL-TILES' list and its tiles by operation, the first of each, kept
+    "(tiles search all . by-op): X86-ALL-TILES' list and its tiles by operation, the first of each, kept
      while X86-TILES and X86-SEARCH-TILES are TILES and SEARCH")
 
   (defun x86-all-tiles-memo ()
     (let ((a (x86-tiles)) (s (x86-search-tiles)) (m *x86-all-tiles*))
       (if (and m (eq (first m) a) (eq (second m) s))
           m
-          (let* ((all (append a s)) (by-op (make-hash-table :test 'equal)))
-            (dolist (tl (reverse all)) (setf (gethash (getf tl :op) by-op) tl))
-            (setq *x86-all-tiles* (list a s all by-op))))))
+          (setq *x86-all-tiles* (list* a s (tiles-by-op (append a s)))))))
 
   (defun x86-all-tiles ()
     "every tile: X86-TILES and X86-SEARCH-TILES, as one list while those are the same: the indices of
      TILES-FOR, EG-TILES-FOR and SYNTH-OP-TILE are kept for the list they last saw"
     (third (x86-all-tiles-memo)))
 
+  (defun x86-div-tile-of (op)
+    (and (consp op) (eq (car op) :div)
+         (find op (x86-div-tiles) :key (lambda (tl) (getf tl :op)) :test #'equal)))
+
   (defun x86-tile-of-op (op)
     "the first tile of X86-ALL-TILES whose operation is OP (EQUAL), else the division tile (X86-DIV-TILES),
      nil when none"
-    (or (values (gethash op (fourth (x86-all-tiles-memo))))
-        (and (consp op) (eq (car op) :div) (find op (x86-div-tiles) :key (lambda (tl) (getf tl :op)) :test #'equal))))
+    (or (values (gethash op (cdddr (x86-all-tiles-memo))))
+        (x86-div-tile-of op)))
 
   (defun x86-operand-value (kind x)
     "operand X as an x86 form sees it, for an operand of KIND (PLAN-EXPR's
@@ -599,34 +583,19 @@
   (defvar *x86-tiles-by-op* nil
     "(tiles . table): the tiles of the list X86-TILES last gave X86-TILE-OF, by operation")
 
-  (defun x86-tiles-by-op (tiles memo)
-    "MEMO when it is the table of TILES, else TILES's table: (TILES . an EQUAL table of each operation's
-     first tile), the tile a search of TILES finds"
-    (if (and memo (eq (car memo) tiles))
-        memo
-        (let ((by-op (make-hash-table :test 'equal)))
-          (dolist (tl (reverse tiles)) (setf (gethash (getf tl :op) by-op) tl))
-          (cons tiles by-op))))
-
   (defun x86-tile-of (op)
     "the tile named OP (a form name, (:mem name), (:cc producer consumer)): the first of
      *X86-PLAN-TILES*, X86-SCALAR-TILES, then X86-TILES whose operation is OP (EQUAL), from a
      table per list (the search and the emitters ask it at every node)"
     (or (cdr (assoc op *x86-plan-tiles* :test #'equal))
         (values (gethash op (cdr (setq *x86-scalar-tiles-by-op*
-                                       (x86-tiles-by-op (x86-scalar-tiles) *x86-scalar-tiles-by-op*)))))
-        (values (gethash op (cdr (setq *x86-tiles-by-op* (x86-tiles-by-op (x86-tiles) *x86-tiles-by-op*)))))
-        (and (consp op) (eq (car op) :div) (find op (x86-div-tiles) :key (lambda (tl) (getf tl :op)) :test #'equal))))
-
-  (defun x86-plan-ops (plan)
-    "the tile names a plan uses"
-    (cond ((or (null plan) (member (car plan) '(:leaf :call))) nil)
-          ((eq (car plan) :static) (append (x86-plan-ops (third plan)) (x86-plan-ops (fourth plan))))
-          (t (cons (second plan) (mapcan #'x86-plan-ops (cddddr plan))))))
+                                       (tiles-by-op (x86-scalar-tiles) *x86-scalar-tiles-by-op*)))))
+        (values (gethash op (cdr (setq *x86-tiles-by-op* (tiles-by-op (x86-tiles) *x86-tiles-by-op*)))))
+        (x86-div-tile-of op)))
 
   (defun x86-plan-tiles (plans)
     "((op . tile) ...) for every tile PLANS use"
-    (let ((ops (remove-duplicates (mapcan #'x86-plan-ops plans) :test #'equal)))
+    (let ((ops (remove-duplicates (mapcan #'plan-ops plans) :test #'equal)))
       (mapcar (lambda (op) (cons op (x86-tile-of op))) ops)))
 
   (defun x86-leaf-p (expr kind leaves)

@@ -962,12 +962,6 @@
                                   :m2b (x86-pick-special m2b))))))
       (cdr *x86-vec-special-cache*)))
 
-  (defun x86-flatten-logior (expr)
-    "all non-LOGIOR operands of a nested LOGIOR tree"
-    (if (and (consp expr) (eq (car expr) 'logior))
-        (mapcan #'x86-flatten-logior (cdr expr))
-        (list expr)))
-
   (defun x86-bitgather-byte-src (x pos)
     "if X reads LE byte POS (0..15) of a 128-bit value SRC, -> SRC"
     (let ((u (if (and (consp x) (eq (car x) 'wrap) (eql (second x) 8)) (third x) x)))
@@ -1006,7 +1000,7 @@
                        (third expr)
                        expr)))
         (when (and (consp inner) (eq (car inner) 'logior))
-          (let ((terms (x86-flatten-logior inner)))
+          (let ((terms (flatten-args 'logior (cdr inner))))
             (when (= (length terms) 16)
               (let ((src nil) (bit nil) (seen 0) (ok t))
                 (dolist (tm terms)
