@@ -84,7 +84,7 @@ refuse("no image" "no IMAGE given (kit [options] IMAGE)" --alpha)
 refuse("no argument" "no IMAGE given (kit [options] IMAGE)")
 refuse("the machine's own refusal" "--check compares what --alpha makes, and --alpha is not given" --check 3 image)
 refuse("frames to dump and no presenter"
-    "--dump-frames (KIT_PRESENT_DUMP) writes the frames the presenter shows, and --no-gpu opens none: no frame would be written"
+    "--dump-frames writes the frames the presenter shows, and --no-gpu opens none: no frame would be written"
     --no-gpu --dump-frames ${OUT}/frames image)
 refuse("a word not among its words" "--shape takes round or square (default round), and was given 'oval'"
     --shape oval image)
@@ -110,7 +110,7 @@ refuse("--net lan in a build without the host's network"
 refuse("--explore in a build without it"
     "this kit was built without --explore (-DXSPE_WITH_EXPLORE=ON puts it in a build)" --explore prog.s)
 refuse("a control log and no control mode"
-    "--control-log (KIT_CONTROL_LOG) logs the control mode's pad commands, and --control is not given: nothing would be logged"
+    "--control-log logs the control mode's pad commands, and --control is not given: nothing would be logged"
     --no-gpu --control-log ${OUT}/control.log image)
 
 # the values at a range's ends, and of a list, are taken

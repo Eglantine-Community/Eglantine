@@ -22,13 +22,13 @@
 # - vita_gxm_write_back: the same; each scene's colour surface is written back to guest memory at the scene's end,
 #   as the console's GPU stores its tiles: the fourth scene's, read with --peek on its row 300 from x 448, holds 32
 #   pixels of the triangle (where it is nearer) and then 32 of the quad, the depth test's result in memory.
-# - vita_gxm_split: the same with the upload buffer in eight allocations (KIT_VK_UPLOAD_CHUNK=32).
-# - vita_gxm_depth0: the same with the depth transform in the vertex program (form 0): KIT_VK_OFF turns
+# - vita_gxm_split: the same with the upload buffer in eight allocations (--vk-upload-chunk 32).
+# - vita_gxm_depth0: the same with the depth transform in the vertex program (form 0): --vk-off turns
 #   VK_EXT_depth_clip_control off, which form 1 needs (vita_gxm takes the cheapest form the device takes, form 1
 #   where it has the extension). The fourth scene's depth test shows that both forms give the same depths.
-# - vita_gxm_no_local_read: the same with the pixel's colour not read in place (KIT_VK_OFF=VK_KHR_dynamic_rendering_
+# - vita_gxm_no_local_read: the same with the pixel's colour not read in place (--vk-off VK_KHR_dynamic_rendering_
 #   local_read): the third program is refused (why 33) and the third frame is the first.
-# - vita_gxm_no_push: the same with VK_KHR_push_descriptor off (KIT_VK_OFF): the planner takes the other plan of
+# - vita_gxm_no_push: the same with VK_KHR_push_descriptor off (--vk-off): the planner takes the other plan of
 #   the gfx DESCRIPTOR op (src/isa/vk/sampler.lisp: a set of the frame's pool, written and bound), the texture and
 #   the colour read in place included: the same frames.
 # - gamerun_vita_game (a game run, not a test: docs/tests.md): a game the user has (XSPE_TEST_VITA_GAME: its
@@ -125,26 +125,26 @@ if(XSPE_LLVM_MC AND XSPE_LD_LLD)
         SKIP_REGULAR_EXPRESSION "run: no presenter"
         PASS_REGULAR_EXPRESSION "written back 4 \\(not: 0\\).*peek 90719B00 FF4080FF\n${vt_wb_tri}${vt_wb_quad}")
     add_test(NAME vita_gxm_no_local_read COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --deterministic --insns 50M
-        --frame-hashes ${vt_out}/app/TEST00003)
+        --frame-hashes --vk-off VK_KHR_dynamic_rendering_local_read ${vt_out}/app/TEST00003)
     set_tests_properties(vita_gxm_no_local_read PROPERTIES FIXTURES_REQUIRED vita_fix RUN_SERIAL TRUE
-        ENVIRONMENT "KIT_VK_OFF=VK_KHR_dynamic_rendering_local_read" SKIP_REGULAR_EXPRESSION "run: no presenter"
+        SKIP_REGULAR_EXPRESSION "run: no presenter"
         PASS_REGULAR_EXPRESSION "is not translated \\(33: it reads its pixel's colour, which.*frame 2 shown 1 hash CBA23C303AFD73C5\nframe 3 shown 2 hash 5DAB4A8023561CC5\nframe 4 shown 3 hash CBA23C303AFD73C5\nframe 5 shown 4 hash 113A8FC35AD72AC5\n")
     add_test(NAME vita_gxm_depth0 COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --deterministic --insns 50M
-        --frame-hashes ${vt_out}/app/TEST00003)
+        --frame-hashes --vk-off VK_EXT_depth_clip_control ${vt_out}/app/TEST00003)
     set_tests_properties(vita_gxm_depth0 PROPERTIES FIXTURES_REQUIRED vita_fix RUN_SERIAL TRUE
-        ENVIRONMENT "KIT_VK_OFF=VK_EXT_depth_clip_control" SKIP_REGULAR_EXPRESSION "run: no presenter"
+        SKIP_REGULAR_EXPRESSION "run: no presenter"
         PASS_REGULAR_EXPRESSION "the depth transform in the vertex program \\(form 0.*frame 2 shown 1 hash CBA23C303AFD73C5\nframe 3 shown 2 hash 5DAB4A8023561CC5\nframe 4 shown 3 hash 14DD7CA721AE67C5\nframe 5 shown 4 hash 113A8FC35AD72AC5\n")
     add_test(NAME vita_gxm_no_push COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --deterministic --insns 50M
-        --frame-hashes ${vt_out}/app/TEST00003)
+        --frame-hashes --vk-off VK_KHR_push_descriptor ${vt_out}/app/TEST00003)
     set_tests_properties(vita_gxm_no_push PROPERTIES FIXTURES_REQUIRED vita_fix RUN_SERIAL TRUE
-        ENVIRONMENT "KIT_VK_OFF=VK_KHR_push_descriptor" SKIP_REGULAR_EXPRESSION "run: no presenter"
-        PASS_REGULAR_EXPRESSION "VK_KHR_push_descriptor off \\(KIT_VK_OFF\\).*frame 2 shown 1 hash CBA23C303AFD73C5\nframe 3 shown 2 hash 5DAB4A8023561CC5\nframe 4 shown 3 hash 14DD7CA721AE67C5\nframe 5 shown 4 hash 113A8FC35AD72AC5\n.*the program exited \\(0000006D\\)")
-    # vita_gxm_split: the same with the upload buffer in eight allocations (KIT_VK_UPLOAD_CHUNK=32,
+        SKIP_REGULAR_EXPRESSION "run: no presenter"
+        PASS_REGULAR_EXPRESSION "VK_KHR_push_descriptor off \\(--vk-off\\).*frame 2 shown 1 hash CBA23C303AFD73C5\nframe 3 shown 2 hash 5DAB4A8023561CC5\nframe 4 shown 3 hash 14DD7CA721AE67C5\nframe 5 shown 4 hash 113A8FC35AD72AC5\n.*the program exited \\(0000006D\\)")
+    # vita_gxm_split: the same with the upload buffer in eight allocations (--vk-upload-chunk 32,
     # tools/ctil/resolute/vulkan/present.c's make_upload): the same frames
     add_test(NAME vita_gxm_split COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --deterministic --insns 50M
-        --frame-hashes ${vt_out}/app/TEST00003)
+        --frame-hashes --vk-upload-chunk 32 ${vt_out}/app/TEST00003)
     set_tests_properties(vita_gxm_split PROPERTIES FIXTURES_REQUIRED vita_fix RUN_SERIAL TRUE
-        ENVIRONMENT "KIT_VK_UPLOAD_CHUNK=32" SKIP_REGULAR_EXPRESSION "run: no presenter"
+        SKIP_REGULAR_EXPRESSION "run: no presenter"
         PASS_REGULAR_EXPRESSION "the upload buffer is 8 allocations of 32 MB.*frame 2 shown 1 hash CBA23C303AFD73C5\nframe 3 shown 2 hash 5DAB4A8023561CC5\nframe 4 shown 3 hash 14DD7CA721AE67C5\nframe 5 shown 4 hash 113A8FC35AD72AC5\n.*the program exited \\(0000006D\\)")
     # vita_sys: sys.s calls the HLE's functions from a table and prints each result (tests/sys/vita/sys.txt holds
     # the lines, in order; sys.pad the pad script, tropconf.sfm its trophy set; its memory card emptied by

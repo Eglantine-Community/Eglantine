@@ -7,7 +7,7 @@
 ;;;;     present-pick-formats picks native VK_FORMAT_ETC2_* / VK_FORMAT_EAC_*, uploads raw compressed blocks,
 ;;;;     creates UNORM + sRGB VkImageViews cleanly, and the device's own decode, read back through a nearest
 ;;;;     blit onto the decode path's format, is core's texel by texel (the first unlike one said).
-;;;;   - When the run's device lacks textureCompressionETC2 (e.g. RTX 4090 desktop, RADV, lavapipe) or KIT_VK_OFF
+;;;;   - When the run's device lacks textureCompressionETC2 (e.g. RTX 4090 desktop, RADV, lavapipe) or --vk-off
 ;;;;     turns textureCompressionETC2 off (present_etc2_dynoff), present-pick-formats leaves vk-format-of = 0 and
 ;;;;     falls back to GPU texdec decode into VK_FORMAT_R8G8B8A8_UNORM / R32_SFLOAT / R32G32_SFLOAT.
 
@@ -221,7 +221,7 @@
                    (when (= (etc2p-compare label "native" kind out-bpp) 0) (setq ok 0))))))
           (unless (= out 0) (host-vkp-image-free out))
           (unless (= img 0) (host-vkp-image-free img)))
-        ;; Decode fallback path (device lacks textureCompressionETC2 or KIT_VK_OFF turned it off)
+        ;; Decode fallback path (device lacks textureCompressionETC2 or --vk-off turned it off)
         (let* ((dflt (etc2p-dec-float code))
                (src-bytes (* bwords 4))
                (out-bytes (* 16 out-bpp))

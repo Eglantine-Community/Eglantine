@@ -161,7 +161,7 @@ build's table did not price the copied path better (`HOSTISA_VULKAN_PATH`, docs/
 it does, and the frames are copied, said once; a device with no measured paths keeps this path, said once), the frame
 acquires each window's image with a timeout of 0, blits into it in the frame's command buffer, and presents all the
 windows with one vkQueuePresentKHR on the frame's thread. A window with no free image skips that frame (counted).
-`KIT_PRESENT_TIMING=1` prints, at the end, the time from the frame's end to the present's return, average and
+`--present-timing 1` prints, at the end, the time from the frame's end to the present's return, average and
 most, and the path ("direct" or "copied"). [VK-WSI]
 
 **Display memory in place.** A machine names the guest memory that holds its display buffers with

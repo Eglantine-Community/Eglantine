@@ -38,7 +38,7 @@
  *
  * What the device takes (host_vk_on, the description's VK-ON): the
  * extensions it was made with, and every other key (a command, a feature,
- * a form) but those the driver table (bans.h) or KIT_VK_OFF turns off.
+ * a form) but those the driver table (bans.h) or --vk-off turns off.
  * The planner of the description chooses among the plans that remain.
  *
  * The upload buffer: UPLOAD_SIZE bytes of offsets, one allocation where the
@@ -57,11 +57,11 @@
  * writes it then (write-combined: reads would be uncached), and
  * host_vkp_upload_to_guest refuses. Which one is said at open when asked.
  *
- * Environment: KIT_VK_DEVICE=<n> (CTIL_ENV) picks a physical device (default: the
- * build's device by identity, gpupick.h; with none, the first discrete GPU); KIT_VK_UPLOAD_CHUNK=<MB> splits the upload buffer into chunks of
- * at most that size (a test of the split); KIT_VK_UPLOAD_HOST=1 keeps it in host memory when
- * device memory was asked for (a test of the fallback); KIT_VK_OFF=<key>,... turns keys off as the
- * driver table does (a test of the other plans); KIT_PRESENT_DUMP=<dir> writes every
+ * Settings (the options, setting.h): --vk-device <n> picks a physical device (default: the
+ * build's device by identity, gpupick.h; with none, the first discrete GPU); --vk-upload-chunk <MB> splits the upload buffer into chunks of
+ * at most that size (a test of the split); --vk-upload-host 1 keeps it in host memory when
+ * device memory was asked for (a test of the fallback); --vk-off <key>,... turns keys off as the
+ * driver table does (a test of the other plans); --dump-frames <dir> writes every
  * headless frame as <dir>/frame-NNNNN.ppm.
  */
 #include <stdint.h>
@@ -74,6 +74,7 @@
 #include <vulkan/vulkan.h>
 
 #include "vulkan.h"
+#include "../common/setting.h" /* the settings the run was given: CTIL_N(setting)("VK_OFF") */
 #include "pipeline_record.h"
 #include "bans.h"
 #include "handover.h"       /* the frame handed to the thread that shows it in the window */
@@ -233,7 +234,7 @@ static struct {
 	VkCommandPool show_pool;
 	VkCommandBuffer show_cb;
 	VkFence show_fence;
-	/* KIT_PRESENT_TIMING: the frame's end to its present's return, microseconds (the frames presented, their
+	/* --present-timing: the frame's end to its present's return, microseconds (the frames presented, their
 	   sum, the most), and the frames a direct window skipped (no image free) */
 	int timing;
 	uint64_t t_end, t_n, t_sum, t_max, skipped;
@@ -242,7 +243,7 @@ static struct {
 	   at the deadline wait's wakes); PENDING, SHOW holds a frame not shown yet; ACQ_PENDING, an image acquired
 	   whose fence is not signalled yet (ACQ_INDEX) */
 	int sched, pending, acq_pending, show_cb_busy;
-	uint64_t present_ns, presents;    /* show_try's time and count (KIT_FRAME_STATS) */
+	uint64_t present_ns, presents;    /* show_try's time and count (--frame-stats) */
 	uint32_t acq_index;
 	/* VK_KHR_present_wait: each present's id (PID), and the stamp thread that waits for each and reads the clock:
 	   (seq, ns) pairs in STAMPS, drained into the frame's grid at the machine's wakes */
@@ -484,20 +485,20 @@ static int make_upload(void)
 			chunk >>= 1;
 		why = "the driver's maximum storage buffer range";
 	}
-	/* KIT_VK_UPLOAD_CHUNK=<MB>: chunks of at most that many megabytes (a power of two; for tests) */
+	/* --vk-upload-chunk MB: chunks of at most that many megabytes (a power of two; for tests) */
 	{
-		const char *given = getenv(CTIL_ENV("VK_UPLOAD_CHUNK"));
+		const char *given = CTIL_N(setting)("VK_UPLOAD_CHUNK");
 		if (given) {
 			char *end;
 			unsigned long mb = strtoul(given, &end, 10);
 			if (end == given || *end || mb == 0)
-				fprintf(stderr, "present: KIT_VK_UPLOAD_CHUNK=%s is not a number of megabytes from 1: the "
-					"chunks stay %llu MB\n", given, (unsigned long long)(chunk >> 20));
+				fprintf(stderr, "present: %s %s is not a number of megabytes from 1: the chunks stay %llu MB\n",
+					CTIL_N(setting_said)("VK_UPLOAD_CHUNK"), given, (unsigned long long)(chunk >> 20));
 			else {
 				while (chunk > UPLOAD_SIZE / UPLOAD_CHUNKS && (chunk >> 20) > mb)
 					chunk >>= 1;
 				if (chunk < UPLOAD_SIZE)
-					why = "KIT_VK_UPLOAD_CHUNK";
+					why = CTIL_N(setting_said)("VK_UPLOAD_CHUNK");
 			}
 		}
 	}
@@ -506,8 +507,8 @@ static int make_upload(void)
 	bi.size = chunk;
 	bi.usage = usage;
 	vkGetPhysicalDeviceMemoryProperties(P.pd, &mp);
-	const char *up_host_env = getenv(CTIL_ENV("VK_UPLOAD_HOST"));
-	int up_host_off = up_host_env && strcmp(up_host_env, "0") != 0;
+	const char *up_host = CTIL_N(setting)("VK_UPLOAD_HOST");
+	int up_host_off = up_host && strcmp(up_host, "0") != 0;
 	/* device memory the host writes (mode 16): a DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT type on a heap of
 	   16 x UPLOAD_SIZE or more, so the buffer is at most a sixteenth of it (a 256 MB BAR without resizable BAR
 	   is not taken) */
@@ -517,7 +518,7 @@ static int make_upload(void)
 		host_t = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 		t = memory_type(req.memoryTypeBits, bar);
 		if (up_host_off)
-			local_why = CTIL_ENV("VK_UPLOAD_HOST");
+			local_why = CTIL_N(setting_said)("VK_UPLOAD_HOST");
 		else if (t < 0)
 			local_why = "no DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT memory type";
 		else if (mp.memoryHeaps[mp.memoryTypes[t].heapIndex].size < 16ull * UPLOAD_SIZE)
@@ -906,7 +907,7 @@ static int has_extension(VkExtensionProperties *ext, uint32_t n, const char *nam
 	return 0;
 }
 
-/* the device the run opens (gpupick.h): KIT_VK_DEVICE, else the build's device by identity (<build>/gen/vkgpu.h),
+/* the device the run opens (gpupick.h): --vk-device, else the build's device by identity (<build>/gen/vkgpu.h),
    else the first discrete GPU; said on stderr ("present: Vulkan device ...") */
 static int pick_device(void)
 {
@@ -915,9 +916,9 @@ static int pick_device(void)
 	VkGpuWant want;
 	uint32_t n = 16, i;
 	int has_want = vkgpu_build_want(&want), why, env_bad, pick;
-	const char *env = getenv(CTIL_ENV("VK_DEVICE"));
+	const char *env = CTIL_N(setting)("VK_DEVICE");
 	VkPhysicalDeviceProperties pp;
-	static const char *const said[] = {"", "chosen by " CTIL_ENV("VK_DEVICE"), "the build's device",
+	static const char *const said[] = {"", "chosen by --vk-device", "the build's device",
 		"the first discrete GPU: a build with no device", "device 0: no discrete GPU, a build with no device"};
 	if (vkEnumeratePhysicalDevices(P.inst, &n, pds) < 0 || n == 0)
 		return -1;
@@ -925,11 +926,11 @@ static int pick_device(void)
 		vkgpu_id_of(pds[i], &ids[i]);
 	pick = vkgpu_choose(ids, n, env, has_want ? &want : NULL, &why, &env_bad);
 	if (env_bad)
-		fprintf(stderr, "present: " CTIL_ENV("VK_DEVICE") "=%s is not a device of this system (0 to %u): not used\n",
-			env, (unsigned)(n - 1));
+		fprintf(stderr, "present: %s %s is not a device of this system (0 to %u): not used\n",
+			CTIL_N(setting_said)("VK_DEVICE"), env, (unsigned)(n - 1));
 	if (pick < 0) {
 		fprintf(stderr, "present: this build is for the Vulkan device %s (vendor %#x, device %#x, driver %u), "
-			"which is none of this system's %u; " CTIL_ENV("VK_DEVICE") "=<n> opens another, with facts that "
+			"which is none of this system's %u; --vk-device <n> opens another, with facts that "
 			"are not its own (docs/run.md, \"The GPU a run opens\")\n", want.name, (unsigned)want.vendor,
 			(unsigned)want.device, (unsigned)want.driver, (unsigned)n);
 		return -1;
@@ -985,13 +986,13 @@ static const char *ban_system(void)
 #endif
 }
 
-/* the driver table's lines that hold for the device, each said; KIT_VK_OFF's keys */
+/* the driver table's lines that hold for the device, each said; --vk-off's keys */
 static void vk_bans_apply(void)
 {
 	VkPhysicalDeviceDriverProperties dp;
 	VkPhysicalDeviceProperties2 pp;
 	struct vk_ban_device d;
-	const char *env = getenv(CTIL_ENV("VK_OFF"));
+	const char *env = CTIL_N(setting)("VK_OFF");
 	unsigned i, k;
 	memset(&dp, 0, sizeof dp);
 	dp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
@@ -1070,7 +1071,7 @@ static void vk_bans_apply(void)
 			env++;
 		if (n) {
 			turn_off(key);
-			fprintf(stderr, "present: %s off (KIT_VK_OFF)\n", key);
+			fprintf(stderr, "present: %s off (%s)\n", key, CTIL_N(setting_said)("VK_OFF"));
 		}
 	}
 }
@@ -1712,7 +1713,7 @@ static int make_program_set(void)
 uint32_t CTIL_N(host_vkp_shade_debug)(void)
 {
 	static int said;
-	const char *v = getenv(CTIL_ENV("SHADE_DEBUG"));
+	const char *v = CTIL_N(setting)("SHADE_DEBUG");
 	char *end;
 	unsigned long n;
 	if (!v || !*v)
@@ -1720,7 +1721,8 @@ uint32_t CTIL_N(host_vkp_shade_debug)(void)
 	n = strtoul(v, &end, 10);
 	if (*end || n > 0xFFFFFFFFul) {
 		if (!said)
-			fprintf(stderr, "present: " CTIL_ENV("SHADE_DEBUG") "=%s is not a number: the debug view is 0, none\n", v);
+			fprintf(stderr, "present: %s %s is not a number: the debug view is 0, none\n",
+				CTIL_N(setting_said)("SHADE_DEBUG"), v);
 		said = 1;
 		return 0;
 	}
@@ -1824,9 +1826,9 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 			exts[next++] = se[i];
 		P.window = 1;
 		{
-			const char *dump = getenv(CTIL_ENV("PRESENT_DUMP"));
+			const char *dump = CTIL_N(setting)("PRESENT_DUMP");
 			if (dump)
-				fprintf(stderr, "present: --dump-frames (" CTIL_ENV("PRESENT_DUMP") "=%s) writes the frames of a headless "
+				fprintf(stderr, "present: --dump-frames %s writes the frames of a headless "
 					"run, and this one shows them in a window: none is written (give --headless)\n", dump);
 		}
 	}
@@ -1863,7 +1865,7 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 				return -2;
 	}
 #endif
-	CTIL_N(vk_record_start)(getenv(CTIL_ENV("VK_PIPELINE_RECORDS")));
+	CTIL_N(vk_record_start)(CTIL_N(setting)("VK_PIPELINE_RECORDS"));
 	if (make_device())
 		return -1;
 	memset(&pi, 0, sizeof pi);
@@ -1919,9 +1921,9 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 		return -1;
 #ifdef PRESENT_WINDOW
 	if (P.window) {
-		const char *mode = getenv(CTIL_ENV("PRESENT_MODE"));
-		P.timing = getenv(CTIL_ENV("PRESENT_TIMING")) != NULL;
-		/* KIT_PRESENT_MODE=fifo|mailbox|immediate: the present mode wanted at the start, as host-win-want's (the
+		const char *mode = CTIL_N(setting)("PRESENT_MODE");
+		P.timing = CTIL_N(setting)("PRESENT_TIMING") != NULL;
+		/* --present-mode fifo|mailbox|immediate: the present mode wanted at the start, as host-win-want's (the
 		   description may want another later) */
 		if (mode) {
 			uint32_t m = !strcmp(mode, "mailbox") ? CTIL_WIN_MAILBOX : !strcmp(mode, "immediate") ? CTIL_WIN_IMMEDIATE
@@ -1949,13 +1951,13 @@ int32_t CTIL_N(host_vkp_open)(uint32_t width, uint32_t height, uint32_t mode)
 			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 		one_shot_end(cb);
 		P.out.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		P.frame_dump = getenv(CTIL_ENV("PRESENT_DUMP")) != NULL ? 1u : 0u;
+		P.frame_dump = CTIL_N(setting)("PRESENT_DUMP") != NULL ? 1u : 0u;
 	}
 	P.open = 1;
 	CTIL_N(vk_retire_sampler_fn) = retire_or_destroy_sampler;
 	CTIL_N(vk_retire_image_view_fn) = retire_or_destroy_image_view;
 	{
-		const char *wb = getenv(CTIL_ENV("VK_SYNC_WRITEBACK"));
+		const char *wb = CTIL_N(setting)("VK_SYNC_WRITEBACK");
 		P.sync_wb = (wb && strcmp(wb, "0") != 0) ? 1u : 0u;
 	}
 	return 0;
@@ -2401,7 +2403,7 @@ uint32_t CTIL_N(host_vkp_format_features)(uint32_t format)
 		| ((f & VK_FORMAT_FEATURE_BLIT_DST_BIT) ? 128u : 0u);
 }
 
-/* 1 when KEY is off on this device (a driver table line, KIT_VK_OFF), else 0 */
+/* 1 when KEY is off on this device (a driver table line, --vk-off), else 0 */
 uint32_t CTIL_N(host_vkp_key_off)(const char *key)
 {
 	return key_off(key) ? 1u : 0u;
@@ -2762,7 +2764,7 @@ static void clear_black(VkCommandBuffer cb, VkImage dst)
 /* ---- the windows' presentation ---------------------------------------------------------------- */
 
 #ifdef PRESENT_WINDOW
-/* KIT_FRAME_STATS=2: each present call's CPU time, its median and 99th percentile at the exit (the lavapipe cost
+/* --frame-stats 2: each present call's CPU time, its median and 99th percentile at the exit (the lavapipe cost
    model's numbers, src/isa/spirv/cost/mesa/lavapipe.lisp) */
 enum { CS_ACQUIRE, CS_FENCE, CS_SUBMIT, CS_PRESENT, CS_N };
 static const char *const cs_name[CS_N] = { "vkAcquireNextImageKHR", "vkGetFenceStatus", "vkQueueSubmit",
@@ -2798,7 +2800,7 @@ static void cs_say(void)
 
 static void cs_open(void)
 {
-	const char *s = getenv(CTIL_ENV("FRAME_STATS"));
+	const char *s = CTIL_N(setting)("FRAME_STATS");
 	VkPhysicalDeviceProperties dp;
 	cs_on = s && *s == '2';
 	vkGetPhysicalDeviceProperties(P.pd, &dp);
@@ -2907,7 +2909,7 @@ static VkResult show_present(uint32_t index, VkResult said)
 	return w < 0 ? w : VK_SUCCESS;
 }
 
-/* KIT_PRESENT_TIMING: a present returned, the frame ended at T_END (host_real_usec) */
+/* --present-timing: a present returned, the frame ended at T_END (host_real_usec) */
 static void timing_note(uint64_t t_end)
 {
 	uint64_t d = CTIL_N(host_real_usec)() - t_end;
@@ -3023,7 +3025,7 @@ static void *show_thread(void *arg)
 			fail("vkQueueSubmit of the shown frame", r);
 			continue;
 		}
-		CTIL_N(frame_shown)();  /* the frame's statistics (KIT_FRAME_STATS): its present's return */
+		CTIL_N(frame_shown)();  /* the frame's statistics (--frame-stats): its present's return */
 		if (P.timing && t_end)
 			timing_note(t_end);
 		if (q < 0 && q != said_present && q != VK_ERROR_OUT_OF_DATE_KHR)
@@ -3427,7 +3429,7 @@ static VkResult frame_present_direct(VkCommandBuffer cb, struct target *src, uin
 
 static void dump_frame(void)
 {
-	const char *dir = getenv(CTIL_ENV("PRESENT_DUMP"));
+	const char *dir = CTIL_N(setting)("PRESENT_DUMP");
 	char path[1024];
 	if (!dir || P.window)
 		return;

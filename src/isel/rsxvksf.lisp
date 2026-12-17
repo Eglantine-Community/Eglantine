@@ -60,7 +60,7 @@
       (if (= entry 0) 0 (aref (tc-image *texcache*) (- entry 1))))))
 
 (defun present-write-back-sync-p ()
-  "1 when eager synchronous write-back is forced (*PRESENT-WRITE-BACK* >= 2 or KIT_VK_SYNC_WRITEBACK=1)"
+  "1 when eager synchronous write-back is forced (*PRESENT-WRITE-BACK* >= 2 or --vk-sync-writeback 1)"
   (if (or (>= *present-write-back* 2) (/= (host-vkp-sync-writeback) 0)) 1 0))
 
 (defun present-write-back-record (p rsx)

@@ -14,6 +14,7 @@
 #include <vulkan/vulkan.h>
 
 #include "vulkan.h"
+#include "setting.h"
 #include "pipeline_record.h"
 #include "pipeline_record_fs.h"
 
@@ -37,27 +38,18 @@ uint32_t CTIL_N(host_mem_read32)(uint32_t ea) { (void)ea; return 0; }
 	} \
 } while (0)
 
-static void set_env_var(const char *name, const char *val)
+/* the settings a kit's platform keeps (common/setting.h), as present.c reads them: the test's one, the folder of
+ * --vk-pipeline-records, NULL when the test gives none */
+static const char *g_records;
+
+const char *CTIL_N(setting)(const char *name)
 {
-#ifdef _WIN32
-	SetEnvironmentVariableA(name, val);
-	if (val) {
-		char *s = (char *)malloc(strlen(name) + strlen(val) + 2);
-		sprintf(s, "%s=%s", name, val);
-		_putenv(s);
-		free(s);
-	} else {
-		char *s = (char *)malloc(strlen(name) + 2);
-		sprintf(s, "%s=", name);
-		_putenv(s);
-		free(s);
-	}
-#else
-	if (val)
-		setenv(name, val, 1);
-	else
-		unsetenv(name);
-#endif
+	return !strcmp(name, "VK_PIPELINE_RECORDS") ? g_records : NULL;
+}
+
+const char *CTIL_N(setting_said)(const char *name)
+{
+	return name;
 }
 
 /* Valid SPIR-V 1.0 vertex shader (gl_Position = vec4(0, 0, 0, 1)). */
@@ -231,10 +223,10 @@ int main(int argc, char **argv)
 	CHECK(CTIL_N(vk_record_start)(too_long) == -1);
 	free(too_long);
 
-	/* 1. Off mode: unset env var produces zero files. */
+	/* 1. Off mode: no --vk-pipeline-records, no files. */
 	off_dir = rec_path_join(rec_dir, "off_check");
 	CHECK(off_dir != NULL);
-	set_env_var(CTIL_ENV("VK_PIPELINE_RECORDS"), NULL);
+	g_records = NULL;
 	r = CTIL_N(host_vkp_open)(64, 64, 2);
 	if (r < 0) {
 		printf("SKIP: no Vulkan device (open=%d)\n", (int)r);
@@ -248,8 +240,8 @@ int main(int argc, char **argv)
 	CHECK(!rec_is_dir(rec_dir));
 	CTIL_N(host_vkp_close)();
 
-	/* 2. On mode: KIT_VK_PIPELINE_RECORDS=rec_dir writes device.txt, spirv spv, and records pipelines. */
-	set_env_var(CTIL_ENV("VK_PIPELINE_RECORDS"), rec_dir);
+	/* 2. On mode: --vk-pipeline-records rec_dir writes device.txt, spirv spv, and records pipelines. */
+	g_records = rec_dir;
 	r = CTIL_N(host_vkp_open)(64, 64, 2);
 	CHECK(r == 0);
 	CHECK(has_file(rec_dir, "device.txt"));
@@ -420,7 +412,7 @@ int main(int argc, char **argv)
 	CTIL_N(host_vk_destroy_shader_module)(dev_u64, (uint64_t)(uintptr_t)vs, 0);
 	CTIL_N(host_vk_destroy_shader_module)(dev_u64, (uint64_t)(uintptr_t)fs, 0);
 	CTIL_N(host_vkp_close)();
-	set_env_var(CTIL_ENV("VK_PIPELINE_RECORDS"), NULL);
+	g_records = NULL;
 
 	printf("pipeline_records ok\n");
 	return 0;

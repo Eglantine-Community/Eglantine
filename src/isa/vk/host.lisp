@@ -189,6 +189,6 @@
 
 (defhost host-vk-on ((key (unsigned-byte 32))) (unsigned-byte 32)
   "1 when the device takes the key whose hash is KEY (VK-ON): an extension it was made with, or a command,
-   a feature or a form that no line of the driver table and no KIT_VK_OFF turns off. The reference takes
+   a feature or a form that no line of the driver table and no --vk-off turns off. The reference takes
    all but the keys of *VK-REFERENCE-OFF*"
   (if (member key *vk-reference-off*) 0 1))

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright 2026 the ScarletNX contributors
  *
- * When KIT_VK_PIPELINE_RECORDS=DIR is set, each graphics pipeline is written
+ * When --vk-pipeline-records DIR is set, each graphics pipeline is written
  * to DIR/<run>-<n>/pipeline.txt (its create info, layout, descriptor set
  * layouts, samplers, pipeline libraries, and shader module SPIR-V hashes)
  * before the driver creates it. On VK_SUCCESS the temporary folder is removed;
@@ -10,7 +10,7 @@
  * with device.txt and the referenced .spv blobs so vk_pipeline_replay can
  * recreate the pipeline standalone.
  *
- * When KIT_VK_PIPELINE_RECORDS is unset or empty, recording is off with a
+ * When --vk-pipeline-records is unset or empty, recording is off with a
  * single branch check and zero allocations.
  */
 #ifndef CTIL_VULKAN_PIPELINE_RECORD_H
@@ -21,7 +21,7 @@
 #include <vulkan/vulkan.h>
 
 #ifdef CTIL_N
-/* Before vkCreateDevice when KIT_VK_PIPELINE_RECORDS is set: creates DIR/spirv
+/* Before vkCreateDevice when --vk-pipeline-records is set: creates DIR/spirv
  * and enables recording. NULL or "" keeps recording off. Returns 0 on success
  * or -1 if DIR cannot be created. */
 int CTIL_N(vk_record_start)(const char *dir);

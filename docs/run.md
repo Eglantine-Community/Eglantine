@@ -144,7 +144,7 @@ Vulkan limits are build-time constants (`XSPE_VK_LIMITS=auto|device|spec|profile
 default `auto`: tries `device` via `vulkaninfo` and falls back cleanly to `spec`
 without ending the build, `<build>/gen/vklimits.{lisp,h}`). In a `device` build the binary opens
 the GPU the limits were taken from, by its identity ([The GPU a run
-opens](#the-gpu-a-run-opens)); `KIT_VK_DEVICE` still overrides it. Copy a
+opens](#the-gpu-a-run-opens)); `--vk-device` still overrides it. Copy a
 binary only to a system with the same CPU and GPU.
 
 ### The kit's compiler
@@ -252,10 +252,10 @@ The run must open that GPU, and the tests must see no other. What decides it:
   configure; the UUID alone does not decide, as a driver update changes it for
   some drivers). When no GPU of the system has that identity, the run refuses
   to open one: its facts are of a GPU the system does not have.
-* `KIT_VK_DEVICE=<n>` opens device `n` of the run's enumeration instead (a
+* `--vk-device <n>` opens device `n` of the run's enumeration instead (a
   value that is no device is said and not used).
 * A build with no device (`XSPE_VK_LIMITS=spec`, `profile` or `dynamic`, as a
-  `-DXSPE_GPU_MODEL=dynamic` build): `KIT_VK_DEVICE`, else the first discrete
+  `-DXSPE_GPU_MODEL=dynamic` build): `--vk-device`, else the first discrete
   GPU, else device 0. `XSPE_VK_ICD`, when given, still keeps the tests on its
   driver.
 
@@ -519,7 +519,7 @@ kit: --cpi takes 1 to 64, and was given 0; kit --help lists the options
 | a second `IMAGE` | `a second IMAGE, 'b.iso', after 'a.iso': one IMAGE is taken, and an option's value goes right after the option` |
 | no `IMAGE` | `no IMAGE given (kit [options] IMAGE)` |
 | no file that the build's mode needs | `--bios FILE is needed in this build's mode, lle: a BIOS image (512 KiB) instead of the HLE BIOS` ([The files a mode needs](#the-files-a-mode-needs)) |
-| an option that would do nothing | `--dump-frames (KIT_PRESENT_DUMP) writes the frames the presenter shows, and --no-gpu opens none: no frame would be written` |
+| an option that would do nothing | `--dump-frames writes the frames the presenter shows, and --no-gpu opens none: no frame would be written` |
 | options a machine does not take together | the machine's own line (its page) |
 | a shorthand the machine does not take | `--cdrom (QEMU's shorthand for a CD-ROM drive's disc) names nothing this machine has; it takes no shorthand` ([Shorthands](#shorthands)) |
 | `--explore` in a kit built without it | `this kit was built without --explore (-DXSPE_WITH_EXPLORE=ON puts it in a build)` |

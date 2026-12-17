@@ -4,8 +4,8 @@
 ;; The GS's transfer words are held as 64-bit words (src/isel/gsvk.lisp, GV-BUF) and copied into the upload
 ;; buffer by one HOST-VKP-PUT-SPAN64 a dispatch (XQ-DISPATCH), each word's low half first. The presenter is
 ;; opened as the PS2 opens it, its upload buffer never read back (mode 16): device memory the host writes where
-;; the device has resizable BAR. Run with that buffer in chunks of 32 MB (KIT_VK_UPLOAD_CHUNK), and again in host
-;; memory (KIT_VK_UPLOAD_HOST), with two frames in flight; both print the same:
+;; the device has resizable BAR. Run with that buffer in chunks of 32 MB (--vk-upload-chunk), and again in host
+;; memory (--vk-upload-host), with two frames in flight; both print the same:
 ;;   A. HOST-VKP-PUT-SPAN64 itself: random 64-bit words from an odd word of the span put at a page's upload
 ;;      room, uploaded (PRESENT-RASTER-UPLOAD) and read back: each the two 32-bit words it holds, low first;
 ;;      a span past its end puts nothing;

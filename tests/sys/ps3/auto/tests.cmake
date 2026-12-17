@@ -67,15 +67,16 @@ endif()
 if(TARGET ${XSPE_PREFIX} AND XSPE_MACHINE STREQUAL "ps3" AND XSPE_AUTOTESTS_GIVEN)
     # a Vulkan build on the ICD the tests name (tests/present/tests.cmake), its first device: never the desktop's
     set(auto_shot_env "")
-    string(TOUPPER ${XSPE_PREFIX} auto_prefix_env)
+    set(auto_shot_settings "")
     if(XSPE_GPU STREQUAL "vk" AND XSPE_TEST_VK_ICD)
-        set(auto_shot_env "VK_DRIVER_FILES=${XSPE_TEST_VK_ICD}" "${auto_prefix_env}_VK_DEVICE=0")
+        set(auto_shot_env "VK_DRIVER_FILES=${XSPE_TEST_VK_ICD}")
+        set(auto_shot_settings --vk-device 0)
     endif()
     foreach(t rsx_fp_static/rsx_fp_static_test1)
         get_filename_component(name ${t} NAME)
         add_test(NAME auto_shot_${name}
             COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}> -DELF=${XSPE_AUTOTESTS}/tests/rsx/${t}.ppu.elf
-                ${XSPE_CC_ARG} -DPPMDIFF_C=${PROJECT_SOURCE_DIR}/tests/present/ppmdiff.c "-DENV=${auto_shot_env}"
+                ${XSPE_CC_ARG} -DPPMDIFF_C=${PROJECT_SOURCE_DIR}/tests/present/ppmdiff.c "-DENV=${auto_shot_env}" "-DSETTINGS=${auto_shot_settings}"
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/auto/shot_${name} -P ${CMAKE_CURRENT_LIST_DIR}/shot.cmake)
         set_tests_properties(auto_shot_${name} PROPERTIES TIMEOUT 1200 LABELS auto RUN_SERIAL TRUE
             SKIP_REGULAR_EXPRESSION "SKIP: ")

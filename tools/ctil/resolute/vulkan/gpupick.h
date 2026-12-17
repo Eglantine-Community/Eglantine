@@ -6,12 +6,12 @@
  * opens that GPU wherever the loader enumerates it, so that another driver installed, or one left
  * out (VK_DRIVER_FILES), cannot move it to another GPU:
  *
- *   1. KIT_VK_DEVICE=<n> (CTIL_ENV("VK_DEVICE")) opens device n of the enumeration; a value that is no
+ *   1. --vk-device <n> (CTIL_ENV("VK_DEVICE")) opens device n of the enumeration; a value that is no
  *      device of the system is said and not used.
  *   2. Else, a build with a device (CTIL_VK_GPU_VENDOR): the GPUs with its vendorID, deviceID and
  *      driverID (0: any); among several, the one with its deviceUUID, else the one at its place at
  *      configure (CTIL_VK_GPU_INDEX), else the first. None: the run refuses to open a GPU (its facts
- *      are of a GPU this system does not have), and says KIT_VK_DEVICE.
+ *      are of a GPU this system does not have), and says --vk-device.
  *   3. Else (a build of spec, profile or dynamic limits): the first discrete GPU, else device 0.
  *
  * Plain C over the properties, with no Vulkan call: the presenter (present.c) and the GPU test runners
@@ -111,7 +111,7 @@ static inline int vkgpu_parse_uuid(const char *s, uint8_t u[16])
 enum { VKGPU_ENV = 1, VKGPU_BUILD, VKGPU_DISCRETE, VKGPU_FIRST, VKGPU_ABSENT };
 
 /* the device of HAVE[0..N) a run opens, or -1 (WHY VKGPU_ABSENT: the build's device is not there).
- * ENV: KIT_VK_DEVICE's value or NULL; *ENV_BAD set when it is given and no device. WANT: the build's
+ * ENV: --vk-device's value or NULL; *ENV_BAD set when it is given and no device. WANT: the build's
  * device or NULL. */
 static inline int vkgpu_choose(const VkGpuId *have, uint32_t n, const char *env, const VkGpuWant *want, int *why,
 			int *env_bad)

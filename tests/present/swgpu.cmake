@@ -65,7 +65,7 @@ xspe_cc_build(${OUT}/vk/vk${host_exe}
     LINK ${VKLIB} ${host_libs})
 # the loader sees the named ICD only, and its first device
 execute_process(COMMAND ${CMAKE_COMMAND} -E env VK_DRIVER_FILES=${VK_ICD} VK_ICD_FILENAMES=${VK_ICD}
-        ${prefix_env}_VK_DEVICE=0 ${OUT}/vk/vk${host_exe}
+        ${OUT}/vk/vk${host_exe} --vk-device 0
     WORKING_DIRECTORY ${OUT}/vk OUTPUT_VARIABLE vout ERROR_VARIABLE verr RESULT_VARIABLE rc)
 message("${vout}${verr}")
 if(vout MATCHES "SKIP: ")

@@ -178,10 +178,10 @@ formats its own device has, a native BC, ASTC, or ETC2/EAC format before the dec
 at run time. Every build whose table is the spec's or a profile's — `spec`, a profile, and `dynamic` — compiles both
 plans of each block-compressed guest format: the native one on an optional BC, ASTC LDR, or ETC2/EAC format, and the
 decode. When the presenter opens, `present-pick-formats` (`src/present/frame.lisp`) asks the device for each optional
-format it can use (sampled and a copy destination, and no driver table line or `KIT_VK_OFF` turning it or its feature
+format it can use (sampled and a copy destination, and no driver table line or `--vk-off` turning it or its feature
 off) and sets `*vk-format-on*`; `vk-format-of`, `vk-texture-channel` and the upload read it. The pick is said on
 stderr only when `*present-format-verbose*` is not 0 ("sampled natively", or "decoded on the GPU"). A format turned
-off is always said there (`present.c`: "off (KIT_VK_OFF)", or the driver table line), and the first texture of a guest
+off is always said there (`present.c`: "off (--vk-off)", or the driver table line), and the first texture of a guest
 format that takes the decode says on stdout that its blocks are decoded on the GPU. Checked on lavapipe and RADV with
 the present tests' pinned `spec` and `dynamic` limits and with `VP_KHR_roadmap_2022`'s: DXT1, DXT3 and DXT5 are
 sampled on `VK_FORMAT_BC1..3`, the same pixels as the decode.

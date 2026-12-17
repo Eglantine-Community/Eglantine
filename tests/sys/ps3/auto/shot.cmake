@@ -5,7 +5,9 @@
 # [VKSPEC] lets a device round either way). ppmdiff (tests/present/ppmdiff.c) compares; the PNG is read by
 # netpbm's pngtopnm: without it the test prints "SKIP: ". The log is OUT/log.txt, the frames OUT/shot.ppm and
 # OUT/expected.ppm, the pixels apart OUT/diff.ppm.
-# cmake -DKIT=<binary> -DELF=<program> -DOUT=<dir> -DCC=... -DPPMDIFF_C=<ppmdiff.c> [-DTOL=1] [-DENV="K=V;..."] -P shot.cmake
+# ENV, the environment the loader reads (VK_DRIVER_FILES=...); SETTINGS, the kit's settings' options (--vk-device 0).
+# cmake -DKIT=<binary> -DELF=<program> -DOUT=<dir> -DCC=... -DPPMDIFF_C=<ppmdiff.c> [-DTOL=1] [-DENV="K=V;..."]
+#       [-DSETTINGS="--option;value;..."] -P shot.cmake
 cmake_minimum_required(VERSION 3.28)
 if(NOT TOL)
     set(TOL 1)
@@ -23,7 +25,7 @@ if(NOT rc EQUAL 0)
     message(FATAL_ERROR "compiling ppmdiff failed: ${err}")
 endif()
 execute_process(COMMAND ${CMAKE_COMMAND} -E env ${ENV} ${KIT} --headless --deterministic --frames 3 --video-resolution 480
-        --shot ${ELF}
+        --shot ${SETTINGS} ${ELF}
     WORKING_DIRECTORY ${OUT} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 900)
 file(WRITE ${OUT}/log.txt "${out}${err}")
 if(NOT rc EQUAL 0 OR NOT EXISTS ${OUT}/kit-shot.ppm)

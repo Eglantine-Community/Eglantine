@@ -176,7 +176,7 @@
 ;;; The forms are ranked when the kit is built, by what their cost models price them (VITA-DEPTH-FORM-COSTS:
 ;;; the GPU model's units for the program's operations, the Vulkan command costs for what each form adds
 ;;; to a draw); the run takes the cheapest the device takes (VK-ON of what the form needs: the extensions
-;;; it was made with, less what the driver table or KIT_VK_OFF turns off).
+;;; it was made with, less what the driver table or --vk-off turns off).
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun vita-depth-form-costs ()

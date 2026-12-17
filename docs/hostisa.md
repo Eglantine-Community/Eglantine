@@ -692,7 +692,7 @@ for a run in MAILBOX or IMMEDIATE (FIFO is always copied):
 | path | calls | copies | its present on lavapipe | taken |
 |---|---|---|---|---|
 | `copied` | acquire (timeout 0, a fence), the fence, the copy's submit, present | 2 | 189 us (the call's median, --frame-stats 2) | yes, on lavapipe |
-| `direct` | acquire (timeout 0), the frame's submit, present; a frame with no free image not shown | 1 | 21 ms (KIT_PRESENT_TIMING's average, its most 46 ms: docs/todo/gpu.md) | no: its frame misses a vblank |
+| `direct` | acquire (timeout 0), the frame's submit, present; a frame with no free image not shown | 1 | 21 ms (--present-timing's average, its most 46 ms: docs/todo/gpu.md) | no: its frame misses a vblank |
 
 A path's prices are its device's own: each cost model of the paths' calls says the device it was measured
 on (`:vk-device (VENDOR DEVICE)` in its `defcostmodel` `:props`; lavapipe's is Mesa's `10005:0`), and the

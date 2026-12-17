@@ -853,7 +853,7 @@
   "the shared options that are given for nothing -> 0, or -1 after saying which"
   (cond ((and (= *opt-no-gpu* 1) (= (host-setting-given "PRESENT_DUMP") 1))
          (option-error
-           (host-write-string "--dump-frames (KIT_PRESENT_DUMP) writes the frames the presenter shows, and --no-gpu opens none: no frame would be written"))
+           (host-write-string "--dump-frames writes the frames the presenter shows, and --no-gpu opens none: no frame would be written"))
          -1)
         ((and (= *opt-fullscreen* 1) (or (= *opt-headless* 1) (= *opt-no-gpu* 1)))
          (option-error
@@ -877,7 +877,7 @@
          -1)
         ((and (= *opt-control* 0) (= (host-setting-given "CONTROL_LOG") 1))
          (option-error
-           (host-write-string "--control-log (KIT_CONTROL_LOG) logs the control mode's pad commands, and --control is not given: nothing would be logged"))
+           (host-write-string "--control-log logs the control mode's pad commands, and --control is not given: nothing would be logged"))
          -1)
         (t 0)))
 

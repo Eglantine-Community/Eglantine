@@ -55,7 +55,7 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: vk_replay RECORD\n"
 		"  makes again the graphics pipelines of the record in the folder RECORD "
-		"(KIT_VK_PIPELINE_RECORDS=DIR keeps each in DIR/<run>-<n>), on a device made as its device.txt says\n";
+		"(--vk-pipeline-records DIR keeps each in DIR/<run>-<n>), on a device made as its device.txt says\n";
 	VkResult made = VK_SUCCESS;
 	char why[1024];
 

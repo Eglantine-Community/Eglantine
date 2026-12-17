@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The GPU a run opens (tools/ctil/resolute/vulkan/gpupick.h) among stand-in devices: the build's device
- * by identity wherever the loader puts it, KIT_VK_DEVICE over it, a refusal when it is absent, and a build
+ * by identity wherever the loader puts it, --vk-device over it, a refusal when it is absent, and a build
  * with no device taking the first discrete GPU. Prints "ok ..." per check; exits 1 on a failure. */
 #include <stdio.h>
 #include "gpupick.h"
@@ -62,11 +62,11 @@ int main(void)
 	check("... said absent", why, VKGPU_ABSENT);
 	two[0] = intel;
 	two[1] = lvp;
-	check("KIT_VK_DEVICE=0 over the build's device", vkgpu_choose(two, 2, "0", &want, &why, &bad), 0);
+	check("--vk-device 0 over the build's device", vkgpu_choose(two, 2, "0", &want, &why, &bad), 0);
 	check("... said", why, VKGPU_ENV);
-	check("KIT_VK_DEVICE=7 (no such device): the build's device", vkgpu_choose(two, 2, "7", &want, &why, &bad), 1);
+	check("--vk-device 7 (no such device): the build's device", vkgpu_choose(two, 2, "7", &want, &why, &bad), 1);
 	check("... said not used", bad, 1);
-	check("KIT_VK_DEVICE=x: the build's device", vkgpu_choose(two, 2, "x", &want, &why, &bad), 1);
+	check("--vk-device x: the build's device", vkgpu_choose(two, 2, "x", &want, &why, &bad), 1);
 
 	/* two equal GPUs: the UUID tells them apart, else the configure's place */
 	want.name = "GT 1030";

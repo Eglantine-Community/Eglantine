@@ -12,7 +12,7 @@
  *   warn  the line is said in the log; nothing changes.
  *
  * Every line that holds for the device is said one time when the device is made (vk_bans_apply).
- * KIT_VK_OFF=<key>,<key>... turns keys off as an "off" line does (a test of the other plans).
+ * --vk-off <key>,<key>... turns keys off as an "off" line does (a test of the other plans).
  *
  * The lines are ScarletNX's (extension_bans.txt at 9ef32632d; docs/refs.md [SCARLETNX-BANS]): the ones
  * whose key the presenter or the translated programs use, with ScarletNX's line number. ScarletNX's
