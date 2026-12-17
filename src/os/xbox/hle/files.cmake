@@ -18,6 +18,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xmisc.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xsapi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xwinrt.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xapu.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xareas.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xapi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dispatch.lisp)

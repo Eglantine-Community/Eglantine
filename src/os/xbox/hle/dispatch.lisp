@@ -20,6 +20,7 @@
   (xmisc-reset)
   (xsapi-reset)
   (xwinrt-reset)
+  (apuhal-reset)
   nil)
 
 (defun hle-slice ()

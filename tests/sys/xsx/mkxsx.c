@@ -1260,11 +1260,55 @@ static int xwinrt(const char *dir)
     return save(dir, "xwinrt.exe");
 }
 
+/* apu.exe: AcpHal's APU heap */
+static int apu(const char *dir)
+{
+    struct imp imps[] = {
+        { "AcpHal.dll", "ApuCreateHeap", 0, 0 },
+        { "AcpHal.dll", "ApuAlloc", 0, 0 },
+        { "AcpHal.dll", "ApuFree", 0, 0 },
+        { "AcpHal.dll", "ApuHeapGetState", 0, 0 },
+        { "AcpHal.dll", "ApuMapApuAddress", 0, 0 },
+        { "AcpHal.dll", "ApuMapVirtualAddress", 0, 0 },
+        { "AcpHal.dll", "ApuIsVirtualAddressValid", 0, 0 },
+    };
+    enum { A_CREATE, A_ALLOC, A_FREE, A_STATE, A_MAPA, A_MAPV, A_VALID };
+    const uint32_t VA = 0x3100, PA = 0x3108, VB = 0x3110, PB = 0x3118, ST = 0x3200;
+    const uint32_t INVALID = 0x80070057, NOMEM = 0x8007000E;
+    headers();
+    imports(imps, 7);
+    relocs();
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    movi(RCX, 0x1000); movi(RDX, 0); call_slot(imps[A_CREATE].slot); want32(0, 1);
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 100); movi(R9, 0); put("\x48\x83\xEC\x30", 4);
+    put("\x48\xC7\x44\x24\x20\x00\x00\x00\x00", 9); call_slot(imps[A_ALLOC].slot); put("\x48\x83\xC4\x30", 4); want32(INVALID, 2);
+    lea(RCX, VA); lea(RDX, PA); movi(R8, 100); movi(R9, 0); put("\x48\x83\xEC\x30", 4);
+    put("\x48\xC7\x44\x24\x20\x00\x00\x00\x00", 9); call_slot(imps[A_ALLOC].slot); put("\x48\x83\xC4\x30", 4); want32(0, 3);
+    ld(RAX, PA); want32(0x10000000, 4);
+    lea(RCX, VB); lea(RDX, PB); movi(R8, 100); movi(R9, 256); put("\x48\x83\xEC\x30", 4);
+    put("\x48\xC7\x44\x24\x20\x00\x00\x00\x00", 9); call_slot(imps[A_ALLOC].slot); put("\x48\x83\xC4\x30", 4); want32(0, 5);
+    ld(RAX, PB); want32(0x10000100, 6);                                    /* the first aligned address after block one */
+    lea(RCX, VA); movi(RCX, 0); lea(RCX, ST); movi(RDX, 0); call_slot(imps[A_STATE].slot); want32(0, 7);
+    lea(RAX, ST); ldx32(16); want(2, 8);                                    /* two blocks */
+    lea(RAX, ST); ldx32(4); want(200, 9);
+    movi(RCX, 0x10000100); call_slot(imps[A_MAPA].slot); ld(RCX, VB); cmpr(RCX); unless(JZ, 10);
+    ld(RCX, VB); call_slot(imps[A_MAPV].slot); want32(0x10000100, 11);
+    ld(RCX, VB); movi(RDX, 100); call_slot(imps[A_VALID].slot); want32(1, 12);
+    ld(RCX, VB); movi(RDX, 101); call_slot(imps[A_VALID].slot); want32(0, 13);
+    ld(RCX, VA); call_slot(imps[A_FREE].slot); want32(0, 14);
+    ld(RCX, VA); call_slot(imps[A_FREE].slot); want32(INVALID, 15);
+    lea(RCX, VA); lea(RDX, PA); movi(R8, 0x2000); movi(R9, 0); put("\x48\x83\xEC\x30", 4);
+    put("\x48\xC7\x44\x24\x20\x00\x00\x00\x00", 9); call_slot(imps[A_ALLOC].slot); put("\x48\x83\xC4\x30", 4); want32(NOMEM, 16);
+    finish();
+    return save(dir, "apu.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]);
 }
