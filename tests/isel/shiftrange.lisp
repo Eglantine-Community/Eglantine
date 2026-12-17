@@ -88,3 +88,11 @@
 (shiftrange-check "uwidth of a difference with another divisor"
                   (uwidth '(- (wrap 32 (:reg 1)) (* (truncate (wrap 32 (:reg 1)) (wrap 32 (:reg 2))) (wrap 32 (:reg 3)))))
                   nil)
+;; nested wrap: uwidth is the minimum of the outer wrap and the inner value's uwidth (silent: golden output preserved)
+(unless (and (eql (uwidth '(wrap 64 (wrap 32 (:reg 1)))) 32)
+             (eql (uwidth '(wrap 64 (wrap 32 (:reg 1)))) (uwidth '(wrap 32 (:reg 1))))
+             (eql (uwidth '(wrap 16 (wrap 32 (:reg 1)))) 16)
+             (eql (uwidth '(wrap 64 (:reg 1))) 64)
+             (let ((*fexact-bindings* '((v (wrap 64 (let ((s (wrap 64 (:reg 1)))) (wrap 32 s))) . nil))))
+               (eql (fexact-int-width 'v) 32)))
+  (error "uwidth of nested wrap mismatch"))

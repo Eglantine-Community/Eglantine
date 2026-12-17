@@ -141,22 +141,22 @@
   (defvar *fexact-inline-room* 0 "the lists FEXACT-INLINE may still copy")
 
   (defun fexact-inline (x)
-    "-> X with each LET's variable in it replaced by the form it names (that
-     form's variables too, each under its own bindings), and t: the tree the
-     cover reads, for the readers of other files that know no names
-     (UWIDTH, CONST-RANGE; a field of a variable's name is another thing).
-     A LET inside X stays as it is. nil and nil when the tree would pass
-     4096 lists (a host's nested operands): its facts are then unknown"
-    (if (null *fexact-bindings*)
-        (values x t)
-        (let* ((*fexact-inline-room* 4096)
-               (r (catch 'fexact-inline (list (fexact-inline-1 x)))))
-          (if (consp r) (values (car r) t) (values nil nil)))))
+    "-> X with each LET/LET* variable replaced by the form it names (nil and nil past 4096 lists)"
+    (let* ((*fexact-inline-room* 4096)
+           (r (catch 'fexact-inline (list (fexact-inline-1 x)))))
+      (if (consp r) (values (car r) t) (values nil nil))))
 
   (defun fexact-inline-1 (x)
     (cond ((fexact-name-p x) (with-fexact-form (x) (fexact-inline-1 x)))
           ((atom x) x)
-          ((member (car x) '(quote let let* lambda)) x)
+          ((member (car x) '(quote lambda)) x)
+          ((and (member (car x) '(let let*)) (listp (second x)) (= (length x) 3))
+           (when (< (decf *fexact-inline-room*) 0) (throw 'fexact-inline nil))
+           (let ((outer *fexact-bindings*) (bs *fexact-bindings*))
+             (dolist (b (second x))
+               (when (consp b)
+                 (push (list* (first b) (second b) (if (eq (car x) 'let) outer bs)) bs)))
+             (let ((*fexact-bindings* bs)) (fexact-inline-1 (third x)))))
           (t (when (< (decf *fexact-inline-room*) 0) (throw 'fexact-inline nil))
              (mapcar #'fexact-inline-1 x))))
 

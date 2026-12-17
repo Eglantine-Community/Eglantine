@@ -661,7 +661,7 @@
           ((and (symbolp x) x (not (eq x t)) (not (keywordp x)) (constantp x) (integerp (symbol-value x)))
            (and (>= (symbol-value x) 0) (integer-length (symbol-value x))))
           ((atom x) nil)
-          ((and (member (car x) '(wrap)) (integerp (second x))) (second x))
+          ((and (eq (car x) 'wrap) (integerp (second x))) (let ((w (uwidth (third x)))) (if w (min (second x) w) (second x))))
           ((and (eq (car x) 'ldb) (consp (second x)) (integerp (second (second x)))) (second (second x)))
           ((member (car x) '(b2i bit-at carry-out borrow-out add-overflow sub-overflow even-parity)) 1)
           ;; a bit field is as wide as its width, or at most its source's width
