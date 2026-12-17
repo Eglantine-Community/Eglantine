@@ -32,6 +32,7 @@
 #include "win9x.h" /* Windows 98's forms of the NT 6 calls (a build for Windows 9x alone) */
 
 #include "ctilrt.h"
+#include "cpuidrt.h"   /* host_cpuid (src/lib/hosts.lisp) */
 #include "win32.h"
 #include "../dirent_cache.h"
 #ifdef CTIL_HAVE_SDL3
@@ -4310,6 +4311,21 @@ int32_t CTIL_N(host_arg)(uint32_t i, uint32_t ea, uint32_t max)
 	if (n > CTIL_N(mem_room)(ea))
 		n = (size_t)CTIL_N(mem_room)(ea);
 	CTIL_N(mem_copy_to)(ea, (const uint8_t *)CTIL_N(argv)[i + 1], (uint32_t)n);
+	return (int32_t)n;
+}
+
+/* the program's own name (argv[0]) at EA, at most MAX bytes -> its length, or -1 (src/lib/hosts.lisp) */
+int32_t CTIL_N(host_program)(uint32_t ea, uint32_t max)
+{
+	size_t n;
+	if (CTIL_N(argc) < 1 || CTIL_N(argv)[0] == NULL)
+		return -1;
+	n = strlen(CTIL_N(argv)[0]);
+	if (n > max)
+		n = max;
+	if (n > CTIL_N(mem_room)(ea))
+		n = (size_t)CTIL_N(mem_room)(ea);
+	CTIL_N(mem_copy_to)(ea, (const uint8_t *)CTIL_N(argv)[0], (uint32_t)n);
 	return (int32_t)n;
 }
 

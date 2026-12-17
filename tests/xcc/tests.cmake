@@ -438,13 +438,17 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         endif()
     endif()
     add_custom_target(xcc_run_images ALL DEPENDS ${cc_images})
-    # xcc in Lisp, its preprocessor so far: -E for the targets with no CPU (cpu.c is not in Lisp yet)
+    # xcc in Lisp so far (its preprocessor, CPU and command line): -E of each file for each target, and the
+    # command lines of lispopt.txt
     if(TARGET xccl)
         add_test(NAME xcc_lisp_pp
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DDIR=${cc_t}
-                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispcmp "-DTARGETS=mipsel-o32;arm-aapcs;aarch64-aapcs"
-                -P ${cc_t}/lispcmp.cmake)
-        set_tests_properties(xcc_lisp_pp PROPERTIES TIMEOUT 600)
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispcmp
+                "-DTARGETS=x86_64-sysv;aarch64-aapcs;mipsel-o32;arm-aapcs;i386-sysv" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_opt
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl>
+                -DCASES=${cc_t}/lispopt.txt -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispopt -P ${cc_t}/lispopt.cmake)
+        set_tests_properties(xcc_lisp_pp xcc_lisp_opt PROPERTIES TIMEOUT 600)
     endif()
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/kitc.cmake)

@@ -5,6 +5,7 @@ set(xcc_srcs main.c pp.c parse.c lower.c util.c cpu.c ar.c)
 # cpumodel.h: the tree's CPU cost models, which -march, -mtune and -mcpu name (cpumodel.cmake, #1895)
 set(SRC ${PROJECT_SOURCE_DIR})
 set(OUT ${CMAKE_CURRENT_BINARY_DIR}/gen/cpumodel.h)
+set(OUT_LISP ${CMAKE_CURRENT_BINARY_DIR}/gen/cpumodel.lisp)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cpumodel.cmake)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${XCC_CPUMODEL_INPUTS}
     ${CMAKE_CURRENT_SOURCE_DIR}/cpumodel.cmake ${PROJECT_SOURCE_DIR}/src/isa/x86/cost)
@@ -42,13 +43,26 @@ set(xccl_lisp)
 foreach(f src/core/package.lisp src/core/types.lisp src/core/bits.lisp src/core/host.lisp src/core/console.lisp
         src/core/mem.lisp src/lib/package.lisp src/lib/hosts.lisp src/run/package.lisp src/run/hosts.lisp
         tools/xcc/ebnf/package.lisp tools/xcc/ebnf/read.lisp tools/xcc/ebnf/first.lisp tools/xcc/ebnf/emit.lisp
-        tools/xcc/src/package.lisp tools/xcc/src/text.lisp tools/xcc/src/target.lisp tools/xcc/src/ppdata.lisp
-        tools/xcc/src/pp.lisp tools/xcc/src/ppexpr.lisp tools/xcc/src/ppdir.lisp tools/xcc/src/main.lisp)
-    list(APPEND xccl_lisp ${PROJECT_SOURCE_DIR}/${f})
+        tools/xcc/src/package.lisp tools/xcc/src/text.lisp tools/xcc/src/str.lisp tools/xcc/src/target.lisp
+        gen tools/xcc/src/cpu.lisp tools/xcc/src/ppdata.lisp tools/xcc/src/pp.lisp tools/xcc/src/ppexpr.lisp
+        tools/xcc/src/ppdir.lisp tools/xcc/src/main.lisp)
+    if(f STREQUAL "gen")
+        list(APPEND xccl_lisp ${OUT_LISP})
+    else()
+        list(APPEND xccl_lisp ${PROJECT_SOURCE_DIR}/${f})
+    endif()
 endforeach()
+# the host, as the C xcc's XCC_HOST_LINUX and __aarch64__ give it: build constants (main.lisp)
+set(xccl_set)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND xccl_set --set xcc-host-linux=1)
+endif()
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    list(APPEND xccl_set --set xcc-host-aarch64=1)
+endif()
 set(xccl_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xccl.c
-    COMMAND $<TARGET_FILE:ctil> --emit ${CMAKE_CURRENT_BINARY_DIR}/xccl.c --prefix xccl ${xccl_lisp}
+    COMMAND $<TARGET_FILE:ctil> ${xccl_set} --emit ${CMAKE_CURRENT_BINARY_DIR}/xccl.c --prefix xccl ${xccl_lisp}
     DEPENDS ctil ${xccl_lisp}
     COMMENT "ctil: xcc in Lisp to C"
     VERBATIM)

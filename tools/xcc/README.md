@@ -932,17 +932,23 @@ lowers it where the build's C compiler is xcc (`XSPE_TOOLS_CC=xcc`). `libc/` sta
 | Part | Lisp | C | Gate |
 | --- | --- | --- | --- |
 | Names, files, messages | `text.lisp` | `util.c` | (by the others) |
+| Strings of the command line | `str.lisp` | `main.c`, `cpu.c` (C strings) | (by the others) |
 | Targets | `target.lisp` | `util.c` | (by the others) |
-| Preprocessor | `ppdata.lisp`, `pp.lisp`, `ppexpr.lisp`, `ppdir.lisp` | `pp.c` | `xcc_lisp_pp`: `-E` of each `tests/xcc/*.c` for `mipsel-o32`, `arm-aapcs` and `aarch64-aapcs` |
-| -E | `main.lisp` | `main.c` (`cc_pp_text`) | `xcc_lisp_pp` |
+| CPU (`-march`, `-mtune`, `-mcpu`, `native`, `--host-cpu`) | `cpu.lisp`, `gen/cpumodel.lisp` (`cpumodel.cmake`) | `cpu.c`, `gen/cpumodel.h` | `xcc_lisp_pp`, `xcc_lisp_opt` |
+| Preprocessor | `ppdata.lisp`, `pp.lisp`, `ppexpr.lisp`, `ppdir.lisp` | `pp.c` | `xcc_lisp_pp`: `-E` of each `tests/xcc/*.c` for each target |
+| Command line, `@FILE`, `-E`, `-MD`, objects of `xcc -c` as input | `main.lisp` | `main.c` | `xcc_lisp_opt`: each command line of `tests/xcc/lispopt.txt` |
 
 The store is a structure of arrays of fixed size: no allocation as it runs. pp.c's token buffers are ranges of one
 pool in four regions (`pp.lisp`); a capacity that is full stops the run with the name of its setting (`xcc-tok-t`,
 `xcc-names` and others, `ctil --set xcc-NAME=VALUE`).
 
-Not done yet: the CPU of an x86 target (`cpu.c`: `-E` for `x86_64-sysv` and `i386-sysv`, `-march`, `-mtune`), `@FILE`,
-the objects of `xcc -c` as input, `-MD`, the contract's tail (`cf_pp_tail`), the parser (on `ebnf/`), the lowering, the
-link and `ar.c`. `xccl` names each of these and stops with 2.
+The host's CPU comes from the host functions `host-cpuid` and `host-xgetbv0` (`src/lib/hosts.lisp`,
+`tools/ctil/resolute/common/cpuidrt.h`), which give 0 on a host that is not x86. The host's system and CPU are build
+constants (`--set xcc-host-linux=1`, `--set xcc-host-aarch64=1`), as `XCC_HOST_LINUX` and `__aarch64__` are to the C.
+
+Not done yet: the contract's tail (`cf_pp_tail`), the parser (on `ebnf/`, and with it `-c`, `--tree`, `--bitcode`,
+`--lisp` and `--exe`), the lowering, the link (the C library's directory, cbcaot) and `ar.c` (`-l` of an archive, the
+archives). `xccl` names each of these and stops with 2.
 
 ## Not done
 

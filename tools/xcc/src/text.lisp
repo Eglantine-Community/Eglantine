@@ -82,6 +82,7 @@
 (defconstant +full-tokens+ 8 "a region of the tokens (pp.lisp): the detail in *tk-full-region*")
 (defconstant +full-macros+ 9)
 (defconstant +full-frames+ 10)
+(defconstant +full-strs+ 11 "the strings of str.lisp")
 
 (defun xcc-full (which)
   "a capacity is full: the first one is kept, and the run stops where it next looks (TX FULL)"

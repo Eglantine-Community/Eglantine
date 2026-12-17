@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# lispopt.txt: the command lines of tests/xcc/lispopt.cmake, one a line, split as a shell splits them (a '#'
+# line is a note). Each runs in a new directory that holds lispopt.cmake's small inputs: b.c (#include
+# "inc.h" and "sub dir/sp.h"), c.c, response files (r1.rsp, r2.rsp in r1.rsp, bad.rsp, n0.rsp to n10.rsp
+# nested 11 deep), objects of xcc -c by hand (p1.o to p5.o), old.o of another version, foreign.o, s.s.
+-E b.c
+-E -march=haswell b.c
+-E -march=native b.c
+-E -march=x86-64-v3 b.c
+-E -march=x86-64-v4 -mtune=znver4 b.c
+-E -march=nosuchcpu b.c
+-E -mtune=nosuchcpu b.c
+-E -mcpu=skylake b.c
+-E -m32 b.c
+-E -m32 -march=core2 b.c
+-E -m64 b.c
+-E -t aarch64-aapcs -mcpu=cortex-a72 c.c
+-E -t aarch64-aapcs -mtune=cortex-a53 c.c
+-E -t aarch64-aapcs -march=haswell c.c
+-E -t mipsel-o32 -mtune=cortex-a53 c.c
+-E -t arm-aapcs -mtune=haswell c.c
+-Q --help=target
+-Q --help=target -march=haswell
+-Q --help=target -mtune=skylake
+-Q --help=target -t aarch64-aapcs -mcpu=cortex-a72
+-Q --help=target -t mipsel-o32
+-Q
+--help=target
+-E @r1.rsp
+@r2.rsp
+@bad.rsp
+@missing.rsp
+@n0.rsp
+@n1.rsp
+-E -MD b.c
+-E -MMD b.c -o out.i
+-MD b.c
+-MF x.d b.c
+-E old.o
+-E foreign.o
+-E s.s
+-E -x c b.c
+-E -x rust b.c
+-E -xc b.c
+-E -S b.c
+-E -fno-builtin b.c
+-E -Wall -Wextra -Werror -w -O2 -fPIC b.c
+-E -Wnosuch b.c
+-E -Werror=nosuch b.c
+-E -std=c11 b.c
+-E -std=c89 b.c
+-E -pthread b.c
+-E -isystem . -I. -include inc.h b.c
+-E b.c c.c
+-E -o x.i b.c c.c
+-E --base 0x1000 b.c
+-E b.c -lm
+-E foo.a b.c
+--tree -E b.c
+--native b.c --tree
+-nostdlib --tree b.c
+--targets
+--version
+--nosuch
+-E nofile.c
+-t nosuch -E b.c
+-### -E b.c
+-### @r1.rsp
+-t mipsel-o32 b.c
+-t arm-aapcs b.c
+--native b.c
+p1.o p2.o
+p3.o p4.o
+-E p1.o
+-E p5.o
+-E --native p1.o
+-c p1.o
+-E -lm b.c
+-t mipsel-o32 -lm b.c
+-E p1.o -o x.i -MD
+-E -MD -MF deps.d -MT 'tgt one' -MT two b.c
+-E -MD -o out.i -MT x b.c
+# with the parser (parse.c), not yet in xcc in Lisp:
+# -c -MD b.c
+# -c -MD -MF deps.d -MT 'tgt one' -MT two b.c
+# -c b.c -o b.o
+# -c -g b.c -o b.o
+# -c --native b.c -o b.o
+# -c -march=haswell -mtune=znver4 b.c -o b.o

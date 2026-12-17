@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "ctilrt.h"
+#include "cpuidrt.h"   /* host_cpuid (src/lib/hosts.lisp) */
 #include "dos.h"
 
 uint8_t *CTIL_N(mem);
@@ -397,6 +398,21 @@ int32_t CTIL_N(host_arg)(uint32_t i, uint32_t ea, uint32_t max)
 	if (n > CTIL_N(mem_room)(ea))
 		n = (size_t)CTIL_N(mem_room)(ea);
 	memcpy(CTIL_N(mem_at)(ea), CTIL_N(argv)[i + 1], n);
+	return (int32_t)n;
+}
+
+/* the program's own name (argv[0]) at EA, at most MAX bytes -> its length, or -1 (src/lib/hosts.lisp) */
+int32_t CTIL_N(host_program)(uint32_t ea, uint32_t max)
+{
+	size_t n;
+	if (CTIL_N(argc) < 1 || CTIL_N(argv)[0] == NULL)
+		return -1;
+	n = strlen(CTIL_N(argv)[0]);
+	if (n > max)
+		n = max;
+	if (n > CTIL_N(mem_room)(ea))
+		n = (size_t)CTIL_N(mem_room)(ea);
+	memcpy(CTIL_N(mem_at)(ea), CTIL_N(argv)[0], n);
 	return (int32_t)n;
 }
 

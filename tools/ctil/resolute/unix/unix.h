@@ -58,6 +58,11 @@ int64_t CTIL_N(host_cbc_sys)(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2, 
 int64_t CTIL_N(host_cbc_hcall)(uint32_t k);
 void CTIL_N(host_write_bytes)(uint32_t ea, uint32_t len);
 int32_t CTIL_N(host_arg)(uint32_t i, uint32_t ea, uint32_t max);
+int32_t CTIL_N(host_program)(uint32_t ea, uint32_t max);
+/* the host's CPU (src/lib/hosts.lisp, common/cpuidrt.h): CPUID and XGETBV on an x86 host, 0 elsewhere */
+uint32_t CTIL_N(host_cpuid_ok)(void);
+uint32_t CTIL_N(host_cpuid)(uint32_t leaf, uint32_t sub, uint32_t reg);
+uint64_t CTIL_N(host_xgetbv0)(void);
 int32_t CTIL_N(host_disc_key)(uint32_t ea);
 int32_t CTIL_N(host_npdrm_license)(uint32_t cid, uint32_t ea);
 /* the Switch's keys files (src/os/horizon/loader/keys.lisp) */

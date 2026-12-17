@@ -197,6 +197,22 @@
           (t (let ((data (gethash (concatenate 'string dir "/" (car e)) *ref-host-files*)))
                (if data (length data) host-file-enoent))))))
 
+;;; ---- the host's CPU ------------------------------------------------------------------
+
+;; 1 where the resolute reads the host's CPUID (an x86 host, its C compiler with <cpuid.h>), 0 elsewhere
+;; (tools/ctil/resolute/common/cpuidrt.h). For a tool that says what CPU it runs on (xcc's -march=native)
+(defhost host-cpuid-ok () u32
+  0)
+
+;; register REG (0 EAX, 1 EBX, 2 ECX, 3 EDX) of CPUID leaf LEAF, subleaf SUB ([SDM] Vol. 2A, CPUID); 0 where
+;; host-cpuid-ok is 0
+(defhost host-cpuid ((leaf u32) (sub u32) (reg u32)) u32
+  (progn leaf sub reg 0))
+
+;; XCR0, the state the OS saves (XGETBV with ECX 0); ask only where CPUID.1:ECX.OSXSAVE[27] is 1
+(defhost host-xgetbv0 () u64
+  0)
+
 ;;; ---- console -----------------------------------------------------------------------
 
 ;; write the LEN guest bytes at EA to the console as text (a title, a path)
@@ -215,6 +231,11 @@
         (let ((n (min max (length a))))
           (dotimes (k n) (mem-write 8 (+ ea k) (char-code (char a k))))
           n))))
+
+;; the program's own name as the host gave it (C's argv[0]), at most MAX bytes to guest memory at EA
+;; -> its length, or -1 for none; the reference has none
+(defhost host-program ((ea u32) (max u32)) s32
+  (progn ea max -1))
 
 ;; (arg-file-load (SIZE I EA MIN MAX &key NAME LEN) PREFIX WHAT BODY...): the host file
 ;; command-line argument I names, read whole into guest memory at EA, then BODY with SIZE (and NAME
