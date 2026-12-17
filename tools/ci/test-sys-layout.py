@@ -218,7 +218,6 @@ def test_check_sys_layout(bad):
                 check_sys.check(
                     root,
                     legacy_backend_files=frozenset(),
-                    legacy_host_api_files=frozenset(),
                     legacy_cmake_branches=frozenset(),
                     legacy_frame_loop_files=frozenset(),
                     check_stale=False,
@@ -280,11 +279,6 @@ def test_check_sys_layout(bad):
         'machine.cmake under src/os/ rejected',
         {'src/os/horizon/machine.cmake': 'set(XSPE_MACHINE_GPUS vk)\n'},
         'src/os/horizon/machine.cmake: machine.cmake is not allowed under src/os/',
-    )
-    run_case(
-        'host API ref inside 2-level board rejected',
-        {'src/sys/mac/quadra800/board.lisp': '(defun bad () (isa.vk:vk-cmd 1))\n'},
-        'src/sys/mac/quadra800/board.lisp:1: references host API package isa.vk',
     )
     run_case(
         'XSPE_GPU branch inside src/os/ rejected',

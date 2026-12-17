@@ -505,5 +505,5 @@ file and line:
 
 | Test | |
 |---|---|
-| `sys_check` | the checkout (`src/sys/`): rejects new host-backend-named `.lisp` files outside `LEGACY_BACKEND_FILES`, new `if`/`elseif` branches on `XSPE_GPU` or `XSPE_HOST` in `.cmake` files outside `LEGACY_CMAKE_BRANCHES`, new non-comment/non-string host API package references (`isa.vk`, `isa.spirv`, `isa.dx12`, `isa.dxil`, `isa.mtl`, `isa.air`, `isa.i915`, `isa.amdgpu`, `isa.adreno`, `isa.cuda`, `isa.voodoo`, `hostisa.d3dkmt*`, `hostisa.gpu`) outside `LEGACY_BACKEND_FILES` and `LEGACY_HOST_API_FILES`, and stale allowlist entries once legacy files are removed |
+| `sys_check` | the checkout (`src/sys/`): rejects new host-backend-named `.lisp` files outside `LEGACY_BACKEND_FILES`, new `if`/`elseif` branches on `XSPE_GPU` or `XSPE_HOST` in `.cmake` files outside `LEGACY_CMAKE_BRANCHES`, and stale allowlist entries once legacy files are removed |
 | `ci_check_sys` | the check itself (`tools/ci/test-check-sys.py`): clean synthetic trees, host-backend filenames, CMake `XSPE_GPU`/`XSPE_HOST` branches, Lisp host API references, and stale allowlist detection |

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/ci/check-sys.py on synthetic trees (test ci_check_sys): passes on clean trees and
-detects host-backend filenames, CMake XSPE_GPU/XSPE_HOST branches, host API package references,
-and stale allowlist entries. Prints OK, or each case that differs."""
+detects host-backend filenames, CMake XSPE_GPU/XSPE_HOST branches and stale allowlist entries, and
+lets any ISA or API package be named (an ISA may be a guest or a host). Prints OK, or each case that differs."""
 import importlib.util
 import os
 import subprocess
@@ -64,7 +64,6 @@ def expect_case(
     want_substr,
     *,
     allow_backend=(),
-    allow_api=(),
     allow_cmake=(),
     allow_frame_loop=(),
     cli_no_stale=False,
@@ -79,7 +78,6 @@ def expect_case(
             failures = check_sys.check(
                 root,
                 legacy_backend_files=frozenset(allow_backend),
-                legacy_host_api_files=frozenset(allow_api),
                 legacy_cmake_branches=frozenset(allow_cmake),
                 legacy_frame_loop_files=frozenset(allow_frame_loop),
             )
@@ -121,37 +119,26 @@ def main():
             'src/sys/foo/machine.cmake:2: branches on XSPE_HOST',
         ),
         expect_case(
-            'lisp isa.vk reference outside comments/strings',
-            {'src/sys/foo/gpu.lisp': '(defun bad () (isa.vk:vk-cmd 1))\n'},
-            'src/sys/foo/gpu.lisp:1: references host API package isa.vk',
+            'an ISA package in src/sys is allowed (any ISA may be a guest or a host)',
+            {'src/sys/foo/gpu.lisp': '(defun ok () (isa.vk:vk-cmd 1) (isa.amdgpu::op 2) (isa.voodoo:fbi 3))\n'},
+            '',
             cli_no_stale=True,
         ),
         expect_case(
-            'lisp isa.spirv double-colon reference',
-            {'src/sys/foo/gpu.lisp': '(defun bad (x) (isa.spirv::sps-iface x))\n'},
-            'src/sys/foo/gpu.lisp:1: references host API package isa.spirv',
+            'a SPIR-V guest in src/sys is allowed',
+            {'src/sys/foo/gpu.lisp': '(defun ok (x) (isa.spirv::sps-iface x))\n'},
+            '',
         ),
         expect_case(
-            'lisp hostisa.d3dkmt reference',
-            {'src/sys/foo/gpu.lisp': '(defun bad () (hostisa.d3dkmt:d3dkmt-const 0))\n'},
-            'src/sys/foo/gpu.lisp:1: references host API package hostisa.d3dkmt',
-        ),
-        expect_case(
-            'lisp char literal #\\" does not confuse string stripper',
-            {'src/sys/foo/gpu.lisp': '(let ((c #\\"))\n  (isa.vk:vk-cmd c))\n'},
-            'src/sys/foo/gpu.lisp:2: references host API package isa.vk',
+            'a D3DKMT API package in src/sys is allowed (a guest may call it too)',
+            {'src/sys/foo/gpu.lisp': '(defun ok () (hostisa.d3dkmt:d3dkmt-const 0))\n'},
+            '',
         ),
         expect_case(
             'stale LEGACY_BACKEND_FILES entry (missing file)',
             {},
             'src/sys/gone/gpuvk.lisp: stale LEGACY_BACKEND_FILES entry',
             allow_backend=('src/sys/gone/gpuvk.lisp',),
-        ),
-        expect_case(
-            'stale LEGACY_HOST_API_FILES entry (clean file)',
-            {},
-            'src/sys/foo/gpu.lisp: stale LEGACY_HOST_API_FILES entry',
-            allow_api=('src/sys/foo/gpu.lisp',),
         ),
         expect_case(
             'stale LEGACY_CMAKE_BRANCHES entry (clean cmake)',
@@ -281,13 +268,13 @@ def main():
             'src/dev/audio/ym2151/machine.cmake: machine.cmake is not allowed under src/dev/',
         ),
         expect_case(
-            'host API reference inside src/dev rejected',
+            'an ISA package inside src/dev is allowed',
             {
                 'src/dev/video/vga/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/package.lisp)\n',
                 'src/dev/video/vga/package.lisp': '(defpackage :dev.video.vga (:use :cl))\n',
-                'src/dev/video/vga/vga.lisp': '(defun bad () (isa.vk:vk-cmd 1))\n',
+                'src/dev/video/vga/vga.lisp': '(defun ok () (isa.vk:vk-cmd 1))\n',
             },
-            'src/dev/video/vga/vga.lisp:1: references host API package isa.vk inside src/dev/',
+            '',
         ),
     ]
     bad = [c for c in cases if c]

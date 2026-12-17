@@ -7,27 +7,26 @@ Rules enforced across src/sys/, src/os/, and src/dev/:
   2. No new CMake conditionals (if/elseif) testing XSPE_GPU or XSPE_HOST outside
      LEGACY_CMAKE_BRANCHES (declarative XSPE_MACHINE_GPUS, comments, and generic
      capability variables such as XSPE_GPU_HAS_RASTER are allowed).
-  3. No new non-comment/non-string references to host-only graphics/compute API
-     packages (isa.vk, isa.spirv, isa.dx12, isa.dxil, isa.mtl, isa.air, isa.i915,
-     isa.amdgpu, isa.adreno, isa.cuda, isa.voodoo, hostisa.d3dkmt*, hostisa.gpu)
-     outside LEGACY_BACKEND_FILES and LEGACY_HOST_API_FILES.
-  4. No new hand-rolled *frame-done*/*slice-done* loops or multi-frame *stop* loops
+  3. No new hand-rolled *frame-done*/*slice-done* loops or multi-frame *stop* loops
      in src/sys/**/loop.lisp outside LEGACY_FRAME_LOOP_FILES; use
      lib:run-until-frame-end, lib:run-frames and lib:run-slice (src/lib/sched.lisp)
      and declarative hooks (define-hook, src/core/hook.lisp).
-  5. Monotonic shrinking: every entry in the legacy allowlists must still exist
+  4. Monotonic shrinking: every entry in the legacy allowlists must still exist
      and still trigger the rule that exempted it; stale entries fail with a
      removal prompt.
-  6. Directory layout: machines live at 1-level src/sys/<board>/machine.cmake or
+  5. Directory layout: machines live at 1-level src/sys/<board>/machine.cmake or
      2-level src/sys/<family>/<board>/machine.cmake (family container dirs are
      valid); 3+ level machine nesting, empty skeleton dirs, and unqualified
      duplicate short board names are rejected; src/os/ and each src/os/<os>/
      must carry a non-empty README.md and never contain machine.cmake.
-  7. Shared devices layout: src/dev/dev/ holds the baseline :dev package; every
+  6. Shared devices layout: src/dev/dev/ holds the baseline :dev package; every
      other device lives at 2-level src/dev/<category>/<chip>/ under an approved
      functional category (DEV_CATEGORIES), carries files.cmake and package.lisp
      declaring (defpackage :dev.<category>.<chip> ...), never contains
      machine.cmake, and obeys the host-backend boundary.
+
+No rule names an ISA or API package as host-only: any of them (an AMDGPU, a Voodoo2, SPIR-V, ...) may be a
+guest that a machine or device runs, or a host that a pair targets, and the pair or machine picks the direction.
 """
 import argparse
 import bisect
@@ -51,10 +50,6 @@ LEGACY_BACKEND_FILES = frozenset({
     'src/sys/ps3/presentswgrv.lisp',
 })
 
-LEGACY_HOST_API_FILES = frozenset({
-    'src/sys/n64/main.lisp',
-    'src/sys/n64/rdram.lisp',
-})
 
 LEGACY_CMAKE_BRANCHES = frozenset({
     'src/sys/n64/machine.cmake',
@@ -94,13 +89,6 @@ BACKEND_STEM_RE = re.compile(
     r')'
 )
 
-HOST_API_RE = re.compile(
-    r'(?<![A-Za-z0-9_.*+-])(?::|\')?'
-    r'(isa\.(?:vk|spirv|dx12|dxil|mtl|air|i915|amdgpu|adreno|cuda|voodoo)'
-    r'|hostisa\.(?:d3dkmt(?:\.nv)?|gpu))'
-    r'(?=[:\s()\'\`,]|$)',
-    re.IGNORECASE,
-)
 
 CMAKE_IF_START_RE = re.compile(r'(?<![A-Za-z0-9_])(?:if|elseif)\s*\(', re.IGNORECASE)
 CMAKE_GPU_HOST_RE = re.compile(r'\b(?:XSPE_GPU|XSPE_HOST)\b')
@@ -216,15 +204,6 @@ def strip_lisp_comments_and_strings(text):
                 i += 1
     return ''.join(out)
 
-
-def find_lisp_host_api_refs(text):
-    """Return [(line_no, pkg_name), ...] for non-comment/non-string host API package refs."""
-    stripped = strip_lisp_comments_and_strings(text)
-    starts = _line_starts(stripped)
-    hits = []
-    for m in HOST_API_RE.finditer(stripped):
-        hits.append((_line_of(starts, m.start()), m.group(1).lower()))
-    return hits
 
 
 def find_handrolled_frame_loop(text):
@@ -442,7 +421,6 @@ def _check_area_boundary(
     failures,
     *,
     legacy_backend_files,
-    legacy_host_api_files,
     legacy_cmake_branches,
     legacy_frame_loop_files,
     check_frame_loop,
@@ -457,17 +435,6 @@ def _check_area_boundary(
                 'src/isel/ or src/present/',
             )
         text = None
-        if rel not in legacy_backend_files and rel not in legacy_host_api_files:
-            text = path.read_text(encoding='utf-8', errors='replace')
-            hits = find_lisp_host_api_refs(text)
-            if hits:
-                line, pkg = hits[0]
-                failures.add(
-                    rel,
-                    line,
-                    f'references host API package {pkg} inside {area_label}/; keep host '
-                    f'backend specifics out of {area_dir.name}/',
-                )
         if check_frame_loop and path.name == 'loop.lisp' and rel not in legacy_frame_loop_files:
             if text is None:
                 text = path.read_text(encoding='utf-8', errors='replace')
@@ -530,7 +497,6 @@ def _check_os_dir(root, failures):
         'src/os',
         failures,
         legacy_backend_files=frozenset(),
-        legacy_host_api_files=frozenset(),
         legacy_cmake_branches=frozenset(),
         legacy_frame_loop_files=frozenset(),
         check_frame_loop=False,
@@ -617,7 +583,6 @@ def _check_dev_dir(root, failures):
         'src/dev',
         failures,
         legacy_backend_files=frozenset(),
-        legacy_host_api_files=frozenset(),
         legacy_cmake_branches=frozenset(),
         legacy_frame_loop_files=frozenset(),
         check_frame_loop=False,
@@ -628,7 +593,6 @@ def check(
     root,
     *,
     legacy_backend_files=LEGACY_BACKEND_FILES,
-    legacy_host_api_files=LEGACY_HOST_API_FILES,
     legacy_cmake_branches=LEGACY_CMAKE_BRANCHES,
     legacy_frame_loop_files=LEGACY_FRAME_LOOP_FILES,
     check_stale=True,
@@ -646,7 +610,6 @@ def check(
         'src/sys',
         failures,
         legacy_backend_files=legacy_backend_files,
-        legacy_host_api_files=legacy_host_api_files,
         legacy_cmake_branches=legacy_cmake_branches,
         legacy_frame_loop_files=legacy_frame_loop_files,
         check_frame_loop=True,
@@ -661,15 +624,6 @@ def check(
                 failures.add(rel, 0, 'stale LEGACY_BACKEND_FILES entry (file removed; drop from allowlist)')
             elif not is_backend_lisp_stem(path.stem):
                 failures.add(rel, 0, 'stale LEGACY_BACKEND_FILES entry (filename no longer triggers guard; drop from allowlist)')
-
-        for rel in sorted(legacy_host_api_files):
-            path = root / rel
-            if not path.is_file():
-                failures.add(rel, 0, 'stale LEGACY_HOST_API_FILES entry (file removed; drop from allowlist)')
-            else:
-                text = path.read_text(encoding='utf-8', errors='replace')
-                if not find_lisp_host_api_refs(text):
-                    failures.add(rel, 0, 'stale LEGACY_HOST_API_FILES entry (no host API reference remains; drop from allowlist)')
 
         for rel in sorted(legacy_cmake_branches):
             path = root / rel
