@@ -3327,6 +3327,13 @@
          ;; of lane maps
          (let ((tree (lane-fold-tree expr)))
            (when tree (push tree out)))
+         ;; a lane map that moves whole lanes of one or two registers by their LSB-0 index (A64's UZP1, ZIP1,
+         ;; TRN1 of any element size) as its bytes moved, and one whose lane is computed from such gathers (the
+         ;; pairwise ADDP, SMAXP ...) as a lane map of those gathers (permute.lisp)
+         (let ((g (perm-lane-gather-bytes expr)))
+           (when g (push g out)))
+         (let ((h (perm-lane-gather-hoist expr)))
+           (when h (push h out)))
          ;; a lane map that only moves whole lanes (each lane a register's lane at an index its own index
          ;; computes, chosen by tests of that index: VMX's merges) moves bytes: byte j of element l (the
          ;; index vector numbers elements from the top, as big-endian lanes) is byte j of the lane it

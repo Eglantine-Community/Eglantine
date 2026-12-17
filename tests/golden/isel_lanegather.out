@@ -1,0 +1,83 @@
+Q 1, lanes of 8 bits:
+  uzp1 as its bytes: 16 bytes moved, the same by the prover
+  uzp1: 3 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 1 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 3 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 7 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 7 forms, proved
+Q 1, lanes of 16 bits:
+  uzp1 as its bytes: 16 bytes moved, the same by the prover
+  uzp1: 3 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 1 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 3 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 7 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 7 forms, proved
+Q 1, lanes of 32 bits:
+  uzp1 as its bytes: 16 bytes moved, the same by the prover
+  uzp1: 1 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 1 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 3 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 3 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 3 forms, proved
+Q 1, lanes of 64 bits:
+  uzp1 as its bytes: 16 bytes moved, the same by the prover
+  uzp1: 1 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 1 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 1 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 3 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 3 forms, proved
+Q 0, lanes of 8 bits:
+  uzp1 as its bytes: 12 bytes moved, the same by the prover
+  uzp1: 4 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 2 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 4 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 8 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 8 forms, proved
+Q 0, lanes of 16 bits:
+  uzp1 as its bytes: 12 bytes moved, the same by the prover
+  uzp1: 4 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 2 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 4 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 8 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 8 forms, proved
+Q 0, lanes of 32 bits:
+  uzp1 as its bytes: 12 bytes moved, the same by the prover
+  uzp1: 4 forms, proved
+  zip1 as its bytes: 16 bytes moved, the same by the prover
+  zip1: 2 forms, proved
+  trn2 as its bytes: 16 bytes moved, the same by the prover
+  trn2: 4 forms, proved
+  addp as a lane map of 2 gathers, the same by the prover
+  addp: 8 forms, proved
+  smaxp as a lane map of 2 gathers, the same by the prover
+  smaxp: 8 forms, proved
+an index a register gives (a table lookup): NIL
+three registers: NIL
+the identity: NIL
+a product of two lanes, not hoisted: NIL
+a product by one lane of a register (a splat), not hoisted: NIL
+[exit 0]

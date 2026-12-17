@@ -774,4 +774,119 @@
                 (cond ((and mc (or (null sc) (< mc sc)))
                        (note-local-choice :perm-move mplan)
                        (values mc mplan))
-                      (t (values sc splan)))))))))))
+                      (t (values sc splan))))))))))
+
+  ;; ---- lane maps that move whole lanes: their bytes --------------------------------------------------
+
+  (defun perm-lane-source (x l v w)
+    "the source of lane V (a number) of a lane map of width W whose lane index is L, X its body with its
+     LETs put in: (R . k), lane K of R (R not reading L), when X there is that lane (a choice on the index
+     taken where its test is known at lane V); :zero for 0; nil for anything else"
+    (flet ((value (e)
+             (let ((y (subst v l e)))
+               (and (not (free-symbols-p y)) (plain-calls-p y) (let ((r (eval y))) (and (integerp r) r)))))
+           ;; a register read, (:rf vreg rn) ...: a value computed from fields (an immediate) is no register,
+           ;; and its map is no gather
+           (reg-p (r) (and (consp r) (keywordp (car r)))))
+      (cond ((eql x 0) :zero)
+            ((atom x) nil)
+            ((and (eq (car x) 'wrap) (= (length x) 3) (eql (second x) w))
+             (let ((y (third x)))
+               (cond ((and (consp y) (eq (car y) 'ash) (= (length y) 3) (reg-p (second y)))
+                      ;; SIMP's spelling of lane k: (wrap w (ash R -kw))
+                      (let ((s (value (third y))))
+                        (and s (<= s 0) (= (mod s w) 0) (< (- s) 128) (cons (second y) (floor (- s) w)))))
+                     ((reg-p y) (cons y 0))
+                     (t (perm-lane-source y l v w)))))
+            ((and (eq (car x) 'lane-le) (= (length x) 4) (eql (second x) w) (reg-p (third x)))
+             (let ((k (value (fourth x))))
+               (cond ((null k) nil)
+                     ((and (>= k 0) (< k (floor 128 w))) (cons (third x) k))
+                     ;; past a register of at most 128 bits: 0 (the lanes a 64-bit form's map leaves past
+                     ;; its half, as A64's UZP1 with Q 0 reads them)
+                     ((and (>= k (floor 128 w)) (let ((u (uwidth (third x)))) (and u (<= u 128)))) :zero)
+                     (t nil))))
+            ((and (eq (car x) 'if) (= (length x) 4))
+             (let ((y (subst v l (second x))))
+               (and (or (member y '(t nil)) (and (consp y) (not (free-symbols-p y)) (plain-calls-p y)))
+                    (perm-lane-source (if (eval y) (third x) (fourth x)) l v w))))
+            (t nil))))
+
+  (defun perm-lane-sources (body l w &optional normal)
+    "the source of each lane of a lane map of width W, BODY of lane index L (PERM-LANE-SOURCE), or nil
+     when a lane has none, or when they read more than two registers; NORMAL: BODY's LETs are already put
+     in (LANE-NORMAL)"
+    (let ((body (if normal body (lane-normal body))) (regs nil))
+      (loop for v below (floor 128 w)
+            for s = (perm-lane-source body l v w)
+            unless s return nil
+            do (when (consp s) (pushnew (car s) regs :test #'equal))
+               (when (> (length regs) 2) (return nil))
+            collect s)))
+
+  (defun perm-lane-gather-bytes (expr)
+    "EXPR, a lane map of the lanes' indexes (VMAP W of one lane index over the LSB-0 index vector) each of
+     whose lanes is a whole lane of one of at most two registers at an index the lane's own computes, or 0
+     (A64's UZP1, ZIP1, TRN1 ... of any element size, a choice on the index taken where the index makes its
+     test known: the branch not taken, whose read may be out of its register there, is not read) -> the same
+     value as its bytes moved, (logior (ash (wrap 8 (ash R (- 8j))) 8k) ...), which the host's byte gathers
+     take (PERM-COVER, PERM-SPLIT-COVER); nil otherwise, or for a map that moves nothing"
+    (let ((p (vmap-parts expr)))
+      (when (and p (member (first p) '(8 16 32 64)) (= (length (second p)) 1) (= (length (fourth p)) 1)
+                 (eq (iota-p (first (fourth p)) (first p)) :le))
+        (let* ((w (first p)) (bw (floor w 8))
+               (sources (perm-lane-sources (third p) (first (second p)) w)))
+          (when (and sources (some #'consp sources)
+                     (not (let ((r (car (find-if #'consp sources))))
+                            (loop for s in sources for k from 0 always (equal s (cons r k))))))
+            (let ((terms (loop for s in sources for v from 0
+                               when (consp s)
+                                 append (loop for j below bw
+                                              collect `(ash (wrap 8 (ash ,(car s) ,(- (* 8 (+ (* (cdr s) bw) j)))))
+                                                            ,(* 8 (+ (* v bw) j)))))))
+              (if (cdr terms) (cons 'logior terms) (first terms))))))))
+
+  (defun perm-lane-sources-still-p (sources)
+    "do SOURCES (PERM-LANE-SOURCES) move no lane: each lane lane k of one register (the identity), or every lane
+     one lane of one register (a splat)?"
+    (let ((regs (remove-duplicates (mapcar #'car (remove-if-not #'consp sources)) :test #'equal)))
+      (and (= (length regs) 1) (every #'consp sources)
+           (or (loop for s in sources for k from 0 always (eql (cdr s) k))
+               (every (lambda (s) (eql (cdr s) (cdr (first sources)))) sources)))))
+
+  (defun perm-lane-gather-hoist (expr)
+    "EXPR, a lane map of the lanes' indexes (as PERM-LANE-GATHER-BYTES) whose body computes its lane from
+     values each of which is a lane gather (A64's pairwise ADDP, SMAXP, FADDP ...: elements 2e and 2e + 1 of
+     Vm:Vn) -> the same map over those gathers, each its own lane map, the body a lane map of them; nil when
+     the body reads the index other than through such gathers, or more than three, or when none of them moves
+     lanes (each lane the same lane of one register, the identity, or one lane in every lane, a splat: A64's
+     lane maps and by-element forms, which the lane covers take as they are)"
+    (let ((p (vmap-parts expr)))
+      (when (and p (member (first p) '(8 16 32 64)) (= (length (second p)) 1) (= (length (fourth p)) 1)
+                 (eq (iota-p (first (fourth p)) (first p)) :le))
+        (let* ((w (first p)) (l (first (second p))) (iota (first (fourth p)))
+               (body (lane-normal (third p))) (found nil) (n 0) (moves nil))
+          (labels ((gather-p (x)
+                     ;; a gather's top is a choice or a lane read (its LETs are already in: BODY's); one that
+                     ;; moves lanes (not the identity, not a splat) noted
+                     (let ((s (and (consp x) (member (car x) '(if lane-le wrap)) (perm-lane-sources x l w t))))
+                       (when (and s (not (perm-lane-sources-still-p s)))
+                         (setq moves t))
+                       s))
+                   (walk (x)
+                     (cond ((not (mentions-p x (list l))) x)
+                           ((and (not (eq x body)) (gather-p x))
+                            (let ((hit (assoc x found :test #'equal)))
+                              (if hit
+                                  (cdr hit)
+                                  (let ((g (intern (format nil "%G~D" (incf n)) :isel)))
+                                    (push (cons x g) found)
+                                    g))))
+                           ((atom x) x)
+                           ((eq (car x) 'quote) x)
+                           (t (cons (car x) (mapcar #'walk (cdr x)))))))
+            (let ((new (walk body)))
+              (when (and found moves (<= (length found) 3) (not (mentions-p new (list l))))
+                (let ((gs (reverse found)))
+                  `(vmap ,w (lambda ,(mapcar #'cdr gs) ,new)
+                         ,@(mapcar (lambda (g) `(vmap ,w (lambda (,l) (wrap ,w ,(car g))) ,iota)) gs)))))))))))
