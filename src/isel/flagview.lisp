@@ -73,6 +73,13 @@
 
   (defvar *guest-gpr-held-widths* (make-hash-table :test 'eq) "an ISA -> GUEST-GPR-HELD-WIDTH's result")
 
+  (defun uwidth-by-arms (x)
+    "UWIDTH of X, each arm of a choice read under its test's facts (WIDTH-BY-ARMS: TEST-RANGES' and
+     ZERO-TEST-FACTS' in *RANGE-FACTS*, as RANGE-ASSUME reads them)"
+    (width-by-arms x #'uwidth (lambda (test truth facts fn)
+                                (let ((*range-facts* (append (test-ranges test truth) facts *range-facts*)))
+                                  (funcall fn)))))
+
   (defun guest-gpr-held-width (isa)
     "for a guest of *FLAG-REGISTERS* (its registers held in a host's registers), or one with registers
      narrower than their place in the state (NARROW-REGISTERS: the R3000A's GPRs, HI and LO, 32 bits in
@@ -101,7 +108,7 @@
                                                          (or (funcall single (second x))
                                                              (cdr (assoc (guest-slot-sym (second x)) sl))))
                                                         ((symbolp x) (cdr (assoc x *field-widths*)))
-                                                        (t nil))))
+                                                        (t (state-read-width isa x (state-fields isa))))))
                                  (*uwidth-memo* nil))
                              (and (writes-keep-widths-p
                                    (isa-insn-list isa)
@@ -111,7 +118,7 @@
                                                      ((and (consp p) (eq (car p) :place) (consp (second p))
                                                            (eq (car (second p)) :rf) (null (cddr (second p))))
                                                       (funcall single (second (second p))))))
-                                   (lambda (v) (uwidth (simp v))))
+                                   (lambda (v) (uwidth-by-arms (simp v))))
                                   w))))))))))
 
   (defun guest-flag-field (isa place)

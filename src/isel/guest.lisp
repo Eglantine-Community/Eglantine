@@ -226,26 +226,13 @@
   (defvar *state-fields* (make-hash-table :test 'eq) "an ISA -> its STATE-FIELDS")
 
   (defun state-fields (isa)
-    "((accessor slot . bits) ...): the integer fields of ISA's state struct that no DEFREGS file and no
-     DEFCONTROL place (PC, NPC) names, each a slot (in :isel) of its type's bits: a register the description
-     keeps as a plain field (the CDC 6600's RA, FL, EM). Liz: \"(b)\", every arch's, not a rule of one"
+    "((accessor slot . bits) ...): STATE-INT-FIELDS (core), each slot a symbol in :isel: a register the
+     description keeps as a plain field (the CDC 6600's RA, FL, EM). Liz: \"(b)\", every arch's, not a rule of one"
     (multiple-value-bind (hit there) (gethash isa *state-fields*)
       (if there
           hit
           (setf (gethash isa *state-fields*)
-                (let* ((info (find-isa isa)) (st (and info (core::isa-state info)))
-                       (ctrl (find-control isa nil))
-                       (taken (append (mapcar #'core::rf-slot (core::find-regs isa nil))
-                                      (and ctrl (loop for k in '(:pc :npc)
-                                                      for f = (getf ctrl k)
-                                                      when (consp f) collect (car f))))))
-                  (and st
-                       (loop for (name type) in (core::struct-slot-specs st)
-                             for bits = (core::int-type-bits type)
-                             for acc = (find-symbol (concatenate 'string (symbol-name st) "-" (symbol-name name))
-                                                    (symbol-package st))
-                             when (and bits acc (not (member acc taken)))
-                               collect (list* acc (guest-slot-sym name) bits))))))))
+                (mapcar (lambda (f) (list* (first f) (guest-slot-sym (second f)) (cddr f))) (state-int-fields isa))))))
 
   (defun guest-pc-width (isa)
     "width in bits of ISA's guest PC from DEFCONTROL (:addr-width), or nil when undeclared"

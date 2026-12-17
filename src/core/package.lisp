@@ -225,7 +225,8 @@
     #:call-reads-regs #:call-writes-regs #:call-reads-flags #:call-writes-flags
     #:call-side-effects-summary
     ;; generic analyses a selection calls, its own analysis of a value given as functions (analysis.lisp)
-    #:file-value-width #:narrow-registers #:writes-keep-widths-p
+    #:file-value-width #:narrow-registers #:writes-keep-widths-p #:state-int-fields #:state-array-element-bits
+    #:state-read-width #:remainder-divisor #:quotient-remainder-width #:zero-test-facts #:width-by-arms
     ;; zero copy as a solver strategy: a backend's buffer facts, the plan's branch, the run's class (bufplan.lisp)
     #:define-buffer-host #:define-buffer #:define-buffer-flow #:define-buffer-copy #:define-buffer-pass
     #:bufplan-case #:bufplan-copy-case #:bufplan-runs-case #:bufplan-read-case #:bufplan-memory-case #:bufplan-set-class

@@ -3,9 +3,12 @@
 ;;;;
 ;;;; The parts of a width analysis that belong to no pair and no ISA: the bits a register of a file holds
 ;;;; (FILE-VALUE-WIDTH), the registers narrower than their places (NARROW-REGISTERS), an invariant that every
-;;;; instruction's writes keep (WRITES-KEEP-WIDTHS-P). The analysis of a value itself (its width) is the
-;;;; caller's (isel's UWIDTH): each function here takes it as an argument, so that core loads first and names
-;;;; no ISA.
+;;;; instruction's writes keep (WRITES-KEEP-WIDTHS-P), the widths that a declaration of the state gives
+;;;; (STATE-INT-FIELDS, STATE-READ-WIDTH), the bounds of a quotient and a
+;;;; remainder (QUOTIENT-REMAINDER-WIDTH), and a choice read arm by arm under its test's facts (WIDTH-BY-ARMS,
+;;;; ZERO-TEST-FACTS). The analysis of a value itself (its width, the ranges a test gives) is the caller's
+;;;; (isel's UWIDTH, CONST-RANGE, TEST-RANGES): each function here takes it as an argument, so that core loads
+;;;; first and names no ISA.
 
 (in-package :core)
 
@@ -42,4 +45,89 @@
                                           (and u (<= u l))))))
                                 writes)))
         (return nil))))
+
+  (defun state-int-fields (isa)
+    "((accessor slot . bits) ...): the integer fields of ISA's state struct that no DEFREGS file and no
+     DEFCONTROL place (PC, NPC) names, SLOT the struct's own slot name, BITS its type's: a register the
+     description keeps as a plain field"
+    (let* ((info (find-isa isa)) (st (and info (isa-state info)))
+           (ctrl (find-control isa nil))
+           (taken (append (mapcar #'rf-slot (find-regs isa nil))
+                          (and ctrl (loop for k in '(:pc :npc)
+                                          for f = (getf ctrl k)
+                                          when (consp f) collect (car f))))))
+      (and st
+           (loop for (name type) in (struct-slot-specs st)
+                 for bits = (int-type-bits type)
+                 for acc = (find-symbol (concatenate 'string (symbol-name st) "-" (symbol-name name))
+                                        (symbol-package st))
+                 when (and bits acc (not (member acc taken)))
+                   collect (list* acc name bits)))))
+
+  (defun state-array-element-bits (isa acc)
+    "the bits of an element of ISA's state slot whose accessor is ACC, an array its initform makes with an
+     integer :element-type ((make-array 32 :element-type '(unsigned-byte 32))); nil else"
+    (let* ((info (find-isa isa)) (st (and info (isa-state info))))
+      (when st
+        (dolist (s #+ctil (get st '%struct-slots)
+                   #-ctil (mapcar (lambda (d) (list (clos:slot-definition-name d) (clos:slot-definition-initform d)))
+                                  (clos:class-slots (find-class st)))
+                   nil)
+          (let ((a (find-symbol (concatenate 'string (symbol-name st) "-" (symbol-name (first s))) (symbol-package st)))
+                (init (second s)))
+            (when (eq a acc)
+              (return
+                (and (consp init) (eq (car init) 'make-array)
+                     (let ((et (getf (cddr init) :element-type)))
+                       (and (consp et) (eq (car et) 'quote) (int-type-bits (second et))))))))))))
+
+  (defun state-read-width (isa x fields)
+    "the bits of X, a read of ISA's state the description keeps outside DEFREGS, by its declaration: (ACC
+     CPU) of an integer slot (FIELDS, STATE-INT-FIELDS' entries or the caller's of the same form), or
+     (aref (ACC CPU) i) of an array slot (STATE-ARRAY-ELEMENT-BITS); nil for anything else"
+    (cond ((and (consp x) (symbolp (car x)) (= (length x) 2) (symbolp (second x)))
+           (cddr (assoc (car x) fields)))
+          ((and (consp x) (eq (car x) 'aref) (= (length x) 3) (consp (second x)) (= (length (second x)) 2)
+                (symbolp (car (second x))) (symbolp (second (second x))))
+           (state-array-element-bits isa (car (second x))))))
+
+  (defun remainder-divisor (a p)
+    "B when P is (* (truncate A B) B) or (* B (truncate A B)), so that (- A P) is A's remainder by B; else nil"
+    (and (consp p) (eq (car p) '*) (= (length p) 3)
+         (let* ((q (find-if (lambda (y) (and (consp y) (eq (car y) 'truncate) (= (length y) 3) (equal (second y) a)))
+                            (cdr p)))
+                (other (and q (if (eq q (second p)) (third p) (second p)))))
+           (and q (equal other (third q)) other))))
+
+  (defun quotient-remainder-width (x width low)
+    "the bits of X, a quotient or a remainder of values never negative (WIDTH: x -> its bits as such a value,
+     or nil): (truncate a b) no wider than a, where b is not 0 by the low end of its range (LOW: x -> it, or
+     nil; at 0 TRUNCATE has no value, and a prover's division gives one of its own); the spelling
+     (- a (* (truncate a b) b)) of the same a and b, either order of the product, below b. Nil for another X"
+    (cond ((and (consp x) (eq (car x) 'truncate) (= (length x) 3) (funcall width (third x))
+                (let ((lo (funcall low (third x)))) (and lo (>= lo 1))))
+           (funcall width (second x)))
+          ((and (consp x) (eq (car x) '-) (= (length x) 3) (remainder-divisor (second x) (third x))
+                (funcall width (second x)))
+           (funcall width (remainder-divisor (second x) (third x))))))
+
+  (defun zero-test-facts (test truth width)
+    "((x 1)) when TEST is (= x 0) or (= 0 x), false (TRUTH nil), and WIDTH (x -> bits, or nil) says x is never
+     negative: x is then at least 1 (a divisor that the else arm of its zero test reads); else nil. A fact of
+     a scan's arms alone (WIDTH-BY-ARMS): a lower bound with no upper one, in the facts every cover reads, can
+     make a rewrite loop"
+    (and (not truth) (consp test) (eq (car test) '=) (= (length test) 3)
+         (let ((x (cond ((eql (third test) 0) (second test)) ((eql (second test) 0) (third test)))))
+           (and (consp x) (funcall width x) (list (list* x 1 nil))))))
+
+  (defun width-by-arms (x width assume)
+    "WIDTH of X (x -> bits, or nil), each arm of a choice (if test a b) in it read under what its test says
+     there: ASSUME (test truth facts fn) calls FN with TEST's facts at TRUTH and FACTS (ZERO-TEST-FACTS') in
+     effect. The larger of the arms' bounds, nil where an arm has none"
+    (if (and (consp x) (eq (car x) 'if) (= (length x) 4))
+        (let ((a (funcall assume (second x) t nil (lambda () (width-by-arms (third x) width assume))))
+              (b (funcall assume (second x) nil (zero-test-facts (second x) nil width)
+                          (lambda () (width-by-arms (fourth x) width assume)))))
+          (and a b (max a b)))
+        (funcall width x)))
 )

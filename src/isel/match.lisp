@@ -675,6 +675,8 @@
           ((and (member (car x) '(rotl rotr)) (integerp (second x))) (second x))
           ((and (eq (car x) 'clmul) (integerp (second x))) (* 2 (second x)))
           ((eq (car x) 'crc32-le) 32)
+          ;; a quotient or a remainder of values never negative (QUOTIENT-REMAINDER-WIDTH)
+          ((quotient-remainder-width x #'uwidth (lambda (y) (const-range y))))
           ;; (mod x m) for a positive integer m lies in [0, m - 1]
           ((and (eq (car x) 'mod) (= (length x) 3) (integerp (third x)) (> (third x) 0))
            (integer-length (1- (third x))))
