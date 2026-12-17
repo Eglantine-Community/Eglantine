@@ -1176,6 +1176,16 @@
                       (cons '= (cdr (second (second x)))))
                      ;; a field of 0, wherever it lies (a seed's field folded, read at a lane's place)
                      ((and (member (car x) '(bit-field bit-at)) (eql (second x) 0)) 0)
+                     ;; a comparison of two integer constants, and a boolean choice/cast/negation on nil or t
+                     ((and (member (car x) '(< <= > >= = /=)) (= (length x) 3)
+                           (integerp (second x)) (integerp (third x)))
+                      (and (funcall (car x) (second x) (third x)) t))
+                     ((and (eq (car x) 'not) (= (length x) 2) (member (second x) '(t nil)))
+                      (not (second x)))
+                     ((and (eq (car x) 'b2i) (= (length x) 2) (member (second x) '(t nil)))
+                      (if (second x) 1 0))
+                     ((and (eq (car x) 'if) (= (length x) 4) (member (second x) '(t nil)))
+                      (if (second x) (third x) (fourth x)))
                      ;; a choice on two integers compared: its outcome
                      ((and (eq (car x) 'if) (= (length x) 4) (consp (second x)) (member (car (second x)) '(= /=))
                            (= (length (second x)) 3) (integerp (second (second x))) (integerp (third (second x))))

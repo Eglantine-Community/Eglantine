@@ -234,35 +234,137 @@
 
   ;; ---- the cover: a guest's NaN case of its flags, the operation's own ------------------------------------
 
+  (defun fp-and-parts (x)
+    "conjuncts of X, whether written as (and ...) or IF-FORMS' (if p q nil)"
+    (cond ((and (consp x) (eq (car x) 'and) (cdr x))
+           (mapcan #'fp-and-parts (cdr x)))
+          ((and (consp x) (eq (car x) 'if) (= (length x) 4) (null (fourth x)))
+           (cons (second x) (if (eq (third x) t) nil (fp-and-parts (third x)))))
+          (t (list x))))
+
+  (defun fp-or-parts (x)
+    "disjuncts of X, whether written as (or ...) or IF-FORMS' (if p t/p q)"
+    (cond ((and (consp x) (eq (car x) 'or) (cdr x))
+           (mapcan #'fp-or-parts (cdr x)))
+          ((and (consp x) (eq (car x) 'if) (= (length x) 4)
+                (or (eq (third x) t) (equal (third x) (second x))))
+           (append (fp-or-parts (second x)) (when (fourth x) (fp-or-parts (fourth x)))))
+          (t (list x))))
+
+  (defun fp-not-arg (x)
+    "the negated test when X is (not P) or (if P nil t), else nil"
+    (cond ((and (consp x) (eq (car x) 'not) (= (length x) 2)) (second x))
+          ((and (consp x) (eq (car x) 'if) (= (length x) 4) (null (third x)) (eq (fourth x) t))
+           (second x))
+          (t nil)))
+
+  (defun fp-nan-disjunction-ops (x &optional (pred 'fnan-p))
+    "when X is a disjunction of (PRED FMT OP) in one format FMT, return (values ops fmt); else nil"
+    (let ((parts (fp-or-parts x)) (fmt nil) (ops nil))
+      (when (and parts
+                 (every (lambda (p)
+                          (and (consp p) (eq (car p) pred) (= (length p) 3)
+                               (member (second p) '(:f32 :f64))
+                               (or (null fmt) (eq fmt (second p)))
+                               (progn (setq fmt (second p)) (push (third p) ops) t)))
+                        parts))
+        (values (nreverse ops) fmt))))
+
+  (defun fp-fma-qnan-addend-inf0-p (cond fmt a b c)
+    "does COND test (fnan-p FMT C) & (not (fsnan-p FMT C)) & inf*0(A, B)?"
+    (let ((parts (fp-and-parts cond)))
+      (flet ((pair-p (x p1 p2)
+               (let ((cs (fp-and-parts x)))
+                 (and (= (length cs) 2)
+                      (or (and (equal (first cs) p1) (equal (second cs) p2))
+                          (and (equal (first cs) p2) (equal (second cs) p1)))))))
+        (when (= (length parts) 3)
+          (let ((has-nan (find `(fnan-p ,fmt ,c) parts :test #'equal))
+                (has-not-snan (find-if (lambda (p) (equal (fp-not-arg p) `(fsnan-p ,fmt ,c))) parts)))
+            (when (and has-nan has-not-snan)
+              (let ((rest (find-if (lambda (p) (and (not (eq p has-nan)) (not (eq p has-not-snan)))) parts)))
+                (when rest
+                  (let ((disj (fp-or-parts rest)))
+                    (and (= (length disj) 2)
+                         (or (and (pair-p (first disj) `(finf-p ,fmt ,a) `(fzero-p ,fmt ,b))
+                                  (pair-p (second disj) `(fzero-p ,fmt ,a) `(finf-p ,fmt ,b)))
+                             (and (pair-p (first disj) `(fzero-p ,fmt ,a) `(finf-p ,fmt ,b))
+                                  (pair-p (second disj) `(finf-p ,fmt ,a) `(fzero-p ,fmt ,b))))))))))))))
+
   (defun fp-flag-nan-arm-alternatives (expr)
-    "EXPR, a guest's flags register after an operation, (if NAN (if (fsnan-p FMT S) (logior F 1) F) (logior F
-     FLAGS)): its NaN case (NAN and S tests and choices of FLAGS' operands alone) the invalid flag where an
-     operand is signaling, as FLAGS gives it there (6.2, BLAST-FFLAGS) -> ((logior F FLAGS)); nil for another.
-     The flags one operation adds, (if NAN (if (fsnan-p FMT S) 1 0) FLAGS) (a lane's, symexec.lisp's
-     SX-LANE-WRITES), are the same with F 0, written as 0 or not -> (FLAGS)"
+    "EXPR, a guest's flags register after an operation or quiet comparison:
+      1. (if NAN (if (fsnan-p FMT S) (logior F 1) F) (logior F FLAGS)) (or with F 0 for a lane delta):
+         its NaN case raises IOC only where an operand is signaling, as FLAGS does -> (out-tail);
+      2. trailing (fflags ffma FMT RM A B C ...) whose NaN arm also raises IOC for a quiet NaN addend C
+         with inf * 0(A, B) -> (logior out-tail <addend qNaN inf*0 IOC bit>);
+      3. quiet comparison (if NAN-OR (if SNAN-OR (logior P 1) P) P) (or 1/0 on 0) with no fflags in tail
+         -> (b2i SN-EXPR) or (logior tail (b2i SN-EXPR))"
     (when (and (consp expr) (eq (car expr) 'if) (= (length expr) 4))
       (destructuring-bind (test nan-arm tail) (cdr expr)
         (let* ((alone (fflags-parts tail))
                (parts (or alone
                           (and (consp tail) (eq (car tail) 'logior) (= (length tail) 3) (fflags-parts (third tail))))))
-          (when (and parts (not (eq (first parts) 'fcvt))
-                     (consp nan-arm) (eq (car nan-arm) 'if) (= (length nan-arm) 4))
-            (let* ((f (if alone 0 (second tail))) (ops (third parts)) (fmt (second (second parts)))
-                   (sn (second nan-arm)))
-              (flet ((of-ops (x)
-                       ;; X reads FLAGS' operands only, through NaN tests and choices
-                       (let ((y (sublis (mapcar (lambda (o) (cons o :operand)) ops) x :test #'equal)))
-                         (labels ((ok (z) (cond ((member z '(:operand nil t)) t)
-                                                ((keywordp z) t)
-                                                ((and (consp z) (member (car z) '(if fnan-p fsnan-p)))
-                                                 (every #'ok (cdr z)))
-                                                (t nil))))
-                           (ok y)))))
-                (when (and (consp sn) (eq (car sn) 'fsnan-p) (eq (second sn) fmt)
-                           (or (equal (third nan-arm) `(logior ,f 1)) (and (eql f 0) (eql (third nan-arm) 1)))
-                           (equal (fourth nan-arm) f)
-                           (of-ops test) (of-ops (third sn)))
-                  (list (if (and (not alone) (eql f 0)) (third tail) tail))))))))))
+          (cond
+            ((and parts (not (eq (first parts) 'fcvt))
+                  (consp nan-arm) (eq (car nan-arm) 'if) (= (length nan-arm) 4))
+             (let* ((f (if alone 0 (second tail)))
+                    (ops (third parts))
+                    (fmt (second (second parts)))
+                    (out-tail (if (and (not alone) (eql f 0)) (third tail) tail)))
+               (labels ((of-ops (x)
+                          ;; X reads FLAGS' operands only, through NaN tests and choices
+                          (let ((y (sublis (mapcar (lambda (o) (cons o :operand)) ops) x :test #'equal)))
+                            (labels ((ok (z) (cond ((member z '(:operand nil t)) t)
+                                                   ((keywordp z) t)
+                                                   ((and (consp z) (member (car z) '(if or fnan-p fsnan-p)))
+                                                    (every #'ok (cdr z)))
+                                                   (t nil))))
+                              (ok y))))
+                        (raise-1-p (branch)
+                          (or (equal branch `(logior ,f 1)) (and (eql f 0) (eql branch 1))))
+                        (simple-snan-arm-p (arm)
+                          (and (consp arm) (eq (car arm) 'if) (= (length arm) 4)
+                               (consp (second arm)) (eq (car (second arm)) 'fsnan-p)
+                               (eq (second (second arm)) fmt)
+                               (raise-1-p (third arm))
+                               (equal (fourth arm) f)
+                               (of-ops (third (second arm))))))
+                 (cond ((and (simple-snan-arm-p nan-arm) (of-ops test))
+                        (list out-tail))
+                       ((and (eq (first parts) 'ffma) (= (length ops) 3)
+                             (raise-1-p (third nan-arm))
+                             (fp-fma-qnan-addend-inf0-p (second nan-arm) fmt (first ops) (second ops) (third ops))
+                             (simple-snan-arm-p (fourth nan-arm))
+                             (of-ops test))
+                        (destructuring-bind (a b c) ops
+                          (list `(logior ,out-tail
+                                         (if (fnan-p ,fmt ,c)
+                                             (if (fsnan-p ,fmt ,c)
+                                                 0
+                                                 (b2i (or (and (finf-p ,fmt ,a) (fzero-p ,fmt ,b))
+                                                          (and (fzero-p ,fmt ,a) (finf-p ,fmt ,b)))))
+                                             0)))))))))
+            ((and (null parts) (not (mentions-p tail '(fflags)))
+                  (consp nan-arm) (eq (car nan-arm) 'if) (= (length nan-arm) 4)
+                  (or (equal (third nan-arm) `(logior ,tail 1))
+                      (and (eql tail 0) (eql (third nan-arm) 1)))
+                  (equal (fourth nan-arm) tail))
+             (multiple-value-bind (nan-ops nan-fmt) (fp-nan-disjunction-ops test 'fnan-p)
+               (multiple-value-bind (sn-ops sn-fmt) (fp-nan-disjunction-ops (second nan-arm) 'fsnan-p)
+                 (when (and nan-ops sn-ops (eq nan-fmt sn-fmt))
+                   (destructuring-bind (mag inf quiet) (fp-fmt-bits sn-fmt)
+                     (declare (ignore quiet))
+                     (flet ((non-nan-const-p (x) (and (integerp x) (<= (logand x mag) inf))))
+                       (let ((active-sn (remove-if #'non-nan-const-p sn-ops)))
+                         (when (every (lambda (o) (member o nan-ops :test #'equal)) active-sn)
+                           (if (null active-sn)
+                               (list tail)
+                               (let ((sn-expr (if (= (length active-sn) (length sn-ops))
+                                                  (second nan-arm)
+                                                  (if (cdr active-sn)
+                                                      `(or ,@(mapcar (lambda (o) `(fsnan-p ,sn-fmt ,o)) active-sn))
+                                                      `(fsnan-p ,sn-fmt ,(first active-sn))))))
+                                 (list (if (eql tail 0) `(b2i ,sn-expr) `(logior ,tail (b2i ,sn-expr)))))))))))))))))))
 
   ;; ---- the cover: a flags word from a host's flag tile -------------------------------------------------
 

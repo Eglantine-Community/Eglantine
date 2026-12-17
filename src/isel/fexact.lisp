@@ -1513,8 +1513,8 @@
     "a choice on a guest's overflow (to nearest), underflow (tininess before rounding) or inexact
      flag of a binary64 sum, difference, product, fused multiply-add or binary64-to-binary32
      conversion as tests on the host's exact tile results in :rne or :rup/:rdn; and on the underflow
-     flag of a binary32 or binary64 sum, difference, product, quotient or root (the host's exact tiles
-     of either format, fnan.lisp's HOST-EXACT-FMT-INST). A quotient's tininess is decided as a sum's
+     flag of a binary32 or binary64 sum, difference, product, fused multiply-add, quotient or root (the
+     host's exact tiles of either format, fnan.lisp's HOST-EXACT-FMT-INST). A quotient's tininess is decided as a sum's
      (FEXACT-FLAG-TEST: the exact result lies between its two directed results); a root is never
      tiny (the root of the least subnormal is a normal), so its test is never true. A host with no
      directed results has the choice from its round-to-nearest tiles (fpflags.lisp's
@@ -1530,14 +1530,14 @@
               (when (and at (keywordp (nth at op))
                          (or cvt
                              (and (member (car op) '(fadd fsub fmul ffma)) (eq (second op) :f64))
-                             ;; underflow of a binary32 operation, a quotient or a root (the header)
-                             (and (= k 8) (member (car op) '(fadd fsub fmul fdiv fsqrt)) (member (second op) '(:f32 :f64)))))
+                             ;; underflow of a binary32 operation, fused multiply-add, quotient or root (the header)
+                             (and (= k 8) (member (car op) '(fadd fsub fmul ffma fdiv fsqrt)) (member (second op) '(:f32 :f64)))))
                 (multiple-value-bind (mag inf) (if (or cvt (eq (second op) :f32))
                                                    (values #x7FFFFFFF #x7F800000)
                                                    (values #x7FFFFFFFFFFFFFFF #x7FF0000000000000))
                   (flet ((in-mode (m)
                            (cond (cvt (host-exact-fcvt-inst :f32 :f64 m (fifth op)))
-                                 ((eq (car op) 'ffma) (host-exact-fp-inst op m))
+                                 ((and (eq (car op) 'ffma) (eq (second op) :f64)) (host-exact-fp-inst op m))
                                  (t (host-exact-fmt-inst (fexact-in-mode op at m))))))
                     (case k
                       (4 (when (eq (nth at op) :rne)

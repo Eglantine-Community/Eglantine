@@ -1,4 +1,4 @@
-flag tiles of: fadd f32 rne fadd f64 rne fdiv f32 rne fdiv f64 rne ffma f64 rne fmul f32 rne fmul f64 rne fsqrt f32 rne fsqrt f64 rne fsub f32 rne fsub f64 rne
+flag tiles of: fadd f32 rne fadd f64 rne fdiv f32 rne fdiv f64 rne ffma f32 rne ffma f64 rne fmul f32 rne fmul f64 rne fsqrt f32 rne fsqrt f64 rne fsub f32 rne fsub f64 rne
 core's flag bits at MXCSR's: ((0 . 0) (1 . 2) (2 . 3) (3 . 4) (4 . 5)), tininess :after
 invalid, divide by zero, overflow and inexact, before = after rounding: proved
 the whole word, before = after rounding: unknown

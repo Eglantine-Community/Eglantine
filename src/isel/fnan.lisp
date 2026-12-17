@@ -45,10 +45,10 @@
   (defvar *host-exact-single-cache* nil "(tiles . hash-table): HOST-EXACT-SINGLE-TABLE's")
 
   (defun host-exact-single-entry (tl)
-    "when TL is an :exact :i64 tile of a binary32 fadd fsub fmul fdiv or fsqrt whose body is the host's NaN
-     rule (each NaN operand in turn quieted), then a constant IND where the operation is invalid, then the
-     operation: ((op :f32 mode) :params P :ind IND :body B); else nil (fexact.lisp's HOST-EXACT-FP-ENTRY
-     takes the binary64 ones)"
+    "when TL is an :exact :i64 tile of a binary32 fadd fsub fmul fdiv fsqrt or ffma whose body is the host's
+     NaN rule (each NaN operand in turn quieted), then a constant IND where the operation is invalid, then
+     the operation: ((op :f32 mode) :params P :ind IND :body B), P in the operation's operand order; else
+     nil (fexact.lisp's HOST-EXACT-FP-ENTRY takes the binary64 ones)"
     (when (and (eq (getf tl :rkind) :i64) (getf tl :exact) (equal (getf tl :widths) (make-list (length (getf tl :params)) :initial-element 32)))
       (let ((b (getf tl :body)) (params (getf tl :params)) (nans nil))
         (labels ((operand-p (x) (or (member x params) (and (consp x) (eq (car x) 'wrap) (eql (second x) 32) (member (third x) params))))
@@ -64,9 +64,14 @@
             (setq nans (nreverse nans))
             (when (and nans (consp cur) (eq (car cur) 'if) (= (length cur) 4) (integerp (third cur)))
               (let ((prim (fourth cur)))
-                (when (and (equal (fp-mode-operands prim) nans) (eq (second prim) :f32))
+                (when (and (consp prim) (member (car prim) '(fadd fsub fmul fdiv fsqrt ffma))
+                           (eq (second prim) :f32) (keywordp (third prim))
+                           (= (length nans) (case (car prim) (ffma 3) (fsqrt 1) (t 2)))
+                           (= (length (remove-duplicates nans :test #'equal)) (length nans))
+                           (equal (cdddr prim) nans))
                   (cons (list (car prim) :f32 (third prim))
-                        (list :params params :ind (third cur) :body b))))))))))
+                        (list :params (mapcar (lambda (x) (if (consp x) (third x) x)) nans)
+                              :ind (third cur) :body b))))))))))
 
   (defun host-exact-single-table ()
     "(op :f32 mode) -> the first exact binary32 tile of *TILE-SOURCE* that computes it"
