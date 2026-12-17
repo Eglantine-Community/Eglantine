@@ -1,0 +1,7 @@
+# MINSD—Return Minimum Scalar Double Precision Floating-Point Value -- override
+# The VEX scalar form also copies the high quadword of SRC1.
+@operation
+FORM vminsd.xmm.xmm.xmm/m64
+DEST[63:0] := MIN(SRC1[63:0], SRC2[63:0]);
+DEST[127:64] := SRC1[127:64];
+FORM *

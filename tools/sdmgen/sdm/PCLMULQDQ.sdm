@@ -1,78 +1,47 @@
 # PCLMULQDQ—Carry-Less Multiplication Quadword -- override
-# Erratum L-102: the page defines its product as a procedure in a notation of its own ('define PCLMUL128(X,Y):', FOR
-# loops closed by indentation, 'RETURN DEST'), bit by bit: bit i of the product is the XOR over j of X[j] AND Y[i-j].
-# That sum, gathered by j instead of by i, is the XOR of X shifted left by j for each bit j of Y that is 1: written
-# so, the product is 64 steps where the page's is 4096. The VEX and EVEX sections loop over the 128-bit lanes
-# ('(KL,VL) = (1,128), (2,256)', 'SRC1.xmm[i].qword[0]'); the legacy section names its operands SRC1 and SRC2, the
-# form's DEST and SRC. The same per form, each lane written on its bits, TEMP1 declared 128 bits wide (its shifts
-# reach bit 126), under 'FORM <its Lisp name>'; the EVEX.128 form, whose mask is not modelled, as the VEX.128 one.
+# Select the two 64-bit inputs per lane and use the core carry-less product for the SDM XOR loop.
 @operation
 FORM pclmulqdq.xmm.xmm/m128.imm8
-TEMP1[127:0] := 0;
 IF imm8[0] = 0
-    THEN TEMP1[63:0] := DEST[63:0];
-    ELSE TEMP1[63:0] := DEST[127:64]; FI;
+    THEN TEMP1 := DEST[63:0];
+    ELSE TEMP1 := DEST[127:64]; FI;
 IF imm8[4] = 0
     THEN TEMP2 := SRC[63:0];
     ELSE TEMP2 := SRC[127:64]; FI;
-TEMP[127:0] := 0;
-FOR j := 0 TO 63
-    IF TEMP2[j] = 1
-        THEN TEMP[127:0] := TEMP[127:0] XOR (TEMP1 << j); FI;
-ROF
+TEMP := CLMUL64(TEMP1, TEMP2);
 DEST[127:0] := TEMP[127:0];
 FORM vpclmulqdq.xmm.xmm.xmm/m128.imm8
-TEMP1[127:0] := 0;
 IF imm8[0] = 0
-    THEN TEMP1[63:0] := SRC1[63:0];
-    ELSE TEMP1[63:0] := SRC1[127:64]; FI;
+    THEN TEMP1 := SRC1[63:0];
+    ELSE TEMP1 := SRC1[127:64]; FI;
 IF imm8[4] = 0
     THEN TEMP2 := SRC2[63:0];
     ELSE TEMP2 := SRC2[127:64]; FI;
-TEMP[127:0] := 0;
-FOR j := 0 TO 63
-    IF TEMP2[j] = 1
-        THEN TEMP[127:0] := TEMP[127:0] XOR (TEMP1 << j); FI;
-ROF
+TEMP := CLMUL64(TEMP1, TEMP2);
 DEST[127:0] := TEMP[127:0];
 FORM vpclmulqdq.ymm.ymm.ymm/m256.imm8
-TEMP1[127:0] := 0;
 IF imm8[0] = 0
-    THEN TEMP1[63:0] := SRC1[63:0];
-    ELSE TEMP1[63:0] := SRC1[127:64]; FI;
+    THEN TEMP1 := SRC1[63:0];
+    ELSE TEMP1 := SRC1[127:64]; FI;
 IF imm8[4] = 0
     THEN TEMP2 := SRC2[63:0];
     ELSE TEMP2 := SRC2[127:64]; FI;
-TEMP[127:0] := 0;
-FOR j := 0 TO 63
-    IF TEMP2[j] = 1
-        THEN TEMP[127:0] := TEMP[127:0] XOR (TEMP1 << j); FI;
-ROF
+TEMP := CLMUL64(TEMP1, TEMP2);
 DEST[127:0] := TEMP[127:0];
-TEMP1[127:0] := 0;
 IF imm8[0] = 0
-    THEN TEMP1[63:0] := SRC1[191:128];
-    ELSE TEMP1[63:0] := SRC1[255:192]; FI;
+    THEN TEMP1 := SRC1[191:128];
+    ELSE TEMP1 := SRC1[255:192]; FI;
 IF imm8[4] = 0
     THEN TEMP2 := SRC2[191:128];
     ELSE TEMP2 := SRC2[255:192]; FI;
-TEMP[127:0] := 0;
-FOR j := 0 TO 63
-    IF TEMP2[j] = 1
-        THEN TEMP[127:0] := TEMP[127:0] XOR (TEMP1 << j); FI;
-ROF
+TEMP := CLMUL64(TEMP1, TEMP2);
 DEST[255:128] := TEMP[127:0];
 FORM vpclmulqdq.xmm.xmm.xmm/m128.imm8~2
-TEMP1[127:0] := 0;
 IF imm8[0] = 0
-    THEN TEMP1[63:0] := SRC1[63:0];
-    ELSE TEMP1[63:0] := SRC1[127:64]; FI;
+    THEN TEMP1 := SRC1[63:0];
+    ELSE TEMP1 := SRC1[127:64]; FI;
 IF imm8[4] = 0
     THEN TEMP2 := SRC2[63:0];
     ELSE TEMP2 := SRC2[127:64]; FI;
-TEMP[127:0] := 0;
-FOR j := 0 TO 63
-    IF TEMP2[j] = 1
-        THEN TEMP[127:0] := TEMP[127:0] XOR (TEMP1 << j); FI;
-ROF
+TEMP := CLMUL64(TEMP1, TEMP2);
 DEST[127:0] := TEMP[127:0];

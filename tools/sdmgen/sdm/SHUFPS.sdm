@@ -1,0 +1,10 @@
+# SHUFPS—Packed Interleave Shuffle of Quadruplets of Single Precision Floating-Point Values -- override
+# Select all four results from the original operands before writing the legacy destination.
+@operation
+FORM shufps.xmm.xmm/m128.imm8
+TEMP[31:0] := (DEST[127:0] >> (imm8[1:0] * 32))[31:0];
+TEMP[63:32] := (DEST[127:0] >> (imm8[3:2] * 32))[31:0];
+TEMP[95:64] := (SRC[127:0] >> (imm8[5:4] * 32))[31:0];
+TEMP[127:96] := (SRC[127:0] >> (imm8[7:6] * 32))[31:0];
+DEST := TEMP;
+FORM *

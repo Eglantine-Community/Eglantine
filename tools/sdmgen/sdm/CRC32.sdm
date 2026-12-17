@@ -1,6 +1,13 @@
 # CRC32—Accumulate CRC32 Value -- override
 # Erratum: the SDM defines BIT_REFLECT/MOD2 prose and has five sections whose headers sdmgen cannot distinguish.
-# Written cleanly using CRC32_STEP (x86-crc32) on DEST[31:0] and SRC (at SRC's operand width); 64-bit DEST zeros upper 32 bits.
+# Written cleanly using CRC32_STEP (crc32-le) on DEST[31:0] and SRC (at SRC's operand width); 64-bit DEST zeros upper 32 bits.
+# The word source needs 66 even though DEST is 32 bits. All rows require SSE4.2.
+@opcodes
+F2 0F 38 F0 /r | CRC32 r32, r/m8 | RM | Valid | Valid | SSE4.2 | Accumulate CRC32 on r/m8.
+66 F2 0F 38 F1 /r | CRC32 r32, r/m16 | RM | Valid | Valid | SSE4.2 | Accumulate CRC32 on r/m16.
+F2 0F 38 F1 /r | CRC32 r32, r/m32 | RM | Valid | Valid | SSE4.2 | Accumulate CRC32 on r/m32.
+F2 REX.W 0F 38 F0 /r | CRC32 r64, r/m8 | RM | Valid | N.E. | SSE4.2 | Accumulate CRC32 on r/m8.
+F2 REX.W 0F 38 F1 /r | CRC32 r64, r/m64 | RM | Valid | N.E. | SSE4.2 | Accumulate CRC32 on r/m64.
 @operation
 IF OperandSize = 64
     THEN

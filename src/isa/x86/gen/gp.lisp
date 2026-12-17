@@ -182,8 +182,11 @@
 
 (definsn x86 adcx.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000011011110110"
   (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:props :opcode "66 0F 38 F6 /r" :asm "ADCX r32, r/m32" :page "ADCX" :opsize 32 :cpuid (:adx)
-   :flags-unread (cf pf af zf sf of)))
+  (:props :opcode "66 0F 38 F6 /r" :asm "ADCX r32, r/m32" :page "ADCX" :opsize 32 :cpuid (:adx))
+  (let ((temp 0))
+    (setq temp (dpb (+ (+ dest src) cf) (byte 33 0) temp))
+    (setq dest (wrap 32 temp))
+    (setq cf (bit-at temp 32))))
 
 (definsn x86 add.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000000100"
   (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
@@ -358,8 +361,11 @@
 
 (definsn x86 adox.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000101011110110"
   (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:props :opcode "F3 0F 38 F6 /r" :asm "ADOX r32, r/m32" :page "ADOX " :opsize 32 :cpuid (:adx)
-   :flags-unread (cf pf af zf sf of)))
+  (:props :opcode "F3 0F 38 F6 /r" :asm "ADOX r32, r/m32" :page "ADOX " :opsize 32 :cpuid (:adx))
+  (let ((temp 0))
+    (setq temp (dpb (+ (+ dest src) of) (byte 33 0) temp))
+    (setq dest (wrap 32 temp))
+    (setq of (bit-at temp 32))))
 
 (definsn x86 and.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000100100"
   (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
@@ -2011,28 +2017,28 @@
 
 (definsn x86 crc32.r32.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000001001011110000"
   (:operands (dest :reg gpr 32 :rw) (src :rm gpr 8 :r :mem 8))
-  (:props :opcode "F2 0F 38 F0 /r" :asm "CRC32 r32, r/m8" :page "CRC32" :opsize 32)
+  (:props :opcode "F2 0F 38 F0 /r" :asm "CRC32 r32, r/m8" :page "CRC32" :opsize 32 :cpuid (:sse4-2))
   (setq dest (dpb (crc32-le dest src 8 #x82F63B78) (byte 32 0) dest)))
 
-(definsn x86 crc32.r32.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000001001011110001"
+(definsn x86 crc32.r32.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000001011011110001"
   (:operands (dest :reg gpr 32 :rw) (src :rm gpr 16 :r :mem 16))
-  (:props :opcode "F2 0F 38 F1 /r" :asm "CRC32 r32, r/m16" :page "CRC32" :opsize 32)
+  (:props :opcode "66 F2 0F 38 F1 /r" :asm "CRC32 r32, r/m16" :page "CRC32" :opsize 32 :cpuid (:sse4-2))
   (setq dest (dpb (crc32-le dest src 16 #x82F63B78) (byte 32 0) dest)))
 
 (definsn x86 crc32.r32.r/m32 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000001001011110001"
   (:operands (dest :reg gpr 32 :rw) (src :rm gpr 32 :r :mem 32))
-  (:props :opcode "F2 0F 38 F1 /r" :asm "CRC32 r32, r/m32" :page "CRC32" :opsize 32)
+  (:props :opcode "F2 0F 38 F1 /r" :asm "CRC32 r32, r/m32" :page "CRC32" :opsize 32 :cpuid (:sse4-2))
   (setq dest (dpb (crc32-le dest src 32 #x82F63B78) (byte 32 0) dest)))
 
 (definsn x86 crc32.r64.r/m8 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000100000000000000000010010000011001011110000"
   (:operands (dest :reg gpr 64 :rw) (src :rm gpr 8 :r :mem 8))
-  (:props :opcode "F2 REX.W 0F 38 F0 /r" :asm "CRC32 r64, r/m8" :page "CRC32" :opsize 64)
+  (:props :opcode "F2 REX.W 0F 38 F0 /r" :asm "CRC32 r64, r/m8" :page "CRC32" :opsize 64 :cpuid (:sse4-2))
   (setq dest (dpb (crc32-le (wrap 32 dest) src 8 #x82F63B78) (byte 32 0) dest))
   (setq dest (dpb 0 (byte 32 32) dest)))
 
 (definsn x86 crc32.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000011001011110001"
   (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
-  (:props :opcode "F2 REX.W 0F 38 F1 /r" :asm "CRC32 r64, r/m64" :page "CRC32" :opsize 64)
+  (:props :opcode "F2 REX.W 0F 38 F1 /r" :asm "CRC32 r64, r/m64" :page "CRC32" :opsize 64 :cpuid (:sse4-2))
   (setq dest (dpb (crc32-le (wrap 32 dest) src 64 #x82F63B78) (byte 32 0) dest))
   (setq dest (dpb 0 (byte 32 32) dest)))
 

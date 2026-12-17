@@ -1,0 +1,12 @@
+# PAVGB/PAVGW—Average Packed Integers -- override
+# Expand the abbreviated operation across every element of both lanes.
+@operation
+FORM vpavgb.ymm.ymm.ymm/m256
+FOR i := 0 TO 31
+    DEST[i*8+7:i*8] := (SRC1[i*8+7:i*8] + SRC2[i*8+7:i*8] + 1) >> 1;
+ROF
+FORM vpavgw.ymm.ymm.ymm/m256
+FOR i := 0 TO 15
+    DEST[i*16+15:i*16] := (SRC1[i*16+15:i*16] + SRC2[i*16+15:i*16] + 1) >> 1;
+ROF
+FORM *

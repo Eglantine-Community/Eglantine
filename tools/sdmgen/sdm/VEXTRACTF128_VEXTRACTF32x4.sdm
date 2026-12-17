@@ -1,0 +1,11 @@
+# VEXTRACTF128/VEXTRACTF32x4/VEXTRACTF64x2/VEXTRACTF32x8/VEXTRACTF64x4—Extract -- override
+# Select the unmasked lane by its immediate index, including the 512-bit forms.
+@operation
+FORM vextractf32x4.xmm/m128.zmm.imm8
+CASE (imm8[1:0]) OF
+   0: DEST[127:0] := SRC1[127:0]
+   1: DEST[127:0] := SRC1[255:128]
+   2: DEST[127:0] := SRC1[383:256]
+   3: DEST[127:0] := SRC1[511:384]
+ESAC
+FORM *

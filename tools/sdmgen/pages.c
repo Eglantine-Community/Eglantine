@@ -813,9 +813,10 @@ int sd_pages(const char* text_path, const char* const* override_paths, int overr
             }
         }
         buf_str(&o, "@operation\n");
-        if (ov && ov->section[2]) {
-            buf_str(&o, ov->section[2]);
-        } else if (section(body, body_n, "Operation", k_end_of_operation, 0, &first, &last)) {
+        const char* operation = ov ? ov->section[2] : NULL;
+        if (operation) buf_str(&o, operation);
+        if ((!operation || strstr(operation, "\nFORM *\n")) &&
+            section(body, body_n, "Operation", k_end_of_operation, 0, &first, &last)) {
             for (j = first; j < last; ++j)
                 if (body[j].text) {
                     buf_str(&o, body[j].text);

@@ -115,11 +115,9 @@
                            (t (wrap bits (aref (x86-gprs cpu) slot))))))
     (terpri)))
 
-;; [SDM] CRC32 requires SSE4.2. A few opcode rows omit the feature
-;; or give only the foundation for an EVEX packed short vector.
+;; Some EVEX opcode rows give only the foundation for a packed short vector.
 (defun host-features (f)
   (let ((features (copy-list (x86f-cpuid f))) (e (x86f-enc f)))
-    (when (string= (x86f-page f) "CRC32") (pushnew :sse4-2 features))
     (when (= (x86e evex e) 1)
       (pushnew :avx512f features)
       (when (and (zerop (x86e evexb e)) (member (x86f-vlen f) '(128 256))
@@ -130,35 +128,20 @@
 ;; #2495: keep exercising these exact forms and report a witness for
 ;; each difference. This includes bit-exact checks of approximations.
 (defparameter *host-known*
-  '(
-    adcx.r32.r/m32
-    adox.r32.r/m32
-    crc32.r32.r/m16
-    rcpps.xmm.xmm/m128
+  '(rcpps.xmm.xmm/m128
     rcpss.xmm.xmm/m32
     rsqrtps.xmm.xmm/m128
     rsqrtss.xmm.xmm/m32
-    shufps.xmm.xmm/m128.imm8
-    unpcklps.xmm.xmm/m128
-    vminsd.xmm.xmm.xmm/m64
-    vpalignr.ymm.ymm.ymm/m256.imm8
-    vpavgb.ymm.ymm.ymm/m256
-    vpavgw.ymm.ymm.ymm/m256
     vrcpps.xmm.xmm/m128
     vrcpps.ymm.ymm/m256
     vrcpss.xmm.xmm.xmm/m32
     vrsqrtps.xmm.xmm/m128
     vrsqrtps.ymm.ymm/m256
     vrsqrtss.xmm.xmm.xmm/m32
-    vunpcklps.ymm.ymm.ymm/m256
-    vdpbf16ps.xmm.xmm.xmm/m128
-    vfixupimmpd.xmm.xmm.xmm/m128.imm8
     vrcp14pd.xmm.xmm/m128
     vrcp14ps.xmm.xmm/m128
     vrsqrt14pd.xmm.xmm/m128
-    vrsqrt14ps.xmm.xmm/m128
-    vscalefps.xmm.xmm.xmm/m128
-    vzeroupper))
+    vrsqrt14ps.xmm.xmm/m128))
 
 (dolist (f *host-forms*)
   (let* ((skip (host-skip f)) (outputs (unless skip (host-outputs f))))

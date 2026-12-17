@@ -1,0 +1,13 @@
+# VINSERTF128/VINSERTF32x4/VINSERTF64x2/VINSERTF32x8/VINSERTF64x4—Insert Packed -- override
+# Select the unmasked lane by its immediate index, including the 512-bit forms.
+@operation
+FORM vinsertf32x4.zmm.zmm.xmm/m128.imm8
+TEMP := SRC1
+CASE (imm8[1:0]) OF
+   0: TEMP[127:0] := SRC2[127:0]
+   1: TEMP[255:128] := SRC2[127:0]
+   2: TEMP[383:256] := SRC2[127:0]
+   3: TEMP[511:384] := SRC2[127:0]
+ESAC
+DEST := TEMP
+FORM *

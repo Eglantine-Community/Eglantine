@@ -925,8 +925,10 @@ static V call(Cx* c, const char* fn, unsigned args) {
                             as_bits(a[0], 64), as_bits(a[1], 8), as_bits(a[2], 8)));
     if ((!strcmp(fn, "lower_t") || !strcmp(fn, "SM4_SBOX")) && n == 1)
         return vbits(32, fmt("(x86-sm4-sbox %s)", as_bits(a[0], 32)));
+    if (!strcmp(fn, "CLMUL64") && n == 2)
+        return vbits(128, fmt("(clmul 64 %s %s)", a[0].s, a[1].s));
     if (!strcmp(fn, "CRC32_STEP") && n == 2 && a[1].k == K_BITS)
-        return vbits(32, fmt("(x86-crc32 %s %s %d)", as_bits(a[0], 32), a[1].s, a[1].w));
+        return vbits(32, fmt("(crc32-le %s %s %d #x82F63B78)", as_bits(a[0], 32), a[1].s, a[1].w));
     if (!strcmp(fn, "ROL32") && n == 2) {
         char* x = as_bits(a[0], 32);
         if (const_of(a[1], &k)) {
@@ -2847,6 +2849,10 @@ static void exec(Cx* c, Buf* out, int ind, unsigned s) {
            NOP's prose; 'Continue' (WBINVD's: the execution goes on); the cache-line statements of CLFLUSH,
            CLFLUSHOPT, CLWB and CLDEMOTE (the model has no caches: memory is what every access sees, so writing a line
            back or dropping it changes nothing it can see) */
+        if (d->kind == X_CALL && !strcmp(tx, "ZERO_UPPER_SIMD_REG_FILE")) {
+            emit(out, ind, "(dotimes (_i 16) (x86-set-vreg cpu _i 128 (aref (x86-xmm cpu) _i) t))");
+            return;
+        }
         if (d->kind == X_CALL && !strcmp(tx, "ZERO_SIMD_REG_FILE")) {
             emit(out, ind, fmt("(dotimes (_i 16) (setf (aref (x86-xmm cpu) _i) 0 (aref (x86-ymmh cpu) _i) 0))"));
             return;
@@ -3501,6 +3507,9 @@ static char* section_for(Cx* c, const char* op) {
                 return sd_dupn(start, (size_t)(end - start));
             }
         }
+    /* A trailing FORM * delegates all remaining forms to the original SDM text. */
+    for (i = 0; i < nl; ++i)
+        if (!strncmp(lines[i], "FORM *\n", 7)) return section_for(c, lines[i] + 7);
     for (i = 0; i < nl; ++i)
         if (!strncmp(lines[i], "FORM ", 5)) {
             unreadable(c, "no FORM section of the override for this form");
@@ -3853,11 +3862,12 @@ const char* sd_semantics(Form* f, Buf* out, Buf* attrs) {
         buf_str(out, ")");
         /* a temporary wider than 64 bits at its width: ctil grows a local's type with each assignment and,
            past a few, freezes it at its storage class (a loop counter's), so TEMP built by DPBs of 16 bits
-           at a time froze at 64 and the DPB at bit 64 trapped at run time; up to 256 bits, ctil's widest
-           storage (a page's TMP_DEST[511:0] in a 128-bit form is left to the inference, as before) */
+           at a time froze at 64 and the DPB at bit 64 trapped at run time. Include full-width ZMM
+           temporaries only for forms that actually operate on ZMM registers. */
         any = 0;
         for (k = 0; k < c->nloc; ++k)
-            if (c->loc[k].declared && c->loc[k].k == K_BITS && c->loc[k].w > 64 && c->loc[k].w <= 256) {
+            if (c->loc[k].declared && c->loc[k].k == K_BITS && c->loc[k].w > 64 &&
+                c->loc[k].w <= (c->f->vlen == 512 ? 512 : 256)) {
                 if (!any) buf_str(out, "\n    (declare");
                 buf_fmt(out, " (type (unsigned-byte %d) %s)", c->loc[k].w, c->loc[k].lisp);
                 any = 1;

@@ -1,0 +1,4 @@
+# VZEROUPPER—Zero Upper Bits of YMM and ZMM Registers -- override
+# Clear bits above 127 of registers 0 through 15 in the abstract SIMD register file.
+@operation
+ZERO_UPPER_SIMD_REG_FILE();

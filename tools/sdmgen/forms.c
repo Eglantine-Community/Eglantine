@@ -42,8 +42,15 @@ static int hex2(const char* s, int* out) {
 /* the opcode column: NULL, or why it isn't read */
 /* the EVEX.256 forms read: the 128-bit lane moves of a ymm (Vol. 2C, VINSERTI128/VINSERTI32x4/..., and
    VEXTRACTI128/VEXTRACTI32x4/...), which reach xmm16-xmm31's upper halves, as no VEX form does. The other
-   EVEX.256 and every EVEX.512 form stay unread */
+   EVEX.256 forms stay unread */
 static const char* const k_evex256[] = {"VINSERTI32X4", "VINSERTI64X2", "VEXTRACTI32X4", "VEXTRACTI64X2"};
+
+/* Unmasked EVEX.512 lane moves already modelled by the x86 register file. */
+static int evex512_read(const char* mnem) {
+    return !strcmp(mnem, "VINSERTI32X4") || !strcmp(mnem, "VEXTRACTI32X4") ||
+           !strcmp(mnem, "VINSERTI64X4") || !strcmp(mnem, "VEXTRACTI64X4") ||
+           !strcmp(mnem, "VINSERTF32X4") || !strcmp(mnem, "VEXTRACTF32X4");
+}
 
 static int evex256_read(const char* mnem) {
     unsigned i;
@@ -130,11 +137,12 @@ static const char* parse_opcode(Form* f, const char* s0) {
                 size_t l = dot ? (size_t)(dot - q) : strlen(q);
 #define IS(x) (l == strlen(x) && !strncmp(q, x, l))
                 if (ev && IS("256") && evex256_read(f->mnem)) f->vex_l = 1;
-                else if (ev && (IS("256") || IS("512")))
+                else if (ev && (IS("256") || (IS("512") && !evex512_read(f->mnem))))
                     return "an EVEX 256/512-bit vector form is not modelled";
                 if (ev && (IS("MAP5") || IS("MAP6"))) return "an EVEX map 5 or 6 form (AVX512-FP16) is not modelled";
                 if (ev && IS("LLIG")) f->vex_l = 0, f->vex_lig = 1;
                 else if (ev && IS("NP")) f->vex_pp = 0;
+                else if (ev && IS("512")) f->vex_l = 0; /* enc.c records L'L in E_RC */
                 else if (IS("LZ") || IS("L0") || IS("128")) f->vex_l = 0;
                 else if (IS("LIG")) f->vex_l = 0, f->vex_lig = 1;
                 else if (IS("L1") || IS("256")) f->vex_l = 1;
@@ -259,10 +267,10 @@ static int operand(Form* f, const char* s, Opnd* o, const char** why) {
         }
     }
     if (!strcmp(s, "1")) return o->cls = CL_ONE, o->width = 8, o->role = R_FIXED, 1;
-    if (starts(s, "xmm") || starts(s, "ymm")) {
+    if (starts(s, "xmm") || starts(s, "ymm") || starts(s, "zmm")) {
         const char* q = s + 3;
         o->cls = CL_VEC;
-        o->width = s[0] == 'x' ? 128 : 256;
+        o->width = s[0] == 'x' ? 128 : s[0] == 'y' ? 256 : 512;
         if (*q >= '0' && *q <= '9') ++q;
         if (!*q) return o->regonly = 1, 1;
         if (*q == '/') {
@@ -279,7 +287,7 @@ static int operand(Form* f, const char* s, Opnd* o, const char** why) {
     }
     if (!strcmp(s, "<XMM0>")) return o->cls = CL_VEC, o->width = 128, o->role = R_FIXED, o->fixed = 0, o->regonly = 1, 1;
     if (starts(s, "mm") || starts(s, "ST(") || !strcmp(s, "ST")) return *why = "MMX and x87 are not modelled", 0;
-    if (starts(s, "zmm") || starts(s, "k") || strchr(s, '{')) return *why = "AVX-512 is not modelled", 0;
+    if (starts(s, "k") || strchr(s, '{')) return *why = "AVX-512 is not modelled", 0;
     if (!strcmp(s, "reg")) return o->cls = CL_GPR, o->width = f->rex_w || (f->vex && f->vex_w) ? 64 : 32, o->regonly = 1, 1;
     if (starts(s, "reg/m") || starts(s, "r32/m") || starts(s, "r64/m")) {
         n = atoi(strchr(s, 'm') + 1);
@@ -458,7 +466,7 @@ static void lisp_name(Form* f) {
         if (f->op[k].cls == CL_VEC && f->op[k].role != R_FIXED) {
             /* xmm1 -> xmm, xmm2/m128 -> xmm/m128 (and SDM typos xmm2/mm128, xmm2/ m128) */
             int w = snprintf(p, (size_t)(e - p + 1), f->op[k].mem ? "%s/m%d" : "%s",
-                             f->op[k].width == 256 ? "ymm" : "xmm", f->op[k].mem);
+                             f->op[k].width == 512 ? "zmm" : f->op[k].width == 256 ? "ymm" : "xmm", f->op[k].mem);
             if (w > 0) p += w < e - p ? w : (int)(e - p);
             continue;
         }
@@ -535,6 +543,11 @@ static void forms_of(const Page* p, Forms* out) {
             continue;
         }
         strcpy(ins, row->c[1]);
+        /* The extract rows spell the lane count with a lowercase x. */
+        if (starts(row->c[0], "EVEX.512.") && starts(ins, "VEXTRACT")) {
+            char* x = strchr(ins, 'x');
+            if (x && x < ins + strcspn(ins, " ")) *x = 'X';
+        }
         if (starts(row->c[0], "EVEX.")) er = evex_column(ins);
         {
             char* sp = strchr(ins, ' ');

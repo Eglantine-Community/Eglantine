@@ -37,6 +37,7 @@
 (emits "add al, sil" add.r/m8.r8 6 0 0 0 #x40 #x00 #xF0)
 (emits "add rbx, 0x7f" add.r/m64.imm8 0 3 0 #x7F #x48 #x83 #xC3 #x7F)
 (emits "add rbx, 0x12345678" add.r/m64.imm32 0 3 0 #x12345678 #x48 #x81 #xC3 #x78 #x56 #x34 #x12)
+(emits "crc32 ebx, si" crc32.r32.r/m16 3 6 0 0 #x66 #xF2 #x0F #x38 #xF1 #xDE)
 (emits "sub ax, cx" sub.r/m16.r16 1 0 0 0 #x66 #x29 #xC8)
 (emits "imul rax, rcx, 5" imul.r64.r/m64.imm8 0 1 0 5 #x48 #x6B #xC1 #x05)
 (emits "shl rax, cl" shl.r/m64.cl 0 0 0 0 #x48 #xD3 #xE0)

@@ -1232,7 +1232,7 @@
   (:operands (dest :reg vec 128 :w) (src1 :vvvv vec 128 :r) (src2 :rm vec 128 :r :mem 128) (src3 :imm imm 8 :r))
   (:props :opcode "EVEX.128.66.0F3A.WIG 44 /r ib" :asm "VPCLMULQDQ xmm1, xmm2, xmm3/m128, imm8" :page "PCLMULQDQ" :vlen 128 :cpuid (:vpclmulqdq :avx512vl))
   (let ((temp1 0) (temp2 0) (temp 0))
-    (declare (type (unsigned-byte 128) temp1) (type (unsigned-byte 128) temp))
+    (declare (type (unsigned-byte 128) temp))
     (if (= (bit-at src3 0) 0)
         (setq temp1 (wrap 64 src1))
         (setq temp1 (bit-field src1 64 64)))

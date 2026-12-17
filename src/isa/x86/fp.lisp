@@ -469,6 +469,11 @@
           ((= exp #xFF) (if (= frac 0) (bit-field v 16 16) (logior (bit-field v 16 16) #x0040)))
           (t (bit-field (wrap 32 (+ v #x7FFF (bit-at v 16))) 16 16)))))
 
+;; [SDM] Table 5-4. Each FMA propagates its first NaN, so the low
+;; pair takes precedence over the high pair, then the accumulator.
+(defmacro x86-bf16-fma (a b c)
+  (x86-fp-fma-exact-form :rne a b c :f32))
+
 (defun x86-dpbf16ps (acc a b)
   "one lane of VDPBF16PS: ACC + a.hi*b.hi + a.lo*b.lo (FP32 FMA, DAZ in, FTZ out, RNE, MXCSR untouched)"
   (declare (type u64 acc a b))
@@ -477,11 +482,11 @@
          (c0 (if (fsubnormal-p :f32 acc) (logand acc #x80000000) (wrap 32 acc)))
          (x1 (if (fsubnormal-p :f32 a1) (logand a1 #x80000000) a1))
          (y1 (if (fsubnormal-p :f32 b1) (logand b1 #x80000000) b1))
-         (r1 (ffma :f32 :rne x1 y1 c0))
+         (r1 (x86-bf16-fma x1 y1 c0))
          (c1 (if (fsubnormal-p :f32 r1) (logand r1 #x80000000) r1))
          (x0 (if (fsubnormal-p :f32 a0) (logand a0 #x80000000) a0))
          (y0 (if (fsubnormal-p :f32 b0) (logand b0 #x80000000) b0))
-         (r2 (ffma :f32 :rne x0 y0 c1)))
+         (r2 (x86-bf16-fma x0 y0 c1)))
     (if (fsubnormal-p :f32 r2) (logand r2 #x80000000) r2)))
 
 ;; AVX-512 VRNDSCALE{PD,PS,PH}, VREDUCE{PD,PS,PH}, VGETEXP{PD,PS}, VGETMANT{PD,PS,PH}, VSCALEF{PD,PS,SD,SS},
@@ -652,7 +657,8 @@
                        (ne (+ be k))
                        (f (fflags fround-parts ,fmt ,rm (fsign ,fmt ,dx) ne sig))
                        (r (fround-parts ,fmt ,rm (fsign ,fmt ,dx) ne sig)))
-                  ,(unless er `(setq fpx (logior fpx (x86-mxcsr-flags f) (x86-de ,fmt f ,x ,y))))
+                  ;; VSCALEF suppresses denormal-operand exceptions for the exponent.
+                  ,(unless er `(setq fpx (logior fpx (x86-mxcsr-flags f) (x86-de ,fmt f ,x))))
                   (x86-fp-ftz ,fmt r ,er)
                   r))))))
 
@@ -683,7 +689,8 @@
        (case ,resp
          (0 ,d)
          (1 ,ts)
-         (2 (fquiet :f64 ,ts))
+         ;; QNaN(TS) forces the exponent and quiet bit even for a finite TS.
+         (2 (logior #x7FF8000000000000 ,ts))
          (3 #xFFF8000000000000)
          (4 #xFFF0000000000000)
          (5 #x7FF0000000000000)

@@ -280,7 +280,7 @@ L-*n* found here.
 | L-37 | VINSERTF128, PMULLW, PMULHW, PALIGNR | `TEMP[255:0] := ...`, `TEMP0[31:0] := ...`: temporaries of no declared width set a slice at a time | a variable as wide as its slices | `lisp.c` |
 | L-38 | VEXTRACTF128 | (pdftotext) the title's names on one line, the dash last, the rest on the next | its page (its rows were read as VEXPANDPS's, with the wrong operands) | `pages.c` |
 | L-39 | VPBROADCASTB/W/Q | no VEX sections (EVEX ones and figures) | written as VPBROADCASTD's | `VPBROADCAST.sdm` |
-| L-40 | VZEROALL, VZEROUPPER | a loop over `simd_reg_file`, which the notation has no name for | the register file zeroed | `guest.lisp` (as FXSAVE) |
+| L-40 | VZEROALL, VZEROUPPER | a loop over `simd_reg_file`, which the notation has no name for | the register file zeroed | `VZEROALL.sdm`, `VZEROUPPER.sdm` |
 | L-41 | VMOVHPD, VMOVLPD, VMOVHLPS, VPSLLDQ, VPSRLDQ, ... | sections headed `(VEX.128 & EVEX Encoded ...)` | VEX sections (the VEX forms took the legacy ones: VPSLLDQ/VPSRLDQ shifted DEST, not SRC1) | `lisp.c` |
 | L-42 | VMOVD, VMOVQ, VCVTPD2PS, VCVTTPD2DQ (VEX.128) | `DEST[MAXVL-1:64] := 0`: the zeroing starts inside the xmm register, and every MAXVL store was left to the write-back (which zeroes above 128 only) | an xmm destination's `DEST[127:k] := 0` | `lisp.c` |
 | L-43 | MOVDQA, MOVDQU, VMOVDQA, VMOVDQU | (pdftotext) their pages' headings lost: their rows run into MOVDQ2Q's table and take its `DEST := SRC[63:0]` (64 bits moved) | each form's section from its page | `MOVDQ2Q.sdm` |
@@ -371,8 +371,8 @@ A line `NAME(ARG)` defines a procedure only when its arguments are names
 
 Found while reading but handled in the generator: one-line `ELSE x;`
 without `FI` (PBLENDVB), `DOWN TO` (SHLD), `m := 0, k := 0;` (PDEP),
-`CASE ... of` in lower case (VPERM2I128), `ELSEIF` (RORX), `CF:DEST` pairs
-(ADCX).
+`CASE ... of` in lower case (VPERM2I128), `ELSEIF` (RORX). The ADCX and ADOX overrides split the
+concatenated flag and destination after computing the full sum.
 
 ## Coverage and TODO
 
@@ -381,7 +381,7 @@ without `FI` (PBLENDVB), `DOWN TO` (SHLD), `m := 0, k := 0;` (PDEP),
 `EVEX.128` vector forms without broadcast or embedded rounding are read, and
 of `EVEX.256` the lane moves VINSERTI32X4, VINSERTI64X2, VEXTRACTI32X4 and
 VEXTRACTI64X2 (`forms.c`'s `k_evex256`, unmasked); the other `EVEX.256` and
-the `EVEX.512` vector forms, masks, MMX, x87, system and segment operands, VSIB, far
+most `EVEX.512` vector forms, masks, MMX, x87, system and segment operands, VSIB, far
 pointers and branches (`rel`: control flow is the recompiler's, not a
 semantics) are rows not read as forms. Next:
 
@@ -389,9 +389,9 @@ semantics) are rows not read as forms. Next:
   loaded before the state) has `:avx512f`, a view `:join` of `xmm`, `ymmh`
   and `zmmh` (bits 511-256), with `xmm` and `ymmh` 32 registers; without it
   16 and no `zmm`. The guest role (the PS4's) names only the first 16.
-  No form reads or writes bits 511-256 yet; a VEX or EVEX write zeroes them
-  (`x86-set-vreg`), a legacy SSE one keeps them. Next: the first `EVEX.512`
-  forms (ctil's integers stop at 256 bits, `docs/ctil.md`);
+  The EVEX.512 insert and extract forms move 128-bit and 256-bit lanes
+  within these registers. A shorter VEX or EVEX write clears the upper bits
+  (`x86-set-vreg`). A legacy SSE write preserves them.
 
 * the procedures some pages call but define under another name
   (`LOGICAL_RIGHT_SHIFT_QWORDS_256b`; a procedure another page defines,
@@ -445,7 +445,8 @@ modelled), RDTSC's `TimeStampCounter`
 (`x86-tsc`, the machine's), PMULDQ's and PMULUDQ's `SignExtend64` and
 `ZeroExtend64`, the guest's mode (PE 1, VM 0, CPL 3, IOPL 0),
 section qualifiers ('When Destination Operand is ...', an opcode in
-parentheses), `FORM <name>` sections in overrides, and the masked moves'
+parentheses), `FORM <name>` sections in overrides (a final `FORM *`
+keeps the original Operation for all other forms), and the masked moves'
 per-element memory: `Load_32(mem + 4)` (N bits at an address; `mem` the
 memory operand's, `<operand>-ea`) and `MEM[address] := value` (the scatter
 pages' store, of the value's width), so that an element its mask leaves out

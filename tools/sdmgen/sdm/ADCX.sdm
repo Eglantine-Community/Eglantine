@@ -1,0 +1,8 @@
+# ADCX—Unsigned Integer Addition of Two Operands With Carry Flag -- override
+# Split the concatenated flag and destination assignment after computing the full sum.
+@operation
+TEMP[OperandSize:0] := DEST + SRC + CF;
+DEST := TEMP[OperandSize-1:0];
+CF := TEMP[OperandSize];
+@flags
+The CF flag is set according to the result. The other flags are unaffected.

@@ -1,0 +1,20 @@
+# UNPCKLPS—Unpack and Interleave Low Packed Single Precision Floating-Point Values -- override
+# Read the old destination before overwriting it and interleave each 128-bit lane.
+@operation
+FORM unpcklps.xmm.xmm/m128
+TEMP[31:0] := DEST[31:0];
+TEMP[63:32] := SRC[31:0];
+TEMP[95:64] := DEST[63:32];
+TEMP[127:96] := SRC[63:32];
+DEST := TEMP;
+FORM vunpcklps.ymm.ymm.ymm/m256
+TEMP[31:0] := SRC1[31:0];
+TEMP[63:32] := SRC2[31:0];
+TEMP[95:64] := SRC1[63:32];
+TEMP[127:96] := SRC2[63:32];
+TEMP[159:128] := SRC1[159:128];
+TEMP[191:160] := SRC2[159:128];
+TEMP[223:192] := SRC1[191:160];
+TEMP[255:224] := SRC2[191:160];
+DEST := TEMP;
+FORM *

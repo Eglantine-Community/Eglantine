@@ -1403,7 +1403,6 @@
     ("VINSERTF64X4 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 1A /r ib")
     ("VINSERTI64X2 zmm1 {k1}{z}, zmm2, xmm3/m128, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 38 /r ib")
     ("VINSERTI32X8 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W0 3A /r ib")
-    ("VINSERTI64X4 zmm1 {k1}{z}, zmm2, ymm3/m256, imm8" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F3A.W1 3A /r ib")
     ("VMAXPH xmm1{k1}{z}, xmm2, xmm3/m128/m16bcst" "an EVEX map 5 or 6 form (AVX512-FP16) is not modelled" "EVEX.128.NP.MAP5.W0 5F /r")
     ("VMAXPH ymm1{k1}{z}, ymm2, ymm3/m256/m16bcst" "an EVEX 256/512-bit vector form is not modelled" "EVEX.256.NP.MAP5.W0 5F /r")
     ("VMAXPH zmm1{k1}{z}, zmm2, zmm3/m512/m16bcst {sae}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.NP.MAP5.W0 5F /r")

@@ -1,0 +1,8 @@
+# ADOX—Unsigned Integer Addition With Overflow Flag -- override
+# Split the concatenated flag and destination assignment after computing the full sum.
+@operation
+TEMP[OperandSize:0] := DEST + SRC + OF;
+DEST := TEMP[OperandSize-1:0];
+OF := TEMP[OperandSize];
+@flags
+The OF flag is set according to the result. The other flags are unaffected.

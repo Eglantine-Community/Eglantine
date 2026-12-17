@@ -307,23 +307,17 @@
   (declare (type x86 cpu) (type u8 memp) (type u64 ea) (ignorable memp))
   (x87-fxrstor cpu ea))
 
-;; VZEROALL and VZEROUPPER ([SDM] VZEROALL, VZEROUPPER: the register file zeroed, all of each register
-;; or its bits above 127; the pages say it as a loop over 'simd_reg_file', the notation has no name for it)
+;; VZEROALL clears the register file. VZEROUPPER uses its generated operation.
 (defun x86-vzeroall (cpu memp ea)
   (declare (type x86 cpu) (type u8 memp) (type u64 ea) (ignorable memp ea))
   (dotimes (i 16) (setf (aref (x86-xmm cpu) i) 0 (aref (x86-ymmh cpu) i) 0))
   nil)
 
-(defun x86-vzeroupper (cpu memp ea)
-  (declare (type x86 cpu) (type u8 memp) (type u64 ea) (ignorable memp ea))
-  (dotimes (i 16) (setf (aref (x86-ymmh cpu) i) 0))
-  nil)
-
 (eval-when (:compile-toplevel :load-toplevel :execute)
   ;; FXSAVE and FXRSTOR, by opcode (their rows' operand 'm' is misread: the forms have odd names), whose
-  ;; Operation is the 512-byte layout of their page's Table 3-53; VZEROALL and VZEROUPPER
+  ;; Operation is the 512-byte layout of their page's Table 3-53; VZEROALL
   (defparameter *x86-state-forms* '(("NP 0F AE /0" . x86-fxsave) ("NP 0F AE /1" . x86-fxrstor)
-                                    ("VEX.256.0F.WIG 77" . x86-vzeroall) ("VEX.128.0F.WIG 77" . x86-vzeroupper)))
+                                    ("VEX.256.0F.WIG 77" . x86-vzeroall)))
 
   (defun x86-exec-arm (f)
     (let* ((m (x86-mem-operand (x86f-operands f)))
