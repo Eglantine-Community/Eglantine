@@ -83,7 +83,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
     set_tests_properties(x86_fpdiff PROPERTIES FIXTURES_REQUIRED x86_fp_cases)
     # Unlike a golden, this result depends on the executing CPU's CPUID and XCR0.
     add_test(NAME x86_hostdiff
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCC=${CMAKE_C_COMPILER} -DPROBE=${PROJECT_SOURCE_DIR}/cmake/hostcpu.c
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCC=${CMAKE_C_COMPILER} ${xspe_test_caches}
+            -DPROBE=${PROJECT_SOURCE_DIR}/cmake/hostcpu.c
             -DCTIL_OPTS=@${xspe_ctil_optdir}/x86_hostdiff.rsp
             "-DINPUT=${XSPE_CORE};${XSPE_X86}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/x86/hostdiff
             -DCASES=16 -P ${x86_t}/hostdiff.cmake)

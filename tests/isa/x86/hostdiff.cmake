@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Capture the registry after the generated DEFINSNs, before hand-written extensions.
 cmake_minimum_required(VERSION 3.28)
+# ctil's run cache from the test (-DRUN_CACHE, -DRUN_CACHE_MAX: tests/CMakeLists.txt's xspe_test_caches)
+include(${CMAKE_CURRENT_LIST_DIR}/../../caches.cmake)
 file(MAKE_DIRECTORY "${OUT}")
 set(dir "${CMAKE_CURRENT_LIST_DIR}")
 set(files)
@@ -22,7 +24,7 @@ list(INSERT files ${end} "${OUT}/forms.lisp")
 list(APPEND files "${dir}/hostdiff.lisp")
 list(JOIN files "\n" lines)
 file(WRITE "${OUT}/files.rsp" "${lines}\n")
-execute_process(COMMAND "${CTIL}" ${CTIL_OPTS} --eval "@${OUT}/files.rsp"
+execute_process(COMMAND "${CTIL}" ${CTIL_OPTS} --eval ${ctil_cache_args} "@${OUT}/files.rsp"
     OUTPUT_FILE "${OUT}/cases" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CC}" -O2 -Wall -Wextra -Werror "${dir}/hostdiff.c" "${dir}/hostrun.S" -o "${OUT}/run"
     COMMAND_ERROR_IS_FATAL ANY)
