@@ -204,10 +204,11 @@ Modes: `hle` (the first is the default; `-DXSPE_MODE`).
 | `--cpi N` | the R3000A's costs | every instruction N cycles, 1 to 64, instead of the R3000A's costs: 1 from the instruction cache, a miss's words refilled on top, an uncached fetch at its region's access time (RAM 7, the BIOS ROM from its Delay/Size), a load's wait for its memory |
 | `--cd-read-speed SPEED` | 1 | a double-speed data read's sectors and seeks: `1` the console's pace, `2`, `4` or `8` times as fast, or `max` (each next sector 2000 cycles after the program read the last one's data); single speed, XA-ADPCM, CD-DA and real-time sectors keep the console's pace, and above 1 a program that relies on the drive's fixed rate breaks (docs/run.md, "The PS1's CD drive speed") |
 | `--video-aspect ASPECT` | 4:3 | the window's shape for the picture: `4:3`, `16:9`, or `stretch` (it fills the window); the PS1 tells the game nothing, so `--video-out auto` changes nothing in the machine (docs/run.md, "Video out") |
+| `--gpu-record FILE` | none written | every GPU port word to FILE as a Lisp form `(w PORT WORD)`, for a replay |
 
 Its own settings (environment variables; the Option cell has the option that sets one):
 
 <!-- settings -->
 | Variable | Option | |
 |---|---|---|
-| `KIT_PS1_GPU_RECORD` |  | a file every GPU port word is written to, as a Lisp form `(w PORT WORD)`, for a replay |
+| `KIT_PS1_GPU_RECORD` | `--gpu-record` | a file every GPU port word is written to, as a Lisp form `(w PORT WORD)`, for a replay |

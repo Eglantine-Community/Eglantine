@@ -72,7 +72,7 @@
   (setq *dpc-status* (logand *dpc-status* (lognot (logior dpc-pipe-busy dpc-start-gclk))))
   (mi-raise +mi-dp+))
 
-;; The lists recorded for a replay (KIT_N64_RDP_RECORD=FILE, KIT_N64_RDP_FRAMES=A-B, the unix
+;; The lists recorded for a replay (--rdp-record FILE, --rdp-frames A-B, the unix
 ;; resolute; tests/sys/n64/rdpreplay.lisp): (host-n64-rdp-recorded FRAME) is 1 for a frame
 ;; recorded; (host-n64-rdp-record KIND A B), KIND 1 RDRAM's word at A is B; 2 the hidden bytes
 ;; of 16-bit words A..A+3 are B; 3 a list from A to B ran (B's bit 31: from DMEM); 4 DMEM's

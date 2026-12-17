@@ -3,9 +3,10 @@
 ;;;;
 ;;;; A binary reads its command line byte by byte (the options are compared
 ;;;; with literals by macros, cli.lisp), hands the options that are platform
-;;;; settings to the platform (a resolute reads them as environment
-;;;; variables: unix's <PREFIX>_<NAME>, KIT_PRESENT_DUMP say), and paces the
-;;;; machine's virtual clock to the host's real one (pace.lisp).
+;;;; settings to the platform, which keeps them for its resolutes
+;;;; (tools/ctil/resolute/common/setting.h: PRESENT_DUMP, --dump-frames's,
+;;;; say), and paces the machine's virtual clock to the host's real one
+;;;; (pace.lisp).
 ;;;;
 ;;;; The references keep everything in memory: *REF-HOST-ARGS* (src/lib) is
 ;;;; the command line, the clock is simulated and sleeping advances it.

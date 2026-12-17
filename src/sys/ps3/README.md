@@ -48,6 +48,9 @@ says which libraries stay xspe's.
 | `--video-scan SCAN` | progressive | the output's scan: `progressive` or `interlaced` (1080i is 1080 interlaced; refused with 720, which has no interlaced mode) |
 | `--video-refresh HZ` | 59.94, 50 at 576 | the output's refresh rate: `59.94` or `50`; 576 with 59.94 and 480 with 50 are refused |
 | `--watch ADDR[,LEN]` | none | log each write to LEN bytes (4 by default, 1 to 64) from ADDR: the bytes, the writer (a PPU thread, an SPU, the platform), the pc of its instruction or call, before and after; the PPU runs interpreted (recompiled blocks store straight to memory); needs the deterministic scheduler, so it is refused without `--deterministic` in a build with host threads |
+| `--bdvd DIR` | the image's disc | `/dev_bdvd` as a host directory, when booting an executable rather than an image |
+| `--rap-dir DIR` | none | where an NPDRM content's `<content id>.rap` is looked for (`src/sys/ps3/loader/README.md`) |
+| `--klicensee HEX` | none | an NPDRM klicensee, 32 hex digits (`src/sys/ps3/loader/README.md`) |
 
 Its own settings (environment variables; the Option cell has the option that sets one):
 
@@ -60,6 +63,6 @@ Its own settings (environment variables; the Option cell has the option that set
 | `KIT_APP_HOME` | `--app-home` | `/app_home` (default `FS-ROOT/app_home`) |
 | `KIT_FLASH` | `--flash` | `/dev_flash`, read-only: a `PS3UPDAT.PUP` file or an extracted directory (default `FS-ROOT/dev_flash`, when it is a directory) |
 | `KIT_TTY_OUT` | `--tty` | a file the TTY is appended to (default: stdout) |
-| `KIT_BDVD` |  | `/dev_bdvd` as a host directory, when booting an executable rather than an image |
-| `KIT_RAP_DIR` |  | where an NPDRM content's `<content id>.rap` is looked for (`src/sys/ps3/loader/README.md`) |
-| `KIT_KLICENSEE` |  | an NPDRM klicensee, 32 hex digits (`src/sys/ps3/loader/README.md`) |
+| `KIT_BDVD` | `--bdvd` | `/dev_bdvd` as a host directory, when booting an executable rather than an image |
+| `KIT_RAP_DIR` | `--rap-dir` | where an NPDRM content's `<content id>.rap` is looked for (`src/sys/ps3/loader/README.md`) |
+| `KIT_KLICENSEE` | `--klicensee` | an NPDRM klicensee, 32 hex digits (`src/sys/ps3/loader/README.md`) |

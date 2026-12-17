@@ -641,17 +641,21 @@ as `lle`: refused without the option, booted with it, `--help` without it).
 ## Settings: options and environment variables
 
 Options that configure the platform rather than the machine are *settings*.
-`define-options` hands them to the platform with `host-arg-setting`, which
-keeps them for the resolutes under their names
-(`tools/ctil/resolute/common/setting.h`). A resolute that does not read that
-store yet reads a setting as the environment variable `<PREFIX>_<NAME>`,
-which the platform sets from the option too (the option wins); those reads
-go one resolute at a time (`tools/ci/getenv-left.txt`). `--help` names a
-setting's variable in `[ ]` at the end of the option's line; a setting with
-no option yet has the variable alone, and `--help` lists those last. The
-machine's own words (`--net`, `--video-aspect`, `--video-out`, ...) are
-options alone: no variable sets them. These are the settings of every
-machine; a machine's own are in its page ("Each machine's page").
+Each is declared once, with the option that sets it: `(:setting "--fs-root"
+"FS_ROOT" ...)` among a machine's options, or a subsystem's
+`define-host-setting` (`src/core/host.lisp`), whose option is its name in
+lower case, each `_` a `-` (`VK_DEVICE`: `--vk-device`), and which `--help`
+lists last, as the options of the platform. `define-options` hands the
+option's value to the platform with `host-arg-setting`, which keeps it for
+the resolutes under its name (`tools/ctil/resolute/common/setting.h`). A
+resolute that does not read that store yet reads a setting as the
+environment variable `<PREFIX>_<NAME>`, which the platform sets from the
+option too (the option wins); those reads go one resolute at a time
+(`tools/ci/getenv-left.txt`), and `--help` names a setting's variable in
+`[ ]` at the end of its option's line until then. The machine's own words
+(`--net`, `--video-aspect`, `--video-out`, ...) are options alone: no
+variable sets them. These are the settings of every machine; a machine's
+own are in its page ("Each machine's page").
 
 <!-- settings -->
 | Variable | Option | |
@@ -659,55 +663,55 @@ machine; a machine's own are in its page ("Each machine's page").
 | `KIT_PRESENT_DUMP` | `--dump-frames` | the directory headless frames go to (default: none written) |
 | `KIT_PAD_SCRIPT` | `--pad-script` | a pad script ("Scripted input"; default: none) |
 | `KIT_PAD_ROUTE` | `--pad-route` | where a scripted run's input is written as a pad script ("Scripted input"; default: none written) |
-| `KIT_PAD_LIVE` |  | a pad script read as live input, merged over a scripted run's script as the keyboard and the gamepad are, its line `close` the window's close button: the tests' hand (default: none) |
-| `KIT_INPUT_DEV` |  | a build with the `evdev` input host: input device paths, comma separated (default: every `/dev/input/event0` to `event31` that opens) |
-| `KIT_INPUT_GRAB` |  | a build with the `evdev` input host: `1` takes each device exclusively with `EVIOCGRAB` (default `0`: shared) |
-| `KIT_JOY` |  | MS-DOS, the dos input back end: the gameport's form, `2x2` (two joysticks, A pad 0 and B pad 1, two axes and two buttons each), `4axis` (one stick of four axes and four buttons, as the CH Flightstick and ThrustMaster FCS) or `none` (the port not read) (default `2x2`; no card or no stick: not read) ([hid.md](hid.md), "The dos back end") |
-| `KIT_JOY_MS` |  | MS-DOS: the axes are timed at most every this many milliseconds (a measure takes up to 1.2 ms; the buttons are read at every poll) (default 8) |
-| `KIT_JOY_CAL` |  | MS-DOS: each axis's ends and centre in microseconds, `lo:mid:hi`, A-X, A-Y, B-X, B-Y apart by commas (default: the centre measured at start, the stick let go, the ends from the pot's model and widened by what is seen) |
+| `KIT_PAD_LIVE` | `--pad-live` | a pad script read as live input, merged over a scripted run's script as the keyboard and the gamepad are, its line `close` the window's close button: the tests' hand (default: none) |
+| `KIT_INPUT_DEV` | `--input-dev` | a build with the `evdev` input host: input device paths, comma separated (default: every `/dev/input/event0` to `event31` that opens) |
+| `KIT_INPUT_GRAB` | `--input-grab` | a build with the `evdev` input host: `1` takes each device exclusively with `EVIOCGRAB` (default `0`: shared) |
+| `KIT_JOY` | `--joy` | MS-DOS, the dos input back end: the gameport's form, `2x2` (two joysticks, A pad 0 and B pad 1, two axes and two buttons each), `4axis` (one stick of four axes and four buttons, as the CH Flightstick and ThrustMaster FCS) or `none` (the port not read) (default `2x2`; no card or no stick: not read) ([hid.md](hid.md), "The dos back end") |
+| `KIT_JOY_MS` | `--joy-ms` | MS-DOS: the axes are timed at most every this many milliseconds (a measure takes up to 1.2 ms; the buttons are read at every poll) (default 8) |
+| `KIT_JOY_CAL` | `--joy-cal` | MS-DOS: each axis's ends and centre in microseconds, `lo:mid:hi`, A-X, A-Y, B-X, B-Y apart by commas (default: the centre measured at start, the stick let go, the ends from the pot's model and widened by what is seen) |
 | `KIT_CONTROL_LOG` | `--control-log` | a file the control mode's pad commands are logged to (default: none) |
 | `KIT_LOAD_STATE` | `--load-state` | a save state to start from (default: none) |
 | `KIT_FS_ROOT` | `--fs-root` | the guest file systems' root (default `./kit-fs`; with `--deterministic`, a fresh, empty one) |
-| `KIT_VK_DEVICE` |  | the Vulkan physical device by index (default: the build's GPU by its identity in a device build, else the first discrete GPU; [The GPU a run opens](#the-gpu-a-run-opens)) |
-| `KIT_VK_OFF` |  | keys turned off as the driver table (`tools/ctil/resolute/vulkan/bans.h`) turns them off, a comma list: an extension (`VK_KHR_push_descriptor`, `VK_KHR_dynamic_rendering_local_read`, `VK_EXT_depth_clip_control`, ...) or a command (`vkCmdPushDescriptorSet`); the planner takes another plan (a test of it; default: none) |
-| `KIT_VK_UPLOAD_CHUNK` |  | the upload buffer in allocations of at most this many MB (a test of the split; default: the driver's maximum allocation) |
-| `KIT_VK_UPLOAD_HOST` |  | a Vulkan build: `1` keeps the upload buffer in host RAM instead of device-local host-visible memory (default `0`: device-local when available) |
-| `KIT_VK_PIPELINE_RECORDS` |  | a folder that receives each graphics pipeline's state (`pipeline.txt`, `device.txt`, and `.spv` shaders) before driver creation, kept on driver error or crash for standalone replay (default: none) |
-| `KIT_VK_SYNC_WRITEBACK` |  | a Vulkan build: `1` waits for each GPU readback synchronously instead of reading asynchronously (default `0`: async) |
-| `KIT_PRESENT_MODE` |  | a Vulkan build: the initial present mode (`fifo`, `mailbox` or `immediate`; default: the presenter's choice) |
-| `KIT_PRESENT_TIMING` |  | a Vulkan build: enable present timing telemetry (default: off) |
-| `KIT_MTL_DEVICE` |  | a Metal build: the Metal physical device by index (default `0`: the system default / first Metal 4 device) |
-| `KIT_MTL_OFF` |  | a Metal build: features turned off, a comma list of names or `0x` keys (default: none) |
-| `KIT_MTL_ARCHIVE` |  | a Metal build: path to a Metal binary archive loaded and updated with compiled pipelines (default: none) |
-| `KIT_MTL_CAPTURE` |  | a Metal build: write a Metal GPU capture trace document to this path (requires `MTL_CAPTURE_ENABLED=1`; default: off) |
-| `KIT_DX12_ADAPTER` |  | a build with the dx12 resolute: the DXGI adapter by index (default: the first hardware one that makes a Direct3D 12 device, else a software one); a value that is not a number is refused, `invalid KIT_DX12_ADAPTER=<value>` |
-| `KIT_DX12_OFF` |  | a build with the dx12 resolute: features turned off, a comma list of names or of `0x` keys (default: none) |
-| `KIT_DX12_DEBUG` |  | a build with the dx12 resolute: `0`, `false` or `off` turns Direct3D 12's debug layer off (default: on where the SDK layers are installed) |
-| `KIT_DX12_DEBUG_INFO` |  | a build with the dx12 resolute: the debug layer's information messages are printed too (default: errors and warnings alone) |
-| `KIT_DXIL_DLL` |  | a build with the dx12 resolute: the `dxil.dll` that signs shaders (default: the newest under the Windows Kits' `bin`) |
-| `KIT_HSA_RUNTIME` |  | a build with the hsa resolute: ROCm's HSA runtime library (default: `libhsa-runtime64.so.1`) |
-| `KIT_AMDGPU_DEVICE` |  | a build with the amdgpu resolute: the amdgpu render node it opens (default: the first of `/dev/dri/renderD128` to `renderD191` whose driver is amdgpu); a node that does not open, or whose driver is not amdgpu, falls back to that search, and nothing says so yet |
-| `KIT_D3DKMT_ADAPTER` |  | a build with the `d3dkmt` resolute: the matching WDDM adapter by index (default: the first matching vendor adapter found via `D3DKMTEnumAdapters2`) |
-| `KIT_PAR_WORKERS` |  | the worker threads that run the description's independent loops ([docs/ctil.md](ctil.md#independent-loops): the software rasterizer's vertices and tiles, `XSPE_GPU=sw`); 1 runs them on the calling thread alone (default: the online CPUs, at most 32) |
-| `KIT_FRAME_TABLE` |  | on Unix and Win32: `0` disables the build's frame deadline wait table and keeps the 2 ms pace (default `1`: enabled) |
-| `KIT_FRAME_CRTC` |  | on Unix and Win32: frame deadline phase source, `real` (display vblank) or `fake` (synthetic) (default: automatic) |
-| `KIT_FRAME_STATS` |  | on Unix and Win32: `1` prints frame pacing latency statistics at exit; `2` also logs GPU submission stats on Vulkan (default `0`: off) |
-| `KIT_SHADE_DEBUG` |  | a number the machine's presenter reads for a debug view of its shaders (default 0: none) |
-| `KIT_AUDIO_OUT` |  | write the audio as raw stereo s16le (`KIT_AUDIO_FORMAT`'s samples) to this file instead of playing it, at `KIT_AUDIO_RATE` for a machine on the audio state, else at 48 kHz (default: played); with `KIT_AUDIO` naming the build's device host, played and also written, each period as the ring holds it (a check: one copy) |
-| `KIT_AUDIO_RATE` |  | the audio state's output rate, 8000 to 192000 ([audio.md](audio.md); default 48000) |
-| `KIT_AUDIO_PERIOD` |  | the audio state's ring period, 16 to 8192 frames (default 256) |
-| `KIT_AUDIO_PERIODS` |  | the periods in the audio state's ring, 2 to 64: the most the mixer runs ahead of the device (default 8) |
-| `KIT_AUDIO_RESAMPLE` |  | the audio state's resampling to the output rate: `hold`, `nearest`, `linear`, `gauss-spu` or `sinc` (default: the machine's own, as before the audio state: `hold`, the N64's `linear`) |
-| `KIT_AUDIO_FORMAT` |  | the audio state's ring and `KIT_AUDIO_OUT`'s samples: `s16le`, `s16be`, `s8` or `u8` (default `s16le`) |
-| `KIT_AUDIO_MIX` |  | `os`: the ring at the machine's own rate, the host's mixer resamples it (SDL's stream, the kernel's feeder, ALSA's plug, the server) (default `ref`: the reference resamples) |
-| `KIT_AUDIO` |  | `none`: no audio; the build's host by name (`sdl`, `oss`, `alsa`, `pulse`, `pipewire`, `asio`: `XSPE_AUDIO_HOST`, [audio.md](audio.md), "Hosts"): played even with `KIT_AUDIO_OUT`; in a build with no wait (`XSPE_AUDIO_PACE=free`) the device plays only then (default: played, unless `KIT_AUDIO_OUT` writes a file). The host is chosen when the kit is built, not here |
-| `KIT_AUDIO_DEV` |  | the device host's device: OSS's (default `/dev/dsp`, FreeBSD's default unit; `/dev/dspN` a unit), ALSA's PCM (default `default`; `hw:N`: the mixer stores into the device's buffer), PulseAudio's sink, PipeWire's target node (default: the server's default) |
-| `KIT_WL_LEASE` |  | a build with the wayland_lease window host: the connector the compositor leases, by its name, such as `DP-2` (default: the first one it offers). With no connector to lease (none offered, this one not offered, or the lease refused), the build that chose the lease way refuses, with the names offered; the run's choice (a dynamic build) shows a window of the compositor instead, said once ([window.md](window.md), "wayland_lease") |
-| `KIT_DRM_DEV` |  | a build with the android_kms window host: the DRM card driven (default `/dev/dri/card0`) |
-| `KIT_FB_DEV` |  | a build with the android_fbdev window host: the framebuffer (default `/dev/graphics/fb0`, else `/dev/fb0`) |
-| `KIT_ASIO_DRIVER` |  | a build with the ASIO audio host (`XSPE_AUDIO_HOST=asio`, Windows): the driver, by its name under `HKEY_LOCAL_MACHINE\SOFTWARE\ASIO` (default: the first there); one not there is refused, with the names there are ([audio.md](audio.md), "ASIO"). `KIT_AUDIO_RATE` asks the driver's rate (else its own) and `KIT_AUDIO_PERIOD` its buffer size (else its preferred) |
-| `KIT_AUDIO_QUEUE` |  | `adaptive`: SDL's queue held at a target that the device's underruns raise, by the stream's rate (default: the queue as deep as it filled while the device opened, a block dropped over 200 ms) |
-| `KIT_AUDIO_STRETCH` |  | pitch-preserving WSOLA time-stretching on live playback when the producer is slower than real time (`tools/ctil/resolute/common/audstretch.h`; `auto`, `on`, or `off`, default `auto`): active on live `host-audio-period` output and auto-engaged on first underrun for live `host-audio-commit` output; bit-identical passthrough at 1.0x speed, never alters `KIT_AUDIO_OUT` or emulation timing |
+| `KIT_VK_DEVICE` | `--vk-device` | the Vulkan physical device by index (default: the build's GPU by its identity in a device build, else the first discrete GPU; [The GPU a run opens](#the-gpu-a-run-opens)) |
+| `KIT_VK_OFF` | `--vk-off` | keys turned off as the driver table (`tools/ctil/resolute/vulkan/bans.h`) turns them off, a comma list: an extension (`VK_KHR_push_descriptor`, `VK_KHR_dynamic_rendering_local_read`, `VK_EXT_depth_clip_control`, ...) or a command (`vkCmdPushDescriptorSet`); the planner takes another plan (a test of it; default: none) |
+| `KIT_VK_UPLOAD_CHUNK` | `--vk-upload-chunk` | the upload buffer in allocations of at most this many MB (a test of the split; default: the driver's maximum allocation) |
+| `KIT_VK_UPLOAD_HOST` | `--vk-upload-host` | a Vulkan build: `1` keeps the upload buffer in host RAM instead of device-local host-visible memory (default `0`: device-local when available) |
+| `KIT_VK_PIPELINE_RECORDS` | `--vk-pipeline-records` | a folder that receives each graphics pipeline's state (`pipeline.txt`, `device.txt`, and `.spv` shaders) before driver creation, kept on driver error or crash for standalone replay (default: none) |
+| `KIT_VK_SYNC_WRITEBACK` | `--vk-sync-writeback` | a Vulkan build: `1` waits for each GPU readback synchronously instead of reading asynchronously (default `0`: async) |
+| `KIT_PRESENT_MODE` | `--present-mode` | a Vulkan build: the initial present mode (`fifo`, `mailbox` or `immediate`; default: the presenter's choice) |
+| `KIT_PRESENT_TIMING` | `--present-timing` | a Vulkan build: enable present timing telemetry (default: off) |
+| `KIT_MTL_DEVICE` | `--mtl-device` | a Metal build: the Metal physical device by index (default `0`: the system default / first Metal 4 device) |
+| `KIT_MTL_OFF` | `--mtl-off` | a Metal build: features turned off, a comma list of names or `0x` keys (default: none) |
+| `KIT_MTL_ARCHIVE` | `--mtl-archive` | a Metal build: path to a Metal binary archive loaded and updated with compiled pipelines (default: none) |
+| `KIT_MTL_CAPTURE` | `--mtl-capture` | a Metal build: write a Metal GPU capture trace document to this path (requires `MTL_CAPTURE_ENABLED=1`; default: off) |
+| `KIT_DX12_ADAPTER` | `--dx12-adapter` | a build with the dx12 resolute: the DXGI adapter by index (default: the first hardware one that makes a Direct3D 12 device, else a software one); a value that is not a number is refused, `invalid KIT_DX12_ADAPTER=<value>` |
+| `KIT_DX12_OFF` | `--dx12-off` | a build with the dx12 resolute: features turned off, a comma list of names or of `0x` keys (default: none) |
+| `KIT_DX12_DEBUG` | `--dx12-debug` | a build with the dx12 resolute: `0`, `false` or `off` turns Direct3D 12's debug layer off (default: on where the SDK layers are installed) |
+| `KIT_DX12_DEBUG_INFO` | `--dx12-debug-info` | a build with the dx12 resolute: the debug layer's information messages are printed too (default: errors and warnings alone) |
+| `KIT_DXIL_DLL` | `--dxil-dll` | a build with the dx12 resolute: the `dxil.dll` that signs shaders (default: the newest under the Windows Kits' `bin`) |
+| `KIT_HSA_RUNTIME` | `--hsa-runtime` | a build with the hsa resolute: ROCm's HSA runtime library (default: `libhsa-runtime64.so.1`) |
+| `KIT_AMDGPU_DEVICE` | `--amdgpu-device` | a build with the amdgpu resolute: the amdgpu render node it opens (default: the first of `/dev/dri/renderD128` to `renderD191` whose driver is amdgpu); a node that does not open, or whose driver is not amdgpu, falls back to that search, and nothing says so yet |
+| `KIT_D3DKMT_ADAPTER` | `--d3dkmt-adapter` | a build with the `d3dkmt` resolute: the matching WDDM adapter by index (default: the first matching vendor adapter found via `D3DKMTEnumAdapters2`) |
+| `KIT_PAR_WORKERS` | `--par-workers` | the worker threads that run the description's independent loops ([docs/ctil.md](ctil.md#independent-loops): the software rasterizer's vertices and tiles, `XSPE_GPU=sw`); 1 runs them on the calling thread alone (default: the online CPUs, at most 32) |
+| `KIT_FRAME_TABLE` | `--frame-table` | on Unix and Win32: `0` disables the build's frame deadline wait table and keeps the 2 ms pace (default `1`: enabled) |
+| `KIT_FRAME_CRTC` | `--frame-crtc` | on Unix and Win32: frame deadline phase source, `real` (display vblank) or `fake` (synthetic) (default: automatic) |
+| `KIT_FRAME_STATS` | `--frame-stats` | on Unix and Win32: `1` prints frame pacing latency statistics at exit; `2` also logs GPU submission stats on Vulkan (default `0`: off) |
+| `KIT_SHADE_DEBUG` | `--shade-debug` | a number the machine's presenter reads for a debug view of its shaders (default 0: none) |
+| `KIT_AUDIO_OUT` | `--audio-out` | write the audio as raw stereo s16le (`KIT_AUDIO_FORMAT`'s samples) to this file instead of playing it, at `KIT_AUDIO_RATE` for a machine on the audio state, else at 48 kHz (default: played); with `KIT_AUDIO` naming the build's device host, played and also written, each period as the ring holds it (a check: one copy) |
+| `KIT_AUDIO_RATE` | `--audio-rate` | the audio state's output rate, 8000 to 192000 ([audio.md](audio.md); default 48000) |
+| `KIT_AUDIO_PERIOD` | `--audio-period` | the audio state's ring period, 16 to 8192 frames (default 256) |
+| `KIT_AUDIO_PERIODS` | `--audio-periods` | the periods in the audio state's ring, 2 to 64: the most the mixer runs ahead of the device (default 8) |
+| `KIT_AUDIO_RESAMPLE` | `--audio-resample` | the audio state's resampling to the output rate: `hold`, `nearest`, `linear`, `gauss-spu` or `sinc` (default: the machine's own, as before the audio state: `hold`, the N64's `linear`) |
+| `KIT_AUDIO_FORMAT` | `--audio-format` | the audio state's ring and `KIT_AUDIO_OUT`'s samples: `s16le`, `s16be`, `s8` or `u8` (default `s16le`) |
+| `KIT_AUDIO_MIX` | `--audio-mix` | `os`: the ring at the machine's own rate, the host's mixer resamples it (SDL's stream, the kernel's feeder, ALSA's plug, the server) (default `ref`: the reference resamples) |
+| `KIT_AUDIO` | `--audio` | `none`: no audio; the build's host by name (`sdl`, `oss`, `alsa`, `pulse`, `pipewire`, `asio`: `XSPE_AUDIO_HOST`, [audio.md](audio.md), "Hosts"): played even with `KIT_AUDIO_OUT`; in a build with no wait (`XSPE_AUDIO_PACE=free`) the device plays only then (default: played, unless `KIT_AUDIO_OUT` writes a file). The host is chosen when the kit is built, not here |
+| `KIT_AUDIO_DEV` | `--audio-dev` | the device host's device: OSS's (default `/dev/dsp`, FreeBSD's default unit; `/dev/dspN` a unit), ALSA's PCM (default `default`; `hw:N`: the mixer stores into the device's buffer), PulseAudio's sink, PipeWire's target node (default: the server's default) |
+| `KIT_WL_LEASE` | `--wl-lease` | a build with the wayland_lease window host: the connector the compositor leases, by its name, such as `DP-2` (default: the first one it offers). With no connector to lease (none offered, this one not offered, or the lease refused), the build that chose the lease way refuses, with the names offered; the run's choice (a dynamic build) shows a window of the compositor instead, said once ([window.md](window.md), "wayland_lease") |
+| `KIT_DRM_DEV` | `--drm-dev` | a build with the android_kms window host: the DRM card driven (default `/dev/dri/card0`) |
+| `KIT_FB_DEV` | `--fb-dev` | a build with the android_fbdev window host: the framebuffer (default `/dev/graphics/fb0`, else `/dev/fb0`) |
+| `KIT_ASIO_DRIVER` | `--asio-driver` | a build with the ASIO audio host (`XSPE_AUDIO_HOST=asio`, Windows): the driver, by its name under `HKEY_LOCAL_MACHINE\SOFTWARE\ASIO` (default: the first there); one not there is refused, with the names there are ([audio.md](audio.md), "ASIO"). `KIT_AUDIO_RATE` asks the driver's rate (else its own) and `KIT_AUDIO_PERIOD` its buffer size (else its preferred) |
+| `KIT_AUDIO_QUEUE` | `--audio-queue` | `adaptive`: SDL's queue held at a target that the device's underruns raise, by the stream's rate (default: the queue as deep as it filled while the device opened, a block dropped over 200 ms) |
+| `KIT_AUDIO_STRETCH` | `--audio-stretch` | pitch-preserving WSOLA time-stretching on live playback when the producer is slower than real time (`tools/ctil/resolute/common/audstretch.h`; `auto`, `on`, or `off`, default `auto`): active on live `host-audio-period` output and auto-engaged on first underrun for live `host-audio-commit` output; bit-identical passthrough at 1.0x speed, never alters `KIT_AUDIO_OUT` or emulation timing |
 
 The wait for the audio device is a build option, `-DXSPE_AUDIO_PACE`:
 `device` (the machine waits when the device's ring is full; the default

@@ -72,6 +72,9 @@ refuse("a number with a wrong suffix" "--insns needs a number, and was given '5Q
 refuse("no number" "--frames needs a number, and the command line ends after it" image --frames)
 refuse("no path" "--bios needs a value (FILE), and the command line ends after it" image --bios)
 refuse("no setting" "--fs-root needs a value (DIR), and the command line ends after it" image --fs-root)
+refuse("no value of a platform setting's option" "--vk-device needs a value (N), and the command line ends after it"
+    image --vk-device)
+refuse("a platform setting's option near one" "unknown option --vk-devise (did you mean --vk-device?)" --vk-devise 1 image)
 refuse("under a range" "--cpi takes 1 to 64, and was given 0" --cpi 0 image)
 refuse("over a range" "--cpi takes 1 to 64, and was given 65" --cpi 65 image)
 refuse("not of a list" "--rdram takes 4 or 8, and was given 5" --rdram 5 image)
@@ -182,9 +185,9 @@ foreach(want
         "\noptions of this machine:\n  --alpha +a flag\n  --cpi N +a number of a range [(]default 2[)]\n"
         "\n  --shape S +a word, round or square [(]default round[)]\n"
         "\n  --video-out MODE +the video modes the console offers the game[^\n]*[)]\n"
-        "\nsettings with no option [(]environment variables; an option's is named in [[] []][)]:\n"
-        "\n  KIT_VK_DEVICE N "
-        "\n  KIT_OPTTEST_RECORD FILE +a setting with no option\n$")
+        "\n  --record FILE +a setting of this machine [(]default: none[)] [[]KIT_OPTTEST_RECORD[]]\n"
+        "\noptions of the platform [(]settings its resolutes read[)]:\n"
+        "\n  --vk-device N +the Vulkan physical device by index[^\n]* [[]KIT_VK_DEVICE[]]\n")
     if(NOT out MATCHES "${want}")
         string(APPEND failed "\n  --help has no match of [${want}]")
     endif()
@@ -247,4 +250,4 @@ endif()
 if(failed)
     message(FATAL_ERROR "the command line:${failed}")
 endif()
-message("the command line: 30 refusals, the words with no setting of the environment, --help and the mode line as wanted")
+message("the command line: 38 refusals, the words with no setting of the environment, --help and the mode line as wanted")

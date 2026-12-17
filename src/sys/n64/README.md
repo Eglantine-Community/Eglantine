@@ -214,11 +214,13 @@ Modes: `hle`, `lle` (the first is the default; `-DXSPE_MODE`).
 | `--trace-at N` | 0: the first | start `--trace` at the Nth instruction |
 | `--pif FILE` | the HLE boot | only in an `lle` build: a PIF ROM image (1984 bytes), run from the reset vector |
 | `--rdp-software` | off: through the Voodoo2 | only in a build with the Voodoo2 pair: the RDP draws with its own rasteriser |
+| `--rdp-record FILE` | none written | the RDP's lists to FILE as Lisp forms, for a replay |
+| `--rdp-frames A-B` | 0-0 | with `--rdp-record`: the frames recorded |
 
 Its own settings (environment variables; the Option cell has the option that sets one):
 
 <!-- settings -->
 | Variable | Option | |
 |---|---|---|
-| `KIT_N64_RDP_RECORD` |  | a file the RDP's lists are written to as Lisp forms, for a replay (`src/isa/voodoo/README.md`) |
-| `KIT_N64_RDP_FRAMES` |  | with `KIT_N64_RDP_RECORD`: the frames recorded, `A-B` (default `0-0`) |
+| `KIT_N64_RDP_RECORD` | `--rdp-record` | a file the RDP's lists are written to as Lisp forms, for a replay (`src/isa/voodoo/README.md`) |
+| `KIT_N64_RDP_FRAMES` | `--rdp-frames` | with `KIT_N64_RDP_RECORD`: the frames recorded, `A-B` (default `0-0`) |

@@ -67,9 +67,9 @@
   (:word "--video-resolution" *opt-video-resolution* "R" "the system's output resolution, the game choosing it or one under it: 1080, 720, 576 or 480 (default 1080)" ("1080" "720" "576" "480"))
   (:word "--video-scan" *opt-video-scan* "SCAN" "the output's scan: progressive or interlaced (1080i is 1080 interlaced; 720 has no interlaced mode) (default progressive)" ("progressive" "interlaced"))
   (:word "--video-refresh" *opt-video-refresh* "HZ" "the output's refresh rate: 59.94 or 50 (default 59.94, 50 at 576)" ("59.94" "50") :default "59.94, 50 at 576")
-  (:env "BDVD" "DIR" "/dev_bdvd as a host directory, when IMAGE is an executable (default: the image's disc)")
-  (:env "RAP_DIR" "DIR" "where an NPDRM content's <content id>.rap is looked for")
-  (:env "KLICENSEE" "HEX" "an NPDRM klicensee, 32 hex digits")
+  (:setting "--bdvd" "BDVD" "DIR" "/dev_bdvd as a host directory, when IMAGE is an executable (default: the image's disc)")
+  (:setting "--rap-dir" "RAP_DIR" "DIR" "where an NPDRM content's <content id>.rap is looked for (default: none)")
+  (:setting "--klicensee" "KLICENSEE" "HEX" "an NPDRM klicensee, 32 hex digits (default: none)")
   (:path "--watch" *opt-watch* "ADDR[,LEN]" "log each write to LEN bytes (4; 1 to 64) from ADDR, its writer and pc; the PPU runs interpreted"))
 
 ;;; ---- the run --------------------------------------------------------------------------------

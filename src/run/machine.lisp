@@ -198,7 +198,7 @@
      (:refuse-shorthand NAME WHY)"
     (let* ((own (loop for o in options
                       append (case (first o)
-                               ((:arg :env :group) nil)
+                               ((:arg :group) nil)
                                (:path-range (range-names (second o) (third o)))
                                (t (list (second o))))))
            (taken (loop for o in options
@@ -268,9 +268,10 @@
            (t 0))))))
 
 ;; (define-machine-options "what IMAGE is" option...): the command line, the
-;; image, the shared options then the machine's (cli.lisp's forms; its :env
-;; forms are its settings with no option; its :shorthand forms the shorthands it
-;; takes, above): PARSE-ARGS, USAGE and MACHINE-NEEDED-CHECK
+;; image, the shared options, the machine's (cli.lisp's forms; its :shorthand
+;; forms the shorthands it takes, above), then the platform's settings that the
+;; loaded subsystems declare (define-host-setting, src/core/host.lisp), each an
+;; option: PARSE-ARGS, USAGE and MACHINE-NEEDED-CHECK
 (defmacro define-machine-options (image &rest options)
   "(:video-aspect (W...) \"what\") among OPTIONS: the shared --video-aspect takes the machine's
    words W, the first its default, into *OPT-VIDEO-ASPECT*; (:acpi): the ACPI options (above)"
@@ -281,8 +282,7 @@
                                      ((and (eq (first o) :shorthand) (getf (nthcdr 5 o) :rw))
                                       (list (shorthand-of o) (commit-option)))
                                      (t (list (shorthand-of o))))))
-         (own (remove :env options :key #'first))
-         (settings (remove :env options :key #'first :test-not #'eq))
+         (own options)
          (host-settings (active-host-settings)))
     `(progn
       ,(needed-check own)
@@ -292,10 +292,10 @@
        ,@*shared-options*
        ,(explore-option)
        ,@(when own `((:group "options of this machine:") ,@own))
-       ,@(when (or host-settings settings)
-           `((:group "settings with no option (environment variables; an option's is named in [ ]):")
-             ,@host-settings ,@settings))
-       ,@(shorthand-refusals (append *shared-options* (list (explore-option)) own))))))
+       ,@(when host-settings
+           `((:group "options of the platform (settings its resolutes read):")
+             ,@host-settings))
+       ,@(shorthand-refusals (append *shared-options* (list (explore-option)) own host-settings))))))
 
 ;;; ---- what the binary is, and how a run goes -----------------------------------------------------
 ;;; Four things, said in the same words by --help, by a run's first line and by docs/run.md:

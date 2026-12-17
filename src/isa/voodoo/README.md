@@ -146,7 +146,7 @@ first):
 * Pixels past 640 x 480.
 
 Game frames: the RDP lists are recorded by the binary
-(`KIT_N64_RDP_RECORD`, src/sys/n64/dp.lisp) and replayed by
+(`--rdp-record FILE`, src/sys/n64/dp.lisp) and replayed by
 tests/sys/n64/rdpreplay.lisp, once through the pair and once through the
 rasteriser.
 

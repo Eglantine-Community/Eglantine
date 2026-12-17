@@ -342,7 +342,7 @@ when set; `/dev_flash`, read-only, from `$KIT_FLASH`, else `FS-ROOT/dev_flash`
 when that is a directory, a firmware dump). `/dev_bdvd` is the disc image the game booted from, read through
 the loader's ISO reader (fs.lisp `disc-lookup`/`disc-read`, redefined in
 src/sys/ps3/loader/iso.lisp); booted from a host file, it is a host directory
-(`$KIT_BDVD` when set). Audio is mixed to stereo (centre and surrounds
+(`--bdvd DIR` when given). Audio is mixed to stereo (centre and surrounds
 folded in at -3 dB) at 48 kHz s16le and played through SDL3 (the sdl3
 resolute, a build with `CTIL_HAVE_SDL3`), or appended raw to
 `$KIT_AUDIO_OUT` when that is set, or dropped (`KIT_AUDIO=none`, or no

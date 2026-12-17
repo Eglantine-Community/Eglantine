@@ -65,8 +65,6 @@
 ;;;;   (:arg var "X" "what")                    VAR becomes the index of the one
 ;;;;                                            argument that is not an option (a
 ;;;;                                            second one is refused)
-;;;;   (:env "SETTING" "X" "what")              a platform setting with no option:
-;;;;                                            a line of the usage text only
 ;;;;   (:group "text")                          a line of the usage text: a title
 ;;;;                                            for the options after it
 ;;;;   (:refuse "--name" "why")                 an option this build left out
@@ -339,8 +337,8 @@
 
 (defmacro define-options (parse usage &rest options)
   (let ((i (intern "I")) (text "")
-        (named (remove-if (lambda (o) (member (first o) '(:arg :env :group))) options))
-        (near-ones (remove-if (lambda (o) (member (first o) '(:arg :env :group :refuse-shorthand))) options)))
+        (named (remove-if (lambda (o) (member (first o) '(:arg :group))) options))
+        (near-ones (remove-if (lambda (o) (member (first o) '(:arg :group :refuse-shorthand))) options)))
     (dolist (o options)
       (setq text (concatenate 'string text
                               (ecase (first o)
@@ -367,7 +365,6 @@
                                              (at (mismatch name what)))
                                         (usage-line (third o) nil
                                                     (if (or (null at) (= at (length name))) (subseq what (length name)) what))))
-                                (:env (usage-line (format nil "KIT_~A" (second o)) (third o) (fourth o)))
                                 (:group (format nil "~A~%" (second o)))
                                 (:refuse "")
                                 (:refuse-shorthand "")))))

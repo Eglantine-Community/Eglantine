@@ -12,10 +12,12 @@ so a new machine is held from the commit that adds it.
   for a machine's. The page has a table under the marker line <!-- options -->, whose header starts
   | Option | Default |. Each declared option has a row, each row's options are declared there, and each row
   says a default. A file that declares none has no such table
-- settings: the platform's settings (KIT_<NAME>) are the declarations' :setting and :env forms. Each is one the
-  resolutes read (CTIL_ENV("<NAME>") in tools/ctil/resolute), and each one they read is declared. The page of the
-  file that declares them has a table under <!-- settings -->, whose header starts | Variable | Option |, with a
-  row for each and no other, and the option that sets it
+- settings: the platform's settings (KIT_<NAME>) are the declarations' :setting forms and the subsystems'
+  define-host-setting (src/core/host.lisp), each with the option that sets it (a define-host-setting's :option, else
+  --name in lower case, each _ a -). Each is one the resolutes read (CTIL_ENV("<NAME>") in tools/ctil/resolute),
+  and each one they read is declared. The page of the file that declares them has a table under
+  <!-- settings -->, whose header starts | Variable | Option |, with a row for each and no other, and the option
+  that sets it; --help's option of a setting has its row there
 - modes: a machine's page has the marker line <!-- modes --> and under it a line with the machine's modes in
   code spans, as its src/sys/<machine>/machine.cmake sets them (XSPE_MACHINE_MODES, in its order; hle when it
   sets none)
@@ -23,7 +25,7 @@ so a new machine is held from the commit that adds it.
   docs/run.md
 - mentions: in docs/run.md, README.md, docs/tests.md and the machines' READMEs, an option on a line of a code
   block that runs kit, and a code span that is an option (`--name`, `--name VALUE`), is one a machine
-  declares, or one of another program this script lists (OTHER_OPTIONS)
+  declares (a setting's option among them), or one of another program this script lists (OTHER_OPTIONS)
 - links: each relative link of README.md, docs/ and the READMEs under src/, tools/ and tests/, in Markdown's
   [text](target) and [name]: target, HTML's src= and href=, outside code, names a file or folder that is
   there. Its anchor is a heading of the Markdown it names, as GitHub makes one, or an <a name=> or id= in
@@ -132,8 +134,8 @@ VIDEO_ASPECT_FORM = re.compile(r'\(:video-aspect\s+\(')
 # --help only for machines whose main.lisp opts in with (:acpi)
 ACPI_DEF = re.compile(r'\(defparameter\s+\*acpi-options\*')
 ACPI_FORM = re.compile(r'\(:acpi\s*\)')
-ENV_FORM = re.compile(r'\(:env\s+"([A-Z0-9_]+)"')
 HOST_SETTING_FORM = re.compile(r'\(define-host-setting\s+"([A-Z0-9_]+)"')
+HOST_SETTING_OPTION = re.compile(r':option\s+"(--[a-z0-9-]+)"')
 # (:refuse "--name" "why"): an option a build may leave out, refused there with WHY (src/run/cli.lisp)
 REFUSE_FORM = re.compile(r'\(:refuse\s+"(--[a-z0-9-]+)"\s+"((?:[^"\\]|\\.)*)"')
 ENV_READ = re.compile(r'\bCTIL_ENV\s*\(([^)]+)\)', re.S)
@@ -517,12 +519,17 @@ class Declared:
             for m in ACPI_DEF.finditer(code):
                 for o in OPTION_FORM.finditer(form_text(code, m.start())):
                     self.optin.add(o.group(2))
-        for m in ENV_FORM.finditer(code):
-            self.settings.setdefault(m.group(1), (code.count('\n', 0, m.start()) + 1, ''))
         for m in HOST_SETTING_FORM.finditer(code):
-            self.settings.setdefault(m.group(1), (code.count('\n', 0, m.start()) + 1, ''))
+            self.settings.setdefault(m.group(1), (code.count('\n', 0, m.start()) + 1, host_setting_option(code, m)))
         for m in REFUSE_FORM.finditer(code):
             self.refused.setdefault(m.group(1), re.sub(r'\\(.)', r'\1', m.group(2)))
+
+
+def host_setting_option(code, m):
+    """the option of the (define-host-setting "NAME" ...) form M finds in CODE: its :option, else src/core/host.lisp's
+    host-setting-option, --name in lower case, each _ a -"""
+    o = HOST_SETTING_OPTION.search(form_text(code, m.start()))
+    return o.group(1) if o else '--' + m.group(1).lower().replace('_', '-')
 
 
 def declarations(root):
@@ -540,7 +547,7 @@ def declarations(root):
             for m in HOST_SETTING_FORM.finditer(code):
                 name = m.group(1)
                 if name not in shared.settings:
-                    shared.settings[name] = (code.count('\n', 0, m.start()) + 1, '')
+                    shared.settings[name] = (code.count('\n', 0, m.start()) + 1, host_setting_option(code, m))
                     shared.setting_files[name] = rel
     out = {'shared': shared}
     sys_dir = root / 'src/sys'
@@ -670,7 +677,8 @@ def marked(text):
 
 
 def check_page(root, name, decl, failures):
-    """a declaration file's page against it -> ({option}, {SETTING}) as the page documents them"""
+    """a declaration file's page against it -> ({option}, {SETTING}, {a setting's option}) as the page documents
+    them"""
     d, file, doc = decl[name], declared_file(name), page(name)
     path = root / doc
     if not path.is_file():
@@ -682,7 +690,7 @@ def check_page(root, name, decl, failures):
             failures.add(doc, at, f'a second <!-- {kind} -->: the first is at line {found[kind][0]}')
             continue
         found[kind] = (at, header, rows)
-    options, settings = {}, {}
+    options, settings, setting_options = {}, {}, set()
     # the options
     if 'options' in found:
         at, header, rows = found['options']
@@ -733,6 +741,8 @@ def check_page(root, name, decl, failures):
                 if n in settings:
                     failures.add(doc, line, f'KIT_{n} has a row already, at line {settings[n]}')
                 settings[n] = line
+                if option:
+                    setting_options.add(option)
                 if n not in d.settings:
                     where = next((k for k in decl if n in decl[k].settings), None)
                     hint = f'; {declared_file(where)} declares it: its row goes in {page(where)}' if where else ': no machine does'
@@ -760,7 +770,7 @@ def check_page(root, name, decl, failures):
         )
     if name != 'shared':
         check_modes(root, name, found, failures)
-    return set(options), set(settings)
+    return set(options), set(settings), setting_options
 
 
 def check_modes(root, name, found, failures):
@@ -798,7 +808,8 @@ def check_runner_page(root, name, owner, failures):
 
 
 def check_pages(root, decl, runs, failures):
-    """every declaration file's page -> {name: ({option}, {SETTING})}, and the modes of each machine that runs
+    """every declaration file's page -> {name: ({option}, {SETTING}, {a setting's option})}, and the modes of each
+    machine that runs
     another's main.lisp (runs: machines())"""
     pages = {name: check_page(root, name, decl, failures) for name in decl}
     for name, owner in sorted(runs.items()):
@@ -835,8 +846,8 @@ def check_settings_read(root, decl, failures):
                 file,
                 line,
                 f'KIT_{s} is read here and no machine declares it: a (define-host-setting "{s}" ...) in its '
-                f'subsystem Lisp file, or (:setting "--option" "{s}" ...) / (:env "{s}" ...) in {SHARED} or '
-                f'the machine\'s main.lisp puts it in --help',
+                f'subsystem Lisp file, or (:setting "--option" "{s}" ...) in {SHARED} or the machine\'s main.lisp '
+                f'puts it in --help',
             )
     for s, (file, line, _) in sorted(declared.items()):
         if s not in read:
@@ -858,7 +869,7 @@ def check_words(root, failures):
 def check_mentions(root, decl, failures):
     known = set()
     for d in decl.values():
-        known |= set(d.options)
+        known |= set(d.options) | {option for _, option in d.settings.values() if option}
     known |= shorthands(root)
     for doc in documents(root, MENTIONS):
         name = doc.relative_to(root).as_posix()
@@ -944,8 +955,8 @@ def check_kit(root, kit, machine, owner, pages, refused, failures, optin=frozens
         re.findall(r'\[KIT_([A-Z0-9_]+)\]$', done.stdout, re.M)
     )
     where = f'{RUN_DOC} or {page(owner)}'
-    for n in sorted(listed - pages['shared'][0] - pages[owner][0]):
-        failures.add(kit, 0, f'--help lists {n}, which has no row under <!-- options --> in {where}')
+    for n in sorted(listed - pages['shared'][0] - pages[owner][0] - pages['shared'][2] - pages[owner][2]):
+        failures.add(kit, 0, f'--help lists {n}, which has no row under <!-- options --> or <!-- settings --> in {where}')
     for n in sorted(pages['shared'][0] - listed - optin):
         if n not in refused:
             failures.add(RUN_DOC, 0, f'{n} is in the shared table and {kit} --help does not list it')

@@ -37,7 +37,7 @@
 ;;;; output (the audio off: the mixer then makes nothing); then the ring's rate
 ;;;; (HOST-AUDIO-INFO 0) and the resampling rule the host asks for (4: a code of
 ;;;; AUD-INTERP). A host that mixes and resamples itself (an OS mixer: SDL 3's
-;;;; streams, KIT_AUDIO_MIX=os) answers the mixer's own rate, so the mixer does
+;;;; streams, --audio-mix os) answers the mixer's own rate, so the mixer does
 ;;;; not resample, and the host's stream does it on the way to the device.
 ;;;;
 ;;;; Time: a host that is a real card (its DMA reads the ring: the Sound
@@ -324,7 +324,7 @@
 ;;; ---- host settings of the audio hosts --------------------------------------------------------------
 
 (define-host-setting "AUDIO_OUT" "FILE"
-  "write the audio as raw stereo s16le to FILE instead of playing it, at KIT_AUDIO_RATE for a machine on the audio state, else at 48 kHz; with KIT_AUDIO naming the build's device host, played and also written as the device took it"
+  "write the audio as raw stereo s16le to FILE instead of playing it, at --audio-rate for a machine on the audio state, else at 48 kHz; with --audio naming the build's device host, played and also written as the device took it"
   :when (:not (:os :dos)))
 (define-host-setting "AUDIO_RATE" "HZ"
   "the audio state's output rate, 8000 to 192000 (docs/audio.md; default 48000)"
@@ -339,13 +339,13 @@
   "the audio state's resampling to the output rate: hold, nearest, linear, gauss-spu or sinc (default: the machine's own: hold, the N64's linear)"
   :when (:os :unix))
 (define-host-setting "AUDIO_FORMAT" "FORMAT"
-  "the audio state's ring and KIT_AUDIO_OUT's samples: s16le, s16be, s8 or u8 (default s16le)"
+  "the audio state's ring and --audio-out's samples: s16le, s16be, s8 or u8 (default s16le)"
   :when (:os :unix))
 (define-host-setting "AUDIO_MIX" "os"
   "os: the ring at the machine's own rate, the host's mixer resamples it (default ref: the reference resamples)"
   :when (:all (:os :unix) (:any :audio-sdl3 :audio-oss :audio-alsa :audio-pulse :audio-pipewire :audio-tinyalsa :audio-aaudio :audio-opensles)))
 (define-host-setting "AUDIO" "HOST"
-  "none or the build's host by name (XSPE_AUDIO_HOST; docs/audio.md): none, no audio; the host, played through it even when KIT_AUDIO_OUT is set, and in a build with no wait (XSPE_AUDIO_PACE=free) only then (default: the build's host, or the file alone when KIT_AUDIO_OUT is set)"
+  "none or the build's host by name (XSPE_AUDIO_HOST; docs/audio.md): none, no audio; the host, played through it even when --audio-out is given, and in a build with no wait (XSPE_AUDIO_PACE=free) only then (default: the build's host, or the file alone when --audio-out is given)"
   :when (:not (:os :dos)))
 (define-host-setting "AUDIO_DEV" "NAME"
   "the device of the build's host: OSS's device (default /dev/dsp), an ALSA PCM (default: default), or the server's sink (default: the server's)"

@@ -36,7 +36,7 @@
 
 (in-package :sys.ps1)
 
-;; the GPU's port words recorded for a replay (KIT_PS1_GPU_RECORD=FILE, the unix resolute): port
+;; the GPU's port words recorded for a replay (--gpu-record FILE, the unix resolute): port
 ;; 0 GP0, 1 GP1, 2 a frame's end (the word: the frame), as Lisp forms (w PORT WORD), so that a
 ;; GPU host's reference replays them (tests/sys/ps1/vdreplay.lisp). Off: nothing is written
 (defhost host-ps1-gpu-record ((port u32) (w u32)) nil nil)

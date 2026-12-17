@@ -1,7 +1,7 @@
 ;;;; vdreplay.lisp - a recorded PS1 GPU stream replayed onto the reference Voodoo, frames as PPM.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Input: a recording of the binary's GPU port words (KIT_PS1_GPU_RECORD=FILE, src/sys/ps1/
+;;;; Input: a recording of the binary's GPU port words (--gpu-record FILE, src/sys/ps1/
 ;;;; bus.lisp), loaded after this file. The PS1 GPU (its reference, src/isa/psxgpu) runs every
 ;;;; word; its primitives in the frames just before each frame of *VR-DUMPS* go to the Voodoo
 ;;;; too, through the pair (src/isel/psxgpuvd.lisp); other frames' primitives are skipped

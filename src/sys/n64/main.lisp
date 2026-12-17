@@ -52,8 +52,8 @@
      (:flag "--vi-shot" *opt-vi-shot* "at the end: the VI's picture to FS-ROOT/n64/vi-shot.ppm (no presenter needed)")
      (:number "--trace" *opt-trace* "N" "print the CPU's next N instructions (pc, word, Status, Cause; default 0: none)")
      (:number "--trace-at" *opt-trace-at* "N" "start --trace at the Nth instruction (default 0: the first)")
-     (:env "N64_RDP_RECORD" "FILE" "write the RDP's lists to FILE as Lisp forms, for a replay")
-     (:env "N64_RDP_FRAMES" "A-B" "with KIT_N64_RDP_RECORD: the frames recorded (default 0-0)")
+     (:setting "--rdp-record" "N64_RDP_RECORD" "FILE" "write the RDP's lists to FILE as Lisp forms, for a replay (default: none written)")
+     (:setting "--rdp-frames" "N64_RDP_FRAMES" "A-B" "with --rdp-record: the frames recorded (default 0-0)")
      ,@more))
 
 ;; LLE: the PIF ROM (--pif: a user's image, run from the reset vector)

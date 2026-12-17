@@ -103,27 +103,33 @@
      (dolist (n ',names) (pushnew n *ctil-storeless-hosts*))
      nil))
 
-;; Declarative platform settings (environment variables KIT_<NAME> with no CLI option): each subsystem
-;; declares the settings its resolute actually reads, right beside its defhosts, optionally gated by
-;; :when against defmodel build (host-setting-active-p in model.lisp). DEFINE-MACHINE-OPTIONS collects
-;; active-host-settings at build time so --help is generated from the loaded Lisp descriptions alone.
+;; Declarative platform settings: each subsystem declares the settings its resolute reads, right beside its
+;; defhosts, optionally gated by :when against defmodel build (host-setting-active-p in model.lisp). Each is an
+;; option of the binary: DEFINE-MACHINE-OPTIONS collects active-host-settings at build time as cli.lisp's
+;; (:setting OPTION NAME META WHAT) forms, so the parse hands the option's value to the platform
+;; (host-arg-setting, tools/ctil/resolute/common/setting.h) and --help says it, from the loaded Lisp alone.
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defvar *host-settings* nil
-    "Platform settings declared by loaded subsystems, in declaration order: ((name meta what when) ...).")
+    "Platform settings declared by loaded subsystems, in declaration order: ((name meta what when option) ...).")
 
-  (defun register-host-setting (name meta what when)
-    (let ((entry (list name meta what when)))
+  (defun host-setting-option (name)
+    "the option a setting NAME has unless it names its own: --NAME in lower case, each _ a - (VK_DEVICE: --vk-device)"
+    (concatenate 'string "--" (substitute #\- #\_ (string-downcase name))))
+
+  (defun register-host-setting (name meta what when &optional option)
+    (let ((entry (list name meta what when (or option (host-setting-option name)))))
       (setq *host-settings*
             (append (remove name *host-settings* :key #'first :test #'string=)
                     (list entry)))
       name)))
 
-(defmacro define-host-setting (name meta what &key when)
-  "Declare a platform setting (KIT_<NAME>, no CLI option) owned by the loaded subsystem.
+(defmacro define-host-setting (name meta what &key when option)
+  "Declare a platform setting NAME, its value META (\"N\", \"FILE\"), WHAT it does (its default in it), owned by the
+   loaded subsystem: the option OPTION sets it (default HOST-SETTING-OPTION's, --name).
    WHEN gates it against defmodel build: NIL (always active when this file is loaded), a feature keyword,
    (:any s...), (:all s...), (:not s), (:platform p...), or (:os o...)."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (register-host-setting ,name ,meta ,what ',when)))
+     (register-host-setting ,name ,meta ,what ',when ,option)))
 
 ;; (defhost name ((param type) ...) result-type body...)
 ;; result-type NIL: the host function returns nothing.

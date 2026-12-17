@@ -53,7 +53,7 @@
   (:number "--cpi" *opt-cpi* "N" "CPU cycles every instruction takes, 1 to 64, instead of the R3000A's costs (default: those, 1 from the instruction cache, a fetch from RAM or the BIOS ROM at its access time, and a load's wait for its memory)" :range (1 64))
   (:word "--cd-read-speed" *opt-cd-read-speed* "SPEED" "a double-speed data read's sectors and seeks: 1 the console's pace, 2, 4 or 8 times as fast, or max (each next sector 2000 cycles after the program read the last one's data); single speed, XA-ADPCM, CD-DA and real-time sectors keep the console's pace, and above 1 a program that relies on the drive's fixed rate breaks (docs/run.md, \"The PS1's CD drive speed\"; default 1)" ("1" "2" "4" "8" "max"))
   (:video-aspect ("4:3" "16:9" "stretch") "the window's shape for the picture: 4:3, 16:9, or stretch (fills the window); the console tells the game nothing (default 4:3)")
-  (:env "PS1_GPU_RECORD" "FILE" "write every GPU port word to FILE as a Lisp form (w PORT WORD), for a replay"))
+  (:setting "--gpu-record" "PS1_GPU_RECORD" "FILE" "write every GPU port word to FILE as a Lisp form (w PORT WORD), for a replay (default: none written)"))
 
 ;; the machine's state, for save states: the R3000A and the HLE BIOS, the
 ;; devices and the GPU (VRAM in it), RAM in guest memory

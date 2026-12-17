@@ -1,7 +1,7 @@
 ;;;; rdpreplay.lisp - a game's recorded RDP lists replayed through the Voodoo pair or the RDP's rasteriser, frames as PPM.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Input: a recording of the binary's lists (KIT_N64_RDP_RECORD=FILE, KIT_N64_RDP_FRAMES=A-B,
+;;;; Input: a recording of the binary's lists (--rdp-record FILE, --rdp-frames A-B,
 ;;;; src/sys/n64/dp.lisp), loaded after this file: (r KIND A B) forms, RDRAM's and DMEM's
 ;;;; changes, then each list. *RR-PAIR* t: the lists' drawing goes to the reference Voodoo
 ;;;; through the pair (src/isel/rdpvd.lisp); nil: the RDP's own rasteriser. At the end of each

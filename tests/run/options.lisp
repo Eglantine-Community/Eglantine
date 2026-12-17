@@ -34,7 +34,7 @@
   (:shorthand "--cdrom" *opt-cdrom* "FILE" "a shorthand: the disc")
   (:word "--shape" *opt-shape* "S" "a word, round or square (default round)" ("round" "square"))
   (:video-aspect ("4:3" "16:9") "the shared --video-aspect, this machine's words (default 4:3)")
-  (:env "OPTTEST_RECORD" "FILE" "a setting with no option"))
+  (:setting "--record" "OPTTEST_RECORD" "FILE" "a setting of this machine (default: none)"))
 
 (defun machine-options-check ()
   (if (and (/= *opt-check* 0) (= *opt-alpha* 0))

@@ -220,10 +220,10 @@
           (t (error "define-host-setting: bad :when spec ~S" when))))
 
   (defun active-host-settings ()
-    "Active platform settings declared via DEFINE-HOST-SETTING as cli.lisp (:env NAME META WHAT) forms."
-    (loop for (name meta what when) in *host-settings*
+    "Active platform settings declared via DEFINE-HOST-SETTING as cli.lisp (:setting OPTION NAME META WHAT) forms."
+    (loop for (name meta what when option) in *host-settings*
           when (host-setting-active-p when)
-            collect (list :env name meta what))))
+            collect (list :setting option name meta what))))
 
 (defmacro build-case (&rest clauses)
   (let* ((fs (build-features))

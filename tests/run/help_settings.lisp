@@ -4,7 +4,7 @@
 (in-package :run)
 
 (defun active-setting-names ()
-  (mapcar #'second (active-host-settings)))
+  (mapcar #'third (active-host-settings)))
 
 (defun assert-has (label names want)
   (dolist (w want)
@@ -44,8 +44,9 @@
             '("INPUT" "FB_DEV" "WL_LEASE" "ASIO_DRIVER" "AUDIO_QUEUE" "JOY"))
           (check-build-settings "win32-asio"
             '(:platform :unix :os :win32 :features (:window-win-raw :input-rawinput :audio-asio))
-            '("PAR_WORKERS" "AUDIO_OUT" "AUDIO" "AUDIO_RATE" "AUDIO_PERIOD" "ASIO_DRIVER" "PAD_LIVE")
-            '("INPUT" "FRAME_TABLE" "FRAME_CRTC" "FRAME_STATS" "AUDIO_DEV" "AUDIO_QUEUE" "AUDIO_STRETCH"
+            '("PAR_WORKERS" "AUDIO_OUT" "AUDIO" "AUDIO_RATE" "AUDIO_PERIOD" "ASIO_DRIVER" "PAD_LIVE"
+              "FRAME_TABLE" "FRAME_CRTC" "FRAME_STATS")
+            '("INPUT" "AUDIO_DEV" "AUDIO_QUEUE" "AUDIO_STRETCH"
               "AUDIO_RESAMPLE" "WL_LEASE" "DRM_DEV" "JOY"))
           (check-build-settings "dos-gameport"
             '(:platform :dos :os :dos :features (:window-none :input-dos))
@@ -61,11 +62,12 @@
       :platform :unix :os :unix :features (:window-x11-raw :input-x11-raw-xi2 :audio-pipewire))))
 
 (define-machine-options "IMAGE: test"
-  (:env "HELP_TEST_OWN" "FILE" "a test machine setting"))
+  (:setting "--help-test-own" "HELP_TEST_OWN" "FILE" "a test machine setting"))
 
 (defun check-usage ()
   (let ((text (with-output-to-string (*standard-output*) (usage))))
-    (dolist (want '("KIT_VK_DEVICE" "KIT_AUDIO_DEV" "KIT_AUDIO_STRETCH" "KIT_FRAME_TABLE" "KIT_HELP_TEST_OWN"))
+    (dolist (want '("--vk-device N" "--audio-dev NAME" "--audio-stretch MODE" "--frame-table 0" "--help-test-own FILE"
+                    "KIT_VK_DEVICE" "KIT_AUDIO_DEV" "KIT_AUDIO_STRETCH" "KIT_FRAME_TABLE" "KIT_HELP_TEST_OWN"))
       (unless (search want text)
         (error "FAIL usage: missing ~A in:~%~A" want text)))
     (dolist (forbid '("KIT_INPUT " "KIT_DX12_ADAPTER" "KIT_MTL_DEVICE" "KIT_ASIO_DRIVER" "KIT_WL_LEASE" "KIT_JOY "))

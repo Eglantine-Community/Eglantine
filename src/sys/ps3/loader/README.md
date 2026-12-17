@@ -72,8 +72,8 @@ process never sees mapped.
 
 The references keep files in memory (`ref-host-file-put`); the unix
 resolute (`tools/ctil/resolute/unix/unix.c`) reads real files with `pread`,
-the disc key from `KIT_DISC_KEY` (32 hex digits), licenses from
-`$KIT_RAP_DIR/<content id>.rap` or `KIT_KLICENSEE`.
+the disc key from `--dkey` (32 hex digits), licenses from
+`<--rap-dir>/<content id>.rap` or `--klicensee`.
 
 ## Encryption
 

@@ -18,8 +18,8 @@ SHARED = '''(defparameter *shared-options*
     (:number "--frames" *opt-frames* "N" "stop after N frames")
     (:setting "--fs-root" "FS_ROOT" "DIR" "the root")
     (:flag "--help" *opt-help* "this text")))
-(defparameter *shared-settings*
-  '((:env "AUDIO" "none" "none: no audio")))   ; a comment with (:flag "--not-an-option" x "y")
+(defparameter *shared-settings* nil)
+(define-host-setting "AUDIO" "none" "none: no audio")   ; a comment with (:flag "--not-an-option" x "y")
 (defun say-run-mode ()
   (host-write-string "; cpu recompiled (--interp: interpreted)") (host-write-string "; cpu interpreted (--interp)")
   (host-write-string "; cpu interpreted (-DXSPE_MACHINE_INTERP=ON)")
@@ -31,7 +31,7 @@ SHARED = '''(defparameter *shared-options*
 MAIN = '''(define-machine-options "IMAGE: a disc"
   (:path "--bios" *opt-bios* "FILE" "a BIOS image")
   (:number "--cpi" *opt-cpi* "N" "cycles (default 2)" :range (1 64))
-  (:env "AA_RECORD" "FILE" "a record"))
+  (:setting "--record" "AA_RECORD" "FILE" "a record"))
 '''
 RESOLUTE = '''const char *a = getenv(CTIL_ENV("FS_ROOT")), *b = getenv(CTIL_ENV("AUDIO"));
 const char *c = getenv(CTIL_ENV("AA_RECORD"));
@@ -53,7 +53,7 @@ A run says `run: machine aa, mode hle; cpu recompiled (--interp: interpreted); t
 | Variable | Option | |
 |---|---|---|
 | `KIT_FS_ROOT` | `--fs-root` | the root |
-| `KIT_AUDIO` | | `none`: no audio |
+| `KIT_AUDIO` | `--audio` | `none`: no audio |
 
 ```sh
 cmake --build build --target kit
@@ -81,11 +81,12 @@ Modes: `hle`, `lle` (the first is the default).
 |---|---|---|
 | `--bios FILE` | the HLE BIOS | a BIOS image |
 | `--cpi N` | 2 | cycles, as in `--cpi 4` |
+| `--record FILE` | none | a record |
 
 <!-- settings -->
 | Variable | Option | |
 |---|---|---|
-| `KIT_AA_RECORD` | | a record |
+| `KIT_AA_RECORD` | `--record` | a record |
 '''
 BB = '''# bb
 
@@ -102,9 +103,9 @@ options of every machine:
 options of this machine:
   --bios FILE            a BIOS image
   --cpi N                cycles (default 2)
-settings with no option (environment variables; an option's is named in [ ]):
-  KIT_AUDIO none         none: no audio
-  KIT_AA_RECORD FILE     a record
+  --record FILE          a record [KIT_AA_RECORD]
+options of the platform (settings its resolutes read):
+  --audio none           none: no audio [KIT_AUDIO]
 '''
 FILES = {
     'src/run/machine.lisp': SHARED,
@@ -169,7 +170,7 @@ CASES = [
     ('a tree in order', {}, ''),
     (
         'an option with no row',
-        {'src/sys/aa/main.lisp': ('(:env "AA_RECORD"', '(:flag "--exe" *opt-exe* "an EXE")\n  (:env "AA_RECORD"')},
+        {'src/sys/aa/main.lisp': ('(:setting "--record"', '(:flag "--exe" *opt-exe* "an EXE")\n  (:setting "--record"')},
         'src/sys/aa/main.lisp:4: --exe has no row in src/sys/aa/README.md\'s table under <!-- options -->',
     ),
     (
@@ -201,7 +202,7 @@ CASES = [
     (
         'a machine\'s table gone',
         {'src/sys/aa/README.md': ('<!-- options -->', '<!-- the options -->')},
-        'src/sys/aa/README.md: no table under <!-- options --> for the 2 options src/sys/aa/main.lisp declares (--bios, --cpi)',
+        'src/sys/aa/README.md: no table under <!-- options --> for the 3 options src/sys/aa/main.lisp declares (--bios, --cpi, --record)',
     ),
     (
         'a new machine with options and no page',
@@ -260,7 +261,8 @@ CASES = [
         {
             'src/present/hosts.lisp': '(define-host-setting "VK_TEST" "N" "a test setting")\n',
             'tools/ctil/resolute/vulkan/present.c': 'const char *v = getenv(CTIL_ENV("VK_TEST"));\n',
-            'docs/run.md': ('| `KIT_AUDIO` | | `none`: no audio |\n', '| `KIT_AUDIO` | | `none`: no audio |\n| `KIT_VK_TEST` | | a test setting |\n'),
+            'docs/run.md': ('| `KIT_AUDIO` | `--audio` | `none`: no audio |\n',
+                            '| `KIT_AUDIO` | `--audio` | `none`: no audio |\n| `KIT_VK_TEST` | `--vk-test` | a test setting |\n'),
         },
         '',
     ),
@@ -268,13 +270,14 @@ CASES = [
         'a dead host setting declared in a subsystem file',
         {
             'src/present/hosts.lisp': '(define-host-setting "VK_DEAD" "N" "a dead setting")\n',
-            'docs/run.md': ('| `KIT_AUDIO` | | `none`: no audio |\n', '| `KIT_AUDIO` | | `none`: no audio |\n| `KIT_VK_DEAD` | | a dead setting |\n'),
+            'docs/run.md': ('| `KIT_AUDIO` | `--audio` | `none`: no audio |\n',
+                            '| `KIT_AUDIO` | `--audio` | `none`: no audio |\n| `KIT_VK_DEAD` | `--vk-dead` | a dead setting |\n'),
         },
         'src/present/hosts.lisp:1: the setting VK_DEAD is declared and no resolute reads it (CTIL_ENV("VK_DEAD"))',
     ),
     (
         'a setting with no row',
-        {'docs/run.md': ('| `KIT_AUDIO` | | `none`: no audio |\n', '')},
+        {'docs/run.md': ('| `KIT_AUDIO` | `--audio` | `none`: no audio |\n', '')},
         'src/run/machine.lisp:7: KIT_AUDIO has no row in docs/run.md\'s table under <!-- settings -->',
     ),
     (
@@ -284,8 +287,24 @@ CASES = [
     ),
     (
         'a row of a setting that is gone',
-        {'src/sys/aa/README.md': ('| `KIT_AA_RECORD` | | a record |', '| `KIT_AA_RECORD` | | a record |\n| `KIT_OLD` | | gone |')},
-        'src/sys/aa/README.md:20: KIT_OLD is not a setting src/sys/aa/main.lisp declares: no machine does',
+        {'src/sys/aa/README.md': ('| `KIT_AA_RECORD` | `--record` | a record |',
+                                  '| `KIT_AA_RECORD` | `--record` | a record |\n| `KIT_OLD` | | gone |')},
+        'src/sys/aa/README.md:21: KIT_OLD is not a setting src/sys/aa/main.lisp declares: no machine does',
+    ),
+    (
+        'a host setting\'s row with no option',
+        {'docs/run.md': ('| `KIT_AUDIO` | `--audio` |', '| `KIT_AUDIO` | |')},
+        'docs/run.md:18: KIT_AUDIO: the Option cell says nothing, and src/run/machine.lisp declares --audio',
+    ),
+    (
+        'a host setting that names its own option',
+        {
+            'src/present/hosts.lisp': '(define-host-setting "VK_TEST" "N" "a test setting" :option "--vk-t")\n',
+            'tools/ctil/resolute/vulkan/present.c': 'const char *v = getenv(CTIL_ENV("VK_TEST"));\n',
+            'docs/run.md': ('| `KIT_AUDIO` | `--audio` | `none`: no audio |\n',
+                            '| `KIT_AUDIO` | `--audio` | `none`: no audio |\n| `KIT_VK_TEST` | `--vk-test` | a test setting |\n'),
+        },
+        'docs/run.md:19: KIT_VK_TEST: the Option cell says --vk-test, and src/run/machine.lisp declares --vk-t',
     ),
     (
         'a machine with a mode more',
@@ -354,7 +373,14 @@ KIT_CASES = [
     (
         'a binary with an option that has no row',
         HELP.replace('  --cpi N ', '  --exe                  an EXE\n  --cpi N '),
-        '--help lists --exe, which has no row under <!-- options --> in docs/run.md or src/sys/aa/README.md',
+        '--help lists --exe, which has no row under <!-- options --> or <!-- settings --> in docs/run.md or '
+        'src/sys/aa/README.md',
+    ),
+    (
+        'a binary with a platform option that has no row',
+        HELP + '  --vk-other N           other\n',
+        '--help lists --vk-other, which has no row under <!-- options --> or <!-- settings --> in docs/run.md or '
+        'src/sys/aa/README.md',
     ),
     (
         'a binary with a setting that has no row',
@@ -459,7 +485,8 @@ def main():
         (
             'the binary of a machine that runs another\'s main.lisp, an option with no row',
             HELP.replace('machine aa,', 'machine dd,').replace('  --cpi N ', '  --exe                  an EXE\n  --cpi N '),
-            '--help lists --exe, which has no row under <!-- options --> in docs/run.md or src/sys/aa/README.md',
+            '--help lists --exe, which has no row under <!-- options --> or <!-- settings --> in docs/run.md or '
+            'src/sys/aa/README.md',
         ),
     ]:
         with tempfile.TemporaryDirectory() as d:
@@ -488,13 +515,13 @@ def main():
         ('a machine without (:acpi) omits *acpi-options*', ACPI_SHARED, HELP, ''),
         (
             'a machine with (:acpi) lists *acpi-options*',
-            {**ACPI_SHARED, 'src/sys/aa/main.lisp': ('(:env "AA_RECORD"', '(:acpi)\n  (:env "AA_RECORD"')},
+            {**ACPI_SHARED, 'src/sys/aa/main.lisp': ('(:setting "--record"', '(:acpi)\n  (:setting "--record"')},
             HELP.replace('  --help ', '  --acpi-oem-id ID       the OEM ID\n  --help '),
             '',
         ),
         (
             'a machine with (:acpi) omits *acpi-options*',
-            {**ACPI_SHARED, 'src/sys/aa/main.lisp': ('(:env "AA_RECORD"', '(:acpi)\n  (:env "AA_RECORD"')},
+            {**ACPI_SHARED, 'src/sys/aa/main.lisp': ('(:setting "--record"', '(:acpi)\n  (:setting "--record"')},
             HELP,
             'docs/run.md: --acpi-oem-id is in the shared table and ',
         ),
