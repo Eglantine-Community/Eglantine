@@ -3391,6 +3391,7 @@ static L gpu_probe_plist(const struct ctil_gpu_probe *p)
 	pl = cons(intern(":WG-SIZE"), cons(mk_int(iv_from_u64(p->wg_size)), pl));
 	pl = cons(intern(":COST-FS"), cons(mk_int(iv_from_u64(p->cost_fs)), pl));
 	pl = cons(intern(":COPY-MBPS"), cons(mk_int(iv_from_u64(p->copy_mbps)), pl));
+	pl = cons(intern(":LANE-FS"), cons(mk_int(iv_from_u64(p->lane_fs)), pl));
 	pl = cons(intern(":OP-FS"), cons(mk_int(iv_from_u64(p->op_fs)), pl));
 	pl = cons(intern(":WG-FS"), cons(mk_int(iv_from_u64(p->wg_fs)), pl));
 	pl = cons(intern(":LAUNCH-FS"), cons(mk_int(iv_from_u64(p->launch_fs)), pl));

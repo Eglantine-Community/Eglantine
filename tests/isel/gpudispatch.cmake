@@ -19,7 +19,7 @@ endif()
 
 file(WRITE ${OUT}/loop_gpu.lisp
 "(in-package :core)
-(isel::plng-gpu-cal 1 22000000000 50000 0 2000000)
+(isel::plng-gpu-cal 1 22000000000 50000 2000000 0 2000000)
 (declaim (type (simple-array (unsigned-byte 32) (100000)) *gd-out*))
 (defvar *gd-out* (make-array 100000 :element-type '(unsigned-byte 32) :initial-element 0))
 (define-entry main \"main\" ()
@@ -34,7 +34,7 @@ file(WRITE ${OUT}/loop_gpu.lisp
 
 file(WRITE ${OUT}/loop_cpu.lisp
 "(in-package :core)
-(isel::plng-gpu-cal 0 0 0 0 0)
+(isel::plng-gpu-cal 0 0 0 0 0 0)
 (declaim (type (simple-array (unsigned-byte 32) (100000)) *gd-out*))
 (defvar *gd-out* (make-array 100000 :element-type '(unsigned-byte 32) :initial-element 0))
 (define-entry main \"main\" ()

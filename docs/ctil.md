@@ -777,8 +777,17 @@ With a GPU's prices (`ctil --gpu-plan` calibrates the building machine's GPU; `P
 Lisp), plancore may plan an independent loop on the GPU (`+PLNK-GPU+`). The body becomes a compute kernel,
 one invocation an iteration, which grvkern (`tools/ctil/src/grvkern.lisp`) compiles to SPIR-V; the loop becomes
 a `CTIL_GPU_FOR_KERNEL`, which the dispatcher (`tools/btil/src/gpudisp.c`) runs on the GPU or, when its own price
-says so, runs the workers' function on the CPU. The kernel lowering (`tools/btil/src/kern.inc`) walks the body
-into grvkern's graph:
+says so, runs the workers' function on the CPU.
+
+The price, plancore's and the dispatcher's again with the running machine's probe: a kernel runs an iteration in
+one lane, its operations one after another. The probe (`ctil_gpu_probe`) measures an operation's time over all
+the device's lanes (`op_fs`) and in a lane that runs alone (`lane_fs`: one work group, a chain of dependent
+operations timed at two lengths). n iterations of ops operations cost the launch, the copies, and the larger of
+n × ops × `op_fs` and ops × `lane_fs`: fewer iterations than lanes still each pay a lane's whole chain. A probe
+with no lane price calibrates nothing. The dispatcher runs every iteration on one side, so it compares the whole
+batch on the GPU with the whole batch on the CPU.
+
+The kernel lowering (`tools/btil/src/kern.inc`) walks the body into grvkern's graph:
 
 * A call of a function of the program is inlined, with the types of the specialisation the C lowering made
   for such arguments; a form the C lowered rewritten (a recognised loop) is walked as the C lowered it. A

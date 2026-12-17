@@ -78,13 +78,15 @@
 ;;; ---- 3. plancore +PLNK-GPU+ calibrated planning ----
 
 ;; Uncalibrated: never returns +PLNK-GPU+
-(plng-gpu-cal 0 0 0 0 0)
+(plng-gpu-cal 0 0 0 0 0 0)
 (plng-begin 1 0 1 1000000 32 0 32)
 (plng-fact +plnk-alu+ 0 64)
 (assert (/= (plng-decide) +plnk-gpu+))
 
 ;; Calibrated: small constant count stays on CPU by price; large constant count chooses +PLNK-GPU+
-(assert (= (plng-gpu-cal 1 22000000000 50000 0 2000000) 1))
+;; a calibration without a lane's price (lane_fs 0) is none: a kernel of few items would be priced as one of many
+(assert (= (plng-gpu-cal 1 22000000000 50000 0 0 2000000) 0))
+(assert (= (plng-gpu-cal 1 22000000000 50000 1 0 2000000) 1))
 (plng-begin 1 0 1 8 32 0 32)
 (plng-fact +plnk-alu+ 0 4)
 (assert (/= (plng-decide) +plnk-gpu+))
@@ -138,8 +140,39 @@
 (assert (= (plng-gpu-refuse) +plnk-gpu-kernel+))
 (assert (= (plng-gpu-ok) 1))
 
+;; The lane's price: an iteration runs in one lane, its operations one after another. PLNK-GPU-FROM, the first
+;; count from which the GPU's G + n X + max(Q, n C) is below a CPU plan's A + n B, against the first count found
+;; by trying each
+(defun gd-gpu-from-scan (g x c q a b)
+  (do ((n 1 (+ n 1))) ((< (+ g (* n x) (max q (* n c))) (+ a (* n b))) n)))
+(dolist (k '((100 0 1 0 0 2) (100 3 1 0 0 5) (100 3 1 0 40 5) (100 3 1 0 400 5)
+             (100 0 1 50 0 2) (100 0 1 500 0 2) (100 2 3 900 0 7) (100 2 3 900 300 7)
+             (0 0 1 10 0 2) (0 1 1 1000 0 3) (5000 1 2 64 100 9) (7 0 1 1000000 0 1000)))
+  (let ((want (apply #'gd-gpu-from-scan k)) (got (apply #'plnk-gpu-from k)))
+    (unless (= want got)
+      (error "plnk-gpu-from ~S: ~D, the scan finds ~D" k got want))))
+;; the same loop: with a lane's price of one femtosecond an operation the GPU takes it from a count; with a lane
+;; eighty thousand times the device's rate (as many lanes as that), from a count past it
+(plng-gpu-cal 1 22000000000 50000 1 0 2000000)
+(plng-begin 1 0 0 0 32 0 32)
+(plng-fact +plnk-alu+ 0 64)
+(assert (= (plng-decide) +plnk-gpu+))
+(assert (= (plng-gpu-lat) 64))
+(let ((thr-fast (plng-threshold)))
+  (plng-gpu-cal 1 22000000000 50000 4000000000 0 2000000)
+  (plng-begin 1 0 0 0 32 0 32)
+  (plng-fact +plnk-alu+ 0 64)
+  (assert (= (plng-decide) +plnk-gpu+))
+  (assert (= (plng-gpu-lat) (* 64 4000000000)))
+  (assert (> (plng-threshold) thr-fast))
+  ;; a constant count at the first threshold: there each iteration's lane is the whole price, refused by it
+  (plng-begin 1 0 1 thr-fast 32 0 32)
+  (plng-fact +plnk-alu+ 0 64)
+  (assert (/= (plng-decide) +plnk-gpu+))
+  (assert (= (plng-gpu-refuse) +plnk-gpu-price+)))
+
 ;; Reset plancore calibration back to CPU default
-(plng-gpu-cal 0 0 0 0 0)
+(plng-gpu-cal 0 0 0 0 0 0)
 (assert (= (plng-gpu-ok) 0))
 
 ;;; ---- 4. Rule 3: Same answers (CPU vs GPU on a small grvcover batch) ----

@@ -84,6 +84,7 @@ static uint64_t probe_median_u64(uint64_t *vals, uint32_t n)
 }
 
 #define PROBE_ALU_ITERS 64u
+#define PROBE_LANE_ITERS 4096u /* Probe D: a lane's chain long enough to time against PROBE_ALU_ITERS' */
 #define PROBE_CPU_ITEMS 4096u
 #define PROBE_RUNS 5u
 #define PROBE_WG_RUNS 3u
@@ -1245,6 +1246,48 @@ static void probe_one_vk_device(const struct vk_session *vs, VkPhysicalDevice pd
 		d_unmap(dev, smem);
 		if (got0 != probe_alu_ref_item(0, iters) || got_last != probe_alu_ref_item(last_idx, iters))
 			goto cleanup;
+	}
+
+	/* Probe D: one subgroup alone (a work group of the smallest legal size), at PROBE_ALU_ITERS and at
+	 * PROBE_LANE_ITERS iterations. Each lane runs its item's chain of dependent ALU ops one after another and no
+	 * other work hides its latency, so the extra ops' time is what an op costs a lane that runs by itself
+	 * (lane_fs): the price of a kernel whose items are few and long, where op_fs (the device's rate over all its
+	 * lanes) is that of a kernel of many items */
+	{
+		uint64_t lo_ns = 0, hi_ns = 0;
+		int ok_lo = 0, ok_hi = 0;
+		VkShaderModule lane_sm = VK_NULL_HANDLE;
+		VkPipeline lane_pipe = VK_NULL_HANDLE;
+		if (ncands > 0 && probe_make_alu_pipeline(dev, pl, cands[0], d_csm, d_dsm, d_ccp, &lane_sm, &lane_pipe)) {
+			if (qp != VK_NULL_HANDLE) {
+				uint64_t ts_mask = ts_bits >= 64 ? ~UINT64_C(0) : ((UINT64_C(1) << ts_bits) - UINT64_C(1));
+				ok_lo = probe_time_gpu_wg_candidate(dev, q, cb, fence, lane_pipe, pl, ds, qp, ts_mask,
+				                                    pp.limits.timestampPeriod, PROBE_ALU_ITERS, 1u, d_rcb,
+				                                    d_bcb, d_ecb, d_bindp, d_bindds, d_push, d_disp, d_rfences,
+				                                    d_submit, d_wfences, d_rqp, d_ts, d_qres, &lo_ns);
+				ok_hi = ok_lo && probe_time_gpu_wg_candidate(dev, q, cb, fence, lane_pipe, pl, ds, qp, ts_mask,
+				                                             pp.limits.timestampPeriod, PROBE_LANE_ITERS, 1u,
+				                                             d_rcb, d_bcb, d_ecb, d_bindp, d_bindds, d_push,
+				                                             d_disp, d_rfences, d_submit, d_wfences, d_rqp,
+				                                             d_ts, d_qres, &hi_ns);
+			} else {
+				ok_lo = probe_time_cpu_dispatch(dev, q, cb, fence, lane_pipe, pl, ds, PROBE_ALU_ITERS, 1u, d_rcb,
+				                                d_bcb, d_ecb, d_bindp, d_bindds, d_push, d_disp, d_rfences,
+				                                d_submit, d_wfences, &lo_ns);
+				ok_hi = ok_lo && probe_time_cpu_dispatch(dev, q, cb, fence, lane_pipe, pl, ds, PROBE_LANE_ITERS,
+				                                         1u, d_rcb, d_bcb, d_ecb, d_bindp, d_bindds, d_push,
+				                                         d_disp, d_rfences, d_submit, d_wfences, &hi_ns);
+			}
+			d_dp(dev, lane_pipe, NULL);
+			d_dsm(dev, lane_sm, NULL);
+		}
+		/* no lane price: the slot is not calibrated (a kernel of few items would be priced as one of many) */
+		if (!ok_hi || hi_ns <= lo_ns)
+			goto cleanup;
+		out->lane_fs = ((hi_ns - lo_ns) * UINT64_C(1000000)) /
+		               ((uint64_t)(PROBE_LANE_ITERS - PROBE_ALU_ITERS) * UINT64_C(4));
+		if (out->lane_fs == 0)
+			out->lane_fs = 1;
 	}
 
 	/* Probe C: host-visible staging memcpy rate (stage_mbps) + device-local copy rate */
@@ -2412,6 +2455,12 @@ void ctil_gpu_force_gpu(int on)
 	gpu_unlock();
 }
 
+/* A * B, or UINT64_MAX past it */
+static uint64_t sat_mul_u64(uint64_t a, uint64_t b)
+{
+	return (a != 0 && b > UINT64_MAX / a) ? UINT64_MAX : a * b;
+}
+
 void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
                   const struct ctil_gpu_kernel_desc *kdesc,
                   uint64_t gl, uint64_t gp, uint64_t cp)
@@ -2424,8 +2473,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	uint32_t u0_words[16];
 	uint32_t *buf_byte_offs = NULL, *buf_off_words = NULL, *buf_wcnts = NULL, *buf_words = NULL;
 	uint64_t up_bytes = 0, rb_bytes = 0, mbps = 0, xfer_fs = 0;
-	uint64_t ops, gpu_launch, gpu_per, cpu_per;
-	uint64_t launch_arr[2], per_arr[2], split_out[2];
+	uint64_t ops, gpu_launch, gpu_per, cpu_per, gpu_work, gpu_lat, gpu_total, cpu_total;
 	int force_fail, force_gpu, trapped = 0;
 
 	(void)gl;
@@ -2530,21 +2578,23 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 	ops = kdesc->ops_per_item ? kdesc->ops_per_item : 1u;
 	gpu_launch = probe.launch_fs + xfer_fs;
-	gpu_per = probe.op_fs ? (ops * probe.op_fs) : (gp ? gp : 1u);
+	gpu_per = probe.op_fs ? sat_mul_u64(ops, probe.op_fs) : (gp ? gp : 1u);
 	if (gpu_per == 0)
 		gpu_per = 1u;
-	cpu_per = cp ? cp : (ops * (cpu_probe.op_fs ? cpu_probe.op_fs : UINT64_C(1000)));
+	cpu_per = cp ? cp : sat_mul_u64(ops, cpu_probe.op_fs ? cpu_probe.op_fs : UINT64_C(1000));
 	if (cpu_per == 0)
 		cpu_per = 1u;
 
-	launch_arr[0] = gpu_launch;
-	launch_arr[1] = 0;
-	per_arr[0] = gpu_per;
-	per_arr[1] = cpu_per;
-	split_out[0] = 0;
-	split_out[1] = 0;
-	if (!force_gpu && (!ctil_gpu_split((uint64_t)n, (uint64_t)wg_size, 2u, launch_arr, per_arr, split_out, NULL) ||
-			   split_out[0] == 0)) {
+	/* the dispatch runs every iteration on the GPU: the whole batch there (its launch and copies, then n
+	 * iterations at the device's rate, but no less than one iteration's chain of ops in a lane alone,
+	 * ctil_gpu_probe's lane_fs) against the whole batch on the CPU (plancore's price, docs/ctil.md) */
+	gpu_work = sat_mul_u64((uint64_t)n, gpu_per);
+	gpu_lat = sat_mul_u64(ops, probe.lane_fs);
+	if (gpu_work < gpu_lat)
+		gpu_work = gpu_lat;
+	gpu_total = gpu_launch + gpu_work < gpu_launch ? UINT64_MAX : gpu_launch + gpu_work;
+	cpu_total = sat_mul_u64((uint64_t)n, cpu_per);
+	if (!force_gpu && gpu_total >= cpu_total) {
 		free(buf_byte_offs);
 		free(buf_off_words);
 		free(buf_wcnts);

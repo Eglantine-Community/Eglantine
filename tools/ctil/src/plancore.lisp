@@ -44,6 +44,14 @@
 ;;;; bytes, taking its place in PLNK-DECIDE beside the workers. Uncalibrated (gpu-ok = 0) defaults
 ;;;; strictly to CPU with zero behavior change. The body is the kernel lower.c's kernel lowering
 ;;;; (tools/btil/src/kern.inc) makes, its calls inlined: the facts priced are the calls' too.
+;;;;
+;;;; A kernel runs an iteration in one lane, its operations one after another. The device's rate
+;;;; (op_fs: an operation's time over all its lanes) is what n iterations cost once they fill the
+;;;; lanes; fewer iterations still each take a lane's whole chain (lane_fs: an operation's time in a
+;;;; lane that runs alone, measured by the probe as op_fs is). The GPU's price of n iterations:
+;;;;   launch + context + n * item's bytes + max(ops * lane_fs, n * ops * op_fs)
+;;;; and the GPU takes the loop from the first count where that is below the CPU's plans, as a line
+;;;; each (PLNK-GPU-FROM).
 
 (in-package :isel)
 
@@ -190,6 +198,7 @@
   (gpu-refuse)
   (gpu-launch nil (unsigned-byte 64))
   (gpu-op-fs nil (unsigned-byte 64))
+  (gpu-lane-fs nil (unsigned-byte 64))
   (gpu-copy-mbps nil (unsigned-byte 64))
   (cpu-op-fs nil (unsigned-byte 64))
   (gpu-bytes)
@@ -199,6 +208,7 @@
   (gpu-xfer-fs nil (unsigned-byte 64))
   (gpu-eff-launch nil (unsigned-byte 64))
   (gpu-per nil (unsigned-byte 64))
+  (gpu-lat nil (unsigned-byte 64))
   (cpu-per nil (unsigned-byte 64)))
 
 (defmacro plnkg (slot &optional i)
@@ -287,7 +297,7 @@
   (let* ((flags (plnkg gpu-flags))
          (why
            (cond
-             ((or (/= (plnkg gpu-ok) 1) (= (plnkg gpu-op-fs) 0) (= (plnkg cpu-op-fs) 0))
+             ((or (/= (plnkg gpu-ok) 1) (= (plnkg gpu-op-fs) 0) (= (plnkg gpu-lane-fs) 0) (= (plnkg cpu-op-fs) 0))
               +plnk-gpu-uncal+)
              ((/= (plnkg nest) 0) +plnk-gpu-nest+)
              ((> (plnk-class-count +plnk-host+) 0) +plnk-gpu-host+)
@@ -325,6 +335,18 @@
     (declare (type (unsigned-byte 64) q r hi fs))
     (max 1 fs)))
 
+(defun plnk-gpu-from (g x c q a b)
+  "the first count n (at least 1) from which the GPU's price G + n X + max(Q, n C) is below the line
+   A + n B of a CPU plan, given B > X + C (the GPU's rate is below the line's: the counts where it is
+   below are all those from one on). Up to the count Q / C the lanes are not full: G + Q + n X"
+  (declare (type (unsigned-byte 64) g x c q a b))
+  (let* ((k (floor q c))
+         (n1 (if (<= (+ g q) a) 1 (+ (floor (- (+ g q) a) (- b x)) 1))))
+    (declare (type (unsigned-byte 64) k n1))
+    (if (<= n1 k)
+        n1
+        (max (+ k 1) (if (<= g a) 1 (+ (floor (- g a) (- b (+ x c))) 1))))))
+
 (defun plnk-decide ()
   "the plan of the loop of the facts: +PLNK-SERIAL+, +PLNK-LANES+, +PLNK-WORKERS+, +PLNK-SPLIT+, or
    +PLNK-GPU+ (then THRESHOLD and SMALL)"
@@ -336,7 +358,7 @@
          (start (+ +plnk-start+ (* (ceiling (plnkg ctx) 8) (aref *plnk-price* +plnk-store64+)))))
     (declare (type (unsigned-byte 64) c small share start) (type (unsigned-byte 32) small-plan))
     (setf (plnkg item) c (plnkg small) small-plan (plnkg threshold) 0
-          (plnkg gpu-eff-launch) 0 (plnkg gpu-per) 0 (plnkg cpu-per) 0 (plnkg gpu-xfer-fs) 0)
+          (plnkg gpu-eff-launch) 0 (plnkg gpu-per) 0 (plnkg gpu-lat) 0 (plnkg cpu-per) 0 (plnkg gpu-xfer-fs) 0)
     (block decide
       ;; Calibrated GPU-vs-CPU decision from measured launch, compute, and transfer prices (zero fixed thresholds)
       (when (= (plnk-gpu-eligible-p) 1)
@@ -354,17 +376,19 @@
                (ctx-move (if (and (> ctx-b 0) (> mbps 0)) (floor (* ctx-b 1000000000) mbps) 0))
                (item-move (if (and (> item-b 0) (> mbps 0)) (floor (* item-b 1000000000) mbps) 0))
                (g-launch (+ (plnkg gpu-launch) ctx-move))
-               (g-per (max 1 (+ (* ops (plnkg gpu-op-fs)) item-move))))
+               (g-op (max 1 (* ops (plnkg gpu-op-fs))))
+               (g-per (max 1 (+ (* ops (plnkg gpu-op-fs)) item-move)))
+               ;; an iteration's chain in one lane: the operations each at the lane's time (both factors
+               ;; below 2^32, the product below 2^62: no sum of prices passes 64 bits)
+               (g-lat (min (* (min ops #xFFFFFFFF) (min (plnkg gpu-lane-fs) #xFFFFFFFF)) #x3FFFFFFFFFFFFFFF)))
           (declare (type (unsigned-byte 64) alu-p cpu-op cpu-small-fs cpu-wrk-launch cpu-wrk-per cpu-best-per
-                                            ops mbps ctx-b item-b ctx-move item-move g-launch g-per))
+                                            ops mbps ctx-b item-b ctx-move item-move g-launch g-op g-per g-lat))
           (setf (plnkg gpu-eff-launch) g-launch (plnkg gpu-per) g-per (plnkg cpu-per) cpu-best-per
-                (plnkg gpu-xfer-fs) item-move)
+                (plnkg gpu-xfer-fs) item-move (plnkg gpu-lat) g-lat)
           (when (< g-per cpu-best-per)
-            (let* ((th-small (if (> cpu-small-fs g-per)
-                                 (+ (floor g-launch (- cpu-small-fs g-per)) 1)
-                                 1))
-                   (th-wrk (if (and use-wrk (> cpu-wrk-per g-per) (> g-launch cpu-wrk-launch))
-                               (+ (floor (- g-launch cpu-wrk-launch) (- cpu-wrk-per g-per)) 1)
+            (let* ((th-small (plnk-gpu-from g-launch item-move g-op g-lat 0 cpu-small-fs))
+                   (th-wrk (if use-wrk
+                               (plnk-gpu-from g-launch item-move g-op g-lat cpu-wrk-launch cpu-wrk-per)
                                1))
                    (g-th (max th-small th-wrk)))
               (declare (type (unsigned-byte 64) th-small th-wrk g-th))
@@ -445,20 +469,24 @@
   "the last decision's cost of an iteration, in thousandths of a cycle"
   (plnkg item))
 
-(plan-entry plng-gpu-cal "gpu_cal" (ok gpu-launch-fs gpu-op-fs gpu-copy-mbps cpu-op-fs)
-  "set calibrated GPU and CPU probe prices for +PLNK-GPU+; OK 0 resets to CPU-only default"
-  (declare (type u32 ok) (type u64 gpu-launch-fs gpu-op-fs gpu-copy-mbps cpu-op-fs))
-  (if (and (= ok 1) (> gpu-op-fs 0) (> cpu-op-fs 0))
+(plan-entry plng-gpu-cal "gpu_cal" (ok gpu-launch-fs gpu-op-fs gpu-lane-fs gpu-copy-mbps cpu-op-fs)
+  "set calibrated GPU and CPU probe prices for +PLNK-GPU+ (GPU-OP-FS an operation over the device's lanes,
+   GPU-LANE-FS one in a lane that runs alone: ctil_gpu_probe's op_fs and lane_fs); OK 0, or a price of 0,
+   resets to CPU-only default"
+  (declare (type u32 ok) (type u64 gpu-launch-fs gpu-op-fs gpu-lane-fs gpu-copy-mbps cpu-op-fs))
+  (if (and (= ok 1) (> gpu-op-fs 0) (> gpu-lane-fs 0) (> cpu-op-fs 0))
       (setf (plnkg gpu-ok) 1
             (plnkg gpu-int64-ok) 1
             (plnkg gpu-launch) gpu-launch-fs
             (plnkg gpu-op-fs) gpu-op-fs
+            (plnkg gpu-lane-fs) gpu-lane-fs
             (plnkg gpu-copy-mbps) gpu-copy-mbps
             (plnkg cpu-op-fs) cpu-op-fs)
       (setf (plnkg gpu-ok) 0
             (plnkg gpu-int64-ok) 0
             (plnkg gpu-launch) 0
             (plnkg gpu-op-fs) 0
+            (plnkg gpu-lane-fs) 0
             (plnkg gpu-copy-mbps) 0
             (plnkg cpu-op-fs) 0))
   (plnkg gpu-ok))
@@ -524,6 +552,11 @@
 (plan-entry plng-gpu-per "gpu_per" ()
   "the last decision's calibrated GPU per-item compute + transfer cost, in femtoseconds"
   (plnkg gpu-per))
+
+(plan-entry plng-gpu-lat "gpu_lat" ()
+  "the last decision's GPU time of one iteration alone in a lane (its operations at the lane's time), in
+   femtoseconds: the least a kernel of fewer iterations than lanes costs past its launch"
+  (plnkg gpu-lat))
 
 (plan-entry plng-cpu-per "cpu_per" ()
   "the last decision's calibrated best CPU per-item cost, in femtoseconds"

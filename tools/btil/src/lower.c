@@ -6170,7 +6170,7 @@ static void plan_calibrate_gpu(void)
 	ng = ctil_gpu_probe(UINT32_MAX, gp, CTIL_GPU_SLOTS_MAX);
 	for (i = 0; i < ng; i++) {
 		const struct ctil_gpu_slot *sl = NULL;
-		if (!gp[i].ok || gp[i].op_fs == 0)
+		if (!gp[i].ok || gp[i].op_fs == 0 || gp[i].lane_fs == 0)
 			continue;
 		for (j = 0; j < ns; j++)
 			if (gs[j].index == gp[i].index) {
@@ -6189,8 +6189,9 @@ static void plan_calibrate_gpu(void)
 		a[0] = 1;
 		a[1] = best->launch_fs;
 		a[2] = best->op_fs;
-		a[3] = mbps;
-		a[4] = cp.op_fs;
+		a[3] = best->lane_fs;
+		a[4] = mbps;
+		a[5] = cp.op_fs;
 		gpu_cal_wg_size = best->wg_size ? best->wg_size
 		                                : (best_slot ? (best_slot->wg_size ? best_slot->wg_size : best_slot->subgroup_size) : 0u);
 		gpu_cal_int64_ok = best_slot ? best_slot->int64_ok : 1;
@@ -6297,7 +6298,7 @@ static const char *const gpu_refuse_reasons[] = {
 /* the plan of a loop of facts F; *THR and *SMALL the split's threshold and plan of one thread */
 static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint32_t count, int cbits, uint32_t ctx,
 		       const gpu_loop_info *gi, uint32_t *thr, int *small, uint64_t *item,
-		       uint64_t *gpu_launch, uint64_t *gpu_per, uint64_t *cpu_per, uint32_t *gpu_refuse)
+		       uint64_t *gpu_launch, uint64_t *gpu_per, uint64_t *gpu_lat, uint64_t *cpu_per, uint32_t *gpu_refuse)
 {
 	uint64_t a[8];
 	int k, d, plan, i;
@@ -6306,6 +6307,7 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 	*item = 0;
 	*gpu_launch = 0;
 	*gpu_per = 0;
+	*gpu_lat = 0;
 	*cpu_per = 0;
 	if (gpu_refuse)
 		*gpu_refuse = 1;
@@ -6341,9 +6343,12 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 	*item = plan_call("PLNG-ITEM", a);
 	if (gpu_refuse && plan_entry("PLNG-GPU-REFUSE"))
 		*gpu_refuse = (uint32_t)plan_call("PLNG-GPU-REFUSE", a);
-	if (plan == PLAN_GPU) {
+	/* the GPU's prices: of the plan, or of the refusal by price (--plan-debug says them, --independent gpu plans
+	 * the loop there with them) */
+	if (plan == PLAN_GPU || (gpu_refuse && *gpu_refuse == PLNK_GPU_PRICE)) {
 		*gpu_launch = plan_entry("PLNG-GPU-LAUNCH") ? plan_call("PLNG-GPU-LAUNCH", a) : 0;
 		*gpu_per = plan_entry("PLNG-GPU-PER") ? plan_call("PLNG-GPU-PER", a) : 0;
+		*gpu_lat = plan_entry("PLNG-GPU-LAT") ? plan_call("PLNG-GPU-LAT", a) : 0;
 		*cpu_per = plan_entry("PLNG-CPU-PER") ? plan_call("PLNG-CPU-PER", a) : 0;
 	}
 	if (plan < PLAN_SERIAL || plan > PLAN_GPU || *small < PLAN_SERIAL || *small > PLAN_LANES)
@@ -6677,7 +6682,7 @@ static cv lw_independent(fctx *c, L form, int want)
 	int leaf = indep_leaf(cons(intern("PROGN"), body), c->fenv, 0);
 	int plan, small, has_const = 0, cbits = 32;
 	uint32_t thr, kount = 0, ctxb = 0, gpu_refuse = 1;
-	uint64_t item, gpu_launch = 0, gpu_per = 0, cpu_per = 0;
+	uint64_t item, gpu_launch = 0, gpu_per = 0, gpu_lat = 0, cpu_per = 0;
 	gpu_loop_info gi;
 	lt *it = lt_int(0, 32);
 	L capt = NIL;
@@ -6784,7 +6789,7 @@ static cv lw_independent(fctx *c, L form, int want)
 	if (indep_reds != NIL)
 		gi.flags |= PLNK_FLAG_GLOBAL; /* the parts of a reduction are the CPU workers' */
 	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &thr, &small, &item,
-			   &gpu_launch, &gpu_per, &cpu_per, &gpu_refuse);
+			   &gpu_launch, &gpu_per, &gpu_lat, &cpu_per, &gpu_refuse);
 	if (gpu_refuse > PLNK_GPU_UNCAL && gpu_refuse < PLNK_GPU_PRICE) {
 		fprintf(stderr, "ctil: GPU refused: %s", gpu_refuse_reasons[gpu_refuse]);
 		if (gi.why)
@@ -6801,9 +6806,14 @@ static cv lw_independent(fctx *c, L form, int want)
 		if (plan == PLAN_SPLIT)
 			fprintf(stderr, " (n < %u: %s)", thr, plan_name[small]);
 		else if (plan == PLAN_GPU)
-			fprintf(stderr, " (n < %u: %s; gpu launch=%llu per=%llu cpu_per=%llu fs)",
+			fprintf(stderr, " (n < %u: %s; gpu launch=%llu per=%llu lane=%llu cpu_per=%llu fs)",
 				thr, plan_name[small],
-				(unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)cpu_per);
+				(unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)gpu_lat,
+				(unsigned long long)cpu_per);
+		else if (gpu_refuse == PLNK_GPU_PRICE)
+			fprintf(stderr, " (gpu by price: launch=%llu per=%llu lane=%llu cpu_per=%llu fs)",
+				(unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)gpu_lat,
+				(unsigned long long)cpu_per);
 		fprintf(stderr, "; leaf %d nest %d count %s%u bits %d ctx %u wmax %u item %.1f cycles; facts", leaf,
 			indep_depth, has_const ? "" : "max ", has_const ? kount : (cbits >= 32 ? 0xFFFFFFFFu : (1u << cbits) - 1),
 			cbits, ctxb, f.wmax, (double)item / 1000.0);

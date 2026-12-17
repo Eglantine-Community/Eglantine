@@ -46,6 +46,8 @@ struct ctil_gpu_probe {
 	uint64_t launch_fs;     /* submit+wait round-trip latency of 1-WG dispatch (fs) */
 	uint64_t wg_fs;         /* marginal GPU execution time per 64-invocation ALU workgroup (fs) */
 	uint64_t op_fs;         /* effective time per 32-bit ALU op across the device (fs) */
+	uint64_t lane_fs;       /* time per dependent 32-bit ALU op in one lane running alone: what each op of an
+	                         * item costs when the items are fewer than the device's lanes (fs) */
 	uint64_t copy_mbps;     /* host-visible -> device-local copy rate (MB/s), 0 if UMA/unmeasured */
 	uint64_t stage_mbps;    /* host-visible staging memcpy rate (MB/s) */
 	uint64_t cost_fs;       /* composite 64-WG reference batch cost (launch_fs + 64 * wg_fs, fs) */
