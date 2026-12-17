@@ -42,6 +42,10 @@
  *              DoWork when its Manual queue is dispatched, its Cleanup; the offline user (added,
  *              its local id, its gamertag and a small buffer); the device type, the analytics
  *              version, the sandbox, the locale, the title id's E_POINTER.
+ *   xlife.exe: InitializeApiImplEx is S_OK; the app state notifications' tokens (A9900001h up, shared by
+ *              the two kinds, a null routine 87); XMemAllocatePhysical's errors, its id, the statistics,
+ *              XMemMapVirtual's errors and its mapping (a write shows through a second mapping), the
+ *              title's memory, a mapped allocation not freed, XMemUnmapVirtual, XMemFreePhysical.
  *
  * usage: mkxsx DIR
  */
@@ -502,11 +506,95 @@ static int xtask(const char *dir)
     return save(dir, "xtask.exe");
 }
 
+/* xlife.exe: the SDK library's start and end, the app state notifications, XMem's physical allocations by id */
+static int xlife(const char *dir)
+{
+    struct imp imps[] = {
+        { "xgameruntime.dll", "InitializeApiImplEx", 0, 0 },
+        { "xgameruntime.dll", "UninitializeApiImpl", 0, 0 },
+        { "xgameruntime.dll", "RegisterAppStateChangeNotification", 0, 0 },
+        { "xgameruntime.dll", "RegisterAppConstrainedChangeNotification", 0, 0 },
+        { "xgameruntime.dll", "XThreadAssertNotTimeSensitive", 0, 0 },
+        { "xgameruntime.dll", "XMemAllocatePhysical", 0, 0 },
+        { "xgameruntime.dll", "XMemFreePhysical", 0, 0 },
+        { "xgameruntime.dll", "XMemMapVirtual", 0, 0 },
+        { "xgameruntime.dll", "XMemUnmapVirtual", 0, 0 },
+        { "xgameruntime.dll", "XMemGetPhysicalMemoryStats", 0, 0 },
+        { "xgameruntime.dll", "XMemGetTitleMemoryInfo", 0, 0 },
+    };
+    enum { INIT, UNINIT, REGSTATE, REGCONSTR, ASSERTTS, ALLOC, FREE, MAP, UNMAP, STATS, INFO };
+    /* .data: ID the allocation, VA its mapping, R1 R2 two registrations, S the statistics, T the title's memory */
+    const uint32_t ID = 0x3100, VA = 0x3108, R1 = 0x3110, R2 = 0x3118, S = 0x3200, T = 0x3300;
+    const uint32_t INVALID = 0x80070057, POINTER = 0x80004003;
+    headers();
+    imports(imps, 11);
+    relocs();
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* InitializeApiImplEx(build, revision, flags) is S_OK; the title's XMem calls follow it */
+    call4(imps[INIT].slot, 0x2900, 1, 0, 0); want(0, 1);
+    /* a registration is a token from A9900001h up, shared by the two kinds; a null routine is 87 */
+    movi(RCX, 1); movi(RDX, 0); lea(R8, R1); call_slot(imps[REGSTATE].slot); want32(0, 2);
+    ld(RAX, R1); movi(RCX, 0xA9900001u); cmpr(RCX); unless(JZ, 3);
+    movi(RCX, 1); movi(RDX, 0); lea(R8, R2); call_slot(imps[REGCONSTR].slot); want32(0, 4);
+    ld(RAX, R2); movi(RCX, 0xA9900002u); cmpr(RCX); unless(JZ, 5);
+    movi(RCX, 0); movi(RDX, 0); lea(R8, R2); call_slot(imps[REGSTATE].slot); want32(87, 6);
+    movi(RCX, 1); movi(RDX, 0); movi(R8, 0); call_slot(imps[REGSTATE].slot); want32(87, 7);
+    call4(imps[ASSERTTS].slot, 0, 0, 0, 0);
+    /* XMemAllocatePhysical: a size of 0, a null out pointer: E_INVALIDARG; 20000h bytes of 64 KiB pages: an id */
+    movi(RCX, 0); movi(RDX, 0x10000); movi(R8, 1); lea(R9, ID); call_slot(imps[ALLOC].slot); want32(INVALID, 8);
+    movi(RCX, 0x20000); movi(RDX, 0x10000); movi(R8, 1); movi(R9, 0); call_slot(imps[ALLOC].slot); want32(INVALID, 9);
+    movi(RCX, 0x20000); movi(RDX, 0x10000); movi(R8, 1); lea(R9, ID); call_slot(imps[ALLOC].slot); want32(0, 10);
+    ld(RAX, ID); put("\x48\x85\xC0", 3); unless(JNZ, 11);
+    /* the statistics: 20000h bytes, one allocation, nothing mapped */
+    lea(RCX, S); call_slot(imps[STATS].slot); want32(0, 12);
+    lea(RAX, S); ldx(0); want(0x20000, 13);
+    lea(RAX, S); ldx(8); want(1, 14);
+    lea(RAX, S); ldx(16); want(0, 15);
+    movi(RCX, 0); call_slot(imps[STATS].slot); want32(POINTER, 16);
+    /* XMemMapVirtual(id, offset, size, write-combined, &VA): an id of 0, a size that is no multiple of 64 KiB, a
+       range past the allocation: E_INVALIDARG; the whole run mapped */
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 0x20000); movi(R9, 0);
+    lea(RAX, VA); put("\x48\x89\x44\x24\x20", 5); call_slot(imps[MAP].slot); want32(INVALID, 17);
+    ld(RCX, ID); movi(RDX, 0); movi(R8, 0x30000); movi(R9, 0);
+    lea(RAX, VA); put("\x48\x89\x44\x24\x20", 5); call_slot(imps[MAP].slot); want32(INVALID, 18);
+    ld(RCX, ID); movi(RDX, 0); movi(R8, 0x20000); movi(R9, 0);
+    lea(RAX, VA); put("\x48\x89\x44\x24\x20", 5); call_slot(imps[MAP].slot); want32(0, 19);
+    ld(RAX, VA); put("\x48\x85\xC0", 3); unless(JNZ, 20);
+    /* a write through the mapping, read back from a second mapping of the second page */
+    ld(RAX, VA); addi(RAX, 0x10000); movi(RCX, 0x1234); stx();
+    ld(RCX, ID); movi(RDX, 0x10000); movi(R8, 0x10000); movi(R9, 0);
+    lea(RAX, R1); put("\x48\x89\x44\x24\x20", 5); call_slot(imps[MAP].slot); want32(0, 21);
+    ld(RAX, R1); ldx(0); want(0x1234, 22);
+    ld(RCX, R1); call_slot(imps[UNMAP].slot); want32(0, 23);
+    /* the statistics: 20000h mapped bytes in one mapping; the title's memory is 13.5 GiB less the allocation */
+    lea(RCX, S); call_slot(imps[STATS].slot); want32(0, 24);
+    lea(RAX, S); ldx(16); want(0x20000, 25);
+    lea(RAX, S); ldx(24); want(1, 26);
+    lea(RCX, T); call_slot(imps[INFO].slot); want32(0, 27);
+    lea(RAX, T); ldx(0); movi(RCX, 0x360000000ull); cmpr(RCX); unless(JZ, 28);
+    lea(RAX, T); ldx(8); want(0x20000, 29);
+    lea(RAX, T); ldx(24); movi(RCX, 0x360000000ull - 0x20000); cmpr(RCX); unless(JZ, 30);
+    /* an allocation still mapped is not freed; an address that is no mapping is not unmapped; then both are done */
+    ld(RCX, ID); call_slot(imps[FREE].slot); want32(INVALID, 31);
+    ld(RCX, VA); addi(RCX, 0x10); call_slot(imps[UNMAP].slot); want32(INVALID, 32);
+    ld(RCX, VA); call_slot(imps[UNMAP].slot); want32(0, 33);
+    ld(RCX, VA); call_slot(imps[UNMAP].slot); want32(INVALID, 34);
+    ld(RCX, ID); call_slot(imps[FREE].slot); want32(0, 35);
+    ld(RCX, ID); call_slot(imps[FREE].slot); want32(INVALID, 36);
+    movi(RCX, 0); call_slot(imps[FREE].slot); want32(INVALID, 37);
+    lea(RCX, S); call_slot(imps[STATS].slot);
+    lea(RAX, S); ldx(0); want(0, 38);
+    call_slot(imps[UNINIT].slot);
+    finish();
+    return save(dir, "xlife.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]);
 }

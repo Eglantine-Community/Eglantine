@@ -11,6 +11,7 @@
   (xmem-reset)
   (xgr-reset)
   (xtask-reset)
+  (xmemid-reset)
   (xsys-reset)
   nil)
 
@@ -20,6 +21,7 @@
 
 (defun hle-loaded ()
   (xmem-loaded)
+  (xmemid-loaded)
   nil)
 
 (define-xbox-dispatch)

@@ -29,7 +29,8 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `gen/exports.lisp` | every console DLL export with its prototype, imported by hand from Blackwall 04b83c3 by `tools/xgdkgen` ([BLACKWALL2]) |
 | `hle/hle.lisp` (in `src/os/xbox`) | `defxhle`, `defxhle-todo`, `defxdll`, the dispatch (`define-xbox-dispatch`) |
 | `hle/xmem.lisp` | XMemAlloc/Free, the default allocator (a heap over src/lib/arena.lisp), the allocation hooks; XMemVirtualAlloc/Free/Query; the physical pages (allocate, map, map scatter, unmap, free: aliases of a store, `host-fmem-alias`); the working set statistics, XMemTransferMemory, XMemGetPageSize |
-| `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable |
+| `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable; InitializeApiImpl(Ex, Ex2), UninitializeApiImpl, XErrorReport; the app state and constrained notifications (tokens only: the routine is never called) |
+| `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |
 | `hle/xsys.lisp` | XSystem, XPackageGetUserLocale, XGameGetXboxTitleId, XThread, XUser offline (one local user) |
 
@@ -47,9 +48,9 @@ stub: its first call says `hle: TODO dll!name`, and it returns 0 (S_OK).
 
 ## Coverage
 
-678 exports in 25 DLLs (580 with a prototype). Bodies: xgameruntime.dll 77 of its 193 (XGameRuntime
-4, XMem 18, XTaskQueue 15, XAsync 8, XSystem 9, XUser 18, XThread 3, XPackageGetUserLocale,
-XGameGetXboxTitleId), xmem.dll all 14; the other 23 DLLs' 587 exports are stubs. The Win32
+678 exports in 25 DLLs (580 with a prototype). Bodies: xgameruntime.dll 93 of its 193 (XGameRuntime
+12, XMem 24, XTaskQueue 15, XAsync 8, XSystem 9, XUser 18, XThread 4, XPackageGetUserLocale,
+XGameGetXboxTitleId, XErrorReport), xmem.dll all 14; the other 23 DLLs' 571 exports are stubs. The Win32
 exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 
 ## Approximate, and not done yet
@@ -71,7 +72,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 - XUser is offline: one local user; its xuid, gamertag ("xspe"), the device and console ids,
   the versions (10.0.0.0), the locale ("en-US") and the title id (58535045h) are ours. The
   table has one XPackage function (XPackageGetUserLocale).
-- Not yet: XMemAllocatePhysical, XMemMapVirtual and the other functions Blackwall's runtime adds
+- Not yet: the QueryApiImpl tables and the other functions Blackwall's runtime adds
   (stubs); threads; the unwinder over `.pdata`; the GPU (D3D12 as the `dx12*` pairs,
   `src/isa/dx12/README.md`).
 - The TEB's offsets (StackBase 8h, StackLimit 10h, Self 30h, ThreadLocalStoragePointer 58h)
@@ -80,7 +81,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 ## Tests
 
 `tests/sys/xsx`: `mkxsx.c` writes PE32+ images of our own (no console's, game's or
-Microsoft's file); `xsx_load`, `xsx_xmem`, `xsx_xmem_virtual` and `xsx_taskqueue` run them, and their exit code says that every
+Microsoft's file); `xsx_load`, `xsx_xmem`, `xsx_xmem_virtual`, `xsx_taskqueue` and `xsx_lifecycle` run them, and their exit code says that every
 check passed.
 `xsx_hookdecl` (no kit) reads and expands every file of the machine with ctil and checks that each
 declaration tools/ipclist collects from the forms (`defxdll`, `defxhle`, `defxhle-todo`) is in

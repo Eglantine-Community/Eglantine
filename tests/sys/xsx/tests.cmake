@@ -11,6 +11,8 @@
 #   XAsyncBegin with a provider of the program's; XUser offline; XSystem, XPackage, the title id
 # - xsx_xmem_virtual: XMemVirtualAlloc, Query and Free; the physical pages allocated, mapped (twice: an
 #   alias), unmapped, freed; the working set statistics; XMemTransferMemory; the default allocator's blocks
+# - xsx_lifecycle: InitializeApiImplEx and the app state notifications' tokens; XMemAllocatePhysical, XMemMapVirtual,
+#   XMemUnmapVirtual, XMemFreePhysical and the statistics (by id, their errors, a write seen through a second mapping)
 # - xsx_hookdecl: the syntax check of the HLE declarations (tests/os/orbis/hookdecl.cmake): every file of the
 #   machine read and expanded by ctil with no kit, and each declaration tools/ipclist collects from the forms
 #   (defxdll, defxhle, defxhle-todo) in ctil's table
@@ -51,6 +53,12 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 22 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_taskqueue PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_lifecycle
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_lifecycle -DNAME=xlife.exe
+            "-DWANT=imports: 0 from modules, 11 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_lifecycle PROPERTIES TIMEOUT 120)
 endif()
 # A homebrew input, the user's: Tiramisu (a UWP Dev Mode app, a "Windows PE runtime", not a GDK title), its
 # package Tiramisu.msix named by XSPE_XSX_TIRAMISU and unpacked by the test into the build folder (nothing of

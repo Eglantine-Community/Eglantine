@@ -114,6 +114,9 @@
 
 (defxhle "xgameruntime.dll" "XThreadSetTimeSensitive" 0)
 
+;; asserts that the calling thread is not time sensitive: nothing is checked [BLACKWALL2]
+(defxhle "xgameruntime.dll" "XThreadAssertNotTimeSensitive" 0)
+
 ;;; ---- XUser, offline --------------------------------------------------------------------------
 
 (defun user-take ()
