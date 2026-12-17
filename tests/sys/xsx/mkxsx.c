@@ -59,6 +59,9 @@
  *              an update's writes and deletes, blob info, blob data (the layout, a small buffer, a missing blob, the
  *              async read), a container deleted, a second provider of one configuration, the table's slot 13, the
  *              folder (E_NOT_SUPPORTED).
+ *   xmisc.exe: the offline areas of QueryApiImpl: the network's port, hint and security information, the store's
+ *              context, game license, package id and status slots, the game UI's text entry, the persistent local
+ *              storage, the HDR and shell, the speech stream.
  *
  * usage: mkxsx DIR
  */
@@ -971,11 +974,98 @@ static int xsave(const char *dir)
     return save(dir, "xsave.exe");
 }
 
+/* xmisc.exe: the offline areas of QueryApiImpl: XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay, XSpeech */
+static int xmisc(const char *dir)
+{
+    struct imp imps[] = { { "xgameruntime.dll", "QueryApiImpl", 0, 0 } };
+    const uint32_t O = 0x3100, SZ = 0x3180, BUF = 0x3200, G = 0x3800, BLK = 0x3A00, STR = 0x3900;
+    const uint32_t G_NET = G, G_STORE = G + 16, G_UI = G + 32, G_PLS = G + 48, G_HDR = G + 64, G_SHELL = G + 80,
+                   G_SPEECH = G + 96;
+    const uint32_t SMALL = 0x8007007A;
+    headers();
+    imports(imps, 1);
+    relocs();
+    wguid(G_NET, 0x37E56907, 0x2F10, 0x41E8, "\xB7\x2F\x36\xED\xB1\x85\x33\x1A");
+    wguid(G_STORE, 0x0DD112AC, 0x7C24, 0x448C, "\xB9\x2B\x39\x60\xFB\x5B\xD3\x0C");
+    wguid(G_UI, 0xDFCD4649, 0x4FF8, 0x4043, "\xBA\x07\x35\xD6\x07\xDF\x98\xB0");
+    wguid(G_PLS, 0xF4FAF4D4, 0x2D04, 0x4FCE, "\xB3\xE0\x47\x4A\x71\x3A\x3E\x84");
+    wguid(G_HDR, 0x03F0FE74, 0xFDD9, 0x4E5C, "\xB6\x30\xF9\x33\x9C\x47\xAC\xC5");
+    wguid(G_SHELL, 0x1B339674, 0x328D, 0x4283, "\xA2\x00\x31\x71\xF1\x8D\x36\x39");
+    wguid(G_SPEECH, 0x3E241977, 0x6237, 0x41E9, "\x85\x59\x10\x2C\x2D\x99\x83\xF1");
+    memcpy(img + STR, "Player1", 8);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* XNetworking: the port (slot 5), the hint (15), the security information (10, 11, 12) */
+    query(G_NET, G_NET, O, &imps[0]); want32(0, 1);
+    ld(RCX, O); movi(RDX, 0); lea(R8, SZ); call_vt(5); want32(0, 2);
+    ld(RAX, SZ); put("\x0F\xB7\xC0", 3); want(3074, 3);
+    ld(RCX, O); lea(RDX, BUF); call_vt(15); want32(0, 4);
+    lea(RAX, BUF); ldx32(0); put("\x0F\xB6\xC0", 3); want(2, 5);
+    lea(RAX, BUF); ldx32(12); put("\x0F\xB6\xC0", 3); want(1, 6);
+    ld(RCX, O); movi(RDX, 0); lea(R8, BLK); call_vt(10); want32(0, 7);
+    ld(RCX, O); lea(RDX, BLK); lea(R8, SZ); call_vt(11); want32(0, 8);
+    ld(RAX, SZ); want(16, 9);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, O); lea(RDX, BLK); movi(R8, 64); lea(R9, BUF + 0x20); lea(RAX, SZ); put("\x48\x89\x44\x24\x20", 5);
+    call_vt(12);
+    put("\x48\x83\xC4\x30", 4); want32(0, 10);
+    ld(RCX, O); movi(RDX, 0); movi(R8, 0); call_vt(23); want32(0x80070057, 11);    /* an empty setting name is E_INVALIDARG */
+    /* XStore: a context handle, the game license (async, 104 bytes), the package id, an empty async and a status slot */
+    query(G_STORE, G_STORE, O + 8, &imps[0]); want32(0, 12);
+    ld(RCX, O + 8); movi(RDX, 0); lea(R8, O + 16); call_vt(3); want32(0, 13);
+    ld(RAX, O + 16); want32(0x57000001, 14);
+    ld(RCX, O + 8); ld(RDX, O + 16); lea(R8, BLK + 0x40); call_vt(28); want32(0, 15);
+    ld(RCX, O + 8); lea(RDX, BLK + 0x40); lea(R8, BUF + 0x80); call_vt(29); want32(0, 16);
+    lea(RAX, BUF + 0x80); ldx32(0); want32(0x31303030, 17);                            /* "0001" */
+    lea(RAX, BUF + 0x80); ldx32(16); put("\xC1\xE8\x10\x0F\xB6\xC0", 6); want(1, 18);  /* isActive, the byte at 18 */
+    lea(RAX, BUF + 0x80); ldx32(100); want32(0x7FFFFFFF, 19);
+    ld(RCX, O + 8); lea(RDX, STR); movi(R8, 10); lea(R9, BUF + 0x20); call_vt(65); want32(SMALL, 20);
+    ld(RCX, O + 8); ld(RDX, O + 16); lea(R8, BLK + 0x80); call_vt(17); want32(0, 21);
+    ld(RCX, O + 8); lea(RDX, BLK + 0x80); call_vt(40); want32(0, 22);                  /* an unnamed slot: the async status */
+    ld(RCX, O + 8); ld(RDX, O + 16); call_vt(22); bool_eax(); want(1, 23);
+    /* XGameUI: the text entry's result is its default text */
+    query(G_UI, G_UI, O + 24, &imps[0]); want32(0, 24);
+    put("\x48\x83\xEC\x40", 4);
+    ld(RCX, O + 24); lea(RDX, BLK + 0xC0); movi(R8, 0); movi(R9, 0);
+    lea(RAX, STR); put("\x48\x89\x44\x24\x20", 5); zero_slot(0x28); zero_slot(0x30);
+    call_vt(17);
+    put("\x48\x83\xC4\x40", 4); want32(0, 25);
+    ld(RCX, O + 24); lea(RDX, BLK + 0xC0); lea(R8, SZ); call_vt(18); want32(0, 26);
+    ld(RAX, SZ); want(8, 27);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, O + 24); lea(RDX, BLK + 0xC0); movi(R8, 64); lea(R9, BUF + 0x20); lea(RAX, SZ); put("\x48\x89\x44\x24\x20", 5);
+    call_vt(19);
+    put("\x48\x83\xC4\x30", 4); want32(0, 28);
+    lea(RAX, BUF + 0x20); ldx32(0); want32(0x79616C50, 29);                            /* "Play" */
+    /* XPersistentLocalStorage: the path's size, the space */
+    query(G_PLS, G_PLS, O + 32, &imps[0]); want32(0, 30);
+    ld(RCX, O + 32); lea(RDX, SZ); call_vt(3); want32(0, 31);
+    ld(RAX, SZ); want(7, 32);
+    ld(RCX, O + 32); lea(RDX, BUF + 0x40); call_vt(5); want32(0, 33);
+    lea(RAX, BUF + 0x40); ldx32(0); want32(0x80000000, 34);
+    /* XDisplay: HDR says SDR; the shell's deferral handle is the next of the shared counter */
+    query(G_HDR, G_HDR, O + 40, &imps[0]); want32(0, 35);
+    lea(RAX, BUF + 0x60); movi(RCX, 7); stx();
+    ld(RCX, O + 40); lea(RDX, BUF + 0x60); movi(R8, 0); call_vt(3); want32(0, 36);
+    lea(RAX, BUF + 0x60); ldx32(0); want(0, 37);
+    query(G_SHELL, G_SHELL, O + 48, &imps[0]); want32(0, 38);
+    ld(RCX, O + 48); lea(RDX, SZ); call_vt(4); want32(0, 39);
+    ld(RAX, SZ); want32(0x57000002, 40);
+    /* XSpeechSynthesizer: a handle, a stream of 44 bytes */
+    query(G_SPEECH, G_SPEECH, O + 56, &imps[0]); want32(0, 41);
+    ld(RCX, O + 56); lea(RDX, SZ); call_vt(9); want32(0, 42);
+    ld(RAX, SZ); want32(0x57000003, 43);
+    ld(RCX, O + 56); ld(RDX, SZ); lea(R8, SZ + 8); call_vt(15); want32(0, 44);
+    lea(RAX, SZ + 8); ldx32(0); want(44, 45);
+    finish();
+    return save(dir, "xmisc.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]);
 }

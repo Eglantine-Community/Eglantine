@@ -78,6 +78,11 @@
   "the API area AREA (a keyword) with its interface GUID texts IDS (the first is the API's id too, unless the list
    ends with (:api \"guid\")) and its slots 3 on"
   (let ((forms nil) (keys nil) (k 3))
+    ;; (:repeat N form): the slot FORM N times
+    (setq slots (loop for s in slots
+                      append (if (and (consp s) (eq (first s) :repeat))
+                                 (loop repeat (second s) collect (third s))
+                                 (list s))))
     (dolist (s slots)
       (cond ((null s)
              (push (xcom-thunk-name "notimpl" "slot") keys))

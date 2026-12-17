@@ -117,7 +117,8 @@
   "operation S ended: the payload block of a picture or a token it holds is given back"
   (declare (type u32 s))
   (when (and (= (aref *as-kind* s) +as-hle+)
-             (or (and (>= (aref *as-op* s) 2) (<= (aref *as-op* s) 4)) (= (aref *as-op* s) 9))
+             (or (and (>= (aref *as-op* s) 2) (<= (aref *as-op* s) 4)) (= (aref *as-op* s) 9)
+                 (= (aref *as-op* s) 13))
              (/= (aref *as-result* s) 0))
     (heap-free (aref *as-result* s))
     (setf (aref *as-result* s) 0))
