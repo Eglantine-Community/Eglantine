@@ -45,6 +45,7 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |
 | `hle/xsys.lisp` | XSystem, XPackageGetUserLocale, XGameGetXboxTitleId, XThread, XUser offline (one local user) |
+| `hle/xthread.lisp` | kernel32's CreateThread, ExitThread, GetCurrentThreadId, Sleep, SwitchToThread, GetExitCodeThread, CloseHandle (the threads of `src/os/xbox/thread.lisp`) |
 
 ## Writing an HLE function
 
@@ -85,7 +86,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
   the versions (10.0.0.0), the locale ("en-US") and the title id (58535045h) are ours. The
   table has one XPackage function (XPackageGetUserLocale).
 - Not yet: the QueryApiImpl areas XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay and XSpeechSynthesizer, and the other functions Blackwall's runtime adds
-  (stubs); threads; the unwinder over `.pdata`; the GPU (D3D12 as the `dx12*` pairs,
+  (stubs); the unwinder over `.pdata`; the GPU (D3D12 as the `dx12*` pairs,
   `src/isa/dx12/README.md`).
 - The TEB's offsets (StackBase 8h, StackLimit 10h, Self 30h, ThreadLocalStoragePointer 58h)
   are from memory *(unverified)*.

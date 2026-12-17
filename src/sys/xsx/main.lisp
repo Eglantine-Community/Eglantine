@@ -48,11 +48,10 @@
 
 (defun machine-run (until)
   (declare (type u64 until) (ignorable until))
-  ;; at most a million instructions, and no more than --insns leaves
-  (if (= (cpu-run (if (= *opt-insns* 0) 1000000 (max 1 (min 1000000 (- *opt-insns* (min *opt-insns* *cpu-insns*))))))
-         +cpu-go+)
-      (progn (hle-slice) (if (= *cpu-stopped* 1) +run-exit+ +run-go+))
-      +run-exit+))
+  ;; the threads, at most a million instructions, and no more than --insns leaves (os-xbox's xbox-run)
+  (let ((more (xbox-run (if (= *opt-insns* 0) 1000000 (max 1 (min 1000000 (- *opt-insns* (min *opt-insns* *cpu-insns*))))))))
+    (hle-slice)
+    (if (and (= more 1) (= *cpu-stopped* 0)) +run-go+ +run-exit+)))
 
 (defun machine-summary (real-us)
   (declare (type u64 real-us))

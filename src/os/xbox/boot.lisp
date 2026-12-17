@@ -6,8 +6,8 @@
 ;;;; loaded from its directory when it has them (pe.lisp's LOAD-DEPS), then
 ;;;; every module's imports are bound -> FMT-OK or a negative code.
 ;;;;
-;;;; (xbox-start) makes the main thread and starts the title: its TEB at
-;;;; +TEB-BASE+, GS pointing at it, with NT_TIB's StackBase (8h) and
+;;;; (xbox-start) makes the main thread and starts the title (thread.lisp: the thread table is reset
+;;;; first): its TEB at +TEB-BASE+, GS pointing at it, with NT_TIB's StackBase (8h) and
 ;;;; StackLimit (10h), its Self (30h), and ThreadLocalStoragePointer (58h)
 ;;;; pointing at the slot array: one block a TLS index, the module's
 ;;;; template copied and its zero fill cleared ([PECOFF] the TLS
@@ -23,6 +23,7 @@
 (defconstant +teb-size+ #x2000)
 (defconstant +tls-slots+ #x1000)            ; the slot array's offset in the TEB's page pair (8 bytes an index)
 (defconstant +main-stack-size+ #x800000)
+(defconstant +main-thread-id+ 4)            ; the main thread's id (thread.lisp: a thread's is 4 * (slot + 1))
 
 (defmacro xbox-say (level &rest parts)
   `(say ,level ,(concatenate 'string *xbox-tag* ": ") ,@parts))
@@ -59,29 +60,33 @@
                     " with no host DLL")
           fmt-ok))))
 
-(defun thread-env (teb stack-top stack-size)
-  "the TEB at TEB of a thread whose stack is STACK-SIZE bytes below STACK-TOP, its TLS blocks made; GS at it"
-  (declare (type u64 teb stack-top stack-size))
+(defun thread-env (teb stack-top stack-size id)
+  "the TEB at TEB of a thread whose stack is STACK-SIZE bytes below STACK-TOP, its id ID, its TLS blocks made
+   (the gs base is the caller's: the loaded state, thread.lisp)"
+  (declare (type u64 teb stack-top stack-size) (type u32 id))
   (guest-zero (wrap 32 teb) +teb-size+)
   (mem-write 64 (+ teb #x08) stack-top :le)
   (mem-write 64 (+ teb #x10) (- stack-top stack-size) :le)
   (mem-write 64 (+ teb #x30) teb :le)
+  (mem-write 32 (+ teb #x48) id :le)
   (mem-write 64 (+ teb #x58) (+ teb +tls-slots+) :le)
   (dotimes (m *mod-count*)
     (when (/= (aref *mod-tls-index* m) #xFFFFFFFF)
-      (mem-write 64 (+ teb +tls-slots+ (* 8 (aref *mod-tls-index* m))) (tls-block m) :le)))
-  (setf (isa.x86:x86-gsbase *cpu*) teb))
+      (mem-write 64 (+ teb +tls-slots+ (* 8 (aref *mod-tls-index* m))) (tls-block m) :le))))
 
 (defun xbox-start ()
   "start the loaded title: the main thread, the modules attached, the executable's entry (to run)"
   (cpu-clear)
+  (xt-boot)
   (setq *tls-next* (+ +teb-base+ +teb-size+))
   (let ((top (- +stack-end+ 64)))
     (setf (gpr 4) top)
-    (thread-env +teb-base+ +stack-end+ +main-stack-size+))
+    (thread-env +teb-base+ +stack-end+ +main-stack-size+ +main-thread-id+)
+    (setf (isa.x86:x86-gsbase *cpu*) +teb-base+))
   (loop for k from 0 below *mod-count* do (module-attach (- *mod-count* 1 k)))
   ;; the entry: RSP + 8 a multiple of 16, the home space, the exit thunk as the return address
   (setf (gpr 4) (wrap 64 (- (logand (gpr 4) (lognot 15)) +x64-home+)))
   (cpu-push +exit-thunk+)
   (setf (isa.x86:x86-rip *cpu*) (aref *mod-entry* 0))
+  (xt-save 0)                           ; the main thread's state is the saved one (thread.lisp)
   (xbox-say 1 "entry " (hex (aref *mod-entry* 0) 8)))

@@ -19,6 +19,7 @@
 # - xsx_gamesave: XGameSave's in-memory store (providers, containers, updates, blob data, the table's slot 13)
 # - xsx_areas: the offline areas of QueryApiImpl (network, store, game UI, local storage, display, speech)
 # - xsx_xbl: XSAPI's Xbl calls offline (profile, presence, achievements, a statistic, a multiplayer session)
+# - xsx_thread: two CreateThread threads (ids, TLS pointers, exit codes), Sleep rounds, CloseHandle (xthread.exe)
 # - xsx_hookdecl: the syntax check of the HLE declarations (tests/os/orbis/hookdecl.cmake): every file of the
 #   machine read and expanded by ctil with no kit, and each declaration tools/ipclist collects from the forms
 #   (defxdll, defxhle, defxhle-todo) in ctil's table
@@ -157,6 +158,12 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 1 HLE, 0 unknown"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_opus_decode PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_thread
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_thread -DNAME=xthread.exe
+            "-DWANT=imports: 0 from modules, 6 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_thread PROPERTIES TIMEOUT 120)
 endif()
 # A homebrew input, the user's: Tiramisu (a UWP Dev Mode app, a "Windows PE runtime", not a GDK title), its
 # package Tiramisu.msix named by XSPE_XSX_TIRAMISU and unpacked by the test into the build folder (nothing of

@@ -66,6 +66,9 @@
  *              empty id, the unlocked list, the whole list, skip, an unknown one), a statistic's value, a multiplayer
  *              session's join, close and leave.
  *
+ *   xthread.exe: two CreateThread threads (their records, ids, TLS pointers and exit codes 77 and 5),
+ *              the main thread's Sleep rounds until both have run; CloseHandle once, then again.
+ *
  * usage: mkxsx DIR
  */
 #include <stdint.h>
@@ -395,6 +398,117 @@ static int xvirt(const char *dir)
     ld(RCX, B2); movi(RDX, 0); call_slot(imps[FREEDEF].slot);
     finish();
     return save(dir, "xvirt.exe");
+}
+
+/* xthread.exe: two threads (CreateThread, the record in RCX). Thread A stores its id, its TLS pointer
+ * (gs:[58h]) and a flag in its record, then ExitThread(77); thread B does the same and returns 5. The
+ * main thread sleeps a millisecond at a time (Sleep) until both flags are set, at most 1000 rounds.
+ * Then: each handle is the thread's (GetExitCodeThread 77 and 5), the ids of the threads are the ones
+ * CreateThread gave, distinct from the main thread's and from each other, the TLS pointers differ,
+ * A did not run past ExitThread, and CloseHandle closes a handle once. */
+#define XT_DATA 0x3200                    /* the records (0x40 bytes each), then the handles and the counters */
+#define XT_REC(k) (XT_DATA + 0x40 * (k))
+#define XT_HANDLE(k) (XT_DATA + 0x100 + 8 * (k))
+#define XT_TID(k) (XT_DATA + 0x110 + 8 * (k))
+#define XT_MAIN_ID (XT_DATA + 0x130)
+#define XT_ROUNDS (XT_DATA + 0x120)
+#define XT_CODE(k) (XT_DATA + 0x138 + 8 * (k))
+#define XT_THREAD 0x1800                  /* the thread function's rva */
+
+static void xthread_fn(uint32_t get_id, uint32_t exit_thread)
+{
+    pc = XT_THREAD;
+    put("\x48\x83\xEC\x28", 4);           /* sub rsp, 40 */
+    put("\x48\x89\xCE", 3);               /* mov rsi, rcx: the record */
+    call_slot(get_id);
+    put("\x48\x89\x06", 3);               /* mov [rsi], rax */
+    b1(0x65); put("\x48\x8B\x04\x25", 4); d32(0x58);   /* mov rax, gs:[58h] */
+    put("\x48\x89\x46\x08", 4);           /* mov [rsi + 8], rax */
+    put("\x48\xC7\x46\x10", 4); d32(1);   /* mov qword [rsi + 16], 1: the flag */
+    put("\x48\x83\x7E\x18\x01", 5);       /* cmp qword [rsi + 24], 1: the mode */
+    b1(0x75); uint32_t jne = pc; b1(0);   /* jne the return */
+    b1(0xB9); d32(77);                    /* mov ecx, 77 */
+    call_slot(exit_thread);
+    put("\x48\xC7\x46\x20", 4); d32(99);  /* mov qword [rsi + 32], 99: never runs */
+    img[jne] = (uint8_t)(pc - (jne + 1));
+    b1(0xB8); d32(5);                     /* mov eax, 5 */
+    put("\x48\x83\xC4\x28\xC3", 5);       /* add rsp, 40; ret */
+}
+
+static int xthread(const char *dir)
+{
+    struct imp imps[] = {
+        { "kernel32.dll", "CreateThread", 0, 0 },
+        { "kernel32.dll", "GetCurrentThreadId", 0, 0 },
+        { "kernel32.dll", "Sleep", 0, 0 },
+        { "kernel32.dll", "ExitThread", 0, 0 },
+        { "kernel32.dll", "GetExitCodeThread", 0, 0 },
+        { "kernel32.dll", "CloseHandle", 0, 0 },
+    };
+    headers();
+    imports(imps, 6);
+    relocs();
+    w64(XT_REC(0) + 24, 1);               /* thread A exits with 77 */
+    w64(XT_REC(1) + 24, 0);               /* thread B returns 5 */
+    pc = 0x1000;
+    put("\x48\x83\xEC\x48", 4);           /* sub rsp, 72 */
+    for (int k = 0; k < 2; k++) {
+        /* CreateThread(NULL, 0, thread, record, 0, &tid) */
+        movi(RCX, 0); movi(RDX, 0);
+        lea(R8, XT_THREAD);
+        lea(R9, XT_REC(k));
+        arg5(0);
+        lea(RAX, XT_TID(k));
+        put("\x48\x89\x44\x24\x28", 5);   /* mov [rsp + 40], rax: the 6th argument */
+        call_slot(imps[0].slot);
+        put("\x48\x85\xC0", 3); unless(JNZ, 1 + k);
+        st(XT_HANDLE(k), RAX);
+    }
+    /* the rounds: until both flags are 1 */
+    uint32_t top = pc;
+    ld(RAX, XT_REC(0) + 16);
+    b1(0x48); b1(0x03); b1(0x05); d32(XT_REC(1) + 16 - (pc + 4));   /* add rax, [rec B + 16] */
+    cmpi(2);
+    uint32_t je = pc + 1;
+    b1(0x74); b1(0);                      /* je done */
+    b1(0xB9); d32(1);                     /* mov ecx, 1 */
+    call_slot(imps[2].slot);              /* Sleep(1) */
+    ld(RAX, XT_ROUNDS); addi(RAX, 1); st(XT_ROUNDS, RAX);
+    cmpi(1000); unless(JNZ, 4);
+    b1(0xEB); b1((uint8_t)(top - (pc + 1)));   /* jmp top */
+    img[je] = (uint8_t)(pc - (je + 1));
+    /* the ids: CreateThread's and the threads' own */
+    ld(RAX, XT_TID(0)); cmpm(XT_REC(0)); unless(JZ, 5);
+    ld(RAX, XT_TID(1)); cmpm(XT_REC(1)); unless(JZ, 6);
+    call_slot(imps[1].slot);
+    st(XT_MAIN_ID, RAX);
+    ld(RAX, XT_REC(0)); cmpm(XT_MAIN_ID); unless(JNZ, 7);
+    ld(RAX, XT_REC(0)); cmpm(XT_REC(1)); unless(JNZ, 8);
+    /* the TLS pointers: the main thread's (gs:[58h]) and each thread's, all different */
+    b1(0x65); put("\x48\x8B\x04\x25", 4); d32(0x58);
+    cmpm(XT_REC(0) + 8); unless(JNZ, 9);
+    cmpm(XT_REC(1) + 8); unless(JNZ, 10);
+    ld(RAX, XT_REC(0) + 8); cmpm(XT_REC(1) + 8); unless(JNZ, 11);
+    /* thread A's exit code, then B's */
+    ld(RCX, XT_HANDLE(0)); lea(RDX, XT_CODE(0));
+    call_slot(imps[4].slot);
+    put("\x85\xC0", 2); unless(JNZ, 12);
+    ld(RAX, XT_CODE(0)); cmpi(77); unless(JZ, 13);
+    ld(RCX, XT_HANDLE(1)); lea(RDX, XT_CODE(1));
+    call_slot(imps[4].slot);
+    put("\x85\xC0", 2); unless(JNZ, 14);
+    ld(RAX, XT_CODE(1)); cmpi(5); unless(JZ, 15);
+    /* A ran nothing after ExitThread */
+    ld(RAX, XT_REC(0) + 32); cmpi(0); unless(JZ, 16);
+    /* CloseHandle once: TRUE; again: FALSE */
+    ld(RCX, XT_HANDLE(0)); call_slot(imps[5].slot);
+    put("\x85\xC0", 2); unless(JNZ, 17);
+    ld(RCX, XT_HANDLE(0)); call_slot(imps[5].slot);
+    put("\x85\xC0", 2); unless(JZ, 18);
+    put("\x48\x83\xC4\x20", 4);       /* add rsp, 32: the frame is 72, finish's add is 40 */
+    finish();
+    xthread_fn(imps[1].slot, imps[3].slot);
+    return save(dir, "xthread.exe");
 }
 
 static int xtask(const char *dir)
@@ -1730,5 +1844,5 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xthread(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]);
 }
