@@ -201,11 +201,11 @@ cmpxchg.r/m8.r8: dest -, sf -, zf 5, pf -, implicit -, of -, af -, cf -
 cmpxchg.r/m16.r16: dest -, sf -, zf 5, pf -, implicit -, of -, af -, cf -
 cmpxchg.r/m32.r32: dest -, sf -, zf 4, pf -, implicit -, of -, af -, cf -
 cmpxchg.r/m64.r64: dest -, sf -, zf 4, pf -, implicit -, of -, af -, cf -
-crc32.r32.r/m8: form x
-crc32.r32.r/m16: form x
-crc32.r32.r/m32: form x
-crc32.r64.r/m8: form x
-crc32.r64.r/m64: form x
+crc32.r32.r/m8: dest -
+crc32.r32.r/m16: dest -
+crc32.r32.r/m32: dest -
+crc32.r64.r/m8: dest -
+crc32.r64.r/m64: dest -
 dec.r/m8: dest 5, sf -, zf 5, pf -, of -, af -
 dec.r/m16: dest 7, sf -, zf 6, pf -, of -, af -
 dec.r/m32: dest 3, sf -, zf 5, pf -, of -, af -
@@ -536,7 +536,7 @@ sarx.r64a.r/m64.r64b: dest -
 shlx.r64a.r/m64.r64b: dest -
 shrx.r64a.r/m64.r64b: dest -
 forms: 537
-dest: covered 151, not covered 308
+dest: covered 151, not covered 313
 implicit: covered 6, not covered 12
 cf: covered 94, not covered 194
 pf: covered 3, not covered 222, undefined 59
@@ -544,7 +544,7 @@ af: covered 25, not covered 99, undefined 160
 zf: covered 108, not covered 135, undefined 17
 sf: covered 9, not covered 226, undefined 49
 of: covered 90, not covered 128, undefined 78
-form: unread 52
+form: unread 47
 andnpd.xmm.xmm/m128: w64 -
 andnps.xmm.xmm/m128: w32 -
 andpd.xmm.xmm/m128: w64 -
