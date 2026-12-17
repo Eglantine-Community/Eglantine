@@ -168,11 +168,16 @@
         ((= user-id +user-xuid+) (mem-write 64 handle (user-take) :le) 0)
         (t (mem-write 64 handle 0 :le) +e-fail+)))
 
-(defxhle "xgameruntime.dll" "XUserGetGamertag"
+(defun user-gamertag (user component size buf used)
+  "the gamertag's COMPONENT (0 classic, 1 modern, 2 suffix, 3 unique modern) of USER -> an HRESULT"
+  (declare (type u64 user component size buf used))
   (cond ((not (user-p user)) +e-invalidarg+)
-        ((> gamertag-component 3) +e-invalidarg+)
-        ((= gamertag-component 2) (string-out "" gamertag-size gamertag gamertag-used))
-        (t (string-out "xspe" gamertag-size gamertag gamertag-used))))
+        ((> component 3) +e-invalidarg+)
+        ((= component 2) (string-out "" size buf used))
+        (t (string-out "xspe" size buf used))))
+
+(defxhle "xgameruntime.dll" "XUserGetGamertag"
+  (user-gamertag user gamertag-component gamertag-size gamertag gamertag-used))
 
 (defxhle "xgameruntime.dll" "XUserGetState"
   (if (or (not (user-p user)) (= state 0)) +e-invalidarg+ (progn (mem-write 32 state 0 :le) 0)))

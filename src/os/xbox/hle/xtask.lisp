@@ -473,6 +473,10 @@
 (defxhle "xgameruntime.dll" "XTaskQueueRegisterWaiter"
   +e-not-supported+)
 
+;; no waiter is ever registered (RegisterWaiter is refused above): the token names none, nothing is removed
+(defxhle "xgameruntime.dll" "XTaskQueueUnregisterWaiter"
+  0)
+
 ;;; ---- XAsync ----------------------------------------------------------------------------------
 
 (defun async-of (block)

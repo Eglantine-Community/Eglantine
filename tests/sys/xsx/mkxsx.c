@@ -51,6 +51,9 @@
  *              sizes, the header, its two addresses set into the copy, the first characters); a
  *              resolve with no UI and a null url; a sign-out deferral and its reused slot; change
  *              events' tokens 1 and 2 and Unregister.
+ *   xapi.exe:  QueryApiImpl: its errors, *out cleared, the areas' objects and their slots called with the
+ *              arguments one place down (the stack ones too), IUnknown's slots, the gamertag's own
+ *              interface of the user's API.
  *
  * usage: mkxsx DIR
  */
@@ -704,11 +707,104 @@ static int xuser(const char *dir)
     return save(dir, "xuser.exe");
 }
 
+/* xapi.exe: QueryApiImpl's areas as COM objects: the ids, the errors, a slot called with its arguments one place
+   down (the stack ones too), another interface of the same API */
+static void wguid(uint32_t at, uint32_t d1, uint16_t d2, uint16_t d3, const char *d4)
+{ w32(at, d1); w16(at + 4, d2); w16(at + 6, d3); memcpy(img + at + 8, d4, 8); }
+/* call the slot K of the object whose address is in RCX */
+static void call_vt(uint32_t k) { put("\x48\x8B\x01", 3); b1(0xFF); b1(0x90); d32(8 * k); }
+static void query(uint32_t api, uint32_t iid, uint32_t out, const struct imp *q)
+{ lea(RCX, api); lea(RDX, iid); lea(R8, out); call_slot(q->slot); }
+
+static int xapi(const char *dir)
+{
+    struct imp imps[] = {
+        { "xgameruntime.dll", "QueryApiImpl", 0, 0 },
+    };
+    const uint32_t O = 0x3100, SZ = 0x3180, BUF = 0x3200, G = 0x3800;
+    const uint32_t G_UNK = G, G_GAME = G + 16, G_SYS = G + 32, G_FEAT = G + 48, G_USER = G + 64, G_GT = G + 80,
+                   G_EVT = G + 96, G_API = G + 112, G_IUNK = G + 128;
+    const uint32_t NOINT = 0x80004002, POINTER = 0x80004003, INVALID = 0x80070057, SMALL = 0x8007007A;
+    headers();
+    imports(imps, 1);
+    relocs();
+    wguid(G_UNK, 0x11111111, 0x2222, 0x3333, "\x44\x44\x55\x55\x55\x55\x55\x55");
+    wguid(G_GAME, 0x973A344E, 0x24BF, 0x4D0F, "\x84\x57\x56\xC5\x34\x89\x2B\x29");
+    wguid(G_SYS, 0xE349BD1A, 0xFC20, 0x4E40, "\xB9\x9C\x41\x78\xCC\x6B\x40\x9F");
+    wguid(G_FEAT, 0x8836FE87, 0xEDB9, 0x4FE3, "\x8D\xAD\x05\xF0\xD2\xCD\x5B\x40");
+    wguid(G_USER, 0x01ACD177, 0x91F9, 0x4763, "\xA3\x8E\xCC\xBB\x55\xCE\x32\xE0");
+    wguid(G_GT, 0xCEF4FAC0, 0x7676, 0x4A94, "\xA1\x19\x4C\x43\xF9\xEB\x5B\x74");
+    wguid(G_EVT, 0xBBFBDCC7, 0xBFE7, 0x409B, "\xA5\xCA\xED\xF0\x54\x96\x0B\x4D");
+    wguid(G_API, 0x073B7DCB, 0x1FCF, 0x4030, "\x94\xBE\xE3\xC9\xEB\x62\x34\x28");
+    wguid(G_IUNK, 0x00000000, 0x0000, 0x0000, "\xC0\x00\x00\x00\x00\x00\x00\x46");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* the errors: a null id, a null riid, a null out, an id nobody has, an riid the area does not take */
+    movi(RCX, 0); lea(RDX, G_GAME); lea(R8, O); call_slot(imps[0].slot); want32(POINTER, 1);
+    lea(RCX, G_GAME); movi(RDX, 0); lea(R8, O); call_slot(imps[0].slot); want32(POINTER, 2);
+    lea(RCX, G_GAME); lea(RDX, G_GAME); movi(R8, 0); call_slot(imps[0].slot); want32(POINTER, 3);
+    lea(RAX, O); movi(RCX, 7); stx(); query(G_UNK, G_UNK, O, &imps[0]); want32(NOINT, 4);
+    ld(RAX, O); want(0, 5);                                     /* *out cleared first */
+    query(G_GAME, G_SYS, O, &imps[0]); want32(NOINT, 6);
+    /* XGame: slot 3 is XGameGetXboxTitleId(this, &id) */
+    query(G_GAME, G_GAME, O + 8, &imps[0]); want32(0, 7);
+    ld(RCX, O + 8); lea(RDX, SZ); call_vt(3); want32(0, 8);
+    ld(RAX, SZ); want32(0x58535045, 9);
+    query(G_GAME, G_IUNK, O + 16, &imps[0]); want32(0, 10);      /* IUnknown: the same object */
+    ld(RAX, O + 16); cmpm(O + 8); unless(JZ, 11);
+    /* XSystem: the console id is 39 bytes, a small buffer is E_NOT_SUFFICIENT_BUFFER; the first slots are IUnknown's */
+    query(G_SYS, G_SYS, O + 24, &imps[0]); want32(0, 12);
+    ld(RCX, O + 24); movi(RDX, 39); lea(R8, BUF); lea(R9, SZ); call_vt(3); want32(0, 13);
+    ld(RAX, SZ); want(39, 14);
+    lea(RAX, BUF); ldx(0); movi(RCX, 0x4E4F432E45505358ull); cmpr(RCX); unless(JZ, 15);   /* "XSPE.CON" */
+    lea(RAX, BUF); ldx(32); movi(RCX, 0x0000303030303030ull); cmpr(RCX); unless(JZ, 16);  /* "000000\0\0" */
+    ld(RCX, O + 24); movi(RDX, 10); lea(R8, BUF); lea(R9, SZ); call_vt(3); want32(SMALL, 17);
+    ld(RCX, O + 24); call_vt(1); want(1, 18);                      /* AddRef */
+    /* XFeature: every feature up to 21 */
+    query(G_FEAT, G_FEAT, O + 32, &imps[0]); want32(0, 19);
+    ld(RCX, O + 32); movi(RDX, 21); lea(R8, BUF); call_vt(3); want32(0, 20);
+    lea(RAX, BUF); ldx32(0); put("\x0F\xB6\xC0", 3); want(1, 21);
+    ld(RCX, O + 32); movi(RDX, 22); lea(R8, BUF); call_vt(3); want32(0, 22);
+    lea(RAX, BUF); ldx32(0); put("\x0F\xB6\xC0", 3); want(0, 23);
+    /* XGameEvent: a null user is E_INVALIDARG */
+    query(G_EVT, G_EVT, O + 40, &imps[0]); want32(0, 24);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, O + 40); movi(RDX, 0); movi(R8, 0); movi(R9, 0); zero_slot(0x20); zero_slot(0x28);
+    call_vt(3);
+    put("\x48\x83\xC4\x30", 4); want32(INVALID, 25);
+    /* ApiImpl: slot 4 is XAsyncGetResultSize(this, async, size): a null size is E_POINTER, a null block E_INVALIDARG */
+    query(G_API, G_API, O + 48, &imps[0]); want32(0, 26);
+    ld(RCX, O + 48); movi(RDX, 0); movi(R8, 0); call_vt(4); want32(POINTER, 27);
+    ld(RCX, O + 48); movi(RDX, 0); lea(R8, SZ); call_vt(4); want32(INVALID, 28);
+    /* XUser: AddAsync (slot 7), AddResult (slot 8), then CheckPrivilege (slot 20) with two stack arguments */
+    query(G_USER, G_USER, O + 56, &imps[0]); want32(0, 29);
+    ld(RCX, O + 56); movi(RDX, 0); lea(R8, BUF + 0x100); call_vt(7); want32(0, 30);
+    ld(RCX, O + 56); lea(RDX, BUF + 0x100); lea(R8, O + 64); call_vt(8); want32(0, 31);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, O + 56); ld(RDX, O + 64); movi(R8, 0); movi(R9, 1);
+    lea(RAX, BUF + 0x80); put("\x48\x89\x44\x24\x20", 5);                 /* has-privilege */
+    lea(RAX, BUF + 0x88); put("\x48\x89\x44\x24\x28", 5);                 /* reason */
+    call_vt(20);
+    put("\x48\x83\xC4\x30", 4); want32(0, 32);
+    lea(RAX, BUF + 0x80); ldx32(0); put("\x0F\xB6\xC0", 3); want(1, 33);
+    /* the gamertag's own interface: another object of the same API, its slot 3 takes the component */
+    ld(RCX, O + 56); lea(RDX, G_GT); lea(R8, O + 72); call_vt(0); want32(0, 34);
+    ld(RAX, O + 72); cmpm(O + 56); unless(JNZ, 35);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, O + 72); ld(RDX, O + 64); movi(R8, 0); movi(R9, 16); lea(RAX, BUF + 0x10); put("\x48\x89\x44\x24\x20", 5);
+    lea(RAX, SZ); put("\x48\x89\x44\x24\x28", 5);
+    call_vt(3);
+    put("\x48\x83\xC4\x30", 4); want32(0, 36);
+    lea(RAX, BUF + 0x10); ldx32(0); want32(0x65707378, 37);                       /* "xspe" */
+    finish();
+    return save(dir, "xapi.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]);
 }

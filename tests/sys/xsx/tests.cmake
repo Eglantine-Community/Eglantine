@@ -15,6 +15,7 @@
 #   XMemUnmapVirtual, XMemFreePhysical and the statistics (by id, their errors, a write seen through a second mapping)
 # - xsx_user: XUser's gamer picture, token and signature (8-bit and 16-bit), resolves with no UI, the sign-out
 #   deferral, the change events' tokens
+# - xsx_queryapi: QueryApiImpl's COM objects, their slots, the errors, a second interface of one API
 # - xsx_hookdecl: the syntax check of the HLE declarations (tests/os/orbis/hookdecl.cmake): every file of the
 #   machine read and expanded by ctil with no kit, and each declaration tools/ipclist collects from the forms
 #   (defxdll, defxhle, defxhle-todo) in ctil's table
@@ -67,6 +68,12 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 17 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_user PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_queryapi
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_queryapi -DNAME=xapi.exe
+            "-DWANT=imports: 0 from modules, 1 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_queryapi PROPERTIES TIMEOUT 120)
 endif()
 # A homebrew input, the user's: Tiramisu (a UWP Dev Mode app, a "Windows PE runtime", not a GDK title), its
 # package Tiramisu.msix named by XSPE_XSX_TIRAMISU and unpacked by the test into the build folder (nothing of

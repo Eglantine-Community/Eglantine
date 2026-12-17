@@ -12,4 +12,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xmemid.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xsys.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xuserx.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xcom.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xareas.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xapi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dispatch.lisp)
