@@ -3,6 +3,10 @@
 # own (XSPE_MACHINE_HLE_AREAS): the forms, the table of every export
 # (../gen/exports.lisp, tools/xgdkgen: each one a stub unless a body
 # defines it), the bodies, then the dispatch made from all of them.
+# the Opus decoder (src/lib/opus), which xapu's Opus decoding uses (xapush.lisp)
+include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/opus/files.cmake)
+# the XMA2 decoder (src/lib/mediafmt), which xapu's XMA2 decoding uses (xapush.lisp)
+list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/../../../lib/mediafmt/xma2.lisp)
 list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/hle.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../gen/exports.lisp
@@ -23,6 +27,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xapush.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xchad.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xginput.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xgtile.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xgxs.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xcurl.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xhttp.lisp
@@ -30,6 +35,9 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xbink.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xffx.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xbvh.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xd3d12.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xwnet.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xwreg.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xareas.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xapi.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dispatch.lisp)

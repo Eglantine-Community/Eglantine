@@ -32,6 +32,9 @@
   (xbink-reset)
   (xffx-reset)
   (xbvh-reset)
+  (xd3d12-reset)
+  (xwnet-reset)
+  (xwreg-reset)
   nil)
 
 (defun hle-slice ()

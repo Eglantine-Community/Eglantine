@@ -44,3 +44,46 @@ Tests: `lib_cipher` and `lower_lib_cipher` (XTS and SHA-256 against known answer
 (SHA-1), `hle_pngdec` and `lower_png` (PNG), `jvm_clsread` (Java class files), `lib_loopnet` and
 `lower_lib_loopnet` (the loopback network, `tests/lib/loopnet.lisp`), `lib_net`, `lower_lib_net` and `lib_net_off`
 (the network state, `tests/lib/net.lisp`, `tests/lib/netoff.lisp`).
+
+## XMA2 (`mediafmt/xma2.lisp`)
+
+Package `LIB`. The XMA2 decoder of the Xbox 360 and Xbox One audio streams: packets of 2 KiB, frames of 512
+samples, decoded to 48000 Hz. Entry point: `(xma2-decode ea len channels out max-floats)`. It reads `LEN` bytes
+(whole packets) at `EA`, and writes interleaved little-endian f32 at `OUT` (room for `MAX-FLOATS` floats) in
+[-1, 1): the 16-bit sample over 32768. The result is the sample frames written, or 0 for a stream refused. Each
+refusal is counted in `*xma-refusals*` by reason (1 arguments, 2 packet header, 3 no first frame, 4 a frame
+malformed, 5 no room, 6 a stop at an unreadable frame, 7 a NaN sample).
+
+Licence and provenance: the port follows the shim's functions step by step (Blackwall, `xma2_decoder.cpp`,
+[XMA2SHIM]); the file header names each correspondence. Blackwall is GPL-3.0-or-later. Whether a port with
+citation is acceptable under the facts-only rule is the maintainer's decision, and the file must not merge into a
+release until it is made.
+
+Tables and trigonometry: the code tables are literal data (`*xma-scale-*`, `*xma-coef0-*`, `*xma-vec*-*`). The
+rotations, the sine windows and the gains 10^(e/20) are IEEE bit patterns generated from core's `fsin`, `fcos`,
+`fexp2` and `flog2` (`src/core/shade.lisp`) under ctil, so no host libm runs at load time and every OS gets the
+same bits. The tables are flat 1-D arrays; the 2-D tables are flattened with index arithmetic.
+
+Not a file of `XSPE_MEDIAFMT`: the Xbox HLE build includes it (`src/os/xbox/hle/files.cmake`), and the mediafmt
+generators do not load it.
+
+Exact: the packet header, the frame length, the bit order and the packet skip, the tile header, the scale factor
+decoding, the coefficient codes, the mid-side step, and the 16-bit rounding (half away from zero, clamped). Each
+prefix code is a canonical code in the 32-bit space, checked to decode to its own symbols.
+
+Not verified: nothing is checked against hardware, a real stream or a public document. The inverse transform's
+constants are the shim's. No textbook IMDCT form fits them (a phase offset, a sign, a reversed input and a free gain
+were all tried), so either the shim's transform is a different kernel or the port has a fault that the tests do not
+show. The test checks the port against its own closed form (`tests/lib/mediafmt/xma2.lisp`), not against a
+decoder's output. Before a game depends on this, a stream decoded by a reference must settle the transform. No
+existing FFT or MDCT in `src/lib/opus` or `src/core/audio` was reused for it yet.
+
+Differences from the shim, by design: a frame that fails to decode refuses the whole call (the shim writes that
+frame as silence); a channel count other than 1 or 2, and a length that is not whole packets, are refused (the shim
+clamps the count and reads any length); a stream that ends in a frame that cannot be read stops there and is counted
+(reason 6), as the shim stops.
+
+Not covered: loop points (the shim has none), the output rate other than 48000 Hz, the packet skip across a
+stream of many packets that the tests do not build, and the coefficient path against a reference (the tests build
+only silent packets, and random packets for traps). The test is wired in `tests/lib/tests.cmake` as a lowered run;
+its golden is the kit's output only.

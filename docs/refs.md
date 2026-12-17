@@ -4713,6 +4713,16 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   named the base (`0be0dcd`, from Freminet/ScarlettX under a permission the repository does not hold); at
   `04b83c3` it says the tree was written for Blackwall and names no third-party source. The history still holds
   `0be0dcd`. The facts of [BLACKWALL] were read at `776d652`; its text applies to them (src/os/xbox/hle).
+- **[BLACKWALL-XG]** Blackwall (blackwall-core), the same project as [BLACKWALL2], commit `04b83c3` (2026-12-17),
+  GPL-3.0-or-later (`LICENSE`). Read for FACTS only, no code copied or translated: `src/shims/xg_xs_shim.cpp` (the
+  computers' vtable order and the copy calls), `src/gpu/xg_layout.cpp` (the swizzle block patterns per mode and element
+  size, the record's field offsets, the layout of a plane and a mip, the buffer's alignment) and
+  `include/blackwall/gpu/xg_xs_abi.h` (the XG_SWIZZLE_MODE numbers, the descriptor and record structs with their static
+  asserts). The mip tail's packing (`TailMipOffset`, the tail's region sizes) and the R_X, Z_X and D patterns are
+  Blackwall's own model and are NOT used *(unverified: no console source for them)*. Used by src/os/xbox/hle/xgtile.lisp
+  and xgxs.lisp. The standard modes' patterns it carries agree with the bit tables of src/isa/rdna/tile.lisp (which
+  cite [MESAADDR]), compared by hand for 1, 2, 4, 8 and 16 bytes an element on 2026-12-17; [MESAADDR] itself was not
+  reread for this.
 - **[MSTIMEAPI]** Microsoft. *timeGetTime function (timeapi.h)*, Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime, read 2026-12-10; a
   web page: no revision is pinned). Its requirements name Winmm.dll: the host DLL src/sys/xsx/pe.lisp
@@ -6759,6 +6769,21 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   word) and `atrac9tab.h` (its rates, frame sizes, block layouts): facts
   only, src/lib/mediafmt/atrac.lisp; `mpegaudiodecheader.c` for MPEG 2.5.
   FFmpeg 9.0.2's decoders are also the benchmark's baseline ([MEDIABENCH]).
+- **[XMA2SHIM]** Blackwall, the maintainer's experimental Xbox Series X|S
+  title runner (GPL-3.0-or-later), commit 1a05e0f (the last commit to
+  src/shims/xma2_decoder.cpp): the files src/shims/xma2_decoder.cpp,
+  xma2_decoder.h and xma2_tables.h, read for facts only (the packet header,
+  the frame length and bit order, the tile header, the scale factors, the
+  coefficient and vector code tables, the inverse transform and its
+  constants, the overlap, the 16-bit rounding). xma2_avx2.* is not used: the
+  decoder is scalar. No public XMA2 document was consulted, so the family
+  name (WMA Pro), the packet layout and the code tables are the shim's
+  claims, *unverified* against hardware, a real stream or a reference
+  decoder. Used by src/lib/mediafmt/xma2.lisp: its structure follows the
+  shim's functions step by step (the names are in its header), and its
+  tables are the shim's values as data. Whether that port with citation
+  is acceptable under the facts-only rule is the maintainer's decision
+  (the shim is GPL-3.0-or-later, which is compatible with this tree).
 - **[INTELPRM]** Intel Corporation. *Intel Open Source HD Graphics, Intel
   Iris Graphics, and Intel Iris Pro Graphics Programmer's Reference
   Manual* for Kaby Lake (and Coffee Lake, the same gen 9.5 media),
