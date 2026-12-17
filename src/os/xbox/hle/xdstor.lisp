@@ -28,21 +28,38 @@
 ;;;; - The layouts are the title's (dstorage_guest.cpp): a request's options word carries the compression, the swizzle
 ;;;;   and the physical bits. dstorage_abi.h (the shim's own flat ABI) has another request layout. It is not built here.
 ;;;;   *(unverified: which layout a console's flat dstorage.dll uses; the lead decides)*
+;;;; - A zlib source (option bit 0, memory source only) is inflated by lib's zlib-inflate (RFC 1950, Adler-32 checked)
+;;;;   into the staging area and copied to the destination only when the whole stream decodes, as the shim does.
+;;;;   A source under 6 bytes is E_FAIL; a source of 0 bytes is S_OK with no bytes, as the guest shim answers.
+;;;;   A stream that inflates past the destination is E_DSTORAGE_BUFFER_TOO_SMALL (the same answer as a memory copy
+;;;;   that does not fit). *(conflict: the guest shim, dstorage_guest.cpp RunRequest, answers E_INVALIDARG for a
+;;;;   memory copy that does not fit; the handle-based shim answers BUFFER_TOO_SMALL. The lead decides which one a
+;;;;   title sees: this file uses BUFFER_TOO_SMALL for both.)*
 ;;;; - The copies are synchronous. A queue runs its staged entries at Submit or at the auto-submit point, on the caller's
 ;;;;   thread. WaitForIdle is therefore always S_OK, and busy is set only while a queue runs.
 ;;;; - The state holds 4 factories, 8 queues of 256 staged entries each (a queue holding 256 runs them first, so a
 ;;;;   cancel after that point misses them), and 8 status arrays of 256 entries. More is E_OUTOFMEMORY.
 ;;;; - Not implemented, each counted in *DS-REFUSED* by its reason:
-;;;;   0 zlib (RFC 1950) request: the inflate is not described in the static subset yet.
-;;;;   1 GDeflate tile stream: the tile decoder is not described yet.
+;;;;   0 retired: a zlib request is decoded (above).
+;;;;   1 GDeflate tile stream: the shim's facts give the header (G D magic, a tile count, the flags with the last tile's
+;;;;   size, a table of tile sizes, 64 KiB tiles of 32 interleaved DEFLATE lanes). The lane layout inside a tile is not
+;;;;   in the shim's facts, so no tile is decoded until the public GDeflate text is read (*(unverified)*).
 ;;;;   2 BCPack stream and BCPack decompress: the rANS layers and block reconstruction are not described yet.
 ;;;;   3 swizzled destination: the XG layout tables are not described yet.
 ;;;;   4 physical destination and 5 physical source: the physical page views are not connected to xmem.lisp.
 ;;;;   6 overlapping memory copy: the shim reads the source first; a copy in place is not described.
-;;;;   7 file source and DStorageOpenFile: there is no guest file layer in src/os/xbox yet.
-;;;;   8 DStorageOpenXvdFile: the XVD container is not described.
-;;;;   9 the LZ-RLE, GDeflate and BCPack compress formats: Blackwall's own containers (SXCR, BCPK), not the console's.
+;;;;   7 file source and DStorageOpenFile: no guest file layer exists (see "Files" below).
+;;;;   8 DStorageOpenXvdFile: the XVD container is not described (Blackwall's xvd_container.cpp is a host reader).
+;;;;   9 the LZ-RLE and BCPack-container (BCPK) forms and DStorageCompressBuffer's GDeflate and LZ-RLE: Blackwall's own
+;;;;   framing (SXCR, BCPK), not the console's.
+;;;;   10 a zlib stream whose output does not fit the staging area (256 MiB): refused, not truncated.
 ;;;;   The streaming and page-fault counters stay 0: they count XVD streams, and no stream can open (reason 8).
+;;;;
+;;;; Files: nothing in src/os/xbox opens a guest file. src/lib/xdvdfs.lisp reads an XDVDFS (XISO) image by path
+;;;; (xdvd-attach, xdvd-lookup, xdvd-read), but no machine attaches one (src/sys/xsx has no disc option) and no
+;;;; guest handle table exists (no CreateFile or ReadFile). The package VFS of Blackwall (src/loader/package_vfs.cpp)
+;;;; is a host mount table with no guest handles either. So DStorageOpenFile, GetFileSize, CloseFile and the file
+;;;; source stay refused (reason 7) until a machine attaches an image and a guest file table exists.
 
 (in-package :os.xbox)
 
@@ -214,6 +231,26 @@
   (declare (type u32 hr))
   (if (>= hr #x80000000) 1 0))
 
+(defun ds-zlib (dst dsz src ssz)
+  "the RFC 1950 stream of SSZ bytes at SRC, inflated into DSZ bytes at DST -> its HRESULT; *DS-BYTES* the source bytes.
+   The output is built in the staging area first, so a stream that fails leaves DST as it was."
+  (declare (type u64 dst src) (type u32 dsz ssz))
+  (setq *ds-bytes* ssz)
+  (cond ((= ssz 0) 0)
+        ((< ssz 6) +ds-e-fail+)
+        (t
+         (let* ((mark *stage-top*)
+                (buf (if (> dsz stage-size) 0 (stage-alloc dsz))))
+           (declare (type u32 mark buf))
+           (if (= buf 0)
+               (ds-refuse 10)
+               (let ((r (zlib-inflate src ssz buf dsz)))
+                 (declare (type (signed-byte 32) r))
+                 (prog1 (cond ((= r fmt-e-space) +ds-e-buffer-small+)
+                              ((< r 0) +ds-e-fail+)
+                              (t (ds-copy-bytes dst buf r) 0))
+                   (setq *stage-top* mark))))))))
+
 (defun ds-exec (k)
   "the request of entry K carried out -> its HRESULT; *DS-BYTES* holds the source bytes it read"
   (declare (type u32 k))
@@ -230,7 +267,7 @@
                  ((logtest opt +ds-opt-compress-mask+)
                   (cond ((logtest opt +ds-opt-bcpack+) (ds-refuse 2))
                         ((logtest opt +ds-opt-gdeflate+) (ds-refuse 1))
-                        (t (ds-refuse 0))))
+                        (t (ds-zlib dst dsz src ssz))))
                  ((> ssz dsz) +ds-e-buffer-small+)
                  ((= (ds-overlap-p dst dsz src ssz) 1) (ds-refuse 6))
                  (t (ds-copy-bytes dst src ssz)

@@ -12,7 +12,7 @@
 set(XSPE_MACHINE_NAME "Xbox Series X|S")
 set(XSPE_MACHINE_MAKER "Microsoft")
 set(XSPE_MACHINE_KIND home)
-set(XSPE_GUESTS x86)
+set(XSPE_GUESTS x86 rdna)
 set(XSPE_MACHINE_OS xbox)
 set(XSPE_X64_PARAMS ${CMAKE_CURRENT_LIST_DIR}/params.lisp)
 set(XSPE_XBOX_PROFILE ${CMAKE_CURRENT_LIST_DIR}/profile.lisp)

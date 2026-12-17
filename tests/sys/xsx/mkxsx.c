@@ -1309,7 +1309,7 @@ static int shim(const char *dir)
 {
     struct imp imps[] = {
         { "xaudio2_9.dll", NULL, 1, 0 },
-        { "xg_xs.dll", "XGGetTexture2DLayout", 0, 0 },
+        { "xg_xs.dll", "XGGetTexture1DLayout", 0, 0 },
         { "XCurl.dll", "curl_easy_init", 0, 0 },
         { "XCurl.dll", "curl_easy_perform", 0, 0 },
         { "Bink2Scarlett.dll", "BinkGetError", 0, 0 },
