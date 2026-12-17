@@ -36,3 +36,27 @@ if(XSPE_TOOLS_CC STREQUAL "xcc")
     list(TRANSFORM xcc_srcs PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
     xspe_tools_cc_program(xcc xcc_cc SRCS ${xcc_srcs} DEFS ${xcc_defs} INCS ${CMAKE_CURRENT_BINARY_DIR}/gen)
 endif()
+# xcc in Lisp (src/, README.md "xcc in Lisp"): lowered to C by ctil and built beside the C xcc, which it
+# replaces part by part; tests/xcc/lispcmp.cmake wants the same bytes of both
+set(xccl_lisp)
+foreach(f src/core/package.lisp src/core/types.lisp src/core/bits.lisp src/core/host.lisp src/core/console.lisp
+        src/core/mem.lisp src/lib/package.lisp src/lib/hosts.lisp src/run/package.lisp src/run/hosts.lisp
+        tools/xcc/ebnf/package.lisp tools/xcc/ebnf/read.lisp tools/xcc/ebnf/first.lisp tools/xcc/ebnf/emit.lisp
+        tools/xcc/src/package.lisp tools/xcc/src/text.lisp tools/xcc/src/target.lisp tools/xcc/src/ppdata.lisp
+        tools/xcc/src/pp.lisp tools/xcc/src/ppexpr.lisp tools/xcc/src/ppdir.lisp tools/xcc/src/main.lisp)
+    list(APPEND xccl_lisp ${PROJECT_SOURCE_DIR}/${f})
+endforeach()
+set(xccl_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xccl.c
+    COMMAND $<TARGET_FILE:ctil> --emit ${CMAKE_CURRENT_BINARY_DIR}/xccl.c --prefix xccl ${xccl_lisp}
+    DEPENDS ctil ${xccl_lisp}
+    COMMENT "ctil: xcc in Lisp to C"
+    VERBATIM)
+add_executable(xccl ${CMAKE_CURRENT_BINARY_DIR}/xccl.c ${xccl_rt}/unix/unix.c ${xccl_rt}/unix/media.c
+    ${xccl_rt}/unix/oss.c)
+set_target_properties(xccl PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_compile_options(xccl PRIVATE -ffp-contract=off -w)
+target_compile_definitions(xccl PRIVATE CTIL_PREFIX=xccl "CTIL_ENV_PREFIX=\"XCCL_\"")
+target_include_directories(xccl PRIVATE ${xccl_rt}/common ${xccl_rt}/unix)
+find_package(Threads REQUIRED)
+target_link_libraries(xccl PRIVATE m Threads::Threads)

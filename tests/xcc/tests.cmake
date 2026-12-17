@@ -438,6 +438,14 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
         endif()
     endif()
     add_custom_target(xcc_run_images ALL DEPENDS ${cc_images})
+    # xcc in Lisp, its preprocessor so far: -E for the targets with no CPU (cpu.c is not in Lisp yet)
+    if(TARGET xccl)
+        add_test(NAME xcc_lisp_pp
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DDIR=${cc_t}
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispcmp "-DTARGETS=mipsel-o32;arm-aapcs;aarch64-aapcs"
+                -P ${cc_t}/lispcmp.cmake)
+        set_tests_properties(xcc_lisp_pp PROPERTIES TIMEOUT 600)
+    endif()
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/kitc.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/kitcc.cmake)

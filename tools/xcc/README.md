@@ -35,6 +35,7 @@ lines.
 | `util.c` | Memory, string buffers, interned names, and the targets |
 | `main.c` | The command line |
 | `ebnf/` | The EBNF parser generator of the front ends, in Lisp ([ebnf/README.md](ebnf/README.md)): the C parser in Lisp, and later Rust and C++, are built on it |
+| `src/` | xcc in Lisp, which replaces the C files part by part ("xcc in Lisp" below): the preprocessor and -E so far |
 
 The preprocessor and the parser come from ucas's cfront ([UCAS-CFRONT] in
 `docs/refs.md`), without the parts that rewrite C into C.
@@ -920,6 +921,28 @@ that xcc links is a file of the app's data, which the app may not run
   another language, the other `-W...` ... (`cc_refused` in `main.c`), and
   the inputs that are not C (`.s`, `.so`, `.m`, a native `.o`, an archive
   member that xcc did not write).
+
+## xcc in Lisp
+
+xcc is being written again in Lisp (`src/`), in the static subset (`docs/lisp.md`), which ctil lowers to C: the
+target `xccl` of this directory. It replaces the C files part by part. Each part comes with a test that wants the
+same bytes of both xccs; when every part is there, one change makes `xccl` the xcc and takes the C away, and btil
+lowers it where the build's C compiler is xcc (`XSPE_TOOLS_CC=xcc`). `libc/` stays C.
+
+| Part | Lisp | C | Gate |
+| --- | --- | --- | --- |
+| Names, files, messages | `text.lisp` | `util.c` | (by the others) |
+| Targets | `target.lisp` | `util.c` | (by the others) |
+| Preprocessor | `ppdata.lisp`, `pp.lisp`, `ppexpr.lisp`, `ppdir.lisp` | `pp.c` | `xcc_lisp_pp`: `-E` of each `tests/xcc/*.c` for `mipsel-o32`, `arm-aapcs` and `aarch64-aapcs` |
+| -E | `main.lisp` | `main.c` (`cc_pp_text`) | `xcc_lisp_pp` |
+
+The store is a structure of arrays of fixed size: no allocation as it runs. pp.c's token buffers are ranges of one
+pool in four regions (`pp.lisp`); a capacity that is full stops the run with the name of its setting (`xcc-tok-t`,
+`xcc-names` and others, `ctil --set xcc-NAME=VALUE`).
+
+Not done yet: the CPU of an x86 target (`cpu.c`: `-E` for `x86_64-sysv` and `i386-sysv`, `-march`, `-mtune`), `@FILE`,
+the objects of `xcc -c` as input, `-MD`, the contract's tail (`cf_pp_tail`), the parser (on `ebnf/`), the lowering, the
+link and `ar.c`. `xccl` names each of these and stops with 2.
 
 ## Not done
 

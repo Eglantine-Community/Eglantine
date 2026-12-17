@@ -1,0 +1,369 @@
+;;;; text.lisp - xcc's bytes: the files' texts, the interned names, the scratch, messages and output
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; The C xcc's malloc'd strings (util.c's sbuf, sym_intern, each file's text) as fixed arrays, whose sizes
+;;;; the build gives (ctil --set xcc-NAME=N, core's BUILD-SETTING): the tests run with the small defaults,
+;;;; and the xcc binary with sizes for the largest unit it compiles (build/kit.c, 83 MB). A full array stops
+;;;; the run with a message that names the setting (XCC-FULL).
+;;;;
+;;;; The names are util.c's: one pool of bytes, each name once, with the same FNV-1a hash and the same ids
+;;;; in the same order (id 0 the empty name). A literal of the source (a directive's name, a punctuator) is
+;;;; interned or compared by a macro that writes its bytes, as cbcaot's main.lisp does: no run-time string.
+;;;; Every byte array of text holds 8-bit codes.
+
+(in-package :xcc)
+
+;;; ---- capacities -----------------------------------------------------------------------------------
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun cap (name default)
+    "the capacity NAME: the build's --set xcc-NAME=N, else DEFAULT"
+    (let ((s (build-setting (format nil "xcc-~A" name))))
+      (if s (parse-integer s) default)))
+  (defun pow2-above (n)
+    "the least power of two at least 2N (a hash table's size)"
+    (let ((p 1)) (loop while (< p (* 2 n)) do (setq p (* p 2))) p)))
+
+(defconstant +text-cap+ (cap "text" (* 4 1024 1024)) "bytes of every file read, a 0 after each")
+(defconstant +files-cap+ (cap "files" 4096) "files of every unit, the built-in texts included")
+(defconstant +fname-bytes-cap+ (cap "fname-bytes" (* 1024 1024)) "bytes of the files' names and #line's")
+(defconstant +syn-cap+ (cap "syn" (* 16 1024 1024)) "bytes of the units' synthetic texts (pasted, stringized)")
+(defconstant +names-cap+ (cap "names" 1048576) "interned names")
+(defconstant +name-bytes-cap+ (cap "name-bytes" (* 16 1024 1024)) "bytes of the interned names")
+(defconstant +name-ht+ (pow2-above +names-cap+))
+(defconstant +scr-cap+ (cap "scratch" (* 1024 1024)) "bytes of one name, string or stringized argument")
+(defconstant +msg-cap+ 65536 "bytes of the messages of one run")
+(defconstant +out-cap+ (cap "out" (* 16 1024 1024)) "bytes of the text one unit writes (-E, -c)")
+
+;; guest memory, for the host's file and argument calls (src/lib/hosts.lisp): a path, then a chunk of a file
+(defconstant +stage+ #x1000 "a path or an argument, at most +stage-max+ bytes")
+(defconstant +stage-max+ #xF000)
+(defconstant +io+ #x100000 "a chunk of a file read or written")
+(defconstant +io-max+ #x100000)
+
+;;; ---- the stores ----------------------------------------------------------------------------------
+
+(defmacro defaccess (name var)
+  "(NAME slot) the counter SLOT of the store in VAR, (NAME slot i) element I of its array SLOT, as
+   ctil's RDS and HPS"
+  `(defmacro ,name (slot &optional (index nil index-p))
+     (let ((reader (intern (format nil "~A-~A" ',name slot) :xcc)))
+       (if index-p `(aref (,reader ,',var) ,index) `(,reader ,',var)))))
+
+(defaccess tx *tx*)
+
+(defstore tx *tx*
+  ;; why the run stopped: 0, or the +full-...+ of the array that is full
+  (full)
+  ;; the files' texts, each with a 0 after it; a file of a unit is its base (FBASE) plus its index
+  (ntext) (text +text-cap+ (unsigned-byte 8))
+  (nfiles) (f-start +files-cap+) (f-len +files-cap+)
+  ;; their names (pp.c's strdup'd fname, not interned: the names' ids stay the C xcc's): in FNB
+  (f-nstart +files-cap+) (f-nlen +files-cap+) (nfnb) (fnb +fname-bytes-cap+ (unsigned-byte 8))
+  ;; the synthetic text of the current unit (pp.c's PP.syntext): from SYN-BASE on, a 0 after each piece
+  (nsyn) (syn-base) (syn +syn-cap+ (unsigned-byte 8))
+  ;; the interned names
+  (nnames) (nname-bytes)
+  (nm-start +names-cap+) (nm-len +names-cap+) (nm-ht +name-ht+)
+  (nm-bytes +name-bytes-cap+ (unsigned-byte 8))
+  ;; a name, a string or a message part being made
+  (nscr) (scr +scr-cap+ (unsigned-byte 8))
+  ;; the messages of the run, and the text of the unit (-E)
+  (nmsg) (msg +msg-cap+ (unsigned-byte 8))
+  (nout) (out +out-cap+ (unsigned-byte 8)))
+
+(defconstant +full-text+ 1)
+(defconstant +full-files+ 2)
+(defconstant +full-syn+ 3)
+(defconstant +full-names+ 4)
+(defconstant +full-name-bytes+ 5)
+(defconstant +full-scr+ 6)
+(defconstant +full-out+ 7)
+(defconstant +full-tokens+ 8 "a region of the tokens (pp.lisp): the detail in *tk-full-region*")
+(defconstant +full-macros+ 9)
+(defconstant +full-frames+ 10)
+
+(defun xcc-full (which)
+  "a capacity is full: the first one is kept, and the run stops where it next looks (TX FULL)"
+  (declare (type (unsigned-byte 32) which))
+  (when (= (tx full) 0) (setf (tx full) which)))
+
+;;; ---- literals -------------------------------------------------------------------------------------
+
+(defmacro scr-lit (text)
+  "TEXT's bytes after the scratch's"
+  (let ((n (length text)))
+    `(let ((at (tx nscr)))
+       (declare (type (unsigned-byte 32) at))
+       (cond ((> (+ at ,n) +scr-cap+) (xcc-full +full-scr+))
+             (t ,@(loop for c across text for i from 0
+                        collect `(setf (tx scr (+ at ,i)) ,(char-code c)))
+                (setf (tx nscr) (+ at ,n)))))))
+
+(defmacro lit-sym (text)
+  "the name TEXT, interned"
+  `(let ((s (tx nscr)))
+     (declare (type (unsigned-byte 32) s))
+     (scr-lit ,text)
+     (prog1 (sym-intern-scr s ,(length text)) (setf (tx nscr) s))))
+
+(defun scr-byte (c)
+  "byte C after the scratch's"
+  (declare (type (unsigned-byte 32) c))
+  (let ((at (tx nscr)))
+    (declare (type (unsigned-byte 32) at))
+    (cond ((>= at +scr-cap+) (xcc-full +full-scr+))
+          (t (setf (tx scr at) (logand c 255) (tx nscr) (+ at 1))))))
+
+(defun scr-dec (v)
+  "V in decimal after the scratch's"
+  (declare (type (signed-byte 64) v))
+  (let ((digits (make-array 24 :element-type '(unsigned-byte 8) :initial-element 0)) (n 0)
+        (u (if (< v 0) (- v) v)))
+    (declare (type (unsigned-byte 32) n) (type (unsigned-byte 64) u))
+    (when (< v 0) (scr-byte 45))
+    (loop do (setf (aref digits n) (+ 48 (mod u 10)) n (+ n 1) u (floor u 10))
+          while (> u 0))
+    (loop while (> n 0) do (setq n (- n 1)) (scr-byte (aref digits n)))))
+
+(defun scr-udec (u)
+  "U, unsigned, in decimal after the scratch's"
+  (declare (type (unsigned-byte 64) u))
+  (let ((digits (make-array 24 :element-type '(unsigned-byte 8) :initial-element 0)) (n 0))
+    (declare (type (unsigned-byte 32) n))
+    (loop do (setf (aref digits n) (+ 48 (mod u 10)) n (+ n 1) u (floor u 10))
+          while (> u 0))
+    (loop while (> n 0) do (setq n (- n 1)) (scr-byte (aref digits n)))))
+
+(defun scr-name (id)
+  "the bytes of name ID after the scratch's"
+  (declare (type (unsigned-byte 32) id))
+  (let ((s (tx nm-start id)) (n (tx nm-len id)))
+    (declare (type (unsigned-byte 32) s n))
+    (dotimes (i n) (scr-byte (tx nm-bytes (+ s i))))))
+
+;;; ---- names ---------------------------------------------------------------------------------------
+
+(defun scr-fnv (off len)
+  "FNV-1a of the scratch's LEN bytes at OFF (util.c's fnv)"
+  (declare (type (unsigned-byte 32) off len))
+  (let ((h 2166136261))
+    (declare (type (unsigned-byte 32) h))
+    (dotimes (i len) (setq h (ldb (byte 32 0) (* (logxor h (tx scr (+ off i))) 16777619))))
+    h))
+
+(defun name-is-scr (id off len)
+  "is name ID the scratch's LEN bytes at OFF"
+  (declare (type (unsigned-byte 32) id off len))
+  (and (= (tx nm-len id) len)
+       (let ((s (tx nm-start id)) (same 1))
+         (declare (type (unsigned-byte 32) s same))
+         (dotimes (i len) (when (/= (tx nm-bytes (+ s i)) (tx scr (+ off i))) (setq same 0)))
+         (= same 1))))
+
+(defun name-new (off len)
+  "a new name of the scratch's LEN bytes at OFF -> its id"
+  (declare (type (unsigned-byte 32) off len))
+  (let ((id (tx nnames)) (at (tx nname-bytes)))
+    (declare (type (unsigned-byte 32) id at))
+    (cond ((>= id +names-cap+) (xcc-full +full-names+) 0)
+          ((> (+ at len) +name-bytes-cap+) (xcc-full +full-name-bytes+) 0)
+          (t (dotimes (i len) (setf (tx nm-bytes (+ at i)) (tx scr (+ off i))))
+             (setf (tx nm-start id) at (tx nm-len id) len (tx nname-bytes) (+ at len) (tx nnames) (+ id 1))
+             id))))
+
+(defun sym-intern-scr (off len)
+  "the id of the name of the scratch's LEN bytes at OFF, interned once (util.c's sym_intern)"
+  (declare (type (unsigned-byte 32) off len))
+  ;; id 0 is the empty name: 0 reads as "no name"
+  (when (and (= (tx nnames) 0) (> len 0))
+    (name-new 0 0)
+    (setf (tx nm-ht (logand (scr-fnv 0 0) (- +name-ht+ 1))) 1))
+  (let ((j (logand (scr-fnv off len) (- +name-ht+ 1))) (found #xFFFFFFFF))
+    (declare (type (unsigned-byte 32) j found))
+    (loop while (and (= found #xFFFFFFFF) (/= (tx nm-ht j) 0))
+          do (if (name-is-scr (- (tx nm-ht j) 1) off len)
+                 (setq found (- (tx nm-ht j) 1))
+                 (setq j (logand (+ j 1) (- +name-ht+ 1)))))
+    (if (/= found #xFFFFFFFF)
+        found
+        (let ((id (name-new off len)))
+          (declare (type (unsigned-byte 32) id))
+          (when (= (tx full) 0) (setf (tx nm-ht j) (+ id 1)))
+          id))))
+
+(defun name-len (id) (declare (type (unsigned-byte 32) id)) (if (< id (tx nnames)) (tx nm-len id) 0))
+(defun name-byte (id i)
+  (declare (type (unsigned-byte 32) id i))
+  (if (and (< id (tx nnames)) (< i (tx nm-len id))) (tx nm-bytes (+ (tx nm-start id) i)) 0))
+
+(defmacro name-is (id text)
+  "is name ID the literal TEXT"
+  (let ((v (gensym "ID")))
+    `(let ((,v ,id))
+       (declare (type (unsigned-byte 32) ,v))
+       (and (= (name-len ,v) ,(length text))
+            ,@(loop for c across text for i from 0 collect `(= (name-byte ,v ,i) ,(char-code c)))))))
+
+;;; ---- files ---------------------------------------------------------------------------------------
+
+(defun fname-from-scr (off len)
+  "the scratch's LEN bytes at OFF as a file's name -> its start in the names of files"
+  (declare (type (unsigned-byte 32) off len))
+  (let ((at (tx nfnb)))
+    (declare (type (unsigned-byte 32) at))
+    (cond ((> (+ at len) +fname-bytes-cap+) (xcc-full +full-files+) 0)
+          (t (dotimes (i len) (setf (tx fnb (+ at i)) (tx scr (+ off i))))
+             (setf (tx nfnb) (+ at len))
+             at))))
+
+(defun file-add (nstart nlen start len)
+  "a file of the text pool: its name (NLEN bytes at NSTART of the names of files), its LEN bytes at START
+   -> its global index"
+  (declare (type (unsigned-byte 32) nstart nlen start len))
+  (let ((f (tx nfiles)))
+    (declare (type (unsigned-byte 32) f))
+    (cond ((>= f +files-cap+) (xcc-full +full-files+) 0)
+          (t (setf (tx f-start f) start (tx f-len f) len (tx f-nstart f) nstart (tx f-nlen f) nlen
+                   (tx nfiles) (+ f 1))
+             f))))
+
+(defun text-from-scr (off len)
+  "the scratch's LEN bytes at OFF as a new text of the pool, a 0 after it -> its start"
+  (declare (type (unsigned-byte 32) off len))
+  (let ((at (tx ntext)))
+    (declare (type (unsigned-byte 32) at))
+    (cond ((> (+ at len 1) +text-cap+) (xcc-full +full-text+) 0)
+          (t (dotimes (i len) (setf (tx text (+ at i)) (tx scr (+ off i))))
+             (setf (tx text (+ at len)) 0 (tx ntext) (+ at len 1))
+             at))))
+
+(defun scr-to-stage (off len)
+  "the scratch's LEN bytes at OFF into guest memory at +stage+ (a path for the host) -> 1, or 0: too long"
+  (declare (type (unsigned-byte 32) off len))
+  (cond ((> len +stage-max+) 0)
+        (t (dotimes (i len) (mem-write 8 (+ +stage+ i) (tx scr (+ off i)))) 1)))
+
+(defun text-read-file (off len)
+  "the file named by the scratch's LEN bytes at OFF, read whole into the text pool with a 0 after it ->
+   its start, or #xFFFFFFFF when it does not open or read. The bytes stop at a 0 byte in the file, as
+   pp.c's read_file (its text is a C string)."
+  (declare (type (unsigned-byte 32) off len))
+  (if (= (scr-to-stage off len) 0)
+      #xFFFFFFFF
+      (let ((h (lib::host-file-open +stage+ len)))
+        (declare (type (signed-byte 32) h))
+        (if (< h 0)
+            #xFFFFFFFF
+            (let ((size (lib::host-file-size h)) (at (tx ntext)) (pos 0) (ok 1))
+              (declare (type (signed-byte 64) size) (type (unsigned-byte 32) at) (type (unsigned-byte 64) pos)
+                       (type (unsigned-byte 8) ok))
+              (cond ((< size 0) (setq ok 0))
+                    ((> (+ at size 1) +text-cap+) (xcc-full +full-text+) (setq ok 0))
+                    (t (loop while (and (= ok 1) (< pos size))
+                             do (let* ((want (min +io-max+ (- size pos)))
+                                       (got (lib::host-file-read h pos +io+ want)))
+                                  (declare (type (unsigned-byte 32) want) (type (signed-byte 64) got))
+                                  (cond ((<= got 0) (setq ok 0))
+                                        (t (dotimes (i got)
+                                             (setf (tx text (+ at pos i)) (mem-read 8 (+ +io+ i))))
+                                           (setq pos (+ pos got))))))))
+              (lib::host-file-close h)
+              (cond ((= ok 0) #xFFFFFFFF)
+                    (t ;; up to the first 0 byte, as a C string
+                     (let ((n 0))
+                       (declare (type (unsigned-byte 64) n))
+                       (loop while (and (< n size) (/= (tx text (+ at n)) 0)) do (setq n (+ n 1)))
+                       (setf (tx text (+ at n)) 0 (tx ntext) (+ at n 1))
+                       at))))))))
+
+;;; ---- messages and output -------------------------------------------------------------------------
+
+(defmacro msg-lit (text)
+  (let ((n (length text)))
+    `(let ((at (tx nmsg)))
+       (declare (type (unsigned-byte 32) at))
+       (when (<= (+ at ,n) +msg-cap+)
+         ,@(loop for c across text for i from 0 collect `(setf (tx msg (+ at ,i)) ,(char-code c)))
+         (setf (tx nmsg) (+ at ,n))))))
+
+(defun msg-byte (c)
+  (declare (type (unsigned-byte 32) c))
+  (when (< (tx nmsg) +msg-cap+) (setf (tx msg (tx nmsg)) (logand c 255) (tx nmsg) (+ (tx nmsg) 1))))
+
+(defun msg-scr (off len)
+  "the scratch's LEN bytes at OFF after the message's"
+  (declare (type (unsigned-byte 32) off len))
+  (dotimes (i len) (msg-byte (tx scr (+ off i)))))
+
+(defun msg-name (id)
+  (declare (type (unsigned-byte 32) id))
+  (dotimes (i (name-len id)) (msg-byte (name-byte id i))))
+
+(defun msg-udec (u)
+  (declare (type (unsigned-byte 64) u))
+  (let ((mark (tx nscr)))
+    (declare (type (unsigned-byte 32) mark))
+    (scr-udec u)
+    (msg-scr mark (- (tx nscr) mark))
+    (setf (tx nscr) mark)))
+
+(defun out-byte (c)
+  (declare (type (unsigned-byte 32) c))
+  (cond ((>= (tx nout) +out-cap+) (xcc-full +full-out+))
+        (t (setf (tx out (tx nout)) (logand c 255) (tx nout) (+ (tx nout) 1)))))
+
+(defmacro out-lit (text)
+  `(progn ,@(loop for c across text collect `(out-byte ,(char-code c)))))
+
+(defun out-name (id)
+  (declare (type (unsigned-byte 32) id))
+  (dotimes (i (name-len id)) (out-byte (name-byte id i))))
+
+(defun out-udec (u)
+  (declare (type (unsigned-byte 64) u))
+  (let ((mark (tx nscr)))
+    (declare (type (unsigned-byte 32) mark))
+    (scr-udec u)
+    (dotimes (i (- (tx nscr) mark)) (out-byte (tx scr (+ mark i))))
+    (setf (tx nscr) mark)))
+
+(defun write-msg ()
+  "the messages to stderr, then none: a byte at a time, as the resolute's host-write-bytes writes to stdout
+   only (host-write-char follows host-console-error)"
+  (run:host-console-error 1)
+  (dotimes (i (tx nmsg)) (run:host-write-char (tx msg i)))
+  (setf (tx nmsg) 0)
+  (run:host-console-error 0))
+
+(defun write-out-stdout ()
+  "the unit's text to stdout -> 1"
+  (let ((pos 0) (n (tx nout)))
+    (declare (type (unsigned-byte 32) pos n))
+    (loop while (< pos n)
+          do (let ((k (min +io-max+ (- n pos))))
+               (declare (type (unsigned-byte 32) k))
+               (dotimes (i k) (mem-write 8 (+ +io+ i) (tx out (+ pos i))))
+               (lib::host-write-bytes +io+ k)
+               (setq pos (+ pos k))))
+    1))
+
+(defun write-out-file (off len)
+  "the unit's text to the file named by the scratch's LEN bytes at OFF -> 1, or 0 when it cannot"
+  (declare (type (unsigned-byte 32) off len))
+  (if (= (scr-to-stage off len) 0)
+      0
+      (let ((h (lib::host-file-create +stage+ len)) (pos 0) (n (tx nout)) (ok 1))
+        (declare (type (signed-byte 32) h) (type (unsigned-byte 32) pos n) (type (unsigned-byte 8) ok))
+        (if (< h 0)
+            0
+            (progn
+              (loop while (and (= ok 1) (< pos n))
+                    do (let ((k (min +io-max+ (- n pos))))
+                         (declare (type (unsigned-byte 32) k))
+                         (dotimes (i k) (mem-write 8 (+ +io+ i) (tx out (+ pos i))))
+                         (if (= (lib::host-file-write h pos +io+ k) k)
+                             (setq pos (+ pos k))
+                             (setq ok 0))))
+              (lib::host-file-close h)
+              ok)))))

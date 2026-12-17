@@ -43,6 +43,13 @@
        (setf (cdr e) (cons (cons ',name ,c-name) (remove ',name (cdr e) :key #'car))))
      (defun ,name ,lambda-list ,@body)))
 
+;; (build-setting "NAME"): ctil's --set NAME=VALUE at compile time (a string), or NIL; ECL has no --set and
+;; gives NIL. For a tool's capacities, which its build sets and its tests leave at their defaults.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun build-setting (name)
+    #+ctil (cl::%setting name)
+    #-ctil (progn name nil)))
+
 (defmacro defstore (name var &rest slots)
   "the struct NAME and the one global VAR that holds it: an engine's store (docs/ctil.md,
    \"Engines\"). A slot is (name) for a 32-bit counter, (name nil type) for a counter of another
