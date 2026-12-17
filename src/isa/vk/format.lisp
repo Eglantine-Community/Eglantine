@@ -393,7 +393,7 @@
           t00 t10 t01 t11)))
 
 ;;; ---- a draw's unit as the bilinear shape assumes it ----------------------------------------------
-;;; The bilinear shape (src/isel/rsxspvshape.lisp) takes four nearest
+;;; The bilinear shape takes four nearest
 ;;; samples at texel centres, weighted by hand, for one linear sample of
 ;;; the same unit. Its check holds on the meanings above: a repeated 2D
 ;;; texture of UNORM channels, as large as the program says, each tap the
