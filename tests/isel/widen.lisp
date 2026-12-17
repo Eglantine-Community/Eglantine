@@ -2,7 +2,7 @@
 ;; a 32-bit lane map computed through binary64 (X86-VEC-WIDENED-COVER): each operand's lanes in 64-bit lanes,
 ;; the body there, the results packed again. The halves were lanes 0-1 and 2-3, each a byte gather (PSHUFB
 ;; with a control from the constant pool) of each operand and two more and an or to pack: 7 forms for two
-;; operands. The even lanes and the odd ones (X86-VEC-EVEN-ODD-PLAN) are a mask and a shift of each operand,
+;; operands. The even lanes and the odd ones (VEC-EVEN-ODD-PLAN) are a mask and a shift of each operand,
 ;; and a shift and an or to pack: 6 forms, one constant. The cheaper is taken; a body that may be wider than
 ;; 32 bits, or whose width is not written out in its form (a wrap, a mask, a field ...), keeps the gathers
 (in-package :isel)
@@ -35,7 +35,7 @@
 (let ((x '(:reg %wide-x)) (y '(:reg %wide-y)) (*print-pretty* nil))
   (with-isel-host ((isel-host :x86))
     (format t "even lanes: ~S~%odd lanes: ~S~%packed: ~S~%"
-            (x86-whole-plan `(vmap 64 (lambda (q) (logand q 4294967295)) ,x) (list (cons x '(:leaf (:reg a)))))
-            (x86-whole-plan `(vmap 64 (lambda (q) (ash q -32)) ,x) (list (cons x '(:leaf (:reg a)))))
-            (x86-whole-plan `(logior ,x (vmap 64 (lambda (q) (wrap 64 (ash q 32))) ,y))
+            (vec-whole-plan `(vmap 64 (lambda (q) (logand q 4294967295)) ,x) (list (cons x '(:leaf (:reg a)))))
+            (vec-whole-plan `(vmap 64 (lambda (q) (ash q -32)) ,x) (list (cons x '(:leaf (:reg a)))))
+            (vec-whole-plan `(logior ,x (vmap 64 (lambda (q) (wrap 64 (ash q 32))) ,y))
                             (list (cons x '(:leaf (:reg a))) (cons y '(:leaf (:reg b))))))))

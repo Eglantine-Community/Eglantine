@@ -5092,6 +5092,94 @@
               (outer (funcall outer tile var kind sub))
               (t sub)))))
 
+  (defun vec-whole-plan (expr holes)
+    "Cover 128-bit EXPR over dummy leaves HOLES ((register . plan) ...), substituting each
+     hole's subplan while preserving DAG sharing and :static nodes; -> (values plan cost) or nil."
+    (let* ((outer *uwidth-leaf*)
+           (*uwidth-leaf* (lambda (x) (if (assoc x holes :test #'equal) 128 (and outer (funcall outer x))))))
+      (multiple-value-bind (c plan) (cover expr :v128 (mapcar #'car holes) (make-hash-table :test 'equal))
+        (when c
+          (let ((memo (make-hash-table :test 'eq)))
+            (labels ((put (p)
+                       (cond ((atom p) p)
+                             ((and (eq (car p) :leaf) (assoc (second p) holes :test #'equal))
+                              (cdr (assoc (second p) holes :test #'equal)))
+                             ((member (car p) '(:leaf :call)) p)
+                             (t (or (gethash p memo)
+                                    (setf (gethash p memo)
+                                          (if (eq (car p) :static)
+                                              (list :static (second p) (put (third p)) (put (fourth p)))
+                                              (list* (first p) (second p) (third p) (fourth p)
+                                                     (mapcar #'put (cddddr p))))))))))
+              (values (put plan) c)))))))
+
+  (defun vec-even-odd-plan (w params body lane arg-plans &key (require-written t) whole-plan-fn)
+    "Plan of BODY, a W-bit lane of at most W bits over PARAMS, as LANE (its plan at 2*W bits) on the even
+     lanes and on the odd ones: an operand's even lanes are its 2W-bit lanes' low halves (high ones cleared),
+     its odd lanes their high halves shifted down; odd results shifted up and or'ed with even ones.
+     When REQUIRE-WRITTEN is true (default), require BODY's width <= W to be written out in its form.
+     Returns (values plan pack-cost) or (values nil nil)."
+    (let* ((w2 (* 2 w))
+           (mask (1- (ash 1 w)))
+           (whole-fn (or whole-plan-fn #'vec-whole-plan))
+           (u (let* ((outer *uwidth-leaf*)
+                     (*uwidth-leaf* (lambda (x) (if (member x params) w (and outer (funcall outer x))))))
+                (uwidth body))))
+      (when (and u (<= u w)
+                 (or (not require-written)
+                     (labels ((written (e)
+                                (cond ((integerp e) (and (<= 0 e) (integer-length e)))
+                                      ((atom e) nil)
+                                      ((eq (car e) 'wrap) (and (integerp (second e)) (second e)))
+                                      ((eq (car e) 'bit-field) (and (integerp (fourth e)) (fourth e)))
+                                      ((eq (car e) 'bit-at) 1)
+                                      ((eq (car e) 'logand)
+                                       (let ((ws (remove nil (mapcar #'written (cdr e))))) (and ws (reduce #'min ws))))
+                                      ((member (car e) '(logior logxor))
+                                       (let ((ws (mapcar #'written (cdr e)))) (and (every #'identity ws) (reduce #'max ws))))
+                                      ((and (eq (car e) 'ash) (integerp (third e)))
+                                       (let ((ww (written (second e)))) (and ww (max 0 (+ ww (third e))))))
+                                      ((eq (car e) 'if)
+                                       (let ((a (written (third e))) (b (written (fourth e)))) (and a b (max a b))))
+                                      (t nil))))
+                       (let ((wb (written body))) (and wb (<= wb w))))))
+        (let* ((x '(:reg %wide-x)) (y '(:reg %wide-y))
+               (halves
+                 (loop for spell in (list `(vmap ,w2 (lambda (q) (logand q ,mask)) ,x)
+                                          `(vmap ,w2 (lambda (q) (ash q ,(- w))) ,x))
+                       collect (let ((args (mapcar (lambda (ap) (cons (car ap) (funcall whole-fn spell (list (cons x (cdr ap))))))
+                                                   arg-plans))
+                                     (*v128-plan-memo* (make-hash-table :test 'eq)))
+                                 (and (every #'cdr args) (lane-plan-v128 lane (lane-kind w2) w2 args))))))
+          (when (every #'identity halves)
+            (funcall whole-fn `(logior ,x (vmap ,w2 (lambda (q) (wrap ,w2 (ash q ,w))) ,y))
+                     (list (cons x (first halves)) (cons y (second halves)))))))))
+
+  (defun cover-lane-body (body width params tiles leaf-cost-fn alternatives-fn
+                          &key (leaf-width width) constant-lanes lifted-widths bind-target)
+    "Cover lane BODY as a :laneWIDTH value over PARAMS using TILES, LEAF-COST-FN, and ALTERNATIVES-FN.
+     PARAMS have width LEAF-WIDTH (defaults to WIDTH; differs when covering widened 2*W lanes)."
+    (let* ((outer-uwidth *uwidth-leaf*)
+           (lane-uwidth (lambda (x)
+                          (cond ((cdr (assoc x lifted-widths)))
+                                ((member x params) leaf-width)
+                                ((member x *whole-leaves*) 128)
+                                (t (and outer-uwidth (funcall outer-uwidth x))))))
+           (*tile-source* (lambda () tiles))
+           (*leaf-p* #'vec-leaf-p)
+           (*leaf-cost* leaf-cost-fn)
+           (*alternatives* alternatives-fn)
+           (*lane-cover* nil)
+           (*static-p* nil)
+           (*lane-leaves* params)
+           (*constant-lanes* constant-lanes)
+           (*bind-target* (if bind-target
+                              (funcall bind-target *bind-target*)
+                              (vec-finite-bind *bind-target*)))
+           (*uwidth-leaf* lane-uwidth)
+           (*range-leaf* lane-uwidth))
+      (cover body (lane-kind width) params (make-hash-table :test 'equal))))
+
   (defun vec-lane-cover-body (parts leaves memo width-tiles-fn leaf-cost-fn alternatives-fn &optional widened-fn narrow-widened-fn)
     "-> cost and plan covering VMAP PARTS (w params body args) lane by lane via WIDTH-TILES-FN,
      LEAF-COST-FN, and ALTERNATIVES-FN (with optional 32->64 WIDENED-FN and W->2W NARROW-WIDENED-FN); nil if uncovered"
@@ -5109,41 +5197,25 @@
                      (multiple-value-bind (lifted-parts lifted-widths) (lift-scalars parts share)
                        (destructuring-bind (w params body args) lifted-parts
                          (let ((total (reduce #'+ (mapcar #'second whole-plans)))
-                               (arg-plans (mapcar (lambda (wp) (cons (first wp) (third wp))) whole-plans)))
+                               (arg-plans (mapcar (lambda (wp) (cons (first wp) (third wp))) whole-plans))
+                               (const-lanes (loop for p in params for a in args
+                                                  when (integerp a) collect (cons p a))))
                            (loop for p in params for a in args
                                  do (multiple-value-bind (c plan) (cover a :v128 leaves memo)
                                       (unless c (return-from try (values nil nil)))
                                       (incf total c)
                                       (push (cons p plan) arg-plans)))
-                           (let* ((tiles (funcall width-tiles-fn w))
-                                  (outer-uwidth *uwidth-leaf*)
-                                  (lane-uwidth (lambda (x)
-                                                 (cond ((cdr (assoc x lifted-widths)))
-                                                       ((member x params) w)
-                                                       ((member x *whole-leaves*) 128)
-                                                       (t (and outer-uwidth (funcall outer-uwidth x))))))
-                                  (lane-res
-                                    (if (and (< w 64) (binary64-op-p body))
-                                        (list nil nil)
-                                        (let ((*tile-source* (lambda () tiles))
-                                              (*leaf-p* #'vec-leaf-p)
-                                              (*leaf-cost* leaf-cost-fn)
-                                              (*alternatives* alternatives-fn)
-                                              (*lane-cover* nil)
-                                              (*static-p* nil)
-                                              (*lane-leaves* params)
-                                              (*constant-lanes* (loop for p in params for a in args
-                                                                      when (integerp a) collect (cons p a)))
-                                              (*bind-target* (vec-finite-bind *bind-target*))
-                                              (*uwidth-leaf* lane-uwidth)
-                                              (*range-leaf* lane-uwidth))
-                                          (multiple-value-list
-                                           (cover body (lane-kind w) params (make-hash-table :test 'equal)))))))
-                             (cond ((first lane-res)
-                                    (values (+ total (first lane-res))
-                                            (let ((*constant-lanes* (loop for p in params for a in args
-                                                                          when (integerp a) collect (cons p a))))
-                                              (lane-plan-v128 (second lane-res) (lane-kind w) w arg-plans))))
+                           (multiple-value-bind (lc lplan)
+                               (if (and (< w 64) (binary64-op-p body))
+                                   (values nil nil)
+                                   (cover-lane-body body w params (funcall width-tiles-fn w)
+                                                    leaf-cost-fn alternatives-fn
+                                                    :constant-lanes const-lanes
+                                                    :lifted-widths lifted-widths))
+                             (cond (lc
+                                    (values (+ total lc)
+                                            (let ((*constant-lanes* const-lanes))
+                                              (lane-plan-v128 lplan (lane-kind w) w arg-plans))))
                                    ((and widened-fn (= w 32) (notany #'integerp args) (null whole-plans))
                                     (multiple-value-bind (c plan) (funcall widened-fn params body arg-plans)
                                       (if c (values (+ total c) plan) (values nil nil))))

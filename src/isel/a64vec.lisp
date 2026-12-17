@@ -1609,20 +1609,6 @@
 
   ;; ---- widened 32->64 lane cover (SPU single-precision FP via NEON .2D) -----------------------------------
 
-  (defun a64-whole-plan (expr holes)
-    "Cover 128-bit EXPR over dummy (:reg ...) leaves HOLES and substitute each hole's subplan."
-    (let* ((*in-a64-gather* (cons expr *in-a64-gather*))
-           (outer *uwidth-leaf*)
-           (*uwidth-leaf* (lambda (x) (if (assoc x holes :test #'equal) 128 (and outer (funcall outer x))))))
-      (multiple-value-bind (c plan) (cover expr :v128 nil (make-hash-table :test 'equal))
-        (when c
-          (labels ((plug (p)
-                     (cond ((eq (car p) :leaf)
-                            (let ((h (assoc (second p) holes :test #'equal))) (if h (cdr h) p)))
-                           ((eq (car p) :op) (list* :op (second p) (third p) (fourth p) (mapcar #'plug (cddddr p))))
-                           (t p))))
-            (values (plug plan) c))))))
-
   (defun a64-widened-bind-target (outer)
     "Width-sound bind-target for widened 64-bit lanes: VEC-FINITE-BIND plus rejecting signed (sext ...)
      on non-modular :laneW operands."
@@ -1637,44 +1623,27 @@
   (defun a64-vec-widened-cover (params body arg-plans)
     "Cover a 32-bit lane BODY (known <= 32 bits) via 64-bit NEON (.2D) on even and odd lane halves."
     (let* ((outer-uwidth *uwidth-leaf*)
-           (lane-uwidth (lambda (x) (if (member x params) 32 (and outer-uwidth (funcall outer-uwidth x)))))
-           (u (let ((*uwidth-leaf* lane-uwidth)) (uwidth body))))
+           (u (let ((*uwidth-leaf* (lambda (x) (if (member x params) 32 (and outer-uwidth (funcall outer-uwidth x))))))
+                (uwidth body))))
       (when (and u (<= u 32))
-        (multiple-value-bind (lc lplan)
-            (let* ((tiles (remove-if
-                           (lambda (tl)
-                             (let ((b (getf tl :body)))
-                               (or (tree-has 'feq b) (tree-has 'flt b) (tree-has 'fle b)
-                                   (tree-has 'int-to-f b)
-                                   (and (getf tl :exact) (tree-has 'fnan-p b)))))
-                           (a64-vec-width-tiles 64)))
-                   (*tile-source* (lambda () tiles))
-                   (*leaf-p* #'vec-leaf-p)
-                   (*leaf-cost* #'a64-vec-leaf-cost)
-                   (*alternatives* #'a64-lane-alternatives)
-                   (*lane-cover* nil)
-                   (*static-p* nil)
-                   (*lane-leaves* params)
-                   (*constant-lanes* nil)
-                   (*bind-target* (a64-widened-bind-target *bind-target*))
-                   (*uwidth-leaf* lane-uwidth)
-                   (*range-leaf* lane-uwidth)
-                   (memo (make-hash-table :test 'equal)))
-              (cover (simp body) :lane64 params memo))
-          (when lc
-            (let* ((x '(:reg %wide-x)) (y '(:reg %wide-y))
-                   (halves
-                     (loop for spell in (list `(vmap 64 (lambda (q) (logand q 4294967295)) ,x)
-                                              `(vmap 64 (lambda (q) (ash q -32)) ,x))
-                           collect (let ((args (mapcar (lambda (ap) (cons (car ap) (a64-whole-plan spell (list (cons x (cdr ap))))))
-                                                       arg-plans))
-                                         (*v128-plan-memo* (make-hash-table :test 'eq)))
-                                     (and (every #'cdr args) (lane-plan-v128 lplan :lane64 64 args))))))
-              (when (every #'identity halves)
-                (multiple-value-bind (pack pc)
-                    (a64-whole-plan `(logior ,x (vmap 64 (lambda (q) (wrap 64 (ash q 32))) ,y))
-                                    (list (cons x (first halves)) (cons y (second halves))))
-                  (when pack (values (+ (* 2 lc) pc) pack))))))))))
+        (let ((tiles (remove-if
+                      (lambda (tl)
+                        (let ((b (getf tl :body)))
+                          (or (tree-has 'feq b) (tree-has 'flt b) (tree-has 'fle b)
+                              (tree-has 'int-to-f b)
+                              (and (getf tl :exact) (tree-has 'fnan-p b)))))
+                      (a64-vec-width-tiles 64))))
+          (multiple-value-bind (lc lplan)
+              (cover-lane-body (simp body) 64 params tiles #'a64-vec-leaf-cost #'a64-lane-alternatives
+                               :leaf-width 32 :bind-target #'a64-widened-bind-target)
+            (when lc
+              (multiple-value-bind (pack pc)
+                  (vec-even-odd-plan 32 params body lplan arg-plans
+                                     :require-written nil
+                                     :whole-plan-fn (lambda (e holes)
+                                                      (let ((*in-a64-gather* (cons e *in-a64-gather*)))
+                                                        (vec-whole-plan e holes))))
+                (when pack (values (+ (* 2 lc) pc) pack)))))))))
 
   (defun a64-vec-leaf-cost (expr kind)
     (cond
