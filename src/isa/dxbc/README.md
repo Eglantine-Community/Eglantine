@@ -21,8 +21,8 @@ containers (`RDEF`, `ISGN`, `OSGN`, `SHEX`, `STAT`), following
 
 ## Translators and SAT proofs
 
-- `src/isel/dxbc.lisp`: DXBC host layer (`:dxbc-scalar`, `:dxbc-int`, `dxbc-float-host`, `dxbc-emit-plan`)
-- `src/isel/spvdxbc.lisp`: SPIR-V -> DXBC matcher, SAT proofs (`prove-same`), and DXBC container translator
+- `src/isel/dxbc.lisp`: DXBC host layer (`:dxbc-scalar`, `:dxbc-int`, `dxbc-float-host`), and DXBC as a guest (`dxbc-op-lambda`)
+- `src/isel/grvdxbc.lisp`: grv's minimal DXBC back end: each grv kind's plan on DXBC's forms proved (`:dxbc-grv`), straight-line compute graphs (binding 0, constant addresses) as cs_5_0 containers; control flow, dynamic addresses and constant buffers wait for a machine that draws with DXBC
 - `src/isel/grvop.lisp`: DXBC as a guest of grv: each operation covered by grv's kinds, proved by SAT; `src/isel/grvspv.lisp` lowers the graph to SPIR-V
 
 ## Tests (`tests/isa/dxbc`, `tests/isel`)
@@ -30,5 +30,6 @@ containers (`RDEF`, `ISGN`, `OSGN`, `SHEX`, `STAT`), following
 - `dxbc_sem`: opcode tables, register/swizzle encodings, semantics, scalar/vector evaluation, cost model
 - `dxbc_ctrl`: structured control flow (`if`/`else`/`endif`, `loop`/`endloop`, `break*`, `continue*`, `ret*`) and all `dcl_*` declaration semantics and costs
 - `dxbc_emit` / `dxbc_emit_val`: static-Lisp token-stream decode + DXBC container emission, validated with `d3dcompiler_47.dll` (`D3DDisassemble`) and `fxc.exe`
-- `isel_spvdxbc` / `isel_spvdxbc_val`: SPIR-V -> DXBC tile matching, SAT proofs, validated DXBC translation
+- `isel_spvdxbc` / `isel_spvdxbc_val`: SPIR-V -> grv plans, each proved by SAT, and the graph's DXBC container (`grvdxbc.lisp`), validated
+- `isel_grvdxbc`: grvdxbc's graphs read back by the decoder, and what it refuses
 - `isel_dxbcspv` / `isel_dxbcspv_val`: DXBC -> grv plans, each proved by SAT, and the graph's SPIR-V module, validated

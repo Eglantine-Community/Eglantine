@@ -1414,9 +1414,27 @@ endif()
 xspe_eval_test(isel_nv2aspv ${XSPE_CORE} ${XSPE_NV2A} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
     ${XSPE_ISEL_NV2ASPV} ${CMAKE_CURRENT_LIST_DIR}/nv2aspv.lisp)
 
-# SPIR-V <-> DXBC SM 5.0/5.1: derived SAT-matched instruction selection, DXBC and SPIR-V validation
+# SPIR-V <-> DXBC SM 5.0/5.1 through grv (grvop.lisp; grvdxbc.lisp and grvspv.lisp): DXBC and SPIR-V validation
+# grv's minimal DXBC back end (src/isel/grvdxbc.lisp): each kind's plan on DXBC's forms proved (cmake/grvdxbc.lisp,
+# the exact float model), straight-line graphs compiled and the containers read back by isa.dxbc's decoder
+set(grvdxbc_plans ${CMAKE_CURRENT_BINARY_DIR}/grvdxbcpl.lisp)
+set(grvdxbc_plans_in ${XSPE_CORE} ${XSPE_DXBC} ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXBC} ${grvspv_grv_exact}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvdxbc.lisp)
+add_custom_command(OUTPUT ${grvdxbc_plans}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${grvdxbc_plans_in}"
+        -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/grvdxbc.lisp -DOUT=${grvdxbc_plans}
+        ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+    DEPENDS ctil ${grvdxbc_plans_in} ${PROJECT_SOURCE_DIR}/cmake/grvdxbc.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+    COMMENT "isel: grv's plans on DXBC, the exact float model"
+    VERBATIM)
+add_custom_target(grvdxbc_plans ALL DEPENDS ${grvdxbc_plans})
+set(spvdxbc_grv ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvdxbc.lisp
+    ${grvdxbc_plans} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp)
+xspe_eval_test(isel_grvdxbc ${XSPE_CORE} ${XSPE_DXBC} ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXBC} ${spvdxbc_grv}
+    ${CMAKE_CURRENT_LIST_DIR}/grvdxbc.lisp)
+# SPIR-V -> DXBC through grv: each SPIR-V operation's plan on grv's kinds (grvop.lisp), lowered by grvdxbc.lisp
 xspe_eval_test(isel_spvdxbc ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXBC} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${XSPE_ISEL_DXBC} ${XSPE_ISEL_SPVDXBC} ${CMAKE_CURRENT_LIST_DIR}/spvdxbc.lisp)
+    ${XSPE_ISEL_DXBC} ${spvdxbc_grv} ${CMAKE_CURRENT_LIST_DIR}/spvdxbc.lisp)
 # DXBC -> SPIR-V through grv: each DXBC operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvspv.lisp
 set(dxbcspv_grv ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
     ${grvspv_plans_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp)
@@ -1437,7 +1455,7 @@ endif()
 add_test(NAME isel_spvdxbc_val
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} ${XSPE_CC_ARG} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spvdxbc_val.rsp -DFXC=${XSPE_FXC}
         -DDXBCVAL=${isel_dxbcval_target} -DDXBC_DLL=${isel_dxbc_dll}
-        "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXBC};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXBC};${XSPE_ISEL_SPVDXBC};${CMAKE_CURRENT_LIST_DIR}/spvdxbc.lisp"
+        "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXBC};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXBC};${spvdxbc_grv};${CMAKE_CURRENT_LIST_DIR}/spvdxbc.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spvdxbc
         -DEXPECTED=${XSPE_GOLDEN_DIR}/isel_spvdxbc_val.dxbc
         -DACCEPT=${XSPE_ACCEPT} -P ${CMAKE_CURRENT_LIST_DIR}/spvdxbcval.cmake)
