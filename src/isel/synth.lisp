@@ -89,14 +89,23 @@
           (t (cons (car x) (mapcar #'synth-code (cdr x))))))
 
   (defparameter *synth-leaf-kinds* '(:reg :slot :fpr)
-    "the guest's state as leaves: (:reg r), (:slot s), (:fpr f)")
+    "the guest's state as leaves: (:reg r), (:slot s), (:fpr f); and a register of a file, (:rf file n), where
+     the file is 64 bits wide or less (SYNTH-LEAF-P)")
+
+  (defun synth-leaf-p (y)
+    "is Y, a form, a leaf of the guest's state the samples give: a register, a slot, an FPR, or a register of a
+     file 64 bits wide or less (*UWIDTH-LEAF*'s width: the PowerPC's FPRs as an auto pair names them, (:rf fpr n);
+     a 128-bit file's register is no 64-bit sample)"
+    (or (and (member (car y) *synth-leaf-kinds*) t)
+        (and (eq (car y) :rf) *uwidth-leaf*
+             (let ((w (funcall *uwidth-leaf* y))) (and (integerp w) (<= w 64))))))
 
   (defun dynamic-leaves (x)
     "the register, slot and FPR leaves of X"
     (let ((out nil))
       (labels ((walk (y)
                  (cond ((atom y))
-                       ((member (car y) *synth-leaf-kinds*) (pushnew y out :test #'equal))
+                       ((synth-leaf-p y) (pushnew y out :test #'equal))
                        ((eq (car y) 'quote))
                        (t (mapc #'walk (cdr y))))))
         (walk x))
@@ -173,7 +182,7 @@
       (labels ((walk (y)
                  (when (consp y)
                    (unless (member y out :test #'equal) (push y out))
-                   (unless (or (member (car y) *synth-leaf-kinds*) (member (car y) '(quote byte)))
+                   (unless (or (synth-leaf-p y) (member (car y) '(quote byte)))
                      (mapc #'walk (cdr y))))))
         (walk x))
       out))
@@ -184,7 +193,7 @@
       (labels ((walk (y)
                  (cond ((integerp y) (pushnew y out))
                        ((atom y))
-                       ((member (car y) (append *synth-leaf-kinds* '(quote byte))))
+                       ((or (synth-leaf-p y) (member (car y) '(quote byte))))
                        (t (mapc #'walk (cdr y))))))
         (walk x))
       (nreverse out)))
@@ -254,7 +263,7 @@
                              (not (and (constantp y) (boundp y))))
                         (pushnew y out))
                        ((atom y))
-                       ((member (car y) (append *synth-leaf-kinds* '(quote))))
+                       ((or (synth-leaf-p y) (eq (car y) 'quote)))
                        (t (mapc #'walk (cdr y))))))
         (walk x))
       (nreverse out)))
