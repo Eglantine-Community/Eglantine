@@ -81,11 +81,10 @@
             (core:gfx-ref (dx12vk-vg) color-target 0 format)
             (core:gfx-ref (dx12vk-vg) vertex-attribute 0 format))))
 
-;; 4. Derived DXIL -> SPIR-V shader module check
-(multiple-value-bind (words nwords)
-    (isel:dxil->spv-translate
-     '((r1 "add" :u32 (:u32 :u32) (#x10203040 #x01020304))
-       (r2 "xor" :u32 (:u32 :u32) (r1 #x0F0F0F0F))))
-  (format t "dxil->spv: ok=~D magic=#x~8,'0X nwords=~D~%"
-          (if (and (> nwords 5) (= (aref words 0) #x07230203)) 1 0)
-          (aref words 0) nwords))
+;; 4. DXIL -> SPIR-V shader module check: the operations through grv (their constants fold: one store)
+(dx12vk-define-compute-shader *dx12vk-trace-cs* +dx12vk-trace-cs-words+
+  ((r1 "add" :u32 (:u32 :u32) (#x10203040 #x01020304))
+   (r2 "xor" :u32 (:u32 :u32) (r1 #x0F0F0F0F))))
+(format t "dxil->spv: ok=~D magic=#x~8,'0X nwords=~D~%"
+        (if (and (> +dx12vk-trace-cs-words+ 5) (= (aref *dx12vk-trace-cs* 0) #x07230203)) 1 0)
+        (aref *dx12vk-trace-cs* 0) +dx12vk-trace-cs-words+)

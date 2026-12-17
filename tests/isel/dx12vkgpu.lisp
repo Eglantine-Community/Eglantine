@@ -3,7 +3,7 @@
 
 (in-package :dx12vk)
 
-;; DXIL compute shader translated at compile time to SPIR-V via isel:dxil->spv-translate
+;; DXIL compute shader translated at compile time to SPIR-V through grv (isel:grv-ops, grvspv.lisp)
 ;; w0 = #x10203040, w1 = #x01020304 -> r1 = #x11223344 -> r2 = #x1E2D3C4B -> BE u32 / LE RGBA #x4B3C2D1E
 (dx12vk-define-compute-shader *dx12vk-cs* +dx12vk-cs-words+
   ((r1 "add" :u32 (:u32 :u32) (a b))

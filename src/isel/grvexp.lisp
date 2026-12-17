@@ -33,6 +33,8 @@
 ;;;;              remainder given the dividend's sign
 ;;;;   popcnt     the pairs', nibbles' and bytes' counts summed in place
 ;;;;   clz        a binary search over halves (16 8 4 2 1), 32 for 0
+;;;;   brev       pairs, nibbles' halves, nibbles, bytes and halves swapped;  fceil  -floor(-a) (floor's where a NaN)
+;;;;   ubfe ibfe  shifted down and masked; shifted to the top, then arithmetically down (0 for an empty field)
 ;;;; Each is checked against GRV-FOLD of its kind on IEEE's special operands and random ones (isel_grvexp:
 ;;;; an expansion of constants folds to a constant), and run on the EU guest and the device
 ;;;; (tests/isa/i915/grvf*.lisp).
@@ -307,6 +309,20 @@
           (setq x (grv "select" z (grv "shl" x (gx s)) x)))
         (setq s (ash s -1))))
     (grv "select" (grv "eq" a zero) (gx 32) n)))
+
+(defun grvx-swap (x k m) (declare (type u32 x k m)) (grv "or" (grv "and" (grv "shr" x (gx k)) (gx m)) (grv "shl" (grv "and" x (gx m)) (gx k))))
+(defgrv-expand "brev" (a)
+  (grvx-swap (grvx-swap (grvx-swap (grvx-swap (grvx-swap a 1 #x55555555) 2 #x33333333) 4 #x0F0F0F0F) 8 #x00FF00FF) 16 #xFFFF))
+(defgrv-expand "ubfe" (a o n)
+  (grv "and" (grv "shr" a (grv "and" o (gx 31))) (grv "sub" (grv "shl" (gx 1) (grv "and" n (gx 31))) (gx 1))))
+(defgrv-expand "ibfe" (a o n)
+  ;; the field's width E (N, cut at bit 31), at least 1 so that the shifts are below 32
+  (let* ((n5 (grv "and" n (gx 31))) (room (grv "sub" (gx 32) (grv "and" o (gx 31)))) (none (grv "eq" n5 (gx 0)))
+         (e (grv "select" none (gx 1) (grv "select" (grv "ult" room n5) room n5))))
+    (declare (type u32 n5 room none e))
+    (grv "select" none (gx 0) (grv "asr" (grv "shl" a (grv "sub" room e)) (grv "sub" (gx 32) e)))))
+(defgrv-expand "fceil" (a)
+  (grv "select" (grv "feq" a a) (grv "xor" (grv "ffloor" (grv "xor" a (gx #x80000000))) (gx #x80000000)) (grv "ffloor" a)))
 
 ;;; ---- division
 

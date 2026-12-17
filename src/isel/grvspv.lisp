@@ -25,7 +25,8 @@
 ;;;; before, the next value from the continue block), OpLoopMerge, the body, then a continue block whose
 ;;;; OpBranchConditional goes back while the predicate holds. A θ's output is the last turn's next value.
 ;;;;
-;;;; Memory: binding B is a storage buffer of u32 words (set 2, binding B: a Block of one runtime array),
+;;;; Memory: binding B is a storage buffer of u32 words (set 2, binding B unless *GS-SB-SET* and *GS-SB-BASE*
+;;;; say otherwise: a Block of one runtime array),
 ;;;; its dword at byte address A element A >> 2; a load is OpAccessChain and OpLoad, a store OpStore. The
 ;;;; nodes are written in node order, which keeps every state edge (a store after the loads it joins). An
 ;;;; atomic is OpAtomicIAdd/And/Or (Device scope, relaxed), its old value OUT 0; a barrier OpControlBarrier
@@ -435,8 +436,12 @@
 
 ;;; ---- the interface: storage buffers, parameters, ids
 
+(declaim (type u32 *gs-sb-set* *gs-sb-base*))
+(defparameter *gs-sb-set* 2 "the descriptor set of the storage buffers")
+(defparameter *gs-sb-base* 0 "binding B's binding number less B: a host's layout may put the buffers after others")
+
 (defun gs-binding (b)
-  "binding B's storage buffer variable (set 2, binding B), made at its first use; 0 past +GS-BINDINGS+"
+  "binding B's storage buffer (set *GS-SB-SET*, binding *GS-SB-BASE* + B), made at its first use; 0 past +GS-BINDINGS+"
   (declare (type u32 b))
   (when (>= b +gs-bindings+)
     (gs-refuse 3 b)
@@ -451,8 +456,8 @@
       (isa.spirv:spv-op m isa.spirv::OpDecorate rt 'isa.spirv::ArrayStride 4)
       (isa.spirv:spv-op m isa.spirv::OpMemberDecorate st 0 'isa.spirv::Offset 0)
       (isa.spirv:spv-op m isa.spirv::OpDecorate st 'isa.spirv::Block)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::DescriptorSet 2)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::Binding b)
+      (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::DescriptorSet *gs-sb-set*)
+      (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::Binding (+ *gs-sb-base* b))
       (when (= *gs-p-sb-u32* 0)
         (setq *gs-p-sb-u32* (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::StorageBuffer *gs-t-u32*)))
       (setf (aref *gs-sb* b) v)))

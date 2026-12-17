@@ -84,7 +84,7 @@
   "a node kind: NAME, its operands PARAMS (the immediate is IMM when it reads it), its result's TYPE (:u32
    :bool :state; :tuple for a node read through OUT nodes, :any for one whose builder gives the type),
    then :uniform (:operands :always :never, or :region: GRV-UNIFORM's rule for the regions' nodes),
-   :effect t (a store), :set (:base or a back end), :fold nil (not folded), :hoist t (no operands: made
+   :effect t (a store), :set (:base, :lift, or a back end), :fold nil (not folded), :hoist t (no operands: made
    in region 0 wherever it is asked for), :cse nil (never found made: a region's node), :weak t (only
    operand 0 keeps its value live: the others only order), :float t (an f32 kind: no plan searched until
    the hosts have float forms), :approx-ok t (a non-primitive IEEE function: under the unsafe float model
@@ -300,6 +300,17 @@
 ;; SHADE-DERIVATIVE along x and y: the 2x2 quad's difference (its helper lanes run to give it)
 (defgrv-kind "ddx" (a) :u32 :uniform :never :fold nil 0)
 (defgrv-kind "ddy" (a) :u32 :uniform :never :fold nil 0)
+
+;;; operations GPUs have as one instruction, the set :lift: the guest IRs' lift reads them (grvop.lisp), the covers
+;;; of the base set do not (declared last: the kinds before keep their numbers)
+(defgrv-kind "brev" (a) :u32 :set :lift (bitrev 32 a))           ; the bits reversed
+;; the N bits of A at O, N and O mod 32, the field cut at bit 31; zero-extended, or sign-extended from its top
+;; bit (an empty field 0): Direct3D's ubfe and ibfe
+(defgrv-kind "ubfe" (a o n) :u32 :set :lift (logand (ash a (- (logand o 31))) (wrap 32 (- (ash 1 (logand n 31)) 1))))
+(defgrv-kind "ibfe" (a o n) :u32 :set :lift
+  (if (= (logand n 31) 0) 0 (wrap 32 (ash (sext 32 (wrap 32 (ash a (- 32 (logand o 31) (min (logand n 31) (- 32 (logand o 31)))))))
+                                          (- (min (logand n 31) (- 32 (logand o 31))) 32)))))
+(defgrv-kind "fceil" (a) :u32 :float t :set :lift (fround-int :f32 :rup a))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun grv-kind-prop (name key) (getf (rest (assoc name *grv-kinds* :test #'string=)) key))

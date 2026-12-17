@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The pair front of DXIL (src/isa/dxil) as a guest and RDNA 2 (src/isa/rdna) as the host, for the raw
-;;;; amdgpu host (XSPE_GPU=amdgpu, dx12rdna.lisp), as dxilspv.lisp is DXIL's onto SPIR-V. The maintainer chose
+;;;; amdgpu host (XSPE_GPU=amdgpu, dx12rdna.lisp); onto SPIR-V DXIL goes through grv (grvop.lisp). The maintainer chose
 ;;;; a direct cover (not the generic front of rdnaxl.lisp):
 ;;;;
 ;;;;   1. each operation of *DXIL-GUEST-INT-OPS* and *DXIL-GUEST-FLOAT-OPS* (dxil.lisp), its semantics

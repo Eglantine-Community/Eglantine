@@ -11,6 +11,10 @@ fmax2: cases 1476, differ 0
 fmin: cases 1476, differ 0
 fmax: cases 1476, differ 0
 fne: cases 1476, differ 0
+brev: cases 822, differ 0
+ubfe: cases 15129, differ 0
+ibfe: cases 15129, differ 0
+fceil: cases 826, differ 0
 ffract: cases 826, differ 0
 fquant16: cases 826, differ 0
 f2h: cases 826, differ 0

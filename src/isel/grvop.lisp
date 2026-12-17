@@ -1,0 +1,168 @@
+;;;; grvop.lisp - a guest IR's operations as grv nodes: each covered by grv's kinds and proved by SAT, a list of them a graph.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;;
+;;;; grvrules.lisp's other direction. There a grv kind is matched on a back end's forms; here an operation of a
+;;;; guest IR (DXIL, SPIR-V, DXBC: its DEFINSN's semantics, a lambda in core's vocabulary) is matched on grv's
+;;;; kinds. The guest IR then reaches every back end of grv (grvspv.lisp, grvdxil.lisp, grvrdna.lisp ...) through
+;;;; this one cover, where it had a pair a host. All of it at build time (a macro's expansion), never at run time:
+;;;;
+;;;;   - the tiles: grv's kinds of the sets :base and :lift that have a meaning on u32 and bool operands (a float
+;;;;     is its bits), each priced 1;
+;;;;   - an operation is matched by OP-MATCH-ON (opmatch.lisp): the cover, else the cheapest single kind, its plan
+;;;;     proved equal by SAT under the operation's definedness. The cover also reads the identities of
+;;;;     *GRV-OP-REWRITES*, core's forms that no kind spells (a find-first-set, a field inserted, an unordered
+;;;;     compare). An identity is only a way for the cover to look: what it finds is proved, so a wrong identity
+;;;;     costs a match, never a wrong plan;
+;;;;   - GRV-OPS: a list of operations ((dst op rkind okinds (arg ...)) ...) as the form that builds its graph,
+;;;;     a compute graph of one invocation: an argument is a constant (an integer), an earlier DST, or a word of
+;;;;     binding B (another symbol: word 0, 1 ... in the order they first appear); each operation its plan's
+;;;;     nodes; the last result stored to the word after the inputs. A bool input is its word's being non-zero; a
+;;;;     bool result is stored 1 or 0.
+;;;;
+;;;; An operation of no plan stops the build, named.
+
+(in-package :isel)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (export '(grv-op-tiles grv-op-plan grv-op-form grv-ops *grv-op-rewrites*))
+
+  (defun grv-op-kind (k) "a guest's kind as grv's: a float is its bits" (if (eq k :f32) :u32 k))
+
+  (defun grv-op-body (body)
+    "a kind's meaning as the cover reads it; where it is undefined, (if GUARD (undefined-behavior) DEFINED)"
+    (if (and (consp body) (eq (car body) 'if) (equal (third body) '(undefined-behavior)))
+        `(if ,(canon (second body)) (undefined-behavior) ,(explicit-conditions (canon (float-literals (fourth body)))))
+        (explicit-conditions (canon (float-literals body)))))
+
+  (defvar *grv-op-tiles* nil)
+
+  (defun grv-op-tiles ()
+    "grv's kinds of the sets :base and :lift with a meaning on u32 and bool operands, as tiles"
+    (or *grv-op-tiles*
+        (setq *grv-op-tiles*
+              (loop for (name . p) in (grv-kind-list)
+                    when (and (getf p :fold) (getf p :params) (member (getf p :set) '(:base :lift))
+                              (member (getf p :type) '(:u32 :bool))
+                              (every (lambda (k) (member k '(:u32 :bool))) (getf p :okinds)))
+                      collect (list :op name :rkind (getf p :type) :params (getf p :params)
+                                    :okinds (getf p :okinds) :body (grv-op-body (getf p :body)))))))
+
+  (defvar *grv-op-leaves* nil "((param . kind) ...): the operation being matched's operands")
+
+  (defun grv-op-leaf-p (expr kind leaves)
+    (if (member expr leaves)
+        (eq (cdr (assoc expr *grv-op-leaves*)) kind)
+        (and (integerp expr) (<= 0 expr (if (eq kind :bool) 1 #xFFFFFFFF)))))
+
+  (defun grv-op-unify-hook (pattern subject vars bindings)
+    "a kind's (- b) (SHR's count) reads a negative constant shift -n as b = n"
+    (if (and (eq (car pattern) '-) (= (length pattern) 2) (member (second pattern) vars) (integerp subject) (< subject 0))
+        (unify (second pattern) (- subject) vars bindings)
+        :none))
+
+  (defun grv-op-host ()
+    (list :tiles #'grv-op-tiles :leaf-p #'grv-op-leaf-p :cost (lambda (op kind) (declare (ignore op kind)) 1)
+          :unify-hook #'grv-op-unify-hook :operand (lambda (kind x) (if (eq kind :u32) `(wrap 32 ,x) x))))
+
+  ;; N low ones, spelled as the cover keeps it (a subtraction's wrap is dropped by the simplifier where it is
+  ;; positive, and no kind reads the bare subtraction)
+  (defun grv-op-mask (n) `(wrap 32 (lognot (wrap 32 (ash #xFFFFFFFF ,n)))))
+
+  (defparameter *grv-op-rewrites*
+    `((grv-op-ones () (ones 32) #xFFFFFFFF)
+      (grv-op-wrap31 (a) (wrap 31 a) (logand a #x7FFFFFFF))
+      (grv-op-clz (a) (clz 32 a) (- 32 (integer-length a)))
+      (grv-op-ctz (a) (ctz 32 a) (logcount (logand (wrap 32 (lognot a)) (wrap 32 (- a 1)))))
+      (grv-op-sign (a) (b2i (logbitp 31 a)) (b2i (< (sext 32 a) 0)))
+      ;; a bool's equality: neither of their exclusive or
+      (grv-op-beq (a b) (b2i (= a b)) (logxor (logxor a b) 1))
+      ;; a field inserted, its count clamped to the bits above O (Direct3D's bfi): the unclamped mask cut at bit
+      ;; 31 is the same (no grv kind: a node has 3 operands, an insert 4)
+      (grv-op-bfi (i n o b) (dpb i (byte (if (= (b2i (> (+ n o) 32)) 1) (- 32 o) n) o) b)
+                  (logior (logand b (wrap 32 (lognot (wrap 32 (ash ,(grv-op-mask 'n) o)))))
+                          (logand (wrap 32 (ash i o)) (wrap 32 (ash ,(grv-op-mask 'n) o)))))
+      ;; a float's NaN: unequal to itself
+      (grv-op-nan (a) (b2i (fnan-p :f32 a)) (logxor (feq :f32 a a) 1))
+      (grv-op-unord (a b) (funord :f32 a b) (logior (logxor (feq :f32 a a) 1) (logxor (feq :f32 b b) 1)))
+      (grv-op-not (a) (- 1 a) (logxor a 1)))
+    "identities of core's vocabulary the cover reads (DEFREWRITE's form); every plan is proved, not these")
+
+  (defvar *grv-op-plans* nil "(((lambda rkind okinds) . plan) ...): the plans found")
+
+  (defun grv-op-plan (lam rkind okinds)
+    "the plan of the operation LAM (a lambda in core's vocabulary, its result RKIND, operands OKINDS: :u32 :f32
+     :bool) on grv's kinds, proved; nil when none"
+    (let* ((key (list lam rkind okinds)) (e (assoc key *grv-op-plans* :test #'equal)))
+      (if e
+          (cdr e)
+          (let* ((oks (mapcar #'grv-op-kind okinds))
+                 (*grv-op-leaves* (mapcar #'cons (second (canon (let-inline lam))) oks))
+                 (*rewrites* (append *rewrites* *grv-op-rewrites*))
+                 (plan (multiple-value-bind (c p status) (op-match-on lam (grv-op-kind rkind) oks (grv-op-host))
+                         (declare (ignore c))
+                         (and (eq status :proved) p))))
+            (push (cons key plan) *grv-op-plans*)
+            plan))))
+
+  (defun grv-op-const (x kind)
+    (if (eq kind :bool) `(grv-make (grv-kind "const") +grv-bool+ ,x 0 0 0 0) `(grv "const" :imm ,x)))
+
+  (defun grv-op-form (plan kind leafmap)
+    "-> the form of PLAN's result (a result of KIND), and the bindings ((var form) ...) making its nodes, each
+     step once; LEAFMAP ((param . form) ...) the operands' nodes"
+    (let ((done nil) (binds nil))
+      (labels ((emit (p kind)
+                 (cond ((eq (car p) :leaf)
+                        (let ((x (second p)))
+                          (if (integerp x)
+                              (grv-op-const x kind)
+                              (or (cdr (assoc x leafmap)) (error "grvop: a leaf ~S of no operand" x)))))
+                       ((cdr (assoc p done :test #'equal)))
+                       (t (let ((v (gensym "G")))
+                            (push (list v `(grv ,(second p) ,@(mapcar #'emit (cddddr p) (fourth p)))) binds)
+                            (push (cons p v) done)
+                            v)))))
+        (let ((r (emit plan kind)))
+          (values r (reverse binds))))))
+
+  (defun grv-ops-form (ops lambda-of binding)
+    "the form building the graph of OPS (GRV-OPS); LAMBDA-OF (op rkind okinds) gives an operation's lambda"
+    (let ((env nil) (binds nil) (loads nil) (s0 (gensym "S")) (last nil) (last-kind nil))
+      (flet ((operand (a kind)
+               (cond ((integerp a) (grv-op-const (ldb (byte 32 0) a) kind))
+                     ((cdr (assoc a env)))
+                     (t (let ((ld (gensym "L")) (v (gensym "V")))
+                          (push (list ld `(grv "load" ,s0 (grv "const" :imm ,(* 4 (length loads))) :imm ,binding)) binds)
+                          (push ld loads)
+                          (push (list v (if (eq kind :bool) `(grv "ne" ,ld (grv "const" :imm 0)) ld)) binds)
+                          (push (cons a v) env)
+                          v)))))
+        (dolist (o ops)
+          (destructuring-bind (dst op rkind okinds args) o
+            (let* ((lam (funcall lambda-of op rkind okinds))
+                   (plan (and lam (grv-op-plan lam rkind okinds))))
+              (unless plan
+                (error "grvop: the operation ~S ~S ~S has no plan on grv's kinds" op rkind okinds))
+              (let ((leafmap (mapcar (lambda (p a k) (cons p (operand a k)))
+                                     (second (canon (let-inline lam))) args okinds)))
+                (multiple-value-bind (r bs) (if (eq (car plan) :leaf)
+                                                (values (cdr (assoc (second plan) leafmap)) nil)
+                                                (grv-op-form plan (grv-op-kind rkind) leafmap))
+                  (setq binds (append (reverse bs) binds))
+                  (push (cons dst r) env)
+                  (setq last r last-kind rkind))))))
+        (let ((v (if (eq last-kind :bool) `(grv "select" ,last (grv "const" :imm 1) (grv "const" :imm 0)) last))
+              (ls (reverse loads)))
+          `(let* ((,s0 (grv "state0" :imm ,binding)) ,@(reverse binds))
+             (declare (type u32 ,s0 ,@(mapcar #'first binds)) (ignorable ,s0))
+             (grv-stage 0 ,s0)
+             ,@(loop for l in ls for k from 1 collect `(grv-stage ,k ,l))
+             (grv-root (grv "store" (grv-join ,(1+ (length ls))) (grv "const" :imm ,(* 4 (length ls))) ,v
+                            :imm ,binding))
+             nil))))))
+
+(defmacro grv-ops (ops lambda-of &key (binding 0))
+  "the graph of the guest operations OPS ((dst op rkind okinds (arg ...)) ...), LAMBDA-OF (a function at build time:
+   op rkind okinds -> the operation's lambda) giving their meanings: inputs at the words of binding BINDING, the
+   last result after them; GRV-RESET first, its root given"
+  (grv-ops-form ops lambda-of binding))

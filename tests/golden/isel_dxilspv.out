@@ -1,4 +1,4 @@
-dxil->spv int: 43/43 proved by SAT
-dxil->spv float: 37/37 matched
-dxil->spv translate: ok (395 words, 1580 bytes)
+dxil->grv int: 43/43 proved by SAT
+dxil->grv float: 37/37 proved by SAT
+dxil->grv->spv translate: ok (412 words, 1648 bytes)
 [exit 0]

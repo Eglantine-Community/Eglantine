@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Direct3D 12 as a guest (cmake/guests.cmake, src/isa/dx12/files.cmake): a machine that names dx12 gets DXIL
 # before it, and on each GPU host that has them, its pairs dx12<host> and dxil<host> (src/isel), the
-# program pair first. The Xbox Series X and S and a Windows API layer name dx12 alone.
+# program pair first (or grv's lowering of DXIL: grvop.lisp and grv<host>.lisp). The Xbox Series X and S and a Windows API layer name dx12 alone.
 # cmake -DSRC=<source tree> -P dx12guest.cmake
 cmake_minimum_required(VERSION 3.28)
 include(${SRC}/cmake/guests.cmake)
@@ -23,7 +23,8 @@ xspe_guests_expand(g dx12 dxil)
 expect("dx12 dxil, out of order" "${g}" "dxil;dx12")
 xspe_guests_expand(g ppc spu rsx)
 expect("ppc spu rsx, no API" "${g}" "ppc;spu;rsx")
-# the pairs each GPU host gets (src/isel/files.cmake's glob, <guest><host>*.lisp): (XSPE_GPU host-isas pair-names)
+# the pairs each GPU host gets (src/isel/files.cmake's glob, <guest><host>*.lisp): (XSPE_GPU host-isas pair-names);
+# DXIL's programs on a host with no dxil<host> pair go through grv: grvop.lisp and the host's grv<host>.lisp
 foreach(host "vk;spv;vk" "amdgpu;rdna")
     list(GET host 0 gpu)
     list(REMOVE_AT host 0)
@@ -31,12 +32,18 @@ foreach(host "vk;spv;vk" "amdgpu;rdna")
     foreach(guest dxil dx12)
         foreach(h ${host})
             file(GLOB f RELATIVE ${SRC}/src/isel ${SRC}/src/isel/${guest}${h}.lisp)
+            if(NOT f AND guest STREQUAL "dxil")
+                file(GLOB f RELATIVE ${SRC}/src/isel ${SRC}/src/isel/grv${h}.lisp)
+                if(f AND EXISTS ${SRC}/src/isel/grvop.lisp)
+                    set(f "grvop.lisp+${f}")
+                endif()
+            endif()
             list(APPEND got ${f})
         endforeach()
     endforeach()
     message(STATUS "XSPE_GPU=${gpu}: ${got}")
     list(LENGTH got n)
     if(NOT n EQUAL 2)
-        message(SEND_ERROR "XSPE_GPU=${gpu}: ${n} D3D12 pairs, not 2 (a dxil and a dx12 one): ${got}")
+        message(SEND_ERROR "XSPE_GPU=${gpu}: ${n} D3D12 pairs, not 2 (DXIL's programs and a dx12 one): ${got}")
     endif()
 endforeach()

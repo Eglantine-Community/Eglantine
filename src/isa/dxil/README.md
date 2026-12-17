@@ -21,11 +21,11 @@ following `src/isa/spirv/` and `src/isa/cuda/`.
 
 - `src/isel/dxil.lisp`: DXIL host layer (`:dxil-scalar`, `:dxil-gpu`, `dxil-scalar-float-host`, `dxil-gpu-float-host`, `dxil-emit-plan`)
 - `src/isel/spvdxil.lisp`: SPIR-V -> DXIL matcher, SAT proofs (`prove-same`), and DXBC/DXIL translator
-- `src/isel/dxilspv.lisp`: DXIL -> SPIR-V matcher, SAT proofs (`prove-same`), and SPIR-V translator
+- `src/isel/grvop.lisp`: DXIL as a guest of grv: each operation covered by grv's kinds, proved by SAT; `src/isel/grvspv.lisp` lowers the graph to SPIR-V
 
 ## Tests (`tests/isa/dxil`, `tests/isel`)
 
 - `dxil_sem`: opcode tables, semantics, scalar/vector evaluation, cost model
 - `dxil_emit` / `dxil_emit_val`: static-Lisp bitcode + DXBC container emission, validated with `dxil.dll` / `dxc.exe`
 - `isel_spvdxil` / `isel_spvdxil_val`: SPIR-V -> DXIL tile matching, SAT proofs of integer plans, validated DXBC/DXIL translation
-- `isel_dxilspv` / `isel_dxilspv_val`: DXIL -> SPIR-V tile matching, SAT proofs of integer plans, validated SPIR-V translation
+- `isel_dxilspv` / `isel_dxilspv_val`: DXIL -> grv plans, each proved by SAT, and the graph's SPIR-V module, validated

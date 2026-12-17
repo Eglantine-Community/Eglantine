@@ -38,7 +38,6 @@ LEGACY_PAIRING_FILES = frozenset({
     'src/isel/dx12vk.lisp',
     'src/isel/dxbcspv.lisp',
     'src/isel/dxilrdna.lisp',
-    'src/isel/dxilspv.lisp',
     'src/isel/gcnspv.lisp',
     'src/isel/gsvk.lisp',
     'src/isel/gxmvk.lisp',

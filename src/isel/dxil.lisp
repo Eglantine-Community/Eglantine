@@ -17,7 +17,7 @@
             dxil-gpu-bitcast-tile dxil-gpu-int-tiles dxil-gpu-float-tiles
             dxil-window-tiles dxil-gpu-mem-tiles dxil-gpu-tex-tiles
             dxil-gpu-alternatives dxil-gpu-any-nan-alternatives
-            dxil-gpu-float-host)))
+            dxil-gpu-float-host dxil-op-lambda)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -318,11 +318,20 @@
                              sub-plans okinds)))
           (apply #'isa.dxil::dxil-emit-inst m op (dxil-lane-type rkind 1) args)))))
 
-;;; ---- DXIL as a guest: the operations of a shader, for every pair whose guest DXIL is ----
-;;; (dxilspv.lisp onto SPIR-V, dxilrdna.lisp onto RDNA): (name result-kind (operand-kinds)), the operation
-;;; ISA.DXIL:DXIL-SEM-LAMBDA defines at those kinds.
+;;; ---- DXIL as a guest: the operations of a shader ----
+;;; (grv's kinds, grvop.lisp, for every back end of grv; dxilrdna.lisp onto RDNA): (name result-kind
+;;; (operand-kinds)), the operation ISA.DXIL:DXIL-SEM-LAMBDA defines at those kinds; DXIL-OP-LAMBDA its lambda,
+;;; a float one's in the IEEE environment grv's back ends declare (DXIL-FLOAT-BODY).
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *dxil-guest-int-ops* *dxil-int-tile-specs*)
   (defparameter *dxil-guest-float-ops*
-    (remove-if (lambda (s) (equal (third s) '(:bool :bool))) *dxil-float-tile-specs*)))
+    (remove-if (lambda (s) (equal (third s) '(:bool :bool))) *dxil-float-tile-specs*))
+
+  (defun dxil-op-lambda (op rkind okinds)
+    (let ((ops (mapcar (lambda (k) (dxil-lane-type k 1)) okinds)))
+      (if (or (eq rkind :f32) (member :f32 okinds))
+          (multiple-value-bind (params body)
+              (dxil-float-body op (dxil-lane-type rkind 1) ops '(:denorm :preserve :nan :preserve) 1)
+            (and params `(lambda ,params ,body)))
+          (isa.dxil:dxil-sem-lambda op (dxil-lane-type rkind 1) :ops ops)))))

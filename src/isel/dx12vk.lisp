@@ -1,10 +1,10 @@
-;;;; dx12vk.lisp - thin Direct3D 12 -> Vulkan translator derived via core:gfx and dxilspv.
+;;;; dx12vk.lisp - thin Direct3D 12 -> Vulkan translator derived via core:gfx and grv.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Routes guest D3D12 commands (defdx12 -> core:gfx) through isa.vk's costed
 ;;;; state/operation planners (vk-state-change-plan, vk-op-plan, vk-op-case),
-;;;; canonical core:texfmt format selection, and the SAT-proved DXIL -> SPIR-V
-;;;; shader translator (isel:dxil->spv-translate). Runs against the Vulkan
+;;;; canonical core:texfmt format selection, and DXIL shaders through grv (each
+;;;; operation's plan proved, isel:grv-ops; grvspv.lisp). Runs against the Vulkan
 ;;;; presenter (src/present/*.lisp).
 
 (defpackage :dx12vk
@@ -538,19 +538,22 @@
     (present:present-frame-end p (dv-color-img s)))
   0)
 
-;;; ---- 7. DXIL -> SPIR-V shader translation via isel:dxil->spv-translate ----
+;;; ---- 7. DXIL -> SPIR-V shader translation through grv (isel:grv-ops, grvspv) ----
 
 (defmacro dx12vk-define-compute-shader (var-name count-name ops)
-  "Translate DXIL SSA OPS into a static SPIR-V u32 word array using isel:dxil->spv-translate."
-  (multiple-value-bind (words nwords) (isel:dxil->spv-translate ops)
-    `(progn
-       (declaim (type (simple-array u32 (65536)) ,var-name)
-                (type u32 ,count-name))
-       (defvar ,var-name
-         (let ((a (make-array 65536 :element-type 'u32 :initial-element 0)))
-           ,@(loop for i below nwords collect `(setf (aref a ,i) ,(aref words i)))
-           a))
-       (defconstant ,count-name ,nwords))))
+  "VAR-NAME: the SPIR-V words of DXIL SSA OPS as one grv graph (isel:grv-ops: each operation's plan on grv's kinds,
+   proved) lowered by grvspv.lisp into the presenter's compute layout (the data at set 1, binding 2), made when the
+   program is built; COUNT-NAME their count"
+  `(progn
+     (declaim (type (simple-array u32 (65536)) ,var-name) (type u32 ,count-name))
+     (defvar ,var-name
+       (let ((a (make-array 65536 :element-type 'u32 :initial-element 0))
+             (isel::*gs-sb-set* 1) (isel::*gs-sb-base* 2) (isel::*grv-group-log2* 0))
+         (isel::grv-reset)
+         (isel:grv-ops ,ops isel:dxil-op-lambda)
+         (when (= (isel::grvspv-compile) 0) (error "dx12vk: no SPIR-V module (~D)" isel::*grvspv-why*))
+         (dotimes (i isel::*gs-words-n* a) (setf (aref a i) (aref isel::*gs-words* i)))))
+     (defconstant ,count-name isel::*gs-words-n*)))
 
 (defun dx12vk-dispatch-compute (spv-words spv-nwords w0 w1 out-ea)
   "Create VkShaderModule + Compute VkPipeline from translated SPIR-V words, seed SSBO[0..1]=(W0,W1), dispatch (1,1,1) on Vulkan, and copy SSBO[2] to guest OUT-EA."

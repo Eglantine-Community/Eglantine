@@ -33,12 +33,16 @@
           (sublis (mapcar #'cons (getf tl :params) (mapcar (lambda (p) (op-plan-expr p tiles)) (cddddr plan)))
                   (tile-defined-body tl)))))
 
-  (defun op-prove-plan-eq (a b fields assume)
+  (defun op-prove-plan-eq (a b fields assume &optional w)
     "A = B under ASSUME: equal canonical forms are (reflexivity: the float forms included, whose free
-     functions the SAT model does not pair across the sides when a NaN result runs), else by SAT"
+     functions the SAT model does not pair across the sides when a NaN result runs), else by SAT; a form the
+     prover reads only at a width asked (a deposit at a variable place) on the result's W bits"
     (if (equal (canon (let-inline a)) (canon (let-inline b)))
         '(:proved)
-        (prove-same a b :fields fields :assume assume)))
+        (let ((r (prove-same a b :fields fields :assume assume)))
+          (if (and w (eq (car r) :unsupported))
+              (prove-same `(wrap ,w ,a) `(wrap ,w ,b) :fields fields :assume assume)
+              r))))
 
   (defun op-operand-orders (params okinds t-okinds)
     "the orders of PARAMS whose kinds are T-OKINDS"
@@ -79,7 +83,9 @@
       (multiple-value-bind (def-body assume) (op-strip-undef body)
         (multiple-value-bind (c plan)
             (with-isel-host (host) (cover (explicit-conditions def-body) rkind params (make-hash-table :test 'equal)))
-          (when (and plan (eq (car (op-prove-plan-eq def-body (op-plan-expr plan tiles) fields assume)) :proved))
+          (when (and plan (eq (car (op-prove-plan-eq def-body (op-plan-expr plan tiles) fields assume
+                                                     (op-kind-width rkind)))
+                              :proved))
             (return-from op-match-on (values c plan :proved))))
         (multiple-value-bind (c plan) (op-sat-find-tile def-body rkind params okinds assume tiles cost)
           (if plan (values c plan :proved) (values nil nil :unmatched)))))))

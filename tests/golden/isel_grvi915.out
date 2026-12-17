@@ -68,5 +68,5 @@
    (("bnot" ("ule" 0 1)) 2 ("cmp.l.ud" 1 0))
    (("bnot" ("slt" 0 1)) 2 ("cmp.le.d" 1 0))
    (("bnot" ("sle" 0 1)) 2 ("cmp.l.d" 1 0)))
-  ("fmad" "fdiv" "fsqrt" "fmin2" "fmax2" "frcp" "frsq" "ffract" "fne" "fquant16" "fpack-unorm8" "funpack-unorm8"))
+  ("fmad" "fdiv" "fsqrt" "fmin2" "fmax2" "frcp" "frsq" "ffract" "fne" "fquant16" "fpack-unorm8" "funpack-unorm8" "brev" "ubfe" "ibfe" "fceil"))
 [exit 0]

@@ -5,10 +5,10 @@
 ;;;; operands (zeros, subnormals, the normal extremes, one, halves, infinities, quiet and signaling NaNs,
 ;;;; values near a rounding boundary), then on random pairs (all 32 bits random, and random significands
 ;;;; of exponents near each other: quotients near 1, results near the subnormal range and the overflow),
-;;;; and its constant compared with GRV-FOLD of the kind on the same operands. The integer expansions (division,
-;;;; popcnt, clz) on edge values and random ones, where the kind is defined. h2f on every 16-bit pattern, f2h at
-;;;; halves and the midpoints between them. fsqrt also at squares, either side of a midpoint's square, each
-;;;; subnormal's leading bit and the significand's ends.
+;;;; and its constant compared with GRV-FOLD of the kind on the same operands. The integer expansions (division, brev,
+;;;; popcnt, clz; ubfe and ibfe at every offset and count to 40) on edge values and random ones, where the kind is
+;;;; defined. h2f on every 16-bit pattern, f2h at halves and the midpoints between them. fsqrt also at squares,
+;;;; either side of a midpoint's square, each subnormal's leading bit and the significand's ends.
 
 (in-package :isel)
 
@@ -231,6 +231,23 @@
     (host-write-udec bad)
     (host-newline)))
 
+(defun gx-field-kind (name kind)
+  "a bit field KIND's expansion (A O N) on edge and random values, every offset and count to 40: one line"
+  (declare (type string name) (type u32 kind))
+  (let ((cases 0) (bad 0))
+    (declare (type u32 cases bad))
+    (dolist (a '(0 1 #x7FFFFFFF #x80000000 #xFFFFFFFF #x12345678 #x9ABCDEF0 #x55555555 #xAAAAAAAA))
+      (dotimes (o 41)
+        (dotimes (n 41)
+          (setq cases (+ cases 1))
+          (when (= (gx-one kind (if (= a 0) (gx-rnd) a) o n 3) 0) (setq bad (+ bad 1))))))
+    (host-write-string name)
+    (host-write-string ": cases ")
+    (host-write-udec cases)
+    (host-write-string ", differ ")
+    (host-write-udec bad)
+    (host-newline)))
+
 (defun gx-test ()
   (grv-reset)
   (gx-int-kind "udiv" (grv-kind "udiv") 2)
@@ -246,6 +263,10 @@
   (gx-kind "fmin" (grv-kind "fmin") 2)
   (gx-kind "fmax" (grv-kind "fmax") 2)
   (gx-kind "fne" (grv-kind "fne") 2)
+  (gx-int-kind "brev" (grv-kind "brev") 1)
+  (gx-field-kind "ubfe" (grv-kind "ubfe"))
+  (gx-field-kind "ibfe" (grv-kind "ibfe"))
+  (gx-kind "fceil" (grv-kind "fceil") 1)
   (gx-kind "ffract" (grv-kind "ffract") 1)
   (gx-kind "fquant16" (grv-kind "fquant16") 1)
   (gx-kind "f2h" (grv-kind "f2h") 1)
