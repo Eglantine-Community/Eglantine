@@ -1,0 +1,13 @@
+sm75: 898 classes (iadd3=10)
+sm80: 962 classes (iadd3=10)
+sm86: 999 classes (iadd3=10)
+sm89: 1049 classes (iadd3=10)
+sm90: 1168 classes (iadd3=10)
+sm100: 975 classes (iadd3=6)
+sm103: 971 classes (iadd3=6)
+sm110: 901 classes (iadd3=6)
+sm120: 1012 classes (iadd3=6)
+decode iadd3-rr -> IADD3 rd=1 ra=2 rb=3 rc=4 pg=5
+nvsass_sidl: 55/55 passed
+PASS
+[exit 0]
