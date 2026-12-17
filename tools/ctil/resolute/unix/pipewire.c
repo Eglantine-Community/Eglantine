@@ -268,7 +268,14 @@ void *pwo_begin(struct pwo_out *o, unsigned bytes)
 	if (!d->data || d->maxsize < bytes) {
 		snprintf(o->why, sizeof o->why, "the stream's buffer holds %u bytes, less than a period of %u",
 			 (unsigned)d->maxsize, bytes);
+#if XSPE_PW_HAS_STREAM_RETURN_BUFFER
 		pw_stream_return_buffer(STREAM(o), b);
+#else
+		/* a libpipewire without pw_stream_return_buffer (cmake/switch.cmake): the buffer goes back queued, empty */
+		if (d->chunk)
+			d->chunk->size = 0;
+		pw_stream_queue_buffer(STREAM(o), b);
+#endif
 		return NULL;
 	}
 	o->cur = b;

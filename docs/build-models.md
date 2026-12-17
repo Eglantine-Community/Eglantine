@@ -157,8 +157,8 @@ In a **dynamic** build, `vklimits.h` (`cmake/vkdynamic.cmake`) has:
 
 `tools/ctil/resolute/vulkan/present.c` calls the fill before it makes the device. The features it enables
 (depth bounds, anisotropy, BC, mirror clamp, clip distance) are then the device's, and the paths of
-`VK_EXT_custom_border_color` and `VK_KHR_shader_fma` are compiled in, each taken when the device has the extension
-and its features. In the description, three forms are the constant in a baked build and the run's answer in a
+`VK_EXT_custom_border_color` and `VK_KHR_shader_fma` are compiled in (where the build's Vulkan headers declare them,
+below), each taken when the device has the extension and its features. In the description, three forms are the constant in a baked build and the run's answer in a
 dynamic one:
 
 ```lisp
@@ -185,6 +185,19 @@ off is always said there (`present.c`: "off (--vk-off)", or the driver table lin
 format that takes the decode says on stdout that its blocks are decoded on the GPU. Checked on lavapipe and RADV with
 the present tests' pinned `spec` and `dynamic` limits and with `VP_KHR_roadmap_2022`'s: DXT1, DXT3 and DXT5 are
 sampled on `VK_FORMAT_BC1..3`, the same pixels as the decode.
+
+**The Vulkan headers** (`cmake/vkexts.cmake`). An extension whose types a path of the Vulkan resolute needs is
+tested in the source as `XSPE_VK_HAS_<VENDOR>_<NAME>` (`XSPE_VK_HAS_KHR_DYNAMIC_RENDERING_LOCAL_READ`). At
+configure, each one the sources test is checked against the build's `vulkan/vulkan.h` (`XSPE_VULKAN_INCLUDE`): the
+macro `VK_KHR_dynamic_rendering_local_read`, which the headers define for an extension they declare. The answers go
+to `<build>/gen/vkexts.h`; with headers older than an extension (Vulkan-Headers before 1.3.276 have no
+`VK_KHR_dynamic_rendering_local_read`) its paths are compiled out and the presenter takes the device as one without
+it, as the device check (`vulkaninfo`, the run's extension list) would for a device that lacks it. Configure says
+which extensions the headers lack, and warns when the build's device (`vulkaninfo`, a device build) has one of
+them; the run says it once on stderr when its device has one (`present: warning: the device has ..., which this
+build's Vulkan headers (VK_HEADER_VERSION N) lack ...`). `XSPE_VK_EXT_OFF` (`VK_KHR_shader_fma;...`) takes
+extensions out as if the headers lacked them, a test of those paths; `run_vkexts_lack` builds the presenter with
+such a `vkexts.h` and runs it on the build's GPU.
 
 **Cost models.** A baseline takes the generic model of its API family (`src/isa/spirv/cost/generic`,
 `docs/cost.md`, "The generic models"): `vkdesk` for `vk-1.3-desktop`, `vkmobile` for `vk-1.3-mobile`, `applegpu` for

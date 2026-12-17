@@ -81,6 +81,8 @@ if(DEFINED VKINC AND NOT VKINC STREQUAL "" AND DEFINED VKLIB AND NOT VKLIB STREQ
     if(EXISTS "${GEN}/vkgpu.h")
         file(COPY_FILE "${GEN}/vkgpu.h" "${OUT}/live/vkgpu.h")
     endif()
+    # the extensions the build's Vulkan headers declare (cmake/vkexts.cmake), as the kit has them
+    file(COPY_FILE "${GEN}/vkexts.h" "${OUT}/live/vkexts.h")
     set(cc_live ${CC})
     list(REMOVE_ITEM cc_live "-I${GEN}")
     execute_process(COMMAND ${cc_live} -std=c99 -ffp-contract=off -O2 -Wall -Wextra -Werror

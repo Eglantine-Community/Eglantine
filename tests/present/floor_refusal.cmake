@@ -147,6 +147,8 @@ if(DEFINED VKINC AND NOT VKINC STREQUAL "" AND DEFINED VKLIB AND NOT VKLIB STREQ
     if(EXISTS "${GEN}/vkgpu.h")
         file(COPY_FILE "${GEN}/vkgpu.h" "${OUT}/raised/vkgpu.h")
     endif()
+    # the extensions the build's Vulkan headers declare (cmake/vkexts.cmake), as the kit has them
+    file(COPY_FILE "${GEN}/vkexts.h" "${OUT}/raised/vkexts.h")
     if(WIN32)
         set(plat_inc -I${RT}/unix -I${RT}/win32)
         set(plat_src ${RT}/win32/win32.c)

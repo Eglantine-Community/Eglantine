@@ -576,6 +576,20 @@ foreach(m "ALSA;alsa;alsa/asoundlib.h;snd_pcm_open" "PULSE;pulse;pulse/pulseaudi
     xspe_lib_usable(XSPE_PC_${v}_USABLE ${hdr} ${fn} LIBS PkgConfig::XSPE_PC_${v})
     if(XSPE_PC_${v}_USABLE)
         set(XSPE_HOST_AVAIL_XSPE_AUDIO_HOST_${h} ON)
+        # PipeWire's pw_stream_return_buffer, which older libpipewire has not: XSPE_PW_HAS_STREAM_RETURN_BUFFER for
+        # whatever links the library (pipewire.c; without it, a buffer it does not use goes back queued empty)
+        if(v STREQUAL "PIPEWIRE")
+            unset(XSPE_PW_HAS_STREAM_RETURN_BUFFER CACHE)
+            xspe_lib_usable(XSPE_PW_HAS_STREAM_RETURN_BUFFER pipewire/stream.h pw_stream_return_buffer
+                LIBS PkgConfig::XSPE_PC_PIPEWIRE)
+            if(XSPE_PW_HAS_STREAM_RETURN_BUFFER)
+                set_property(TARGET PkgConfig::XSPE_PC_PIPEWIRE APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS
+                    XSPE_PW_HAS_STREAM_RETURN_BUFFER=1)
+            else()
+                message(STATUS "PipeWire ${XSPE_PC_PIPEWIRE_VERSION} has no pw_stream_return_buffer: pipewire.c "
+                    "gives a buffer it does not use back queued empty (pw_stream_queue_buffer)")
+            endif()
+        endif()
     else()
         set(XSPE_HOST_AVAIL_XSPE_AUDIO_HOST_${h} OFF)
         set(XSPE_HOST_WHY_XSPE_AUDIO_HOST_${h}

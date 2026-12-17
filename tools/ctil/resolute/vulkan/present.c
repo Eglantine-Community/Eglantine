@@ -81,6 +81,7 @@
 #include "swapcopy.h"       /* swap_copy: guest bytes to host bytes, every n reversed */
 #include "unix.h"
 #include "vklimits.h"       /* this build's Vulkan limits, features, extensions (<build>/gen) */
+#include "vkexts.h"         /* the extensions this build's Vulkan headers declare (<build>/gen, cmake/vkexts.cmake) */
 #if defined(__has_include)
 #if __has_include("vkgpu.h")
 #include "vkgpu.h"          /* this build's GPU by identity (<build>/gen, cmake/vkgpuid.cmake) */
@@ -99,9 +100,9 @@
 #else
 #define PRESENT_CUSTOM_BORDER 0
 #endif
-#if defined(VK_KHR_shader_fma) && defined(KIT_VK_DYNAMIC)
+#if XSPE_VK_HAS_KHR_SHADER_FMA && defined(KIT_VK_DYNAMIC)
 #define PRESENT_FMA 1
-#elif defined(VK_KHR_shader_fma) && defined(KIT_VK_EXTENSION_KHR_SHADER_FMA) && KIT_VK_FEATURE_SHADER_FMA_FLOAT32
+#elif XSPE_VK_HAS_KHR_SHADER_FMA && defined(KIT_VK_EXTENSION_KHR_SHADER_FMA) && KIT_VK_FEATURE_SHADER_FMA_FLOAT32
 #define PRESENT_FMA 1
 #else
 #define PRESENT_FMA 0
@@ -907,6 +908,36 @@ static int has_extension(VkExtensionProperties *ext, uint32_t n, const char *nam
 	return 0;
 }
 
+/* NAMES (NULL last) that the device has, on one stderr line ending in WHY (none: nothing said) */
+static void say_had(VkExtensionProperties *ext, uint32_t n, const char *const *names, const char *why)
+{
+	unsigned i, c = 0;
+	for (i = 0; names[i]; i++)
+		if (has_extension(ext, n, names[i]))
+			fprintf(stderr, c++ ? ", %s" : "present: warning: the device has %s", names[i]);
+	if (c)
+		fprintf(stderr, ", %s\n", why);
+}
+
+/* the extensions compiled out of this build (vkexts.h, cmake/vkexts.cmake) that the device has, said once: the
+   build's Vulkan headers are older than the device (or XSPE_VK_EXT_OFF took them out), and the presenter goes
+   without them, as on a device that has not them */
+static void say_compiled_out(VkExtensionProperties *ext, uint32_t n)
+{
+	static const char *const lack[] = { XSPE_VK_HEADERS_LACK NULL };
+	static const char *const off[] = { XSPE_VK_EXT_TAKEN_OFF NULL };
+	static int said;
+	char why[256];
+	if (said)
+		return;
+	said = 1;
+	snprintf(why, sizeof why, "which this build's Vulkan headers (VK_HEADER_VERSION %u) lack: the headers are older "
+		 "than the device, and the build goes without them; newer Vulkan headers let it use them",
+		 (unsigned)VK_HEADER_VERSION);
+	say_had(ext, n, lack, why);
+	say_had(ext, n, off, "which XSPE_VK_EXT_OFF took out of this build: it goes without them");
+}
+
 /* the device the run opens (gpupick.h): --vk-device, else the build's device by identity (<build>/gen/vkgpu.h),
    else the first discrete GPU; said on stderr ("present: Vulkan device ...") */
 static int pick_device(void)
@@ -1174,7 +1205,9 @@ static int make_device(void)
 	VkPhysicalDeviceDepthClipEnableFeaturesEXT clip;
 	VkPhysicalDeviceColorWriteEnableFeaturesEXT cw;
 	VkPhysicalDeviceCustomBorderColorFeaturesEXT cb;
+#if XSPE_VK_HAS_KHR_DYNAMIC_RENDERING_LOCAL_READ
 	VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR lr;
+#endif
 	VkPhysicalDeviceDepthClipControlFeaturesEXT dcc;
 #ifdef PRESENT_WINDOW
 	VkPhysicalDevicePresentIdFeaturesKHR pid_f;
@@ -1204,6 +1237,7 @@ static int make_device(void)
 	if (P.family == nq)
 		return -1;
 	vkEnumerateDeviceExtensionProperties(P.pd, NULL, &next_n, ext);
+	say_compiled_out(ext, next_n);
 #ifdef KIT_VK_DYNAMIC
 	/* a dynamic build: the run's device, against the floor the build planned for */
 	if (kit_vk_rt_fill(P.pd, ext, next_n))
@@ -1250,8 +1284,9 @@ static int make_device(void)
 			dcc.depthClipControl = VK_FALSE;
 		dcc.pNext = NULL;
 	}
-	/* a pixel's colour read in place */
+	/* a pixel's colour read in place (headers without the extension: compiled out, the device taken as without it) */
 	P.local_read = 0;
+#if XSPE_VK_HAS_KHR_DYNAMIC_RENDERING_LOCAL_READ
 	memset(&lr, 0, sizeof lr);
 	lr.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR;
 	if (has_extension(ext, next_n, "VK_KHR_dynamic_rendering_local_read")) {
@@ -1263,6 +1298,7 @@ static int make_device(void)
 			P.local_read = want_extension(ext, next_n, "VK_KHR_dynamic_rendering_local_read", names, &next);
 		lr.pNext = NULL;
 	}
+#endif
 
 	memset(&qi, 0, sizeof qi);
 	qi.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -1336,11 +1372,13 @@ static int make_device(void)
 		cb.pNext = f2.pNext;
 		f2.pNext = &cb;
 	}
+#if XSPE_VK_HAS_KHR_DYNAMIC_RENDERING_LOCAL_READ
 	if (P.local_read) {
 		lr.dynamicRenderingLocalRead = VK_TRUE;
 		lr.pNext = f2.pNext;
 		f2.pNext = &lr;
 	}
+#endif
 	if (dcc.depthClipControl) {
 		dcc.pNext = f2.pNext;
 		f2.pNext = &dcc;

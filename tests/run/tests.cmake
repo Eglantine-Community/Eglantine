@@ -82,6 +82,15 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_RUN};${CMAKE_CURRENT_LIST_DIR}/watchdog.lisp"
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/shot -P ${CMAKE_CURRENT_LIST_DIR}/shot.cmake)
     set_tests_properties(run_shot PROPERTIES TIMEOUT 300)
+    # the presenter against Vulkan headers without an extension the device has (cmake/vkexts.cmake): its paths
+    # compiled out, the run without it, and one warning that names it; the build's own headers say nothing of it
+    add_test(NAME run_vkexts_lack
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/run_vkexts_lack.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DGEN=${XSPE_GEN_DIR}
+            -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB} -DEXT=VK_KHR_dynamic_rendering_local_read
+            "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_RUN};${CMAKE_CURRENT_LIST_DIR}/watchdog.lisp"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vkexts -P ${CMAKE_CURRENT_LIST_DIR}/vkexts.cmake)
+    set_tests_properties(run_vkexts_lack PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)  # it opens the GPU
 endif()
 
 # The build's binary, whatever its machine: it refuses what it does not take in one line on stderr, and says

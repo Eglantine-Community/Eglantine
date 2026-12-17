@@ -17,6 +17,7 @@
 #include <vulkan/vulkan.h>
 
 #include "vulkan.h"
+#include "vkexts.h" /* the extensions this build's Vulkan headers declare (<build>/gen, cmake/vkexts.cmake) */
 #include "pipeline_record.h"
 #include "pipeline_record.inc"
 
@@ -100,9 +101,11 @@ void CTIL_N(host_vk_cmd_set_blend_constants)(uint64_t command_buffer, uint64_t b
 		(const float *)(uintptr_t)blend_constants);
 }
 
+/* VK_EXT_extended_dynamic_state3's (vkexts.h: headers without it compile it out, a call then sets nothing) */
 void CTIL_N(host_vk_cmd_set_color_blend_equation_ext)(uint64_t command_buffer,
 	uint32_t first_attachment, uint32_t attachment_count, uint64_t p_color_blend_equations)
 {
+#if XSPE_VK_HAS_EXT_EXTENDED_DYNAMIC_STATE3
 	static VkDevice fn_dev;
 	static PFN_vkCmdSetColorBlendEquationEXT fn;
 	if (!command_buffer || attachment_count == 0 || !p_color_blend_equations)
@@ -115,6 +118,9 @@ void CTIL_N(host_vk_cmd_set_color_blend_equation_ext)(uint64_t command_buffer,
 	if (fn)
 		fn((VkCommandBuffer)(uintptr_t)command_buffer, first_attachment, attachment_count,
 			(const VkColorBlendEquationEXT *)(uintptr_t)p_color_blend_equations);
+#else
+	(void)command_buffer, (void)first_attachment, (void)attachment_count, (void)p_color_blend_equations;
+#endif
 }
 
 void CTIL_N(host_vk_cmd_bind_pipeline)(uint64_t command_buffer, uint32_t pipeline_bind_point,
