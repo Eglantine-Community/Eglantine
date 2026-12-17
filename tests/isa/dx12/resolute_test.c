@@ -21,6 +21,21 @@
 #include <string.h>
 
 #include "dx12.h"
+#include "setting.h"
+
+/* the settings a kit's platform keeps (common/setting.h), as dx12.c and present.c read them: --dx12-debug's
+ * value, the first arguments (resolute_test [--dx12-debug V] [PPM]) */
+static const char *t_dx12_debug;
+
+const char *CTIL_N(setting)(const char *name)
+{
+	return !strcmp(name, "DX12_DEBUG") ? t_dx12_debug : NULL;
+}
+
+const char *CTIL_N(setting_said)(const char *name)
+{
+	return !strcmp(name, "DX12_DEBUG") ? "--dx12-debug" : name;
+}
 
 void CTIL_N(trap)(const char *what, const char *where)
 {
@@ -110,6 +125,11 @@ static const char g_hlsl_src[] =
 
 int main(int argc, char **argv)
 {
+	if (argc > 2 && !strcmp(argv[1], "--dx12-debug")) {
+		t_dx12_debug = argv[2];
+		argv += 2;
+		argc -= 2;
+	}
 	HMODULE comp_dll = NULL;
 	pfn_D3DCompile compile_fn = NULL;
 	ID3DBlob *vs_blob = NULL;

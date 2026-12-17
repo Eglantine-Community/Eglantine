@@ -25,7 +25,9 @@ read (a wrapper: each of its callers reads a name no line shows). C's comments a
 
 Files that implement a getenv instead of calling one are not read (NOT_READS: the guest's C runtime of the Win32
 HLE, which reads the guest's environment block; xcc's libc and its tests; the vendored CPM), nor are the functions
-that implement one inside a file (IMPLEMENTS: a bitcode program's own environment, cmk's $ENV{NAME}).
+that implement one inside a file (IMPLEMENTS: a bitcode program's own environment, cmk's $ENV{NAME}). Nor are the
+programs that are not xspe's but stand in for another's: a Win9x guest's test program (w9xtest.c), and the ASIO
+tests' driver (asiostub.c), a vendor's driver as the ASIO host loads it, a DLL that takes no arguments.
 
 What is left to remove (tools/ci/getenv-left.txt, "PATH COUNT" a line) is a ratchet: a file may have as many
 reads as its line says, a file with no line none. A count that falls must fall in the file too (--update).
@@ -53,7 +55,7 @@ ALLOWED = re.compile(
 )
 
 NOT_READS = re.compile(
-    r'^(src/os/win32/dll/|tools/xcc/libc/|tests/xcc/|tests/win32/w9xtest\.c$|cmake/cpmutil/|'
+    r'^(src/os/win32/dll/|tools/xcc/libc/|tests/xcc/|tests/win32/w9xtest\.c$|tests/audio/asiostub\.c$|cmake/cpmutil/|'
     r'src/os/orbis/gen/nids\.lisp$|tools/ci/check-getenv\.py$|tools/ci/test-check-getenv\.py$)'
 )
 

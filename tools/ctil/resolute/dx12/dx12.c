@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "dx12_priv.h"
+#include "../common/setting.h" /* --dx12-*, --dxil-dll: the platform's store */
 
 /* C99 compile-time layout and enum checks against d3d12.h / dxgiformat.h */
 #define DX12_CASSERT(name, cond) typedef char dx12_assert_##name[(cond) ? 1 : -1]
@@ -51,7 +52,7 @@ static uint32_t dx12_key_hash(const char *s, size_t len)
 
 static int dx12_debug_wanted(int *explicit_on)
 {
-	const char *v = getenv(CTIL_ENV("DX12_DEBUG"));
+	const char *v = CTIL_N(setting)("DX12_DEBUG");
 	*explicit_on = 0;
 	if (!v || !v[0])
 		return 1; /* active by default when SDK layers are present */
@@ -68,7 +69,7 @@ uint64_t CTIL_N(host_dx12_arena_base)(uint8_t *bytes)
 
 uint32_t CTIL_N(host_dx12_on)(uint32_t key)
 {
-	const char *off = getenv(CTIL_ENV("DX12_OFF"));
+	const char *off = CTIL_N(setting)("DX12_OFF");
 	const char *p = off;
 	while (p && *p) {
 		const char *sep = strchr(p, ',');
@@ -165,7 +166,7 @@ static int g_dxil_validator_tried = 0;
 
 static HMODULE dx12_load_dxil_dll(void)
 {
-	const char *env = getenv(CTIL_ENV("DXIL_DLL"));
+	const char *env = CTIL_N(setting)("DXIL_DLL");
 	HMODULE dll;
 	WIN32_FIND_DATAA fd;
 	HANDLE fh;
@@ -355,7 +356,7 @@ int32_t CTIL_N(dx12_poll_debug_messages)(const char *context)
 {
 	UINT64 count, i;
 	int32_t batch = 0;
-	const char *show_info = getenv(CTIL_ENV("DX12_DEBUG_INFO"));
+	const char *show_info = CTIL_N(setting)("DX12_DEBUG_INFO");
 	if (!g_info_queue)
 		return 0;
 	count = ID3D12InfoQueue_GetNumStoredMessages(g_info_queue);
@@ -443,7 +444,7 @@ int CTIL_N(dx12_select_adapter)(IDXGIFactory4 **out_factory, IDXGIAdapter1 **out
 	IDXGIFactory4 *factory = NULL;
 	IDXGIAdapter1 *chosen = NULL;
 	DXGI_ADAPTER_DESC1 chosen_desc;
-	const char *env = getenv(CTIL_ENV("DX12_ADAPTER"));
+	const char *env = CTIL_N(setting)("DX12_ADAPTER");
 	UINT flags = g_debug_enabled ? DXGI_CREATE_FACTORY_DEBUG : 0u;
 	HRESULT hr;
 	UINT i;
@@ -466,7 +467,7 @@ int CTIL_N(dx12_select_adapter)(IDXGIFactory4 **out_factory, IDXGIAdapter1 **out
 		char *end = NULL;
 		unsigned long idx = strtoul(env, &end, 10);
 		if (end == env || *end) {
-			fprintf(stderr, CTIL_NAME ": invalid %s=%s\n", CTIL_ENV("DX12_ADAPTER"), env);
+			fprintf(stderr, CTIL_NAME ": %s %s is not an adapter's index (0, 1, ...)\n", CTIL_N(setting_said)("DX12_ADAPTER"), env);
 			IDXGIFactory4_Release(factory);
 			return -1;
 		}

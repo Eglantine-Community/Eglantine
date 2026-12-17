@@ -544,7 +544,7 @@ run (no wine prefix configured).
 ([ASIO-SDK]) hosted in plain C, with no C++ and none of the SDK's host
 classes. Built with `XSPE_AUDIO_HOST=asio` (Windows only; its row of
 `cmake/switch.cmake`'s table, CTIL_AUDIO_ASIO), and then the only audio host compiled in; which driver
-is a run-time setting within it (`KIT_ASIO_DRIVER`).
+is a run-time setting within it (`--asio-driver`).
 
 * The licence. Steinberg's SDK has been dual-licensed since 2.3.4
   (2025-10-15): its proprietary licence, or the GPL version 3 ([ASIO-SDK]'s
@@ -1026,5 +1026,5 @@ Not yet, and what each needs:
 
 `--audio-rate`, `--audio-period`, `--audio-periods`,
 `--audio-resample`, `--audio-format`, `--audio-mix`, `--audio-stretch`, with `--audio-out`,
-`--audio` (`none`, or the build's host by name) `--audio-dev` and `KIT_ASIO_DRIVER`: [run.md](run.md), "Settings".
+`--audio` (`none`, or the build's host by name) `--audio-dev` and `--asio-driver`: [run.md](run.md), "Settings".
 The host itself is the build's: `XSPE_AUDIO_HOST` ([Hosts](#hosts)).

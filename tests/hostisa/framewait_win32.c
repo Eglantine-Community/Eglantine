@@ -21,6 +21,13 @@
 #define CTIL_PREFIX t
 #define CTIL_ENV_PREFIX "KIT_"
 #include "ctilrt.h"
+#include "setting.h"
+/* the settings the run was given (setting.h): none, so the table is on, its phase automatic, no statistics */
+const char *t_setting(const char *name)
+{
+	(void)name;
+	return NULL;
+}
 uint64_t t_host_real_usec(void);
 
 #include "framewait.h"

@@ -22,12 +22,23 @@
 #include "dx12.h"
 #include "window.h"
 
-static const char *test_setting(const char *name)
+#include "setting.h"
+
+/* the settings a kit's platform keeps (common/setting.h), as dx12.c, present.c and framewait.h read them:
+ * --dx12-debug's value, the first arguments (dx12present [--dx12-debug V]); no frame setting, so the frame
+ * table is on, its phase automatic, no statistics */
+static const char *t_dx12_debug;
+
+const char *CTIL_N(setting)(const char *name)
 {
-	(void)name;
-	return NULL;
+	return !strcmp(name, "DX12_DEBUG") ? t_dx12_debug : NULL;
 }
-#define CTIL_FRAME_SETTING(name) test_setting(name)
+
+const char *CTIL_N(setting_said)(const char *name)
+{
+	return !strcmp(name, "DX12_DEBUG") ? "--dx12-debug" : name;
+}
+
 uint64_t CTIL_N(host_real_usec)(void);
 
 #include "framewait.h"
@@ -71,8 +82,10 @@ static void run_present_frames(uint32_t img, uint32_t want_mode, int count)
 }
 #endif
 
-int main(void)
+int main(int argc, char **argv)
 {
+	if (argc > 2 && !strcmp(argv[1], "--dx12-debug"))
+		t_dx12_debug = argv[2];
 	setvbuf(stdout, NULL, _IONBF, 0);
 	printf("dx12present [%s]\n", TEST_VARIANT);
 

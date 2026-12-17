@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "dx12_priv.h"
+#include "../common/setting.h" /* --dump-frames, --shade-debug: the platform's store */
 
 #ifdef CTIL_HOSTISA_TABLE
 #include CTIL_HOSTISA_TABLE
@@ -1966,7 +1967,7 @@ void CTIL_N(host_dx12p_pass_barrier)(void)
 
 static void dump_frame(void)
 {
-	const char *dir = getenv(CTIL_ENV("PRESENT_DUMP"));
+	const char *dir = CTIL_N(setting)("PRESENT_DUMP");
 	char path[1024];
 	if (!dir || !dir[0])
 		return;
@@ -2445,7 +2446,7 @@ void CTIL_N(host_dx12p_say_depth_formats)(void)
 
 uint32_t CTIL_N(host_dx12p_shade_debug)(void)
 {
-	const char *v = getenv(CTIL_ENV("SHADE_DEBUG"));
+	const char *v = CTIL_N(setting)("SHADE_DEBUG");
 	char *end;
 	unsigned long n;
 	if (!v || !*v)

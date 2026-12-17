@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "hostframe.h"
+#include "setting.h"
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002u
@@ -258,8 +259,8 @@ static void hf_enable_1ms_period(void)
 
 static void hf_open(void)
 {
-	const char *t = getenv(CTIL_ENV("FRAME_TABLE")), *c = getenv(CTIL_ENV("FRAME_CRTC")),
-		   *s = getenv(CTIL_ENV("FRAME_STATS"));
+	const char *t = CTIL_N(setting)("FRAME_TABLE"), *c = CTIL_N(setting)("FRAME_CRTC"),
+		   *s = CTIL_N(setting)("FRAME_STATS");
 	DWORD err_ex = 0;
 	int ex_tried = 0;
 	HF.stats = s && *s && *s != '0';

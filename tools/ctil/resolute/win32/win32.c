@@ -34,6 +34,7 @@
 #include "ctilrt.h"
 #include "cpuidrt.h"   /* host_cpuid (src/lib/hosts.lisp) */
 #include "win32.h"
+#include "setting.h"   /* the settings the run was given: CTIL_N(setting)("FS_ROOT") */
 #include "../dirent_cache.h"
 #ifdef CTIL_HAVE_SDL3
 #include "sdl3.h"
@@ -554,26 +555,29 @@ static BOOL win32_remove_directory(const char *p)
 	return ok;
 }
 
+/* the file the setting SETTING names (PATH), opened: one that does not open is said, with the option that gave it,
+ * the path, why, and what the run does WITHOUT it */
 static FILE *setting_file(const char *setting, const char *path, const char *mode, const char *without)
 {
 	FILE *f = win32_fopen(path, mode);
 	if (!f)
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "%s=%s: cannot open it (%s): %s\n", setting, path,
+		fprintf(stderr, CTIL_NAME ": %s %s: cannot open it (%s): %s\n", CTIL_N(setting_said)(setting), path,
 			strerror(errno), without);
 	return f;
 }
 
-/* V, the value of the setting VAR (KIT_<SETTING>), when it is the one word WORD it takes: 1. Another word is said
- * once, with what the run does WITH it as it is */
-static int setting_word(const char *var, const char *v, const char *word, int *said, const char *with)
+/* V, the value of the setting NAME, when it is the one word WORD it takes: 1. Another word is said once, with what
+ * the run does WITH it as it is */
+static int setting_word(const char *name, const char *v, const char *word, int *said, const char *with)
 {
-	if (!v || !*v)
+	if (!v)
 		return 0;
 	if (!strcmp(v, word))
 		return 1;
 	if (!*said) {
 		*said = 1;
-		fprintf(stderr, CTIL_NAME ": %s=%s: the one value it takes is %s: %s\n", var, v, word, with);
+		fprintf(stderr, CTIL_NAME ": %s %s: the one value it takes is %s: %s\n", CTIL_N(setting_said)(name), v,
+			word, with);
 	}
 	return 0;
 }
@@ -2105,7 +2109,7 @@ static int fs_error(int e)
 static const char *fs_root(void)
 {
 	static int made;
-	const char *root = getenv(CTIL_ENV("FS_ROOT"));
+	const char *root = CTIL_N(setting)("FS_ROOT");
 	char p[4096];
 	if (!root || !*root)
 		root = CTIL_NAME "-fs";
@@ -2132,11 +2136,11 @@ static void fs_flash_said(const char *flash, const char *dir)
 	said = 1;
 	dump = !win32_stat(dir, &st) && ((st.st_mode & _S_IFMT) == _S_IFDIR);
 	if (flash && *flash)
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "FLASH=%s (--flash): %s\n", flash,
+		fprintf(stderr, CTIL_NAME ": --flash %s: %s\n", flash,
 			dump ? "/dev_flash is this firmware dump, read-only"
 			     : "not a directory, so /dev_flash has no firmware dump: only the HLE's own files of it open");
 	else
-		fprintf(stderr, CTIL_NAME ": /dev_flash: " CTIL_ENV_PREFIX "FLASH (--flash) is not set, so its default "
+		fprintf(stderr, CTIL_NAME ": /dev_flash: --flash is not given, so its default "
 			"FS-ROOT/dev_flash, %s, is in effect: %s\n",
 			dir,
 			dump ? "a firmware dump, read-only"
@@ -2145,14 +2149,14 @@ static void fs_flash_said(const char *flash, const char *dir)
 
 static char *fs_host_path(const char *g, char *buf, size_t size)
 {
-	const char *bdvd = getenv(CTIL_ENV("BDVD")), *home = getenv(CTIL_ENV("APP_HOME"));
+	const char *bdvd = CTIL_N(setting)("BDVD"), *home = CTIL_N(setting)("APP_HOME");
 	int n;
 	if (bdvd && *bdvd && !strncmp(g, "/dev_bdvd", 9) && (g[9] == 0 || g[9] == '/'))
 		n = snprintf(buf, size, "%s%s", bdvd, g + 9);
 	else if (home && *home && !strncmp(g, "/app_home", 9) && (g[9] == 0 || g[9] == '/'))
 		n = snprintf(buf, size, "%s%s", home, g + 9);
 	else if (!strncmp(g, "/dev_flash", 10) && (g[10] == 0 || g[10] == '/')) {
-		const char *flash = getenv(CTIL_ENV("FLASH"));
+		const char *flash = CTIL_N(setting)("FLASH");
 		char dir[4096];
 		int d = flash && *flash ? snprintf(dir, sizeof dir, "%s", flash)
 					: snprintf(dir, sizeof dir, "%s/dev_flash", fs_root());
@@ -2754,7 +2758,7 @@ static int read_key_file(const char *path, char *hex)
 
 int32_t CTIL_N(host_disc_key)(uint32_t ea)
 {
-	const char *k = getenv(CTIL_ENV("DISC_KEY")), *dir = getenv(CTIL_ENV("KEYS_DIR"));
+	const char *k = CTIL_N(setting)("DISC_KEY"), *dir = CTIL_N(setting)("KEYS_DIR");
 	char hex[33], path[8192], image[4096], *base, *bslash, *dot;
 	int n;
 	if (k && *k)
@@ -2784,7 +2788,7 @@ int32_t CTIL_N(host_disc_key)(uint32_t ea)
 
 int32_t CTIL_N(host_npdrm_license)(uint32_t cid, uint32_t ea)
 {
-	const char *dir = getenv(CTIL_ENV("RAP_DIR"));
+	const char *dir = CTIL_N(setting)("RAP_DIR");
 	char id[49], path[4096];
 	if (dir && guest_string(cid, 48, id, sizeof id)) {
 		FILE *f;
@@ -2800,7 +2804,7 @@ int32_t CTIL_N(host_npdrm_license)(uint32_t cid, uint32_t ea)
 			}
 		}
 	}
-	return put_hex_key(getenv(CTIL_ENV("KLICENSEE")), ea) == 0 ? 2 : -1;
+	return put_hex_key(CTIL_N(setting)("KLICENSEE"), ea) == 0 ? 2 : -1;
 }
 
 static int win32_abs_path(const char *p)
@@ -2876,12 +2880,12 @@ int32_t CTIL_N(host_ctr_keys_path)(uint32_t ea, uint32_t max)
 				  snprintf(path, sizeof path, "%s\\.3ds\\aes_keys.txt", home), ea, max);
 }
 
-/* the text the 3DS's software keyboard answers in the player's place, $KIT_SWKBD_TEXT (--swkbd-text):
+/* the text the 3DS's software keyboard answers in the player's place, --swkbd-text:
  * its bytes (UTF-8, as given) at EA, MAX at most -> how many it has, more than MAX when it is
  * longer, or -1 when it is not set (src/sys/ctr/service/applets.lisp) */
 int32_t CTIL_N(host_swkbd_text)(uint32_t ea, uint32_t max)
 {
-	const char *t = getenv(CTIL_ENV("SWKBD_TEXT"));
+	const char *t = CTIL_N(setting)("SWKBD_TEXT");
 	size_t n;
 	if (!t)
 		return -1;
@@ -2909,7 +2913,7 @@ uint32_t CTIL_N(host_tty_write)(uint32_t ch, uint32_t ea, uint32_t len)
 	uint32_t i;
 	(void)ch;
 	if (!opened) {
-		const char *path = getenv(CTIL_ENV("TTY_OUT"));
+		const char *path = CTIL_N(setting)("TTY_OUT");
 		opened = 1;
 		tty = path && *path ? setting_file("TTY_OUT", path, "ab", "the guest's TTY goes to stdout") : NULL;
 	}
@@ -2926,15 +2930,15 @@ void CTIL_N(host_process_exit)(int32_t status)
 	fflush(stdout);
 }
 
-/* ---- the PS1 GPU's words (KIT_PS1_GPU_RECORD) and the Game Boy's link port (KIT_GB_SERIAL_OUT), as unix.c ---- */
+/* ---- the PS1 GPU's words (--gpu-record) and the Game Boy's link port (--serial), as unix.c ---- */
 
-/* KIT_PS1_GPU_RECORD=FILE: every GPU port word as a Lisp form (w PORT WORD) */
+/* --gpu-record FILE: every GPU port word as a Lisp form (w PORT WORD) */
 void CTIL_N(host_ps1_gpu_record)(uint32_t port, uint32_t w)
 {
 	static FILE *out;
 	static int state; /* 0 not yet opened, 1 open, 2 off */
 	if (state == 0) {
-		const char *path = getenv(CTIL_ENV("PS1_GPU_RECORD"));
+		const char *path = CTIL_N(setting)("PS1_GPU_RECORD");
 		out = path && *path ? setting_file("PS1_GPU_RECORD", path, "w", "the GPU's words are not recorded") : NULL;
 		state = out ? 1 : 2;
 	}
@@ -2945,13 +2949,13 @@ void CTIL_N(host_ps1_gpu_record)(uint32_t port, uint32_t w)
 	}
 }
 
-/* KIT_GB_SERIAL_OUT=FILE (the Game Boy's --serial): each byte its link port sends */
+/* --serial FILE (the Game Boy's): each byte its link port sends */
 void CTIL_N(host_gb_serial_out)(uint32_t b)
 {
 	static FILE *out;
 	static int state; /* 0 not yet opened, 1 open, 2 off */
 	if (state == 0) {
-		const char *path = getenv(CTIL_ENV("GB_SERIAL_OUT"));
+		const char *path = CTIL_N(setting)("GB_SERIAL_OUT");
 		out = path && *path ? setting_file("GB_SERIAL_OUT", path, "wb", "the link port's bytes are not written") : NULL;
 		state = out ? 1 : 2;
 	}
@@ -2961,7 +2965,7 @@ void CTIL_N(host_gb_serial_out)(uint32_t b)
 	}
 }
 
-/* ---- the N64's RDP lists recorded (src/sys/n64: KIT_N64_RDP_RECORD, KIT_N64_RDP_FRAMES), as unix.c records them ---- */
+/* ---- the N64's RDP lists recorded (src/sys/n64: --rdp-record, --rdp-frames), as unix.c records them ---- */
 
 static FILE *rdp_record;
 static int rdp_record_state; /* 0 not yet opened, 1 open, 2 off */
@@ -2969,15 +2973,15 @@ static uint32_t rdp_record_from, rdp_record_to;
 
 static void rdp_record_open(void)
 {
-	const char *path = getenv(CTIL_ENV("N64_RDP_RECORD"));
-	const char *frames = getenv(CTIL_ENV("N64_RDP_FRAMES"));
+	const char *path = CTIL_N(setting)("N64_RDP_RECORD");
+	const char *frames = CTIL_N(setting)("N64_RDP_FRAMES");
 	unsigned long from = 0, to = 0;
 	if (frames && *frames) {
 		int n = sscanf(frames, "%lu-%lu", &from, &to);
 		if (n < 1) {
 			from = to = 0;
-			fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "N64_RDP_FRAMES=%s is not A-B or A (frame numbers): the "
-				"frames recorded are 0-0\n", frames);
+			fprintf(stderr, CTIL_NAME ": %s %s is not A-B or A (frame numbers): the frames recorded are 0-0\n",
+				CTIL_N(setting_said)("N64_RDP_FRAMES"), frames);
 		} else if (n < 2)
 			to = from;
 	}
@@ -3012,7 +3016,7 @@ static unsigned dump_words, dump_count[4];
 
 int32_t CTIL_N(host_rsx_dump_open)(uint32_t kind, uint64_t id)
 {
-	const char *dir = getenv(CTIL_ENV("RSX_DUMP"));
+	const char *dir = CTIL_N(setting)("RSX_DUMP");
 	char path[4096];
 	if (!dir || !*dir)
 		return -1;
@@ -3129,8 +3133,8 @@ static int audio_opened;
 static void audio_open(void)
 {
 	static int said;
-	const char *path = getenv(CTIL_ENV("AUDIO_OUT"));
-	int none = setting_word(CTIL_ENV("AUDIO"), getenv(CTIL_ENV("AUDIO")), "none", &said, "the audio plays");
+	const char *path = CTIL_N(setting)("AUDIO_OUT");
+	int none = setting_word("AUDIO", CTIL_N(setting)("AUDIO"), "none", &said, "the audio plays");
 	audio_opened = 1;
 	if (path && *path) {
 		audio_out = setting_file("AUDIO_OUT", path, "wb", "the audio is neither written nor played");
@@ -3145,8 +3149,8 @@ static void audio_open(void)
 #elif defined(CTIL_HAVE_SDL3)
 	if (!none) {
 		static int said_queue;
-		int adaptive = setting_word(CTIL_ENV("AUDIO_QUEUE"), getenv(CTIL_ENV("AUDIO_QUEUE")), "adaptive",
-					    &said_queue, "the queue stays as deep as it filled while the device opened");
+		int adaptive = setting_word("AUDIO_QUEUE", CTIL_N(setting)("AUDIO_QUEUE"), "adaptive", &said_queue,
+					    "the queue stays as deep as it filled while the device opened");
 		audio_sdl = CTIL_N(sdl3_audio_open)(adaptive) == 0;
 	}
 #else
@@ -3215,7 +3219,7 @@ void CTIL_N(host_audio_period)(uint64_t counter)
 }
 
 #ifndef CTIL_AUDIO_ASIO
-/* the audio state's output (src/lib/audout.lisp): a ring at 48 kHz written to KIT_AUDIO_OUT a period at a time (a
+/* the audio state's output (src/lib/audout.lisp): a ring at 48 kHz written to --audio-out's file a period at a time (a
  * copy through host_mem_read8: the resolute has no pointer into guest memory); no device */
 uint32_t CTIL_N(host_audio_info)(uint32_t what)
 {
@@ -3263,14 +3267,14 @@ uint64_t CTIL_N(host_audio_wait)(uint64_t frames) { (void)frames; return audio_p
 /* The audio state's output on an ASIO driver (asio.c; docs/audio.md, "Hosts"): the ring is the driver's double
  * buffers, kept by the host (the switch audio-store): the mixer stores each frame into them (HOST-AUDIO-STORE, win32.h)
  * in the driver's format, and the driver's buffer switches pace the machine (6). The mixer's ring is one period, the
- * buffer size; the driver is KIT_ASIO_DRIVER (default: the first registered), at KIT_AUDIO_RATE when it takes it
- * (else its own), with buffers of KIT_AUDIO_PERIOD frames (else its preferred). */
+ * buffer size; the driver is --asio-driver's (default: the first registered), at --audio-rate when it takes it
+ * (else its own), with buffers of --audio-period frames (else its preferred). */
 struct asio_ring CTIL_N(asio_ring);
 static struct asio_out aout_asio;
 static int aout_asio_state;     /* 0 not opened, 1 open, 2 no output */
 static uint64_t aout_asio_shift;        /* the mixer's count of frames less the host's (a state load moves it) */
 
-/* V, the value of the setting SETTING (KIT_<NAME>): a number of LO to HI, else 0 (the driver's own) */
+/* V, the value of the setting SETTING: a number of LO to HI, else 0 (the driver's own) */
 static unsigned aout_asio_number(const char *setting, const char *v, unsigned lo, unsigned hi)
 {
 	char *end;
@@ -3279,8 +3283,8 @@ static unsigned aout_asio_number(const char *setting, const char *v, unsigned lo
 		return 0;
 	n = strtoul(v, &end, 10);
 	if (*end || n < lo || n > hi) {
-		fprintf(stderr, CTIL_NAME ": %s=%s: a number of %u to %u is wanted: the driver's own is taken\n", setting, v,
-			lo, hi);
+		fprintf(stderr, CTIL_NAME ": %s %s: a number of %u to %u is wanted: the driver's own is taken\n",
+			CTIL_N(setting_said)(setting), v, lo, hi);
 		return 0;
 	}
 	return (unsigned)n;
@@ -3304,27 +3308,28 @@ static void aout_asio_say(void)
 static void aout_asio_open(void)
 {
 	static int said;
-	const char *name = getenv(CTIL_ENV("ASIO_DRIVER")), *out = getenv(CTIL_ENV("AUDIO_OUT"));
+	const char *name = CTIL_N(setting)("ASIO_DRIVER"), *out = CTIL_N(setting)("AUDIO_OUT");
 	char line[512];
-	const char *host = getenv(CTIL_ENV("AUDIO"));
+	const char *host = CTIL_N(setting)("AUDIO");
 	if (aout_asio_state)
 		return;
 	aout_asio_state = 2;
-	/* KIT_AUDIO: none, or the build's host by its name */
+	/* --audio: none, or the build's host by its name */
 	if (host && !strcmp(host, "none"))
 		return;
 	if (host && *host && strcmp(host, "asio") && !said) {
 		said = 1;
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO=%s: this build's audio host is asio "
-			"(XSPE_AUDIO_HOST): none or asio is wanted: the default is taken\n", host);
+		fprintf(stderr, CTIL_NAME ": %s %s: this build's audio host is asio "
+			"(XSPE_AUDIO_HOST): none or asio is wanted: the default is taken\n", CTIL_N(setting_said)("AUDIO"),
+			host);
 	}
 	if (out && *out)
-		fprintf(stderr, CTIL_NAME ": " CTIL_ENV_PREFIX "AUDIO_OUT: the ASIO host plays the audio state's ring and "
-			"writes no file\n");
+		fprintf(stderr, CTIL_NAME ": %s: the ASIO host plays the audio state's ring and "
+			"writes no file\n", CTIL_N(setting_said)("AUDIO_OUT"));
 	aout_asio.ring = &CTIL_N(asio_ring);
 	if (asio_open(&aout_asio, name,
-		      aout_asio_number(CTIL_ENV("AUDIO_RATE"), getenv(CTIL_ENV("AUDIO_RATE")), 8000, 384000),
-		      aout_asio_number(CTIL_ENV("AUDIO_PERIOD"), getenv(CTIL_ENV("AUDIO_PERIOD")), 16, 8192)) != 0) {
+		      aout_asio_number("AUDIO_RATE", CTIL_N(setting)("AUDIO_RATE"), 8000, 384000),
+		      aout_asio_number("AUDIO_PERIOD", CTIL_N(setting)("AUDIO_PERIOD"), 16, 8192)) != 0) {
 		fprintf(stderr, CTIL_NAME ": audio: ASIO: %s: no audio\n", aout_asio.why);
 		return;
 	}
@@ -3441,7 +3446,7 @@ static void mem_reset_zero(void)
 
 static const char *state_path(void)
 {
-	const char *p = getenv(CTIL_ENV("LOAD_STATE"));
+	const char *p = CTIL_N(setting)("LOAD_STATE");
 	return control_path[0] ? control_path : p && *p ? p : NULL;
 }
 
@@ -4374,15 +4379,10 @@ int32_t CTIL_N(host_arg_file_read)(uint32_t i, uint8_t *buf, uint32_t max)
 /* the settings the run was given (setting.h): host_setting_given and host_setting_byte read them */
 #include "../common/setstore.h"
 
-/* the setting NAME becomes VALUE. The environment keeps a copy, <PREFIX>_NAME, while resolutes still read their
- * settings there (getenv(CTIL_ENV(...)), the reads tools/ci/getenv-left.txt counts): it goes with the last of them */
-static int32_t setting_keep(const char *name, const char *value)
+/* the setting NAME becomes VALUE, OPTION's (NULL: the run's): the store alone, which every resolute on Windows reads */
+static int32_t setting_keep(const char *name, const char *option, const char *value)
 {
-	char var[256];
-	if (CTIL_N(setting_put)(name, value) != 0)
-		return -1;
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	return _putenv_s(var, value) == 0 ? 0 : -1;
+	return CTIL_N(setting_put)(name, option, value) != 0 ? -1 : 0;
 }
 
 /* the setting NAME becomes command-line argument I, the value of the option before it */
@@ -4390,7 +4390,7 @@ int32_t CTIL_N(host_arg_setting)(const char *name, uint32_t i)
 {
 	if ((int64_t)i + 1 >= CTIL_N(argc))
 		return -1;
-	return setting_keep(name, CTIL_N(argv)[i + 1]);
+	return setting_keep(name, CTIL_N(argv)[i], CTIL_N(argv)[i + 1]);
 }
 
 static char fresh_dir[1024];
@@ -4456,7 +4456,7 @@ int32_t CTIL_N(host_setting_fresh_dir)(const char *name)
 			 (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount(), k);
 		if (win32_create_directory(fresh_dir, NULL)) {
 			atexit(fresh_remove);
-			return setting_keep(name, fresh_dir);
+			return setting_keep(name, NULL, fresh_dir);
 		}
 	}
 	fresh_dir[0] = 0;
@@ -4468,7 +4468,7 @@ int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
 	char val[4096];
 	if (!guest_string(ea, len, val, sizeof val))
 		return -1;
-	return setting_keep(name, val);
+	return setting_keep(name, NULL, val);
 }
 
 void CTIL_N(host_exit_status)(int32_t status)
@@ -4552,7 +4552,7 @@ static uint32_t par_size(void)
 	long w = 0;
 	if (size)
 		return size;
-	e = getenv(CTIL_ENV("PAR_WORKERS"));
+	e = CTIL_N(setting)("PAR_WORKERS");
 	if (e && *e)
 		w = strtol(e, NULL, 10);
 	if (w <= 0) {

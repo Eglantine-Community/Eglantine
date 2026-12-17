@@ -30,9 +30,10 @@ def main():
     inc = ["-I" + rt + "/common", "-I" + rt + "/unix"]
     uc, wc = out + "/asiokit_unix.c", out + "/asiokit_win32.c"
     run([ctil, "--emit", uc, "--prefix", "kit"] + lisp)
-    # the win32 kit's build keeps the ring in the host (the switch audio-store, as XSPE_AUDIO_HOST=asio's): the build
-    # model, tests/lib/audstore.lisp, after the core's files, as the eval tests load one
-    store = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "audstore.lisp")
+    # the win32 kit's build keeps the ring in the host and is on the ASIO host (the switches audio-store and
+    # audio-asio, as XSPE_AUDIO_HOST=asio's): the build model, asiomod.lisp, after the core's files, as the eval tests
+    # load one; its entry then takes --asio-driver and --audio-period (src/core/setting.lisp)
+    store = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asiomod.lisp")
     core = [f for f in lisp if "/src/core/" in f]
     rest = [f for f in lisp if f not in core]
     run([ctil, "--emit", wc, "-R", "win32", "--prefix", "kit"] + core + [store] + rest)
@@ -49,8 +50,8 @@ def main():
             os.remove(f)
     print("unix: " + run([out + "/asiokit_unix", "--audio-out", uraw]).strip())
     env = dict(os.environ, WINEPREFIX=prefix, WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=", DISPLAY="",
-               KIT_ASIO_DRIVER="xspe stub Int24LSB", KIT_AUDIO_PERIOD="512", ASIOSTUB_OUT="Z:" + wraw)
-    said = run([wine, out + "/asiokit.exe"], env)
+               ASIOSTUB_OUT="Z:" + wraw)
+    said = run([wine, out + "/asiokit.exe", "--asio-driver", "xspe stub Int24LSB", "--audio-period", "512"], env)
     print("\n".join("asio: " + l for l in said.splitlines() if l.startswith(("kit:", "frames"))))
     committed = int(said.split("frames committed: ")[1].split(",")[0])
     u = open(uraw, "rb").read()

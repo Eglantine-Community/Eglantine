@@ -27,7 +27,7 @@ foreach(variant dynamic baked_floor win_gdi)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "dx12present (${variant}) build failed: ${err}")
     endif()
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_DX12_DEBUG=1 ${exe}
+    execute_process(COMMAND ${exe} --dx12-debug 1
         OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
     message("${out}${err}")
     if(NOT rc EQUAL 0)

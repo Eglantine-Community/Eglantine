@@ -37,9 +37,7 @@ endif()
 
 set(ppm_path ${OUT}/frame.ppm)
 file(REMOVE ${ppm_path})
-execute_process(COMMAND ${CMAKE_COMMAND} -E env
-        ${prefix_env}_DX12_DEBUG=1
-        ${OUT}/resolute_test.exe ${ppm_path}
+execute_process(COMMAND ${OUT}/resolute_test.exe --dx12-debug 1 ${ppm_path}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("${out}${err}")
 if(NOT rc EQUAL 0 OR NOT out MATCHES "dx12_resolute ok")

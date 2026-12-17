@@ -1,9 +1,4 @@
 # The environment reads left to remove (tools/ci/check-getenv.py): PATH COUNT a line.
 # A count may only fall. Remove the reads, then run tools/ci/check-getenv.py --update.
-tests/audio/asiostub.c 7
-tools/ctil/resolute/dx12/dx12.c 5
-tools/ctil/resolute/dx12/present.c 2
 tools/ctil/resolute/metal/metal.m 9
 tools/ctil/resolute/metal/present.m 1
-tools/ctil/resolute/win32/framewait.h 3
-tools/ctil/resolute/win32/win32.c 25
