@@ -38,13 +38,14 @@ else()
         set(ctil_host_${name} ${ctil_host_dir}/ctil/${name}${ctil_host_suffix})
         list(APPEND ctil_host_byproducts ${ctil_host_${name}})
     endforeach()
-    # the target's flags stay out: CFLAGS and LDFLAGS of the environment are the cross compiler's, so the
-    # building machine's are CFLAGS_FOR_BUILD and LDFLAGS_FOR_BUILD
+    # the target's flags stay out (they are the cross compiler's): the building machine's are options
+    set(XSPE_BUILD_CFLAGS "" CACHE STRING "cross builds: C flags for the building machine's ctil")
+    set(XSPE_BUILD_LDFLAGS "" CACHE STRING "cross builds: link flags for the building machine's ctil")
     string(REPLACE ";" "|" ctil_host_cc "${xspe_build_cc}")
     set(ctil_host_args
         -DCMAKE_C_COMPILER=${ctil_host_cc}
-        "-DCMAKE_C_FLAGS=$ENV{CFLAGS_FOR_BUILD}"
-        "-DCMAKE_EXE_LINKER_FLAGS=$ENV{LDFLAGS_FOR_BUILD}"
+        "-DCMAKE_C_FLAGS=${XSPE_BUILD_CFLAGS}"
+        "-DCMAKE_EXE_LINKER_FLAGS=${XSPE_BUILD_LDFLAGS}"
         -DXSPE_HOST_COST_CPU=${XSPE_HOST_COST_CPU})
     if(CMAKE_BUILD_TYPE)
         list(APPEND ctil_host_args -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})

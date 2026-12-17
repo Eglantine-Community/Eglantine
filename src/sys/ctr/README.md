@@ -140,6 +140,8 @@ Modes: `hle`, `lle` (the first is the default; `-DXSPE_MODE`).
 | `--keys FILE` | `~/.3ds/aes_keys.txt` | aes_keys.txt (Azahar's format, from your own console), read in place for an encrypted `IMAGE` |
 | `--update FILE` | the update a cartridge image holds, if any | an update's CIA, NCSD or NCCH, laid over the game's |
 | `--dlc FILE` | none | a DLC's CIA, the game's add-on content |
+| `--boot9 FILE` | none | the ARM9 boot ROM (64 KiB), LLE mode only |
+| `--boot11 FILE` | none | the ARM11 boot ROM (64 KiB), LLE mode only |
 | `--swkbd-text TEXT` | none: the game's own text, else the user name | the text the software keyboard answers in the player's place, UTF-8 |
 | `--state-hash` | off | at the end: a hash of the CPU's registers and of the code and heap |
 

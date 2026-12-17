@@ -372,8 +372,8 @@ its three stages, as above.
   runs ctil. That compiler (`cmake/buildcc.cmake`) is the first of
   `-DXSPE_BUILD_CC`, `CC_FOR_BUILD`, `HOSTCC` (the variables
   `tools/dist/dist.sh` and `tools/gui/Makefile` take), and `cc`, `gcc` or
-  `clang` on the PATH. Its flags are `CFLAGS_FOR_BUILD` and
-  `LDFLAGS_FOR_BUILD`: the environment's `CFLAGS` and `LDFLAGS` are the
+  `clang` on the PATH. Its flags are `-DXSPE_BUILD_CFLAGS` and
+  `-DXSPE_BUILD_LDFLAGS`: the environment's `CFLAGS` and `LDFLAGS` are the
   target's. Configure says which compiler it found
   (`-- Cross build: ...`). `cmake/hostcpu.cmake`'s probe of the building
   CPU is made by it too.
