@@ -31,7 +31,7 @@ What differs between the machines is a constant of its profile, never a run-time
 | `package.lisp` | `OS.XBOX` |
 | `layout.lisp` | the memory map in the core's flat 4 GiB (images, stacks, TEBs, the HLE's objects, the XMem heap, store and range) |
 | `boot.lisp` | the main thread (TEB, GS, TLS slots), TLS callbacks, DllMain, the entry; the thunks (exit, HLE, unknown) |
-| `gen/exports.lisp` | every console DLL export with its prototype, imported from Blackwall by `tools/xgdkgen` ([BLACKWALL]) |
+| `gen/exports.lisp` | every console DLL export with its prototype, imported by hand from Blackwall 04b83c3 by `tools/xgdkgen` ([BLACKWALL2]); it lists what each shim exports, with a few extra names of Blackwall's own |
 | `hle/` | the console DLLs' functions (`hle/hle.lisp`: `defxhle`, `defxhle-todo`, `defxdll`, `define-xbox-dispatch`) |
 
 The PE32+ loader is the shared area's (`src/sys/x64/pe.lisp`). The machine's profile is

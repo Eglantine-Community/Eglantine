@@ -26,7 +26,7 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `layout.lisp` | the memory map in the core's flat 4 GiB (images, stacks, TEBs, the HLE's objects, the XMem heap, store and range) |
 | `../x64/pe.lisp` (shared with win32) | the PE32+ loader ([PECOFF]): map, rebase, imports by name and ordinal, delay-load imports, API-set names, the DLLs a title ships, TLS, `.pdata` kept |
 | `boot.lisp` | the main thread (TEB, GS, TLS slots), TLS callbacks, DllMain, the entry; the thunks (exit, HLE, unknown) |
-| `gen/exports.lisp` | every console DLL export with its prototype, imported one time from Blackwall 776d652 by `tools/xgdkgen` ([BLACKWALL]) |
+| `gen/exports.lisp` | every console DLL export with its prototype, imported by hand from Blackwall 04b83c3 by `tools/xgdkgen` ([BLACKWALL2]) |
 | `hle/hle.lisp` (in `src/os/xbox`) | `defxhle`, `defxhle-todo`, `defxdll`, the dispatch (`define-xbox-dispatch`) |
 | `hle/xmem.lisp` | XMemAlloc/Free, the default allocator (a heap over src/lib/arena.lisp), the allocation hooks; XMemVirtualAlloc/Free/Query; the physical pages (allocate, map, map scatter, unmap, free: aliases of a store, `host-fmem-alias`); the working set statistics, XMemTransferMemory, XMemGetPageSize |
 | `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable |
@@ -47,9 +47,9 @@ stub: its first call says `hle: TODO dll!name`, and it returns 0 (S_OK).
 
 ## Coverage
 
-646 exports in 23 DLLs (563 with a prototype). Bodies: xgameruntime.dll 77 of its 193 (XGameRuntime
+678 exports in 25 DLLs (580 with a prototype). Bodies: xgameruntime.dll 77 of its 193 (XGameRuntime
 4, XMem 18, XTaskQueue 15, XAsync 8, XSystem 9, XUser 18, XThread 3, XPackageGetUserLocale,
-XGameGetXboxTitleId), xmem.dll all 14; the other 21 DLLs' 439 exports are stubs. The Win32
+XGameGetXboxTitleId), xmem.dll all 14; the other 23 DLLs' 587 exports are stubs. The Win32
 exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 
 ## Approximate, and not done yet

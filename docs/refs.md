@@ -60,7 +60,7 @@
   * [ACPI tables and AML (src/lib/acpi, tools/acpi)](#acpi-tables-and-aml-srclibacpi-toolsacpi)
   * [Microsoft Xbox (src/sys/xbox, src/lib/xdvdfs.lisp)](#microsoft-xbox-srcsysxbox-srclibxdvdfslisp)
   * [Xbox 360 (src/sys/x360, src/isa/ppc/model/xenon.lisp)](#xbox-360-srcsysx360-srcisappcmodelxenonlisp)
-  * [Microsoft Xbox Series X|S (src/sys/xsx, tools/xgdkgen)](#microsoft-xbox-series-xs-srcsysxsx-toolsxgdkgen)
+  * [Microsoft Xbox Series X|S (src/os/xbox, src/sys/xsx, tools/xgdkgen)](#microsoft-xbox-series-xs-srcosxbox-srcsysxsx-toolsxgdkgen)
   * [Sega Mega Drive / Genesis (src/sys/md)](#sega-mega-drive--genesis-srcsysmd)
   * [The flattened devicetree (src/lib/fdt, tools/fdt)](#the-flattened-devicetree-srclibfdt-toolsfdt)
   * [Vintage PC sound (src/core/audio/audfm.lisp, src/dev/bus/isa, src/dev/audio/opl, src/dev/audio/sb16, src/dev/audio/gus)](#vintage-pc-sound-srccoreaudioaudfmlisp-srcdevbusisa-srcdevaudioopl-srcdevaudiosb16-srcdevaudiogus)
@@ -4660,7 +4660,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   `VdSetDisplayMode` 456, `VdSwap` 461; `XamInputGetState` 401, `XamLoaderTerminateTitle` 651)
   and XEX2 import library descriptor encoding (`src/sys/x360/krnl.lisp`, `src/sys/x360/loader.lisp`).
 
-### Microsoft Xbox Series X|S (src/sys/xsx, tools/xgdkgen)
+### Microsoft Xbox Series X|S (src/os/xbox, src/sys/xsx, tools/xgdkgen)
 
 - **[MSAPISET]** Microsoft. *Windows API sets* and *API set loader operation*, Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/apiindex/windows-apisets, read 2026-12-10; a web
@@ -4694,11 +4694,25 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   copied or translated. The console's DLLs and their exports (the shims' CMake targets and OUTPUT_NAME,
   the `.def` files of src/shims, the `BLACKWALL_*_API` declarations of include/blackwall/*/*_abi.h,
   the kernel32 and ucrtbase names of src/runtime/hle_api.cpp), read by tools/xgdkgen into
-  src/sys/xsx/gen/exports.lisp (imported one time from this commit: Blackwall is not pinned, so no build
-  step or test reads its tree; a person runs the import again by hand); the API-set names and their host DLLs (src/loader/api_set.cpp); the
+  src/os/xbox/gen/exports.lisp (imported one time from this commit, and again from [BLACKWALL2]: Blackwall is
+  not pinned, so no build step or test reads its tree; a person runs the import again by hand); the API-set names and their host DLLs (src/loader/api_set.cpp); the
   HRESULT values and the XGameRuntime, XTaskQueue, XAsync and XMem structures, constants and
   results (xgameruntime_abi.h); the memory model (docs/XMEM_MAPPING.md: 4 KiB, 64 KiB, 2 MiB and
-  4 MiB pages, 64 KiB physical frames, aliasing) (src/sys/xsx/hle).
+  4 MiB pages, 64 KiB physical frames, aliasing) (src/os/xbox/hle).
+- **[BLACKWALL2]** Blackwall (blackwall-core), the same project as [BLACKWALL], commit `04b83c3` (2026-12-17),
+  GPL-3.0-or-later (`LICENSE`), 224 commits after `776d652`. Read for FACTS AND DOCUMENTED SIGNATURES only: no
+  code is copied or translated. The console DLLs and their exports, by the same files as [BLACKWALL], read by
+  tools/xgdkgen into src/os/xbox/gen/exports.lisp (imported a second time, by hand): 678 exports in 25 DLLs. What
+  changed since `776d652`: Bink2Scarlett.dll 6 more (the audio track calls), GameInput.dll 5 more (HID
+  haptics and the mouse state), d3d12_xs.dll 6 more, kernel32.dll 13 more and kernelbase.dll and vcruntime140.dll
+  (one each) among the Windows functions its runner overrides. The d3d12_xs.dll and the other shims' exports
+  include a few of Blackwall's own (`Blackwall*`, `D3D12XboxPresentVulkanFrame`, `D3D12XboxGetBarrierStats`, ...):
+  the table lists what a shim exports, not what the console exports, and no title imports those. `av_trace_probe`
+  is a probe DLL of Blackwall's own tests (a dependency of `test_av_trace_ring`), no console DLL: left out.
+  Blackwall's `docs/PROVENANCE.md` changed on 2026-12-16 (commits `1505b61`, `c00e6cb`, `67375c3`): at `776d652` it
+  named the base (`0be0dcd`, from Freminet/ScarlettX under a permission the repository does not hold); at
+  `04b83c3` it says the tree was written for Blackwall and names no third-party source. The history still holds
+  `0be0dcd`. The facts of [BLACKWALL] were read at `776d652`; its text applies to them (src/os/xbox/hle).
 - **[MSTIMEAPI]** Microsoft. *timeGetTime function (timeapi.h)*, Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime, read 2026-12-10; a
   web page: no revision is pinned). Its requirements name Winmm.dll: the host DLL src/sys/xsx/pe.lisp
@@ -4708,7 +4722,7 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   a web page: no revision is pinned). MEM_COMMIT 1000h, MEM_RESERVE 2000h, MEM_DECOMMIT 4000h,
   MEM_RELEASE 8000h, MEM_FREE 10000h, MEM_PRIVATE 20000h, PAGE_NOACCESS 1, PAGE_READWRITE 4; a
   reservation's address rounded down to the 64 KiB allocation granularity; the x64 structure's
-  48 bytes (src/sys/xsx/hle/xmem.lisp). *(unverified: from memory, not read again for this entry.)*
+  48 bytes (src/os/xbox/hle/xmem.lisp). *(unverified: from memory, not read again for this entry.)*
 
 ### Sega Mega Drive / Genesis (src/sys/md)
 

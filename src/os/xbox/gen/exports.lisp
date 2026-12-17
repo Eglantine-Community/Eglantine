@@ -2,9 +2,9 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Facts only (DLL names, export names, ordinals, prototypes as formal types), no code: Blackwall
-;;;; commit 776d652, GPL-3.0-or-later, read for facts and documented signatures ([BLACKWALL] in docs/refs.md):
+;;;; commit 04b83c3, GPL-3.0-or-later, read for facts and documented signatures ([BLACKWALL2] in docs/refs.md):
 ;;;; its shims' CMake targets, src/shims/*.def, include/blackwall/*/*_abi.h, src/runtime/hle_api.cpp.
-;;;; 646 exports in 23 DLLs, 563 with a prototype. Each entry: (NAME ORDINAL-or-nil [:ret T :args
+;;;; 678 exports in 25 DLLs, 580 with a prototype. Each entry: (NAME ORDINAL-or-nil [:ret T :args
 ;;;; ((VAR T) ...) [:variadic 1]]), in the hook grammar of src/core/hook.lisp; an entry with no plist has
 ;;;; no prototype the scan could read. Imported one time; made again only by hand (tools/xgdkgen).
 
@@ -63,11 +63,15 @@
   ("BinkDoFrameAsyncMulti" nil :ret :i32 :args ((bnk :addr) (frames :addr) (num-frames :u32)))
   ("BinkDoFrameAsyncWait" nil :ret :i32 :args ((bnk :addr) (max-wait-micros :i32)))
   ("BinkFreeGlobals" nil :ret :void :args ())
+  ("BinkGetAudioTimestampMicros" nil :ret :i64 :args ((bnk :addr) (track :u32)))
+  ("BinkGetAudioTrackCount" nil :ret :u32 :args ((bnk :addr)))
+  ("BinkGetAudioTrackInfo" nil :ret :i32 :args ((bnk :addr) (track :u32) (info :addr)))
   ("BinkGetError" nil :ret :addr :args ())
   ("BinkGetFrameBuffersInfo" nil :ret :void :args ((bnk :addr) (fbset :addr)))
   ("BinkGetFrameDurationMicros" nil :ret :i64 :args ((bnk :addr)))
   ("BinkGetKeyFrame" nil :ret :u32 :args ((bnk :addr) (frame :u32) (flags :i32)))
   ("BinkGetPlatformInfo" nil :ret :i32 :args ((bnk :addr) (info :addr)))
+  ("BinkGetSoundTrack" nil :ret :u32 :args ((bnk :addr)))
   ("BinkGetSummary" nil :ret :void :args ((bnk :addr) (sum :addr)))
   ("BinkGoto" nil :ret :void :args ((bnk :addr) (frame :u32) (flags :i32)))
   ("BinkIsLooping" nil :ret :i32 :args ((bnk :addr)))
@@ -75,12 +79,14 @@
   ("BinkOpen" nil :ret :addr :args ((name :addr) (flags :u32)))
   ("BinkOpenWithOptions" nil :ret :addr :args ((name :addr) (flags :u32) (options :addr)))
   ("BinkPause" nil :ret :i32 :args ((bnk :addr) (pause :i32)))
+  ("BinkReadAudioFrames" nil :ret :u32 :args ((bnk :addr) (track :u32) (dest :addr) (frames :u32)))
   ("BinkRegisterFrameBuffers" nil :ret :i32 :args ((bnk :addr) (fbset :addr)))
   ("BinkRequestStopAsyncThreadsMulti" nil :ret :void :args ((thread-num :u32) (thread-count :u32)))
   ("BinkSetMemory" nil :ret :void :args ((malloc-fn :addr) (free-fn :addr)))
   ("BinkSetOSFileCallbacks" nil :ret :void :args ((open-fn :addr) (read-fn :addr) (close-fn :addr) (seek-fn :addr)))
   ("BinkSetSoundOnOff" nil :ret :void :args ((bnk :addr) (onoff :i32)))
   ("BinkSetSoundSystem" nil :ret :u64 :args ((open-fn :addr) (param :u64)))
+  ("BinkSetSoundTrack" nil :ret :u32 :args ((bnk :addr) (track :u32)))
   ("BinkSetVolume" nil :ret :void :args ((bnk :addr) (track-id :u32) (volume :i32)))
   ("BinkSetWillLoop" nil :ret :i32 :args ((bnk :addr) (will-loop :i32)))
   ("BinkShouldSkip" nil :ret :i32 :args ((bnk :addr)))
@@ -99,6 +105,8 @@
 
 (defxdll "d3d12_xs.dll"
   ("BlackwallGetNativeDevice5" nil :ret :addr :args ((xbox-device :addr)))
+  ("BlackwallGraphicsCompileCount" nil :ret :u64 :args ())
+  ("BlackwallResetGraphicsCompileCount" nil :ret :void :args ())
   ("D3D12ConfigureVirtualMemoryX" nil :ret :i32 :args ((p-config :addr)))
   ("D3D12XboxAcquireShadow" nil :ret :i32 :args ((guest-va :u64) (size :u64) (out-handle :addr)))
   ("D3D12XboxAdvanceFrameBoundary" nil :ret :i32 :args ())
@@ -125,11 +133,13 @@
   ("D3D12XboxExecuteVulkanBufferCopy" nil :ret :i32 :args ((device-handle :u64) (byte-size :u32)))
   ("D3D12XboxFormatTdrDiagnostics" nil :ret :i32 :args ((device-handle :u64) (out-text :addr) (buffer-size :u32)))
   ("D3D12XboxGetActivePipelineLibrary" nil :ret :i32 :args ((device-handle :u64) (out-library :addr)))
+  ("D3D12XboxGetBarrierStats" nil :ret :i32 :args ((out-stats :addr)))
   ("D3D12XboxGetBindlessRootSignatureObject" nil :ret :i32 :args ((device-handle :u64) (root-sig-handle :u64) (out-root-signature :addr)))
   ("D3D12XboxGetCommandBreadcrumbs" nil :ret :i32 :args ((device-handle :u64) (out-breadcrumbs :addr) (capacity :u32) (out-count :addr)))
   ("D3D12XboxGetDescriptorHandleIncrementSize" nil :ret :u32 :args ((device-handle :u64) (heap-type :u32)))
   ("D3D12XboxGetFrameStatisticsX" nil :ret :i32 :args ((device-handle :u64) (out-stats :addr)))
   ("D3D12XboxGetGuestDescriptorHeapMirrorStats" nil :ret :i32 :args ((guest-heap :addr) (out-stats :addr)))
+  ("D3D12XboxGetGuestDescriptorRange" nil :ret :i32 :args ((guest-heap :addr) (out-range :addr)))
   ("D3D12XboxGetHeapPlacementStats" nil :ret :i32 :args ((out-stats :addr)))
   ("D3D12XboxGetIndirectClampStats" nil :ret :i32 :args ((out-stats :addr)))
   ("D3D12XboxGetNativeDevice" nil :ret :i32 :args ((device-handle :u64) (out-id3d12-device :addr)))
@@ -151,8 +161,10 @@
   ("D3D12XboxInspectConsoleDescriptor" nil :ret :i32 :args ((raw-descriptor :addr) (raw-bytes :u64) (out-info :addr)))
   ("D3D12XboxInspectConsoleSampler" nil :ret :i32 :args ((words :addr) (aniso-point-mip :i32) (out-info :addr)))
   ("D3D12XboxInspectShader" nil :ret :i32 :args ((shader :addr) (out-info :addr)))
+  ("D3D12XboxIsKnownDescriptorHandle" nil :ret :i32 :args ((handle :u64)))
   ("D3D12XboxLoadPipelineCache" nil :ret :i32 :args ((device-handle :u64) (name :addr) (out-library :addr) (out-info :addr)))
   ("D3D12XboxPlanBindlessRootSignature" nil :ret :i32 :args ((desc :addr) (remaps :addr) (capacity :u32) (out-plan :addr) (out-bad-parameter :addr)))
+  ("D3D12XboxPresentVulkanFrame" nil :ret :i32 :args ((device-handle :u64) (window :addr) (width :u32) (height :u32) (out-pixel-hash :addr) (out-translated-commands :addr)))
   ("D3D12XboxPresentX" nil :ret :i32 :args ((device-handle :u64) (plane :addr)))
   ("D3D12XboxPresentXParams" nil :ret :i32 :args ((device-handle :u64) (params :addr)))
   ("D3D12XboxQueryBackendInfo" nil :ret :i32 :args ((device-handle :u64) (out-info :addr)))
@@ -256,33 +268,45 @@
   ("GameInputCreate" nil :ret :i32 :args ((out-game-input :addr)))
   ("GameInputDecodeHidReport" nil :ret :i32 :args ((report :addr) (out-state :addr)))
   ("GameInputDestroy" nil :ret :i32 :args ((game-input :u64)))
+  ("GameInputEncodeHidRumble" nil :ret :i32 :args ((vendor-id :u16) (product-id :u16) (transport :u32) (params :addr) (out-report :addr) (capacity :u32) (out-bytes :addr)))
   ("GameInputEnumerateDevices" nil :ret :i32 :args ((game-input :u64) (input-kind :u32) (out-device-ids :addr) (capacity :u32) (out-count :addr)))
   ("GameInputGetCurrentReading" nil :ret :i32 :args ((game-input :u64) (input-kind :u32) (device-id :u64) (out-reading :addr)))
   ("GameInputGetCurrentTimestamp" nil :ret :u64 :args ((game-input :u64)))
   ("GameInputGetDeviceInfo" nil :ret :i32 :args ((game-input :u64) (device-id :u64) (out-info :addr)))
   ("GameInputGetGamepadState" nil :ret :i32 :args ((game-input :u64) (reading :u64) (out-state :addr)))
   ("GameInputGetHidDeviceType" nil :ret :i32 :args ((vendor-id :u16) (product-id :u16)))
+  ("GameInputGetHidHaptics" nil :ret :i32 :args ((vendor-id :u16) (product-id :u16) (out-motor-mask :addr)))
   ("GameInputGetKeyState" nil :ret :u32 :args ((game-input :u64) (reading :u64) (max-keys :u32) (out-keys :addr)))
+  ("GameInputGetMouseState" nil :ret :i32 :args ((game-input :u64) (reading :u64) (out-state :addr)))
   ("GameInputGetNextReading" nil :ret :i32 :args ((game-input :u64) (reference-reading :u64) (input-kind :u32) (device-id :u64) (out-reading :addr)))
   ("GameInputGetPreviousReading" nil :ret :i32 :args ((game-input :u64) (reference-reading :u64) (input-kind :u32) (device-id :u64) (out-reading :addr)))
   ("GameInputGetReadingTimestamp" nil :ret :u64 :args ((game-input :u64) (reading :u64)))
   ("GameInputGetRumbleState" nil :ret :i32 :args ((game-input :u64) (device-id :u64) (out-params :addr)))
   ("GameInputInjectGamepadState" nil :ret :i32 :args ((game-input :u64) (device-id :u64) (state :addr)))
   ("GameInputInjectKeyState" nil :ret :i32 :args ((game-input :u64) (device-id :u64) (keys :addr) (key-count :u32)))
+  ("GameInputInjectMouseState" nil :ret :i32 :args ((game-input :u64) (device-id :u64) (state :addr)))
   ("GameInputResetKeyboardMouseConfig" nil :ret :i32 :args ())
+  ("GameInputSetHidRumble" nil :ret :i32 :args ((params :addr)))
   ("GameInputSetKeyboardMouseConfig" nil :ret :i32 :args ((config :addr)))
   ("GameInputSetKeyboardMouseEnabled" nil :ret :i32 :args ((enabled :u32)))
   ("GameInputSetRumbleState" nil :ret :i32 :args ((game-input :u64) (device-id :u64) (params :addr)))
   ("GameInputTranslateKeyboardMouse" nil :ret :i32 :args ((input :addr) (out-state :addr))))
 
-;; kernel32.dll: 18 with no prototype: CreateFile2 CreateFileA CreateFileW DeleteFileA DeleteFileW
-;;   FindFirstFileExW FindFirstFileW GetDiskFreeSpaceExW GetDiskFreeSpaceW GetFileAttributesA
-;;   GetFileAttributesExW GetFileAttributesW MoveFileExW ReadFile RemoveDirectoryW SetCurrentDirectoryA
-;;   SetFileAttributesW VirtualAlloc
+;; kernel32.dll: 31 with no prototype: CloseHandle CreateEventA CreateEventW CreateFile2 CreateFileA
+;;   CreateFileW CreateSemaphoreExW CreateThread DeleteFileA DeleteFileW FindFirstFileExW FindFirstFileW
+;;   GetDiskFreeSpaceExW GetDiskFreeSpaceW GetFileAttributesA GetFileAttributesExW GetFileAttributesW
+;;   MoveFileExW ReadFile ReleaseSemaphore RemoveDirectoryW ResetEvent RtlPcToFileHeader SetCurrentDirectoryA
+;;   SetEvent SetFileAttributesW SetThreadAffinityMask SetThreadGroupAffinity VirtualAlloc VirtualFree
+;;   VirtualProtect
 (defxdll "kernel32.dll"
+  ("CloseHandle" nil)
+  ("CreateEventA" nil)
+  ("CreateEventW" nil)
   ("CreateFile2" nil)
   ("CreateFileA" nil)
   ("CreateFileW" nil)
+  ("CreateSemaphoreExW" nil)
+  ("CreateThread" nil)
   ("DeleteFileA" nil)
   ("DeleteFileW" nil)
   ("FindFirstFileExW" nil)
@@ -294,10 +318,22 @@
   ("GetFileAttributesW" nil)
   ("MoveFileExW" nil)
   ("ReadFile" nil)
+  ("ReleaseSemaphore" nil)
   ("RemoveDirectoryW" nil)
+  ("ResetEvent" nil)
+  ("RtlPcToFileHeader" nil)
   ("SetCurrentDirectoryA" nil)
+  ("SetEvent" nil)
   ("SetFileAttributesW" nil)
-  ("VirtualAlloc" nil))
+  ("SetThreadAffinityMask" nil)
+  ("SetThreadGroupAffinity" nil)
+  ("VirtualAlloc" nil)
+  ("VirtualFree" nil)
+  ("VirtualProtect" nil))
+
+;; kernelbase.dll: 1 with no prototype: CreateSemaphoreW
+(defxdll "kernelbase.dll"
+  ("CreateSemaphoreW" nil))
 
 (defxdll "libHttpClient.GDK.dll"
   ("HCCleanup" nil :ret :void :args ())
@@ -373,6 +409,10 @@
   ("fopen_s" nil)
   ("fread" nil)
   ("remove" nil))
+
+;; vcruntime140.dll: 1 with no prototype: _CxxThrowException
+(defxdll "vcruntime140.dll"
+  ("_CxxThrowException" nil))
 
 ;; winhttp.dll: 6 with no prototype: WinHttpConnect WinHttpDetectAutoProxyConfigUrl WinHttpGetProxyForUrl
 ;;   WinHttpGetProxyForUrlEx WinHttpOpen WinHttpSetOption

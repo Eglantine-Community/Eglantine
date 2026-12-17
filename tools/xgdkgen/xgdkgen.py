@@ -7,7 +7,7 @@ A person runs the import again by hand, and the header and docs/refs.md then nam
   tools/xgdkgen/xgdkgen.py --blackwall DIR --out FILE [--from VERSION]
 
 Facts only, no code is taken (Blackwall, GPL-3.0-or-later, read for facts and documented signatures;
-docs/refs.md [BLACKWALL]). From a blackwall-core tree:
+docs/refs.md [BLACKWALL2]). From a blackwall-core tree:
 - CMakeLists.txt: each DLL the runner builds from src/shims (add_library(T SHARED ...)), its file name
   (OUTPUT_NAME, + ".dll") and its BLACKWALL_BUILDING_* definition (target_compile_definitions).
 - include/blackwall/*/*_abi.h: the macro each header exports with under a BLACKWALL_BUILDING_* definition
@@ -408,7 +408,7 @@ def write(dlls, out, frm):
              ';;;; SPDX-License-Identifier: GPL-3.0-or-later',
              ';;;;',
              ';;;; Facts only (DLL names, export names, ordinals, prototypes as formal types), no code: Blackwall',
-             ';;;; %s, GPL-3.0-or-later, read for facts and documented signatures ([BLACKWALL] in docs/refs.md):' % frm,
+             ';;;; %s, GPL-3.0-or-later, read for facts and documented signatures ([BLACKWALL2] in docs/refs.md):' % frm,
              ';;;; its shims\' CMake targets, src/shims/*.def, include/blackwall/*/*_abi.h, src/runtime/hle_api.cpp.',
              ';;;; %d exports in %d DLLs, %d with a prototype. Each entry: (NAME ORDINAL-or-nil [:ret T :args' % (n, len(dlls), np),
              ';;;; ((VAR T) ...) [:variadic 1]]), in the hook grammar of src/core/hook.lisp; an entry with no plist has',
