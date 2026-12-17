@@ -389,14 +389,18 @@
         (setq *host-flag-tiles-cache* (cons tiles (remove-if-not (lambda (tl) (getf tl :flags-of)) tiles))))
       (cdr *host-flag-tiles-cache*)))
 
-  (defun fflags-moved (h layout bits)
-    "core's flags BITS (a list of *FFLAG-BITS*' bits) of the host status word H, whose flags are at the
-     places LAYOUT says ((core-bit . host-bit) ...): for each distance, H shifted down by it and masked"
+  (defun fflags-moved (word layout bits &key up)
+    "core's flags BITS (a list of *FFLAG-BITS*' bits, or all of LAYOUT when nil) moved between core's places
+     and the host status word's (LAYOUT: ((core-bit . host-bit) ...)): for each distance, WORD shifted down
+     to core's places, or up to the host's when UP is true"
     (let ((groups nil))
-      (dolist (b bits)
+      (dolist (b (or bits (mapcar #'car layout)))
         (let* ((at (cdr (assoc b layout))) (d (- at b)) (g (assoc d groups)))
           (if g (setf (cdr g) (logior (cdr g) (ash 1 b))) (push (cons d (ash 1 b)) groups))))
-      (let ((parts (mapcar (lambda (g) (if (= (car g) 0) `(logand ,h ,(cdr g)) `(logand (ash ,h ,(- (car g))) ,(cdr g))))
+      (let ((parts (mapcar (lambda (g)
+                             (cond ((= (car g) 0) `(logand ,word ,(cdr g)))
+                                   (up `(ash (logand ,word ,(cdr g)) ,(car g)))
+                                   (t `(logand (ash ,word ,(- (car g))) ,(cdr g)))))
                            (sort groups #'< :key #'car))))
         (if (cdr parts) (cons 'logior parts) (car parts)))))
 

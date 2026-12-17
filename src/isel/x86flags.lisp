@@ -52,21 +52,11 @@
     (cond ((atom x) x)
           ((eq (car x) 'quote) x)
           ((eq (car x) 'isa.x86::x86-mxcsr-flags)
-           (fflags-moved-up (x86-flag-expand (second x) layout) layout))
+           (fflags-moved (x86-flag-expand (second x) layout) layout nil :up t))
           ((and (symbolp (car x)) (eq (symbol-package (car x)) (find-package :isa.x86)) (macro-function (car x)))
            (x86-flag-expand (macroexpand-1 x) layout))
           ((symbolp (car x)) (cons (car x) (mapcar (lambda (y) (x86-flag-expand y layout)) (cdr x))))
           (t (mapcar (lambda (y) (x86-flag-expand y layout)) x))))
-
-  (defun fflags-moved-up (f layout)
-    "core's flags word F with each flag at the place LAYOUT gives ((core-bit . host-bit) ...): for each
-     distance, F masked and shifted up by it"
-    (let ((groups nil))
-      (dolist (l layout)
-        (let* ((d (- (cdr l) (car l))) (g (assoc d groups)))
-          (if g (setf (cdr g) (logior (cdr g) (ash 1 (car l)))) (push (cons d (ash 1 (car l))) groups))))
-      (cons 'logior (mapcar (lambda (g) (if (= (car g) 0) `(logand ,f ,(cdr g)) `(ash (logand ,f ,(cdr g)) ,(car g))))
-                            (sort groups #'< :key #'car)))))
 
   (defun x86-flag-end (mx fpx reset flag-bits)
     "X86-FP-END expanded, with its #XM left out once no value of FPX's FLAG-BITS low bits takes it under
@@ -132,19 +122,18 @@
                                                      (member (third a) params))))
                                 (third parts))
                          (= (length (remove-duplicates (third parts) :test #'equal)) (length (third parts)))
-                         (every (lambda (s) (or (member s params) (member s '(fadd fsub fmul fdiv fsqrt ffma fcvt-to-int int-to-f))))
-                                (flatten-symbols-of h)))
+                         (labels ((ok (x)
+                                    (cond ((and (symbolp x) x (not (keywordp x)) (not (eq x t)))
+                                           (or (member x params)
+                                               (member x '(fadd fsub fmul fdiv fsqrt ffma fcvt-to-int int-to-f))))
+                                          ((and (consp x) (not (eq (car x) 'quote))) (every #'ok (cdr x)))
+                                          (t t))))
+                           (ok h)))
                 (list :op (list :fpflags (second op)) :rkind :i64 :params params
                       :okinds (mapcar (lambda (p) (declare (ignore p)) :i64) params)
                       :widths widths :rwidth 32 :body h :exact t
                       :flags-of (second parts) :flag-args (third parts) :flag-layout layout
                       :tininess (getf (x86-flag-mode) :tininess) :status-reset isa.x86::+mxcsr-reset+))))))))
-
-  (defun flatten-symbols-of (x)
-    "the non-keyword symbols X reads as values (a form's operands), not its operators"
-    (cond ((and (symbolp x) x (not (keywordp x)) (not (eq x t))) (list x))
-          ((and (consp x) (not (eq (car x) 'quote))) (remove-duplicates (mapcan #'flatten-symbols-of (copy-list (cdr x)))))
-          (t nil)))
 
   (defvar *x86-flag-tiles* nil "(scalar gpr tiles . flag tiles): X86-FLAG-TILES' answer")
 

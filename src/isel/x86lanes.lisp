@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The build's class (x86class.lisp) says which forms: AVX2's VEX.256 ones (below), or the 128-bit VEX or
-;;;; legacy SSE ones (each its own lane body; GRVX64-TILES-XMM). For AVX2:
+;;;; legacy SSE ones (each its own lane body; GRVX64-TILES). For AVX2:
 ;;;; the host table :x86-lanes (below) is the dword lanes of the VEX.256 forms the build CPU runs: each tile
 ;;;; the lane body x86vec.lisp reads off the form's VEX.128 twin (the same SDM operation on each 128-bit
 ;;;; half: the ymm form's body is X86-VMAP256 of the twin's lane function, checked), priced by the ymm
@@ -22,13 +22,8 @@
     "the VEX.256 twin of the VEX.128 form OP (a symbol): its name with XMM YMM and M128 M256, or nil"
     (let ((s (symbol-name op)))
       (when (and (> (length s) 1) (char= (char s 0) #\V) (not (search "~" s)))
-        (let ((y s))
-          (dolist (x '(("XMM" . "YMM") ("M128" . "M256")) )
-            (loop for at = (search (car x) y)
-                  while at
-                  do (setq y (concatenate 'string (subseq y 0 at) (cdr x) (subseq y (+ at (length (car x))))))))
-          (let ((sym (find-symbol y :isa.x86)))
-            (and sym (isa.x86::x86-form-named sym) sym))))))
+        (let ((sym (find-symbol (grvx64-subst s '(("XMM" . "YMM") ("M128" . "M256"))) :isa.x86)))
+          (and sym (isa.x86::x86-form-named sym) sym)))))
 
   (defun grvx64-twin-p (x128 y256)
     "is the ymm form Y256's body its VEX.128 twin X128's with each lane map (vmap w fn ...) the same map on
@@ -52,73 +47,58 @@
     (and (equal (isa.x86::x86f-page fx) (isa.x86::x86f-page fy))
          (let ((ax (isa.x86::x86f-asm fx)) (ay (isa.x86::x86f-asm fy)))
            (and (stringp ax) (stringp ay)
-                (string= ay (let ((y ax))
-                              (dolist (x '(("xmm" . "ymm") ("m128" . "m256")) y)
-                                (loop for at = (search (car x) y)
-                                      while at
-                                      do (setq y (concatenate 'string (subseq y 0 at) (cdr x)
-                                                              (subseq y (+ at (length (car x))))))))))))))
+                (string= ay (grvx64-subst ax '(("xmm" . "ymm") ("m128" . "m256"))))))))
 
   (defun grvx64-float-body-p (body)
     (mentions-p body '(fadd fsub fmul ffma fdiv fsqrt funord flt fle feq int-to-f fcvt-to-int fround-int fcvt)))
 
   (defvar *grvx64-tiles* nil)
 
-  (defun grvx64-tiles-xmm ()
-    "the dword-lane tiles of the 128-bit integer forms of the build's class (x86class.lisp: :xmm-vex its
-     VEX.128 forms, :xmm-sse its legacy SSE forms, whose destination is also their first operand): each
-     form's own lane body (x86vec.lisp)"
-    (let ((out nil) (seen nil) (vex (eq (grvx64-class) :xmm-vex)))
-      (dolist (f (isa.x86:x86-form-list) (nreverse out))
-        (let* ((op (isa.x86:x86f-name f)) (n (symbol-name op)))
-          (when (and (eql (isa.x86:x86f-vlen f) 128) (null (isa.x86:x86f-unread f)) (isa.x86:x86f-body f)
-                     (eq vex (char= (char n 0) #\V)) (eq vex (and (member :avx (isa.x86::x86f-cpuid f)) t))
-                     (grvx64-usable-p op))
-            (multiple-value-bind (params body) (x86-lane-body f 32)
-              (when (and params (not (grvx64-float-body-p body)) (not (member body seen :test #'equal)))
-                (push body seen)
-                (let ((ops (isa.x86:x86f-operands f)))
-                  (push (list :op op :rkind :u32 :params params
-                              :okinds (mapcar (lambda (p) (if (x86-imm-operand-p (find p ops :key #'first))
-                                                              (list :imm 8 :zext) :u32))
-                                              params)
-                              :body (canon (let-inline (explicit-conditions body))) :lanes 4)
-                        out)))))))))
+  (defun grvx64-lane-tile (f op params body lanes)
+    "a dword-lane tile for OP from the 128-bit form F's PARAMS, lane BODY and LANES"
+    (let ((ops (isa.x86:x86f-operands f)))
+      (list :op op :rkind :u32 :params params
+            :okinds (mapcar (lambda (p) (if (x86-imm-operand-p (find p ops :key #'first))
+                                            (list :imm 8 :zext) :u32))
+                            params)
+            :body (canon (let-inline (explicit-conditions body))) :lanes lanes)))
 
   (defun grvx64-tiles ()
     "the dword-lane tiles of the build class's integer forms: for :ymm the VEX.256 forms the build CPU runs
-     (:op the ymm form), a VEX.128 lane tile whose ymm twin has the same lane map; a tile's lanes :u32, an
-     immediate as it is. For a 128-bit class GRVX64-TILES-XMM"
+     (:op the ymm form), a VEX.128 lane tile whose ymm twin has the same lane map; for a 128-bit class
+     (:xmm-vex its VEX.128 forms, :xmm-sse its legacy SSE forms) each form's own lane body; a tile's lanes
+     :u32, an immediate as it is"
     (or *grvx64-tiles*
         (setq *grvx64-tiles*
-              (if (not (eq (grvx64-class) :ymm))
-                  (grvx64-tiles-xmm)
-              (let ((out nil) (seen nil))
+              (let* ((class (grvx64-class)) (ymm (eq class :ymm)) (vex (eq class :xmm-vex))
+                     (out nil) (seen nil))
                 (dolist (f (isa.x86:x86-form-list) (nreverse out))
-                  (let* ((op (isa.x86:x86f-name f)) (y (and (eql (isa.x86:x86f-vlen f) 128) (null (isa.x86:x86f-unread f))
-                                                            (isa.x86:x86f-body f) (grvx64-ymm-name op))))
-                    (when (and y (isa.x86:x86-form-host-p y) (isa.x86::x86-form-cost-units y))
+                  (let* ((op (isa.x86:x86f-name f)) (n (symbol-name op))
+                         (y (and (eql (isa.x86:x86f-vlen f) 128) (null (isa.x86:x86f-unread f)) (isa.x86:x86f-body f)
+                                 (if ymm
+                                     (let ((y (grvx64-ymm-name op)))
+                                       (and y (isa.x86:x86-form-host-p y) (isa.x86::x86-form-cost-units y) y))
+                                     (and (eq vex (char= (char n 0) #\V))
+                                          (eq vex (and (member :avx (isa.x86::x86f-cpuid f)) t))
+                                          (grvx64-usable-p op) op)))))
+                    (when y
                       (multiple-value-bind (params body) (x86-lane-body f 32)
-                        (when (and params (not (grvx64-float-body-p body))
-                                   (or (grvx64-twin-p op y)
-                                       ;; written lane by lane: the ymm form's own lanes
-                                       (let ((*x86-vec-bits* 256) (fy (isa.x86::x86-form-named y)))
-                                         (equal (nth-value 1 (x86-lane-body fy 32 (grvx64-vmap256-expanded (isa.x86:x86f-body fy))))
-                                                body))
-                                       ;; the SDM's page of both, which says the VEX.256 form does on each
-                                       ;; half what the VEX.128 form does (the lane reader does not take
-                                       ;; the ymm body as written: VPSLLVD's eight counts): checked on the
-                                       ;; CPU (tests/isel/grvx64.lisp), not read
-                                       (grvx64-same-page-p f (isa.x86::x86-form-named y)))
-                                   (not (member (list y body) seen :test #'equal)))
-                          (push (list y body) seen)
-                          (let ((ops (isa.x86:x86f-operands f)))
-                            (push (list :op y :rkind :u32 :params params
-                                        :okinds (mapcar (lambda (p) (if (x86-imm-operand-p (find p ops :key #'first))
-                                                                        (list :imm 8 :zext) :u32))
-                                                        params)
-                                        :body (canon (let-inline (explicit-conditions body))) :lanes 8)
-                                  out))))))))))))
+                        (let ((key (if ymm (list y body) body)))
+                          (when (and params (not (grvx64-float-body-p body))
+                                     (or (not ymm)
+                                         (grvx64-twin-p op y)
+                                         ;; written lane by lane: the ymm form's own lanes
+                                         (let ((*x86-vec-bits* 256) (fy (isa.x86::x86-form-named y)))
+                                           (equal (nth-value 1 (x86-lane-body fy 32 (grvx64-vmap256-expanded (isa.x86:x86f-body fy))))
+                                                  body))
+                                         ;; the SDM's page of both, which says the VEX.256 form does on each
+                                         ;; half what the VEX.128 form does (the lane reader does not take
+                                         ;; the ymm body as written: VPSLLVD's eight counts): checked on the
+                                         ;; CPU (tests/isel/grvx64.lisp), not read
+                                         (grvx64-same-page-p f (isa.x86::x86-form-named y)))
+                                     (not (member key seen :test #'equal)))
+                            (push key seen)
+                            (push (grvx64-lane-tile f y params body (if ymm 8 4)) out)))))))))))
 
   ;; Other spellings of a kind on masks (what :bool-mask makes of it, GRV-MASK-LAMBDA), each proved equal to
   ;; it (GRV-HOST-KIND-PLANS): the cover takes a spelling whose shape its tiles have. They are identities of
