@@ -3204,6 +3204,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
     const bool rasterize = !fixed.rasterizer_discard;
     if (rasterize && active->dynamic_fixed) {
+        fixed.window_origin = impl.device_window_origin.load(std::memory_order_relaxed);
         const DynamicFixedState v = MakeDynamicFixedState(fixed);
         if (!fixed_state_set || fixed_state != v) {
             const bool all = !fixed_state_set;
