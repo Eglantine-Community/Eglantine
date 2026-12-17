@@ -148,6 +148,8 @@
     #:clmul #:crc32-le
     ;; undefined values and a model's choices (undef.lisp): docs/norm.md, topic 6
     #:undefined #:undefined-behavior #:model-choice #:*undefined*
+    ;; the reason a searched instruction is refused (refusal.lisp)
+    #:refusal-reason
     ;; arithmetic helpers moved from the ISAs (bits.lisp): docs/norm.md, topic 7
     #:borrow-out #:sub-overflow #:even-parity #:sats #:satu #:sats-p #:satu-p #:as-int
     #:avgr #:absdiff #:cls #:bitrev #:mulh #:lut3 #:lut3-bits #:lut3-expression

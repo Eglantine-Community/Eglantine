@@ -157,6 +157,7 @@ set(XSPE_LISP
 include(${CMAKE_CURRENT_LIST_DIR}/core/crypto/files.cmake)
 list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/core/undef.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/core/refusal.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/host.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/native.lisp
     ${CMAKE_CURRENT_LIST_DIR}/core/console.lisp
