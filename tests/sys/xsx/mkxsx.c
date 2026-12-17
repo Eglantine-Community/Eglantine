@@ -46,6 +46,11 @@
  *              the two kinds, a null routine 87); XMemAllocatePhysical's errors, its id, the statistics,
  *              XMemMapVirtual's errors and its mapping (a write shows through a second mapping), the
  *              title's memory, a mapped allocation not freed, XMemUnmapVirtual, XMemFreePhysical.
+ *   xuser.exe: the offline user; the gamer picture (70 bytes, the PNG signature, a small buffer asked
+ *              again, no user E_INVALIDARG); the token and signature in 8-bit and 16-bit text (the
+ *              sizes, the header, its two addresses set into the copy, the first characters); a
+ *              resolve with no UI and a null url; a sign-out deferral and its reused slot; change
+ *              events' tokens 1 and 2 and Unregister.
  *
  * usage: mkxsx DIR
  */
@@ -590,11 +595,120 @@ static int xlife(const char *dir)
     return save(dir, "xlife.exe");
 }
 
+/* xuser.exe: XUser's gamer picture, token and signature (both encodings), resolves, sign-out deferral, change events */
+static void zero_slot(uint8_t disp) { put("\x48\xC7\x44\x24", 4); b1(disp); d32(0); }
+static void arg_addr(uint8_t disp, uint32_t rva) { lea(RAX, rva); put("\x48\x89\x44\x24", 4); b1(disp); }
+
+static int xuser(const char *dir)
+{
+    struct imp imps[] = {
+        { "xgameruntime.dll", "XUserAddAsync", 0, 0 },
+        { "xgameruntime.dll", "XUserAddResult", 0, 0 },
+        { "xgameruntime.dll", "XUserGetGamerPictureAsync", 0, 0 },
+        { "xgameruntime.dll", "XUserGetGamerPictureResultSize", 0, 0 },
+        { "xgameruntime.dll", "XUserGetGamerPictureResult", 0, 0 },
+        { "xgameruntime.dll", "XUserGetTokenAndSignatureAsync", 0, 0 },
+        { "xgameruntime.dll", "XUserGetTokenAndSignatureResultSize", 0, 0 },
+        { "xgameruntime.dll", "XUserGetTokenAndSignatureResult", 0, 0 },
+        { "xgameruntime.dll", "XUserGetTokenAndSignatureUtf16Async", 0, 0 },
+        { "xgameruntime.dll", "XUserGetTokenAndSignatureUtf16ResultSize", 0, 0 },
+        { "xgameruntime.dll", "XUserGetTokenAndSignatureUtf16Result", 0, 0 },
+        { "xgameruntime.dll", "XUserResolveIssueWithUiAsync", 0, 0 },
+        { "xgameruntime.dll", "XUserResolveIssueWithUiResult", 0, 0 },
+        { "xgameruntime.dll", "XUserGetSignOutDeferral", 0, 0 },
+        { "xgameruntime.dll", "XUserCloseSignOutDeferralHandle", 0, 0 },
+        { "xgameruntime.dll", "XUserRegisterForChangeEvent", 0, 0 },
+        { "xgameruntime.dll", "XUserUnregisterForChangeEvent", 0, 0 },
+    };
+    enum { ADD, ADDRES, PICA, PICSZ, PICRES, TOKA, TOKSZ, TOKRES, TOK16A, TOK16SZ, TOK16RES, RESA, RESRES,
+           DEFGET, DEFCLOSE, EVREG, EVUNREG };
+    /* .data: USER the user's handle, SZ and USED sizes, DEF a deferral, TOK a token, BLK the async blocks (40h
+       bytes each, B0..B6), BUF a result buffer of 100h bytes */
+    const uint32_t USER = 0x3100, SZ = 0x3108, USED = 0x3110, DEF = 0x3118, TOK = 0x3120, BLK = 0x3200, BUF = 0x3600;
+    const uint32_t INVALID = 0x80070057, SMALL = 0x8007007A;
+    const uint32_t B0 = BLK, B1 = BLK + 0x40, B2 = BLK + 0x80, B3 = BLK + 0xC0, B4 = BLK + 0x100, B5 = BLK + 0x140,
+                   B6 = BLK + 0x180;
+    headers();
+    imports(imps, 17);
+    relocs();
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* the user */
+    movi(RCX, 0); lea(RDX, B0); call_slot(imps[ADD].slot); want32(0, 1);
+    lea(RCX, B0); lea(RDX, USER); call_slot(imps[ADDRES].slot); want32(0, 2);
+    ld(RAX, USER); put("\x48\x85\xC0", 3); unless(JNZ, 3);
+    /* the gamer picture: 70 bytes, whatever the size; a small buffer is asked again; no user is E_INVALIDARG */
+    ld(RCX, USER); movi(RDX, 1); lea(R8, B1); call_slot(imps[PICA].slot); want32(0, 4);
+    lea(RCX, B1); lea(RDX, SZ); call_slot(imps[PICSZ].slot); want32(0, 5);
+    ld(RAX, SZ); want(70, 6);
+    lea(RCX, B1); movi(RDX, 10); lea(R8, BUF); lea(R9, USED); call_slot(imps[PICRES].slot); want32(SMALL, 7);
+    lea(RCX, B1); movi(RDX, 256); lea(R8, BUF); lea(R9, USED); call_slot(imps[PICRES].slot); want32(0, 8);
+    ld(RAX, USED); want(70, 9);
+    lea(RAX, BUF); ldx(0); movi(RCX, 0x0A1A0A0D474E5089ull); cmpr(RCX); unless(JZ, 10);   /* the PNG signature */
+    movi(RCX, 0); movi(RDX, 1); lea(R8, B2); call_slot(imps[PICA].slot); want32(INVALID, 11);
+    /* the token and signature, 8-bit: header 32 + token 43 + signature 21 bytes */
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, USER); movi(RDX, 0); movi(R8, 0); movi(R9, 0);
+    zero_slot(0x20); zero_slot(0x28); zero_slot(0x30); zero_slot(0x38); arg_addr(0x40, B3);
+    call_slot(imps[TOKA].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 12);
+    lea(RCX, B3); lea(RDX, SZ); call_slot(imps[TOKSZ].slot); want32(0, 13);
+    ld(RAX, SZ); want(96, 14);
+    put("\x48\x83\xEC\x30", 4);
+    lea(RCX, B3); movi(RDX, 256); lea(R8, BUF); lea(R9, TOK); arg_addr(0x20, USED);
+    call_slot(imps[TOKRES].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 15);
+    ld(RAX, USED); want(96, 16);
+    lea(RAX, BUF); ldx(0); want(43, 17);
+    lea(RAX, BUF); ldx(8); want(21, 18);
+    lea(RAX, BUF); ldx(16); lea(RCX, BUF); addi(RCX, 32); cmpr(RCX); unless(JZ, 19);
+    lea(RAX, BUF); ldx(24); lea(RCX, BUF); addi(RCX, 75); cmpr(RCX); unless(JZ, 20);
+    ld(RAX, TOK); lea(RCX, BUF); cmpr(RCX); unless(JZ, 21);
+    lea(RAX, BUF); ldx(32); movi(RCX, 0x7820302E334C4258ull); cmpr(RCX); unless(JZ, 22);   /* "XBL3.0 x" */
+    lea(RAX, BUF); ldx(41); movi(RCX, 0x3030303039303030ull); cmpr(RCX); unless(JZ, 23);   /* "00090000" */
+    /* the same in UTF-16: header 32 + 2 * 43 + 2 * 21 bytes */
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, USER); movi(RDX, 0); movi(R8, 0); movi(R9, 0);
+    zero_slot(0x20); zero_slot(0x28); zero_slot(0x30); zero_slot(0x38); arg_addr(0x40, B4);
+    call_slot(imps[TOK16A].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 24);
+    lea(RCX, B4); lea(RDX, SZ); call_slot(imps[TOK16SZ].slot); want32(0, 25);
+    ld(RAX, SZ); want(160, 26);
+    put("\x48\x83\xEC\x30", 4);
+    lea(RCX, B4); movi(RDX, 256); lea(R8, BUF); lea(R9, TOK); arg_addr(0x20, USED);
+    call_slot(imps[TOK16RES].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 27);
+    lea(RAX, BUF); ldx(32); movi(RCX, 0x0033004C00420058ull); cmpr(RCX); unless(JZ, 28);  /* "XBL3" as 16-bit units */
+    lea(RAX, BUF); ldx(24); lea(RCX, BUF); addi(RCX, 118); cmpr(RCX); unless(JZ, 29);
+    /* a resolve with UI: no UI, S_OK; a null url is E_INVALIDARG */
+    ld(RCX, USER); lea(RDX, BUF); lea(R8, B5); call_slot(imps[RESA].slot); want32(0, 30);
+    lea(RCX, B5); call_slot(imps[RESRES].slot); want32(0, 31);
+    ld(RCX, USER); movi(RDX, 0); lea(R8, B6); call_slot(imps[RESA].slot); want32(INVALID, 32);
+    /* the sign-out deferral: a handle; closed, its slot is the next one given */
+    lea(RCX, DEF); call_slot(imps[DEFGET].slot); want32(0, 33);
+    ld(RAX, DEF); put("\x48\x85\xC0", 3); unless(JNZ, 34);
+    st(SZ, RAX);
+    ld(RCX, DEF); call_slot(imps[DEFCLOSE].slot);
+    lea(RCX, DEF); call_slot(imps[DEFGET].slot); want32(0, 35);
+    ld(RAX, DEF); cmpm(SZ); unless(JZ, 36);
+    /* the change events: tokens 1, 2; a null callback is E_INVALIDARG; Unregister is true for a given token */
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 1); lea(R9, TOK); call_slot(imps[EVREG].slot); want32(0, 37);
+    ld(RAX, TOK); want(1, 38);
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 1); lea(R9, TOK); call_slot(imps[EVREG].slot); want32(0, 39);
+    ld(RAX, TOK); want(2, 40);
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 0); lea(R9, TOK); call_slot(imps[EVREG].slot); want32(INVALID, 41);
+    movi(RCX, 2); movi(RDX, 0); call_slot(imps[EVUNREG].slot); bool_eax(); want(1, 42);
+    movi(RCX, 5); movi(RDX, 0); call_slot(imps[EVUNREG].slot); bool_eax(); want(0, 43);
+    movi(RCX, 0); movi(RDX, 0); call_slot(imps[EVUNREG].slot); bool_eax(); want(0, 44);
+    finish();
+    return save(dir, "xuser.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]);
 }

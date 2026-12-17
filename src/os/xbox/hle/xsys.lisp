@@ -124,15 +124,6 @@
   (setq *user-refs* (+ *user-refs* 1))
   +user-handle+)
 
-(defun xgr-hle-work (s)
-  "the DoWork of HLE operation S (xtask.lisp): its result, its completion"
-  (declare (type u32 s))
-  (case (aref *as-op* s)
-    (1 (setf (aref *as-result* s) (user-take))
-       (async-complete s 0 8))
-    (otherwise (async-complete s +e-not-supported+ 0)))
-  nil)
-
 (defxhle "xgameruntime.dll" "XUserAddAsync"
   (hle-async async +hle-op-user-add+))
 
@@ -202,7 +193,3 @@
              (unless (= reason 0) (mem-write 32 reason 0 :le))
              0)))
 
-(defxhle "xgameruntime.dll" "XUserRegisterForChangeEvent"
-  (if (or (= callback 0) (= token 0)) +e-invalidarg+ (progn (mem-write 64 token 1 :le) 0)))
-
-(defxhle "xgameruntime.dll" "XUserUnregisterForChangeEvent" 1)

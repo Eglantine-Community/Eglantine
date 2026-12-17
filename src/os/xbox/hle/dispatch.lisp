@@ -13,6 +13,7 @@
   (xtask-reset)
   (xmemid-reset)
   (xsys-reset)
+  (xuserx-reset)
   nil)
 
 (defun hle-slice ()

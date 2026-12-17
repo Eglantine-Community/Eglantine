@@ -11,4 +11,5 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xtask.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xmemid.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xsys.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xuserx.lisp
     ${CMAKE_CURRENT_LIST_DIR}/dispatch.lisp)

@@ -535,6 +535,7 @@
     (setf (aref *as-cleaned* s) 1)
     (async-detach s)
     (async-provider s 4)
+    (xgr-hle-cleanup s)
     (q-close (aref *as-queue* s))
     (setf (aref *as-used* s) 0))
   nil)
@@ -562,7 +563,7 @@
       (when (and (= keep 0) (= (aref *as-used* s) 1)) (async-cleanup s))))
   nil)
 
-(declaim (notinline xgr-hle-work))
+(declaim (notinline xgr-hle-work xgr-hle-cleanup))
 
 (defun async-work (s cancel)
   "operation S's DoWork, from its queue's work port (CANCEL: it was canceled instead)"
