@@ -54,6 +54,11 @@
  *   xapi.exe:  QueryApiImpl: its errors, *out cleared, the areas' objects and their slots called with the
  *              arguments one place down (the stack ones too), IUnknown's slots, the gamertag's own
  *              interface of the user's API.
+ *   xsave.exe: XGameSave's in-memory store: provider names (null user, empty, dots), the quota, containers
+ *              (the sanitised name, enumeration, prefix on the raw name, GetContainerInfo's E_GS_CONTAINER_NOT_IN_SYNC),
+ *              an update's writes and deletes, blob info, blob data (the layout, a small buffer, a missing blob, the
+ *              async read), a container deleted, a second provider of one configuration, the table's slot 13, the
+ *              folder (E_NOT_SUPPORTED).
  *
  * usage: mkxsx DIR
  */
@@ -800,11 +805,156 @@ static int xapi(const char *dir)
     return save(dir, "xapi.exe");
 }
 
+/* xsave.exe: XGameSave's in-memory store through the flat exports and one call of the table */
+static void sstr(uint32_t at, const char *t) { memcpy(img + at, t, strlen(t) + 1); }
+static void cstore(uint32_t dst_rva, uint32_t src_rva) { lea(RAX, src_rva); st(dst_rva, RAX); }
+
+static int xsave(const char *dir)
+{
+    struct imp imps[] = {
+        { "xgameruntime.dll", "XUserAddAsync", 0, 0 },
+        { "xgameruntime.dll", "XUserAddResult", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveInitializeProvider", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveGetRemainingQuota", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveCreateContainer", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveEnumerateContainerInfo", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveEnumerateContainerInfoByName", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveGetContainerInfo", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveCreateUpdate", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveSubmitBlobWrite", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveSubmitBlobDelete", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveSubmitUpdate", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveCloseUpdate", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveEnumerateBlobInfo", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveReadBlobData", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveReadBlobDataAsync", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveReadBlobDataResult", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveDeleteContainer", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveFilesGetFolderWithUiAsync", 0, 0 },
+        { "xgameruntime.dll", "XGameSaveFilesGetFolderWithUiResult", 0, 0 },
+        { "xgameruntime.dll", "QueryApiImpl", 0, 0 },
+    };
+    enum { ADD, ADDRES, INIT, QUOTA, CREATE, ENUMC, ENUMCN, GETC, CREUPD, BWRITE, BDEL, SUBMIT, CLOSEUPD, ENUMB,
+           READ, READA, READR, DELETE, FOLDA, FOLDR, QAPI };
+    const uint32_t USER = 0x3100, P = 0x3108, P2 = 0x3110, C = 0x3118, C2 = 0x3120, U = 0x3128, CNT = 0x3130,
+                   SZ = 0x3138, NC = 0x3140, OBJ = 0x3148, NAMES = 0x3300, BLK = 0x3A00, BUF = 0x3600;
+    const uint32_t CBA = 0x1F00;
+    const uint32_t S_CFG = 0x3400, S_EMPTY = 0x3420, S_DOTS = 0x3430, S_SLOT1 = 0x3440, S_SLOT2 = 0x3450,
+                   S_PRE = 0x3460, S_PRE2 = 0x3470, S_SAN = 0x3480, S_NOPE = 0x3490, S_DISP = 0x34A0,
+                   S_A = 0x34B0, S_B = 0x34C0, S_ZZ = 0x34D0, S_DATA = 0x34E0, G_SAVE = 0x3500;
+    const uint32_t INVALID = 0x80070057, NOTSYNC = 0x80830002, SMALL = 0x80830007, NOBLOB = 0x80830008,
+                   NOTSUP = 0x80070032;
+    headers();
+    imports(imps, 21);
+    relocs();
+    pc = CBA;                                     /* (info, ctx): [ctx] + 1; true */
+    put("\x48\xFF\x02\xB0\x01\xC3", 6);
+    sstr(S_CFG, "cfg one"); sstr(S_EMPTY, ""); sstr(S_DOTS, ".."); sstr(S_SLOT1, "slot 1"); sstr(S_SLOT2, "slot2");
+    sstr(S_PRE, "slot"); sstr(S_PRE2, "slot "); sstr(S_SAN, "slot_1"); sstr(S_NOPE, "nope"); sstr(S_DISP, "disp");
+    sstr(S_A, "a"); sstr(S_B, "b"); sstr(S_ZZ, "zz"); sstr(S_DATA, "ABCDEFGH");
+    wguid(G_SAVE, 0x704C3F58, 0xE629, 0x4CC2, "\xB1\x97\x30\x51\x1B\x99\x6F\xE2");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    const uint32_t B0 = BLK, B1 = BLK + 0x40, B2 = BLK + 0x80;
+    /* the user, then the provider: a null user, an empty or dots-only configuration id are E_INVALIDARG */
+    movi(RCX, 0); lea(RDX, B0); call_slot(imps[ADD].slot); want32(0, 1);
+    lea(RCX, B0); lea(RDX, USER); call_slot(imps[ADDRES].slot); want32(0, 2);
+    movi(RCX, 0); lea(RDX, S_CFG); movi(R8, 0); lea(R9, P); call_slot(imps[INIT].slot); want32(INVALID, 3);
+    ld(RCX, USER); lea(RDX, S_EMPTY); movi(R8, 0); lea(R9, P); call_slot(imps[INIT].slot); want32(INVALID, 4);
+    ld(RCX, USER); lea(RDX, S_DOTS); movi(R8, 0); lea(R9, P); call_slot(imps[INIT].slot); want32(INVALID, 5);
+    ld(RCX, USER); lea(RDX, S_CFG); movi(R8, 0); lea(R9, P); call_slot(imps[INIT].slot); want32(0, 6);
+    ld(RCX, P); lea(RDX, SZ); call_slot(imps[QUOTA].slot); want32(0, 7);
+    ld(RAX, SZ); want32(0x10000000, 8);
+    /* two containers, "slot 1" kept as "slot_1" */
+    ld(RCX, P); lea(RDX, S_SLOT1); lea(R8, C); call_slot(imps[CREATE].slot); want32(0, 9);
+    ld(RCX, P); lea(RDX, S_SLOT2); lea(R8, C2); call_slot(imps[CREATE].slot); want32(0, 10);
+    ld(RCX, P); lea(RDX, S_SLOT1); lea(R8, OBJ); call_slot(imps[CREATE].slot); want32(0, 11);   /* again: S_OK */
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, P); lea(RDX, CNT); lea(R8, CBA); call_slot(imps[ENUMC].slot); want32(0, 12);
+    ld(RAX, CNT); want(2, 13);
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, P); lea(RDX, S_PRE); lea(R8, CNT); lea(R9, CBA); call_slot(imps[ENUMCN].slot); want32(0, 14);
+    ld(RAX, CNT); want(2, 15);
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, P); lea(RDX, S_PRE2); lea(R8, CNT); lea(R9, CBA); call_slot(imps[ENUMCN].slot); want32(0, 16);   /* raw "slot " */
+    ld(RAX, CNT); want(0, 17);
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, P); lea(RDX, S_SAN); lea(R8, CNT); lea(R9, CBA); call_slot(imps[GETC].slot); want32(0, 18);
+    ld(RAX, CNT); want(1, 19);
+    ld(RCX, P); lea(RDX, S_NOPE); lea(R8, CNT); lea(R9, CBA); call_slot(imps[GETC].slot); want32(NOTSYNC, 20);
+    /* an update: two writes, submitted; the quota falls by 11 bytes */
+    ld(RCX, C); lea(RDX, S_DISP); lea(R8, U); call_slot(imps[CREUPD].slot); want32(0, 21);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, U); lea(RDX, S_A); lea(R8, S_DATA); movi(R9, 8); call_slot(imps[BWRITE].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 22);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, U); lea(RDX, S_B); lea(R8, S_DATA); movi(R9, 3); call_slot(imps[BWRITE].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 23);
+    ld(RCX, U); call_slot(imps[SUBMIT].slot); want32(0, 24);
+    ld(RCX, U); call_slot(imps[CLOSEUPD].slot);
+    ld(RCX, P); lea(RDX, SZ); call_slot(imps[QUOTA].slot); want32(0, 25);
+    ld(RAX, SZ); want32(0x10000000 - 11, 26);
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, C); lea(RDX, CNT); lea(R8, CBA); call_slot(imps[ENUMB].slot); want32(0, 27);
+    ld(RAX, CNT); want(2, 28);
+    /* read "a": a record of 24 bytes, then "a\0" and the 8 bytes: 34 bytes */
+    cstore(NAMES, S_A);
+    movi(RAX, 1); st(NC, RAX);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, C); lea(RDX, NAMES); lea(R8, NC); movi(R9, 256); lea(RAX, BUF); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[READ].slot);
+    put("\x48\x83\xC4\x30", 4); want32(0, 29);
+    lea(RAX, BUF); ldx32(8); want(8, 30);                                    /* the size */
+    lea(RAX, BUF); ldx(16); ldx(0); movi(RCX, 0x4847464544434241ull); cmpr(RCX); unless(JZ, 31);   /* its data */
+    lea(RAX, BUF); ldx(0); put("\x0F\xB6\x00", 3); want(0x61, 32);           /* its name "a" */
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, C); lea(RDX, NAMES); lea(R8, NC); movi(R9, 20); lea(RAX, BUF); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[READ].slot);
+    put("\x48\x83\xC4\x30", 4); want32(SMALL, 33);
+    cstore(NAMES, S_ZZ);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, C); lea(RDX, NAMES); lea(R8, NC); movi(R9, 256); lea(RAX, BUF); put("\x48\x89\x44\x24\x20", 5);
+    call_slot(imps[READ].slot);
+    put("\x48\x83\xC4\x30", 4); want32(NOBLOB, 34);
+    /* the same read, async: the result is the same data, its pointers into our buffer */
+    cstore(NAMES, S_A);
+    ld(RCX, C); lea(RDX, NAMES); movi(R8, 1); lea(R9, B1); call_slot(imps[READA].slot); want32(0, 35);
+    movi(RAX, 0); st(NC, RAX);
+    lea(RCX, B1); movi(RDX, 256); lea(R8, BUF + 0x100); lea(R9, NC); call_slot(imps[READR].slot); want32(0, 36);
+    ld(RAX, NC); want(1, 37);
+    lea(RAX, BUF + 0x100); ldx(16); ldx(0); movi(RCX, 0x4847464544434241ull); cmpr(RCX); unless(JZ, 38);
+    /* a delete in an update, a container deleted, a second provider of the same configuration */
+    ld(RCX, C); lea(RDX, S_DISP); lea(R8, U); call_slot(imps[CREUPD].slot); want32(0, 39);
+    ld(RCX, U); lea(RDX, S_A); call_slot(imps[BDEL].slot); want32(0, 40);
+    ld(RCX, U); call_slot(imps[SUBMIT].slot); want32(0, 41);
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, C); lea(RDX, CNT); lea(R8, CBA); call_slot(imps[ENUMB].slot); want32(0, 42);
+    ld(RAX, CNT); want(1, 43);
+    ld(RCX, P); lea(RDX, S_SAN); call_slot(imps[DELETE].slot); want32(0, 44);
+    ld(RCX, USER); lea(RDX, S_CFG); movi(R8, 0); lea(R9, P2); call_slot(imps[INIT].slot); want32(0, 45);
+    movi(RAX, 0); st(CNT, RAX);
+    ld(RCX, P2); lea(RDX, CNT); lea(R8, CBA); call_slot(imps[ENUMC].slot); want32(0, 46);
+    ld(RAX, CNT); want(1, 47);
+    /* the table's GetContainerInfo (slot 13) is S_OK with no call for a name that is not there */
+    lea(RCX, G_SAVE); lea(RDX, G_SAVE); lea(R8, OBJ); call_slot(imps[QAPI].slot); want32(0, 48);
+    movi(RAX, 0); st(CNT, RAX);
+    put("\x48\x83\xEC\x30", 4);
+    ld(RCX, OBJ); ld(RDX, P2); lea(R8, S_NOPE); lea(R9, CNT); lea(RAX, CBA); put("\x48\x89\x44\x24\x20", 5);
+    put("\x48\x8B\x01", 3); b1(0xFF); b1(0x90); d32(8 * 13);
+    put("\x48\x83\xC4\x30", 4); want32(0, 49);
+    ld(RAX, CNT); want(0, 50);
+    /* the folder: no folder to name */
+    ld(RCX, USER); lea(RDX, S_CFG); lea(R8, B2); call_slot(imps[FOLDA].slot); want32(0, 51);
+    lea(RCX, B2); movi(RDX, 0); movi(R8, 0); call_slot(imps[FOLDR].slot); want32(NOTSUP, 52);
+    finish();
+    return save(dir, "xsave.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]);
 }

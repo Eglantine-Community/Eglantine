@@ -31,6 +31,7 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `hle/xmem.lisp` | XMemAlloc/Free, the default allocator (a heap over src/lib/arena.lisp), the allocation hooks; XMemVirtualAlloc/Free/Query; the physical pages (allocate, map, map scatter, unmap, free: aliases of a store, `host-fmem-alias`); the working set statistics, XMemTransferMemory, XMemGetPageSize |
 | `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable; InitializeApiImpl(Ex, Ex2), UninitializeApiImpl, XErrorReport; the app state and constrained notifications (tokens only: the routine is never called) |
 | `hle/xcom.lisp`, `xareas.lisp`, `xapi.lisp` | QueryApiImpl: an API area is a COM object (16 bytes of the title's heap) whose vtable holds HLE thunks; a slot that is a flat export is an adapter (arguments one place down), a slot with no method is E_NOTIMPL. Areas: ApiImpl (XAsync, XTaskQueue, XThread), XGame, XSystem, XUser (and the gamertag's own interface), XFeature, XGameEvent |
+| `hle/xsave.lisp` | XGameSave (33 flat exports and the table's interface): providers by configuration id, containers, updates, blob data, in memory for the run (named limit: 8 configurations, 64 containers, 256 blobs, names of 127 characters); the folder is E_NOT_SUPPORTED |
 | `hle/xuserx.lisp` | XUser's gamer picture (a 70-byte PNG of ours), token and signature (8-bit and UTF-16), resolves with no UI, the sign-out deferral, the change events' tokens |
 | `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |
@@ -50,7 +51,7 @@ stub: its first call says `hle: TODO dll!name`, and it returns 0 (S_OK).
 
 ## Coverage
 
-678 exports in 25 DLLs (580 with a prototype). Bodies: xgameruntime.dll 110 of its 193 (XGameRuntime
+678 exports in 25 DLLs (580 with a prototype). Bodies: xgameruntime.dll 144 of its 193 (XGameRuntime
 12, XMem 24, XTaskQueue 15, XAsync 8, XSystem 9, XUser 35, XThread 4, XPackageGetUserLocale,
 XGameGetXboxTitleId, XErrorReport), xmem.dll all 14; the other 23 DLLs' 571 exports are stubs. The Win32
 exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
@@ -74,7 +75,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 - XUser is offline: one local user; its xuid, gamertag ("xspe"), the device and console ids,
   the versions (10.0.0.0), the locale ("en-US") and the title id (58535045h) are ours. The
   table has one XPackage function (XPackageGetUserLocale).
-- Not yet: the QueryApiImpl areas XGameSave, XPackage, XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay and XSpeechSynthesizer, and the other functions Blackwall's runtime adds
+- Not yet: the QueryApiImpl areas XPackage, XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay and XSpeechSynthesizer, and the other functions Blackwall's runtime adds
   (stubs); threads; the unwinder over `.pdata`; the GPU (D3D12 as the `dx12*` pairs,
   `src/isa/dx12/README.md`).
 - The TEB's offsets (StackBase 8h, StackLimit 10h, Self 30h, ThreadLocalStoragePointer 58h)
@@ -83,7 +84,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 ## Tests
 
 `tests/sys/xsx`: `mkxsx.c` writes PE32+ images of our own (no console's, game's or
-Microsoft's file); `xsx_load`, `xsx_xmem`, `xsx_xmem_virtual`, `xsx_taskqueue`, `xsx_lifecycle`, `xsx_user` and `xsx_queryapi` run them, and their exit code says that every
+Microsoft's file); `xsx_load`, `xsx_xmem`, `xsx_xmem_virtual`, `xsx_taskqueue`, `xsx_lifecycle`, `xsx_user`, `xsx_queryapi` and `xsx_gamesave` run them, and their exit code says that every
 check passed.
 `xsx_hookdecl` (no kit) reads and expands every file of the machine with ctil and checks that each
 declaration tools/ipclist collects from the forms (`defxdll`, `defxhle`, `defxhle-todo`) is in

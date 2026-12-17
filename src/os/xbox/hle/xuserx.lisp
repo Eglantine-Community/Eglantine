@@ -25,6 +25,8 @@
 (defconstant +hle-op-token16+ 4)
 (defconstant +hle-op-resolve+ 5)
 
+(declaim (notinline gs-work))
+
 (defconstant +dfr-base+ (+ +hobj-base+ #x8000))      ; the sign-out deferrals' handles, 16 bytes each
 (defconstant +dfr-max+ 16)
 
@@ -108,13 +110,14 @@
                  (progn (setf (aref *as-result* s) p)
                         (async-complete s 0 (+ 32 (* (if (= wide 1) 2 1) (+ +token-chars+ +signature-chars+ 2))))))))
     (5 (async-complete s 0 0))
-    (otherwise (async-complete s +e-not-supported+ 0)))
+    (otherwise (when (= (gs-work s) 0) (async-complete s +e-not-supported+ 0))))
   nil)
 
 (defun xgr-hle-cleanup (s)
   "operation S ended: the payload block of a picture or a token it holds is given back"
   (declare (type u32 s))
-  (when (and (= (aref *as-kind* s) +as-hle+) (>= (aref *as-op* s) 2) (<= (aref *as-op* s) 4)
+  (when (and (= (aref *as-kind* s) +as-hle+)
+             (or (and (>= (aref *as-op* s) 2) (<= (aref *as-op* s) 4)) (= (aref *as-op* s) 9))
              (/= (aref *as-result* s) 0))
     (heap-free (aref *as-result* s))
     (setf (aref *as-result* s) 0))

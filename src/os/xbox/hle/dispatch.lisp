@@ -15,6 +15,7 @@
   (xsys-reset)
   (xuserx-reset)
   (xapi-reset)
+  (xsave-reset)
   nil)
 
 (defun hle-slice ()
