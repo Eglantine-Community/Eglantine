@@ -533,7 +533,12 @@
      and less 2^52 it is v (Sterbenz); a 32-bit signed one offset by 2^31
      into that range first"
     (when (and (consp expr) (eq (car expr) 'int-to-f) (eq (second expr) :f64) (= (length expr) 4))
-      (let ((v (fourth expr)) (magic #x4330000000000000))
+      (let* ((v0 (fourth expr)) (magic #x4330000000000000)
+             ;; a value of fewer bits than its sign extension reads (CVTSI2SD's 64-bit read of a zero-extended
+             ;; 32-bit one) is that value, unsigned
+             (v (if (and (consp v0) (eq (car v0) 'sext) (integerp (second v0))
+                         (let ((u (fexact-int-width (third v0)))) (and u (< u (second v0)))))
+                    (third v0) v0)))
         (cond ((and (consp v) (eq (car v) 'sext) (eql (second v) 32))
                (list `(fsub :f64 :rne (logior (logxor (wrap 32 ,(third v)) ,(ash 1 31)) ,magic)
                             ,(+ magic (ash 1 31)))))
@@ -1573,6 +1578,9 @@
             (fp-flag-alternatives expr)
             ;; a flags word from the host's flag tiles (fpflags.lisp)
             (fp-flag-word-alternatives expr)
+            ;; a conversion's flags from its values and the inexact flag of one toward zero (fpflags.lisp)
+            (fp-cvt-flag-alternatives expr)
+            (fp-int-cvt-flag-alternatives expr)
             ;; an underflow before rounding from round-to-nearest tiles (fpflags.lisp)
             (fp-flag-residual-alternatives expr)
             (fp-flag-nan-arm-alternatives expr)))

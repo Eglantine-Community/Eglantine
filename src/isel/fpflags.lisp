@@ -61,9 +61,10 @@
 
   (defun fflags-parts (x)
     "X, (fflags OP . ARGS) with a keyword rounding mode, OP fadd fsub fmul fdiv fsqrt ffma (ARGS FMT RM
-     . operands) or fcvt (ARGS TO FROM RM operand), :f32 or :f64 -> (OP KEY OPERANDS W TINY): KEY (OP FMT
-     RM) or (fcvt TO FROM RM), W the operands' width, TINY :before or :after (none: :after, FFLAGS's);
-     nil for another form"
+     . operands), fcvt (ARGS TO FROM RM operand), fcvt-to-int (FMT RM A LO HI) or int-to-f (FMT RM I), :f32
+     or :f64 -> (OP KEY OPERANDS W TINY): KEY (OP FMT RM), (fcvt TO FROM RM), (fcvt-to-int FMT RM LO HI) or
+     (int-to-f FMT RM), W the operands' width, TINY :before or :after (none: :after, FFLAGS's); nil for
+     another form"
     (when (and (consp x) (eq (car x) 'fflags) (consp (cdr x)) (symbolp (second x)))
       (let* ((op (second x))
              (rest (cddr x))
@@ -75,6 +76,17 @@
                (and (= (length args) 4) (float-width (first args)) (float-width (second args)) (keywordp (third args))
                     (list op (list 'fcvt (first args) (second args) (third args)) (list (fourth args))
                           (float-width (second args)) tiny)))
+              ;; a conversion to an integer, KEY (fcvt-to-int FMT RM LO HI), or from one, KEY (int-to-f FMT RM):
+              ;; the prover blasts their flags exactly (prove.lisp's BLAST-CONVERSION-FLAGS), the cover takes
+              ;; them from a host's flag tile of the same KEY (FP-FLAG-WORD-ALTERNATIVES)
+              ((eq op 'fcvt-to-int)
+               (and (= (length args) 5) (member (first args) '(:f32 :f64)) (keywordp (second args))
+                    (integerp (fourth args)) (integerp (fifth args))
+                    (list op (list op (first args) (second args) (fourth args) (fifth args)) (list (third args))
+                          (float-width (first args)) tiny)))
+              ((eq op 'int-to-f)
+               (and (= (length args) 3) (member (first args) '(:f32 :f64)) (keywordp (second args))
+                    (list op (list op (first args) (second args)) (list (third args)) 64 tiny)))
               ((member op '(fadd fsub fmul fdiv fsqrt ffma))
                (and (>= (length args) 3) (float-width (first args)) (keywordp (second args))
                     (= (length (cddr args)) (case op (fsqrt 1) (ffma 3) (t 2)))
@@ -305,7 +317,7 @@
                (parts (or alone
                           (and (consp tail) (eq (car tail) 'logior) (= (length tail) 3) (fflags-parts (third tail))))))
           (cond
-            ((and parts (not (eq (first parts) 'fcvt))
+            ((and parts (not (member (first parts) '(fcvt fcvt-to-int int-to-f)))
                   (consp nan-arm) (eq (car nan-arm) 'if) (= (length nan-arm) 4))
              (let* ((f (if alone 0 (second tail)))
                     (ops (third parts))
@@ -388,11 +400,28 @@
                            (sort groups #'< :key #'car))))
         (if (cdr parts) (cons 'logior parts) (car parts)))))
 
+  (defun flag-arg-bind (p a)
+    "the binding (param . value) that makes the flag tile's operand P, a param, its (wrap k param) or its
+     (sext k param), the guest's operand A; nil where none does. A (sext k param) takes A's own (sext k X)
+     as X, and an A of fewer than k bits (its sign bit clear) as it is"
+    (cond ((symbolp p) (cons p a))
+          ((and (consp p) (eq (car p) 'wrap)) (cons (third p) a))
+          ((and (consp p) (eq (car p) 'sext) (integerp (second p)))
+           (cond ((and (consp a) (eq (car a) 'sext) (eql (second a) (second p))) (cons (third p) (third a)))
+                 ((let ((u (uwidth a))) (and u (< u (second p)))) (cons (third p) a))
+                 (t nil)))
+          (t nil)))
+
   (defun host-flag-word (tl args)
-    "the flag tile TL's body on the operands ARGS (its :flag-args bound to them): the host's status word"
-    (let ((binds (loop for p in (getf tl :flag-args) for a in args
-                       collect (cons (if (and (consp p) (eq (car p) 'wrap)) (third p) p) a))))
-      (simp (sublis binds (getf tl :body)))))
+    "the flag tile TL's body on the operands ARGS (its :flag-args bound to them, FLAG-ARG-BIND): the host's
+     status word; nil where an operand does not bind"
+    (let ((binds (loop for p in (getf tl :flag-args) for a in args collect (flag-arg-bind p a))))
+      (unless (member nil binds)
+        ;; an operand under the tile's (sext k param) is bound after the word is simplified: its sext of a
+        ;; narrower value stays, the tile's own form for the cover to match
+        (let ((late (loop for p in (getf tl :flag-args) for b in binds
+                          when (and (consp p) (eq (car p) 'sext)) collect b)))
+          (sublis late (simp (sublis (set-difference binds late) (getf tl :body))))))))
 
   (defun fp-flag-word-alternatives (expr)
     "a guest's flags word EXPR, (fflags OP FMT :RM . ARGS) (FFLAGS-PARTS), as the host's flag tile of OP in
@@ -402,17 +431,94 @@
       (when parts
         (destructuring-bind (op key args w tiny) parts
           (declare (ignore op w))
-          (let ((tl (find-if (lambda (tl) (and (equal (getf tl :flags-of) key) (= (length (getf tl :flag-args)) (length args))))
+          (let ((tl (find-if (lambda (tl) (and (equal (getf tl :flags-of) key) (= (length (getf tl :flag-args)) (length args))
+                                               (host-flag-word tl args)))
                              (host-flag-tiles))))
             (when tl
               (let* ((h (host-flag-word tl args))
-                     (same (eq tiny (getf tl :tininess)))
+                     ;; a conversion is never tiny: its underflow flag is 0 for either tininess
+                     (same (or (eq tiny (getf tl :tininess)) (member (car key) '(fcvt-to-int int-to-f))))
                      (bits (loop for (name . b) in *fflag-bits*
                                  unless (and (eq name :underflow) (not same)) collect b))
                      (moved (fflags-moved h (getf tl :flag-layout) bits)))
                 (list (if same
                           moved
                           `(logior ,moved (if (/= (logand ,expr 8) 0) 8 0)))))))))))
+
+  ;; ---- the cover: a conversion's flags from its values -------------------------------------------------
+
+  (defun fp-cvt-flag-alternatives (expr)
+    "EXPR, the flags of a FMT value converted to an integer in a mode RM and saturated to [LO, HI],
+     (fflags fcvt-to-int FMT RM A LO HI) (core's IEEE-TO-INT: invalid for a NaN or a value out of range,
+     else inexact where A has a fraction), as 1 where it is invalid, else INEXACT, from the host's tiles:
+     - INEXACT, 16 where A has a fraction, is the inexact flag of A converted toward zero to the signed
+       64-bit range in any mode: a value with a fraction is below 2^53 in magnitude, in that range
+       (the host's flag tile of that conversion, FP-FLAG-WORD-ALTERNATIVES);
+     - INVALID of a range strictly inside the signed 64-bit one (A64's FCVT*S to a W register, FCVT*U):
+       A a NaN, or its conversion in RM saturated to the 64-bit range below LO or above HI (that
+       saturation keeps every value the test tells apart);
+     - INVALID of the signed or the unsigned 64-bit range: the host's conversion tile of that range in
+       RM (TRUNCATING-CVT-TILE-INFO) gives its indefinite value, which no value in range gives but the
+       signed bound -2^63, A's own pattern then.
+     Nil for another form, and for the toward-zero conversion to the signed 64-bit range itself (its flag
+     tile's own)"
+    (when (and (consp expr) (eq (car expr) 'fflags) (eq (second expr) 'fcvt-to-int))
+      (let ((parts (fflags-parts expr)))
+        (when parts
+          (destructuring-bind (fmt rm lo hi) (cdr (second parts))
+            (let* ((a (first (third parts)))
+                   (w (float-width fmt))
+                   (min64 (- (ash 1 63))) (max64 (1- (ash 1 63)))
+                   (bits (simp `(wrap ,w ,a)))
+                   (nan `(> (logand ,bits ,(1- (ash 1 (1- w)))) ,(if (= w 64) #x7FF0000000000000 #x7F800000)))
+                   (rtz64 (and (eq rm :rtz) (eql lo min64) (eql hi max64)))
+                   (inexact `(logand (fflags fcvt-to-int ,fmt :rtz ,a ,min64 ,max64) 16))
+                   (pat (lambda (k) (ldb (byte 64 0) k)))
+                   (alts
+                     (cond ((and (< min64 lo) (<= lo hi) (< hi max64))
+                            (let ((v `(wrap 64 (fcvt-to-int ,fmt ,rm ,a ,min64 ,max64))))
+                              (list `(if ,nan 1 (if (< (sext 64 ,v) (sext 64 ,(funcall pat lo))) 1
+                                                    (if (> (sext 64 ,v) (sext 64 ,(funcall pat hi))) 1 ,inexact))))))
+                           ((or (and (eql lo min64) (eql hi max64)) (and (eql lo 0) (eql hi (1- (ash 1 64)))))
+                            (let ((signed (eql lo min64)))
+                              (loop for entry in (host-truncating-cvt-tiles)
+                                    when (and (eq (first entry) fmt) (eq (second entry) (if signed :signed :unsigned))
+                                              (eq (sixth entry) rm) (eql (seventh entry) 64))
+                                      collect (destructuring-bind (efmt esign param aw body emode ew) entry
+                                                (declare (ignore efmt esign emode ew))
+                                                (let* ((reg (simp (if (and aw (consp a) (eq (car a) 'wrap) (eql (second a) aw))
+                                                                      (third a) a)))
+                                                       (v (sublis (list (cons param reg)) body)))
+                                                  (if signed
+                                                      `(if (= ,v ,(ash 1 63))
+                                                           (if (= ,bits ,(if (= w 64) #xC3E0000000000000 #xDF000000)) ,inexact 1)
+                                                           ,inexact)
+                                                      `(if (= ,v ,(1- (ash 1 64))) 1 ,inexact)))))))
+                           (t nil))))
+              (unless rtz64 alts)))))))
+
+  (defun fp-int-cvt-flag-alternatives (expr)
+    "EXPR, the flags of an integer I converted to binary32 or binary64 in a mode RM, (fflags int-to-f FMT RM
+     I) (core's IEEE-FROM-INT: inexact alone, where I has more bits than the format's precision below its
+     leading one; the same in every mode): as those of the conversion to nearest (a host's flag tile in
+     MXCSR's reset mode); and of an unsigned 64-bit I (no sign extension of it) as those of I where its top
+     bit is clear, read as signed, else of I halved with its last bit or-ed back in (the bits below the
+     precision then hold a 1 exactly where I's do, its leading one one place lower)"
+    (when (and (consp expr) (eq (car expr) 'fflags) (eq (second expr) 'int-to-f))
+      (let ((parts (fflags-parts expr)))
+        (when parts
+          (destructuring-bind (fmt rm) (cdr (second parts))
+            (let* ((i (first (third parts)))
+                   (u (uwidth i))
+                   (out nil))
+              (unless (eq rm :rne)
+                (push `(fflags int-to-f ,fmt :rne ,i) out))
+              (when (and (eql u 64) (not (and (consp i) (eq (car i) 'sext))))
+                (push `(if (< (sext 64 ,i) 0)
+                           (fflags int-to-f ,fmt :rne (logior (ash ,i -1) (logand ,i 1)))
+                           (fflags int-to-f ,fmt :rne (sext 64 ,i)))
+                      out))
+              out))))))
 
   ;; ---- the cover: a directed result from a host's round-to-nearest tiles ------------------------------
 

@@ -539,7 +539,9 @@
                        (push `(rec-fp-status-clear ,r (rec-state-off rec-scratch) ,(getf tile :status-reset)) forms))
                      (push (form-call name (mapcar (lambda (o)
                                                      (let ((i (position (first o) params)))
-                                                       (cond ((eq o dest) (if to-gpr r d))
+                                                       ;; a flag tile's conversion to an integer writes the
+                                                       ;; result's general register, which MXCSR's word then takes
+                                                       (cond ((eq o dest) (if (or to-gpr (and flags (not (eq (third dest) 'isa.x86::vec)))) r d))
                                                              (i (or (nth i xs) (nth i args)))
                                                              ((eq (third o) 'isa.x86::vec) d)
                                                              (t 0))))

@@ -100,18 +100,22 @@
 
   (defun x86-flag-tile (tl layout)
     "the flag tile (the header) of TL, a scalar float tile on general registers (:xmm FORM) whose body is
-     x86's exact value of a sum, difference, product, quotient, root or fused multiply-add; nil for another"
+     x86's exact value of a sum, difference, product, quotient, root or fused multiply-add, or a conversion
+     to an integer or from one (CVTTSD2SI, CVTSI2SD: its flags whatever its value is, an integer operand
+     read from its general register); nil for another"
     (let* ((op (getf tl :op))
            (params (getf tl :params))
            (widths (getf tl :widths))
-           (b (getf tl :body)))
-      (when (and (getf tl :exact) (consp op) (eq (car op) :xmm) (every #'identity widths)
-                 (mentions-p b '(fadd fsub fmul fdiv fsqrt ffma)))
+           (b (getf tl :body))
+           (cvt (mentions-p b '(fcvt-to-int int-to-f))))
+      (when (and (consp op) (eq (car op) :xmm)
+                 (or (and (getf tl :exact) (every #'identity widths) (mentions-p b '(fadd fsub fmul fdiv fsqrt ffma)))
+                     cvt))
         (let* ((f (isa.x86:find-x86-form (second op)))
                (h (and f (x86-flag-word f layout))))
           (when (and h (mentions-p h '(fflags)))
             ;; the form's operands as the scalar tile reads them: a double its register, a single its low 32 bits
-            (let* ((h (simp (sublis (loop for p in params for w in widths when (= w 64) collect (cons `(wrap 64 ,p) p))
+            (let* ((h (simp (sublis (loop for p in params for w in widths when (eql w 64) collect (cons `(wrap 64 ,p) p))
                                     h :test #'equal)))
                    (fl (let ((found nil))
                          (labels ((walk (x)
@@ -122,10 +126,13 @@
                    (parts (and fl (fflags-parts fl))))
               (when (and parts (eq (fifth parts) :after)
                          (every (lambda (a) (or (member a params)
-                                                (and (consp a) (eq (car a) 'wrap) (eql (second a) 32) (member (third a) params))))
+                                                (and (consp a) (eq (car a) 'wrap) (eql (second a) 32) (member (third a) params))
+                                                ;; an integer converted, sign-extended from its register's low bits
+                                                (and (consp a) (eq (car a) 'sext) (member (second a) '(32 64))
+                                                     (member (third a) params))))
                                 (third parts))
                          (= (length (remove-duplicates (third parts) :test #'equal)) (length (third parts)))
-                         (every (lambda (s) (or (member s params) (member s '(fadd fsub fmul fdiv fsqrt ffma))))
+                         (every (lambda (s) (or (member s params) (member s '(fadd fsub fmul fdiv fsqrt ffma fcvt-to-int int-to-f))))
                                 (flatten-symbols-of h)))
                 (list :op (list :fpflags (second op)) :rkind :i64 :params params
                       :okinds (mapcar (lambda (p) (declare (ignore p)) :i64) params)
@@ -183,11 +190,12 @@
 
   (defun x86-fp-flags-parts (op)
     "the forms a flag tile OP, (:fpflags FORM), runs besides FORM: (moves status-load status-store), MOVES
-     each float operand's into an XMM register"
+     each float operand's into an XMM register (nil for an integer operand)"
     (let* ((tile (x86-tile-of-op op))
            (host (isel-host :x86)))
+      ;; an integer operand (a conversion from one, :widths nil) is read from its general register: no move
       (list (loop for w in (getf tile :widths)
-                  collect (if (= w 64) 'isa.x86::vmovq.xmm.r64/m64 'isa.x86::vmovd.xmm.r32/m32))
+                  collect (case w (64 'isa.x86::vmovq.xmm.r64/m64) (32 'isa.x86::vmovd.xmm.r32/m32) (t nil)))
             (glue-status-form :status-load host 64)
             (glue-status-form :status-store host 64))))
 
@@ -195,7 +203,7 @@
     "a flag tile's price (the header)"
     (destructuring-bind (moves load store) (x86-fp-flags-parts op)
       (+ (x86-cost (second op) nil)
-         (loop for m in moves sum (x86-cost m nil))
+         (loop for m in moves when m sum (x86-cost m nil))
          (x86-cost 'isa.x86::mov.r32.imm32 nil) (x86-cost 'isa.x86::mov.r/m32.r32 nil)
          (x86-cost load nil) (x86-cost store nil) (x86-cost 'isa.x86::mov.r32.r/m32 nil))))
 
@@ -208,5 +216,5 @@
              (s (funcall emit-form 'isa.x86::mov.r/m32.r32 (list c)))
              (l (funcall emit-form load (list s)))
              (q (funcall emit-form (second op) (cons l (loop for m in moves for d in deps
-                                                              collect (funcall emit-form m (list d)))))))
+                                                              collect (if m (funcall emit-form m (list d)) d))))))
         (funcall emit-form 'isa.x86::mov.r32.r/m32 (list (funcall emit-form store (list q))))))))

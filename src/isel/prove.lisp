@@ -1158,6 +1158,8 @@
          (blast-float x env))
         ((and (eq op 'fcvt) (keywordp (first args)) (keywordp (second args)) (keywordp (third args)))
          (blast-fcvt x env))
+        ;; a conversion's flags word, to an integer or from one: exact (BLAST-CONVERSION-FLAGS)
+        ((and (eq op 'fflags) (member (first args) '(fcvt-to-int int-to-f)) (blast-conversion-flags x env)))
         ;; an operation's flags word: a function of its operands, tininess deciding underflow alone (fpflags.lisp)
         ((and (eq op 'fflags) (fboundp 'fflags-parts) (fflags-parts x))
          (blast-fflags x env))
@@ -1725,12 +1727,15 @@
                 r (aig-mux sel new-r r)
                 st (aig-mux sel dropped st))))))
 
-  (defun blast-fcvt-to-int (x env w)
+  (defun blast-fcvt-to-int (x env w &optional flags)
     "Exact IEEE-754 bit-blasting of (fcvt-to-int FMT RM A LO HI) for binary32
      and binary64, matching core's IEEE-TO-INT: 0 for NaN; LO or HI by sign for
      infinities and magnitudes >= 2^K (K = max(|LO|,|HI|)'s bit length, < 126);
      exact rounded magnitude via BV-RSHIFT-STICKY and BV-IEEE-INC otherwise,
-     signed and saturated to [LO, HI]."
+     signed and saturated to [LO, HI]. FLAGS true: its flags word instead
+     (FFLAGS of it, IEEE-TO-INT's): invalid for a NaN, an infinity or a value
+     out of [LO, HI] (a magnitude >= 2^K is), else inexact where A had a
+     fraction (the bits the rounding cut, or a nonzero magnitude below 1/2)"
     (unless (= (length x) 6)
       (unprovable "a malformed fcvt-to-int" x))
     (let* ((rm (prove-rounding-mode (third x) env))
@@ -1753,11 +1758,14 @@
                  (is-zero (aig-and be-zero (logxor 1 frac-nz)))
                  (ge-k (logxor 1 (bv-lt be (bv-const (+ bias k)))))
                  (lt-half (bv-lt be (bv-const (1- bias))))
+                 (ge-wm (logxor 1 (bv-lt be (bv-const (+ bias wm)))))
                  (tiny-mag (bv-unsigned (vector (aig-and (logxor 1 is-zero) (bv-ieee-inc rm sign 0 0 1)))))
                  (m (bv-make (1+ wm) (lambda (i) (if (< i wm) (svref frac i) 1))))
                  (s (bv-sub (bv-const (+ bias wm)) be nil))
+                 (cut 0)
                  (mag-frac
                    (multiple-value-bind (q rbit sticky) (bv-rshift-sticky m s (integer-length (1+ wm)))
+                     (setq cut (aig-or rbit sticky))
                      (let* ((inc (bv-ieee-inc rm sign (svref q 0) rbit sticky))
                             (fw (min k wm))
                             (qu (bv-make (+ fw 2) (lambda (i) (if (< i fw) (svref q i) 0)))))
@@ -1771,17 +1779,65 @@
                                 (setq u (bv-make k (lambda (i)
                                                      (aig-mux sel (if (< i step) 0 (svref old (- i step)))
                                                               (svref old i)))))))
-                            (let ((mag-int (bv-unsigned u))
-                                  (ge-wm (logxor 1 (bv-lt be (bv-const (+ bias wm))))))
+                            (let ((mag-int (bv-unsigned u)))
                               (bv-mux lt-half tiny-mag (bv-mux ge-wm mag-int mag-frac nil) nil)))
                           (bv-mux lt-half tiny-mag mag-frac nil)))
                  (v (bv-mux sign (bv-neg mag nil) mag nil))
                  (v-lo (bv-const lo))
-                 (v-hi (bv-const hi))
-                 (clamped (bv-mux (bv-lt v v-lo) v-lo (bv-mux (bv-lt v-hi v) v-hi v nil) nil))
-                 (sat (bv-mux sign v-lo v-hi nil))
-                 (non-nan (bv-mux ge-k sat clamped nil)))
-            (bv-trim (bv-mux is-nan (bv-const 0) non-nan nil)))))))
+                 (v-hi (bv-const hi)))
+            (if flags
+                (let* ((invalid (aig-or is-nan (aig-or ge-k (aig-or (bv-lt v v-lo) (bv-lt v-hi v)))))
+                       (inexact (aig-mux lt-half (logxor 1 is-zero) (aig-and (logxor 1 ge-wm) cut))))
+                  (bv-make 6 (lambda (i) (case i (0 invalid) (4 (aig-and (logxor 1 invalid) inexact)) (t 0)))))
+                (let* ((clamped (bv-mux (bv-lt v v-lo) v-lo (bv-mux (bv-lt v-hi v) v-hi v nil) nil))
+                       (sat (bv-mux sign v-lo v-hi nil))
+                       (non-nan (bv-mux ge-k sat clamped nil)))
+                  (bv-trim (bv-mux is-nan (bv-const 0) non-nan nil)))))))))
+
+  (defun blast-int-to-f-flags (x env)
+    "Exact bit-blasting of (fflags int-to-f FMT RM I), FMT binary32 or binary64: inexact where I, a 65-bit
+     two's complement integer (BLAST-INT-TO-F), has a bit set more than the format's precision below its
+     leading one; no other flag (no integer of 65 bits overflows either format, nor is tiny). The same in
+     every mode"
+    (let* ((fmt (third x))
+           (p (case fmt (:f32 24) (:f64 53) (t (unprovable "an integer conversion's flags of that format" x))))
+           (v (bv-low (blast (fifth x) env 65) 65))
+           (sign (bv-bit v 64))
+           (mag (bv-mux sign (bv-neg (bv-make 66 (lambda (i) (bv-bit v (min i 64)))) 66) v 66))
+           (n 65)
+           (por (make-array n))
+           (higher 0)
+           (inexact 0))
+      (dotimes (i n)
+        (setf (svref por i) (aig-or (if (> i 0) (svref por (1- i)) 0) (bv-bit mag i))))
+      (loop for l from (1- n) downto p
+            do (let ((lead (aig-and (bv-bit mag l) (logxor 1 higher))))
+                 (setq inexact (aig-or inexact (aig-and lead (svref por (- l p))))
+                       higher (aig-or higher (bv-bit mag l)))))
+      (bv-make 6 (lambda (i) (if (= i 4) inexact 0)))))
+
+  (defun blast-conversion-flags (x env)
+    "(fflags fcvt-to-int FMT RM A LO HI) or (fflags int-to-f FMT RM I), binary32 or binary64, exact
+     (BLAST-FCVT-TO-INT, BLAST-INT-TO-F-FLAGS); a counterexample run evaluates it; nil for another"
+    (let* ((tail (member :tiny (cdr x)))
+           (args (subseq (cdr x) 0 (- (length (cdr x)) (length tail))))
+           (op (first args)) (fmt (second args)) (w (float-width fmt)))
+      (when (and (member fmt '(:f32 :f64))
+                 (or (and (eq op 'fcvt-to-int) (= (length args) 6)) (and (eq op 'int-to-f) (= (length args) 4))))
+        (if *prove-run*
+            (let* ((rm (prove-rounding-mode (third args) env))
+                   (vals (mapcar (lambda (a)
+                                   (let ((k (bv-constant (blast a env nil))))
+                                     (unless k (throw 'prove-run "a conversion operand that is no constant"))
+                                     k))
+                                 (cddr (cdr args))))
+                   (kw (nth rm '(:rne :rna :rtz :rup :rdn))))
+              (bv-const (if (eq op 'fcvt-to-int)
+                            (eval `(fflags fcvt-to-int ,fmt ,kw ,(ldb (byte w 0) (first vals)) ,(second vals) ,(third vals)))
+                            (eval `(fflags int-to-f ,fmt ,kw ,(first vals))))))
+            (if (eq op 'fcvt-to-int)
+                (blast-fcvt-to-int args env w t)
+                (blast-int-to-f-flags x env))))))
 
   (defun blast-fround-int (x env w)
     "Exact IEEE-754 bit-blasting of (fround-int FMT RM A) for binary32 and
@@ -1868,7 +1924,7 @@
       (case op
         ;; an integer converted: a function of the integer (BLAST-INT-TO-F); conversions to integer
         ;; and roundToIntegral: exact IEEE-754 bit-blasting (BLAST-FCVT-TO-INT, BLAST-FROUND-INT)
-        (int-to-f (blast-int-to-f x env w))
+        (int-to-f (or (blast-int-to-f-exact x env w) (blast-int-to-f x env w)))
         (fcvt-to-int (blast-fcvt-to-int x env w))
         (fround-int (blast-fround-int x env w))
         (fneg (let ((v (blast (third x) env w)))
@@ -1943,6 +1999,45 @@
              (when (and (not *prove-host*) (fboundp 'fflags-residual-facts) (fexact-directed-op-p x))
                (push (list key x env result w) *prove-directed*))
              out)))))))
+
+  (defun blast-int-to-f-exact (x env w)
+    "Exact IEEE-754 bit-blasting of (int-to-f FMT RM I) for binary32 and binary64, matching core's
+     IEEE-FROM-INT: I read as a 65-bit two's complement integer (as BLAST-INT-TO-F reads it), +0 for 0,
+     else its magnitude normalized (its leading one counted by halving shifts), cut to the format's
+     precision and rounded in RM (BV-IEEE-INC), a carry out of the significand one more in the exponent
+     (no 65-bit integer overflows either format); nil for another format or a mode not known"
+    (let ((rm (prove-rounding-mode (third x) env)))
+      (when (and rm (member (second x) '(:f32 :f64)))
+        (multiple-value-bind (p bias) (if (= w 64) (values 53 1023) (values 24 127))
+          (let* ((v (bv-low (blast (fourth x) env 65) 65))
+                 (sign (bv-bit v 64))
+                 (mag (bv-mux sign (bv-neg (bv-make 66 (lambda (i) (bv-bit v (min i 64)))) 66) v 66))
+                 (n (bv-make 65 (lambda (i) (bv-bit mag i))))
+                 (lz-bits nil)
+                 (zero (bv-zerop n)))
+            ;; normalize: the leading one moved to bit 64, the shift's bits (64 32 ... 1) kept
+            (dolist (j '(64 32 16 8 4 2 1))
+              (let* ((top 1))
+                (loop for i from (- 65 j) below 65 do (setq top (aig-and top (logxor 1 (svref n i)))))
+                (let ((old n) (sel top))
+                  (setq n (bv-make 65 (lambda (i) (aig-mux sel (if (>= i j) (svref old (- i j)) 0) (svref old i))))))
+                (push (cons j top) lz-bits)))
+            (let* ((lz (bv-unsigned (bv-make 7 (lambda (k) (cdr (assoc (ash 1 k) lz-bits))))))
+                   (lsb (svref n (- 65 p)))
+                   (rbit (svref n (- 64 p)))
+                   (sticky (let ((r 0)) (dotimes (i (- 64 p) r) (setq r (aig-or r (svref n i))))))
+                   (inc (bv-ieee-inc rm sign lsb rbit sticky))
+                   (sig (bv-add (bv-unsigned (bv-make p (lambda (i) (svref n (+ (- 65 p) i))))) (bv-const 0) inc (+ p 2)))
+                   (carry (bv-bit sig p))
+                   ;; the biased exponent: bias + 64 - lz, one more on a carry
+                   (e (bv-add (bv-sub (bv-const (+ bias 64)) lz nil) (bv-const 0) carry nil))
+                   (ew (- w p))
+                   (bits (bv-make w (lambda (i)
+                                      (cond ((< i (1- p)) (aig-and (logxor 1 carry) (bv-bit sig i)))
+                                            ((< i (1- w)) (bv-bit e (- i (1- p))))
+                                            (t sign))))))
+              (declare (ignore ew))
+              (bv-mux zero (bv-const 0) (bv-unsigned bits) nil)))))))
 
   (defun blast-int-to-f (x env w)
     "(int-to-f FMT MODE V), an integer converted to a float, as a float operation (BLAST-FLOAT): a function of

@@ -3904,11 +3904,14 @@
   (defvar *trunc-cvt-tile-cache* nil "(tiles . entries): parsed sentinel-returning truncating FP->int tiles")
 
   (defun truncating-cvt-tile-info (tl)
-    "when TL is a 1-operand :i64 tile truncating a FMT float toward zero to a 64-bit integer with a
+    "when TL is a 1-operand :i64 tile converting a FMT float to a 64-bit integer in a mode of its own
+     (toward zero: CVTTSD2SI; MXCSR's reset mode, to nearest: CVTSD2SI; an embedded rounding) with a
      NaN/out-of-range sentinel (2^63 for :signed, 2^64-1 for :unsigned), return
-     (FMT SIGNEDNESS PARAM ARG-WRAP BODY); else nil"
-    (when (and (eq (getf tl :rkind) :i64) (= (length (getf tl :params)) 1))
-      (let ((b (getf tl :body)) (param (first (getf tl :params))))
+     (FMT SIGNEDNESS PARAM ARG-WRAP BODY MODE W); else nil. A lane tile of W bits (a lane kind: CVTTPS2DQ's
+     32-bit lanes) the same, its integer, sentinel and range of W bits, W the float's width"
+    (when (and (or (eq (getf tl :rkind) :i64) (lane-kind-width (getf tl :rkind))) (= (length (getf tl :params)) 1))
+      (let* ((b (getf tl :body)) (param (first (getf tl :params)))
+             (w (or (lane-kind-width (getf tl :rkind)) 64)))
         (when (and (consp b) (eq (car b) 'if) (= (length b) 4)
                    (consp (second b)) (eq (car (second b)) 'fnan-p) (= (length (second b)) 3)
                    (member (second (second b)) '(:f32 :f64)))
@@ -3925,14 +3928,16 @@
                                ((and (eq (car x) 'fcvt-to-int) (= (length x) 6)) x)
                                (t (some #'find-cvt (cdr x))))))
                 (let ((c (find-cvt b)))
-                  (when (and c (eq (second c) fmt) (eq (third c) :rtz) (equal (fourth c) arg))
+                  (when (and c (eq (second c) fmt) (keywordp (third c)) (equal (fourth c) arg)
+                             (or (eql w 64) (eql w (float-width fmt))))
                     (let ((signedness
-                            (cond ((and (eql (fifth c) (- -1 (ash 1 63))) (eql (sixth c) (ash 1 63)) (eql ind (ash 1 63)))
+                            (cond ((and (eql (fifth c) (- -1 (ash 1 (1- w)))) (eql (sixth c) (ash 1 (1- w)))
+                                        (eql ind (ash 1 (1- w))))
                                    :signed)
-                                  ((and (eql (fifth c) -1) (eql (sixth c) (ash 1 64)) (eql ind (1- (ash 1 64))))
+                                  ((and (eql (fifth c) -1) (eql (sixth c) (ash 1 w)) (eql ind (1- (ash 1 w))))
                                    :unsigned))))
                       (when signedness
-                        (list fmt signedness param arg-wrap b))))))))))))
+                        (list fmt signedness param arg-wrap b (third c) w))))))))))))
 
   (defun host-truncating-cvt-tiles ()
     "the parsed truncating float-to-int tiles of *TILE-SOURCE*, memoized per tile list"
@@ -3962,14 +3967,14 @@
                          (if (> (sext 64 ,w) (sext 64 ,(funcall pat hi))) ,(funcall pat hi) ,w))))))))))
 
   (defun saturating-cvt-alternatives (expr)
-    "a FMT value truncated to an integer saturated to the signed or unsigned 64-bit range, 0 for a
-     NaN ((fcvt-to-int FMT :rtz A LO HI), or its 64-bit wrap), as each host truncating conversion
-     tile of that signedness with its indefinite sentinel replaced by 0 on NaN or the bound on A's side"
+    "a FMT value converted to an integer in a mode RM, saturated to the signed or unsigned 64-bit range, 0
+     for a NaN ((fcvt-to-int FMT RM A LO HI), or its 64-bit wrap), as each host conversion tile of that
+     signedness and mode (TRUNCATING-CVT-TILE-INFO) with its indefinite sentinel replaced by 0 on NaN or
+     the bound on A's side"
     (let ((c (if (and (consp expr) (eq (car expr) 'wrap) (eql (second expr) 64)) (third expr) expr)))
       (when (and (consp c) (eq (car c) 'fcvt-to-int) (= (length c) 6) (member (second c) '(:f64 :f32))
-                 (eq (third c) :rtz))
+                 (keywordp (third c)))
         (destructuring-bind (fmt rm a lo hi) (cdr c)
-          (declare (ignore rm))
           (let* ((w (if (eq fmt :f64) 64 32))
                  (signedness (cond ((and (eql lo (- (ash 1 63))) (eql hi (1- (ash 1 63)))) :signed)
                                    ((and (eql lo 0) (eql hi (1- (ash 1 64)))) :unsigned)))
@@ -3978,9 +3983,10 @@
                           ,(if (= w 64) #x7FF0000000000000 #x7F800000))))
             (when signedness
               (loop for entry in (host-truncating-cvt-tiles)
-                    when (and (eq (first entry) fmt) (eq (second entry) signedness))
-                      collect (destructuring-bind (efmt esign param aw body) entry
-                                (declare (ignore efmt esign))
+                    when (and (eq (first entry) fmt) (eq (second entry) signedness) (eq (sixth entry) rm)
+                              (eql (seventh entry) 64))
+                      collect (destructuring-bind (efmt esign param aw body emode ew) entry
+                                (declare (ignore efmt esign emode ew))
                                 (let* ((reg (simp (if (and aw (consp a) (eq (car a) 'wrap) (eql (second a) aw))
                                                       (third a) a)))
                                        (v (sublis (list (cons param reg)) body)))
