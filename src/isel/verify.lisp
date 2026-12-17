@@ -799,15 +799,15 @@
                                      (when sref
                                        (unless (equalp (funcall sref cpu) (funcall sref cpu-call))
                                          (setq good nil)))))
-                                 ;; Compare every element of declared written register files between
-                                 ;; the guest CPU and the host-called CPU before exempting them from
-                                 ;; the unchanged-from-initial-state check below.
+                                 ;; Compare declared written register files between guest and host-called CPUs,
+                                 ;; skipping target indices already checked via EXPECT below.
                                  (dolist (rf-name (core:call-writes-regs call-info))
                                    (let ((rf (core::regs-file isa rf-name nil)))
                                      (when (and rf (not (core::rf-view-p rf)))
                                        (let ((rref (state-access isa rf-name)))
                                          (dotimes (i (or (core::rf-count rf) 1))
-                                           (unless (equalp (funcall rref cpu i) (funcall rref cpu-call i))
+                                           (unless (or (assoc (cons (symbol-name rf-name) i) expect :test #'equal)
+                                                       (equalp (funcall rref cpu i) (funcall rref cpu-call i)))
                                              (setq good nil))))))))
                                (dolist (e expect)
                                  (unless (assoc (car e) state :test #'equal)

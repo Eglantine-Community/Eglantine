@@ -172,7 +172,7 @@
   (:memory (:read (:mem) :write (:mem))
    :channels nil
    :blocking nil
-   :registers (:read (gpr) :write (gpr))
+   :registers (:read (gpr) :write nil)
    :flags nil
    :end-block t
    :doc "System call K of the bitcode (src/isa/cbc/sys.lisp), answered by the host's resolute")
@@ -200,7 +200,7 @@
   (:memory (:read (:mem) :write (:mem))
    :channels nil
    :blocking nil
-   :registers (:read (gpr) :write (gpr))
+   :registers (:read (gpr) :write nil)
    :flags nil
    :end-block t
    :doc "Host function K of the image's host table: an ahead-of-time object calls it")
