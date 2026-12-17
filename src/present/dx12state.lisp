@@ -9,11 +9,7 @@
 (define-present-state
   (width 640 :type u32)
   (height 480 :type u32)
-  (mode 2 :type u32)
-  (queue 0 :type u64)
   (root-sig 0 :type u64)
-  (srv-heap 0 :type u64)
-  (sampler-heap 0 :type u64)
   (cmd 0 :type u64)
   (arena (make-dx12-arena) :type dx12-arena)
   (shader-arena (make-dx12-arena) :type dx12-arena)

@@ -101,10 +101,7 @@
   (declare (type present p))
   (present-reset-common p)
   (setf (pr-device p) 0
-        (pr-queue p) 0
         (pr-root-sig p) 0
-        (pr-srv-heap p) 0
-        (pr-sampler-heap p) 0
         (pr-cmd p) 0
         (pr-shader-count p) 0
         (pr-shader-next p) 0
@@ -145,12 +142,8 @@
       (setf (pr-open p) 1
             (pr-width p) width
             (pr-height p) height
-            (pr-mode p) mode
             (pr-device p) (host-dx12p-device)
-            (pr-queue p) (host-dx12p-queue)
             (pr-root-sig p) (host-dx12p-root-signature)
-            (pr-srv-heap p) (host-dx12p-srv-heap)
-            (pr-sampler-heap p) (host-dx12p-sampler-heap)
             (pr-in-flight p) (logand (max 1 (min 8 (host-dx12p-in-flight))) #xFF))
       (present-dx12-ensure-shaders p)
       (present-reset-upload p)
@@ -259,11 +252,6 @@
     (host-dx12p-flush)
     (present-end-cmd p))
   nil)
-(defun present-pass-barrier ()
-  (let ((p *present*))
-    (when (= (pr-cmd p) 0)
-      (present-frame p)))
-  (host-dx12p-pass-barrier))
 
 (defun present-bind-cbv (slot offset)
   (declare (type u32 slot offset))
@@ -335,9 +323,6 @@
 (defun present-put8 (off v) (declare (type u32 off v)) (host-dx12p-put8 off v))
 (defun present-put16 (off v) (declare (type u32 off v)) (host-dx12p-put16 off v))
 (defun present-put32 (off v) (declare (type u32 off v)) (host-dx12p-put32 off v))
-(defun present-put-bytes (off src n)
-  (declare (type u32 off n) (type (simple-array (unsigned-byte 8) (65536)) src))
-  (host-dx12p-put-bytes off src n))
 (defun present-upload-gpu-va (off) (declare (type u32 off)) (host-dx12p-upload-gpu-va off))
 (defun present-shader-stage-arena () (pr-shader-arena *present*))
 
@@ -566,5 +551,4 @@
   (host-dx12p-dump path))
 
 (defun present-pixel (x y) (declare (type u32 x y)) (host-dx12p-pixel x y))
-(defun present-dump (path) (declare (type string path)) (host-dx12p-dump path))
 (defun present-debug-errors () (host-dx12p-debug-errors))
