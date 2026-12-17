@@ -49,3 +49,20 @@
     (format t "fmadd-float without the addend case: ~(~A~)~%"
             (if (eq (second e) :refused) (third e)
                 (first (prove-guest-variant 'isa.a64::a64 host (first e) (second e)))))))
+
+;; RND 4-field stride covers every 2-bit value, UNSAT guard is refused, and satisfiable guard stays unsampled-checked
+(let ((host (isel-host :x86)))
+  (let ((*seed* (guest-sample-seed 'isa.a64::fsub-float))
+        (seen nil))
+    (dotimes (i 32)
+      (pushnew (rnd 2) seen)
+      (rnd 5) (rnd 5) (rnd 5))
+    (format t "rnd 4-field stride 2-bit values: ~S~%" (sort seen #'<)))
+  (let ((*auto-pair-samples* 8))
+    (multiple-value-bind (reason unsampled)
+        (auto-pair-variant 'isa.a64::a64 host 'isa.a64::fadd-float
+                           '(0 ((eql isa.a64::ftype '99)) nil nil))
+      (format t "unsat-guard check: reason=~S unsampled=~S~%" reason unsampled))
+    (format t "satisfiable guard unsat-p: ~S~%"
+            (auto-pair-guard-unsat-p 'isa.a64::a64 'isa.a64::fadd-float
+                                     '((= isa.a64::rn 7) (= isa.a64::rm 11) (= isa.a64::rd 13))))))

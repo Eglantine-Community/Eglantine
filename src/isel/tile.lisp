@@ -1463,11 +1463,12 @@
 
   (defvar *seed* 12345)
   (defun rnd (bits)
-    "a deterministic pseudo-random integer of BITS bits (ECL and ctil agree)"
+    "a deterministic pseudo-random integer of BITS bits (ECL and ctil agree): takes the upper 16 bits of
+     each 31-bit LCG step so small-field draws do not lock into period 2^k"
     (let ((r 0))
-      (loop for i below (ceiling bits 31)
+      (loop for i below (ceiling bits 16)
             do (setq *seed* (mod (+ (* *seed* 1103515245) 12345) 2147483648)
-                     r (logior (ash r 31) *seed*)))
+                     r (logior (ash r 16) (ash *seed* -15))))
       (ldb (byte bits 0) r))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)

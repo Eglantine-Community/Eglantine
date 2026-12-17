@@ -76,9 +76,23 @@
              (let ((s (if form (subseq s 0 form) s)))
                (if (> (length s) 120) (subseq s 0 120) s))))))
 
+  (defun auto-pair-guard-unsat-p (isa name guards)
+    "true when GUARDS (non-seed guards) of ISA instruction NAME are unsatisfiable by SAT"
+    (let ((g (remove-if #'seed-guard-p guards)))
+      (and g
+           (let ((insn (find-insn isa name)))
+             (eq (car (prove-same 0 1
+                                  :fields (guest-field-widths isa insn)
+                                  :slots (guest-slots isa)
+                                  :assume `(and ,@g)
+                                  :isa isa
+                                  :reg-width (target-width isa '(:gpr nil))))
+                 :proved)))))
+
   (defun auto-pair-variant (isa host name variant)
-    "VARIANT of ISA instruction NAME on HOST checked on *AUTO-PAIR-SAMPLES* samples and proved -> nil when it
-     holds, else the reason it is dropped"
+    "VARIANT of ISA instruction NAME on HOST checked on *AUTO-PAIR-SAMPLES* samples and proved -> (values nil
+     unsampled-p) when it holds (UNSAMPLED-P non-nil when 0 samples matched a satisfiable guard), else (values
+     reason nil)"
     (multiple-value-bind (ok n)
         (let ((*seed* (guest-sample-seed name)))
           ;; the samples run the guest's interpreter, whose console (an HLE build's gaps) is no report
@@ -86,22 +100,28 @@
             (with-output-to-string (*standard-output*)
               (setq r (multiple-value-list (verify-guest-variant isa host name variant *auto-pair-samples*))))
             (values-list r)))
-      (if (< ok n)
-          (format nil "a sample disagrees (~D of ~D hold)" ok n)
-          (let ((r (prove-guest-variant isa host name variant)))
-            (if (eq (car r) :proved)
-                nil
-                (format nil "not proved: ~(~A~)~@[ (~A)~]" (car r)
-                        (let ((why (second r))) (and (stringp why) (if (> (length why) 80) (subseq why 0 80) why)))))))))
+      (cond ((< ok n)
+             (values (format nil "a sample disagrees (~D of ~D hold)" ok n) nil))
+            ((and (> *auto-pair-samples* 0) (zerop n)
+                  (auto-pair-guard-unsat-p isa name (second variant)))
+             (values "unsatisfiable guard" nil))
+            (t
+             (let ((r (prove-guest-variant isa host name variant)))
+               (if (eq (car r) :proved)
+                   (values nil (and (> *auto-pair-samples* 0) (zerop n)))
+                   (values (format nil "not proved: ~(~A~)~@[ (~A)~]" (car r)
+                                   (let ((why (second r))) (and (stringp why) (if (> (length why) 80) (subseq why 0 80) why))))
+                           nil)))))))
 
   (defun auto-pair-check (isa host entry)
-    "ENTRY (name variant ...) with its variants checked and proved -> (name kept-variants dropped-reasons)"
+    "ENTRY (name variant ...) with its variants checked and proved -> (name kept-variants dropped-reasons unsampled-p)"
     (destructuring-bind (name . variants) entry
-      (let ((kept nil) (why nil))
+      (let ((kept nil) (why nil) (unsampled nil))
         (dolist (v variants)
-          (let ((r (auto-pair-variant isa host name v)))
+          (multiple-value-bind (r uns) (auto-pair-variant isa host name v)
+            (when uns (setq unsampled t))
             (if r (push r why) (push v kept))))
-        (list name (nreverse kept) (nreverse why)))))
+        (list name (nreverse kept) (nreverse why) unsampled))))
 
   (defun auto-pair-trivial-p (variant)
     "does VARIANT (cost guards writes assume) write nothing? The variant of a case whose destination is a
@@ -144,12 +164,14 @@
                                 :what (format nil "the ~(~A~) plans' checks" (core::isa-key isa))
                                 :name #'first :limit *auto-pair-limit*
                                 :failed (lambda (e message)
-                                          (list (first e) nil (list (auto-pair-reason message))))))
+                                          (list (first e) nil (list (auto-pair-reason message)) nil))))
            (plans nil))
       (dolist (c checked)
-        (destructuring-bind (name kept why) c
+        (destructuring-bind (name kept why unsampled) c
           (let ((why (append why (cdr (assoc name uncovered)))))
             (when kept (push (cons name kept) plans))
+            (when (and kept unsampled)
+              (push (list name "warning: proved, 0 samples applied") refused))
             (when why
               (push (list name (cond ((not kept) (first why))
                                      ((every #'auto-pair-trivial-p kept) (format nil "trivial: ~A" (first why)))
@@ -194,7 +216,8 @@
            (partial (count-if (lambda (r) (eql 0 (search "partial: " (second r)))) refusals))
            (trivial (loop for r in refusals when (eql 0 (search "trivial: " (second r))) collect (first r)))
            (real (remove-if (lambda (p) (member (first p) trivial)) plans))
-           (timed (count-if #'auto-pair-timed-out-p refusals)))
+           (timed (count-if #'auto-pair-timed-out-p refusals))
+           (warned (count-if (lambda (r) (eql 0 (search "warning: " (second r)))) refusals)))
       ;; an instruction whose only plans write nothing (AUTO-PAIR-TRIVIAL-P) is counted apart, not as planned
       (format t "~A: ~D of ~D instructions~:[~*~; (~D in all)~] with a proved plan (~D variants), ~D of them partial; ~
                  ~D with only plans that write nothing (~D variants); ~D refused~
@@ -202,7 +225,7 @@
               title (length real) total (/= parts 1) all (reduce #'+ real :key (lambda (p) (length (cdr p))))
               partial (length trivial) (- (reduce #'+ plans :key (lambda (p) (length (cdr p))))
                                           (reduce #'+ real :key (lambda (p) (length (cdr p)))))
-              (- (length refusals) partial (length trivial) timed) (and (> timed 0) timed))
+              (- (length refusals) partial (length trivial) timed warned) (and (> timed 0) timed))
       (let ((reasons nil))
         (dolist (r refusals)
           (let ((e (assoc (second r) reasons :test #'string=)))

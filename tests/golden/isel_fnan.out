@@ -1,14 +1,17 @@
 a64 :fpcr: nan rule :snan-first, invalid gives 7FF8000000000000, tininess :before
 x86 :mxcsr: nan rule :first-operand, invalid gives FFF8000000000000, tininess :after
 fsqrt-float single and double: 64 of 64 samples hold, proved
-fadd-float single and double: 32 of 32 samples hold, proved
-fsub-float single and double: 32 of 32 samples hold, proved
-fmul-float single and double: 32 of 32 samples hold, proved
-fnmul-float single and double: 32 of 32 samples hold, proved
-fdiv-float single and double: 32 of 32 samples hold, proved
+fadd-float single and double: 64 of 64 samples hold, proved
+fsub-float single and double: 64 of 64 samples hold, proved
+fmul-float single and double: 64 of 64 samples hold, proved
+fnmul-float single and double: 64 of 64 samples hold, proved
+fdiv-float single and double: 64 of 64 samples hold, proved
 fmadd-float double: 64 of 64 samples hold, proved
 fmsub-float double: 64 of 64 samples hold, proved
 fnmadd-float double: 64 of 64 samples hold, proved
 fnmsub-float double: 64 of 64 samples hold, proved
 fmadd-float without the addend case: refuted
+rnd 4-field stride 2-bit values: (0 1 2 3)
+unsat-guard check: reason="unsatisfiable guard" unsampled=NIL
+satisfiable guard unsat-p: NIL
 [exit 0]
