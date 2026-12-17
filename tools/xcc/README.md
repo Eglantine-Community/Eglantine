@@ -35,7 +35,7 @@ lines.
 | `util.c` | Memory, string buffers, interned names, and the targets |
 | `main.c` | The command line |
 | `ebnf/` | The EBNF parser generator of the front ends, in Lisp ([ebnf/README.md](ebnf/README.md)): the C parser in Lisp, and later Rust and C++, are built on it |
-| `src/` | xcc in Lisp, which replaces the C files part by part ("xcc in Lisp" below): the preprocessor and -E so far |
+| `src/` | xcc in Lisp, which replaces the C files part by part ("xcc in Lisp" below): the preprocessor, the parser, -E, -c and --tree so far |
 
 The preprocessor and the parser come from ucas's cfront ([UCAS-CFRONT] in
 `docs/refs.md`), without the parts that rewrite C into C.
@@ -938,6 +938,7 @@ lowers it where the build's C compiler is xcc (`XSPE_TOOLS_CC=xcc`). `libc/` sta
 | Preprocessor | `ppdata.lisp`, `pp.lisp`, `ppexpr.lisp`, `ppdir.lisp` | `pp.c` | `xcc_lisp_pp`: `-E` of each `tests/xcc/*.c` for each target |
 | Command line, `@FILE`, `-E`, `-MD`, objects of `xcc -c` as input | `main.lisp` | `main.c` | `xcc_lisp_opt`: each command line of `tests/xcc/lispopt.txt` |
 | Archives of the link, `-l` | `ar.lisp`, `main.lisp` | `ar.c`, `main.c` | `xcc_lisp_opt` (the archives' faults, and the members' `-march` and `-mtune` before the link) |
+| Types, tree, symbols, parser, warnings, `-c`, `--tree` | `ctype.lisp`, `ast.lisp`, `parse.lisp`, `pdecl.lisp`, `pwarn.lisp`, `main.lisp` | `parse.c`, `main.c` | `xcc_lisp_tree` (`--tree` of each `tests/xcc/*.c` for each target), `xcc_lisp_warn` (`-Wall -Wextra -Wconversion -c` of those and of xcc's own C), `xcc_lisp_parse` (the errors of `tests/xcc/lispparse.txt`), `xcc_lisp_opt` |
 
 The store is a structure of arrays of fixed size: no allocation as it runs. pp.c's token buffers are ranges of one
 pool in four regions (`pp.lisp`); a capacity that is full stops the run with the name of its setting (`xcc-tok-t`,
@@ -947,8 +948,14 @@ The host's CPU comes from the host functions `host-cpuid` and `host-xgetbv0` (`s
 `tools/ctil/resolute/common/cpuidrt.h`), which give 0 on a host that is not x86. The host's system and CPU are build
 constants (`--set xcc-host-linux=1`, `--set xcc-host-aarch64=1`), as `XCC_HOST_LINUX` and `__aarch64__` are to the C.
 
-Not done yet: the contract's tail (`cf_pp_tail`), the parser (on `ebnf/`, and with it `-c`, `--tree`, `--bitcode`,
-`--lisp` and `--exe`), the lowering and the link (the members it takes, the C library's directory, cbcaot). `xccl`
+The parser is parse.c step for step, a recursive descent: parse.c stops at its first error by `longjmp`, and
+`parse.lisp` keeps the first message and reads every token after it as the end, so that each loop stops. The
+types are made once in a run, by its target; the nodes, the lists and the symbols of every unit are one pool
+each, and a unit keeps its tokens' state (`ast.lisp`), as the link wants every unit at once. `strtod` and `strtof`
+of a floating constant are the host's (`host-strtod`), and `--tree` prints a double as glibc's `%a` does.
+
+Not done yet: the contract's tail (`cf_pp_tail`), the grammar of the parser on `ebnf/`, the lowering (with it
+`--bitcode`, `--lisp` and `--exe`) and the link (the members it takes, the C library's directory, cbcaot). `xccl`
 names each of these and stops with 2.
 
 ## Not done

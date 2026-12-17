@@ -416,6 +416,15 @@ int32_t CTIL_N(host_program)(uint32_t ea, uint32_t max)
 	return (int32_t)n;
 }
 
+/* C's strtod (src/lib/hosts.lisp): dosrt.c has no correctly rounded decimal conversion, which needs big
+ * integers; refused, said once, and a quiet NaN */
+uint64_t CTIL_N(host_strtod)(uint32_t ea, uint32_t len, uint32_t single)
+{
+	(void)ea, (void)len, (void)single;
+	REFUSE("strtod and strtof (dosrt.c has no decimal conversion)");
+	return 0x7FF8000000000000ull;
+}
+
 /* ---- host files (src/lib/hosts.lisp) ---- */
 
 #define HOST_FILE_MAX 16

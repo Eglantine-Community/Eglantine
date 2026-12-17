@@ -2,7 +2,8 @@
 # lispopt.txt: the command lines of tests/xcc/lispopt.cmake, one a line, split as a shell splits them (a '#'
 # line is a note). Each runs in a new directory that holds lispopt.cmake's small inputs: b.c (#include
 # "inc.h" and "sub dir/sp.h"), c.c, response files (r1.rsp, r2.rsp in r1.rsp, bad.rsp, n0.rsp to n10.rsp
-# nested 11 deep), objects of xcc -c by hand (p1.o to p5.o), old.o of another version, foreign.o, s.s.
+# nested 11 deep), objects of xcc -c by hand (p1.o to p5.o), old.o of another version, foreign.o, s.s,
+# warn.c (a copy of tests/xcc/warn.c) and m.c (#include <math.h>).
 -E b.c
 -E -march=haswell b.c
 -E -march=native b.c
@@ -97,10 +98,28 @@ bsdpast.a b.c
 nosuch.a b.c
 p2.o long.a
 -march=haswell p3.o p2.o bsd.a nonobj.a
-# with the parser (parse.c), not yet in xcc in Lisp:
-# -c -MD b.c
-# -c -MD -MF deps.d -MT 'tgt one' -MT two b.c
-# -c b.c -o b.o
-# -c -g b.c -o b.o
-# -c --native b.c -o b.o
-# -c -march=haswell -mtune=znver4 b.c -o b.o
+# with the parser (parse.c): -c, --tree, and the warnings of warn.cmake (warn.c), one in <math.h> (m.c)
+-c -MD b.c
+-c -MD -MF deps.d -MT 'tgt one' -MT two b.c
+-c b.c -o b.o
+-c -g b.c -o b.o
+-c --native b.c -o b.o
+-c -march=haswell -mtune=znver4 b.c -o b.o
+--tree b.c
+-t mipsel-o32 --tree c.c
+-c -Wconversion m.c
+-c -Wconversion -Werror m.c
+-c -DCASE_CLEAN -Wall -Wextra -Wconversion -Werror warn.c
+-c -DCASE_UNUSED -Wall warn.c
+-c -DCASE_UNUSED -Wall -Wextra warn.c
+-c -DCASE_UNUSED -Wall -Wextra -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function -Wno-unused-parameter warn.c
+-c -DCASE_UNUSED -w -Wall -Wextra -Werror warn.c
+-c -DCASE_CONV -Woverflow -Wconversion warn.c
+-c -DCASE_CONV -Woverflow warn.c
+-c -DCASE_CONV -Wconversion -Wno-conversion -Wno-overflow warn.c
+-c -DCASE_RET -Wreturn-type warn.c
+-c -DCASE_RET -Wno-return-type warn.c
+-c -DCASE_UNUSED -Wall -Werror warn.c
+-c -DCASE_UNUSED -Wall -Werror -Wno-error=unused-variable warn.c
+-c -DCASE_CONV -Werror=conversion warn.c
+-t i386-sysv -c -DCASE_CONV -Woverflow -Wconversion warn.c

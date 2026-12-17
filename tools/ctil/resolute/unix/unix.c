@@ -868,6 +868,19 @@ int32_t CTIL_N(host_program)(uint32_t ea, uint32_t max)
 	return (int32_t)n;
 }
 
+/* C's strtod of the LEN bytes at EA, strtof widened for SINGLE -> the double's bits (src/lib/hosts.lisp) */
+uint64_t CTIL_N(host_strtod)(uint32_t ea, uint32_t len, uint32_t single)
+{
+	char buf[512];
+	double d;
+	uint64_t u;
+	if (!guest_string(ea, len, buf, sizeof buf))
+		return 0;
+	d = single ? (double)strtof(buf, NULL) : strtod(buf, NULL);
+	memcpy(&u, &d, sizeof u);
+	return u;
+}
+
 /* 32 hex digits -> 16 bytes at guest EA; 0, or -1 when S is not that */
 static int32_t put_hex_key(const char *s, uint32_t ea)
 {

@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# lispparse.txt: units of one line for tests/xcc/lispcmp.cmake (xcc_lisp_parse), each the parser's errors
+# (parse.c's perr) or the declarations around them: the same message, place and status of the C xcc and
+# xcc in Lisp. A '#' line is a note.
+int f(void) { return g(); }
+int f(void) { return x; }
+int f(void) { int a; a = ; }
+int f(void) { return 1 }
+int x = 1 +;
+typedef int T; int f(void) { return T; }
+struct S { int a; }; int f(struct S s) { return s.b; }
+int f(int x) { return x.a; }
+int f(int *p) { return p->a; }
+struct S; int f(struct S *p) { return p->a; }
+int f(void) { int a; return a[1]; }
+int f(void) { int a; return a(); }
+int g(int, int); int f(void) { return g(1); }
+int g(int); int f(void) { return g(1, 2); }
+int f(void) { 3 = 4; return 0; }
+int f(void) { const int a = 1; a = 2; return a; }
+int f(void) { return &3; }
+int f(int a) { return *a; }
+int f(double d) { return ~d; }
+int f(void) { int *p; return +p; }
+int f(void) { return 1++; }
+int f(void) { return ++1; }
+struct S; int f(void) { return sizeof(struct S); }
+int f(int *p) { return p % 2; }
+int f(int *p, int *q) { return p * q; }
+int f(double d) { return d << 1; }
+struct S { int a; }; int f(struct S s) { return s < s; }
+int x[2] = { [5] = 1 };
+int x = { .a = 1 };
+struct S { int a; } s = { .b = 1 };
+int x = { [-1] = 1 };
+int f(void) { switch (1) { case f: return 1; } return 0; }
+int f(void) { __asm__("nop"); return 0; }
+_Static_assert(0, "nope");
+_Static_assert(1 == 2);
+_Static_assert(0, 3);
+_BitInt(0) x;
+_BitInt(65) x;
+signed _BitInt(1) x;
+int x = 0wb1;
+int x = 123abc;
+int x = 0b2;
+int x = 1.0q;
+int x = 99999999999999999999999999wb;
+int x = 1'2'';
+int x = 1''2;
+int f(void) { return 'a' + ; }
+alignas(3) int x;
+_Alignas(3) int x;
+int f(int a, ...) { return a; } int g(void) { return f(); }
+int f(int a[]) { return a; }
+void x;
+int f(int x) __attribute__((regparm(3)));
+int f(void) __attribute__((constructor(70000)));
+int f(void) __attribute__((constructor(abc)));
+int f(void) __attribute__((constructor("x")));
+int x __attribute__((constructor));
+int f(int a) __attribute__((constructor));
+[[gnu::packed]] int x;
+int x [[deprecated]];
+int f(void) { goto ; }
+struct S { int a : 40; };
+struct S { int a : -1; };
+struct S { int a : 0; };
+struct S { double a : 3; };
+enum E { A = 1.5 };
+enum E : float { A };
+enum E : unsigned char { A = 300 };
+enum E { 3 };
+int f(void) { static_assert(0); return 0; }
+int f(void) { int __thread x; return x; }
+__thread int f(void);
+int f(void) { thread_local int x = 0; return x; }
+int f(a, b) int a; int b; { return a + b; }
+int;
+int (x;
+int f(int a, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20, int a21, int a22, int a23, int a24, int a25, int a26, int a27, int a28, int a29, int a30, int a31, int a32, int a33, int a34, int a35, int a36, int a37, int a38, int a39, int a40, int a41, int a42, int a43, int a44, int a45, int a46, int a47, int a48, int a49, int a50, int a51, int a52, int a53, int a54, int a55, int a56, int a57, int a58, int a59, int a60, int a61, int a62, int a63, int a64, int a65);
+constexpr int x;
+int f(void) { int x; x int; }
+int f(void) {
+int f(void) { return (int){ 1 }; } int g = {};
+struct { int a; } __attribute__((packed)) s;
+int f(void) { return 1 ? 2 : ; }
+int x = sizeof(int);
+int f(void) { extern int __thread y; return y; } int __thread y; int y;
+int f(void) { return __builtin_nosuch(1); }
+int f(void) { return 08; }
+int f(void) { return 0x; }
+float f = 1e;
+int f(void) { return 18446744073709551616; }
+int x = 1 /* */ 2;
+int f(int *p) { return p->; }
+int f(int a) { return a->b; }
+struct S { int a; } s = { . = 1 };
+int x = 1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890;
+int x = 1'000'';
+int x __attribute__((unused;
+int *;
++;
+int f(void) { return sizeof(int[]); }
+int a[] = "abc"; char b[] = "x\q";
+char *s = u8"abc" "\x41\101";
+int f(void) { return __atomic_fetch_add((int *)0, 1, 0) + __atomic_load_n((long *)0, 0); }

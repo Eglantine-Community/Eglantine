@@ -85,6 +85,9 @@
 (defconstant +full-macros+ 9)
 (defconstant +full-frames+ 10)
 (defconstant +full-strs+ 11 "the strings of str.lisp")
+(defconstant +full-types+ 12 "the types of ctype.lisp, or ct-str's text")
+(defconstant +full-ast+ 13 "the nodes or the lists of ast.lisp")
+(defconstant +full-syms+ 14 "the symbols, the scopes or the units of ast.lisp")
 
 (defun xcc-full (which)
   "a capacity is full: the first one is kept, and the run stops where it next looks (TX FULL)"

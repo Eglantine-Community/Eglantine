@@ -237,6 +237,28 @@
 (defhost host-program ((ea u32) (max u32)) s32
   (progn ea max -1))
 
+;; C's strtod of the LEN bytes at EA (strtof, widened, for SINGLE 1) -> the double's IEEE bits: the nearest
+;; double (or float) to a decimal or hexadecimal number, which needs big integers. The reference converts the
+;; number's exact value, as a rational, by FLOAT.
+(defhost host-strtod ((ea u32) (len u32) (single u32)) u64
+  (let* ((s (let ((b (make-string len))) (dotimes (k len b) (setf (char b k) (code-char (mem-read 8 (+ ea k)))))))
+         (hex (and (> len 1) (char= (char s 0) #\0) (char-equal (char s 1) #\x)))
+         (k (if hex 2 0)) (m 0) (scale 0) (seen 0) (base (if hex 16 10)))
+    (loop while (and (< k len) (digit-char-p (char s k) base))
+          do (setq m (+ (* m base) (digit-char-p (char s k) base)) k (+ k 1) seen 1))
+    (when (and (< k len) (char= (char s k) #\.))
+      (setq k (+ k 1))
+      (loop while (and (< k len) (digit-char-p (char s k) base))
+            do (setq m (+ (* m base) (digit-char-p (char s k) base)) scale (- scale 1) k (+ k 1) seen 1)))
+    (let ((e 0))
+      (when (and (= seen 1) (< k len) (char-equal (char s k) (if hex #\p #\e)))
+        (let ((j (+ k 1)) (neg nil) (v 0) (any nil))
+          (when (and (< j len) (member (char s j) '(#\+ #\-))) (setq neg (char= (char s j) #\-) j (+ j 1)))
+          (loop while (and (< j len) (digit-char-p (char s j))) do (setq v (+ (* v 10) (digit-char-p (char s j))) j (+ j 1) any t))
+          (when any (setq e (if neg (- v) v)))))
+      (let ((r (if hex (* m (expt 2 (+ (* 4 scale) e))) (* m (expt 10 (+ scale e))))))
+        (f64-bits (if (= single 1) (float (float r 1.0) 1d0) (float r 1d0)))))))
+
 ;; (arg-file-load (SIZE I EA MIN MAX &key NAME LEN) PREFIX WHAT BODY...): the host file
 ;; command-line argument I names, read whole into guest memory at EA, then BODY with SIZE (and NAME
 ;; and LEN, the file's name in staging memory and its length, when given) bound -> BODY's value, or

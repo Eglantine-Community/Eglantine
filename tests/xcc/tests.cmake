@@ -441,14 +441,28 @@ if(XSPE_BUILD_XCC AND TARGET xcc)
     # xcc in Lisp so far (its preprocessor, CPU and command line): -E of each file for each target, and the
     # command lines of lispopt.txt
     if(TARGET xccl)
+        set(cc_lisp_targets "-DTARGETS=x86_64-sysv;aarch64-aapcs;mipsel-o32;arm-aapcs;i386-sysv")
         add_test(NAME xcc_lisp_pp
-            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DDIR=${cc_t}
-                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispcmp
-                "-DTARGETS=x86_64-sysv;aarch64-aapcs;mipsel-o32;arm-aapcs;i386-sysv" -P ${cc_t}/lispcmp.cmake)
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DDIRS=${cc_t}
+                -DMODE=-E -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispcmp "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        # the parser (parse.lisp): the trees, the warnings of tests/xcc and of xcc's own C, the errors
+        add_test(NAME xcc_lisp_tree
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DDIRS=${cc_t}
+                -DMODE=--tree -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lisptree "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_warn
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl>
+                "-DDIRS=${cc_t};${PROJECT_SOURCE_DIR}/tools/xcc" "-DMODE=-Wall;-Wextra;-Wconversion;-c"
+                -DINC=${PROJECT_BINARY_DIR}/tools/xcc/gen -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispwarn
+                "${cc_lisp_targets}" -P ${cc_t}/lispcmp.cmake)
+        add_test(NAME xcc_lisp_parse
+            COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl> -DLINES=${cc_t}/lispparse.txt
+                "-DMODE=-Wall;-Wextra;-Wconversion;-c" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispparse
+                "-DTARGETS=x86_64-sysv;mipsel-o32" -P ${cc_t}/lispcmp.cmake)
         add_test(NAME xcc_lisp_opt
             COMMAND ${CMAKE_COMMAND} -DXCC=$<TARGET_FILE:xcc> -DXCCL=$<TARGET_FILE:xccl>
                 -DCASES=${cc_t}/lispopt.txt -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lispopt -P ${cc_t}/lispopt.cmake)
-        set_tests_properties(xcc_lisp_pp xcc_lisp_opt PROPERTIES TIMEOUT 600)
+        set_tests_properties(xcc_lisp_pp xcc_lisp_opt xcc_lisp_tree xcc_lisp_warn xcc_lisp_parse
+            PROPERTIES TIMEOUT 900)
     endif()
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/kitc.cmake)

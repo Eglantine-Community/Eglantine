@@ -26,6 +26,9 @@ function(lispopt_inputs d)
     file(WRITE ${d}/old.o "#pragma xcc object 2 x\n")
     file(WRITE ${d}/foreign.o "int a;\n")
     file(WRITE ${d}/s.s "x\n")
+    # the warnings of warn.cmake; one in a built-in header, where its column is the header text's
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/warn.c ${d}/warn.c COPYONLY)
+    file(WRITE ${d}/m.c "#include <math.h>\nfloat fnan = NAN, finf = INFINITY;\n")
     lispopt_archives(${d})
 endfunction()
 

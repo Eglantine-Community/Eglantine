@@ -15,7 +15,9 @@
 (defstore cx *cx*
   (start) (n) (i) (err) (skip) (u)
   ;; a number's text, without C23's separators (pp.c's buf[128])
-  (nbuf) (buf +cx-buf+ (unsigned-byte 8)))
+  (nbuf) (buf +cx-buf+ (unsigned-byte 8))
+  ;; where num-scan's digits end (parse.lisp)
+  (nend))
 (defaccess cx *cx*)
 
 (defconstant +u64-max+ #xFFFFFFFFFFFFFFFF)
@@ -38,17 +40,19 @@
   `(and (< (cx i) (cx n)) (tok-is (+ (cx start) (cx i)) ,text)
         (progn (setf (cx i) (+ (cx i) 1)) t)))
 
-(defun num-text (tok)
-  "token TOK's number without C23's digit separators into (CX BUF) -> 1, or 0: too long, or a separator
-   that is not between two digits (pp.c's cf_num_text)"
-  (declare (type (unsigned-byte 32) tok))
+(defun num-text (tok) (declare (type (unsigned-byte 32) tok)) (num-text-n tok +cx-buf+))
+
+(defun num-text-n (tok sz)
+  "token TOK's number without C23's digit separators into (CX BUF) -> 1, or 0: too long for a buffer of SZ
+   bytes, or a separator that is not between two digits (pp.c's cf_num_text)"
+  (declare (type (unsigned-byte 32) tok sz))
   (let* ((len (tk len tok))
          (pre (if (and (> len 2) (= (tb tok 0) 48)
                        (let ((c (tb tok 1))) (or (= c 120) (= c 88) (= c 98) (= c 66))))
                   2 0))
          (n 0) (ok 1))
     (declare (type (unsigned-byte 32) len pre n) (type (unsigned-byte 8) ok))
-    (if (> (+ len 1) 128)
+    (if (> (+ len 1) sz)
         (progn (setf (cx nbuf) 0) 0)
         (progn
           (dotimes (i len)
