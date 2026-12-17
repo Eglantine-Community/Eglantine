@@ -27,6 +27,8 @@
 
 (defun machine-boot ()
   (apply-options)
+  ;; the wide space, for the decoders that run in it (src/os/xbox/hle/xapush.lisp stages into it)
+  (host-wmem-reserve 32)
   (stage-reset)
   (let* ((p (stage-alloc 4096)) (n (host-arg *opt-image* p 4096)))
     (if (<= n 0)

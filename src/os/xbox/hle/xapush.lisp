@@ -160,64 +160,92 @@
       (setf (aref *xp-dch* r) ch))
     r))
 
-(defun xapush-parse (data size)
-  "the frames of the packet at DATA of SIZE bytes into *XP-PK* -> the frame count, or -1 for a packet that the
-   shim refuses (no bytes, a malformed packet, or a packet with no samples at 48 kHz)"
-  (declare (type u64 data) (type u32 size))
-  (if (or (= data 0) (= size 0))
-      -1
-      (let ((n (lib.opus:opus-parse *xp-pk* data size 0)))
-        (declare (type (signed-byte 32) n))
-        (if (or (< n 1) (= (lib.opus:opus-samples data size +xp-opus-rate+) 0)) -1 n))))
+;;; The wide space. xsx reserves it at boot (src/sys/xsx/main.lisp: host-wmem-reserve 32, mmap with no memory until
+;;; a page is touched). The LIB.OPUS and LIB::XMA2 decoders read and write it (wmem-read, wmem-write), while the
+;;; guest's packets and PCM are flat guest memory (mem-read, mem-write). So each call stages its input into the
+;;; fixed scratch ranges below, decodes there, and copies the PCM back to flat memory.
+(defconstant +xp-w-opus-in+ #x10000000)         ; a staged Opus packet, 64 KiB
+(defconstant +xp-w-opus-max+ 65536)             ; the largest packet staged: 48 frames of 1275 bytes is 61200
+(defconstant +xp-w-opus-out+ #x10010000)        ; the decoder's 16-bit samples, 64 KiB (5760 a channel, 2 channels)
+(defconstant +xp-w-xma-in+ #x10100000)          ; a staged XMA2 input, 2 MiB
+(defconstant +xp-w-xma-max+ 2097152)
+(defconstant +xp-w-xma-out+ #x10300000)         ; the XMA2 output, float32, 2 MiB
+(defconstant +xp-w-bits+ 32)                    ; the wide space reserved: 2^32 bytes, above every range here
 
-(defun xapush-s16-to-f32 (ea n)
-  "the N 16-bit little-endian samples at EA, in place, as N float32 of the samples over 32768. Backwards: sample i
-   is written at 4*i, which reaches only samples above i, already read."
-  (declare (type u64 ea n))
-  (dotimes (j n)
-    (let* ((i (- n 1 j))
-           (s (mem-read 16 (+ ea (* 2 i)) :le))
+(defun xapush-copy-in (src n dst)
+  "N bytes of the flat guest memory at SRC into the wide scratch at DST"
+  (declare (type u64 src n dst))
+  (dotimes (i n) (wmem-write 8 (+ dst i) (mem-read 8 (+ src i) :le) :le))
+  nil)
+
+(defun xapush-stage-packet (data size)
+  "the Opus packet at DATA of SIZE bytes copied into the wide scratch -> its wide address; 0 when there is no packet
+   or it is larger than 64 KiB (a valid packet is at most 61200 bytes: 48 frames of 1275)"
+  (declare (type u64 data) (type u32 size))
+  (if (or (= data 0) (= size 0) (> size +xp-w-opus-max+))
+      0
+      (progn (xapush-copy-in data size +xp-w-opus-in+) +xp-w-opus-in+)))
+
+(defun xapush-parse (win size)
+  "the frames of the packet at the wide address WIN of SIZE bytes into *XP-PK* -> the frame count, or -1 for a packet
+   that the shim refuses (no bytes, a malformed packet, or a packet with no samples at 48 kHz)"
+  (declare (type u64 win) (type u32 size))
+  (if (or (= win 0) (= size 0))
+      -1
+      (let ((n (lib.opus:opus-parse *xp-pk* win size 0)))
+        (declare (type (signed-byte 32) n))
+        (if (or (< n 1) (= (lib.opus:opus-samples win size +xp-opus-rate+) 0)) -1 n))))
+
+(defun xapush-f32-out (dst src n)
+  "the N 16-bit little-endian samples at the wide address SRC as N float32 at the flat guest address DST, the
+   samples over 32768"
+  (declare (type u64 dst src n))
+  (dotimes (i n)
+    (let* ((s (wmem-read 16 (+ src (* 2 i)) :le))
            (v (if (>= s 32768) (- s 65536) s)))
-      (declare (type u64 i) (type (signed-byte 32) s v))
-      (mem-write 32 (+ ea (* 4 i)) (f32-bits (/ (float v 1.0) 32768.0)) :le)))
+      (declare (type (signed-byte 32) s v))
+      (mem-write 32 (+ dst (* 4 i)) (f32-bits (/ (float v 1.0) 32768.0)) :le)))
   nil)
 
 (defun xapush-channels (data size)
   "the channels of the packet at DATA of SIZE bytes from its TOC stereo flag, 1 when it has no valid packet"
   (declare (type u64 data) (type u32 size))
-  (if (or (< (xapush-parse data size) 0) (not (logbitp 2 (mem-read 8 data :le)))) 1 2))
+  (let ((win (xapush-stage-packet data size)))
+    (declare (type u64 win))
+    (if (or (< (xapush-parse win size) 0) (not (logbitp 2 (wmem-read 8 win :le)))) 1 2)))
 
 (defun xapush-opus-into (data size pcm cap info dec)
   "DecodeOpusInto: the packet at DATA of SIZE bytes through DEC (initialised for its channels) into the float PCM at
    PCM, room for CAP samples a channel. INFO is the XAPU_OPUS_INFO at that address (0: none). -> the status.
    *XP-DS* and *XP-DC* get the samples and the channels that the shim reports."
   (declare (type u64 data pcm cap info) (type u32 size) (type lib.opus:opus-dec dec))
-  (let* ((count (xapush-parse data size))
-         (ch (if (< count 0) 1 (if (logbitp 2 (mem-read 8 data :le)) 2 1)))
-         (samples (if (< count 0) 0 (lib.opus:opus-samples data size +xp-opus-rate+)))
+  (let* ((win (xapush-stage-packet data size))
+         (count (xapush-parse win size))
+         (ch (if (< count 0) 1 (if (logbitp 2 (wmem-read 8 win :le)) 2 1)))
+         (samples (if (< count 0) 0 (lib.opus:opus-samples win size +xp-opus-rate+)))
          (status 0) (decoded 0) (full 0))
-    (declare (type (signed-byte 32) count) (type u64 ch samples status decoded full))
+    (declare (type u64 win) (type (signed-byte 32) count) (type u64 ch samples status decoded full))
     (setq *xp-ds* 0 *xp-dc* 0)
     (cond ((< count 0) (setq status +xp-st-invalid+))
           ((= (xapush-overlap data size pcm (* cap ch 4)) 1) (setq status +xp-st-invalid+))
           (t (setq full 1 *xp-ds* samples *xp-dc* ch)
              (if (or (= pcm 0) (< cap samples))
                  (setq status +xp-st-bts+)
-                 (let ((r (lib.opus:opus-decode dec data size pcm cap)))
+                 (let ((r (lib.opus:opus-decode dec win size +xp-w-opus-out+ (min cap 5760))))
                    (declare (type (signed-byte 32) r))
                    (cond ((= r lib.opus:opus-e-invalid-packet) (setq status +xp-st-invalid+))
                          ((= r lib.opus:opus-e-buffer-too-small) (setq status +xp-st-bts+))
                          ((< r 0)
                           (setq *xp-refused* (+ *xp-refused* 1) status +e-notimpl+))
                          (t (setq *xp-ds* r decoded count)
-                            (xapush-s16-to-f32 pcm (* r ch))
+                            (xapush-f32-out pcm +xp-w-opus-out+ (* r ch))
                             (setq status 0)))))))
     (when (/= info 0)
       (guest-zero info +xp-info-size+)
       (mem-write 32 (+ info 40) status :le)
       (when (= full 1)
-        (let ((toc (mem-read 8 data :le))
-              (fs (lib.opus:toc-frame-samples (mem-read 8 data :le) +xp-opus-rate+)))
+        (let ((toc (wmem-read 8 win :le))
+              (fs (lib.opus:toc-frame-samples (wmem-read 8 win :le) +xp-opus-rate+)))
           (declare (type u64 toc fs))
           (mem-write 32 info (ash (logand toc #xF8) -3) :le)
           (mem-write 32 (+ info 4) count :le)
@@ -226,7 +254,7 @@
           (mem-write 32 (+ info 16) ch :le)
           (mem-write 32 (+ info 24) (if (= ch 2) 1 0) :le)
           (mem-write 32 (+ info 28)
-                     (if (and (= (logand toc 3) 3) (logbitp 7 (mem-read 8 (+ data 1) :le))) 1 0) :le)
+                     (if (and (= (logand toc 3) 3) (logbitp 7 (wmem-read 8 (+ win 1) :le))) 1 0) :le)
           (mem-write 32 (+ info 32) decoded :le)
           (dotimes (i count)
             (mem-write 32 (+ info 44 (* 4 i)) fs :le)
@@ -304,15 +332,21 @@
                   (cond ((> ch 8) (setq st +e-invalidarg+ by outsize))
                         ((or (= inbuf 0) (< insize 2048)) (setq st +xp-st-invalid+ by outsize))
                         ((= (xapush-overlap inbuf insize outbuf outsize) 1) (setq st +xp-st-invalid+ by outsize))
-                        (t (let* ((max (if (= outbuf 0) 0 (floor outsize 4)))
-                                  (n (lib::xma2-decode inbuf insize ch outbuf max))
+                        ((or (> insize +xp-w-xma-max+) (> (floor outsize 4) (floor +xp-w-xma-max+ 4)))
+                         ;; a packet stream or an output past the staging ranges: refused, counted, named
+                         (setq *xp-refused* (+ *xp-refused* 1) st +e-notimpl+ by outsize))
+                        (t (xapush-copy-in inbuf insize +xp-w-xma-in+)
+                           (let* ((max (if (= outbuf 0) 0 (floor outsize 4)))
+                                  (n (lib::xma2-decode +xp-w-xma-in+ insize ch +xp-w-xma-out+ max))
                                   (fl (* n ch)))
                              (declare (type u64 max n fl))
                              (setq by outsize)
                              (cond ((= n 0) (setq st +xp-st-invalid+))
                                    ((= max 0) nil)
                                    ((> fl max) (setq st +xp-st-bts+))
-                                   (t (guest-zero (+ outbuf (* 4 fl)) (* 4 (- max fl)))))))))
+                                   (t (dotimes (i fl)
+                                        (mem-write 32 (+ outbuf (* 4 i)) (wmem-read 32 (+ +xp-w-xma-out+ (* 4 i)) :le) :le))
+                                      (guest-zero (+ outbuf (* 4 fl)) (* 4 (- max fl)))))))))
                  (t
                   ;; NOP and anything else: silence of the output's size
                   (when (and (/= outbuf 0) (> outsize 0))

@@ -113,6 +113,50 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 5 HLE, 0 unknown"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_shims PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_d3d12_xs
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_d3d12_xs -DNAME=d3d12.exe
+            "-DWANT=imports: 0 from modules, 9 HLE, 0 unknown;d3d12_xs: D3D12XboxAcquireShadow refused"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_d3d12_xs PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_xg_xs
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_xg_xs -DNAME=xgxs.exe
+            "-DWANT=imports: 0 from modules, 3 HLE, 0 unknown;xg_xs: a mip chain is refused"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_xg_xs PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_net
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_net -DNAME=xnet.exe
+            "-DWANT=imports: 0 from modules, 5 HLE, 0 unknown;xwnet: no WinHTTP session offline"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_net PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_registry_uuid
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_registry_uuid -DNAME=xreg.exe
+            "-DWANT=imports: 0 from modules, 7 HLE, 0 unknown"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_registry_uuid PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_dstorage_zlib
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_dstorage_zlib -DNAME=xdstor.exe
+            "-DWANT=imports: 0 from modules, 9 HLE, 0 unknown"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_dstorage_zlib PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_opus
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_opus -DNAME=opus.exe
+            "-DWANT=imports: 0 from modules, 1 HLE, 0 unknown"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_opus PROPERTIES TIMEOUT 120)
+    # fails until the decode reads the packet from guest memory: LIB.OPUS reads the wide space (wmem-read), which
+    # the xsx machine does not reserve, so the host segfaults (see the xsx_opus_decode report)
+    add_test(NAME xsx_opus_decode
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_opus_decode -DNAME=opus_decode.exe
+            "-DWANT=imports: 0 from modules, 1 HLE, 0 unknown"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_opus_decode PROPERTIES TIMEOUT 120)
 endif()
 # A homebrew input, the user's: Tiramisu (a UWP Dev Mode app, a "Windows PE runtime", not a GDK title), its
 # package Tiramisu.msix named by XSPE_XSX_TIRAMISU and unpacked by the test into the build folder (nothing of

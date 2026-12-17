@@ -1329,11 +1329,406 @@ static int shim(const char *dir)
     return save(dir, "shim.exe");
 }
 
+/* ---- the session's HLE bodies: d3d12_xs, xg_xs, ws2_32 and winhttp, advapi32 and rpcrt4, dstorage, xapu's Opus ---- */
+
+static void sub48(void) { put("\x48\x83\xEC\x30", 4); }     /* the stack arguments of a call with more than four */
+static void add48(void) { put("\x48\x83\xC4\x30", 4); }
+/* mov [rsp + disp], <the address of RVA> */
+static void stack_lea(uint8_t disp, uint32_t rva) { lea(RAX, rva); put("\x48\x89\x44\x24", 4); b1(disp); }
+/* the bytes of S from OFF as a little-endian integer of N bytes (N <= 8) */
+static uint64_t packat(const char *s, int off, int n)
+{
+    uint64_t v = 0;
+    for (int i = n - 1; i >= 0; i--) v = (v << 8) | (uint8_t)s[off + i];
+    return v;
+}
+/* a UTF-16 string, NUL-terminated, at AT */
+static void wstr(uint32_t at, const char *t)
+{
+    for (; *t; t++, at += 2) w16(at, (uint8_t)*t);
+    w16(at, 0);
+}
+/* RegQueryValueExW(the key at KEY, NAME, NULL, KIND (0: NULL), DATA, SIZE) */
+static void reg_query(uint32_t slot, uint32_t key, uint32_t name, uint32_t kind, uint32_t data, uint32_t size)
+{
+    sub48();
+    stack_lea(32, data); stack_lea(40, size);
+    ld(RCX, key); lea(RDX, name); movi(R8, 0);
+    if (kind) lea(R9, kind); else movi(R9, 0);
+    call_slot(slot);
+    add48();
+}
+/* d3d12.exe: d3d12_xs.dll's configuration rule, device objects and their IIDs, the process debug flags, the frame
+ * statistics and PresentX with a token (its suspension and its codes), a refused export and the debug interface */
+static int xd3d12(const char *dir)
+{
+    struct imp imps[] = {
+        { "d3d12_xs.dll", "D3D12ConfigureVirtualMemoryX", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XsCreateDevice", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XboxSetProcessDebugFlags", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XboxGetProcessDebugFlags", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XboxGetFrameStatisticsX", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XboxPresentX", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XboxSuspendX", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XboxAcquireShadow", 0, 0 },
+        { "d3d12_xs.dll", "D3D12XsGetDebugInterface", 0, 0 },
+    };
+    enum { D3_VM, D3_CREATE, D3_SETDBG, D3_GETDBG, D3_STATS, D3_PRESENT, D3_SUSPEND, D3_SHADOW, D3_DBGIF };
+    const uint32_t VM1 = 0x3100, VM2 = 0x3120, VM3 = 0x3140, G_DEV = 0x3200, G_UNK = 0x3220, G_BAD = 0x3240,
+                   PP = 0x3300, PP2 = 0x3308, DEV = 0x3380, PLANE = 0x3400, STATS = 0x3500, DBG = 0x3600;
+    const uint32_t E_INV = 0x80070057, E_NOIF = 0x80004002, E_NOT = 0x80004001;
+    headers();
+    imports(imps, 9);
+    relocs();
+    wguid(G_DEV, 0x189819f1, 0x1db6, 0x4b57, "\xbe\x54\x18\x21\x33\x9b\x85\xf7");   /* ID3D12Device */
+    wguid(G_UNK, 0, 0, 0, "\xC0\0\0\0\0\0\0\x46");                                     /* IUnknown */
+    wguid(G_BAD, 0x7b7166ec, 0x21c7, 0x44ae, "\xb2\x1a\xc9\xae\x32\x1a\xe3\x69");      /* not a device */
+    /* the virtual memory record: flags @0, units of 4 MB @4, Result0 @16, Result1 @24 */
+    w32(VM1, 1); w32(VM1 + 4, 33); w64(VM1 + 16, 0x1234); w64(VM1 + 24, 0x5678);
+    w32(VM2, 0); w32(VM2 + 4, 34); w64(VM2 + 16, 0x1234);
+    w32(VM3, 2); w32(VM3 + 4, 1);
+    /* the plane: W @0, H @4, Token @8 */
+    w32(PLANE, 1280); w32(PLANE + 4, 720); w64(PLANE + 8, 7);
+    w64(PP2, 0xDEADBEEF); w64(DBG, 0xAB);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* D3D12ConfigureVirtualMemoryX: units up to 33 and flag bit 0 are E_OK; more units, another flag, or null are E_INVALIDARG */
+    lea(RCX, VM1); call_slot(imps[D3_VM].slot); want32(0x10000000, 1);
+    lea(RAX, VM1 + 16); ldx(0); want(0, 2);
+    lea(RAX, VM1 + 24); ldx(0); want(0, 3);
+    lea(RCX, VM2); call_slot(imps[D3_VM].slot); want32(E_INV, 4);
+    lea(RAX, VM2 + 16); ldx(0); want(0x1234, 5);                       /* nothing written */
+    lea(RCX, VM3); call_slot(imps[D3_VM].slot); want32(E_INV, 6);
+    movi(RCX, 0); call_slot(imps[D3_VM].slot); want32(E_INV, 7);
+    /* XsCreateDevice: ID3D12Device and IUnknown make a device; another IID is E_NOINTERFACE, *pp 0; a null riid E_INVALIDARG */
+    movi(RCX, 0); movi(RDX, 0xC000); lea(R8, G_DEV); lea(R9, PP); call_slot(imps[D3_CREATE].slot); want32(0, 8);
+    ld(RAX, PP); put("\x48\x85\xC0", 3); unless(JNZ, 9);
+    ld(RAX, PP); st(DEV, RAX);
+    movi(RCX, 0); movi(RDX, 0xC000); lea(R8, G_UNK); lea(R9, PP); call_slot(imps[D3_CREATE].slot); want32(0, 10);
+    movi(RCX, 0); movi(RDX, 0xC000); lea(R8, G_BAD); lea(R9, PP2); call_slot(imps[D3_CREATE].slot); want32(E_NOIF, 11);
+    lea(RAX, PP2); ldx(0); want(0, 12);
+    movi(RCX, 0); movi(RDX, 0xC000); movi(R8, 0); lea(R9, PP); call_slot(imps[D3_CREATE].slot); want32(E_INV, 13);
+    /* the process debug flags: zero at first, the value set is the value got */
+    call_slot(imps[D3_GETDBG].slot); want32(0, 14);
+    movi(RCX, 0x5A); call_slot(imps[D3_SETDBG].slot);
+    call_slot(imps[D3_GETDBG].slot); want32(0x5A, 15);
+    /* PresentX: the token of the plane is kept; a null plane is -1; the frame statistics count the flip */
+    ld(RCX, DEV); lea(RDX, PLANE); call_slot(imps[D3_PRESENT].slot); want32(0, 16);
+    ld(RCX, DEV); movi(RDX, 0); call_slot(imps[D3_PRESENT].slot); want32(0xFFFFFFFF, 17);
+    ld(RCX, DEV); lea(RDX, STATS); call_slot(imps[D3_STATS].slot); want32(0, 18);
+    lea(RAX, STATS); ldx(0); want(1, 19);                              /* PresentedFrameCount */
+    lea(RAX, STATS); ldx(8); want(7, 20);                              /* LastPresentedToken */
+    lea(RAX, STATS); ldx32(24); want(60, 21);                          /* the interval's rate, 60 Hz at first */
+    /* SuspendX: the present is E_SUSPENDED (-4) and is not counted */
+    ld(RCX, DEV); movi(RDX, 0); call_slot(imps[D3_SUSPEND].slot); want32(0, 22);
+    ld(RCX, DEV); lea(RDX, PLANE); call_slot(imps[D3_PRESENT].slot); want32(0xFFFFFFFC, 23);
+    ld(RCX, DEV); lea(RDX, STATS); call_slot(imps[D3_STATS].slot); want32(0, 24);
+    lea(RAX, STATS); ldx(0); want(1, 25);
+    lea(RAX, STATS); ldx32(28); want(1, 26);                           /* the suspended flag */
+    movi(RCX, 0x1234); lea(RDX, PLANE); call_slot(imps[D3_PRESENT].slot); want32(0xFFFFFFFE, 27);   /* no device */
+    /* refusals: E_NOTIMPL for a refused export, E_NOINTERFACE for the debug interface, which is written null */
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 0); call_slot(imps[D3_SHADOW].slot); want32(E_NOT, 28);
+    lea(RCX, G_DEV); lea(RDX, DBG); call_slot(imps[D3_DBGIF].slot); want32(E_NOIF, 29);
+    lea(RAX, DBG); ldx(0); want(0, 30);
+    finish();
+    return save(dir, "d3d12.exe");
+}
+
+/* xgxs.exe: xg_xs.dll's 2D layouts (the standard modes 1, 5 and 9), the buffer layout, and a refused mip chain */
+static int xgxs(const char *dir)
+{
+    struct imp imps[] = {
+        { "xg_xs.dll", "XGGetTexture2DLayout", 0, 0 },
+        { "xg_xs.dll", "XGGetBufferLayout", 0, 0 },
+        { "xgameruntime.dll", "XMemAlloc", 0, 0 },
+    };
+    enum { G_T2D, G_BUF, G_ALLOC };
+    const uint32_t D1 = 0x3100, D2 = 0x3140, D3 = 0x3180, D4 = 0x31C0, DB = 0x3240;
+    const uint32_t L1 = 0x3200, L2 = 0x3208, L3 = 0x3210, L4 = 0x3218, LB = 0x3220;
+    const uint32_t LAYOUT = 6976;                       /* XG_RESOURCE_LAYOUT */
+    headers();
+    imports(imps, 3);
+    relocs();
+    /* XG_TEXTURE2D_DESC: Width @0, Height @4, MipLevels @8, ArraySize @12, Format @16, SampleDesc.Count @20, SwizzleMode @44 */
+    w32(D1, 100); w32(D1 + 4, 50); w32(D1 + 8, 1); w32(D1 + 12, 1); w32(D1 + 16, 61); w32(D1 + 20, 1); w32(D1 + 44, 1);
+    w32(D2, 33); w32(D2 + 4, 17); w32(D2 + 8, 1); w32(D2 + 12, 1); w32(D2 + 16, 28); w32(D2 + 20, 1); w32(D2 + 44, 5);
+    w32(D3, 100); w32(D3 + 4, 100); w32(D3 + 8, 1); w32(D3 + 12, 1); w32(D3 + 16, 71); w32(D3 + 20, 1); w32(D3 + 44, 9);
+    w32(D4, 100); w32(D4 + 4, 50); w32(D4 + 8, 2); w32(D4 + 12, 1); w32(D4 + 16, 61); w32(D4 + 20, 1); w32(D4 + 44, 1);
+    /* XG_BUFFER_DESC: Width @0 */
+    w64(DB, 1000);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* each layout record is 6976 bytes, from the title's heap (XMemAlloc) */
+    movi(RCX, LAYOUT); movi(RDX, 0); call_slot(imps[G_ALLOC].slot); put("\x48\x85\xC0", 3); unless(JNZ, 1); st(L1, RAX);
+    movi(RCX, LAYOUT); movi(RDX, 0); call_slot(imps[G_ALLOC].slot); put("\x48\x85\xC0", 3); unless(JNZ, 2); st(L2, RAX);
+    movi(RCX, LAYOUT); movi(RDX, 0); call_slot(imps[G_ALLOC].slot); put("\x48\x85\xC0", 3); unless(JNZ, 3); st(L3, RAX);
+    movi(RCX, LAYOUT); movi(RDX, 0); call_slot(imps[G_ALLOC].slot); put("\x48\x85\xC0", 3); unless(JNZ, 4); st(L4, RAX);
+    movi(RCX, LAYOUT); movi(RDX, 0); call_slot(imps[G_ALLOC].slot); put("\x48\x85\xC0", 3); unless(JNZ, 5); st(LB, RAX);
+    /* 100 by 50 R8_UNORM, mode 1 (256 bytes): size 7168, pitch 112 (the padded width), padded height 64 */
+    lea(RCX, D1); ld(RDX, L1); call_slot(imps[G_T2D].slot); want32(0, 6);
+    ld(RAX, L1); ldx(0); want(7168, 7);
+    ld(RAX, L1); ldx32(0x6C); want(112, 8);                            /* mip 0's pitch, its padded width times 1 */
+    ld(RAX, L1); ldx32(0x78); want(64, 9);                             /* mip 0's padded height */
+    /* 33 by 17 R8G8B8A8_UNORM, mode 5 (4 KB): size 8192, pitch 256, padded height 32 */
+    lea(RCX, D2); ld(RDX, L2); call_slot(imps[G_T2D].slot); want32(0, 10);
+    ld(RAX, L2); ldx(0); want(8192, 11);
+    ld(RAX, L2); ldx32(0x6C); want(256, 12);
+    ld(RAX, L2); ldx32(0x78); want(32, 13);
+    /* 100 by 100 BC1_UNORM, mode 9 (64 KB): size 65536, pitch 1024 */
+    lea(RCX, D3); ld(RDX, L3); call_slot(imps[G_T2D].slot); want32(0, 14);
+    ld(RAX, L3); ldx(0); want(65536, 15);
+    ld(RAX, L3); ldx32(0x6C); want(1024, 16);
+    /* two mips: E_NOTIMPL (the mip tail is not described), the layout not written */
+    lea(RCX, D4); ld(RDX, L4); call_slot(imps[G_T2D].slot); want32(0x80004001, 17);
+    /* a linear buffer of 1000 bytes: size 1000, alignment 64 KiB */
+    lea(RCX, DB); ld(RDX, LB); call_slot(imps[G_BUF].slot); want32(0, 18);
+    ld(RAX, LB); ldx(0); want(1000, 19);
+    ld(RAX, LB); ldx(8); want(65536, 20);
+    finish();
+    return save(dir, "xgxs.exe");
+}
+
+/* xnet.exe: ws2_32.dll's connect to loopback and to another address (both -1), a lookup that fails, and winhttp.dll with no session */
+static int xnet(const char *dir)
+{
+    struct imp imps[] = {
+        { "ws2_32.dll", "connect", 0, 0 },
+        { "ws2_32.dll", "getaddrinfo", 0, 0 },
+        { "ws2_32.dll", "gethostbyname", 0, 0 },
+        { "winhttp.dll", "WinHttpOpen", 0, 0 },
+        { "winhttp.dll", "WinHttpConnect", 0, 0 },
+    };
+    enum { NX_CONNECT, NX_GAI, NX_GHBN, NX_OPEN, NX_WCONN };
+    const uint32_t SA = 0x3100, SA2 = 0x3120, NAME = 0x3140, RES = 0x3200;
+    const uint32_t WSA_HOST_NOT_FOUND = 11001;
+    headers();
+    imports(imps, 5);
+    relocs();
+    /* sockaddr_in: family @0 (AF_INET 2), port @2 (network order), address @4 */
+    w16(SA, 2); w16(SA + 2, 0x5000); img[SA + 4] = 127; img[SA + 5] = 0; img[SA + 6] = 0; img[SA + 7] = 1;
+    w16(SA2, 2); w16(SA2 + 2, 0x5000); img[SA2 + 4] = 10; img[SA2 + 5] = 0; img[SA2 + 6] = 0; img[SA2 + 7] = 5;
+    sstr(NAME, "example.invalid");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* connect to 127.0.0.1 (nothing listens) and to 10.0.0.5 (off the machine): both -1 */
+    movi(RCX, 0x10); lea(RDX, SA); movi(R8, 16); call_slot(imps[NX_CONNECT].slot); want32(0xFFFFFFFF, 1);
+    movi(RCX, 0x10); lea(RDX, SA2); movi(R8, 16); call_slot(imps[NX_CONNECT].slot); want32(0xFFFFFFFF, 2);
+    /* a name is never resolved: WSAHOST_NOT_FOUND, and gethostbyname's NULL */
+    lea(RCX, NAME); movi(RDX, 0); movi(R8, 0); lea(R9, RES); call_slot(imps[NX_GAI].slot); want32(WSA_HOST_NOT_FOUND, 3);
+    lea(RCX, NAME); call_slot(imps[NX_GHBN].slot); want(0, 4);
+    /* WinHTTP: no session (WinHttpOpen is NULL), so no connection (WinHttpConnect is NULL) */
+    sub48(); movi(RCX, 0); movi(RDX, 0); movi(R8, 0); movi(R9, 0); arg5(0); call_slot(imps[NX_OPEN].slot); add48();
+    want(0, 5);
+    movi(RCX, 0); lea(RDX, NAME); movi(R8, 80); movi(R9, 0); call_slot(imps[NX_WCONN].slot); want(0, 6);
+    finish();
+    return save(dir, "xnet.exe");
+}
+
+/* xreg.exe: advapi32.dll's OEM key (its case folded, a value's DWORD, the errors) and rpcrt4.dll's UUIDs (random, the text round trip) */
+static int xreg(const char *dir)
+{
+    struct imp imps[] = {
+        { "advapi32.dll", "RegOpenKeyW", 0, 0 },
+        { "advapi32.dll", "RegQueryValueExW", 0, 0 },
+        { "advapi32.dll", "RegCloseKey", 0, 0 },
+        { "rpcrt4.dll", "UuidCreate", 0, 0 },
+        { "rpcrt4.dll", "UuidFromStringA", 0, 0 },
+        { "rpcrt4.dll", "UuidToStringA", 0, 0 },
+        { "rpcrt4.dll", "RpcStringFreeA", 0, 0 },
+    };
+    enum { RG_OPEN, RG_QUERY, RG_CLOSE, RG_CREATE, RG_FROM, RG_TO, RG_FREE };
+    const uint32_t KEYPATH = 0x3100, SOFTKEY = 0x3200, VNAME = 0x3240, VOTHER = 0x3280;
+    const uint32_t OUTKEY = 0x3300, TMPK = 0x3308, KIND = 0x3310, DATA = 0x3318, SIZE = 0x3320, DATA2 = 0x3330,
+                   SIZE2 = 0x3340;
+    const uint32_t U1 = 0x3400, U2 = 0x3420, U3 = 0x3440, TXT = 0x3460, BAD = 0x3500, STRP = 0x3600;
+    const char *uuid_text = "12345678-1234-4234-8234-123456789abc";
+    headers();
+    imports(imps, 7);
+    relocs();
+    wstr(KEYPATH, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OEM");
+    wstr(SOFTKEY, "Software");
+    wstr(VNAME, "ConsoleMode");
+    wstr(VOTHER, "Other");
+    w32(SIZE, 4);                       /* the room of DATA */
+    w32(SIZE2, 2);                      /* a room of two bytes: ERROR_MORE_DATA */
+    sstr(TXT, uuid_text);
+    sstr(BAD, "not-a-uuid");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* RegOpenKeyW: the local machine root (sign-extended) and the OEM key (case folded) open; another key is ERROR_FILE_NOT_FOUND */
+    movi(RCX, 0xFFFFFFFF80000002ull); lea(RDX, KEYPATH); lea(R8, OUTKEY); call_slot(imps[RG_OPEN].slot); want32(0, 1);
+    ld(RAX, OUTKEY); put("\x48\x85\xC0", 3); unless(JNZ, 2);
+    movi(RCX, 0xFFFFFFFF80000002ull); lea(RDX, SOFTKEY); lea(R8, TMPK); call_slot(imps[RG_OPEN].slot); want32(2, 3);
+    /* ConsoleMode: a DWORD 0x64 of 4 bytes (REG_DWORD, size 4); a value of another name is ERROR_FILE_NOT_FOUND */
+    reg_query(imps[RG_QUERY].slot, OUTKEY, VNAME, KIND, DATA, SIZE); want32(0, 4);
+    lea(RAX, DATA); ldx32(0); want(0x64, 5);
+    lea(RAX, KIND); ldx32(0); want(4, 6);
+    lea(RAX, SIZE); ldx32(0); want(4, 7);
+    /* a room of two bytes: ERROR_MORE_DATA (234), the size set to 4 */
+    reg_query(imps[RG_QUERY].slot, OUTKEY, VNAME, 0, DATA2, SIZE2); want32(234, 8);
+    lea(RAX, SIZE2); ldx32(0); want(4, 9);
+    reg_query(imps[RG_QUERY].slot, OUTKEY, VOTHER, 0, DATA, SIZE); want32(2, 10);
+    /* RegCloseKey: the OEM key closes; a handle that is no key is ERROR_INVALID_HANDLE */
+    ld(RCX, OUTKEY); call_slot(imps[RG_CLOSE].slot); want32(0, 11);
+    movi(RCX, 0x1234); call_slot(imps[RG_CLOSE].slot); want32(6, 12);
+    /* UuidCreate twice: two version 4 identifiers that differ */
+    lea(RCX, U1); call_slot(imps[RG_CREATE].slot); want32(0, 13);
+    lea(RCX, U2); call_slot(imps[RG_CREATE].slot); want32(0, 14);
+    ld(RAX, U1); cmpm(U2); unless(JNZ, 15);
+    /* UuidFromStringA reads the text; UuidToStringA gives it back in lower case; a bad text is RPC_S_INVALID_STRING_UUID */
+    lea(RCX, TXT); lea(RDX, U3); call_slot(imps[RG_FROM].slot); want32(0, 16);
+    lea(RCX, BAD); lea(RDX, U3); call_slot(imps[RG_FROM].slot); want32(1705, 17);
+    lea(RCX, U3); lea(RDX, STRP); call_slot(imps[RG_TO].slot); want32(0, 18);
+    ld(RAX, STRP); ldx(0);  movi(RCX, packat(uuid_text, 0, 8));  cmpr(RCX); unless(JZ, 19);
+    ld(RAX, STRP); ldx(8);  movi(RCX, packat(uuid_text, 8, 8));  cmpr(RCX); unless(JZ, 20);
+    ld(RAX, STRP); ldx(16); movi(RCX, packat(uuid_text, 16, 8)); cmpr(RCX); unless(JZ, 21);
+    ld(RAX, STRP); ldx(24); movi(RCX, packat(uuid_text, 24, 8)); cmpr(RCX); unless(JZ, 22);
+    ld(RAX, STRP); ldx32(32); want32((uint32_t)packat(uuid_text, 32, 4), 23);
+    /* RpcStringFree: the string is freed and its pointer is NULL */
+    lea(RCX, STRP); call_slot(imps[RG_FREE].slot); want32(0, 24);
+    ld(RAX, STRP); want(0, 25);
+    finish();
+    return save(dir, "xreg.exe");
+}
+
+/* xdstor.exe: dstorage.dll's zlib request (a memory source, option bit 0) through a queue: "hello" decoded, a truncated
+ * stream and a bad Adler-32 (E_FAIL, the destination untouched), a destination too small (BUFFER_TOO_SMALL); the status
+ * array's HRESULT of each, and the queue's error record (three failures, the first one E_FAIL) */
+static int xdstor(const char *dir)
+{
+    struct imp imps[] = {
+        { "dstorage.dll", "DStorageGetFactory", 0, 0 },
+        { "dstorage.dll", "DStorageCreateQueue", 0, 0 },
+        { "dstorage.dll", "DStorageCreateStatusArray", 0, 0 },
+        { "dstorage.dll", "DStorageEnqueueRequest", 0, 0 },
+        { "dstorage.dll", "DStorageEnqueueStatus", 0, 0 },
+        { "dstorage.dll", "DStorageSubmit", 0, 0 },
+        { "dstorage.dll", "DStorageIsStatusComplete", 0, 0 },
+        { "dstorage.dll", "DStorageGetStatusHResult", 0, 0 },
+        { "dstorage.dll", "DStorageRetrieveErrorRecord", 0, 0 },
+    };
+    enum { DS_FAC, DS_QUEUE, DS_SA, DS_ENQ_REQ, DS_ENQ_ST, DS_SUBMIT, DS_ISCOMP, DS_HR, DS_RECORD };
+    /* zlib.compress(b"hello") (RFC 1950: 78 9c, the deflate block, Adler-32 062c0215) */
+    static const uint8_t zl[13] = { 0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x06, 0x2c, 0x02, 0x15 };
+    const uint32_t ZL = 0x3100, ZLBAD = 0x3120, DST = 0x3140, DSTF = 0x3160, DSTS = 0x3180, EMPTY = 0x31A0,
+                   QDESC = 0x31C0, REQ = 0x3200, FAC = 0x3400, QUEUE = 0x3408, SA = 0x3410, RECORD = 0x3420;
+    const uint32_t E_FAIL = 0x80004005, TOO_SMALL = 0x8007007A, UNTOUCHED = 0x55555555;
+    headers();
+    imports(imps, 9);
+    relocs();
+    memcpy(img + ZL, zl, sizeof zl);
+    memcpy(img + ZLBAD, zl, sizeof zl);
+    img[ZLBAD + 12] = 0x14;                             /* the last byte of the Adler-32 */
+    memset(img + DSTF, 0x55, 5);
+    memset(img + DSTS, 0x55, 4);
+    /* DSTORAGE_QUEUE_DESC: SourceType @0, Capacity u16 @8, Priority @10, Name @16 (a pointer: set by code) */
+    w64(QDESC, 0); w16(QDESC + 8, 0x80); img[QDESC + 10] = 0;
+    /* DSTORAGE_REQUEST: Options @0, Destination @8, DestinationSize @24, Source @32, SourceSize @48, Name @64 */
+    /* request k at REQ + 0x50 k: options 400001h (zlib, memory source) */
+    for (int k = 0; k < 4; k++) w64(REQ + 0x50 * k, 0x400001ull);
+    w32(REQ + 24, 5); w32(REQ + 48, 13);                /* 0: hello */
+    w32(REQ + 0x50 + 24, 5); w32(REQ + 0x50 + 48, 9);   /* 1: truncated */
+    w32(REQ + 0xA0 + 24, 5); w32(REQ + 0xA0 + 48, 13);  /* 2: bad Adler-32 */
+    w32(REQ + 0xF0 + 24, 4); w32(REQ + 0xF0 + 48, 13);  /* 3: four bytes of room */
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* the factory, a queue of capacity 128 (its name the empty string), a status array of eight entries */
+    lea(RCX, FAC); call_slot(imps[DS_FAC].slot); want32(0, 1);
+    cstore(QDESC + 16, EMPTY);
+    ld(RCX, FAC); lea(RDX, QDESC); lea(R8, QUEUE); call_slot(imps[DS_QUEUE].slot); want32(0, 2);
+    ld(RCX, FAC); movi(RDX, 8); movi(R8, 0); lea(R9, SA); call_slot(imps[DS_SA].slot); want32(0, 3);
+    /* the four requests, each followed by its status entry and a submit */
+    cstore(REQ + 8, DST); cstore(REQ + 32, ZL); cstore(REQ + 64, EMPTY);
+    cstore(REQ + 0x50 + 8, DSTF); cstore(REQ + 0x50 + 32, ZL); cstore(REQ + 0x50 + 64, EMPTY);
+    cstore(REQ + 0xA0 + 8, DSTF); cstore(REQ + 0xA0 + 32, ZLBAD); cstore(REQ + 0xA0 + 64, EMPTY);
+    cstore(REQ + 0xF0 + 8, DSTS); cstore(REQ + 0xF0 + 32, ZL); cstore(REQ + 0xF0 + 64, EMPTY);
+    for (int k = 0; k < 4; k++) {
+        uint32_t req = REQ + 0x50 * k;
+        uint32_t base = 10 * (k + 1);
+        ld(RCX, QUEUE); lea(RDX, req); call_slot(imps[DS_ENQ_REQ].slot); want32(0, base + 0);
+        ld(RCX, QUEUE); ld(RDX, SA); movi(R8, k); call_slot(imps[DS_ENQ_ST].slot); want32(0, base + 1);
+        ld(RCX, QUEUE); call_slot(imps[DS_SUBMIT].slot); want32(0, base + 2);
+        ld(RCX, SA); movi(RDX, k); call_slot(imps[DS_ISCOMP].slot); want32(1, base + 3);
+        ld(RCX, SA); movi(RDX, k); call_slot(imps[DS_HR].slot);
+        want32(k == 0 ? 0 : (k == 3 ? TOO_SMALL : E_FAIL), base + 4);
+    }
+    /* hello in the destination; the failed requests left theirs as they were */
+    lea(RAX, DST); ldx32(0); want32(0x6C6C6568, 50);                   /* "hell" */
+    lea(RAX, DST); ldx32(4); bool_eax(); want(0x6F, 51);               /* "o" */
+    lea(RAX, DSTF); ldx32(0); want32(UNTOUCHED, 52);
+    lea(RAX, DSTS); ldx32(0); want32(UNTOUCHED, 53);
+    /* the queue's error record: the three failures since the start, the first one E_FAIL */
+    ld(RCX, QUEUE); lea(RDX, RECORD); call_slot(imps[DS_RECORD].slot); want32(0, 54);
+    lea(RAX, RECORD); ldx32(0); want(3, 55);
+    lea(RAX, RECORD); ldx32(4); want32(E_FAIL, 56);
+    finish();
+    return save(dir, "xdstor.exe");
+}
+
+/* opus.exe: xapu.dll's XApuDecodeOpusPacket, the argument checks and a packet of no bytes (INVALID_PACKET), which
+ * never reach the decoder. A decode is in opus_decode.exe */
+static int opus(const char *dir)
+{
+    struct imp imps[] = {
+        { "xapu.dll", "XApuDecodeOpusPacket", 0, 0 },
+    };
+    const uint32_t PKT = 0x3100, PCM = 0x3200;
+    headers();
+    imports(imps, 1);
+    relocs();
+    img[PKT] = 0x80;                                    /* TOC: config 16 (CELT, NB, 2.5 ms), mono, code 0 */
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* a null packet with a size: E_INVALIDARG */
+    sub48(); movi(RCX, 0); movi(RDX, 1); lea(R8, PCM); movi(R9, 120); arg5(0);
+    call_slot(imps[0].slot); add48(); want32(0x80070057, 1);
+    /* a packet of no bytes: INVALID_PACKET */
+    sub48(); lea(RCX, PKT); movi(RDX, 0); lea(R8, PCM); movi(R9, 120); arg5(0);
+    call_slot(imps[0].slot); add48(); want32(0x8A100001, 2);
+    finish();
+    return save(dir, "opus.exe");
+}
+
+/* opus_decode.exe: one CELT 2.5 ms packet of its TOC byte (RFC 6716 3.1: config 16, mono, code 0, a zero-byte frame,
+ * which the decoder conceals): S_OK, the info record of one frame of 120 samples; a room for 60 samples is BUFFER_TOO_SMALL */
+static int opus_decode(const char *dir)
+{
+    struct imp imps[] = {
+        { "xapu.dll", "XApuDecodeOpusPacket", 0, 0 },
+    };
+    const uint32_t PKT = 0x3100, PCM = 0x3200, INFO = 0x3400;
+    headers();
+    imports(imps, 1);
+    relocs();
+    img[PKT] = 0x80;                                    /* TOC: config 16 (CELT, NB, 2.5 ms), mono, code 0 */
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* the packet: S_OK (status 0); the info record of one frame of 120 samples */
+    sub48(); lea(RCX, PKT); movi(RDX, 1); lea(R8, PCM); movi(R9, 120); stack_lea(32, INFO);
+    call_slot(imps[0].slot); add48(); want32(0, 1);
+    lea(RAX, INFO); ldx32(0); want(16, 2);                              /* Config */
+    lea(RAX, INFO); ldx32(4); want(1, 3);                               /* Frames */
+    lea(RAX, INFO); ldx32(8); want(120, 4);                             /* SamplesPerFrame */
+    lea(RAX, INFO); ldx32(12); want(120, 5);                            /* Samples (per channel) */
+    lea(RAX, INFO); ldx32(16); want(1, 6);                              /* Channels */
+    lea(RAX, INFO); ldx32(24); want(0, 7);                              /* Stereo */
+    lea(RAX, INFO); ldx32(28); want(0, 8);                              /* Vbr */
+    lea(RAX, INFO); ldx32(32); want(1, 9);                              /* DecodedFrames */
+    lea(RAX, INFO); ldx32(40); want(0, 10);                             /* Status */
+    lea(RAX, INFO); ldx32(44); want(120, 11);                           /* FrameSamples[0] */
+    lea(RAX, INFO); ldx32(236); want(0, 12);                            /* FrameSizes[0]: a zero-byte frame */
+    /* a room for 60 samples under a packet of 120: BUFFER_TOO_SMALL, before the decoder runs */
+    sub48(); lea(RCX, PKT); movi(RDX, 1); lea(R8, PCM); movi(R9, 60); arg5(0);
+    call_slot(imps[0].slot); add48(); want32(0x8007007A, 13);
+    finish();
+    return save(dir, "opus_decode.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]);
 }
