@@ -142,34 +142,6 @@
       (dolist (s extra) (when s (pushnew s out)))
       (nreverse out)))
 
-  (defun guest-insn-bytes (isa)
-    "byte length of ISA's instructions when fixed per ISA (DEFCONTROL :insn-bytes,
-     or ISA-WIDTH / 8 for a multi-ISA state whose encoding has no :word), else nil"
-    (let* ((ctrl (find-control isa nil))
-           (ib (and ctrl (getf ctrl :insn-bytes))))
-      (cond ((integerp ib) ib)
-            ((eq ib :variable)
-             (let ((info (gethash isa core::*isas*)))
-               (when (and info (null (core::isa-word info)) (integerp (core::isa-width info))
-                          (= (mod (core::isa-width info) 8) 0))
-                 (let ((st (core::isa-state info))
-                       (model (core::isa-model isa nil))
-                       (multi nil))
-                   (maphash (lambda (k v)
-                              (when (and (not (eq k isa))
-                                         (eq (core::isa-state v) st)
-                                         (eq (core::isa-model k nil) model))
-                                (setq multi t)))
-                            core::*isas*)
-                   (when multi
-                     (/ (core::isa-width info) 8)))))))))
-
-  (defun guest-default-npc (isa)
-    "the default next-PC expression (wrap addr-width (+ pc-place insn-bytes)), or nil"
-    (let ((ctrl (find-control isa nil)))
-      (when (and ctrl (getf ctrl :pc) (getf ctrl :npc))
-        `(wrap ,(getf ctrl :addr-width) (+ ,(getf ctrl :pc) ,(or (guest-insn-bytes isa) (getf ctrl :insn-bytes)))))))
-
   (defun guest-field-widths (isa insn)
     "((pc . addr-width) (field . width) ...) for INSN of ISA, plus any declared
      carried predicate state (DEFPREDICATE :carried) and (insn . width) where its
@@ -943,27 +915,9 @@
   ;; body here, while the recompiler's block glue emits the predicate test
   ;; before the plan.
 
-  (defun guest-predicate-field (isa insn)
-    "predicate encoding field symbol of INSN in ISA (DEFPREDICATE :field), or nil"
-    (let ((pred (find-predicate isa)))
-      (when (and pred (getf pred :field))
-        (first (find (getf pred :field) (insn-fields insn) :key #'first :test #'core::same-name-p)))))
-
-  (defun guest-predicate-own-p (isa insn)
-    "true when INSN has a predicate field and tests it in its own body (:own-cond)"
-    (and (guest-predicate-field isa insn) (getf (insn-props insn) :own-cond) t))
-
   (defun guest-predicate-carried-sym (pred)
     "canonical :isel symbol for PRED's :carried static state variable"
     (guest-slot-sym (getf (getf pred :carried) :name)))
-
-  (defun guest-predicate-carried-field-p (x cfields)
-    "match X as (:flag reg field) in CFIELDS ((reg field shift) ...)"
-    (and (consp x) (eq (car x) :flag) (null (cdddr x))
-         (find-if (lambda (cf)
-                    (and (core::same-name-p (second x) (first cf))
-                         (core::same-name-p (third x) (second cf))))
-                  cfields)))
 
   (defun guest-predicate-carried-p (isa insn)
     "true when INSN's canonical body reads a field of ISA's :carried predicate state"
@@ -1110,71 +1064,6 @@
   ;; SLOT POS WIDTH VALUE), which the emitter checks when the instruction
   ;; runs, the interpreter taking it where the field differs (src/rec/gen.lisp,
   ;; GEN-EMITTER), and which the proof and the samples hold the plans to.
-
-  (defun seed-fold (x seeds)
-    "X with each read of a seed's field, (bit-field (:slot SLOT) POS WIDTH), or (bit-at (:slot SLOT) POS)
-     of a field of one bit, its value"
-    (cond ((atom x) x)
-          ((and (member (car x) '(bit-field bit-at)) (consp (second x)) (eq (car (second x)) :slot))
-           (let ((sd (find-if (lambda (sd) (and (core::same-name-p (first sd) (second (second x)))
-                                                 (eql (second sd) (third x))
-                                                 (eql (third sd) (if (eq (car x) 'bit-at) 1 (fourth x)))))
-                              seeds)))
-             (if sd (fourth sd) x)))
-          ;; a head that is a form too: a LET's bindings in a lane map's body (VSCR[NJ]'s reads)
-          (t (cons (seed-fold (car x) seeds) (mapcar (lambda (y) (seed-fold y seeds)) (cdr x))))))
-
-  (defun seed-guard-p (g) (and (consp g) (eq (car g) 'seed)))
-
-  (defun cond-as-if (x)
-    "X with each COND a chain of IFs (a COND's clause tests are heads, which SIMP and STATIC-FOLD do not
-     walk)"
-    (cond ((atom x) x)
-          ((eq (car x) 'quote) x)
-          ((eq (car x) 'cond)
-           (let ((clauses (cdr x)))
-             (if (null clauses) 0
-                 (let ((c (first clauses)))
-                   (if (eq (first c) t)
-                       (cond-as-if (second c))
-                       (let ((then (cond-as-if (second c))) (else (cond-as-if (cons 'cond (rest clauses)))))
-                         ;; a test whose outcomes are one value is that value
-                         (if (equal then else) then `(if ,(cond-as-if (first c)) ,then ,else))))))))
-          (t (cons (cond-as-if (car x)) (mapcar #'cond-as-if (cdr x))))))
-
-  (defun let-inline (x)
-    "X with each LET and LET* of it replaced by its body, the bound values written in (the values are
-     expressions, side-effect free; a lane map's body the lane cover takes only so, X86-LIFT-SCALARS)"
-    (cond ((atom x) x)
-          ((eq (car x) 'quote) x)
-          ((and (member (car x) '(let let*)) (listp (second x)) (= (length x) 3))
-           (let ((body (third x)) (env nil))
-             (dolist (b (second x))
-               (let ((name (if (consp b) (first b) b)) (val (if (consp b) (let-inline (second b)) nil)))
-                 (push (cons name (if (eq (car x) 'let*) (sublis env val) val)) env)))
-             (let-inline (sublis env body))))
-          (t (cons (let-inline (car x)) (mapcar #'let-inline (cdr x))))))
-
-  (defun mentions-slot-p (x slot)
-    "does X read the state slot SLOT, (:slot SLOT ...)?"
-    (cond ((atom x) nil)
-          ((and (eq (car x) :slot) (symbolp (second x)) (core::same-name-p (second x) slot)) t)
-          ((eq (car x) 'quote) nil)
-          (t (some (lambda (y) (mentions-slot-p y slot)) x))))
-
-  (defun seeds-read-p (effects seeds)
-    "do EFFECTS read a field of one of SEEDS, (bit-field (:slot SLOT) POS WIDTH)?"
-    (labels ((walk (x)
-               (cond ((atom x) nil)
-                     ((eq (car x) 'quote) nil)
-                     ((and (member (car x) '(bit-field bit-at)) (consp (second x)) (eq (car (second x)) :slot)
-                           (some (lambda (sd) (and (core::same-name-p (first sd) (second (second x)))
-                                                   (eql (second sd) (third x))
-                                                   (eql (third sd) (if (eq (car x) 'bit-at) 1 (fourth x)))))
-                                 seeds))
-                      t)
-                     (t (or (walk (car x)) (some #'walk (cdr x)))))))
-      (walk (mapcar #'cdr effects))))
 
   (defun guest-seeded-effects (isa insn assume seeds &key host (memory-model nil mp) slots files extra-readers
                                                          drop-flags fpr-compat (carried 0))
@@ -1464,22 +1353,6 @@
     (let ((dir (%setting "search-cache")))
       (and dir (string/= dir "") (format nil "~A/~A.lisp" dir (%input-digest what)))))
 
-  (defun search-cache-text (plans)
-    "PLANS as the search cache keeps them: every symbol with its package, a list held twice labelled"
-    (let ((*package* (find-package :keyword)) (*print-pretty* nil) (*print-circle* t) (*print-readably* t))
-      (prin1-to-string plans)))
-
-  (defun search-cache-plans (text)
-    (let ((*package* (find-package :keyword))) (read-from-string text)))
-
-  (defun same-plans-p (a b)
-    "A and B the same tree: conses and vectors element by element, strings by their characters, the
-     rest EQL (a symbol read back as another is not the same)"
-    (cond ((consp a) (and (consp b) (same-plans-p (car a) (car b)) (same-plans-p (cdr a) (cdr b))))
-          ((stringp a) (and (stringp b) (string= a b)))
-          ((vectorp a) (and (vectorp b) (= (length a) (length b)) (every #'same-plans-p a b)))
-          (t (eql a b))))
-
   (defun pair-search (what search &key (cache-file nil cache-file-p))
     "SEARCH called for WHAT's plans, stopped past *PAIR-SEARCH-LIMIT* seconds (GUEST-SEARCH checks it);
      the plans the build's search cache holds for this search when it has them (SEARCH-CACHE-FILE, or
@@ -1497,10 +1370,6 @@
                          what))
                 (%cache-write file text)))
             plans))))
-
-  (defun sort-plans-by-insn (isa plans)
-    "PLANS ((name ...) ...) sorted by ISA's instruction definition index"
-    (sort (copy-list plans) #'< :key (lambda (e) (insn-index (find-insn isa (first e))))))
 
   (defparameter *auto-pair-default-limit* 900
     "the clock's stop of each instruction of an auto pair that declares none (autopair.lisp,
@@ -1612,46 +1481,6 @@
                                      (t (format nil "no case: ~A"
                                                 (or *guest-effects-why* "the front takes none of its effects"))))))))
 
-  (defun register-count-shift (expr)
-    "the first shift (ASH, ROTL, ROTR) in EXPR whose count reads a register or a slot, else nil"
-    (labels ((state-p (y)
-               (and (consp y)
-                    (or (member (car y) '(:reg :rf :slot :gpr))
-                        (and (not (eq (car y) 'quote)) (some #'state-p (if (listp (cdr y)) (cdr y) nil))))))
-             (walk (y)
-               (when (and (consp y) (not (eq (car y) 'quote)) (listp (cdr y)))
-                 (let ((count (case (car y) (ash (third y)) ((rotl rotr) (fourth y)))))
-                   (if (and count (state-p count))
-                       y
-                       (some #'walk (cdr y)))))))
-      (walk expr)))
-
-  ;; ---- divisions a choice keeps from their traps ---------------------------------------------
-  ;; A guest's division may be total where a host's traps: A64's UDIV and SDIV give 0 for a divisor of
-  ;; 0 (and SDIV -x for -1), a choice on the divisor around the division. The cover makes such a choice a
-  ;; select, which computes both branches, so a host division that traps (x86's DIV, the host's
-  ;; :trap-tiles) would run on the divisor the choice leaves out. GUARD-DIVISORS spells the division's
-  ;; divisor as it is where the choices around it lead there, 1 elsewhere: the same value where the
-  ;; division is read, and a divisor the host's division takes everywhere. The prover holds every
-  ;; trapping tile of such a plan to 0 (PROVE-NO-HOST-TRAPS).
-
-  (defun state-leaves (x)
-    "the reads of state in X ((:reg r), (:rf F n), (:slot s), (:fpr n), (:flag ...)), each once"
-    (let ((out nil))
-      (labels ((walk (y)
-                 (cond ((atom y) nil)
-                       ((eq (car y) 'quote) nil)
-                       ((member (car y) '(:reg :rf :slot :fpr :flag)) (pushnew y out :test #'equal))
-                       (t (mapc #'walk (if (symbolp (car y)) (cdr y) y))))))
-        (walk x))
-      out))
-
-  (defun division-by-state-p (x)
-    "does X divide (TRUNCATE, REM, FLOOR, MOD) by a value that reads the state?"
-    (and (consp x) (not (eq (car x) 'quote))
-         (or (and (member (car x) '(truncate rem floor mod)) (= (length x) 3) (state-leaves (third x)) t)
-             (some #'division-by-state-p (if (symbolp (car x)) (cdr x) x)))))
-
   (defun guard-divisors (x)
     "X with the divisor of each division by state (DIVISION-BY-STATE-P) under dynamic choices whose
      tests read its state, (if t ...), as that divisor where each such test leads to the division and 1
@@ -1681,12 +1510,6 @@
                      ((symbolp (car x)) (cons (car x) (mapcar (lambda (y) (walk y path)) (cdr x))))
                      (t (mapcar (lambda (y) (walk y path)) x)))))
       (walk x nil)))
-
-  (defun mentions-form-p (x form)
-    "does X hold FORM (EQUAL)?"
-    (or (equal x form)
-        (and (consp x) (not (eq (car x) 'quote))
-             (some (lambda (y) (mentions-form-p y form)) (if (symbolp (car x)) (cdr x) x)))))
 
   (defun prove-no-host-traps (writes host assume keys)
     "-> (:proved), or the status of the first trap condition of a tile of WRITES' plans ((target . plan)
@@ -1932,13 +1755,6 @@
                                             (dolist (sd seeds v)
                                               (when (core::same-name-p slot (first sd))
                                                 (setq v (dpb (fourth sd) (byte (third sd) (second sd)) v)))))))))))))
-
-  (defun guest-proof-guard-implied-p (g guards)
-    "is static guard G present in GUARDS, or equivalent via (not (= a b)) <-> (/= a b)?"
-    (or (member g guards :test #'equal)
-        (and (consp g) (eq (car g) 'not) (= (length g) 2)
-             (consp (second g)) (eq (car (second g)) '=) (= (length (second g)) 3)
-             (member `(/= ,(second (second g)) ,(third (second g))) guards :test #'equal))))
 
   (defun guest-proof-effects (isa insn guards writes assume &key host slots files extra-readers fpr-compat
                                                                  (carried 0) (write-contract (guest-write-contract isa)))

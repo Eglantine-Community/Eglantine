@@ -51,79 +51,6 @@
   (defconstant +loaded-high-reg+ (+ +loaded-reg+ 32)
     "its high half, on a host that holds a register as halves (a GPR's is its number + 32: mipsi386.lisp)")
 
-  (defun asm-operand-names (insn)
-    "the names of the fields INSN's assembler form takes as operands"
-    (let ((out nil))
-      (labels ((walk (x) (cond ((and x (symbolp x)) (push (symbol-name x) out))
-                               ((consp x) (mapc #'walk x)))))
-        (walk (cdr (insn-asm insn))))
-      out))
-
-  (defun guest-flag-field-p (insn f)
-    "is field F of INSN a flag field: 1 bit wide, not an operand of its assembler form,
-     and not the ISA's declared predicate field?"
-    (let ((spec (find f (insn-fields insn) :key #'first))
-          (pred (find-predicate (insn-isa insn))))
-      (and spec (= (third spec) 1)
-           (not (and pred (getf pred :field) (core::same-name-p f (getf pred :field))))
-           (not (member (symbol-name f) (asm-operand-names insn) :test #'string=)))))
-
-  (defun load-delay-place (insn)
-    "the place where a load in flight of INSN's ISA leaves its register, or nil"
-    (getf (getf (find-control (insn-isa insn) nil) :load-delay) :reg))
-
-  (defun resolve-field-alias (x aliases fields)
-    "the field symbol in FIELDS that X names directly or through LET aliases,
-     or nil; a LET name bound to anything but a field hides the field of
-     that name (A32's (let ((n (logior (ash n 3) rn))) ...) reads no field N)"
-    (let* ((a (assoc x aliases))
-           (y (if a (cdr a) x)))
-      (and (symbolp y) (member y fields) y)))
-
-  (defun parse-split-register-form (x aliases fields)
-    "if X is (logior (ash hi shift) lo) or (logior lo (ash hi shift)) over FIELDS
-     with non-negative integer SHIFT, return (list hi shift lo); else nil"
-    (when (and (consp x) (eq (car x) 'logior) (= (length x) 3))
-      (flet ((ash-hi (a b)
-               (when (and (consp a) (eq (car a) 'ash) (= (length a) 3)
-                          (integerp (third a)) (>= (third a) 0))
-                 (let ((hi (resolve-field-alias (second a) aliases fields))
-                       (lo (resolve-field-alias b aliases fields)))
-                   (when (and hi lo) (list hi (third a) lo))))))
-        (or (ash-hi (second x) (third x))
-            (ash-hi (third x) (second x))))))
-
-  (defun resolve-split-register (x aliases fields)
-    "if X names a split register (hi shift lo) directly or via a LET alias in ALIASES,
-     return (list hi shift lo); else nil"
-    (let ((a (and (symbolp x) (assoc x aliases))))
-      (cond ((and a (consp (cdr a)) (eq (cadr a) :split)) (cddr a))
-            (a nil)
-            (t (parse-split-register-form x aliases fields)))))
-
-  (defun walk-with-field-aliases (body fields fn)
-    "walk BODY tracking trivial LET/LET* aliases and split-register bindings of FIELDS,
-     calling (FN form aliases) at every non-quoted cons form"
-    (labels ((walk (x aliases)
-               (when (and (consp x) (not (eq (car x) 'quote)))
-                 (cond ((and (member (car x) '(let let*)) (listp (second x)))
-                        (let ((next aliases))
-                          (dolist (b (second x))
-                            (when (consp b)
-                              (let ((init (second b)) (env (if (eq (car x) 'let*) next aliases)))
-                                (walk init env)
-                                (let ((f (resolve-field-alias init env fields))
-                                      (sp (parse-split-register-form init env fields)))
-                                  (cond (f (push (cons (first b) f) next))
-                                        (sp (push (cons (first b) (cons :split sp)) next))
-                                        (t (push (cons (first b) nil) next)))))))
-                          (dolist (form (cddr x)) (walk form next))))
-                       (t
-                        (funcall fn x aliases)
-                        (when (null (cdr (last x)))
-                          (dolist (sub (cdr x)) (walk sub aliases))))))))
-      (dolist (form body) (walk form nil))))
-
   (defun guest-register-fields (insn &optional (body (insn-canon insn)))
     "the fields of INSN that BODY uses as register numbers (directly, through
      LET aliases such as A64's xreg/set-x, or via Thumb16 split high-register
@@ -242,17 +169,6 @@
                        :test #'string=)
                       #'string<)))))
 
-  (defun guest-mode-field-p (insn f)
-    "is field F of INSN the addressing mode of one of its register fields (DEFSPECIFIERS' :mode-of)?"
-    (and (find-mode-field (insn-isa insn) f)
-         (find (find-mode-field (insn-isa insn) f) (insn-fields insn)
-               :key (lambda (x) (symbol-name (first x))) :test #'string=)
-         t))
-
-  (defun guest-mode-field-modes (insn f)
-    "the modes of mode field F of INSN in which its register field is a register"
-    (nth-value 1 (find-mode-field (insn-isa insn) f)))
-
   (defun guest-tested-flag-fields (insn)
     "1-bit flag fields of INSN (excluding split high-register bits) that INSN's
      canonical body tests in IF/WHEN/UNLESS/CASE/ECASE/COND"
@@ -329,24 +245,6 @@
                         (push cand splits))))))))))
       (append singles (nreverse splits))))
 
-  (defun guest-combined-assumptions (base changes most &optional named)
-    "BASE with every set of 2 to MOST of CHANGES ((field . value) ...) at once, no two on one field, and with
-     NAMED (lists of field names) only a set whose fields one of them holds all of: the sets in the order of
-     CHANGES, the smaller first"
-    (let ((out nil))
-      (labels ((pick (from n chosen)
-                 (if (= n 0)
-                     (when (or (null named)
-                               (some (lambda (set) (every (lambda (c) (member (car c) set)) chosen)) named))
-                       (push (append (reverse chosen)
-                                     (remove-if (lambda (a) (assoc (car a) chosen)) base))
-                             out))
-                     (loop for tail on from
-                           unless (assoc (car (car tail)) chosen)
-                             do (pick (cdr tail) (- n 1) (cons (car tail) chosen))))))
-        (loop for n from 2 to most do (pick changes n nil)))
-      (nreverse out)))
-
   (defvar *state-fields* (make-hash-table :test 'eq) "an ISA -> its STATE-FIELDS")
 
   (defun state-fields (isa)
@@ -403,20 +301,6 @@
                                (t nil)))
            (body (or canon (insn-canon insn))))
       (if traps (symexec-traps body) (symexec body))))
-
-  (defun alpha-equal (a b &optional (pairs (list nil)))
-    "are A and B the same expression up to the names of their uninterned
-     symbols, one for one? Each expansion of a macro names its LAMBDA's and
-     LET's variables afresh (GENSYM), so two symexecs of one instruction
-     differ by those names only"
-    (cond ((and (symbolp a) (symbolp b) a b (null (symbol-package a)) (null (symbol-package b)))
-           (let ((ab (assoc a (car pairs))) (ba (rassoc b (car pairs))))
-             (cond (ab (eq (cdr ab) b))
-                   (ba nil)
-                   (t (push (cons a b) (car pairs)) t))))
-          ((and (consp a) (consp b))
-           (and (alpha-equal (car a) (car b) pairs) (alpha-equal (cdr a) (cdr b) pairs)))
-          (t (equal a b))))
 
   (defun guest-guards (insn writes &optional (base (guest-assumptions insn)))
     "the tests on INSN's fields under which what it writes (WRITES, a function
@@ -492,127 +376,6 @@
                                   (alpha-equal (funcall writes insn alt) w0))
                         (push guard guards))))))))))))
 
-  (defun field-position (isa place)
-    "-> width and position (a number, or an expression on fields for an
-     element of an arrayed field) of PLACE, (:flag F f [i]) of ISA's
-     registers; nil when it is none"
-    (let* ((file (and (consp place) (eq (car place) :flag) (core::regs-file isa (second place) nil)))
-           (spec (and file (core::rf-field file (third place)))))
-      (when spec
-        (destructuring-bind (name lsb width count stride) spec
-          (declare (ignore name))
-          (let ((i (fourth place)))
-            (values width
-                    ;; element i of an arrayed field, as an MSB-0 manual spells
-                    ;; it ((- 31 bi) for a PowerPC CR bit bi)
-                    (cond ((null count) lsb)
-                          ((integerp i) (+ lsb (* i stride)))
-                          ((= stride -1) `(- ,lsb ,i))
-                          ((< stride 0) `(- ,lsb (* ,(- stride) ,i)))
-                          ((= stride 1) `(+ ,lsb ,i))
-                          (t `(+ ,lsb (* ,stride ,i))))))))))
-
-  (defun merge-field-writes (isa w)
-    "W (SYMEXEC's writes, newest first) with each register's field writes
-     folded into one write of the register, (:place (:rf F)), at the place of
-     its last write: the register as the instruction leaves it"
-    (let ((regs nil))
-      (dolist (p w)
-        (let ((place (and (consp (car p)) (eq (car (car p)) :place) (second (car p)))))
-          (when (field-position isa place) (pushnew (second place) regs :test #'equal))))
-      (dolist (f regs w)
-        (let* ((mine (lambda (p) (and (consp (car p)) (eq (car (car p)) :place) (consp (second (car p)))
-                                      (member (car (second (car p))) '(:rf :flag))
-                                      (equal (second (second (car p))) f))))
-               (value (list :rf f)))
-          ;; in program order: a whole write replaces, a field write puts its bits in
-          (dolist (p (reverse (remove-if-not mine w)))
-            (if (eq (car (second (car p))) :rf)
-                (setq value (cdr p))
-                (multiple-value-bind (width pos) (field-position isa (second (car p)))
-                  (setq value `(dpb ,(cdr p) (byte ,width ,pos) ,value)))))
-          (let ((at (position-if mine w)))
-            (setq w (append (remove-if mine (subseq w 0 at))
-                            (list (cons (list :place (list :rf f)) value))
-                            (remove-if mine (subseq w at)))))))))
-
-  (defun guest-scratch-registers (isa)
-    "the names of ISA's registers DEFREGS declares :scratch: written and
-     read within one instruction, so their writes are no result"
-    (mapcar #'core::rf-name (remove-if-not #'core::rf-scratch (core::find-regs isa))))
-
-  ;; A register of two files' same-numbered registers, a DEFREGS :join view (core/regs.lisp: the R5900's
-  ;; 128-bit GPR, gprq, is gpr below gprhi), is one value to a plan: a leaf and a target (:rf VIEW n) of the
-  ;; view's width, as a register of a vector file is (the PPU's (:rf vr n)). CANON reads a view as its parts'
-  ;; bits, (logior (ash HIGH w) LOW); JOIN-VIEW-FOLD reads them back as the view, so a vector host's tiles
-  ;; cover it whole, and JOIN-VIEW-UNFOLD gives a plan's view its parts again for a proof (PROVE reads no
-  ;; view). A part of the :gpr file is (:reg n), as CANON-REG gives it. A recompiler reads and writes the
-  ;; view through its parts (src/rec/vec.lisp, REC-VJOIN-IN and -OUT).
-  (defun join-views (isa)
-    "-> ((view low high low-width) ...): ISA's :join views of two files (their names), the low file's width;
-     a view whose parts' widths for ISA's model are not its own is none"
-    (let ((core::*isa-context* isa))
-      (loop for v in (core::regs-views isa)
-            for parts = (core::rf-join v)
-            for (lw hw) = (and parts (= (length parts) 2)
-                               (mapcar (lambda (p) (core::static-value (core::rf-width (core::regs-file isa p)) nil))
-                                       parts))
-            when (and (integerp lw) (integerp hw) (eql (+ lw hw) (core::static-value (core::rf-width v) nil)))
-              collect (list (core::rf-name v) (first parts) (second parts) lw))))
-
-  (defun join-part (isa file n)
-    "the leaf of register N of ISA's file FILE as CANON gives it: (:reg n) for the :gpr file"
-    (let ((f (core::regs-file isa file)))
-      (if (eq (core::rf-role f) :gpr) (list :reg n) (list :rf (core::rf-name f) n))))
-
-  (defun join-part-p (x isa file n)
-    "is X register N of ISA's file FILE, as CANON gives it?"
-    (let ((p (join-part isa file n)))
-      (and (consp x) (eq (car x) (car p)) (= (length x) (length p)) (equal (car (last x)) n)
-           (or (eq (car x) :reg) (core::same-name-p (second x) (second p))))))
-
-  (defun join-view-fold (e isa)
-    "E with each (logior (ash HIGH w) LOW), the parts of a register of one of ISA's :join views, as (:rf VIEW n)"
-    (let ((views (join-views isa)))
-      (labels ((reg-n (x) (and (consp x) (case (car x)
-                                           (:reg (and (= (length x) 2) (list (second x))))
-                                           (:rf (and (= (length x) 3) (list (third x)))))))
-               (one (h l)
-                 (and (consp h) (eq (car h) 'ash) (= (length h) 3)
-                      (let ((n (reg-n l)))
-                        (and n (loop for (v lo hi lw) in views
-                                     thereis (and (eql (third h) lw) (join-part-p l isa lo (car n))
-                                                  (join-part-p (second h) isa hi (car n))
-                                                  (list :rf v (car n))))))))
-               (walk (e)
-                 (cond ((atom e) e)
-                       ((and (eq (car e) 'logior) (= (length e) 3)
-                             (or (one (second e) (third e)) (one (third e) (second e)))))
-                       (t (cons (walk (car e)) (walk (cdr e)))))))
-        (if views (walk e) e))))
-
-  (defun join-view-unfold (e isa)
-    "E with each (:rf VIEW n) of one of ISA's :join views as its parts, (logior (ash HIGH w) LOW)"
-    (let ((views (join-views isa)))
-      (labels ((walk (e)
-                 (cond ((atom e) e)
-                       ((and (eq (car e) :rf) (= (length e) 3) (symbolp (second e))
-                             (find (second e) views :key #'first :test #'core::same-name-p))
-                        (destructuring-bind (v lo hi lw) (find (second e) views :key #'first :test #'core::same-name-p)
-                          (declare (ignore v))
-                          `(logior (ash ,(join-part isa hi (third e)) ,lw) ,(join-part isa lo (third e)))))
-                       (t (cons (walk (car e)) (walk (cdr e)))))))
-        (if views (walk e) e))))
-
-  (defun join-view-write (isa low-file high-file n low high)
-    "-> the target (:rf VIEW n) and the whole value X when register N of LOW-FILE gets LOW and of HIGH-FILE
-     HIGH, the parts of one of ISA's :join views given (wrap w X) and (wrap w' (ash X (- w))); else nil"
-    (let ((x (and (consp low) (eq (car low) 'wrap) (= (length low) 3) (third low))))
-      (loop for (v lo hi lw) in (join-views isa)
-            when (and x (core::same-name-p lo low-file) (core::same-name-p hi high-file) (eql (second low) lw)
-                      (consp high) (eq (car high) 'wrap) (equal (third high) `(ash ,x ,(- lw))))
-              return (values (list :rf v n) x))))
-
   (defvar *guest-value-widths* nil
     "true where a pair holds each guest register as its value, zero-extended in the host's (src/rec's pairs onto
      x86-64 keep a 32-bit GPR so): GUEST-UWIDTH-LEAF then gives a GPR its file's width (FILE-VALUE-WIDTH). Nil: its
@@ -684,26 +447,6 @@
           (t nil)))
 
   ;; ---- lane maps ---------------------------------------------------------------------
-
-  (defun lane-write (body &optional writes)
-    "the value of BODY's one form when it writes a register: (setf (:reg f)
-     V), or (W V) for W one of WRITES (the names of a guest's own write
-     forms, the RSX programs' VP-VEC-WRITE ...); nil otherwise"
-    (let ((form (and (= (length body) 1) (car body))))
-      (cond ((and (consp form) (eq (car form) 'setf) (consp (second form)) (eq (car (second form)) :reg)
-                  (= (length form) 3))
-             (third form))
-            ((and (consp form) (symbolp (car form)) (member (symbol-name (car form)) writes :test #'string=)
-                  (= (length form) 2))
-             (second form))
-            (t nil))))
-
-  (defun float-literals (x)
-    "X with its float constants (FCONST) as their bits"
-    (cond ((atom x) x)
-          ((eq (car x) 'quote) x)
-          ((eq (car x) 'fconst) (macroexpand-1 x))
-          (t (mapcar #'float-literals x))))
 
   (defun lane-map (value fields &key (width 32) (operand-p (constantly t)) static)
     "-> the lane variables, the lane body and the operands of VALUE, what a

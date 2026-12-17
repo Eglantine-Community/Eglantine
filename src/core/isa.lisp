@@ -444,3 +444,112 @@
     `(defun ,name (insn)
        (declare (type (unsigned-byte ,(isa-word-bits info)) insn))
        ,(decode-tree (isa-insn-list isa) 0 (lambda (i) (insn-index i)) -1))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun asm-operand-names (insn)
+    "the names of the fields INSN's assembler form takes as operands"
+    (let ((out nil))
+      (labels ((walk (x) (cond ((and x (symbolp x)) (push (symbol-name x) out))
+                               ((consp x) (mapc #'walk x)))))
+        (walk (cdr (insn-asm insn))))
+      out))
+
+  (defun resolve-field-alias (x aliases fields)
+    "the field symbol in FIELDS that X names directly or through LET aliases,
+     or nil; a LET name bound to anything but a field hides the field of
+     that name"
+    (let* ((a (assoc x aliases))
+           (y (if a (cdr a) x)))
+      (and (symbolp y) (member y fields) y)))
+
+  (defun parse-split-register-form (x aliases fields)
+    "if X is (logior (ash hi shift) lo) or (logior lo (ash hi shift)) over FIELDS
+     with non-negative integer SHIFT, return (list hi shift lo); else nil"
+    (when (and (consp x) (eq (car x) 'logior) (= (length x) 3))
+      (flet ((ash-hi (a b)
+               (when (and (consp a) (eq (car a) 'ash) (= (length a) 3)
+                          (integerp (third a)) (>= (third a) 0))
+                 (let ((hi (resolve-field-alias (second a) aliases fields))
+                       (lo (resolve-field-alias b aliases fields)))
+                   (when (and hi lo) (list hi (third a) lo))))))
+        (or (ash-hi (second x) (third x))
+            (ash-hi (third x) (second x))))))
+
+  (defun resolve-split-register (x aliases fields)
+    "if X names a split register (hi shift lo) directly or via a LET alias in ALIASES,
+     return (list hi shift lo); else nil"
+    (let ((a (and (symbolp x) (assoc x aliases))))
+      (cond ((and a (consp (cdr a)) (eq (cadr a) :split)) (cddr a))
+            (a nil)
+            (t (parse-split-register-form x aliases fields)))))
+
+  (defun walk-with-field-aliases (body fields fn)
+    "walk BODY tracking trivial LET/LET* aliases and split-register bindings of FIELDS,
+     calling (FN form aliases) at every non-quoted cons form"
+    (labels ((walk (x aliases)
+               (when (and (consp x) (not (eq (car x) 'quote)))
+                 (cond ((and (member (car x) '(let let*)) (listp (second x)))
+                        (let ((next aliases))
+                          (dolist (b (second x))
+                            (when (consp b)
+                              (let ((init (second b)) (env (if (eq (car x) 'let*) next aliases)))
+                                (walk init env)
+                                (let ((f (resolve-field-alias init env fields))
+                                      (sp (parse-split-register-form init env fields)))
+                                  (cond (f (push (cons (first b) f) next))
+                                        (sp (push (cons (first b) (cons :split sp)) next))
+                                        (t (push (cons (first b) nil) next)))))))
+                          (dolist (form (cddr x)) (walk form next))))
+                       (t
+                        (funcall fn x aliases)
+                        (when (null (cdr (last x)))
+                          (dolist (sub (cdr x)) (walk sub aliases))))))))
+      (dolist (form body) (walk form nil))))
+
+  (defun guest-combined-assumptions (base changes most &optional named)
+    "BASE with every set of 2 to MOST of CHANGES ((field . value) ...) at once, no two on one field, and with
+     NAMED (lists of field names) only a set whose fields one of them holds all of: the sets in the order of
+     CHANGES, the smaller first"
+    (let ((out nil))
+      (labels ((pick (from n chosen)
+                 (if (= n 0)
+                     (when (or (null named)
+                               (some (lambda (set) (every (lambda (c) (member (car c) set)) chosen)) named))
+                       (push (append (reverse chosen)
+                                     (remove-if (lambda (a) (assoc (car a) chosen)) base))
+                             out))
+                     (loop for tail on from
+                           unless (assoc (car (car tail)) chosen)
+                             do (pick (cdr tail) (- n 1) (cons (car tail) chosen))))))
+        (loop for n from 2 to most do (pick changes n nil)))
+      (nreverse out)))
+
+  (defun sort-plans-by-insn (isa plans)
+    "PLANS ((name ...) ...) sorted by ISA's instruction definition index"
+    (sort (copy-list plans) #'< :key (lambda (e) (insn-index (find-insn isa (first e))))))
+
+  (defun sort-multi-plans-by-insn (guests entries)
+    "ENTRIES ((name isa ...) ...) grouped in GUESTS order and sorted by INSN-INDEX within each ISA"
+    (loop for g in guests
+          when (gethash g *isas*)
+            append (sort (loop for e in entries when (eq (second e) g) collect e)
+                         #'< :key (lambda (e) (insn-index (find-insn g (first e)))))))
+
+  (defun lane-write (body &optional writes)
+    "the value of BODY's one form when it writes a register: (setf (:reg f) V),
+     or (W V) for W one of WRITES; nil otherwise"
+    (let ((form (and (= (length body) 1) (car body))))
+      (cond ((and (consp form) (eq (car form) 'setf) (consp (second form)) (eq (car (second form)) :reg)
+                  (= (length form) 3))
+             (third form))
+            ((and (consp form) (symbolp (car form)) (member (symbol-name (car form)) writes :test #'string=)
+                  (= (length form) 2))
+             (second form))
+            (t nil))))
+
+  (defun float-literals (x)
+    "X with its float constants (FCONST) as their bits"
+    (cond ((atom x) x)
+          ((eq (car x) 'quote) x)
+          ((eq (car x) 'fconst) (macroexpand-1 x))
+          (t (mapcar #'float-literals x)))))

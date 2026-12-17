@@ -296,13 +296,6 @@
         (dolist (e (sort reasons #'> :key (lambda (e) (length (cdr e)))))
           (format t "  ~D ~A:~{ ~(~A~)~}~%" (length (cdr e)) (car e) (reverse (cdr e)))))))
 
-  (defun sort-multi-plans-by-insn (guests entries)
-    "ENTRIES ((name isa ...) ...) grouped in GUESTS order and sorted by INSN-INDEX within each ISA"
-    (loop for g in guests
-          when (gethash g core::*isas*)
-            append (sort (loop for e in entries when (eq (second e) g) collect e)
-                         #'< :key (lambda (e) (insn-index (find-insn g (first e)))))))
-
   (defmacro define-auto-pair (name &key guest guests host var (parts 1) (strategy :cover) limit
                                        slots files extra-readers fpr-compat addr-slots narrow-scalar)
     "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA, or GUESTS for a multi-ISA guest state) on

@@ -338,4 +338,17 @@
     #:rtcache-clear-load-box #:rtcache-clear-dirty-box
     #:rtcache-set-load-box #:rtcache-mark-dirty-box #:rtcache-box-inside-load-p #:rtcache-union-load-box
     #:rtcache-dirty-rows-overlap-p #:do-rtcache-uncovered-rows
-    #:rtcache-slot-matches-p #:rtcache-count-stale-rows #:do-rtcache-stale-rows #:rtcache-bind-box))
+    #:rtcache-slot-matches-p #:rtcache-count-stale-rows #:do-rtcache-stale-rows #:rtcache-bind-box
+    ;; pure ISA, register, control, and expression utilities shared with instruction selection
+    #:alpha-equal #:cond-as-if #:let-inline #:mentions-form-p
+    #:guest-proof-guard-implied-p #:same-plans-p #:search-cache-text #:search-cache-plans
+    #:asm-operand-names #:resolve-field-alias #:parse-split-register-form
+    #:resolve-split-register #:walk-with-field-aliases #:guest-combined-assumptions
+    #:sort-plans-by-insn #:sort-multi-plans-by-insn #:lane-write #:float-literals
+    #:field-position #:merge-field-writes #:guest-scratch-registers
+    #:join-views #:join-part #:join-part-p #:join-view-fold #:join-view-unfold #:join-view-write
+    #:mentions-slot-p #:seed #:seed-fold #:seed-guard-p #:seeds-read-p
+    #:state-leaves #:division-by-state-p #:register-count-shift
+    #:guest-flag-field-p #:load-delay-place #:guest-mode-field-p #:guest-mode-field-modes
+    #:guest-insn-bytes #:guest-default-npc
+    #:guest-predicate-field #:guest-predicate-own-p #:guest-predicate-carried-field-p))

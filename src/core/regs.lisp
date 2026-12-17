@@ -516,3 +516,181 @@
 
 (defmacro set-reg-field (file field v)
   `(set-reg-fields ,file ,field ,v))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun field-position (isa place)
+    "-> width and position (a number, or an expression on fields for an
+     element of an arrayed field) of PLACE, (:flag F f [i]) of ISA's
+     registers; nil when it is none"
+    (let* ((file (and (consp place) (eq (car place) :flag) (regs-file isa (second place) nil)))
+           (spec (and file (rf-field file (third place)))))
+      (when spec
+        (destructuring-bind (name lsb width count stride) spec
+          (declare (ignore name))
+          (let ((i (fourth place)))
+            (values width
+                    (cond ((null count) lsb)
+                          ((integerp i) (+ lsb (* i stride)))
+                          ((= stride -1) `(- ,lsb ,i))
+                          ((< stride 0) `(- ,lsb (* ,(- stride) ,i)))
+                          ((= stride 1) `(+ ,lsb ,i))
+                          (t `(+ ,lsb (* ,stride ,i))))))))))
+
+  (defun merge-field-writes (isa w)
+    "W (latest first) with each register's field writes folded into one write
+     of the register, (:place (:rf F)), at the place of its last write"
+    (let ((regs nil))
+      (dolist (p w)
+        (let ((place (and (consp (car p)) (eq (car (car p)) :place) (second (car p)))))
+          (when (field-position isa place) (pushnew (second place) regs :test #'equal))))
+      (dolist (f regs w)
+        (let* ((mine (lambda (p) (and (consp (car p)) (eq (car (car p)) :place) (consp (second (car p)))
+                                      (member (car (second (car p))) '(:rf :flag))
+                                      (equal (second (second (car p))) f))))
+               (value (list :rf f)))
+          (dolist (p (reverse (remove-if-not mine w)))
+            (if (eq (car (second (car p))) :rf)
+                (setq value (cdr p))
+                (multiple-value-bind (width pos) (field-position isa (second (car p)))
+                  (setq value `(dpb ,(cdr p) (byte ,width ,pos) ,value)))))
+          (let ((at (position-if mine w)))
+            (setq w (append (remove-if mine (subseq w 0 at))
+                            (list (cons (list :place (list :rf f)) value))
+                            (remove-if mine (subseq w at)))))))))
+
+  (defun guest-scratch-registers (isa)
+    "the names of ISA's registers DEFREGS declares :scratch: written and
+     read within one instruction, so their writes are no result"
+    (mapcar #'rf-name (remove-if-not #'rf-scratch (find-regs isa))))
+
+  (defun join-views (isa)
+    "-> ((view low high low-width) ...): ISA's :join views of two files (their names),
+     the low file's width; a view whose parts' widths for ISA's model are not its own is none"
+    (let ((*isa-context* isa))
+      (loop for v in (regs-views isa)
+            for parts = (rf-join v)
+            for (lw hw) = (and parts (= (length parts) 2)
+                               (mapcar (lambda (p) (static-value (rf-width (regs-file isa p)) nil))
+                                       parts))
+            when (and (integerp lw) (integerp hw) (eql (+ lw hw) (static-value (rf-width v) nil)))
+              collect (list (rf-name v) (first parts) (second parts) lw))))
+
+  (defun join-part (isa file n)
+    "the leaf of register N of ISA's file FILE: (:reg n) for the :gpr file"
+    (let ((f (regs-file isa file)))
+      (if (eq (rf-role f) :gpr) (list :reg n) (list :rf (rf-name f) n))))
+
+  (defun join-part-p (x isa file n)
+    "is X register N of ISA's file FILE?"
+    (let ((p (join-part isa file n)))
+      (and (consp x) (eq (car x) (car p)) (= (length x) (length p)) (equal (car (last x)) n)
+           (or (eq (car x) :reg) (same-name-p (second x) (second p))))))
+
+  (defun join-view-fold (e isa)
+    "E with each (logior (ash HIGH w) LOW), the parts of a register of one of ISA's :join views, as (:rf VIEW n)"
+    (let ((views (join-views isa)))
+      (labels ((reg-n (x) (and (consp x) (case (car x)
+                                           (:reg (and (= (length x) 2) (list (second x))))
+                                           (:rf (and (= (length x) 3) (list (third x)))))))
+               (one (h l)
+                 (and (consp h) (eq (car h) 'ash) (= (length h) 3)
+                      (let ((n (reg-n l)))
+                        (and n (loop for (v lo hi lw) in views
+                                     thereis (and (eql (third h) lw) (join-part-p l isa lo (car n))
+                                                  (join-part-p (second h) isa hi (car n))
+                                                  (list :rf v (car n))))))))
+               (walk (e)
+                 (cond ((atom e) e)
+                       ((and (eq (car e) 'logior) (= (length e) 3)
+                             (or (one (second e) (third e)) (one (third e) (second e)))))
+                       (t (cons (walk (car e)) (walk (cdr e)))))))
+        (if views (walk e) e))))
+
+  (defun join-view-unfold (e isa)
+    "E with each (:rf VIEW n) of one of ISA's :join views as its parts, (logior (ash HIGH w) LOW)"
+    (let ((views (join-views isa)))
+      (labels ((walk (e)
+                 (cond ((atom e) e)
+                       ((and (eq (car e) :rf) (= (length e) 3) (symbolp (second e))
+                             (find (second e) views :key #'first :test #'same-name-p))
+                        (destructuring-bind (v lo hi lw) (find (second e) views :key #'first :test #'same-name-p)
+                          (declare (ignore v))
+                          `(logior (ash ,(join-part isa hi (third e)) ,lw) ,(join-part isa lo (third e)))))
+                       (t (cons (walk (car e)) (walk (cdr e)))))))
+        (if views (walk e) e))))
+
+  (defun join-view-write (isa low-file high-file n low high)
+    "-> the target (:rf VIEW n) and the whole value X when register N of LOW-FILE gets LOW and of HIGH-FILE
+     HIGH, the parts of one of ISA's :join views given (wrap w X) and (wrap w' (ash X (- w))); else nil"
+    (let ((x (and (consp low) (eq (car low) 'wrap) (= (length low) 3) (third low))))
+      (loop for (v lo hi lw) in (join-views isa)
+            when (and x (same-name-p lo low-file) (same-name-p hi high-file) (eql (second low) lw)
+                      (consp high) (eq (car high) 'wrap) (equal (third high) `(ash ,x ,(- lw))))
+              return (values (list :rf v n) x))))
+
+  (defun mentions-slot-p (x slot)
+    "does X read the state slot SLOT, (:slot SLOT ...)?"
+    (cond ((atom x) nil)
+          ((and (eq (car x) :slot) (symbolp (second x)) (same-name-p (second x) slot)) t)
+          ((eq (car x) 'quote) nil)
+          (t (some (lambda (y) (mentions-slot-p y slot)) x))))
+
+  (defun seed-fold (x seeds)
+    "X with each read of a seed's field, (bit-field (:slot SLOT) POS WIDTH), or
+     (bit-at (:slot SLOT) POS) of a field of one bit, its value"
+    (cond ((atom x) x)
+          ((and (member (car x) '(bit-field bit-at)) (consp (second x)) (eq (car (second x)) :slot))
+           (let ((sd (find-if (lambda (sd) (and (same-name-p (first sd) (second (second x)))
+                                                (eql (second sd) (third x))
+                                                (eql (third sd) (if (eq (car x) 'bit-at) 1 (fourth x)))))
+                              seeds)))
+             (if sd (fourth sd) x)))
+          (t (cons (seed-fold (car x) seeds) (mapcar (lambda (y) (seed-fold y seeds)) (cdr x))))))
+
+  (defun seed-guard-p (g)
+    (and (consp g) (eq (car g) 'seed)))
+
+  (defun seeds-read-p (effects seeds)
+    "do EFFECTS read a field of one of SEEDS, (bit-field (:slot SLOT) POS WIDTH)?"
+    (labels ((walk (x)
+               (cond ((atom x) nil)
+                     ((eq (car x) 'quote) nil)
+                     ((and (member (car x) '(bit-field bit-at)) (consp (second x)) (eq (car (second x)) :slot)
+                           (some (lambda (sd) (and (same-name-p (first sd) (second (second x)))
+                                                   (eql (second sd) (third x))
+                                                   (eql (third sd) (if (eq (car x) 'bit-at) 1 (fourth x)))))
+                                 seeds))
+                      t)
+                     (t (or (walk (car x)) (some #'walk (cdr x)))))))
+      (walk (mapcar #'cdr effects))))
+
+  (defun state-leaves (x)
+    "the reads of state in X ((:reg r), (:rf F n), (:slot s), (:fpr n), (:flag ...)), each once"
+    (let ((out nil))
+      (labels ((walk (y)
+                 (cond ((atom y) nil)
+                       ((eq (car y) 'quote) nil)
+                       ((member (car y) '(:reg :rf :slot :fpr :flag)) (pushnew y out :test #'equal))
+                       (t (mapc #'walk (if (symbolp (car y)) (cdr y) y))))))
+        (walk x))
+      out))
+
+  (defun division-by-state-p (x)
+    "does X divide (TRUNCATE, REM, FLOOR, MOD) by a value that reads the state?"
+    (and (consp x) (not (eq (car x) 'quote))
+         (or (and (member (car x) '(truncate rem floor mod)) (= (length x) 3) (state-leaves (third x)) t)
+             (some #'division-by-state-p (if (symbolp (car x)) (cdr x) x)))))
+
+  (defun register-count-shift (expr)
+    "the first shift (ASH, ROTL, ROTR) in EXPR whose count reads a register or a slot, else nil"
+    (labels ((state-p (y)
+               (and (consp y)
+                    (or (member (car y) '(:reg :rf :slot :gpr))
+                        (and (not (eq (car y) 'quote)) (some #'state-p (if (listp (cdr y)) (cdr y) nil))))))
+             (walk (y)
+               (when (and (consp y) (not (eq (car y) 'quote)) (listp (cdr y)))
+                 (let ((count (case (car y) (ash (third y)) ((rotl rotr) (fourth y)))))
+                   (if (and count (state-p count))
+                       y
+                       (some #'walk (cdr y)))))))
+      (walk expr))))

@@ -284,3 +284,72 @@
                (not (eq (car (car (last (cdr expr)))) t))
                (some (lambda (c) (bool-expr-p (car (last c)))) (cdr expr))))
           (t nil))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun alpha-equal (a b &optional (pairs (list nil)))
+    "are A and B the same expression up to the names of their uninterned
+     symbols, one for one?"
+    (cond ((and (symbolp a) (symbolp b) a b (null (symbol-package a)) (null (symbol-package b)))
+           (let ((ab (assoc a (car pairs))) (ba (rassoc b (car pairs))))
+             (cond (ab (eq (cdr ab) b))
+                   (ba nil)
+                   (t (push (cons a b) (car pairs)) t))))
+          ((and (consp a) (consp b))
+           (and (alpha-equal (car a) (car b) pairs) (alpha-equal (cdr a) (cdr b) pairs)))
+          (t (equal a b))))
+
+  (defun cond-as-if (x)
+    "X with each COND a chain of IFs"
+    (cond ((atom x) x)
+          ((eq (car x) 'quote) x)
+          ((eq (car x) 'cond)
+           (let ((clauses (cdr x)))
+             (if (null clauses) 0
+                 (let ((c (first clauses)))
+                   (if (eq (first c) t)
+                       (cond-as-if (second c))
+                       (let ((then (cond-as-if (second c))) (else (cond-as-if (cons 'cond (rest clauses)))))
+                         (if (equal then else) then `(if ,(cond-as-if (first c)) ,then ,else))))))))
+          (t (cons (cond-as-if (car x)) (mapcar #'cond-as-if (cdr x))))))
+
+  (defun let-inline (x)
+    "X with each LET and LET* of it replaced by its body, the bound values
+     substituted in (side-effect-free expressions)"
+    (cond ((atom x) x)
+          ((eq (car x) 'quote) x)
+          ((and (member (car x) '(let let*)) (listp (second x)) (= (length x) 3))
+           (let ((body (third x)) (env nil))
+             (dolist (b (second x))
+               (let ((name (if (consp b) (first b) b)) (val (if (consp b) (let-inline (second b)) nil)))
+                 (push (cons name (if (eq (car x) 'let*) (sublis env val) val)) env)))
+             (let-inline (sublis env body))))
+          (t (cons (let-inline (car x)) (mapcar #'let-inline (cdr x))))))
+
+  (defun mentions-form-p (x form)
+    "does X hold FORM (EQUAL)?"
+    (or (equal x form)
+        (and (consp x) (not (eq (car x) 'quote))
+             (some (lambda (y) (mentions-form-p y form)) (if (symbolp (car x)) (cdr x) x)))))
+
+  (defun guest-proof-guard-implied-p (g guards)
+    "is static guard G present in GUARDS, or equivalent via (not (= a b)) <-> (/= a b)?"
+    (or (member g guards :test #'equal)
+        (and (consp g) (eq (car g) 'not) (= (length g) 2)
+             (consp (second g)) (eq (car (second g)) '=) (= (length (second g)) 3)
+             (member `(/= ,(second (second g)) ,(third (second g))) guards :test #'equal))))
+
+  (defun same-plans-p (a b)
+    "A and B the same tree: conses and vectors element by element, strings by their characters, the
+     rest EQL"
+    (cond ((consp a) (and (consp b) (same-plans-p (car a) (car b)) (same-plans-p (cdr a) (cdr b))))
+          ((stringp a) (and (stringp b) (string= a b)))
+          ((vectorp a) (and (vectorp b) (= (length a) (length b)) (every #'same-plans-p a b)))
+          (t (eql a b))))
+
+  (defun search-cache-text (plans)
+    "PLANS serialized with explicit packages and read-back circularity"
+    (let ((*package* (find-package :keyword)) (*print-pretty* nil) (*print-circle* t) (*print-readably* t))
+      (prin1-to-string plans)))
+
+  (defun search-cache-plans (text)
+    (let ((*package* (find-package :keyword))) (read-from-string text))))

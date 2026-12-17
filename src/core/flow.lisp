@@ -88,8 +88,7 @@
    where TEST holds when an encoding rejects UNCOND, LIVE-FLAGS ((slot flag ...)
    ...) the condition/status fields tracked by dead-flag contracts, and CARRIED
    a plist (:name :width :fields ((slot field shift) ...) :active-mask
-   :cond-shift :advance :cases :active-guard) for block-carried predicate state
-   (e.g. Thumb ITSTATE)"
+   :cond-shift :advance :cases :active-guard) for block-carried predicate state"
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (setf (gethash ',key *predicates*)
            '(:field ,field :width ,width :uncond ,uncond :test ,test
@@ -253,3 +252,74 @@
            (progn (setf ,(getf s :depth) ,at)
                   (branch-to (aref ,(getf s :target) ,at)))
            (raise ,(getf s :underflow))))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun guest-flag-field-p (insn f)
+    "is field F of INSN a flag field: 1 bit wide, not an operand of its assembler form,
+     and not the ISA's declared predicate field?"
+    (let ((spec (find f (insn-fields insn) :key #'first))
+          (pred (find-predicate (insn-isa insn))))
+      (and spec (= (third spec) 1)
+           (not (and pred (getf pred :field) (same-name-p f (getf pred :field))))
+           (not (member (symbol-name f) (asm-operand-names insn) :test #'string=)))))
+
+  (defun load-delay-place (insn)
+    "the place where a load in flight of INSN's ISA leaves its register, or nil"
+    (getf (getf (find-control (insn-isa insn) nil) :load-delay) :reg))
+
+  (defun guest-mode-field-p (insn f)
+    "is field F of INSN the addressing mode of one of its register fields (DEFSPECIFIERS' :mode-of)?"
+    (and (find-mode-field (insn-isa insn) f)
+         (find (find-mode-field (insn-isa insn) f) (insn-fields insn)
+               :key (lambda (x) (symbol-name (first x))) :test #'string=)
+         t))
+
+  (defun guest-mode-field-modes (insn f)
+    "the modes of mode field F of INSN in which its register field is a register"
+    (nth-value 1 (find-mode-field (insn-isa insn) f)))
+
+  (defun guest-insn-bytes (isa)
+    "byte length of ISA's instructions when fixed per ISA (DEFCONTROL :insn-bytes,
+     or ISA-WIDTH / 8 for a multi-ISA state whose encoding has no :word), else nil"
+    (let* ((ctrl (find-control isa nil))
+           (ib (and ctrl (getf ctrl :insn-bytes))))
+      (cond ((integerp ib) ib)
+            ((eq ib :variable)
+             (let ((info (gethash isa *isas*)))
+               (when (and info (null (isa-word info)) (integerp (isa-width info))
+                          (= (mod (isa-width info) 8) 0))
+                 (let ((st (isa-state info))
+                       (model (isa-model isa nil))
+                       (multi nil))
+                   (maphash (lambda (k v)
+                              (when (and (not (eq k isa))
+                                         (eq (isa-state v) st)
+                                         (eq (isa-model k nil) model))
+                                (setq multi t)))
+                            *isas*)
+                   (when multi
+                     (/ (isa-width info) 8)))))))))
+
+  (defun guest-default-npc (isa)
+    "the default next-PC expression (wrap addr-width (+ pc-place insn-bytes)), or nil"
+    (let ((ctrl (find-control isa nil)))
+      (when (and ctrl (getf ctrl :pc) (getf ctrl :npc))
+        `(wrap ,(getf ctrl :addr-width) (+ ,(getf ctrl :pc) ,(or (guest-insn-bytes isa) (getf ctrl :insn-bytes)))))))
+
+  (defun guest-predicate-field (isa insn)
+    "predicate encoding field symbol of INSN in ISA (DEFPREDICATE :field), or nil"
+    (let ((pred (find-predicate isa)))
+      (when (and pred (getf pred :field))
+        (first (find (getf pred :field) (insn-fields insn) :key #'first :test #'same-name-p)))))
+
+  (defun guest-predicate-own-p (isa insn)
+    "true when INSN has a predicate field and tests it in its own body (:own-cond)"
+    (and (guest-predicate-field isa insn) (getf (insn-props insn) :own-cond) t))
+
+  (defun guest-predicate-carried-field-p (x cfields)
+    "match X as (:flag reg field) in CFIELDS ((reg field shift) ...)"
+    (and (consp x) (eq (car x) :flag) (null (cdddr x))
+         (find-if (lambda (cf)
+                    (and (same-name-p (second x) (first cf))
+                         (same-name-p (third x) (second cf))))
+                  cfields))))
