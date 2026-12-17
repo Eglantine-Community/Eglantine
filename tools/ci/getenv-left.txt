@@ -14,7 +14,6 @@ tools/ctil/resolute/dos/dos.c 1
 tools/ctil/resolute/dos/hiddos.c 3
 tools/ctil/resolute/dx12/dx12.c 5
 tools/ctil/resolute/dx12/present.c 2
-tools/ctil/resolute/hid/hid.c 4
 tools/ctil/resolute/hsa/hsa.c 1
 tools/ctil/resolute/metal/metal.m 9
 tools/ctil/resolute/metal/present.m 1

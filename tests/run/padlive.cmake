@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A scripted run with a hand on the pad (padlive.lisp, with the unix and vulkan resolutes, no GPU used): a pad
-# script drives pad 0 and KIT_PAD_LIVE, the tests' hand, presses over it. The guest must get the live press merged
+# script drives pad 0 and --pad-live, the tests' hand, presses over it. The guest must get the live press merged
 # over the script, each live press said on the error stream, the run's "run: touched by hand: N presses", and in
-# KIT_PAD_ROUTE the route as the guest got it, a pad script; that route, replayed alone, must give the guest the same
-# input, touched by hand 0 times. A close by the hand ends a run that says so, with its frame.
+# --pad-route the route as the guest got it, a pad script; that route, replayed alone, must give the guest the same
+# input, touched by hand 0 times. A close by the hand ends a run that says so, with its frame; KIT_PAD_LIVE in the
+# environment is no hand (tools/ctil/resolute/common/setting.h: a setting is its option).
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files" -DOUT=dir -P padlive.cmake
 cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
@@ -29,8 +30,8 @@ file(WRITE ${OUT}/script.pad "5 press cross\n15 release cross\n25 stick L 1 0\n3
 # the hand: a press of its own, one of the button the script let go, a stick over the script's
 file(WRITE ${OUT}/live.pad "10 press circle\n12 release circle\n20 press cross\n22 release cross\n26 stick L -1 0\n28 stick L 0 0\n")
 file(REMOVE ${OUT}/route.pad)
-execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_PAD_LIVE=${OUT}/live.pad KIT_PAD_ROUTE=${OUT}/route.pad
-        ${OUT}/padlive --no-gpu --deterministic --frames 40 --pad-script ${OUT}/script.pad image
+execute_process(COMMAND ${OUT}/padlive --no-gpu --deterministic --frames 40 --pad-script ${OUT}/script.pad
+        --pad-live ${OUT}/live.pad --pad-route ${OUT}/route.pad image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("merged run: exit ${rc}\n${out}${err}")
 if(NOT rc EQUAL 0)
@@ -89,10 +90,22 @@ if(NOT rc EQUAL 0 OR NOT got2 STREQUAL got OR NOT out2 MATCHES "run: touched by 
 endif()
 # a close by the hand during a run (not the control mode): the run ends there and says so
 file(WRITE ${OUT}/close.pad "7 close\n")
-execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_PAD_LIVE=${OUT}/close.pad
-        ${OUT}/padlive --no-gpu --deterministic --frames 40 --pad-script ${OUT}/script.pad image
+execute_process(COMMAND ${OUT}/padlive --no-gpu --deterministic --frames 40 --pad-script ${OUT}/script.pad
+        --pad-live ${OUT}/close.pad image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 message("closed run: exit ${rc}\n${out}${err}")
 if(NOT rc EQUAL 0 OR NOT out MATCHES "\nrun: the window was asked to close: the run ends at frame [78]\n")
     message(FATAL_ERROR "a close by the hand (exit ${rc}) is not said with its frame:\n${out}")
+endif()
+# the same hand in the environment (KIT_PAD_LIVE, KIT_PAD_ROUTE) sets nothing: the run goes on to its 40 frames,
+# touched by hand 0 times, and writes no route
+file(REMOVE ${OUT}/route-env.pad)
+execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_PAD_LIVE=${OUT}/close.pad KIT_PAD_ROUTE=${OUT}/route-env.pad
+        ${OUT}/padlive --no-gpu --deterministic --frames 40 --pad-script ${OUT}/script.pad image
+    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+message("a hand in the environment: exit ${rc}\n${out}${err}")
+if(NOT rc EQUAL 0 OR out MATCHES "asked to close" OR NOT out MATCHES "run: touched by hand: 0 presses"
+        OR EXISTS ${OUT}/route-env.pad)
+    message(FATAL_ERROR "KIT_PAD_LIVE and KIT_PAD_ROUTE in the environment (exit ${rc}) were taken as the hand and "
+        "the route:\n${out}${err}")
 endif()

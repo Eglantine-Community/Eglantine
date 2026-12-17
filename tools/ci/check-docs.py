@@ -14,8 +14,8 @@ so a new machine is held from the commit that adds it.
   says a default. A file that declares none has no such table
 - settings: the platform's settings (KIT_<NAME>) are the declarations' :setting forms and the subsystems'
   define-host-setting (src/core/host.lisp), each with the option that sets it (a define-host-setting's :option, else
-  --name in lower case, each _ a -). Each is one the resolutes read (CTIL_ENV("<NAME>") in tools/ctil/resolute),
-  and each one they read is declared. The page of the file that declares them has a table under
+  --name in lower case, each _ a -). Each is one the resolutes read (CTIL_N(setting)("<NAME>"), or CTIL_ENV("<NAME>")
+  where one still reads the environment, in tools/ctil/resolute), and each one they read is declared. The page of the file that declares them has a table under
   <!-- settings -->, whose header starts | Variable | Option |, with a row for each and no other, and the option
   that sets it; --help's option of a setting has its row there
 - modes: a machine's page has the marker line <!-- modes --> and under it a line with the machine's modes in
@@ -139,6 +139,8 @@ HOST_SETTING_OPTION = re.compile(r':option\s+"(--[a-z0-9-]+)"')
 # (:refuse "--name" "why"): an option a build may leave out, refused there with WHY (src/run/cli.lisp)
 REFUSE_FORM = re.compile(r'\(:refuse\s+"(--[a-z0-9-]+)"\s+"((?:[^"\\]|\\.)*)"')
 ENV_READ = re.compile(r'\bCTIL_ENV\s*\(([^)]+)\)', re.S)
+# a resolute's read of a setting from the platform's store (tools/ctil/resolute/common/setting.h)
+SETTING_READ = re.compile(r'\bCTIL_N\s*\(\s*setting\s*\)\s*\(\s*"([A-Z0-9_]+)"')
 ENV_STR = re.compile(r'"([A-Z0-9_]+)"')
 OPTION_WORD = re.compile(r'(?<![\w-])--[a-z][a-z0-9-]*')
 MARKER = re.compile(r'^<!--\s*(options|settings|modes)\s*-->\s*$')
@@ -840,6 +842,8 @@ def check_settings_read(root, decl, failures):
         for m in ENV_READ.finditer(clean):
             for s in ENV_STR.findall(m.group(1)):
                 read.setdefault(s, (path.relative_to(root).as_posix(), clean.count('\n', 0, m.start()) + 1))
+        for m in SETTING_READ.finditer(clean):
+            read.setdefault(m.group(1), (path.relative_to(root).as_posix(), clean.count('\n', 0, m.start()) + 1))
     for s, (file, line) in sorted(read.items()):
         if s not in declared:
             failures.add(
@@ -851,7 +855,8 @@ def check_settings_read(root, decl, failures):
             )
     for s, (file, line, _) in sorted(declared.items()):
         if s not in read:
-            failures.add(file, line, f'the setting {s} is declared and no resolute reads it (CTIL_ENV("{s}"))')
+            failures.add(file, line, f'the setting {s} is declared and no resolute reads it (CTIL_N(setting)("{s}"), '
+                         f'or CTIL_ENV("{s}") where a resolute still reads the environment)')
 
 
 def check_words(root, failures):

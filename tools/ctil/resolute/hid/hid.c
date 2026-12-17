@@ -4,13 +4,16 @@
  *
  * Included by the platform resolute's C file (unix.c, win32.c, dos.c), after its header, so that every build
  * of a platform has it. The platform defines hid_clock_ns (its monotonic clock, nanoseconds; hid.h), and
- * CTIL_HID_SCRIPT when it reads files (the pad script, the tests' hand, the route: stdio).
+ * CTIL_HID_SCRIPT when it reads files (the pad script, the tests' hand, the route: stdio). Their settings
+ * (--pad-script, --pad-live, --pad-route, --control-log) come from the platform's store (setting.h).
  *
  * The latency path (docs/hid.md, "Latency"): the host's device -> its driver -> the back end's pump, called
  * by host_hid_sample at the guest's own sample point -> the back end's arrays (SDL's gamepad state, its
  * keyboard array) read in place into this state -> the guest's report, made by the build's transform. Nothing
  * is queued between the host and the guest but the key events, which a guest keyboard's FIFO takes in order.
  */
+
+#include "../common/setting.h"
 
 struct ctil_hid_state CTIL_N(hid);
 struct ctil_hid_latency CTIL_N(hid_latency);
@@ -331,7 +334,7 @@ static void pad_logged(uint64_t frame, const char *line)
 {
 	if (!pad_log) {
 		static int tried;
-		const char *path = getenv(CTIL_ENV("CONTROL_LOG"));
+		const char *path = CTIL_N(setting)("CONTROL_LOG");
 		if (!path || !*path || tried)
 			return;
 		tried = 1;
@@ -343,12 +346,12 @@ static void pad_logged(uint64_t frame, const char *line)
 	fflush(pad_log);
 }
 
-/* the pad script ($KIT_PAD_SCRIPT): lines "FRAME COMMAND" in frame order, a
+/* the pad script (--pad-script): lines "FRAME COMMAND" in frame order, a
    pad command applied once FRAME flips have happened; # starts a comment */
 static void pad_script_apply(uint64_t frame)
 {
 	if (!pad_script && !pad_pending) {
-		const char *path = getenv(CTIL_ENV("PAD_SCRIPT"));
+		const char *path = CTIL_N(setting)("PAD_SCRIPT");
 		if (!path || !*path || pad_scripted == 2)
 			return;
 		pad_script = fopen(path, "r");
@@ -389,11 +392,11 @@ static void pad_script_apply(uint64_t frame)
    each frame: a live press holds its button whatever the script says, a live
    stick off its centre wins for that stick. Each live press is said on the
    error stream ("pad: live press NAME at frame N") and counted, and the run
-   ends with "run: touched by hand: N presses". With KIT_PAD_ROUTE (the
-   --pad-route option) the input as the guest got it, script and live merged,
-   is written there as a pad script, so a route played by hand replays.
-   KIT_PAD_LIVE, a pad script read as live input, is the tests' hand; its line "close" is the window's close
-   button (host_hand_close). */
+   ends with "run: touched by hand: N presses". With --pad-route the input as
+   the guest got it, script and live merged, is written there as a pad script,
+   so a route played by hand replays. --pad-live, a pad script read as live
+   input, is the tests' hand; its line "close" is the window's close button
+   (host_hand_close). */
 static uint32_t live_digital, live_axes = 0x80808080u;   /* the hand's input this frame */
 static uint64_t live_touch[2];
 static uint32_t merged_digital, merged_axes = 0x80808080u; /* what pad 0 gives the guest */
@@ -411,11 +414,11 @@ static void pad_touched_say(void)
 	fflush(stdout);
 }
 
-/* the tests' hand: KIT_PAD_LIVE's lines due by FRAME onto the live state */
+/* the tests' hand: --pad-live's lines due by FRAME onto the live state */
 static void live_script_apply(uint64_t frame)
 {
 	if (!live_tried) {
-		const char *path = getenv(CTIL_ENV("PAD_LIVE"));
+		const char *path = CTIL_N(setting)("PAD_LIVE");
 		live_tried = 1;
 		if (path && *path)
 			live_script = setting_file("PAD_LIVE", path, "r", "no live input from a file");
@@ -499,7 +502,7 @@ static void pad_merge(uint64_t frame)
 	if (stick_moved(hand_axes, 1))
 		merged_axes = (merged_axes & 0x0000FFFFu) | (hand_axes & 0xFFFF0000u);
 	if (!route_tried) {
-		const char *path = getenv(CTIL_ENV("PAD_ROUTE"));
+		const char *path = CTIL_N(setting)("PAD_ROUTE");
 		route_tried = 1;
 		if (path && *path)
 			pad_route = setting_file("PAD_ROUTE", path, "w", "the route is not written");

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The control mode (control.lisp, with the unix and vulkan resolutes, no GPU used): an answer after the guest's
 # console text left without a newline starts on a line of its own; a close of the window (the tests' hand,
-# KIT_PAD_LIVE's "close") while the mode waits for a command ends the run with a line that says so, the command
+# --pad-live's "close") while the mode waits for a command ends the run with a line that says so, the command
 # already waiting left unread; one during a run answers that run at the frame it came, then ends the run the same way.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files" -DOUT=dir -P control.cmake
 cmake_minimum_required(VERSION 3.28)
@@ -29,8 +29,7 @@ set(failed "")
 function(control commands live)
     file(WRITE ${OUT}/commands.txt "${commands}")
     file(WRITE ${OUT}/live.pad "${live}")
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_PAD_LIVE=${OUT}/live.pad
-            ${OUT}/control --no-gpu --deterministic --control image
+    execute_process(COMMAND ${OUT}/control --no-gpu --deterministic --control --pad-live ${OUT}/live.pad image
         INPUT_FILE ${OUT}/commands.txt OUTPUT_VARIABLE o ERROR_VARIABLE e RESULT_VARIABLE r TIMEOUT 60)
     set(out "${o}" PARENT_SCOPE)
     set(rc "${r}" PARENT_SCOPE)

@@ -957,7 +957,7 @@ that stick. Each live press is said on the error stream (`pad: live press
 cross at frame 412`) and the run ends with `run: touched by hand: N presses`.
 `--pad-route FILE` (setting `PAD_ROUTE`) writes the input as the guest got
 it, script and live presses merged, as a pad script: a route played by hand
-over a script replays from it. `KIT_PAD_LIVE FILE`, a pad script read as live
+over a script replays from it. `--pad-live FILE`, a pad script read as live
 input, is the tests' hand; its line `close` is the window's close button.
 
 **Pad scripts** (`--pad-script FILE`, setting `PAD_SCRIPT`): one command per

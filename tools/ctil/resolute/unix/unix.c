@@ -1229,7 +1229,7 @@ uint64_t CTIL_N(hid_clock_ns)(void)
 #include "../hid/hid.c"
 
 /* the control mode's next command from stdin. Pad commands are applied here
-   and logged with FRAME (the log, $KIT_CONTROL_LOG, is a pad script).
+   and logged with FRAME (the log, --control-log's, is a pad script).
    -> 0 quit (or the end of input), 1 run ARG frames, 2 a pad command done,
    3 shot, 4 status, 5 not a command, 6 save, 7 load (a state: the file in
    control_path), 8 trace ARG frames' draws */
@@ -1257,7 +1257,7 @@ uint32_t CTIL_N(host_control_wait)(uint64_t frame, uint32_t usec)
 	return poll(&in, 1, (int)(usec / 1000u)) > 0 ? 1u : 0u;
 }
 
-/* 1 once the tests' hand closed the window (KIT_PAD_LIVE's "close") */
+/* 1 once the tests' hand closed the window (--pad-live's "close") */
 uint8_t CTIL_N(host_hand_close)(void)
 {
 	return (uint8_t)hand_closed;

@@ -34,7 +34,7 @@ MAIN = '''(define-machine-options "IMAGE: a disc"
   (:setting "--record" "AA_RECORD" "FILE" "a record"))
 '''
 RESOLUTE = '''const char *a = getenv(CTIL_ENV("FS_ROOT")), *b = getenv(CTIL_ENV("AUDIO"));
-const char *c = getenv(CTIL_ENV("AA_RECORD"));
+const char *c = CTIL_N(setting)("AA_RECORD");
 '''
 RUN = '''# Running
 
@@ -253,8 +253,8 @@ CASES = [
     ),
     (
         'a setting declared and not read',
-        {'tools/ctil/resolute/unix/unix.c': ('const char *c = getenv(CTIL_ENV("AA_RECORD"));\n', '')},
-        'src/sys/aa/main.lisp:4: the setting AA_RECORD is declared and no resolute reads it (CTIL_ENV("AA_RECORD"))',
+        {'tools/ctil/resolute/unix/unix.c': ('const char *c = CTIL_N(setting)("AA_RECORD");\n', '')},
+        'src/sys/aa/main.lisp:4: the setting AA_RECORD is declared and no resolute reads it (CTIL_N(setting)("AA_RECORD")',
     ),
     (
         'a host setting declared in a subsystem file',
@@ -273,7 +273,7 @@ CASES = [
             'docs/run.md': ('| `KIT_AUDIO` | `--audio` | `none`: no audio |\n',
                             '| `KIT_AUDIO` | `--audio` | `none`: no audio |\n| `KIT_VK_DEAD` | `--vk-dead` | a dead setting |\n'),
         },
-        'src/present/hosts.lisp:1: the setting VK_DEAD is declared and no resolute reads it (CTIL_ENV("VK_DEAD"))',
+        'src/present/hosts.lisp:1: the setting VK_DEAD is declared and no resolute reads it (CTIL_N(setting)("VK_DEAD")',
     ),
     (
         'a setting with no row',

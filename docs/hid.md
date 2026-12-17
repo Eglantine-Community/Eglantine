@@ -129,7 +129,7 @@ events) as a `:stream` row.
 
 ### Injection and scripts
 
-- `--pad-script`, the control mode and `KIT_PAD_LIVE` are hid.c's script layer (`CTIL_HID_SCRIPT`: unix
+- `--pad-script`, the control mode and `--pad-live` are hid.c's script layer (`CTIL_HID_SCRIPT`: unix
   and win32). On those platforms the solver allows only paths that take the script's usage events or
   its abstract slot 0 (`:script-ok`). The script forces `:event` or `:struct`, and the tests keep
   working unchanged.
@@ -484,7 +484,7 @@ that machine: the joystick path is checked there only as unplugged (slot 1 off).
 
 ## The pad script
 
-`--pad-script`, the control mode's pad commands and `KIT_PAD_LIVE` (docs/run.md,
+`--pad-script`, the control mode's pad commands and `--pad-live` (docs/run.md,
 "Scripted input") write slot 0 of the same state, in hid.c, whichever
 back end is built. A live press holds its button whatever the script says;
 a stick off its centre wins: the device's, then the hand's, then the

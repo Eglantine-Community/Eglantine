@@ -23,6 +23,7 @@
 #include "ctilrt.h"
 #include "cpuidrt.h"   /* host_cpuid (src/lib/hosts.lisp) */
 #include "dos.h"
+#include "setting.h"   /* the settings the command line gave: CTIL_N(setting), over the table below */
 
 uint8_t *CTIL_N(mem);
 uint8_t *CTIL_N(wmem);
@@ -339,6 +340,12 @@ static const char *setting_given(const char *name)
 uint8_t CTIL_N(host_setting_given)(const char *name)
 {
 	return setting_given(name) != NULL;
+}
+
+/* setting.h's read over this table: hid.c's settings (--pad-script, ...) */
+const char *CTIL_N(setting)(const char *name)
+{
+	return setting_given(name);
 }
 
 /* a fresh, empty directory for a setting: not made on MS-DOS (no temporary directory of its own, and a

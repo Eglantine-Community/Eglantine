@@ -800,8 +800,12 @@ the helpers and types of `resolute/common/ctilrt.h` (`kit_u128`,
 `kit_add128`, `kit_trap`), the host functions (`kit_host_mem_read32`) and the
 entries (`(define-entry main "main" ...)` is `kit_main`). The generated file
 starts with `#define CTIL_PREFIX kit` and `#define CTIL_ENV_PREFIX "KIT_"`;
-the resolutes spell the shared names `CTIL_N(name)` and their environment
-variables `CTIL_ENV("FS_ROOT")` (`KIT_FS_ROOT`). A resolute compiled on its
+the resolutes spell the shared names `CTIL_N(name)`. A setting the run was
+given (an option of the binary, `host-arg-setting`) is read from the
+platform's store, `CTIL_N(setting)("FS_ROOT")`
+(`resolute/common/setting.h`); a resolute that does not read the store yet
+reads it as an environment variable, `CTIL_ENV("FS_ROOT")` (`KIT_FS_ROOT`,
+which the platform sets from the option). A resolute compiled on its
 own takes the same `-DCTIL_PREFIX=... -DCTIL_ENV_PREFIX=...` (or the
 defaults). Names private to the generated file (`f_core__wrap_3`, `g_...`,
 `s_...`) are static or struct tags and carry no prefix.
