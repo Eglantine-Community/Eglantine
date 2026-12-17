@@ -307,7 +307,7 @@ uses), and MCA's analytic price of a block (`src/isel/mcacore.lisp`, which
 `src/isel/mca.lisp`'s `mca-dag-cost` uses: the x86-64 cover prices each
 candidate with it), the cover's match batch (`src/isel/matchcore.lisp`, which
 `src/isel/tile.lisp`'s `batch-match` uses), the SPIR-V kernel compiler engine
-(`src/isel/grvkern.lisp`, which drives `grv` + `grvspv` for GPU loop dispatch),
+(`tools/ctil/src/grvkern.lisp`, the interim fixed-target SPIR-V path driving `grv` + `grvspv` for GPU loop dispatch, to be replaced by solver-driven target selection),
 and ctil in Lisp (`tools/btil/README.md`): its heap
 (`tools/ctil/src/heap.lisp`), its reader into the heap (`read.lisp`) and its
 printer (`print.lisp`) and its evaluator (`eval.lisp`, `evprim.lisp`), the engine `ctilcore`. An engine keeps its state in one store

@@ -207,7 +207,7 @@ endfunction()
 ctil_stage(2 ctil1 engines2.c)
 ctil_program(ctil2 ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines2)
 
-# grvkern (stage 2->3 only): ctil2 proves grvspv's plans once (cmake/grvspv.lisp) and lowers src/isel/grvkern.lisp
+# grvkern (stage 2->3 only): ctil2 proves grvspv's plans once (cmake/grvspv.lisp) and lowers tools/ctil/src/grvkern.lisp
 # into engine-grvkern-3.c for ctil (leaving ctil1 / engines0.c and ctil2 untouched).
 set(grvkern_lisp_base
     ${PROJECT_SOURCE_DIR}/src/core/package.lisp
@@ -373,7 +373,7 @@ set(ctil_engine_lisp_grvkern
     ${grvkern_lisp_base}
     ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
     ${grvkern_plans}
-    ${PROJECT_SOURCE_DIR}/src/isel/grvkern.lisp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/grvkern.lisp)
 include(${PROJECT_SOURCE_DIR}/cmake/rsp.cmake)
 set(grvkern_rsp ${CMAKE_CURRENT_BINARY_DIR}/grvkern.rsp)
 xspe_write_rsp(${grvkern_rsp} ${ctil_engine_lisp_grvkern})

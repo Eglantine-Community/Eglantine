@@ -1,5 +1,6 @@
 ;;;; grvkern.lisp - ctil's SPIR-V kernel compiler engine driving grv + grvspv in the static subset.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;; Interim fixed-target (SPIR-V) path, to be replaced by solver-driven target selection.
 ;;;;
 ;;;; Phase 1.5 PR 4 (Slice 1): exposes the GRVKERN engine (built in ctil stage 2->3) to ctil's C lowerer
 ;;;; (tools/btil/src/lower.c) so eligible (independent) loops compile directly into GLCompute SPIR-V modules
