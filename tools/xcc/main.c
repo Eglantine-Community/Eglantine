@@ -1072,7 +1072,8 @@ cc_link_target(const struct cc_target *tg)
 static int
 cc_link_exec(const char *image, const char *out, int a64)
 {
-	const char *var = a64 ? "XCC_CBCAOT_A64" : "XCC_CBCAOT", *cb = getenv(var), *rt = NULL;
+	const char *var = a64 ? "XCC_CBCAOT_A64" : "XCC_CBCAOT", *rt = NULL;
+	const char *cb = a64 ? getenv("XCC_CBCAOT_A64") : getenv("XCC_CBCAOT");
 	static char beside[4200], rtbuf[4200];
 
 #ifdef XCC_CBCAOT

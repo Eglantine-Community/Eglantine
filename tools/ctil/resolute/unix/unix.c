@@ -135,11 +135,10 @@ static FILE *setting_file(const char *setting, const char *path, const char *mod
 }
 
 #if defined(CTIL_HAVE_SDL3) && defined(CTIL_AUDIO_SDL3)
-/* A setting whose one word is WORD (VAR its variable, KIT_<SETTING>) -> 1 when it says WORD. Another word is said
- * once, with what the run does WITH it as it is */
-static int setting_word(const char *var, const char *word, int *said, const char *with)
+/* V, the value of a setting whose one word is WORD (VAR its variable, KIT_<SETTING>) -> 1 when it says WORD.
+ * Another word is said once, with what the run does WITH it as it is */
+static int setting_word(const char *var, const char *v, const char *word, int *said, const char *with)
 {
-	const char *v = getenv(var);
 	if (!v || !*v)
 		return 0;
 	if (!strcmp(v, word))
@@ -2167,8 +2166,8 @@ static void audio_open_rate(uint32_t rate, uint32_t format)
 #ifdef CTIL_AUDIO_SDL3
 	if (!none) {
 		static int said_queue;
-		int adaptive = setting_word(CTIL_ENV("AUDIO_QUEUE"), "adaptive", &said_queue,
-		                            "the queue stays as deep as it filled while the device opened");
+		int adaptive = setting_word(CTIL_ENV("AUDIO_QUEUE"), getenv(CTIL_ENV("AUDIO_QUEUE")), "adaptive",
+		                            &said_queue, "the queue stays as deep as it filled while the device opened");
 		audio_sdl = CTIL_N(sdl3_audio_open_rate)(adaptive, rate, format) == 0;
 	}
 #else
@@ -2353,9 +2352,9 @@ static int aout_cur_dev;         /* the period begun is the device's buffer */
 static uint64_t aout_host_dropped;  /* frames the device had no room for in a build with no wait */
 #endif
 
-static uint32_t aout_number(const char *setting, uint32_t lo, uint32_t hi, uint32_t dflt)
+/* V, the value of the setting SETTING (KIT_<NAME>): a number of LO to HI, else DFLT (said when V is another) */
+static uint32_t aout_number(const char *setting, const char *v, uint32_t lo, uint32_t hi, uint32_t dflt)
 {
-	const char *v = getenv(setting);
 	char *end;
 	unsigned long n;
 	if (!v || !*v)
@@ -2378,9 +2377,9 @@ static void aout_settings(void)
 		return;
 	aout_read = 1;
 	aout_interp = 255;      /* none asked: the machine's own default (AOUT-RULE) */
-	aout_rate = aout_number(CTIL_ENV("AUDIO_RATE"), 8000, 192000, 48000);
-	aout_period = aout_number(CTIL_ENV("AUDIO_PERIOD"), 16, 8192, 256);
-	aout_periods = aout_number(CTIL_ENV("AUDIO_PERIODS"), 2, 64, 8);
+	aout_rate = aout_number(CTIL_ENV("AUDIO_RATE"), getenv(CTIL_ENV("AUDIO_RATE")), 8000, 192000, 48000);
+	aout_period = aout_number(CTIL_ENV("AUDIO_PERIOD"), getenv(CTIL_ENV("AUDIO_PERIOD")), 16, 8192, 256);
+	aout_periods = aout_number(CTIL_ENV("AUDIO_PERIODS"), getenv(CTIL_ENV("AUDIO_PERIODS")), 2, 64, 8);
 	v = getenv(CTIL_ENV("AUDIO_RESAMPLE"));
 	if (v && *v) {
 		for (i = 0; i < 5 && strcmp(v, rules[i]); i++)
@@ -3776,14 +3775,26 @@ int32_t CTIL_N(host_arg_file_read)(uint32_t i, uint8_t *buf, uint32_t max)
 	return (int32_t)n;
 }
 
-/* NAME becomes the environment variable <PREFIX>_NAME, which the resolutes read */
-int32_t CTIL_N(host_arg_setting)(const char *name, uint32_t i)
+/* the settings the run was given (setting.h): host_setting_given and host_setting_byte read them */
+#include "../common/setstore.h"
+
+/* the setting NAME becomes VALUE. The environment keeps a copy, <PREFIX>_NAME, while resolutes still read their
+ * settings there (getenv(CTIL_ENV(...)), the reads tools/ci/getenv-left.txt counts): it goes with the last of them */
+static int32_t setting_keep(const char *name, const char *value)
 {
 	char var[256];
-	if ((int64_t)i + 1 >= CTIL_N(argc))
+	if (CTIL_N(setting_put)(name, value) != 0)
 		return -1;
 	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	return setenv(var, CTIL_N(argv)[i + 1], 1) == 0 ? 0 : -1;
+	return setenv(var, value, 1) == 0 ? 0 : -1;
+}
+
+/* the setting NAME becomes command-line argument I, the value of the option before it */
+int32_t CTIL_N(host_arg_setting)(const char *name, uint32_t i)
+{
+	if ((int64_t)i + 1 >= CTIL_N(argc))
+		return -1;
+	return setting_keep(name, CTIL_N(argv)[i + 1]);
 }
 
 void CTIL_N(host_write_char)(uint32_t c) { putc((int)c, CONSOLE); console_ends((int)c); }
@@ -3793,15 +3804,6 @@ void CTIL_N(host_console_error)(uint8_t on)
 {
 	fflush(console_error ? stderr : stdout);
 	console_error = on != 0;
-}
-
-uint8_t CTIL_N(host_setting_given)(const char *name)
-{
-	char var[256];
-	const char *v;
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	v = getenv(var);
-	return v != NULL && *v != 0;
 }
 
 /* the fresh directory host_setting_fresh_dir made, removed with what is in it at exit */
@@ -3822,7 +3824,6 @@ static void fresh_remove(void)
 
 int32_t CTIL_N(host_setting_fresh_dir)(const char *name)
 {
-	char var[256];
 	const char *tmp = getenv("TMPDIR");
 	if (fresh_dir[0])
 		return -1;
@@ -3832,28 +3833,15 @@ int32_t CTIL_N(host_setting_fresh_dir)(const char *name)
 		return -1;
 	}
 	atexit(fresh_remove);
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	return setenv(var, fresh_dir, 1) == 0 ? 0 : -1;
-}
-
-int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
-{
-	char var[256];
-	const char *v;
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	v = getenv(var);
-	if (v == NULL || *v == 0)
-		return -2;
-	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;
+	return setting_keep(name, fresh_dir);
 }
 
 int32_t CTIL_N(host_setting_set)(const char *name, uint32_t ea, uint32_t len)
 {
-	char var[256], val[4096];
+	char val[4096];
 	if (!guest_string(ea, len, val, sizeof val))
 		return -1;
-	snprintf(var, sizeof var, CTIL_ENV("%s"), name);
-	return setenv(var, val, 1) == 0 ? 0 : -1;
+	return setting_keep(name, val);
 }
 
 uint64_t CTIL_N(host_real_usec)(void)

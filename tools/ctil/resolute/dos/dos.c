@@ -324,17 +324,21 @@ int32_t CTIL_N(host_arg_setting)(const char *name, uint32_t i)
 	return 0;
 }
 
+/* the value the run gave the setting NAME (host_arg_setting, host_setting_set), or NULL: the DOS environment
+ * is not read for it */
+static const char *setting_given(const char *name)
+{
+	size_t p = strlen(CTIL_ENV_PREFIX);
+	unsigned i;
+	for (i = 0; i < settings_n; i++)
+		if (!strcmp(settings[i].name + p, name))
+			return settings[i].value && *settings[i].value ? settings[i].value : NULL;
+	return NULL;
+}
+
 uint8_t CTIL_N(host_setting_given)(const char *name)
 {
-	char var[sizeof settings[0].name];
-	const char *v;
-	size_t p = strlen(CTIL_ENV_PREFIX), n = strlen(name);
-	if (p + n >= sizeof var)
-		return 0;
-	memcpy(var, CTIL_ENV_PREFIX, p);
-	memcpy(var + p, name, n + 1);
-	v = dos_getenv(var);
-	return v != NULL && *v != 0;
+	return setting_given(name) != NULL;
 }
 
 /* a fresh, empty directory for a setting: not made on MS-DOS (no temporary directory of its own, and a
@@ -347,15 +351,8 @@ int32_t CTIL_N(host_setting_fresh_dir)(const char *name)
 
 int32_t CTIL_N(host_setting_byte)(const char *name, uint32_t k)
 {
-	char var[sizeof settings[0].name];
-	const char *v;
-	size_t p = strlen(CTIL_ENV_PREFIX), n = strlen(name);
-	if (p + n >= sizeof var)
-		return -2;
-	memcpy(var, CTIL_ENV_PREFIX, p);
-	memcpy(var + p, name, n + 1);
-	v = dos_getenv(var);
-	if (v == NULL || *v == 0)
+	const char *v = setting_given(name);
+	if (v == NULL)
 		return -2;
 	return k < strlen(v) ? (int32_t)(unsigned char)v[k] : -1;
 }

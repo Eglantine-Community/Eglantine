@@ -32,10 +32,6 @@
 #define TIMER_ALL_ACCESS 0x001F0003u
 #endif
 
-#ifndef CTIL_FRAME_SETTING
-#define CTIL_FRAME_SETTING(name) ((const char *)NULL)
-#endif
-
 #ifdef CTIL_HOSTISA_TABLE
 #include CTIL_HOSTISA_TABLE
 #else
@@ -262,9 +258,8 @@ static void hf_enable_1ms_period(void)
 
 static void hf_open(void)
 {
-	const char *t = CTIL_FRAME_SETTING("FRAME_TABLE");
-	const char *c = CTIL_FRAME_SETTING("FRAME_CRTC");
-	const char *s = CTIL_FRAME_SETTING("FRAME_STATS");
+	const char *t = getenv(CTIL_ENV("FRAME_TABLE")), *c = getenv(CTIL_ENV("FRAME_CRTC")),
+		   *s = getenv(CTIL_ENV("FRAME_STATS"));
 	DWORD err_ex = 0;
 	int ex_tried = 0;
 	HF.stats = s && *s && *s != '0';

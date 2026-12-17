@@ -30,9 +30,9 @@ static uint32_t mtl_key_hash(const char *s, size_t len)
 	return h;
 }
 
-static int mtl_env_truthy(const char *name)
+/* V, the value of one of Metal's own variables, says it is on */
+static int mtl_truthy(const char *v)
 {
-	const char *v = getenv(name);
 	if (!v || !v[0])
 		return 0;
 	return strcmp(v, "0") != 0 && strcmp(v, "false") != 0 && strcmp(v, "ignore") != 0;
@@ -75,8 +75,8 @@ void CTIL_N(mtl_log_validation_status)(id<MTLDevice> dev)
 	const char *unret = getenv("MTL_DEBUG_LAYER_VALIDATE_UNRETAINED_RESOURCES");
 	const char *sval = getenv("MTL_SHADER_VALIDATION");
 	const char *cap = getenv("MTL_CAPTURE_ENABLED");
-	int dbg_on = mtl_env_truthy("MTL_DEBUG_LAYER");
-	int sval_on = mtl_env_truthy("MTL_SHADER_VALIDATION");
+	int dbg_on = mtl_truthy(dbg);
+	int sval_on = mtl_truthy(sval);
 	CTIL_N(mtl_validation_active) = (dbg_on || sval_on) ? 1 : 0;
 	/* [MTLVAL]: validation env vars must be set before MTLDevice creation. */
 	fprintf(stderr,

@@ -50,9 +50,9 @@ static int stub_which(const CLSID *c)
 static HMODULE stub_module;
 static LONG stub_objects;
 
-static unsigned stub_env(const char *name, unsigned dflt)
+/* V, the value of one of the stub's variables, as a number, else DFLT */
+static unsigned stub_number(const char *v, unsigned dflt)
 {
-	const char *v = getenv(name);
 	return v && *v ? (unsigned)strtoul(v, NULL, 10) : dflt;
 }
 
@@ -181,10 +181,10 @@ static asio_bool ASIO_THISCALL stub_init(asio_iface *self, void *sys)
 	SELF;
 	const char *path = getenv("ASIOSTUB_OUT");
 	(void)sys;
-	s->chans = stub_env("ASIOSTUB_CHANNELS", 2) == 1 ? 1 : 2;
-	s->rate = stub_env("ASIOSTUB_RATE", 48000);
-	s->reset_at = stub_env("ASIOSTUB_RESET", 0);
-	s->stall_at = stub_env("ASIOSTUB_STALL", 0);
+	s->chans = stub_number(getenv("ASIOSTUB_CHANNELS"), 2) == 1 ? 1 : 2;
+	s->rate = stub_number(getenv("ASIOSTUB_RATE"), 48000);
+	s->reset_at = stub_number(getenv("ASIOSTUB_RESET"), 0);
+	s->stall_at = stub_number(getenv("ASIOSTUB_STALL"), 0);
 	if (path && *path && !(s->out = fopen(path, "ab"))) {
 		snprintf(s->err, sizeof s->err, "cannot open ASIOSTUB_OUT");
 		return 0;
@@ -377,7 +377,7 @@ static asio_error ASIO_THISCALL stub_future(asio_iface *self, asio_long sel, voi
 static asio_error ASIO_THISCALL stub_ready(asio_iface *self)
 {
 	SELF;
-	if (!stub_env("ASIOSTUB_READY", 1))
+	if (!stub_number(getenv("ASIOSTUB_READY"), 1))
 		return ASE_NotPresent;
 	s->ready_calls++;
 	return ASE_OK;

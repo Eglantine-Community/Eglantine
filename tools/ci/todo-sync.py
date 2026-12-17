@@ -269,10 +269,14 @@ def detect_forge_url(root, explicit_url=None):
     """Determine forge base URL from CLI flag, env vars, or git origin remote."""
     if explicit_url:
         return explicit_url.rstrip('/')
-    for key in ('FORGE_URL', 'GITHUB_SERVER_URL', 'GITEA_SERVER_URL', 'FORGEJO_SERVER_URL'):
-        val = os.environ.get(key, '').strip()
-        if val:
-            return val.rstrip('/')
+    for val in (
+        os.environ.get('FORGE_URL', ''),
+        os.environ.get('GITHUB_SERVER_URL', ''),
+        os.environ.get('GITEA_SERVER_URL', ''),
+        os.environ.get('FORGEJO_SERVER_URL', ''),
+    ):
+        if val.strip():
+            return val.strip().rstrip('/')
     try:
         r = subprocess.run(
             ['git', '-C', str(root), 'remote', 'get-url', 'origin'],
@@ -306,15 +310,14 @@ def resolve_forge(forge_arg, forge_url):
 
 def forge_token(forge):
     """Read auth token from standard environment variables."""
-    keys = (
-        ('GH_TOKEN', 'GITHUB_TOKEN')
-        if forge == 'github'
-        else ('FORGEJO_TOKEN', 'GITEA_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN')
-    )
-    for k in keys:
-        v = os.environ.get(k, '').strip()
-        if v:
-            return v
+    gh, github = os.environ.get('GH_TOKEN', ''), os.environ.get('GITHUB_TOKEN', '')
+    if forge == 'github':
+        values = (gh, github)
+    else:
+        values = (os.environ.get('FORGEJO_TOKEN', ''), os.environ.get('GITEA_TOKEN', ''), github, gh)
+    for v in values:
+        if v.strip():
+            return v.strip()
     return ''
 
 

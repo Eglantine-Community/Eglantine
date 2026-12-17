@@ -21,12 +21,6 @@
 #define CTIL_PREFIX t
 #define CTIL_ENV_PREFIX "KIT_"
 #include "ctilrt.h"
-static const char *test_setting(const char *name)
-{
-	(void)name;
-	return NULL;
-}
-#define CTIL_FRAME_SETTING(name) test_setting(name)
 uint64_t t_host_real_usec(void);
 
 #include "framewait.h"

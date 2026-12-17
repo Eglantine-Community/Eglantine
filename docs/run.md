@@ -641,14 +641,17 @@ as `lle`: refused without the option, booted with it, `--help` without it).
 ## Settings: options and environment variables
 
 Options that configure the platform rather than the machine are *settings*.
-`define-options` hands them to the platform with `host-arg-setting`, and
-the unix resolute keeps them as environment variables named
-`<PREFIX>_<NAME>`. A setting that has an option can be set either way (the
-option wins), and `--help` names its variable in `[ ]` at the end of the
-option's line. The others have the variable alone; `--help` lists them
-last. The machine's own words (`--net`, `--video-aspect`, `--video-out`,
-...) are options alone: no variable sets them. These are the settings of
-every machine; a machine's own are in its page ("Each machine's page").
+`define-options` hands them to the platform with `host-arg-setting`, which
+keeps them for the resolutes under their names
+(`tools/ctil/resolute/common/setting.h`). A resolute that does not read that
+store yet reads a setting as the environment variable `<PREFIX>_<NAME>`,
+which the platform sets from the option too (the option wins); those reads
+go one resolute at a time (`tools/ci/getenv-left.txt`). `--help` names a
+setting's variable in `[ ]` at the end of the option's line; a setting with
+no option yet has the variable alone, and `--help` lists those last. The
+machine's own words (`--net`, `--video-aspect`, `--video-out`, ...) are
+options alone: no variable sets them. These are the settings of every
+machine; a machine's own are in its page ("Each machine's page").
 
 <!-- settings -->
 | Variable | Option | |

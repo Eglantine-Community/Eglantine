@@ -92,13 +92,11 @@ uint64_t CTIL_N(win_now_ns)(void)
 
 static const char *wk_dev(void)
 {
-	const char *d = getenv(CTIL_ENV(
 #if WK_KMS
-		"DRM_DEV"
+	const char *d = getenv(CTIL_ENV("DRM_DEV"));
 #else
-		"FB_DEV"
+	const char *d = getenv(CTIL_ENV("FB_DEV"));
 #endif
-		));
 	if (d && *d)
 		return d;
 #if WK_KMS
