@@ -95,6 +95,12 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 25 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_xbl PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_xwinrt
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_xwinrt -DNAME=xwinrt.exe
+            "-DWANT=imports: 0 from modules, 9 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_xwinrt PROPERTIES TIMEOUT 120)
 endif()
 # A homebrew input, the user's: Tiramisu (a UWP Dev Mode app, a "Windows PE runtime", not a GDK title), its
 # package Tiramisu.msix named by XSPE_XSX_TIRAMISU and unpacked by the test into the build folder (nothing of

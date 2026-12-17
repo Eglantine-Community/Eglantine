@@ -35,6 +35,7 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `hle/xpack.lisp` | XPackage's interface (39 slots, and the older 40-slot one): the one package, chunks listed as none, monitors, mounts, write stats; install calls E_NOTIMPL |
 | `hle/xmisc.lisp` | the offline areas of QueryApiImpl: XNetworking, XStore (one licensed title, no product), XGameUI (no UI), XPersistentLocalStorage, XDisplay (HDR, shell, capture), XSpeechSynthesizer (silent stream); the async calls with a result use a payload block |
 | `hle/xsapi.lisp` | XSAPI's Xbl calls, offline (the service configuration id, a context, the profile and gamertag, presence, achievements and their list, one statistic, a multiplayer session) |
+| `hle/xwinrt.lisp` | XWinRT, offline: HSTRINGs, the activation-factory registry (20 built-in classes), factories, instances and the typed interface id |
 | `hle/xuserx.lisp` | XUser's gamer picture (a 70-byte PNG of ours), token and signature (8-bit and UTF-16), resolves with no UI, the sign-out deferral, the change events' tokens |
 | `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |
@@ -87,7 +88,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 ## Tests
 
 `tests/sys/xsx`: `mkxsx.c` writes PE32+ images of our own (no console's, game's or
-Microsoft's file); `xsx_load`, `xsx_xmem`, `xsx_xmem_virtual`, `xsx_taskqueue`, `xsx_lifecycle`, `xsx_user`, `xsx_queryapi`, `xsx_gamesave`, `xsx_areas` and `xsx_xbl` run them, and their exit code says that every
+Microsoft's file); `xsx_load`, `xsx_xmem`, `xsx_xmem_virtual`, `xsx_taskqueue`, `xsx_lifecycle`, `xsx_user`, `xsx_queryapi`, `xsx_gamesave`, `xsx_areas`, `xsx_xbl` and `xsx_xwinrt` run them, and their exit code says that every
 check passed.
 `xsx_hookdecl` (no kit) reads and expands every file of the machine with ctil and checks that each
 declaration tools/ipclist collects from the forms (`defxdll`, `defxhle`, `defxhle-todo`) is in

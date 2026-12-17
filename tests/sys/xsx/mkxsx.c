@@ -1203,11 +1203,68 @@ static int xbl(const char *dir)
     return save(dir, "xbl.exe");
 }
 
+/* xwinrt.exe: XWinRT's strings, registry, factory, instance and typed interface id */
+enum { W_COUNT, W_CREATE, W_RAW, W_CMP, W_GETF, W_TIID, W_REG, W_UNREG, W_DEL };
+
+static int xwinrt(const char *dir)
+{
+    struct imp imps[] = {
+        { "xgameruntime.dll", "XWinRTGetActivationFactoryCount", 0, 0 },
+        { "xgameruntime.dll", "XWinRTCreateString", 0, 0 },
+        { "xgameruntime.dll", "XWinRTGetStringRawBuffer", 0, 0 },
+        { "xgameruntime.dll", "XWinRTCompareStringOrdinal", 0, 0 },
+        { "xgameruntime.dll", "XWinRTGetActivationFactory", 0, 0 },
+        { "xgameruntime.dll", "XWinRTTypedInterfaceIid", 0, 0 },
+        { "xgameruntime.dll", "XWinRTRegisterActivationFactory", 0, 0 },
+        { "xgameruntime.dll", "XWinRTUnregisterActivationFactory", 0, 0 },
+        { "xgameruntime.dll", "XWinRTDeleteString", 0, 0 },
+    };
+    const uint32_t S1 = 0x3100, S2 = 0x3110, LEN = 0x3120, RES = 0x3128, FAC = 0x3130, INST = 0x3138, KIND = 0x3140,
+                   REG = 0x3150, IIDF = 0x3200, GP = 0x3300, NOPE = 0x3340, MINE = 0x3360, BUF = 0x3400;
+    const uint32_t NOCLASS = 0x80040111, NOTFOUND = 0x80070490;
+    headers();
+    imports(imps, 9);
+    relocs();
+    sstr(GP, "Windows.Gaming.Input.Gamepad"); sstr(NOPE, "No.Such.Class"); sstr(MINE, "Mine.Thing");
+    sstr(S1, "abc"); sstr(S2, "ABD");
+    wguid(IIDF, 0x00000035, 0, 0, "\xC0\0\0\0\0\0\0\x46");
+    /* the registration record: id @0, routine @8, context @16, kind @24, items @28 */
+    w32(REG + 24, 3); w32(REG + 28, 5);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    cstore(REG, MINE);
+    call_slot(imps[W_COUNT].slot); want32(20, 1);
+    lea(RCX, REG); call_slot(imps[W_REG].slot); want32(0, 2);
+    call_slot(imps[W_COUNT].slot); want32(21, 3);
+    lea(RCX, MINE); call_slot(imps[W_UNREG].slot); want32(0, 4);
+    lea(RCX, MINE); call_slot(imps[W_UNREG].slot); want32(NOTFOUND, 5);
+    call_slot(imps[W_COUNT].slot); want32(20, 6);
+    /* strings: "abc" has length 3, compares less than "abd", equal ignoring nothing to itself */
+    lea(RCX, S1); movi(RDX, 3); lea(R8, RES); call_slot(imps[W_CREATE].slot); want32(0, 7);
+    ld(RCX, RES); lea(RDX, LEN); call_slot(imps[W_RAW].slot);
+    ld(RAX, LEN); want(3, 8);
+    ld(RCX, RES); ld(RDX, RES); movi(R8, 0); lea(R9, KIND); call_slot(imps[W_CMP].slot); want32(0, 9);
+    ld(RAX, KIND); put("\x0F\xB6\xC0", 3); want(0, 10);
+    /* the factory of Gamepad: an instance whose class kind is 1 (input device) and 5 slots in the vtable */
+    lea(RCX, GP); lea(RDX, IIDF); lea(R8, FAC); call_slot(imps[W_GETF].slot); want32(0, 11);
+    lea(RCX, NOPE); lea(RDX, IIDF); lea(R8, BUF); call_slot(imps[W_GETF].slot); want32(NOCLASS, 12);
+    ld(RCX, FAC); lea(RDX, INST); call_vt(6); want32(0, 13);
+    ld(RCX, INST); lea(RDX, KIND); call_vt(6); want32(0, 14);
+    ld(RAX, KIND); put("\x0F\xB6\xC0", 3); want(1, 15);
+    ld(RCX, INST); lea(RDX, KIND); call_vt(8); want32(0, 16);
+    ld(RAX, KIND); put("\x0F\xB6\xC0", 3); want(1, 17);                                  /* offline */
+    /* the typed interface id: the first word of the derivation for this class id */
+    lea(RCX, GP); lea(RDX, BUF); call_slot(imps[W_TIID].slot); want32(0, 18);
+    lea(RAX, BUF); ldx32(0); want32(0x2bf2ba40, 19);
+    finish();
+    return save(dir, "xwinrt.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]);
 }
