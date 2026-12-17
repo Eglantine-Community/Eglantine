@@ -120,11 +120,12 @@
      reasons, in that order). A variant under an unsatisfiable guard is what is left of an instruction whose
      every real way fell: a case dropped (its reason first, the guard noted after it), or each branch of the
      cover's static choices (on A32's cond and a shift's type: PLAN-STATIC-GUARDS excludes each branch with
-     no cover, and only one no field value takes is left), which is said so"
+     no cover, and only one no field value takes is left), which is said so. A guard built wrong is refused
+     so too: the unsatisfiable guard stays in the text"
     (let ((real (find-if (lambda (r) (string/= r "unsatisfiable guard")) why)))
       (cond ((not (member "unsatisfiable guard" why :test #'string=)) (first why))
             (real (format nil "~A (and a variant under an unsatisfiable guard)" real))
-            (t "no covering: the host's tiles cover no branch of its static choices (what is left, a variant under an unsatisfiable guard)"))))
+            (t "no covering of a case a field value reaches (the variant left is under an unsatisfiable guard)"))))
 
   (defun auto-pair-check (isa host entry)
     "ENTRY (name variant ...) with its variants checked and proved -> (name kept-variants dropped-reasons unsampled-p)"
