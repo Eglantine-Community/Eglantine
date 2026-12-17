@@ -341,19 +341,21 @@ typed arrays, whose capacities the engine's file gives.
   `isel_satnative` and `isel_fegnative` do for the other engines.
 * A loop of an engine whose iterations are independent (each reads the
   store's inputs and writes only its own slots) has its iteration as a
-  function of the index, marked `;; kernel: one item per I` (STOKE's chain,
-  `stkk-chain-item`; the bank's items, `hlk-try-item`; the cover's candidates,
-`mtck-item`). These kernels are
-  for ctil's kernel dispatch, which is to come: it lowers a marked kernel
-  to the build's GPU too and chooses the CPU or the GPU for each dispatch
-  from the cost models. Until then the kernels run on the CPU.
+  function of the index (STOKE's chain, `stkk-chain-item`; the bank's items,
+  `hlk-try-item`; the cover's candidates, `mtck-item`). ctil recognises such a
+  loop from its accesses ([Recognised loops](#recognised-loops)) and plans it
+  as an independent loop: STOKE's chains and the bank's items are proved, the
+  cover's batch (its windows loaded from the batch) is not yet.
 
 ctil is built in three stages (`tools/ctil/CMakeLists.txt`), as a compiler
 that compiles itself: `ctil1` has no engine and lowers them into `ctil2`;
-`ctil2` lowers them again into `ctil`, the one every other step runs. Today
-the lowering itself uses no engine, so both stages give the same C
-(`ctil_stages_egcore` compares them); once it does, the third stage is the
-one built with the engines' own speed. `grvkern` is lowered only in stage
+`ctil2` lowers them again into `ctil`, the one every other step runs. The
+lowering asks one engine, plancore, for the plan of each independent loop
+(declared or recognised, below), which `ctil1` does not have: its C differs
+there, and the third stage is the one built with the engines' plans. `ctil`
+lowers each engine again, and its C must be the bytes `ctil2` gave (the
+fixed point; `ctil_stages_<engine>`, `tools/ctil/stages.cmake`). The engines
+are lowered with `--recognise` (below); a kit is not yet. `grvkern` is lowered only in stage
 2->3 (after `ctil2` proves `grvspv`'s plans), leaving `ctil1` and `ctil2`
 free of it. The build lists the stage-2/3 engines with each one's C prefix
 and the files it is lowered from (`ctil_engines`, `ctil_engine_prefix_<name>`,
@@ -725,6 +727,36 @@ it is. ctil's planner (`lw_independent`, `lower.c`) maps it onto the host:
   against the ordinary loop.
 
 Tests: `lower_indep`, `lower_indep_c`, `reject_indepset`, `reject_indepexit`.
+
+### Recognised loops
+
+With `ctil --recognise` (the engines' build has it; a kit's not yet), a `DOTIMES` with no
+`(declare (independent))` is walked before it is lowered (`tools/btil/src/recog.inc`): its body
+and the functions it calls, as an abstract interpreter over integers. A value is `A x i + (terms
+the iterations share) + [LO, HI]`, i the loop's variable; an array is known by where it lives (a
+struct slot of a global, a global, or an array the iteration makes, which is its own). Every read
+and write of an element is logged with its index, and the loop is independent when no iteration
+writes an element another iteration reads or writes. The ranges are those ctil enforces: a declared
+variable's type (a narrowing traps), `THE`'s and a struct slot's (computed modulo), an element's, a
+branch's comparison of a variable, `LOOP`'s `FOR ... FROM ... TO`, a `DOTIMES`'s count.
+
+| Answer | When | Lowered as |
+|---|---|---|
+| static | proved for every count | the independent loop |
+| hybrid | proved while the count is at most D, or a value the loop reads and does not write (a store's counter, a global, a variable around it) is within [L, K] | `(if guards (the independent loop) (the ordinary loop))`, the guards before the loop |
+| dependent | a value every iteration writes (a global, a counter), a write of an unknown array, an element two iterations may touch, an outer variable assigned, a host function called, an exit | the ordinary loop |
+
+The hybrid's bounds are a search: every value the loop reads starts at its least, the count's is
+raised first, then each other's, to the largest that still proves the loop (a bisection: a proof
+under a bound holds under a smaller one); a bound that pins a value to one point, or lets the loop
+run once at most, is not kept. Nothing here chooses a plan: the loop goes to the plan engine as a
+declared one does. `--indep-debug` says each loop's answer (`ctil: recognise FN:LINE: ...`), and for a
+declared loop the analysis cannot prove, "a missed proof or a wrong mark": a finding, the loop stays
+as declared. The walk is bounded (`RG_BUDGET` forms, `RG_MAXCALL` calls deep); past it the loop is
+dependent.
+
+Tests: `lower_recog` (the sums as the ordinary loops'), `lower_recog_c` (the plans, the count's guard
+and each answer of `--indep-debug`).
 
 ### Text
 

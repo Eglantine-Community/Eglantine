@@ -300,7 +300,7 @@
   (let ((kind (stkk-kind s q)))
     (declare (type u32 kind))
     (cond ((= kind +stkv-in+) (stks tin (+ (* tst +stk-maxp+) (stkk-ix s q))))
-          ((= kind +stkv-tmp+) (stks tmp (+ (* cid +stk-maxlen+) (stkk-ix s q))))
+          ((= kind +stkv-tmp+) (stks tmp (+ (* cid +stk-maxlen+) (min (stkk-ix s q) (- +stk-maxlen+ 1)))))
           (t (stkk-k s q)))))
 
 (defun stkk-shift-bad (cid b width)

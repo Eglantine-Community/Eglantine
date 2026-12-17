@@ -234,6 +234,10 @@ cross-checks, with the label `oracle`:
   `qemu-system-riscv64` make for `-machine virt` (`dumpdtb`) read as dtc reads them. `-DXSPE_FDT_LINUX=` a Linux
   devicetree tree (FreeBSD's `/usr/src/sys/contrib/device-tree`) adds `fdt_linux`: every
   `XSPE_FDT_LINUX_STEP`-th arm64, riscv and arm board through cpp, compiled by both.
+* **ctil's stages** (`ctil_stages_<engine>`, `tools/ctil/stages.cmake`): each engine lowered again by `ctil`
+  must be the C `ctil2` lowered it to, byte for byte (the fixed point of a compiler that compiles itself;
+  docs/ctil.md, "Engines"). `ctil1`'s C is not compared: it has no plan engine, so its independent loops'
+  plans differ.
 * `rec_bench` is a build target, not a test (`ninja rec_bench`): it prints the recompiler's speed against
   the interpreter's and fails when a loop recompiled ends in another state than interpreted ("DIFFER"),
   the check `rec_diff` makes on more programs; `rec_bench_differ` holds the target to that failure.

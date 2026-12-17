@@ -190,7 +190,7 @@ function(ctil_stage n lowerer table)
         set(c ${CMAKE_CURRENT_BINARY_DIR}/engine-${engine}-${n}.c)
         add_custom_command(OUTPUT ${c}
             COMMAND $<TARGET_FILE:${lowerer}> --emit ${c} --engine ${engine} --prefix ${ctil_engine_prefix_${engine}}
-                ${ctil_engine_lisp_${engine}}
+                --recognise ${ctil_engine_lisp_${engine}}
             DEPENDS ${lowerer} ${ctil_engine_lisp_${engine}} ${CMAKE_CURRENT_SOURCE_DIR}/lisp/prelude.lisp
                 ${CMAKE_CURRENT_SOURCE_DIR}/lisp/clsyms.lisp
             COMMENT "ctil: engine ${engine} lowered by ${lowerer}, for stage ${n}"
@@ -430,11 +430,14 @@ else()
 endif()
 
 if(XSPE_ENABLE_TESTING)
-    # the engines as ctil1 and ctil2 lower them: the same C while the lowering itself uses no engine
+    # the engines as ctil2 and ctil lower them: the same C, the fixed point of a compiler that compiles itself.
+    # ctil1 has no engine, so its C (stage 2) differs wherever the lowering asks one (plancore's plans of the
+    # independent loops, recognised or declared); ctil2 and ctil both have them, and must agree
     foreach(engine ${ctil_engines})
         add_test(NAME ctil_stages_${engine}
-            COMMAND ${CMAKE_COMMAND} -E compare_files ${CMAKE_CURRENT_BINARY_DIR}/engine-${engine}-2.c
-                ${CMAKE_CURRENT_BINARY_DIR}/engine-${engine}-3.c)
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DENGINE=${engine} -DPREFIX=${ctil_engine_prefix_${engine}}
+                "-DINPUT=${ctil_engine_lisp_${engine}}" -DREF=${CMAKE_CURRENT_BINARY_DIR}/engine-${engine}-3.c
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/stages/engine-${engine}-4.c -P ${CMAKE_CURRENT_SOURCE_DIR}/stages.cmake)
     endforeach()
 
     # the value word's encoding (tools/btil/src/value.h, config.h): each range's ends and a stride both ways
