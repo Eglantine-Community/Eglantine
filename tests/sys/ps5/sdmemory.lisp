@@ -4,7 +4,7 @@
 ;;;; Slot 0 set up (nothing existed: the initial parameters taken), written in two pieces, synced, read
 ;;;; back; the requests refused (no slot, a piece past the end, the wrong user, parameters without the
 ;;;; option, a slot set up twice, over the 32 MiB); then the slot forgotten as a new run would and set up
-;;;; again: what was written read from the files. Below $KIT_FS_ROOT; the test removes an earlier run's
+;;;; again: what was written read from the files. Below --fs-root; the test removes an earlier run's
 ;;;; files first. Each line: what was done, then what came.
 
 (in-package :os.orbis)

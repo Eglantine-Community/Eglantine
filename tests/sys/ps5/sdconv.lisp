@@ -5,7 +5,7 @@
 ;;;; Calls before and after sceSaveDataInitialize3; a directory made by Mount3, counted and sized; a
 ;;;; backup made, then looked for (none is kept); the directory converted to more blocks under another
 ;;;; name, with its event; slot 0's memory set up, written and read by the first interface. Below
-;;;; $KIT_FS_ROOT; the test deletes an earlier run's directories first. Each line: what was done, then
+;;;; --fs-root; the test deletes an earlier run's directories first. Each line: what was done, then
 ;;;; what came.
 
 (in-package :os.orbis)

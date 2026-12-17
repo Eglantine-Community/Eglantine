@@ -6,7 +6,7 @@
 ;;;; and read back, its mount information, a commit and a backup with their events, a memory sync's event,
 ;;;; another title's save data mounted to be read, the search (the library's own sce_ directories not
 ;;;; listed, the parameters and blocks filled), then deletion (refused while mounted). Below
-;;;; $KIT_FS_ROOT; the test deletes an earlier run's directories first. Each line: what was done, then
+;;;; --fs-root; the test deletes an earlier run's directories first. Each line: what was done, then
 ;;;; what came.
 
 (in-package :os.orbis)

@@ -74,11 +74,11 @@ endif()
 # the Orbis HLE's writable files lowered with the unix resolute, in a build of the PS4 with its HLE: "/data" below
 # the fs root (orbisfs.lisp)
 if(XSPE_MACHINE STREQUAL "ps4" AND XSPE_MODE STREQUAL "hle")
-    xspe_lower_run(ps4_orbisfs orbisfs NO_ECL ${XSPE_LISP} ${ps4_t}/orbisfs.lisp)
-    set_tests_properties(ps4_orbisfs PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/orbisfs")
+    xspe_lower_run(ps4_orbisfs orbisfs NO_ECL ${XSPE_LISP} ${ps4_t}/orbisfs.lisp
+        ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/orbisfs)
     # a writable mount's directory opened and listed by getdents (orbisdir.lisp)
-    xspe_lower_run(ps4_orbisdir orbisdir NO_ECL ${XSPE_LISP} ${ps4_t}/orbisdir.lisp)
-    set_tests_properties(ps4_orbisdir PROPERTIES ENVIRONMENT "${XSPE_ENV_PREFIX}_FS_ROOT=${CMAKE_CURRENT_BINARY_DIR}/orbisdir")
+    xspe_lower_run(ps4_orbisdir orbisdir NO_ECL ${XSPE_LISP} ${ps4_t}/orbisdir.lisp
+        ARGS --fs-root ${CMAKE_CURRENT_BINARY_DIR}/orbisdir)
     # libkernel's calls a homebrew C library makes (orbiskernel.lisp)
     xspe_lower_run(ps4_orbiskernel orbiskernel NO_ECL ${XSPE_LISP} ${ps4_t}/orbiskernel.lisp)
     # libkernel's BSD sockets on the network state's loopback (orbisnet.lisp); a build with the host's network

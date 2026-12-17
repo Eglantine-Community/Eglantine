@@ -1,5 +1,5 @@
 ;; the Orbis HLE's writable files lowered to C with the unix resolute: "/data", the user's folder a homebrew
-;; program writes, is the host directory ps4/data below $KIT_FS_ROOT, made on its first use; a folder made, a file
+;; program writes, is the host directory ps4/data below --fs-root, made on its first use; a folder made, a file
 ;; written there, read back, cut short, its size, the host's own path of it, the file and the folder removed (a
 ;; folder that is not empty refused); a name that only begins with "/data" is no mount, and the save data's unmount
 ;; refuses "/data". The test removes an earlier run's file and folders first.
