@@ -36,13 +36,22 @@
   (defun op-prove-plan-eq (a b fields assume &optional w)
     "A = B under ASSUME: equal canonical forms are (reflexivity: the float forms included, whose free
      functions the SAT model does not pair across the sides when a NaN result runs), else by SAT; a form the
-     prover reads only at a width asked (a deposit at a variable place) on the result's W bits"
-    (if (equal (canon (let-inline a)) (canon (let-inline b)))
-        '(:proved)
-        (let ((r (prove-same a b :fields fields :assume assume)))
-          (if (and w (eq (car r) :unsupported))
-              (prove-same `(wrap ,w ,a) `(wrap ,w ,b) :fields fields :assume assume)
-              r))))
+     prover reads only at a width asked (a deposit at a variable place) on the result's W bits; when SAT
+     leaves a float free function unpaired across sides, congruence on matching pure heads proves equal args."
+    (let ((ca (canon (let-inline a))) (cb (canon (let-inline b))))
+      (if (equal ca cb)
+          '(:proved)
+          (let ((r (prove-same a b :fields fields :assume assume)))
+            (cond ((eq (car r) :proved) r)
+                  ((and w (eq (car r) :unsupported))
+                   (prove-same `(wrap ,w ,a) `(wrap ,w ,b) :fields fields :assume assume))
+                  ((and (consp ca) (consp cb) (eq (car ca) (car cb)) (= (length ca) (length cb))
+                        (member (car ca) '(fadd fsub fmul fdiv ffma fsqrt fminnum fmaxnum
+                                           fexp2 flog2 fsin fcos fpow fround-int flt fle feq))
+                        (every (lambda (x y) (eq (car (op-prove-plan-eq x y fields assume)) :proved))
+                               (cdr ca) (cdr cb)))
+                   '(:proved))
+                  (t r))))))
 
   (defun op-operand-orders (params okinds t-okinds)
     "the orders of PARAMS whose kinds are T-OKINDS"

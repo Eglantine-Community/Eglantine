@@ -1445,10 +1445,12 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -P ${PROJECT_SOURCE_DIR}/tests/present/gpu.cmake)
     set_tests_properties(dx12_to_vk_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
 endif()
-# NV2A vertex programs (the Xbox's) -> SPIR-V (src/isel/nv2aspv.lisp): the plans, each covering against the
-# NV2A's semantics on special and pseudo-random floats
-xspe_eval_test(isel_nv2aspv ${XSPE_CORE} ${XSPE_NV2A} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${XSPE_ISEL_NV2ASPV} ${CMAKE_CURRENT_LIST_DIR}/nv2aspv.lisp)
+# NV2A vertex programs (the Xbox's) -> grv -> SPIR-V (src/isel/guest-nv2a.lisp + src/isel/grvspv.lisp):
+# every lane-mapped op against the NV2A's semantics
+set(nv2aspv_lisp ${XSPE_CORE} ${XSPE_NV2A} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
+    ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_exact}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${XSPE_ISEL_NV2A})
+xspe_eval_test(isel_nv2aspv ${nv2aspv_lisp} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${CMAKE_CURRENT_LIST_DIR}/nv2aspv.lisp)
 
 # SPIR-V <-> DXBC SM 5.0/5.1 through grv (grvop.lisp; grvdxbc.lisp and grvspv.lisp): DXBC and SPIR-V validation
 # grv's minimal DXBC back end (src/isel/grvdxbc.lisp): each kind's plan on DXBC's forms proved (cmake/grvdxbc.lisp,

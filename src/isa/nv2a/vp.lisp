@@ -34,7 +34,7 @@
 ;;;; either writes ([NV2AVSH] prepare_inputs).
 ;;;;
 ;;;; Arithmetic [NV2AVSH] (nv2a_vsh_cpu.c), in the lane vocabulary of
-;;;; src/core/shade.lisp so that src/isel/nv2aspv.lisp can match it:
+;;;; src/core/shade.lisp so that src/isel/guest-nv2a.lisp can lower it:
 ;;;;  - a product that is infinite although neither factor is (an overflow) is
 ;;;;    the largest finite float of its sign with the same top exponent bits
 ;;;;    (bits & #xFF000000) + #x7FFFFF (fix_inf_mult); MUL, MAD, the dot

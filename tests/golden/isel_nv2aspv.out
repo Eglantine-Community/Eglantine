@@ -1,10 +1,13 @@
-mmov [0] (:LEAF (:|nvp-src| ISA.NV2A::A))
-madd [4004] (%1 "OpFAdd" (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::C))
-mmin [11700] (%1 "OpFOrdLessThan" (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B)) (%2 "OpSelect" %1 (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B))
-mmax [11700] (%1 "OpFOrdLessThan" (:|nvp-src| ISA.NV2A::B) (:|nvp-src| ISA.NV2A::A)) (%2 "OpSelect" %1 (:|nvp-src| ISA.NV2A::A) (:|nvp-src| ISA.NV2A::B))
-imov [0] (:LEAF (:|nvp-src| ISA.NV2A::C))
-ircp [26420] (%1 "OpFOrdEqual" (:|nvp-srcx| ISA.NV2A::C) 1065353216) (%2 "OpFDiv" 1065353216 (:|nvp-srcx| ISA.NV2A::C)) (%3 "OpSelect" %1 1065353216 %2)
-irsq [36356] (%1 (GLSL "FAbs") (:|nvp-srcx| ISA.NV2A::C)) (%2 "OpFOrdEqual" %1 1065353216) (%3 (GLSL "InverseSqrt") %1) (%4 "OpSelect" %2 1065353216 %3)
-nv2a: 20 operations, 7 covered by SPIR-V operations; by the translator or refused: mmul mmad mdp3 mdph mdp4 mdst mslt msge marl ircc iexp ilog ilit
-coverings: 7, 420 samples, each against the NV2A semantics
+mmov: 6 nodes, 168 words, float 0, approx 0
+madd: 7 nodes, 246 words, float 1, approx 0
+mmin: 7 nodes, 221 words, float 1, approx 0
+mmax: 7 nodes, 221 words, float 1, approx 0
+mslt: 20 nodes, 311 words, float 1, approx 0
+msge: 20 nodes, 311 words, float 1, approx 0
+imov: 6 nodes, 168 words, float 0, approx 0
+ircp: 146 nodes, 877 words, float 1, approx 0
+ircc: 161 nodes, 996 words, float 1, approx 0
+irsq: 237 nodes, 1346 words, float 1, approx 0
+nv2a: 20 operations, 10 lowered to grv -> SPIR-V; uncovered: mmul mmad mdp3 mdph mdp4 mdst marl iexp ilog ilit
+ops: 10, 600 samples, each against the NV2A semantics
 [exit 0]

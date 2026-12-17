@@ -49,6 +49,8 @@ set(XSPE_ISEL_SOFTF ${CMAKE_CURRENT_LIST_DIR}/softf.lisp)
 set(XSPE_ISEL_CELLVEC ${CMAKE_CURRENT_LIST_DIR}/cellvec.lisp)
 # Backend-neutral Maxwell/Ampere 3D -> core:gfx bridge (mxgfx.lisp)
 set(XSPE_ISEL_MXGFX ${CMAKE_CURRENT_LIST_DIR}/mxgfx.lisp)
+# Xbox NV2A vertex program lane maps and grv lowering (guest-nv2a.lisp)
+set(XSPE_ISEL_NV2A ${CMAKE_CURRENT_LIST_DIR}/guest-nv2a.lisp)
 set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp
     ${CMAKE_CURRENT_LIST_DIR}/fmodel${XSPE_FLOAT_MODEL}.lisp

@@ -13,7 +13,7 @@ the RSX:
   (`src/core/gfx/gfx.lisp`);
 * the vertex program (136 slots, MAC and ILU operations) as an ISA on the
   shading machine (`src/core/shade.lisp`), with its pair to SPIR-V
-  (`src/isel/nv2aspv.lisp`);
+  (`src/isel/guest-nv2a.lisp`);
 * the register combiners and the fixed-function vertex path as semantics.
 
 Package `ISA.NV2A` (uses `CL` and `CORE`). The sources of the facts are in
@@ -96,6 +96,9 @@ The list:
 - The combiners: a pixel without a final combiner.
 - The fixed vertex path: undocumented enum values in `SKIN_MODE`, `TEXGEN_*`,
   `FOG_GEN_MODE` or `FOG_MODE`.
-- The vertex program has no run-time SPIR-V translator yet. The pair
-  (`src/isel/nv2aspv.lisp`) covers MOV, ADD, MIN, MAX (MAC) and MOV, RCP,
-  RSQ (ILU) with SPIR-V tiles; it names the other 13 operations.
+- The vertex program has no run-time SPIR-V translator yet.
+  `src/isel/guest-nv2a.lisp` extracts lane maps and lowers the 12 lane-mapped
+  operations (MMOV, MMUL, MADD, MMAD, MMIN, MMAX, MSLT, MSGE on MAC; IMOV,
+  IRCP, IRCC, IRSQ on ILU) to `grv` RVSDG nodes (`grvspv` compiles them to
+  SPIR-V); it names the other 8 operations (MDP3, MDPH, MDP4, MDST, MARL, IEXP,
+  ILOG, ILIT).

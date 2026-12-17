@@ -30,7 +30,7 @@ time and writes the translator that runs.
 | `src/isel/rsxspv.lisp` | the pair at build time: RSX operations covered by SPIR-V tiles, the generated emitters |
 | `src/isel/rsxspvt.lisp` | the pair at run time: the translator (operands, writeback, precisions, control flow, the stage interface) |
 | `src/isa/nv2a/vp.lisp`, `combine.lisp` | the Xbox NV2A's vertex program (MAC and ILU slots) and register combiners |
-| `src/isel/nv2aspv.lisp` | the NV2A's vertex program operations covered by SPIR-V tiles, the generated emitters (no run-time translator yet) |
+| `src/isel/guest-nv2a.lisp` | the NV2A's vertex program lane maps and lowering to `grv` RVSDG nodes (`grvspv` compiles to SPIR-V; no run-time translator yet) |
 | `src/isel/rsxvkpg.lisp` | modules per program and key, cached; constants uploaded per draw |
 
 ## The abstract programmable pipeline (`CORE`)
