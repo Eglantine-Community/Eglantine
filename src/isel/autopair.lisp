@@ -35,7 +35,7 @@
      (AUTO-PAIR-PLANS-FOR), and for recplans.lisp to ask those of the machine's recompiler")
 
   (defvar *auto-pair-options* nil
-    "((guest host strategy limit) ...): search options declared by DEFINE-AUTO-PAIR")
+    "((guest host strategy limit narrow-scalar) ...): search options declared by DEFINE-AUTO-PAIR")
 
   (defun auto-pair-plans-for (guest host)
     "the plans ((name variant ...) ...) of the auto pair of GUEST (an ISA) on HOST (an ISEL-HOST key) that the
@@ -44,12 +44,12 @@
       (and e (funcall (third e)))))
 
   (defun auto-pair-search (guest host &key names (strategy nil strategy-p) (part 0) (parts 1) drop-flags)
-    "GUEST-SEARCH of GUEST on HOST (an ISEL-HOST key) using GUEST's seeds and any strategy declared by
-     DEFINE-AUTO-PAIR (default :cover)"
+    "GUEST-SEARCH of GUEST on HOST (an ISEL-HOST key) using GUEST's seeds and any strategy and NARROW-SCALAR
+     declared by DEFINE-AUTO-PAIR (default :cover, nil)"
     (let* ((opt (find-if (lambda (x) (and (eq (first x) guest) (eq (second x) host))) *auto-pair-options*))
            (strat (if strategy-p strategy (or (third opt) :cover))))
       (guest-search guest (isel-host host) :names names :strategy strat :drop-flags drop-flags
-                    :seeds (guest-seeds guest) :part part :parts parts)))
+                    :seeds (guest-seeds guest) :narrow-scalar (fifth opt) :part part :parts parts)))
 
   (defun auto-pair-tilings-of (guest host &optional names)
     "the auto pair's plans for GUEST on HOST, or with NAMES the plans of those instructions alone through the
@@ -181,13 +181,15 @@
         (= (mod (rtti-name-hash (string-downcase (symbol-name (insn-name insn)))) parts) part)))
 
   (defun guest-plans (isa host &key names (part 0) (parts 1) (seeds (guest-seeds isa)) (strategy :cover)
-                                    (limit *auto-pair-limit*) slots files extra-readers fpr-compat addr-slots)
+                                    (limit *auto-pair-limit*) slots files extra-readers fpr-compat addr-slots
+                                    narrow-scalar)
     "the plans of ISA's instructions on HOST (an isel table), every one of them (or of NAMES), the PART-th of
      PARTS (hashed deterministically by instruction name modulo PARTS), SEEDS GUEST-FRONT's (the fields of a mode
      slot planned at one value each, front.lisp; the guest's, GUEST-SEEDS: seeds.lisp), STRATEGY GUEST-SEARCH's
      (:cover, or :best: each case's cheapest proved plan of the cover, the e-graph and enumeration, search.lisp's
-     BEST-SEARCH-VARIANTS), LIMIT the clock's stop of each instruction (*AUTO-PAIR-LIMIT*'s): -> (values
-     plans refusals), PLANS
+     BEST-SEARCH-VARIANTS), LIMIT the clock's stop of each instruction (*AUTO-PAIR-LIMIT*'s), NARROW-SCALAR
+     GUEST-SEARCH's (an instruction that touches none of the guest's state wider than 64 bits covered with the
+     tiles of the pair without that state): -> (values plans refusals), PLANS
      ((name variant ...) ...) in the ISA's order, the instructions with a proved variant; REFUSALS
      ((name reason) ...) the others, and the instructions some of whose variants (or cases the cover has
      no plan for) were dropped, with the first reason (a partial plan: the dropped guards run in the
@@ -204,6 +206,7 @@
            (found (guest-search isa host :names todo :why t :seeds seeds :strategy strategy
                                          :slots slots :files files :extra-readers extra-readers
                                          :fpr-compat fpr-compat :addr-slots addr-slots
+                                         :narrow-scalar narrow-scalar
                                          :limit *auto-pair-limit* :budget *auto-pair-budget*
                                          :failed (lambda (name message)
                                                    (list name :refused (auto-pair-reason message)))))
@@ -235,11 +238,12 @@
 
   (defun auto-pair-plans (what isa host &key (part 0) (parts 1) names (seeds (guest-seeds isa)) (strategy :cover)
                                             (limit *auto-pair-limit*) (cache-file nil cache-file-p)
-                                            slots files extra-readers fpr-compat addr-slots)
-    "GUEST-PLANS of ISA on HOST (of NAMES, or every instruction) with STRATEGY and LIMIT, from the build's
-     search cache under WHAT (and the part) when it has them (PAIR-SEARCH): (plans . refusals). Each
-     instruction has its own limit, not the pair's"
-    (let* ((what (auto-pair-what what :strategy strategy :limit limit :addr-slots addr-slots))
+                                            slots files extra-readers fpr-compat addr-slots narrow-scalar)
+    "GUEST-PLANS of ISA on HOST (of NAMES, or every instruction) with STRATEGY, LIMIT and NARROW-SCALAR, from
+     the build's search cache under WHAT (and the part) when it has them (PAIR-SEARCH): (plans . refusals).
+     Each instruction has its own limit, not the pair's"
+    (let* ((what (auto-pair-what what :strategy strategy :limit limit :addr-slots addr-slots
+                                      :narrow-scalar narrow-scalar))
            (what (if (= parts 1) what (format nil "~A, part ~D of ~D" what (1+ part) parts)))
            (file (if cache-file-p cache-file (search-cache-file what)))
            (kept (and file (%cache-read file))))
@@ -249,7 +253,8 @@
                        (guest-plans isa host :part part :parts parts :names names
                                     :seeds seeds :strategy strategy :limit limit
                                     :slots slots :files files :extra-readers extra-readers
-                                    :fpr-compat fpr-compat :addr-slots addr-slots)
+                                    :fpr-compat fpr-compat :addr-slots addr-slots
+                                    :narrow-scalar narrow-scalar)
                      (cons plans refusals))))
             ;; a result the clock stopped depends on the machine: not kept
             (when (and file (notany #'auto-pair-timed-out-p (cdr r)))
@@ -292,11 +297,11 @@
           (format t "  ~D ~A:~{ ~(~A~)~}~%" (length (cdr e)) (car e) (reverse (cdr e)))))))
 
   (defmacro define-auto-pair (name &key guest host var (parts 1) (strategy :cover) limit
-                                       slots files extra-readers fpr-compat addr-slots)
+                                       slots files extra-readers fpr-compat addr-slots narrow-scalar)
     "pair NAME (the build's name, \"a64x86\"): GUEST (an ISA) on HOST (an ISEL-HOST key) with no list, its
      mode fields planned at one value each (GUEST-SEEDS, seeds.lisp), searched with STRATEGY (GUEST-PLANS's:
      :cover, or :best), each instruction stopped by the clock at LIMIT seconds (*AUTO-PAIR-LIMIT* without
-     it). VAR
+     it), its scalar instructions with the narrower tiles where NARROW-SCALAR (GUEST-SEARCH's). VAR
      holds (plans . refusals) once known: the build's plans files (PARTS of them, searched at once,
      DEFINE-PAIR-PLANS) append to it, else the first call of (NAME-PLANS) searches. Defines NAME-PLANS (the
      recompiler's plans), NAME-REFUSALS and DUMP-NAME-PLANS"
@@ -318,7 +323,8 @@
                                                                          :slots ,slots :files ,files
                                                                          :extra-readers ,extra-readers
                                                                          :fpr-compat ,fpr-compat
-                                                                         :addr-slots ,addr-slots))))
+                                                                         :addr-slots ,addr-slots
+                                                                         :narrow-scalar ,narrow-scalar))))
                                  (cons (sort-plans-by-insn ',guest (loop for a in all append (car a)))
                                        (sort-plans-by-insn ',guest (loop for a in all append (cdr a)))))))))
          (defun ,refusals () (,plans) (cdr ,var))
@@ -327,7 +333,7 @@
                                     (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
                                                *auto-pairs*)))
            (setq *auto-pair-options*
-                 (cons (list ',guest ,host ,strategy ,limit)
+                 (cons (list ',guest ,host ,strategy ,limit ,narrow-scalar)
                        (remove-if (lambda (x) (and (eq (first x) ',guest) (eq (second x) ,host)))
                                   *auto-pair-options*))))
          (defun ,dump (&optional (part 0) (parts 1))
@@ -336,7 +342,8 @@
                         (auto-pair-plans ,what ',guest (isel-host ,host) :part part :parts parts :strategy ,strategy
                                          :limit (or ,limit *auto-pair-limit*)
                                          :slots ,slots :files ,files :extra-readers ,extra-readers
-                                         :fpr-compat ,fpr-compat :addr-slots ,addr-slots)
+                                         :fpr-compat ,fpr-compat :addr-slots ,addr-slots
+                                         :narrow-scalar ,narrow-scalar)
                         (cons nil nil)))
                  (*print-pretty* nil))
              (format t ";;;; ~(~A~)pl~D.lisp - the ~A plans of this build, part ~D of ~D (cmake/isplans.cmake). GENERATED.~%"

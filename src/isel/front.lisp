@@ -1125,22 +1125,26 @@
     "the clock's stop of each instruction of an auto pair that declares none (autopair.lisp,
      *AUTO-PAIR-LIMIT*)")
 
-  (defun auto-pair-what (what &key (strategy :cover) limit addr-slots)
+  (defun auto-pair-what (what &key (strategy :cover) limit addr-slots narrow-scalar)
     "WHAT, the name an auto pair's plans are kept under in the search cache, with its search's STRATEGY,
-     clock (LIMIT), and ADDR-SLOTS where they are not the defaults (:cover, *AUTO-PAIR-DEFAULT-LIMIT*, nil),
-     so that plans searched otherwise are kept apart (AUTO-PAIR-PLANS, RUN-SHARDED-PLANS)"
+     clock (LIMIT), ADDR-SLOTS and NARROW-SCALAR where they are not the defaults (:cover,
+     *AUTO-PAIR-DEFAULT-LIMIT*, nil, nil), so that plans searched otherwise are kept apart (AUTO-PAIR-PLANS,
+     RUN-SHARDED-PLANS)"
     (let* ((what (if (eq strategy :cover) what (format nil "~A (~(~A~))" what strategy)))
-           (what (if (or (null limit) (eql limit *auto-pair-default-limit*)) what (format nil "~A (~D s)" what limit))))
-      (if addr-slots
-          (format nil "~A (addr:~{ ~A~})" what
-                  (mapcar (lambda (a) (if (symbolp a) (symbol-name a) a)) addr-slots))
-          what)))
+           (what (if (or (null limit) (eql limit *auto-pair-default-limit*)) what (format nil "~A (~D s)" what limit)))
+           (what (if addr-slots
+                     (format nil "~A (addr:~{ ~A~})" what
+                             (mapcar (lambda (a) (if (symbolp a) (symbol-name a) a)) addr-slots))
+                     what)))
+      (if narrow-scalar (format nil "~A (narrow scalar)" what) what)))
 
   (defun run-sharded-plans (specs)
     "Run or load sharded plan searches for SPECS, each a plist:
-       (:key STRING :what STRING :isa SYMBOL :parts N :search FN :var SYMBOL [:auto BOOL :strategy S :limit L :addr-slots A])
+       (:key STRING :what STRING :isa SYMBOL :parts N :search FN :var SYMBOL
+        [:auto BOOL :strategy S :limit L :addr-slots A :narrow-scalar B])
      An :auto spec's search is an auto pair's (AUTO-PAIR-PLANS, given the cache file): its cache key names its
-     STRATEGY, LIMIT, and ADDR-SLOTS where they are not the defaults (AUTO-PAIR-WHAT), as AUTO-PAIR-PLANS's does.
+     STRATEGY, LIMIT, ADDR-SLOTS and NARROW-SCALAR where they are not the defaults (AUTO-PAIR-WHAT), as
+     AUTO-PAIR-PLANS's does.
      Computes every shard's search-cache file path BEFORE reading (%setting \"search-part\") or
      (%setting \"search-pair\"), so parallel fixture shards and full downstream runs share identical
      %input-digest keys. When search-part is set (matching :key if search-pair is given), runs only
@@ -1152,7 +1156,8 @@
                    for what = (if (getf sp :auto)
                                   (auto-pair-what (getf sp :what) :strategy (getf sp :strategy :cover)
                                                                   :limit (getf sp :limit)
-                                                                  :addr-slots (getf sp :addr-slots))
+                                                                  :addr-slots (getf sp :addr-slots)
+                                                                  :narrow-scalar (getf sp :narrow-scalar))
                                   (getf sp :what))
                    for labels = (loop for k from 0 below parts
                                       collect (if (= parts 1) what (format nil "~A, part ~D of ~D" what (1+ k) parts)))
