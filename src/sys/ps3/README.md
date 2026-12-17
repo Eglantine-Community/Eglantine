@@ -63,7 +63,3 @@ Its own settings (environment variables; the Option cell has the option that set
 | `KIT_BDVD` |  | `/dev_bdvd` as a host directory, when booting an executable rather than an image |
 | `KIT_RAP_DIR` |  | where an NPDRM content's `<content id>.rap` is looked for (`src/sys/ps3/loader/README.md`) |
 | `KIT_KLICENSEE` |  | an NPDRM klicensee, 32 hex digits (`src/sys/ps3/loader/README.md`) |
-| `KIT_VIDEO_ASPECT` | `--video-aspect` | the system's aspect and the window's shape (default 16:9) |
-| `KIT_VIDEO_RESOLUTION` | `--video-resolution` | the system's output resolution (default 1080) |
-| `KIT_VIDEO_SCAN` | `--video-scan` | the output's scan (default progressive) |
-| `KIT_VIDEO_REFRESH` | `--video-refresh` | the output's refresh rate (default 59.94, 50 at 576) |

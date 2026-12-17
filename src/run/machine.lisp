@@ -117,8 +117,8 @@
       (:number "--peek" *opt-peek* "ADDR" "at the end: 64 guest words from ADDR (for a disassembler)")
       (:number "--watchdog" *opt-watchdog* "S" "after S seconds of running with no new frame, every guest thread's state, once (default 60; 0: never)")
       (:flag "--shot" *opt-shot* "headless: at the end, the shown frame to kit-shot.ppm")
-      (:word "--video-out" *opt-video-out* "MODE" "the video modes the console offers the game: auto, the best it has (docs/run.md, \"Video out\"; default auto)" ("auto") :setting "VIDEO_OUT")
-      (:word "--net" *opt-net* "MODE" "the network the console has (docs/run.md, \"Network\"): loop, its loopback alone; off, none; lan and host, the host's network, in a build with it (default loop)" ("loop" "off" "lan" "host") :setting "NET")
+      (:word "--video-out" *opt-video-out* "MODE" "the video modes the console offers the game: auto, the best it has (docs/run.md, \"Video out\"; default auto)" ("auto"))
+      (:word "--net" *opt-net* "MODE" "the network the console has (docs/run.md, \"Network\"): loop, its loopback alone; off, none; lan and host, the host's network, in a build with it (default loop)" ("loop" "off" "lan" "host"))
       (:flag "--fullscreen" *opt-fullscreen* "the window full screen, at the screen's resolution, the picture in its aspect (default: a window the size of the console's mode)")
       (:flag "--help" *opt-help* "this text"))
     "the options every machine's binary takes")
@@ -272,12 +272,11 @@
 ;; forms are its settings with no option; its :shorthand forms the shorthands it
 ;; takes, above): PARSE-ARGS, USAGE and MACHINE-NEEDED-CHECK
 (defmacro define-machine-options (image &rest options)
-  "(:video-aspect (W...) \"what\") among OPTIONS: the shared --video-aspect (KIT_VIDEO_ASPECT) takes the machine's
+  "(:video-aspect (W...) \"what\") among OPTIONS: the shared --video-aspect takes the machine's
    words W, the first its default, into *OPT-VIDEO-ASPECT*; (:acpi): the ACPI options (above)"
   (let* ((options (loop for o in options
                         append (cond ((eq (first o) :video-aspect)
-                                      (list (list :word "--video-aspect" '*opt-video-aspect* "ASPECT" (third o) (second o)
-                                                  :setting "VIDEO_ASPECT")))
+                                      (list (list :word "--video-aspect" '*opt-video-aspect* "ASPECT" (third o) (second o))))
                                      ((eq (first o) :acpi) (acpi-options))
                                      ((and (eq (first o) :shorthand) (getf (nthcdr 5 o) :rw))
                                       (list (shorthand-of o) (commit-option)))

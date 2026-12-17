@@ -12,11 +12,10 @@ so a new machine is held from the commit that adds it.
   for a machine's. The page has a table under the marker line <!-- options -->, whose header starts
   | Option | Default |. Each declared option has a row, each row's options are declared there, and each row
   says a default. A file that declares none has no such table
-- settings: the platform's settings (environment variables KIT_<NAME>) are the declarations' :setting and :env
-  forms, and the :setting of a :word option (or a machine's :video-aspect, KIT_VIDEO_ASPECT). Each but a :word's
-  is one the resolutes read (CTIL_ENV("<NAME>") in tools/ctil/resolute), and each one they read is declared; a
-  :word's the description reads itself (src/run/cli.lisp, host-setting-byte). The page of the file that declares them has a table under <!-- settings -->, whose header starts
-  | Variable | Option |, with a row for each and no other, and the option that sets it
+- settings: the platform's settings (KIT_<NAME>) are the declarations' :setting and :env forms. Each is one the
+  resolutes read (CTIL_ENV("<NAME>") in tools/ctil/resolute), and each one they read is declared. The page of the
+  file that declares them has a table under <!-- settings -->, whose header starts | Variable | Option |, with a
+  row for each and no other, and the option that sets it
 - modes: a machine's page has the marker line <!-- modes --> and under it a line with the machine's modes in
   code spans, as its src/sys/<machine>/machine.cmake sets them (XSPE_MACHINE_MODES, in its order; hle when it
   sets none)
@@ -429,9 +428,6 @@ def lisp_code(text):
     return '\n'.join(out)
 
 
-WORD_SETTING = re.compile(r':setting\s+"([A-Z0-9_]+)"')
-
-
 def form_text(code, at):
     """the text of the form that opens at AT, to its closing parenthesis (strings skipped)"""
     depth, quoted, k = 0, False, at
@@ -491,7 +487,7 @@ class Declared:
     machines opting in with (:acpi) take"""
 
     def __init__(self, path):
-        self.options, self.settings, self.setting_files, self.described, self.refused = {}, {}, {}, set(), {}
+        self.options, self.settings, self.setting_files, self.refused = {}, {}, {}, {}
         self.optin, self.has_acpi = set(), False
         if not path.is_file():
             return
@@ -511,18 +507,11 @@ class Declared:
                     self.options.setdefault('--commit', line)
             if m.group(1) == 'setting':
                 self.settings.setdefault(m.group(3), (line, m.group(2)))
-            elif m.group(1) == 'word':
-                w = WORD_SETTING.search(form_text(code, m.start()))
-                if w:
-                    self.settings.setdefault(w.group(1), (line, m.group(2)))
-                    self.described.add(w.group(1))
         # in a machine's main.lisp only: src/run/machine.lisp names the form where it expands it
         if path.name == 'main.lisp':
             for m in VIDEO_ASPECT_FORM.finditer(code):
                 line = code.count('\n', 0, m.start()) + 1
                 self.options.setdefault('--video-aspect', line)
-                self.settings.setdefault('VIDEO_ASPECT', (line, '--video-aspect'))
-                self.described.add('VIDEO_ASPECT')
             self.has_acpi = bool(ACPI_FORM.search(code))
         else:
             for m in ACPI_DEF.finditer(code):
@@ -821,7 +810,6 @@ def check_pages(root, decl, runs, failures):
 def check_settings_read(root, decl, failures):
     """each setting the resolutes read is declared, each declared one is read, and one name has one option"""
     declared = {}  # NAME -> (file, line, option)
-    described = set().union(*(d.described for d in decl.values()))
     for name, d in decl.items():
         for s, (line, option) in d.settings.items():
             sfile = d.setting_files.get(s, declared_file(name))
@@ -851,7 +839,7 @@ def check_settings_read(root, decl, failures):
                 f'the machine\'s main.lisp puts it in --help',
             )
     for s, (file, line, _) in sorted(declared.items()):
-        if s not in read and s not in described:
+        if s not in read:
             failures.add(file, line, f'the setting {s} is declared and no resolute reads it (CTIL_ENV("{s}"))')
 
 

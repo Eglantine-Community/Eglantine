@@ -32,8 +32,8 @@
   (:flag "--vu1-interp" *opt-vu1-interp* "run VU1's micro programs in the interpreter (default: recompiled where the build has VU1's recompiler, src/rec/ps2x86.lisp)")
   (:flag "--vu1-lockstep" *opt-vu1-lockstep* "check every recompiled VU1 block against the interpreter run from the same state, and say the differences")
   (:video-aspect ("4:3" "full" "16:9") "the TV's shape the OSD configuration tells the game (its screen type) and the window's: 4:3, full or 16:9, the last two shown 16:9 (default 4:3)")
-  (:word "--osd-video" *opt-osd-video* "OUT" "the video output the OSD configuration tells the game: component (Y Cb/Cr) or rgb (SCART) (default component)" ("component" "rgb") :setting "OSD_VIDEO")
-  (:word "--console-region" *opt-console-region* "REGION" "the console's region, rom0:ROMVER's letter: disc (the boot file's), japan, usa, europe, asia or china (default disc)" ("disc" "japan" "usa" "europe" "asia" "china") :setting "CONSOLE_REGION")
+  (:word "--osd-video" *opt-osd-video* "OUT" "the video output the OSD configuration tells the game: component (Y Cb/Cr) or rgb (SCART) (default component)" ("component" "rgb"))
+  (:word "--console-region" *opt-console-region* "REGION" "the console's region, rom0:ROMVER's letter: disc (the boot file's), japan, usa, europe, asia or china (default disc)" ("disc" "japan" "usa" "europe" "asia" "china"))
   (:word "--gs" *opt-gs* "MODE" "where the GS's local memory lives: cpu, gpu (its transfers and picture on the presenter's device; the default where it has shaderInt64), check (gpu, and the device's memory and picture compared with the CPU's at every picture)"
    ("cpu" "gpu" "check") :default "gpu where the device has shaderInt64"))
 

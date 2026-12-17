@@ -10,7 +10,7 @@
     #:host-pad-script-step #:host-control-read #:host-control-arg #:host-control-wait #:host-hand-close
     #:host-fresh-line #:host-state-save #:host-state-load
     ;; the command line (cli.lisp)
-    #:define-options #:arg-is #:setting-is #:say-setting #:arg-length #:arg-number #:arg-none #:arg-bad-number #:say-arg #:option-error
+    #:define-options #:arg-is #:arg-length #:arg-number #:arg-none #:arg-bad-number #:say-arg #:option-error
     ;; pacing to real time (pace.lisp)
     #:pace-reset #:pace-limit #:pace-wait #:pace-real-usec #:*pace-slack*
     ;; the machine interface (machine.lisp): options, hooks, the entry

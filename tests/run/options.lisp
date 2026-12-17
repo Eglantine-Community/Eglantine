@@ -32,7 +32,7 @@
   (:path "--bios" *opt-bios* "FILE" "a path")
   (:shorthand "--hda" *opt-hd* "FILE" "a run of shorthands: the disks" :through "--hdc" :rw *opt-hd-rw*)
   (:shorthand "--cdrom" *opt-cdrom* "FILE" "a shorthand: the disc")
-  (:word "--shape" *opt-shape* "S" "a word, round or square (default round)" ("round" "square") :setting "OPTTEST_SHAPE")
+  (:word "--shape" *opt-shape* "S" "a word, round or square (default round)" ("round" "square"))
   (:video-aspect ("4:3" "16:9") "the shared --video-aspect, this machine's words (default 4:3)")
   (:env "OPTTEST_RECORD" "FILE" "a setting with no option"))
 

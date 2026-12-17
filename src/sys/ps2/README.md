@@ -169,11 +169,3 @@ Modes: `hle` (the first is the default; `-DXSPE_MODE`).
 | `--console-region REGION` | disc | the console's region in `rom0:ROMVER`: `disc` (the boot file's name: SLUS A, SLES E, SLPS J, SCAJ H), `japan`, `usa`, `europe`, `asia` or `china` |
 | `--gs cpu\|gpu\|check` | gpu where the presenter's device has shaderInt64, else cpu (said) | where the GS's local memory lives and who draws: `cpu`, the machine's reference; `gpu`, the device, which draws the primitives (with the GPU's floats: HLE), takes the transfers and makes the picture, pages coming back only where the reference reads them; `check`, both draw and their memory and picture are compared at every picture, each differing word near (a float step apart by what the device last drew on its page: 16-bit colours each channel within 1, 32- and 24-bit ones each byte within 2, depths within 1) or far. An explicit `gpu` or `check` with no such device refuses the run, with why |
 
-Its own settings (environment variables; the Option cell has the option that sets one):
-
-<!-- settings -->
-| Variable | Option | |
-|---|---|---|
-| `KIT_VIDEO_ASPECT` | `--video-aspect` | the OSD's screen type and the window's shape (default 4:3) |
-| `KIT_OSD_VIDEO` | `--osd-video` | the OSD's video output (default component) |
-| `KIT_CONSOLE_REGION` | `--console-region` | `rom0:ROMVER`'s region (default disc) |

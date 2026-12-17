@@ -12,8 +12,9 @@
 # build's machine and mode; a run's first line says its mode, CPU (no
 # recompiler in a binary with no build model, --interp or not), time and
 # scheduler, and --log 0 leaves it out; its second line says the network
-# (--net, KIT_NET: loop by default), and --net lan and host are refused in a
-# build without the host's network.
+# (--net: loop by default), and --net lan and host are refused in a build
+# without the host's network. A word is its option alone: no KIT_ variable of
+# the environment sets one.
 # cmake -DCTIL=... -DCC=... -DRT=<resolute dir> -DVKINC=... -DVKLIB=... -DINPUT="files" -DOUT=dir -P options.cmake
 # a list keeps its empty elements ("paced||time paced" below): CMP0007, which
 # cmake_minimum_required sets
@@ -147,27 +148,17 @@ if(NOT rc EQUAL 0 OR NOT keys STREQUAL want)
     string(APPEND failed "\n  key commands: exit ${rc}, stderr [${err}], keys [${keys}], wanted [${want}]")
 endif()
 
-# a word: given, from its setting, the option over the setting; a setting not among the words is refused, named
+# a word: given, or its default; the environment's KIT_OPTTEST_SHAPE, KIT_VIDEO_ASPECT and KIT_NET set nothing
 execute_process(COMMAND ${OUT}/options --no-gpu --frames 1 --shape square --video-aspect 16:9 --video-out auto image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
 if(NOT rc EQUAL 0 OR NOT out MATCHES "shape 1 aspect 1 video-out 0 hd")
     string(APPEND failed "\n  --shape square --video-aspect 16:9: exit ${rc}, stderr [${err}]:\n${out}")
 endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_OPTTEST_SHAPE=square KIT_VIDEO_ASPECT=16:9 ${OUT}/options --no-gpu --frames 1 image
+execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_OPTTEST_SHAPE=oval KIT_VIDEO_ASPECT=16:9 KIT_NET=host
+    ${OUT}/options --no-gpu --frames 2 image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "shape 1 aspect 1 video-out 0 hd")
-    string(APPEND failed "\n  KIT_OPTTEST_SHAPE=square KIT_VIDEO_ASPECT=16:9: exit ${rc}, stderr [${err}]:\n${out}")
-endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_OPTTEST_SHAPE=square ${OUT}/options --no-gpu --frames 1 --shape round image
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-if(NOT rc EQUAL 0 OR NOT out MATCHES "shape 0 aspect 0 video-out 0 hd")
-    string(APPEND failed "\n  --shape round over KIT_OPTTEST_SHAPE=square: exit ${rc}, stderr [${err}]:\n${out}")
-endif()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_OPTTEST_SHAPE=oval ${OUT}/options --no-gpu --frames 1 image
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-set(want "kit: KIT_OPTTEST_SHAPE (--shape) takes round or square (default round), and was given 'oval'${tail}")
-if(NOT rc EQUAL 2 OR NOT out STREQUAL "" OR NOT err STREQUAL "${want}")
-    string(APPEND failed "\n  KIT_OPTTEST_SHAPE=oval: exit ${rc} (wanted 2), stdout [${out}], stderr [${err}], wanted [${want}]")
+if(NOT rc EQUAL 0 OR NOT out MATCHES "shape 0 aspect 0 video-out 0 hd" OR NOT out MATCHES "\nrun: network loop,")
+    string(APPEND failed "\n  KIT_OPTTEST_SHAPE=oval KIT_VIDEO_ASPECT=16:9 KIT_NET=host, the defaults: exit ${rc}, stderr [${err}]:\n${out}")
 endif()
 
 # a setting's file that does not open is said, with the path, why, and what the run does without it
@@ -189,8 +180,8 @@ foreach(want
         "\noptions of every machine:\n  --headless "
         "\n  --dump-frames DIR +headless: write each frame shown as DIR/frame-NNNNN.ppm [(]default: none written[)] [[]KIT_PRESENT_DUMP[]]\n"
         "\noptions of this machine:\n  --alpha +a flag\n  --cpi N +a number of a range [(]default 2[)]\n"
-        "\n  --shape S +a word, round or square [(]default round[)] [[]KIT_OPTTEST_SHAPE[]]\n"
-        "\n  --video-out MODE +the video modes the console offers the game[^\n]* [[]KIT_VIDEO_OUT[]]\n"
+        "\n  --shape S +a word, round or square [(]default round[)]\n"
+        "\n  --video-out MODE +the video modes the console offers the game[^\n]*[)]\n"
         "\nsettings with no option [(]environment variables; an option's is named in [[] []][)]:\n"
         "\n  KIT_VK_DEVICE N "
         "\n  KIT_OPTTEST_RECORD FILE +a setting with no option\n$")
@@ -228,20 +219,18 @@ foreach(case "paced||time paced" "deterministic|--deterministic|time determinist
     endif()
     message("${name}: ${out}")
 endforeach()
-# a run's second line: the network the console has, loop by default, off by --net or KIT_NET, the option over
-# the setting; KIT_NET=host refused as --net host is
-foreach(case "loop||" "off|--net,off|" "off by its setting||KIT_NET=off" "loop over its setting|--net,loop|KIT_NET=off")
+# a run's second line: the network the console has, loop by default, off by --net
+foreach(case "loop||" "off|--net,off|")
     string(REPLACE "|" ";" parts "${case}")
     list(GET parts 0 name)
     list(GET parts 1 arg)
-    list(GET parts 2 env)
     string(REPLACE "," ";" arg "${arg}")
     if(name MATCHES "^off")
         set(line "\nrun: network off, no socket opens (--net: loop, off)\n")
     else()
         set(line "\nrun: network loop, the console's loopback alone (--net: loop, off)\n")
     endif()
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=KIT_NET ${env} ${OUT}/options --no-gpu --frames 2 ${arg} image
+    execute_process(COMMAND ${OUT}/options --no-gpu --frames 2 ${arg} image
         OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
     string(FIND "${out}" "${line}" at)
     string(FIND "${out}" "\n" first)
@@ -250,12 +239,6 @@ foreach(case "loop||" "off|--net,off|" "off by its setting||KIT_NET=off" "loop o
     endif()
     message("the network, ${name}: ${line}")
 endforeach()
-execute_process(COMMAND ${CMAKE_COMMAND} -E env KIT_NET=host ${OUT}/options --no-gpu --frames 1 image
-    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
-set(want "kit: --net host is the host's network, and this build has none (-DXSPE_NET_HOST=auto puts it in a build): loop or off${tail}")
-if(NOT rc EQUAL 2 OR NOT out STREQUAL "" OR NOT err STREQUAL "${want}")
-    string(APPEND failed "\n  KIT_NET=host: exit ${rc} (wanted 2), stdout [${out}], stderr [${err}], wanted [${want}]")
-endif()
 execute_process(COMMAND ${OUT}/options --no-gpu --frames 2 --log 0 image
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 60)
 if(NOT rc EQUAL 0 OR out MATCHES "run: machine")
@@ -264,4 +247,4 @@ endif()
 if(failed)
     message(FATAL_ERROR "the command line:${failed}")
 endif()
-message("the command line: 30 refusals, the words and their settings, --help and the mode line as wanted")
+message("the command line: 30 refusals, the words with no setting of the environment, --help and the mode line as wanted")

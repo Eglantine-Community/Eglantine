@@ -646,8 +646,9 @@ the unix resolute keeps them as environment variables named
 `<PREFIX>_<NAME>`. A setting that has an option can be set either way (the
 option wins), and `--help` names its variable in `[ ]` at the end of the
 option's line. The others have the variable alone; `--help` lists them
-last. These are the settings of every machine; a machine's own are in its
-page ("Each machine's page").
+last. The machine's own words (`--net`, `--video-aspect`, `--video-out`,
+...) are options alone: no variable sets them. These are the settings of
+every machine; a machine's own are in its page ("Each machine's page").
 
 <!-- settings -->
 | Variable | Option | |
@@ -663,8 +664,6 @@ page ("Each machine's page").
 | `KIT_JOY_CAL` |  | MS-DOS: each axis's ends and centre in microseconds, `lo:mid:hi`, A-X, A-Y, B-X, B-Y apart by commas (default: the centre measured at start, the stick let go, the ends from the pot's model and widened by what is seen) |
 | `KIT_CONTROL_LOG` | `--control-log` | a file the control mode's pad commands are logged to (default: none) |
 | `KIT_LOAD_STATE` | `--load-state` | a save state to start from (default: none) |
-| `KIT_VIDEO_OUT` | `--video-out` | the video modes the console offers the game (default auto) |
-| `KIT_NET` | `--net` | the network the console has (default loop) |
 | `KIT_FS_ROOT` | `--fs-root` | the guest file systems' root (default `./kit-fs`; with `--deterministic`, a fresh, empty one) |
 | `KIT_VK_DEVICE` |  | the Vulkan physical device by index (default: the build's GPU by its identity in a device build, else the first discrete GPU; [The GPU a run opens](#the-gpu-a-run-opens)) |
 | `KIT_VK_OFF` |  | keys turned off as the driver table (`tools/ctil/resolute/vulkan/bans.h`) turns them off, a comma list: an extension (`VK_KHR_push_descriptor`, `VK_KHR_dynamic_rendering_local_read`, `VK_EXT_depth_clip_control`, ...) or a command (`vkCmdPushDescriptorSet`); the planner takes another plan (a test of it; default: none) |
@@ -873,7 +872,7 @@ in the mode's aspect, centred, black around it (`present-video-mode`,
 ## Network
 
 The console's sockets are on the network state (`src/lib/net.lisp`), the same for each machine. `--net MODE`
-(`KIT_NET`) selects its backend for the whole run, and a run's second line says it:
+selects its backend for the whole run, and a run's second line says it:
 
 | Mode | The console has |
 | --- | --- |
@@ -886,7 +885,7 @@ The console's sockets are on the network state (`src/lib/net.lisp`), the same fo
 (docs/vnet.md, "Back ends"). `auto` (the default everywhere) takes the platform's best that builds: on native
 Linux `io_uring_raw` (when the kernel and headers allow it), then `io_uring_lib`, then `sockets`; on non-native/CI
 Linux and other unix systems `sockets`; on Windows `wsapoll`; on MS-DOS, Android and i386 `none`. A build without it refuses `lan` and
-`host`, and says why. With no `--net` and no `KIT_NET`, no host socket opens, and the run calls no host network
+`host`, and says why. With no `--net`, no host socket opens, and the run calls no host network
 function.
 
 On `lan` and `host`, each socket of the console is a host socket (`src/lib/nethost.lisp`, on
@@ -1418,7 +1417,7 @@ KIT_AUDIO_OUT=/tmp/vib.raw build-ps1/kit.ps1.r3000a.hle --no-gpu --deterministic
 
 ### The PS1's CD drive speed
 
-`--cd-read-speed SPEED` (setting `KIT_CD_READ_SPEED`) takes `1`, the
+`--cd-read-speed SPEED` takes `1`, the
 console's drive (the default), `2`, `4`, `8` or `max`. Above 1, a data read
 at double speed delivers its sectors that many times as fast and seeks
 (SeekL, a read's own seek) take that fraction of their time; `max` is as fast

@@ -211,5 +211,3 @@ Its own settings (environment variables; the Option cell has the option that set
 | Variable | Option | |
 |---|---|---|
 | `KIT_PS1_GPU_RECORD` |  | a file every GPU port word is written to, as a Lisp form `(w PORT WORD)`, for a replay |
-| `KIT_CD_READ_SPEED` | `--cd-read-speed` | a double-speed data read's speed: 1, 2, 4, 8 or max (default 1, the console's) |
-| `KIT_VIDEO_ASPECT` | `--video-aspect` | the window's shape for the picture (default 4:3) |
