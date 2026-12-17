@@ -306,7 +306,9 @@ and `src/isel/holes.lisp` use), STOKE's MCMC chains
 uses), and MCA's analytic price of a block (`src/isel/mcacore.lisp`, which
 `src/isel/mca.lisp`'s `mca-dag-cost` uses: the x86-64 cover prices each
 candidate with it), the cover's match batch (`src/isel/matchcore.lisp`, which
-`src/isel/tile.lisp`'s `batch-match` uses), and ctil in Lisp (`tools/btil/README.md`): its heap
+`src/isel/tile.lisp`'s `batch-match` uses), the SPIR-V kernel compiler engine
+(`src/isel/grvkern.lisp`, which drives `grv` + `grvspv` for GPU loop dispatch),
+and ctil in Lisp (`tools/btil/README.md`): its heap
 (`tools/ctil/src/heap.lisp`), its reader into the heap (`read.lisp`) and its
 printer (`print.lisp`) and its evaluator (`eval.lisp`, `evprim.lisp`), the engine `ctilcore`. An engine keeps its state in one store
 (`defstore`, `src/core/host.lisp`): a struct of counters and fixed-size
@@ -351,9 +353,11 @@ that compiles itself: `ctil1` has no engine and lowers them into `ctil2`;
 `ctil2` lowers them again into `ctil`, the one every other step runs. Today
 the lowering itself uses no engine, so both stages give the same C
 (`ctil_stages_egcore` compares them); once it does, the third stage is the
-one built with the engines' own speed. The build lists each engine with its
-C prefix and the files it is lowered from (`ctil_engines`,
-`ctil_engine_prefix_<name>`, `ctil_engine_lisp_<name>`).
+one built with the engines' own speed. `grvkern` is lowered only in stage
+2->3 (after `ctil2` proves `grvspv`'s plans), leaving `ctil1` and `ctil2`
+free of it. The build lists the stage-2/3 engines with each one's C prefix
+and the files it is lowered from (`ctil_engines`, `ctil_engine_prefix_<name>`,
+`ctil_engine_lisp_<name>`).
 
 ## Cross builds
 

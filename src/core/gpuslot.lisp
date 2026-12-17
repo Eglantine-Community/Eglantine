@@ -110,6 +110,86 @@
       (dolist (it items sum)
         (setq sum (+ sum (cdr it))))))
 
+  (defun gpu-staging-multiplier (elem-bits writable)
+    "Staging widening multiplier for grvspv u32 buffers: 4x for writable u8/i8, 2x for writable
+     u16/i16, 1x for 32/64-bit or read-only arrays."
+    (let ((w (and writable (not (eql writable 0)))))
+      (cond ((and w (<= elem-bits 8)) 4)
+            ((and w (<= elem-bits 16)) 2)
+            (t 1))))
+
+  (defun gpu-widened-bytes (bytes elem-bits writable)
+    "Widened staging byte count for BYTES of ELEM-BITS elements (WRITABLE non-nil/non-zero)."
+    (* (max 0 bytes) (gpu-staging-multiplier elem-bits writable)))
+
+  (defun gpu-arrays-xfer-bytes (arrays)
+    "Compute split (values upload-bytes readback-bytes) across ARRAYS, a list of plists
+     (:bytes B :bits ELEM-BITS :writable W [:read-p R]). Writable u8/i8 widen 4x and u16/i16 widen 2x."
+    (let ((up 0) (rb 0))
+      (dolist (arr arrays (values up rb))
+        (let* ((b (max 0 (or (getf arr :bytes) 0)))
+               (bits (or (getf arr :bits) 32))
+               (w (and (getf arr :writable) (not (eql (getf arr :writable) 0))))
+               (wb (gpu-widened-bytes b bits w)))
+          (when (or (not w) (getf arr :read-p t))
+            (setq up (+ up wb)))
+          (when w
+            (setq rb (+ rb wb)))))))
+
+  (defun gpu-probe-bytes-fs (upload-bytes readback-bytes copy-mbps &key uma)
+    "Compute split host-device transfer cost (values xfer-fs upload-fs readback-fs) in femtoseconds
+     from widened UPLOAD-BYTES, READBACK-BYTES, and calibrated COPY-MBPS."
+    (if (or (and uma (or (null copy-mbps) (<= copy-mbps 0)))
+            (null copy-mbps)
+            (<= copy-mbps 0))
+        (values 0 0 0)
+        (let ((up-fs (if (> upload-bytes 0) (floor (* upload-bytes 1000000000) copy-mbps) 0))
+              (rb-fs (if (> readback-bytes 0) (floor (* readback-bytes 1000000000) copy-mbps) 0)))
+          (values (+ up-fs rb-fs) up-fs rb-fs))))
+
+  (defparameter *gpu-loop-refusal-reasons*
+    '((0  . "eligible for GPU dispatch")
+      (1  . "uncalibrated: no GPU/CPU probe prices")
+      (2  . "nested inside an enclosing independent loop")
+      (3  . "non-leaf body (inner loop or non-inline call)")
+      (4  . "calls a Lisp function")
+      (5  . "calls a host function")
+      (6  . "integer wider than 64 bits")
+      (7  . "uses 64-bit float (f64)")
+      (8  . "uses struct/string/aggregate capture")
+      (9  . "writes global scalar state")
+      (10 . "contains unproven runtime trap")
+      (11 . "uses indirect array/pointer access")
+      (12 . "uses 64-bit integer without device Int64 support")
+      (13 . "CPU is cheaper than GPU at loop count/type"))
+    "Refusal reason codes and messages matching plancore's +PLNK-GPU-*+.")
+
+  (defun gpu-loop-refusal-reason (code)
+    "Human-readable refusal reason string for plancore +PLNK-GPU-*+ CODE."
+    (or (cdr (assoc code *gpu-loop-refusal-reasons*))
+        (format nil "unknown GPU refusal code ~D" code)))
+
+  (defun gpu-loop-eligible-p (&key (leaf 1) (nest 0) (call-count 0) (host-count 0) (wide-count 0)
+                                   f64 struct global-write trap indirect int64 (int64-ok t) (calibrated t))
+    "Check Phee & Aogo's GPU loop eligibility rules -> (values eligible-p code reason).
+     Ineligible loops never trigger build errors; they stay on CPU with a recorded refusal code/reason."
+    (flet ((flagp (v) (and v (not (eql v 0)))))
+      (let ((code
+              (cond ((not (flagp calibrated)) 1)
+                    ((and (integerp nest) (/= nest 0)) 2)
+                    ((and (integerp host-count) (> host-count 0)) 5)
+                    ((and (integerp call-count) (> call-count 0)) 4)
+                    ((not (if (integerp leaf) (= leaf 1) leaf)) 3)
+                    ((and (integerp wide-count) (> wide-count 0)) 6)
+                    ((flagp f64) 7)
+                    ((flagp struct) 8)
+                    ((flagp global-write) 9)
+                    ((flagp trap) 10)
+                    ((flagp indirect) 11)
+                    ((and (flagp int64) (not (flagp int64-ok))) 12)
+                    (t 0))))
+        (values (= code 0) code (gpu-loop-refusal-reason code)))))
+
   (defun gpu-slot-price (index work)
     "slot INDEX's price of WORK, a plist (:item ((kind . count) ...) :launch ((kind . count) ...) :groups N
      :bytes B): (launch-fs per-item-fs) as two integers, and a third value: the notes (why a part is priced 0).
@@ -147,17 +227,31 @@
                    (launch (if cal-launch
                                (round (+ (* lu fs) cal-launch))
                                (round (+ (* lu fs) (* (+ (or vk 0) (or rt 0)) 1000000)))))
+                   (arrays (getf work :arrays))
                    (bytes (or (getf work :bytes) 0))
+                   (up-b (if arrays
+                             (multiple-value-bind (u r) (gpu-arrays-xfer-bytes arrays)
+                               (declare (ignore r))
+                               u)
+                             (or (getf work :upload-bytes) bytes)))
+                   (rb-b (if arrays
+                             (multiple-value-bind (u r) (gpu-arrays-xfer-bytes arrays)
+                               (declare (ignore u))
+                               r)
+                             (or (getf work :readback-bytes) 0)))
+                   (total-xfer (+ up-b rb-b))
                    (shared (or (eq (getf slot :host) :sw) (eq (getf slot :memory) :shared)))
                    (mbps (or (let ((v (getf slot :link-mbps))) (and (integerp v) (> v 0) v))
                              (let ((v (getf slot :copy-mbps))) (and (integerp v) (> v 0) v))))
-                   (move (if (and (> bytes 0) (not shared) mbps) (floor (* bytes 1000000000) mbps) 0))
+                   (move (if (and (> total-xfer 0) (not shared) mbps)
+                             (gpu-probe-bytes-fs up-b rb-b mbps)
+                             0))
                    (notes nil))
               (when (and (null cal-launch) (null vk) (null rt) (zerop lu))
                 (push (format nil "slot ~D: ~(~A~) has no measured launch, priced 0"
                               index (if m (costm-name m) model))
                       notes))
-              (when (and (> bytes 0) (not shared) (null mbps))
+              (when (and (> total-xfer 0) (not shared) (null mbps))
                 (push (format nil "slot ~D: no link to the CPU's memory is known, its bytes priced 0" index) notes))
               (values launch (+ (max 1 (round (* per fs))) move) (nreverse notes)))))))))
 

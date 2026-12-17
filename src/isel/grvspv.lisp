@@ -268,9 +268,10 @@
          (type (simple-array u32 (512)) *gs-c64cid*)
          (type (simple-array u32 (4096)) *gs-phi-at*)
          (type u32 *grvspv-why* *grvspv-why-kind* *gs-block* *gs-cn* *gs-c64n* *gs-float* *gs-int64*
-               *gs-ban-srem* *gs-approx* *gs-phi-n* *gs-main* *gs-glsl* *gs-t-void* *gs-t-fn* *gs-t-u32*
-               *gs-t-u64* *gs-t-bool* *gs-t-f32* *gs-t-v2f32* *gs-t-v3u32* *gs-t-pair* *gs-p-sb-u32*
-               *gs-p-uni-u32* *gs-p-in-v3u32* *gs-params* *gs-wgid* *gs-lid* *gs-words-n*))
+               *gs-ban-srem* *gs-spec-wg* *gs-spec-wg-id* *gs-spec-wg-default* *gs-approx* *gs-phi-n* *gs-main*
+               *gs-glsl* *gs-t-void* *gs-t-fn* *gs-t-u32* *gs-t-u64* *gs-t-bool* *gs-t-f32* *gs-t-v2f32*
+               *gs-t-v3u32* *gs-t-pair* *gs-p-sb-u32* *gs-p-uni-u32* *gs-p-in-v3u32* *gs-params* *gs-wgid*
+               *gs-lid* *gs-words-n*))
 (defvar *gs-id* (make-array 65536 :element-type 'u32 :initial-element 0) "a node's value: its SPIR-V id, 0 none")
 (defvar *gs-sb* (make-array 16 :element-type 'u32 :initial-element 0) "binding B's variable, 0 not made")
 (defvar *gs-ckey* (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0)
@@ -288,6 +289,9 @@
 (defparameter *gs-float* 0 "1: the module has a float form")
 (defparameter *gs-int64* 0 "1: the module uses 64-bit integer types or ops (OpCapability Int64)")
 (defparameter *gs-ban-srem* 0 "1: expand signed OpSRem via OpSDiv/OpIMul/OpISub when active slot bans OpSRem (bans.h)")
+(defparameter *gs-spec-wg* 0 "1: emit SpecId specialization-constant BuiltIn WorkgroupSize instead of LocalSize")
+(defparameter *gs-spec-wg-id* 0 "SpecId for BuiltIn WorkgroupSize X component when *GS-SPEC-WG* is 1")
+(defparameter *gs-spec-wg-default* 64 "default WorkgroupSize X specialization constant value when *GS-SPEC-WG* is 1")
 (defparameter *gs-approx* 0 "the nodes written by an approximate form (the unsafe float model)")
 (defparameter *gs-phi-n* 0)
 (defparameter *gs-words-n* 0 "the words of the module written last")
@@ -811,9 +815,10 @@
     (gs-label (isa.spirv::spv-id m))
     nil))
 
-(defun gs-finish ()
-  "main ended, the entry point (its Input built-ins), LocalSize and the float environment: the module in
-   *GS-WORDS* -> its words, 0 when a section was full"
+(defun gs-finish (spec-wg spec-wg-id spec-wg-default)
+  "main ended, the entry point (its Input built-ins), WorkgroupSize/LocalSize and the float environment: the
+   module in *GS-WORDS* -> its words, 0 when a section was full"
+  (declare (type u32 spec-wg spec-wg-id spec-wg-default))
   (let ((m *gs-m*))
     (isa.spirv:spv-op m isa.spirv::OpReturn)
     (isa.spirv:spv-op m isa.spirv::OpFunctionEnd)
@@ -825,7 +830,15 @@
       (unless (= *gs-wgid* 0) (isa.spirv::spv-put m :entry *gs-wgid*))
       (unless (= *gs-lid* 0) (isa.spirv::spv-put m :entry *gs-lid*))
       (isa.spirv:spv-close m :entry at))
-    (isa.spirv:spv-op m isa.spirv::OpExecutionMode *gs-main* 'isa.spirv::LocalSize (ash 1 *grv-group-log2*) 1 1)
+    (if (/= spec-wg 0)
+        (let* ((wg-def (if (= spec-wg-default 0) 64 spec-wg-default))
+               (wg-x (isa.spirv:spv-op m isa.spirv::OpSpecConstant *gs-t-u32* :new wg-def))
+               (one (gs-u32 1))
+               (wg-v (isa.spirv:spv-op m isa.spirv::OpSpecConstantComposite (gs-v3u32) :new wg-x one one)))
+          (declare (type u32 wg-def wg-x one wg-v))
+          (isa.spirv:spv-op m isa.spirv::OpDecorate wg-x 'isa.spirv::SpecId spec-wg-id)
+          (isa.spirv:spv-op m isa.spirv::OpDecorate wg-v 'isa.spirv::BuiltIn 'isa.spirv::WorkgroupSize))
+        (isa.spirv:spv-op m isa.spirv::OpExecutionMode *gs-main* 'isa.spirv::LocalSize (ash 1 *grv-group-log2*) 1 1))
     (when (= *gs-int64* 1)
       (isa.spirv:spv-op m isa.spirv::OpCapability 'isa.spirv::Int64))
     (when (= *gs-float* 1)
@@ -836,8 +849,9 @@
       (isa.spirv:spv-op m isa.spirv::OpExecutionMode *gs-main* 'isa.spirv::SignedZeroInfNanPreserve 32))
     (isa.spirv:spv-finish m *gs-words* #x00010300)))
 
-(defun grvspv-compile ()
+(defun grvspv-compile (&key (spec-wg *gs-spec-wg*) (spec-wg-id *gs-spec-wg-id*) (spec-wg-default *gs-spec-wg-default*))
   "the graph (its roots given) as a GLCompute module in *GS-WORDS* -> its words, or 0 (*GRVSPV-WHY*)"
+  (declare (type u32 spec-wg spec-wg-id spec-wg-default))
   (setq *grvspv-why* 0 *grvspv-why-kind* 0 *gs-words-n* 0)
   (grv-expand-graph *grvspv-expanded* +grvspv-expand-slot+)
   (when (/= *grv-full* 0) (gs-refuse 4 0) (return-from grvspv-compile 0))
@@ -847,7 +861,7 @@
   (gs-begin)
   (gs-region 0)
   (when (/= *grvspv-why* 0) (return-from grvspv-compile 0))
-  (let ((n (gs-finish)))
+  (let ((n (gs-finish spec-wg spec-wg-id spec-wg-default)))
     (declare (type u32 n))
     (when (= n 0) (gs-refuse 4 0))
     (setq *gs-words-n* n)

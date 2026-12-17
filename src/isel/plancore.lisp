@@ -77,6 +77,30 @@
 (defconstant +plnk-split+ 3 "n < threshold: the small plan (PLNG-SMALL), else workers")
 (defconstant +plnk-gpu+ 4 "n >= threshold: calibrated CPU-vs-GPU runtime dispatch (PLNG-GPU-*)")
 
+;; GPU eligibility refusal codes (PLNG-GPU-REFUSE -> lower.c)
+(defconstant +plnk-gpu-ok+ 0 "eligible for GPU dispatch")
+(defconstant +plnk-gpu-uncal+ 1 "uncalibrated: no GPU/CPU probe prices")
+(defconstant +plnk-gpu-nest+ 2 "nested inside an enclosing independent loop")
+(defconstant +plnk-gpu-not-leaf+ 3 "non-leaf body (inner loop or non-inline call)")
+(defconstant +plnk-gpu-call+ 4 "calls a Lisp function")
+(defconstant +plnk-gpu-host+ 5 "calls a host function")
+(defconstant +plnk-gpu-wide+ 6 "integer wider than 64 bits")
+(defconstant +plnk-gpu-f64+ 7 "uses 64-bit float (f64)")
+(defconstant +plnk-gpu-struct+ 8 "uses struct/string/aggregate capture")
+(defconstant +plnk-gpu-global+ 9 "writes global scalar state")
+(defconstant +plnk-gpu-trap+ 10 "contains unproven runtime trap")
+(defconstant +plnk-gpu-indirect+ 11 "uses indirect array/pointer access")
+(defconstant +plnk-gpu-no-int64+ 12 "uses 64-bit integer without device Int64 support")
+(defconstant +plnk-gpu-price+ 13 "CPU is cheaper than GPU at loop count/type")
+
+;; Loop GPU-eligibility flags bitmask (PLNG-GPU-FLAGS)
+(defconstant +plnk-flag-f64+ 1)
+(defconstant +plnk-flag-struct+ 2)
+(defconstant +plnk-flag-global+ 4)
+(defconstant +plnk-flag-trap+ 8)
+(defconstant +plnk-flag-indirect+ 16)
+(defconstant +plnk-flag-int64+ 32)
+
 (defconstant +plnk-trip+ 16
   "the iterations of an inner loop whose count is not a constant: no fact says it (a guess; a later
    step can give the count's range as a fact)")
@@ -157,11 +181,18 @@
   (facts +plnk-facts+)
   (small) (threshold nil (unsigned-byte 32)) (item nil (unsigned-byte 64))
   (gpu-ok)
+  (gpu-int64-ok)
+  (gpu-flags)
+  (gpu-refuse)
   (gpu-launch nil (unsigned-byte 64))
   (gpu-op-fs nil (unsigned-byte 64))
   (gpu-copy-mbps nil (unsigned-byte 64))
   (cpu-op-fs nil (unsigned-byte 64))
   (gpu-bytes)
+  (gpu-up-bytes nil (unsigned-byte 64))
+  (gpu-rb-bytes nil (unsigned-byte 64))
+  (gpu-xfer-set)
+  (gpu-xfer-fs nil (unsigned-byte 64))
   (gpu-eff-launch nil (unsigned-byte 64))
   (gpu-per nil (unsigned-byte 64))
   (cpu-per nil (unsigned-byte 64)))
@@ -212,7 +243,11 @@
     sum))
 
 (defun plnk-item-bytes ()
-  "bytes read and written per iteration from load/store facts plus explicit gpu-bytes"
+  "bytes transferred per iteration (upload + readback with staging widening: 4x for writable
+   u8/i8, 2x for writable u16/i16, 1x for 32/64-bit or read-only)"
+  (when (= (plnkg gpu-xfer-set) 1)
+    (return-from plnk-item-bytes
+      (the (unsigned-byte 64) (+ (plnkg gpu-up-bytes) (plnkg gpu-rb-bytes) (plnkg gpu-bytes)))))
   (let ((sum (the (unsigned-byte 64) (plnkg gpu-bytes))))
     (declare (type (unsigned-byte 64) sum))
     (dotimes (i 4)
@@ -225,24 +260,51 @@
              (sf0 (the (unsigned-byte 20) (plnkg facts (* sk +plnk-depths+))))
              (sf1 (the (unsigned-byte 20) (plnkg facts (+ (* sk +plnk-depths+) 1))))
              (sf2 (the (unsigned-byte 20) (plnkg facts (+ (* sk +plnk-depths+) 2))))
-             (n (+ lf0 sf0 (* +plnk-trip+ (+ lf1 sf1)) (* +plnk-trip+ +plnk-trip+ (+ lf2 sf2)))))
-        (declare (type (unsigned-byte 64) bw n) (type (unsigned-byte 20) lf0 lf1 lf2 sf0 sf1 sf2))
-        (setq sum (the (unsigned-byte 64) (+ sum (* bw n))))))
+             (ln (+ lf0 (* +plnk-trip+ lf1) (* +plnk-trip+ +plnk-trip+ lf2)))
+             (sn (+ sf0 (* +plnk-trip+ sf1) (* +plnk-trip+ +plnk-trip+ sf2)))
+             ;; Writable 8-bit/16-bit elements widen to 32-bit staging words (4x / 2x); read-only stays 1x.
+             (wb (if (and (< i 2) (> sn 0)) 4 bw))
+             (n (+ (* (if (> sn 0) wb bw) ln) (* wb sn))))
+        (declare (type (unsigned-byte 64) bw ln sn wb n) (type (unsigned-byte 20) lf0 lf1 lf2 sf0 sf1 sf2))
+        (setq sum (the (unsigned-byte 64) (+ sum n)))))
     sum))
 
+(defun plnk-class-count (cls)
+  "total operations of fact class CLS across depths 0..2"
+  (declare (type u32 cls))
+  (let ((f0 (the (unsigned-byte 20) (plnkg facts (* cls +plnk-depths+))))
+        (f1 (the (unsigned-byte 20) (plnkg facts (+ (* cls +plnk-depths+) 1))))
+        (f2 (the (unsigned-byte 20) (plnkg facts (+ (* cls +plnk-depths+) 2)))))
+    (declare (type (unsigned-byte 20) f0 f1 f2))
+    (the (unsigned-byte 32) (+ f0 f1 f2))))
+
+(defun plnk-gpu-refuse ()
+  "check GPU eligibility and record +PLNK-GPU-*+ refusal code in (PLNKG GPU-REFUSE) -> code (0 = eligible)"
+  (let* ((flags (plnkg gpu-flags))
+         (why
+           (cond
+             ((or (/= (plnkg gpu-ok) 1) (= (plnkg gpu-op-fs) 0) (= (plnkg cpu-op-fs) 0))
+              +plnk-gpu-uncal+)
+             ((/= (plnkg nest) 0) +plnk-gpu-nest+)
+             ((> (plnk-class-count +plnk-host+) 0) +plnk-gpu-host+)
+             ((> (plnk-class-count +plnk-call+) 0) +plnk-gpu-call+)
+             ((/= (plnkg leaf) 1) +plnk-gpu-not-leaf+)
+             ((> (plnk-class-count +plnk-wide+) 0) +plnk-gpu-wide+)
+             ((/= (logand flags +plnk-flag-f64+) 0) +plnk-gpu-f64+)
+             ((/= (logand flags +plnk-flag-struct+) 0) +plnk-gpu-struct+)
+             ((/= (logand flags +plnk-flag-global+) 0) +plnk-gpu-global+)
+             ((/= (logand flags +plnk-flag-trap+) 0) +plnk-gpu-trap+)
+             ((/= (logand flags +plnk-flag-indirect+) 0) +plnk-gpu-indirect+)
+             ((and (/= (logand flags +plnk-flag-int64+) 0) (= (plnkg gpu-int64-ok) 0))
+              +plnk-gpu-no-int64+)
+             (t +plnk-gpu-ok+))))
+    (declare (type (unsigned-byte 32) flags why))
+    (setf (plnkg gpu-refuse) why)
+    why))
+
 (defun plnk-gpu-eligible-p ()
-  "1 when calibrated GPU prices are available and the loop has no host calls or enclosing independent loop"
-  (let ((h0 (plnkg facts (* +plnk-host+ +plnk-depths+)))
-        (h1 (plnkg facts (+ (* +plnk-host+ +plnk-depths+) 1)))
-        (h2 (plnkg facts (+ (* +plnk-host+ +plnk-depths+) 2))))
-    (declare (type (unsigned-byte 20) h0 h1 h2))
-    (if (and (= (plnkg gpu-ok) 1)
-             (> (plnkg gpu-op-fs) 0)
-             (> (plnkg cpu-op-fs) 0)
-             (= (plnkg nest) 0)
-             (= h0 0) (= h1 0) (= h2 0))
-        1
-        0)))
+  "1 when calibrated GPU prices are available and the loop satisfies all GPU eligibility rules"
+  (if (= (plnk-gpu-refuse) +plnk-gpu-ok+) 1 0))
 
 (defun plnk-cycles-to-fs (mcycles op-fs alu-p)
   "convert MCYCLES (thousandths of a cycle) to femtoseconds via calibrated CPU OP-FS and ALU-P"
@@ -265,7 +327,7 @@
          (start (+ +plnk-start+ (* (ceiling (plnkg ctx) 8) (aref *plnk-price* +plnk-store64+)))))
     (declare (type (unsigned-byte 64) c small share start) (type (unsigned-byte 32) small-plan))
     (setf (plnkg item) c (plnkg small) small-plan (plnkg threshold) 0
-          (plnkg gpu-eff-launch) 0 (plnkg gpu-per) 0 (plnkg cpu-per) 0)
+          (plnkg gpu-eff-launch) 0 (plnkg gpu-per) 0 (plnkg cpu-per) 0 (plnkg gpu-xfer-fs) 0)
     (block decide
       ;; Calibrated GPU-vs-CPU decision from measured launch, compute, and transfer prices (zero fixed thresholds)
       (when (= (plnk-gpu-eligible-p) 1)
@@ -286,7 +348,8 @@
                (g-per (max 1 (+ (* ops (plnkg gpu-op-fs)) item-move))))
           (declare (type (unsigned-byte 64) alu-p cpu-op cpu-small-fs cpu-wrk-launch cpu-wrk-per cpu-best-per
                                             ops mbps ctx-b item-b ctx-move item-move g-launch g-per))
-          (setf (plnkg gpu-eff-launch) g-launch (plnkg gpu-per) g-per (plnkg cpu-per) cpu-best-per)
+          (setf (plnkg gpu-eff-launch) g-launch (plnkg gpu-per) g-per (plnkg cpu-per) cpu-best-per
+                (plnkg gpu-xfer-fs) item-move)
           (when (< g-per cpu-best-per)
             (let* ((th-small (if (> cpu-small-fs g-per)
                                  (+ (floor g-launch (- cpu-small-fs g-per)) 1)
@@ -304,7 +367,8 @@
                       ((or (>= (plnkg cbits) 32)
                            (>= (- (ash 1 (the (unsigned-byte 5) (plnkg cbits))) 1) g-th))
                        (setf (plnkg threshold) (the (unsigned-byte 32) g-th))
-                       (return-from decide +plnk-gpu+))))))))
+                       (return-from decide +plnk-gpu+))))))
+          (setf (plnkg gpu-refuse) +plnk-gpu-price+)))
       (when (= +plnk-measured+ 0)
         ;; the fixed rule (ctil1's): a leaf in lanes, the outermost other on the workers
         (return-from decide
@@ -339,7 +403,10 @@
    copies, WMAX the widest value of the body in bits; its facts all 0"
   (declare (type u32 leaf nest has-const count cbits ctx wmax))
   (setf (plnkg leaf) leaf (plnkg nest) nest (plnkg has-const) has-const (plnkg count) count
-        (plnkg cbits) cbits (plnkg ctx) ctx (plnkg wmax) wmax (plnkg gpu-bytes) 0)
+        (plnkg cbits) cbits (plnkg ctx) ctx (plnkg wmax) wmax
+        (plnkg gpu-bytes) 0 (plnkg gpu-up-bytes) 0 (plnkg gpu-rb-bytes) 0
+        (plnkg gpu-xfer-set) 0 (plnkg gpu-xfer-fs) 0
+        (plnkg gpu-flags) 0 (plnkg gpu-refuse) 0)
   (dotimes (k +plnk-facts+) (setf (plnkg facts k) 0))
   0)
 
@@ -374,22 +441,66 @@
   (declare (type u32 ok) (type u64 gpu-launch-fs gpu-op-fs gpu-copy-mbps cpu-op-fs))
   (if (and (= ok 1) (> gpu-op-fs 0) (> cpu-op-fs 0))
       (setf (plnkg gpu-ok) 1
+            (plnkg gpu-int64-ok) 1
             (plnkg gpu-launch) gpu-launch-fs
             (plnkg gpu-op-fs) gpu-op-fs
             (plnkg gpu-copy-mbps) gpu-copy-mbps
             (plnkg cpu-op-fs) cpu-op-fs)
       (setf (plnkg gpu-ok) 0
+            (plnkg gpu-int64-ok) 0
             (plnkg gpu-launch) 0
             (plnkg gpu-op-fs) 0
             (plnkg gpu-copy-mbps) 0
             (plnkg cpu-op-fs) 0))
   (plnkg gpu-ok))
 
+(plan-entry plng-gpu-caps "gpu_caps" (int64-ok)
+  "set calibrated GPU device capability flags (INT64-OK 1 when shaderInt64 is supported)"
+  (declare (type u32 int64-ok))
+  (setf (plnkg gpu-int64-ok) (if (= int64-ok 0) 0 1))
+  (plnkg gpu-int64-ok))
+
+(plan-entry plng-gpu-flags "gpu_flags" (flags)
+  "set GPU-eligibility bitmask (+PLNK-FLAG-*+) for the current loop"
+  (declare (type u32 flags))
+  (setf (plnkg gpu-flags) flags)
+  flags)
+
+(plan-entry plng-gpu-refuse "gpu_refuse" ()
+  "the last decision's GPU refusal code (+PLNK-GPU-*+, 0 when chosen)"
+  (plnkg gpu-refuse))
+
 (plan-entry plng-gpu-bytes "gpu_bytes" (bytes)
   "additional host-device transfer bytes per iteration for the current loop"
   (declare (type u32 bytes))
   (setf (plnkg gpu-bytes) bytes)
   bytes)
+
+(plan-entry plng-gpu-xfer "gpu_xfer" (up-bytes rb-bytes)
+  "set split upload and readback staging bytes per iteration for the current loop"
+  (declare (type u64 up-bytes rb-bytes))
+  (setf (plnkg gpu-up-bytes) up-bytes
+        (plnkg gpu-rb-bytes) rb-bytes
+        (plnkg gpu-xfer-set) 1)
+  (+ up-bytes rb-bytes))
+
+(plan-entry plng-gpu-arr "gpu_arr" (bytes elem-bits writable)
+  "accumulate one array's widened staging bytes per iteration (4x writable u8/i8, 2x writable u16/i16, 1x else)"
+  (declare (type u64 bytes) (type u32 elem-bits writable))
+  (let* ((mult (cond ((and (/= writable 0) (<= elem-bits 8)) 4)
+                     ((and (/= writable 0) (<= elem-bits 16)) 2)
+                     (t 1)))
+         (wb (* bytes mult)))
+    (declare (type u64 mult wb))
+    (setf (plnkg gpu-up-bytes) (+ (plnkg gpu-up-bytes) wb)
+          (plnkg gpu-xfer-set) 1)
+    (when (/= writable 0)
+      (setf (plnkg gpu-rb-bytes) (+ (plnkg gpu-rb-bytes) wb)))
+    (+ (plnkg gpu-up-bytes) (plnkg gpu-rb-bytes))))
+
+(plan-entry plng-gpu-xfer-fs "gpu_xfer_fs" ()
+  "the last decision's per-item host-device transfer cost in femtoseconds"
+  (plnkg gpu-xfer-fs))
 
 (plan-entry plng-gpu-launch "gpu_launch" ()
   "the last decision's calibrated GPU launch + context transfer cost, in femtoseconds"
