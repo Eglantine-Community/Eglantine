@@ -1448,25 +1448,6 @@
   (mx-gmmu-write32 (+ gva 4) (ldb (byte 32 32) v))
   nil)
 
-(defun mx-sph-read (gva out)
-  "Read the 20-word program header at GPU address GVA into OUT."
-  (declare (type (unsigned-byte 64) gva) (type (simple-array (unsigned-byte 32) (20)) out))
-  (dotimes (i 20) (setf (aref out i) (mx-gpu-read32 (+ gva (* 4 i)))))
-  out)
-
-(defun mx-code-hash (h gva words)
-  "Mix WORDS 32-bit words at GPU address GVA into FNV-1a accumulator H."
-  (declare (type (unsigned-byte 64) h gva) (type (unsigned-byte 32) words))
-  (dotimes (i words h)
-    (setq h (gfx-mix h (mx-gpu-read32 (+ gva (* 4 i)))))))
-
-(defun mx-pool-ok-p (pool idx)
-  "Non-nil when entry IDX in TIC/TSC pool at POOL lies inside Maxwell 40-bit GMMU VA space."
-  (declare (type (unsigned-byte 64) pool) (type (unsigned-byte 32) idx))
-  (let ((i64 idx))
-    (declare (type (unsigned-byte 64) i64))
-    (and (/= pool 0) (< pool #x10000000000) (<= (+ pool (* i64 32) 32) #x10000000000))))
-
 (defun mx-cbuf-ok-p (addr size w)
   "Non-nil when 32-bit word W fits inside [ADDR, ADDR + SIZE) and 40-bit GMMU VA space."
   (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) size w))

@@ -1435,7 +1435,7 @@
                                `(dotimes (i ,(gff-index f))
                                   (setf (aref (,acc dst) i) (aref (,acc src) i)))
                                `(setf (,acc dst) (,acc src)))))
-       0))
+       0)))
 
 (defun gfx-alpha-test-code (gfx)
   "0 when alpha test is off or ALWAYS, else 1..7 for compare-op 0..6 (NEVER..GREATER-OR-EQUAL)."
@@ -1560,7 +1560,7 @@
                   (if tiled-p 512 256)
                   (* 4 (logand (+ (floor (+ slice-lin-bytes 3) 4) 3) (lognot 3)))
                   slice-dec-bytes)
-               window)))))
+               window))))
 
 ;;; ---- the state planner: register values from wanted fields, by inverting a description -------
 ;;;
