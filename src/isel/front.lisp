@@ -498,7 +498,7 @@
     (values :fail nil))
 
   (defun guest-effects (isa insn assume &key host (memory-model nil mp) slots files extra-readers drop-flags fpr-compat
-                                          (carried 0) canon)
+                                          (carried 0) canon (static-pc nil static-pc-p))
     "-> ((target . expr) ...) and static guards for INSN of ISA under ASSUME,
      or (values :fail nil). Targets: (:gpr f), (:rf F idx) (or (:fpr idx)),
      (:slot s width), (:store), (:call-arg fn k width), (:call fn). Scratch
@@ -514,7 +514,8 @@
            (ctrl (find-control isa nil))
            (pc-place (and ctrl (getf ctrl :pc)))
            (npc-place (and ctrl (getf ctrl :npc)))
-           (*sx-control* (or *sx-control* (and (consp pc-place) (cons pc-place nil))))
+           (*sx-control* (or *sx-control*
+                             (and (if static-pc-p static-pc t) (consp pc-place) (cons pc-place nil))))
            (def-npc (let ((d (guest-default-npc isa)))
                       (if *sx-control* (guest-static-pc isa d) d)))
            (mmodel (if mp memory-model (lambda (e) (if host (host-memory-model e host isa) e))))

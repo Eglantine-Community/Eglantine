@@ -70,16 +70,17 @@
       (add-t2 (find-insn 'isa.a32::t16 'isa.a32::add-r-t2))
       (addsp  (find-insn 'isa.a32::t16 'isa.a32::add-sp-r-t1))
       (cmp-t2 (find-insn 'isa.a32::t16 'isa.a32::cmp-r-t2)))
-  (a32pc-assert "mov-r-t1 split reg rd/d"
-                (equal (guest-split-registers mov-t1) '((isa.a32::rd isa.a32::d 3))))
-  (a32pc-assert "add-r-t2 split reg rdn/dn"
-                (equal (guest-split-registers add-t2) '((isa.a32::rdn isa.a32::dn 3))))
-  (a32pc-assert "add-sp-r-t1 split reg rdm/dm"
-                (equal (guest-split-registers addsp) '((isa.a32::rdm isa.a32::dm 3))))
-  (a32pc-assert "cmp-r-t2 split reg rn/n"
-                (equal (guest-split-registers cmp-t2) '((isa.a32::rn isa.a32::n 3))))
-  (a32pc-assert "mov-r-t1 register-fields omits width-1 d"
-                (not (member 'isa.a32::d (guest-register-fields mov-t1))))
+  (a32pc-assert "mov-r-t1 split reg d:3:rd"
+                (equal (guest-split-registers mov-t1) '(((isa.a32::d 3 isa.a32::rd) 15))))
+  (a32pc-assert "add-r-t2 split reg dn:3:rdn"
+                (equal (guest-split-registers add-t2) '(((isa.a32::dn 3 isa.a32::rdn) 15))))
+  (a32pc-assert "add-sp-r-t1 split reg dm:3:rdm"
+                (equal (guest-split-registers addsp) '(((isa.a32::dm 3 isa.a32::rdm) 15))))
+  (a32pc-assert "cmp-r-t2 split reg n:3:rn"
+                (equal (guest-split-registers cmp-t2) '(((isa.a32::n 3 isa.a32::rn) 15))))
+  (a32pc-assert "mov-r-t1 register-fields includes d and rd"
+                (and (member 'isa.a32::d (guest-register-fields mov-t1))
+                     (member 'isa.a32::rd (guest-register-fields mov-t1))))
   (a32pc-assert "mov-r-t1 assumptions init d=0"
                 (eql (cdr (assoc 'isa.a32::d (guest-assumptions mov-t1))) 0)))
 
