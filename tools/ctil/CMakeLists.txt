@@ -235,6 +235,7 @@ set(grvkern_lisp_base
     ${PROJECT_SOURCE_DIR}/src/core/exc.lisp
     ${PROJECT_SOURCE_DIR}/src/core/flow.lisp
     ${PROJECT_SOURCE_DIR}/src/core/call.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/analysis.lisp
     ${PROJECT_SOURCE_DIR}/src/core/rtti.lisp
     ${PROJECT_SOURCE_DIR}/src/core/hook.lisp
     ${PROJECT_SOURCE_DIR}/src/core/sigmatch.lisp

@@ -39,7 +39,7 @@
             guest-variant-assumptions guest-combined-assumptions guest-writes guest-guards field-position
             guest-pc-width guest-static-pc guest-static-field-widths
             merge-field-writes
-            guest-uwidth-leaf file-value-width *guest-value-widths* guest-scratch-registers static-uwidth-leaf static-unchanged lane-write lane-map
+            guest-uwidth-leaf *guest-value-widths* guest-scratch-registers static-uwidth-leaf static-unchanged lane-write lane-map
             join-views join-view-fold join-view-unfold join-view-write
             +loaded-reg+ +loaded-high-reg+))
 
@@ -488,15 +488,6 @@
      x86-64 keep a 32-bit GPR so): GUEST-UWIDTH-LEAF then gives a GPR its file's width (FILE-VALUE-WIDTH). Nil: its
      slot's storage, the view of a pair that holds another image of it (mipsmips.lisp: the R3000A's GPRs as 64-bit
      sign-extended values)")
-
-  (defun file-value-width (isa f)
-    "the bits a register of file F of ISA holds as every write gives it (DEFREGS: set-reg's value is already of
-     the file's width): its width, a model's form ((model-value :xlen), MIPS's 32 or 64) resolved for ISA's
-     model; its slot's storage when the width is no number"
-    (let* ((wf (core::rf-width f))
-           (m (and (consp wf) (eq (car wf) 'core::model-value) (core::isa-model isa nil)))
-           (w (if m (getf (core::find-model m) (second wf)) wf)))
-      (if (integerp w) w (core::rf-storage f))))
 
   (defun guest-uwidth-leaf (insn)
     "a function giving the width of a leaf of INSN's expressions: a GPR its

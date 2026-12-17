@@ -74,36 +74,45 @@
   (defvar *guest-gpr-held-widths* (make-hash-table :test 'eq) "an ISA -> GUEST-GPR-HELD-WIDTH's result")
 
   (defun guest-gpr-held-width (isa)
-    "for a guest of *FLAG-REGISTERS* (its registers held in a host's registers), the bits its GPRs hold: their
-     DEFREGS :width W when every instruction writes a GPR a value of at most W bits, read from GPRs of W bits
-     (an invariant the writes keep: the 6502's A, X and Y hold 8 bits in a place of 16, the 65C816's), so a
-     plan is proved for registers of W bits (PROVE-WRITE) and sees them so (GUEST-UWIDTH-LEAF-FOR); nil
-     for another ISA, or when a write may be wider"
-    (when (guest-flags-file isa)
-      (multiple-value-bind (hit there) (gethash isa *guest-gpr-held-widths*)
-        (if there
-            hit
-            (setf (gethash isa *guest-gpr-held-widths*)
-                  (let* ((gpr (find :gpr (core::find-regs isa nil) :key #'core::rf-role))
-                         (w (and gpr (let ((core::*isa-context* isa)) (core::static-value (core::rf-width gpr) nil))))
-                         (sl (guest-slots isa)))
-                    (and (integerp w)
-                         (let ((*uwidth-leaf* (lambda (x)
-                                                (cond ((and (consp x) (eq (car x) :reg)) w)
-                                                      ((and (consp x) (eq (car x) :flag) (guest-flag-field isa x)) 1)
-                                                      ((and (consp x) (eq (car x) :rf) (null (cddr x)))
-                                                       (cdr (assoc (guest-slot-sym (second x)) sl)))
-                                                      ((symbolp x) (cdr (assoc x *field-widths*)))
-                                                      (t nil))))
-                               (*uwidth-memo* nil))
-                           (block scan
-                           (dolist (i (isa-insn-list isa) w)
-                             (let ((*field-widths* (guest-field-widths isa i)))
-                               (dolist (x (guest-writes i (guest-assumptions i)))
-                                 (when (and (consp (car x)) (eq (car (car x)) :reg))
-                                   (let ((u (and (not (eq (cdr x) :unknown)) (uwidth (simp (cdr x))))))
-                                     (unless (and u (<= u w))
-                                       (return-from scan nil))))))))))))))))
+    "for a guest of *FLAG-REGISTERS* (its registers held in a host's registers), or one with registers
+     narrower than their place in the state (NARROW-REGISTERS: the R3000A's GPRs, HI and LO, 32 bits in
+     places of 64), the bits its GPRs hold: their :width W when every instruction writes each such register a
+     value of at most its width, read from such registers of their widths (WRITES-KEEP-WIDTHS-P: the 6502's
+     A, X and Y hold 8 bits in a place of 16), so a plan is proved for registers of W bits (PROVE-WRITE) and
+     sees them so (GUEST-UWIDTH-LEAF-FOR); nil for another ISA, or when a write may be wider"
+    (let ((narrow (narrow-registers isa)))
+      (when (or (guest-flags-file isa) narrow)
+        (multiple-value-bind (hit there) (gethash isa *guest-gpr-held-widths*)
+          (if there
+              hit
+              (setf (gethash isa *guest-gpr-held-widths*)
+                    (let* ((gpr (find :gpr (core::find-regs isa nil) :key #'core::rf-role))
+                           (w (and gpr (file-value-width isa gpr)))
+                           (sl (guest-slots isa))
+                           (single (lambda (name)
+                                     (cdr (find-if (lambda (n) (and (not (eq (car n) gpr))
+                                                                    (core::same-name-p (core::rf-name (car n)) name)))
+                                                   narrow)))))
+                      (and (integerp w)
+                           (let ((*uwidth-leaf* (lambda (x)
+                                                  (cond ((and (consp x) (eq (car x) :reg)) w)
+                                                        ((and (consp x) (eq (car x) :flag) (guest-flag-field isa x)) 1)
+                                                        ((and (consp x) (eq (car x) :rf) (null (cddr x)))
+                                                         (or (funcall single (second x))
+                                                             (cdr (assoc (guest-slot-sym (second x)) sl))))
+                                                        ((symbolp x) (cdr (assoc x *field-widths*)))
+                                                        (t nil))))
+                                 (*uwidth-memo* nil))
+                             (and (writes-keep-widths-p
+                                   (isa-insn-list isa)
+                                   (lambda (i fn) (let ((*field-widths* (guest-field-widths isa i)))
+                                                    (funcall fn (guest-writes i (guest-assumptions i)))))
+                                   (lambda (p) (cond ((and (consp p) (eq (car p) :reg)) w)
+                                                     ((and (consp p) (eq (car p) :place) (consp (second p))
+                                                           (eq (car (second p)) :rf) (null (cddr (second p))))
+                                                      (funcall single (second (second p))))))
+                                   (lambda (v) (uwidth (simp v))))
+                                  w))))))))))
 
   (defun guest-flag-field (isa place)
     "the flag (GUEST-FLAG-FIELDS's entry) that PLACE, (:flag F f), of ISA's :flags register names, or nil"
