@@ -6416,8 +6416,10 @@ static int indep_leaf(L form, L fenv, int depth)
 	return 1;
 }
 
-/* every symbol in FORM, once, into *SYMS */
-static void indep_syms(L form, L *syms, int depth)
+/* every symbol in FORM and in the expansions of the macros it calls, once, into *SYMS: a macro's
+ * expansion may name a variable of the function around the loop that FORM does not (a WITH-... macro
+ * binds it, the body's accessor macros read it), and the workers' context must carry it too */
+static void indep_syms(L form, L fenv, L *syms, int depth)
 {
 	if (depth > 4000)
 		return;
@@ -6426,8 +6428,19 @@ static void indep_syms(L form, L *syms, int depth)
 			*syms = cons(form, *syms);
 		return;
 	}
+	if (!CONSP(form) || CAR(form) == S_QUOTE)
+		return;
+	if (SYMBOLP(CAR(form)) && sym_is(CAR(form), NV(MACROLET))) {
+		fenv = fenv_add_macrolet(car(CDR(form)), fenv);
+	} else if (SYMBOLP(CAR(form)) && (SYM_FLAGS(CAR(form)) & SF_MACRO)) {
+		L m = mexpand1(form, fenv);
+		if (m != form) {
+			indep_syms(m, fenv, syms, depth + 1);
+			return;
+		}
+	}
 	for (; CONSP(form); form = CDR(form))
-		indep_syms(CAR(form), syms, depth + 1);
+		indep_syms(CAR(form), fenv, syms, depth + 1);
 }
 
 /* the first outer variable that FORM assigns (SETQ, SETF, INCF, DECF, PUSH, POP of a symbol in CAPT), or NIL */
@@ -8022,6 +8035,10 @@ static void indep_gpu_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, cons
 	emit(c, "}");
 }
 
+static lt *type_of_value(L v, L form);
+
+#include "recog.inc"
+
 static cv lw_independent(fctx *c, L form, int want)
 {
 	L spec = car(CDR(form)), lvar = car(spec), count = car(CDR(spec)), result = car(cdr(CDR(spec)));
@@ -8049,7 +8066,7 @@ static cv lw_independent(fctx *c, L form, int want)
 		 * carried value in lanes) */
 		L syms = NIL, bad;
 		var *v;
-		indep_syms(body, &syms, 0);
+		indep_syms(body, c->fenv, &syms, 0);
 		for (v = c->vars; v; v = v->next) {
 			var *w;
 			int shadowed = 0;
@@ -9507,8 +9524,16 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 		/* DOTIMES loop rewrites: unswitch, byte gather/scatter, bulk byte copy, fission, 64-bit compare widen, paged */
 		if (NV_EQ(nv, NV(DOTIMES)) && SYM_HOME(op) == pkg_cl) {
 			L r;
-			if (indep_decl(CDR(CDR(form))))
+			if (indep_decl(CDR(CDR(form)))) {
+				if (ctil_opt.indep_debug && memo_get(form, RG_MEMO + 1) == ABSENT) {
+					/* a declared loop: what the recognition finds, a missed proof or a wrong mark */
+					rgres res;
+					memo_put(form, RG_MEMO + 1, T);
+					(void)rg_recognise(c, form, &res);
+					rg_say(form, 1, &res);
+				}
 				return lw_independent(c, form, want);
+			}
 			r = loop_unswitch_rewrite(c, form);
 			if (r == ABSENT)
 				r = be_gather_rewrite(c, form);
@@ -9522,6 +9547,8 @@ static cv lw_prim(fctx *c, L form, int want, int *handled)
 				r = loop_widen_rewrite(c, form);
 			if (r == ABSENT)
 				r = paged_scope_rewrite(c, form);
+			if (r == ABSENT && ctil_opt.recognise)
+				r = rg_rewrite(c, form, plan_entry("PLNG-BEGIN") != NULL);
 			if (r != ABSENT)
 				return lw_tail(c, r, want);
 			if (pf_cur) {

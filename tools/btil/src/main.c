@@ -30,6 +30,7 @@
  *   --gc-stats         each collection on stderr;  --gc-stress N  a collection every N allocations
  *   --independent P    the plans an independent loop may have: serial, workers, lanes, gpu or all (default)
  *   --indep-debug      each independent loop's checks;  --plan-debug  each one's facts and plan
+ *   --recognise        a DOTIMES proved independent from its accesses is planned as one (recog.inc)
  *   --gpu-plan         calibrate CPU/GPU probes for plancore +PLNK-GPU+ dispatch (default off: CPU)
  *   --profile FILE     the Lisp functions' CPU time, sampled in ctil and its workers, to FILE (prof.c)
  *   --profile-us N     the interval of its samples that ctil asks, microseconds (1000)
@@ -61,7 +62,7 @@ static void usage(void)
 	      "       @FILE reads whitespace-separated arguments from FILE (quotes kept)\n"
 	      "  options of every mode: --workers N, --set NAME=VALUE, --time, --gc-stats, --gc-stress N,\n"
 	      "                         --independent serial|workers|lanes|gpu|all, --indep-debug, --plan-debug,\n"
-	      "                         --gpu-plan, --profile FILE [--profile-us N]\n",
+	      "                         --recognise, --gpu-plan, --profile FILE [--profile-us N]\n",
 	      stderr);
 	exit(2);
 }
@@ -384,6 +385,8 @@ static void take_options(int *argc, char **argv)
 			ctil_opt.gc_stats = 1;
 		else if (!strcmp(a, "--indep-debug"))
 			ctil_opt.indep_debug = 1;
+		else if (!strcmp(a, "--recognise"))
+			ctil_opt.recognise = 1;
 		else if (!strcmp(a, "--plan-debug"))
 			ctil_opt.plan_debug = 1;
 		else if (!strcmp(a, "--gpu-plan"))

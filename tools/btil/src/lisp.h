@@ -649,6 +649,7 @@ struct ctil_opts {
 	long gc_stress;          /* --gc-stress N: a collection every N allocations (0: none forced) */
 	const char *independent; /* --independent serial|workers|lanes|gpu|all: the plans an independent loop may have */
 	int indep_debug;         /* --indep-debug: each independent loop's checks on stderr (lower.c) */
+	int recognise;           /* --recognise: a DOTIMES proved independent from its accesses is one (recog.inc) */
 	int plan_debug;          /* --plan-debug: each independent loop's facts and plan on stderr (lower.c) */
 	int gpu_plan;            /* --gpu-plan: calibrate CPU/GPU probes for plancore +PLNK-GPU+ (lower.c) */
 	const char *profile;     /* --profile FILE: the evaluator's functions sampled, to FILE (prof.c) */

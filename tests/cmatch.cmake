@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ctil --emit of INPUT, then the C must have a line that matches each regex of MATCH, and none
-# that matches a regex of NOMATCH (a fact of the C that its output does not show).
+# that matches a regex of NOMATCH (a fact of the C that its output does not show); what ctil said on
+# stderr must have a line that matches each regex of ERRMATCH (what --indep-debug or --plan-debug said).
 # cmake -DCTIL=... -DOUT=<dir> -DNAME=... -DINPUT="a.lisp;b.lisp" -DMATCH="re;..." [-DNOMATCH="re;..."]
-#       -P cmatch.cmake
+#       [-DERRMATCH="re;..."] -P cmatch.cmake
 cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
 if(CTIL_OPTS)
@@ -25,6 +26,19 @@ foreach(re ${MATCH})
     endforeach()
     if(NOT found)
         message(FATAL_ERROR "no line of ${OUT}/${NAME}.c matches: ${re}")
+    endif()
+endforeach()
+string(REPLACE "\n" ";" errlines "${err}")
+foreach(re ${ERRMATCH})
+    set(found OFF)
+    foreach(l IN LISTS errlines)
+        if(l MATCHES "${re}")
+            set(found ON)
+            break()
+        endif()
+    endforeach()
+    if(NOT found)
+        message(FATAL_ERROR "no line ctil said on stderr matches: ${re}")
     endif()
 endforeach()
 foreach(re ${NOMATCH})
