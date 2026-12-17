@@ -891,15 +891,23 @@
 
 ;;; ---- SPIR-V's integer operations matched on a scalar host, each plan proved (opmatch.lisp's OP-MATCH-ON)
 ;;;
-;;; spvi915.lisp uses it; spvcuda.lisp and spvdxil.lisp have copies of their own still (a gap,
+;;; spvi915.lisp uses it, and grvop.lisp SPV-OP-LAMBDA; spvcuda.lisp has a copy of its own still (a gap,
 ;;; src/isa/i915/README.md).
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(spv-match-int-on))
+  (export '(spv-match-int-on spv-op-lambda))
+
+  (defun spv-op-lambda (op rkind okinds)
+    "the SPIR-V operation OP at RKIND, OKINDS as a lambda in core's vocabulary: a float one's in the IEEE
+     environment grv's back ends declare (SPV-FLOAT-BODY), as a guest's (grvop.lisp)"
+    (let ((ops (mapcar (lambda (k) (spv-lane-type k 1)) okinds)))
+      (if (or (eq rkind :f32) (member :f32 okinds))
+          (multiple-value-bind (params body)
+              (spv-float-body op (spv-lane-type rkind 1) ops '(:denorm :preserve :nan :preserve) 1)
+            (and params `(lambda ,params ,body)))
+          (isa.spirv:spv-sem-lambda op (spv-lane-type rkind 1) :ops ops))))
 
   (defun spv-match-int-on (op rkind okinds host)
     "SPIR-V integer or bool operation OP on HOST (a scalar host table: :tiles, :cost) -> (values cost plan
      :proved), or (values nil nil :unmatched)"
-    (op-match-on (isa.spirv:spv-sem-lambda op (spv-lane-type rkind 1)
-                                           :ops (mapcar (lambda (k) (spv-lane-type k 1)) okinds))
-                 rkind okinds host)))
+    (op-match-on (spv-op-lambda op rkind okinds) rkind okinds host)))

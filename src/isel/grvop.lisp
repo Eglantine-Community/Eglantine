@@ -10,9 +10,9 @@
 ;;;;     is its bits), each priced 1;
 ;;;;   - an operation is matched by OP-MATCH-ON (opmatch.lisp): the cover, else the cheapest single kind, its plan
 ;;;;     proved equal by SAT under the operation's definedness. The cover also reads the identities of
-;;;;     *GRV-OP-REWRITES*, core's forms that no kind spells (a find-first-set, a field inserted, an unordered
-;;;;     compare). An identity is only a way for the cover to look: what it finds is proved, so a wrong identity
-;;;;     costs a match, never a wrong plan;
+;;;;     *GRV-OP-REWRITES*, core's forms that no kind spells (a find-first-set, a bit field of a variable count,
+;;;;     a negation, an unordered compare), and an operation's CONDs as IFs. An identity is only a way for the
+;;;;     cover to look: what it finds is proved, so a wrong identity costs a match, never a wrong plan;
 ;;;;   - GRV-OPS: a list of operations ((dst op rkind okinds (arg ...)) ...) as the form that builds its graph,
 ;;;;     a compute graph of one invocation: an argument is a constant (an integer), an earlier DST, or a word of
 ;;;;     binding B (another symbol: word 0, 1 ... in the order they first appear); each operation its plan's
@@ -67,6 +67,15 @@
   ;; N low ones, spelled as the cover keeps it (a subtraction's wrap is dropped by the simplifier where it is
   ;; positive, and no kind reads the bare subtraction)
   (defun grv-op-mask (n) `(wrap 32 (lognot (wrap 32 (ash #xFFFFFFFF ,n)))))
+  ;; the N bits of A at O (O + N <= 32), and a field's top bit; a sign extension is the top bit's exclusive or less
+  ;; it (the simplifier drops a wrap inside SEXT, and no kind reads the bare shift)
+  (defun grv-op-field (a o n)
+    `(if (= (b2i (= ,n 32)) 1) ,a (logand (ash ,a (- (logand ,o 31))) ,(grv-op-mask `(logand ,n 31)))))
+  (defun grv-op-top (n) `(wrap 32 (ash 1 (logand (wrap 32 (- ,n 1)) 31))))
+  (defun grv-op-insert (i n o b)
+    "B with the N low bits of I at O (N and O below 32), the mask cut at bit 31"
+    (let ((m `(wrap 32 (ash ,(grv-op-mask n) ,o))))
+      `(logior (logand ,b (wrap 32 (lognot ,m))) (logand (wrap 32 (ash ,i ,o)) ,m))))
 
   (defparameter *grv-op-rewrites*
     `((grv-op-ones () (ones 32) #xFFFFFFFF)
@@ -74,18 +83,40 @@
       (grv-op-clz (a) (clz 32 a) (- 32 (integer-length a)))
       (grv-op-ctz (a) (ctz 32 a) (logcount (logand (wrap 32 (lognot a)) (wrap 32 (- a 1)))))
       (grv-op-sign (a) (b2i (logbitp 31 a)) (b2i (< (sext 32 a) 0)))
+      (grv-op-neg (a) (wrap 32 (- (sext 32 a))) (wrap 32 (- 0 a)))
+      (grv-op-abs (a) (wrap 32 (abs (sext 32 a))) (if (= (b2i (< (sext 32 a) 0)) 1) (wrap 32 (- 0 a)) a))
+      ;; the highest bit set (31 - clz: below 32 where it is asked)
+      (grv-op-msb (a) (- 31 (clz 32 a)) (wrap 32 (- 31 (- 32 (integer-length a)))))
       ;; a bool's equality: neither of their exclusive or
       (grv-op-beq (a b) (b2i (= a b)) (logxor (logxor a b) 1))
       ;; a field inserted, its count clamped to the bits above O (Direct3D's bfi): the unclamped mask cut at bit
       ;; 31 is the same (no grv kind: a node has 3 operands, an insert 4)
-      (grv-op-bfi (i n o b) (dpb i (byte (if (= (b2i (> (+ n o) 32)) 1) (- 32 o) n) o) b)
-                  (logior (logand b (wrap 32 (lognot (wrap 32 (ash ,(grv-op-mask 'n) o)))))
-                          (logand (wrap 32 (ash i o)) (wrap 32 (ash ,(grv-op-mask 'n) o)))))
+      (grv-op-bfi (i n o b) (dpb i (byte (if (= (b2i (> (+ n o) 32)) 1) (- 32 o) n) o) b) ,(grv-op-insert 'i 'n 'o 'b))
+      ;; a field of N bits at O where O + N <= 32 (SPIR-V's OpBitField*), its counts read mod 32: all 32 bits
+      ;; where N is 32; inserted, extracted, or sign-extended
+      (grv-op-dpb (i n o b) (dpb i (byte n o) b)
+                  (if (= (b2i (= n 32)) 1) i ,(grv-op-insert 'i '(logand n 31) '(logand o 31) 'b)))
+      (grv-op-bits (a o n) (bit-field a o n) ,(grv-op-field 'a 'o 'n))
+      (grv-op-sbits (a o n) (if (= (b2i (and (> n 0) (logbitp (1- n) (bit-field a o n)))) 1)
+                                (wrap 32 (- (bit-field a o n) (ash 1 n)))
+                                (bit-field a o n))
+                    (if (= (b2i (= n 0)) 1) 0
+                        (wrap 32 (- (logxor ,(grv-op-field 'a 'o 'n) ,(grv-op-top 'n)) ,(grv-op-top 'n)))))
       ;; a float's NaN: unequal to itself
       (grv-op-nan (a) (b2i (fnan-p :f32 a)) (logxor (feq :f32 a a) 1))
       (grv-op-unord (a b) (funord :f32 a b) (logior (logxor (feq :f32 a a) 1) (logxor (feq :f32 b b) 1)))
       (grv-op-not (a) (- 1 a) (logxor a 1)))
     "identities of core's vocabulary the cover reads (DEFREWRITE's form); every plan is proved, not these")
+
+  (defun grv-op-ifs (x)
+    "X with its CONDs as nested IFs (the cover reads IF)"
+    (cond ((atom x) x)
+          ((eq (car x) 'cond)
+           (let ((c (second x)))
+             (cond ((null c) nil)
+                   ((eq (first c) t) (grv-op-ifs (second c)))
+                   (t `(if ,(grv-op-ifs (first c)) ,(grv-op-ifs (second c)) ,(grv-op-ifs (cons 'cond (cddr x))))))))
+          (t (mapcar #'grv-op-ifs x))))
 
   (defvar *grv-op-plans* nil "(((lambda rkind okinds) . plan) ...): the plans found")
 
@@ -98,7 +129,8 @@
           (let* ((oks (mapcar #'grv-op-kind okinds))
                  (*grv-op-leaves* (mapcar #'cons (second (canon (let-inline lam))) oks))
                  (*rewrites* (append *rewrites* *grv-op-rewrites*))
-                 (plan (multiple-value-bind (c p status) (op-match-on lam (grv-op-kind rkind) oks (grv-op-host))
+                 (plan (multiple-value-bind (c p status)
+                           (op-match-on (grv-op-ifs lam) (grv-op-kind rkind) oks (grv-op-host))
                          (declare (ignore c))
                          (and (eq status :proved) p))))
             (push (cons key plan) *grv-op-plans*)

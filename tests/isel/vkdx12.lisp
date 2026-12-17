@@ -118,14 +118,11 @@
   (dolist (e (reverse (butlast isa.dx12:*dx12-trace*)))
     (format t "dx12: ~A~%" (car e))))
 
-;; 4. Derived SPIR-V -> DXIL shader container check
-(multiple-value-bind (bytes len)
-    (isel:spv->dxil-translate
-     '((r1 "OpIAdd" :u32 (:u32 :u32) (a b))
-       (r2 "OpBitwiseXor" :u32 (:u32 :u32) (r1 #x0F0F0F0F))))
-  (let ((magic (logior (aref bytes 0)
-                       (ash (aref bytes 1) 8)
-                       (ash (aref bytes 2) 16)
-                       (ash (aref bytes 3) 24))))
-    (format t "spv->dxil: ok=~D magic=#x~8,'0X nonzero=~D~%"
-            (if (and (> len 64) (= magic #x43425844)) 1 0) magic (if (> len 0) 1 0))))
+;; 4. SPIR-V -> DXIL shader container check: the operations through grv
+(vkdx12-define-compute-shader *vkdx12-trace-cs* +vkdx12-trace-cs-len+
+  ((r1 "OpIAdd" :u32 (:u32 :u32) (a b))
+   (r2 "OpBitwiseXor" :u32 (:u32 :u32) (r1 #x0F0F0F0F))))
+(let* ((bytes *vkdx12-trace-cs*) (len +vkdx12-trace-cs-len+)
+       (magic (logior (aref bytes 0) (ash (aref bytes 1) 8) (ash (aref bytes 2) 16) (ash (aref bytes 3) 24))))
+  (format t "spv->dxil: ok=~D magic=#x~8,'0X nonzero=~D~%"
+          (if (and (> len 64) (= magic #x43425844)) 1 0) magic (if (> len 0) 1 0)))

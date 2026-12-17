@@ -1284,9 +1284,12 @@ xspe_eval_test(isel_spvcuda ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_CUDA} ${XSPE_ISEL_
 xspe_eval_test(isel_cudaspv ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
     ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SPVCUDA} ${XSPE_ISEL_CUDASPV} ${CMAKE_CURRENT_LIST_DIR}/cudaspv.lisp)
 
-# SPIR-V <-> DXIL: SAT-matched instruction selection, DXBC+DXIL and SPIR-V validation
+# SPIR-V <-> DXIL through grv: each operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvdxil.lisp
+# (SPIR-V -> DXIL) and grvspv.lisp (DXIL -> SPIR-V); DXBC+DXIL and SPIR-V validation
+set(spvdxil_grv ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvdxil.lisp
+    ${grvdxil_plans_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp)
 xspe_eval_test(isel_spvdxil ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${XSPE_ISEL_DXIL} ${XSPE_ISEL_SPVDXIL} ${CMAKE_CURRENT_LIST_DIR}/spvdxil.lisp)
+    ${XSPE_ISEL_DXIL} ${spvdxil_grv} ${CMAKE_CURRENT_LIST_DIR}/spvdxil.lisp)
 # DXIL -> SPIR-V through grv: each DXIL operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvspv.lisp
 set(dxilspv_grv ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
     ${grvspv_plans_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp)
@@ -1306,7 +1309,7 @@ endif()
 add_test(NAME isel_spvdxil_val
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} ${XSPE_CC_ARG} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_spvdxil_val.rsp -DDXC=${XSPE_DXC_ISEL}
         -DDXILVAL=${isel_dxilval_target} -DDXIL_DLL=${isel_dxil_dll}
-        "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${XSPE_ISEL_SPVDXIL};${CMAKE_CURRENT_LIST_DIR}/spvdxil.lisp"
+        "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${spvdxil_grv};${CMAKE_CURRENT_LIST_DIR}/spvdxil.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spvdxil
         -DEXPECTED=${XSPE_GOLDEN_DIR}/isel_spvdxil_val.dxo
         -DACCEPT=${XSPE_ACCEPT} -P ${CMAKE_CURRENT_LIST_DIR}/spvdxilval.cmake)
@@ -1381,15 +1384,15 @@ xspe_eval_test(isel_cudasm89 ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSP
 xspe_eval_test(isel_sm89cuda ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89}
     ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SM89CUDA} ${CMAKE_CURRENT_LIST_DIR}/sm89cuda.lisp)
 
-# Bidirectional Vulkan <-> DX12 lowering: thin pairs routed via core:gfx + spvdxil / grv (grvop.lisp, grvspv.lisp)
+# Bidirectional Vulkan <-> DX12 lowering: thin pairs routed via core:gfx + grv (grvop.lisp, grvdxil.lisp, grvspv.lisp)
 xspe_eval_test(vkdx12_trace ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}
-    ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_DXIL} ${XSPE_ISEL_SPVDXIL}
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_DXIL} ${spvdxil_grv}
     ${XSPE_PRESENT_DX12} ${XSPE_ISEL_VKDX12} ${CMAKE_CURRENT_LIST_DIR}/vkdx12.lisp)
 if(WIN32)
     add_test(NAME vk_to_dx12_gpu
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_to_dx12_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
-            "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${XSPE_ISEL_SPVDXIL};${XSPE_PRESENT_DX12};${XSPE_ISEL_VKDX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
+            "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${spvdxil_grv};${XSPE_PRESENT_DX12};${XSPE_ISEL_VKDX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/vk_to_dx12_gpu.out
             -DACCEPT=${XSPE_ACCEPT} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vk_to_dx12_gpu
             -P ${PROJECT_SOURCE_DIR}/tests/present/dx12gpu.cmake)

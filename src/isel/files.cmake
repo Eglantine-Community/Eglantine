@@ -280,9 +280,6 @@ foreach(host ${XSPE_GPU_ISAS} ${XSPE_HOST})
     string(TOUPPER ${h} name)
     list(APPEND XSPE_LISP ${XSPE_ISEL_${name}})
 endforeach()
-if("spirv" IN_LIST XSPE_GPU_ISAS AND "dxil" IN_LIST XSPE_GPU_ISAS AND XSPE_ISEL_SPVDXIL)
-    list(APPEND XSPE_LISP ${XSPE_ISEL_SPVDXIL})
-endif()
 # on non-Vulkan hosts with a compute rasterizer where present loads before isel (amdgpu, sw),
 # the PS2 GS uses the same host-neutral SX shaders and gsvk queue over sxgrv + PRESENT-RASTER-*
 # (adreno and i915 load isel before present, so src/present/files.cmake appends XSPE_ISEL_GSVK after present)

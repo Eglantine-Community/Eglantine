@@ -3,7 +3,7 @@
 
 (in-package :vkdx12)
 
-;; SPIR-V compute shader translated at compile time to DXBC+DXIL (cs_6_0) via isel:spv->dxil-translate.
+;; SPIR-V compute shader translated at compile time to DXBC+DXIL (cs_6_0) through grv (isel:grv-ops, grvdxil.lisp).
 ;; w0 = #x10203040, w1 = #x01020304 -> r1 = #x11223344 -> r2 = #x1E2D3C4B -> LE RGBA pixel #x4B3C2D1E
 (vkdx12-define-compute-shader *vkdx12-cs* +vkdx12-cs-len+
   ((r1 "OpIAdd" :u32 (:u32 :u32) (a b))

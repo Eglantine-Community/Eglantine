@@ -1,10 +1,10 @@
-;;;; vkdx12.lisp - thin Vulkan -> Direct3D 12 translator derived via core:gfx and spvdxil.
+;;;; vkdx12.lisp - thin Vulkan -> Direct3D 12 translator derived via core:gfx and grv.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Routes guest Vulkan commands (defvk -> core:gfx) through isa.dx12's
 ;;;; costed state/operation planners (dx12-state-change-plan, dx12-op-plan,
-;;;; dx12-op-case), canonical core:texfmt format selection, and the SAT-proved
-;;;; SPIR-V -> DXIL shader translator (isel:spv->dxil-translate). Runs against
+;;;; dx12-op-case), canonical core:texfmt format selection, and SPIR-V shaders
+;;;; through grv (each operation's plan proved, isel:grv-ops; grvdxil.lisp). Runs against
 ;;;; the dedicated DX12 presenter (src/present/dx12*.lisp).
 
 (defpackage :vkdx12
@@ -137,19 +137,21 @@
     (setf (vx-pso-dirty *vkdx12*) 1))
   (vkdx12-flush-ops))
 
-;;; ---- 5. SPIR-V -> DXIL shader translation via isel:spv->dxil-translate ----
+;;; ---- 5. SPIR-V -> DXIL shader translation through grv (isel:grv-ops, grvdxil) ----
 
 (defmacro vkdx12-define-compute-shader (var-name len-name ops)
-  "Translate SPIR-V SSA OPS into a static DXBC+DXIL byte array using isel:spv->dxil-translate."
-  (multiple-value-bind (bytes len) (isel:spv->dxil-translate ops)
-    `(progn
-       (declaim (type (simple-array u8 (65536)) ,var-name)
-                (type u32 ,len-name))
-       (defvar ,var-name
-         (let ((a (make-array 65536 :element-type 'u8 :initial-element 0)))
-           ,@(loop for i below len collect `(setf (aref a ,i) ,(aref bytes i)))
-           a))
-       (defconstant ,len-name ,len))))
+  "VAR-NAME: the DXBC+DXIL container of SPIR-V SSA OPS as one grv graph (isel:grv-ops: each operation's plan on
+   grv's kinds, proved) lowered by grvdxil.lisp (the data UAV u0), made when the program is built; LEN-NAME its
+   bytes"
+  `(progn
+     (declaim (type (simple-array u8 (65536)) ,var-name) (type u32 ,len-name))
+     (defvar ,var-name
+       (let ((a (make-array 65536 :element-type 'u8 :initial-element 0)) (isel::*grv-group-log2* 0))
+         (isel:grv-reset)
+         (isel:grv-ops ,ops isel:spv-op-lambda)
+         (when (= (isel:grvdxil-compile) 0) (error "vkdx12: no DXIL container (~D)" isel:*grvdxil-why*))
+         (dotimes (i isel:*gd-bytes* a) (setf (aref a i) (aref (isa.dxil:dxm-out isel:*gd-m*) i)))))
+     (defconstant ,len-name isel:*gd-bytes*)))
 
 (defun vkdx12-dispatch-uav (cs-bytes cs-len w0 w1 out-img)
   "Create Compute RootSig (u0) + Compute PSO from translated DXIL, run Dispatch(1,1,1) on UAV u0, and copy 4 words into OUT-IMG."
