@@ -35,7 +35,7 @@
   (export '(wide-limb-spec wide-reg-limb wide-split-none-p wide-split
             wide-uwidth wide-bits wide-wraps wide-normal
             wide-sext-p wide-reassemble wide-reg-view wide-hi-name
-            wide-gpr-writes wide-split-writes
+            wide-sequential-guards wide-gpr-writes wide-split-writes
             wide-prove-split wide-pair-tilings prove-wide-pair)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -164,14 +164,16 @@
   ;; ---- N-limb expression splitter --------------------------------------------------
 
   (defun wide-split (x &key (limb-width 32) (limbs 2) (reg-stride 32)
-                         reg-limb slot-limbs rf-limbs slots addr-slots (drop-add-zero t))
+                         reg-limb slot-limbs rf-limbs slots addr-slots
+                         space-read (drop-add-zero t) env)
     "-> list of LIMBS expressions (LSB-0, each representing a LIMB-WIDTH-bit
      value) for the (* LIMBS LIMB-WIDTH)-bit expression X, or nil when X
      contains a form this splitter does not decompose. An unrepresented upper
      limb is marked (:none) (or (:slot-hi s) / (:slot-limb s k) for wide
      slots). RF-LIMBS, when given, splits a register of a file, (:rf F n),
      as (funcall RF-LIMBS x limb-width limbs); without it such a leaf does
-     not split."
+     not split. SPACE-READ, when given, splits secondary-space reads alongside
+     SMEM-READ like LE-MEM."
     (let* ((l limb-width)
            (n limbs)
            (w-total (* n l))
@@ -203,7 +205,8 @@
            (narrow (e)
              ;; :both when E is in [0, 2^(L-1)-1], :sext in [-2^(L-1), 2^(L-1)-1],
              ;; :zext in [0, 2^L-1], nil otherwise
-             (cond ((static-p e)
+             (cond ((and (symbolp e) (assoc e env)) nil)
+                   ((static-p e)
                     (multiple-value-bind (lo hi) (const-range e)
                       (cond ((null lo) nil)
                             ((and (>= lo 0) (< hi (ash 1 (1- l)))) :both)
@@ -218,7 +221,9 @@
                    (t nil)))
            (signed-p (e)
              (or (and (consp e) (eq (car e) 'sext))
-                 (and (static-p e) (multiple-value-bind (lo) (const-range e) (and lo (< lo 0))))))
+                 (and (not (and (symbolp e) (assoc e env)))
+                      (static-p e)
+                      (multiple-value-bind (lo) (const-range e) (and lo (< lo 0))))))
            (range-in (k lo-ok hi-ok)
              (multiple-value-bind (lo hi) (const-range k)
                (and lo (>= lo lo-ok) (<= hi hi-ok))))
@@ -372,6 +377,8 @@
                    (t nil)))))
            (split (e)
              (cond
+               ((and (symbolp e) (assoc e env))
+                (cdr (assoc e env)))
                ((and (consp e) (eq (car e) :reg))
                 (loop for k below n collect `(wrap ,l ,(funcall reg-fn (second e) k))))
                ((and (consp e) (eq (car e) :slot))
@@ -594,6 +601,73 @@
                                                            (byte ,fw ,(if (= j 0) p `(- ,p ,(* j l))))
                                                            ,(w (nth j y)))
                                                      (nth i y)))))))
+               ;; lane-wise vector operations and static lane extract/insert
+               ((and (eq (car e) 'vsplat) (integerp (second e)) (> (second e) 0)
+                     (<= (second e) l) (= (mod l (second e)) 0))
+                (let ((v (split (third e))) (lw (second e)))
+                  (when (and v (not (wide-split-none-p (first v))))
+                    (let* ((elem (zero `(wrap ,lw ,(first v))))
+                           (k (/ l lw))
+                           (limb (if (= k 1)
+                                     elem
+                                     (w (cons 'logior
+                                              (loop for i below k
+                                                    collect (if (= i 0) elem `(ash ,elem ,(* i lw)))))))))
+                      (make-list n :initial-element limb)))))
+               ((and (eq (car e) 'vmap) (integerp (second e)) (> (second e) 0)
+                     (consp (third e)) (eq (car (third e)) 'lambda)
+                     (listp (second (third e)))
+                     (= (length (second (third e))) (length (cdddr e)))
+                     (null (cdddr (third e))))
+                (let* ((lw (second e))
+                       (params (second (third e)))
+                       (body (third (third e)))
+                       (args (cdddr e))
+                       (arg-splits (mapcar #'split args)))
+                  (when (and (every #'identity arg-splits) (not (wide-split-none-p arg-splits)))
+                    (cond
+                      ((and (<= lw l) (= (mod l lw) 0))
+                       (let ((per (/ l lw)))
+                         (loop for k below n
+                               collect (if (= per 1)
+                                           (let* ((lanes (mapcar (lambda (sa) (w (nth k sa))) arg-splits))
+                                                  (sub (simp (sublis (mapcar #'cons params lanes) body))))
+                                             (w sub))
+                                           (let ((parts
+                                                   (loop for j below per
+                                                         for lanes = (mapcar
+                                                                      (lambda (sa)
+                                                                        (let ((ak (w (nth k sa))))
+                                                                          (if (= j 0)
+                                                                              (zero `(wrap ,lw ,ak))
+                                                                              (zero `(wrap ,lw (ash ,ak ,(- (* j lw))))))))
+                                                                      arg-splits)
+                                                         for sub = (simp (sublis (mapcar #'cons params lanes) body))
+                                                         collect (zero `(wrap ,lw ,sub)))))
+                                             (w (cons 'logior
+                                                      (loop for p in parts for j from 0
+                                                            collect (if (= j 0) p `(ash ,p ,(* j lw)))))))))))
+                      ((and (> lw l) (= (mod lw l) 0) (= (mod n (/ lw l)) 0)
+                            (not (mentions-p body '(:reg :slot :rf))))
+                       (let ((m (/ lw l)))
+                         (loop for j below (/ n m)
+                               for lane-env = (loop for p in params for sa in arg-splits
+                                                    collect (cons p (subseq sa (* j m) (+ (* j m) m))))
+                               for sub = (wide-split body :limb-width l :limbs m :reg-stride reg-stride
+                                                          :reg-limb reg-limb :slot-limbs slot-limbs
+                                                          :rf-limbs rf-limbs :slots slots :addr-slots addr-slots
+                                                          :space-read space-read :drop-add-zero drop-add-zero
+                                                          :env lane-env)
+                               unless (and sub (not (wide-split-none-p sub))) do (return nil)
+                                 append sub)))))))
+               ((and (eq (car e) 'lane-le) (= (length e) 4)
+                     (static-p (second e)) (static-p (fourth e)))
+                (let ((lw (simp (second e))) (idx (simp (fourth e))))
+                  (split `(bit-field ,(third e) ,(simp `(* ,lw ,idx)) ,lw))))
+               ((and (eq (car e) 'set-lane-le) (= (length e) 5)
+                     (static-p (second e)) (static-p (fourth e)))
+                (let ((lw (simp (second e))) (idx (simp (fourth e))))
+                  (split `(dpb ,(fifth e) (byte ,lw ,(simp `(* ,lw ,idx))) ,(third e)))))
                ;; limb-width rotate and byte swaps
                ((and (eq (car e) 'rotl) (eql (second e) l))
                 (let ((a (split (third e))))
@@ -615,6 +689,24 @@
                     (let ((base (w (first a))))
                       (append (loop for j below m
                                     collect `(le-mem ,l ,(if (= j 0) base (w `(+ ,base ,(* j step))))))
+                              (zeros (- n m)))))))
+               ;; secondary-space loads (smem-read / host :space-read) at a limb-width address
+               ((and (or (eq (car e) 'smem-read) (and space-read (eq (car e) space-read)))
+                     (integerp (second e)) (integerp (fourth e)) (<= (fourth e) l)
+                     (or (null (nthcdr 4 e)) (eq (fifth e) :le))
+                     (<= (second e) l))
+                (let ((a (split (third e))))
+                  (when (and a (not (wide-split-none-p (first a))))
+                    (cons `(,(car e) ,(second e) ,(w (first a)) ,(fourth e)) (zeros (1- n))))))
+               ((and (or (eq (car e) 'smem-read) (and space-read (eq (car e) space-read)))
+                     (integerp (second e)) (integerp (fourth e)) (<= (fourth e) l)
+                     (or (null (nthcdr 4 e)) (eq (fifth e) :le))
+                     (<= (second e) w-total) (= (mod l 8) 0) (= (mod (second e) l) 0))
+                (let ((a (split (third e))) (m (/ (second e) l)) (step (/ l 8)))
+                  (when (and a (not (wide-split-none-p (first a))))
+                    (let ((base (w (first a))))
+                      (append (loop for j below m
+                                    collect `(,(car e) ,l ,(if (= j 0) base (w `(+ ,base ,(* j step)))) ,(fourth e)))
                               (zeros (- n m)))))))
                (t nil))))
         (let ((h (split x)))
@@ -667,17 +759,58 @@
 
   ;; ---- write splitting -------------------------------------------------------------
 
+  (defun wide-sequential-guards (dest limb-exprs &key (reg-stride 32))
+    "-> (values guards ok) under which committing LIMB-EXPRS of register DEST
+     sequentially (limb 0, then limb 1, ...) gives the same result as reading
+     all source registers beforehand: generates (/= dest f) whenever limb k
+     reads limb j < k of f /= dest, and returns (values nil nil) when limb
+     j < k of DEST itself (or an unknown :reg leaf) is read."
+    (let ((guards nil) (ok t))
+      (labels ((reg-limb-of (r)
+                 (cond ((symbolp r) (values r 0))
+                       ((and (consp r) (eq (car r) '+) (= (length r) 3))
+                        (cond ((and (integerp (second r)) (symbolp (third r))
+                                    (zerop (mod (second r) reg-stride)))
+                               (values (third r) (floor (second r) reg-stride)))
+                              ((and (integerp (third r)) (symbolp (second r))
+                                    (zerop (mod (third r) reg-stride)))
+                               (values (second r) (floor (third r) reg-stride)))))
+                       (t nil)))
+               (reads (x)
+                 (let ((out nil))
+                   (labels ((walk (y)
+                              (cond ((atom y))
+                                    ((eq (car y) 'quote))
+                                    ((eq (car y) :reg)
+                                     (multiple-value-bind (f j) (reg-limb-of (second y))
+                                       (if f
+                                           (pushnew (cons f j) out :test #'equal)
+                                           (pushnew (cons :unknown 0) out :test #'equal))))
+                                    (t (mapc #'walk (cdr y))))))
+                     (walk x))
+                   out)))
+        (loop for x in limb-exprs for k from 0
+              do (dolist (r (reads x))
+                   (cond ((eq (car r) :unknown) (setq ok nil))
+                         ((>= (cdr r) k))
+                         ((eq (car r) dest) (setq ok nil))
+                         (t (pushnew `(/= ,dest ,(car r)) guards :test #'equal))))))
+      (and ok (values (nreverse guards) t))))
+
   (defun wide-gpr-writes (insn dest e &key (limb-width 32) (limbs 2) (reg-stride 32)
                                         reg-limb slot-limbs rf-limbs slots addr-slots
-                                        fields isa normalizer (allow-sext-then t)
+                                        space-read fields isa normalizer (allow-sext-then t)
                                         (drop-add-zero t))
-    "split a guest GPR write DEST <- E into LIMBS host-width writes; returns
-     nil when WIDE-SPLIT cannot decompose E. When ALLOW-SEXT-THEN is true and
-     WIDE-SEXT-P proves the upper limbs equal the sign of limb 0, upper limbs
-     are emitted as (:gpr-then ...) reading the committed low limb."
+    "split a guest GPR write DEST <- E into LIMBS host-width writes, returning
+     (values writes guards); returns nil when WIDE-SPLIT cannot decompose E or
+     sequential limb emission (> 2 limbs, not wide-sext-p) would clobber DEST
+     before a later limb reads it. When ALLOW-SEXT-THEN is true and WIDE-SEXT-P
+     proves the upper limbs equal the sign of limb 0, upper limbs are emitted as
+     (:gpr-then ...) reading the committed low limb; otherwise for LIMBS > 2
+     they are emitted as (:gpr-seq ...) with any needed (/= dest f) guards."
     (let ((parts (wide-split e :limb-width limb-width :limbs limbs :reg-stride reg-stride
                                :reg-limb reg-limb :slot-limbs slot-limbs :rf-limbs rf-limbs
-                               :slots slots :addr-slots addr-slots
+                               :slots slots :addr-slots addr-slots :space-read space-read
                                :drop-add-zero drop-add-zero)))
       (when (and parts (not (wide-split-none-p parts)))
         (let* ((norm (or normalizer (lambda (expr) (wide-normal expr insn :limb-width limb-width))))
@@ -685,19 +818,28 @@
                (sext (and allow-sext-then
                           (wide-sext-p e :limb-width limb-width :limbs limbs
                                          :fields fields :slots slots :isa isa)))
+               (seq (and (> limbs 2) (not sext)))
                (lo-reg (funcall reg-fn dest 0))
-               (sext-expr (and sext (funcall norm `(wrap ,limb-width (ash (sext ,limb-width (wrap ,limb-width ,lo-reg)) ,(- (1- limb-width))))))))
-          (cons (cons (list :gpr (second lo-reg))
-                      (funcall norm `(wrap ,limb-width ,(first parts))))
-                (loop for k from 1 below limbs
-                      for dst-k = (second (funcall reg-fn dest k))
-                      collect (if sext
-                                  (cons (list :gpr-then dst-k) sext-expr)
-                                  (cons (list :gpr dst-k)
-                                        (funcall norm `(wrap ,limb-width ,(nth k parts)))))))))))
+               (sext-expr (and sext (funcall norm `(wrap ,limb-width (ash (sext ,limb-width (wrap ,limb-width ,lo-reg)) ,(- (1- limb-width)))))))
+               (norm-parts (loop for k below limbs
+                                 collect (funcall norm `(wrap ,limb-width ,(nth k parts))))))
+          (multiple-value-bind (seq-guards seq-ok)
+              (if seq
+                  (wide-sequential-guards dest norm-parts :reg-stride reg-stride)
+                  (values nil t))
+            (when seq-ok
+              (values
+               (cons (cons (list :gpr (second lo-reg)) (first norm-parts))
+                     (loop for k from 1 below limbs
+                           for dst-k = (second (funcall reg-fn dest k))
+                           collect (if sext
+                                       (cons (list :gpr-then dst-k) sext-expr)
+                                       (cons (list (if seq :gpr-seq :gpr) dst-k)
+                                             (nth k norm-parts)))))
+               seq-guards)))))))
 
   (defun wide-split-writes (insn effects &key (limb-width 32) (limbs 2) (reg-stride 32)
-                                           reg-limb slot-limbs slots addr-slots
+                                           reg-limb slot-limbs slots addr-slots space-read
                                            fields isa normalizer (allow-sext-then t))
     "split EFFECTS ((target . expr) ...) of guest instruction INSN into
      LIMB-WIDTH host writes for :gpr, :slot and narrow :store targets; returns
@@ -711,7 +853,7 @@
              (let ((ws (wide-gpr-writes insn (second target) v
                                         :limb-width limb-width :limbs limbs :reg-stride reg-stride
                                         :reg-limb reg-limb :slot-limbs slot-limbs
-                                        :slots slots :addr-slots addr-slots
+                                        :slots slots :addr-slots addr-slots :space-read space-read
                                         :fields fields :isa isa :normalizer norm
                                         :allow-sext-then allow-sext-then)))
                (unless ws (return nil))
@@ -719,7 +861,7 @@
             (:slot
              (let ((parts (wide-split v :limb-width limb-width :limbs limbs :reg-stride reg-stride
                                         :reg-limb reg-limb :slot-limbs slot-limbs
-                                        :slots slots :addr-slots addr-slots)))
+                                        :slots slots :addr-slots addr-slots :space-read space-read)))
                (unless (and parts (not (wide-split-none-p (first parts)))) (return nil))
                (let ((s (second target)) (sw (third target)))
                  (unless (or (<= sw limb-width)
@@ -734,10 +876,10 @@
                (return nil))
              (let ((a (wide-split (third v) :limb-width limb-width :limbs limbs :reg-stride reg-stride
                                             :reg-limb reg-limb :slot-limbs slot-limbs
-                                            :slots slots :addr-slots addr-slots))
+                                            :slots slots :addr-slots addr-slots :space-read space-read))
                    (d (wide-split (fourth v) :limb-width limb-width :limbs limbs :reg-stride reg-stride
                                              :reg-limb reg-limb :slot-limbs slot-limbs
-                                             :slots slots :addr-slots addr-slots)))
+                                             :slots slots :addr-slots addr-slots :space-read space-read)))
                (unless (and a d (not (wide-split-none-p (list (first a) (first d))))) (return nil))
                (push (cons target (list 'le-store (second v)
                                         (funcall norm `(wrap ,limb-width ,(first a)))
@@ -790,30 +932,31 @@
                     (let* ((fields (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn)))
                            (*tile-source* (if traps (lambda () all) (lambda () safe)))
                            (*uwidth-leaf* (wide-uwidth insn l))
-                           (*field-widths* (if static-fields fields *field-widths*))
-                           (writes (wide-gpr-writes insn dest e
-                                                    :limb-width l :limbs n :reg-stride reg-stride
-                                                    :reg-limb reg-limb :fields fields :isa guest
-                                                    :allow-sext-then allow-sext-then)))
-                      (if (null writes)
-                          (push (list (insn-name insn) nil nil dest nil traps) out)
-                          (let ((total-cost 0)
-                                (plans nil)
-                                (ok t))
-                            (dolist (w writes)
-                              (let ((kind (if (member (caar w) '(:gpr :gpr-then)) :i64 (write-kind (car w)))))
-                                (multiple-value-bind (c p)
-                                    (cover (cdr w) kind fields (make-hash-table :test 'equal))
-                                  (if c
-                                      (progn (incf total-cost c) (push (cons (car w) p) plans))
-                                      (progn (setq ok nil) (return))))))
-                            (push (list (insn-name insn)
-                                        (and ok total-cost)
-                                        (and ok (nreverse plans))
-                                        dest
-                                        (and ok (insn-pair-guards insn))
-                                        traps)
-                                  out)))))))))))))
+                           (*field-widths* (if static-fields fields *field-widths*)))
+                      (multiple-value-bind (writes seq-guards)
+                          (wide-gpr-writes insn dest e
+                                           :limb-width l :limbs n :reg-stride reg-stride
+                                           :reg-limb reg-limb :fields fields :isa guest
+                                           :allow-sext-then allow-sext-then)
+                        (if (null writes)
+                            (push (list (insn-name insn) nil nil dest nil traps) out)
+                            (let ((total-cost 0)
+                                  (plans nil)
+                                  (ok t))
+                              (dolist (w writes)
+                                (let ((kind (if (member (caar w) '(:gpr :gpr-then :gpr-seq)) :i64 (write-kind (car w)))))
+                                  (multiple-value-bind (c p)
+                                      (cover (cdr w) kind fields (make-hash-table :test 'equal))
+                                    (if c
+                                        (progn (incf total-cost c) (push (cons (car w) p) plans))
+                                        (progn (setq ok nil) (return))))))
+                              (push (list (insn-name insn)
+                                          (and ok total-cost)
+                                          (and ok (nreverse plans))
+                                          dest
+                                          (and ok (append (insn-pair-guards insn) seq-guards))
+                                          traps)
+                                    out))))))))))))))
 
   (defun prove-wide-pair (guest host tilings &key host-isa host-width limb-width limbs (reg-stride 32) reg-limb)
     "SAT-prove every covered instruction in TILINGS (from WIDE-PAIR-TILINGS)

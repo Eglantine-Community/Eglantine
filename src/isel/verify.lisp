@@ -73,7 +73,7 @@
   (defun target-width (isa target)
     "the width of the place TARGET (header) names in ISA's state"
     (ecase (car target)
-      ((:gpr :reg :gpr-then) (state-width isa (core::rf-name (gpr-file isa))))
+      ((:gpr :reg :gpr-then :gpr-seq) (state-width isa (core::rf-name (gpr-file isa))))
       (:rf (state-width isa (second target)))
       (:fpr (state-width isa :fpr))
       (:slot (third target))

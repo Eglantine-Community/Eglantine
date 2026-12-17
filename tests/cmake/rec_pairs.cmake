@@ -83,8 +83,11 @@ foreach(m ${machines})
             message("ok ${machine} on ${host}: '${got}'")
         endif()
         foreach(p ${got})
-            if(NOT EXISTS ${ROOT}/src/isel/${p}.lisp AND NOT DEFINED XSPE_AUTO_PAIR_${p})
-                message(SEND_ERROR "${machine} on ${host}: the pair ${p} has a register map and no src/isel/${p}.lisp")
+            string(REGEX REPLACE "${host}$" "" guest "${p}")
+            if(NOT EXISTS ${ROOT}/src/isel/${p}.lisp
+                    AND NOT DEFINED XSPE_AUTO_PAIR_${p}
+                    AND NOT EXISTS ${ROOT}/src/isel/guest-${guest}.lisp)
+                message(SEND_ERROR "${machine} on ${host}: the pair ${p} has a register map and no src/isel/${p}.lisp or guest-${guest}.lisp")
                 math(EXPR fails "${fails} + 1")
             endif()
         endforeach()

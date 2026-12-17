@@ -746,6 +746,7 @@
     (destructuring-bind (cost guards writes assume) variant
       (declare (ignore cost))
       (let* ((*prove-isa* isa)
+             (*isel-host* host)
              (kept (remove-if (lambda (w)
                                 (and (guest-flag-target-p isa (car w))
                                      (not (member (second (car w)) live-flags))))
@@ -1345,7 +1346,7 @@
                                :slots sl :files fl :extra-readers extra-readers
                                :drop-flags drop-flags :fpr-compat fpr-compat :seeds seeds :combine combine))
            ;; a guest's registers wider than the host's: each write as host words (frontwide.lisp)
-           (front (if limb-width (guest-wide-front isa front limb-width limbs stride sl :addr-slots addr-slots) front))
+           (front (if limb-width (guest-wide-front isa front limb-width limbs stride sl :addr-slots addr-slots :host host) front))
            (cover-slots (if limb-width (guest-wide-slots sl limb-width limbs :addr-slots addr-slots) sl)))
       (when (and *p2-egraph-fuse-enabled* (isel-superopt-enabled-p))
         (ensure-inferred-rules))
@@ -1676,6 +1677,7 @@
                      (declare (ignore assume))
                      (format t "~(~A~) [~D]" (first x) cost)
                      (loop with *prove-isa* = isa
+                           with *isel-host* = host
                            for w in writes for steps in (writes-ssa writes #'write-kind)
                            do (format t " ~S:~{ ~S~}" (car w)
                                       (or steps (list (list :leaf (if (eq (car (cdr w)) :leaf) (second (cdr w)) :shared))))))

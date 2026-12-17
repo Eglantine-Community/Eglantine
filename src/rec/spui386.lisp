@@ -5,12 +5,12 @@
 ;;;; on MS-DOS, with its register map (spui386m.lisp). It is spux86.lisp's
 ;;;; (the x86-64 glue) with these differences:
 ;;;;
-;;;;  - the plans are isel:spu-i386-tilings (src/isel/spui386.lisp): a
-;;;;    128-bit register as four 32-bit words. The isel's word leaves
-;;;;    (:reg (* 4 f)) .. (:reg (+ (* 4 f) 3)) and targets (:gpr-then ..)
-;;;;    become gen.lisp's (:word n) and (:word-then n) here (SPU-I386-PLANS):
-;;;;    word n at byte 4n of the state's register file (emit.lisp,
-;;;;    rec-word-in, rec-word-out);
+;;;;  - the plans are isel:spu-host-tilings :i386 (src/isel/guest-spu.lisp): a
+;;;;    128-bit register as four 32-bit words. The isel's strided word leaves
+;;;;    (:reg f) / (:reg (+ off f)) and targets (:gpr ..) / (:gpr-then ..) /
+;;;;    (:gpr-seq ..) become gen.lisp's (:word n) and (:word-then n) here
+;;;;    (SPU-I386-PLANS): word n at byte 4n of the state's register file
+;;;;    (emit.lisp, rec-word-in, rec-word-out);
 ;;;;  - the local store's loads are native (space.lisp's IA-32 operand
 ;;;;    [context + the store + address]); its stores, the floats, and every
 ;;;;    instruction the words do not describe run in the interpreter, called
@@ -79,18 +79,56 @@
     nil)
 
   (defun spu-i386-word-form (x)
-    "X, a part of an isel variant, with its word leaves and targets in
-     gen.lisp's terms: (:reg n) (n a word's number, not a field) is
-     (:word n), (:gpr-then n) is (:word-then n)"
-    (cond ((atom x) x)
-          ((and (eq (car x) :reg) (consp (cdr x)) (not (symbolp (second x)))) (list :word (second x)))
-          ((eq (car x) :gpr-then) (list :word-then (second x)))
-          (t (cons (spu-i386-word-form (car x)) (spu-i386-word-form (cdr x))))))
+    "X, a part of an isel variant, with its strided word leaves and targets in
+     gen.lisp's terms: (:reg f) / (:reg (+ (* k 128) f)) -> (:word (+ (* 4 f) k)),
+     (:gpr ...) -> (:word ...), (:gpr-then ...) / (:gpr-seq ...) -> (:word-then ...)."
+    (labels ((word-index (arg)
+               (cond ((integerp arg) (* 4 arg))
+                     ((symbolp arg) `(* 4 ,arg))
+                     ((and (consp arg) (eq (car arg) '+) (= (length arg) 3))
+                      (let* ((a (second arg)) (b (third arg))
+                             (off (cond ((integerp a) a) ((integerp b) b)))
+                             (f (cond ((integerp a) b) ((integerp b) a))))
+                        (cond ((and off (symbolp f) (zerop (mod off 128)))
+                               (let ((k (floor off 128)))
+                                 (if (= k 0) `(* 4 ,f) `(+ (* 4 ,f) ,k))))
+                              ((and (consp a) (eq (car a) '*) (= (length a) 3)
+                                    (integerp (second a)) (eql (third a) 128) (symbolp b))
+                               (let ((k (second a)))
+                                 (if (= k 0) `(* 4 ,b) `(+ (* 4 ,b) ,k))))
+                              ((and (consp a) (eq (car a) '*) (= (length a) 3)
+                                    (eql (second a) 128) (integerp (third a)) (symbolp b))
+                               (let ((k (third a)))
+                                 (if (= k 0) `(* 4 ,b) `(+ (* 4 ,b) ,k))))
+                              (t arg))))
+                     (t arg))))
+      (cond ((atom x) x)
+            ((eq (car x) 'quote) x)
+            ((and (eq (car x) :reg) (consp (cdr x)))
+             (list :word (word-index (second x))))
+            ((eq (car x) :gpr)
+             (list :word (word-index (second x))))
+            ((member (car x) '(:gpr-then :gpr-seq))
+             (list :word-then (word-index (second x))))
+            (t (cons (spu-i386-word-form (car x)) (spu-i386-word-form (cdr x)))))))
+
+  (defun spu-i386-unmapped-slot-p (x slots32)
+    "True if X targets or reads a :slot not in SLOTS32 (e.g., 128-bit fpscr and
+     its synthetic multi-limb fpscr-hi/l2/l3 slots, or 8-bit ie)."
+    (cond ((atom x) nil)
+          ((eq (car x) 'quote) nil)
+          ((and (eq (car x) :slot) (consp (cdr x)) (symbolp (second x)))
+           (not (member (second x) slots32)))
+          (t (or (spu-i386-unmapped-slot-p (car x) slots32)
+                 (spu-i386-unmapped-slot-p (cdr x) slots32)))))
 
   (defun spu-i386-plans ()
-    "isel's SPU -> IA-32 plans (isel:spu-i386-tilings) in gen.lisp's terms"
-    (mapcar (lambda (x) (cons (car x) (mapcar #'spu-i386-word-form (cdr x))))
-            (isel:spu-i386-tilings))))
+    "isel's SPU -> IA-32 plans (isel:spu-host-tilings :i386) in gen.lisp's terms"
+    (let ((slots32 (loop for (s . w) in (isel::guest-slots 'isa.spu::spu)
+                         when (eql w 32) collect s)))
+      (loop for (name . variants) in (isel:spu-host-tilings :i386)
+            for kept = (remove-if (lambda (v) (spu-i386-unmapped-slot-p v slots32)) variants)
+            when kept collect (cons name (mapcar #'spu-i386-word-form kept))))))
 
 ;;; ---- lockstep ----------------------------------------------------------------------------------
 

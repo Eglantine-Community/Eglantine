@@ -841,12 +841,12 @@ xspe_eval_test(isel_i386mmx_p5 ${XSPE_CORE} ${isel_mmx_p5} ${PROJECT_SOURCE_DIR}
 i386_files(isel_mmx_p6 i686 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/featsse.lisp)
 xspe_eval_test(isel_i386mmx_p6 ${XSPE_CORE} ${isel_mmx_p6} ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/p6.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${CMAKE_CURRENT_LIST_DIR}/i386mmx.lisp)
-# SPU -> IA-32 (i686), the PS3 on MS-DOS: a 128-bit register as four words of 32 bits (spui386.lisp);
+# SPU -> IA-32 (i686), the PS3 on MS-DOS: a 128-bit register as four words of 32 bits (guest-spu.lisp);
 # every word's plan proved
 i386_files(isel_spu_i386 i686 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/feat0.lisp)
 xspe_eval_test(isel_spui386 ${XSPE_CORE} ${XSPE_SPU} ${isel_spu_i386} ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/p6.lisp
-    ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${XSPE_ISEL_SPUI386}
-    ${CMAKE_CURRENT_LIST_DIR}/spui386.lisp)
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386}
+    ${PROJECT_SOURCE_DIR}/src/isel/guest-spu.lisp ${CMAKE_CURRENT_LIST_DIR}/spui386.lisp)
 # 680x0 -> 680x0: the 68020 as its own host and as the 68000's, the 68060 as its own
 # (src/isel/m68k.lisp, pair.lisp), every covering against the guest instruction on random inputs
 xspe_m68k_files(isel_m68k_files "m68000;m68020;m68060")

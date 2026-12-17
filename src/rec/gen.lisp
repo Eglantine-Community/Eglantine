@@ -361,17 +361,17 @@
           (plan-temps-1 plan kind class *plan-temps-memo*))))
 
 
-  (defun then-write-p (w) (member (caar w) '(:gpr-then :word-then)))
+  (defun then-write-p (w) (member (caar w) '(:gpr-then :gpr-seq :word-then)))
 
   (defun plan-kind (target plan)
     "the kind of the value PLAN computes for TARGET: :effect for a store,
-     :call for a defcall, :i64 for a (:call-arg ...) or (:gpr-then n),
+     :call for a defcall, :i64 for a (:call-arg ...), (:gpr-then n), or (:gpr-seq n),
      the plan's own for a form, else by the target's width where a guest
      is known (GEN-EMITTER binds isel's *prove-isa*)"
     (cond ((eq (car target) :store) :effect)
           ((eq (car target) :call) :call)
           ((eq (car target) :call-arg) :i64)
-          ((member (car target) '(:gpr-then :word :word-then)) :i64)
+          ((member (car target) '(:gpr-then :gpr-seq :word :word-then)) :i64)
           ((and plan (eq (car plan) :op)) (third plan))
           (isel::*prove-isa* (isel::write-kind target))
           (t :i64)))
@@ -407,7 +407,7 @@
       (dolist (w then need)
         (multiple-value-bind (n h) (plan-temps (cdr w) :i64 class)
           (setq need (max need (+ held n)))
-          (unless (eq (caar w) :word-then) (setq held (+ held h)))))))
+          (unless (member (caar w) '(:word-then :gpr-seq)) (setq held (+ held h)))))))
 
   (defun plan-count (plan test)
     "how many nodes and leaves of PLAN satisfy TEST (a function of the node
@@ -434,7 +434,7 @@
   (defun target-leaf (target)
     "the leaf that reads TARGET's own value"
     (case (car target)
-      ((:gpr :gpr-then) (list :reg (second target)))
+      ((:gpr :gpr-then :gpr-seq) (list :reg (second target)))
       ((:word :word-then) (list :word (second target)))
       (:slot (list :slot (second target)))
       (:fpr (list :fpr (second target)))
@@ -1305,7 +1305,7 @@
                                                      `((rec-vstate-out (rec-file-off ,(second target) ,(third target)) ,root)))))
                                           (t (error "no emitter for the 128-bit target ~S" target)))
                                         (case (car target)
-                                          ((:gpr :gpr-then) `((rec-gpr-out ,(second target) ,root)))
+                                          ((:gpr :gpr-then :gpr-seq) `((rec-gpr-out ,(second target) ,root)))
                                           ;; a 32-bit word of a guest register wider than the host's (spui386.lisp)
                                           ((:word :word-then) `((rec-word-out ,(second target) ,root)))
                                           (:slot `((rec-state-out (rec-state-off ,(second target)) ,(third target) ,root)))
@@ -1321,7 +1321,7 @@
                                           (t (error "no emitter for the target ~S" target)))))))
                          (if (and (not no-commit) (then-write-p w))
                              ;; after every other commit: its plan reads them
-                             (let ((out (if (eq (car target) :word-then)
+                             (let ((out (if (member (car target) '(:word-then :gpr-seq))
                                             ;; its result is dead once committed: the next word's plan may take it
                                             (append out `((rec-temp-free ,root 255)))
                                             out)))
@@ -1371,7 +1371,7 @@
             (setq trap-tested t))))
       (let* ((gprs (remove-duplicates
                     (append (loop for w in writes
-                                  when (and (member (caar w) '(:gpr :gpr-then)) (eq (plan-kind (car w) (cdr w)) :i64))
+                                  when (and (member (caar w) '(:gpr :gpr-then :gpr-seq)) (eq (plan-kind (car w) (cdr w)) :i64))
                                     collect (second (car w))
                                   when (and (eq (caar w) :rf) (gen-join (second (car w)))) collect (third (car w)))
                             (mapcan (lambda (w) (plan-gprs (cdr w) (plan-kind (car w) (cdr w)) :i64)) writes))))

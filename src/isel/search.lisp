@@ -169,6 +169,11 @@
           ((and (eq (car target) :slot) (eql (third target) 128)) :v128)
           ;; a register of 128 bits by the leaf widths in scope: a DEFREGS :join view's (guest.lisp, JOIN-VIEWS)
           ((and (eq (car target) :rf) *uwidth-leaf* (eql (funcall *uwidth-leaf* target) 128)) :v128)
+          ((member (car target) '(:gpr-then :gpr-seq)) :i64)
+          ((and (eq (car target) :gpr) *isel-host* *prove-isa*
+                (let ((hw (host-entry *isel-host* :gpr-width nil)))
+                  (and (integerp hw) (< hw (target-width *prove-isa* target)))))
+           :i64)
           ((and *prove-isa* (eql (target-width *prove-isa* target) 128)) :v128)
           (t :i64)))
 
