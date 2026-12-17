@@ -1,4 +1,4 @@
-shared vmap=dpb keys >= 45: T (181 unique keys)
+shared vmap=dpb keys >= 45: T (193 unique keys)
 ANDPD.XMM.XMM/M128 == VANDPD.XMM.XMM.XMM/M128~2: T
 PMAXUD.XMM.XMM/M128 == VPMAXUD.XMM.XMM.XMM/M128~2: T
 VPAVGB.XMM.XMM.XMM/M128 == VPAVGB.XMM.XMM.XMM/M128~2: T
