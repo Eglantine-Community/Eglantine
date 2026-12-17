@@ -17,6 +17,9 @@
 ;;;;
 ;;;; Running a block, host-code-run, takes the guest's state, so each guest
 ;;;; declares it (the pair glue, ppcx86.lisp); the C is the same for all (a void *).
+;;;; A guest with prefix exits (block.lisp, define-rec-prefix-exit) runs its blocks
+;;;; with (host-code-run-upto entry cpu fit): FIT, the most instructions the block
+;;;; may run, its third argument -> those it ran.
 ;;;; A guest whose memory is the wide space (space.lisp, define-rec-wide-space:
 ;;;; A64) runs its blocks with host-code-run-wide and host-code-run-chain-wide,
 ;;;; which give them the wide space's base as membase where the others give the

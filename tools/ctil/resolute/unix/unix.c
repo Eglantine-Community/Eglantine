@@ -3405,6 +3405,16 @@ uint32_t CTIL_N(host_code_run)(uint32_t entry, void *cpu)
 	return fn(cpu, CTIL_N(mem));
 }
 
+/* a block with prefix exits (src/rec/block.lisp): uint32_t block(state *cpu, uint8_t *mem, uint32_t fit), FIT the
+ * most instructions it may run -> those it ran */
+uint32_t CTIL_N(host_code_run_upto)(uint32_t entry, void *cpu, uint32_t fit)
+{
+	uint32_t (*fn)(void *, uint8_t *, uint32_t);
+	void *p = code_base + entry;
+	memcpy(&fn, &p, sizeof fn);
+	return fn(cpu, CTIL_N(mem), fit);
+}
+
 uint32_t CTIL_N(host_code_run_spu)(uint32_t entry, void *cpu)
 {
 	return CTIL_N(host_code_run)(entry, cpu);

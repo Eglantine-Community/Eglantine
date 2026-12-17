@@ -32,6 +32,9 @@
 ;;;; the alignment), passing it on in rdx to the block it goes on to. On IA-32
 ;;;; it stays the third argument on the stack: a link pops the frame and jumps,
 ;;;; so the next block finds the caller's arguments as its own (rec-chain-arg).
+;;;; A block with prefix exits (block.lisp) takes as its third argument the
+;;;; instructions it may run (host-code-run-upto) and keeps them at [rsp] the
+;;;; same way (x86-64 only), where the test before each instruction reads them.
 
 (in-package :rec)
 
@@ -524,8 +527,10 @@
 
 (defun rec-emit-pops ()
   "undo the entry's pushes and alignment"
-  ;; a linked block's frame holds the chain record's address on x86-64 (rec-emit-prologue)
-  (when (= *rec-chain* 1) (rec-host-case :x86-64 ((rec-x86 (rec-form add.r/m64.imm8) 0 4 0 16)) :i386 (nil)))
+  ;; a linked block's frame holds the chain record's address on x86-64, a block with prefix exits the
+  ;; instructions it may run (rec-emit-prologue)
+  (when (or (= *rec-chain* 1) (= *rec-prefix-exit* 1))
+    (rec-host-case :x86-64 ((rec-x86 (rec-form add.r/m64.imm8) 0 4 0 16)) :i386 (nil)))
   (let ((pad (rec-stack-pad)))
     (declare (type u8 pad))
     (when (> pad 0) (rec-x86 (rec-form add.r/m64.imm8) 0 4 0 pad)))
@@ -789,6 +794,13 @@
                  (rec-x86-at (rec-glue :store 64) 2 4 0 0))
         ;; IA-32: it stays the third argument (rec-chain-arg)
         :i386 (nil)))
+    ;; edx: the instructions a block with prefix exits may run (host-code-run-upto), kept in the frame (x86-64;
+    ;; IA-32 has no test that reads them: rec-emit-fit-test)
+    (when (= *rec-prefix-exit* 1)
+      (rec-host-case
+        :x86-64 ((rec-x86 (rec-form sub.r/m64.imm8) 0 4 0 16)
+                 (rec-x86-at (rec-glue :store 32) 2 4 0 0))
+        :i386 (nil)))
     (rec-host-case
       :x86-64 ((rec-mov (rec-reg :context) 7)                    ; rdi: the state
                (rec-mov (rec-reg :membase) 6))                   ; rsi: guest memory
@@ -806,6 +818,27 @@
   "jmp rel32 to TARGET in the block"
   (declare (type u32 target))
   (rec-x86 (rec-glue :jump) 0 0 0 (wrap 32 (- target (+ *rec-pos* 5)))))
+
+(defun rec-exit-with (n)
+  "leave the block with N instructions run: eax = N, then its exit (a block that does not link)"
+  (declare (type u32 n))
+  (rec-x86 (rec-form mov.r32.imm32) 0 0 0 n)
+  (rec-emit-jmp *rec-exit*))
+
+;; the build-time fact define-rec-prefix-exit asks for (block.lisp): x86-64 writes the test, IA-32 not yet
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun rec-prefix-exit-host-p () (not (rec-i386-p))))
+
+(defun rec-emit-fit-test (i)
+  "the prefix exit's test before instruction I of the block (block.lisp): the instructions the block may run, kept
+   at [rsp] (rec-emit-prologue), compared with I, and a JBE taken where they are I or fewer -> where its rel32
+   ends. x86-64 only: define-rec-prefix-exit refuses IA-32 (rec-prefix-exit-host-p)"
+  (declare (type u32 i) (ignorable i))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form cmp.r/m32.imm8) 0 4 0 i)
+             (rec-x86 (rec-form jbe.rel32) 0 0 0 0)
+             *rec-pos*)
+    :i386 (0)))
 
 (defun rec-emit-end (pc n done &optional (cost n))
   "the block's normal end: store what was written, pc = npc = PC, N run;

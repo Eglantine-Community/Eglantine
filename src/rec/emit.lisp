@@ -151,6 +151,20 @@
 (declaim (type u32 *rec-native-before*))
 (defparameter *rec-native-before* 0
   "of the block's instructions written so far, the native ones (a linked block counts them in the chain record)")
+(declaim (type u8 *rec-prefix-exit*) (type u32 *rec-prefix-n*))
+(defparameter *rec-prefix-exit* 0
+  "1: the block being written may leave before any of its instructions past the first, once it ran the
+   instructions its run gives it (block.lisp, the prefix exit): its frame keeps that count")
+(defparameter *rec-prefix-n* 0 "the block's prefix exits written so far, whose stubs follow its end (block.lisp)")
+
+;; the prefix exit's test (block.lisp): the host layer's (emitx86.lisp, x86-64), which says so at build time
+;; (rec-prefix-exit-host-p); define-rec-prefix-exit refuses a host without one, so this one is never asked
+(declaim (notinline rec-emit-fit-test))
+(defun rec-emit-fit-test (i)
+  "before instruction I of the block: a jump taken where the block may run I instructions or fewer -> where the
+   jump's displacement ends (REC-PATCH-REL32's)"
+  (declare (type u32 i) (ignore i))
+  0)
 
 ;; a guest's glue (a32x86.lisp, mips.lisp, ppci386.lisp) defines these again over its own state
 (declaim (notinline rec-gpr-off rec-fpr-off rec-pc-off rec-npc-off))

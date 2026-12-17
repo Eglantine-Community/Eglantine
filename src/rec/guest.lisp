@@ -144,7 +144,9 @@
    *rec-nalias* + 16 forms of 15 bytes) and the pool, 16-aligned, with the
    values the next instruction may add"
   (and (<= (+ *rec-pos* +rec-insn-max-bytes+ (* 15 (+ *rec-nalias* 32)) (* 96 (+ *rec-scold-n* 1))
-              15 (* 16 (+ *rec-npool* +rec-pool-insn+)))
+              15 (* 16 (+ *rec-npool* +rec-pool-insn+))
+              ;; and the stubs of the block's prefix exits, the next instruction's too (block.lisp)
+              (* (rec-prefix-stub-bytes) (+ *rec-prefix-n* *rec-prefix-exit*)))
            *rec-code-limit*)
        (<= (+ *rec-npool* +rec-pool-insn+) +rec-pool-max+)
        (<= (+ *rec-nfix* +rec-pool-insn+) +rec-pool-max+)))
@@ -182,6 +184,7 @@
                  *rec-call-hook* 0
                  *rec-call-hook-on* 0
                  *rec-chain* 0                  ; a linking guest's translator sets it after
+                 *rec-prefix-exit* 0            ; block.lisp's translator sets it after
                  *rec-step-pos* 0)
            ,@(loop for r in aliases for k from 0 collect `(setf (aref *rec-alias-regs* ,k) ,r))
            nil)

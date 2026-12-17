@@ -13,4 +13,4 @@ md: nothing answers at C057AA (pc 00025C): reads 0 and writes nothing, counted
 md: nothing answers at 4EF866 (pc 000204): reads 0 and writes nothing, counted
 md: nothing answers at 4EF866 (pc 000204): reads 0 and writes nothing, counted
 m68kdiff: 17 programs, 0 failures, wram resets 98
-m68kdiff: 16 register-mode programs, 0 failures, native instructions run 153204
+m68kdiff: 16 register-mode programs, 0 failures, native instructions run 171949

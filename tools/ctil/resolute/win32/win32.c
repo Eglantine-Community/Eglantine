@@ -3840,6 +3840,19 @@ uint32_t CTIL_N(host_code_run)(uint32_t entry, void *cpu)
 	return code_run(entry, cpu, CTIL_N(mem));
 }
 
+/* a block with prefix exits (src/rec/block.lisp): FIT, the most instructions it may run, its third argument */
+uint32_t CTIL_N(host_code_run_upto)(uint32_t entry, void *cpu, uint32_t fit)
+{
+#if defined(__x86_64__)
+	uint32_t (__attribute__((sysv_abi)) *fn)(void *, uint8_t *, uint32_t);
+#else
+	uint32_t (*fn)(void *, uint8_t *, uint32_t);
+#endif
+	void *p = code_base + entry;
+	memcpy(&fn, &p, sizeof fn);
+	return fn(cpu, CTIL_N(mem), fit);
+}
+
 uint32_t CTIL_N(host_code_run_spu)(uint32_t entry, void *cpu)
 {
 	return CTIL_N(host_code_run)(entry, cpu);

@@ -455,6 +455,37 @@ goal's form is the one whose effects are the goal's, its operands the goal's, th
 or pop. The conditional jumps (a flag producer and a branch, two forms) and the immediates (a constant
 is a leaf of the cover) are still named.
 
+**The prefix exit.** A run loop whose budget is its machine's time (the
+next event) enters a block only where the block ends before the event, and
+steps the interpreter otherwise, so a block made longer by new native
+instructions can stop fitting and run fewer of them natively. A guest
+through block.lisp's hooks whose every native instruction costs its machine
+the same time says so in its machine's glue, `(define-rec-prefix-exit STATE
+:cost FORM)` (the Mega Drive's: one bus cycle, `md.lisp`); then
+`(rec-fit budget)` gives the native instructions that end before the
+budget, and its blocks may stop before any instruction:
+
+```
+entry:  ...; sub rsp, 16; mov [rsp], edx    edx: the instructions it may run (host-code-run-upto)
+        ... instruction 0 ...
+        cmp dword [rsp], 1; jbe stub1       before each instruction i > 0
+        ... instruction 1 ...
+        ... the block's end and pool ...
+stub1:  mov [r10 + gpr], alias              each alias written before instruction 1
+        pc = npc = instruction 1's address; eax = 1; jmp exit
+```
+
+The run loop gives the whole block when its native instructions all end
+before the event, else those that do; the interpreter then runs the
+instruction the event falls in, and the next block starts after it. The
+macro refuses a guest whose blocks leave fields out between their
+instructions (`define-rec-fields-backward`: AArch32's CPSR), one with a
+delay slot (`defcontrol :delay`), and a host that writes no test
+(`rec-prefix-exit-host-p`: x86-64 only); a block that links has none yet
+(`rec-prefix-links` stops the run). The stubs count in `rec-room-p`.
+`rec_m68000_md`'s register-mode programs ran 171949 instructions natively
+with it, against 152926 without.
+
 Struct offsets and the addresses of the step entries are host facts only the lowered C
 knows: `(slot-offset ppu gpr)` and `(entry-address rec-step/add)`
 (`src/core/native.lisp`) lower to `offsetof()` and to the entry's address; a
@@ -1724,7 +1755,7 @@ thin glue, and the table says so ("glue").
 | Hot registers and pinning | the map (`define-regmap`), the ABI's callee-saved registers | shared (`emit.lisp:452`, `vec.lisp:138`, `regmap.lisp`) | shared; stack-host is ehframe-leaf's |
 | Delay slots and branches in a block | `defcontrol` :delay, :delay-state, :nnpc, :taken, :carried and :load-delay; the branch's symexec | `mips.lisp` (`rec-emit-branch`, `rec-land`, `*rec-br*`), RSP via `define-mips-block-glue` | MIPS glue; generic once a second ISA with slots (SH, SPARC) has a recompiler |
 | Conditions and predication (IT, cond field) | `condition-holds` plans; static state (ITSTATE) | `a32x86.lisp` (`a32-cond-plans`, `rec-it-sync`) | A32 glue; generic for any ISA with a cond field |
-| Cycle accounting (charge native instructions in order before each interpreted one; worst-case cost before an event) | the machine's cost of each instruction and access (its step's charges), declared | `ps1.lisp:206` (`rec-account`, `rec-worst`), `md.lisp:57`, gba/nds board, gc `--cpi`, ps2 `mips-retired` | glue: the PS1's (cache fetch cost per instruction, through the run's cells) and the MD's (flat bus cost) share no step |
+| Cycle accounting (charge native instructions in order before each interpreted one; worst-case cost before an event) | the machine's cost of each instruction and access (its step's charges), declared | `ps1.lisp:206` (`rec-account`, `rec-worst`), `md.lisp:57`, gba/nds board, gc `--cpi`, ps2 `mips-retired` | glue: the PS1's (cache fetch cost per instruction, through the run's cells) and the MD's (flat bus cost) share no step; a flat cost per native instruction, declared (`define-rec-prefix-exit`, `block.lisp`), lets a block stop before any instruction where the next event falls (the prefix exit, above): used by the MD |
 | Idle loops (a branch to itself with a no-op slot: run the rest of the budget at once) | the branch's static target, the slot's semantics (writes nothing) | `n64.lisp:210` (`rec-self-loop`) | extracted for MIPS: `define-rec-self-loop` (`mips.lisp`), used by the N64; other ISAs need a declared branch kind and target |
 | Block ends | instructions that write npc or always raise (semantics); hooks; `:stop-p` from the memory map | shared in `define-rec-guest`; per-guest predicates `ppu-ends-block-p`, `a64-ends-block-p`, `cbc-ends-block-p`, `mips-outside-p` are the same walk for `npc` | extracted: `rec-names-npc-p` (walk for `defcontrol` :npc) and `rec-always-raises-p` (`guest.lisp`) for A64 and cbc; the PPU's stays on its effects list (it also finds its HLE hooks) |
 | Constant folding, call decisions, dethunking, call-site specialisation, :inline hooks | read-only data, hook effects, relaxations | `mips.lisp` (`define-mips-fold`, `rec-call-decide`), `n64.lisp`, `hook.lisp`, `sigmatch.lisp` | sce-hooks's work: not part of this plan |

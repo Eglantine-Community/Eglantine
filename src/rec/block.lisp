@@ -407,6 +407,123 @@
   "REC-LINK-WAYS on 64-bit hosts, 1 on IA-32 (decided at compile time from the host register map)"
   (if (rec-i386-p) 1 '(rec-link-ways)))
 
+;;; ---- the prefix exit: a block that stops before any of its instructions ----------------------------------------
+;;; A run loop whose budget is its machine's time (the next event) enters a block only where the block's
+;;; instructions end before the budget does, and steps the interpreter otherwise. Where every native instruction of
+;;; a guest costs its machine the same time, a block need not fit whole: it may run as many of its instructions as
+;;; end before the budget and stop there, its state exact. A machine's glue declares that cost:
+;;;
+;;;   (define-rec-prefix-exit STATE :cost FORM)
+;;;
+;;; STATE the guest's state, FORM the time each native instruction costs (the Mega Drive's: one bus cycle). It
+;;; defines (rec-prefix-exit-p) true and (rec-fit budget): the instructions of that cost that end before BUDGET of
+;;; the time passes. Its blocks then take a third argument, the instructions they may run (host-code-run-upto),
+;;; kept in their frame; before each instruction past the first a test compares it with the instructions run, and
+;;; where they are all, a stub after the block's end stores the aliases written so far, sets pc and npc to the
+;;; instruction's address and leaves with that count. A guest may declare it only when a block may stop at any of
+;;; its instructions with nothing but its aliases left to store: none of its blocks leaves fields out between its
+;;; instructions (dead fields, DEFINE-REC-FIELDS-BACKWARD below) and it has no delay slot (DEFCONTROL :delay); its
+;;; host layer must write the test (REC-PREFIX-EXIT-HOST-P: x86-64's).
+;;; The stubs' bytes count in REC-ROOM-P (guest.lisp), and a block with prefix exits ends before an instruction
+;;; that might not fit with them. A block that links (rec-links-p) has none yet: its frame holds the chain record instead.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *rec-prefix-declared* nil "the state DEFINE-REC-PREFIX-EXIT was given, nil before it")
+  (defvar *rec-fields-elided* nil "true once a glue's DEFINE-REC-FIELDS-BACKWARD was expanded"))
+
+(declaim (notinline rec-prefix-exit-p rec-prefix-room-p))
+(defun rec-prefix-exit-p ()
+  "may the guest through the hooks leave its blocks before any of their instructions? A machine's glue says so
+   with DEFINE-REC-PREFIX-EXIT (above)"
+  nil)
+
+(defun rec-prefix-room-p ()
+  "is there room for one more instruction of a block with prefix exits, the block's end and their stubs? The
+   declaration makes it guest.lisp's REC-ROOM-P (a build of a guest through the hooks alone may have no guest.lisp);
+   asked of a block with prefix exits only"
+  t)
+
+(defmacro define-rec-prefix-exit (state &key cost)
+  "the guest through the hooks whose state is STATE has prefix exits (above), each native instruction costing its
+   machine COST (a form) of the time its run loop counts"
+  (when *rec-fields-elided*
+    (error "define-rec-prefix-exit: ~S's blocks leave dead fields out (define-rec-fields-backward)" state))
+  (let ((delay (getf (find-control state) :delay 0)))
+    (unless (eql delay 0)
+      (error "define-rec-prefix-exit: ~S has a delay slot (DEFCONTROL :delay ~S)" state delay)))
+  (unless cost
+    (error "define-rec-prefix-exit: ~S gives no :cost (the time a native instruction costs)" state))
+  (unless (and (fboundp 'rec-prefix-exit-host-p) (rec-prefix-exit-host-p))
+    (error "define-rec-prefix-exit: ~S: the host ~S writes no prefix exit's test (rec-emit-fit-test)" state
+           (rec-host-key)))
+  (setq *rec-prefix-declared* state)
+  `(progn
+     (defun rec-prefix-exit-p () t)
+     (defun rec-prefix-room-p () (rec-room-p))
+     (defun rec-fit (budget)
+       "the native instructions, each its machine's COST, that end before BUDGET of its time passes: at most a
+        block's"
+       (declare (type u64 budget))
+       (let ((n (if (= budget 0) 0 (floor (- budget 1) ,cost))))
+         (declare (type u64 n))
+         (if (> n +rec-max-insns+) +rec-max-insns+ n)))))
+
+(declaim (type (simple-array u32 (#.+rec-max-insns+)) *rec-prefix-jump* *rec-prefix-ran* *rec-prefix-vdirty*)
+         (type (simple-array u64 (#.+rec-max-insns+)) *rec-prefix-pc* *rec-prefix-dirty*))
+(defparameter *rec-prefix-jump* (make-array +rec-max-insns+ :element-type 'u32 :initial-element 0)
+  "each prefix exit's test: where its jump's displacement ends")
+(defparameter *rec-prefix-ran* (make-array +rec-max-insns+ :element-type 'u32 :initial-element 0)
+  "the instructions run before it")
+(defparameter *rec-prefix-pc* (make-array +rec-max-insns+ :element-type 'u64 :initial-element 0)
+  "the guest address of the instruction it leaves before")
+(defparameter *rec-prefix-dirty* (make-array +rec-max-insns+ :element-type 'u64 :initial-element 0)
+  "the aliases written and not stored there (*rec-dirty*)")
+(defparameter *rec-prefix-vdirty* (make-array +rec-max-insns+ :element-type 'u32 :initial-element 0)
+  "the vector aliases written and not stored there (*rec-vdirty*)")
+
+(defun rec-prefix-check (at i)
+  "before instruction I of the block (I > 0), at guest address AT: the host's test of the instructions the block may
+   run (rec-emit-fit-test), whose jump goes to the stub REC-PREFIX-STUBS writes for it"
+  (declare (type u64 at) (type u32 i))
+  (let ((k *rec-prefix-n*))
+    (declare (type u32 k))
+    (setf (aref *rec-prefix-jump* k) (rec-emit-fit-test i)
+          (aref *rec-prefix-ran* k) i
+          (aref *rec-prefix-pc* k) at
+          (aref *rec-prefix-dirty* k) *rec-dirty*
+          (aref *rec-prefix-vdirty* k) *rec-vdirty*)
+    (setq *rec-prefix-n* (+ k 1)))
+  nil)
+
+(defun rec-prefix-stubs ()
+  "after the block's end, the stub of each of its prefix exits: the aliases its test found written stored, pc and
+   npc the address of the instruction it leaves before, the instructions before it run"
+  (dotimes (k *rec-prefix-n*)
+    (rec-patch-rel32 (aref *rec-prefix-jump* k))
+    (setq *rec-dirty* (aref *rec-prefix-dirty* k) *rec-vdirty* (aref *rec-prefix-vdirty* k))
+    (rec-flush-dirty)
+    (rec-store-pc (rec-pc-off) (aref *rec-prefix-pc* k))
+    (rec-store-pc (rec-npc-off) (aref *rec-prefix-pc* k))
+    (rec-exit-with (aref *rec-prefix-ran* k)))
+  (setq *rec-prefix-n* 0)
+  nil)
+
+(defun rec-prefix-links (pc)
+  "say that the block at PC links (rec-links-p) while its guest has prefix exits, whose count would take the chain
+   record's place in its frame, and stop the run: an index past *rec-prefix-jump*'s end, as rec-scratch-exhausted
+   does (lowered code has no other error)"
+  (declare (type u64 pc))
+  (host-write-string "rec: the block at ") (host-write-hex pc 16)
+  (host-write-string " links (rec-links-p) and its guest has prefix exits (define-rec-prefix-exit): no block has both")
+  (host-newline)
+  (setf (aref *rec-prefix-jump* (+ +rec-max-insns+ *rec-chain*)) 0)
+  nil)
+
+(defun rec-prefix-stub-bytes ()
+  "the most bytes one prefix exit's stub takes: at most 15 a form, the aliases' and the vector aliases' stores, pc
+   and npc (two forms each), the count and the jump"
+  (* 15 (+ *rec-nalias* *rec-valias-n* 6)))
+
 (defun rec-translate-key (pc key &optional (drop 1))
   "translate the block at guest address PC, in the guest's mode KEY (its
    instruction set, its static state: rec-block-begin) -> its slot. A block
@@ -446,16 +563,22 @@
            (setq at (wrap 64 (+ at (rec-insn-bytes insn))) n (+ n 1))))))
     (setq n (rec-block-counted n))
     (rec-choose-hot)
-    ;; pass 2: the code; a linking guest's block takes a cell, which its normal end jumps through
+    ;; pass 2: the code; a linking guest's block takes a cell, which its normal end jumps through; a guest with
+    ;; prefix exits tests before each instruction past the first whether the block may run it
     (rec-block-begin key)
     (setq *rec-chain* (if (rec-links-p) 1 0) *rec-step-pos* (if (rec-step-pos-p) 1 0)
           *rec-chain-guard* -1 *rec-cell-per-inst* 0
-          *rec-link-ways* (if (= *rec-chain* 1) (rec-link-ways-host) 1))
-    (let ((entry (rec-emit-prologue)) (mask 0) (cell 0))
-      (declare (type u64 mask) (type u32 cell))
+          *rec-link-ways* (if (= *rec-chain* 1) (rec-link-ways-host) 1)
+          *rec-prefix-exit* (if (rec-prefix-exit-p) 1 0) *rec-prefix-n* 0)
+    (when (and (= *rec-prefix-exit* 1) (= *rec-chain* 1)) (rec-prefix-links pc))
+    (let ((entry (rec-emit-prologue)) (mask 0) (cell 0) (i 0))
+      (declare (type u64 mask) (type u32 cell i))
       (setq at pc)
-      (dotimes (i n)
+      (loop
+        ;; with prefix exits, the block ends before an instruction that might not fit with their stubs
+        (when (or (>= i n) (and (> i 0) (= *rec-prefix-exit* 1) (not (rec-prefix-room-p)))) (return))
         (let ((insn (rec-fetch at)))
+          (when (and (> i 0) (= *rec-prefix-exit* 1)) (rec-prefix-check at i))
           (rec-begin-insn)
           (setq *rec-insn-pc* at *rec-insn-index* i *rec-native-before* (logcount mask))
           (if (rec-emit-one at i insn)
@@ -463,12 +586,15 @@
                      (rec-insn-done insn 0))
               (progn (setq *rec-fallback* (+ *rec-fallback* 1))
                      (rec-insn-done insn 1)))
-          (setq at (wrap 64 (+ at (rec-insn-bytes insn))))))
+          (setq at (wrap 64 (+ at (rec-insn-bytes insn)))))
+        (setq i (+ i 1)))
+      (setq n i)
       (rec-block-end-sync at)
       (when (= *rec-chain* 1)
         (setq cell (if (= *rec-link-ways* 2) (rec-new-cell-pair) (rec-new-cell))))
       (setq *rec-cell-now* cell *rec-native-before* (logcount mask))
       (rec-emit-end at n (rec-block-end-pc at) (rec-chain-cost pc n))
+      (rec-prefix-stubs)
       ;; one thread: a block that does not fit drops the others, and goes in; a linking one takes a cell again,
       ;; the drop giving the one its code names to the next block
       (let ((slot (rec-commit-block key n entry mask cell)))
@@ -808,7 +934,12 @@
 ;;; (define-rec-fields-backward) in that glue makes both.
 
 (defmacro define-rec-fields-backward ()
-  "*REC-DEAD-FIELDS-AT* and REC-FIELDS-BACKWARD (above), in the glue of a guest that gives the hooks"
+  "*REC-DEAD-FIELDS-AT* and REC-FIELDS-BACKWARD (above), in the glue of a guest that gives the hooks; its blocks
+   leave fields out between their instructions, so they have no prefix exit (DEFINE-REC-PREFIX-EXIT)"
+  (when *rec-prefix-declared*
+    (error "define-rec-fields-backward: ~S has prefix exits (define-rec-prefix-exit), which need every field"
+           *rec-prefix-declared*))
+  (setq *rec-fields-elided* t)
   `(progn
      (declaim (type (simple-array u32 (,+rec-max-insns+)) *rec-dead-fields-at*))
      (defparameter *rec-dead-fields-at* (make-array ,+rec-max-insns+ :element-type 'u32 :initial-element 0)

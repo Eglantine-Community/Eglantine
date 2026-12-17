@@ -14,11 +14,15 @@
 ;;;;    register or short-branch instruction whose exact bus cost is one
 ;;;;    opcode fetch (+BUS-CLOCKS+ = 28 master clocks): the auto pair's
 ;;;;    plans read off for it (src/isel/m68kx86.lisp, M68K-X86-BLOCK-VARIANT-P:
-;;;;    no memory access, no trap condition, one opcode word). A block only runs when
-;;;;    all of its leading native instructions finish strictly before
-;;;;    *NEXT-EVENT*, when no interrupt is pending, SR.T1 (trace) is 0, and
-;;;;    STOP is 0. REC-ACCOUNT charges those native instructions before any
-;;;;    trailing interpreter step (REC-STEP) and when the block returns.
+;;;;    no memory access, no trap condition, one opcode word). So a block may
+;;;;    stop before any of its instructions (block.lisp's prefix exit,
+;;;;    DEFINE-REC-PREFIX-EXIT): it runs as far as its leading native
+;;;;    instructions finish strictly before *NEXT-EVENT*, whole when all of them
+;;;;    do, and no further than the run's *INSN-LIMIT*; MD-STEP then runs the
+;;;;    instruction the event falls in. A block runs only when no interrupt is
+;;;;    pending, SR.T1 (trace) is 0, and STOP is 0. REC-ACCOUNT charges the
+;;;;    native instructions run before any trailing interpreter step (REC-STEP)
+;;;;    and when the block returns.
 ;;;;  - Fallback. A block with 0 native instructions is stepped directly via
 ;;;;    MD-STEP so fallback-only addresses do not bloat the block table.
 
@@ -77,12 +81,15 @@
   (declare (type u32 insn) (ignore insn))
   (entry-address rec-step))
 
-(defhost host-code-run ((entry u32) (cpu isa.m68k::m68k)) u32
-  (rec-reference-run entry cpu))
+;; every native instruction costs one bus cycle (the file's header): a block may stop before any of its instructions
+(define-rec-prefix-exit isa.m68k::m68k :cost sys.md::+bus-clocks+)
 
-(defun rec-reference-run (entry cpu)
+(defhost host-code-run-upto ((entry u32) (cpu isa.m68k::m68k) (fit u32)) u32
+  (rec-reference-run entry cpu fit))
+
+(defun rec-reference-run (entry cpu fit)
   (let* ((slot (rec-slot (isa.m68k::m68k-pc cpu)))
-         (len (aref *rec-len* slot)) (n 0))
+         (len (min fit (aref *rec-len* slot))) (n 0))
     (unless (= (aref *rec-entry* slot) entry)
       (error "no block at ~X has entry ~D" (isa.m68k::m68k-pc cpu) entry))
     (loop
@@ -132,15 +139,21 @@
                  (k (logcount mask))
                  (budget (if (> sys.md::*next-event* sys.md::*now*)
                              (- sys.md::*next-event* sys.md::*now*)
-                             0)))
-            (declare (type u32 slot len k) (type u64 mask budget))
-            (if (and (> k 0) (< (* k sys.md::+bus-clocks+) budget)
-                     (or (= sys.md::*insn-limit* 0)
-                         (<= (+ sys.md::*insns* len) sys.md::*insn-limit*)))
+                             0))
+                 ;; the native instructions that end before the next event: all of the block when its native ones
+                 ;; all do, else those (its prefix exit), and no more than the run's limit leaves
+                 (natives (rec-fit budget))
+                 (room (cond ((= sys.md::*insn-limit* 0) len)
+                             ((> sys.md::*insn-limit* sys.md::*insns*)
+                              (min len (- sys.md::*insn-limit* sys.md::*insns*)))
+                             (t 0)))
+                 (fit (min room (if (>= natives k) len natives))))
+            (declare (type u32 slot len k natives room fit) (type u64 mask budget))
+            (if (and (> k 0) (> fit 0))
                 (progn
                   (setq *rec-blk-native* k *rec-charged* 0
                         *rec-entered* (+ *rec-entered* 1))
-                  (let ((ran (host-code-run (aref *rec-entry* slot) cpu)))
+                  (let ((ran (host-code-run-upto (aref *rec-entry* slot) cpu fit)))
                     (declare (type u32 ran))
                     (rec-account (min ran k))
                     (rec-count-run slot ran)
