@@ -55,13 +55,12 @@ the models do not price are `*HID-EXTRA-CYCLES*`. It takes the cheapest; ties go
 then to the fewest queue hops. The choice is a constant of the build, and the code of the other paths
 is not generated. `HID-PATH-REPORT` prints the decisions.
 
-**The `:ops` data are measured, not estimated.** tools/hidgen/i486ops/i486ops.py lowers the paths
-(ops.lisp) with `-R dos` and compiles them for the i486 (clang -O2 -march=i486). It links them with the
-real hiddos.c and hid.c (the loader's calls are stubs) into a FreeBSD/i386 program, and single-steps
-the program (trace.c, ptrace PT_STEP). It gives each executed instruction a class from its disassembly
-(a branch is taken or not by the next EIP; ALU on memory counts as a load, plus a store when memory is
-the destination). It puts each instruction on the host's side or the guest's by its function. Run it
-again after a change to a path, and copy its `ops10` lines into the Lisp.
+**The `:ops` data are measured, not estimated.** Each path's `:ops` counts were measured by lowering the
+paths with `-R dos`, compiling for the i486 (`clang -O2 -march=i486`), linking against `hiddos.c` and
+`hid.c`, and single-stepping the FreeBSD/i386 program (`ptrace PT_STEP`) to classify each executed
+instruction from its disassembly (a branch is taken or not by the next EIP; ALU on memory counts as a load,
+plus a store when memory is the destination) and attribute it to the host or guest side by function
+(the one-off i486 measurement harness has since been retired).
 
 **Proofs.** As for `DEFHID-PAD`, the proofs are in the tests, by SAT (src/isel/prove.lisp, which reads
 a constant table as a mux tree):
@@ -149,7 +148,7 @@ events) as a `:stream` row.
    - `:struct`: `HOST-HID-SAMPLE`, then `HID-PAD-BUTTONS`.
    - `:direct`: for a pad fed by a PC keyboard, `HID-PAD-KBD-TABLE` and `HID-PAD-KBD-BYTE`. For a
      keyboard, a composed table as in feed.lisp.
-3. Measure the candidates' `:ops` with i486ops.py.
+3. Measure the candidates' `:ops` by tracing the lowered i486 code for each path.
 4. Add a test that proves the transform against the old mapping (`hid-check-pad`) and proves each
    composed table by SAT. Use the NES's tests/sys/nes/hidpad.lisp as the example.
 

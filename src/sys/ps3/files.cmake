@@ -4,8 +4,6 @@
 # Intel GPU, XSPE_GPU=i915, presenti9.lisp: clears on the GPU; on an AMD GPU, XSPE_GPU=amdgpu, presentam.lisp: the same)
 if(XSPE_GPU STREQUAL "voodoo")
     list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/presentvd.lisp)
-elseif(XSPE_GPU STREQUAL "dx12")
-    list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/presentdx12.lisp)
 elseif(XSPE_GPU STREQUAL "i915")
     list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/presenti9.lisp)
 elseif(XSPE_GPU STREQUAL "amdgpu")

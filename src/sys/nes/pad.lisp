@@ -61,8 +61,8 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   ;; each path's work for 10 key events, guest and host, with the frame's sample and the game's read of the eight
-  ;; buttons (six events a frame), traced by tools/hidgen/i486ops/i486ops.py (FreeBSD clang 19.1.7 -O2 -march=i486,
-  ;; 2026-12-09); :direct's raw reads are *HID-SOURCES*' :stream row
+  ;; buttons (six events a frame), traced in the lowered i486 code (FreeBSD clang 19.1.7 -O2 -march=i486,
+  ;; 2026-12-09, via the retired i486ops harness); :direct's raw reads are *HID-SOURCES*' :stream row
   (defparameter *nes-pad-paths*
     `((:path :struct :needs (:sample :abstract) :script-ok t :mem 0 :hops 1
        :ops ((:alu . 963) (:br . 132) (:brnt . 115) (:call . 45) (:div32 . 53) (:imul . 53) (:jmp . 52) (:lea . 30)

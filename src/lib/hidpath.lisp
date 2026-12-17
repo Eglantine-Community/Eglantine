@@ -45,9 +45,9 @@
   ;;;   encoding  :pc-set1 (a PC keyboard's scan code set 1 [KEYCODEMAPDB], as the 8042 translates it), :usage
   ;;;             ([HID-UT] page 07h), :abstract (hid.lisp's buttons and axes)
   ;;;   ops       the host side's work for 10 key events, in the cost models' classes (and HID-OPS-PRICE's extra
-  ;;;             ones): the instructions executed, traced by tools/hidgen/i486ops/i486ops.py in the i486 code clang
-  ;;;             -O2 -march=i486 makes (FreeBSD clang 19.1.7, 2026-12-09); a row without :ops is not measured and
-  ;;;             costs nothing here
+  ;;;             ones): the instructions executed, traced in the i486 code clang -O2 -march=i486 makes (FreeBSD
+  ;;;             clang 19.1.7, 2026-12-09, via the retired i486ops harness); a row without :ops is not measured
+  ;;;             and costs nothing here
   (defparameter *hid-sources*
     '((:dos
        (:keyboard :stream :pc-set1 host-kbd-byte
@@ -112,7 +112,7 @@
   ;;; A path's work for 10 events is a list of (class . count) in the cost models' classes; its price for one event
   ;;; is the sum of count x the class's reciprocal throughput on the build's CPU cost model (core's *COST-CPU*,
   ;;; XSPE_COST_CPU), or on MODEL, over 10, rounded. The classes the models have no row for are
-  ;;; *HID-EXTRA-CYCLES*' ([I486PRM] appendix E as i486ops.py prices them *(unverified: from memory)*): a CALL, a
+  ;;; *HID-EXTRA-CYCLES*' ([I486PRM] appendix E as measured for the i486 ops tables *(unverified: from memory)*): a CALL, a
   ;;; RET, MOVZX/MOVSX, PUSH, POP, a branch not taken, JMP, an instruction of no class; else 1.
 
   (defparameter *hid-extra-cycles*

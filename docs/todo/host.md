@@ -30,8 +30,9 @@ frame end to show 16.6 to 1.7 ms (sw) and 15.0 to 3.0 ms (vk).
 
 [docs/hid.md](../hid.md), section "Paths".
 
-1. **The :ops prices are measured on a FreeBSD/i386 build** of the path code (tools/hidgen/i486ops), not inside
-   the DOS loader; 86Box confirms the ranking. Proposal: keep it, and rerun i486ops after a path changes.
+1. **The :ops prices were measured on a FreeBSD/i386 build** of the path code (the retired `i486ops` harness),
+   not inside the DOS loader; 86Box confirms the ranking. Proposal: keep the measured `:ops` tables, and
+   re-measure if a path changes.
 2. **Direct paths for pads from raw HID or evdev reports.** No back end delivers a raw pad stream today.
    Proposal: wait until one delivers raw reports as a :stream row.
 3. **The NES keys from the keyboard** (L=A, K=B, Backspace=Select, Enter=Start, arrows) come from the

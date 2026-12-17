@@ -91,7 +91,7 @@ check_case(ps3-auto-linux-amd     vk     unix    Linux   native ${sys_amd}   ${n
 check_case(ps3-auto-android-kgsl  adreno android Linux   native ${sys_amd}   ${fake_kgsl} ON  OFF OFF "${ps3_auto_gpus}" "${ps3_guests}" "")
 check_case(ps3-auto-fbsd-cfl      vk     unix    FreeBSD native ${sys_empty} ${no_kgsl}   ON  OFF OFF "${ps3_auto_gpus}" "${ps3_guests}" "${fbsd_cfl}")
 check_case(ps3-auto-mac-mtl       vk     unix    Darwin  native ${sys_empty} ${no_kgsl}   ON  ON  OFF "${ps3_auto_gpus}" "${ps3_guests}" "")
-check_case(ps3-auto-win-dx12      dx12   unix    Windows native ${sys_empty} ${no_kgsl}   ON  OFF ON  "${ps3_auto_gpus}" "${ps3_guests}" "")
+check_case(ps3-auto-win-vk        vk     unix    Windows native ${sys_empty} ${no_kgsl}   ON  OFF ON  "${ps3_auto_gpus}" "${ps3_guests}" "")
 
 # src/files.cmake's rule: a machine that takes vk takes the raw hosts and sw too, explicitly (-DXSPE_GPU=adreno or sw);
 # its list is vk when it names none. Read from the file, then over every machine's machine.cmake

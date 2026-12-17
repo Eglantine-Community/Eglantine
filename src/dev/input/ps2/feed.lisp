@@ -148,8 +148,8 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 ;; each candidate's own work for 10 key events (the guest's side: the conversion, the keyboard's queue and the
-  ;; guest's reads at port 60h, which every path pays), traced by tools/hidgen/i486ops/i486ops.py in the i486 code
-  ;; of the lowered description (FreeBSD clang 19.1.7 -O2 -march=i486, 2026-12-09); the host's side is
+  ;; guest's reads at port 60h, which every path pays), traced in the i486 code of the lowered description
+  ;; (FreeBSD clang 19.1.7 -O2 -march=i486, 2026-12-09, via the retired i486ops harness); the host's side is
   ;; *HID-SOURCES*'. :struct is not traced: estimated as the scan of 232 keys a frame, one event a frame
   (defparameter *kbc-paths*
     '((:path :event :needs (:events :usage) :script-ok t :mem 0 :hops 1
