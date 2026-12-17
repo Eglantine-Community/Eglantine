@@ -1,7 +1,7 @@
 ;;;; ref.lisp - the reference SGX: planned SceGxm calls and covered USSE programs draw on the device memory (gxm_ref).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; As the presenter does on the SGX (src/present/sgraster.lisp), on a 64 x 32 surface of the format
+;;;; Drawn on a 64 x 32 surface of the format
 ;;;; that holds a1b5g5r5: the programs are USSE covers of moves in GXPs written now, the state and the
 ;;;; draw are DEFINE-GXM-CALLS's planned calls, run on the reference SGX (src/isa/gxm/ref.lisp). Each
 ;;;; check is against a count made here, not by the reference:

@@ -58,7 +58,7 @@ The choice is a build-time constant: nothing tests the model at run time
 | `renoir` | AMD Radeon Vega 8 of a Ryzen 7 5825U (Barcelo, Mesa's RENOIR; GCN5.1, LLVM's gfx90c) | measured: ucas's prelude `gfx90c`, on the device (`tests/gfx90c`, PCI 1002:15e7) |
 | `g715` | ARM Mali-G715 (Pixel 9, Valhall) | measured: ucas's prelude `mali_g715`, on the phone (`tests/mali-g715`, the run of 2026-11-11) |
 | `sm75` | NVIDIA Turing (sm_75), no card of it | **estimated**: ucas's prelude `sm75 : gt1030`, the CUDA C++ Programming Guide's throughput table as ratios to an fp32 add; division, select, memory, branches, barriers, atomics and subgroups are the GT 1030's measurements |
-| `d3d8-baseline` | Direct3D 8 (`XSPE_GPU=dx8`), any DX8-class device | **a baseline, not measured** (`src/hostisa/d3d8/cost.lisp`): nanoseconds per draw call, state call, pixel, decoded texel and copied pixel, set low on purpose so that `src/present/d8raster.lisp` gives a draw to the device rather than to the CPU side; a measured model of the D600's 855GM replaces it |
+| `d3d8-baseline` | Direct3D 8 (`XSPE_GPU=dx8`), any DX8-class device | **a baseline, not measured** (`src/hostisa/d3d8/cost.lisp`): nanoseconds per draw call, state call, pixel, decoded texel and copied pixel, set low on purpose to favour the device over the CPU side; a measured model of the D600's 855GM replaces it |
 | `generic` (GPU) | a GPU none of the above is | the median of five measured cards (`gp108`, `ga104`, `vangogh`, `ad102`, `m5`), per class (below) |
 
 Measured or estimated, model by model: `gp108`, `gp107`, `raven`, `renoir`,

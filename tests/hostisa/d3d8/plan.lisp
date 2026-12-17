@@ -1,7 +1,7 @@
 ;;;; plan.lisp - the Direct3D 8 calls the shared planner finds for abstract states, run again and checked.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The PS1's states as a presenter wants them (src/present/sgraster.lisp's kind): a 1024 x 512 target of
+;;;; The PS1's states as a presenter wants them: a 1024 x 512 target of
 ;;;; A1R5G5B5, the drawing area as the scissor, no culling, the semi-transparency blends (B + F, B - F), a
 ;;;; texture modulated by the shade, a textured mode from a state that has the colour already, then a draw of a
 ;;;; strip. Each want planned from a device with its target
@@ -49,7 +49,7 @@
 ;; one SetVertexShader keeps the colour the state met before any call (FVF 144h, not 104h)
 (d3d8-plan-check (lambda (g) (d3d8-plan-target g) (d3d8-set-vertex-shader g #x44))
                  '(((vertex-attribute 1 enable) 1) ((vertex-attribute 2 enable) 1) ((vertex-attribute 2 offset) 20)))
-;; a texture sampled by stage 0, its colour and alpha (src/present/d8raster.lisp's textured mode)
+;; a texture sampled by stage 0, its colour and alpha (textured mode)
 (d3d8-plan-check (lambda (g) (d3d8-plan-target g) (d3d8-set-vertex-shader g #x44))
                  '(((vertex-attribute 1 enable) 1) ((vertex-attribute 2 enable) 1)
                    ((texture 0 enable) 1) ((texture 0 address) #x200000) ((texture 0 format) #x1D015)

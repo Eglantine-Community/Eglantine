@@ -1,13 +1,13 @@
 /* d3d8tex.c - a Direct3D 8 device's textured draw into an A1R5G5B5 render target, asked of the device on the
- * Windows machine: what src/present/d8raster.lisp's textured mode relies on.
+ * Windows machine.
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  *   d3d8tex          prints the stored pixels
  *
- * A 4 x 4 A8R8G8B8 texture (managed pool), a texel a kind of src/present/d8raster.lisp's DP-TEXEL: column 0 the
+ * A 4 x 4 A8R8G8B8 texture (managed pool), each texel testing 1-bit alpha handling: column 0 the
  * transparent texel 0, 1 alpha 1 (a texel without bit 15), 2 alpha 255 (with it), 3 alpha 128; rows 0 to 3 the
  * colours black, white, 0x080808 (the 5-bit field 1) and 0x848484 (16). Drawn by one quad of two triangles
- * (XYZRHW | DIFFUSE | TEX1, stride 28: d8raster's vertices) over a 4 x 4 target filled with 5555h, each pixel
+ * (XYZRHW | DIFFUSE | TEX1, stride 28) over a 4 x 4 target filled with 5555h, each pixel
  * centre on a texel centre, point filtered, SELECTARG1 of the texture for colour and alpha, the alpha test
  * GREATER 0, the blend off; then the same with FVF XYZRHW | TEX1 (stride 24) as a check of the layout. The
  * target read back (CopyRects to an image surface), each pixel in hex.

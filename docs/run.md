@@ -1710,7 +1710,8 @@ frames on that machine, with 64 MiB for a recompiled build.
 ### The PS3 on MS-DOS
 
 The PS3's DOS baseline is a Pentium II (MMX, SYSENTER, FXSAVE; 86Box has
-no Pentium III), FreeDOS, and a 3dfx Voodoo2 for its pictures. Its guest
+no Pentium III) and FreeDOS, using direct VBE display (`-DXSPE_GPU=sw`,
+the default on DOS). Its guest
 memory is the `regions` layout, not a window (docs/design.md, "The PS3 on
 a 32-bit host"): the machine sets it, nothing to give. On DOS a guest
 address is the host address: the loader keeps the low half of the linear
@@ -1721,7 +1722,7 @@ the address as `cr2=`.
 ```sh
 cmake -S . -B build-dos-ps3 -G Ninja -DCMAKE_C_COMPILER=clang -DXSPE_PLATFORM=dos \
     -DXSPE_HOST=i386 -DXSPE_I386_MODEL=i686 -DXSPE_I386_FEATURES="mmx;sep;fxsr" \
-    -DXSPE_MACHINE=ps3 -DXSPE_MODE=hle -DXSPE_GPU=voodoo -DXSPE_MACHINE_INTERP=ON
+    -DXSPE_MACHINE=ps3 -DXSPE_MODE=hle -DXSPE_GPU=sw -DXSPE_MACHINE_INTERP=ON
 cmake --build build-dos-ps3 --target kit dosload
 ```
 
@@ -1740,8 +1741,10 @@ XSPE KIT.PS3 --deterministic --fs-root FS D:\BASIC.ELF
 
 DOS has no host threads, so the guest threads are always on the
 deterministic scheduler; `--fs-root` names the folder that holds the
-console's file system. On the Voodoo a flip shows its display
-buffer, shrunk by a whole step to 640 x 480 (`src/sys/ps3/presentvd.lisp`).
+console's file system. With `XSPE_GPU=sw` (`src/sys/ps3/presentsw.lisp`),
+the software rasterizer draws clears and primitives on the CPU and a flip
+shows the display buffer into the VBE linear framebuffer (`docs/window.md`,
+"The direct display").
 In 86Box on the Intel SE440BX-2 with a Pentium II 400 and 512 MiB
 (`dos86.py --machine p2`), the ps3autotests' `cpu/basic` prints its
 `Hello World!` and exits 0, 31 s from power on. A test that writes

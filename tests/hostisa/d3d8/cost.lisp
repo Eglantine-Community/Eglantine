@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; src/hostisa/d3d8/cost.lisp's D3D8-BASELINE: loaded, it is *COST-GPU*; each class's price in core's
-;;;; cost units (thousandths of a nanosecond), as src/present/d8raster.lisp reads them.
+;;;; cost units (thousandths of a nanosecond).
 
 (in-package :hostisa.d3d8)
 
