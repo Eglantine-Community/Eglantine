@@ -96,10 +96,10 @@
 
 ;; a variant with trap conditions (isel's (:trap) write: the PowerPC's tw, twi, td, tdi, an auto pair's guest
 ;; being a trap guest): their TEST and JNE to the interpreter's way once computed (gen.lisp, REC-TRAP-CHECK),
-;; the way itself after the plan; a host division's setup around its form (gen.lisp: CQO or the high half
-;; cleared, a fixed register kept on the stack)
+;; and that way (a static choice of the TO field may fold the conditions to a constant); a host division's
+;; setup around its form (gen.lisp: CQO or the high half cleared, a fixed register kept on the stack)
 (defvar *trap-forms* '(isa.x86::test.r/m32.r32 isa.x86::jne.rel32))
-(defvar *div-forms* '(isa.x86::cqo isa.x86::xor.r/m32.r32 isa.x86::push.r64 isa.x86::pop.r64))
+(defvar *div-forms* '(isa.x86::cqo isa.x86::xor.r32.r/m32 isa.x86::xor.r/m32.r32 isa.x86::push.r64 isa.x86::pop.r64))
 
 (defun trap-p (name)
   (and (find :trap (third (second (find name *tilings* :key #'first))) :key #'caar) t))
@@ -125,7 +125,8 @@
                    ((and static (member g want)) (setq want (cdr (member g want))))
                    ((and seeded (null want) (member g *seed-forms*)))
                    ((and trap (member g *trap-forms*)))
-                   ((and trap (null want) (member g *seed-forms*)))
+                   ;; the interpreter's way of a trap follows its test, the plan's other writes after it
+                   ((and trap (member g *seed-forms*)))
                    ((and div (member g *div-forms*)))
                    (t (return-from check-plan nil))))
     (or static (null want))))

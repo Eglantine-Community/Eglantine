@@ -446,9 +446,9 @@
     (host-write-string (if (and (= n1 n2) (same-p *a* *b*)) " same" " DIFFER"))
     (host-newline)))
 
-;; The seeded program (the third written out): how its block translates each instruction (n natively,
-;; fcfid's behind its seed's test; i an interpreter call, the mtfsfi), and the three results, the middle
-;; one toward zero, the interpreter's
+;; The seeded program (the third written out): how its block translates each instruction (n natively:
+;; fcfid's behind its seed's test, and the mtfsfi, FPSCR a slot of the auto pair's; i an interpreter call),
+;; and the three results, the middle one toward zero, the interpreter's
 (defun run-seeded (k)
   (declare (type u32 k))
   (let ((end (load-program k)) (n1 0) (n2 0) (mask 0) (len 0))

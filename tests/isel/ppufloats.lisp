@@ -70,8 +70,11 @@
                ;; the pair's first variant, if it has one
                (v (first (rest (first (ppu-x86-search (list (insn-name insn)))))))
                ;; under the PPU's seeds, FPSCR[RN] = 0 (GUEST-SEEDS, seeds.lisp), as the pair searches it
-               (seeded (guest-seeded-effects 'isa.ppc::ppu insn assume (guest-seeds 'isa.ppc::ppu)
-                                             :host (isel-host :x86)))
+               ;; (nil where it reads no seed's field: the pair takes its effects as they are)
+               (seeded (let ((s (guest-seeded-effects 'isa.ppc::ppu insn assume (guest-seeds 'isa.ppc::ppu)
+                                                      :host (isel-host :x86) :slots (guest-slots 'isa.ppc::ppu)
+                                                      :files (guest-files 'isa.ppc::ppu))))
+                         (and (listp s) s)))
                ;; the effects, FPSCR a slot of the pair's
                (effs today)
                (fpr (and (listp effs)
@@ -80,7 +83,7 @@
                (memo (make-hash-table :test 'equal)))
           (when v (incf *ppuf-native*))
           (format t "~(~A~): ~A~%" n
-                  (cond ((listp seeded) (format nil "the pair takes it under its seed: ~(~{~S~^ ~}~)" (mapcar #'car seeded)))
+                  (cond (seeded (format nil "the pair takes it under its seed: ~(~{~S~^ ~}~)" (mapcar #'car seeded)))
                         ((listp today) (format nil "the pair takes it: ~(~{~S~^ ~}~)" (mapcar #'car today)))
                         (t "not taken")))
           (when fpr
@@ -127,7 +130,8 @@
            (*field-widths* (ppu-field-widths insn)))
       (with-ppu-x86
         (let ((seeded (guest-seeded-effects 'isa.ppc::ppu insn assume (guest-seeds 'isa.ppc::ppu)
-                                            :host (isel-host :x86)))
+                                            :host (isel-host :x86) :slots (guest-slots 'isa.ppc::ppu)
+                                            :files (guest-files 'isa.ppc::ppu)))
               (v (first (rest (first (ppu-x86-search (list (insn-name insn))))))))
           (format t "~(~A~): ~A; ~A~%" n
                   (if (listp seeded)

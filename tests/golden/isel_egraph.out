@@ -134,14 +134,14 @@ carry-out-compare in the e-graph: a register apart, a 4-bit value joined
 (abs (:reg a)) and (if (< (:reg a) 0) (- (:reg a)) (:reg a)): one class
 (logior (ash (b2i (< (:reg a) (:reg b))) 3) (ash (b2i (> (:reg a) (:reg b))) 2) (ash (b2i (not (if (< (:reg a) (:reg b)) (< (:reg a) (:reg b)) (> (:reg a) (:reg b))))) 1) (:reg so)) and (logior (+ 2 (* 2 (b2i (> (:reg a) (:reg b)))) (* 6 (b2i (< (:reg a) (:reg b))))) (:reg so)): one class
 rlwinm's write: 4 rounds, 51 classes, 158 nodes
-rlwinm tiled over its classes: cost 755, forms rol.r/m32.imm8 and.r/m64.r64
+rlwinm tiled over its classes: cost 504, forms rol.r/m32.imm8 and.r/m32.imm32
 cheaper: subf 4778 < 5030, proved
-cheaper: subf 5033 < 6035, proved
-cheaper: cmp 4780 < 5782, proved
-cheaper: andc 5283 < 6288, proved
-cheaper: extsb 5032 < 6034, proved
-cheaper: rlwinm 7043 < 8798, proved
-cheaper: rldicl 5788 < 7041, proved
+cheaper: subf 5033 < 5784, proved
+cheaper: cmp 4780 < 5531, proved
+cheaper: andc 5283 < 6037, proved
+cheaper: extsb 5032 < 5783, proved
+cheaper: rlwinm 6290 < 7543, proved
+cheaper: rldicl 5788 < 6790, proved
 cheaper: lha 1264 < 1516, proved
 cheaper: lha 1264 < 1516, proved
 ppu e-graph tiling: 6 variants as cheap as the tree cover's, 9 cheaper, 0 new, 0 dearer, 0 lost

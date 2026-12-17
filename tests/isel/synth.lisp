@@ -48,9 +48,9 @@
 
 ;; 3. What has no value on the samples is not synthesised (the setting synth-trace,
 ;;    says why): a test, t or nil; a quotient, which has none where the
-;;    divisor is 0 (the guest tests it first); state no leaf stands for
-;;    (mffs reads the FPSCR through the CPU). divw and mffs end with no
-;;    variant.
+;;    divisor is 0 (the guest tests it first); state no leaf stands for.
+;;    divw ends with no variant; mffs, whose FPSCR is a slot of the auto
+;;    pair's (ppcx86.lisp), has its variants.
 (let* ((insn (find-insn 'isa.ppc::ppu 'isa.ppc::divw)) (*field-widths* (ppu-field-widths insn)))
   (with-ppu-x86
     (flet ((try (spec)

@@ -1,96 +1,96 @@
 simp of modes as codes: (fadd :f64 :rup a b) (fcvt :f32 :f64 :rtz a) (fflags fmul :f64 :rdn a b)
-fadd: the pair takes it under its seed: (:fpr frt)
+fadd: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm addsd.xmm.xmm/m64), proved
-fadds: the pair takes it under its seed: (:fpr frt)
+fadds: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vaddsd.xmm.xmm.xmm.ru-sae) (xmm vaddsd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vaddsd.xmm.xmm.xmm.rz-sae) (xmm addsd.xmm.xmm/m64) or.r/m64.imm8 and.r/m64.r64, proved
-fsub: the pair takes it under its seed: (:fpr frt)
+fsub: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm subsd.xmm.xmm/m64), proved
-fsubs: the pair takes it under its seed: (:fpr frt)
+fsubs: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vsubsd.xmm.xmm.xmm.ru-sae) (xmm vsubsd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vsubsd.xmm.xmm.xmm.rz-sae) (xmm subsd.xmm.xmm/m64) or.r/m64.imm8 and.r/m64.r64, proved
-fmul: the pair takes it under its seed: (:fpr frt)
+fmul: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm mulsd.xmm.xmm/m64), proved
-fmuls: the pair takes it under its seed: (:fpr frt)
+fmuls: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vmulsd.xmm.xmm.xmm.ru-sae) (xmm vmulsd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vmulsd.xmm.xmm.xmm.rz-sae) (xmm mulsd.xmm.xmm/m64) or.r/m64.imm8 and.r/m64.r64, proved
-fdiv: the pair takes it under its seed: (:fpr frt)
+fdiv: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm divsd.xmm.xmm/m64), proved
-fdivs: the pair takes it under its seed: (:fpr frt)
+fdivs: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vdivsd.xmm.xmm.xmm.ru-sae) (xmm vdivsd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vdivsd.xmm.xmm.xmm.rz-sae) (xmm divsd.xmm.xmm/m64) or.r/m64.imm8 and.r/m64.r64, proved
-fsqrt: the pair takes it under its seed: (:fpr frt)
+fsqrt: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm sqrtsd.xmm.xmm/m64), proved
-fsqrts: the pair takes it under its seed: (:fpr frt)
+fsqrts: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vsqrtsd.xmm.xmm.xmm.ru-sae) (xmm vsqrtsd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vsqrtsd.xmm.xmm.xmm.rz-sae) (xmm sqrtsd.xmm.xmm/m64) or.r/m64.imm8 and.r/m64.r64, proved
-fmadd: the pair takes it under its seed: (:fpr frt)
+fmadd: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm/m64) or.r/m64.r64, proved
-fmadds: the pair takes it under its seed: (:fpr frt)
+fmadds: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vfmadd132sd.xmm.xmm.xmm.ru-sae) (xmm vfmadd132sd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm.rz-sae) (xmm vfmadd132sd.xmm.xmm.xmm/m64) or.r/m64.imm8 or.r/m64.r64, proved
-fmsub: the pair takes it under its seed: (:fpr frt)
+fmsub: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm/m64) xor.r/m64.r64 or.r/m64.r64, proved
-fmsubs: the pair takes it under its seed: (:fpr frt)
+fmsubs: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vfmadd132sd.xmm.xmm.xmm.ru-sae) xor.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm.rz-sae) (xmm vfmadd132sd.xmm.xmm.xmm/m64) or.r/m64.imm8 or.r/m64.r64, proved
-fnmadd: the pair takes it under its seed: (:fpr frt)
+fnmadd: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm/m64) or.r/m64.r64 xor.r/m64.r64, proved
-fnmadds: the pair takes it under its seed: (:fpr frt)
+fnmadds: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vfmadd132sd.xmm.xmm.xmm.ru-sae) (xmm vfmadd132sd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm.rz-sae) (xmm vfmadd132sd.xmm.xmm.xmm/m64) or.r/m64.imm8 or.r/m64.r64 xor.r/m64.r64, proved
-fnmsub: the pair takes it under its seed: (:fpr frt)
+fnmsub: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm/m64) xor.r/m64.r64 or.r/m64.r64, proved
-fnmsubs: the pair takes it under its seed: (:fpr frt)
+fnmsubs: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64) (xmm vfmadd132sd.xmm.xmm.xmm.ru-sae) xor.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm.rd-sae) test.r/m64.r64 (xmm vfmadd132sd.xmm.xmm.xmm.rz-sae) (xmm vfmadd132sd.xmm.xmm.xmm/m64) or.r/m64.imm8 or.r/m64.r64, proved
 fres: not taken
 frsqrte: not taken
-fsel: the pair takes it: (:fpr frt)
+fsel: the pair takes it: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
-  its variant: cmp.r/m8.imm8 and.r/m64.imm8 (xmm cmpsd.xmm.xmm/m64.imm8), proved
-frsp: the pair takes it under its seed: (:fpr frt)
+  its variant: cmp.r/m8.imm8 and.r/m32.imm8 (xmm cmpsd.xmm.xmm/m64.imm8), proved
+frsp: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: (xmm cvtss2sd.xmm.xmm/m32) (xmm cvtsd2ss.xmm.xmm/m64), proved
-fctiw: the pair takes it under its seed: (:fpr frt)
-  with FPSCR[RN] = 0: these parts have no cover
-    (fcvt-to-int :f64 :rne (:fpr frb) -2147483648 2147483647)
-fctiwz: the pair takes it: (:fpr frt)
-  with FPSCR[RN] = 0: these parts have no cover
-    (fcvt-to-int :f64 :rtz (:fpr frb) -2147483648 2147483647)
-fctid: the pair takes it under its seed: (:fpr frt)
-  with FPSCR[RN] = 0: these parts have no cover
-    (fcvt-to-int :f64 :rne (:fpr frb) -9223372036854775808 9223372036854775807)
-fctidz: the pair takes it: (:fpr frt)
+fctiw: the pair takes it under its seed: (:rf isel::fpr frt)
+  with FPSCR[RN] = 0: covered
+  its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvtsd2si.r64.xmm/m64) cmp.r/m64.imm32, proved
+fctiwz: the pair takes it: (:rf isel::fpr frt)
+  with FPSCR[RN] = 0: covered
+  its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvttsd2si.r64.xmm/m64) cmp.r/m64.imm32, proved
+fctid: the pair takes it under its seed: (:rf isel::fpr frt)
+  with FPSCR[RN] = 0: covered
+  its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvtsd2si.r64.xmm/m64), proved
+fctidz: the pair takes it: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: cmp.r/m64.r64 and.r/m64.r64 (xmm cvttsd2si.r64.xmm/m64), proved
-fcfid: the pair takes it under its seed: (:fpr frt)
+fcfid: the pair takes it under its seed: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: (xmm cvtsi2sd.xmm.r/m64), proved
 fcmpu: the pair takes it: (:slot isel::cr 32)
 fcmpo: the pair takes it: (:slot isel::cr 32)
-fmr: the pair takes it: (:fpr frt)
+fmr: the pair takes it: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: the operand itself, proved
-fneg: the pair takes it: (:fpr frt)
+fneg: the pair takes it: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: xor.r/m64.r64, proved
-fabs: the pair takes it: (:fpr frt)
+fabs: the pair takes it: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: and.r/m64.r64, proved
-fnabs: the pair takes it: (:fpr frt)
+fnabs: the pair takes it: (:rf isel::fpr frt)
   with FPSCR[RN] = 0: covered
   its variant: or.r/m64.r64, proved
-ppu -> x86-64 in an hle build (the FPSCR's flags left out), under the seed: 26 of the 33 scalar float instructions have native code
+ppu -> x86-64 in an hle build (the FPSCR's flags left out), under the seed: 29 of the 33 scalar float instructions have native code
 fadds' plan with its sum toward zero rounded to nearest even (wrong): unknown
 vaddfp: the pair takes it under its seed: (:rf isel::vr vd); a plan, proved
 vsubfp: the pair takes it under its seed: (:rf isel::vr vd); a plan, proved
