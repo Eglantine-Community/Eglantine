@@ -36,8 +36,8 @@
             (getf tl :op) (getf tl :body) (getf tl :widths) (getf tl :rwidth) (getf tl :finite)
             (x86-cost (getf tl :op) :i64) (x86-cost (second (getf tl :op)) nil))))
 
-;; bound as a lane tile is (x86-finite-bind): a binary64 operand only where it is known finite, a binary32 none
-(let ((bind (x86-finite-bind nil))
+;; bound as a lane tile is (vec-finite-bind): a binary64 operand only where it is known finite, a binary32 none
+(let ((bind (vec-finite-bind nil))
       (add (find 'isa.x86::vaddsd.xmm.xmm.xmm.rz-sae *all-tiles* :key (lambda (tl) (getf tl :op))))
       (adds (find 'isa.x86::vaddss.xmm.xmm.xmm.rz-sae *all-tiles* :key (lambda (tl) (getf tl :op)))))
   (format t "vaddsd {rz-sae} on a guest register: ~(~S~); on 1.0: ~S; vaddss {rz-sae} on 1.0f: ~(~S~)~%"

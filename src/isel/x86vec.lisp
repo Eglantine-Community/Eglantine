@@ -539,10 +539,6 @@
      single's operand (width 32) the low 32 bits of its register"
     (sublis (loop for p in params for w in widths when (eql w 32) collect (cons p `(wrap 32 ,p))) body))
 
-  (defun x86-singles (params)
-    "PARAMS as a single's operands read from general registers: each its low 32 bits"
-    (mapcar (lambda (p) `(wrap 32 ,p)) params))
-
   (defvar *x86-scalar-gpr-tiles* nil "((form list . host features) . the tiles): X86-SCALAR-GPR-TILES' answer")
 
   (defun x86-scalar-gpr-tiles ()
@@ -556,44 +552,16 @@
                     (loop for tl in (x86-scalar-float-tiles)
                           for params = (getf tl :params)
                           for widths = (mapcar (lambda (k) (case k (:f64 64) (:f32 32) (t nil))) (getf tl :okinds))
-                          for body = (x86-gpr-float-body (getf tl :body) params widths)
+                          for raw = (getf tl :body)
+                          for body = (x86-gpr-float-body raw params widths)
                           ;; a sum, difference, product or quotient of doubles or singles, root, fused
                           ;; multiply-add, or conversion between formats: x86's exact reset-MXCSR value
                           ;; from src/isa/x86/fp.lisp, NaNs included
-                          for exact = (cond ((and (consp body) (member (car body) '(fadd fsub fmul fdiv)) (= (length body) 5)
-                                                  (eq (second body) :f64) (keywordp (third body))
-                                                  (equal (cdddr body) params) (equal widths '(64 64)))
-                                             (simp (isa.x86:x86-fp-exact-form (first body) (third body) (fourth body) (fifth body))))
-                                            ((and (consp body) (member (car body) '(fadd fsub fmul fdiv)) (= (length body) 5)
-                                                  (eq (second body) :f32) (keywordp (third body))
-                                                  (equal (cdddr body) (x86-singles params)) (equal widths '(32 32)))
-                                             (simp (isa.x86:x86-fp-exact-form (first body) (third body) (fourth body) (fifth body) :f32)))
-                                            ;; a root, and a fused multiply-add of its three doubles as they are (a
-                                            ;; form that negates one first is left :finite)
-                                            ((and (consp body) (eq (car body) 'fsqrt) (= (length body) 4)
-                                                  (eq (second body) :f64) (keywordp (third body))
-                                                  (equal (cdddr body) params) (equal widths '(64)))
-                                             (simp (isa.x86:x86-fp-sqrt-exact-form (third body) (fourth body))))
-                                            ((and (consp body) (eq (car body) 'fsqrt) (= (length body) 4)
-                                                  (eq (second body) :f32) (keywordp (third body))
-                                                  (equal (cdddr body) (x86-singles params)) (equal widths '(32)))
-                                             (simp (isa.x86:x86-fp-sqrt-exact-form (third body) (fourth body) :f32)))
-                                            ((and (consp body) (eq (car body) 'ffma) (= (length body) 6)
-                                                  (member (second body) '(:f64 :f32)) (keywordp (third body))
-                                                  (let ((w (if (eq (second body) :f64) 64 32)))
-                                                    (and (equal widths (list w w w))
-                                                         (every (lambda (x)
-                                                                  (or (member x params)
-                                                                      (and (= w 32) (consp x) (eq (car x) 'wrap)
-                                                                           (= (length x) 3) (eql (second x) 32)
-                                                                           (member (third x) params))))
-                                                                (cdddr body))
-                                                         (= (length (remove-duplicates
-                                                                     (mapcar (lambda (x) (if (consp x) (third x) x))
-                                                                             (cdddr body))))
-                                                            3))))
-                                             (destructuring-bind (mode a b c) (cddr body)
-                                               (simp (isa.x86:x86-fp-fma-exact-form mode a b c (second body)))))
+                          for raw-exact = (and (consp raw) (member (second raw) '(:f64 :f32))
+                                               (let ((w (if (eq (second raw) :f64) 64 32)))
+                                                 (every (lambda (k) (eql k w)) widths))
+                                               (x86-exact-lane-body raw params))
+                          for exact = (cond (raw-exact (simp (x86-gpr-float-body raw-exact params widths)))
                                             ((and (consp body) (eq (car body) 'fcvt) (= (length body) 5)
                                                   (member (list (second body) (third body)) '((:f32 :f64) (:f64 :f32))
                                                           :test #'equal)
@@ -606,10 +574,6 @@
                                          :widths widths :rwidth (if (eq (getf tl :rkind) :f32) 32 64)
                                          (if (or exact (getf tl :exact)) '(:exact t) (list :finite (getf tl :finite))))))))
       (cdr *x86-scalar-gpr-tiles*)))
-
-  (defun x86-cmp-gpr-tiles ()
-    "kept for callers (x86.lisp); scalar comparisons now derive directly in X86-SCALAR-GPR-TILES"
-    nil)
 
   (defun x86-scalar-alternatives (expr kind)
     "the x86 host's scalar alternatives: the host-neutral core's (VOCABULARY-ALTERNATIVES, tile.lisp and
@@ -671,16 +635,6 @@
                (host (x86-lane-cmp-alternatives expr w)))
           (remove-duplicates (remove expr (append host core) :test #'equal) :test #'equal)))))
 
-  ;; Compatibility wrappers for callers/tests naming the pre-lift helpers
-  (defvar *x86-lane-memo* nil "compat memo binding for x86-form-bytes")
-  (defun x86-finite-p (x) (finite-double-p x))
-  (defun x86-finite-bind (outer) (vec-finite-bind outer))
-  (defun x86-lane-field (e at w vecs imms)
-    (let ((*lane-field-memo* (or *lane-field-memo* *x86-lane-memo*)))
-      (lane-field e at w vecs imms)))
-  (defun x86-lane-normal (x) (lane-normal x))
-  (defun x86-lift-scalars (parts &optional (share t)) (lift-scalars parts share))
-
   ;; ---- a byte gather (the :lane-cover too) ---------------------------------------------
   ;; A 128-bit value each of whose bytes is a byte of one or two other values or 0 is a permute
   ;; (permute.lisp, for every host): the gather forms are found in the tiles by their semantics
@@ -689,17 +643,17 @@
 
   (defun x86-form-bytes (f binds &optional only)
     "the 16 result bytes of form F with the operands of BINDS ((name . value) ...)
-     put in, each read by X86-LANE-FIELD (with ONLY, that byte alone, the
+     put in, each read by LANE-FIELD (with ONLY, that byte alone, the
      others nil); nil when they cannot be read"
     (let* ((ops (isa.x86:x86f-operands f))
            (dest (find-if (lambda (o) (member (fifth o) '(:w :rw))) ops))
            (vecs (remove-if (lambda (v) (assoc v binds)) (mapcar #'first (remove-if-not #'x86-vec-operand-p ops)))))
       (catch 'not-lanes
-        (let* ((*x86-lane-memo* (make-hash-table :test 'eq))
+        (let* ((*lane-field-memo* (make-hash-table :test 'eq))
                (start (mapcar (lambda (o) (cons (first o) (or (cdr (assoc (first o) binds)) (first o)))) ops))
                (env (x86-dag-run (isa.x86:x86f-body f) start))
                (e (cdr (assoc (first dest) env))))
-          (loop for k below 16 collect (and (or (null only) (= k only)) (simp (x86-lane-field e (* 8 k) 8 vecs nil))))))))
+          (loop for k below 16 collect (and (or (null only) (= k only)) (simp (lane-field e (* 8 k) 8 vecs nil))))))))
 
 
   ;; ---- a splat of a value the registers give (the :lane-cover too) ------------------

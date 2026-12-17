@@ -47,7 +47,7 @@
       ;; so) reads nothing: no scalar of the registers to lift into a splat, it stays in the lanes
       (format t "a flushed constant in a lane's body, lifted out of it: ~(~S~)~%"
               (second (multiple-value-list
-                       (x86-lift-scalars (list 32 '(%l) '(fdiv :f32 :rne (fdaz :f32 1065353216) (fdaz :f32 %l))
+                       (lift-scalars (list 32 '(%l) '(fdiv :f32 :rne (fdaz :f32 1065353216) (fdaz :f32 %l))
                                                (list '(:reg isa.spu::ra))))))))))
 
 ;; 2. the instructions: plans, 8 samples, each write proved; fesd and frds, whose values have no cover in an

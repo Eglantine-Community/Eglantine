@@ -1063,7 +1063,7 @@ bodies, marked `:finite`: where its IEEE result is no NaN such a form is
 that primitive, but where it is one (a NaN operand, an infinity less itself,
 zero times an infinity, 0/0, the root of a negative) x86's NaN rule and its
 indefinite NaN may give another. The lane cover binds a `:finite` tile only
-to binary64 operands `double-facts` shows finite (`x86-finite-bind`: a pair
+to binary64 operands `double-facts` shows finite (`vec-finite-bind`: a pair
 of infinities is an invalid operation the bind of one operand cannot see),
 never to a whole register or a single lane (no facts of a single yet).
 

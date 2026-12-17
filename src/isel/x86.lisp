@@ -247,8 +247,8 @@
               (append (mapcan #'x86-tile (remove-if #'x86-vector-form-p (isa.x86:x86-form-list)))
                       (x86-cc-tiles) (x86-mode-carry-tiles :x86 :search-only nil)
                       (remove-if-not #'x86-out-placed-p (x86-out-tiles))
-                      ;; the scalar float forms on general registers, and their comparisons (x86vec.lisp)
-                      (x86-scalar-gpr-tiles) (x86-cmp-gpr-tiles)
+                      ;; the scalar float forms on general registers, comparisons included (x86vec.lisp)
+                      (x86-scalar-gpr-tiles)
                       ;; and MXCSR's flags after each (x86flags.lisp)
                       (x86-flag-tiles)))))
 
@@ -627,11 +627,11 @@
     (cond ((eq kind :space) sub)
           ((and (getf tile :finite) (eq kind :v128)) :reject)
           ;; a scalar float tile on general registers (:widths): a double operand only known
-          ;; finite, a single never, as X86-FINITE-BIND binds a lane's
+          ;; finite, a single never, as VEC-FINITE-BIND binds a lane's
           ((and (getf tile :finite) (eq kind :i64) (getf tile :widths))
            (let ((w (nth (position var (getf tile :params)) (getf tile :widths))))
              (cond ((null w) sub)
-                   ((and (= w 64) (x86-finite-p sub)) sub)
+                   ((and (= w 64) (finite-double-p sub)) sub)
                    (t :reject))))
           ((eq kind :v128)
            (cond ((let ((w (uwidth sub))) (and w (<= w 128))) sub)

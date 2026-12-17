@@ -21,7 +21,7 @@
                            ,body)))
     `(let ((,(intern (format nil "V~D" n) :isel) (lane-le 32 x 0))) ,body)))
 (let* ((body (nested-lets 40))
-       (normal (x86-lane-normal body)))
+       (normal (lane-normal body)))
   (format t "let-free ~S, conses ~D (the body ~D)~%" (not (mentions-p normal '(let let*))) (dag-conses normal)
           (dag-conses body))
   ;; the walks of the lane cover read it once each
