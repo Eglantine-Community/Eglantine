@@ -27,7 +27,7 @@
     add w=64 cin=t cout=t: adde -> adde
     sub w=64 cin=nil cout=t: subfc -> subfe
     sub w=64 cin=t cout=t: subfe -> subfe
-  i386 single-result carry tiles: 335 total (96 :cf, 19 :cfout1)
+  i386 single-result carry tiles: 345 total (96 :cf, 24 :cfout1)
 === 2. Derived Double-Width Shift Tiles (SAT-Proved) ===
   i386: 4 double-shift tiles
     isa.i386::shld.r/m32.r32.imm8 dir=left w=32 okinds=(:i64 :i64 (:imm 8 :sext)) sat=32

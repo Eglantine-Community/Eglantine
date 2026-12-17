@@ -657,9 +657,9 @@
           (t nil)))
 
   (defun x86-mode-shape (x)
-    "normalise nested sums ((+ (+ a b) c) -> (+ a b c)) and strip redundant w-bit wraps/sexts
-     on the direct operands of carry-out/borrow-out/add-overflow/sub-overflow (which read only
-     the low w bits of each operand)"
+    "normalise nested sums ((+ (+ a b) c) -> (+ a b c)) and strip redundant w-bit sexts
+     on the direct operands of carry-out/borrow-out/add-overflow/sub-overflow (keeping
+     wrap views intact for narrow/modular host-operand matching and CMP vs SUB distinction)"
     (cond ((atom x) x)
           ((eq (car x) 'quote) x)
           (t (let ((x (cons (car x) (mapcar #'x86-mode-shape (cdr x)))))
@@ -671,7 +671,7 @@
                   (let ((w (second x)))
                     (list* (car x) w
                            (mapcar (lambda (a)
-                                     (if (and (consp a) (member (car a) '(sext wrap))
+                                     (if (and (consp a) (eq (car a) 'sext)
                                               (= (length a) 3) (eql (second a) w))
                                          (third a)
                                          a))
