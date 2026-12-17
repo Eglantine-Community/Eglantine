@@ -1,8 +1,8 @@
 ;;;; dx12pkg.lisp - the PRESENT package of a build whose GPU host is Direct3D 12 (XSPE_GPU=dx12).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Dedicated Direct3D 12 presenter matching src/present/vdpkg.lisp,
-;;;; src/present/sgpkg.lisp, and src/present/pcpkg.lisp conventions while
+;;;; Dedicated Direct3D 12 presenter matching src/present/vdpkg.lisp
+;;;; and src/present/pcpkg.lisp conventions while
 ;;;; routing drawing operations through src/isa/dx12 and DXIL shaders
 ;;;; through src/isa/dxil against tools/ctil/resolute/dx12.
 

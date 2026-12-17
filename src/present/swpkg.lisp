@@ -1,7 +1,7 @@
 ;;;; swpkg.lisp - the PRESENT package of a build whose GPU host is the CPU: the software rasterizer (XSPE_GPU=sw).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The same presenter interface as i9pkg.lisp's and sgpkg.lisp's, for the machines and the run layer:
+;;;; The same presenter interface as i9pkg.lisp's, for the machines and the run layer:
 ;;;; open, poll, close, pictures, shots. Its draws are the abstract graphics state (src/core/gfx.lisp)
 ;;;; drawn by the algorithm of swraster.lisp, on the CPU, with Vulkan's rasterization rules; ctil maps
 ;;;; its independent loops onto the host's lanes and workers (docs/ctil.md, "Independent loops"). A

@@ -49,7 +49,6 @@ LEGACY_BACKEND_FILES = frozenset({
     'src/sys/ps3/presenti9.lisp',
     'src/sys/ps3/presentsw.lisp',
     'src/sys/ps3/presentswgrv.lisp',
-    'src/sys/ps3/presentvd.lisp',
 })
 
 LEGACY_HOST_API_FILES = frozenset({

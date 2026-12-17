@@ -4,13 +4,13 @@
 ;;;; The least pair of the RSX with the i915 that draws: a clear of colour target 0 is filled by the GPU
 ;;;; (src/present/i9frame.lisp: a batch of MI_STORE_DATA_IMM on the render engine) and written back to RSX
 ;;;; local memory, where the target is; a flip shows its display buffer as the machine holds it there, as
-;;;; a picture (as presentvd.lisp does on the Voodoo), so what the CPU writes is shown too. Draws are not
+;;;; a picture, so what the CPU writes is shown too. Draws are not
 ;;;; run (no 3D pipeline yet): counted. What a clear asks that the pair does not do is refused and counted:
 ;;;; another target than 0, a partial colour mask, a format of other than 4 bytes a pixel, a target of
 ;;;; more than 4096 pixels a side. A depth clear is not done (no depth buffer is read back): counted.
 ;;;;
 ;;;; A colour target's pixel in memory (rsx-surf-a8r8g8b8 and its x8 forms, src/isa/rsx/format.lisp) is
-;;;; the bytes A R G B, the a8b8g8r8 forms' A B G R, as presentvd.lisp reads the display buffer; the X
+;;;; the bytes A R G B, the a8b8g8r8 forms' A B G R; the X
 ;;;; byte of an x8 form is written as the clear gives A.
 
 (defpackage :sys.ps3.present

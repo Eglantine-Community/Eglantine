@@ -9,7 +9,6 @@
 ;;;;           RGB 565), at twice its size when it fits twice in 640 x 480; swapped only when a
 ;;;;           guest's pair shows its drawing (present-show-drawn)
 ;;;;   back    a guest GPU's drawing on the card: the N64 RDP's colour image (src/isel/rdpvd.lisp),
-;;;;           the PS3 RSX's colour target (src/isel/rsxvd.lisp),
 ;;;;           or a rasterizer's memory (vdraster.lisp: the PS1's VRAM)
 ;;;;
 ;;;; so a picture never overwrites what a guest's pair keeps on the card. A register the
@@ -188,7 +187,7 @@
   nil)
 
 (defun present-show-drawn (w h)
-  "the back buffer, which a guest GPU's pair drew (src/isel/rsxvd.lisp), shown: swapped in
+  "the back buffer, which a guest GPU's pair drew, shown: swapped in
    (swapbufferCMD), its W x H at the top left then to the screen. The buffers are named front
    and back relative to the swap ([SST1] 5.20, 5.24), so pictures keep going to the front"
   (declare (type u32 w h))
@@ -233,8 +232,8 @@
                           (if (= *vp-shown-h* 0) +vd-screen-h+ *vp-shown-h*)))
          (if (= (host-scr-dump path) 0) 0 -2))))
 
-;; a guest GPU's pair's counts at the end of the run: a machine whose pair counts defines it again
-;; (src/sys/ps3/presentvd.lisp, the RSX's): no direct calls
+;; a guest GPU's pair's counts at the end of the run: a machine whose pair counts defines it again:
+;; no direct calls
 (declaim (notinline present-pair-summary))
 (defun present-pair-summary ()
   "the counts of a guest GPU's pair with the card, said when the presenter closes; here none"

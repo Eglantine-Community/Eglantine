@@ -1,7 +1,7 @@
 ;;;; i9pkg.lisp - the PRESENT package of a build whose GPU host is an Intel GPU through the freebsd-drm host (XSPE_GPU=i915).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The same presenter interface as vdpkg.lisp's and sgpkg.lisp's, for the machines and the run layer:
+;;;; The same presenter interface as vdpkg.lisp's, for the machines and the run layer:
 ;;;; open, poll, close, pictures, shots. The GPU's work is what a machine's pair gives it (i9frame.lisp:
 ;;;; fills of a buffer by a batch on the render engine, written back to guest memory); a flip's display
 ;;;; buffer is shown as a picture on the platform's screen (vdhosts.lisp).

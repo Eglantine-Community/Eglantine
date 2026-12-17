@@ -94,7 +94,7 @@ elseif(XSPE_GPU STREQUAL "amdgpu")
     set(XSPE_GPU_ISAS rdna)
 elseif(XSPE_GPU STREQUAL "dx8")
     # Direct3D 8 (a Windows 98 machine's DirectX 8.1): no GPU ISA, its fixed-function device calls a host API
-    # (src/hostisa/d3d8, the shared planner), the presenter on it (src/present/d8*.lisp)
+    # (src/hostisa/d3d8, the shared planner)
     if(NOT XSPE_PLATFORM STREQUAL "win32")
         message(FATAL_ERROR "XSPE_GPU=dx8 requires XSPE_PLATFORM=win32 (Direct3D 8: tools/ctil/resolute/dx8)")
     endif()

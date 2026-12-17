@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The PS3's glue to the generic areas: its GPU's events to the presenter.
-# (on the Voodoo, XSPE_GPU=voodoo, presentvd.lisp in its place: a flip's display buffer as a picture; on an
-# Intel GPU, XSPE_GPU=i915, presenti9.lisp: clears on the GPU; on an AMD GPU, XSPE_GPU=amdgpu, presentam.lisp: the same)
-if(XSPE_GPU STREQUAL "voodoo")
-    list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/presentvd.lisp)
-elseif(XSPE_GPU STREQUAL "i915")
+# (on an Intel GPU, XSPE_GPU=i915, presenti9.lisp: clears on the GPU; on an AMD GPU, XSPE_GPU=amdgpu, presentam.lisp: the same)
+if(XSPE_GPU STREQUAL "i915")
     list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/presenti9.lisp)
 elseif(XSPE_GPU STREQUAL "amdgpu")
     # on an AMD GPU: the software rasterizer's state and vertices, clears and triangles drawn by RDNA wave32 compute (am3d.lisp)

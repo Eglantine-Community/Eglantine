@@ -261,7 +261,7 @@
     (dump-fragment-program (gs program (gfx-code shade-stage fragment) identity))
     (dump-textures rsx))))
 
-;;; ---- the entry's view of the presenter (main.lisp), presentvd.lisp's on the Voodoo -----------------
+;;; ---- the entry's view of the presenter (main.lisp) ------------------------------------------------
 
 (defpackage :sys.ps3.present
   (:use :cl :core :lib)

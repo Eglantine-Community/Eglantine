@@ -2,9 +2,7 @@
 
 (On a 3dfx Voodoo, `-DXSPE_GPU=voodoo`, the same interface is vdpkg.lisp,
 vdhosts.lisp, vdframe.lisp and vdraster.lisp: src/isa/voodoo/README.md,
-"The GPU host". On the Vita's SGX, `-DXSPE_GPU=sgx`, it is sgpkg.lisp,
-vdhosts.lisp, scframe.lisp and sgraster.lisp: src/isa/gxm/README.md, "The
-GPU host". On Direct3D 12, `-DXSPE_GPU=dx12`, it is dx12pkg.lisp,
+"The GPU host". On Direct3D 12, `-DXSPE_GPU=dx12`, it is dx12pkg.lisp,
 dx12hosts.lisp, dx12shader.lisp and dx12frame.lisp. On Metal 4,
 `-DXSPE_GPU=mtl`, it is
 mtlpkg.lisp, mtlhosts.lisp, mtlshade.lisp, state.lisp, mtlstate.lisp, common.lisp
