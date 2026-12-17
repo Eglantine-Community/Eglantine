@@ -13,8 +13,7 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *rec-plans*
-    '((*ppu-x86-tilings* ppu-x86-tilings)
-      (*ppu-i386-tilings* ppu-i386-tilings)
+    '((*ppu-i386-tilings* ppu-i386-tilings)
       (*spu-i386-tilings* spu-i386-tilings)
       (*m68k-x86-tilings* m68k-x86-tilings)
       (*vu-x86-tilings* vu-x86-tilings))
