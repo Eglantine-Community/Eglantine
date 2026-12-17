@@ -81,9 +81,9 @@ The guests' pairs: rdpvd (the N64 RDP) stays guest-specific, as its
 draws need the RDP's own state (TMEM, the combiner's two cycles, the
 colour image in RDRAM) that the abstract state does not hold; it shares
 the display and its registers' shadow (`*vd-shadow*`, `vd-restore`) with
-the presenter. psxgpuvd stays the evaluator's test pair (voodoo_*): the
-presenter's path is its run-time form, its blend helpers
-(`vd-blend-1`, `vd-config-register`) moved here.
+the presenter. psxgpuvd has been retired: the PS1 GPU's draws go through
+the presenter (`src/present/vdraster.lisp`, tested by `voodoo_present`),
+using the blend helpers (`vd-blend-1`, `vd-config-register`) here.
 
 ## The N64 RDP pair (src/isel/rdpvd.lisp)
 

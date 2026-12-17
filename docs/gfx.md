@@ -296,8 +296,8 @@ refuses with the reason). The candidates, and why:
   texture, format P8, when the model has it) and keep a converted texture
   while its source is not written again.
 - **A blend or combine with no form.** First the GPU's own sequences: a
-  search over several passes of the same primitive (src/isel/psxgpuvd.lisp,
-  VD-BLEND-SEQUENCE). The PS1's B - F is three passes: 255 - B with a
+  search over several passes of the same primitive (src/present/vdraster.lisp,
+  vp-blend-search). The PS1's B - F is three passes: 255 - B with a
   white source and factor one-minus-destination, then + F, then 255 - x
   again; exact on all 65536 pairs. When no sequence exists, the CPU side:
   an LFB read of the covered pixels, the guest's equation on the CPU, an

@@ -20,7 +20,7 @@
 ;;;;   blend    the combine equation ((A - B) * C >> 7) + D searched over alphaMode's factors and
 ;;;;            a constant alpha, exact on all 65536 (source, destination) pairs; else sequences
 ;;;;            of up to 3 passes (a white or the primitive's source, factors that read no alpha),
-;;;;            as src/isel/psxgpuvd.lisp's VD-BLEND-SEQUENCE; searched when a mode is first met,
+;;;;            VP-BLEND-SEARCH; searched when a mode is first met,
 ;;;;            8 kept
 ;;;;   geometry the CPU's triangle setup (the start values and gradients of R, G, B, A in 12.12;
 ;;;;            the Voodoo2's setup unit has no DEFVD yet), each vertex moved by half a pixel so
