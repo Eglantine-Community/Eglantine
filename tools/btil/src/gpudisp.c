@@ -11,8 +11,35 @@
 #include "gpudisp.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#if defined(_MSC_VER) && !defined(__clang__) && !defined(__GNUC__)
+#include <intrin.h>
+#endif
+
+void ctil_engine_par_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n);
+
+static volatile long g_gpu_lock = 0;
+static void gpu_lock(void)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	while (__sync_lock_test_and_set(&g_gpu_lock, 1))
+		;
+#elif defined(_MSC_VER)
+	while (_InterlockedCompareExchange(&g_gpu_lock, 1, 0) != 0)
+		;
+#endif
+}
+static void gpu_unlock(void)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	__sync_lock_release(&g_gpu_lock);
+#elif defined(_MSC_VER)
+	_InterlockedExchange(&g_gpu_lock, 0);
+#endif
+}
 
 #ifdef _WIN32
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(int64_t *);
@@ -107,6 +134,33 @@ void ctil_cpu_probe(struct ctil_cpu_probe *out)
 	out->op_fs = (med_ns * UINT64_C(1000000)) / (PROBE_CPU_ITEMS * UINT64_C(256));
 	if (out->op_fs == 0)
 		out->op_fs = 1;
+	{
+		const uint32_t copy_bytes = 256u * 1024u;
+		uint8_t *src = (uint8_t *)malloc(copy_bytes);
+		uint8_t *dst = (uint8_t *)malloc(copy_bytes);
+		if (src && dst) {
+			uint64_t cp_samples[PROBE_RUNS];
+			uint64_t cp_ns;
+			volatile uint8_t csink = 0;
+			memset(src, 0x5A, copy_bytes);
+			memcpy(dst, src, copy_bytes);
+			csink = dst[0];
+			for (r = 0; r < PROBE_RUNS; r++) {
+				uint64_t t0 = probe_now_ns(), t1;
+				src[r * 1024u] = (uint8_t)(r + 1u);
+				memcpy(dst, src, copy_bytes);
+				csink ^= dst[r * 1024u];
+				t1 = probe_now_ns();
+				cp_samples[r] = t1 > t0 ? t1 - t0 : 0;
+			}
+			(void)csink;
+			cp_ns = probe_median_u64(cp_samples, PROBE_RUNS);
+			if (cp_ns > 0)
+				out->stage_mbps = ((uint64_t)copy_bytes * UINT64_C(1000)) / cp_ns;
+		}
+		free(src);
+		free(dst);
+	}
 }
 
 int ctil_gpu_split(uint64_t n, uint64_t gran, uint32_t nslots,
@@ -345,6 +399,23 @@ fail:
 	return 0;
 }
 
+static uint32_t vk_pick_wg_size(const VkPhysicalDeviceProperties *pp, uint32_t sg_size)
+{
+	uint32_t max_inv = pp->limits.maxComputeWorkGroupInvocations;
+	uint32_t max_x = pp->limits.maxComputeWorkGroupSize[0];
+	uint32_t cap = (max_inv > 0 && (max_x == 0 || max_inv < max_x)) ? max_inv : max_x;
+	uint32_t wg = 64u;
+	if (sg_size >= 16u && sg_size <= 256u)
+		wg = (pp->deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && sg_size <= 64u)
+		         ? sg_size * 4u
+		         : (sg_size < 32u ? sg_size * 2u : sg_size);
+	else if (pp->deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+		wg = 128u;
+	if (cap > 0 && wg > cap)
+		wg = cap;
+	return wg ? wg : 64u;
+}
+
 static uint32_t ctil_discover_vk(struct ctil_gpu_slot *out, uint32_t max_slots)
 {
 	struct vk_session vs;
@@ -364,7 +435,7 @@ static uint32_t ctil_discover_vk(struct ctil_gpu_slot *out, uint32_t max_slots)
 		VkPhysicalDeviceMemoryProperties mp;
 		VkQueueFamilyProperties qf[32];
 		uint32_t nqf = 32, qi, hi;
-		uint32_t ded_compute = 0, any_compute = 0;
+		uint32_t ded_compute = 0, any_compute = 0, sg_size = 0;
 		uint64_t dev_bytes = 0;
 		int has_host_vis = 0;
 		struct vk_ban_device bdev;
@@ -386,18 +457,28 @@ static uint32_t ctil_discover_vk(struct ctil_gpu_slot *out, uint32_t max_slots)
 		ids[i].discrete = out[i].discrete;
 		ids[i].cpu = pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 1 : 0;
 
-		if (vs.props2 && (VK_API_VERSION_MAJOR(pp.apiVersion) > 1 || VK_API_VERSION_MINOR(pp.apiVersion) >= 2)) {
+		if (vs.props2 && (VK_API_VERSION_MAJOR(pp.apiVersion) > 1 || VK_API_VERSION_MINOR(pp.apiVersion) >= 1)) {
 			VkPhysicalDeviceProperties2 p2;
+			VkPhysicalDeviceSubgroupProperties sgp;
 			VkPhysicalDeviceDriverProperties dp;
 			memset(&p2, 0, sizeof p2);
+			memset(&sgp, 0, sizeof sgp);
 			memset(&dp, 0, sizeof dp);
 			p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-			dp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
-			p2.pNext = &dp;
+			sgp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+			p2.pNext = &sgp;
+			if (VK_API_VERSION_MAJOR(pp.apiVersion) > 1 || VK_API_VERSION_MINOR(pp.apiVersion) >= 2) {
+				dp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+				sgp.pNext = &dp;
+			}
 			vs.props2(vs.pds[i], &p2);
-			ids[i].driver = (uint32_t)dp.driverID;
-			out[i].driver_id = (uint32_t)dp.driverID;
+			sg_size = sgp.subgroupSize;
+			if (VK_API_VERSION_MAJOR(pp.apiVersion) > 1 || VK_API_VERSION_MINOR(pp.apiVersion) >= 2) {
+				ids[i].driver = (uint32_t)dp.driverID;
+				out[i].driver_id = (uint32_t)dp.driverID;
+			}
 		}
+		out[i].wg_size = vk_pick_wg_size(&pp, sg_size);
 
 		memset(&feats, 0, sizeof feats);
 		vs.feats(vs.pds[i], &feats);
@@ -974,11 +1055,32 @@ static void probe_one_vk_device(const struct vk_session *vs, VkPhysicalDevice pd
 			goto cleanup;
 	}
 
-	/* Probe C: host-visible -> device-local copy rate on discrete GPUs */
-	if (discrete && d_copy &&
-	    probe_alloc_buf(dev, &mp, copy_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+	/* Probe C: host-visible staging memcpy rate (stage_mbps) + device-local copy rate */
+	if (probe_alloc_buf(dev, &mp, copy_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 	                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-	                    d_cbuf, d_req, d_amem, d_bind, &xsrc, &xmem) &&
+	                    d_cbuf, d_req, d_amem, d_bind, &xsrc, &xmem)) {
+		uint8_t *hsrc = (uint8_t *)malloc((size_t)copy_bytes);
+		void *xmapped = NULL;
+		if (hsrc && d_map(dev, xmem, 0, copy_bytes, 0, &xmapped) == VK_SUCCESS && xmapped) {
+			uint64_t st_samples[PROBE_RUNS];
+			uint64_t st_ns;
+			memset(hsrc, 0x3C, (size_t)copy_bytes);
+			memcpy(xmapped, hsrc, (size_t)copy_bytes);
+			for (r = 0; r < PROBE_RUNS; r++) {
+				uint64_t t0 = probe_now_ns(), t1;
+				hsrc[r * 1024u] = (uint8_t)(r + 1u);
+				memcpy(xmapped, hsrc, (size_t)copy_bytes);
+				t1 = probe_now_ns();
+				st_samples[r] = t1 > t0 ? t1 - t0 : 0;
+			}
+			d_unmap(dev, xmem);
+			st_ns = probe_median_u64(st_samples, PROBE_RUNS);
+			if (st_ns > 0)
+				out->stage_mbps = ((uint64_t)copy_bytes * UINT64_C(1000)) / st_ns;
+		}
+		free(hsrc);
+	}
+	if (discrete && d_copy && xsrc != VK_NULL_HANDLE &&
 	    probe_alloc_buf(dev, &mp, copy_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 	                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
 	                    d_cbuf, d_req, d_amem, d_bind, &dbuf, &dmem)) {
@@ -1049,6 +1151,22 @@ static void probe_one_vk_device(const struct vk_session *vs, VkPhysicalDevice pd
 	if (out->wg_fs > 0 && out->op_fs == 0)
 		out->op_fs = 1;
 	out->cost_fs = out->launch_fs + UINT64_C(64) * out->wg_fs;
+	{
+		uint32_t sg_size = 0;
+		if (vs->props2 &&
+		    (VK_API_VERSION_MAJOR(pp.apiVersion) > 1 || VK_API_VERSION_MINOR(pp.apiVersion) >= 1)) {
+			VkPhysicalDeviceProperties2 p2;
+			VkPhysicalDeviceSubgroupProperties sgp;
+			memset(&p2, 0, sizeof p2);
+			memset(&sgp, 0, sizeof sgp);
+			p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+			sgp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+			p2.pNext = &sgp;
+			vs->props2(pd, &p2);
+			sg_size = sgp.subgroupSize;
+		}
+		out->wg_size = vk_pick_wg_size(&pp, sg_size);
+	}
 	out->ok = 1;
 
 cleanup:
@@ -1134,136 +1252,242 @@ uint32_t ctil_gpu_probe(uint32_t slot_index, struct ctil_gpu_probe *out, uint32_
 	return ctil_probe_vk(slot_index, out, max_slots);
 }
 
-static int ctil_dispatch_vk(const struct ctil_gpu_dispatch_desc *desc)
-{
-	struct vk_session vs;
-	VkPhysicalDevice pd;
-	VkPhysicalDeviceFeatures feats, enable_feats;
-	VkPhysicalDeviceMemoryProperties mp;
-	VkQueueFamilyProperties qf[32];
-	uint32_t nqf = 32, qfam = UINT32_MAX, qi, gy, gz, i;
-	int have_ded = 0, ok = 0;
-	float qprio = 1.0f;
+#define VK_PIPE_CACHE_CAP 64u
 
+struct vk_pipe_entry {
+	uint64_t hash;
+	uint32_t word_count;
+	uint32_t wg_size;
+	uint32_t *words;
+	VkShaderModule sm;
+	VkPipeline pipe;
+};
+
+struct vk_slot_dev {
+	int ready;
+	uint32_t slot_index;
+	uint32_t qfam;
+	uint32_t max_groups_x;
+	VkDeviceSize max_storage_range;
+	VkPhysicalDeviceMemoryProperties mp;
+	VkDevice dev;
+	VkQueue q;
+	VkCommandPool cpool;
+	VkCommandBuffer cb;
+	VkFence fence;
+	VkDescriptorSetLayout sl[3];
+	VkPipelineLayout pl;
+	VkDescriptorPool dp;
+	VkDescriptorSet sets[3];
+	VkBuffer b0, b1, bs;
+	VkDeviceMemory m0, m1, ms;
+	VkDeviceSize b0_cap, b1_cap, bs_cap;
+	PFN_vkDestroyDevice d_destroy;
+	PFN_vkGetDeviceQueue d_queue;
+	PFN_vkDeviceWaitIdle d_idle;
+	PFN_vkCreateCommandPool d_cpool;
+	PFN_vkDestroyCommandPool d_dpool;
+	PFN_vkAllocateCommandBuffers d_acb;
+	PFN_vkResetCommandBuffer d_rcb;
+	PFN_vkBeginCommandBuffer d_bcb;
+	PFN_vkEndCommandBuffer d_ecb;
+	PFN_vkCreateFence d_cfence;
+	PFN_vkDestroyFence d_dfence;
+	PFN_vkResetFences d_rfences;
+	PFN_vkWaitForFences d_wfences;
+	PFN_vkQueueSubmit d_submit;
+	PFN_vkCreateBuffer d_cbuf;
+	PFN_vkDestroyBuffer d_dbuf;
+	PFN_vkGetBufferMemoryRequirements d_req;
+	PFN_vkAllocateMemory d_amem;
+	PFN_vkFreeMemory d_fmem;
+	PFN_vkBindBufferMemory d_bind;
+	PFN_vkMapMemory d_map;
+	PFN_vkUnmapMemory d_unmap;
+	PFN_vkCreateDescriptorSetLayout d_cdsl;
+	PFN_vkDestroyDescriptorSetLayout d_ddsl;
+	PFN_vkCreatePipelineLayout d_cpl;
+	PFN_vkDestroyPipelineLayout d_dpl;
+	PFN_vkCreateShaderModule d_csm;
+	PFN_vkDestroyShaderModule d_dsm;
+	PFN_vkCreateComputePipelines d_ccp;
+	PFN_vkDestroyPipeline d_dp;
+	PFN_vkCreateDescriptorPool d_cdp;
+	PFN_vkDestroyDescriptorPool d_ddp;
+	PFN_vkAllocateDescriptorSets d_ads;
+	PFN_vkUpdateDescriptorSets d_uds;
+	PFN_vkCmdBindPipeline d_bindp;
+	PFN_vkCmdBindDescriptorSets d_bindds;
+	PFN_vkCmdDispatch d_disp;
+	struct vk_pipe_entry pipes[VK_PIPE_CACHE_CAP];
+	uint32_t pipe_next;
+};
+
+static struct {
+	struct vk_session vs;
+	int vs_open;
+	int probed;
+	int atexit_reg;
+	uint32_t nslots;
+	struct ctil_gpu_slot slots[CTIL_GPU_SLOTS_MAX];
+	uint32_t nprobes;
+	struct ctil_gpu_probe probes[CTIL_GPU_SLOTS_MAX];
+	struct ctil_cpu_probe cpu_probe;
+	struct vk_slot_dev devs[CTIL_GPU_SLOTS_MAX];
+} g_vk;
+
+static uint64_t fnv1a_64(const uint32_t *w, uint32_t n)
+{
+	uint64_t h = UINT64_C(14695981039346656037);
+	uint32_t i;
+	for (i = 0; i < n; i++) {
+		h ^= (uint64_t)w[i];
+		h *= UINT64_C(1099511628211);
+	}
+	return h;
+}
+
+static void vk_slot_dev_destroy(struct vk_slot_dev *sd)
+{
+	uint32_t i;
+	if (!sd)
+		return;
+	if (sd->d_idle && sd->dev != VK_NULL_HANDLE)
+		sd->d_idle(sd->dev);
+	for (i = 0; i < VK_PIPE_CACHE_CAP; i++) {
+		if (sd->d_dp && sd->pipes[i].pipe != VK_NULL_HANDLE)
+			sd->d_dp(sd->dev, sd->pipes[i].pipe, NULL);
+		if (sd->d_dsm && sd->pipes[i].sm != VK_NULL_HANDLE)
+			sd->d_dsm(sd->dev, sd->pipes[i].sm, NULL);
+		free(sd->pipes[i].words);
+	}
+	if (sd->d_ddp && sd->dp != VK_NULL_HANDLE)
+		sd->d_ddp(sd->dev, sd->dp, NULL);
+	if (sd->d_dpl && sd->pl != VK_NULL_HANDLE)
+		sd->d_dpl(sd->dev, sd->pl, NULL);
+	for (i = 0; i < 3; i++) {
+		if (sd->d_ddsl && sd->sl[i] != VK_NULL_HANDLE)
+			sd->d_ddsl(sd->dev, sd->sl[i], NULL);
+	}
+	if (sd->d_dbuf && sd->b0 != VK_NULL_HANDLE)
+		sd->d_dbuf(sd->dev, sd->b0, NULL);
+	if (sd->d_dbuf && sd->b1 != VK_NULL_HANDLE)
+		sd->d_dbuf(sd->dev, sd->b1, NULL);
+	if (sd->d_dbuf && sd->bs != VK_NULL_HANDLE)
+		sd->d_dbuf(sd->dev, sd->bs, NULL);
+	if (sd->d_fmem && sd->m0 != VK_NULL_HANDLE)
+		sd->d_fmem(sd->dev, sd->m0, NULL);
+	if (sd->d_fmem && sd->m1 != VK_NULL_HANDLE)
+		sd->d_fmem(sd->dev, sd->m1, NULL);
+	if (sd->d_fmem && sd->ms != VK_NULL_HANDLE)
+		sd->d_fmem(sd->dev, sd->ms, NULL);
+	if (sd->d_dfence && sd->fence != VK_NULL_HANDLE)
+		sd->d_dfence(sd->dev, sd->fence, NULL);
+	if (sd->d_dpool && sd->cpool != VK_NULL_HANDLE)
+		sd->d_dpool(sd->dev, sd->cpool, NULL);
+	if (sd->d_destroy && sd->dev != VK_NULL_HANDLE)
+		sd->d_destroy(sd->dev, NULL);
+	memset(sd, 0, sizeof *sd);
+}
+
+static void vk_global_atexit(void)
+{
+	uint32_t i;
+	gpu_lock();
+	for (i = 0; i < CTIL_GPU_SLOTS_MAX; i++)
+		vk_slot_dev_destroy(&g_vk.devs[i]);
+	if (g_vk.vs_open) {
+		vk_session_close(&g_vk.vs);
+		g_vk.vs_open = 0;
+	}
+	g_vk.probed = 0;
+	gpu_unlock();
+}
+
+static int vk_ensure_session_locked(void)
+{
+	if (!g_vk.atexit_reg) {
+		atexit(vk_global_atexit);
+		g_vk.atexit_reg = 1;
+	}
+	if (!g_vk.vs_open) {
+		if (!vk_session_open(&g_vk.vs, "xspe-ctil-rt", CTIL_GPU_SLOTS_MAX))
+			return 0;
+		g_vk.vs_open = 1;
+	}
+	return 1;
+}
+
+static struct vk_slot_dev *vk_get_slot_dev_locked(uint32_t slot_index)
+{
+	struct vk_slot_dev *sd;
+	VkPhysicalDevice pd;
+	VkPhysicalDeviceProperties pp;
+	VkPhysicalDeviceFeatures feats, enable_feats;
+	VkQueueFamilyProperties qf[32];
+	uint32_t nqf = 32, qi, i;
+	int have_ded = 0;
+	float qprio = 1.0f;
 	PFN_vkCreateDevice p_cdev;
 	PFN_vkGetDeviceProcAddr p_gdpa;
-	PFN_vkDestroyDevice d_destroy = NULL;
-	PFN_vkGetDeviceQueue d_queue = NULL;
-	PFN_vkDeviceWaitIdle d_idle = NULL;
-	PFN_vkCreateCommandPool d_cpool = NULL;
-	PFN_vkDestroyCommandPool d_dpool = NULL;
-	PFN_vkAllocateCommandBuffers d_acb = NULL;
-	PFN_vkBeginCommandBuffer d_bcb = NULL;
-	PFN_vkEndCommandBuffer d_ecb = NULL;
-	PFN_vkCreateFence d_cfence = NULL;
-	PFN_vkDestroyFence d_dfence = NULL;
-	PFN_vkResetFences d_rfences = NULL;
-	PFN_vkWaitForFences d_wfences = NULL;
-	PFN_vkQueueSubmit d_submit = NULL;
-	PFN_vkCreateBuffer d_cbuf = NULL;
-	PFN_vkDestroyBuffer d_dbuf = NULL;
-	PFN_vkGetBufferMemoryRequirements d_req = NULL;
-	PFN_vkAllocateMemory d_amem = NULL;
-	PFN_vkFreeMemory d_fmem = NULL;
-	PFN_vkBindBufferMemory d_bind = NULL;
-	PFN_vkMapMemory d_map = NULL;
-	PFN_vkUnmapMemory d_unmap = NULL;
-	PFN_vkCreateDescriptorSetLayout d_cdsl = NULL;
-	PFN_vkDestroyDescriptorSetLayout d_ddsl = NULL;
-	PFN_vkCreatePipelineLayout d_cpl = NULL;
-	PFN_vkDestroyPipelineLayout d_dpl = NULL;
-	PFN_vkCreateShaderModule d_csm = NULL;
-	PFN_vkDestroyShaderModule d_dsm = NULL;
-	PFN_vkCreateComputePipelines d_ccp = NULL;
-	PFN_vkDestroyPipeline d_dp = NULL;
-	PFN_vkCreateDescriptorPool d_cdp = NULL;
-	PFN_vkDestroyDescriptorPool d_ddp = NULL;
-	PFN_vkAllocateDescriptorSets d_ads = NULL;
-	PFN_vkUpdateDescriptorSets d_uds = NULL;
-	PFN_vkCmdBindPipeline d_bindp = NULL;
-	PFN_vkCmdBindDescriptorSets d_bindds = NULL;
-	PFN_vkCmdDispatch d_disp = NULL;
 
-	VkDeviceQueueCreateInfo qci;
-	VkDeviceCreateInfo dci;
-	VkDevice dev = VK_NULL_HANDLE;
-	VkQueue q = VK_NULL_HANDLE;
-	VkCommandPool cpool = VK_NULL_HANDLE;
-	VkCommandBuffer cb = VK_NULL_HANDLE;
-	VkFence fence = VK_NULL_HANDLE;
-	VkBuffer b0 = VK_NULL_HANDLE, b1 = VK_NULL_HANDLE, bs = VK_NULL_HANDLE;
-	VkDeviceMemory m0 = VK_NULL_HANDLE, m1 = VK_NULL_HANDLE, ms = VK_NULL_HANDLE;
-	VkDescriptorSetLayout sl[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-	VkPipelineLayout pl = VK_NULL_HANDLE;
-	VkShaderModule sm = VK_NULL_HANDLE;
-	VkPipeline pipe = VK_NULL_HANDLE;
-	VkDescriptorPool dp = VK_NULL_HANDLE;
-	VkDescriptorSet sets[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-	VkDeviceSize u0_bytes, u1_bytes = 64u, buf_bytes;
-	void *mapped = NULL;
+	if (slot_index >= CTIL_GPU_SLOTS_MAX)
+		return NULL;
+	sd = &g_vk.devs[slot_index];
+	if (sd->ready)
+		return sd;
+	if (!vk_ensure_session_locked() || slot_index >= g_vk.vs.ndevs)
+		return NULL;
 
-	if (!desc || !desc->spv_words || desc->spv_word_count == 0 ||
-	    !desc->buf_words || desc->buf_word_count == 0 || desc->groups_x == 0)
-		return 0;
-	gy = desc->groups_y ? desc->groups_y : 1u;
-	gz = desc->groups_z ? desc->groups_z : 1u;
-	u0_bytes = (desc->u0_words && desc->u0_word_count > 0)
-	               ? (VkDeviceSize)desc->u0_word_count * sizeof(uint32_t)
-	               : (VkDeviceSize)64u;
-	buf_bytes = (VkDeviceSize)desc->buf_word_count * sizeof(uint32_t);
+	pd = g_vk.vs.pds[slot_index];
+	VK_SYM(g_vk.vs.gipa, g_vk.vs.inst, p_cdev, "vkCreateDevice");
+	VK_SYM(g_vk.vs.gipa, g_vk.vs.inst, p_gdpa, "vkGetDeviceProcAddr");
+	if (!p_cdev || !p_gdpa)
+		return NULL;
 
-	if (!vk_session_open(&vs, "xspe-ctil-dispatch", CTIL_GPU_SLOTS_MAX))
-		return 0;
-	if (desc->slot_index >= vs.ndevs) {
-		vk_session_close(&vs);
-		return 0;
-	}
-	pd = vs.pds[desc->slot_index];
-
-	VK_SYM(vs.gipa, vs.inst, p_cdev, "vkCreateDevice");
-	VK_SYM(vs.gipa, vs.inst, p_gdpa, "vkGetDeviceProcAddr");
-	if (!p_cdev || !p_gdpa) {
-		vk_session_close(&vs);
-		return 0;
-	}
-
-	memset(&mp, 0, sizeof mp);
-	vs.mem(pd, &mp);
-	vs.queues(pd, &nqf, qf);
+	memset(sd, 0, sizeof *sd);
+	sd->slot_index = slot_index;
+	sd->qfam = UINT32_MAX;
+	memset(&pp, 0, sizeof pp);
+	g_vk.vs.props(pd, &pp);
+	sd->max_groups_x = pp.limits.maxComputeWorkGroupCount[0];
+	sd->max_storage_range = pp.limits.maxStorageBufferRange;
+	g_vk.vs.mem(pd, &sd->mp);
+	g_vk.vs.queues(pd, &nqf, qf);
 	for (qi = 0; qi < nqf; qi++) {
 		if (qf[qi].queueFlags & VK_QUEUE_COMPUTE_BIT) {
 			int ded = !(qf[qi].queueFlags & VK_QUEUE_GRAPHICS_BIT);
-			if (qfam == UINT32_MAX || (ded && !have_ded)) {
-				qfam = qi;
+			if (sd->qfam == UINT32_MAX || (ded && !have_ded)) {
+				sd->qfam = qi;
 				have_ded = ded;
 			}
 		}
 	}
-	if (qfam == UINT32_MAX) {
-		vk_session_close(&vs);
-		return 0;
-	}
+	if (sd->qfam == UINT32_MAX)
+		return NULL;
 
 	memset(&feats, 0, sizeof feats);
 	memset(&enable_feats, 0, sizeof enable_feats);
-	vs.feats(pd, &feats);
+	g_vk.vs.feats(pd, &feats);
 	if (feats.shaderInt64)
 		enable_feats.shaderInt64 = VK_TRUE;
 
-	memset(&qci, 0, sizeof qci);
-	qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-	qci.queueFamilyIndex = qfam;
-	qci.queueCount = 1;
-	qci.pQueuePriorities = &qprio;
-	memset(&dci, 0, sizeof dci);
-	dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-	dci.queueCreateInfoCount = 1;
-	dci.pQueueCreateInfos = &qci;
-	if (feats.shaderInt64)
-		dci.pEnabledFeatures = &enable_feats;
-	if (p_cdev(pd, &dci, NULL, &dev) != VK_SUCCESS || dev == VK_NULL_HANDLE) {
-		vk_session_close(&vs);
-		return 0;
+	{
+		VkDeviceQueueCreateInfo qci;
+		VkDeviceCreateInfo dci;
+		memset(&qci, 0, sizeof qci);
+		qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+		qci.queueFamilyIndex = sd->qfam;
+		qci.queueCount = 1;
+		qci.pQueuePriorities = &qprio;
+		memset(&dci, 0, sizeof dci);
+		dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+		dci.queueCreateInfoCount = 1;
+		dci.pQueueCreateInfos = &qci;
+		if (feats.shaderInt64)
+			dci.pEnabledFeatures = &enable_feats;
+		if (p_cdev(pd, &dci, NULL, &sd->dev) != VK_SUCCESS || sd->dev == VK_NULL_HANDLE)
+			return NULL;
 	}
 
 #define DSYM(dst, name)                                 \
@@ -1272,125 +1496,91 @@ static int ctil_dispatch_vk(const struct ctil_gpu_dispatch_desc *desc)
 			PFN_vkVoidFunction vf;          \
 			__typeof__(dst) fn;             \
 		} _u;                                   \
-		_u.vf = p_gdpa(dev, name);              \
+		_u.vf = p_gdpa(sd->dev, name);          \
 		dst = _u.fn;                            \
 	} while (0)
-	DSYM(d_destroy, "vkDestroyDevice");
-	DSYM(d_queue, "vkGetDeviceQueue");
-	DSYM(d_idle, "vkDeviceWaitIdle");
-	DSYM(d_cpool, "vkCreateCommandPool");
-	DSYM(d_dpool, "vkDestroyCommandPool");
-	DSYM(d_acb, "vkAllocateCommandBuffers");
-	DSYM(d_bcb, "vkBeginCommandBuffer");
-	DSYM(d_ecb, "vkEndCommandBuffer");
-	DSYM(d_cfence, "vkCreateFence");
-	DSYM(d_dfence, "vkDestroyFence");
-	DSYM(d_rfences, "vkResetFences");
-	DSYM(d_wfences, "vkWaitForFences");
-	DSYM(d_submit, "vkQueueSubmit");
-	DSYM(d_cbuf, "vkCreateBuffer");
-	DSYM(d_dbuf, "vkDestroyBuffer");
-	DSYM(d_req, "vkGetBufferMemoryRequirements");
-	DSYM(d_amem, "vkAllocateMemory");
-	DSYM(d_fmem, "vkFreeMemory");
-	DSYM(d_bind, "vkBindBufferMemory");
-	DSYM(d_map, "vkMapMemory");
-	DSYM(d_unmap, "vkUnmapMemory");
-	DSYM(d_cdsl, "vkCreateDescriptorSetLayout");
-	DSYM(d_ddsl, "vkDestroyDescriptorSetLayout");
-	DSYM(d_cpl, "vkCreatePipelineLayout");
-	DSYM(d_dpl, "vkDestroyPipelineLayout");
-	DSYM(d_csm, "vkCreateShaderModule");
-	DSYM(d_dsm, "vkDestroyShaderModule");
-	DSYM(d_ccp, "vkCreateComputePipelines");
-	DSYM(d_dp, "vkDestroyPipeline");
-	DSYM(d_cdp, "vkCreateDescriptorPool");
-	DSYM(d_ddp, "vkDestroyDescriptorPool");
-	DSYM(d_ads, "vkAllocateDescriptorSets");
-	DSYM(d_uds, "vkUpdateDescriptorSets");
-	DSYM(d_bindp, "vkCmdBindPipeline");
-	DSYM(d_bindds, "vkCmdBindDescriptorSets");
-	DSYM(d_disp, "vkCmdDispatch");
+	DSYM(sd->d_destroy, "vkDestroyDevice");
+	DSYM(sd->d_queue, "vkGetDeviceQueue");
+	DSYM(sd->d_idle, "vkDeviceWaitIdle");
+	DSYM(sd->d_cpool, "vkCreateCommandPool");
+	DSYM(sd->d_dpool, "vkDestroyCommandPool");
+	DSYM(sd->d_acb, "vkAllocateCommandBuffers");
+	DSYM(sd->d_rcb, "vkResetCommandBuffer");
+	DSYM(sd->d_bcb, "vkBeginCommandBuffer");
+	DSYM(sd->d_ecb, "vkEndCommandBuffer");
+	DSYM(sd->d_cfence, "vkCreateFence");
+	DSYM(sd->d_dfence, "vkDestroyFence");
+	DSYM(sd->d_rfences, "vkResetFences");
+	DSYM(sd->d_wfences, "vkWaitForFences");
+	DSYM(sd->d_submit, "vkQueueSubmit");
+	DSYM(sd->d_cbuf, "vkCreateBuffer");
+	DSYM(sd->d_dbuf, "vkDestroyBuffer");
+	DSYM(sd->d_req, "vkGetBufferMemoryRequirements");
+	DSYM(sd->d_amem, "vkAllocateMemory");
+	DSYM(sd->d_fmem, "vkFreeMemory");
+	DSYM(sd->d_bind, "vkBindBufferMemory");
+	DSYM(sd->d_map, "vkMapMemory");
+	DSYM(sd->d_unmap, "vkUnmapMemory");
+	DSYM(sd->d_cdsl, "vkCreateDescriptorSetLayout");
+	DSYM(sd->d_ddsl, "vkDestroyDescriptorSetLayout");
+	DSYM(sd->d_cpl, "vkCreatePipelineLayout");
+	DSYM(sd->d_dpl, "vkDestroyPipelineLayout");
+	DSYM(sd->d_csm, "vkCreateShaderModule");
+	DSYM(sd->d_dsm, "vkDestroyShaderModule");
+	DSYM(sd->d_ccp, "vkCreateComputePipelines");
+	DSYM(sd->d_dp, "vkDestroyPipeline");
+	DSYM(sd->d_cdp, "vkCreateDescriptorPool");
+	DSYM(sd->d_ddp, "vkDestroyDescriptorPool");
+	DSYM(sd->d_ads, "vkAllocateDescriptorSets");
+	DSYM(sd->d_uds, "vkUpdateDescriptorSets");
+	DSYM(sd->d_bindp, "vkCmdBindPipeline");
+	DSYM(sd->d_bindds, "vkCmdBindDescriptorSets");
+	DSYM(sd->d_disp, "vkCmdDispatch");
 #undef DSYM
 
-	if (!d_destroy || !d_queue || !d_cpool || !d_dpool || !d_acb || !d_bcb || !d_ecb ||
-	    !d_cfence || !d_dfence || !d_rfences || !d_wfences || !d_submit || !d_cbuf || !d_dbuf ||
-	    !d_req || !d_amem || !d_fmem || !d_bind || !d_map || !d_unmap || !d_cdsl || !d_ddsl ||
-	    !d_cpl || !d_dpl || !d_csm || !d_dsm || !d_ccp || !d_dp || !d_cdp || !d_ddp || !d_ads ||
-	    !d_uds || !d_bindp || !d_bindds || !d_disp)
-		goto cleanup;
+	if (!sd->d_destroy || !sd->d_queue || !sd->d_cpool || !sd->d_dpool || !sd->d_acb || !sd->d_rcb ||
+	    !sd->d_bcb || !sd->d_ecb || !sd->d_cfence || !sd->d_dfence || !sd->d_rfences || !sd->d_wfences ||
+	    !sd->d_submit || !sd->d_cbuf || !sd->d_dbuf || !sd->d_req || !sd->d_amem || !sd->d_fmem ||
+	    !sd->d_bind || !sd->d_map || !sd->d_unmap || !sd->d_cdsl || !sd->d_ddsl || !sd->d_cpl ||
+	    !sd->d_dpl || !sd->d_csm || !sd->d_dsm || !sd->d_ccp || !sd->d_dp || !sd->d_cdp || !sd->d_ddp ||
+	    !sd->d_ads || !sd->d_uds || !sd->d_bindp || !sd->d_bindds || !sd->d_disp)
+		goto fail;
 
-	d_queue(dev, qfam, 0, &q);
+	sd->d_queue(sd->dev, sd->qfam, 0, &sd->q);
 
 	{
 		VkCommandPoolCreateInfo cpci;
 		VkCommandBufferAllocateInfo cbai;
 		VkFenceCreateInfo fci;
-		memset(&cpci, 0, sizeof cpci);
-		cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-		cpci.queueFamilyIndex = qfam;
-		if (d_cpool(dev, &cpci, NULL, &cpool) != VK_SUCCESS)
-			goto cleanup;
-		memset(&cbai, 0, sizeof cbai);
-		cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-		cbai.commandPool = cpool;
-		cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-		cbai.commandBufferCount = 1;
-		if (d_acb(dev, &cbai, &cb) != VK_SUCCESS)
-			goto cleanup;
-		memset(&fci, 0, sizeof fci);
-		fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-		if (d_cfence(dev, &fci, NULL, &fence) != VK_SUCCESS)
-			goto cleanup;
-	}
-
-	if (!probe_alloc_buf(dev, &mp, u0_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-	                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-	                     d_cbuf, d_req, d_amem, d_bind, &b0, &m0) ||
-	    !probe_alloc_buf(dev, &mp, u1_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-	                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-	                     d_cbuf, d_req, d_amem, d_bind, &b1, &m1) ||
-	    !probe_alloc_buf(dev, &mp, buf_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-	                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-	                     d_cbuf, d_req, d_amem, d_bind, &bs, &ms))
-		goto cleanup;
-
-	if (d_map(dev, m0, 0, u0_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
-		goto cleanup;
-	if (desc->u0_words && desc->u0_word_count > 0)
-		memcpy(mapped, desc->u0_words, (size_t)u0_bytes);
-	else
-		memset(mapped, 0, (size_t)u0_bytes);
-	d_unmap(dev, m0);
-
-	if (d_map(dev, m1, 0, u1_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
-		goto cleanup;
-	memset(mapped, 0, (size_t)u1_bytes);
-	d_unmap(dev, m1);
-
-	if (d_map(dev, ms, 0, buf_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
-		goto cleanup;
-	memcpy(mapped, desc->buf_words, (size_t)buf_bytes);
-	d_unmap(dev, ms);
-
-	{
 		VkDescriptorSetLayoutBinding lb[2];
 		VkDescriptorSetLayoutCreateInfo dl;
 		VkPipelineLayoutCreateInfo pli;
-		VkShaderModuleCreateInfo smci;
-		VkComputePipelineCreateInfo cpci;
 		VkDescriptorPoolSize dps[2];
 		VkDescriptorPoolCreateInfo dpci;
 		VkDescriptorSetAllocateInfo dsai;
-		VkDescriptorBufferInfo dbi[3];
-		VkWriteDescriptorSet w[3];
-		VkCommandBufferBeginInfo cbbi;
-		VkSubmitInfo si;
+
+		memset(&cpci, 0, sizeof cpci);
+		cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+		cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+		cpci.queueFamilyIndex = sd->qfam;
+		if (sd->d_cpool(sd->dev, &cpci, NULL, &sd->cpool) != VK_SUCCESS)
+			goto fail;
+		memset(&cbai, 0, sizeof cbai);
+		cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+		cbai.commandPool = sd->cpool;
+		cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+		cbai.commandBufferCount = 1;
+		if (sd->d_acb(sd->dev, &cbai, &sd->cb) != VK_SUCCESS)
+			goto fail;
+		memset(&fci, 0, sizeof fci);
+		fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+		if (sd->d_cfence(sd->dev, &fci, NULL, &sd->fence) != VK_SUCCESS)
+			goto fail;
 
 		memset(&dl, 0, sizeof dl);
 		dl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-		if (d_cdsl(dev, &dl, NULL, &sl[0]) != VK_SUCCESS)
-			goto cleanup;
+		if (sd->d_cdsl(sd->dev, &dl, NULL, &sd->sl[0]) != VK_SUCCESS)
+			goto fail;
 		memset(lb, 0, sizeof lb);
 		for (i = 0; i < 2; i++) {
 			lb[i].binding = i;
@@ -1400,38 +1590,21 @@ static int ctil_dispatch_vk(const struct ctil_gpu_dispatch_desc *desc)
 		}
 		dl.bindingCount = 2;
 		dl.pBindings = lb;
-		if (d_cdsl(dev, &dl, NULL, &sl[1]) != VK_SUCCESS)
-			goto cleanup;
+		if (sd->d_cdsl(sd->dev, &dl, NULL, &sd->sl[1]) != VK_SUCCESS)
+			goto fail;
 		lb[0].binding = 0;
 		lb[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		dl.bindingCount = 1;
 		dl.pBindings = lb;
-		if (d_cdsl(dev, &dl, NULL, &sl[2]) != VK_SUCCESS)
-			goto cleanup;
+		if (sd->d_cdsl(sd->dev, &dl, NULL, &sd->sl[2]) != VK_SUCCESS)
+			goto fail;
 
 		memset(&pli, 0, sizeof pli);
 		pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
 		pli.setLayoutCount = 3;
-		pli.pSetLayouts = sl;
-		if (d_cpl(dev, &pli, NULL, &pl) != VK_SUCCESS)
-			goto cleanup;
-
-		memset(&smci, 0, sizeof smci);
-		smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-		smci.codeSize = (size_t)desc->spv_word_count * sizeof(uint32_t);
-		smci.pCode = desc->spv_words;
-		if (d_csm(dev, &smci, NULL, &sm) != VK_SUCCESS)
-			goto cleanup;
-
-		memset(&cpci, 0, sizeof cpci);
-		cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-		cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-		cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-		cpci.stage.module = sm;
-		cpci.stage.pName = "main";
-		cpci.layout = pl;
-		if (d_ccp(dev, VK_NULL_HANDLE, 1, &cpci, NULL, &pipe) != VK_SUCCESS)
-			goto cleanup;
+		pli.pSetLayouts = sd->sl;
+		if (sd->d_cpl(sd->dev, &pli, NULL, &sd->pl) != VK_SUCCESS)
+			goto fail;
 
 		memset(dps, 0, sizeof dps);
 		dps[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -1443,111 +1616,327 @@ static int ctil_dispatch_vk(const struct ctil_gpu_dispatch_desc *desc)
 		dpci.maxSets = 3;
 		dpci.poolSizeCount = 2;
 		dpci.pPoolSizes = dps;
-		if (d_cdp(dev, &dpci, NULL, &dp) != VK_SUCCESS)
-			goto cleanup;
+		if (sd->d_cdp(sd->dev, &dpci, NULL, &sd->dp) != VK_SUCCESS)
+			goto fail;
 
 		memset(&dsai, 0, sizeof dsai);
 		dsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-		dsai.descriptorPool = dp;
+		dsai.descriptorPool = sd->dp;
 		dsai.descriptorSetCount = 3;
-		dsai.pSetLayouts = sl;
-		if (d_ads(dev, &dsai, sets) != VK_SUCCESS)
-			goto cleanup;
+		dsai.pSetLayouts = sd->sl;
+		if (sd->d_ads(sd->dev, &dsai, sd->sets) != VK_SUCCESS)
+			goto fail;
+	}
+	sd->ready = 1;
+	return sd;
 
-		memset(dbi, 0, sizeof dbi);
-		dbi[0].buffer = b0;
-		dbi[0].range = u0_bytes;
-		dbi[1].buffer = b1;
-		dbi[1].range = u1_bytes;
-		dbi[2].buffer = bs;
-		dbi[2].range = buf_bytes;
-		memset(w, 0, sizeof w);
-		w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		w[0].dstSet = sets[1];
-		w[0].dstBinding = 0;
-		w[0].descriptorCount = 1;
-		w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		w[0].pBufferInfo = &dbi[0];
-		w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		w[1].dstSet = sets[1];
-		w[1].dstBinding = 1;
-		w[1].descriptorCount = 1;
-		w[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		w[1].pBufferInfo = &dbi[1];
-		w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		w[2].dstSet = sets[2];
-		w[2].dstBinding = 0;
-		w[2].descriptorCount = 1;
-		w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-		w[2].pBufferInfo = &dbi[2];
-		d_uds(dev, 3, w, 0, NULL);
+fail:
+	vk_slot_dev_destroy(sd);
+	return NULL;
+}
 
-		memset(&cbbi, 0, sizeof cbbi);
-		cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-		if (d_bcb(cb, &cbbi) != VK_SUCCESS)
-			goto cleanup;
-		d_bindp(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
-		d_bindds(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 3, sets, 0, NULL);
-		d_disp(cb, desc->groups_x, gy, gz);
-		if (d_ecb(cb) != VK_SUCCESS)
-			goto cleanup;
+static int vk_ensure_buf_locked(struct vk_slot_dev *sd, VkBuffer *buf, VkDeviceMemory *mem, VkDeviceSize *cap,
+                                VkDeviceSize needed, VkBufferUsageFlags usage)
+{
+	if (*buf != VK_NULL_HANDLE && *cap >= needed)
+		return 1;
+	if (*buf != VK_NULL_HANDLE) {
+		sd->d_dbuf(sd->dev, *buf, NULL);
+		*buf = VK_NULL_HANDLE;
+	}
+	if (*mem != VK_NULL_HANDLE) {
+		sd->d_fmem(sd->dev, *mem, NULL);
+		*mem = VK_NULL_HANDLE;
+	}
+	*cap = 0;
+	if (!probe_alloc_buf(sd->dev, &sd->mp, needed, usage,
+	                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
+	                     sd->d_cbuf, sd->d_req, sd->d_amem, sd->d_bind, buf, mem))
+		return 0;
+	*cap = needed;
+	return 1;
+}
 
-		memset(&si, 0, sizeof si);
-		si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-		si.commandBufferCount = 1;
-		si.pCommandBuffers = &cb;
-		d_rfences(dev, 1, &fence);
-		if (d_submit(q, 1, &si, fence) != VK_SUCCESS ||
-		    d_wfences(dev, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-			goto cleanup;
+static VkPipeline vk_get_pipeline_locked(struct vk_slot_dev *sd, const uint32_t *spv_words,
+                                         uint32_t spv_word_count, uint32_t wg_size, int *dev_lost)
+{
+	uint64_t h = fnv1a_64(spv_words, spv_word_count);
+	uint32_t i, slot;
+	struct vk_pipe_entry *pe;
+	VkShaderModuleCreateInfo smci;
+	VkComputePipelineCreateInfo cpci;
+	VkSpecializationMapEntry smap;
+	VkSpecializationInfo sinfo;
+	VkResult vr;
+
+	for (i = 0; i < VK_PIPE_CACHE_CAP; i++) {
+		pe = &sd->pipes[i];
+		if (pe->pipe != VK_NULL_HANDLE && pe->hash == h && pe->word_count == spv_word_count &&
+		    pe->wg_size == wg_size && pe->words &&
+		    memcmp(pe->words, spv_words, (size_t)spv_word_count * sizeof(uint32_t)) == 0)
+			return pe->pipe;
 	}
 
-	if (d_map(dev, ms, 0, buf_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
-		goto cleanup;
-	memcpy(desc->buf_words, mapped, (size_t)buf_bytes);
-	d_unmap(dev, ms);
+	slot = sd->pipe_next % VK_PIPE_CACHE_CAP;
+	sd->pipe_next = (sd->pipe_next + 1u) % VK_PIPE_CACHE_CAP;
+	pe = &sd->pipes[slot];
+	if (pe->pipe != VK_NULL_HANDLE)
+		sd->d_dp(sd->dev, pe->pipe, NULL);
+	if (pe->sm != VK_NULL_HANDLE)
+		sd->d_dsm(sd->dev, pe->sm, NULL);
+	free(pe->words);
+	memset(pe, 0, sizeof *pe);
+
+	pe->words = (uint32_t *)malloc((size_t)spv_word_count * sizeof(uint32_t));
+	if (!pe->words)
+		return VK_NULL_HANDLE;
+	memcpy(pe->words, spv_words, (size_t)spv_word_count * sizeof(uint32_t));
+
+	memset(&smci, 0, sizeof smci);
+	smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+	smci.codeSize = (size_t)spv_word_count * sizeof(uint32_t);
+	smci.pCode = spv_words;
+	vr = sd->d_csm(sd->dev, &smci, NULL, &pe->sm);
+	if (vr != VK_SUCCESS) {
+		if (vr == VK_ERROR_DEVICE_LOST)
+			*dev_lost = 1;
+		free(pe->words);
+		pe->words = NULL;
+		return VK_NULL_HANDLE;
+	}
+
+	memset(&cpci, 0, sizeof cpci);
+	cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+	cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+	cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+	cpci.stage.module = pe->sm;
+	cpci.stage.pName = "main";
+	if (wg_size > 0) {
+		memset(&smap, 0, sizeof smap);
+		smap.constantID = 0;
+		smap.offset = 0;
+		smap.size = sizeof(uint32_t);
+		memset(&sinfo, 0, sizeof sinfo);
+		sinfo.mapEntryCount = 1;
+		sinfo.pMapEntries = &smap;
+		sinfo.dataSize = sizeof(uint32_t);
+		sinfo.pData = &wg_size;
+		cpci.stage.pSpecializationInfo = &sinfo;
+	}
+	cpci.layout = sd->pl;
+	vr = sd->d_ccp(sd->dev, VK_NULL_HANDLE, 1, &cpci, NULL, &pe->pipe);
+	if (vr != VK_SUCCESS) {
+		if (vr == VK_ERROR_DEVICE_LOST)
+			*dev_lost = 1;
+		sd->d_dsm(sd->dev, pe->sm, NULL);
+		pe->sm = VK_NULL_HANDLE;
+		free(pe->words);
+		pe->words = NULL;
+		return VK_NULL_HANDLE;
+	}
+	pe->hash = h;
+	pe->word_count = spv_word_count;
+	pe->wg_size = wg_size;
+	return pe->pipe;
+}
+
+static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *spv_words, uint32_t spv_word_count,
+                               uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
+                               uint32_t *buf_words, uint32_t buf_word_count,
+                               uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
+{
+	struct vk_slot_dev *sd;
+	VkPipeline pipe;
+	VkDeviceSize u0_bytes, u1_bytes = 64u, buf_bytes;
+	VkDescriptorBufferInfo dbi[3];
+	VkWriteDescriptorSet w[3];
+	VkCommandBufferBeginInfo cbbi;
+	VkSubmitInfo si;
+	void *mapped = NULL;
+	uint32_t gy = groups_y ? groups_y : 1u;
+	uint32_t gz = groups_z ? groups_z : 1u;
+	int dev_lost = 0, ok = 0;
+	VkResult vr;
+
+	if (!spv_words || spv_word_count == 0 || !buf_words || buf_word_count == 0 || groups_x == 0)
+		return 0;
+	u0_bytes = (u0_words && u0_word_count > 0) ? (VkDeviceSize)u0_word_count * sizeof(uint32_t) : (VkDeviceSize)64u;
+	buf_bytes = (VkDeviceSize)buf_word_count * sizeof(uint32_t);
+
+	gpu_lock();
+	sd = vk_get_slot_dev_locked(slot_index);
+	if (!sd)
+		goto out;
+	if (sd->max_groups_x > 0 && groups_x > sd->max_groups_x)
+		goto out;
+	if (sd->max_storage_range > 0 && buf_bytes > (VkDeviceSize)sd->max_storage_range)
+		goto out;
+	if (!vk_ensure_buf_locked(sd, &sd->b0, &sd->m0, &sd->b0_cap, u0_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) ||
+	    !vk_ensure_buf_locked(sd, &sd->b1, &sd->m1, &sd->b1_cap, u1_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) ||
+	    !vk_ensure_buf_locked(sd, &sd->bs, &sd->ms, &sd->bs_cap, buf_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+		goto out;
+
+	if (sd->d_map(sd->dev, sd->m0, 0, u0_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
+		goto out;
+	if (u0_words && u0_word_count > 0)
+		memcpy(mapped, u0_words, (size_t)u0_bytes);
+	else
+		memset(mapped, 0, (size_t)u0_bytes);
+	sd->d_unmap(sd->dev, sd->m0);
+
+	if (sd->d_map(sd->dev, sd->m1, 0, u1_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
+		goto out;
+	memset(mapped, 0, (size_t)u1_bytes);
+	sd->d_unmap(sd->dev, sd->m1);
+
+	if (sd->d_map(sd->dev, sd->ms, 0, buf_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
+		goto out;
+	memcpy(mapped, buf_words, (size_t)buf_bytes);
+	sd->d_unmap(sd->dev, sd->ms);
+
+	pipe = vk_get_pipeline_locked(sd, spv_words, spv_word_count, wg_size, &dev_lost);
+	if (pipe == VK_NULL_HANDLE)
+		goto out;
+
+	memset(dbi, 0, sizeof dbi);
+	dbi[0].buffer = sd->b0;
+	dbi[0].range = u0_bytes;
+	dbi[1].buffer = sd->b1;
+	dbi[1].range = u1_bytes;
+	dbi[2].buffer = sd->bs;
+	dbi[2].range = buf_bytes;
+	memset(w, 0, sizeof w);
+	w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	w[0].dstSet = sd->sets[1];
+	w[0].dstBinding = 0;
+	w[0].descriptorCount = 1;
+	w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	w[0].pBufferInfo = &dbi[0];
+	w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	w[1].dstSet = sd->sets[1];
+	w[1].dstBinding = 1;
+	w[1].descriptorCount = 1;
+	w[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	w[1].pBufferInfo = &dbi[1];
+	w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	w[2].dstSet = sd->sets[2];
+	w[2].dstBinding = 0;
+	w[2].descriptorCount = 1;
+	w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	w[2].pBufferInfo = &dbi[2];
+	sd->d_uds(sd->dev, 3, w, 0, NULL);
+
+	sd->d_rcb(sd->cb, 0);
+	memset(&cbbi, 0, sizeof cbbi);
+	cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	if (sd->d_bcb(sd->cb, &cbbi) != VK_SUCCESS)
+		goto out;
+	sd->d_bindp(sd->cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+	sd->d_bindds(sd->cb, VK_PIPELINE_BIND_POINT_COMPUTE, sd->pl, 0, 3, sd->sets, 0, NULL);
+	sd->d_disp(sd->cb, groups_x, gy, gz);
+	if (sd->d_ecb(sd->cb) != VK_SUCCESS)
+		goto out;
+
+	memset(&si, 0, sizeof si);
+	si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	si.commandBufferCount = 1;
+	si.pCommandBuffers = &sd->cb;
+	sd->d_rfences(sd->dev, 1, &sd->fence);
+	vr = sd->d_submit(sd->q, 1, &si, sd->fence);
+	if (vr != VK_SUCCESS) {
+		if (vr == VK_ERROR_DEVICE_LOST)
+			dev_lost = 1;
+		goto out;
+	}
+	vr = sd->d_wfences(sd->dev, 1, &sd->fence, VK_TRUE, UINT64_MAX);
+	if (vr != VK_SUCCESS) {
+		if (vr == VK_ERROR_DEVICE_LOST)
+			dev_lost = 1;
+		goto out;
+	}
+
+	vr = sd->d_map(sd->dev, sd->ms, 0, buf_bytes, 0, &mapped);
+	if (vr != VK_SUCCESS || !mapped) {
+		if (vr == VK_ERROR_DEVICE_LOST)
+			dev_lost = 1;
+		goto out;
+	}
+	memcpy(buf_words, mapped, (size_t)buf_bytes);
+	sd->d_unmap(sd->dev, sd->ms);
 	ok = 1;
 
-cleanup:
-	if (d_idle && dev != VK_NULL_HANDLE)
-		d_idle(dev);
-	if (d_ddp && dp != VK_NULL_HANDLE)
-		d_ddp(dev, dp, NULL);
-	if (d_dp && pipe != VK_NULL_HANDLE)
-		d_dp(dev, pipe, NULL);
-	if (d_dsm && sm != VK_NULL_HANDLE)
-		d_dsm(dev, sm, NULL);
-	if (d_dpl && pl != VK_NULL_HANDLE)
-		d_dpl(dev, pl, NULL);
-	for (i = 0; i < 3; i++) {
-		if (d_ddsl && sl[i] != VK_NULL_HANDLE)
-			d_ddsl(dev, sl[i], NULL);
-	}
-	if (d_dbuf && b0 != VK_NULL_HANDLE)
-		d_dbuf(dev, b0, NULL);
-	if (d_dbuf && b1 != VK_NULL_HANDLE)
-		d_dbuf(dev, b1, NULL);
-	if (d_dbuf && bs != VK_NULL_HANDLE)
-		d_dbuf(dev, bs, NULL);
-	if (d_fmem && m0 != VK_NULL_HANDLE)
-		d_fmem(dev, m0, NULL);
-	if (d_fmem && m1 != VK_NULL_HANDLE)
-		d_fmem(dev, m1, NULL);
-	if (d_fmem && ms != VK_NULL_HANDLE)
-		d_fmem(dev, ms, NULL);
-	if (d_dfence && fence != VK_NULL_HANDLE)
-		d_dfence(dev, fence, NULL);
-	if (d_dpool && cpool != VK_NULL_HANDLE)
-		d_dpool(dev, cpool, NULL);
-	if (d_destroy && dev != VK_NULL_HANDLE)
-		d_destroy(dev, NULL);
-	vk_session_close(&vs);
+out:
+	if (dev_lost && sd)
+		vk_slot_dev_destroy(sd);
+	gpu_unlock();
 	return ok;
+}
+
+static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct ctil_gpu_slot *slot_out,
+                                   struct ctil_gpu_probe *probe_out, struct ctil_cpu_probe *cpu_out)
+{
+	uint32_t i, j;
+	int best = -1;
+	const struct ctil_gpu_slot *best_sl = NULL;
+
+	gpu_lock();
+	if (!g_vk.probed) {
+		if (!g_vk.atexit_reg) {
+			atexit(vk_global_atexit);
+			g_vk.atexit_reg = 1;
+		}
+		g_vk.nslots = ctil_discover_vk(g_vk.slots, CTIL_GPU_SLOTS_MAX);
+		if (g_vk.nslots > 0)
+			g_vk.nprobes = ctil_probe_vk(UINT32_MAX, g_vk.probes, CTIL_GPU_SLOTS_MAX);
+		ctil_cpu_probe(&g_vk.cpu_probe);
+		g_vk.probed = 1;
+	}
+	if (cpu_out)
+		*cpu_out = g_vk.cpu_probe;
+
+	for (i = 0; i < g_vk.nprobes; i++) {
+		uint32_t idx = g_vk.probes[i].index;
+		const struct ctil_gpu_slot *sl = NULL;
+		if (!g_vk.probes[i].ok)
+			continue;
+		for (j = 0; j < g_vk.nslots; j++) {
+			if (g_vk.slots[j].index == idx) {
+				sl = &g_vk.slots[j];
+				break;
+			}
+		}
+		if (!sl || sl->shadowed || sl->compute_queues == 0)
+			continue;
+		if (kd && kd->needs_int64 && !sl->int64_ok)
+			continue;
+		if (kd && !kd->ban_opsrem_ok && sl->ban_opsrem)
+			continue;
+		if (!best_sl || sl->tier > best_sl->tier ||
+		    (sl->tier == best_sl->tier && sl->discrete > best_sl->discrete) ||
+		    (sl->tier == best_sl->tier && sl->discrete == best_sl->discrete &&
+		     g_vk.probes[i].cost_fs < g_vk.probes[best].cost_fs)) {
+			best = (int)i;
+			best_sl = sl;
+		}
+	}
+	if (best >= 0 && best_sl) {
+		if (probe_out)
+			*probe_out = g_vk.probes[best];
+		if (slot_out)
+			*slot_out = *best_sl;
+	}
+	gpu_unlock();
+	return best >= 0 ? 1 : 0;
 }
 
 int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 {
-	return ctil_dispatch_vk(desc);
+	if (!desc)
+		return 0;
+	return gpudisp_exec_cached(desc->slot_index, desc->spv_words, desc->spv_word_count, 0,
+	                           desc->u0_words, desc->u0_word_count,
+	                           desc->buf_words, desc->buf_word_count,
+	                           desc->groups_x, desc->groups_y, desc->groups_z);
 }
 
 #else
@@ -1573,4 +1962,377 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 	return 0;
 }
 
+static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct ctil_gpu_slot *slot_out,
+                                   struct ctil_gpu_probe *probe_out, struct ctil_cpu_probe *cpu_out)
+{
+	(void)kd;
+	(void)slot_out;
+	(void)probe_out;
+	if (cpu_out)
+		memset(cpu_out, 0, sizeof *cpu_out);
+	return 0;
+}
+
+static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *spv_words, uint32_t spv_word_count,
+                               uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
+                               uint32_t *buf_words, uint32_t buf_word_count,
+                               uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
+{
+	(void)slot_index;
+	(void)spv_words;
+	(void)spv_word_count;
+	(void)wg_size;
+	(void)u0_words;
+	(void)u0_word_count;
+	(void)buf_words;
+	(void)buf_word_count;
+	(void)groups_x;
+	(void)groups_y;
+	(void)groups_z;
+	return 0;
+}
+
 #endif
+
+static struct ctil_gpu_stats g_gpu_stats;
+static int g_gpu_force_fail = 0;
+static int g_gpu_fallback_logged = 0;
+
+static void gpu_log_fallback_once(const char *reason)
+{
+	gpu_lock();
+	g_gpu_stats.cpu_fallbacks++;
+	if (!g_gpu_fallback_logged) {
+		g_gpu_fallback_logged = 1;
+		fprintf(stderr, "ctil: GPU dispatch fallback to CPU (%s)\n", reason);
+	}
+	gpu_unlock();
+}
+
+static void pack_kernel_args(uint32_t *dst, const void *ctx, const struct ctil_gpu_kernel_desc *kd,
+                             const uint32_t *buf_byte_offs)
+{
+	uint32_t pos = 0, i;
+	const uint8_t *base = (const uint8_t *)ctx;
+	for (i = 0; i < kd->nscalars; i++) {
+		const struct ctil_gpu_scalar_desc *sc = &kd->scalars[i];
+		const uint8_t *p = base ? base + sc->ctx_off : NULL;
+		if (!p) {
+			dst[pos++] = 0;
+			if (sc->size_bytes == 8)
+				dst[pos++] = 0;
+			continue;
+		}
+		if (sc->size_bytes == 1) {
+			dst[pos++] = sc->signed_val ? (uint32_t)(int32_t)*(const int8_t *)p
+			                            : (uint32_t)*(const uint8_t *)p;
+		} else if (sc->size_bytes == 2) {
+			int16_t s16 = 0;
+			uint16_t u16 = 0;
+			if (sc->signed_val) {
+				memcpy(&s16, p, 2);
+				dst[pos++] = (uint32_t)(int32_t)s16;
+			} else {
+				memcpy(&u16, p, 2);
+				dst[pos++] = (uint32_t)u16;
+			}
+		} else if (sc->size_bytes == 8) {
+			uint64_t v64 = 0;
+			memcpy(&v64, p, 8);
+			dst[pos++] = (uint32_t)(v64 & UINT64_C(0xFFFFFFFF));
+			dst[pos++] = (uint32_t)(v64 >> 32);
+		} else {
+			uint32_t v32 = 0;
+			memcpy(&v32, p, 4);
+			dst[pos++] = v32;
+		}
+	}
+	for (i = 0; i < kd->nbufs; i++)
+		dst[pos++] = buf_byte_offs[i];
+}
+
+void ctil_gpu_get_stats(struct ctil_gpu_stats *out)
+{
+	if (!out)
+		return;
+	gpu_lock();
+	*out = g_gpu_stats;
+	gpu_unlock();
+}
+
+void ctil_gpu_reset_stats(void)
+{
+	gpu_lock();
+	memset(&g_gpu_stats, 0, sizeof g_gpu_stats);
+	gpu_unlock();
+}
+
+void ctil_gpu_force_fail(int fail)
+{
+	gpu_lock();
+	g_gpu_force_fail = fail ? 1 : 0;
+	gpu_unlock();
+}
+
+void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
+                  const struct ctil_gpu_kernel_desc *kdesc,
+                  uint64_t gl, uint64_t gp, uint64_t cp)
+{
+	struct ctil_gpu_slot slot = {0};
+	struct ctil_gpu_probe probe = {0};
+	struct ctil_cpu_probe cpu_probe = {0};
+	uint32_t wg_size, groups_x, b, i;
+	uint32_t scalar_words = 0, total_u0_slots, spill_words, total_words;
+	uint32_t u0_words[16];
+	uint32_t *buf_byte_offs = NULL, *buf_off_words = NULL, *buf_wcnts = NULL, *buf_words = NULL;
+	uint64_t up_bytes = 0, rb_bytes = 0, mbps = 0, xfer_fs = 0;
+	uint64_t ops, gpu_launch, gpu_per, cpu_per;
+	uint64_t launch_arr[2], per_arr[2], split_out[2];
+	int force_fail;
+
+	(void)gl;
+	if (n == 0)
+		return;
+
+	gpu_lock();
+	force_fail = g_gpu_force_fail;
+	gpu_unlock();
+
+	if (!kdesc || !kdesc->spv_words || kdesc->spv_word_count == 0) {
+		if (force_fail)
+			gpu_log_fallback_once("forced launch failure");
+		else {
+			gpu_lock();
+			g_gpu_stats.cpu_priced_skips++;
+			gpu_unlock();
+		}
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	if (!gpudisp_get_cached_slot(kdesc, &slot, &probe, &cpu_probe)) {
+		if (force_fail)
+			gpu_log_fallback_once("forced launch failure (no GPU slot)");
+		else {
+			gpu_lock();
+			g_gpu_stats.cpu_priced_skips++;
+			gpu_unlock();
+		}
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	wg_size = probe.wg_size ? probe.wg_size : (slot.wg_size ? slot.wg_size : 64u);
+	if (wg_size == 0)
+		wg_size = 64u;
+
+	for (i = 0; i < kdesc->nscalars; i++)
+		scalar_words += (kdesc->scalars[i].size_bytes == 8) ? 2u : 1u;
+	total_u0_slots = 2u + scalar_words + kdesc->nbufs;
+	spill_words = (total_u0_slots > 16u) ? (total_u0_slots - 2u) : 0u;
+	total_words = 1u + spill_words;
+
+	if (kdesc->nbufs > 0) {
+		buf_byte_offs = (uint32_t *)malloc((size_t)kdesc->nbufs * sizeof(uint32_t));
+		buf_off_words = (uint32_t *)malloc((size_t)kdesc->nbufs * sizeof(uint32_t));
+		buf_wcnts = (uint32_t *)malloc((size_t)kdesc->nbufs * sizeof(uint32_t));
+		if (!buf_byte_offs || !buf_off_words || !buf_wcnts) {
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			gpu_log_fallback_once("staging metadata allocation failed");
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
+	}
+
+	for (b = 0; b < kdesc->nbufs; b++) {
+		uint32_t elem_b = kdesc->bufs[b].elem_bytes ? (uint32_t)kdesc->bufs[b].elem_bytes : 4u;
+		uint32_t writable = (kdesc->bufs[b].flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+		uint64_t len = (uint64_t)kdesc->bufs[b].len;
+		uint64_t wcnt64;
+		uint64_t raw_bytes;
+		if (writable && elem_b < 4u)
+			wcnt64 = len;
+		else if (!writable && elem_b < 4u)
+			wcnt64 = (len * (uint64_t)elem_b + 3u) / 4u;
+		else if (elem_b == 8u)
+			wcnt64 = len * 2u;
+		else
+			wcnt64 = len;
+		if (wcnt64 > (uint64_t)UINT32_MAX || (uint64_t)total_words + wcnt64 > (uint64_t)(UINT32_C(1) << 28)) {
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			gpu_log_fallback_once("staging buffer exceeds safety limit");
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
+		buf_off_words[b] = total_words;
+		buf_byte_offs[b] = total_words * 4u;
+		buf_wcnts[b] = (uint32_t)wcnt64;
+		total_words += (uint32_t)wcnt64;
+		raw_bytes = wcnt64 * UINT64_C(4);
+		up_bytes += raw_bytes;
+		if (writable)
+			rb_bytes += raw_bytes;
+	}
+
+	mbps = probe.copy_mbps;
+	if (probe.stage_mbps > 0 && (mbps == 0 || probe.stage_mbps < mbps))
+		mbps = probe.stage_mbps;
+	if (mbps > 0 && (up_bytes + rb_bytes) > 0) {
+		uint64_t xb = up_bytes + rb_bytes;
+		xfer_fs = (xb <= UINT64_C(1000000000)) ? ((xb * UINT64_C(1000000000)) / mbps)
+		                                       : ((xb / mbps) * UINT64_C(1000000000));
+	}
+	ops = kdesc->ops_per_item ? kdesc->ops_per_item : 1u;
+	gpu_launch = probe.launch_fs + xfer_fs;
+	gpu_per = probe.op_fs ? (ops * probe.op_fs) : (gp ? gp : 1u);
+	if (gpu_per == 0)
+		gpu_per = 1u;
+	cpu_per = cp ? cp : (ops * (cpu_probe.op_fs ? cpu_probe.op_fs : UINT64_C(1000)));
+	if (cpu_per == 0)
+		cpu_per = 1u;
+
+	launch_arr[0] = gpu_launch;
+	launch_arr[1] = 0;
+	per_arr[0] = gpu_per;
+	per_arr[1] = cpu_per;
+	split_out[0] = 0;
+	split_out[1] = 0;
+	if (!ctil_gpu_split((uint64_t)n, (uint64_t)wg_size, 2u, launch_arr, per_arr, split_out, NULL) ||
+	    split_out[0] == 0) {
+		free(buf_byte_offs);
+		free(buf_off_words);
+		free(buf_wcnts);
+		gpu_lock();
+		g_gpu_stats.cpu_priced_skips++;
+		gpu_unlock();
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	if (force_fail) {
+		free(buf_byte_offs);
+		free(buf_off_words);
+		free(buf_wcnts);
+		gpu_log_fallback_once("forced launch failure");
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	groups_x = (uint32_t)(((uint64_t)n + (uint64_t)wg_size - 1u) / (uint64_t)wg_size);
+	buf_words = (uint32_t *)calloc((size_t)total_words, sizeof(uint32_t));
+	if (!buf_words) {
+		free(buf_byte_offs);
+		free(buf_off_words);
+		free(buf_wcnts);
+		gpu_log_fallback_once("staging buffer allocation failed");
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	memset(u0_words, 0, sizeof u0_words);
+	u0_words[0] = n;
+	u0_words[1] = wg_size;
+	if (spill_words == 0)
+		pack_kernel_args(&u0_words[2], ctx, kdesc, buf_byte_offs);
+	else
+		pack_kernel_args(&buf_words[1], ctx, kdesc, buf_byte_offs);
+
+	for (b = 0; b < kdesc->nbufs; b++) {
+		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+		uint32_t *dst = buf_words + buf_off_words[b];
+		uint32_t elem_b = bd->elem_bytes ? (uint32_t)bd->elem_bytes : 4u;
+		uint32_t writable = (bd->flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+		uint32_t j;
+		if (!bd->host_ptr && bd->len > 0) {
+			free(buf_words);
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			gpu_log_fallback_once("null host buffer pointer");
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
+		if (bd->len == 0)
+			continue;
+		if (writable && elem_b == 1u) {
+			if (bd->signed_elem) {
+				const int8_t *s8 = (const int8_t *)bd->host_ptr;
+				for (j = 0; j < bd->len; j++)
+					dst[j] = (uint32_t)(int32_t)s8[j];
+			} else {
+				const uint8_t *u8 = (const uint8_t *)bd->host_ptr;
+				for (j = 0; j < bd->len; j++)
+					dst[j] = (uint32_t)u8[j];
+			}
+		} else if (writable && elem_b == 2u) {
+			if (bd->signed_elem) {
+				const int16_t *s16 = (const int16_t *)bd->host_ptr;
+				for (j = 0; j < bd->len; j++)
+					dst[j] = (uint32_t)(int32_t)s16[j];
+			} else {
+				const uint16_t *u16 = (const uint16_t *)bd->host_ptr;
+				for (j = 0; j < bd->len; j++)
+					dst[j] = (uint32_t)u16[j];
+			}
+		} else {
+			memcpy(dst, bd->host_ptr, (size_t)bd->len * (size_t)elem_b);
+		}
+	}
+
+	if (!gpudisp_exec_cached(slot.index, kdesc->spv_words, kdesc->spv_word_count, wg_size,
+	                         u0_words, 16u, buf_words, total_words, groups_x, 1u, 1u)) {
+		free(buf_words);
+		free(buf_byte_offs);
+		free(buf_off_words);
+		free(buf_wcnts);
+		gpu_log_fallback_once("Vulkan dispatch failed");
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	if (kdesc->has_exec_counter && buf_words[0] != groups_x) {
+		free(buf_words);
+		free(buf_byte_offs);
+		free(buf_off_words);
+		free(buf_wcnts);
+		gpu_log_fallback_once("exec_counter mismatch");
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
+
+	for (b = 0; b < kdesc->nbufs; b++) {
+		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+		const uint32_t *src = buf_words + buf_off_words[b];
+		uint32_t elem_b = bd->elem_bytes ? (uint32_t)bd->elem_bytes : 4u;
+		uint32_t j;
+		if (!(bd->flags & CTIL_GPU_BUF_WRITE) || bd->len == 0)
+			continue;
+		if (elem_b == 1u) {
+			uint8_t *d8 = (uint8_t *)bd->host_ptr;
+			for (j = 0; j < bd->len; j++)
+				d8[j] = (uint8_t)(src[j] & 0xFFu);
+		} else if (elem_b == 2u) {
+			uint16_t *d16 = (uint16_t *)bd->host_ptr;
+			for (j = 0; j < bd->len; j++)
+				d16[j] = (uint16_t)(src[j] & 0xFFFFu);
+		} else {
+			memcpy(bd->host_ptr, src, (size_t)bd->len * (size_t)elem_b);
+		}
+	}
+
+	gpu_lock();
+	g_gpu_stats.vk_dispatches++;
+	g_gpu_stats.last_slot = slot.index;
+	g_gpu_stats.last_groups_x = groups_x;
+	g_gpu_stats.last_exec_counter = buf_words[0];
+	gpu_unlock();
+
+	free(buf_words);
+	free(buf_byte_offs);
+	free(buf_off_words);
+	free(buf_wcnts);
+}

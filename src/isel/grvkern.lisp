@@ -147,19 +147,21 @@
      (defun grvk-emit-op (op a b c)
        "Build a grv compute node for GRVK-OP opcode OP on operands A, B, C."
        (declare (type u32 op a b c))
-       (case op
-         ,@(loop for (code sym kind rtype nargs) in *grvk-ops*
-                 collect `(,code
-                           (grv-node ,(grv-kind-number kind) ,rtype 0
-                                     ,(if (>= nargs 1) 'a 0)
-                                     ,(if (>= nargs 2) 'b 0)
-                                     ,(if (>= nargs 3) 'c 0)
-                                     ,nargs)))
-         (otherwise (grvk-refuse +grvk-why-api+ op))))))
+       (the u32
+            (case op
+              ,@(loop for (code sym kind rtype nargs) in *grvk-ops*
+                      collect `(,code
+                                (the u32
+                                     (grv-node ,(grv-kind-number kind) ,rtype 0
+                                               ,(if (>= nargs 1) 'a 0)
+                                               ,(if (>= nargs 2) 'b 0)
+                                               ,(if (>= nargs 3) 'c 0)
+                                               ,nargs))))
+              (otherwise (grvk-refuse +grvk-why-api+ op)))))))
 
 ;;; ---- Engine store & helpers --------------------------------------------------------------------
 
-(defstore grvk *grvk*
+(defstore grvks *grvk*
   (why)
   (why-kind)
   (gamma-sp)
@@ -179,8 +181,8 @@
 (defmacro grvk-g (slot &optional i)
   "Access *GRVK* slot (or element I of an array slot)."
   (if i
-      `(aref (,(intern (format nil "GRVK-~A" slot) :isel) *grvk*) ,i)
-      `(,(intern (format nil "GRVK-~A" slot) :isel) *grvk*)))
+      `(aref (,(intern (format nil "GRVKS-~A" slot) :isel) *grvk*) ,i)
+      `(,(intern (format nil "GRVKS-~A" slot) :isel) *grvk*)))
 
 (defun grvk-refuse (why kind)
   "Record the first grvkern refusal code WHY and KIND; returns 0."
@@ -241,32 +243,32 @@
   (declare (type u32 val ty))
   (let ((gty (if (= ty +grv-bool+) +grv-bool+ +grv-u32+)))
     (declare (type u32 gty))
-    (grv-make (grv-kind "const") gty (if (= gty +grv-bool+) (if (= val 0) 0 1) val) 0 0 0 0)))
+    (the u32 (grv-make (grv-kind "const") gty (if (= gty +grv-bool+) (if (= val 0) 0 1) val) 0 0 0 0))))
 
 (grvk-entry grvk-const64 "const64" (val)
   "Create or CSE a 64-bit integer constant node."
   (declare (type u64 val))
-  (grv-const64 val))
+  (the u32 (grv-const64 val)))
 
 (grvk-entry grvk-param "param" (index)
   "Uniform parameter word INDEX (set 1 binding 0)."
   (declare (type u32 index))
-  (grv-node (grv-kind "param") +grv-u32+ index 0 0 0 0))
+  (the u32 (grv-node (grv-kind "param") +grv-u32+ index 0 0 0 0)))
 
 (grvk-entry grvk-gid "gid" (comp)
   "WorkgroupId component COMP (0=x, 1=y, 2=z)."
   (declare (type u32 comp))
-  (grv-node (grv-kind "group-id") +grv-u32+ (logand comp 3) 0 0 0 0))
+  (the u32 (grv-node (grv-kind "group-id") +grv-u32+ (logand comp 3) 0 0 0 0)))
 
 (grvk-entry grvk-lid "lid" (comp)
   "LocalInvocationId component COMP (0=x, 1=y, 2=z)."
   (declare (type u32 comp))
-  (grv-node (grv-kind "local-id") +grv-u32+ (logand comp 3) 0 0 0 0))
+  (the u32 (grv-node (grv-kind "local-id") +grv-u32+ (logand comp 3) 0 0 0 0)))
 
 (grvk-entry grvk-op "op" (op a b c)
   "Emit compute node for +GRVK-OP-*+ opcode OP with operands A, B, C."
   (declare (type u32 op a b c))
-  (grvk-emit-op op a b c))
+  (the u32 (grvk-emit-op op a b c)))
 
 (grvk-entry grvk-load "load" (binding addr)
   "Load a 32-bit word at byte address ADDR from storage buffer BINDING (0..15)."
@@ -476,27 +478,27 @@
         *gs-spec-wg* 1
         *gs-spec-wg-id* 0
         *gs-spec-wg-default* (if (= wg-default 0) 64 wg-default))
-  (grvspv-compile :spec-wg 1 :spec-wg-id 0 :spec-wg-default *gs-spec-wg-default*))
+  (the u32 (grvspv-compile :spec-wg 1 :spec-wg-id 0 :spec-wg-default *gs-spec-wg-default*)))
 
 (grvk-entry grvk-why "why" ()
   "Refusal reason code of the last GRVK-COMPILE (0 on success)."
-  (if (/= (grvk-g why) 0) (grvk-g why) *grvspv-why*))
+  (the u32 (if (/= (grvk-g why) 0) (grvk-g why) *grvspv-why*)))
 
 (grvk-entry grvk-why-kind "why_kind" ()
   "Node kind / binding / opcode associated with GRVK-WHY."
-  (if (/= (grvk-g why) 0) (grvk-g why-kind) *grvspv-why-kind*))
+  (the u32 (if (/= (grvk-g why) 0) (grvk-g why-kind) *grvspv-why-kind*)))
 
 (grvk-entry grvk-int64-p "int64_p" ()
   "1 when the last compiled SPIR-V module requires OpCapability Int64, else 0."
-  *gs-int64*)
+  (the u32 *gs-int64*))
 
 (grvk-entry grvk-word-count "word_count" ()
   "Number of 32-bit SPIR-V words produced by the last GRVK-COMPILE."
-  *gs-words-n*)
+  (the u32 *gs-words-n*))
 
 (grvk-entry grvk-word "word" (idx)
   "32-bit SPIR-V word at IDX (0 .. GRVK-WORD-COUNT - 1)."
   (declare (type u32 idx))
-  (if (< idx *gs-words-n*) (aref *gs-words* idx) 0))
+  (the u32 (if (< idx *gs-words-n*) (aref *gs-words* idx) 0)))
 
 #+ctil (%engine 'grvkern)

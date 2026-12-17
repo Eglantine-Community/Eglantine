@@ -464,7 +464,7 @@
 (defun grv-expand (kind a b c)
   "the expansion of node kind KIND on A B C (GRV-NODE, *GRV-KIND-EXPAND*)"
   (declare (type u32 kind a b c))
-  (grv-expand-case kind a b c))
+  (the u32 (grv-expand-case kind a b c)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun grv-build-expand-table (kinds)

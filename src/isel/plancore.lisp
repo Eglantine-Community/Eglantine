@@ -100,6 +100,7 @@
 (defconstant +plnk-flag-trap+ 8)
 (defconstant +plnk-flag-indirect+ 16)
 (defconstant +plnk-flag-int64+ 32)
+(defconstant +plnk-flag-theta-ok+ 64)
 
 (defconstant +plnk-trip+ 16
   "the iterations of an inner loop whose count is not a constant: no fact says it (a guess; a later
@@ -288,7 +289,8 @@
              ((/= (plnkg nest) 0) +plnk-gpu-nest+)
              ((> (plnk-class-count +plnk-host+) 0) +plnk-gpu-host+)
              ((> (plnk-class-count +plnk-call+) 0) +plnk-gpu-call+)
-             ((/= (plnkg leaf) 1) +plnk-gpu-not-leaf+)
+             ((and (/= (plnkg leaf) 1) (= (logand flags +plnk-flag-theta-ok+) 0))
+              +plnk-gpu-not-leaf+)
              ((> (plnk-class-count +plnk-wide+) 0) +plnk-gpu-wide+)
              ((/= (logand flags +plnk-flag-f64+) 0) +plnk-gpu-f64+)
              ((/= (logand flags +plnk-flag-struct+) 0) +plnk-gpu-struct+)
@@ -482,7 +484,7 @@
   (setf (plnkg gpu-up-bytes) up-bytes
         (plnkg gpu-rb-bytes) rb-bytes
         (plnkg gpu-xfer-set) 1)
-  (+ up-bytes rb-bytes))
+  (the u64 (min #xFFFFFFFFFFFFFFFF (+ up-bytes rb-bytes))))
 
 (plan-entry plng-gpu-arr "gpu_arr" (bytes elem-bits writable)
   "accumulate one array's widened staging bytes per iteration (4x writable u8/i8, 2x writable u16/i16, 1x else)"
@@ -490,13 +492,15 @@
   (let* ((mult (cond ((and (/= writable 0) (<= elem-bits 8)) 4)
                      ((and (/= writable 0) (<= elem-bits 16)) 2)
                      (t 1)))
-         (wb (* bytes mult)))
-    (declare (type u64 mult wb))
-    (setf (plnkg gpu-up-bytes) (+ (plnkg gpu-up-bytes) wb)
+         (wb (the u64 (min #xFFFFFFFFFFFFFFFF (* bytes mult))))
+         (up (the u64 (min #xFFFFFFFFFFFFFFFF (+ (plnkg gpu-up-bytes) wb)))))
+    (declare (type u64 mult wb up))
+    (setf (plnkg gpu-up-bytes) up
           (plnkg gpu-xfer-set) 1)
     (when (/= writable 0)
-      (setf (plnkg gpu-rb-bytes) (+ (plnkg gpu-rb-bytes) wb)))
-    (+ (plnkg gpu-up-bytes) (plnkg gpu-rb-bytes))))
+      (setf (plnkg gpu-rb-bytes)
+            (the u64 (min #xFFFFFFFFFFFFFFFF (+ (plnkg gpu-rb-bytes) wb)))))
+    (the u64 (min #xFFFFFFFFFFFFFFFF (+ up (plnkg gpu-rb-bytes))))))
 
 (plan-entry plng-gpu-xfer-fs "gpu_xfer_fs" ()
   "the last decision's per-item host-device transfer cost in femtoseconds"

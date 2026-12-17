@@ -374,6 +374,24 @@ add_test(NAME isel_gpudispatch
         "-DINPUT=${gpudispatch_in}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpudispatch
         -P ${CMAKE_CURRENT_LIST_DIR}/gpudispatch.cmake)
 set_tests_properties(isel_gpudispatch PROPERTIES RUN_SERIAL TRUE)
+if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
+    add_test(NAME isel_gpudispatch_gpu
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches}
+            -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_gpudispatch_gpu.rsp
+            ${XSPE_VK_PINNED_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
+            "-DCORE=${gpudispatch_core}" "-DMODEL=${gpudispatch_model}"
+            "-DPOOL=${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp"
+            "-DISEL_PKG=${PROJECT_SOURCE_DIR}/src/isel/package.lisp"
+            "-DPLANCORE=${PROJECT_SOURCE_DIR}/src/isel/plancore.lisp"
+            -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common
+            -DPLATRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/${XSPE_PLATFORM}
+            -DVKRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/vulkan
+            -DBTIL=${PROJECT_SOURCE_DIR}/tools/btil/src
+            -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpudispatch_run.c
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpudispatch_gpu
+            -P ${CMAKE_CURRENT_LIST_DIR}/gpudispatch_gpu.cmake)
+    set_tests_properties(isel_gpudispatch_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+endif()
 # 64-bit integer and IEEE binary64 float kinds in grv: folding, rules, f64 expansions, and 8-lane grvrun compute
 xspe_eval_test(isel_grv64 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${CMAKE_CURRENT_LIST_DIR}/grv64.lisp)

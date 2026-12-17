@@ -30,6 +30,7 @@ struct ctil_gpu_slot {
 	uint32_t compute_queues;
 	uint32_t shared_mem_bytes;
 	uint32_t max_wg_invocations;
+	uint32_t wg_size;
 	uint64_t vram_mib;
 	char name[256];
 };
@@ -45,13 +46,16 @@ struct ctil_gpu_probe {
 	uint64_t wg_fs;         /* marginal GPU execution time per 64-invocation ALU workgroup (fs) */
 	uint64_t op_fs;         /* effective time per 32-bit ALU op across the device (fs) */
 	uint64_t copy_mbps;     /* host-visible -> device-local copy rate (MB/s), 0 if UMA/unmeasured */
+	uint64_t stage_mbps;    /* host-visible staging memcpy rate (MB/s) */
 	uint64_t cost_fs;       /* composite 64-WG reference batch cost (launch_fs + 64 * wg_fs, fs) */
+	uint32_t wg_size;       /* preferred compute workgroup size (subgroup/device-limit derived) */
 };
 
 struct ctil_cpu_probe {
 	uint8_t ok;       /* 1 when CPU probe executed and produced timings */
 	uint64_t op_fs;   /* effective time per 32-bit ALU op on the host CPU (fs) */
 	uint64_t item_fs; /* effective time per 64-step work item on the host CPU (fs) */
+	uint64_t stage_mbps;
 };
 
 /* Run compute calibration probes on slot_index (or all compute-capable slots when slot_index == UINT32_MAX).
@@ -84,5 +88,63 @@ struct ctil_gpu_dispatch_desc {
 /* Dispatch a compiled grvspv GLCompute SPIR-V kernel on slot_index.
  * Returns 1 on success (buf_words updated in place), 0 on failure / nogpu / xcc / headless. */
 int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc);
+
+enum {
+	CTIL_GPU_BUF_READ = 1,
+	CTIL_GPU_BUF_WRITE = 2
+};
+
+struct ctil_gpu_buf_desc {
+	void *host_ptr;      /* base pointer to host array */
+	uint32_t len;        /* element count */
+	uint8_t elem_bytes;  /* raw host element size: 1, 2, 4, 8 */
+	uint8_t signed_elem; /* 1 for signed integer host element */
+	uint8_t flags;       /* CTIL_GPU_BUF_READ | CTIL_GPU_BUF_WRITE */
+	uint8_t is_float;    /* 1 for single-float */
+};
+
+struct ctil_gpu_scalar_desc {
+	uint32_t ctx_off;   /* offset in ctx struct */
+	uint8_t size_bytes; /* 1, 2, 4, 8 */
+	uint8_t signed_val; /* 1 for signed integer */
+	uint8_t is_bool;    /* 1 for boolean */
+	uint8_t is_float;   /* 1 for single-float */
+};
+
+struct ctil_gpu_kernel_desc {
+	const uint32_t *spv_words;
+	uint32_t spv_word_count;
+	const struct ctil_gpu_buf_desc *bufs;
+	uint32_t nbufs;
+	const struct ctil_gpu_scalar_desc *scalars;
+	uint32_t nscalars;
+	uint64_t ops_per_item;
+	uint8_t has_exec_counter;
+	uint8_t needs_int64;
+	uint8_t ban_opsrem_ok;
+};
+
+struct ctil_gpu_stats {
+	uint64_t vk_dispatches;
+	uint64_t cpu_fallbacks;
+	uint64_t cpu_priced_skips;
+	uint32_t last_slot;
+	uint32_t last_groups_x;
+	uint32_t last_exec_counter;
+};
+
+/* Transactionally execute an independent loop on GPU (via Vulkan + SpecId 0 specialization)
+ * or fall back to CPU (ctil_engine_par_for) based on calibrated runtime pricing and probes. */
+void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
+                  const struct ctil_gpu_kernel_desc *kdesc,
+                  uint64_t gl, uint64_t gp, uint64_t cp);
+
+void ctil_gpu_get_stats(struct ctil_gpu_stats *out);
+void ctil_gpu_reset_stats(void);
+void ctil_gpu_force_fail(int fail);
+
+#ifndef CTIL_GPU_FOR_KERNEL
+#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) ctil_gpu_for((fn), (ctx), (n), (kdesc), (gl), (gp), (cp))
+#endif
 
 #endif

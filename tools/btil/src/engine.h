@@ -10,6 +10,7 @@
 #define CTIL_ENGINE_H
 
 #include <stdint.h>
+#include "gpudisp.h"
 
 #define CTIL_ENGINE_ARGS 8 /* the most arguments an engine's entry takes */
 
@@ -62,5 +63,7 @@ int ctil_engine_pool_trap(const char *engine, const char *what, const char *wher
 		(void)(cp);                                                                                \
 		ctil_engine_par_for((fn), (ctx), (n));                                                     \
 	} while (0)
+#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp)                                                 \
+	ctil_gpu_for((fn), (ctx), (n), (kdesc), (gl), (gp), (cp))
 
 #endif
