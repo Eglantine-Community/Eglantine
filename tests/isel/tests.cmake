@@ -362,7 +362,7 @@ set(gpudispatch_in ${gpudispatch_core}
     ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_exact}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvcover.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_exact}
-    ${PROJECT_SOURCE_DIR}/src/isel/plancore.lisp ${CMAKE_CURRENT_LIST_DIR}/gpudispatch.lisp)
+    ${PROJECT_SOURCE_DIR}/tools/ctil/src/plancore.lisp ${CMAKE_CURRENT_LIST_DIR}/gpudispatch.lisp)
 list(REMOVE_DUPLICATES gpudispatch_in)
 add_test(NAME isel_gpudispatch
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches}
@@ -370,7 +370,7 @@ add_test(NAME isel_gpudispatch
         "-DCORE=${gpudispatch_core}" "-DMODEL=${gpudispatch_model}"
         "-DPOOL=${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp"
         "-DISEL_PKG=${PROJECT_SOURCE_DIR}/src/isel/package.lisp"
-        "-DPLANCORE=${PROJECT_SOURCE_DIR}/src/isel/plancore.lisp"
+        "-DPLANCORE=${PROJECT_SOURCE_DIR}/tools/ctil/src/plancore.lisp"
         "-DINPUT=${gpudispatch_in}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpudispatch
         -P ${CMAKE_CURRENT_LIST_DIR}/gpudispatch.cmake)
 set_tests_properties(isel_gpudispatch PROPERTIES RUN_SERIAL TRUE)
@@ -382,7 +382,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             "-DCORE=${gpudispatch_core}" "-DMODEL=${gpudispatch_model}"
             "-DPOOL=${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp"
             "-DISEL_PKG=${PROJECT_SOURCE_DIR}/src/isel/package.lisp"
-            "-DPLANCORE=${PROJECT_SOURCE_DIR}/src/isel/plancore.lisp"
+            "-DPLANCORE=${PROJECT_SOURCE_DIR}/tools/ctil/src/plancore.lisp"
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common
             -DPLATRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/${XSPE_PLATFORM}
             -DVKRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/vulkan

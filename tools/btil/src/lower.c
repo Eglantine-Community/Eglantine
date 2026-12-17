@@ -584,7 +584,7 @@ typedef struct spec {
  * Counts, not judgements: the operations a body does by class, as the lowering meets them, with their
  * types (an element's width). Each count is at the depth of the inner loops of no constant count around
  * it (0, 1, 2 for two or more); an inner DOTIMES of a constant count multiplies instead. A call adds the
- * callee's own facts (the spec's, counted when it was lowered). The plan engine (src/isel/plancore.lisp)
+ * callee's own facts (the spec's, counted when it was lowered). The plan engine (tools/ctil/src/plancore.lisp)
  * prices them; the classes are its +PLNK-...+ codes, in the same order. */
 enum {
 	PF_ALU, PF_MUL, PF_DIV, PF_SHIFT, PF_BRANCH,
@@ -6106,7 +6106,7 @@ static cv lw_weak_section(fctx *c, L form, int want)
  *
  * lower.c decides none of it by cost. It lowers the body as the ordinary loop and counts its facts as it
  * goes (pf_...: the operations by class and depth, the calls with what their callees do), then asks the
- * plan engine (plancore, src/isel/plancore.lisp, through ctil_engines[]) with them, the leaf, the nesting,
+ * plan engine (plancore, tools/ctil/src/plancore.lisp, through ctil_engines[]) with them, the leaf, the nesting,
  * the count and the context's bytes. ctil1 has no engine: its plan is the fixed one (a leaf: lanes; the
  * outermost other: workers; else serial), the bootstrap of the engines' own loops.
  *

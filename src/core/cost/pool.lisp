@@ -6,7 +6,7 @@
 ;;;; "Independent loops"). What it costs is a fact of the machine, as a cost model's rows are, but
 ;;;; no ucas table has it, so it is measured here and kept beside the models: one entry for each
 ;;;; model (src/isa/x86/cost/<model>.lisp, src/core/cost/generic.lisp) that a machine of ours was
-;;;; measured on. ctil's plan engine (src/isel/plancore.lisp) reads the entry of the build CPU's
+;;;; measured on. ctil's plan engine (tools/ctil/src/plancore.lisp) reads the entry of the build CPU's
 ;;;; model; a model with no entry gets the fixed plan, and plancore says so.
 ;;;;
 ;;;; An entry: (model :threads W :start S :item I :call C :machine "..."), in the model's unit

@@ -153,7 +153,7 @@ set(ctil_engine_lisp_plancore
     ${ctil_plan_model}
     ${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/plancore.lisp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/plancore.lisp)
 # ctil in Lisp (tools/ctil/src): its heap, its reader into it and its printer
 set(ctil_engine_lisp_ctilcore
     ${PROJECT_SOURCE_DIR}/src/core/package.lisp

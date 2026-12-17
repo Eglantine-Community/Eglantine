@@ -1,5 +1,5 @@
 /* poolbench.c - the costs of ctil's pool (resolute/common/ctilpool.h), in cycles of this machine's core, for
- * the plan engine's model (src/core/cost/pool.lisp, src/isel/plancore.lisp).
+ * the plan engine's model (src/core/cost/pool.lisp, tools/ctil/src/plancore.lisp).
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  *   cc -O2 -pthread -Iresolute/common tests/poolbench.c -o poolbench && ./poolbench [W]
