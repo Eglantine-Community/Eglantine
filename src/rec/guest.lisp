@@ -171,14 +171,14 @@
    pool for one more instruction and then the block's end? The end: the
    dirty aliases stored, pc and npc, the count, the exit sequence (at most
    *rec-nalias* + 16 forms of 15 bytes) and the pool, 16-aligned, with the
-   values the next instruction may add"
+   values and reads the next instruction may add"
   (and (<= (+ *rec-pos* +rec-insn-max-bytes+ (* 15 (+ *rec-nalias* 32)) (* 96 (+ *rec-scold-n* 1))
               15 (* 16 (+ *rec-npool* +rec-pool-insn+))
               ;; and the stubs of the block's prefix exits, the next instruction's too (block.lisp)
               (* (rec-prefix-stub-bytes) (+ *rec-prefix-n* *rec-prefix-exit*)))
            *rec-code-limit*)
        (<= (+ *rec-npool* +rec-pool-insn+) +rec-pool-max+)
-       (<= (+ *rec-nfix* +rec-pool-insn+) +rec-pool-max+)))
+       (<= (+ *rec-nfix* +rec-pool-insn-loads+) +rec-pool-loads+)))
 
 (defmacro define-rec-emitters (guest &key isa prefix decode plans native-p)
   "GUEST's emitter context and emitters alone (P-begin, P-native,

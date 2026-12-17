@@ -914,7 +914,8 @@
       (defconstant +rec-nvalias-extra+ 0 "the extra vector aliases (none)")
       (defconstant +rec-pool-insn+ 0 "the 128-bit constants one instruction's plans may read (none)")
       (defconstant +rec-pool-insn-loads+ 0 "their reads (none)")
-      (defconstant +rec-pool-max+ 512 "the pool's room: a block never fills an empty pool"))
+      (defconstant +rec-pool-max+ 512 "the pool's room: a block never fills an empty pool")
+      (defconstant +rec-pool-loads+ 0 "their reads in a block (none)"))
 
     (declaim (type u32 *rec-npool* *rec-nfix* *rec-insn-index*))
     (defparameter *rec-npool* 0 "the block's 128-bit constants (none)")
