@@ -114,8 +114,6 @@
                           always (= v (funcall g (car p) (cdr p))))
                 (return c))))))))
 
-  (defun signed-64-only-p (var form) (signed-only-p var 64 form))
-
   (defun view-chain (p vars)
     "-> the views of a variable P is ((wrap k) (sext k) (logand m) ...,
      outermost first) and the variable, or nil"
@@ -365,28 +363,135 @@
   (defun x86-implicit-gpr-p (x)
     (and (symbolp x) (member (symbol-name x) *x86-implicit-gprs* :test #'string=)))
 
+  (defun x86-mode-usable-p (f &optional (mode (x86-form-mode f)))
+    "is form F usable in MODE (supported by the build CPU/model and priced by its cost model)?"
+    (if (eq (isa.x86::x86-mode-key mode) :x86)
+        (let ((hp (find-symbol "X86-FORM-HOST-P" :isa.x86))
+              (cu (find-symbol "X86-FORM-COST-UNITS" :isa.x86)))
+          (and hp cu (funcall hp f) (funcall cu (isa.x86:x86f-name f))))
+        (let ((pkg (find-package (isa.x86::x86-mode-package mode))))
+          (and pkg (funcall (find-symbol "I386-FORM-IN-MODEL-P" pkg) f)
+               (funcall (find-symbol "I386-FORM-CLASS" pkg) f) t))))
+
+  (defun x86-mode-operand-kind (o &optional (mode (isa.x86:x86-mode :x86)))
+    "operand kind of O in DEFX86 MODE (:x86 or :i386)"
+    (let ((i386 (eq (isa.x86::x86-mode-key mode) :i386)))
+      (destructuring-bind (name role class width access &rest opts) o
+        (declare (ignore name access))
+        (cond ((and (eq class 'isa.x86::gpr) (member width (if i386 '(8 16 32) '(8 16 32 64)))
+                    (member role (if i386 '(:reg :rm :opreg :fixed) '(:reg :rm :vvvv :opreg)))) :i64)
+              ((and i386 (eq class 'isa.x86::mm) (eql width 64) (member role '(:reg :rm))) :mm64)
+              ((and (not i386) (eq class 'isa.x86::kreg) (= width 16) (member role '(:reg :rm :vvvv))) :k64)
+              ((and (not i386) (eq class 'isa.x86::vec) (= width 128) (member role '(:reg :rm :vvvv))) :v128)
+              ((and (eq class 'isa.x86::imm) (<= width 32)) (list :imm width (if (member :sext opts) :sext :zext)))))))
+
   (defun x86-cc-condition (f)
     "the condition (over flag symbols) under which consumer F (SETcc r/m8,
-     CMOVcc r64, r/m64) sets 1 or moves; nil for other forms"
-    (let* ((ops (isa.x86:x86f-operands f)) (dest (first ops)))
-      (when (and (null (isa.x86:x86f-unread f)) (isa.x86:x86f-body f) (isa.x86:x86-form-host-p f)
-                 (isa.x86::x86-form-cost-units (isa.x86:x86f-name f)))
-        (let ((m (isa.x86::x86-mnemonic f)))
-          (when (or (and (= (length ops) 1) (eql (fourth dest) 8) (> (length m) 3) (string= (subseq m 0 3) "set"))
-                    (and (= (length ops) 2) (eql (fourth dest) 64) (> (length m) 4) (string= (subseq m 0 4) "cmov")))
+     CMOVcc r64/r32, r/m64/r/m32) sets 1 or moves; nil for other forms"
+    (let* ((mode (x86-form-mode f)) (ops (isa.x86:x86f-operands f)) (dest (first ops)))
+      (when (and (null (isa.x86:x86f-unread f)) (isa.x86:x86f-body f) (x86-mode-usable-p f mode))
+        (let* ((i386 (eq (isa.x86::x86-mode-key mode) :i386))
+               (pkg (if i386 (find-package (isa.x86::x86-mode-package mode)) :isa.x86))
+               (fn (and pkg (find-symbol (if i386 "I386-MNEMONIC" "X86-MNEMONIC") pkg)))
+               (m (and fn (funcall fn f)))
+               (width (isa.x86::x86-mode-width mode)))
+          (when (and m
+                     (or (and (= (length ops) 1) (eql (fourth dest) 8) (> (length m) 3) (string= (subseq m 0 3) "set"))
+                         (and (= (length ops) 2) (eql (fourth dest) width) (> (length m) 4) (string= (subseq m 0 4) "cmov"))))
             (multiple-value-bind (w env)
                 (symexec (isa.x86:x86f-body f) (mapcar (lambda (o) (cons (first o) (first o))) ops))
               (declare (ignore w))
               (let ((v (second (assoc (first dest) env))))
                 (and (consp v) (eq (car v) 'if) (= (length v) 4) (second v)))))))))
 
+  (defun x86-only-flags-p (f)
+    "does form F only set flags (no register or memory result)?"
+    (let* ((mode (x86-form-mode f)) (i386 (eq (isa.x86::x86-mode-key mode) :i386)) (ops (isa.x86:x86f-operands f)))
+      (and (null (isa.x86:x86f-unread f)) (isa.x86:x86f-body f) (not (isa.x86:x86f-float f))
+           (notany (lambda (o) (member (fifth o) '(:w :rw))) ops) (= (length ops) 2)
+           (every (lambda (o) (let ((k (x86-mode-operand-kind o mode)))
+                                (and k (if i386 (not (eq (second o) :fixed)) (not (eq k :v128)))))) ops)
+           (x86-mode-usable-p f mode))))
+
+  (defun x86-cc-producer-tiles (p consumers)
+    "producer/consumer tiles of producer P across CONSUMERS ((form . condition) ...)"
+    (let* ((mode (x86-form-mode p)) (width (isa.x86::x86-mode-width mode)) (ops (isa.x86:x86f-operands p))
+           (rename (list (cons (first (first ops)) 'pa) (cons (first (second ops)) 'pb))) (out nil))
+      (dolist (c consumers (nreverse out))
+        (let ((canon (let ((*seed* (x86-cc-seed p (car c)))) (x86-cc-canon p (cdr c)))))
+          (when canon
+            (let* ((cond (sublis rename canon)) (setcc (= (length (isa.x86:x86f-operands (car c))) 1))
+                   (*uwidth-leaf* (lambda (v) (and (member v '(pa pb src dest)) width)))
+                   (pkinds (mapcar (lambda (o) (x86-mode-operand-kind o mode)) ops)))
+              (push (list :op (list :cc (isa.x86:x86f-name p) (isa.x86:x86f-name (car c))) :rkind :i64
+                          :params (if setcc '(pa pb) '(pa pb src dest))
+                          :okinds (if setcc pkinds (append pkinds '(:i64 :i64)))
+                          :body (simp (if setcc `(b2i ,cond) `(wrap ,width (if ,cond src dest)))))
+                    out)))))))
+
+  (defun x86-mode-cc-tiles (&optional (key :x86))
+    "the producer/consumer (:cc producer consumer) tiles for x86 mode KEY (:x86 or :i386)"
+    (let* ((forms (isa.x86:x86-form-list (isa.x86::x86-mode key)))
+           (producers (remove-if-not #'x86-only-flags-p forms))
+           (consumers (loop for f in forms for c = (x86-cc-condition f) when c collect (cons f c)))
+           (batches (if (eq key :x86)
+                        (worker-map (lambda (p) (x86-cc-producer-tiles p consumers)) producers
+                                    :what "the x86-64 flag pairs' tiles" :name #'isa.x86:x86f-name)
+                        (mapcar (lambda (p) (x86-cc-producer-tiles p consumers)) producers)))
+           (out nil))
+      (loop for p in producers for tiles in batches
+            do (dolist (tl tiles)
+                 (unless (find-if (lambda (o) (and (eq (second (getf o :op)) (isa.x86:x86f-name p))
+                                                   (equal (getf o :body) (getf tl :body)))) out)
+                   (push tl out))))
+      (nreverse out)))
+
+  (defun x86-cc-tiles () (x86-mode-cc-tiles :x86))
+
+  (defun x86-mode-operand-value (gpr-width kind x)
+    "operand X as an x86-family form with GPR-WIDTH sees it for KIND"
+    (cond ((eq kind :i64) `(wrap ,gpr-width ,x))
+          ((member kind '(:mm64 :k64)) `(wrap 64 ,x))
+          ((eq kind :v128) `(wrap 128 ,x))
+          ((and (consp kind) (eq (car kind) :imm))
+           (if (eq (third kind) :sext) `(sext ,(second kind) (wrap ,(second kind) ,x)) `(wrap ,(second kind) ,x)))
+          (t x)))
+
+  (defun x86-imm-leaf-p (expr kind)
+    "does EXPR fit the immediate operand kind (:imm width :sext/:zext)?"
+    (and (static-p expr)
+         (multiple-value-bind (lo hi) (const-range expr)
+           (and lo (if (eq (third kind) :sext)
+                       (and (>= lo (- (ash 1 (1- (second kind))))) (< hi (ash 1 (1- (second kind)))))
+                       (and (>= lo 0) (< hi (ash 1 (second kind)))))))))
+
+  (defun x86-bind-scalar (gpr-width tile var kind sub)
+    "bind :space, (:imm w :sext/:zext), or GPR-WIDTH-bit :i64 operand VAR of TILE to SUB"
+    (let ((body (getf tile :body)))
+      (cond ((consp kind)
+             (let ((m (modular-width var body)) (w (second kind)))
+               (cond ((and m (<= m w) (not (x86-imm-leaf-p sub kind)))
+                      (simp (if (eq (third kind) :sext) `(sext ,m (wrap ,m ,sub)) `(wrap ,m ,sub))))
+                     ((and (eq (third kind) :zext) (signed-only-p var w body)
+                           (not (x86-imm-leaf-p sub kind)) (x86-imm-leaf-p sub (list :imm w :sext)))
+                      `(wrap ,w ,sub))
+                     (t sub))))
+            ((not (eq kind :i64)) sub)
+            ((let ((w (uwidth sub))) (and w (<= w gpr-width))) sub)
+            ((let ((m (modular-width var body))) (and m (<= m gpr-width))) (simp `(wrap ,gpr-width ,sub)))
+            ((and (signed-only-p var gpr-width body)
+                  (or (not (static-p sub))
+                      (multiple-value-bind (lo hi) (const-range sub)
+                        (and lo (>= lo (- (ash 1 (1- gpr-width)))) (< hi (ash 1 (1- gpr-width)))))))
+             (simp `(wrap ,gpr-width ,sub)))
+            (t :reject))))
+
   (defparameter *x86-status-flags* (quote ("CF" "PF" "AF" "ZF" "SF" "OF")) "the status flags a form reads or writes")
 
   (defun x86-form-mode (f)
     "the x86 description form F is of (x86-64's or IA-32's)"
-    (or (find-if (lambda (m) (eq (find-package (isa.x86::x86-mode-package m)) (symbol-package (isa.x86:x86f-name f))))
+    (or (find-if (lambda (m) (eq f (gethash (isa.x86:x86f-name f) (isa.x86::x86-mode-forms m))))
                  (mapcar #'cdr isa.x86::*x86-modes*))
-        ;; a form named in another package (the x87's): the description whose list holds it
         (find-if (lambda (m) (member f (isa.x86::x86-mode-list m))) (mapcar #'cdr isa.x86::*x86-modes*))
         (error "~S: no x86 description has it" (isa.x86:x86f-name f))))
 
@@ -754,7 +859,8 @@
                (watch (cons (isa.x86::x86-mode-pc mode) (isa.x86::x86-mode-gprs mode)))
                (forms (loop for f in (reverse (isa.x86::x86-mode-list mode))
                             when (and (isa.x86:x86f-body f) (null (isa.x86:x86f-unread f)) (not (isa.x86:x86f-float f))
-                                      (or (not (eq key :x86)) (isa.x86:x86-form-host-p f))
+                                      (or (not (eq key :x86))
+                                          (funcall (find-symbol "X86-FORM-HOST-P" :isa.x86) f))
                                       (mentions-p (isa.x86:x86f-body f) watch))
                               collect (x86-control-form f mode))))
           (setq forms (remove nil forms))

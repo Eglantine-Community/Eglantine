@@ -25,7 +25,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(mca-ports-mask mca-run mca-dag-cost mca-cost-units
+  (export '(mca-ports-mask mca-model-machine mca-cost-entry mca-run mca-dag-cost mca-cost-units
             mca-live mca-live-of))
 
   (defconstant +mca-maxport+ 12)
@@ -281,6 +281,22 @@
     "-> (live1 live2 live3): the most values of each register class live at
      once when INSNS run in their order (MCA-LIVE-OF)"
     (seventh (mca-dag-cost 1 1 1 1 insns)))
+
+  (defun mca-model-machine (&optional (model *cost-cpu*))
+    "-> (width rob sched nport port-names) of MODEL's machine, or nil when its props give none."
+    (let* ((props (costm-props (find-cost-model model)))
+           (w (getf props :dispatch)) (rob (getf props :rob)) (sched (getf props :sched))
+           (ports (getf props :ports)))
+      (and (integerp w) (> w 0) (integerp rob) (> rob 0) (integerp sched) (> sched 0)
+           (consp ports) (<= (length ports) +mca-maxport+)
+           (list w rob sched (length ports) ports))))
+
+  (defun mca-cost-entry (entry ports-names)
+    "-> (lat rtp uops port-mask) from cost ENTRY against PORTS-NAMES, or nil."
+    (when (and entry (numberp (cost-lat entry)) (numberp (cost-rtp entry))
+               (integerp (cost-uops entry)) (>= (cost-uops entry) 0))
+      (let ((pmask (mca-ports-mask (cost-ports entry) ports-names)))
+        (and pmask (list (cost-lat entry) (cost-rtp entry) (cost-uops entry) pmask)))))
 
   (defun mca-cost-units (dag-cost lat-bound &optional (uops 0))
     "Integer matcher units from MCA DAG cost, critical-path latency, and

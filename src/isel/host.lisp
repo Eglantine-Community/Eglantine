@@ -280,10 +280,6 @@
             `(= ,ab 0) `(/= ,ab 0) `(< (sext ,w ,ab) 0) `(>= (sext ,w ,ab) 0)
             `(= (bit-at ,a (logand ,y ,(1- w))) 1) `(= (bit-at ,a (logand ,y ,(1- w))) 0))))
 
-  (defun x86-cc-candidates (x y w)
-    "compatibility alias for CC-CANDIDATES"
-    (cc-candidates x y w))
-
   (defun modular-only-p (var form &optional (max-width 64))
     "is every use of VAR in FORM under (wrap w ...), (sext w ...), or
      carry-out/borrow-out/add-overflow/sub-overflow at width w (w <=
@@ -335,6 +331,11 @@
                         (and (walk (third x) (second x))
                              (walk (fourth x) (second x))
                              (or (null (fifth x)) (walk (fifth x) nil))))
+                       ((and (eq (car x) 'bit-field) (integerp (third x)) (integerp (fourth x))
+                             (>= (third x) 0) (>= (fourth x) 0))
+                        (walk (second x) (max 1 (+ (third x) (fourth x)))))
+                       ((and (eq (car x) 'bit-at) (integerp (third x)) (>= (third x) 0))
+                        (walk (second x) (1+ (third x))))
                        ((eq (car x) 'logand)
                         (let ((mw m))
                           (dolist (y (cdr x))

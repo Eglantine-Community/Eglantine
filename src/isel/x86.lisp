@@ -32,19 +32,7 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
-  (defun x86-operand-kind (o)
-    "o = (name role class width access . options): :i64 for a GPR (an 8-, 16-
-     or 32-bit one reads the low bits of its 64-bit register), :v128 for a
-     128-bit XMM vector register, (:imm width :sext/:zext) for an immediate,
-     nil for anything else"
-    (destructuring-bind (name role class width access &rest opts) o
-      (declare (ignore name access))
-      (cond ((and (eq class 'isa.x86::gpr) (member width '(8 16 32 64)) (member role '(:reg :rm :vvvv :opreg))) :i64)
-            ((and (eq class 'isa.x86::kreg) (= width 16) (member role '(:reg :rm :vvvv))) :k64)
-            ((and (eq class 'isa.x86::vec) (= width 128) (member role '(:reg :rm :vvvv))) :v128)
-            ((and (eq class 'isa.x86::imm) (<= width 32))
-             (list :imm width (if (member :sext opts) :sext :zext)))
-            (t nil))))
+  (defun x86-operand-kind (o) (x86-mode-operand-kind o))
 
   (defvar *x86-tiles* nil
     "the tiles of every form, made once per process, or set by the build's file (<build>/gen/x86tiles.lisp,
@@ -172,66 +160,8 @@
                         (and (not (x86-vector-form-p f)) (x86-smem-disp-tile mt))))))
 
   ;; ---- flags as tile operands -------------------------------------------------
-  ;; A form that only sets flags (CMP, TEST, BT: a producer) and one that
-  ;; reads them (SETcc, CMOVcc: a consumer) make one tile: the producer's
-  ;; flags put into the consumer's condition. The composed condition (say,
-  ;; SF /= OF of a subtraction) is read as the comparison of the producer's
-  ;; operands it equals (a signed a < b), found among a few canonical
-  ;; comparisons by testing the two on edge and random values: the same
-  ;; check the coverings get (verify-ppu), done once per pair. A SETcc tile
-  ;; is (b2i condition), followed by MOVZX r32, r/m8 (SETcc keeps the upper
-  ;; bits); a CMOVcc tile is (if condition src dest).
-
-  (defun x86-only-flags-p (f)
-    "does form F only set flags (no register or memory result)?"
-    (and (null (isa.x86:x86f-unread f)) (isa.x86:x86f-body f) (not (isa.x86:x86f-float f))
-         (notany (lambda (o) (member (fifth o) '(:w :rw))) (isa.x86:x86f-operands f))
-         (= (length (isa.x86:x86f-operands f)) 2)
-         (every (lambda (o) (let ((k (x86-operand-kind o))) (and k (not (eq k :v128)))))
-                (isa.x86:x86f-operands f))
-         (isa.x86:x86-form-host-p f)
-         (isa.x86::x86-form-cost-units (isa.x86:x86f-name f))))
-
-  (defun x86-cc-producer-tiles (p consumers)
-    "the producer/consumer tiles of producer form P, one for each of CONSUMERS ((form . condition) ...) whose
-     condition P's flags give, in CONSUMERS' order"
-    (let* ((ops (isa.x86:x86f-operands p))
-           (rename (list (cons (first (first ops)) 'pa) (cons (first (second ops)) 'pb)))
-           (out nil))
-      (dolist (c consumers (nreverse out))
-        (let ((canon (let ((*seed* (x86-cc-seed p (car c)))) (x86-cc-canon p (cdr c)))))
-          (when canon
-            (let* ((cond (sublis rename canon))
-                   (cops (isa.x86:x86f-operands (car c)))
-                   (setcc (= (length cops) 1))
-                   (*uwidth-leaf* (lambda (v) (and (member v '(pa pb src dest)) 64)))
-                   (body (simp (if setcc `(b2i ,cond) `(wrap 64 (if ,cond src dest)))))
-                   (pkinds (mapcar #'x86-operand-kind ops)))
-              (push (list :op (list :cc (isa.x86:x86f-name p) (isa.x86:x86f-name (car c)))
-                          :rkind :i64
-                          :params (if setcc '(pa pb) '(pa pb src dest))
-                          :okinds (if setcc pkinds (append pkinds '(:i64 :i64)))
-                          :body body)
-                    out)))))))
-
-  (defun x86-cc-tiles ()
-    "the producer/consumer tiles: each producer's in WORKER-COUNT workers at once (WORKER-MAP), every
-     producer with every consumer being most of the time a kit spends making its tiles"
-    (let ((producers (remove-if-not #'x86-only-flags-p (isa.x86:x86-form-list)))
-          (consumers (loop for f in (isa.x86:x86-form-list)
-                           for c = (x86-cc-condition f)
-                           when c collect (cons f c)))
-          (out nil))
-      (loop for p in producers
-            for tiles in (worker-map (lambda (p) (x86-cc-producer-tiles p consumers)) producers
-                                     :what "the x86-64 flag pairs' tiles" :name #'isa.x86:x86f-name)
-            do (dolist (tl tiles)
-                 ;; one tile per meaning (SETE and SETZ are one form twice)
-                 (unless (find-if (lambda (o) (and (eq (second (getf o :op)) (isa.x86:x86f-name p))
-                                                   (equal (getf o :body) (getf tl :body))))
-                                  out)
-                   (push tl out))))
-      (nreverse out)))
+  ;; Producer/consumer (:cc producer consumer) tiles are derived in host-x86.lisp
+  ;; (X86-MODE-CC-TILES / X86-CC-TILES).
 
   (defun x86-vector-form-p (f)
     (some (lambda (o) (eq (third o) 'isa.x86::vec)) (isa.x86:x86f-operands f)))
@@ -559,19 +489,7 @@
     (or (values (gethash op (cdddr (x86-all-tiles-memo))))
         (x86-div-tile-of op)))
 
-  (defun x86-operand-value (kind x)
-    "operand X as an x86 form sees it, for an operand of KIND (PLAN-EXPR's
-     OPERAND): a GPR its 64 bits, an XMM its 128 bits, an immediate of w bits
-     its low w bits, sign-extended for a :sext operand"
-    (cond ((eq kind :i64) `(wrap 64 ,x))
-          ((eq kind :k64) `(wrap 64 ,x))
-          ((eq kind :v128) `(wrap 128 ,x))
-          ((eq kind :space) x)
-          ((and (consp kind) (eq (car kind) :imm))
-           (if (eq (third kind) :sext)
-               `(sext ,(second kind) (wrap ,(second kind) ,x))
-               `(wrap ,(second kind) ,x)))
-          (t x)))
+  (defun x86-operand-value (kind x) (x86-mode-operand-value 64 kind x))
 
   ;; The tiles a build's plans use, saved with the plans (the pair's dump,
   ;; cmake/isplans.cmake): the kit's emitters read a tile's operands from
@@ -609,13 +527,7 @@
                     (let ((w (uwidth expr))) (or (null w) (<= w 64))))
                (and (static-p expr)
                     (let ((w (uwidth expr))) (or (null w) (<= w 64))))))
-          ((consp kind)
-           (and (static-p expr)
-                (multiple-value-bind (lo hi) (const-range expr)
-                  (and lo
-                       (if (eq (third kind) :sext)
-                           (and (>= lo (- (ash 1 (1- (second kind))))) (< hi (ash 1 (1- (second kind)))))
-                           (and (>= lo 0) (< hi (ash 1 (second kind)))))))))
+          ((consp kind) (x86-imm-leaf-p expr kind))
           (t nil)))
 
   (defun x86-bind-target (tile var kind sub)
@@ -637,41 +549,17 @@
            (cond ((let ((w (uwidth sub))) (and w (<= w 128))) sub)
                  ((modular-only-p var (getf tile :body) 128) (simp `(wrap 128 ,sub)))
                  (t :reject)))
-          ((consp kind)
-           ;; an immediate the tile only uses modulo 2^w (w its width): any
-           ;; value, as its low w bits
-           (let ((m (modular-width var (getf tile :body))) (w (second kind)))
-             (cond ((and m (<= m w) (not (x86-leaf-p sub kind nil)))
-                    (simp (if (eq (third kind) :sext) `(sext ,m (wrap ,m ,sub)) `(wrap ,m ,sub))))
-                   ;; a zero-extended immediate the tile reads only as (sext w
-                   ;; imm) (CMP r/m32, imm32): a negative value is its low w bits
-                   ((and (eq (third kind) :zext) (signed-only-p var w (getf tile :body))
-                         (static-p sub) (not (x86-leaf-p sub kind nil))
-                         (multiple-value-bind (lo hi) (const-range sub)
-                           (and lo (>= lo (- (ash 1 (1- w)))) (< hi (ash 1 (1- w))))))
-                    `(wrap ,w ,sub))
-                   (t sub))))
           ((eq kind :k64)
            (cond ((let ((w (uwidth sub))) (and w (<= w 64))) sub)
                  ((modular-only-p var (getf tile :body) 64) (simp `(wrap 64 ,sub)))
                  ((modular-only-p var (getf tile :body) 16) (simp `(wrap 16 ,sub)))
                  (t :reject)))
-          ((not (eq kind :i64)) sub)
           ;; a memory operand's address: 32-bit for flat :mem, up to 64-bit for secondary :smem
-          ((eq var 'addr)
+          ((and (eq kind :i64) (eq var 'addr))
            (let ((w (uwidth sub))
                  (lim (if (and (consp (getf tile :op)) (eq (car (getf tile :op)) :smem)) 64 32)))
              (if (and w (<= w lim)) sub :reject)))
-          ((let ((w (uwidth sub))) (and w (<= w 64))) sub)
-          ((modular-only-p var (getf tile :body)) (simp `(wrap 64 ,sub)))
-          ;; a value the tile reads as a signed 64-bit one: the register holds
-          ;; its 64-bit pattern ((sext 64 (wrap 64 x)) is (sext 64 x))
-          ((and (signed-64-only-p var (getf tile :body))
-                (or (not (static-p sub))
-                    (multiple-value-bind (lo hi) (const-range sub)
-                      (and lo (>= lo (- (ash 1 63))) (< hi (ash 1 63))))))
-           (simp `(wrap 64 ,sub)))
-          (t :reject)))
+          (t (x86-bind-scalar 64 tile var kind sub))))
 
   (defun x86-leaf-cost (expr kind)
     "a constant as a register operand is loaded first (MOV r64, imm64 or
@@ -912,30 +800,13 @@
 
   (defun x86-model-mca (&optional (model *cost-cpu*))
     "-> (width rob sched nport port-names) for MODEL, or nil when MODEL lacks MCA data."
-    (let* ((memo (x86-mca-memo))
-           (m (find-cost-model model))
-           (mtab (second memo)))
+    (let* ((memo (x86-mca-memo)) (m (find-cost-model model)) (mtab (second memo)))
       (multiple-value-bind (hit found) (gethash m mtab)
         (if found
             (and (not (eq hit :none)) hit)
-            (let* ((props (costm-props m))
-                   (w (getf props :dispatch))
-                   (rob (getf props :rob))
-                   (sched (getf props :sched))
-                   (ports (getf props :ports))
-                   (val (and (integerp w) (> w 0)
-                             (integerp rob) (> rob 0)
-                             (integerp sched) (> sched 0)
-                             (consp ports) (<= (length ports) +mca-maxport+)
-                             (list w rob sched (length ports) ports))))
+            (let ((val (mca-model-machine m)))
               (setf (gethash m mtab) (or val :none))
               val)))))
-
-  (defun x86-mca-entry-from-cost (entry ports-names)
-    (when (and entry (numberp (cost-lat entry)) (numberp (cost-rtp entry))
-               (integerp (cost-uops entry)) (>= (cost-uops entry) 0))
-      (let ((pmask (mca-ports-mask (cost-ports entry) ports-names)))
-        (and pmask (list (cost-lat entry) (cost-rtp entry) (cost-uops entry) pmask)))))
 
   (defun x86-mca-form-entry (form-name &optional (model *cost-cpu*))
     "-> (lat rtp uops port-mask) for FORM-NAME under MODEL, or nil if MCA cannot price it."
@@ -950,7 +821,7 @@
                 (and (not (eq hit :none)) hit)
                 (multiple-value-bind (entry class width) (isa.x86::x86-form-cost form-name m)
                   (declare (ignore width))
-                  (let ((val (and class (x86-mca-entry-from-cost entry (fifth um)))))
+                  (let ((val (and class (mca-cost-entry entry (fifth um)))))
                     (setf (gethash key ftab) (or val :none))
                     val))))))))
 
@@ -971,7 +842,7 @@
           (multiple-value-bind (hit found) (gethash key ctab)
             (if found
                 (and (not (eq hit :none)) hit)
-                (let ((val (x86-mca-entry-from-cost (cost-class-entry m class width) (fifth um))))
+                (let ((val (mca-cost-entry (cost-class-entry m class width) (fifth um))))
                   (setf (gethash key ctab) (or val :none))
                   val)))))))
 
