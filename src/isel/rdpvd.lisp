@@ -1585,7 +1585,9 @@
          (lo0 #x7FFFFFFFFFFF) (lo1 #x7FFFFFFFFFFF) (hi0 (- #x7FFFFFFFFFFF)) (hi1 (- #x7FFFFFFFFFFF)))
     (declare (type s64 lo0 lo1 hi0 hi1))
     (dotimes (c 4)
-      (rv-tex-scale px i (if (logbitp 0 c) (- (box bbox 2) 1) (box bbox 0)) (if (logbitp 1 c) (- (box bbox 3) 1) (box bbox 1))
+      (rv-tex-scale px i
+                    (if (logbitp 0 c) (- (rtbox-x1 *rv-box* bbox) 1) (rtbox-x0 *rv-box* bbox))
+                    (if (logbitp 1 c) (- (rtbox-y1 *rv-box* bbox) 1) (rtbox-y0 *rv-box* bbox))
                     0 shift sl 0)
       ;; the pixel's values up to a step across and down
       (let ((a (ash *rv-start* -18)) (b (ash (+ *rv-start* *rv-ddx* *rv-ddy*) -18)))

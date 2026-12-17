@@ -55,74 +55,78 @@
 (defmacro rtbox-x1 (boxes b) `(aref ,boxes (+ ,b 2)))
 (defmacro rtbox-y1 (boxes b) `(aref ,boxes (+ ,b 3)))
 
-(defun rtbox-empty-p (boxes b)
+(defmacro rtbox-empty-p (boxes b)
   "1 when half-open box at offset B in BOXES is empty (x0 >= x1 or y0 >= y1), else 0."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) b))
-  (if (or (>= (rtbox-x0 boxes b) (rtbox-x1 boxes b))
-          (>= (rtbox-y0 boxes b) (rtbox-y1 boxes b)))
-      1 0))
+  (let ((bx (gensym "BOXES")) (bb (gensym "B")))
+    `(let ((,bx ,boxes) (,bb ,b))
+       (if (or (>= (rtbox-x0 ,bx ,bb) (rtbox-x1 ,bx ,bb))
+               (>= (rtbox-y0 ,bx ,bb) (rtbox-y1 ,bx ,bb)))
+           1 0))))
 
-(defun rtbox-set (boxes b x0 y0 x1 y1)
+(defmacro rtbox-set (boxes b x0 y0 x1 y1)
   "Set half-open box at offset B in BOXES to [X0, X1) x [Y0, Y1)."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) b)
-           (type (signed-byte 32) x0 y0 x1 y1))
-  (setf (rtbox-x0 boxes b) x0 (rtbox-y0 boxes b) y0
-        (rtbox-x1 boxes b) x1 (rtbox-y1 boxes b) y1)
-  nil)
+  (let ((bx (gensym "BOXES")) (bb (gensym "B"))
+        (vx0 (gensym "X0")) (vy0 (gensym "Y0")) (vx1 (gensym "X1")) (vy1 (gensym "Y1")))
+    `(let ((,bx ,boxes) (,bb ,b) (,vx0 ,x0) (,vy0 ,y0) (,vx1 ,x1) (,vy1 ,y1))
+       (setf (rtbox-x0 ,bx ,bb) ,vx0 (rtbox-y0 ,bx ,bb) ,vy0
+             (rtbox-x1 ,bx ,bb) ,vx1 (rtbox-y1 ,bx ,bb) ,vy1)
+       nil)))
 
-(defun rtbox-clear (boxes b)
+(defmacro rtbox-clear (boxes b)
   "Clear half-open box at offset B in BOXES."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) b))
-  (rtbox-set boxes b 0 0 0 0))
+  `(rtbox-set ,boxes ,b 0 0 0 0))
 
-(defun rtbox-copy (boxes to from)
+(defmacro rtbox-copy (boxes to from)
   "Copy box FROM to TO inside BOXES."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) to from))
-  (rtbox-set boxes to (rtbox-x0 boxes from) (rtbox-y0 boxes from)
-             (rtbox-x1 boxes from) (rtbox-y1 boxes from)))
+  (let ((bx (gensym "BOXES")) (bt (gensym "TO")) (bf (gensym "FROM")))
+    `(let ((,bx ,boxes) (,bt ,to) (,bf ,from))
+       (rtbox-set ,bx ,bt (rtbox-x0 ,bx ,bf) (rtbox-y0 ,bx ,bf)
+                  (rtbox-x1 ,bx ,bf) (rtbox-y1 ,bx ,bf)))))
 
-(defun rtbox-union (boxes to b)
+(defmacro rtbox-union (boxes to b)
   "Grow box TO in BOXES to hold box B."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) to b))
-  (cond ((/= (rtbox-empty-p boxes b) 0) nil)
-        ((/= (rtbox-empty-p boxes to) 0) (rtbox-copy boxes to b))
-        (t (rtbox-set boxes to
-                      (min (rtbox-x0 boxes to) (rtbox-x0 boxes b))
-                      (min (rtbox-y0 boxes to) (rtbox-y0 boxes b))
-                      (max (rtbox-x1 boxes to) (rtbox-x1 boxes b))
-                      (max (rtbox-y1 boxes to) (rtbox-y1 boxes b))))))
+  (let ((bx (gensym "BOXES")) (bt (gensym "TO")) (bb (gensym "B")))
+    `(let ((,bx ,boxes) (,bt ,to) (,bb ,b))
+       (cond ((/= (rtbox-empty-p ,bx ,bb) 0) nil)
+             ((/= (rtbox-empty-p ,bx ,bt) 0) (rtbox-copy ,bx ,bt ,bb))
+             (t (rtbox-set ,bx ,bt
+                           (min (rtbox-x0 ,bx ,bt) (rtbox-x0 ,bx ,bb))
+                           (min (rtbox-y0 ,bx ,bt) (rtbox-y0 ,bx ,bb))
+                           (max (rtbox-x1 ,bx ,bt) (rtbox-x1 ,bx ,bb))
+                           (max (rtbox-y1 ,bx ,bt) (rtbox-y1 ,bx ,bb))))))))
 
-(defun rtbox-and (boxes to b)
+(defmacro rtbox-and (boxes to b)
   "Intersect box TO in BOXES with box B."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) to b))
-  (rtbox-set boxes to
-             (max (rtbox-x0 boxes to) (rtbox-x0 boxes b))
-             (max (rtbox-y0 boxes to) (rtbox-y0 boxes b))
-             (min (rtbox-x1 boxes to) (rtbox-x1 boxes b))
-             (min (rtbox-y1 boxes to) (rtbox-y1 boxes b))))
+  (let ((bx (gensym "BOXES")) (bt (gensym "TO")) (bb (gensym "B")))
+    `(let ((,bx ,boxes) (,bt ,to) (,bb ,b))
+       (rtbox-set ,bx ,bt
+                  (max (rtbox-x0 ,bx ,bt) (rtbox-x0 ,bx ,bb))
+                  (max (rtbox-y0 ,bx ,bt) (rtbox-y0 ,bx ,bb))
+                  (min (rtbox-x1 ,bx ,bt) (rtbox-x1 ,bx ,bb))
+                  (min (rtbox-y1 ,bx ,bt) (rtbox-y1 ,bx ,bb))))))
 
-(defun rtbox-inside-p (boxes a b)
+(defmacro rtbox-inside-p (boxes a b)
   "1 when box A is empty or completely inside box B in BOXES, else 0."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes) (type (unsigned-byte 32) a b))
-  (if (or (/= (rtbox-empty-p boxes a) 0)
-          (and (= (rtbox-empty-p boxes b) 0)
-               (>= (rtbox-x0 boxes a) (rtbox-x0 boxes b))
-               (>= (rtbox-y0 boxes a) (rtbox-y0 boxes b))
-               (<= (rtbox-x1 boxes a) (rtbox-x1 boxes b))
-               (<= (rtbox-y1 boxes a) (rtbox-y1 boxes b))))
-      1 0))
+  (let ((bx (gensym "BOXES")) (ba (gensym "A")) (bb (gensym "B")))
+    `(let ((,bx ,boxes) (,ba ,a) (,bb ,b))
+       (if (or (/= (rtbox-empty-p ,bx ,ba) 0)
+               (and (= (rtbox-empty-p ,bx ,bb) 0)
+                    (>= (rtbox-x0 ,bx ,ba) (rtbox-x0 ,bx ,bb))
+                    (>= (rtbox-y0 ,bx ,ba) (rtbox-y0 ,bx ,bb))
+                    (<= (rtbox-x1 ,bx ,ba) (rtbox-x1 ,bx ,bb))
+                    (<= (rtbox-y1 ,bx ,ba) (rtbox-y1 ,bx ,bb))))
+           1 0))))
 
-(defun rtbox-align-x (boxes to from align)
+(defmacro rtbox-align-x (boxes to from align)
   "Copy box FROM to TO in BOXES with X0 rounded down and X1 rounded up to power-of-two ALIGN."
-  (declare (type (simple-array (signed-byte 32) (*)) boxes)
-           (type (unsigned-byte 32) to from) (type (signed-byte 32) align))
-  (let ((mask (- align 1)))
-    (declare (type (signed-byte 32) mask))
-    (rtbox-set boxes to
-               (logand (rtbox-x0 boxes from) (lognot mask))
-               (rtbox-y0 boxes from)
-               (logand (+ (rtbox-x1 boxes from) mask) (lognot mask))
-               (rtbox-y1 boxes from))))
+  (let ((bx (gensym "BOXES")) (bt (gensym "TO")) (bf (gensym "FROM")) (ma (gensym "MASK")))
+    `(let* ((,bx ,boxes) (,bt ,to) (,bf ,from) (,ma (- ,align 1)))
+       (declare (type (signed-byte 32) ,ma))
+       (rtbox-set ,bx ,bt
+                  (logand (rtbox-x0 ,bx ,bf) (lognot ,ma))
+                  (rtbox-y0 ,bx ,bf)
+                  (logand (+ (rtbox-x1 ,bx ,bf) ,ma) (lognot ,ma))
+                  (rtbox-y1 ,bx ,bf)))))
 
 ;;; ---- generic write-epoch & line/row stamp tracking -----------------------------------------------
 
@@ -398,18 +402,22 @@
                  (<= x1 (rtbox-x1 lb off)) (<= y1 (rtbox-y1 lb off))))
         1 0)))
 
-(defun rtcache-union-load-box (rc slot x0 y0 x1 y1 dst-boxes dst-b)
+(defmacro rtcache-union-load-box (rc slot x0 y0 x1 y1 dst-boxes dst-b)
   "Write union of SLOT's loaded box in RC and [X0, X1) x [Y0, Y1) into DST-BOXES at DST-B."
-  (declare (type rtcache rc) (type (unsigned-byte 32) slot) (type (signed-byte 32) x0 y0 x1 y1)
-           (type (simple-array (signed-byte 32) (*)) dst-boxes) (type (unsigned-byte 32) dst-b))
-  (let ((off (* 4 slot))
-        (lb (rtc-load-box rc)))
-    (declare (type (unsigned-byte 16) off))
-    (if (/= (rtbox-empty-p lb off) 0)
-        (rtbox-set dst-boxes dst-b x0 y0 x1 y1)
-        (rtbox-set dst-boxes dst-b
-                   (min (rtbox-x0 lb off) x0) (min (rtbox-y0 lb off) y0)
-                   (max (rtbox-x1 lb off) x1) (max (rtbox-y1 lb off) y1)))))
+  (let ((r (gensym "RC")) (vx0 (gensym "X0")) (vy0 (gensym "Y0"))
+        (vx1 (gensym "X1")) (vy1 (gensym "Y1"))
+        (dbx (gensym "DST-BOXES")) (dbb (gensym "DST-B"))
+        (off (gensym "OFF")) (lb (gensym "LB")))
+    `(let* ((,r ,rc) (,vx0 ,x0) (,vy0 ,y0) (,vx1 ,x1) (,vy1 ,y1)
+            (,dbx ,dst-boxes) (,dbb ,dst-b)
+            (,off (* 4 ,slot))
+            (,lb (rtc-load-box ,r)))
+       (declare (type (unsigned-byte 16) ,off))
+       (if (/= (rtbox-empty-p ,lb ,off) 0)
+           (rtbox-set ,dbx ,dbb ,vx0 ,vy0 ,vx1 ,vy1)
+           (rtbox-set ,dbx ,dbb
+                      (min (rtbox-x0 ,lb ,off) ,vx0) (min (rtbox-y0 ,lb ,off) ,vy0)
+                      (max (rtbox-x1 ,lb ,off) ,vx1) (max (rtbox-y1 ,lb ,off) ,vy1))))))
 
 (defun rtcache-dirty-rows-overlap-p (rc slot a0 a1 bpp wrap-bytes)
   "1 when SLOT's dirty box is non-empty and its row byte span overlaps [A0, A1) modulo WRAP-BYTES, else 0."
@@ -508,7 +516,7 @@
              (,x1 (rtbox-x1 ,scratch-boxes ,scratch-b)) (,y1 (rtbox-y1 ,scratch-boxes ,scratch-b)))
          (when (= (rtcache-slot-matches-p ,rc ,slot ,a ,w) 0)
            ,on-evict
-           (rtcache-record-of ,rc ,slot 1 1 ,a ,w 0 0 0 ,w 0 0 ,depth-p))
+           (rtcache-record-of ,rc ,slot 1 1 ,a ,w 0 0 0 0 ,w 0 0 ,depth-p))
          (when (= (rtcache-box-inside-load-p ,rc ,slot ,x0 ,y0 ,x1 ,y1) 0)
            (rtcache-union-load-box ,rc ,slot ,x0 ,y0 ,x1 ,y1 ,scratch-boxes ,tmp-b)
            (let ((,u0 (rtbox-x0 ,scratch-boxes ,tmp-b)) (,u1 (rtbox-y0 ,scratch-boxes ,tmp-b))

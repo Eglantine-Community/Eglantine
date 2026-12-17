@@ -264,7 +264,7 @@
   (rtepoch-advance re)
   (rtepoch-mark-addr re #x1040 8)
   (unless (and (= (rtepoch-row-stale-p re 1 #x1040 #x1050 8) 1)
-               (= (rtepoch-row-stale-p re 0 #x1000 #x1010 8) 0))
+               (= (rtepoch-row-stale-p re 0 #x2000 #x2010 8) 0))
     (error "core_gfx: rtepoch stale check failed"))
   (unless (and (= (texfmt-rgb565-to-rgba5551 (texfmt-pack-555-to-565 31 0 31) 1) #xF83F)
                (= (texfmt-rgb565-to-abgr1555 (texfmt-pack-rgb565 31 0 0) 0) #x001F)
