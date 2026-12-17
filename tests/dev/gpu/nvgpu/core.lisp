@@ -45,3 +45,12 @@
        (nvgpu-model-case
          (:ga10f '(80 32 512))
          (t '(48 64 512))))
+
+;; 5. Silent sanity checks for VA bounds, pool bounds, stage unit range, and BL band-step
+(unless (and (= (mx-valid-va-p #x1000) 1)
+             (= (mx-valid-va-p +gmmu-va-limit+) 0)
+             (mx-pool-ok-p #x6000 0)
+             (not (mx-pool-ok-p +gmmu-va-limit+ 0))
+             (> (mx-band-step #x1000000 nil t 0 0 4096 4096 16384 4096 0 1 0 4) 0)
+             (= (+mx-corner-ok+) 7))
+  (error "FAIL nvgpu helper sanity check"))

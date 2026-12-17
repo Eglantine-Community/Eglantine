@@ -54,6 +54,9 @@
     #:gfx-texture-3d-p #:gfx-texture-cube-p #:gfx-texture-d2-array-p #:gfx-texture-cube-array-p
     #:gfx-cbuf-span-ok-p #:gfx-clamp-edge-p #:gfx-fit-rect #:gfx-put-4x32
     #:gfx-drain-retire-queue #:gfx-ring-alloc-slot #:define-gfx-pipeline-copy-fn
+    #:gfx-alpha-test-code #:gfx-corner-share #:gfx-corner-edge #:gfx-pass-targets-key
+    #:gfx-sync-draw-inputs #:gfx-detile-region-full-fits-p #:gfx-detile-region-band-fits-p
+    #:gfx-detile-region-slice-fits-p
     ;; cost models (cost.lisp): one per host ISA, chosen at build time
     #:defcostmodel #:cost-entry #:make-cost-entry #:cost-entry-p #:cost-lat #:cost-rtp #:cost-uops
     #:cost-ports #:cost-src #:cost-model #:cost-model-p #:costm-name #:costm-isa #:costm-role #:costm-unit

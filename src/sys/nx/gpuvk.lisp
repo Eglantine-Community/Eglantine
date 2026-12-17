@@ -239,11 +239,11 @@
           (declare (type (unsigned-byte 8) nk))
           (unless (= nk 0)
             (setq key (logior key (ash nk (* 2 i))))))))
-    (let ((fps (isel:mxgfx-fixed-point-size-p ch gfx)))
+    (let ((fps (mx-fixed-point-size-p ch gfx)))
       (declare (type (unsigned-byte 8) fps))
       (unless (= fps 0)
         (setq key (logior key (ash fps 40)))))
-    (logior key (isel:mxgfx-vs-swizzle-key ch))))
+    (logior key (mx-vs-swizzle-key ch))))
 
 (defun mx-vk-fs-base-key ()
   "bitmask of active colour target numeric kinds (bits 16..23 for targets 0..3) plus alpha-test op (bits 24..26)"
@@ -254,7 +254,7 @@
         (declare (type (unsigned-byte 8) nk))
         (unless (= nk 0)
           (setq key (logior key (ash nk (+ 16 (* 2 i))))))))
-    (let ((at (isel:mxgfx-alpha-test-code gfx)))
+    (let ((at (gfx-alpha-test-code gfx)))
       (declare (type (unsigned-byte 8) at))
       (unless (= at 0)
         (setq key (logior key (ash at 24)))))
@@ -716,8 +716,8 @@
                            (when (= k 0)
                              (setf (aref (,(slot "PART-ENTRY") x) 0) 0 (aref (,(slot "PART-END") x) 0) half))))
                        `((setf (,(slot "PARTS") x)
-                               (isel:mxgfx-load-shader-parts a b half (,(slot "CODE") x)
-                                                             (,(slot "PART-ENTRY") x) (,(slot "PART-END") x)))))
+                               (mx-load-shader-parts a b half (,(slot "CODE") x)
+                                                     (,(slot "PART-ENTRY") x) (,(slot "PART-END") x)))))
                  (let ((n (,(slot "TRANSLATE-PARTS") x 0)))
                    (declare (type (unsigned-byte 32) n))
                    (when (and (/= n 0)
@@ -745,7 +745,7 @@
                   (last-p (if (> (,(slot "PARTS") x) 0) (- (,(slot "PARTS") x) 1) 0)))
              (declare (type (unsigned-byte 32) why fpc last-p))
              (multiple-value-bind (wb wa hash lo span)
-                 (isel:mxgfx-prog-span-hash a b ,hdr ,stride half why fpc
+                 (mx-prog-span-hash a b ,hdr ,stride half why fpc
                                             (aref (,(slot "PART-ENTRY") x) last-p)
                                             (aref (,(slot "PART-LAST") x) last-p)
                                             (aref (,(slot "PART-LAST") x) 0))
@@ -804,7 +804,7 @@
   (let* ((gfx *mx-gfx*) (b (gs program stage identity)) (a (gs program stage prefix)))
     (declare (type (unsigned-byte 64) b a))
     (macrolet ((unshaded (r) `(mx-vk-unshaded p ,r)))
-      (present::progs-resolve b a stage key isel:mxgfx-program-hash
+      (present::progs-resolve b a stage key mx-program-hash
                               (mx-vk-translate p stage a b key)
                               *mx-vk-mask* *mx-vk-entry* (mx-sm86vk-why-form) unshaded))))
 
@@ -1010,9 +1010,9 @@
                (present:host-vkp-put32 (+ at 4) src-w)
                (present:host-vkp-put32 (+ at 20) (- (+ src-w size-w) 1))
                (cond ((= gather-band 1)
-                      (isel:mxgfx-stage-bl-gob-rows present::present-guest-put (+ at hdr-bytes) gva wb bh band-gy0 band-ngobs))
+                      (mx-stage-bl-gob-rows present::present-guest-put (+ at hdr-bytes) gva wb bh band-gy0 band-ngobs))
                      ((= gather-slice 1)
-                      (isel:mxgfx-stage-bl-slice present::present-guest-put (+ at hdr-bytes) gva reg-size wb rows bh bd z-base))
+                      (mx-stage-bl-slice present::present-guest-put (+ at hdr-bytes) gva reg-size wb rows bh bd z-base))
                      (t (present::present-guest-put (+ at hdr-bytes) gva (wrap 32 reg-size))))
                (when (= (mx-bl-detile p at wb rows (if (= (logand wb 3) 0) 1 0) wb rows detile-bh detile-bd) #xFFFFFFFF)
                  (return-from mx-vk-upload-region 0))
@@ -1039,9 +1039,9 @@
          (setq dst (+ at (* 4 dec-dst-w)))))
       ((= bl 1)
        (cond ((= gather-band 1)
-              (isel:mxgfx-stage-bl-gob-rows present::present-guest-put (+ at 64) gva wb bh band-gy0 band-ngobs))
+              (mx-stage-bl-gob-rows present::present-guest-put (+ at 64) gva wb bh band-gy0 band-ngobs))
              ((= gather-slice 1)
-              (isel:mxgfx-stage-bl-slice present::present-guest-put (+ at 64) gva reg-size wb rows bh bd z-base))
+              (mx-stage-bl-slice present::present-guest-put (+ at 64) gva reg-size wb rows bh bd z-base))
              (t (present::present-guest-put (+ at 64) gva (wrap 32 reg-size))))
        (setq dst (mx-bl-detile p at wb rows (if (= (logand wb 3) 0) 1 0) wb rows detile-bh detile-bd))
        (when (= dst #xFFFFFFFF) (return-from mx-vk-upload-region 0)))
@@ -1124,12 +1124,12 @@
            (slice-lin-bytes0 (* wb64 rows64))
            (slice-dec-bytes0 (* w64 h64 out-bpp64))
            (slice-repack-bytes0 (* w64 h64 host-bpp64))
-           (full-fits0 (isel:mxgfx-region-full-fits-p present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode d size0 lin-bytes0 dec-bytes0 repack-bytes0))
+           (full-fits0 (gfx-detile-region-full-fits-p present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode d size0 lin-bytes0 dec-bytes0 repack-bytes0))
            (slice-fits0 (and (not full-fits0)
-                             (isel:mxgfx-region-slice-fits-p present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode d slice-size0 slice-lin-bytes0
+                             (gfx-detile-region-slice-fits-p present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode d slice-size0 slice-lin-bytes0
                                                              slice-dec-bytes0 slice-repack-bytes0)))
            (band-plan0 (if (and (not full-fits0) (= d 1))
-                           (isel:mxgfx-band-step present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode w h wb rows bh fmt-bh out-bpp host-bpp)
+                           (mx-band-step present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode w h wb rows bh fmt-bh out-bpp host-bpp)
                            0))
            (band-fits0 (/= band-plan0 0))
            (layer-stride (isel:mxgfx-tex-layer-bytes comps w h d eff-levels bl pitch bh bd is-3d nil))
@@ -1183,7 +1183,7 @@
       (present:present-frame p)
       (let* ((i (present::texcache-find (gs texture u address) code w h (if is-3d d layers) eff-levels
                                         (gs texture u layout) tile-key pitch total-bytes))
-             (gen (isel:mxgfx-sync-gen (present:pr-uploads p) *mx-jobs* *mx-now*))
+             (gen (present:texcache-sync-gen (present:pr-uploads p) *mx-jobs* *mx-now*))
              (check-hash-p (<= total-bytes (* 4 1024 1024)))
              (pitch-banded-p (and (not bl) (not check-hash-p) (= eff-levels 1) (= layers 1) (= d 1) band-fits0
                                   (<= (floor (+ rows (logand band-plan0 #x7FFFFFFF) -1)
@@ -1324,7 +1324,7 @@
                                    (llin (* lwb64 lrows64 ld64))
                                    (ldec (* lw64 lh64 ld64 out-bpp64))
                                    (lrepack (* lw64 lh64 ld64 host-bpp64))
-                                   (lfull (isel:mxgfx-region-full-fits-p present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode ld lsize llin ldec lrepack))
+                                   (lfull (gfx-detile-region-full-fits-p present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode ld lsize llin ldec lrepack))
                                    (l-gva (wrap 64 (+ face-gva level-off)))
                                    (l-end (wrap 64 (+ l-gva lsize))))
                               (declare (type (unsigned-byte 32) lw lh ld lwb lrows lbh lbd lpitch)
@@ -1358,7 +1358,7 @@
                                        (when (/= res image) (setq image res) (present::texcache-set-image i image)))))
                                   (t
                                    ;; 2D level exceeding detile window: upload horizontal Y-bands via copy-box
-                                   (let* ((plan (isel:mxgfx-band-step present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode lw lh lwb lrows lbh fmt-bh out-bpp host-bpp))
+                                   (let* ((plan (mx-band-step present::+detile-window+ bl (/= vkf 0) dec-kind tx-mode lw lh lwb lrows lbh fmt-bh out-bpp host-bpp))
                                           (step (logand plan #x7FFFFFFF))
                                           (gband (if (logbitp 31 plan) 1 0))
                                           (gobs-x (if bl (isa.sm53::mx-bl-gobs-x lwb) 0))
@@ -1557,7 +1557,7 @@
   (present:rtcache-attached-p *mx-gfx* image nil))
 
 (defun mx-vk-corner-refusal (p u target)
-  "why a corner of target TARGET (1-based) on unit U cannot be read in place -> isel:+mxgfx-corner-*+"
+  "why a corner of target TARGET (1-based) on unit U cannot be read in place -> +mx-corner-*+"
   (declare (type present:present p) (type (unsigned-byte 32) u target))
   (let* ((gfx *mx-gfx*)
          (rw (aref (present:pr-target-width p) (- target 1)))
@@ -1565,9 +1565,9 @@
          (tvkf (present:present-surface-vk-format (aref (present:pr-target-format p) (- target 1))))
          (vkf (isa.vk:vk-format-of (gs texture u format) :texture)))
     (declare (type (unsigned-byte 32) rw rh tvkf vkf))
-    (isel:mxgfx-corner-refusal gfx u rw rh
-                               (and (/= tvkf 0) (= tvkf vkf) (= (isa.vk:vk-format-numeric-kind vkf) 0))
-                               *mx-tsc*)))
+    (mx-corner-refusal gfx u rw rh
+                       (and (/= tvkf 0) (= tvkf vkf) (= (isa.vk:vk-format-numeric-kind vkf) 0))
+                       *mx-tsc*)))
 
 (defmacro mx-wb-hget (bits base off)
   (case bits
@@ -1738,7 +1738,7 @@
                      (fb (mx-vk-target-attached-p p rt-image)))
                 (declare (type (unsigned-byte 32) rt-image rw rh w h code comps vkf tvkf alias-vkf))
                 (when tok
-                  (if (and (logbitp u capable) sub (not fb) (= (mx-vk-corner-refusal p u target) (isel:+mxgfx-corner-ok+)))
+                  (if (and (logbitp u capable) sub (not fb) (= (mx-vk-corner-refusal p u target) (+mx-corner-ok+)))
                       (setq mask (logior mask (ash 1 u)))
                       (when (or sub fb)
                         (mx-vk-target-crop p rt-image w h alias-vkf comps))))))))))
@@ -1816,7 +1816,7 @@
   (declare (type present:present p) (type (unsigned-byte 32) ch entry u word) (type (unsigned-byte 8) stage))
   (let ((tic (logand (mx-unit-handle ch stage entry u word) #xFFFFF)))
     (declare (type (unsigned-byte 32) tic))
-    (multiple-value-bind (ok code comps taddr swz-r) (isel:mxgfx-tic-peek ch tic *mx-tic*)
+    (multiple-value-bind (ok code comps taddr swz-r) (mx-tic-peek ch tic *mx-tic*)
       (declare (type (unsigned-byte 32) code comps swz-r) (type (unsigned-byte 64) taddr))
       (if (or (not ok) (= code 0))
           0
@@ -1831,7 +1831,7 @@
 (defun mx-vk-stage-tex-key (p ch stage entry)
   "bitmask of texture numeric kinds for STAGE's active units in ENTRY (2 bits each at bits 32..63)"
   (declare (type present:present p) (type (unsigned-byte 32) ch entry) (type (unsigned-byte 8) stage))
-  (isel:mxgfx-pack-stage-tex-key (stage u word (present::progs-unit entry u) 32)
+  (mx-pack-stage-tex-key (stage u word (present::progs-unit entry u) 32)
     (mx-vk-unit-numeric-kind p ch stage entry u word)))
 
 (defun mx-vk-unit (p ch stage entry u word)
@@ -1872,10 +1872,10 @@
                         (when (= corner 1)
                           (let ((base (+ *mx-vk-data-at* (* 4 (+ 180 (* 8 u))))))
                             (declare (type (unsigned-byte 32) base))
-                            (present:host-vkp-put32 base (isel:mxgfx-corner-share w rw))
-                            (present:host-vkp-put32 (+ base 4) (isel:mxgfx-corner-share h rh))
-                            (present:host-vkp-put32 (+ base 8) (isel:mxgfx-corner-edge w rw))
-                            (present:host-vkp-put32 (+ base 12) (isel:mxgfx-corner-edge h rh))
+                            (present:host-vkp-put32 base (gfx-corner-share w rw))
+                            (present:host-vkp-put32 (+ base 4) (gfx-corner-share h rh))
+                            (present:host-vkp-put32 (+ base 8) (gfx-corner-edge w rw))
+                            (present:host-vkp-put32 (+ base 12) (gfx-corner-edge h rh))
                             (present:host-vkp-put32 (+ base 16) w)
                             (present:host-vkp-put32 (+ base 20) h))
                           (setq *mx-vk-corner-in-place* (+ *mx-vk-corner-in-place* 1))))
@@ -1923,9 +1923,9 @@
   (flet ((target-p (taddr)
            (declare (type (unsigned-byte 64) taddr))
            (/= (mx-vk-target-at p taddr) 0)))
-    (isel:mxgfx-stage-unit-key *mx-gfx* ch stage entry *mx-vk-fs-corner*
-                               present::progs-unit present::progs-unit-bindless
-                               target-p *mx-tic* *mx-tsc*)))
+    (mx-stage-unit-key *mx-gfx* ch stage entry *mx-vk-fs-corner*
+                       present::progs-unit present::progs-unit-bindless
+                       isel:mxgfx-unit-handle target-p *mx-tic* *mx-tsc*)))
 
 (defun mx-vk-stage0-alive-p (c mask0)
   "non-nil when every active stage-0 unit in MASK0 still holds a live view and sampler in C"
@@ -1951,11 +1951,11 @@
          (k1 (mx-vk-stage-unit-key p ch (gfx-code shade-stage fragment) e1))
          (cb (present:pr-cb p))
          (dev (present:pr-device p))
-         (pk (isel:mxgfx-pass-targets-key *mx-gfx* (present:pr-target-count p) (present::pr-target-next p)))
+         (pk (gfx-pass-targets-key *mx-gfx* (present:pr-target-count p) (present::pr-target-next p)))
          (tnow (present::tcx-now present::*texcache*))
          (tev (present::tcx-evicted present::*texcache*))
          (pgen (present::progs-gen))
-         (sgen (isel:mxgfx-sync-gen (present:pr-uploads p) *mx-jobs* *mx-now*))
+         (sgen (present:texcache-sync-gen (present:pr-uploads p) *mx-jobs* *mx-now*))
          (env-ok (if (and (= (mvtp-valid tp) 1) (= (mvtp-device tp) dev) (= (mvtp-cb tp) cb) (/= cb 0)
                           (= (mvtp-sync-gen tp) sgen)
                           (= (mvtp-pass-key tp) pk) (= (mvtp-tcx-now tp) tnow)
@@ -2431,8 +2431,8 @@
   (let* ((gfx *mx-gfx*) (cg *mx-cov-gfx*) (c *mx-vk-units*) (a present::*present-arena*)
          (n-ct (min 4 (gs color-target count)))
          (pw (gs pass width)) (ph (gs pass height))
-         (ns (isel:mxgfx-raster-samples ch))
-         (zt-ms (isel:mxgfx-depth-samples ch gfx))
+         (ns (mx-raster-samples ch))
+         (zt-ms (mx-depth-samples ch gfx))
          (tir (= (mxf :3d set-tir mode (reg-3d ch set-tir)) 1))
          (c2c (if (= (mxf :3d set-coverage-to-color enable (reg-3d ch set-coverage-to-color)) 1) 1 0))
          (cov-ct (mxf :3d set-coverage-to-color ct-select (reg-3d ch set-coverage-to-color)))
@@ -2466,7 +2466,7 @@
       (when (and (/= base-da 0) (/= (gs depth-target format) 0))
         (dotimes (s (max ns zt-ms))
           (when (logbitp s sm-any)
-            (let* ((pb (isel:mxgfx-sample-pos-byte ch (max ns zt-ms) 0 s))
+            (let* ((pb (mx-sample-pos-byte ch (max ns zt-ms) 0 s))
                    (sx (logand pb 15)) (sy (ash pb -4)))
               (declare (type (unsigned-byte 32) pb sx sy))
               (present:present-copy-gfx cg gfx)
@@ -2510,10 +2510,10 @@
       ;; Pass 1: accumulate per-sample raster & depth/stencil coverage into cov-img (logicOp = OR)
       (dotimes (s ns)
         (when (logbitp s sm-any)
-          (let ((b0 (isel:mxgfx-sample-pos-byte ch ns 0 s))
-                (b1 (isel:mxgfx-sample-pos-byte ch ns 1 s))
-                (b2 (isel:mxgfx-sample-pos-byte ch ns 2 s))
-                (b3 (isel:mxgfx-sample-pos-byte ch ns 3 s))
+          (let ((b0 (mx-sample-pos-byte ch ns 0 s))
+                (b1 (mx-sample-pos-byte ch ns 1 s))
+                (b2 (mx-sample-pos-byte ch ns 2 s))
+                (b3 (mx-sample-pos-byte ch ns 3 s))
                 (done-q 0))
             (declare (type (unsigned-byte 32) b0 b1 b2 b3 done-q))
             (dotimes (q 4)
@@ -2553,10 +2553,10 @@
       (if need-color
           (dotimes (s ns)
             (when (logbitp s sm-any)
-              (let ((b0 (isel:mxgfx-sample-pos-byte ch ns 0 s))
-                    (b1 (isel:mxgfx-sample-pos-byte ch ns 1 s))
-                    (b2 (isel:mxgfx-sample-pos-byte ch ns 2 s))
-                    (b3 (isel:mxgfx-sample-pos-byte ch ns 3 s))
+              (let ((b0 (mx-sample-pos-byte ch ns 0 s))
+                    (b1 (mx-sample-pos-byte ch ns 1 s))
+                    (b2 (mx-sample-pos-byte ch ns 2 s))
+                    (b3 (mx-sample-pos-byte ch ns 3 s))
                     (done-q 0))
                 (declare (type (unsigned-byte 32) b0 b1 b2 b3 done-q))
                 (dotimes (q 4)
@@ -2728,7 +2728,7 @@
 (defun mx-vk-clear (p ch)
   "clear *MX-GFX*'s targets, replicating depth/stencil clears across per-sample depth images when MS depth is bound"
   (declare (type present:present p) (type (unsigned-byte 32) ch))
-  (let* ((gfx *mx-gfx*) (zt-ms (isel:mxgfx-depth-samples ch gfx))
+  (let* ((gfx *mx-gfx*) (zt-ms (mx-depth-samples ch gfx))
          (ds-mask (logand (gs clear aspects) 6))
          (base-da (gs depth-attachment address)))
     (declare (type (unsigned-byte 32) zt-ms ds-mask) (type (unsigned-byte 64) base-da))
@@ -2752,7 +2752,7 @@
     ;; Vulkan forbids PATCH_LIST without tessellation stages and adjacency topologies without a geometry stage
     (when (= (gfx-topology-direct-p top) 0)
       (return-from mx-vk-draw (mx-vk-unshaded p 2))))
-  (isel:mxgfx-sync-draw-inputs *mx-gfx* (/= (present:rtcache-dirty-p) 0) mx-before-read)
+  (gfx-sync-draw-inputs *mx-gfx* +gmmu-va-limit+ (/= (present:rtcache-dirty-p) 0) mx-before-read)
   (present:present-frame p)
   (let ((zpass (mxf :3d set-zpass-pixel-count enable (reg-3d ch set-zpass-pixel-count))))
     (declare (type (unsigned-byte 32) zpass))
@@ -2799,7 +2799,7 @@
               (setf (mvtp-valid *mx-vk-tex-part*) 0)
               (setq why (mx-vk-units p ch))
               (unless (= why 0) (return-from mx-vk-draw (mx-vk-unshaded p why)))))
-          (if (isel:mxgfx-ms-special-p ch *mx-gfx*)
+          (if (mx-ms-special-p ch *mx-gfx*)
               (when (= (mx-vk-cov-draw p ch vs fs) 1)
                 (setq *mx-vk-drawn* (+ *mx-vk-drawn* 1))
                 (mx-vk-note-target-writes p))

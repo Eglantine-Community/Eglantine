@@ -27,7 +27,8 @@
             +gob-size-x+ +gob-size-y+ +gob-size+ +gob-block-log2-max+
             mx-gob-x mx-gob-y mx-bl-gobs-x mx-bl-block-rows mx-bl-block-size
             mx-bl-x mx-bl-yz mx-bl-offset mx-bl-size
-            +gmmu-va-bits+ +gmmu-page+ +gmmu-kind-pitch+ gmmu-reset
+            mx-band-step mx-stage-bl-gob-rows mx-stage-bl-slice
+            +gmmu-va-bits+ +gmmu-va-limit+ +gmmu-page+ +gmmu-kind-pitch+ mx-valid-va-p gmmu-reset
             gmmu-map gmmu-unmap gmmu-set-kind gmmu-translate gmmu-kind gmmu-set-big-page gmmu
             gm20b-gmmu-64k gm20b-gmmu-128k gm20b-pde gm20b-pte
             +jobs+ +job-entries+ maxwell-reset maxwell-submit-begin
@@ -48,5 +49,12 @@
             mx-i2m-launch mx-i2m-data *mx-macros* *mx-dma-copies*
             mx-show mx-show-buffer
             +sph-words+ +sph-type-vtg+ +sph-type-ps+ mx-sph-input mx-sph-output mx-sph-dual
-            +sph4-words+ mx-sph4-input mx-sph4-output)
+            +sph4-words+ mx-sph4-input mx-sph4-output
+            mx-sph-read mx-code-hash mx-program-hash mx-load-shader-part mx-load-shader-parts mx-prog-span-hash
+            mx-pool-ok-p mx-tic-peek mx-stage-unit-range mx-pack-stage-tex-key
+            +mx-corner-wrap+ +mx-corner-filter+ +mx-corner-aniso+ +mx-corner-reduction+
+            +mx-corner-compare+ +mx-corner-unnorm+ +mx-corner-target+ +mx-corner-ok+
+            mx-corner-refusal mx-stage-unit-key
+            mx-fixed-point-size-p mx-vs-swizzle-key mx-depth-samples mx-raster-samples
+            mx-sample-pos-byte mx-ms-special-p)
           :isa.sm53))

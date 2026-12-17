@@ -58,8 +58,14 @@
 (in-package :dev.gpu.nvgpu)
 
 (defconstant +gmmu-va-bits+ 40)
+(defconstant +gmmu-va-limit+ (ash 1 +gmmu-va-bits+))
 (defconstant +gmmu-page+ #x1000)
 (defconstant +gmmu-kind-pitch+ 0)
+
+(defun mx-valid-va-p (addr)
+  "1 when ADDR is a non-zero 40-bit Maxwell GMMU virtual address, else 0."
+  (declare (type (unsigned-byte 64) addr))
+  (if (and (/= addr 0) (< addr +gmmu-va-limit+)) 1 0))
 
 ;; The classes of the generated fields. The tables and the pages are in
 ;; system memory, not coherent, as nvgpu maps them on a Tegra *(unverified)*.

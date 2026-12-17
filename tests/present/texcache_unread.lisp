@@ -122,7 +122,9 @@
       (setq *texcache-fresh* 0)
       (texcache-invalidate e)
       (check "texcache invalidate marks fresh and written"
-             (list *texcache-fresh* (tcx-written c)) '(1 1))))
+             (list *texcache-fresh* (tcx-written c)) '(1 1)))
+    (when (= (texcache-sync-gen 0 0 0) 0)
+      (error "FAIL texcache-sync-gen")))
   (check "tile size <=16MiB kept whole" (list (present-read-tile-w 16 16 4) (present-read-tile-h 16 16 4)) '(16 16))
   (check "tile size 8192x4096x8" (list (present-read-tile-w 8192 4096 8) (present-read-tile-h 8192 4096 8)) '(8192 128))
   (check "tile size 8192x8192x8" (list (present-read-tile-w 8192 8192 8) (present-read-tile-h 8192 8192 8)) '(8192 128))

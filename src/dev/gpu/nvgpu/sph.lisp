@@ -393,3 +393,69 @@
            (setf (aref out-reg (* 4 outs)) (+ 1 reg 1))))
        1)
       (t (mx-sph-refuse +sph-refused-type+ 0)))))
+
+(defun mx-code-hash (h gva words)
+  "FNV-1a 64-bit hash over WORDS 32-bit shader words at GPU address GVA within 40-bit GMMU space."
+  (declare (type (unsigned-byte 64) h gva) (type (unsigned-byte 32) words))
+  (let ((acc h))
+    (declare (type (unsigned-byte 64) acc))
+    (when (or (= (mx-valid-va-p gva) 0) (= words 0))
+      (return-from mx-code-hash acc))
+    (let* ((w64 words)
+           (max-w (ash (- +gmmu-va-limit+ gva) -2))
+           (n (if (< w64 max-w) w64 max-w)))
+      (declare (type (unsigned-byte 64) w64 max-w n))
+      (dotimes (i (wrap 32 n) acc)
+        (setq acc (gfx-mix acc (mx-read32 (+ gva (* i 4)))))))))
+
+(defun mx-program-hash (b-gva b-words a-gva a-words)
+  "Combined FNV-1a 64-bit hash for a program (B-GVA/B-WORDS, optional VertexA prefix A-GVA/A-WORDS)."
+  (declare (type (unsigned-byte 64) b-gva a-gva) (type (unsigned-byte 32) b-words a-words))
+  (let ((h (mx-code-hash +gfx-fnv-offset+ b-gva b-words)))
+    (declare (type (unsigned-byte 64) h))
+    (if (= a-gva 0)
+        h
+        (mx-code-hash (gfx-mix h #x9E3779B97F4A7C15) a-gva a-words))))
+
+(defun mx-sph-read (gva out)
+  "Read the 20-dword Maxwell SPH header at GPU address GVA into OUT."
+  (declare (type (unsigned-byte 64) gva) (type (simple-array (unsigned-byte 32) (20)) out))
+  (dotimes (i 20) (setf (aref out i) (mx-read32 (wrap 64 (+ gva (* 4 i))))))
+  out)
+
+(defmacro mx-load-shader-part (gva code-arr entry-arr end-arr slot base words)
+  "Load WORDS 64-bit SM53 instruction words from GPU VA GVA+80 into CODE-ARR[BASE..] and record entry/end."
+  `(progn
+     (dotimes (i ,words)
+       (setf (aref ,code-arr (+ ,base i))
+             (logior (mx-read32 (wrap 64 (+ ,gva 80 (* 8 i))))
+                     (ash (mx-read32 (wrap 64 (+ ,gva 84 (* 8 i)))) 32))))
+     (setf (aref ,entry-arr ,slot) ,base
+           (aref ,end-arr ,slot) (+ ,base ,words))))
+
+(defmacro mx-load-shader-parts (a b half code-arr entry-arr end-arr)
+  "Load SM53 program B (and optional VertexA prefix A) into CODE-ARR/ENTRY-ARR/END-ARR -> part count."
+  (let ((k (gensym "K")))
+    `(let ((,k 0))
+       (declare (type (unsigned-byte 32) ,k))
+       (unless (= ,a 0)
+         (mx-load-shader-part ,a ,code-arr ,entry-arr ,end-arr 0 0 ,half)
+         (setq ,k 1))
+       (mx-load-shader-part ,b ,code-arr ,entry-arr ,end-arr ,k (* ,k ,half) ,half)
+       (+ ,k 1))))
+
+(defun mx-prog-span-hash (a b hdr stride half why fpc last-e last-last first-last)
+  "Compute read dword counts, FNV-1a program hash, and VA span -> (values wb wa hash lo span)."
+  (declare (type (unsigned-byte 64) a b)
+           (type (unsigned-byte 32) hdr stride half why fpc last-e last-last first-last))
+  (let* ((wb (cond ((= why 0) (+ hdr (* stride (+ 1 (- last-last last-e)))))
+                   ((= why 255) hdr)
+                   (t (+ hdr (* stride (+ 1 (min (- half 1) (if (>= fpc last-e) (- fpc last-e) 15))))))))
+         (wa (cond ((or (= a 0) (= why 255)) hdr)
+                   ((= why 0) (+ hdr (* stride (+ 1 first-last))))
+                   (t (+ hdr (* stride (+ 1 (min (- half 1) (if (< fpc half) fpc 15))))))))
+         (hash (mx-program-hash b wb a wa))
+         (lo (if (= a 0) b (min a b)))
+         (hi (if (= a 0) (+ b (* 4 wb)) (max (+ a (* 4 wa)) (+ b (* 4 wb))))))
+    (declare (type (unsigned-byte 32) wb wa) (type (unsigned-byte 64) hash lo hi))
+    (values wb wa hash lo (- hi lo))))

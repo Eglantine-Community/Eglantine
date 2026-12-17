@@ -397,6 +397,13 @@
          (texcache-invalidate ,slot))
        (texcache-set-check-serial ,slot ,sync-gen))))
 
+(defun texcache-sync-gen (uploads jobs now)
+  "Non-zero generation key used to revalidate CPU-writable texture cache entries."
+  (declare (type (unsigned-byte 32) uploads) (type (unsigned-byte 64) jobs now))
+  (let ((g (wrap 64 (+ 1 (logxor uploads (ash jobs 20) (ash now 36))))))
+    (declare (type (unsigned-byte 64) g))
+    (if (= g 0) 1 g)))
+
 (defun texcache-say ()
   (let ((c *texcache*))
     (host-write-string "present: textures ") (host-write-udec (tcx-count c))

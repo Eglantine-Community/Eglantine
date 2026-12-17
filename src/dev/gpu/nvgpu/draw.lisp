@@ -952,3 +952,104 @@
   (dotimes (c 128) (setf (aref *mx-instance* c) 0))
   (setq *mx-draws* 0 *mx-clears* 0 *mx-render-off* 0 *mx-odd-values* 0 *mx-undrawn* 0)
   nil)
+
+(defun mx-fixed-point-size-p (ch gfx)
+  "0 for non-point draws, 1 for point draws with SET_ATTRIBUTE_POINT_SIZE on, 2 when off."
+  (declare (type (unsigned-byte 32) ch) (type gfx gfx))
+  (if (or (= (gs primitive topology) (gfx-code topology point-list))
+          (= (gs raster polygon-mode-front) (gfx-code polygon-mode point))
+          (= (gs raster polygon-mode-back) (gfx-code polygon-mode point)))
+      (if (= (mxf :3d set-attribute-point-size enable (reg-3d ch set-attribute-point-size)) 0) 2 1)
+      0))
+
+(defun mx-vs-swizzle-key (ch)
+  "Encode non-identity, non-negY viewport coordinate swizzle bits (bits 44..60) for channel CH."
+  (declare (type (unsigned-byte 32) ch))
+  (if (= (mxf :3d set-viewport-scale-offset enable (reg-3d ch set-viewport-scale-offset)) 1)
+      (let ((sw (logand (reg-3d ch set-viewport-coordinate-swizzle 0) #x7777))
+            (id (mxw :3d set-viewport-coordinate-swizzle
+                     (x pos-x) (y pos-y) (z pos-z) (w pos-w)))
+            (ny (mxw :3d set-viewport-coordinate-swizzle
+                     (x pos-x) (y neg-y) (z pos-z) (w pos-w))))
+        (declare (type (unsigned-byte 32) sw id ny))
+        (if (and (/= sw id) (/= sw ny))
+            (logior (ash sw 44) (ash 1 60))
+            0))
+      0))
+
+(defun mx-depth-samples (ch gfx)
+  "Depth target sample count (1, 2, 4, 8, or 16) from SET_ZT_SIZE_A/B vs pass dimensions."
+  (declare (type (unsigned-byte 32) ch) (type gfx gfx))
+  (when (or (= (gs depth-attachment address) 0) (= (gs depth-target format) 0))
+    (return-from mx-depth-samples 1))
+  (let* ((pw (gs pass width)) (ph (gs pass height))
+         (zw (mxf :3d set-zt-size-a width (reg-3d ch set-zt-size-a)))
+         (zh (mxf :3d set-zt-size-b height (reg-3d ch set-zt-size-b))))
+    (declare (type (unsigned-byte 32) pw ph zw zh))
+    (if (and (> pw 0) (> ph 0)
+             (or (= zw (* 2 pw)) (= zw (* 4 pw)))
+             (or (= zh ph) (= zh (* 2 ph)) (= zh (* 4 ph))))
+        (let ((s (* (floor zw pw) (floor zh ph))))
+          (declare (type (unsigned-byte 32) s))
+          (if (or (= s 2) (= s 4) (= s 8) (= s 16)) s 1))
+        1)))
+
+(defun mx-raster-samples (ch)
+  "Active raster sample count (1, 2, 4, 8, or 16) for Maxwell channel CH."
+  (declare (type (unsigned-byte 32) ch))
+  (let ((tir (= (mxf :3d set-tir mode (reg-3d ch set-tir)) 1))
+        (aa-en (= (mxf :3d set-anti-alias-enable v (reg-3d ch set-anti-alias-enable)) 1)))
+    (cond
+      (tir
+       (case (mxf :3d set-anti-alias-raster samples (reg-3d ch set-anti-alias-raster))
+         ((#x5) 2)
+         ((#x2) 4)
+         ((#x4) 8)
+         ((#x6) 16)
+         (otherwise 1)))
+      (aa-en
+       (mx-samples (mxf :3d set-anti-alias samples (reg-3d ch set-anti-alias))))
+      (t 1))))
+
+(defun mx-sample-pos-byte (ch n-samples q s)
+  "Sample S position byte (x:4 | y:4<<4) at 2x2 pixel parity Q = (px&1)|((py&1)<<1)."
+  (declare (type (unsigned-byte 32) ch n-samples q s))
+  (let* ((w0 (reg-3d ch set-anti-alias-sample-positions 0))
+         (w1 (reg-3d ch set-anti-alias-sample-positions 1))
+         (w2 (reg-3d ch set-anti-alias-sample-positions 2))
+         (w3 (reg-3d ch set-anti-alias-sample-positions 3))
+         (all-zero (= (logior w0 w1 w2 w3) 0))
+         (slot (if (= n-samples 4) q 0))
+         (idx (mod (+ (* slot n-samples) s) 16))
+         (word (if all-zero
+                   (case n-samples
+                     (2 #x44CC44CC)
+                     (4 #xEAA26E26)
+                     (8 (if (= (logand (ash idx -2) 1) 0) #x359DB759 #x1FFB71D3))
+                     (otherwise #x88888888))
+                   (case (ash idx -2)
+                     (0 w0) (1 w1) (2 w2) (otherwise w3)))))
+    (declare (type (unsigned-byte 32) w0 w1 w2 w3 slot idx word))
+    (logand (ash word (- (* 8 (logand idx 3)))) #xFF)))
+
+(defun mx-ms-special-p (ch gfx)
+  "Non-nil when channel CH uses multisample TIR, coverage-to-color, modulation, a2c/a2o, sample-mask, or MS depth."
+  (declare (type (unsigned-byte 32) ch) (type gfx gfx))
+  (let* ((ns (mx-raster-samples ch))
+         (zt-ms (mx-depth-samples ch gfx))
+         (tir (= (mxf :3d set-tir mode (reg-3d ch set-tir)) 1))
+         (c2c (= (mxf :3d set-coverage-to-color enable (reg-3d ch set-coverage-to-color)) 1))
+         (mod-mode (if tir
+                       (mxf :3d set-tir-modulation component-select (reg-3d ch set-tir-modulation))
+                       0))
+         (aac (reg-3d ch set-anti-alias-alpha-control))
+         (a2c (= (mxf :3d set-anti-alias-alpha-control alpha-to-coverage aac) 1))
+         (a2o (= (mxf :3d set-anti-alias-alpha-control alpha-to-one aac) 1))
+         (all-mask (- (ash 1 ns) 1))
+         (sm00 (logand (reg-3d ch set-sample-mask-x0-y0) all-mask))
+         (sm10 (logand (reg-3d ch set-sample-mask-x1-y0) all-mask))
+         (sm01 (logand (reg-3d ch set-sample-mask-x0-y1) all-mask))
+         (sm11 (logand (reg-3d ch set-sample-mask-x1-y1) all-mask)))
+    (declare (type (unsigned-byte 32) ns zt-ms mod-mode aac all-mask sm00 sm10 sm01 sm11))
+    (or (> ns 1) (> zt-ms 1) c2c (/= mod-mode 0) a2c a2o
+        (/= sm00 all-mask) (/= sm10 all-mask) (/= sm01 all-mask) (/= sm11 all-mask))))

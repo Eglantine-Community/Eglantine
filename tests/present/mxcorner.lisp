@@ -15,8 +15,8 @@
 (defpackage :present-mxcorner-test
   (:use :cl :core :lib :isa.sm53)
   (:import-from :isa.sm53 #:mx-method-index #:mx-sph-lo #:mx-color-texfmt #:mx-vk-translate
-                #:*mx-vk-corner-in-place* #:*mx-vk-corner-copy* #:*mx-vk-corner-why*)
-  (:import-from :isel #:+mxgfx-corner-wrap+ #:+mxgfx-corner-filter+)
+                #:*mx-vk-corner-in-place* #:*mx-vk-corner-copy* #:*mx-vk-corner-why*
+                #:+mx-corner-wrap+ #:+mx-corner-filter+)
   (:export #:main))
 
 (in-package :present-mxcorner-test)
@@ -210,8 +210,8 @@
   (mxm (mxi set-color-clear-value 2) 0) (mxm (mxi set-color-clear-value 3) 0)
   (mxm (mxi clear-surface) #x3C)
   (let ((ip0 *mx-vk-corner-in-place*) (cp0 *mx-vk-corner-copy*)
-        (w0 (aref *mx-vk-corner-why* (+mxgfx-corner-wrap+)))
-        (f0 (aref *mx-vk-corner-why* (+mxgfx-corner-filter+))))
+        (w0 (aref *mx-vk-corner-why* (+mx-corner-wrap+)))
+        (f0 (aref *mx-vk-corner-why* (+mx-corner-filter+))))
     (mxm (mxi set-vertex-array-start) 0)
     (mxm (mxi begin) 4)
     (mxm (mxi draw-vertex-array) 3)
@@ -221,8 +221,8 @@
            (linear (if (= mag 2) 1 0))
            (dip (- *mx-vk-corner-in-place* ip0))
            (dcp (- *mx-vk-corner-copy* cp0))
-           (dw (- (aref *mx-vk-corner-why* (+mxgfx-corner-wrap+)) w0))
-           (df (- (aref *mx-vk-corner-why* (+mxgfx-corner-filter+)) f0))
+           (dw (- (aref *mx-vk-corner-why* (+mx-corner-wrap+)) w0))
+           (df (- (aref *mx-vk-corner-why* (+mx-corner-filter+)) f0))
            (dst (present:present-target p #x500000 4 4 (mx-color-texfmt #xD5)))
            (ok t))
       (unless (if want-in-place (and (= dip 1) (= dcp 0)) (and (= dip 0) (= dcp 1)))
@@ -294,7 +294,7 @@
 
         (host-write-string "in-place ") (host-write-udec *mx-vk-corner-in-place*)
         (host-write-string ", copy ") (host-write-udec *mx-vk-corner-copy*)
-        (host-write-string ", why wrap ") (host-write-udec (aref *mx-vk-corner-why* (+mxgfx-corner-wrap+)))
-        (host-write-string ", why filter ") (host-write-udec (aref *mx-vk-corner-why* (+mxgfx-corner-filter+)))
+        (host-write-string ", why wrap ") (host-write-udec (aref *mx-vk-corner-why* (+mx-corner-wrap+)))
+        (host-write-string ", why filter ") (host-write-udec (aref *mx-vk-corner-why* (+mx-corner-filter+)))
         (host-newline)
         (present:present-close))))
