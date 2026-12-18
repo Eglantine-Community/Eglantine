@@ -2487,7 +2487,7 @@ static int xseh(const char *dir)
     put("\x53", 1); put("\x48\x83\xEC\x20", 4);
     b1(0xB9); d32(0xE0000001); put("\x31\xD2", 2); put("\x45\x31\xC0", 3); put("\x45\x31\xC9", 3);
     call_slot(imps[RAISE].slot);
-    put("\xC3", 1);
+    put("\x48\x83\xC4\x20\x5B\xC3", 6);   /* the epilog: the RIP after the call is not a ret */
     b_end = pc;
     /* OUTER */
     pc = OUTER;
@@ -2643,7 +2643,7 @@ static int d3dr(const char *dir)
     ld(RCX, HEAP); call_vt(9); want(HVA, 3);                                      /* CPU start */
     ld(RCX, HEAP); call_vt(10); want(HGPU, 4);                                    /* GPU start */
     /* a heap of Type 4 is refused: E_INVALIDARG */
-    w32(DHDESC, 4);
+    movi(RAX, 4); st(DHDESC, RAX);
     ld(RCX, DEV); lea(RDX, DHDESC); lea(R8, G_HEAP); lea(R9, PHEAP); call_vt(14); want32(E_INV, 5);
     /* CreateCommittedResource(device, &heap, 0, &buffer, state 0, NULL, riid, &res): S_OK */
     sub96();
