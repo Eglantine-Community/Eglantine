@@ -287,7 +287,69 @@
         (when tiers
           (list (list :lane0 l0-files :units (length all) :tiers (nreverse tiers)))))))
 
-  (defun slot-file-model (state file &key (model nil model-p) abi host (move 1) (spill 10) (name :slots))
+  (defun slot-fusion-pair-costs (host w fusions containers file-names moves spill every model-p model)
+    "derive real fused-vs-unfused :PAIR-COSTS entries from SAT-proved LANE-WIDE-FUSION forms:
+     when (FA, FB) share a wider container reachable by the fused form, cost is WIDE-COST;
+     otherwise the minimum of unfused K * NARROW-COST + operand reads and pack-then-fuse.
+     Returns (values pair-cost-entries proved-fusions)."
+    (when (and host fusions containers)
+      (let* ((mmat (compute-move-matrix file-names moves))
+             (all-files (append file-names (list :spill)))
+             (n-every (length every))
+             (reg0 (or (first every) 0))
+             (pairs nil)
+             (proved nil))
+        (flet ((mv (from to)
+                 (if (eq from to) 0 (gethash (cons from to) mmat +rc-inf+))))
+          (dolist (spec fusions (values (nreverse pairs) (nreverse proved)))
+            (let* ((role (if (consp spec) (car spec) spec))
+                   (narrow (if (consp spec) (if (consp (cdr spec)) (second spec) (cdr spec)) spec))
+                   (uw (if (and (consp spec) (consp (cdr spec)) (third spec)) (third spec) (* 2 w)))
+                   (info (if model-p
+                             (lane-wide-fusion host narrow uw :reg reg0 :model model)
+                             (lane-wide-fusion host narrow uw :reg reg0))))
+              (when info
+                (let* ((k (getf info :lanes))
+                       (c-narrow (getf info :narrow-cost))
+                       (c-wide (getf info :wide-cost))
+                       (wroom (getf info :room))
+                       (nroom (getf info :narrow-room))
+                       (k-cs (cdr (assoc k containers)))
+                       (fused-pairs nil))
+                  (push (cons role info) proved)
+                  (dolist (c k-cs)
+                    (let ((f0 (cdr (first c)))
+                          (f1 (cdr (second c))))
+                      (when (or (eq f0 :vec) (> wroom n-every))
+                        (pushnew (cons f0 f1) fused-pairs :test #'equal)
+                        (pushnew (cons f1 f0) fused-pairs :test #'equal))))
+                  (flet ((read-c (f)
+                           (cond ((eq f :spill) spill)
+                                 ((eq f :vec) 0)
+                                 ((eq f :wide) (if (> nroom n-every) 0 (mv :wide :vec)))
+                                 (t (mv f :vec))))
+                         (to-f (from to)
+                           (cond ((eq from to) 0)
+                                 ((eq from :spill) (+ spill (mv :vec to)))
+                                 (t (mv from to)))))
+                    (dolist (fa all-files)
+                      (dolist (fb all-files)
+                        (let* ((ra (read-c fa))
+                               (rb (read-c fb))
+                               (unfused (if (and (< ra +rc-inf+) (< rb +rc-inf+))
+                                            (+ (* k c-narrow) ra rb)
+                                            +rc-inf+))
+                               (best unfused))
+                          (dolist (fp fused-pairs)
+                            (let ((ma (to-f fa (car fp)))
+                                  (mb (to-f fb (cdr fp))))
+                              (when (and (< ma +rc-inf+) (< mb +rc-inf+))
+                                (let ((cand (+ c-wide ma mb)))
+                                  (when (< cand best) (setq best cand))))))
+                          (when (< best +rc-inf+)
+                            (push (list role fa fb best) pairs))))))))))))))
+
+  (defun slot-file-model (state file &key (model nil model-p) abi host (move 1) (spill 10) (name :slots) fusions)
     "-> regclass's model (MAKE-HOST-FILE-MODEL) of STATE's vector FILE for the host MODEL (a model's name, as
      REGS-REACHED takes it) and ABI (its :callee-saved-bits), the files :vec, :wide and :park (all lanes
      of FILE's family from REGS-LANES, proved and priced on HOST by LANE-PRICE), plus wider family
@@ -341,7 +403,11 @@
              (pair-costs (slot-pair-costs containers fnames moves spill))
              (home-groups (slot-home-groups containers))
              (unit-shares (slot-unit-shares host w containers every wide all model-p model)))
-        (make-host-file-model :name name :files files :moves moves :spill-cost spill
-                              :pair-costs pair-costs :home-groups home-groups
-                              :spill-roles '((:call . 0) (:upper-clobber . 0))
-                              :unit-shares unit-shares)))))
+        (multiple-value-bind (fuse-pairs proved-fusions)
+            (slot-fusion-pair-costs host w fusions containers fnames moves spill every model-p model)
+          (make-host-file-model :name name :files files :moves moves :spill-cost spill
+                                :pair-costs (append pair-costs fuse-pairs)
+                                :home-groups home-groups
+                                :spill-roles '((:call . 0) (:upper-clobber . 0))
+                                :unit-shares unit-shares
+                                :fusions proved-fusions))))))

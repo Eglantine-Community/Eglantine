@@ -1095,6 +1095,8 @@ xspe_lower_test(cell_dispatch ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX}
     ${PROJECT_SOURCE_DIR}/src/sys/ps3/cellplan.lisp ${CMAKE_CURRENT_SOURCE_DIR}/lower/cell_dispatch.lisp)
 # the zero-allocation Data-Oriented raw GPU state-shadow & fast-clear metadata state machine (src/core/gfx/gpustate.lisp), lowered to C99
 xspe_lower_test(gpustate ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/gpustate.lisp)
+# the zero-allocation table-driven register-placement chooser (src/core/regplace.lisp), lowered to C99
+xspe_lower_test(regplace ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/regplace.lisp)
 # keywords as run-time values: compared, stored, specialised on (lower_keyword)
 xspe_lower_test(keyword ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/keyword.lisp)
 # FLET and LABELS lifted to functions of their own (lower_flet)

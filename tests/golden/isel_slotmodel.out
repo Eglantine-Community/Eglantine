@@ -57,6 +57,22 @@ avx2 17 written temps (spill 5000, 1 pigeonhole shared unit), :search: total 233
 avx2 17 written temps (spill 5000, 1 pigeonhole shared unit), :sat: total 2339, spills 0; :vec 16 :park 1
 avx2 two ymm pairs + unpaired, :search: total 10018, spills 0; :vec 3 :park 2
 avx2 two ymm pairs + unpaired, :sat: total 10018, spills 0; :vec 3 :park 2
+proved fusion :fuse-vpaddd: vpaddd.xmm.xmm.xmm/m128 (331) -> vpaddd.ymm.ymm.ymm/m256 (331, 2 lanes)
+proved fusion :fuse-vpxor: vpxor.xmm.xmm.xmm/m128 (331) -> vpxor.ymm.ymm.ymm/m256 (331, 2 lanes)
+proved fusion :fuse-vpmulld: vpmulld.xmm.xmm.xmm/m128 (1010) -> vpmulld.ymm.ymm.ymm/m256 (1010, 2 lanes)
+avx2 VPADDD fusion (w=1, spills), :search: total 1986, spills 1; :vec 1 :spill 1
+avx2 VPADDD fusion (w=1, spills), :sat: total 1986, spills 1; :vec 1 :spill 1
+avx2 VPADDD fusion (w=2, packs & fuses VPADDD.YMM), :search: total 3001, spills 0; :vec 1 :park 1
+avx2 VPADDD fusion (w=2, packs & fuses VPADDD.YMM), :sat: total 3001, spills 0; :vec 1 :park 1
+avx2 VPADDD fusion across call (w=2, flips to spill), :search: total 3972, spills 1; :vec 1 :spill 1
+avx2 VPADDD fusion across call (w=2, flips to spill), :sat: total 3972, spills 1; :vec 1 :spill 1
+avx2 VPADDD fusion across vzeroupper (w=2, flips to spill), :search: total 3310, spills 1; :vec 1 :spill 1
+avx2 VPADDD fusion across vzeroupper (w=2, flips to spill), :sat: total 3310, spills 1; :vec 1 :spill 1
+avx2 VPMULLD fusion (2 free xmm, w=2, stays unfused), :search: total 4028, spills 0; :vec 2
+avx2 VPMULLD fusion (2 free xmm, w=2, stays unfused), :sat: total 4028, spills 0; :vec 2
+avx2 VPMULLD fusion (2 free xmm, w=3, packs & fuses VPMULLD.YMM), :search: total 5369, spills 0; :vec 1 :park 1
+avx2 VPMULLD fusion (2 free xmm, w=3, packs & fuses VPMULLD.YMM), :sat: total 5369, spills 0; :vec 1 :park 1
+rt-chooser vs :sat differential sweep: 16/16 exact optimum matches, 0 dearer
 A64, AAPCS64:
   :vec 128 bits, 24 homes: vreg0 vreg1 vreg2 vreg3 vreg4 vreg5 vreg6 vreg7 vreg16 vreg17 vreg18 vreg19 vreg20 vreg21 vreg22 vreg23 vreg24 vreg25 vreg26 vreg27 vreg28 vreg29 vreg30 vreg31
   moves nil, spill 10

@@ -1,0 +1,7 @@
+fuse-add-w1: cost=1986 shared=0 files=0,2
+fuse-add-w2: cost=3001 shared=331 files=0,1
+fuse-add-w2-call: cost=3972 shared=0 files=0,2
+fuse-add-w2-upper-clobber: cost=3310 shared=0 files=0,2
+fuse-mul-w2: cost=4028 shared=0 files=0,0
+fuse-mul-w3: cost=5369 shared=331 files=0,1
+pigeonhole-17: cost=2339 shared=331

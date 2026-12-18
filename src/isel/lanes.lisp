@@ -74,4 +74,71 @@
             (values (lane-access host :get uw w lsb :reg reg :model model)
                     (lane-access host :put uw w lsb :reg reg :model model))
             (values (lane-access host :get uw w lsb :reg reg)
-                    (lane-access host :put uw w lsb :reg reg))))))
+                    (lane-access host :put uw w lsb :reg reg)))))
+
+  (defun lane-form-stem (sym)
+    "mnemonic stem of host form symbol SYM (before the first dot)"
+    (let* ((s (symbol-name sym))
+           (dot (position #\. s)))
+      (if dot (subseq s 0 dot) s)))
+
+  (defun lane-wide-fusion (host narrow-name uw &key (reg 0) (model nil model-p))
+    "-> (:narrow narrow-name :wide wide-name :narrow-cost c-narrow :wide-cost c-wide :lanes k
+         :room wide-room :narrow-room narrow-room) for the cheapest proved UW-bit host vector form
+     whose K = UW / W consecutive W-bit lanes each compute NARROW-NAME's W-bit semantics independently
+     (each lane proved by SAT via PROVE-SAME), or nil when no proved wide fusion exists."
+    (let* ((forms (funcall (host-entry host :lane-forms (lambda () nil))))
+           (runs-p (and model-p (host-entry host :lane-form-runs-p nil)))
+           (nform (find narrow-name forms :key #'first :test #'eq)))
+      (when nform
+        (destructuring-bind (n-name n-cost (n-dest . w) n-ins n-imm n-body-fn n-room) nform
+          (declare (ignore n-dest))
+          (when (and n-cost (null n-imm) (> uw w) (zerop (mod uw w))
+                     (every (lambda (o) (= (cdr o) w)) n-ins))
+            (let* ((k (floor uw w))
+                   (arity (length n-ins))
+                   (en (funcall n-body-fn 0))
+                   (nstem (lane-form-stem n-name))
+                   (cands (remove-if-not
+                           (lambda (c)
+                             (destructuring-bind (wn wc (wd . wdw) wins wimm wfn wroom) c
+                               (declare (ignore wn wd wfn))
+                               (and wc (null wimm) (< reg wroom) (= wdw uw)
+                                    (= (length wins) arity)
+                                    (every (lambda (o) (= (cdr o) uw)) wins)
+                                    (or (null runs-p) (funcall runs-p (first c) model)))))
+                           forms))
+                   (sorted (sort (copy-list cands)
+                                 (lambda (a b)
+                                   (let ((sa (string= (lane-form-stem (first a)) nstem))
+                                         (sb (string= (lane-form-stem (first b)) nstem)))
+                                     (cond ((and sa (not sb)) t)
+                                           ((and sb (not sa)) nil)
+                                           (t (< (second a) (second b))))))))
+                   (best nil))
+              (when (and en (not (eq en :unknown)))
+                (dolist (c sorted best)
+                  (destructuring-bind (wn wc (wd . wdw) wins wimm wfn wroom) c
+                    (declare (ignore wdw wimm))
+                    (when (or (null best) (< wc (getf best :wide-cost)))
+                      (let ((ew (funcall wfn 0)))
+                        (when (and ew (not (eq ew :unknown)))
+                          (let ((orders (if (= arity 2)
+                                            (list wins (list (second wins) (first wins)))
+                                            (list wins))))
+                            (dolist (ord orders)
+                              (when (or (null best) (< wc (getf best :wide-cost)))
+                                (when (loop for lane below k
+                                            for lsb = (* lane w)
+                                            always (let* ((subs (mapcar (lambda (ni wi)
+                                                                          (cons (car ni) `(bit-field ,(car wi) ,lsb ,w)))
+                                                                        n-ins ord))
+                                                          (ref `(wrap ,w ,(sublis subs en)))
+                                                          (got `(bit-field (wrap ,uw ,ew) ,lsb ,w))
+                                                          (r (prove-same ref got
+                                                                         :fields (append wins (list (cons wd uw)))
+                                                                         :reg-width uw)))
+                                                     (eq (car r) :proved)))
+                                  (setq best (list :narrow n-name :wide wn
+                                                   :narrow-cost n-cost :wide-cost wc
+                                                   :lanes k :room wroom :narrow-room n-room)))))))))))))))))))
