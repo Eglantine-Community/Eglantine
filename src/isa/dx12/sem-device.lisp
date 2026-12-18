@@ -56,10 +56,16 @@
                       (0 (dx12-read arena "D3D12_RESOURCE_DESC" p-desc "Flags"))
                       (1 (dx12-read arena "D3D12_RESOURCE_DESC1" p-desc "Flags"))
                       (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" p-desc "Flags")))))
-         (h (dx12-register-resource s dim width height depth mips fmt flags
-                                    init-state heap-type heap-flags castable-count)))
-    (dx12-store-u64 arena pp-out h)
-    0))
+         )
+    ;; round 3: buffers only. A texture (any other dimension) is refused with E_NOTIMPL and nothing is registered, until
+    ;; the texture layout (round 4, the swizzle mode of dx12-state) is served.
+    (cond ((= dim 1)
+           (dx12-store-u64 arena pp-out
+                           (dx12-register-resource s dim width height depth mips fmt flags
+                                                   init-state heap-type heap-flags castable-count))
+           0)
+          (t (dx12-store-u64 arena pp-out 0)
+             #x80004001))))
 
 (defun dx12-compute-alloc-info (arena desc-type num-descs p-descs p-info1)
   (let ((total 0)

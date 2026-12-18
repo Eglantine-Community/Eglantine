@@ -24,6 +24,9 @@
   (view-res (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
   (view-aux (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
   (view-desc (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
+  ;; the texture swizzle mode (D3D12XboxSetTextureSwizzleMode sets it): 1, 5 or 9 once set; 0 is not set, and a texture
+  ;; is refused until it is (src/isa/dx12/sem-device.lisp, round 3). The console's default is unverified.
+  (texture-swizzle-mode 0 :type (unsigned-byte 32))
   ;; the static record of each root signature: its parameter and static sampler counts, and its flags (64 slots)
   (root-sig-params (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
   (root-sig-samplers (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
