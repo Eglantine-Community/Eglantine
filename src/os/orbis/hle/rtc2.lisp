@@ -224,7 +224,9 @@
   "the tick at UTC, or now for NULL"
   (declare (type u64 utc))
   (if (= utc 0) (rtc-now 0) (mem-read 64 utc :le)))
-;; (*out *utc tz): "Wed, 09 Jun 2021 10:18:14 +0000"
+;; (*out *utc tz): "Wed, 09 Jun 2021 10:18:14 +0000". The weekday's day count is wrapped to 64 bits before
+;; its CASE: DAYS + 1 is a 65-bit sum to ctil, and a CASE on a 128-bit key does not lower (DAYS is at most
+;; 2^64 / +ticks-per-day+, so the wrap loses nothing).
 (defun rtc-2822 (out tick tzm)
   (declare (type u64 out tick) (type (signed-byte 64) tzm))
   (let ((local (wrap 64 (+ tick (* tzm +ticks-per-minute+)))))
@@ -235,7 +237,7 @@
                (rtc-civil-from-days days)
                (cond ((and (not (logbitp 63 local)) (or (< *rtc-year* 1) (> *rtc-year* 9999))) +rtc-error-invalid-year+)
                      ((or (logbitp 63 tick) (logbitp 63 local)) +rtc-error-invalid-value+)
-                     (t (rtc-put-name out (mod (+ days 1) 7) ("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"))
+                     (t (rtc-put-name out (mod (wrap 64 (+ days 1)) 7) ("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"))
                         (mem-write 8 (+ out 3) 44) (mem-write 8 (+ out 4) 32)
                         (rtc-put-int (+ out 5) *rtc-day* 2) (mem-write 8 (+ out 7) 32)
                         (rtc-put-name (+ out 8) (- *rtc-month* 1) ("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
