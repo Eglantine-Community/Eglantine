@@ -1161,20 +1161,6 @@ add_test(NAME isel_sm53rdna_bench
     COMMAND ${CMAKE_COMMAND} ${xspe_rocm_bench_args} "-DINPUT=${xspe_rocm_bench_input}" -DINVOCATIONS=128 -DLENGTH=64
         -DITERS=4 -DROUNDS=2 -DPASSES=2 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/rocmbench_small -P ${CMAKE_CURRENT_LIST_DIR}/rocmbench.cmake)
 set_tests_properties(isel_sm53rdna_bench PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE TIMEOUT 1800)
-# RSX programs -> RDNA 2 (src/isel/rsxrdna.lisp, rsxrdnat.lisp): all 51 lane operations matched on
-# :rdna-float tiles, verified on samples; lowered C99 translator writing RDNA 2 dwords and ELF code
-# objects; and a C target (rsxrdna_deck) for direct amdgpu DRM execution on RDNA 2 hardware
-set(rsxrdna_lisp ${XSPE_CORE} ${XSPE_RSX} ${XSPE_RDNA_GFX1033} ${XSPE_ISEL_CORE}
-    ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
-    ${XSPE_ISEL_RSXRDNA})
-xspe_eval_test(isel_rsxrdna ${rsxrdna_lisp} ${CMAKE_CURRENT_LIST_DIR}/rsxrdna.lisp)
-xspe_lower_test(rsxrdna ${rsxrdna_lisp} ${CMAKE_CURRENT_LIST_DIR}/rsxrdnalow.lisp)
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rsxrdnadeck.c
-    COMMAND ctil --emit ${CMAKE_CURRENT_BINARY_DIR}/rsxrdnadeck.c --prefix ${XSPE_PREFIX} -R unix,amdgpu
-        ${rsxrdna_lisp} ${CMAKE_CURRENT_LIST_DIR}/rsxrdnadeck.lisp
-    DEPENDS ctil ${rsxrdna_lisp} ${CMAKE_CURRENT_LIST_DIR}/rsxrdnadeck.lisp
-    COMMENT "RSX -> RDNA 2 direct amdgpu DRM hardware test C")
-add_custom_target(rsxrdna_deck DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/rsxrdnadeck.c)
 # SM86's writes that are the same in each lane of a warp (the Switch 2 plan's H2): the generic front's
 # guest-uniform-value-p on the effects of the uniform datapath's forms, from the description alone
 xspe_eval_test(isel_sm86uni ${XSPE_CORE} ${XSPE_NVSASS_SM86} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/sm86uni.lisp)
