@@ -25,13 +25,14 @@
 (defparameter *opt-cpi* 1)
 (defparameter *opt-raster-check* 0)
 
-(define-machine-options "IMAGE: a DOL or GameCube disc image (.iso, .gcm)"
+(define-machine-options "IMAGE: a DOL or GameCube disc image (.iso, .gcm, .rvz, .wia)"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the VI's picture every N frames (default 0: never)")
   (:number "--cpi" *opt-cpi* "N" "core cycles an instruction takes, 1 to 64 (default 1)" :range (1 64))
   (:number "--raster-check" *opt-raster-check* "N" "every N-th EFB copy or CPU read of the EFB after a draw, the GPU's EFB against the reference rasterizer's (default 0: never)"))
 
 ;; the machine's state, for save states: the Gekko, the devices, MEM1 and ARAM in guest memory
-(define-state :packages (:sys.gc) :except (*di-fh* *di-size* *di-buf* *di-hdr-buf*))
+(define-state :packages (:sys.gc) :except (*di-fh* *di-size* *di-buf* *di-hdr-buf*
+                                         *rvz-work* *rvz-stride* *rvz-cache*))
 
 (defun apply-options ()
   "the options that set the machine's globals (again after a state is loaded)"

@@ -12,6 +12,8 @@ if(XSPE_MACHINE STREQUAL "gc")
     xspe_eval_test(gc_hidpad ${gc_lisp} ${XSPE_HID_PROVE} ${gc_t}/hidpad.lisp)
     xspe_eval_test(gc_low ${gc_lisp} ${gc_t}/low.lisp ${gc_t}/run.lisp)
     xspe_lower_test(gc_low ${gc_lisp} ${gc_t}/low.lisp)
+    xspe_eval_test(gc_rvz ${gc_lisp} ${gc_t}/rvz.lisp ${gc_t}/run.lisp)
+    xspe_lower_test(gc_rvz ${gc_lisp} ${gc_t}/rvz.lisp)
 endif()
 # - gc_rec: rec.s as a DOL (mkdol.cmake: llvm-mc and llvm-objcopy), code the recompiler runs a block at a time
 #   (the file's header lists what it checks): a function in MEM1 changed by a store between its runs, a loop of

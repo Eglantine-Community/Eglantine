@@ -82,7 +82,7 @@
 (defun di-reset ()
   (when (>= *di-fh* 0)
     (host-file-close (wrap 32 *di-fh*))
-    (setq *di-fh* -1 *di-size* 0))
+    (setq *di-fh* -1 *di-size* 0 *rvz-stride* 0))
   (dotimes (i 10) (setf (aref *di-regs* i) 0))
   (setf (aref *di-regs* 1) +di-cvr-open+
         (aref *di-regs* 9) 1)            ; DICFG: hardware default
@@ -92,24 +92,39 @@
   (pi-set +int-di+ 0)
   nil)
 
+(defun di-unmount ()
+  "eject any mounted disc image: cover reads open and CVRINT is raised"
+  (when (>= *di-fh* 0)
+    (host-file-close (wrap 32 *di-fh*))
+    (setq *di-fh* -1 *di-size* 0 *rvz-stride* 0))
+  (setf (aref *di-regs* 1) (logior (aref *di-regs* 1) +di-cvr-open+ +di-cvr-int+))
+  (di-update-irq)
+  nil)
+
 (defun di-mount-handle (h size)
   "mount open host file handle H (SIZE bytes) as the inserted disc: cover reads closed"
   (declare (type s32 h) (type u64 size))
   (when (and (>= *di-fh* 0) (/= *di-fh* h))
     (host-file-close (wrap 32 *di-fh*)))
-  (setq *di-fh* h *di-size* size *di-error* +di-err-none+)
+  (setq *di-fh* h *di-size* size *rvz-stride* 0 *di-error* +di-err-none+)
+  (when (= *di-hdr-buf* 0) (setq *di-hdr-buf* (stage-alloc #x440)))
+  (let ((hu (wrap 32 h)))
+    (declare (type u32 hu))
+    (when (and (= (host-file-read hu 0 *di-hdr-buf* 4) 4)
+               (rvz-magic-p (mem-read 32 *di-hdr-buf*)))
+      (setq *di-size* (rvz-open hu size))
+      (when (= *di-size* 0)
+        (di-unmount)
+        (return-from di-mount-handle nil))))
   (setf (aref *di-regs* 1) (logandc2 (aref *di-regs* 1) +di-cvr-open+))
   (di-update-irq)
-  nil)
+  t)
 
-(defun di-unmount ()
-  "eject any mounted disc image: cover reads open and CVRINT is raised"
-  (when (>= *di-fh* 0)
-    (host-file-close (wrap 32 *di-fh*))
-    (setq *di-fh* -1 *di-size* 0))
-  (setf (aref *di-regs* 1) (logior (aref *di-regs* 1) +di-cvr-open+ +di-cvr-int+))
-  (di-update-irq)
-  nil)
+(defun di-image-read (h off dst len)
+  (declare (type u32 h dst len) (type u64 off))
+  (if (and (/= *rvz-stride* 0) (= h *di-fh*))
+      (rvz-read h off dst len)
+      (host-file-read h off dst len)))
 
 (defun di-dma-read-handle (h disc-off mar len)
   "stream LEN bytes from open host file H at DISC-OFF into physical RAM at MAR -> 0 or -1"
@@ -120,7 +135,7 @@
     (loop
       (when (>= done len) (return 0))
       (let* ((chunk (min (- len done) +di-buf-size+))
-             (got (host-file-read h (+ disc-off (the u64 done)) *di-buf* chunk)))
+             (got (di-image-read h (+ disc-off (the u64 done)) *di-buf* chunk)))
         (declare (type u32 chunk) (type s64 got))
         (when (/= got chunk) (return -1))
         (dotimes (i chunk)
@@ -130,7 +145,7 @@
 (defun di-dma-read (disc-off mar len)
   "stream LEN bytes from the mounted disc at DISC-OFF into physical RAM at MAR -> 0 or -1"
   (declare (type u64 disc-off) (type u32 mar len))
-  (if (or (< *di-fh* 0) (> (+ disc-off (the u64 len)) *di-size*))
+  (if (or (< *di-fh* 0) (> disc-off *di-size*) (> len (- *di-size* disc-off)))
       -1
       (di-dma-read-handle (wrap 32 *di-fh*) disc-off mar len)))
 

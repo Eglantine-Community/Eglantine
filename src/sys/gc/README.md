@@ -30,10 +30,11 @@ PowerPC manual's ([PPC32PEM]); each file says which it takes and what it leaves 
 | `si.lisp` | the serial interface: four channels, the poll, the communication buffer, a standard controller on each connected host pad |
 | `dsp.lisp` | the DSP's interface: the mailboxes, the control register, the init microcode's mail (no DSP runs), ARAM and its DMA, the audio DMA's registers |
 | `ai.lisp` | the audio interface: its control, the stream's sample counter and interrupt |
+| `rvz.lisp` | WIA and RVZ headers, group lookup, Zstandard decoding and packed junk reconstruction |
 | `di.lisp` | the disc interface: cover status, disc image mounting, DI commands (`INQUIRY`, `READ`, `READ_DISC_ID`, `SEEK`, `REQUEST_ERROR`) and DMA reads into RAM |
 | `gx.lisp` | the write-gather pipe into GX (`src/isa/gx`), the CP's and PE's registers, the pixel engine's finish and token interrupts, the EFB at 08000000h for the CPU |
 | `bus.lisp` | the memory map behind the BATs: MEM1, the locked cache, the devices' registers by width; the CPU's accesses (`ppc-bus-*`) |
-| `dol.lisp` | the DOL and `.iso`/`.gcm` disc loader (HLE apploader boot of the main DOL, FST and `bi2.bin`), and the CPU and low memory as the IPL leaves them |
+| `dol.lisp` | the DOL and disc loader (HLE apploader boot of the main DOL, FST and `bi2.bin`), and the CPU and low memory as the IPL leaves them |
 | `present.lisp` | the picture: the XFB to RGB (BT.601), its hash (`src/lib/picture.lisp`), each field's end |
 | `loop.lisp` | the run loop (`run-until-frame-end` from `src/lib/sched.lisp`): interrupts, the Gekko's steps, exceptions to their vectors, events |
 | `show.lisp`, `main.lisp` | the binary only: the picture through the presenter (`src/lib/picture.lisp`); the entry, its options and its summary (the run interface, `src/run/machine.lisp`) |
@@ -65,7 +66,7 @@ Modes: `hle` (the only one; `-DXSPE_MODE`).
 | `--cpi N` | 1 | the core cycles (486 MHz) an instruction takes, 1 to 64 |
 | `--raster-check N` | 0: never | every N-th EFB copy or CPU read of the EFB after a draw, the GPU's EFB read back and compared with the reference rasterizer's, which draws beside it (`raster check copy C: EFB equal`, or `N of M pixels differ, the first (x,y) gpu RRGGBB, reference RRGGBB`); the GPU's EFB then carries on from the reference's; refused with `--no-gpu` |
 
-`IMAGE` is a DOL or a GameCube disc image (`.iso` / `.gcm`). Frames are the VI's fields (60 a second in NTSC). The pad is controller 1 on
+`IMAGE` is a DOL or a GameCube disc image (`.iso`, `.gcm`, `.rvz` or `.wia`). Frames are the VI's fields (60 a second in NTSC). The pad is controller 1 on
 SI channel 0 (any connected host pad is the controller on its channel): A is Cross, B Square, X
 Circle, Y Triangle, Start Start, L L2, R R2, Z R1, the d-pad the d-pad, the stick the left stick
 and the C stick the right one (`si.lisp`).
@@ -83,7 +84,12 @@ and the C stick the right one (`si.lisp`).
 - GX runs each command when it arrives, on the CPU (`src/isa/gx`, its gaps in its README): no
   lighting, lines, points, clipping, fog or indirect texturing yet, each said once; the picture
   shown is still the XFB from memory.
-- Disc images (`.iso`/`.gcm`): detected by the DVD magic (`C2339F3Dh` at `1Ch`), mounted in DI with the
+- [WIA and RVZ 1.0](https://github.com/dolphin-emu/dolphin/blob/master/docs/WiaAndRvz.md)
+  containers are recognized by magic. The reader verifies both header hashes, loads the two
+  indexes and caches one decoded group for boot and DI reads. It accepts stored WIA and RVZ
+  groups, RVZ Zstandard and packed junk, with chunks up to 16 MiB, 4096 raw regions and
+  131072 groups. Partitioned Wii images and other compression methods are unsupported.
+- Logical disc images are detected by the DVD magic (`C2339F3Dh` at `1Ch`), mounted in DI with the
   cover closed, and HLE-booted via the `0420h` main DOL offset, FST and `bi2.bin` (no guest apploader
   code runs); DI `INQUIRY`, `READ`, `READ_DISC_ID`, `SEEK` and `REQUEST_ERROR` answer synchronously and
   raise PI's DI interrupt. With no disc mounted (a standalone DOL), the cover reads open and a DI command
@@ -99,7 +105,7 @@ and the C stick the right one (`si.lisp`).
 2. The recompiler: the ppcx86 pair for the 32-bit model and its paired singles
 3. The DSP: its microcodes run (`src/isa/gcdsp`, with a DSP ROM given locally) or in HLE; the
    audio DMA and the AI's sound out
-4. The disc interface's audio streaming and real guest apploader execution (`.iso`/`.gcm` DMA reads and HLE apploader boot work)
+4. The disc interface's audio streaming and real guest apploader execution (disc DMA reads and HLE apploader boot work)
 5. The page table walk; memory cards on EXI
 
 ## Quirks to keep in mind
@@ -123,6 +129,7 @@ timing and interrupts, the XFB's pixels, EXI's SRAM, RTC and UART, SI's controll
 DSP's init mail, an ARAM DMA both ways, AI, DI), `gc_disc` (a synthetic `.gcm` disc image: header
 detection, HLE apploader boot of its main DOL/FST/`bi2.bin`, cover-closed status, DI `INQUIRY`,
 `READ_DISC_ID`, `READ` DMA, `SEEK`, `REQUEST_ERROR`, interrupts and live Gekko execution performing DI
-DMA), and `gc_low` with `lower_gc_low` (a DOL of ours
+DMA), `gc_rvz` and `lower_gc_rvz` (the same logical disc read as raw, WIA, stored RVZ and
+Zstandard RVZ, including a cross-group FST and packed junk), and `gc_low` with `lower_gc_low` (a DOL of ours
 boots, draws its XFB and takes the VI's and the decrementer's interrupts; evaluated and lowered
 to C). The CPU's own are `tests/isa/ppc` (`ppu_g32`, `ppu_oea`, `ppu_ps`).

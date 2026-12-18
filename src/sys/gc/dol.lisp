@@ -48,7 +48,7 @@
          (type (simple-array (unsigned-byte 8) (32)) *gcm-hdr*))
 (defparameter *dol-entry* 0)
 (defparameter *dol-ea* 0)              ; standalone DOL file in staging memory
-(defparameter *gcm-boot* 0)            ; 1 when booted from a GameCube disc image (.iso/.gcm)
+(defparameter *gcm-boot* 0)            ; 1 when booted from a GameCube disc image (.iso/.gcm/.rvz/.wia)
 (defparameter *gcm-arena-lo* 0)
 (defparameter *gcm-arena-hi* 0)
 (defparameter *gcm-fst-addr* 0)
@@ -84,7 +84,7 @@
     (say 0 "dol: DOL in disc image is truncated (" (udec dol-max) " bytes)")
     (return-from dol-load-from-handle fmt-e-format))
   (when (= *di-hdr-buf* 0) (setq *di-hdr-buf* (stage-alloc #x440)))
-  (let ((got (host-file-read h dol-off *di-hdr-buf* #x100)))
+  (let ((got (di-image-read h dol-off *di-hdr-buf* #x100)))
     (declare (type s64 got))
     (when (/= got #x100)
       (say 0 "dol: cannot read DOL header at disc offset " (hex dol-off 8))
@@ -117,13 +117,17 @@
     (if (= bad 1) fmt-e-format 0)))
 
 (defun gcm-load-handle (h size)
-  "mount a GameCube disc image (.iso/.gcm) from open handle H (SIZE bytes) and HLE-boot its main DOL -> 0 or error"
+  "mount a GameCube disc image (.iso/.gcm/.rvz/.wia) from open handle H (SIZE bytes) and HLE-boot its main DOL -> 0 or error"
   (declare (type s32 h) (type u64 size))
-  (when (= *di-hdr-buf* 0) (setq *di-hdr-buf* (stage-alloc #x440)))
+  (unless (di-mount-handle h size)
+    (say 0 "gcm: invalid or unsupported RVZ/WIA image")
+    (return-from gcm-load-handle fmt-e-format))
+  (setq size *di-size*)
   (let ((hu (wrap 32 h)))
     (declare (type u32 hu))
-    (when (/= (host-file-read hu 0 *di-hdr-buf* #x440) #x440)
-      (host-file-close hu)
+    (when (or (/= (di-image-read hu 0 *di-hdr-buf* #x440) #x440)
+              (/= (mem-read 32 (+ *di-hdr-buf* #x1C)) +gcm-magic+))
+      (di-unmount)
       (say 0 "gcm: cannot read boot header (0440h bytes)")
       (return-from gcm-load-handle fmt-e-io))
     (dotimes (i 32) (setf (aref *gcm-hdr* i) (mem-read 8 (+ *di-hdr-buf* i))))
@@ -135,10 +139,9 @@
            (top-pa +mem1-size+))
       (declare (type u32 dol-off fst-off fst-size fst-max fst-span top-pa))
       (when (or (< dol-off #x440) (>= (the u64 dol-off) size))
-        (host-file-close hu)
+        (di-unmount)
         (say 0 "gcm: main DOL offset " (hex dol-off 8) " is outside the disc (" (udec size) " bytes)")
         (return-from gcm-load-handle fmt-e-format))
-      (di-mount-handle h size)
       (let ((r (dol-load-from-handle hu (the u64 dol-off) (- size (the u64 dol-off)))))
         (declare (type s32 r))
         (when (/= r 0)
@@ -181,7 +184,7 @@
       0)))
 
 (defun dol-load (path-arg)
-  "the DOL or GameCube disc image (.iso/.gcm) named by command-line argument PATH-ARG into RAM -> 0, or an error (said)"
+  "the DOL or GameCube disc image (.iso/.gcm/.rvz/.wia) named by command-line argument PATH-ARG into RAM -> 0, or an error (said)"
   (declare (type u32 path-arg))
   (setq *gcm-boot* 0 *gcm-arena-lo* 0 *gcm-arena-hi* 0 *gcm-fst-addr* 0 *gcm-fst-size* 0
         *gcm-bi2-addr* 0 *gcm-sim-mem* +mem1-size+)
@@ -199,10 +202,11 @@
                (say 0 "dol: cannot read the size of the image " (text name len))
                (return-from dol-load fmt-e-io))
              (when (= *di-hdr-buf* 0) (setq *di-hdr-buf* (stage-alloc #x440)))
-             ;; detect a GameCube disc image by its DVD magic word at offset 1Ch
-             (when (and (>= size #x440)
+             ;; Container magic precedes the logical DVD header.
+             (when (and (>= size #x20)
                         (= (host-file-read hu 0 *di-hdr-buf* #x20) #x20)
-                        (= (mem-read 32 (+ *di-hdr-buf* #x1C)) +gcm-magic+))
+                        (or (rvz-magic-p (mem-read 32 *di-hdr-buf*))
+                            (= (mem-read 32 (+ *di-hdr-buf* #x1C)) +gcm-magic+)))
                (return-from dol-load (gcm-load-handle h (the u64 size))))
              (let ((max (if (= +gc-wii+ 1) (+ +mem1-size+ +mem2-size+) +mem1-size+)))
                (declare (type u32 max))
