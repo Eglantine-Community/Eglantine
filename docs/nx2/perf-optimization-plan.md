@@ -398,3 +398,27 @@ Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 ## NVN scaled and format-converted texture copies
 
 `Recorder::CopyTextureToTexture` clamped copies to the source region size, ignored differing destination region sizes, and selected blit/copy formats from each storage image rather than the texture's view format. Kirby Air Riders' character-select background is a 2048x1152 -> 2560x1440 `LINEAR_FILTER_BIT` copy between RGB10A2 texture views over an RGBA8 storage image, so it left the destination's right and bottom edges unwritten and read the source as the wrong format. The recorder now blits same-format regions and uses the compute shader `nvn_scaled_copy.comp` when a texture view format differs from its storage format or from the other texture, sampling the source view into a storage view of the destination with linear or nearest filtering and relaxing image format lists first. Tests cover upscaling, an offset partial destination region, downscaling, cross-format conversion and a view-format override over shared storage; the Kirby VTX-HLE character-select capture's pure-white fraction fell from 0.285 to 0.040 (emulated 0.044) and its background matches the emulated GPU capture.
+
+## Address translation caches
+
+`MemoryManager::GpuToCpuAddress` uses the 2,048-entry 4 KiB `CachedAddress`
+cache and last-run cache for ordinary mappings, while native tiling calls
+`TranslatePage` directly. `TranslatePage` now keeps thread-local direct-mapped
+caches for 512 big pages and 1,024 4 KiB pages, hashed with the Fibonacci
+constant and keyed by memory-manager identity and `map_serial`, plus a last
+small-page entry. `GpuToCpuSpan` walks mapped spans through the same caches, and
+multi-page `ReadBlockUnsafe` copies through it, falling back to the page-table
+walk for unmapped, sparse or non-continuous ranges. `EDEN_NX2_NO_TRANSLATION_CACHE`
+disables the translation caches for A/B runs. `unique_identifier` sits in the
+read-only header area and `map_serial`, `continuous_runs` and `accumulator` are
+64-byte aligned to keep translation reads from sharing lines with mutable
+memory-manager fields.
+
+On the Ocarina of Time Hyrule Field Low background route (`oot-hyrule-field-01`),
+three repeated runs per build recorded a median of 34.69 presents/s (range
+23.74-38.68) for the baseline and 34.84 presents/s (range 24.00-34.84) with the
+caches, a +0.4% median change inside the run-to-run spread. Median game FPS
+moved from 37.38 to 37.70 and median sampled frame time from 26.72 to 26.15 ms.
+The neutral result matches the existing 2,048-entry `CachedAddress` and last-run
+cache covering most ordinary lookups on this route; the caches target the
+native-tiling path that previously bypassed them and the span/block-read paths.
