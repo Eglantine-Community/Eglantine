@@ -6177,7 +6177,7 @@ typedef struct {
 	uint64_t key, lat_fs, per_fs;
 } gpu_cal_kernel;
 
-static uint64_t gpu_cal_cpu_op_fs;
+static uint64_t gpu_cal_cpu_cycle_fs;
 static uint64_t gpu_cal_step_fs; /* an effort step's price (tests/isel/gpucal.cmake's "step" line), 0: none */
 static gpu_cal_slot gpu_cal_slots[GPU_CAL_SLOTS];
 static uint32_t gpu_cal_nslots;
@@ -6201,7 +6201,7 @@ static void gpu_cal_probe(struct ctil_gpu_slot *gs, uint32_t *ns, struct ctil_gp
 	uint32_t i, j;
 	const struct ctil_gpu_probe *best = NULL;
 	ctil_cpu_probe(&cp);
-	gpu_cal_cpu_op_fs = cp.ok ? cp.op_fs : 0;
+	gpu_cal_cpu_cycle_fs = cp.ok ? (cp.cycle_fs ? cp.cycle_fs : cp.op_fs) : 0;
 	gpu_cal_nslots = 0;
 	*ns = ctil_gpu_discover(gs, CTIL_GPU_SLOTS_MAX);
 	*ngp = ctil_gpu_probe(UINT32_MAX, gp, CTIL_GPU_SLOTS_MAX);
@@ -6253,8 +6253,8 @@ int ctil_gpu_calibrate(const char *path)
 		fprintf(f, "# discovered slot %u: %s, vendor 0x%04x device 0x%04x driver %u version %u, tier %u%s%s\n",
 			gs[i].index, gs[i].name, gs[i].vendor_id, gs[i].device_id, gs[i].driver_id, gs[i].driver_version,
 			gs[i].tier, gs[i].shadowed ? ", shadowed" : "", gs[i].compute_queues ? "" : ", no compute queue");
-	fprintf(f, "cpu %llu\n# the kernels' default workgroup size: the slot of least probe cost's\nwg %u\n",
-		(unsigned long long)gpu_cal_cpu_op_fs, gpu_cal_wg_size);
+	fprintf(f, "# cpu CYCLE_FS (femtoseconds per CPU core cycle)\ncpu %llu\n# the kernels' default workgroup size: the slot of least probe cost's\nwg %u\n",
+		(unsigned long long)gpu_cal_cpu_cycle_fs, gpu_cal_wg_size);
 	for (k = 0; k < gpu_cal_nslots; k++) {
 		const gpu_cal_slot *c = &gpu_cal_slots[k];
 		const struct ctil_gpu_slot *sl = NULL;
@@ -6286,7 +6286,7 @@ static void gpu_cal_read(const char *path)
 	FILE *f = fopen(path, "r");
 	if (!f)
 		ctil_error(ABSENT, "--gpu-cal %s: cannot read it", path);
-	gpu_cal_cpu_op_fs = 0;
+	gpu_cal_cpu_cycle_fs = 0;
 	gpu_cal_step_fs = 0;
 	gpu_cal_nslots = gpu_cal_nkernels = 0;
 	gpu_cal_wg_size = 0;
@@ -6297,7 +6297,7 @@ static void gpu_cal_read(const char *path)
 		if (line[0] == '#' || line[0] == '\n')
 			continue;
 		if (sscanf(line, "cpu %llu", &a[0]) == 1)
-			gpu_cal_cpu_op_fs = a[0];
+			gpu_cal_cpu_cycle_fs = a[0];
 		else if (sscanf(line, "slot %u %llu %llu %llu %llu %llu %llu", &idx, &a[0], &a[1], &a[2], &a[3], &a[4],
 				&a[5]) == 7) {
 			gpu_cal_slot *c;
@@ -6338,8 +6338,8 @@ static void plan_calibrate_gpu(void)
 	else
 		gpu_cal_probe(gs, &ns, gp, &ngp);
 	memset(a, 0, sizeof a);
-	a[0] = gpu_cal_cpu_op_fs > 0;
-	a[1] = gpu_cal_cpu_op_fs;
+	a[0] = gpu_cal_cpu_cycle_fs > 0;
+	a[1] = gpu_cal_cpu_cycle_fs;
 	if (!plan_call("PLNG-GPU-CAL", a))
 		return;
 	for (k = 0; k < gpu_cal_nslots; k++) {

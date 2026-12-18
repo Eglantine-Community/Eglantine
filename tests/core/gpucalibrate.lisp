@@ -74,7 +74,8 @@
     (assert (listp cp))
     (when (getf cp :ok)
       (assert (> (getf cp :op-fs) 0))
-      (assert (> (getf cp :item-fs) 0)))))
+      (assert (> (getf cp :item-fs) 0))
+      (assert (> (getf cp :cycle-fs) 0)))))
 
 (when (fboundp '%gpu-probe)
   (let ((gp (funcall '%gpu-probe)))

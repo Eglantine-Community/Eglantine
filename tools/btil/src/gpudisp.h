@@ -61,6 +61,7 @@ struct ctil_cpu_probe {
 	uint64_t op_fs;   /* effective time per 32-bit ALU op on the host CPU (fs) */
 	uint64_t item_fs; /* effective time per 64-step work item on the host CPU (fs) */
 	uint64_t stage_mbps;
+	uint64_t cycle_fs; /* effective time per core cycle on the host CPU (fs): 1-cycle dependent add chain */
 };
 
 /* Run compute calibration probes on slot_index (or all compute-capable slots when slot_index == UINT32_MAX).

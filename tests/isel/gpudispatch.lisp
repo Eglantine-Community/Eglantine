@@ -78,8 +78,8 @@
 ;;; ---- 3. plancore: the plans as a passplan solve over the measured domains ----
 
 (defun gd-cal (&rest slots)
-  "calibrate plancore: the CPU's op at 2 ns, then each slot (index launch-fs op-fs lane-fs mbps int64)"
-  (plng-gpu-cal 1 2000000)
+  "calibrate plancore: synthetic CPU core cycle at 8 ns (8000000 fs/cycle), then each slot (index launch-fs op-fs lane-fs mbps int64)"
+  (plng-gpu-cal 1 8000000)
   (dolist (sl slots) (apply #'plng-gpu-slot sl))
   (plng-gpu-ok))
 
@@ -216,6 +216,22 @@
 (assert (= (gd-loop 1 1 1000000 32 64 +plnk-flag-int64+) +plnk-gpu+))
 (assert (= (plng-seg-slot 0) 3))
 (assert (= (plng-gpu-ok) 1))
+
+;; Realistic 5 GHz CPU calibration (cycle_fs = 200000 fs = 200 ps/cycle):
+;; 1) Exact cycle conversion: 1 core cycle (200 ps) == 1000 mcycles, 1 ns == 5000 mcycles (no 5x distortion).
+;; 2) A software Vulkan rasterizer (llvmpipe-like: 50 us launch, 200000 fs/op = 0.2 ns/op, 8 ns lane) must NOT
+;;    beat native CPU workers on a typical 200-ALU body at 1..4096 items.
+;; 3) A real hardware GPU (58 us launch, 700 fs/op, 18 ns lane) still beats native CPU workers on wide batches.
+(plng-gpu-cal 1 200000)
+(assert (= (plng-fs-to-mc 200000) 1000))
+(assert (= (plng-fs-to-mc 1000000) 5000))
+(plng-gpu-slot 0 50000000000 200000 8000000 0 1)
+(assert (/= (gd-loop 0 1 512 32 200 +plnk-flag-kernel+) +plnk-gpu+))
+(assert (/= (gd-loop 0 1 4096 32 200 +plnk-flag-kernel+) +plnk-gpu+))
+(plng-gpu-cal 1 200000)
+(plng-gpu-slot 0 58000000000 700 18000000 0 1)
+(assert (/= (gd-loop 0 1 8 32 200 +plnk-flag-kernel+) +plnk-gpu+))
+(assert (= (gd-loop 0 1 100000 32 200 +plnk-flag-kernel+) +plnk-gpu+))
 
 ;; Reset plancore calibration back to CPU default
 (plng-gpu-cal 0 0)

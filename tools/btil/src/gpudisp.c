@@ -137,6 +137,59 @@ void ctil_cpu_probe(struct ctil_cpu_probe *out)
 	out->op_fs = (med_ns * UINT64_C(1000000)) / (PROBE_CPU_ITEMS * UINT64_C(256));
 	if (out->op_fs == 0)
 		out->op_fs = 1;
+	/* Core clock cycle time (fs/cycle): 8x-unrolled 1-cycle dependent add chain (same method as poolbench.c). */
+	{
+		const uint32_t cyc_iters = 131072u; /* 1,048,576 dependent adds (~0.2 ms @ 5 GHz) */
+#if defined(__GNUC__) || defined(__clang__)
+		uint64_t cyc_samples[PROBE_RUNS];
+		volatile uint64_t csink = 0;
+		uint64_t cmed_ns;
+		uint32_t k;
+#if defined(__x86_64__) || defined(__i386__)
+#define PROBE_CYC_STEP(v) \
+	__asm__ volatile("add $1, %0\n\tadd $1, %0\n\tadd $1, %0\n\tadd $1, %0\n\t" \
+	                 "add $1, %0\n\tadd $1, %0\n\tadd $1, %0\n\tadd $1, %0" \
+	                 : "+r"(v))
+#elif defined(__aarch64__)
+#define PROBE_CYC_STEP(v) \
+	__asm__ volatile("add %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\t" \
+	                 "add %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1" \
+	                 : "+r"(v))
+#else
+#define PROBE_CYC_STEP(v) \
+	do { \
+		__asm__ volatile("" : "+r"(v)); (v)++; __asm__ volatile("" : "+r"(v)); (v)++; \
+		__asm__ volatile("" : "+r"(v)); (v)++; __asm__ volatile("" : "+r"(v)); (v)++; \
+		__asm__ volatile("" : "+r"(v)); (v)++; __asm__ volatile("" : "+r"(v)); (v)++; \
+		__asm__ volatile("" : "+r"(v)); (v)++; __asm__ volatile("" : "+r"(v)); (v)++; \
+	} while (0)
+#endif
+		{
+			uint64_t x = 0;
+			for (k = 0; k < cyc_iters; k++)
+				PROBE_CYC_STEP(x);
+			csink = x;
+		}
+		for (r = 0; r < PROBE_RUNS; r++) {
+			uint64_t x = r, t0 = probe_now_ns(), t1;
+			for (k = 0; k < cyc_iters; k++)
+				PROBE_CYC_STEP(x);
+			csink = x;
+			t1 = probe_now_ns();
+			cyc_samples[r] = t1 > t0 ? t1 - t0 : 0;
+		}
+#undef PROBE_CYC_STEP
+		(void)csink;
+		cmed_ns = probe_median_u64(cyc_samples, PROBE_RUNS);
+		if (cmed_ns > 0) {
+			out->cycle_fs = (cmed_ns * UINT64_C(1000000)) / ((uint64_t)cyc_iters * UINT64_C(8));
+			if (out->cycle_fs == 0)
+				out->cycle_fs = 1;
+		}
+#endif
+		if (out->cycle_fs == 0)
+			out->cycle_fs = out->op_fs;
+	}
 	{
 		const uint32_t copy_bytes = 256u * 1024u;
 		uint8_t *src = (uint8_t *)malloc(copy_bytes);

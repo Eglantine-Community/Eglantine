@@ -49,10 +49,11 @@
 ;;;; the copies between the host's memory and the slot's (the transfers' rate, from copy_mbps and
 ;;;; stage_mbps as the dispatch takes them), an iteration at the device's rate (ops * op_fs) and one
 ;;;; alone in a lane (ops * lane_fs: the domain's item latency, PP-RT-EXEC-COST's floor). The CPU's
-;;;; probe (ctil_cpu_probe's op_fs over the model's ALU price) turns the femtoseconds into the model's
-;;;; thousandths of a cycle, the unit of the table. Uncalibrated (no slot), the table has the CPU's
-;;;; two domains: the plans are those of before. The body is the kernel lower.c's kernel lowering
-;;;; (tools/btil/src/kern.inc) makes, its calls inlined: the facts priced are the calls' too.
+;;;; clock probe (ctil_cpu_probe's cycle_fs, fs per core cycle = 1000 thousandths of a cycle) turns
+;;;; femtoseconds into the model's thousandths of a cycle, the unit of the table. Uncalibrated (no slot),
+;;;; the table has the CPU's two domains: the plans are those of before. The body is the kernel
+;;;; lower.c's kernel lowering (tools/btil/src/kern.inc) makes, its calls inlined: the facts priced are
+;;;; the calls' too.
 
 (in-package :isel)
 
@@ -357,21 +358,24 @@
   "1 when calibrated GPU prices are available and the loop satisfies all GPU eligibility rules"
   (if (= (plnk-gpu-refuse) +plnk-gpu-ok+) 1 0))
 
-(defun plnk-cycles-to-fs (mcycles op-fs alu-p)
-  "convert MCYCLES (thousandths of a cycle) to femtoseconds via calibrated CPU OP-FS and ALU-P"
-  (declare (type (unsigned-byte 64) mcycles op-fs alu-p))
-  (let* ((q (floor mcycles alu-p))
-         (r (mod mcycles alu-p))
+(defun plnk-cycles-to-fs (mcycles cycle-fs)
+  "convert MCYCLES (thousandths of a core cycle) to femtoseconds via calibrated CPU CYCLE-FS (fs per core cycle)"
+  (declare (type (unsigned-byte 64) mcycles cycle-fs))
+  (let* ((q (floor mcycles 1000))
+         (r (mod mcycles 1000))
          (hi (if (> q #xFFFFFFFF) #xFFFFFFFF q))
-         (fs (+ (* hi op-fs) (floor (* r op-fs) alu-p))))
+         (fs (+ (* hi cycle-fs) (floor (* r cycle-fs) 1000))))
     (declare (type (unsigned-byte 64) q r hi fs))
     (max 1 fs)))
 
 (defun plnk-fs-to-mc (fs)
-  "FS femtoseconds in the table's unit, the model's thousandths of a cycle: the CPU probe's op_fs is the model's
-   ALU price"
+  "FS femtoseconds in the table's unit, thousandths of a core cycle (1000 mcycles = 1 core cycle = cpu-cycle-fs fs)"
   (declare (type (unsigned-byte 64) fs))
-  (floor (pp-rt-sat-mul fs (max 1 (the (unsigned-byte 64) (aref *plnk-price* +plnk-alu+)))) (max 1 (plnkg cpu-op-fs))))
+  (let* ((cy (max 1 (plnkg cpu-op-fs)))
+         (q (floor fs cy))
+         (r (mod fs cy)))
+    (declare (type (unsigned-byte 64) cy q r))
+    (pp-rt-sat-add (pp-rt-sat-mul q 1000) (floor (pp-rt-sat-mul r 1000) cy))))
 
 (defun plnk-mbps-per-kib-fs (mbps)
   "a KiB's time at MBPS megabytes a second, in femtoseconds (0: no rate measured)"
@@ -533,12 +537,11 @@
             (plnk-seg 1 one-plan 0))))
     ;; the GPU's prices (of its first segment's slot, or of the cheapest slot for the largest count), and why not
     (when (= gpu-p 1)
-      (let* ((alu-p (max 1 (the (unsigned-byte 64) (aref *plnk-price* +plnk-alu+))))
-             (cpu-op (plnkg cpu-op-fs))
-             (cpu-small-fs (plnk-cycles-to-fs small cpu-op alu-p))
-             (cpu-wrk-per (if (= wrk-p 1) (plnk-cycles-to-fs wper cpu-op alu-p) cpu-small-fs))
+      (let* ((cpu-cy (plnkg cpu-op-fs))
+             (cpu-small-fs (plnk-cycles-to-fs small cpu-cy))
+             (cpu-wrk-per (if (= wrk-p 1) (plnk-cycles-to-fs wper cpu-cy) cpu-small-fs))
              (k gpu-slot))
-        (declare (type (unsigned-byte 64) alu-p cpu-op cpu-small-fs cpu-wrk-per) (type u32 k))
+        (declare (type (unsigned-byte 64) cpu-cy cpu-small-fs cpu-wrk-per) (type u32 k))
         (when (= k #xFFFFFFFF)
           (setq k 0)
           (let ((best 0) (seen 0))
@@ -625,13 +628,13 @@
   "the last decision's cost of an iteration, in thousandths of a cycle"
   (plnkg item))
 
-(plan-entry plng-gpu-cal "gpu_cal" (ok cpu-op-fs)
-  "start a calibration: OK 1 and CPU-OP-FS ctil_cpu_probe's op_fs (the femtoseconds of the model's ALU price),
-   no GPU slot yet (PLNG-GPU-SLOT adds them); OK 0, or a price of 0, resets to the CPU's plans"
-  (declare (type u32 ok) (type u64 cpu-op-fs))
+(plan-entry plng-gpu-cal "gpu_cal" (ok cpu-cycle-fs)
+  "start a calibration: OK 1 and CPU-CYCLE-FS ctil_cpu_probe's cycle_fs (femtoseconds per CPU core cycle, i.e.
+   1000 thousandths of a cycle), no GPU slot yet (PLNG-GPU-SLOT adds them); OK 0, or 0, resets to CPU plans"
+  (declare (type u32 ok) (type u64 cpu-cycle-fs))
   (setf (plnkg gpu-n) 0)
-  (if (and (= ok 1) (> cpu-op-fs 0))
-      (setf (plnkg gpu-ok) 1 (plnkg cpu-op-fs) cpu-op-fs)
+  (if (and (= ok 1) (> cpu-cycle-fs 0))
+      (setf (plnkg gpu-ok) 1 (plnkg cpu-op-fs) cpu-cycle-fs)
       (setf (plnkg gpu-ok) 0 (plnkg cpu-op-fs) 0))
   (plnkg gpu-ok))
 
@@ -697,7 +700,7 @@
                 #xFFFFFFFFFFFFFFFF)))
 
 (plan-entry plng-fs-to-mc "fs_to_mc" (fs)
-  "FS femtoseconds in the table's unit (the CPU probe's op_fs is the model's ALU price; 0 uncalibrated)"
+  "FS femtoseconds in the table's unit (1000 mcycles = CPU core cycle_fs; 0 uncalibrated)"
   (declare (type u64 fs))
   (if (= (plnkg cpu-op-fs) 0) 0 (the u64 (min (plnk-fs-to-mc fs) #xFFFFFFFFFFFFFFFF))))
 

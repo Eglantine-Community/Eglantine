@@ -3487,6 +3487,7 @@ DEF(p_cpu_probe)
 	(void)args;
 	(void)form;
 	ctil_cpu_probe(&p);
+	pl = cons(intern(":CYCLE-FS"), cons(mk_int(iv_from_u64(p.cycle_fs)), pl));
 	pl = cons(intern(":ITEM-FS"), cons(mk_int(iv_from_u64(p.item_fs)), pl));
 	pl = cons(intern(":OP-FS"), cons(mk_int(iv_from_u64(p.op_fs)), pl));
 	pl = cons(intern(":OK"), cons(p.ok ? T : NIL, pl));
