@@ -5,3 +5,11 @@ fuse-add-w2-upper-clobber: cost=3310 shared=0 files=0,2
 fuse-mul-w2: cost=4028 shared=0 files=0,0
 fuse-mul-w3: cost=5369 shared=331 files=0,1
 pigeonhole-17: cost=2339 shared=331
+wt-straight-add: cost=1986 shared=0 files=0,2
+wt-loop-add: cost=4987 shared=331 files=0,1
+wt-loop-add-cold-call: cost=8319 shared=331 files=0,1
+wt-loop-add-hot-call: cost=16550 shared=0 files=0,2
+wt-loop-add-hot-uclob: cost=11254 shared=0 files=0,2
+wt-loop-mul-free2: cost=10419 shared=331 files=0,1
+wt-vec128-loop25: cost=10 cold-file=1 hot-file=0
+wt-vec128-call: cost=10 shared=0 files=1,0

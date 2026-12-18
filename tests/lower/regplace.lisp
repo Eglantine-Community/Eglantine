@@ -31,6 +31,20 @@
   (:vec :vec-write :call :upper-clobber)
   (:fuse-add :fuse-mul))
 
+(define-regplace-rt-table init-rt-vec128
+  (make-host-file-model
+   :name :vec128-rt
+   :files (list (make-regfile-spec
+                 :name :vec :width 128
+                 :regs '(:r0 :r1 :r2 :r3 :r4 :r5 :r6 :r7 :r8 :r9 :r10 :r11
+                         :r12 :r13 :r14 :r15 :r16 :r17 :r18 :r19 :r20 :r21 :r22 :r23)
+                 :roles '((:vec . 0) (:vec-write . 0) (:call . 10) (:upper-clobber . 0))))
+   :moves nil
+   :spill-cost 10
+   :spill-roles '((:call . 0) (:upper-clobber . 0)))
+  (:vec :vec-write :call :upper-clobber)
+  ())
+
 ;; Role indices: 0=:vec, 1=:vec-write, 2=:call, 3=:upper-clobber
 ;; Pair-role indices: 0=:fuse-add, 1=:fuse-mul
 ;; File indices: 0=:vec, 1=:park, 2=:spill
@@ -101,4 +115,87 @@
     (host-write-udec c)
     (host-write-string " shared=")
     (host-write-udec (rp-rt-shared-cost))
-    (host-newline)))
+    (host-newline))
+
+  ;; 8-13. (c3) Block/loop execution weights via RP-WT-* -> RP-RT-CHOOSE (256-bit shared-lane host)
+  (init-rt-vec256)
+  ;; 8. Straight-line (scale=1): cold setup write + 1 fusion -> spills (1986)
+  (let ((s (rp-wt-loop-scale 0 0)))
+    (declare (type u16 s))
+    (rp-wt-begin 2 s)
+    (rp-wt-write 0 1) (rp-wt-write 1 1)
+    (rp-wt-fusion 0 0 1 s)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 1)
+    (show-case "wt-straight-add" (rp-rt-choose) 2))
+
+  ;; 9. Back-edge self-loop (scale=8): cold setup write + 8x loop fusion -> packs & fuses (4987, shared=331)
+  (let ((s (rp-wt-loop-scale 0 1)))
+    (declare (type u16 s))
+    (rp-wt-begin 2 s)
+    (rp-wt-write 0 1) (rp-wt-write 1 1)
+    (rp-wt-fusion 0 0 1 s)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 1)
+    (show-case "wt-loop-add" (rp-rt-choose) 2)
+
+    ;; 10. Back-edge loop + cold exit call (weight=1): hot loop still outweighs cold call -> packs & fuses (7657)
+    (rp-wt-call 3 1)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 1)
+    (show-case "wt-loop-add-cold-call" (rp-rt-choose) 2)
+
+    ;; 11. Back-edge loop + hot in-loop call (weight=8): flips back to spill (16550)
+    (rp-wt-begin 2 s)
+    (rp-wt-write 0 1) (rp-wt-write 1 1)
+    (rp-wt-fusion 0 0 1 s)
+    (rp-wt-call 3 s)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 1)
+    (show-case "wt-loop-add-hot-call" (rp-rt-choose) 2)
+
+    ;; 12. Back-edge loop + hot in-loop upper-clobber (weight=8): flips back to spill (11254)
+    (rp-wt-begin 2 s)
+    (rp-wt-write 0 1) (rp-wt-write 1 1)
+    (rp-wt-fusion 0 0 1 s)
+    (rp-wt-upper-clobber 3 s)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 1)
+    (show-case "wt-loop-add-hot-uclob" (rp-rt-choose) 2)
+
+    ;; 13. Free-slot mul fusion in back-edge loop (2 free :vec, scale=8): packs & fuses (10419 < 16112)
+    (rp-wt-begin 2 s)
+    (rp-wt-write 0 1) (rp-wt-write 1 1)
+    (rp-wt-fusion 1 0 1 s)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 2)
+    (show-case "wt-loop-mul-free2" (rp-rt-choose) 2))
+
+  ;; 14-15. (c3) 24-register caller-saved vector host (no parked lanes)
+  (init-rt-vec128)
+  ;; 14. 25 live vectors: 24 hot loop vectors (scale=8) + 1 cold setup vector (weight=1) -> spills only cold reg (cost=10)
+  (let ((s (rp-wt-loop-scale 0 1)))
+    (declare (type u16 s))
+    (rp-wt-begin 25 s)
+    (rp-wt-read 0 1)
+    (dotimes (i 24)
+      (rp-wt-read (+ i 1) s))
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (let ((c (rp-rt-choose)))
+      (declare (type u32 c))
+      (host-write-string "wt-vec128-loop25: cost=")
+      (host-write-udec c)
+      (host-write-string " cold-file=")
+      (host-write-udec (aref *rp-assign* 0))
+      (host-write-string " hot-file=")
+      (host-write-udec (aref *rp-assign* 1))
+      (host-newline))
+
+    ;; 15. 1 free :vec: reg 0 crosses hot loop call (call=8, read=1) vs reg 1 loop-hot (read=8) -> reg 0 spills (cost=10)
+    (rp-wt-begin 2 s)
+    (rp-wt-read 0 1)
+    (rp-wt-call 1 s)
+    (rp-wt-read 1 s)
+    (rp-wt-emit-to-chooser 0 1 2 3)
+    (setf (aref *rp-cap* 0) 1)
+    (show-case "wt-vec128-call" (rp-rt-choose) 2)))

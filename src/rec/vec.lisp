@@ -94,8 +94,11 @@
 
 (declaim (type u32 *rec-vfree* *rec-npool* *rec-nfix* *rec-insn-index*
                *rec-valias-slots* *rec-valias-mask* *rec-vdirty*)
-         (type u8 *rec-vtemps-max* *rec-valias-n* *rec-kfree* *rec-kpinned*)
+         (type u8 *rec-vtemps-max* *rec-valias-n* *rec-kfree* *rec-kpinned* *rec-vrp-n*)
+         (type u16 *rec-vloop-scale* *rec-vcalls* *rec-vuclobs*)
          (type (simple-array u8 (128)) *rec-vuses* *rec-vfirst* *rec-valias* *rec-valias-slot*)
+         (type (simple-array u16 (128)) *rec-vreads* *rec-vwrites*)
+         (type (simple-array u8 (64)) *rec-vrp-gpr*)
          (type (simple-array u8 (32)) *rec-valias-gpr* *rec-valias-xmm*)
          (type (simple-array u64 (1024)) *rec-pool*)
          (type (simple-array u32 (32768)) *rec-pool-fix*))
@@ -107,6 +110,16 @@
   "guest 128-bit GPR -> uses by the block's native instructions")
 (defparameter *rec-vfirst* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)
   "guest 128-bit GPR -> first native access in pass 1: 0 unseen, 1 read first, 2 unconditionally written first")
+(defparameter *rec-vreads* (make-array 128 :element-type '(unsigned-byte 16) :initial-element 0)
+  "guest 128-bit GPR -> weighted pass-1 read count for RP-RT-CHOOSE")
+(defparameter *rec-vwrites* (make-array 128 :element-type '(unsigned-byte 16) :initial-element 0)
+  "guest 128-bit GPR -> weighted pass-1 write count for RP-RT-CHOOSE")
+(defparameter *rec-vloop-scale* 1 "execution weight multiplier for pass-1 vector counts (RP-WT-LOOP-SCALE)")
+(defparameter *rec-vcalls* 0 "weighted call/fallback barriers seen in this block")
+(defparameter *rec-vuclobs* 0 "weighted upper-lane-zeroing barriers seen in this block")
+(defparameter *rec-vrp-gpr* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0)
+  "active placement slot -> guest 128-bit GPR")
+(defparameter *rec-vrp-n* 0 "active guest 128-bit GPRs packed for RP-RT-CHOOSE")
 (defparameter *rec-valias* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 255)
   "guest 128-bit GPR -> its host XMM alias in this block, or 255")
 (defparameter *rec-valias-slot* (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)
@@ -129,11 +142,13 @@
 
 (defun rec-vbegin-block ()
   "reset per-block 128-bit register use counts and XMM scratch peak"
-  (setq *rec-vtemps-max* 0)
+  (setq *rec-vtemps-max* 0 *rec-vcalls* 0 *rec-vuclobs* 0 *rec-vloop-scale* 1 *rec-vrp-n* 0)
   (when (= *rec-gpr-bytes* 16)
     (dotimes (g (min *rec-vgprs* 128))
       (setf (aref *rec-vuses* g) 0
-            (aref *rec-vfirst* g) 0)))
+            (aref *rec-vfirst* g) 0
+            (aref *rec-vreads* g) 0
+            (aref *rec-vwrites* g) 0)))
   nil)
 
 (defun rec-vcount (g)
@@ -146,16 +161,45 @@
 (defun rec-vread (g)
   "record a read of 128-bit guest GPR G during pass 1"
   (declare (type u8 g))
-  (when (and (= *rec-counting* 1) (< g 128) (= (aref *rec-vfirst* g) 0))
-    (setf (aref *rec-vfirst* g) 1))
+  (when (and (= *rec-counting* 1) (< g 128))
+    (setf (aref *rec-vreads* g) (rp-wt-add-sat (aref *rec-vreads* g) *rec-vloop-scale*))
+    (when (= (aref *rec-vfirst* g) 0)
+      (setf (aref *rec-vfirst* g) 1)))
   nil)
 
 (defun rec-vwrite (g)
   "record an unconditional full write of 128-bit guest GPR G during pass 1"
   (declare (type u8 g))
-  (when (and (= *rec-counting* 1) (< g 128) (= (aref *rec-vfirst* g) 0))
-    (setf (aref *rec-vfirst* g) 2))
+  (when (and (= *rec-counting* 1) (< g 128))
+    (setf (aref *rec-vwrites* g) (rp-wt-add-sat (aref *rec-vwrites* g) *rec-vloop-scale*))
+    (when (= (aref *rec-vfirst* g) 0)
+      (setf (aref *rec-vfirst* g) 2)))
   nil)
+
+(defun rec-vweights-to-rp (read-role write-role call-role uclob-role)
+  "Pack pass-1 weighted vector counts into RP-WT-* and emit them into RP-RT-CHOOSE."
+  (declare (type u8 read-role write-role call-role uclob-role))
+  (let ((ng (min *rec-vgprs* 128)) (n 0))
+    (declare (type u8 ng n))
+    (dotimes (g ng)
+      (when (and (< n +rp-max-regs+)
+                 (or (> (aref *rec-vreads* g) 0) (> (aref *rec-vwrites* g) 0)))
+        (setf (aref *rec-vrp-gpr* n) g)
+        (setq n (+ n 1))))
+    (setq *rec-vrp-n* n)
+    (rp-wt-begin n *rec-vloop-scale*)
+    (let ((live 0))
+      (declare (type u64 live))
+      (dotimes (i n)
+        (let ((g (aref *rec-vrp-gpr* i)))
+          (declare (type u8 g))
+          (setq live (logior live (ash 1 i)))
+          (rp-wt-read i (aref *rec-vreads* g))
+          (rp-wt-write i (aref *rec-vwrites* g))))
+      (when (> *rec-vcalls* 0) (rp-wt-call live *rec-vcalls*))
+      (when (> *rec-vuclobs* 0) (rp-wt-upper-clobber live *rec-vuclobs*)))
+    (rp-wt-emit-to-chooser read-role write-role call-role uclob-role)
+    n))
 
 (defun rec-need-vtemps (n)
   "an instruction of the block may take N XMM scratch registers at once"

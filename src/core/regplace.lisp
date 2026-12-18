@@ -27,7 +27,15 @@
             *rp-pair-role* *rp-pair-a* *rp-pair-b* *rp-pair-w*
             *rp-assign* *rp-used*
             rp-rt-reset-block rp-rt-precompute rp-rt-shared-cost rp-rt-total-cost rp-rt-choose
-            rp-compile-model rp-run-rt-chooser define-regplace-rt-table)))
+            rp-compile-model rp-run-rt-chooser define-regplace-rt-table
+            ;; lowered-C static-subset block/loop execution weight collector
+            +rp-wt-max-scale+ +rp-wt-max-count+
+            *rp-wt-nregs* *rp-wt-npairs* *rp-wt-scale*
+            *rp-wt-reads* *rp-wt-writes* *rp-wt-calls* *rp-wt-uclobs* *rp-wt-first* *rp-wt-dirty*
+            *rp-wt-pair-role* *rp-wt-pair-a* *rp-wt-pair-b* *rp-wt-pair-w*
+            rp-wt-loop-scale rp-wt-add-sat rp-wt-begin
+            rp-wt-read rp-wt-write rp-wt-call rp-wt-upper-clobber rp-wt-fusion
+            rp-wt-emit-to-chooser rp-wt-to-profiles)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -910,6 +918,155 @@
           (when (= improved 0) (return))))
       base-c)))
 
+;;; ============================================================================
+;;; Lowered-C Static-Subset Block/Loop Execution Weight Collector
+;;; Zero allocation: accumulates weighted read, write, call-barrier,
+;;; upper-clobber, and fusion-pair counts across straight-line blocks and loops
+;;; and emits them directly into RP-RT-CHOOSE.
+;;; ============================================================================
+
+(defconstant +rp-wt-max-scale+ 1000)
+(defconstant +rp-wt-max-count+ 10000)
+
+(declaim (type u8 *rp-wt-nregs* *rp-wt-npairs*)
+         (type u16 *rp-wt-scale*)
+         (type (simple-array u16 (64)) *rp-wt-reads* *rp-wt-writes* *rp-wt-calls* *rp-wt-uclobs* *rp-wt-pair-w*)
+         (type (simple-array u8 (64)) *rp-wt-first* *rp-wt-dirty* *rp-wt-pair-role* *rp-wt-pair-a* *rp-wt-pair-b*))
+
+(defparameter *rp-wt-nregs* 0)
+(defparameter *rp-wt-npairs* 0)
+(defparameter *rp-wt-scale* 1)
+(defparameter *rp-wt-reads* (make-array 64 :element-type '(unsigned-byte 16) :initial-element 0))
+(defparameter *rp-wt-writes* (make-array 64 :element-type '(unsigned-byte 16) :initial-element 0))
+(defparameter *rp-wt-calls* (make-array 64 :element-type '(unsigned-byte 16) :initial-element 0))
+(defparameter *rp-wt-uclobs* (make-array 64 :element-type '(unsigned-byte 16) :initial-element 0))
+(defparameter *rp-wt-first* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rp-wt-dirty* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rp-wt-pair-role* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rp-wt-pair-a* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rp-wt-pair-b* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rp-wt-pair-w* (make-array 64 :element-type '(unsigned-byte 16) :initial-element 0))
+
+(defun rp-wt-loop-scale (depth back-edge)
+  "Static execution weight multiplier for loop nesting DEPTH and self/backward-branch BACK-EDGE (0 or 1):
+   1 for straight-line, 8 for a single back-edge self-loop, 10^DEPTH (capped at +RP-WT-MAX-SCALE+)."
+  (declare (type u8 depth back-edge))
+  (cond ((= depth 0) (if (/= back-edge 0) 8 1))
+        ((= depth 1) 10)
+        ((= depth 2) 100)
+        (t +rp-wt-max-scale+)))
+
+(defun rp-wt-add-sat (cur delta)
+  "Saturating u16 addition capped at +RP-WT-MAX-COUNT+ so weighted cost sums never overflow u32."
+  (declare (type u16 cur delta))
+  (let ((s (+ (the u32 cur) (the u32 delta))))
+    (declare (type u32 s))
+    (if (> s +rp-wt-max-count+) +rp-wt-max-count+ s)))
+
+(defun rp-wt-begin (nregs scale)
+  "Reset weight accumulators for NREGS active guest registers at execution weight SCALE."
+  (declare (type u8 nregs) (type u16 scale))
+  (let ((n (if (> nregs +rp-max-regs+) +rp-max-regs+ nregs)))
+    (declare (type u8 n))
+    (setq *rp-wt-nregs* n *rp-wt-npairs* 0 *rp-wt-scale* (if (= scale 0) 1 scale))
+    (dotimes (i n)
+      (setf (aref *rp-wt-reads* i) 0
+            (aref *rp-wt-writes* i) 0
+            (aref *rp-wt-calls* i) 0
+            (aref *rp-wt-uclobs* i) 0
+            (aref *rp-wt-first* i) 0
+            (aref *rp-wt-dirty* i) 0)))
+  nil)
+
+(defun rp-wt-read (reg weight)
+  "Record a read of active guest register REG with execution weight WEIGHT."
+  (declare (type u8 reg) (type u16 weight))
+  (when (and (< reg *rp-wt-nregs*) (> weight 0))
+    (setf (aref *rp-wt-reads* reg) (rp-wt-add-sat (aref *rp-wt-reads* reg) weight))
+    (when (= (aref *rp-wt-first* reg) 0)
+      (setf (aref *rp-wt-first* reg) 1)))
+  nil)
+
+(defun rp-wt-write (reg weight)
+  "Record a write of active guest register REG with execution weight WEIGHT."
+  (declare (type u8 reg) (type u16 weight))
+  (when (and (< reg *rp-wt-nregs*) (> weight 0))
+    (setf (aref *rp-wt-writes* reg) (rp-wt-add-sat (aref *rp-wt-writes* reg) weight)
+          (aref *rp-wt-dirty* reg) 1)
+    (when (= (aref *rp-wt-first* reg) 0)
+      (setf (aref *rp-wt-first* reg) 2)))
+  nil)
+
+(defun rp-wt-call (live-mask weight)
+  "Record a call/helper barrier of execution weight WEIGHT across every register bit in LIVE-MASK."
+  (declare (type u64 live-mask) (type u16 weight))
+  (when (> weight 0)
+    (let ((n *rp-wt-nregs*))
+      (declare (type u8 n))
+      (dotimes (i n)
+        (when (logbitp i live-mask)
+          (setf (aref *rp-wt-calls* i) (rp-wt-add-sat (aref *rp-wt-calls* i) weight))))))
+  nil)
+
+(defun rp-wt-upper-clobber (live-mask weight)
+  "Record an upper-lane-zeroing barrier of execution weight WEIGHT across LIVE-MASK."
+  (declare (type u64 live-mask) (type u16 weight))
+  (when (> weight 0)
+    (let ((n *rp-wt-nregs*))
+      (declare (type u8 n))
+      (dotimes (i n)
+        (when (logbitp i live-mask)
+          (setf (aref *rp-wt-uclobs* i) (rp-wt-add-sat (aref *rp-wt-uclobs* i) weight))))))
+  nil)
+
+(defun rp-wt-fusion (prole a b weight)
+  "Record a fusible pair operation (PROLE, A, B) with execution weight WEIGHT (symmetric, summing duplicates)."
+  (declare (type u8 prole a b) (type u16 weight))
+  (when (and (< a *rp-wt-nregs*) (< b *rp-wt-nregs*) (/= a b) (> weight 0))
+    (let ((lo (if (< a b) a b))
+          (hi (if (< a b) b a))
+          (np *rp-wt-npairs*)
+          (found 0))
+      (declare (type u8 lo hi np found))
+      (dotimes (k np)
+        (when (and (= (aref *rp-wt-pair-role* k) prole)
+                   (= (aref *rp-wt-pair-a* k) lo)
+                   (= (aref *rp-wt-pair-b* k) hi))
+          (setf (aref *rp-wt-pair-w* k) (rp-wt-add-sat (aref *rp-wt-pair-w* k) weight))
+          (setq found 1)))
+      (when (and (= found 0) (< np +rp-max-pairs+))
+        (setf (aref *rp-wt-pair-role* np) prole
+              (aref *rp-wt-pair-a* np) lo
+              (aref *rp-wt-pair-b* np) hi
+              (aref *rp-wt-pair-w* np) (rp-wt-add-sat 0 weight)
+              *rp-wt-npairs* (+ np 1)))))
+  nil)
+
+(defun rp-wt-emit-to-chooser (read-role write-role call-role uclob-role)
+  "Transfer collected block/loop weights from *RP-WT-* into *RP-* inputs for RP-RT-CHOOSE.
+   Pass 255 for any unused role index."
+  (declare (type u8 read-role write-role call-role uclob-role))
+  (let ((n *rp-wt-nregs*) (np *rp-wt-npairs*))
+    (declare (type u8 n np))
+    (rp-rt-reset-block n)
+    (dotimes (i n)
+      (when (< read-role 8)
+        (setf (aref *rp-uses* (+ (* i 8) read-role)) (aref *rp-wt-reads* i)))
+      (when (< write-role 8)
+        (setf (aref *rp-uses* (+ (* i 8) write-role)) (aref *rp-wt-writes* i)))
+      (when (< call-role 8)
+        (setf (aref *rp-uses* (+ (* i 8) call-role)) (aref *rp-wt-calls* i)))
+      (when (< uclob-role 8)
+        (setf (aref *rp-uses* (+ (* i 8) uclob-role)) (aref *rp-wt-uclobs* i)))
+      (setf (aref *rp-writes* i) (aref *rp-wt-writes* i)))
+    (dotimes (k np)
+      (setf (aref *rp-pair-role* k) (aref *rp-wt-pair-role* k)
+            (aref *rp-pair-a* k) (aref *rp-wt-pair-a* k)
+            (aref *rp-pair-b* k) (aref *rp-wt-pair-b* k)
+            (aref *rp-pair-w* k) (aref *rp-wt-pair-w* k)))
+    (setq *rp-npairs* np))
+  nil)
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
   (defun rp-compile-model (model roles pair-roles)
@@ -1005,7 +1162,37 @@
           (rp-rt-choose)
           (let ((assign (make-array n)))
             (dotimes (i n) (setf (svref assign i) (svref fvec (aref *rp-assign* i))))
-            (build-placement-result model profiles assign pair-ops reserve-temps :rt-table 1)))))))
+            (build-placement-result model profiles assign pair-ops reserve-temps :rt-table 1))))))
+
+  (defun rp-wt-to-profiles (read-role write-role call-role uclob-role pair-role-names &key (width 128))
+    "Convert the current *RP-WT-* weight accumulators into (VALUES profiles pair-ops) for
+     differential checking against SOLVE-REGISTER-PLACEMENT :backend :sat."
+    (let* ((n *rp-wt-nregs*)
+           (np *rp-wt-npairs*)
+           (prvec (coerce pair-role-names 'vector))
+           (names (loop for i below n collect (intern (format nil "G~D" i) :keyword)))
+           (nvec (coerce names 'vector))
+           (profiles nil)
+           (pair-ops nil))
+      (dotimes (i n)
+        (let ((u nil)
+              (rd (aref *rp-wt-reads* i))
+              (wr (aref *rp-wt-writes* i))
+              (cl (aref *rp-wt-calls* i))
+              (uc (aref *rp-wt-uclobs* i)))
+          (when (and read-role (> rd 0)) (push (cons read-role rd) u))
+          (when (and write-role (> wr 0)) (push (cons write-role wr) u))
+          (when (and call-role (> cl 0)) (push (cons call-role cl) u))
+          (when (and uclob-role (> uc 0)) (push (cons uclob-role uc) u))
+          (push (make-guest-reg-profile :name (svref nvec i) :width width :uses (nreverse u)) profiles)))
+      (dotimes (k np)
+        (let ((pri (aref *rp-wt-pair-role* k))
+              (a (aref *rp-wt-pair-a* k))
+              (b (aref *rp-wt-pair-b* k))
+              (w (aref *rp-wt-pair-w* k)))
+          (when (and (< pri (length prvec)) (> w 0))
+            (push (list (svref prvec pri) (svref nvec a) (svref nvec b) w) pair-ops))))
+      (values (nreverse profiles) (nreverse pair-ops)))))
 
 (defmacro define-regplace-rt-table (fn-name model-form roles pair-roles)
   "Compile declarative HOST-FILE-MODEL (evaluated at macroexpand time) into a zero-allocation
