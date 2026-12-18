@@ -45,6 +45,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xbvh.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xd3d12.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xd3d12r.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xd3gfx.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xwnet.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xwreg.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xareas.lisp

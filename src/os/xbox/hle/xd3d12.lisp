@@ -20,8 +20,11 @@
 ;;;;   SetFrameIntervalX keeps the interval and flags (60 Hz at first, as the shim); ScheduleFrameEventX with a null
 ;;;;   event handle counts the event; WaitFrameEventX and WaitFrameEventXEx issue a token (1 at first, per device);
 ;;;;   GetFrameStatisticsX reads them; AdvanceFrameBoundary counts the frame; SuspendX and ResumeX set the flag.
-;;;; - D3D12XboxPresentX with no presenter: the shim's checks (a null plane -1, an unknown device -2, a suspended device
-;;;;   -4). A flip is counted and its token kept; nothing is shown. The first flip says so once.
+;;;; - D3D12XboxPresentX: the shim's checks (a null plane -1, an unknown device -2, a suspended device -4). A flip is
+;;;;   counted and its token kept, and it shows the target of the last ClearRenderTargetView through the machine's hook
+;;;;   (src/os/xbox/hle/xd3gfx.lisp, docs/xbox-gfx.md); with no presenter the hook shows nothing.
+;;;; - D3D12XboxSetTextureSwizzleMode: the mode 1, 5 or 9 is kept for the process (state-wide, not per resource: the
+;;;;   resource argument is only checked for null); another mode is -1 and counted.
 ;;;; - The pacing stats get and reset. The counts are the flips and the refused presents; the timing fields (missed and
 ;;;;   late frames, the vblank and software waits, the latencies, the budget) are 0 because no clock is read.
 ;;;; - The telemetry get and reset (TDR, vtable slots, barrier, spill arena, heap placement, shadow sync, tiled
@@ -112,7 +115,7 @@
 
 (defconstant +xd3-max+ 8)
 (defconstant +xd3-vt-slots+ 136)
-(defconstant +xd3-nidx+ 93)
+(defconstant +xd3-nidx+ 97)                  ; the refusal indices: 0..92 here and in xd3d12r.lisp, 93..96 in xd3gfx.lisp
 (defconstant +xd3-i-devm+ 70)
 (defconstant +xd3-i-event+ 71)
 (defconstant +xd3-i-debug+ 72)
@@ -131,15 +134,14 @@
 (defconstant +xd3-bad-handle+ #xFFFFFFFE)    ; -2: a handle that is no device
 (defconstant +xd3-suspended+ #xFFFFFFFC)     ; -4: a present on a suspended device
 
-(declaim (type (simple-array u32 (85)) *xd3-refused*)
-         (type (simple-array u8 (85)) *xd3-said*)
+(declaim (type (simple-array u32 (97)) *xd3-refused*)
+         (type (simple-array u8 (97)) *xd3-said*)
          (type (simple-array u64 (8)) *xd3-dev* *xd3-presented* *xd3-last* *xd3-issued* *xd3-next*)
          (type (simple-array u32 (8)) *xd3-ival* *xd3-iflags* *xd3-susp*)
          (type u32 *xd3-ndev* *xd3-pflags*)
-         (type u64 *xd3-vt* *xd3-pace-ok* *xd3-pace-refused* *xd3-epoch* *xd3-scheduled*)
-         (type u8 *xd3-presenter-said*))
-(defparameter *xd3-refused* (make-array 85 :element-type 'u32 :initial-element 0))
-(defparameter *xd3-said* (make-array 85 :element-type 'u8 :initial-element 0))
+         (type u64 *xd3-vt* *xd3-pace-ok* *xd3-pace-refused* *xd3-epoch* *xd3-scheduled*))
+(defparameter *xd3-refused* (make-array 97 :element-type 'u32 :initial-element 0))
+(defparameter *xd3-said* (make-array 97 :element-type 'u8 :initial-element 0))
 (defparameter *xd3-dev* (make-array 8 :element-type 'u64 :initial-element 0))
 (defparameter *xd3-presented* (make-array 8 :element-type 'u64 :initial-element 0))
 (defparameter *xd3-last* (make-array 8 :element-type 'u64 :initial-element 0))
@@ -155,7 +157,6 @@
 (defparameter *xd3-pace-refused* 0)
 (defparameter *xd3-epoch* 0)
 (defparameter *xd3-scheduled* 0)
-(defparameter *xd3-presenter-said* 0)
 (declaim (type u32 *xd3-nq* *xd3-nl*) (type u64 *xd3-vt-fence* *xd3-vt-queue* *xd3-vt-list*))
 (defparameter *xd3-nq* 0)
 (defparameter *xd3-nl* 0)
@@ -172,8 +173,9 @@
     (setf (aref *xd3-dev* i) 0 (aref *xd3-presented* i) 0 (aref *xd3-last* i) 0 (aref *xd3-issued* i) 0
           (aref *xd3-next* i) 1 (aref *xd3-ival* i) 1 (aref *xd3-iflags* i) 0 (aref *xd3-susp* i) 0))
   (setq *xd3-ndev* 0 *xd3-pflags* 0 *xd3-vt* 0 *xd3-pace-ok* 0 *xd3-pace-refused* 0 *xd3-epoch* 0
-        *xd3-scheduled* 0 *xd3-presenter-said* 0
+        *xd3-scheduled* 0
         *xd3-nq* 0 *xd3-nl* 0 *xd3-vt-fence* 0 *xd3-vt-queue* 0 *xd3-vt-list* 0)
+  (xd3g-reset)
   nil)
 
 ;;; ---- the refusals: counted, and named once -----------------------------------------------------
@@ -261,7 +263,7 @@
              0))))
 
 (defun xd3-present (h plane)
-  "one flip of the device H from PLANE (a D3D12XBOX_PRESENT_PLANE_PARAMETERS), with no presenter: counted, not shown"
+  "one flip of the device H from PLANE (a D3D12XBOX_PRESENT_PLANE_PARAMETERS): counted, and the last cleared target shown (xd3gfx.lisp)"
   (declare (type u64 h plane))
   (let ((s (xd3-slot h)))
     (declare (type u32 s))
@@ -273,9 +275,7 @@
           (t (setf (aref *xd3-last* s) (mem-read 64 (+ plane 8) :le)
                    (aref *xd3-presented* s) (wrap 64 (+ (aref *xd3-presented* s) 1)))
              (setq *xd3-pace-ok* (wrap 64 (+ *xd3-pace-ok* 1)))
-             (when (= *xd3-presenter-said* 0)
-               (setq *xd3-presenter-said* 1)
-               (say 0 "d3d12_xs: D3D12XboxPresentX has no presenter in this slice: the flips are counted, nothing is shown"))
+             (xd3g-show-last)
              0))))
 
 (defun xd3-configure-vm (p)
@@ -468,8 +468,7 @@
     (let ((v (xd3-vt-new)))
       (declare (type u64 v))
       (when (/= v 0)
-        (mem-write 64 (+ v 72) (xd3-thunk "$xd3d12$ListClose") :le)
-        (mem-write 64 (+ v 80) (xd3-thunk "$xd3d12$ListReset") :le)
+        (xd3g-install-list-slots v)
         (setq *xd3-vt-list* v))))
   *xd3-vt-list*)
 
@@ -673,14 +672,19 @@
 
 (defxhle "d3d12_xs.dll" "D3D12XboxGetTiledTextureStats" (xd3-clear out-stats 144))
 
+;; the mode is one for the whole state (dx12-state's texture-swizzle-mode), not per resource: a gap, see xd3d12's header
 (defxhle "d3d12_xs.dll" "D3D12XboxSetTextureSwizzleMode"
-  (xd3-refuse +xd3-i-swzset+
-              "d3d12_xs: D3D12XboxSetTextureSwizzleMode refused (-1): no texture resource exists in this slice"
-              +xd3-bad-arg+))
+  (cond ((= resource 0) +xd3-bad-arg+)
+        ((or (= xg-swizzle-mode 1) (= xg-swizzle-mode 5) (= xg-swizzle-mode 9))
+         (setf (isa.dx12::dx12-state-texture-swizzle-mode *xd3-dx12*) xg-swizzle-mode)
+         0)
+        (t (xd3-refuse +xd3-i-swzset+
+                       "d3d12_xs: D3D12XboxSetTextureSwizzleMode refused (-1): the surface layouts hold the modes 1, 5 and 9 only"
+                       +xd3-bad-arg+))))
 
 (defxhle "d3d12_xs.dll" "D3D12XboxGetTextureSwizzleMode"
   (xd3-refuse +xd3-i-swzget+
-              "d3d12_xs: D3D12XboxGetTextureSwizzleMode refused (-1): no texture resource exists in this slice"
+              "d3d12_xs: D3D12XboxGetTextureSwizzleMode refused (-1): the mode is not read back in this slice"
               +xd3-bad-arg+))
 
 (defxhle "d3d12_xs.dll" "BlackwallGraphicsCompileCount" 0)
