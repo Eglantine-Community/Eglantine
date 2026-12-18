@@ -153,6 +153,17 @@ golden = write(d, 'isel_fake_auto.out', AUTO_BASE)
 rc, out, _ = golden_check(d, golden, AUTO_TIMEOUT)
 if rc == 0:
     bad.append('goldcmp, auto-pair clock stop: exit 0 (want failure), output:\n%s' % out)
+# A fatal stop can leave no summary or planned list. Never accept the truncated report.
+stop = 'isel: mvni-advsimd: the search ran past 1 s on this machine'
+stopped = 'ctil: <src>/src/isel/autopair.lisp:<line>: ' + stop + ': (ERROR ...)\n[exit 1]\n'
+rc, out = plan(d, stopped, base=AUTO_BASE)
+if rc != 1 or 'timeout' not in out or stop not in out or 'lost' in out or 'crash' in out:
+    bad.append('goldplan.py, fatal clock stop: ' + out)
+for accept in (False, True):
+    rc, out, _ = golden_check(d, golden, stopped, accept=accept)
+    with open(golden) as f:
+        if rc == 0 or 'mvni-advsimd' not in out or f.read() != AUTO_BASE:
+            bad.append('goldcmp, fatal clock stop: ' + out)
 # a genuine loss beside a clock stop still reports both timeout and lost
 d = tempfile.mkdtemp(prefix='goldplan-')
 rc, out = plan(d, AUTO_TIMEOUT_AND_LOST, base=AUTO_BASE)

@@ -11,7 +11,7 @@
 ;;;;      of its steps (*AUTO-PAIR-BUDGET*: symexec forms, SIMPs, static splits, cover nodes; WITH-EFFORT), so what it cuts is the same on
 ;;;;      every machine: an instruction whose search fills a container, fails, or passes the budget is
 ;;;;      refused with that reason, and the others go on. The clock only stops a search that would not
-;;;;      end (*AUTO-PAIR-LIMIT*): such an instruction is timed out, not refused;
+;;;;      end (*AUTO-PAIR-LIMIT*): the whole run then fails;
 ;;;;   2. each variant of a plan is checked on samples (VERIFY-GUEST-VARIANT) and proved by SAT
 ;;;;      (PROVE-GUEST-VARIANT), again each instruction in a worker with a limit;
 ;;;;   3. only the variants that hold on every sample and are proved are kept. An instruction with none
@@ -84,14 +84,12 @@
 
   (defvar *auto-pair-limit* *auto-pair-default-limit*
     "the seconds by the clock one instruction's search, or its checks and proofs, may take in GUEST-PLANS:
-     a stop for a search that would not end, not a budget. An instruction stopped so is timed out, not
-     refused, and a result with one is not kept in the search cache. A pair whose searches end past it
-     declares its own (DEFINE-AUTO-PAIR's :limit)")
+     a safety stop that fails the run. A pair can declare its own (DEFINE-AUTO-PAIR's :limit)")
 
   (defvar *auto-pair-samples* 8 "the samples each variant is checked on in GUEST-PLANS")
 
-  (defun auto-pair-reason (message)
-    "a worker's failure MESSAGE as a short reason: the container or the limit named, else the error's
+  (defun auto-pair-reason (name message)
+    "fail the run if the clock stopped NAME, else shorten the worker's MESSAGE to the container or error's
      text without its file, line and form"
     (cond ((search "container is full" message)
            (let* ((at (search "the " message))
@@ -99,8 +97,8 @@
              (if (and at end)
                  (format nil "~A container is full (its search or proof)" (subseq message at end))
                  "a container of ctil is full (its search or proof)")))
-          ((search "time limit" message)
-           (format nil "timed out: past the clock's stop of ~D s" *auto-pair-limit*))
+          ((search "the item ran past its time limit of " message)
+           (error "isel: ~(~A~): the search ran past ~D s on this machine" name *auto-pair-limit*))
           (t
            ;; "<file>:<line>: text: (FORM ...)": the text alone
            (let* ((s (let ((k (search ".lisp:" message)))
@@ -167,6 +165,18 @@
             (if r (push r why) (push v kept))))
         (list name (nreverse kept) (nreverse why) unsampled))))
 
+  (defun auto-pair-checks (isa planned check)
+    "check each instruction's variants under one effort budget, as in the search"
+    (worker-map (lambda (e)
+                  (let ((r (with-effort (*auto-pair-budget*) (funcall check e))))
+                    (if (eq r :past-budget)
+                        (list (first e) nil (list (format nil "past the effort budget of ~D check steps"
+                                                          *auto-pair-budget*)) nil)
+                        r)))
+                planned :what (format nil "the ~(~A~) plans' checks" (core::isa-key isa))
+                :name #'first :limit *auto-pair-limit*
+                :failed (lambda (e message) (list (first e) nil (list (auto-pair-reason (first e) message)) nil))))
+
   (defun auto-pair-trivial-p (variant)
     "does VARIANT (cost guards writes assume) write nothing? The variant of a case whose destination is a
      zero register (RISC-V's x0, A64's XZR, MIPS's r0) is so: correct, of cost 0, but no plan of the
@@ -209,20 +219,17 @@
                                          :narrow-scalar narrow-scalar
                                          :limit *auto-pair-limit* :budget *auto-pair-budget*
                                          :failed (lambda (name message)
-                                                   (list name :refused (auto-pair-reason message)))))
+                                                   (list name :refused (auto-pair-reason name message)))))
            (refused (loop for e in found when (eq (second e) :refused) collect (list (first e) (third e))))
            ;; a case the cover has no plan for is a dropped variant, with its reason (GUEST-SEARCH-ENTRY)
            (uncovered (loop for e in found when (eq (second e) :uncovered) collect (list (first e) (third e))))
            (planned (loop for e in found unless (eq (second e) :refused)
                             collect (if (eq (second e) :uncovered) (cons (first e) (cdddr e)) e)))
-           (checked (worker-map (lambda (e) (auto-pair-check isa host e :slots slots :files files
-                                                             :extra-readers extra-readers
-                                                             :fpr-compat fpr-compat :addr-slots addr-slots))
-                                planned
-                                :what (format nil "the ~(~A~) plans' checks" (core::isa-key isa))
-                                :name #'first :limit *auto-pair-limit*
-                                :failed (lambda (e message)
-                                          (list (first e) nil (list (auto-pair-reason message)) nil))))
+           (checked (auto-pair-checks isa planned
+                                      (lambda (e)
+                                        (auto-pair-check isa host e :slots slots :files files
+                                                         :extra-readers extra-readers :fpr-compat fpr-compat
+                                                         :addr-slots addr-slots))))
            (plans nil))
       (dolist (c checked)
         (destructuring-bind (name kept why unsampled) c
@@ -256,17 +263,12 @@
                                     :fpr-compat fpr-compat :addr-slots addr-slots
                                     :narrow-scalar narrow-scalar)
                      (cons plans refusals))))
-            ;; a result the clock stopped depends on the machine: not kept
-            (when (and file (notany #'auto-pair-timed-out-p (cdr r)))
+            (when file
               (let ((text (search-cache-text r)))
                 (unless (same-plans-p (search-cache-plans text) r)
                   (error "isel: the ~A plans do not read back as they print: the search cache cannot keep them" what))
                 (%cache-write file text)))
             r))))
-
-  (defun auto-pair-timed-out-p (refusal)
-    "is REFUSAL (name reason) one the clock stopped, not a refusal of the search?"
-    (eql 0 (search "timed out" (second refusal))))
 
   (defun print-auto-pair (title isa plans refusals &key (part 0) (parts 1))
     "the coverage of PLANS and REFUSALS (AUTO-PAIR-PLANS's) of ISA: the counts, then each refusal by its reason.
@@ -279,16 +281,14 @@
            (partial (count-if (lambda (r) (eql 0 (search "partial: " (second r)))) refusals))
            (trivial (loop for r in refusals when (eql 0 (search "trivial: " (second r))) collect (first r)))
            (real (remove-if (lambda (p) (member (first p) trivial)) plans))
-           (timed (count-if #'auto-pair-timed-out-p refusals))
            (warned (count-if (lambda (r) (eql 0 (search "warning: " (second r)))) refusals)))
       ;; an instruction whose only plans write nothing (AUTO-PAIR-TRIVIAL-P) is counted apart, not as planned
       (format t "~A: ~D of ~D instructions~:[~*~; (~D in all)~] with a proved plan (~D variants), ~D of them partial; ~
-                 ~D with only plans that write nothing (~D variants); ~D refused~
-                 ~:[~;, ~:*~D timed out (the clock's stop, not a refusal: this machine's)~]~%"
+                 ~D with only plans that write nothing (~D variants); ~D refused~%"
               title (length real) total (/= parts 1) all (reduce #'+ real :key (lambda (p) (length (cdr p))))
               partial (length trivial) (- (reduce #'+ plans :key (lambda (p) (length (cdr p))))
                                           (reduce #'+ real :key (lambda (p) (length (cdr p)))))
-              (- (length refusals) partial (length trivial) timed warned) (and (> timed 0) timed))
+              (- (length refusals) partial (length trivial) warned))
       (let ((reasons nil))
         (dolist (r refusals)
           (let ((e (assoc (second r) reasons :test #'string=)))

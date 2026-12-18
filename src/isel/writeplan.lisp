@@ -106,11 +106,11 @@
                                     (list (list nil :refused nil (format nil "past the effort budget of ~D search steps"
                                                                          *auto-pair-budget*)))
                                     r))))
-                      todo
-                      :what (format nil "the ~(~A~) write plans" (core::isa-key isa))
+                      todo :what (format nil "the ~(~A~) write plans" (core::isa-key isa))
                       :name #'insn-name :limit *auto-pair-limit*
                       :failed (lambda (insn message)
-                                (list (insn-name insn) (list nil :refused nil (auto-pair-reason message)))))))))
+                                (let ((name (insn-name insn)))
+                                  (list name (list nil :refused nil (auto-pair-reason name message))))))))))
 
   (defun print-write-plans (title rows &key plans)
     "the write coverage of ROWS (GUEST-WRITE-PLANS's): the counts, the instructions whose every write is proved,

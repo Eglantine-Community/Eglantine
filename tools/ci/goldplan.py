@@ -39,6 +39,7 @@ PRICE = re.compile(r'^(\S.*?)=(\d+|NIL)$')
 # the e-graph's plan cheaper than the tree cover's (isel_egraph): priced by the e-graph's, A; the tree's, B, may move
 EGRAPH = re.compile(r'^(cheaper: \S+) (\d+) < \d+, proved$')
 INSNS_COVERED = re.compile(r'^(.*?): (\d+) of (\d+) instructions covered$')
+CLOCK_STOP = re.compile(r'isel: (.+?): the search ran past \d+ s on this machine')
 TIMEOUT = re.compile(r'timed out', re.I)
 TIMEOUT_LINE = re.compile(r'^\s+\d+\s+.*timed out.*:\s*(.+)$', re.I)
 # the lists of the instructions with no plan
@@ -158,6 +159,12 @@ def classify(want, got):
     new = [l for t, i1, i2, j1, j2 in sm.get_opcodes() if t != 'equal' for l in gl[j1:j2]]
     if not gone and not new:
         return r
+    # A fatal worker stop truncates the report. The missing suffix says nothing about coverage.
+    for line in new:
+        stop = CLOCK_STOP.search(line)
+        if stop:
+            r['timeout'].append(stop.group(0))
+            return r
     read = set()          # the moved lines a rule below has read
 
     # the exit status

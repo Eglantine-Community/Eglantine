@@ -531,6 +531,13 @@ target_include_directories(grv_bench PRIVATE ${grv_rt}/common ${grv_rt}/unix)
 target_compile_definitions(grv_bench PRIVATE CTIL_PREFIX=${XSPE_PREFIX})
 target_compile_options(grv_bench PRIVATE -w -O2)
 target_link_libraries(grv_bench PRIVATE m pthread)
+# WORKER-MAP has no per-item clock on Win32.
+if(NOT WIN32)
+    add_test(NAME isel_effort COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_effort.rsp --eval
+        ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/effort.lisp)
+    set_tests_properties(isel_effort PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "isel: probe: the search ran past 1 s on this machine")
+endif()
 xspe_eval_test(isel_egnative ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/egnative.lisp)
 # the prover's graph and solver (satcore.lisp) as ctil runs their lowered C, against their Lisp
 xspe_eval_test(isel_satnative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/satnative.lisp)

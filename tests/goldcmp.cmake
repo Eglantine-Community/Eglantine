@@ -37,6 +37,10 @@ function(golden_check text expected)
         string(REPLACE "${SRC}" "<src>" text "${text}")
         string(REGEX REPLACE "(<src>/[^:\n ]+):[0-9]+:" "\\1:<line>:" text "${text}")
     endif()
+    # A clock stop leaves an incomplete report even when accepting new goldens.
+    if(text MATCHES "isel: [^\n]+: the search ran past [0-9]+ s on this machine")
+        message(FATAL_ERROR "${CMAKE_MATCH_0}")
+    endif()
     if(ACCEPT AND KEEP)
         message(FATAL_ERROR "this run holds part of ${expected} (KEEP ${KEEP}): accept it in a build "
             "with all of it")
