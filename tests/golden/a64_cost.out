@@ -15,8 +15,8 @@ kind fminmax: 20
 kind fmul: 9
 kind fround: 14
 kind fsqrt64: 2
-kind load: 124
-kind mul: 54
+kind load: 132
+kind mul: 46
 kind mulh: 2
 kind setcc: 28
 kind shift: 167

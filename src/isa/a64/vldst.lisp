@@ -268,7 +268,9 @@
                  `(,sz (dotimes (sel ,selem)
                          (let* ((tt (logand (+ rt sel) 31))
                                 (elem (mem ,esize (wrap 64 (+ address (* sel ,ebytes))))))
-                           (set-reg vreg tt (if (= q 1) (replicate 128 elem ,esize) (replicate 64 elem ,esize)))))
+                           (set-reg vreg tt (if (= q 1)
+                                                (vlanes-le ,esize ,(floor 128 esize) (e) (wrap ,esize elem))
+                                                (vlanes-le ,esize ,(floor 64 esize) (e) (wrap ,esize elem))))))
                        ,@(when post
                            `((set-x-sp rn 64 (wrap 64 (+ address (if (= rm 31) ,(* selem ebytes) (xreg rm 64)))))))))))))
 (defa64 ld1r-advsimd (:doc "ld1r") (vreplicate 1 nil))
