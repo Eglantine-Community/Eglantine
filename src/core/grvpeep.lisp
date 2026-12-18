@@ -555,6 +555,365 @@
              (error "grv-verify: theta ~D loop predicate is not +GRV-BOOL+" x)))))))
   t)
 
+;;; ---- grvpass flat runtime table sync & joint fixed-point optimization ----------------------------
+
+(defun grv-compile-rt-peephole (rule)
+  "attempt to encode declarative 1- or 2-arg RULE (no runtime predicate) into GRVPASS's flat
+   C99-lowerable *GRV-RT-PEEP-* table -> T if added, NIL if rule requires general Lisp matching"
+  (when (or (grvp-predicate rule) (functionp (grvp-replacement rule)))
+    (return-from grv-compile-rt-peephole nil))
+  (let* ((pat (grvp-pattern rule))
+         (nargs (length pat))
+         (repl (grvp-replacement rule)))
+    (unless (or (= nargs 1) (= nargs 2))
+      (return-from grv-compile-rt-peephole nil))
+    (let ((ak 0) (ac 0) (bk 0) (bc 0) (eqm 0) (leaf-src nil))
+      (flet ((bind-leaf (sym code)
+               (let ((prev (assoc sym leaf-src)))
+                 (if prev
+                     (let ((pcode (cdr prev)))
+                       (cond ((and (= pcode 0) (= code 1)) (setq eqm (logior eqm 1)))
+                             ((and (= pcode 2) (= code 1)) (setq eqm (logior eqm 2)))
+                             ((and (= pcode 3) (= code 1)) (setq eqm (logior eqm 4)))
+                             ((and (= pcode 0) (= code 4)) (setq eqm (logior eqm 8)))
+                             ((and (= pcode 0) (= code 5)) (setq eqm (logior eqm 16)))
+                             (t (return-from grv-compile-rt-peephole nil))))
+                     (push (cons sym code) leaf-src)))))
+        (let ((p0 (first pat)))
+          (cond ((grv-wildcard-p p0) nil)
+                ((integerp p0) (setq ak +grv-rt-peep-const+ ac (wrap 32 p0)))
+                ((symbolp p0) (bind-leaf p0 0))
+                ((and (consp p0) (<= (length (rest p0)) 2))
+                 (setq ak (grv-kind-number (first p0)))
+                 (loop for sub in (rest p0) for j from 0 do
+                   (cond ((grv-wildcard-p sub) nil)
+                         ((symbolp sub) (bind-leaf sub (+ 2 j)))
+                         (t (return-from grv-compile-rt-peephole nil)))))
+                (t (return-from grv-compile-rt-peephole nil))))
+        (when (= nargs 2)
+          (let ((p1 (second pat)))
+            (cond ((grv-wildcard-p p1) nil)
+                  ((integerp p1) (setq bk +grv-rt-peep-const+ bc (wrap 32 p1)))
+                  ((symbolp p1) (bind-leaf p1 1))
+                  ((and (consp p1) (<= (length (rest p1)) 2))
+                   (setq bk (grv-kind-number (first p1)))
+                   (loop for sub in (rest p1) for j from 0 do
+                     (cond ((grv-wildcard-p sub) nil)
+                           ((symbolp sub) (bind-leaf sub (+ 4 j)))
+                           (t (return-from grv-compile-rt-peephole nil)))))
+                  (t (return-from grv-compile-rt-peephole nil)))))
+        (let ((rmode 0) (rk 0) (ra 0) (rb 0) (rc 0))
+          (flet ((resolve-src (x)
+                   (cond ((integerp x) (if (or (= x 0) (= x 1)) x nil))
+                         ((symbolp x) (cdr (assoc x leaf-src)))
+                         ((and (consp x) (eq (car x) :const) (= (length x) 2) (integerp (second x)))
+                          (setq rc (wrap 32 (second x))) 6)
+                         (t nil))))
+            (cond ((integerp repl)
+                   (setq rmode 1 ra repl))
+                  ((symbolp repl)
+                   (let ((s (cdr (assoc repl leaf-src))))
+                     (unless s (return-from grv-compile-rt-peephole nil))
+                     (setq rmode 1 ra s)))
+                  ((and (consp repl) (eq (car repl) :const))
+                   (setq rmode 2 rc (wrap 32 (second repl))))
+                  ((and (consp repl) (eq (car repl) :node))
+                   (let ((args (cddr repl)))
+                     (unless (or (= (length args) 1) (= (length args) 2))
+                       (return-from grv-compile-rt-peephole nil))
+                     ;; at most one constant literal in flat encoding
+                     (when (and (= (length args) 2)
+                                (consp (first args)) (eq (car (first args)) :const)
+                                (consp (second args)) (eq (car (second args)) :const))
+                       (return-from grv-compile-rt-peephole nil))
+                     (let ((sa (resolve-src (first args)))
+                           (sb (if (= (length args) 2) (resolve-src (second args)) 0)))
+                       (unless (and sa (or (= (length args) 1) sb))
+                         (return-from grv-compile-rt-peephole nil))
+                       (setq rmode (if (= (length args) 1) 3 4)
+                             rk (grv-kind-number (second repl))
+                             ra sa rb sb))))
+                  (t (return-from grv-compile-rt-peephole nil))))
+          (/= (grv-rt-peep-add (grvp-kind-num rule) nargs ak ac bk bc eqm rmode rk ra rb rc) 0))))))
+
+(defun grv-sync-rt-peepholes (&optional (rules (grv-active-peephole-list)))
+  "sync all flat-encodable RULES into GRVPASS's C99-lowerable *GRV-RT-PEEP-* table -> count synced"
+  (grv-rt-peep-clear)
+  (let ((n 0))
+    (dolist (r rules n)
+      (when (grv-compile-rt-peephole r)
+        (setq n (+ n 1))))))
+
+(defun grv-p-optimize-with-peepholes (&key (max-passes 4) (rules (grv-active-peephole-list)) (sync-rt t))
+  "run GRV-P-OPTIMIZE interleaved with solver-derived RVSDG peepholes to a joint fixed point.
+   When RULES is NIL, bypasses peepholes completely (zero overhead, identical to GRV-P-OPTIMIZE)
+   -> (values live-count total-peephole-hits)"
+  (when (null rules)
+    (let ((prev *grv-rt-npeeps*))
+      (setq *grv-rt-npeeps* 0)
+      (let ((live (grv-p-optimize)))
+        (setq *grv-rt-npeeps* prev)
+        (return-from grv-p-optimize-with-peepholes (values live 0)))))
+  (let ((saved-n *grv-rt-npeeps*)
+        (total-hits 0))
+    (if sync-rt
+        (grv-sync-rt-peepholes rules)
+        (setq *grv-rt-peep-hits* 0))
+    (setq *grv-peephole-hits* 0)
+    (dotimes (pass max-passes)
+      (declare (ignorable pass))
+      (let ((rt-before *grv-rt-peep-hits*))
+        (grv-p-optimize)
+        (let ((rt-delta (- *grv-rt-peep-hits* rt-before))
+              (dyn-hits (grv-apply-peepholes-once rules)))
+          (setq total-hits (+ total-hits rt-delta dyn-hits))
+          (when (and (= rt-delta 0) (= dyn-hits 0)) (return)))))
+    (let ((live (grv-p-optimize)))
+      (setq *grv-rt-npeeps* saved-n)
+      (values live (+ total-hits 0)))))
+
+;;; ---- arch-neutral solver decision-tree representation, metrics, and automatic peephole derivation
+
+(defun grv-dtree-depth (dt)
+  "maximum branch depth of solver decision tree DT (0 for :LEAF, 1 + max child depth for :BRANCH)"
+  (cond ((and (consp dt) (eq (car dt) :leaf)) 0)
+        ((and (consp dt) (eq (car dt) :branch))
+         (+ 1 (max (grv-dtree-depth (getf (rest dt) :then))
+                   (grv-dtree-depth (getf (rest dt) :else)))))
+        (t (error "grvpeep: invalid decision tree node ~S" dt))))
+
+(defun grv-dtree-cost (dt)
+  "worst-case cumulative decision + emit cost of solver decision tree DT"
+  (cond ((and (consp dt) (eq (car dt) :leaf))
+         (or (getf (rest dt) :cost) 0))
+        ((and (consp dt) (eq (car dt) :branch))
+         (+ (or (getf (rest dt) :cost) 1)
+            (max (grv-dtree-cost (getf (rest dt) :then))
+                 (grv-dtree-cost (getf (rest dt) :else)))))
+        (t (error "grvpeep: invalid decision tree node ~S" dt))))
+
+(defun grv-node-known-masked-p (x mask)
+  "true when RVSDG node X is provably contained within bitmask MASK (constant, bitwise AND mask,
+   or GRV-P-BOUNDS k0 mask)"
+  (cond ((grv-const-p x)
+         (= (logand (grv-imm-of x) (wrap 32 (lognot mask))) 0))
+        ((and (= (aref *grv-kind* x) (grv-kind "and"))
+              (= (aref *grv-nargs* x) 2)
+              (or (and (grv-const-p (grv-arg-of x 1))
+                       (= (logand (grv-imm-of (grv-arg-of x 1)) (wrap 32 (lognot mask))) 0))
+                  (and (grv-const-p (grv-arg-of x 0))
+                       (= (logand (grv-imm-of (grv-arg-of x 0)) (wrap 32 (lognot mask))) 0))))
+         t)
+        (t (= (logand (aref *grv-p-k0* x) (wrap 32 (lognot mask))) (wrap 32 (lognot mask))))))
+
+(defun grv-dtree-test-eval (test node bindings)
+  "evaluate arch-neutral decision-tree TEST against arena NODE and pattern BINDINGS -> boolean"
+  (cond ((functionp test) (and (funcall test node bindings) t))
+        ((and (consp test) (eq (car test) :not))
+         (not (grv-dtree-test-eval (second test) node bindings)))
+        ((and (consp test) (eq (car test) :and))
+         (every (lambda (sub) (grv-dtree-test-eval sub node bindings)) (rest test)))
+        ((and (consp test) (eq (car test) :or))
+         (some (lambda (sub) (grv-dtree-test-eval sub node bindings)) (rest test)))
+        ((and (consp test) (eq (car test) :const-p))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (grv-const-p x) t)))
+        ((and (consp test) (eq (car test) :const-eq))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (grv-const-p x) (= (aref *grv-imm* x) (third test)))))
+        ((and (consp test) (eq (car test) :const-range))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (grv-const-p x)
+                (>= (aref *grv-imm* x) (third test))
+                (<= (aref *grv-imm* x) (fourth test)))))
+        ((and (consp test) (eq (car test) :const-sum-eq))
+         (let ((x (cdr (assoc (second test) bindings)))
+               (y (cdr (assoc (third test) bindings))))
+           (and x y (grv-const-p x) (grv-const-p y)
+                (= (+ (aref *grv-imm* x) (aref *grv-imm* y)) (fourth test)))))
+        ((and (consp test) (eq (car test) :kind-eq))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (= (aref *grv-kind* x) (grv-kind-number (third test))))))
+        ((and (consp test) (eq (car test) :kind-in))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (some (lambda (kname) (= (aref *grv-kind* x) (grv-kind-number kname)))
+                        (third test))
+                t)))
+        ((and (consp test) (eq (car test) :uniform-p))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (grv-uniform-p x) t)))
+        ((and (consp test) (eq (car test) :known-mask))
+         (let ((x (cdr (assoc (second test) bindings))))
+           (and x (grv-node-known-masked-p x (third test)) t)))
+        (t (error "grvpeep: unknown decision-tree test ~S" test))))
+
+(defun grv-dtree-eval (dt node bindings)
+  "walk solver decision tree DT on NODE and BINDINGS -> (values leaf-plist steps-visited total-cost)"
+  (let ((cur dt) (steps 0) (cost 0))
+    (loop
+      (cond ((and (consp cur) (eq (car cur) :leaf))
+             (return (values (rest cur) steps (+ cost (or (getf (rest cur) :cost) 0)))))
+            ((and (consp cur) (eq (car cur) :branch))
+             (let ((props (rest cur)))
+               (setq steps (+ steps 1)
+                     cost (+ cost (or (getf props :cost) 1)))
+               (setq cur (if (grv-dtree-test-eval (getf props :test) node bindings)
+                             (getf props :then)
+                             (getf props :else)))))
+            (t (error "grvpeep: invalid decision tree node ~S" cur))))))
+
+(defun grv-dtree-paths (dt)
+  "enumerate all root-to-leaf paths of DT -> list of (conditions . leaf-plist),
+   where each condition is (polarity . test-spec)"
+  (labels ((walk (cur conds)
+             (cond ((and (consp cur) (eq (car cur) :leaf))
+                    (list (cons (reverse conds) (rest cur))))
+                   ((and (consp cur) (eq (car cur) :branch))
+                    (let ((props (rest cur)))
+                      (append (walk (getf props :then) (cons (cons t (getf props :test)) conds))
+                              (walk (getf props :else) (cons (cons nil (getf props :test)) conds)))))
+                   (t (error "grvpeep: invalid decision tree node ~S" cur)))))
+    (walk dt nil)))
+
+(defun grv-dtree-make-path-predicate (conds)
+  "compile a list of (polarity . test-spec) path conditions into a single peephole predicate function"
+  (lambda (node bindings)
+    (every (lambda (c)
+             (let ((res (grv-dtree-test-eval (cdr c) node bindings)))
+               (if (car c) res (not res))))
+           conds)))
+
+;;; ---- arch-neutral RVSDG subgraph evaluator & semantic equivalence verifier
+
+(defun grv-eval-subgraph (root env)
+  "evaluate pure RVSDG DAG node ROOT given ENV ((leaf-node-id . int-value) ...) using GRV-FOLD/GRV-FOLD64
+   -> (values value defined-p)"
+  (let ((memo (make-hash-table)))
+    (labels ((eval-n (x)
+               (multiple-value-bind (cached found) (gethash x memo)
+                 (when found (return-from eval-n (values (car cached) (cdr cached)))))
+               (let ((e (assoc x env)))
+                 (when e
+                   (setf (gethash x memo) (cons (cdr e) t))
+                   (return-from eval-n (values (cdr e) t))))
+               (let ((k (aref *grv-kind* x)))
+                 (when (= k (grv-kind "const"))
+                   (let ((v (if (= (aref *grv-type* x) +grv-u64+) (grv-imm64-of x) (grv-imm-of x))))
+                     (setf (gethash x memo) (cons v t))
+                     (return-from eval-n (values v t))))
+                 (when (= (aref *grv-kind-folds* k) 0)
+                   (setf (gethash x memo) (cons 0 nil))
+                   (return-from eval-n (values 0 nil)))
+                 (let ((na (aref *grv-nargs* x)) (a 0) (b 0) (c 0))
+                   (when (> na 0)
+                     (multiple-value-bind (v ok) (eval-n (grv-arg-of x 0))
+                       (unless ok (setf (gethash x memo) (cons 0 nil)) (return-from eval-n (values 0 nil)))
+                       (setq a v)))
+                   (when (> na 1)
+                     (multiple-value-bind (v ok) (eval-n (grv-arg-of x 1))
+                       (unless ok (setf (gethash x memo) (cons 0 nil)) (return-from eval-n (values 0 nil)))
+                       (setq b v)))
+                   (when (> na 2)
+                     (multiple-value-bind (v ok) (eval-n (grv-arg-of x 2))
+                       (unless ok (setf (gethash x memo) (cons 0 nil)) (return-from eval-n (values 0 nil)))
+                       (setq c v)))
+                   (if (= (aref *grv-kind-wide* k) 1)
+                       (let ((v (grv-fold64 k a b c)))
+                         (if (= *grv-fold-ok* 1)
+                             (progn (setf (gethash x memo) (cons v t)) (values v t))
+                             (progn (setf (gethash x memo) (cons 0 nil)) (values 0 nil))))
+                       (let ((v (grv-fold k a b c)))
+                         (if (/= v 0)
+                             (let ((r (wrap 32 v)))
+                               (setf (gethash x memo) (cons r t))
+                               (values r t))
+                             (progn (setf (gethash x memo) (cons 0 nil)) (values 0 nil)))))))))
+      (eval-n root))))
+
+(defun grv-verify-peephole-semantics (orig-node repl-node leaf-nodes sample-vecs)
+  "verify ORIG-NODE and REPL-NODE evaluate bit-for-bit identically across all SAMPLE-VECS
+   (each a list of integer values matching LEAF-NODES order) -> (values ok-p mismatch-count)"
+  (let ((bad 0))
+    (dolist (vec sample-vecs (values (= bad 0) bad))
+      (let ((env (mapcar #'cons leaf-nodes vec)))
+        (multiple-value-bind (v1 ok1) (grv-eval-subgraph orig-node env)
+          (multiple-value-bind (v2 ok2) (grv-eval-subgraph repl-node env)
+            (when (or (not (eq ok1 ok2)) (and ok1 (/= v1 v2)))
+              (setq bad (+ bad 1)))))))))
+
+;;; ---- automatic budget-driven peephole extraction & emit-time fast-path selector
+
+(defun grv-derive-peepholes-from-dtree (base-name root-kind root-pattern dtree
+                                        &key (max-depth *grv-peephole-max-depth*)
+                                             (max-cost *grv-peephole-max-cost*)
+                                             emit-budget derived-from verify-fn model)
+  "automatically derive and register RVSDG peephole rules from solver decision tree DTREE whenever
+   its depth or worst-case cost exceeds real-time emit budget (MAX-DEPTH / MAX-COST).
+   Returns (values derived-rules stats-plist). Never registers rules when within budget or when
+   VERIFY-FN rejects a candidate."
+  (let* ((depth (grv-dtree-depth dtree))
+         (worst-cost (grv-dtree-cost dtree))
+         (budget (or emit-budget max-depth))
+         (exceeded (grv-peephole-budget-exceeded-p depth worst-cost :max-depth max-depth :max-cost max-cost)))
+    (unless exceeded
+      (return-from grv-derive-peepholes-from-dtree
+        (values nil (list :exceeded nil :depth depth :cost worst-cost :derived 0 :rejected 0))))
+    (let ((derived nil) (rejected 0) (idx 0)
+          (pkg (if (symbolp base-name) (symbol-package base-name) *package*)))
+      (dolist (path (grv-dtree-paths dtree))
+        (let* ((conds (car path))
+               (leaf (cdr path))
+               (form (or (getf leaf :form) (format nil "PATH-~D" idx)))
+               (lcost (or (getf leaf :cost) worst-cost))
+               (repl (getf leaf :replacement)))
+          (setq idx (+ idx 1))
+          (when (and repl (< lcost worst-cost))
+            (let* ((pred (if conds (grv-dtree-make-path-predicate conds) nil))
+                   (rname (intern (format nil "~A/~A" base-name form) pkg))
+                   (prov (list :auto-dtree base-name
+                               :form form
+                               :depth depth
+                               :cost worst-cost
+                               :leaf-cost lcost
+                               :path-steps (length conds)
+                               :origin derived-from)))
+              (if (and verify-fn (not (funcall verify-fn form repl pred conds)))
+                  (setq rejected (+ rejected 1))
+                  (let ((rule (grv-register-peephole
+                               rname root-kind root-pattern repl
+                               :predicate pred
+                               :cost-before worst-cost
+                               :cost-after lcost
+                               :tree-depth depth
+                               :emit-budget budget
+                               :derived-from prov
+                               :model model
+                               :priority (- worst-cost lcost))))
+                    (push rule derived)))))))
+      (setq derived (nreverse derived))
+      (values derived (list :exceeded t :depth depth :cost worst-cost
+                            :derived (length derived) :rejected rejected)))))
+
+(defun grv-emit-select (node root-pattern dtree &key (rules (grv-active-peephole-list)))
+  "emit-time lowering selector: checks registered solver-derived peephole RULES first (1-step fast
+   path), falling back to full decision tree DTREE only when no derived peephole matches.
+   Returns (values mode result steps cost) where MODE is :PEEPHOLE or :DTREE."
+  (let ((k (aref *grv-kind* node))
+        (checked 0))
+    (dolist (rule rules)
+      (when (= (grvp-kind-num rule) k)
+        (setq checked (+ checked 1))
+        (multiple-value-bind (ok bindings) (grv-peephole-match-pattern (grvp-pattern rule) node)
+          (when (and ok (or (null (grvp-predicate rule))
+                            (funcall (grvp-predicate rule) node bindings)))
+            (return-from grv-emit-select
+              (values :peephole rule 1 (grvp-cost-after rule)))))))
+    (multiple-value-bind (ok bindings) (grv-peephole-match-pattern root-pattern node)
+      (unless ok
+        (return-from grv-emit-select (values :none nil checked 0)))
+      (multiple-value-bind (leaf steps cost) (grv-dtree-eval dtree node bindings)
+        (values :dtree leaf steps cost)))))
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (let ((syms '(grv-peephole make-grv-peephole grv-peephole-p
                 grvp-name grvp-kind grvp-kind-num grvp-pattern grvp-replacement grvp-predicate
@@ -566,7 +925,12 @@
                 grv-active-peephole-list defgrv-peephole with-grv-peepholes grv-peepholes-case
                 grv-peephole-match-pattern grv-peephole-build grv-peephole-try-node
                 grv-peephole-rebuild-region grv-apply-peepholes-once grv-apply-peepholes
-                grv-region-encloses-p grv-verify-invariants)))
+                grv-region-encloses-p grv-verify-invariants
+                grv-compile-rt-peephole grv-sync-rt-peepholes grv-p-optimize-with-peepholes
+                grv-dtree-depth grv-dtree-cost grv-node-known-masked-p grv-dtree-test-eval
+                grv-dtree-eval grv-dtree-paths grv-dtree-make-path-predicate
+                grv-eval-subgraph grv-verify-peephole-semantics
+                grv-derive-peepholes-from-dtree grv-emit-select)))
     (export syms :core)
     (when (find-package :isel)
       (export syms :isel))))

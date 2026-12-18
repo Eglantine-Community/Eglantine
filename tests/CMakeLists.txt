@@ -470,6 +470,8 @@ xspe_eval_test(core_etc ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/codec/etc.li
 xspe_eval_test(core_gfx ${XSPE_CORE} ${xspe_tests}/core/gfx.lisp)
 # arch-neutral RVSDG core + solver-derived peephole extension hook (src/core/grv*.lisp, #2497)
 xspe_eval_test(core_grv_peephole ${XSPE_CORE} ${XSPE_CORE_GRV} ${xspe_tests}/core/grv_peephole.lisp)
+# automatic solver decision-tree peephole extraction + grvpass integration (src/core/grvpeep.lisp, #2497)
+xspe_eval_test(core_grv_peephole_derive ${XSPE_CORE} ${XSPE_CORE_GRV} ${xspe_tests}/core/grv_peephole_derive.lisp)
 # the audio state's rules (src/core/audio/audio.lisp): resampling, the tables, envelopes, effects, events
 xspe_eval_test(core_audio ${XSPE_CORE} ${xspe_tests}/core/audio.lisp)
 # the resampling rules evaluated and lowered (lower_audrs): the same frames' hashes

@@ -2345,6 +2345,122 @@
 (defparameter *grv-p-s-nregs* 0)
 (defparameter *grv-p-opt-actions* 0)
 
+;;; ---- 5b. Data-Oriented flat-array runtime peephole hook (0 = empty, C99-lowerable) ---------------
+
+(defconstant +grv-rt-peeps+ 64 "maximum runtime solver-derived flat peephole entries")
+(defconstant +grv-rt-peep-const+ #xFFFF "sentinel kind marking a constant match in *GRV-RT-PEEP-*-K*")
+
+(declaim (type (simple-array u16 (64)) *grv-rt-peep-root-k* *grv-rt-peep-a-k* *grv-rt-peep-b-k* *grv-rt-peep-res-k*)
+         (type (simple-array u8 (64)) *grv-rt-peep-nargs* *grv-rt-peep-eq-mask* *grv-rt-peep-res-mode*
+               *grv-rt-peep-res-a* *grv-rt-peep-res-b*)
+         (type (simple-array u32 (64)) *grv-rt-peep-a-c* *grv-rt-peep-b-c* *grv-rt-peep-res-c*)
+         (type u32 *grv-rt-npeeps* *grv-rt-peep-hits*))
+
+(defvar *grv-rt-peep-root-k* (make-array 64 :element-type 'u16 :initial-element 0))
+(defvar *grv-rt-peep-nargs* (make-array 64 :element-type 'u8 :initial-element 0))
+(defvar *grv-rt-peep-a-k* (make-array 64 :element-type 'u16 :initial-element 0))
+(defvar *grv-rt-peep-a-c* (make-array 64 :element-type 'u32 :initial-element 0))
+(defvar *grv-rt-peep-b-k* (make-array 64 :element-type 'u16 :initial-element 0))
+(defvar *grv-rt-peep-b-c* (make-array 64 :element-type 'u32 :initial-element 0))
+(defvar *grv-rt-peep-eq-mask* (make-array 64 :element-type 'u8 :initial-element 0)
+  "bit 0: a==b; bit 1: a.0==b; bit 2: a.1==b; bit 3: b.0==a; bit 4: b.1==a")
+(defvar *grv-rt-peep-res-mode* (make-array 64 :element-type 'u8 :initial-element 0)
+  "0 empty, 1 source node, 2 const, 3 1-arg node, 4 2-arg node")
+(defvar *grv-rt-peep-res-k* (make-array 64 :element-type 'u16 :initial-element 0))
+(defvar *grv-rt-peep-res-a* (make-array 64 :element-type 'u8 :initial-element 0)
+  "source code: 0=a, 1=b, 2=a.0, 3=a.1, 4=b.0, 5=b.1, 6=const(res-c)")
+(defvar *grv-rt-peep-res-b* (make-array 64 :element-type 'u8 :initial-element 0))
+(defvar *grv-rt-peep-res-c* (make-array 64 :element-type 'u32 :initial-element 0))
+(defparameter *grv-rt-npeeps* 0 "active entries in *GRV-RT-PEEP-* (0 = bypass)")
+(defparameter *grv-rt-peep-hits* 0 "total flat runtime peephole rewrites applied")
+
+(defun grv-rt-peep-clear ()
+  "clear all runtime flat solver-derived peephole entries and reset hit count"
+  (setq *grv-rt-npeeps* 0 *grv-rt-peep-hits* 0)
+  nil)
+
+(defun grv-rt-peep-add (root-k nargs a-k a-c b-k b-c eq-mask res-mode res-k res-a res-b res-c)
+  "append a flat runtime peephole entry -> slot index + 1, or 0 if table is full"
+  (declare (type u32 root-k nargs a-k a-c b-k b-c eq-mask res-mode res-k res-a res-b res-c))
+  (when (>= *grv-rt-npeeps* +grv-rt-peeps+) (return-from grv-rt-peep-add 0))
+  (let ((i *grv-rt-npeeps*))
+    (declare (type u32 i))
+    (setf (aref *grv-rt-peep-root-k* i) root-k
+          (aref *grv-rt-peep-nargs* i) nargs
+          (aref *grv-rt-peep-a-k* i) a-k
+          (aref *grv-rt-peep-a-c* i) a-c
+          (aref *grv-rt-peep-b-k* i) b-k
+          (aref *grv-rt-peep-b-c* i) b-c
+          (aref *grv-rt-peep-eq-mask* i) eq-mask
+          (aref *grv-rt-peep-res-mode* i) res-mode
+          (aref *grv-rt-peep-res-k* i) res-k
+          (aref *grv-rt-peep-res-a* i) res-a
+          (aref *grv-rt-peep-res-b* i) res-b
+          (aref *grv-rt-peep-res-c* i) res-c)
+    (setq *grv-rt-npeeps* (+ i 1))
+    (+ i 1)))
+
+(defun grv-rt-peep-src (code a b ty res-c)
+  "resolve flat peephole source code (0=a, 1=b, 2=a.0, 3=a.1, 4=b.0, 5=b.1, 6=const) -> node id"
+  (declare (type u32 code a b ty res-c))
+  (cond ((= code 0) a)
+        ((= code 1) b)
+        ((= code 2) (grv-arg-of a 0))
+        ((= code 3) (grv-arg-of a 1))
+        ((= code 4) (grv-arg-of b 0))
+        ((= code 5) (grv-arg-of b 1))
+        (t (grv-make (grv-kind "const") ty res-c 0 0 0 0))))
+
+(defun grv-rt-peep-try (k ty a b n)
+  "match rebuilt pure node (K, TY, A, B, N) against flat runtime peepholes -> node + 1, or 0"
+  (declare (type u32 k ty a b n))
+  (when (= *grv-rt-npeeps* 0) (return-from grv-rt-peep-try 0))
+  (dotimes (i *grv-rt-npeeps* 0)
+    (when (and (= (aref *grv-rt-peep-root-k* i) k) (= (aref *grv-rt-peep-nargs* i) n))
+      (let ((ak (aref *grv-rt-peep-a-k* i)) (bk (aref *grv-rt-peep-b-k* i))
+            (eqm (aref *grv-rt-peep-eq-mask* i)) (ok 1))
+        (declare (type u32 ak bk eqm ok))
+        (cond ((= ak 0) nil)
+              ((= ak +grv-rt-peep-const+)
+               (unless (and (grv-const-p a) (= (grv-imm-of a) (aref *grv-rt-peep-a-c* i))) (setq ok 0)))
+              ((/= (aref *grv-kind* a) ak) (setq ok 0)))
+        (when (and (= ok 1) (>= n 2))
+          (cond ((= bk 0) nil)
+                ((= bk +grv-rt-peep-const+)
+                 (unless (and (grv-const-p b) (= (grv-imm-of b) (aref *grv-rt-peep-b-c* i))) (setq ok 0)))
+                ((/= (aref *grv-kind* b) bk) (setq ok 0))))
+        (when (and (= ok 1) (/= eqm 0))
+          (when (and (/= (logand eqm 1) 0) (/= a b)) (setq ok 0))
+          (when (and (= ok 1) (/= (logand eqm 2) 0)
+                     (or (< (aref *grv-nargs* a) 1) (/= (grv-arg-of a 0) b)))
+            (setq ok 0))
+          (when (and (= ok 1) (/= (logand eqm 4) 0)
+                     (or (< (aref *grv-nargs* a) 2) (/= (grv-arg-of a 1) b)))
+            (setq ok 0))
+          (when (and (= ok 1) (/= (logand eqm 8) 0)
+                     (or (< (aref *grv-nargs* b) 1) (/= (grv-arg-of b 0) a)))
+            (setq ok 0))
+          (when (and (= ok 1) (/= (logand eqm 16) 0)
+                     (or (< (aref *grv-nargs* b) 2) (/= (grv-arg-of b 1) a)))
+            (setq ok 0)))
+        (when (= ok 1)
+          (let ((mode (aref *grv-rt-peep-res-mode* i))
+                (rk (aref *grv-rt-peep-res-k* i))
+                (ra (aref *grv-rt-peep-res-a* i))
+                (rb (aref *grv-rt-peep-res-b* i))
+                (rc (aref *grv-rt-peep-res-c* i)))
+            (declare (type u32 mode rk ra rb rc))
+            (cond ((= mode 1) (return-from grv-rt-peep-try (+ (grv-rt-peep-src ra a b ty rc) 1)))
+                  ((= mode 2) (return-from grv-rt-peep-try (+ (grv-make (grv-kind "const") ty rc 0 0 0 0) 1)))
+                  ((= mode 3)
+                   (return-from grv-rt-peep-try
+                     (+ (grv-node rk ty 0 (grv-rt-peep-src ra a b ty rc) 0 0 1) 1)))
+                  ((= mode 4)
+                   (return-from grv-rt-peep-try
+                     (+ (grv-node rk ty 0 (grv-rt-peep-src ra a b ty rc)
+                                  (grv-rt-peep-src rb a b ty rc) 0 2)
+                        1))))))))))
+
 (defun grv-p-s-arg-of (x k)
   (declare (type u32 x k))
   (aref *grv-p-s-args* (+ (aref *grv-p-s-arg0* x) k)))
@@ -3997,6 +4113,13 @@
               (return-from grv-p-opt-node
                 (grv-node (if (= k (grv-kind "slt64")) (grv-kind "slt") (grv-kind "sle")) +grv-bool+ 0
                           (grv "trunc64" a) (grv-arg-of b 0) 0 2))))))
+    (when (and (/= *grv-rt-npeeps* 0) (= (aref *grv-kind-effect* k) 0) (or (= n 1) (= n 2)))
+      (let ((pr (grv-rt-peep-try k ty a b n)))
+        (declare (type u32 pr))
+        (when (/= pr 0)
+          (setq *grv-rt-peep-hits* (+ *grv-rt-peep-hits* 1))
+          (grv-p-act)
+          (return-from grv-p-opt-node (- pr 1)))))
     (let ((before (+ *grv-folded* *grv-ruled*))
           (res (grv-node k ty imm a b c n)))
       (declare (type u32 before res))
@@ -4544,7 +4667,12 @@
                 grv-p-fold-select-const grv-p-not-pair-p grv-p-unsafe-float-p grv-p-opt-node grv-p-snap-ub-safe-p
                 grv-p-hoistable-in-theta-p grv-p-arm-hoistable-p grv-p-hoistable-gamma-p grv-p-rebuild-gamma
                 grv-p-stage-arm-results grv-p-set-map grv-p-rebuild-region grv-p-optimize-once grv-p-optimize
-                grv-p-expand-region grv-expand-graph)))
+                grv-p-expand-region grv-expand-graph
+                +grv-rt-peeps+ +grv-rt-peep-const+ *grv-rt-peep-root-k* *grv-rt-peep-nargs*
+                *grv-rt-peep-a-k* *grv-rt-peep-a-c* *grv-rt-peep-b-k* *grv-rt-peep-b-c*
+                *grv-rt-peep-eq-mask* *grv-rt-peep-res-mode* *grv-rt-peep-res-k* *grv-rt-peep-res-a*
+                *grv-rt-peep-res-b* *grv-rt-peep-res-c* *grv-rt-npeeps* *grv-rt-peep-hits*
+                grv-rt-peep-clear grv-rt-peep-add grv-rt-peep-src grv-rt-peep-try)))
     (export syms :core)
     (when (find-package :isel)
       (export syms :isel))))
