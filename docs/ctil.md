@@ -309,9 +309,9 @@ and `src/isel/holes.lisp` use), STOKE's MCMC chains
 (`src/isel/stokecore.lisp`, which `src/isel/stoke.lisp`'s `%stoke-search`
 uses), and MCA's analytic price of a block (`src/isel/mcacore.lisp`, which
 `src/isel/mca.lisp`'s `mca-dag-cost` uses: the x86-64 cover prices each
-candidate with it), the cover's match batch (`src/isel/matchcore.lisp`, which
-`src/isel/tile.lisp`'s `batch-match` uses), the SPIR-V kernel compiler engine
-(`tools/ctil/src/grvkern.lisp`, the interim fixed-target SPIR-V path driving `grv` + `grvspv` for GPU loop dispatch, to be replaced by solver-driven target selection),
+candidate with it), the cover's match batch (`src/core/matchcore.lisp` and `src/core/grvcover.lisp`, which
+`src/isel/tile.lisp`'s `batch-match` and cover frontier batching use), the multi-backend GPU kernel compiler engine
+(`tools/ctil/src/grvkern.lisp`, driving the shared RVSDG core in `src/core/grv*.lisp` into `grvspv` for `"vk"` SPIR-V, `grvrdna` for raw Linux `"amdgpu"` GFX10.3 wave32 RDNA2, and `sm89grv` for raw Windows `"d3dkmt_nv"` SM89 Ada SASS),
 and ctil in Lisp (`tools/btil/README.md`): its heap
 (`tools/ctil/src/heap.lisp`), its reader into the heap (`read.lisp`) and its
 printer (`print.lisp`) and its evaluator (`eval.lisp`, `evprim.lisp`), the engine `ctilcore`. An engine keeps its state in one store
@@ -348,9 +348,11 @@ typed arrays, whose capacities the engine's file gives.
   function of the index (STOKE's chain, `stkk-chain-item`; the bank's items,
   `hlk-try-item`; the cover's candidates, `mtck-item`). ctil recognises such a
   loop from its accesses ([Recognised loops](#recognised-loops)) and plans it
-  as an independent loop: STOKE's chains and the bank's items are proved, the
-  cover's batch (its windows loaded from the batch) is not yet. STOKE's chains
-  and the hole lookup's fits lower to GPU kernels ([GPU kernels](#gpu-kernels)).
+  as an independent loop: STOKE's chains, the bank's items, and the
+  multi-subject cover batch (`MTCG-RUN` in `src/core/matchcore.lisp` /
+  `src/core/grvcover.lisp`) are all proved independent automatically without
+  `(declare (independent))` and lower to multi-backend GPU kernels ([GPU
+  kernels](#gpu-kernels)).
 
 ctil is built in three stages (`tools/ctil/CMakeLists.txt`), as a compiler
 that compiles itself: `ctil1` has no engine and lowers them into `ctil2`;
@@ -790,20 +792,51 @@ and each answer of `--indep-debug`).
 ### GPU kernels
 
 With a GPU's prices (`ctil --gpu-plan` calibrates the building machine's GPU; `PLNG-GPU-CAL` gives them from
-Lisp), plancore may plan an independent loop on the GPU (`+PLNK-GPU+`). The body becomes a compute kernel,
-one invocation an iteration, which grvkern (`tools/ctil/src/grvkern.lisp`) compiles to SPIR-V; the loop becomes
-a `CTIL_GPU_FOR_KERNEL`, which the dispatcher (`tools/btil/src/gpudisp.c`) runs on the GPU or, when its own price
-says so, runs the workers' function on the CPU.
+Lisp) or via dynamic runtime selection (`ctil_passplan_pick`), plancore may plan an independent loop on a GPU
+(`+PLNK-GPU+`). The body becomes a compute kernel, one invocation an iteration, which `grvkern`
+(`tools/ctil/src/grvkern.lisp`) lowers from the shared arch-neutral RVSDG core (`src/core/grv.lisp`,
+`src/core/grvpass.lisp`, `src/core/grvpeep.lisp`) into multi-target blobs:
+
+* **`"vk"` (`grvk-compile` -> `src/isel/grvspv.lisp`):** GLCompute SPIR-V with specialization-constant workgroup
+  size (`SpecId 0`), dispatched through Vulkan 1.x compute with `DEVICE_LOCAL` VRAM buffers and persistent
+  host-visible staging under an OS mutex (`tools/btil/src/gpudisp.c`).
+* **`"amdgpu"` (`grvk-compile-rdna` -> `src/isel/grvrdna.lisp`):** raw Linux AMDGPU DRM ioctl compute on GFX10.3
+  wave32 RDNA2, compiled via SAT-proved RDNA2 tiles.
+* **`"d3dkmt_nv"` (`grvk-compile-sm89` -> `src/isel/sm89grv.lisp`):** raw Windows NVIDIA D3DKMT compute on SM89
+  Ada SASS (`sm89grv-compile-static`).
+
+Generated engine C stays machine-independent: each GPU-eligible loop carries its available backend blobs in
+`ctil_gpu_kernel_desc.blobs` (`tools/btil/src/gpudisp.h`). At run time `ctil_passplan_pick` selects among
+`CTIL_PLAN_SERIAL`, `CTIL_PLAN_WORKERS` (`tools/btil/src/pool.c`, Unix and Win32 parity), and `CTIL_PLAN_GPU`
+from probed or cached (`ctil_gpu_load_cal`) device and CPU facts, fast-pathing small batches with zero Vulkan
+initialization. The dispatcher (`ctil_gpu_for` in `tools/btil/src/gpudisp.c`) runs the kernel on the winning
+calibrated backend slot through `ctil_gpu_backend_ops` or falls back cleanly to the CPU worker function.
 
 The price, plancore's and the dispatcher's again with the running machine's probe: a kernel runs an iteration in
-one lane, its operations one after another. The probe (`ctil_gpu_probe`) measures an operation's time over all
-the device's lanes (`op_fs`) and in a lane that runs alone (`lane_fs`: one subgroup, a chain of dependent
-operations timed at two lengths). n iterations of ops operations cost the launch, the copies, and the larger of
-n × ops × `op_fs` and ops × `lane_fs`: fewer iterations than lanes still each pay a lane's whole chain. A probe
-with no lane price calibrates nothing. In plancore's table each calibrated slot is a domain of its own (its
-launch, its memory and the copies to it at the rate the dispatcher takes, `op_fs` as the per-item price and
-ops × `lane_fs` as the item latency), so a cascade may give the GPU a run of counts. The plans of a `--gpu-plan`
-run are its probes', which no run cache key has: such a run takes nothing from the cache and keeps nothing there.
+one lane, its operations one after another. The probe (`ctil_gpu_probe`) discovers available `"vk"`, `"amdgpu"`,
+and `"d3dkmt_nv"` slots (`ctil_gpu_discover`, with tiers `SOFTWARE` < `WRAPPER` < `NATIVE` < `RAW` and shadow
+marking) and measures an operation's time over all the device's lanes (`op_fs`) and in a lane that runs alone
+(`lane_fs`: one subgroup, a chain of dependent operations timed at two lengths), while `ctil_cpu_probe` measures
+the host CPU's exact core cycle time (`cycle_fs`) to convert femtoseconds into model thousandths of a cycle. n
+iterations of ops operations cost the launch, the copies, and the larger of n × ops × `op_fs` and ops × `lane_fs`:
+fewer iterations than lanes still each pay a lane's whole chain. A probe with no lane price calibrates nothing. In
+plancore's table each calibrated slot is a domain of its own (its launch, its memory and the copies to it at the
+rate the dispatcher takes, `op_fs` as the per-item price and ops × `lane_fs` as the item latency), so a cascade
+may give the GPU a run of counts. The plans of a `--gpu-plan` run are its probes', which no run cache key has:
+such a run takes nothing from the cache and keeps nothing there.
+
+Transfer amortization and VRAM residency (`tools/btil/src/gpudisp.h`, `tools/btil/src/kern.inc`):
+
+* **Slice-N transfers (`CTIL_GPU_BUF_SLICE_N`):** when every kernel access to a buffer indexes the exact iteration
+  `gid` (`0..n-1`), the dispatcher stages and reads back only `min(n, len)` elements instead of the full fixed
+  array capacity, and prices transfers on the sliced byte count.
+* **Epoch-resident read-only VRAM pools (`epoch_ptr`):** read-only pattern and table arrays tagged with an epoch
+  pointer upload once per epoch into a VRAM-resident arena (`ro_resident_hits` / `ro_resident_uploads` in
+  `ctil_gpu_stats`), avoiding redundant per-dispatch host-to-device copies and pricing steady-state transfers as
+  zero.
+* **Multi-subject cover-batch offload (`src/core/grvcover.lisp`, `src/core/matchcore.lisp`):** independent cover
+  frontiers across multiple subjects (`MTCG-RUN`) are batched into one `DEVICE_LOCAL` dispatch to amortize launch
+  latency across subjects while keeping results byte-identical to serial CPU execution.
 
 A calibration makes them the same from run to run. `ctil --gpu-calibrate FILE` writes the CPU's probe and each usable
 slot's (with its device, driver, and the warm-up and runs of its launch: the probe runs 16 dispatches of the whole
@@ -863,10 +896,12 @@ again to make the kernel of a loop planned on the GPU. A kernel's calls count in
 count them. `ctil --independent gpu` plans on the GPU every loop the price alone keeps off it, to test the
 kernels; `ctil_gpu_force_gpu` (gpudisp.h) runs them there whatever the dispatcher's price.
 
-Tests: `isel_gpudispatch`, `isel_gpudispatch_gpu`, `isel_gpukern` (STOKE's chains and the hole lookup's fits,
+Tests: `isel_gpudispatch`, `isel_gpudispatch_gpu`, `isel_gpukern` (STOKE's chains, the hole lookup's fits,
 and a body of calls and loops of the test's own, each on the CPU and on the GPU, compared bit for bit; an
 iteration that traps), `isel_gpucal` (a calibration: its kernels measured, and two lowerings from it the same C,
-STOKE's chains priced by their kernel).
+STOKE's chains priced by their kernel), `isel_grvcover`, `isel_grvcover_gpu` (multi-subject cover-batch GPU/CPU
+byte-identical parity), `isel_stoke_elastic`, `isel_stokepin`, `isel_stokeworkers`, `isel_stokeworkers_w4`,
+`core_passplan`, `core_passplan_hybrid`.
 ### Text
 
 ```lisp

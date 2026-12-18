@@ -18,6 +18,7 @@ cost").
 * [Contention](#contention)
   * [Affinity](#affinity)
 * [What a build of one slot keeps](#what-a-build-of-one-slot-keeps)
+* [Runtime `ctil` multi-silicon dispatch](#runtime-ctil-multi-silicon-dispatch)
 * [Safety](#safety)
 * [Steps](#steps)
 
@@ -204,6 +205,29 @@ With one slot (`-DXSPE_GPUS=vk`, or `auto` on a machine whose `XSPE_GPU` is `sw`
 dispatch expands to the host's own call. The test `gpu_multi_zero` runs `cmake/gpuslots.cmake` alone: one slot loads
 nothing, and `auto` on the dynamic build model gives `sw` and `vk`, both priced at run time.
 
+## Runtime `ctil` multi-silicon dispatch
+
+Alongside the build-time `XSPE_GPUS` table for emulator binaries, `ctil` drives multi-silicon dispatch at run time
+for its own engine loops ([ctil.md](ctil.md#gpu-kernels)):
+
+* **Dynamic slot discovery (`ctil_gpu_discover` in [tools/btil/src/gpudisp.c](../tools/btil/src/gpudisp.c)):**
+  enumerates available `"vk"` (Vulkan 1.x compute), `"amdgpu"` (raw Linux GFX10.3 RDNA2 DRM ioctl), and
+  `"d3dkmt_nv"` (raw Windows NVIDIA SM89 Ada D3DKMT) compute slots with hardware tiers (`SOFTWARE` < `WRAPPER` <
+  `NATIVE` < `RAW`), shadow marking when a raw backend covers the same `(vendor, device)` as an API backend, and
+  clean zero-slot degradation in `nogpu`/`xcc`/headless builds.
+* **Probed pricing & runtime `passplan` (`ctil_gpu_probe`, `ctil_cpu_probe`, `ctil_passplan_pick`):** measures
+  per-slot launch round-trip (`launch_fs`), ALU throughput (`op_fs`), single-lane chain latency (`lane_fs`),
+  staging/copy rates, and CPU `cycle_fs`, selecting between `CTIL_PLAN_SERIAL`, `CTIL_PLAN_WORKERS`
+  ([tools/btil/src/pool.c](../tools/btil/src/pool.c)), and `CTIL_PLAN_GPU` from probed or cached
+  (`ctil_gpu_load_cal`) facts.
+* **Generalized multi-device multiplexing ([src/core/passplan.lisp](../src/core/passplan.lisp)):** the same
+  cost-driven solver handles hybrid CPU + GPU, fixed-function (`src/isa/voodoo`) + CPU, and NPU (`src/isa/tpu`) +
+  CPU domains (`core_passplan`, `core_passplan_hybrid`).
+* **VRAM residency & transfer amortization:** `DEVICE_LOCAL` compute buffers, persistent staging, slice-N
+  (`CTIL_GPU_BUF_SLICE_N`) transfers, and epoch-resident read-only pools (`epoch_ptr`) keep steady-state dispatch
+  overhead low while preserving byte-identical CPU/GPU output (`isel_gpudispatch`, `isel_gpudispatch_gpu`,
+  `isel_gpukern`, `isel_grvcover`, `isel_grvcover_gpu`).
+
 ## Safety
 
 A slot opens only its own device: the PCI address, and for amdgpu the model's family (`:amdgpu-family`), as
@@ -214,8 +238,10 @@ tests run their raw slots on the iGPU only (two slots on one device are two cont
 
 1. The table and the prices: `XSPE_GPUS` and `auto` ([cmake/gpuslots.cmake](../cmake/gpuslots.cmake)),
    `gen/gpuslots.lisp`, `:fadd-fs` from costgen, the kind maps (`defcostkinds`), the solver, `auto` in
-   `tools/gui`, and the tests with no GPU (`core_gpuslot`, `lower_gsplit`, `gpu_multi_zero`). Done: the slots are
-   priced, not yet driven.
+   `tools/gui`, and the tests with no GPU (`core_gpuslot`, `lower_gsplit`, `gpu_multi_zero`). Done for the build
+   table; runtime `ctil` multi-silicon discovery, probing, and multi-backend compute dispatch (`vk`, `amdgpu`,
+   `d3dkmt_nv`, CPU workers, and hybrid `passplan` models) have also landed (above). Emulator-binary (`kit`)
+   multi-slot driving remains Step 2.
 2. The run-time split, the `sw` slot's work on the CPU's workers, Vulkan slots (one `VkDevice` a slot), and two
    amdgpu slots: per-slot devices and kernels for two RDNA models. The prices of a `:dynamic` slot measured at run
    time.
