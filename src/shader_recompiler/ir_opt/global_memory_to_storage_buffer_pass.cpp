@@ -1793,6 +1793,148 @@ IR::U32 NvnStorageOffset(IR::Block& block, IR::Inst& inst, StorageBufferAddr buf
     return ir.ISub(offset, low_cbuf);
 }
 
+void AddRawPointer(Info& info, const RawPointerDescriptor& pointer) {
+    if (std::ranges::find(info.raw_pointers, pointer) == info.raw_pointers.end()) {
+        info.raw_pointers.push_back(pointer);
+    }
+}
+
+struct RawAddress {
+    IR::Inst* low{};
+    u32 offset{};
+};
+
+std::optional<RawAddress> TrackRawAddress(const IR::Inst& access) {
+    RawAddress result;
+    IR::Value value{access.Arg(0)};
+    while (!value.IsImmediate()) {
+        IR::Inst* const inst{value.InstRecursive()};
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::IAdd64:
+            if (!inst->Arg(1).IsImmediate()) {
+                return std::nullopt;
+            }
+            result.offset += static_cast<u32>(inst->Arg(1).U64());
+            [[fallthrough]];
+        case IR::Opcode::PackUint2x32:
+        case IR::Opcode::CompositeConstructU32x2:
+            value = inst->Arg(0);
+            break;
+        default:
+            result.low = inst;
+            return result;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<StorageBufferAddr> LowCbufWord(const IR::Inst* inst) {
+    if (inst->GetOpcode() == IR::Opcode::GetCbufU32x2 && inst->Arg(0).IsImmediate() &&
+        inst->Arg(1).IsImmediate()) {
+        return StorageBufferAddr{.index = inst->Arg(0).U32(), .offset = inst->Arg(1).U32()};
+    }
+    return CbufWord(inst);
+}
+
+void CollectLoadedRawPointers(Info& info, const IR::Inst& load, u32 byte_offset) {
+    const std::optional<RawAddress> address{TrackRawAddress(load)};
+    if (!address) {
+        return;
+    }
+    small_vector<std::pair<const IR::Inst*, u32>, 8> pending{
+        {address->low, byte_offset + address->offset}};
+    std::unordered_set<const IR::Inst*> visited{address->low};
+    const auto enqueue = [&](const IR::Value& value, u32 offset) {
+        if (!value.IsImmediate() && visited.insert(value.InstRecursive()).second) {
+            pending.emplace_back(value.InstRecursive(), offset);
+        }
+    };
+    for (size_t next = 0; next < pending.size(); ++next) {
+        const auto [inst, offset]{pending[next]};
+        if (const std::optional<StorageBufferAddr> holder{LowCbufWord(inst)}) {
+            if (Common::IsAligned(holder->offset, 8) && Common::IsAligned(offset, 8)) {
+                AddRawPointer(info, {.cbuf_index = holder->index,
+                                     .cbuf_offset = holder->offset,
+                                     .load_offset = offset});
+            }
+            continue;
+        }
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::IAdd32:
+            if (inst->Arg(1).IsImmediate()) {
+                enqueue(inst->Arg(0), offset + inst->Arg(1).U32());
+            } else if (inst->Arg(0).IsImmediate()) {
+                enqueue(inst->Arg(1), offset + inst->Arg(0).U32());
+            }
+            break;
+        case IR::Opcode::Phi:
+            for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                enqueue(inst->Arg(arg), offset);
+            }
+            break;
+        case IR::Opcode::SelectU32:
+            enqueue(inst->Arg(1), offset);
+            enqueue(inst->Arg(2), offset);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+void CollectRawPointers(Info& info, const IR::Inst& access,
+                        std::unordered_set<const IR::Inst*>& visited) {
+    const std::optional<RawAddress> address{TrackRawAddress(access)};
+    if (!address || !visited.insert(address->low).second) {
+        return;
+    }
+    small_vector<const IR::Inst*, 16> pending{address->low};
+    const auto enqueue = [&](const IR::Value& value) {
+        if (!value.IsImmediate() && visited.insert(value.InstRecursive()).second) {
+            pending.push_back(value.InstRecursive());
+        }
+    };
+    for (size_t next = 0; next < pending.size(); ++next) {
+        const IR::Inst* const inst{pending[next]};
+        if (const std::optional<StorageBufferAddr> word{LowCbufWord(inst)}) {
+            if (Common::IsAligned(word->offset, 8)) {
+                AddRawPointer(info, {.cbuf_index = word->index, .cbuf_offset = word->offset});
+            }
+            continue;
+        }
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::IAdd32:
+        case IR::Opcode::Phi:
+            for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                enqueue(inst->Arg(arg));
+            }
+            break;
+        case IR::Opcode::SelectU32:
+            enqueue(inst->Arg(1));
+            enqueue(inst->Arg(2));
+            break;
+        case IR::Opcode::LoadGlobal32:
+        case IR::Opcode::LoadGlobal64:
+            CollectLoadedRawPointers(info, *inst, 0);
+            break;
+        case IR::Opcode::CompositeExtractU32x2:
+        case IR::Opcode::CompositeExtractU32x4: {
+            if (inst->Arg(0).IsImmediate() || !inst->Arg(1).IsImmediate()) {
+                break;
+            }
+            const IR::Inst* const vector{inst->Arg(0).InstRecursive()};
+            if (vector->GetOpcode() == IR::Opcode::LoadGlobal64 ||
+                vector->GetOpcode() == IR::Opcode::LoadGlobal128) {
+                CollectLoadedRawPointers(info, *vector, inst->Arg(1).U32() * 4);
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}
+
 void NvnGlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                         const HostTranslateInfo& host_info) {
     NvnStorageInfo info;
@@ -1823,6 +1965,20 @@ void NvnGlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         }
     };
     collect();
+    if (host_info.nvn_raw_global_memory) {
+        std::unordered_set<const IR::Inst*> replaced;
+        for (const StorageInst& storage_inst : info.to_replace) {
+            replaced.insert(storage_inst.inst);
+        }
+        std::unordered_set<const IR::Inst*> visited;
+        for (IR::Block* const block : program.post_order_blocks) {
+            for (IR::Inst& inst : block->Instructions()) {
+                if (IsGlobalMemory(inst) && !replaced.contains(&inst)) {
+                    CollectRawPointers(program.info, inst, visited);
+                }
+            }
+        }
+    }
     const bool wide_compute = host_info.compute_storage64;
     const size_t max_ssbos{env.ShaderStage() == Stage::Compute && wide_compute
                                ? Info::MAX_SSBOS
@@ -1982,6 +2138,9 @@ void JoinStorageInfo(Info& base, Info& source, size_t limit) {
     base.nvn_raw_global_memory |= source.nvn_raw_global_memory;
     base.uses_raw_global_memory |= source.uses_raw_global_memory;
     base.stores_raw_global_memory |= source.stores_raw_global_memory;
+    for (const RawPointerDescriptor& pointer : source.raw_pointers) {
+        AddRawPointer(base, pointer);
+    }
     base.global_atomics |= source.global_atomics;
     if (raw_table) {
         AddRawGlobalTableDescriptor(base);

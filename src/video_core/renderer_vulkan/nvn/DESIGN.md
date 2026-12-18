@@ -581,6 +581,11 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
 
 - **Layout.** `nvn_texture_layout.*` is the nxnative layout (block height/depth from the packaged
   nibble or the automatic rule, per-level offsets, minimal layout, linear stride).
+  Its size has to equal what `nvnTextureBuilderGetStorageSize` told the game, because the game packs
+  its textures by that answer and `ResolveOverlaps` copies between storages whose ranges meet. The
+  sparse flag alone changes nothing: the sparse tile shape, and the rounding of each array layer to
+  64 KiB, apply only to a texture whose first level holds a whole tile. Rounding every sparse texture
+  up to 64 KiB made small ones overlap their neighbours and take over their texels (Lies of P).
 - **Storages are cached and lazy.** `Context::Impl::storage_cache` keeps every storage (key: pool,
   offset, size and everything the layout and the decode depend on) after its textures died, so the
   transient render targets DK re-creates over the same bytes every frame reuse one image
@@ -610,11 +615,6 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   (a flush of a nearby range must not undo GPU contents).
 - **Overlapping textures.** Storages over overlapping bytes keep their own images. Every GPU write
   stamps the storage and its pool (`write_clock`); when a storage is read and an overlapping one was
-  Its size has to equal what `nvnTextureBuilderGetStorageSize` told the game, because the game packs
-  its textures by that answer and `ResolveOverlaps` copies between storages whose ranges meet. The
-  sparse flag alone changes nothing: the sparse tile shape, and the rounding of each array layer to
-  64 KiB, apply only to a texture whose first level holds a whole tile. Rounding every sparse texture
-  up to 64 KiB made small ones overlap their neighbours and take over their texels (Lies of P).
   written more recently, `ResolveOverlaps` brings the overlapping bytes over. When both lay the
   bytes out alike (same start, tile height and depth, GOB columns, level offsets, texel size:
   same texels, other sizes or formats of the same texel size) it is a `vkCmdCopyImage`. Anything
@@ -2445,6 +2445,15 @@ texture/buffer a draw bound, by reason.
   `vulkan_device.cpp`; Vulkan 1.2+ never set the extension flag). Pipelines with raw accesses are
   treated as writers: the pass ends before an indirect draw reads arguments (ALL_COMMANDS barrier).
   Result: the chunk records are reset to {0,1,0,0,0} every frame (`EDEN_NX2_NVN_WATCH=ind`).
+  A mirrored pool (no host import) and a GPU-only pool whose buffer is not created yet join the table on
+  demand. The shader reports an address it cannot translate (`RawCoverageRingFor`) and the pool joins for later
+  draws, but the access that missed is lost. So the pool has to be there before the first access: the storage
+  buffer pass records where each raw address comes from, a constant word or one load through a constant word
+  (`Info::raw_pointers`), the descriptor layout carries it (`RawPointerSource`), and `BuildDescriptors` reads
+  those addresses and adds their pools (`PrepareRawPointer`) before it builds the table. The report stays as the
+  fallback for an address with another origin. Before, Lies of P lost the first uploads to Unreal's GPU scene,
+  the buffer with every object's transform. Unreal uploads an object only when it changes, so a different part
+  of the level was invisible in each session and never came back.
   Unit tests: `tests/nvn/raw_global.cpp`; `EDEN_NVN_RAW_GLOBAL=1` runs the coverage tool with the path.
 - Diagnostics added: `EDEN_NX2_NVN_ONLY_VS=h,..`, `_DEPTH_PROBE=3` (ALWAYS+write), `_OPLOG=1` (buffer/pass ops
   and dispatch bindings of the selected frame), `_WATCH=gs|ind|<hex addr>[:<hex bytes>]` (a buffer range

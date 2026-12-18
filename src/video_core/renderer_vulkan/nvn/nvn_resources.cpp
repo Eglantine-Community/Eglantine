@@ -2003,6 +2003,74 @@ const char* RawTableGapReason(const Pool& pool) {
 
 }
 
+Context::Impl::RawPoolSpan Context::Impl::FindRawPool(u64 address) {
+    auto it = pools_by_address.upper_bound(address);
+    if (it == pools_by_address.begin()) {
+        return {};
+    }
+    Pool& candidate = *std::prev(it)->second;
+    const u64 offset = address - candidate.address;
+    if (offset >= candidate.size) {
+        return {};
+    }
+    if (!candidate.IsVirtual()) {
+        return {&candidate, candidate.address, candidate.address + candidate.size};
+    }
+    const auto run_it = candidate.virtual_runs.upper_bound(offset);
+    if (run_it == candidate.virtual_runs.begin()) {
+        return {};
+    }
+    const auto& [run_offset, run] = *std::prev(run_it);
+    if (offset - run_offset >= run.size) {
+        return {};
+    }
+    const auto phys_it = pools.find(run.physical_serial);
+    if (phys_it == pools.end() || !phys_it->second || phys_it->second->IsVirtual()) {
+        return {};
+    }
+    const u64 begin = candidate.address + run_offset;
+    return {phys_it->second.get(), begin, begin + run.size};
+}
+
+bool Context::Impl::ReachRawPool(Pool& pool, u64 address) {
+    if ((pool.flags & PoolFlag::CpuNoAccess) != 0) {
+        if (!pool.pending.load(std::memory_order_acquire)) {
+            return false;
+        }
+        EnsureBacking(pool);
+        if (pool.backing != Pool::Backing::DeviceLocal) {
+            return false;
+        }
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] raw global memory: backed deferred GPU-only pool {:#x} "
+                 "({:.2f} MiB, flags {:#x}) for {:#x}",
+                 pool.address, static_cast<double>(pool.size) / 1048576.0, pool.flags, address);
+        return true;
+    }
+    if ((pool.flags & PoolFlag::GpuNoAccess) != 0 || pool.raw_mirror_enabled ||
+        pool.raw_mirror_refused) {
+        return false;
+    }
+    if (pool.pending.load(std::memory_order_acquire) && HostImportEnabled()) {
+        EnsureBacking(pool);
+        if (pool.backing == Pool::Backing::Imported ||
+            pool.backing == Pool::Backing::DeviceLocal || !pool.split_runs.empty()) {
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] raw global memory: backed deferred pool {:#x} ({:.2f} MiB, "
+                     "flags {:#x}) for {:#x}",
+                     pool.address, static_cast<double>(pool.size) / 1048576.0, pool.flags,
+                     address);
+            return true;
+        }
+    }
+    if (!pool.pending.load(std::memory_order_acquire) &&
+        (pool.backing == Pool::Backing::Imported || pool.backing == Pool::Backing::DeviceLocal ||
+         !pool.split_runs.empty())) {
+        return false;
+    }
+    return PromoteRawMirrorPool(pool, address);
+}
+
 u32 Context::Impl::PromoteMissedRawPools(const VideoCommon::RawCoverageRing& window) {
     u32 promoted = 0;
     std::unordered_set<Pool*> visited;
@@ -2010,77 +2078,32 @@ u32 Context::Impl::PromoteMissedRawPools(const VideoCommon::RawCoverageRing& win
         if (miss.guest < VideoCommon::RAW_COVERAGE_NULL_LIMIT) {
             continue;
         }
-        auto it = pools_by_address.upper_bound(miss.guest);
-        if (it == pools_by_address.begin()) {
-            continue;
-        }
-        Pool& candidate = *std::prev(it)->second;
-        if (miss.guest - candidate.address >= candidate.size) {
-            continue;
-        }
-        Pool* target = &candidate;
-        if (candidate.IsVirtual()) {
-            const u64 offset = miss.guest - candidate.address;
-            const auto run_it = candidate.virtual_runs.upper_bound(offset);
-            if (run_it == candidate.virtual_runs.begin()) {
-                continue;
-            }
-            const auto& [run_offset, run] = *std::prev(run_it);
-            if (offset - run_offset >= run.size) {
-                continue;
-            }
-            const auto phys_it = pools.find(run.physical_serial);
-            if (phys_it == pools.end() || !phys_it->second) {
-                continue;
-            }
-            target = phys_it->second.get();
-        }
-        if (!visited.insert(target).second) {
-            continue;
-        }
-        if (target->IsVirtual()) {
-            continue;
-        }
-        if ((target->flags & PoolFlag::CpuNoAccess) != 0) {
-            if (target->pending.load(std::memory_order_acquire)) {
-                EnsureBacking(*target);
-                if (target->backing == Pool::Backing::DeviceLocal) {
-                    LOG_INFO(Render_Vulkan,
-                             "[nvn] raw global memory: backed deferred GPU-only pool {:#x} "
-                             "({:.2f} MiB, flags {:#x}) on raw miss at {:#x}",
-                             target->address, target->size / 1048576.0, target->flags, miss.guest);
-                    ++promoted;
-                }
-            }
-            continue;
-        }
-        if ((target->flags & PoolFlag::GpuNoAccess) != 0 || target->raw_mirror_enabled ||
-            target->raw_mirror_refused) {
-            continue;
-        }
-        if (target->pending.load(std::memory_order_acquire) && HostImportEnabled()) {
-            EnsureBacking(*target);
-            if (target->backing == Pool::Backing::Imported ||
-                target->backing == Pool::Backing::DeviceLocal || !target->split_runs.empty()) {
-                LOG_INFO(Render_Vulkan,
-                         "[nvn] raw global memory: backed deferred pool {:#x} ({:.2f} MiB, "
-                         "flags {:#x}) on raw miss at {:#x}",
-                         target->address, static_cast<double>(target->size) / 1048576.0,
-                         target->flags, miss.guest);
-                ++promoted;
-                continue;
-            }
-        }
-        if (!target->pending.load(std::memory_order_acquire) &&
-            (target->backing == Pool::Backing::Imported ||
-             target->backing == Pool::Backing::DeviceLocal || !target->split_runs.empty())) {
-            continue;
-        }
-        if (PromoteRawMirrorPool(*target, miss.guest)) {
+        Pool* const target = FindRawPool(miss.guest).pool;
+        if (target != nullptr && visited.insert(target).second &&
+            ReachRawPool(*target, miss.guest)) {
             ++promoted;
         }
     }
     return promoted;
+}
+
+void Context::Impl::PrepareRawPointer(u64 address) {
+    if (address < VideoCommon::RAW_COVERAGE_NULL_LIMIT) {
+        return;
+    }
+    const u64 generation = pool_generation.load(std::memory_order_acquire);
+    if (raw_pointer_spans_generation != generation) {
+        raw_pointer_spans.fill({});
+        raw_pointer_spans_generation = generation;
+    }
+    RawPoolSpan& cached = raw_pointer_spans[(address >> 20) % raw_pointer_spans.size()];
+    if (address >= cached.begin && address < cached.end) {
+        return;
+    }
+    const RawPoolSpan span = FindRawPool(address);
+    if (span.pool != nullptr && !ReachRawPool(*span.pool, address)) {
+        cached = span;
+    }
 }
 
 bool Context::Impl::PromoteRawMirrorPool(Pool& pool, u64 miss_address) {
@@ -2172,8 +2195,8 @@ bool Context::Impl::PromoteRawMirrorPool(Pool& pool, u64 miss_address) {
     ++raw_mirror_promoted_pools;
     raw_mirror_promoted_bytes += pool.size;
     LOG_INFO(Render_Vulkan,
-             "[nvn] raw global memory: promoted mirror pool {:#x} ({:.2f} MiB, flags {:#x}) on "
-             "raw miss at {:#x} (total promoted: {}, {:.1f} MiB)",
+             "[nvn] raw global memory: promoted mirror pool {:#x} ({:.2f} MiB, flags {:#x}) for "
+             "{:#x} (total promoted: {}, {:.1f} MiB)",
              pool.address, static_cast<double>(pool.size) / 1048576.0, pool.flags, miss_address,
              raw_mirror_promoted_pools,
              static_cast<double>(raw_mirror_promoted_bytes) / 1048576.0);

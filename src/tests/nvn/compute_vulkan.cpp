@@ -5304,7 +5304,7 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     CHECK(stats.ops_unsupported == 0);
 }
 
-TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without host import",
+TEST_CASE("nvn compute: raw global memory reaches mirror pools without host import",
           "[nvn][compute][raw]") {
     struct Switch2Scope {
         const bool previous = Settings::CurrentProgramIsSwitch2();
@@ -5366,6 +5366,12 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         MakeProgram(PROGRAM_RAW_READ, RawReadProgram(), {.push_words = 2, .storage = 1}));
     context.CreateProgram(
         MakeProgram(PROGRAM_PURE_RAW_WRITE, pure_raw_write, {.push_words = 2}));
+    const std::array<Inst, 6> untraced_raw_write{MovC0(2, 0x10),          MovC0(3, 0x14),
+                                                 MulImm(2, 2, 2),         AddImm(6, 255, 0x5678),
+                                                 Stg(2, 6),               Exit};
+    constexpr u64 PROGRAM_UNTRACED_RAW_WRITE = 211;
+    context.CreateProgram(
+        MakeProgram(PROGRAM_UNTRACED_RAW_WRITE, untraced_raw_write, {.push_words = 2}));
 
     u64 seq = 0;
     const auto submit_and_wait = [&](std::vector<u64> list, std::initializer_list<u64> used) {
@@ -5380,7 +5386,7 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         PushRawAddress(list, INPUT_VA);
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
         submit_and_wait(std::move(list), {1, 3, PROGRAM_RAW_READ});
-        CHECK(WordAt(out, 0) == 0u);
+        CHECK(WordAt(out, 0) == INITIAL_INPUT);
     }
 
     {
@@ -5403,7 +5409,7 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         CHECK(WordAt(out, 0) == UPDATED_INPUT);
     }
 
-    for (int pass = 0; pass < 2; ++pass) {
+    {
         std::vector<u64> list;
         Push(list, VC::Op::BindProgram,
              VC::BindProgramPayload{.program_serial = PROGRAM_PURE_RAW_WRITE, .stages = 1u << 5});
@@ -5418,10 +5424,26 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         submit_and_wait(std::move(list), {2, 3});
         CHECK(WordAt(out, 0) == 0x1234u);
     }
+    for (int pass = 0; pass < 2; ++pass) {
+        std::vector<u64> list;
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = PROGRAM_UNTRACED_RAW_WRITE,
+                                    .stages = 1u << 5});
+        PushRawAddress(list, UNUSED_VA / 2);
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+        submit_and_wait(std::move(list), {4, PROGRAM_UNTRACED_RAW_WRITE});
+    }
+    {
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyBufferToBuffer,
+             VC::CopyBufferToBufferPayload{.src = UNUSED_VA, .dst = OUT_VA, .size = 4});
+        submit_and_wait(std::move(list), {4, 3});
+        CHECK(WordAt(out, 0) == 0x5678u);
+    }
 
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     CHECK(stats.pools_imported == 0);
-    CHECK(stats.pools_mirrored == 3u);
+    CHECK(stats.pools_mirrored == 4u);
     CHECK(stats.ops_failed == 0);
     CHECK(stats.ops_unsupported == 0);
 }

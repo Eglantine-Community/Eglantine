@@ -323,6 +323,8 @@ VC::DescriptorLayout PipelineCache::Impl::MergeLayouts(
         }
         const VC::DescriptorLayout& slice = stage->record->layout;
         merged.bindings.insert(merged.bindings.end(), slice.bindings.begin(), slice.bindings.end());
+        merged.raw_pointers.insert(merged.raw_pointers.end(), slice.raw_pointers.begin(),
+                                   slice.raw_pointers.end());
         merged.uses_rescaling_uniform |= slice.uses_rescaling_uniform;
         merged.uses_render_area |= slice.uses_render_area;
         merged.uses_raw_global_memory |= slice.uses_raw_global_memory;

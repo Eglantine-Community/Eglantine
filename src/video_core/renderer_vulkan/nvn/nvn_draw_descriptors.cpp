@@ -972,6 +972,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         if (coverage_ring != 0) {
             host->HostNeedHostReadBarrier();
         }
+        for (const VC::RawPointerSource& source : layout.raw_pointers) {
+            impl.PrepareRawPointer(ReadRawPointer(pipe, source));
+        }
         raw_table = &impl.RawGlobalMemoryTable();
         impl.stats.raw_global_draws.fetch_add(1, std::memory_order_relaxed);
         if (raw_noted_seq != raw_flight.seq || raw_noted_generation != raw_table->generation) {
@@ -1875,10 +1878,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             image += count;
             break;
         case VC::DescriptorKind::UniformTexelBuffer:
+        case VC::DescriptorKind::StorageTexelBuffer:
             write.pTexelBufferView = &scratch_views[view];
             view += count;
             if (std::ranges::any_of(std::span{write.pTexelBufferView, count},
-        case VC::DescriptorKind::StorageTexelBuffer:
                                     [](VkBufferView v) { return v == VK_NULL_HANDLE; })) {
                 continue;
             }

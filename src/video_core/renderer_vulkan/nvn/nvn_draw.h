@@ -337,6 +337,9 @@ public:
     [[nodiscard]] bool HasOverlappingShadow(const Pool& pool, u64 begin, u64 end) const noexcept;
 
     [[nodiscard]] std::optional<u32> ReadUniformWord(u32 stage, u32 slot, u32 byte_offset) const;
+    [[nodiscard]] std::optional<u32> ReadGuestWord(u64 address) const;
+    [[nodiscard]] u64 ReadRawPointer(const PipelineBase& pipe,
+                                     const VC::RawPointerSource& source) const;
 
     [[nodiscard]] Context::Impl& GetImpl() {
         return impl;
@@ -1041,10 +1044,10 @@ private:
     std::vector<MirrorUploadSpan> mirror_upload_scratch;
     bool scratch_template_ok{false};
     struct TexelView {
+        VkBuffer pool_buffer;
         u64 address;
         u64 size;
         VkFormat format;
-        VkBuffer pool_buffer;
         VkBufferView view;
     };
     std::vector<TexelView> texel_views;

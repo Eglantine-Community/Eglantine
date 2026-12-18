@@ -185,6 +185,17 @@ struct StorageBufferDescriptor {
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };
 
+struct RawPointerDescriptor {
+    static constexpr u32 NO_LOAD{~0U};
+
+    u32 cbuf_index{};
+    u32 cbuf_offset{};
+    u32 load_offset{NO_LOAD};
+
+    auto operator<=>(const RawPointerDescriptor&) const = default;
+};
+using RawPointerDescriptors = boost::container::small_vector<RawPointerDescriptor, 4>;
+
 inline constexpr u32 RAW_GLOBAL_TABLE_CBUF{0xffffffffU};
 
 [[nodiscard]] constexpr bool IsRawGlobalTable(const StorageBufferDescriptor& desc) noexcept {
@@ -378,6 +389,7 @@ struct Info {
     bool nvn_raw_global_memory{};
     bool uses_raw_global_memory{};
     bool stores_raw_global_memory{};
+    RawPointerDescriptors raw_pointers;
     u64 global_atomics{};
     bool raw_global_table_ssbo{};
     u32 raw_global_table_index{};
@@ -451,18 +463,6 @@ enum class HandleOp : u32 {
     Index,
 };
 
-template <typename ReadCbuf, typename ReadStorage>
-std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
-                                         ReadStorage&& read_storage, u32 element = 0) {
-    std::array<u32, 64> stack{};
-    std::array<u32, 256> slots{};
-    size_t size = 0;
-    const auto pop = [&]() -> u32 { return size > 0 ? stack[--size] : 0; };
-    const auto push = [&](u32 value) {
-        if (size < stack.size()) stack[size++] = value;
-    };
-    for (size_t pc = 0; pc < code.size();) {
-        const HandleOp op = static_cast<HandleOp>(code[pc++]);
 template <typename ReadConstant>
 void FoldHandleProgram(std::span<const u32> code, std::vector<u32>& folded, ReadConstant&& read_constant) {
     folded.clear();
@@ -498,6 +498,18 @@ void FoldHandleProgram(std::span<const u32> code, std::vector<u32>& folded, Read
     }
 }
 
+template <typename ReadCbuf, typename ReadStorage>
+std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
+                                         ReadStorage&& read_storage, u32 element = 0) {
+    std::array<u32, 64> stack{};
+    std::array<u32, 256> slots{};
+    size_t size = 0;
+    const auto pop = [&]() -> u32 { return size > 0 ? stack[--size] : 0; };
+    const auto push = [&](u32 value) {
+        if (size < stack.size()) stack[size++] = value;
+    };
+    for (size_t pc = 0; pc < code.size();) {
+        const HandleOp op = static_cast<HandleOp>(code[pc++]);
         const auto operand = [&]() -> u32 { return pc < code.size() ? code[pc++] : 0; };
         if (op == HandleOp::Immediate) {
             push(operand());

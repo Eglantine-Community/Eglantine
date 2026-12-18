@@ -105,8 +105,16 @@ struct LayoutOptions {
     u32 first_binding{};
 };
 
+struct RawPointerSource {
+    ShaderStage stage{};
+    Shader::RawPointerDescriptor pointer{};
+
+    [[nodiscard]] bool operator==(const RawPointerSource&) const noexcept = default;
+};
+
 struct DescriptorLayout {
     std::vector<DescriptorBinding> bindings;
+    std::vector<RawPointerSource> raw_pointers;
     u32 binding_count{};
     bool uses_rescaling_uniform{};
     bool uses_render_area{};

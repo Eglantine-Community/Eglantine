@@ -181,6 +181,9 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
         layout.uses_raw_global_memory |= info.uses_raw_global_memory;
         layout.stores_raw_global_memory |= info.stores_raw_global_memory;
         raw_stores_not_through |= info.stores_raw_global_memory && !RawStoresWrittenThrough(info);
+        for (const Shader::RawPointerDescriptor& pointer : info.raw_pointers) {
+            layout.raw_pointers.push_back({stage.stage, pointer});
+        }
 
         u32 running = binding;
         for (const Shader::ConstantBufferDescriptor& desc : info.constant_buffer_descriptors) {

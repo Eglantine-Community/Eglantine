@@ -295,6 +295,9 @@ TEST_CASE("NVN raw global memory: an address read from memory is not a storage b
         CHECK(info.stores_raw_global_memory);
         CHECK((info.constant_buffer_mask & 1u) != 0);
         CHECK(info.constant_buffer_used_sizes[0] >= 0x1000);
+        REQUIRE(info.raw_pointers.size() == 1);
+        CHECK(info.raw_pointers[0] ==
+              Shader::RawPointerDescriptor{.cbuf_index = 0, .cbuf_offset = 0x110, .load_offset = 0});
     }
     SECTION("on: accesses with a known c0 storage buffer base are still tracked") {
         const auto translated = Translate(TRACKED_ONLY, true);
@@ -303,6 +306,7 @@ TEST_CASE("NVN raw global memory: an address read from memory is not a storage b
         CHECK(translated->Count(Opcode::LoadGlobal32) == 0);
         CHECK(translated->Count(Opcode::WriteGlobal32) == 0);
         CHECK_FALSE(translated->program.info.uses_raw_global_memory);
+        CHECK(translated->program.info.raw_pointers.empty());
     }
 }
 
