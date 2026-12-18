@@ -55,7 +55,7 @@ def run_cli(root, *extra):
     return done.returncode, [l for l in done.stdout.splitlines() if l.strip()]
 
 
-def expect_case(name, files, want_substr, *, allow=(), cli_no_stale=False):
+def expect_case(name, files, want_substr, *, allow=(), allow_host=(), cli_no_stale=False):
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         write_tree(root, CLEAN_TREE)
@@ -63,7 +63,11 @@ def expect_case(name, files, want_substr, *, allow=(), cli_no_stale=False):
         if cli_no_stale:
             rc, lines = run_cli(root, '--no-stale')
         else:
-            failures = check_pairings.check(root, legacy_pairing_files=frozenset(allow))
+            failures = check_pairings.check(
+                root,
+                legacy_pairing_files=frozenset(allow),
+                legacy_host_emitting_files=frozenset(allow_host),
+            )
             lines = list(failures)
             rc = 1 if failures else 0
     if not want_substr:
@@ -145,6 +149,96 @@ def main():
             {'src/isel/notapair.lisp': '(in-package :isel)\n'},
             'stale LEGACY_PAIRING_FILES entry (filename no longer triggers pairing guard',
             allow=('src/isel/notapair.lisp',),
+        ),
+        expect_case(
+            'new guest file in src/rec emitting x86 form fails with file, family, and line',
+            {
+                'src/rec/newguest.lisp': (
+                    '(in-package :rec)\n'
+                    '(defun f ()\n'
+                    '  (rec-x86 (rec-form mov.r64.imm64) 0 0 0 0))\n'
+                ),
+            },
+            'src/rec/newguest.lisp:3: non-host-layer file in src/rec/ directly emits x86 instructions',
+        ),
+        expect_case(
+            'new guest file in src/rec with bare x86 form symbol fails',
+            {
+                'src/rec/newguest.lisp': '(in-package :rec)\n(defparameter *op* \'cmp.r/m32.imm32)\n',
+            },
+            'src/rec/newguest.lisp:2: non-host-layer file in src/rec/ directly emits x86 instructions',
+        ),
+        expect_case(
+            'new guest file in src/rec with rec-host-case fails',
+            {
+                'src/rec/newguest.lisp': (
+                    '(in-package :rec)\n'
+                    '(defun f () (rec-host-case :x86-64 ((rec-x86 (rec-form jne.rel32) 0 0 0 0)) :i386 (nil)))\n'
+                ),
+            },
+            'src/rec/newguest.lisp:2: non-host-layer file in src/rec/ directly emits x86 instructions',
+        ),
+        expect_case(
+            'new guest file in src/rec emitting a64 instruction fails',
+            {
+                'src/rec/newguest.lisp': '(in-package :rec)\n(defun f () (rec-a64 (a64w add-addsub-imm-64 :rd 0)))\n',
+            },
+            'src/rec/newguest.lisp:2: non-host-layer file in src/rec/ directly emits a64 instructions',
+        ),
+        expect_case(
+            'new non-host file in src/isel with x86 form fails',
+            {
+                'src/isel/guest-foo.lisp': '(in-package :isel)\n(defparameter *op* \'isa.x86::lea.r64.m)\n',
+            },
+            'src/isel/guest-foo.lisp:2: non-host-layer file in src/isel/ directly emits x86 instructions',
+        ),
+        expect_case(
+            'host layers emitting x86 and a64 forms pass',
+            {
+                'src/rec/emitx86.lisp': '(in-package :rec)\n(rec-x86 (rec-form mov.r64.imm64) 0 0 0 0)\n',
+                'src/rec/aotx86.lisp': '(in-package :rec)\n(rec-x86 (rec-form jne.rel32) 0 0 0 0)\n',
+                'src/rec/vec.lisp': '(in-package :rec)\n(rec-x86 (rec-form vmovdqu.xmm.xmm/m128) 0 0 0 0)\n',
+                'src/rec/emita64.lisp': '(in-package :rec)\n(rec-a64 (a64w add-addsub-imm-64 :rd 0))\n',
+                'src/isel/x86.lisp': '(in-package :isel)\n(defparameter *op* \'mov.r64.imm64)\n',
+                'src/isel/host-x86.lisp': '(in-package :isel)\n(defparameter *op* \'cmp.r/m32.imm32)\n',
+                'src/isel/grvx64.lisp': '(in-package :isel)\n(defparameter *op* \'vsubps.ymm.ymm.ymm/m256)\n',
+            },
+            '',
+        ),
+        expect_case(
+            'allowlisted host-emitting file passes',
+            {
+                'src/rec/legacyguest.lisp': '(in-package :rec)\n(rec-x86 (rec-form mov.r64.imm64) 0 0 0 0)\n',
+            },
+            '',
+            allow_host=('src/rec/legacyguest.lisp',),
+        ),
+        expect_case(
+            'stale host-emitting allowlist entry (removed file) fails',
+            {},
+            'stale LEGACY_HOST_EMITTING_FILES entry (file removed; drop from allowlist)',
+            allow_host=('src/rec/gone.lisp',),
+        ),
+        expect_case(
+            'stale host-emitting allowlist entry (cleaned file) fails',
+            {'src/rec/cleaned.lisp': '(in-package :rec)\n(defun f () 42)\n'},
+            'stale LEGACY_HOST_EMITTING_FILES entry (file no longer emits host instructions directly',
+            allow_host=('src/rec/cleaned.lisp',),
+        ),
+        expect_case(
+            'forms in line comments, block comments, and docstrings do not count',
+            {
+                'src/rec/clean.lisp': (
+                    ';; emits mov.r64.imm64 via (rec-x86 (rec-form jne.rel32)) and (a64w add-addsub-imm-64)\n'
+                    '(in-package :rec)\n'
+                    '#| (rec-host-case :x86-64 ((rec-x86 (rec-form cmp.r/m32.imm32)))) |#\n'
+                    '(defun helper (c)\n'
+                    '  "Docstring mentioning mov.r64.imm64, (rec-x86 ...), and (rec-a64 (a64w ldr-64-uimm))."\n'
+                    '  (declare (ignore c))\n'
+                    '  #\\; #\\" 0)\n'
+                ),
+            },
+            '',
         ),
     ]
 

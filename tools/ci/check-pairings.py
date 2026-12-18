@@ -15,8 +15,11 @@ Why this exists:
 Rules enforced across src/isel/ and src/rec/:
   1. No new bespoke <guest><host>*.lisp pairing files outside LEGACY_PAIRING_FILES.
      Any proposed exception requires strong architectural justification.
-  2. Monotonic shrinking: every entry in LEGACY_PAIRING_FILES must still exist
-     and still match the pairing guard; stale entries fail with a removal prompt.
+  2. No new non-host-layer files that emit a host family's instructions directly
+     outside LEGACY_HOST_EMITTING_FILES (content guard for pairs in all but name).
+  3. Monotonic shrinking: every entry in LEGACY_PAIRING_FILES and
+     LEGACY_HOST_EMITTING_FILES must still exist and still trigger its guard;
+     stale entries fail with a removal prompt.
 """
 import argparse
 import re
@@ -100,6 +103,14 @@ LEGACY_PAIRING_FILES = frozenset({
     'src/rec/spux86.lisp',
 })
 
+# Non-host-layer files whose filename is not a <guest><host> pair, but whose code
+# directly emits one host family's instructions. May only shrink.
+LEGACY_HOST_EMITTING_FILES = frozenset({
+    'src/rec/mips.lisp',
+    'src/rec/n64.lisp',
+    'src/rec/ps1.lisp',
+})
+
 # Built-in guest/host/pair tokens so checks also catch pairings in small synthetic test trees.
 KNOWN_GUEST_TOKENS = frozenset({
     'a32', 'a64', 'adreno', 'agc', 'agx', 'air', 'alpha', 'amd', 'amd29k', 'arc',
@@ -146,7 +157,41 @@ GENERIC_SOLVER_STEMS = frozenset({
     'tile', 'vec', 'verify', 'writeplan', 'zeroreg',
 })
 
-REC_HOST_FAMILY_RE = re.compile(r'^(?:emit|gen|space|vec)[a-z0-9]+$')
+REC_HOST_FAMILY_RE = re.compile(r'^(?:aot|emit|gen|space|vec)[a-z0-9]+$')
+# Legacy-named x86 host layers loaded under xspe_rec_family == "x86" (src/rec/files.cmake).
+REC_LEGACY_HOST_LAYERS = frozenset({'vec', 'space'})
+
+# Host-family instruction-form spellings and direct emitter calls (used in code, not comments/strings).
+X86_FORM_RE = re.compile(
+    r'^(?:isa\.(?:x86|i386)::?)?[a-z][a-z0-9_]*\.(?:'
+    r'r/m(?:8|16|32|64)|r(?:8|16|32|64)|m(?:8|16|32|64|128|256|512)?|'
+    r'imm(?:8|16|32|64)|rel(?:8|32)|'
+    r'[xyz]mm(?:/m(?:32|64|128|256|512))?|k[0-7]?|al|ax|eax|rax|cl|dx|st'
+    r')(?:\.(?:r/m(?:8|16|32|64)|r(?:8|16|32|64)|m(?:8|16|32|64|128|256|512)?|'
+    r'imm(?:8|16|32|64)|rel(?:8|32)|'
+    r'[xyz]mm(?:/m(?:32|64|128|256|512))?|k[0-7]?|al|ax|eax|rax|cl|dx|1|st))*$'
+)
+A64_FORM_RE = re.compile(
+    r'^(?:isa\.a64::?)?(?:'
+    r'[a-z][a-z0-9_]*-(?:addsub|log)-(?:imm|shift)-(?:32|64)|'
+    r'(?:ldr|str)-(?:32|64|v-(?:bhsd|q))-(?:reg|uimm)|'
+    r'(?:ldp|stp)-(?:32|64)-(?:off|pre|post)|'
+    r'(?:ubfm|sbfm|bfm|cbz|cbnz|ldaxr|stlxr|lslv|lsrv|asrv)-(?:32|64)|'
+    r'fmov-float-gen-[a-z0-9]+'
+    r')$'
+)
+X86_EMIT_CALLS = frozenset({
+    'rec-x86', 'rec-x86-byte', 'rec-x86-ctx', 'rec-x86-at', 'rec-x86-mem', 'rec-x86-ctx-imm',
+    'rec-form', 'rec-form-exact', 'rec-emit-r', 'rec-emit-m', 'rec-host-case',
+    'x86-emit', 'x86-emit-mem', 'i386-emit', 'i386-emit-mem',
+})
+A64_EMIT_CALLS = frozenset({
+    'rec-a64', 'a64w', 'rec-a64-ctx', 'rec-a64-fctx', 'rec-a64-vctx',
+    'rec-a64-mem', 'rec-a64-vmem', 'rec-a64-space', 'rec-a64-b', 'rec-a64-bcond',
+    'rec-a64-imm64-fixed', 'rec-a64-record-add', 'rec-a64-shift7', 'rec-a64-rev16',
+    'a64-branch-if', 'a64-copy-word', 'a64-add-word', 'a64-wide-word',
+    'a64-access', 'a64-narrow', 'a64-insert', 'a64-skip', 'a64-emit',
+})
 
 PAIR_NAME_RE = re.compile(
     r'set\s*\(\s*XSPE_(?:PAIR_NAME|ISEL_(?:GUEST_)?FAMILY)_[A-Za-z0-9_]+\s+([A-Za-z0-9_]+)\s*\)',
@@ -262,6 +307,125 @@ def detect_pairing(stem, area, guest_tokens, host_tokens):
     return None
 
 
+def tokenize_lisp(text):
+    """Yield (lineno, token, is_call_head) for Lisp code outside comments and string literals."""
+    i, n, line = 0, len(text), 1
+    after_lparen = False
+    while i < n:
+        c = text[i]
+        if c == '\n':
+            line += 1
+            i += 1
+        elif c in ' \t\r\f\v':
+            i += 1
+        elif c == ';':
+            while i < n and text[i] != '\n':
+                i += 1
+        elif c == '"':
+            after_lparen = False
+            i += 1
+            while i < n:
+                ch = text[i]
+                if ch == '\\':
+                    i += 2
+                    continue
+                if ch == '\n':
+                    line += 1
+                if ch == '"':
+                    i += 1
+                    break
+                i += 1
+        elif c == '#' and i + 1 < n and text[i + 1] == '|':
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if text[i] == '\n':
+                    line += 1
+                    i += 1
+                elif text[i] == '#' and i + 1 < n and text[i + 1] == '|':
+                    depth += 1
+                    i += 2
+                elif text[i] == '|' and i + 1 < n and text[i + 1] == '#':
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+        elif c == '#' and i + 1 < n and text[i + 1] == '\\':
+            after_lparen = False
+            i += 2
+            if i < n:
+                if text[i] == '\n':
+                    line += 1
+                i += 1
+                while i < n and text[i].isalnum():
+                    i += 1
+        elif c == '(':
+            after_lparen = True
+            i += 1
+        elif c == '#' and i + 1 < n and text[i + 1] == '(':
+            after_lparen = True
+            i += 2
+        elif c in ")'`,":
+            after_lparen = False
+            i += 1
+        else:
+            start_line = line
+            start = i
+            while i < n and text[i] not in ' \t\r\n\f\v()";\'`,':
+                if text[i] == '\\' and i + 1 < n:
+                    i += 2
+                else:
+                    i += 1
+            tok = text[start:i]
+            if tok:
+                yield start_line, tok, after_lparen
+                after_lparen = False
+
+
+def is_host_layer(stem, area, host_tokens):
+    """Return True when STEM in src/AREA/ is a legitimate host layer allowed to emit host code."""
+    s = stem.lower()
+    if area == 'rec':
+        return bool(REC_HOST_FAMILY_RE.match(s)) or s in REC_LEGACY_HOST_LAYERS
+    if area == 'isel':
+        if s.startswith(('host-', 'grv')):
+            return True
+        host_set = set(host_tokens)
+        if s in host_set:
+            return True
+        for tok in host_set:
+            for suf in SINGLE_ISA_SUFFIXES:
+                if s == tok + suf:
+                    return True
+    return False
+
+
+def detect_host_emit(text):
+    """Scan Lisp TEXT for direct host-family instruction emission -> {family: (count, first_line, first_tok)}."""
+    found = {}
+
+    def note(family, lineno, tok):
+        cur = found.get(family)
+        if cur is None:
+            found[family] = [1, lineno, tok]
+        else:
+            cur[0] += 1
+
+    for lineno, tok, is_head in tokenize_lisp(text):
+        tl = tok.lower()
+        base = tl.split('::')[-1].split(':')[-1]
+        if is_head and base in X86_EMIT_CALLS:
+            note('x86', lineno, tok)
+        elif is_head and base in A64_EMIT_CALLS:
+            note('a64', lineno, tok)
+        elif X86_FORM_RE.match(tl):
+            note('x86', lineno, tok)
+        elif A64_FORM_RE.match(tl):
+            note('a64', lineno, tok)
+
+    return {fam: (v[0], v[1], v[2]) for fam, v in found.items()}
+
+
 def _pairing_message(area, guest, host):
     return (
         f'bespoke M x N guest/host pairing file ({guest} -> {host}) in src/{area}/; '
@@ -273,7 +437,23 @@ def _pairing_message(area, guest, host):
     )
 
 
-def check(root, *, legacy_pairing_files=LEGACY_PAIRING_FILES, check_stale=True):
+def _host_emit_message(area, family, count, first_tok):
+    return (
+        f'non-host-layer file in src/{area}/ directly emits {family} instructions '
+        f'({count} host-emit tokens, first `{first_tok}`); move host-specific emission '
+        'into a host layer (src/rec/emit<family>.lisp, src/isel/<host>.lisp, '
+        'src/isel/host-<family>.lisp) or add it to LEGACY_HOST_EMITTING_FILES only if '
+        'grandfathered'
+    )
+
+
+def check(
+    root,
+    *,
+    legacy_pairing_files=LEGACY_PAIRING_FILES,
+    legacy_host_emitting_files=LEGACY_HOST_EMITTING_FILES,
+    check_stale=True,
+):
     failures = Failures()
     guest_tokens, host_tokens = collect_isa_tokens(root)
 
@@ -284,9 +464,17 @@ def check(root, *, legacy_pairing_files=LEGACY_PAIRING_FILES, check_stale=True):
         for path in in_order(area_dir.rglob('*.lisp')):
             rel = path.relative_to(root).as_posix()
             hit = detect_pairing(path.stem, area, guest_tokens, host_tokens)
-            if hit and rel not in legacy_pairing_files:
-                guest, host = hit
-                failures.add(rel, 0, _pairing_message(area, guest, host))
+            if hit:
+                if rel not in legacy_pairing_files:
+                    guest, host = hit
+                    failures.add(rel, 0, _pairing_message(area, guest, host))
+                continue
+            if rel in legacy_pairing_files or is_host_layer(path.stem, area, host_tokens):
+                continue
+            emits = detect_host_emit(path.read_text(encoding='utf-8', errors='replace'))
+            if emits and rel not in legacy_host_emitting_files:
+                for family, (count, lineno, first_tok) in sorted(emits.items()):
+                    failures.add(rel, lineno, _host_emit_message(area, family, count, first_tok))
 
     if check_stale:
         for rel in sorted(legacy_pairing_files):
@@ -302,6 +490,26 @@ def check(root, *, legacy_pairing_files=LEGACY_PAIRING_FILES, check_stale=True):
                         0,
                         'stale LEGACY_PAIRING_FILES entry (filename no longer triggers pairing guard; '
                         'drop from allowlist)',
+                    )
+        for rel in sorted(legacy_host_emitting_files):
+            path = root / rel
+            if not path.is_file():
+                failures.add(
+                    rel,
+                    0,
+                    'stale LEGACY_HOST_EMITTING_FILES entry (file removed; drop from allowlist)',
+                )
+            else:
+                parts = Path(rel).parts
+                area = parts[1] if len(parts) >= 2 else ''
+                if is_host_layer(path.stem, area, host_tokens) or not detect_host_emit(
+                    path.read_text(encoding='utf-8', errors='replace')
+                ):
+                    failures.add(
+                        rel,
+                        0,
+                        'stale LEGACY_HOST_EMITTING_FILES entry (file no longer emits host instructions '
+                        'directly; drop from allowlist)',
                     )
 
     return failures
