@@ -362,9 +362,10 @@
                  (progn (mem-write 64 pp o :le) 0))))))
 
 (defun xd3-install-device-slots (v)
-  "the device vtable V's slots this part serves (CreateCommandQueue 8, CreateFence 36); the others stay the refusal thunk"
+  "the device vtable V's slots this part serves (CreateCommandQueue 8, CreateCommandList 12, CreateFence 36); the others stay the refusal thunk"
   (declare (type u64 v))
   (mem-write 64 (+ v (* 8 8)) (xd3-thunk "$xd3d12$CreateCommandQueue") :le)
+  (mem-write 64 (+ v (* 8 12)) (xd3-thunk "$xd3d12$CreateCommandList") :le)
   (mem-write 64 (+ v (* 8 36)) (xd3-thunk "$xd3d12$CreateFence") :le)
   nil)
 
@@ -457,6 +458,65 @@
     (cond ((= (xd3-obj-handle this *xd3-vt-queue*) 0) +e-invalidarg+)
           ((= slot 255) +e-invalidarg+)
           (t (isa.dx12:dx12-queue-wait *xd3-dx12* slot value)))))
+
+;;; ---- the command list object and the device's CreateCommandList (device slot 12) ---------------
+
+(defun xd3-list-vt ()
+  "the ID3D12GraphicsCommandList vtable (Close 9, Reset 10) [Blackwall's CmdList proxy], made once -> its address"
+  (when (= *xd3-vt-list* 0)
+    (let ((v (xd3-vt-new)))
+      (declare (type u64 v))
+      (when (/= v 0)
+        (mem-write 64 (+ v 72) (xd3-thunk "$xd3d12$ListClose") :le)
+        (mem-write 64 (+ v 80) (xd3-thunk "$xd3d12$ListReset") :le)
+        (setq *xd3-vt-list* v))))
+  *xd3-vt-list*)
+
+(defun xd3-create-list (this type pinit riid pp)
+  "ID3D12Device::CreateCommandList: the reference's one open list of TYPE, its object written to PP"
+  (declare (type u64 this pinit riid pp) (type u32 type))
+  (cond ((or (= pp 0) (= riid 0)) +e-invalidarg+)
+        ((= (xd3-slot this) +xd3-max+) (mem-write 64 pp 0 :le) +e-invalidarg+)
+        ((not (or (guid-is riid "00000000-0000-0000-C000-000000000046")
+                  (guid-is riid "5b160d0f-ac1b-4185-8ba8-b3ae42a5a455")))
+         (mem-write 64 pp 0 :le)
+         +e-nointerface+)
+        ((/= pinit 0)
+         (mem-write 64 pp 0 :le)
+         (xd3-refuse +xd3-i-clinit+
+                     "d3d12_xs: CreateCommandList refused (E_NOTIMPL): an initial pipeline state needs the pipeline path (not in this slice)"
+                     +e-notimpl+))
+        ((/= *xd3-nl* 0)
+         (mem-write 64 pp 0 :le)
+         (xd3-refuse +xd3-i-clnew+
+                     "d3d12_xs: CreateCommandList refused (E_NOTIMPL): the reference state has one open list, a second would share its flag and counters"
+                     +e-notimpl+))
+        (t (isa.dx12:dx12-cmdlist-open-as *xd3-dx12* type)
+           (let* ((h (isa.dx12:dx12-alloc-handle *xd3-dx12* #xC1))
+                  (o (xd3-obj-new (xd3-list-vt) h)))
+             (declare (type u64 h o))
+             (if (= o 0)
+                 (progn (mem-write 64 pp 0 :le) +e-outofmemory+)
+                 (progn (setq *xd3-nl* (+ *xd3-nl* 1))
+                        (mem-write 64 pp o :le)
+                        0))))))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$CreateCommandList" :ret :u64
+  :args ((this :addr) (node-mask :u32) (type :u32) (palloc :addr) (pinit :addr) (riid :addr) (pp :addr))
+  (xd3-create-list this type pinit riid pp))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$ListClose" :ret :u64 :args ((this :addr))
+  (if (= (xd3-obj-handle this *xd3-vt-list*) 0)
+      +e-invalidarg+
+      (isa.dx12:dx12-cmdlist-close *xd3-dx12*)))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$ListReset" :ret :u64 :args ((this :addr) (palloc :addr) (pinit :addr))
+  (cond ((= (xd3-obj-handle this *xd3-vt-list*) 0) +e-invalidarg+)
+        ((/= pinit 0)
+         (xd3-refuse +xd3-i-lreset+
+                     "d3d12_xs: ID3D12GraphicsCommandList::Reset refused (E_NOTIMPL): an initial pipeline state needs the pipeline path (not in this slice)"
+                     +e-notimpl+))
+        (t (isa.dx12:dx12-cmdlist-reset *xd3-dx12*))))
 
 ;;; ---- the device object: IUnknown, then the refused methods ---------------------------------------
 
