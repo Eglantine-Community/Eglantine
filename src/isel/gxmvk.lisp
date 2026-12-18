@@ -90,12 +90,7 @@
 (declaim (type isel:usse-shade-key *vita-key*))
 (defparameter *vita-key* (isel:make-usse-shade-key))  ; the key of the program translated next (VITA-KEY)
 
-(defun vita-skip (p why)
-  (declare (type present p) (type u32 why))
-  (setq *vita-skips* (+ *vita-skips* 1) *vita-why* why)
-  (when (< why 9) (setf (aref *vita-why-count* why) (+ (aref *vita-why-count* why) 1)))
-  (present-skip p 0)
-  nil)
+(define-present-skip vita-skip *vita-skips* *vita-why* *vita-why-count*)
 
 (defun present-gpu-open (p)
   (declare (type present p) (ignorable p))
@@ -220,11 +215,7 @@
         (host-write-string (if (= form 1) "gxmvk: the depth transform in the viewport (form 1"
                                "gxmvk: the depth transform in the vertex program (form 0"))
         (host-write-string (if (= want 1) "; the build's 1: costs " "; the build's 0: costs "))
-        (host-write-udec (vita-depth-form-cost 0))
-        (host-write-string " and ")
-        (host-write-udec (vita-depth-form-cost 1))
-        (host-write-string ")")
-        (host-newline)))
+        (lib:say 1 (udec (vita-depth-form-cost 0)) " and " (udec (vita-depth-form-cost 1)) ")")))
     form))
 
 (defun vita-key (g stage)
@@ -364,13 +355,12 @@
   (setq *vita-write-backs-refused* (+ *vita-write-backs-refused* 1))
   (unless (logbitp why *vita-write-backs-said*)
     (setq *vita-write-backs-said* (logior *vita-write-backs-said* (ash 1 why)))
-    (case why
-      (0 (lib:say 0 "gxmvk: the colour surface at " (hex address 8) " is not loaded from or written back to guest"
-                  " memory (its format's host bytes are not the guest's)"))
-      (1 (lib:say 0 "gxmvk: the colour surface at " (hex address 8) " is not loaded from or written back to guest"
-                  " memory (it is multisampled, drawn at one sample)"))
-      (t (lib:say 0 "gxmvk: the colour surface at " (hex address 8) " is not loaded from or written back to guest"
-                  " memory (it is larger than the write-back or the upload buffer, 16 MiB)"))))
+    (lib:say-on 0 "gxmvk: the colour surface at " (hex address 8) " is not loaded from or written back to guest memory (")
+    (host-write-string (case why
+                         (0 "its format's host bytes are not the guest's")
+                         (1 "it is multisampled, drawn at one sample")
+                         (t "it is larger than the write-back or the upload buffer, 16 MiB")))
+    (lib:say 0 ")"))
   nil)
 
 (defun vita-surface-refused-p (g code w h address)
@@ -468,10 +458,8 @@
            (textures 0) (last 0))
       (declare (type u32 vs fs textures last))
       (when (or (= vs 0) (= fs 0)) (return-from present-vita-draw (vita-skip p 1)))
-      (let ((vw (gfx-ref gfx viewport 0 width)) (vh (gfx-ref gfx viewport 0 height)))
-        (unless (and (> (abs vw) 0.5) (> (abs vh) 0.5) (< (abs vw) 32768.0) (< (abs vh) 32768.0)
-                     (> (gfx-ref gfx scissor 0 width) 0) (> (gfx-ref gfx scissor 0 height) 0))
-          (return-from present-vita-draw (vita-skip p 6))))
+      (unless (present-valid-viewport-p gfx 32768.0 1)
+        (return-from present-vita-draw (vita-skip p 6)))
       (when (= (vita-data p g vs fs) 0) (return-from present-vita-draw (vita-skip p 2)))
       (setq last (vita-max-index g))
       ;; the textures first: uploads end the rendering

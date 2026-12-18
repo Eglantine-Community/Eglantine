@@ -45,16 +45,14 @@
 ;; the arrays uploaded lately, by slot: what each was (address, vertices, stride, format with frequency and
 ;; modulo), where it went, and when: the RSX's run, its copies and blits so far, the upload space's begin
 (defconstant +present-array-slots+ 64)
-(declaim (type (simple-array (unsigned-byte 32) (64)) *pa-address* *pa-count* *pa-stride* *pa-format* *pa-offset*
-               *pa-run* *pa-writes* *pa-uploads*))
-(defvar *pa-address* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *pa-count* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *pa-stride* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *pa-format* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *pa-offset* (make-array 64 :element-type '(unsigned-byte 32) :initial-element #xFFFFFFFF))
-(defvar *pa-run* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *pa-writes* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *pa-uploads* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
+(defmacro define-pa-arrays ()
+  `(progn
+     (declaim (type (simple-array (unsigned-byte 32) (64)) *pa-address* *pa-count* *pa-stride* *pa-format*
+                    *pa-offset* *pa-run* *pa-writes* *pa-uploads*))
+     ,@(loop for (n init) in '((*pa-address* 0) (*pa-count* 0) (*pa-stride* 0) (*pa-format* 0)
+                               (*pa-offset* #xFFFFFFFF) (*pa-run* 0) (*pa-writes* 0) (*pa-uploads* 0))
+             collect `(defvar ,n (make-array 64 :element-type '(unsigned-byte 32) :initial-element ,init)))))
+(define-pa-arrays)
 
 (defun present-array-writes (rsx)
   "the RSX's own writes to memory so far: its copies and blits"
@@ -116,15 +114,12 @@
     at))
 
 (defun present-upload-immediate (p rsx i count)
-  "attribute I of the RSX's COUNT immediate vertices, four floats each -> the upload offset,
-   #xFFFFFFFF when there is no room"
+  "attribute I of the RSX's COUNT immediate vertices, four floats each -> the upload offset, #xFFFFFFFF when full"
   (declare (type present p) (type rsx rsx) (type u8 i) (type u32 count))
   (let ((at (present-align p)))
-    (when (> (+ at (* count 16)) (pr-upload-size p))
-      (return-from present-upload-immediate #xFFFFFFFF))
+    (when (> (+ at (* count 16)) (pr-upload-size p)) (return-from present-upload-immediate #xFFFFFFFF))
     (dotimes (v count)
-      (dotimes (k 4)
-        (host-vkp-put32 (+ at (* 16 v) (* 4 k)) (aref (rsx-immediate rsx) (+ (* 64 v) (* 4 i) k)))))
+      (dotimes (k 4) (host-vkp-put32 (+ at (* 16 v) (* 4 k)) (aref (rsx-immediate rsx) (+ (* 64 v) (* 4 i) k)))))
     (setf (pr-upload p) (+ at (* count 16)))
     at))
 
@@ -133,12 +128,10 @@
   (declare (type present p) (type rsx rsx) (type u8 i))
   (let ((at (present-align p)) (zero 1))
     (declare (type u1 zero))
+    (dotimes (k 4) (unless (= (aref (rsx-regs rsx) (+ (ash #x1C00 -2) (* 4 i) k)) 0) (setq zero 0)))
     (dotimes (k 4)
-      (unless (= (aref (rsx-regs rsx) (+ (ash #x1C00 -2) (* 4 i) k)) 0) (setq zero 0)))
-    (dotimes (k 4)
-      (host-vkp-put32 (+ at (* 4 k)) (if (and (= i 3) (= zero 1))
-                                         #x3F800000
-                                         (aref (rsx-regs rsx) (+ (ash #x1C00 -2) (* 4 i) k)))))
+      (host-vkp-put32 (+ at (* 4 k))
+                      (if (and (= i 3) (= zero 1)) #x3F800000 (aref (rsx-regs rsx) (+ (ash #x1C00 -2) (* 4 i) k)))))
     (setf (pr-upload p) (+ at 16))
     at))
 

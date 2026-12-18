@@ -113,23 +113,16 @@
 (defconstant +gv-keep+ 32)
 (defconstant +gv-copy-key+ #x100000000)   ; a kept copy's filtered colours' image: this + its address
 (defconstant +gv-shown-key+ #x200000000)  ; its sampled (or shown) colours' image
-(declaim (type (simple-array u32 (32)) *gk-dest* *gk-span* *gk-ctl* *gk-stride* *gk-w* *gk-h* *gk-mode* *gk-cimg*
-               *gk-simg* *gk-age*)
-         (type (simple-array u8 (32)) *gk-used*)
-         (type u32 *gv-kept* *gv-copy-number* *gv-writebacks* *gv-xfb-shown* *gv-reused* *gv-lost*)
-         (type (simple-array u32 (6)) *gv-cpu-copies*)
+(defmacro gv-defarrs (&rest specs)
+  `(progn
+     ,@(loop for (name ty len) in specs
+             collect `(declaim (type (simple-array ,ty (,len)) ,name))
+             collect `(defparameter ,name (make-array ,len :element-type ',ty :initial-element 0)))))
+(gv-defarrs (*gk-dest* u32 32) (*gk-span* u32 32) (*gk-ctl* u32 32) (*gk-stride* u32 32) (*gk-w* u32 32)
+            (*gk-h* u32 32) (*gk-mode* u32 32) (*gk-cimg* u32 32) (*gk-simg* u32 32) (*gk-age* u32 32)
+            (*gk-used* u8 32) (*gv-cpu-copies* u32 6))
+(declaim (type u32 *gv-kept* *gv-copy-number* *gv-writebacks* *gv-xfb-shown* *gv-reused* *gv-lost*)
          (type gfx *gv-copy-gfx* *gv-copy-pass*))
-(defparameter *gk-dest* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-span* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-ctl* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-stride* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-w* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-h* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-mode* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-cimg* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-simg* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-age* (make-array 32 :element-type 'u32 :initial-element 0))
-(defparameter *gk-used* (make-array 32 :element-type 'u8 :initial-element 0))
 (defparameter *gv-kept* 0)                ; copies drawn on the GPU and kept there
 (defparameter *gv-copy-number* 0)
 (defparameter *gv-writebacks* 0)          ; kept copies written back to memory
@@ -138,16 +131,10 @@
 (defparameter *gv-lost* 0)                ; kept copies whose images could not be read back
 ;; copies made on the CPU's side, by reason: 0 the check (the reference owns memory), 1 a depth copy,
 ;; 2 a format not described, 3 past MEM1, 4 the GPU's EFB images, 5 the copy's draw
-(defparameter *gv-cpu-copies* (make-array 6 :element-type 'u32 :initial-element 0))
 (defparameter *gv-copy-gfx* (make-gfx))   ; a copy's pipeline
 (defparameter *gv-copy-pass* (make-gfx))  ; a copy's targets
 
-(defun gv-skip (p why)
-  (declare (type present p) (type u32 why))
-  (setq *gv-skips* (+ *gv-skips* 1) *gv-why* why)
-  (when (< why 9) (setf (aref *gv-why-count* why) (+ (aref *gv-why-count* why) 1)))
-  (present-skip p 0)
-  nil)
+(define-present-skip gv-skip *gv-skips* *gv-why* *gv-why-count*)
 
 (defun present-gpu-open (p)
   (declare (type present p) (ignorable p))
@@ -207,14 +194,20 @@
     (6 (* 2 (ash (+ w 3) -2)))
     (t (ash (+ w 3) -2))))
 
+(defmacro with-gx-texmap ((g map address w h fmt &optional tlut) &body body)
+  (let ((hi (gensym "HI")) (m (gensym "M")) (bp (gensym "BP")) (img0 (gensym "IMG0")))
+    `(let* ((,hi (if (>= ,map 4) #x20 0)) (,m (logand ,map 3)) (,bp (isa.gx:fl-bp ,g))
+            (,img0 (aref ,bp (+ #x88 ,hi ,m))) (,address (ash (ldb (byte 24 0) (aref ,bp (+ #x94 ,hi ,m))) 5))
+            ,@(when tlut `((,tlut (aref ,bp (+ #x98 ,hi ,m)))))
+            (,w (+ (ldb (byte 10 0) ,img0) 1)) (,h (+ (ldb (byte 10 10) ,img0) 1)) (,fmt (ldb (byte 4 20) ,img0)))
+       (declare (type u32 ,img0 ,address ,w ,h ,@(when tlut `(,tlut))) (type (unsigned-byte 4) ,fmt))
+       ,@body)))
+
 (defun gv-kept-texture (p g map)
   "texture map MAP's kept copy, one of its format, size, address and rows -> its sampled image (made
    ready to sample), or 0"
   (declare (type present p) (type isa.gx:flipper g) (type (unsigned-byte 3) map))
-  (let* ((hi (if (>= map 4) #x20 0)) (m (logand map 3)) (bp (isa.gx:fl-bp g))
-         (img0 (aref bp (+ #x88 hi m))) (address (ash (ldb (byte 24 0) (aref bp (+ #x94 hi m))) 5))
-         (w (+ (ldb (byte 10 0) img0) 1)) (h (+ (ldb (byte 10 10) img0) 1)) (fmt (ldb (byte 4 20) img0)))
-    (declare (type u32 img0 address w h) (type (unsigned-byte 4) fmt))
+  (with-gx-texmap (g map address w h fmt)
     (dotimes (i +gv-keep+ 0)
       (when (and (= (aref *gk-used* i) 1) (= (aref *gk-dest* i) address) (not (logbitp 6 (aref *gk-mode* i)))
                  (= (gv-copy-format (aref *gk-mode* i)) fmt) (= (aref *gk-w* i) w) (= (aref *gk-h* i) h)
@@ -258,11 +251,7 @@
 (defun gv-decode (p g image map)
   "texture map MAP decoded into IMAGE (the base level) -> 1, or 0 with no room"
   (declare (type present p) (type isa.gx:flipper g) (type u32 image) (type (unsigned-byte 3) map))
-  (let* ((hi (if (>= map 4) #x20 0)) (m (logand map 3)) (bp (isa.gx:fl-bp g))
-         (img0 (aref bp (+ #x88 hi m))) (base (ash (ldb (byte 24 0) (aref bp (+ #x94 hi m))) 5))
-         (tlut (aref bp (+ #x98 hi m)))
-         (w (+ (ldb (byte 10 0) img0) 1)) (h (+ (ldb (byte 10 10) img0) 1)) (fmt (ldb (byte 4 20) img0)))
-    (declare (type u32 img0 base tlut w h) (type (unsigned-byte 4) fmt))
+  (with-gx-texmap (g map base w h fmt tlut)
     (if (present-with-image-upload (p at image 0 0 w h (* 4 w h))
           (dotimes (y h)
             (dotimes (x w)
@@ -277,22 +266,19 @@
   (let ((kept (gv-kept-texture p g map)))
     (declare (type u32 kept))
     (unless (= kept 0) (return-from gv-texture-image kept)))
-  (let* ((hi (if (>= map 4) #x20 0)) (m (logand map 3)) (bp (isa.gx:fl-bp g))
-         (img0 (aref bp (+ #x88 hi m))) (address (ash (ldb (byte 24 0) (aref bp (+ #x94 hi m))) 5))
-         (tlut (aref bp (+ #x98 hi m)))
-         (w (+ (ldb (byte 10 0) img0) 1)) (h (+ (ldb (byte 10 10) img0) 1)) (fmt (ldb (byte 4 20) img0))
-         (key (logior fmt (ash w 4) (ash h 14) (ash (ldb (byte 12 0) tlut) 24)))
-         (bytes (gv-texture-bytes fmt w h)))
-    (declare (type u32 img0 address tlut w h bytes) (type (unsigned-byte 4) fmt) (type u64 key))
-    (pair-texture-ensure
-      (*gv-cache* p address key (+ (pr-frames p) 1) image slot
-       :vkfmt +gv-rgba8+ :w w :h h
-       :hash-form (gv-hash g address bytes tlut fmt)
-       :on-upload-hit (when (= (gv-decode p g image map) 0)
-                        (setf (aref (pc-tex-hash *gv-cache*) slot) 0))
-       :on-upload-new (when (= (gv-decode p g image map) 0)
-                        (setf (aref (pc-tex-address *gv-cache*) slot) 0 (aref (pc-tex-key *gv-cache*) slot) 0)
-                        (return-from gv-texture-image 0))))))
+  (with-gx-texmap (g map address w h fmt tlut)
+    (let ((key (logior fmt (ash w 4) (ash h 14) (ash (ldb (byte 12 0) tlut) 24)))
+          (bytes (gv-texture-bytes fmt w h)))
+      (declare (type u32 bytes) (type u64 key))
+      (pair-texture-ensure
+        (*gv-cache* p address key (+ (pr-frames p) 1) image slot
+         :vkfmt +gv-rgba8+ :w w :h h
+         :hash-form (gv-hash g address bytes tlut fmt)
+         :on-upload-hit (when (= (gv-decode p g image map) 0)
+                          (setf (aref (pc-tex-hash *gv-cache*) slot) 0))
+         :on-upload-new (when (= (gv-decode p g image map) 0)
+                          (setf (aref (pc-tex-address *gv-cache*) slot) 0 (aref (pc-tex-key *gv-cache*) slot) 0)
+                          (return-from gv-texture-image 0)))))))
 
 (defun gv-wrap-mode (w)
   "GX's wrap (0 clamp, 1 repeat, 2 mirror) as the abstract state's address mode"
@@ -303,15 +289,10 @@
 (defun gv-sampler (p g map)
   "texture map MAP's VkSampler (wraps and filters from SETMODE0, the base level), from the cache or made"
   (declare (type present p) (type isa.gx:flipper g) (type (unsigned-byte 3) map))
-  (let ((mode0 (aref (isa.gx:fl-bp g) (+ #x80 (if (>= map 4) #x20 0) (logand map 3)))) (gfx (isa.gx:fl-gfx g)))
-    (declare (type u32 mode0))
-    (setf (gfx-ref gfx sampler 0 address-u) (gv-wrap-mode (ldb (byte 2 0) mode0))
-          (gfx-ref gfx sampler 0 address-v) (gv-wrap-mode (ldb (byte 2 2) mode0))
-          (gfx-ref gfx sampler 0 address-w) (gfx-code address-mode clamp-to-edge)
-          (gfx-ref gfx sampler 0 mag-filter) (if (logbitp 4 mode0) (gfx-code filter linear) (gfx-code filter nearest))
-          (gfx-ref gfx sampler 0 min-filter) (if (logbitp 4 mode0) (gfx-code filter linear) (gfx-code filter nearest))
-          (gfx-ref gfx sampler 0 mipmap-mode) (gfx-code mipmap-mode none)
-          (gfx-ref gfx sampler 0 max-lod) 0.0)
+  (let* ((mode0 (aref (isa.gx:fl-bp g) (+ #x80 (if (>= map 4) #x20 0) (logand map 3)))) (gfx (isa.gx:fl-gfx g))
+         (flt (if (logbitp 4 mode0) (gfx-code filter linear) (gfx-code filter nearest))))
+    (declare (type u32 mode0) (type u8 flt))
+    (present-set-sampler gfx 0 (gv-wrap-mode (ldb (byte 2 0) mode0)) (gv-wrap-mode (ldb (byte 2 2) mode0)) flt flt)
     (pair-sampler *gv-cache* p gfx 0)))
 
 (defun gv-prepare-textures (p g)
@@ -323,20 +304,12 @@
       (when (= (gfx-ref gfx tev-stage s texture-enable) 1)
         (setq used (logior used (ash 1 (logand (gfx-ref gfx tev-stage s texture) 7))))))
     (dotimes (u 8)
-      (setf (aref (pc-layouts *gv-cache*) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
-      (if (logbitp u used)
-          (let ((image (gv-texture-image p g u)))
-            (declare (type u32 image))
-            (setf (aref (pc-views *gv-cache*) u)
-                  (if (= image 0) (pair-dummy *gv-cache* p #xFFFFFFFF) (pair-view *gv-cache* p image 1 0))
-                  (aref (pc-samplers *gv-cache*) u) (gv-sampler p g u)))
-          (setf (aref (pc-views *gv-cache*) u) (pair-dummy *gv-cache* p #xFFFFFFFF)
-                (aref (pc-samplers *gv-cache*) u) (gv-sampler p g u))))
-    (let ((mask 0))
-      (declare (type u32 mask))
-      (dotimes (u 8)
-        (unless (or (= (aref (pc-views *gv-cache*) u) 0) (= (aref (pc-samplers *gv-cache*) u) 0)) (setq mask (logior mask (ash 1 u)))))
-      mask)))
+      (let ((image (if (logbitp u used) (gv-texture-image p g u) 0)))
+        (declare (type u32 image))
+        (setf (aref (pc-layouts *gv-cache*) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+              (aref (pc-views *gv-cache*) u) (if (= image 0) (pair-dummy *gv-cache* p #xFFFFFFFF) (pair-view *gv-cache* p image 1 0))
+              (aref (pc-samplers *gv-cache*) u) (gv-sampler p g u))))
+    (pair-ready-mask *gv-cache* 8)))
 
 ;;; ---- the draw's data and vertices -----------------------------------------------------------------
 
@@ -409,9 +382,7 @@
     (if (present-with-image-upload (p at image 0 0 isa.gx:+efb-width+ isa.gx:+efb-height+
                                       (* tb isa.gx:+efb-width+ isa.gx:+efb-height+))
           (dotimes (i (* isa.gx:+efb-width+ isa.gx:+efb-height+))
-            (let ((v (pair-depth-from-bits vkf (aref depth i) 24)))
-              (declare (type u32 v))
-              (if (= tb 2) (host-vkp-put16 (+ at (* 2 i)) v) (host-vkp-put32 (+ at (* 4 i)) v)))))
+            (pair-put-depth-texel at i tb vkf (aref depth i) 24)))
         (progn (setq *gv-zloads* (wrap 32 (+ *gv-zloads* 1)) *gv-zcpu-newer* 0) 1)
         0)))
 
@@ -465,8 +436,6 @@
         (setf (gfx-ref pg primitive topology) (gfx-code topology triangle-list)
               (gfx-ref pg depth-target stencil-format) 0 (gfx-ref pg stencil test) 0
               (gfx-ref pg raster depth-negative-one) 0)
-        ;; a logic op of COPY is no logic op (the feature logicOp is not required)
-        (when (= (gfx-ref pg logic-op op) (gfx-code logic-op copy)) (setf (gfx-ref pg logic-op enable) 0))
         (when (= (present-use-pipeline p a (pr-cb p) pg) 0) (setq *gv-count* 0) (return-from gv-draw (gv-skip p 5)))
         (when (= (pair-bind-textures *gv-cache* p textures) 0) (setq *gv-count* 0) (return-from gv-draw (gv-skip p 8)))
         (let ((cb (pr-cb p)))
@@ -542,29 +511,22 @@
   (let ((p *present*))
     (when (= (pr-open p) 0) (return-from present-gx-sync nil))
     (present-gx-flush g)
-    ;; the syncs that follow a draw are counted: a read of an EFB nothing drew on since is not
-    (when (= *gv-dirty* 1) (setq *gv-sync-number* (+ *gv-sync-number* 1)))
-    ;; with the check on, the reference draws beside the GPU and its side stays its own: the GPU's
-    ;; EFB is read only on the syncs it names, compared, then loaded from the reference's
-    (if (/= *gv-check-every* 0)
-        (when (= *gv-dirty* 1)
-          (setq *gv-dirty* 0)
-          (when (= (mod *gv-sync-number* *gv-check-every*) 0)
-            (let ((images (gv-efb-images p)))
-              (declare (type u64 images))
-              (unless (or (= images 0)
-                          (= (gv-read-image p (ldb (byte 32 0) images) isa.gx:+efb-width+ isa.gx:+efb-height+ 4) 0))
-                (setq *gv-syncs* (wrap 32 (+ *gv-syncs* 1)))
-                (gv-check g)))))
-        (when (= *gv-dirty* 1)
+    (when (= *gv-dirty* 1)
+      (setq *gv-sync-number* (+ *gv-sync-number* 1))
+      (let ((checking (/= *gv-check-every* 0)))
+        (when checking (setq *gv-dirty* 0))
+        (when (or (not checking) (= (mod *gv-sync-number* *gv-check-every*) 0))
           (let ((images (gv-efb-images p)))
             (declare (type u64 images))
             (unless (or (= images 0)
                         (= (gv-read-image p (ldb (byte 32 0) images) isa.gx:+efb-width+ isa.gx:+efb-height+ 4) 0))
-              (setq *gv-syncs* (wrap 32 (+ *gv-syncs* 1)) *gv-dirty* 0)
-              (let ((color (isa.gx:fl-color g)))
-                (dotimes (i (* isa.gx:+efb-width+ isa.gx:+efb-height+))
-                  (setf (aref color i) (gv-gpu-pixel i)))))))))
+              (setq *gv-syncs* (wrap 32 (+ *gv-syncs* 1)))
+              (if checking
+                  (gv-check g)
+                  (let ((color (isa.gx:fl-color g)))
+                    (setq *gv-dirty* 0)
+                    (dotimes (i (* isa.gx:+efb-width+ isa.gx:+efb-height+))
+                      (setf (aref color i) (gv-gpu-pixel i)))))))))))
   nil)
 
 (defun present-gx-sync-depth (g)
@@ -584,7 +546,7 @@
           (let ((depth (isa.gx:fl-depth g)) (tb (pair-depth-texel vkf)))
             (declare (type u32 tb))
             (dotimes (i (* isa.gx:+efb-width+ isa.gx:+efb-height+))
-              (setf (aref depth i) (pair-depth-to-bits vkf (host-vkp-get (* tb i) tb) 24))))
+              (setf (aref depth i) (pair-get-depth-texel i tb vkf 24))))
           (setq *gv-zsyncs* (wrap 32 (+ *gv-zsyncs* 1)) *gv-zdirty* 0)))))
   nil)
 
@@ -669,14 +631,8 @@
 (defun gv-nearest-sampler (p)
   "a VkSampler of the nearest texel, clamped: a copy's fetches of the EFB"
   (declare (type present p))
-  (let ((cg *gv-copy-gfx*))
-    (setf (gfx-ref cg sampler 0 address-u) (gfx-code address-mode clamp-to-edge)
-          (gfx-ref cg sampler 0 address-v) (gfx-code address-mode clamp-to-edge)
-          (gfx-ref cg sampler 0 address-w) (gfx-code address-mode clamp-to-edge)
-          (gfx-ref cg sampler 0 mag-filter) (gfx-code filter nearest)
-          (gfx-ref cg sampler 0 min-filter) (gfx-code filter nearest)
-          (gfx-ref cg sampler 0 mipmap-mode) (gfx-code mipmap-mode none)
-          (gfx-ref cg sampler 0 max-lod) 0.0)
+  (let ((cg *gv-copy-gfx*) (cl (gfx-code address-mode clamp-to-edge)) (nr (gfx-code filter nearest)))
+    (present-set-sampler cg 0 cl cl nr nr)
     (pair-sampler *gv-cache* p cg 0)))
 
 (defun gv-copy-vertices (p)
@@ -908,39 +864,24 @@
           (when (logbitp 11 ctl) (gv-efb-clear p g x0 y0 w h))
           1)))))
 
-(defun present-gx-write-back (g pa bytes)
-  "before an access of BYTES at PA in a page a kept copy covers: the copies those bytes overlap written back and
-   forgotten; with the presenter closed (its images gone), the pages no longer counted"
+(defun gv-drop-kept (g pa bytes write-back-p clear-closed-p)
+  "drop kept copies (all when BYTES=0, else overlapping [PA, PA+BYTES)), writing back first when WRITE-BACK-P"
   (declare (type isa.gx:flipper g) (type u32 pa bytes))
   (let ((p *present*))
     (if (= (pr-open p) 0)
-        (let ((pages (isa.gx:fl-host-pages g)))
-          (dotimes (k isa.gx:+host-pages+) (setf (aref pages k) 0)))
+        (when clear-closed-p
+          (let ((pages (isa.gx:fl-host-pages g))) (dotimes (k isa.gx:+host-pages+) (setf (aref pages k) 0))))
         (dotimes (i +gv-keep+)
-          (when (and (= (aref *gk-used* i) 1) (< pa (+ (aref *gk-dest* i) (aref *gk-span* i)))
-                     (< (aref *gk-dest* i) (+ pa bytes)))
-            (gv-write-back-kept p i)
+          (when (and (= (aref *gk-used* i) 1)
+                     (or (= bytes 0)
+                         (and (< pa (+ (aref *gk-dest* i) (aref *gk-span* i))) (< (aref *gk-dest* i) (+ pa bytes)))))
+            (when write-back-p (gv-write-back-kept p i))
             (gv-drop p g i)))))
   nil)
 
-(defun present-gx-write-back-all (g)
-  "every kept copy written back and forgotten (a state about to be saved)"
-  (declare (type isa.gx:flipper g))
-  (let ((p *present*))
-    (unless (= (pr-open p) 0)
-      (dotimes (i +gv-keep+)
-        (when (= (aref *gk-used* i) 1) (gv-write-back-kept p i) (gv-drop p g i)))))
-  nil)
-
-(defun present-gx-forget-all (g)
-  "every kept copy forgotten, unwritten (a state about to load over memory)"
-  (declare (type isa.gx:flipper g))
-  (let ((p *present*))
-    (if (= (pr-open p) 0)
-        (let ((pages (isa.gx:fl-host-pages g))) (dotimes (k isa.gx:+host-pages+) (setf (aref pages k) 0)))
-        (dotimes (i +gv-keep+)
-          (when (= (aref *gk-used* i) 1) (gv-drop p g i)))))
-  nil)
+(defun present-gx-write-back (g pa bytes) (declare (type isa.gx:flipper g) (type u32 pa bytes)) (gv-drop-kept g pa bytes t t))
+(defun present-gx-write-back-all (g) (declare (type isa.gx:flipper g)) (gv-drop-kept g 0 0 t nil))
+(defun present-gx-forget-all (g) (declare (type isa.gx:flipper g)) (gv-drop-kept g 0 0 nil t))
 
 (defun present-gx-xfb-image (top bottom stride w h interlaced)
   "the image of the colours the VI shows of a kept display copy whose lines are the picture's: W x H pixels, the

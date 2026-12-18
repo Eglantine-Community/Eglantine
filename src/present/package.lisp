@@ -13,6 +13,7 @@
     #:present-read-rect #:present-read-depth-stencil-rect #:present-read-image-wait
     #:present-clear-pass-rect #:present-reset-vertex-input #:present-reset-blend-default
     #:present-emit-rewritten-draw #:present-readback-compute-buffers
+    #:define-present-skip #:present-valid-viewport-p #:present-set-sampler
     #:present-reserve-gcn-data #:present-prepare-pipeline-gfx
     #:present-reserve-upload #:present-upload-block #:present-with-image-upload
     #:present-emit-dynamic-state #:present-emit-vertex-buffer
@@ -69,11 +70,12 @@
     #:pair-cache #:make-pair-cache #:pair-cache-open #:pair-cache-close #:pair-module-find #:pair-module-store
     #:pair-module-at #:define-pair-module #:pair-sampler #:pair-sampler-key #:pair-cs-pipeline
     #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
-    #:pair-texture-check #:pair-texture-new #:pair-texture-ensure #:pair-bind-textures #:pair-dispatch-compute
-    #:pair-stage-compute-data #:pair-storage-image-view
+    #:pair-texture-check #:pair-texture-new #:pair-texture-ensure #:pair-ready-mask #:pair-bind-textures
+    #:pair-dispatch-compute #:pair-stage-compute-data #:pair-storage-image-view
     #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits
+    #:pair-put-depth-texel #:pair-get-depth-texel
     #:pr-open #:pr-quit #:pr-device #:pr-layout #:pr-cb #:pr-upload #:pr-upload-buffer #:pr-upload-size
     #:present-upload-buffer-of #:present-upload-local #:present-upload-room
     #:pr-pass-color #:pr-pass-read #:pr-want-read #:pr-pass-depth #:pr-pass-width #:pr-pass-height #:pr-pipeline #:pr-sampled

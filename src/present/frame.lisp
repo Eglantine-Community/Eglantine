@@ -1362,6 +1362,33 @@
     (declare (type u32 at))
     (if (> (+ at (* 16 1024 1024)) (pr-upload-size p)) #xFFFFFFFF at)))
 
+(defmacro define-present-skip (name skips-var why-var &optional count-var (limit 9))
+  "Define a presenter skip counter function NAME incrementing SKIPS-VAR, recording WHY-VAR (and COUNT-VAR[why]),
+   and notifying PRESENT-SKIP."
+  `(defun ,name (p why)
+     (declare (type present p) (type u32 why))
+     (setq ,skips-var (+ ,skips-var 1) ,why-var why)
+     ,@(when count-var `((when (< why ,limit) (setf (aref ,count-var why) (+ (aref ,count-var why) 1)))))
+     (present-skip p 0)
+     nil))
+
+(defun present-valid-viewport-p (g max-dim &optional (check-scissor 0))
+  "non-nil when viewport 0 of G is non-degenerate (within (0.5, MAX-DIM)), plus non-empty scissor 0 when CHECK-SCISSOR=1"
+  (declare (type gfx g) (type single-float max-dim) (type u8 check-scissor))
+  (let ((vw (gfx-ref g viewport 0 width)) (vh (gfx-ref g viewport 0 height)))
+    (and (> (abs vw) 0.5) (> (abs vh) 0.5) (< (abs vw) max-dim) (< (abs vh) max-dim)
+         (or (= check-scissor 0)
+             (and (> (gfx-ref g scissor 0 width) 0) (> (gfx-ref g scissor 0 height) 0))))))
+
+(defun present-set-sampler (g u addr-u addr-v mag min &optional (max-lod 0.0))
+  "populate sampler unit U of G with 2D address modes, filters, clamp-to-edge W, mipmap none, and MAX-LOD"
+  (declare (type gfx g) (type u8 u addr-u addr-v mag min) (type single-float max-lod))
+  (setf (gfx-ref g sampler u address-u) addr-u (gfx-ref g sampler u address-v) addr-v
+        (gfx-ref g sampler u address-w) (gfx-code address-mode clamp-to-edge)
+        (gfx-ref g sampler u mag-filter) mag (gfx-ref g sampler u min-filter) min
+        (gfx-ref g sampler u mipmap-mode) (gfx-code mipmap-mode none) (gfx-ref g sampler u max-lod) max-lod)
+  nil)
+
 (defun present-prepare-pipeline-gfx (p pg g vs fs)
   "copy guest state G into pipeline state PG and populate pass VkFormats, shader modules VS/FS, and Vulkan
    dynamic-rendering defaults (viewport/scissor/sample counts, disabling depth/stencil when absent from pass)"
@@ -1384,6 +1411,8 @@
     (setf (gfx-ref pg depth test) 0 (gfx-ref pg depth write) 0))
   (when (= (gfx-ref pg depth-target stencil-format) 0)
     (setf (gfx-ref pg stencil test) 0))
+  (when (= (gfx-ref pg logic-op op) (gfx-code logic-op copy))
+    (setf (gfx-ref pg logic-op enable) 0))
   nil)
 
 (defun present-read-image-wait (p image w h texel)

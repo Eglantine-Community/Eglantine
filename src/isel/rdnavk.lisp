@@ -424,9 +424,8 @@ as derive.lisp"
                (hex (pm4-reg lvp #xA111) 8) " " (hex (pm4-reg lvp #xA112) 8) " " (hex (pm4-reg lvp #xA113) 8) " "
                (hex (pm4-reg lvp #xA114) 8) " CB_COLOR0_ATTRIB2 " (hex (pm4-reg lvp +cb-color0-attrib2+) 8)
                " CB_BLEND0 " (hex (pm4-reg lvp #xA1E0) 8))
-      (let ((vw (gfx-ref g viewport 0 width)) (vh (gfx-ref g viewport 0 height)))
-        (unless (and (> (abs vw) 0.5) (> (abs vh) 0.5) (< (abs vw) 32768.0) (< (abs vh) 32768.0))
-          (return-from present-ps5-draw (ps5-skip p 6))))
+      (unless (present-valid-viewport-p g 32768.0)
+        (return-from present-ps5-draw (ps5-skip p 6)))
       (when (or (= (ps5-walk lvp *gs-walk* +pgm-lo-es+ +user-data-gs+ (ps5-user-sgprs lvp +rsrc2-gs+) 1) 0)
                 (= (ps5-walk lvp *ps-walk* +pgm-lo-ps+ +user-data-ps+ (ps5-user-sgprs lvp +rsrc2-ps+) 0) 0))
         (return-from present-ps5-draw (ps5-skip p 1)))

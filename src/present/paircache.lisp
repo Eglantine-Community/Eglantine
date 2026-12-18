@@ -358,6 +358,28 @@
           ((= (pair-depth-texel vkf) 2) (if (= bits 16) v (ash v -8)))
           (t (if (= bits 24) v (logior (ash v 8) (ash v -8)))))))
 
+(defun pair-put-depth-texel (at idx tb vkf v bits)
+  "encode integer depth V (BITS wide) for Vulkan format VKF and write texel IDX (TB bytes) into upload AT"
+  (declare (type u32 at idx tb vkf v) (type u8 bits))
+  (let ((d (pair-depth-from-bits vkf v bits)) (o (+ at (* tb idx))))
+    (declare (type u32 d o))
+    (if (= tb 2) (host-vkp-put16 o d) (host-vkp-put32 o d)))
+  nil)
+
+(defun pair-get-depth-texel (idx tb vkf bits)
+  "read depth texel IDX (TB bytes) of Vulkan format VKF from the readback buffer as a BITS-wide integer"
+  (declare (type u32 idx tb vkf) (type u8 bits))
+  (pair-depth-to-bits vkf (host-vkp-get (* tb idx) tb) bits))
+
+(defun pair-ready-mask (c n)
+  "bitmask of texture units 0..N-1 in pair-cache C having both a non-zero view and a non-zero sampler"
+  (declare (type pair-cache c) (type u32 n))
+  (let ((m 0))
+    (declare (type u32 m))
+    (dotimes (u n m)
+      (unless (or (= (aref (pc-views c) u) 0) (= (aref (pc-samplers c) u) 0))
+        (setq m (logior m (ash 1 u)))))))
+
 ;;; ---- a draw's textures ----------------------------------------------------------------------------
 
 (defun pair-bind-textures (c p mask &optional (color-view 0))

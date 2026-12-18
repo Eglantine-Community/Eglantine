@@ -145,9 +145,13 @@
   (let ((s *dx12rdna*))
     (when (= (logand (dr-said s) bit) 0)
       (setf (dr-said s) (logior (dr-said s) bit))
-      (host-write-string text)
-      (host-newline)))
+      (host-write-string text) (host-newline)))
   0)
+
+(defun dx12rdna-refuse-clear (bit text)
+  (declare (type u32 bit))
+  (setq *dx12rdna-clears-refused* (+ *dx12rdna-clears-refused* 1))
+  (dx12rdna-say-once bit text))
 
 (defun dx12rdna-reset ()
   (let ((s *dx12rdna*))
@@ -234,11 +238,9 @@
           (declare (type u32 att fmt tw th w h) (type s32 x y))
           (cond
             ((or (= tw 0) (= th 0))
-             (setq *dx12rdna-clears-refused* (+ *dx12rdna-clears-refused* 1))
-             (dx12rdna-say-once +said-target+ "dx12rdna: a clear of a render target with no guest memory named (dx12rdna-set-target): refused, counted"))
+             (dx12rdna-refuse-clear +said-target+ "dx12rdna: a clear of a render target with no guest memory named (dx12rdna-set-target): refused, counted"))
             ((= (dx12rdna-clear-format-p fmt) 0)
-             (setq *dx12rdna-clears-refused* (+ *dx12rdna-clears-refused* 1))
-             (dx12rdna-say-once +said-format+ "dx12rdna: a clear of a format that is not 4 bytes of UNORM channels (sRGB, float, integer, depth): its conversion is not described yet; refused, counted"))
+             (dx12rdna-refuse-clear +said-format+ "dx12rdna: a clear of a format that is not 4 bytes of UNORM channels (sRGB, float, integer, depth): its conversion is not described yet; refused, counted"))
             (t
              ;; the rectangle cut to the target
              (let ((cw (if (>= x tw) 0 (min w (- tw x)))) (ch (if (>= y th) 0 (min h (- th y)))))

@@ -151,11 +151,7 @@
     (host-vkp-bind-gcn at)
     1))
 
-(defun ps4-skip (p why)
-  (declare (type present p) (type u32 why))
-  (setq *ps4-skips* (+ *ps4-skips* 1) *ps4-why* why)
-  (present-skip p 0)
-  nil)
+(define-present-skip ps4-skip *ps4-skips* *ps4-why*)
 
 (defun present-ps4-draw (lvp)
   "the draw LVP's registers and derived state say, through the presenter"
@@ -170,9 +166,8 @@
       (when (= count 0) (return-from present-ps4-draw nil))
       ;; a degenerate viewport (0 wide or high, or not a number) is invalid in Vulkan, and a driver
       ;; divides by it (a host crash: SIGFPE in the NVIDIA driver at vkCmdDraw): not drawn
-      (let ((vw (gfx-ref g viewport 0 width)) (vh (gfx-ref g viewport 0 height)))
-        (unless (and (> (abs vw) 0.5) (> (abs vh) 0.5) (< (abs vw) 32768.0) (< (abs vh) 32768.0))
-          (return-from present-ps4-draw (ps4-skip p 6))))
+      (unless (present-valid-viewport-p g 32768.0)
+        (return-from present-ps4-draw (ps4-skip p 6)))
       (when (or (= (ps4-walk lvp *vs-walk* isa.pm4::+spi-shader-pgm-lo-vs+ isa.pm4::+spi-shader-user-data-vs-0+) 0)
                 (= (ps4-walk lvp *ps-walk* isa.pm4::+spi-shader-pgm-lo-ps+ isa.pm4::+spi-shader-user-data-ps-0+) 0))
         (return-from present-ps4-draw (ps4-skip p 1)))
