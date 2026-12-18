@@ -5,6 +5,7 @@
 
 #include <shared_mutex>
 
+#include "common/srw_shared_mutex.h"
 #include "video_core/nvn/sink.h"
 
 namespace VideoCommon::Nvn {
@@ -48,7 +49,7 @@ public:
     void NoteTextureHolders(TextureHolderReport&& report) override;
 
 private:
-    mutable std::shared_mutex mutex;
+    mutable Common::SharedMutex mutex;
     Sink* target;
 };
 

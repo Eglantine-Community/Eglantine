@@ -23,6 +23,7 @@
 #include "common/boot_counter.h"
 #include "common/container/unordered_map.h"
 #include "common/logging.h"
+#include "common/srw_shared_mutex.h"
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
@@ -101,6 +102,7 @@ public:
     }
 
     T* Allocate() {
+        T* const object = new T;
         std::lock_guard lock{mutex};
         u32 index;
         if (!free_slots.empty()) {
@@ -112,6 +114,7 @@ public:
         const u32 chunk_index = index / CHUNK_SLOTS;
         if (chunk_index >= MAX_CHUNKS) {
             --next_index;
+            delete object;
             return nullptr;
         }
         Chunk* chunk = chunks[chunk_index].load();
@@ -120,7 +123,6 @@ public:
             chunks[chunk_index].store(chunk, std::memory_order_release);
         }
         Slot& slot = chunk->slots[index % CHUNK_SLOTS];
-        T* object = new T;
         object->serial = MakeSerial(kind, slot.generation.load(), index);
         slot.object.store(object, std::memory_order_release);
         return object;
@@ -158,8 +160,19 @@ public:
     }
 
     void Free(u64 serial) {
-        std::lock_guard lifetime{live_locks[serial % live_locks.size()]};
-        std::lock_guard lock{mutex};
+        std::vector<T*> expired;
+        {
+            std::lock_guard lifetime{live_locks[serial % live_locks.size()]};
+            std::lock_guard lock{mutex};
+            FreeLocked(serial, expired);
+        }
+        for (T* object : expired) {
+            delete object;
+        }
+    }
+
+private:
+    void FreeLocked(u64 serial, std::vector<T*>& expired) {
         const u32 index = static_cast<u32>(serial);
         const u32 chunk_index = index / CHUNK_SLOTS;
         if (SerialKind(serial) != kind || chunk_index >= MAX_CHUNKS) {
@@ -185,15 +198,12 @@ public:
         graveyard.push_back(object);
         if (graveyard.size() > GRAVEYARD_LIMIT) {
             const size_t half = graveyard.size() / 2;
-            for (size_t i = 0; i < half; ++i) {
-                delete graveyard[i];
-            }
+            expired.assign(graveyard.begin(), graveyard.begin() + half);
             graveyard.erase(graveyard.begin(), graveyard.begin() + half);
         }
         free_slots.push_back(index);
     }
 
-private:
     static constexpr u32 CHUNK_SLOTS = 1024;
     static constexpr u32 MAX_CHUNKS = 4096;
 
@@ -488,7 +498,7 @@ struct Recorder::Impl {
     };
     static constexpr u64 BUFFER_SPAN_CHUNK_SHIFT = 20;
     static constexpr u64 BUFFER_SPAN_LARGE_LIMIT = u64{16} << 20;
-    std::shared_mutex buffer_spans_mutex;
+    Common::SharedMutex buffer_spans_mutex;
     std::unordered_map<u64, std::unordered_map<u64, BufferSpan>> buffer_span_chunks;
     std::unordered_map<u64, BufferSpan> buffer_spans_large;
     [[nodiscard]] u32 BufferBytesFrom(u64 address);
