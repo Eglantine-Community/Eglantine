@@ -552,6 +552,8 @@
 ;;; host's). The protection is kept per granule (*vg-protect*), so a change covers whole granules only.
 ;;; Refused and counted (said once per kind): a range outside the XMem range (images, stacks) and a
 ;;; range that is not whole 64 KB granules.
+;;; Decided by the maintainer: a release with a size is TRUE and changes nothing (Blackwall's shape);
+;;; the protection is recorded but not enforced (a write to PAGE_READONLY succeeds), said once.
 
 (defparameter *virt-said* (make-array 3 :element-type 'u8 :initial-element 0))
 (declaim (type (simple-array u8 (3)) *virt-said*))
@@ -581,6 +583,9 @@
                  0
                  (progn (mem-write 32 old (aref *vg-protect* g0) :le)
                         (dotimes (k n) (setf (aref *vg-protect* (+ g0 k)) new))
+                        (when (= (aref *virt-said* 2) 0)
+                          (setf (aref *virt-said* 2) 1)
+                          (say 0 "xmem: VirtualProtect records the protection; no access is checked (not enforced)"))
                         1))))))
 
 (defxhle "kernel32.dll" "VirtualAlloc"

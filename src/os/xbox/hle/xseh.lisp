@@ -428,7 +428,9 @@
 
 ;;; ---- the HLE functions ---------------------------------------------------------------------------
 
-(defxhle "kernel32.dll" "RtlLookupFunctionEntry"
+;; kernel32 exports these and forwards them to ntdll (src/os/win32/dll/kernel32.lisp); the api-set
+;; ms-win-core-rtlsupport maps to ntdll.dll (src/sys/xsx/params.lisp). Both names are bound.
+(defxhle ("kernel32.dll" "ntdll.dll") "RtlLookupFunctionEntry"
   :ret :addr :args ((control-pc :u64) (p-image-base :addr) (p-history :addr))
   (let ((e (xseh-lookup control-pc)))
     (declare (type u64 e))
@@ -436,7 +438,7 @@
       (mem-write 64 p-image-base (xseh-base control-pc) :le))
     e))
 
-(defxhle "kernel32.dll" "RtlVirtualUnwind"
+(defxhle ("kernel32.dll" "ntdll.dll") "RtlVirtualUnwind"
   :ret :addr :args ((handler-type :u32) (image-base :u64) (control-pc :u64) (function-entry :addr)
                     (context-record :addr) (p-handler-data :addr) (p-establisher :addr) (context-pointers :addr))
   (let ((h 0) (st 0))
@@ -455,7 +457,8 @@
       (setq h (if (= (logand handler-type 3) 0) 0 *xseh-handler*)))
     h))
 
-(defxhle "kernel32.dll" "RaiseException"
+;; RaiseException: kernel32 and kernelbase (src/os/win32/dll/kernelbase.lisp declares it there too)
+(defxhle ("kernel32.dll" "kernelbase.dll") "RaiseException"
   :ret :void :args ((dw-exception-code :u32) (dw-exception-flags :u32)
                     (n-number-of-arguments :u32) (lp-arguments :addr))
   (let* ((l (+ *xseh-depth* 1)) (rec (if (> l +xseh-levels-max+) 0 (xseh-block l))))
@@ -467,7 +470,7 @@
                        n-number-of-arguments lp-arguments)
           (xseh-dispatch rec dw-exception-code)))))
 
-(defxhle "kernel32.dll" "RtlUnwindEx"
+(defxhle ("kernel32.dll" "ntdll.dll") "RtlUnwindEx"
   :ret :void :args ((target-frame :addr) (target-ip :addr) (p-record :addr) (return-value :addr)
                     (context-record :addr) (history :addr))
   (if (/= context-record 0)
