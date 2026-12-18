@@ -111,15 +111,28 @@ include("${SRC}/src/files.cmake")
 set(all ${XSPE_LISP} ${XSPE_MAIN})
 list(REMOVE_DUPLICATES all)
 
-# Supply empty grvx64 plan switch when sw+x86 loads grvx64.lisp without build-time SAT plans
-list(FIND all "${SRC}/src/isel/grvx64.lisp" _gx_at)
-if(_gx_at GREATER_EQUAL 0)
-    set(_gx_stub "${XSPE_GEN_DIR}/grvx64pl.lisp")
-    _cm_write_if_changed("${_gx_stub}"
-        "(in-package :isel)\n(define-grvx64-plans :x64 () ())\n")
-    math(EXPR _gx_at "${_gx_at} + 1")
-    list(INSERT all ${_gx_at} "${_gx_stub}")
-endif()
+# Supply empty grv plan-switch stubs when a kit loads a grv backend without build-time SAT plans
+foreach(_grv_spec
+        "grvx64;define-grvx64-plans;:x64"
+        "grvspv;define-grvspv-plans;:spv"
+        "grvrdna;define-grvrdna-plans;:rdna"
+        "grvadreno;define-grvadreno-plans;:adreno"
+        "grvi915;define-grv-host-plans;:i915"
+        "grvdxil;define-grvdxil-plans;:dxil"
+        "grvdxbc;define-grvdxbc-plans;:dxbc"
+        "grvcuda;define-grvcuda-plans;:cuda")
+    list(GET _grv_spec 0 _grv_name)
+    list(GET _grv_spec 1 _grv_macro)
+    list(GET _grv_spec 2 _grv_host)
+    list(FIND all "${SRC}/src/isel/${_grv_name}.lisp" _grv_at)
+    if(_grv_at GREATER_EQUAL 0)
+        set(_grv_stub "${XSPE_GEN_DIR}/${_grv_name}pl.lisp")
+        _cm_write_if_changed("${_grv_stub}"
+            "(in-package :isel)\n(${_grv_macro} ${_grv_host} () ())\n")
+        math(EXPR _grv_at "${_grv_at} + 1")
+        list(INSERT all ${_grv_at} "${_grv_stub}")
+    endif()
+endforeach()
 
 string(JOIN "\n" out ${all})
 _cm_write_if_changed("${OUT}" "${out}\n")
