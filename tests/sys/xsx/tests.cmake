@@ -276,3 +276,14 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_d3d12_resource PROPERTIES TIMEOUT 120)
 endif()
+# The bridge's render target clears and the flip (src/os/xbox/hle/xd3gfx.lisp, mkxsx.c d3dc, d3dc.exe): the swizzle mode
+# (1 kept, 2 refused), a texture and a buffer with their RTVs, a command list, ClearRenderTargetView of the texture (whole,
+# and over a rectangle), a refused handle and a refused format, DrawInstanced refused, Close, and the flip of the clear
+if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
+    add_test(NAME xsx_d3d12_clear
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_d3d12_clear -DNAME=d3dc.exe
+            "-DWANT=imports: 0 from modules, 3 HLE, 0 unknown;d3d12_xs: D3D12XboxSetTextureSwizzleMode refused (-1): the surface layouts hold the modes 1, 5 and 9 only;d3d12_xs: a command list method refused (void, ignored);d3d12_xs: ClearRenderTargetView of a handle that is no render target view;d3d12_xs: ClearRenderTargetView of a format other than DXGI_FORMAT_R8G8B8A8_UNORM refused;d3d12_xs: D3D12XboxPresentX shows the last cleared render target"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_d3d12_clear PROPERTIES TIMEOUT 120)
+endif()

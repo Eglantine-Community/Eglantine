@@ -2679,11 +2679,109 @@ static int d3dr(const char *dir)
     return save(dir, "d3dr.exe");
 }
 
+/* the bridge's render target clears and the flip (src/os/xbox/hle/xd3gfx.lisp), d3dc.exe: SetTextureSwizzleMode (the
+ * mode 1 kept, 2 refused), CreateCommittedResource of a 256 by 256 texture of format 28 and of a buffer, the RTVs of both
+ * (device 20), CreateCommandList (device 12), ClearRenderTargetView (list 48) of the texture, over a rectangle too, of a
+ * handle that is no view, and of the buffer's view (its format refused); DrawInstanced (12, refused), Close (9), and the
+ * flip of the texture's clear. With --no-gpu the clears are counted and nothing is drawn. The values are the model's,
+ * not hardware's *(unverified)*. */
+static int d3dc(const char *dir)
+{
+    struct imp imps[] = { { "d3d12_xs.dll", "D3D12XsCreateDevice", 0, 0 },
+                          { "d3d12_xs.dll", "D3D12XboxPresentX", 0, 0 },
+                          { "d3d12_xs.dll", "D3D12XboxSetTextureSwizzleMode", 0, 0 } };
+    enum { D_CREATE, D_PRESENT, D_SWIZ };
+    const uint32_t G_DEV = 0x3B00, G_LIST = 0x3B20, G_RES = 0x3B40, PDEV = 0x3B60, DEV = 0x3B68, PRES = 0x3B70,
+                   RES = 0x3B78, PLIST = 0x3B80, LIST = 0x3B88, PRES2 = 0x3B90, RES2 = 0x3B98, HPROP = 0x3BA0,
+                   RDESC = 0x3BB0, RDESC2 = 0x3BE0, RGBA = 0x3C20, RECT = 0x3C30, PLANE = 0x3C40;
+    const uint32_t HVA = 0x11000, HVA2 = 0x11100, HBAD = 0x12000;
+    headers();
+    imports(imps, 3);
+    relocs();
+    wguid(G_DEV, 0x189819f1, 0x1db6, 0x4b57, "\xbe\x54\x18\x21\x33\x9b\x85\xf7");   /* ID3D12Device */
+    wguid(G_LIST, 0x5b160d0f, 0xac1b, 0x4185, "\x8b\xa8\xb3\xae\x42\xa5\xa4\x55");   /* ID3D12GraphicsCommandList (*unverified*) */
+    wguid(G_RES, 0x696442be, 0xa72e, 0x4059, "\xbc\x79\x5b\x5c\x98\x04\x0f\xad");    /* ID3D12Resource (*unverified*) */
+    /* the heap properties: Type 1 (DEFAULT) @0 */
+    w32(HPROP, 1);
+    /* a buffer: Dimension 1 @0, Width 65536 @16, Height 1 @24, DepthOrArraySize 1 @28, MipLevels 1 @30, Format 0 @32,
+     * SampleDesc.Count 1 @36, Flags 0 @48 */
+    w32(RDESC, 1); w64(RDESC + 16, 65536); w32(RDESC + 24, 1); w32(RDESC + 28, 0x00010001); w32(RDESC + 32, 0);
+    w32(RDESC + 36, 1); w32(RDESC + 48, 0);
+    /* a 2D texture: Dimension 3, 256 by 256, Format 28 (R8G8B8A8_UNORM) */
+    w32(RDESC2, 3); w64(RDESC2 + 16, 256); w32(RDESC2 + 24, 256); w32(RDESC2 + 28, 0x00010001); w32(RDESC2 + 32, 28);
+    w32(RDESC2 + 36, 1); w32(RDESC2 + 48, 0);
+    /* the colour (1, 0, 0.5, 1), and a rectangle from (0, 0) to (128, 64) */
+    w32(RGBA, 0x3F800000); w32(RGBA + 4, 0); w32(RGBA + 8, 0x3F000000); w32(RGBA + 12, 0x3F800000);
+    w32(RECT, 0); w32(RECT + 4, 0); w32(RECT + 8, 128); w32(RECT + 12, 64);
+    /* the flip's plane: its token at 8 (the layout is not read: *unverified*) */
+    w64(PLANE + 8, 7);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* D3D12XsCreateDevice: the device the methods below are called on */
+    movi(RCX, 0); movi(RDX, 0xC000); lea(R8, G_DEV); lea(R9, PDEV); call_slot(imps[D_CREATE].slot); want32(0, 1);
+    ld(RAX, PDEV); st(DEV, RAX);
+    /* SetTextureSwizzleMode(resource, 1): S_OK; the mode 2 is refused: -1 */
+    movi(RCX, 0x1234); movi(RDX, 1); call_slot(imps[D_SWIZ].slot); want32(0, 2);
+    movi(RCX, 0x1234); movi(RDX, 2); call_slot(imps[D_SWIZ].slot); want32(0xFFFFFFFF, 3);
+    /* CreateCommittedResource(device, &heap, 0, &texture, state 0, NULL, riid, &res): S_OK */
+    sub96();
+    st_imm(0x20, 0); st_imm(0x28, 0); stack_lea(0x30, G_RES); stack_lea(0x38, PRES);
+    ld(RCX, DEV); lea(RDX, HPROP); movi(R8, 0); lea(R9, RDESC2); call_vt(27); want32(0, 4);
+    add96();
+    ld(RAX, PRES); st(RES, RAX);
+    /* the same for the buffer */
+    sub96();
+    st_imm(0x20, 0); st_imm(0x28, 0); stack_lea(0x30, G_RES); stack_lea(0x38, PRES2);
+    ld(RCX, DEV); lea(RDX, HPROP); movi(R8, 0); lea(R9, RDESC); call_vt(27); want32(0, 5);
+    add96();
+    ld(RAX, PRES2); st(RES2, RAX);
+    /* CreateRenderTargetView(device, res, NULL, dest): S_OK, the texture's at HVA and the buffer's at HVA2 */
+    ld(RCX, DEV); ld(RDX, RES); movi(R8, 0); movi(R9, HVA); call_vt(20); want(0, 6);
+    ld(RCX, DEV); ld(RDX, RES2); movi(R8, 0); movi(R9, HVA2); call_vt(20); want(0, 7);
+    /* CreateCommandList(device, 0, DIRECT, NULL, NULL, riid, &list): S_OK */
+    sub48();
+    st_imm(0x20, 0);                                /* pInitialState */
+    stack_lea(0x28, G_LIST);                        /* riid */
+    stack_lea(0x30, PLIST);                         /* ppCommandList */
+    ld(RCX, DEV); movi(RDX, 0); movi(R8, 0); movi(R9, 0); call_vt(12); want32(0, 8);
+    add48();
+    ld(RAX, PLIST); st(LIST, RAX);
+    /* ClearRenderTargetView(list, HVA, &colour, 0, NULL): the whole texture; then (list, HVA, &colour, 1, &rect) */
+    sub48();
+    st_imm(0x20, 0);
+    ld(RCX, LIST); movi(RDX, HVA); lea(R8, RGBA); movi(R9, 0); call_vt(48);
+    add48();
+    sub48();
+    stack_lea(0x20, RECT);
+    ld(RCX, LIST); movi(RDX, HVA); lea(R8, RGBA); movi(R9, 1); call_vt(48);
+    add48();
+    /* a handle that is no view, and the buffer's view (a format that is not 28): refused, void */
+    sub48();
+    st_imm(0x20, 0);
+    ld(RCX, LIST); movi(RDX, HBAD); lea(R8, RGBA); movi(R9, 0); call_vt(48);
+    add48();
+    sub48();
+    st_imm(0x20, 0);
+    ld(RCX, LIST); movi(RDX, HVA2); lea(R8, RGBA); movi(R9, 0); call_vt(48);
+    add48();
+    /* DrawInstanced(list, 3, 1, 0, 0): refused, void */
+    sub48();
+    st_imm(0x20, 0);
+    ld(RCX, LIST); movi(RDX, 3); movi(R8, 1); movi(R9, 0); call_vt(12);
+    add48();
+    /* Close(list): S_OK */
+    ld(RCX, LIST); call_vt(9); want32(0, 9);
+    /* D3D12XboxPresentX(device, &plane): S_OK, and the texture's clear is shown */
+    ld(RCX, DEV); lea(RDX, PLANE); call_slot(imps[D_PRESENT].slot); want32(0, 10);
+    finish();
+    return save(dir, "d3dc.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]) | d3dq(argv[1]) | d3dr(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]) | d3dq(argv[1]) | d3dr(argv[1]) | d3dc(argv[1]);
 }
