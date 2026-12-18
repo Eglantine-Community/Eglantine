@@ -12,6 +12,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static uint64_t ctil_now_monotonic_us_win(void)
+{
+	LARGE_INTEGER freq, cnt;
+	QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&cnt);
+	return (uint64_t)(cnt.QuadPart / freq.QuadPart) * 1000000u +
+	       (uint64_t)(cnt.QuadPart % freq.QuadPart) * 1000000u / (uint64_t)freq.QuadPart;
+}
+#endif
 
 #define A0 car(args)
 #define A1 car(cdr(args))
@@ -455,36 +467,36 @@ DEF(p_zerop)
 {
 	L a = A0;
 	if (IMMP(a))
-		return BOOL(a == ctil_imm_encode(0));
-	return BOOL(num_cmp(a, ctil_imm_encode(0), form) == 0);
+		return CTIL_BOOL(a == ctil_imm_encode(0));
+	return CTIL_BOOL(num_cmp(a, ctil_imm_encode(0), form) == 0);
 }
 DEF(p_plusp)
 {
 	L a = A0;
 	if (IMMP(a))
-		return BOOL(a != ctil_imm_encode(0));
-	return BOOL(num_cmp(a, ctil_imm_encode(0), form) > 0);
+		return CTIL_BOOL(a != ctil_imm_encode(0));
+	return CTIL_BOOL(num_cmp(a, ctil_imm_encode(0), form) > 0);
 }
 DEF(p_minusp)
 {
 	L a = A0;
 	if (IMMP(a))
 		return NIL;
-	return BOOL(num_cmp(a, ctil_imm_encode(0), form) < 0);
+	return CTIL_BOOL(num_cmp(a, ctil_imm_encode(0), form) < 0);
 }
 DEF(p_oddp)
 {
 	L a = A0;
 	if (IMMP(a))
-		return BOOL(a & 1u);
-	return BOOL(iv_lo(int_arg(a, form)) & 1);
+		return CTIL_BOOL(a & 1u);
+	return CTIL_BOOL(iv_lo(int_arg(a, form)) & 1);
 }
 DEF(p_evenp)
 {
 	L a = A0;
 	if (IMMP(a))
-		return BOOL(!(a & 1u));
-	return BOOL(!(iv_lo(int_arg(a, form)) & 1));
+		return CTIL_BOOL(!(a & 1u));
+	return CTIL_BOOL(!(iv_lo(int_arg(a, form)) & 1));
 }
 DEF(p_1p) { return arith2(OP_ADD, A0, ctil_imm_encode(1), form); }
 DEF(p_1m) { return arith2(OP_SUB, A0, ctil_imm_encode(1), form); }
@@ -614,8 +626,8 @@ DEF(p_logbitp)
 	if (n < 0)
 		n = 0;
 	if (IMMP(x))
-		return BOOL(n < 31 && (((x & CTIL_HANDLE_MASK) >> n) & 1u));
-	return BOOL(iv_bit(int_arg(x, form), n));
+		return CTIL_BOOL(n < 31 && (((x & CTIL_HANDLE_MASK) >> n) & 1u));
+	return CTIL_BOOL(iv_bit(int_arg(x, form), n));
 }
 
 DEF(p_logcount)
@@ -771,29 +783,29 @@ DEF(p_eq)
 		return T;
 	if (IMMP(a) || IMMP(b))
 		return NIL;
-	return BOOL((H_KIND(a) == K_INT && H_KIND(b) == K_INT && iv_eq(g_objs.i.v[H_IDX(a)], g_objs.i.v[H_IDX(b)])) ||
+	return CTIL_BOOL((H_KIND(a) == K_INT && H_KIND(b) == K_INT && iv_eq(g_objs.i.v[H_IDX(a)], g_objs.i.v[H_IDX(b)])) ||
 		    (H_KIND(a) == K_CHR && H_KIND(b) == K_CHR && CHR_CODE(a) == CHR_CODE(b)));
 }
-DEF(p_eql) { return BOOL(eql(A0, A1)); }
-DEF(p_equal) { return BOOL(equal(A0, A1)); }
-DEF(p_equalp) { return BOOL(equalp(A0, A1)); }
+DEF(p_eql) { return CTIL_BOOL(eql(A0, A1)); }
+DEF(p_equal) { return CTIL_BOOL(equal(A0, A1)); }
+DEF(p_equalp) { return CTIL_BOOL(equalp(A0, A1)); }
 
 /* ---- type predicates ------------------------------------------------------ */
 
-DEF(p_consp) { return BOOL(CONSP(A0)); }
-DEF(p_listp) { return BOOL(LISTP(A0)); }
-DEF(p_atom) { return BOOL(!CONSP(A0)); }
-DEF(p_null) { return BOOL(A0 == NIL); }
-DEF(p_symbolp) { return BOOL(SYMBOLP(A0)); }
-DEF(p_keywordp) { return BOOL(is_keyword(A0)); }
-DEF(p_stringp) { return BOOL(STRP(A0)); }
-DEF(p_numberp) { return BOOL(numberp(A0)); }
-DEF(p_integerp) { return BOOL(INTP(A0)); }
-DEF(p_floatp) { return BOOL(KIND(A0) == K_FLT); }
-DEF(p_characterp) { return BOOL(KIND(A0) == K_CHR); }
-DEF(p_functionp) { return BOOL(KIND(A0) == K_FN || KIND(A0) == K_PRIM); }
-DEF(p_vectorp) { return BOOL(arrp(A0) || STRP(A0)); }
-DEF(p_hash_table_p) { return BOOL(KIND(A0) == K_HASH); }
+DEF(p_consp) { return CTIL_BOOL(CONSP(A0)); }
+DEF(p_listp) { return CTIL_BOOL(LISTP(A0)); }
+DEF(p_atom) { return CTIL_BOOL(!CONSP(A0)); }
+DEF(p_null) { return CTIL_BOOL(A0 == NIL); }
+DEF(p_symbolp) { return CTIL_BOOL(SYMBOLP(A0)); }
+DEF(p_keywordp) { return CTIL_BOOL(is_keyword(A0)); }
+DEF(p_stringp) { return CTIL_BOOL(STRP(A0)); }
+DEF(p_numberp) { return CTIL_BOOL(numberp(A0)); }
+DEF(p_integerp) { return CTIL_BOOL(INTP(A0)); }
+DEF(p_floatp) { return CTIL_BOOL(KIND(A0) == K_FLT); }
+DEF(p_characterp) { return CTIL_BOOL(KIND(A0) == K_CHR); }
+DEF(p_functionp) { return CTIL_BOOL(KIND(A0) == K_FN || KIND(A0) == K_PRIM); }
+DEF(p_vectorp) { return CTIL_BOOL(arrp(A0) || STRP(A0)); }
+DEF(p_hash_table_p) { return CTIL_BOOL(KIND(A0) == K_HASH); }
 
 /* ---- lists ------------------------------------------------------------------ */
 
@@ -1082,7 +1094,7 @@ static L native_endp(L fn, L args, L form)
 	(void)form;
 	if (!LISTP(x) || CDR(args) != NIL)
 		return apply_lisp(fn, args);
-	return BOOL(x == NIL);
+	return CTIL_BOOL(x == NIL);
 }
 
 static L native_member(L fn, L args, L form)
@@ -1341,7 +1353,7 @@ DEF(p_native_eval)
  * computation both ways and compare (tests/isel/egnative.lisp) */
 DEF(p_natives)
 {
-	L was = BOOL(natives_on);
+	L was = CTIL_BOOL(natives_on);
 	natives_on = A0 != NIL;
 	return was;
 }
@@ -1375,13 +1387,13 @@ DEF(p_set_fdefinition)
 
 DEF(p_special_operator_p)
 {
-	return BOOL(SYMBOLP(A0) && (SYM_FLAGS(A0) & SF_SPECOP));
+	return CTIL_BOOL(SYMBOLP(A0) && (SYM_FLAGS(A0) & SF_SPECOP));
 }
 
 DEF(p_fboundp)
 {
 	L s = fn_name_sym(A0);
-	return BOOL(SYM_FLAGS(s) & SF_FBOUND);
+	return CTIL_BOOL(SYM_FLAGS(s) & SF_FBOUND);
 }
 
 DEF(p_macro_function)
@@ -1394,7 +1406,7 @@ DEF(p_macroexpand_1)
 {
 	int e;
 	L r = macroexpand_1(A0, CONSP(cdr(args)) ? A1 : NIL, &e);
-	return call_values(list2(r, BOOL(e)));
+	return call_values(list2(r, CTIL_BOOL(e)));
 }
 
 DEF(p_macroexpand)
@@ -1405,7 +1417,7 @@ DEF(p_macroexpand)
 		x = macroexpand_1(x, CONSP(cdr(args)) ? A1 : NIL, &e);
 		any |= e;
 	} while (e);
-	return call_values(list2(x, BOOL(any)));
+	return call_values(list2(x, CTIL_BOOL(any)));
 }
 
 DEF(p_eval) { return eval_null_env(A0); }
@@ -1438,7 +1450,7 @@ DEF(p_set)
 	return A1;
 }
 
-DEF(p_boundp) { return BOOL(SYMBOLP(A0) && (SYM_FLAGS(A0) & SF_BOUND)); }
+DEF(p_boundp) { return CTIL_BOOL(SYMBOLP(A0) && (SYM_FLAGS(A0) & SF_BOUND)); }
 
 DEF(p_makunbound)
 {
@@ -1487,7 +1499,7 @@ DEF(p_find_package)
 }
 
 DEF(p_package_name) { return mk_str(pkg_designator(A0, form)->name, strlen(pkg_designator(A0, form)->name)); }
-DEF(p_packagep) { return BOOL(KIND(A0) == K_PKG); }
+DEF(p_packagep) { return CTIL_BOOL(KIND(A0) == K_PKG); }
 DEF(p_list_all_packages) { (void)args; return pkg_all(); }
 
 DEF(p_symbol_package)
@@ -1646,13 +1658,13 @@ DEF(p_constantp)
 {
 	L x = A0;
 	if (SYMBOLP(x))
-		return BOOL(SYM_FLAGS(x) & SF_CONST);
+		return CTIL_BOOL(SYM_FLAGS(x) & SF_CONST);
 	if (CONSP(x))
-		return BOOL(CAR(x) == S_QUOTE);
+		return CTIL_BOOL(CAR(x) == S_QUOTE);
 	return T;
 }
 
-DEF(p_special_var_p) { return BOOL(SYMBOLP(A0) && (SYM_FLAGS(A0) & SF_SPECIAL)); }
+DEF(p_special_var_p) { return CTIL_BOOL(SYMBOLP(A0) && (SYM_FLAGS(A0) & SF_SPECIAL)); }
 
 /* ---- characters and strings -------------------------------------------- */
 
@@ -1667,8 +1679,8 @@ DEF(p_code_char) { return mk_chr(small_int(A0, form)); }
 
 DEF(p_char_upcase) { return mk_chr(toupper(CHR_CODE(A0))); }
 DEF(p_char_downcase) { return mk_chr(tolower(CHR_CODE(A0))); }
-DEF(p_char_eq) { return BOOL(KIND(A0) == K_CHR && KIND(A1) == K_CHR && CHR_CODE(A0) == CHR_CODE(A1)); }
-DEF(p_char_lt) { return BOOL(CHR_CODE(A0) < CHR_CODE(A1)); }
+DEF(p_char_eq) { return CTIL_BOOL(KIND(A0) == K_CHR && KIND(A1) == K_CHR && CHR_CODE(A0) == CHR_CODE(A1)); }
+DEF(p_char_lt) { return CTIL_BOOL(CHR_CODE(A0) < CHR_CODE(A1)); }
 DEF(p_digit_char_p)
 {
 	int radix = CDR(args) != NIL ? small_int(A1, form) : 10;
@@ -1676,10 +1688,10 @@ DEF(p_digit_char_p)
 	d = isdigit(c) ? c - '0' : isalpha(c) ? c - 'A' + 10 : 99;
 	return d < radix ? mk_int64(d) : NIL;
 }
-DEF(p_alpha_char_p) { return BOOL(isalpha(CHR_CODE(A0))); }
-DEF(p_alphanumericp) { return BOOL(isalnum(CHR_CODE(A0))); }
-DEF(p_upper_case_p) { return BOOL(isupper(CHR_CODE(A0))); }
-DEF(p_lower_case_p) { return BOOL(islower(CHR_CODE(A0))); }
+DEF(p_alpha_char_p) { return CTIL_BOOL(isalpha(CHR_CODE(A0))); }
+DEF(p_alphanumericp) { return CTIL_BOOL(isalnum(CHR_CODE(A0))); }
+DEF(p_upper_case_p) { return CTIL_BOOL(isupper(CHR_CODE(A0))); }
+DEF(p_lower_case_p) { return CTIL_BOOL(islower(CHR_CODE(A0))); }
 
 DEF(p_char)
 {
@@ -1731,10 +1743,10 @@ DEF(p_string_downcase) { return str_case(args, form, 0); }
 L btil_string_eq(L a, L b, L form)
 {
 	if (STRP(a) && STRP(b))
-		return BOOL(STR_N(a) == STR_N(b) && !memcmp(STR_P(a), STR_P(b), STR_N(a)));
+		return CTIL_BOOL(STR_N(a) == STR_N(b) && !memcmp(STR_P(a), STR_P(b), STR_N(a)));
 	{
 		const char *sa = str_arg(a, form), *sb = str_arg(b, form);
-		return BOOL(!strcmp(sa, sb));
+		return CTIL_BOOL(!strcmp(sa, sb));
 	}
 }
 
@@ -1746,13 +1758,13 @@ DEF(p_string_equal)
 	for (; *a && *b; a++, b++)
 		if (toupper((unsigned char)*a) != toupper((unsigned char)*b))
 			return NIL;
-	return BOOL(!*a && !*b);
+	return CTIL_BOOL(!*a && !*b);
 }
 
 DEF(p_string_lt)
 {
 	const char *a = str_arg(A0, form), *b = str_arg(A1, form);
-	return BOOL(strcmp(a, b) < 0);
+	return CTIL_BOOL(strcmp(a, b) < 0);
 }
 
 DEF(p_make_string)
@@ -2033,7 +2045,7 @@ DEF(p_array_element_type)
 	return T;
 }
 
-DEF(p_packedp) { return BOOL(KIND(A0) == K_PVEC); }
+DEF(p_packedp) { return CTIL_BOOL(KIND(A0) == K_PVEC); }
 
 DEF(p_list_to_vector)
 {
@@ -2352,7 +2364,7 @@ L btil_gethash(L key, L h, L def, L form)
 	v = hash_get(h, key, &found);
 	if (!found)
 		v = def;
-	return call_values(list2(v, BOOL(found)));
+	return call_values(list2(v, CTIL_BOOL(found)));
 }
 
 L btil_puthash(L key, L h, L val, L form)
@@ -2367,7 +2379,7 @@ DEF(p_gethash) { return btil_gethash(A0, A1, CDR(CDR(args)) != NIL ? A2 : NIL, f
 
 DEF(p_puthash) { return btil_puthash(A0, A1, A2, form); }
 
-DEF(p_remhash) { return BOOL(hash_rem(A1, A0)); }
+DEF(p_remhash) { return CTIL_BOOL(hash_rem(A1, A0)); }
 
 DEF(p_clrhash)
 {
@@ -2658,9 +2670,13 @@ DEF(p_finish_output)
  * 1000000), for timing build-time work; transpile time only */
 DEF(p_get_internal_real_time)
 {
+#ifdef _WIN32
+	return mk_int(iv_from_u64(ctil_now_monotonic_us_win()));
+#else
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return mk_int(iv_from_u64((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u));
+#endif
 }
 
 /* ---- ctil --time (lisp.h): the steps' times, kept in one array and sorted once at the end ---- */
@@ -2668,9 +2684,13 @@ int ctil_time_on;
 
 uint64_t ctil_now_us(void)
 {
+#ifdef _WIN32
+	return ctil_now_monotonic_us_win();
+#else
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+#endif
 }
 
 #define CTIL_TIME_MAX 4096
@@ -2797,7 +2817,7 @@ DEF(p_read_line)
 		int nl = n && buf[n - 1] == '\n';
 		if (nl)
 			buf[--n] = 0;
-		return call_values(list2(mk_str(buf, n), BOOL(!nl)));
+		return call_values(list2(mk_str(buf, n), CTIL_BOOL(!nl)));
 	}
 }
 
@@ -2862,7 +2882,7 @@ DEF(p_file_position)
 			r = fseek(f, 0, SEEK_END);
 		else
 			r = fseek(f, (long)iv_to_i64(int_arg(pos, form)), SEEK_SET);
-		return BOOL(r == 0);
+		return CTIL_BOOL(r == 0);
 	}
 	return mk_int64((int64_t)ftell(f));
 }

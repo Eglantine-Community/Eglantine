@@ -863,7 +863,7 @@ static L bind_ll(L ll, L args, L env, L fenv, int macro, L whole, L form)
 			}
 			BIND_PATTERN(var, supplied ? CAR(args) : eval(init, env, fenv));
 			if (svar != ABSENT)
-				BIND(svar, BOOL(supplied));
+				BIND(svar, CTIL_BOOL(supplied));
 			if (supplied)
 				args = CDR(args);
 			break;
@@ -894,7 +894,7 @@ static L bind_ll(L ll, L args, L env, L fenv, int macro, L whole, L form)
 			}
 			BIND_PATTERN(var, found ? v : eval(init, env, fenv));
 			if (svar != ABSENT)
-				BIND(svar, BOOL(found));
+				BIND(svar, CTIL_BOOL(found));
 			break;
 		}
 		case AUX: {

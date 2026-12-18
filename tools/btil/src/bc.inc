@@ -2369,7 +2369,7 @@ static void vm_enter_slow(L fn, uint32_t pid, uint32_t arg_base, uint32_t argc, 
 				else
 					vm_stk[arg_base + pd->slot] = val;
 				if (pd->svar != ABSENT) {
-					L sv = BOOL(supplied);
+					L sv = CTIL_BOOL(supplied);
 					if (pd->svar_special)
 						bind_special(pd->svar, sv);
 					else if (pd->svar_boxed)
@@ -2419,7 +2419,7 @@ static void vm_enter_slow(L fn, uint32_t pid, uint32_t arg_base, uint32_t argc, 
 					else
 						vm_stk[arg_base + pd->slot] = val;
 					if (pd->svar != ABSENT) {
-						L sv = BOOL(found);
+						L sv = CTIL_BOOL(found);
 						if (pd->svar_special)
 							bind_special(pd->svar, sv);
 						else if (pd->svar_boxed)
@@ -3097,27 +3097,27 @@ static L vm_run(uint32_t stop_csp, uint32_t sub_start_pc)
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_NULL)
-			vm_stk[vsp - 1] = BOOL(vm_stk[vsp - 1] == NIL);
+			vm_stk[vsp - 1] = CTIL_BOOL(vm_stk[vsp - 1] == NIL);
 			VM_CLR_MV();
 			VM_DISPATCH();
 		VM_CASE(OP_CONSP)
-			vm_stk[vsp - 1] = BOOL(CONSP(vm_stk[vsp - 1]));
+			vm_stk[vsp - 1] = CTIL_BOOL(CONSP(vm_stk[vsp - 1]));
 			VM_CLR_MV();
 			VM_DISPATCH();
 		VM_CASE(OP_SYMBOLP)
-			vm_stk[vsp - 1] = BOOL(SYMBOLP(vm_stk[vsp - 1]));
+			vm_stk[vsp - 1] = CTIL_BOOL(SYMBOLP(vm_stk[vsp - 1]));
 			VM_CLR_MV();
 			VM_DISPATCH();
 		VM_CASE(OP_INTEGERP)
-			vm_stk[vsp - 1] = BOOL(INTP(vm_stk[vsp - 1]));
+			vm_stk[vsp - 1] = CTIL_BOOL(INTP(vm_stk[vsp - 1]));
 			VM_CLR_MV();
 			VM_DISPATCH();
 		VM_CASE(OP_ATOM)
-			vm_stk[vsp - 1] = BOOL(!CONSP(vm_stk[vsp - 1]));
+			vm_stk[vsp - 1] = CTIL_BOOL(!CONSP(vm_stk[vsp - 1]));
 			VM_CLR_MV();
 			VM_DISPATCH();
 		VM_CASE(OP_LISTP)
-			vm_stk[vsp - 1] = BOOL(LISTP(vm_stk[vsp - 1]));
+			vm_stk[vsp - 1] = CTIL_BOOL(LISTP(vm_stk[vsp - 1]));
 			VM_CLR_MV();
 			VM_DISPATCH();
 		VM_CASE(OP_1P) {
@@ -3146,10 +3146,10 @@ static L vm_run(uint32_t stop_csp, uint32_t sub_start_pc)
 			L x = vm_stk[vsp - 1];
 			VM_CLR_MV();
 			if (IMMP(x))
-				vm_stk[vsp - 1] = BOOL(x == CTIL_IMM_BIT);
+				vm_stk[vsp - 1] = CTIL_BOOL(x == CTIL_IMM_BIT);
 			else {
 				vm_vsp = vsp;
-				vm_stk[vsp - 1] = BOOL(btil_num_cmp(x, CTIL_IMM_BIT, VM_CUR_FORM()) == 0);
+				vm_stk[vsp - 1] = CTIL_BOOL(btil_num_cmp(x, CTIL_IMM_BIT, VM_CUR_FORM()) == 0);
 			}
 			VM_DISPATCH();
 		}
@@ -3170,7 +3170,7 @@ static L vm_run(uint32_t stop_csp, uint32_t sub_start_pc)
 			else if (IMMP(a) || IMMP(b))
 				vm_stk[vsp - 1] = NIL;
 			else
-				vm_stk[vsp - 1] = BOOL(
+				vm_stk[vsp - 1] = CTIL_BOOL(
 				    (H_KIND(a) == K_INT && H_KIND(b) == K_INT &&
 				     iv_eq(g_objs.i.v[H_IDX(a)], g_objs.i.v[H_IDX(b)])) ||
 				    (H_KIND(a) == K_CHR && H_KIND(b) == K_CHR && CHR_CODE(a) == CHR_CODE(b)));
@@ -3184,13 +3184,13 @@ static L vm_run(uint32_t stop_csp, uint32_t sub_start_pc)
 			else if (IMMP(a) || IMMP(b))
 				vm_stk[vsp - 1] = NIL;
 			else
-				vm_stk[vsp - 1] = BOOL(eql(a, b));
+				vm_stk[vsp - 1] = CTIL_BOOL(eql(a, b));
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_EQUAL) {
 			L b = vm_stk[--vsp], a = vm_stk[vsp - 1];
 			VM_CLR_MV();
-			vm_stk[vsp - 1] = (a == b) ? T : BOOL(equal(a, b));
+			vm_stk[vsp - 1] = (a == b) ? T : CTIL_BOOL(equal(a, b));
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_ADD2) {
@@ -3247,43 +3247,43 @@ static L vm_run(uint32_t stop_csp, uint32_t sub_start_pc)
 		VM_CASE(OP_NUMEQ2) {
 			L b = vm_stk[--vsp], a = vm_stk[vsp - 1];
 			VM_CLR_MV();
-			vm_stk[vsp - 1] = (IMMP(a) && IMMP(b)) ? BOOL(a == b)
-							       : BOOL(btil_num_cmp(a, b, VM_CUR_FORM()) == 0);
+			vm_stk[vsp - 1] = (IMMP(a) && IMMP(b)) ? CTIL_BOOL(a == b)
+							       : CTIL_BOOL(btil_num_cmp(a, b, VM_CUR_FORM()) == 0);
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_LT2) {
 			L b = vm_stk[--vsp], a = vm_stk[vsp - 1];
 			VM_CLR_MV();
-			vm_stk[vsp - 1] = (IMMP(a) && IMMP(b)) ? BOOL(a < b)
-							       : BOOL(btil_num_cmp(a, b, VM_CUR_FORM()) == -1);
+			vm_stk[vsp - 1] = (IMMP(a) && IMMP(b)) ? CTIL_BOOL(a < b)
+							       : CTIL_BOOL(btil_num_cmp(a, b, VM_CUR_FORM()) == -1);
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_LE2) {
 			L b = vm_stk[--vsp], a = vm_stk[vsp - 1];
 			VM_CLR_MV();
 			if (IMMP(a) && IMMP(b))
-				vm_stk[vsp - 1] = BOOL(a <= b);
+				vm_stk[vsp - 1] = CTIL_BOOL(a <= b);
 			else {
 				int r = btil_num_cmp(a, b, VM_CUR_FORM());
-				vm_stk[vsp - 1] = BOOL(r == -1 || r == 0);
+				vm_stk[vsp - 1] = CTIL_BOOL(r == -1 || r == 0);
 			}
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_GT2) {
 			L b = vm_stk[--vsp], a = vm_stk[vsp - 1];
 			VM_CLR_MV();
-			vm_stk[vsp - 1] = (IMMP(a) && IMMP(b)) ? BOOL(a > b)
-							       : BOOL(btil_num_cmp(a, b, VM_CUR_FORM()) == 1);
+			vm_stk[vsp - 1] = (IMMP(a) && IMMP(b)) ? CTIL_BOOL(a > b)
+							       : CTIL_BOOL(btil_num_cmp(a, b, VM_CUR_FORM()) == 1);
 			VM_DISPATCH();
 		}
 		VM_CASE(OP_GE2) {
 			L b = vm_stk[--vsp], a = vm_stk[vsp - 1];
 			VM_CLR_MV();
 			if (IMMP(a) && IMMP(b))
-				vm_stk[vsp - 1] = BOOL(a >= b);
+				vm_stk[vsp - 1] = CTIL_BOOL(a >= b);
 			else {
 				int r = btil_num_cmp(a, b, VM_CUR_FORM());
-				vm_stk[vsp - 1] = BOOL(r == 1 || r == 0);
+				vm_stk[vsp - 1] = CTIL_BOOL(r == 1 || r == 0);
 			}
 			VM_DISPATCH();
 		}

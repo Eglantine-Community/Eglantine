@@ -42,7 +42,11 @@ include(cmake/buildmodel.cmake)
 # A build is made for the system that builds it (README, docs/design.md): every C target, and
 # the C the tests and scripts compile from generated code, use the host CPU's full ISA (or the
 # level XSPE_CPU_MODEL names).
-set(XSPE_NATIVE_CFLAGS -march=native -mtune=native CACHE STRING "C flags for the building system's CPU")
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(XSPE_NATIVE_CFLAGS /O2 CACHE STRING "C flags for the building system's CPU")
+else()
+    set(XSPE_NATIVE_CFLAGS -march=native -mtune=native CACHE STRING "C flags for the building system's CPU")
+endif()
 include(CheckCCompilerFlag)
 list(JOIN XSPE_NATIVE_CFLAGS " " xspe_native)
 check_c_compiler_flag("${xspe_native}" XSPE_NATIVE_CFLAGS_OK)
@@ -52,7 +56,25 @@ endif()
 add_compile_options(${XSPE_NATIVE_CFLAGS})
 # IEEE float operations stay one rounding each: never contracted into fused multiply-adds, which
 # the native ISA has (docs/float.md); the tests' own compiles of generated C say it too
-add_compile_options(-ffp-contract=off)
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    add_compile_options(/clang:-ffp-contract=off)
+else()
+    add_compile_options(-ffp-contract=off)
+endif()
+if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        execute_process(COMMAND "${CMAKE_C_COMPILER}" /clang:-print-resource-dir
+                        OUTPUT_VARIABLE xspe_clang_resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    else()
+        execute_process(COMMAND "${CMAKE_C_COMPILER}" -print-resource-dir
+                        OUTPUT_VARIABLE xspe_clang_resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    endif()
+    file(GLOB xspe_clang_builtins "${xspe_clang_resource_dir}/lib/windows/clang_rt.builtins-*.lib")
+    if(xspe_clang_builtins)
+        list(GET xspe_clang_builtins 0 xspe_clang_builtins)
+        add_link_options("${xspe_clang_builtins}")
+    endif()
+endif()
 
 # the C prefix of the code ctil emits (ctil --prefix; tests/prefix.cmake)
 set(XSPE_PREFIX kit CACHE STRING "the C prefix of the generated code and the resolutes")

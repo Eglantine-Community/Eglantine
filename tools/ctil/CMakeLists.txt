@@ -53,6 +53,9 @@ function(ctil_program name dir engines)
         # overflows during deep recursive tree-cover searches (e.g. SPU FREST).
         if(MSVC)
             target_link_options(${name} PRIVATE /STACK:8388608)
+        elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+            # Clang on Windows links with lld-link/MSVC toolchain, which takes /STACK.
+            target_link_options(${name} PRIVATE -Xlinker /STACK:8388608)
         else()
             target_link_options(${name} PRIVATE -Wl,--stack,8388608)
         endif()

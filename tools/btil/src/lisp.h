@@ -682,7 +682,7 @@ extern int mv_set;
 extern L mv_list;
 L qq_expand_eval(L x, L env, L fenv, int depth);
 int truthy(L x);
-#define BOOL(c) ((c) ? T : NIL)
+#define CTIL_BOOL(c) ((c) ? T : NIL)
 
 /* emission hooks (lower.c) */
 void lower_init(void);
