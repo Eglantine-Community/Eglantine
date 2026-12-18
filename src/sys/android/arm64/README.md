@@ -34,6 +34,8 @@ Modes: `hle` (the default; `-DXSPE_MODE`).
 | Option | Default | |
 |---|---|---|
 | `--frame-hash N` | 0: never | print a hash of the display surface every N frames |
+| `--vfs-root DIR` | none | host directory backing the guest filesystem |
+| `--apk FILE` | none | mount an APK/ZIP archive for guest VFS assets and DT_NEEDED libraries |
 
 ## What is not described yet
 
