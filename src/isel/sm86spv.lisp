@@ -12,8 +12,8 @@
 ;;;; instruction set and constant-bank/I/O bindings.
 ;;;;
 ;;;; Refused cleanly at translation time (spvxl reasons):
-;;;;   * Unmapped memory loads (LDG/LDG.NOU, +SPVXL-WHY-MEMORY+)
-;;;;   * Global stores (STG/STG.NOU), bindless constant buffers (cbuf-cx=1), unsupported modifiers (+SPVXL-WHY-PLAN+)
+;;;;   * Unmapped memory loads and stores (LDG/LDG.NOU, STG/STG.NOU, +SPVXL-WHY-MEMORY+)
+;;;;   * Bindless constant buffers (cbuf-cx=1), unsupported modifiers (+SPVXL-WHY-PLAN+)
 ;;;;   * Unresolved bindless or uniform-register texture handles (+SPVXL-WHY-TEXTURE+)
 ;;;;   * Deferred groups (not in *SM86SPV-NAMES*, +SPVXL-WHY-UNLISTED+): FSWZADD,
 ;;;;     warp collectives, matrix/tensor (MOVM/LDSM/HMMA),

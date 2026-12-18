@@ -19,15 +19,25 @@ ulop3-rr ((isa.nvsass::pred-s-all . 15)): 2 writes, each the same in each lane
     target uniform, value uniform
   (:slot upr 8)
     target uniform, value uniform
-ulop3-rr: no effects (:fail)
+ulop3-rr: 2 writes, each the same in each lane
+  (:rf ugpr (wrap 6 isa.nvsass::rd))
+    target uniform, value uniform
+  (:slot upr 8)
+    target uniform, value uniform
 uisetp-rr: 1 writes, each the same in each lane
   (:slot upr 8)
     target uniform, value uniform
 umov-ir: 1 writes, each the same in each lane
   (:rf ugpr (wrap 6 isa.nvsass::rd))
     target uniform, value uniform
-uldc: no effects (:fail)
-s2ur: no effects (:fail)
+uldc: 2 writes, each the same in each lane
+  (:rf ugpr isa.nvsass::urd)
+    target uniform, value uniform
+  (:rf ugpr (wrap 6 (+ isa.nvsass::urd 1)))
+    target uniform, value uniform
+s2ur: 1 writes, each the same in each lane
+  (:rf ugpr isa.nvsass::urd)
+    target uniform, value uniform
 r2ur: 1 writes, not the same in each lane
   (:rf ugpr isa.nvsass::urd)
     target uniform, value a lane's
