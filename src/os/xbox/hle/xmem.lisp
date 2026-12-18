@@ -483,7 +483,9 @@
           do (setq e (+ e 1)))
     e))
 
-(defxhle ("xgameruntime.dll" "xmem.dll") "XMemVirtualQuery"
+(defun virtual-query (lp-address lp-buffer)
+  "the region of LP-ADDRESS into the 48-byte MEMORY_BASIC_INFORMATION at LP-BUFFER -> 1, 0 for a null buffer"
+  (declare (type u64 lp-address lp-buffer))
   (if (= lp-buffer 0)
       0
       (progn
@@ -511,6 +513,9 @@
                          (mem-write 64 (+ lp-buffer 48) (if (= s +vg-reserved+) 0 3) :le)))))
         1)))
 
+(defxhle ("xgameruntime.dll" "xmem.dll") "XMemVirtualQuery"
+  (virtual-query lp-address lp-buffer))
+
 ;;; ---- the statistics, the transfer ----------------------------------------------------------
 
 (defxhle ("xgameruntime.dll" "xmem.dll") "XMemGetWorkingSetStatistics"
@@ -537,3 +542,64 @@
 
 (defxhle ("xgameruntime.dll" "xmem.dll") "XMemIsToolsMemAvailable"
   0)
+
+;;; ---- kernel32's VirtualAlloc, VirtualProtect, VirtualFree, VirtualQuery ---------------------
+;;; The same granules as XMem's calls. Facts from [BLACKWALL-MEM]: the console's type bits (10000000h
+;;; graphics, 00400000h 64 KB, 20000000h 2 MB) are stripped before the host call, and a release
+;;; with a size is a placeholder split that leaves the pages reserved (hle_api.cpp HleVirtualAlloc,
+;;; HleVirtualFree; console_alloc.cpp). Blackwall does not override VirtualQuery: the answer here is
+;;; XMemVirtualQuery's, because the granules are the title's memory (the host would answer for the
+;;; host's). The protection is kept per granule (*vg-protect*), so a change covers whole granules only.
+;;; Refused and counted (said once per kind): a range outside the XMem range (images, stacks) and a
+;;; range that is not whole 64 KB granules.
+
+(defparameter *virt-said* (make-array 3 :element-type 'u8 :initial-element 0))
+(declaim (type (simple-array u8 (3)) *virt-said*))
+
+(defun virt-refuse (kind)
+  "a VirtualProtect not done (said once per KIND) -> 0 (FALSE)"
+  (declare (type u32 kind))
+  (when (= (aref *virt-said* kind) 0)
+    (setf (aref *virt-said* kind) 1)
+    (cond ((= kind 0) (say 0 "xmem: VirtualProtect of a range outside the XMem range (images, stacks): not done: FALSE"))
+          (t (say 0 "xmem: VirtualProtect of a part of a 64 KB granule: not done: FALSE"))))
+  0)
+
+(defun virtual-protect (addr size new old)
+  "VirtualProtect over whole committed granules: the old protection to OLD (a null pointer: FALSE) -> 1, else 0"
+  (declare (type u64 addr size old) (type u32 new))
+  (cond ((or (= old 0) (= size 0)) 0)
+        ((or (not (virt-p addr)) (not (virt-p (- (+ addr size) 1)))) (virt-refuse 0))
+        ((or (/= (logand addr #xFFFF) 0) (/= (logand size #xFFFF) 0)) (virt-refuse 1))
+        (t (let* ((g0 (vg-of addr)) (n (ash size -16)) (ok 1))
+             (declare (type u32 g0) (type u64 n) (type u8 ok))
+             (dotimes (k n)
+               (let ((g (+ g0 k)))
+                 (when (or (>= g +virt-granules+) (< (aref *vg-state* g) +vg-committed+))
+                   (setq ok 0))))
+             (if (= ok 0)
+                 0
+                 (progn (mem-write 32 old (aref *vg-protect* g0) :le)
+                        (dotimes (k n) (setf (aref *vg-protect* (+ g0 k)) new))
+                        1))))))
+
+(defxhle "kernel32.dll" "VirtualAlloc"
+  :ret :addr :args ((lp-address :addr) (dw-size :usize) (fl-allocation-type :u32) (fl-protect :u32))
+  (virtual-alloc lp-address dw-size fl-allocation-type 0 (wrap 32 fl-protect)))
+
+(defxhle "kernel32.dll" "VirtualProtect"
+  :ret :i32 :args ((lp-address :addr) (dw-size :usize) (fl-new-protect :u32) (lpfl-old-protect :addr))
+  (virtual-protect lp-address dw-size (wrap 32 fl-new-protect) lpfl-old-protect))
+
+(defxhle "kernel32.dll" "VirtualFree"
+  :ret :i32 :args ((lp-address :addr) (dw-size :usize) (dw-free-type :u32))
+  ;; a release with a size is a placeholder split (BLACKWALL-MEM): TRUE, the pages stay reserved
+  (cond ((and (/= dw-size 0) (/= (logand dw-free-type +mem-release+) 0)) 1)
+        ((virtual-free lp-address dw-size dw-free-type) 1)
+        (t 0)))
+
+(defxhle "kernel32.dll" "VirtualQuery"
+  :ret :usize :args ((lp-address :addr) (lp-buffer :addr) (dw-length :usize))
+  (if (< dw-length 48)
+      0
+      (if (= (virtual-query lp-address lp-buffer) 1) 48 0)))

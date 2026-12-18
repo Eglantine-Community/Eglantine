@@ -4749,6 +4749,33 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   may write fewer bytes than its room (this decoder requires the exact tile size).
   *(unverified: the bit order of the writer's packets was not run; the stored block's header is not byte aligned in
   the code, while the README says it is)*
+- **[BLACKWALL-MEM]** Blackwall (blackwall-core), the same project as [BLACKWALL2], commit `04b83c3` (2026-12-17),
+  GPL-3.0-or-later (`LICENSE`). Read for FACTS only, no code copied or translated: `src/runtime/hle_api.cpp` (the
+  override table of kernel32's VirtualAlloc, VirtualProtect and VirtualFree; no VirtualQuery override; HleVirtualAlloc
+  and HleVirtualFree's release with a size as a placeholder split; HleCxxThrowException's record: code E06D7363, flags
+  81h, the words 19930520h, the thrown object, the ThrowInfo and the image base of the throw site; HleRtlPcToFileHeader),
+  `src/runtime/console_alloc.cpp` and `include/blackwall/runtime/console_alloc.h` (the console type bits 10000000h,
+  00400000h and 20000000h stripped before the host call), `src/loader/pe_mapper.cpp` (the exception directory is a
+  whole number of 12-byte RUNTIME_FUNCTION records, registered with its image base), `src/loader/guest_modules.cpp`
+  (EnsureModuleUnwindRegistered; GuestVirtualFree's shape), and `src/runtime/thread_dump.cpp` (RtlLookupFunctionEntry,
+  RtlVirtualUnwind, a leaf frame with no entry through [RSP]). Blackwall delegates the unwind to the host: its decode of
+  UNWIND_INFO is [MSX64UNW]'s, not Blackwall's. Used by src/os/xbox/hle/xmem.lisp (kernel32 virtual calls) and xseh.lisp.
+- **[MSX64UNW]** Microsoft. *x64 exception handling*, Microsoft Learn
+  (https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64, read 2026-12-18; a web page: no revision is
+  pinned). The RUNTIME_FUNCTION and UNWIND_INFO structures, the UNWIND_CODE operations and their slot counts, the flags
+  UNW_FLAG_EHANDLER 1, UNW_FLAG_UHANDLER 2, UNW_FLAG_CHAININFO 4, the unwind procedure's cases (leaf, prolog, epilog,
+  body), the language handler's prototype and DISPATCHER_CONTEXT (src/os/xbox/hle/xseh.lisp). The epilog simulation is
+  not in our code: an epilog is refused (xseh.lisp).
+- **[MSXCTX]** Microsoft. *CONTEXT (x86 64-bit)*, Microsoft Learn
+  (https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-context, read 2026-12-18; a web page). The field
+  order and widths of the x64 CONTEXT (P1Home to P6Home, ContextFlags, MxCsr, the segments, EFlags, Dr0 to Dr7, the
+  integer registers, Rip, the XMM and vector areas). The page gives no offsets: the offsets used in xseh.lisp
+  (Rax at 78h, Rip at F8h, the size 4D0h) are the sums of those widths *(derived by hand)*.
+- **[MSXREC]** Microsoft. *EXCEPTION_RECORD (winnt.h)*, Microsoft Learn
+  (https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-exception_record, read 2026-12-18; a web page).
+  The fields (ExceptionCode, ExceptionFlags, ExceptionRecord, ExceptionAddress, NumberParameters, ExceptionInformation[15])
+  and the EXCEPTION_RECORD64 form with the 8-byte ExceptionRecord and ExceptionAddress. The flag values are not on the
+  page: EXCEPTION_NONCONTINUABLE 1 and EXCEPTION_UNWINDING 2 *(unverified: from memory)*.
 - **[MSTIMEAPI]** Microsoft. *timeGetTime function (timeapi.h)*, Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime, read 2026-12-10; a
   web page: no revision is pinned). Its requirements name Winmm.dll: the host DLL src/sys/xsx/pe.lisp

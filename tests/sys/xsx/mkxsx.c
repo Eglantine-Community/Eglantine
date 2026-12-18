@@ -2334,11 +2334,62 @@ static int dsgd(const char *dir)
     return save(dir, "dsgd.exe");
 }
 
+/* xkvirt.exe: kernel32's VirtualAlloc, VirtualQuery, VirtualProtect and VirtualFree over the XMem granules:
+ * a reservation with its first granule committed (a 64 KiB aligned address, the region's size, state
+ * and protection); VirtualProtect of a part of a granule is FALSE; of the whole granule, TRUE with the old
+ * protection; the protection the query shows afterwards; a release with a size is TRUE and leaves the
+ * granule committed (the placeholder split); a release of the reservation is TRUE and its granule free. */
+static int kvirt(const char *dir)
+{
+    struct imp imps[] = {
+        { "kernel32.dll", "VirtualAlloc", 0, 0 },
+        { "kernel32.dll", "VirtualQuery", 0, 0 },
+        { "kernel32.dll", "VirtualProtect", 0, 0 },
+        { "kernel32.dll", "VirtualFree", 0, 0 },
+    };
+    enum { VALLOC, VQUERY, VPROTECT, VFREE };
+    /* .data: P the reservation's address, MBI a MEMORY_BASIC_INFORMATION (48 bytes), OLD a protection */
+    const uint32_t P = 0x3100, MBI = 0x3200, OLD = 0x3300;
+    headers();
+    imports(imps, 4);
+    relocs();
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* P = VirtualAlloc(NULL, 30000h, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) */
+    call4(imps[VALLOC].slot, 0, 0x30000, 0x3000, 4);
+    put("\x48\x85\xC0", 3); unless(JNZ, 1);
+    st(P, RAX);
+    put("\xA9\xFF\xFF\x00\x00", 5); unless(JZ, 2);                     /* test eax, FFFFh */
+    /* VirtualQuery(P, MBI, 48): 48 bytes; the region 30000h, committed, PAGE_READWRITE */
+    ld(RCX, P); lea(RDX, MBI); movi(R8, 48); call_slot(imps[VQUERY].slot); want(48, 3);
+    lea(RAX, MBI); ldx32(0x20); want(0x1000, 4);
+    lea(RAX, MBI); ldx(0x18); want(0x30000, 5);
+    lea(RAX, MBI); ldx32(0x24); want(4, 6);
+    /* VirtualProtect(P + 1000h, 1000h, PAGE_READONLY): a part of a granule is not done: FALSE */
+    ld(RAX, P); addi(RAX, 0x1000); put("\x48\x89\xC1", 3);             /* mov rcx, rax */
+    movi(RDX, 0x1000); movi(R8, 2); lea(R9, OLD); call_slot(imps[VPROTECT].slot); want(0, 7);
+    /* VirtualProtect(P, 10000h, PAGE_READONLY, &OLD): TRUE, OLD is PAGE_READWRITE */
+    ld(RCX, P); movi(RDX, 0x10000); movi(R8, 2); lea(R9, OLD); call_slot(imps[VPROTECT].slot); want(1, 8);
+    lea(RAX, OLD); ldx32(0); want(4, 9);
+    ld(RCX, P); lea(RDX, MBI); movi(R8, 48); call_slot(imps[VQUERY].slot);
+    lea(RAX, MBI); ldx32(0x24); want(2, 10);
+    /* VirtualFree(P, 10000h, MEM_RELEASE): the placeholder split is TRUE; the granule stays committed */
+    ld(RCX, P); movi(RDX, 0x10000); movi(R8, 0x8000); call_slot(imps[VFREE].slot); want(1, 11);
+    ld(RCX, P); lea(RDX, MBI); movi(R8, 48); call_slot(imps[VQUERY].slot);
+    lea(RAX, MBI); ldx32(0x20); want(0x1000, 12);
+    /* VirtualFree(P, 0, MEM_RELEASE): TRUE; the reservation's granules are free */
+    ld(RCX, P); movi(RDX, 0); movi(R8, 0x8000); call_slot(imps[VFREE].slot); want(1, 13);
+    ld(RCX, P); lea(RDX, MBI); movi(R8, 48); call_slot(imps[VQUERY].slot);
+    lea(RAX, MBI); ldx32(0x20); want(0x10000, 14);
+    finish();
+    return save(dir, "xkvirt.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]);
 }

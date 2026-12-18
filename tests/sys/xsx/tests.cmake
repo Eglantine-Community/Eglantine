@@ -233,4 +233,14 @@ if(XSPE_MACHINE STREQUAL "xsx")
             "-DWANT=imports: 0 from modules, 4 HLE, 0 unknown"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_dstorage_gdeflate PROPERTIES TIMEOUT 120)
+# kernel32's virtual calls over the XMem granules (mkxsx.c kvirt, xkvirt.exe): VirtualAlloc's reservation and
+# commit, VirtualQuery's region, VirtualProtect of whole granules (a part of one is FALSE), the placeholder
+# release (TRUE, the granule stays committed) and the release of the reservation
+if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
+    add_test(NAME xsx_kvirt
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_kvirt -DNAME=xkvirt.exe
+            "-DWANT=imports: 0 from modules, 4 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_kvirt PROPERTIES TIMEOUT 120)
 endif()
