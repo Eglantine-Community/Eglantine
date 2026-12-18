@@ -1,4 +1,4 @@
-;;;; grvtheta.lisp - regression test of shared grvpass theta lowering on RDNA2 (nested alias chaining, carried continue predicate, swap cycle + invariant output).
+;;;; grvtheta.lisp - regression test of shared grvpass theta lowering on RDNA2 (nested alias chaining, carried continue predicate, swap cycle + invariant output, more than 64 carried values).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :present)
@@ -50,5 +50,41 @@
     (format t "rdna grvtheta over ~D lanes: ~D wrong~%" n bad)
     (if (= bad 0) 1 0)))
 
+(defun rdt-run-theta-wide (n)
+  "GRVK-BUILD-THETA-WIDE (+GRVK-WIDE+ carried values) compiled and run over N lanes: 1 when every lane is right"
+  (setq isel::*grv-group-log2* 5)
+  (grvk-build-theta-wide)
+  (let* ((in #x1000) (out #x4000) (bad 0)
+         (ndw (isel::grvrdna-compile)))
+    (when (= ndw 0)
+      (format t "rdna grvtheta wide: refused, why ~D~%" isel::*grvrdna-why*)
+      (return-from rdt-run-theta-wide 0))
+    (isa.rdna:rdna-exec-reset-mem)
+    (isa.rdna:rdna-exec-set-nprog ndw)
+    (dotimes (i ndw) (isa.rdna:rdna-exec-prog-put i (aref isel::*rd-code* i)))
+    (isa.rdna:rdna-exec-map-va +rdt-buf-va+ #x10000)
+    (let ((blk (list n in out 1 1000 0 0 0)))
+      (loop for v in blk for k from 0
+            do (isa.rdna:rdna-exec-mem-write32 (+ +rdt-buf-va+ +grvk-block+ (* k 4)) v)))
+    (isa.rdna:rdna-exec-map-va +rdt-kernarg-va+ 256)
+    (dotimes (b 4) (isa.rdna:rdna-exec-mem-write64 (+ +rdt-kernarg-va+ (* b 8)) +rdt-buf-va+))
+    (loop for p in (list +grvk-block+ n in out 1 1000 0 0) for i from 0
+          do (isa.rdna:rdna-exec-mem-write32 (+ +rdt-kernarg-va+ 64 (* i 4)) p))
+    (let ((wave (isa.rdna:make-rdna)) (ng (ceiling n 32)))
+      (dotimes (gx ng)
+        (let ((st (isa.rdna:rdna-exec-dispatch-w32 wave gx 32 +rdt-kernarg-va+ 500000)))
+          (unless (= st isa.rdna:+rdna-exec-ended+)
+            (format t "rdna grvtheta wide: wg ~D stopped status ~D bad-op ~D~%" gx st isa.rdna:*rdna-exec-bad-op*)
+            (incf bad)))))
+    (dotimes (w n)
+      (let ((got (isa.rdna:rdna-exec-mem-read32 (+ +rdt-buf-va+ out (* w 4))))
+            (want (grvk-want-theta-wide w)))
+        (unless (= got want)
+          (when (< bad 8) (format t "rdna grvtheta wide: lane ~D ~8,'0X, want ~8,'0X~%" w got want))
+          (incf bad))))
+    (format t "rdna grvtheta wide (~D carried values) over ~D lanes: ~D wrong~%" +grvk-wide+ n bad)
+    (if (= bad 0) 1 0)))
+
 (rdt-run-theta 37)
 (rdt-run-theta 130)
+(rdt-run-theta-wide 40)

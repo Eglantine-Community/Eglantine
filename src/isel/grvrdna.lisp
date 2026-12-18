@@ -198,7 +198,7 @@
          (type (simple-array (unsigned-byte 8) (128)) *rd-sslot*)
          (type (simple-array (unsigned-byte 32) (1024)) *rd-vact* *rd-sact*)
          (type (simple-array (unsigned-byte 32) (32768)) *rd-code*)
-         (type (simple-array (unsigned-byte 32) (64)) *rd-tmps*)
+         (type (simple-array (unsigned-byte 32) (256)) *rd-tmps*)
          (type (simple-array (unsigned-byte 32) (17)) *rd-ps-out-node*)
          (type u32 *rd-mode* *rd-p* *rd-pc* *rd-nvact* *rd-nsact* *rd-why*
                *rd-depth* *rd-maxv* *rd-maxs* *rd-vm-pending* *rd-vs-pending* *rd-need-hi-binds*
@@ -217,7 +217,7 @@
 (defvar *rd-vact*     (make-array 1024  :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rd-sact*     (make-array 1024  :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rd-code*     (make-array 32768 :element-type '(unsigned-byte 32) :initial-element 0))
-(defvar *rd-tmps*     (make-array 64    :element-type '(unsigned-byte 32) :initial-element 0))
+(defvar *rd-tmps*     (make-array 256   :element-type '(unsigned-byte 32) :initial-element 0))
 (defvar *rd-ps-out-node* (make-array 17 :element-type '(unsigned-byte 32) :initial-element #xFFFFFFFF))
 (defparameter *rd-mode* 0 "0: liveness walk; 1: emit walk")
 (defparameter *rd-p* 0)
@@ -1479,14 +1479,14 @@
       ;; When the continue predicate aliases a carried output that the back-edge overwrites,
       ;; save it into +RD-S-TMP2+ (untouched by carried writes) before updating carried outputs
       (let ((p (grv-result r n)) (pred-clob (grv-p-theta-pred-clobbered-p th)) (tmps *rd-tmps*))
-        (declare (type u32 p pred-clob) (type (simple-array (unsigned-byte 32) (64)) tmps))
+        (declare (type u32 p pred-clob) (type (simple-array (unsigned-byte 32) (256)) tmps))
         (rd-use p)
         (when (and (= *rd-mode* 1) (= pred-clob 1))
           (rd-note-s +rd-s-tmp2+)
           (rd-mov-s-bool +rd-s-tmp2+ (rd-bool-src p)))
         ;; Parallel copy of loop-carried next values (break cycles when nx aliases another carried output)
-        (dotimes (k 64) (setf (aref tmps k) +grv-none+))
-        (dotimes (k (min n 64))
+        (dotimes (k 256) (setf (aref tmps k) +grv-none+))
+        (dotimes (k (min n 255))
           (when (= (grv-p-theta-carry-p th k) 1)
             (let ((nx (grv-result r k)))
               (declare (type u32 nx))
@@ -1511,7 +1511,7 @@
                        (if (= vt +grv-none+) (rd-refuse 2)
                            (progn (rd-mov-v-src vt (rd-vop-src nx +rd-v-tmp0+ 0)) (setf (aref tmps k) vt)))))))))))
         (when (= *rd-mode* 1)
-          (dotimes (k (min n 64))
+          (dotimes (k (min n 255))
             (let ((mk (grv-p-theta-move-kind th k)))
               (declare (type u32 mk))
               (when (/= mk 0)
@@ -1525,7 +1525,7 @@
                           ((= ty +grv-u64+)  (rd-mov-v64 dr tr) (setf (aref *rd-vslot* tr) 0 (aref *rd-vslot* (+ tr 1)) 0))
                           (t                 (rd-mov-v-src dr (+ 256 tr)) (setf (aref *rd-vslot* tr) 0))))
                       (rd-mov-to-node-reg o nx)))))))
-        (when (> n 64) (rd-refuse 5))
+        (when (> n 255) (rd-refuse 5))
         ;; Continuation predicate: EXEC = EXEC & pred; branch back if any lane still active
         (when (= *rd-mode* 1)
           (rd-wait-vmcnt)

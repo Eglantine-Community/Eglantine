@@ -212,6 +212,46 @@
           (when (>= k 3) (return)))
         (logxor (wrap 32 (+ a b)) inv))))
 
+(defconstant +grvk-wide+ 72 "the values GRVK-BUILD-THETA-WIDE's loop carries besides its counter: more than 64")
+
+(defun grvk-build-theta-wide ()
+  "a theta that carries +GRVK-WIDE+ values and a counter through 3 turns (value i <- value i + w + i + k), then
+   stores their sum: a back end must carry more than 64 values around a loop"
+  (sxg-begin)
+  (let* ((w (sxg-gid 0)) (zero (sxg-const 0)) (one (sxg-const 1)) (three (sxg-const 3))
+         (m (sxg-when-begin (sx (< w (param 0)))))
+         (n +grvk-wide+)
+         (r (isel::grv-theta-open (+ n 1)))
+         (k (isel::grv-arg r n isel::+grv-u32+))
+         (k1 (grvk-g "add" k one)))
+    (declare (type u32 w zero one three m n r k k1))
+    ;; a binary node built between two stages leaves the staged operands alone (as GRVK-BUILD-THETA's)
+    (dotimes (i n)
+      (isel::grv-stage i (grvk-g "add" (isel::grv-arg r i isel::+grv-u32+)
+                                 (grvk-g "add" w (grvk-g "add" (sxg-const i) k)))))
+    (isel::grv-stage n k1)
+    (isel::grv-stage (+ n 1) (grvk-g "ult" k1 three))
+    (isel::grv-region-close r (+ n 2))
+    (dotimes (i n) (isel::grv-stage i (sxg-const i)))
+    (isel::grv-stage n zero)
+    (let* ((th (isel::grv-theta r (+ n 1))) (sum zero))
+      (declare (type u32 th sum))
+      (dotimes (i n) (setq sum (grvk-g "add" sum (isel::grv-out th i isel::+grv-u32+))))
+      (sxg-store 0 (sx (+ (param 2) (ash w 2))) sum))
+    (sxg-when-end m))
+  (sxg-end))
+
+(defun grvk-want-theta-wide (w)
+  "expected word of GRVK-BUILD-THETA-WIDE for lane W"
+  (declare (type u32 w))
+  (let ((sum 0))
+    (declare (type u32 sum))
+    (dotimes (i +grvk-wide+ sum)
+      (let ((v i))
+        (declare (type u32 v))
+        (dotimes (k 3) (setq v (wrap 32 (+ v w i k))))
+        (setq sum (wrap 32 (+ sum v)))))))
+
 (defun grvk-src (i) "source word I" (declare (type u32 i)) (wrap 32 (logxor (* i #x01010101) #x5A5A0000)))
 
 (defun grvk-want (kernel w d last key)
