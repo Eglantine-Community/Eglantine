@@ -881,6 +881,7 @@
          (exc (rec-guest-place (core::exct-place (find-exceptions state)) "exception (DEFEXCEPTIONS :place)" guest))
          (hooked (assoc guest *rec-guest-hooked*))
          (key-expr (if key-fn `(,key-fn cpu) 'pc))
+         (post-key-expr (if key-fn `(,key-fn cpu) pc))
          (none #xFFFFFFFFFFFFFFFF))
     (unless hooked
       (error "define-rec-run-loops: ~S has no DEFINE-REC-GUEST before it" guest))
@@ -923,7 +924,7 @@
                  (when (> n len) (host-rec-count-add +rec-count-linked+ 1))
                  (host-rec-count-add +rec-count-ran+ n)
                  (host-rec-count-add +rec-count-ran-native+ (host-code-chain-native))
-                 (host-rec-pending-set (host-code-last-cell) key *rec-gen*)
+                 (host-rec-pending-set (host-code-last-cell) ,post-key-expr *rec-gen*)
                  n)
                ;; the block at each next address reaches at least as far as this one, so it would not
                ;; fit either: stepping here rather than through the run loop translates none of them
@@ -955,7 +956,7 @@
                               (when (> k len) (host-rec-count-add +rec-count-linked+ 1))
                               (host-rec-count-add +rec-count-ran+ k)
                               (host-rec-count-add +rec-count-ran-native+ (host-code-chain-native))
-                              (host-rec-pending-set (host-code-last-cell) key *rec-gen*)
+                              (host-rec-pending-set (host-code-last-cell) ,post-key-expr *rec-gen*)
                               k)
                             (let ((k 0))
                               (declare (type u32 k))
