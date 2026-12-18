@@ -543,6 +543,165 @@
 ;;; (end of nt/file.lisp)
 
 ;;; ---- the system calls: the registry and the NLS files (nt/reg.lisp) ----
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtOpenKey: the key of the name (joined to RootDirectory's key)
+(defwin32-stdcall "NtOpenKey" :ret :i32 :args ((key :addr) (access :u32) (attr :addr))
+  (reg-open key access attr))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtOpenKeyEx: REG_OPTION_OPEN_LINK is not used (gap: a link is
+;; always followed)
+(defwin32-stdcall "NtOpenKeyEx" :ret :i32 :args ((key :addr) (access :u32) (attr :addr) (options :u32))
+  (progn options (reg-open key access attr)))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtOpenKeyTransacted: no transaction is implemented; a zero handle
+;; is an ordinary open
+(defwin32-stdcall "NtOpenKeyTransacted" :ret :i32 :args ((key :addr) (access :u32) (attr :addr) (transaction :addr))
+  (if (= transaction 0)
+      (reg-open key access attr)
+      (progn (if (reg-first-time 6) (say 0 "win32: NtOpenKeyTransacted with a transaction is not implemented") nil)
+             +status-not-implemented+)))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtOpenKeyTransactedEx: as NtOpenKeyTransacted
+(defwin32-stdcall "NtOpenKeyTransactedEx" :ret :i32
+    :args ((key :addr) (access :u32) (attr :addr) (options :u32) (transaction :addr))
+  (progn options
+         (if (= transaction 0)
+             (reg-open key access attr)
+             (progn (if (reg-first-time 6) (say 0 "win32: NtOpenKeyTransactedEx with a transaction is not implemented") nil)
+                    +status-not-implemented+))))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtCreateKey: a missing key is made with its missing parents;
+;; the disposition is REG_CREATED_NEW_KEY or REG_OPENED_EXISTING_KEY. The class and the title index are
+;; not kept (gap).
+(defwin32-stdcall "NtCreateKey" :ret :i32
+    :args ((key :addr) (access :u32) (attr :addr) (index :u32) (class :addr) (options :u32) (dispos :addr))
+  (progn index class options (reg-create key access attr dispos)))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtCreateKeyTransacted: as NtCreateKey, a transaction is not implemented
+(defwin32-stdcall "NtCreateKeyTransacted" :ret :i32
+    :args ((key :addr) (access :u32) (attr :addr) (index :u32) (class :addr) (options :u32) (transacted :addr) (dispos :addr))
+  (progn index class options
+         (if (= transacted 0)
+             (reg-create key access attr dispos)
+             (progn (if (reg-first-time 6) (say 0 "win32: NtCreateKeyTransacted with a transaction is not implemented") nil)
+                    +status-not-implemented+))))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtQueryKey: KeyBasic, KeyNode, KeyFull, KeyName and KeyCached
+(defwin32-stdcall "NtQueryKey" :ret :i32
+    :args ((handle :addr) (info-class :i32) (info :addr) (length :u32) (result-len :addr))
+  (reg-key-handle handle info-class info length result-len))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtEnumerateKey: the subkeys in the order they were made
+(defwin32-stdcall "NtEnumerateKey" :ret :i32
+    :args ((handle :addr) (index :u32) (info-class :i32) (info :addr) (length :u32) (result-len :addr))
+  (reg-enum-key handle index info-class info length result-len))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtQueryValueKey: KeyValueBasic, KeyValueFull, KeyValuePartial and
+;; the two Align64 classes; a buffer too small gets its size and no data (gap: no partial data)
+(defwin32-stdcall "NtQueryValueKey" :ret :i32
+    :args ((handle :addr) (name :addr) (info-class :i32) (info :addr) (length :u32) (result-len :addr))
+  (reg-query-value handle name info-class info length result-len))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtEnumerateValueKey
+(defwin32-stdcall "NtEnumerateValueKey" :ret :i32
+    :args ((handle :addr) (index :u32) (info-class :i32) (info :addr) (length :u32) (result-len :addr))
+  (reg-enum-value handle index info-class info length result-len))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtQueryMultipleValueKey: a FIXME stub in Wine 11.23 (it returns
+;; nothing); the KEY_VALUE_ENTRY layout is the documented one *(unverified)*
+(defwin32-stdcall "NtQueryMultipleValueKey" :ret :i32
+    :args ((key :addr) (info :addr) (count :u32) (buffer :addr) (length :u32) (retlen :addr))
+  (reg-query-multiple key info count buffer length retlen))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtSetValueKey: the value is set (its title index is not kept)
+(defwin32-stdcall "NtSetValueKey" :ret :i32
+    :args ((key :addr) (name :addr) (index :u32) (type :u32) (data :addr) (count :u32))
+  (reg-set-value-handle key name index type data count))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtDeleteKey: a key with subkeys is not deleted
+(defwin32-stdcall "NtDeleteKey" :ret :i32 :args ((key :addr))
+  (reg-delete-key-handle key))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtDeleteValueKey
+(defwin32-stdcall "NtDeleteValueKey" :ret :i32 :args ((key :addr) (name :addr))
+  (reg-delete-value-handle key name))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtFlushKey: the registry is not saved, so there is nothing to flush
+(defwin32-stdcall "NtFlushKey" :ret :i32 :args ((key :addr))
+  (progn key
+         (if (reg-first-time 0) (say 0 "win32: NtFlushKey is not implemented (the registry is not saved)") nil)
+         +status-not-implemented+))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtNotifyChangeKey: not implemented
+(defwin32-stdcall "NtNotifyChangeKey" :ret :i32
+    :args ((key :addr) (event :addr) (apc :addr) (apc-context :addr) (io :addr) (filter :u32) (subtree :u8) (buffer :addr) (length :u32) (async :u8))
+  (progn key event apc apc-context io filter subtree buffer length async
+         (if (reg-first-time 1) (say 0 "win32: NtNotifyChangeKey is not implemented") nil)
+         +status-not-implemented+))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtNotifyChangeMultipleKeys: not implemented
+(defwin32-stdcall "NtNotifyChangeMultipleKeys" :ret :i32
+    :args ((key :addr) (count :u32) (attr :addr) (event :addr) (apc :addr) (apc-context :addr) (io :addr) (filter :u32) (subtree :u8) (buffer :addr) (length :u32) (async :u8))
+  (progn key count attr event apc apc-context io filter subtree buffer length async
+         (if (reg-first-time 2) (say 0 "win32: NtNotifyChangeMultipleKeys is not implemented") nil)
+         +status-not-implemented+))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtRenameKey: not implemented
+(defwin32-stdcall "NtRenameKey" :ret :i32 :args ((key :addr) (name :addr))
+  (progn key name
+         (if (reg-first-time 3) (say 0 "win32: NtRenameKey is not implemented") nil)
+         +status-not-implemented+))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtSaveKey: not implemented (no hive is written)
+(defwin32-stdcall "NtSaveKey" :ret :i32 :args ((key :addr) (file :addr))
+  (progn key file
+         (if (reg-first-time 4) (say 0 "win32: NtSaveKey is not implemented") nil)
+         +status-not-implemented+))
+
+;; [WINESRC] dlls/ntdll/unix/registry.c, NtLoadKey: not implemented (no hive is read)
+(defwin32-stdcall "NtLoadKey" :ret :i32 :args ((attr :addr) (file :addr))
+  (progn attr file
+         (if (reg-first-time 5) (say 0 "win32: NtLoadKey is not implemented") nil)
+         +status-not-implemented+))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtInitializeNlsFiles: locale.nls mapped; the system locale (en-US, 0409h)
+(defwin32-stdcall "NtInitializeNlsFiles" :ret :i32 :args ((ptr :addr) (lcid :addr) (size :addr))
+  (reg-nls-init ptr lcid size))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtGetNlsSectionPtr: the section (type, id) of an .nls file, mapped once
+(defwin32-stdcall "NtGetNlsSectionPtr" :ret :i32 :args ((type :u32) (id :u32) (unknown :addr) (ptr :addr) (size :addr))
+  (progn unknown (reg-nls-section type id ptr size)))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtQueryDefaultLocale: the user's or the system's default LCID
+(defwin32-stdcall "NtQueryDefaultLocale" :ret :i32 :args ((user :u8) (lcid :addr))
+  (progn (reg-ensure)
+         (mem-write 32 lcid (if (= user 0) *loc-sys* *loc-user*) :le)
+         +status-success+))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtSetDefaultLocale: the value is kept (gap: not saved to the registry)
+(defwin32-stdcall "NtSetDefaultLocale" :ret :i32 :args ((user :u8) (lcid :u32))
+  (progn (reg-ensure)
+         (if (= user 0) (setq *loc-sys* lcid) (setq *loc-user* lcid))
+         +status-success+))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtQueryDefaultUILanguage
+(defwin32-stdcall "NtQueryDefaultUILanguage" :ret :i32 :args ((lang :addr))
+  (progn (reg-ensure)
+         (mem-write 16 lang *ui-user* :le)
+         +status-success+))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtSetDefaultUILanguage (kept in memory, as NtSetDefaultLocale)
+(defwin32-stdcall "NtSetDefaultUILanguage" :ret :i32 :args ((lang :u16))
+  (progn (reg-ensure)
+         (setq *ui-user* lang)
+         +status-success+))
+
+;; [WINESRC] dlls/ntdll/unix/env.c, NtQueryInstallUILanguage: en-US (0409h) *(unverified: Wine takes the
+;; install language from its environment)*
+(defwin32-stdcall "NtQueryInstallUILanguage" :ret :i32 :args ((lang :addr))
+  (progn (reg-ensure)
+         (mem-write 16 lang #x409 :le)
+         +status-success+))
+
 ;;; (end of nt/reg.lisp)
 
 ;;; ---- the system calls: system, process, thread and token information, time (nt/sysinfo.lisp) ----
