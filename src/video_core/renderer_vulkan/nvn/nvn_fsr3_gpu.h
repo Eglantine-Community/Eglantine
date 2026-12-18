@@ -44,6 +44,19 @@ public:
                PyramidLevels(ImageCapacity(render, upscale)) >= PYRAMID_MIPS;
     }
 
+    enum class MotionSize : u8 { Input, Output, Unsupported };
+
+    [[nodiscard]] static constexpr MotionSize ClassifyMotion(VkExtent2D motion, VkExtent2D render,
+                                                             VkExtent2D upscale) noexcept {
+        if (motion.width == render.width && motion.height == render.height) {
+            return MotionSize::Input;
+        }
+        if (motion.width == upscale.width && motion.height == upscale.height) {
+            return MotionSize::Output;
+        }
+        return MotionSize::Unsupported;
+    }
+
     static constexpr u64 IDLE_PRESENTS = 600;
 
     [[nodiscard]] static constexpr bool IsIdle(u64 last_present, u64 present) noexcept {
@@ -69,6 +82,7 @@ public:
         f32 frame_time_ms{};
         f32 pre_exposure{1.0f};
         bool reset{};
+        bool output_size_motion{};
         bool sharpen{};
         f32 sharpness{};
     };

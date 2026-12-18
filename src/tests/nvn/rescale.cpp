@@ -618,6 +618,12 @@ TEST_CASE("Upscaler: FSR 3.1 needs images with a full mip pyramid", "[nvn][upsca
     CHECK(Fsr3Gpu::SupportsSize({32, 32}, {64, 64}));
     CHECK_FALSE(Fsr3Gpu::SupportsSize({32, 32}, {48, 48}));
     CHECK_FALSE(Fsr3Gpu::SupportsSize({1, 720}, {1920, 1080}));
+
+    using enum Fsr3Gpu::MotionSize;
+    CHECK(Fsr3Gpu::ClassifyMotion({768, 432}, {768, 432}, {1536, 864}) == Input);
+    CHECK(Fsr3Gpu::ClassifyMotion({1536, 864}, {768, 432}, {1536, 864}) == Output);
+    CHECK(Fsr3Gpu::ClassifyMotion({1536, 864}, {1536, 864}, {1536, 864}) == Input);
+    CHECK(Fsr3Gpu::ClassifyMotion({1536, 432}, {768, 432}, {1536, 864}) == Unsupported);
 }
 
 TEST_CASE("Upscaler: FSR 3.1 ignores an unusable pre-exposure", "[nvn][upscale]") {

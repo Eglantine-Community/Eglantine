@@ -44,6 +44,17 @@ void LogUpscaleStage(std::string_view what, const char* stage) {
     }
 }
 
+void LogFsr3Refusal(const char* reason) {
+    static Common::BootCounter boot;
+    static std::set<std::string_view> logged;
+    if (boot.First()) {
+        logged.clear();
+    }
+    if (logged.emplace(reason).second) {
+        LOG_WARNING(Render_Vulkan, "[nvn] FSR 3.1 refuses a game DLSS evaluation: {}", reason);
+    }
+}
+
 void LogNetworkReplacement(const char* stage, const VideoCore::Upscaler::Rect& input,
                            const VideoCore::Upscaler::Rect& output, std::string_view basis,
                            bool decodes_srgb) {
@@ -506,9 +517,19 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
 
 bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
                                const VideoCore::Upscaler::Rect* input_rect_override) {
-    if (impl.game_fsr3_failed || !job.game_dlss || job.host_inputs ||
-        job.depth.texture == nullptr || job.motion_vectors.texture == nullptr ||
-        job.hdr_color != job.depth_inverted || job.motion_vectors_jittered) {
+    if (impl.game_fsr3_failed || !job.game_dlss || job.host_inputs) {
+        return false;
+    }
+    if (job.depth.texture == nullptr || job.motion_vectors.texture == nullptr) {
+        LogFsr3Refusal("no depth or motion vectors");
+        return false;
+    }
+    if (job.hdr_color != job.depth_inverted) {
+        LogFsr3Refusal("the colour range does not match the depth direction");
+        return false;
+    }
+    if (job.motion_vectors_jittered) {
+        LogFsr3Refusal("jittered motion vectors");
         return false;
     }
     const VideoCore::Upscaler::Rect input_rect =
@@ -516,13 +537,20 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
     const u32 motion_width = job.motion_width != 0 ? job.motion_width : input_rect.width;
     const u32 motion_height = job.motion_height != 0 ? job.motion_height : input_rect.height;
     if (input_rect.x != 0 || input_rect.y != 0 || job.depth.x != 0 || job.depth.y != 0 ||
-        job.motion_vectors.x != 0 || job.motion_vectors.y != 0 ||
-        motion_width != input_rect.width || motion_height != input_rect.height) {
+        job.motion_vectors.x != 0 || job.motion_vectors.y != 0) {
+        LogFsr3Refusal("a colour, depth or motion rectangle that does not start at 0,0");
         return false;
     }
     const VkExtent2D render{input_rect.width, input_rect.height};
     const VkExtent2D output{job.output_rect.width, job.output_rect.height};
+    const Fsr3Gpu::MotionSize motion_size =
+        Fsr3Gpu::ClassifyMotion({motion_width, motion_height}, render, output);
+    if (motion_size == Fsr3Gpu::MotionSize::Unsupported) {
+        LogFsr3Refusal("motion vectors of neither the input nor the output size");
+        return false;
+    }
     if (!Fsr3Gpu::SupportsSize(render, output)) {
+        LogFsr3Refusal("images too small");
         return false;
     }
     if (!impl.fsr3_gpu) {
@@ -599,6 +627,7 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         .frame_time_ms = frame_time_ms,
         .pre_exposure = job.pre_exposure,
         .reset = reset,
+        .output_size_motion = motion_size == Fsr3Gpu::MotionSize::Output,
         .sharpen = sharpen,
         .sharpness = 1.0f - stops / 2.0f,
     };

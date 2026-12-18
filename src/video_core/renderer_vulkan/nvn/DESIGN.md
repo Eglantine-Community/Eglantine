@@ -919,7 +919,9 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. Selecting the FSR
   or bilinear upscaler never tries it. FSR 3.1 also refuses a job without depth or motion vectors, with
   jittered motion vectors, with a colour, depth or motion rectangle that does not start at 0,0, with motion
-  vectors of another size than the input, with a colour range that does not match the depth direction (HDR with
+  vectors of neither the input nor the output size (`Fsr3Gpu::ClassifyMotion`; output-size vectors, which
+  Lies of P passes, use the passes compiled without `FFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS`),
+  with a colour range that does not match the depth direction (HDR with
   inverted depth or LDR with standard depth), and with images too small for its six mip levels
   (`Fsr3Gpu::SupportsSize`). A refused job is enlarged with FSR1 or copied 1:1. After a failed evaluation the
   context drops every FSR 3.1 history and stays on that fallback. A history that no evaluation used for 600
