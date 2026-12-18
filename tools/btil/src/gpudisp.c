@@ -21,25 +21,24 @@
 
 void ctil_engine_par_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n);
 
-static volatile long g_gpu_lock = 0;
-static void gpu_lock(void)
-{
-#if defined(__GNUC__) || defined(__clang__)
-	while (__sync_lock_test_and_set(&g_gpu_lock, 1))
-		;
-#elif defined(_MSC_VER)
-	while (_InterlockedCompareExchange(&g_gpu_lock, 1, 0) != 0)
-		;
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__DJGPP__) && !defined(__MSDOS__) && !defined(CTIL_NO_POOL)
+#include <pthread.h>
+static pthread_mutex_t g_gpu_mu = PTHREAD_MUTEX_INITIALIZER;
+static void gpu_lock(void) { pthread_mutex_lock(&g_gpu_mu); }
+static void gpu_unlock(void) { pthread_mutex_unlock(&g_gpu_mu); }
+#elif defined(_WIN32) && !defined(CTIL_NO_POOL)
+typedef struct {
+	void *Ptr;
+} ctil_gpu_srwlock;
+__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(ctil_gpu_srwlock *);
+__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(ctil_gpu_srwlock *);
+static ctil_gpu_srwlock g_gpu_mu = {NULL};
+static void gpu_lock(void) { AcquireSRWLockExclusive(&g_gpu_mu); }
+static void gpu_unlock(void) { ReleaseSRWLockExclusive(&g_gpu_mu); }
+#else
+static void gpu_lock(void) {}
+static void gpu_unlock(void) {}
 #endif
-}
-static void gpu_unlock(void)
-{
-#if defined(__GNUC__) || defined(__clang__)
-	__sync_lock_release(&g_gpu_lock);
-#elif defined(_MSC_VER)
-	_InterlockedExchange(&g_gpu_lock, 0);
-#endif
-}
 
 #ifdef _WIN32
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(int64_t *);
@@ -1576,9 +1575,12 @@ struct vk_slot_dev {
 	VkPipelineLayout pl;
 	VkDescriptorPool dp;
 	VkDescriptorSet sets[3];
-	VkBuffer b0, b1, bs;
-	VkDeviceMemory m0, m1, ms;
-	VkDeviceSize b0_cap, b1_cap, bs_cap;
+	VkBuffer b0, b1, bs, stage;
+	VkDeviceMemory m0, m1, ms, mstage;
+	VkDeviceSize b0_cap, b1_cap, bs_cap, stage_cap;
+	void *b0_map, *b1_map, *bs_map, *stage_map;
+	int bs_staged;
+	int desc_valid;
 	PFN_vkDestroyDevice d_destroy;
 	PFN_vkGetDeviceQueue d_queue;
 	PFN_vkDeviceWaitIdle d_idle;
@@ -1616,6 +1618,8 @@ struct vk_slot_dev {
 	PFN_vkCmdBindPipeline d_bindp;
 	PFN_vkCmdBindDescriptorSets d_bindds;
 	PFN_vkCmdDispatch d_disp;
+	PFN_vkCmdPipelineBarrier d_bar;
+	PFN_vkCmdCopyBuffer d_copy;
 	struct vk_pipe_entry pipes[VK_PIPE_CACHE_CAP];
 	uint32_t pipe_next;
 };
@@ -1666,18 +1670,32 @@ static void vk_slot_dev_destroy(struct vk_slot_dev *sd)
 		if (sd->d_ddsl && sd->sl[i] != VK_NULL_HANDLE)
 			sd->d_ddsl(sd->dev, sd->sl[i], NULL);
 	}
+	if (sd->d_unmap) {
+		if (sd->b0_map && sd->m0 != VK_NULL_HANDLE)
+			sd->d_unmap(sd->dev, sd->m0);
+		if (sd->b1_map && sd->m1 != VK_NULL_HANDLE)
+			sd->d_unmap(sd->dev, sd->m1);
+		if (sd->bs_map && sd->ms != VK_NULL_HANDLE)
+			sd->d_unmap(sd->dev, sd->ms);
+		if (sd->stage_map && sd->mstage != VK_NULL_HANDLE)
+			sd->d_unmap(sd->dev, sd->mstage);
+	}
 	if (sd->d_dbuf && sd->b0 != VK_NULL_HANDLE)
 		sd->d_dbuf(sd->dev, sd->b0, NULL);
 	if (sd->d_dbuf && sd->b1 != VK_NULL_HANDLE)
 		sd->d_dbuf(sd->dev, sd->b1, NULL);
 	if (sd->d_dbuf && sd->bs != VK_NULL_HANDLE)
 		sd->d_dbuf(sd->dev, sd->bs, NULL);
+	if (sd->d_dbuf && sd->stage != VK_NULL_HANDLE)
+		sd->d_dbuf(sd->dev, sd->stage, NULL);
 	if (sd->d_fmem && sd->m0 != VK_NULL_HANDLE)
 		sd->d_fmem(sd->dev, sd->m0, NULL);
 	if (sd->d_fmem && sd->m1 != VK_NULL_HANDLE)
 		sd->d_fmem(sd->dev, sd->m1, NULL);
 	if (sd->d_fmem && sd->ms != VK_NULL_HANDLE)
 		sd->d_fmem(sd->dev, sd->ms, NULL);
+	if (sd->d_fmem && sd->mstage != VK_NULL_HANDLE)
+		sd->d_fmem(sd->dev, sd->mstage, NULL);
 	if (sd->d_dfence && sd->fence != VK_NULL_HANDLE)
 		sd->d_dfence(sd->dev, sd->fence, NULL);
 	if (sd->d_dpool && sd->cpool != VK_NULL_HANDLE)
@@ -1833,6 +1851,8 @@ static struct vk_slot_dev *vk_get_slot_dev_locked(uint32_t slot_index)
 	DSYM(sd->d_bindp, "vkCmdBindPipeline");
 	DSYM(sd->d_bindds, "vkCmdBindDescriptorSets");
 	DSYM(sd->d_disp, "vkCmdDispatch");
+	DSYM(sd->d_bar, "vkCmdPipelineBarrier");
+	DSYM(sd->d_copy, "vkCmdCopyBuffer");
 #undef DSYM
 
 	if (!sd->d_destroy || !sd->d_queue || !sd->d_cpool || !sd->d_dpool || !sd->d_acb || !sd->d_rcb ||
@@ -1932,11 +1952,13 @@ fail:
 	return NULL;
 }
 
-static int vk_ensure_buf_locked(struct vk_slot_dev *sd, VkBuffer *buf, VkDeviceMemory *mem, VkDeviceSize *cap,
-                                VkDeviceSize needed, VkBufferUsageFlags usage)
+static void vk_free_buf_locked(struct vk_slot_dev *sd, VkBuffer *buf, VkDeviceMemory *mem, void **map,
+                               VkDeviceSize *cap)
 {
-	if (*buf != VK_NULL_HANDLE && *cap >= needed)
-		return 1;
+	if (map && *map && *mem != VK_NULL_HANDLE) {
+		sd->d_unmap(sd->dev, *mem);
+		*map = NULL;
+	}
 	if (*buf != VK_NULL_HANDLE) {
 		sd->d_dbuf(sd->dev, *buf, NULL);
 		*buf = VK_NULL_HANDLE;
@@ -1945,13 +1967,115 @@ static int vk_ensure_buf_locked(struct vk_slot_dev *sd, VkBuffer *buf, VkDeviceM
 		sd->d_fmem(sd->dev, *mem, NULL);
 		*mem = VK_NULL_HANDLE;
 	}
-	*cap = 0;
-	if (!probe_alloc_buf(sd->dev, &sd->mp, needed, usage,
-	                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-	                     sd->d_cbuf, sd->d_req, sd->d_amem, sd->d_bind, buf, mem))
+	if (cap)
+		*cap = 0;
+}
+
+static int vk_try_alloc_buf_locked(struct vk_slot_dev *sd, VkDeviceSize bytes, VkBufferUsageFlags usage,
+                                   VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid, int map_it,
+                                   VkBuffer *out_buf, VkDeviceMemory *out_mem, void **out_map)
+{
+	VkBuffer b = VK_NULL_HANDLE;
+	VkDeviceMemory m = VK_NULL_HANDLE;
+	void *p = NULL;
+	if (!probe_alloc_buf(sd->dev, &sd->mp, bytes, usage, want, avoid, sd->d_cbuf, sd->d_req, sd->d_amem, sd->d_bind,
+	                     &b, &m)) {
+		if (b != VK_NULL_HANDLE)
+			sd->d_dbuf(sd->dev, b, NULL);
+		if (m != VK_NULL_HANDLE)
+			sd->d_fmem(sd->dev, m, NULL);
+		return 0;
+	}
+	if (map_it) {
+		if (sd->d_map(sd->dev, m, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS || !p) {
+			sd->d_dbuf(sd->dev, b, NULL);
+			sd->d_fmem(sd->dev, m, NULL);
+			return 0;
+		}
+		if (out_map)
+			*out_map = p;
+	}
+	*out_buf = b;
+	*out_mem = m;
+	return 1;
+}
+
+static int vk_ensure_ubo_locked(struct vk_slot_dev *sd, VkBuffer *buf, VkDeviceMemory *mem, void **map,
+                                VkDeviceSize *cap, VkDeviceSize needed)
+{
+	VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+	if (*buf != VK_NULL_HANDLE && *cap >= needed)
+		return 1;
+	vk_free_buf_locked(sd, buf, mem, map, cap);
+	sd->desc_valid = 0;
+	if (!vk_try_alloc_buf_locked(sd, needed, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+	                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | hv, 0, 1, buf, mem, map) &&
+	    !vk_try_alloc_buf_locked(sd, needed, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, hv, 0, 1, buf, mem, map))
 		return 0;
 	*cap = needed;
+	memset(*map, 0, (size_t)needed);
 	return 1;
+}
+
+static int vk_ensure_ssbo_locked(struct vk_slot_dev *sd, VkDeviceSize needed)
+{
+	VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+	VkMemoryPropertyFlags cached = hv | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+	VkBufferUsageFlags dev_usage =
+	    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	VkBufferUsageFlags stg_usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	VkDeviceSize alloc_bytes = needed;
+
+	if (sd->bs != VK_NULL_HANDLE && sd->bs_cap >= needed)
+		return 1;
+	if (sd->bs_cap > 0 && alloc_bytes < sd->bs_cap * 2u) {
+		alloc_bytes = sd->bs_cap * 2u;
+		if (sd->max_storage_range > 0 && alloc_bytes > sd->max_storage_range)
+			alloc_bytes = sd->max_storage_range;
+	}
+	vk_free_buf_locked(sd, &sd->bs, &sd->ms, &sd->bs_map, &sd->bs_cap);
+	vk_free_buf_locked(sd, &sd->stage, &sd->mstage, &sd->stage_map, &sd->stage_cap);
+	sd->bs_staged = 0;
+	sd->desc_valid = 0;
+
+	/* 1. Zero-copy path for UMA / cached ReBAR: DEVICE_LOCAL + HOST_VISIBLE + HOST_COHERENT + HOST_CACHED */
+	if (vk_try_alloc_buf_locked(sd, alloc_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+	                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | cached, 0, 1, &sd->bs, &sd->ms,
+	                            &sd->bs_map)) {
+		sd->bs_cap = alloc_bytes;
+		return 1;
+	}
+
+	/* 2. Discrete GPU path: DEVICE_LOCAL compute SSBO + persistent HOST_CACHED staging buffer via vkCmdCopyBuffer.
+	 *    Keeps shader memory traffic in VRAM (not PCIe GTT) and CPU readback in cached RAM (not uncached BAR). */
+	if (sd->d_copy && sd->d_bar) {
+		int got_dev = vk_try_alloc_buf_locked(sd, alloc_bytes, dev_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+		                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 0, &sd->bs, &sd->ms, NULL) ||
+		              vk_try_alloc_buf_locked(sd, alloc_bytes, dev_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+		                                      0, 0, &sd->bs, &sd->ms, NULL);
+		if (got_dev) {
+			if (vk_try_alloc_buf_locked(sd, alloc_bytes, stg_usage, cached, 0, 1, &sd->stage, &sd->mstage,
+			                            &sd->stage_map) ||
+			    vk_try_alloc_buf_locked(sd, alloc_bytes, stg_usage, hv, 0, 1, &sd->stage, &sd->mstage,
+			                            &sd->stage_map)) {
+				sd->bs_cap = alloc_bytes;
+				sd->stage_cap = alloc_bytes;
+				sd->bs_staged = 1;
+				return 1;
+			}
+			vk_free_buf_locked(sd, &sd->bs, &sd->ms, &sd->bs_map, &sd->bs_cap);
+		}
+	}
+
+	/* 3. Fallback: persistently mapped host-visible SSBO (preferring HOST_CACHED) */
+	if (vk_try_alloc_buf_locked(sd, alloc_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, cached, 0, 1, &sd->bs,
+	                            &sd->ms, &sd->bs_map) ||
+	    vk_try_alloc_buf_locked(sd, alloc_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hv, 0, 1, &sd->bs, &sd->ms,
+	                            &sd->bs_map)) {
+		sd->bs_cap = alloc_bytes;
+		return 1;
+	}
+	return 0;
 }
 
 static VkPipeline vk_get_pipeline_locked(struct vk_slot_dev *sd, const uint32_t *code_words,
@@ -2068,69 +2192,96 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 		goto out;
 	if (sd->max_storage_range > 0 && buf_bytes > (VkDeviceSize)sd->max_storage_range)
 		goto out;
-	if (!vk_ensure_buf_locked(sd, &sd->b0, &sd->m0, &sd->b0_cap, u0_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) ||
-	    !vk_ensure_buf_locked(sd, &sd->b1, &sd->m1, &sd->b1_cap, u1_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) ||
-	    !vk_ensure_buf_locked(sd, &sd->bs, &sd->ms, &sd->bs_cap, buf_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+	if (!vk_ensure_ubo_locked(sd, &sd->b0, &sd->m0, &sd->b0_map, &sd->b0_cap, u0_bytes) ||
+	    !vk_ensure_ubo_locked(sd, &sd->b1, &sd->m1, &sd->b1_map, &sd->b1_cap, u1_bytes) ||
+	    !vk_ensure_ssbo_locked(sd, buf_bytes))
 		goto out;
 
-	if (sd->d_map(sd->dev, sd->m0, 0, u0_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
-		goto out;
 	if (u0_words && u0_word_count > 0)
-		memcpy(mapped, u0_words, (size_t)u0_bytes);
+		memcpy(sd->b0_map, u0_words, (size_t)u0_bytes);
 	else
-		memset(mapped, 0, (size_t)u0_bytes);
-	sd->d_unmap(sd->dev, sd->m0);
+		memset(sd->b0_map, 0, (size_t)u0_bytes);
 
-	if (sd->d_map(sd->dev, sd->m1, 0, u1_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
-		goto out;
-	memset(mapped, 0, (size_t)u1_bytes);
-	sd->d_unmap(sd->dev, sd->m1);
-
-	if (sd->d_map(sd->dev, sd->ms, 0, buf_bytes, 0, &mapped) != VK_SUCCESS || !mapped)
+	mapped = sd->bs_staged ? sd->stage_map : sd->bs_map;
+	if (!mapped)
 		goto out;
 	memcpy(mapped, buf_words, (size_t)buf_bytes);
-	sd->d_unmap(sd->dev, sd->ms);
 
 	pipe = vk_get_pipeline_locked(sd, code_words, code_word_count, wg_size, &dev_lost);
 	if (pipe == VK_NULL_HANDLE)
 		goto out;
 
-	memset(dbi, 0, sizeof dbi);
-	dbi[0].buffer = sd->b0;
-	dbi[0].range = u0_bytes;
-	dbi[1].buffer = sd->b1;
-	dbi[1].range = u1_bytes;
-	dbi[2].buffer = sd->bs;
-	dbi[2].range = buf_bytes;
-	memset(w, 0, sizeof w);
-	w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	w[0].dstSet = sd->sets[1];
-	w[0].dstBinding = 0;
-	w[0].descriptorCount = 1;
-	w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	w[0].pBufferInfo = &dbi[0];
-	w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	w[1].dstSet = sd->sets[1];
-	w[1].dstBinding = 1;
-	w[1].descriptorCount = 1;
-	w[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	w[1].pBufferInfo = &dbi[1];
-	w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	w[2].dstSet = sd->sets[2];
-	w[2].dstBinding = 0;
-	w[2].descriptorCount = 1;
-	w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-	w[2].pBufferInfo = &dbi[2];
-	sd->d_uds(sd->dev, 3, w, 0, NULL);
+	if (!sd->desc_valid) {
+		memset(dbi, 0, sizeof dbi);
+		dbi[0].buffer = sd->b0;
+		dbi[0].range = sd->b0_cap;
+		dbi[1].buffer = sd->b1;
+		dbi[1].range = sd->b1_cap;
+		dbi[2].buffer = sd->bs;
+		dbi[2].range = sd->bs_cap;
+		memset(w, 0, sizeof w);
+		w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		w[0].dstSet = sd->sets[1];
+		w[0].dstBinding = 0;
+		w[0].descriptorCount = 1;
+		w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		w[0].pBufferInfo = &dbi[0];
+		w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		w[1].dstSet = sd->sets[1];
+		w[1].dstBinding = 1;
+		w[1].descriptorCount = 1;
+		w[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		w[1].pBufferInfo = &dbi[1];
+		w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		w[2].dstSet = sd->sets[2];
+		w[2].dstBinding = 0;
+		w[2].descriptorCount = 1;
+		w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		w[2].pBufferInfo = &dbi[2];
+		sd->d_uds(sd->dev, 3, w, 0, NULL);
+		sd->desc_valid = 1;
+	}
 
 	sd->d_rcb(sd->cb, 0);
 	memset(&cbbi, 0, sizeof cbbi);
 	cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 	if (sd->d_bcb(sd->cb, &cbbi) != VK_SUCCESS)
 		goto out;
+	if (sd->bs_staged) {
+		VkBufferCopy reg;
+		VkMemoryBarrier mb;
+		memset(&reg, 0, sizeof reg);
+		reg.size = buf_bytes;
+		sd->d_copy(sd->cb, sd->stage, sd->bs, 1, &reg);
+		memset(&mb, 0, sizeof mb);
+		mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+		sd->d_bar(sd->cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0,
+		          NULL, 0, NULL);
+	}
 	sd->d_bindp(sd->cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
 	sd->d_bindds(sd->cb, VK_PIPELINE_BIND_POINT_COMPUTE, sd->pl, 0, 3, sd->sets, 0, NULL);
 	sd->d_disp(sd->cb, groups_x, gy, gz);
+	if (sd->bs_staged) {
+		VkBufferCopy reg;
+		VkMemoryBarrier mb;
+		memset(&mb, 0, sizeof mb);
+		mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+		mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+		sd->d_bar(sd->cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0,
+		          NULL, 0, NULL);
+		memset(&reg, 0, sizeof reg);
+		reg.size = buf_bytes;
+		sd->d_copy(sd->cb, sd->bs, sd->stage, 1, &reg);
+		memset(&mb, 0, sizeof mb);
+		mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+		sd->d_bar(sd->cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0,
+		          NULL);
+	}
 	if (sd->d_ecb(sd->cb) != VK_SUCCESS)
 		goto out;
 
@@ -2152,14 +2303,7 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 		goto out;
 	}
 
-	vr = sd->d_map(sd->dev, sd->ms, 0, buf_bytes, 0, &mapped);
-	if (vr != VK_SUCCESS || !mapped) {
-		if (vr == VK_ERROR_DEVICE_LOST)
-			dev_lost = 1;
-		goto out;
-	}
 	memcpy(buf_words, mapped, (size_t)buf_bytes);
-	sd->d_unmap(sd->dev, sd->ms);
 	ok = 1;
 
 out:
