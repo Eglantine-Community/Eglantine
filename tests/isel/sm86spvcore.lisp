@@ -1,11 +1,20 @@
 ;;;; sm86spvcore.lisp - SM86 -> SPIR-V translator core tests (isel_sm86spv_core_val).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Tests SRC/ISEL/SM86SPV.LISP end-to-end: combined modifiers, single-precision
-;;;; float/int/control flow, vertex/fragment SPH v4 setup, dual vertex programs,
+;;;; Tests SRC/ISEL/GUEST-SM86.LISP (DEFINE-SM86-TRANSLATOR :ir :spv) end-to-end: combined modifiers,
+;;;; single-precision float/int/control flow, vertex/fragment SPH v4 setup, dual vertex programs,
 ;;;; bindless texture handle tracking (mov-cr, uldc+mov-ur, ldc+lop3), and
 ;;;; runtime refusals (+spvxl-why-*+), emitting SPIR-V modules for spirv-val.
 (in-package :isel)
+
+(define-sm86-translator sm86spv
+  :hosts #.(if (eq (build-value :mode :hle) :mle)
+               '(:spv-float-flush :spv-float)
+               '(:spv-float-flush-any :spv-float-any)))
+
+(defun sm86spv-module (x)
+  (declare (type sm86spv-xl x))
+  (isa.spirv::sps-m (sm86spv-sh x)))
 
 (defun spvc-asm (items)
   (coerce (isa.nvsass::sm86-program

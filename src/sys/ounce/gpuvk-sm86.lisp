@@ -1,11 +1,18 @@
-;;;; gpuvk-sm86.lisp - GA10F / SM86 shader loader glue for the Vulkan presenter.
+;;;; gpuvk-sm86.lisp - GA10F / SM86 SPIR-V translator instantiation and shader loader glue for Vulkan.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Loaded by src/sys/ounce/files.cmake (when XSPE_NVSASS_MODEL is sm86 and XSPE_GPU is not dx12)
-;;;; after src/present and src/isel/sm86spv.lisp, before src/sys/nx/gpuvk.lisp. Provides only the
-;;;; SM86-specific SPH v4 header setup and 128-bit instruction read over GMMU-TRANSLATE for
-;;;; ISEL:SM86SPV; gpuvk.lisp parameterizes its single translation, emission, caching, and
-;;;; diagnostic path over package SM86VK when loaded, skipping SM53's translator instantiation.
+;;;; after src/present and src/isel/guest-sm86.lisp, before src/sys/nx/gpuvk.lisp. Instantiates
+;;;; ISEL:SM86SPV via DEFINE-SM86-TRANSLATOR (mirroring src/sys/nx/gpuvk-sm53.lisp) and provides
+;;;; SM86 SPH v4 header setup and 128-bit instruction read over GMMU-TRANSLATE; gpuvk.lisp
+;;;; parameterizes its single translation, emission, caching, and diagnostic path over package
+;;;; SM86VK when loaded, skipping SM53's translator instantiation.
+
+(in-package :isel)
+(define-sm86-translator sm86spv
+  :hosts #.(if (eq (build-value :mode :hle) :mle)
+               '(:spv-float-flush :spv-float)
+               '(:spv-float-flush-any :spv-float-any)))
 
 (defpackage :sm86vk
   (:use :cl :core)

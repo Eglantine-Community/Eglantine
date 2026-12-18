@@ -71,7 +71,7 @@ xspe_eval_test(ounce_nvn_push ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/dev/gpu/n
 # reference Vulkan device.
 xspe_eval_test(ounce_sm86vk ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/dev/gpu/nvgpu/hlebuild.lisp ${XSPE_LIB}
     ${XSPE_NVMME_MME2} ${XSPE_DEV_GPU_NVGPU_GA10F} ${XSPE_NVSASS_SM86} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${XSPE_ISEL_SM86SPV} ${XSPE_VK_PINNED} ${XSPE_PRESENT_VK}
+    ${PROJECT_SOURCE_DIR}/src/isel/guest-sm86.lisp ${XSPE_VK_PINNED} ${XSPE_PRESENT_VK}
     ${XSPE_ISEL_MXGFX} ${PROJECT_SOURCE_DIR}/src/sys/ounce/gpuvk-sm86.lisp ${PROJECT_SOURCE_DIR}/src/sys/nx/gpucomp.lisp ${PROJECT_SOURCE_DIR}/src/sys/nx/gpuvk.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sm86vk.lisp)
 xspe_ctil_opts(TESTS ounce_sm86vk OPTS --workers ${XSPE_CTIL_WORKERS})
@@ -81,8 +81,8 @@ set_tests_properties(ounce_sm86vk PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 # DEFINE-SM86-TRANSLATOR :ir :dxil), a dual VertexA+B, and a translator and a header refusal, on the eval host
 xspe_eval_test(ounce_sm86dx12_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/tests/dev/gpu/nvgpu/hlebuild.lisp ${XSPE_LIB}
     ${XSPE_NVMME_MME2} ${XSPE_DEV_GPU_NVGPU_GA10F} ${XSPE_NVSASS_SM86} ${XSPE_SPIRV} ${XSPE_DX12} ${XSPE_DXIL}
-    ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_DXIL} ${XSPE_ISEL_SM86SPV} ${XSPE_PRESENT_DX12}
-    ${XSPE_ISEL_MXGFX} ${XSPE_ISEL_MXDX12} ${PROJECT_SOURCE_DIR}/src/sys/nx/gpucomp.lisp
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXIL} ${PROJECT_SOURCE_DIR}/src/isel/guest-sm86.lisp ${XSPE_PRESENT_DX12}
+    ${XSPE_ISEL_MXGFX} ${PROJECT_SOURCE_DIR}/src/isel/mxdx12.lisp ${PROJECT_SOURCE_DIR}/src/sys/nx/gpucomp.lisp
     ${PROJECT_SOURCE_DIR}/src/sys/nx/gpudx12.lisp ${CMAKE_CURRENT_LIST_DIR}/sm86dx12.lisp)
 xspe_ctil_opts(TESTS ounce_sm86dx12_trace OPTS --workers ${XSPE_CTIL_WORKERS})
 set_tests_properties(ounce_sm86dx12_trace PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})

@@ -815,3 +815,72 @@
            (type (simple-array (unsigned-byte 16) (256)) in-map in-scale)
            (type (simple-array (unsigned-byte 16) (128)) out-word out-reg))
   (sass128-sph4-iface words stage f in-map in-scale out-word out-reg))
+
+;;; ---- host-neutral SM86 shader instruction list for runtime translators ----
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *sm86-xl-names*
+    '(;; control flow and convergence / barriers
+      exit bra kill nop depbar bssy bsync break errbar
+      warpsync-rr warpsync-ir warpsync-cr warpsync-ur lepc
+      ;; UNVERIFIED: derived from ScarletNX sm86.sail execute_BMOV_* (barrier clears into RZ / B0..B15).
+      bmov-r bmov-bi bmov-bl
+      ;; moves
+      mov-rr mov-ir mov-cr mov-ur umov-ir umov-ur
+      ;; integer and uniform arithmetic / logic
+      iadd3-rr iadd3-ri iadd3-rc iadd3-ir iadd3-cr iadd3-ur iadd3-ru
+      uiadd3-rr uiadd3-ri uiadd3-ir
+      imad-rr imad-ri imad-rc imad-ir imad-cr imad-ur imad-ru
+      uimad-rr uimad-ri uimad-ir
+      imad-wide-rr imad-wide-rc imad-wide-ir imad-wide-cr imad-wide-ur imad-wide-ru
+      uimad-wide-rr uimad-wide-ir
+      imad-hi-rr imad-hi-ri imad-hi-rc imad-hi-ir imad-hi-cr imad-hi-ur imad-hi-ru
+      imnmx-rr imnmx-ir imnmx-cr imnmx-ur uimnmx-rr uimnmx-ri uimnmx-ir
+      sel-rr sel-ir sel-cr sel-ur usel-rr usel-ri usel-ir
+      flo-rr flo-cr flo-ur uflo-rr uflo-ri
+      popc-rr popc-cr popc-ur upopc-rr upopc-ri
+      brev-rr brev-ir brev-cr brev-ur ubrev-rr ubrev-ri ubrev-ir
+      iabs-rr iabs-ir iabs-cr iabs-ur
+      sgxt-rr sgxt-ir sgxt-cr sgxt-ur usgxt-rr usgxt-ri usgxt-ir
+      lea-rr lea-ri lea-rc lea-ir lea-cr lea-ur lea-ru ulea-rr ulea-ri ulea-ir
+      lop3-rr lop3-ri lop3-rc lop3-ir lop3-cr lop3-ur lop3-ru ulop3-rr ulop3-ri ulop3-ir
+      shf-rr shf-ri shf-rc shf-ir shf-cr shf-ur shf-ru ushf-rr ushf-ri ushf-ir
+      prmt-rr prmt-ri prmt-rc prmt-ir prmt-cr prmt-ur prmt-ru uprmt-rr uprmt-ri uprmt-ir
+      ;; predicates and system register transfers
+      isetp-rr isetp-ir isetp-cr isetp-ur uisetp-rr uisetp-ir plop3 uplop3
+      ;; UNVERIFIED: derived from ScarletNX sm86.sail execute_PSETP (predicate combine inferred).
+      psetp p2r-ir up2ur-rr up2ur-ri up2ur-ir r2p-ir
+      ;; UNVERIFIED: S2R/S2UR SRZ (#xFF) reads 0 per Ampere SASS; non-SRZ system registers refuse.
+      cs2r r2ur s2r s2ur
+      ;; single-precision floating point
+      fadd-rr fadd-ri fadd-rc fadd-ir fadd-cr fadd-ur fadd-ru
+      fmul-rr fmul-ir fmul-cr fmul-ur
+      ffma-rr ffma-ri ffma-rc ffma-ir ffma-cr ffma-ur ffma-ru
+      fmnmx-rr fmnmx-ir fmnmx-cr fmnmx-ur
+      fset-rr fset-ir fset-cr fset-ur fsetp-rr fsetp-ir fsetp-cr fsetp-ur
+      fsel-rr fsel-ir fsel-cr fsel-ur mufu-rr mufu-cr mufu-ur
+      f2f-rr f2f-ir f2f-cr f2f-ur f2i-rr f2i-cr f2i-ur i2f-rr i2f-cr i2f-ur i2fp-rr i2fp-cr i2fp-ur
+      frnd-rr frnd-ir frnd-cr frnd-ur
+      ;; packed FP16x2 (exact F32 widening), HADD2 / HADD2.F32, HFMA2.MMA, and F32 -> F16x2 packing
+      hadd2-rr hadd2-rc hadd2-cr hadd2-ur hadd2-ru
+      hmul2-rr hmul2-cr hmul2-ur hmnmx2-rr hmnmx2-cr hmnmx2-ur hsetp2-rr hsetp2-rc
+      ;; UNVERIFIED: HFMA2 (non-MMA) lowered via exact F32 widening + TwoSum tie-break; untested on retail hardware.
+      hfma2-rr hfma2-rc hfma2-cr hfma2-ur hfma2-ru
+      ;; UNVERIFIED: HFMA2.MMA (RZ product + C) lowered via F32 widening; untested on retail hardware.
+      hfma2-mma-rr hfma2-mma-ri
+      f2fp-rr f2fp-ri f2fp-rc f2fp-ir f2fp-cr f2fp-ur f2fp-ru
+      ;; UNVERIFIED: F2IP packed 2x float->int8 conversion; untested on retail hardware.
+      f2ip
+      ;; double-precision floating point (binary64)
+      dadd-rr dadd-rc dadd-ir dadd-cr dadd-ur dadd-ru
+      dmul-rr dmul-cr dmul-ur dfma-rr dfma-rc dfma-cr dfma-ur dfma-ru
+      f2f64-rr f2f64-cr f2f64-ur
+      ;; UNVERIFIED: F2I.U64.F32 & I2F.F32.U64 decomposed into 32-bit limbs/MSB; untested on retail hardware.
+      f2i64-rr f2i64-ir f2i64-cr f2i64-ur i2f64-rr
+      ;; constant buffers and stage I/O
+      ldc uldc uldc-idx ald ast ipa ipa-u
+      ;; barriers and memory
+      bar membar ldg ldg-nou stg stg-nou
+      ;; textures (bound, bindless via sm86-track-handle, uniform queries and uniform handles)
+      txq txq-b txq-u tmml tex tex-b tex-u tld tld-u tld4 tld4-b tld4-u txd txd-u)
+    "Host-neutral list of SM86 instructions lowered by runtime shader translators."))

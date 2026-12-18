@@ -56,8 +56,8 @@
    #:sm86-lane-step #:sm86-warp-start #:sm86-warp-step #:sm86-warp-run
    ;; SM86 assembler (sm86-asm.lisp)
    #:sm86-assemble #:sm86-program #:sm86-disassemble
-   ;; SM86 host interface, modifier sets, handle tracking and SPH v4 (sm86-host.lisp)
-   #:*sm86-modifier-sets*
+   ;; SM86 host interface, modifier sets, handle tracking and SPH v4 (sass128-host.lisp)
+   #:*sm86-modifier-sets* #:*sm86-xl-names*
    #:sm86-btag-make #:sm86-btag-mode #:sm86-btag-op #:sm86-btag-bank1 #:sm86-btag-off1
    #:sm86-btag-bank2 #:sm86-btag-off2 #:sm86-btag-imm #:sm86-track-handle
    #:+sph4-words+ #:+sph-type-vtg+ #:+sph-type-ps+

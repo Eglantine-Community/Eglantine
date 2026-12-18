@@ -62,7 +62,7 @@ and `nvsass` (`sm86`). `machine.cmake` declares
 `files.cmake` loads `../nx/gpuvk.lisp` (or `../nx/gpudx12.lisp` when
 `-DXSPE_GPU=dx12`) so GPU channels and NVN calls drive presentation and
 count frames via `*VI-SHOWN*`. The Switch 2 has an Ampere GPU (GA10F)
-with SM86 shaders and Turing's macro unit ([SCARLETNX]). `src/isel/sm86spv.lisp`
+with SM86 shaders and Turing's macro unit ([SCARLETNX]). `src/isel/guest-sm86.lisp`
 and `src/sys/ounce/gpuvk-sm86.lisp` lower SM86 shaders onto SPIR-V through `dev/gpu/nvgpu`
 without loading SM53.
 
@@ -132,8 +132,8 @@ src/dev/gpu/nvgpu/model/ga10f.lisp; question 5 of the plan, answer a): the
 AMPERE_COMPUTE_B, AMPERE_DMA_COPY_B, the GPFIFO class 0xC76F) and the
 launch descriptor QMD 3.0, from NVIDIA's headers ([OPENGPUDOC]). In
 Vulkan builds (`src/sys/ounce/gpuvk-sm86.lisp`), draws route `gpuvk.lisp`'s
-shader translation step to SM86 -> SPIR-V (`isel:sm86spv`,
-`src/isel/sm86spv.lisp`) by reading 32-word SPH v4 headers and 128-bit
+shader translation step to SM86 -> SPIR-V (`isel:sm86spv`, instantiated from
+`src/isel/guest-sm86.lisp`) by reading 32-word SPH v4 headers and 128-bit
 SM86 instructions and emitting modules through the presenter while
 reusing `gpuvk.lisp`'s clears, targets, constant data blocks, and
 unit/bindless binding; the 3D engine's
@@ -174,7 +174,7 @@ the A78C's EL0 model and its features (done: the a78c model), nvdrv and
 the Ampere GPU model (done: `ga10f`), the Turing macros (done:
 src/isa/nvmme), GPU presenter and NVN hooks wiring (done: `gpuvk.lisp` /
 `gpudx12.lisp` and `XSPE_NN_HOOK_AREAS sys/nx/nvn`), FP16 (done: `a78c.lisp`),
-SM86 to SPIR-V core and `ounce` draw wiring (done: `src/isel/sm86spv.lisp` and
+SM86 to SPIR-V core and `ounce` draw wiring (done: `src/isel/guest-sm86.lisp` and
 `src/sys/ounce/gpuvk-sm86.lisp`, expanded with Wave 4 FP16x2 `HADD2`/`HADD2.F32`/`HFMA2.MMA`/`F2F-IR`,
 Wave 5 `F2IP`/`PSETP`/`BMOV`/`LEPC`/non-RZ `SHF` verification and watchdog stall diagnostics,
 and Wave 6 non-MMA `HFMA2`/`F2I64`/`I2F64`/`S2R`/`S2UR` (`SRZ`) and `machine-peek` `--peek`
