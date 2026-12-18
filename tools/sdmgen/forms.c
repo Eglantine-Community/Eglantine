@@ -100,6 +100,19 @@ static const char* parse_opcode(Form* f, const char* s0) {
         char* ib = strstr(buf, " /ib");
         if (ib && (!ib[4] || ib[4] == ' ')) memmove(ib + 1, ib + 2, strlen(ib + 2) + 1);
     }
+    /* L-107: ADX spells W in lower case; the legacy SSE4.2 string compares spell ib as imm8. */
+    {
+        char* w = strstr(buf, "REX.w ");
+        /* Separate the system rows' ModR/M word for the encoder too. */
+        char* op = strstr(buf, "0F ");
+        if (op && (!strcmp(op, "0F 01/7") || !strcmp(op, "0F 02/r"))) {
+            if (strlen(buf) + 1 >= sizeof buf) return "an opcode column too long";
+            memmove(op + 6, op + 5, 3);
+            op[5] = ' ';
+        }
+        if (w) w[4] = 'W';
+        if ((w = strstr(buf, " /r imm8")) && !w[8]) strcpy(w + 4, "ib");
+    }
     /* the column as the description keeps it: pdftotext's spaces and commas mended */
     snprintf(f->opcode, sizeof f->opcode, "%s", buf);
     {
@@ -249,6 +262,8 @@ static int operand(Form* f, const char* s, Opnd* o, const char** why) {
     int k, n;
     char* end;
     memset(o, 0, sizeof *o);
+    /* LAR and LSL (L-107): the same width on either side, as in the system forms. */
+    if (!strcmp(s, "r16/m16")) s = "r/m16";
     snprintf(o->text, sizeof o->text, "%s", s);
     /* IN and OUT's port (Vol. 2A, IN; Vol. 2B, OUT): DX or a byte immediate, a number in the I/O address space
        (Vol. 1, 20.3), which the machine's port space answers (defx86's port class); its width the access's, the
@@ -586,6 +601,8 @@ static void forms_of(const Page* p, Forms* out) {
                 /* L-85: VPAND's VEX.256 row 'ymm3/.m256', a stray period */
                 while ((m = strstr(ins, "/.m")) != NULL) memmove(m + 1, m + 2, strlen(m + 2) + 1);
             }
+            /* L-107: LAR's REX.W row prints r32, but its Description specifies a 64-bit destination. */
+            if (!strcmp(ins, "LAR r32, r64/m16") && starts(row->c[0], "REX.W")) memcpy(ins + 4, "r64", 3);
             snprintf(f.text, sizeof f.text, "%s", ins);
             q = sp ? sp + 1 : NULL;
             while (q && n < 6) {
@@ -779,6 +796,10 @@ static void forms_of(const Page* p, Forms* out) {
             condition_of(&f, row->c[6]);
         }
         lisp_name(&f);
+        /* The string mask result is implicitly XMM0 (Vol. 2B, 4.1). Let ordinary vector
+           writeback preserve its upper lanes for legacy encodings and clear them for VEX. */
+        if (n == 3 && (!strcmp(p->name, "PCMPESTRM") || !strcmp(p->name, "PCMPISTRM")))
+            f.op[f.nops++] = (Opnd){.name = "res", .role = R_FIXED, .cls = CL_VEC, .width = 128, .write = 1};
         if (!f.evex || !er) {
             add_form(out, &f);
             continue;

@@ -1364,6 +1364,16 @@
       (setq dest (dpb 18446744073709551615 (byte 64 64) dest))
       (setq dest (dpb 0 (byte 64 64) dest))))
 
+(definsn i386 pcmpestri.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000000000000000000000000001010010000000011101100001"
+  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "66 0F 3A 61 /r ib" :asm "PCMPESTRI xmm1, xmm2/m128, imm8" :page "PCMPESTRI" :vlen 128 :cpuid (:sse4-2))
+  (x86-pcmpstr-exec t t dest src1 src2))
+
+(definsn i386 pcmpestrm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000000000000000000000000001010010000000011101100000"
+  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r) (res :fixed vec 128 :w :fixed 0))
+  (:props :opcode "66 0F 3A 60 /r ib" :asm "PCMPESTRM xmm1, xmm2/m128, imm8" :page "PCMPESTRM" :vlen 128 :cpuid (:sse4-2))
+  (x86-pcmpstr-exec t nil dest src1 src2))
+
 (definsn i386 pcmpgtb.xmm.xmm/m128 "imm:64 vvvv:5 rm:5 reg:5 000010010000000000000000000000000000010010000000010101100100"
   (:operands (dest :reg vec 128 :rw) (src :rm vec 128 :r :mem 128))
   (:props :opcode "66 0F 64 /r" :asm "PCMPGTB xmm1, xmm2/m128" :page "PCMPGTB/PCMPGTW/PCMPGTD" :vlen 128 :cpuid (:sse2))
@@ -1469,6 +1479,16 @@
   (if (> (sext 64 (bit-field dest 64 64)) (sext 64 (bit-field src 64 64)))
       (setq dest (dpb 18446744073709551615 (byte 64 64) dest))
       (setq dest (dpb 0 (byte 64 64) dest))))
+
+(definsn i386 pcmpistri.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000000000000000000000000001010010000000011101100011"
+  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:props :opcode "66 0F 3A 63 /r ib" :asm "PCMPISTRI xmm1, xmm2/m128, imm8" :page "PCMPISTRI" :vlen 128 :cpuid (:sse4-2))
+  (x86-pcmpstr-exec nil t dest src1 src2))
+
+(definsn i386 pcmpistrm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000000000000000000000000001010010000000011101100010"
+  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r) (res :fixed vec 128 :w :fixed 0))
+  (:props :opcode "66 0F 3A 62 /r ib" :asm "PCMPISTRM xmm1, xmm2/m128, imm8" :page "PCMPISTRM" :vlen 128 :cpuid (:sse4-2))
+  (x86-pcmpstr-exec nil nil dest src1 src2))
 
 (definsn i386 pextrb.reg/m8.xmm.imm8 "imm:64 vvvv:5 rm:5 reg:5 000001010000000000000000000000000001010010000000011100010100"
   (:operands (dest :rm gpr 32 :w :mem 8) (src1 :reg vec 128 :r) (src2 :imm imm 8 :r))
@@ -3085,4 +3105,4 @@
   (:props :opcode "NP 0F 57 /r" :asm "XORPS xmm1, xmm2/m128" :page "XORPS" :vlen 128 :cpuid (:sse))
   (setq dest (vmap 32 (lambda (a b) (logxor a b)) dest src)))
 
-;;; 271 forms: 271 with semantics, 0 unread
+;;; 275 forms: 275 with semantics, 0 unread

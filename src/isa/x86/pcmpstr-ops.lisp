@@ -1,7 +1,7 @@
 ;;;; pcmpstr-ops.lisp - x86-64 PCMP{E,I}STR{I,M} helper functions (SDM Vol. 2B, section 4.1).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Loaded before gen/avx.lisp so generated VPCMP{E,I}STR{I,M} bodies and
+;;;; Loaded before gen/sse.lisp so generated PCMP{E,I}STR{I,M} bodies and
 ;;;; pcmpstr.lisp's REX.W/VEX.W1 overrides share the same implementation.
 
 (in-package :isa.x86)
@@ -92,16 +92,15 @@
             (setq m (logior m (ash (- (ash 1 w) 1) (* w i))))))
         m)))
 
-(defmacro x86-pcmpstr-exec (explicit index dest src1 src2)
+(defmacro x86-pcmpstr-exec (explicit index dest src1 src2 &optional (wide 0))
   "execute PCMP{E,I}STR{I,M} (SDM Vol. 2B section 4.1) on DEST, SRC1 and imm8 SRC2"
   `(let ((la 0) (lb 0) (r 0))
-     (setq la ,(if explicit `(x86-pcmpstr-explicit rax ,src2 0) `(x86-pcmpstr-implicit ,dest ,src2))
-           lb ,(if explicit `(x86-pcmpstr-explicit rdx ,src2 0) `(x86-pcmpstr-implicit ,src1 ,src2)))
+     (setq la ,(if explicit `(x86-pcmpstr-explicit rax ,src2 ,wide) `(x86-pcmpstr-implicit ,dest ,src2))
+           lb ,(if explicit `(x86-pcmpstr-explicit rdx ,src2 ,wide) `(x86-pcmpstr-implicit ,src1 ,src2)))
      (setq r (x86-pcmpstr ,dest ,src1 la lb ,src2))
      ,(if index
           `(setq rcx (x86-pcmpstr-index r ,src2))
-          `(progn (setf (aref (x86-xmm cpu) 0) (x86-pcmpstr-mask r ,src2)
-                        (aref (x86-ymmh cpu) 0) 0)))
+          `(setq res (x86-pcmpstr-mask r ,src2)))
      (setq cf (if (= r 0) 0 1)
            zf (if (< lb (if (logbitp 0 ,src2) 8 16)) 1 0)
            sf (if (< la (if (logbitp 0 ,src2) 8 16)) 1 0)

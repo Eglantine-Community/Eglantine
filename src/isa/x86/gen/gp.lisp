@@ -188,6 +188,15 @@
     (setq dest (wrap 32 temp))
     (setq cf (bit-at temp 32))))
 
+(definsn x86 adcx.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010011011110110"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "66 REX.W 0F 38 F6 /r" :asm "ADCX r64, r/m64" :page "ADCX" :opsize 64 :cpuid (:adx))
+  (let ((temp 0))
+    (declare (type (unsigned-byte 128) temp))
+    (setq temp (dpb (+ (+ dest src) cf) (byte 65 0) temp))
+    (setq dest (wrap 64 temp))
+    (setq cf (bit-at temp 64))))
+
 (definsn x86 add.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000000100"
   (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
   (:props :opcode "04 ib" :asm "ADD AL, imm8" :page "ADD" :opsize 8)
@@ -366,6 +375,15 @@
     (setq temp (dpb (+ (+ dest src) of) (byte 33 0) temp))
     (setq dest (wrap 32 temp))
     (setq of (bit-at temp 32))))
+
+(definsn x86 adox.r64.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010101011110110"
+  (:operands (dest :reg gpr 64 :rw) (src :rm gpr 64 :r :mem 64))
+  (:props :opcode "F3 REX.W 0F 38 F6 /r" :asm "ADOX r64, r/m64" :page "ADOX " :opsize 64 :cpuid (:adx))
+  (let ((temp 0))
+    (declare (type (unsigned-byte 128) temp))
+    (setq temp (dpb (+ (+ dest src) of) (byte 65 0) temp))
+    (setq dest (wrap 64 temp))
+    (setq of (bit-at temp 64))))
 
 (definsn x86 and.al.imm8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000001000000000000000000100100"
   (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :imm imm 8 :r))
@@ -2874,6 +2892,11 @@
   (:props :opcode "0F 08" :asm "INVD" :page "INVD" :opsize 32
    :unread "a statement: Flush"))
 
+(definsn x86 invlpg.m "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000010000000000000100000001"
+  (:operands (src :rm mem 64 :r :mem 8))
+  (:props :opcode "0F 01 /7" :asm "INVLPG m" :page "INVLPG" :opsize 32
+   :unread "a statement: Invalidate"))
+
 (definsn x86 invpcid.r64.m128 "imm:64 vvvv:5 rm:5 reg:5 000000001000000001000000000000000000010010000000011010000010"
   (:operands (dest :reg gpr 64 :r) (src :rm mem 128 :r :mem 128))
   (:props :opcode "66 0F 38 82 /r" :asm "INVPCID r64, m128" :page "INVPCID" :opsize 64 :cpuid (:invpcid)
@@ -3419,6 +3442,21 @@
     (setq temprip src)
     (setq rip temprip)))
 
+(definsn x86 lar.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010100000010"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 02 /r" :asm "LAR r16, r16/m16" :page "LAR" :opsize 16
+   :unread "a condition in words: Offset ( SRC ) > descriptor table limit"))
+
+(definsn x86 lar.r32.r32/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000100000010"
+  (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 16))
+  (:props :opcode "0F 02 /r" :asm "LAR r32, r32/m16" :page "LAR" :opsize 32
+   :unread "a condition in words: Offset ( SRC ) > descriptor table limit"))
+
+(definsn x86 lar.r64.r64/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000010000100000010"
+  (:operands (dest :reg gpr 64 :w) (src :rm gpr 64 :r :mem 16))
+  (:props :opcode "REX.W + 0F 02 /r" :asm "LAR r64, r64/m16" :page "LAR" :opsize 64
+   :unread "a condition in words: Offset ( SRC ) > descriptor table limit"))
+
 (definsn x86 ldmxcsr.m32 "imm:64 vvvv:5 rm:5 reg:5 000000000000000001000000000000000000000110000000000110101110"
   (:operands (src :rm mem 32 :r :mem 32))
   (:props :opcode "NP 0F AE /2" :asm "LDMXCSR m32" :page "LDMXCSR" :opsize 32 :cpuid (:sse))
@@ -3531,6 +3569,11 @@
   (:operands (src :imm rel 8 :r))
   (:props :opcode "E0 cb" :asm "LOOPNE rel8" :page "LOOP/LOOPcc" :opsize 32
    :unread "a statement: Count is RCX"))
+
+(definsn x86 lsl.r16.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000010100000011"
+  (:operands (dest :reg gpr 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "0F 03 /r" :asm "LSL r16, r16/m16" :page "LSL" :opsize 16
+   :unread "a condition in words: SRC ( Offset ) > descriptor table limit"))
 
 (definsn x86 lsl.r32.r32/m16 "imm:64 vvvv:5 rm:5 reg:5 000001001000000000000000000000000000010010000000000100000011"
   (:operands (dest :reg gpr 32 :w) (src :rm gpr 32 :r :mem 16))
@@ -8123,4 +8166,4 @@
   (:operands (src :rm mem 8 :r :mem 8))
   (:props :opcode "0F 0D /2" :asm "PREFETCHWT1 m8" :page "PREFETCHWT1" :opsize 32 :cpuid (:prefetchwt1)))
 
-;;; 879 forms: 729 with semantics, 150 unread
+;;; 886 forms: 731 with semantics, 155 unread

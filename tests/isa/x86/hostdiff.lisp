@@ -48,9 +48,8 @@
     (dolist (r '(rax rcx rdx))
       (when (member r written)
         (push (list (position r *x86-gpr-names*)
-                    (if (and (= w 8) (= (length ops) 1)) 16 w)) out)))
-    (when (eq (caar body) 'x86-pcmpstr-exec)
-      (push (if (third (car body)) '(1 32) '(8 128)) out))
+                    ;; A string index writes ECX (zero-extended) with no scalar operand size.
+                    (cond ((zerop w) 64) ((and (= w 8) (= (length ops) 1)) 16) (t w))) out)))
     (when (member (x86f-name f) '(vzeroall vzeroupper))
       (dotimes (i 4) (push (list (+ 8 i) 256) out)))
     (unless out

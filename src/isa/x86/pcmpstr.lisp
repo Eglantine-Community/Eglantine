@@ -1,8 +1,7 @@
 ;;;; pcmpstr.lisp - x86-64 PCMPESTRI, PCMPESTRM, PCMPISTRI, PCMPISTRM and their VEX forms (SSE4.2)
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Their pages have no Operation section (sdmgen leaves them unread, the
-;;;; legacy rows unread too); the operation is [SDM]'s (325383-093US, Vol. 2B)
+;;;; Their pages have no Operation section; the operation is [SDM]'s (325383-093US, Vol. 2B)
 ;;;; section 4.1, "Imm8 Control Byte Operation for PCMPESTRI / PCMPESTRM /
 ;;;; PCMPISTRI / PCMPISTRM", in words:
 ;;;;
@@ -40,34 +39,15 @@
 
 (in-package :isa.x86)
 
-;; helper functions x86-pcmpstr-* live in pcmpstr-ops.lisp (loaded before gen/avx.lisp)
-;; the forms: I or E (the lengths), I or M (the result); A xmm1, B xmm2/m128, IMM the control byte
-(macrolet ((defpcmpstr (name opcode asm page cpuid explicit index &optional (wide 0))
+;; The tables give the base forms. Supply the wide lengths from the operand size tables.
+(macrolet ((defpcmpstr (name opcode asm page cpuid index)
              `(defx86 ,name ,opcode
                 ((dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r)
                  ,@(unless index '((res :fixed vec 128 :w :fixed 0))))
                 (:asm ,asm) (:page ,page) (:vlen 128) (:cpuid ,@cpuid)
-                (let ((la 0) (lb 0) (r 0))
-                  (setq la ,(if explicit (list 'x86-pcmpstr-explicit 'rax 'src2 wide) '(x86-pcmpstr-implicit dest src2))
-                        lb ,(if explicit (list 'x86-pcmpstr-explicit 'rdx 'src2 wide) '(x86-pcmpstr-implicit src1 src2)))
-                  (setq r (x86-pcmpstr dest src1 la lb src2))
-                  ,(if index
-                       '(setq rcx (x86-pcmpstr-index r src2))
-                       '(setq res (x86-pcmpstr-mask r src2)))
-                  (setq cf (if (= r 0) 0 1)
-                        zf (if (< lb (if (logbitp 0 src2) 8 16)) 1 0)
-                        sf (if (< la (if (logbitp 0 src2) 8 16)) 1 0)
-                        of (logand r 1) af 0 pf 0)))))
-  (defpcmpstr pcmpestri.xmm.xmm/m128.imm8 "66 0F 3A 61 /r ib" "PCMPESTRI xmm1, xmm2/m128, imm8" "PCMPESTRI" (:sse4-2) t t)
-  (defpcmpstr pcmpestrm.xmm.xmm/m128.imm8 "66 0F 3A 60 /r ib" "PCMPESTRM xmm1, xmm2/m128, imm8" "PCMPESTRM" (:sse4-2) t nil)
-  (defpcmpstr pcmpistri.xmm.xmm/m128.imm8 "66 0F 3A 63 /r ib" "PCMPISTRI xmm1, xmm2/m128, imm8" "PCMPISTRI" (:sse4-2) nil t)
-  (defpcmpstr pcmpistrm.xmm.xmm/m128.imm8 "66 0F 3A 62 /r ib" "PCMPISTRM xmm1, xmm2/m128, imm8" "PCMPISTRM" (:sse4-2) nil nil)
-  (defpcmpstr vpcmpestri.xmm.xmm/m128.imm8 "VEX.128.66.0F3A 61 /r ib" "VPCMPESTRI xmm1, xmm2/m128, imm8" "PCMPESTRI" (:avx) t t)
-  (defpcmpstr vpcmpestrm.xmm.xmm/m128.imm8 "VEX.128.66.0F3A 60 /r ib" "VPCMPESTRM xmm1, xmm2/m128, imm8" "PCMPESTRM" (:avx) t nil)
-  (defpcmpstr vpcmpistri.xmm.xmm/m128.imm8 "VEX.128.66.0F3A.WIG 63 /r ib" "VPCMPISTRI xmm1, xmm2/m128, imm8" "PCMPISTRI" (:avx) nil t)
-  (defpcmpstr vpcmpistrm.xmm.xmm/m128.imm8 "VEX.128.66.0F3A.WIG 62 /r ib" "VPCMPISTRM xmm1, xmm2/m128, imm8" "PCMPISTRM" (:avx) nil nil)
+                (x86-pcmpstr-exec t ,index dest src1 src2 1))))
   ;; "64 bit + REX.W": the lengths in RAX and RDX
-  (defpcmpstr pcmpestri.xmm.xmm/m128.imm8~2 "66 REX.W 0F 3A 61 /r ib" "PCMPESTRI xmm1, xmm2/m128, imm8" "PCMPESTRI" (:sse4-2) t t 1)
-  (defpcmpstr pcmpestrm.xmm.xmm/m128.imm8~2 "66 REX.W 0F 3A 60 /r ib" "PCMPESTRM xmm1, xmm2/m128, imm8" "PCMPESTRM" (:sse4-2) t nil 1)
-  (defpcmpstr vpcmpestri.xmm.xmm/m128.imm8~2 "VEX.128.66.0F3A.W1 61 /r ib" "VPCMPESTRI xmm1, xmm2/m128, imm8" "PCMPESTRI" (:avx) t t 1)
-  (defpcmpstr vpcmpestrm.xmm.xmm/m128.imm8~2 "VEX.128.66.0F3A.W1 60 /r ib" "VPCMPESTRM xmm1, xmm2/m128, imm8" "PCMPESTRM" (:avx) t nil 1))
+  (defpcmpstr pcmpestri.xmm.xmm/m128.imm8~2 "66 REX.W 0F 3A 61 /r ib" "PCMPESTRI xmm1, xmm2/m128, imm8" "PCMPESTRI" (:sse4-2) t)
+  (defpcmpstr pcmpestrm.xmm.xmm/m128.imm8~2 "66 REX.W 0F 3A 60 /r ib" "PCMPESTRM xmm1, xmm2/m128, imm8" "PCMPESTRM" (:sse4-2) nil)
+  (defpcmpstr vpcmpestri.xmm.xmm/m128.imm8~2 "VEX.128.66.0F3A.W1 61 /r ib" "VPCMPESTRI xmm1, xmm2/m128, imm8" "PCMPESTRI" (:avx) t)
+  (defpcmpstr vpcmpestrm.xmm.xmm/m128.imm8~2 "VEX.128.66.0F3A.W1 60 /r ib" "VPCMPESTRM xmm1, xmm2/m128, imm8" "PCMPESTRM" (:avx) nil))

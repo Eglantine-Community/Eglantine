@@ -48,6 +48,30 @@
           ,@(loop for (n v) in regs collect `(check ,what (gpr ,n) ,v))
           ,@(when flags `((check ,(concatenate 'string what " flags") (flags) ,flags)))))
 
+(fresh #xFFFFFFFFFFFFFFFF 0)
+(set-flags "CPAZS-")
+(check-op "adcx carry" (x86-run adcx.r64.r/m64 0 1) ((0 0)) "CPAZS-")
+(fresh #xFFFFFFFFFFFFFFFF 0)
+(set-flags "-PAZSO")
+(check-op "adox carry" (x86-run adox.r64.r/m64 0 1) ((0 0)) "-PAZSO")
+(fresh #xFFFFFFFF 0)
+(set-flags "C----O")
+(check-op "adcx clears only CF" (x86-run adcx.r64.r/m64 0 1) ((0 #x100000000)) "-----O")
+(check-op "adox clears only OF" (x86-run adox.r64.r/m64 0 1) ((0 #x100000001)) "------")
+
+;; "lo" in "hello": any matching byte at 2..4, ordered match at 3.
+(fresh 2 0 5)
+(setf (aref (x86-xmm *cpu*) 1) #x6F6C
+      (aref (x86-xmm *cpu*) 2) #x6F6C6C6568
+      (aref (x86-ymmh *cpu*) 0) #xA5)
+(check-op "pcmpistri" (x86-run pcmpistri.xmm.xmm/m128.imm8 1 2 0) ((1 2)) "C--ZS-")
+(check-op "pcmpestri" (x86-run pcmpestri.xmm.xmm/m128.imm8 1 2 #x0C) ((1 3)) "C--ZS-")
+(x86-run pcmpistrm.xmm.xmm/m128.imm8 1 2 #x40)
+(check "pcmpistrm" (aref (x86-xmm *cpu*) 0) #xFFFFFF0000)
+(x86-run pcmpestrm.xmm.xmm/m128.imm8 1 2 #x0C)
+(check "pcmpestrm" (aref (x86-xmm *cpu*) 0) 8)
+(check "legacy masks preserve YMM0 high" (aref (x86-ymmh *cpu*) 0) #xA5)
+
 ;;; ADD, SUB, ADC, SBB, CMP, NEG, INC, DEC: the flags of sums
 (fresh #xFFFFFFFFFFFFFFFF 1)
 (check-op "add 64 carry" (x86-run add.r/m64.r64 0 1) ((0 0)) "CPAZ--")

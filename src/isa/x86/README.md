@@ -23,7 +23,7 @@ The forms are not written by hand. `tools/sdmgen` (C99, run only with
 | `gen/avx.lisp` | the VEX forms: AVX, AVX2, BMI1/2, FMA (generated) |
 | `gen/avx512.lisp` | the EVEX forms read: AVX-512F's scalar forms with embedded rounding (one per rounding), and the unmasked `EVEX.128` vector forms without broadcast or embedded rounding (generated) |
 | `aes.lisp` | the AES transformations the AES-NI pages name and do not define (ShiftRows, SubBytes, MixColumns, their inverses, SubWord, RotWord), from [FIPS197]: sdmgen reads each call as its macro |
-| `pcmpstr.lisp` | SSE4.2's string compares, PCMPESTRI/M and PCMPISTRI/M and their VEX forms: no Operation section on their pages, written from the SDM's section 4.1 (by hand) |
+| `pcmpstr.lisp` | Wide length variants of PCMPESTRI/M and VPCMPESTRI/M. The generated base forms share their section 4.1 semantics in `pcmpstr-ops.lisp`. |
 | `misc.lisp` | remaining user-mode instructions not read by sdmgen: MMX/SSE conversions (`CVTPI2PD`, `CVTPI2PS`, `CVTPS2PI`, `CVTTPD2PI`, `CVTTPS2PI`, `MASKMOVQ`, `PSHUFW`), `FXSAVE`/`FXRSTOR`, `XSAVE`/`XSAVEOPT`/`XSAVEC`/`XRSTOR`, `RDTSCP`/`RDPID`, `RDRAND`/`RDSEED`, `TESTUI`/`UIRET`, TSX (`XTEST`/`XABORT`/`XEND`/`XSUSLDTRK`/`XRESLDTRK`), CET user (`INCSSPD`/`INCSSPQ`/`SAVEPREVSSP`), `PTWRITE`, and `LOCK` |
 | `gen/unread.lisp` | `*x86-unread*`: every form or row not read, with why (generated) |
 | `encfit.lisp` | `x86e` (an encoding word's field), `define-x86-mode-tables`, and `x86-unfit-p`: every value an emitter is given (here and IA-32's) against the field that holds it, a refusal said and the run stopped (IA-32 loads it too) |
@@ -346,6 +346,7 @@ L-*n* found here.
 | L-104 | VEXTRACTI32X4, VEXTRACTI64X2 | a loop over the writemask into `TMP_DEST` | the EVEX.256 forms, unmasked, as VEXTRACTI128's register destination section | `VEXTRACTI128_VEXTRACTI32x4.sdm` |
 | L-105 | PSHUFHW | VPSHUFHW VEX.256's `DEST[207192]`, a colon lost (read as a 1-bit write at bit 207192) | `DEST[207:192]` | `PSHUFHW.sdm`, `lisp.c` |
 | L-106 | MOV | note 2's mark glued to the segment register rows' operands (`Sreg2`, `r/m162`); `r16/r32/m16`; `MOV Sreg, r/m16`'s `r/m16` | `Sreg`, `r/m16`; the 32-bit operand size's row (the 16-bit one is `MOV r/m16, Sreg`, 66H): a register zero-extended, 16 bits of memory; 8E /r reads 16 bits at any operand size, its row the encoding with no 66H | `pages.c` (the marks), `forms.c` |
+| L-107 | ADCX, ADOX, PCMP{E,I}STR{I,M}, INVLPG, LAR, LSL | `REX.w`, `/r imm8`, `01/7`, `02/r`, `r16/m16`, LAR's `m161` and REX.W destination `r32` | `REX.W`, `/r ib`, attached ModR/M suffixes, `r/m16`, drop note 1 and use the Description's 64-bit destination | `forms.c`, `pages.c` |
 | L-19 | COMISD, COMISS, UCOMISD, UCOMISS | `RESULT := OrderedCompare(DEST[63:0] <> SRC[63:0]) { CASE (RESULT) OF UNORDERED: ZF,PF,CF := 111; ... }` | the compare of two operands, then each flag | the four `.sdm` |
 
 Floating-point pages (a title that says `Floating-Point`, a precision, or

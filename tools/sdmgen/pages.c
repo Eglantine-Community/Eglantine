@@ -254,9 +254,9 @@ static int opcode_start(const char* line) {
 }
 
 /* "r/m8*1", "r81" or "imm81" (a footnote's mark after an 8-bit operand): the mark dropped; and MOV's
-   "Sreg2" and "r/m162" (L-106: its note 2 on the segment register rows) */
+   "Sreg2" and "r/m162" (L-106: its note 2 on the segment register rows), and LAR's "r32/m161" (L-107) */
 static void drop_footnotes(char* s) {
-    static const char* const ops[] = {"r/m8", "r8", "m8", "r/m16", "Sreg", NULL};
+    static const char* const ops[] = {"r/m8", "r8", "m8", "r/m16", "Sreg", "/m16", NULL};
     size_t i;
     for (i = 0; s[i]; ++i) {
         int k;

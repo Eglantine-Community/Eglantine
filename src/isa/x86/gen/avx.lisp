@@ -3126,7 +3126,7 @@
   (x86-pcmpstr-exec t t dest src1 src2))
 
 (definsn x86 vpcmpestrm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000000000000000000000000001010010010100001101100000"
-  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r) (res :fixed vec 128 :w :fixed 0))
   (:props :opcode "VEX.128.66.0F3A 60 /r ib" :asm "VPCMPESTRM xmm1, xmm2/m128, imm8" :page "PCMPESTRM" :vlen 128 :cpuid (:avx))
   (x86-pcmpstr-exec t nil dest src1 src2))
 
@@ -3438,7 +3438,7 @@
   (x86-pcmpstr-exec nil t dest src1 src2))
 
 (definsn x86 vpcmpistrm.xmm.xmm/m128.imm8 "imm:64 vvvv:5 rm:5 reg:5 000010010000001000000000000000000001010010010100001101100010"
-  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r))
+  (:operands (dest :reg vec 128 :r) (src1 :rm vec 128 :r :mem 128) (src2 :imm imm 8 :r) (res :fixed vec 128 :w :fixed 0))
   (:props :opcode "VEX.128.66.0F3A.WIG 62 /r ib" :asm "VPCMPISTRM xmm1, xmm2/m128, imm8" :page "PCMPISTRM" :vlen 128 :cpuid (:avx))
   (x86-pcmpstr-exec nil nil dest src1 src2))
 

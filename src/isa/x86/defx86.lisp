@@ -324,6 +324,9 @@
   (defun x86-definer (name encoding options body)
     "DEFINSN of the ISA x86 (DEFISA's :definer): the form's DEFX86-IN"
     (multiple-value-bind (opcode operands opts) (x86-definsn-options (x86-mode :x86) name encoding options)
+      ;; Expose the implicit length registers, result and flags before x86-body-symbols scans the body.
+      (when (and (consp (first body)) (eq (caar body) 'x86-pcmpstr-exec))
+        (setq body (list (macroexpand-1 (first body)))))
       `(defx86-in :x86 ,name ,opcode ,operands ,@opts ,@body)))
 
   (defun x86-float-body-p (body)

@@ -1,7 +1,7 @@
 model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat), -march=pentiumpro
   adx: 0 present, 2 absent
   aes: 0 present, 6 absent
-  base: 541 present, 0 absent
+  base: 544 present, 0 absent
   bmi1: 0 present, 2 absent
   cet-ibt: 0 present, 2 absent
   cet-ss: 0 present, 4 absent
@@ -17,7 +17,7 @@ model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat), -march=pen
   fxsr: 0 present, 2 absent
   gfni: 0 present, 3 absent
   hle: 0 present, 1 absent
-  i486: 6 present, 0 absent
+  i486: 7 present, 0 absent
   i686: 3 present, 0 absent
   invpcid: 0 present, 1 absent
   lzcnt: 0 present, 2 absent
@@ -47,7 +47,7 @@ model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat), -march=pen
   sse2: 0 present, 141 absent
   sse3: 0 present, 13 absent
   sse4-1: 0 present, 47 absent
-  sse4-2: 0 present, 4 absent
+  sse4-2: 0 present, 8 absent
   ssse3: 0 present, 16 absent
   tsc: 1 present, 0 absent
   tsxldtrk: 0 present, 2 absent
@@ -57,5 +57,5 @@ model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat), -march=pen
   xsavec: 0 present, 1 absent
   xsaveopt: 0 present, 1 absent
   xss: 0 present, 2 absent
-755 forms present, 426 absent, 0 failures
+759 forms present, 430 absent, 0 failures
 [exit 0]
