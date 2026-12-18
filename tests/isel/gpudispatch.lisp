@@ -233,6 +233,19 @@
 (assert (/= (gd-loop 0 1 8 32 200 +plnk-flag-kernel+) +plnk-gpu+))
 (assert (= (gd-loop 0 1 100000 32 200 +plnk-flag-kernel+) +plnk-gpu+))
 
+;; Fixed non-sliced buffer transfer pricing (PLNG-GPU-FIXED): moving a large fixed 10 MiB writable buffer
+;; across a 1000 MB/s link adds ~20 ms fixed transfer to launch cost, keeping n=4096 on CPU while n=1000000
+;; still amortizes it onto the GPU.
+(plng-gpu-cal 1 200000)
+(plng-gpu-slot 0 58000000000 700 18000000 1000 1)
+(plng-begin 0 0 1 4096 32 0 32)
+(plng-fact +plnk-alu+ 0 200)
+(plng-gpu-flags +plnk-flag-kernel+)
+(plng-gpu-fixed (* 10 1024 1024) 32 1)
+(assert (/= (plng-decide) +plnk-gpu+))
+(assert (> (plng-gpu-launch) 20000000000000))
+(assert (= (plng-loop-row 0) (* 20 1024 1024)))
+
 ;; Reset plancore calibration back to CPU default
 (plng-gpu-cal 0 0)
 (assert (= (plng-gpu-ok) 0))

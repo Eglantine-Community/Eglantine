@@ -6387,6 +6387,7 @@ typedef struct {
 	uint8_t is_float;
 	uint8_t read;
 	uint8_t write;
+	uint8_t slice_n; /* 1 when every pass-1 access indexes exact gid (0..n-1): runtime stages min(n, len) */
 } gpu_buf_info;
 
 /* a parameter of a kernel: a variable around the loop (KS_CAPT, a field of the workers' context), a global
@@ -6559,13 +6560,24 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 		plan_call("PLNG-GPU-FLAGS", a);
 	}
 	if (gi && plan_entry("PLNG-GPU-ARR")) {
+		int has_fixed = plan_entry("PLNG-GPU-FIXED") != NULL;
 		for (i = 0; i < gi->nbufs; i++) {
-			uint64_t bytes = gi->bufs[i].elem_bytes ? gi->bufs[i].elem_bytes : 4u;
+			uint64_t eb = gi->bufs[i].elem_bytes ? gi->bufs[i].elem_bytes : 4u;
+			uint64_t wr = gi->bufs[i].write ? 1u : 0u;
 			memset(a, 0, sizeof a);
-			a[0] = bytes;
-			a[1] = bytes * UINT64_C(8);
-			a[2] = gi->bufs[i].write ? 1u : 0u;
-			plan_call("PLNG-GPU-ARR", a);
+			if (gi->bufs[i].slice_n || !has_fixed) {
+				/* sliced to min(n, len): transfer scales linearly with n */
+				a[0] = eb;
+				a[1] = eb * UINT64_C(8);
+				a[2] = wr;
+				plan_call("PLNG-GPU-ARR", a);
+			} else {
+				/* non-sliced: ctil_gpu_for uploads (and reads back if writable) the full array once */
+				a[0] = (uint64_t)gi->bufs[i].arr_t->n * eb;
+				a[1] = eb * UINT64_C(8);
+				a[2] = wr;
+				plan_call("PLNG-GPU-FIXED", a);
+			}
 		}
 	}
 	/* the kernel's own measures on a slot, a calibration's (--gpu-cal): they take the place of the probes' lane */

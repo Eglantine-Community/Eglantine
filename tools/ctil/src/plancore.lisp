@@ -224,6 +224,7 @@
   (gpu-bytes)
   (gpu-up-bytes nil (unsigned-byte 64))
   (gpu-rb-bytes nil (unsigned-byte 64))
+  (gpu-fixed-bytes nil (unsigned-byte 64))
   (gpu-xfer-set)
   (gpu-xfer-fs nil (unsigned-byte 64))
   (gpu-eff-launch nil (unsigned-byte 64))
@@ -498,7 +499,7 @@
          (ops (max 1 (plnk-total-ops)))
          (in-b (plnk-item-in))
          (out-b (plnk-item-out))
-         (ctx-b (min (the (unsigned-byte 64) (plnkg ctx)) #xFFFFFFFF))
+         (ctx-b (pp-rt-sat-add (min (the (unsigned-byte 64) (plnkg ctx)) #xFFFFFFFF) (plnkg gpu-fixed-bytes)))
          (max-n (if (= (plnkg has-const) 1)
                     (plnkg count)
                     (if (>= (plnkg cbits) 32) #xFFFFFFFF (- (ash 1 (the (unsigned-byte 5) (plnkg cbits))) 1))))
@@ -577,7 +578,7 @@
   (setf (plnkg leaf) leaf (plnkg nest) nest (plnkg has-const) has-const (plnkg count) count
         (plnkg cbits) cbits (plnkg ctx) ctx (plnkg wmax) wmax
         (plnkg gpu-bytes) 0 (plnkg gpu-up-bytes) 0 (plnkg gpu-rb-bytes) 0
-        (plnkg gpu-xfer-set) 0 (plnkg gpu-xfer-fs) 0
+        (plnkg gpu-fixed-bytes) 0 (plnkg gpu-xfer-set) 0 (plnkg gpu-xfer-fs) 0
         (plnkg gpu-flags) 0 (plnkg gpu-refuse) 0 (plnkg gpu-measured) 0)
   (dotimes (k +plnk-facts+) (setf (plnkg facts k) 0))
   (dotimes (k +plnk-gpu-max+) (setf (plnkg gpu-kset k) 0))
@@ -696,7 +697,10 @@
 (plan-entry plng-loop-row "loop_row" (k)
   "the last decision's loop: the bytes copied once to a GPU (K 0), an iteration's in (1) and back (2)"
   (declare (type u32 k))
-  (the u64 (min (case k (0 (the (unsigned-byte 64) (plnkg ctx))) (1 (plnk-item-in)) (t (plnk-item-out)))
+  (the u64 (min (case k
+                  (0 (pp-rt-sat-add (the (unsigned-byte 64) (plnkg ctx)) (plnkg gpu-fixed-bytes)))
+                  (1 (plnk-item-in))
+                  (t (plnk-item-out)))
                 #xFFFFFFFFFFFFFFFF)))
 
 (plan-entry plng-fs-to-mc "fs_to_mc" (fs)
@@ -748,6 +752,20 @@
       (setf (plnkg gpu-rb-bytes)
             (the u64 (min #xFFFFFFFFFFFFFFFF (+ (plnkg gpu-rb-bytes) wb)))))
     (the u64 (min #xFFFFFFFFFFFFFFFF (+ up (plnkg gpu-rb-bytes))))))
+
+(plan-entry plng-gpu-fixed "gpu_fixed" (bytes elem-bits writable)
+  "accumulate one non-sliced array's full widened upload (+ readback if writable) bytes copied once per dispatch"
+  (declare (type u64 bytes) (type u32 elem-bits writable))
+  (let* ((mult (cond ((and (/= writable 0) (<= elem-bits 8)) 4)
+                     ((and (/= writable 0) (<= elem-bits 16)) 2)
+                     (t 1)))
+         (wb (pp-rt-sat-mul bytes mult))
+         (tot (if (/= writable 0) (pp-rt-sat-add wb wb) wb))
+         (acc (pp-rt-sat-add (plnkg gpu-fixed-bytes) tot)))
+    (declare (type u64 mult wb tot acc))
+    (setf (plnkg gpu-fixed-bytes) acc
+          (plnkg gpu-xfer-set) 1)
+    acc))
 
 (plan-entry plng-gpu-xfer-fs "gpu_xfer_fs" ()
   "the last decision's per-item host-device transfer cost in femtoseconds"

@@ -2750,15 +2750,20 @@ void ctil_gpu_force_gpu(int on)
 	gpu_unlock();
 }
 
-/* the bytes a dispatch of KDESC copies up and back: its buffers in 32-bit staging words, as ctil_gpu_for lays them */
-static uint64_t kdesc_xfer_bytes(const struct ctil_gpu_kernel_desc *kdesc)
+static uint32_t gpu_buf_eff_len(const struct ctil_gpu_buf_desc *bd, uint32_t n)
+{
+	return ((bd->flags & CTIL_GPU_BUF_SLICE_N) && n < bd->len) ? n : bd->len;
+}
+
+/* the bytes a dispatch of KDESC copies up and back for N iterations: its buffers in 32-bit staging words */
+static uint64_t kdesc_xfer_bytes(const struct ctil_gpu_kernel_desc *kdesc, uint32_t n)
 {
 	uint64_t up = 0, rb = 0;
 	uint32_t b;
 	for (b = 0; b < kdesc->nbufs; b++) {
 		uint32_t elem_b = kdesc->bufs[b].elem_bytes ? (uint32_t)kdesc->bufs[b].elem_bytes : 4u;
 		uint32_t writable = (kdesc->bufs[b].flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
-		uint64_t len = (uint64_t)kdesc->bufs[b].len, w;
+		uint64_t len = (uint64_t)gpu_buf_eff_len(&kdesc->bufs[b], n), w;
 		if (writable && elem_b < 4u)
 			w = len;
 		else if (!writable && elem_b < 4u)
@@ -2811,7 +2816,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 
 	ops = kdesc->ops_per_item ? kdesc->ops_per_item : 1u;
-	if (!gpudisp_get_cached_slot(kdesc, n, ops, kdesc_xfer_bytes(kdesc), &slot, &probe, &cpu_probe)) {
+	if (!gpudisp_get_cached_slot(kdesc, n, ops, kdesc_xfer_bytes(kdesc, n), &slot, &probe, &cpu_probe)) {
 		if (force_fail)
 			gpu_log_fallback_once("forced launch failure (no GPU slot)");
 		else {
@@ -2853,7 +2858,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	for (b = 0; b < kdesc->nbufs; b++) {
 		uint32_t elem_b = kdesc->bufs[b].elem_bytes ? (uint32_t)kdesc->bufs[b].elem_bytes : 4u;
 		uint32_t writable = (kdesc->bufs[b].flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
-		uint64_t len = (uint64_t)kdesc->bufs[b].len;
+		uint64_t len = (uint64_t)gpu_buf_eff_len(&kdesc->bufs[b], n);
 		uint64_t wcnt64;
 		uint64_t raw_bytes;
 		if (writable && elem_b < 4u)
@@ -2921,7 +2926,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 
 	groups_x = (uint32_t)(((uint64_t)n + (uint64_t)wg_size - 1u) / (uint64_t)wg_size);
-	buf_words = (uint32_t *)calloc((size_t)total_words, sizeof(uint32_t));
+	buf_words = (uint32_t *)malloc((size_t)total_words * sizeof(uint32_t));
 	if (!buf_words) {
 		free(buf_byte_offs);
 		free(buf_off_words);
@@ -2930,6 +2935,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		ctil_engine_par_for(fn, ctx, n);
 		return;
 	}
+	buf_words[0] = 0u;
 
 	memset(u0_words, 0, sizeof u0_words);
 	u0_words[0] = n;
@@ -2944,8 +2950,9 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		uint32_t *dst = buf_words + buf_off_words[b];
 		uint32_t elem_b = bd->elem_bytes ? (uint32_t)bd->elem_bytes : 4u;
 		uint32_t writable = (bd->flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+		uint32_t eff_len = gpu_buf_eff_len(bd, n);
 		uint32_t j;
-		if (!bd->host_ptr && bd->len > 0) {
+		if (!bd->host_ptr && eff_len > 0) {
 			free(buf_words);
 			free(buf_byte_offs);
 			free(buf_off_words);
@@ -2954,30 +2961,32 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 			ctil_engine_par_for(fn, ctx, n);
 			return;
 		}
-		if (bd->len == 0)
+		if (eff_len == 0)
 			continue;
 		if (writable && elem_b == 1u) {
 			if (bd->signed_elem) {
 				const int8_t *s8 = (const int8_t *)bd->host_ptr;
-				for (j = 0; j < bd->len; j++)
+				for (j = 0; j < eff_len; j++)
 					dst[j] = (uint32_t)(int32_t)s8[j];
 			} else {
 				const uint8_t *u8 = (const uint8_t *)bd->host_ptr;
-				for (j = 0; j < bd->len; j++)
+				for (j = 0; j < eff_len; j++)
 					dst[j] = (uint32_t)u8[j];
 			}
 		} else if (writable && elem_b == 2u) {
 			if (bd->signed_elem) {
 				const int16_t *s16 = (const int16_t *)bd->host_ptr;
-				for (j = 0; j < bd->len; j++)
+				for (j = 0; j < eff_len; j++)
 					dst[j] = (uint32_t)(int32_t)s16[j];
 			} else {
 				const uint16_t *u16 = (const uint16_t *)bd->host_ptr;
-				for (j = 0; j < bd->len; j++)
+				for (j = 0; j < eff_len; j++)
 					dst[j] = (uint32_t)u16[j];
 			}
 		} else {
-			memcpy(dst, bd->host_ptr, (size_t)bd->len * (size_t)elem_b);
+			if (!writable && elem_b < 4u && buf_wcnts[b] > 0)
+				dst[buf_wcnts[b] - 1u] = 0u;
+			memcpy(dst, bd->host_ptr, (size_t)eff_len * (size_t)elem_b);
 		}
 	}
 
@@ -3053,19 +3062,20 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
 		const uint32_t *src = buf_words + buf_off_words[b];
 		uint32_t elem_b = bd->elem_bytes ? (uint32_t)bd->elem_bytes : 4u;
+		uint32_t eff_len = gpu_buf_eff_len(bd, n);
 		uint32_t j;
-		if (!(bd->flags & CTIL_GPU_BUF_WRITE) || bd->len == 0)
+		if (!(bd->flags & CTIL_GPU_BUF_WRITE) || eff_len == 0)
 			continue;
 		if (elem_b == 1u) {
 			uint8_t *d8 = (uint8_t *)bd->host_ptr;
-			for (j = 0; j < bd->len; j++)
+			for (j = 0; j < eff_len; j++)
 				d8[j] = (uint8_t)(src[j] & 0xFFu);
 		} else if (elem_b == 2u) {
 			uint16_t *d16 = (uint16_t *)bd->host_ptr;
-			for (j = 0; j < bd->len; j++)
+			for (j = 0; j < eff_len; j++)
 				d16[j] = (uint16_t)(src[j] & 0xFFFFu);
 		} else {
-			memcpy(bd->host_ptr, src, (size_t)bd->len * (size_t)elem_b);
+			memcpy(bd->host_ptr, src, (size_t)eff_len * (size_t)elem_b);
 		}
 	}
 

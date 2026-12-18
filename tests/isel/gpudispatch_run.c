@@ -402,7 +402,37 @@ int main(void)
 		}
 	}
 
-	printf("PASS: gpudispatch_run (a)-(g) verified on %s slot %u\n",
+	/* (h) Active-slice transfer (CTIL_GPU_BUF_SLICE_N): run_u32(50000) on GPU over a 100000-element
+	 *     array must compute [0..49999] identically and leave [50000..99999] untouched. */
+	{
+		struct ctil_gpu_stats hst;
+		kit_fill_u32(100000u, UINT32_C(0xDEADBEEF));
+		ctil_gpu_reset_stats();
+		ctil_gpu_force_gpu(1);
+		kit_run_u32(50000u);
+		ctil_gpu_force_gpu(0);
+		ctil_gpu_get_stats(&hst);
+		if (hst.gpu_dispatches != 1u || hst.cpu_fallbacks != 0) {
+			fprintf(stderr, "FAIL(h): expected gpu=1 fb=0, got gpu=%llu fb=%llu\n",
+			        (unsigned long long)hst.gpu_dispatches, (unsigned long long)hst.cpu_fallbacks);
+			return 1;
+		}
+		for (i = 0; i < 50000u; i++) {
+			uint32_t got = kit_get_u32(i), want = ref_u32(i);
+			if (got != want) {
+				fprintf(stderr, "FAIL(h): mismatch at %u: got 0x%08x want 0x%08x\n", i, got, want);
+				return 1;
+			}
+		}
+		for (i = 50000u; i < 100000u; i++) {
+			if (kit_get_u32(i) != UINT32_C(0xDEADBEEF)) {
+				fprintf(stderr, "FAIL(h): out-of-slice write at %u: 0x%08x\n", i, kit_get_u32(i));
+				return 1;
+			}
+		}
+	}
+
+	printf("PASS: gpudispatch_run (a)-(h) verified on %s slot %u\n",
 	       st.last_backend ? st.last_backend : "unknown", st.last_slot);
 	return 0;
 }

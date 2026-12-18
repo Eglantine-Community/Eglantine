@@ -97,7 +97,8 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc);
 
 enum {
 	CTIL_GPU_BUF_READ = 1,
-	CTIL_GPU_BUF_WRITE = 2
+	CTIL_GPU_BUF_WRITE = 2,
+	CTIL_GPU_BUF_SLICE_N = 4 /* every kernel access indexes exact iteration gid (0..n-1): stage min(n, len) */
 };
 
 struct ctil_gpu_buf_desc {

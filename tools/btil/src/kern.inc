@@ -154,6 +154,7 @@ typedef struct {
 	kexit exits[KN_EXITS];
 	int nexits;
 	int trap;            /* the variable of the trap flag */
+	uint32_t gid_id;     /* grvk node id of the loop's iteration variable (exact 0..n-1) */
 	L calls[KN_CALLS];
 	int ncalls;
 	uint32_t buf_off[GPU_MAX_BUFS];
@@ -585,6 +586,7 @@ static int kn_buffer(kctx *k, int kind, L sym, L sname, int slot, lt *t, const c
 	b->sym = sym;
 	b->sname = sname;
 	b->slot = slot;
+	b->slice_n = 1;
 	b->c_expr = ctil_strdup(cexpr, strlen(cexpr));
 	b->arr_t = t;
 	b->elem_t = et;
@@ -1601,6 +1603,8 @@ static kval kn_elem(kctx *k, L arrf, L idxf, int write, L valf, const kval *val,
 			b->write = 1;
 		else
 			b->read = 1;
+		if (idx.k != KV_INT || idx.id != k->gid_id || idx.w64 || idx.sgn || idx.kc)
+			b->slice_n = 0;
 	}
 	ix = kn_index(k, b, idx, form);
 	off = kn_buf_off(k, arr.buf);
@@ -2870,6 +2874,7 @@ static int kn_walk(kctx *k, L lvar, lt *it, L body)
 	(void)kg(k, "GRVK-GAMMA-CLOSE", is_l0, 0, 0, 0);
 	gid = kop2(k, GRVK_OP_ADD, kop2(k, GRVK_OP_MUL, kg(k, "GRVK-GID", 0, 0, 0, 0), kg(k, "GRVK-PARAM", 1, 0, 0, 0)),
 		   kg(k, "GRVK-LID", 0, 0, 0, 0));
+	k->gid_id = gid;
 	inb = kop2(k, GRVK_OP_ULT, gid, kg(k, "GRVK-PARAM", 0, 0, 0, 0));
 	(void)kg(k, "GRVK-GAMMA-OPEN", 0, 0, 0, 0);
 	k->trap = kn_pseudo(k, kv_bool(kcb(k, 0)), lvar);
@@ -3007,7 +3012,8 @@ static void kn_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, const char 
 		c->ind++;
 		for (i = 0; i < (uint32_t)gi->nbufs; i++) {
 			const gpu_buf_info *b = &gi->bufs[i];
-			uint8_t flags = (uint8_t)((b->read ? CTIL_GPU_BUF_READ : 0u) | (b->write ? CTIL_GPU_BUF_WRITE : 0u));
+			uint8_t flags = (uint8_t)((b->read ? CTIL_GPU_BUF_READ : 0u) | (b->write ? CTIL_GPU_BUF_WRITE : 0u) |
+						  (b->slice_n && (b->read || b->write) ? CTIL_GPU_BUF_SLICE_N : 0u));
 			emit(c, "{ (void *)(%s), UINT32_C(%ld), %uu, %uu, %uu, %uu }%s", b->c_expr, b->arr_t->n, b->elem_bytes,
 			     b->signed_elem, flags, b->is_float, i + 1u < (uint32_t)gi->nbufs ? "," : "");
 		}
