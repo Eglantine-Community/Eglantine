@@ -716,6 +716,8 @@ static void amd_global_shutdown_locked(void)
 	}
 }
 
+static void nv_global_shutdown_locked(void);
+
 static int g_amd_atexit_reg = 0;
 
 static void amd_atexit(void)
