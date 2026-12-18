@@ -267,6 +267,14 @@
   (debug-name-count 0 :type (unsigned-byte 32))
   (debug-tag-count 0 :type (unsigned-byte 32)))
 
+(defun vk-model-reset (vk)
+  "Reset guest vk-model arena, pipeline/set counters, and core:gfx clear/draw serials."
+  (declare (type vk-model vk))
+  (vka-reset (vkm-arena vk))
+  (setf (vkm-pipe-count vk) 0 (vkm-set-count vk) 0
+        (core:gfx-clear-serial (vkm-gfx vk)) 0 (core:gfx-draw-serial (vkm-gfx vk)) 0)
+  0)
+
 (defmacro vk-set-capacity () 16)
 (defmacro vk-set-handle (s) `(logior #x5E7000000000 ,s))
 (defmacro vk-set-index (handle) `(logand ,handle #xFF))

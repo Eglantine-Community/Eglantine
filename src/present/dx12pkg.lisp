@@ -21,7 +21,11 @@
     #:present-open #:present-close #:present-poll #:present-video-mode #:present-fit-rect #:present-shot
     #:present-gpu-open #:present-gpu-close
     #:present-picture #:present-picture-put #:present-picture-guest #:present-show #:present-show-black
-    ;; frame, target, state & drawing API (for Direct3D 12 & vkdx12)
+    ;; frame, target, state & drawing API (for Direct3D 12 & dx12gfx)
+    #:dx12gfx #:make-dx12gfx #:*dx12gfx* #:dgx-gfx #:dgx-color-img #:dgx-depth-img
+    #:present-dx12gfx-plan-fields #:present-dx12gfx-reset #:present-dx12gfx-set-targets
+    #:present-dx12gfx-dirty #:present-dx12gfx-flush #:present-dx12gfx-define-bridge
+    #:present-dx12gfx-define-compute-shader
     #:present-frame #:present-frame-end #:present-wait #:present-flush
     #:present-target #:present-target-free #:present-target-handle #:present-target-view #:present-target-use
     #:present-clear #:present-clear-images #:present-clear-masked #:present-pass #:present-pass-targets #:present-pass-views #:present-pipeline #:present-draw #:present-draw-call #:present-stage-inputs #:present-bind-constants

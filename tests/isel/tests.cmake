@@ -1548,15 +1548,15 @@ xspe_eval_test(isel_cudasm89 ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSP
 xspe_eval_test(isel_sm89cuda ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89}
     ${XSPE_ISEL_CUDA} ${grvcuda_grv} ${CMAKE_CURRENT_LIST_DIR}/sm89cuda.lisp)
 
-# Bidirectional Vulkan <-> DX12 lowering: thin pairs routed via core:gfx + grv (grvop.lisp, grvdxil.lisp, grvspv.lisp)
+# Bidirectional Vulkan <-> DX12 lowering: guest-agnostic present/{dx12gfx,vkgfx} + grv (grvop.lisp, grvdxil.lisp, grvspv.lisp)
 xspe_eval_test(vkdx12_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_DXIL} ${spvdxil_grv}
-    ${XSPE_PRESENT_DX12} ${XSPE_ISEL_VKDX12} ${CMAKE_CURRENT_LIST_DIR}/vkdx12.lisp)
+    ${XSPE_PRESENT_DX12} ${CMAKE_CURRENT_LIST_DIR}/vkdx12.lisp)
 if(WIN32)
     add_test(NAME vk_to_dx12_gpu
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_to_dx12_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
-            "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/src/lib/surface.lisp;${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${spvdxil_grv};${XSPE_PRESENT_DX12};${XSPE_ISEL_VKDX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
+            "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/src/lib/surface.lisp;${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${spvdxil_grv};${XSPE_PRESENT_DX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/vk_to_dx12_gpu.out
             -DACCEPT=${XSPE_ACCEPT} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vk_to_dx12_gpu
             -P ${PROJECT_SOURCE_DIR}/tests/present/dx12gpu.cmake)

@@ -13,7 +13,7 @@
     #:host-vk-feature #:host-vk-limit-f32 #:host-vk-limit-u64
     ;; the run-time emitter and its arena (emit.lisp, arena.lisp, host.lisp, defvk.lisp)
     #:vk-arena #:make-vk-arena #:vka-init #:vka-reset #:vka-overflow #:vk-alloc #:vk-set #:vk-read #:vk-elt
-    #:gfx->vk #:vk-dynamic-bit-of #:*vk-trace* #:*vk-reference-model* #:*vk-reference-off* #:make-vk-model #:vkm-arena #:vkm-gfx
+    #:gfx->vk #:vk-dynamic-bit-of #:*vk-trace* #:*vk-reference-model* #:*vk-reference-off* #:make-vk-model #:vk-model-reset #:vkm-arena #:vkm-gfx
     #:vk-emit-viewport #:vk-emit-scissor #:vk-emit-depth #:vk-emit-raster #:vk-emit-stencil-reference
     #:vk-emit-blend-constants #:vk-emit-bind-pipeline #:vk-emit-vertex-buffer #:vk-emit-index-buffer
     #:vk-emit-begin-rendering #:vk-emit-begin-rendering-ops #:vk-emit-end-rendering #:vk-emit-clear #:vk-emit-draw #:vk-emit-draw-indexed

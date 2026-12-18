@@ -1,7 +1,10 @@
-;;;; vkdx12.lisp - eval/trace test for thin Vulkan -> Direct3D 12 lowering.
+;;;; vkdx12.lisp - eval/trace test for Vulkan -> Direct3D 12 lowering via present/dx12gfx + grvdxil.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(in-package :vkdx12)
+(defpackage :vkdx12-test (:use :cl :core :present))
+(in-package :vkdx12-test)
+
+(present-dx12gfx-define-bridge vk->dx12-format vk->dx12-copy-gfx vk-dx12-step "VK_FORMAT_")
 
 (setq *print-pretty* nil)
 
@@ -20,23 +23,23 @@
 (dolist (cmd '("vkCmdSetViewport" "vkCmdSetScissor" "vkCmdBindVertexBuffers2"
                "vkCmdBeginRendering" "vkCmdBindPipeline"))
   (let ((plan (isa.dx12:dx12-state-change-plan
-               (vkdx12-dx12-fields (isa.vk:vk-writes cmd))
+               (present-dx12gfx-plan-fields (isa.vk:vk-writes cmd))
                :pipeline-cached t)))
     (format t "plan ~A -> ~S (cost ~S)~%" cmd (getf plan :commands) (getf plan :cost))))
 
 ;; 3. Guest Vulkan command sequence lowered onto DX12 presenter trace
-(present:present-dx12-trace-reset t)
+(present-dx12-trace-reset t)
 (setq isa.dx12:*dx12-trace* (list :start))
-(let* ((rc (present:present-open 64 64 2))
-       (img (present:present-target 64 64 (isa.dx12:dx12-value "DXGI_FORMAT_R8G8B8A8_UNORM")))
-       (m (vkdx12-vk))
-       (a (vkdx12-arena)))
-  (vkdx12-reset)
-  (isa.vk:vka-reset a)
-  (vkdx12-set-targets img 0)
-  (present:present-frame present:*present*)
-  (let* ((vb-off (present:present-upload 96 16))
-         (vb-va (present:present-upload-gpu-va vb-off))
+(let* ((rc (present-open 64 64 2))
+       (img (present-target 64 64 (isa.dx12:dx12-value "DXGI_FORMAT_R8G8B8A8_UNORM")))
+       (m (isa.vk:make-vk-model))
+       (a (isa.vk:vkm-arena m)))
+  (isa.vk:vk-model-reset m)
+  (present-dx12gfx-reset)
+  (present-dx12gfx-set-targets img 0)
+  (present-frame *present*)
+  (let* ((vb-off (present-upload 96 16))
+         (vb-va (present-upload-gpu-va vb-off))
          (info (isa.vk:vk-alloc a "VkGraphicsPipelineCreateInfo"))
          (ia (isa.vk:vk-alloc a "VkPipelineInputAssemblyStateCreateInfo"))
          (vs (isa.vk:vk-alloc a "VkPipelineViewportStateCreateInfo"))
@@ -75,7 +78,7 @@
           (ri (isa.vk:vk-alloc a "VkRenderingInfo"))
           (ca (isa.vk:vk-alloc a "VkRenderingAttachmentInfo" 1)))
       (isa.vk::vk/cmd-bind-pipeline m (isa.vk:vk-value "VK_PIPELINE_BIND_POINT_GRAPHICS") ph)
-      (vkdx12-step 1)
+      (vk-dx12-step (isa.vk:vkm-gfx m) 1)
       (isa.vk::vk/cmd-set-viewport m 0 1 vp)
       (isa.vk::vk/cmd-set-scissor m 0 1 sc)
       (isa.vk:vk-set a "VkVertexInputBindingDescription2EXT" b
@@ -92,7 +95,7 @@
       (isa.vk:vk-set a "VkDeviceSize" strs 32)
       (isa.vk::vk/cmd-bind-vertex-buffers2 m 0 1 bufs offs szs strs)
       (isa.vk:vk-set a "VkRenderingAttachmentInfo" ca
-                     :image-view (present:present-target-view img)
+                     :image-view (present-target-view img)
                      :load-op (isa.vk:vk-value "VK_ATTACHMENT_LOAD_OP_CLEAR")
                      :clear-value.color.float32.0 0.0
                      :clear-value.color.float32.1 0.0
@@ -102,24 +105,24 @@
                      :render-area.extent.width 64 :render-area.extent.height 64
                      :layer-count 1 :color-attachment-count 1 :p-color-attachments ca)
       (isa.vk::vk/cmd-begin-rendering m ri)
-      (vkdx12-step 0)
+      (vk-dx12-step (isa.vk:vkm-gfx m) 0)
       (isa.vk::vk/cmd-draw m 3 1 0 0)
-      (vkdx12-step 0)
+      (vk-dx12-step (isa.vk:vkm-gfx m) 0)
       (isa.vk::vk/cmd-end-rendering m)))
-  (present:present-frame-end present:*present* img)
-  (present:present-target-free img)
-  (present:present-close)
+  (present-frame-end *present* img)
+  (present-target-free img)
+  (present-close)
   (format t "open=~D frames=~D draws=~D dxgi-rtv=~D dxgi-vtx=~D~%"
-          rc (present:pr-frames present:*present*) (present:pr-draws present:*present*)
-          (core:gfx-ref (vkdx12-gfx) color-target 0 format)
-          (core:gfx-ref (vkdx12-gfx) vertex-attribute 0 format))
-  (dolist (e (reverse (butlast present:*present-dx12-trace*)))
+          rc (pr-frames *present*) (pr-draws *present*)
+          (core:gfx-ref (dgx-gfx *dx12gfx*) color-target 0 format)
+          (core:gfx-ref (dgx-gfx *dx12gfx*) vertex-attribute 0 format))
+  (dolist (e (reverse (butlast *present-dx12-trace*)))
     (format t "dx12p: ~{~S~^ ~}~%" e))
   (dolist (e (reverse (butlast isa.dx12:*dx12-trace*)))
     (format t "dx12: ~A~%" (car e))))
 
 ;; 4. SPIR-V -> DXIL shader container check: the operations through grv
-(vkdx12-define-compute-shader *vkdx12-trace-cs* +vkdx12-trace-cs-len+
+(present-dx12gfx-define-compute-shader *vkdx12-trace-cs* +vkdx12-trace-cs-len+ isel:spv-op-lambda
   ((r1 "OpIAdd" :u32 (:u32 :u32) (a b))
    (r2 "OpBitwiseXor" :u32 (:u32 :u32) (r1 #x0F0F0F0F))))
 (let* ((bytes *vkdx12-trace-cs*) (len +vkdx12-trace-cs-len+)
