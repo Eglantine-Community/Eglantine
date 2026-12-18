@@ -178,13 +178,12 @@
                      (gs blend c alpha-op) (if (zerop aop) (gfx-code blend-op add) (dx12->gfx blend-op aop))
                      (gs blend c write-mask) mask
                      (gs blend c write-enable) (if (zerop mask) 0 1))))))
-       (let ((k (dx12-model-pipe-count m)))
+       ;; the slot and its root signature: the static core (dx12-pipe-add); the gfx state g stays host-only
+       (let ((k (dx12-pipe-add m rs)))
          (when (>= k (length (dx12-model-pipes m)))
            (error "dx12 pipeline table full (~D pipelines, capacity ~D)"
                   k (length (dx12-model-pipes m))))
-         (setf (aref (dx12-model-pipes m) k) g
-               (aref (dx12-model-pipe-root-sigs m) k) rs
-               (dx12-model-pipe-count m) (1+ k))
+         (setf (aref (dx12-model-pipes m) k) g)
          k))))
 
 (define-dx12-pipeline-bake)
