@@ -25,6 +25,8 @@
     #:present-frame #:present-frame-end #:present-wait #:present-flush
     #:present-target #:present-target-free #:present-target-handle #:present-target-view #:present-target-use
     #:present-clear #:present-clear-images #:present-clear-masked #:present-pass #:present-pass-targets #:present-pass-views #:present-pipeline #:present-draw #:present-draw-call #:present-stage-inputs #:present-bind-constants
+    #:present-units-reset #:present-srvs-drop #:present-srv #:present-sampler #:present-stencil-srv-format
+    #:present-unit-bind #:present-units-unbind #:*present-units* #:pu-unit-mask
     #:present-align #:present-skip #:present-mix #:present-copy-gfx #:present-register-shader #:present-retire-shader
     #:present-destroy-retired #:present-drain-retired #:present-upload-slice #:present-reserve-upload #:present-bind-cbv
     #:present-upload #:present-put8 #:present-put16 #:present-put32

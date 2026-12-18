@@ -54,7 +54,7 @@
     (mxdx12-draw-direct)
     (assert (= mxdx12:*mx-dx12-drawn* 4))
     (assert (= mxdx12:*mx-dx12-tex-made* 1))
-    (assert (logbitp 0 (mxdx12:mxdu-unit-mask mxdx12:*mx-dx12-units*)))
+    (assert (logbitp 0 (present:pu-unit-mask present:*present-units*)))
     ;; Draw 6: depth test + block-linear texture + alpha blend
     (mxm (mxi set-scissor-horizontal 0) (ash 64 16))
     (mxm (mxi set-scissor-vertical 0) (ash 64 16))

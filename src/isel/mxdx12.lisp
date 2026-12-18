@@ -41,8 +41,7 @@
     #:mx-dx12-wrote #:mx-dx12-before-read #:mx-dx12-flush-targets
     #:*mx-dx12-last-image* #:*mx-dx12-root-sig*
     #:*mx-dx12-unshaded* #:*mx-dx12-drawn* #:*mx-dx12-why* #:*mx-dx12-mask*
-    #:*mx-dx12-tex-refused* #:*mx-dx12-tex-made*
-    #:*mx-dx12-units* #:mxdu-unit-mask))
+    #:*mx-dx12-tex-refused* #:*mx-dx12-tex-made*))
 
 (in-package :mxdx12)
 
@@ -231,40 +230,6 @@
       (isa.dx12:dx12a-reset ar)
       rs)))
 
-(defmacro +mx-dx12-srvs+ () 64)
-(defmacro +mx-dx12-samplers+ () 64)
-(defstruct (mx-dx12-units (:conc-name mxdu-))
-  (srv-image (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (64)))
-  (srv-key (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (64)))
-  (srv-id (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (64)))
-  (srv-next 0 :type (unsigned-byte 32))
-  (smp-key (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (64)))
-  (smp-id (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (64)))
-  (smp-next 0 :type (unsigned-byte 32))
-  (unit-srvs (make-array 20 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (20)))
-  (unit-smps (make-array 20 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (20)))
-  (unit-mask 0 :type (unsigned-byte 32)))
-(declaim (type mx-dx12-units *mx-dx12-units*))
-(defparameter *mx-dx12-units* (make-mx-dx12-units))
-
-(defun mx-dx12-units-reset ()
-  "release cached DX12 SRV and sampler descriptors and clear texture unit cache"
-  (let ((c *mx-dx12-units*))
-    (gfx-clear-table i (+mx-dx12-srvs+) (aref (mxdu-srv-id c) i) present:host-dx12p-srv-free
-                     ((aref (mxdu-srv-image c) i) (aref (mxdu-srv-key c) i) (aref (mxdu-srv-id c) i)))
-    (gfx-clear-table i (+mx-dx12-samplers+) (aref (mxdu-smp-id c) i) present:host-dx12p-sampler-free
-                     ((aref (mxdu-smp-key c) i) (aref (mxdu-smp-id c) i)))
-    (setf (mxdu-srv-next c) 0 (mxdu-smp-next c) 0 (mxdu-unit-mask c) 0)
-    (gfx-zero-table i 20 ((aref (mxdu-unit-srvs c) i) (aref (mxdu-unit-smps c) i))))
-  nil)
-
 (defun mx-dx12-coherence-reset ()
   "reset CPU texture hash metadata and sync generation"
   (dotimes (i (present:+texcache-entries+))
@@ -291,7 +256,7 @@
   "release Maxwell DX12 shader cache, textures, descriptors, targets, and root signature"
   (declare (type present:present p))
   (present:present-wait)
-  (mx-dx12-units-reset)
+  (present:present-units-reset)
   (gfx-clear-table i (present::+texcache-entries+) (present::texcache-image i) present:host-dx12p-image-free)
   (present::texcache-reset)
   (gfx-clear-table i (present::+progs-entries+) (present::progs-handle i) present:host-dx12p-shader-free)
@@ -444,14 +409,14 @@
 (defun mx-dx12-drop-image (img)
   "release cached SRVs referencing IMG and free the host DX12 image"
   (declare (type (unsigned-byte 32) img))
-  (mx-dx12-srvs-drop img)
+  (present:present-srvs-drop img)
   (present:host-dx12p-image-free img)
   nil)
 
 (defun mx-dx12-drop-target-image (img)
   "release cached SRVs referencing target IMG and free it"
   (declare (type (unsigned-byte 32) img))
-  (mx-dx12-srvs-drop img)
+  (present:present-srvs-drop img)
   (present:present-target-free img)
   nil)
 
@@ -556,7 +521,7 @@
   (let ((rc present:*rtcache*))
     (when (and (/= (aref (present:rtc-dirty rc) slot) 0) (/= (aref (present:rtc-address rc) slot) address))
       (mx-dx12-writeback-slot p slot))
-    (mx-dx12-srvs-drop (aref (present:rtc-image rc) slot)))
+    (present:present-srvs-drop (aref (present:rtc-image rc) slot)))
   nil)
 
 (defun mx-dx12-target-at (address)
@@ -580,14 +545,6 @@
   nil)
 
 ;;; ---- textures and samplers (t0..t19, s0..s19) ---------------------------------------------------------------
-
-(defun mx-dx12-srvs-drop (image)
-  "release all cached SRVs referencing IMAGE"
-  (declare (type (unsigned-byte 32) image))
-  (let ((c *mx-dx12-units*))
-    (gfx-drop-matching i (+mx-dx12-srvs+) (mxdu-srv-image c) image (mxdu-srv-id c) present:host-dx12p-srv-free
-                       (mxdu-srv-image c) (mxdu-srv-key c)))
-  nil)
 
 (defun mx-dx12-tex-refuse (gfx u why)
   "record texture refusal on unit U -> 0"
@@ -810,15 +767,6 @@
           s
           (isa.dx12:dx12-texture-channel code (- s (gfx-code component-swizzle r)))))))
 
-(defun mx-dx12-stencil-srv-format (dxf)
-  "DXGI uint stencil SRV format corresponding to depth-stencil format DXF, or 0 if none"
-  (declare (type (unsigned-byte 32) dxf))
-  (cond ((= dxf (isa.dx12:dx12-value "DXGI_FORMAT_D24_UNORM_S8_UINT"))
-         (isa.dx12:dx12-value "DXGI_FORMAT_X24_TYPELESS_G8_UINT"))
-        ((= dxf (isa.dx12:dx12-value "DXGI_FORMAT_D32_FLOAT_S8X24_UINT"))
-         (isa.dx12:dx12-value "DXGI_FORMAT_X32_TYPELESS_G8X24_UINT"))
-        (t 0)))
-
 (defun mx-dx12-depth-swizzle (gfx u sc stencil-p)
   "packed D3D12 Shader4ComponentMapping for depth (.r) or stencil (.g in DXGI) SRV of unit U"
   (declare (type gfx gfx) (type (unsigned-byte 32) u sc))
@@ -828,44 +776,15 @@
 (defun mx-dx12-reads-stencil-srv-p (gfx u comps dxf)
   "non-nil when unit U samples the stencil plane of DXGI format DXF"
   (declare (type gfx gfx) (type (unsigned-byte 32) u comps dxf))
-  (and (/= (mx-dx12-stencil-srv-format dxf) 0) (mxgfx-reads-stencil-p gfx u comps)))
-
-(defun mx-dx12-srv (image format view-type mapping levels)
-  "cached or newly created DX12 SRV id for IMAGE"
-  (declare (type (unsigned-byte 32) image format view-type mapping levels))
-  (let ((c *mx-dx12-units*)
-        (key (present:present-mix (logior format (ash view-type 32) (ash levels 40)) mapping)))
-    (declare (type (unsigned-byte 64) key))
-    (dotimes (i (+mx-dx12-srvs+))
-      (when (and (= (aref (mxdu-srv-image c) i) image)
-                 (/= (aref (mxdu-srv-id c) i) 0)
-                 (= (aref (mxdu-srv-key c) i) key))
-        (return-from mx-dx12-srv (aref (mxdu-srv-id c) i))))
-    (gfx-ring-store slot (+mx-dx12-srvs+) (mxdu-srv-next c) (mxdu-srv-id c)
-                    present:host-dx12p-srv-free
-                    (present:host-dx12p-srv-make image format view-type mapping levels)
-                    (aref (mxdu-srv-image c) slot) image
-                    (aref (mxdu-srv-key c) slot) key)))
+  (and (/= (present:present-stencil-srv-format dxf) 0) (mxgfx-reads-stencil-p gfx u comps)))
 
 (defun mx-dx12-sampler (p u force-cmp &optional (int-p 0))
-  "cached or newly created DX12 sampler id for *MX-GFX* sampler U; clamps to point/no-compare when INT-P /= 0"
+  "the sampler of *MX-GFX*'s sampler U (PRESENT-SAMPLER, keyed by the TSC), clamped to point and no compare when
+   INT-P /= 0"
   (declare (type present:present p) (type (unsigned-byte 32) u) (type (unsigned-byte 8) force-cmp int-p))
-  (let ((c *mx-dx12-units*)
-        (key (mxgfx-tsc-sampler-key force-cmp int-p *mx-tsc*)))
-    (declare (type (unsigned-byte 64) key))
-    (dotimes (i (+mx-dx12-samplers+))
-      (when (and (= (aref (mxdu-smp-key c) i) key) (/= (aref (mxdu-smp-id c) i) 0))
-        (return-from mx-dx12-sampler (aref (mxdu-smp-id c) i))))
-    (let* ((ar (present:pr-arena p))
-           (desc (isa.dx12:dx12-alloc ar "Dx12SamplerDesc"))
-           (gfx *mx-gfx*))
-      (declare (type (unsigned-byte 64) desc))
-      (mxgfx-with-clamped-sampler gfx u force-cmp int-p
-        (isa.dx12:dx12-fill-sampler-desc ar desc gfx u (if (/= int-p 0) 0 force-cmp)))
-      (gfx-ring-store slot (+mx-dx12-samplers+) (mxdu-smp-next c) (mxdu-smp-id c)
-                      present:host-dx12p-sampler-free
-                      (present:host-dx12p-sampler-make desc)
-                      (aref (mxdu-smp-key c) slot) key))))
+  (let ((gfx *mx-gfx*))
+    (mxgfx-with-clamped-sampler gfx u force-cmp int-p
+      (present:present-sampler p gfx u (if (/= int-p 0) 0 force-cmp) (mxgfx-tsc-sampler-key force-cmp int-p *mx-tsc*)))))
 
 (defun mx-dx12-stage-tex-key (ch stage entry)
   "packed 2-bit per-unit integer texture numeric kind (1=uint, 2=sint) for active units of STAGE in ENTRY"
@@ -899,8 +818,7 @@
 (defun mx-dx12-unit (p ch stage entry u word)
   "resolve unit U for program ENTRY (STAGE) into *MX-DX12-UNITS* -> 0 or refusal reason (7)"
   (declare (type present:present p) (type (unsigned-byte 32) ch entry u word) (type (unsigned-byte 8) stage))
-  (let* ((c *mx-dx12-units*)
-         (gfx *mx-gfx*)
+  (let* ((gfx *mx-gfx*)
          (flags (ldb (byte 8 16) word))
          (dim (ldb (byte 8 24) word))
          (shadow (logtest flags +shade-sample-shadow+))
@@ -917,7 +835,7 @@
              (host-dxf (mx-dx12-host-tex-dxf code comps (if (/= (gs texture u srgb) 0) 1 0)))
              (base-dxf (mx-dx12-tex-depth-dxf image host-dxf))
              (depth (isa.dx12:dx12-depth-format-p base-dxf))
-             (st-dxf (mx-dx12-stencil-srv-format base-dxf))
+             (st-dxf (present:present-stencil-srv-format base-dxf))
              (reads-stencil (and depth (/= st-dxf 0) (mxgfx-reads-stencil-p gfx u comps)))
              (srv-dxf (if reads-stencil st-dxf base-dxf))
              (mapping (if depth
@@ -935,25 +853,20 @@
                    (not (mxgfx-unit-dim-ok-p d3 is-cube is-array dim)))
                7)
               (t
-               (let ((srv (mx-dx12-srv image srv-dxf view-type mapping levels))
+               (let ((srv (present:present-srv image srv-dxf view-type mapping levels))
                      (smp (mx-dx12-sampler p u (if shadow 1 0) int-p)))
                  (declare (type (unsigned-byte 32) srv smp))
                  (if (or (= srv 0) (= smp 0))
                      7
-                     (progn
-                       (setf (aref (mxdu-unit-srvs c) u) srv
-                             (aref (mxdu-unit-smps c) u) smp
-                             (mxdu-unit-mask c) (logior (mxdu-unit-mask c) (ash 1 u)))
-                       0)))))))))
+                     (progn (present:present-unit-bind u srv smp) 0)))))))))
 
 (defun mx-dx12-units (p ch)
   "resolve all active VS/PS texture units for the current draw -> 0 or refusal reason"
   (declare (type present:present p) (type (unsigned-byte 32) ch))
-  (let ((c *mx-dx12-units*)
-        (e0 (aref *mx-dx12-entry* 0))
+  (let ((e0 (aref *mx-dx12-entry* 0))
         (e1 (aref *mx-dx12-entry* 1)))
     (declare (type (unsigned-byte 32) e0 e1))
-    (setf (mxdu-unit-mask c) 0)
+    (present:present-units-unbind)
     (dotimes (u 20)
       (let* ((w0 (present::progs-unit e0 u))
              (w1 (present::progs-unit e1 u))
@@ -965,14 +878,14 @@
                                      (if vs-p (gfx-code shade-stage vertex) (gfx-code shade-stage fragment))
                                      (if vs-p e0 e1) u w)))
               (when (/= why 0) (return-from mx-dx12-units why)))
-            (setf (aref (mxdu-unit-srvs c) u) 0 (aref (mxdu-unit-smps c) u) 0))))
+            (present:present-unit-bind u 0 0))))
     0))
 
 ;;; ---- constant buffers, vertex/index inputs, and draw ----------------------------------------------------------
 
 ;; the presenter's draw (PRESENT-DRAW): guest bytes through the GPU's address space (MXGFX-GUEST-PUT, unmapped pages
-;; read as zero; MXGFX-READ8), and the machine's bindings once the pipeline is bound: the constant buffers, then the
-;; texture units
+;; read as zero; MXGFX-READ8), and the machine's bindings once the pipeline is bound: the constant buffers (the texture
+;; units are bound to the presenter by MX-DX12-UNITS)
 (defun present::present-guest-put (at address bytes)
   (declare (type (unsigned-byte 32) at bytes) (type (unsigned-byte 64) address))
   (if (mx-dx12-valid-va-p address)
@@ -989,7 +902,7 @@
 
 (defun present::present-draw-bind (p g)
   "the constant buffers in the GPU's address space (to its end) of bind groups 0 (vertex, root slots 0..14) and 4
-   (pixel, 15..29) the programs read, then the texture units"
+   (pixel, 15..29) the programs read"
   (declare (type present:present p) (type gfx g))
   (dotimes (e 90)
     (let ((addr (gfx-ref g constant-buffer e address)))
@@ -997,11 +910,7 @@
             (if (mx-dx12-valid-va-p addr) (mxgfx-clamp-span addr (gfx-ref g constant-buffer e size)) 0))))
   (if (and (= (present:present-bind-constants p g 0 (+mx-dx12-cb-banks+) (aref *mx-dx12-mask* 0) 0) 1)
            (= (present:present-bind-constants p g (* 18 4) (+mx-dx12-cb-banks+) (aref *mx-dx12-mask* 1) 15) 1))
-      (progn
-        (when (/= (mxdu-unit-mask *mx-dx12-units*) 0)
-          (present:host-dx12p-bind-textures (mxdu-unit-mask *mx-dx12-units*)
-                                            (mxdu-unit-srvs *mx-dx12-units*) (mxdu-unit-smps *mx-dx12-units*)))
-        1)
+      1
       0))
 
 (defun mx-dx12-targets-in-space (gfx)

@@ -599,13 +599,113 @@
           (t (present-pass-views g)
              (cond ((= (present-pipeline g) 0) (values 3 img))
                    ((= (present-draw-bind p g) 0) (values 5 img))
-                   ((= (present-draw-call g (gfx-ref g draw count) (max 1 (gfx-ref g draw instances))
-                                          (gfx-ref g draw first) (gfx-ref g draw first-instance)
-                                          (if (= (gfx-ref g draw kind) (gfx-code draw-kind indexed)) 1 0)
-                                          (gfx-ref g draw count) (gfx-ref g draw first) (gfx-ref g draw vertex-offset))
-                       0)
-                    (values 7 img))
-                   (t (values 1 img)))))))
+                   (t (present-bind-units)
+                      (if (= (present-draw-call g (gfx-ref g draw count) (max 1 (gfx-ref g draw instances))
+                                                (gfx-ref g draw first) (gfx-ref g draw first-instance)
+                                                (if (= (gfx-ref g draw kind) (gfx-code draw-kind indexed)) 1 0)
+                                                (gfx-ref g draw count) (gfx-ref g draw first)
+                                                (gfx-ref g draw vertex-offset))
+                             0)
+                          (values 7 img)
+                          (values 1 img))))))))
+
+;;; ---- texture units: shader resource views and samplers, cached, and their binding to a draw -----------------
+;;; A machine binds each unit of a draw (PRESENT-UNIT-BIND) to a view of its texture image (PRESENT-SRV) and a
+;;; sampler made from the state's sampler of the unit (PRESENT-SAMPLER, its cache key the machine's); PRESENT-DRAW
+;;; binds the units after the machine's bindings.
+
+(defmacro +present-srvs+ () 64)
+(defmacro +present-samplers+ () 64)
+(defstruct (present-units (:conc-name pu-))
+  (srv-image (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (srv-key (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
+  (srv-id (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (srv-next 0 :type u32)
+  (smp-key (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
+  (smp-id (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (smp-next 0 :type u32)
+  (unit-srvs (make-array 20 :element-type 'u32 :initial-element 0) :type (simple-array u32 (20)))
+  (unit-smps (make-array 20 :element-type 'u32 :initial-element 0) :type (simple-array u32 (20)))
+  (unit-mask 0 :type u32))
+(declaim (type present-units *present-units*))
+(defparameter *present-units* (make-present-units))
+
+(defun present-units-reset ()
+  "the cached views and samplers freed, and the units unbound"
+  (let ((c *present-units*))
+    (gfx-clear-table i (+present-srvs+) (aref (pu-srv-id c) i) host-dx12p-srv-free
+                     ((aref (pu-srv-image c) i) (aref (pu-srv-key c) i) (aref (pu-srv-id c) i)))
+    (gfx-clear-table i (+present-samplers+) (aref (pu-smp-id c) i) host-dx12p-sampler-free
+                     ((aref (pu-smp-key c) i) (aref (pu-smp-id c) i)))
+    (setf (pu-srv-next c) 0 (pu-smp-next c) 0 (pu-unit-mask c) 0)
+    (gfx-zero-table i 20 ((aref (pu-unit-srvs c) i) (aref (pu-unit-smps c) i))))
+  nil)
+
+(defun present-srvs-drop (image)
+  "the cached views of IMAGE freed"
+  (declare (type u32 image))
+  (let ((c *present-units*))
+    (gfx-drop-matching i (+present-srvs+) (pu-srv-image c) image (pu-srv-id c) host-dx12p-srv-free
+                       (pu-srv-image c) (pu-srv-key c)))
+  nil)
+
+(defun present-srv (image format view-type mapping levels)
+  "a shader resource view of IMAGE (DXGI FORMAT, VIEW-TYPE, component MAPPING, LEVELS), cached -> its id, 0 when it
+   cannot be made"
+  (declare (type u32 image format view-type mapping levels))
+  (let ((c *present-units*)
+        (key (present-mix (logior format (ash view-type 32) (ash levels 40)) mapping)))
+    (declare (type u64 key))
+    (dotimes (i (+present-srvs+))
+      (when (and (= (aref (pu-srv-image c) i) image) (/= (aref (pu-srv-id c) i) 0) (= (aref (pu-srv-key c) i) key))
+        (return-from present-srv (aref (pu-srv-id c) i))))
+    (gfx-ring-store slot (+present-srvs+) (pu-srv-next c) (pu-srv-id c) host-dx12p-srv-free
+                    (host-dx12p-srv-make image format view-type mapping levels)
+                    (aref (pu-srv-image c) slot) image
+                    (aref (pu-srv-key c) slot) key)))
+
+(defun present-sampler (p g u compare key)
+  "a sampler of the state G's sampler U (compared when COMPARE), cached under the caller's KEY -> its id, 0 when it
+   cannot be made"
+  (declare (type present p) (type gfx g) (type u32 u) (type u8 compare) (type u64 key))
+  (let ((c *present-units*))
+    (dotimes (i (+present-samplers+))
+      (when (and (= (aref (pu-smp-key c) i) key) (/= (aref (pu-smp-id c) i) 0))
+        (return-from present-sampler (aref (pu-smp-id c) i))))
+    (let* ((ar (pr-arena p))
+           (desc (dx12-alloc ar "Dx12SamplerDesc")))
+      (declare (type u64 desc))
+      (dx12-fill-sampler-desc ar desc g u compare)
+      (gfx-ring-store slot (+present-samplers+) (pu-smp-next c) (pu-smp-id c) host-dx12p-sampler-free
+                      (host-dx12p-sampler-make desc)
+                      (aref (pu-smp-key c) slot) key))))
+
+(defun present-stencil-srv-format (dxf)
+  "the DXGI format of a view of depth-stencil format DXF's stencil plane, 0 when it has none"
+  (declare (type u32 dxf))
+  (cond ((= dxf (dx12-value "DXGI_FORMAT_D24_UNORM_S8_UINT")) (dx12-value "DXGI_FORMAT_X24_TYPELESS_G8_UINT"))
+        ((= dxf (dx12-value "DXGI_FORMAT_D32_FLOAT_S8X24_UINT")) (dx12-value "DXGI_FORMAT_X32_TYPELESS_G8X24_UINT"))
+        (t 0)))
+
+(defun present-unit-bind (u srv smp)
+  "texture unit U of the next draw bound to view SRV and sampler SMP, or unbound when SRV is 0"
+  (declare (type u32 u srv smp))
+  (let ((c *present-units*))
+    (setf (aref (pu-unit-srvs c) u) srv (aref (pu-unit-smps c) u) smp
+          (pu-unit-mask c) (if (= srv 0) (logand (pu-unit-mask c) (lognot (ash 1 u))) (logior (pu-unit-mask c) (ash 1 u)))))
+  nil)
+
+(defun present-bind-units ()
+  "the bound texture units recorded for the draw"
+  (let ((c *present-units*))
+    (unless (= (pu-unit-mask c) 0)
+      (host-dx12p-bind-textures (pu-unit-mask c) (pu-unit-srvs c) (pu-unit-smps c))))
+  nil)
+
+(defun present-units-unbind ()
+  "every texture unit of the next draw unbound"
+  (setf (pu-unit-mask *present-units*) 0)
+  nil)
 
 (defun present-upload (size align)
   "Reserve SIZE bytes aligned to ALIGN in the current frame's upload ring chunk, flushing if full."
