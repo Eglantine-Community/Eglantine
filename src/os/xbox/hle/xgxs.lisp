@@ -70,8 +70,8 @@
           ((/= mips 1) 2)
           ((/= array 1) 3)
           ((/= samples 1) 4)
-          ((= (xgt-bytes fmt) 0) 5)
-          ((= (xgt-block-bytes mode) 0) 6)
+          ((= (lib.surface:dxgi-element-bytes fmt) 0) 5)
+          ((= (lib.surface:surface-block-bytes mode) 0) 6)
           (t 0))))
 
 (defun gxs-refuse-texture (why)

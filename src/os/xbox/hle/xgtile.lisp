@@ -6,7 +6,7 @@
 ;;;; are the shim's answers, not the console's *(unverified against the console)*.
 ;;;;
 ;;;; Exact here (the standard modes 256B_S, 4KB_S and 64KB_S, modes 1, 5 and 9, of RDNA 2's gfx10 addressing):
-;;;; - the element offset inside a surface of one level and one slice comes from isa.rdna's std-tile-offset, whose bit
+;;;; - the element offset inside a surface of one level and one slice comes from LIB.SURFACE's std-tile-offset (src/lib/surface.lisp), whose bit
 ;;;;   tables cite addrlib's standard patterns [MESAADDR] (the render-target mode of [KYTYPS5] is not used here);
 ;;;; - the block is 256, 4096 or 65536 bytes; its width and height in elements are probed from that offset function (a
 ;;;;   new block starts where the offset reaches the block's size), so no second copy of the pattern is kept here;
@@ -28,69 +28,6 @@
 
 (defconstant +xgl-bytes+ 6976)
 
-;;; The size formula and the DXGI byte table below are a copy of the shared ones, isa.dx12:dx12-surf-* (src/isa/dx12/surf.lisp,
-;;; round 4). The copy stays because xone loads this area (the Xbox HLE) without dx12 (XSPE_GUESTS x86 only), so it cannot
-;;; name isa.dx12. Open question: when xone serves no xg_xs, switch this file to the shared functions (option (b)).
-
-(defun xgt-bytes (code)
-  "bytes an element of DXGI format CODE (per 4x4 block when block-compressed); 0 for a format the table does not hold"
-  (declare (type u32 code))
-  (cond ((<= 1 code 4) 16)
-        ((<= 5 code 8) 12)
-        ((<= 9 code 22) 8)
-        ((<= 23 code 47) 4)
-        ((<= 48 code 59) 2)
-        ((<= 60 code 65) 1)
-        ((<= 70 code 72) 8)
-        ((<= 73 code 78) 16)
-        ((<= 79 code 81) 8)
-        ((<= 82 code 84) 16)
-        ((<= 85 code 86) 2)
-        ((<= 87 code 93) 4)
-        ((<= 94 code 99) 16)
-        ((= code 115) 2)
-        (t 0)))
-
-(defun xgt-compressed-p (code)
-  "true for a BC format (its element is a 4x4 block of texels)"
-  (declare (type u32 code))
-  (or (<= 70 code 84) (<= 94 code 99)))
-
-(defun xgt-block-bytes (mode)
-  "the swizzle block of MODE in bytes (1, 5 or 9 only; 0 for another mode)"
-  (declare (type u32 mode))
-  (case mode (1 256) (5 4096) (9 65536) (t 0)))
-
-(defun xgt-block-dims (mode bpe)
-  "the block's width and height in elements, read from the standard offsets: the first power of two at which an element
-   starts a new block (its offset is the block's size), along x, then along y in one block column"
-  (declare (type u32 mode bpe))
-  (let ((bb (xgt-block-bytes mode)) (bw 0) (bh 0) (w 1) (h 1))
-    (declare (type u32 bb bw bh w h))
-    (loop while (and (< w 65536) (= bw 0))
-          do (when (= (isa.rdna:std-tile-offset mode bpe w 0 (* 2 w)) bb) (setq bw w))
-             (setq w (* w 2)))
-    (loop while (and (< h 65536) (= bh 0))
-          do (when (= (isa.rdna:std-tile-offset mode bpe 0 h bw) bb) (setq bh h))
-             (setq h (* h 2)))
-    (values bw bh)))
-
-(defun xgt-elements (w h code)
-  "the surface's width and height in elements (4x4 texels a block-compressed element) -> (values ew eh)"
-  (declare (type u32 w h code))
-  (if (xgt-compressed-p code)
-      (values (max 1 (ceiling w 4)) (max 1 (ceiling h 4)))
-      (values w h)))
-
-(defun xgt-texture-size (w h code mode)
-  "the surface's size in bytes and its padded width and height in elements -> (values size pw ph)"
-  (declare (type u32 w h code mode))
-  (let ((bpe (xgt-bytes code)))
-    (multiple-value-bind (ew eh) (xgt-elements w h code)
-      (multiple-value-bind (bw bh) (xgt-block-dims mode bpe)
-        (let* ((cols (ceiling ew bw)) (rows (ceiling eh bh)))
-          (values (* cols rows (xgt-block-bytes mode)) (* cols bw) (* rows bh)))))))
-
 ;;; The record's offsets. A plane's header is 38h bytes, a mip's entry 70h bytes, the planes 1C0h... (a plane is 6C8h).
 (defconstant +xgl-plane0+ #x18)
 (defconstant +xgl-plane-stride+ #x6C8)
@@ -104,10 +41,10 @@
 (defun xgt-write-texture (out dim w h code mode)
   "the layout record of the one-level, one-slice 2D texture (DIM is D3D12_RESOURCE_DIMENSION_TEXTURE2D = 3) at OUT"
   (declare (type u64 out) (type u32 dim w h code mode))
-  (let ((bpe (xgt-bytes code)) (bc (xgt-compressed-p code)) (bb (xgt-block-bytes mode)))
+  (let ((bpe (lib.surface:dxgi-element-bytes code)) (bc (lib.surface:dxgi-compressed-p code)) (bb (lib.surface:surface-block-bytes mode)))
     (declare (type u32 bpe bb))
-    (multiple-value-bind (size pw ph) (xgt-texture-size w h code mode)
-      (multiple-value-bind (ew eh) (xgt-elements w h code)
+    (multiple-value-bind (size pw ph) (lib.surface:surface-size w h code mode)
+      (multiple-value-bind (ew eh) (lib.surface:surface-elements w h code)
         (let ((p (+ out +xgl-plane0+)) (m (xgt-mip out 0 0)))
           (guest-zero out +xgl-bytes+)
             ;; the record
@@ -178,4 +115,4 @@
 (defun xgt-element-offset (mode bpe ew x y)
   "the byte offset of element (X, Y) of a surface EW elements wide in standard MODE, from the surface's first byte"
   (declare (type u32 mode bpe ew x y))
-  (isa.rdna:std-tile-offset mode bpe x y ew))
+  (lib.surface:std-tile-offset mode bpe x y ew))
