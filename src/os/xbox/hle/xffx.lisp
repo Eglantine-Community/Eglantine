@@ -26,10 +26,14 @@
 ;;;; - Floats are IEEE binary32 bit patterns, computed with the core primitives (fdiv, fmul, fadd, fsub, fround-int,
 ;;;;   int-to-f, fcvt-to-int, all in :rne unless said) as docs/float.md asks. The shim's C float arithmetic is the same
 ;;;;   binary32 in round-to-nearest.
-;;;; - Dispatch is refused: the generic path's pixel pass (the Lanczos kernel needs sin, which the primitives do not give)
-;;;;   and the sharpening pass (sqrt of the luma); the DX12 path needs a D3D12 device, which is not connected; the
-;;;;   temporal path (FSR 2 and 3 history) is not described. Each is counted in *FX-REFUSED*; the call returns
-;;;;   RUNTIME_ERROR, the context's dispatch count still moves as the shim's does.
+;;;; - The generic dispatch runs the shim's CPU passes (src/lib/fxup.lisp, the facts of its header): the 4x4 Lanczos
+;;;;   upscale with the jitter (sin is core's fsin), then RCAS when the context asks and its sharpness is above 0, then
+;;;;   the FNV-1a frame hash. The shim's RCAS has no square root (an earlier note here said sqrt of the luma: it is not
+;;;;   in the shim at 04b83c3).
+;;;; - Refused, each counted in *FX-REFUSED* and returned as RUNTIME_ERROR: code 1, the DX12 dispatch (it needs a D3D12
+;;;;   device, which is not connected); code 2, the temporal dispatch (FSR 2 and 3 history: the shim's CPU accumulation,
+;;;;   ffx_fsr_temporal.h, is not described here yet). Code 0 (the generic pass) is no longer refused. The context's
+;;;;   dispatch count moves as the shim's does.
 ;;;; - The temporal counters stay 0 and the max is 8: no temporal dispatch can succeed (above).
 ;;;; - Contexts: 4 at most (more: MEMORY). A context's handle is a 16-byte block of the title's heap.
 ;;;; - The provider name is our text, not the shim's: "FidelityFX Upscaler 3.1.2 (xspe HLE)".
@@ -239,6 +243,26 @@
           ((< s 0) +fx-parameter+)
           (t (setf (aref *fx-dev* s) device) +fx-ok+))))
 
+(defun fx-spatial (s desc)
+  "the generic dispatch's pixel passes, as the shim runs them on the Xbox: the upscale of the colour at DESC+16 into
+   the output at DESC+24 with the jitter at DESC+48 and DESC+52, then the sharpening when the context asks and its
+   sharpness is above 0, then the frame hash at DESC+64 when the title named one (src/lib/fxup.lisp)"
+  (declare (type (signed-byte 32) s) (type u64 desc))
+  (let* ((src (mem-read 64 (+ desc 16) :le)) (out (mem-read 64 (+ desc 24) :le))
+         (rw (mem-read 32 (+ desc 32) :le)) (rh (mem-read 32 (+ desc 36) :le))
+         (uw (mem-read 32 (+ desc 40) :le)) (uh (mem-read 32 (+ desc 44) :le))
+         (jx (mem-read 32 (+ desc 48) :le)) (jy (mem-read 32 (+ desc 52) :le))
+         (hash (mem-read 64 (+ desc 64) :le))
+         (sharp (aref *fx-sharp* s))
+         (pixels (* (wrap 64 uw) uh)))
+    (declare (type u64 src out hash pixels) (type u32 rw rh uw uh jx jy sharp))
+    (lib::fxu-spatial src rw rh uw uh jx jy out)
+    (when (and (= (aref *fx-sharpen* s) 1) (= (flt :f32 0 sharp) 1))
+      (lib::fxu-rcas out uw uh sharp))
+    (unless (= hash 0)
+      (mem-write 64 hash (lib::fxu-fnv out (* 4 pixels)) :le))
+    +fx-ok+))
+
 (defun fx-dispatch (context desc)
   (declare (type u64 context desc))
   (let* ((h (if (= context 0) 0 (mem-read 64 context :le))) (s (fx-find h)) (ty (if (= desc 0) 0 (mem-read 64 desc :le))))
@@ -253,7 +277,7 @@
            +fx-parameter+)
           ((< s 0) +fx-parameter+)
           (t (setf (aref *fx-disp* s) (+ (aref *fx-disp* s) 1))
-             (fx-refuse 0)))))
+             (fx-spatial s desc)))))
 
 (defun fx-zero-q (p)
   "a u64 out pointer P (0: none) gets 0"

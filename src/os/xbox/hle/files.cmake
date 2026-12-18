@@ -7,6 +7,8 @@
 include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/opus/files.cmake)
 # the XMA2 decoder (src/lib/mediafmt), which xapu's XMA2 decoding uses (xapush.lisp)
 list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/../../../lib/mediafmt/xma2.lisp)
+# the FidelityFX upscaler's CPU passes (src/lib/fxup.lisp), which xffx's generic dispatch uses
+list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/../../../lib/fxup.lisp)
 list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/hle.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../gen/exports.lisp
