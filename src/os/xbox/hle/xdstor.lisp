@@ -41,10 +41,16 @@
 ;;;;   cancel after that point misses them), and 8 status arrays of 256 entries. More is E_OUTOFMEMORY.
 ;;;; - Not implemented, each counted in *DS-REFUSED* by its reason:
 ;;;;   0 retired: a zlib request is decoded (above).
-;;;;   1 GDeflate tile stream: the shim's facts give the header (G D magic, a tile count, the flags with the last tile's
-;;;;   size, a table of tile sizes, 64 KiB tiles of 32 interleaved DEFLATE lanes). The lane layout inside a tile is not
-;;;;   in the shim's facts, so no tile is decoded until the public GDeflate text is read (*(unverified)*).
-;;;;   2 BCPack stream and BCPack decompress: the rANS layers and block reconstruction are not described yet.
+;;;;   1 GDeflate tile stream: the public sources give the 8-byte tile header ([GDEFLATE]: id 04h, magic id ^ 0ffh,
+;;;;   numTiles, tileSizeIdx, lastTileSize), 64 KiB tiles and 32 lanes ([GDEFLATE], [LIBDEFLATE-GDEFLATE]). Not decoded
+;;;;   yet, for three reasons: the tile table's entry meaning is read two ways (the wrapper: entry 0 is the last tile's
+;;;;   size; Blackwall [BLACKWALL2]: every entry an end offset); tileSizeIdx is 1 in the header comment and 0 in
+;;;;   Blackwall; and the exact refill and advance timing of the lanes is not quoted verbatim. A decoder written now
+;;;;   would be a guess, so the tile is refused and counted until those are read (*(unverified)*).
+;;;;   2 BCPack stream and BCPack decompress: Blackwall's bcpack.h says the packed stream has no header (the caller gives
+;;;;   the format and the block count), and its 12 or 16 rANS lanes, 128 models and tables are Blackwall's own model
+;;;;   with no console source ([BLACKWALL2]). Blackwall's ROADMAP lists a real BCPack
+;;;;   vector as a gap. Refused and counted.
 ;;;;   3 swizzled destination: the XG layout tables are not described yet.
 ;;;;   4 physical destination and 5 physical source: the physical page views are not connected to xmem.lisp.
 ;;;;   6 overlapping memory copy: the shim reads the source first; a copy in place is not described.
