@@ -8,14 +8,13 @@
 
 (in-package :isa.dx12)
 
-(defstruct (dx12-model (:conc-name dx12-model-))
-  (gfx (make-gfx) :type gfx)
-  (arena (dx12a-init (make-dx12-arena)) :type dx12-arena)
-  (pipes (make-array 256 :initial-element nil))
+;; The static record of the reference state: integers and typed arrays only, the part a lowered run-time keeps
+;; (docs/lisp.md). The host-only slots (gfx, arena, pipes, root-sigs, views: structs, vectors of objects and a hash
+;; table) are dx12-model's own, below.
+(defstruct (dx12-state (:conc-name dx12-state-))
   (pipe-root-sigs (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
   (pipe-count 1 :type (unsigned-byte 32))
   (current-pso 0 :type (unsigned-byte 64))
-  (root-sigs (make-array 64 :initial-element nil))
   (root-sig-count 1 :type (unsigned-byte 32))
   (graphics-root-sig 0 :type (unsigned-byte 64))
   (compute-root-sig 0 :type (unsigned-byte 64))
@@ -23,7 +22,6 @@
   (rtvs (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0))
   (rtv-count 0 :type (unsigned-byte 32))
   (dsv 0 :type (unsigned-byte 64))
-  (views (make-hash-table :test 'eql))
   (render-pass-active nil :type boolean)
   ;; handle generator & device state
   (next-handle 1 :type (unsigned-byte 32))
@@ -195,6 +193,15 @@
   (blob-size 0 :type (unsigned-byte 64))
   (swapchain-sync-count 0 :type (unsigned-byte 32))
   (shared-handle-count 0 :type (unsigned-byte 32)))
+
+;; The host model: the reference state of dx12-state plus the slots whose storage is host Lisp. Its accessors are
+;; dx12-model-* for every slot (the included ones too), so no caller changes.
+(defstruct (dx12-model (:include dx12-state) (:conc-name dx12-model-))
+  (gfx (make-gfx) :type gfx)
+  (arena (dx12a-init (make-dx12-arena)) :type dx12-arena)
+  (pipes (make-array 256 :initial-element nil))
+  (root-sigs (make-array 64 :initial-element nil))
+  (views (make-hash-table :test 'eql)))
 
 (defun dx12-bool (x)
   "normalize a C BOOL / uint8_t flag to 0 or 1"
