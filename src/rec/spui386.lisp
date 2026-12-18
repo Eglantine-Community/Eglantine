@@ -114,9 +114,11 @@
 
   (defun spu-i386-unmapped-slot-p (x slots32)
     "True if X targets or reads a :slot not in SLOTS32 (e.g., 128-bit fpscr and
-     its synthetic multi-limb fpscr-hi/l2/l3 slots, or 8-bit ie)."
+     its synthetic multi-limb fpscr-hi/l2/l3 slots, or 8-bit ie), or a native
+     :call (emitx86.lisp does not lower defcall on IA-32 yet)."
     (cond ((atom x) nil)
           ((eq (car x) 'quote) nil)
+          ((member (car x) '(:call :call-arg :call-result)) t)
           ((and (eq (car x) :slot) (consp (cdr x)) (symbolp (second x)))
            (not (member (second x) slots32)))
           (t (or (spu-i386-unmapped-slot-p (car x) slots32)

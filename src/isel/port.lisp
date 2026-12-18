@@ -280,7 +280,7 @@
   ;; ---- Pure integer eligibility & subterm collection (for Pieces 4 & 5) ----
 
   (defparameter *port-impure-heads*
-    '(mem-read mem-write le-mem le-store :static quote
+    '(:static quote
       fadd fsub fmul fdiv fsqrt ffma fcmp f2i i2f fneg fabs
       fzero-p fnan-p finf-p fsign fdefault-nan fbits float-bits
       truncate floor ceiling round mod rem / undefined undefined-behavior
@@ -312,7 +312,9 @@
                      ((keywordp (car x)) (setq ok nil))
                      ;; a byte specifier's size and position are operands too (a field's place: (byte 4 (- 28 (* 4 bf))))
                      ((eq (car x) 'byte) (mapc #'walk (cdr x)))
-                     ((member (car x) *port-impure-heads*) (setq ok nil))
+                     ((or (member (car x) *port-impure-heads*)
+                          (member (car x) *never-static*))
+                      (setq ok nil))
                      ((and (symbolp (car x))
                            (or (string= (symbol-name (car x)) "LE-MEM")
                                (string= (symbol-name (car x)) "LE-STORE")))

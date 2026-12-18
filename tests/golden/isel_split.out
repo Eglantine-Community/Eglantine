@@ -8,7 +8,7 @@ spec 32 on 16 -> 2x16
 spec 64 on 16 -> 4x16
 64->2x32: 36/36 proved, 0 failed
 sext-p sext32: T, add64: NIL, sext32-128: T
-128->4x32: 19/19 proved, 0 failed
+128->4x32: 34/34 proved, 0 failed
 32->2x16: 4/4 proved, 0 failed
 vr4300 -> cdc6600: 39 one-result instructions, 4 covered
   and cost 6 (2 limbs)
@@ -33,4 +33,6 @@ vr4300 -> r3000a: 39 one-result instructions, 15 covered
   dsub cost 4 (2 limbs)
   dsubu cost 4 (2 limbs)
 vr4300 -> r3000a: 15 of 15 plans proved
+gpr-seq guards: lane=(NIL T) cross=(((/= RT RA)) T) self=NIL
+gpr-seq writes: 4x32-add=(:GPR :GPR-SEQ :GPR-SEQ :GPR-SEQ)/((/= ISA.MIPS::RD ISA.MIPS::RT) (/= ISA.MIPS::RD ISA.MIPS::RS)) 4x32-self=NIL/NIL 4x32-sext=(:GPR :GPR-THEN :GPR-THEN :GPR-THEN)/NIL 2x32-add=(:GPR :GPR)/NIL
 [exit 0]

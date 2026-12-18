@@ -1,3 +1,10 @@
+rec spu ceqh: covered by isel, no variant fits the map's 6 general scratch registers (needs 7): interpreted
+rec spu ceqb: covered by isel, no variant fits the map's 6 general scratch registers (needs 7): interpreted
+rec spu cgth: covered by isel, no variant fits the map's 6 general scratch registers (needs 7): interpreted
+rec spu cgtb: covered by isel, no variant fits the map's 6 general scratch registers (needs 8): interpreted
+rec spu cgtbi: covered by isel, no variant fits the map's 6 general scratch registers (needs 7): interpreted
+rec spu clgth: covered by isel, no variant fits the map's 6 general scratch registers (needs 7): interpreted
+rec spu clgtb: covered by isel, no variant fits the map's 6 general scratch registers (needs 7): interpreted
 27 of 194 SPU instructions end a block on IA-32
   bi: npc
   bihnz: npc

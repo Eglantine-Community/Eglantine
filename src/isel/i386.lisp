@@ -213,9 +213,9 @@
   (defun i386-plan-forms (plan &optional (kind :i64))
     "the names of the forms PLAN's code holds (a value of KIND): a SETcc's
      MOVZX included, and a constant's MOV r32, imm32 (I386-LEAF-COST)"
-    (cond ((null plan) nil)
+    (cond ((or (null plan) (eq (car plan) :call)) nil)
           ((eq (car plan) :leaf)
-           (and (eq kind :i64) (not (and (consp (second plan)) (eq (car (second plan)) :reg)))
+           (and (eq kind :i64) (not (and (consp (second plan)) (member (car (second plan)) '(:reg :call-result))))
                 (list 'isa.i386::mov.r32.imm32)))
           ((eq (car plan) :static) (append (i386-plan-forms (third plan) kind) (i386-plan-forms (fourth plan) kind)))
           (t (let ((op (second plan)))
@@ -252,7 +252,7 @@
           ((eq kind :mm64)
            (and (consp expr) (eq (car expr) :slot) (let ((w (uwidth expr))) (and w (<= w 64)))))
           ((eq kind :i64)
-           (or (and (consp expr) (member (car expr) '(:reg :slot)))
+           (or (and (consp expr) (member (car expr) '(:reg :slot :call-result)))
                ;; a register of a file at a fixed index, no wider than a host register (the VR4300's COP0
                ;; Status in a guard): a word of the state as a slot is (the recompiler's REC-FILE-OFF)
                (and (consp expr) (eq (car expr) :rf) (cddr expr) (integerp (third expr))
@@ -291,11 +291,24 @@
                         (i386-class-units :load))))
             (t (i386-class-units class)))))
 
+  (defun i386-call-cost (fn)
+    "price of a call effect FN under the build's CPU cost model"
+    (let* ((c (core:find-call fn))
+           (nargs (if c (length (core:call-params c)) 0))
+           (call-u (i386-class-units :branch))
+           (st-u (i386-class-units :store))
+           (ld-u (i386-class-units :load))
+           (alu-u (i386-class-units :alu)))
+      (+ call-u (* (+ 2 nargs) (+ st-u ld-u)) (* 2 alu-u)
+         (if (and c (core:call-blocks-p c)) 500 0))))
+
   (defun i386-cost (op kind)
     "OP's price in the build's cost model: a form, its memory variant, a
-     flags pair (both forms, and a SETcc's MOVZX)"
+     flags pair (both forms, and a SETcc's MOVZX), or a call"
     (declare (ignore kind))
-    (cond ((and (consp op) (eq (car op) :cc))
+    (cond ((and (consp op) (eq (car op) :call))
+           (i386-call-cost (second op)))
+          ((and (consp op) (eq (car op) :cc))
            (+ (i386-form-units (second op) nil) (i386-form-units (third op) nil)
               (if (eq (isa.i386::i386-form-class (isa.i386::i386-form (third op))) :setcc)
                   (i386-form-units 'isa.i386::movzx.r32.r/m8 nil)
@@ -318,7 +331,7 @@
      guest registers and immediates are free"
     (cond ((eq kind :mm64) (i386-class-units :load))   ; MOVQ mm, m64 of the slot
           ((not (eq kind :i64)) 0)
-          ((and (consp expr) (member (car expr) '(:reg :slot))) 0)
+          ((and (consp expr) (member (car expr) '(:reg :slot :call-result))) 0)
           (t (i386-class-units :alu))))
 
   ;; ---- a plan as a block of the model's machine ------------------------------------
@@ -353,10 +366,10 @@
                    (prog1 n (incf n))))
                (form-class (name) (isa.i386::i386-form-class (isa.i386::i386-form name)))
                (lower (p k)
-                 (cond ((null p) -1)
+                 (cond ((or (null p) (eq (car p) :call)) -1)
                        ((eq (car p) :leaf)
                         (cond ((eq k :mm64) (emit :load nil))    ; MOVQ mm, m64
-                              ((and (eq k :i64) (not (and (consp (second p)) (member (car (second p)) '(:reg :slot)))))
+                              ((and (eq k :i64) (not (and (consp (second p)) (member (car (second p)) '(:reg :slot :call-result)))))
                                (emit :alu nil))                  ; MOV r32, imm32
                               (t -1)))
                        ((eq (car p) :static)
@@ -402,6 +415,7 @@
     "PLAN's price as the cover sums it: its forms' prices (I386-COST) and its leaves'
      (I386-LEAF-COST); a static choice its dearer branch"
     (cond ((null plan) 0)
+          ((eq (car plan) :call) (i386-call-cost (second plan)))
           ((eq (car plan) :leaf) (i386-leaf-cost (second plan) kind))
           ((eq (car plan) :static) (max (i386-plan-scalar-cost (third plan) kind)
                                         (i386-plan-scalar-cost (fourth plan) kind)))
@@ -434,7 +448,7 @@
   ;; (frontwide.lisp)
   (define-isel-host :i386
     :gpr-width 32
-    :tiles i386-tiles :search-tiles i386-search-tiles :leaf-p i386-leaf-p :cost i386-cost :leaf-cost i386-leaf-cost :plan-cost i386-plan-cost
+    :tiles i386-tiles :search-tiles i386-search-tiles :leaf-p i386-leaf-p :cost i386-cost :leaf-cost i386-leaf-cost :call-cost i386-call-cost :plan-cost i386-plan-cost
     :unify-hook x86-unify-hook :tile-local-choice x86-tile-local-choice :bind-target i386-bind-target
     :operand i386-operand-value
     :memory (:order :le :read le-mem :write le-store :address-width 32 :space-read x86-smem :space-write x86-sstore)))

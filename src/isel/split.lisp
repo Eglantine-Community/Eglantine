@@ -125,32 +125,41 @@
         (walk x))))
 
   (defun wide-wraps (x &optional outer (limb-width 32))
-    "X with the low LIMB-WIDTH bits kept by a logical operation (OUTER, or an
-     explicit (wrap LIMB-WIDTH ...)) pushed into operands wider than LIMB-WIDTH
-     bits, and left shifts that stay within LIMB-WIDTH bits explicitly wrapped."
+    "X with the low LIMB-WIDTH bits kept by a logical operation (OUTER, an
+     explicit (wrap LIMB-WIDTH ...), or a mask below 2^LIMB-WIDTH) pushed into
+     operands wider than LIMB-WIDTH bits, and arithmetic/left shifts that stay
+     within LIMB-WIDTH bits explicitly wrapped."
     (let ((lim (ash 1 limb-width)))
-      (declare (ignore lim))
-      (labels ((walk (e out)
+      (labels ((narrow-mask-p (a)
+                 (and (static-p a)
+                      (multiple-value-bind (lo hi) (const-range a)
+                        (and lo hi (<= 0 lo) (< hi lim)))))
+               (walk (e out &optional wrapped)
                  (cond ((atom e) e)
                        ((eq (car e) 'quote) e)
                        ((keywordp (car e)) e)
-                       ((and (eq (car e) 'wrap) (eql (second e) limb-width) (consp (third e))
-                             (member (car (third e)) '(logand logior logxor lognot)))
-                        `(wrap ,limb-width ,(walk (third e) t)))
-                       ((and out (member (car e) '(logand logior logxor lognot)))
+                       ((and (eq (car e) 'wrap) (eql (second e) limb-width))
+                        (if (and (consp (third e)) (member (car (third e)) '(logand logior logxor lognot)))
+                            `(wrap ,limb-width ,(walk (third e) t t))
+                            `(wrap ,limb-width ,(walk (third e) nil t))))
+                       ((or (and out (member (car e) '(logand logior logxor lognot)))
+                            (and (eq (car e) 'logand) (some #'narrow-mask-p (cdr e))))
                         (cons (car e)
                               (mapcar (lambda (a)
-                                        (let ((y (walk a t)))
+                                        (let ((y (walk a t nil)))
                                           (if (or (static-p y) (let ((w (uwidth y))) (and w (<= w limb-width))))
                                               y
                                               `(wrap ,limb-width ,y))))
                                       (cdr e))))
-                       ((and (eq (car e) 'ash) (static-p (third e)) (not (static-p (second e)))
+                       ((and (not wrapped) (not (static-p e)) (member (car e) '(+ -))
+                             (let ((w (uwidth e))) (and w (<= w limb-width))))
+                        `(wrap ,limb-width ,(cons (car e) (mapcar (lambda (a) (walk a nil nil)) (cdr e)))))
+                       ((and (not wrapped) (eq (car e) 'ash) (static-p (third e)) (not (static-p (second e)))
                              (multiple-value-bind (lo) (const-range (third e)) (and lo (>= lo 0)))
                              (let ((w (uwidth e))) (and w (<= w limb-width))))
-                        `(wrap ,limb-width (ash ,(walk (second e) nil) ,(third e))))
-                       (t (cons (car e) (mapcar (lambda (a) (walk a nil)) (cdr e)))))))
-        (walk x outer))))
+                        `(wrap ,limb-width (ash ,(walk (second e) nil nil) ,(third e))))
+                       (t (cons (car e) (mapcar (lambda (a) (walk a nil nil)) (cdr e)))))))
+        (walk x outer nil))))
 
   (defun wide-normal (x insn &key (limb-width 32) uwidth)
     "put limb expression X into LIMB-WIDTH normal form: expand bit forms,
@@ -265,8 +274,12 @@
                       (if (and na nb (or (eq na nb) (member :both (list na nb))))
                           `(b2i (,(car c) ,(w (first sa)) ,(w (first sb))))
                           (let ((terms (loop for ak in sa for bk in sb
-                                             collect `(b2i (,(car c) ,(w ak) ,(w bk))))))
-                            (cons (if (eq (car c) '=) 'logand 'logior) terms)))))))
+                                             for wak = (w ak) for wbk = (w bk)
+                                             unless (equal wak wbk)
+                                               collect `(b2i (,(car c) ,wak ,wbk)))))
+                            (cond ((null terms) (if (eq (car c) '=) 1 0))
+                                  ((null (cdr terms)) (first terms))
+                                  (t (cons (if (eq (car c) '=) 'logand 'logior) terms)))))))))
                ((and (eq (car c) '>) (= (length c) 3)) (bool `(< ,(third c) ,(second c))))
                ((and (eq (car c) '<=) (= (length c) 3)) (let ((r (bool `(< ,(third c) ,(second c))))) (and r `(logxor ,r 1))))
                ((and (eq (car c) '>=) (= (length c) 3)) (let ((r (bool `(< ,(second c) ,(third c))))) (and r `(logxor ,r 1))))
@@ -395,6 +408,19 @@
                   (t nil)))
                ((and (consp e) (eq (car e) :rf))
                 (and rf-limbs (funcall rf-limbs e l n)))
+               ;; static or dynamic lane splat: split per limb so identical limbs share constants
+               ((and (consp e) (eq (car e) 'vsplat) (integerp (second e)) (> (second e) 0)
+                     (<= (second e) l) (= (mod l (second e)) 0))
+                (let ((v (split (third e))) (lw (second e)))
+                  (when (and v (not (wide-split-none-p (first v))))
+                    (let* ((elem (zero `(wrap ,lw ,(first v))))
+                           (k (/ l lw))
+                           (limb (if (= k 1)
+                                     elem
+                                     (w (cons 'logior
+                                              (loop for i below k
+                                                    collect (if (= i 0) elem `(ash ,elem ,(* i lw)))))))))
+                      (make-list n :initial-element limb)))))
                ((static-p e)
                 (multiple-value-bind (lo hi) (const-range e)
                   (let ((lo-limb (w e)))
@@ -564,7 +590,8 @@
                     (if (static-p (second e))
                         (mapcar (lambda (ak bk) `(if ,(second e) ,ak ,bk)) a b)
                         (let ((c (bool (second e))))
-                          (and c (mapcar (lambda (ak bk) `(if (/= ,c 0) ,ak ,bk)) a b)))))))
+                          (and c (let ((pred (if (and (consp c) (eq (car c) 'b2i)) (second c) `(/= ,c 0))))
+                                   (mapcar (lambda (ak bk) `(if ,pred ,ak ,bk)) a b))))))))
                ;; bit and field extraction / insertion within any single limb
                ((and (eq (car e) 'bit-at) (static-p (third e)))
                 (let ((a (split (second e))) (k (third e)))
@@ -602,18 +629,6 @@
                                                            ,(w (nth j y)))
                                                      (nth i y)))))))
                ;; lane-wise vector operations and static lane extract/insert
-               ((and (eq (car e) 'vsplat) (integerp (second e)) (> (second e) 0)
-                     (<= (second e) l) (= (mod l (second e)) 0))
-                (let ((v (split (third e))) (lw (second e)))
-                  (when (and v (not (wide-split-none-p (first v))))
-                    (let* ((elem (zero `(wrap ,lw ,(first v))))
-                           (k (/ l lw))
-                           (limb (if (= k 1)
-                                     elem
-                                     (w (cons 'logior
-                                              (loop for i below k
-                                                    collect (if (= i 0) elem `(ash ,elem ,(* i lw)))))))))
-                      (make-list n :initial-element limb)))))
                ((and (eq (car e) 'vmap) (integerp (second e)) (> (second e) 0)
                      (consp (third e)) (eq (car (third e)) 'lambda)
                      (listp (second (third e)))
