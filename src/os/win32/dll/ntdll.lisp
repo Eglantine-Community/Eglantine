@@ -542,19 +542,15 @@
 ;;; ---- the system calls: files (nt/file.lisp) ----
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtCreateFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtCreateFile" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (io :addr) (alloc-size :addr) (attributes :u32) (sharing :u32) (disposition :u32) (options :u32) (ea-buffer :addr) (ea-length :u32))
-  (declare (ignorable alloc-size attributes sharing ea-buffer ea-length))
   (file-open handle (wrap 32 access) attr io (wrap 32 disposition) (wrap 32 options)))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtOpenFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtOpenFile" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (io :addr) (sharing :u32) (options :u32))
-  (declare (ignorable sharing))
   (file-open handle (wrap 32 access) attr io 1 (wrap 32 options)))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtReadFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtReadFile" :ret :i32 :args ((handle :addr) (event :addr) (apc :addr) (apc-user :addr) (io :addr) (buffer :addr) (length :u32) (offset :addr) (key :addr))
-  (declare (ignorable apc apc-user key))
   (file-io handle event io (wrap 32 buffer) length offset 0))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtWriteFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtWriteFile" :ret :i32 :args ((handle :addr) (event :addr) (apc :addr) (apc-user :addr) (io :addr) (buffer :addr) (length :u32) (offset :addr) (key :addr))
-  (declare (ignorable apc apc-user key))
   (file-io handle event io (wrap 32 buffer) length offset 1))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtQueryInformationFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtQueryInformationFile" :ret :i32 :args ((handle :addr) (io :addr) (ptr :addr) (len :u32) (class :i32))
@@ -570,7 +566,6 @@
   (file-full-attributes attr info))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtQueryDirectoryFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtQueryDirectoryFile" :ret :i32 :args ((handle :addr) (event :addr) (apc-routine :addr) (apc-context :addr) (io :addr) (buffer :addr) (length :u32) (info-class :i32) (single-entry :u8) (mask :addr) (restart-scan :u8))
-  (declare (ignorable apc-routine apc-context))
   (file-dir-query handle event io (wrap 32 buffer) length (wrap 32 info-class) (wrap 32 single-entry) (wrap 32 restart-scan) mask))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtQueryVolumeInformationFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtQueryVolumeInformationFile" :ret :i32 :args ((handle :addr) (io :addr) (buffer :addr) (length :u32) (info-class :i32))
@@ -583,26 +578,21 @@
   (file-cancel handle io-status))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtCancelIoFileEx (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtCancelIoFileEx" :ret :i32 :args ((handle :addr) (io :addr) (io-status :addr))
-  (declare (ignorable io))
   (file-cancel handle io-status))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtLockFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtLockFile" :ret :i32 :args ((file :addr) (event :addr) (apc :addr) (apc-user :addr) (io-status :addr) (offset :addr) (count :addr) (key :addr) (dont-wait :u8) (exclusive :u8))
-  (declare (ignorable file event apc apc-user io-status offset count key dont-wait exclusive))
   (file-refuse 7 +status-not-implemented+ "win32: NtLockFile: byte-range locks are not implemented"))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtUnlockFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtUnlockFile" :ret :i32 :args ((handle :addr) (io-status :addr) (offset :addr) (count :addr) (key :addr))
-  (declare (ignorable handle io-status offset count key))
   (file-refuse 8 +status-not-implemented+ "win32: NtUnlockFile: byte-range locks are not implemented"))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtDeleteFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtDeleteFile" :ret :i32 :args ((attr :addr))
   (file-delete attr))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtDeviceIoControlFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtDeviceIoControlFile" :ret :i32 :args ((handle :addr) (event :addr) (apc :addr) (apc-context :addr) (io :addr) (code :u32) (in-buffer :addr) (in-size :u32) (out-buffer :addr) (out-size :u32))
-  (declare (ignorable handle event apc apc-context io in-buffer in-size out-buffer out-size))
   (file-refuse 5 +status-not-supported+ "win32: NtDeviceIoControlFile, code " (hex code 1) ": not supported"))
 ;; [WINESRC] dlls/ntdll/unix/file.c, NtFsControlFile (facts); the helpers are in nt/file.lisp
 (defwin32-stdcall "NtFsControlFile" :ret :i32 :args ((handle :addr) (event :addr) (apc :addr) (apc-context :addr) (io :addr) (code :u32) (in-buffer :addr) (in-size :u32) (out-buffer :addr) (out-size :u32))
-  (declare (ignorable handle event apc apc-context io in-buffer in-size out-buffer out-size))
   (file-refuse 6 +status-not-supported+ "win32: NtFsControlFile, code " (hex code 1) ": not supported"))
 ;;; (end of nt/file.lisp)
 

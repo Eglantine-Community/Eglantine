@@ -25,11 +25,10 @@
 
 (in-package :os.win32)
 
-(declaim (type u32 *opt-dll-dir* *opt-dll-override* *opt-args* *opt-nls-dir* *prog-path* *prog-len* *prog-dir-len*))
+(declaim (type u32 *opt-dll-dir* *opt-dll-override* *opt-args* *prog-path* *prog-len* *prog-dir-len*))
 (defparameter *opt-dll-dir* #xFFFFFFFF)       ; --dll-dir: the argument's index, #xFFFFFFFF none
 (defparameter *opt-dll-override* #xFFFFFFFF)  ; --dll-override
 (defparameter *opt-args* #xFFFFFFFF)          ; --args
-(defparameter *opt-nls-dir* #xFFFFFFFF)       ; --nls-dir: Wine's .nls files (nt/reg.lisp)
 (defparameter *prog-path* 0)                  ; the executable's host path (+buf-base+)
 (defparameter *prog-len* 0)
 (defparameter *prog-dir-len* 0)               ; its directory's length, the last slash's index

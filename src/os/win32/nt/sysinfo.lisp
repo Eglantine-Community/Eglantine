@@ -690,11 +690,12 @@
       (and (= (obj-kind h) +obj-thread+) (= (obj-payload h) (thread-current)))))
 
 (defun si-data-len (retp info size need)
-  "the data of NEED bytes at INFO: SIZE must be NEED, the length at RETP; STATUS_INFO_LENGTH_MISMATCH otherwise"
+  "the data of NEED bytes at INFO: SIZE must be NEED, the length at RETP -> 0 when it is, else
+   STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION"
   (declare (type u64 retp info size need))
   (cond ((/= size need) (si-mismatch retp need))
         ((= info 0) +status-access-violation+)
-        (t nil)))
+        (t 0)))
 
 ;; [WINESRC] dlls/ntdll/unix/thread.c, NtQueryInformationThread, ThreadBasicInformation (0): the TEB from
 ;; the CPU's GS base, the client id, the affinity mask 1
@@ -702,7 +703,7 @@
   "THREAD_BASIC_INFORMATION (30h bytes)"
   (declare (type u64 info size retp))
   (let ((bad (si-data-len retp info size #x30)))
-    (cond (bad bad)
+    (cond ((/= bad 0) bad)
           (t (guest-zero info #x30)
              (put-u32 info +status-pending+)
              (put-u64 (+ info 8) (isa.x86:x86-gsbase *cpu*))
@@ -719,7 +720,7 @@
   "KERNEL_USER_TIMES (20h bytes) of the thread: CreateTime the boot epoch, the others zero (gap)"
   (declare (type u64 info size retp))
   (let ((bad (si-data-len retp info size #x20)))
-    (cond (bad bad)
+    (cond ((/= bad 0) bad)
           (t (guest-zero info #x20)
              (put-u64 info +si-epoch+)
              (put-u32 retp #x20)
@@ -747,29 +748,29 @@
         ((= class 1) (si-thr-times info size retp))
         ((= class 2)
          (let ((bad (si-data-len retp info size 4)))
-           (cond (bad bad) (t (put-u32 info *si-thr-prio*) (put-u32 retp 4) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u32 info *si-thr-prio*) (put-u32 retp 4) +status-success+))))
         ((= class 3)
          (let ((bad (si-data-len retp info size 4)))
-           (cond (bad bad) (t (put-u32 info *si-thr-base*) (put-u32 retp 4) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u32 info *si-thr-base*) (put-u32 retp 4) +status-success+))))
         ((= class 4)
          (let ((bad (si-data-len retp info size 8)))
-           (cond (bad bad) (t (put-u64 info *si-thr-aff*) (put-u32 retp 8) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u64 info *si-thr-aff*) (put-u32 retp 8) +status-success+))))
         ((= class 9)
          (let ((bad (si-data-len retp info size 8)))
-           (cond (bad bad) (t (put-u64 info *si-thr-start*) (put-u32 retp 8) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u64 info *si-thr-start*) (put-u32 retp 8) +status-success+))))
         ((= class 12)
          (let ((bad (si-data-len retp info size 4)))
-           (cond (bad bad) (t (put-u32 info 1) (put-u32 retp 4) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u32 info 1) (put-u32 retp 4) +status-success+))))
         ((= class 20)
          (let ((bad (si-data-len retp info size 4)))
-           (cond (bad bad) (t (put-u32 info 0) (put-u32 retp 4) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u32 info 0) (put-u32 retp 4) +status-success+))))
         ((= class 30)
          (let ((bad (si-data-len retp info size 16)))
-           (cond (bad bad)
+           (cond ((/= bad 0) bad)
                  (t (guest-zero info 16) (put-u64 info 1) (put-u32 retp 16) +status-success+))))
         ((= class 33)
          (let ((bad (si-data-len retp info size 4)))
-           (cond (bad bad) (t (put-u32 info *si-thr-ideal*) (put-u32 retp 4) +status-success+))))
+           (cond ((/= bad 0) bad) (t (put-u32 info *si-thr-ideal*) (put-u32 retp 4) +status-success+))))
         ((= class 38) (si-thr-name info size retp))
         (t (si-refuse "NtQueryInformationThread class"))))
 
