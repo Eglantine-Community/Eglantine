@@ -10,6 +10,8 @@ list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/../../../lib/mediafmt/xma2.lisp)
 list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/hle.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../gen/exports.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xfile.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xcrt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xmem.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xgr.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xtask.lisp

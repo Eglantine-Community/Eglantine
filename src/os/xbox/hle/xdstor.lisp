@@ -48,7 +48,7 @@
 ;;;;   3 swizzled destination: the XG layout tables are not described yet.
 ;;;;   4 physical destination and 5 physical source: the physical page views are not connected to xmem.lisp.
 ;;;;   6 overlapping memory copy: the shim reads the source first; a copy in place is not described.
-;;;;   7 file source and DStorageOpenFile: no guest file layer exists (see "Files" below).
+;;;;   7 retired: a file source reads the title's file (xfile.lisp, DStorageOpenFile); see the file notes of this header.
 ;;;;   8 DStorageOpenXvdFile: the XVD container is not described (Blackwall's xvd_container.cpp is a host reader).
 ;;;;   9 the LZ-RLE and BCPack-container (BCPK) forms and DStorageCompressBuffer's GDeflate and LZ-RLE: Blackwall's own
 ;;;;   framing (SXCR, BCPK), not the console's.
@@ -255,8 +255,8 @@
   "the request of entry K carried out -> its HRESULT; *DS-BYTES* holds the source bytes it read"
   (declare (type u32 k))
   (let ((opt (aref *de-opt* k)) (dst (aref *de-dst* k)) (dsz (aref *de-dsz* k))
-        (src (aref *de-src* k)) (ssz (aref *de-ssz* k)))
-    (declare (type u64 opt dst src) (type u32 dsz ssz))
+        (src (aref *de-src* k)) (ssz (aref *de-ssz* k)) (off (aref *de-off* k)))
+    (declare (type u64 opt dst src off) (type u32 dsz ssz))
     (setq *ds-bytes* 0)
     (cond ((or (= dst 0) (= dsz 0)) +ds-e-invalidarg+)
           ((logtest opt +ds-opt-src-mem+)
@@ -273,7 +273,21 @@
                  (t (ds-copy-bytes dst src ssz)
                     (setq *ds-bytes* ssz)
                     0)))
-          (t (ds-refuse 7)))))
+          ;; a file source: the handle of DStorageOpenFile, read at the request's offset (the same refusals as memory)
+          (t (cond ((logtest opt +ds-opt-phys-src+) (ds-refuse 5))
+                   ((logtest opt +ds-opt-phys-dst+) (ds-refuse 4))
+                   ((logtest opt +ds-opt-swizzle-mask+) (ds-refuse 3))
+                   ((logtest opt +ds-opt-compress-mask+)
+                    (cond ((logtest opt +ds-opt-bcpack+) (ds-refuse 2))
+                          ((logtest opt +ds-opt-gdeflate+) (ds-refuse 1))
+                          (t (ds-refuse 0))))
+                   ((> ssz dsz) +ds-e-buffer-small+)
+                   (t (let ((got (xfile-read-at src off dst ssz)))
+                        (declare (type s64 got))
+                        (cond ((< got 0) +ds-e-handle+)
+                              ((< got ssz) +ds-e-fail+)
+                              (t (setq *ds-bytes* ssz)
+                                 0)))))))))
 
 (defun ds-put-error (qi hr k)
   "a failed request of queue QI: the first failure's record, the batch HRESULT"
@@ -379,9 +393,16 @@
         (progn (setf (aref *ds-fac-h* s) 0) 0))))
 
 (defxhle ("dstorage.dll" "dstorage_xs.dll") "DStorageOpenFile"
+  ;; the title's file on G: (xfile.lisp), read only; PATH is UTF-16 (IDStorageFactory::OpenFile takes a WCHAR*); a missing name is E_DSTORAGE_FILE_NOT_FOUND
   (cond ((or (= path 0) (= out-file 0)) +ds-e-invalidarg+)
         ((< (ds-fac-find factory) 0) +ds-e-handle+)
-        (t (ds-refuse 7))))
+        (t (let ((h (xf-open path 1 #x80000000 3)))
+             (declare (type u64 h))
+             (if (= h +xf-invalid+)
+                 (let ((err (xf-last-error)))
+                   (declare (type u32 err))
+                   (if (or (= err 2) (= err 3)) +ds-e-file-not-found+ +ds-e-fail+))
+                 (progn (mem-write 64 out-file h :le) 0))))))
 
 (defxhle ("dstorage.dll" "dstorage_xs.dll") "DStorageOpenXvdFile"
   (cond ((or (= xvd-path 0) (= out-file 0)) +ds-e-invalidarg+)
@@ -389,11 +410,15 @@
         (t (ds-refuse 8))))
 
 (defxhle ("dstorage.dll" "dstorage_xs.dll") "DStorageCloseFile"
-  ;; no file is ever opened (reason 7), so no handle is live
-  +ds-e-handle+)
+  (if (= (xfile-close-handle file) 1) 0 +ds-e-handle+))
 
 (defxhle ("dstorage.dll" "dstorage_xs.dll") "DStorageGetFileSize"
-  (if (= out-size 0) +ds-e-invalidarg+ +ds-e-handle+))
+  (cond ((= out-size 0) +ds-e-invalidarg+)
+        (t (let ((n (xfile-size file)))
+             (declare (type s64 n))
+             (if (< n 0)
+                 +ds-e-handle+
+                 (progn (mem-write 64 out-size n :le) 0))))))
 
 (defxhle ("dstorage.dll" "dstorage_xs.dll") "DStorageSetStreamingConfiguration"
   (let ((s (ds-fac-find factory)))

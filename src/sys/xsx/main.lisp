@@ -13,7 +13,12 @@
 
 (in-package :sys.xsx.main)
 
-(define-machine-options "IMAGE: an Xbox title's executable (a PE32+ image)")
+(declaim (type u32 *opt-game-dir*))
+(defparameter *opt-game-dir* arg-none)   ; the argument of --game-dir
+
+(define-machine-options "IMAGE: an Xbox title's executable (a PE32+ image)"
+  (:path "--game-dir" *opt-game-dir* "DIR"
+         "the folder the title sees as its drive G: (read only; default: the folder IMAGE is in)"))
 
 ;; the machine's state, for save states
 (define-state :packages (:sys.x64 :os.xbox))
@@ -25,6 +30,14 @@
 
 (define-machine-counters :insns *cpu-insns* :loaded ((apply-options) (hle-loaded)))
 
+(defun title-folder (p n)
+  "the folder of the LEN-byte path at P, the part before its last /: the title's drive G: when --game-dir is not given"
+  (declare (type u32 p n))
+  (let ((k 0))
+    (declare (type u32 k))
+    (dotimes (i n) (when (= (mem-read 8 (+ p i)) 47) (setq k i)))
+    (values p k)))
+
 (defun machine-boot ()
   (apply-options)
   ;; the wide space, for the decoders that run in it (src/os/xbox/hle/xapush.lisp stages into it)
@@ -35,6 +48,11 @@
         fmt-e-io
         (let ((r (xbox-load-title p (wrap 32 n))))
           (when (= r fmt-ok)
+            (if (= *opt-game-dir* arg-none)
+                (multiple-value-bind (folder len) (title-folder p (wrap 32 n))
+                  (xfile-mount folder len))
+                (let* ((d (stage-alloc 4096)) (dn (host-arg *opt-game-dir* d 4000)))
+                  (when (>= dn 0) (xfile-mount d (wrap 32 dn)))))
             (xbox-say 0 "entry " (hex (aref *mod-entry* 0) 8) " of " (udec *mod-count*) " modules; imports: "
                       (udec *link-module*) " from modules, " (udec *link-hle*) " HLE, " (udec *link-unknown*) " unknown")
             (xbox-start))

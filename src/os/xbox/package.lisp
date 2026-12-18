@@ -17,4 +17,6 @@
     #:+stack-base+ #:+stack-end+ #:+teb-base+ #:+kdata-end+ #:+hobj-base+ #:+hobj-end+
     #:+heap-base+ #:+heap-end+ #:+virt-base+ #:+virt-end+ #:+phys-base+ #:+phys-end+
     ;; the start (boot.lisp); the loader is the shared x86-64 area's (src/sys/x64/pe.lisp)
-    #:xbox-say #:xbox-load-title #:xbox-start #:xbox-run))
+    #:xbox-say #:xbox-load-title #:xbox-start #:xbox-run
+    ;; the title's files (hle/xfile.lisp): the drive G: over the title's folder, the file side of CloseHandle
+    #:xfile-mount #:xfile-close-handle))

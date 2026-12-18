@@ -35,6 +35,7 @@
   (xd3d12-reset)
   (xwnet-reset)
   (xwreg-reset)
+  (xfile-reset)
   nil)
 
 (defun hle-slice ()

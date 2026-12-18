@@ -70,6 +70,10 @@
  *              the main thread's Sleep rounds until both have run; CloseHandle once, then again.
  *   xsync.exe:  an event (manual), a mutex handed to a worker, a semaphore of maximum 2, TlsAlloc, TlsFree,
  *              WaitForMultipleObjects (xsync_fn in the code below).
+ *   xfile.exe: the title's files on G: (read only): CreateFileW, GetFileSizeEx, ReadFile, SetFilePointerEx, the
+ *              error of a seek before the start, GetFileAttributesW (a folder, another case, a missing name),
+ *              the refused write and delete, another drive, FindFirstFileW/FindNextFileW/FindClose, the CRT's
+ *              fopen, fread, fclose, _wfopen_s, _open, _read, _close, _wstat64 and remove.
  *
  * usage: mkxsx DIR
  */
@@ -77,6 +81,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define IMAGE_SIZE 0x5000
 static uint8_t img[IMAGE_SIZE];
@@ -1993,11 +1998,230 @@ static int opus_decode(const char *dir)
     return save(dir, "opus_decode.exe");
 }
 
+/* ---- xfile.exe: the title's files (src/os/xbox/hle/xfile.lisp, xcrt.lisp) ----------------------------
+ * The files are made in the folder DIR, which the title sees as G:: hello.txt (16 bytes, "0123456789ABCDEF")
+ * and Sub\Data.BIN (300 bytes, byte i is 7i+3). chk(JCC) skips the failure block when JCC holds, so each
+ * check names the flag that holds when it passes. A failed check returns its own number (not 42); every
+ * check passed returns 42. The frame is 88 bytes: the fifth to seventh arguments are at rsp+20H.. */
+static int ck_next = 1;
+static void ret_code(uint32_t code) { b1(0xB8); d32(code); put("\x48\x83\xC4\x58\xC3", 5); }
+static void chk(uint8_t jcc)
+{
+    if (ck_next == 42) ck_next++;
+    b1(jcc); b1(10); ret_code((uint32_t)ck_next);
+    ck_next++;
+}
+static void st_imm(uint8_t disp, uint32_t v) { put("\x48\xC7\x44\x24", 4); b1(disp); d32(v); }
+static void ld32(uint32_t rva) { b1(0x8B); b1(0x05); d32(rva - (pc + 4)); }
+static void st32(uint32_t rva) { b1(0x89); b1(0x05); d32(rva - (pc + 4)); }   /* mov [rip+rva], eax */
+static void cmp_eax(uint32_t v) { b1(0x3D); d32(v); }
+static void cmp_rax_m1(void) { put("\x48\x83\xF8\xFF", 4); }                  /* cmp rax, -1 */
+static void test_rax(void) { put("\x48\x85\xC0", 3); }
+static void test_eax(void) { put("\x85\xC0", 2); }
+static void gs_err(void) { put("\x65\x8B\x04\x25\x68\x00\x00\x00", 8); }     /* mov eax, gs:[68h] (LastErrorValue) */
+static void cmp_rax_mem(uint32_t rva) { b1(0x48); b1(0x3B); b1(0x05); d32(rva - (pc + 4)); }
+static void st_rax(uint32_t rva) { b1(0x48); b1(0x89); b1(0x05); d32(rva - (pc + 4)); }
+static void eq_rax(uint64_t v) { movi(RCX, v); put("\x48\x39\xC8", 3); chk(JZ); }   /* cmp rax, rcx: fail unless equal */
+
+static int xfile(const char *dir)
+{
+    char path[4096];
+    FILE *f;
+    struct imp imps[] = {
+        { "kernel32.dll", "CreateFileW", 0, 0 }, { "kernel32.dll", "GetFileSizeEx", 0, 0 },
+        { "kernel32.dll", "ReadFile", 0, 0 }, { "kernel32.dll", "SetFilePointerEx", 0, 0 },
+        { "kernel32.dll", "GetFileAttributesW", 0, 0 }, { "kernel32.dll", "DeleteFileW", 0, 0 },
+        { "kernel32.dll", "FindFirstFileW", 0, 0 }, { "kernel32.dll", "FindNextFileW", 0, 0 },
+        { "kernel32.dll", "FindClose", 0, 0 },
+        { "ucrtbase.dll", "fopen", 0, 0 }, { "ucrtbase.dll", "fread", 0, 0 }, { "ucrtbase.dll", "fclose", 0, 0 },
+        { "ucrtbase.dll", "_wfopen_s", 0, 0 }, { "ucrtbase.dll", "_open", 0, 0 }, { "ucrtbase.dll", "_read", 0, 0 },
+        { "ucrtbase.dll", "_close", 0, 0 }, { "ucrtbase.dll", "_wstat64", 0, 0 }, { "ucrtbase.dll", "remove", 0, 0 },
+    };
+    enum { F_CREATE, F_GSIZE, F_READ, F_SEEK, F_GATTR, F_DEL, F_FFIRST, F_FNEXT, F_FCLOSE, F_FOPEN, F_FREAD,
+           F_FCLOSEC, F_WFOPENS, F_OPEN, F_RD, F_CLOSEC, F_WSTAT, F_REMOVE };
+    const uint32_t S_HELLO = 0x3100, S_SUB = 0x3140, S_DATA = 0x3180, S_CI = 0x31C0, S_NEW = 0x3200,
+                   S_D = 0x3240, S_NOPE = 0x3280, S_WRB = 0x32C0, S_STARW = 0x3300;
+    const uint32_t S_AHELLO = 0x3380, S_ARB = 0x33C0;
+    const uint32_t BUF = 0x3600, OUTF = 0x3500, H1 = 0x3508, HF = 0x3510, FD = 0x3518, SIZE = 0x3520,
+                   NREAD = 0x3528, STAT = 0x3540, FIND = 0x3800;
+
+    snprintf(path, sizeof path, "%s/hello.txt", dir);
+    if (!(f = fopen(path, "wb")) || fwrite("0123456789ABCDEF", 1, 16, f) != 16 || fclose(f) != 0) return 1;
+    snprintf(path, sizeof path, "%s/Sub", dir);
+    mkdir(path, 0755);
+    snprintf(path, sizeof path, "%s/Sub/Data.BIN", dir);
+    {
+        uint8_t data[300];
+        for (int i = 0; i < 300; i++) data[i] = (uint8_t)(7 * i + 3);
+        if (!(f = fopen(path, "wb")) || fwrite(data, 1, 300, f) != 300 || fclose(f) != 0) return 1;
+    }
+    headers();
+    imports(imps, 18);
+    relocs();
+    wstr(S_HELLO, "G:\\hello.txt"); wstr(S_SUB, "G:\\Sub"); wstr(S_DATA, "G:\\Sub\\Data.BIN");
+    wstr(S_CI, "G:\\Sub\\data.bin"); wstr(S_NEW, "G:\\new.txt"); wstr(S_D, "D:\\hello.txt");
+    wstr(S_NOPE, "G:\\nope.txt"); wstr(S_WRB, "rb"); wstr(S_STARW, "G:\\Sub\\*");
+    snprintf((char *)img + S_AHELLO, 32, "G:\\hello.txt");
+    snprintf((char *)img + S_ARB, 8, "rb");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x58", 4);                                    /* sub rsp, 88 */
+    /* 1: CreateFileW(G:\hello.txt, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, NORMAL, NULL) is a handle */
+    lea(RCX, S_HELLO); movi(RDX, 0x80000000); movi(R8, 1); movi(R9, 0);
+    st_imm(0x20, 3); st_imm(0x28, 0x80); st_imm(0x30, 0);
+    call_slot(imps[F_CREATE].slot); cmp_rax_m1(); chk(JNZ);
+    st_rax(H1);
+    /* 2: GetFileSizeEx(h1, &size) is TRUE and 16 */
+    ld(RCX, H1); lea(RDX, SIZE); call_slot(imps[F_GSIZE].slot); test_eax(); chk(JNZ);
+    ld(RAX, SIZE); eq_rax(16);
+    /* 3: ReadFile(h1, buf, 8, &n, NULL): 8 bytes, "01234567" */
+    ld(RCX, H1); lea(RDX, BUF); movi(R8, 8); lea(R9, NREAD); st_imm(0x20, 0);
+    call_slot(imps[F_READ].slot); test_eax(); chk(JNZ);
+    ld32(NREAD); cmp_eax(8); chk(JZ);
+    movi(RAX, 0x3736353433323130ull); cmp_rax_mem(BUF); chk(JZ);
+    /* 4: the rest, 100 asked: 8 bytes, "89ABCDEF" */
+    ld(RCX, H1); lea(RDX, BUF); movi(R8, 100); lea(R9, NREAD); st_imm(0x20, 0);
+    call_slot(imps[F_READ].slot); test_eax(); chk(JNZ);
+    ld32(NREAD); cmp_eax(8); chk(JZ);
+    movi(RAX, 0x4645444342413938ull); cmp_rax_mem(BUF); chk(JZ);
+    /* 5: at the end the read succeeds with 0 bytes */
+    ld(RCX, H1); lea(RDX, BUF); movi(R8, 100); lea(R9, NREAD); st_imm(0x20, 0);
+    call_slot(imps[F_READ].slot); test_eax(); chk(JNZ);
+    ld32(NREAD); cmp_eax(0); chk(JZ);
+    /* 6: SetFilePointerEx(h1, -4, NULL, FILE_END), then 4 bytes "CDEF" */
+    ld(RCX, H1); movi(RDX, 0xFFFFFFFFFFFFFFFCull); movi(R8, 0); movi(R9, 2);
+    call_slot(imps[F_SEEK].slot); test_eax(); chk(JNZ);
+    ld(RCX, H1); lea(RDX, BUF); movi(R8, 4); lea(R9, NREAD); st_imm(0x20, 0);
+    call_slot(imps[F_READ].slot); test_eax(); chk(JNZ);
+    ld32(BUF); cmp_eax(0x46454443); chk(JZ);
+    /* 7: a seek before the start is FALSE with ERROR_NEGATIVE_SEEK (131) */
+    ld(RCX, H1); movi(RDX, 0xFFFFFFFFFFFFFFFFull); movi(R8, 0); movi(R9, 0);
+    call_slot(imps[F_SEEK].slot); test_eax(); chk(JZ);
+    gs_err(); cmp_eax(131); chk(JZ);
+    /* 8: GetFileAttributesW: a folder is 11H, the file by another case is 1, a missing name is -1 with 2 */
+    lea(RCX, S_SUB); call_slot(imps[F_GATTR].slot); cmp_eax(0x11); chk(JZ);
+    lea(RCX, S_CI); call_slot(imps[F_GATTR].slot); cmp_eax(1); chk(JZ);
+    lea(RCX, S_NOPE); call_slot(imps[F_GATTR].slot); cmp_eax(0xFFFFFFFF); chk(JZ);
+    gs_err(); cmp_eax(2); chk(JZ);
+    /* 9: CreateFileW(G:\new.txt, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS) is INVALID_HANDLE_VALUE, error 5 */
+    lea(RCX, S_NEW); movi(RDX, 0x40000000); movi(R8, 0); movi(R9, 0);
+    st_imm(0x20, 2); st_imm(0x28, 0); st_imm(0x30, 0);
+    call_slot(imps[F_CREATE].slot); cmp_rax_m1(); chk(JZ);
+    gs_err(); cmp_eax(5); chk(JZ);
+    /* 10: DeleteFileW(G:\hello.txt) is FALSE with error 5 (read only) */
+    lea(RCX, S_HELLO); call_slot(imps[F_DEL].slot); test_eax(); chk(JZ);
+    gs_err(); cmp_eax(5); chk(JZ);
+    /* 11: another drive is INVALID_HANDLE_VALUE with ERROR_PATH_NOT_FOUND (3) */
+    lea(RCX, S_D); movi(RDX, 0x80000000); movi(R8, 0); movi(R9, 0);
+    st_imm(0x20, 3); st_imm(0x28, 0x80); st_imm(0x30, 0);
+    call_slot(imps[F_CREATE].slot); cmp_rax_m1(); chk(JZ);
+    gs_err(); cmp_eax(3); chk(JZ);
+    /* 12: FindFirstFileW(G:\Sub\*): ".", then "..", then "Data.BIN" of 300 bytes; then no more (18); FindClose */
+    lea(RCX, S_STARW); lea(RDX, FIND); call_slot(imps[F_FFIRST].slot); cmp_rax_m1(); chk(JNZ);
+    st_rax(HF);
+    ld32(FIND + 44); cmp_eax(0x2E); chk(JZ);
+    ld(RCX, HF); lea(RDX, FIND); call_slot(imps[F_FNEXT].slot); test_eax(); chk(JNZ);
+    ld32(FIND + 44); cmp_eax(0x002E002E); chk(JZ);
+    ld(RCX, HF); lea(RDX, FIND); call_slot(imps[F_FNEXT].slot); test_eax(); chk(JNZ);
+    ld32(FIND + 44); cmp_eax(0x00610044); chk(JZ);
+    ld32(FIND + 32); cmp_eax(300); chk(JZ);
+    ld(RCX, HF); lea(RDX, FIND); call_slot(imps[F_FNEXT].slot); test_eax(); chk(JZ);
+    gs_err(); cmp_eax(18); chk(JZ);
+    ld(RCX, HF); call_slot(imps[F_FCLOSE].slot); test_eax(); chk(JNZ);
+    /* 13: the CRT: fopen(G:\hello.txt, "rb"), fread 4 "0123", fclose */
+    lea(RCX, S_AHELLO); lea(RDX, S_ARB); call_slot(imps[F_FOPEN].slot); test_rax(); chk(JNZ);
+    st_rax(OUTF);
+    lea(RCX, BUF); movi(RDX, 1); movi(R8, 4); ld(R9, OUTF); call_slot(imps[F_FREAD].slot);
+    eq_rax(4);
+    ld32(BUF); cmp_eax(0x33323130); chk(JZ);
+    ld(RCX, OUTF); call_slot(imps[F_FCLOSEC].slot); test_eax(); chk(JZ);
+    /* 14: _wfopen_s(&f, G:\Sub\Data.BIN, L"rb") is 0; fread 300; fclose */
+    lea(RCX, OUTF); lea(RDX, S_DATA); lea(R8, S_WRB); call_slot(imps[F_WFOPENS].slot); test_eax(); chk(JZ);
+    ld(RAX, OUTF); test_rax(); chk(JNZ);
+    lea(RCX, BUF); movi(RDX, 1); movi(R8, 300); ld(R9, OUTF); call_slot(imps[F_FREAD].slot);
+    eq_rax(300);
+    ld(RCX, OUTF); call_slot(imps[F_FCLOSEC].slot); test_eax(); chk(JZ);
+    /* 15: _open(G:\hello.txt, O_RDONLY) is a descriptor; _read 16 bytes; _close is 0 */
+    lea(RCX, S_AHELLO); movi(RDX, 0); call_slot(imps[F_OPEN].slot);
+    cmp_eax(0xFFFFFFFF); chk(JNZ);
+    st32(FD);
+    b1(0x8B); b1(0x0D); d32(FD - (pc + 4));                          /* mov ecx, [FD] */
+    lea(RDX, BUF); movi(R8, 16); call_slot(imps[F_RD].slot);
+    cmp_eax(16); chk(JZ);
+    ld32(FD); b1(0x89); b1(0xC1);                                    /* mov ecx, eax */
+    call_slot(imps[F_CLOSEC].slot); test_eax(); chk(JZ);
+    /* 16: _wstat64(G:\Sub\Data.BIN) is 0: st_size 300 at 24, st_mode S_IFREG|0444 at 6 (ino 0 at 4) */
+    lea(RCX, S_DATA); lea(RDX, STAT); call_slot(imps[F_WSTAT].slot); test_eax(); chk(JZ);
+    ld(RAX, STAT + 24); eq_rax(300);
+    ld32(STAT + 4); cmp_eax(0x81240000); chk(JZ);
+    /* 17: remove(G:\hello.txt) is -1 (read only) */
+    lea(RCX, S_AHELLO); call_slot(imps[F_REMOVE].slot); cmp_eax(0xFFFFFFFF); chk(JZ);
+    ret_code(42);
+    return save(dir, "xfile.exe");
+}
+
+/* ---- dstor.exe: a DStorage file request (src/os/xbox/hle/xdstor.lisp, xfile.lisp) ---------------------
+ * The factory and a queue of capacity 80H (DSTORAGE_QUEUE_DESC: source type 0 at 0, capacity at 8); the file
+ * G:\hello.txt opened (its size 16); a request reads 8 bytes at offset 4 into a buffer; submitted, the buffer
+ * holds "456789AB"; the file closed (a second close is E_HANDLE); a missing name is E_DSTORAGE_FILE_NOT_FOUND. */
+static int dstor(const char *dir)
+{
+    struct imp imps[] = {
+        { "dstorage.dll", "DStorageGetFactory", 0, 0 }, { "dstorage.dll", "DStorageCreateQueue", 0, 0 },
+        { "dstorage.dll", "DStorageOpenFile", 0, 0 }, { "dstorage.dll", "DStorageGetFileSize", 0, 0 },
+        { "dstorage.dll", "DStorageEnqueueRequest", 0, 0 }, { "dstorage.dll", "DStorageSubmit", 0, 0 },
+        { "dstorage.dll", "DStorageCloseFile", 0, 0 },
+    };
+    enum { D_GETFAC, D_CREATEQ, D_OPENF, D_GSIZE, D_ENQ, D_SUBMIT, D_CLOSEF };
+    const uint32_t DESC = 0x3880, REQ = 0x3800, FAC = 0x3900, QUE = 0x3908, FH = 0x3910, SZ = 0x3918,
+                   BUF = 0x3400, AHELLO = 0x3380, ANOPE = 0x33C0;
+    FILE *f;
+    char path[4096];
+    snprintf(path, sizeof path, "%s/hello.txt", dir);
+    if (!(f = fopen(path, "wb")) || fwrite("0123456789ABCDEF", 1, 16, f) != 16 || fclose(f) != 0) return 1;
+    headers();
+    imports(imps, 7);
+    relocs();
+    ck_next = 1;
+    memset(img + DESC, 0, 24);
+    img[DESC + 8] = 0x80;                                          /* capacity 80H */
+    memset(img + REQ, 0, 72);
+    img[REQ + 24] = 8;                                             /* destination size 8 */
+    img[REQ + 40] = 4;                                             /* source offset 4 */
+    img[REQ + 48] = 8;                                             /* source size 8 */
+    wstr(AHELLO, "G:\\hello.txt");
+    wstr(ANOPE, "G:\\nope");
+    pc = 0x1000;
+    put("\x48\x83\xEC\x58", 4);                                    /* sub rsp, 88 */
+    /* 1: DStorageGetFactory(&factory) is S_OK and the factory is not 0 */
+    lea(RCX, FAC); call_slot(imps[D_GETFAC].slot); test_eax(); chk(JZ);
+    ld(RAX, FAC); test_rax(); chk(JNZ);
+    /* 2: DStorageCreateQueue(factory, &desc, &queue) is S_OK */
+    ld(RCX, FAC); lea(RDX, DESC); lea(R8, QUE); call_slot(imps[D_CREATEQ].slot); test_eax(); chk(JZ);
+    /* 3: DStorageOpenFile(factory, "G:\hello.txt", &file) is S_OK; its size is 16 */
+    ld(RCX, FAC); lea(RDX, AHELLO); lea(R8, FH); call_slot(imps[D_OPENF].slot); test_eax(); chk(JZ);
+    ld(RCX, FH); lea(RDX, SZ); call_slot(imps[D_GSIZE].slot); test_eax(); chk(JZ);
+    ld(RAX, SZ); eq_rax(16);
+    /* 4: a request from the file at offset 4 into BUF (8 bytes), enqueued and submitted */
+    lea(RAX, BUF); st_rax(REQ + 8);
+    ld(RAX, FH); st_rax(REQ + 32);
+    ld(RCX, QUE); lea(RDX, REQ); call_slot(imps[D_ENQ].slot); test_eax(); chk(JZ);
+    ld(RCX, QUE); call_slot(imps[D_SUBMIT].slot); test_eax(); chk(JZ);
+    movi(RAX, 0x4241393837363534ull); cmp_rax_mem(BUF); chk(JZ);
+    /* 5: the file closed is S_OK; closed again, E_HANDLE (80070006h) */
+    ld(RCX, FH); call_slot(imps[D_CLOSEF].slot); test_eax(); chk(JZ);
+    ld(RCX, FH); call_slot(imps[D_CLOSEF].slot); cmp_eax(0x80070006); chk(JZ);
+    /* 6: a missing name is E_DSTORAGE_FILE_NOT_FOUND (80070002h) */
+    ld(RCX, FAC); lea(RDX, ANOPE); lea(R8, FH); call_slot(imps[D_OPENF].slot); cmp_eax(0x80070002); chk(JZ);
+    ret_code(42);
+    return save(dir, "dstor.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xthread(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xsync(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xthread(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xsync(argv[1]) | xfile(argv[1]) | dstor(argv[1]);
+    return xfile(argv[1]) | dstor(argv[1]) | xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]);
 }

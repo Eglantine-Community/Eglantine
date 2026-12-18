@@ -22,6 +22,8 @@
 # - xsx_thread: two CreateThread threads (ids, TLS pointers, exit codes), Sleep rounds, CloseHandle (xthread.exe)
 # - xsx_sync: a manual event and a worker waiting on it, a mutex handed to a worker, a semaphore of maximum 2,
 #   TlsAlloc and TlsFree, WaitForMultipleObjects (xsync.exe)
+# - xsx_xfile: the title's files on G: (read only): kernel32's file and find calls, the CRT's fopen, fread, _open,
+#   _read, _wstat64, remove; the refused writes, another drive and a missing name by their Win32 errors
 # - xsx_hookdecl: the syntax check of the HLE declarations (tests/os/orbis/hookdecl.cmake): every file of the
 #   machine read and expanded by ctil with no kit, and each declaration tools/ipclist collects from the forms
 #   (defxdll, defxhle, defxhle-todo) in ctil's table
@@ -62,6 +64,18 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 22 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_taskqueue PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_xfile
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_xfile -DNAME=xfile.exe
+            "-DWANT=imports: 0 from modules, 18 HLE, 0 unknown;xfile: refused a write, create or truncate on the title's read-only drive;xfile: refused a drive other than the title's G:;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_xfile PROPERTIES TIMEOUT 120)
+    add_test(NAME xsx_dstorage_file
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_dstorage_file -DNAME=dstor.exe
+            "-DWANT=imports: 0 from modules, 7 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_dstorage_file PROPERTIES TIMEOUT 120)
     add_test(NAME xsx_lifecycle
         COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
             -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_lifecycle -DNAME=xlife.exe
