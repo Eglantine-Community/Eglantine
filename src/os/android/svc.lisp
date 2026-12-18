@@ -63,6 +63,9 @@
 (defconstant +hook-cxa-atexit+     13)
 (defconstant +hook-present+        14)
 (defconstant +hook-abort+          15)
+(defconstant +hook-dlopen+         16)
+(defconstant +hook-dlsym+          17)
+(defconstant +hook-dlclose+        18)
 (defconstant +hook-unknown+        31)
 (defconstant +max-bionic-hooks+    32)
 
@@ -184,6 +187,9 @@
        (,(bionic-fnv32-string "__cxa_atexit") +hook-cxa-atexit+)
        (,(bionic-fnv32-string "__cxa_finalize") +hook-cxa-atexit+)
        (,(bionic-fnv32-string "android_present_frame") +hook-present+)
+       (,(bionic-fnv32-string "dlopen") +hook-dlopen+)
+       (,(bionic-fnv32-string "dlsym") +hook-dlsym+)
+       (,(bionic-fnv32-string "dlclose") +hook-dlclose+)
        (t +hook-unknown+))))
 (define-bionic-lookup)
 
@@ -494,6 +500,23 @@
         *frames* (+ *frames* 1)
         *frame-done* 1)
   (android-frame)
+  0)
+
+(declaim (notinline android-dlsym-resolve))
+(defun android-dlsym-resolve (name-va)
+  "Resolve symbol NAME-VA for guest dlsym (extended by loader.lisp for Vulkan & loaded ELF exports)."
+  (declare (type u64 name-va))
+  (let ((hid (bionic-lookup-name name-va)))
+    (declare (type u32 hid))
+    (if (= hid +hook-unknown+) 0 (bionic-thunk-addr hid))))
+
+(defandroid-bionic +hook-dlopen+ "bionic::dlopen" :ret :u64 :args ()
+  1)
+
+(defandroid-bionic +hook-dlsym+ "bionic::dlsym" :ret :u64 :args ((handle :u64) (sym :addr))
+  (if (or (= sym 0) (= handle #xFFFFFFFFFFFFFFFF)) 0 (android-dlsym-resolve sym)))
+
+(defandroid-bionic +hook-dlclose+ "bionic::dlclose" :ret :u64 :args ()
   0)
 
 (define-swi-dispatch android-bionic-call

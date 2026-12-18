@@ -21,6 +21,7 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64")
     xspe_eval_test(android_java_load ${os_android_lisp} ${xspe_android_java_all} ${android_t}/java_load.lisp)
     xspe_eval_test(android_low ${android_lisp} ${android_t}/low.lisp ${android_t}/run.lisp)
     xspe_eval_test(android_vfs ${os_android_lisp} ${android_t}/vfs.lisp)
+    xspe_eval_test(android_vk ${android_lisp} ${android_t}/vulkan.lisp)
     xspe_lower_test(android_low ${android_lisp} ${android_t}/low.lisp)
 endif()
 if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE_KIT_RUNS)
@@ -31,7 +32,8 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/mkbin.py
                 ${android_out}/test_dyn.so ${android_out}/test_exec.elf
                 ${android_out}/libfoo.so ${android_out}/test_need.elf ${android_out}/vfsroot
-                ${android_out}/test_app.apk ${android_out}/test_bad_no_arm64.apk ${android_out}/test_jni.apk)
+                ${android_out}/test_app.apk ${android_out}/test_bad_no_arm64.apk
+                ${android_out}/test_jni.apk ${android_out}/test_vk.elf)
         set_tests_properties(android_mkbin PROPERTIES FIXTURES_SETUP android_mkbin)
         add_test(NAME android_kit_apk
             COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
@@ -63,5 +65,10 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
                 --peek 0x00100000 ${android_out}/test_jni.apk)
         set_tests_properties(android_kit_jni PROPERTIES FIXTURES_REQUIRED android_mkbin
             PASS_REGULAR_EXPRESSION "run: the program ended.*peek 00100000 00010006\npeek 00100004 00000001\npeek 00100008 00000001\npeek 0010000C 0000002F\npeek 00100010 00000004\npeek 00100014 21494E4A\npeek 00100018 55667788\npeek 0010001C 600D1A7A")
+        add_test(NAME android_kit_vk
+            COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
+                --frame-hash 1 --peek 0x00100000 ${android_out}/test_vk.elf)
+        set_tests_properties(android_kit_vk PROPERTIES FIXTURES_REQUIRED android_mkbin
+            PASS_REGULAR_EXPRESSION "frame 1 hash A56E01AB7BAC62BA size 64x48.*peek 00100000 00403000\npeek 00100004 00000064\npeek 00100008 00220080\npeek 0010000C 00000000\npeek 00100010 00000002\npeek 00100014 00000000\npeek 00100018 00000000\npeek 0010001C 600D7E13")
     endif()
 endif()

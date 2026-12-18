@@ -53,6 +53,10 @@ def str_w(rt, rn, off):
     assert off % 4 == 0
     return 0xB9000000 | ((off // 4) << 10) | ((rn & 31) << 5) | (rt & 31)
 
+def str_x(rt, rn, off):
+    assert off % 8 == 0
+    return 0xF9000000 | ((off // 8) << 10) | ((rn & 31) << 5) | (rt & 31)
+
 def blr(rn):
     return 0xD63F0000 | ((rn & 31) << 5)
 
@@ -847,9 +851,278 @@ def build_test_apks(libfoo_path, apk_ok_path, apk_bad_path, apk_jni_path=None):
             zf.writestr("lib/arm64-v8a/libmain.so", build_test_jni_lib(), compress_type=zipfile.ZIP_DEFLATED)
 
 
+def build_test_vk(path):
+    """Build an ET_DYN AArch64 executable linking libvulkan.so + libc.so that runs a full
+    Vulkan 1.3 render pass (vkEnumerateInstanceVersion, vkCreateInstance, dynamic
+    vkGetInstanceProcAddr("vkCreateSwapchainKHR"), physical device, device, queue,
+    Android surface, 64x48 swapchain, image view, SPIR-V shader module, render pass,
+    framebuffer, command pool/buffer, blue clear + procedural triangle draw, vkQueueSubmit,
+    and vkQueuePresentKHR into xspe's host presenter)."""
+    entry_vaddr = 0x0200
+    got_vaddr = 0x0800
+    rodata_vaddr = 0x0900
+    strtab_vaddr = 0x0A00
+    symtab_vaddr = 0x0D00
+    jmprel_vaddr = 0x1000
+    dyn_vaddr = 0x1300
+
+    rodata = bytearray(0x100)
+    sc_name = b"vkCreateSwapchainKHR\x00"
+    rodata[0:len(sc_name)] = sc_name
+    # Valid 20-byte SPIR-V header at rodata + 0x20
+    rodata[0x20:0x34] = struct.pack("<IIIII", 0x07230203, 0x00010300, 0, 1, 0)
+
+    imports = [
+        "vkEnumerateInstanceVersion",  # 0
+        "vkCreateInstance",            # 1
+        "vkGetInstanceProcAddr",       # 2
+        "vkEnumeratePhysicalDevices",  # 3
+        "vkCreateDevice",              # 4
+        "vkGetDeviceQueue",            # 5
+        "vkCreateAndroidSurfaceKHR",   # 6
+        "vkGetSwapchainImagesKHR",     # 7
+        "vkAcquireNextImageKHR",       # 8
+        "vkCreateImageView",           # 9
+        "vkCreateShaderModule",        # 10
+        "vkCreateRenderPass",          # 11
+        "vkCreateFramebuffer",         # 12
+        "vkCreateCommandPool",         # 13
+        "vkAllocateCommandBuffers",    # 14
+        "vkBeginCommandBuffer",        # 15
+        "vkCmdBeginRenderPass",        # 16
+        "vkCmdDraw",                   # 17
+        "vkCmdEndRenderPass",          # 18
+        "vkEndCommandBuffer",          # 19
+        "vkQueueSubmit",               # 20
+        "vkQueuePresentKHR",           # 21
+        "exit",                        # 22
+    ]
+
+    def call_got(slot):
+        return [ldr_x(16, 22, slot * 8), blr(16)]
+
+    # X20 = 0x00100000 (results + scratch), X22 = &GOT, X23 = &rodata
+    # Callee-saved handles: X21=inst, X24=dev, X25=queue, X26=sc, X27=cb, X28=pfnCreateSwapchainKHR
+    code = []
+    code.append(adr(22, got_vaddr - entry_vaddr))
+    code.append(adr(23, rodata_vaddr - (entry_vaddr + 4)))
+    code.append(movz_x(20, 0x0010, 1))
+
+    # [0] vkEnumerateInstanceVersion(&[0x00100000]) -> 0x00403000
+    code.append(mov_x(0, 20))
+    code.extend(call_got(0))
+
+    # vkCreateInstance(scratch, 0, X20+0x100) -> inst
+    code.extend([add_xi(0, 20, 0x200), movz_x(1, 0), add_xi(2, 20, 0x100)])
+    code.extend(call_got(1))
+    code.extend([ldr_x(21, 20, 0x100), str_w(21, 20, 4)])  # [4] = inst (1)
+
+    # [8] vkGetInstanceProcAddr(inst, "vkCreateSwapchainKHR") -> X28
+    code.extend([mov_x(0, 21), mov_x(1, 23)])
+    code.extend(call_got(2))
+    code.extend([mov_x(28, 0), str_w(28, 20, 8)])  # [8] = thunk VA (0x00220080)
+
+    # vkEnumeratePhysicalDevices(inst, &cnt=1, &pd)
+    code.extend([movz_w(5, 1), str_w(5, 20, 0x108),
+                 mov_x(0, 21), add_xi(1, 20, 0x108), add_xi(2, 20, 0x110)])
+    code.extend(call_got(3))
+
+    # vkCreateDevice(pd, scratch, 0, &dev)
+    code.extend([ldr_x(0, 20, 0x110), add_xi(1, 20, 0x200), movz_x(2, 0), add_xi(3, 20, 0x118)])
+    code.extend(call_got(4))
+    code.append(ldr_x(24, 20, 0x118))  # X24 = dev
+
+    # vkGetDeviceQueue(dev, 0, 0, &q)
+    code.extend([mov_x(0, 24), movz_x(1, 0), movz_x(2, 0), add_xi(3, 20, 0x120)])
+    code.extend(call_got(5))
+    code.append(ldr_x(25, 20, 0x120))  # X25 = q
+
+    # vkCreateAndroidSurfaceKHR(inst, scratch, 0, &surf)
+    code.extend([mov_x(0, 21), add_xi(1, 20, 0x200), movz_x(2, 0), add_xi(3, 20, 0x128)])
+    code.extend(call_got(6))
+
+    # VkSwapchainCreateInfoKHR at X20+0x200: minImageCount(+32)=2, fmt(+36)=37, w(+44)=64, h(+48)=48
+    code.extend([
+        movz_w(5, 2), str_w(5, 20, 0x220),
+        movz_w(5, 37), str_w(5, 20, 0x224),
+        movz_w(5, 64), str_w(5, 20, 0x22C),
+        movz_w(5, 48), str_w(5, 20, 0x230),
+        # Dynamic call via X28 = vkGetInstanceProcAddr("vkCreateSwapchainKHR")!
+        mov_x(0, 24), add_xi(1, 20, 0x200), movz_x(2, 0), add_xi(3, 20, 0x130),
+        blr(28),
+        ldr_x(26, 20, 0x130),  # X26 = sc
+    ])
+
+    # vkGetSwapchainImagesKHR(dev, sc, &cnt=2, imgs[2]) -> [16] = 2
+    code.extend([
+        movz_w(5, 2), str_w(5, 20, 0x108),
+        mov_x(0, 24), mov_x(1, 26), add_xi(2, 20, 0x108), add_xi(3, 20, 0x138),
+    ])
+    code.extend(call_got(7))
+    code.extend([ldr_w(5, 20, 0x108), str_w(5, 20, 16)])
+
+    # vkAcquireNextImageKHR(dev, sc, -1, 0, 0, &imgIdx) -> [12] = 0
+    code.extend([
+        mov_x(0, 24), mov_x(1, 26), movn_x(2, 0), movz_x(3, 0), movz_x(4, 0), add_xi(5, 20, 0x148),
+    ])
+    code.extend(call_got(8))
+    code.extend([ldr_w(5, 20, 0x148), str_w(5, 20, 12)])
+
+    # VkImageViewCreateInfo at X20+0x280: image(+24) = imgs[0]
+    code.extend([
+        ldr_x(5, 20, 0x138), str_x(5, 20, 0x298),
+        mov_x(0, 24), add_xi(1, 20, 0x280), movz_x(2, 0), add_xi(3, 20, 0x150),
+    ])
+    code.extend(call_got(9))
+
+    # VkShaderModuleCreateInfo at X20+0x300: codeSize(+24)=20, pCode(+32)=rodata+0x20 -> [20] = rc (0)
+    code.extend([
+        movz_x(5, 20), str_x(5, 20, 0x318),
+        add_xi(5, 23, 0x20), str_x(5, 20, 0x320),
+        mov_x(0, 24), add_xi(1, 20, 0x300), movz_x(2, 0), add_xi(3, 20, 0x158),
+    ])
+    code.extend(call_got(10))
+    code.append(str_w(0, 20, 20))
+
+    # vkCreateRenderPass(dev, scratch, 0, &rp)
+    code.extend([mov_x(0, 24), add_xi(1, 20, 0x200), movz_x(2, 0), add_xi(3, 20, 0x160)])
+    code.extend(call_got(11))
+
+    # VkFramebufferCreateInfo at X20+0x380: attCount(+32)=1, pAtts(+40)=&iv0(X20+0x150), w(+48)=64, h(+52)=48
+    code.extend([
+        movz_w(5, 1), str_w(5, 20, 0x3A0),
+        add_xi(5, 20, 0x150), str_x(5, 20, 0x3A8),
+        movz_w(5, 64), str_w(5, 20, 0x3B0),
+        movz_w(5, 48), str_w(5, 20, 0x3B4),
+        mov_x(0, 24), add_xi(1, 20, 0x380), movz_x(2, 0), add_xi(3, 20, 0x168),
+    ])
+    code.extend(call_got(12))
+
+    # vkCreateCommandPool(dev, scratch, 0, &cp)
+    code.extend([mov_x(0, 24), add_xi(1, 20, 0x200), movz_x(2, 0), add_xi(3, 20, 0x170)])
+    code.extend(call_got(13))
+
+    # VkCommandBufferAllocateInfo at X20+0x400: count(+28)=1 -> cb
+    code.extend([
+        movz_w(5, 1), str_w(5, 20, 0x41C),
+        mov_x(0, 24), add_xi(1, 20, 0x400), add_xi(2, 20, 0x178),
+    ])
+    code.extend(call_got(14))
+    code.append(ldr_x(27, 20, 0x178))  # X27 = cb
+
+    # vkBeginCommandBuffer(cb, scratch)
+    code.extend([mov_x(0, 27), add_xi(1, 20, 0x200)])
+    code.extend(call_got(15))
+
+    # ClearColor at X20+0x480: (0.0, 0.0, 1.0, 1.0) -> blue background
+    # VkRenderPassBeginInfo at X20+0x500: rp(+16), fb(+24), rect(0,0,64,48 at +32..+44), clearCount(+48)=1, pClear(+56)
+    code.extend([
+        movz_w(5, 0), str_w(5, 20, 0x480), str_w(5, 20, 0x484),
+        movz_w(5, 0x3F80, 1), str_w(5, 20, 0x488), str_w(5, 20, 0x48C),
+        ldr_x(5, 20, 0x160), str_x(5, 20, 0x510),
+        ldr_x(5, 20, 0x168), str_x(5, 20, 0x518),
+        movz_w(5, 0), str_w(5, 20, 0x520), str_w(5, 20, 0x524),
+        movz_w(5, 64), str_w(5, 20, 0x528),
+        movz_w(5, 48), str_w(5, 20, 0x52C),
+        movz_w(5, 1), str_w(5, 20, 0x530),
+        add_xi(5, 20, 0x480), str_x(5, 20, 0x538),
+        mov_x(0, 27), add_xi(1, 20, 0x500), movz_x(2, 0),
+    ])
+    code.extend(call_got(16))
+
+    # vkCmdDraw(cb, 3, 1, 0, 0) -> centered green triangle on blue clear
+    code.extend([mov_x(0, 27), movz_x(1, 3), movz_x(2, 1), movz_x(3, 0), movz_x(4, 0)])
+    code.extend(call_got(17))
+
+    # vkCmdEndRenderPass(cb) + vkEndCommandBuffer(cb)
+    code.append(mov_x(0, 27))
+    code.extend(call_got(18))
+    code.append(mov_x(0, 27))
+    code.extend(call_got(19))
+
+    # VkSubmitInfo at X20+0x580: commandBufferCount(+40)=1, pCommandBuffers(+48)=&cb(X20+0x178)
+    code.extend([
+        movz_w(5, 1), str_w(5, 20, 0x5A8),
+        add_xi(5, 20, 0x178), str_x(5, 20, 0x5B0),
+        mov_x(0, 25), movz_x(1, 1), add_xi(2, 20, 0x580), movz_x(3, 0),
+    ])
+    code.extend(call_got(20))
+
+    # VkPresentInfoKHR at X20+0x600: scCount(+32)=1, pSCs(+40)=&sc(X20+0x130), pIdx(+48)=&imgIdx(X20+0x148)
+    code.extend([
+        movz_w(5, 1), str_w(5, 20, 0x620),
+        add_xi(5, 20, 0x130), str_x(5, 20, 0x628),
+        add_xi(5, 20, 0x148), str_x(5, 20, 0x630),
+        mov_x(0, 25), add_xi(1, 20, 0x600),
+    ])
+    code.extend(call_got(21))
+    code.append(str_w(0, 20, 24))  # [24] = VK_SUCCESS (0)
+
+    # [28] Sentinel 0x600D7E13 + exit(0)
+    code.extend([movz_w(5, 0x7E13, 0), movk_w(5, 0x600D, 1), str_w(5, 20, 28), movz_x(0, 0)])
+    code.extend(call_got(22))
+
+    code_bytes = b"".join(struct.pack("<I", w) for w in code)
+    assert entry_vaddr + len(code_bytes) <= got_vaddr, f"code too large: {len(code_bytes)}"
+
+    names = [""] + imports + ["libvulkan.so", "libc.so"]
+    dynstr = bytearray()
+    offs = []
+    for nm in names:
+        offs.append(len(dynstr))
+        dynstr.extend(nm.encode("ascii") + b"\x00")
+    assert strtab_vaddr + len(dynstr) <= symtab_vaddr, f"dynstr too large: {len(dynstr)}"
+
+    dynsym = bytearray(struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0))
+    jmprel = bytearray()
+    for i in range(len(imports)):
+        dynsym.extend(struct.pack("<IBBHQQ", offs[i + 1], 0x12, 0, 0, 0, 0))
+        # R_AARCH64_JUMP_SLOT (1026)
+        jmprel.extend(struct.pack("<QQq", got_vaddr + i * 8, ((i + 1) << 32) | 1026, 0))
+    assert symtab_vaddr + len(dynsym) <= jmprel_vaddr
+    assert jmprel_vaddr + len(jmprel) <= dyn_vaddr
+
+    libvk_off = offs[len(imports) + 1]
+    libc_off = offs[len(imports) + 2]
+    dyn_entries = [
+        (1, libvk_off),             # DT_NEEDED libvulkan.so
+        (1, libc_off),              # DT_NEEDED libc.so
+        (5, strtab_vaddr),          # DT_STRTAB
+        (10, len(dynstr)),          # DT_STRSZ
+        (6, symtab_vaddr),          # DT_SYMTAB
+        (11, 24),                   # DT_SYMENT
+        (23, jmprel_vaddr),         # DT_JMPREL
+        (2, len(jmprel)),           # DT_PLTRELSZ
+        (20, 7),                    # DT_PLTREL = DT_RELA
+        (0, 0),
+    ]
+    dynamic = b"".join(struct.pack("<QQ", t, v) for t, v in dyn_entries)
+
+    total_sz = 0x2000
+    img = bytearray(total_sz)
+    ehdr = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8,
+        3, 183, 1, entry_vaddr, 64, 0, 0, 64, 56, 2, 0, 0, 0,
+    )
+    ph_load = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, total_sz, total_sz, 0x1000)
+    ph_dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_vaddr, dyn_vaddr, dyn_vaddr, len(dynamic), len(dynamic), 8)
+    img[0:64] = ehdr
+    img[64:120] = ph_load
+    img[120:176] = ph_dyn
+    img[entry_vaddr:entry_vaddr + len(code_bytes)] = code_bytes
+    img[rodata_vaddr:rodata_vaddr + len(rodata)] = rodata
+    img[strtab_vaddr:strtab_vaddr + len(dynstr)] = dynstr
+    img[symtab_vaddr:symtab_vaddr + len(dynsym)] = dynsym
+    img[jmprel_vaddr:jmprel_vaddr + len(jmprel)] = jmprel
+    img[dyn_vaddr:dyn_vaddr + len(dynamic)] = dynamic
+    with open(path, "wb") as f:
+        f.write(img)
+
+
 def main():
-    if len(sys.argv) not in (3, 6, 8, 9):
-        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk> [<out_jni.apk>]]]")
+    if len(sys.argv) not in (3, 6, 8, 9, 10):
+        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk> [<out_jni.apk> [<out_vk.elf>]]]]")
     for p in sys.argv[1:]:
         if p == sys.argv[5] if len(sys.argv) >= 6 else False:
             continue
@@ -866,7 +1139,9 @@ def main():
         with open(os.path.join(vfs_data, "hello.txt"), "wb") as f:
             f.write(b"HELLO WORLD")
     if len(sys.argv) >= 8:
-        build_test_apks(sys.argv[3], sys.argv[6], sys.argv[7], sys.argv[8] if len(sys.argv) == 9 else None)
+        build_test_apks(sys.argv[3], sys.argv[6], sys.argv[7], sys.argv[8] if len(sys.argv) >= 9 else None)
+    if len(sys.argv) >= 10:
+        build_test_vk(sys.argv[9])
 
 
 if __name__ == "__main__":

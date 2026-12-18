@@ -34,6 +34,8 @@
     #:*dex-loaded* #:*dex-class-count* #:*dex-field-count* #:*dex-method-count* #:*dex-todo-count*
     #:dex-reset #:dex-load-bytes #:dex-exec-method #:defjava-class #:defjava-field #:defjava #:defjava-todo
     #:+jni-vm-ptr+ #:+jni-env-ptr+ #:+jni-version-1-6+ #:*jni-calls* #:*jni-exception* #:jni-reset #:android-jni-call
+    #:+vk-api-version-1-3+ #:+vk-success+ #:*vk-calls* #:*vk-submit-count* #:*vk-draw-count* #:*vk-shader-count*
+    #:vk-reset #:android-vulkan-call
     #:*android-entry* #:*android-load-bias* #:*android-image-kind* #:*android-jni-onload*
     #:*android-relocs-applied* #:*android-imports-bound* #:*android-sym-resolved*
     #:*android-libs-loaded* #:*android-libs-hle* #:*mod-count* #:*exp-count* #:*init-fn-count*

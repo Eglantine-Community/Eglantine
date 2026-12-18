@@ -47,6 +47,12 @@
       (declare (type u32 id) (type u64 va))
       (wmem-write 32 va (logior #xD4000001 (ash (logand id #xFFFF) 5))) ; svc #id
       (wmem-write 32 (+ va 4) #xD65F03C0)))                             ; ret
+  (dotimes (k +vk-thunk-count+)
+    (let* ((id (+ +vk-hook-base+ k))
+           (va (vk-thunk-addr id)))
+      (declare (type u32 id) (type u64 va))
+      (wmem-write 32 va (logior #xD4000001 (ash (logand id #xFFFF) 5))) ; svc #id
+      (wmem-write 32 (+ va 4) #xD65F03C0)))                             ; ret
   nil)
 
 (defun svc-dispatch (cpu)
@@ -63,22 +69,34 @@
   nil)
 
 (defun bionic-dispatch (cpu hook-id)
-  "Dispatch a bionic HLE hook (1..31, X0..X2) or JNI vtable hook (64..95, X0..X5) -> X0."
+  "Dispatch a bionic HLE hook (1..31, X0..X2), JNI hook (64..95, X0..X5),
+   or guest Vulkan 1.3 hook (128..207, X0..X5) -> X0."
   (declare (type a64 cpu) (type u32 hook-id))
-  (let ((res (if (>= hook-id +jni-hook-base+)
-                 (android-jni-call
-                   hook-id
-                   (aref (a64-x cpu) 0)
-                   (aref (a64-x cpu) 1)
-                   (aref (a64-x cpu) 2)
-                   (aref (a64-x cpu) 3)
-                   (aref (a64-x cpu) 4)
-                   (aref (a64-x cpu) 5))
-                 (android-bionic-call
-                   hook-id
-                   (aref (a64-x cpu) 0)
-                   (aref (a64-x cpu) 1)
-                   (aref (a64-x cpu) 2)))))
+  (let ((res (cond
+               ((>= hook-id +vk-hook-base+)
+                (android-vulkan-call
+                  hook-id
+                  (aref (a64-x cpu) 0)
+                  (aref (a64-x cpu) 1)
+                  (aref (a64-x cpu) 2)
+                  (aref (a64-x cpu) 3)
+                  (aref (a64-x cpu) 4)
+                  (aref (a64-x cpu) 5)))
+               ((>= hook-id +jni-hook-base+)
+                (android-jni-call
+                  hook-id
+                  (aref (a64-x cpu) 0)
+                  (aref (a64-x cpu) 1)
+                  (aref (a64-x cpu) 2)
+                  (aref (a64-x cpu) 3)
+                  (aref (a64-x cpu) 4)
+                  (aref (a64-x cpu) 5)))
+               (t
+                (android-bionic-call
+                  hook-id
+                  (aref (a64-x cpu) 0)
+                  (aref (a64-x cpu) 1)
+                  (aref (a64-x cpu) 2))))))
     (declare (type u64 res))
     (setf (aref (a64-x cpu) 0) res))
   nil)

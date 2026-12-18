@@ -10,6 +10,7 @@
     ;; 64-bit guest memory, bionic TLS, brk/mmap/malloc (mem.lisp)
     #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+ #:+init-trampoline+
     #:+jni-base+ #:+jni-vm-ptr+ #:+jni-vm-vtable+ #:+jni-env-ptr+ #:+jni-env-vtable+ #:+jni-thunk-base+
+    #:+vk-thunk-base+
     #:+tls-base+ #:+stack-top+ #:+lib-base+ #:+lib-end+
     #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
     #:+mmap-base+ #:+mmap-end+ #:+vfs-path-stage+ #:+vfs-io-stage+ #:+stage-base+ #:+lib-stage-base+
@@ -41,6 +42,7 @@
     #:+hook-log-print+ #:+hook-log-write+ #:+hook-malloc+ #:+hook-calloc+ #:+hook-free+
     #:+hook-memcpy+ #:+hook-memmove+ #:+hook-memset+ #:+hook-strlen+ #:+hook-puts+
     #:+hook-exit+ #:+hook-errno+ #:+hook-cxa-atexit+ #:+hook-present+ #:+hook-abort+
+    #:+hook-dlopen+ #:+hook-dlsym+ #:+hook-dlclose+
     #:+hook-unknown+ #:+max-bionic-hooks+
     #:write-cstr-literal #:android-clock-usec #:android-sleep-cycles #:android-write-uname-machine #:bionic-install-thunks
     #:svc-reset #:bionic-thunk-addr #:bionic-lookup-name
@@ -62,6 +64,10 @@
     #:+jni-exception-check+ #:+jni-exception-clear+ #:+jni-delete-local-ref+
     #:*jni-exception* #:*jni-calls*
     #:jni-thunk-addr #:jni-reset #:android-jni-call
+    ;; Guest Vulkan 1.3 HLE forwarding (vulkan.lisp)
+    #:+vk-api-version-1-3+ #:+vk-success+ #:+vk-hook-base+ #:+vk-thunk-count+
+    #:*vk-calls* #:*vk-submit-count* #:*vk-draw-count* #:*vk-shader-count*
+    #:vk-thunk-addr #:vk-lookup-name #:vk-reset #:android-vulkan-call
     ;; ELF64 / ET_DYN multi-library loader (loader.lisp)
     #:*android-elf-machine* #:*android-reloc-relative* #:*android-reloc-abs64*
     #:*android-reloc-glob-dat* #:*android-reloc-jump-slot*

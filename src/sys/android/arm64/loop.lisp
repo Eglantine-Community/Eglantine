@@ -93,6 +93,7 @@
   (dex-reset)
   (svc-reset)
   (jni-reset)
+  (vk-reset)
   (loader-reset)
   (android-boot)
   (sched-in ev-vsync +frame-cycles+)
