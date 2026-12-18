@@ -477,8 +477,8 @@
                     (if (= (bit-field ,ctrl 5 3) 6) 255
                         (if (= (bit-field ,ctrl 5 3) 7) 128
                             (if (logbitp 4 ,ctrl)
-                                (wrap 8 (lane-le 8 ,b (- 15 (bit-field ,ctrl 0 4))))
-                                (wrap 8 (lane-le 8 ,a (- 15 (bit-field ,ctrl 0 4))))))))))
+                                (lane-le 8 ,b (- 15 (bit-field ,ctrl 0 4)))
+                                (lane-le 8 ,a (- 15 (bit-field ,ctrl 0 4)))))))))
         (case (car expr)
           (wrap
            (when (and (eql (second expr) w) (= (length expr) 3) (consp (third expr)))
@@ -829,8 +829,8 @@
                  (let ((k `(logxor ,base 15)))
                    (when vmx-p
                      (push `(if (logbitp 4 ,k)
-                                (wrap 8 (lane-le 8 ,tbl (- 15 (bit-field ,k 0 4))))
-                                (wrap 8 (lane-le 8 ,tbl (- 15 (bit-field ,k 0 4)))))
+                                (lane-le 8 ,tbl (- 15 (bit-field ,k 0 4)))
+                                (lane-le 8 ,tbl (- 15 (bit-field ,k 0 4))))
                            out))
                    (when spu-p
                      (push (shufb-form tbl tbl `(logand ,k 15)) out))))))))

@@ -27,15 +27,15 @@ VMX tile SAT self-check: 139/139 tiles proved, 123/123 lane views proved
   pminub.xmm.xmm/m128: SPU=2 proved (selb clgtb) | VMX=1 proved (vminub)
   pcmpeqb.xmm.xmm/m128: SPU=1 proved (ceqb) | VMX=1 proved (vcmpequb)
   pcmpgtd.xmm.xmm/m128: SPU=1 proved (cgt) | VMX=1 proved (vcmpgtsw)
-  pshufb.xmm.xmm/m128: SPU=8 proved (andc cgtb shufb andbi xorbi) | VMX=8 proved (vandc vperm vxor vcmpgtsb)
-  pslld.xmm.imm8: SPU=2 proved (shl) | VMX=4 proved (vand vslw)
+  pshufb.xmm.xmm/m128: SPU=5 proved (shufb andbi xorbi) | VMX=8 proved (vandc vperm vxor vcmpgtsb)
+  pslld.xmm.imm8: SPU=1 proved (shli) | VMX=4 proved (vand vslw)
   psrld.xmm.imm8: SPU=1 proved (rotmi) | VMX=4 proved (vand vsrw)
   psrad.xmm.imm8: SPU=1 proved (rotmai) | VMX=2 proved (vsraw)
   vpsllvd.xmm.xmm.xmm/m128: SPU=5 proved (shl selb clgt) | VMX=4 proved (vand vslw vcmpgtuw)
   vpsrlvd.xmm.xmm.xmm/m128: SPU=6 proved (rotm sfi selb clgt) | VMX=4 proved (vand vsrw vcmpgtuw)
   vpsravd.xmm.xmm.xmm/m128: SPU=6 proved (rotma sfi selb clgt) | VMX=5 proved (vsraw vsel vcmpgtuw)
   vprold.xmm.xmm/m128.imm8: SPU=- | VMX=7 proved (vor vand vsrw vslw)
-  vprord.xmm.xmm/m128.imm8: SPU=2 proved (rot) | VMX=2 proved (vrlw)
+  vprord.xmm.xmm/m128.imm8: SPU=1 proved (roti) | VMX=2 proved (vrlw)
   vplzcntd.xmm.xmm/m128: SPU=1 proved (clz) | VMX=-
   vpopcntb.xmm.xmm/m128: SPU=1 proved (cntb) | VMX=-
 
@@ -65,5 +65,5 @@ A64 NEON exact lane tiles: 772
 
 === Cross-Covering Cell VMX <-> Cell SPU ===
   VMX -> SPU: 51/105 covered, 51 proved, 0 refuted
-  SPU -> VMX: 69/113 covered, 69 proved, 0 refuted
+  SPU -> VMX: 70/113 covered, 70 proved, 0 refuted
 [exit 0]

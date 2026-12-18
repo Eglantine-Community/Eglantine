@@ -1450,7 +1450,7 @@
             (find-if (lambda (tl)
                        (and (equal (getf tl :okinds) '(:v128 :v128))
                             (equal (getf tl :body)
-                                   '(vmap 8 (lambda (s1) (if (< s1 16) (wrap 8 (lane-le 8 s0 (logand s1 15))) 0)) s1))))
+                                   '(vmap 8 (lambda (s1) (if (< s1 16) (lane-le 8 s0 (logand s1 15)) 0)) s1))))
                      (a64-neon-tiles))))
     *a64-tbl-tile*)
 
@@ -1809,13 +1809,13 @@
          (when (and (= (length expr) 2) (consp (second expr)) (eq (car (second expr)) '-)
                     (= (length (second expr)) 3))
            (push `(abs (- ,(third (second expr)) ,(second (second expr)))) out)))
-        ;; NEON TBL lane body shape: (lane-le 8 r idx) with idx in 0..15 -> (if (< idx 16) (wrap 8 (lane-le 8 r (logand idx 15))) 0)
+        ;; NEON TBL lane body shape: (lane-le 8 r idx) with idx in 0..15 -> (if (< idx 16) (lane-le 8 r (logand idx 15)) 0)
         (lane-le
          (when (and (= w 8) (eql (second expr) 8) (= (length expr) 4)
                     (not (and (consp (fourth expr)) (eq (car (fourth expr)) 'logand) (eql (third (fourth expr)) 15))))
            (multiple-value-bind (lo hi) (lane-range (fourth expr) 8)
              (when (and lo (>= lo 0) (<= hi 15))
-               (push `(if (< ,(fourth expr) 16) (wrap 8 (lane-le 8 ,(third expr) (logand ,(fourth expr) 15))) 0) out)))))
+               (push `(if (< ,(fourth expr) 16) (lane-le 8 ,(third expr) (logand ,(fourth expr) 15)) 0) out)))))
         ;; Lane rotate count modulo W so both shift counts fit in [0, W] for NEON USHL
         (rotl
          (when (and (eql (second expr) w) (= (length expr) 4)
