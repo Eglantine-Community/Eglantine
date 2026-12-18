@@ -23,6 +23,7 @@
             *sm89-f64-tiles* sm89-f64-tiles sm89-f64-host sm89-match-f64
             *sm89-grv-ext-specs* sm89-grv-ext-coverage
             sm89-finite-f32-assumes sm89-pair-assume sm89-pair-tilings
+            sm89-op-lambda *sm89-grv-rewrites*
             verify-sm89-scalar-tiles prove-sm89-scalar-tiles)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -1397,3 +1398,35 @@
           (dolist (alt alts)
             (push (list op (prove-same `(wrap ,w ,(sublis env alt)) `(wrap ,w ,(sublis env body)) :reg-width 32) 0)
                   rows))))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun sm89-op-lambda (op rkind okinds)
+    "SM89 scalar tile OP as a lambda in core's vocabulary, as a guest of grv (grvop.lisp)."
+    (declare (ignore rkind okinds))
+    (let ((tl (sm89-tile-of op))) (and tl `(lambda ,(getf tl :params) ,(getf tl :body)))))
+
+  (defparameter *sm89-grv-rewrites*
+    '((sm89-add3 (a b c) (wrap 32 (+ a b c)) (wrap 32 (+ (wrap 32 (+ a b)) c)))
+      (sm89-umin (a b) (min a b) (if (= (b2i (< a b)) 1) a b))
+      (sm89-umax (a b) (max a b) (if (= (b2i (< a b)) 1) b a))
+      (sm89-smin (a b) (wrap 32 (min (sext 32 a) (sext 32 b))) (if (= (b2i (< (sext 32 a) (sext 32 b))) 1) a b))
+      (sm89-smax (a b) (wrap 32 (max (sext 32 a) (sext 32 b))) (if (= (b2i (< (sext 32 a) (sext 32 b))) 1) b a))
+      (sm89-bit-at-31 (a) (bit-at a 31) (b2i (< (sext 32 a) 0)))
+      (sm89-neg (a) (wrap 32 (- a)) (wrap 32 (- 0 a)))
+      (sm89-sgxt-u (a b) (wrap (min b 32) a) (bit-field a 0 (min b 32)))
+      (sm89-sgxt-s (a b)
+       (if (= (b2i (if (= (b2i (> (min b 32) 0)) 1) (= (bit-at (wrap (min b 32) a) (- (min b 32) 1)) 1) nil)) 1)
+           (wrap 32 (logior (wrap (min b 32) a) (ash #xFFFFFFFF (min b 32)))) (wrap (min b 32) a))
+       (if (= (b2i (= (min b 32) 0)) 1) 0
+           (wrap 32 (- (logxor (bit-field a 0 (min b 32)) (wrap 32 (ash 1 (logand (wrap 32 (- (min b 32) 1)) 31))))
+                       (wrap 32 (ash 1 (logand (wrap 32 (- (min b 32) 1)) 31)))))))
+      (sm89-shl (a b) (if (= (b2i (= (min b 32) 64)) 1) 0 (wrap 32 (ash a (min b 32))))
+                (if (= (b2i (< b 32)) 1) (wrap 32 (ash a (logand b 31))) 0))
+      (sm89-shru (a b) (bit-field (if (= (b2i (= (min b 32) 64)) 1) 0 (ash (ash a 32) (- (min b 32)))) 32 32)
+                 (if (= (b2i (< b 32)) 1) (ash a (- (logand b 31))) 0))
+      (sm89-shrs (a b)
+       (bit-field (if (= (b2i (= (min b 64) 64)) 1) (if (= (bit-at a 31) 1) #xFFFFFFFFFFFFFFFF 0)
+                      (wrap 64 (ash (sext 64 (ash a 32)) (- (min b 64))))) 32 32)
+       (if (= (b2i (< b 32)) 1) (wrap 32 (ash (sext 32 a) (- (logand b 31))))
+           (if (= (b2i (< (sext 32 a) 0)) 1) #xFFFFFFFF 0))))
+    "Rewrite hints for lifting SM89 scalar DEFINSN forms onto grv kinds (every resulting plan is proved by SAT)."))

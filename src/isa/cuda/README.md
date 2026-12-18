@@ -32,12 +32,14 @@ ROPs (`rop.lisp`) on core's abstract graphics state (`src/core/gfx/gfx.lisp`). S
 
 ## Translators and SAT proofs
 
-- `src/isel/cuda.lisp`: CUDA host layer (`:cuda-int`, `:cuda-scalar`, `cuda-float-host`)
-- `src/isel/spvcuda.lisp`: SPIR-V -> CUDA matcher, SAT proofs (`prove-same`), and PTX translator
-- `src/isel/grvop.lisp`: CUDA/PTX as a guest of grv (`cuda-op-lambda` in `src/isel/cuda.lisp`): each operation covered by grv's kinds, proved by SAT; `src/isel/grvspv.lisp` lowers the graph to SPIR-V
+- `src/isel/cuda.lisp`: CUDA host layer (`:cuda-int`, `:cuda-scalar`, `cuda-float-host`, `cuda-op-lambda`)
+- `src/isel/grvcuda.lisp`: grv's minimal CUDA/PTX back end: each grv kind's plan on PTX's forms proved (`:cuda-grv`), straight-line compute graphs (binding 0, constant addresses) as PTX modules; control flow, dynamic addresses and constant buffers wait for a machine that draws with CUDA
+- `src/isel/grvop.lisp`: CUDA/PTX, SPIR-V and SM89 as guests of grv: each operation covered by grv's kinds, proved by SAT; `src/isel/grvspv.lisp` lowers to SPIR-V and `src/isel/grvcuda.lisp` lowers to PTX
 
 ## Tests (`tests/isa/cuda`, `tests/isel`)
 
 - `cuda_sem`: grammar, semantics, vector/scalar evaluation, compound combinations, emulated ROPs, cost, PTX emitter
-- `isel_spvcuda`: SPIR-V -> CUDA tile matching, SAT proofs of integer plans, PTX translation output
+- `isel_grvcuda`: grvcuda's straight-line PTX modules and what it refuses by name
+- `isel_spvcuda`: SPIR-V -> grv plans (each proved by SAT) and the graph's PTX module (`grvcuda.lisp`)
+- `isel_sm89cuda`: SM89 -> grv plans (each proved by SAT) and the graph's PTX module (`grvcuda.lisp`)
 - `isel_cudaspv`: CUDA -> grv plans, each proved by SAT, and the graph's SPIR-V module

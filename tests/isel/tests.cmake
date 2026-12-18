@@ -1340,9 +1340,27 @@ if(DEFINED XSPE_ISEL_I915)
         ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvi915.lisp
         ${CMAKE_CURRENT_LIST_DIR}/grvi915unsafe.lisp)
 endif()
-# SPIR-V <-> CUDA/PTX: SAT-matched instruction selection and PTX/SPIR-V module translation
+# SPIR-V <-> CUDA/PTX through grv (grvop.lisp; grvcuda.lisp and grvspv.lisp)
+# grv's minimal CUDA/PTX back end (src/isel/grvcuda.lisp): each kind's plan on PTX's forms proved (cmake/grvcuda.lisp,
+# the exact float model), straight-line graphs compiled to PTX modules
+set(grvcuda_plans ${CMAKE_CURRENT_BINARY_DIR}/grvcudapl.lisp)
+set(grvcuda_plans_in ${XSPE_CORE} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_CUDA} ${grvspv_grv_exact}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvcuda.lisp)
+add_custom_command(OUTPUT ${grvcuda_plans}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${grvcuda_plans_in}"
+        -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/grvcuda.lisp -DOUT=${grvcuda_plans}
+        ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+    DEPENDS ctil ${grvcuda_plans_in} ${PROJECT_SOURCE_DIR}/cmake/grvcuda.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+    COMMENT "isel: grv's plans on CUDA/PTX, the exact float model"
+    VERBATIM)
+add_custom_target(grvcuda_plans ALL DEPENDS ${grvcuda_plans})
+set(grvcuda_grv ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvcuda.lisp
+    ${grvcuda_plans} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp)
+xspe_eval_test(isel_grvcuda ${XSPE_CORE} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_CUDA} ${grvcuda_grv}
+    ${CMAKE_CURRENT_LIST_DIR}/grvcuda.lisp)
+# SPIR-V -> CUDA/PTX through grv: each SPIR-V operation's plan on grv's kinds (grvop.lisp), lowered by grvcuda.lisp
 xspe_eval_test(isel_spvcuda ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SPVCUDA} ${CMAKE_CURRENT_LIST_DIR}/spvcuda.lisp)
+    ${XSPE_ISEL_CUDA} ${grvcuda_grv} ${CMAKE_CURRENT_LIST_DIR}/spvcuda.lisp)
 # CUDA/PTX -> SPIR-V through grv: each PTX operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvspv.lisp
 xspe_eval_test(isel_cudaspv ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
     ${XSPE_ISEL_CUDA} ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
@@ -1440,12 +1458,12 @@ xspe_eval_test(isel_prove_sm89 ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_ISEL_CORE
 xspe_eval_test(isel_sm89grv_opt ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89} ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/sm89grv.lisp ${CMAKE_CURRENT_LIST_DIR}/sm89grvopt.lisp)
 
-# CUDA/PTX -> SM89 through grv (grvop.lisp lift, sm89grv.lisp lowering) and SM89 -> PTX
+# CUDA/PTX <-> SM89 through grv (grvop.lisp lift; sm89grv.lisp and grvcuda.lisp lowering)
 xspe_eval_test(isel_cudasm89 ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89}
     ${XSPE_ISEL_CUDA} ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/sm89grv.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${CMAKE_CURRENT_LIST_DIR}/cudasm89.lisp)
 xspe_eval_test(isel_sm89cuda ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89}
-    ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SM89CUDA} ${CMAKE_CURRENT_LIST_DIR}/sm89cuda.lisp)
+    ${XSPE_ISEL_CUDA} ${grvcuda_grv} ${CMAKE_CURRENT_LIST_DIR}/sm89cuda.lisp)
 
 # Bidirectional Vulkan <-> DX12 lowering: thin pairs routed via core:gfx + grv (grvop.lisp, grvdxil.lisp, grvspv.lisp)
 xspe_eval_test(vkdx12_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}

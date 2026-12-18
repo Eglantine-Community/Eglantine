@@ -1,0 +1,6 @@
+int: 779 bytes, 21 instructions, 19 regs, 1 preds
+float: 936 bytes, 24 instructions, 18 regs, 5 preds
+gamma: refused, why 2 kind gamma
+dynamic address: refused, why 3 kind load
+fsin: refused, why 1 kind fsin
+[exit 0]

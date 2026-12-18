@@ -122,6 +122,57 @@
   (cuda-put-u32 m idx)
   0)
 
+(defun cuda-emit-const-u32 (m v)
+  "Emit 'mov.u32 %r<d>, <v>;' into M and return destination register index."
+  (declare (type cuda-module m) (type (unsigned-byte 32) v))
+  (let ((d (cuda-alloc-reg m)))
+    (declare (type (unsigned-byte 32) d))
+    (cuda-put-lit m "    mov.u32 ") (cuda-put-reg-ref m 0 d)
+    (cuda-put-lit m ", ") (cuda-put-u32 m v) (cuda-put-lit m ";
+") d))
+
+(defun cuda-emit-const-pred (m v)
+  "Emit 'setp.ne.u32 %p<d>, <0|1>, 0;' into M and return predicate index."
+  (declare (type cuda-module m) (type (unsigned-byte 32) v))
+  (let ((d (cuda-alloc-pred m)))
+    (declare (type (unsigned-byte 32) d))
+    (cuda-put-lit m "    setp.ne.u32 ") (cuda-put-reg-ref m 1 d)
+    (cuda-put-lit m ", ") (cuda-put-u32 m (if (= v 0) 0 1)) (cuda-put-lit m ", 0;
+") d))
+
+(defun cuda-emit-global-load (m off)
+  "Emit 'ld.global.u32 %r<d>, [%rd0 + <off>];' into M and return destination register index."
+  (declare (type cuda-module m) (type (unsigned-byte 32) off))
+  (let ((d (cuda-alloc-reg m)))
+    (declare (type (unsigned-byte 32) d))
+    (cuda-put-lit m "    ld.global.u32 ") (cuda-put-reg-ref m 0 d)
+    (cuda-put-lit m ", [%rd0 + ") (cuda-put-u32 m off) (cuda-put-lit m "];
+") d))
+
+(defun cuda-emit-global-store (m off v)
+  "Emit 'st.global.u32 [%rd0 + <off>], %r<v>;' into M."
+  (declare (type cuda-module m) (type (unsigned-byte 32) off v))
+  (cuda-put-lit m "    st.global.u32 [%rd0 + ") (cuda-put-u32 m off)
+  (cuda-put-lit m "], ") (cuda-put-reg-ref m 0 v) (cuda-put-lit m ";
+") 0)
+
+(defun cuda-emit-buf-kernel (dst body)
+  "Wrap instruction buffer BODY into a complete PTX module in DST with exact .reg declarations."
+  (declare (type cuda-module dst body))
+  (cuda-emit-header dst 8 0 80)
+  (cuda-put-lit dst ".visible .entry grv_kernel (.param .u64 buf0) {
+")
+  (when (> (cudm-next-reg body) 0) (cuda-emit-reg dst ".b32" "r" (cudm-next-reg body)))
+  (when (> (cudm-next-pred body) 0) (cuda-emit-reg dst ".pred" "p" (cudm-next-pred body)))
+  (cuda-put-lit dst "    .reg .u64 %rd<1>;
+    ld.param.u64 %rd0, [buf0];
+")
+  (let ((blen (cudm-len body)) (bbuf (cudm-buf body)))
+    (declare (type (unsigned-byte 32) blen))
+    (dotimes (i blen) (cuda-put-byte dst (aref bbuf i))))
+  (cuda-emit-entry-end dst)
+  (cuda-finish dst))
+
 (defun cuda-finish (m)
   "Return the emitted byte length of M, or 0 if M overflowed."
   (declare (type cuda-module m))

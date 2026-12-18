@@ -12,7 +12,7 @@
   (export '(cuda-lane-type cuda-tile cuda-int-ops cuda-int-tiles cuda-scalar-int-tiles
             cuda-float-tiles cuda-scalar-float-tiles cuda-tile-cost cuda-scalar-tile-cost
             cuda-operand-value *cuda-float-rules* cuda-float-body cuda-float-leaf-p
-            cuda-float-host cuda-scalar-float-host cuda-emit-plan cuda-op-lambda)))
+            cuda-float-host cuda-scalar-float-host cuda-op-lambda)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -269,26 +269,4 @@
     (list :tiles (lambda () (cuda-float-tiles fenv))
           :leaf-p #'cuda-float-leaf-p
           :cost #'cuda-tile-cost
-          :operand #'cuda-operand-value))
-
-  ;; ---- PTX plan emitter ----
-
-  (defun cuda-emit-plan (m plan leaf-map)
-    "Emit PTX instructions for matcher PLAN into cuda-module M.
-     LEAF-MAP is an alist ((leaf-sym . reg-string) ...).
-     Returns the destination register string (e.g. \"%r3\" or \"%p1\")."
-    (if (eq (car plan) :leaf)
-        (let ((v (second plan)))
-          (cond
-            ((integerp v) (format nil "~D" v))
-            ((cdr (assoc v leaf-map :test #'equal)))
-            (t (error "CUDA-EMIT-PLAN: unbound leaf ~S" v))))
-        (let* ((op (second plan))
-               (rkind (third plan))
-               (args (mapcar (lambda (sub) (cuda-emit-plan m sub leaf-map)) (cddddr plan)))
-               (is-pred (eq rkind :bool))
-               (dst (if is-pred
-                        (format nil "%p~D" (isa.cuda::cuda-alloc-pred m))
-                        (format nil "%r~D" (isa.cuda::cuda-alloc-reg m)))))
-          (apply #'isa.cuda:cuda-emit-inst m op (cuda-lane-type rkind 1) dst args)
-          dst))))
+          :operand #'cuda-operand-value)))
