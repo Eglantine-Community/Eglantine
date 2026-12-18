@@ -1281,8 +1281,10 @@ endif()
 # SPIR-V <-> CUDA/PTX: SAT-matched instruction selection and PTX/SPIR-V module translation
 xspe_eval_test(isel_spvcuda ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
     ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SPVCUDA} ${CMAKE_CURRENT_LIST_DIR}/spvcuda.lisp)
+# CUDA/PTX -> SPIR-V through grv: each PTX operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvspv.lisp
 xspe_eval_test(isel_cudaspv ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SPVCUDA} ${XSPE_ISEL_CUDASPV} ${CMAKE_CURRENT_LIST_DIR}/cudaspv.lisp)
+    ${XSPE_ISEL_CUDA} ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
+    ${grvspv_plans_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${CMAKE_CURRENT_LIST_DIR}/cudaspv.lisp)
 
 # SPIR-V <-> DXIL through grv: each operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvdxil.lisp
 # (SPIR-V -> DXIL) and grvspv.lisp (DXIL -> SPIR-V); DXBC+DXIL and SPIR-V validation

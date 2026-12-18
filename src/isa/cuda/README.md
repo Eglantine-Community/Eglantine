@@ -34,10 +34,10 @@ ROPs (`rop.lisp`) on core's abstract graphics state (`src/core/gfx/gfx.lisp`). S
 
 - `src/isel/cuda.lisp`: CUDA host layer (`:cuda-int`, `:cuda-scalar`, `cuda-float-host`)
 - `src/isel/spvcuda.lisp`: SPIR-V -> CUDA matcher, SAT proofs (`prove-same`), and PTX translator
-- `src/isel/cudaspv.lisp`: CUDA -> SPIR-V matcher, SAT proofs (`prove-same`), and SPIR-V translator
+- `src/isel/grvop.lisp`: CUDA/PTX as a guest of grv (`cuda-op-lambda` in `src/isel/cuda.lisp`): each operation covered by grv's kinds, proved by SAT; `src/isel/grvspv.lisp` lowers the graph to SPIR-V
 
 ## Tests (`tests/isa/cuda`, `tests/isel`)
 
 - `cuda_sem`: grammar, semantics, vector/scalar evaluation, compound combinations, emulated ROPs, cost, PTX emitter
 - `isel_spvcuda`: SPIR-V -> CUDA tile matching, SAT proofs of integer plans, PTX translation output
-- `isel_cudaspv`: CUDA -> SPIR-V tile matching, SAT proofs of integer plans, SPIR-V translation output
+- `isel_cudaspv`: CUDA -> grv plans, each proved by SAT, and the graph's SPIR-V module

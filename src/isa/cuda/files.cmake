@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The CUDA/PTX compound ISA (src/isa/cuda): pair name is "cuda"
-# (src/isel/cuda.lisp, src/isel/spvcuda.lisp, src/isel/cudaspv.lisp).
+# (src/isel/cuda.lisp, src/isel/spvcuda.lisp; onto SPIR-V through grv: src/isel/grvop.lisp).
 set(XSPE_PAIR_NAME_cuda cuda)
 list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp

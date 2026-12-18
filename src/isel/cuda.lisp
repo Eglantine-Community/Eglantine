@@ -12,7 +12,7 @@
   (export '(cuda-lane-type cuda-tile cuda-int-ops cuda-int-tiles cuda-scalar-int-tiles
             cuda-float-tiles cuda-scalar-float-tiles cuda-tile-cost cuda-scalar-tile-cost
             cuda-operand-value *cuda-float-rules* cuda-float-body cuda-float-leaf-p
-            cuda-float-host cuda-scalar-float-host cuda-emit-plan)))
+            cuda-float-host cuda-scalar-float-host cuda-emit-plan cuda-op-lambda)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -52,6 +52,16 @@
            (l (canon (apply-cuda-float-rules (if (= lanes 1) (let-inline l) l)))))
       (multiple-value-bind (params body) (cuda-lambda-body l lanes)
         (and params (values params (float-literals body))))))
+
+  (defun cuda-op-lambda (op rkind okinds)
+    "the PTX operation OP at RKIND, OKINDS as a lambda in core's vocabulary: a float one's in the IEEE environment
+     grv's back ends declare (CUDA-FLOAT-BODY), as a guest's (grvop.lisp)"
+    (let ((ops (mapcar (lambda (k) (cuda-lane-type k 1)) okinds)))
+      (if (or (eq rkind :f32) (member :f32 okinds))
+          (multiple-value-bind (params body)
+              (cuda-float-body op (cuda-lane-type rkind 1) ops '(:denorm :preserve :nan :preserve) 1)
+            (and params `(lambda ,params ,body)))
+          (isa.cuda:cuda-sem-lambda op (cuda-lane-type rkind 1) :ops ops))))
 
   (defun cuda-tile (op rkind okinds &key fenv (lanes 1) (ops (mapcar (lambda (k) (cuda-lane-type k lanes)) okinds)))
     "Build a matcher tile from DEFCUDA semantics of OP."
