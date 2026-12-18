@@ -28,7 +28,8 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `boot.lisp` | the main thread (TEB, GS, TLS slots), TLS callbacks, DllMain, the entry; the thunks (exit, HLE, unknown) |
 | `gen/exports.lisp` | every console DLL export with its prototype, imported by hand from Blackwall 04b83c3 by `tools/xgdkgen` ([BLACKWALL2]) |
 | `hle/hle.lisp` (in `src/os/xbox`) | `defxhle`, `defxhle-todo`, `defxdll`, the dispatch (`define-xbox-dispatch`) |
-| `hle/xmem.lisp` | XMemAlloc/Free, the default allocator (a heap over src/lib/arena.lisp), the allocation hooks; XMemVirtualAlloc/Free/Query; the physical pages (allocate, map, map scatter, unmap, free: aliases of a store, `host-fmem-alias`); the working set statistics, XMemTransferMemory, XMemGetPageSize |
+| `hle/xmem.lisp` | XMemAlloc/Free, the default allocator (a heap over src/lib/arena.lisp), the allocation hooks; XMemVirtualAlloc/Free/Query; the physical pages (allocate, map, map scatter, unmap, free: aliases of a store, `host-fmem-alias`); the working set statistics, XMemTransferMemory, XMemGetPageSize; kernel32's VirtualAlloc/Protect/Free/Query over the same granules |
+| `hle/xseh.lisp` | the `.pdata` lookup (RtlLookupFunctionEntry), the x64 unwind (RtlVirtualUnwind), RaiseException's first pass, RtlUnwindEx's second pass, _CxxThrowException; the refusals are counted and said once |
 | `hle/xgr.lisp` | XGameRuntimeInitialize(WithOptions), Uninitialize, IsFeatureAvailable; InitializeApiImpl(Ex, Ex2), UninitializeApiImpl, XErrorReport; the app state and constrained notifications (tokens only: the routine is never called) |
 | `hle/xcom.lisp`, `xareas.lisp`, `xapi.lisp` | QueryApiImpl: an API area is a COM object (16 bytes of the title's heap) whose vtable holds HLE thunks; a slot that is a flat export is an adapter (arguments one place down), a slot with no method is E_NOTIMPL. Areas: ApiImpl (XAsync, XTaskQueue, XThread), XGame, XSystem, XUser (and the gamertag's own interface), XFeature, XGameEvent |
 | `hle/xsave.lisp` | XGameSave (33 flat exports and the table's interface): providers by configuration id, containers, updates, blob data, in memory for the run (named limit: 8 configurations, 64 containers, 256 blobs, names of 127 characters); the folder is E_NOT_SUPPORTED |
@@ -88,6 +89,7 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
   table has one XPackage function (XPackageGetUserLocale).
 - Not yet: the QueryApiImpl areas XNetworking, XStore, XGameUI, XPersistentLocalStorage, XDisplay and XSpeechSynthesizer, and the other functions Blackwall's runtime adds
   (stubs); the unwinder over `.pdata`; the GPU (D3D12 as the `dx12*` pairs,
+  (stubs); threads; the unwinder over `.pdata` is written but untested (xseh.lisp: no epilog decode, no XMM restore); the GPU (D3D12 as the `dx12*` pairs,
   `src/isa/dx12/README.md`).
 - The TEB's offsets (StackBase 8h, StackLimit 10h, Self 30h, ThreadLocalStoragePointer 58h)
   are from memory *(unverified)*.

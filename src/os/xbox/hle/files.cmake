@@ -15,6 +15,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/xfile.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xcrt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xmem.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/xseh.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xgr.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xtask.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xmemid.lisp
