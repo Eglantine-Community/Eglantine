@@ -707,6 +707,102 @@
   (setf (pu-unit-mask *present-units*) 0)
   nil)
 
+;;; ---- a texture's upload: its levels' texels staged in batches and copied into its image ------------------------
+;;; PRESENT-TEXTURE-UPLOAD walks a texture's layers, levels and depth slices in batches that fit the frame's upload
+;;; space and the texture staging buffer, and copies each into the image. The texels are the machine's, laid out
+;;; as it lays them out in guest memory:
+;;;   (PRESENT-TEXTURE-LEVEL layer level) -> (values width height depth row-bytes rows) of a level, its rows in
+;;;                                          the host format; called for each layer's levels in order
+;;;   (PRESENT-TEXTURE-PUT at layer level z count)          COUNT depth slices from Z into the upload space at AT
+;;;   (PRESENT-TEXTURE-STENCIL-PUT at layer level z count)  their stencil plane, a byte a texel
+;;; nothing here: a machine defines them again.
+
+(defmacro +present-tex-stage-size+ () (* 64 1024 1024))
+
+(declaim (notinline present-texture-level present-texture-put present-texture-stencil-put))
+(defun present-texture-level (layer level)
+  (declare (type u32 layer level) (ignorable layer level))
+  (values 0 0 0 0 0))
+(defun present-texture-put (at layer level z count)
+  (declare (type u32 at layer level z count) (ignorable at layer level z count))
+  nil)
+(defun present-texture-stencil-put (at layer level z count)
+  (declare (type u32 at layer level z count) (ignorable at layer level z count))
+  nil)
+
+(defun present-tex-stage-fits-p (stage-bytes)
+  "true when STAGE-BYTES fit in what is left of the texture staging buffer, 512-byte aligned"
+  (declare (type u32 stage-bytes))
+  (<= (+ (gfx-align-up-u32 (host-dx12p-tex-stage-used) 512) stage-bytes) (+present-tex-stage-size+)))
+
+(defun present-reserve-tex-upload (p bytes align stage-bytes can-flush)
+  "BYTES of the upload space, with STAGE-BYTES of the texture staging buffer (the frame ended to make room when
+   CAN-FLUSH) -> their offset, or #xFFFFFFFF"
+  (declare (type present p) (type u32 bytes align stage-bytes can-flush))
+  (when (> stage-bytes (+present-tex-stage-size+))
+    (return-from present-reserve-tex-upload #xFFFFFFFF))
+  (unless (present-tex-stage-fits-p stage-bytes)
+    (when (= can-flush 0)
+      (return-from present-reserve-tex-upload #xFFFFFFFF))
+    (present-flush p)
+    (present-wait)
+    (present-frame p))
+  (let ((off (present-reserve-upload p bytes align can-flush)))
+    (declare (type u32 off))
+    (if (or (= off #xFFFFFFFF) (not (present-tex-stage-fits-p stage-bytes))) #xFFFFFFFF off)))
+
+(defun present-batch-cap (ring stage up st)
+  "the most depth slices of UP upload and ST staging bytes each in a batch, within RING and STAGE bytes; 1 at least"
+  (declare (type (unsigned-byte 64) ring stage up st))
+  (max 1 (min (floor ring (max 1 up)) (floor stage (max 1 st)))))
+
+(defun present-texture-upload (p i width height depth layers levels format dim-kind stencil)
+  "texture cache entry I's image (made on its first batch: WIDTH x HEIGHT x DEPTH, LAYERS, LEVELS, DXGI FORMAT,
+   DIM-KIND) filled with the machine's texels, and its stencil plane too when STENCIL; then the image made a shader
+   resource and the entry marked uploaded -> (values 1 0), or (values 0 why): 3 the upload space or staging buffer
+   has no room, 0 the image cannot be made"
+  (declare (type present p) (type u32 i width height depth layers levels format dim-kind) (type u1 stencil))
+  (let ((image (texcache-image i))
+        (ring (let ((s (present-upload-slice))) (if (= s 0) (* 16 1024 1024) s))))
+    (declare (type u32 image ring))
+    (dotimes (layer layers)
+      (dotimes (level levels)
+        (multiple-value-bind (lw lh ld row-bytes rows) (present-texture-level layer level)
+          (declare (type u32 lw lh ld row-bytes rows))
+          (let* ((up (* (the (unsigned-byte 64) row-bytes) rows))
+                 (st (gfx-align-up-span row-bytes rows))
+                 (slices (min ld (present-batch-cap ring (+present-tex-stage-size+) up st)))
+                 (most (if (= stencil 1)
+                           (min slices (present-batch-cap ring (+present-tex-stage-size+) (* lw lh)
+                                                          (gfx-align-up-span lw lh)))
+                           slices))
+                 (z 0))
+            (declare (type (unsigned-byte 64) up st) (type u32 slices most z))
+            (loop while (< z ld)
+                  do (let* ((n (min most (- ld z)))
+                            (at (present-reserve-tex-upload p (wrap 32 (* n up)) 16 (wrap 32 (* n st)) 1)))
+                       (declare (type u32 n at))
+                       (when (= at #xFFFFFFFF) (return-from present-texture-upload (values 0 3)))
+                       (present-texture-put at layer level z n)
+                       (when (= image 0)
+                         (setq image (host-dx12p-texture width height depth layers levels format dim-kind))
+                         (texcache-set-image i image))
+                       (when (= image 0) (return-from present-texture-upload (values 0 0)))
+                       (if (and (= z 0) (= n ld) (= stencil 0))
+                           (host-dx12p-texture-copy image level layer lw lh ld at)
+                           (host-dx12p-texture-copy-box image level layer 0 0 z lw lh n at 0))
+                       (when (= stencil 1)
+                         (let ((sat (present-reserve-tex-upload p (wrap 32 (* n lw lh)) 16
+                                                                (wrap 32 (* n (gfx-align-up-span lw lh))) 1)))
+                           (declare (type u32 sat))
+                           (when (= sat #xFFFFFFFF) (return-from present-texture-upload (values 0 3)))
+                           (present-texture-stencil-put sat layer level z n)
+                           (host-dx12p-texture-copy-box image level layer 0 0 z lw lh n sat 1)))
+                       (setq z (+ z n))))))))
+    (host-dx12p-image-use image 1)
+    (texcache-uploaded i)
+    (values 1 0)))
+
 (defun present-upload (size align)
   "Reserve SIZE bytes aligned to ALIGN in the current frame's upload ring chunk, flushing if full."
   (declare (type u32 size align))

@@ -24,7 +24,7 @@
     #:mxgfx-tex-level-geom #:mxgfx-tex-level-bytes #:mxgfx-tex-layer-bytes
     #:mxgfx-surface-va #:mxgfx-tex-src-va #:mxgfx-cbuf-word #:mxgfx-eval-bindless #:mxgfx-unit-handle
     #:mxgfx-stage-unit-range #:mxgfx-prog-key #:mxgfx-part-words #:mxgfx-pack-unit-word
-    #:mxgfx-tex-dim-kind #:mxgfx-tex-view-type #:mxgfx-tex-cache-key #:mxgfx-batch-cap
+    #:mxgfx-tex-dim-kind #:mxgfx-tex-view-type #:mxgfx-tex-cache-key
     #:mxgfx-put-stencil-slice #:mxgfx-wb-color-texel #:mxgfx-do-wb-pixels
     #:mxgfx-surface-row-bytes #:mxgfx-tex-layers #:mxgfx-unit-dim-ok-p
     #:mxgfx-tsc-sampler-key #:mxgfx-with-clamped-sampler
@@ -128,7 +128,6 @@
 ;;; ---- diagnostics and translator state -----------------------------------------------------------------------
 
 (defmacro +mx-dx12-cb-banks+ () 15)
-(defmacro +mx-dx12-tex-stage-size+ () (* 64 1024 1024))
 (defmacro +mx-dx12-writeback-size+ () (* 16 1024 1024))
 (defmacro +mx-dx12-tile-px+ () 512)
 
@@ -283,30 +282,6 @@
   (mx-dx12-gpu-close p))
 
 ;;; ---- upload staging and shader cache -----------------------------------------------------------------------
-
-(defun mx-dx12-tex-stage-fits-p (stage-bytes)
-  "true when STAGE-BYTES fit in the remaining 512-byte-aligned texture staging buffer"
-  (declare (type (unsigned-byte 32) stage-bytes))
-  (let ((aligned (gfx-align-up-u32 (present:host-dx12p-tex-stage-used) 512)))
-    (declare (type (unsigned-byte 32) aligned))
-    (<= (+ aligned stage-bytes) (+mx-dx12-tex-stage-size+))))
-
-(defun mx-dx12-reserve-tex-upload (p bytes align stage-bytes can-flush)
-  "reserve BYTES in upload ring while ensuring STAGE-BYTES fit in P.tex_stage_buf -> offset or #xFFFFFFFF"
-  (declare (type present:present p) (type (unsigned-byte 32) bytes align stage-bytes can-flush))
-  (when (> stage-bytes (+mx-dx12-tex-stage-size+))
-    (return-from mx-dx12-reserve-tex-upload #xFFFFFFFF))
-  (unless (mx-dx12-tex-stage-fits-p stage-bytes)
-    (when (= can-flush 0)
-      (return-from mx-dx12-reserve-tex-upload #xFFFFFFFF))
-    (present:present-flush p)
-    (present:present-wait)
-    (present:present-frame p))
-  (let ((off (present:present-reserve-upload p bytes align can-flush)))
-    (declare (type (unsigned-byte 32) off))
-    (if (or (= off #xFFFFFFFF) (not (mx-dx12-tex-stage-fits-p stage-bytes)))
-        #xFFFFFFFF
-        off)))
 
 ;;; ---- SM53 -> DXIL translation & program cache -----------------------------------------------------------------
 
@@ -637,6 +612,63 @@
     (declare (type (unsigned-byte 32) tdxf))
     (if (and (/= tdxf 0) (isa.dx12:dx12-depth-format-p tdxf)) tdxf host-dxf)))
 
+;; a texture being uploaded (PRESENT-TEXTURE-UPLOAD): its Maxwell layout, and its current level's, for the
+;; presenter's texel hooks
+(defstruct (mx-dx12-tex (:conc-name mxt-))
+  (gva 0 :type (unsigned-byte 64)) (layer-stride 0 :type (unsigned-byte 64)) (level-off 0 :type (unsigned-byte 64))
+  (level-gva 0 :type (unsigned-byte 64)) (code 0 :type (unsigned-byte 32)) (comps 0 :type (unsigned-byte 32))
+  (w 0 :type (unsigned-byte 32)) (h 0 :type (unsigned-byte 32)) (d 0 :type (unsigned-byte 32))
+  (bl 0 :type (unsigned-byte 8)) (bh 0 :type (unsigned-byte 32)) (bd 0 :type (unsigned-byte 32))
+  (pitch 0 :type (unsigned-byte 32)) (xfm 0 :type (unsigned-byte 32)) (copy-bpp 0 :type (unsigned-byte 32))
+  (ds-repack 0 :type (unsigned-byte 8)) (gbytes 0 :type (unsigned-byte 32)) (st-off 0 :type (signed-byte 32))
+  (lw 0 :type (unsigned-byte 32)) (lh 0 :type (unsigned-byte 32)) (lwb 0 :type (unsigned-byte 32))
+  (lrows 0 :type (unsigned-byte 32)) (lbh 0 :type (unsigned-byte 32)) (lbd 0 :type (unsigned-byte 32))
+  (lpitch 0 :type (unsigned-byte 32)))
+(declaim (type mx-dx12-tex *mx-dx12-tex*))
+(defparameter *mx-dx12-tex* (make-mx-dx12-tex))
+
+(defun present::present-texture-level (layer level)
+  (declare (type (unsigned-byte 32) layer level))
+  (let* ((x *mx-dx12-tex*) (bl (/= (mxt-bl x) 0)))
+    (setf (mxt-level-off x) (if (= level 0)
+                                0
+                                (+ (mxt-level-off x) (mxgfx-tex-level-bytes (mxt-comps x) (mxt-w x) (mxt-h x) (mxt-d x) bl
+                                                                            (mxt-pitch x) (mxt-bh x) (mxt-bd x)
+                                                                            (- level 1)))))
+    (multiple-value-bind (lw lh ld lwb lrows) (mxgfx-tex-level-geom (mxt-comps x) (mxt-w x) (mxt-h x) (mxt-d x) level)
+      (declare (type (unsigned-byte 32) lw lh ld lwb lrows))
+      (setf (mxt-lw x) lw (mxt-lh x) lh (mxt-lwb x) lwb (mxt-lrows x) lrows
+            (mxt-lbh x) (if bl (gpu-bl-level-bh lrows (mxt-bh x)) 0)
+            (mxt-lbd x) (if bl (gpu-bl-level-bd (mxt-d x) (mxt-bd x) level) 0)
+            (mxt-lpitch x) (if (= (mxt-pitch x) 0) lwb (mxt-pitch x))
+            (mxt-level-gva x) (wrap 64 (+ (mxt-gva x) (* layer (mxt-layer-stride x)) (mxt-level-off x))))
+      (values lw lh ld (if (/= (mxt-xfm x) 0) (* lw (mxt-copy-bpp x)) lwb) lrows))))
+
+(defun present::present-texture-put (at layer level z count)
+  (declare (type (unsigned-byte 32) at layer level z count) (ignore layer level))
+  (let* ((x *mx-dx12-tex*) (gva (mxt-level-gva x)) (lwb (mxt-lwb x)) (lrows (mxt-lrows x)))
+    (declare (type (unsigned-byte 64) gva) (type (unsigned-byte 32) lwb lrows))
+    (cond ((/= (mxt-xfm x) 0)
+           (mx-dx12-put-xfm-texels at gva (mxt-lw x) (mxt-lh x) z count (/= (mxt-bl x) 0) lwb lrows (mxt-lbh x)
+                                   (mxt-lbd x) (mxt-lpitch x) (mxt-gbytes x) (mxt-comps x) (mxt-code x) (mxt-xfm x)
+                                   (/= (mxt-ds-repack x) 0) (mxt-copy-bpp x)))
+          ((/= (mxt-bl x) 0)
+           (let ((lbh (mxt-lbh x)) (lbd (mxt-lbd x)))
+             (declare (type (unsigned-byte 32) lbh lbd))
+             (mxgfx-put-bl-slice present:present-put32 present:present-put8 at gva lwb lrows z count lrows lbh lbd)))
+          (t (let ((lpitch (mxt-lpitch x)))
+               (declare (type (unsigned-byte 32) lpitch))
+               (mxgfx-put-linear-slice present:present-put32 present:present-put8 at gva z count lrows lwb lpitch)))))
+  nil)
+
+(defun present::present-texture-stencil-put (at layer level z count)
+  (declare (type (unsigned-byte 32) at layer level z count) (ignore layer level))
+  (let ((x *mx-dx12-tex*))
+    (mxgfx-put-stencil-slice present:present-put8 at (mxt-level-gva x) z count (mxt-lw x) (mxt-lh x) (mxt-gbytes x)
+                             (mxt-lwb x) (mxt-lrows x) (mxt-lpitch x) (/= (mxt-bl x) 0) (mxt-lbh x) (mxt-lbd x)
+                             (mxt-st-off x)))
+  nil)
+
 (defun mx-dx12-texture-at (p ch u handle)
   "resolve or upload guest texture unit U from HANDLE -> DX12 image id, or 0"
   (declare (type present:present p) (type (unsigned-byte 32) ch u handle))
@@ -686,8 +718,8 @@
              (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u 0)))
             ((and is-cube (or (/= w h) (/= raw-d 1)))
              (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u 1)))
-            ((or (= slice-upload 0) (> slice-upload ring-slice) (> slice-stage (+mx-dx12-tex-stage-size+))
-                 (and has-ds-stencil (or (> (* w h) ring-slice) (> st-slice-stage (+mx-dx12-tex-stage-size+)))))
+            ((or (= slice-upload 0) (> slice-upload ring-slice) (> slice-stage (present::+present-tex-stage-size+))
+                 (and has-ds-stencil (or (> (* w h) ring-slice) (> st-slice-stage (present::+present-tex-stage-size+)))))
              (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u 2))))
       (let* ((tkey (mxgfx-tex-cache-key tile layers srgb-bit is-cube))
              (i (present::texcache-find gva code w h d levels (gs texture u layout) tkey pitch size)))
@@ -696,66 +728,19 @@
           (mx-dx12-drop-image present::*texcache-evicted*))
         (present:texcache-recheck-hash i size *mx-dx12-sync-gen* (mxgfx-bytes-hash gva size))
         (when (= present::*texcache-fresh* 1)
-          (let ((image (present::texcache-image i)))
-            (declare (type (unsigned-byte 32) image))
-            (dotimes (layer layers)
-              (let ((layer-gva (wrap 64 (+ gva (* layer layer-stride)))) (lvl-off 0))
-                (declare (type (unsigned-byte 64) layer-gva lvl-off))
-                (dotimes (lvl levels)
-                  (multiple-value-bind (lw lh ld lwb lrows) (mxgfx-tex-level-geom comps w h d lvl)
-                    (let* ((lbh (if bl (gpu-bl-level-bh lrows bh) 0))
-                           (lbd (if bl (gpu-bl-level-bd d bd lvl) 0))
-                           (lpitch (if (= pitch 0) lwb pitch))
-                           (l-host-wb (if (/= xfm 0) (* lw copy-bpp) lwb))
-                           (l-slice-up (* (wrap 64 l-host-wb) lrows))
-                           (l-slice-st (gfx-align-up-span l-host-wb lrows))
-                           (max-batch-d (min ld (mxgfx-batch-cap ring-slice (+mx-dx12-tex-stage-size+)
-                                                                 l-slice-up l-slice-st)))
-                           (st-max (if has-ds-stencil
-                                       (min max-batch-d (mxgfx-batch-cap ring-slice (+mx-dx12-tex-stage-size+)
-                                                                         (* lw lh) (gfx-align-up-span lw lh)))
-                                       max-batch-d))
-                           (level-gva (wrap 64 (+ layer-gva lvl-off))) (z0 0))
-                      (declare (type (unsigned-byte 32) lw lh ld lwb lrows lbh lbd lpitch l-host-wb max-batch-d st-max z0)
-                               (type (unsigned-byte 64) l-slice-up l-slice-st level-gva))
-                      (loop while (< z0 ld) do
-                        (let* ((batch-d (min st-max (- ld z0)))
-                               (b-up (wrap 32 (* batch-d l-slice-up)))
-                               (b-st (wrap 32 (* batch-d l-slice-st)))
-                               (at (mx-dx12-reserve-tex-upload p b-up 16 b-st 1)))
-                          (declare (type (unsigned-byte 32) batch-d b-up b-st at))
-                          (when (= at #xFFFFFFFF) (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u 3)))
-                          (cond ((/= xfm 0)
-                                 (mx-dx12-put-xfm-texels at level-gva lw lh z0 batch-d bl lwb lrows lbh lbd lpitch
-                                                         gbytes comps code xfm ds-repack copy-bpp))
-                                (bl (mxgfx-put-bl-slice present:present-put32 present:present-put8
-                                                        at level-gva lwb lrows z0 batch-d lrows lbh lbd))
-                                (t (mxgfx-put-linear-slice present:present-put32 present:present-put8
-                                                           at level-gva z0 batch-d lrows lwb lpitch)))
-                          (when (= image 0)
-                            (setq image (present:host-dx12p-texture w h (if is-cube 1 d) layers levels host-dxf
-                                                                    (mxgfx-tex-dim-kind d3 is-cube)))
-                            (present::texcache-set-image i image))
-                          (when (= image 0) (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u 0)))
-                          (if (and (= z0 0) (= batch-d ld) (not has-ds-stencil))
-                              (present:host-dx12p-texture-copy image lvl layer lw lh ld at)
-                              (present:host-dx12p-texture-copy-box image lvl layer 0 0 z0 lw lh batch-d at 0))
-                          (when has-ds-stencil
-                            (let* ((sb-up (wrap 32 (* batch-d lw lh)))
-                                   (sb-st (wrap 32 (* batch-d (gfx-align-up-span lw lh))))
-                                   (sat (mx-dx12-reserve-tex-upload p sb-up 16 sb-st 1)))
-                              (declare (type (unsigned-byte 32) sb-up sb-st sat))
-                              (when (= sat #xFFFFFFFF) (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u 3)))
-                              (mxgfx-put-stencil-slice present:present-put8 sat level-gva z0 batch-d
-                                                       lw lh gbytes lwb lrows lpitch bl lbh lbd st-off)
-                              (present:host-dx12p-texture-copy-box image lvl layer 0 0 z0 lw lh batch-d sat 1)))
-                          (setq z0 (+ z0 batch-d))))
-                      (setq lvl-off (+ lvl-off (mxgfx-tex-level-bytes comps w h d bl pitch bh bd lvl))))))))
-            (present:host-dx12p-image-use image 1)
-            (present::texcache-uploaded i)
-            (present:texcache-set-check-serial i *mx-dx12-sync-gen*)
-            (present:texcache-set-hash i (if (<= size (* 4 1024 1024)) (mxgfx-bytes-hash gva size) 0))
-            (setq *mx-dx12-tex-made* (+ *mx-dx12-tex-made* 1))))
+          (let ((x *mx-dx12-tex*))
+            (setf (mxt-gva x) gva (mxt-layer-stride x) layer-stride (mxt-code x) code (mxt-comps x) comps
+                  (mxt-w x) w (mxt-h x) h (mxt-d x) d (mxt-bl x) (if bl 1 0) (mxt-bh x) bh (mxt-bd x) bd
+                  (mxt-pitch x) pitch (mxt-xfm x) xfm (mxt-copy-bpp x) copy-bpp (mxt-ds-repack x) (if ds-repack 1 0)
+                  (mxt-gbytes x) gbytes (mxt-st-off x) st-off))
+          (multiple-value-bind (ok why)
+              (present:present-texture-upload p i w h (if is-cube 1 d) layers levels host-dxf
+                                              (mxgfx-tex-dim-kind d3 is-cube) (if has-ds-stencil 1 0))
+            (declare (type (unsigned-byte 32) ok) (type (unsigned-byte 8) why))
+            (when (= ok 0) (return-from mx-dx12-texture-at (mx-dx12-tex-refuse gfx u why))))
+          (present:texcache-set-check-serial i *mx-dx12-sync-gen*)
+          (present:texcache-set-hash i (if (<= size (* 4 1024 1024)) (mxgfx-bytes-hash gva size) 0))
+          (setq *mx-dx12-tex-made* (+ *mx-dx12-tex-made* 1)))
         (present::texcache-image i))))))
 
 (defun mx-dx12-swizzle (code u)
