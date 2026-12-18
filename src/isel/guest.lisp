@@ -150,6 +150,32 @@
                                   (cdr p))
                               #'<))))))
 
+  (defun guest-register-thresholds (insn &optional (body (insn-canon insn)))
+    "alist ((field k1 k2 ...) ...) of integer split thresholds K (0 < K < 2^width)
+     where BODY compares multi-bit register field FIELD with <, <=, > or >= against
+     a constant, normalized to the (< FIELD K) / (>= FIELD K) boundary"
+    (let* ((fields (remove-if-not (lambda (f)
+                                    (let ((spec (find f (insn-fields insn) :key #'first)))
+                                      (and spec (> (third spec) 1))))
+                                  (guest-register-fields insn body)))
+           (map (mapcar #'list fields)))
+      (flet ((note (f k)
+               (let ((w (third (find f (insn-fields insn) :key #'first))))
+                 (when (and (integerp w) (< 0 k (ash 1 w)))
+                   (pushnew k (cdr (assoc f map)))))))
+        (walk-with-field-aliases
+         body fields
+         (lambda (x aliases)
+           (when (and (member (car x) '(< <= > >=)) (= (length x) 3))
+             (let ((f1 (resolve-field-alias (second x) aliases fields))
+                   (f2 (resolve-field-alias (third x) aliases fields)))
+               (cond ((and f1 (integerp (third x)))
+                      (note f1 (if (member (car x) '(< >=)) (third x) (1+ (third x)))))
+                     ((and f2 (integerp (second x)))
+                      (note f2 (if (member (car x) '(> <=)) (second x) (1+ (second x)))))))))))
+      (dolist (p map map)
+        (setf (cdr p) (sort (cdr p) #'<)))))
+
   (defvar *register-field-names* (make-hash-table :test 'eq)
     "an ISA -> the names of its instructions' multi-bit register fields, sorted")
 
@@ -172,23 +198,11 @@
   (defun guest-tested-flag-fields (insn)
     "1-bit flag fields of INSN (excluding split high-register bits) that INSN's
      canonical body tests in IF/WHEN/UNLESS/CASE/ECASE/COND"
-    (let ((regs (guest-register-fields insn))
-          (fields (mapcar #'first (insn-fields insn)))
-          (out nil))
-      (labels ((note (x)
-                 (cond ((symbolp x) (when (member x fields) (pushnew x out)))
-                       ((and (consp x) (not (eq (car x) 'quote))) (mapc #'note x))))
-               (walk (x)
-                 (when (and (consp x) (not (eq (car x) 'quote)))
-                   (cond ((member (car x) '(if when unless case ecase)) (note (second x)))
-                         ((eq (car x) 'cond) (dolist (c (cdr x)) (when (consp c) (note (car c))))))
-                   (when (null (cdr (last x))) (mapc #'walk x)))))
-        (walk (insn-canon insn)))
+    (let ((regs (guest-register-fields insn)))
       (remove-if-not (lambda (f)
-                       (and (member f out)
-                            (not (member f regs))
+                       (and (not (member f regs))
                             (guest-flag-field-p insn f)))
-                     fields)))
+                     (tested-insn-fields (mapcar #'first (insn-fields insn)) (insn-canon insn)))))
 
   (defun guest-assumptions (insn)
     "the base assumptions ((field . value) ...), in INSN's field order: a
@@ -215,6 +229,7 @@
      it tests (e.g. Thumb16 d:1 + rd:3 = 15)"
     (let* ((base (guest-assumptions insn))
            (specials (guest-register-specials insn))
+           (thresholds (guest-register-thresholds insn))
            (singles
              (cons base
                    (loop for a in base
@@ -225,8 +240,13 @@
                                              unless (= k (cdr a))
                                                collect (cons (cons (car a) k) (remove a base))))
                                       (t
-                                       (loop for k in (cdr (assoc (car a) specials))
-                                             collect (cons (cons (car a) k) (remove a base))))))))
+                                       (let* ((ks (cdr (assoc (car a) specials)))
+                                              (ts (loop for tk in (cdr (assoc (car a) thresholds))
+                                                        for alt = (if (< (cdr a) tk) tk (1- tk))
+                                                        unless (or (= alt (cdr a)) (member alt ks))
+                                                          collect alt)))
+                                         (loop for k in (remove-duplicates (append ks ts))
+                                               collect (cons (cons (car a) k) (remove a base)))))))))
            (splits nil))
       (dolist (sp (guest-split-registers insn))
         (destructuring-bind ((hi shift lo) . ks) sp
@@ -314,10 +334,12 @@
      tried at its value"
     (let ((w0 (funcall writes insn base))
           (specials (guest-register-specials insn))
+          (thresholds (guest-register-thresholds insn))
           (guards nil))
       (dolist (a base)
         (let* ((f (car a)) (v (cdr a))
-               (ks (cdr (assoc f specials))))
+               (ks (cdr (assoc f specials)))
+               (tks (cdr (assoc f thresholds))))
           (flet ((try (alt guard)
                    (unless (or (member guard guards :test #'equal)
                                (alpha-equal (funcall writes insn (cons (cons f alt) (remove a base))) w0))
@@ -350,10 +372,19 @@
                      (try fresh `(= ,f ,v))))
                   (t
                    (dolist (k ks) (try k `(/= ,f ,k)))
+                   (dolist (tk tks)
+                     (if (>= v tk)
+                         (try (1- tk) `(>= ,f ,tk))
+                         (try tk `(< ,f ,tk))))
                    (dolist (b base)
                      (let ((bks (cdr (assoc (car b) specials))))
                        (unless (or (eq b a) (guest-flag-field-p insn (car b)) (guest-mode-field-p insn (car b))
-                                   (member (cdr b) bks))
+                                   (member (cdr b) bks)
+                                   (some (lambda (tk)
+                                           (let ((tg (if (>= v tk) `(>= ,f ,tk) `(< ,f ,tk))))
+                                             (and (member tg guards :test #'equal)
+                                                  (not (eq (>= (cdr b) tk) (>= v tk))))))
+                                         tks))
                          (try (cdr b) (if (string< (symbol-name f) (symbol-name (car b)))
                                           `(/= ,f ,(car b))
                                           `(/= ,(car b) ,f)))))))))))

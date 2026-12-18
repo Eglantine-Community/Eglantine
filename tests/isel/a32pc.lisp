@@ -90,14 +90,22 @@
       (add-i (find-insn 'isa.a32::a32 'isa.a32::add-i-a1))
       (bx-a1 (find-insn 'isa.a32::a32 'isa.a32::bx-a1))
       (bx-t1 (find-insn 'isa.a32::t16 'isa.a32::bx-t1)))
+  (let ((*trap-guests* (adjoin 'isa.a32::t32 *trap-guests*))
+        (vldr (find-insn 'isa.a32::t32 'isa.a32::vldr-t1)))
+    (multiple-value-bind (effs static)
+        (guest-effects 'isa.a32::t32 vldr
+                       '((isa.a32::u . 0) (isa.a32::rn . 15) (isa.a32::size . 2))
+                       :host host :static-pc t)
+      (a32pc-assert "vldr-t1 literal effects succeed" (not (eq effs :fail)))
+      (a32pc-assert "vldr-t1 static alignment trap promoted out of (:trap)"
+                    (and (not (assoc *guest-trap-place* effs :test #'equal))
+                         (consp static)))))
   (multiple-value-bind (effs static)
       (guest-effects 'isa.a32::a32 ldr-l
                      '((isa.a32::cond . 0) (isa.a32::p . 1) (isa.a32::u . 1) (isa.a32::w . 0) (isa.a32::rt . 2))
                      :host host :static-pc t)
+    (declare (ignore static))
     (a32pc-assert "ldr-l-a1 effects succeed" (not (eq effs :fail)))
-    (a32pc-assert "ldr-l-a1 static alignment trap promoted out of (:trap)"
-                  (and (not (assoc *guest-trap-place* effs :test #'equal))
-                       (consp static)))
     (a32pc-assert "ldr-l-a1 folds arm-pc to static pc"
                   (and (not (a32pc-tree-has-p 'isa.a32::arm-pc effs))
                        (a32pc-tree-has-p 'pc effs))))
@@ -113,20 +121,20 @@
                        (a32pc-tree-has-p 'pc effs)))
     (dolist (pos '(31 30 29 28))
       (a32pc-assert (format nil "adds writes (:field cpsr ~D 1)" pos)
-                    (a32pc-write-target-p `(:field isa.a32::cpsr ,pos 1) effs)))
+                    (a32pc-write-target-p `(:field cpsr ,pos 1) effs)))
     (a32pc-assert "adds does not merge flags into whole cpsr"
-                  (not (a32pc-write-target-p 'isa.a32::cpsr effs))))
+                  (not (a32pc-write-target-p '(:slot cpsr 32) effs))))
   ;; bx-a1 & bx-t1 keep CPSR.T (:field cpsr 5 1) as per-bit field
   (let ((eff-a1 (guest-effects 'isa.a32::a32 bx-a1 '((isa.a32::cond . 0) (isa.a32::rm . 14))
                                :host host :static-pc t))
         (eff-t1 (guest-effects 'isa.a32::t16 bx-t1 '((isa.a32::rm . 14))
                                :host host :static-pc t)))
     (a32pc-assert "bx-a1 writes (:field cpsr 5 1)"
-                  (a32pc-write-target-p '(:field isa.a32::cpsr 5 1) eff-a1))
+                  (a32pc-write-target-p '(:field cpsr 5 1) eff-a1))
     (a32pc-assert "bx-a1 does not write whole cpsr"
-                  (not (a32pc-write-target-p 'isa.a32::cpsr eff-a1)))
+                  (not (a32pc-write-target-p '(:slot cpsr 32) eff-a1)))
     (a32pc-assert "bx-t1 writes (:field cpsr 5 1)"
-                  (a32pc-write-target-p '(:field isa.a32::cpsr 5 1) eff-t1))))
+                  (a32pc-write-target-p '(:field cpsr 5 1) eff-t1))))
 
 ;;; 2. Scoped guest-search + 16-sample verification + SAT proof for widened A32/T16/T32 instructions
 
@@ -142,14 +150,14 @@
                          (eql (cdr (assoc 'isa.a32::s (fourth v))) 1))))
   (list 'isa.a32::add-i-a1 "rd=15, s=0 (pc as destination)"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::rd (fourth v))) 15)
-                         (assoc 'isa.a32::npc (third v)))))
+                         (assoc '(:slot npc 32) (third v) :test #'equal))))
   (list 'isa.a32::add-i-a1 "dead-flag contract variant drops C/V"
         (lambda (v) (and (some (lambda (g) (and (consp g) (eq (car g) 'dead-fields))) (second v))
-                         (not (assoc '(:field isa.a32::cpsr 29 1) (third v) :test #'equal))
-                         (not (assoc '(:field isa.a32::cpsr 28 1) (third v) :test #'equal)))))
+                         (not (assoc '(:field cpsr 29 1) (third v) :test #'equal))
+                         (not (assoc '(:field cpsr 28 1) (third v) :test #'equal)))))
   (list 'isa.a32::adr-a1 "rd=15 (pc as destination)"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::rd (fourth v))) 15)
-                         (assoc 'isa.a32::npc (third v)))))
+                         (assoc '(:slot npc 32) (third v) :test #'equal))))
   (list 'isa.a32::ldr-l-a1 "p=1, u=1, w=0 [pc, #+imm] GPR load"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::p (fourth v))) 1)
                          (eql (cdr (assoc 'isa.a32::u (fourth v))) 1)
@@ -160,9 +168,9 @@
                          (eql (cdr (assoc 'isa.a32::u (fourth v))) 1)
                          (eql (cdr (assoc 'isa.a32::w (fourth v))) 0)
                          (eql (cdr (assoc 'isa.a32::rt (fourth v))) 15)
-                         (assoc 'isa.a32::npc (third v)))))
+                         (assoc '(:slot npc 32) (third v) :test #'equal))))
   (list 'isa.a32::bx-a1 "keeps (:field cpsr 5 1) CPSR.T"
-        (lambda (v) (assoc '(:field isa.a32::cpsr 5 1) (third v) :test #'equal)))))
+        (lambda (v) (assoc '(:field cpsr 5 1) (third v) :test #'equal)))))
 
 (a32pc-check-search
  "t16" 'isa.a32::t16
@@ -172,17 +180,17 @@
   (list 'isa.a32::mov-r-t1 "d=1, rd=7 (PC dest -> npc)"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::d (fourth v))) 1)
                          (eql (cdr (assoc 'isa.a32::rd (fourth v))) 7)
-                         (assoc 'isa.a32::npc (third v)))))
+                         (assoc '(:slot npc 32) (third v) :test #'equal))))
   (list 'isa.a32::mov-r-t1 "rm=15 (PC source)"
         (lambda (v) (eql (cdr (assoc 'isa.a32::rm (fourth v))) 15)))
   (list 'isa.a32::add-r-t2 "dn=1, rdn=7 (PC dest -> npc)"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::dn (fourth v))) 1)
                          (eql (cdr (assoc 'isa.a32::rdn (fourth v))) 7)
-                         (assoc 'isa.a32::npc (third v)))))
+                         (assoc '(:slot npc 32) (third v) :test #'equal))))
   (list 'isa.a32::add-r-t2 "rm=15 (PC source)"
         (lambda (v) (eql (cdr (assoc 'isa.a32::rm (fourth v))) 15)))
   (list 'isa.a32::bx-t1 "keeps (:field cpsr 5 1) CPSR.T"
-        (lambda (v) (assoc '(:field isa.a32::cpsr 5 1) (third v) :test #'equal)))))
+        (lambda (v) (assoc '(:field cpsr 5 1) (third v) :test #'equal)))))
 
 (a32pc-check-search
  "t32" 'isa.a32::t32
@@ -191,7 +199,7 @@
   (list 'isa.a32::ldr-l-t2 "u=1, rt=15 -> npc"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::u (fourth v))) 1)
                          (eql (cdr (assoc 'isa.a32::rt (fourth v))) 15)
-                         (assoc 'isa.a32::npc (third v)))))
+                         (assoc '(:slot npc 32) (third v) :test #'equal))))
   (list 'isa.a32::ldr-l-t2 "u=0, rt/=15 -> GPR"
         (lambda (v) (and (eql (cdr (assoc 'isa.a32::u (fourth v))) 0)
                          (not (eql (cdr (assoc 'isa.a32::rt (fourth v))) 15)))))))

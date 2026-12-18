@@ -491,6 +491,9 @@
   (defvar *guest-effects-why* nil
     "why GUEST-EFFECTS last gave :fail (a string), for a refusal's reason (GUEST-SEARCH :why)")
 
+  (defvar *sx-alias-fail* nil
+    "single-element list bound by GUEST-FRONT; set to t when GUEST-EFFECTS fails on aliasing :rf targets")
+
   (defun guest-effects-fail (why)
     "GUEST-EFFECTS's :fail, WHY kept in *GUEST-EFFECTS-WHY*"
     (setq *guest-effects-why* (let ((*print-pretty* nil) (*print-length* 4) (*print-level* 3))
@@ -692,13 +695,19 @@
                                       (let ((d (dpb-drop-dead-base view (third target))))
                                         (if (equal d view) view `(wrap ,(third target) ,d)))
                                       view)))
-                       ;; state the pair names no leaf for (a register it left
-                       ;; out of its slots): not native
-                       (if (guest-unnamed-state-p view sl fl)
-                           (if *guest-effects-each*
-                               (push (list* :refused target "a value of state the pair does not name") out)
-                               (return-from guest-effects (guest-effects-fail "a value of state the pair does not name")))
-                           (push (cons target (funcall mmodel view)) out)))))))))
+                       ;; an :rf write reading architectural (undefined ...) is the interpreter's
+                       (cond ((and (eq (car target) :rf) (expr-undefined-p view))
+                              (return-from guest-effects (guest-effects-fail "a write of an undefined value")))
+                             ;; state the pair names no leaf for (a register it left
+                             ;; out of its slots): not native
+                             ((guest-unnamed-state-p view sl fl)
+                              (if *guest-effects-each*
+                                  (push (list* :refused target "a value of state the pair does not name") out)
+                                  (return-from guest-effects (guest-effects-fail "a value of state the pair does not name"))))
+                             (t (push (cons target (funcall mmodel view)) out))))))))))
+      (when (and (not *guest-effects-each*) (rf-targets-alias-p out *field-widths*))
+        (when *sx-alias-fail* (setf (car *sx-alias-fail*) t))
+        (return-from guest-effects (guest-effects-fail "two writes to register file slots that may alias")))
       (when call-info
         (let ((fn (core:call-name call-info))
               (arg-writes nil))
@@ -975,18 +984,21 @@
           (let* ((cname (guest-predicate-carried-sym pred))
                  (cvar (getf carried :name))
                  (cases (getf carried :cases))
-                 (base (guest-assumptions insn))
+                 (assumes (guest-variant-assumptions insn))
                  (writes (mapcar (lambda (c)
-                                   (let ((*pure-fns* (guest-readers isa)))
-                                     (guest-writes insn base :canon (guest-predicate-canon isa insn (first c))
-                                                   :static-pc t)))
+                                   (let ((*pure-fns* (guest-readers isa))
+                                         (canon (guest-predicate-canon isa insn (first c))))
+                                     (mapcar (lambda (a)
+                                               (guest-writes insn a :canon canon :static-pc t))
+                                             assumes)))
                                  cases)))
-            (flet ((fix (gs) (subst cname cvar gs)))
-              (cond ((every (lambda (w) (alpha-equal w (first writes))) (cdr writes))
+            (flet ((fix (gs) (subst cname cvar gs))
+                   (same (a b) (every #'alpha-equal a b)))
+              (cond ((every (lambda (w) (same w (first writes))) (cdr writes))
                      (list (list nil nil)))
                     ((and (> (length cases) 2)
                           (getf carried :active-guard)
-                          (every (lambda (w) (alpha-equal w (second writes))) (cddr writes)))
+                          (every (lambda (w) (same w (second writes))) (cddr writes)))
                      (list (list (first (first cases)) (fix (second (first cases))))
                            (list (first (second cases)) (list (fix (getf carried :active-guard))))))
                     (t (mapcar (lambda (c) (list (first c) (fix (second c)))) cases))))))))
@@ -1115,6 +1127,44 @@
                     (reduce #'+ split :key (lambda (a) (third (find (car a) (insn-fields insn) :key #'first)))))))
       (and fields (<= bits +front-split-bits+) fields)))
 
+  (defun front-target-leaf (target)
+    "leaf expression reading TARGET's own value, or nil"
+    (case (car target)
+      (:gpr (list :reg (second target)))
+      (:rf target)
+      (:slot (list :slot (second target)))
+      (t nil)))
+
+  (defun front-small-split-field (insn assume split effects alias-fail depth)
+    "a tested 2-bit non-flag/non-mode/non-register field of INSN to split on when EFFECTS
+     failed on aliasing :rf targets (depth < 1) or has a non-NPC write unchanged under a
+     static test of that field (depth < 2), bounded by +FRONT-SPLIT-BITS+"
+    (let* ((given (append split assume))
+           (sbits (reduce #'+ split :key (lambda (a) (third (find (car a) (insn-fields insn) :key #'first)))))
+           (regs (guest-register-fields insn))
+           (free (when (<= (+ sbits 2) +front-split-bits+)
+                   (remove-if-not (lambda (f)
+                                    (let ((spec (find f (insn-fields insn) :key #'first)))
+                                      (and spec (= (third spec) 2)
+                                           (not (assoc f given))
+                                           (not (guest-flag-field-p insn f))
+                                           (not (guest-mode-field-p insn f))
+                                           (not (member f regs)))))
+                                  (tested-insn-fields (mapcar #'first (insn-fields insn)) (insn-canon insn))))))
+      (cond ((null free) nil)
+            ((eq effects :fail) (and alias-fail (< depth 1) (first free)))
+            ((< depth 2)
+             (find-if (lambda (f)
+                        (some (lambda (e)
+                                (let* ((leaf (and (not (and (consp (car e)) (eq (caar e) :slot)
+                                                            (eq (second (car e)) 'npc)))
+                                                  (front-target-leaf (car e))))
+                                       (g (and leaf (static-unchanged leaf (cdr e)))))
+                                  (and g (not (eq g t)) (mentions-p g (list f)))))
+                              effects))
+                      free))
+            (t nil))))
+
   (defun guest-front (isa host &key no-stores slots files extra-readers drop-flags fpr-compat seeds (combine 1))
     "front function (insn -> ((assume effects guards seed-guards) ...)) for
      SEARCH-VARIANTS, driven entirely from ISA's declarations; with SEEDS, an
@@ -1145,15 +1195,16 @@
           (dolist (cv (guest-predicate-carried-cases isa insn) (nreverse out))
             (destructuring-bind (cval cguards) cv
               (let ((changes nil) (base-effects :fail) (single-effects nil))
-                (labels ((variant (assume &optional split)
+                (labels ((variant (assume &optional split (depth 0))
                            ;; ASSUME's effects (:fail for none), a variant when no other had them. SPLIT ((field .
                            ;; value) ...): the fields the variant is planned at one value each, its guards
                            ;; (FRONT-SPLIT-FIELDS: a test of them chooses how many times it stores)
-                           (multiple-value-bind (effects static-guards seed-guards tests)
+                           (multiple-value-bind (effects static-guards seed-guards tests alias-fail)
                                (let ((keys (list :host host :slots sl :files fl :extra-readers extra-readers
                                                  :drop-flags drop-flags :fpr-compat fpr-compat :carried cval))
                                      (at (append split assume))
-                                     (*sx-count-tests* (list nil)))
+                                     (*sx-count-tests* (list nil))
+                                     (*sx-alias-fail* (list nil)))
                                  (multiple-value-bind (e st) (apply #'guest-effects isa insn at keys)
                                    (multiple-value-bind (e st sg)
                                        (cond ((and (eq e :fail) seeds)
@@ -1165,8 +1216,10 @@
                                                   (apply #'guest-seeded-effects isa insn at seeds keys)
                                                 (if (eq se :fail) (values e st nil) (values se sst sg))))
                                              (t (values e st nil)))
-                                     (values e st sg (car *sx-count-tests*)))))
-                             (let ((more (and (eq effects :fail) (front-split-fields insn tests assume split))))
+                                     (values e st sg (car *sx-count-tests*) (car *sx-alias-fail*)))))
+                             (let* ((more (and (eq effects :fail) (front-split-fields insn tests assume split)))
+                                    (small (and (null more)
+                                                (front-small-split-field insn assume split effects alias-fail depth))))
                                (cond
                                  ;; a store whose count a test of small fields chooses: a variant for each value of them
                                  (more
@@ -1176,40 +1229,56 @@
                                              (vals (mapcar (lambda (f) (prog1 (cons (car f) (ldb (byte (cdr f) pos) k))
                                                                          (incf pos (cdr f))))
                                                            more))
-                                             (e (variant assume (append split vals))))
+                                             (e (variant assume (append split vals) (1+ depth))))
+                                        (when (eq got :fail) (setq got e))))))
+                                 ;; a 2-bit selector field (e.g. VFP size) picking which register file slot is written
+                                 (small
+                                  (let ((got :fail))
+                                    (dotimes (v 4 got)
+                                      (let ((e (variant assume (append split (list (cons small v))) (1+ depth))))
                                         (when (eq got :fail) (setq got e))))))
                                  (t
-                                  ;; a split variant is new where no other of its split values had its effects: its
-                                  ;; guards hold those values
-                                  (let ((key (list* cval split effects)))
+                                  ;; a split variant is new where no other of its split values had its effects
+                                  ;; under guards that already cover this assumption
+                                  (let* ((key (list* cval split effects))
+                                         (full (let ((f (append split assume)))
+                                                 (if cval (append f (list (cons cname cval))) f)))
+                                         (dup (and (not (eq effects :fail))
+                                                   (some (lambda (e)
+                                                           (and (equal (car e) key)
+                                                                (let* ((gs (funcall (cdr e)))
+                                                                       (*assume* full))
+                                                                  (every (lambda (g) (not (eq (fold-test g) :false)))
+                                                                         gs))))
+                                                         seen))))
                                     (unless (or (eq effects :fail)
-                                                (member key seen :test #'equal)
+                                                dup
                                                 (and no-stores (assoc :store effects :test #'equal)))
-                                      (push key seen)
-                                      (push (list (let ((full (append split assume)))
-                                                    (if cval (append full (list (cons cname cval))) full))
-                                                  effects
-                                                  (let ((a assume) (sp split) (s static-guards) (cg cguards) (cv-val cval))
+                                      (let* ((gcell (list nil))
+                                             (gfn (let ((a assume) (sp split) (s static-guards) (cg cguards)
+                                                        (cv-val cval) (gc gcell))
                                                     (lambda ()
-                                                      (let ((*pure-fns* (guest-readers isa :extra extra-readers)))
-                                                        (flet ((writes (i a)
-                                                                 ;; read as GUEST-EFFECTS reads the body: a test of fields alone
-                                                                 ;; decided, its raising branch left out (A64's register-offset STR,
-                                                                 ;; undefined for option<1> = 0), a trap on data a trap condition.
-                                                                 ;; Raw, such a store is :UNKNOWN whatever the fields, so no change
-                                                                 ;; of one (Rt the zero register) would make a guard. The split
-                                                                 ;; fields stay their values: their guards are the variant's own
-                                                                 (let ((*field-widths* (guest-field-widths isa i))
-                                                                       (*static-test-p* #'static-p) (*static-guards* nil)
-                                                                       (*trap-place* (and (member isa *trap-guests*) *guest-trap-place*)))
-                                                                   (guest-writes i (append sp a) :canon (guest-predicate-canon isa i cv-val)
-                                                                                 :static-pc t))))
-                                                          (append cg
-                                                                  (mapcar (lambda (f) `(= ,(car f) ,(cdr f))) sp)
-                                                                  (guest-guards insn #'writes a)
-                                                                  s)))))
-                                                  seed-guards)
-                                            out)))
+                                                      (or (car gc)
+                                                          (setf (car gc)
+                                                                (let ((*pure-fns* (guest-readers isa :extra extra-readers)))
+                                                                  (flet ((writes (i a)
+                                                                           ;; read as GUEST-EFFECTS reads the body: a test of fields alone
+                                                                           ;; decided, its raising branch left out (A64's register-offset STR,
+                                                                           ;; undefined for option<1> = 0), a trap on data a trap condition.
+                                                                           ;; Raw, such a store is :UNKNOWN whatever the fields, so no change
+                                                                           ;; of one (Rt the zero register) would make a guard. The split
+                                                                           ;; fields stay their values: their guards are the variant's own
+                                                                           (let ((*field-widths* (guest-field-widths isa i))
+                                                                                 (*static-test-p* #'static-p) (*static-guards* nil)
+                                                                                 (*trap-place* (and (member isa *trap-guests*) *guest-trap-place*)))
+                                                                             (guest-writes i (append sp a) :canon (guest-predicate-canon isa i cv-val)
+                                                                                           :static-pc t))))
+                                                                    (append cg
+                                                                            (mapcar (lambda (f) `(= ,(car f) ,(cdr f))) sp)
+                                                                            (guest-guards insn #'writes a)
+                                                                            s)))))))))
+                                        (push (cons key gfn) seen)
+                                        (push (list full effects gfn seed-guards) out))))
                                   effects))))))
                   (let ((tried (copy-list singles)))
                     (dolist (assume singles)

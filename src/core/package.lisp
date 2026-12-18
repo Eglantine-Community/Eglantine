@@ -344,6 +344,7 @@
     #:guest-proof-guard-implied-p #:same-plans-p #:search-cache-text #:search-cache-plans
     #:asm-operand-names #:resolve-field-alias #:parse-split-register-form
     #:resolve-split-register #:walk-with-field-aliases #:guest-combined-assumptions
+    #:expr-undefined-p #:expr-never-equal-p #:rf-targets-alias-p #:tested-insn-fields
     #:sort-plans-by-insn #:sort-multi-plans-by-insn #:lane-write #:float-literals
     #:field-position #:merge-field-writes #:guest-scratch-registers
     #:join-views #:join-part #:join-part-p #:join-view-fold #:join-view-unfold #:join-view-write

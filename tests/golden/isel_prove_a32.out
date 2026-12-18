@@ -18,6 +18,8 @@ add-i-a1/2: proved
 add-i-a1/3: proved
 add-i-a1/4: proved
 add-i-a1/5: proved
+add-i-a1/6: proved
+add-i-a1/7: proved
 cmp-i-a1: proved
 cmp-i-a1/2: proved
 cmp-i-a1/3: proved
@@ -27,6 +29,8 @@ mov-r-a1/2: proved
 mov-r-a1/3: proved
 mov-r-a1/4: proved
 mov-r-a1/5: proved
+mov-r-a1/6: proved
+mov-r-a1/7: proved
 ldr-i-a1: proved
 ldr-i-a1/2: proved
 ldr-i-a1/3: proved
@@ -35,6 +39,16 @@ ldr-i-a1/5: proved
 ldr-i-a1/6: proved
 ldr-i-a1/7: proved
 ldr-i-a1/8: proved
+ldr-i-a1/9: proved
+ldr-i-a1/10: proved
+ldr-i-a1/11: proved
+ldr-i-a1/12: proved
+ldr-i-a1/13: proved
+ldr-i-a1/14: proved
+ldr-i-a1/15: proved
+ldr-i-a1/16: proved
+ldr-i-a1/17: proved
+ldr-i-a1/18: proved
 b-a1: proved
 bl-i-a1: proved
 bx-a1: proved
@@ -50,12 +64,29 @@ mov-i-t2/3: proved
 ldr-i-t3: proved
 ldr-i-t3/2: proved
 ldr-i-t3/3: proved
+ldr-i-t3/4: proved
+ldr-i-t3/5: proved
+ldr-i-t3/6: proved
+ldr-i-t3/7: proved
+ldr-i-t3/8: proved
 ldr-i-t4: proved
 ldr-i-t4/2: proved
 ldr-i-t4/3: proved
 ldr-i-t4/4: proved
 ldr-i-t4/5: proved
 ldr-i-t4/6: proved
+ldr-i-t4/7: proved
+ldr-i-t4/8: proved
+ldr-i-t4/9: proved
+ldr-i-t4/10: proved
+ldr-i-t4/11: proved
+ldr-i-t4/12: proved
+ldr-i-t4/13: proved
+ldr-i-t4/14: proved
+ldr-i-t4/15: proved
+ldr-i-t4/16: proved
+ldr-i-t4/17: proved
+ldr-i-t4/18: proved
 str-i-t3: proved
 ldrb-i-t3: proved
 ldrb-i-t3/2: proved
@@ -63,6 +94,12 @@ ldrb-i-t3/3: proved
 ldrb-i-t3/4: proved
 ldrb-i-t3/5: proved
 ldrb-i-t3/6: proved
+ldrb-i-t3/7: proved
+ldrb-i-t3/8: proved
+ldrb-i-t3/9: proved
+ldrb-i-t3/10: proved
+ldrb-i-t3/11: proved
+ldrb-i-t3/12: proved
 strb-i-t3: proved
 strb-i-t3/2: proved
 strb-i-t3/3: proved
@@ -75,6 +112,12 @@ ldrd-i-t1/3: proved
 ldrd-i-t1/4: proved
 ldrd-i-t1/5: proved
 ldrd-i-t1/6: proved
+ldrd-i-t1/7: proved
+ldrd-i-t1/8: proved
+ldrd-i-t1/9: proved
+ldrd-i-t1/10: proved
+ldrd-i-t1/11: proved
+ldrd-i-t1/12: proved
 strd-i-t1: proved
 strd-i-t1/2: proved
 strd-i-t1/3: proved
@@ -98,12 +141,16 @@ vldr-t1/3: proved
 vldr-t1/4: proved
 vldr-t1/5: proved
 vldr-t1/6: proved
+vldr-t1/7: proved
+vldr-t1/8: proved
 vstr-t1: proved
 vstr-t1/2: proved
 vstr-t1/3: proved
 vstr-t1/4: proved
 vstr-t1/5: proved
 vstr-t1/6: proved
+vstr-t1/7: proved
+vstr-t1/8: proved
 vmov-s-t1: proved
 vmov-s-t1/2: proved
 vmov-ss-t1: proved
@@ -144,6 +191,8 @@ add-r-t2/3: proved
 add-r-t2/4: proved
 add-r-t2/5: proved
 add-r-t2/6: proved
+add-r-t2/7: proved
+add-r-t2/8: proved
 cmp-r-t2: proved
 cmp-r-t2/2: proved
 cmp-r-t2/3: proved
@@ -168,6 +217,8 @@ mov-r-t1/3: proved
 mov-r-t1/4: proved
 mov-r-t1/5: proved
 mov-r-t1/6: proved
+mov-r-t1/7: proved
+mov-r-t1/8: proved
 mov-r-t2: proved
 mov-r-t2/2: proved
 lsl-i-t1: proved
@@ -202,6 +253,6 @@ cbnz-t1: proved
 it-t1: proved
 it-t1/2: proved
 it-t1/3: proved
-a32 -> x86-64: 189 coverings, 189 proved, 0 refuted, 0 unknown, 0 unsupported
-a32 -> x86-64: 126 proved only under the variant's register numbers
+a32 -> x86-64: 240 coverings, 240 proved, 0 refuted, 0 unknown, 0 unsupported
+a32 -> x86-64: 175 proved only under the variant's register numbers
 [exit 0]
