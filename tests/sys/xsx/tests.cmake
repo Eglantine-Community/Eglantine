@@ -213,3 +213,14 @@ if(XSPE_MACHINE STREQUAL "xsx")
         set_tests_properties(xsx_tiramisu_map PROPERTIES TIMEOUT 180)
     endif()
 endif()
+# The FidelityFX upscaler (src/os/xbox/hle/xffx.lisp, src/lib/fxup.lisp): ffx.exe makes a context, dispatches a flat
+# 2x2 image to 4x4 (every output pixel flat, the frame hash the flat image's), asks a render size, and destroys the
+# context (a second destroy is E_PARAMETER)
+if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
+    add_test(NAME xsx_ffx
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_ffx -DNAME=ffx.exe
+            "-DWANT=imports: 0 from modules, 4 HLE, 0 unknown"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_ffx PROPERTIES TIMEOUT 120)
+endif()

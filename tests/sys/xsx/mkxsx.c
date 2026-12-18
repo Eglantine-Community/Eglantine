@@ -65,6 +65,8 @@
  *   xbl.exe:   XSAPI's Xbl calls: the scid, the context, the profile, the gamertag, the presence, the achievements (an
  *              empty id, the unlocked list, the whole list, skip, an unknown one), a statistic's value, a multiplayer
  *              session's join, close and leave.
+ *   ffx.exe:   the FidelityFX upscaler's context; a flat 2x2 image dispatched to 4x4 (every pixel flat, the frame hash
+ *              of the flat image); the render size of quality mode 1 at 1920x1080 (1280x720); destroy, and destroy again.
  *
  *   xthread.exe: two CreateThread threads (their records, ids, TLS pointers and exit codes 77 and 5),
  *              the main thread's Sleep rounds until both have run; CloseHandle once, then again.
@@ -2216,12 +2218,59 @@ static int dstor(const char *dir)
     return save(dir, "dstor.exe");
 }
 
+/* ffx.exe: the FidelityFX upscaler's generic dispatch (src/lib/fxup.lisp) and its context. A context is made
+ * with a 4x4 maximum, a flat 2x2 image (100, 100, 100, 255 in each pixel) is upscaled to 4x4 with no jitter and no
+ * sharpening, and every output pixel is the same flat pixel, so the frame hash is the FNV-1a of that flat image
+ * (computed from the bytes, not from the port). The render size of quality mode 1 at 1920x1080 is 1280x720. The
+ * context is destroyed, and a second destroy is E_PARAMETER. */
+static int ffx(const char *dir)
+{
+    struct imp imps[] = {
+        { "amd_fidelityfx_upscaler_xbox.dll", "ffxUpscalerCreateContext", 0, 0 },
+        { "amd_fidelityfx_upscaler_xbox.dll", "ffxUpscalerDestroyContext", 0, 0 },
+        { "amd_fidelityfx_upscaler_xbox.dll", "ffxUpscalerDispatch", 0, 0 },
+        { "amd_fidelityfx_upscaler_xbox.dll", "ffxFsr2GetRenderResolutionFromQualityMode", 0, 0 },
+    };
+    enum { F_CREATE, F_DESTROY, F_DISPATCH, F_RENDER };
+    const uint32_t CDESC = 0x3100, CTX = 0x3140, SRC = 0x3150, OUT = 0x3190, DDESC = 0x3200, HASH = 0x3250,
+                   OW = 0x3260, OH = 0x3264;
+    const uint64_t FLAT_HASH = 0xC6893F658711B9A5ull;
+    headers();
+    imports(imps, 4);
+    relocs();
+    /* the create desc: type 10000h, flags, the maxima at 20 (render 4x4) and 28 (upscale 8x8) */
+    w64(CDESC, 0x00010000ull);
+    w32(CDESC + 20, 4); w32(CDESC + 24, 4); w32(CDESC + 28, 8); w32(CDESC + 32, 8);
+    for (int i = 0; i < 4; i++) w32(SRC + 4 * i, 0xFF646464u);   /* bytes 64 64 64 FF: (100, 100, 100, 255) */
+    /* the dispatch desc: type 10001h, the render 2x2 and the upscale 4x4; the colour, output and hash pointers are
+     * written by the program (lea), so no base relocation is needed */
+    w64(DDESC, 0x00010001ull);
+    w32(DDESC + 32, 2); w32(DDESC + 36, 2); w32(DDESC + 40, 4); w32(DDESC + 44, 4);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    lea(RCX, CTX); lea(RDX, CDESC); call_slot(imps[F_CREATE].slot); want32(0, 11);
+    lea(RAX, SRC); st(DDESC + 16, RAX);
+    lea(RAX, OUT); st(DDESC + 24, RAX);
+    lea(RAX, HASH); st(DDESC + 64, RAX);
+    lea(RCX, CTX); lea(RDX, DDESC); call_slot(imps[F_DISPATCH].slot); want32(0, 12);
+    for (uint32_t k = 0; k < 16; k++) { lea(RAX, OUT); ldx32(4 * k); want32(0xFF646464u, 13); }
+    ld(RAX, HASH); movi(RCX, FLAT_HASH); cmpr(RCX); unless(JZ, 14);
+    movi(RCX, 1920); movi(RDX, 1080); movi(R8, 1); lea(R9, OW);
+    lea(RAX, OH); put("\x48\x89\x44\x24\x20", 5);                     /* the fifth argument: &OH at [rsp + 20h] */
+    call_slot(imps[F_RENDER].slot); want32(0, 15);
+    lea(RAX, OW); ldx32(0); want32(1280, 16);
+    lea(RAX, OH); ldx32(0); want32(720, 17);
+    lea(RCX, CTX); call_slot(imps[F_DESTROY].slot); want32(0, 18);
+    lea(RCX, CTX); call_slot(imps[F_DESTROY].slot); want32(6, 19);
+    finish();
+    return save(dir, "ffx.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xthread(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xsync(argv[1]) | xfile(argv[1]) | dstor(argv[1]);
-    return xfile(argv[1]) | dstor(argv[1]) | xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]);
 }
