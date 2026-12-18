@@ -417,15 +417,15 @@
         (declare (type (unsigned-byte 64) pk) (type u32 m))
         (plnk-dom (+ +plnk-dom-gpu+ k) m
                   (plnk-fs-to-mc (plnkg gpu-launch-fs k))
-                  (max 1 (plnk-fs-to-mc (if (/= (plnkg gpu-kset k) 0)
+                  (max 1 (plnk-fs-to-mc (if (= (plnkg gpu-kset k) 1)
                                             (plnkg gpu-kper k)
                                             (pp-rt-sat-mul ops (plnkg gpu-op-fs k)))))
                   ;; an iteration's chain in one lane: the kernel's measure, else the probe's lane (both factors
                   ;; below 2^32)
-                  (plnk-fs-to-mc (if (/= (plnkg gpu-kset k) 0)
+                  (plnk-fs-to-mc (if (= (plnkg gpu-kset k) 1)
                                      (plnkg gpu-klat k)
                                      (* op (min (plnkg gpu-lane-fs k) #xFFFFFFFF))))
-                  (if (or (not int64-p) (/= (plnkg gpu-int64 k) 0)) 1 0))
+                  (if (and (/= (plnkg gpu-kset k) 2) (or (not int64-p) (/= (plnkg gpu-int64 k) 0))) 1 0))
         ;; the copies between the host's memory and the slot's, each way at the measured rate
         (setf (aref (pprt-xfer-launch tbl) m) 0 (aref (pprt-xfer-per-kib tbl) m) pk (aref (pprt-xfer-bmask tbl) m) 0
               (aref (pprt-xfer-launch tbl) (* m 8)) 0 (aref (pprt-xfer-per-kib tbl) (* m 8)) pk
@@ -466,14 +466,14 @@
          (item-move (if (and (> item-b 0) (> mbps 0)) (floor (* (min item-b #xFFFFFFFF) 1000000000) mbps) 0)))
     (declare (type (unsigned-byte 64) mbps ctx-move item-move))
     (setf (plnkg gpu-eff-launch) (pp-rt-sat-add (plnkg gpu-launch-fs k) ctx-move)
-          (plnkg gpu-per) (max 1 (pp-rt-sat-add (if (/= (plnkg gpu-kset k) 0)
+          (plnkg gpu-per) (max 1 (pp-rt-sat-add (if (= (plnkg gpu-kset k) 1)
                                                     (plnkg gpu-kper k)
                                                     (pp-rt-sat-mul ops (plnkg gpu-op-fs k)))
                                                 item-move))
-          (plnkg gpu-lat) (if (/= (plnkg gpu-kset k) 0)
+          (plnkg gpu-lat) (if (= (plnkg gpu-kset k) 1)
                               (plnkg gpu-klat k)
                               (* (min ops #xFFFFFFFF) (min (plnkg gpu-lane-fs k) #xFFFFFFFF)))
-          (plnkg gpu-measured) (plnkg gpu-kset k)
+          (plnkg gpu-measured) (if (= (plnkg gpu-kset k) 1) 1 0)
           (plnkg gpu-xfer-fs) item-move
           (plnkg cpu-per) cpu-best-per)
     nil))
@@ -661,7 +661,9 @@
     (declare (type u32 r))
     (dotimes (k (plnkg gpu-n))
       (when (= (plnkg gpu-index k) index)
-        (setf (plnkg gpu-kset k) 1 (plnkg gpu-klat k) lat-fs (plnkg gpu-kper k) (max 1 per-fs) r 1)))
+        (if (and (= lat-fs 0) (= per-fs 0))
+            (setf (plnkg gpu-kset k) 2 (plnkg gpu-klat k) 0 (plnkg gpu-kper k) 0 r 1)
+            (setf (plnkg gpu-kset k) 1 (plnkg gpu-klat k) lat-fs (plnkg gpu-kper k) (max 1 per-fs) r 1))))
     r))
 
 (plan-entry plng-gpu-measured "gpu_measured" ()

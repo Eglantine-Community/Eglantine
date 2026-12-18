@@ -302,6 +302,12 @@ uint64_t ctil_gpu_kernel_key(const uint32_t *words, uint32_t nwords)
 		return 0;
 	for (k = 0; k < 5u; k++)
 		h = (h ^ (uint64_t)words[k]) * UINT64_C(1099511628211);
+	if (words[0] != UINT32_C(0x07230203)) {
+		/* Non-SPIR-V target blob (e.g. raw RDNA2 "RDN2"): hash all remaining words directly. */
+		for (; i < nwords; i++)
+			h = (h ^ (uint64_t)words[i]) * UINT64_C(1099511628211);
+		return h ? h : 1u;
+	}
 	while (i < nwords) {
 		uint32_t wc = words[i] >> 16, op = words[i] & 0xFFFFu;
 		if (wc == 0 || i + wc > nwords)
@@ -475,6 +481,993 @@ static uint64_t kdesc_xfer_bytes_for_slot(uint32_t slot, const struct ctil_gpu_k
 	gpu_unlock();
 	return xb;
 }
+
+static uint64_t g_last_vk_exec_ns; /* steady-state GPU submit..wait duration (Vulkan or raw AMDGPU) */
+
+/* ---- Raw Linux AMDGPU DRM compute backend (GFX10.3 RDNA2 wave32, zero Mesa/libdrm/Vulkan/ROCm) ---- */
+#if defined(__linux__) && !defined(CTIL_NO_GPU) && !defined(__XCC__)
+#if defined(__has_include)
+#if __has_include(<drm/drm.h>) && __has_include(<drm/amdgpu_drm.h>)
+#define CTIL_HAVE_AMDGPU_DRM 1
+#endif
+#endif
+#endif
+
+#ifdef CTIL_HAVE_AMDGPU_DRM
+#include <drm/amdgpu_drm.h>
+#include <drm/drm.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define AMD_KERN_CACHE_CAP 64u
+#define AMD_KERN_BO_BYTES (UINT64_C(2) << 20)
+#define AMD_IB_BO_BYTES UINT64_C(65536)
+#define AMD_KARG_BO_BYTES UINT64_C(4096)
+#define AMD_BLOB_MAGIC UINT32_C(0x52444E32) /* "RDN2" */
+
+/* RDNA2 wave32 copy kernel (16 dwords, 4 VGPRs, 14 SGPRs; encoded via src/isa/rdna/encode.lisp):
+ * kernarg s[0:1]: +0 src_va (u64), +8 dst_va (u64), +16 n_words (u32); local_x = 32. */
+static const uint32_t amd_rdna2_copy[] = {
+	0xF40C0100u, 0xFA000000u, 0x8F0C8502u, 0x4A02000Cu, 0xBF8C0000u, 0x7D880208u, 0xBE8D3C6Au, 0xBF880007u,
+	0x34040282u, 0xDC308000u, 0x03040002u, 0xBF8C0000u, 0xDC708000u, 0x00060302u, 0xBF8C0000u, 0xBF810000u,
+};
+
+/* RDNA2 wave32 ALU probe kernel (30 dwords, 5 VGPRs, 16 SGPRs; matches probe_alu_ref_item bit-for-bit):
+ * kernarg s[0:1]: +0 dst_va (u64), +8 iters (u32), +12 n_items (u32); local_x = 32. */
+static const uint32_t amd_rdna2_probe[] = {
+	0xF4080100u, 0xFA000000u, 0x8F0A8502u, 0x4A02000Au, 0xBE8B03FFu, 0x9E3779B9u, 0xBE8C03FFu, 0x0019660Du,
+	0xBE8D03FFu, 0x3C6EF35Fu, 0x3A04020Bu, 0xBF8C0000u, 0xBE8E0380u, 0xBF0A060Eu, 0xBF840007u, 0xD5690002u,
+	0x02001902u, 0x4A04040Du, 0x2C060490u, 0x3A040503u, 0x800E810Eu, 0xBF82FFF7u, 0x7D880207u, 0xBE8F3C6Au,
+	0xBF880004u, 0x34080282u, 0xDC708000u, 0x00040204u, 0xBF8C0000u, 0xBF810000u,
+};
+
+struct amd_bo {
+	uint32_t handle;
+	uint64_t va;
+	uint64_t size;
+	void *map;
+};
+
+struct amd_kern_ent {
+	uint64_t hash;
+	uint32_t dwords;
+	uint32_t *words;
+	uint64_t va;
+};
+
+struct amd_slot_dev {
+	int ready;
+	int fd;
+	uint32_t ctx_id;
+	uint32_t ib_size_align;
+	uint32_t gpu_counter_freq; /* kHz */
+	uint64_t va_align;
+	uint64_t va_next;
+	int vram_visible;
+	int ssbo_in_vram;
+	struct amd_bo ib;
+	struct amd_bo kern;
+	struct amd_bo karg;
+	struct amd_bo ssbo;
+	struct amd_bo rb_gtt;
+	uint64_t kern_top;
+	uint64_t copy_va;
+	struct amd_kern_ent kcache[AMD_KERN_CACHE_CAP];
+	uint32_t nkcache;
+};
+
+static int g_amd_slot_node[CTIL_GPU_SLOTS_MAX]; /* renderD number (128..135), or 0 if not an amdgpu slot */
+static struct amd_slot_dev g_amd_devs[CTIL_GPU_SLOTS_MAX];
+
+static int amd_ioctl_retry(int fd, unsigned long req, void *arg)
+{
+	int rc;
+	do {
+		rc = ioctl(fd, req, arg);
+	} while (rc < 0 && (errno == EINTR || errno == EAGAIN));
+	return rc;
+}
+
+static uint64_t amd_align_up(uint64_t v, uint64_t a)
+{
+	if (a <= 1u)
+		return v;
+	return ((v + a - 1u) / a) * a;
+}
+
+static uint64_t amd_fnv1a_64(const uint32_t *w, uint32_t n)
+{
+	uint64_t h = UINT64_C(14695981039346656037);
+	uint32_t i;
+	for (i = 0; i < n; i++)
+		h = (h ^ (uint64_t)w[i]) * UINT64_C(1099511628211);
+	return h;
+}
+
+static int amd_bo_alloc(struct amd_slot_dev *ad, uint64_t size, uint64_t domains, uint64_t flags,
+                        uint32_t vm_flags, int map_it, struct amd_bo *out)
+{
+	union drm_amdgpu_gem_create gc;
+	union drm_amdgpu_gem_mmap gm;
+	struct drm_amdgpu_gem_va gva;
+	struct drm_gem_close gcl;
+	uint64_t asize = amd_align_up(size ? size : 4096u, 4096u);
+	void *p = NULL;
+	uint64_t va;
+
+	memset(out, 0, sizeof *out);
+	memset(&gc, 0, sizeof gc);
+	gc.in.bo_size = asize;
+	gc.in.alignment = 4096u;
+	gc.in.domains = domains;
+	gc.in.domain_flags = flags;
+	if (amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_GEM_CREATE, &gc) < 0) {
+		if (flags & AMDGPU_GEM_CREATE_COHERENT) {
+			memset(&gc, 0, sizeof gc);
+			gc.in.bo_size = asize;
+			gc.in.alignment = 4096u;
+			gc.in.domains = domains;
+			gc.in.domain_flags = flags & ~(uint64_t)AMDGPU_GEM_CREATE_COHERENT;
+			if (amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_GEM_CREATE, &gc) < 0)
+				return 0;
+		} else {
+			return 0;
+		}
+	}
+	if (map_it) {
+		memset(&gm, 0, sizeof gm);
+		gm.in.handle = gc.out.handle;
+		if (amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_GEM_MMAP, &gm) < 0) {
+			memset(&gcl, 0, sizeof gcl);
+			gcl.handle = gc.out.handle;
+			(void)amd_ioctl_retry(ad->fd, DRM_IOCTL_GEM_CLOSE, &gcl);
+			return 0;
+		}
+		p = mmap(NULL, (size_t)asize, PROT_READ | PROT_WRITE, MAP_SHARED, ad->fd, (off_t)gm.out.addr_ptr);
+		if (p == MAP_FAILED) {
+			memset(&gcl, 0, sizeof gcl);
+			gcl.handle = gc.out.handle;
+			(void)amd_ioctl_retry(ad->fd, DRM_IOCTL_GEM_CLOSE, &gcl);
+			return 0;
+		}
+	}
+	va = amd_align_up(ad->va_next, ad->va_align);
+	ad->va_next = amd_align_up(va + asize, ad->va_align);
+	memset(&gva, 0, sizeof gva);
+	gva.handle = gc.out.handle;
+	gva.operation = AMDGPU_VA_OP_MAP;
+	gva.flags = vm_flags;
+	gva.va_address = va;
+	gva.offset_in_bo = 0;
+	gva.map_size = asize;
+	if (amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_GEM_VA, &gva) < 0) {
+		if (p)
+			munmap(p, (size_t)asize);
+		memset(&gcl, 0, sizeof gcl);
+		gcl.handle = gc.out.handle;
+		(void)amd_ioctl_retry(ad->fd, DRM_IOCTL_GEM_CLOSE, &gcl);
+		return 0;
+	}
+	out->handle = gc.out.handle;
+	out->va = va;
+	out->size = asize;
+	out->map = p;
+	return 1;
+}
+
+static void amd_bo_free(struct amd_slot_dev *ad, struct amd_bo *bo)
+{
+	struct drm_amdgpu_gem_va gva;
+	struct drm_gem_close gcl;
+	if (!bo || bo->handle == 0)
+		return;
+	if (bo->map && bo->size > 0)
+		munmap(bo->map, (size_t)bo->size);
+	if (ad && ad->fd >= 0 && bo->va > 0) {
+		memset(&gva, 0, sizeof gva);
+		gva.handle = bo->handle;
+		gva.operation = AMDGPU_VA_OP_UNMAP;
+		gva.va_address = bo->va;
+		gva.map_size = bo->size;
+		(void)amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_GEM_VA, &gva);
+	}
+	if (ad && ad->fd >= 0) {
+		memset(&gcl, 0, sizeof gcl);
+		gcl.handle = bo->handle;
+		(void)amd_ioctl_retry(ad->fd, DRM_IOCTL_GEM_CLOSE, &gcl);
+	}
+	memset(bo, 0, sizeof *bo);
+}
+
+static void amd_slot_dev_destroy(struct amd_slot_dev *ad)
+{
+	uint32_t i;
+	if (!ad || !ad->ready)
+		return;
+	for (i = 0; i < ad->nkcache; i++)
+		free(ad->kcache[i].words);
+	amd_bo_free(ad, &ad->rb_gtt);
+	amd_bo_free(ad, &ad->ssbo);
+	amd_bo_free(ad, &ad->karg);
+	amd_bo_free(ad, &ad->kern);
+	amd_bo_free(ad, &ad->ib);
+	if (ad->ctx_id != 0 && ad->fd >= 0) {
+		union drm_amdgpu_ctx ctx;
+		memset(&ctx, 0, sizeof ctx);
+		ctx.in.op = AMDGPU_CTX_OP_FREE_CTX;
+		ctx.in.ctx_id = ad->ctx_id;
+		(void)amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_CTX, &ctx);
+	}
+	if (ad->fd >= 0)
+		close(ad->fd);
+	memset(ad, 0, sizeof *ad);
+	ad->fd = -1;
+}
+
+static void amd_global_shutdown_locked(void)
+{
+	uint32_t i;
+	for (i = 0; i < CTIL_GPU_SLOTS_MAX; i++) {
+		amd_slot_dev_destroy(&g_amd_devs[i]);
+		g_amd_slot_node[i] = 0;
+	}
+}
+
+static int g_amd_atexit_reg = 0;
+
+static void amd_atexit(void)
+{
+	gpu_lock();
+	amd_global_shutdown_locked();
+	gpu_unlock();
+}
+
+/* GFX10.3 compute PM4 packet emitters (mirrors src/isa/rdna/pm4.lisp). */
+static uint32_t amd_pm4_hdr(uint32_t opcode, uint32_t body_dw)
+{
+	return UINT32_C(0xC0000002) | ((body_dw - 1u) << 16) | (opcode << 8);
+}
+
+static void amd_ib_set_sh(uint32_t *ib, uint32_t *pos, uint32_t reg, uint32_t n, const uint32_t *v)
+{
+	uint32_t i;
+	ib[(*pos)++] = amd_pm4_hdr(0x76u, n + 1u);
+	ib[(*pos)++] = reg;
+	for (i = 0; i < n; i++)
+		ib[(*pos)++] = v[i];
+}
+
+static void amd_ib_acquire_mem(uint32_t *ib, uint32_t *pos, uint32_t gcr_cntl)
+{
+	ib[(*pos)++] = amd_pm4_hdr(0x58u, 7u);
+	ib[(*pos)++] = 0u;
+	ib[(*pos)++] = UINT32_C(0xFFFFFFFF);
+	ib[(*pos)++] = UINT32_C(0x000000FF);
+	ib[(*pos)++] = 0u;
+	ib[(*pos)++] = 0u;
+	ib[(*pos)++] = 0x0Au;
+	ib[(*pos)++] = gcr_cntl;
+}
+
+static void amd_ib_release_ts(uint32_t *ib, uint32_t *pos, uint64_t dst_va)
+{
+	ib[(*pos)++] = amd_pm4_hdr(0x49u, 7u);
+	ib[(*pos)++] = 0x00000528u; /* BOTTOM_OF_PIPE_TS (40) | EOP (5 << 8) */
+	ib[(*pos)++] = 0x60000000u; /* DATA_SEL=3 (GPU clock counter), DST_SEL=mem */
+	ib[(*pos)++] = (uint32_t)(dst_va & UINT64_C(0xFFFFFFFF));
+	ib[(*pos)++] = (uint32_t)(dst_va >> 32);
+	ib[(*pos)++] = 0u;
+	ib[(*pos)++] = 0u;
+	ib[(*pos)++] = 0u;
+}
+
+static void amd_ib_dispatch_w32(uint32_t *ib, uint32_t *pos, uint64_t shader_va, uint64_t kernarg_va,
+                                uint32_t vgprs, uint32_t groups_x, uint32_t local_x)
+{
+	uint32_t gran = vgprs > 0 ? (vgprs - 1u) / 8u : 0u;
+	uint32_t rsrc1 = UINT32_C(0xE0A00000) | (UINT32_C(0xC0) << 12) | (gran & 0x3Fu);
+	uint32_t rsrc2 = UINT32_C(0x00000084); /* USER_SGPR_COUNT=2 | ENABLE_SGPR_WORKGROUP_ID_X */
+	uint32_t v2[2], v3[3], v1 = 0u;
+
+	v2[0] = (uint32_t)((shader_va >> 8) & UINT64_C(0xFFFFFFFF));
+	v2[1] = (uint32_t)((shader_va >> 40) & UINT64_C(0xFFFFFF));
+	amd_ib_set_sh(ib, pos, 0x20Cu, 2u, v2);
+	v2[0] = rsrc1;
+	v2[1] = rsrc2;
+	amd_ib_set_sh(ib, pos, 0x212u, 2u, v2);
+	amd_ib_set_sh(ib, pos, 0x228u, 1u, &v1);
+	amd_ib_set_sh(ib, pos, 0x215u, 1u, &v1);
+	amd_ib_set_sh(ib, pos, 0x218u, 1u, &v1);
+	v3[0] = 0u;
+	v3[1] = 0u;
+	v3[2] = 0u;
+	amd_ib_set_sh(ib, pos, 0x204u, 3u, v3);
+	v3[0] = local_x;
+	v3[1] = 1u;
+	v3[2] = 1u;
+	amd_ib_set_sh(ib, pos, 0x207u, 3u, v3);
+	v2[0] = (uint32_t)(kernarg_va & UINT64_C(0xFFFFFFFF));
+	v2[1] = (uint32_t)(kernarg_va >> 32);
+	amd_ib_set_sh(ib, pos, 0x240u, 2u, v2);
+	ib[(*pos)++] = amd_pm4_hdr(0x15u, 4u); /* PKT3_DISPATCH_DIRECT */
+	ib[(*pos)++] = groups_x;
+	ib[(*pos)++] = 1u;
+	ib[(*pos)++] = 1u;
+	ib[(*pos)++] = UINT32_C(0x00008005); /* COMPUTE_SHADER_EN | FORCE_START_AT_000 | CS_W32_EN */
+	ib[(*pos)++] = amd_pm4_hdr(0x46u, 1u); /* PKT3_EVENT_WRITE: CS_PARTIAL_FLUSH */
+	ib[(*pos)++] = UINT32_C(0x00000407);
+}
+
+static int amd_ib_submit_wait(struct amd_slot_dev *ad, uint32_t pos)
+{
+	uint32_t *ib = (uint32_t *)ad->ib.map;
+	uint32_t align_dw = ad->ib_size_align >= 4u ? (ad->ib_size_align / 4u) : 8u;
+	struct drm_amdgpu_cs_chunk_ib ib_chunk;
+	struct drm_amdgpu_cs_chunk chunk;
+	uint64_t chunk_ptrs[1];
+	union drm_amdgpu_cs cs;
+	union drm_amdgpu_wait_cs wcs;
+
+	if (align_dw < 8u)
+		align_dw = 8u;
+	while ((pos % align_dw) != 0u)
+		ib[pos++] = UINT32_C(0xFFFF1000); /* PKT3_NOP 1-dw filler */
+
+	memset(&ib_chunk, 0, sizeof ib_chunk);
+	ib_chunk.flags = AMDGPU_IB_FLAG_EMIT_MEM_SYNC;
+	ib_chunk.va_start = ad->ib.va;
+	ib_chunk.ib_bytes = pos * 4u;
+	ib_chunk.ip_type = AMDGPU_HW_IP_COMPUTE;
+	ib_chunk.ip_instance = 0;
+	ib_chunk.ring = 0;
+
+	memset(&chunk, 0, sizeof chunk);
+	chunk.chunk_id = AMDGPU_CHUNK_ID_IB;
+	chunk.length_dw = (uint32_t)(sizeof ib_chunk / 4u);
+	chunk.chunk_data = (uint64_t)(uintptr_t)&ib_chunk;
+	chunk_ptrs[0] = (uint64_t)(uintptr_t)&chunk;
+
+	memset(&cs, 0, sizeof cs);
+	cs.in.ctx_id = ad->ctx_id;
+	cs.in.bo_list_handle = 0; /* all BOs are AMDGPU_GEM_CREATE_VM_ALWAYS_VALID */
+	cs.in.num_chunks = 1u;
+	cs.in.chunks = (uint64_t)(uintptr_t)chunk_ptrs;
+	if (amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_CS, &cs) < 0)
+		return 0;
+
+	memset(&wcs, 0, sizeof wcs);
+	wcs.in.handle = cs.out.handle;
+	/* amdgpu_gem_timeout() takes an absolute CLOCK_MONOTONIC timestamp in nanoseconds. */
+	wcs.in.timeout = probe_now_ns() + UINT64_C(5000000000);
+	wcs.in.ip_type = AMDGPU_HW_IP_COMPUTE;
+	wcs.in.ip_instance = 0;
+	wcs.in.ring = 0;
+	wcs.in.ctx_id = ad->ctx_id;
+	if (amd_ioctl_retry(ad->fd, DRM_IOCTL_AMDGPU_WAIT_CS, &wcs) < 0)
+		return 0;
+	return wcs.out.status == 0u ? 1 : 0;
+}
+
+static int amd_open_render_node(int node, struct drm_amdgpu_info_device *di_out,
+                                struct drm_amdgpu_info_hw_ip *hip_out, struct drm_amdgpu_memory_info *mi_out)
+{
+	char path[64], drv[32];
+	struct drm_version ver;
+	struct drm_amdgpu_info info;
+	int fd;
+
+	snprintf(path, sizeof path, "/dev/dri/renderD%d", node);
+	fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+
+	memset(&ver, 0, sizeof ver);
+	memset(drv, 0, sizeof drv);
+	ver.name_len = sizeof(drv) - 1u;
+	ver.name = drv;
+	if (amd_ioctl_retry(fd, DRM_IOCTL_VERSION, &ver) < 0 || strcmp(drv, "amdgpu") != 0) {
+		close(fd);
+		return -1;
+	}
+
+	memset(di_out, 0, sizeof *di_out);
+	memset(&info, 0, sizeof info);
+	info.return_pointer = (uint64_t)(uintptr_t)di_out;
+	info.return_size = (uint32_t)sizeof *di_out;
+	info.query = AMDGPU_INFO_DEV_INFO;
+	if (amd_ioctl_retry(fd, DRM_IOCTL_AMDGPU_INFO, &info) < 0) {
+		close(fd);
+		return -1;
+	}
+
+	memset(hip_out, 0, sizeof *hip_out);
+	memset(&info, 0, sizeof info);
+	info.return_pointer = (uint64_t)(uintptr_t)hip_out;
+	info.return_size = (uint32_t)sizeof *hip_out;
+	info.query = AMDGPU_INFO_HW_IP_INFO;
+	info.query_hw_ip.type = AMDGPU_HW_IP_COMPUTE;
+	info.query_hw_ip.ip_instance = 0;
+	if (amd_ioctl_retry(fd, DRM_IOCTL_AMDGPU_INFO, &info) < 0 || hip_out->available_rings == 0u) {
+		close(fd);
+		return -1;
+	}
+	/* Only advertise GFX10.3 (RDNA2) devices matching grvrdna's wave32 ISA emitter:
+	 * Navi2x (family 143, external_rev >= 0x28) and GFX10.3 APUs (families 144, 146, 149, 151). */
+	if (hip_out->hw_ip_version_major != 10u ||
+	    !(di_out->family == 144u || di_out->family == 146u || di_out->family == 149u ||
+	      di_out->family == 151u || (di_out->family == 143u && di_out->external_rev >= 0x28u))) {
+		close(fd);
+		return -1;
+	}
+
+	memset(mi_out, 0, sizeof *mi_out);
+	memset(&info, 0, sizeof info);
+	info.return_pointer = (uint64_t)(uintptr_t)mi_out;
+	info.return_size = (uint32_t)sizeof *mi_out;
+	info.query = AMDGPU_INFO_MEMORY;
+	(void)amd_ioctl_retry(fd, DRM_IOCTL_AMDGPU_INFO, &info);
+	return fd;
+}
+
+static struct amd_slot_dev *amd_get_slot_dev_locked(uint32_t slot_index)
+{
+	struct amd_slot_dev *ad;
+	struct drm_amdgpu_info_device di;
+	struct drm_amdgpu_info_hw_ip hip;
+	struct drm_amdgpu_memory_info mi;
+	union drm_amdgpu_ctx ctx;
+	int node, fd;
+	uint64_t gtt_flags = AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED | AMDGPU_GEM_CREATE_COHERENT |
+	                     AMDGPU_GEM_CREATE_VM_ALWAYS_VALID;
+	uint32_t vm_rw = AMDGPU_VM_PAGE_READABLE | AMDGPU_VM_PAGE_WRITEABLE;
+	uint32_t vm_rwx = vm_rw | AMDGPU_VM_PAGE_EXECUTABLE;
+
+	if (slot_index >= CTIL_GPU_SLOTS_MAX)
+		return NULL;
+	ad = &g_amd_devs[slot_index];
+	if (ad->ready)
+		return ad;
+	node = g_amd_slot_node[slot_index];
+	if (node <= 0)
+		return NULL;
+
+	fd = amd_open_render_node(node, &di, &hip, &mi);
+	if (fd < 0)
+		return NULL;
+
+	memset(ad, 0, sizeof *ad);
+	ad->fd = fd;
+	ad->ib_size_align = hip.ib_size_alignment ? hip.ib_size_alignment : 32u;
+	ad->gpu_counter_freq = di.gpu_counter_freq ? di.gpu_counter_freq : 100000u;
+	ad->va_align = di.virtual_address_alignment > 65536u ? di.virtual_address_alignment : 65536u;
+	ad->va_next = amd_align_up(di.virtual_address_offset > UINT64_C(0x100000000) ? di.virtual_address_offset
+	                                                                              : UINT64_C(0x100000000),
+	                           ad->va_align);
+	{
+		uint64_t vram = mi.vram.total_heap_size;
+		uint64_t vis = mi.cpu_accessible_vram.total_heap_size;
+		int dgpu = (di.ids_flags & AMDGPU_IDS_FLAGS_FUSION) == 0;
+		ad->vram_visible = (dgpu && vram > 0 && vis * 10u > vram * 9u) ? 1 : 0;
+	}
+
+	memset(&ctx, 0, sizeof ctx);
+	ctx.in.op = AMDGPU_CTX_OP_ALLOC_CTX;
+	ctx.in.priority = AMDGPU_CTX_PRIORITY_LOW;
+	if (amd_ioctl_retry(fd, DRM_IOCTL_AMDGPU_CTX, &ctx) < 0) {
+		memset(&ctx, 0, sizeof ctx);
+		ctx.in.op = AMDGPU_CTX_OP_ALLOC_CTX;
+		ctx.in.priority = AMDGPU_CTX_PRIORITY_NORMAL;
+		if (amd_ioctl_retry(fd, DRM_IOCTL_AMDGPU_CTX, &ctx) < 0) {
+			close(fd);
+			ad->fd = -1;
+			return NULL;
+		}
+	}
+	ad->ctx_id = ctx.out.alloc.ctx_id;
+
+	if (!amd_bo_alloc(ad, AMD_IB_BO_BYTES, AMDGPU_GEM_DOMAIN_GTT, gtt_flags, vm_rwx, 1, &ad->ib) ||
+	    !amd_bo_alloc(ad, AMD_KERN_BO_BYTES, AMDGPU_GEM_DOMAIN_GTT, gtt_flags, vm_rwx, 1, &ad->kern) ||
+	    !amd_bo_alloc(ad, AMD_KARG_BO_BYTES, AMDGPU_GEM_DOMAIN_GTT, gtt_flags, vm_rwx, 1, &ad->karg)) {
+		ad->ready = 1;
+		amd_slot_dev_destroy(ad);
+		return NULL;
+	}
+	if (!g_amd_atexit_reg) {
+		atexit(amd_atexit);
+		g_amd_atexit_reg = 1;
+	}
+
+	/* Place the built-in wave32 copy kernel at offset 0 of ad->kern (256-byte aligned). */
+	memcpy(ad->kern.map, amd_rdna2_copy, sizeof amd_rdna2_copy);
+	ad->copy_va = ad->kern.va;
+	ad->kern_top = 256u;
+	ad->ready = 1;
+	return ad;
+}
+
+static uint64_t amd_get_shader_va_locked(struct amd_slot_dev *ad, const uint32_t *words, uint32_t dwords)
+{
+	uint64_t h = amd_fnv1a_64(words, dwords);
+	uint32_t i;
+	uint64_t bytes = (uint64_t)dwords * 4u;
+	uint64_t aligned = amd_align_up(bytes, 256u);
+
+	for (i = 0; i < ad->nkcache; i++) {
+		if (ad->kcache[i].hash == h && ad->kcache[i].dwords == dwords &&
+		    memcmp(ad->kcache[i].words, words, (size_t)bytes) == 0)
+			return ad->kcache[i].va;
+	}
+	if (ad->nkcache >= AMD_KERN_CACHE_CAP || ad->kern_top + aligned > ad->kern.size) {
+		for (i = 0; i < ad->nkcache; i++)
+			free(ad->kcache[i].words);
+		ad->nkcache = 0;
+		ad->kern_top = 256u; /* preserve copy_va at offset 0 */
+		if (ad->kern_top + aligned > ad->kern.size)
+			return 0;
+	}
+	{
+		struct amd_kern_ent *ke = &ad->kcache[ad->nkcache];
+		ke->words = (uint32_t *)malloc((size_t)bytes);
+		if (!ke->words)
+			return 0;
+		memcpy(ke->words, words, (size_t)bytes);
+		memcpy((uint8_t *)ad->kern.map + ad->kern_top, words, (size_t)bytes);
+		ke->hash = h;
+		ke->dwords = dwords;
+		ke->va = ad->kern.va + ad->kern_top;
+		ad->kern_top += aligned;
+		ad->nkcache++;
+		return ke->va;
+	}
+}
+
+static int amd_ensure_ssbo_locked(struct amd_slot_dev *ad, uint32_t slot_index, uint64_t ssbo_needed,
+                                  uint64_t rb_needed, int for_resident)
+{
+	uint64_t alloc_bytes = ssbo_needed;
+	uint32_t vm_rw = AMDGPU_VM_PAGE_READABLE | AMDGPU_VM_PAGE_WRITEABLE;
+	uint64_t gtt_flags = AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED | AMDGPU_GEM_CREATE_COHERENT |
+	                     AMDGPU_GEM_CREATE_VM_ALWAYS_VALID;
+
+	if (ad->ssbo.handle == 0 || ad->ssbo.size < ssbo_needed) {
+		if (for_resident && alloc_bytes < CTIL_RO_MIN_SSBO_BYTES)
+			alloc_bytes = CTIL_RO_MIN_SSBO_BYTES;
+		if (ad->ssbo.size > 0 && alloc_bytes < ad->ssbo.size * 2u)
+			alloc_bytes = ad->ssbo.size * 2u;
+		amd_bo_free(ad, &ad->ssbo);
+		ad->ssbo_in_vram = 0;
+		if (ad->vram_visible &&
+		    amd_bo_alloc(ad, alloc_bytes, AMDGPU_GEM_DOMAIN_VRAM,
+		                 AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED | AMDGPU_GEM_CREATE_VM_ALWAYS_VALID, vm_rw, 1,
+		                 &ad->ssbo)) {
+			ad->ssbo_in_vram = 1;
+		} else if (!amd_bo_alloc(ad, alloc_bytes, AMDGPU_GEM_DOMAIN_GTT, gtt_flags, vm_rw, 1, &ad->ssbo)) {
+			return 0;
+		}
+	}
+	if (ad->ssbo_in_vram && rb_needed > 0 && (ad->rb_gtt.handle == 0 || ad->rb_gtt.size < rb_needed)) {
+		uint64_t rb_alloc = rb_needed < 65536u ? 65536u : rb_needed;
+		if (ad->rb_gtt.size > 0 && rb_alloc < ad->rb_gtt.size * 2u)
+			rb_alloc = ad->rb_gtt.size * 2u;
+		amd_bo_free(ad, &ad->rb_gtt);
+		if (!amd_bo_alloc(ad, rb_alloc, AMDGPU_GEM_DOMAIN_GTT, gtt_flags, vm_rw, 1, &ad->rb_gtt))
+			return 0;
+	}
+	if (slot_index < CTIL_GPU_SLOTS_MAX)
+		g_ro_arenas[slot_index].ssbo_cap_bytes = ad->ssbo.size;
+	return 1;
+}
+
+static uint32_t ctil_discover_amdgpu(struct ctil_gpu_slot *out, uint32_t base_index, uint32_t max_slots)
+{
+	uint32_t count = 0;
+	int node;
+	for (node = 128; node < 136 && count < max_slots && base_index + count < CTIL_GPU_SLOTS_MAX; node++) {
+		struct drm_amdgpu_info_device di;
+		struct drm_amdgpu_info_hw_ip hip;
+		struct drm_amdgpu_memory_info mi;
+		struct ctil_gpu_slot *sl;
+		uint32_t rings, qcnt = 0;
+		int fd = amd_open_render_node(node, &di, &hip, &mi);
+		if (fd < 0)
+			continue;
+		close(fd);
+		sl = &out[count];
+		memset(sl, 0, sizeof *sl);
+		sl->index = base_index + count;
+		sl->backend = "amdgpu";
+		sl->vendor_id = 0x1002u;
+		sl->device_id = di.device_id;
+		sl->driver_id = 0u;
+		sl->driver_version = (hip.hw_ip_version_major << 16) | hip.hw_ip_version_minor;
+		sl->tier = CTIL_GPU_TIER_RAW;
+		sl->shadowed = 0u;
+		sl->discrete = (di.ids_flags & AMDGPU_IDS_FLAGS_FUSION) ? 0u : 1u;
+		sl->uma = sl->discrete ? 0u : 1u;
+		sl->int64_ok = 1u;
+		sl->ban_opsrem = 0u;
+		for (rings = hip.available_rings; rings; rings >>= 1)
+			qcnt += rings & 1u;
+		sl->compute_queues = qcnt ? qcnt : 1u;
+		sl->shared_mem_bytes = 65536u;
+		sl->max_wg_invocations = 1024u;
+		sl->subgroup_size = 32u;
+		sl->wg_size = 32u;
+		sl->vram_mib = mi.vram.total_heap_size >> 20;
+		snprintf(sl->name, sizeof sl->name, "AMD RDNA2 GFX10.3 raw (renderD%d, 0x%04x)", node, di.device_id);
+		g_amd_slot_node[sl->index] = node;
+		count++;
+	}
+	return count;
+}
+
+static int amd_run_probe_once(struct amd_slot_dev *ad, uint64_t shader_va, uint64_t dst_va,
+                              uint32_t groups_x, uint32_t iters, uint32_t n_items,
+                              uint64_t *wall_ns_out, uint64_t *gpu_fs_out)
+{
+	uint32_t *ka = (uint32_t *)ad->karg.map;
+	uint64_t *ts = (uint64_t *)((uint8_t *)ad->karg.map + 256u);
+	uint32_t *ib = (uint32_t *)ad->ib.map;
+	uint32_t pos = 0;
+	uint64_t t0, t1;
+
+	ka[0] = (uint32_t)(dst_va & UINT64_C(0xFFFFFFFF));
+	ka[1] = (uint32_t)(dst_va >> 32);
+	ka[2] = iters;
+	ka[3] = n_items;
+	ts[0] = 0u;
+	ts[1] = 0u;
+
+	amd_ib_acquire_mem(ib, &pos, 0x0000C381u); /* GCR_ALL_INV */
+	if (gpu_fs_out)
+		amd_ib_release_ts(ib, &pos, ad->karg.va + 256u);
+	amd_ib_dispatch_w32(ib, &pos, shader_va, ad->karg.va, 5u, groups_x, 32u);
+	if (gpu_fs_out)
+		amd_ib_release_ts(ib, &pos, ad->karg.va + 264u);
+	amd_ib_acquire_mem(ib, &pos, 0x0000C380u); /* GCR_GL2_WB_INV */
+
+	t0 = probe_now_ns();
+	if (!amd_ib_submit_wait(ad, pos))
+		return 0;
+	t1 = probe_now_ns();
+	if (wall_ns_out)
+		*wall_ns_out = t1 > t0 ? (t1 - t0) : 1u;
+	if (gpu_fs_out) {
+		uint64_t ticks = ts[1] > ts[0] ? (ts[1] - ts[0]) : 0u;
+		uint64_t fs_per_tick = UINT64_C(1000000000000) / (uint64_t)(ad->gpu_counter_freq ? ad->gpu_counter_freq : 100000u);
+		*gpu_fs_out = sat_mul_u64(ticks, fs_per_tick);
+	}
+	return 1;
+}
+
+static uint32_t ctil_probe_amdgpu(uint32_t slot_index, struct ctil_gpu_probe *out, uint32_t max_slots)
+{
+	uint32_t s, count = 0;
+	for (s = 0; s < CTIL_GPU_SLOTS_MAX && count < max_slots; s++) {
+		struct amd_slot_dev *ad;
+		struct ctil_gpu_probe *pr;
+		uint64_t shader_va;
+		uint64_t samples[PROBE_RUNS], lsamples[PROBE_LAUNCH_RUNS];
+		uint64_t launch_fs = 0, wg_fs = 0, op_fs = 0, lane_fs = 0, stage_mbps = 0, copy_mbps = 0;
+		uint32_t r, i;
+		const uint32_t n_wgs = 128u; /* 128 wave32 groups = 4096 lanes */
+		const uint32_t n_items = n_wgs * 32u;
+		const uint32_t big_wgs = 2048u; /* 65536 lanes for throughput saturation */
+
+		if (g_amd_slot_node[s] <= 0)
+			continue;
+		if (slot_index != UINT32_MAX && s != slot_index)
+			continue;
+		ad = amd_get_slot_dev_locked(s);
+		if (!ad)
+			continue;
+		if (!amd_ensure_ssbo_locked(ad, s, (uint64_t)big_wgs * 32u * 4u, (uint64_t)n_items * 4u, 0))
+			continue;
+		shader_va = amd_get_shader_va_locked(ad, amd_rdna2_probe,
+		                                     (uint32_t)(sizeof amd_rdna2_probe / sizeof amd_rdna2_probe[0]));
+		if (shader_va == 0)
+			continue;
+
+		pr = &out[count];
+		memset(pr, 0, sizeof *pr);
+		pr->index = s;
+
+		/* Correctness verification on 4096 lanes against probe_alu_ref_item(i, 64). */
+		{
+			uint32_t *verify_src;
+			if (!amd_run_probe_once(ad, shader_va, ad->ssbo.va, n_wgs, PROBE_ALU_ITERS, n_items, NULL, NULL))
+				continue;
+			if (ad->ssbo_in_vram) {
+				uint32_t *ka = (uint32_t *)ad->karg.map;
+				uint32_t *ib = (uint32_t *)ad->ib.map;
+				uint32_t pos = 0;
+				ka[0] = (uint32_t)ad->ssbo.va;
+				ka[1] = (uint32_t)(ad->ssbo.va >> 32);
+				ka[2] = (uint32_t)ad->rb_gtt.va;
+				ka[3] = (uint32_t)(ad->rb_gtt.va >> 32);
+				ka[4] = n_items;
+				amd_ib_acquire_mem(ib, &pos, 0x0000C381u);
+				amd_ib_dispatch_w32(ib, &pos, ad->copy_va, ad->karg.va, 4u, n_wgs, 32u);
+				amd_ib_acquire_mem(ib, &pos, 0x0000C380u);
+				if (!amd_ib_submit_wait(ad, pos))
+					continue;
+				verify_src = (uint32_t *)ad->rb_gtt.map;
+			} else {
+				verify_src = (uint32_t *)ad->ssbo.map;
+			}
+			for (i = 0; i < n_items; i++) {
+				if (verify_src[i] != probe_alu_ref_item(i, PROBE_ALU_ITERS))
+					break;
+			}
+			if (i < n_items)
+				continue;
+		}
+
+		/* Warm up GPU clocks */
+		for (r = 0; r < PROBE_WARM_DISPATCHES; r++)
+			(void)amd_run_probe_once(ad, shader_va, ad->ssbo.va, big_wgs, PROBE_ALU_ITERS, big_wgs * 32u,
+			                         NULL, NULL);
+
+		/* Probe A: noop launch round-trip latency (min of PROBE_LAUNCH_RUNS medians of 5) */
+		{
+			uint64_t best_ns = UINT64_MAX;
+			for (r = 0; r < PROBE_LAUNCH_RUNS; r++) {
+				uint64_t sub[PROBE_RUNS];
+				uint32_t k;
+				for (k = 0; k < PROBE_RUNS; k++) {
+					uint64_t wns = 0;
+					(void)amd_run_probe_once(ad, shader_va, ad->ssbo.va, 1u, 0u, 32u, &wns, NULL);
+					sub[k] = wns;
+				}
+				lsamples[r] = probe_median_u64(sub, PROBE_RUNS);
+				if (lsamples[r] < best_ns)
+					best_ns = lsamples[r];
+			}
+			launch_fs = best_ns * UINT64_C(1000000);
+		}
+
+		/* Probe B: saturated throughput via hardware EOP GPU clock timestamps */
+		{
+			uint64_t gfs_lo[PROBE_RUNS], gfs_hi[PROBE_RUNS];
+			uint64_t med_lo, med_hi, delta_fs;
+			const uint32_t it_lo = PROBE_ALU_ITERS, it_hi = PROBE_ALU_ITERS * 8u;
+			for (r = 0; r < PROBE_RUNS; r++) {
+				(void)amd_run_probe_once(ad, shader_va, ad->ssbo.va, big_wgs, it_lo, big_wgs * 32u, NULL,
+				                         &gfs_lo[r]);
+				(void)amd_run_probe_once(ad, shader_va, ad->ssbo.va, big_wgs, it_hi, big_wgs * 32u, NULL,
+				                         &gfs_hi[r]);
+			}
+			med_lo = probe_median_u64(gfs_lo, PROBE_RUNS);
+			med_hi = probe_median_u64(gfs_hi, PROBE_RUNS);
+			delta_fs = med_hi > med_lo ? (med_hi - med_lo) : (med_hi ? med_hi : UINT64_C(1000000));
+			{
+				uint64_t total_ops = (uint64_t)big_wgs * UINT64_C(32) * (uint64_t)(it_hi - it_lo) * UINT64_C(4);
+				op_fs = delta_fs / total_ops;
+				if (op_fs == 0)
+					op_fs = 1u;
+				wg_fs = sat_mul_u64(op_fs, UINT64_C(64) * (uint64_t)PROBE_ALU_ITERS * UINT64_C(4));
+			}
+		}
+
+		/* Probe D: single-lane dependent chain latency (1 WG, PROBE_LANE_ITERS vs PROBE_ALU_ITERS) */
+		{
+			uint64_t gfs_s[PROBE_RUNS], gfs_l[PROBE_RUNS];
+			uint64_t med_s, med_l, df;
+			for (r = 0; r < PROBE_RUNS; r++) {
+				(void)amd_run_probe_once(ad, shader_va, ad->ssbo.va, 1u, PROBE_ALU_ITERS, 32u, NULL, &gfs_s[r]);
+				(void)amd_run_probe_once(ad, shader_va, ad->ssbo.va, 1u, PROBE_LANE_ITERS, 32u, NULL, &gfs_l[r]);
+			}
+			med_s = probe_median_u64(gfs_s, PROBE_RUNS);
+			med_l = probe_median_u64(gfs_l, PROBE_RUNS);
+			df = med_l > med_s ? (med_l - med_s) : (med_l ? med_l : UINT64_C(1000000));
+			lane_fs = df / ((uint64_t)(PROBE_LANE_ITERS - PROBE_ALU_ITERS) * UINT64_C(4));
+			if (lane_fs == 0)
+				lane_fs = op_fs;
+		}
+
+		/* Probe C: host -> SSBO write bandwidth (4 MiB or available SSBO size) */
+		{
+			size_t cbytes = ad->ssbo.size >= (4u << 20) ? (4u << 20) : (size_t)ad->ssbo.size;
+			uint8_t *tmp = (uint8_t *)malloc(cbytes);
+			if (tmp) {
+				memset(tmp, 0x5A, cbytes);
+				for (r = 0; r < PROBE_RUNS; r++) {
+					uint64_t t0 = probe_now_ns();
+					memcpy(ad->ssbo.map, tmp, cbytes);
+					uint64_t t1 = probe_now_ns();
+					samples[r] = t1 > t0 ? (t1 - t0) : 1u;
+				}
+				free(tmp);
+				{
+					uint64_t med_ns = probe_median_u64(samples, PROBE_RUNS);
+					stage_mbps = med_ns ? ((uint64_t)cbytes * UINT64_C(1000)) / med_ns : UINT64_C(10000);
+					copy_mbps = stage_mbps;
+				}
+			}
+		}
+
+		pr->ok = 1u;
+		pr->used_timestamp = 1u;
+		pr->launch_fs = launch_fs;
+		pr->wg_fs = wg_fs;
+		pr->op_fs = op_fs;
+		pr->lane_fs = lane_fs;
+		pr->copy_mbps = copy_mbps;
+		pr->stage_mbps = stage_mbps;
+		pr->cost_fs = launch_fs + sat_mul_u64(UINT64_C(64), wg_fs);
+		pr->wg_size = 32u;
+		pr->warm_dispatches = PROBE_WARM_DISPATCHES;
+		pr->launch_runs = PROBE_LAUNCH_RUNS;
+		count++;
+	}
+	return count;
+}
+
+static int amd_exec_cached(uint32_t slot_index, const uint32_t *blob_words, uint32_t blob_word_count,
+                           const uint32_t *u0_words, uint32_t u0_word_count,
+                           uint32_t *buf_words, uint32_t buf_word_count, uint32_t readback_word_count,
+                           uint32_t ssbo_min_words, const struct ctil_gpu_ro_upload *ro_uploads,
+                           uint32_t nro_uploads, uint32_t groups_x)
+{
+	struct amd_slot_dev *ad;
+	uint32_t vgprs, code_dwords, k, pos = 0;
+	uint32_t rb_words = (readback_word_count > 0 && readback_word_count < buf_word_count)
+	                        ? readback_word_count
+	                        : buf_word_count;
+	uint64_t buf_bytes = (uint64_t)buf_word_count * 4u;
+	uint64_t rb_bytes = (uint64_t)rb_words * 4u;
+	uint64_t ssbo_needed = buf_bytes;
+	uint64_t shader_va;
+	uint32_t *ka, *ib;
+	uint64_t t0, t1;
+	int ok = 0;
+
+	if (!blob_words || blob_word_count < 3u || blob_words[0] != AMD_BLOB_MAGIC ||
+	    !buf_words || buf_word_count == 0 || groups_x == 0 || nro_uploads > CTIL_RO_CACHE_MAX)
+		return 0;
+	vgprs = blob_words[1] & 0xFFFFu;
+	code_dwords = blob_word_count - 2u;
+	if (ssbo_min_words > 0 && (uint64_t)ssbo_min_words * 4u > ssbo_needed)
+		ssbo_needed = (uint64_t)ssbo_min_words * 4u;
+	for (k = 0; k < nro_uploads; k++) {
+		uint64_t eb = (uint64_t)(ro_uploads[k].vram_word_off + ro_uploads[k].word_count) * 4u;
+		if (eb > ssbo_needed)
+			ssbo_needed = eb;
+	}
+
+	gpu_lock();
+	ad = amd_get_slot_dev_locked(slot_index);
+	if (!ad)
+		goto out;
+	if (!amd_ensure_ssbo_locked(ad, slot_index, ssbo_needed, rb_bytes, ssbo_min_words > 0 || nro_uploads > 0))
+		goto out;
+	shader_va = amd_get_shader_va_locked(ad, blob_words + 2u, code_dwords);
+	if (shader_va == 0)
+		goto out;
+
+	/* Upload transient dynamic prefix + any dirty epoch-resident read-only pools. */
+	memcpy(ad->ssbo.map, buf_words, (size_t)buf_bytes);
+	for (k = 0; k < nro_uploads; k++)
+		ro_pack_upload((uint32_t *)ad->ssbo.map + ro_uploads[k].vram_word_off, &ro_uploads[k]);
+
+	/* Populate grvrdna wave32 kernarg block: bytes 0..63 = bindings 0..7 VAs, bytes 64..95 = params 0..7. */
+	ka = (uint32_t *)ad->karg.map;
+	memset(ka, 0, 128u);
+	ka[0] = (uint32_t)(ad->ssbo.va & UINT64_C(0xFFFFFFFF));
+	ka[1] = (uint32_t)(ad->ssbo.va >> 32);
+	if (u0_words && u0_word_count > 0) {
+		uint32_t np = u0_word_count < 8u ? u0_word_count : 8u;
+		for (k = 0; k < np; k++)
+			ka[16u + k] = u0_words[k];
+	}
+
+	ib = (uint32_t *)ad->ib.map;
+	amd_ib_acquire_mem(ib, &pos, 0x0000C381u); /* GCR_ALL_INV */
+	amd_ib_dispatch_w32(ib, &pos, shader_va, ad->karg.va, vgprs ? vgprs : 8u, groups_x, 32u);
+	amd_ib_acquire_mem(ib, &pos, 0x0000C380u); /* GCR_GL2_WB_INV */
+
+	if (ad->ssbo_in_vram && rb_words > 0) {
+		uint32_t *cka = ka + 32u; /* kernarg + 128 bytes */
+		uint32_t copy_groups = (rb_words + 31u) / 32u;
+		cka[0] = (uint32_t)(ad->ssbo.va & UINT64_C(0xFFFFFFFF));
+		cka[1] = (uint32_t)(ad->ssbo.va >> 32);
+		cka[2] = (uint32_t)(ad->rb_gtt.va & UINT64_C(0xFFFFFFFF));
+		cka[3] = (uint32_t)(ad->rb_gtt.va >> 32);
+		cka[4] = rb_words;
+		amd_ib_dispatch_w32(ib, &pos, ad->copy_va, ad->karg.va + 128u, 4u, copy_groups, 32u);
+		amd_ib_acquire_mem(ib, &pos, 0x0000C380u); /* GCR_GL2_WB_INV */
+	}
+
+	t0 = probe_now_ns();
+	if (!amd_ib_submit_wait(ad, pos))
+		goto out;
+	t1 = probe_now_ns();
+	g_last_vk_exec_ns = t1 > t0 ? (t1 - t0) : 0u;
+
+	memcpy(buf_words, ad->ssbo_in_vram ? ad->rb_gtt.map : ad->ssbo.map, (size_t)rb_bytes);
+	ok = 1;
+
+out:
+	gpu_unlock();
+	return ok;
+}
+
+struct amd_launch_handle {
+	int executed;
+};
+
+static int amd_backend_upload(void **handle, const struct ctil_gpu_launch_req *req)
+{
+	struct amd_launch_handle *h;
+	if (!handle || !req || !req->blob || !req->blob->code || req->blob->code_bytes < 12u)
+		return 0;
+	h = (struct amd_launch_handle *)calloc(1, sizeof *h);
+	if (!h)
+		return 0;
+	*handle = h;
+	return 1;
+}
+
+static int amd_backend_launch(void *handle, const struct ctil_gpu_launch_req *req)
+{
+	struct amd_launch_handle *h = (struct amd_launch_handle *)handle;
+	if (!h || !req || !req->blob || !req->blob->code)
+		return 0;
+	if (!amd_exec_cached(req->slot_index, (const uint32_t *)req->blob->code, req->blob->code_bytes / 4u,
+	                     req->u0_words, req->u0_word_count, req->buf_words, req->buf_word_count,
+	                     req->readback_word_count, req->ssbo_min_words, req->ro_uploads, req->nro_uploads,
+	                     req->groups_x))
+		return 0;
+	h->executed = 1;
+	return 1;
+}
+
+static int amd_backend_readback(void *handle, struct ctil_gpu_launch_req *req)
+{
+	struct amd_launch_handle *h = (struct amd_launch_handle *)handle;
+	(void)req;
+	return h && h->executed ? 1 : 0;
+}
+
+static uint32_t amd_backend_counter(void *handle, const struct ctil_gpu_launch_req *req)
+{
+	(void)handle;
+	return (req && req->buf_words && req->buf_word_count > 0) ? req->buf_words[0] : 0u;
+}
+
+static void amd_backend_finish(void *handle)
+{
+	free(handle);
+}
+
+static const struct ctil_gpu_backend_ops g_amdgpu_backend_ops = {
+	"amdgpu",
+	amd_backend_upload,
+	amd_backend_launch,
+	amd_backend_readback,
+	amd_backend_counter,
+	amd_backend_finish
+};
+#else
+static uint32_t ctil_discover_amdgpu(struct ctil_gpu_slot *out, uint32_t base_index, uint32_t max_slots)
+{
+	(void)out;
+	(void)base_index;
+	(void)max_slots;
+	return 0;
+}
+static uint32_t ctil_probe_amdgpu(uint32_t slot_index, struct ctil_gpu_probe *out, uint32_t max_slots)
+{
+	(void)slot_index;
+	(void)out;
+	(void)max_slots;
+	return 0;
+}
+static void amd_global_shutdown_locked(void) {}
+#endif
 
 #if !defined(CTIL_NO_GPU) && !defined(__XCC__) && defined(CTIL_HAVE_VULKAN_H)
 
@@ -1715,16 +2708,24 @@ static uint32_t ctil_probe_vk(uint32_t slot_index, struct ctil_gpu_probe *out, u
 
 uint32_t ctil_gpu_discover(struct ctil_gpu_slot *out, uint32_t max_slots)
 {
+	uint32_t n = 0;
 	if (!out || max_slots == 0)
 		return 0;
-	return ctil_discover_vk(out, max_slots);
+	n += ctil_discover_vk(out, max_slots);
+	if (n < max_slots)
+		n += ctil_discover_amdgpu(out + n, n, max_slots - n);
+	return n;
 }
 
 uint32_t ctil_gpu_probe(uint32_t slot_index, struct ctil_gpu_probe *out, uint32_t max_slots)
 {
+	uint32_t n = 0;
 	if (!out || max_slots == 0)
 		return 0;
-	return ctil_probe_vk(slot_index, out, max_slots);
+	n += ctil_probe_vk(slot_index, out, max_slots);
+	if (n < max_slots)
+		n += ctil_probe_amdgpu(slot_index, out + n, max_slots - n);
+	return n;
 }
 
 #define VK_PIPE_CACHE_CAP 64u
@@ -1892,6 +2893,7 @@ static void vk_global_atexit(void)
 		vk_slot_dev_destroy(&g_vk.devs[i]);
 		ro_arena_reset_locked(i, 0);
 	}
+	amd_global_shutdown_locked();
 	if (g_vk.vs_open) {
 		vk_session_close(&g_vk.vs);
 		g_vk.vs_open = 0;
@@ -2375,8 +3377,6 @@ static VkPipeline vk_get_pipeline_locked(struct vk_slot_dev *sd, const uint32_t 
 	return pe->pipe;
 }
 
-static uint64_t g_last_vk_exec_ns; /* steady-state vkQueueSubmit..vkWaitForFences duration */
-
 static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, uint32_t code_word_count,
                                uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
                                uint32_t *buf_words, uint32_t buf_word_count, uint32_t readback_word_count,
@@ -2683,17 +3683,16 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 
 uint32_t ctil_gpu_discover(struct ctil_gpu_slot *out, uint32_t max_slots)
 {
-	(void)out;
-	(void)max_slots;
-	return 0;
+	if (!out || max_slots == 0)
+		return 0;
+	return ctil_discover_amdgpu(out, 0u, max_slots);
 }
 
 uint32_t ctil_gpu_probe(uint32_t slot_index, struct ctil_gpu_probe *out, uint32_t max_slots)
 {
-	(void)slot_index;
-	(void)out;
-	(void)max_slots;
-	return 0;
+	if (!out || max_slots == 0)
+		return 0;
+	return ctil_probe_amdgpu(slot_index, out, max_slots);
 }
 
 int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
@@ -2745,8 +3744,6 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32
 		memset(cpu_out, 0, sizeof *cpu_out);
 	return 0;
 }
-
-static uint64_t g_last_vk_exec_ns;
 
 static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, uint32_t code_word_count,
                                uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
@@ -2854,6 +3851,10 @@ static void gpu_ensure_default_backends_locked(void)
 		g_gpu_vk_registered = 1;
 		if (g_gpu_nbackends < CTIL_GPU_BACKENDS_MAX)
 			g_gpu_backends[g_gpu_nbackends++] = &g_vk_backend_ops;
+#ifdef CTIL_HAVE_AMDGPU_DRM
+		if (g_gpu_nbackends < CTIL_GPU_BACKENDS_MAX)
+			g_gpu_backends[g_gpu_nbackends++] = &g_amdgpu_backend_ops;
+#endif
 	}
 }
 
@@ -3253,6 +4254,7 @@ uint32_t ctil_gpu_rt_domains(uint64_t kernel_key, int allow_probe,
 				continue;
 			memset(&d, 0, sizeof d);
 			d.slot = idx;
+			d.backend = sl->backend ? sl->backend : "vk";
 			d.int64_ok = sl->int64_ok;
 			d.launch_fs = probes[i].launch_fs;
 			d.op_fs = probes[i].op_fs;
@@ -3331,9 +4333,22 @@ int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
 	cpu_best_fs = rt_mc_to_fs(cpu_best_mc, cy);
 	for (i = 0; i < nd; i++) {
 		const struct ctil_rt_domain *d = &doms[i];
+		const char *bname = d->backend ? d->backend : "vk";
+		const struct ctil_gpu_kernel_blob *blob = ctil_gpu_find_blob(kdesc, bname);
 		uint64_t xfer, work_probe, work_cal = 0, work, total;
-		if (kdesc->needs_int64 && !d->int64_ok)
+		uint64_t kl = d->klat_fs, kp = d->kper_fs;
+		if (!blob)
 			continue;
+		if ((blob->needs_int64 || kdesc->needs_int64) && !d->int64_ok)
+			continue;
+		if (strcmp(bname, "vk") != 0) {
+			uint64_t bk = rt_kdesc_key(kdesc, bname);
+			kl = 0;
+			kp = 0;
+			gpu_lock();
+			(void)rt_find_kernel_locked(d->slot, bk, &kl, &kp);
+			gpu_unlock();
+		}
 		xfer_bytes = kdesc_xfer_bytes_for_slot(d->slot, kdesc, n);
 		xfer = rt_xfer_fs(xfer_bytes, d->mbps);
 		work_probe = sat_mul_u64(sat_mul_u64((uint64_t)n, ops), d->op_fs);
@@ -3342,10 +4357,10 @@ int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
 			if (lane_floor > work_probe)
 				work_probe = lane_floor;
 		}
-		if (d->kper_fs > 0 || d->klat_fs > 0) {
-			work_cal = sat_mul_u64((uint64_t)n, d->kper_fs);
-			if (d->klat_fs > work_cal)
-				work_cal = d->klat_fs;
+		if (kp > 0 || kl > 0) {
+			work_cal = sat_mul_u64((uint64_t)n, kp);
+			if (kl > work_cal)
+				work_cal = kl;
 		}
 		work = work_cal > work_probe ? work_cal : work_probe;
 		total = d->launch_fs;
@@ -3355,6 +4370,21 @@ int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
 			best_gpu_fs = total;
 	}
 	return best_gpu_fs < cpu_best_fs ? CTIL_PLAN_GPU : cpu_plan;
+}
+
+#if defined(_MSC_VER)
+static __declspec(thread) int g_gpu_in_cpu_fallback = 0;
+#elif defined(__GNUC__) || defined(__clang__)
+static __thread int g_gpu_in_cpu_fallback = 0;
+#else
+static int g_gpu_in_cpu_fallback = 0;
+#endif
+
+static void gpu_fallback_run_cpu(void (*fn)(void *, uint32_t), void *ctx, uint32_t n)
+{
+	g_gpu_in_cpu_fallback++;
+	ctil_engine_par_for(fn, ctx, n);
+	g_gpu_in_cpu_fallback--;
 }
 
 void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
@@ -3379,6 +4409,10 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 
 	if (n == 0)
 		return;
+	if (g_gpu_in_cpu_fallback > 0) {
+		ctil_engine_par_for(fn, ctx, n);
+		return;
+	}
 
 	gpu_lock();
 	force_fail = g_gpu_force_fail;
@@ -3406,7 +4440,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 			g_gpu_stats.cpu_priced_skips++;
 			gpu_unlock();
 		}
-		ctil_engine_par_for(fn, ctx, n);
+		gpu_fallback_run_cpu(fn, ctx, n);
 		return;
 	}
 
@@ -3420,7 +4454,12 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	for (i = 0; i < kdesc->nscalars; i++)
 		scalar_words += (kdesc->scalars[i].size_bytes == 8) ? 2u : 1u;
 	total_u0_slots = 2u + scalar_words + kdesc->nbufs;
-	spill_words = (total_u0_slots > 16u) ? (total_u0_slots - 2u) : 0u;
+	{
+		const char *bname0 = slot.backend ? slot.backend : "vk";
+		const struct ctil_gpu_kernel_blob *b0 = ctil_gpu_find_blob(kdesc, bname0);
+		uint32_t max_u0 = (b0 && b0->max_u0_params) ? (uint32_t)b0->max_u0_params : 16u;
+		spill_words = (total_u0_slots > max_u0) ? (total_u0_slots - 2u) : 0u;
+	}
 	total_words = 1u + spill_words;
 
 	if (kdesc->nbufs > 0) {

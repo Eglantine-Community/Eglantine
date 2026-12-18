@@ -380,10 +380,44 @@ add_custom_command(OUTPUT ${grvkern_plans}
     DEPENDS ctil2 ${grvkern_plans_in} ${PROJECT_SOURCE_DIR}/cmake/grvspv.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
     COMMENT "ctil: grvspv plans for grvkern (ctil2)"
     VERBATIM)
+set(grvkern_rdna_rt
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/model/gfx1036.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/state.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/defrdna.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/gen/fmt-rdna2.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/formats.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/gen/rdna2.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/encode.lisp)
+set(grvkern_rdna_plans ${CMAKE_CURRENT_BINARY_DIR}/grvrdnapl.lisp)
+set(grvkern_rdna_plans_base ${grvkern_lisp_base})
+list(TRANSFORM grvkern_rdna_plans_base REPLACE "/fmodelexact\\.lisp$" "/fmodelunsafe.lisp")
+set(grvkern_rdna_plans_in ${grvkern_rdna_plans_base}
+    ${grvkern_rdna_rt}
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/decode.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/sem.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/gen/sem-rdna2.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/gen/unread-rdna2.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost/amd/rdna2/navi22.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/rdnaforms.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp)
+add_custom_command(OUTPUT ${grvkern_rdna_plans}
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil2> "-DINPUT=${grvkern_rdna_plans_in}"
+        -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/grvrdna.lisp -DOUT=${grvkern_rdna_plans}
+        ${grvkern_isplans_args} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+    DEPENDS ctil2 ${grvkern_rdna_plans_in} ${PROJECT_SOURCE_DIR}/cmake/grvrdna.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+    COMMENT "ctil: grvrdna plans for grvkern (ctil2)"
+    VERBATIM)
 set(ctil_engine_lisp_grvkern
     ${grvkern_lisp_base}
     ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
     ${grvkern_plans}
+    ${grvkern_rdna_rt}
+    ${PROJECT_SOURCE_DIR}/src/isel/rdnaforms.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrdna.lisp
+    ${grvkern_rdna_plans}
     ${CMAKE_CURRENT_SOURCE_DIR}/src/grvkern.lisp)
 include(${PROJECT_SOURCE_DIR}/cmake/rsp.cmake)
 set(grvkern_rsp ${CMAKE_CURRENT_BINARY_DIR}/grvkern.rsp)

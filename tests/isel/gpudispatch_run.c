@@ -92,6 +92,11 @@ static void verify_midbatch_pre_cpu(void)
 	g_mid_pre_check_ok = 1;
 }
 
+static int is_real_gpu_backend(const char *b)
+{
+	return b && (strcmp(b, "vk") == 0 || strcmp(b, "amdgpu") == 0);
+}
+
 static int has_viable_vk_compute(void)
 {
 	struct ctil_gpu_slot slots[CTIL_GPU_SLOTS_MAX];
@@ -174,7 +179,7 @@ int main(void)
 	kit_run_u32(100000u);
 	ctil_gpu_get_stats(&st);
 	if (st.gpu_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_groups_x == 0 ||
-	    st.last_exec_counter != st.last_groups_x || !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
+	    st.last_exec_counter != st.last_groups_x || !is_real_gpu_backend(st.last_backend)) {
 		fprintf(stderr, "FAIL(b): gpu=%llu fb=%llu groups=%u exec=%u backend=%s\n",
 		        (unsigned long long)st.gpu_dispatches,
 		        (unsigned long long)st.cpu_fallbacks, st.last_groups_x, st.last_exec_counter,
@@ -197,7 +202,7 @@ int main(void)
 	kit_run_wide(100000u);
 	ctil_gpu_get_stats(&st);
 	if (st.gpu_dispatches == 0 || st.cpu_fallbacks != 0 || st.last_exec_counter != st.last_groups_x ||
-	    !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
+	    !is_real_gpu_backend(st.last_backend)) {
 		fprintf(stderr, "FAIL(c): gpu=%llu fb=%llu groups=%u exec=%u backend=%s\n",
 		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_fallbacks,
 		        st.last_groups_x, st.last_exec_counter,
@@ -302,7 +307,7 @@ int main(void)
 	ctil_gpu_reset_stats();
 	kit_run_u32(100000u);
 	ctil_gpu_get_stats(&st);
-	if (st.gpu_dispatches != 1u || st.cpu_fallbacks != 0 || !st.last_backend || strcmp(st.last_backend, "vk") != 0) {
+	if (st.gpu_dispatches != 1u || st.cpu_fallbacks != 0 || !is_real_gpu_backend(st.last_backend)) {
 		fprintf(stderr, "FAIL(f1): step 1 expected gpu=1 fb=0, got gpu=%llu fb=%llu\n",
 		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_fallbacks);
 		return 1;
@@ -662,7 +667,121 @@ int main(void)
 		}
 	}
 
-	printf("PASS: gpudispatch_run (a)-(j) verified on %s slot %u\n",
+	/* (k) Multi-silicon backend verification: explicitly execute both Vulkan ("vk") and raw RDNA2
+	 *     ("amdgpu", zero Mesa/libdrm/Vulkan/ROCm) when present, verifying bit-exact parity vs CPU
+	 *     plus epoch-resident read-only pool hit & mutation re-upload on raw AMDGPU silicon! */
+	{
+		struct ctil_gpu_slot slots[CTIL_GPU_SLOTS_MAX];
+		uint32_t ns = ctil_gpu_discover(slots, CTIL_GPU_SLOTS_MAX);
+		uint32_t vk_slot = UINT32_MAX, amd_slot = UINT32_MAX, si;
+		for (si = 0; si < ns; si++) {
+			if (slots[si].backend && strcmp(slots[si].backend, "vk") == 0 && !slots[si].shadowed &&
+			    vk_slot == UINT32_MAX)
+				vk_slot = slots[si].index;
+			if (slots[si].backend && strcmp(slots[si].backend, "amdgpu") == 0 && !slots[si].shadowed &&
+			    amd_slot == UINT32_MAX)
+				amd_slot = slots[si].index;
+		}
+		if (vk_slot != UINT32_MAX) {
+			struct ctil_gpu_stats kst;
+			kit_fill_u32(100000u, UINT32_C(0x11223344));
+			ctil_gpu_reset_stats();
+			ctil_gpu_force_slot(vk_slot);
+			ctil_gpu_force_gpu(1);
+			kit_run_u32(100000u);
+			ctil_gpu_force_gpu(0);
+			ctil_gpu_force_slot(UINT32_MAX);
+			ctil_gpu_get_stats(&kst);
+			if (kst.gpu_dispatches != 1u || !kst.last_backend || strcmp(kst.last_backend, "vk") != 0) {
+				fprintf(stderr, "FAIL(k-vk): expected vk dispatch, got disp=%llu backend=%s\n",
+				        (unsigned long long)kst.gpu_dispatches,
+				        kst.last_backend ? kst.last_backend : "(null)");
+				return 1;
+			}
+			for (i = 0; i < 100000u; i++) {
+				if (kit_get_u32(i) != ref_u32(i)) {
+					fprintf(stderr, "FAIL(k-vk): parity mismatch at %u\n", i);
+					return 1;
+				}
+			}
+		}
+		if (amd_slot != UINT32_MAX) {
+			struct ctil_gpu_stats ast;
+			uint32_t n_ro = 24576u, mut_i = 77u;
+			uint32_t mut_idx = (mut_i * 17u) & 262143u;
+			uint32_t mut_val = UINT32_C(0xCAFE1234);
+
+			/* 1. Compute parity on raw RDNA2 AMDGPU (u32 + wide u8/u16) */
+			kit_fill_u32(100000u, UINT32_C(0x55667788));
+			for (i = 0; i < 100000u; i++)
+				kit_set_u8_in(i, (uint8_t)((i * 19u + 3u) & 0xFFu));
+			kit_fill_wide(100000u, 0u, 0u);
+			ctil_gpu_reset_stats();
+			ctil_gpu_force_slot(amd_slot);
+			ctil_gpu_force_gpu(1);
+			kit_run_u32(100000u);
+			kit_run_wide(100000u);
+			ctil_gpu_force_gpu(0);
+			ctil_gpu_force_slot(UINT32_MAX);
+			ctil_gpu_get_stats(&ast);
+			if (ast.gpu_dispatches != 2u || ast.cpu_fallbacks != 0 || !ast.last_backend ||
+			    strcmp(ast.last_backend, "amdgpu") != 0) {
+				fprintf(stderr, "FAIL(k-amd1): expected 2 amdgpu dispatches, got disp=%llu fb=%llu backend=%s\n",
+				        (unsigned long long)ast.gpu_dispatches, (unsigned long long)ast.cpu_fallbacks,
+				        ast.last_backend ? ast.last_backend : "(null)");
+				return 1;
+			}
+			for (i = 0; i < 100000u; i++) {
+				uint8_t w8 = 0;
+				uint16_t w16 = 0;
+				ref_wide(i, (uint8_t)((i * 19u + 3u) & 0xFFu), &w8, &w16);
+				if (kit_get_u32(i) != ref_u32(i) || kit_get_u8_out(i) != w8 || kit_get_u16_out(i) != w16) {
+					fprintf(stderr, "FAIL(k-amd1): parity mismatch at %u\n", i);
+					return 1;
+				}
+			}
+
+			/* 2. Epoch-resident read-only pool + mutation test directly on raw RDNA2 AMDGPU */
+			for (i = 0; i < 262144u; i++)
+				kit_set_ro_tbl(i, i * 5u + 11u);
+			ctil_gpu_reset_stats();
+			ctil_gpu_force_slot(amd_slot);
+			ctil_gpu_force_gpu(1);
+			kit_run_ro(n_ro);
+			kit_run_ro(n_ro);
+			ctil_gpu_get_stats(&ast);
+			if (ast.gpu_dispatches != 2u || ast.ro_resident_uploads != 1u || ast.ro_resident_hits != 1u ||
+			    ast.last_xfer_bytes >= UINT64_C(262144)) {
+				ctil_gpu_force_gpu(0);
+				ctil_gpu_force_slot(UINT32_MAX);
+				fprintf(stderr, "FAIL(k-amd2): warm hit on amdgpu failed: disp=%llu up=%llu hits=%llu xfer=%llu\n",
+				        (unsigned long long)ast.gpu_dispatches, (unsigned long long)ast.ro_resident_uploads,
+				        (unsigned long long)ast.ro_resident_hits, (unsigned long long)ast.last_xfer_bytes);
+				return 1;
+			}
+			kit_set_ro_tbl(mut_idx, mut_val);
+			kit_run_ro(n_ro);
+			ctil_gpu_force_gpu(0);
+			ctil_gpu_force_slot(UINT32_MAX);
+			ctil_gpu_get_stats(&ast);
+			if (ast.gpu_dispatches != 3u || ast.ro_resident_uploads != 2u) {
+				fprintf(stderr, "FAIL(k-amd3): mutation re-upload on amdgpu failed: disp=%llu up=%llu\n",
+				        (unsigned long long)ast.gpu_dispatches, (unsigned long long)ast.ro_resident_uploads);
+				return 1;
+			}
+			for (i = 0; i < n_ro; i++) {
+				uint32_t idx = (i * 17u) & 262143u;
+				uint32_t tv = (idx == mut_idx) ? mut_val : (idx * 5u + 11u);
+				if (kit_get_ro_out(i) != ref_ro(i, tv)) {
+					fprintf(stderr, "FAIL(k-amd3): mutated parity mismatch at %u\n", i);
+					return 1;
+				}
+			}
+			printf("PASS: raw RDNA2 (amdgpu) silicon backend verified on slot %u\n", amd_slot);
+		}
+	}
+
+	printf("PASS: gpudispatch_run (a)-(k) verified on %s slot %u\n",
 	       st.last_backend ? st.last_backend : "unknown", st.last_slot);
 	return 0;
 }

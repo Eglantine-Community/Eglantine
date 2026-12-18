@@ -502,4 +502,33 @@
   (declare (type u32 idx))
   (the u32 (if (< idx *gs-words-n*) (aref *gs-words* idx) 0)))
 
+(grvk-entry grvk-compile-rdna "compile_rdna" ()
+  "Root dirty binding states and compile graph to GFX10.3 wave32 RDNA2 via SAT-proved grvrdna -> dword count or 0."
+  (when (/= (grvk-g why) 0)
+    (return-from grvk-compile-rdna 0))
+  (when (or (/= (grvk-g gamma-sp) 0) (/= (grvk-g theta-sp) 0))
+    (return-from grvk-compile-rdna (grvk-refuse +grvk-why-api+ 0)))
+  (grvk-flush-all)
+  (dotimes (b +grvk-bindings+)
+    (when (/= (grvk-g dirty b) 0)
+      (grv-root (grvk-g state b))))
+  (the u32 (grvrdna-compile)))
+
+(grvk-entry grvk-rdna-why "rdna_why" ()
+  "Refusal reason code of the last GRVK-COMPILE-RDNA (0 on success)."
+  (the u32 (if (/= (grvk-g why) 0) (grvk-g why) *grvrdna-why*)))
+
+(grvk-entry grvk-rdna-vgprs "rdna_vgprs" ()
+  "VGPR count of the last GRVK-COMPILE-RDNA."
+  (the u32 *grvrdna-vgprs*))
+
+(grvk-entry grvk-rdna-sgprs "rdna_sgprs" ()
+  "SGPR count of the last GRVK-COMPILE-RDNA."
+  (the u32 *grvrdna-sgprs*))
+
+(grvk-entry grvk-rdna-word "rdna_word" (idx)
+  "32-bit RDNA2 instruction dword at IDX (0 .. GRVK-COMPILE-RDNA - 1)."
+  (declare (type u32 idx))
+  (the u32 (if (< idx *rd-pc*) (aref *rd-code* idx) 0)))
+
 #+ctil (%engine 'grvkern)

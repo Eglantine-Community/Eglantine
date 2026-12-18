@@ -126,6 +126,7 @@ struct ctil_gpu_kernel_blob {
 	uint32_t code_bytes;
 	uint8_t needs_int64;
 	uint8_t ban_opsrem_ok;
+	uint8_t max_u0_params; /* 0 or 16: SPIR-V 16-word u0; 8: RDNA2 8-word kernarg push params */
 };
 
 struct ctil_gpu_kernel_desc {
@@ -247,6 +248,7 @@ int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
 /* Runtime domain snapshot for Lisp (%LOOP-PRICES -> passplan-loop-count). */
 struct ctil_rt_domain {
 	uint32_t slot;
+	const char *backend; /* "vk", "amdgpu", ... (NULL defaults to "vk") */
 	uint8_t int64_ok;
 	uint64_t launch_fs;
 	uint64_t op_fs;

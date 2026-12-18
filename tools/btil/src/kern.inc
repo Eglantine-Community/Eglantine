@@ -2947,18 +2947,44 @@ static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *g
 	gi->spill = 2 + gi->scalar_words + gi->nbufs > 16;
 	/* its identity, for a calibration's measures of it (--gpu-cal) or runtime dynamic passplan (--multi-target):
 	 * the key of the words kn_emit would give (the second walk's, with the parameters' final places) */
-	if (!k->failed && wcnt && (gpu_cal_nkernels > 0 || ctil_opt.multi_target)) {
-		kctx *k2 = kn_alloc(sizeof *k2);
-		uint32_t w2;
-		kn_init(k2, c, gi, 2);
-		if (kn_walk(k2, lvar, it, body) && (w2 = kn_compile(k2, form)) != 0) {
-			uint32_t *w = kn_alloc((size_t)w2 * sizeof *w), j;
-			for (j = 0; j < w2; j++)
-				w[j] = kg(k2, "GRVK-WORD", j, 0, 0, 0);
-			gi->key = ctil_gpu_kernel_key(w, w2);
-			free(w);
+	if (!k->failed && wcnt && (gpu_cal_nkernels > 0 || gpu_cal_nslots > 0 || ctil_opt.multi_target)) {
+		if (gpu_cal_nkernels > 0 || ctil_opt.multi_target) {
+			kctx *k2 = kn_alloc(sizeof *k2);
+			uint32_t w2;
+			kn_init(k2, c, gi, 2);
+			if (kn_walk(k2, lvar, it, body) && (w2 = kn_compile(k2, form)) != 0) {
+				uint32_t *w = kn_alloc((size_t)w2 * sizeof *w), j;
+				for (j = 0; j < w2; j++)
+					w[j] = kg(k2, "GRVK-WORD", j, 0, 0, 0);
+				gi->key = ctil_gpu_kernel_key(w, w2);
+				free(w);
+			}
+			free(k2);
 		}
-		free(k2);
+		if (gpu_cal_nslots > 0 && grvk_entry("GRVK-COMPILE-RDNA")) {
+			kctx *kr = kn_alloc(sizeof *kr);
+			int saved_spill = gi->spill;
+			uint32_t rcnt;
+			gi->spill = (2 + gi->scalar_words + gi->nbufs > 8);
+			kn_init(kr, c, gi, 2);
+			if (kn_walk(kr, lvar, it, body)) {
+				rcnt = kg(kr, "GRVK-COMPILE-RDNA", 0, 0, 0, 0);
+				if (rcnt && !kg(kr, "GRVK-RDNA-WHY", 0, 0, 0, 0)) {
+					uint32_t vgprs = kg(kr, "GRVK-RDNA-VGPRS", 0, 0, 0, 0);
+					uint32_t sgprs = kg(kr, "GRVK-RDNA-SGPRS", 0, 0, 0, 0);
+					uint32_t *rw = kn_alloc((size_t)(rcnt + 2u) * sizeof *rw), j;
+					rw[0] = 0x52444e32u;
+					rw[1] = (vgprs & 0xFFFFu) | ((sgprs & 0xFFFFu) << 16);
+					for (j = 0; j < rcnt; j++)
+						rw[2u + j] = kg(kr, "GRVK-RDNA-WORD", j, 0, 0, 0);
+					gi->has_rdna = 1;
+					gi->rdna_key = ctil_gpu_kernel_key(rw, rcnt + 2u);
+					free(rw);
+				}
+			}
+			gi->spill = saved_spill;
+			free(kr);
+		}
 	}
 	free(k);
 }
@@ -2973,8 +2999,8 @@ static void kn_emit_core(fctx *c, L form, L lvar, L body, L capt, lt *it, const 
 {
 	char *fname, *ctx, *sname;
 	kctx *k = kn_alloc(sizeof *k);
-	uint32_t wcnt, i;
-	int needs_int64;
+	uint32_t wcnt, rcnt = 0, r_vgprs = 0, r_sgprs = 0, i;
+	int needs_int64, nblobs = 1;
 	indep_outline(c, form, lvar, body, capt, it, &fname, &ctx, &sname);
 	kn_init(k, c, gi, 2);
 	if (!kn_walk(k, lvar, it, body) || !(wcnt = kn_compile(k, form)))
@@ -2989,6 +3015,38 @@ static void kn_emit_core(fctx *c, L form, L lvar, L body, L capt, lt *it, const 
 			sb_printf(par_out, "0x%08xu%s", kg(k, "GRVK-WORD", i, 0, 0, 0), i + 1u < wcnt ? ", " : "");
 		}
 		sb_add(par_out, "};\n");
+		/* Emit a second machine-independent target blob (GFX10.3 wave32 RDNA2 via SAT-proved grvrdna)
+		 * alongside SPIR-V whenever grvkern provides GRVK-COMPILE-RDNA. Spills params > 8 into binding 0
+		 * to match grvrdna's 8-word push kernarg ABI with zero changes in src/isel/. */
+		if (grvk_entry("GRVK-COMPILE-RDNA")) {
+			kctx *kr = kn_alloc(sizeof *kr);
+			int saved_spill = gi->spill;
+			gi->spill = (2 + gi->scalar_words + gi->nbufs > 8);
+			kn_init(kr, c, gi, 2);
+			if (kn_walk(kr, lvar, it, body)) {
+				rcnt = kg(kr, "GRVK-COMPILE-RDNA", 0, 0, 0, 0);
+				if (rcnt && !kg(kr, "GRVK-RDNA-WHY", 0, 0, 0, 0)) {
+					r_vgprs = kg(kr, "GRVK-RDNA-VGPRS", 0, 0, 0, 0);
+					r_sgprs = kg(kr, "GRVK-RDNA-SGPRS", 0, 0, 0, 0);
+					nblobs = 2;
+					sb_printf(par_out,
+						  "static const uint32_t %s_rdna[] = {\n\t0x52444e32u, 0x%08xu",
+						  fname, (r_vgprs & 0xFFFFu) | ((r_sgprs & 0xFFFFu) << 16));
+					for (i = 0; i < rcnt; i++) {
+						if (((i + 2u) % 8u) == 0)
+							sb_add(par_out, ",\n\t");
+						else
+							sb_add(par_out, ", ");
+						sb_printf(par_out, "0x%08xu", kg(kr, "GRVK-RDNA-WORD", i, 0, 0, 0));
+					}
+					sb_add(par_out, "};\n");
+				} else {
+					rcnt = 0;
+				}
+			}
+			gi->spill = saved_spill;
+			free(kr);
+		}
 		if (gi->nscalars > 0) {
 			sb_printf(par_out, "static const struct ctil_gpu_scalar_desc %s_sc[] = {\n", fname);
 			for (i = 0; i < (uint32_t)gi->nscalars; i++) {
@@ -3004,11 +3062,20 @@ static void kn_emit_core(fctx *c, L form, L lvar, L body, L capt, lt *it, const 
 			}
 			sb_add(par_out, "};\n");
 		}
-		sb_printf(par_out,
-			  "static const struct ctil_gpu_kernel_blob %s_blobs[] = {\n"
-			  "\t{ \"vk\", %s_spv, %uu * (uint32_t)sizeof(uint32_t), %du, 1u }\n"
-			  "};\n\n",
-			  fname, fname, wcnt, needs_int64);
+		if (nblobs == 2) {
+			sb_printf(par_out,
+				  "static const struct ctil_gpu_kernel_blob %s_blobs[] = {\n"
+				  "\t{ \"vk\", %s_spv, %uu * (uint32_t)sizeof(uint32_t), %du, 1u, 16u },\n"
+				  "\t{ \"amdgpu\", %s_rdna, %uu * (uint32_t)sizeof(uint32_t), %du, 1u, 8u }\n"
+				  "};\n\n",
+				  fname, fname, wcnt, needs_int64, fname, rcnt + 2u, needs_int64);
+		} else {
+			sb_printf(par_out,
+				  "static const struct ctil_gpu_kernel_blob %s_blobs[] = {\n"
+				  "\t{ \"vk\", %s_spv, %uu * (uint32_t)sizeof(uint32_t), %du, 1u, 16u }\n"
+				  "};\n\n",
+				  fname, fname, wcnt, needs_int64);
+		}
 	}
 	free(k);
 	emit(c, "{");
@@ -3033,9 +3100,9 @@ static void kn_emit_core(fctx *c, L form, L lvar, L body, L capt, lt *it, const 
 		c->ind--;
 		emit(c, "};");
 	}
-	emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u, %s_blobs, 1u, UINT64_C(0x%llx) };",
+	emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u, %s_blobs, %du, UINT64_C(0x%llx) };",
 	     gi->nbufs > 0 ? "ctil_bufs_" : "NULL", gi->nbufs, gi->nscalars > 0 ? fmt("%s_sc", fname) : "NULL", gi->nscalars,
-	     (unsigned long long)pf_sum_ops(pf), needs_int64, fname, (unsigned long long)(multi_target ? 0 : gpu_lat));
+	     (unsigned long long)pf_sum_ops(pf), needs_int64, fname, nblobs, (unsigned long long)(multi_target ? 0 : gpu_lat));
 	if (multi_target) {
 		emit(c, "switch (CTIL_PASSPLAN_PICK(%s, &ctil_kd_, UINT64_C(%llu), UINT64_C(%llu), UINT64_C(%llu), %uu)) {",
 		     nv, (unsigned long long)cpu_small_mc, (unsigned long long)cpu_wrk_start_mc,
