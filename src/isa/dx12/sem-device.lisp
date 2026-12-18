@@ -217,28 +217,33 @@
   (:cost :commands)
   (let ((va (if (= p-desc 0) 0
                 (dx12-in "D3D12_CONSTANT_BUFFER_VIEW_DESC" p-desc "BufferLocation"))))
+    (dx12-view-put m dest-descriptor 1 va 0 p-desc)
     (setf (gethash dest-descriptor (dx12-model-views m)) (list :cbv va p-desc))))
 
 (defdx12 ("ID3D12Device" "CreateShaderResourceView") (p-resource p-desc dest-descriptor)
   "write a shader resource view descriptor for P-RESOURCE into DEST-DESCRIPTOR"
   (:cost :commands)
+  (dx12-view-put m dest-descriptor 2 p-resource 0 p-desc)
   (setf (gethash dest-descriptor (dx12-model-views m)) (list :srv p-resource p-desc)))
 
 (defdx12 ("ID3D12Device" "CreateUnorderedAccessView")
     (p-resource p-counter-resource p-desc dest-descriptor)
   "write an unordered access view descriptor for P-RESOURCE into DEST-DESCRIPTOR"
   (:cost :commands)
+  (dx12-view-put m dest-descriptor 3 p-resource p-counter-resource p-desc)
   (setf (gethash dest-descriptor (dx12-model-views m))
         (list :uav p-resource p-counter-resource p-desc)))
 
 (defdx12 ("ID3D12Device" "CreateRenderTargetView") (p-resource p-desc dest-descriptor)
   "write a render target view descriptor for P-RESOURCE into DEST-DESCRIPTOR"
   (:cost :commands)
+  (dx12-view-put m dest-descriptor 4 p-resource 0 p-desc)
   (setf (gethash dest-descriptor (dx12-model-views m)) (list :rtv p-resource p-desc)))
 
 (defdx12 ("ID3D12Device" "CreateDepthStencilView") (p-resource p-desc dest-descriptor)
   "write a depth-stencil view descriptor for P-RESOURCE into DEST-DESCRIPTOR"
   (:cost :commands)
+  (dx12-view-put m dest-descriptor 5 p-resource 0 p-desc)
   (setf (gethash dest-descriptor (dx12-model-views m)) (list :dsv p-resource p-desc)))
 
 (defdx12 ("ID3D12Device" "CopyDescriptors")

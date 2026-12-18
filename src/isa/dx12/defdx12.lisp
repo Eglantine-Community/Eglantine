@@ -16,6 +16,14 @@
   (pipe-count 1 :type (unsigned-byte 32))
   (current-pso 0 :type (unsigned-byte 64))
   (root-sig-count 1 :type (unsigned-byte 32))
+  ;; the static record of the descriptor views (256 slots): the destination handle, the kind (1 CBV, 2 SRV, 3 UAV,
+  ;; 4 RTV, 5 DSV), the resource (or the CBV's address), the counter resource (or 0), and the view's descriptor
+  (view-count 0 :type (unsigned-byte 32))
+  (view-keys (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
+  (view-kinds (make-array 256 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (256)))
+  (view-res (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
+  (view-aux (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
+  (view-desc (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
   ;; the static record of each root signature: its parameter and static sampler counts, and its flags (64 slots)
   (root-sig-params (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
   (root-sig-samplers (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
@@ -405,6 +413,26 @@
             (aref (dx12-state-root-sig-flags s) k) flags
             (dx12-state-root-sig-count s) (1+ k)))
     k))
+
+;; ---- value-taking core of the descriptor view commands ----
+
+(defun dx12-view-put (s dest kind res aux desc)
+  "write a view of KIND (1 CBV, 2 SRV, 3 UAV, 4 RTV, 5 DSV) at the descriptor handle DEST -> its slot, or 256 when full"
+  (let ((slot 256))
+    (dotimes (i (dx12-state-view-count s))
+      (when (and (= slot 256) (= (aref (dx12-state-view-keys s) i) dest))
+        (setq slot i)))
+    (when (= slot 256)
+      (when (< (dx12-state-view-count s) 256)
+        (setq slot (dx12-state-view-count s))
+        (setf (dx12-state-view-count s) (1+ slot)
+              (aref (dx12-state-view-keys s) slot) dest)))
+    (when (< slot 256)
+      (setf (aref (dx12-state-view-kinds s) slot) kind
+            (aref (dx12-state-view-res s) slot) res
+            (aref (dx12-state-view-aux s) slot) aux
+            (aref (dx12-state-view-desc s) slot) desc))
+    slot))
 
 ;; ---- canonical core:gfx <-> Direct3D 12 enum maps ----
 

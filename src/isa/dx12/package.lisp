@@ -49,7 +49,7 @@
     #:dx12-alloc-handle #:dx12-register-resource #:dx12-register-heap #:dx12-register-dheap #:dx12-register-fence
     #:dx12-register-resource-from-desc
     #:dx12-queue-set-desc #:dx12-queue-execute #:dx12-queue-signal #:dx12-queue-wait
-    #:dx12-pipe-add #:dx12-rootsig-add
+    #:dx12-pipe-add #:dx12-rootsig-add #:dx12-view-put
     #:dx12-fence-completed #:dx12-fence-set-event #:dx12-fence-set-value
     #:dx12-cmdlist-open-as #:dx12-cmdlist-close #:dx12-cmdlist-reset
     #:dx12-root-sig-bake #:dx12/create-graphics-pipeline-state #:dx12/create-root-signature
