@@ -10,12 +10,13 @@ list(TRANSFORM XSPE_DX12_FL12_0 REPLACE "/model/${XSPE_DX12_MODEL}\\.lisp$" "/mo
 # Registry tables, constants, enums, bitmasks, types, structs, commands, formats, limits
 xspe_eval_test(dx12_registry ${XSPE_CORE} ${XSPE_DX12_FL12_0} ${dx12_dir}/registry.lisp)
 
-# Feature-level models (fl12_0, fl12_1, fl12_2) and compile-time feature folding
+# Feature-level models (fl12_0, fl12_1, fl12_2), the Xbox model xs12, and compile-time feature folding
 xspe_eval_test(dx12_models ${XSPE_CORE}
     ${PROJECT_SOURCE_DIR}/src/isa/dx12/package.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/dx12/model/fl12_0.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/dx12/model/fl12_1.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/dx12/model/fl12_2.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/dx12/model/xs12.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/dx12/registry.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/dx12/gen/limits.lisp
     ${dx12_dir}/models.lisp)

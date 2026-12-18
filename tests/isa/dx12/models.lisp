@@ -1,10 +1,10 @@
-;; Direct3D 12 feature-level models (fl12_0, fl12_1, fl12_2):
+;; Direct3D 12 feature-level models (fl12_0, fl12_1, fl12_2) and the Xbox model (xs12):
 ;; compile-time properties, features, and limit/feature resolution.
 ;; Golden: dx12_models.out.
 (in-package :isa.dx12)
 
 (setq *print-pretty* nil)
-(dolist (m '(fl12_0 fl12_1 fl12_2))
+(dolist (m '(fl12_0 fl12_1 fl12_2 xs12))
   (let ((props (core::find-model m)))
     (format t "~(~A~): family=~(~A~) role=~(~A~) fl=#x~X sm=~D rbtier=~D rts=~D tex2d=~D~%"
             m (getf props :family) (getf props :role)
@@ -33,6 +33,11 @@
         (core::model-has-all 'fl12_2 '(:raytracing-tier1-1))
         (core::model-has-all 'fl12_2 '(:mesh-shader-tier1))
         (core::model-has-all 'fl12_2 '(:variable-shading-rate-tier2)))
+(format t "xs12: fl=#x~X rt11=~S xbox-frame=~S xbox-pipe=~S~%"
+        (getf (core::find-model 'xs12) :feature-level)
+        (core::model-has-all 'xs12 '(:raytracing-tier1-1))
+        (core::model-has-all 'xs12 '(:xbox-frame-events))
+        (core::model-has-all 'xs12 '(:xbox-pipeline-cache)))
 (format t "spec-features: fl12_0(rov=~S) fl12_1(rov=~S,rt=~S) fl12_2(rt=~S,eb=~S)~%"
         (dx12-feature rasterizer-ordered-views "fl12_0")
         (dx12-feature rasterizer-ordered-views "fl12_1")
