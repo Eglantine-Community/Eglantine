@@ -4,15 +4,23 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <random>
 #include <tuple>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "common/page_table.h"
+#include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/device_memory.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/memory.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
@@ -232,6 +240,187 @@ TEST_CASE("GPU address translations follow page remaps and holes", "[memory_mana
     memory.Unmap(next, small_page);
     CHECK_FALSE(memory.GpuToCpuAddress(next - 1));
     CHECK_FALSE(memory.GpuToCpuAddress(next + 17));
+}
+
+TEST_CASE("GPU address translations keep TLB entries distinct across owners and eviction",
+          "[memory_manager]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    constexpr u64 small_page = 0x1000;
+    constexpr u64 big_bits = 16;
+    constexpr u64 big_page = 1ULL << big_bits;
+    constexpr GPUVAddr base = 0x4000'0000;
+    Tegra::MemoryManager first{system, device_memory, 32, 1ULL << 31, big_bits};
+    Tegra::MemoryManager second{system, device_memory, 32, 1ULL << 31, big_bits};
+    first.BindRasterizer(&rasterizer);
+    second.BindRasterizer(&rasterizer);
+    first.EnableNativeTiling();
+    second.EnableNativeTiling();
+
+    constexpr DAddr first_dev = 0x1000'0000;
+    constexpr DAddr second_dev = 0x2000'0000;
+    first.Map(base, first_dev, big_page, Tegra::PTEKind::PITCH, true);
+    second.Map(base, second_dev, big_page, Tegra::PTEKind::PITCH, true);
+    for (u32 offset = 0; offset < big_page; offset += 0x1140) {
+        CAPTURE(offset);
+        CHECK(first.GpuToCpuAddress(base + offset) == first_dev + offset);
+        CHECK(second.GpuToCpuAddress(base + offset) == second_dev + offset);
+    }
+
+    constexpr u32 pages = 1200;
+    const GPUVAddr small_base = base + big_page;
+    first.Map(small_base, first_dev + big_page, pages * small_page, Tegra::PTEKind::PITCH, false);
+    for (u32 pass = 0; pass < 2; ++pass) {
+        for (u32 page = 0; page < pages; ++page) {
+            const GPUVAddr gpu = small_base + page * small_page;
+            const u64 offset = (page * 37) & (small_page - 1);
+            CAPTURE(pass, page);
+            CHECK(first.GpuToCpuAddress(gpu + offset) ==
+                  first_dev + big_page + page * small_page + offset);
+            CHECK_FALSE(second.GpuToCpuAddress(gpu + offset));
+        }
+    }
+
+    constexpr u32 remapped_page = 300;
+    const GPUVAddr remapped = small_base + remapped_page * small_page;
+    first.Map(remapped, second_dev, small_page, Tegra::PTEKind::GENERIC_16BX2, false);
+    CHECK(first.GpuToCpuAddress(remapped + 0x18) == second_dev + 0x18);
+    first.Unmap(remapped, small_page);
+    CHECK_FALSE(first.GpuToCpuAddress(remapped + 0x18));
+    CHECK_FALSE(second.GpuToCpuAddress(remapped + 0x18));
+    first.Map(base, second_dev, big_page, Tegra::PTEKind::PITCH, true);
+    CHECK(first.GpuToCpuAddress(base + 0x28) == second_dev + 0x28);
+    CHECK(second.GpuToCpuAddress(base + 0x28) == second_dev + 0x28);
+}
+
+TEST_CASE("MemoryManager GpuToCpuSpan follows big and small page mappings", "[memory_manager]") {
+    const bool native = GENERATE(false, true);
+    CAPTURE(native);
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+    if (native) {
+        memory.EnableNativeTiling();
+    }
+
+    constexpr GPUVAddr base = 0x4000'0000;
+    constexpr DAddr dev_big = 0x1000'0000;
+    constexpr DAddr dev_small = 0x2000'0000;
+    constexpr u64 small_page = 0x1000;
+    constexpr u64 big_page = 0x10000;
+    memory.Map(base, dev_big, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(base + big_page, dev_small, 2 * small_page, Tegra::PTEKind::PITCH, false);
+    memory.MapSparse(base + big_page + 2 * small_page, small_page, false);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        CAPTURE(pass);
+        const auto [big_device, big_step] = memory.GpuToCpuSpan(base + 0x120, 0x20000);
+        REQUIRE(big_device);
+        CHECK(*big_device == dev_big + 0x120);
+        CHECK(big_step == big_page - 0x120);
+
+        const auto [limited_device, limited_step] = memory.GpuToCpuSpan(base + 0x120, 0x40);
+        REQUIRE(limited_device);
+        CHECK(*limited_device == dev_big + 0x120);
+        CHECK(limited_step == 0x40);
+
+        const auto [small_device, small_step] =
+            memory.GpuToCpuSpan(base + big_page + 0x300, 0x8000);
+        REQUIRE(small_device);
+        CHECK(*small_device == dev_small + 0x300);
+        CHECK(small_step == small_page - 0x300);
+
+        const auto [sparse_device, sparse_step] =
+            memory.GpuToCpuSpan(base + big_page + 2 * small_page, small_page);
+        CHECK_FALSE(sparse_device);
+        CHECK(sparse_step == small_page);
+
+        const auto [zero_device, zero_step] = memory.GpuToCpuSpan(base, 0);
+        CHECK_FALSE(zero_device);
+        CHECK(zero_step == 0);
+    }
+
+    memory.Map(base, dev_small, big_page, Tegra::PTEKind::PITCH, true);
+    const auto [remapped_device, remapped_step] = memory.GpuToCpuSpan(base + 0x44, 0x80);
+    REQUIRE(remapped_device);
+    CHECK(*remapped_device == dev_small + 0x44);
+    CHECK(remapped_step == 0x80);
+}
+
+TEST_CASE("MemoryManager ReadBlockUnsafe reads mixed mappings through spans", "[memory_manager]") {
+    const bool native = GENERATE(false, true);
+    CAPTURE(native);
+    ScopedSystemTestContext context;
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process{system.Kernel()};
+    SCOPE_EXIT {
+        system.Kernel().UnregisterKernelObject(&process);
+    };
+    constexpr GPUVAddr base = 0x4000'0000;
+    constexpr DAddr dev = 0x1000'0000;
+    constexpr u64 small_page = 0x1000;
+    constexpr u64 big_page = 0x10000;
+    constexpr u64 total = big_page + 3 * small_page;
+    constexpr u64 backing_offset = 0x10000;
+    constexpr VAddr vaddr = 0x10000;
+    u8* const backing = system.DeviceMemory().buffer.BackingBasePointer() + backing_offset;
+    std::memset(backing, 0, total);
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    for (u64 page = 0; page < total / small_page; ++page) {
+        const u64 page_index = (vaddr >> 12) + page;
+        auto& entry = table.entries.GetAndFault(page_index);
+        entry.Store(false, Common::PageType::Memory, 1,
+                    reinterpret_cast<uintptr_t>(backing + page * small_page) - (page_index << 12));
+    }
+    process.GetMemory().SetCurrentPageTable(process);
+    Tegra::MaxwellDeviceMemoryManager device_memory{system.DeviceMemory()};
+    const auto asid = device_memory.RegisterProcess(&process.GetMemory());
+    device_memory.Map(dev, vaddr, total, asid);
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+    if (native) {
+        memory.EnableNativeTiling();
+    }
+    memory.Map(base, dev, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(base + big_page, dev + big_page, 3 * small_page, Tegra::PTEKind::PITCH, false);
+
+    std::vector<u8> source(total);
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        source[i] = static_cast<u8>((i * 131U + 17U) >> 1);
+    }
+    memory.WriteBlockUnsafe(base, source.data(), source.size());
+    std::vector<u8> read(total);
+    memory.ReadBlockUnsafe(base, read.data(), read.size());
+    CHECK(read == source);
+
+    constexpr std::size_t edge = big_page - 0x24;
+    std::vector<u8> tail(0x400);
+    memory.ReadBlockUnsafe(base + edge, tail.data(), tail.size());
+    CHECK(std::equal(tail.begin(), tail.end(), source.begin() + edge));
+
+    std::vector<u8> single(0x40);
+    memory.ReadBlockUnsafe(base + big_page + 0x100, single.data(), single.size());
+    CHECK(std::equal(single.begin(), single.end(), source.begin() + big_page + 0x100));
+
+    memory.Unmap(base + big_page + small_page, small_page);
+    memory.ReadBlockUnsafe(base, read.data(), read.size());
+    bool matches = true;
+    for (std::size_t i = 0; i < total && matches; ++i) {
+        const bool hole = i >= big_page + small_page && i < big_page + 2 * small_page;
+        const u8 expected = hole ? 0 : source[i];
+        matches = read[i] == expected;
+    }
+    CHECK(matches);
 }
 
 TEST_CASE("Command snapshots refresh the interrupted entry and all subsequent entries",

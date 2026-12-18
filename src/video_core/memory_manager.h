@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 #include <boost/container/small_vector.hpp>
 
@@ -74,10 +75,13 @@ public:
             return std::nullopt;
         }
         const u64 serial = GetMapSerial();
-        return UsesNativeTiling() ? TranslatePage(addr) : CachedAddress(addr, serial);
+        return UsesNativeTiling() ? TranslatePage(addr, serial) : CachedAddress(addr, serial);
     }
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
+
+    [[nodiscard]] std::pair<std::optional<DAddr>, u64> GpuToCpuSpan(GPUVAddr addr,
+                                                                    u64 max_size) const;
 
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
@@ -239,6 +243,7 @@ private:
 
     const u64 address_space_bits;
     GPUVAddr split_address;
+    const size_t unique_identifier;
     static constexpr size_t page_bits{12};
     static constexpr size_t page_size{1ULL << page_bits};
     static constexpr size_t page_mask{page_size - 1ULL};
@@ -271,23 +276,8 @@ private:
         return static_cast<EntryType>((word >> (2 * (page % 32))) & 3);
     }
 
-    [[nodiscard]] std::optional<DAddr> TranslatePage(GPUVAddr addr) const {
-        const bool big = GetEntry(addr, true) == EntryType::Mapped;
-        if (!big && GetEntry(addr, false) != EntryType::Mapped) {
-            return std::nullopt;
-        }
-        const size_t index = PageEntryIndex(addr, big);
-        const DAddr page = big ? big_page_table_dev[index] : page_table[index];
-        const DAddr device_addr =
-            (page << cpu_page_bits) + (addr & (big ? big_page_mask : page_mask));
-        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
-            ReportInvalidAddress(addr, device_addr);
-            return std::nullopt;
-        }
-        return device_addr;
-    }
-
     static void ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr);
+    [[nodiscard]] std::optional<DAddr> TranslatePage(GPUVAddr addr, u64 serial) const;
     [[nodiscard]] std::optional<DAddr> CachedAddress(GPUVAddr gpu_addr, u64 serial) const;
 
     inline void SetEntry(size_t position, EntryType entry, bool is_big_page);
@@ -302,21 +292,20 @@ private:
 
     bool native_tiling{};
     mutable std::mutex guard;
-    std::atomic<u64> map_serial{};
+    alignas(64) std::atomic<u64> map_serial{};
 
     struct ContinuousRun {
         GPUVAddr end;
         DAddr device_addr;
     };
-    std::map<GPUVAddr, ContinuousRun> continuous_runs;
+    alignas(64) std::map<GPUVAddr, ContinuousRun> continuous_runs;
     mutable std::shared_ptr<const MappingSnapshot> snapshot;
     mutable u64 snapshot_serial{};
     mutable std::mutex runs_guard;
 
     static constexpr size_t continuous_bits = 64;
 
-    const size_t unique_identifier;
-    VideoCommon::InvalidationAccumulator accumulator;
+    alignas(64) VideoCommon::InvalidationAccumulator accumulator;
 
     static std::atomic<size_t> unique_identifier_generator;
 
