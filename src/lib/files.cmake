@@ -21,6 +21,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/../core/crypto/mac.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/crypto/sha256.lisp
     ${CMAKE_CURRENT_LIST_DIR}/inflate.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/gdeflate.lisp
     ${CMAKE_CURRENT_LIST_DIR}/deflate.lisp
     ${CMAKE_CURRENT_LIST_DIR}/zstd.lisp
     ${CMAKE_CURRENT_LIST_DIR}/keyfile.lisp
