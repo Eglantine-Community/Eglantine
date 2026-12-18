@@ -7,8 +7,8 @@
 ;;
 ;; The programs: straight code at 80010000h (KSEG0, cached) or A0010000h (KSEG1, uncached: 7 cycles a fetch, so the
 ;; event bound refuses more blocks), ending in a jump back to its start, run for a fixed count of instructions
-;; with the machine's events (the video beam, the timers) between: the instructions with plans
-;; (REC-COVERED-NAMES), loads with a native way at r29 (RAM, 80040000h, aligned and at times not: an address
+;; with the machine's events (the video beam, the timers) between. Draw from the R3000A description, with
+;; loads at r29 (RAM, 80040000h, aligned and at times not: an address
 ;; error) and at r28 (the scratchpad, 1F800000h: the interpreter's way), I_STAT at r27 (1F801000h: a device, which
 ;; the block leaves before), stores at r29, LWL and LWR (they merge with the load in flight), the multiplier (its
 ;; waits), ADD, ADDI and SUB (an overflow at times), forward branches and jumps of 1 to 4 words (never in a delay
@@ -36,25 +36,36 @@
     (setq *seed* (ldb (byte 64 0) (+ (* *seed* 6364136223846793005) 1442695040888963407)))
     (mod (ash *seed* -24) n))
 
-  (defparameter *mem-names* '("LW" "LB" "LBU" "LH" "LHU" "LWL" "LWR" "SW" "SB" "SH"))
-  (defparameter *other-names* '("MULT" "MULTU" "DIV" "DIVU" "MFHI" "MFLO" "MTHI" "MTLO" "ADD" "ADDI" "SUB" "SRAV"))
+  ;; Draw in ISA definition order, independent of the host's plans. RANDOM-BRANCH
+  ;; supplies forward control flow. Keep indirect jumps, status changes and
+  ;; raw coprocessor encodings out of the straight code.
+  (defparameter *straight-insns*
+    (loop for insn in (isa-insn-list 'isa.mips::r3000a)
+          unless (or (intersection (mapcar #'car (insn-fields insn))
+                                   '(isa.mips::offset isa.mips::target isa.mips::cofun))
+                     (member (symbol-name (insn-name insn)) '("JR" "JALR" "MTC0" "RFE") :test #'string=))
+            collect insn))
 
-  (defun r3k-names ()
-    (append (mapcar #'symbol-name (rec-covered-names)) *mem-names* *mem-names* *other-names*))
+  ;; Keep extra draws for ordinary memory accesses, including the LW that can reach I_STAT.
+  (defparameter *drawn-insns*
+    (let ((memory (loop for name in '(isa.mips::lw isa.mips::lb isa.mips::lbu isa.mips::lh isa.mips::lhu
+                                      isa.mips::lwl isa.mips::lwr isa.mips::sw isa.mips::sb isa.mips::sh)
+                        collect (find-insn 'isa.mips::r3000a name))))
+      (append *straight-insns* memory memory)))
 
   (defun mem-size (n)
-    (cond ((member n '("LW" "SW" "LWL" "LWR") :test #'string=) 4)
+    (cond ((member n '("LB" "LBU" "SB") :test #'string=) 1)
           ((member n '("LH" "LHU" "SH") :test #'string=) 2)
-          (t 1)))
+          (t 4)))
 
   (defun random-insn ()
-    (let* ((names (r3k-names))
-           (insn (find-insn 'isa.mips::r3000a (intern (nth (lcg (length names)) names) :isa.mips)))
+    (let* ((insn (nth (lcg (length *drawn-insns*)) *drawn-insns*))
            (name (symbol-name (insn-name insn)))
-           (mem (member name *mem-names* :test #'string=))
+           (flags (fifth (isa.mips::mips-encoding-entry (insn-name insn) :r3000a)))
+           (mem (intersection flags '(:lm :cld :sm)))
            ;; the base: RAM mostly, the scratchpad at times, I_STAT for a word load now and then
            (base (cond ((not mem) 0)
-                       ((and (string= name "LW") (= (lcg 16) 0)) 27)
+                       ((and (string= name "LW") (= (lcg 4) 0)) 27)
                        ((= (lcg 4) 0) 28)
                        (t 29))))
       (apply #'isa-encode 'isa.mips::r3000a (insn-name insn)
@@ -195,13 +206,15 @@
     (dotimes (i 256) (isa.mips::mips-bus-write32 (+ #x1F800000 (* 4 i)) (wrap 32 (* (+ i 7) #x7F4A7C15))))
     (isa.mips::mips-reset cpu pc)
     ;; what neither reset sets: each arm starts from the same state, not the one the run before it left
-    (setf (aref (isa.mips::mips-cop0 cpu) 12) 0
+    ;; Enable the GTE for random programs so its instructions run instead of trapping.
+    (setf (aref (isa.mips::mips-cop0 cpu) 12) (if (< k 0) 0 #x40000000)
           (aref (isa.mips::mips-cop0 cpu) 8) 0 (aref (isa.mips::mips-cop0 cpu) 13) 0 (aref (isa.mips::mips-cop0 cpu) 14) 0
           (isa.mips::mips-hi cpu) 0 (isa.mips::mips-lo cpu) 0 (isa.mips::mips-ldv cpu) 0 (isa.mips::mips-lfv cpu) 0)
     ;; the last step's charge, which each step sets anew (sched.lisp PS1-CPU-STEP): as a step leaves it
     (setq sys.ps1::*fetch-cycles* 1 sys.ps1::*data-cycles* 0 sys.ps1::*fetch-word* 0)
     (dotimes (i 32)
-      (setf (aref (isa.mips::mips-gpr cpu) i) (if (< k 0) 0 (aref *init* (+ (* 32 k) i)))))
+      (setf (aref (isa.mips::mips-cop2d cpu) i) 0 (aref (isa.mips::mips-cop2c cpu) i) 0
+            (aref (isa.mips::mips-gpr cpu) i) (if (< k 0) 0 (aref *init* (+ (* 32 k) i)))))
     (setf (aref (isa.mips::mips-gpr cpu) 0) 0
           (aref (isa.mips::mips-gpr cpu) 26) 0
           (aref (isa.mips::mips-gpr cpu) 27) #x1F801000
@@ -225,18 +238,18 @@
   (wrap 64 (+ (* h 31) (logxor x (ash h -17)))))
 
 ;; the state compared, a part a value: the CPU's registers, its other slots, the clock, the cache's tags, the data
-(defconstant +parts+ 59)
-(declaim (type (simple-array u64 (59)) *got* *was*))
-(defparameter *got* (make-array 59 :element-type '(unsigned-byte 64) :initial-element 0))
-(defparameter *was* (make-array 59 :element-type '(unsigned-byte 64) :initial-element 0))
+(defconstant +parts+ 60)
+(declaim (type (simple-array u64 (60)) *got* *was*))
+(defparameter *got* (make-array 60 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *was* (make-array 60 :element-type '(unsigned-byte 64) :initial-element 0))
 ;; each arm's state as it starts, which must be the same: what an arm leaves must not reach the next
-(declaim (type (simple-array u64 (59)) *start-was* *start-got*))
-(defparameter *start-was* (make-array 59 :element-type '(unsigned-byte 64) :initial-element 0))
-(defparameter *start-got* (make-array 59 :element-type '(unsigned-byte 64) :initial-element 0))
+(declaim (type (simple-array u64 (60)) *start-was* *start-got*))
+(defparameter *start-was* (make-array 60 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *start-got* (make-array 60 :element-type '(unsigned-byte 64) :initial-element 0))
 
 (defun state-parts ()
   "*GOT* = the state, a part a value: 0-31 the GPRs, then hi lo pc npc nnpc ldr ldv lfr lfv bd bt jmp exc, COP0's 8
-   12 13 14, now insns muldiv-free gte-free fetch-cycles data-cycles fetch-word, the tags, the data, the scratchpad"
+   12 13 14, now insns muldiv-free gte-free fetch-cycles data-cycles fetch-word, the tags, the data, the scratchpad, the GTE"
   (let ((cpu sys.ps1::*cpu*) (h 0))
     (declare (type u64 h))
     (dotimes (i 32) (setf (aref *got* i) (aref (isa.mips::mips-gpr cpu) i)))
@@ -257,11 +270,15 @@
     (dotimes (i 256) (setq h (mix h (isa.mips::mips-bus-read32 (+ #x80000000 +data+ (* 4 i))))))
     (setf (aref *got* 57) h h 0)
     (dotimes (i 256) (setq h (mix h (isa.mips::mips-bus-read32 (+ #x1F800000 (* 4 i))))))
-    (setf (aref *got* 58) h))
+    (setf (aref *got* 58) h h 0)
+    (dotimes (i 32)
+      (setq h (mix h (aref (isa.mips::mips-cop2d cpu) i)))
+      (setq h (mix h (aref (isa.mips::mips-cop2c cpu) i))))
+    (setf (aref *got* 59) h))
   nil)
 
 (defun parts-hash (a)
-  (declare (type (simple-array u64 (59)) a))
+  (declare (type (simple-array u64 (60)) a))
   (let ((h 0))
     (declare (type u64 h))
     (dotimes (i +parts+) (setq h (mix h (aref a i))))
@@ -280,7 +297,8 @@
         ((= i 50) (host-write-string "insns")) ((= i 51) (host-write-string "muldiv-free"))
         ((= i 52) (host-write-string "gte-free")) ((= i 53) (host-write-string "fetch-cycles"))
         ((= i 54) (host-write-string "data-cycles")) ((= i 55) (host-write-string "fetch-word"))
-        ((= i 56) (host-write-string "tags")) ((= i 57) (host-write-string "data")) (t (host-write-string "scratchpad")))
+        ((= i 56) (host-write-string "tags")) ((= i 57) (host-write-string "data"))
+        ((= i 58) (host-write-string "scratchpad")) (t (host-write-string "gte")))
   nil)
 
 (defun arm (pc from n k on)
@@ -344,9 +362,12 @@
   (host-write-string "the stack")
   (compare #x80016000 +stack-at+ +stack-len+ -1)
   (host-write-string "blocks ") (host-write-udec *rec-blocks*)
-  (host-write-string "; instructions native ") (host-write-udec *rec-native*)
-  (host-write-string ", interpreted ") (host-write-udec *rec-fallback*)
-  (host-write-string "; branches ") (host-write-udec *rec-branches*)
+  (host-newline)
+  (host-write-string "instructions native ") (host-write-udec *rec-native*)
+  (host-newline)
+  (host-write-string "instructions fallback ") (host-write-udec *rec-fallback*)
+  (host-newline)
+  (host-write-string "branches ") (host-write-udec *rec-branches*)
   (host-write-string " (native slots ") (host-write-udec *rec-slots-native*) (host-write-string ")")
   (host-write-string "; device exits ") (host-write-udec *rec-io-exits*)
   (host-write-string ", lines dropped ") (host-write-udec *rec-dropped*)

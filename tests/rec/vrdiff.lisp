@@ -6,13 +6,11 @@
 ;; must end in the same state. Lowered to C (tests/rec/tests.cmake: with
 ;; -m32 -march=i486 for IA-32) the blocks are real host code.
 ;;
-;; The programs: the instructions with plans (REC-COVERED-NAMES), forward
-;; branches and jumps of 1 to 4 words (never in a delay slot), and others
-;; the blocks call the interpreter for (shifts by a register, the
-;; multiplier, 64-bit ones, LW and SW at r29, which holds a KSEG0 data
-;; address and which no instruction writes), random register fields (r0
-;; among them, and equal fields), random immediates. The registers start as
-;; random 64-bit values, half of them sign-extended 32-bit ones. Each
+;; The programs draw from the VR4300 description, with forward branches
+;; and jumps of 1 to 4 words (never in a delay slot) and data accesses
+;; at r29, which holds a KSEG0 data address. No instruction writes r29.
+;; Register fields include r0 and equal fields. Immediates are random.
+;; The registers start as random 64-bit values, half of them sign-extended 32-bit ones. Each
 ;; program runs whole, then again with budgets that end blocks early.
 (in-package :rec)
 
@@ -29,22 +27,33 @@
     (mod (ash *seed* -24) n))
   (defun lcg64 () (logior (ash (lcg (ash 1 32)) 32) (lcg (ash 1 32))))
 
-  (defparameter *other-names* '("SLLV" "SRLV" "SRAV" "MULT" "MULTU" "MFHI" "MFLO" "MTHI" "MTLO" "DADDU" "DSUBU"
-                                "DSLL" "DSRL" "DSRA" "DSRL32" "SLTI" "SRA" "DADDIU" "LW" "SW" "LBU" "SB"))
-
-  (defun vr-names ()
-    (append (mapcar #'symbol-name (rec-covered-names)) *other-names*))
+  ;; Draw in ISA definition order, independent of the host's plans. RANDOM-BRANCH
+  ;; supplies forward control flow. Keep indirect jumps, system state changes
+  ;; and raw coprocessor encodings out of the straight code.
+  (defparameter *straight-insns*
+    (loop for insn in (isa-insn-list 'isa.mips::vr4300)
+          unless (or (intersection (mapcar #'car (insn-fields insn))
+                                   '(isa.mips::offset isa.mips::target isa.mips::cofun))
+                     (member (symbol-name (insn-name insn))
+                             '("JR" "JALR" "ERET" "RFE" "WAIT" "MTC0" "DMTC0" "CTC0" "TLBWI" "TLBWR"
+                               "TLBR" "TLBP" "CACHE") :test #'string=))
+            collect insn))
 
   (defun random-insn ()
-    (let* ((names (vr-names))
-           (insn (find-insn 'isa.mips::vr4300 (intern (nth (lcg (length names)) names) :isa.mips)))
-           (mem (member (symbol-name (insn-name insn)) '("LW" "SW" "LBU" "SB") :test #'string=)))
+    (let* ((insn (nth (lcg (length *straight-insns*)) *straight-insns*))
+           (flags (fifth (isa.mips::mips-encoding-entry (insn-name insn) :vr4300)))
+           (mem (intersection flags '(:lm :cld :sm))))
       (apply #'isa-encode 'isa.mips::vr4300 (insn-name insn)
              (loop for (f nil w) in (insn-fields insn)
                    for n = (symbol-name f)
                    append (list (intern n :keyword)
                                 (cond ((and mem (string= n "RS")) 29)
-                                      ((and mem (string= n "IMM")) (* 4 (lcg 64)))
+                                      ((and mem (string= n "IMM")) (* 8 (lcg 32)))
+                                      ;; Random and Count depend on retirement and clock accounting.
+                                      ;; Read stable COP0 state in this instruction semantics test.
+                                      ((and (string= n "RD")
+                                            (member (symbol-name (insn-name insn)) '("MFC0" "DMFC0") :test #'string=))
+                                       (nth (lcg 8) '(8 12 13 14 15 16 17 30)))
                                       ((member n '("RS" "RT" "RD") :test #'string=)
                                        (if (= (lcg 6) 0) 0 (1+ (lcg 28))))
                                       (t (lcg (ash 1 w)))))))))
@@ -123,12 +132,13 @@
 (defun init (cpu k)
   "the state program K starts from, and its data"
   (declare (type isa.mips::mips cpu) (type u32 k))
+  ;; Floating-point registers, coprocessor latches and LL/SC state must also start fresh.
+  (isa.mips::vr4300-reset cpu)
   (isa.mips::mips-reset cpu #x80001000)
   (setf (aref (isa.mips::mips-cop0 cpu) 12) #x60000000)   ; Status: kernel mode, no interrupts, COP1 and COP2 usable
   (dotimes (i 32) (setf (aref (isa.mips::mips-gpr cpu) i) (aref *init* (+ (* 32 k) i))))
   (setf (aref (isa.mips::mips-gpr cpu) 0) 0
-        (aref (isa.mips::mips-gpr cpu) 29) #xFFFFFFFF80040000
-        (isa.mips::mips-hi cpu) 0 (isa.mips::mips-lo cpu) 0)
+        (aref (isa.mips::mips-gpr cpu) 29) #xFFFFFFFF80040000)
   (dotimes (i 64) (isa.mips::mips-bus-write32 (+ +data+ (* 4 i)) (wrap 32 (* (+ i 1) #x9E3779B9))))
   ;; the exception vector (80000180h): back past the instruction that raised (a trap condition that held, an
   ;; overflow), so the program goes on: MFC0 k1, EPC; ADDIU k1, k1, 4; MTC0 k1, EPC; ERET
@@ -146,6 +156,10 @@
   (let ((h 0))
     (declare (type u64 h))
     (dotimes (i 32) (setq h (mix h (aref (isa.mips::mips-gpr cpu) i))))
+    (dotimes (i 32) (setq h (mix h (aref (isa.mips::mips-fpd cpu) i))))
+    (setq h (mix h (isa.mips::mips-fcr31 cpu)))
+    (setq h (mix h (isa.mips::mips-cop2l cpu)))
+    (setq h (mix h (isa.mips::mips-llbit cpu)))
     (setq h (mix h (isa.mips::mips-hi cpu)))
     (setq h (mix h (isa.mips::mips-lo cpu)))
     (setq h (mix h (isa.mips::mips-pc cpu)))
@@ -344,9 +358,12 @@
   (host-write-string "blocks ") (host-write-udec *rec-blocks*)
   (host-write-string ", run ") (host-write-udec *rec-entered*)
   (host-write-string " (went on through links ") (host-write-udec (rec-linked)) (host-write-string ")")
-  (host-write-string "; instructions native ") (host-write-udec *rec-native*)
-  (host-write-string ", interpreted ") (host-write-udec *rec-fallback*)
-  (host-write-string "; branches ") (host-write-udec *rec-branches*)
+  (host-newline)
+  (host-write-string "instructions native ") (host-write-udec *rec-native*)
+  (host-newline)
+  (host-write-string "instructions fallback ") (host-write-udec *rec-fallback*)
+  (host-newline)
+  (host-write-string "branches ") (host-write-udec *rec-branches*)
   (host-write-string " (native slots ") (host-write-udec *rec-slots-native*) (host-write-string ")")
   (host-newline)
   ;; the loads a block runs from RDRAM natively (REC-LOAD-BITS): one gone turns into the interpreter's
