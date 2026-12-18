@@ -1539,6 +1539,7 @@
 
   ;; the host table (tile.lisp): what a pair onto x86-64 binds and emits with
   (define-isel-host :x86
+    :title "x86-64"
     :tiles x86-tiles :narrow-tiles x86-scalar-tiles :search-tiles x86-all-tiles :leaf-p x86-leaf-p :cost x86-cost
     :alternatives x86-scalar-alternatives :trap-tiles x86-div-tiles :trap-extend x86-trap-extend
     :plan-cost x86-plan-cost :held-leaves x86-plan-pool-leaves :share-saving x86-share-saving :leaf-cost x86-leaf-cost :unify-hook x86-unify-hook :bind-target x86-bind-target

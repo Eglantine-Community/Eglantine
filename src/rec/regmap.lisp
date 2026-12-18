@@ -113,7 +113,7 @@
     "the host register (a name) that holds the guest stack pointer's host address on HOST (:x86-64 :i386 :a64), nil
      when the build's machine declares no direct stack or the host ABI frees no register for it"
     (let ((guest (abi-of-build)) (ram (getf (find-model 'build nil) :stack-ram)) (h (abi-of-host host)))
-      (and guest ram (abi guest :sp) (abi h :fp-optional)
+      (and guest ram (not (host-layer host :byte-regs)) (abi guest :sp) (abi h :fp-optional)
            (member (abi h :fp) (abi h :callee-saved) :test #'string=)
            (abi h :fp))))
 

@@ -407,20 +407,31 @@
                 (setq x (second (third val)))
                 (push (fourth a) ks)))))))))
 
-;; ---- a MIPS model's pairs onto the x86 family ----------------------------------------------
-;; A pair of a MIPS model with x86-64 (mipsx86.lisp) or IA-32 (mipsi386.lisp)
-;; differs from another only in how a host register holds a guest one: the
-;; VR4300's whole (x86-64) or as two 32-bit halves (IA-32), the R3000A's
-;; 32 bits in a 64-bit register (x86-64). Each pair says that once, in its
-;; DEFINE-MIPS-REC-HOST; the searches, the proofs and the listings below are
-;; the same for all, and the recompiler (src/rec/mips.lisp) takes their
-;; plans by the host's key and the model.
+;; ---- a MIPS model onto any CPU host ---------------------------------------------------------
+;; A pair of a MIPS model with any CPU host differs only in the host's
+;; register width (:gpr-width, default 64) vs the guest model's :xlen (32
+;; or 64): whole 64-bit registers, 32-bit values in a 32-bit or 64-bit
+;; host register, or 64-bit registers split into two 32-bit halves
+;; (split.lisp). MIPS-REC-HOST-DERIVE computes the terms directly from
+;; those declarations; the searches, the proofs and the listings below are
+;; the same for every host and model, and the recompiler (src/rec/mips.lisp)
+;; takes their plans by the host's key and the model.
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(define-mips-rec-host mips-rec-variants mips-rec-branch-variants mips-rec-load-variants
+  (export '(mips-rec-variants mips-rec-branch-variants mips-rec-load-variants
             mips-rec-store-variants mips-store-info print-mips-rec-stores
             mips-rec-window-variants mips-branch-info mips-jump-target mips-load-info mips-inflight-p
             print-mips-rec print-mips-rec-branches print-mips-rec-loads print-mips-rec-windows mips-uwidth mips-normal
-            mips-field-widths))
+            mips-field-widths mips-32-view))
+
+  ;; In kernel mode (Status, its guard), KSEG0 and KSEG1 are unmapped, the low 512 MiB of physical
+  ;; addresses [VR4300, 5.2.4]; and a jump's 64-bit target is its 32-bit pc slot where it is a sign-extended
+  ;; 32-bit address (vrdefs.lisp, VR4300-PC-TARGET). Elsewhere each call is the interpreter's.
+  (define-guest-address-map isa.mips::vr4300 isa.mips:vr4300-translate :address 1 :size 3
+    :ranges ((#xFFFFFFFF80000000 #xFFFFFFFFBFFFFFFF (logand va #x1FFFFFFF)))
+    :when (let ((status (aref (isa.mips::mips-cop0 cpu) 12)))
+            (or (/= (logand status 6) 0) (= (logand status #x18) 0))))
+  (define-guest-address-map isa.mips::vr4300 isa.mips::vr4300-pc-target :address 1
+    :ranges ((0 #x7FFFFFFF (wrap 32 va)) (#xFFFFFFFF80000000 #xFFFFFFFFFFFFFFFF (wrap 32 va))))
 
   (defun mips-uwidth (insn bits)
     "the leaves' widths in a host's terms: a register BITS, a register of
@@ -444,53 +455,110 @@
     "((field . width) ...) of INSN"
     (mapcar (lambda (f) (cons (first f) (third f))) (insn-fields insn)))
 
-  (defvar *mips-rec-hosts* nil "(((isel host key . model) . plist) ...): each pair's DEFINE-MIPS-REC-HOST")
+  (defun mips-32-view (insn &optional loaded)
+    "((guest (:reg f)) . (wrap 32 (:reg f))) for each register field of INSN:
+     a 32-bit MIPS register held in a host register's low 32 bits"
+    (declare (ignore loaded))
+    (loop for f in (insn-fields insn)
+          collect (cons (list :reg (first f)) `(wrap 32 (:reg ,(first f))))))
 
-  (defmacro define-mips-rec-host (key model &rest plist)
-    "the pair of MIPS model MODEL (a keyword: :vr4300, :r3000a) onto isel
-     host KEY, in PLIST:
-       :title    () -> the host's name in a listing
-       :note     a string the listing's first line adds, or nil
-       :bits     a guest register's bits in a host register of the plans
-       :value    (insn dest e) -> the writes of E, the value INSN writes to
-                 its GPR field DEST (in the guest's terms), in the host's
-                 terms; nil when it has none
-       :inflight (insn e) -> the writes of E, the value a load puts in
-                 flight (the R3000A's load delay), in the host's terms
-                 (absent: the model has no load delay)
-       :wide     (insn dest lo file hi whole) -> the writes of an
-                 instruction whose result is GPR field DEST, LO, and FILE's
-                 register of that field, HI (MIPS-GUEST-WIDE: the R5900's
-                 128-bit results), in the host's terms: one write of WHOLE,
-                 (TARGET . X) of a :join view's register when the two are
-                 its parts (else nil), or (:gpr DEST) and (:rf FILE DEST);
-                 nil when it has none (absent: the host leaves them to the
-                 interpreter)
-       :cond     (insn c) -> (b2i C) in the host's terms, nil when none
-       :address  (insn va base) -> the writes of a load's address VA, BASE
-                 its base register field (nil for a window's: the RSP's),
-                 nil when none; (:keep 0) holds the address the block tests
-                 and reads
-       :stored   (insn x) -> the writes of the register X a window's store
-                 takes its bytes from, to (:keep 1) (absent: no store)
-       :view     (insn loaded) -> ((leaf . expression) ...): the proof's view
-                 of each guest register of INSN, and of the loaded bits (:reg
-                 +LOADED-REG+) when LOADED, in the host's registers (nil: as they are)
-       :want     (target base view) -> what an address write other than
-                 (:keep 0) must equal (absent: there is none)
-       :check    (insn va base view) -> nil when the address writes give an
-                 address the block may read, else the status of the proof
-                 that failed (absent: (:keep 0) alone, nothing to add)"
-    `(setq *mips-rec-hosts* (acons (cons ,key ,model) (list ,@plist)
-                                   (remove (cons ,key ,model) *mips-rec-hosts* :key #'car :test #'equal))))
+  (defun mips-32-value (insn e hbits)
+    "E, a 32-bit MIPS value of INSN, in an HBITS-bit host register: its
+     registers through MIPS-32-VIEW, the result zero-extended to HBITS"
+    (let ((inner `(wrap 32 ,(sublis (mips-32-view insn) e :test #'equal))))
+      (mips-normal (if (> hbits 32) `(wrap ,hbits ,inner) inner) insn hbits)))
+
+  (defun vr4300-base-guard (f)
+    "1 when register F (held as 32-bit halves) is a negative sign-extended
+     32-bit value (its high half all ones, its low half's bit 31 set): then
+     an address F + a 16-bit offset whose low half has bit 31 set (a KSEG0
+     or KSEG1 one) has the high half all ones, a sign-extended 32-bit
+     address; 0 sends the access the interpreter's way"
+    `(b2i (= (wrap 32 (logand (:reg (+ 32 ,f)) (wrap 32 (ash (sext 32 (wrap 32 (:reg ,f))) -31)))) #xFFFFFFFF)))
+
+  (defun mips-host-title-fn (key)
+    (lambda ()
+      (let ((t0 (host-entry (isel-host key) :title nil)))
+        (cond ((functionp t0) (funcall t0))
+              ((stringp t0) t0)
+              (t (string-downcase (symbol-name key)))))))
+
+  (defun mips-rec-host-derive (key guest)
+    "derive the recompiler host terms for MIPS model GUEST onto isel host KEY
+     purely from the host's :gpr-width and the guest model's :xlen"
+    (let* ((host (isel-host key))
+           (hbits (or (host-entry host :gpr-width nil) 64))
+           (m (mips-model-key guest))
+           (xlen (isa.mips:mips-model-prop :xlen m))
+           (title (mips-host-title-fn key)))
+      (cond
+        ((and (eql xlen 64) (>= hbits 64))
+         (list :title title
+               :bits 64
+               :value (lambda (insn dest e) (list (cons (list :gpr dest) (mips-normal `(wrap 64 ,e) insn 64))))
+               :cond (lambda (insn c) (mips-normal `(b2i ,c) insn 64))
+               :address (lambda (insn va base)
+                          (declare (ignore base))
+                          (list (cons '(:keep 0) (mips-normal `(wrap 64 ,va) insn 64))))
+               :stored (lambda (insn x) (list (cons '(:keep 1) (mips-normal `(wrap 64 ,x) insn 64))))
+               :wide (lambda (insn dest lo file hi whole)
+                       (if whole
+                           (list (cons (car whole)
+                                       (mips-normal (join-view-fold `(wrap 128 ,(cdr whole)) (insn-isa insn)) insn 64)))
+                           (list (cons (list :gpr dest) (mips-normal `(wrap 64 ,lo) insn 64))
+                                 (cons (list :rf file dest) (mips-normal `(wrap 64 ,hi) insn 64)))))))
+        ((and (eql xlen 32) (>= hbits 32))
+         (list :title title
+               :note (if (> hbits 32) "a register in a host register's low half" "a register in a host register")
+               :bits hbits
+               :value (lambda (insn dest e) (list (cons (list :gpr dest) (mips-32-value insn e hbits))))
+               :inflight (lambda (insn e) (list (cons (list :slot 'ldv hbits) (mips-32-value insn e hbits))))
+               :cond (lambda (insn c)
+                       (mips-normal `(b2i ,(sublis (mips-32-view insn) c :test #'equal)) insn hbits))
+               :address (lambda (insn va base)
+                          (declare (ignore base))
+                          (list (cons '(:keep 0) (mips-32-value insn va hbits))))
+               :stored (when (>= hbits 64)
+                         (lambda (insn x) (list (cons '(:keep 1) (mips-32-value insn x hbits)))))
+               :view #'mips-32-view))
+        ((and (eql xlen 64) (= hbits 32))
+         (list :title title
+               :note "registers as 32-bit halves"
+               :bits 32
+               :value (lambda (insn dest e)
+                        (wide-gpr-writes insn dest e
+                                         :fields (mips-field-widths insn) :isa (insn-isa insn)
+                                         :normalizer (lambda (x) (mips-normal x insn 32))))
+               :cond (lambda (insn c)
+                       (let ((s (wide-split `(b2i ,c))))
+                         (and s (mips-normal `(wrap 32 ,(first s)) insn 32))))
+               :address (lambda (insn va base)
+                          (let ((s (wide-split va)))
+                            (when s
+                              (list (cons '(:keep 0) (mips-normal `(wrap 32 ,(first s)) insn 32))
+                                    (cons '(:keep 1) (mips-normal (vr4300-base-guard base) insn 32))))))
+               :view (lambda (insn loaded)
+                       (append (wide-reg-view insn)
+                               (and loaded `(((:reg ,+loaded-reg+)
+                                              . (logior (wrap 32 (:reg ,+loaded-reg+))
+                                                        (ash (wrap 32 (:reg ,+loaded-high-reg+)) 32)))))))
+               :want (lambda (target base view)
+                       (if (equal target '(:keep 1))
+                           (sublis view (vr4300-base-guard base) :test #'equal)
+                           (error "the 64-on-32 MIPS loads write no address ~S" target)))
+               :check (lambda (insn va base view)
+                        (let ((r (prove-same `(logand ,(sublis view (vr4300-base-guard base) :test #'equal)
+                                                      (b2i (>= (wrap 32 ,va) #x80000000))
+                                                      (b2i (/= (wrap 32 (ash (wrap 64 ,va) -32)) #xFFFFFFFF)))
+                                             0 :fields (mips-field-widths insn) :isa (insn-isa insn))))
+                          (and (not (eq (car r) :proved)) r)))))
+        (t
+         (error "no derived MIPS host terms for model ~(~S~) (xlen ~S) onto host ~(~S~) (gpr-width ~S)"
+                m xlen key hbits)))))
 
   (defun mips-rec-host (key guest prop)
-    "PROP of the pair of the MIPS model GUEST (its ISA) onto host KEY (DEFINE-MIPS-REC-HOST)"
-    (let ((m (mips-model-key guest)))
-      (getf (or (cdr (assoc (cons key m) *mips-rec-hosts* :test #'equal))
-                (error "no pair of the MIPS model ~(~S~) onto the host ~(~S~): the pairs are ~(~S~)"
-                       m key (mapcar #'car *mips-rec-hosts*)))
-            prop)))
+    "PROP of the pair of the MIPS model GUEST (its ISA) onto host KEY (MIPS-REC-HOST-DERIVE)"
+    (getf (mips-rec-host-derive key guest) prop))
 
   (defmacro with-mips-rec-leaves ((key insn) &body body)
     "BODY with INSN's leaf widths in host KEY's terms and its fields bound"

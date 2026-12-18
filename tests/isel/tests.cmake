@@ -712,7 +712,8 @@ if(NOT XSPE_MIPS_BUS)
     foreach(m i486 i586 i686)
         i386_files(f ${m} ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/feat0.lisp)
         set(mipsi386_${m} ${XSPE_CORE} ${XSPE_MIPS} ${f} ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/${xspe_i386_cost_${m}}.lisp
-            ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${XSPE_ISEL_MIPSI386})
+            ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386} ${XSPE_ISEL_MIPSI386}
+            ${CMAKE_CURRENT_LIST_DIR}/mipsi386h.lisp)
         xspe_eval_test(isel_mipsi386_${m} ${mipsi386_${m}} ${CMAKE_CURRENT_LIST_DIR}/mipssets.lisp
             ${CMAKE_CURRENT_LIST_DIR}/mipsi386.lisp)
     endforeach()

@@ -443,10 +443,15 @@
           (values (and insns (mca-run (first um) (second um) (third um) (fourth um) insns nil))
                   (length insns))))))
 
+  (defun i386-host-title ()
+    "human-readable host title for listings (includes the selected IA-32 model)"
+    (format nil "i386 (~(~A~))" (isa.i386::i386-model)))
+
   ;; the host table (tile.lisp): what a pair onto IA-32 binds with
   ;; :gpr-width, its registers' bits: a guest's wider registers are host-word limbs in the generic front
   ;; (frontwide.lisp)
   (define-isel-host :i386
+    :title i386-host-title
     :gpr-width 32
     :tiles i386-tiles :search-tiles i386-search-tiles :leaf-p i386-leaf-p :cost i386-cost :leaf-cost i386-leaf-cost :call-cost i386-call-cost :plan-cost i386-plan-cost
     :unify-hook x86-unify-hook :tile-local-choice x86-tile-local-choice :bind-target i386-bind-target

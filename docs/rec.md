@@ -1024,9 +1024,9 @@ imm32), cdecl calls and 7 registers.
 
 | Part | Where |
 |---|---|
-| the pair: a register as two 32-bit halves, `(:reg g)` the low half and `(:reg (+ 32 g))` the high half | `src/isel/mipsi386.lisp`, "The VR4300: 64-bit registers in two halves" (`vr4300-split`) |
-| the fact "high = sign of low", proved per plan; then the high half is `SAR 31` of the new low half, a `(:gpr-then n)` write after the other commits | `vr4300-sext-p`, `gen.lisp` |
-| the auto pair (every VR4300 instruction searched, sampled and proved, no list) where the build has the model: an instruction's native code and a branch's condition from its plans before the hand pair's; HI and LO as host words (`HI-HI` the bits 32 up, at the register's word + 4); a trap condition (overflow, the trap instructions, COP1's unusable check) tested before the commits, else the interpreter; such an instruction is not native in a delay slot | `src/isel/mipsi386.lisp` (`define-auto-pair "mipsi386"`), `mips-emitter-rows`, `rec-state-off` |
+| the pair: a register as two 32-bit halves, `(:reg g)` the low half and `(:reg (+ 32 g))` the high half | `src/isel/guest-mips.lisp` (`mips-rec-host-derive`, `wide-split`) |
+| the fact "high = sign of low", proved per plan; then the high half is `SAR 31` of the new low half, a `(:gpr-then n)` write after the other commits | `wide-sext-p`, `gen.lisp` |
+| the auto pair (every VR4300 instruction searched, sampled and proved, no list) where the build has the model: an instruction's native code and a branch's condition from its plans before the hand pair's; HI and LO as host words (`HI-HI` the bits 32 up, at the register's word + 4); a trap condition (overflow, the trap instructions, COP1's unusable check) tested before the commits, else the interpreter; such an instruction is not native in a delay slot | `cmake/pairplans.cmake` (`XSPE_AUTO_PAIR_mipsi386`), `mips-emitter-rows`, `rec-state-off` |
 | EBP the state; ESI EDI two hot registers; EAX ECX EDX EBX four temporaries (a 64-bit compare holds four values; SETcc writes only these four); no membase | `src/rec/regmap.lisp` (`define-auto-regmap`) |
 | the block table: 2^16 slots (1.3 MiB) on IA-32, for a 16 MiB i486; 2^20 on x86-64 | the register map's `:slot-bits`, `src/rec/block.lisp` |
 | blocks at aligned KSEG0/KSEG1 RDRAM addresses; COP0 moves, TLB, CACHE and register jumps are outside a block; an instruction that leaves the straight path (an exception, a jump, an interrupt, code written) leaves the block | `src/rec/mips.lisp` (`mips-outside-p`), `src/rec/n64.lisp` (`rec-step`) |
@@ -1132,14 +1132,15 @@ instruction to step, no delay slot, no exception or interrupt to take; the
 loop runs a self-loop at once and never fills a cell with one. A host's own part is its register map
 and the `rec-host-case`s there: a register's offset, a branch's link (one
 register or two halves), and n64.lisp's load from RDRAM (its address test
-and doubleword read). The two isel pairs share their searches, proofs and
-listings (`src/isel/guest-mips.lisp`, `define-mips-rec-host`, by host and
-model); each pair gives only how its host holds a guest register: whole
-(`mipsx86.lisp`) or as halves (`mipsi386.lisp`).
+and doubleword read). The two isel pairs share their searches, proofs,
+listings and host-neutral terms (`src/isel/guest-mips.lisp`,
+`mips-rec-host-derive`, by host `:gpr-width` and guest `:xlen`), with
+zero-file pairing (`cmake/recpairs.cmake`: `XSPE_REC_PAIR_MODELS_mipsx86`,
+`cmake/pairplans.cmake`: `XSPE_AUTO_PAIR_mipsi386`).
 
 | Part | Where |
 |---|---|
-| the pair: a guest register is a host register, 64 bits; the cover finds a 32-bit operation's form and its `MOVSXD`, a condition's `SETcc` | `src/isel/mipsx86.lisp` |
+| the pair: a guest register is a host register, 64 bits; the cover finds a 32-bit operation's form and its `MOVSXD`, a condition's `SETcc` | `src/isel/guest-mips.lisp` (`mips-rec-host-derive`) |
 | r9 guest memory (RDRAM at its physical address), r10 the state, r11-r15 the hot registers, the scratch and the XMM registers as the PowerPC's | `src/rec/mipsx86m.lisp` |
 | loads from RDRAM: the address is a plan (64 bits); the block tests that it is a sign-extended 32-bit KSEG0 or KSEG1 address in RDRAM, aligned, reads `[membase + offset]` and `BSWAP`s; any other access through the interpreter | `rec-emit-load` |
 | libultra's functions found by their code (`:via :match`, src/sys/n64/libultra.lisp: one tree over every pattern, run over the megabyte at the entry point when the CPU first reaches it): a `:thunk` site is the run loop's (`ultra-step` calls the HLE and returns to ra; blocks stop there), an `:inline` one (or `:any`) is a block of one word, `+ultra-word+`, which ends the block and whose interpreter call is the HLE (blocks link into it as into any other); a site is checked against its pattern before each use | `rec-fetch`, `rec-step`, `rec-ends-block-p`, `cpu-steps` |
@@ -1183,8 +1184,8 @@ with `-DXSPE_MACHINE_INTERP=ON`, interprets. On IA-32 (the Windows 98
 kit) the R3000A is recompiled too: the IA-32 map holds a GPR as 32-bit
 words, as many as the model's `:xlen` gives (`src/rec/regmap.lisp`'s `rec-derived-keys`:
 one for the R3000A, two halves for the VR4300), and the pair's terms are
-declared once for every 32-bit model (`src/isel/mipsi386.lisp`, "a 32-bit
-model": a register in a host register, a load's value in flight to the
+derived once for every 32-bit model (`src/isel/guest-mips.lisp`, `mips-rec-host-derive`:
+a register in a host register, a load's value in flight to the
 low word of `ldv`). The map has no `:stack-host` register, so stack
 accesses take the generic way. The link guard (`rec-emit-link-guard`)
 is written for each host (`rec-host-case`: EAX and EBX on IA-32), so
@@ -1198,7 +1199,7 @@ for instruction, its time included.
 
 | Part | Where |
 |---|---|
-| the pair: a guest register (32 bits) in a host register's low half, read as `(wrap 32 (:reg f))` (an alias may hold anything above, the state's slot keeps it zero-extended and the map loads and stores its low word: `:gpr-bits 32`); a result zero-extended | `src/isel/mipsx86.lisp` (`r3000a-x86-view`), `src/rec/mipsx86m.lisp` |
+| the pair: a guest register (32 bits) in a host register's low half, read as `(wrap 32 (:reg f))` (an alias may hold anything above, the state's slot keeps it zero-extended and the map loads and stores its low word: `:gpr-bits 32`); a result zero-extended | `src/isel/guest-mips.lisp` (`mips-32-view`), `src/rec/mipsx86m.lisp` |
 | branches as the VR4300's: the condition into nnpc, the target from the branch's own pc; a delay slot the interpreter runs gets bd 1 and Cause.BT (`bt`) the condition | `mips-branch-info`, `rec-emit-branch`, `rec-emit-one` |
 | a load or store in a delay slot as anywhere else, natively; its interpreter's way gets the state after the branch's step (as a delay slot the interpreter runs) and leaves the block after it, the slot's step having made pc, npc and nnpc | `rec-access-fallback`, `rec-emit-one` |
 | register jumps (JR, JALR) as a jump taken always with its delay slot: the target, the register's low 32 bits as the jump reads them (before its link and a value in flight land), into nnpc; the block's normal end goes on through its cell, whose test of the pc makes it a one-entry cache of the target for each jump | `mips-reg-jump-info`, `rec-emit-branch`, `rec-branch-next` |
@@ -1251,7 +1252,7 @@ instruction.
 
 | Part | Where |
 |---|---|
-| the pair: the R3000A's terms (a guest register in a host register's low half, a result zero-extended) without a load delay: a load's value goes to its register | `src/isel/mipsx86.lisp` (`define-mips-rec-host :x86 :allegrex`), `src/rec/mipsx86m.lisp` |
+| the pair: the R3000A's terms (a guest register in a host register's low half, a result zero-extended) without a load delay: a load's value goes to its register | `src/isel/guest-mips.lisp` (`mips-rec-host-derive`), `src/rec/mipsx86m.lisp` |
 | branches as the R3000A's; a delay slot the interpreter runs gets bd and jmp the condition and slotk the taken branch's kind (1 a jump, 2 a conditional branch), as the branch's step leaves them (`alx-slot-post`); a native slot after a taken branch leaves slota its target. A branch whose slot holds a branch or a jump ends the block before it (the Allegrex's rules for it are the interpreter's) | `rec-emit-one`, `rec-block-end-pc`, `rec-mips-model-if` |
 | loads (LQ too) from RAM: the address a plan, aligned, its physical address (AND 1FFFFFFFh: any segment, any mirror) in RAM (08000000h to 0A000000h), a load from guest memory there; VRAM, the scratchpad and a bus error through the interpreter in the block | `mips-load-info`, psp.lisp's `rec-mem-read` |
 | a block starts from RAM through the segments 00000000h and 80000000h, outside a delay slot (bd, slotk) and with no FPU compare's hazard counting (fcch: the step counts it, a native instruction does not); an interpreted compare leaves the block | `rec-phys`, `rec-may-run-p`, `rec-step` |
@@ -1296,12 +1297,12 @@ The RSP is the machine's second MIPS guest on x86-64: its map is
 its branches with their delay slots come from the macros the CPU's glue
 is made of (`src/rec/mips.lisp`: `define-mips-emitters`,
 `define-mips-block-glue`, each guest's functions named from its prefix);
-its plans from the shared MIPS searches (`src/isel/guest-mips.lisp`) on
-its own pair, `(define-mips-rec-host :x86 :rsp ...)`.
+its plans from the shared MIPS searches (`src/isel/guest-mips.lisp`,
+`mips-rec-host-derive`).
 
 | Part | Where |
 |---|---|
-| the pair: a 32-bit register in a host register's low half, as the R3000A's: every plan reads its registers as their low 32 bits and writes its result zero-extended, proved on the host register's 64 bits | `src/isel/mipsx86.lisp` |
+| the pair: a 32-bit register in a host register's low half, as the R3000A's: every plan reads its registers as their low 32 bits and writes its result zero-extended, proved on the host register's 64 bits | `src/isel/guest-mips.lisp` (`mips-rec-host-derive`) |
 | loads and stores of DMEM: symexec gives them as byte accesses at 0400_0000h + ((A + k) AND FFFh); the window offset A and the value (or the stored register) are plans. A block tests that the bytes do not wrap at DMEM's end, then makes one access at guest memory + 0400_0000h + A and swaps its bytes; one that wraps goes to the interpreter | "Windows" in `guest-mips.lisp`, `rsp-rec-emit-window` |
 | its code is IMEM, which DMA and the CPU rewrite: blocks are kept by their words (`lcode.lisp`, one instance of 4 KiB), and every write into IMEM is told to the table (a DMA, the CPU's stores, the reset, the boot) | `rsp-imem-written` (`src/sys/n64/sp.lisp`), `rsp-rec-translate` |
 | a 12-bit pc: targets, links and npc cut to FFCh, as the step's `rsp-step-post` cuts them; a block may wrap past IMEM's end | `*rec-pc-mask*` (`emit.lisp`), `define-mips-block-glue`'s `:mask` |
@@ -1401,8 +1402,8 @@ interpreted one instruction for instruction.
 
 | Part | Where |
 |---|---|
-| the pair: the VR4300's terms, a GPR's low 64 bits a host register; the high 64 (`gprhi`) are never held in a host register: a plan reads and writes them in the state, `(:rf gprhi f)` (`rec-file-off`); a native SQ reads them from the state (`rec-store-high`) and a native LQ writes them there (`rec-load-high`, the 128-bit read's high half: `mips-load-info`'s `:high`) | `src/isel/mipsx86.lisp` (`define-mips-rec-host :x86 :r5900`), `src/rec/mipsx86m.lisp` |
-| a multimedia instruction whose result is a whole 128-bit GPR (`mips-guest-wide`: it writes the GPR and gprhi's register of the same field, and reads GPRs and gprhi alone): one write of the 128-bit register of the `:join` view `gprq` (`defregs`: gpr below gprhi; `join-view-write`, `join-view-fold` in `guest.lisp`), its operands that view's registers, `(:rf gprq r)`, as the PPU's VMX registers `(:rf vr r)` are: the tiles cover the lane map as one SSE form (VPADDW, VPMAXSW, VPSRLW ...), and the recompiler reads and writes the view through its parts (`gen-join`; `rec-vjoin-in`: VMOVQ from the GPR, VPINSRQ of gprhi's half; `rec-vjoin-out`: VMOVQ, VPEXTRQ). A proof reads the view as its parts (`join-view-unfold`) | `guest.lisp`, `guest-mips.lisp`, `mipsx86.lisp`, `src/rec/gen.lisp`, `src/rec/vec.lisp` |
+| the pair: the VR4300's terms, a GPR's low 64 bits a host register; the high 64 (`gprhi`) are never held in a host register: a plan reads and writes them in the state, `(:rf gprhi f)` (`rec-file-off`); a native SQ reads them from the state (`rec-store-high`) and a native LQ writes them there (`rec-load-high`, the 128-bit read's high half: `mips-load-info`'s `:high`) | `src/isel/guest-mips.lisp` (`mips-rec-host-derive`), `src/rec/mipsx86m.lisp` |
+| a multimedia instruction whose result is a whole 128-bit GPR (`mips-guest-wide`: it writes the GPR and gprhi's register of the same field, and reads GPRs and gprhi alone): one write of the 128-bit register of the `:join` view `gprq` (`defregs`: gpr below gprhi; `join-view-write`, `join-view-fold` in `guest.lisp`), its operands that view's registers, `(:rf gprq r)`, as the PPU's VMX registers `(:rf vr r)` are: the tiles cover the lane map as one SSE form (VPADDW, VPMAXSW, VPSRLW ...), and the recompiler reads and writes the view through its parts (`gen-join`; `rec-vjoin-in`: VMOVQ from the GPR, VPINSRQ of gprhi's half; `rec-vjoin-out`: VMOVQ, VPEXTRQ). A proof reads the view as its parts (`join-view-unfold`) | `guest.lisp`, `guest-mips.lisp`, `src/rec/gen.lisp`, `src/rec/vec.lisp` |
 | branches as the VR4300's; a delay slot the interpreter runs gets bd the condition (the step leaves bd jmp: `rec-mips-bd-jmp-if`) | `rec-emit-one` |
 | register jumps (JR, JALR) as the R3000A's (above): a block holds them with their delay slot, the target in nnpc, and its end goes on through its cell when the target is the block the cell names | `mips-reg-jump-info`, `rec-emit-branch` |
 | loads (LQ too) from RAM: the address a plan, aligned, through the segments 00000000h and 20000000h (bits 31, 30 and 28 clear: any of RAM's mirrors there), a load from guest memory at the address AND 1FFFFFFh; the scratchpad (70000000h, 16 KiB, held in guest memory at that address) natively too, by the `(:window B S)` step; the registers and the other segments through the interpreter in the block. Stores (SB, SH, SW, SD, SQ: their address and value plans, `isel_r5900x86`) natively where a load reads, by the same steps in `define-rec-ram-write`, aligned: to the scratchpad by the window step (no block runs from it, so a store there changes no code), to RAM after the `(:code :sys.ps2)` step tests its 256-byte code line (a line a block holds code of goes through the interpreter, whose store drops the blocks); a store elsewhere through the interpreter in the block | `mips-load-info`, ps2.lisp's `rec-mem-read` |
