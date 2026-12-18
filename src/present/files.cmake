@@ -159,8 +159,8 @@ elseif(XSPE_GPU STREQUAL "i915")
             ${CMAKE_CURRENT_LIST_DIR}/sxgrv.lisp
             ${CMAKE_CURRENT_LIST_DIR}/i9raster.lisp
             ${CMAKE_CURRENT_LIST_DIR}/sxspr.lisp)
-        if("gs" IN_LIST XSPE_GUESTS AND XSPE_ISEL_GSVK)
-            list(APPEND XSPE_LISP ${XSPE_ISEL_GSVK})
+        if("gs" IN_LIST XSPE_GUESTS AND XSPE_GS_RASTER)
+            list(APPEND XSPE_LISP ${XSPE_GS_RASTER})
         endif()
     endif()
 elseif(XSPE_GPU STREQUAL "amdgpu")
@@ -172,8 +172,8 @@ elseif(XSPE_GPU STREQUAL "adreno")
         ${CMAKE_CURRENT_LIST_DIR}/sxgrv.lisp
         ${CMAKE_CURRENT_LIST_DIR}/swgrvraster.lisp
         ${CMAKE_CURRENT_LIST_DIR}/sxspr.lisp)
-    if("gs" IN_LIST XSPE_GUESTS AND XSPE_ISEL_GSVK)
-        list(APPEND XSPE_LISP ${XSPE_ISEL_GSVK})
+    if("gs" IN_LIST XSPE_GUESTS AND XSPE_GS_RASTER)
+        list(APPEND XSPE_LISP ${XSPE_GS_RASTER})
     endif()
 elseif(XSPE_GPU STREQUAL "pica")
     list(APPEND XSPE_LISP ${XSPE_PRESENT_PC})

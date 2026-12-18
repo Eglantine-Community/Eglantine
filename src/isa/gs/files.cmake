@@ -10,4 +10,5 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/draw.lisp
     ${CMAKE_CURRENT_LIST_DIR}/xfer.lisp
     ${CMAKE_CURRENT_LIST_DIR}/gif.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/priv.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/priv.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/page.lisp)

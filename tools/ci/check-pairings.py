@@ -29,7 +29,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 LEGACY_PAIRING_FILES = frozenset({
-    'src/isel/gsvk.lisp',
     'src/isel/mxdx12.lisp',
     'src/isel/ppca64.lisp',
     'src/isel/rdpvd.lisp',

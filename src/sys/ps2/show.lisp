@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Loaded by the binary only (XSPE_MACHINE_MAIN), after the presenter and
-;;;; the pair GS -> Vulkan (src/isel/gsvk.lisp).
+;;;; the host-neutral GS compute-raster queue (src/sys/ps2/gsqueue.lisp).
 ;;;;
 ;;;; --gs cpu: the picture present.lisp made in staging memory, R G B A
 ;;;; bytes, becomes a picture of its size (src/present/picture.lisp), blitted
@@ -106,16 +106,6 @@
     r))
 
 ;;; ---- what the reference wrote: pages newer here ------------------------------------------------------
-
-(defun gs-page-w (psm)
-  "the width in pixels of a page of format PSM"
-  (declare (type u8 psm))
-  (case psm ((#x13 #x14) 128) (t 64)))
-
-(defun gs-page-h (psm)
-  "the height in pixels of a page of format PSM"
-  (declare (type u8 psm))
-  (case psm ((#x02 #x0A #x32 #x3A #x13) 64) (#x14 128) (t 32)))
 
 (defun gs-written (g bp bw psm x0 y0 x1 y1)
   "the reference wrote these pixels: their pages are newer here than on the device"
@@ -392,7 +382,7 @@
        (udec (gsvk:gsvk-xfer-chunks)) " chunks), " (udec (gsvk:gsvk-xfer-pixels)) " pixels transferred there, " (udec (gsvk:gsvk-xfer-declined))
        " transfers left to the CPU's copy (their pixels may share words), " (udec (gsvk:gsvk-uploaded-pages))
        " pages uploaded from it, " (udec *gs-pulls*) " reads back")
-  ;; the batches by what drew them (gsvk.lisp's +WHY-...+)
+  ;; the batches by what drew them (gsqueue.lisp's +WHY-...+)
   (say 0 "run: gs batches drawn before: " (udec (gsvk:gsvk-batch-why 0)) " the picture, a read back or a frame's end, "
        (udec (gsvk:gsvk-batch-why 1)) " a transfer, " (udec (gsvk:gsvk-batch-why 2)) " pages uploaded, "
        (udec (gsvk:gsvk-batch-why 3)) " a CLUT load of pages they write, " (udec (gsvk:gsvk-batch-why 4))

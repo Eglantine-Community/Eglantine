@@ -17,7 +17,7 @@
     ;; registers (regs.lisp): the ISA
     #:defgsreg #:gs-write #:gs-reg-name #:gs-reg-addresses #:gs-reg-fields
     ;; drawing (draw.lisp)
-    #:gs-kick #:gs-draw-prim
+    #:gs-kick #:gs-draw-prim #:gs-top-left-p
     ;; transfers (xfer.lisp)
     #:gs-hwreg #:gs-xfer-read #:gsm-xfer-dir #:gsm-xfer-there
     ;; GIF packets (gif.lisp)
@@ -25,4 +25,10 @@
     ;; privileged registers, the display (priv.lisp)
     #:gs-priv-write #:gs-priv-read #:gs-vsync #:gs-interrupt-p #:gs-display-size #:gs-display-pixel
     #:gs-display-halves #:gs-display-field #:gs-display-row
-    #:+gs-csr-signal+ #:+gs-csr-finish+ #:+gs-csr-vsint+))
+    #:+gs-csr-signal+ #:+gs-csr-finish+ #:+gs-csr-vsint+
+    ;; page geometry, overlap, and texel bounds (page.lisp)
+    #:gs-page-w #:gs-page-h #:do-gs-pages #:gs-pages-of #:gs-page-mark #:gs-pages-clear #:gs-page-list
+    #:gs-span-alone-p #:gs-xfer-alone-p #:gs-batch-key #:gs-buf-page
+    #:gs-psm-of #:gs-compare-code #:gs-wrap-code #:gs-absdiff #:gs-near-kind-p
+    #:gs-clamp-texel #:gs-texel-wrap #:gs-texel-floor16 #:gs-texel-set #:gs-wrap-keeps-p
+    #:gs-sprite-texel-row #:with-gs-sprite))

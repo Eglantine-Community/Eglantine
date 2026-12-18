@@ -61,9 +61,9 @@ areas, before `src/isel` (whose pairs use it).
 | `rsxvkvx.lisp` | every RSX vertex array as vertex input, converted by its format's plan |
 | `rsxvksf.lisp` | write-back of display buffers, CPU-drawn display buffers |
 
-| The GS's pair (`src/isel`) | Role |
+| The GS's compute rasterizer (`src/isel/guest-gs.lisp` + `src/sys/ps2/gsqueue.lisp`) | Role |
 |---|---|
-| `gsvk.lisp` | the package `GSVK`: the GS's 4 MiB local memory as the raster memory 32 bits wide, the gs-swizzle layouts as `sx` forms, host to local transfers unpacked by a shader from their words (bulk data), pages uploaded from the machine's copy, the display circuits' picture made into the output image, read backs; the primitives the abstract state holds (`gs-corners`) queued and drawn in batches (sprites, triangles, points: `gsvk-flush`, a pixel walking the batch's primitives in order) or by a dispatch each (lines, primitives drawn in bands), the reference's pixel pipeline in `sx` with the GPU's floats for its float steps (`gsvk-open`, `gsvk-xfer-*`, `gsvk-upload-pages`, `gsvk-draw`, `gsvk-picture`, `gsvk-read`) |
+| `guest-gs.lisp` + `gsqueue.lisp` | the package `GSVK`: host-neutral PS2 GS 4 MiB local memory over `present-raster-*` (32 bits wide), gs-swizzle layouts as `sx` forms, transfer/batch/CLUT queues and display-circuit picture (`gsvk-open`, `gsvk-xfer-*`, `gsvk-upload-pages`, `gsvk-draw`, `gsvk-picture`, `gsvk-read`) |
 
 | The Maxwell's DX12 pair (`src/isel`) | Role |
 |---|---|
@@ -288,7 +288,7 @@ a compute shader over the pixels it may cover; every pixel is computed as
 the rules say, integer for integer, so the image equals the memory the
 GPU's reference rasterizer draws. A barrier follows each dispatch. The
 PS1's primitives are one dispatch each. The GS's are queued and drawn in
-batches (src/isel/gsvk.lisp, `gsvk-flush`), one dispatch each, whose
+batches (src/sys/ps2/gsqueue.lisp, `gsvk-flush`), one dispatch each, whose
 invocation for a pixel walks the batch's primitives in the queue's order:
 each pixel gets them in the reference's order with no barrier between them.
 A batch holds only primitives whose pixels own their words (the pages it
@@ -330,7 +330,7 @@ ends on raw GPU and CPU hosts). `sxspr.lisp`
 holds the host-neutral PS1 `psx-spans` shaders and primitive setup over the
 `present-raster-*` compute surface implemented by `raster.lisp` (Vulkan),
 `amraster.lisp` (`amdgpu`), `swgrvraster.lisp` (`sw` and `adreno`), and
-`i9raster.lisp` (`i915` `cfl`); `src/isel/gsvk.lisp` uses the same surface for
+`i9raster.lisp` (`i915` `cfl`); `src/sys/ps2/gsqueue.lisp` uses the same surface for
 the PS2 GS. Declarative host capabilities (`XSPE_GPU_HAS_VK` and
 `XSPE_GPU_HAS_RASTER` in `src/files.cmake`) select these layers without
 per-backend name lists, and hosts without a compute rasterizer load
@@ -341,13 +341,13 @@ follows its block in the same chunk (`present-raster-block-data`; a block
 with no data takes 512 bytes). It goes in by spans, one host call each:
 `host-vkp-put-span` for 32-bit words (records gathered over many calls),
 `host-vkp-put-span64` for 64-bit ones, each its low half first (a GS
-transfer's words as they came, held in `gsvk.lisp`'s buffer until their
+transfer's words as they came, held in `gsqueue.lisp`'s buffer until their
 dispatch). A shader reads it as `(up k)`: binding 3 is
 the whole chunk, or its first maxStorageBufferRange bytes when the device's
 range is less (lavapipe: 128 MiB of 256). A CLUT is not bulk data: the
 PS1's is in its VRAM, and a GS CLUT load is a dispatch that reads the GS's
 memory there into a row of the memory past the GS's words
-(src/isel/gsvk.lisp). Values are i32 or i64 (`(i64 x)`, `(u64 x)`, `(i32 x)`; an
+(src/sys/ps2/gsqueue.lisp). Values are i32 or i64 (`(i64 x)`, `(u64 x)`, `(i32 x)`; an
 operation on both is an i64), so a form computes what Lisp computes on the
 same integers; the 64-bit type and capability are declared at their first
 use, on a device with shaderInt64 (`host-vkp-shader-int64`), and a module

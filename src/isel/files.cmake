@@ -305,12 +305,16 @@ if(XSPE_GPU STREQUAL "vk" AND ("gcn" IN_LIST XSPE_GUESTS OR "rdna" IN_LIST XSPE_
     endif()
     list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/amdgrv.lisp)
 endif()
-# on non-Vulkan hosts with a compute rasterizer where present loads before isel (amdgpu, sw),
-# the PS2 GS uses the same host-neutral SX shaders and gsvk queue over sxgrv + PRESENT-RASTER-*
-# (adreno and i915 load isel before present, so src/present/files.cmake appends XSPE_ISEL_GSVK after present)
-if(XSPE_GPU_HAS_RASTER AND NOT XSPE_GPU_HAS_VK AND NOT XSPE_GPU STREQUAL "adreno" AND NOT XSPE_GPU STREQUAL "i915"
-   AND "gs" IN_LIST XSPE_GUESTS AND XSPE_ISEL_GSVK)
-    list(APPEND XSPE_LISP ${XSPE_ISEL_GSVK})
+# PS2 GS compute-raster shaders (guest-gs.lisp) + host-neutral queue/batcher (src/sys/ps2/gsqueue.lisp):
+# shared identically across every compute-raster host (Vulkan, amdgpu, sw, adreno, i915) over sxgrv + PRESENT-RASTER-*.
+# Hosts where present loads before isel (vk, amdgpu, sw) append XSPE_GS_RASTER here;
+# adreno and i915 load isel before present, so src/present/files.cmake appends XSPE_GS_RASTER after present.
+set(XSPE_GS_RASTER
+    ${CMAKE_CURRENT_LIST_DIR}/guest-gs.lisp
+    ${PROJECT_SOURCE_DIR}/src/sys/ps2/gsqueue.lisp)
+if(XSPE_GPU_HAS_RASTER AND NOT XSPE_GPU STREQUAL "adreno" AND NOT XSPE_GPU STREQUAL "i915"
+   AND "gs" IN_LIST XSPE_GUESTS)
+    list(APPEND XSPE_LISP ${XSPE_GS_RASTER})
 endif()
 # a pair that needs another guest of the build too: XSPE_ISEL_NEEDS_<PAIR>, those guests
 # vux86: VU's arithmetic is the EE's (src/isa/vu/files.cmake), ISA.MIPS's files before VU's
