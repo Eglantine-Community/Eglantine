@@ -517,7 +517,8 @@
          (xd3-refuse +xd3-i-lreset+
                      "d3d12_xs: ID3D12GraphicsCommandList::Reset refused (E_NOTIMPL): an initial pipeline state needs the pipeline path (not in this slice)"
                      +e-notimpl+))
-        (t (isa.dx12:dx12-cmdlist-reset *xd3-dx12*))))
+        (t (isa.dx12:dx12-cmdlist-reset *xd3-dx12*)
+           0)))
 
 ;;; ---- the device object: IUnknown, then the refused methods ---------------------------------------
 
