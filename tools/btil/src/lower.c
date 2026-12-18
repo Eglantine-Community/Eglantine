@@ -10181,6 +10181,10 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		if (q->state == 0)
 			ctil_error(q->fn, "types of %s do not settle", SYM_NAME(q->sym));
 	}
+	if (!out) {
+		addr_entries = NIL;
+		return;
+	}
 	for (k = 0; k < nent; k++) {
 		spec *sp = esps[k];
 		L cname = ecnames[k];

@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""check-machines.py - light multi-machine ctil syntax, macro, and type/lowering check.
+
+Reuses a single existing ctil binary (no per-machine CMake build trees and no C
+compilation) to resolve each representative machine's exact Lisp file list from
+src/files.cmake via `cmake -P`, then runs `ctil --check` to parse, macroexpand,
+evaluate top-level forms, and lower/type-check every reachable function, struct,
+and global declaration without emitting C.
+
+Catches reader/syntax errors, missing packages, bad macroexpansions, invalid
+runtime types (e.g. `(type i64 ...)`), and lowering/type-inference failures
+across machines and GPU configurations (both Vulkan `vk` and no-Vulkan `sw`)
+from any build tree.
+"""
+
+import argparse
+import concurrent.futures
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Representative (machine, gpu, exclude_basenames) combinations covering major
+# OS/HLE layers, guest CPUs, and both Vulkan (vk) and no-Vulkan (sw) hosts.
+# Machines whose heavy GPU shader SAT translators run at load time exclude only
+# the SAT-searching translator file so the OS/HLE/CPU/service Lisp still lowers
+# in seconds.
+DEFAULT_CASES = (
+    ('ps3', 'vk', ()),
+    ('ps3', 'sw', ()),
+    ('ps4', 'vk', ()),
+    ('ps5', 'vk', ()),
+    ('nx', 'vk', ('gpuvk-sm53.lisp', 'gpuvk.lisp')),
+    ('ps2', 'vk', ()),
+    ('ps2', 'sw', ()),
+    ('n64', 'vk', ()),
+    ('n64', 'sw', ()),
+    ('md', 'sw', ()),
+    ('ps1', 'vk', ()),
+    ('ps1', 'sw', ()),
+    ('psp', 'vk', ()),
+    ('ctr', 'vk', ()),
+    ('gc', 'vk', ()),
+    ('android/arm64', 'sw', ()),
+)
+
+RESOLVE_CMAKE = r"""cmake_minimum_required(VERSION 3.28)
+set(PROJECT_SOURCE_DIR "${SRC}")
+set(PROJECT_BINARY_DIR "${BIN}")
+set(CMAKE_CURRENT_SOURCE_DIR "${SRC}")
+set(CMAKE_CURRENT_BINARY_DIR "${BIN}")
+set(CMAKE_SYSTEM_PROCESSOR "x86_64")
+set(CMAKE_SYSTEM_NAME "Linux")
+set(CMAKE_DISABLE_FIND_PACKAGE_PkgConfig TRUE)
+set(XSPE_GEN_DIR "${BIN}/gen")
+file(MAKE_DIRECTORY "${XSPE_GEN_DIR}")
+set(XSPE_MACHINE "${MACHINE}")
+set(XSPE_GPU "${GPU}")
+set(XSPE_HOST "x86")
+set(XSPE_INTERP ON)
+set(XSPE_MACHINE_INTERP ON)
+set(XSPE_WITH_EXPLORE OFF)
+set(XSPE_GPU_MODEL "generic")
+set(XSPE_CPU_MODEL "generic")
+set(XSPE_WINDOW_MODEL "generic")
+set(XSPE_COST_CPU "generic")
+set(XSPE_HOST_COST_GPU "generic")
+set(XSPE_COST_GPU "generic")
+set(XSPE_WINDOW_HOST "none")
+set(XSPE_INPUT_HOST "none")
+set(XSPE_AUDIO_HOST "none")
+set(XSPE_MEDIA_HOST "none")
+set(XSPE_NET_HOST "none")
+set(XSPE_FILE_HOST "pread")
+set(XSPE_WAIT_HOST "poll")
+
+function(_cm_write_if_changed path content)
+    if(EXISTS "${path}")
+        file(READ "${path}" cur)
+        if("${cur}" STREQUAL "${content}")
+            return()
+        endif()
+    endif()
+    file(WRITE "${path}" "${content}")
+endfunction()
+
+set(XSPE_HOST_CPU_LISP "${XSPE_GEN_DIR}/hostcpu.lisp")
+_cm_write_if_changed("${XSPE_HOST_CPU_LISP}"
+    "(in-package :isa.x86)\n(defmodel host :family x86 :isa x86 :role :host :march \"generic\" :source \"check\" :features (:sse :sse2))\n")
+
+if(MACHINE STREQUAL "ps3")
+    set(XSPE_PS3_FONT_LISP "${XSPE_GEN_DIR}/ps3font.lisp")
+    _cm_write_if_changed("${XSPE_PS3_FONT_LISP}"
+        "(in-package :sys.ps3.lv2)\n(defun flash-font-path (which ea)\n  (declare (type (unsigned-byte 32) which ea) (ignorable which ea))\n  0)\n")
+elseif(MACHINE STREQUAL "ps1")
+    set(XSPE_PS1_FONT_LISP "${XSPE_GEN_DIR}/ps1font.lisp")
+    _cm_write_if_changed("${XSPE_PS1_FONT_LISP}"
+        "(in-package :sys.ps1.bios)\n(defun kanji-font-path (ea n)\n  (declare (type u32 ea n) (ignorable ea n))\n  0)\n")
+elseif(MACHINE STREQUAL "ctr")
+    set(XSPE_CTR_FONT_LISP "${XSPE_GEN_DIR}/ctrfont.lisp")
+    _cm_write_if_changed("${XSPE_CTR_FONT_LISP}"
+        "(in-package :sys.ctr.hle)\n(defun shared-font-path (ea)\n  (declare (type u32 ea) (ignorable ea))\n  0)\n")
+endif()
+
+include("${SRC}/src/files.cmake")
+set(all ${XSPE_LISP} ${XSPE_MAIN})
+list(REMOVE_DUPLICATES all)
+
+# Supply empty grvx64 plan switch when sw+x86 loads grvx64.lisp without build-time SAT plans
+list(FIND all "${SRC}/src/isel/grvx64.lisp" _gx_at)
+if(_gx_at GREATER_EQUAL 0)
+    set(_gx_stub "${XSPE_GEN_DIR}/grvx64pl.lisp")
+    _cm_write_if_changed("${_gx_stub}"
+        "(in-package :isel)\n(define-grvx64-plans :x64 () ())\n")
+    math(EXPR _gx_at "${_gx_at} + 1")
+    list(INSERT all ${_gx_at} "${_gx_stub}")
+endif()
+
+string(JOIN "\n" out ${all})
+_cm_write_if_changed("${OUT}" "${out}\n")
+"""
+
+
+def write_if_changed(path: Path, text: str) -> None:
+    if path.exists() and path.read_text(encoding='utf-8') == text:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8')
+
+
+def run_case(
+    *,
+    root: Path,
+    ctil: Path,
+    cmake: str,
+    work_dir: Path,
+    resolve_script: Path,
+    machine: str,
+    gpu: str,
+    exclude: tuple[str, ...],
+    cache: str | None,
+    cache_max: str | None,
+    timeout: int,
+):
+    t0 = time.monotonic()
+    tag = f'{machine.replace("/", "_")}_{gpu}'
+    mdir = work_dir / tag
+    mdir.mkdir(parents=True, exist_ok=True)
+    files_out = mdir / 'files.txt'
+
+    r = subprocess.run(
+        [
+            cmake,
+            f'-DSRC={root}',
+            f'-DBIN={mdir}',
+            f'-DMACHINE={machine}',
+            f'-DGPU={gpu}',
+            f'-DOUT={files_out}',
+            '-P',
+            str(resolve_script),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    t1 = time.monotonic()
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout or '').strip()
+        return (machine, gpu, False, 0, t1 - t0, 0.0, f'cmake -P resolve failed:\n{msg}')
+
+    files = [line.strip() for line in files_out.read_text(encoding='utf-8').splitlines() if line.strip()]
+    if exclude:
+        files = [f for f in files if os.path.basename(f) not in exclude]
+
+    rsp = mdir / 'check.rsp'
+    write_if_changed(rsp, '\n'.join(files) + '\n')
+
+    cmd = [str(ctil), '--check']
+    if cache and cache.upper() != 'OFF':
+        cmd.extend(['--cache', cache])
+        if cache_max:
+            cmd.extend(['--cache-max', cache_max])
+    cmd.append(f'@{rsp}')
+
+    try:
+        c = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return (machine, gpu, False, len(files), t1 - t0, float(timeout), f'ctil --check timed out after {timeout}s')
+    t2 = time.monotonic()
+    if c.returncode != 0:
+        msg = (c.stderr or c.stdout or '').strip()
+        return (machine, gpu, False, len(files), t1 - t0, t2 - t1, msg)
+    return (machine, gpu, True, len(files), t1 - t0, t2 - t1, '')
+
+
+def parse_case_arg(spec: str):
+    parts = spec.split(':')
+    machine = parts[0]
+    gpu = parts[1] if len(parts) > 1 and parts[1] else 'vk'
+    for m, g, ex in DEFAULT_CASES:
+        if m == machine and g == gpu:
+            return (m, g, ex)
+    return (machine, gpu, ())
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description='Light multi-machine ctil syntax/type/lowering check')
+    ap.add_argument('--ctil', required=True, type=Path, help='Path to existing ctil binary')
+    ap.add_argument('--root', type=Path, default=ROOT, help='Repository source root')
+    ap.add_argument('--cmake', default='cmake', help='Path to cmake executable')
+    ap.add_argument('--cache', default=None, help='ctil run cache directory (or OFF)')
+    ap.add_argument('--cache-max', default=None, help='ctil run cache limit in MiB')
+    ap.add_argument('--work-dir', type=Path, default=None, help='Persistent scratch dir for stable stub paths')
+    ap.add_argument('--jobs', type=int, default=min(6, os.cpu_count() or 1), help='Parallel machine workers')
+    ap.add_argument('--timeout', type=int, default=90, help='Per-machine timeout in seconds')
+    ap.add_argument('cases', nargs='*', help='Optional machine[:gpu] filters (default: representative matrix)')
+    args = ap.parse_args()
+
+    root = args.root.resolve()
+    ctil = args.ctil.resolve()
+    if not ctil.is_file():
+        print(f'check-machines: ctil binary not found: {ctil}', file=sys.stderr)
+        return 2
+
+    cases = tuple(parse_case_arg(c) for c in args.cases) if args.cases else DEFAULT_CASES
+    jobs = max(1, min(args.jobs, len(cases)))
+
+    tmp_ctx = None
+    if args.work_dir is not None:
+        work_dir = args.work_dir.resolve()
+        work_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix='xspe-check-machines-')
+        work_dir = Path(tmp_ctx.name)
+
+    try:
+        resolve_script = work_dir / 'resolve.cmake'
+        write_if_changed(resolve_script, RESOLVE_CMAKE)
+
+        t_start = time.monotonic()
+        failures = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            futs = [
+                pool.submit(
+                    run_case,
+                    root=root,
+                    ctil=ctil,
+                    cmake=args.cmake,
+                    work_dir=work_dir,
+                    resolve_script=resolve_script,
+                    machine=m,
+                    gpu=g,
+                    exclude=ex,
+                    cache=args.cache,
+                    cache_max=args.cache_max,
+                    timeout=args.timeout,
+                )
+                for m, g, ex in cases
+            ]
+            for fut in futs:
+                machine, gpu, ok, nfiles, t_res, t_chk, err = fut.result()
+                tag = 'PASS' if ok else 'FAIL'
+                print(
+                    f'{tag} {machine:14s} gpu={gpu:3s} ({nfiles:3d} files, resolve {t_res:.2f}s, check {t_chk:.2f}s)',
+                    flush=True,
+                )
+                if not ok:
+                    failures.append((machine, gpu, err))
+                    for line in err.splitlines()[:20]:
+                        print(f'  {line}', flush=True)
+
+        total = time.monotonic() - t_start
+        passed = len(cases) - len(failures)
+        print(f'check-machines: {passed}/{len(cases)} passed in {total:.2f}s (jobs={jobs})', flush=True)
+        return 1 if failures else 0
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

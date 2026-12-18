@@ -215,7 +215,7 @@
 ;;; ---- text out ------------------------------------------------------------------------------------------
 
 (defmacro rtc-put-name (ea i names)
-  `(case ,i ,@(loop for n in names for k from 0 collect `(,k (put-literal ,ea ,n))) (otherwise 0)))
+  `(case (wrap 64 ,i) ,@(loop for n in names for k from 0 collect `(,k (put-literal ,ea ,n))) (otherwise 0)))
 (defun rtc-put-int (ea v n)
   "V in N decimal digits at EA"
   (declare (type u64 ea v n))

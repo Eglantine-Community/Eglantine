@@ -60,6 +60,7 @@ static void usage(void)
 	fputs("usage: ctil --read FILE...\n"
 	      "       ctil --gpu-calibrate FILE\n"
 	      "       ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...\n"
+	      "       ctil --check [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...\n"
 	      "       ctil --emit OUT.c [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] [-R RESOLUTES]\n"
 	      "                         [--prefix NAME] [--engine ENGINE] FILE...\n"
 	      "       @FILE reads whitespace-separated arguments from FILE (quotes kept)\n"
@@ -475,7 +476,8 @@ static int run(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (!strcmp(argv[1], "--eval")) {
+	if (!strcmp(argv[1], "--eval") || !strcmp(argv[1], "--check")) {
+		int do_check = !strcmp(argv[1], "--check");
 		const char *prelude = ctil_lisp_paths[0], *cache = NULL;
 		long cache_max = 0;
 		i = 2;
@@ -496,7 +498,8 @@ static int run(int argc, char **argv)
 				break;
 		}
 		verify_needs(cache);
-		if (!worker_is_child() && !ctil_opt.profile && run_taken(cache, cache_max, "eval", NULL, "", "", prelude, argc - i, argv + i))
+		if (!worker_is_child() && !ctil_opt.profile &&
+		    run_taken(cache, cache_max, do_check ? "check" : "eval", NULL, "", "", prelude, argc - i, argv + i))
 			return 0;
 		eval_init();
 		builtins_init();
@@ -511,6 +514,12 @@ static int run(int argc, char **argv)
 		for (; i < argc; i++)
 			load_started_with(argv[i]);
 		fflush(stdout);
+		if (do_check) {
+			uint64_t t0 = ctil_time_on ? ctil_now_us() : 0;
+			lower_program(NULL, "", NULL);
+			if (ctil_time_on)
+				ctil_time_note("check", "<check>", ctil_now_us() - t0);
+		}
 		if (!worker_is_child())
 			runcache_keep();
 		if (!worker_is_child()) {

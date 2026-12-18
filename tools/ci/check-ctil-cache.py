@@ -26,7 +26,7 @@ import re
 import subprocess
 import sys
 
-MODES = ('--eval', '--emit')
+MODES = ('--eval', '--emit', '--check')
 
 
 def is_ctil(path):

@@ -411,6 +411,10 @@ build's `ctil_host`, and a given `XSPE_HOST_CTIL`.
 ctil --read FILE...                print every form read
 ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...
                                    evaluate files after the prelude
+ctil --check [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...
+                                   evaluate, then type-check and lower every
+                                   function reachable from the entries without
+                                   emitting C
 ctil --emit OUT.c [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE]
      [-R unix,...] [--prefix NAME] [--engine ENGINE] FILE...
                                    evaluate, then lower every function

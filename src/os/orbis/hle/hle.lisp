@@ -48,6 +48,9 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defstruct (hle-def (:conc-name hd-)) lib name nid index sym todo size init)
   (defvar *hle-defs* nil "the HLE functions, newest first")
+  (defvar *hle-by-nid* (make-hash-table :test 'eql) "nid -> hle-def")
+  (defvar *hle-by-sym* (make-hash-table :test 'eq) "sym -> hle-def")
+  (defvar *hle-count* 0 "length of *hle-defs*")
   ;; the integer arguments' registers by number (rdi rsi rdx rcx r8 r9): System V AMD64's (src/core/abi.lisp)
   (defparameter *hle-arg-regs*
     (mapcar (lambda (r) (abi-reg-number 'sysv-x86-64 r)) (abi-args 'sysv-x86-64 :int)))
@@ -57,7 +60,7 @@
   (defun hle-nid-sym (nid)
     "the symbol of the HLE function of NID (\"#\" and its eleven characters): its name's when it is
      defined by name, HLE/NID-<hex> otherwise (a test's way to call a function by its NID)"
-    (let* ((n (nid-of-string (subseq nid 1))) (d (find n *hle-defs* :key #'hd-nid)))
+    (let* ((n (nid-of-string (subseq nid 1))) (d (gethash n *hle-by-nid*)))
       (if d (hd-sym d) (intern (format nil "HLE/NID-~16,'0X" n) :os.orbis))))
 
   (defun register-hle (lib name todo)
@@ -66,15 +69,17 @@
     ;; NID defined elsewhere (another library, another file) does not undo it
     (let* ((raw (and (= (length name) 12) (char= (char name 0) #\#)))
            (nid (if raw (nid-of-string (subseq name 1)) (compute-orbis-nid name)))
-           (old (find nid *hle-defs* :key #'hd-nid))
+           (old (gethash nid *hle-by-nid*))
            (sym (intern (if raw (format nil "HLE/NID-~16,'0X" nid) (format nil "HLE/~A" (string-upcase name)))
                         :os.orbis)))
       ;; two names that differ only in case ("CallBack", "Callback") would share a symbol: the second's NID's
-      (when (and (not old) (find sym *hle-defs* :key #'hd-sym))
+      (when (and (not old) (gethash sym *hle-by-sym*))
         (setq sym (intern (format nil "HLE/NID-~16,'0X" nid) :os.orbis)))
       (if old
           (progn (unless todo (setf (hd-todo old) nil)) old)
-          (let ((d (make-hle-def :lib lib :name name :nid nid :sym sym :todo todo :index (length *hle-defs*))))
+          (let ((d (make-hle-def :lib lib :name name :nid nid :sym sym :todo todo :index *hle-count*)))
+            (incf *hle-count*)
+            (setf (gethash nid *hle-by-nid*) d (gethash sym *hle-by-sym*) d)
             (push d *hle-defs*)
             d)))))
 

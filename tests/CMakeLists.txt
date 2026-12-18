@@ -1779,6 +1779,22 @@ if(Python3_Interpreter_FOUND)
         ${PROJECT_SOURCE_DIR})
     add_test(NAME ci_check_x86_gen COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/tools/ci/test-check-x86-gen.py)
+    # light multi-machine ctil syntax/macro/type/lowering check (tools/ci/check-machines.py):
+    # reuses this build's ctil binary across representative machine/GPU combinations (no extra build trees,
+    # no C compilation) to catch invalid runtime types (e.g. i64) and missing packages across machines
+    if(TARGET ctil AND (CMAKE_HOST_UNIX OR CMAKE_HOST_WIN32))
+        set(_cm_cache_args)
+        if(xspe_ctil_cache)
+            set(_cm_cache_args --cache ${xspe_ctil_cache} --cache-max ${XSPE_CTIL_CACHE_MAX})
+        endif()
+        add_test(NAME ci_check_machines COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tools/ci/check-machines.py
+            --ctil $<TARGET_FILE:ctil> --cmake ${CMAKE_COMMAND}
+            --work-dir ${PROJECT_BINARY_DIR}/check-machines
+            --jobs ${XSPE_CTIL_WORKERS} ${_cm_cache_args})
+        add_test(NAME ci_check_machines_selftest COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tools/ci/test-check-machines.py $<TARGET_FILE:ctil>)
+    endif()
     # ctil's run cache held to runs without it (tools/ci/cache-verify.py, ctil --cache-verify): a few runs of this
     # build's ctil that the cache keeps, run again with nothing taken from a cache; then the check itself on a
     # throwaway cache, with a false green made by hand
