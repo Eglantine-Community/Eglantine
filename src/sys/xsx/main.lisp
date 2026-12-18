@@ -5,8 +5,9 @@
 ;;;; command line's shared options, the run loop and save states are the run
 ;;;; interface's (src/run/machine.lisp). IMAGE is the title's executable (a
 ;;;; PE32+ image); the DLLs it imports that the HLE does not provide are
-;;;; loaded from its directory. There is no GPU yet: the run ends when the
-;;;; program exits or faults.
+;;;; loaded from its directory. The D3D12 frame path reaches the presenter only
+;;;; through the two hooks below (render target clears and the flip); the rest
+;;;; of the GPU is refused and counted (src/os/xbox/hle/xd3gfx.lisp).
 
 (defpackage :sys.xsx.main
   (:use :cl :core :lib :sys.x64 :os.xbox :run))
@@ -70,6 +71,30 @@
   (let ((more (xbox-run (if (= *opt-insns* 0) 1000000 (max 1 (min 1000000 (- *opt-insns* (min *opt-insns* *cpu-insns*))))))))
     (hle-slice)
     (if (and (= more 1) (= *cpu-stopped* 0)) +run-go+ +run-exit+)))
+
+;;; ---- the D3D12 frame path's hooks (src/os/xbox/hle/xd3gfx.lisp, docs/xbox-gfx.md) ----------------------
+;;; The HLE calls these; the presenter is the run layer's (src/run/machine.lisp opens it for every machine). With
+;;; no presenter open they do nothing, so a --no-gpu run counts the clears and flips and shows nothing.
+
+(defun os.xbox::xd3g-hook-clear (g)
+  "the clear of the abstract state G recorded in the presenter's frame"
+  (declare (type core:gfx g))
+  (let ((p present:*present*))
+    (when (and p (/= (present:pr-open p) 0))
+      (present:present-clear p g)))
+  nil)
+
+(defun os.xbox::xd3g-hook-show (gva width height format)
+  "the picture of the render target at GVA shown; GVA 0 shows black. The result is 1 when a picture was shown, else 0"
+  (declare (type u64 gva) (type u32 width height format))
+  (let ((p present:*present*))
+    (cond ((or (null p) (= (present:pr-open p) 0)) 0)
+          ((= gva 0) (present:present-show-black) 0)
+          (t (let ((img (present:present-target p gva width height format)))
+               (declare (type u32 img))
+               (if (/= img 0)
+                   (progn (present:present-frame-end p img) 1)
+                   (progn (present:present-show-black) 0)))))))
 
 (defun machine-summary (real-us)
   (declare (type u64 real-us))
