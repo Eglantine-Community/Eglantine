@@ -891,7 +891,7 @@
 
 ;;; ---- SPIR-V's integer operations matched on a scalar host, each plan proved (opmatch.lisp's OP-MATCH-ON)
 ;;;
-;;; spvi915.lisp uses it, and grvop.lisp SPV-OP-LAMBDA; spvcuda.lisp has a copy of its own still (a gap,
+;;; grvop.lisp uses SPV-OP-LAMBDA; spvcuda.lisp has a copy of its own still (a gap,
 ;;; src/isa/i915/README.md).
 
 (eval-when (:compile-toplevel :load-toplevel :execute)

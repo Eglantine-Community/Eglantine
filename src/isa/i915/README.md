@@ -57,7 +57,7 @@ compiler. `tools/isagen/i915.lisp` reads them and writes `gen/`.
 | `defeu.lisp` | `defi915-encoding`, `defi915-op`, the lookups (`i915-encoding-spec`, `i915-eu-field-spec`, `i915-op-hw`, `i915-op-of-hw`), `i915-eu-put` / `i915-eu-get` (fields to and from the 128-bit word as two 64-bit halves); the run-time macros `i915-eu-word`, `i915-eu-opcode` |
 | `gen/eu.lisp` | the EU (generated): 12 encodings (elk's Gen4, Gen45, Gen5, Gen6, Gen7, Gen75, Gen8; Pre_Xe, Xe, Xe2, Xe3P, Xe3P_64bit) with their fields, sub-fields and compact fields, 92 opcodes with each encoding's number, format, sources and properties |
 | `euenc.lisp` | whole EU instructions of the Pre_Xe encoding as gen 9 reads it, written at run time: operands (file, register, subregister, type, region), the ALU forms of one and two sources, send, the branches (if, else, endif, while, break, continue); the sub-fields' places by path, as Mesa's encoder names them (`gen_encoding_pre_xe.cpp`). Loaded for a gen 9 model (`cfl`, `kbl`) |
-| `eusem.lisp` | EU instruction semantics across all 92 opcodes of `gen/eu.lisp`: gen 9's scalar host forms (add, mul, logic, shifts, sel, math, cmp, floats, conversions) exposed as tiles in `src/isel/i915.lisp` (`isel_spvi915`: 34/34 proved by SAT), plus bit-manipulation (`bfrev`, `fbl`, `fbh`, `rol`, `ror`, `bfi1`, `bfi2`, `bfe`), float/dot/plane (`frc`, `rndu`, `lrp`, `madm`, `cmpn`, `csel`, `dp2`–`dph`, `line`, `pln`), accumulator/Xe/Xe2/Xe3P (`avg`, `addc`, `subb`, `mac`, `mach`, `macl`, `mullh`, `add3`, `bfn`, `dp4a`, `srnd`, `dpas`), control-flow, send/sync, and legacy ELK forms |
+| `eusem.lisp` | EU instruction semantics across all 92 opcodes of `gen/eu.lisp`: gen 9's scalar host forms (add, mul, logic, shifts, sel, math, cmp, floats, conversions) exposed as tiles in `src/isel/i915.lisp` (`isel_spvi915`: SPIR-V's 34 integer operations through grv, proved by SAT), plus bit-manipulation (`bfrev`, `fbl`, `fbh`, `rol`, `ror`, `bfi1`, `bfi2`, `bfe`), float/dot/plane (`frc`, `rndu`, `lrp`, `madm`, `cmpn`, `csel`, `dp2`–`dph`, `line`, `pln`), accumulator/Xe/Xe2/Xe3P (`avg`, `addc`, `subb`, `mac`, `mach`, `macl`, `mullh`, `add3`, `bfn`, `dp4a`, `srnd`, `dpas`), control-flow, send/sync, and legacy ELK forms |
 | `euexec.lisp` | gen 9's EU as a guest: the Pre_Xe decoder (gen/eu.lisp's fields by euenc's paths), a thread of SIMD8 and SIMD16 lanes on eusem's forms, flags, predication, per-channel control flow, untyped surface messages against a modelled data port, typed surface messages (SIMD8 halves) to the binding table's linear 2D R32_UINT surfaces, EOT; the reference kernel's GPGPU_WALKER run on it. Loaded for a gen 9 model |
 | `gpgpu.lisp` | a compute dispatch on gen 9 (`cfl`, `kbl`): the kernel, the interface descriptor and the CURBE in a state buffer, a batch of PIPELINE_SELECT GPGPU, STATE_BASE_ADDRESS (the general state at the data buffer: stateless A32 offsets are the data buffer's), MEDIA_VFE_STATE, the media loads, GPGPU_WALKER of one SIMD8 or SIMD16 thread a group, the flushes; the surfaces of a dispatch (`i915-cs-surface`): a RENDER_SURFACE_STATE each (linear 2D R32_UINT) and the binding table the interface descriptor points at |
 | `kmd.lisp` | the kernel's drivers, i915 and xe: 41 argument structs (drm.h's version and gem_close are core's), 32 request numbers (Linux and FreeBSD), the constants; over core's `defkmd-struct` and `kmd-ioc` (src/core/kmd.lisp) |
@@ -253,9 +253,9 @@ as with every other back end: `XSPE_GPU=i915` or `XSPE_GPU=vk`, never both in a 
 time; "the default" is which one fbsd-srv's build configures. Done: the safe submission (`bcheck.lisp`, a
 bannable context), the gen 9 encoder (`euenc.lisp`), a compute dispatch (`gpgpu.lisp`) that runs kernels
 of ours on the device, the EU guest (`euexec.lisp`), and EU forms proved against SPIR-V's integer
-operations (`eusem.lisp`, `src/isel/i915.lisp`, `src/isel/spvi915.lisp`).
+operations through grv (`eusem.lisp`, `src/isel/i915.lisp`, `src/isel/grvop.lisp`; `isel_spvi915`).
 
-No shader reaches the EU through SPIR-V: SPIR-V is the Vulkan host's only. `spvi915.lisp` stays as a
+No shader reaches the EU through SPIR-V: SPIR-V is the Vulkan host's only. `isel_spvi915` stays as a
 cross-check of the forms (each plan proved by SAT), not a shader path. The shader path is to be an
 RVSDG of the target's own nodes, in shared code (`src/isel`, for every GPU back end and, later, the
 CPU's P3 of docs/meta.md): the presenter's kernels (SX) and the guests' shaders build it; e-graph and
@@ -272,7 +272,7 @@ run time does not".
   non-uniform. `grv_bench` measures 29 ns a node.
 * `src/isel/grvrules.lisp` (build time): each kind's plan on the host's tiles and the fusions of two
   kinds into one EU form (a compare into sel, a negated compare, `ult(a, a - b)` as `cmp.g`, compares
-  with 0 as `cmp.nz`/`cmp.z`), each proved by SAT (`src/isel/opmatch.lisp`, shared with spvi915.lisp).
+  with 0 as `cmp.nz`/`cmp.z`), each proved by SAT (`src/isel/opmatch.lisp`).
   They are printed as `define-grv-host-plans`, which expands to the back end's switches; generating them
   takes about 17 s.
 * `src/present/sxgrv.lisp`: SX's sink where the GPU host is not Vulkan; the build picks it

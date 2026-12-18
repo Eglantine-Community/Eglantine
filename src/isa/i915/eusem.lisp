@@ -3,8 +3,8 @@
 ;;;;
 ;;;; A form is one instruction with its types and modifiers, as the code generator writes it (euenc.lisp),
 ;;;; on one channel of SIMD8 or SIMD16: its sources are :u32 lanes (a D or UD register's dword) or :bool
-;;;; lanes (a flag bit: 0 or 1). The isel host layer (src/isel/i915.lisp) makes a tile of each, and the
-;;;; pair spvi915.lisp covers SPIR-V's integer operations with them, each plan proved by SAT.
+;;;; lanes (a flag bit: 0 or 1). The isel host layer (src/isel/i915.lisp) makes a tile of each; grv's kinds
+;;;; are planned on them, each plan proved by SAT (grvrules.lisp), and SPIR-V's operations through grv.
 ;;;;
 ;;;;   (defi915-sem name (params) rkind (okinds) :cost n :emit (op cmod src1-negate src-type [dst-type])
 ;;;;                [:max-exec n] [:approx t] body)

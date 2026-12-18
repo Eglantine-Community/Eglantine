@@ -1257,10 +1257,12 @@ xspe_eval_test(isel_proofworkers ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISE
     ${XSPE_ISEL_SPUX86} ${CMAKE_CURRENT_LIST_DIR}/proofworkers.lisp)
 set_tests_properties(isel_proofworkers PROPERTIES PROCESSORS 4)
 xspe_ctil_opts(TESTS isel_proofworkers OPTS --workers 4)
-# SPIR-V -> gen 9 EU (XSPE_GPU=i915): SPIR-V's integer operations covered by the EU's forms, proved by SAT
-if(DEFINED XSPE_ISEL_SPVI915)
+# SPIR-V -> gen 9 EU (XSPE_GPU=i915) through grv: SPIR-V's integer operations on grv's kinds (grvop.lisp), the
+# kinds on the EU's forms (grvrules.lisp, the i915 back end's table), each plan proved by SAT
+if(DEFINED XSPE_ISEL_I915)
     xspe_eval_test(isel_spvi915 ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_I915_CFL} ${PROJECT_SOURCE_DIR}/src/isa/i915/eusem.lisp
-        ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_I915} ${XSPE_ISEL_SPVI915} ${CMAKE_CURRENT_LIST_DIR}/spvi915.lisp)
+        ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_I915} ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${CMAKE_CURRENT_LIST_DIR}/spvi915.lisp)
 endif()
 # grv's node kinds and two-node fusions on gen 9's EU forms, each plan proved by SAT (src/isel/grvrules.lisp):
 # what the kit's build writes for the i915 back end (cmake/grvi915.lisp)

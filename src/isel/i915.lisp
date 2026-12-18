@@ -5,8 +5,8 @@
 ;;;; (src/isa/i915/eusem.lisp), an EU instruction with its types and modifiers on one channel, its lane
 ;;;; kinds :u32 (a dword of a GRF) and :bool (a flag bit); its conditions written as the cover reads a
 ;;;; guest's (EXPLICIT-CONDITIONS). The price of a tile is the form's :cost,
-;;;; Mesa's gen 9 issue cycles (eusem.lisp's header). The host table :i915-scalar is what the pair
-;;;; spvi915.lisp covers SPIR-V with.
+;;;; Mesa's gen 9 issue cycles (eusem.lisp's header). The host table :i915-scalar is what grv's kinds are
+;;;; planned on (grvrules.lisp, grvi915.lisp), and through them SPIR-V's operations (grvop.lisp).
 
 (in-package :isel)
 

@@ -3,8 +3,8 @@
 ;;;;
 ;;;; The BURS cover first (tile.lisp's COVER), its plan proved equal by SAT under the operation's
 ;;;; definedness; else the cheapest single tile proved equal, its operands in an order of the same
-;;;; kinds. SPIR-V's operations on a GPU's forms (spv.lisp's SPV-MATCH-INT-ON, the cross-check
-;;;; spvi915.lisp) and grv's node kinds and fusions (grvrules.lisp) are matched with it.
+;;;; kinds. SPIR-V's operations on a GPU's forms (spv.lisp's SPV-MATCH-INT-ON), a guest IR's operations on
+;;;; grv's kinds (grvop.lisp) and grv's node kinds and fusions (grvrules.lisp) are matched with it.
 ;;;;
 ;;;;   (op-match-on '(lambda (a b) body) rkind okinds host) -> (values cost plan :proved), or nil nil :unmatched
 
