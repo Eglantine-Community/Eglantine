@@ -134,9 +134,6 @@
 (defconstant +gt-coalesce-static+ 2 "coalesce only static-pool dirty chunks")
 (defconstant +gt-coalesce-dynamic+ 3 "coalesce only dynamic-pool dirty chunks")
 
-(defconstant +gt-fnv-offset+ #xCBF29CE484222325 "64-bit FNV-1a offset basis")
-(defconstant +gt-fnv-prime+ #x100000001B3 "64-bit FNV-1a prime")
-
 ;;; ---- backend hooks (notinline) --------------------------------------------------------------------
 
 (declaim (notinline gputrack-wait-fence gputrack-hash-chunk gputrack-slot-hash-rgb))
@@ -345,13 +342,13 @@
 (defun gputrack-hash-mix (h v)
   "64-bit FNV-1a step mixing V into H"
   (declare (type u64 h v))
-  (wrap 64 (* (logxor h v) +gt-fnv-prime+)))
+  (wrap 64 (* (logxor h v) +gfx-fnv-prime+)))
 
 (defmacro gputrack-hash-u32 (words offset count)
   "64-bit FNV-1a digest of COUNT u32 words in WORDS starting at OFFSET (works on any fixed-size u32 array)"
   (let ((w (gensym "WORDS")) (off (gensym "OFF")) (cnt (gensym "CNT"))
         (h (gensym "H")) (i (gensym "I")))
-    `(let ((,w ,words) (,off ,offset) (,cnt ,count) (,h #xCBF29CE484222325))
+    `(let ((,w ,words) (,off ,offset) (,cnt ,count) (,h +gfx-fnv-offset+))
        (declare (type u32 ,off ,cnt) (type u64 ,h))
        (dotimes (,i ,cnt)
          (setq ,h (gputrack-hash-mix ,h (aref ,w (+ ,off ,i)))))
