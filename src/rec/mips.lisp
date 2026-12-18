@@ -142,7 +142,13 @@
           (return-from mips-plan-place place)))
       nil))
 
-  (defun mips-limb-bits () (host-layer (rec-host-key) :word-bits))
+  (defun mips-limb-bits () (host-layer (rec-host-key) :word-bits)))
+
+(defmacro rec-word-bits ()
+  "host integer register width in bits (32 on IA-32, 64 on 64-bit hosts)"
+  (host-layer (rec-host-key) :word-bits))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
 
   (defun mips-slot-limb (slot)
     "-> (values file k): SLOT as limb K of the register of FILE, a file of one register of the state
@@ -1564,11 +1570,10 @@
   "where the rel32 of each jump to the interpreter's way of the load being written ends")
 (defparameter *rec-nouts* 0)
 
-(defun rec-out (form)
-  "a conditional jump FORM (a jcc rel32) to the interpreter's way of the load being written"
-  (declare (type u32 form))
-  (rec-x86 form 0 0 0 0)
-  (setf (aref *rec-outs* *rec-nouts*) *rec-pos*)
+(defun rec-record-out (patch)
+  "record a branch patch site PATCH to the interpreter's way of the access being written"
+  (declare (type u32 patch))
+  (setf (aref *rec-outs* *rec-nouts*) patch)
   (setq *rec-nouts* (+ *rec-nouts* 1))
   nil)
 
@@ -1613,17 +1618,11 @@
         (error "~(~A~): the offset ~S is not in ~S's code memory [~X, ~X)" who range (second st) base end))
       `((let ((k (rec-temp)) (l (rec-temp)))
           (declare (type u8 k l))
-          (rec-x86 (rec-form mov.r32.r/m32) k k1 0 0)
-          ,@(unless (= base 0) `((rec-x86 (rec-form sub.r/m32.imm32) 0 k 0 ,base)))
-          (rec-x86 (rec-form shr.r/m32.imm8) 0 k 0 ,shift)                  ; its line
-          (rec-x86 (rec-form mov.r64.imm64) 0 l 0 (host-rec-lines-at ,lines))
-          (rec-bytes-address 8)
-          (rec-emit-m (rec-form cmp.r/m8.imm8) 0 l k 1 0 0 0)
-          (rec-out (rec-form jne.rel32))))))
+          (rec-record-out (rec-emit-code-line-check k1 ,base ,shift (host-rec-lines-at ,lines) k l))))))
 
   (defun ram-step-forms (who steps)
     "the code of the memory map's STEPS (above) for WHO (a macro's name, for its errors): K1 the offset in guest
-     memory of the address in K0, else a jump out (REC-OUT); a store's steps (WHO DEFINE-REC-RAM-WRITE) send
+     memory of the address in K0, else a jump out (REC-RECORD-OUT); a store's steps (WHO DEFINE-REC-RAM-WRITE) send
      every address no window holds out"
     (let ((window-p (find-if (lambda (st) (and (consp st) (eq (car st) :window))) steps))
           (store-p (eq who 'define-rec-ram-write)))
@@ -1636,113 +1635,61 @@
       `(,@(loop for st in steps
                 append (cond ((and (consp st) (eq (car st) :window))
                               ;; k1 = the address - B; below S: the window, its offset in guest memory the address
-                              `((rec-x86 (rec-form mov.r32.r/m32) k1 k0 0 0)
-                                (rec-x86 (rec-form sub.r/m32.imm32) 0 k1 0 ,(second st))
-                                (rec-x86 (rec-form cmp.r/m32.imm32) 0 k1 0 ,(third st))
-                                (rec-x86 (rec-form jb.rel32) 0 0 0 0)
-                                (setq windows *rec-pos*)))
+                              `((setq windows (rec-emit-window-guard k1 k0 ,(second st) ,(third st)))))
                              ((eq st :sext32)
-                              '((rec-host-case
-                                  :x86-64 ((rec-x86 (rec-form movsxd.r64.r/m32) k1 k0 0 0)
-                                           (rec-x86 (rec-form cmp.r/m64.r64) k0 k1 0 0)
-                                           (rec-out (rec-form jne.rel32)))
-                                  :i386 ((rec-x86 (rec-form test.r/m32.r32) k1 k1 0 0)
-                                         (rec-out (rec-form je.rel32))))))
+                              '((rec-record-out (rec-emit-sext32-guard k0 k1))))
                              ((and (consp st) (eq (car st) :range))
-                              `((rec-mov k1 k0)
-                                (rec-x86 (rec-form and.r/m32.imm32) 0 k1 0 ,(second st))
-                                (rec-x86 (rec-form sub.r/m32.imm32) 0 k1 0 ,(third st))
-                                (rec-x86 (rec-form cmp.r/m32.imm32) 0 k1 0 ,(fourth st))
-                                (rec-out (rec-form jae.rel32))))
+                              `((rec-record-out (rec-emit-range-guard k1 k0 ,(second st) ,(third st) ,(fourth st) 0))))
                              ((and (consp st) (eq (car st) :wrap-window))
                               (unless (eq who 'define-rec-window)
                                 (error "~S: a wrapping window needs an offset plan" who))
                               `((when (> n 8)
-                                  (rec-x86 (rec-form cmp.r/m32.imm32) 0 k0 0 (- ,(third st) (ash n -3)))
-                                  (rec-out (rec-form ja.rel32)))))
+                                  (rec-record-out (rec-emit-cmp-u32-branch k0 (- ,(third st) (ash n -3)) 2)))))
                              ((and (eq st :bswap) (not store-p) (eq st (car (last steps)))) nil)
                              ((eq st :align)
                               '((when (> n 8)
-                                  (rec-x86 (rec-form test.r/m32.imm32) 0 k0 0 (- (ash n -3) 1))
-                                  (rec-out (rec-form jne.rel32)))))
+                                  (rec-record-out (rec-emit-test-u32-nz k0 (- (ash n -3) 1))))))
                              ((atom st) (error "~S: invalid step ~S" who st))
                              ((eq (car st) :code)
                               (unless store-p (error "~(~A~): (:code M) is a store's step" who))
                               (code-step-forms who st steps))
                              ((eq (car st) :below)
-                              `((rec-x86 (rec-form cmp.r/m32.imm32) 0 k0 0 ,(second st))
-                                (rec-out (rec-form jae.rel32))))
+                              `((rec-record-out (rec-emit-cmp-u32-branch k0 ,(second st) 1))))
                              ((eq (car st) :clear)
-                              `((rec-x86 (rec-form test.r/m32.imm32) 0 k0 0 ,(second st))
-                                (rec-out (rec-form jne.rel32))))
+                              `((rec-record-out (rec-emit-test-u32-nz k0 ,(second st)))))
                              ((eq (car st) :mask)
-                              `((rec-x86 (rec-form mov.r32.r/m32) k1 k0 0 0)
-                                (rec-x86 (rec-form and.r/m32.imm32) 0 k1 0 ,(second st))))
+                              `((rec-emit-mask-u32 k1 k0 ,(second st))))
                              ((eq (car st) :in)
-                              `((rec-x86 (rec-form cmp.r/m32.imm32) 0 k1 0 ,(second st))
-                                (rec-out (rec-form jb.rel32))
-                                (rec-x86 (rec-form cmp.r/m32.imm32) 0 k1 0 ,(third st))
-                                (rec-out (rec-form jae.rel32))))
+                              `((rec-record-out (rec-emit-cmp-u32-branch k1 ,(second st) 0))
+                                (rec-record-out (rec-emit-cmp-u32-branch k1 ,(third st) 1))))
                              (t (error "~(~A~): no step ~S" who st))))
         ,@(cond ((and store-p (not (find-if (lambda (st) (and (consp st) (eq (car st) :code))) steps)))
                  ;; past the window (or with none), the interpreter's way
-                 `((rec-out (rec-form jmp.rel32))
+                 `((rec-record-out (rec-emit-skip))
                    ,@(when window-p
                        '((rec-patch-rel32 windows)
-                         (rec-x86 (rec-form mov.r32.r/m32) k1 k0 0 0)))))
+                         (rec-mov-u32 k1 k0)))))
                 (window-p
-                 '((rec-x86 (rec-form jmp.rel32) 0 0 0 0)
-                   (setq past *rec-pos*)
+                 '((setq past (rec-emit-skip))
                    (rec-patch-rel32 windows)
-                   (rec-x86 (rec-form mov.r32.r/m32) k1 k0 0 0)
+                   (rec-mov-u32 k1 k0)
                    (rec-patch-rel32 past))))))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun ram-transfer (steps store &optional base)
     "The transfer after the address steps. An indexed window has a BASE and K0 as its offset.
      A RAM read has K1 as its offset. Loads put the zero-extended result in K0."
-    (let ((swap (member :bswap steps)))
-      (flet ((access (form)
-               (if base
-                   `(rec-emit-m (rec-form ,form) ,(if store 'k1 'k0) (rec-reg :membase) k0 1 ,base 0 0)
-                   `(rec-x86-mem (rec-form ,form) k0 k1 0 0))))
-        (if store
-            `(case n
-               (8 ,(access 'mov.r/m8.r8))
-               (16 ,@(when swap '((rec-x86 (rec-form rol.r/m16.imm8) 0 k1 0 8)))
-                   ,(access 'mov.r/m16.r16))
-               (32 ,@(when swap '((rec-x86 (rec-form bswap.r32) 0 k1 0 0)))
-                   ,(access 'mov.r/m32.r32)))
-            `(case n
-               (8 ,(access 'movzx.r32.r/m8))
-               (16 ,(access 'movzx.r32.r/m16)
-                   ,@(when swap '((rec-x86 (rec-form bswap.r32) 0 k0 0 0)
-                                  (rec-x86 (rec-form shr.r/m32.imm8) 0 k0 0 16))))
-               (32 ,(access 'mov.r32.r/m32)
-                   ,@(when swap '((rec-x86 (rec-form bswap.r32) 0 k0 0 0))))
-               ,@(cond (base nil)
-                       (swap
-                        ;; IA-32: low word at +4 first, then the high word over the offset.
-                        '((64 (rec-host-case
-                                :x86-64 ((rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0)
-                                         (rec-x86 (rec-form bswap.r64) 0 k0 0 0))
-                                :i386 ((rec-emit-m (rec-form mov.r32.r/m32) k0 k1 (rec-no-index) 1
-                                                   (sext 32 (wrap 32 (+ (sext 32 (host-mem-base)) 4))) 0 0)
-                                       (rec-x86 (rec-form bswap.r32) 0 k0 0 0)
-                                       (rec-x86-mem (rec-form mov.r32.r/m32) k1 k1 0 0)
-                                       (rec-x86 (rec-form bswap.r32) 0 k1 0 0))))))
-                       (t '((64 (rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0))
-                            (128 (rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0)
-                                 (rec-x86 (rec-form add.r/m32.imm32) 0 k1 0 8)
-                                 (rec-x86-mem (rec-form mov.r64.r/m64) k1 k1 0 0)
-                                 (rec-state-out high 64 k1)))))))))))
+    (let ((swap (if (member :bswap steps) 1 0)))
+      (if base
+          `(rec-emit-window-access ,(if store 1 0) n ,(if store 'k1 'k0) k0 ,base ,swap)
+          `(rec-emit-ram-read n k0 k1 high ,swap)))))
 
 (defmacro define-rec-ram-read (&rest steps)
   `(defun rec-mem-read (n high)
      "The N-bit load at the address in the kept register, else the interpreter's way."
      (declare (type u32 n high) (ignorable high))
      (let ((k0 (aref *rec-kept* 0))
-           (k1 ,(if (and (member :sext32 steps) (rec-i386-p)) '(aref *rec-kept* 1) '(rec-temp)))
+           (k1 ,(if (and (member :sext32 steps) (= (mips-limb-bits) 32)) '(aref *rec-kept* 1) '(rec-temp)))
            (windows 0) (past 0))
        (declare (type u8 k0 k1) (type u32 windows past) (ignorable windows past))
        ,@(ram-step-forms 'define-rec-ram-read steps)
@@ -1779,8 +1726,7 @@
          (when (/= *rec-nouts* 0)
            (let ((dirty *rec-dirty*))
              (declare (type u64 dirty))
-             (rec-x86 (rec-form jmp.rel32) 0 0 0 0)
-             (let ((done *rec-pos*))
+             (let ((done (rec-emit-skip)))
                (rec-patch-rel32 (aref *rec-outs* 0))
                (rec-emit-fallback at i insn (,(mips-rec-name prefix "STEP-ADDRESS") insn))
                (setq *rec-dirty* dirty)
@@ -1805,17 +1751,7 @@
        (let ((k0 (aref *rec-kept* 0)) (v (aref *rec-kept* 1)) (k1 (rec-temp)) (windows 0) (past 0))
          (declare (type u8 k0 v k1) (type u32 windows past) (ignorable k0 v windows past))
          ,@(ram-step-forms 'define-rec-ram-write steps)
-         ,@(when steps
-             '((case n
-                 (8 (rec-x86-mem (rec-form mov.r/m8.r8) v k1 0 0))
-                 (16 (rec-x86-mem (rec-form mov.r/m16.r16) v k1 0 0))
-                 (32 (rec-x86-mem (rec-form mov.r/m32.r32) v k1 0 0))
-                 (64 (rec-x86-mem (rec-form mov.r/m64.r64) v k1 0 0))
-                 ;; the low 64 bits, then the high 64 from the state at the next 8 bytes
-                 (t (rec-x86-mem (rec-form mov.r/m64.r64) v k1 0 0)
-                    (rec-x86-ctx (rec-form mov.r64.r/m64) v high)
-                    (rec-x86 (rec-form add.r/m32.imm32) 0 k1 0 8)
-                    (rec-x86-mem (rec-form mov.r/m64.r64) v k1 0 0))))))
+         ,@(when steps '((rec-emit-ram-write n v k1 high))))
        nil)))
 
 (defun rec-emit-load (at i insn prev)
@@ -1834,9 +1770,9 @@
     (setf (aref *rec-loaded* 0) (aref *rec-kept* 0))
     (setq *rec-reserved* 0)
     (rec-reserve (aref *rec-kept* 0))
-    (rec-host-case
-      :i386 ((setf (aref *rec-loaded* 1) (aref *rec-kept* 1))
-             (when (= n 64) (rec-reserve (aref *rec-kept* 1)))))
+    (when (= (rec-word-bits) 32)
+      (setf (aref *rec-loaded* 1) (aref *rec-kept* 1))
+      (when (= n 64) (rec-reserve (aref *rec-kept* 1))))
     ;; the value in flight lands on the native way only: the interpreter's way runs the load's step from the state
     ;; before it, which reads the base's old value and lands it itself (the base may be the register it lands in)
     (unless (= prev 0)

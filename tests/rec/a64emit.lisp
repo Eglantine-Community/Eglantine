@@ -75,6 +75,33 @@
                      #xd2801ff1 #x0a110129 #xb9400a6a #xf9400270 #xd281fff1 #x0a110210
                      #x8b304295 #xd10042b5 #x910022b5 #x79400ea9 #x92800070 #xb8306aa9)))
 
+;; RAM-map guards, code-watch line checks, byte-swapped RAM reads/writes, and indexed window accesses.
+(let ((p *rec-pos*))
+  (let ((g1 (rec-emit-sext32-guard 9 10))
+        (g2 (rec-emit-range-guard 10 9 #x1FFFFFFF #x100 #x200 0))
+        (g3 (rec-emit-window-guard 10 9 #x100 #x200))
+        (g4 (rec-emit-cmp-u32-branch 9 16 0))
+        (g5 (rec-emit-cmp-u32-branch 9 16 2))
+        (g6 (rec-emit-test-u32-nz 9 3))
+        (g7 (rec-emit-code-line-check 10 0 8 #x1234 11 12))
+        (g8 (rec-emit-stack-code-line-check 21 20 -4 8 #x1234 11 12)))
+    (rec-emit-mask-u32 10 9 #x1FFFFF)
+    (rec-emit-ram-read 16 9 10 0 1)
+    (rec-emit-ram-read 32 9 10 0 1)
+    (rec-emit-ram-read 64 9 10 0 1)
+    (rec-emit-ram-write 32 9 10 0)
+    (rec-emit-window-access 1 16 9 10 16 1)
+    (rec-emit-window-access 0 32 9 10 16 1)
+    (dolist (g (list g1 g2 g3 g4 g5 g6 g7 g8)) (rec-patch-rel32 g)))
+  (a64emit-check p '(#x93407d2a #xeb0a013f #x54000581 #xd29ffff1 #xf2a3fff1 #x0a11012a
+                     #x5104014a #x7108015f #x540004c2 #x5104012a #x7108015f #x54000463
+                     #x7100413f #x54000423 #x7100413f #x540003e8 #xd2800071 #x6a11013f
+                     #x54000381 #x2a0a03eb #x53087d6b #xd282468c #x386b4990 #x350002f0
+                     #xcb1402ab #xd100116b #xd348fd6b #xd282468c #x386b6990 #x35000230
+                     #xd29ffff1 #xf2a003f1 #x0a11012a #x786a4a89 #x5ac00529 #xb86a4a89
+                     #x5ac00929 #xf86a4a89 #xdac00d29 #xb82a4a89 #x11004150 #x5ac00531
+                     #x78304a91 #x11004150 #xb8704a89 #x5ac00929)))
+
 (let ((p *rec-pos*))
   (rec-mov 4 4)
   (rec-mov 4 3)

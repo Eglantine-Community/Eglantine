@@ -73,14 +73,9 @@
    N bytes are KSEG0/KSEG1 RDRAM"
   (declare (type u8 g r) (type u64 n))
   (rec-load-gpr r g)
-  (rec-x86 (rec-form movsxd.r64.r/m32) 0 r 0 0)
-  (rec-x86 (rec-form cmp.r/m64.r64) r 0 0 0)
-  (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+  (rec-emit-sext32-guard r 0)
   (rec-plan-fail)
-  (rec-x86 (rec-form and.r/m32.imm32) 0 r 0 #xDFFFFFFF)
-  (rec-x86 (rec-form sub.r/m32.imm32) 0 r 0 #x80000000)
-  (rec-x86 (rec-form cmp.r/m32.imm32) 0 r 0 (- sys.n64::*rdram-size* n))
-  (rec-x86 (rec-form ja.rel32) 0 0 0 0)
+  (rec-emit-range-guard r r #xDFFFFFFF #x80000000 (wrap 32 (- sys.n64::*rdram-size* n)) 1)
   (rec-plan-fail)
   nil)
 

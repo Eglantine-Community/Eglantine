@@ -346,6 +346,164 @@
                   (case width (8 (rec-form mov.r/m8.r8)) (16 (rec-form mov.r/m16.r16)) (t (rec-form mov.r/m32.r32))))
               r h off 0))
 
+(defun rec-mov-u32 (dst src)
+  "32-bit zero-extending register move DST = (u32)SRC"
+  (declare (type u8 dst src))
+  (rec-x86 (rec-form mov.r32.r/m32) dst src 0 0))
+
+(defun rec-emit-mask-u32 (dst src mask)
+  "DST = (u32)SRC & MASK"
+  (declare (type u8 dst src) (type u32 mask))
+  (rec-x86 (rec-form mov.r32.r/m32) dst src 0 0)
+  (rec-x86 (rec-form and.r/m32.imm32) 0 dst 0 mask)
+  nil)
+
+(defun rec-emit-sext32-guard (k0 k1)
+  "branch out unless K0 holds a sign-extended 32-bit value (IA-32: unless guard in K1 is nonzero)"
+  (declare (type u8 k0 k1) (ignorable k0))
+  (rec-host-case
+    :x86-64 ((rec-x86 (rec-form movsxd.r64.r/m32) k1 k0 0 0)
+             (rec-x86 (rec-form cmp.r/m64.r64) k0 k1 0 0)
+             (rec-x86 (rec-form jne.rel32) 0 0 0 0))
+    :i386 ((rec-x86 (rec-form test.r/m32.r32) k1 k1 0 0)
+           (rec-x86 (rec-form je.rel32) 0 0 0 0)))
+  *rec-pos*)
+
+(defun rec-emit-range-guard (dst src mask base limit inclusive)
+  "DST = ((SRC & MASK) - BASE) mod 2^32; branch out unless DST < LIMIT (INCLUSIVE 1: <= LIMIT)"
+  (declare (type u8 dst src inclusive) (type u32 mask base limit))
+  (rec-mov dst src)
+  (rec-x86 (rec-form and.r/m32.imm32) 0 dst 0 mask)
+  (rec-x86 (rec-form sub.r/m32.imm32) 0 dst 0 base)
+  (rec-x86 (rec-form cmp.r/m32.imm32) 0 dst 0 limit)
+  (rec-x86 (if (= inclusive 1) (rec-form ja.rel32) (rec-form jae.rel32)) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-window-guard (dst src base size)
+  "DST = (u32)(SRC - BASE); branch to window when DST < SIZE (unsigned)"
+  (declare (type u8 dst src) (type u32 base size))
+  (rec-x86 (rec-form mov.r32.r/m32) dst src 0 0)
+  (rec-x86 (rec-form sub.r/m32.imm32) 0 dst 0 base)
+  (rec-x86 (rec-form cmp.r/m32.imm32) 0 dst 0 size)
+  (rec-x86 (rec-form jb.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-cmp-u32-branch (r imm cond)
+  "compare 32-bit unsigned R against IMM and branch when COND holds (0: <, 1: >=, 2: >)"
+  (declare (type u8 r cond) (type u32 imm))
+  (rec-x86 (rec-form cmp.r/m32.imm32) 0 r 0 imm)
+  (rec-x86 (case cond (0 (rec-form jb.rel32)) (1 (rec-form jae.rel32)) (t (rec-form ja.rel32))) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-test-u32-nz (r mask)
+  "branch out when (R & MASK) != 0 (32-bit)"
+  (declare (type u8 r) (type u32 mask))
+  (rec-x86 (rec-form test.r/m32.imm32) 0 r 0 mask)
+  (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-code-line-check (addr base shift lines-addr k l)
+  "branch out when code-watch byte at LINES-ADDR[((ADDR - BASE) >> SHIFT)] is nonzero"
+  (declare (type u8 addr shift k l) (type u32 base) (type u64 lines-addr))
+  (rec-x86 (rec-form mov.r32.r/m32) k addr 0 0)
+  (unless (= base 0) (rec-x86 (rec-form sub.r/m32.imm32) 0 k 0 base))
+  (rec-x86 (rec-form shr.r/m32.imm8) 0 k 0 shift)
+  (rec-host-case
+    :x86-64 ((rec-x86 (rec-form mov.r64.imm64) 0 l 0 lines-addr)
+             (rec-bytes-address 8))
+    :i386 ((rec-x86 (rec-form mov.r32.imm32) 0 l 0 (wrap 32 lines-addr))
+           (rec-bytes-address 4)))
+  (rec-emit-m (rec-form cmp.r/m8.imm8) 0 l k 1 0 0 0)
+  (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-stack-code-line-check (h membase off shift lines-addr k l)
+  "branch out when code-watch byte for direct-stack store at H + OFF is nonzero"
+  (declare (type u8 h membase shift k l) (type (signed-byte 32) off) (type u64 lines-addr))
+  (rec-host-case
+    :x86-64 ((rec-emit-m (rec-form lea.r64.m) k h (rec-no-index) 1 off 0 0)
+             (rec-x86 (rec-form sub.r64.r/m64) k membase 0 0)
+             (rec-x86 (rec-form shr.r/m64.imm8) 0 k 0 shift)
+             (rec-x86 (rec-form mov.r64.imm64) 0 l 0 lines-addr)
+             (rec-bytes-address 8))
+    :i386 ((rec-emit-m (rec-form lea.r32.m) k h (rec-no-index) 1 off 0 0)
+           (rec-x86 (rec-form sub.r32.r/m32) k membase 0 0)
+           (rec-x86 (rec-form shr.r/m32.imm8) 0 k 0 shift)
+           (rec-x86 (rec-form mov.r32.imm32) 0 l 0 (wrap 32 lines-addr))
+           (rec-bytes-address 4)))
+  (rec-emit-m (rec-form cmp.r/m8.imm8) 0 l k 1 0 0 0)
+  (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-ram-read (width k0 k1 high bswap)
+  "read WIDTH bits from guest RAM offset K1 into K0 (and HIGH/K1 for 128-bit or IA-32 64-bit), optional BSWAP"
+  (declare (type u32 width high) (type u8 k0 k1 bswap) (ignorable high))
+  (case width
+    (8 (rec-x86-mem (rec-form movzx.r32.r/m8) k0 k1 0 0))
+    (16 (rec-x86-mem (rec-form movzx.r32.r/m16) k0 k1 0 0)
+        (when (= bswap 1)
+          (rec-x86 (rec-form bswap.r32) 0 k0 0 0)
+          (rec-x86 (rec-form shr.r/m32.imm8) 0 k0 0 16)))
+    (32 (rec-x86-mem (rec-form mov.r32.r/m32) k0 k1 0 0)
+        (when (= bswap 1) (rec-x86 (rec-form bswap.r32) 0 k0 0 0)))
+    (64 (if (= bswap 1)
+            (rec-host-case
+              :x86-64 ((rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0)
+                       (rec-x86 (rec-form bswap.r64) 0 k0 0 0))
+              :i386 ((rec-emit-m (rec-form mov.r32.r/m32) k0 k1 (rec-no-index) 1
+                                 (sext 32 (wrap 32 (+ (sext 32 (host-mem-base)) 4))) 0 0)
+                     (rec-x86 (rec-form bswap.r32) 0 k0 0 0)
+                     (rec-x86-mem (rec-form mov.r32.r/m32) k1 k1 0 0)
+                     (rec-x86 (rec-form bswap.r32) 0 k1 0 0)))
+            (rec-host-case
+              :x86-64 ((rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0))
+              :i386 (nil))))
+    (t (rec-host-case
+         :x86-64 ((rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0)
+                  (rec-x86 (rec-form add.r/m32.imm32) 0 k1 0 8)
+                  (rec-x86-mem (rec-form mov.r64.r/m64) k1 k1 0 0)
+                  (rec-state-out high 64 k1))
+         :i386 (nil))))
+  nil)
+
+(defun rec-emit-ram-write (width v k1 high)
+  "write WIDTH bits of V (and HIGH state slot for 128-bit) to guest RAM offset K1"
+  (declare (type u32 width high) (type u8 v k1) (ignorable high))
+  (case width
+    (8 (rec-x86-mem (rec-form mov.r/m8.r8) v k1 0 0))
+    (16 (rec-x86-mem (rec-form mov.r/m16.r16) v k1 0 0))
+    (32 (rec-x86-mem (rec-form mov.r/m32.r32) v k1 0 0))
+    (64 (rec-host-case
+          :x86-64 ((rec-x86-mem (rec-form mov.r/m64.r64) v k1 0 0))
+          :i386 (nil)))
+    (t (rec-host-case
+         :x86-64 ((rec-x86-mem (rec-form mov.r/m64.r64) v k1 0 0)
+                  (rec-x86-ctx (rec-form mov.r64.r/m64) v high)
+                  (rec-x86 (rec-form add.r/m32.imm32) 0 k1 0 8)
+                  (rec-x86-mem (rec-form mov.r/m64.r64) v k1 0 0))
+         :i386 (nil))))
+  nil)
+
+(defun rec-emit-window-access (store width r idx base bswap)
+  "read (STORE 0) or write (STORE 1) WIDTH bits of R at [membase + IDX + BASE], optional BSWAP"
+  (declare (type u8 store r idx bswap) (type u32 width) (type (signed-byte 32) base))
+  (if (= store 1)
+      (case width
+        (8 (rec-emit-m (rec-form mov.r/m8.r8) r (rec-reg :membase) idx 1 base 0 0))
+        (16 (when (= bswap 1) (rec-x86 (rec-form rol.r/m16.imm8) 0 r 0 8))
+            (rec-emit-m (rec-form mov.r/m16.r16) r (rec-reg :membase) idx 1 base 0 0))
+        (t (when (= bswap 1) (rec-x86 (rec-form bswap.r32) 0 r 0 0))
+           (rec-emit-m (rec-form mov.r/m32.r32) r (rec-reg :membase) idx 1 base 0 0)))
+      (case width
+        (8 (rec-emit-m (rec-form movzx.r32.r/m8) r (rec-reg :membase) idx 1 base 0 0))
+        (16 (rec-emit-m (rec-form movzx.r32.r/m16) r (rec-reg :membase) idx 1 base 0 0)
+            (when (= bswap 1)
+              (rec-x86 (rec-form bswap.r32) 0 r 0 0)
+              (rec-x86 (rec-form shr.r/m32.imm8) 0 r 0 16)))
+        (t (rec-emit-m (rec-form mov.r32.r/m32) r (rec-reg :membase) idx 1 base 0 0)
+           (when (= bswap 1) (rec-x86 (rec-form bswap.r32) 0 r 0 0)))))
+  nil)
+
 (defun rec-emit-skip ()
   "emit a forward jump and return its patch position for rec-patch-rel32"
   (rec-x86 (rec-form jmp.rel32) 0 0 0 0)

@@ -231,6 +231,16 @@
   (declare (type u8 dst src))
   (rec-a64 (a64w rev16-int-32 :rd dst :rn src)))
 
+(defun rec-a64-rev32 (dst src)
+  "REV Wdst, Wsrc: reverse the 4 bytes of a 32-bit word"
+  (declare (type u8 dst src))
+  (rec-a64 (a64w rev-32 :rd dst :rn src)))
+
+(defun rec-a64-rev64 (dst src)
+  "REV Xdst, Xsrc: reverse the 8 bytes of a 64-bit doubleword (opc=11, bit 10 set)"
+  (declare (type u8 dst src))
+  (rec-a64 (logior (a64w rev-64 :rd dst :rn src) (ash 1 10))))
+
 (defun rec-a64-mem (load width r addr)
   "a load (LOAD 1, zero-extended) or store of WIDTH bits of register R at guest address register ADDR (its low
    32 bits): [membase, Waddr, UXTW]"
@@ -377,6 +387,142 @@
         (a64-access size load r h (ash off (case size (1 0) (2 -1) (t -2))) :scaled)
         (progn (rec-mov-imm +a64-ip0+ (wrap 64 off))
                (a64-access size load r h +a64-ip0+ :context)))))
+
+(defun rec-a64-sub-imm32 (dst src imm)
+  (declare (type u8 dst src) (type u32 imm))
+  (if (< imm 4096)
+      (rec-a64 (a64w sub-addsub-imm-32 :rd dst :rn src :sh 0 :imm12 imm))
+      (progn (rec-mov-imm +a64-ip1+ imm)
+             (rec-a64 (a64w sub-addsub-shift-32 :rd dst :rn src :rm +a64-ip1+ :shift 0 :imm6 0)))))
+
+(defun rec-a64-cmp-imm32 (src imm)
+  (declare (type u8 src) (type u32 imm))
+  (if (< imm 4096)
+      (rec-a64 (a64w subs-addsub-imm-32 :rd +a64-zr+ :rn src :sh 0 :imm12 imm))
+      (progn (rec-mov-imm +a64-ip1+ imm)
+             (rec-a64 (a64w subs-addsub-shift-32 :rd +a64-zr+ :rn src :rm +a64-ip1+ :shift 0 :imm6 0)))))
+
+(defun rec-mov-u32 (dst src)
+  "32-bit zero-extending register move Wdst = Wsrc"
+  (declare (type u8 dst src))
+  (rec-a64 (a64w orr-log-shift-32 :rd dst :rn +a64-zr+ :rm src :shift 0 :imm6 0)))
+
+(defun rec-emit-mask-u32 (dst src mask)
+  "Wdst = Wsrc & MASK"
+  (declare (type u8 dst src) (type u32 mask))
+  (rec-a64-and-mask dst src mask))
+
+(defun rec-emit-sext32-guard (k0 k1)
+  "branch out unless X_K0 holds a sign-extended 32-bit value (using X_K1 as scratch)"
+  (declare (type u8 k0 k1))
+  (rec-a64 (a64w sbfm-64 :rd k1 :rn k0 :n 1 :immr 0 :imms 31))
+  (rec-a64 (a64w subs-addsub-shift-64 :rd +a64-zr+ :rn k0 :rm k1 :shift 0 :imm6 0))
+  (rec-a64-bcond 1))
+
+(defun rec-emit-range-guard (dst src mask base limit inclusive)
+  "Wdst = (Wsrc & MASK) - BASE; branch out unless Wdst < LIMIT (INCLUSIVE 1: <= LIMIT)"
+  (declare (type u8 dst src inclusive) (type u32 mask base limit))
+  (rec-a64-and-mask dst src mask)
+  (rec-a64-sub-imm32 dst dst base)
+  (rec-a64-cmp-imm32 dst limit)
+  (rec-a64-bcond (if (= inclusive 1) 8 2)))
+
+(defun rec-emit-window-guard (dst src base size)
+  "Wdst = Wsrc - BASE; branch to window when Wdst < SIZE (unsigned)"
+  (declare (type u8 dst src) (type u32 base size))
+  (rec-a64-sub-imm32 dst src base)
+  (rec-a64-cmp-imm32 dst size)
+  (rec-a64-bcond 3))
+
+(defun rec-emit-cmp-u32-branch (r imm cond)
+  "compare 32-bit unsigned Wr against IMM and branch when COND holds (0: <, 1: >=, 2: >)"
+  (declare (type u8 r cond) (type u32 imm))
+  (rec-a64-cmp-imm32 r imm)
+  (rec-a64-bcond (case cond (0 3) (1 2) (t 8))))
+
+(defun rec-emit-test-u32-nz (r mask)
+  "branch out when (Wr & MASK) != 0"
+  (declare (type u8 r) (type u32 mask))
+  (rec-mov-imm +a64-ip1+ mask)
+  (rec-a64 (a64w ands-log-shift-32 :rd +a64-zr+ :rn r :rm +a64-ip1+ :shift 0 :imm6 0))
+  (rec-a64-bcond 1))
+
+(defun rec-emit-code-line-check (addr base shift lines-addr k l)
+  "branch out when code-watch byte at LINES-ADDR[((ADDR - BASE) >> SHIFT)] is nonzero"
+  (declare (type u8 addr shift k l) (type u32 base) (type u64 lines-addr))
+  (if (= base 0) (rec-mov-u32 k addr) (rec-a64-sub-imm32 k addr base))
+  (rec-a64 (a64w ubfm-32 :rd k :rn k :n 0 :immr shift :imms 31))
+  (rec-mov-imm l lines-addr)
+  (a64-access 8 1 +a64-ip0+ l k :guest)
+  (rec-a64 (a64w cbnz-32 :rt +a64-ip0+ :imm19 0))
+  *rec-pos*)
+
+(defun rec-emit-stack-code-line-check (h membase off shift lines-addr k l)
+  "branch out when code-watch byte for direct-stack store at H + OFF is nonzero"
+  (declare (type u8 h membase shift k l) (type (signed-byte 32) off) (type u64 lines-addr))
+  (rec-a64 (a64w sub-addsub-shift-64 :rd k :rn h :rm membase :shift 0 :imm6 0))
+  (unless (= off 0) (rec-emit-stack-add k (wrap 32 off)))
+  (rec-a64 (a64w ubfm-64 :rd k :rn k :n 1 :immr shift :imms 63))
+  (rec-mov-imm l lines-addr)
+  (a64-access 1 1 +a64-ip0+ l k :context)
+  (rec-a64 (a64w cbnz-32 :rt +a64-ip0+ :imm19 0))
+  *rec-pos*)
+
+(defun rec-emit-ram-read (width k0 k1 high bswap)
+  "read WIDTH bits from guest RAM offset K1 into K0 (and HIGH state slot for 128-bit), optional BSWAP"
+  (declare (type u32 width high) (type u8 k0 k1 bswap))
+  (case width
+    (8 (rec-a64-mem 1 8 k0 k1))
+    (16 (rec-a64-mem 1 16 k0 k1)
+        (when (= bswap 1) (rec-a64-rev16 k0 k0)))
+    (32 (rec-a64-mem 1 32 k0 k1)
+        (when (= bswap 1) (rec-a64-rev32 k0 k0)))
+    (64 (rec-a64-mem 1 64 k0 k1)
+        (when (= bswap 1) (rec-a64-rev64 k0 k0)))
+    (t (rec-a64-mem 1 64 k0 k1)
+       (rec-a64 (a64-add-word 32 k1 k1 8))
+       (rec-a64-mem 1 64 k1 k1)
+       (rec-state-out high 64 k1)))
+  nil)
+
+(defun rec-emit-ram-write (width v k1 high)
+  "write WIDTH bits of V (and HIGH state slot for 128-bit) to guest RAM offset K1"
+  (declare (type u32 width high) (type u8 v k1))
+  (case width
+    (8 (rec-a64-mem 0 8 v k1))
+    (16 (rec-a64-mem 0 16 v k1))
+    (32 (rec-a64-mem 0 32 v k1))
+    (64 (rec-a64-mem 0 64 v k1))
+    (t (rec-a64-mem 0 64 v k1)
+       (rec-a64-ctx 8 1 v high)
+       (rec-a64 (a64-add-word 32 k1 k1 8))
+       (rec-a64-mem 0 64 v k1)))
+  nil)
+
+(defun rec-emit-window-access (store width r idx base bswap)
+  "read (STORE 0) or write (STORE 1) WIDTH bits of R at [membase + IDX + BASE], optional BSWAP"
+  (declare (type u8 store r idx bswap) (type u32 width) (type (signed-byte 32) base))
+  (let ((b (wrap 32 base)))
+    (declare (type u32 b))
+    (cond ((= b 0) (rec-mov-u32 +a64-ip0+ idx))
+          ((< b 4096) (rec-a64 (a64-add-word 32 +a64-ip0+ idx b)))
+          (t (rec-mov-imm +a64-ip0+ b)
+             (rec-a64 (a64w add-addsub-shift-32 :rd +a64-ip0+ :rn idx :rm +a64-ip0+ :shift 0 :imm6 0)))))
+  (if (= store 1)
+      (let ((val r))
+        (declare (type u8 val))
+        (when (= bswap 1)
+          (case width
+            (16 (rec-a64-rev16 +a64-ip1+ r) (setq val +a64-ip1+))
+            (32 (rec-a64-rev32 +a64-ip1+ r) (setq val +a64-ip1+))))
+        (rec-a64-mem 0 width val +a64-ip0+))
+      (progn
+        (rec-a64-mem 1 width r +a64-ip0+)
+        (when (= bswap 1)
+          (case width
+            (16 (rec-a64-rev16 r r))
+            (32 (rec-a64-rev32 r r))))))
+  nil)
 
 (defun rec-emit-skip ()
   (a64-skip)
