@@ -41,8 +41,8 @@
         (t nil)))
 
 (let ((names '(isa.ppc::andc isa.ppc::addic isa.ppc::bclr isa.ppc::addc isa.ppc::subfc)))
-  (let* ((p2-ts (let ((*p2-egraph-fuse-enabled* t)) (ppu-x86-search names)))
-         (p1-ts (let ((*p2-egraph-fuse-enabled* nil)) (ppu-x86-search names)))
+  (let* ((p2-ts (let ((*p2-egraph-fuse-enabled* t)) (auto-pair-search 'isa.ppc::ppu :x86 :names names)))
+         (p1-ts (let ((*p2-egraph-fuse-enabled* nil)) (auto-pair-search 'isa.ppc::ppu :x86 :names names)))
          (lost 0) (dearer 0) (improved 0) (checked 0) (unproved 0)
          (andc-uses-andn nil))
     (loop for p2 in p2-ts for p1 in p1-ts do
@@ -58,7 +58,9 @@
             (dolist (w (third v2))
               (when (plan-has-op-p (cdr w) 'isa.x86::andn.r64a.r64b.r/m64)
                 (setq andc-uses-andn t))))
-          (unless (eq (car (prove-ppu-variant name v2)) :proved)
+          (unless (eq (car (let ((*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*)))
+                             (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) name v2)))
+                      :proved)
             (incf unproved)))))
     (format t "p2 ppu sample: checked > 0 (~A), lost ~D, dearer ~D, improved > 0 (~A)~%"
             (> checked 0) lost dearer (> improved 0))

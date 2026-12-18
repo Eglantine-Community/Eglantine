@@ -192,8 +192,12 @@
 
 (x86-tiles)
 (let* ((insn (find-insn 'isa.ppc::ppu 'isa.ppc::rlwinm)) (*field-widths* (ppu-field-widths insn)))
-  (with-ppu-x86
-    (let* ((e (cdr (first (ppu-effects insn (guest-assumptions insn)))))
+  (with-isel-host ((isel-host :x86))
+    (let* ((*static-p* #'static-p)
+           (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+           (*pure-fns* (guest-readers 'isa.ppc::ppu))
+           (*prove-isa* 'isa.ppc::ppu)
+           (e (cdr (first (guest-effects 'isa.ppc::ppu insn (guest-assumptions insn) :host (isel-host :x86)))))
            (g (eg-new :fields *field-widths*))
            (root (eg-add g (static-split (simp `(wrap 64 ,e))))))
       (multiple-value-bind (rounds us) (timed (eg-saturate g :rounds *eg-rounds* :limit *eg-limit*))
@@ -206,18 +210,53 @@
                   cost (remove-duplicates (plan-ops plan) :test #'equal)))))))
 
 ;; 4. The PPU search with every write tiled over its e-graph, against the
-;;    tree cover's plans (ppcx86e.lisp): the same plans at equal cost, the
+;;    tree cover's plans: the same plans at equal cost, the
 ;;    cheaper ones (each proved against the PPU semantics), the dearer and
 ;;    the lost (what the axioms and the seeding do not reach yet). lha's sign-extended,
 ;;    byte-swapped halfword is the 64-bit swap shifted down arithmetically (the macro
 ;;    rewrites BSWAP-AS-64 and SEXT-OF-SHIFT-DOWN), one operation fewer than the tree
 ;;    cover's; cmp's CR field and a record form's (rlwinm.) are a sum of two flags
 ;;    (THREE-WAY-COMPARE-FIELD)
-(print-ppu-eg-compare '(isa.ppc::subf isa.ppc::andc isa.ppc::addic isa.ppc::rlwinm isa.ppc::rldicl isa.ppc::extsb
-                        isa.ppc::lha isa.ppc::cmp))
+(let* ((names '(isa.ppc::subf isa.ppc::andc isa.ppc::addic isa.ppc::rlwinm isa.ppc::rldicl isa.ppc::extsb
+                isa.ppc::lha isa.ppc::cmp))
+       (tree (auto-pair-search 'isa.ppc::ppu :x86 :names names :strategy :cover))
+       (same 0) (better nil) (worse nil) (new nil) (lost nil) (*print-pretty* nil))
+  (x86-tiles)
+  (multiple-value-bind (eg us) (timed (auto-pair-search 'isa.ppc::ppu :x86 :names names :strategy :egraph))
+    (dolist (x eg)
+      (let ((old (cdr (assoc (car x) tree))))
+        (dolist (v (cdr x))
+          (let ((o (find (fourth v) old :key #'fourth :test #'equal)))
+            (cond ((null o) (push (list (car x) v) new))
+                  ((= (first v) (first o)) (incf same))
+                  ((< (first v) (first o)) (push (list (car x) v (first o)) better))
+                  (t (push (list (car x) v (first o)) worse)))))
+        (dolist (o old)
+          (unless (find (fourth o) (cdr x) :key #'fourth :test #'equal)
+            (push (list (car x) o) lost)))))
+    (flet ((proof (name v)
+             (let ((*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*)))
+               (car (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) name v)))))
+      (dolist (b (reverse better))
+        (format t "cheaper: ~(~A~) ~D < ~D, ~(~A~)~%" (first b) (first (second b)) (third b) (proof (first b) (second b))))
+      (dolist (b (reverse new))
+        (format t "new: ~(~A~) [~D] ~(~A~)~%" (first b) (first (second b)) (proof (first b) (second b)))
+        (dolist (w (third (second b)))
+          (format t "  ~S:~{ ~S~}~%" (car w) (or (plan-ssa (cdr w)) (list (cdr w))))))
+      (dolist (b (reverse worse))
+        (format t "dearer: ~(~A~) ~D > ~D~%" (first b) (first (second b)) (third b)))
+      (dolist (b (reverse lost))
+        (format t "lost: ~(~A~) [~D]~%" (first b) (first (second b)))))
+    (format t "ppu e-graph tiling: ~D variants as cheap as the tree cover's, ~D cheaper, ~D new, ~D dearer, ~D lost~@[, ~D ms~]~%"
+            same (length better) (length new) (length worse) (length lost)
+            (and (%setting-safe "prove-times") (round us 1000)))))
 
 ;; The pinned vector WRAP group exceeded both pattern arrays as separate
 ;; trees. Exercise it even when the scalar comparisons above do not need it.
-(with-ppu-x86
-  (let ((g (eg-new)))
+(with-isel-host ((isel-host :x86))
+  (let ((*static-p* #'static-p)
+        (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+        (*pure-fns* (guest-readers 'isa.ppc::ppu))
+        (*prove-isa* 'isa.ppc::ppu)
+        (g (eg-new)))
     (eg-tile-hits g (eg-add g '(wrap 128 (:reg a))) 'wrap :v128)))

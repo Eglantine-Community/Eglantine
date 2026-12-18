@@ -37,7 +37,7 @@
                                   (format nil "~A~:[(~D,~D)~;[mem]~]" (first d) (= (fourth d) 1) (second d) (third d))))
                   forms)))
 
-(defvar *tilings* (ppu-x86-tilings))
+(defvar *tilings* (isel:auto-pair-plans-for 'isa.ppc::ppu :x86))
 
 (defun variant-plans (name)
   "the plans of NAME's first variant, in the order they are emitted (stores last)"

@@ -1,7 +1,7 @@
 ;; PPU -> x86-64: covering each single-result PPU instruction with x86-64 forms,
 ;; cheapest first (x86v4 by default), each covering checked against the PPU
 (in-package :isel)
-(print-ppu-x86 8)
+(print-guest-tilings 'isa.ppc::ppu (isel-host :x86) (auto-pair-plans-for 'isa.ppc::ppu :x86) :samples 8)
 ;; a form is no tile when its destination is left as it was or it writes a
 ;; register it does not name: the one-operand IMUL writes RDX:RAX, not its r/m
 (format t "one-operand IMUL r/m64 as a tile: ~S~%"
@@ -32,8 +32,12 @@
         (perm-goal '(ash (bswap 128 (:rf isa.ppc::vr isa.ppc::va)) -24)))
 ;; a computed vector's high quadword in a GPR: PEXTRQ, its index bound by the immediate's bit 0 (host-x86.lisp's
 ;; unify hook)
-(with-ppu-x86
-  (format t "the high quadword of va xor vb: ~S~%"
-          (second (multiple-value-list
-                   (cover (simp '(ash (logxor (:rf vr isa.ppc::va) (:rf vr isa.ppc::vb)) -64)) :i64 nil
-                          (make-hash-table :test 'equal))))))
+(with-isel-host ((isel-host :x86))
+  (let ((*static-p* #'static-p)
+        (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+        (*pure-fns* (guest-readers 'isa.ppc::ppu))
+        (*prove-isa* 'isa.ppc::ppu))
+    (format t "the high quadword of va xor vb: ~S~%"
+            (second (multiple-value-list
+                     (cover (simp '(ash (logxor (:rf vr isa.ppc::va) (:rf vr isa.ppc::vb)) -64)) :i64 nil
+                            (make-hash-table :test 'equal)))))))

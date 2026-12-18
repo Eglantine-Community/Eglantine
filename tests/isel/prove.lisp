@@ -292,14 +292,15 @@
 
 ;; 3. every covering of the pairs: SPU -> grv, then PowerPC -> x86-64, each
 ;;    variant of each PPU instruction under its guards, every write it makes
-;;    (ppcx86p.lisp)
 (print-spu-grv-proofs)
-(print-ppu-x86-proofs)
+(let ((*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*)))
+  (print-auto-pair-proofs "ppu -> x86-64" 'isa.ppc::ppu :x86))
 
 ;; 4. a wrong plan is refuted: add's plans for subf, rlwinm's for rlwimi
 (flet ((swap (good bad)
-         (let ((v (second (assoc good (ppu-x86-tilings)))))
+         (let* ((*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*))
+                (v (second (assoc good (auto-pair-plans-for 'isa.ppc::ppu :x86)))))
            (show (format nil "~(~A~)'s plan for ~(~A~) (false)" good bad)
-                 (list (car (prove-ppu-variant bad v)))))))
+                 (list (car (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) bad v)))))))
   (swap 'isa.ppc::add 'isa.ppc::subf)
   (swap 'isa.ppc::rlwinm 'isa.ppc::rlwimi))

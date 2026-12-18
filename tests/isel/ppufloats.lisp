@@ -65,10 +65,15 @@
     (let* ((insn (find-insn 'isa.ppc::ppu (intern (symbol-name n) :isa.ppc)))
            (assume (guest-assumptions insn))
            (*field-widths* (ppu-field-widths insn)))
-      (with-ppu-x86
-        (let* ((today (ppu-effects insn assume))
+      (with-isel-host ((isel-host :x86))
+        (let* ((*static-p* #'static-p)
+               (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+               (*pure-fns* (guest-readers 'isa.ppc::ppu))
+               (*prove-isa* 'isa.ppc::ppu)
+               (*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*))
+               (today (guest-effects 'isa.ppc::ppu insn assume :host (isel-host :x86)))
                ;; the pair's first variant, if it has one
-               (v (first (rest (first (ppu-x86-search (list (insn-name insn)))))))
+               (v (first (rest (first (auto-pair-search 'isa.ppc::ppu :x86 :names (list (insn-name insn)))))))
                ;; under the PPU's seeds, FPSCR[RN] = 0 (GUEST-SEEDS, seeds.lisp), as the pair searches it
                ;; (nil where it reads no seed's field: the pair takes its effects as they are)
                (seeded (let ((s (guest-seeded-effects 'isa.ppc::ppu insn assume (guest-seeds 'isa.ppc::ppu)
@@ -95,7 +100,7 @@
                         (if v
                             (format nil "~(~:[the operand itself~;~:*~{~A~^ ~}~]~), ~(~A~)"
                                     (remove-duplicates (ppuf-plan-ops (third v)) :test #'equal :from-end t)
-                                    (first (prove-ppu-variant (insn-name insn) v)))
+                                    (first (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) (insn-name insn) v)))
                             "none")))
               (unless (cover e :i64 nil memo)
                 (dolist (x (ppuf-frontier e memo))
@@ -112,13 +117,18 @@
   (cond ((eq tree from) to)
         ((consp tree) (cons (ppuf-swap-op from to (car tree)) (ppuf-swap-op from to (cdr tree))))
         (t tree)))
-(with-ppu-x86
-  (let ((v (first (rest (first (ppu-x86-search (list 'isa.ppc::fadds)))))))
+(with-isel-host ((isel-host :x86))
+  (let ((*static-p* #'static-p)
+        (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+        (*pure-fns* (guest-readers 'isa.ppc::ppu))
+        (*prove-isa* 'isa.ppc::ppu)
+        (*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*))
+        (v (first (rest (first (auto-pair-search 'isa.ppc::ppu :x86 :names (list 'isa.ppc::fadds)))))))
     (format t "fadds' plan with its sum toward zero rounded to nearest even (wrong): ~(~A~)~%"
             (if v
-                (first (prove-ppu-variant 'isa.ppc::fadds
-                                          (ppuf-swap-op 'isa.x86::vaddsd.xmm.xmm.xmm.rz-sae
-                                                        'isa.x86::vaddsd.xmm.xmm.xmm.rn-sae v)))
+                (first (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) 'isa.ppc::fadds
+                                            (ppuf-swap-op 'isa.x86::vaddsd.xmm.xmm.xmm.rz-sae
+                                                          'isa.x86::vaddsd.xmm.xmm.xmm.rn-sae v)))
                 "no plan"))))
 
 ;; the VMX float instructions: their VSCR reads (NJ, bit 16) under its seed (1, denormals flushed, as lv2
@@ -128,13 +138,18 @@
     (let* ((insn (find-insn 'isa.ppc::ppu (intern (symbol-name n) :isa.ppc)))
            (assume (first (guest-variant-assumptions insn)))
            (*field-widths* (ppu-field-widths insn)))
-      (with-ppu-x86
-        (let ((seeded (guest-seeded-effects 'isa.ppc::ppu insn assume (guest-seeds 'isa.ppc::ppu)
+      (with-isel-host ((isel-host :x86))
+        (let ((*static-p* #'static-p)
+              (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+              (*pure-fns* (guest-readers 'isa.ppc::ppu))
+              (*prove-isa* 'isa.ppc::ppu)
+              (*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*))
+              (seeded (guest-seeded-effects 'isa.ppc::ppu insn assume (guest-seeds 'isa.ppc::ppu)
                                             :host (isel-host :x86) :slots (guest-slots 'isa.ppc::ppu)
                                             :files (guest-files 'isa.ppc::ppu)))
-              (v (first (rest (first (ppu-x86-search (list (insn-name insn))))))))
+              (v (first (rest (first (auto-pair-search 'isa.ppc::ppu :x86 :names (list (insn-name insn))))))))
           (format t "~(~A~): ~A; ~A~%" n
                   (if (listp seeded)
                       (format nil "the pair takes it under its seed: ~(~{~S~^ ~}~)" (mapcar #'car seeded))
                       "not taken")
-                  (if v (format nil "a plan, ~(~A~)" (first (prove-ppu-variant (insn-name insn) v))) "no plan")))))))
+                  (if v (format nil "a plan, ~(~A~)" (first (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) (insn-name insn) v))) "no plan")))))))

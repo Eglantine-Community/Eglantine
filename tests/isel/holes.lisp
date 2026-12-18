@@ -119,8 +119,12 @@
 
 ;; 5. End-to-end SYNTH-COVER with *SYNTH-HOLES-ENABLED* T vs NIL on hidden-constant specs
 (x86-tiles)
-(with-ppu-x86
-  (let* ((host (isel-host :x86))
+(with-isel-host ((isel-host :x86))
+  (let* ((*static-p* #'static-p)
+         (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+         (*pure-fns* (guest-readers 'isa.ppc::ppu))
+         (*prove-isa* 'isa.ppc::ppu)
+         (host (isel-host :x86))
          (prove-fn (lambda (spec)
                      (lambda (plan)
                        (let ((h (catch 'unprovable (host-plan-expr plan host))))

@@ -69,8 +69,12 @@
 
 ;; 6. End-to-end STOKE-COVER on x86-64 tiles with MCA cost reduction + SAT proof
 (x86-tiles)
-(with-ppu-x86
-  (let* ((host (isel-host :x86))
+(with-isel-host ((isel-host :x86))
+  (let* ((*static-p* #'static-p)
+         (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+         (*pure-fns* (guest-readers 'isa.ppc::ppu))
+         (*prove-isa* 'isa.ppc::ppu)
+         (host (isel-host :x86))
          (bloated '(wrap 64 (+ (+ (+ (:reg isa.ppc::ra) (:reg isa.ppc::ra))
                                   (:reg isa.ppc::ra))
                                (:reg isa.ppc::ra)))))
@@ -92,8 +96,12 @@
 ;; normal form (a register under a redundant wrap; BMI1's ANDN and BLSR), each covered,
 ;; at the one tile's cost or none, and its plan proved. Before, the search found each
 ;; program (1 op) and STOKE-COVER returned no plan.
-(with-ppu-x86
-  (let ((host (isel-host :x86)) (ra '(:reg isa.ppc::ra)) (rb '(:reg isa.ppc::rb)))
+(with-isel-host ((isel-host :x86))
+  (let ((*static-p* #'static-p)
+        (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+        (*pure-fns* (guest-readers 'isa.ppc::ppu))
+        (*prove-isa* 'isa.ppc::ppu)
+        (host (isel-host :x86)) (ra '(:reg isa.ppc::ra)) (rb '(:reg isa.ppc::rb)))
     (dolist (c (list (list "xor-cancel" `(wrap 64 (logxor (logxor ,ra ,rb) ,rb)) 4000 8 111111)
                      (list "blsr" `(wrap 64 (logand ,ra (- ,ra 1))) 6000 16 12345)
                      (list "andn" `(wrap 64 (logand (wrap 64 (lognot ,ra)) ,rb)) 6000 16 54321)))

@@ -64,5 +64,5 @@
 (with-isel-host ((isel-host :x86))
   (let ((tl (find 'isa.x86::vpmaxsw.xmm.xmm.xmm/m128~2 (funcall *tile-source*) :key (lambda (tl) (getf tl :op)))))
     (format t "the EVEX VPMAXSW tile: ~S~%" (head (tile-defined-body tl)))))
-(let ((plan (second (assoc 'isa.ppc::vmaxsh (ppu-x86-search (list 'isa.ppc::vmaxsh))))))
+(let ((plan (second (assoc 'isa.ppc::vmaxsh (auto-pair-search 'isa.ppc::ppu :x86 :names (list 'isa.ppc::vmaxsh))))))
   (format t "vmaxsh: cost ~D, ~S~%" (first plan) (third (first (third plan)))))

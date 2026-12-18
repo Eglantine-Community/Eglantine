@@ -93,9 +93,9 @@
 (let ((names '(isa.ppc::add isa.ppc::addic isa.ppc::andc isa.ppc::cmp isa.ppc::rlwinm
                isa.ppc::slw isa.ppc::lha isa.ppc::lwz isa.ppc::bc)))
   (x86-mca-reset-fallback)
-  (let* ((mca-ts (ppu-x86-search names))
+  (let* ((mca-ts (auto-pair-search 'isa.ppc::ppu :x86 :names names))
          (fb-n (length (x86-mca-fallback-list)))
-         (old-ts (let ((*x86-mca-enabled* nil)) (ppu-x86-search names)))
+         (old-ts (let ((*x86-mca-enabled* nil)) (auto-pair-search 'isa.ppc::ppu :x86 :names names)))
          (variants 0) (mca-cyc 0.0d0) (old-cyc 0.0d0) (mca-dag 0.0d0) (old-dag 0.0d0))
     (loop for mx in mca-ts for ox in old-ts do
       (loop for mv in (cdr mx) for ov in (cdr ox) do

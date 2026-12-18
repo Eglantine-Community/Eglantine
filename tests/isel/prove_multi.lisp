@@ -4,8 +4,9 @@
 (dolist (name '(isa.ppc::vsrh isa.ppc::vsrw isa.ppc::vmsumubm isa.ppc::vmsummbm
                 isa.ppc::vmsumuhm isa.ppc::vmsumshm isa.ppc::vmladduhm))
   (let* ((*prove-budget* 1)
-         (v (second (assoc name (ppu-x86-tilings))))
-         (r (and v (prove-ppu-variant name v)))
+         (*trap-guests* (adjoin 'isa.ppc::ppu *trap-guests*))
+         (v (second (assoc name (auto-pair-plans-for 'isa.ppc::ppu :x86))))
+         (r (and v (prove-guest-variant 'isa.ppc::ppu (isel-host :x86) name v)))
          (st (aig-stats)))
     (format t "~A (budget=1): ~S zero-conflicts=~S~%" name (car r) (= (second st) 0))))
 

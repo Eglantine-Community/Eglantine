@@ -20,8 +20,12 @@
 
 ;; 2 & 3 & 4 on x86-64 (PPU host)
 (x86-tiles)
-(with-ppu-x86
-  (let* ((host (isel-host :x86))
+(with-isel-host ((isel-host :x86))
+  (let* ((*static-p* #'static-p)
+         (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+         (*pure-fns* (guest-readers 'isa.ppc::ppu))
+         (*prove-isa* 'isa.ppc::ppu)
+         (host (isel-host :x86))
          (prove-fn (lambda (spec)
                      (lambda (plan)
                        (let ((h (catch 'unprovable (host-plan-expr plan host))))
@@ -116,8 +120,12 @@
 ;; product against its own 32 bits); the snippet search and STOKE evaluate (wrap W spec) on their
 ;; points, which a test has no value for, and the kit's plan search stopped there with "NIL is
 ;; not an integer". The engines that need a value are not asked; the search goes on.
-(with-ppu-x86
-  (let* ((ra '(:reg isa.ppc::ra)) (rb '(:reg isa.ppc::rb))
+(with-isel-host ((isel-host :x86))
+  (let* ((*static-p* #'static-p)
+         (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+         (*pure-fns* (guest-readers 'isa.ppc::ppu))
+         (*prove-isa* 'isa.ppc::ppu)
+         (ra '(:reg isa.ppc::ra)) (rb '(:reg isa.ppc::rb))
          (product `(* (sext 32 ,ra) (sext 32 ,rb)))
          (test `(/= ,product (sext 32 ,product))))
     (multiple-value-bind (c p)
@@ -140,8 +148,12 @@
             (pure `(dpb 5 (byte 4 (- 28 (* 4 isa.ppc::bf))) ,ra))
             (pure `(flt :f64 ,fa ,fb))
             (pure `(fadd :f64 :rne ,fa ,fb)))))
-(with-ppu-x86
-  (let* ((fa '(:fpr isa.ppc::fra)) (fb '(:fpr isa.ppc::frb))
+(with-isel-host ((isel-host :x86))
+  (let* ((*static-p* #'static-p)
+         (*uwidth-leaf* (guest-uwidth-leaf-for 'isa.ppc::ppu))
+         (*pure-fns* (guest-readers 'isa.ppc::ppu))
+         (*prove-isa* 'isa.ppc::ppu)
+         (fa '(:fpr isa.ppc::fra)) (fb '(:fpr isa.ppc::frb))
          (order `(if (= (funord :f64 ,fa ,fb) 1) 1 (if (= (flt :f64 ,fa ,fb) 1) 8 (if (= (flt :f64 ,fb ,fa) 1) 4 2))))
          (write `(dpb ,order (byte 4 (- 28 (* 4 isa.ppc::bf))) (:slot isa.ppc::cr))))
     (multiple-value-bind (c p)
