@@ -42,7 +42,7 @@ if(XSPE_MACHINE STREQUAL "n64")
         # the RSP's blocks on its thread (src/rec/n64x86.lisp) beside the VR4300's on the CPU's, the code region
         # cut so that they drop each other: the state of the RSP interpreted in step, a hundred times out of a
         # hundred (rsprec.lisp). Lowered only, with the kit's own recompiler and x86 selection (the blocks run)
-        if(NOT XSPE_MACHINE_INTERP AND EXISTS ${PROJECT_SOURCE_DIR}/src/rec/n64${XSPE_HOST}.lisp)
+        if(NOT XSPE_MACHINE_INTERP AND EXISTS ${PROJECT_SOURCE_DIR}/src/rec/n64.lisp)
             xspe_lower_test(n64_rsprec ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_MIPS} ${XSPE_RDP}
                 ${XSPE_X86_BUILD} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_MIPSX86} ${XSPE_N64} ${XSPE_REC}
                 ${n64_t}/rsprec.lisp)

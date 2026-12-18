@@ -40,27 +40,63 @@
 
 (defconstant +rsp-unit+ 0)                 ; src/core/sched's unit the RSP runs as
 (defconstant +rsp-window+ 16384)           ; PClocks from one edge to the next (175 us of the console's time)
+(defconstant +rsp-max-lag+ 8)              ; windows the RSP thread may lag behind the CPU before blocking
+(defconstant +rsp-lag-mask+ 7)             ; +rsp-max-lag+ - 1 (power of two ring mask)
 (defconstant +rsp-lines+ 512)              ; RDRAM lines a window's DMA writes that the CPU checks one by one
 
-(declaim (type u8 *rsp-thread* *rsp-due* *rsp-hle-take* *rsp-lines-full*)
+(declaim (type u8 *rsp-thread* *rsp-q-head* *rsp-q-tail* *rsp-q-count* *rsp-pending*
+               *rsp-hle-take* *rsp-lines-full* *rsp-w-hle-take* *rsp-w-lines-full*
+               *rsp-c-hle-take* *rsp-c-lines-full*)
          (type u64 *rsp-edge* *rsp-given* *rsp-from* *rsp-quota* *rsp-windows*)
-         (type u32 *rsp-nlines*)
-         (type (simple-array u8 (6)) *rsp-mi*)
-         (type (simple-array u32 (512)) *rsp-line*))
+         (type u32 *rsp-nlines* *rsp-w-nlines* *rsp-c-nlines*)
+         (type (simple-array u64 (8)) *rsp-q-from* *rsp-q-quota*)
+         (type (simple-array u8 (6)) *rsp-mi* *rsp-w-mi* *rsp-c-mi*)
+         (type (simple-array u32 (512)) *rsp-line* *rsp-w-line* *rsp-c-line*))
 (defparameter *rsp-thread* 0 "0: the RSP in step on the CPU's thread; 1: on its own; 2: the host started none")
-(defparameter *rsp-due* 0 "1: a window given to the RSP that it has not finished (the machine lock guards it)")
+(defparameter *rsp-q-head* 0 "next ring slot for the RSP thread to run (guarded by host-sched-lock)")
+(defparameter *rsp-q-tail* 0 "next ring slot for the CPU thread to enqueue (guarded by host-sched-lock)")
+(defparameter *rsp-q-count* 0 "windows queued for or running on the RSP thread (0..+rsp-max-lag+, guarded by host-sched-lock)")
+(defparameter *rsp-q-from* (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
+  "start *NOW* of each queued RSP window")
+(defparameter *rsp-q-quota* (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0)
+  "PClock quota of each queued RSP window")
+(defparameter *rsp-pending* 0 "1: finished RSP window outputs are waiting in *RSP-MI*/*RSP-LINE*/*RSP-HLE-TAKE*")
 (defparameter *rsp-edge* +rsp-window+ "the CPU's time at the next edge")
 (defparameter *rsp-given* 0 "the CPU's time up to which the RSP has its PClocks")
-(defparameter *rsp-from* 0 "the start of the RSP's window: its DPC_CLOCK")
-(defparameter *rsp-quota* 0 "the PClocks of the RSP's window")
+(defparameter *rsp-from* 0 "the start of the RSP's active window: its DPC_CLOCK (RSP thread private while running)")
+(defparameter *rsp-quota* 0 "the PClocks of the RSP's active window (RSP thread private while running)")
 (defparameter *rsp-windows* 0 "windows the RSP's thread ran")
+;; Shared pending outputs (written by RSP in os-unit-end under host-sched-lock, drained by CPU under host-sched-lock)
 (defparameter *rsp-mi* (make-array 6 :element-type '(unsigned-byte 8) :initial-element 0)
-  "per MI line, the RSP's window's last change of it: 0 none, 1 raised, 2 cleared")
+  "per MI line, finished RSP windows' last change of it: 0 none, 1 raised, 2 cleared")
 (defparameter *rsp-line* (make-array 512 :element-type '(unsigned-byte 32) :initial-element 0)
-  "the RDRAM lines (their first address) the RSP's DMA wrote in its window")
+  "the RDRAM lines (their first address) the RSP's DMA wrote in finished windows")
 (defparameter *rsp-nlines* 0)
 (defparameter *rsp-lines-full* 0 "1: more lines than *RSP-LINE* holds: the CPU checks every line")
-(defparameter *rsp-hle-take* 0 "1: the graphics HLE took a task in the RSP's window: its event at the edge")
+(defparameter *rsp-hle-take* 0 "1: the graphics HLE took a task in a finished RSP window: its event at the edge")
+;; RSP thread private staging buffers during unlocked os-unit-run (merged into shared buffers at os-unit-end)
+(defparameter *rsp-w-mi* (make-array 6 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rsp-w-line* (make-array 512 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *rsp-w-nlines* 0)
+(defparameter *rsp-w-lines-full* 0)
+(defparameter *rsp-w-hle-take* 0)
+;; CPU thread local drain buffers (copied under host-sched-lock, applied unlocked on CPU thread)
+(defparameter *rsp-c-mi* (make-array 6 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *rsp-c-line* (make-array 512 :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *rsp-c-nlines* 0)
+(defparameter *rsp-c-lines-full* 0)
+(defparameter *rsp-c-hle-take* 0)
+
+(defun rsp-thr-reset ()
+  "clear queued windows and pending RSP->CPU handoff buffers (called on CPU thread after RSP-SYNC)"
+  (setq *rsp-q-head* 0 *rsp-q-tail* 0 *rsp-q-count* 0 *rsp-pending* 0
+        *rsp-given* 0 *rsp-edge* +rsp-window+
+        *rsp-nlines* 0 *rsp-lines-full* 0 *rsp-hle-take* 0
+        *rsp-w-nlines* 0 *rsp-w-lines-full* 0 *rsp-w-hle-take* 0
+        *rsp-c-nlines* 0 *rsp-c-lines-full* 0 *rsp-c-hle-take* 0)
+  (dotimes (l 6)
+    (setf (aref *rsp-mi* l) 0 (aref *rsp-w-mi* l) 0 (aref *rsp-c-mi* l) 0))
+  nil)
 
 (defmacro rsp-threaded-p ()
   "T in a run whose RSP is on its own thread"
@@ -75,31 +111,31 @@
 ;;; ---- the RSP's side ------------------------------------------------------------------------------
 
 (defun rsp-mi-change (line op)
-  "on the RSP's thread: MI line LINE raised (OP 1) or cleared (2), for the CPU at the edge"
+  "on the RSP's thread: MI line LINE raised (OP 1) or cleared (2), staged for os-unit-end"
   (declare (type u8 line op))
-  (setf (aref *rsp-mi* line) op)
+  (setf (aref *rsp-w-mi* line) op)
   nil)
 
 (defun rsp-line-written (p)
-  "on the RSP's thread: RDRAM at physical P written, for the CPU's CODE-WRITE at the edge"
+  "on the RSP's thread: RDRAM at physical P written, staged for os-unit-end"
   (declare (type u32 p))
   (let ((line (logand p #xFFFFFF00)))
     (declare (type u32 line))
-    (unless (and (> *rsp-nlines* 0) (= (aref *rsp-line* (- *rsp-nlines* 1)) line))
-      (if (< *rsp-nlines* +rsp-lines+)
-          (progn (setf (aref *rsp-line* *rsp-nlines*) line)
-                 (setq *rsp-nlines* (+ *rsp-nlines* 1)))
-          (setq *rsp-lines-full* 1))))
+    (unless (and (> *rsp-w-nlines* 0) (= (aref *rsp-w-line* (- *rsp-w-nlines* 1)) line))
+      (if (< *rsp-w-nlines* +rsp-lines+)
+          (progn (setf (aref *rsp-w-line* *rsp-w-nlines*) line)
+                 (setq *rsp-w-nlines* (+ *rsp-w-nlines* 1)))
+          (setq *rsp-w-lines-full* 1))))
   nil)
 
 (defmacro rsp-code-write (p)
-  "a DMA's write to RDRAM at P (sp.lisp): CODE-WRITE now, or at the edge from the RSP's thread"
+  "a DMA's write to RDRAM at P (sp.lisp): CODE-WRITE now, or staged from the RSP's thread"
   `(if (rsp-side-p) (rsp-line-written ,p) (code-write ,p)))
 
 (defun rsp-hle-event ()
-  "the graphics HLE took the RSP's task (gfx/task.lisp): its event one PClock on, from the RSP's thread at the edge"
+  "the graphics HLE took the RSP's task (gfx/task.lisp): its event one PClock on, staged from the RSP's thread"
   (if (rsp-side-p)
-      (setq *rsp-hle-take* 1)
+      (setq *rsp-w-hle-take* 1)
       (sched-in ev-sp-task 1))
   nil)
 

@@ -59,8 +59,8 @@
 (defpackage :sys.n64.libultra
   (:use :cl :core :isa.mips)
   (:export #:defultra #:*libultra-sigs* #:define-libultra-matcher #:*ultra-entry* #:*ultra-ram* #:+ultra-word+
-           #:ultra-step #:ultra-inline-site #:ultra-enter #:ultra-scan #:*ultra-extra* #:*ultra-calls*
-           #:*ultra-sites* #:ultra-reset #:ultra-call-plan))
+           #:ultra-step #:ultra-site-pending-p #:ultra-inline-site #:ultra-enter #:ultra-scan #:*ultra-extra*
+           #:*ultra-calls* #:*ultra-sites* #:ultra-reset #:ultra-call-plan))
 
 (in-package :sys.n64.libultra)
 
@@ -282,6 +282,14 @@
   (setq *ultra-entry* entry *ultra-ram* ram *ultra-scanned* 0)
   (dotimes (i 2097152) (setf (aref *ultra-at* i) 0))
   nil)
+
+(defun ultra-site-pending-p (cpu)
+  "true when CPU's pc is the unscanned entry point or an active libultra HLE site"
+  (declare (type mips cpu))
+  (let ((pc (mips-pc cpu)))
+    (declare (type u32 pc))
+    (or (and (= *ultra-scanned* 0) (/= *ultra-entry* 0) (= pc *ultra-entry*))
+        (and (= (mips-bd cpu) 0) (/= (aref *ultra-at* (ash (logand pc #x7FFFFF) -2)) 0)))))
 
 (defun ultra-step (cpu inline)
   "the run loop's: at the entry point the first time, the scan (the header); at a site taken over as a thunk

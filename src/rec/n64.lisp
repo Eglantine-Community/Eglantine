@@ -250,6 +250,11 @@
   (sys.n64::n64-exception cpu)
   1)
 
+(defmacro rec-interp-steps (cpu cpi)
+  (if (fboundp 'sys.n64::cpu-interp-steps)
+      `(sys.n64::cpu-interp-steps ,cpu ,cpi)
+      `(rec-step-one ,cpu)))
+
 ;; sys.n64's CPU-STEPS (loop.lisp): a block at the pc when one may run there
 ;; and fits in the budget, else one step
 (defun sys.n64::cpu-steps (cpu cpi)
@@ -262,7 +267,10 @@
     (declare (type u32 h))
     (if (/= h 0)
       h
-      (cond ((or (= *rec-enabled* 0) (/= (isa.mips::mips-bd cpu) 0) (= (rec-phys pc) #xFFFFFFFF)
+      (cond ((= *rec-enabled* 0)
+             (setq *rec-step-next* 0)
+             (rec-interp-steps cpu cpi))
+            ((or (/= (isa.mips::mips-bd cpu) 0) (= (rec-phys pc) #xFFFFFFFF)
                  (= *rec-step-next* 1))
              (setq *rec-step-next* 0)
              (rec-step-one cpu))
