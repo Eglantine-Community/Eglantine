@@ -118,16 +118,13 @@
           (present:present-pipeline dg)
           (setf (vx-pso-dirty s) 0))
         (present:present-pass-views dg)
-        (let ((direct (= (core:gfx-draw-kind vg) (core:gfx-code draw-kind direct))))
-          (present:present-draw-call dg
-                                (if direct (core:gfx-draw-count vg) 0)
-                                (core:gfx-draw-instances vg)
-                                (if direct (core:gfx-draw-first vg) 0)
-                                (core:gfx-draw-first-instance vg)
-                                (if direct 0 1)
-                                (if direct 0 (core:gfx-draw-count vg))
-                                (if direct 0 (core:gfx-draw-first vg))
-                                (if direct 0 (core:gfx-draw-vertex-offset vg))))))
+        (let ((direct (= (core:gfx-draw-kind vg) (core:gfx-code draw-kind direct)))
+              (cnt (core:gfx-draw-count vg)) (fst (core:gfx-draw-first vg)))
+          (declare (type u32 cnt fst))
+          (present:present-draw-call dg (if direct cnt 0) (core:gfx-draw-instances vg)
+                                     (if direct fst 0) (core:gfx-draw-first-instance vg)
+                                     (if direct 0 1) (if direct 0 cnt) (if direct 0 fst)
+                                     (if direct 0 (core:gfx-draw-vertex-offset vg))))))
     0))
 
 (defun vkdx12-step (vk-cmd-id)
@@ -155,84 +152,5 @@
 
 (defun vkdx12-dispatch-uav (cs-bytes cs-len w0 w1 out-img)
   "Create Compute RootSig (u0) + Compute PSO from translated DXIL, run Dispatch(1,1,1) on UAV u0, and copy 4 words into OUT-IMG."
-  (declare (type (simple-array u8 (65536)) cs-bytes)
-           (type u32 cs-len w0 w1 out-img))
-  (let* ((p present:*present*)
-         (dev (present:pr-device p))
-         (ar (present:pr-arena p))
-         (sa (present:present-shader-stage-arena))
-         (cmd (if (/= (present:pr-cmd p) 0) (present:pr-cmd p) (present:present-frame p))))
-    (declare (type u64 dev cmd))
-    (isa.dx12:dx12a-init sa)
-    (let ((sh-ptr (present:dx12-copy-bytes-to-arena cs-bytes cs-len sa)))
-      (declare (type u64 sh-ptr))
-      (when (= sh-ptr 0) (return-from vkdx12-dispatch-uav 0))
-      (let ((rp (isa.dx12:dx12-alloc ar "Dx12RootParamDesc"))
-            (rs-desc (isa.dx12:dx12-alloc ar "Dx12RootSignatureDesc")))
-        (isa.dx12:dx12-set ar "Dx12RootParamDesc" rp
-                           :parameter-type (isa.dx12:dx12-value "D3D12_ROOT_PARAMETER_TYPE_UAV")
-                           :shader-visibility (isa.dx12:dx12-value "D3D12_SHADER_VISIBILITY_ALL")
-                           :shader-register 0
-                           :register-space 0)
-        (isa.dx12:dx12-set ar "Dx12RootSignatureDesc" rs-desc
-                           :parameters rp
-                           :num-parameters 1
-                           :static-samplers 0
-                           :num-static-samplers 0
-                           :flags 0)
-        (let ((rs (isa.dx12:host-dx12-create-root-signature dev rs-desc))
-              (cso-desc (isa.dx12:dx12-alloc ar "Dx12ComputePipelineDesc")))
-          (declare (type u64 rs cso-desc))
-          (when (= rs 0) (return-from vkdx12-dispatch-uav 0))
-          (isa.dx12:dx12-set ar "Dx12ComputePipelineDesc" cso-desc
-                             :root-signature rs
-                             :cs-bytecode sh-ptr
-                             :cs-size cs-len)
-          (let ((pso (isa.dx12:host-dx12-create-compute-pipeline-state dev cso-desc))
-                (uav-buf (isa.dx12:host-dx12-create-committed-buffer
-                          dev
-                          (isa.dx12:dx12-value "D3D12_HEAP_TYPE_DEFAULT")
-                          256
-                          (isa.dx12:dx12-value "D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS")
-                          (isa.dx12:dx12-value "D3D12_RESOURCE_STATE_COMMON")))
-                (uoff (present:present-upload 256 256)))
-            (declare (type u64 pso uav-buf) (type u32 uoff))
-            (flet ((release-all ()
-                     (when (/= pso 0) (isa.dx12:host-dx12-release pso))
-                     (when (/= uav-buf 0) (isa.dx12:host-dx12-release uav-buf))
-                     (isa.dx12:host-dx12-release rs)))
-              (when (or (= pso 0) (= uav-buf 0))
-                (release-all)
-                (return-from vkdx12-dispatch-uav 0))
-              (macrolet ((barrier (from-s to-s)
-                           `(isa.dx12:host-dx12-cmd-resource-barrier-transition
-                             cmd uav-buf (isa.dx12:dx12-value ,from-s) (isa.dx12:dx12-value ,to-s) #xFFFFFFFF)))
-                (gfx-put-4x32 present:present-put32 uoff w0 w1 0 0)
-                (isa.dx12:host-dx12-cmd-copy-buffer-region
-                 cmd uav-buf 0 (present:host-dx12p-upload-buffer 0) uoff 256)
-                (barrier "D3D12_RESOURCE_STATE_COPY_DEST" "D3D12_RESOURCE_STATE_UNORDERED_ACCESS")
-                (isa.dx12:host-dx12-cmd-set-compute-root-signature cmd rs)
-                (isa.dx12:host-dx12-cmd-set-pipeline-state cmd pso)
-                (isa.dx12:host-dx12-cmd-set-compute-root-unordered-access-view
-                 cmd 0 (isa.dx12:host-dx12-resource-gpu-virtual-address uav-buf))
-                (isa.dx12:host-dx12-cmd-dispatch cmd 1 1 1)
-                (isa.dx12:host-dx12-cmd-resource-barrier-uav cmd uav-buf)
-                (barrier "D3D12_RESOURCE_STATE_UNORDERED_ACCESS" "D3D12_RESOURCE_STATE_COPY_SOURCE"))
-              (present:present-target-use out-img 3) ; COPY_DEST
-              (let ((dst-loc (isa.dx12:dx12-alloc ar "Dx12TextureCopyLoc"))
-                    (src-loc (isa.dx12:dx12-alloc ar "Dx12TextureCopyLoc")))
-                (isa.dx12:dx12-set ar "Dx12TextureCopyLoc" dst-loc
-                                   :resource (present:present-target-handle out-img)
-                                   :is-footprint 0
-                                   :subresource-index 0)
-                (isa.dx12:dx12-set ar "Dx12TextureCopyLoc" src-loc
-                                   :resource uav-buf
-                                   :is-footprint 1
-                                   :offset 0
-                                   :format (isa.dx12:dx12-value "DXGI_FORMAT_R8G8B8A8_UNORM")
-                                   :width 4 :height 1 :depth 1 :row-pitch 256)
-                (isa.dx12:host-dx12-cmd-copy-texture-region cmd dst-loc 0 0 0 src-loc 0))
-              (present:present-target-use out-img 0) ; RENDER_TARGET
-              (present:present-frame-end p out-img)
-              (release-all)
-              1)))))))
+  (declare (type (simple-array u8 (65536)) cs-bytes) (type u32 cs-len w0 w1 out-img))
+  (present:present-dx12-dispatch-uav cs-bytes cs-len w0 w1 out-img))
