@@ -932,33 +932,25 @@
     "SUBLIS's answer, sharing (DAG-WALK)"
     (dag-walk (lambda (x) (let ((p (assoc x alist :test test))) (if p (values (cdr p) t) (values nil nil)))) tree))
 
-  ;; SIMP is a function of its form and of what UWIDTH and CONST-RANGE read (*UWIDTH-LEAF*,
-  ;; *FIELD-WIDTHS*, *SIZED-FORMS*, *RANGE-LEAF*; *RANGE-FACTS* none). A search (SEARCH-VARIANTS) keeps
-  ;; its answers by the form (EQ), one table for each of those contexts: the cover asks again for the
-  ;; forms it has (a tile's operand cut to a register's width, a form with a static count set to each
-  ;; of its values), and a form read twice in a DAG is walked once. A lane map's body is simplified
-  ;; under its lanes' widths: that context is one function for each width, lanes and outer context,
-  ;; so that it is one context each time.
-
-  (defvar *simp-memo* nil
-    "while a search runs, (contexts): each context (uwidth-leaf field-widths sized-forms range-leaf) with
-     its EQ table of SIMP's answers (the last 16 kept); nil: none kept")
+  ;; SIMP depends on its form and (*UWIDTH-LEAF* *FIELD-WIDTHS* *SIZED-FORMS* *RANGE-LEAF*; none under
+  ;; *RANGE-FACTS*). *SIMP-MEMO* keeps LRU EQ tables per context, bounded globally across all contexts.
+  (defvar *simp-memo* nil "while a search runs, (contexts): ((ctx . eq-table) ...), LRU, <= 16 contexts")
 
   (defvar *simp-lane-leaves* nil
     "while a search runs, (entries): the lane maps' *UWIDTH-LEAF* functions made for SIMP, each
      (w params outer function)")
 
   (defun simp-memo-table ()
-    "the EQ table of SIMP's answers in the context now"
-    (let ((l *uwidth-leaf*) (f *field-widths*) (z *sized-forms*) (r *range-leaf*))
-      (or (cdr (find-if (lambda (e) (let ((c (car e)))
-                                      (and (eq (first c) l) (eq (second c) f) (eq (third c) z) (eq (fourth c) r))))
-                        (car *simp-memo*)))
-          (let ((tab (make-hash-table :test 'eq)))
-            (push (cons (list l f z r) tab) (car *simp-memo*))
-            (when (> (length (car *simp-memo*)) 16)
-              (setf (car *simp-memo*) (subseq (car *simp-memo*) 0 16)))
-            tab))))
+    "the EQ table of SIMP's answers in the active context (LRU)"
+    (let* ((l *uwidth-leaf*) (f *field-widths*) (z *sized-forms*) (r *range-leaf*) (ctxs (car *simp-memo*))
+           (hit (find-if (lambda (e) (let ((c (car e)))
+                                       (and (eq (first c) l) (eq (second c) f) (eq (third c) z) (eq (fourth c) r))))
+                         ctxs)))
+      (cond ((and hit (eq hit (car ctxs))) (cdr hit))
+            (hit (setf (car *simp-memo*) (cons hit (remove hit ctxs :test #'eq))) (cdr hit))
+            (t (when (>= (length ctxs) 16) (clrhash (cdr (car (last ctxs)))) (setq ctxs (butlast ctxs)))
+               (let ((tab (make-hash-table :test 'eq)))
+                 (setf (car *simp-memo*) (cons (cons (list l f z r) tab) ctxs)) tab)))))
 
   (defun simp-lane-leaf (w params outer)
     "the *UWIDTH-LEAF* of a lane map's body: PARAMS are W bits, or fewer where OUTER already knows one
@@ -1016,12 +1008,19 @@
          +simp-fold-bits+)))
 
   (defun simp (x)
-    "X simplified (SIMP-1), the answer kept while a search runs (*SIMP-MEMO*)"
-    (if (or (atom x) (null *simp-memo*) *range-facts*)
-        (simp-1 x)
+    "X simplified (SIMP-1), kept in *SIMP-MEMO* with a global entry cap across all contexts"
+    (if (or (atom x) (null *simp-memo*) *range-facts*) (simp-1 x)
         (let ((tab (simp-memo-table)))
           (multiple-value-bind (hit found) (gethash x tab)
-            (if found hit (memo-keep tab x (simp-1 x)))))))
+            (if found hit
+                (let* ((val (simp-1 x)) (lim (min *memo-limit* 65536)) (ctxs (car *simp-memo*))
+                       (total (loop for e in ctxs sum (hash-table-count (cdr e)))))
+                  (when (>= total lim)
+                    (loop while (and (>= total lim) (cdr ctxs)) for tail = (car (last ctxs))
+                          do (decf total (hash-table-count (cdr tail))) (clrhash (cdr tail)) (setq ctxs (butlast ctxs)))
+                    (setf (car *simp-memo*) ctxs)
+                    (when (>= total lim) (clrhash (cdr (car ctxs)))))
+                  (if (find tab ctxs :key #'cdr :test #'eq) (setf (gethash x tab) val) val)))))))
 
   (defun simp-1 (x)
     ;; a step an effort budget counts (core's EFFORT-CHECK)

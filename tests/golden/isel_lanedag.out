@@ -3,4 +3,5 @@ mentions x T, free symbols T
 subst shares: (NIL 337)
 kept T, changed ((A (B C) (Z E)) T)
 simp memo 7 answers (at most 8), the same answer T
+simp memo multi-ctx peak <= 16: T (peak 16), ctxs <= 16: T
 [exit 0]

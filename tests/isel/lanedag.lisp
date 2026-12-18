@@ -37,3 +37,12 @@
   (format t "simp memo ~D answers (at most 8), the same answer ~S~%"
           (hash-table-count (cdr (first (car *simp-memo*))))
           (equal (simp '(add (lane-le 32 x 3) 0)) (let ((*simp-memo* nil)) (simp '(add (lane-le 32 x 3) 0))))))
+;; across many contexts, *SIMP-MEMO* bounds total entries globally (LRU eviction) rather than per context
+(let ((*simp-memo* (list nil)) (*memo-limit* 16) (peak 0))
+  (dotimes (c 16)
+    (let ((*field-widths* (list (cons 'x (+ 8 c)))))
+      (dotimes (i 12)
+        (simp (list 'add (list 'lane-le 32 'x (mod i 4)) c))
+        (setq peak (max peak (loop for e in (car *simp-memo*) sum (hash-table-count (cdr e))))))))
+  (format t "simp memo multi-ctx peak <= 16: ~S (peak ~D), ctxs <= 16: ~S~%"
+          (<= peak 16) peak (<= (length (car *simp-memo*)) 16)))
