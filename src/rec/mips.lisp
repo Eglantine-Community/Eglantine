@@ -69,7 +69,7 @@
 
   (defun rec-mips-isel-host ()
     "the isel key of the host's pair (src/isel/guest-mips.lisp, DEFINE-MIPS-REC-HOST)"
-    (if (rec-i386-p) :i386 :x86)))
+    (host-layer (rec-host-key) :isel-host)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun mips-control-test (isa test)
@@ -1011,9 +1011,8 @@
       (let ((r (wrap 8 (- prev 32))) (load (/= (rec-inflight insn) 0)))
         (declare (type u8 r))
         (rec-begin-insn)
-        (let ((t0 (rec-temp)))
-          (rec-x86-ctx (rec-form mov.r64.r/m64) t0 (rec-ldv-off))
-          (rec-x86-ctx (rec-form mov.r/m64.r64) t0 (rec-lfv-off))
+        (let ((t0 (rec-state-in (rec-ldv-off) 64)))
+          (rec-state-out (rec-lfv-off) 64 t0)
           (unless (or (= r 0) (= (rec-writes-gpr insn) r))
             (rec-gpr-out r t0)))
         (unless (and load (= (rec-writes-gpr insn) r))
@@ -1172,15 +1171,11 @@
                  (let ((v (,link insn pc)))
                    (rec-begin-insn)
                    (let ((r (rec-temp)))
-                     (rec-host-case
-                       :x86-64 ((rec-x86 (rec-form mov.r64.imm64) 0 r 0 v)
-                                (rec-gpr-out g r))
-                       :i386 ((rec-x86 (rec-form mov.r32.imm32) 0 r 0 (wrap 32 v))
-                              (rec-gpr-out g r)
-                              ;; the high half, where the map holds halves (mipsi386m.lisp: a 64-bit model)
-                              ,@(when (> (rec-ngprs) 32)
-                                  '((rec-x86 (rec-form mov.r32.imm32) 0 r 0 (wrap 32 (ash v -32)))
-                                    (rec-gpr-out (+ g 32) r)))))))))
+                     (rec-mov-imm r ,(if (> (rec-ngprs) 32) '(wrap 32 v) 'v))
+                     (rec-gpr-out g r)
+                     ,@(when (> (rec-ngprs) 32)
+                         '((rec-mov-imm r (wrap 32 (ash v -32)))
+                           (rec-gpr-out (+ g 32) r)))))))
              nil)
 
            (defun ,emit-branch (at i insn prev)
@@ -1194,7 +1189,7 @@
                       ;; a register jump: its target, the GPR's low 32 bits as the branch reads them (before
                       ;; its link and a value in flight land), in nnpc
                       (rec-begin-insn)
-                      (rec-x86-ctx (rec-form mov.r/m32.r32) (rec-gpr-in (,breg insn)) (rec-nnpc-off)))
+                      (rec-state-out (rec-nnpc-off) 32 (rec-gpr-in (,breg insn))))
                      ((= (logand kind 3) 2)
                       ;; a jump: taken; a call with its plan (REC-CALL-DECIDE): not, the plan in its place
                       (rec-x86-ctx-imm (rec-form mov.r/m32.imm32) (rec-nnpc-off)
@@ -1214,8 +1209,7 @@
                      ;; a linked block's native instructions, the branch's own too, in the chain record
                      (rec-x86-at (rec-form mov.r64.r/m64) 1 4 (rec-chain-arg) 0)
                      (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 (+ *rec-native-before* 1)))
-                   (rec-x86 (rec-form mov.r32.imm32) 0 0 0 (+ i 1))
-                   (rec-emit-jmp *rec-exit*)
+                   (rec-exit-with (+ i 1))
                    (setf (aref *rec-code* patch) (- *rec-pos* (+ patch 1)))))
                t))
 
@@ -1255,8 +1249,7 @@
                               (when (= *rec-chain* 1)
                                 (rec-x86-at (rec-form mov.r64.r/m64) 1 4 (rec-chain-arg) 0)
                                 (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 *rec-native-before*))
-                              (rec-x86 (rec-form mov.r32.imm32) 0 0 0 (+ i 1))
-                              (rec-emit-jmp *rec-exit*))
+                              (rec-exit-with (+ i 1)))
                        (rec-emit-fallback at i insn))
                    nil)))
 
@@ -1770,7 +1763,7 @@
                             (128 (rec-x86-mem (rec-form mov.r64.r/m64) k0 k1 0 0)
                                  (rec-x86 (rec-form add.r/m32.imm32) 0 k1 0 8)
                                  (rec-x86-mem (rec-form mov.r64.r/m64) k1 k1 0 0)
-                                 (rec-x86-ctx (rec-form mov.r/m64.r64) k1 high)))))))))))
+                                 (rec-state-out high 64 k1)))))))))))
 
 (defmacro define-rec-ram-read (&rest steps)
   `(defun rec-mem-read (n high)
