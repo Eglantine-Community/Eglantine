@@ -88,7 +88,7 @@
   `(by-immh ,(if vector :vector :scalar) (64 32 16 8)
      (let ((sh (lshift esize)))
        (,(if vector 'a64-vmap 'smap) esize ((x rn))
-        (satq esize (ash (int-of esize x ,src-u) sh) ,dst-u)))))
+        (satq esize (ash (int-of esize x ,src-u) sh) ,dst-u ,(not vector))))))
 (defa64 sqshl-advsimd-imm (:doc "sqshl (scalar, immediate)") (qshl-imm nil 0 0))
 (defa64 sqshl-advsimd-imm-sat-simd (:doc "sqshl (vector, immediate)") (qshl-imm t 0 0))
 (defa64 uqshl-advsimd-imm (:doc "uqshl (scalar, immediate)") (qshl-imm nil 1 1))
@@ -155,14 +155,14 @@
 ;; _arithmetic_binary_uniform_shift: the integer V shifted by the signed
 ;; byte SH of Vm's element, rounded where ROUND; saturated to esize bits
 ;; (QC) where SAT, unsigned where U
-(defmacro shl-reg (esize v y u round sat)
+(defmacro shl-reg (esize v y u round sat scalar)
   (let ((r `(let ((s (max ,(- (+ esize 1)) (min (sext 8 (logand ,y #xFF)) ,esize))))
               (if (< s 0) (shr-int ,v (- s) ,round) (ash ,v s)))))
-    (if sat `(satq ,esize ,r ,u) r)))
+    (if sat `(satq ,esize ,r ,u ,scalar) r)))
 (defmacro shl-reg-body (vector u round sat)
   `(,(if vector 'vsized 'ssized) ,(if (or vector sat) '(0 1 2 3) '(3))
      (,(if vector 'a64-vmap 'smap) esize ((x rn) (y rm))
-      (shl-reg esize (int-of esize x ,u) y ,u ,round ,sat))))
+      (shl-reg esize (int-of esize x ,u) y ,u ,round ,sat ,(not vector)))))
 (defa64 sshl-advsimd (:doc "sshl-advsimd (scalar)") (shl-reg-body nil 0 nil nil))
 (defa64 sshl-advsimd-shift-simd (:doc "sshl-advsimd (vector)") (shl-reg-body t 0 nil nil))
 (defa64 ushl-advsimd (:doc "ushl-advsimd (scalar)") (shl-reg-body nil 1 nil nil))

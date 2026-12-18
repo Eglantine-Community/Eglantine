@@ -117,13 +117,26 @@
 ;; FPSR.QC, set by a saturation
 (defmacro set-qc () `(set-reg-field fpsr qc 1))
 
-;; SatQ(I, SIZE, unsigned) with QC: I clamped to SIZE bits, unsigned where U is 1
-(defmacro satq (size i u)
+;; The lane and its saturation test use the same exact integer, before
+;; wrapping. A scalar exposes both bounds, a packed lane keeps the core
+;; saturation operations so a map can reduce its flags across active lanes.
+(defmacro satq-lane (size v u scalar flag)
+  (let* ((unsigned (= u 1))
+         (bits (if unsigned size (1- size)))
+         (lo (if unsigned 0 (- (ash 1 bits))))
+         (hi (1- (ash 1 bits))))
+    (cond ((not scalar)
+           (if flag
+               `(= (,(if unsigned 'satu-p 'sats-p) ,size ,v) 1)
+               (if unsigned `(satu ,size ,v) `(wrap ,size (sats ,size ,v)))))
+          (flag `(or (< ,v ,lo) (> ,v ,hi)))
+          (t `(wrap ,size (if (< ,v ,lo) ,lo (if (> ,v ,hi) ,hi ,v)))))))
+
+(defmacro satq (size i u &optional scalar)
   (let ((v (gensym "I")))
     `(let ((,v ,i))
-       (if (= ,u 1)
-           (progn (when (= (satu-p ,size ,v) 1) (set-qc)) (satu ,size ,v))
-           (progn (when (= (sats-p ,size ,v) 1) (set-qc)) (wrap ,size (sats ,size ,v)))))))
+       (when (satq-lane ,size ,v ,u ,scalar t) (set-qc))
+       (satq-lane ,size ,v ,u ,scalar nil))))
 (defmacro ssatq (size i) `(satq ,size ,i 0))
 (defmacro usatq (size i) `(satq ,size ,i 1))
 

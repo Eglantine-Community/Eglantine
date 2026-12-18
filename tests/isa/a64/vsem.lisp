@@ -42,6 +42,25 @@
 ;; add v0.8b, v1.8b, v2.8b: a 64-bit result clears the top half
 (setv 0 (lanes 8 #xEE))
 (run-word #x0E228420 'add-advsimd-single-simd) (want "add v0.8b, v1.8b, v2.8b" (v 0) #x0101010101010101)
+;; SQSHL: -96 * 4 = -384 wraps to the same byte as the clamp.
+(setv 1 #xA0)
+(run-word #x5F0A7420 'sqshl-advsimd-imm)
+(want "sqshl b0, b1, #2" (v 0) #x80)
+(want "  fpsr" (fpsr) #x08000000)
+;; An in-range shift preserves the sticky flag.
+(setv 1 1)
+(a64-execute *cpu* #x5F0A7420)
+(want "  fpsr after 1 << 2" (fpsr) #x08000000)
+;; The exact result needs more than 64 bits.
+(setv 1 #xA000000000000000)
+(run-word #x5F427420 'sqshl-advsimd-imm)
+(want "sqshl d0, d1, #2" (v 0) #x8000000000000000)
+(want "  fpsr" (fpsr) #x08000000)
+;; No saturation in the active lanes, even if all upper bytes overflow.
+(setv 1 #xA0A0A0A0A0A0A0A00000000000000001)
+(run-word #x0F0A7420 'sqshl-advsimd-imm-sat-simd)
+(want "sqshl v0.8b, v1.8b, #2" (v 0) 4)
+(want "  fpsr" (fpsr) 0)
 ;; sqadd v0.8h: 7FFF + 1 saturates, FPSR.QC
 (setv 1 (lanes 16 #x7FFF)) (setv 2 (lanes 16 1))
 (run-word #x4E620C20 'sqadd-advsimd-saturating-simd) (want "sqadd v0.8h, v1.8h, v2.8h" (v 0) (lanes 16 #x7FFF))

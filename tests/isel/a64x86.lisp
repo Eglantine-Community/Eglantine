@@ -218,6 +218,21 @@
 (show "the absolute value is not the lane where it is negative (false)"
       (prove-same '(wrap 8 (abs (sext 8 (:reg a)))) '(wrap 8 (:reg a))))
 
+;; Compare the two descriptions on an exact intermediate wide enough for
+;; a full-width left shift. Include both possible incoming values of QC.
+(dolist (w '(8 16 32 64))
+  (dolist (u '(0 1))
+    (dolist (flag '(nil t))
+      (let* ((bits (1+ (* 2 w)))
+             (v `(sext ,bits x))
+             (old (if flag `(logior qc (,(if (= u 1) 'satu-p 'sats-p) ,w ,v))
+                      `(wrap ,w (,(if (= u 1) 'satu 'sats) ,w ,v))))
+             (lane (macroexpand-1 `(isa.a64::satq-lane ,w ,v ,u t ,flag)))
+             (new (if flag `(if ,lane 1 qc) lane))
+             (proof (prove-same old new :fields `((x . ,bits) (qc . 1)))))
+        (unless (eq (car proof) :proved)
+          (error "SatQ width ~D unsigned ~D flag ~S: ~S" w u flag proof))))))
+
 ;; 8. The shift amounts of the shifts by an immediate (src/isa/a64/vshift.lisp), written as immh's bits below its
 ;;    highest set bit, then immb, so that their range shows: the Sail's immh:immb - ESIZE (left) and
 ;;    2 ESIZE - immh:immb (right) for every encoding of each element size, immh's highest set bit ESIZE / 8.
