@@ -16,6 +16,10 @@
   (pipe-count 1 :type (unsigned-byte 32))
   (current-pso 0 :type (unsigned-byte 64))
   (root-sig-count 1 :type (unsigned-byte 32))
+  ;; the static record of each root signature: its parameter and static sampler counts, and its flags (64 slots)
+  (root-sig-params (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
+  (root-sig-samplers (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
+  (root-sig-flags (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
   (graphics-root-sig 0 :type (unsigned-byte 64))
   (compute-root-sig 0 :type (unsigned-byte 64))
   (desc-heaps (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (4)))
@@ -381,6 +385,26 @@
         (dx12-state-predication-offset s) 0
         (dx12-state-predication-op s) 0)
   nil)
+
+;; ---- value-taking cores of the pipeline state and root signature commands ----
+
+(defun dx12-pipe-add (s root-sig)
+  "the next pipeline slot, bound to ROOT-SIG and counted when the table has room (256 slots) -> the slot"
+  (let ((id (dx12-state-pipe-count s)))
+    (when (< id 256)
+      (setf (dx12-state-pipe-count s) (1+ id)
+            (aref (dx12-state-pipe-root-sigs s) id) root-sig))
+    id))
+
+(defun dx12-rootsig-add (s nparams nsamplers flags)
+  "the next root signature slot, its counts and flags recorded in the static table (64 slots) -> the slot"
+  (let ((k (dx12-state-root-sig-count s)))
+    (when (< k 64)
+      (setf (aref (dx12-state-root-sig-params s) k) nparams
+            (aref (dx12-state-root-sig-samplers s) k) nsamplers
+            (aref (dx12-state-root-sig-flags s) k) flags
+            (dx12-state-root-sig-count s) (1+ k)))
+    k))
 
 ;; ---- canonical core:gfx <-> Direct3D 12 enum maps ----
 

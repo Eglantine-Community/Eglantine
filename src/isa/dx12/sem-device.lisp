@@ -167,13 +167,11 @@
   "bake a compute ID3D12PipelineState from P-DESC"
   (:cost :bake)
   (declare (ignore riid))
-  (let* ((id (dx12-model-pipe-count m))
-         (rs (if (= p-desc 0) 0
-                 (dx12-in "D3D12_COMPUTE_PIPELINE_STATE_DESC" p-desc "pRootSignature"))))
+  (let* ((rs (if (= p-desc 0) 0
+                 (dx12-in "D3D12_COMPUTE_PIPELINE_STATE_DESC" p-desc "pRootSignature")))
+         (id (dx12-pipe-add m rs)))
     (when (< id 256)
-      (setf (dx12-model-pipe-count m) (1+ id)
-            (aref (dx12-model-pipes m) id) (make-gfx)
-            (aref (dx12-model-pipe-root-sigs m) id) rs))
+      (setf (aref (dx12-model-pipes m) id) (make-gfx)))
     (dx12-store-u64 arena pp-pipeline-state id)
     0))
 

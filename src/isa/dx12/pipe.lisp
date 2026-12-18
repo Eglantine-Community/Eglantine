@@ -258,13 +258,12 @@
          (nparams (dx12-read a "Dx12RootSignatureDesc" desc :num-parameters))
          (nsamplers (dx12-read a "Dx12RootSignatureDesc" desc :num-static-samplers))
          (flags (dx12-read a "Dx12RootSignatureDesc" desc :flags))
-         (k (dx12-model-root-sig-count m)))
+         (k (dx12-rootsig-add m nparams nsamplers flags)))
     (when (>= k (length (dx12-model-root-sigs m)))
       (error "dx12 root signature table full (~D entries, capacity ~D)"
              k (length (dx12-model-root-sigs m))))
     (setf (aref (dx12-model-root-sigs m) k)
-          (list :num-parameters nparams :num-static-samplers nsamplers :flags flags)
-          (dx12-model-root-sig-count m) (1+ k))
+          (list :num-parameters nparams :num-static-samplers nsamplers :flags flags))
     k))
 
 ;; ---- DEFDX12 bindings for PSO / Root Signature creation & SetPipelineState ----
@@ -285,9 +284,8 @@
   (declare (ignore node-mask blob-length-in-bytes riid))
   (let ((rs (if (/= p-blob-with-root-signature 0)
                 (dx12-root-sig-bake m p-blob-with-root-signature)
-                (let ((k (dx12-model-root-sig-count m)))
-                  (setf (aref (dx12-model-root-sigs m) k) (list :empty t)
-                        (dx12-model-root-sig-count m) (1+ k))
+                (let ((k (dx12-rootsig-add m 0 0 0)))
+                  (setf (aref (dx12-model-root-sigs m) k) (list :empty t))
                   k))))
     (when (/= pp-root-signature 0)
       (dx12a-put64 (dx12-model-arena m) (dx12a-off (dx12-model-arena m) pp-root-signature) rs))
