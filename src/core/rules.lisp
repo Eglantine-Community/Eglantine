@@ -22,12 +22,12 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
   (defvar *identities* nil
-    "((name vars pattern replacement when simp cover) ...), in the order DEFIDENTITY gave them")
+    "((name vars pattern replacement when simp cover widths) ...), in the order DEFIDENTITY gave them")
 
-  (defmacro defidentity (name vars pattern replacement &key when simp cover)
+  (defmacro defidentity (name vars pattern replacement &key when simp cover widths)
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (setq *identities* (append (remove ',name *identities* :key #'first)
-                                  (list (list ',name ',vars ',pattern ',replacement ',when ,simp ,cover))))
+                                  (list (list ',name ',vars ',pattern ',replacement ',when ,simp ,cover ',widths))))
        ',name))
 
   (defun identity-match (pattern x vars b)
@@ -64,8 +64,16 @@
                  do (let ((y (identity-apply r x))) (when y (return y))))))
 
   (defun identity-cover-rewrites ()
-    "the :cover identities as isel's rewrites ((name vars pattern replacement) ...)"
-    (loop for r in *identities* when (seventh r) collect (list (first r) (second r) (third r) (fourth r))))
+    "the :cover identities as isel's rewrites ((name vars pattern replacement [widths]) ...)"
+    (loop for r in *identities*
+          when (seventh r)
+            collect (if (eighth r)
+                        (list (first r) (second r) (third r) (fourth r) (eighth r))
+                        (list (first r) (second r) (third r) (fourth r)))))
+
+  (defun identity-mask-within-p (w m)
+    "is M a non-negative integer whose bits all lie below bit W (0 <= M < 2^W)?"
+    (and (integerp w) (> w 0) (integerp m) (>= m 0) (< m (ash 1 w))))
 
   (defun identity-range-p (lo hi a)
     "are LO and HI integers of 64 bits, and A a value of 64 bits at most (a WRAP of 64 or fewer)?"
@@ -108,3 +116,26 @@
 ;; and outside it (the NOT of either, pushed down)
 (defidentity outside-range-as-unsigned-at-least (a lo hi) (or (> lo a) (> a hi))
   (>= (wrap 64 (- a lo)) (- (+ hi 1) lo)) :when (identity-range-p lo hi a) :simp t)
+
+;;; ---- redundant wraps on bitwise operations ----
+
+;; a shift count masked by M (< 2^W) makes (wrap W X) redundant on the count
+(defidentity ash-logand-wrap-mask (v w x m)
+  (ash v (logand (wrap w x) m)) (ash v (logand x m))
+  :when (identity-mask-within-p w m) :simp t)
+(defidentity ash-neg-logand-wrap-mask (v w x m)
+  (ash v (- (logand (wrap w x) m))) (ash v (- (logand x m)))
+  :when (identity-mask-within-p w m) :simp t)
+
+;; bitwise ops with wrapped sign-extended operands: when A fits in W unsigned bits,
+;; (wrap W (sext K B)) is redundant under LOGAND and hoists outside LOGIOR/LOGXOR
+(defidentity logand-wrap-sext-r (w k a b) (logand a (wrap w (sext k b))) (logand a (sext k b))
+  :widths ((a w)) :cover t)
+(defidentity logior-wrap-sext-r (w k a b) (logior a (wrap w (sext k b))) (wrap w (logior a (sext k b)))
+  :widths ((a w)) :cover t)
+(defidentity logxor-wrap-sext-r (w k a b) (logxor a (wrap w (sext k b))) (wrap w (logxor a (sext k b)))
+  :widths ((a w)) :cover t)
+(defidentity logior-wrap-sext-both (w k a b) (logior (wrap w a) (wrap w (sext k b))) (wrap w (logior a (sext k b)))
+  :cover t)
+(defidentity logxor-wrap-sext-both (w k a b) (logxor (wrap w a) (wrap w (sext k b))) (wrap w (logxor a (sext k b)))
+  :cover t)

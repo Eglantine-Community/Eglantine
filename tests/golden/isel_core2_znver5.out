@@ -24,12 +24,12 @@ and.eax.imm32 [252] id 252 equal (and.r/m32.imm32) proved
 and.r/m32.imm32 [252] id 252 equal (and.r/m32.imm32) proved
 and.r/m32.imm8 [252] id 252 equal (and.r/m32.imm32) proved
 and.r/m32.r32 [252] id 252 equal (and.r/m32.r32) proved
-and.r/m64.imm32 [504] id 252 dearer (+252) (and.r/m64.r64) proved
-and.r/m64.imm8 [504] id 252 dearer (+252) (and.r/m64.r64) proved
+and.r/m64.imm32 [252] id 252 equal (and.r/m64.imm32) proved
+and.r/m64.imm8 [252] id 252 equal (and.r/m64.imm8) proved
 and.r/m64.r64 [252] id 252 equal (and.r/m64.r64) proved
 and.r32.r/m32 [252] id 252 equal (and.r/m32.r32) proved
 and.r64.r/m64 [252] id 252 equal (and.r/m64.r64) proved
-and.rax.imm32 [504] id 252 dearer (+252) (and.r/m64.r64) proved
+and.rax.imm32 [252] id 252 equal (and.r/m64.imm32) proved
 bsf.r32.r/m32 [342] id 342 equal (bsf.r32.r/m32) proved
 bsf.r64.r/m64 [342] id 342 equal (bsf.r64.r/m64) proved
 bsr.r32.r/m32 [342] id 342 equal (bsr.r32.r/m32) proved
@@ -134,14 +134,14 @@ not.r/m32 [252] id 252 equal (not.r/m32) proved
 not.r/m64 [252] id 252 equal (not.r/m64) proved
 or.eax.imm32 [252] id 252 equal (or.r/m32.imm32) proved
 or.r/m32.imm32 [252] id 252 equal (or.r/m32.imm32) proved
-or.r/m32.imm8 [504] id 252 dearer (+252) (or.r/m32.imm32 mov.r/m32.r32) proved
+or.r/m32.imm8 [252] id 252 equal (or.r/m32.imm8) proved
 or.r/m32.r32 [252] id 252 equal (or.r/m32.r32) proved
-or.r/m64.imm32 [504] id 252 dearer (+252) (or.r/m64.r64) proved
-or.r/m64.imm8 [504] id 252 dearer (+252) (or.r/m64.r64) proved
+or.r/m64.imm32 [252] id 252 equal (or.r/m64.imm32) proved
+or.r/m64.imm8 [252] id 252 equal (or.r/m64.imm8) proved
 or.r/m64.r64 [252] id 252 equal (or.r/m64.r64) proved
 or.r32.r/m32 [252] id 252 equal (or.r/m32.r32) proved
 or.r64.r/m64 [252] id 252 equal (or.r/m64.r64) proved
-or.rax.imm32 [504] id 252 dearer (+252) (or.r/m64.r64) proved
+or.rax.imm32 [252] id 252 equal (or.r/m64.imm32) proved
 pop.r/m64 [338] id 338 equal (pop.r64) unsupported
 pop.r64 [338] id 338 equal (pop.r64) unsupported
 rol.r/m32.1 [502] id 502 equal (rol.r/m32.imm8) proved
@@ -157,16 +157,16 @@ ror.r/m64.1 [502] id 502 equal (ror.r/m64.imm8) proved
 ror.r/m64.cl [1007] id 502 dearer (+505) (or.r/m64.r64 shrx.r64a.r/m64.r64b shlx.r64a.r/m64.r64b neg.r/m64) proved
 ror.r/m64.imm8 [502] id 502 equal (ror.r/m64.imm8) proved
 sal.r/m32.1 [502] id 502 equal (sal.r/m32.imm8) proved
-sal.r/m32.cl [504] id 502 dearer (+2) (shlx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+sal.r/m32.cl [502] id 502 equal (shlx.r32a.r/m32.r32b) proved
 sal.r/m32.imm8 [502] id 502 equal (sal.r/m32.imm8) proved
 sal.r/m64.1 [502] id 502 equal (sal.r/m64.imm8) proved
-sal.r/m64.cl [504] id 502 dearer (+2) (shlx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+sal.r/m64.cl [502] id 502 equal (shlx.r64a.r/m64.r64b) proved
 sal.r/m64.imm8 [502] id 502 equal (sal.r/m64.imm8) proved
 sar.r/m32.1 [502] id 502 equal (sar.r/m32.imm8) proved
-sar.r/m32.cl [504] id 502 dearer (+2) (sarx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+sar.r/m32.cl [502] id 502 equal (sarx.r32a.r/m32.r32b) proved
 sar.r/m32.imm8 [502] id 502 equal (sar.r/m32.imm8) proved
 sar.r/m64.1 [502] id 502 equal (sar.r/m64.imm8) proved
-sar.r/m64.cl [504] id 502 dearer (+2) (sarx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+sar.r/m64.cl [502] id 502 equal (sarx.r64a.r/m64.r64b) proved
 sar.r/m64.imm8 [502] id 502 equal (sar.r/m64.imm8) proved
 sbb.eax.imm32 [756] id 502 dearer (+254) (sub.r/m32.r32 add.r/m64.r64) proved
 sbb.r/m32.imm32 [756] id 502 dearer (+254) (sub.r/m32.r32 add.r/m64.r64) proved
@@ -179,16 +179,16 @@ sbb.r32.r/m32 [504] id 502 dearer (+2) (sub.r/m32.r32 add.r/m64.r64) proved
 sbb.r64.r/m64 [504] id 502 dearer (+2) (sub.r/m64.r64 add.r/m64.r64) proved
 sbb.rax.imm32 [756] id 502 dearer (+254) (sub.r/m64.r64 add.r/m64.r64) proved
 shl.r/m32.1 [502] id 502 equal (sal.r/m32.imm8) proved
-shl.r/m32.cl [504] id 502 dearer (+2) (shlx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+shl.r/m32.cl [502] id 502 equal (shlx.r32a.r/m32.r32b) proved
 shl.r/m32.imm8 [502] id 502 equal (sal.r/m32.imm8) proved
 shl.r/m64.1 [502] id 502 equal (sal.r/m64.imm8) proved
-shl.r/m64.cl [504] id 502 dearer (+2) (shlx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+shl.r/m64.cl [502] id 502 equal (shlx.r64a.r/m64.r64b) proved
 shl.r/m64.imm8 [502] id 502 equal (sal.r/m64.imm8) proved
 shr.r/m32.1 [502] id 502 equal (shr.r/m32.imm8) proved
-shr.r/m32.cl [504] id 502 dearer (+2) (shrx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+shr.r/m32.cl [502] id 502 equal (shrx.r32a.r/m32.r32b) proved
 shr.r/m32.imm8 [502] id 502 equal (shr.r/m32.imm8) proved
 shr.r/m64.1 [502] id 502 equal (shr.r/m64.imm8) proved
-shr.r/m64.cl [504] id 502 dearer (+2) (shrx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+shr.r/m64.cl [502] id 502 equal (shrx.r64a.r/m64.r64b) proved
 shr.r/m64.imm8 [502] id 502 equal (shr.r/m64.imm8) proved
 sub.eax.imm32 [252] id 252 equal (sub.r/m32.imm32) proved
 sub.r/m32.imm32 [252] id 252 equal (sub.r/m32.imm32) proved
@@ -210,21 +210,21 @@ xchg.r64.rax [0] id 252 cheaper (-252) (leaf) proved
 xchg.rax.r64 [0] id 252 cheaper (-252) (leaf) proved
 xor.eax.imm32 [252] id 252 equal (xor.r/m32.imm32) proved
 xor.r/m32.imm32 [252] id 252 equal (xor.r/m32.imm32) proved
-xor.r/m32.imm8 [504] id 252 dearer (+252) (xor.r/m32.imm32 mov.r/m32.r32) proved
+xor.r/m32.imm8 [252] id 252 equal (xor.r/m32.imm8) proved
 xor.r/m32.r32 [252] id 252 equal (xor.r/m32.r32) proved
-xor.r/m64.imm32 [504] id 252 dearer (+252) (xor.r/m64.r64) proved
-xor.r/m64.imm8 [504] id 252 dearer (+252) (xor.r/m64.r64) proved
+xor.r/m64.imm32 [252] id 252 equal (xor.r/m64.imm32) proved
+xor.r/m64.imm8 [252] id 252 equal (xor.r/m64.imm8) proved
 xor.r/m64.r64 [252] id 252 equal (xor.r/m64.r64) proved
 xor.r32.r/m32 [252] id 252 equal (xor.r/m32.r32) proved
 xor.r64.r/m64 [252] id 252 equal (xor.r/m64.r64) proved
-xor.rax.imm32 [504] id 252 dearer (+252) (xor.r/m64.r64) proved
+xor.rax.imm32 [252] id 252 equal (xor.r/m64.imm32) proved
 core2 -> znver5 scalar: 218 of 218 instructions covered
 core2 -> znver5 scalar: 218 coverings, 216 proved, 0 refuted, 0 unknown, 2 unsupported
-scalar-dearer=103
+scalar-dearer=84
 scalar-uncovered=0
 scalar-not-cheaper=212
-scalar-total-cost=118062
-scalar-excess-cost=30594
+scalar-total-cost=115274
+scalar-excess-cost=27806
 core2 -> znver5 vector
 andnpd.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpandnq.xmm.xmm.xmm/m128) proved
 andnps.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpandnd.xmm.xmm.xmm/m128) proved

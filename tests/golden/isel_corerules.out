@@ -17,6 +17,13 @@ not-unequal: :proved
 range-as-unsigned-below: :proved
 range-as-unsigned-below-and: :proved
 outside-range-as-unsigned-at-least: :proved
+ash-logand-wrap-mask: :proved
+ash-neg-logand-wrap-mask: :proved
+logand-wrap-sext-r: :proved
+logior-wrap-sext-r: :proved
+logxor-wrap-sext-r: :proved
+logior-wrap-sext-both: :proved
+logxor-wrap-sext-both: :proved
 simp of the guard: (B2I (OR (AND (= (LOGAND (:REG ST) 6) 0) (/= (LOGAND (:REG ST) 24) 0)) (OR (>= (WRAP 64 (- (WRAP 64 (+ (:REG RS) (SEXT 16 IMM))) 18446744071562067968)) 1073741824) (/= (LOGAND (WRAP 64 (+ (:REG RS) (SEXT 16 IMM))) 3) 0))))
 the guard and its normal form: :proved
 [exit 0]

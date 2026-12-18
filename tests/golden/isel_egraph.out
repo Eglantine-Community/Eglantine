@@ -64,6 +64,11 @@ b2i-is-one: proved, 1 instances
 one-minus-is-one: proved, 1 instances
 b2i-is-zero: proved, 1 instances
 not-equal: proved, 1 instances
+logand-wrap-sext-r: proved for operands of its :widths ((core::a core::w)), 16 instances (wider operands: refuted)
+logior-wrap-sext-r: proved for operands of its :widths ((core::a core::w)), 16 instances (wider operands: refuted)
+logxor-wrap-sext-r: proved for operands of its :widths ((core::a core::w)), 16 instances (wider operands: refuted)
+logior-wrap-sext-both: proved, 16 instances
+logxor-wrap-sext-both: proved, 16 instances
 carry-out-compare: proved for operands of its :widths ((a w)), 4 instances (wider operands: refuted)
 carry-out-compare-wide: proved, 4 instances
 carry-out-zero-cin: proved, 4 instances
@@ -117,7 +122,7 @@ add-lt-is-borrow: proved for operands of its :widths ((c w) (d w)), 4 instances 
 add-carry-lt-is-carry-out: proved for operands of its :widths ((c w)), 4 instances (wider operands: refuted)
 sub-lt-is-borrow-flat: proved for operands of its :widths ((c w) (d w)), 4 instances (wider operands: refuted)
 sub-lt-is-borrow-group: proved for operands of its :widths ((c w) (d w)), 4 instances (wider operands: refuted)
-axioms: 119, 0 not proved
+axioms: 124, 0 not proved
 a false axiom, (a | b) & m = a | (b & m): refuted
 a false axiom on a test, b2i (b2i t = 1) = b2i (not t): refuted
 a false axiom, sext n (x >> k) = sext (n + k - 1) x >> k: refuted
