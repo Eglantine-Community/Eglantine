@@ -462,6 +462,46 @@ TEST_CASE("nvn hle texture: builder storage size and alignment are the SDK's", "
     }
 }
 
+TEST_CASE("nvn hle texture: the replay lays textures out in the size the SDK reports", "[nvn]") {
+    Rig rig;
+    constexpr s32 NVN_TARGET_CUBEMAP = 8;
+    const std::array<s32, 6> formats{0x01, 0x25, 0x29, 0x2E, 0x45, NVN_FORMAT_BPTC_UNORM};
+    const std::array<std::array<s32, 3>, 13> sizes{{{4, 4, 4},
+                                                    {32, 32, 6},
+                                                    {32, 48, 16},
+                                                    {64, 64, 64},
+                                                    {100, 60, 5},
+                                                    {128, 128, 6},
+                                                    {256, 256, 12},
+                                                    {256, 64, 32},
+                                                    {510, 510, 18},
+                                                    {512, 512, 2},
+                                                    {1024, 1024, 1},
+                                                    {1280, 25, 5},
+                                                    {1920, 1080, 3}}};
+    for (const s32 flags : {0, FLAG_SPARSE}) {
+        for (const s32 target : {NVN_TARGET_2D, NVN_TARGET_2D_ARRAY, NVN_TARGET_CUBEMAP, NVN_TARGET_3D}) {
+            for (const s32 format : formats) {
+                for (const auto& [width, height, depth] : sizes) {
+                    for (const s32 levels : {1, 3}) {
+                        const s32 rows = target == NVN_TARGET_CUBEMAP ? width : height;
+                        const s32 slices = target == NVN_TARGET_2D ? 1 : depth;
+                        const TexSpec spec{.target = target, .format = format, .flags = flags,
+                                           .width = width, .height = rows, .depth = slices,
+                                           .levels = levels};
+                        Build(rig, BUILDER, spec);
+                        const u64 reported =
+                            rig.Call("nvnTextureBuilderGetStorageSize", {I(BUILDER)});
+                        const auto layout = Vulkan::Nvn::ComputeTextureLayout(LayoutOf(spec));
+                        CAPTURE(flags, target, format, width, rows, slices, levels);
+                        CHECK(layout.size == reported);
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("nvn hle texture: builder storage class is the SDK kind's", "[nvn]") {
     Rig rig;
     const auto class_of = [&](const TexSpec& spec) {

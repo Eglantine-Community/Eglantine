@@ -581,6 +581,11 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   (a flush of a nearby range must not undo GPU contents).
 - **Overlapping textures.** Storages over overlapping bytes keep their own images. Every GPU write
   stamps the storage and its pool (`write_clock`); when a storage is read and an overlapping one was
+  Its size has to equal what `nvnTextureBuilderGetStorageSize` told the game, because the game packs
+  its textures by that answer and `ResolveOverlaps` copies between storages whose ranges meet. The
+  sparse flag alone changes nothing: the sparse tile shape, and the rounding of each array layer to
+  64 KiB, apply only to a texture whose first level holds a whole tile. Rounding every sparse texture
+  up to 64 KiB made small ones overlap their neighbours and take over their texels (Lies of P).
   written more recently, `ResolveOverlaps` brings the overlapping bytes over. When both lay the
   bytes out alike (same start, tile height and depth, GOB columns, level offsets, texel size:
   same texels, other sizes or formats of the same texel size) it is a `vkCmdCopyImage`. Anything
