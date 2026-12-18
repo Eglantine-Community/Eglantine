@@ -14,6 +14,16 @@ if(XSPE_MACHINE STREQUAL "ps1")
     xspe_eval_test(ps1_dev ${ps1_lisp} ${ps1_t}/dev.lisp)
     # the pad's solve onto the abstract HID state, its transform proved (hidpad.lisp)
     xspe_eval_test(ps1_hidpad ${ps1_lisp} ${XSPE_HID_PROVE} ${ps1_t}/hidpad.lisp)
+    # A PS-X EXE assembled from the CPU and GPU descriptions, compared at two VBlanks.
+    if(TARGET ${XSPE_PREFIX} AND (XSPE_GPU_HAS_VK OR "mtl" IN_LIST XSPE_GPU_ISAS))
+        add_test(NAME ps1_raster
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/ps1_raster.rsp
+                "-DINPUT=${XSPE_CORE};${XSPE_LIB};${XSPE_MIPS};${XSPE_PSXGPU}" -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+                -DEXPECTED=${XSPE_GOLDEN_DIR}/ps1_raster.out -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ps1_raster
+                -DVALIDATE=${XSPE_GPU_HAS_VK} ${xspe_golden_args} -P ${ps1_t}/raster.cmake)
+        set_tests_properties(ps1_raster PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+    endif()
+
     # the SPU's voices through its ports: every sample of the two captured voices, hashed
     xspe_eval_test(ps1_spuvoice ${ps1_lisp} ${ps1_t}/spuvoice.lisp)
     # the reverb as dev/audio/spu's network on the audio state's stages, against the formula as spu.lisp spelled it before

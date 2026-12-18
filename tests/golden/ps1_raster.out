@@ -1,0 +1,5 @@
+raster check frame 1: VRAM equal
+raster check frame 2: VRAM equal
+frame 1 draws 3
+frame 2 draws 5
+frames 2, draws 5, pixels 95403, flips 0
