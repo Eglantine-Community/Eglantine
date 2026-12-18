@@ -11,7 +11,7 @@ src=$(cd "$(dirname "$0")/../.." && pwd)
 out=$HOME/.cache/cmdisa/run
 mkdir -p "$out"
 core=$(sed -n '/^set(XSPE_LISP/,/kmd.lisp)/p' "$src/src/files.cmake" | grep -o 'core/[a-z/]*\.lisp' | sed "s|^|$src/src/|")
-"$build/tools/ctil/ctil" --eval $core "$src/src/isel/package.lisp" "$src/src/isel/grv.lisp" "$src/src/isel/hostisa.lisp" \
+"$build/tools/ctil/ctil" --eval $core "$src/src/isel/package.lisp" "$src/src/core/grv.lisp" "$src/src/isel/hostisa.lisp" \
 	"$src/src/hostisa/platform/unix.lisp" "$src/src/hostisa/gpu/sw.lisp" "$src/src/hostisa/window/x11_xcb.lisp" \
 	"$src/tests/hostisa/x11.lisp" > "$out/solver.out"
 # the C tables: the Nth block between "--- C" lines

@@ -104,7 +104,7 @@
                     (every (lambda (f) (or (not (member f *a64-reg-fields*))
                                            (= 5 (third (find f (insn-fields insn) :key #'first)))))
                            fields)
-                    (nth-value 1 (cost-sem-entry (insn-body insn) base 'a64)))))
+                    (nth-value 1 (cost-sem-entry (insn-body insn) base 'a64 insn)))))
     (when (and kind (not (member kind *a64-unmeasured*)))
       (let* ((acc (a64-meas-accesses insn))
              (regs (remove-if-not #'second acc))

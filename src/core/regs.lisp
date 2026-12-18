@@ -113,14 +113,15 @@
     (mapcar #'rf-name (find-regs key)))
 
   (defun regs-names (key)
-    "every register symbol declared for KEY (DEFREGS): the files' and views' own names and any :names of
-     individual registers; nil when KEY declares none"
+    "every register symbol declared for KEY (DEFREGS): the files' and views' own names, any :names of
+     individual registers, and any declared :fields names; nil when KEY declares none"
     (when key
       (let ((files (find-regs key nil))
             (views (regs-views key)))
         (append (mapcar #'rf-name files)
                 (mapcar #'rf-name views)
-                (loop for f in files append (rf-names f))))))
+                (loop for f in files append (rf-names f))
+                (loop for f in files append (mapcar #'first (rf-fields f)))))))
 
   ;; ---- units and slots -------------------------------------------------------------------------
   ;;

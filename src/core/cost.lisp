@@ -213,7 +213,7 @@
      its remainder a mask (a 680x0 rotate's (mod n 32)), not a divide"
     (and (integerp d) (> d 0) (zerop (logand d (1- d)))))
 
-  (defparameter *cost-sem-pure* '(wrap sext zext bit-at bit-field ones if when unless cond progn and or not)
+  (defparameter *cost-sem-pure* '(wrap sext zext bit-at bit-field ones if when unless progn and or not)
     "operators of core's vocabulary that compute a value from their operands alone, reading no state: an
      operation on constants and encoding fields through them is the encoding's, not the core's work")
 
@@ -310,6 +310,13 @@
           ((member (car x) '(let let*))
            (let ((d (cost-sem-let-env x env values)))
              (every (lambda (f) (cost-sem-static-p f d values)) (cddr x))))
+          ((eq (car x) 'cond)
+           (every (lambda (c) (and (consp c) (every (lambda (f) (cost-sem-static-p f env values)) c)))
+                  (cdr x)))
+          ((member (car x) '(case ecase))
+           (and (cost-sem-static-p (second x) env values)
+                (every (lambda (c) (and (consp c) (every (lambda (f) (cost-sem-static-p f env values)) (cdr c))))
+                       (cddr x))))
           ;; a memory read or write, a branch: an effect, never the encoding's
           ((member (cost-sem-op-kind (car x)) *cost-sem-effect-kinds*) nil)
           ((or (cost-sem-op-kind (car x))

@@ -82,11 +82,20 @@
 (defregs costt-cpu
   (r :count 4 :width 64 :role :gpr :names (ax))
   (q :count 4 :width 64)
-  (flags :width 64 :role :flags :names (cf) :fields ((cf 0))))
+  (flags :width 64 :role :flags :names (cf) :fields ((cf 0) (zf 6)))
+  (r32 :count 4 :width 32 :alias (r 0)))
 (dolist (spec
          '((col-field "00000000000000000000000000 q:1 rd:5" nil ((set-reg r rd (* q 2))))
            (reg-name  "000000000000000000000000000 rd:5" nil ((set-reg r rd (* ax 3))))
            (reg-cf    "000000000000000000000000000 rd:5" nil ((set-reg r rd (+ cf 1))))
+           (reg-field "000000000000000000000000000 rd:5" nil ((set-reg r rd (* zf 3))))
+           (reg-view  "000000000000000000000000000 rd:5" nil ((set-reg r rd (* r32 3))))
+           (cond-enc  "0000000000000000000000000 sz:2 rd:5" nil
+                      ((set-reg r rd (* 8 (cond ((= sz 0) 1) ((= sz 1) 2) (t 4))))))
+           (case-enc  "0000000000000000000000000 sz:2 rd:5" nil
+                      ((set-reg r rd (* 8 (case sz (0 1) (1 2) (t 4))))))
+           (case-dyn  "000000000000000000000000000 rd:5" nil
+                      ((set-reg r rd (* 8 (case ax (0 1) (t 4))))))
            (imul-op   "000000000000000000000000000 rd:5"
                       ((dest :rm gpr 16 :rw))
                       ((set-reg r rd (* (sext 16 ax) (sext 16 dest)))))

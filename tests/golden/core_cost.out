@@ -102,6 +102,11 @@ generic-cpu: generic cpu, median of skl skx glc rpl znver1 znver2 znver3 znver4
 col-field: nil -> alu units 377
 reg-name: (mul) -> mul units 1003
 reg-cf: (alu) -> alu units 377
+reg-field: (mul) -> mul units 1003
+reg-view: (mul) -> mul units 1003
+cond-enc: nil -> alu units 377
+case-enc: nil -> alu units 377
+case-dyn: (mul) -> mul units 1003
 imul-op: (mul) -> mul units 1003
 rot-cl: (div64 alu) -> div64 units 9515
 rot-imm: nil -> alu units 377

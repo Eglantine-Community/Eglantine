@@ -608,7 +608,7 @@ set(xspe_cost_manifest_in ${XSPE_CORE}
     ${PROJECT_SOURCE_DIR}/src/isa/adreno/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/adreno/cost.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/hexagon/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/hexagon/cost.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/hostisa.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/src/core/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/hostisa.lisp
     ${PROJECT_SOURCE_DIR}/src/hostisa/media/ffmpeg.lisp
     ${PROJECT_SOURCE_DIR}/src/hostisa/wait/io_uring.lisp
     ${PROJECT_SOURCE_DIR}/src/hostisa/input/evdev.lisp
