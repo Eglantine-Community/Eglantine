@@ -151,20 +151,18 @@ in its format (a D24S8 pixel's stencil byte stays). A texture's levels
 (down to 8 x 8) are decoded one after another from its address, with
 the LOD register's levels and bias. The file's header has the full contract.
 
-The shader programs have a SPIR-V translator, not yet used by the draw
-(the vertex shader runs on the CPU, question D). `src/isel/picaspv.lisp`
-covers 16 of the 39 operations with SPIR-V operations at build time:
-MUL, MAD and MADI with the PICA's multiply (0 * inf = +0) through two
-declared rewrites of FUNORD (`src/isel/tile.lisp`). The run-time
-translator `src/isel/picaspvt.lisp` (`picaspvt-translate`) writes a
-module from a shader unit's program and descriptors: the plans, the dot
-products from MUL's plan, MOVA, CMP, and the flow control as structured
-SPIR-V (IF a selection, CALL inlined, LOOP a loop), as Azahar's GLSL
-decompiler does [AZAHAR]. Its header has the interface. Tests:
-`isel_picaspv`, `lower_picaspvt`, `isel_picaspvt_val`,
-`isel_picaspvt_gpu` (against the interpreter on the device; with
-SignedZeroInfNanPreserve, which the pinned limits do not declare, the
-0 * inf lanes agree too).
+The shader programs have a host-neutral `core:grv` front end lowered to SPIR-V
+via `grvspv`, not yet used by the draw (the vertex shader runs on the CPU,
+question D). `src/isel/picagrv.lisp` covers 16 of the 39 operations with
+`core:grv` node kinds at build time (including MUL, MAD and MADI with the
+PICA's multiply 0 * inf = +0 via `*grv-op-rewrites*`), and `picagrv-vs-graph`
+lifts a shader unit's program and descriptors into a structured RVSDG graph
+(IF/JMP as γ, CALL inlined, LOOP as θ, plus dot products from MUL's plan,
+MOVA and CMP), as Azahar's GLSL decompiler does [AZAHAR]. `src/isel/grvspv.lisp`
+(`grvspv-compile-vs`) lowers that graph to SPIR-V. Tests: `isel_picaspv`,
+`lower_picaspvt`, `isel_picaspvt_val`, `isel_picaspvt_gpu` (against the
+interpreter on the device; with SignedZeroInfNanPreserve, which the pinned
+limits do not declare, the 0 * inf lanes agree too).
 
 ## As a GPU host (`-DXSPE_GPU=pica`)
 

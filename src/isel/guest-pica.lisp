@@ -7,7 +7,7 @@
 ;;;; PICA-LANE-MAP gives its lane variables, its lane body (the lane
 ;;;; functions it calls, the PICA's multiply PICA-MUL-LANE, inlined) and its
 ;;;; sources. The same lane bodies are what a guest's pair covers with a
-;;;; host's tiles (picaspv.lisp: PICA -> SPIR-V) and the tiles the PICA is
+;;;; host's tiles (picagrv.lisp: PICA -> core:grv) and the tiles the PICA is
 ;;;; covered with as a host (pica.lisp). src/isel/files.cmake loads this
 ;;;; file before either.
 

@@ -1,9 +1,9 @@
 ;;;; pvtgpu.lisp - differential GPU tests: PICA programs through the interpreter and through SPIR-V (isel_picaspvt_gpu).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Programs of our own, each translated by src/isel/picaspvt.lisp in the
-;;;; harness mode (a compute shader on a storage buffer) and run on the
-;;;; interpreter (src/isa/pica, PICA-RUN) for 64 invocations: v0-v15 in
+;;;; Programs of our own, each lifted by src/isel/picagrv.lisp and lowered by
+;;;; src/isel/grvspv.lisp in harness mode (a compute shader on a storage buffer)
+;;;; and run on the interpreter (src/isa/pica, PICA-RUN) for 64 invocations: v0-v15 in
 ;;;; slots 0-15, what the interpreter leaves in o0-o15 and r0-r15 in slots
 ;;;; 32-63. tests/isel/gpurun.c (rsxgpu.cmake's runner) runs the modules on
 ;;;; the device and compares. The same file writes the modules for
@@ -17,8 +17,9 @@
 (defun rfloat (lo hi) (+ lo (/ (float (mod (rnd 16) (round (* 64 (- hi lo))))) 64.0)))
 
 (defconstant +n+ 64)
-(defvar *x* (make-pica-xl))
-(when (boundp '*pvt-nan-preserve*) (setf (px-nan-preserve *x*) (symbol-value '*pvt-nan-preserve*)))
+(defmacro pvt-default-nan-preserve ()
+  (if (isa.vk:vk-limit isa.vk::shader-signed-zero-inf-nan-preserve-float32) 1 0))
+(defvar *pvt-np* (if (boundp '*pvt-nan-preserve*) (symbol-value '*pvt-nan-preserve*) (pvt-default-nan-preserve)))
 (defvar *cpu* (isa.pica:make-pica))
 (defvar *cases* nil)
 (defconstant +inf+ #x7F800000)
@@ -51,9 +52,13 @@
   "translate WORDS from word 0 in the harness, run them on the interpreter for each of INPUTS (64 lists of
    64 words: v0-v15), write the case"
   (load-unit words bools ints)
-  (let ((n (picaspvt-translate *x* *cpu* 0 1 255)))
-    (when (= n 0) (error "~A: not translated: why ~D at ~D (op ~D)" name (px-why *x*) (px-fail-pc *x*) (px-fail-op *x*)))
-    (write-words name "spv" (loop for i below n collect (aref (px-words *x*) i))))
+  (when (= (picagrv-vs-graph *cpu* 0 1 255) 0)
+    (error "~A: not lifted: why ~D at ~D (op ~D)" name *pg-why* *pg-fail-pc* *pg-fail-op*))
+  (picagrv-setup-iface *gs-iface* 255)
+  (setq *gs-use-iface* 1 *gs-harness* 1 *gs-nan-preserve* *pvt-np* *gs-denorm-preserve* 0)
+  (let ((n (grvspv-compile-vs)))
+    (when (= n 0) (error "~A: not lowered: grvspv why ~D kind ~D" name *grvspv-why* *grvspv-why-kind*))
+    (write-words name "spv" (loop for i below n collect (aref *gs-words* i))))
   (write-words name "u0" (coerce (isa.pica:pica-unif *cpu*) 'list))
   (write-words name "u1" (append (coerce (isa.pica:pica-ints *cpu*) 'list) (list (isa.pica:pica-bools *cpu*) 0 0 0)))
   (let ((in nil) (want nil))
@@ -74,7 +79,7 @@
     ;; the first invocations' specials: a module without SignedZeroInfNanPreserve promises nothing there
     (write-words name "skip" (loop for g below +n+
                                    append (loop for w below 64
-                                                collect (if (and (< g 8) (>= w 32) (= (px-nan-preserve *x*) 0)) 15 0))))
+                                                collect (if (and (< g 8) (>= w 32) (= *pvt-np* 0)) 15 0))))
     (push (format nil "~A ~D ~8,'0X 1e-4 2e-3" name +n+ #xFFFFFFFF) *cases*)))
 
 (defun float-inputs ()

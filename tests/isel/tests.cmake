@@ -949,16 +949,18 @@ endif()
 # found by the ISA's decode inverted (src/isa/usse/enc.lisp), run on the USSE's interpreter against the bodies
 xspe_eval_test(isel_usse ${XSPE_CORE} ${XSPE_USSE} ${XSPE_USSE_COST} ${XSPE_ISEL_CORE} ${XSPE_ISEL_USSE}
     ${CMAKE_CURRENT_LIST_DIR}/usse.lisp)
-# PICA200 programs (the 3DS's shaders) -> SPIR-V (src/isel/picaspv.lisp): the plans, each covering against the
-# PICA semantics on samples
-set(picaspv_lisp ${XSPE_CORE} ${XSPE_PICA} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_PICASPV})
+# PICA200 programs (the 3DS's shaders) -> core:grv -> SPIR-V (src/isel/picagrv.lisp + src/isel/grvspv.lisp):
+# the plans, each covering against the PICA semantics on samples
+set(picaspv_lisp ${XSPE_CORE} ${XSPE_PICA} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
+    ${grvspv_grv_unsafe} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
+    ${grvspv_plans_unsafe} ${XSPE_ISEL_PICAGRV})
 xspe_eval_test(isel_picaspv ${picaspv_lisp} ${CMAKE_CURRENT_LIST_DIR}/picaspv.lisp)
-# the run-time translator (src/isel/picaspvt.lisp): lowered to C, its modules' hashes (pvtlow.lisp); its
-# modules valid (spirv-val); and on the device against the interpreter (pvtgpu.lisp, the RSX's runner)
+# the run-time translator (src/isel/picagrv.lisp + grvspv.lisp): lowered to C, its modules' hashes (pvtlow.lisp);
+# its modules valid (spirv-val); and on the device against the interpreter (pvtgpu.lisp, the RSX's runner)
 xspe_lower_test(picaspvt ${picaspv_lisp} ${CMAKE_CURRENT_LIST_DIR}/pvtlow.lisp)
 add_test(NAME isel_picaspvt_val
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} ${XSPE_CC_ARG} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_picaspvt_val.rsp -DVAL=${XSPE_SPIRV_VAL}
-        "-DINPUT=${picaspv_lisp};${CMAKE_CURRENT_LIST_DIR}/pvtgpu.lisp"
+        -DSPV_ENV=vulkan1.2 "-DINPUT=${picaspv_lisp};${CMAKE_CURRENT_LIST_DIR}/pvtgpu.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/pvtval -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME isel_picaspvt_gpu
