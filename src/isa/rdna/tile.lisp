@@ -58,66 +58,17 @@
 
 ;;; The standard swizzles: SW_256B_S (1), SW_4KB_S (5) and SW_64KB_S (9), the
 ;;; modes of Mesa's addrlib ([MESAADDR] gfx10SwizzlePattern.h; KytyPS5's
-;;; kStandard256B, kStandard4KB, kStandard64KB [KYTYPS5]). An element's byte
-;;; offset in a block has bit i from the coordinate bit named at place i of
-;;; its bytes' pattern: GFX10_SW_64K_S_PATINFO's nibbles for one pipe (the
-;;; standard modes take no pipe XOR), NIBBLE01 then NIBBLE2 then NIBBLE3.
-;;; A block of 2^8 bytes takes places 0..7, one of 2^12 0..11, one of 2^16
-;;; all 16; the block's width and height are the coordinate bits its places
-;;; name. Blocks lie in rows, the surface's width rounded up to the block's
-;;; (Gfx10Lib::ComputeSurfaceInfoMicroTiled and MacroTiled, PowTwoAlign). One
-;;; level alone: a mip chain and its tail are not described.
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defparameter *std-tile-bits*
-    ;; bytes an element -> the source of byte-offset bits 0..15 (0: none)
-    '((1 (x0 x1 x2 x3 y0 y1 y2 y3  y4 x4 y5 x5  y6 x6 y7 x7))
-      (2 (0 x0 x1 x2 y0 y1 y2 x3   y3 x4 y4 x5  y5 x6 y6 x7))
-      (4 (0 0 x0 x1 y0 y1 y2 x2    y3 x3 y4 x4  y5 x5 y6 x6))
-      (8 (0 0 0 x0 y0 y1 x1 x2     y2 x3 y3 x4  y4 x5 y5 x6))
-      (16 (0 0 0 0 y0 y1 x0 x1     y2 x2 y3 x3  y4 x4 y5 x5))))
-
-  (defun std-tile-source (s)
-    "(axis . bit) of a pattern entry, nil for 0"
-    (unless (eql s 0)
-      (let ((n (symbol-name s)))
-        (cons (if (char-equal (char n 0) #\x) 'x 'y) (parse-integer n :start 1)))))
-
-  (defun std-tile-side (bits places axis)
-    "log2 of the block's side along AXIS: the highest bit of AXIS its first PLACES name, plus 1"
-    (1+ (loop for s in (subseq bits 0 places)
-              for src = (std-tile-source s)
-              when (and src (eq (car src) axis)) maximize (cdr src)))))
+;;; kStandard256B, kStandard4KB, kStandard64KB [KYTYPS5]). The offset rule is one
+;;; copy, in src/lib/surface.lisp (LIB.SURFACE:STD-TILE-OFFSET), with its bit
+;;; tables and its block; this file keeps the mode numbers and the name that its
+;;; callers use. One level alone: a mip chain and its tail are not described.
 
 (defconstant +tile-mode-std-256b+ 1)
 (defconstant +tile-mode-std-4kb+ 5)
 (defconstant +tile-mode-std-64kb+ 9)
 
-(defmacro define-std-tile-offset ()
-  `(defun std-tile-offset (mode bytes x y width)
-     "the byte offset of element (X, Y) of a surface of standard tile MODE (1, 5 or 9), WIDTH elements wide,
-      of BYTES (1, 2, 4, 8 or 16) an element, from its first byte; 0 for another mode or size"
-     (declare (type u32 mode bytes x y width))
-     (case mode
-       ,@(loop for (mode places) in '((1 8) (5 12) (9 16))
-               collect
-               `(,mode
-                 (case bytes
-                   ,@(loop for (b bits) in *std-tile-bits*
-                           collect
-                           (let ((lw (std-tile-side bits places 'x)) (lh (std-tile-side bits places 'y)))
-                             `(,b (let ((bx (ash x ,(- lw))) (by (ash y ,(- lh))))
-                                    (declare (type u32 bx by))
-                                    (wrap 32 (+ (* ,(ash 1 places)
-                                                   (+ bx (* by (ash (+ width ,(1- (ash 1 lw))) ,(- lw)))))
-                                                (logior
-                                                 ,@(loop for s in (subseq bits 0 places) for i from 0
-                                                         for src = (std-tile-source s)
-                                                         when src
-                                                           collect `(ash (ldb (byte 1 ,(cdr src))
-                                                                              ,(if (eq (car src) 'x) 'x 'y))
-                                                                         ,i)))))))))
-                   (otherwise 0))))
-       (otherwise 0))))
-
-(define-std-tile-offset)
+(defun std-tile-offset (mode bytes x y width)
+  "the byte offset of element (X, Y) of a surface of standard tile MODE (1, 5 or 9), WIDTH elements wide,
+   of BYTES (1, 2, 4, 8 or 16) an element, from its first byte; 0 for another mode or size (lib.surface)"
+  (declare (type u32 mode bytes x y width))
+  (lib.surface:std-tile-offset mode bytes x y width))

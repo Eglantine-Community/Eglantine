@@ -36,7 +36,7 @@ set(XSPE_RDNA_GFX1201_COMPUTE ${XSPE_RDNA_GFX1201}
     ${rdna_src}/sem.lisp ${rdna_src}/gen/sem-rdna2.lisp ${rdna_src}/gen/unread-rdna2.lisp
     ${rdna_src}/rdnaexec.lisp ${rdna_src}/kmd.lisp ${rdna_src}/sgpu.lisp ${rdna_src}/pm4.lisp)
 set(XSPE_RDNA_GFX1013 ${rdna_src}/package.lisp ${rdna_src}/model/gfx1013.lisp ${rdna_src}/state.lisp
-    ${rdna_src}/defrdna.lisp ${rdna_src}/tile.lisp ${rdna_src}/desc.lisp ${rdna_src}/gen/fmt-rdna1.lisp ${rdna_src}/formats.lisp ${rdna_src}/gen/rdna1.lisp
+    ${rdna_src}/defrdna.lisp ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${rdna_src}/tile.lisp ${rdna_src}/desc.lisp ${rdna_src}/gen/fmt-rdna1.lisp ${rdna_src}/formats.lisp ${rdna_src}/gen/rdna1.lisp
     ${rdna_src}/add/bvh.lisp
     ${rdna_src}/decode.lisp ${rdna_src}/encode.lisp ${rdna_src}/sem.lisp ${rdna_src}/gen/sem-rdna1.lisp
     ${rdna_src}/gen/unread-rdna1.lisp)
