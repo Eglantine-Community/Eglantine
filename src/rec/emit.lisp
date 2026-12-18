@@ -277,6 +277,12 @@
 (defparameter *rec-call-result* +no-reg+ "scratch register holding the latest native defcall result")
 (defparameter *rec-insn-bytes* 4 "the guest instruction's byte size, for pre-call npc")
 
+(declaim (notinline rec-emit-entry-facts))
+(defun rec-emit-entry-facts ()
+  "a guest's own code at a block's entry, after its aliases are loaded (its glue redefines it): what the block's
+   facts start from (mips.lisp: the guest stack pointer's host address); none by default"
+  nil)
+
 (defun rec-begin-insn ()
   (setq *rec-ntemp* 0 *rec-nvtemp* 0 *rec-tfree* (logand (- (ash 1 +rec-nscratch+) 1) (lognot *rec-reserved*)
                                           (lognot *rec-alias-scratch*))

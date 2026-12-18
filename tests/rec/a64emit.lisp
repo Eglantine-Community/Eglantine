@@ -61,6 +61,20 @@
   (a64emit-check p '(#xd2800031 #x39000e71 #xb9400671 #x34000091 #xb9400671 #x350000d1
                      #x14000005 #xf94033ef #xb94011f1 #x11000e31 #xb90011f1)))
 
+;; A direct branch, masked PC step and indirect jump. Use X21 as the optional stack host.
+(let ((p *rec-pos*))
+  (rec-emit-branch-select 9 4 20 12 0)
+  (rec-emit-end-pc-step 9 4 255)
+  (rec-emit-branch-select 10 8 0 0 1)
+  (rec-emit-stack-init 21 20 0 4095)
+  (rec-emit-stack-add 21 #xfffffff0)
+  (rec-emit-stack-add 21 8)
+  (rec-emit-stack-access 21 1 16 9 6)
+  (rec-emit-stack-access 21 0 32 9 -4)
+  (a64emit-check p '(#xb9400669 #x7100013f #xd2800290 #xd2800191 #x1a911209 #x11001129
+                     #xd2801ff1 #x0a110129 #xb9400a6a #xf9400270 #xd281fff1 #x0a110210
+                     #x8b304295 #xd10042b5 #x910022b5 #x79400ea9 #x92800070 #xb8306aa9)))
+
 (let ((p *rec-pos*))
   (rec-mov 4 4)
   (rec-mov 4 3)

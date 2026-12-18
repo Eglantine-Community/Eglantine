@@ -302,6 +302,50 @@
                      (t (rec-form mov.r/m32.imm32)))
                    off imm))
 
+(defun rec-emit-branch-select (r off target past indirect)
+  "load an indirect target or select TARGET for a taken branch and PAST otherwise"
+  (declare (type u8 r indirect) (type u32 off target past))
+  (rec-x86-ctx (rec-form mov.r32.r/m32) r off)
+  (when (= indirect 0)
+    (rec-x86 (rec-form neg.r/m32) 0 r 0 0)
+    (rec-x86 (rec-form and.r/m32.imm32) 0 r 0 (wrap 32 (- target past)))
+    (rec-x86 (rec-form add.r/m32.imm32) 0 r 0 past))
+  nil)
+
+(defun rec-emit-branch-taken (r off indirect)
+  (declare (type u8 r indirect) (type u32 off))
+  (if (= indirect 1) (rec-x86 (rec-form mov.r32.imm32) 0 r 0 1)
+      (rec-x86-ctx (rec-form mov.r32.r/m32) r off)))
+
+(defun rec-store-next-pc (r)
+  "store the delayed PC without marking the block's main path as writing NPC on a side exit"
+  (declare (type u8 r))
+  (rec-x86-ctx (rec-form mov.r/m32.r32) r (rec-npc-off)))
+
+(defun rec-emit-end-pc-step (r bytes mask)
+  "advance the address in R by BYTES, wrapping at MASK (zero for a full word)"
+  (declare (type u8 r bytes) (type u32 mask))
+  (rec-x86 (rec-form add.r/m32.imm8) 0 r 0 bytes)
+  (unless (= mask 0) (rec-x86 (rec-form and.r/m32.imm32) 0 r 0 mask))
+  nil)
+
+(defun rec-emit-stack-init (h base sp mask)
+  (declare (type u8 h base) (type u16 sp) (type u32 mask))
+  (rec-load-gpr 0 sp)
+  (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 mask)
+  (rec-emit-m (rec-form lea.r64.m) h base 0 1 0 0 0))
+
+(defun rec-emit-stack-add (h off)
+  (declare (type u8 h) (type u32 off))
+  (rec-x86 (rec-form add.r/m64.imm32) 0 h 0 off))
+
+(defun rec-emit-stack-access (h load width r off)
+  (declare (type u8 h load width r) (type (signed-byte 32) off))
+  (rec-x86-at (if (= load 1)
+                  (case width (8 (rec-form movzx.r32.r/m8)) (16 (rec-form movzx.r32.r/m16)) (t (rec-form mov.r32.r/m32)))
+                  (case width (8 (rec-form mov.r/m8.r8)) (16 (rec-form mov.r/m16.r16)) (t (rec-form mov.r/m32.r32))))
+              r h off 0))
+
 (defun rec-emit-skip ()
   "emit a forward jump and return its patch position for rec-patch-rel32"
   (rec-x86 (rec-form jmp.rel32) 0 0 0 0)
@@ -595,12 +639,6 @@
    jcc rel32 taken where the exit must return to the run loop -> where that rel32 ends; 0, no code: none. The
    host's own code: a glue writes it for each host it has (rec-host-case)"
   0)
-
-(declaim (notinline rec-emit-entry-facts))
-(defun rec-emit-entry-facts ()
-  "a guest's own code at a block's entry, after its aliases are loaded (its glue redefines it): what the block's
-   facts start from (mips.lisp: the guest stack pointer's host address); none by default"
-  nil)
 
 (declaim (notinline rec-emit-link-key-test))
 (defun rec-emit-link-key-test ()

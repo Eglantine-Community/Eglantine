@@ -316,6 +316,7 @@
     (rec-mov (rec-reg :context) 0)                        ; x0: the state
     (rec-mov (rec-reg :membase) 1)                        ; x1: guest memory
     (if (= *rec-aot-frame* 1) (rec-load-hot) (rec-load-hot-entry))
+    (rec-emit-entry-facts)
     ;; a block of an ahead-of-time function's frame is entered here from the function's other blocks, which
     ;; may have written any alias: each is stored at an exit (aot.lisp)
     (when (= *rec-aot-frame* 1)
@@ -323,6 +324,59 @@
     entry))
 
 (defmacro a64-skip () '(rec-a64 (a64w b-uncond :imm26 0)))
+
+(defun rec-a64-and-mask (dst src mask)
+  (declare (type u8 dst src) (type u32 mask))
+  (rec-mov-imm +a64-ip1+ mask)
+  (rec-a64 (a64w and-log-shift-32 :rd dst :rn src :rm +a64-ip1+ :shift 0 :imm6 0)))
+
+(defun rec-emit-branch-select (r off target past indirect)
+  (declare (type u8 r indirect) (type u32 off target past))
+  (rec-a64-ctx 4 1 r off)
+  (when (= indirect 0)
+    (rec-a64 (a64w subs-addsub-imm-32 :rd +a64-zr+ :rn r :imm12 0 :sh 0))
+    (rec-mov-imm +a64-ip0+ target)
+    (rec-mov-imm +a64-ip1+ past)
+    (rec-a64 (a64w csel-32 :rd r :rn +a64-ip0+ :rm +a64-ip1+ :cond 1)))
+  nil)
+
+(defun rec-emit-branch-taken (r off indirect)
+  (declare (type u8 r indirect) (type u32 off))
+  (if (= indirect 1) (rec-mov-imm r 1)
+      (rec-a64-ctx 4 1 r off)))
+
+(defun rec-store-next-pc (r)
+  "store the delayed PC without marking the block's main path as writing NPC on a side exit"
+  (declare (type u8 r))
+  (rec-a64-ctx 4 0 r (rec-npc-off)))
+
+(defun rec-emit-end-pc-step (r bytes mask)
+  (declare (type u8 r bytes) (type u32 mask))
+  (rec-a64 (a64-add-word 32 r r bytes))
+  (unless (= mask 0) (rec-a64-and-mask r r mask))
+  nil)
+
+(defun rec-emit-stack-init (h base sp mask)
+  (declare (type u8 h base) (type u16 sp) (type u32 mask))
+  (rec-load-gpr +a64-ip0+ sp)
+  (rec-a64-and-mask +a64-ip0+ +a64-ip0+ mask)
+  (rec-a64 (a64w add-addsub-ext-64 :rd h :rn base :rm +a64-ip0+ :option 2 :imm3 0)))
+
+(defun rec-emit-stack-add (h off)
+  "OFF is the guest's signed increment in a 32-bit word"
+  (declare (type u8 h) (type u32 off))
+  (cond ((< off 4096) (rec-a64 (a64-add-word 64 h h off)))
+        ((> off #xfffff000) (rec-a64 (a64-add-word 64 h h (wrap 32 (- off)) t)))
+        (t (rec-mov-imm +a64-ip0+ (wrap 64 (sext 32 off)))
+           (rec-a64 (a64-add-word 64 h h +a64-ip0+ nil t)))))
+
+(defun rec-emit-stack-access (h load width r off)
+  (declare (type u8 h load width r) (type (signed-byte 32) off))
+  (let ((size (rec-slot-bytes width)))
+    (if (and (>= off 0) (= (logand off (- size 1)) 0) (< off (* size 4096)))
+        (a64-access size load r h (ash off (case size (1 0) (2 -1) (t -2))) :scaled)
+        (progn (rec-mov-imm +a64-ip0+ (wrap 64 off))
+               (a64-access size load r h +a64-ip0+ :context)))))
 
 (defun rec-emit-skip ()
   (a64-skip)

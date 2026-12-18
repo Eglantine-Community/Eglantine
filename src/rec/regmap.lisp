@@ -155,18 +155,18 @@
   ;; (CHECK-REGMAP), and the roles the guests of a build share stay the same in each (INSTALL-REGMAP).
 
   (defparameter *rec-host-layers*
-    '((:x86-64 :name "x86-64" :cmake-host :x86 :isel-host :x86 :layer "emitx86.lisp" :membase t :min-scratch 6
+    '((:x86-64 :name "x86-64" :word-bits 64 :cmake-host :x86 :isel-host :x86 :layer "emitx86.lisp" :membase t :min-scratch 6
                ;; xmm16..xmm31: only an EVEX form names them (src/isa/x86/state.lisp, DEFREACH), on a host
                ;; with AVX-512VL
                :vector-file (:package "ISA.X86" :state "X86" :file "XMM" :prefix "XMM" :model "HOST" :alias :wide))
       ;; no membase: a guest address's host offset is the displacement's base, HOST-EA's window, or a call
-      (:i386 :name "IA-32" :cmake-host :i386 :isel-host :i386 :layer "emitx86.lisp" :membase nil :min-scratch 3)
+      (:i386 :name "IA-32" :word-bits 32 :cmake-host :i386 :isel-host :i386 :layer "emitx86.lisp" :membase nil :min-scratch 3)
       ;; X0 the calls' argument and result, X29 and X30 the frame record's (emita64.lisp)
-      (:a64 :name "A64" :cmake-host :a64 :isel-host :a64 :layer "emita64.lisp" :membase t :min-scratch 6 :own ("X0" :fp :link)
+      (:a64 :name "A64" :word-bits 64 :cmake-host :a64 :isel-host :a64 :layer "emita64.lisp" :membase t :min-scratch 6 :own ("X0" :fp :link)
             :vector-file (:package "ISA.A64" :state "A64" :file "VREG" :prefix "V" :alias :top))
       ;; no layer writes its code yet (src/isa/rv64/cpuhost.cmake)
-      (:rv64 :name "RV64" :cmake-host :rv64 :isel-host :rv64 :layer "none" :membase t :min-scratch 6))
-    "the recompiler's host layers' own facts, by host key: :cmake-host the build/file tag; :isel-host the
+      (:rv64 :name "RV64" :word-bits 64 :cmake-host :rv64 :isel-host :rv64 :layer "none" :membase t :min-scratch 6))
+    "the recompiler's host layers' own facts, by host key: :word-bits the integer register width; :cmake-host the build/file tag; :isel-host the
      isel pair suffix; :membase whether its maps keep one; :min-scratch the scratch registers its plans need
      at least; :own the GPRs (names, or :fp :link, the ABI's) its blocks keep for themselves, no role's;
      :vector-file the host ISA's file of vector registers (:package, :state and :file its DEFREGS, :prefix

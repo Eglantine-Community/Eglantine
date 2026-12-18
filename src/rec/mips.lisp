@@ -142,7 +142,7 @@
           (return-from mips-plan-place place)))
       nil))
 
-  (defun mips-limb-bits () (if (rec-i386-p) 32 64))
+  (defun mips-limb-bits () (host-layer (rec-host-key) :word-bits))
 
   (defun mips-slot-limb (slot)
     "-> (values file k): SLOT as limb K of the register of FILE, a file of one register of the state
@@ -1154,13 +1154,7 @@
               in nnpc selects the target or the address past the slot, branch-free;
               a register jump's target is in nnpc itself"
              (declare (type u8 r))
-             (let ((past ,(cut `(+ *rec-br-pc* ,past))))
-               (rec-x86-ctx (rec-form mov.r32.r/m32) r (rec-nnpc-off))
-               (when (= *rec-br-reg* 0)
-                 (rec-x86 (rec-form neg.r/m32) 0 r 0 0)
-                 (rec-x86 (rec-form and.r/m32.imm32) 0 r 0 (wrap 32 (- *rec-br-target* past)))
-                 (rec-x86 (rec-form add.r/m32.imm32) 0 r 0 past)))
-             nil)
+             (rec-emit-branch-select r (rec-nnpc-off) *rec-br-target* ,(cut `(+ *rec-br-pc* ,past)) *rec-br-reg*))
 
            (defun ,link-out (insn pc)
              "the branch's link, a static value, to its register (on IA-32 its two
@@ -1213,21 +1207,17 @@
              "the state after the branch's step, for its delay slot the interpreter runs: npc the next pc, jmp the
               condition, bd 1 (with a load delay, bt the condition; the Allegrex's and the R5900's bd the
               condition, the Allegrex's slotk not 0 when taken); the pc's sync left out (*REC-NO-SYNC*)"
-             (if (= *rec-br-reg* 1)
-                 (rec-x86 (rec-form mov.r32.imm32) 0 1 0 1)
-                 (rec-x86-ctx (rec-form mov.r32.r/m32) 1 (rec-nnpc-off)))
-             (rec-x86-ctx (rec-form mov.r/m8.r8) 1 ,(mips-control-off (getf control :taken)))
-             ,@(when delay
-                 `((rec-x86-ctx (rec-form mov.r/m8.r8) 1 ,(mips-control-off (getf slot :taken) t))))
-             ,@(when taken-only
-                 `((rec-x86-ctx (rec-form mov.r/m8.r8) 1 ,flag)))
-             ,@(when target-slot
-                 `(;; the step leaves slotk the kind (1 a jump, 2 a conditional branch); the
-                   ;; slot's step reads the kind only when the slot holds a branch, which a
-                   ;; block never does, and clears it, so the condition stands for it
-                   (rec-x86-ctx (rec-form mov.r/m8.r8) 1 ,(mips-control-off (getf slot :kind) t))))
-             (,next 0)
-             (rec-x86-ctx (rec-form mov.r/m32.r32) 0 (rec-npc-off))
+             (let ((taken (rec-reg :scratch 1)) (pc (rec-reg :scratch)))
+               (rec-emit-branch-taken taken (rec-nnpc-off) *rec-br-reg*)
+               (rec-state-out ,(mips-control-off (getf control :taken)) 8 taken)
+               ,@(when delay
+                   `((rec-state-out ,(mips-control-off (getf slot :taken) t) 8 taken)))
+               ,@(when taken-only `((rec-state-out ,flag 8 taken)))
+               ,@(when target-slot
+                   ;; The slot cannot itself branch, so the taken bit suffices for the kind.
+                   `((rec-state-out ,(mips-control-off (getf slot :kind) t) 8 taken)))
+               (,next pc)
+               (rec-store-next-pc pc))
              ,@(unless taken-only
                  `((rec-store-state-imm ,flag 8 1)))
              (setq *rec-no-sync* 1)
@@ -1301,12 +1291,12 @@
                    `((let ((patch (rec-emit-state-branch-zero (rec-nnpc-off) 32 0)))
                        (rec-store-state-imm ,(mips-control-off (getf slot :target)) 32 *rec-br-target*)
                        (rec-patch-rel32 patch))))
-               (,next 0)
-               (rec-x86-ctx (rec-form mov.r/m32.r32) 0 (rec-pc-off))
-               (rec-x86 (rec-form add.r/m32.imm8) 0 0 0 ,bytes)
-               ,@(when mask `((rec-x86 (rec-form and.r/m32.imm32) 0 0 0 ,mask)))
-               (rec-x86-ctx (rec-form mov.r/m32.r32) 0 (rec-npc-off))
-               (rec-x86-ctx (rec-form mov.r/m32.r32) 0 (rec-nnpc-off))
+               (let ((r (rec-reg :scratch)))
+                 (,next r)
+                 (rec-state-out (rec-pc-off) 32 r)
+                 (rec-emit-end-pc-step r ,bytes ,(or mask 0))
+                 (rec-store-next-pc r)
+                 (rec-state-out (rec-nnpc-off) 32 r))
                t)))))))
 
 ;;; ---- the direct guest stack ---------------------------------------------------------------------------
@@ -1403,7 +1393,7 @@
            (if (and native (= d sp) (= (rec-add-base insn) sp) (= (rec-inflight insn) 0)
                     (= (logand off (- (rec-sp-align) 1)) 0))
                (when (and emit (/= off 0))
-                 (rec-x86 (rec-form add.r/m64.imm32) 0 (rec-reg :stack-host) 0 off))
+                 (rec-emit-stack-add (rec-reg :stack-host) off))
                (setq *rec-sp-known* 0)))))))
    nil)
   nil)
@@ -1419,12 +1409,10 @@
 
 (rec-stack-if
  (defun rec-emit-entry-facts ()
-   "the entry (emitx86.lisp, after the aliases are loaded): H = guest memory's base + the stack pointer's offset
+   "the entry (after the aliases are loaded): H = guest memory's base + the stack pointer's offset
     in its RAM range"
    (when (= *rec-sp-direct* 1)
-     (rec-load-gpr 0 (rec-sp-reg))                                              ; eax: the stack pointer
-     (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 (- *rec-sp-size* 1))             ; its offset in its RAM
-     (rec-emit-m (rec-form lea.r64.m) (rec-reg :stack-host) (rec-reg :membase) 0 1 0 0 0))
+     (rec-emit-stack-init (rec-reg :stack-host) (rec-reg :membase) (rec-sp-reg) (- *rec-sp-size* 1)))
    nil))
 
 (defun rec-emit-stack-load (at i insn prev)
@@ -1440,10 +1428,7 @@
      (rec-begin-insn)
      (let ((k (rec-temp)))
        (declare (type u8 k))
-       (case n
-         (8 (rec-x86-at (rec-form movzx.r32.r/m8) k (rec-reg :stack-host) off 0))
-         (16 (rec-x86-at (rec-form movzx.r32.r/m16) k (rec-reg :stack-host) off 0))
-         (t (rec-x86-at (rec-form mov.r32.r/m32) k (rec-reg :stack-host) off 0)))
+       (rec-emit-stack-access (rec-reg :stack-host) 1 n k off)
        (setf (aref *rec-kept* 0) k (aref *rec-loaded* 0) k)
        (setq *rec-reserved* 0)
        (rec-reserve k)
@@ -1470,10 +1455,7 @@
      (let ((v (rec-gpr-in (rec-acc-src insn))))
        (declare (type u8 v))
        (rec-stack-store-check off v)
-       (case n
-         (8 (rec-x86-at (rec-form mov.r/m8.r8) v (rec-reg :stack-host) off 0))
-         (16 (rec-x86-at (rec-form mov.r/m16.r16) v (rec-reg :stack-host) off 0))
-         (t (rec-x86-at (rec-form mov.r/m32.r32) v (rec-reg :stack-host) off 0))))
+       (rec-emit-stack-access (rec-reg :stack-host) 0 n v off))
      (unless (= prev 0) (rec-land prev insn))
      (let ((dirty *rec-dirty*))
        (declare (type u64 dirty))
