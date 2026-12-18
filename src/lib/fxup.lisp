@@ -28,9 +28,6 @@
 
 (in-package :lib)
 
-(defconstant +fxu-fnv-basis+ 14695981039346656037)
-(defconstant +fxu-fnv-prime+ 1099511628211)
-
 (defun fxu-clamp-i (v lo hi)
   "std::clamp of the integer V to [LO, HI]"
   (declare (type (signed-byte 32) v lo hi))
@@ -193,8 +190,8 @@
 (defun fxu-fnv (addr n)
   "the FNV-1a hash (64 bits) of the N bytes at ADDR"
   (declare (type u64 addr n))
-  (let ((h +fxu-fnv-basis+))
+  (let ((h +gfx-fnv-offset+))
     (declare (type u64 h))
     (dotimes (i n)
-      (setq h (wrap 64 (* (logxor h (mem-read 8 (+ addr i))) +fxu-fnv-prime+))))
+      (setq h (wrap 64 (* (logxor h (mem-read 8 (+ addr i))) +gfx-fnv-prime+))))
     h))
