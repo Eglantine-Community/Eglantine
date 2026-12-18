@@ -28,57 +28,29 @@
   (setq *sm86vk-unmapped* 0)
   nil)
 
-(defun sm86vk-read32 (gva)
-  "Read one 32-bit word at GPU virtual address GVA (0 when unmapped)."
-  (declare (type (unsigned-byte 64) gva))
-  (let ((cpu (dev.gpu.nvgpu:gmmu-translate gva)))
-    (declare (type (unsigned-byte 64) cpu))
-    (if (= cpu 0)
-        (progn (when (< *sm86vk-unmapped* #xFFFFFFFF) (incf *sm86vk-unmapped*)) 0)
-        (wmem-read 32 (ldb (byte 39 0) cpu)))))
-
-(defun sm86vk-sph4-read (gva words)
-  "Read 32 little-endian 32-bit words of an SPH v4 header at GPU address GVA into WORDS."
-  (declare (type (unsigned-byte 64) gva) (type (simple-array (unsigned-byte 32) (32)) words))
-  (dotimes (i 32 words)
-    (setf (aref words i) (sm86vk-read32 (+ gva (* 4 i))))))
+(defun sm86vk-fault (n)
+  "N unmapped words counted in *SM86VK-UNMAPPED* -> N"
+  (declare (type (unsigned-byte 32) n))
+  (setq *sm86vk-unmapped* (min #xFFFFFFFF (+ *sm86vk-unmapped* n)))
+  n)
 
 (defun sm86vk-setup (stage a b half)
-  "Read SPH v4 header(s) at B (and VertexA A when /= 0) and configure *SM86VK-XL* -> 1 on success, 0 on refusal."
+  "Read SPH v4 header(s) at B (and VertexA A when /= 0, MX-SPH4-READ) and configure *SM86VK-XL* -> 1 on success,
+   0 on refusal"
   (declare (type (unsigned-byte 8) stage) (type (unsigned-byte 64) a b) (type (unsigned-byte 32) half))
-  (if (= b 0)
-      0
-      (let ((before *sm86vk-unmapped*))
-        (declare (type (unsigned-byte 32) before))
-        (sm86vk-sph4-read b *sm86vk-sph-b*)
-        (if (/= *sm86vk-unmapped* before)
-            0
-            (if (= a 0)
-                (isel:sm86spv-setup-sph4 *sm86vk-xl* *sm86vk-sph-b* stage 1)
-                (if (= half 0)
-                    0
-                    (progn
-                      (sm86vk-sph4-read a *sm86vk-sph-a*)
-                      (if (/= *sm86vk-unmapped* before)
-                          0
-                          (isel:sm86spv-setup-dual-vs *sm86vk-xl* *sm86vk-sph-a* 0 half *sm86vk-sph-b* half (* 2 half))))))))))
+  (cond ((= b 0) 0)
+        ((/= (sm86vk-fault (dev.gpu.nvgpu:mx-sph4-read b *sm86vk-sph-b*)) 0) 0)
+        ((= a 0) (isel:sm86spv-setup-sph4 *sm86vk-xl* *sm86vk-sph-b* stage 1))
+        ((= half 0) 0)
+        ((/= (sm86vk-fault (dev.gpu.nvgpu:mx-sph4-read a *sm86vk-sph-a*)) 0) 0)
+        (t (isel:sm86spv-setup-dual-vs *sm86vk-xl* *sm86vk-sph-a* 0 half *sm86vk-sph-b* half (* 2 half)))))
 
 (defun sm86vk-load-code (base start count)
-  "Read COUNT 128-bit SM86 instruction words following the 128-byte SPH v4 header at BASE into *SM86VK-XL*."
+  "Read COUNT 128-bit SM86 instruction words following the 128-byte SPH v4 header at BASE into *SM86VK-XL*
+   (MX-LOAD-CODE128) -> 1, or 0 when they do not fit or a word is unmapped"
   (declare (type (unsigned-byte 64) base) (type (unsigned-byte 32) start count))
-  (let ((code (isel:sm86spv-code *sm86vk-xl*)))
-    (let ((cap (length code)))
-      (declare (type (unsigned-byte 32) cap))
-      (if (or (> start cap) (> count (- cap start)))
-          0
-          (let ((before *sm86vk-unmapped*))
-            (declare (type (unsigned-byte 32) before))
-            (dotimes (i count)
-              (let ((addr (+ base 128 (* 16 i))))
-                (declare (type (unsigned-byte 64) addr))
-                (setf (aref code (+ start i))
-                      (logior (sm86vk-read32 addr)
-                              (ash (sm86vk-read32 (+ addr 4)) 32)
-                              (ash (sm86vk-read32 (+ addr 8)) 64)
-                              (ash (sm86vk-read32 (+ addr 12)) 96)))))
-            (if (= *sm86vk-unmapped* before) 1 0))))))
+  (let* ((code (isel:sm86spv-code *sm86vk-xl*)) (cap (length code)))
+    (declare (type (unsigned-byte 32) cap))
+    (if (or (> start cap) (> count (- cap start)))
+        0
+        (if (= (sm86vk-fault (dev.gpu.nvgpu:mx-load-code128 base code start count)) 0) 1 0))))

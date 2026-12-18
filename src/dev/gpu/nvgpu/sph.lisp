@@ -423,6 +423,40 @@
   (dotimes (i 20) (setf (aref out i) (mx-read32 (wrap 64 (+ gva (* 4 i))))))
   out)
 
+(defun mx-read32-fault (gva)
+  "the 32-bit word at GPU address GVA -> (values word 0), or (values 0 1) when GVA is unmapped"
+  (declare (type (unsigned-byte 64) gva))
+  (let ((cpu (gmmu-translate gva)))
+    (declare (type (unsigned-byte 64) cpu))
+    (if (= cpu 0) (values 0 1) (values (wmem-read 32 (ldb (byte 39 0) cpu)) 0))))
+
+(defun mx-sph4-read (gva out)
+  "the 32-word SPH v4 header (SM73 and later) at GPU address GVA into OUT, an unmapped word read as 0 -> the
+   unmapped words"
+  (declare (type (unsigned-byte 64) gva) (type (simple-array (unsigned-byte 32) (32)) out))
+  (let ((faults 0))
+    (declare (type (unsigned-byte 32) faults))
+    (dotimes (i 32 faults)
+      (multiple-value-bind (w f) (mx-read32-fault (+ gva (* 4 i)))
+        (declare (type (unsigned-byte 32) w f))
+        (setf (aref out i) w faults (+ faults f))))))
+
+(defun mx-load-code128 (gva code start count)
+  "COUNT 128-bit instructions following the 128-byte SPH v4 header at GPU address GVA into CODE from START, an
+   unmapped word read as 0 -> the unmapped words"
+  (declare (type (unsigned-byte 64) gva) (type (simple-array (unsigned-byte 128) (4096)) code)
+           (type (unsigned-byte 32) start count))
+  (let ((faults 0))
+    (declare (type (unsigned-byte 32) faults))
+    (dotimes (i count faults)
+      (let ((addr (+ gva 128 (* 16 i))) (v 0))
+        (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 128) v))
+        (dotimes (k 4)
+          (multiple-value-bind (w f) (mx-read32-fault (+ addr (* 4 k)))
+            (declare (type (unsigned-byte 32) w f))
+            (setq v (logior v (ash w (* 32 k))) faults (+ faults f))))
+        (setf (aref code (+ start i)) v)))))
+
 (defmacro mx-load-shader-part (gva code-arr entry-arr end-arr slot base words)
   "Load WORDS 64-bit SM53 instruction words from GPU VA GVA+80 into CODE-ARR[BASE..] and record entry/end."
   `(progn

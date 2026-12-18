@@ -36,7 +36,7 @@
       #:mxgfx-stage-unit-range #:mxgfx-prog-key #:mxgfx-part-words #:mxgfx-pack-unit-word
       ;; block-linear mip geometry and program hashing
       #:mxgfx-mip-bh #:mxgfx-mip-bd #:mxgfx-target-span
-      #:mxgfx-code-hash #:mxgfx-program-hash #:mxgfx-sph-read #:mxgfx-sph-prepare #:mxgfx-load-shader-part
+      #:mxgfx-code-hash #:mxgfx-program-hash #:mxgfx-sph-read #:mxgfx-sph-prepare
       ;; guest GMMU memory access, hashing, texture geometry, stencil classification, and max vertex
       #:mxgfx-read8 #:mxgfx-read16 #:mxgfx-read32 #:mxgfx-read64
       #:mxgfx-write8 #:mxgfx-write16 #:mxgfx-write32 #:mxgfx-bytes-hash
@@ -50,7 +50,7 @@
       #:mxgfx-do-wb-pixels
       #:mxgfx-depth-swizzle-component #:mxgfx-map-swizzle
       #:mxgfx-guest-put #:mxgfx-put-bl-slice #:mxgfx-put-linear-slice #:mxgfx-put-stencil-slice
-      #:mxgfx-widen-u8-indices #:mxgfx-bswap-copy
+      #:mxgfx-bswap-copy
       #:mxgfx-tex-level-geom #:mxgfx-tex-level-bytes #:mxgfx-tex-layer-bytes
       #:mxgfx-surface-va #:mxgfx-tex-src-va #:mxgfx-max-vertex #:mxgfx-index-stage-info
       #:mxgfx-sync-draw-texture)
@@ -1230,11 +1230,6 @@
              (mxgfx-guest-put ,put32-fn ,put8-fn (wrap 32 (+ ,off (* (+ (* zi ,lrows) y) ,lwb)))
                               (wrap 64 (+ ,level-gva (* (+ (* z ,lrows) y) ,lpitch))) ,lwb))))))
 
-(defmacro mxgfx-widen-u8-indices (put16-fn off iaddr icnt)
-  "Widen ICNT 8-bit guest indices at IADDR to 16-bit values via PUT16-FN starting at OFF."
-  `(dotimes (k ,icnt)
-     (,put16-fn (wrap 32 (+ ,off (* 2 k))) (mxgfx-read8 (wrap 64 (+ ,iaddr k))))))
-
 (defmacro mxgfx-bswap-copy (bytes xfm put8-fn read8-fn dst-base src-base)
   "Copy BYTES bytes from SRC-BASE to DST-BASE reversing each XFM-byte group."
   `(loop for k from 0 below ,bytes by ,xfm do
@@ -1259,10 +1254,6 @@
       (dotimes (i 20) (setf (aref sph-out i) (aref sph-b i)))
       (dev.gpu.nvgpu::mx-sph-dual (mxgfx-sph-read a sph-a) sph-b sph-out))
   (dev.gpu.nvgpu::mx-sph-iface sph-out stage iface in-map in-scale out-word out-reg))
-
-(defmacro mxgfx-load-shader-part (gva code-arr entry-arr end-arr slot base words)
-  "Load WORDS 64-bit SM53 instruction words from GPU VA GVA+80 into CODE-ARR[BASE..] and record entry/end."
-  `(dev.gpu.nvgpu:mx-load-shader-part ,gva ,code-arr ,entry-arr ,end-arr ,slot ,base ,words))
 
 (defun mxgfx-tex-layer-bytes (comps w h d levels bl pitch bh bd &optional (is-3d (> d 1)) (shrink-l0 t))
   "Guest byte stride from one array/cube layer to the next across LEVELS mip levels."
@@ -1344,10 +1335,15 @@
       (logior base-key (ash (ldb (byte 8 32) tex-types) 32))
       (logior base-key (ash (ldb (byte 32 0) tex-types) 16))))
 
-(defun mxgfx-part-words (entry last)
-  "Translated shader word span including 20-dword SPH header for part ENTRY..LAST."
-  (declare (type (unsigned-byte 32) entry last))
-  (+ 20 (* 2 (- last entry -1))))
+(defmacro mxgfx-part-words (entry last)
+  "Translated shader word span of part ENTRY..LAST with its header: SM53's 20 words and 2 an instruction, or SM86's
+   32 and 4 in a build of SM86 without SM53"
+  (let* ((pkg (find-package :isa.nvsass))
+         (sm86 (and pkg (find-symbol "SM86" pkg)))
+         (sm53 (and pkg (find-symbol "SM53" pkg))))
+    (if (and sm86 (gethash sm86 core::*isas*) (not (and sm53 (gethash sm53 core::*isas*))))
+        `(+ 32 (* 4 (- ,last ,entry -1)))
+        `(+ 20 (* 2 (- ,last ,entry -1))))))
 
 (defun mxgfx-pack-unit-word (tw flags dim)
   "Pack texture unit word, sample flags, and dimension into a 32-bit progs unit descriptor."

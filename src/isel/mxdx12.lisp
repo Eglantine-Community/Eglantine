@@ -14,7 +14,7 @@
     #:mxgfx-texfmt-num-kind #:mxgfx-attr-types #:mxgfx-bound-rt-types
     #:mxgfx-read8 #:mxgfx-read16 #:mxgfx-read32 #:mxgfx-read64
     #:mxgfx-write8 #:mxgfx-write16 #:mxgfx-write32 #:mxgfx-bytes-hash
-    #:mxgfx-program-hash #:mxgfx-target-span #:mxgfx-sph-read #:mxgfx-sph-prepare #:mxgfx-load-shader-part
+    #:mxgfx-program-hash #:mxgfx-target-span #:mxgfx-sph-prepare
     #:mxgfx-tex-shape #:mxgfx-tex-comps #:mxgfx-stencil-offset
     #:mxgfx-stencil-component #:mxgfx-reads-stencil-p
     #:mxgfx-ds-repack-p #:mxgfx-ds-repack-bits
@@ -285,6 +285,35 @@
 
 ;;; ---- SM53 -> DXIL translation & program cache -----------------------------------------------------------------
 
+;; the SPH v4 headers of a Switch 2 build's program and its VertexA
+(declaim (type (simple-array (unsigned-byte 32) (32)) *mx-dx12-sph4-a* *mx-dx12-sph4-b*))
+(defvar *mx-dx12-sph4-a* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
+(defvar *mx-dx12-sph4-b* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
+
+(defun mx-dx12-load (x stage a b half)
+  "program B of STAGE (and VertexA A) into translator X: its stage interface from its header (SPH v3 on SM53, v4 on
+   SM86) and its instructions, A's then B's, HALF words each -> 1, or 0 when a header refuses or is unmapped"
+  (declare (type (unsigned-byte 8) stage) (type (unsigned-byte 64) a b) (type (unsigned-byte 32) half))
+  (let ((k (if (= a 0) 0 1)) (code (isel::mxdxil-code x)) (ent (isel::mxdxil-part-entry x)) (end (isel::mxdxil-part-end x)))
+    (declare (type (unsigned-byte 32) k))
+    (isel::mx-dx12-sm53
+     (if (= (mxgfx-sph-prepare a b *mx-dx12-sph-a* *mx-dx12-sph-b* *mx-dx12-sph* stage (isel::mxdxil-iface x)
+                               (isel::mxdxil-in-map x) (isel::mxdxil-in-scale x) (isel::mxdxil-out-word x)
+                               (isel::mxdxil-out-reg x))
+            0)
+         0
+         (progn (unless (= a 0) (mx-load-shader-part a code ent end 0 0 half))
+                (mx-load-shader-part b code ent end k (* k half) half)
+                (setf (isel::mxdxil-parts x) (+ k 1))
+                1))
+     (if (or (/= (mx-sph4-read b *mx-dx12-sph4-b*) 0) (/= (mx-load-code128 b code (* k half) half) 0)
+             (and (= a 0) (= (isel::mxdxil-setup-sph4 x *mx-dx12-sph4-b* stage 1) 0))
+             (and (/= a 0) (or (/= (mx-sph4-read a *mx-dx12-sph4-a*) 0) (/= (mx-load-code128 a code 0 half) 0)
+                               (= (isel::mxdxil-setup-dual-vs x *mx-dx12-sph4-a* 0 half *mx-dx12-sph4-b* half (* 2 half))
+                                  0))))
+         0
+         (progn (when (= a 0) (setf (aref ent 0) 0 (aref end 0) half)) 1)))))
+
 (defun mx-dx12-translate (stage a b base-key tex-types)
   "translate Maxwell program of STAGE at GPU VA B (plus optional VertexA A) into *PROGS* -> entry index"
   (declare (type (unsigned-byte 8) stage)
@@ -302,20 +331,11 @@
             (isel::mxdxil-tex-types x) tex-types
             (isel::mxdxil-unit-base x) ubase
             (isel::mxdxil-unit-count x) ucount))
-    (if (= (mxgfx-sph-prepare a b *mx-dx12-sph-a* *mx-dx12-sph-b* *mx-dx12-sph* stage
-                              (isel::mxdxil-iface x) (isel::mxdxil-in-map x) (isel::mxdxil-in-scale x)
-                              (isel::mxdxil-out-word x) (isel::mxdxil-out-reg x))
-           0)
+    (if (= (mx-dx12-load x stage a b half) 0)
         (progn
           (setf (isel::mxdxil-why x) 255)
           (setq h 0))
-        (let ((k 0))
-          (declare (type (unsigned-byte 32) k))
-          (unless (= a 0)
-            (mxgfx-load-shader-part a (isel::mxdxil-code x) (isel::mxdxil-part-entry x) (isel::mxdxil-part-end x) 0 0 half)
-            (setq k 1))
-          (mxgfx-load-shader-part b (isel::mxdxil-code x) (isel::mxdxil-part-entry x) (isel::mxdxil-part-end x) k (* k half) half)
-          (setf (isel::mxdxil-parts x) (+ k 1))
+        (progn
           (let ((len (isel::mxdxil-translate-parts x 0)))
             (declare (type (unsigned-byte 32) len))
             (when (> len 0)
@@ -330,7 +350,7 @@
     (let* ((k (if (= a 0) 0 1))
            (wa (if (= a 0) 0 (mxgfx-part-words 0 (aref (isel::mxdxil-part-last x) 0))))
            (wb (if (= (isel::mxdxil-why x) 255)
-                   20
+                   (isel::mx-dx12-sm53 20 32)
                    (mxgfx-part-words (aref (isel::mxdxil-part-entry x) k) (aref (isel::mxdxil-part-last x) k))))
            (pkey (mxgfx-prog-key stage base-key tex-types))
            (idx (present::progs-store b a stage pkey (mxgfx-program-hash b wb a wa)
@@ -386,13 +406,6 @@
   (declare (type (unsigned-byte 32) img))
   (present:present-srvs-drop img)
   (present:host-dx12p-image-free img)
-  nil)
-
-(defun mx-dx12-drop-target-image (img)
-  "release cached SRVs referencing target IMG and free it"
-  (declare (type (unsigned-byte 32) img))
-  (present:present-srvs-drop img)
-  (present:present-target-free img)
   nil)
 
 (defun mx-dx12-target-bpp (mxfmt depth-p)
@@ -480,7 +493,7 @@
   (declare (type (unsigned-byte 64) gva bytes))
   (let ((rc present:*rtcache*))
     (present:do-rtcache-overlapping (i gva bytes)
-      (mx-dx12-drop-target-image (aref (present:rtc-image rc) i))
+      (mx-dx12-drop-image (aref (present:rtc-image rc) i))
       (present:rtcache-clear-slot rc i)))
   nil)
 
@@ -552,11 +565,6 @@
     (declare (type (unsigned-byte 32) dxf0 sdxf))
     (if (/= sdxf 0) sdxf dxf0)))
 
-(defun mx-dx12-target-dxf (img)
-  "cached render target DXGI format of DX12 image IMG, or 0"
-  (declare (type (unsigned-byte 32) img))
-  (present:rtcache-host-fmt img))
-
 (defmacro mx-dx12-gget (bytes base off)
   (case bytes
     (1 `(mxgfx-read8 (wrap 64 (+ ,base ,off))))
@@ -596,21 +604,6 @@
                   (t
                    (mxgfx-bswap-copy copy-bpp xfm present:present-put8 mxgfx-read8 uoff src))))))))
   nil)
-
-(defun mx-dx12-tex-alias-dxf (comps dxf tdxf)
-  "resolve depth render-target alias format for TIC COMPONENTS COMPS when TDXF is D24S8"
-  (declare (type (unsigned-byte 32) comps dxf tdxf))
-  (if (and (or (= comps #x0D) (= comps #x0E))
-           (= tdxf (isa.dx12:dx12-value "DXGI_FORMAT_D24_UNORM_S8_UINT")))
-      tdxf
-      dxf))
-
-(defun mx-dx12-tex-depth-dxf (image host-dxf)
-  "prefer cached depth render-target format of IMAGE over HOST-DXF when IMAGE is a depth target"
-  (declare (type (unsigned-byte 32) image host-dxf))
-  (let ((tdxf (mx-dx12-target-dxf image)))
-    (declare (type (unsigned-byte 32) tdxf))
-    (if (and (/= tdxf 0) (isa.dx12:dx12-depth-format-p tdxf)) tdxf host-dxf)))
 
 ;; a texture being uploaded (PRESENT-TEXTURE-UPLOAD): its Maxwell layout, and its current level's, for the
 ;; presenter's texel hooks
@@ -752,17 +745,6 @@
           s
           (isa.dx12:dx12-texture-channel code (- s (gfx-code component-swizzle r)))))))
 
-(defun mx-dx12-depth-swizzle (gfx u sc stencil-p)
-  "packed D3D12 Shader4ComponentMapping for depth (.r) or stencil (.g in DXGI) SRV of unit U"
-  (declare (type gfx gfx) (type (unsigned-byte 32) u sc))
-  (mxgfx-map-swizzle gfx u s isa.dx12:dx12-shader-component-mapping
-    (mxgfx-depth-swizzle-component s sc stencil-p)))
-
-(defun mx-dx12-reads-stencil-srv-p (gfx u comps dxf)
-  "non-nil when unit U samples the stencil plane of DXGI format DXF"
-  (declare (type gfx gfx) (type (unsigned-byte 32) u comps dxf))
-  (and (/= (present:present-stencil-srv-format dxf) 0) (mxgfx-reads-stencil-p gfx u comps)))
-
 (defun mx-dx12-sampler (p u force-cmp &optional (int-p 0))
   "the sampler of *MX-GFX*'s sampler U (PRESENT-SAMPLER, keyed by the TSC), clamped to point and no compare when
    INT-P /= 0"
@@ -791,9 +773,12 @@
             (let* ((code (gs texture u format))
                    (comps (mxgfx-tex-comps code))
                    (dxf0 (mx-dx12-tex-dxf code comps))
-                   (tdxf (mx-dx12-target-dxf (mx-dx12-target-at (gs texture u address))))
-                   (dxf (mx-dx12-tex-alias-dxf comps dxf0 tdxf))
-                   (reads-stencil (mx-dx12-reads-stencil-srv-p gfx u comps dxf))
+                   (tdxf (present:rtcache-host-fmt (mx-dx12-target-at (gs texture u address))))
+                   ;; a depth render target read as D24S8 by a TIC of components #x0D/#x0E takes its format
+                   (dxf (if (and (or (= comps #x0D) (= comps #x0E))
+                                 (= tdxf (isa.dx12:dx12-value "DXGI_FORMAT_D24_UNORM_S8_UINT")))
+                            tdxf dxf0))
+                   (reads-stencil (and (/= (present:present-stencil-srv-format dxf) 0) (mxgfx-reads-stencil-p gfx u comps)))
                    (nk (if reads-stencil 1 (mxgfx-texfmt-num-kind code))))
               (declare (type (unsigned-byte 32) code comps dxf0 tdxf dxf)
                        (type (unsigned-byte 8) nk))
@@ -818,13 +803,15 @@
       (let* ((code (gs texture u format))
              (comps (mxgfx-tex-comps code))
              (host-dxf (mx-dx12-host-tex-dxf code comps (if (/= (gs texture u srgb) 0) 1 0)))
-             (base-dxf (mx-dx12-tex-depth-dxf image host-dxf))
+             (tdxf (present:rtcache-host-fmt image))
+             (base-dxf (if (and (/= tdxf 0) (isa.dx12:dx12-depth-format-p tdxf)) tdxf host-dxf))
              (depth (isa.dx12:dx12-depth-format-p base-dxf))
              (st-dxf (present:present-stencil-srv-format base-dxf))
              (reads-stencil (and depth (/= st-dxf 0) (mxgfx-reads-stencil-p gfx u comps)))
              (srv-dxf (if reads-stencil st-dxf base-dxf))
              (mapping (if depth
-                          (mx-dx12-depth-swizzle gfx u (mxgfx-stencil-component comps) reads-stencil)
+                          (mxgfx-map-swizzle gfx u s isa.dx12:dx12-shader-component-mapping
+                            (mxgfx-depth-swizzle-component s (mxgfx-stencil-component comps) reads-stencil))
                           (mx-dx12-swizzle code u)))
              (view-type (mxgfx-tex-view-type d3 is-cube is-array))
              (tex-kind (mxgfx-texfmt-num-kind code))
@@ -832,7 +819,7 @@
              (levels (gpu-tex-levels (gs texture u width) (gs texture u height)
                                      (gs texture u depth) is-cube (gs texture u levels))))
         (declare (type (unsigned-byte 8) tex-kind int-p)
-                 (type (unsigned-byte 32) code comps host-dxf base-dxf
+                 (type (unsigned-byte 32) code comps host-dxf tdxf base-dxf
                        st-dxf srv-dxf mapping view-type levels))
         (cond ((or (and shadow (or (not depth) (/= int-p 0)))
                    (not (mxgfx-unit-dim-ok-p d3 is-cube is-array dim)))
