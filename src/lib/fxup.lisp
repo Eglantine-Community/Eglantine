@@ -1,10 +1,16 @@
 ;;;; fxup.lisp - the FidelityFX upscaler's CPU passes on RGBA8 images in guest memory: the 4x4 Lanczos upscale with the jitter, and the sharpening.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Facts from [BLACKWALL2] (commit 04b83c3): src/shims/ffx_upscaler_shim.cpp, the functions Lanczos2,
-;;;; SpatialUpscaleCpu, ApplyRcas and Fnv1aBytes, which the shim runs on every host that has no D3D12 device (on the
-;;;; Xbox, the only path). The formulas and the order of each float operation are the shim's facts; the code is
-;;;; written here from those facts, in the static subset (docs/lisp.md), with the IEEE primitives of float.lisp.
+;;;; THE PROVENANCE, PLAINLY. This file is a port of Blackwall's CPU passes of the FidelityFX upscaler, not an
+;;;; original work. The source is Blackwall (blackwall-core), commit 04b83c3 (2026-12-17), GPL-3.0-or-later
+;;;; (its LICENSE; its shims' SPDX line, src/shims/ffx_upscaler_shim.cpp), cited as [BLACKWALL2] in docs/refs.md.
+;;;; The functions ported are Lanczos2, SpatialUpscaleCpu, ApplyRcas and Fnv1aBytes, which the shim runs on every
+;;;; host that has no D3D12 device (on the Xbox, the only path). The arithmetic, the control flow and the order of
+;;;; each float operation follow the shim step by step, rewritten in the static subset (docs/lisp.md) with the IEEE
+;;;; primitives of float.lisp. Blackwall is GPL-3.0-or-later, so the port is licence-compatible with this tree.
+;;;; The copyright holders are the Blackwall contributors as named in that commit's history; the copyright line of
+;;;; each Blackwall file is kept there, not copied here. The maintainer decided this basis (open question (a) of the
+;;;; PR, answered b): the file must not merge into a release until the PR is merged with that decision recorded.
 ;;;;
 ;;;; Arithmetic: every value is an IEEE binary32 bit pattern, each operation rounded to nearest-even as C's float
 ;;;; arithmetic is on x64 (SSE, no contraction). The integer steps are std::floor (:rdn), std::lround (:rna) and the

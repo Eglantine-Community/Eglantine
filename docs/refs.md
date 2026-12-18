@@ -4713,6 +4713,9 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   named the base (`0be0dcd`, from Freminet/ScarlettX under a permission the repository does not hold); at
   `04b83c3` it says the tree was written for Blackwall and names no third-party source. The history still holds
   `0be0dcd`. The facts of [BLACKWALL] were read at `776d652`; its text applies to them (src/os/xbox/hle).
+  Ported code (not only facts): `src/lib/fxup.lisp` ports the CPU passes of `src/shims/ffx_upscaler_shim.cpp` (Lanczos2,
+  SpatialUpscaleCpu, ApplyRcas, Fnv1aBytes) at this commit, under GPL-3.0-or-later, with the provenance in its header.
+  The maintainer's decision on that basis is open question (a) of the PR.
 - **[BLACKWALL-XG]** Blackwall (blackwall-core), the same project as [BLACKWALL2], commit `04b83c3` (2026-12-17),
   GPL-3.0-or-later (`LICENSE`). Read for FACTS only, no code copied or translated: `src/shims/xg_xs_shim.cpp` (the
   computers' vtable order and the copy calls), `src/gpu/xg_layout.cpp` (the swizzle block patterns per mode and element
