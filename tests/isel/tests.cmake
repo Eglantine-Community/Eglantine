@@ -409,6 +409,33 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpukern
             -P ${CMAKE_CURRENT_LIST_DIR}/gpukern.cmake)
     set_tests_properties(isel_gpukern PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+    # a calibration of ctil's GPU plans (tests/isel/gpucal.cmake): the slots' probes and the kernels of gpukern's
+    # searches each timed on each slot; the test checks the kernels are there and that ctil --gpu-cal plans alike
+    # twice (no run cache: two lowerings that run), STOKE's chains priced by their kernel. The target ctil_gpucal writes the build's calibration,
+    # tools/ctil/gpucal.txt, for -DXSPE_CTIL_GPU_CAL (run it on a quiet machine: lock.sh measure)
+    set(gpucal_input ${gpudispatch_core} ${gpudispatch_model} ${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${PROJECT_SOURCE_DIR}/tools/ctil/src/plancore.lisp
+        ${PROJECT_SOURCE_DIR}/src/isel/holecore.lisp ${PROJECT_SOURCE_DIR}/src/isel/stokecore.lisp
+        ${CMAKE_CURRENT_LIST_DIR}/gpukern.lisp)
+    string(REPLACE ";" "\\;" gpucal_input "${gpucal_input}")
+    set(gpucal_args -DCTIL=$<TARGET_FILE:ctil> ${XSPE_VK_PINNED_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE}
+        -DVKLIB=${XSPE_VULKAN_LIB} "-DINPUT=${gpucal_input}"
+        -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common
+        -DPLATRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/${XSPE_PLATFORM}
+        -DVKRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/vulkan
+        -DBTIL=${PROJECT_SOURCE_DIR}/tools/btil/src
+        -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/gpukern_run.c)
+    add_test(NAME isel_gpucal
+        COMMAND ${CMAKE_COMMAND} ${gpucal_args} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_gpucal.rsp ${xspe_test_caches}
+            -DRUN_CACHE=OFF -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_gpucal/gpucal.txt -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isel_gpucal/work
+            -DCHECK=1 -P ${CMAKE_CURRENT_LIST_DIR}/gpucal.cmake)
+    set_tests_properties(isel_gpucal PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+    add_custom_target(ctil_gpucal
+        COMMAND ${CMAKE_COMMAND} ${gpucal_args} -DOUT=${PROJECT_BINARY_DIR}/tools/ctil/gpucal.txt
+            -DWORK=${PROJECT_BINARY_DIR}/tools/ctil/gpucal -P ${CMAKE_CURRENT_LIST_DIR}/gpucal.cmake
+        DEPENDS ctil
+        COMMENT "ctil: this machine's GPU calibration, tools/ctil/gpucal.txt (for -DXSPE_CTIL_GPU_CAL)"
+        VERBATIM)
 endif()
 # 64-bit integer and IEEE binary64 float kinds in grv: folding, rules, f64 expansions, and 8-lane grvrun compute
 xspe_eval_test(isel_grv64 ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}

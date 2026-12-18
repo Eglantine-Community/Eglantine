@@ -2907,6 +2907,7 @@ static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *g
 {
 	kctx *k;
 	int i, local = 0, written = 0;
+	uint32_t wcnt = 0;
 	memset(gi, 0, sizeof *gi);
 	if (!plan_gpu_ok())
 		return;
@@ -2919,7 +2920,7 @@ static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *g
 	k = kn_alloc(sizeof *k);
 	kn_init(k, c, gi, 1);
 	if (kn_walk(k, lvar, it, body))
-		(void)kn_compile(k, form);
+		wcnt = kn_compile(k, form);
 	for (i = 0; i < gi->nbufs; i++) {
 		local |= gi->bufs[i].kind == KB_LOCAL;
 		written |= gi->bufs[i].write;
@@ -2936,6 +2937,21 @@ static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *g
 			gi->flags |= PLNK_FLAG_INT64;
 	}
 	gi->spill = 2 + gi->scalar_words + gi->nbufs > 16;
+	/* its identity, for a calibration's measures of it (--gpu-cal): the key of the words kn_emit would give (the
+	 * second walk's, with the parameters' final places), when the calibration measured kernels */
+	if (!k->failed && wcnt && gpu_cal_nkernels > 0) {
+		kctx *k2 = kn_alloc(sizeof *k2);
+		uint32_t w2;
+		kn_init(k2, c, gi, 2);
+		if (kn_walk(k2, lvar, it, body) && (w2 = kn_compile(k2, form)) != 0) {
+			uint32_t *w = kn_alloc((size_t)w2 * sizeof *w), j;
+			for (j = 0; j < w2; j++)
+				w[j] = kg(k2, "GRVK-WORD", j, 0, 0, 0);
+			gi->key = ctil_gpu_kernel_key(w, w2);
+			free(w);
+		}
+		free(k2);
+	}
 	free(k);
 }
 

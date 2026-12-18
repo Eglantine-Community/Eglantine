@@ -797,7 +797,25 @@ n × ops × `op_fs` and ops × `lane_fs`: fewer iterations than lanes still each
 with no lane price calibrates nothing. In plancore's table each calibrated slot is a domain of its own (its
 launch, its memory and the copies to it at the rate the dispatcher takes, `op_fs` as the per-item price and
 ops × `lane_fs` as the item latency), so a cascade may give the GPU a run of counts. The plans of a `--gpu-plan`
-run are its probes', which no run cache key has: such a run takes nothing from the cache and keeps nothing there. The dispatcher runs every
+run are its probes', which no run cache key has: such a run takes nothing from the cache and keeps nothing there.
+
+A calibration makes them the same from run to run. `ctil --gpu-calibrate FILE` writes the CPU's probe and each usable
+slot's (with its device, driver, and the warm-up and runs of its launch: the probe runs 16 dispatches of the whole
+device first, then takes the least of 15 timings of a noop dispatch); `ctil --gpu-cal FILE` plans from FILE instead
+of probing, and FILE is one of the run cache key's files. The lane probe is a lower bound of a real kernel's
+iteration (its memory accesses, its 64-bit arithmetic, the divergence of a wave's lanes are not in it), so a
+calibration also measures kernels: `tests/isel/gpucal.cmake` (the target `ctil_gpucal`, which writes the build's
+`tools/ctil/gpucal.txt`) runs the searches of `tests/isel/gpukern.lisp` with each kernel on each slot and appends a
+`kernel` line for each, its key (`ctil_gpu_kernel_key`: the SPIR-V less its specialisation constants' defaults)
+with an iteration alone (the longest dispatch's kernel time) and an iteration at the largest count. A loop whose
+kernel has such a line is priced by it on that slot (`PLNG-GPU-KERNEL`), any other by the lane probe;
+`--plan-debug` says which, "the kernel's measures" or "the lane probe's: a lower bound". The measures are kept as
+they are: calibrate on a quiet machine (`lock.sh measure`).
+
+The engines' build plans no GPU by default. With `-DXSPE_CTIL_GPU_CAL=FILE` (a calibration), `ctil3` (the third
+stage, the first with grvkern) lowers the engines again with `--gpu-cal FILE` into a fourth stage, `ctil`, the one
+every other step runs, and `ctil_stages_<engine>` holds the fourth's C to `ctil`'s with the same file: like with
+like, whatever the probes say on another run. The dispatcher runs every
 iteration on one side, so it compares the whole batch on each slot that can run the kernel, and takes the
 cheapest, with the whole batch on the CPU.
 
@@ -829,7 +847,8 @@ kernels; `ctil_gpu_force_gpu` (gpudisp.h) runs them there whatever the dispatche
 
 Tests: `isel_gpudispatch`, `isel_gpudispatch_gpu`, `isel_gpukern` (STOKE's chains and the hole lookup's fits,
 and a body of calls and loops of the test's own, each on the CPU and on the GPU, compared bit for bit; an
-iteration that traps).
+iteration that traps), `isel_gpucal` (a calibration: its kernels measured, and two lowerings from it the same C,
+STOKE's chains priced by their kernel).
 ### Text
 
 ```lisp

@@ -73,6 +73,8 @@ char *lt_str(const lt *t);           /* for messages */
 /* lower every function reachable from *CTIL-ENTRIES* into out; ENGINE not null: from engine ENGINE's
  * entries instead (*CTIL-ENGINES*), with its table for the evaluator (engine.h) */
 void lower_program(FILE *out, const char *resolutes, const char *engine);
+/* ctil --gpu-calibrate FILE: this machine's GPU slots as the probes measured them, for --gpu-cal (lower.c) */
+int ctil_gpu_calibrate(const char *path);
 
 /* eval.c: the symbols a lambda may reference (an over-approximation) */
 L lambda_refs(L params, L body, L fenv);

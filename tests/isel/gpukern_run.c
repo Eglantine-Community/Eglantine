@@ -313,7 +313,100 @@ static int sk_check(uint32_t w, uint32_t np, uint32_t len, uint32_t steps, uint3
 	return 1;
 }
 
-int main(void)
+/* ---- a per-kernel calibration (tests/isel/gpucal.cmake): each kernel's own time on the GPU ----
+
+ * Every search above runs once with each kernel on the GPU; each dispatch's kernel time (gpudisp.c's log) goes to
+ * its slot and kernel: an iteration alone is priced at the longest dispatch's time (its iterations are fewer than
+ * the lanes, so they ran at once), an iteration at the largest count at that dispatch's time over its count. */
+
+#define CAL_KERNELS 64
+
+static struct {
+	uint32_t slot, n_max, dispatches;
+	uint64_t key, lat_fs, exec_at_max;
+} g_cal[CAL_KERNELS];
+static uint32_t g_ncal, g_cal_lost;
+
+static void cal_log(uint32_t slot, uint64_t key, uint32_t n, uint64_t exec_fs)
+{
+	uint32_t i;
+	for (i = 0; i < g_ncal; i++)
+		if (g_cal[i].slot == slot && g_cal[i].key == key)
+			break;
+	if (i == g_ncal) {
+		if (g_ncal == CAL_KERNELS) {
+			g_cal_lost++;
+			return;
+		}
+		memset(&g_cal[g_ncal], 0, sizeof g_cal[0]);
+		g_cal[g_ncal].slot = slot, g_cal[g_ncal].key = key;
+		g_ncal++;
+	}
+	g_cal[i].dispatches++;
+	if (exec_fs > g_cal[i].lat_fs)
+		g_cal[i].lat_fs = exec_fs;
+	if (n > g_cal[i].n_max || (n == g_cal[i].n_max && exec_fs > g_cal[i].exec_at_max))
+		g_cal[i].n_max = n, g_cal[i].exec_at_max = exec_fs;
+}
+
+static int calibrate(const char *path, const uint32_t *hn, uint32_t nhn, const uint32_t *hw, uint32_t nhw)
+{
+	static struct gk_answer ga;
+	static struct hk_answer ha;
+	static struct sk_answer sa;
+	static const struct {
+		uint32_t w, np, len, steps, nchains;
+		int kind;
+		uint32_t ntests;
+	} sk[] = {{16u, 2u, 6u, 2000u, 1u, 0, 25u},  {16u, 2u, 6u, 2000u, 8u, 0, 25u},  {64u, 2u, 6u, 2000u, 64u, 6, 20u},
+	          {64u, 2u, 6u, 2000u, 256u, 6, 20u}};
+	struct ctil_gpu_probe probes[CTIL_GPU_SLOTS_MAX];
+	uint32_t i, j, p, np = ctil_gpu_probe(UINT32_MAX, probes, CTIL_GPU_SLOTS_MAX);
+	FILE *f;
+	ctil_gpu_set_dispatch_log(cal_log);
+	device(1);
+	/* every slot that probed: each kernel measured on each */
+	for (p = 0; p < np; p++) {
+		if (!probes[p].ok || !probes[p].lane_fs)
+			continue;
+		ctil_gpu_force_slot(probes[p].index);
+		for (i = 0; i < 4u; i++)
+			gk_go(&ga, i * 2u, UINT64_C(0x570CE123456789AB) + i, UINT64_MAX);
+		for (i = 0; i < nhn; i++)
+			for (j = 0; j < nhw; j++)
+				hk_run(&ha, UINT64_C(0x1234567887654321) + i * 31u + j, hn[i], hw[j], (i * 7u + j * 11u) % hn[i],
+				       HL_HITS);
+		for (i = 0; i < sizeof sk / sizeof *sk; i++)
+			sk_run(&sa, sk[i].w, sk[i].np, sk[i].len, sk[i].steps, sk[i].nchains, UINT64_C(0x570CE123456789AB) ^ i,
+			       sk[i].kind, sk[i].ntests, UINT64_C(0xC0FFEE) + i);
+	}
+	ctil_gpu_force_slot(UINT32_MAX);
+	ctil_gpu_set_dispatch_log(NULL);
+	device(0);
+	if (g_cal_lost) {
+		fprintf(stderr, "FAIL: calibrate: more than %d kernels, %u dispatches not kept\n", CAL_KERNELS, g_cal_lost);
+		return 1;
+	}
+	f = fopen(path, "a");
+	if (!f) {
+		fprintf(stderr, "FAIL: calibrate: cannot append to %s\n", path);
+		return 1;
+	}
+	fprintf(f, "# the kernels of tests/isel/gpukern.lisp's searches (tests/isel/gpucal.cmake), each on the GPU\n");
+	for (i = 0; i < g_ncal; i++)
+		fprintf(f, "kernel %u %016llx %llu %llu %u : %u dispatches\n", g_cal[i].slot, (unsigned long long)g_cal[i].key,
+		        (unsigned long long)g_cal[i].lat_fs,
+		        (unsigned long long)(g_cal[i].n_max ? g_cal[i].exec_at_max / g_cal[i].n_max : g_cal[i].lat_fs),
+		        g_cal[i].n_max, g_cal[i].dispatches);
+	if (fclose(f) != 0) {
+		fprintf(stderr, "FAIL: calibrate: cannot write %s\n", path);
+		return 1;
+	}
+	printf("PASS: gpukern_run --calibrate: %u kernels into %s\n", g_ncal, path);
+	return 0;
+}
+
+int main(int argc, char **argv)
 {
 	static const uint32_t hn[] = {100u, 512u, 700u}, hw[] = {8u, 16u, 32u, 64u};
 	static const struct {
@@ -332,6 +425,8 @@ int main(void)
 		printf("SKIP: no Vulkan compute device\n");
 		return 0;
 	}
+	if (argc == 3 && !strcmp(argv[1], "--calibrate"))
+		return calibrate(argv[2], hn, sizeof hn / sizeof *hn, hw, sizeof hw / sizeof *hw);
 	for (i = 0; i < 4u; i++) {
 		static const uint32_t lens[] = {0u, 1u, 3u, 8u};
 		if (!gk_check(lens[i], UINT64_C(0x570CE123456789AB) + i, i & 1u ? UINT64_MAX : UINT64_C(0x00FF00FF00FF00FF)))

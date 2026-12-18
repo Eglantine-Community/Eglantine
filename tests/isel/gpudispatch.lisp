@@ -162,6 +162,23 @@
   (assert (= (plng-gpu-refuse) +plnk-gpu-price+)))
 (gd-cal '(0 22000000000 50000 1 0 1))
 
+;; A calibration's measures of the loop's kernel take the place of the probe's lane and rate on their slot, for this
+;; loop alone: with an iteration alone measured at a millisecond, a count the lane price gives the GPU stays on the
+;; CPU; the report says whose prices they are (PLNG-GPU-MEASURED: 0, the lane probe's, a lower bound)
+(gd-cal '(0 22000000000 50000 1 0 1))
+(assert (= (gd-loop 1 1 1000000 32 64) +plnk-gpu+))
+(assert (= (plng-gpu-measured) 0))
+(plng-begin 1 0 1 1000000 32 0 32)
+(plng-fact +plnk-alu+ 0 64)
+(assert (= (plng-gpu-kernel 7 1000000000000 1000000000) 0))
+(assert (= (plng-gpu-kernel 0 1000000000000 1000000000) 1))
+(assert (/= (plng-decide) +plnk-gpu+))
+(assert (= (plng-gpu-refuse) +plnk-gpu-price+))
+(assert (= (plng-gpu-measured) 1))
+(assert (= (plng-gpu-lat) 1000000000000))
+(assert (= (gd-loop 1 1 1000000 32 64) +plnk-gpu+))
+(assert (= (plng-gpu-measured) 0))
+
 ;; Host calls or nested loops never go to GPU
 (plng-begin 0 0 1 1000000 32 0 32)
 (plng-fact +plnk-alu+ 0 64)

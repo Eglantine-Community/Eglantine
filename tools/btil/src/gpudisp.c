@@ -88,6 +88,8 @@ static uint64_t probe_median_u64(uint64_t *vals, uint32_t n)
 #define PROBE_CPU_ITEMS 4096u
 #define PROBE_RUNS 5u
 #define PROBE_WG_RUNS 3u
+#define PROBE_WARM_DISPATCHES 16u /* full-device dispatches before the launch is timed: the device out of its idle state */
+#define PROBE_LAUNCH_RUNS 15u     /* noop dispatches the launch is the least of */
 
 static uint32_t probe_alu_ref_item(uint32_t gid, uint32_t iters)
 {
@@ -239,6 +241,31 @@ int ctil_gpu_split(uint64_t n, uint64_t gran, uint32_t nslots,
 		*out_end_fs = end;
 	return 1;
 }
+
+uint64_t ctil_gpu_kernel_key(const uint32_t *words, uint32_t nwords)
+{
+	uint64_t h = UINT64_C(14695981039346656037);
+	uint32_t i = 5u, k;
+	if (!words || nwords < 5u)
+		return 0;
+	for (k = 0; k < 5u; k++)
+		h = (h ^ (uint64_t)words[k]) * UINT64_C(1099511628211);
+	while (i < nwords) {
+		uint32_t wc = words[i] >> 16, op = words[i] & 0xFFFFu;
+		if (wc == 0 || i + wc > nwords)
+			wc = nwords - i; /* not SPIR-V: the rest as words */
+		for (k = 0; k < wc; k++) {
+			/* OpSpecConstant (50): result type, id, then its default value, which is not the kernel's */
+			uint32_t w = (op == 50u && k >= 3u) ? 0u : words[i + k];
+			h = (h ^ (uint64_t)w) * UINT64_C(1099511628211);
+		}
+		i += wc;
+	}
+	return h ? h : 1u;
+}
+
+/* ctil_gpu_force_slot's: the slot a dispatch must run on (UINT32_MAX: any, priced) */
+static uint32_t g_force_slot = UINT32_MAX;
 
 /* A * B, or UINT64_MAX past it */
 static uint64_t sat_mul_u64(uint64_t a, uint64_t b)
@@ -1192,11 +1219,27 @@ static void probe_one_vk_device(const struct vk_session *vs, VkPhysicalDevice pd
 	if (pp.limits.maxComputeWorkGroupCount[0] > 0 && probe_wgs > pp.limits.maxComputeWorkGroupCount[0])
 		probe_wgs = pp.limits.maxComputeWorkGroupCount[0];
 
-	/* Probe A: minimal 1-WG noop (iters=0) submit+wait round-trip latency */
-	if (!probe_time_cpu_dispatch(dev, q, cb, fence, pipe, pl, ds, 0u, 1u,
-	                             d_rcb, d_bcb, d_ecb, d_bindp, d_bindds, d_push, d_disp,
-	                             d_rfences, d_submit, d_wfences, &launch_ns))
-		goto cleanup;
+	/* Probe A: minimal 1-WG noop (iters=0) submit+wait round-trip latency, after PROBE_WARM_DISPATCHES dispatches of
+	 * the whole device (out of its idle state), the least of PROBE_LAUNCH_RUNS (a round trip is never shorter than
+	 * the device's; a longer one is the host's wake-up or another process) */
+	{
+		uint64_t warm_ns = 0, one_ns = 0;
+		uint32_t k;
+		for (k = 0; k < PROBE_WARM_DISPATCHES; k++)
+			if (!probe_time_cpu_dispatch(dev, q, cb, fence, pipe, pl, ds, iters, probe_wgs, d_rcb, d_bcb, d_ecb,
+			                             d_bindp, d_bindds, d_push, d_disp, d_rfences, d_submit, d_wfences, &warm_ns))
+				goto cleanup;
+		launch_ns = UINT64_MAX;
+		for (k = 0; k < PROBE_LAUNCH_RUNS; k++) {
+			if (!probe_time_cpu_dispatch(dev, q, cb, fence, pipe, pl, ds, 0u, 1u, d_rcb, d_bcb, d_ecb, d_bindp,
+			                             d_bindds, d_push, d_disp, d_rfences, d_submit, d_wfences, &one_ns))
+				goto cleanup;
+			if (one_ns < launch_ns)
+				launch_ns = one_ns;
+		}
+		out->warm_dispatches = PROBE_WARM_DISPATCHES;
+		out->launch_runs = PROBE_LAUNCH_RUNS;
+	}
 
 	/* Probe B: 1 WG vs 256 WGs with iters=64 (differential throughput + correctness check) */
 	if (qp != VK_NULL_HANDLE) {
@@ -2168,7 +2211,7 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32
 				break;
 			}
 		}
-		if (!sl || sl->shadowed || sl->compute_queues == 0)
+		if (!sl || sl->shadowed || sl->compute_queues == 0 || (g_force_slot != UINT32_MAX && idx != g_force_slot))
 			continue;
 		bname = sl->backend ? sl->backend : "vk";
 		if (!gpu_find_backend_locked(bname))
@@ -2487,6 +2530,22 @@ void ctil_gpu_force_fail(int fail)
 	gpu_unlock();
 }
 
+static void (*g_dispatch_log)(uint32_t, uint64_t, uint32_t, uint64_t);
+
+void ctil_gpu_force_slot(uint32_t index)
+{
+	gpu_lock();
+	g_force_slot = index;
+	gpu_unlock();
+}
+
+void ctil_gpu_set_dispatch_log(void (*fn)(uint32_t slot, uint64_t key, uint32_t n, uint64_t exec_fs))
+{
+	gpu_lock();
+	g_dispatch_log = fn;
+	gpu_unlock();
+}
+
 void ctil_gpu_force_gpu(int on)
 {
 	gpu_lock();
@@ -2530,7 +2589,8 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	uint32_t u0_words[16];
 	uint32_t *buf_byte_offs = NULL, *buf_off_words = NULL, *buf_wcnts = NULL, *buf_words = NULL;
 	uint64_t up_bytes = 0, rb_bytes = 0;
-	uint64_t ops, cpu_per, gpu_total, cpu_total;
+	uint64_t ops, cpu_per, gpu_total, cpu_total, t_disp0 = 0, t_disp1 = 0;
+	void (*log_fn)(uint32_t, uint64_t, uint32_t, uint64_t) = NULL;
 	int force_fail, force_gpu, trapped = 0;
 
 	(void)gl;
@@ -2746,6 +2806,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		req.groups_x = groups_x;
 		req.groups_y = 1u;
 		req.groups_z = 1u;
+		t_disp0 = probe_now_ns();
 		if (ops->upload && !ops->upload(&handle, &req))
 			ok = 0;
 		if (ok && ops->launch && !ops->launch(handle, &req))
@@ -2763,6 +2824,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		}
 		if (ok && force_fail == 2)
 			ok = 0;
+		t_disp1 = probe_now_ns();
 		if (ops->finish)
 			ops->finish(handle);
 		if (!ok) {
@@ -2809,7 +2871,19 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	g_gpu_stats.last_groups_x = groups_x;
 	g_gpu_stats.last_exec_counter = buf_words[0];
 	g_gpu_stats.last_backend = slot.backend ? slot.backend : "vk";
+	{
+		const struct ctil_gpu_kernel_blob *kb = ctil_gpu_find_blob(kdesc, g_gpu_stats.last_backend);
+		g_gpu_stats.last_key = kb ? ctil_gpu_kernel_key((const uint32_t *)kb->code, kb->code_bytes / 4u) : 0;
+	}
+	g_gpu_stats.last_n = n;
+	g_gpu_stats.last_dispatch_fs = t_disp1 > t_disp0 ? (t_disp1 - t_disp0) * UINT64_C(1000000) : 0;
+	log_fn = g_dispatch_log;
 	gpu_unlock();
+	if (log_fn) {
+		/* the kernel's own time: the dispatch less the probed launch and copies (probe_batch_fs with no work) */
+		uint64_t fixed = probe_batch_fs(&probe, 0u, 0u, up_bytes + rb_bytes), d = g_gpu_stats.last_dispatch_fs;
+		log_fn(slot.index, g_gpu_stats.last_key, n, d > fixed ? d - fixed : 1u);
+	}
 
 	free(buf_words);
 	free(buf_byte_offs);

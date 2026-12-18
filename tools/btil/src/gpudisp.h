@@ -52,6 +52,8 @@ struct ctil_gpu_probe {
 	uint64_t stage_mbps;    /* host-visible staging memcpy rate (MB/s) */
 	uint64_t cost_fs;       /* composite 64-WG reference batch cost (launch_fs + 64 * wg_fs, fs) */
 	uint32_t wg_size;       /* calibrated compute workgroup size (fastest probed multiple of subgroup size) */
+	uint32_t warm_dispatches; /* the full-device dispatches run before launch_fs was timed */
+	uint32_t launch_runs;   /* the timings (each the median of 5 noop dispatches) launch_fs is the least of */
 };
 
 struct ctil_cpu_probe {
@@ -172,7 +174,21 @@ struct ctil_gpu_stats {
 	uint32_t last_groups_x;
 	uint32_t last_exec_counter;
 	const char *last_backend;
+	/* the last GPU dispatch: its kernel's key (ctil_gpu_kernel_key of its blob), its iterations, and the wall time
+	 * of its upload, launch and readback (fs): a per-kernel calibration's measure (ctil --gpu-calibrate) */
+	uint64_t last_key;
+	uint32_t last_n;
+	uint64_t last_dispatch_fs;
 };
+
+/* A per-kernel calibration's log (tests/isel/gpucal.cmake): FN is called after each GPU dispatch that ran, with its
+ * slot, its kernel's key, its iterations and its kernel's time: the dispatch's wall time less the slot's probed
+ * launch and its copies at the probed rate (fs, at least 1). NULL stops it. */
+void ctil_gpu_set_dispatch_log(void (*fn)(uint32_t slot, uint64_t key, uint32_t n, uint64_t exec_fs));
+
+/* A kernel's identity across builds and calibrations: FNV-1a 64 of its SPIR-V words, each OpSpecConstant's
+ * default value left out (the workgroup size a calibration picks, #2500's SpecId 0). 0 for no words. */
+uint64_t ctil_gpu_kernel_key(const uint32_t *words, uint32_t nwords);
 
 /* Transactionally execute an independent loop on any calibrated GPU slot via ctil_gpu_backend_ops
  * or fall back to CPU (ctil_engine_par_for) based on calibrated runtime pricing and probes. */
@@ -187,6 +203,8 @@ void ctil_gpu_force_fail(int fail);
 /* For tests that check the GPU's results against the CPU's: 1 runs every kernel the build has on the GPU,
  * whatever the price (a dispatch still falls back when it fails or traps); 0 = normal, priced. */
 void ctil_gpu_force_gpu(int on);
+/* For a per-kernel calibration: the dispatch runs only on the slot of probe index INDEX (UINT32_MAX: any, priced). */
+void ctil_gpu_force_slot(uint32_t index);
 
 #ifndef CTIL_GPU_FOR_KERNEL
 #define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) ctil_gpu_for((fn), (ctx), (n), (kdesc), (gl), (gp), (cp))

@@ -6151,61 +6151,198 @@ static uint64_t plan_call(const char *name, const uint64_t *a)
 
 static uint32_t gpu_cal_wg_size = 0u;
 
-/* --gpu-plan: the CPU's probe, then each calibrated GPU slot a domain of plancore's table (PLNG-GPU-SLOT), with
- * the measures of its probe as they are and the copies' rate as the dispatch takes it (gpudisp.c's ctil_gpu_for);
- * a slot shadowed by a better tier of the same device, with no compute queue, or with no lane price is none. The
- * kernels' workgroup size (grvkern's default) is the slot of least probe cost's */
-static void plan_calibrate_gpu(void)
+/* ---- a calibration: this machine's slots as the probes measured them, and kernels as they ran -----------------
+ *
+ * ctil --gpu-calibrate FILE writes the CPU's probe and each usable slot's (a slot shadowed by a better tier of the
+ * same device, with no compute queue, or with no lane price is none); ctil --gpu-cal FILE plans from them instead of
+ * probing, so that two runs (ctil's two stages, docs/ctil.md "Engines") plan alike. A per-kernel calibration
+ * (tests/isel/gpucal.cmake) appends a "kernel" line for each kernel it ran: on slot INDEX, the kernel of key KEY
+ * (ctil_gpu_kernel_key) took LAT_FS for an iteration alone and PER_FS an iteration at its largest count. Lines:
+ *   # comment
+ *   cpu OP_FS
+ *   slot INDEX LAUNCH_FS OP_FS LANE_FS MBPS INT64 WG WARM RUNS VENDOR DEVICE DRIVER DRIVER_VERSION : NAME
+ *   kernel INDEX KEY LAT_FS PER_FS ITEMS : NAME */
+
+#define GPU_CAL_SLOTS CTIL_GPU_SLOTS_MAX
+#define GPU_CAL_KERNELS 64
+
+typedef struct {
+	uint32_t index, int64_ok, wg;
+	uint64_t launch_fs, op_fs, lane_fs, mbps;
+} gpu_cal_slot;
+
+typedef struct {
+	uint32_t index;
+	uint64_t key, lat_fs, per_fs;
+} gpu_cal_kernel;
+
+static uint64_t gpu_cal_cpu_op_fs;
+static gpu_cal_slot gpu_cal_slots[GPU_CAL_SLOTS];
+static uint32_t gpu_cal_nslots;
+static gpu_cal_kernel gpu_cal_kernels[GPU_CAL_KERNELS];
+static uint32_t gpu_cal_nkernels;
+
+/* the copies' rate of probe P as the dispatch takes it (gpudisp.c): the slower of the device copy and the staging */
+static uint64_t gpu_cal_mbps(const struct ctil_gpu_probe *p)
+{
+	uint64_t mbps = p->copy_mbps;
+	if (p->stage_mbps > 0 && (mbps == 0 || p->stage_mbps < mbps))
+		mbps = p->stage_mbps;
+	return mbps;
+}
+
+/* this machine's probes into gpu_cal_*: the CPU's and every usable slot's (the cheapest's workgroup size the
+ * kernels' default); the slots' discovery into GS (NS of them) */
+static void gpu_cal_probe(struct ctil_gpu_slot *gs, uint32_t *ns, struct ctil_gpu_probe *gp, uint32_t *ngp)
 {
 	struct ctil_cpu_probe cp;
-	struct ctil_gpu_slot gs[CTIL_GPU_SLOTS_MAX];
-	struct ctil_gpu_probe gp[CTIL_GPU_SLOTS_MAX];
-	uint32_t ns, ng, i, j;
+	uint32_t i, j;
 	const struct ctil_gpu_probe *best = NULL;
-	const struct ctil_gpu_slot *best_slot = NULL;
-	uint64_t a[8];
-
-	if (!plan_entry("PLNG-GPU-CAL") || !plan_entry("PLNG-GPU-SLOT"))
-		return;
-	memset(a, 0, sizeof a);
 	ctil_cpu_probe(&cp);
-	a[0] = cp.ok && cp.op_fs > 0;
-	a[1] = cp.op_fs;
-	if (!plan_call("PLNG-GPU-CAL", a))
-		return;
-	ns = ctil_gpu_discover(gs, CTIL_GPU_SLOTS_MAX);
-	ng = ctil_gpu_probe(UINT32_MAX, gp, CTIL_GPU_SLOTS_MAX);
-	for (i = 0; i < ng; i++) {
+	gpu_cal_cpu_op_fs = cp.ok ? cp.op_fs : 0;
+	gpu_cal_nslots = 0;
+	*ns = ctil_gpu_discover(gs, CTIL_GPU_SLOTS_MAX);
+	*ngp = ctil_gpu_probe(UINT32_MAX, gp, CTIL_GPU_SLOTS_MAX);
+	for (i = 0; i < *ngp; i++) {
 		const struct ctil_gpu_slot *sl = NULL;
-		uint64_t mbps;
-		if (!gp[i].ok || gp[i].op_fs == 0 || gp[i].lane_fs == 0)
+		gpu_cal_slot *c;
+		if (!gp[i].ok || gp[i].op_fs == 0 || gp[i].lane_fs == 0 || gpu_cal_nslots >= GPU_CAL_SLOTS)
 			continue;
-		for (j = 0; j < ns; j++)
+		for (j = 0; j < *ns; j++)
 			if (gs[j].index == gp[i].index) {
 				sl = &gs[j];
 				break;
 			}
 		if (sl && (sl->shadowed || sl->compute_queues == 0))
 			continue;
-		mbps = gp[i].copy_mbps;
-		if (gp[i].stage_mbps > 0 && (mbps == 0 || gp[i].stage_mbps < mbps))
-			mbps = gp[i].stage_mbps;
-		memset(a, 0, sizeof a);
-		a[0] = gp[i].index;
-		a[1] = gp[i].launch_fs;
-		a[2] = gp[i].op_fs;
-		a[3] = gp[i].lane_fs;
-		a[4] = mbps;
-		a[5] = sl ? sl->int64_ok : 1u;
-		plan_call("PLNG-GPU-SLOT", a);
+		c = &gpu_cal_slots[gpu_cal_nslots++];
+		c->index = gp[i].index;
+		c->launch_fs = gp[i].launch_fs;
+		c->op_fs = gp[i].op_fs;
+		c->lane_fs = gp[i].lane_fs;
+		c->mbps = gpu_cal_mbps(&gp[i]);
+		c->int64_ok = sl ? sl->int64_ok : 1u;
+		c->wg = gp[i].wg_size ? gp[i].wg_size : (sl ? (sl->wg_size ? sl->wg_size : sl->subgroup_size) : 0u);
 		if (!best || gp[i].cost_fs < best->cost_fs) {
 			best = &gp[i];
-			best_slot = sl;
+			gpu_cal_wg_size = c->wg;
 		}
 	}
-	if (best)
-		gpu_cal_wg_size = best->wg_size ? best->wg_size
-		                                : (best_slot ? (best_slot->wg_size ? best_slot->wg_size : best_slot->subgroup_size) : 0u);
+}
+
+/* ctil --gpu-calibrate FILE: this machine's probes into FILE -> 0, or 1 when FILE cannot be written */
+int ctil_gpu_calibrate(const char *path)
+{
+	struct ctil_gpu_slot gs[CTIL_GPU_SLOTS_MAX];
+	struct ctil_gpu_probe gp[CTIL_GPU_SLOTS_MAX];
+	uint32_t ns, ngp, i, j, k;
+	FILE *f;
+	gpu_cal_probe(gs, &ns, gp, &ngp);
+	f = fopen(path, "w");
+	if (!f) {
+		fprintf(stderr, "ctil: --gpu-calibrate %s: cannot write it\n", path);
+		return 1;
+	}
+	fprintf(f, "# ctil --gpu-calibrate: this machine's GPU slots as tools/btil/src/gpudisp.c's probes measured them\n"
+		   "# (femtoseconds, MB/s), for ctil --gpu-cal. Measured as they are: run it on a quiet machine (lock.sh measure).\n"
+		   "# slot INDEX LAUNCH_FS OP_FS LANE_FS MBPS INT64 WG WARM RUNS VENDOR DEVICE DRIVER DRIVER_VERSION : NAME\n"
+		   "# kernel INDEX KEY LAT_FS PER_FS ITEMS : NAME (tests/isel/gpucal.cmake)\n");
+	for (i = 0; i < ns; i++)
+		fprintf(f, "# discovered slot %u: %s, vendor 0x%04x device 0x%04x driver %u version %u, tier %u%s%s\n",
+			gs[i].index, gs[i].name, gs[i].vendor_id, gs[i].device_id, gs[i].driver_id, gs[i].driver_version,
+			gs[i].tier, gs[i].shadowed ? ", shadowed" : "", gs[i].compute_queues ? "" : ", no compute queue");
+	fprintf(f, "cpu %llu\n# the kernels' default workgroup size: the slot of least probe cost's\nwg %u\n",
+		(unsigned long long)gpu_cal_cpu_op_fs, gpu_cal_wg_size);
+	for (k = 0; k < gpu_cal_nslots; k++) {
+		const gpu_cal_slot *c = &gpu_cal_slots[k];
+		const struct ctil_gpu_slot *sl = NULL;
+		const struct ctil_gpu_probe *p = NULL;
+		for (j = 0; j < ns; j++)
+			if (gs[j].index == c->index)
+				sl = &gs[j];
+		for (j = 0; j < ngp; j++)
+			if (gp[j].index == c->index)
+				p = &gp[j];
+		fprintf(f, "slot %u %llu %llu %llu %llu %u %u %u %u %u %u %u %u : %s\n", c->index,
+			(unsigned long long)c->launch_fs, (unsigned long long)c->op_fs, (unsigned long long)c->lane_fs,
+			(unsigned long long)c->mbps, c->int64_ok, c->wg, p ? p->warm_dispatches : 0u, p ? p->launch_runs : 0u,
+			sl ? sl->vendor_id : 0u, sl ? sl->device_id : 0u, sl ? sl->driver_id : 0u, sl ? sl->driver_version : 0u,
+			sl ? sl->name : "?");
+	}
+	if (fclose(f) != 0) {
+		fprintf(stderr, "ctil: --gpu-calibrate %s: cannot write it\n", path);
+		return 1;
+	}
+	return 0;
+}
+
+/* --gpu-cal FILE into gpu_cal_*: a line it cannot read is an error that names it */
+static void gpu_cal_read(const char *path)
+{
+	char line[1024];
+	unsigned n = 0;
+	FILE *f = fopen(path, "r");
+	if (!f)
+		ctil_error(ABSENT, "--gpu-cal %s: cannot read it", path);
+	gpu_cal_cpu_op_fs = 0;
+	gpu_cal_nslots = gpu_cal_nkernels = 0;
+	gpu_cal_wg_size = 0;
+	while (fgets(line, sizeof line, f)) {
+		unsigned long long a[13];
+		unsigned idx;
+		n++;
+		if (line[0] == '#' || line[0] == '\n')
+			continue;
+		if (sscanf(line, "cpu %llu", &a[0]) == 1)
+			gpu_cal_cpu_op_fs = a[0];
+		else if (sscanf(line, "slot %u %llu %llu %llu %llu %llu %llu", &idx, &a[0], &a[1], &a[2], &a[3], &a[4],
+				&a[5]) == 7) {
+			gpu_cal_slot *c;
+			if (gpu_cal_nslots >= GPU_CAL_SLOTS)
+				ctil_error(ABSENT, "--gpu-cal %s:%u: more than %d slots", path, n, GPU_CAL_SLOTS);
+			c = &gpu_cal_slots[gpu_cal_nslots++];
+			c->index = idx, c->launch_fs = a[0], c->op_fs = a[1], c->lane_fs = a[2], c->mbps = a[3];
+			c->int64_ok = a[4] != 0, c->wg = (uint32_t)a[5];
+		} else if (sscanf(line, "wg %llu", &a[0]) == 1)
+			gpu_cal_wg_size = (uint32_t)a[0];
+		else if (sscanf(line, "kernel %u %llx %llu %llu", &idx, &a[0], &a[1], &a[2]) == 4) {
+			gpu_cal_kernel *kk;
+			if (gpu_cal_nkernels >= GPU_CAL_KERNELS)
+				ctil_error(ABSENT, "--gpu-cal %s:%u: more than %d kernels", path, n, GPU_CAL_KERNELS);
+			kk = &gpu_cal_kernels[gpu_cal_nkernels++];
+			kk->index = idx, kk->key = a[0], kk->lat_fs = a[1], kk->per_fs = a[2];
+		} else
+			ctil_error(ABSENT, "--gpu-cal %s:%u: not a line of a calibration: %s", path, n, line);
+	}
+	fclose(f);
+}
+
+/* --gpu-plan: this run's probes (or --gpu-cal's file) to plancore: the CPU's, then each slot a domain of its table
+ * (PLNG-GPU-SLOT), with the measures as they are */
+static void plan_calibrate_gpu(void)
+{
+	struct ctil_gpu_slot gs[CTIL_GPU_SLOTS_MAX];
+	struct ctil_gpu_probe gp[CTIL_GPU_SLOTS_MAX];
+	uint32_t ns, ngp, k;
+	uint64_t a[8];
+
+	if (!plan_entry("PLNG-GPU-CAL") || !plan_entry("PLNG-GPU-SLOT"))
+		return;
+	if (ctil_opt.gpu_cal)
+		gpu_cal_read(ctil_opt.gpu_cal);
+	else
+		gpu_cal_probe(gs, &ns, gp, &ngp);
+	memset(a, 0, sizeof a);
+	a[0] = gpu_cal_cpu_op_fs > 0;
+	a[1] = gpu_cal_cpu_op_fs;
+	if (!plan_call("PLNG-GPU-CAL", a))
+		return;
+	for (k = 0; k < gpu_cal_nslots; k++) {
+		const gpu_cal_slot *c = &gpu_cal_slots[k];
+		memset(a, 0, sizeof a);
+		a[0] = c->index, a[1] = c->launch_fs, a[2] = c->op_fs, a[3] = c->lane_fs, a[4] = c->mbps, a[5] = c->int64_ok;
+		plan_call("PLNG-GPU-SLOT", a);
+	}
 }
 
 /* 1 when plancore has a GPU's prices (--gpu-plan, or PLNG-GPU-CAL from Lisp): it may plan +PLNK-GPU+, and the
@@ -6276,6 +6413,7 @@ typedef struct {
 	uint32_t flags;
 	const char *why; /* PLNK_FLAG_NO_KERNEL: what the kernel lowering refused, at WHY_FORM */
 	L why_form;
+	uint64_t key; /* PLNK_FLAG_KERNEL: the kernel's ctil_gpu_kernel_key */
 } gpu_loop_info;
 
 /* plancore's +PLNK-GPU-...+ (PLNG-GPU-REFUSE) */
@@ -6299,6 +6437,9 @@ static const char *const gpu_refuse_reasons[] = {
 };
 
 /* the plan of a loop of facts F; *THR and *SMALL the split's threshold and plan of one thread */
+/* 1 when the last plan_decide's GPU prices are its kernel's measures (a calibration's), 0 when the lane probe's */
+static int plan_gpu_measured;
+
 /* a loop's plan as plancore's segments (PLNG-SEGS): from count FROM[I] (the first 1), plan PLAN[I], on the GPU slot
  * SLOT[I] (a GPU one's) */
 #define PLAN_SEGS_MAX 80
@@ -6329,6 +6470,7 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 	uint64_t a[8];
 	int k, d, plan, i, ns;
 	sg->n = 0;
+	plan_gpu_measured = 0;
 	*thr = 0;
 	*small = leaf ? PLAN_LANES : PLAN_SERIAL;
 	*item = 0;
@@ -6367,6 +6509,16 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 			plan_call("PLNG-GPU-ARR", a);
 		}
 	}
+	/* the kernel's own measures on a slot, a calibration's (--gpu-cal): they take the place of the probes' lane */
+	if (gi && gi->key && plan_entry("PLNG-GPU-KERNEL"))
+		for (i = 0; i < (int)gpu_cal_nkernels; i++)
+			if (gpu_cal_kernels[i].key == gi->key) {
+				memset(a, 0, sizeof a);
+				a[0] = gpu_cal_kernels[i].index;
+				a[1] = gpu_cal_kernels[i].lat_fs;
+				a[2] = gpu_cal_kernels[i].per_fs;
+				plan_call("PLNG-GPU-KERNEL", a);
+			}
 	plan = (int)plan_call("PLNG-DECIDE", a);
 	*thr = (uint32_t)plan_call("PLNG-THRESHOLD", a);
 	*small = (int)plan_call("PLNG-SMALL", a);
@@ -6380,6 +6532,7 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 		*gpu_per = plan_entry("PLNG-GPU-PER") ? plan_call("PLNG-GPU-PER", a) : 0;
 		*gpu_lat = plan_entry("PLNG-GPU-LAT") ? plan_call("PLNG-GPU-LAT", a) : 0;
 		*cpu_per = plan_entry("PLNG-CPU-PER") ? plan_call("PLNG-CPU-PER", a) : 0;
+		plan_gpu_measured = plan_entry("PLNG-GPU-MEASURED") ? (int)plan_call("PLNG-GPU-MEASURED", a) : 0;
 	}
 	if (plan < PLAN_SERIAL || plan > PLAN_GPU || *small < PLAN_SERIAL || *small > PLAN_LANES)
 		ctil_error(ABSENT, "the plan engine gave the plan %d (small %d): no such plan", plan, *small);
@@ -6858,9 +7011,10 @@ static cv lw_independent(fctx *c, L form, int want)
 			fprintf(stderr, ")");
 		}
 		if (gpu_refuse == PLNK_GPU_OK || gpu_refuse == PLNK_GPU_PRICE)
-			fprintf(stderr, " (gpu%s: launch=%llu per=%llu lane=%llu cpu_per=%llu fs)",
+			fprintf(stderr, " (gpu%s: launch=%llu per=%llu lane=%llu cpu_per=%llu fs, %s)",
 				gpu_refuse == PLNK_GPU_PRICE ? " by price" : "", (unsigned long long)gpu_launch,
-				(unsigned long long)gpu_per, (unsigned long long)gpu_lat, (unsigned long long)cpu_per);
+				(unsigned long long)gpu_per, (unsigned long long)gpu_lat, (unsigned long long)cpu_per,
+				plan_gpu_measured ? "the kernel's measures" : "the lane probe's: a lower bound");
 		fprintf(stderr, "; leaf %d nest %d count %s%u bits %d ctx %u wmax %u item %.1f cycles; facts", leaf,
 			indep_depth, has_const ? "" : "max ", has_const ? kount : (cbits >= 32 ? 0xFFFFFFFFu : (1u << cbits) - 1),
 			cbits, ctxb, f.wmax, (double)item / 1000.0);

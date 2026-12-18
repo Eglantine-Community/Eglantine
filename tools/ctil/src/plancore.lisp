@@ -212,6 +212,13 @@
   (gpu-lane-fs +plnk-gpu-max+ (unsigned-byte 64))
   (gpu-mbps +plnk-gpu-max+ (unsigned-byte 64))
   (gpu-int64 +plnk-gpu-max+)
+  ;; the loop's kernel as a calibration measured it on slot K (PLNG-GPU-KERNEL): an iteration alone and an
+  ;; iteration at its largest count, in place of the probes' lane and rate; GPU-MEASURED 1 when the reported
+  ;; slot's prices are those (else the lane probe's, a lower bound)
+  (gpu-kset +plnk-gpu-max+)
+  (gpu-klat +plnk-gpu-max+ (unsigned-byte 64))
+  (gpu-kper +plnk-gpu-max+ (unsigned-byte 64))
+  (gpu-measured)
   (cpu-op-fs nil (unsigned-byte 64))
   (gpu-bytes)
   (gpu-up-bytes nil (unsigned-byte 64))
@@ -405,9 +412,14 @@
         (declare (type (unsigned-byte 64) pk) (type u32 m))
         (plnk-dom (+ +plnk-dom-gpu+ k) m
                   (plnk-fs-to-mc (plnkg gpu-launch-fs k))
-                  (max 1 (plnk-fs-to-mc (pp-rt-sat-mul ops (plnkg gpu-op-fs k))))
-                  ;; an iteration's chain in one lane: both factors below 2^32
-                  (plnk-fs-to-mc (* op (min (plnkg gpu-lane-fs k) #xFFFFFFFF)))
+                  (max 1 (plnk-fs-to-mc (if (/= (plnkg gpu-kset k) 0)
+                                            (plnkg gpu-kper k)
+                                            (pp-rt-sat-mul ops (plnkg gpu-op-fs k)))))
+                  ;; an iteration's chain in one lane: the kernel's measure, else the probe's lane (both factors
+                  ;; below 2^32)
+                  (plnk-fs-to-mc (if (/= (plnkg gpu-kset k) 0)
+                                     (plnkg gpu-klat k)
+                                     (* op (min (plnkg gpu-lane-fs k) #xFFFFFFFF))))
                   (if (or (not int64-p) (/= (plnkg gpu-int64 k) 0)) 1 0))
         ;; the copies between the host's memory and the slot's, each way at the measured rate
         (setf (aref (pprt-xfer-launch tbl) m) 0 (aref (pprt-xfer-per-kib tbl) m) pk (aref (pprt-xfer-bmask tbl) m) 0
@@ -449,8 +461,14 @@
          (item-move (if (and (> item-b 0) (> mbps 0)) (floor (* (min item-b #xFFFFFFFF) 1000000000) mbps) 0)))
     (declare (type (unsigned-byte 64) mbps ctx-move item-move))
     (setf (plnkg gpu-eff-launch) (pp-rt-sat-add (plnkg gpu-launch-fs k) ctx-move)
-          (plnkg gpu-per) (max 1 (pp-rt-sat-add (pp-rt-sat-mul ops (plnkg gpu-op-fs k)) item-move))
-          (plnkg gpu-lat) (* (min ops #xFFFFFFFF) (min (plnkg gpu-lane-fs k) #xFFFFFFFF))
+          (plnkg gpu-per) (max 1 (pp-rt-sat-add (if (/= (plnkg gpu-kset k) 0)
+                                                    (plnkg gpu-kper k)
+                                                    (pp-rt-sat-mul ops (plnkg gpu-op-fs k)))
+                                                item-move))
+          (plnkg gpu-lat) (if (/= (plnkg gpu-kset k) 0)
+                              (plnkg gpu-klat k)
+                              (* (min ops #xFFFFFFFF) (min (plnkg gpu-lane-fs k) #xFFFFFFFF)))
+          (plnkg gpu-measured) (plnkg gpu-kset k)
           (plnkg gpu-xfer-fs) item-move
           (plnkg cpu-per) cpu-best-per)
     nil))
@@ -557,8 +575,9 @@
         (plnkg cbits) cbits (plnkg ctx) ctx (plnkg wmax) wmax
         (plnkg gpu-bytes) 0 (plnkg gpu-up-bytes) 0 (plnkg gpu-rb-bytes) 0
         (plnkg gpu-xfer-set) 0 (plnkg gpu-xfer-fs) 0
-        (plnkg gpu-flags) 0 (plnkg gpu-refuse) 0)
+        (plnkg gpu-flags) 0 (plnkg gpu-refuse) 0 (plnkg gpu-measured) 0)
   (dotimes (k +plnk-facts+) (setf (plnkg facts k) 0))
+  (dotimes (k +plnk-gpu-max+) (setf (plnkg gpu-kset k) 0))
   0)
 
 (plan-entry plng-fact "fact" (class depth n)
@@ -628,6 +647,23 @@
             (plnkg gpu-lane-fs k) lane-fs (plnkg gpu-mbps k) copy-mbps (plnkg gpu-int64 k) (if (= int64 0) 0 1)
             (plnkg gpu-n) (+ k 1))))
   (plnkg gpu-n))
+
+(plan-entry plng-gpu-kernel "gpu_kernel" (index lat-fs per-fs)
+  "the loop's kernel as a calibration measured it on slot INDEX (ctil_gpu_probe's index): LAT-FS an iteration
+   alone, PER-FS an iteration at its largest count; they take the place of the probe's lane and rate for this loop
+   (PLNG-BEGIN forgets them) -> 1 when INDEX is a calibrated slot"
+  (declare (type u32 index) (type u64 lat-fs per-fs))
+  (let ((r 0))
+    (declare (type u32 r))
+    (dotimes (k (plnkg gpu-n))
+      (when (= (plnkg gpu-index k) index)
+        (setf (plnkg gpu-kset k) 1 (plnkg gpu-klat k) lat-fs (plnkg gpu-kper k) (max 1 per-fs) r 1)))
+    r))
+
+(plan-entry plng-gpu-measured "gpu_measured" ()
+  "1 when the last decision's reported GPU prices are its kernel's measures (PLNG-GPU-KERNEL), 0 when the lane
+   probe's: a lower bound of a kernel's"
+  (plnkg gpu-measured))
 
 (plan-entry plng-gpu-ok "gpu_ok" ()
   "1 when PLNG-GPU-CAL and PLNG-GPU-SLOT gave a GPU's prices: a loop may be planned on one, its kernel worth

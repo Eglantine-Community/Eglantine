@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  *   ctil --read FILE...            print every form read (reader tests)
+ *   ctil --gpu-calibrate FILE      this machine's GPU slots as gpudisp.c's probes measured them, for --gpu-cal
  *   ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...
  *                                    load the CL prelude, then evaluate the
  *                                    files (evaluator tests: golden output)
@@ -32,6 +33,7 @@
  *   --indep-debug      each independent loop's checks;  --plan-debug  each one's facts and plan
  *   --recognise        a DOTIMES proved independent from its accesses is planned as one (recog.inc)
  *   --gpu-plan         calibrate CPU/GPU probes for plancore +PLNK-GPU+ dispatch (default off: CPU)
+ *   --gpu-cal FILE     the same, from FILE's measures (ctil --gpu-calibrate FILE writes them), not this run's
  *   --profile FILE     the Lisp functions' CPU time, sampled in ctil and its workers, to FILE (prof.c)
  *   --profile-us N     the interval of its samples that ctil asks, microseconds (1000)
  *
@@ -56,13 +58,14 @@ void eval_prims_init(void);
 static void usage(void)
 {
 	fputs("usage: ctil --read FILE...\n"
+	      "       ctil --gpu-calibrate FILE\n"
 	      "       ctil --eval [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] FILE...\n"
 	      "       ctil --emit OUT.c [--cache DIR [--cache-max MIB] [--cache-verify]] [-P PRELUDE] [-R RESOLUTES]\n"
 	      "                         [--prefix NAME] [--engine ENGINE] FILE...\n"
 	      "       @FILE reads whitespace-separated arguments from FILE (quotes kept)\n"
 	      "  options of every mode: --workers N, --set NAME=VALUE, --time, --gc-stats, --gc-stress N,\n"
 	      "                         --independent serial|workers|lanes|gpu|all, --indep-debug, --plan-debug,\n"
-	      "                         --recognise, --gpu-plan, --profile FILE [--profile-us N]\n",
+	      "                         --recognise, --gpu-plan, --gpu-cal FILE, --profile FILE [--profile-us N]\n",
 	      stderr);
 	exit(2);
 }
@@ -255,14 +258,17 @@ static int run_taken(const char *cache, long cache_max, const char *mode, const 
 	int taken, k;
 	if (!cache)
 		return 0;
-	all = malloc((size_t)(nfiles + 2) * sizeof *all);
+	all = malloc((size_t)(nfiles + 3) * sizeof *all);
 	if (!all) {
-		fprintf(stderr, "ctil: --cache %s: no memory for the list of %d files\n", cache, nfiles + 2);
+		fprintf(stderr, "ctil: --cache %s: no memory for the list of %d files\n", cache, nfiles + 3);
 		exit(1);
 	}
 	all[0] = (char *)prelude, all[1] = (char *)ctil_lisp_paths[1];
 	for (k = 0; k < nfiles; k++)
 		all[2 + k] = files[k];
+	/* --gpu-cal's file: its measures are the plans' (lower.c) */
+	if (ctil_opt.gpu_cal)
+		all[2 + nfiles++] = (char *)ctil_opt.gpu_cal;
 	taken = runcache_take(cache, cache_max, mode, out, res, prefix, nfiles + 2, all);
 	free(all);
 	return taken;
@@ -391,6 +397,8 @@ static void take_options(int *argc, char **argv)
 			ctil_opt.plan_debug = 1;
 		else if (!strcmp(a, "--gpu-plan"))
 			ctil_opt.gpu_plan = 1;
+		else if (v && !strcmp(a, "--gpu-cal"))
+			ctil_opt.gpu_plan = 1, ctil_opt.gpu_cal = v, i++;
 		else if (v && !strcmp(a, "--profile"))
 			ctil_opt.profile = v, i++;
 		else if (v && !strcmp(a, "--profile-us"))
@@ -450,6 +458,11 @@ static int run(int argc, char **argv)
 		worker_fail(ctil_err_msg); /* in a worker: the message to ctil, and the worker ends */
 		fprintf(stderr, "ctil: %s\n", ctil_err_msg);
 		return 1;
+	}
+	if (!strcmp(argv[1], "--gpu-calibrate")) {
+		if (argc != 3)
+			usage();
+		return ctil_gpu_calibrate(argv[2]);
 	}
 	if (!strcmp(argv[1], "--read")) {
 		SYM_VALUE(intern("*PACKAGE*")) = pkg_user->obj;
@@ -550,8 +563,9 @@ static int run(int argc, char **argv)
 			snprintf(mode, sizeof mode, "emit%s%.80s", engine ? " --engine " : "", engine ? engine : "");
 			verify_needs(cache);
 			/* --gpu-plan's plans are the probes' of this run (lower.c's plan_calibrate_gpu): no key has them, so
-			 * such a run takes nothing from the cache and keeps nothing there */
-			if (!worker_is_child() && !ctil_opt.profile && !ctil_opt.gpu_plan &&
+			 * such a run takes nothing from the cache and keeps nothing there. --gpu-cal's are its file's, one
+			 * of the key's files (run_taken) */
+			if (!worker_is_child() && !ctil_opt.profile && (!ctil_opt.gpu_plan || ctil_opt.gpu_cal) &&
 			    run_taken(cache, cache_max, mode, outp, res, ctil_prefix, prelude, argc - i, argv + i))
 				return 0;
 		}
