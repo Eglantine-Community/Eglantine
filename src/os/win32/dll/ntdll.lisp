@@ -546,6 +546,128 @@
 ;;; (end of nt/reg.lisp)
 
 ;;; ---- the system calls: system, process, thread and token information, time (nt/sysinfo.lisp) ----
+;; [WINESRC] dlls/ntdll/unix/time.c, NtQuerySystemTime; the bodies are nt/sysinfo.lisp's
+(defwin32-stdcall "NtQuerySystemTime" :ret :i32 :args ((time :addr))
+  (si-query-system-time time))
+
+;; [WINESRC] dlls/ntdll/unix/sync.c, NtQueryPerformanceCounter: 10 MHz
+(defwin32-stdcall "NtQueryPerformanceCounter" :ret :i32 :args ((counter :addr) (frequency :addr))
+  (si-perf-counter counter frequency))
+
+;; [WINESRC] dlls/ntdll/unix/sync.c, NtQueryTimerResolution and NtSetTimerResolution
+(defwin32-stdcall "NtQueryTimerResolution" :ret :i32 :args ((min-res :addr) (max-res :addr) (current-res :addr))
+  (si-timer-query min-res max-res current-res))
+
+(defwin32-stdcall "NtSetTimerResolution" :ret :i32 :args ((res :u32) (set :u8) (current-res :addr))
+  (si-timer-set res set current-res))
+
+;; [WINESRC] dlls/ntdll/unix/sync.c, NtGetTickCount
+(defwin32-stdcall "NtGetTickCount" :ret :u32 :args ()
+  (si-tick-count))
+
+;; [WINESRC] dlls/ntdll/unix/system.c, NtQuerySystemInformation and NtQuerySystemInformationEx
+(defwin32-stdcall "NtQuerySystemInformation" :ret :i32 :args ((class :i32) (info :addr) (size :u32) (ret-size :addr))
+  (si-query class info size ret-size))
+
+(defwin32-stdcall "NtQuerySystemInformationEx" :ret :i32 :args ((class :i32) (query :addr) (query-len :u32) (info :addr) (size :u32) (ret-size :addr))
+  (si-query-ex class query query-len info size ret-size))
+
+;; [WINESRC] dlls/ntdll/unix/process.c, NtQueryInformationProcess and NtSetInformationProcess
+(defwin32-stdcall "NtQueryInformationProcess" :ret :i32 :args ((handle :addr) (class :i32) (info :addr) (size :u32) (ret-len :addr))
+  (si-proc-query handle class info size ret-len))
+
+(defwin32-stdcall "NtSetInformationProcess" :ret :i32 :args ((handle :addr) (class :i32) (info :addr) (size :u32))
+  (si-proc-set handle class info size))
+
+;; [WINESRC] dlls/ntdll/unix/thread.c, NtQueryInformationThread and NtSetInformationThread
+(defwin32-stdcall "NtQueryInformationThread" :ret :i32 :args ((handle :addr) (class :i32) (data :addr) (length :u32) (ret-len :addr))
+  (si-thr-query handle class data length ret-len))
+
+(defwin32-stdcall "NtSetInformationThread" :ret :i32 :args ((handle :addr) (class :i32) (data :addr) (length :u32))
+  (si-thr-set handle class data length))
+
+;; [WINESRC] dlls/ntdll/unix/security.c, the token calls
+(defwin32-stdcall "NtOpenProcessToken" :ret :i32 :args ((process :addr) (access :u32) (handle :addr))
+  (si-tok-open-process process access handle))
+
+(defwin32-stdcall "NtOpenProcessTokenEx" :ret :i32 :args ((process :addr) (access :u32) (attributes :u32) (handle :addr))
+  (si-tok-open-process process access handle))
+
+(defwin32-stdcall "NtOpenThreadToken" :ret :i32 :args ((thread :addr) (access :u32) (self :u8) (handle :addr))
+  (si-tok-open-thread thread handle))
+
+(defwin32-stdcall "NtOpenThreadTokenEx" :ret :i32 :args ((thread :addr) (access :u32) (self :u8) (attributes :u32) (handle :addr))
+  (si-tok-open-thread thread handle))
+
+(defwin32-stdcall "NtQueryInformationToken" :ret :i32 :args ((token :addr) (class :i32) (info :addr) (length :u32) (retlen :addr))
+  (si-tok-query token class info length retlen))
+
+(defwin32-stdcall "NtSetInformationToken" :ret :i32 :args ((token :addr) (class :i32) (info :addr) (length :u32))
+  (si-refuse "NtSetInformationToken"))
+
+(defwin32-stdcall "NtAdjustPrivilegesToken" :ret :i32 :args ((token :addr) (disable :u8) (privs :addr) (length :u32) (prev :addr) (retlen :addr))
+  (si-tok-adjust token disable privs length prev retlen))
+
+(defwin32-stdcall "NtDuplicateToken" :ret :i32 :args ((token :addr) (access :u32) (attr :addr) (effective-only :u8) (type :i32) (handle :addr))
+  (si-tok-dup token access type handle))
+
+(defwin32-stdcall "NtAccessCheck" :ret :i32 :args ((descr :addr) (token :addr) (access :u32) (mapping :addr) (privs :addr) (retlen :addr) (access-granted :addr) (access-status :addr))
+  (si-access-check token access privs retlen access-granted access-status))
+
+(defwin32-stdcall "NtPrivilegeCheck" :ret :i32 :args ((token :addr) (privs :addr) (res :addr))
+  (si-priv-check token privs res))
+
+(defwin32-stdcall "NtAllocateLocallyUniqueId" :ret :i32 :args ((luid :addr))
+  (si-luid luid))
+
+;; [WINESRC] dlls/ntdll/unix/security.c, NtAllocateUuids
+(defwin32-stdcall "NtAllocateUuids" :ret :i32 :args ((time :addr) (delta :addr) (sequence :addr) (seed :addr))
+  (si-uuids time delta sequence seed))
+
+;; [WINESRC] dlls/ntdll/unix/system.c, NtQueryLicenseValue, NtPowerInformation, NtGetCurrentProcessorNumber
+(defwin32-stdcall "NtQueryLicenseValue" :ret :i32 :args ((name :addr) (type :addr) (data :addr) (length :u32) (retlen :addr))
+  (si-licence name type data length retlen))
+
+(defwin32-stdcall "NtPowerInformation" :ret :i32 :args ((level :i32) (input :addr) (in-size :u32) (output :addr) (out-size :u32))
+  (si-refuse "NtPowerInformation"))
+
+;; [WINESRC] dlls/ntdll/unix/thread.c, NtGetCurrentProcessorNumber: the one processor, 0
+(defwin32-stdcall "NtGetCurrentProcessorNumber" :ret :u32 :args ()
+  0)
+
+;; [WINESRC] dlls/ntdll/unix/system.c, NtQuerySystemEnvironmentValue and ...Ex
+(defwin32-stdcall "NtQuerySystemEnvironmentValue" :ret :i32 :args ((name :addr) (buffer :addr) (length :u32) (retlen :addr))
+  (si-env-value name buffer length retlen))
+
+(defwin32-stdcall "NtQuerySystemEnvironmentValueEx" :ret :i32 :args ((name :addr) (vendor :addr) (buffer :addr) (retlen :addr) (attrib :addr))
+  (si-env-value-ex name vendor buffer retlen attrib))
+
+;; [WINESRC] dlls/ntdll/unix/system.c, NtTraceControl (no ETW in the kit), NtDisplayString
+(defwin32-stdcall "NtTraceControl" :ret :i32 :args ((code :u32) (inbuf :addr) (inbuf-len :u32) (outbuf :addr) (outbuf-len :u32) (size :addr))
+  (si-refuse "NtTraceControl"))
+
+(defwin32-stdcall "NtDisplayString" :ret :i32 :args ((string :addr))
+  (si-display-string string))
+
+;; [WINESRC] dlls/ntdll/unix/process.c, NtSetInformationObject (no object information class is kept yet)
+(defwin32-stdcall "NtSetInformationObject" :ret :i32 :args ((handle :addr) (info-class :i32) (ptr :addr) (len :u32))
+  (si-refuse "NtSetInformationObject"))
+
+;; [WINESRC] dlls/ntdll/unix/system.c, NtSetDebugFilterState
+(defwin32-stdcall "NtSetDebugFilterState" :ret :i32 :args ((component-id :u32) (level :u32) (state :u8))
+  (si-debug-filter component-id level state))
+
+;; [WINESRC] dlls/ntdll/unix/system.c, NtRaiseHardError: the message is said
+(defwin32-stdcall "NtRaiseHardError" :ret :i32 :args ((status :i32) (count :u32) (params-mask :u32) (params :addr) (option :i32) (response :addr))
+  (si-hard-error status count params-mask params option response))
+
+;; [WINESRC] dlls/ntdll/unix/process.c, NtTerminateProcess; dlls/ntdll/unix/thread.c, NtTerminateThread
+(defwin32-stdcall "NtTerminateProcess" :ret :i32 :args ((handle :addr) (exit-code :i32))
+  (si-terminate-process handle exit-code))
+
+(defwin32-stdcall "NtTerminateThread" :ret :i32 :args ((handle :addr) (exit-code :i32))
+  (si-terminate-thread handle exit-code))
+
 ;;; (end of nt/sysinfo.lisp)
 
 ;;; ---- the system calls: threads, contexts and exceptions (nt/thread.lisp, nt/context.lisp) ----
