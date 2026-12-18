@@ -38,7 +38,8 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/detile.lisp
     ${XSPE_CORE_CODEC}
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/texdeck.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/texdec.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/texdec.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/texup.lisp)
 set(XSPE_PRESENT_VD
     ${CMAKE_CURRENT_LIST_DIR}/vdpkg.lisp
     ${CMAKE_CURRENT_LIST_DIR}/vdhosts.lisp

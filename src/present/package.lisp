@@ -40,14 +40,22 @@
     #:present-cov-open #:present-cov-close #:present-cov-sampler #:present-cov-bit-fs #:present-cov-resolve-fs
     #:present-cov-set-sample-pos #:present-cov-set-mod-coeff #:present-cov-clear-ms-depth #:present-cov-draw
     #:present-spv-adapt-interface
-    ;; generic Vulkan view/sampler/crop & texture-unit continuation caches (vkcache.lisp)
+    ;; generic Vulkan view/sampler/crop, constant-bank & texture-unit continuation caches (vkcache.lisp)
     #:*present-vkcache* #:vkc-views #:vkc-samplers #:vkc-layouts
     #:present-vkcache-views-drop #:present-vkcache-view
     #:present-vkcache-sampler-find #:present-vkcache-sampler-store
     #:present-vkcache-target-crop #:present-vkcache-set-unit
     #:present-vkcache-stage-alive-p #:present-vkcache-bind #:present-vkcache-close
+    #:present-vk-stage-cbufs #:present-vk-reset-caches #:present-vk-close-progs
+    #:present-vk-paged-put #:present-vk-paged-get #:present-vk-texpart-resolve
     #:*present-texpart* #:ptp-stage-entry #:ptp-stage-key #:ptp-stage-mask
     #:present-texpart-invalidate #:present-texpart-env-ok-p #:present-texpart-miss-why #:present-texpart-commit
+    ;; generic Vulkan texture upload, RT alias/crop lookup & cache sync (texup.lisp)
+    #:present-vk-view-type #:present-vk-tex-aspect #:present-vk-tex-ds-stencil-p
+    #:present-vk-resolve-tex-format #:present-vk-corner-put
+    #:present-vk-tex-reserve #:present-vk-tex-pitch-stage #:present-vk-tex-decode-slices
+    #:present-vk-tex-commit #:present-vk-tex-rt-lookup #:present-vk-tex-find #:present-vk-tex-finish
+    #:present-vk-upload-region-body #:present-vk-tex-cache-sync
     ;; program cache (progs.lisp)
     #:+progs-entries+ #:*progs* #:*progs-evicted*
     #:progs-reset #:progs-find #:progs-check #:progs-store #:progs-gen #:progs-handle #:progs-mask
