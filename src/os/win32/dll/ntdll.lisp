@@ -14,6 +14,444 @@
 ;;; (end of nt/vm.lisp)
 
 ;;; ---- the system calls: objects, synchronisation and waits (nt/sync.lisp) ----
+;;; ---- the system calls: the objects ---------------------------------------------------------------------------
+
+;; [WINESRC] dlls/ntdll/unix/server.c, NtClose: the handle ends; its object is released when no handle names it
+(defwin32-stdcall "NtClose" :ret :i32 :args ((handle :addr))
+  (obj-close handle))
+
+;; [WINESRC] dlls/ntdll/unix/server.c, NtDuplicateObject: this process only (its pseudo handle -1, or 0 for
+;; the process); DUPLICATE_CLOSE_SOURCE (1) ends the source, DUPLICATE_SAME_ACCESS (2) keeps its access
+(defwin32-stdcall "NtDuplicateObject" :ret :i32 :args ((source-process :addr) (source :addr) (dest-process :addr) (dest :addr) (access :u32) (attributes :u32) (options :u32))
+  (let ((opt (wrap 32 options)) (acc (wrap 32 access)))
+    (declare (type u32 opt acc))
+    (cond ((or (/= source-process +h-process+) (/= dest-process +h-process+))
+           (say 0 "win32: NtDuplicateObject to or from another process: not implemented")
+           +status-not-implemented+)
+          ((or (= source +h-process+) (= source +h-thread+))
+           (let ((h (if (= source +h-process+)
+                        (obj-new +obj-process+ 0 acc)
+                        (obj-new +obj-thread+ (thread-current) acc))))
+             (if (= h 0)
+                 +status-insufficient-resources+
+                 (progn (put-u64 dest h) +status-success+))))
+          ((= (obj-kind source) 0) +status-invalid-handle+)
+          (t (let ((h (obj-dup source (if (= (logand opt 2) 0) acc (aref *obj-access* (obj-slot source))))))
+               (declare (type u64 h))
+               (cond ((= h 0) +status-insufficient-resources+)
+                     (t (put-u64 dest h)
+                        (when (/= (logand opt 1) 0) (obj-close source))
+                        +status-success+)))))))
+
+;; [WINESRC] dlls/ntdll/unix/server.c, NtCompareObjects: STATUS_NOT_SAME_OBJECT for two handles to other objects
+(defwin32-stdcall "NtCompareObjects" :ret :i32 :args ((first :addr) (second :addr))
+  (let ((k1 (obj-kind first)) (k2 (obj-kind second)))
+    (cond ((or (= k1 0) (= k2 0)) +status-invalid-handle+)
+          ((and (= k1 k2) (= (obj-payload first) (obj-payload second))) +status-success+)
+          (t +sy-status-not-same-object+))))
+
+;; [WINESRC] dlls/ntdll/unix/sync.c, NtMakeTemporaryObject: the object is no longer permanent
+(defwin32-stdcall "NtMakeTemporaryObject" :ret :i32 :args ((handle :addr))
+  (let ((k (obj-kind handle)))
+    (cond ((= k 0) +status-invalid-handle+)
+          ((= (sy-kind-p k) 0)
+           (say 0 "win32: NtMakeTemporaryObject of a handle of kind " (udec k) ": not implemented")
+           +status-not-implemented+)
+          (t (setf (aref *sy-perm* (obj-payload handle)) 0)
+             +status-success+))))
+
+;; [WINESRC] dlls/ntdll/unix/sync.c, NtQueryObject (the classes of this file's kinds; the other kinds: refused)
+(defwin32-stdcall "NtQueryObject" :ret :i32 :args ((handle :addr) (info-class :i32) (ptr :addr) (len :u32) (used-len :addr))
+  (sy-query-object handle (wrap 32 info-class) ptr (wrap 32 len) used-len))
+
+;;; ---- events ([WINESRC] dlls/ntdll/unix/sync.c, NtCreateEvent and kin; server/event.c) -----------------------
+
+(defwin32-stdcall "NtCreateEvent" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (type :i32) (state :u8))
+  (if (> (wrap 32 type) 1)
+      +status-invalid-parameter+
+      (let ((st (sy-create +obj-event+ attr access handle)))
+        (when (= *sy-new* 1)
+          (setf (aref *sy-aux* *sy-cur*) (wrap 32 type)
+                (aref *sy-state* *sy-cur*) (sy-flag state)))
+        st)))
+
+(defwin32-stdcall "NtOpenEvent" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (sy-open +obj-event+ attr access handle))
+
+;; the previous state goes to PREV-STATE; a waiter of the event is woken to take it
+(defwin32-stdcall "NtSetEvent" :ret :i32 :args ((handle :addr) (prev-state :addr))
+  (let ((st (sy-check handle +obj-event+)))
+    (if (/= st 0)
+        st
+        (let ((idx (obj-payload handle)))
+          (put-u32 prev-state (aref *sy-state* idx))
+          (setf (aref *sy-state* idx) 1)
+          (thread-wake +wait-objects+ 0)
+          +status-success+))))
+
+(defwin32-stdcall "NtResetEvent" :ret :i32 :args ((handle :addr) (prev-state :addr))
+  (let ((st (sy-check handle +obj-event+)))
+    (if (/= st 0)
+        st
+        (let ((idx (obj-payload handle)))
+          (put-u32 prev-state (aref *sy-state* idx))
+          (setf (aref *sy-state* idx) 0)
+          +status-success+))))
+
+(defwin32-stdcall "NtClearEvent" :ret :i32 :args ((handle :addr))
+  (let ((st (sy-check handle +obj-event+)))
+    (if (/= st 0)
+        st
+        (progn (setf (aref *sy-state* (obj-payload handle)) 0)
+               +status-success+))))
+
+;; a pulse sets the event, wakes its waiters and resets it. A waiter that has not run yet misses the pulse (a gap)
+(defwin32-stdcall "NtPulseEvent" :ret :i32 :args ((handle :addr) (prev-state :addr))
+  (let ((st (sy-check handle +obj-event+)))
+    (if (/= st 0)
+        st
+        (let ((idx (obj-payload handle)))
+          (put-u32 prev-state (aref *sy-state* idx))
+          (setf (aref *sy-state* idx) 1)
+          (thread-wake +wait-objects+ 0)
+          (setf (aref *sy-state* idx) 0)
+          +status-success+))))
+
+(defwin32-stdcall "NtQueryEvent" :ret :i32 :args ((handle :addr) (class :i32) (info :addr) (len :u32) (ret-len :addr))
+  (let ((st (sy-check handle +obj-event+)))
+    (cond ((/= st 0) st)
+          ((/= (wrap 32 class) 0) +status-invalid-info-class+)
+          ((< len 8) (put-u32 ret-len 8) +status-info-length-mismatch+)
+          (t (let ((idx (obj-payload handle)))
+               (mem-write 32 info (aref *sy-aux* idx) :le)
+               (mem-write 32 (+ info 4) (aref *sy-state* idx) :le)
+               (put-u32 ret-len 8)
+               +status-success+)))))
+
+;;; ---- mutants ([WINESRC] server/mutex.c) -----------------------------------------------------------------------
+
+(defwin32-stdcall "NtCreateMutant" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (owned :u8))
+  (let ((st (sy-create +obj-mutant+ attr access handle)))
+    (when (= *sy-new* 1)
+      (if (= (sy-flag owned) 1)
+          (setf (aref *sy-state* *sy-cur*) 1 (aref *sy-aux* *sy-cur*) (thread-current))
+          (setf (aref *sy-state* *sy-cur*) 0 (aref *sy-aux* *sy-cur*) 0)))
+    st))
+
+(defwin32-stdcall "NtOpenMutant" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (sy-open +obj-mutant+ attr access handle))
+
+;; the count before the release goes to PREV-COUNT; a thread that does not own the mutant gets STATUS_MUTANT_NOT_OWNED
+(defwin32-stdcall "NtReleaseMutant" :ret :i32 :args ((handle :addr) (prev-count :addr))
+  (let ((st (sy-check handle +obj-mutant+)))
+    (if (/= st 0)
+        st
+        (let ((idx (obj-payload handle)))
+          (cond ((or (= (aref *sy-state* idx) 0) (/= (aref *sy-aux* idx) (thread-current)))
+                 +status-mutant-not-owned+)
+                (t (put-u32 prev-count (aref *sy-state* idx))
+                   (setf (aref *sy-state* idx) (- (aref *sy-state* idx) 1))
+                   (when (= (aref *sy-state* idx) 0) (setf (aref *sy-aux* idx) 0))
+                   (thread-wake +wait-objects+ 0)
+                   +status-success+))))))
+
+(defwin32-stdcall "NtQueryMutant" :ret :i32 :args ((handle :addr) (class :i32) (info :addr) (len :u32) (ret-len :addr))
+  (let ((st (sy-check handle +obj-mutant+)))
+    (cond ((/= st 0) st)
+          ((/= (wrap 32 class) 0) +status-invalid-info-class+)
+          ((< len 8) (put-u32 ret-len 8) +status-info-length-mismatch+)
+          (t (let ((idx (obj-payload handle)))
+               (mem-write 32 info (aref *sy-state* idx) :le)
+               (mem-write 8 (+ info 4) (if (and (> (aref *sy-state* idx) 0) (= (aref *sy-aux* idx) (thread-current))) 1 0))
+               (mem-write 8 (+ info 5) (aref *sy-aux2* idx))
+               (put-u32 ret-len 8)
+               +status-success+)))))
+
+;;; ---- semaphores ([WINESRC] server/semaphore.c) -------------------------------------------------------------
+
+(defwin32-stdcall "NtCreateSemaphore" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (initial :i32) (max :i32))
+  (let ((init-n (wrap 32 initial)) (maxn (wrap 32 max)))
+    (declare (type u32 init-n maxn))
+    (if (or (= maxn 0) (> init-n maxn))
+        +status-invalid-parameter+
+        (let ((st (sy-create +obj-semaphore+ attr access handle)))
+          (when (= *sy-new* 1)
+            (setf (aref *sy-state* *sy-cur*) init-n (aref *sy-aux* *sy-cur*) maxn))
+          st))))
+
+(defwin32-stdcall "NtOpenSemaphore" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (sy-open +obj-semaphore+ attr access handle))
+
+;; the count before the release goes to PREVIOUS; a count past the maximum is STATUS_SEMAPHORE_LIMIT_EXCEEDED
+(defwin32-stdcall "NtReleaseSemaphore" :ret :i32 :args ((handle :addr) (count :u32) (previous :addr))
+  (let ((st (sy-check handle +obj-semaphore+)) (rel (wrap 32 count)))
+    (declare (type u32 rel))
+    (cond ((/= st 0) st)
+          ((or (= rel 0) (>= rel #x80000000)) +status-invalid-parameter+)
+          (t (let* ((idx (obj-payload handle)) (cur (aref *sy-state* idx)))
+               (declare (type u32 idx cur))
+               (cond ((> (+ cur rel) (aref *sy-aux* idx)) +status-semaphore-limit-exceeded+)
+                     (t (put-u32 previous cur)
+                        (setf (aref *sy-state* idx) (+ cur rel))
+                        (thread-wake +wait-objects+ 0)
+                        +status-success+)))))))
+
+(defwin32-stdcall "NtQuerySemaphore" :ret :i32 :args ((handle :addr) (class :i32) (info :addr) (len :u32) (ret-len :addr))
+  (let ((st (sy-check handle +obj-semaphore+)))
+    (cond ((/= st 0) st)
+          ((/= (wrap 32 class) 0) +status-invalid-info-class+)
+          ((< len 8) (put-u32 ret-len 8) +status-info-length-mismatch+)
+          (t (let ((idx (obj-payload handle)))
+               (mem-write 32 info (aref *sy-state* idx) :le)
+               (mem-write 32 (+ info 4) (aref *sy-aux* idx) :le)
+               (put-u32 ret-len 8)
+               +status-success+)))))
+
+;;; ---- timers ([WINESRC] server/timer.c; a timer's APC is refused) -----------------------------------------
+
+(defwin32-stdcall "NtCreateTimer" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (type :i32))
+  (if (> (wrap 32 type) 1)
+      +status-invalid-parameter+
+      (let ((st (sy-create +obj-timer+ attr access handle)))
+        (when (= *sy-new* 1) (setf (aref *sy-aux* *sy-cur*) (wrap 32 type)))
+        st)))
+
+(defwin32-stdcall "NtOpenTimer" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (sy-open +obj-timer+ attr access handle))
+
+;; WHEN: the due time (a LARGE_INTEGER: relative when negative); PERIOD in ms. The previous state goes to STATE
+(defwin32-stdcall "NtSetTimer" :ret :i32 :args ((handle :addr) (when :addr) (callback :addr) (arg :addr) (resume :u8) (period :u32) (state :addr))
+  (let ((st (sy-check handle +obj-timer+)))
+    (cond ((/= st 0) st)
+          ((= when 0) +status-invalid-parameter+)
+          ((/= callback 0)
+           (say 0 "win32: NtSetTimer with an APC routine: not implemented")
+           +status-not-implemented+)
+          (t (let* ((idx (obj-payload handle)) (now (host-real-usec)) (us (nt-timeout-usec when)))
+               (declare (type u32 idx) (type u64 now us))
+               (sy-poll idx)
+               (when (/= state 0)
+                 (mem-write 8 state (if (= (aref *sy-state* idx) 1) 1 0)))
+               (setf (aref *sy-state* idx) 0
+                     (aref *sy-active* idx) 1
+                     (aref *sy-due* idx) (wrap 64 (+ now us))
+                     (aref *sy-period* idx) (wrap 32 period))
+               (sy-use resume arg)
+               +status-success+)))))
+
+(defwin32-stdcall "NtCancelTimer" :ret :i32 :args ((handle :addr) (state :addr))
+  (let ((st (sy-check handle +obj-timer+)))
+    (if (/= st 0)
+        st
+        (let ((idx (obj-payload handle)))
+          (sy-poll idx)
+          (when (/= state 0)
+            (mem-write 8 state (if (= (aref *sy-state* idx) 1) 1 0)))
+          (setf (aref *sy-active* idx) 0)
+          +status-success+))))
+
+;; the remaining time is negative (a relative time, 100 ns units) while the timer runs *(unverified: the sign)*
+(defwin32-stdcall "NtQueryTimer" :ret :i32 :args ((handle :addr) (class :i32) (info :addr) (len :u32) (ret-len :addr))
+  (let ((st (sy-check handle +obj-timer+)))
+    (cond ((/= st 0) st)
+          ((/= (wrap 32 class) 0) +status-invalid-info-class+)
+          ((< len 16) (put-u32 ret-len 16) +status-info-length-mismatch+)
+          (t (let* ((idx (obj-payload handle)) (now (host-real-usec)) (rem 0))
+               (declare (type u32 idx) (type u64 now rem))
+               (sy-poll idx)
+               (when (and (= (aref *sy-active* idx) 1) (> (aref *sy-due* idx) now))
+                 (setq rem (wrap 64 (* 10 (- (aref *sy-due* idx) now)))))
+               (mem-write 64 info (if (= rem 0) 0 (wrap 64 (- 0 rem))) :le)
+               (mem-write 8 (+ info 8) (if (= (aref *sy-state* idx) 1) 1 0))
+               (put-u32 ret-len 16)
+               +status-success+)))))
+
+;;; ---- keyed events and I/O completion ports: creation and queries ----------------------------------------------
+
+(defwin32-stdcall "NtCreateKeyedEvent" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (flags :u32))
+  (sy-use flags)
+  (sy-create +obj-keyed-event+ attr access handle))
+
+(defwin32-stdcall "NtOpenKeyedEvent" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (sy-open +obj-keyed-event+ attr access handle))
+
+;; the keyed wait of KEY: the default keyed event (handle 0) or one named by HANDLE. A key with its low bit set is
+;; STATUS_INVALID_PARAMETER_1 [WINESRC] dlls/ntdll/unix/sync.c, NtWaitForKeyedEvent
+(defwin32-stdcall "NtWaitForKeyedEvent" :ret :i32 :args ((handle :addr) (key :addr) (alertable :u8) (timeout :addr))
+  (let ((st (sy-keyed-check handle)))
+    (cond ((/= st 0) st)
+          ((/= (logand key 1) 0) +sy-status-invalid-parameter-1+)
+          (t (sy-keyed-wait key (sy-flag alertable) timeout)))))
+
+(defwin32-stdcall "NtReleaseKeyedEvent" :ret :i32 :args ((handle :addr) (key :addr) (alertable :u8) (timeout :addr))
+  (let ((st (sy-keyed-check handle)))
+    (cond ((/= st 0) st)
+          ((/= (logand key 1) 0) +sy-status-invalid-parameter-1+)
+          (t (sy-use alertable)
+             (sy-keyed-release key timeout)))))
+
+(defwin32-stdcall "NtCreateIoCompletion" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (threads :u32))
+  (let ((st (sy-create +obj-iocp+ attr access handle)))
+    (when (= *sy-new* 1) (setf (aref *sy-aux* *sy-cur*) (wrap 32 threads)))
+    st))
+
+(defwin32-stdcall "NtOpenIoCompletion" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (sy-open +obj-iocp+ attr access handle))
+
+;; a packet: KEY (the key context), VALUE (the APC context), STATUS, COUNT (the information) -> STATUS_SUCCESS, or
+;; STATUS_INSUFFICIENT_RESOURCES when the queue has 32 packets already (a gap: Windows queues more)
+(defwin32-stdcall "NtSetIoCompletion" :ret :i32 :args ((handle :addr) (key :u64) (value :u64) (status :i32) (count :usize))
+  (let ((st (sy-check handle +obj-iocp+)))
+    (cond ((/= st 0) st)
+          ((= (sy-io-put (obj-payload handle) key value (wrap 32 status) count) 0)
+           (say 0 "win32: NtSetIoCompletion: the port's queue is full: STATUS_INSUFFICIENT_RESOURCES")
+           +status-insufficient-resources+)
+          (t (thread-wake +wait-objects+ 0)
+             +status-success+))))
+
+(defwin32-stdcall "NtRemoveIoCompletion" :ret :i32 :args ((handle :addr) (key :addr) (value :addr) (io :addr) (timeout :addr))
+  (let ((st (sy-check handle +obj-iocp+)))
+    (if (/= st 0)
+        st
+        (let* ((idx (obj-payload handle)) (tid (thread-current)) (us (nt-timeout-usec timeout)))
+          (declare (type u32 idx tid) (type u64 us))
+          (cond ((> (aref *sy-qcount* idx) 0)
+                 (let ((p (sy-io-pop idx)))
+                   (declare (type u32 p))
+                   (put-u64 key (aref *pk-key* p))
+                   (put-u64 value (aref *pk-apc* p))
+                   (iosb-set io (aref *pk-status* p) (aref *pk-info* p))
+                   (sy-done tid)
+                   +status-success+))
+                ((= (sy-block +wait-objects+ 0 tid us 0) 1) +status-success+)
+                (t +status-timeout+))))))
+
+;; up to COUNT packets, each an 32-byte FILE_IO_COMPLETION_INFORMATION (key, value, IO_STATUS_BLOCK); WRITTEN gets
+;; the number taken. An alert ends the wait when ALERTABLE is 1 [WINESRC] include/winternl.h
+(defwin32-stdcall "NtRemoveIoCompletionEx" :ret :i32 :args ((handle :addr) (info :addr) (count :u32) (written :addr) (timeout :addr) (alertable :u8))
+  (let ((st (sy-check handle +obj-iocp+)) (n (wrap 32 count)))
+    (declare (type u32 n))
+    (cond ((/= st 0) st)
+          ((= n 0) +status-invalid-parameter+)
+          (t (let* ((idx (obj-payload handle)) (tid (thread-current)) (us (nt-timeout-usec timeout)) (k 0))
+               (declare (type u32 idx tid k) (type u64 us))
+               (put-u32 written 0)
+               (cond ((and (= (sy-flag alertable) 1) (= (aref *sy-qcount* idx) 0) (= (sy-alert-take tid) 1))
+                      (sy-done tid)
+                      +status-alerted+)
+                     ((> (aref *sy-qcount* idx) 0)
+                      (loop while (and (< k n) (> (aref *sy-qcount* idx) 0)) do
+                        (let* ((p (sy-io-pop idx)) (at (+ info (* 32 k))))
+                          (declare (type u32 p) (type u64 at))
+                          (put-u64 at (aref *pk-key* p))
+                          (put-u64 (+ at 8) (aref *pk-apc* p))
+                          (iosb-set (+ at 16) (aref *pk-status* p) (aref *pk-info* p))
+                          (setq k (+ k 1))))
+                      (put-u32 written k)
+                      (sy-done tid)
+                      +status-success+)
+                     ((= (sy-block +wait-objects+ 0 tid us 0) 1) +status-success+)
+                     (t +status-timeout+)))))))
+
+(defwin32-stdcall "NtQueryIoCompletion" :ret :i32 :args ((handle :addr) (class :i32) (buffer :addr) (len :u32) (ret-len :addr))
+  (let ((st (sy-check handle +obj-iocp+)))
+    (cond ((/= st 0) st)
+          ((/= (wrap 32 class) 0) +status-invalid-info-class+)
+          ((< len 4) (put-u32 ret-len 4) +status-info-length-mismatch+)
+          (t (mem-write 32 buffer (aref *sy-qcount* (obj-payload handle)) :le)
+             (put-u32 ret-len 4)
+             +status-success+))))
+
+;;; ---- the waits, the delays and the alerts ([WINESRC] dlls/ntdll/unix/sync.c) ------------------------------
+
+(defwin32-stdcall "NtWaitForSingleObject" :ret :i32 :args ((handle :addr) (alertable :u8) (timeout :addr))
+  (setf (aref *sy-wt-h* 0) handle)
+  (sy-wait 1 0 (sy-flag alertable) timeout))
+
+;; WaitType 0 waits for every object, 1 for any one. The handles are 64-bit values at HANDLES
+(defwin32-stdcall "NtWaitForMultipleObjects" :ret :i32 :args ((count :u32) (handles :addr) (type :i32) (alertable :u8) (timeout :addr))
+  (let ((n (wrap 32 count)))
+    (declare (type u32 n))
+    (if (or (= n 0) (> n +sy-wait-max+))
+        +status-invalid-parameter+
+        (progn
+          (dotimes (i n)
+            (setf (aref *sy-wt-h* i) (mem-read 64 (+ handles (* 8 i)) :le)))
+          (sy-wait n (if (= (wrap 32 type) 0) 1 0) (sy-flag alertable) timeout)))))
+
+;; the signal first (an event set, a mutant or a semaphore released), then the wait. A call made again after its
+;; wait blocked does not signal a second time
+(defwin32-stdcall "NtSignalAndWaitForSingleObject" :ret :i32 :args ((signal :addr) (wait :addr) (alertable :u8) (timeout :addr))
+  (let* ((tid (thread-current)) (s (sy-th tid))
+         (busy (if (< s +sy-th-max+) (aref *sy-th-busy* s) 0))
+         (k (obj-kind signal)))
+    (declare (type u32 tid s busy k))
+    (cond ((= busy 1)
+           (setf (aref *sy-wt-h* 0) wait)
+           (sy-wait 1 0 (sy-flag alertable) timeout))
+          ((= k 0) +status-invalid-handle+)
+          ((= k +obj-event+)
+           (setf (aref *sy-state* (obj-payload signal)) 1)
+           (thread-wake +wait-objects+ 0)
+           (setf (aref *sy-wt-h* 0) wait)
+           (sy-wait 1 0 (sy-flag alertable) timeout))
+          ((= k +obj-mutant+)
+           (let ((idx (obj-payload signal)))
+             (cond ((or (= (aref *sy-state* idx) 0) (/= (aref *sy-aux* idx) tid)) +status-mutant-not-owned+)
+                   (t (setf (aref *sy-state* idx) (- (aref *sy-state* idx) 1))
+                      (when (= (aref *sy-state* idx) 0) (setf (aref *sy-aux* idx) 0))
+                      (thread-wake +wait-objects+ 0)
+                      (setf (aref *sy-wt-h* 0) wait)
+                      (sy-wait 1 0 (sy-flag alertable) timeout)))))
+          ((= k +obj-semaphore+)
+           (let ((idx (obj-payload signal)))
+             (cond ((>= (aref *sy-state* idx) (aref *sy-aux* idx)) +status-semaphore-limit-exceeded+)
+                   (t (setf (aref *sy-state* idx) (+ (aref *sy-state* idx) 1))
+                      (thread-wake +wait-objects+ 0)
+                      (setf (aref *sy-wt-h* 0) wait)
+                      (sy-wait 1 0 (sy-flag alertable) timeout)))))
+          (t +status-object-type-mismatch+))))
+
+;; the delay: an alert ends it when ALERTABLE is 1, a time past its end is STATUS_SUCCESS. Without a time limit
+;; it cannot end: STATUS_TIMEOUT (said once)
+(defwin32-stdcall "NtDelayExecution" :ret :i32 :args ((alertable :u8) (timeout :addr))
+  (let* ((tid (thread-current)) (us (nt-timeout-usec timeout)))
+    (declare (type u32 tid) (type u64 us))
+    (cond ((and (= (sy-flag alertable) 1) (= (sy-alert-take tid) 1)) (sy-done tid) +status-alerted+)
+          ((= (sy-block +wait-delay+ 0 tid us 0) 1) +status-success+)
+          ((= us 0) +status-timeout+)
+          (t +status-success+))))
+
+;; one thread runs: no other thread can take the processor, so no yield performs a switch (STATUS_NO_YIELD_PERFORMED)
+(defwin32-stdcall "NtYieldExecution" :ret :i32 :args ()
+  +sy-status-no-yield+)
+
+(defwin32-stdcall "NtAlertThread" :ret :i32 :args ((handle :addr))
+  (let ((tid (thread-current)))
+    (cond ((or (= handle +h-thread+) (and (= (obj-kind handle) +obj-thread+) (= (obj-payload handle) tid)))
+           (sy-alert tid))
+          ((= (obj-kind handle) +obj-thread+)
+           (say 0 "win32: NtAlertThread of another thread: not implemented")
+           +status-not-implemented+)
+          (t +status-invalid-handle+))))
+
+(defwin32-stdcall "NtTestAlert" :ret :i32 :args ()
+  (if (= (sy-alert-take (thread-current)) 1) +status-alerted+ +status-success+))
+
+(defwin32-stdcall "NtAlertThreadByThreadId" :ret :i32 :args ((tid :addr))
+  (if (= (wrap 32 tid) (thread-current))
+      (sy-alert (thread-current))
+      +sy-status-invalid-cid+))
+
+;; waits for the thread's own alert (ADDRESS is not used: the alert of the thread is the wait's object)
+(defwin32-stdcall "NtWaitForAlertByThreadId" :ret :i32 :args ((address :addr) (timeout :addr))
+  (sy-use address)
+  (let* ((tid (thread-current)) (us (nt-timeout-usec timeout)))
+    (declare (type u32 tid) (type u64 us))
+    (cond ((= (sy-alert-take tid) 1) (sy-done tid) +status-success+)
+          ((= (sy-block +wait-alert+ tid tid us 0) 1) +status-success+)
+          (t +status-timeout+))))
+
 ;;; (end of nt/sync.lisp)
 
 ;;; ---- the system calls: files (nt/file.lisp) ----
