@@ -788,6 +788,8 @@
   (defvar *prove-exact* nil "the exact cases (fexact.lisp) the question's guest spelling used")
   (defvar *prove-node-memo* (make-hash-table :test 'equal) "plan node (id . need) -> its vector (PLAN-EXPR's %PLAN-NODE)")
   (defvar *prove-host* nil "t while the host's side is blasted: its float forms are the core primitive where their result is no NaN")
+  (defvar *prove-undef-target* nil "host bit-vector target for guest (undefined w) refinement")
+  (defvar *prove-undef-shift* 0 "bit offset of current guest subexpression in *PROVE-UNDEF-TARGET*")
   (defvar *prove-host-ieee-nan* nil
     "t: the host keeps IEEE 754's NaN rules (a SPIR-V host with a float
      environment, SignedZeroInfNanPreserve: PROVE-WRITES binds it from the
@@ -921,8 +923,6 @@
               (pos (if big-endian (- k 1 j) j)))
           (dotimes (i 8) (setf (svref v (+ (* 8 pos) i)) (bv-bit b i)))))))
 
-  (defun head-name (x) (and (consp x) (symbolp (car x)) (symbol-name (car x))))
-
   (defun word-array-width (sym)
     "N when SYM is a global array of N-bit words (8, 16, 32 or 64), else nil"
     (and (symbolp sym) (boundp sym)
@@ -980,11 +980,6 @@
   (defun blast-args (args env need)
     (mapcar (lambda (a) (blast a env need)) args))
 
-  (defun flatten-args (op args)
-    "ARGS of an associative OP with each nested (OP ...) spliced in"
-    (loop for a in args
-          append (if (and (consp a) (eq (car a) op)) (flatten-args op (cdr a)) (list a))))
-
   (defun bv-norm-sum-term (v need)
     (let ((tv (bv-trim v)))
       (if (and need (> (length tv) need))
@@ -999,7 +994,8 @@
       (push (list p s src) (gethash parent *prove-bv-slices*))))
 
   (defun blast-form (x env need)
-    (let ((op (car x)) (name (head-name x)) (args (cdr x)))
+    (let* ((op (car x)) (name (head-name x)) (args (cdr x))
+           (*prove-undef-target* (and *prove-undef-target* (undef-transparent-op-p op name) *prove-undef-target*)))
       (cond
         ((eq op '+)
          (if *prove-bv-sums*
@@ -1060,7 +1056,8 @@
          (let ((spec (first args)))
            (unless (and (consp spec) (eq (car spec) 'byte))
              (unprovable "a byte specifier" spec))
-           (let ((s (field-const (second spec) env)) (p (field-const (third spec) env)))
+           (let* ((s (field-const (second spec) env)) (p (field-const (third spec) env))
+                  (*prove-undef-target* (and s (eql p 0) *prove-undef-target*)))
              (if s
                  (if p
                      (let* ((vx (blast (second args) env (+ s p)))
@@ -1092,11 +1089,13 @@
          (let ((spec (second args)))
            (unless (and (consp spec) (eq (car spec) 'byte))
              (unprovable "a byte specifier" spec))
-           (let ((s (field-const (second spec) env))
-                 (p (field-const (third spec) env)))
+           (let* ((s (field-const (second spec) env))
+                  (p (field-const (third spec) env))
+                  (*prove-undef-target* (and s p *prove-undef-target*)))
              (cond
                ((and s p)
-                (let* ((v (blast (first args) env s)) (old (blast (third args) env need))
+                (let* ((v (let ((*prove-undef-shift* (+ *prove-undef-shift* p))) (blast (first args) env s)))
+                       (old (blast (third args) env need))
                        (res (bv-make (bv-width (max (length old) (+ s p 1)) need)
                                      (lambda (i) (if (and (>= i p) (< i (+ s p))) (bv-bit v (- i p)) (bv-bit old i))))))
                   (when *prove-bv-slices*
@@ -1146,25 +1145,22 @@
                    w)))
         ((eq op 'if)
          (let ((c (blast-bool (first args) env)))
-           (flet ((ub-branch-p (br)
-                    (or (equal br '(undefined-behavior))
-                        (and (consp br) (eq (car br) 'undefined)))))
-             (cond ((eql c 1) (blast (second args) env need))
-                   ((eql c 0) (blast (or (third args) 0) env need))
-                   ((and (or (ub-branch-p (second args))
-                             (and (not (eql *blast-path* 1)) (null env) (fboundp 'static-p) (static-p (first args))))
-                         (eq (aig-sat (aig-and *blast-path* c) 10000) :unsat))
-                    (blast (or (third args) 0) env need))
-                   ((and (or (ub-branch-p (third args))
-                             (and (not (eql *blast-path* 1)) (null env) (fboundp 'static-p) (static-p (first args))))
-                         (eq (aig-sat (aig-and *blast-path* (logxor 1 c)) 10000) :unsat))
-                    (blast (second args) env need))
-                   (t (bv-mux c
-                              (let ((*blast-path* (aig-and *blast-path* c)))
-                                (blast (second args) env need))
-                              (let ((*blast-path* (aig-and *blast-path* (logxor 1 c))))
-                                (blast (or (third args) 0) env need))
-                              need))))))
+           (cond ((eql c 1) (blast (second args) env need))
+                 ((eql c 0) (blast (or (third args) 0) env need))
+                 ((and (or (undef-form-p (second args))
+                           (and (not (eql *blast-path* 1)) (null env) (fboundp 'static-p) (static-p (first args))))
+                       (eq (aig-sat (aig-and *blast-path* c) 10000) :unsat))
+                  (blast (or (third args) 0) env need))
+                 ((and (or (undef-form-p (third args))
+                           (and (not (eql *blast-path* 1)) (null env) (fboundp 'static-p) (static-p (first args))))
+                       (eq (aig-sat (aig-and *blast-path* (logxor 1 c)) 10000) :unsat))
+                  (blast (second args) env need))
+                 (t (bv-mux c
+                            (let ((*blast-path* (aig-and *blast-path* c)))
+                              (blast (second args) env need))
+                            (let ((*blast-path* (aig-and *blast-path* (logxor 1 c))))
+                              (blast (or (third args) 0) env need))
+                            need)))))
         ((member op '(let let*))
          (multiple-value-bind (new names) (blast-bindings op (first args) env)
            (let ((*fexact-bindings* names)) (blast-body (cdr args) new need))))
@@ -1327,10 +1323,13 @@
                       nil :addr-bits hbits :space sp)))
         ((and name (> (length name) 13) (string= (subseq name 0 13) "HOST-MEM-READ"))
          (mem-value (parse-integer (subseq name 13)) (bv-low (blast (first args) env 32) 32) t))
-        ;; an undefined result is any value
+        ;; an undefined result is any W-bit value; on the guest side, match the host's bits (docs/norm.md, topic 6)
         ((and name (string= name "UNDEFINED"))
          (when *prove-run* (throw 'prove-run "an undefined value"))
-         (bv-input (or (const-int (first args) nil) 64)))
+         (let ((w (or (const-int (first args) nil) 64)))
+           (if (and (not *prove-host*) *prove-undef-target*)
+               (bv-low (if (> *prove-undef-shift* 0) (bv-shr-const *prove-undef-target* *prove-undef-shift*) *prove-undef-target*) w)
+               (bv-input w))))
         ((and (macro-function op)
               (not (member name '("MEM-WRITE" "LE-STORE" "WORD-STORE" "WMEM-WRITE" "SMEM-WRITE") :test #'string=))
               (not (host-space-write-bits name)))
@@ -1346,7 +1345,7 @@
      (FEXACT-RNE-QUOTIENT) is left for the first that reads it as it is: one
      no reader does is no part of the question, and the row names no exact
      case for it"
-    (let ((new env) (names *fexact-bindings*))
+    (let ((new env) (names *fexact-bindings*) (*prove-undef-target* nil))
       (dolist (b bindings (values new names))
         (let* ((var (if (consp b) (car b) b)) (init (if (consp b) (second b) nil))
                (*fexact-bindings* (if (eq op 'let*) names *fexact-bindings*))
@@ -1382,9 +1381,11 @@
   (defun blast-ash (x c env need)
     ;; a count that is a constant once its operands are (a tile's immediate bound in ENV: x86's PSRLDQ
     ;; and PALIGNR shift by (* imm 8)) is shifted as a constant, which keeps the slices of sums it moves
-    (let ((k (or (const-int c nil)
-                 (and c (or (consp c) (symbolp c))
-                      (let ((f (field-const c env))) (and f (<= (abs f) 1024) f))))))
+    (let* ((k (or (const-int c nil)
+                  (and c (or (consp c) (symbolp c))
+                       (let ((f (field-const c env))) (and f (<= (abs f) 1024) f)))))
+           (*prove-undef-target* (and k (>= k 0) *prove-undef-target*))
+           (*prove-undef-shift* (if (and k (>= k 0)) (+ *prove-undef-shift* k) *prove-undef-shift*)))
       (cond ((and k (>= k 0)) (bv-shl-const (blast x env (and need (max 0 (- need k)))) k need))
             (k (bv-shr-const (blast x env (and need (+ need (- k)))) (- k)))
             (t
@@ -1407,7 +1408,8 @@
 
   (defun blast-bool (x env)
     "the literal of test X"
-    (cond
+    (let ((*prove-undef-target* nil))
+      (cond
       ((eq x t) 1)
       ((null x) 0)
       ((integerp x) 1)
@@ -1493,7 +1495,7 @@
               (aig-and zero-exponent fraction)))
            ((eq op 'progn) (let ((r 1)) (dolist (f args r) (setq r (blast-bool f env)))))
            ((and (symbolp op) (macro-function op)) (blast-bool (macroexpand-1 x) env))
-           (t (unprovable "a test the prover does not know" op)))))))
+           (t (unprovable "a test the prover does not know" op))))))))
 
   ;; ---- stores: lists of (address . byte) ----------------------------------------
 
@@ -2589,12 +2591,6 @@
                                                        (= ,v1 ,v2))))))
           (values a2 b2 vars (and same `(and ,@same)))))))
 
-  (defun division-form-p (x)
-    "does X divide (TRUNCATE, REM, FLOOR, MOD) by a divisor that is no constant? (A LET's bindings too)"
-    (and (consp x) (not (eq (car x) 'quote))
-         (or (and (member (car x) '(truncate rem floor mod)) (= (length x) 3) (not (integerp (third x))))
-             (some #'division-form-p (if (symbolp (car x)) (cdr x) x)))))
-
   (defun prove-same (a b &key fields (reg-width 64) slots assume (isa *prove-isa*))
     "-> (:proved), (:refuted counterexample [:values (a b)] [:fed forms]
      [:other t] [:sampled t] [:unpaired counts] [:not-run why]), (:unknown [why]) or
@@ -2659,7 +2655,9 @@
                    (let* ((*prove-pre* pre)
                           (*prove-mul-pre* pre)
                           (*blast-path* pre)
-                          (va (blast a nil nil)) (vb (let ((*prove-host* t)) (blast b nil nil))))
+                          (vb0 (and (expr-undefined-p a) (let ((*prove-host* t)) (blast b nil nil))))
+                          (va (let ((*prove-undef-target* vb0) (*prove-undef-shift* 0)) (blast a nil nil)))
+                          (vb (or vb0 (let ((*prove-host* t)) (blast b nil nil)))))
                      (dolist (e (nreverse pre-exact)) (pushnew e *prove-exact* :test #'string=))
                      (when abstract
                        (when (or (if (eq abstract :divs)

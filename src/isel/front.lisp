@@ -520,7 +520,7 @@
                              (and (if static-pc-p static-pc t) (consp pc-place) (cons pc-place nil))))
            (def-npc (let ((d (guest-default-npc isa)))
                       (if *sx-control* (guest-static-pc isa d) d)))
-           (mmodel (if mp memory-model (lambda (e) (if host (host-memory-model e host isa) e))))
+           (mmodel (if mp memory-model (lambda (e) (if host (expr-undef-to-zero (host-memory-model e host isa)) e))))
            ;; a call of the ISA's with an expansion read as it (match.lisp): A64's FP rules
            (*canon-expand-calls* t)
            (*field-widths* (or *field-widths* (guest-field-widths isa insn)))
@@ -694,16 +694,13 @@
                                       (let ((d (dpb-drop-dead-base view (third target))))
                                         (if (equal d view) view `(wrap ,(third target) ,d)))
                                       view)))
-                       ;; an :rf write reading architectural (undefined ...) is the interpreter's
-                       (cond ((and (eq (car target) :rf) (expr-undefined-p view))
-                              (return-from guest-effects (guest-effects-fail "a write of an undefined value")))
-                             ;; state the pair names no leaf for (a register it left
-                             ;; out of its slots): not native
-                             ((guest-unnamed-state-p view sl fl)
-                              (if *guest-effects-each*
-                                  (push (list* :refused target "a value of state the pair does not name") out)
-                                  (return-from guest-effects (guest-effects-fail "a value of state the pair does not name"))))
-                             (t (push (cons target (funcall mmodel view)) out))))))))))
+                       ;; state the pair names no leaf for (a register it left
+                       ;; out of its slots): not native
+                       (if (guest-unnamed-state-p view sl fl)
+                           (if *guest-effects-each*
+                               (push (list* :refused target "a value of state the pair does not name") out)
+                               (return-from guest-effects (guest-effects-fail "a value of state the pair does not name")))
+                           (push (cons target (funcall mmodel view)) out)))))))))
       (when (and (not *guest-effects-each*) (rf-targets-alias-p out *field-widths*))
         (when *sx-alias-fail* (setf (car *sx-alias-fail*) t))
         (return-from guest-effects (guest-effects-fail "two writes to register file slots that may alias")))

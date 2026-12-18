@@ -136,6 +136,11 @@ xspe_eval_test(isel_fnplan ${XSPE_CORE} ${XSPE_A64_EL0} ${XSPE_ISEL_CORE} ${PROJ
 set(isel_ppcx86_lisp ${XSPE_CORE} ${XSPE_PPC} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86})
 xspe_eval_test(isel_egraph ${isel_ppcx86_lisp} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/egraph.lisp)
 xspe_eval_test(isel_prove_multi ${isel_ppcx86_lisp} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/prove_multi.lisp)
+# architectural (undefined w) refinement soundness and PPU divw/mffs SAT proofs (#2439)
+add_test(NAME isel_undef_refine
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_undef_refine.rsp --eval ${xspe_ctil_cache_args}
+        ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/undef_refine.lisp)
+set_tests_properties(isel_undef_refine PROPERTIES PASS_REGULAR_EXPRESSION "undef_refine: PASS")
 # CEGIS (src/isel/synth.lisp, ppcx86s.lisp): programs for what the covers
 # leave to the interpreter, each proved
 xspe_eval_test(isel_synth ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/synth.lisp)
