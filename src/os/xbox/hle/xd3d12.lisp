@@ -362,8 +362,9 @@
                  (progn (mem-write 64 pp o :le) 0))))))
 
 (defun xd3-install-device-slots (v)
-  "the device vtable V's slots this part serves (CreateFence 36); the others stay the refusal thunk"
+  "the device vtable V's slots this part serves (CreateCommandQueue 8, CreateFence 36); the others stay the refusal thunk"
   (declare (type u64 v))
+  (mem-write 64 (+ v (* 8 8)) (xd3-thunk "$xd3d12$CreateCommandQueue") :le)
   (mem-write 64 (+ v (* 8 36)) (xd3-thunk "$xd3d12$CreateFence") :le)
   nil)
 
@@ -390,6 +391,72 @@
     (if (= slot 255)
         +e-invalidarg+
         (isa.dx12:dx12-fence-set-value *xd3-dx12* slot value))))
+
+;;; ---- the queue object and the device's CreateCommandQueue (device slot 8) ------------------------
+
+(defun xd3-queue-vt ()
+  "the ID3D12CommandQueue vtable (ExecuteCommandLists 10, Signal 14, Wait 15), made once -> its address"
+  (when (= *xd3-vt-queue* 0)
+    (let ((v (xd3-vt-new)))
+      (declare (type u64 v))
+      (when (/= v 0)
+        (mem-write 64 (+ v 80) (xd3-thunk "$xd3d12$QueueExecuteCommandLists") :le)
+        (mem-write 64 (+ v 112) (xd3-thunk "$xd3d12$QueueSignal") :le)
+        (mem-write 64 (+ v 120) (xd3-thunk "$xd3d12$QueueWait") :le)
+        (setq *xd3-vt-queue* v))))
+  *xd3-vt-queue*)
+
+(defun xd3-create-queue (this pdesc riid pp)
+  "ID3D12Device::CreateCommandQueue: the reference's one queue, decoded from the guest descriptor"
+  (declare (type u64 this pdesc riid pp))
+  (cond ((or (= pp 0) (= riid 0)) +e-invalidarg+)
+        ((or (= pdesc 0) (= (xd3-slot this) +xd3-max+))
+         (mem-write 64 pp 0 :le)
+         +e-invalidarg+)
+        ((not (or (guid-is riid "00000000-0000-0000-C000-000000000046")
+                  (guid-is riid "0ec870a6-5d7e-4c22-8cfc-5baae07616ed")))
+         (mem-write 64 pp 0 :le)
+         +e-nointerface+)
+        ((/= *xd3-nq* 0)
+         (mem-write 64 pp 0 :le)
+         (xd3-refuse +xd3-i-cqnew+
+                     "d3d12_xs: CreateCommandQueue refused (E_NOTIMPL): the reference state has one queue, a second would share its counters"
+                     +e-notimpl+))
+        (t
+         ;; D3D12_COMMAND_QUEUE_DESC: Type, Priority, Flags (UINT, INT, UINT) at 0, 4, 8 [D3D12SPEC] (*unverified* here)
+         (isa.dx12:dx12-queue-set-desc *xd3-dx12* (mem-read 32 pdesc :le)
+                                       (mem-read 32 (+ pdesc 4) :le) (mem-read 32 (+ pdesc 8) :le))
+         (let* ((h (isa.dx12:dx12-alloc-handle *xd3-dx12* #xC0))
+                (o (xd3-obj-new (xd3-queue-vt) h)))
+           (declare (type u64 h o))
+           (if (= o 0)
+               (progn (mem-write 64 pp 0 :le) +e-outofmemory+)
+               (progn (setq *xd3-nq* (+ *xd3-nq* 1))
+                      (mem-write 64 pp o :le)
+                      0))))))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$CreateCommandQueue" :ret :u64
+  :args ((this :addr) (pdesc :addr) (riid :addr) (pp :addr))
+  (xd3-create-queue this pdesc riid pp))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$QueueExecuteCommandLists" :ret :u64 :args ((this :addr) (num :u32))
+  (if (= (xd3-obj-handle this *xd3-vt-queue*) 0)
+      (xd3-refuse +xd3-i-badobj+ "d3d12_xs: ExecuteCommandLists on an object that is no queue (ignored)" 0)
+      (progn (isa.dx12:dx12-queue-execute *xd3-dx12* num) 0)))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$QueueSignal" :ret :u64 :args ((this :addr) (pfence :addr) (value :u64))
+  (let ((slot (xd3-fence-slot-of pfence)))
+    (declare (type u64 slot))
+    (cond ((= (xd3-obj-handle this *xd3-vt-queue*) 0) +e-invalidarg+)
+          ((= slot 255) +e-invalidarg+)
+          (t (isa.dx12:dx12-queue-signal *xd3-dx12* slot value)))))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$QueueWait" :ret :u64 :args ((this :addr) (pfence :addr) (value :u64))
+  (let ((slot (xd3-fence-slot-of pfence)))
+    (declare (type u64 slot))
+    (cond ((= (xd3-obj-handle this *xd3-vt-queue*) 0) +e-invalidarg+)
+          ((= slot 255) +e-invalidarg+)
+          (t (isa.dx12:dx12-queue-wait *xd3-dx12* slot value)))))
 
 ;;; ---- the device object: IUnknown, then the refused methods ---------------------------------------
 
