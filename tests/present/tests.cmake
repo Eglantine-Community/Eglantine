@@ -857,6 +857,9 @@ if(WIN32)
     xspe_ctil_opts(TESTS present_dx12_grv_gpu OPTS --workers ${XSPE_CTIL_WORKERS})
     set_tests_properties(present_dx12_grv_gpu PROPERTIES LABELS golden RUN_SERIAL TRUE PROCESSORS ${XSPE_CTIL_WORKERS})
 endif()
+# gated on the Maxwell device, mxgfx and mxdx12 areas: gpucomp.lisp and gpudx12.lisp read their symbols, and the xsx build lists
+# dx12 as a guest without them ('MXGFX-READ8 is not external in package ISEL', 'no package named MXDX12')
+if(XSPE_DEV_GPU_NVGPU_GM20B AND XSPE_ISEL_MXGFX AND XSPE_ISEL_MXDX12)
 # Switch / Maxwell 3D over Direct3D 12 + DXIL (src/isel/mxdx12.lisp + src/sys/nx/gpudx12.lisp)
 set(present_mx_dx12_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_BUILD_MODEL_LISP} ${XSPE_LIB} ${XSPE_NVMME_MME}
     ${XSPE_DEV_GPU_NVGPU_GM20B} ${XSPE_NVSASS_SM53} ${XSPE_NVSASS_SM53_SURF} ${XSPE_DX12} ${XSPE_DXIL} ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXIL} ${XSPE_PRESENT_DX12}
@@ -875,6 +878,7 @@ if(WIN32)
     xspe_ctil_opts(TESTS present_mxdx12_gpu OPTS --workers ${XSPE_CTIL_WORKERS})
     set_tests_properties(present_mxdx12_gpu PROPERTIES LABELS golden RUN_SERIAL TRUE PROCESSORS ${XSPE_CTIL_WORKERS})
 endif()
+endif()  # XSPE_DEV_GPU_NVGPU_GM20B AND XSPE_ISEL_MXGFX AND XSPE_ISEL_MXDX12
 
 # Metal 4 presenter (src/present/mtl*.lisp): eval/trace on all hosts and live Apple GPU under MTL_DEBUG_LAYER=1
 xspe_mtl_pinned(present_mtl_pinned spec)
