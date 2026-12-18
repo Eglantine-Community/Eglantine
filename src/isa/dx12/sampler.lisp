@@ -20,6 +20,9 @@
          (b3 (dx12-read a "D3D12_SAMPLER_DESC" p-desc "BorderColor[3]"))
          (min-lod (dx12-read a "D3D12_SAMPLER_DESC" p-desc "MinLOD"))
          (max-lod (dx12-read a "D3D12_SAMPLER_DESC" p-desc "MaxLOD")))
+    ;; the static record keeps the filter and the three address modes (aux: U + 16 V + 256 W); the full description
+    ;; stays in the host table below
+    (dx12-view-put m dest-descriptor 6 flt (+ au (* 16 av) (* 256 aw)) 0)
     (setf (gethash dest-descriptor (dx12-model-views m))
           (list :sampler t :filter flt
                 :address-u au :address-v av :address-w aw

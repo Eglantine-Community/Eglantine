@@ -298,6 +298,7 @@
       (let* ((src (+ src-descriptor-range-start (* i stride)))
              (dst (+ dest-descriptor-range-start (* i stride)))
              (v (gethash src (dx12-model-views m))))
+        (dx12-view-copy m dst src)
         (when v
           (setf (gethash dst (dx12-model-views m)) v))))
     (setf (dx12-model-desc-copy-count m)

@@ -454,6 +454,22 @@
             (aref (dx12-state-view-desc s) slot) desc))
     slot))
 
+;; the static view copy: the view at SRC (when there is one) is written at DST -> 1 when copied, 0 when there is none
+(defun dx12-view-copy (s dst src)
+  "copy the static view record of descriptor handle SRC to DST -> 1 when SRC holds a view, else 0"
+  (let ((from 256))
+    (dotimes (i (dx12-state-view-count s))
+      (when (and (= from 256) (= (aref (dx12-state-view-keys s) i) src))
+        (setq from i)))
+    (if (= from 256)
+        0
+        (progn
+          (dx12-view-put s dst (aref (dx12-state-view-kinds s) from)
+                         (aref (dx12-state-view-res s) from)
+                         (aref (dx12-state-view-aux s) from)
+                         (aref (dx12-state-view-desc s) from))
+          1))))
+
 ;; ---- canonical core:gfx <-> Direct3D 12 enum maps ----
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
