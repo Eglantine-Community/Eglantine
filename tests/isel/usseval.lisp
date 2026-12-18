@@ -4,5 +4,5 @@
 (in-package :isel)
 
 (defun low-save (name n)
-  (file-out-words (format nil "~A.spv" name) (loop for i below n collect (aref (ux-words *low-x*) i))))
+  (file-out-words (format nil "~A.spv" name) (loop for i below n collect (aref *gs-words* i))))
 (main)

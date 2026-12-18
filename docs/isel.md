@@ -28,7 +28,7 @@ front-end, named `<guest><host>`. The pairs (the PS3's, and RV64's identity pair
 | RV64 (`src/isa/rv64`) | RV64 | the same description: the identity pair, showing one ISA in both roles ([isa.md](isa.md)) | `src/isel/rv64.lisp` (the host layer), `src/isel/pair.lisp` (generic solver) |
 | MIPS: the R5900 (`src/isa/mips`, the PS2's EE) and the R3000A (the PS1's CPU) | the R5900 | the same description, another model: R5900 -> R5900 (identity) and R3000A -> R5900 (the PS1's code on the PS2's EE) | `src/isel/mips.lisp` (the host layer, any model), `src/isel/pair.lisp` (generic solver) |
 | RSX vertex and fragment programs (`src/isa/rsx/vp.lisp`, `fp.lisp`) | SPIR-V (graphics) | `src/isa/spirv`, `src/isel/grvspv.lisp` | `src/isel/rsxgrv.lisp` -> `grv` -> `grvspv.lisp` ([shade.md](shade.md)) |
-| PS Vita USSE programs (`src/isa/usse`) | SPIR-V (graphics) | `src/isa/spirv`, the pipeline in `shade.lisp` | `src/isel/ussespv.lisp`, `ussespvt.lisp`, `ussespvx.lisp` ([shade.md](shade.md), "The PS Vita's programs") |
+| PS Vita USSE programs (`src/isa/usse`) | SPIR-V (graphics) | `src/isa/spirv`, `src/isel/grvspv.lisp` | `src/isel/ussegrv.lisp` -> `grv` -> `grvspv.lisp` ([shade.md](shade.md), "The PS Vita's programs") |
 | SM53 shaders (`src/isa/sm53`, the Switch's Maxwell) | RDNA through ROCm (compute) | `src/isa/rdna`: the opcode tables from AMD's RDNA 2 guide, the ALU semantics read from its chapter 12 (checked on the device, `rdna_sem_gpu`), the encoder (checked against llvm-mc, `rdna_encode_llvm`) | no pair code: `src/isel/rdna.lisp` (the host table `:rdna-scalar`), `src/isel/rdnaxl.lisp` (`define-rdna-translator`: the translator, generated on the core it shares with SPIR-V's and lowered; `isel_sm53rdna`, `lower_sm53rdna`, `isel_sm53rdna_gpu`) |
 
 The two CPU pairs are symmetrical. In both, the host ISA is modelled in full:
@@ -250,9 +250,9 @@ one front-end per pair:
   loaded), `spu-grv-emit-plan` lowers it to `grv` RVSDG nodes for
   `grvspv-compile`, and `prove-spu-grv` SAT-proves every covering;
   first. A pattern variable binds any subtree, which is covered in turn,
-  and the memoised cover with the lowest cost wins; `rsxspv.lisp` covers
-  the RSX programs' lane maps with the float tiles, `ussespv.lisp` the PS
-  Vita's USSE programs' with the float and the integer tiles;
+  and the memoised cover with the lowest cost wins; `rsxgrv.lisp` covers
+  the RSX programs' lane maps into `grv`, `ussegrv.lisp` the PS Vita's
+  USSE programs' with the float and integer `grv` tiles;
 * a host operation undefined for some operands, a tile body
   `(if GUARD (undefined w) DEFINED)` (the SPIR-V shifts at a shift of the
   width or more), covers a guest form that DEFINED matches when GUARD under

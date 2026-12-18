@@ -927,14 +927,17 @@ xspe_eval_test(isel_ciltiles ${XSPE_CORE} ${isel_cil_l} ${XSPE_ISEL_CORE} ${XSPE
     ${CMAKE_CURRENT_LIST_DIR}/ciltiles.lisp)
 xspe_eval_test(isel_cil ${XSPE_CORE} ${isel_cil_l} ${XSPE_ISEL_CORE} ${XSPE_ISEL_CIL}
     ${CMAKE_CURRENT_LIST_DIR}/cil.lisp)
-# USSE programs (the PS Vita's shaders) -> SPIR-V (src/isel/ussespv*.lisp): the plans, each covering against the
-# USSE semantics on samples; the translator evaluated and lowered (the same modules); spirv-val on its modules; the
-# interpreter against the device (the RSX's runner, gpurun.c)
-set(ussespv_lisp ${XSPE_CORE} ${XSPE_USSE} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_USSESPV})
+# USSE programs (the PS Vita's shaders) -> core:grv -> SPIR-V (src/isel/ussegrv.lisp + grvspv.lisp): the plans, each
+# covering against the USSE semantics on samples; the translator evaluated and lowered (the same modules); spirv-val
+# on its modules; the interpreter against the device (the RSX's runner, gpurun.c)
+set(ussespv_lisp ${XSPE_CORE} ${XSPE_USSE} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
+    ${grvspv_grv_unsafe} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
+    ${grvspv_plans_unsafe} ${XSPE_ISEL_USSEGRV})
 xspe_eval_test(isel_ussespv ${ussespv_lisp} ${CMAKE_CURRENT_LIST_DIR}/ussespv.lisp)
 xspe_lower_test(ussespv ${ussespv_lisp} ${CMAKE_CURRENT_LIST_DIR}/usselow.lisp)
 add_test(NAME isel_ussespv_val
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} ${XSPE_CC_ARG} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_ussespv_val.rsp -DVAL=${XSPE_SPIRV_VAL}
+        -DSPV_ENV=vulkan1.2
         "-DINPUT=${ussespv_lisp};${CMAKE_CURRENT_LIST_DIR}/usselow.lisp;${CMAKE_CURRENT_LIST_DIR}/usseval.lisp"
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/usseval -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)

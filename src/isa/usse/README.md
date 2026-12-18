@@ -48,7 +48,7 @@ most specific encoding that matches it (the order of usse.decode's groups).
 
 Where one pattern holds several operations that a field selects (NMAD's ALU
 operation, VCOMP's, VBW's), each value is its own encoding, so that each
-body is one operation that `src/isel/ussespv.lisp` can match.
+body is one operation that `src/isel/ussegrv.lisp` can match.
 
 ## The model
 
@@ -79,7 +79,7 @@ Choices *(unverified)*, which the maintainer can change:
 
 ## Not covered by the matcher
 
-`src/isel/ussespv.lisp` covers 32 of 57 operations with SPIR-V tiles:
+`src/isel/ussegrv.lisp` covers 32 of 57 operations with `core:grv` tiles:
 VMAD, VMAD2, the NMAD multiply, add, FRC, MIN and MAX (F32 and F16),
 VCOMP's four, VMOV, VMOVC, VBW's AND, OR, XOR, shifts and rotates, I16MAD,
 I32MAD, I32MAD2 and its pass-through, VTST and VTSTMSK.
@@ -111,7 +111,7 @@ body is one lane map. The shifts match the SPIR-V shifts through the
 matcher's rule for a guarded host operation: a shift by `(logand b 31)` is
 provably below the width (src/isel/tile.lisp, `guard-false-p`).
 
-The others are written in `src/isel/ussespvt.lisp`, each for a reason:
+The others are lowered directly to `core:grv` in `src/isel/ussegrv.lisp`, each for a reason:
 
 | Operation | Why the matcher cannot cover it yet |
 |---|---|
@@ -163,18 +163,17 @@ GXP program (what the game gives `sceGxmShaderPatcherRegisterProgram`).
   `-category`, `-type`, `-components`, `-container`, `-semantic`,
   `-semantic-index`, `-array-size`, `-resource`. `(gxp-container g index)`,
   `(gxp-hash g)`.
-- `(isel:ussespv-program addr stage key)` -> an `isel:ussespv-module`: the
-  SPIR-V words (`usm-words`, `usm-count`) and the stage interface
-  (`usm-iface`, a `shade-iface`) of the program for `stage` (a
-  `shade-stage` code) under `key` (an `isel:usse-shade-key`: `usk-attr-kind`,
-  the kind of each attribute, 0 floats; `usk-tex-format`, each texture
-  unit's `SceGxmTextureFormat`). A count of 0: no module. Then `usm-why`,
-  `usm-fail-op` and `usm-fail-pc` say why (an instruction refused, its
-  decoder number and place). The module is the cache's until a later call
-  replaces it.
+- `(isel:ussegrv-translate-graph addr stage key)` -> lifts a GXP program
+  at `addr` for `stage` (a `shade-stage` code) under `key` (an
+  `isel:usse-shade-key`: `usk-attr-kind`, the kind of each attribute, 0
+  floats; `usk-tex-format`, each texture unit's `SceGxmTextureFormat`) into
+  `core:grv` (zero on refusal, with `*ug-why*`, `*ug-fail-op*` and
+  `*ug-fail-pc*` naming the reason, decoder number and place). The
+  presenter (`src/isel/gxmvk.lisp`) lowers the graph to SPIR-V through
+  `isel:grvspv-compile-stage` and caches the Vulkan shader modules per key.
 
 The bindings the module uses (the contract with the presenter, in the
-headers of `src/isel/ussespvt.lisp` and `src/isel/gxmvk.lisp`): set 1,
+headers of `src/isel/ussegrv.lisp` and `src/isel/gxmvk.lisp`): set 1,
 binding 2, the draw's data block (a storage buffer of words: each
 container's uniform buffer at a word offset, the viewport's z, its state
 and the pass's size); set 0, binding u, a fragment program's texture unit

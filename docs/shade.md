@@ -11,7 +11,7 @@
   * [Keys and caches](#keys-and-caches)
 * [Translation to grv (`rsxgrv.lisp`)](#translation-to-grv-rsxgrvlisp)
   * [Vertex programs (`rsxgrv-vp-graph`)](#vertex-programs-rsxgrv-vp-graph)
-* [The PS Vita's programs (`ISA.USSE`, `ussespv*.lisp`)](#the-ps-vitas-programs-isausse-ussespvlisp)
+* [The PS Vita's programs (`ISA.USSE`, `ussegrv.lisp` -> `grvspv.lisp`)](#the-ps-vitas-programs-isausse-ussegrvlisp---grvspvlisp)
 * [The Switch's programs (`ISA.SM53`, `spvxl.lisp`)](#the-switchs-programs-isasm53-spvxllisp)
 * [Tests](#tests)
 * [Open](#open)
@@ -358,7 +358,7 @@ AVX2 the build's class runs that frame as two groups of four. Each lane's
 inputs are staged as `PRESENT-SW-VERTEX` stages VP-RUN's. A refused
 program runs on VP-RUN, one vertex at a time.
 
-## The PS Vita's programs (`ISA.USSE`, `ussespv*.lisp`)
+## The PS Vita's programs (`ISA.USSE`, `ussegrv.lisp` -> `grvspv.lisp`)
 
 The SGX543's USSE programs (src/isa/usse/README.md) are 64-bit words over
 banks of 32-bit registers, read in a type per operand. Facts from
@@ -367,9 +367,9 @@ banks of 32-bit registers, read in a type per operand. Facts from
 | Where | What |
 |---|---|
 | `src/isa/usse` | the state, the operand model, 54 encodings and their semantics, `usse-run`, the GXP format (`gxp-parse`, `gxp-run`) |
-| `src/isel/ussespv.lisp` | the pair at build time: 27 of 56 operations covered by SPIR-V tiles (VMAD, VMAD2, the NMAD operations but the dot product and the derivatives, VCOMP, VMOV, VBW but its rotate, the integer multiply-adds); src/isa/usse/README.md says why each other one is not |
-| `src/isel/ussespvt.lisp` | the translator at run time: the operands through the ISA's own decode, the guard, the blocks, the interface; what no tile covers, by hand, each with its reason |
-| `src/isel/ussespvx.lisp` | `ussespv-program`: modules per program, stage and key, cached (32) |
+| `src/isel/ussegrv.lisp` | build-time USSE -> `grv` covering (`ussegrv-plans`: 32 of 57 operations covered by `grv` tiles) and run-time GXP/code -> `grv` RVSDG translator (`ussegrv-translate-graph`, `ussegrv-code-graph`) |
+| `src/isel/grvspv.lisp` | shared `core:grv` -> SPIR-V back end (`grvspv-compile-stage`) |
+| `src/isel/gxmvk.lisp` | GXM Vulkan presenter; translates GXP programs via `ussegrv-translate-graph` + `grvspv-compile-stage` and caches Vulkan shader modules by key |
 
 Interface (the contract with the presenter's draws, `src/isel/gxmvk.lisp`):
 attribute parameter i (its rank among the attributes) at location i (vec4
@@ -391,7 +391,7 @@ in O0 in its output type, read as input attachment 0 (set 0 binding 20,
 colour target 0 read in place: VK_KHR_dynamic_rendering_local_read,
 `usk-local-read`); on a device without it it is refused
 (why 33). A program with one of them gets no module, and the
-module's `usm-why` says which (`ussespv-say-why` names it).
+module's failure code says which (`ussegrv-say-why` names it).
 
 | Test | What |
 |---|---|

@@ -13,7 +13,7 @@
 #   program reads its pixel's colour and swaps red and blue; then a triangle and a quad that cross in depth, with
 #   a depth buffer and the depth test LESS), run headless on the device: the four frames' hashes (--frame-hashes)
 #   and the exit status 0x6D. Skipped with no Vulkan device. Its programs hold USSE code
-#   (VMOV, LIMM, SMP), translated by src/isel/ussespv*.lisp. The frames were looked at: the triangle
+#   (VMOV, LIMM, SMP), translated by src/isel/ussegrv.lisp -> grvspv.lisp. The frames were looked at: the triangle
 #   (255, 128, 64) over (48, 517)-(912, 517)-(480, 28); the quad over (240, 136)-(720, 408), texel (x, y) in the
 #   cell x from the left, y from the bottom (v = 0 at NDC y = -0.5, the default viewport's flip); the third
 #   frame (64, 128, 255) where the quad is over the triangle, black where it is over black; the fourth frame

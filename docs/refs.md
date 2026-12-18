@@ -23,7 +23,7 @@
   * [MIPS (src/isa/mips: the PS1's R3000A, the PS2's R5900, the N64's VR4300 and RSP, the PSP's Allegrex, and Cavium Octeon)](#mips-srcisamips-the-ps1s-r3000a-the-ps2s-r5900-the-n64s-vr4300-and-rsp-the-psps-allegrex-and-cavium-octeon)
   * [AArch64 and the Switch's GPUs (src/isa/a64, src/isa/sm53, src/isa/sm86)](#aarch64-and-the-switchs-gpus-srcisaa64-srcisasm53-srcisasm86)
   * [PlayStation Vita (src/sys/vita)](#playstation-vita-srcsysvita)
-  * [The PS Vita's GPU shaders (src/isa/usse, src/isel/ussespv*.lisp)](#the-ps-vitas-gpu-shaders-srcisausse-srciselussespvlisp)
+  * [The PS Vita's GPU shaders (src/isa/usse, src/isel/ussegrv.lisp)](#the-ps-vitas-gpu-shaders-srcisausse-srciselussegrvlisp)
   * [Atari 2600 (src/sys/a2600)](#atari-2600-srcsysa2600)
   * [Atari Jaguar (src/sys/jaguar)](#atari-jaguar-srcsysjaguar)
   * [AArch32 (src/isa/a32: the Switch's Cortex-A57, the PS Vita's Cortex-A9, the DS's ARM7TDMI and ARM946E-S, the 3DS's ARM11 MPCore)](#aarch32-srcisaa32-the-switchs-cortex-a57-the-ps-vitas-cortex-a9-the-dss-arm7tdmi-and-arm946e-s-the-3dss-arm11-mpcore)
@@ -2372,7 +2372,7 @@ they belong to.
   which src/sys/vita/hle/clib.lisp's formatted output follows; checked
   against the host's libc on 13 formats (tests/sys/vita/sys.s).
 
-### The PS Vita's GPU shaders (src/isa/usse, src/isel/ussespv*.lisp)
+### The PS Vita's GPU shaders (src/isa/usse, src/isel/ussegrv.lisp)
 
 - [SCARLETNX-BANS] ScarletNX at commit `9ef32632dafe236dc06939e93b9ac1e3a4e366fd`,
   `src/common/gpu/vk/extension_bans.txt` (its driver ban table), with

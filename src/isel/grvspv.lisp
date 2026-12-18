@@ -300,6 +300,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(grvspv-compile grvspv-compile-stage grvspv-compile-vs grvspv-compile-fs
             *gs-iface* *gs-use-iface* *gs-harness* *gs-nan-preserve* *gs-denorm-preserve* *gs-allow-fpow*
+            *gs-sb-set* *gs-sb-base* *gs-sb-readonly*
             *gs-words* *gs-words-n* *grvspv-why* *grvspv-why-kind*)))
 
 (defmacro define-grvspv-module ()
@@ -328,7 +329,7 @@
                *gs-p-in-u32* *gs-p-out-v4f32* *gs-p-out-f32* *gs-params* *gs-wgid* *gs-lid* *gs-gid*
                *gs-clip-var* *gs-stage* *gs-use-iface* *gs-harness* *gs-nan-preserve* *gs-denorm-preserve*
                *gs-allow-fpow* *gs-depth-out* *gs-clip-cap* *gs-demote* *gs-cap-1d* *gs-cap-cube-arr*
-               *gs-cap-query* *gs-last-deriv* *gs-words-n*))
+               *gs-cap-query* *gs-last-deriv* *gs-sb-readonly* *gs-color-in-var* *gs-color-in-img* *gs-words-n*))
 (defvar *gs-iface* (make-shade-iface) "stage interface for graphics stages (populated automatically when *GS-USE-IFACE* is 0)")
 (defvar *gs-id* (make-array 65536 :element-type 'u32 :initial-element 0) "a node's value: its SPIR-V id, 0 none")
 (defvar *gs-sb* (make-array 16 :element-type 'u32 :initial-element 0) "binding B's variable, 0 not made")
@@ -407,6 +408,9 @@
 (defparameter *gs-cap-cube-arr* 0)
 (defparameter *gs-cap-query* 0)
 (defparameter *gs-last-deriv* 0)
+(defparameter *gs-sb-readonly* 0 "1: decorate storage buffers NonWritable (read-only graphics data block)")
+(defparameter *gs-color-in-var* 0 "SubpassData UniformConstant OpVariable for fragment local pixel-color read")
+(defparameter *gs-color-in-img* 0 "SubpassData OpTypeImage for fragment local pixel-color read")
 
 (defun gs-refuse (why kind)
   "refuse the graph: WHY (header), the kind KIND; the first reason is kept"
@@ -605,6 +609,8 @@
       (declare (type u32 rt st p v))
       (isa.spirv:spv-op m isa.spirv::OpDecorate rt 'isa.spirv::ArrayStride 4)
       (isa.spirv:spv-op m isa.spirv::OpMemberDecorate st 0 'isa.spirv::Offset 0)
+      (when (= *gs-sb-readonly* 1)
+        (isa.spirv:spv-op m isa.spirv::OpMemberDecorate st 0 'isa.spirv::NonWritable))
       (isa.spirv:spv-op m isa.spirv::OpDecorate st 'isa.spirv::Block)
       (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::DescriptorSet *gs-sb-set*)
       (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::Binding (+ *gs-sb-base* b))
@@ -779,6 +785,31 @@
         (return-from gs-input nil))
       (when (= kind (gfx-code shade-slot none))
         (setf (aref *gs-id* x) (gs-u32 0))
+        (return-from gs-input nil))
+      (when (= kind (gfx-code shade-slot color))
+        (when (/= *gs-stage* (gfx-code shade-stage fragment))
+          (gs-refuse 2 (aref *grv-kind* x))
+          (return-from gs-input nil))
+        (when (= *gs-color-in-var* 0)
+          (let* ((img (isa.spirv:spv-op m isa.spirv::OpTypeImage :new *gs-t-f32*
+                                        (isa.spirv::spv-enum Dim SubpassData) 0 0 0 2 'isa.spirv::Unknown))
+                 (ptr (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::UniformConstant img))
+                 (var (isa.spirv:spv-op-in m :types isa.spirv::OpVariable ptr :new 'isa.spirv::UniformConstant)))
+            (declare (type u32 img ptr var))
+            (isa.spirv:spv-op m isa.spirv::OpCapability 'isa.spirv::InputAttachment)
+            (isa.spirv:spv-op m isa.spirv::OpDecorate var 'isa.spirv::DescriptorSet 0)
+            (isa.spirv:spv-op m isa.spirv::OpDecorate var 'isa.spirv::Binding 20)
+            (isa.spirv:spv-op m isa.spirv::OpDecorate var 'isa.spirv::InputAttachmentIndex 0)
+            (setq *gs-color-in-img* img *gs-color-in-var* var)
+            (setf (sif-reads-color *gs-iface*) 1)))
+        (let* ((z (gs-u32 0))
+               (coord (isa.spirv:spv-op m isa.spirv::OpConstantComposite (gs-v2u32) :new z z))
+               (im (isa.spirv:spv-op m isa.spirv::OpLoad *gs-color-in-img* :new *gs-color-in-var*))
+               (v4 (isa.spirv:spv-op m isa.spirv::OpImageRead (gs-v4f32) :new im coord)))
+          (declare (type u32 z coord im v4))
+          (setq *gs-float* 1)
+          (setf (aref *gs-id* x)
+                (gs-bitcast *gs-t-u32* (isa.spirv:spv-op m isa.spirv::OpCompositeExtract *gs-t-f32* :new v4 comp))))
         (return-from gs-input nil))
       (let ((var (gs-in-var slot)))
         (declare (type u32 var))
@@ -1397,7 +1428,7 @@
           *gs-p-in-v3u32* 0 *gs-p-in-v4f32* 0 *gs-p-in-v2f32* 0 *gs-p-in-bool* 0 *gs-p-in-u32* 0
           *gs-p-out-v4f32* 0 *gs-p-out-f32* 0 *gs-params* 0 *gs-wgid* 0 *gs-lid* 0 *gs-gid* 0 *gs-clip-var* 0
           *gs-depth-out* 0 *gs-clip-cap* 0 *gs-demote* 0 *gs-cap-1d* 0 *gs-cap-cube-arr* 0 *gs-cap-query* 0
-          *gs-last-deriv* 0)
+          *gs-last-deriv* 0 *gs-color-in-var* 0 *gs-color-in-img* 0)
     (if (= *gs-use-iface* 0)
         (let ((f *gs-iface*))
           (shade-iface-reset f stage)
@@ -1553,10 +1584,12 @@
 (defun grvspv-compile (&key (spec-wg *gs-spec-wg*) (spec-wg-id *gs-spec-wg-id*) (spec-wg-default *gs-spec-wg-default*))
   "the graph (its roots given) as a GLCompute module in *GS-WORDS* -> its words, or 0 (*GRVSPV-WHY*)"
   (declare (type u32 spec-wg spec-wg-id spec-wg-default))
-  (let ((saved-use *gs-use-iface*) (saved-h *gs-harness*) (saved-np *gs-nan-preserve*) (saved-dp *gs-denorm-preserve*))
-    (declare (type u32 saved-use saved-h saved-np saved-dp))
-    (setq *gs-use-iface* 0 *gs-harness* 0 *gs-nan-preserve* 1 *gs-denorm-preserve* 1)
+  (let ((saved-use *gs-use-iface*) (saved-h *gs-harness*) (saved-np *gs-nan-preserve*)
+        (saved-dp *gs-denorm-preserve*) (saved-ro *gs-sb-readonly*))
+    (declare (type u32 saved-use saved-h saved-np saved-dp saved-ro))
+    (setq *gs-use-iface* 0 *gs-harness* 0 *gs-nan-preserve* 1 *gs-denorm-preserve* 1 *gs-sb-readonly* 0)
     (let ((n (grvspv-compile-stage-raw (gfx-code shade-stage compute) spec-wg spec-wg-id spec-wg-default)))
       (declare (type u32 n))
-      (setq *gs-use-iface* saved-use *gs-harness* saved-h *gs-nan-preserve* saved-np *gs-denorm-preserve* saved-dp)
+      (setq *gs-use-iface* saved-use *gs-harness* saved-h *gs-nan-preserve* saved-np
+            *gs-denorm-preserve* saved-dp *gs-sb-readonly* saved-ro)
       n)))

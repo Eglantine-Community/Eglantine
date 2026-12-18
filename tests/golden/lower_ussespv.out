@@ -1,4 +1,4 @@
-harness words 8157 why 0 hash 989D9149CC087383
-vertex words 1127 why 0 hash 57505B2D179D7CBA
-fragment words 599 why 0 hash 53D8DC6B45707FAA
-cache: words 1127 the same module, a fragment program as a vertex stage: words 0 why 6; made 1 failed 1 hits 1 inputs 00000001 outputs 00003FFF
+harness words 9056 why 0 hash 35EA656A77238582
+vertex words 1435 why 0 hash 541DE9836BAE2773
+fragment words 357 why 0 hash 1069903347E7701D
+stage-check: vertex words 1435, fragment as vertex words 0 why 6; inputs 00000001 outputs 00003FFF

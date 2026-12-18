@@ -9,7 +9,7 @@
 ;;;; src1 + src2 (+ 4 without moe_expand), src1 from a register biased by
 ;;;; 2^16 (Vita3K's REG_INDEX_BASE), an immediate src1 in units of the data
 ;;;; size. ScarletNX's translator instead keeps a storage buffer and the
-;;;; literal buffer apart (src/isel/ussespvt.lisp does the same); here they
+;;;; literal buffer apart (src/isel/ussegrv.lisp does the same); here they
 ;;;; are guest memory. A store (op 2, Vita3K "STR") writes src2's words from
 ;;;; that address, one a repeat *(unverified: Vita3K stores only with memory
 ;;;; mapping)*.

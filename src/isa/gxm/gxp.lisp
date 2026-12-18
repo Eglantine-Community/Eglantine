@@ -24,7 +24,7 @@
 ;;;; [VITAHEADERS psp2/gxm.h, SceGxmParameterCategory, SceGxmParameterType].
 ;;;;
 ;;;; Two things here are this machine's contract with the programs'
-;;;; translation (src/isel/ussespv*.lisp) and its presenter (src/isel/gxmvk*.lisp):
+;;;; translation (src/isel/ussegrv.lisp -> grvspv.lisp) and its presenter (src/isel/gxmvk*.lisp):
 ;;;;
 ;;;;   attribute locations  the vertex input location of an attribute
 ;;;;                        parameter is its rank among the GXP's attribute

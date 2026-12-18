@@ -14,7 +14,7 @@
 ;;;;              strip, a fan; triangle edges as triangles), the polygon modes, cull
 ;;;;   viewport   x = xoffset - xscale, width = 2 xscale (y alike, a negative height
 ;;;;              flips); depth [0, 1]: the translated vertex program applies the
-;;;;              viewport's z itself (src/isel/ussespvt.lisp, UX-POSITION). A
+;;;;              viewport's z itself (src/isel/ussegrv.lisp, UG-POSITION). A
 ;;;;              disabled viewport takes positions as pixels: the viewport (0, 0,
 ;;;;              the pass's width and height), the program makes them clip
 ;;;;              coordinates over the pass

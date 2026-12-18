@@ -10,8 +10,8 @@
 ;;;; :any for a move (USSE-ANY-WRITE, the destination's type). One reading
 ;;;; for both directions:
 ;;;;
-;;;;   guest  the USSE -> SPIR-V pair covers these bodies with SPIR-V's tiles
-;;;;          (ussespv.lisp)
+;;;;   guest  the USSE -> core:grv front end covers these bodies with grv's kinds
+;;;;          (ussegrv.lisp)
 ;;;;   host   the USSE host layer makes its tiles of them (usse.lisp): another
 ;;;;          guest's lane maps, or the presenter's, covered by USSE operations
 ;;;;

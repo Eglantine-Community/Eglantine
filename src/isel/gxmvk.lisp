@@ -5,13 +5,13 @@
 ;;;; state at each scene and draw (derive.lisp); what only the Vita's GPU
 ;;;; needs on Vulkan is here, as the PS4's is in pm4vk*.lisp. Package GXMVK.
 ;;;;
-;;;;   programs   each GXP translated (ISEL:USSESPV-PROGRAM: a SPIR-V module and
-;;;;              its SHADE-IFACE) once per stage and key (a USSE-SHADE-KEY: the
-;;;;              attributes' kinds, the texture units' formats, VITA-KEY), the
-;;;;              Vulkan modules cached by the GXP's address, its bytes and the
-;;;;              key's hash; a program that fails is remembered, said once with
-;;;;              its reason (USM-WHY, USM-FAIL-OP, USM-FAIL-PC), and its draws
-;;;;              skipped
+;;;;   programs   each GXP lifted via ISEL:USSEGRV-TRANSLATE-GRAPH and lowered via
+;;;;              ISEL:GRVSPV-COMPILE-STAGE (SPIR-V words + SHADE-IFACE) once per
+;;;;              stage and key (a USSE-SHADE-KEY: the attributes' kinds, the
+;;;;              texture units' formats, VITA-KEY), the Vulkan modules cached by
+;;;;              the GXP's address, its bytes and the key's hash; a program that
+;;;;              fails is remembered, said once with its reason (*UG-WHY*,
+;;;;              *UG-FAIL-OP*, *UG-FAIL-PC*), and its draws skipped
 ;;;;   vertices   each attribute of the vertex program at its location (its rank
 ;;;;              among the GXP's attributes: GXP-ATTRIBUTE-LOCATION), binding =
 ;;;;              location, its elements 0..the largest index read (or the
@@ -20,7 +20,7 @@
 ;;;;   indices    the guest's, copied, 16 or 32-bit
 ;;;;   textures   the units the programs sample (gxmvktx.lisp)
 ;;;;
-;;;; The binding contract with the translation (src/isel/ussespvt.lisp's
+;;;; The binding contract with the translation (src/isel/ussegrv.lisp's
 ;;;; header has the same list; a change goes into both):
 ;;;;
 ;;;;   attributes  an attribute parameter's input location is its rank among
@@ -116,6 +116,9 @@
 
 ;;; ---- programs ----------------------------------------------------------------------------------------------
 
+(defmacro vita-nan-preserve ()
+  (if (isa.vk:vk-limit isa.vk::shader-signed-zero-inf-nan-preserve-float32) 1 0))
+
 (defun vita-module (p gxp stage key)
   "the module of the GXP at GXP for STAGE (0 vertex, 1 fragment) under *VITA-KEY*, whose hash is KEY (VITA-KEY)
    -> its cache slot + 1, 0 when it cannot be made"
@@ -128,12 +131,16 @@
     (declare (type u32 size bytes found) (type u64 hash))
     (when (and (< found (+progs-entries+)) (= (progs-check found hash) 1))
       (return-from vita-module (if (= (progs-handle found) 0) 0 (+ found 1))))
-    (let* ((mod (isel:ussespv-program gxp (if (= stage 0) (gfx-code shade-stage vertex) (gfx-code shade-stage fragment))
-                                      *vita-key*))
-           (n (isel:usm-count mod)) (h 0))
-      (declare (type u32 n) (type u64 h))
+    (let* ((st-code (if (= stage 0) (gfx-code shade-stage vertex) (gfx-code shade-stage fragment)))
+           (ok (isel:ussegrv-translate-graph isel:*gs-iface* gxp st-code *vita-key*))
+           (n 0) (h 0))
+      (declare (type u32 st-code ok n) (type u64 h))
+      (when (= ok 1)
+        (setq isel:*gs-use-iface* 1 isel:*gs-harness* 0 isel:*gs-sb-set* 1 isel:*gs-sb-base* 0
+              isel:*gs-sb-readonly* 1 isel:*gs-nan-preserve* (vita-nan-preserve) isel:*gs-denorm-preserve* 0
+              n (isel:grvspv-compile-stage st-code)))
       (unless (= n 0)
-        (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words (isel:usm-words mod)))
+        (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words isel:*gs-words*))
           (if (= (vka-overflow a) 1)
               (vka-reset a)
               (progn
@@ -148,13 +155,13 @@
                    (host-write-string ") at ")
                    (host-write-hex gxp 8)
                    (host-write-string " is not translated (")
-                   (host-write-udec (isel:usm-why mod))
+                   (host-write-udec isel:*ug-why*)
                    (host-write-string ": ")
-                   (isel:ussespv-say-why mod)
+                   (isel:ussegrv-say-why isel:*ug-why* isel:*ug-fail-op* isel:*ug-fail-pc*)
                    (host-write-string "); its draws are skipped")
                    (host-newline)))
           (setq *vita-made* (+ *vita-made* 1)))
-      (let* ((f (isel:usm-iface mod))
+      (let* ((f isel:*gs-iface*)
              (slot (progs-store gxp 0 stage key hash gxp (max 16 size) h (sif-in-used f)
                                 (logior (sif-sampler-used f) (ash (sif-reads-color f) 32)))))
         (declare (type u32 slot))
@@ -244,7 +251,7 @@
     (setq *vita-depth-form* (vita-depth-form))
     (setf (isel:usk-harness k) 0 (isel:usk-local-read k) (if (= (vk-on "VK_KHR_dynamic_rendering_local_read") 1) 1 0)
           (isel:usk-depth-form k) (if (= *vita-depth-form* 1) 1 0))
-    (isel:ussespv-key-hash k)))
+    (isel:ussegrv-key-hash k)))
 
 (defun vita-min-depth (g gfx)
   "the viewport's depth range: 0..1 (form 0, or the viewport off), or zoffset -+ zscale (form 1)"
@@ -398,8 +405,10 @@
   (declare (type sgx g) (type u32 code w h address))
   (let ((why (cond ((or (= (vk-format-transform code :color) 1) (= (vk-format-of code :color) 0)) 0)
                    ((/= (sgx-target-msaa g) 0) 1)
-                   ((> (* w h (gxm-format-bytes code)) (* 16 1024 1024)) 2))))
-    (when why (vita-write-back-refused why address) t)))
+                   ((> (* w h (gxm-format-bytes code)) (* 16 1024 1024)) 2)
+                   (t 3))))
+    (declare (type u32 why))
+    (when (< why 3) (vita-write-back-refused why address) t)))
 
 (defun vita-transfer-color (g address code w h bytes at load-p)
   "copy the colour surface between guest memory and upload offset AT (LOAD-P: guest -> upload, else upload -> guest)"

@@ -43,6 +43,8 @@ set(XSPE_ISEL_MXGFX ${CMAKE_CURRENT_LIST_DIR}/mxgfx.lisp)
 set(XSPE_ISEL_PICAGRV ${CMAKE_CURRENT_LIST_DIR}/guest-pica.lisp ${CMAKE_CURRENT_LIST_DIR}/picagrv.lisp)
 # SPU 32-bit lane maps -> core:grv RVSDG nodes (lowered by grvspv or any grv back end)
 set(XSPE_ISEL_SPUGRV ${CMAKE_CURRENT_LIST_DIR}/spugrv.lisp)
+# PS Vita USSE shader programs -> core:grv RVSDG graphs (lowered by grvspv or any grv back end)
+set(XSPE_ISEL_USSEGRV ${CMAKE_CURRENT_LIST_DIR}/guest-usse.lisp ${CMAKE_CURRENT_LIST_DIR}/ussegrv.lisp)
 # Xbox NV2A vertex program lane maps and grv lowering (guest-nv2a.lisp)
 set(XSPE_ISEL_NV2A ${CMAKE_CURRENT_LIST_DIR}/guest-nv2a.lisp)
 set(XSPE_ISEL_CORE
@@ -283,6 +285,11 @@ endforeach()
 if(XSPE_GPU STREQUAL "vk" AND "rsx" IN_LIST XSPE_GUESTS)
     list(APPEND XSPE_LISP ${XSPE_ISEL_GRV} ${CMAKE_CURRENT_LIST_DIR}/grvspv.lisp
         ${CMAKE_CURRENT_LIST_DIR}/rsxgrv.lisp)
+endif()
+# on Vulkan (XSPE_GPU=vk) when USSE is a guest (PS Vita), USSE shaders route through core:grv (ussegrv.lisp -> grvspv.lisp)
+if(XSPE_GPU STREQUAL "vk" AND "usse" IN_LIST XSPE_GUESTS)
+    list(APPEND XSPE_LISP ${XSPE_ISEL_GRV} ${CMAKE_CURRENT_LIST_DIR}/grvop.lisp
+        ${CMAKE_CURRENT_LIST_DIR}/grvspv.lisp ${XSPE_ISEL_USSEGRV})
 endif()
 # on non-Vulkan hosts with a compute rasterizer where present loads before isel (amdgpu, sw),
 # the PS2 GS uses the same host-neutral SX shaders and gsvk queue over sxgrv + PRESENT-RASTER-*

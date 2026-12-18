@@ -3,7 +3,7 @@
 ;;;;
 ;;;; Prints, for tests/isel/rsxgpu.cmake to write (fileout.lisp; its runner, shared with
 ;;;; the RSX) programs of our own, each translated in the harness mode (a
-;;;; compute shader on a storage buffer: src/isel/ussespvt.lisp), with 64
+;;;; compute shader on a storage buffer: src/isel/ussegrv.lisp -> grvspv.lisp), with 64
 ;;;; invocations' inputs (PA words 0-63 in slots 0-15, SA words 0-63 in
 ;;;; 16-31) and what the interpreter (USSE-RUN) leaves in O 0-31, the
 ;;;; temporaries 0-63, the internal registers and P0-P3 (slots 32-60), or a
@@ -17,7 +17,8 @@
 (defun rfloat (lo hi) (+ lo (/ (float (mod (rnd 16) (round (* 64 (- hi lo))))) 64.0)))
 
 (defconstant +n+ 64)
-(defvar *x* (make-usse-xl))
+(defmacro ug-default-nan-preserve ()
+  (if (isa.vk:vk-limit isa.vk::shader-signed-zero-inf-nan-preserve-float32) 1 0))
 (defvar *cpu* (isa.usse:make-usse))
 (defvar *cases* nil)
 
@@ -33,9 +34,13 @@
   "translate WORDS in the harness, run them on the interpreter for each of INPUTS (64 lists of 128 words: PA
    then SA), write the case"
   (loop for w in words for i from 0 do (mem-write 64 (+ #x10000 (* 8 i)) w :le))
-  (let ((n (ussespv-translate-code *x* #x10000 (length words) fragment)))
-    (when (= n 0) (error "~A: not translated: why ~D at ~D (op ~D)" name (ux-why *x*) (ux-fail-pc *x*) (ux-fail-op *x*)))
-    (write-words name "spv" (loop for i below n collect (aref (ux-words *x*) i))))
+  (when (= (ussegrv-code-graph *gs-iface* #x10000 (length words) fragment) 0)
+    (error "~A: not lifted: why ~D at ~D (op ~D)" name *ug-why* *ug-fail-pc* *ug-fail-op*))
+  (setq *gs-use-iface* 1 *gs-harness* 1 *gs-sb-set* 2 *gs-sb-base* 0 *gs-sb-readonly* 0
+        *gs-nan-preserve* (ug-default-nan-preserve) *gs-denorm-preserve* 0)
+  (let ((n (grvspv-compile-stage (if (= fragment 1) (gfx-code shade-stage fragment) (gfx-code shade-stage vertex)))))
+    (when (= n 0) (error "~A: not lowered: grvspv why ~D kind ~D" name *grvspv-why* *grvspv-why-kind*))
+    (write-words name "spv" (loop for i below n collect (aref *gs-words* i))))
   (write-words name "u0" (make-list 64 :initial-element 0))
   (write-words name "u1" (make-list 64 :initial-element 0))
   (let ((in nil) (want nil))
