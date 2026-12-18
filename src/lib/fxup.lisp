@@ -21,7 +21,9 @@
 ;;;; - (fxu-spatial src rw rh uw uh jx jy out): the upscale of the RW x RH image at SRC to the UW x UH image at OUT,
 ;;;;   with the jitter JX, JY (binary32 bits). Writes OUT only.
 ;;;; - (fxu-rcas img uw uh sharp): the sharpening of the UW x UH image at IMG, in place, in the shim's raster order
-;;;;   (the up and left neighbours are read after they were written). SHARP (binary32 bits) <= 0 does nothing.
+;;;;   (the up and left neighbours are read after they were written). SHARP (binary32 bits) <= 0 does nothing. At
+;;;;   SHARP 1.0 the division is 0/0 on a flat area: the caller (src/os/xbox/hle/xffx.lisp) refuses that case, so this
+;;;;   pass is never asked for it.
 ;;;; - (fxu-fnv addr n): FNV-1a, 64 bits, of the N bytes at ADDR (the shim's frame hash).
 
 (in-package :lib)

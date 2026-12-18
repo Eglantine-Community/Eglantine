@@ -32,8 +32,9 @@
 ;;;;   in the shim at 04b83c3).
 ;;;; - Refused, each counted in *FX-REFUSED* and returned as RUNTIME_ERROR: code 1, the DX12 dispatch (it needs a D3D12
 ;;;;   device, which is not connected); code 2, the temporal dispatch (FSR 2 and 3 history: the shim's CPU accumulation,
-;;;;   ffx_fsr_temporal.h, is not described here yet). Code 0 (the generic pass) is no longer refused. The context's
-;;;;   dispatch count moves as the shim's does.
+;;;;   ffx_fsr_temporal.h, is not described here yet); code 3, the generic dispatch with sharpening on and a sharpness
+;;;;   of 1.0 (RCAS divides 0 by 0 on a flat area: no defined result, refused before any output is written). Code 0
+;;;;   (the generic pass) is no longer refused. The context's dispatch count moves as the shim's does.
 ;;;; - The temporal counters stay 0 and the max is 8: no temporal dispatch can succeed (above).
 ;;;; - Contexts: 4 at most (more: MEMORY). A context's handle is a 16-byte block of the title's heap.
 ;;;; - The provider name is our text, not the shim's: "FidelityFX Upscaler 3.1.2 (xspe HLE)".
@@ -256,12 +257,17 @@
          (sharp (aref *fx-sharp* s))
          (pixels (* (wrap 64 uw) uh)))
     (declare (type u64 src out hash pixels) (type u32 rw rh uw uh jx jy sharp))
-    (lib::fxu-spatial src rw rh uw uh jx jy out)
-    (when (and (= (aref *fx-sharpen* s) 1) (= (flt :f32 0 sharp) 1))
-      (lib::fxu-rcas out uw uh sharp))
-    (unless (= hash 0)
-      (mem-write 64 hash (lib::fxu-fnv out (* 4 pixels)) :le))
-    +fx-ok+))
+    (cond ((and (= (aref *fx-sharpen* s) 1) (= sharp +fx-f-one+))
+           ;; RCAS at sharpness 1.0 divides 0 by 0 on a flat area (den = 1 + 4 * lobe = 0): no defined result,
+           ;; so the dispatch is refused before any output is written (code 3)
+           (fx-refuse 3))
+          (t
+           (lib::fxu-spatial src rw rh uw uh jx jy out)
+           (when (and (= (aref *fx-sharpen* s) 1) (= (flt :f32 0 sharp) 1))
+             (lib::fxu-rcas out uw uh sharp))
+           (unless (= hash 0)
+             (mem-write 64 hash (lib::fxu-fnv out (* 4 pixels)) :le))
+           +fx-ok+))))
 
 (defun fx-dispatch (context desc)
   (declare (type u64 context desc))
