@@ -224,6 +224,7 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 5 HLE, 0 unknown"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_ffx PROPERTIES TIMEOUT 120)
+endif()
 # A GDeflate tile stream (one stored block, mkxsx.c's dstor.exe) through DStorage's request path: the factory,
 # a queue, a request with the GDeflate option (bit 24), a submit, and the destination's first and last words
 if(XSPE_MACHINE STREQUAL "xsx")
@@ -233,6 +234,7 @@ if(XSPE_MACHINE STREQUAL "xsx")
             "-DWANT=imports: 0 from modules, 4 HLE, 0 unknown"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_dstorage_gdeflate PROPERTIES TIMEOUT 120)
+endif()
 # kernel32's virtual calls over the XMem granules (mkxsx.c kvirt, xkvirt.exe): VirtualAlloc's reservation and
 # commit, VirtualQuery's region, VirtualProtect of whole granules (a part of one is FALSE), the placeholder
 # release (TRUE, the granule stays committed) and the release of the reservation
