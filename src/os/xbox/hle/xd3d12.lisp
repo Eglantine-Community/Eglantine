@@ -112,25 +112,34 @@
 
 (defconstant +xd3-max+ 8)
 (defconstant +xd3-vt-slots+ 136)
-(defconstant +xd3-nidx+ 75)
+(defconstant +xd3-nidx+ 85)
 (defconstant +xd3-i-devm+ 70)
 (defconstant +xd3-i-event+ 71)
 (defconstant +xd3-i-debug+ 72)
 (defconstant +xd3-i-swzset+ 73)
 (defconstant +xd3-i-swzget+ 74)
+(defconstant +xd3-i-cqnew+ 75)               ; a second command queue (the reference has one queue)
+(defconstant +xd3-i-clinit+ 76)              ; a command list with an initial pipeline state (no pipeline path)
+(defconstant +xd3-i-clnew+ 77)               ; a second command list (the reference has one open list)
+(defconstant +xd3-i-ev+ 78)                  ; SetEventOnCompletion: no event is signalled in this slice
+(defconstant +xd3-i-fovf+ 79)                ; a 33rd fence: the reference has 32 slots
+(defconstant +xd3-i-alloc+ 80)               ; CreateCommandAllocator: no allocator object (no core)
+(defconstant +xd3-i-allocr+ 81)              ; ID3D12CommandAllocator::Reset: no core for the allocator
+(defconstant +xd3-i-lreset+ 82)              ; ID3D12GraphicsCommandList::Reset with an initial state
+(defconstant +xd3-i-badobj+ 83)              ; a method of a fence, queue or list on another object
 (defconstant +xd3-bad-arg+ #xFFFFFFFF)       ; -1: the shim's bad argument
 (defconstant +xd3-bad-handle+ #xFFFFFFFE)    ; -2: a handle that is no device
 (defconstant +xd3-suspended+ #xFFFFFFFC)     ; -4: a present on a suspended device
 
-(declaim (type (simple-array u32 (75)) *xd3-refused*)
-         (type (simple-array u8 (75)) *xd3-said*)
+(declaim (type (simple-array u32 (85)) *xd3-refused*)
+         (type (simple-array u8 (85)) *xd3-said*)
          (type (simple-array u64 (8)) *xd3-dev* *xd3-presented* *xd3-last* *xd3-issued* *xd3-next*)
          (type (simple-array u32 (8)) *xd3-ival* *xd3-iflags* *xd3-susp*)
          (type u32 *xd3-ndev* *xd3-pflags*)
          (type u64 *xd3-vt* *xd3-pace-ok* *xd3-pace-refused* *xd3-epoch* *xd3-scheduled*)
          (type u8 *xd3-presenter-said*))
-(defparameter *xd3-refused* (make-array 75 :element-type 'u32 :initial-element 0))
-(defparameter *xd3-said* (make-array 75 :element-type 'u8 :initial-element 0))
+(defparameter *xd3-refused* (make-array 85 :element-type 'u32 :initial-element 0))
+(defparameter *xd3-said* (make-array 85 :element-type 'u8 :initial-element 0))
 (defparameter *xd3-dev* (make-array 8 :element-type 'u64 :initial-element 0))
 (defparameter *xd3-presented* (make-array 8 :element-type 'u64 :initial-element 0))
 (defparameter *xd3-last* (make-array 8 :element-type 'u64 :initial-element 0))
@@ -147,6 +156,15 @@
 (defparameter *xd3-epoch* 0)
 (defparameter *xd3-scheduled* 0)
 (defparameter *xd3-presenter-said* 0)
+(declaim (type u32 *xd3-nq* *xd3-nl*) (type u64 *xd3-vt-fence* *xd3-vt-queue* *xd3-vt-list*))
+(defparameter *xd3-nq* 0)
+(defparameter *xd3-nl* 0)
+(defparameter *xd3-vt-fence* 0)
+(defparameter *xd3-vt-queue* 0)
+(defparameter *xd3-vt-list* 0)
+;; The dx12 reference state the cores act on (src/isa/dx12, xs12's model): one record per process. Its
+;; slots are typed, so the cores lower with it. The record is built at load time and not reset at a boot.
+(defparameter *xd3-dx12* (isa.dx12::make-dx12-state))
 
 (defun xd3d12-reset ()
   (dotimes (i +xd3-nidx+) (setf (aref *xd3-refused* i) 0 (aref *xd3-said* i) 0))
@@ -154,7 +172,8 @@
     (setf (aref *xd3-dev* i) 0 (aref *xd3-presented* i) 0 (aref *xd3-last* i) 0 (aref *xd3-issued* i) 0
           (aref *xd3-next* i) 1 (aref *xd3-ival* i) 1 (aref *xd3-iflags* i) 0 (aref *xd3-susp* i) 0))
   (setq *xd3-ndev* 0 *xd3-pflags* 0 *xd3-vt* 0 *xd3-pace-ok* 0 *xd3-pace-refused* 0 *xd3-epoch* 0
-        *xd3-scheduled* 0 *xd3-presenter-said* 0)
+        *xd3-scheduled* 0 *xd3-presenter-said* 0
+        *xd3-nq* 0 *xd3-nl* 0 *xd3-vt-fence* 0 *xd3-vt-queue* 0 *xd3-vt-list* 0)
   nil)
 
 ;;; ---- the refusals: counted, and named once -----------------------------------------------------
@@ -268,6 +287,35 @@
         (t (mem-write 64 (+ p 16) 0 :le)
            (mem-write 64 (+ p 24) 0 :le)
            #x10000000)))
+
+;;; ---- the objects the device creates: each a 16-byte guest object [vtable, tagged handle] --------
+
+(defun xd3-vt-new ()
+  "a vtable of +xd3-vt-slots+ slots, each the refusal thunk and IUnknown's three the device's -> its address (0 when full)"
+  (let ((v (heap-alloc (* 8 +xd3-vt-slots+))))
+    (declare (type u64 v))
+    (when (/= v 0)
+      (dotimes (j +xd3-vt-slots+)
+        (mem-write 64 (+ v (* 8 j)) (xd3-thunk "$xd3d12$notimpl") :le))
+      (mem-write 64 v (xd3-thunk "$xd3d12$QueryInterface") :le)
+      (mem-write 64 (+ v 8) (xd3-thunk "$xd3d12$AddRef") :le)
+      (mem-write 64 (+ v 16) (xd3-thunk "$xd3d12$Release") :le))
+    v))
+
+(defun xd3-obj-new (vt h)
+  "a 16-byte object with vtable VT and tagged handle H -> its address (0 when the heap is full)"
+  (declare (type u64 vt h))
+  (let ((o (heap-alloc 16)))
+    (declare (type u64 o))
+    (when (/= o 0)
+      (mem-write 64 o vt :le)
+      (mem-write 64 (+ o 8) h :le))
+    o))
+
+(defun xd3-obj-handle (obj vt)
+  "the tagged handle of OBJ when its vtable is VT, else 0"
+  (declare (type u64 obj vt))
+  (if (and (/= obj 0) (= (mem-read 64 obj :le) vt)) (mem-read 64 (+ obj 8) :le) 0))
 
 ;;; ---- the device object: IUnknown, then the refused methods ---------------------------------------
 
