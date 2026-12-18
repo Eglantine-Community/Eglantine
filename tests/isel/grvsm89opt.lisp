@@ -1,4 +1,4 @@
-;;;; sm89grvopt.lisp - Wave 4 SM89 GRV optimization, 64-bit div/rem & scratch-fix warp tests.
+;;;; grvsm89opt.lisp - Wave 4 SM89 GRV optimization, 64-bit div/rem & scratch-fix warp tests.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :isel)
@@ -85,7 +85,7 @@
     (setq st (s8opt-store64 1 st (grv "add" xoff (grv "const" :imm 192)) as5))
     (setq st (s8opt-store64 1 st (grv "add" xoff (grv "const" :imm 224)) as44))
     (grv-root st))
-  (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+  (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
     (s8opt-chk-true "mul64-shift64-compile" (and words (> cnt 0) (>= gprs 8)))
     (dotimes (l 4) (s8opt-set64 (+ #x10000 (* 8 l)) (nth l in64)))
     (s8opt-run-kernel words '(#x10000 #x11000))
@@ -116,7 +116,7 @@
     (setq st (s8opt-store64 1 st (grv "add" xoff (grv "const" :imm 32)) r16))
     (setq st (s8opt-store64 1 st (grv "add" xoff (grv "const" :imm 64)) qhi))
     (grv-root st))
-  (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+  (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
     (s8opt-chk-true "pow2-divrem64-small-cnt" (and words (> cnt 0) (< cnt 120) (>= gprs 8)))
     (dotimes (l 4) (s8opt-set64 (+ #x12000 (* 8 l)) (nth l in64)))
     (s8opt-run-kernel words '(#x12000 #x13000))
@@ -126,7 +126,7 @@
         (s8opt-chk (format nil "urem64-16-~D" l) (s8opt-mem64 (+ #x13020 off)) (logand x 15))
         (s8opt-chk (format nil "udiv64-2p32-~D" l) (s8opt-mem64 (+ #x13040 off)) (ash x -32))))))
 
-;; 3. Verify non-pow2 udiv64/urem64/sdiv64/srem64 auto-expansion in sm89grv-compile-words
+;; 3. Verify non-pow2 udiv64/urem64/sdiv64/srem64 auto-expansion in grvsm89-compile-words
 (let ((aa '(#x123456789ABCDEF0 #x8000000000000015 #xFFFFFFFFFFFFFF9C 100))
       (bb '(7 #xFFFFFFFFFFFFFFFB 9 #x100000007)))
   (dolist (spec (list (cons "udiv64" (grv-kind "udiv64"))
@@ -143,7 +143,7 @@
              (q (grv-node k +grv-u64+ 0 a b 0 2))
              (st (s8opt-store64 1 s0 xoff q)))
         (grv-root st))
-      (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+      (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
         (s8opt-chk-true (format nil "~A-auto-compile" name) (and words (> cnt 0) (>= gprs 8)))
         (dotimes (l 4)
           (s8opt-set64 (+ #x14000 (* 8 l)) (nth l aa))
@@ -190,7 +190,7 @@
            (res (grv "add" (grv "add" ri racc) gmo))
            (st (grv "store" s0 (grv "shl" lid (grv "const" :imm 2)) res :imm 0)))
       (grv-root st)
-      (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+      (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
         (s8opt-chk-true "theta-gamma-compile" (and words (> cnt 0) (>= gprs 8)))
         (s8opt-run-kernel words '(#x16000))
         (dotimes (l 4)
@@ -236,7 +236,7 @@
            (res (grv "add" o-acc (grv "select" gbool (grv "const" :imm 100) (grv "const" :imm 0))))
            (st (grv "store" s0 (grv "shl" lid (grv "const" :imm 2)) res :imm 0)))
       (grv-root st)
-      (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+      (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
         (s8opt-chk-true "w5-theta64-bool-compile" (and words (> cnt 0) (>= gprs 8)))
         (s8opt-run-kernel words '(#x17000))
         (dotimes (l 4)
@@ -266,7 +266,7 @@
                                           (grv "select64" (grv "eq" lid (grv "const" :imm 1)) mx1
                                                (grv "select64" (grv "eq" lid (grv "const" :imm 2)) mnz mxz))))))
   (grv-root st)
-  (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+  (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
     (s8opt-chk-true "w5-fminmax64-compile" (and words (> cnt 0) (>= gprs 8)))
     (s8opt-run-kernel words '(#x18000))
     (s8opt-chk "fmin64-qnan-2" (s8opt-mem64 #x18000) #x4000000000000000)
@@ -325,7 +325,7 @@
                    (grv "add" tacc (grv "select" g-bl (grv "const" :imm 1000) (grv "const" :imm 0)))))
          (st (grv "store" (grv-out th 2 +grv-state+) (grv "shl" lid (grv "const" :imm 2)) fin :imm 0)))
     (grv-root st)
-    (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+    (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
       (s8opt-chk-true "w6-gamma-sel-mem-compile" (and words (> cnt 0) (>= gprs 8)))
       (let ((loads-r0 0) (loads-loop 0) (sel-g 0))
         (dotimes (n *grv-n*)
@@ -387,7 +387,7 @@
        (xoff (grv "shl" lid (grv "const" :imm 2)))
        (st (grv "store" s0 xoff res :imm 0)))
   (grv-root st)
-  (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+  (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
     (s8opt-chk-true "w7-compile" (and words (> cnt 0) (>= gprs 8)))
     (when words
       (let ((div-cnt 0) (gamma-loop 0))
@@ -408,5 +408,5 @@
                         (* 4 (if (= (logand l 1) 0) 5 9)))))
           (s8opt-chk (format nil "w7-lane-~D" l) (s8opt-mem32 (+ #x1B000 (* 4 l))) want))))))
 
-(format t "sm89grvopt fail: ~D~%" *s8opt-fail*)
-(unless (= *s8opt-fail* 0) (error "sm89grvopt failed"))
+(format t "grvsm89opt fail: ~D~%" *s8opt-fail*)
+(unless (= *s8opt-fail* 0) (error "grvsm89opt failed"))

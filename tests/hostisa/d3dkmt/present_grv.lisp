@@ -4,7 +4,7 @@
 (in-package :isel)
 
 (defun build-d3dkmt-grv-muladd ()
-  "Build out[tid] = p0 + tid * p1 compute graph using sm89grv ABI."
+  "Build out[tid] = p0 + tid * p1 compute graph using grvsm89 ABI."
   (grv-reset)
   (let* ((s0  (grv-node (grv-kind "state0") +grv-state+ 0 0 0 0 0))
          (tid (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))

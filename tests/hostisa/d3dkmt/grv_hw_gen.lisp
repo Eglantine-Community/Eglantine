@@ -1,4 +1,4 @@
-;;;; grv_hw_gen.lisp - Compile GRV RVSDG test kernels via SM89GRV to static D3DKMT arg writers.
+;;;; grv_hw_gen.lisp - Compile GRV RVSDG test kernels via GRVSM89 to static D3DKMT arg writers.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :isel)
@@ -25,11 +25,11 @@
         (incf i chunk))))
   (format t "  ~D)~%(defun ~A () ~D)~%~%" (* 16 cnt) gpr-fn gprs))
 
-(format t ";;;; Auto-generated SM89GRV machine words for RTX 4090 HW dispatch.~%(in-package :hostisa.d3dkmt.nv)~%~%")
+(format t ";;;; Auto-generated GRVSM89 machine words for RTX 4090 HW dispatch.~%(in-package :hostisa.d3dkmt.nv)~%~%")
 
 ;; Kernel 1: 64-bit integer + param + tid + udiv + popcnt + clz (8 threads)
 (grv-reset)
-(let ((*grv-kind-expand* *sm89grv-expanded*))
+(let ((*grv-kind-expand* *grvsm89-expanded*))
   (let* ((s0 (grv-node (grv-kind "state0") +grv-state+ 0 0 0 0 0))
          (tid (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))
          (p0  (grv-node (grv-kind "param") +grv-u32+ 0 0 0 0 0))
@@ -46,13 +46,13 @@
          (st0 (hwgen-st 0 s0 off (grv "trunc64" val)))
          (st1 (hwgen-st 0 st0 (grv "add" off (hwgen-c32 4)) (grv "hi64" val))))
     (grv-root st1)))
-(multiple-value-bind (w cnt gprs) (sm89grv-compile-words)
-  (unless w (error "k1 compile failed: ~A" *sm89grv-why*))
+(multiple-value-bind (w cnt gprs) (grvsm89-compile-words)
+  (unless w (error "k1 compile failed: ~A" *grvsm89-why*))
   (emit-kernel-fn "grv-hw-write-k1" "grv-hw-k1-gprs" w cnt gprs))
 
 ;; Kernel 2: FP32 (fdiv, fpow, ffract, fquant16) + FP64 (ffma64, ffloor64, flt64, d2i, d2u64, u64-to-f)
 (grv-reset)
-(let ((*grv-kind-expand* *sm89grv-expanded*))
+(let ((*grv-kind-expand* *grvsm89-expanded*))
   (let* ((s0 (grv-node (grv-kind "state0") +grv-state+ 0 0 0 0 0))
          (tid (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))
          (x   (grv "add" tid (hwgen-c32 2))) ; 2..9
@@ -74,13 +74,13 @@
          (fr3 (grv "f2u" (grv "fmul" (grv "ffract" (hwgen-c32 #x40700000)) (hwgen-c32 #x40800000)))) ; 3
          (res (grv "add" (grv "add" di nsi) (grv "add" sum (grv "add" pw8 fr3)))))
     (grv-root (hwgen-st 0 s0 (grv "shl" tid (hwgen-c32 2)) res))))
-(multiple-value-bind (w cnt gprs) (sm89grv-compile-words)
-  (unless w (error "k2 compile failed: ~A" *sm89grv-why*))
+(multiple-value-bind (w cnt gprs) (grvsm89-compile-words)
+  (unless w (error "k2 compile failed: ~A" *grvsm89-why*))
   (emit-kernel-fn "grv-hw-write-k2" "grv-hw-k2-gprs" w cnt gprs))
 
 ;; Kernel 3: store + barrier + atomic-add + atomic-or + load + divergent gamma + divergent theta swap loop
 (grv-reset)
-(let ((*grv-kind-expand* *sm89grv-expanded*))
+(let ((*grv-kind-expand* *grvsm89-expanded*))
   (let* ((s0 (grv-node (grv-kind "state0") +grv-state+ 0 0 0 0 0))
          (s1 (grv-node (grv-kind "state0") +grv-state+ 1 0 0 0 0))
          (tid (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))
@@ -113,16 +113,16 @@
     (grv-root (hwgen-st 0 a1-s0 (grv "shl" tid (hwgen-c32 2))
                         (grv "add" gv (grv "add" (grv "mul" ox (hwgen-c32 1000)) oy))))
     (grv-root (grv-out a1 2 +grv-state+))))
-(multiple-value-bind (w cnt gprs) (sm89grv-compile-words)
-  (unless w (error "k3 compile failed: ~A" *sm89grv-why*))
+(multiple-value-bind (w cnt gprs) (grvsm89-compile-words)
+  (unless w (error "k3 compile failed: ~A" *grvsm89-why*))
   (emit-kernel-fn "grv-hw-write-k3" "grv-hw-k3-gprs" w cnt gprs))
 
-;; Kernel 4: Wave 5 verification of previously-unverified SM89GRV ops + carried-bool theta/gamma + fmin64/fmax64 qNaN:
+;; Kernel 4: Wave 5 verification of previously-unverified GRVSM89 ops + carried-bool theta/gamma + fmin64/fmax64 qNaN:
 ;;   shr64, asr64, and64, or64, srem, funpack-unorm8, fpack-unorm8, atomic-and (unused-dst bar0 flush),
 ;;   fmin, fmax, fmin2, fmax2, fmin64, fmax64, f2h, h2f, d2f, fmul64, ffloor, ftrunc, fround, ffract,
 ;;   d2u, u64-to-d, d2i64, i64-to-f, f2i64, f2u64, and carried-bool theta/gamma parallel moves.
 (grv-reset)
-(let ((*grv-kind-expand* *sm89grv-expanded*))
+(let ((*grv-kind-expand* *grvsm89-expanded*))
   (let* ((s0  (grv-node (grv-kind "state0") +grv-state+ 0 0 0 0 0))
          (s1  (grv-node (grv-kind "state0") +grv-state+ 1 0 0 0 0))
          (tid (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))
@@ -203,8 +203,8 @@
          (st1   (hwgen-st 0 st0 (grv "add" off (hwgen-c32 4)) (grv "hi64" out64))))
     (grv-root st1)
     (grv-root (grv-out aa 2 +grv-state+))))
-(multiple-value-bind (w cnt gprs) (sm89grv-compile-words)
-  (unless w (error "k4 compile failed: ~A" *sm89grv-why*))
+(multiple-value-bind (w cnt gprs) (grvsm89-compile-words)
+  (unless w (error "k4 compile failed: ~A" *grvsm89-why*))
   (emit-kernel-fn "grv-hw-write-k4" "grv-hw-k4-gprs" w cnt gprs))
 
 ;; Kernel 5: Wave 6 solver + SM89 branchless gamma-sel (u32/u64/bool), store-to-load fwd, disjoint-store bypass, load LICM, carry known-bits
@@ -262,8 +262,8 @@
        (st1   (hwgen-st 0 st0 (grv "add" ooff (hwgen-c32 4)) (grv "hi64" out64))))
   (grv-root st1)
   (grv-root (grv-out th 2 +grv-state+)))
-(multiple-value-bind (w cnt gprs) (sm89grv-compile-words)
-  (unless w (error "k5 compile failed: ~A" *sm89grv-why*))
+(multiple-value-bind (w cnt gprs) (grvsm89-compile-words)
+  (unless w (error "k5 compile failed: ~A" *grvsm89-why*))
   (emit-kernel-fn "grv-hw-write-k5" "grv-hw-k5-gprs" w cnt gprs))
 
 ;; Kernel 6: Wave 7 solver (signed clamp mask-elim, bounded magic udiv/urem/sdiv, RGBA pack/unpack, select const-arm fold, IV stride + gamma LICM)
@@ -313,6 +313,6 @@
        (st0   (hwgen-st 0 s0 ooff (grv "trunc64" out64)))
        (st1   (hwgen-st 0 st0 (grv "add" ooff (hwgen-c32 4)) (grv "hi64" out64))))
   (grv-root st1))
-(multiple-value-bind (w cnt gprs) (sm89grv-compile-words)
-  (unless w (error "k6 compile failed: ~A" *sm89grv-why*))
+(multiple-value-bind (w cnt gprs) (grvsm89-compile-words)
+  (unless w (error "k6 compile failed: ~A" *grvsm89-why*))
   (emit-kernel-fn "grv-hw-write-k6" "grv-hw-k6-gprs" w cnt gprs))

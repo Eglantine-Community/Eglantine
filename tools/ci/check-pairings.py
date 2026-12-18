@@ -85,7 +85,7 @@ GENERIC_SOLVER_STEMS = frozenset({
     'mcacore', 'mxgfx', 'opmatch', 'package', 'pair', 'permute', 'place',
     'placesat', 'plancore', 'poly', 'port', 'prove', 'recplans', 'regclass',
     'regcore', 'region', 'regmap', 'rsxgrv', 'rules', 'satcore', 'scoreboard',
-    'search', 'seeds', 'slotmodel', 'sm89grv', 'softf', 'space', 'spillsat',
+    'search', 'seeds', 'slotmodel', 'softf', 'space', 'spillsat',
     'split', 'stoke', 'stokecore', 'struct', 'subadd', 'symexec', 'synth',
     'tile', 'vec', 'verify', 'writeplan', 'zeroreg',
 })

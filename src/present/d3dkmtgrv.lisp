@@ -70,11 +70,11 @@
 (defmacro define-d3dkmt-grv-compiler ()
   (let ((pkg (find-package :isel)))
     (when pkg
-      (let ((compile-fn (intern "SM89GRV-COMPILE-BYTES" pkg))
-            (gpr-fn (intern "SM89GRV-GPR-COUNT" pkg)))
+      (let ((compile-fn (intern "GRVSM89-COMPILE-BYTES" pkg))
+            (gpr-fn (intern "GRVSM89-GPR-COUNT" pkg)))
         `(progn
            (defun present-nv-compile-grv-at (dst-cpu max-bytes)
-             "Compile the active grv graph via sm89grv and upload into DST-CPU (<= MAX-BYTES) -> byte length, or 0."
+             "Compile the active grv graph via grvsm89 and upload into DST-CPU (<= MAX-BYTES) -> byte length, or 0."
              (declare (type u64 dst-cpu) (type u32 max-bytes))
              (let ((bytes (,compile-fn *d3dkmt-grv-code* 0)))
                (declare (type u32 bytes))
@@ -97,7 +97,7 @@
                   bytes))))
 
            (defun present-nv-compile-grv ()
-             "Compile the active grv graph via sm89grv and upload into the resident kernel slot -> byte length, or 0."
+             "Compile the active grv graph via grvsm89 and upload into the resident kernel slot -> byte length, or 0."
              (present-nv-compile-grv-at (present-nv-kern-cpu) 3072))
 
            (defun present-nv-dispatch-grv (gx gy gz bx by bz cb0-bytes &optional (shared 0))
@@ -112,11 +112,11 @@
 (define-d3dkmt-grv-compiler)
 
 (defun present-nv-grv-bytes ()
-  "Return byte count of the last sm89grv compilation."
+  "Return byte count of the last grvsm89 compilation."
   *d3dkmt-grv-bytes*)
 
 (defun present-nv-grv-gprs ()
-  "Return QMD GPR count of the last sm89grv compilation."
+  "Return QMD GPR count of the last grvsm89 compilation."
   *d3dkmt-grv-gprs*)
 
 (defun present-nv-grv-why ()

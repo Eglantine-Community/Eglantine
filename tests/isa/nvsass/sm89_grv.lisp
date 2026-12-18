@@ -72,9 +72,9 @@
 (defmacro with-grv-sm89 (&body body)
   `(progn
      (grv-reset)
-     (let ((*grv-kind-expand* *sm89grv-expanded*))
+     (let ((*grv-kind-expand* *grvsm89-expanded*))
        ,@body)
-     (multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+     (multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
        (grvt-chk-true "compile-ok" (and words (> cnt 0) (>= gprs 8)))
        words)))
 
@@ -277,16 +277,16 @@
                 (grvt-mem32 (+ va0 (* 4 lane)))
                 (+ (aref gvals lane) (aref lvals lane))))))
 
-;; 6. Verify clean refusal (*sm89grv-why*) on unsupported ops (fdiv64 -> UNVERIFIED)
+;; 6. Verify clean refusal (*grvsm89-why*) on unsupported ops (fdiv64 -> UNVERIFIED)
 (grv-reset)
 (let* ((tid (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))
        (d (grv "fdiv64" (grv "u2d" tid) (grv-const64 #x4000000000000000)))
        (s0 (grv-node (grv-kind "state0") +grv-state+ 0 0 0 0 0)))
   (grv-root (grvt-store-at 0 s0 (grvt-c32 0) (grv "d2u" d))))
-(multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+(multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
   (declare (ignore cnt gprs))
   (grvt-chk-true "refuse-fdiv64" (null words))
-  (grvt-chk-true "refuse-why-set" (stringp *sm89grv-why*)))
+  (grvt-chk-true "refuse-why-set" (stringp *grvsm89-why*)))
 
 (if (= *grvt-fail* 0)
     (format t "sm89_grv: PASS (54/54 base, 27/27 ext, int32/int64/fp32/fp64/atom/div-gamma-theta verified)~%")

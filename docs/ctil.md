@@ -311,7 +311,7 @@ uses), and MCA's analytic price of a block (`src/isel/mcacore.lisp`, which
 `src/isel/mca.lisp`'s `mca-dag-cost` uses: the x86-64 cover prices each
 candidate with it), the cover's match batch (`src/core/matchcore.lisp` and `src/core/grvcover.lisp`, which
 `src/isel/tile.lisp`'s `batch-match` and cover frontier batching use), the multi-backend GPU kernel compiler engine
-(`tools/ctil/src/grvkern.lisp`, driving the shared RVSDG core in `src/core/grv*.lisp` into `grvspv` for `"vk"` SPIR-V, `grvrdna` for raw Linux `"amdgpu"` GFX10.3 wave32 RDNA2, and `sm89grv` for raw Windows `"d3dkmt_nv"` SM89 Ada SASS),
+(`tools/ctil/src/grvkern.lisp`, driving the shared RVSDG core in `src/core/grv*.lisp` into `grvspv` for `"vk"` SPIR-V, `grvrdna` for raw Linux `"amdgpu"` GFX10.3 wave32 RDNA2, and `grvsm89` for raw Windows `"d3dkmt_nv"` SM89 Ada SASS),
 and ctil in Lisp (`tools/btil/README.md`): its heap
 (`tools/ctil/src/heap.lisp`), its reader into the heap (`read.lisp`) and its
 printer (`print.lisp`) and its evaluator (`eval.lisp`, `evprim.lisp`), the engine `ctilcore`. An engine keeps its state in one store
@@ -802,8 +802,8 @@ Lisp) or via dynamic runtime selection (`ctil_passplan_pick`), plancore may plan
   host-visible staging under an OS mutex (`tools/btil/src/gpudisp.c`).
 * **`"amdgpu"` (`grvk-compile-rdna` -> `src/isel/grvrdna.lisp`):** raw Linux AMDGPU DRM ioctl compute on GFX10.3
   wave32 RDNA2, compiled via SAT-proved RDNA2 tiles.
-* **`"d3dkmt_nv"` (`grvk-compile-sm89` -> `src/isel/sm89grv.lisp`):** raw Windows NVIDIA D3DKMT compute on SM89
-  Ada SASS (`sm89grv-compile-static`).
+* **`"d3dkmt_nv"` (`grvk-compile-sm89` -> `src/isel/grvsm89.lisp`):** raw Windows NVIDIA D3DKMT compute on SM89
+  Ada SASS (`grvsm89-compile-static`).
 
 Generated engine C stays machine-independent: each GPU-eligible loop carries its available backend blobs in
 `ctil_gpu_kernel_desc.blobs` (`tools/btil/src/gpudisp.h`). At run time `ctil_passplan_pick` selects among

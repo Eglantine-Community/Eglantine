@@ -1875,7 +1875,7 @@ static uint32_t g_nv_slot_luid_lo[CTIL_GPU_SLOTS_MAX];
 static int32_t g_nv_slot_luid_hi[CTIL_GPU_SLOTS_MAX];
 static struct nv_slot_dev g_nv_devs[CTIL_GPU_SLOTS_MAX];
 
-/* SM89 compute ALU calibration probe generated via src/isel/sm89grv.lisp:
+/* SM89 compute ALU calibration probe generated via src/isel/grvsm89.lisp:
  * binding 0 = uint32_t dst[], param 0 = iters, param 1 = n_items, wg_size = 64. */
 static const uint32_t nv_sm89_probe[] = {
 	UINT32_C(0x534D3839), 18u, UINT32_C(0x00067A02), UINT32_C(0x00000000), UINT32_C(0x00000F00), UINT32_C(0x000E1E00), UINT32_C(0x00077A02), UINT32_C(0x00000100),
@@ -2876,7 +2876,7 @@ static int nv_exec_cached(uint32_t slot_index, const uint32_t *blob_words, uint3
 	for (k = 0; k < nro_uploads; k++)
 		ro_pack_upload((uint32_t *)nd->ssbo.cpu_va + ro_uploads[k].vram_word_off, &ro_uploads[k]);
 
-	/* sm89grv c[0] ABI: c[0][0..63] = 8 x 64-bit binding VAs; c[0][64..127] = params 0..15 */
+	/* grvsm89 c[0] ABI: c[0][0..63] = 8 x 64-bit binding VAs; c[0][64..127] = params 0..15 */
 	cb0 = (uint32_t *)((uint8_t *)nd->cmd.cpu_va + NV_CB0_OFF);
 	memset(cb0, 0, 128u);
 	for (k = 0; k < 8u; k++) {

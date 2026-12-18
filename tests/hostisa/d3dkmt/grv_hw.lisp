@@ -1,4 +1,4 @@
-;;;; grv_hw.lisp - Live RTX 4090 hardware dispatch verification for SM89GRV-compiled RVSDG shaders.
+;;;; grv_hw.lisp - Live RTX 4090 hardware dispatch verification for GRVSM89-compiled RVSDG shaders.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :hostisa.d3dkmt.nv)

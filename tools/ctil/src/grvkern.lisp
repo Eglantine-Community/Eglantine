@@ -532,7 +532,7 @@
   (the u32 (if (< idx *rd-pc*) (aref *rd-code* idx) 0)))
 
 (grvk-entry grvk-compile-sm89 "compile_sm89" ()
-  "Root dirty binding states and compile graph to SM89 Ada SASS via sm89grv-compile-static -> dword count or 0."
+  "Root dirty binding states and compile graph to SM89 Ada SASS via grvsm89-compile-static -> dword count or 0."
   (when (/= (grvk-g why) 0)
     (return-from grvk-compile-sm89 0))
   (when (or (/= (grvk-g gamma-sp) 0) (/= (grvk-g theta-sp) 0))
@@ -541,19 +541,19 @@
   (dotimes (b +grvk-bindings+)
     (when (/= (grvk-g dirty b) 0)
       (grv-root (grvk-g state b))))
-  (the u32 (sm89grv-compile-static)))
+  (the u32 (grvsm89-compile-static)))
 
 (grvk-entry grvk-sm89-why "sm89_why" ()
   "Refusal reason code of the last GRVK-COMPILE-SM89 (0 on success)."
-  (the u32 (if (/= (grvk-g why) 0) (grvk-g why) (sm89grv-why-code))))
+  (the u32 (if (/= (grvk-g why) 0) (grvk-g why) (grvsm89-why-code))))
 
 (grvk-entry grvk-sm89-gprs "sm89_gprs" ()
   "GPR allocation count of the last GRVK-COMPILE-SM89."
-  (the u32 (sm89grv-gpr-count)))
+  (the u32 (grvsm89-gpr-count)))
 
 (grvk-entry grvk-sm89-word "sm89_word" (idx)
   "32-bit SM89 SASS dword at IDX (0 .. GRVK-COMPILE-SM89 - 1)."
   (declare (type u32 idx))
-  (the u32 (sm89grv-word idx)))
+  (the u32 (grvsm89-word idx)))
 
 #+ctil (%engine 'grvkern)

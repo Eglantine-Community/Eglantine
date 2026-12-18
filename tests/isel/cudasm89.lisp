@@ -1,4 +1,4 @@
-;;;; cudasm89.lisp - CUDA/PTX through grv onto SM89: SAT-proved grvop lift, sm89grv lowering, and warp execution.
+;;;; cudasm89.lisp - CUDA/PTX through grv onto SM89: SAT-proved grvop lift, grvsm89 lowering, and warp execution.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (in-package :isel)
@@ -158,12 +158,12 @@
 
 (grv-reset)
 (cudasm89-int-graph)
-(multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+(multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
   (unless (and words (> cnt 0) (>= gprs 8))
-    (error "isel_cudasm89 int compile FAILED: ~A" *sm89grv-why*))
+    (error "isel_cudasm89 int compile FAILED: ~A" *grvsm89-why*))
   (let* ((a #x12345678) (b #x000F0004) (c #x00000105) (f #xABCD) (pos 8) (len 12)
          (buf (make-array (* 16 cnt) :element-type '(unsigned-byte 8) :initial-element 0))
-         (nbytes (sm89grv-compile-bytes buf 0)))
+         (nbytes (grvsm89-compile-bytes buf 0)))
     (multiple-value-bind (got saw-bar saw-wait)
         (cudasm89-run-words words (list a b c pos len f))
       (let* ((wt0  (isa.cuda:cuda-eval (isa.cuda::add isa.cuda::i32) a b))
@@ -209,16 +209,16 @@
 
 (grv-reset)
 (cudasm89-float-graph)
-(multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+(multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
   (unless (and words (> cnt 0) (>= gprs 8))
-    (error "isel_cudasm89 float compile FAILED: ~A" *sm89grv-why*))
+    (error "isel_cudasm89 float compile FAILED: ~A" *grvsm89-why*))
   (let* ((fa #x40200000) ; 2.5f
          (fb #xBFA00000) ; -1.25f
          (fc #x3F400000) ; 0.75f
          (iu 7)
          (is #xFFFFFFFB) ; -5
          (buf (make-array (* 16 cnt) :element-type '(unsigned-byte 8) :initial-element 0))
-         (nbytes (sm89grv-compile-bytes buf 0)))
+         (nbytes (grvsm89-compile-bytes buf 0)))
     (multiple-value-bind (got saw-bar saw-wait)
         (cudasm89-run-words words (list is iu fa fb fc))
       (let* ((wt0  (isa.cuda:cuda-eval (isa.cuda::cvt.rn.f.s isa.cuda::f32 :ops (isa.cuda::u32)) is))
@@ -252,7 +252,7 @@
     (error "isel_cudasm89 grv alignment FAILED: ~D/~D covered" gok gtot))
   (format t "grv->sm89 alignment: ~D/~D base int/bool/float kinds covered~%" gok gtot))
 
-;; Extended compute graph (local-id, cbank, gamma, atomic-add, barrier, load/store) via sm89grv -> decode + warp-run
+;; Extended compute graph (local-id, cbank, gamma, atomic-add, barrier, load/store) via grvsm89 -> decode + warp-run
 (grv-reset)
 (let* ((s0   (grv "state0" :imm 0))
        (tid  (grv-node (grv-kind "local-id") +grv-u32+ 0 0 0 0 0))
@@ -282,9 +282,9 @@
          (s2 (grv "store" s1 (grv "const" :imm 12) v1 :imm 0)))
     (grv-root s2)))
 
-(multiple-value-bind (words cnt gprs) (sm89grv-compile-words)
+(multiple-value-bind (words cnt gprs) (grvsm89-compile-words)
   (unless (and words (> cnt 0) (>= gprs 8))
-    (error "isel_cudasm89 ext compile FAILED: ~A" *sm89grv-why*))
+    (error "isel_cudasm89 ext compile FAILED: ~A" *grvsm89-why*))
   (let* ((il (core:isa-insn-list 'isa.nvsass::sm89))
          (names (loop for i below cnt
                       collect (core:insn-name (nth (isa.nvsass:sm89-decode (aref words i)) il)))))

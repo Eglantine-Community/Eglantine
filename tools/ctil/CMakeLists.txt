@@ -429,7 +429,7 @@ set(ctil_engine_lisp_grvkern
     ${PROJECT_SOURCE_DIR}/src/isel/grvrdna.lisp
     ${grvkern_rdna_plans}
     ${grvkern_sm89_rt}
-    ${PROJECT_SOURCE_DIR}/src/isel/sm89grv.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvsm89.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/grvkern.lisp)
 include(${PROJECT_SOURCE_DIR}/cmake/rsp.cmake)
 set(grvkern_rsp ${CMAKE_CURRENT_BINARY_DIR}/grvkern.rsp)

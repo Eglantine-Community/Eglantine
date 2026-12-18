@@ -1,4 +1,4 @@
-;;;; sm89grv.lisp - Generalized GRV RVSDG -> NVIDIA Ada (SM89) SASS lowering (static subset).
+;;;; grvsm89.lisp - Generalized GRV RVSDG -> NVIDIA Ada (SM89) SASS lowering (static subset).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Compiles compute GRV RVSDG graphs uniformly onto SM89 128-bit SASS word pairs (u64 lo/hi)
@@ -8,17 +8,17 @@
 ;;;;   c[0][64..127]: kernel parameters param(0..15) as 32-bit words
 ;;;; Verification status:
 ;;;;   Hardware-verified on RTX 4090 (d3dkmt_nv_grv_hw): k1_i64, k2_fp, k3_div, k4_ext, k5_w6, k6_w7.
-;;;;   Refused (*sm89grv-why-code* /= 0): fdiv64, fsqrt64 (UNVERIFIED multi-op FP64 Newton-Raphson).
+;;;;   Refused (*grvsm89-why-code* /= 0): fdiv64, fsqrt64 (UNVERIFIED multi-op FP64 Newton-Raphson).
 
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(sm89grv-compile sm89grv-compile-words sm89grv-compile-bytes
-            sm89grv-compile-static sm89grv-word sm89grv-why-code
-            sm89grv-gpr-count *sm89grv-why* *sm89grv-expanded*)))
+  (export '(grvsm89-compile grvsm89-compile-words grvsm89-compile-bytes
+            grvsm89-compile-static grvsm89-word grvsm89-why-code
+            grvsm89-gpr-count *grvsm89-why* *grvsm89-expanded*)))
 
-(defconstant +sm89grv-expand-slot+ (grv-reserve-expand-slot :sm89))
-(grv-define-expand-table *sm89grv-expanded* :sm89
+(defconstant +grvsm89-expand-slot+ (grv-reserve-expand-slot :sm89))
+(grv-define-expand-table *grvsm89-expanded* :sm89
   "udiv" "urem" "sdiv" "srem" "udiv64" "urem64" "sdiv64" "srem64"
   "fmin64" "fmax64" "funpack-unorm8" "fpack-unorm8"
   "brev" "ubfe" "ibfe" "fceil")
@@ -46,8 +46,8 @@
          (type (simple-array (unsigned-byte 32) (512)) *sm89g-pm-dst* *sm89g-pm-src*)
          (type u32 *sm89g-pc* *sm89g-wr0-pending* *sm89g-rd0-pending* *sm89g-max-gpr*
                *sm89g-bar-depth* *sm89g-used-bind* *sm89g-pos* *sm89g-ncands*
-               *sm89g-nact-g* *sm89g-nact-p* *sm89g-pm-n* *sm89grv-why-code*
-               *sm89grv-gpr-count*))
+               *sm89g-nact-g* *sm89g-nact-p* *sm89g-pm-n* *grvsm89-why-code*
+               *grvsm89-gpr-count*))
 
 (defvar *sm89g-code-lo* (make-array +sm89g-max-code+ :element-type '(unsigned-byte 64) :initial-element 0))
 (defvar *sm89g-code-hi* (make-array +sm89g-max-code+ :element-type '(unsigned-byte 64) :initial-element 0))
@@ -77,9 +77,9 @@
 (defvar *sm89g-pm-dst* (make-array +sm89g-pm-cap+ :element-type 'u32 :initial-element 0))
 (defvar *sm89g-pm-src* (make-array +sm89g-pm-cap+ :element-type 'u32 :initial-element 0))
 (defvar *sm89g-pm-n* 0)
-(defvar *sm89grv-why-code* 0 "Refusal code: 0 ok, 1 overflow, 2 unsupported, 3 binding >= 8, 4 capacity, 5 regs.")
-(defvar *sm89grv-gpr-count* 8 "GPR allocation count reported for Ada QMD setup.")
-(defvar *sm89grv-why* nil "Reason string populated by eval wrapper SM89GRV-COMPILE.")
+(defvar *grvsm89-why-code* 0 "Refusal code: 0 ok, 1 overflow, 2 unsupported, 3 binding >= 8, 4 capacity, 5 regs.")
+(defvar *grvsm89-gpr-count* 8 "GPR allocation count reported for Ada QMD setup.")
+(defvar *grvsm89-why* nil "Reason string populated by eval wrapper GRVSM89-COMPILE.")
 
 (defmacro sm89g-k (name) `(grv-kind ,name))
 
@@ -95,7 +95,7 @@
 (defun sm89g-refuse (code)
   "Record first nonzero refusal CODE and return 0."
   (declare (type u32 code))
-  (when (= *sm89grv-why-code* 0) (setq *sm89grv-why-code* code))
+  (when (= *grvsm89-why-code* 0) (setq *grvsm89-why-code* code))
   0)
 
 (defun sm89g-node-of (x)
@@ -114,7 +114,7 @@
 
 (defun sm89g-reset-emit ()
   (setq *sm89g-pc* 0 *sm89g-wr0-pending* 0 *sm89g-rd0-pending* 0
-        *sm89g-max-gpr* 7 *sm89g-bar-depth* 0 *sm89grv-why-code* 0)
+        *sm89g-max-gpr* 7 *sm89g-bar-depth* 0 *grvsm89-why-code* 0)
   (dotimes (r 256) (setf (aref *sm89g-reg-bar* r) 0))
   (dotimes (p 8) (setf (aref *sm89g-pred-bar* p) 0))
   0)
@@ -1102,9 +1102,9 @@
          (nres (aref *grv-rg-nres* rt)))
     (declare (type u32 imm rt re nres))
     (sm89g-emit-region rt)
-    (when (/= *sm89grv-why-code* 0) (return-from sm89g-emit-gamma-sel 0))
+    (when (/= *grvsm89-why-code* 0) (return-from sm89g-emit-gamma-sel 0))
     (sm89g-emit-region re)
-    (when (/= *sm89grv-why-code* 0) (return-from sm89g-emit-gamma-sel 0))
+    (when (/= *grvsm89-why-code* 0) (return-from sm89g-emit-gamma-sel 0))
     (let ((p (sm89g-as-pred (grv-arg-of g 0) +sm89g-p0+)))
       (declare (type u32 p))
       (dotimes (k nres)
@@ -1142,7 +1142,7 @@
            (idx-bra-else (sm89g-emit-ctrl-64 0 0 15 7 7 wt)))
       (declare (type u32 wt idx-bssy idx-bra-else))
       (sm89g-emit-region rt)
-      (when (= *sm89grv-why-code* 0)
+      (when (= *grvsm89-why-code* 0)
         (sm89g-pm-reset)
         (dotimes (k nres)
           (let ((o (grv-p-out g k)))
@@ -1154,7 +1154,7 @@
                (lbl-else *sm89g-pc*))
           (declare (type u32 wt-then idx-bra-join lbl-else))
           (sm89g-emit-region re)
-          (when (= *sm89grv-why-code* 0)
+          (when (= *grvsm89-why-code* 0)
             (sm89g-pm-reset)
             (dotimes (k nres)
               (let ((o (grv-p-out g k)))
@@ -1167,7 +1167,7 @@
               (sm89g-patch-bra idx-bra-else lbl-else p 1)
               (sm89g-patch-bra idx-bra-join lbl-join +sm89g-pt+ 0))))))
     (decf *sm89g-bar-depth*)
-    (the u32 (if (= *sm89grv-why-code* 0) 1 0))))
+    (the u32 (if (= *grvsm89-why-code* 0) 1 0))))
 
 (defun sm89g-emit-theta (th)
   (declare (type u32 th))
@@ -1188,7 +1188,7 @@
            (lbl-top *sm89g-pc*))
       (declare (type u32 wt idx-bssy lbl-top))
       (sm89g-emit-region body)
-      (when (= *sm89grv-why-code* 0)
+      (when (= *grvsm89-why-code* 0)
         (let ((pcond (sm89g-as-pred (grv-result body n) +sm89g-p0+)))
           (declare (type u32 pcond))
           (sm89g-pm-reset)
@@ -1207,14 +1207,14 @@
             (sm89g-insn bsync (0 +sm89g-pt+ bar 0 +sm89g-pt+) 15 7 7 0)
             (sm89g-patch-bssy idx-bssy lbl-exit bar)))))
     (decf *sm89g-bar-depth*)
-    (the u32 (if (= *sm89grv-why-code* 0) 1 0))))
+    (the u32 (if (= *grvsm89-why-code* 0) 1 0))))
 
 (defun sm89g-emit-region (r)
   (declare (type u32 r))
   (let ((x (aref *grv-rg-first* r))
         (end (if (= r 0) *grv-n* (aref *grv-rg-end* r))))
     (declare (type u32 x end))
-    (loop while (and (< x end) (= *sm89grv-why-code* 0)) do
+    (loop while (and (< x end) (= *grvsm89-why-code* 0)) do
       (when (and (= (aref *grv-region* x) r) (grv-live-p x))
         (let ((k (aref *grv-kind* x)))
           (declare (type u32 k))
@@ -1228,49 +1228,49 @@
             ((= (sm89g-emit-mem-or-sync x k) 1) 1)
             (t (sm89g-refuse 2)))))
       (incf x)))
-  (the u32 (if (= *sm89grv-why-code* 0) 1 0)))
+  (the u32 (if (= *grvsm89-why-code* 0) 1 0)))
 
 ;;; ---- Static-subset and eval compiler entry points --------------------------
 
 (defun sm89g-needs-expand-p ()
   (dotimes (x *grv-n*)
-    (when (and (grv-live-p x) (= (aref *sm89grv-expanded* (aref *grv-kind* x)) 1))
+    (when (and (grv-live-p x) (= (aref *grvsm89-expanded* (aref *grv-kind* x)) 1))
       (return-from sm89g-needs-expand-p 1)))
   0)
 
-(defun sm89grv-compile-static ()
+(defun grvsm89-compile-static ()
   "Compile current GRV graph to static u64 pairs in *SM89G-CODE-LO/HI* -> dword count (4 * insns) or 0."
   (sm89g-reset-emit)
-  (when (/= *grv-full* 0) (return-from sm89grv-compile-static (sm89g-refuse 4)))
+  (when (/= *grv-full* 0) (return-from grvsm89-compile-static (sm89g-refuse 4)))
   (grv-p-optimize)
   (when (/= (sm89g-needs-expand-p) 0)
     (with-grv-expand :sm89 (grv-p-optimize-once) (grv-p-optimize)))
-  (when (/= *grv-full* 0) (return-from sm89grv-compile-static (sm89g-refuse 4)))
+  (when (/= *grv-full* 0) (return-from grvsm89-compile-static (sm89g-refuse 4)))
   (grv-uniform)
   (grv-dead)
-  (when (= (sm89g-alloc) 0) (return-from sm89grv-compile-static 0))
+  (when (= (sm89g-alloc) 0) (return-from grvsm89-compile-static 0))
   (dotimes (b 8)
     (when (/= (logand *sm89g-used-bind* (ash 1 b)) 0)
       (let ((base (aref *sm89g-bind-reg* b)))
         (sm89g-mov-c base 0 (* 8 b))
         (sm89g-mov-c (+ base 1) 0 (+ (* 8 b) 4)))))
   (sm89g-emit-region 0)
-  (when (/= *sm89grv-why-code* 0) (return-from sm89grv-compile-static 0))
+  (when (/= *grvsm89-why-code* 0) (return-from grvsm89-compile-static 0))
   (let ((wtx (sm89g-flush-mask)))
     (sm89g-insn exit (0 +sm89g-pt+ 0 0 0 +sm89g-pt+) 15 7 7 wtx))
-  (when (/= *sm89grv-why-code* 0) (return-from sm89grv-compile-static 0))
+  (when (/= *grvsm89-why-code* 0) (return-from grvsm89-compile-static 0))
   (let ((gprs (+ 1 *sm89g-max-gpr*)))
     (declare (type u32 gprs))
-    (setq *sm89grv-gpr-count* (if (> gprs 8) gprs 8)))
+    (setq *grvsm89-gpr-count* (if (> gprs 8) gprs 8)))
   (the u32 (* *sm89g-pc* 4)))
 
-(defun sm89grv-word (idx)
+(defun grvsm89-word (idx)
   "Return 32-bit dword IDX (0 .. dword_count-1) from compiled *SM89G-CODE-LO/HI*."
   (declare (type u32 idx))
   (let ((insn (ash idx -2))
         (lane (logand idx 3)))
     (declare (type u32 insn lane))
-    (when (>= insn *sm89g-pc*) (return-from sm89grv-word 0))
+    (when (>= insn *sm89g-pc*) (return-from grvsm89-word 0))
     (the u32
          (logand #xFFFFFFFF
                  (cond ((= lane 0) (aref *sm89g-code-lo* insn))
@@ -1278,43 +1278,43 @@
                        ((= lane 2) (aref *sm89g-code-hi* insn))
                        (t (ash (aref *sm89g-code-hi* insn) -32)))))))
 
-(defun sm89grv-why-code ()
-  "Refusal reason code of last SM89GRV-COMPILE-STATIC (0 on success)."
-  (the u32 *sm89grv-why-code*))
+(defun grvsm89-why-code ()
+  "Refusal reason code of last GRVSM89-COMPILE-STATIC (0 on success)."
+  (the u32 *grvsm89-why-code*))
 
-(defun sm89grv-gpr-count ()
-  "Return the QMD GPR allocation count from the last SM89GRV-COMPILE* call."
-  (the u32 *sm89grv-gpr-count*))
+(defun grvsm89-gpr-count ()
+  "Return the QMD GPR allocation count from the last GRVSM89-COMPILE* call."
+  (the u32 *grvsm89-gpr-count*))
 
-(defun sm89grv-compile ()
+(defun grvsm89-compile ()
   "Eval wrapper: compile GRV graph -> (values word128-vec insn-count gpr-count), or NIL."
-  (let ((dwords (sm89grv-compile-static)))
-    (setq *sm89grv-why*
-          (case *sm89grv-why-code*
+  (let ((dwords (grvsm89-compile-static)))
+    (setq *grvsm89-why*
+          (case *grvsm89-why-code*
             (0 nil)
-            (1 "sm89grv code buffer overflow")
+            (1 "grvsm89 code buffer overflow")
             (2 "unsupported GRV operation for SM89")
             (3 "binding >= 8 unsupported")
             (4 "grv/barrier/worklist capacity overflow")
             (5 "out of SM89 GPRs")
-            (t "sm89grv refused")))
-    (when (= dwords 0) (return-from sm89grv-compile (values nil 0 0)))
+            (t "grvsm89 refused")))
+    (when (= dwords 0) (return-from grvsm89-compile (values nil 0 0)))
     (let* ((cnt *sm89g-pc*)
            (out (make-array cnt :element-type '(unsigned-byte 128) :initial-element 0)))
       (dotimes (i cnt)
         (setf (aref out i) (logior (aref *sm89g-code-lo* i) (ash (aref *sm89g-code-hi* i) 64))))
-      (values out cnt *sm89grv-gpr-count*))))
+      (values out cnt *grvsm89-gpr-count*))))
 
-(defun sm89grv-compile-words ()
+(defun grvsm89-compile-words ()
   "Eval wrapper returning (values word128-vec count gpr-count) or NIL."
-  (sm89grv-compile))
+  (grvsm89-compile))
 
-(defun sm89grv-compile-bytes (dst &optional (off 0))
+(defun grvsm89-compile-bytes (dst &optional (off 0))
   "Eval wrapper writing little-endian 16-byte insns into DST at OFF -> byte count (or 0)."
   (declare (type u32 off))
-  (let ((dwords (sm89grv-compile-static)))
-    (when (= dwords 0) (return-from sm89grv-compile-bytes 0))
+  (let ((dwords (grvsm89-compile-static)))
+    (when (= dwords 0) (return-from grvsm89-compile-bytes 0))
     (dotimes (i dwords)
-      (let ((w (sm89grv-word i)) (base (+ off (* 4 i))))
+      (let ((w (grvsm89-word i)) (base (+ off (* 4 i))))
         (dotimes (b 4) (setf (aref dst (+ base b)) (logand (ash w (* -8 b)) #xFF)))))
     (* 4 dwords)))
