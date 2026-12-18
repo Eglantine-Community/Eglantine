@@ -294,6 +294,30 @@
   (when (= off (rec-npc-off)) (setq *rec-npc-set* 1))
   nil)
 
+(defun rec-store-state-imm (off width imm)
+  (declare (type u32 off imm) (type u8 width))
+  (rec-x86-ctx-imm (case width
+                     (8 (rec-form mov.r/m8.imm8))
+                     (16 (rec-form mov.r/m16.imm16))
+                     (t (rec-form mov.r/m32.imm32)))
+                   off imm))
+
+(defun rec-emit-skip ()
+  "emit a forward jump and return its patch position for rec-patch-rel32"
+  (rec-x86 (rec-form jmp.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-emit-state-branch-zero (off width nz)
+  "branch on a zero state slot (NZ 1: nonzero), returning the patch position"
+  (declare (type u32 off) (type u8 width nz))
+  (rec-x86-ctx-imm (case width
+                     (8 (rec-form cmp.r/m8.imm8))
+                     (16 (rec-form cmp.r/m16.imm8))
+                     (t (rec-form cmp.r/m32.imm8)))
+                   off 0)
+  (rec-x86 (if (= nz 1) (rec-form jne.rel32) (rec-form je.rel32)) 0 0 0 0)
+  *rec-pos*)
+
 (defun rec-store-u64 (off v)
   "[context + OFF] = V, through rax; ahead of time one MOV of a sign-extended 32-bit immediate where V is one"
   (declare (type u32 off) (type u64 v))
@@ -524,6 +548,12 @@
   (rec-host-case
     :x86-64 (0)
     :i386 ((+ (rec-stack-pad) (* 4 *rec-npush*) 12))))
+
+(defun rec-emit-chain-add-native (delta)
+  "credit DELTA native instructions to the chain on an early exit"
+  (declare (type u32 delta))
+  (rec-x86-at (rec-form mov.r64.r/m64) 1 4 (rec-chain-arg) 0)
+  (rec-x86-at (rec-form add.r/m32.imm32) 0 1 16 delta))
 
 (defun rec-emit-pops ()
   "undo the entry's pushes and alignment"

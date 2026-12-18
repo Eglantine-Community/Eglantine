@@ -48,6 +48,19 @@
              (unless (= (aref *rec-code* (+ p j)) (ldb (byte 8 (* 8 j)) word))
                (error "expected A64 word ~X at ~D" word p)))))
 
+;; A byte store, both senses of a word test, and a jump over the early exit's chain update.
+(let ((p *rec-pos*))
+  (rec-store-state-imm 3 8 1)
+  (let* ((z (rec-emit-state-branch-zero 4 32 0))
+         (nz (rec-emit-state-branch-zero 4 32 1))
+         (skip (rec-emit-skip)))
+    (rec-patch-rel32 z)
+    (rec-emit-chain-add-native 3)
+    (rec-patch-rel32 nz)
+    (rec-patch-rel32 skip))
+  (a64emit-check p '(#xd2800031 #x39000e71 #xb9400671 #x34000091 #xb9400671 #x350000d1
+                     #x14000005 #xf94033ef #xb94011f1 #x11000e31 #xb90011f1)))
+
 (let ((p *rec-pos*))
   (rec-mov 4 4)
   (rec-mov 4 3)

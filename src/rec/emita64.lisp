@@ -323,6 +323,18 @@
     entry))
 
 (defmacro a64-skip () '(rec-a64 (a64w b-uncond :imm26 0)))
+
+(defun rec-emit-skip ()
+  (a64-skip)
+  *rec-pos*)
+
+(defun rec-emit-state-branch-zero (off width nz)
+  (declare (type u32 off) (type u8 width nz))
+  (rec-a64-ctx (rec-slot-bytes width) 1 +a64-ip1+ off)
+  (rec-a64 (if (= nz 1) (a64w cbnz-32 :rt +a64-ip1+ :imm19 0)
+               (a64w cbz-32 :rt +a64-ip1+ :imm19 0)))
+  *rec-pos*)
+
 (define-rec-block-exit 0 a64-skip)
 
 ;;; ---- links between blocks (hosts.lisp): a linked block's normal exit goes straight on to the next ----------
@@ -365,6 +377,12 @@
              (rec-a64 (if (= sub 1) (a64-add-word 32 +a64-ip1+ +a64-ip1+ 10 t t)
                           (a64-add-word 32 +a64-ip1+ +a64-ip1+ 10 nil t)))))
   (rec-a64 (a64w str-32-uimm :rt +a64-ip1+ :rn 15 :imm12 (ash off -2))))
+
+(defun rec-emit-chain-add-native (delta)
+  (declare (type u32 delta))
+  ;; Early exits bypass rec-emit-link, so reload the saved chain pointer here too.
+  (rec-a64 (a64w ldr-64-uimm :rt 15 :rn +a64-zr+ :imm12 12))
+  (rec-a64-record-add 16 delta 0))
 
 (defun rec-emit-link (n cost)
   "a linked block's normal end, its pc stored: N added to the chain's total and COST taken from what is left;

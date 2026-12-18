@@ -717,6 +717,12 @@
               (,access 4 0 ,other off))))
       nil)
 
+    (defun rec-store-state-imm (off width imm)
+      "store IMM in a byte, halfword or word of guest state without taking a temporary"
+      (declare (type u32 off imm) (type u8 width))
+      (rec-mov-imm ,other imm)
+      (,access (rec-slot-bytes width) 0 ,other off))
+
     (defun rec-store-u64 (off v)
       "[context + OFF] = V, through the scratch register"
       (declare (type u32 off) (type u64 v))
