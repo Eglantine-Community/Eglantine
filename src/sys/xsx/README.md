@@ -9,6 +9,11 @@ Run: `build-xsx/kit.xsx.x86.hle --no-gpu IMAGE.exe`.
 <!-- modes -->
 Modes: `hle` (`-DXSPE_MODE`).
 
+<!-- options -->
+| Option | Default | |
+|---|---|---|
+| `--game-dir DIR` | the folder IMAGE is in | the folder the title sees as its drive G: (read only) |
+
 ## What is there
 
 | File | What |

@@ -1,4 +1,4 @@
-;;;; gpuvk.lisp - the D3D12 frame hooks on the Vulkan-style presenter (a build whose GPU host has it)
+;;;; gpupresent.lisp - the D3D12 frame hooks on the shared presenter (a build whose GPU host has a Vulkan-style one)
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 

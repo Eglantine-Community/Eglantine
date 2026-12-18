@@ -1,5 +1,16 @@
 # The Xbox Series X|S: D3D12 frames on the abstract graphics state
 
+## Index
+
+* [The rule](#the-rule)
+* [The layers](#the-layers)
+* [What holds what](#what-holds-what)
+* [The machine hook (src/sys/xsx)](#the-machine-hook-srcsysxsx)
+* [What moves from dx12frame.lisp to common.lisp](#what-moves-from-dx12framelisp-to-commonlisp)
+* [Step 2: the first slice](#step-2-the-first-slice)
+* [Questions for the maintainer](#questions-for-the-maintainer)
+* [Not in this slice](#not-in-this-slice)
+
 Status: design (step 1). Step 2 implements its first slice: clears of a render target and `D3D12XboxPresentX`
 of the cleared target, through the abstract state and the shared presenter. Everything else is refused and counted.
 
