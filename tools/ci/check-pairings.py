@@ -83,12 +83,8 @@ LEGACY_PAIRING_FILES = frozenset({
 })
 
 # Non-host-layer files whose filename is not a <guest><host> pair, but whose code
-# directly emits one host family's instructions. May only shrink.
-LEGACY_HOST_EMITTING_FILES = frozenset({
-    'src/rec/mips.lisp',
-    'src/rec/n64.lisp',
-    'src/rec/ps1.lisp',
-})
+# directly emits one host family's instructions. May only shrink (now empty).
+LEGACY_HOST_EMITTING_FILES = frozenset()
 
 # Built-in guest/host/pair tokens so checks also catch pairings in small synthetic test trees.
 KNOWN_GUEST_TOKENS = frozenset({

@@ -694,12 +694,95 @@
                    (when (>= i *rec-ntemp*) (setq *rec-ntemp* (+ i 1)))
                    (aref *rec-scratch* i)))))))
 
-(declaim (notinline rec-link-guard-regs))
-(defun rec-link-guard-regs ()
-  "the host registers (a bit each) the guest's own test before a linked block's exit writes (rec-emit-link-guard;
-   its machine's glue redefines both): a callee-saved one among them is saved at the entry of a block that links,
-   as one the block uses. None by default"
-  0)
+(defun rec-guard-scratch-mask ()
+  "the host registers (a bit each) written by the link-guard primitives besides the primary accumulator:
+   R8 on x86-64 (caller-saved), EBX on IA-32 (callee-saved, saved by rec-choose-saved)"
+  (rec-host-case :x86-64 ((ash 1 8)) :i386 ((ash 1 3))))
+
+(defun rec-guard-begin-diff64 (off-a off-b)
+  "start a link guard with the accumulator nonzero unless the 64-bit state slots at OFF-A and OFF-B are equal"
+  (declare (type u32 off-a off-b))
+  (rec-host-case
+    :x86-64 ((rec-x86-ctx (rec-form mov.r64.r/m64) 0 off-a)
+             (rec-x86-ctx (rec-form xor.r64.r/m64) 0 off-b))
+    :i386 ((rec-x86-ctx (rec-form mov.r32.r/m32) 0 off-a)
+           (rec-x86-ctx (rec-form xor.r32.r/m32) 0 off-b)
+           (rec-x86-ctx (rec-form mov.r32.r/m32) 3 (+ off-a 4))
+           (rec-x86-ctx (rec-form xor.r32.r/m32) 3 (+ off-b 4))
+           (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)))
+  nil)
+
+(defun rec-guard-or-slot8 (off)
+  "OR the zero-extended 8-bit state slot at OFF into the link-guard accumulator"
+  (declare (type u32 off))
+  (rec-host-case
+    :x86-64 ((rec-x86-ctx (rec-form movzx.r32.r/m8) 8 off)
+             (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0))
+    :i386 ((rec-x86-ctx (rec-form movzx.r32.r/m8) 3 off)
+           (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)))
+  nil)
+
+(defun rec-guard-or-slot32-mask (off mask)
+  "OR (slot32[OFF] & MASK) into the link-guard accumulator"
+  (declare (type u32 off mask))
+  (rec-host-case
+    :x86-64 ((rec-x86-ctx (rec-form mov.r32.r/m32) 8 off)
+             (rec-x86 (rec-form and.r/m32.imm32) 0 8 0 mask)
+             (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0))
+    :i386 ((rec-x86-ctx (rec-form mov.r32.r/m32) 3 off)
+           (rec-x86 (rec-form and.r/m32.imm32) 0 3 0 mask)
+           (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)))
+  nil)
+
+(defun rec-guard-or-gpr-sub-mask (gpr base mask)
+  "OR (((u32)GPR - BASE) & MASK) into the link-guard accumulator"
+  (declare (type u16 gpr) (type u32 base mask))
+  (rec-host-case
+    :x86-64 ((rec-load-gpr 8 gpr)
+             (rec-x86 (rec-form sub.r/m32.imm32) 0 8 0 base)
+             (rec-x86 (rec-form and.r/m32.imm32) 0 8 0 mask)
+             (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0))
+    :i386 ((rec-load-gpr 3 gpr)
+           (rec-x86 (rec-form sub.r/m32.imm32) 0 3 0 base)
+           (rec-x86 (rec-form and.r/m32.imm32) 0 3 0 mask)
+           (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)))
+  nil)
+
+(defun rec-guard-finish ()
+  "finish a link guard: branch out when the accumulator is nonzero -> where that branch ends"
+  (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defmacro rec-bulk-dst-reg () 7)
+(defmacro rec-bulk-src-reg () 6)
+(defmacro rec-bulk-tmp-reg () 0)
+
+(defun rec-emit-bulk-mem (kind dst src fill n)
+  "inline bulk fill (KIND 1, byte FILL) or forward copy (KIND 2) of N bytes at physical offsets DST (and SRC)
+   in [membase + offset]; for KIND 2 returns the overlap-fail branch patch ((u32)(dst - src) < N), else 0"
+  (declare (type u8 kind dst src fill) (type u64 n) (ignorable kind dst src fill n))
+  (rec-host-case
+    :x86-64
+    ((let ((ov 0))
+       (declare (type u32 ov))
+       (when (= kind 2)
+         ;; the overlap a forward copy gets wrong (or the same address): dst - src below N
+         (rec-mov 0 dst)
+         (rec-x86 (rec-form sub.r/m32.r32) src 0 0 0)
+         (rec-x86 (rec-form cmp.r/m32.imm32) 0 0 0 n)
+         (rec-x86 (rec-form jb.rel32) 0 0 0 0)
+         (setq ov *rec-pos*)
+         (rec-x86 (rec-form add.r/m64.r64) (rec-reg :membase) src 0 0))
+       (rec-x86 (rec-form add.r/m64.r64) (rec-reg :membase) dst 0 0)
+       (rec-x86 (rec-form mov.r32.imm32) 0 1 0 n)
+       (if (= kind 1)
+           (progn (rec-x86 (rec-form mov.r32.imm32) 0 0 0 fill)
+                  (setf (aref *rec-code* *rec-pos*) #xF3) (setq *rec-pos* (+ *rec-pos* 1))
+                  (rec-x86 (rec-form stosb) 0 0 0 0))
+           (progn (setf (aref *rec-code* *rec-pos*) #xF3) (setq *rec-pos* (+ *rec-pos* 1))
+                  (rec-x86 (rec-form movsb) 0 0 0 0)))
+       ov))
+    :i386 (0)))
 
 (defun rec-choose-saved ()
   "the callee-saved registers the block's trampolines save: those it uses, and those its exit's link guard
@@ -789,14 +872,6 @@
     (declare (type u64 a) (type u32 w))
     (dotimes (k w) (setf (aref *rec-code* (+ (- *rec-cell-imm* w) k)) (ldb (byte 8 (* 8 k)) a))))
   nil)
-
-(declaim (notinline rec-emit-link-guard))
-(defun rec-emit-link-guard ()
-  "a guest's own test before a linked block's exit goes on (its machine's glue redefines it): code, after the
-   chain record's address in RCX and the cell's in RDX (ECX and EDX on IA-32), which it keeps, that ends in a
-   jcc rel32 taken where the exit must return to the run loop -> where that rel32 ends; 0, no code: none. The
-   host's own code: a glue writes it for each host it has (rec-host-case)"
-  0)
 
 (declaim (notinline rec-emit-link-key-test))
 (defun rec-emit-link-key-test ()

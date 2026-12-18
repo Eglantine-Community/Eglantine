@@ -55,7 +55,7 @@
 ;;; if there were any. The call's state otherwise: the link written (the JAL's), pc past the slot.
 (defun rec-call-site-plan (target)
   (declare (type u32 target))
-  (rec-host-case :x86-64 ((sys.n64.libultra:ultra-call-plan target)) :i386 (0)))
+  (if (rec-bulk-mem-p) (sys.n64.libultra:ultra-call-plan target) 0))
 
 (declaim (type (simple-array u32 (8)) *rec-plan-fails*) (type u32 *rec-plan-nfails*))
 (defparameter *rec-plan-fails* (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)
@@ -73,7 +73,7 @@
    N bytes are KSEG0/KSEG1 RDRAM"
   (declare (type u8 g r) (type u64 n))
   (rec-load-gpr r g)
-  (rec-emit-sext32-guard r 0)
+  (rec-emit-sext32-guard r (rec-bulk-tmp-reg))
   (rec-plan-fail)
   (rec-emit-range-guard r r #xDFFFFFFF #x80000000 (wrap 32 (- sys.n64::*rdram-size* n)) 1)
   (rec-plan-fail)
@@ -81,42 +81,30 @@
 
 (defun rec-emit-call-plan (plan n ra)
   (declare (type u64 plan n) (type u32 ra))
-  (rec-host-case
-    :x86-64
-    ((let ((kind (ldb (byte 8 0) plan)) (dst (ldb (byte 8 8) plan)) (src (ldb (byte 8 16) plan)))
-       (declare (type u8 kind dst src))
-       (setq *rec-plan-nfails* 0)
-       (rec-plan-addr dst 7 n)
-       (when (= kind 2)
-         (rec-plan-addr src 6 n)
-         ;; the overlap a forward copy gets wrong (or the same address): dst - src below N
-         (rec-mov 0 7)
-         (rec-x86 (rec-form sub.r/m32.r32) 6 0 0 0)
-         (rec-x86 (rec-form cmp.r/m32.imm32) 0 0 0 n)
-         (rec-x86 (rec-form jb.rel32) 0 0 0 0)
-         (rec-plan-fail)
-         (rec-x86 (rec-form add.r/m64.r64) (rec-reg :membase) 6 0 0))
-       (rec-x86 (rec-form add.r/m64.r64) (rec-reg :membase) 7 0 0)
-       (rec-x86 (rec-form mov.r32.imm32) 0 1 0 n)
-       (if (= kind 1)
-           (progn (rec-x86 (rec-form mov.r32.imm32) 0 0 0 (ldb (byte 8 32) plan))
-                  (setf (aref *rec-code* *rec-pos*) #xF3) (setq *rec-pos* (+ *rec-pos* 1))
-                  (rec-x86 (rec-form stosb) 0 0 0 0))
-           (progn (setf (aref *rec-code* *rec-pos*) #xF3) (setq *rec-pos* (+ *rec-pos* 1))
-                  (rec-x86 (rec-form movsb) 0 0 0 0)))
-       ;; what it wrote: the code lines (REC-STEP), the block left past the slot when it held code
-       ;; This word describes the write. It is not the instruction at RA.
-       (rec-emit-fallback ra *rec-insn-index* (logior #x0000000C (ash (logior #x80000 (ash dst 14) n) 6))
-                          (entry-address rec-step))
-       (rec-x86-ctx-imm (rec-form mov.r/m32.imm32) (rec-nnpc-off) 0)
-       (rec-x86 (rec-form jmp.rel32) 0 0 0 0)
-       (let ((done *rec-pos*))
-         (declare (type u32 done))
-         (dotimes (k *rec-plan-nfails*) (rec-patch-rel32 (aref *rec-plan-fails* k)))
-         ;; the call
-         (rec-x86-ctx-imm (rec-form mov.r/m32.imm32) (rec-nnpc-off) 1)
-         (rec-patch-rel32 done))))
-    :i386 (nil))
+  (when (rec-bulk-mem-p)
+    (let ((kind (ldb (byte 8 0) plan)) (dst (ldb (byte 8 8) plan)) (src (ldb (byte 8 16) plan))
+          (fill (ldb (byte 8 32) plan)))
+      (declare (type u8 kind dst src fill))
+      (setq *rec-plan-nfails* 0)
+      (rec-plan-addr dst (rec-bulk-dst-reg) n)
+      (when (= kind 2)
+        (rec-plan-addr src (rec-bulk-src-reg) n))
+      (let ((ov (rec-emit-bulk-mem kind (rec-bulk-dst-reg) (rec-bulk-src-reg) fill n)))
+        (declare (type u32 ov))
+        (unless (= ov 0)
+          (setf (aref *rec-plan-fails* *rec-plan-nfails*) ov)
+          (setq *rec-plan-nfails* (+ *rec-plan-nfails* 1))))
+      ;; what it wrote: the code lines (REC-STEP), the block left past the slot when it held code
+      ;; This word describes the write. It is not the instruction at RA.
+      (rec-emit-fallback ra *rec-insn-index* (logior #x0000000C (ash (logior #x80000 (ash dst 14) n) 6))
+                         (entry-address rec-step))
+      (rec-store-state-imm (rec-nnpc-off) 32 0)
+      (let ((done (rec-emit-skip)))
+        (declare (type u32 done))
+        (dotimes (k *rec-plan-nfails*) (rec-patch-rel32 (aref *rec-plan-fails* k)))
+        ;; the call
+        (rec-store-state-imm (rec-nnpc-off) 32 1)
+        (rec-patch-rel32 done))))
   nil)
 
 ;; a store through the map: none (mips.lisp, DEFINE-REC-RAM-WRITE: RDRAM holds code)

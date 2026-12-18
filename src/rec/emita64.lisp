@@ -584,6 +584,83 @@
   (rec-a64 (a64w ldr-64-uimm :rt 15 :rn +a64-zr+ :imm12 12))
   (rec-a64-record-add 16 delta 0))
 
+(defun rec-guard-scratch-mask ()
+  "A64 link-guard primitives use caller-saved scratch registers (X10, X11, X12); no extra callee-saved
+   registers need saving"
+  0)
+
+(defun rec-guard-begin-diff64 (off-a off-b)
+  "start a link guard with X10 nonzero unless the 64-bit state slots at OFF-A and OFF-B are equal"
+  (declare (type u32 off-a off-b))
+  (rec-a64-ctx 8 1 10 off-a)
+  (rec-a64-ctx 8 1 11 off-b)
+  (rec-a64 (a64w eor-log-shift-64 :rd 10 :rn 10 :rm 11 :shift 0 :imm6 0))
+  nil)
+
+(defun rec-guard-or-slot8 (off)
+  "OR the zero-extended 8-bit state slot at OFF into the link-guard accumulator X10"
+  (declare (type u32 off))
+  (rec-a64-ctx 1 1 11 off)
+  (rec-a64 (a64w orr-log-shift-64 :rd 10 :rn 10 :rm 11 :shift 0 :imm6 0))
+  nil)
+
+(defun rec-guard-or-slot32-mask (off mask)
+  "OR (slot32[OFF] & MASK) into the link-guard accumulator X10"
+  (declare (type u32 off mask))
+  (rec-a64-ctx 4 1 11 off)
+  (rec-a64-and-mask 11 11 mask)
+  (rec-a64 (a64w orr-log-shift-64 :rd 10 :rn 10 :rm 11 :shift 0 :imm6 0))
+  nil)
+
+(defun rec-guard-or-gpr-sub-mask (gpr base mask)
+  "OR (((u32)GPR - BASE) & MASK) into the link-guard accumulator X10"
+  (declare (type u16 gpr) (type u32 base mask))
+  (rec-load-gpr 11 gpr)
+  (rec-a64-sub-imm32 11 11 base)
+  (rec-a64-and-mask 11 11 mask)
+  (rec-a64 (a64w orr-log-shift-64 :rd 10 :rn 10 :rm 11 :shift 0 :imm6 0))
+  nil)
+
+(defun rec-guard-finish ()
+  "finish a link guard: branch out when X10 is nonzero -> where that branch ends"
+  (rec-a64 (a64w cbnz-64 :rt 10 :imm19 0))
+  *rec-pos*)
+
+(defmacro rec-bulk-dst-reg () 10)
+(defmacro rec-bulk-src-reg () 11)
+(defmacro rec-bulk-tmp-reg () 12)
+
+(defun rec-emit-bulk-mem (kind dst src fill n)
+  "inline bulk fill (KIND 1, byte FILL) or forward copy (KIND 2) of N bytes at physical offsets DST (and SRC)
+   in [membase + offset]; for KIND 2 returns the overlap-fail branch patch ((u32)(dst - src) < N), else 0"
+  (declare (type u8 kind dst src fill) (type u64 n))
+  (let ((ov 0))
+    (declare (type u32 ov))
+    (when (= kind 2)
+      ;; the overlap a forward copy gets wrong (or the same address): (u32)(dst - src) < N
+      (rec-a64 (a64w sub-addsub-shift-32 :rd 12 :rn dst :rm src :shift 0 :imm6 0))
+      (rec-a64-cmp-imm32 12 (wrap 32 n))
+      (setq ov (rec-a64-bcond 3))
+      (rec-a64 (a64w add-addsub-ext-64 :rd src :rn (rec-reg :membase) :rm src :option 2 :imm3 0)))
+    (rec-a64 (a64w add-addsub-ext-64 :rd dst :rn (rec-reg :membase) :rm dst :option 2 :imm3 0))
+    (unless (= n 0)
+      (rec-mov-imm 13 n)
+      (if (= kind 1)
+          (progn
+            (rec-mov-imm 14 fill)
+            (let ((loop-at *rec-pos*))
+              (declare (type u32 loop-at))
+              (rec-a64 (a64w strb-post :rt 14 :rn dst :imm9 1))
+              (rec-a64 (a64w subs-addsub-imm-64 :rd 13 :rn 13 :sh 0 :imm12 1))
+              (rec-a64 (a64w b-cond :cond 1 :imm19 (logand (ash (wrap 21 (- loop-at *rec-pos*)) -2) #x7FFFF)))))
+          (let ((loop-at *rec-pos*))
+            (declare (type u32 loop-at))
+            (rec-a64 (a64w ldrb-post :rt 14 :rn src :imm9 1))
+            (rec-a64 (a64w strb-post :rt 14 :rn dst :imm9 1))
+            (rec-a64 (a64w subs-addsub-imm-64 :rd 13 :rn 13 :sh 0 :imm12 1))
+            (rec-a64 (a64w b-cond :cond 1 :imm19 (logand (ash (wrap 21 (- loop-at *rec-pos*)) -2) #x7FFFF))))))
+    ov))
+
 (defun rec-emit-link (n cost)
   "a linked block's normal end, its pc stored: N added to the chain's total and COST taken from what is left;
    then straight on to the block its cell names when there is one, the guest's pc is its and its length fits
@@ -607,6 +684,7 @@
       (rec-a64-ctx 1 1 10 *rec-chain-guard*)
       (rec-a64 (a64w cbnz-32 :rt 10 :imm19 0))
       (setq guard *rec-pos*))
+    (setq *rec-guard-own* (rec-emit-link-guard))                              ; the guest's own test
     (when (= *rec-cell-per-inst* 1)
       (rec-a64 (a64w ldr-32-uimm :rt 10 :rn 15 :imm12 10))                    ; w10: the instance (record+40)
       (rec-a64 (a64w add-addsub-shift-64 :rd 9 :rn 9 :rm 10 :shift 0 :imm6 (if (= *rec-link-ways* 2) 6 5))))
@@ -664,6 +742,7 @@
       (setq short1 (a64-branch-if :ltu 32 12 11))
       (rec-emit-jmp hit))
     (rec-patch-rel32 none0)
+    (unless (= *rec-guard-own* 0) (rec-patch-rel32 *rec-guard-own*))
     (unless (= stale0 0) (rec-patch-rel32 stale0))
     (unless (= stale1 0) (rec-patch-rel32 stale1))
     (rec-patch-rel32 short0)

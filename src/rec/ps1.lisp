@@ -316,33 +316,21 @@
   (rec-worst pc (+ n 1)))
 
 (defun rec-link-guard-regs ()
-  "the registers the guard below writes besides RAX (EAX): R8 on x86-64, caller-saved; EBX on IA-32, which cdecl's
-   callee keeps, so a block that links saves it at its entry (emitx86.lisp, rec-choose-saved) even when its own
-   instructions take fewer than four temporaries"
-  (rec-host-case :x86-64 ((ash 1 8)) :i386 ((ash 1 3))))
+  "the host registers the link guard below writes besides its accumulator: callee-saved ones are saved at the
+   entry of a block that links (rec-choose-saved)"
+  (rec-guard-scratch-mask))
 
 (defun rec-emit-link-guard ()
-  "before an exit goes on (emit.lisp, RCX and RDX kept, ECX and EDX on IA-32): back to the run loop unless no
-   load is in flight (ldr 0, lfv as ldv) and SR.IsC is clear (header), the three tested at once in RAX, R8 a
-   scratch (EAX and EBX on IA-32)"
+  "before an exit goes on (emit.lisp): back to the run loop unless no load is in flight (ldr 0, lfv as ldv),
+   SR.IsC is clear (header), and (for direct-stack blocks that wrote sp) sp stays aligned in RAM"
   (rec-load-boundary cpu :emit t)
-  (rec-host-case
-    :x86-64 ((rec-x86-ctx (rec-form mov.r32.r/m32) 8 (+ (slot-offset isa.mips::mips isa.mips::cop0) (* 4 12))) ; r8d: SR
-             (rec-x86 (rec-form and.r/m32.imm32) 0 8 0 #x10000)                           ; its IsC
-             (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0))
-    :i386 ((rec-x86-ctx (rec-form mov.r32.r/m32) 3 (+ (slot-offset isa.mips::mips isa.mips::cop0) (* 4 12))) ; ebx: SR
-           (rec-x86 (rec-form and.r/m32.imm32) 0 3 0 #x10000)
-           (rec-x86 (rec-form or.r32.r/m32) 0 3 0 0)))
+  (rec-guard-or-slot32-mask (+ (slot-offset isa.mips::mips isa.mips::cop0) (* 4 12)) #x10000)
   (rec-stack-if
    (when (and (= *rec-sp-direct* 1) (= *rec-sp-known* 0))
      ;; a block that wrote sp otherwise than by an aligned ADDIU: sp in the facts' RAM range, aligned
-     (rec-load-gpr 8 (rec-sp-reg))                                              ; r8d: sp
-     (rec-x86 (rec-form sub.r/m32.imm32) 0 8 0 *rec-sp-base*)
-     (rec-x86 (rec-form and.r/m32.imm32) 0 8 0
-              (logior (wrap 32 (lognot (- *rec-sp-size* 1))) (- (rec-sp-align) 1)))
-     (rec-x86 (rec-form or.r64.r/m64) 0 8 0 0)))
-  (rec-x86 (rec-form jne.rel32) 0 0 0 0)
-  *rec-pos*)
+     (rec-guard-or-gpr-sub-mask (rec-sp-reg) *rec-sp-base*
+                                (logior (wrap 32 (lognot (- *rec-sp-size* 1))) (- (rec-sp-align) 1)))))
+  (rec-guard-finish))
 
 (define-rec-reference-links isa.mips::mips (isa.mips::mips-pc cpu)
   (rec-step cpu (rec-fetch (isa.mips::mips-pc cpu)) n) (= *rec-unrun* 1) (aref *rec-worst-all* slot))

@@ -157,6 +157,23 @@
    instructions its run gives it (block.lisp, the prefix exit): its frame keeps that count")
 (defparameter *rec-prefix-n* 0 "the block's prefix exits written so far, whose stubs follow its end (block.lisp)")
 
+(defmacro rec-bulk-mem-p ()
+  "whether the build's host layer emits inline bulk memory plans (REC-EMIT-BULK-MEM)"
+  (if (host-layer (rec-host-key) :bulk-mem) t nil))
+
+(declaim (notinline rec-link-guard-regs rec-emit-link-guard))
+(defun rec-link-guard-regs ()
+  "the host registers (a bit each) the guest's own test before a linked block's exit writes (rec-emit-link-guard;
+   its machine's glue redefines both): a callee-saved one among them is saved at the entry of a block that links,
+   as one the block uses. None by default"
+  0)
+
+(defun rec-emit-link-guard ()
+  "a guest's own test before a linked block's exit goes on (its machine's glue redefines it): code that keeps
+   the link's chain record and cell registers and ends in a branch taken where the exit must return to the run
+   loop -> where that branch ends; 0, no code: none"
+  0)
+
 ;; the prefix exit's test (block.lisp): the host layer's (emitx86.lisp, x86-64), which says so at build time
 ;; (rec-prefix-exit-host-p); define-rec-prefix-exit refuses a host without one, so this one is never asked
 (declaim (notinline rec-emit-fit-test))

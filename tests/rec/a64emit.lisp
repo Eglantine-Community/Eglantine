@@ -102,6 +102,24 @@
                      #x5ac00929 #xf86a4a89 #xdac00d29 #xb82a4a89 #x11004150 #x5ac00531
                      #x78304a91 #x11004150 #xb8704a89 #x5ac00929)))
 
+;; Link-guard accumulator primitives and inline bulk-mem fill/copy loops.
+(let ((p *rec-pos*))
+  (rec-guard-begin-diff64 32 40)
+  (rec-guard-or-slot8 48)
+  (rec-guard-or-slot32-mask 52 #x10000)
+  (rec-guard-or-gpr-sub-mask 29 #x80000000 #xFFE00003)
+  (let ((g (rec-guard-finish)))
+    (rec-emit-bulk-mem 1 (rec-bulk-dst-reg) (rec-bulk-src-reg) #x5A 64)
+    (let ((ov (rec-emit-bulk-mem 2 (rec-bulk-dst-reg) (rec-bulk-src-reg) 0 32)))
+      (rec-patch-rel32 ov)
+      (rec-patch-rel32 g)))
+  (a64emit-check p '(#xf940126a #xf940166b #xca0b014a #x3940c26b #xaa0b014a #xb940366b
+                     #xd2a00031 #x0a11016b #xaa0b014a #xf940766b #xd2b00011 #x4b11016b
+                     #xd2800071 #xf2bffc11 #x0a11016b #xaa0b014a #xb500022a #x8b2a428a
+                     #xd280080d #xd2800b4e #x3800154e #xf10005ad #x54ffffc1 #x4b0b014c
+                     #x7100819f #x54000103 #x8b2b428b #x8b2a428a #xd280040d #x3840156e
+                     #x3800154e #xf10005ad #x54ffffa1)))
+
 (let ((p *rec-pos*))
   (rec-mov 4 4)
   (rec-mov 4 3)
