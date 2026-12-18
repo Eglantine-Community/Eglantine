@@ -33,6 +33,7 @@ What differs between the machines is a constant of its profile, never a run-time
 | `boot.lisp` | the main thread (TEB, GS, TLS slots), TLS callbacks, DllMain, the entry; the thunks (exit, HLE, unknown) |
 | `thread.lisp` | the guest threads on the thread machinery (src/core/sched): each thread's x86-64 state (copied into `*CPU*` while it runs), the hooks (setup, call, step, wake, timeout, pick), CreateThread's bodies, the exit, the sleep and yield |
 | `handle.lisp` | the handle table (a handle is 4 * (index + 1)): kind and object, CloseHandle |
+| `sync.lisp` | the waits on handles (events, semaphores, mutexes, threads: the first waiter to block is woken when its objects are ready), the TLS slots (64 indexes, a value per thread) |
 | `gen/exports.lisp` | every console DLL export with its prototype, imported by hand from Blackwall 04b83c3 by `tools/xgdkgen` ([BLACKWALL2]); it lists what each shim exports, with a few extra names of Blackwall's own |
 | `hle/` | the console DLLs' functions (`hle/hle.lisp`: `defxhle`, `defxhle-todo`, `defxdll`, `define-xbox-dispatch`) |
 

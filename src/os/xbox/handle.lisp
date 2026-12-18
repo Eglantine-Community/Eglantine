@@ -13,15 +13,22 @@
 (defconstant +handle-count+ 1024)
 (defconstant +hk-free+ 0)
 (defconstant +hk-thread+ 1)
+(defconstant +hk-event+ 2)
+(defconstant +hk-semaphore+ 3)
+(defconstant +hk-mutex+ 4)
 
+;; the object's state, by table index (sync.lisp): an event's signaled flag (*OB-A*) and its manual flag (*OB-B*); a
+;; semaphore's count and maximum; a mutex's owner (its slot + 1, 0 free) and recursion count
 (declaim (type (simple-array (unsigned-byte 8) (1024)) *hk-kind*)
-         (type (simple-array (unsigned-byte 64) (1024)) *hk-obj*))
+         (type (simple-array (unsigned-byte 64) (1024)) *hk-obj* *ob-a* *ob-b*))
 (defparameter *hk-kind* (make-array 1024 :element-type '(unsigned-byte 8) :initial-element 0))
 (defparameter *hk-obj* (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *ob-a* (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *ob-b* (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0))
 
 (defun handle-reset ()
   (dotimes (i +handle-count+)
-    (setf (aref *hk-kind* i) +hk-free+ (aref *hk-obj* i) 0))
+    (setf (aref *hk-kind* i) +hk-free+ (aref *hk-obj* i) 0 (aref *ob-a* i) 0 (aref *ob-b* i) 0))
   nil)
 
 (defun handle-new (kind obj)
@@ -57,5 +64,5 @@
   (let ((i (handle-index h)))
     (if (< i 0)
         nil
-        (progn (setf (aref *hk-kind* i) +hk-free+ (aref *hk-obj* i) 0)
+        (progn (setf (aref *hk-kind* i) +hk-free+ (aref *hk-obj* i) 0 (aref *ob-a* i) 0 (aref *ob-b* i) 0)
                t))))

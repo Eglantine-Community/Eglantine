@@ -68,6 +68,8 @@
  *
  *   xthread.exe: two CreateThread threads (their records, ids, TLS pointers and exit codes 77 and 5),
  *              the main thread's Sleep rounds until both have run; CloseHandle once, then again.
+ *   xsync.exe:  an event (manual), a mutex handed to a worker, a semaphore of maximum 2, TlsAlloc, TlsFree,
+ *              WaitForMultipleObjects (xsync_fn in the code below).
  *
  * usage: mkxsx DIR
  */
@@ -509,6 +511,159 @@ static int xthread(const char *dir)
     finish();
     xthread_fn(imps[1].slot, imps[3].slot);
     return save(dir, "xthread.exe");
+}
+
+/* xsync.exe: kernel objects and TLS. The main thread: a manual event (not signaled: WaitForSingleObject with 0
+ * is WAIT_TIMEOUT); a worker waits on it and returns 7; SetEvent; the worker's wait and exit (GetExitCodeThread).
+ * A mutex owned by the main thread: a worker waits on it, the main thread's ReleaseMutex hands it over, the worker
+ * releases it (its ReleaseMutex), the main thread's second ReleaseMutex fails (not the owner). A semaphore of
+ * maximum 2: ReleaseSemaphore gives the previous count, 2 + 1 fails, two waits succeed and the third times out.
+ * TLS: TlsAlloc, the main thread's value, a worker's fresh value (0), TlsFree. WaitForMultipleObjects with the
+ * signaled event first (WAIT_OBJECT_0). The workers' records: 0 wait handle, 40 wait result, 48 release handle,
+ * 56 TLS index, 64 the TLS value they read, 16 their flag. */
+#define XS_DATA 0x3300
+#define XS_REC(k) (XS_DATA + 0x80 * (k))
+#define XS_H(n) (XS_DATA + 0x200 + 8 * (n))  /* 0 event, 1 mutex, 2 semaphore, 3 W1, 4 W2, 5 W3 */
+#define XS_TLS (XS_DATA + 0x240)
+#define XS_ARR (XS_DATA + 0x248)            /* two handles */
+#define XS_PREV (XS_DATA + 0x258)
+#define XS_CODE (XS_DATA + 0x260)
+#define XS_THREAD 0x1800
+
+static void xsync_fn(uint32_t wait_for, uint32_t release_mutex, uint32_t tls_get)
+{
+    pc = XS_THREAD;
+    put("\x48\x83\xEC\x28", 4);            /* sub rsp, 40 */
+    put("\x48\x89\xCE", 3);                /* mov rsi, rcx: the record */
+    put("\x48\x8B\x4E\x20", 4);            /* mov rcx, [rsi + 32]: the wait handle */
+    put("\xBA\xFF\xFF\xFF\xFF", 5);        /* mov edx, INFINITE */
+    call_slot(wait_for);
+    put("\x48\x89\x46\x28", 4);            /* mov [rsi + 40], rax: the wait's result */
+    put("\x48\x83\x7E\x30\x00", 5);        /* cmp qword [rsi + 48], 0: a release handle? */
+    b1(0x74); uint32_t je = pc; b1(0);     /* je past the release */
+    put("\x48\x8B\x4E\x30", 4);            /* mov rcx, [rsi + 48] */
+    call_slot(release_mutex);
+    img[je] = (uint8_t)(pc - (je + 1));
+    put("\x48\x8B\x4E\x38", 4);            /* mov rcx, [rsi + 56]: the TLS index */
+    call_slot(tls_get);
+    put("\x48\x89\x46\x40", 4);            /* mov [rsi + 64], rax: the value */
+    put("\x48\xC7\x46\x10", 4); d32(1);    /* mov qword [rsi + 16], 1: the flag */
+    b1(0xB8); d32(7);                      /* mov eax, 7: the exit code */
+    put("\x48\x83\xC4\x28\xC3", 5);        /* add rsp, 40; ret */
+}
+
+static int xsync(const char *dir)
+{
+    struct imp imps[] = {
+        { "kernel32.dll", "CreateThread", 0, 0 },
+        { "kernel32.dll", "WaitForSingleObject", 0, 0 },
+        { "kernel32.dll", "SetEvent", 0, 0 },
+        { "kernel32.dll", "CreateEventW", 0, 0 },
+        { "kernel32.dll", "CreateMutexW", 0, 0 },
+        { "kernel32.dll", "ReleaseMutex", 0, 0 },
+        { "kernel32.dll", "CreateSemaphoreExW", 0, 0 },
+        { "kernel32.dll", "ReleaseSemaphore", 0, 0 },
+        { "kernel32.dll", "WaitForMultipleObjects", 0, 0 },
+        { "kernel32.dll", "TlsAlloc", 0, 0 },
+        { "kernel32.dll", "TlsSetValue", 0, 0 },
+        { "kernel32.dll", "TlsGetValue", 0, 0 },
+        { "kernel32.dll", "TlsFree", 0, 0 },
+        { "kernel32.dll", "GetExitCodeThread", 0, 0 },
+        { "kernel32.dll", "Sleep", 0, 0 },
+    };
+    enum { CREATE_THREAD, WAIT1, SET_EVENT, CREATE_EVENT, CREATE_MUTEX, RELEASE_MUTEX, CREATE_SEM, RELEASE_SEM,
+           WAIT_MULTI, TLS_ALLOC, TLS_SET, TLS_GET, TLS_FREE, GET_EXIT, SLEEP };
+    headers();
+    imports(imps, 15);
+    relocs();
+    pc = 0x1000;
+    put("\x48\x83\xEC\x48", 4);            /* sub rsp, 72 */
+    /* 1: the event, manual, not signaled: WaitForSingleObject(event, 0) is WAIT_TIMEOUT (102h) */
+    movi(RCX, 0); movi(RDX, 1); movi(R8, 0); movi(R9, 0);
+    call_slot(imps[CREATE_EVENT].slot);
+    st(XS_H(0), RAX);
+    ld(RCX, XS_H(0)); movi(RDX, 0); call_slot(imps[WAIT1].slot);
+    cmpi(0x102); unless(JZ, 1);
+    /* 2: a worker waits on the event; its record 0 */
+    ld(RAX, XS_H(0)); st(XS_REC(0) + 32, RAX);
+    movi(RCX, 0); movi(RDX, 0); lea(R8, XS_THREAD); lea(R9, XS_REC(0)); arg5(0);
+    put("\x48\xC7\x44\x24\x28", 5); d32(0);          /* the 6th argument: no thread id */
+    call_slot(imps[CREATE_THREAD].slot);
+    put("\x48\x85\xC0", 3); unless(JNZ, 2);
+    st(XS_H(3), RAX);
+    movi(RCX, 1); call_slot(imps[SLEEP].slot);     /* the worker waits */
+    ld(RCX, XS_H(0)); call_slot(imps[SET_EVENT].slot);
+    put("\x85\xC0", 2); unless(JNZ, 3);
+    ld(RCX, XS_H(3)); movi(RDX, 0xFFFFFFFF); call_slot(imps[WAIT1].slot);
+    put("\x85\xC0", 2); unless(JZ, 4);             /* WAIT_OBJECT_0 */
+    ld(RAX, XS_REC(0) + 40); cmpi(0); unless(JZ, 5);
+    ld(RCX, XS_H(3)); lea(RDX, XS_CODE); call_slot(imps[GET_EXIT].slot);
+    put("\x85\xC0", 2); unless(JNZ, 6);
+    ld(RAX, XS_CODE); cmpi(7); unless(JZ, 7);
+    /* 3: a mutex owned by the main thread; a worker waits on it and releases it */
+    movi(RCX, 0); movi(RDX, 1); movi(R8, 0); call_slot(imps[CREATE_MUTEX].slot);
+    st(XS_H(1), RAX);
+    ld(RAX, XS_H(1)); st(XS_REC(1) + 32, RAX); st(XS_REC(1) + 48, RAX);
+    movi(RCX, 0); movi(RDX, 0); lea(R8, XS_THREAD); lea(R9, XS_REC(1)); arg5(0);
+    put("\x48\xC7\x44\x24\x28", 5); d32(0);
+    call_slot(imps[CREATE_THREAD].slot);
+    put("\x48\x85\xC0", 3); unless(JNZ, 8);
+    st(XS_H(4), RAX);
+    movi(RCX, 1); call_slot(imps[SLEEP].slot);     /* the worker waits on the mutex */
+    ld(RCX, XS_H(1)); call_slot(imps[RELEASE_MUTEX].slot);   /* handed to the worker */
+    put("\x85\xC0", 2); unless(JNZ, 9);
+    ld(RCX, XS_H(4)); movi(RDX, 0xFFFFFFFF); call_slot(imps[WAIT1].slot);
+    put("\x85\xC0", 2); unless(JZ, 10);
+    ld(RAX, XS_REC(1) + 40); cmpi(0); unless(JZ, 11);
+    ld(RCX, XS_H(1)); call_slot(imps[RELEASE_MUTEX].slot);   /* not the owner now */
+    put("\x85\xC0", 2); unless(JZ, 12);
+    /* 4: a semaphore of maximum 2, count 0 */
+    movi(RCX, 0); movi(RDX, 0); movi(R8, 2); movi(R9, 0); arg5(0);
+    put("\x48\xC7\x44\x24\x28", 5); d32(0);
+    call_slot(imps[CREATE_SEM].slot);
+    put("\x48\x85\xC0", 3); unless(JNZ, 13);
+    st(XS_H(2), RAX);
+    ld(RCX, XS_H(2)); movi(RDX, 2); lea(R8, XS_PREV); call_slot(imps[RELEASE_SEM].slot);
+    put("\x85\xC0", 2); unless(JNZ, 14);
+    ld(RAX, XS_PREV); cmpi(0); unless(JZ, 15);     /* the previous count */
+    ld(RCX, XS_H(2)); movi(RDX, 1); movi(R8, 0); call_slot(imps[RELEASE_SEM].slot);
+    put("\x85\xC0", 2); unless(JZ, 16);            /* over the maximum: fails */
+    ld(RCX, XS_H(2)); movi(RDX, 0); call_slot(imps[WAIT1].slot);
+    put("\x85\xC0", 2); unless(JZ, 17);
+    ld(RCX, XS_H(2)); movi(RDX, 0); call_slot(imps[WAIT1].slot);
+    put("\x85\xC0", 2); unless(JZ, 18);
+    ld(RCX, XS_H(2)); movi(RDX, 0); call_slot(imps[WAIT1].slot);
+    cmpi(0x102); unless(JZ, 19);                   /* the count is 0: WAIT_TIMEOUT */
+    /* 5: TLS: an index, the main thread's value, a worker's fresh value (0), the index freed */
+    call_slot(imps[TLS_ALLOC].slot);
+    st(XS_TLS, RAX);
+    ld(RAX, XS_TLS); cmpi(64); b1(0x72); b1(10);   /* jb over the failure: the index is below 64 */
+    fail(20);
+    ld(RCX, XS_TLS); movi(RDX, 0x1234); call_slot(imps[TLS_SET].slot);
+    put("\x85\xC0", 2); unless(JNZ, 21);
+    ld(RCX, XS_TLS); call_slot(imps[TLS_GET].slot);
+    cmpi(0x1234); unless(JZ, 22);
+    ld(RAX, XS_TLS); st(XS_REC(2) + 56, RAX);
+    ld(RAX, XS_H(0)); st(XS_REC(2) + 32, RAX);
+    movi(RCX, 0); movi(RDX, 0); lea(R8, XS_THREAD); lea(R9, XS_REC(2)); arg5(0);
+    put("\x48\xC7\x44\x24\x28", 5); d32(0);
+    call_slot(imps[CREATE_THREAD].slot);
+    put("\x48\x85\xC0", 3); unless(JNZ, 23);
+    st(XS_H(5), RAX);
+    ld(RCX, XS_H(5)); movi(RDX, 0xFFFFFFFF); call_slot(imps[WAIT1].slot);
+    put("\x85\xC0", 2); unless(JZ, 24);
+    ld(RAX, XS_REC(2) + 64); cmpi(0); unless(JZ, 25);   /* the worker's own value: 0 */
+    ld(RCX, XS_TLS); call_slot(imps[TLS_FREE].slot);
+    put("\x85\xC0", 2); unless(JNZ, 26);
+    /* 6: WaitForMultipleObjects: the event (signaled, manual) first, the semaphore (count 0) second: index 0 */
+    ld(RAX, XS_H(0)); st(XS_ARR, RAX);
+    ld(RAX, XS_H(2)); st(XS_ARR + 8, RAX);
+    movi(RCX, 2); lea(RDX, XS_ARR); movi(R8, 0); movi(R9, 0); call_slot(imps[WAIT_MULTI].slot);
+    cmpi(0); unless(JZ, 27);
+    put("\x48\x83\xC4\x20", 4);            /* add rsp, 32: the frame is 72, finish's add is 40 */
+    finish();
+    xsync_fn(imps[WAIT1].slot, imps[RELEASE_MUTEX].slot, imps[TLS_GET].slot);
+    return save(dir, "xsync.exe");
 }
 
 static int xtask(const char *dir)
@@ -1844,5 +1999,5 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xthread(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xthread(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xsync(argv[1]);
 }

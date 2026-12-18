@@ -135,6 +135,9 @@
   (dotimes (i thread-max)
     (setf (aref *xt-held* i) 0 (aref *xt-pending* i) 0 (aref *xt-fault* i) 0 (aref *xt-exited* i) 0
           (aref *xt-exit* i) 0))
+  (dotimes (i 256) (setf (aref *xs-wcount* i) 0 (aref *xs-wall* i) 0))
+  (dotimes (i 64) (setf (aref *tls-used* i) 0))
+  (dotimes (i thread-max) (xs-tls-reset i))
   (setf (aref *thr-state* 0) thread-ready (aref *thr-fresh* 0) 0 (aref *thr-mask* 0) 1
         (aref *xt-id* 0) +main-thread-id+ (aref *xt-teb* 0) +teb-base+)
   nil)
@@ -293,6 +296,7 @@
                    (setq *tls-next* (+ teb +teb-size+))
                    (thread-env teb top +thread-stack-size+ id)
                    (setf (xt-misc slot +xm-gsbase+) teb)
+                   (xs-tls-reset slot)
                    (setf (aref *xt-entry* slot) start (aref *xt-arg* slot) arg (aref *xt-stack* slot) top
                          (aref *xt-teb* slot) teb (aref *xt-id* slot) id (aref *xt-held* slot) 1
                          (aref *xt-pending* slot) 0 (aref *xt-fault* slot) 0 (aref *xt-exited* slot) 0
@@ -312,6 +316,7 @@
         (aref *thr-wait* slot) wait-none
         (aref *thr-state* slot) (if (= (aref *xt-held* slot) 1) thread-zombie thread-free))
   (setq *sched-switch* 1)
+  (xs-reevaluate)                       ; the thread's handle is signaled: its waiters
   nil)
 
 (defun xt-release (slot)

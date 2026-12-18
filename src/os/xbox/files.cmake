@@ -22,4 +22,5 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/../../sys/x64/pe.lisp
     ${CMAKE_CURRENT_LIST_DIR}/boot.lisp
     ${CMAKE_CURRENT_LIST_DIR}/handle.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/thread.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/thread.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/sync.lisp)

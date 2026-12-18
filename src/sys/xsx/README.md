@@ -45,6 +45,7 @@ The OS layer's files (`src/os/xbox`, [README](../../os/xbox/README.md)):
 | `hle/xmemid.lisp` | XMem's physical allocations by id: XMemAllocatePhysical and Free, XMemMapVirtual and Unmap (a mapping aliases the run's pages), the physical statistics, the title's memory (13.5 GiB) |
 | `hle/xtask.lisp` | XTaskQueue (the four dispatch modes, delays, composite queues, termination, monitors, the process's queue) and XAsync (providers in guest code, XAsyncRun, the HLE's own operations), deterministic on the machine's thread |
 | `hle/xsys.lisp` | XSystem, XPackageGetUserLocale, XGameGetXboxTitleId, XThread, XUser offline (one local user) |
+| `hle/xsync.lisp` | kernel32 events (CreateEventW/A, SetEvent, ResetEvent), semaphores (CreateSemaphoreExW, kernelbase CreateSemaphoreW, ReleaseSemaphore), mutexes (CreateMutexW/A, ReleaseMutex), WaitForSingleObject(Ex), WaitForMultipleObjects(Ex), TlsAlloc, TlsFree, TlsGetValue, TlsSetValue |
 | `hle/xthread.lisp` | kernel32's CreateThread, ExitThread, GetCurrentThreadId, Sleep, SwitchToThread, GetExitCodeThread, CloseHandle (the threads of `src/os/xbox/thread.lisp`) |
 
 ## Writing an HLE function
