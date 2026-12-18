@@ -762,6 +762,19 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
                                 amount, static_cast<u32>(entry[1]));
         return data + (amount + 1) / 2;
     }
+    case Kind::AddInstances: {
+        using Tegra::Engines::Maxwell3D;
+        const u32 count = static_cast<u32>(head >> 32);
+        auto* const maxwell3d = static_cast<Maxwell3D*>(back_engine);
+        maxwell3d->ConsumeSink(*system);
+        maxwell3d->draw_manager.AddDeferredInstances(*maxwell3d, count);
+        constexpr u32 draw_begin = MAXWELL3D_REG_INDEX(draw.begin);
+        maxwell3d->dirty.flags[maxwell3d->dirty.tables[0][draw_begin]] = true;
+        maxwell3d->dirty.flags[maxwell3d->dirty.tables[1][draw_begin]] = true;
+        maxwell3d->dirty.pipeline_state_dirty |=
+            maxwell3d->dirty.pipeline_state_registers[draw_begin];
+        return 1;
+    }
     case Kind::Call: {
         if ((head & FastDrawNeutral) == 0) {
             Nx2FastDraw::Break(Nx2FastDraw::Reason::Call);

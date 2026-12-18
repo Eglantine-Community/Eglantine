@@ -263,6 +263,12 @@ void Maxwell3D::DrawManager::AddInstances(Maxwell3D& maxwell3d, u32 repeats) {
     }
 }
 
+void Maxwell3D::DrawManager::AddDeferredInstances(Maxwell3D& maxwell3d, u32 count) noexcept {
+    draw_state.instance_count += count;
+    draw_state.draw_mode = DrawMode::Instance;
+    draw_state.topology = maxwell3d.regs.draw.topology;
+}
+
 void Maxwell3D::DrawManager::DrawEnd(Maxwell3D& maxwell3d, u32 instance_count, bool force_draw) {
     switch (draw_state.draw_mode) {
     case DrawMode::Instance:

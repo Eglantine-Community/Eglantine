@@ -162,6 +162,16 @@ public:
         Commit(count, effect);
     }
 
+    void AddInstances(Tegra::Engines::EngineInterface* engine, u32 count) {
+        if (count == 0) {
+            return;
+        }
+        SelectEngine(engine);
+        u64* const entry = Reserve(1);
+        entry[0] = static_cast<u64>(Kind::AddInstances) | (u64{count} << 32);
+        Commit(1, Effect::None);
+    }
+
     bool RepeatableMethod(Tegra::Engines::EngineInterface *engine, u32 method, u32 argument,
                           bool is_last, bool direct, Effect effect, bool verify,
                           bool instance_pairs = false) {
@@ -322,6 +332,7 @@ private:
         StateMethod,
         MaxwellMethod,
         StateBlock,
+        AddInstances,
     };
     static Kind MethodKind(const Tegra::Engines::EngineInterface* engine, u32 method,
                            bool has_segment);

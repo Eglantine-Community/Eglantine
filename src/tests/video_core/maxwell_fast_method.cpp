@@ -721,6 +721,37 @@ TEST_CASE("GpuSplit draw.begin repeat counts match separate entries",
     }
 }
 
+TEST_CASE("GpuSplit AddInstances matches repeated draw.begin increments",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    constexpr u32 subsequent = (1u << 26) | 4;
+    for (const u32 repeats : {1u, 7u, 255u, 4096u}) {
+        CAPTURE(repeats);
+        Fixture f;
+        f.Call(DrawBegin, subsequent, true);
+        f.Compare();
+        f.fast.dirty.flags.reset();
+        f.slow.dirty.flags.reset();
+        f.fast.dirty.pipeline_state_dirty = false;
+        f.slow.dirty.pipeline_state_dirty = false;
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        split.AddInstances(&f.fast, repeats);
+        REQUIRE(Access::End(split) == 3);
+        for (u32 i = 0; i < repeats; ++i) {
+            f.slow.CallMethod(f.system, DrawBegin, subsequent, true);
+        }
+        u64 position{};
+        while (position < Access::End(split)) {
+            position = Access::Execute(split, position, Access::End(split));
+        }
+        f.Compare();
+        REQUIRE(f.fast.draw_manager.draw_state.instance_count == repeats + 1);
+        REQUIRE(f.fast.draw_manager.draw_state.draw_mode ==
+                Maxwell3D::DrawManager::DrawMode::Instance);
+    }
+}
+
 TEST_CASE("GpuSplit counts a draw.begin repeat only into the unpublished entry before it",
           "[video_core][split_writes][draw_begin_coalesce]") {
     using Access = VideoCommon::GpuSplitTestAccess;
