@@ -45,6 +45,12 @@
     #:dx12/execute-indirect #:dx12/dispatch
     ;; PSO and root signature baking (pipe.lisp)
     #:*dx12-pipeline-writes* #:dx12-pipeline-writes #:dx12-pipeline-bake #:dx12-pipeline-apply
+    ;; state helpers and value-taking cores (defdx12.lisp), for the D3D12X bridge (src/os/xbox/hle)
+    #:dx12-alloc-handle #:dx12-register-resource #:dx12-register-heap #:dx12-register-dheap #:dx12-register-fence
+    #:dx12-register-resource-from-desc
+    #:dx12-queue-set-desc #:dx12-queue-execute #:dx12-queue-signal #:dx12-queue-wait
+    #:dx12-fence-completed #:dx12-fence-set-event #:dx12-fence-set-value
+    #:dx12-cmdlist-open-as #:dx12-cmdlist-close #:dx12-cmdlist-reset
     #:dx12-root-sig-bake #:dx12/create-graphics-pipeline-state #:dx12/create-root-signature
     #:dx12/set-pipeline-state #:dx12/set-graphics-root-signature #:dx12/set-compute-root-signature
     ;; cost model and build-time plan selector (cost.lisp)

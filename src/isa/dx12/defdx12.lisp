@@ -12,14 +12,14 @@
 ;; (docs/lisp.md). The host-only slots (gfx, arena, pipes, root-sigs, views: structs, vectors of objects and a hash
 ;; table) are dx12-model's own, below.
 (defstruct (dx12-state (:conc-name dx12-state-))
-  (pipe-root-sigs (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0))
+  (pipe-root-sigs (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (256)))
   (pipe-count 1 :type (unsigned-byte 32))
   (current-pso 0 :type (unsigned-byte 64))
   (root-sig-count 1 :type (unsigned-byte 32))
   (graphics-root-sig 0 :type (unsigned-byte 64))
   (compute-root-sig 0 :type (unsigned-byte 64))
-  (desc-heaps (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0))
-  (rtvs (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0))
+  (desc-heaps (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (4)))
+  (rtvs (make-array 8 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (8)))
   (rtv-count 0 :type (unsigned-byte 32))
   (dsv 0 :type (unsigned-byte 64))
   (render-pass-active nil :type boolean)
@@ -51,50 +51,50 @@
   (cpu-timestamp 0 :type (unsigned-byte 64))
   ;; resources (32 slots), heaps (16 slots), descriptor heaps (16 slots), fences (32 slots)
   (resource-count 0 :type (unsigned-byte 32))
-  (resource-dim (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-  (resource-width (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
-  (resource-height (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1))
-  (resource-depth (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1))
-  (resource-mips (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1))
-  (resource-format (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-  (resource-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-  (resource-state (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-  (resource-va (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
-  (resource-heap-type (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1))
-  (resource-heap-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-  (resource-mapped (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
-  (resource-castable-count (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
+  (resource-dim (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-width (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (32)))
+  (resource-height (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-depth (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-mips (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-format (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-state (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-va (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (32)))
+  (resource-heap-type (make-array 32 :element-type '(unsigned-byte 32) :initial-element 1) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-heap-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
+  (resource-mapped (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (32)))
+  (resource-castable-count (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
   (active-resource 0 :type (unsigned-byte 32))
   (next-gpu-va #x100000000 :type (unsigned-byte 64))
   (forced-next-va 0 :type (unsigned-byte 64))
   (heap-count 0 :type (unsigned-byte 32))
-  (heap-size (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
-  (heap-type (make-array 16 :element-type '(unsigned-byte 32) :initial-element 1))
-  (heap-flags (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+  (heap-size (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
+  (heap-type (make-array 16 :element-type '(unsigned-byte 32) :initial-element 1) :type (simple-array (unsigned-byte 32) (16)))
+  (heap-flags (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (16)))
   (active-heap 0 :type (unsigned-byte 32))
   (dheap-count 0 :type (unsigned-byte 32))
-  (dheap-type (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
-  (dheap-num (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
-  (dheap-flags (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0))
+  (dheap-type (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (16)))
+  (dheap-num (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (16)))
+  (dheap-flags (make-array 16 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (16)))
   (active-dheap 0 :type (unsigned-byte 32))
   (desc-copy-count 0 :type (unsigned-byte 32))
   (fence-count 0 :type (unsigned-byte 32))
-  (fence-value (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
-  (fence-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-  (fence-event (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0))
+  (fence-value (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (32)))
+  (fence-flags (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (32)))
+  (fence-event (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (32)))
   (active-fence 0 :type (unsigned-byte 32))
   ;; compute root bindings, graphics root UAV & inline 32-bit root constants
-  (compute-desc-table (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
-  (compute-cbv (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
-  (compute-srv (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
-  (compute-uav (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
-  (graphics-uav (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0))
-  (compute-root-const (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
-  (graphics-root-const (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
+  (compute-desc-table (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
+  (compute-cbv (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
+  (compute-srv (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
+  (compute-uav (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
+  (graphics-uav (make-array 16 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (16)))
+  (compute-root-const (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
+  (graphics-root-const (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0) :type (simple-array (unsigned-byte 32) (64)))
   ;; stream output targets (4 slots)
-  (so-va (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0))
-  (so-size (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0))
-  (so-filled-va (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0))
+  (so-va (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (4)))
+  (so-size (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (4)))
+  (so-filled-va (make-array 4 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (4)))
   ;; extended dynamic command-list state
   (shading-rate 0 :type (unsigned-byte 32))
   (shading-rate-combiner0 0 :type (unsigned-byte 32))
@@ -147,7 +147,7 @@
   (query-heap-count 0 :type (unsigned-byte 32))
   (query-active-count 0 :type (unsigned-byte 32))
   (query-resolved-count 0 :type (unsigned-byte 32))
-  (query-values (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
+  (query-values (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0) :type (simple-array (unsigned-byte 64) (64)))
   ;; debug events, markers, private data, callbacks & lifetime
   (event-depth 0 :type (unsigned-byte 32))
   (marker-count 0 :type (unsigned-byte 32))
@@ -311,6 +311,76 @@
           (aref (dx12-state-fence-flags s) idx) flags
           (aref (dx12-state-fence-event s) idx) 0)
     h))
+
+;; ---- value-taking cores of the queue, command-list and fence commands ----
+;; Each core takes decoded values (and the fence SLOT, not the global active fence) on a dx12-state, so a lowered
+;; run-time can call it. The defdx12 wrappers decode the guest arguments and call these, with the same effects.
+
+(defun dx12-queue-set-desc (s type priority flags)
+  "the command queue's type, priority and flags from a decoded D3D12_COMMAND_QUEUE_DESC"
+  (setf (dx12-state-queue-type s) type
+        (dx12-state-queue-priority s) (logand priority #xFFFFFFFF)
+        (dx12-state-queue-flags s) flags)
+  nil)
+
+(defun dx12-queue-execute (s num-command-lists)
+  "count NUM-COMMAND-LISTS submitted lists and advance the GPU timestamp"
+  (setf (dx12-state-queue-exec-count s) (+ (dx12-state-queue-exec-count s) num-command-lists)
+        (dx12-state-gpu-timestamp s) (+ (dx12-state-gpu-timestamp s) (* (max 1 num-command-lists) 1000)))
+  (dx12-state-gpu-timestamp s))
+
+(defun dx12-queue-signal (s slot value)
+  "set fence SLOT to VALUE from the queue, and make it the active fence"
+  (setf (dx12-state-active-fence s) slot
+        (aref (dx12-state-fence-value s) slot) value)
+  0)
+
+(defun dx12-queue-wait (s slot value)
+  "make fence SLOT the active fence and raise its value to VALUE when it is lower"
+  (setf (dx12-state-active-fence s) slot)
+  (when (< (aref (dx12-state-fence-value s) slot) value)
+    (setf (aref (dx12-state-fence-value s) slot) value))
+  0)
+
+(defun dx12-fence-completed (s slot)
+  "the completed value of fence SLOT"
+  (aref (dx12-state-fence-value s) slot))
+
+(defun dx12-fence-set-event (s slot h-event)
+  "register the event handle H-EVENT for fence SLOT"
+  (setf (aref (dx12-state-fence-event s) slot) h-event)
+  0)
+
+(defun dx12-fence-set-value (s slot value)
+  "set fence SLOT to VALUE from the CPU"
+  (setf (aref (dx12-state-fence-value s) slot) value)
+  0)
+
+(defun dx12-cmdlist-open-as (s type)
+  "the command list type TYPE, recording open"
+  (setf (dx12-state-cmdlist-type s) type
+        (dx12-state-cmdlist-open s) 1)
+  nil)
+
+(defun dx12-cmdlist-close (s)
+  "close recording on the command list"
+  (setf (dx12-state-cmdlist-open s) 0
+        (dx12-state-cmdlist-close-count s) (1+ (dx12-state-cmdlist-close-count s)))
+  0)
+
+(defun dx12-cmdlist-reset (s)
+  "reset the command list's recording state (the initial pipeline state is applied by the caller)"
+  (setf (dx12-state-cmdlist-open s) 1
+        (dx12-state-cmdlist-reset-count s) (1+ (dx12-state-cmdlist-reset-count s))
+        (dx12-state-render-pass-active s) nil
+        (dx12-state-rtv-count s) 0
+        (dx12-state-dsv s) 0
+        (dx12-state-graphics-root-sig s) 0
+        (dx12-state-compute-root-sig s) 0
+        (dx12-state-predication-buffer s) 0
+        (dx12-state-predication-offset s) 0
+        (dx12-state-predication-op s) 0)
+  nil)
 
 ;; ---- canonical core:gfx <-> Direct3D 12 enum maps ----
 

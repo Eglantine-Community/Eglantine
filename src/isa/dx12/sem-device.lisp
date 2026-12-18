@@ -149,9 +149,9 @@
   (:cost :commands)
   (declare (ignore riid))
   (when (/= p-desc 0)
-    (setf (dx12-model-queue-type m) (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Type")
-          (dx12-model-queue-priority m) (logand (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Priority") #xFFFFFFFF)
-          (dx12-model-queue-flags m) (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Flags")))
+    (dx12-queue-set-desc m (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Type")
+                         (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Priority")
+                         (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Flags")))
   (dx12-store-u64 arena pp-command-queue (dx12-alloc-handle m #xC0))
   0)
 
@@ -182,8 +182,7 @@
   "create an open graphics command list of TYPE with optional P-INITIAL-STATE"
   (:cost :commands)
   (declare (ignore node-mask p-command-allocator riid))
-  (setf (dx12-model-cmdlist-type m) type
-        (dx12-model-cmdlist-open m) 1)
+  (dx12-cmdlist-open-as m type)
   (when (/= p-initial-state 0)
     (dx12-pipeline-apply m p-initial-state))
   (dx12-store-u64 arena pp-command-list (dx12-alloc-handle m #xC1))
@@ -739,9 +738,9 @@
   (:cost :commands)
   (declare (ignore creator-id riid))
   (when (/= p-desc 0)
-    (setf (dx12-model-queue-type m) (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Type")
-          (dx12-model-queue-priority m) (logand (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Priority") #xFFFFFFFF)
-          (dx12-model-queue-flags m) (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Flags")))
+    (dx12-queue-set-desc m (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Type")
+                         (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Priority")
+                         (dx12-in "D3D12_COMMAND_QUEUE_DESC" p-desc "Flags")))
   (dx12-store-u64 arena pp-command-queue (dx12-alloc-handle m #xC0))
   0)
 

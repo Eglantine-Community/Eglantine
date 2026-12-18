@@ -38,10 +38,7 @@
   "submit NUM-COMMAND-LISTS recorded command lists to the GPU queue"
   (:cost :commands)
   (declare (ignore pp-command-lists))
-  (setf (dx12-model-queue-exec-count m)
-        (+ (dx12-model-queue-exec-count m) num-command-lists)
-        (dx12-model-gpu-timestamp m)
-        (+ (dx12-model-gpu-timestamp m) (* (max 1 num-command-lists) 1000))))
+  (dx12-queue-execute m num-command-lists))
 
 (defdx12 ("ID3D12CommandQueue" "SetMarker") (metadata p-data size)
   "insert an instant debug marker into the command queue"
@@ -64,19 +61,12 @@
 (defdx12 ("ID3D12CommandQueue" "Signal") (p-fence value)
   "update P-FENCE to VALUE from the GPU command queue"
   (:cost :commands)
-  (let ((slot (dx12-fence-slot p-fence)))
-    (setf (dx12-model-active-fence m) slot
-          (aref (dx12-model-fence-value m) slot) value))
-  0)
+  (dx12-queue-signal m (dx12-fence-slot p-fence) value))
 
 (defdx12 ("ID3D12CommandQueue" "Wait") (p-fence value)
   "stall the GPU command queue until P-FENCE reaches VALUE"
   (:cost :commands)
-  (let ((slot (dx12-fence-slot p-fence)))
-    (setf (dx12-model-active-fence m) slot)
-    (when (< (aref (dx12-model-fence-value m) slot) value)
-      (setf (aref (dx12-model-fence-value m) slot) value)))
-  0)
+  (dx12-queue-wait m (dx12-fence-slot p-fence) value))
 
 (defdx12 ("ID3D12CommandQueue" "GetTimestampFrequency") (p-frequency)
   "write the GPU timestamp counter tick rate in Hz to P-FREQUENCY"
@@ -133,20 +123,18 @@
 (defdx12 ("ID3D12Fence" "GetCompletedValue") ()
   "return the current completed value of the active fence"
   (:cost :commands)
-  (aref (dx12-model-fence-value m) (dx12-model-active-fence m)))
+  (dx12-fence-completed m (dx12-model-active-fence m)))
 
 (defdx12 ("ID3D12Fence" "SetEventOnCompletion") (value h-event)
   "register OS event handle H-EVENT to trigger when the fence reaches VALUE"
   (:cost :commands)
   (declare (ignore value))
-  (setf (aref (dx12-model-fence-event m) (dx12-model-active-fence m)) h-event)
-  0)
+  (dx12-fence-set-event m (dx12-model-active-fence m) h-event))
 
 (defdx12 ("ID3D12Fence" "Signal") (value)
   "set the active fence to VALUE from the CPU"
   (:cost :commands)
-  (setf (aref (dx12-model-fence-value m) (dx12-model-active-fence m)) value)
-  0)
+  (dx12-fence-set-value m (dx12-model-active-fence m) value))
 
 (defdx12 ("ID3D12Fence1" "GetCreationFlags") ()
   "return D3D12_FENCE_FLAGS used to create the active fence"

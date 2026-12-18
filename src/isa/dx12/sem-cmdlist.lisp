@@ -28,24 +28,13 @@
 (defdx12 ("ID3D12GraphicsCommandList" "Close") ()
   "close recording on the graphics command list"
   (:cost :commands)
-  (setf (dx12-model-cmdlist-open m) 0
-        (dx12-model-cmdlist-close-count m) (1+ (dx12-model-cmdlist-close-count m)))
-  0)
+  (dx12-cmdlist-close m))
 
 (defdx12 ("ID3D12GraphicsCommandList" "Reset") (p-allocator p-initial-state)
   "reset the graphics command list with P-ALLOCATOR and optional P-INITIAL-STATE"
   (:cost :commands)
   (declare (ignore p-allocator))
-  (setf (dx12-model-cmdlist-open m) 1
-        (dx12-model-cmdlist-reset-count m) (1+ (dx12-model-cmdlist-reset-count m))
-        (dx12-model-render-pass-active m) nil
-        (dx12-model-rtv-count m) 0
-        (dx12-model-dsv m) 0
-        (dx12-model-graphics-root-sig m) 0
-        (dx12-model-compute-root-sig m) 0
-        (dx12-model-predication-buffer m) 0
-        (dx12-model-predication-offset m) 0
-        (dx12-model-predication-op m) 0)
+  (dx12-cmdlist-reset m)
   (if (/= p-initial-state 0)
       (dx12-pipeline-apply m p-initial-state)
       (setf (dx12-model-current-pso m) 0))
