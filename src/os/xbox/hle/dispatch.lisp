@@ -33,6 +33,7 @@
   (xffx-reset)
   (xbvh-reset)
   (xd3d12-reset)
+  (xd3r-reset)
   (xwnet-reset)
   (xwreg-reset)
   (xfile-reset)

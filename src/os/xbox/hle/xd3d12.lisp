@@ -112,7 +112,7 @@
 
 (defconstant +xd3-max+ 8)
 (defconstant +xd3-vt-slots+ 136)
-(defconstant +xd3-nidx+ 85)
+(defconstant +xd3-nidx+ 93)
 (defconstant +xd3-i-devm+ 70)
 (defconstant +xd3-i-event+ 71)
 (defconstant +xd3-i-debug+ 72)
@@ -367,6 +367,7 @@
   (mem-write 64 (+ v (* 8 8)) (xd3-thunk "$xd3d12$CreateCommandQueue") :le)
   (mem-write 64 (+ v (* 8 12)) (xd3-thunk "$xd3d12$CreateCommandList") :le)
   (mem-write 64 (+ v (* 8 36)) (xd3-thunk "$xd3d12$CreateFence") :le)
+  (xd3r-install-device-slots v)
   nil)
 
 (defxhle "d3d12_xs.dll" "$xd3d12$CreateFence" :ret :u64
