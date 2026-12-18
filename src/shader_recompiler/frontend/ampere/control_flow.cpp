@@ -666,8 +666,9 @@ struct AmpereBranchTableInfo {
     case 0x386: case 0x986: case 0x387: case 0x983: case 0x987:
     case 0x388: case 0x984: case 0x988:
     case 0x322: case 0x324: case 0x924: case 0x927:
-    case 0x99c: case 0xb9b:
+    case 0x99c: case 0xb9b: case 0xf9b:
     case 0xb9d:
+    case 0x3a0: case 0x59f: case 0xf9f:
     case 0xf8c:
     case 0xfae:
         return false;
@@ -685,7 +686,7 @@ struct AmpereBranchTableInfo {
         WritesDouble(insn) || (op == 0xb82 && insn.Bits(73, 3) >= 5U)) {
         return reg == rd + 1U;
     }
-    if (op == 0x381 || op == 0x981 || op == 0xb97 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
+    if (op == 0x381 || op == 0x981 || op == 0x998 || op == 0xb97 || op == 0xf97 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
         op == 0x364 || op == 0xb63 || op == 0xf63 || op == 0xb66 || op == 0xf66 || op == 0x367 ||
         op == 0xb69 || op == 0xf69 || op == 0x36a || op == 0xb6c || op == 0xf6c || op == 0xb6f ||
         op == 0x370) {
@@ -1969,18 +1970,58 @@ struct AmpereBranchTableInfo {
         (void)bind_texture_buffer(binding);
         return true;
     }
-    case 0x99c: {
+    case 0x99c: case 0xf9b: {
+        const bool uniform = opcode == 0xf9b;
         const u32 data = insn.Bits(32, 8);
         const u32 coordinate = insn.Bits(24, 8);
         const u32 dimension = insn.Bits(61, 3);
         const u32 channels = insn.Bits(72, 4);
-        const u32 mode = insn.words[2] & ~0xfffU;
+        const u32 mode = insn.words[2] & ~(uniform ? 0x08000f00U : 0xfffU);
+        const bool handle_ok = uniform ? insn.Bits(91, 1) && insn.Bits(40, 6) < 63U &&
+                                             !insn.Bits(46, 15)
+                                       : !insn.Bits(40, 21) && insn.Bits(64, 8) != 255U;
         if ((mode != 0U && mode != 0x00100000U && mode != 0x0010a000U) || channels == 0U ||
-            insn.Bits(40, 21) || insn.Bits(64, 8) == 255U ||
-            (dimension != 1U && dimension < 3U) || dimension > 5U ||
+            !handle_ok || (dimension != 1U && dimension < 3U) || dimension > 5U ||
             (data != 255U && data + static_cast<u32>(std::popcount(channels)) > 255U) ||
             coordinate > (dimension >= 4U ? 252U : dimension == 1U ? 254U : 253U)) {
             return fail("native bindless surface store mode");
+        }
+        return true;
+    }
+    case 0x998: case 0xf97: {
+        const bool uniform = opcode == 0xf97;
+        const u32 dest = insn.Bits(16, 8);
+        const u32 coordinate = insn.Bits(24, 8);
+        const u32 dimension = insn.Bits(61, 3);
+        const u32 channels = insn.Bits(72, 4);
+        const u32 order = insn.Bits(77, 4);
+        const bool known_order =
+            order == 0U || order == 4U || order == 5U || order == 7U || order == 10U;
+        const u32 mode = insn.words[2] & ~(uniform ? 0x0011ef00U : 0x0011efffU);
+        const bool handle_ok = uniform ? insn.Bits(40, 6) < 63U && !insn.Bits(46, 15)
+                                       : !insn.Bits(40, 21) && insn.Bits(64, 8) != 255U;
+        if (mode != (uniform ? 0x080e0000U : 0x000e0000U) || !handle_ok || insn.Bits(32, 8) ||
+            !known_order || channels == 0U || dimension == 2U || dimension > 5U || dest == 255U ||
+            coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
+            return fail("native bindless surface load mode");
+        }
+        return true;
+    }
+    case 0x3a0: case 0xf9f: {
+        const bool uniform = opcode == 0xf9f;
+        const u32 coordinate = insn.Bits(24, 8);
+        const u32 dimension = insn.Bits(61, 3);
+        const u32 type = insn.Bits(73, 3);
+        const u32 operation = insn.Bits(87, 4);
+        const u32 coordinates = dimension <= 1U ? 1U : dimension <= 3U ? 2U : 3U;
+        const u32 mode =
+            insn.words[2] & ~((7U << 9) | (15U << 23) | (uniform ? 0U : 0xffU));
+        const bool handle_ok = uniform ? insn.Bits(40, 6) < 63U && !insn.Bits(46, 15)
+                                       : !insn.Bits(40, 21) && insn.Bits(64, 8) != 255U;
+        if (mode != (uniform ? 0x0810e000U : 0x0010e000U) || !handle_ok || dimension > 5U ||
+            type > 1U || operation > 7U || operation == 3U || operation == 4U ||
+            (coordinate == 255U ? coordinates > 1U : coordinate + coordinates > 255U)) {
+            return fail("native bindless surface reduction mode");
         }
         return true;
     }
@@ -2150,7 +2191,7 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             }
             continue;
         }
-        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x387 ||
+        if (op == 0x99c || op == 0xb9b || op == 0xf9b || op == 0x3a0 || op == 0x59f || op == 0xf9f || op == 0x386 || op == 0x986 || op == 0x387 ||
             op == 0x987 || op == 0x388 || op == 0x988 || op == 0x992 || op == 0xb1d || op == 0x948 ||
             op == 0x348 || op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
@@ -2308,11 +2349,11 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case 0xb69: case 0xf69: case 0x36a:
     case 0xb6c: case 0xf6c:
     case 0xb6f: case 0x370:
-    case 0xb97:
-    case 0x99c: case 0xb9b:
+    case 0xb97: case 0x998: case 0xf97:
+    case 0x99c: case 0xb9b: case 0xf9b:
     case 0xb9d:
     case 0x394: case 0x593:
-    case 0x59f:
+    case 0x3a0: case 0x59f: case 0xf9f:
     case 0x589: case 0x989: case 0xf89:
     case 0x3a1:
     case 0x23a: case 0x23c: case 0x83b:

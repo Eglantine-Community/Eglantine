@@ -717,6 +717,57 @@ TEST_CASE("Direct Ampere SULD keeps strong memory order", "[ampere_direct][video
     }
 }
 
+TEST_CASE("Direct Ampere reads and reduces surfaces through a register handle",
+          "[ampere_direct][video_core]") {
+    SECTION("load") {
+        const std::array<Instruction, 4> code{{
+            {{0x00037a02U, 0x00c00000U, 0x00000f00U, Sched}},
+            {{0x06007998U, 0x20000000U, 0x001e0103U, Sched}},
+            {{0x02007386U, 0U, 0x0010a900U, Sched}},
+            EXIT,
+        }};
+        IrPools pools;
+        const auto program = TranslateDirect(pools, code);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageRead) == 1U);
+    }
+    SECTION("reduction") {
+        const std::array<Instruction, 3> code{{
+            {{0x000a7a02U, 0x00c00000U, 0x00000f00U, Sched}},
+            {{0x070073a0U, 0x20000004U, 0x0010e00aU, Sched}},
+            EXIT,
+        }};
+        IrPools pools;
+        const auto program = TranslateDirect(pools, code);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageAtomicIAdd32) == 1U);
+    }
+    SECTION("uniform handle") {
+        const std::array<Instruction, 5> code{{
+            {{0x00067882U, 0x21U, 0U, Sched}},
+            {{0x06007f97U, 0x20000600U, 0x081e0100U, Sched}},
+            {{0x02007f9bU, 0x20000600U, 0x08100f00U, Sched}},
+            {{0x07007f9fU, 0x20000604U, 0x0810e000U, Sched}},
+            EXIT,
+        }};
+        IrPools pools;
+        const auto program = TranslateDirect(pools, code);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageRead) == 1U);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageWrite) == 1U);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageAtomicIAdd32) == 1U);
+    }
+    for (const Instruction& rejected :
+         {Instruction{{0x02007f9bU, 0x2000065cU, 0x00100f00U, Sched}},
+          Instruction{{0x02007f9bU, 0x20003f5cU, 0x08100f00U, Sched}},
+          Instruction{{0x06007998U, 0x20000000U, 0x001e0003U, Sched}},
+          Instruction{{0x06007998U, 0x20000000U, 0x001e01ffU, Sched}},
+          Instruction{{0x06ff7998U, 0x20000000U, 0x001e0103U, Sched}},
+          Instruction{{0x070073a0U, 0x20000004U, 0x0190e00aU, Sched}},
+          Instruction{{0x070073a0U, 0x20000004U, 0x0010e0ffU, Sched}}}) {
+        CAPTURE(rejected.words[0], rejected.words[2]);
+        const std::array<Instruction, 2> code{{rejected, EXIT}};
+        CHECK_FALSE(static_cast<bool>(AnalyzeProgram(code)));
+    }
+}
+
 TEST_CASE("Direct Ampere if-converts predicated Tier 1 integer and logic ALU",
           "[ampere_direct][video_core]") {
     const std::array<Instruction, 6> code{{
