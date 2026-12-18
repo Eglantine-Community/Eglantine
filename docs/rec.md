@@ -1450,7 +1450,7 @@ and LO, SA, bd and the instructions retired included).
 ## VU1 on x86-64 (the PS2)
 
 Status: not complete. The PS2's build for x86-64 runs VU1's micro
-programs in blocks (`src/rec/ps2x86.lisp`, its derived map's
+programs in blocks (`src/rec/vu.lisp`, its derived map's
 `:vu1`: a machine's own guest on one host, as the N64's RSP);
 `--vu1-interp` (and `--interp`) interprets them, `--vu1-lockstep` checks
 each block against the interpreter. A block holds the pairs from its

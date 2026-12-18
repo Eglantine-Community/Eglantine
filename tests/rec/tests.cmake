@@ -107,7 +107,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
             -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_rsp_x86.out ${xspe_golden_args} ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
     set_tests_properties(rec_rsp_x86 PROPERTIES LABELS golden ${xspe_rec_props})
     xspe_ctil_opts(TESTS rec_rsp_x86 OPTS --workers ${xspe_rec_workers})
-# The PS2's VU1 recompiled onto x86-64 (src/rec/ps2x86.lisp, its map ps2x86m.lisp) against its interpreter
+# The PS2's VU1 recompiled onto x86-64 (src/rec/vu.lisp, derived regmap) against its interpreter
 # (vudiff.lisp): random micro programs, the state, data memory and the cycles after each, in lockstep too; its
 # code in micro memory kept by content (lcode.lisp)
     set(rec_vu1_x86_lisp ${XSPE_CORE} ${XSPE_MIPS} ${XSPE_VU} ${XSPE_X86_BUILD} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
@@ -116,7 +116,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
         list(APPEND rec_vu1_x86_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
     endforeach()
     xspe_rec_machine_auto_regmap(rec_vu1_x86_lisp "${rec_auto_gen}" ps2 x86)
-    foreach(f hosts emit emitx86 vec space gen genx86 block lcode guest ps2x86)
+    foreach(f hosts emit emitx86 vec space gen genx86 block lcode guest vu)
         list(APPEND rec_vu1_x86_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
     endforeach()
     add_test(NAME rec_vu1_x86

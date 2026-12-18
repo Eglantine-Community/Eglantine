@@ -1,9 +1,9 @@
-;;;; ps2x86.lisp - the PS2's VU1 on x86-64: blocks of micro pairs with their timing worked out, its code by content, its runs.
+;;;; vu.lisp - host-neutral VU1 recompiler glue: blocks of micro pairs with timing worked out, local code by content, runs.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The PS2's second guest on x86-64 (the first, the R5900, is mips.lisp's
-;;;; and ps2.lisp's): VU1's micro programs (src/isa/vu), its register map
-;;;; ps2x86m.lisp's :vu1. A micro instruction is a pair, an upper (FMAC)
+;;;; The PS2's second guest (the first, the R5900, is mips.lisp's and
+;;;; ps2.lisp's): VU1's micro programs (src/isa/vu), paired with its derived
+;;;; :vu1 register map. A micro instruction is a pair, an upper (FMAC)
 ;;;; word and a lower one, 8 bytes, that issue together; their timing is
 ;;;; micro.lisp's (the pipeline's header), around each pair: VU-PAIR-ISSUE
 ;;;; before it (the stalls, the flags it reads, Q, the branch rule's window),
@@ -68,7 +68,7 @@
 ;;; ---- its emitters' context -----------------------------------------------------------------
 
 (define-rec-emitters :vu1 :isa isa.vu::vu-upper :prefix vu-rec :decode isa.vu::vu-decode-upper
-  :plans (isel::vu-x86-tilings) :native-p t)
+  :plans (rec-host-tilings 'isa.vu::vu-upper 'isa.vu::vu) :native-p t)
 
 ;;; ---- its local code ------------------------------------------------------------------------
 
@@ -297,10 +297,6 @@
 
 (defmacro vu-off (slot) `(slot-offset isa.vu:vu ,(intern (symbol-name slot) :isa.vu)))
 
-(defconstant +rbx+ 3)
-(defconstant +r12+ 12)
-(defconstant +rbp+ 5)
-
 (declaim (type (simple-array u64 (64)) *vu-rec-w* *vu-rec-s*)
          (type (simple-array u32 (64)) *vu-rec-t*)
          (type (simple-array (signed-byte 32) (128)) *vu-rec-ready*))
@@ -311,54 +307,13 @@
 (defparameter *vu-rec-ready* (make-array 128 :element-type '(signed-byte 32) :initial-element 0)
   "the schedule: each lane's cycle less C0 it is readable from when the block wrote it, else -1")
 
-(defun vu-rec-lea (r k)
-  "lea R, [r12 + K]: C0 + K"
-  (declare (type u8 r) (type u32 k))
-  (rec-emit-m (rec-form lea.r64.m) r +r12+ (rec-no-index) 1 k 0 0)
-  nil)
-
-(defun vu-rec-jcc (form)
-  "a jump FORM (rel32) to be patched -> where its rel32 ends"
-  (declare (type u32 form))
-  (rec-x86 form 0 0 0 0)
-  *rec-pos*)
-
-(defun vu-rec-exit-with (n)
-  "leave the block with N pairs run"
-  (declare (type u32 n))
-  (rec-x86 (rec-form mov.r32.imm32) 0 0 0 n)
-  (rec-emit-jmp *rec-exit*)
-  nil)
-
-(defun vu-rec-call (addr a1 a1-wide)
-  "call the entry at ADDR with (state, A1): A1 32 bits, or 64 with A1-WIDE"
-  (declare (type u64 addr a1) (type u8 a1-wide))
-  (rec-mov 7 +rbx+)
-  (if (= a1-wide 1)
-      (rec-x86 (rec-form mov.r64.imm64) 0 6 0 a1)
-      (rec-x86 (rec-form mov.r32.imm32) 0 6 0 (ldb (byte 32 0) a1)))
-  (rec-emit-entry-call addr 0)
-  nil)
-
-(defun vu-rec-copy16 (from-base from to-base to)
-  "16 bytes from [FROM-BASE + FROM] to [TO-BASE + TO], through rax"
-  (declare (type u8 from-base to-base) (type u32 from to))
-  (dotimes (h 2)
-    (rec-x86-at (rec-form mov.r64.r/m64) 0 from-base (+ from (* 8 h)) 0)
-    (rec-x86-at (rec-form mov.r/m64.r64) 0 to-base (+ to (* 8 h)) 0))
-  nil)
-
 (defun vu-rec-flags-to-hist (k)
   "the flags into the ring's slot (C0 + K) mod 4"
   (declare (type u32 k))
-  (vu-rec-lea 0 k)
-  (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 3)
-  (rec-x86-at (rec-form mov.r32.r/m32) 1 +rbx+ (vu-off mac) 0)
-  (rec-emit-m (rec-form mov.r/m32.r32) 1 +rbx+ 0 4 (vu-off mac-hist) 0 0)
-  (rec-x86-at (rec-form mov.r32.r/m32) 1 +rbx+ (vu-off status) 0)
-  (rec-emit-m (rec-form mov.r/m32.r32) 1 +rbx+ 0 4 (vu-off status-hist) 0 0)
-  (rec-x86-at (rec-form mov.r32.r/m32) 1 +rbx+ (vu-off clip) 0)
-  (rec-emit-m (rec-form mov.r/m32.r32) 1 +rbx+ 0 4 (vu-off clip-hist) 0 0)
+  (rec-sched-ring32-idx k 3)
+  (rec-sched-ring32-store (vu-off mac) (vu-off mac-hist))
+  (rec-sched-ring32-store (vu-off status) (vu-off status-hist))
+  (rec-sched-ring32-store (vu-off clip) (vu-off clip-hist))
   nil)
 
 (defun vu-rec-schedule (n)
@@ -409,9 +364,7 @@
   (dotimes (l 128) (setf (aref *vu-rec-ready* l) 0))       ; 1: the block wrote the lane before
   (setq *vu-rec-nchecks* 0)
   ;; every lane written before the block readable from C0 + 3
-  (vu-rec-lea 0 3)
-  (rec-x86-at (rec-form cmp.r/m64.r64) 0 +rbx+ (vu-off vf-ready-max) 0)
-  (vu-rec-note-check (vu-rec-jcc (rec-form ja.rel32)))
+  (vu-rec-note-check (rec-sched-cmp-base-gt (vu-off vf-ready-max) 3))
   (let ((fdiv 0))
     (declare (type u8 fdiv))
     (dotimes (j n)
@@ -425,18 +378,13 @@
                 (dotimes (l 4)
                   (let ((i (+ (* 4 (ash x -4)) l)))
                     (when (and (logbitp (- 3 l) x) (= (aref *vu-rec-ready* i) 0))
-                      (vu-rec-lea 0 now)
-                      (rec-x86-at (rec-form cmp.r/m64.r64) 0 +rbx+ (+ (vu-off vf-ready) (* 8 i)) 0)
-                      (vu-rec-note-check (vu-rec-jcc (rec-form ja.rel32))))))))))
+                      (vu-rec-note-check (rec-sched-cmp-base-gt (+ (vu-off vf-ready) (* 8 i)) now)))))))))
         ;; the first pair that waits for an FDIV result before the block issues one: one on its way is
         ;; there by then
         (when (and (= fdiv 0) (logbitp 54 s))
           (setq fdiv 1)
-          (rec-x86-at (rec-form cmp.r/m8.imm8) 0 +rbx+ (vu-off q-pending) 1)
-          (let ((skip (vu-rec-jcc (rec-form jne.rel32))))
-            (vu-rec-lea 0 now)
-            (rec-x86-at (rec-form cmp.r/m64.r64) 0 +rbx+ (vu-off q-ready) 0)
-            (vu-rec-note-check (vu-rec-jcc (rec-form ja.rel32)))
+          (let ((skip (rec-sched-cmp-u8-ne (vu-off q-pending) 1)))
+            (vu-rec-note-check (rec-sched-cmp-base-gt (vu-off q-ready) now))
             (rec-patch-rel32 skip)))
         (unless (= (vu-rec-fdiv-latency-form (vu-rec-lower-index (aref *vu-rec-w* j))) 0) (setq fdiv 1))
         (dotimes (k 2)
@@ -459,14 +407,10 @@
 (defun vu-rec-emit-q-land (now)
   "Q lands if its cycle C0 + NOW has come"
   (declare (type u32 now))
-  (rec-x86-at (rec-form cmp.r/m8.imm8) 0 +rbx+ (vu-off q-pending) 1)
-  (let ((skip (vu-rec-jcc (rec-form jne.rel32))))
-    (vu-rec-lea 0 now)
-    (rec-x86-at (rec-form cmp.r/m64.r64) 0 +rbx+ (vu-off q-ready) 0)
-    (let ((later (vu-rec-jcc (rec-form ja.rel32))))
-      (rec-x86-at (rec-form mov.r32.r/m32) 1 +rbx+ (vu-off q-next) 0)
-      (rec-x86-at (rec-form mov.r/m32.r32) 1 +rbx+ (vu-off q) 0)
-      (rec-x86-at (rec-form mov.r/m8.imm8) 0 +rbx+ (vu-off q-pending) 0)
+  (let ((skip (rec-sched-cmp-u8-ne (vu-off q-pending) 1)))
+    (let ((later (rec-sched-cmp-base-gt (vu-off q-ready) now)))
+      (rec-sched-copy-u32 (vu-off q-next) (vu-off q))
+      (rec-sched-store-u8 (vu-off q-pending) 0)
       (rec-patch-rel32 later)
       (rec-patch-rel32 skip)))
   nil)
@@ -527,13 +471,13 @@
            (<= (+ *rec-nfix* +rec-pool-insn-loads+) +rec-pool-loads+))
       (progn
         (setq *rec-insn-pc* pc)
-        (rec-mov (rec-reg :context) +rbx+)
+        (rec-mov (rec-reg :context) (rec-sched-state-reg))
         (vu-rec-native upper t)
-        (rec-mov +rbx+ (rec-reg :context))
+        (rec-mov (rec-sched-state-reg) (rec-reg :context))
         (setq *vu-rec-native-made* (wrap 64 (+ *vu-rec-native-made* 1))))
       (let ((a (vu-rec-u-address ui)))
         (declare (type u64 a))
-        (unless (= a 0) (vu-rec-call a upper 0))))
+        (unless (= a 0) (rec-sched-call2 a upper 0))))
   nil)
 
 (defun vu-rec-emit-fast-pair (j n w s pc)
@@ -555,57 +499,39 @@
         (setq c (+ c 1))))
     ;; the flags it reads: those of 4 cycles before
     (when (or first last (logbitp 4 facts))
-      (vu-rec-lea 0 now)
-      (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 3)
-      (rec-emit-m (rec-form mov.r32.r/m32) 1 +rbx+ 0 4 (vu-off mac-hist) 0 0)
-      (rec-x86-at (rec-form mov.r/m32.r32) 1 +rbx+ (vu-off mac-seen) 0)
-      (rec-emit-m (rec-form mov.r32.r/m32) 1 +rbx+ 0 4 (vu-off status-hist) 0 0)
-      (rec-x86-at (rec-form mov.r/m32.r32) 1 +rbx+ (vu-off status-seen) 0)
-      (rec-emit-m (rec-form mov.r32.r/m32) 1 +rbx+ 0 4 (vu-off clip-hist) 0 0)
-      (rec-x86-at (rec-form mov.r/m32.r32) 1 +rbx+ (vu-off clip-seen) 0))
+      (rec-sched-ring32-idx now 3)
+      (rec-sched-ring32-load (vu-off mac-hist) (vu-off mac-seen))
+      (rec-sched-ring32-load (vu-off status-hist) (vu-off status-seen))
+      (rec-sched-ring32-load (vu-off clip-hist) (vu-off clip-seen)))
     ;; Q lands if its cycle has come: before a pair of the FDIV unit (S's bit 54) or one that reads Q
     (when (or first last (logbitp 54 s) (logbitp 5 facts) (and (>= ui 0) (= (aref *vu-rec-upper-q* ui) 1)))
       (vu-rec-emit-q-land now))
     ;; the branch rule's window less the cycles gone
     (setq *vu-rec-bk-owed* (+ *vu-rec-bk-owed* waited 1))
     (when (or first last (logbitp 3 facts))
-      (rec-x86-at (rec-form movzx.r32.r/m8) 0 +rbx+ (vu-off vi-bk-left) 0)
-      (rec-x86 (rec-form sub.r/m32.imm32) 0 0 0 *vu-rec-bk-owed*)
-      (let ((ok (vu-rec-jcc (rec-form jae.rel32))))
-        (rec-x86 (rec-form xor.r32.r/m32) 0 0 0 0)
-        (rec-patch-rel32 ok))
-      (rec-x86-at (rec-form mov.r/m8.r8) 0 +rbx+ (vu-off vi-bk-left) 0)
+      (rec-sched-sat-sub-u8 (vu-off vi-bk-left) *vu-rec-bk-owed*)
       (setq *vu-rec-bk-owed* 0))
-    (unless (= waited 0) (rec-x86-at (rec-form add.r/m64.imm32) 0 +rbx+ (vu-off stalls) waited))
+    (unless (= waited 0) (rec-sched-add-u64 (vu-off stalls) waited))
     (when (logbitp 5 facts)
-      (vu-rec-lea 0 now)
-      (rec-x86-at (rec-form mov.r/m64.r64) 0 +rbx+ (vu-off cycle) 0))
+      (rec-sched-store-base (vu-off cycle) now))
     ;; pc and npc the pairs owed; step-begin: nnpc <- npc + 8
     (when (or first last (logbitp 2 facts))
-      (rec-x86-at (rec-form mov.r32.r/m32) 0 +rbx+ (vu-off npc) 0)
-      (unless (= *vu-rec-pc-owed* 0)
-        (rec-x86 (rec-form add.r/m32.imm32) 0 0 0 (* 8 *vu-rec-pc-owed*))
-        (rec-x86-at (rec-form mov.r/m32.r32) 0 +rbx+ (vu-off npc) 0)
-        (rec-x86-at (rec-form lea.r64.m) 1 0 -8 0)
-        (rec-x86 (rec-form and.r/m32.imm32) 0 1 0 +lcode-addr-mask+)
-        (rec-x86-at (rec-form mov.r/m32.r32) 1 +rbx+ (vu-off tpc) 0)
-        (setq *vu-rec-pc-owed* 0))
-      (rec-x86 (rec-form add.r/m32.imm32) 0 0 0 8)
-      (rec-x86-at (rec-form mov.r/m32.r32) 0 +rbx+ (vu-off nnpc) 0))
+      (rec-sched-advance-pc (vu-off npc) (vu-off tpc) (vu-off nnpc) *vu-rec-pc-owed* +lcode-addr-mask+)
+      (setq *vu-rec-pc-owed* 0))
     ;; ---- the upper, its destination kept for the lower where S says so (the header), the lower
-    (when keep (vu-rec-copy16 +rbx+ vfd 4 0))
+    (when keep (rec-sched-copy16 0 vfd 1 0))
     (unless (< ui 0) (vu-rec-emit-upper ui upper pc))
-    (when keep (vu-rec-copy16 +rbx+ vfd 4 16) (vu-rec-copy16 4 0 +rbx+ vfd))
-    (cond ((logbitp 63 w) (rec-x86-at (rec-form mov.r/m32.imm32) 0 +rbx+ (vu-off i) lower))
-          ((and (>= li 0) (/= (vu-rec-l-address li) 0)) (vu-rec-call (vu-rec-l-address li) lower 0)))
-    (when keep (vu-rec-copy16 4 16 +rbx+ vfd))
+    (when keep (rec-sched-copy16 0 vfd 1 16) (rec-sched-copy16 1 0 0 vfd))
+    (cond ((logbitp 63 w) (rec-sched-store-u32 (vu-off i) lower))
+          ((and (>= li 0) (/= (vu-rec-l-address li) 0)) (rec-sched-call2 (vu-rec-l-address li) lower 0)))
+    (when keep (rec-sched-copy16 1 16 0 vfd))
     ;; ---- VU-PAIR-RETIRE
     (when (vu-rec-hist-live-p j now n) (vu-rec-flags-to-hist now))
     (let ((x (logior (ldb (byte 9 36) s) (ash (ldb (byte 9 45) s) 9))))
       (declare (type u32 x))
       (unless (= x 0)
         (vu-rec-written-later (if first n j) n)
-        (vu-rec-lea 0 (+ now 4))
+        (rec-sched-load-base (+ now 4))
         (dotimes (k 2)
           (let ((a (ldb (byte 9 (* 9 k)) x)))
             (declare (type u32 a))
@@ -614,37 +540,29 @@
                 (let ((i (+ (* 4 (ash a -4)) l)))
                   (declare (type u32 i))
                   (when (and (logbitp (- 3 l) a) (not (logbitp (logand i 63) (aref *vu-rec-lanes* (ash i -6)))))
-                    (rec-x86-at (rec-form mov.r/m64.r64) 0 +rbx+ (+ (vu-off vf-ready) (* 8 i)) 0)))))))
+                    (rec-sched-store-acc64 (+ (vu-off vf-ready) (* 8 i)))))))))
         ;; the latest ready cycle: the block's last writing pair's
         (when (and (= (aref *vu-rec-lanes* 0) 0) (= (aref *vu-rec-lanes* 1) 0))
-          (rec-x86-at (rec-form mov.r/m64.r64) 0 +rbx+ (vu-off vf-ready-max) 0))))
+          (rec-sched-store-acc64 (vu-off vf-ready-max)))))
     ;; the cycle, the pairs counted, step-end (tpc <- npc cut to micro memory, npc <- nnpc): where the block
     ;; may be left
     (if (or first last (logbitp 2 facts))
-        (progn
-          (rec-x86-at (rec-form mov.r32.r/m32) 0 +rbx+ (vu-off npc) 0)
-          (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 +lcode-addr-mask+)
-          (rec-x86-at (rec-form mov.r32.r/m32) 1 +rbx+ (vu-off nnpc) 0)
-          (rec-x86-at (rec-form mov.r/m32.r32) 0 +rbx+ (vu-off tpc) 0)
-          (rec-x86-at (rec-form mov.r/m32.r32) 1 +rbx+ (vu-off npc) 0))
+        (rec-sched-retire-pc (vu-off npc) (vu-off tpc) (vu-off nnpc) +lcode-addr-mask+)
         (setq *vu-rec-pc-owed* (+ *vu-rec-pc-owed* 1)))
     (when (or first last)
-      (vu-rec-lea 0 (+ now 1))
-      (rec-x86-at (rec-form mov.r/m64.r64) 0 +rbx+ (vu-off cycle) 0)
-      (rec-x86-at (rec-form add.r/m64.imm32) 0 +rbx+ (vu-off steps) (if first 1 (- n 1)))
+      (rec-sched-store-base (vu-off cycle) (+ now 1))
+      (rec-sched-add-u64 (vu-off steps) (if first 1 (- n 1)))
       ;; the pair after an E bit's ends the program
-      (rec-x86-at (rec-form cmp.r/m8.imm8) 0 +rbx+ (vu-off running) 2)
-      (let ((go (vu-rec-jcc (rec-form jne.rel32))))
-        (rec-x86-at (rec-form mov.r/m8.imm8) 0 +rbx+ (vu-off running) 0)
-        (vu-rec-exit-with (+ j 1))
+      (let ((go (rec-sched-cmp-u8-ne (vu-off running) 2)))
+        (rec-sched-store-u8 (vu-off running) 0)
+        (rec-sched-exit (+ j 1))
         (rec-patch-rel32 go)))
     ;; E: the next pair is the last
-    (when (logbitp 62 w) (rec-x86-at (rec-form mov.r/m8.imm8) 0 +rbx+ (vu-off running) 2))
+    (when (logbitp 62 w) (rec-sched-store-u8 (vu-off running) 2))
     ;; on to the next pair, else the block is left (the first pair's tpc: npc may not have been its pc + 8)
     (when (and first (not last))
-      (rec-x86-at (rec-form cmp.r/m32.imm32) 0 +rbx+ (vu-off tpc) (logand (+ pc 8) +lcode-addr-mask+))
-      (let ((next (vu-rec-jcc (rec-form je.rel32))))
-        (vu-rec-exit-with (+ j 1))
+      (let ((next (rec-sched-cmp-u32-eq (vu-off tpc) (logand (+ pc 8) +lcode-addr-mask+))))
+        (rec-sched-exit (+ j 1))
         (rec-patch-rel32 next))))
   nil)
 
@@ -653,13 +571,9 @@
    block left with J + 1 pairs run when the lower's says so"
   (declare (type u32 j) (type u64 w s))
   (dotimes (k 2)
-    (rec-mov 7 +rbx+)
-    (rec-x86 (rec-form mov.r64.imm64) 0 6 0 w)
-    (rec-x86 (rec-form mov.r64.imm64) 0 2 0 s)
-    (rec-emit-entry-call (if (= k 0) (vu-rec-up-address w) (vu-rec-lo-address w)) 0))
-  (rec-x86 (rec-form test.r/m8.r8) 0 0 0 0)                    ; the result is a C bool in al
-  (let ((stay (vu-rec-jcc (rec-form je.rel32))))
-    (vu-rec-exit-with (+ j 1))
+    (rec-sched-call3 (if (= k 0) (vu-rec-up-address w) (vu-rec-lo-address w)) w s))
+  (let ((stay (rec-sched-branch-ret-z)))
+    (rec-sched-exit (+ j 1))
     (rec-patch-rel32 stay))
   nil)
 
@@ -686,34 +600,18 @@
         (when (= last 1) (return))
         (when (vu-rec-pair-ends-p w) (setq last 1))))
     (vu-rec-schedule n)
-    ;; the exit: the frame undone, eax the pairs run
-    (setq *rec-pos* 0 *rec-exit* 0)
-    (rec-x86 (rec-form add.r/m64.imm8) 0 4 0 32)
-    (rec-x86 (rec-form pop.r64) 0 +rbp+ 0 0)
-    (rec-x86 (rec-form pop.r64) 0 +r12+ 0 0)
-    (rec-x86 (rec-form pop.r64) 0 +rbx+ 0 0)
-    (rec-x86 (rec-form ret) 0 0 0 0)
-    ;; the entry: (vu *cpu, uint8_t *mem); rsp 16-aligned at each call. rbp, callee-saved, is kept for the
-    ;; plans, whose scratch registers it may be (VU-REC-EMIT-UPPER)
-    (let ((entry *rec-pos*))
+    (let ((entry (rec-sched-frame-begin (vu-off cycle))))
       (declare (type u32 entry))
-      (rec-x86 (rec-form push.r64) 0 +rbx+ 0 0)
-      (rec-x86 (rec-form push.r64) 0 +r12+ 0 0)
-      (rec-x86 (rec-form push.r64) 0 +rbp+ 0 0)
-      (rec-x86 (rec-form sub.r/m64.imm8) 0 4 0 32)
-      (rec-mov +rbx+ 7)
-      (rec-x86-at (rec-form mov.r64.r/m64) +r12+ +rbx+ (vu-off cycle) 0)
       (vu-rec-emit-checks n)
       (setq *vu-rec-bk-owed* 0 *vu-rec-pc-owed* 0)
       (dotimes (j n)
         (vu-rec-emit-fast-pair j n (aref *vu-rec-w* j) (aref *vu-rec-s* j) (logand (+ pc (* 8 j)) +lcode-addr-mask+)))
-      (vu-rec-exit-with n)
+      (rec-sched-exit n)
       ;; the slow way
       (dotimes (k *vu-rec-nchecks*) (rec-patch-rel32 (aref *vu-rec-checks* k)))
-      (rec-mov 7 +rbx+)
-      (rec-emit-entry-call (entry-address vu-rec-count-slow) 0)
+      (rec-sched-call1 (entry-address vu-rec-count-slow))
       (dotimes (j n) (vu-rec-emit-slow-pair j (aref *vu-rec-w* j) (aref *vu-rec-s* j)))
-      (vu-rec-exit-with n)
+      (rec-sched-exit n)
       ;; the constants the plans read
       (rec-pool-flush)
       (let ((slot (lcode-commit inst mem pc n entry 0)))

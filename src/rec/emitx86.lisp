@@ -1424,3 +1424,239 @@
   ;; the instruction may have written any guest register
   (rec-load-hot)
   nil)
+
+;;; ---- scheduled-frame blocks (state + base cycle register + 32-byte call-preserved scratch) ------------
+
+(defmacro rec-sched-state-reg () 3)
+
+(defun rec-sched-frame-begin (base-off)
+  "emit exit epilogue (*rec-exit* = 0) and entry prologue for a scheduled-frame block: state in RBX,
+   base 64-bit cycle from [state + BASE-OFF] in R12, 32-byte scratch at [rsp + 0..31] -> entry offset"
+  (declare (type u32 base-off) (ignorable base-off))
+  (rec-host-case
+    :x86-64 ((setq *rec-pos* 0 *rec-exit* 0)
+             (rec-x86 (rec-form add.r/m64.imm8) 0 4 0 32)
+             (rec-x86 (rec-form pop.r64) 0 5 0 0)
+             (rec-x86 (rec-form pop.r64) 0 12 0 0)
+             (rec-x86 (rec-form pop.r64) 0 3 0 0)
+             (rec-x86 (rec-form ret) 0 0 0 0)
+             (let ((entry *rec-pos*))
+               (declare (type u32 entry))
+               (rec-x86 (rec-form push.r64) 0 3 0 0)
+               (rec-x86 (rec-form push.r64) 0 12 0 0)
+               (rec-x86 (rec-form push.r64) 0 5 0 0)
+               (rec-x86 (rec-form sub.r/m64.imm8) 0 4 0 32)
+               (rec-mov 3 7)
+               (rec-x86-at (rec-form mov.r64.r/m64) 12 3 base-off 0)
+               entry))
+    :i386 (0)))
+
+(defun rec-sched-exit (n)
+  "leave a scheduled-frame block returning N"
+  (declare (type u32 n) (ignorable n))
+  (rec-x86 (rec-form mov.r32.imm32) 0 0 0 n)
+  (rec-emit-jmp *rec-exit*)
+  nil)
+
+(defun rec-sched-call1 (addr)
+  "call entry at ADDR with (state)"
+  (declare (type u64 addr) (ignorable addr))
+  (rec-host-case
+    :x86-64 ((rec-mov 7 3)
+             (rec-emit-entry-call addr 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-call2 (addr a1 a1-wide)
+  "call entry at ADDR with (state, A1): A1 32 bits, or 64 with A1-WIDE 1"
+  (declare (type u64 addr a1) (type u8 a1-wide) (ignorable addr a1 a1-wide))
+  (rec-host-case
+    :x86-64 ((rec-mov 7 3)
+             (if (= a1-wide 1)
+                 (rec-x86 (rec-form mov.r64.imm64) 0 6 0 a1)
+                 (rec-x86 (rec-form mov.r32.imm32) 0 6 0 (ldb (byte 32 0) a1)))
+             (rec-emit-entry-call addr 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-call3 (addr a1 a2)
+  "call entry at ADDR with (state, A1, A2) (both 64-bit)"
+  (declare (type u64 addr a1 a2) (ignorable addr a1 a2))
+  (rec-host-case
+    :x86-64 ((rec-mov 7 3)
+             (rec-x86 (rec-form mov.r64.imm64) 0 6 0 a1)
+             (rec-x86 (rec-form mov.r64.imm64) 0 2 0 a2)
+             (rec-emit-entry-call addr 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-branch-ret-z ()
+  "branch past exit when the C bool returned by the previous scheduled call is 0 -> patch"
+  (rec-x86 (rec-form test.r/m8.r8) 0 0 0 0)
+  (rec-x86 (rec-form je.rel32) 0 0 0 0)
+  *rec-pos*)
+
+(defun rec-sched-copy16 (from-stack from to-stack to)
+  "copy 16 bytes between state (0) / frame scratch (1) offsets"
+  (declare (type u8 from-stack to-stack) (type u32 from to) (ignorable from-stack from to-stack to))
+  (rec-host-case
+    :x86-64 ((let ((fb (if (= from-stack 1) 4 3)) (tb (if (= to-stack 1) 4 3)))
+               (declare (type u8 fb tb))
+               (dotimes (h 2)
+                 (rec-x86-at (rec-form mov.r64.r/m64) 0 fb (+ from (* 8 h)) 0)
+                 (rec-x86-at (rec-form mov.r/m64.r64) 0 tb (+ to (* 8 h)) 0))))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-load-base (k)
+  "accumulator = base + K"
+  (declare (type u32 k) (ignorable k))
+  (rec-host-case
+    :x86-64 ((rec-emit-m (rec-form lea.r64.m) 0 12 (rec-no-index) 1 k 0 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-store-acc64 (off)
+  "slot64[state + OFF] = accumulator"
+  (declare (type u32 off) (ignorable off))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r/m64.r64) 0 3 off 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-store-base (off k)
+  "slot64[state + OFF] = base + K"
+  (declare (type u32 off k))
+  (rec-sched-load-base k)
+  (rec-sched-store-acc64 off))
+
+(defun rec-sched-cmp-base-gt (off k)
+  "branch out when slot64[state + OFF] > base + K (unsigned) -> patch"
+  (declare (type u32 off k) (ignorable off k))
+  (rec-host-case
+    :x86-64 ((rec-sched-load-base k)
+             (rec-x86-at (rec-form cmp.r/m64.r64) 0 3 off 0)
+             (rec-x86 (rec-form ja.rel32) 0 0 0 0)
+             *rec-pos*)
+    :i386 (0)))
+
+(defun rec-sched-cmp-u8-ne (off imm)
+  "branch out when slot8[state + OFF] != IMM -> patch"
+  (declare (type u32 off) (type u8 imm) (ignorable off imm))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form cmp.r/m8.imm8) 0 3 off imm)
+             (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+             *rec-pos*)
+    :i386 (0)))
+
+(defun rec-sched-cmp-u32-eq (off imm)
+  "branch out when slot32[state + OFF] == IMM -> patch"
+  (declare (type u32 off imm) (ignorable off imm))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form cmp.r/m32.imm32) 0 3 off imm)
+             (rec-x86 (rec-form je.rel32) 0 0 0 0)
+             *rec-pos*)
+    :i386 (0)))
+
+(defun rec-sched-store-u8 (off imm)
+  "slot8[state + OFF] = IMM"
+  (declare (type u32 off) (type u8 imm) (ignorable off imm))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r/m8.imm8) 0 3 off imm))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-store-u32 (off imm)
+  "slot32[state + OFF] = IMM"
+  (declare (type u32 off imm) (ignorable off imm))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r/m32.imm32) 0 3 off imm))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-copy-u32 (src-off dst-off)
+  "slot32[state + DST-OFF] = slot32[state + SRC-OFF]"
+  (declare (type u32 src-off dst-off) (ignorable src-off dst-off))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r32.r/m32) 1 3 src-off 0)
+             (rec-x86-at (rec-form mov.r/m32.r32) 1 3 dst-off 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-add-u64 (off imm)
+  "slot64[state + OFF] += IMM"
+  (declare (type u32 off imm) (ignorable off imm))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form add.r/m64.imm32) 0 3 off imm))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-ring32-idx (k mask)
+  "set ring index accumulator = (u32)(base + K) & MASK"
+  (declare (type u32 k mask) (ignorable k mask))
+  (rec-host-case
+    :x86-64 ((rec-sched-load-base k)
+             (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 mask))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-ring32-store (src-off ring-off)
+  "ring32[state + RING-OFF + 4 * idx] = slot32[state + SRC-OFF]"
+  (declare (type u32 src-off ring-off) (ignorable src-off ring-off))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r32.r/m32) 1 3 src-off 0)
+             (rec-emit-m (rec-form mov.r/m32.r32) 1 3 0 4 ring-off 0 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-ring32-load (ring-off dst-off)
+  "slot32[state + DST-OFF] = ring32[state + RING-OFF + 4 * idx]"
+  (declare (type u32 ring-off dst-off) (ignorable ring-off dst-off))
+  (rec-host-case
+    :x86-64 ((rec-emit-m (rec-form mov.r32.r/m32) 1 3 0 4 ring-off 0 0)
+             (rec-x86-at (rec-form mov.r/m32.r32) 1 3 dst-off 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-sat-sub-u8 (off imm)
+  "slot8[state + OFF] = max(0, slot8[state + OFF] - IMM)"
+  (declare (type u32 off imm) (ignorable off imm))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form movzx.r32.r/m8) 0 3 off 0)
+             (rec-x86 (rec-form sub.r/m32.imm32) 0 0 0 imm)
+             (rec-x86 (rec-form jae.rel32) 0 0 0 0)
+             (let ((ok *rec-pos*))
+               (declare (type u32 ok))
+               (rec-x86 (rec-form xor.r32.r/m32) 0 0 0 0)
+               (rec-patch-rel32 ok))
+             (rec-x86-at (rec-form mov.r/m8.r8) 0 3 off 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-advance-pc (npc-off tpc-off nnpc-off owed mask)
+  "advance scheduled block PC slots by OWED 8-byte pairs, setting nnpc = npc + 8"
+  (declare (type u32 npc-off tpc-off nnpc-off owed mask) (ignorable npc-off tpc-off nnpc-off owed mask))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r32.r/m32) 0 3 npc-off 0)
+             (unless (= owed 0)
+               (rec-x86 (rec-form add.r/m32.imm32) 0 0 0 (* 8 owed))
+               (rec-x86-at (rec-form mov.r/m32.r32) 0 3 npc-off 0)
+               (rec-x86-at (rec-form lea.r64.m) 1 0 -8 0)
+               (rec-x86 (rec-form and.r/m32.imm32) 0 1 0 mask)
+               (rec-x86-at (rec-form mov.r/m32.r32) 1 3 tpc-off 0))
+             (rec-x86 (rec-form add.r/m32.imm32) 0 0 0 8)
+             (rec-x86-at (rec-form mov.r/m32.r32) 0 3 nnpc-off 0))
+    :i386 (nil))
+  nil)
+
+(defun rec-sched-retire-pc (npc-off tpc-off nnpc-off mask)
+  "retire scheduled block PC slots: tpc = npc & MASK, npc = nnpc"
+  (declare (type u32 npc-off tpc-off nnpc-off mask) (ignorable npc-off tpc-off nnpc-off mask))
+  (rec-host-case
+    :x86-64 ((rec-x86-at (rec-form mov.r32.r/m32) 0 3 npc-off 0)
+             (rec-x86 (rec-form and.r/m32.imm32) 0 0 0 mask)
+             (rec-x86-at (rec-form mov.r32.r/m32) 1 3 nnpc-off 0)
+             (rec-x86-at (rec-form mov.r/m32.r32) 0 3 tpc-off 0)
+             (rec-x86-at (rec-form mov.r/m32.r32) 1 3 npc-off 0))
+    :i386 (nil))
+  nil)
