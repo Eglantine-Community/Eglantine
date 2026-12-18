@@ -187,9 +187,9 @@ xspe_eval_test(isel_grvexp ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.l
 # the float model (src/isel/fmodel*.lisp, docs/float.md): FP contraction's rules in the unsafe build only, each
 # model whatever XSPE_FLOAT_MODEL the build takes
 xspe_eval_test(isel_grvfm_exact ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_FMODEL_EXACT}
-    ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp ${CMAKE_CURRENT_LIST_DIR}/grvfmodel.lisp)
+    ${PROJECT_SOURCE_DIR}/src/core/grv.lisp ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp ${CMAKE_CURRENT_LIST_DIR}/grvfmodel.lisp)
 xspe_eval_test(isel_grvfm_unsafe ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_FMODEL_UNSAFE}
-    ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp ${CMAKE_CURRENT_LIST_DIR}/grvfmodel.lisp)
+    ${PROJECT_SOURCE_DIR}/src/core/grv.lisp ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp ${CMAKE_CURRENT_LIST_DIR}/grvfmodel.lisp)
 # a graphics graph on eight lanes by its kinds' meanings (src/isel/grvrun.lisp), the CPU back end's reference
 xspe_eval_test(isel_grvrun ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${CMAKE_CURRENT_LIST_DIR}/grvrun.lisp)
@@ -201,8 +201,8 @@ xspe_eval_test(isel_grvrun ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isel/package.l
 # plans and modules, its approximate forms counted (not run: they are no equality)
 foreach(model exact unsafe)
     string(TOUPPER ${model} m)
-    set(grvspv_grv_${model} ${XSPE_ISEL_FMODEL_${m}} ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp
-        ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp)
+    set(grvspv_grv_${model} ${XSPE_ISEL_FMODEL_${m}} ${PROJECT_SOURCE_DIR}/src/core/grv.lisp
+        ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp)
     set(grvspv_plans_${model} ${CMAKE_CURRENT_BINARY_DIR}/grvspvpl_${model}.lisp)
     set(grvspv_plans_in_${model} ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_${model}}
         ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp)
@@ -469,9 +469,9 @@ if(XSPE_ISEL_X86 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(amd64|AMD64|x86_64)$")
         VERBATIM)
     set(grvx64_unsafe_plans ${CMAKE_CURRENT_BINARY_DIR}/grvx64pl_unsafe.lisp)
     set(grvx64_grv_unsafe ${XSPE_ISEL_FMODEL_UNSAFE}
-        ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp
-        ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp
-        ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp)
+        ${PROJECT_SOURCE_DIR}/src/core/grv.lisp
+        ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp
+        ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp)
     set(grvx64_unsafe_plans_in ${XSPE_CORE} ${grvx64_x86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${grvx64_grv_unsafe}
         ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/x86class.lisp
         ${PROJECT_SOURCE_DIR}/src/isel/x86lanes.lisp)
@@ -1306,8 +1306,8 @@ if(DEFINED XSPE_ISEL_I915)
         ${PROJECT_SOURCE_DIR}/src/isa/i915/euenc.lisp ${PROJECT_SOURCE_DIR}/src/isa/i915/eusem.lisp
         ${PROJECT_SOURCE_DIR}/src/isa/i915/euexec.lisp ${PROJECT_SOURCE_DIR}/src/isa/i915/gpgpu.lisp
         ${PROJECT_SOURCE_DIR}/src/isel/package.lisp ${XSPE_ISEL_FMODEL_UNSAFE}
-        ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp
-        ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvi915.lisp
+        ${PROJECT_SOURCE_DIR}/src/core/grv.lisp ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp
+        ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvi915.lisp
         ${CMAKE_CURRENT_LIST_DIR}/grvi915unsafe.lisp)
 endif()
 # SPIR-V <-> CUDA/PTX: SAT-matched instruction selection and PTX/SPIR-V module translation

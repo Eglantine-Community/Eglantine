@@ -17,7 +17,7 @@
 ;;;;      unrolling, theta invariant elimination, LICM, bounds-driven constant materialization & masked-noop
 ;;;;      elimination, 64->32 narrowing, non-negative/power-of-2 shift/div/rem strength reduction, CSE, and DCE.
 
-(in-package :isel)
+(in-package :core)
 
 (declaim (type (simple-array u8 (65536)) *grv-p-absorbed*)
          (type (simple-array u16 (65536)) *grv-p-uses* *grv-p-fuse* *grv-p-s-uses*)
@@ -4512,3 +4512,39 @@
         (when (/= nr +grv-none+) (grv-root nr))))
     (setq *grv-expand-slot* prev-slot))
   1)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (let ((syms '(*grv-p-absorbed* *grv-p-uses* *grv-p-s-uses* *grv-p-fuse* *grv-p-pos* *grv-p-end* *grv-p-alias*
+                *grv-p-out-at* *grv-p-outs-tab* *grv-p-nouts* *grv-p-umin* *grv-p-umax* *grv-p-k0* *grv-p-k1*
+                *grv-p-umin64* *grv-p-umax64* *grv-p-k0-64* *grv-p-k1-64* *grv-p-smin* *grv-p-smax* grv-p-s32
+                grv-p-smin grv-p-smax grv-p-atomic-kind-p grv-p-out-type grv-p-out grv-p-own-out-p grv-p-theta-out
+                grv-p-alias grv-p-compress-aliases grv-p-outs grv-p-count-uses grv-p-fuse-pattern-tests
+                define-grv-fuse-switches grv-p-fuse grv-p-uses-of grv-p-liveness-reset grv-p-def-pos grv-p-use-pos
+                grv-p-theta-extend grv-p-gamma-states-same-p grv-p-gamma-sel-p grv-p-theta-carry-p
+                grv-p-theta-move-kind grv-p-theta-pred-clobbered-p grv-p-theta-max-carry grv-p-ctz32 grv-p-ctz64
+                grv-p-lo-mask grv-p-lo-mask64 grv-p-bset grv-p-sset grv-p-bset64 grv-p-bcopy64 grv-p-bjoin64
+                grv-p-bcopy grv-p-bjoin grv-p-btop grv-p-asr32 grv-p-trunc-div32 grv-p-bounds-node *grv-p-ref-node*
+                *grv-p-ref-umin* *grv-p-ref-umax* *grv-p-ref-k0* *grv-p-ref-k1* *grv-p-ref-smin* *grv-p-ref-smax*
+                *grv-p-ref-umin64* *grv-p-ref-umax64* *grv-p-ref-k0-64* *grv-p-ref-k1-64* *grv-p-cand-lo*
+                *grv-p-cand-hi* *grv-p-cand-k0* *grv-p-cand-k1* *grv-p-cand-slo* *grv-p-cand-shi* *grv-p-cand-lo64*
+                *grv-p-cand-hi64* *grv-p-cand-k0-64* *grv-p-cand-k1-64* *grv-p-ref-sp* *grv-p-resweep* grv-p-ref-pop
+                grv-p-ref-save grv-p-ref-tighten grv-p-ref-tighten-signed grv-p-ref-tighten64 grv-p-ref-arith
+                grv-p-refine-by-pred grv-p-bounds-range grv-p-bounds grv-p-umin grv-p-umax grv-p-k0 grv-p-k1
+                grv-p-umin64 grv-p-umax64 grv-p-k0-64 grv-p-k1-64 grv-p-const-p grv-p-const-val grv-p-const64-p
+                grv-p-const64-val grv-p-ub-safe-p grv-p-masked-noop-p grv-p-gamma-const-arm grv-p-count-s-uses
+                grv-p-free64-p grv-p-sext64-const-p *grv-p-s-kind* *grv-p-s-region* *grv-p-s-type* *grv-p-s-flags*
+                *grv-p-s-nargs* *grv-p-s-arg0* *grv-p-s-imm* *grv-p-s-args* *grv-p-s-rg-parent* *grv-p-s-rg-nres*
+                *grv-p-s-rg-owner* *grv-p-s-rg-first* *grv-p-s-rg-end* *grv-p-s-rg-res* *grv-p-s-rg-args*
+                *grv-p-s-root* *grv-p-map* *grv-p-rev-map* *grv-p-gamma-taken* *grv-p-theta-unrolled* *grv-p-s-n*
+                *grv-p-s-nroots* *grv-p-s-nregs* *grv-p-opt-actions* grv-p-s-arg-of grv-p-s-result grv-p-s-rg-arg
+                grv-p-pow2-shift grv-p-pow2-shift64 grv-p-comm-rhs-p grv-p-act grv-p-affine-base32 grv-p-affine-off32
+                grv-p-affine-base64 grv-p-affine-off64 grv-p-addrs-disjoint-p grv-p-opt-load grv-p-scalar-ne-p
+                grv-p-coord-disjoint-p grv-p-opt-image-load grv-p-built-k0-at grv-p-built-k0 grv-p-magic-div32
+                grv-p-magic-div64-shift grv-p-magic-div64-mul grv-p-eval-bin32 grv-p-bin-select-op-p
+                grv-p-fold-select-const grv-p-not-pair-p grv-p-unsafe-float-p grv-p-opt-node grv-p-snap-ub-safe-p
+                grv-p-hoistable-in-theta-p grv-p-arm-hoistable-p grv-p-hoistable-gamma-p grv-p-rebuild-gamma
+                grv-p-stage-arm-results grv-p-set-map grv-p-rebuild-region grv-p-optimize-once grv-p-optimize
+                grv-p-expand-region grv-expand-graph)))
+    (export syms :core)
+    (when (find-package :isel)
+      (export syms :isel))))

@@ -837,8 +837,8 @@ if(WIN32)
 endif()
 # shared grv -> DXIL presenter shader bridge (src/present/dx12grv.lisp)
 set(present_dx12_grv_lisp ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DX12} ${XSPE_DXIL} ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXIL}
-    ${XSPE_ISEL_FMODEL_EXACT} ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvdxil.lisp
+    ${XSPE_ISEL_FMODEL_EXACT} ${PROJECT_SOURCE_DIR}/src/core/grv.lisp ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvdxil.lisp
     ${CMAKE_CURRENT_BINARY_DIR}/grvdxilpl_exact.lisp ${XSPE_PRESENT_DX12} ${XSPE_PRESENT_DX12_GRV})
 xspe_eval_test(present_dx12_grv_trace ${present_dx12_grv_lisp} ${present_t}/dx12grvtrace.lisp)
 add_test(NAME present_dx12_grv_shader_retire

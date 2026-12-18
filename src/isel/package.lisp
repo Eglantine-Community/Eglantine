@@ -9,6 +9,4 @@
     #:canon #:lift-immediates #:unify #:*tile-cost* #:plan-ssa #:*grv-float-model*))
 
 (in-package :isel)
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defvar *grv-float-model* :exact "the build's float model: :exact or :unsafe (XSPE_FLOAT_MODEL)"))
+;; *GRV-FLOAT-MODEL* is defined and exported in :core (src/core/fmode.lisp) and re-exported here.

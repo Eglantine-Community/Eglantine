@@ -102,7 +102,7 @@
                             #x7F7FFFFF #x7F800000 #xFF800000 #x7FC00000 #x7F800001)))
              (vars nil))
         (labels ((collect-vars (p)
-                   (cond ((eq p '_) (error "grvrules: wildcard _ not allowed in float rule ~S" r))
+                   (cond ((grv-wildcard-p p) (error "grvrules: wildcard _ not allowed in float rule ~S" r))
                          ((integerp p) nil)
                          ((symbolp p) (pushnew p vars))
                          ((consp p) (mapc #'collect-vars (rest p))))))
@@ -195,7 +195,7 @@
                  (sym-map nil) (subst nil) (fields nil))
             (loop for v in pat for p in params for k in okinds
                   do (cond ((integerp v) (push (cons p v) subst))
-                           ((eq v '_) (push (cons p (op-kind-width k)) fields))
+                           ((grv-wildcard-p v) (push (cons p (op-kind-width k)) fields))
                            ((symbolp v)
                             (let ((prev (assoc v sym-map)))
                               (if prev
@@ -221,7 +221,7 @@
     "rule R's kinds, arities, leaf bindings, and operand/result types checked"
     (let ((leaf-types nil))
       (labels ((pat (p expect-ty)
-                 (cond ((eq p '_) nil)
+                 (cond ((grv-wildcard-p p) nil)
                        ((integerp p) nil)
                        ((symbolp p)
                         (let ((prev (assoc p leaf-types)))
@@ -286,7 +286,7 @@
       (declare (ignore model))
       (let* ((fields nil) (rw (op-kind-width (grv-kind-prop kind :type))))
         (labels ((walk (p ok)
-                   (cond ((eq p '_)
+                   (cond ((grv-wildcard-p p)
                           (let ((g (gensym "W")))
                             (push (cons g (op-kind-width ok)) fields)
                             g))
@@ -432,6 +432,16 @@
                 (partial (push (list name nil nil) out))
                 (t (error "grvrules: the kind ~A has no plan on this host" name)))))))
 
+  (defun grv-rebind-params (form params)
+    "rebind operand symbols in spelling FORM to PARAMS by symbol-name (package-agnostic across :core/:isel)"
+    (labels ((walk (f)
+               (cond ((null f) nil)
+                     ((and (symbolp f) (not (keywordp f)))
+                      (or (find (symbol-name f) params :key #'symbol-name :test #'string=) f))
+                     ((consp f) (cons (car f) (mapcar #'walk (cdr f))))
+                     (t f))))
+      (walk form)))
+
   (defun grv-host-cheapest (name lam rkind okinds host)
     "the cheapest proved plan of kind NAME (its meaning LAM) on a host table with :spellings: the cover of
      the meaning, of each other spelling the table gives (each proved equal to the meaning first, under the
@@ -442,11 +452,12 @@
         (flet ((try (c plan) (when (and plan (or (null best) (< c best))) (setq best c best-plan plan))))
           (multiple-value-bind (c plan status) (op-match-on lam rkind okinds host)
             (when (eq status :proved) (try c plan)))
-          (dolist (sp (funcall (host-entry host :spellings) name))
-            (when (eq (car (op-prove-plan-eq def sp fields assume)) :proved)
-              (multiple-value-bind (c plan status)
-                  (op-match-on `(lambda ,params ,(if assume `(if (not ,assume) (undefined-behavior) ,sp) sp)) rkind okinds host)
-                (when (eq status :proved) (try c plan)))))
+          (dolist (raw-sp (funcall (host-entry host :spellings) name))
+            (let ((sp (grv-rebind-params raw-sp params)))
+              (when (eq (car (op-prove-plan-eq def sp fields assume)) :proved)
+                (multiple-value-bind (c plan status)
+                    (op-match-on `(lambda ,params ,(if assume `(if (not ,assume) (undefined-behavior) ,sp) sp)) rkind okinds host)
+                  (when (eq status :proved) (try c plan))))))
           (multiple-value-bind (c plan)
               (op-sat-find-tile def rkind params okinds assume (funcall (host-entry host :tiles)) (host-entry host :cost))
             (try c plan))))

@@ -65,7 +65,7 @@
 ;;;; compares, and conversions with f32, i32/u32 and i64/u64). Each folds through GRV-FOLD64 and its rules are
 ;;;; proved by SAT in GRV-PROVE-RULES. Back ends without 64-bit plans refuse them cleanly.
 
-(in-package :isel)
+(in-package :core)
 
 ;;; ---- build time: the node kinds
 
@@ -463,12 +463,16 @@
 (defgrv-rule "fsub64" (c ("fmul64" a b)) (:node "fmad64" (:node "xor64" a (:const #x8000000000000000)) b c) :model :unsafe)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun grv-wildcard-p (p)
+    "true when P is a wildcard symbol named \"_\" in any package"
+    (and (symbolp p) (string= (symbol-name p) "_")))
+
   (defun grv-rule-match (pattern ops)
     "the tests that the operand forms OPS match PATTERN, in an order that reads a node's operands only after
      its kind is tested -> (values tests ((leaf . form) ...))"
     (let ((tests nil) (leaves nil))
       (labels ((walk (p o)
-                 (cond ((eq p '_) nil)
+                 (cond ((grv-wildcard-p p) nil)
                        ((integerp p) (push `(and (grv-const-p ,o) (= (aref *grv-imm* ,o) ,p)) tests))
                        ((symbolp p) (let ((e (assoc p leaves)))
                                       (if e (push `(= ,o ,(cdr e)) tests) (setq leaves (acons p o leaves)))))
@@ -1264,3 +1268,29 @@
   (when (grv-uniform-p x) (host-write-string " u"))
   (when (grv-live-p x) (host-write-string " l"))
   (host-newline))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (let ((syms '(*grv-kinds* grv-kind-list grv-kind-number defgrv-kind +grv-u32+ +grv-bool+ +grv-state+ +grv-tuple+
+                +grv-u64+ grv-kind-prop grv-kind-table grv-kind grv-kind-wide-p grv-kw-type grv-type-number grv-type-of
+                *grv-rules* grv-rule-active-p grv-rule-list grv-active-rule-list defgrv-rule grv-wildcard-p
+                grv-rule-match grv-rule-tests grv-rule-build grv-rules-case grv-arm-case
+                +grv-nodes+ +grv-args+ +grv-table+ +grv-roots+ +grv-uniform+ +grv-live+
+                *grv-kind* *grv-region* *grv-type* *grv-flags* *grv-nargs* *grv-arg0* *grv-imm* *grv-args*
+                *grv-table* *grv-root* *grv-n* *grv-nargs-used* *grv-nroots* *grv-full* *grv-group-log2* *grv-cse*
+                *grv-folded* *grv-ruled* +grv-regions+ +grv-none+ *grv-rg-parent* *grv-rg-nres* *grv-rg-owner*
+                *grv-rg-first* *grv-rg-end* *grv-rg-res* *grv-rg-args* *grv-stage* *grv-nregions* *grv-cur*
+                *grv-uniform-rule* *grv-kind-effect* *grv-kind-folds* *grv-kind-hoist* *grv-kind-cse* *grv-kind-weak*
+                *grv-kind-float* *grv-kind-wide* +grv-expand-slots+ *grv-kind-expand-default* *grv-kind-expand*
+                *grv-kind-expand-bank* *grv-expand-slot* *grv-fold-ok* *grv-kind-expand-tables* *grv-kind-expand-slots*
+                *grv-kind-expand-vars* *grv-expand-next-slot* grv-reserve-expand-slot grv-expand-slot-for
+                grv-expand-table-for grv-register-expand-table grv-expand-table with-grv-expand grv-needs-expand-p
+                grv-fold-case grv-defined grv-fold grv-defined64 grv-fold64-case grv-fold64 grv-reset grv-visible-p
+                grv-hash grv-same-p grv-make grv-const-p grv-imm-of grv-imm64-of grv-const64 grv-arg-of grv-rule
+                grv-arm grv-node grv grv-root grv-stage grv-make-n grv-region-open grv-region-close grv-result
+                +grv-dropped+ grv-region-into grv-gamma grv-theta-open grv-arg grv-theta grv-out grv-image-store
+                grv-join grv-sample grv-barrier grv-atomic-add grv-atomic-and grv-atomic-or grv-live-mark
+                grv-live-results grv-dropped-p grv-dead grv-u grv-set-u grv-uniform-range grv-uniform grv-uniform-p
+                grv-live-p grv-write-kind grv-write-node)))
+    (export syms :core)
+    (when (find-package :isel)
+      (export syms :isel))))

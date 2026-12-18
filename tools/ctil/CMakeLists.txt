@@ -294,7 +294,7 @@ set(grvkern_lisp_base
     ${PROJECT_SOURCE_DIR}/src/isa/spirv/cost.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/spirv/costk.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/fmodelexact.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/fmodelexact.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/egcore.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/satcore.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/fegcore.lisp
@@ -359,9 +359,9 @@ set(grvkern_lisp_base
     ${PROJECT_SOURCE_DIR}/src/isel/handles.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/spv.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp)
+    ${PROJECT_SOURCE_DIR}/src/core/grv.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp)
 set(grvkern_plans ${CMAKE_CURRENT_BINARY_DIR}/grvspvpl.lisp)
 set(grvkern_plans_in ${grvkern_lisp_base}
     ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp

@@ -196,6 +196,22 @@ list(APPEND XSPE_LISP
 set(XSPE_CORE ${XSPE_LISP})
 # Compressed texture block decoders (package CORE, not loaded into XSPE_CORE directly; XSPE_CORE_CODEC):
 include(${CMAKE_CURRENT_LIST_DIR}/core/codec/files.cmake)
+# Arch-neutral run-time RVSDG (grv) IR core, expansions, shared passes, and solver-derived peephole hook
+# (package CORE, re-exported into ISEL when loaded; XSPE_CORE_GRV, not loaded into XSPE_CORE directly
+# because XSPE_FLOAT_MODEL / fmodel<model>.lisp selects build-time exact vs unsafe float contraction):
+set(XSPE_FLOAT_MODEL exact CACHE STRING "grv's float model: exact (each float kind its core meaning) or unsafe")
+set_property(CACHE XSPE_FLOAT_MODEL PROPERTY STRINGS exact unsafe)
+if(NOT XSPE_FLOAT_MODEL MATCHES "^(exact|unsafe)$")
+    message(FATAL_ERROR "XSPE_FLOAT_MODEL is exact or unsafe, not ${XSPE_FLOAT_MODEL}")
+endif()
+set(XSPE_CORE_FMODEL_EXACT ${CMAKE_CURRENT_LIST_DIR}/core/fmodelexact.lisp)
+set(XSPE_CORE_FMODEL_UNSAFE ${CMAKE_CURRENT_LIST_DIR}/core/fmodelunsafe.lisp)
+set(XSPE_CORE_GRV
+    ${CMAKE_CURRENT_LIST_DIR}/core/fmodel${XSPE_FLOAT_MODEL}.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/core/grv.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/core/grvexp.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/core/grvpass.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/core/grvpeep.lisp)
 
 # the machine: XSPE_GUESTS (its guest ISAs, src/isa/<isa>),
 # XSPE_MACHINE_AREAS (its system, src/sys/<machine>/...), of which

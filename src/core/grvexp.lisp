@@ -39,7 +39,7 @@
 ;;;; an expansion of constants folds to a constant), and run on the EU guest and the device
 ;;;; (tests/isa/i915/grvf*.lisp).
 
-(in-package :isel)
+(in-package :core)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defvar *grv-expansions* nil "(kind ...): the kinds grvexp.lisp expands")
@@ -47,7 +47,7 @@
 
 (defmacro defgrv-expand (kind params &body body)
   "the expansion of KIND: BODY makes its nodes of the operands PARAMS (nodes) -> its value's node"
-  (let ((fn (intern (format nil "GRV-EXPAND-~:@(~A~)" kind))))
+  (let ((fn (intern (format nil "GRV-EXPAND-~:@(~A~)" kind) :core)))
     `(progn
        (eval-when (:compile-toplevel :load-toplevel :execute)
          (grv-kind-number ,kind)
@@ -474,7 +474,7 @@
      ,@(loop for k in (grv-expansion-kinds)
              collect (let ((n (length (grv-kind-prop k :params))))
                        `(,(grv-kind-number k)
-                         (,(intern (format nil "GRV-EXPAND-~:@(~A~)" k)) ,@(subseq (list a b c) 0 n)))))
+                         (,(intern (format nil "GRV-EXPAND-~:@(~A~)" k) :core) ,@(subseq (list a b c) 0 n)))))
      (t 0)))
 
 (defun grv-expand (kind a b c)
@@ -519,3 +519,13 @@
   "Register KINDS (names) as BACKEND's per-backend expand table (never mutates :DEFAULT) -> table."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (grv-register-expand-table ,backend (grv-make-expand-table ,@kinds))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (let ((syms '(*grv-expansions* grv-expansion-kinds defgrv-expand grvx-minmax grvx-minmax64 *grvx-q* grvx-udivrem
+                grvx-abs grvx-pow2-shift grvx-udivrem64 grvx-abs64 grvx-pow2-shift64 grvx-swap *grvx-e* *grvx-r*
+                grvx-sel grvx-norm grvx-div-step grvx-fdiv grvx-isqrt-step grvx-fsqrt grv-expand-case grv-expand
+                grv-build-expand-table grv-make-expand-table grv-register-expand grv-define-expand-table
+                grv-populate-expand-table grv-expand-set)))
+    (export syms :core)
+    (when (find-package :isel)
+      (export syms :isel))))

@@ -83,3 +83,11 @@
     (cond ((eq d :core) (ieee-dnan (float-desc fmt)))
           ((consp d) (cdr (assoc fmt d)))
           (t nil))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *grv-float-model* :exact "the build's float model: :exact or :unsafe (XSPE_FLOAT_MODEL)")
+  ;; Pre-export core RVSDG (grv) symbols that host layers or isel/package.lisp may reference before
+  ;; XSPE_CORE_GRV is loaded, so :isel inherits the exact :core symbols without shadowing.
+  (export '(*grv-float-model* defgrv-kind grv-kind-list grv-kind-number grv-kind-prop
+            grv-reset grv grv-root +grv-none+)
+          :core))
