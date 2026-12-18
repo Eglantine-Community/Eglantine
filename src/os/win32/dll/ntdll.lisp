@@ -10,6 +10,53 @@
 
 (defwin32-dll "ntdll.dll" :path "C:\\Windows\\System32\\ntdll.dll")
 
+;;; ---- the system calls: virtual memory and sections (nt/vm.lisp) ----
+;;; (end of nt/vm.lisp)
+
+;;; ---- the system calls: objects, synchronisation and waits (nt/sync.lisp) ----
+;;; (end of nt/sync.lisp)
+
+;;; ---- the system calls: files (nt/file.lisp) ----
+;;; (end of nt/file.lisp)
+
+;;; ---- the system calls: the registry and the NLS files (nt/reg.lisp) ----
+;;; (end of nt/reg.lisp)
+
+;;; ---- the system calls: system, process, thread and token information, time (nt/sysinfo.lisp) ----
+;;; (end of nt/sysinfo.lisp)
+
+;;; ---- the system calls: threads, contexts and exceptions (nt/thread.lisp, nt/context.lisp) ----
+;; [WINESRC] dlls/ntdll/unix/signal_x86_64.c, NtContinue: the thread goes on with the registers of the
+;; CONTEXT (those its ContextFlags name); RAX is the CONTEXT's, not a status
+(defwin32-stdcall "NtContinue" :ret :i32 :args ((context :addr) (alertable :u8))
+  (context-load context)
+  0)
+
+;; [WINESRC] dlls/ntdll/unix/signal_x86_64.c, NtGetContextThread: the registers ContextFlags names; of
+;; the current thread, those it has when the system call returns (RIP its return address, RSP above it,
+;; RAX the status). Another thread: not yet (one thread, nt/thread.lisp)
+(defwin32-stdcall "NtGetContextThread" :ret :i32 :args ((handle :addr) (context :addr))
+  (if (or (= handle +h-thread+) (and (= (obj-kind handle) +obj-thread+) (= (obj-payload handle) (thread-current))))
+      (let ((ret (mem-read 64 (gpr 4) :le)) (rsp (wrap 64 (+ (gpr 4) 8))))
+        (context-save context (logand (mem-read 32 (+ context #x30) :le) +context-all+))
+        (when (/= (logand (mem-read 32 (+ context #x30) :le) +context-control+) 0)
+          (mem-write 64 (+ context #xF8) ret :le)
+          (mem-write 64 (+ context #x98) rsp :le))
+        (when (/= (logand (mem-read 32 (+ context #x30) :le) +context-integer+) 0)
+          (mem-write 64 (+ context #x78) 0 :le))
+        +status-success+)
+      (progn (say 0 "win32: NtGetContextThread of another thread (" (hex handle 1) "): not implemented")
+             +status-not-implemented+)))
+
+;; [WINESRC] dlls/ntdll/unix/signal_x86_64.c, NtSetContextThread: of the current thread, it goes on with
+;; the CONTEXT's registers, as NtContinue
+(defwin32-stdcall "NtSetContextThread" :ret :i32 :args ((handle :addr) (context :addr))
+  (if (or (= handle +h-thread+) (and (= (obj-kind handle) +obj-thread+) (= (obj-payload handle) (thread-current))))
+      (progn (context-load context) +status-success+)
+      (progn (say 0 "win32: NtSetContextThread of another thread (" (hex handle 1) "): not implemented")
+             +status-not-implemented+)))
+;;; (end of nt/thread.lisp)
+
 ;;; STUBS (tools/winspec): 1467. A stub says its name at its first call and returns 0.
 (defwin32-stdcall "A_SHAFinal" :ret :u64 :args ((ptr1 :addr) (ptr2 :addr)))
 (defwin32-stdcall "A_SHAInit" :ret :u64 :args ((ptr1 :addr)))
@@ -152,7 +199,6 @@
 (defwin32-stdcall "NtCompareTokens" :ret :i32 :args ((first :addr) (second :addr) (equal :addr)) :win-ret win-ntstatus :win-args (win-handle win-handle win-boolean*))
 (defwin32-stdcall "NtCompleteConnectPort" :ret :i32 :args ((handle :addr)) :win-ret win-ntstatus :win-args (win-handle))
 (defwin32-stdcall "NtConnectPort" :ret :i32 :args ((handle :addr) (name :addr) (qos :addr) (write :addr) (read :addr) (max-len :addr) (info :addr) (info-len :addr)) :win-ret win-ntstatus :win-args (win-handle* win-unicode_string* win-security_quality_of_service* win-lpc_section_write* win-lpc_section_read* win-ulong* win-void* win-ulong*))
-(defwin32-stdcall "NtContinue" :ret :i32 :args ((context :addr) (alertable :u8)) :win-ret win-ntstatus :win-args (win-context* win-boolean))
 (defwin32-stdcall "NtContinueEx" :ret :i32 :args ((context :addr) (args :addr)) :win-ret win-ntstatus :win-args (win-context* win-kcontinue_argument*))
 (defwin32-stdcall "NtConvertBetweenAuxiliaryCounterAndPerformanceCounter" :ret :i32 :args ((flag :u32) (from :addr) (to :addr) (error :addr)) :win-ret win-ntstatus :win-args (win-ulong win-ulonglong* win-ulonglong* win-ulonglong*))
 (defwin32-stdcall "NtCreateDebugObject" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (flags :u32)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-ulong))
@@ -204,7 +250,6 @@
 (defwin32-stdcall "NtFlushVirtualMemory" :ret :i32 :args ((process :addr) (addr-ptr :addr) (size-ptr :addr) (unknown :u32)) :win-ret win-ntstatus :win-args (win-handle win-lpcvoid* win-size_t* win-ulong))
 (defwin32-stdcall "NtFreeVirtualMemory" :ret :i32 :args ((process :addr) (addr-ptr :addr) (size-ptr :addr) (type :u32)) :win-ret win-ntstatus :win-args (win-handle win-pvoid* win-size_t* win-ulong))
 (defwin32-stdcall "NtFsControlFile" :ret :i32 :args ((handle :addr) (event :addr) (apc :addr) (apc-context :addr) (io :addr) (code :u32) (in-buffer :addr) (in-size :u32) (out-buffer :addr) (out-size :u32)) :win-ret win-ntstatus :win-args (win-handle win-handle win-pio_apc_routine win-void* win-io_status_block* win-ulong win-void* win-ulong win-void* win-ulong))
-(defwin32-stdcall "NtGetContextThread" :ret :i32 :args ((handle :addr) (context :addr)) :win-ret win-ntstatus :win-args (win-handle win-context*))
 (defwin32-stdcall "NtGetCurrentProcessorNumber" :ret :u32 :args () :win-ret win-ulong :win-args ())
 (defwin32-stdcall "NtGetNextProcess" :ret :i32 :args ((process :addr) (access :u32) (attributes :u32) (flags :u32) (handle :addr)) :win-ret win-ntstatus :win-args (win-handle win-access_mask win-ulong win-ulong win-handle*))
 (defwin32-stdcall "NtGetNextThread" :ret :i32 :args ((process :addr) (thread :addr) (access :u32) (attributes :u32) (flags :u32) (handle :addr)) :win-ret win-ntstatus :win-args (win-handle win-handle win-access_mask win-ulong win-ulong win-handle*))
@@ -322,7 +367,6 @@
 (defwin32-stdcall "NtRollbackTransaction" :ret :i32 :args ((transaction :addr) (wait :u8)) :win-ret win-ntstatus :win-args (win-handle win-boolean))
 (defwin32-stdcall "NtSaveKey" :ret :i32 :args ((key :addr) (file :addr)) :win-ret win-ntstatus :win-args (win-handle win-handle))
 (defwin32-stdcall "NtSecureConnectPort" :ret :i32 :args ((handle :addr) (name :addr) (qos :addr) (write :addr) (sid :addr) (read :addr) (max-len :addr) (info :addr) (info-len :addr)) :win-ret win-ntstatus :win-args (win-handle* win-unicode_string* win-security_quality_of_service* win-lpc_section_write* win-psid win-lpc_section_read* win-ulong* win-void* win-ulong*))
-(defwin32-stdcall "NtSetContextThread" :ret :i32 :args ((handle :addr) (context :addr)) :win-ret win-ntstatus :win-args (win-handle win-context*))
 (defwin32-stdcall "NtSetDebugFilterState" :ret :i32 :args ((component-id :u32) (level :u32) (state :u8)) :win-ret win-ntstatus :win-args (win-ulong win-ulong win-boolean))
 (defwin32-stdcall "NtSetDefaultLocale" :ret :i32 :args ((user :u8) (lcid :u32)) :win-ret win-ntstatus :win-args (win-boolean win-lcid))
 (defwin32-stdcall "NtSetDefaultUILanguage" :ret :i32 :args ((lang :u16)) :win-ret win-ntstatus :win-args (win-langid))

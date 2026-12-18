@@ -17,7 +17,9 @@
   (:path "--dll-dir" os.win32::*opt-dll-dir* "DIRS"
          "directories of real PE32+ DLLs (split by \":\") that take the place of the virtual DLLs of their names")
   (:path "--dll-override" os.win32::*opt-dll-override* "NAMES"
-         "the DLLs --dll-dir overrides: \"all\" (the default) or file names split by \",\" (kernel32.dll,ucrtbase.dll)"))
+         "the DLLs --dll-dir overrides: \"all\" (the default) or file names split by \",\" (kernel32.dll,ucrtbase.dll)")
+  (:path "--nls-dir" os.win32::*opt-nls-dir* "DIR"
+         "the directory of Wine's .nls files (share/wine/nls), read by NtInitializeNlsFiles and NtGetNlsSectionPtr"))
 
 ;; the machine's state, for save states
 (define-state :packages (:sys.x64 :os.win32))
@@ -35,7 +37,7 @@
     (when (= r fmt-ok)
       (say 0 "win32: entry " (hex (aref *mod-entry* 0) 8) " of " (udec *mod-count*) " modules; imports: "
            (udec *link-module*) " from modules, " (udec *link-hle*) " virtual, " (udec *link-unknown*) " unknown")
-      (os.win32::w32-start))
+      (if (os.win32::wine-ntdll-p) (os.win32::wine-start) (os.win32::w32-start)))
     r))
 
 (defun machine-exit-status () "the program's exit code (its entry's result, or ExitProcess's)" (wrap 32 *exit-code*))
