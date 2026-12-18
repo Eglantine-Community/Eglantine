@@ -46,7 +46,9 @@
 
 (defun machine-run (until)
   (declare (type u64 until) (ignorable until))
-  (if (= (cpu-run 1000000) +cpu-go+) +run-go+ +run-exit+))
+  (let ((r (cpu-run 100000)))
+    (os.win32::thread-tick)
+    (if (and (= r +cpu-go+) (= *cpu-stopped* 0)) +run-go+ +run-exit+)))
 
 (defun machine-summary (real-us)
   (declare (type u64 real-us))

@@ -9,6 +9,8 @@
 
 (defun w32-state-reset ()
   (syscall-reset)
+  (obj-reset)
+  (thread-reset)
   nil)
 
 (define-win32-dispatch)
@@ -24,4 +26,5 @@
           ((and (>= k +hle-max+) (< (- k +hle-max+) *unk-count*)) (unknown-call (wrap 32 (- k +hle-max+))))
           (t (say 0 "win32: a call of the unbound thunk " (hex pc 8))
              (setq *cpu-stopped* 1)))
+    (thread-switch-pending)
     nil))

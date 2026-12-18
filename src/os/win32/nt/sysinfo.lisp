@@ -8,3 +8,7 @@
 (defun kuser-init ()
   "KUSER_SHARED_DATA filled (its system call fields are syscall.lisp's)"
   nil)
+
+(defun nt-system-time ()
+  "the system time, a FILETIME: a fixed boot epoch *(unverified)* and the host's monotonic clock"
+  (wrap 64 (+ #x01DB5A3C4E8F0000 (* 10 (w32-usec)))))

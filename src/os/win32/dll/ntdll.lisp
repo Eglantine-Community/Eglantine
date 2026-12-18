@@ -55,6 +55,72 @@
       (progn (context-load context) +status-success+)
       (progn (say 0 "win32: NtSetContextThread of another thread (" (hex handle 1) "): not implemented")
              +status-not-implemented+)))
+;; [WINESRC] dlls/ntdll/unix/thread.c, NtCreateThreadEx and update_attr_list: a thread of the current
+;; process that runs START (PARAM) through LdrInitializeThunk; THREAD_CREATE_FLAGS_CREATE_SUSPENDED (1) leaves
+;; it suspended; the attribute list (TotalLength, then 32-byte PS_ATTRIBUTEs: Attribute, Size, ValuePtr,
+;; ReturnLength) gets PS_ATTRIBUTE_CLIENT_ID (10003h) and PS_ATTRIBUTE_TEB_ADDRESS (10004h)
+(defwin32-stdcall "NtCreateThreadEx" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (process :addr) (start :addr) (param :addr) (flags :u32) (zero-bits :u64) (stack-commit :usize) (stack-reserve :usize) (attr-list :addr))
+  (if (/= process +h-process+)
+      (progn (say 0 "win32: NtCreateThreadEx in another process (" (hex process 1) "): not implemented")
+             +status-not-implemented+)
+      (let ((i (thread-new start param stack-reserve (if (/= (logand flags 1) 0) 1 0))))
+        (if (= i +max-threads+)
+            +status-no-memory+
+            (let* ((tid (thread-id-of i)) (h (obj-new +obj-thread+ tid #x1FFFFF)))
+              (put-u64 handle h)
+              (when (/= attr-list 0)
+                (let ((n (floor (- (mem-read 64 attr-list :le) 8) 32)))
+                  (dotimes (k n)
+                    (let* ((a (+ attr-list 8 (* 32 k))) (kind (mem-read 64 a :le)) (size (mem-read 64 (+ a 8) :le))
+                           (v (mem-read 64 (+ a 16) :le)) (rl (mem-read 64 (+ a 24) :le)))
+                      (cond ((= kind #x10003)
+                             (when (>= size 16) (put-u64 v +pid+) (put-u64 (+ v 8) tid))
+                             (put-u64 rl (min size 16)))
+                            ((= kind #x10004)
+                             (when (>= size 8) (put-u64 v (thread-teb i)))
+                             (put-u64 rl (min size 8))))))))
+              (say 1 "win32: thread " (hex tid 1) " at " (hex start 1) " (" (hex param 1) ")")
+              +status-success+)))))
+
+(defun thread-of-handle (h)
+  "the index of the thread handle H names (the pseudo handle or 0: the current one), +MAX-THREADS+ when none"
+  (declare (type u64 h))
+  (cond ((or (= h +h-thread+) (= h 0)) *thr-cur*)
+        ((= (obj-kind h) +obj-thread+) (thread-index-of (obj-payload h)))
+        (t +max-threads+)))
+
+;; [WINESRC] dlls/ntdll/unix/thread.c, NtSuspendThread and NtResumeThread: the previous suspend count
+(defwin32-stdcall "NtSuspendThread" :ret :i32 :args ((handle :addr) (ret-count :addr))
+  (let ((i (thread-of-handle handle)))
+    (if (= i +max-threads+)
+        +status-invalid-handle+
+        (progn (put-u32 ret-count (aref *thr-suspend* i))
+               ;; the current thread stops at the end of its slice (THREAD-TICK), not at once *(a gap)*
+               (setf (aref *thr-suspend* i) (+ (aref *thr-suspend* i) 1))
+               +status-success+))))
+
+(defwin32-stdcall "NtResumeThread" :ret :i32 :args ((handle :addr) (count :addr))
+  (let ((i (thread-of-handle handle)))
+    (if (= i +max-threads+)
+        +status-invalid-handle+
+        (progn (put-u32 count (aref *thr-suspend* i))
+               (when (> (aref *thr-suspend* i) 0) (setf (aref *thr-suspend* i) (- (aref *thr-suspend* i) 1)))
+               +status-success+))))
+
+;; [WINESRC] dlls/ntdll/unix/thread.c, NtOpenThread: a handle to a thread of the process by its CLIENT_ID
+(defwin32-stdcall "NtOpenThread" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (id :addr))
+  (let ((i (thread-index-of (mem-read 64 (+ id 8) :le))))
+    (if (= i +max-threads+)
+        +status-invalid-parameter+
+        (progn (put-u64 handle (obj-new +obj-thread+ (thread-id-of i) access)) +status-success+))))
+
+;; [WINESRC] dlls/ntdll/unix/thread.c, NtTerminateThread: the thread ends with the code; the last thread
+;; ends the process
+(defwin32-stdcall "NtTerminateThread" :ret :i32 :args ((handle :addr) (exit-code :i32))
+  (let ((i (thread-of-handle handle)))
+    (if (= i +max-threads+)
+        +status-invalid-handle+
+        (progn (thread-exit i (wrap 32 exit-code)) +status-success+))))
 ;;; (end of nt/thread.lisp)
 
 ;;; STUBS (tools/winspec): 1467. A stub says its name at its first call and returns 0.
@@ -222,7 +288,6 @@
 (defwin32-stdcall "NtCreateSemaphore" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (initial :i32) (max :i32)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-long win-long))
 (defwin32-stdcall "NtCreateSymbolicLinkObject" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (target :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-unicode_string*))
 (defwin32-stdcall "NtCreateThread" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (process :addr) (id :addr) (ctx :addr) (teb :addr) (suspended :u8)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-handle win-client_id* win-context* win-initial_teb* win-boolean))
-(defwin32-stdcall "NtCreateThreadEx" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (process :addr) (start :addr) (param :addr) (flags :u32) (zero-bits :u64) (stack-commit :usize) (stack-reserve :usize) (attr-list :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-handle win-prtl_thread_start_routine win-void* win-ulong win-ulong_ptr win-size_t win-size_t win-ps_attribute_list*))
 (defwin32-stdcall "NtCreateTimer" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (type :i32)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-timer_type))
 (defwin32-stdcall "NtCreateToken" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (type :i32) (token-id :addr) (expire :addr) (user :addr) (groups :addr) (privs :addr) (owner :addr) (group :addr) (dacl :addr) (source :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-token_type win-luid* win-large_integer* win-token_user* win-token_groups* win-token_privileges* win-token_owner* win-token_primary_group* win-token_default_dacl* win-token_source*))
 (defwin32-stdcall "NtCreateTransaction" :ret :i32 :args ((handle :addr) (mask :u32) (obj-attr :addr) (guid :addr) (tm :addr) (options :u32) (isol-level :u32) (isol-flags :u32) (timeout :addr) (description :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-guid* win-handle win-ulong win-ulong win-ulong win-plarge_integer win-unicode_string*))
@@ -293,7 +358,6 @@
 (defwin32-stdcall "NtOpenSection" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes*))
 (defwin32-stdcall "NtOpenSemaphore" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes*))
 (defwin32-stdcall "NtOpenSymbolicLinkObject" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes*))
-(defwin32-stdcall "NtOpenThread" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (id :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes* win-client_id*))
 (defwin32-stdcall "NtOpenThreadToken" :ret :i32 :args ((thread :addr) (access :u32) (self :u8) (handle :addr)) :win-ret win-ntstatus :win-args (win-handle win-dword win-boolean win-handle*))
 (defwin32-stdcall "NtOpenThreadTokenEx" :ret :i32 :args ((thread :addr) (access :u32) (self :u8) (attributes :u32) (handle :addr)) :win-ret win-ntstatus :win-args (win-handle win-dword win-boolean win-dword win-handle*))
 (defwin32-stdcall "NtOpenTimer" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr)) :win-ret win-ntstatus :win-args (win-handle* win-access_mask win-object_attributes*))
@@ -363,7 +427,6 @@
 (defwin32-stdcall "NtResetWriteWatch" :ret :i32 :args ((process :addr) (base :addr) (size :usize)) :win-ret win-ntstatus :win-args (win-handle win-pvoid win-size_t))
 (defwin32-stdcall "NtRestoreKey" :ret :i32 :args ((key :addr) (file :addr) (flags :u32)) :win-ret win-ntstatus :win-args (win-handle win-handle win-ulong))
 (defwin32-stdcall "NtResumeProcess" :ret :i32 :args ((handle :addr)) :win-ret win-ntstatus :win-args (win-handle))
-(defwin32-stdcall "NtResumeThread" :ret :i32 :args ((handle :addr) (count :addr)) :win-ret win-ntstatus :win-args (win-handle win-ulong*))
 (defwin32-stdcall "NtRollbackTransaction" :ret :i32 :args ((transaction :addr) (wait :u8)) :win-ret win-ntstatus :win-args (win-handle win-boolean))
 (defwin32-stdcall "NtSaveKey" :ret :i32 :args ((key :addr) (file :addr)) :win-ret win-ntstatus :win-args (win-handle win-handle))
 (defwin32-stdcall "NtSecureConnectPort" :ret :i32 :args ((handle :addr) (name :addr) (qos :addr) (write :addr) (sid :addr) (read :addr) (max-len :addr) (info :addr) (info-len :addr)) :win-ret win-ntstatus :win-args (win-handle* win-unicode_string* win-security_quality_of_service* win-lpc_section_write* win-psid win-lpc_section_read* win-ulong* win-void* win-ulong*))
@@ -397,11 +460,9 @@
 (defwin32-stdcall "NtShutdownSystem" :ret :i32 :args ((action :i32)) :win-ret win-ntstatus :win-args (win-shutdown_action))
 (defwin32-stdcall "NtSignalAndWaitForSingleObject" :ret :i32 :args ((signal :addr) (wait :addr) (alertable :u8) (timeout :addr)) :win-ret win-ntstatus :win-args (win-handle win-handle win-boolean win-large_integer*))
 (defwin32-stdcall "NtSuspendProcess" :ret :i32 :args ((handle :addr)) :win-ret win-ntstatus :win-args (win-handle))
-(defwin32-stdcall "NtSuspendThread" :ret :i32 :args ((handle :addr) (ret-count :addr)) :win-ret win-ntstatus :win-args (win-handle win-ulong*))
 (defwin32-stdcall "NtSystemDebugControl" :ret :i32 :args ((command :i32) (in-buff :addr) (in-len :u32) (out-buff :addr) (out-len :u32) (retlen :addr)) :win-ret win-ntstatus :win-args (win-sysdbg_command win-void* win-ulong win-void* win-ulong win-ulong*))
 (defwin32-stdcall "NtTerminateJobObject" :ret :i32 :args ((handle :addr) (status :i32)) :win-ret win-ntstatus :win-args (win-handle win-ntstatus))
 (defwin32-stdcall "NtTerminateProcess" :ret :i32 :args ((handle :addr) (exit-code :i32)) :win-ret win-ntstatus :win-args (win-handle win-long))
-(defwin32-stdcall "NtTerminateThread" :ret :i32 :args ((handle :addr) (exit-code :i32)) :win-ret win-ntstatus :win-args (win-handle win-long))
 (defwin32-stdcall "NtTestAlert" :ret :i32 :args () :win-ret win-ntstatus :win-args ())
 (defwin32-stdcall "NtTraceControl" :ret :i32 :args ((code :u32) (inbuf :addr) (inbuf-len :u32) (outbuf :addr) (outbuf-len :u32) (size :addr)) :win-ret win-ntstatus :win-args (win-ulong win-void* win-ulong win-void* win-ulong win-ulong*))
 (defwin32-stub "NtTraceEvent")

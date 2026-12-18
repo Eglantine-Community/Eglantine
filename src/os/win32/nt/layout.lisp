@@ -13,6 +13,7 @@
 ;;;;   44400000-44410000  the PEB (4 KiB), the process parameters (4 KiB), then their strings
 ;;;;   48000000-48100000  the loader's names (+kdata-base+, params.lisp), 256 bytes a module
 ;;;;   48100000-48200000  the DLL manager's buffers (file names, paths)
+;;;;   48200000-48300000  the API-set map (start B: the .apiset section of apisetschema.dll, start.lisp)
 ;;;;   60000000-80000000  lib's staging area: a file read whole (src/lib/util.lisp), made empty again after
 ;;;;                      each image is mapped
 ;;;;   7FFE0000-7FFE2000  KUSER_SHARED_DATA, read only, and the page after it, inside the staging area's top
@@ -39,3 +40,5 @@
 (defconstant +main-stack-size+ #x800000)
 (defconstant +syscall-thunk+ (- +exit-thunk+ 16) "the thunk KUSER_SHARED_DATA+1000h names (syscall.lisp)")
 (defconstant +unixcall-thunk+ (- +exit-thunk+ 32) "the thunk __wine_unix_call_dispatcher names (syscall.lisp)")
+(defconstant +apiset-base+ #x48200000)
+(defconstant +apiset-max+ #x100000)

@@ -84,7 +84,9 @@
            (setf (gpr 1) (gpr 10))
            (setf (gpr 4) (wrap 64 (+ (gpr 4) 8)))
            (hle-call (- fn 1))
-           (when (= *cpu-rip-set* 0) (setf (gpr 4) (wrap 64 (- (gpr 4) 8)))))
+           ;; RSP back, unless the body set the registers itself (NtContinue); a call that blocked is made
+           ;; again from the thunk (thread.lisp), with the registers it came with
+           (when (or (= *cpu-rip-set* 0) (= *thr-switch-pending* 1)) (setf (gpr 4) (wrap 64 (- (gpr 4) 8)))))
           (t
            (setq *hle-todo-calls* (+ *hle-todo-calls* 1))
            (when (or (>= n +syscall-max+) (= (aref *sys-calls* n) 1))
@@ -96,13 +98,26 @@
     nil))
 
 (defun unixcall-call ()
-  "the unix-call thunk: __wine_unix_call (handle RCX, code EDX, args R8) -> STATUS_NOT_IMPLEMENTED, said"
-  (setq *hle-todo-calls* (+ *hle-todo-calls* 1))
-  (when (< *unix-said* 64)
-    (setq *unix-said* (+ *unix-said* 1))
-    (say 0 "win32: unix call (" (hex (gpr 1) 1) ", " (udec (wrap 32 (gpr 2))) ", " (hex (gpr 8) 1)
-         ") from " (hex (mem-read 64 (gpr 4) :le) 1) ": not implemented"))
-  (setf (gpr 0) +status-not-implemented+)
+  "the unix-call thunk: __wine_unix_call (handle RCX, code EDX, args R8). ntdll's own library ([WINESRC]
+   dlls/ntdll/unixlib.h, enum ntdll_unix_funcs; dlls/ntdll/unix/loader.c, unix_call_funcs): 2
+   wine_dbg_write (args: str, len) said, its length the result; 7 system_time_precise (args: a LONGLONG)
+   the system time. Every other call said, STATUS_NOT_IMPLEMENTED"
+  (let ((h (gpr 1)) (code (wrap 32 (gpr 2))) (args (gpr 8)))
+    (cond ((and (= h +ntdll-unixlib+) (= code 2))
+           (let* ((s (mem-read 64 args :le)) (n (mem-read 32 (+ args 8) :le))
+                  (m (if (and (> n 0) (= (mem-read 8 (+ s n -1)) 10)) (- n 1) n)))
+             (say 0 "wine: " (text (wrap 32 s) (wrap 32 m)))
+             (setf (gpr 0) n)))
+          ((and (= h +ntdll-unixlib+) (= code 7))
+           (mem-write 64 args (nt-system-time) :le)
+           (setf (gpr 0) 0))
+          (t
+           (setq *hle-todo-calls* (+ *hle-todo-calls* 1))
+           (when (< *unix-said* 64)
+             (setq *unix-said* (+ *unix-said* 1))
+             (say 0 "win32: unix call (" (hex h 1) ", " (udec code) ", " (hex args 1)
+                  ") from " (hex (mem-read 64 (gpr 4) :le) 1) ": not implemented"))
+           (setf (gpr 0) +status-not-implemented+))))
   nil)
 
 (defmacro syscall-data-set (m name value)
