@@ -440,6 +440,7 @@ response file it names (`@FILE`).
 --independent P    the plans an independent loop may have: serial,
                    workers, lanes or all (default)
 --indep-debug      each independent loop's checks on stderr
+--multi-target     emit machine-independent CPU+GPU blobs with dynamic runtime passplan
 --plan-debug       each independent loop's facts and plan on stderr
 --profile FILE     the Lisp functions' CPU time, sampled (SIGPROF, each ms)
                    in ctil and in its workers, to FILE: SELF (the function

@@ -435,29 +435,33 @@ if(XSPE_TOOLS_CC STREQUAL "xcc")
             DEFS "CTIL_PRELUDE=\"${dir}/prelude.lisp\"" "CTIL_CLSYMS=\"${dir}/clsyms.lisp\"" CTIL_NO_POOL ${ctil_unix})
     endforeach()
 elseif(XSPE_CTIL_GPU_CAL)
-    # the engines with GPU plans, from the calibration XSPE_CTIL_GPU_CAL (ctil --gpu-calibrate, the target
-    # ctil_gpucal): ctil2 has no grvkern to make kernels with, so ctil3, the third stage, lowers the engines again
-    # with --gpu-cal into a fourth, ctil, the one every other step runs; the fixed point is the fourth's
+    # the engines with build-time calibrated GPU plans, from XSPE_CTIL_GPU_CAL (ctil --gpu-calibrate, ctil_gpucal)
     ctil_program(ctil3 ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines3)
     ctil_stage(4 ctil3 engines3.c ${grvkern_c} OPTS --gpu-cal ${XSPE_CTIL_GPU_CAL} DEPS ${XSPE_CTIL_GPU_CAL})
     ctil_program(ctil ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines4)
     ctil_program(ctil_moved ${CMAKE_CURRENT_BINARY_DIR}/moved ctil_engines4)
 else()
-    ctil_program(ctil ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines3)
-    ctil_program(ctil_moved ${CMAKE_CURRENT_BINARY_DIR}/moved ctil_engines3)
+    # Machine-independent multi-target engines (Phase 1.5 ruling 2(b)): ctil3 (which has grvkern) lowers the
+    # engines with --multi-target (no GPU probe at build time) into stage 4 so engine C is bit-reproducible
+    # across machines while carrying CPU + GPU kernel blobs and loop facts for dynamic runtime passplan.
+    ctil_program(ctil3 ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines3)
+    ctil_stage(4 ctil3 engines3.c ${grvkern_c} OPTS --multi-target)
+    ctil_program(ctil ${CMAKE_CURRENT_SOURCE_DIR}/lisp ctil_engines4)
+    ctil_program(ctil_moved ${CMAKE_CURRENT_BINARY_DIR}/moved ctil_engines4)
 endif()
 
 if(XSPE_ENABLE_TESTING)
-    # the engines as ctil2 and ctil lower them: the same C, the fixed point of a compiler that compiles itself.
-    # ctil1 has no engine, so its C (stage 2) differs wherever the lowering asks one (plancore's plans of the
-    # independent loops, recognised or declared); ctil2 and ctil both have them, and must agree. With
-    # XSPE_CTIL_GPU_CAL, ctil3 and ctil (stages 3 and 4) lower them with the one calibration, like with like
-    if(XSPE_CTIL_GPU_CAL)
+    # the engines as the penultimate and final ctil stages lower them: the same C, the fixed point of a compiler
+    # that compiles itself (ctil2 vs ctil on xcc; ctil3 vs ctil stage 4 under --multi-target or --gpu-cal).
+    if(XSPE_TOOLS_CC STREQUAL "xcc")
+        set(stages_ref 3)
+        set(stages_opts)
+    elseif(XSPE_CTIL_GPU_CAL)
         set(stages_ref 4)
         set(stages_opts "-DOPTS=--gpu-cal\\;${XSPE_CTIL_GPU_CAL}")
     else()
-        set(stages_ref 3)
-        set(stages_opts)
+        set(stages_ref 4)
+        set(stages_opts "-DOPTS=--multi-target")
     endif()
     # (no run cache: the fixed point is a lowering that runs, not one kept from an earlier ctil's run)
     foreach(engine ${ctil_engines})

@@ -432,7 +432,82 @@ int main(void)
 		}
 	}
 
-	printf("PASS: gpudispatch_run (a)-(h) verified on %s slot %u\n",
+	/* (i) Runtime dynamic passplan selection (ctil_passplan_pick) & runtime calibration cache
+	 *     (ctil_gpu_load_cal): verifies serial -> workers -> GPU progression and runtime
+	 *     per-kernel calibration rerouting a slow kernel back to CPU workers. */
+	{
+		static const uint32_t dummy_spv2[5] = {0x07230203u, 0x00010000u, 0u, 1u, 0u};
+		struct ctil_gpu_kernel_blob kb;
+		struct ctil_gpu_kernel_desc kd;
+		uint64_t kkey = ctil_gpu_kernel_key(dummy_spv2, 5u);
+		const char *cal_path = "gpudispatch_rt_cal.tmp";
+		FILE *cf;
+		int p_small, p_wrk, p_gpu, p_slow;
+
+		memset(&kb, 0, sizeof kb);
+		kb.backend = "vk";
+		kb.code = dummy_spv2;
+		kb.code_bytes = (uint32_t)sizeof dummy_spv2;
+		kb.ban_opsrem_ok = 1u;
+		memset(&kd, 0, sizeof kd);
+		kd.ops_per_item = 1000u;
+		kd.has_exec_counter = 1u;
+		kd.ban_opsrem_ok = 1u;
+		kd.blobs = &kb;
+		kd.nblobs = 1u;
+
+		/* Write a fast-GPU runtime calibration file (cpu=200000 fs/cy, slot 0 fast GPU) */
+		cf = fopen(cal_path, "w");
+		if (!cf) {
+			fprintf(stderr, "FAIL(i): cannot create %s\n", cal_path);
+			return 1;
+		}
+		fprintf(cf, "cpu 200000\nwg 64\nstep 20000000000\n");
+		fprintf(cf, "slot 0 60000000000 500 5000000 10000 1 64 16 15 0 0 0 0 : synth fast gpu\n");
+		fclose(cf);
+		if (!ctil_gpu_load_cal(cal_path)) {
+			remove(cal_path);
+			fprintf(stderr, "FAIL(i): ctil_gpu_load_cal failed\n");
+			return 1;
+		}
+
+		/* Small n=2: CPU 1-thread (2 * 500k mc = 1M mc) < workers (50M + 2 * 100k) < GPU launch */
+		p_small = ctil_passplan_pick(2u, &kd, UINT64_C(500000), UINT64_C(50000000), UINT64_C(100000), 1u);
+		/* Medium n=200: CPU workers (50M + 20M = 70M mc = 14 us) < CPU 1-thread (100M mc) < GPU launch (60 us) */
+		p_wrk = ctil_passplan_pick(200u, &kd, UINT64_C(500000), UINT64_C(50000000), UINT64_C(100000), 1u);
+		/* Large n=20000: GPU (60 us + 10 ms = 10.06 ms) < CPU workers (400 ms) */
+		p_gpu = ctil_passplan_pick(20000u, &kd, UINT64_C(500000), UINT64_C(50000000), UINT64_C(100000), 1u);
+		if (p_small != CTIL_PLAN_SERIAL || p_wrk != CTIL_PLAN_WORKERS || p_gpu != CTIL_PLAN_GPU) {
+			remove(cal_path);
+			fprintf(stderr, "FAIL(i1): expected serial=0/workers=1/gpu=2, got %d/%d/%d\n", p_small, p_wrk, p_gpu);
+			return 1;
+		}
+
+		/* Now supply a runtime per-kernel calibration showing this kernel is slow/divergent on slot 0 */
+		cf = fopen(cal_path, "w");
+		if (!cf) {
+			remove(cal_path);
+			return 1;
+		}
+		fprintf(cf, "cpu 200000\nwg 64\nstep 20000000000\n");
+		fprintf(cf, "slot 0 60000000000 500 5000000 10000 1 64 16 15 0 0 0 0 : synth fast gpu\n");
+		fprintf(cf, "kernel 0 %016llx 500000000000000 50000000000 20000 : slow divergent kernel\n",
+		        (unsigned long long)kkey);
+		fclose(cf);
+		if (!ctil_gpu_load_cal(cal_path)) {
+			remove(cal_path);
+			fprintf(stderr, "FAIL(i2): ctil_gpu_load_cal reload failed\n");
+			return 1;
+		}
+		p_slow = ctil_passplan_pick(20000u, &kd, UINT64_C(500000), UINT64_C(50000000), UINT64_C(100000), 1u);
+		remove(cal_path);
+		if (p_slow != CTIL_PLAN_WORKERS) {
+			fprintf(stderr, "FAIL(i2): slow kernel calibration expected workers=1, got %d\n", p_slow);
+			return 1;
+		}
+	}
+
+	printf("PASS: gpudispatch_run (a)-(i) verified on %s slot %u\n",
 	       st.last_backend ? st.last_backend : "unknown", st.last_slot);
 	return 0;
 }

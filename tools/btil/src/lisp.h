@@ -652,6 +652,7 @@ struct ctil_opts {
 	int recognise;           /* --recognise: a DOTIMES proved independent from its accesses is one (recog.inc) */
 	int plan_debug;          /* --plan-debug: each independent loop's facts and plan on stderr (lower.c) */
 	int gpu_plan;            /* --gpu-plan: calibrate CPU/GPU probes for plancore +PLNK-GPU+ (lower.c) */
+	int multi_target;        /* --multi-target: emit machine-independent CPU+GPU blobs with runtime passplan */
 	const char *gpu_cal;     /* --gpu-cal FILE: plancore's GPU slots and kernels from ctil --gpu-calibrate's FILE */
 	const char *profile;     /* --profile FILE: the evaluator's functions sampled, to FILE (prof.c) */
 	long profile_us;         /* --profile-us N: the samples' interval that ctil asks, microseconds (0: 1000) */

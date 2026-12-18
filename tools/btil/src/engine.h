@@ -29,12 +29,16 @@ struct ctil_engine_entry {
 #define CTIL_LOOP_DOMS 8
 struct ctil_loop_prices {
 	const char *fn;     /* the function the loop is in, in upper case */
-	uint64_t step;      /* an effort step's price (core's EFFORT-CHECK) */
+	uint64_t step;      /* an effort step's price (core's EFFORT-CHECK), 0 when resolved dynamically at runtime */
 	uint64_t fixed_in, item_in, item_out; /* bytes copied to a GPU once, and each iteration in and back */
 	uint32_t ndom;
 	uint32_t avail[CTIL_LOOP_DOMS], mem[CTIL_LOOP_DOMS], kind[CTIL_LOOP_DOMS], slot[CTIL_LOOP_DOMS];
 	uint64_t launch[CTIL_LOOP_DOMS], per[CTIL_LOOP_DOMS], lat[CTIL_LOOP_DOMS];
 	uint64_t xfer_kib[CTIL_LOOP_DOMS]; /* memory M's copies from and to the host's (memory 0), a KiB */
+	uint64_t ops_per_item;             /* weighted operations per iteration (for runtime GPU domain pricing) */
+	uint64_t kernel_key;               /* ctil_gpu_kernel_key of the loop's SPIR-V blob, or 0 */
+	uint8_t gpu_eligible;              /* 1 when the loop has a GPU kernel blob eligible for runtime offload */
+	uint8_t needs_int64;               /* 1 when the loop's kernel requires shaderInt64 */
 };
 
 struct ctil_engine {
@@ -81,5 +85,7 @@ int ctil_engine_pool_trap(const char *engine, const char *what, const char *wher
 	} while (0)
 #define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp)                                                 \
 	ctil_gpu_for((fn), (ctx), (n), (kdesc), (gl), (gp), (cp))
+#define CTIL_PASSPLAN_PICK(n, kdesc, cs, ws, wp, wa)                                                       \
+	ctil_passplan_pick((n), (kdesc), (cs), (ws), (wp), (wa))
 
 #endif

@@ -209,8 +209,43 @@ void ctil_gpu_force_gpu(int on);
 /* For a per-kernel calibration: the dispatch runs only on the slot of probe index INDEX (UINT32_MAX: any, priced). */
 void ctil_gpu_force_slot(uint32_t index);
 
+/* Runtime dynamic passplan selection for machine-independent multi-target loops (Phase 1.5 ruling 2(b)). */
+enum {
+	CTIL_PLAN_SERIAL = 0,
+	CTIL_PLAN_WORKERS = 1,
+	CTIL_PLAN_GPU = 2
+};
+
+/* Load a local calibration cache (ctil --gpu-calibrate / gpucal.txt format: cpu/slot/step/kernel lines)
+ * into the runtime passplan cache. Returns 1 on success, 0 on error. */
+int ctil_gpu_load_cal(const char *path);
+
+/* Uniform runtime cost selector across CPU 1-thread (serial/lanes), CPU workers, and all runtime-probed
+ * or calibrated GPU/accelerator slots. Fast-paths small batches with zero Vulkan initialization. */
+int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
+                       uint64_t cpu_small_mc, uint64_t cpu_wrk_start_mc,
+                       uint64_t cpu_wrk_per_mc, uint32_t wrk_avail);
+
+/* Runtime domain snapshot for Lisp (%LOOP-PRICES -> passplan-loop-count). */
+struct ctil_rt_domain {
+	uint32_t slot;
+	uint8_t int64_ok;
+	uint64_t launch_fs;
+	uint64_t op_fs;
+	uint64_t lane_fs;
+	uint64_t mbps;
+	uint64_t klat_fs; /* per-kernel calibrated or runtime-observed lat_fs (0 if none) */
+	uint64_t kper_fs; /* per-kernel calibrated or runtime-observed per_fs (0 if none) */
+};
+uint32_t ctil_gpu_rt_domains(uint64_t kernel_key, int allow_probe,
+                             uint64_t *cpu_cycle_fs_out, uint64_t *step_fs_out,
+                             struct ctil_rt_domain *out, uint32_t max_out);
+
 #ifndef CTIL_GPU_FOR_KERNEL
 #define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) ctil_gpu_for((fn), (ctx), (n), (kdesc), (gl), (gp), (cp))
+#endif
+#ifndef CTIL_PASSPLAN_PICK
+#define CTIL_PASSPLAN_PICK(n, kdesc, cs, ws, wp, wa) ctil_passplan_pick((n), (kdesc), (cs), (ws), (wp), (wa))
 #endif
 
 #endif

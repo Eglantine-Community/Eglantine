@@ -3344,21 +3344,53 @@ static L plist_u64(L pl, const char *key, uint64_t v)
 	return cons(intern(key), cons(mk_int(iv_from_u64(v)), pl));
 }
 
-/* (%loop-prices "FN") -> the table plancore priced the independent loop of function FN of an engine with, when
- * ctil's engines were lowered with a calibration that prices an effort step (engine.h's ctil_loop_prices,
- * --gpu-cal): (:step S :fixed-in B :item-in B :item-out B :domains ((:avail :mem :kind :slot :launch :per :lat)
- * ...) :xfer-kib (K ...)), each price in the build CPU model's thousandths of a cycle; NIL when none */
+static uint64_t lp_sat_mul(uint64_t a, uint64_t b)
+{
+	if (a == 0 || b == 0)
+		return 0;
+	return a > UINT64_MAX / b ? UINT64_MAX : a * b;
+}
+
+static uint64_t lp_sat_add(uint64_t a, uint64_t b) { return a + b < a ? UINT64_MAX : a + b; }
+
+static uint64_t lp_fs_to_mc(uint64_t fs, uint64_t cy)
+{
+	uint64_t q, r;
+	if (cy == 0)
+		cy = UINT64_C(200000);
+	q = fs / cy;
+	r = fs % cy;
+	return lp_sat_add(lp_sat_mul(q, UINT64_C(1000)), lp_sat_mul(r, UINT64_C(1000)) / cy);
+}
+
+/* (%loop-prices "FN") -> the passplan table of the independent loop of function FN of an engine
+ * (engine.h's ctil_loop_prices): (:step S :fixed-in B :item-in B :item-out B :domains ((:avail :mem :kind :slot
+ * :launch :per :lat) ...) :xfer-kib (K ...)), each price in the build CPU model's thousandths of a cycle.
+ * When the engine carries machine-independent loop facts (lp->step == 0, Phase 1.5 ruling 2(b)), merges the
+ * CPU domains dynamically with runtime-probed / --gpu-cal GPU/accelerator domains via ctil_gpu_rt_domains. */
 DEF(p_loop_prices)
 {
 	const char *fn = str_arg(A0, form);
+	const struct ctil_loop_prices *best = NULL;
 	int i, k;
 	for (i = 0; ctil_engines[i]; i++)
 		for (k = 0; k < ctil_engines[i]->nloops; k++) {
 			const struct ctil_loop_prices *lp = &ctil_engines[i]->loops[k];
-			L doms = NIL, kib = NIL, pl = NIL;
-			uint32_t d;
 			if (strcmp(lp->fn, fn))
 				continue;
+			/* prefer the final converged GPU-eligible / highest-work loop of FN */
+			if (!best || (lp->gpu_eligible > best->gpu_eligible) ||
+			    (lp->gpu_eligible == best->gpu_eligible && lp->ops_per_item >= best->ops_per_item))
+				best = lp;
+		}
+	if (!best)
+		return NIL;
+	{
+		const struct ctil_loop_prices *lp = best;
+		L doms = NIL, kib = NIL, pl = NIL;
+		uint32_t d;
+		if (lp->step != 0) {
+			/* legacy build-time --gpu-cal static table */
 			for (d = lp->ndom; d-- > 0;) {
 				L dp = NIL;
 				dp = plist_u64(dp, ":LAT", lp->lat[d]);
@@ -3380,7 +3412,69 @@ DEF(p_loop_prices)
 			pl = plist_u64(pl, ":STEP", lp->step);
 			return pl;
 		}
-	return NIL;
+		/* Dynamic runtime passplan table (2(b)): CPU domains from machine-independent engine facts +
+		 * runtime-probed / calibrated GPU/accelerator domains converted via runtime cpu_cycle_fs. */
+		{
+			struct ctil_rt_domain rtd[CTIL_LOOP_DOMS];
+			uint64_t cy = 0, step_fs = 0, step_mc;
+			uint64_t xfer_kib[CTIL_LOOP_DOMS];
+			uint32_t cpu_nd = lp->ndom > 2u ? 2u : lp->ndom;
+			uint32_t ng = 0, max_g = CTIL_LOOP_DOMS > cpu_nd ? CTIL_LOOP_DOMS - cpu_nd : 0u;
+			uint64_t ops = lp->ops_per_item ? lp->ops_per_item : UINT64_C(1);
+			/* Avoid triggering Vulkan probe during pinned CPU tests (--set isel-stoke-chains=N) */
+			int allow_probe = lp->gpu_eligible && (ctil_setting("isel-stoke-chains") == NULL);
+			memset(xfer_kib, 0, sizeof xfer_kib);
+			ng = ctil_gpu_rt_domains(lp->kernel_key, allow_probe, &cy, &step_fs, rtd,
+			                         lp->gpu_eligible ? max_g : 0u);
+			step_mc = step_fs > 0 ? lp_fs_to_mc(step_fs, cy) : UINT64_C(250000000);
+			if (step_mc == 0)
+				step_mc = 1u;
+			for (d = ng; d-- > 0;) {
+				const struct ctil_rt_domain *rd = &rtd[d];
+				uint32_t mem = 1u + d;
+				uint32_t avail = (!lp->needs_int64 || rd->int64_ok) ? 1u : 0u;
+				uint64_t launch_mc = lp_fs_to_mc(rd->launch_fs, cy);
+				uint64_t per_fs = rd->kper_fs ? rd->kper_fs : lp_sat_mul(ops, rd->op_fs);
+				uint64_t lat_fs = rd->klat_fs ? rd->klat_fs : lp_sat_mul(ops, rd->lane_fs);
+				uint64_t per_mc = lp_fs_to_mc(per_fs, cy);
+				uint64_t lat_mc = lp_fs_to_mc(lat_fs, cy);
+				uint64_t pk_fs = rd->mbps > 0 ? (UINT64_C(1024) * UINT64_C(1000000000)) / rd->mbps : 0;
+				L dp = NIL;
+				if (per_mc == 0)
+					per_mc = 1u;
+				if (mem < CTIL_LOOP_DOMS)
+					xfer_kib[mem] = lp_fs_to_mc(pk_fs, cy);
+				dp = plist_u64(dp, ":LAT", lat_mc);
+				dp = plist_u64(dp, ":PER", per_mc);
+				dp = plist_u64(dp, ":LAUNCH", launch_mc);
+				dp = plist_u64(dp, ":SLOT", rd->slot);
+				dp = plist_u64(dp, ":KIND", 2u);
+				dp = plist_u64(dp, ":MEM", mem);
+				dp = plist_u64(dp, ":AVAIL", avail);
+				doms = cons(dp, doms);
+			}
+			for (d = cpu_nd; d-- > 0;) {
+				L dp = NIL;
+				dp = plist_u64(dp, ":LAT", lp->lat[d]);
+				dp = plist_u64(dp, ":PER", lp->per[d]);
+				dp = plist_u64(dp, ":LAUNCH", lp->launch[d]);
+				dp = plist_u64(dp, ":SLOT", lp->slot[d]);
+				dp = plist_u64(dp, ":KIND", lp->kind[d]);
+				dp = plist_u64(dp, ":MEM", lp->mem[d]);
+				dp = plist_u64(dp, ":AVAIL", lp->avail[d]);
+				doms = cons(dp, doms);
+			}
+			for (d = CTIL_LOOP_DOMS; d-- > 0;)
+				kib = cons(mk_int(iv_from_u64(xfer_kib[d])), kib);
+			pl = cons(intern(":XFER-KIB"), cons(kib, pl));
+			pl = cons(intern(":DOMAINS"), cons(doms, pl));
+			pl = plist_u64(pl, ":ITEM-OUT", lp->item_out);
+			pl = plist_u64(pl, ":ITEM-IN", lp->item_in);
+			pl = plist_u64(pl, ":FIXED-IN", lp->fixed_in);
+			pl = plist_u64(pl, ":STEP", step_mc);
+			return pl;
+		}
+	}
 }
 
 /* (%plan-debug [TEXT]) -> T under ctil --plan-debug, and TEXT on stderr as "ctil: TEXT": a plan the Lisp makes says

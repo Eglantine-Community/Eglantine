@@ -572,6 +572,12 @@ ctil_golden(isel_stokeworkers_w4 --eval ${XSPE_GOLDEN_DIR}/isel_stokeworkers.out
     ${CMAKE_CURRENT_LIST_DIR}/stokeworkers.lisp)
 xspe_ctil_opts(TESTS isel_stokeworkers OPTS --workers 1 --gpu-cal ${CMAKE_CURRENT_LIST_DIR}/gpucal_fixture.txt)
 xspe_ctil_opts(TESTS isel_stokeworkers_w4 OPTS --workers 4 --gpu-cal ${CMAKE_CURRENT_LIST_DIR}/gpucal_fixture.txt)
+# live runtime %LOOP-PRICES and unpinned elastic STOKE chain scaling via runtime --gpu-cal (Phase 1.5 ruling 2(b))
+add_test(NAME isel_stoke_elastic
+    COMMAND $<TARGET_FILE:ctil> --gpu-cal ${CMAKE_CURRENT_LIST_DIR}/gpucal_fixture.txt --eval ${xspe_ctil_cache_args}
+        ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/stoke_elastic.lisp)
+set_tests_properties(isel_stoke_elastic PROPERTIES
+    PASS_REGULAR_EXPRESSION "outside-pass default verified: 8")
 # the store's failures named, each with its value: a width it cannot keep, a capacity reached
 add_test(NAME isel_egwidth COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_egwidth.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_ISEL_CORE}
     ${CMAKE_CURRENT_LIST_DIR}/egwidth.lisp)

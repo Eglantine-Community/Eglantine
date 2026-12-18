@@ -2896,7 +2896,10 @@ static int kn_walk(kctx *k, L lvar, lt *it, L body)
 /* grvkern compiles the graph: its words, or 0 with the walk failed */
 static uint32_t kn_compile(kctx *k, L form)
 {
-	uint32_t w = kg(k, "GRVK-COMPILE", 1, gpu_cal_wg_size, 0, 0);
+	/* Under --multi-target (without --gpu-plan/--gpu-cal), keep the SPIR-V workgroup SpecId 0 default
+	 * machine-independent (64); runtime gpudisp overrides SpecId 0 to the runtime device's probed wg_size. */
+	uint32_t wg = (ctil_opt.multi_target && !ctil_opt.gpu_plan) ? 64u : gpu_cal_wg_size;
+	uint32_t w = kg(k, "GRVK-COMPILE", 1, wg, 0, 0);
 	if (!w || kg(k, "GRVK-WHY", 0, 0, 0, 0)) {
 		kn_fail(k, form, fmt("grvkern refused the graph (why %u, kind %u)", kg(k, "GRVK-WHY", 0, 0, 0, 0),
 				     kg(k, "GRVK-WHY-KIND", 0, 0, 0, 0)), 0);
@@ -2907,14 +2910,14 @@ static uint32_t kn_compile(kctx *k, L form)
 
 /* the facts of the GPU of the independent loop FORM of LVAR (type IT) and BODY, into GI: its buffers and
  * parameters, PLNK_FLAG_KERNEL when grvkern takes the body (with PLNK_FLAG_INT64 when it needs 64-bit
- * integers), else PLNK_FLAG_NO_KERNEL and why. Nothing when the GPU is not calibrated: plancore refuses it */
+ * integers), else PLNK_FLAG_NO_KERNEL and why. Nothing when neither calibrated nor --multi-target. */
 static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *gi)
 {
 	kctx *k;
 	int i, local = 0, written = 0;
 	uint32_t wcnt = 0;
 	memset(gi, 0, sizeof *gi);
-	if (!plan_gpu_ok())
+	if (!plan_gpu_ok() && !ctil_opt.multi_target)
 		return;
 	if (!grvk_entry("GRVK-RESET")) {
 		gi->flags |= PLNK_FLAG_NO_KERNEL;
@@ -2942,9 +2945,9 @@ static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *g
 			gi->flags |= PLNK_FLAG_INT64;
 	}
 	gi->spill = 2 + gi->scalar_words + gi->nbufs > 16;
-	/* its identity, for a calibration's measures of it (--gpu-cal): the key of the words kn_emit would give (the
-	 * second walk's, with the parameters' final places), when the calibration measured kernels */
-	if (!k->failed && wcnt && gpu_cal_nkernels > 0) {
+	/* its identity, for a calibration's measures of it (--gpu-cal) or runtime dynamic passplan (--multi-target):
+	 * the key of the words kn_emit would give (the second walk's, with the parameters' final places) */
+	if (!k->failed && wcnt && (gpu_cal_nkernels > 0 || ctil_opt.multi_target)) {
 		kctx *k2 = kn_alloc(sizeof *k2);
 		uint32_t w2;
 		kn_init(k2, c, gi, 2);
@@ -2960,10 +2963,13 @@ static void kn_inspect(fctx *c, L form, L lvar, lt *it, L body, gpu_loop_info *g
 	free(k);
 }
 
-/* the GPU plan of the independent loop FORM: the kernel's words, its buffers' and parameters' descriptors, and
- * CTIL_GPU_FOR_KERNEL, whose CPU path is the workers' function (indep_outline) */
-static void kn_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, const char *nv, gpu_loop_info *gi, const pfacts *pf,
-		    uint64_t gpu_launch, uint64_t gpu_per, uint64_t gpu_lat, uint64_t cpu_per)
+/* the GPU plan (or machine-independent multi-target runtime passplan) of the independent loop FORM:
+ * emits the kernel's words, its buffers' and parameters' descriptors, and either CTIL_GPU_FOR_KERNEL
+ * (when multi_target == 0) or a 3-way CTIL_PASSPLAN_PICK switch over serial/lanes, workers, and GPU. */
+static void kn_emit_core(fctx *c, L form, L lvar, L body, L capt, lt *it, const char *nv, gpu_loop_info *gi,
+			 const pfacts *pf, uint64_t gpu_launch, uint64_t gpu_per, uint64_t gpu_lat, uint64_t cpu_per,
+			 int multi_target, const char *serial_c, int base_ind, int small_plan,
+			 uint64_t cpu_small_mc, uint64_t cpu_wrk_start_mc, uint64_t cpu_wrk_per_mc, uint32_t wrk_avail)
 {
 	char *fname, *ctx, *sname;
 	kctx *k = kn_alloc(sizeof *k);
@@ -3022,9 +3028,41 @@ static void kn_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, const char 
 	}
 	emit(c, "struct ctil_gpu_kernel_desc ctil_kd_ = { %s, %du, %s, %du, UINT64_C(%llu), 1u, %du, 1u, %s_blobs, 1u, UINT64_C(0x%llx) };",
 	     gi->nbufs > 0 ? "ctil_bufs_" : "NULL", gi->nbufs, gi->nscalars > 0 ? fmt("%s_sc", fname) : "NULL", gi->nscalars,
-	     (unsigned long long)pf_sum_ops(pf), needs_int64, fname, (unsigned long long)gpu_lat);
-	emit(c, "CTIL_GPU_FOR_KERNEL(%s, &%s, %s, &ctil_kd_, UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx));", fname, ctx, nv,
-	     (unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)cpu_per);
+	     (unsigned long long)pf_sum_ops(pf), needs_int64, fname, (unsigned long long)(multi_target ? 0 : gpu_lat));
+	if (multi_target) {
+		emit(c, "switch (CTIL_PASSPLAN_PICK(%s, &ctil_kd_, UINT64_C(%llu), UINT64_C(%llu), UINT64_C(%llu), %uu)) {",
+		     nv, (unsigned long long)cpu_small_mc, (unsigned long long)cpu_wrk_start_mc,
+		     (unsigned long long)cpu_wrk_per_mc, wrk_avail);
+		emit(c, "case 0: {");
+		c->ind++;
+		if (small_plan == PLAN_LANES)
+			emit(c, "CTIL_LANES");
+		sb_add_depth(c->out, serial_c ? serial_c : "", c->ind - base_ind);
+		c->ind--;
+		emit(c, "} break;");
+		emit(c, "case 1:");
+		c->ind++;
+		emit(c, "CTIL_PAR_FOR(%s, &%s, %s);", fname, ctx, nv);
+		emit(c, "break;");
+		c->ind--;
+		emit(c, "default:");
+		c->ind++;
+		emit(c, "CTIL_GPU_FOR_KERNEL(%s, &%s, %s, &ctil_kd_, UINT64_C(0), UINT64_C(0), UINT64_MAX);",
+		     fname, ctx, nv);
+		emit(c, "break;");
+		c->ind--;
+		emit(c, "}");
+	} else {
+		emit(c, "CTIL_GPU_FOR_KERNEL(%s, &%s, %s, &ctil_kd_, UINT64_C(0x%llx), UINT64_C(0x%llx), UINT64_C(0x%llx));",
+		     fname, ctx, nv, (unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)cpu_per);
+	}
 	c->ind--;
 	emit(c, "}");
+}
+
+static void kn_emit(fctx *c, L form, L lvar, L body, L capt, lt *it, const char *nv, gpu_loop_info *gi, const pfacts *pf,
+		    uint64_t gpu_launch, uint64_t gpu_per, uint64_t gpu_lat, uint64_t cpu_per)
+{
+	kn_emit_core(c, form, lvar, body, capt, it, nv, gi, pf, gpu_launch, gpu_per, gpu_lat, cpu_per,
+		     0, NULL, 0, PLAN_SERIAL, 0, 0, 0, 0);
 }

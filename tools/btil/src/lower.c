@@ -6517,24 +6517,32 @@ static sbuf loop_prices_c;
 static int loop_prices_n;
 
 /* the last plan_decide's table into loop_prices_c, as a struct ctil_loop_prices: the loop's of function FN */
-static void plan_keep_prices(const char *fn)
+static void plan_keep_prices(const char *fn, uint64_t ops_per_item, const gpu_loop_info *gi)
 {
 	/* the struct's rows of the domains, in its order, and plancore's PLNG-DOM-ROW of each */
 	static const char *const row[] = {"avail", "mem", "kind", "slot", "launch", "per", "lat"};
 	static const uint64_t row_k[] = {0, 1, 5, 6, 2, 3, 4};
-	uint64_t a[8], nd, d, k, m;
-	if (!lowering_engine || !gpu_cal_step_fs || !plan_entry("PLNG-DOMS") || !plan_entry("PLNG-FS-TO-MC"))
+	uint64_t a[8], nd, d, k, m, step_mc = 0;
+	int gpu_elig = gi && (gi->flags & PLNK_FLAG_KERNEL) && !(gi->flags & PLNK_FLAG_GLOBAL) ? 1 : 0;
+	int need_i64 = gi && (gi->flags & PLNK_FLAG_INT64) ? 1 : 0;
+	uint64_t kkey = gi ? gi->key : 0;
+	if (!lowering_engine || !plan_entry("PLNG-DOMS") || !plan_entry("PLNG-DOM-ROW"))
 		return;
 	memset(a, 0, sizeof a);
 	nd = plan_call("PLNG-DOMS", a);
 	if (nd > 8)
 		nd = 8;
-	a[0] = gpu_cal_step_fs;
-	sb_printf(&loop_prices_c, "\t{\"%s\", UINT64_C(%llu)", fn, (unsigned long long)plan_call("PLNG-FS-TO-MC", a));
+	if (gpu_cal_step_fs && plan_entry("PLNG-FS-TO-MC")) {
+		memset(a, 0, sizeof a);
+		a[0] = gpu_cal_step_fs;
+		step_mc = plan_call("PLNG-FS-TO-MC", a);
+	}
+	sb_printf(&loop_prices_c, "\t{\"%s\", UINT64_C(%llu)", fn, (unsigned long long)step_mc);
 	for (k = 0; k < 3; k++) {
 		memset(a, 0, sizeof a);
 		a[0] = k;
-		sb_printf(&loop_prices_c, ", UINT64_C(%llu)", (unsigned long long)plan_call("PLNG-LOOP-ROW", a));
+		sb_printf(&loop_prices_c, ", UINT64_C(%llu)",
+			  (unsigned long long)(plan_entry("PLNG-LOOP-ROW") ? plan_call("PLNG-LOOP-ROW", a) : 0));
 	}
 	sb_printf(&loop_prices_c, ", %lluu", (unsigned long long)nd);
 	for (k = 0; k < 7; k++) {
@@ -6553,14 +6561,15 @@ static void plan_keep_prices(const char *fn)
 	sb_add(&loop_prices_c, ",\n\t /* xfer_kib */ {");
 	for (m = 0; m < 8; m++) {
 		uint64_t r = 0;
-		if (m) {
+		if (m && plan_entry("PLNG-XFER-KIB")) {
 			memset(a, 0, sizeof a);
 			a[0] = m;
 			r = plan_call("PLNG-XFER-KIB", a);
 		}
 		sb_printf(&loop_prices_c, "%sUINT64_C(%llu)", m ? ", " : "", (unsigned long long)r);
 	}
-	sb_add(&loop_prices_c, "}},\n");
+	sb_printf(&loop_prices_c, "}, UINT64_C(%llu), UINT64_C(0x%llx), %du, %du},\n",
+		  (unsigned long long)ops_per_item, (unsigned long long)kkey, gpu_elig, need_i64);
 	loop_prices_n++;
 }
 
@@ -7186,7 +7195,8 @@ static cv lw_independent(fctx *c, L form, int want)
 		gi.flags |= PLNK_FLAG_GLOBAL; /* reductions and pure memo tables run on CPU workers */
 	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &segs, &thr, &small, &item,
 			   &gpu_launch, &gpu_per, &gpu_lat, &cpu_per, &gpu_refuse);
-	plan_keep_prices(lowering_fn ? lowering_fn : "?");
+	if (indep_depth == 0)
+		plan_keep_prices(lowering_fn ? lowering_fn : "?", pf_sum_ops(&f), &gi);
 	if (gpu_refuse > PLNK_GPU_UNCAL && gpu_refuse < PLNK_GPU_PRICE) {
 		fprintf(stderr, "ctil: GPU refused: %s", gpu_refuse_reasons[gpu_refuse]);
 		if (gi.why)
@@ -7241,34 +7251,64 @@ static cv lw_independent(fctx *c, L form, int want)
 			plan_segs_add(&segs, all.from[i], p, all.slot[i]);
 		}
 	}
-	/* the cascade: the segments in order, each but the last under a test of the count against the next one's
-	 * first; one segment, its plan alone */
+	/* Machine-independent multi-target dispatch (--multi-target without build-time --gpu-plan/--gpu-cal):
+	 * emit CPU 1-thread, CPU workers, and embedded SPIR-V blob selected dynamically at runtime by
+	 * CTIL_PASSPLAN_PICK across all runtime-probed/calibrated devices (Phase 1.5 ruling 2(b)). */
 	{
-		int i;
-		pf_cur = NULL; /* counted already */
-		for (i = 0; i < segs.n; i++) {
-			int p = segs.plan[i], last = i == segs.n - 1;
-			if (!last) {
-				emit(c, "if (%s < UINT32_C(%u)) {", nv, segs.from[i + 1]);
-				c->ind++;
-			}
-			if (p == PLAN_SERIAL || p == PLAN_LANES) {
-				if (p == PLAN_LANES)
-					emit(c, "CTIL_LANES");
-				sb_add_depth(c->out, lb.p ? lb.p : "", c->ind - base_ind);
-			} else if (p == PLAN_GPU)
-				kn_emit(c, form, lvar, body, capt, it, nv, &gi, &f, gpu_launch, gpu_per, gpu_lat, cpu_per);
-			else
-				indep_workers(c, form, lvar, body, capt, it, nv);
-			if (!last) {
-				c->ind--;
-				emit(c, "} else {");
-				c->ind++;
-			}
+		int emit_mt = 0;
+		uint64_t cpu_small_mc = item, cpu_wrk_start_mc = 0, cpu_wrk_per_mc = item;
+		uint32_t wrk_avail = 0;
+		if (ctil_opt.multi_target && !plan_gpu_ok() && indep_depth == 0 && (gi.flags & PLNK_FLAG_KERNEL) &&
+		    !(gi.flags & PLNK_FLAG_GLOBAL) && indep_reds == NIL && indep_greds == NIL && indep_memos == NIL &&
+		    indep_allows("gpu") && indep_allows("workers") && plan_entry("PLNG-DOM-ROW")) {
+			uint64_t a[8] = {0};
+			uint64_t max_n = has_const ? (uint64_t)kount
+						   : (cbits >= 32 ? UINT64_C(0xFFFFFFFF) : ((UINT64_C(1) << cbits) - 1u));
+			a[0] = 0, a[1] = 3;
+			cpu_small_mc = plan_call("PLNG-DOM-ROW", a);
+			a[0] = 1, a[1] = 0;
+			wrk_avail = (uint32_t)plan_call("PLNG-DOM-ROW", a);
+			a[0] = 1, a[1] = 2;
+			cpu_wrk_start_mc = plan_call("PLNG-DOM-ROW", a);
+			a[0] = 1, a[1] = 3;
+			cpu_wrk_per_mc = plan_call("PLNG-DOM-ROW", a);
+			/* Skip emitting dead GPU blobs for tiny constant/bounded loops below any GPU dispatch floor. */
+			if (cpu_small_mc > 0 && (max_n >= UINT64_C(50000000) / cpu_small_mc))
+				emit_mt = 1;
 		}
-		for (i = 0; i + 1 < segs.n; i++) {
-			c->ind--;
-			emit(c, "}");
+		pf_cur = NULL; /* counted already */
+		if (emit_mt) {
+			kn_emit_core(c, form, lvar, body, capt, it, nv, &gi, &f, 0, 0, 0, 0, 1, lb.p, base_ind, small,
+				     cpu_small_mc, cpu_wrk_start_mc, cpu_wrk_per_mc, wrk_avail);
+		} else {
+			/* the cascade: the segments in order, each but the last under a test of the count against the
+			 * next one's first; one segment, its plan alone */
+			int i;
+			for (i = 0; i < segs.n; i++) {
+				int p = segs.plan[i], last = i == segs.n - 1;
+				if (!last) {
+					emit(c, "if (%s < UINT32_C(%u)) {", nv, segs.from[i + 1]);
+					c->ind++;
+				}
+				if (p == PLAN_SERIAL || p == PLAN_LANES) {
+					if (p == PLAN_LANES)
+						emit(c, "CTIL_LANES");
+					sb_add_depth(c->out, lb.p ? lb.p : "", c->ind - base_ind);
+				} else if (p == PLAN_GPU)
+					kn_emit(c, form, lvar, body, capt, it, nv, &gi, &f, gpu_launch, gpu_per,
+						gpu_lat, cpu_per);
+				else
+					indep_workers(c, form, lvar, body, capt, it, nv);
+				if (!last) {
+					c->ind--;
+					emit(c, "} else {");
+					c->ind++;
+				}
+			}
+			for (i = 0; i + 1 < segs.n; i++) {
+				c->ind--;
+				emit(c, "}");
+			}
 		}
 		pf_cur = save_pf;
 	}
@@ -10374,6 +10414,12 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		     "#endif\n"
 		     "#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) do { (void)(kdesc); (void)(gl); "
 		     "(void)(gp); (void)(cp); CTIL_PAR_FOR((fn), (ctx), (n)); } while (0)\n#endif\n"
+		     "#ifndef CTIL_PASSPLAN_PICK\n"
+		     "static inline int ctil_passplan_pick_cpu_(uint32_t n, const void *kd, uint64_t cs, uint64_t ws, uint64_t wp, uint32_t wa) {\n"
+		     "\t(void)kd; if (!wa || n <= 1u) return 0;\n"
+		     "\treturn ((uint64_t)n * wp + ws < (uint64_t)n * cs) ? 1 : 0;\n}\n"
+		     "#define CTIL_PASSPLAN_PICK(n, kdesc, cs, ws, wp, wa) ctil_passplan_pick_cpu_((n), (kdesc), (cs), (ws), (wp), (wa))\n"
+		     "#endif\n"
 		     "#ifndef CTIL_PAR_WORKER\n#define CTIL_PAR_WORKER() 0u\n#endif\n"
 		     "#ifndef CTIL_MEMO_LOAD\n"
 		     "#if defined(__GNUC__) || defined(__clang__)\n"

@@ -32,6 +32,7 @@
  *   --independent P    the plans an independent loop may have: serial, workers, lanes, gpu or all (default)
  *   --indep-debug      each independent loop's checks;  --plan-debug  each one's facts and plan
  *   --recognise        a DOTIMES proved independent from its accesses is planned as one (recog.inc)
+ *   --multi-target     emit machine-independent CPU+GPU blobs with dynamic runtime passplan (default off)
  *   --gpu-plan         calibrate CPU/GPU probes for plancore +PLNK-GPU+ dispatch (default off: CPU)
  *   --gpu-cal FILE     the same, from FILE's measures (ctil --gpu-calibrate FILE writes them), not this run's
  *   --profile FILE     the Lisp functions' CPU time, sampled in ctil and its workers, to FILE (prof.c)
@@ -46,6 +47,7 @@
  */
 #include "lisp.h"
 #include "lower.h"
+#include "gpudisp.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -66,7 +68,7 @@ static void usage(void)
 	      "       @FILE reads whitespace-separated arguments from FILE (quotes kept)\n"
 	      "  options of every mode: --workers N, --set NAME=VALUE, --time, --gc-stats, --gc-stress N,\n"
 	      "                         --independent serial|workers|lanes|gpu|all, --indep-debug, --plan-debug,\n"
-	      "                         --recognise, --gpu-plan, --gpu-cal FILE, --profile FILE [--profile-us N]\n",
+	      "                         --recognise, --multi-target, --gpu-plan, --gpu-cal FILE, --profile FILE [--profile-us N]\n",
 	      stderr);
 	exit(2);
 }
@@ -394,6 +396,8 @@ static void take_options(int *argc, char **argv)
 			ctil_opt.indep_debug = 1;
 		else if (!strcmp(a, "--recognise"))
 			ctil_opt.recognise = 1;
+		else if (!strcmp(a, "--multi-target"))
+			ctil_opt.multi_target = 1;
 		else if (!strcmp(a, "--plan-debug"))
 			ctil_opt.plan_debug = 1;
 		else if (!strcmp(a, "--gpu-plan"))
@@ -508,6 +512,8 @@ static int run(int argc, char **argv)
 		worker_init();
 		eval_prims_init();
 		lower_init();
+		if (ctil_opt.gpu_cal && !ctil_gpu_load_cal(ctil_opt.gpu_cal))
+			ctil_error(ABSENT, "--gpu-cal %s: cannot read calibration", ctil_opt.gpu_cal);
 		load_started_with(prelude);
 		load_started_with(ctil_lisp_paths[1]);
 		SYM_VALUE(intern("*PACKAGE*")) = pkg_user->obj;
@@ -585,6 +591,8 @@ static int run(int argc, char **argv)
 		worker_init();
 		eval_prims_init();
 		lower_init();
+		if (ctil_opt.gpu_cal && !ctil_gpu_load_cal(ctil_opt.gpu_cal))
+			ctil_error(ABSENT, "--gpu-cal %s: cannot read calibration", ctil_opt.gpu_cal);
 		load_started_with(prelude);
 		load_started_with(ctil_lisp_paths[1]);
 		SYM_VALUE(intern("*PACKAGE*")) = pkg_user->obj;

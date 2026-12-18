@@ -2214,6 +2214,8 @@ static VkPipeline vk_get_pipeline_locked(struct vk_slot_dev *sd, const uint32_t 
 	return pe->pipe;
 }
 
+static uint64_t g_last_vk_exec_ns; /* steady-state vkQueueSubmit..vkWaitForFences duration */
+
 static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, uint32_t code_word_count,
                                uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
                                uint32_t *buf_words, uint32_t buf_word_count,
@@ -2343,17 +2345,24 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 	si.commandBufferCount = 1;
 	si.pCommandBuffers = &sd->cb;
 	sd->d_rfences(sd->dev, 1, &sd->fence);
-	vr = sd->d_submit(sd->q, 1, &si, sd->fence);
-	if (vr != VK_SUCCESS) {
-		if (vr == VK_ERROR_DEVICE_LOST)
-			dev_lost = 1;
-		goto out;
-	}
-	vr = sd->d_wfences(sd->dev, 1, &sd->fence, VK_TRUE, UINT64_MAX);
-	if (vr != VK_SUCCESS) {
-		if (vr == VK_ERROR_DEVICE_LOST)
-			dev_lost = 1;
-		goto out;
+	{
+		uint64_t t_sub0 = probe_now_ns();
+		vr = sd->d_submit(sd->q, 1, &si, sd->fence);
+		if (vr != VK_SUCCESS) {
+			if (vr == VK_ERROR_DEVICE_LOST)
+				dev_lost = 1;
+			goto out;
+		}
+		vr = sd->d_wfences(sd->dev, 1, &sd->fence, VK_TRUE, UINT64_MAX);
+		if (vr != VK_SUCCESS) {
+			if (vr == VK_ERROR_DEVICE_LOST)
+				dev_lost = 1;
+			goto out;
+		}
+		{
+			uint64_t t_sub1 = probe_now_ns();
+			g_last_vk_exec_ns = t_sub1 > t_sub0 ? (t_sub1 - t_sub0) : 0;
+		}
 	}
 
 	memcpy(buf_words, mapped, (size_t)buf_bytes);
@@ -2368,6 +2377,38 @@ out:
 
 static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend);
 
+static int gpudisp_ensure_probed_locked(int allow_probe, struct ctil_gpu_slot **slots_out, uint32_t *nslots_out,
+                                        struct ctil_gpu_probe **probes_out, uint32_t *nprobes_out,
+                                        struct ctil_cpu_probe *cpu_out)
+{
+	if (!g_vk.probed && allow_probe) {
+		if (!g_vk.atexit_reg) {
+			atexit(vk_global_atexit);
+			g_vk.atexit_reg = 1;
+		}
+		g_vk.nslots = ctil_gpu_discover(g_vk.slots, CTIL_GPU_SLOTS_MAX);
+		if (g_vk.nslots > 0)
+			g_vk.nprobes = ctil_gpu_probe(UINT32_MAX, g_vk.probes, CTIL_GPU_SLOTS_MAX);
+		ctil_cpu_probe(&g_vk.cpu_probe);
+		g_vk.probed = 1;
+	}
+	if (slots_out)
+		*slots_out = g_vk.probed ? g_vk.slots : NULL;
+	if (nslots_out)
+		*nslots_out = g_vk.probed ? g_vk.nslots : 0u;
+	if (probes_out)
+		*probes_out = g_vk.probed ? g_vk.probes : NULL;
+	if (nprobes_out)
+		*nprobes_out = g_vk.probed ? g_vk.nprobes : 0u;
+	if (cpu_out) {
+		if (g_vk.probed)
+			*cpu_out = g_vk.cpu_probe;
+		else
+			memset(cpu_out, 0, sizeof *cpu_out);
+	}
+	return g_vk.probed ? 1 : 0;
+}
+
 /* the slot of least whole-batch price (probe_batch_fs) for N iterations of OPS operations, XFER_BYTES copied, among
  * those that can run the kernel KD (a backend and a blob for it, shaderInt64 and OpSRem as it needs) */
 static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32_t n, uint64_t ops, uint64_t xfer_bytes,
@@ -2380,19 +2421,7 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32
 	uint64_t best_fs = UINT64_MAX;
 
 	gpu_lock();
-	if (!g_vk.probed) {
-		if (!g_vk.atexit_reg) {
-			atexit(vk_global_atexit);
-			g_vk.atexit_reg = 1;
-		}
-		g_vk.nslots = ctil_gpu_discover(g_vk.slots, CTIL_GPU_SLOTS_MAX);
-		if (g_vk.nslots > 0)
-			g_vk.nprobes = ctil_gpu_probe(UINT32_MAX, g_vk.probes, CTIL_GPU_SLOTS_MAX);
-		ctil_cpu_probe(&g_vk.cpu_probe);
-		g_vk.probed = 1;
-	}
-	if (cpu_out)
-		*cpu_out = g_vk.cpu_probe;
+	(void)gpudisp_ensure_probed_locked(1, NULL, NULL, NULL, NULL, cpu_out);
 
 	for (i = 0; i < g_vk.nprobes; i++) {
 		uint32_t idx = g_vk.probes[i].index;
@@ -2473,6 +2502,33 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 
 static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend);
 
+static int gpudisp_ensure_probed_locked(int allow_probe, struct ctil_gpu_slot **slots_out, uint32_t *nslots_out,
+                                        struct ctil_gpu_probe **probes_out, uint32_t *nprobes_out,
+                                        struct ctil_cpu_probe *cpu_out)
+{
+	static int cpu_done = 0;
+	static struct ctil_cpu_probe cpu_cached;
+	if (!cpu_done && allow_probe) {
+		ctil_cpu_probe(&cpu_cached);
+		cpu_done = 1;
+	}
+	if (slots_out)
+		*slots_out = NULL;
+	if (nslots_out)
+		*nslots_out = 0u;
+	if (probes_out)
+		*probes_out = NULL;
+	if (nprobes_out)
+		*nprobes_out = 0u;
+	if (cpu_out) {
+		if (cpu_done)
+			*cpu_out = cpu_cached;
+		else
+			memset(cpu_out, 0, sizeof *cpu_out);
+	}
+	return cpu_done;
+}
+
 static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32_t n, uint64_t ops, uint64_t xfer_bytes,
                                    struct ctil_gpu_slot *slot_out, struct ctil_gpu_probe *probe_out,
                                    struct ctil_cpu_probe *cpu_out)
@@ -2487,6 +2543,8 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32
 		memset(cpu_out, 0, sizeof *cpu_out);
 	return 0;
 }
+
+static uint64_t g_last_vk_exec_ns;
 
 static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, uint32_t code_word_count,
                                uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
@@ -2713,10 +2771,13 @@ void ctil_gpu_get_stats(struct ctil_gpu_stats *out)
 	gpu_unlock();
 }
 
+static void rt_clear_obs_locked(void);
+
 void ctil_gpu_reset_stats(void)
 {
 	gpu_lock();
 	memset(&g_gpu_stats, 0, sizeof g_gpu_stats);
+	rt_clear_obs_locked();
 	gpu_unlock();
 }
 
@@ -2777,6 +2838,341 @@ static uint64_t kdesc_xfer_bytes(const struct ctil_gpu_kernel_desc *kdesc, uint3
 			rb += w * UINT64_C(4);
 	}
 	return up + rb;
+}
+
+/* ---- Runtime passplan calibration cache & adaptive per-kernel observations (Phase 1.5 ruling 2(b)) ---- */
+#define CTIL_RT_KERNELS_MAX 128
+
+struct ctil_rt_kernel_cal {
+	uint32_t slot;
+	uint64_t key;
+	uint64_t lat_fs;
+	uint64_t per_fs;
+	uint32_t obs_n;
+	uint8_t from_file;
+};
+
+struct ctil_rt_cal_state {
+	int loaded;
+	uint64_t cpu_cycle_fs;
+	uint64_t step_fs;
+	uint32_t wg_size;
+	struct ctil_rt_domain slots[CTIL_GPU_SLOTS_MAX];
+	uint32_t nslots;
+	struct ctil_rt_kernel_cal kernels[CTIL_RT_KERNELS_MAX];
+	uint32_t nkernels;
+};
+
+static struct ctil_rt_cal_state g_rt_cal;
+
+static void rt_clear_obs_locked(void)
+{
+	uint32_t i, j;
+	for (i = 0, j = 0; i < g_rt_cal.nkernels; i++)
+		if (g_rt_cal.kernels[i].from_file)
+			g_rt_cal.kernels[j++] = g_rt_cal.kernels[i];
+	g_rt_cal.nkernels = j;
+}
+
+static uint64_t rt_probe_mbps(const struct ctil_gpu_probe *p)
+{
+	if (!p)
+		return 0;
+	if (p->copy_mbps > 0 && p->stage_mbps > 0)
+		return (p->copy_mbps * p->stage_mbps) / (p->copy_mbps + p->stage_mbps);
+	return p->copy_mbps > 0 ? p->copy_mbps : p->stage_mbps;
+}
+
+static uint64_t rt_mc_to_fs(uint64_t mc, uint64_t cycle_fs)
+{
+	uint64_t q = mc / UINT64_C(1000);
+	uint64_t r = mc % UINT64_C(1000);
+	uint64_t hi = sat_mul_u64(q, cycle_fs);
+	uint64_t lo = (r * cycle_fs) / UINT64_C(1000);
+	uint64_t tot = (hi + lo < hi) ? UINT64_MAX : hi + lo;
+	return tot ? tot : UINT64_C(1);
+}
+
+static uint64_t rt_xfer_fs(uint64_t xfer_bytes, uint64_t mbps)
+{
+	if (xfer_bytes == 0 || mbps == 0)
+		return 0;
+	return sat_mul_u64(xfer_bytes, UINT64_C(1000000000)) / mbps;
+}
+
+static uint64_t rt_kdesc_key(const struct ctil_gpu_kernel_desc *kd, const char *backend)
+{
+	const struct ctil_gpu_kernel_blob *kb = kd ? ctil_gpu_find_blob(kd, backend ? backend : "vk") : NULL;
+	if (!kb || !kb->code || kb->code_bytes < 4u)
+		return 0;
+	return ctil_gpu_kernel_key((const uint32_t *)kb->code, kb->code_bytes / 4u);
+}
+
+static int rt_find_kernel_locked(uint32_t slot, uint64_t key, uint64_t *lat_out, uint64_t *per_out)
+{
+	uint32_t i;
+	if (key == 0)
+		return 0;
+	for (i = 0; i < g_rt_cal.nkernels; i++) {
+		if (g_rt_cal.kernels[i].slot == slot && g_rt_cal.kernels[i].key == key) {
+			if (lat_out)
+				*lat_out = g_rt_cal.kernels[i].lat_fs;
+			if (per_out)
+				*per_out = g_rt_cal.kernels[i].per_fs;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void rt_observe_kernel_locked(uint32_t slot, uint64_t key, uint32_t n, uint32_t wg_size, uint64_t exec_fs)
+{
+	uint32_t i;
+	uint64_t per_fs, lat_fs;
+	if (key == 0 || n == 0 || exec_fs == 0)
+		return;
+	per_fs = exec_fs / (uint64_t)n;
+	if (per_fs == 0)
+		per_fs = 1u;
+	lat_fs = (wg_size > 0 && n > wg_size) ? sat_mul_u64(per_fs, (uint64_t)wg_size) : exec_fs;
+	if (lat_fs > exec_fs)
+		lat_fs = exec_fs;
+	for (i = 0; i < g_rt_cal.nkernels; i++) {
+		if (g_rt_cal.kernels[i].slot == slot && g_rt_cal.kernels[i].key == key) {
+			/* explicit --gpu-cal file entry stays authoritative */
+			if (g_rt_cal.kernels[i].from_file)
+				return;
+			g_rt_cal.kernels[i].per_fs = (g_rt_cal.kernels[i].per_fs + per_fs) / 2u;
+			if (g_rt_cal.kernels[i].per_fs == 0)
+				g_rt_cal.kernels[i].per_fs = 1u;
+			if (n <= g_rt_cal.kernels[i].obs_n || lat_fs > g_rt_cal.kernels[i].lat_fs)
+				g_rt_cal.kernels[i].lat_fs = (g_rt_cal.kernels[i].lat_fs + lat_fs) / 2u;
+			if (n > g_rt_cal.kernels[i].obs_n)
+				g_rt_cal.kernels[i].obs_n = n;
+			return;
+		}
+	}
+	if (g_rt_cal.nkernels < CTIL_RT_KERNELS_MAX) {
+		struct ctil_rt_kernel_cal *k = &g_rt_cal.kernels[g_rt_cal.nkernels++];
+		k->slot = slot;
+		k->key = key;
+		k->lat_fs = lat_fs;
+		k->per_fs = per_fs;
+		k->obs_n = n;
+		k->from_file = 0;
+	}
+}
+
+int ctil_gpu_load_cal(const char *path)
+{
+	FILE *f;
+	char line[512];
+	struct ctil_rt_cal_state tmp;
+	if (!path || !*path)
+		return 0;
+	f = fopen(path, "r");
+	if (!f)
+		return 0;
+	memset(&tmp, 0, sizeof tmp);
+	while (fgets(line, sizeof line, f)) {
+		unsigned long long a[8];
+		unsigned idx, i64, wg;
+		char *p = line;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (*p == '#' || *p == '\n' || *p == '\r' || !*p)
+			continue;
+		if (sscanf(p, "cpu %llu", &a[0]) == 1) {
+			tmp.cpu_cycle_fs = a[0];
+		} else if (sscanf(p, "wg %llu", &a[0]) == 1) {
+			tmp.wg_size = (uint32_t)a[0];
+		} else if (sscanf(p, "step %llu", &a[0]) == 1) {
+			tmp.step_fs = a[0];
+		} else if (sscanf(p, "slot %u %llu %llu %llu %llu %u %u", &idx, &a[0], &a[1], &a[2], &a[3], &i64,
+		                  &wg) == 7) {
+			if (tmp.nslots < CTIL_GPU_SLOTS_MAX) {
+				struct ctil_rt_domain *d = &tmp.slots[tmp.nslots++];
+				memset(d, 0, sizeof *d);
+				d->slot = idx;
+				d->launch_fs = a[0];
+				d->op_fs = a[1];
+				d->lane_fs = a[2];
+				d->mbps = a[3];
+				d->int64_ok = i64 ? 1u : 0u;
+			}
+		} else if (sscanf(p, "kernel %u %llx %llu %llu", &idx, &a[0], &a[1], &a[2]) == 4) {
+			if (tmp.nkernels < CTIL_RT_KERNELS_MAX) {
+				struct ctil_rt_kernel_cal *k = &tmp.kernels[tmp.nkernels++];
+				k->slot = idx;
+				k->key = a[0];
+				k->lat_fs = a[1];
+				k->per_fs = a[2] ? a[2] : 1u;
+				k->obs_n = 0;
+				k->from_file = 1;
+			}
+		}
+	}
+	fclose(f);
+	tmp.loaded = (tmp.cpu_cycle_fs > 0 || tmp.nslots > 0 || tmp.nkernels > 0 || tmp.step_fs > 0) ? 1 : 0;
+	gpu_lock();
+	g_rt_cal = tmp;
+	gpu_unlock();
+	return tmp.loaded;
+}
+
+uint32_t ctil_gpu_rt_domains(uint64_t kernel_key, int allow_probe,
+                             uint64_t *cpu_cycle_fs_out, uint64_t *step_fs_out,
+                             struct ctil_rt_domain *out, uint32_t max_out)
+{
+	struct ctil_gpu_slot *slots = NULL;
+	struct ctil_gpu_probe *probes = NULL;
+	struct ctil_cpu_probe cpr;
+	uint32_t nslots = 0, nprobes = 0, n = 0, i, j;
+	uint64_t cy = 0, st = 0;
+
+	gpu_lock();
+	if (g_rt_cal.loaded) {
+		cy = g_rt_cal.cpu_cycle_fs;
+		st = g_rt_cal.step_fs;
+		for (i = 0; i < g_rt_cal.nslots && n < max_out; i++) {
+			struct ctil_rt_domain d = g_rt_cal.slots[i];
+			uint64_t kl = 0, kp = 0;
+			if (g_force_slot != UINT32_MAX && d.slot != g_force_slot)
+				continue;
+			if (rt_find_kernel_locked(d.slot, kernel_key, &kl, &kp)) {
+				d.klat_fs = kl;
+				d.kper_fs = kp;
+			}
+			if (out)
+				out[n] = d;
+			n++;
+		}
+	}
+	if (n == 0) {
+		(void)gpudisp_ensure_probed_locked(allow_probe, &slots, &nslots, &probes, &nprobes, &cpr);
+		if (cy == 0)
+			cy = cpr.ok ? (cpr.cycle_fs ? cpr.cycle_fs : cpr.op_fs) : 0;
+		for (i = 0; i < nprobes && n < max_out; i++) {
+			uint32_t idx = probes[i].index;
+			const struct ctil_gpu_slot *sl = NULL;
+			struct ctil_rt_domain d;
+			uint64_t kl = 0, kp = 0;
+			if (!probes[i].ok || probes[i].op_fs == 0 || probes[i].lane_fs == 0)
+				continue;
+			for (j = 0; j < nslots; j++) {
+				if (slots[j].index == idx) {
+					sl = &slots[j];
+					break;
+				}
+			}
+			if (!sl || sl->shadowed || sl->compute_queues == 0)
+				continue;
+			if (g_force_slot != UINT32_MAX && idx != g_force_slot)
+				continue;
+			memset(&d, 0, sizeof d);
+			d.slot = idx;
+			d.int64_ok = sl->int64_ok;
+			d.launch_fs = probes[i].launch_fs;
+			d.op_fs = probes[i].op_fs;
+			d.lane_fs = probes[i].lane_fs;
+			d.mbps = rt_probe_mbps(&probes[i]);
+			if (rt_find_kernel_locked(idx, kernel_key, &kl, &kp)) {
+				d.klat_fs = kl;
+				d.kper_fs = kp;
+			}
+			if (out)
+				out[n] = d;
+			n++;
+		}
+	}
+	if (cy == 0) {
+		if (!allow_probe) {
+			ctil_cpu_probe(&cpr);
+			cy = cpr.ok ? (cpr.cycle_fs ? cpr.cycle_fs : cpr.op_fs) : UINT64_C(200000);
+		} else {
+			cy = UINT64_C(200000);
+		}
+	}
+	gpu_unlock();
+	if (cpu_cycle_fs_out)
+		*cpu_cycle_fs_out = cy;
+	if (step_fs_out)
+		*step_fs_out = st;
+	return n;
+}
+
+/* Minimum CPU batch cost (thousandths of a core cycle: 50k cycles ~= 10 us at 5 GHz) below which
+ * ctil_passplan_pick skips GPU probing completely when neither force_gpu nor a calibration file is active. */
+#define CTIL_GPU_PROBE_MIN_MC UINT64_C(50000000)
+
+int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
+                       uint64_t cpu_small_mc, uint64_t cpu_wrk_start_mc,
+                       uint64_t cpu_wrk_per_mc, uint32_t wrk_avail)
+{
+	uint64_t cpu_1_mc, cpu_w_mc, cpu_best_mc, cpu_best_fs, best_gpu_fs = UINT64_MAX;
+	uint64_t cy = 0, ops, xfer_bytes, kkey;
+	struct ctil_rt_domain doms[CTIL_GPU_SLOTS_MAX];
+	uint32_t nd, i;
+	int cpu_plan, force_gpu, cal_loaded;
+
+	if (n == 0)
+		return CTIL_PLAN_SERIAL;
+	cpu_1_mc = sat_mul_u64((uint64_t)n, cpu_small_mc ? cpu_small_mc : UINT64_C(1));
+	if (wrk_avail && n > 1u) {
+		uint64_t w = sat_mul_u64((uint64_t)n, cpu_wrk_per_mc);
+		cpu_w_mc = (cpu_wrk_start_mc + w < cpu_wrk_start_mc) ? UINT64_MAX : cpu_wrk_start_mc + w;
+	} else {
+		cpu_w_mc = UINT64_MAX;
+	}
+	cpu_best_mc = (cpu_w_mc < cpu_1_mc) ? cpu_w_mc : cpu_1_mc;
+	cpu_plan = (cpu_w_mc < cpu_1_mc) ? CTIL_PLAN_WORKERS : CTIL_PLAN_SERIAL;
+
+	if (!kdesc || kdesc->nblobs == 0 || !kdesc->blobs)
+		return cpu_plan;
+
+	gpu_lock();
+	force_gpu = g_gpu_force_gpu;
+	cal_loaded = g_rt_cal.loaded;
+	gpu_unlock();
+
+	if (force_gpu)
+		return CTIL_PLAN_GPU;
+	if (!cal_loaded && cpu_best_mc < CTIL_GPU_PROBE_MIN_MC)
+		return cpu_plan;
+
+	ops = kdesc->ops_per_item ? kdesc->ops_per_item : UINT64_C(1);
+	xfer_bytes = kdesc_xfer_bytes(kdesc, n);
+	kkey = rt_kdesc_key(kdesc, "vk");
+	nd = ctil_gpu_rt_domains(kkey, 1, &cy, NULL, doms, CTIL_GPU_SLOTS_MAX);
+	if (nd == 0 || cy == 0)
+		return cpu_plan;
+
+	cpu_best_fs = rt_mc_to_fs(cpu_best_mc, cy);
+	for (i = 0; i < nd; i++) {
+		const struct ctil_rt_domain *d = &doms[i];
+		uint64_t xfer, work_probe, work_cal = 0, work, total;
+		if (kdesc->needs_int64 && !d->int64_ok)
+			continue;
+		xfer = rt_xfer_fs(xfer_bytes, d->mbps);
+		work_probe = sat_mul_u64(sat_mul_u64((uint64_t)n, ops), d->op_fs);
+		{
+			uint64_t lane_floor = sat_mul_u64(ops, d->lane_fs);
+			if (lane_floor > work_probe)
+				work_probe = lane_floor;
+		}
+		if (d->kper_fs > 0 || d->klat_fs > 0) {
+			work_cal = sat_mul_u64((uint64_t)n, d->kper_fs);
+			if (d->klat_fs > work_cal)
+				work_cal = d->klat_fs;
+		}
+		work = work_cal > work_probe ? work_cal : work_probe;
+		total = d->launch_fs;
+		total = (total + xfer < total) ? UINT64_MAX : total + xfer;
+		total = (total + work < total) ? UINT64_MAX : total + work;
+		if (total < best_gpu_fs)
+			best_gpu_fs = total;
+	}
+	return best_gpu_fs < cpu_best_fs ? CTIL_PLAN_GPU : cpu_plan;
 }
 
 void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
@@ -2892,8 +3288,8 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		cpu_per = 1u;
 
 	/* the dispatch runs every iteration on the GPU: compare the whole batch there against the whole batch on the
-	 * CPU, honoring both the runtime device probe (probe_batch_fs) and calibrated compile-time prices (gl, gp,
-	 * cal_lat_fs from plancore / --gpu-cal) when supplied */
+	 * CPU, honoring the runtime device probe (probe_batch_fs), any compiled calibration (gl, gp, cal_lat_fs),
+	 * and any runtime calibration/adaptive observation (g_rt_cal) */
 	gpu_total = probe_batch_fs(&probe, n, ops, up_bytes + rb_bytes);
 	if (gl > 0 || gp > 0 || kdesc->cal_lat_fs > 0) {
 		uint64_t cal_work = sat_mul_u64((uint64_t)n, gp);
@@ -2904,8 +3300,26 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		if (cal_total > gpu_total)
 			gpu_total = cal_total;
 	}
+	{
+		uint64_t kkey = rt_kdesc_key(kdesc, slot.backend ? slot.backend : "vk");
+		uint64_t rlat = 0, rper = 0;
+		int has_rt;
+		gpu_lock();
+		has_rt = rt_find_kernel_locked(slot.index, kkey, &rlat, &rper);
+		gpu_unlock();
+		if (has_rt && (rlat > 0 || rper > 0)) {
+			uint64_t fixed = probe_batch_fs(&probe, 0u, 0u, up_bytes + rb_bytes);
+			uint64_t rwork = sat_mul_u64((uint64_t)n, rper);
+			uint64_t rtot;
+			if (rlat > rwork)
+				rwork = rlat;
+			rtot = (fixed + rwork < fixed) ? UINT64_MAX : fixed + rwork;
+			if (rtot > gpu_total)
+				gpu_total = rtot;
+		}
+	}
 	cpu_total = sat_mul_u64((uint64_t)n, cpu_per);
-	if (!force_gpu && gpu_total >= cpu_total) {
+	if (!force_gpu && !force_fail && gpu_total >= cpu_total) {
 		free(buf_byte_offs);
 		free(buf_off_words);
 		free(buf_wcnts);
@@ -3091,6 +3505,17 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 	g_gpu_stats.last_n = n;
 	g_gpu_stats.last_dispatch_fs = t_disp1 > t_disp0 ? (t_disp1 - t_disp0) * UINT64_C(1000000) : 0;
+	{
+		/* record steady-state kernel execution time (excluding cold pipeline compilation) into adaptive cache
+		 * when compute clearly exceeds fixed launch+transfer overhead (avoiding clock/DMA jitter on tiny kernels) */
+		uint64_t fixed = probe_batch_fs(&probe, 0u, 0u, up_bytes + rb_bytes);
+		uint64_t steady_fs = g_last_vk_exec_ns ? g_last_vk_exec_ns * UINT64_C(1000000)
+		                                       : g_gpu_stats.last_dispatch_fs;
+		if (steady_fs > sat_mul_u64(fixed, UINT64_C(2))) {
+			uint64_t exec_fs = steady_fs - fixed;
+			rt_observe_kernel_locked(slot.index, g_gpu_stats.last_key, n, wg_size, exec_fs);
+		}
+	}
 	log_fn = g_dispatch_log;
 	gpu_unlock();
 	if (log_fn) {
