@@ -40,6 +40,7 @@ typedef struct {
     long long c; /* K_CONST */
     int w;       /* K_BITS: the width */
     char* s;     /* the Lisp text (K_CONST too) */
+    int sgn;     /* K_INT: a signed product or quotient (IMUL's, IDIV's), which can be negative */
 } V;
 
 typedef struct {
@@ -48,6 +49,7 @@ typedef struct {
     int k, w;      /* K_CONST (c), K_BITS (w), K_INT, K_BOOL */
     long long c;
     int declared;  /* a Lisp variable exists (bound in the body's LET) */
+    int sgn;       /* it holds a signed value (V's sgn): a wide one is declared signed-byte, not unsigned-byte */
     int has_c;     /* c holds its latest constant value (even when declared for another branch/step) */
     char* lisp_alias; /* read as this text instead (a loop's closed form) */
     char lane_src[48]; /* operand name when initialized from a vector slice (COUNT_0 := SRC2[31:0]) */
@@ -576,7 +578,9 @@ static V binop(Cx* c, const char* op, int sign, V a, V b) {
             /* IMUL's 'Signed multiplication' (erratum E-9): the operands' signed values */
             char* sa = a.k == K_BITS ? fmt("(sext %d %s)", a.w, a.s) : as_int(a);
             char* sb = b.k == K_BITS ? fmt("(sext %d %s)", b.w, b.s) : as_int(b);
-            return vint(fmt("(* %s %s)", sa, sb));
+            V v = vint(fmt("(* %s %s)", sa, sb));
+            v.sgn = 1;
+            return v;
         }
         return vint(fmt("(* %s %s)", as_int(a), as_int(b)));
     }
@@ -588,8 +592,10 @@ static V binop(Cx* c, const char* op, int sign, V a, V b) {
             char* sa = a.k == K_BITS ? fmt("(sext %d %s)", a.w, a.s) : as_int(a);
             /* by a constant, SAR's step: rounding toward negative infinity, as its comment says; by a value,
                IDIV's: truncated toward zero (its override, E-2) */
-            if (b.k == K_CONST) return vint(fmt("(floor %s %s)", sa, b.s));
-            return vint(fmt("(truncate %s %s)", sa, b.k == K_BITS ? fmt("(sext %d %s)", b.w, b.s) : as_int(b)));
+            V v = b.k == K_CONST ? vint(fmt("(floor %s %s)", sa, b.s))
+                                 : vint(fmt("(truncate %s %s)", sa, b.k == K_BITS ? fmt("(sext %d %s)", b.w, b.s) : as_int(b)));
+            v.sgn = 1;
+            return v;
         }
         return vint(fmt("(floor %s %s)", as_int(a), as_int(b)));
     }
@@ -1771,6 +1777,7 @@ static int target_store(Cx* c, unsigned t, V v, Store* st, int whole_only) {
         }
         if (v.k == K_CONST && !c->rt) l->c = v.c, l->has_c = 1;
         else l->has_c = 0;
+        if (v.k == K_INT && v.sgn) l->sgn = 1;
         st->var[0] = l->lisp, st->n = 1, st->readback = l->lisp;
         if (l->k == K_BITS) st->val[0] = as_bits(v, l->w), st->w = l->w;
         else if (l->k == K_BOOL) st->val[0] = as_bool(c, v);
@@ -3869,7 +3876,10 @@ const char* sd_semantics(Form* f, Buf* out, Buf* attrs) {
             if (c->loc[k].declared && c->loc[k].k == K_BITS && c->loc[k].w > 64 &&
                 c->loc[k].w <= (c->f->vlen == 512 ? 512 : 256)) {
                 if (!any) buf_str(out, "\n    (declare");
-                buf_fmt(out, " (type (unsigned-byte %d) %s)", c->loc[k].w, c->loc[k].lisp);
+                /* IMUL's TMP_XP holds the signed product of two operands of W/2 bits (its SignExtend compare
+                   reads it as signed): (signed-byte W), as an (unsigned-byte W) trapped on a negative product */
+                buf_fmt(out, " (type (%s %d) %s)", c->loc[k].sgn ? "signed-byte" : "unsigned-byte", c->loc[k].w,
+                        c->loc[k].lisp);
                 any = 1;
             }
         if (any) buf_str(out, ")");

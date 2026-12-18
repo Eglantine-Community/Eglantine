@@ -2626,7 +2626,7 @@
   (:props :opcode "REX.W + F7 /5" :asm "IMUL r/m64" :page "IMUL" :opsize 64
    :undefined (pf af zf sf))
   (let ((tmp-xp 0))
-    (declare (type (unsigned-byte 128) tmp-xp))
+    (declare (type (signed-byte 128) tmp-xp))
     (setq tmp-xp (* (sext 64 rax) (sext 64 dest)))
     (psetq rax (wrap 64 (wrap 128 tmp-xp)) rdx (wrap 64 (ash (wrap 128 tmp-xp) -64)))
     (if (= (sext 64 (wrap 64 tmp-xp)) tmp-xp)

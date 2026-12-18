@@ -1,6 +1,7 @@
 ;;;; lowerwide.lisp - forms whose temporaries are wider than 64 bits, lowered to C and run: PMOVZXBW, PMOVSXBW,
 ;;;; PACKUSDW, PUNPCKLBW, VPMOVZXBW ymm, GF2P8AFFINEQB, VPMOVM2B and EVEX.128 VPERMILPS, each on a register whose
-;;;; bytes all differ.
+;;;; bytes all differ; and IMUL r/m64, whose 128-bit TMP_XP holds a signed product (a negative one trapped,
+;;;; "value out of range", when sdmgen declared it unsigned-byte 128).
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; ctil grows a local's type at each assignment and freezes it at its storage class after a few: a TEMP
@@ -31,6 +32,17 @@
         (aref (x86-xmm *t-cpu*) 0) #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
         (aref (x86-ymmh *t-cpu*) 0) #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF))
 
+(defun t-imul (what rax src)
+  "IMUL r/m64 of RAX by SRC (in rcx): WHAT, then rdx:rax and CF"
+  (declare (type u64 rax src))
+  (setf (aref (x86-gprs *t-cpu*) 0) rax (aref (x86-gprs *t-cpu*) 1) src (aref (x86-gprs *t-cpu*) 2) 0)
+  (x86/imul.r/m64 *t-cpu* 1)
+  (host-write-string what) (host-write-string " ")
+  (host-write-hex (aref (x86-gprs *t-cpu*) 2) 16) (host-write-string ":")
+  (host-write-hex (aref (x86-gprs *t-cpu*) 0) 16) (host-write-string " cf ")
+  (host-write-dec (ldb (byte 1 0) (x86-rflags *t-cpu*)))
+  (host-newline))
+
 (define-entry main "main" ()
   (t-fill) (x86/pmovzxbw.xmm.xmm/m64 *t-cpu* 0 1) (t-show "pmovzxbw")
   (t-fill) (x86/pmovsxbw.xmm.xmm/m64 *t-cpu* 0 1) (t-show "pmovsxbw")
@@ -43,5 +55,9 @@
   (t-fill) (setf (aref (x86-k *t-cpu*) 1) #xA55A) (x86/vpmovm2b.xmm.k *t-cpu* 0 1) (t-show "vpmovm2b k1")
   ;; a form whose page's temporary is 512 bits (TMP_DEST[511:0]), wider than ctil stores: left undeclared
   (t-fill) (x86/vpermilps.xmm.xmm/m128.imm8~2 *t-cpu* 0 1 #x1B) (t-show "vpermilps imm 1B (EVEX.128)")
+  ;; IMUL r/m64: -1 * 3 = -3 (fits, CF 0); -2^63 * 2 = -2^64 (does not fit, CF 1); 2^62 * 4 = 2^64 (CF 1)
+  (t-imul "imul -1*3" #xFFFFFFFFFFFFFFFF 3)
+  (t-imul "imul -2^63*2" #x8000000000000000 2)
+  (t-imul "imul 2^62*4" #x4000000000000000 4)
   nil)
 #-ctil (main)
