@@ -159,8 +159,10 @@
                ;; xmm16..xmm31: only an EVEX form names them (src/isa/x86/state.lisp, DEFREACH), on a host
                ;; with AVX-512VL
                :vector-file (:package "ISA.X86" :state "X86" :file "XMM" :prefix "XMM" :model "HOST" :alias :wide))
-      ;; no membase: a guest address's host offset is the displacement's base, HOST-EA's window, or a call
-      (:i386 :name "IA-32" :word-bits 32 :cmake-host :i386 :isel-host :i386 :layer "emitx86.lisp" :membase nil :bulk-mem nil :min-scratch 3)
+      ;; no membase: a guest address's host offset is the displacement's base, HOST-EA's window, or a call;
+      ;; only EAX..EBX have 8-bit low forms (SETcc), and ESI/EDI double as hot aliases or overflow scratch
+      (:i386 :name "IA-32" :word-bits 32 :cmake-host :i386 :isel-host :i386 :layer "emitx86.lisp" :membase nil :bulk-mem nil :min-scratch 3
+             :slot-bits 16 :byte-regs ("EAX" "ECX" "EDX" "EBX") :overlap-scratch t)
       ;; X0 the calls' argument and result, X29 and X30 the frame record's (emita64.lisp)
       (:a64 :name "A64" :word-bits 64 :cmake-host :a64 :isel-host :a64 :layer "emita64.lisp" :membase t :bulk-mem t :min-scratch 6 :own ("X0" :fp :link)
             :vector-file (:package "ISA.A64" :state "A64" :file "VREG" :prefix "V" :alias :top))
@@ -324,19 +326,26 @@
            (p (regmap-allocatable host))
            (bases (if (host-layer host :membase) '(:membase :context) '(:context)))
            (n (length p))
+           (byte-regs (host-layer host :byte-regs))
+           (overlap (host-layer host :overlap-scratch))
            (na (max 0 (min *regmap-alias-most* (- n (length bases) *regmap-scratch-want*))))
            (ns (- n (length bases) na))
-           (low (subseq p 0 ns))
-           (base-regs (subseq p ns (+ ns (length bases))))
-           (top (subseq p (+ ns (length bases))))
+           (low (if byte-regs
+                    (remove-if-not (lambda (r) (member r byte-regs :test #'string=)) p)
+                    (subseq p 0 ns)))
+           (rest-p (and byte-regs (remove-if (lambda (r) (member r byte-regs :test #'string=)) p)))
+           (base-regs (if byte-regs (subseq rest-p 0 (length bases)) (subseq p ns (+ ns (length bases)))))
+           (top (if byte-regs (subseq rest-p (length bases)) (subseq p (+ ns (length bases)))))
            (call (append (abi-args a :int) (abi-results a :int)))
            (saved (abi a :callee-saved))
-           (scratch (append (remove-if (lambda (r) (or (member r call :test #'string=) (member r saved :test #'string=)))
-                                       low)
-                            (remove-if-not (lambda (r) (and (member r call :test #'string=)
-                                                            (not (member r saved :test #'string=))))
+           (scratch (if byte-regs
+                        (if overlap (append low top) low)
+                        (append (remove-if (lambda (r) (or (member r call :test #'string=) (member r saved :test #'string=)))
                                            low)
-                            (remove-if-not (lambda (r) (member r saved :test #'string=)) low)))
+                                (remove-if-not (lambda (r) (and (member r call :test #'string=)
+                                                                (not (member r saved :test #'string=))))
+                                               low)
+                                (remove-if-not (lambda (r) (member r saved :test #'string=)) low))))
            ;; a layer whose maps name the vector roles: one whose every encoding does not name all its vectors
            (vfile (let ((v (host-layer host :vector-file))) (and v (eq (getf v :alias) :wide) v)))
            (roles
@@ -607,11 +616,15 @@
                  (key (intern (symbol-name st) :keyword)))
             (values key isa st))))))
 
-  (defun rec-derived-keys (isa state)
-    "derived regmap :keys for GUEST from ISA and STATE declarations"
+  (defun rec-derived-keys (isa state &optional host)
+    "derived regmap :keys for GUEST from ISA, STATE, and HOST layer declarations"
     (let* ((gpr (or (find :gpr (find-regs state) :key #'rf-role)
                     (error "~S declares no register file of role :gpr (DEFREGS)" state)))
            (bits (regmap-guest-gpr-bits state isa))
+           (hbits (or (and host (host-layer host :word-bits)) 64))
+           (split (and (<= bits 64) (> bits hbits)))
+           (eff-bits (if split hbits bits))
+           (eff-gprs (if split (* (rf-count gpr) (floor bits hbits)) (rf-count gpr)))
            (ctrl (find-control state))
            (aw (getf ctrl :addr-width 64))
            (pc-bits (cond ((<= aw 8) 8) ((<= aw 16) 16) ((<= aw 32) 32) (t 64)))
@@ -620,28 +633,34 @@
            (shift (if (plusp align) (1- (integer-length align)) 0))
            (delay (getf ctrl :delay 0))
            (ib (getf ctrl :insn-bytes 4))
-           (keys (list (list :gpr-bits bits) (list :pc-bits pc-bits))))
-      (when (and (<= bits 64) (/= (rf-count gpr) 32))
-        (setq keys (append keys (list (list :gprs (rf-count gpr))))))
+           (sbits (and host (host-layer host :slot-bits)))
+           (keys (list (list :gpr-bits eff-bits) (list :pc-bits pc-bits))))
+      (when (and (<= bits 64) (/= eff-gprs 32))
+        (setq keys (append keys (list (list :gprs eff-gprs)))))
       (when (/= shift 2)
         (setq keys (append keys (list (list :slot-shift shift)))))
       (when (and (eql delay 1) (integerp ib))
         (setq keys (append keys (list (list :npc-step ib)))))
+      (when sbits
+        (setq keys (append keys (list (list :slot-bits sbits)))))
       keys)))
 
-(defmacro define-auto-regmap (guest &optional (host :x86))
+(defmacro define-auto-regmap (guest &optional (host :x86) &key key (gpr-alias :auto) (stack-host :auto) pins keys)
   "derive and install a register map for GUEST on HOST purely from core/ISA declarations"
-  (multiple-value-bind (key isa state) (rec-resolve-guest guest)
+  (multiple-value-bind (dkey isa state) (rec-resolve-guest guest)
     (let* ((hkey (rec-host-by-tag host))
            (gpr (find :gpr (find-regs state) :key #'rf-role))
            (bits (regmap-guest-gpr-bits state isa))
-           (keys (rec-derived-keys isa state))
-           (table (regmap-derive hkey :gpr-alias (not (> bits 64))
-                                      :stack-host (regmap-stack-host hkey)
+           (use-alias (if (eq gpr-alias :auto) (not (> bits 64)) gpr-alias))
+           (use-stack (if (eq stack-host :auto) (regmap-stack-host hkey) (and stack-host (regmap-stack-host hkey))))
+           (dkeys (or keys (rec-derived-keys isa state hkey)))
+           (table (regmap-derive hkey :gpr-alias use-alias
+                                      :stack-host use-stack
                                       :vec-alias (eql bits 128)
                                       :wide-vectors (host-wide-vectors-p hkey)
-                                      :keys keys)))
-      `(define-regmap ,key ,table :state ,(and (integerp (rf-width gpr)) state)))))
+                                      :pins pins
+                                      :keys dkeys)))
+      `(define-regmap ,(or key dkey) ,table :state ,(and (integerp (rf-width gpr)) state)))))
 
 (defmacro define-regmap-tables ()
   (let ((scratch (regmap-numbers :scratch)))

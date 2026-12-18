@@ -8,7 +8,7 @@
                                         (ash (aref *rec-code* (+ p 2)) 16) (ash (aref *rec-code* (+ p 3)) 24)))))
 (rec-begin-insn)
 (let ((p *rec-pos*))
-  (format t "sth: REV16 W17, W9; STRH W17, [X20, W10, UXTW]~%")
+  (format t "sth: REV16 W17, W9; STRH W17, [X19, W10, UXTW]~%")
   (rec-a64-rev16 17 9)
   (rec-a64-mem 0 16 17 10)
   (a64emit-words p))
@@ -58,7 +58,7 @@
     (rec-emit-chain-add-native 3)
     (rec-patch-rel32 nz)
     (rec-patch-rel32 skip))
-  (a64emit-check p '(#xd2800031 #x39000e71 #xb9400671 #x34000091 #xb9400671 #x350000d1
+  (a64emit-check p '(#xd2800031 #x39000e91 #xb9400691 #x34000091 #xb9400691 #x350000d1
                      #x14000005 #xf94033ef #xb94011f1 #x11000e31 #xb90011f1)))
 
 ;; A direct branch, masked PC step and indirect jump. Use X21 as the optional stack host.
@@ -71,8 +71,8 @@
   (rec-emit-stack-add 21 8)
   (rec-emit-stack-access 21 1 16 9 6)
   (rec-emit-stack-access 21 0 32 9 -4)
-  (a64emit-check p '(#xb9400669 #x7100013f #xd2800290 #xd2800191 #x1a911209 #x11001129
-                     #xd2801ff1 #x0a110129 #xb9400a6a #xf9400270 #xd281fff1 #x0a110210
+  (a64emit-check p '(#xb9400689 #x7100013f #xd2800290 #xd2800191 #x1a911209 #x11001129
+                     #xd2801ff1 #x0a110129 #xb9400a8a #xf9400290 #xd281fff1 #x0a110210
                      #x8b304295 #xd10042b5 #x910022b5 #x79400ea9 #x92800070 #xb8306aa9)))
 
 ;; RAM-map guards, code-watch line checks, byte-swapped RAM reads/writes, and indexed window accesses.
@@ -98,9 +98,9 @@
                      #x7100413f #x54000423 #x7100413f #x540003e8 #xd2800071 #x6a11013f
                      #x54000381 #x2a0a03eb #x53087d6b #xd282468c #x386b4990 #x350002f0
                      #xcb1402ab #xd100116b #xd348fd6b #xd282468c #x386b6990 #x35000230
-                     #xd29ffff1 #xf2a003f1 #x0a11012a #x786a4a89 #x5ac00529 #xb86a4a89
-                     #x5ac00929 #xf86a4a89 #xdac00d29 #xb82a4a89 #x11004150 #x5ac00531
-                     #x78304a91 #x11004150 #xb8704a89 #x5ac00929)))
+                     #xd29ffff1 #xf2a003f1 #x0a11012a #x786a4a69 #x5ac00529 #xb86a4a69
+                     #x5ac00929 #xf86a4a69 #xdac00d29 #xb82a4a69 #x11004150 #x5ac00531
+                     #x78304a71 #x11004150 #xb8704a69 #x5ac00929)))
 
 ;; Link-guard accumulator primitives and inline bulk-mem fill/copy loops.
 (let ((p *rec-pos*))
@@ -113,11 +113,11 @@
     (let ((ov (rec-emit-bulk-mem 2 (rec-bulk-dst-reg) (rec-bulk-src-reg) 0 32)))
       (rec-patch-rel32 ov)
       (rec-patch-rel32 g)))
-  (a64emit-check p '(#xf940126a #xf940166b #xca0b014a #x3940c26b #xaa0b014a #xb940366b
-                     #xd2a00031 #x0a11016b #xaa0b014a #xf940766b #xd2b00011 #x4b11016b
-                     #xd2800071 #xf2bffc11 #x0a11016b #xaa0b014a #xb500022a #x8b2a428a
+  (a64emit-check p '(#xf940128a #xf940168b #xca0b014a #x3940c28b #xaa0b014a #xb940368b
+                     #xd2a00031 #x0a11016b #xaa0b014a #xf940768b #xd2b00011 #x4b11016b
+                     #xd2800071 #xf2bffc11 #x0a11016b #xaa0b014a #xb500022a #x8b2a426a
                      #xd280080d #xd2800b4e #x3800154e #xf10005ad #x54ffffc1 #x4b0b014c
-                     #x7100819f #x54000103 #x8b2b428b #x8b2a428a #xd280040d #x3840156e
+                     #x7100819f #x54000103 #x8b2b426b #x8b2a426a #xd280040d #x3840156e
                      #x3800154e #xf10005ad #x54ffffa1)))
 
 (let ((p *rec-pos*))
@@ -132,7 +132,7 @@
 (let ((p *rec-pos*))
   (rec-a64-ctx 8 0 16 65536)
   (rec-state-out 3 9 9)
-  (a64emit-check p '(#xd2a00031 #xf8316a70 #xd3402130 #xd2800071 #x78316a70)))
+  (a64emit-check p '(#xd2a00031 #xf8316a90 #xd3402130 #xd2800071 #x78316a90)))
 
 (setf (aref *rec-alias* 0) 9 (aref *rec-alias* 1) 10)
 (let ((p *rec-pos*))
@@ -171,12 +171,12 @@
   (rec-g2v 4 9)                              ; FMOV D4, X9 (proved :gpr-to-v128)
   (rec-f2g 32 10 2)                          ; FMOV W10, S2
   (rec-f2g 64 11 6)                          ; FMOV X11, D6
-  (rec-a64-vctx 1 2 64)                      ; LDR Q2, [X19, #64]
-  (rec-a64-vctx 0 7 80)                      ; STR Q7, [X19, #80]
-  (rec-a64-vmem 1 1 12)                      ; LDR Q1, [X20, W12, UXTW]
-  (rec-a64-vmem 0 1 12)                      ; STR Q1, [X20, W12, UXTW]
+  (rec-a64-vctx 1 2 64)                      ; LDR Q2, [X20, #64]
+  (rec-a64-vctx 0 7 80)                      ; STR Q7, [X20, #80]
+  (rec-a64-vmem 1 1 12)                      ; LDR Q1, [X19, W12, UXTW]
+  (rec-a64-vmem 0 1 12)                      ; STR Q1, [X19, W12, UXTW]
   (a64emit-check p '(#x4ea51ca3 #x9e670124 #x1e26004a #x9e6600cb
-                     #x3dc01262 #x3d801667 #x3cec4a81 #x3cac4a81)))
+                     #x3dc01282 #x3d801687 #x3cec4a61 #x3cac4a61)))
 
 ;; Verify gen-plan on derived NEON 3-address, NEON tied (MLA), scalar FP, and scalar FP compare (:fcc).
 (defmacro a64emit-vec-plans ()

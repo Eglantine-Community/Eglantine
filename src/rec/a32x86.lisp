@@ -41,7 +41,16 @@
 (in-package :rec)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (use-package :isa.a32 :rec))
+  (use-package :isa.a32 :rec)
+  (setq *rec-statics* '((isel::itstate *rec-itstate*))
+        *rec-note-slots* '(isel::cpsr)))
+
+;; Static translation state besides fields and pc: instruction set (*rec-thumb*) and ITSTATE.
+(declaim (type u32 *rec-thumb* *rec-it-now* *rec-it-cpsr* *rec-itstate*))
+(defparameter *rec-thumb* 0 "1: the block is Thumb code (T32 and T16), 0: A32")
+(defparameter *rec-it-now* 0 "ITSTATE before the instruction being translated")
+(defparameter *rec-it-cpsr* 0 "ITSTATE as the code so far leaves it in the CPSR")
+(defparameter *rec-itstate* 0 "ITSTATE as the emitters see it: its condition AL")
 
 ;;; ---- the emitters, from (a32-x86-tilings) ------------------------------------------------
 

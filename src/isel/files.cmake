@@ -350,7 +350,7 @@ foreach(guest ${XSPE_GUESTS})
             endif()
         elseif(host STREQUAL XSPE_HOST AND NOT XSPE_MACHINE_INTERP AND xspe_pair_has_needs
                AND EXISTS ${CMAKE_CURRENT_LIST_DIR}/guest-${g}.lisp
-               AND EXISTS ${PROJECT_SOURCE_DIR}/src/rec/${g}${h}m.lisp)
+               AND (EXISTS ${PROJECT_SOURCE_DIR}/src/rec/${g}${h}m.lisp OR EXISTS ${PROJECT_SOURCE_DIR}/src/rec/${g}${h}.lisp))
             list(APPEND xspe_isel_host_pairs ${g}${h})
             set(XSPE_ISEL_PAIR_ISAS_${g}${h} ${guest} ${host})
         endif()

@@ -55,7 +55,7 @@ plan calls the interpreter. So coverage only changes speed, never results.
 | `block.lisp` | the block table, keyed by address and mode; the translator of a guest that gives block.lisp's hooks |
 | `lcode.lisp` | `define-local-code`: the block table of a guest whose code lives in a writable memory of its own (the SPU's local store), blocks found by their words |
 | `guest.lisp` | `define-rec-guest`, `define-rec-auto-guest`, `define-rec-block-guest`: a guest's interface (its emitters, block ends and hooks, interpreter entries, translator and lookup) made from its declarations, one form a guest |
-| `a32x86m.lisp`, `a32x86.lisp` | the AArch32 guest's map and glue (below, "AArch32"): it gives block.lisp's hooks and is translated by `rec-translate-key` |
+| `a32x86.lisp` | the AArch32 guest's glue (below, "AArch32"; its map is derived by `define-auto-regmap`): it gives block.lisp's hooks and is translated by `rec-translate-key` |
 | `a64x86.lisp` | the A64 guest's glue (below, "A64"): its register map is derived via `define-auto-regmap`, its memory the wide space |
 | `place.lisp` | `define-place-prices`, `define-placement`: each instruction's price on the CPU host and on the GPU, and a program priced whole to choose where it runs |
 | `ppc.lisp` | the PowerPC guest's host-neutral glue (shared across `x86`, `i386` and `a64`): `rec-ppu-guest`, `host-code-run`, `define-rec-run-loops`, the scheduler's step, and GameCube blocks |
@@ -332,7 +332,7 @@ role (register ...) weight reason)` adds a finite weight to a register in a role
 role worth 1, so that without a preference the rule's map stands; the test
 `rec_regmapderive` prints each CPU host's derived map (RV64's from its ABI alone: no hand map, no layer yet) and
 every x86-64 pair's against the table it wrote by hand. Every x86-64 pair derives its map except the VU1's
-(`ps2x86m.lisp`, still a table); the A32 pair pins its vector scratch and aliases (one temporary, fifteen aliases)
+(`XSPE_REC_MACHINE_REGMAP_ps2x86` in `cmake/recpairs.cmake`); the A32 pair pins its vector scratch and aliases (one temporary, fifteen aliases)
 from its bring-up.
 
 **Assumption, to confirm:** the request named `%r10` both as the runtime
@@ -384,9 +384,9 @@ registers could all stay in registers; A64 has 32. The steps that follow, each o
      weighed out (weight 0) `rec_bytes_ppu`, `rec_bytes_spu`, `rec_bytes_vu1`, `rec_plans` are byte-identical;
      then the packed run's speed by `xspe-profile`.
 3. **Retire the fixed vector maps.** `:vec-scratch` and `:vec-alias` of a derived map, `host-vector-split`,
-   `veca64.lisp`'s `+rec-nvscratch+` and `*rec-valias-extra*`, the A32 pair's pins and `ps2x86m.lisp`'s table
-   become the solver's output or `(:hard ...)`/`(:prefer ...)` constraints with their reasons (the owner approves
-   `ps2x86m.lisp` first). `rec_regmapderive` and `rec_slots` then print the solver's homes.
+   `veca64.lisp`'s `+rec-nvscratch+` and `*rec-valias-extra*`, the A32 pair's pins and VU1's `:gpr-alias nil`
+   become the solver's output or `(:hard ...)`/`(:prefer ...)` constraints with their reasons. `rec_regmapderive`
+   and `rec_slots` then print the solver's homes.
 
 ## Blocks and trampolines
 
@@ -865,7 +865,7 @@ interpreter's) is in `src/sys/vita/README.md`, "Open items".
 The second guest: A32, T32 and T16 on one state (`src/isa/a32`), the auto pair
 `src/isel/a32x86.lisp` (`define-auto-pair "a32x86"` over `front.lisp` / `autopair.lisp`,
 searching A32, T32 and T16 with `:strategy :best`, `:limit 3600`) and
-`src/rec/a32x86m.lisp`, `a32x86.lisp` (the map and the glue). The generic
+`src/rec/a32x86.lisp` (its map is derived by `define-auto-regmap`). The generic
 parts gained what a second guest needs, each a constant of the build:
 
 | Need | Where |
@@ -1027,7 +1027,7 @@ imm32), cdecl calls and 7 registers.
 | the pair: a register as two 32-bit halves, `(:reg g)` the low half and `(:reg (+ 32 g))` the high half | `src/isel/mipsi386.lisp`, "The VR4300: 64-bit registers in two halves" (`vr4300-split`) |
 | the fact "high = sign of low", proved per plan; then the high half is `SAR 31` of the new low half, a `(:gpr-then n)` write after the other commits | `vr4300-sext-p`, `gen.lisp` |
 | the auto pair (every VR4300 instruction searched, sampled and proved, no list) where the build has the model: an instruction's native code and a branch's condition from its plans before the hand pair's; HI and LO as host words (`HI-HI` the bits 32 up, at the register's word + 4); a trap condition (overflow, the trap instructions, COP1's unusable check) tested before the commits, else the interpreter; such an instruction is not native in a delay slot | `src/isel/mipsi386.lisp` (`define-auto-pair "mipsi386"`), `mips-emitter-rows`, `rec-state-off` |
-| EBP the state; ESI EDI two hot registers; EAX ECX EDX EBX four temporaries (a 64-bit compare holds four values; SETcc writes only these four); no membase | `src/rec/mipsi386m.lisp` |
+| EBP the state; ESI EDI two hot registers; EAX ECX EDX EBX four temporaries (a 64-bit compare holds four values; SETcc writes only these four); no membase | `src/rec/regmap.lisp` (`define-auto-regmap`) |
 | the block table: 2^16 slots (1.3 MiB) on IA-32, for a 16 MiB i486; 2^20 on x86-64 | the register map's `:slot-bits`, `src/rec/block.lisp` |
 | blocks at aligned KSEG0/KSEG1 RDRAM addresses; COP0 moves, TLB, CACHE and register jumps are outside a block; an instruction that leaves the straight path (an exception, a jump, an interrupt, code written) leaves the block | `src/rec/mips.lisp` (`mips-outside-p`), `src/rec/n64.lisp` (`rec-step`) |
 | branches and their delay slots in a block: the condition from the branch's symexec (16 of 16 proved), the next pc selected without a jump (NEG, AND, ADD); a likely branch not taken leaves before its slot | `mips-branch-info` (isel), `rec-emit-branch` |
@@ -1181,7 +1181,7 @@ Status: not complete. The PS1's build for x86-64 has this recompiler by
 default (`XSPE_MACHINE_REC mips`, the CPU `r3000a`); `--interp`, or a build
 with `-DXSPE_MACHINE_INTERP=ON`, interprets. On IA-32 (the Windows 98
 kit) the R3000A is recompiled too: the IA-32 map holds a GPR as 32-bit
-words, as many as the model's `:xlen` gives (`src/rec/mipsi386m.lisp`:
+words, as many as the model's `:xlen` gives (`src/rec/regmap.lisp`'s `rec-derived-keys`:
 one for the R3000A, two halves for the VR4300), and the pair's terms are
 declared once for every 32-bit model (`src/isel/mipsi386.lisp`, "a 32-bit
 model": a register in a host register, a load's value in flight to the
@@ -1291,7 +1291,7 @@ interprets both); IA-32 has no register map of it, and runs it in the
 interpreter.
 
 The RSP is the machine's second MIPS guest on x86-64: its map is
-`src/rec/n64x86m.lisp`'s `:rsp`, its glue `src/rec/n64x86.lisp` (a
+`XSPE_REC_MACHINE_REGMAP_n64x86`'s `:rsp`, its glue `src/rec/n64x86.lisp` (a
 machine's own guest on one host: `src/rec/files.cmake`). Its emitters and
 its branches with their delay slots come from the macros the CPU's glue
 is made of (`src/rec/mips.lisp`: `define-mips-emitters`,
@@ -1449,7 +1449,7 @@ and LO, SA, bd and the instructions retired included).
 ## VU1 on x86-64 (the PS2)
 
 Status: not complete. The PS2's build for x86-64 runs VU1's micro
-programs in blocks (`src/rec/ps2x86.lisp`, its map `ps2x86m.lisp`'s
+programs in blocks (`src/rec/ps2x86.lisp`, its derived map's
 `:vu1`: a machine's own guest on one host, as the N64's RSP);
 `--vu1-interp` (and `--interp`) interprets them, `--vu1-lockstep` checks
 each block against the interpreter. A block holds the pairs from its
@@ -1504,7 +1504,7 @@ interpreter, called from the block.
 | the plans, searched once per build | `cmake/kit.cmake`, `gen/ppci386pl.lisp` |
 | Cell/PS3 `npc` is 32-bit (`ppu-addr-width`: LV2 effective addresses are 32 bits), so `*ppu-i386-addr-slots*` writes its low word; `LR` and `CTR` split as 2x32 limbs like GPRs | `util.lisp`, `ppci386.lisp`, `*ppu-i386-addr-slots*` |
 | a static choice inside a write (BO's bits, MFSPR's SPR) split into guarded variants | `ppu-i386-choices` |
-| EBP the state; EAX ECX EDX EBX ESI EDI temporaries, ESI EDI also hot halves in a block whose instructions need four temporaries or fewer (the SPU's map shares them); 2^16 table slots | `src/rec/ppci386m.lisp`, `emit.lisp` (`rec-choose-hot`) |
+| EBP the state; EAX ECX EDX EBX ESI EDI temporaries, ESI EDI also hot halves in a block whose instructions need four temporaries or fewer (the SPU's map shares them); 2^16 table slots | `src/rec/regmap.lisp` (`define-auto-regmap`), `emit.lisp` (`rec-choose-hot`) |
 | SETcc into a register without a byte form (ESI, EDI) through EAX; a shift by CL (`:fixed`); MUL's and IMUL's EDX | `gen.lisp` (`gen-steps`) |
 | guest memory: `[address + host-mem-base]`, one displacement (DOS: the window's 40000000h; 0 for the regions, guest = host) | `emit.lisp`, `rec-x86-mem` |
 | blocks link (`:chain t`): a normal exit jumps through its cell to the next block; on IA-32 the chain record stays the block's third argument and a link pops the frame and jumps (the caller's arguments are the next block's) | `src/rec/ppc.lisp`, `emit.lisp` (`rec-emit-link`, `rec-chain-arg`), `tools/ctil/resolute/dos/dos.c` (`host_code_run_chain`) |
@@ -1533,7 +1533,7 @@ IA-32 yet: a local table's cells (their epochs and page stamps,
 ## The PPU on A64 (the PS3 on Android)
 
 Status: active bring-up. An Android build (`XSPE_PLATFORM=android`, `XSPE_HOST=a64`) recompiles both the PPU
-(`ppca64m.lisp`, `src/rec/ppc.lisp`) and the SPU (`spua64m.lisp`, `spua64.lisp`) onto A64 (`xspe_rec_pairs` selects
+(`src/rec/ppc.lisp`, derived map) and the SPU (`spua64.lisp`, derived map) onto A64 (`xspe_rec_pairs` selects
 `ppca64 spua64` for PS3 on `a64`).
 
 | Part | Where |
@@ -1544,7 +1544,7 @@ Status: active bring-up. An Android build (`XSPE_PLATFORM=android`, `XSPE_HOST=a
 | the tiles: scalar integer, scalar FP and 128-bit NEON encodings derived directly from `src/isa/a64` (`guest-writes`) with no hand-authored mnemonic tables | `src/isel/a64.lisp`, `src/isel/a64vec.lisp` |
 | comparisons: scalar integer CMP/TST + CSET/CSEL (`cc-candidates`) and scalar FP FCMP + CSET/FCSEL (`a64-fcmp-tiles`) | `a64-cc-tiles`, `a64-fcmp-tiles` |
 | memory: `[membase, Waddr, UXTW]` flat 8-to-128-bit loads/stores and `[context + slot + addr]` secondary-space loads/stores | `a64-memory-tiles`, `a64-smem-tiles`, `rec-a64-mem`, `rec-a64-vmem`, `rec-a64-space` |
-| the block: AAPCS64, the ten callee-saved GPRs saved, the state in X19, guest memory in X20, hot PPU GPRs in X21-X28, temporaries X9-X15 and X1-X8; X16 and X17 the emitter's, X18 the platform's | `ppca64m.lisp`, `spua64m.lisp`, `emita64.lisp` |
+| the block: AAPCS64, the ten callee-saved GPRs saved, guest memory in X19, the state in X20, hot PPU GPRs in X21-X28, temporaries X8-X15 and X1-X7; X16 and X17 the emitter's, X18 the platform's | `regmap.lisp` (`define-auto-regmap`), `emita64.lisp` |
 | every word from `isa/a64`'s encodings (`a64w`, `a64-form-word`), branches and literal loads patched once their targets are known | `emita64.lisp`, `veca64.lisp` |
 | links as on x86-64: the chain record at `[sp, #96]`, both single-cell address blocks (PPU) and per-instance epoch-checked local-code cells (SPU, `*rec-cell-per-inst*`) | `emita64.lisp`, `rec-emit-link`; `ppc.lisp`, `spua64.lisp` |
 

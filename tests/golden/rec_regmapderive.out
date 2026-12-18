@@ -9,9 +9,9 @@ x86-64 (sysv-x86-64): may take rax rcx rdx rbx rbp rsi rdi r8 r9 r10 r11 r12 r13
   checked
 i386 (sysv-i386): may take eax ecx edx ebx ebp esi edi
   call eax ecx edx; own 
-  :context edi
-  :gpr-alias
-  :scratch ecx eax edx ebx ebp esi
+  :context ebp
+  :gpr-alias esi edi
+  :scratch eax ecx edx ebx esi edi
   :host i386
   checked
 a64 (aapcs64): may take x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28
