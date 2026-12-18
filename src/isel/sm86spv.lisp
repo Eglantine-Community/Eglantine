@@ -151,18 +151,47 @@
       isa.nvsass::txd isa.nvsass::txd-u)
     "SM86 instructions lowered onto SPIR-V by DEFINE-SM86-SPV-TRANSLATOR."))
 
+(declaim (type (simple-array (unsigned-byte 32) (32)) *sm86spv-dual-sph*))
+(defvar *sm86spv-dual-sph* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
+
 (defmacro define-sm86-translator (name &key (ir :spv) hosts (device-modes '(:nan-preserve :denorm-preserve :denorm-flush)))
   "Define an SM86 run-time translator NAME onto IR, :spv (DEFINE-SPV-TRANSLATOR) or :dxil (DEFINE-DXIL-TRANSLATOR,
    mxdx12.lisp's), from one declaration: SM86's guard, modifier sets, 18 constant banks, AIN/AOUT stage interface,
-   bindless handle tracker and *SM86SPV-NAMES*; DEVICE-MODES and the banks' set and storage binding are SPIR-V's"
+   bindless handle tracker and *SM86SPV-NAMES*; DEVICE-MODES and the banks' set and storage binding are SPIR-V's.
+   With it NAME-SETUP-SPH4 and NAME-SETUP-DUAL-VS, its stage interface from SPH v4 headers"
   (let ((spv (eq ir :spv)))
-    `(,(if spv 'define-spv-translator 'define-dxil-translator) ,name :isa isa.nvsass::sm86
-      :combine isa.nvsass:*sm86-modifier-sets* :decode isa.nvsass:sm86-decode :guard isa.nvsass:sm86-guard
-      :io (:in isa.nvsass::ain :out isa.nvsass::aout) :track-handle isa.nvsass:sm86-track-handle :names ,*sm86spv-names*
-      :hosts ,(or hosts (if spv '(:spv-float-flush-any :spv-float-any) '(:dxil-float-flush-any :dxil-float-any)))
-      ,@(if spv `(:device-modes ,device-modes :uniform-range 16384
-                  :arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :set 1 :storage 2 :banks 18)))
-            '(:arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :banks 18)))))))
+    (flet ((s (suffix) (gpuxl-sym name suffix)))
+      `(progn
+         (,(if spv 'define-spv-translator 'define-dxil-translator) ,name :isa isa.nvsass::sm86
+          :combine isa.nvsass:*sm86-modifier-sets* :decode isa.nvsass:sm86-decode :guard isa.nvsass:sm86-guard
+          :io (:in isa.nvsass::ain :out isa.nvsass::aout) :track-handle isa.nvsass:sm86-track-handle
+          :names ,*sm86spv-names*
+          :hosts ,(or hosts (if spv '(:spv-float-flush-any :spv-float-any) '(:dxil-float-flush-any :dxil-float-any)))
+          ,@(if spv `(:device-modes ,device-modes :uniform-range 16384
+                      :arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :set 1 :storage 2 :banks 18)))
+                '(:arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :banks 18)))))
+         (defun ,(s "SETUP-SPH4") (x sph4 stage &optional (parts 1))
+           ,(format nil "Configure ~A X for STAGE (shade-stage vertex or fragment) from the 32-word SPH v4 SPH4 -> 1, or 0
+   with its WHY the interface's when refused" (s "XL"))
+           (declare (type ,(s "XL") x) (type (simple-array (unsigned-byte 32) (32)) sph4)
+                    (type (unsigned-byte 8) stage parts))
+           (let ((ok (isa.nvsass:sm86-sph4-iface sph4 stage (,(s "IFACE") x) (,(s "IN-MAP") x) (,(s "IN-SCALE") x)
+                                                 (,(s "OUT-WORD") x) (,(s "OUT-REG") x))))
+             (declare (type (unsigned-byte 8) ok))
+             (if (= ok 0)
+                 (progn (setf (,(s "WHY") x) +gpuxl-why-interface+) 0)
+                 (progn (setf (,(s "STAGE") x) stage (,(s "PARTS") x) parts) 1))))
+         (defun ,(s "SETUP-DUAL-VS") (x sph-a entry-a end-a sph-b entry-b end-b)
+           ,(format nil "Configure ~A X for a dual vertex shader (VertexA + VertexB) from SPH v4 headers SPH-A and SPH-B"
+                    (s "XL"))
+           (declare (type ,(s "XL") x) (type (simple-array (unsigned-byte 32) (32)) sph-a sph-b)
+                    (type (unsigned-byte 32) entry-a end-a entry-b end-b))
+           (let ((merged *sm86spv-dual-sph*))
+             (dotimes (i 32) (setf (aref merged i) 0))
+             (isa.nvsass:sm86-sph4-dual sph-a sph-b merged)
+             (setf (aref (,(s "PART-ENTRY") x) 0) entry-a (aref (,(s "PART-END") x) 0) end-a
+                   (aref (,(s "PART-ENTRY") x) 1) entry-b (aref (,(s "PART-END") x) 1) end-b)
+             (,(s "SETUP-SPH4") x merged (gfx-code shade-stage vertex) 2)))))))
 
 ;; Try flush-to-zero before preserve (step 9 G9): .FTZ shaders get native DenormFlushToZero,
 ;; non-FTZ shaders fall back cleanly to DenormPreserve; mle selects exact NaN hosts.
@@ -170,38 +199,6 @@
   :hosts #.(if (eq (build-value :mode :hle) :mle)
                '(:spv-float-flush :spv-float)
                '(:spv-float-flush-any :spv-float-any)))
-
-(defun sm86spv-setup-sph4 (x sph4 stage &optional (parts 1))
-  "Configure SM86SPV-XL X for STAGE (shade-stage vertex or fragment) from 32-word SPH v4 SPH4.
-   Returns 1 on success, or 0 with SM86SPV-WHY set to +SPVXL-WHY-INTERFACE+ when refused."
-  (declare (type sm86spv-xl x)
-           (type (simple-array (unsigned-byte 32) (32)) sph4)
-           (type (unsigned-byte 8) stage)
-           (type (unsigned-byte 8) parts))
-  (let ((ok (isa.nvsass:sm86-sph4-iface sph4 stage (sm86spv-iface x)
-                                      (sm86spv-in-map x) (sm86spv-in-scale x)
-                                      (sm86spv-out-word x) (sm86spv-out-reg x))))
-    (declare (type (unsigned-byte 8) ok))
-    (if (= ok 0)
-        (progn (setf (sm86spv-why x) +spvxl-why-interface+) 0)
-        (progn (setf (sm86spv-stage x) stage (sm86spv-parts x) parts) 1))))
-
-(declaim (type (simple-array (unsigned-byte 32) (32)) *sm86spv-dual-sph*))
-(defvar *sm86spv-dual-sph* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
-
-(defun sm86spv-setup-dual-vs (x sph-a entry-a end-a sph-b entry-b end-b)
-  "Configure SM86SPV-XL X for a dual vertex shader (VertexA + VertexB) using SPH4 headers SPH-A and SPH-B."
-  (declare (type sm86spv-xl x)
-           (type (simple-array (unsigned-byte 32) (32)) sph-a sph-b)
-           (type (unsigned-byte 32) entry-a end-a entry-b end-b))
-  (let ((merged *sm86spv-dual-sph*))
-    (dotimes (i 32) (setf (aref merged i) 0))
-    (isa.nvsass:sm86-sph4-dual sph-a sph-b merged)
-    (setf (aref (sm86spv-part-entry x) 0) entry-a
-          (aref (sm86spv-part-end x) 0) end-a
-          (aref (sm86spv-part-entry x) 1) entry-b
-          (aref (sm86spv-part-end x) 1) end-b)
-    (sm86spv-setup-sph4 x merged (gfx-code shade-stage vertex) 2)))
 
 (defun sm86spv-module (x)
   "Return the underlying SPIR-V module of SM86SPV-XL X."

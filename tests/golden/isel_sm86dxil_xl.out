@@ -1,4 +1,8 @@
 int and float, combined modifiers: 10512 bytes, 5 parts
 wide and high imad, flo, sgxt, prmt: refused, why 2 at pc 0
 an unlisted instruction: refused, why 18 at pc 0
+vertex sph4 setup: 1
+pixel sph4 setup: 1
+dual vertex sph4 setup: 1, parts 2
+bad vertex sph4 setup: 0, why 10
 [exit 0]

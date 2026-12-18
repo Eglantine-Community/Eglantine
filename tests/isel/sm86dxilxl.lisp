@@ -5,8 +5,9 @@
 ;;;; (sm86spv.lisp, DEFINE-SM86-TRANSLATOR :ir :dxil), the one its SPIR-V translator comes from. Here that
 ;;;; declaration is instantiated as DXIL and translates SM86 compute programs (sm86spvcore.lisp's), each
 ;;;; checked as a DXBC container (magic, length, its five parts), or refused with the translator's reason
-;;;; (gpuxl.lisp: 2 no plan on DXIL's tiles yet, IMAD.WIDE's here; 18 not listed). Each line: the
-;;;; program, then its size or the reason.
+;;;; (gpuxl.lisp: 2 no plan on DXIL's tiles yet, IMAD.WIDE's here; 18 not listed); and its stage interface
+;;;; set from SPH v4 headers (SM86DXT-SETUP-SPH4, -SETUP-DUAL-VS, generated with it), a bad one refused.
+;;;; Each line: the program or header, then its size, the reason or the setup's result.
 
 (in-package :isel)
 
@@ -48,4 +49,17 @@
                (prmt-rr :rd 10 :ra 1 :rb 2 :rc 3 :mode 0)
                (exit)))
   ;; FSWZADD is not in *SM86SPV-NAMES*: refused as unlisted, as on SPIR-V (sm86spvcore.lisp)
-  (s86dx-run x "an unlisted instruction" '((fswzadd :rd 4 :ra 1 :f64w8 2 :f32w8 #x00) (exit))))
+  (s86dx-run x "an unlisted instruction" '((fswzadd :rd 4 :ra 1 :f64w8 2 :f32w8 #x00) (exit)))
+  ;; sm86spvcore.lisp's headers: a vertex and a pixel shader, the vertex one twice as VertexA + VertexB, a bad one
+  (flet ((sph4 (&rest pairs)
+           (let ((w (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0)))
+             (loop for (i v) on pairs by #'cddr do (setf (aref w i) v))
+             w)))
+    (let ((vs (sph4 0 #x020C0481 6 #xF 10 #x80000000 13 #x000FF000 18 1))
+          (fs (sph4 0 #x000C5482 5 #x80000000 6 #xAA 18 #xF))
+          (bad (sph4 0 #x020C0481 13 1)))
+      (format t "vertex sph4 setup: ~D~%" (sm86dxt-setup-sph4 x vs (gfx-code shade-stage vertex)))
+      (format t "pixel sph4 setup: ~D~%" (sm86dxt-setup-sph4 x fs (gfx-code shade-stage fragment)))
+      (format t "dual vertex sph4 setup: ~D, parts ~D~%" (sm86dxt-setup-dual-vs x vs 0 4 vs 4 8) (sm86dxt-parts x))
+      (format t "bad vertex sph4 setup: ~D, why ~D~%" (sm86dxt-setup-sph4 x bad (gfx-code shade-stage vertex))
+              (sm86dxt-why x)))))
