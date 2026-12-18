@@ -20,4 +20,6 @@
     ;; the EFB as the CPU reads and writes it (copy.lisp)
     #:gx-peek-color #:gx-peek-depth #:gx-poke-color #:gx-poke-depth
     ;; a copy a host kept, written back, and the colour the VI shows (copy.lisp)
-    #:gx-copy-store #:gx-copy-store-xfb #:xfb-rgb))
+    #:gx-copy-store #:gx-copy-store-xfb #:xfb-rgb
+    #:gx-copy-format #:gx-texture-units #:gx-texture-bytes #:gx-texture-hash
+    #:gx-copy-mode #:gx-copy-span #:gx-host-pages-mark #:gx-wrap-mode #:with-gx-texmap))

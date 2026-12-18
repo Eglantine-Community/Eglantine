@@ -168,6 +168,8 @@
     #:vgx-dirty #:vgx-stale #:vgx-known #:vgx-fmt #:vgx-cs-img
     #:vgx-vs-cache #:vgx-fs-cache #:vgx-dummy #:vgx-no-format #:vgx-no-format-codes #:vgx-no-format-said
     #:vgx-untranslated #:vgx-vp-up #:vgx-vp-off #:vgx-fp-up #:vgx-fp-off #:vgx-bound-up #:vgx-bound-vp #:vgx-bound-fp
+    #:vgx-direct-vg #:vgx-direct-pso #:vgx-direct-vs #:vgx-direct-pass-open #:vgx-direct-img #:vgx-direct-w #:vgx-direct-h
+    #:vgx-efb-dirty #:vgx-efb-cpu-newer #:vgx-efb-zdirty #:vgx-efb-zcpu-newer #:vgx-batch-count #:vgx-kept-used
     #:present-vkgfx-reset #:present-vkgfx-skip #:present-vkgfx-cs-skip #:present-vkgfx-module #:present-vkgfx-env-module
     #:present-vkgfx-progs-module #:present-vkgfx-depth-form #:present-vkgfx-local-read-p
     #:present-vkgfx-uniform-data #:present-vkgfx-upload-vertices
@@ -190,4 +192,14 @@
     #:present-vkgfx-sampler-normalized #:present-vkgfx-dummy #:present-vkgfx-texture-no-format
     #:present-vkgfx-texture-decoded #:present-vkgfx-rtt-view-format #:present-vkgfx-swizzle-word
     #:present-vkgfx-upload-gfx-level #:present-vkgfx-upload-gfx-texture #:present-vkgfx-ensure-gfx-texture #:present-vkgfx-prepare-gfx-unit
+    #:present-vkgfx-vk-fields #:present-vkgfx-lower-writes #:present-vkgfx-direct-open #:present-vkgfx-direct-close
+    #:present-vkgfx-direct-set-target #:present-vkgfx-direct-flush #:present-vkgfx-direct-end-frame
+    #:present-vkgfx-define-compute-shader #:present-vkgfx-dispatch-spv
+    #:present-vkgfx-swap-rgba #:present-vkgfx-envgx-module #:present-vkgfx-envgx-copy-module
+    #:present-vkgfx-vec4-vertex-input #:present-vkgfx-gcn-words #:present-vkgfx-bind-gcn
+    #:present-vkgfx-upload-f32-batch #:present-vkgfx-upload-fullscreen-tri
+    #:present-vkgfx-load-rgba8-array #:present-vkgfx-load-depth-array #:present-vkgfx-read-rgba8-pixel
+    #:present-vkgfx-read-depth-array #:present-vkgfx-upload-rgba8-tex #:present-vkgfx-ensure-rgba8-tex
+    #:present-vkgfx-prepare-rgba8-units #:present-vkgfx-draw-simple #:present-vkgfx-copy-pass
+    #:present-vkgfx-forget-target-keys
     #:*present-trace* #:*present-format-verbose*))

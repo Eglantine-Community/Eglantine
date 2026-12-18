@@ -104,4 +104,11 @@
     #:dx12-emit-clear-rtv #:dx12-emit-clear-dsv #:dx12-emit-draw #:dx12-emit-draw-indexed
     #:dx12-emit-empty-root-signature #:dx12-emit-graphics-pipeline #:dx12-emit-state
     #:dx12-address-mode #:dx12-filter #:dx12-swizzle-component #:dx12-shader-component-mapping
-    #:dx12-fill-sampler-desc #:dx12-emit-sampler #:dx12-emit-srv #:dx12/create-sampler))
+    #:dx12-fill-sampler-desc #:dx12-emit-sampler #:dx12-emit-srv #:dx12/create-sampler
+    ;; static guest command-stream -> core:gfx recorder (stream.lisp)
+    #:dx12-stream #:make-dx12-stream #:*dx12-stream* #:dxs-arena #:dxs-gfx #:dxs-vb-bufs #:dxs-vb-offs
+    #:dxs-clear-serial #:dxs-draw-serial #:dxs-pso-dirty
+    #:dx12-stream-reset #:dx12-stream-create-pipeline #:dx12-stream-set-pipeline
+    #:dx12-stream-rs-set-viewports #:dx12-stream-rs-set-scissor-rects
+    #:dx12-stream-om-set-render-targets #:dx12-stream-ia-set-primitive-topology
+    #:dx12-stream-ia-set-vertex-buffers #:dx12-stream-clear-rtv #:dx12-stream-draw-instanced))

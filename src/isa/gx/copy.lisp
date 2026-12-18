@@ -318,3 +318,82 @@
     (setf (aref (fl-depth g) (+ (* y +efb-width+) x)) (logand z #xFFFFFF))
     (gx-host-poked g 1))
   nil)
+
+(defun gx-copy-format (mode)
+  "texture format a kept texture copy of MODE is sampled as"
+  (declare (type u32 mode))
+  (let ((fmt (ldb (byte 4 0) mode)))
+    (declare (type (unsigned-byte 4) fmt))
+    (if (logbitp 4 mode) fmt (case fmt ((1 7 8 9 10) 1) (t fmt)))))
+
+(defun gx-texture-units (fmt w)
+  "rows of tiles in 32-byte units for GX texture format FMT, width W"
+  (declare (type (unsigned-byte 4) fmt) (type u32 w))
+  (case fmt ((0 1 2 8 9 14) (ash (+ w 7) -3)) (6 (* 2 (ash (+ w 3) -2))) (t (ash (+ w 3) -2))))
+
+(defun gx-texture-bytes (fmt w h)
+  "bytes of a GX texture of format FMT, W x H, in whole tiles"
+  (declare (type (unsigned-byte 4) fmt) (type u32 w h))
+  (case fmt
+    ((0 8 14) (* 32 (ash (+ w 7) -3) (ash (+ h 7) -3)))
+    ((1 2 9) (* 32 (ash (+ w 7) -3) (ash (+ h 3) -2)))
+    (6 (* 64 (ash (+ w 3) -2) (ash (+ h 3) -2)))
+    (t (* 32 (ash (+ w 3) -2) (ash (+ h 3) -2)))))
+
+(defun gx-texture-hash (g address bytes tlut fmt)
+  "FNV-1a hash of a GX texture's BYTES at ADDRESS and, for an indexed FMT, its TLUT entries"
+  (declare (type flipper g) (type u32 address bytes tlut) (type (unsigned-byte 4) fmt))
+  (let ((h #xCBF29CE484222325))
+    (declare (type u64 h))
+    (dotimes (i bytes) (setq h (wrap 64 (* (logxor h (gx-read8 g (+ address i))) #x100000001B3))))
+    (when (or (= fmt 8) (= fmt 9) (= fmt 10))
+      (dotimes (i (case fmt (8 32) (9 512) (t 2048)))
+        (setq h (wrap 64 (* (logxor h (aref (fl-tmem g) (logand (+ (* 512 (ldb (byte 10 0) tlut)) i) #x7FFFF)))
+                            #x100000001B3)))))
+    h))
+
+(defun gx-copy-mode (g)
+  "BP 52h copy mode encoding, or #xFFFFFF00 + reason (1 depth copy, 2 unsupported format)"
+  (declare (type flipper g))
+  (let* ((bp (fl-bp g)) (ctl (aref bp #x52)) (pf (ldb (byte 3 0) (aref bp #x43)))
+         (fmt (logior (ldb (byte 3 4) ctl) (logand ctl 8))) (intensity (ldb (byte 1 15) ctl))
+         (common (logior (ash (ldb (byte 2 0) ctl) 7) (if (= pf 1) (ash 1 9) 0))))
+    (declare (type u32 ctl common) (type (unsigned-byte 3) pf) (type (unsigned-byte 4) fmt) (type (unsigned-byte 1) intensity))
+    (cond ((logbitp 14 ctl) (logior common (ash 1 6)))
+          ((= pf 3) (+ #xFFFFFF00 1))
+          ((if (= intensity 1) (< fmt 4) (< fmt 11))
+           (logior common fmt (ash intensity 4) (ash (ldb (byte 1 9) ctl) 5)))
+          (t (+ #xFFFFFF00 2)))))
+
+(defun gx-copy-span (mode w h stride)
+  "bytes from destination covered by a copy of MODE, W x H texels/pixels, STRIDE 32-byte units"
+  (declare (type u32 mode w h stride))
+  (if (logbitp 6 mode)
+      (+ (* (- h 1) stride 32) (* 4 (ash w -1)))
+      (let* ((bits (case (ldb (byte 4 0) mode) (0 4) ((1 2 7 8 9 10) 8) ((3 4 5) 16) (t 32)))
+             (tw (if (<= bits 8) 8 4)) (th (if (= bits 4) 8 4)) (tile (if (= bits 32) 64 32)))
+        (declare (type u32 bits tw th tile))
+        (+ (* (- (floor (+ h th -1) th) 1) stride 32) (* (floor (+ w tw -1) tw) tile)))))
+
+(defun gx-host-pages-mark (g dest span delta)
+  "increment (DELTA 1) or decrement (0) FL-HOST-PAGES refcounts across [DEST, DEST+SPAN)"
+  (declare (type flipper g) (type u32 dest span) (type (unsigned-byte 1) delta))
+  (let ((pages (fl-host-pages g)))
+    (loop for k from (ash dest -12) to (ash (+ dest span -1) -12)
+          do (setf (aref pages k) (if (= delta 1) (min 255 (+ (aref pages k) 1)) (max 0 (- (aref pages k) 1))))))
+  nil)
+
+(defun gx-wrap-mode (w)
+  "GX wrap (0 clamp, 1 repeat, 2 mirror) as canonical core:gfx address-mode"
+  (declare (type (unsigned-byte 2) w))
+  (case w (1 (gfx-code address-mode repeat)) (2 (gfx-code address-mode mirrored-repeat))
+    (t (gfx-code address-mode clamp-to-edge))))
+
+(defmacro with-gx-texmap ((g map address w h fmt &optional tlut) &body body)
+  (let ((hi (gensym "HI")) (m (gensym "M")) (bp (gensym "BP")) (img0 (gensym "IMG0")))
+    `(let* ((,hi (if (>= ,map 4) #x20 0)) (,m (logand ,map 3)) (,bp (fl-bp ,g))
+            (,img0 (aref ,bp (+ #x88 ,hi ,m))) (,address (ash (ldb (byte 24 0) (aref ,bp (+ #x94 ,hi ,m))) 5))
+            ,@(when tlut `((,tlut (aref ,bp (+ #x98 ,hi ,m)))))
+            (,w (+ (ldb (byte 10 0) ,img0) 1)) (,h (+ (ldb (byte 10 10) ,img0) 1)) (,fmt (ldb (byte 4 20) ,img0)))
+       (declare (type u32 ,img0 ,address ,w ,h ,@(when tlut `(,tlut))) (type (unsigned-byte 4) ,fmt))
+       ,@body)))

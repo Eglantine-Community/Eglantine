@@ -24,10 +24,10 @@ set(XSPE_MACHINE_CPU ${XSPE_PPC_MODEL})
 set(XSPE_PPC_BUS ON)
 # the GPU host it is described for: Vulkan, through the presenter (the VI's picture)
 set(XSPE_MACHINE_GPUS vk)
-# the binary only: GX drawn through the presenter (gpuvk.lisp with src/isel/gxvk.lisp on Vulkan hosts,
+# the binary only: GX drawn through the presenter (gpupresent.lisp over src/present/vkgfx.lisp on Vulkan hosts,
 # else gpugen.lisp with the reference rasterizer), the picture shown through it, the entry
 if(XSPE_GPU_HAS_VK)
-    set(xspe_gc_gpu ${CMAKE_CURRENT_LIST_DIR}/gpuvk.lisp)
+    set(xspe_gc_gpu ${CMAKE_CURRENT_LIST_DIR}/gpupresent.lisp)
 else()
     set(xspe_gc_gpu ${CMAKE_CURRENT_LIST_DIR}/gpugen.lisp)
 endif()

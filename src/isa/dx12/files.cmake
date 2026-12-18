@@ -32,7 +32,8 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/cost.lisp
     ${CMAKE_CURRENT_LIST_DIR}/host.lisp
     ${CMAKE_CURRENT_LIST_DIR}/emit.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/sampler.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/sampler.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/stream.lisp)
 # Direct3D 12 as a guest (the Xbox Series X and S, a Windows API layer): its programs are DXIL, so a machine that
 # names dx12 in XSPE_GUESTS gets dxil before it (cmake/guests.cmake), and each GPU host its pairs dxil<host> and
 # dx12<host> (src/isel: grv's grvop and grvspv, and dx12vk on Vulkan; grv's grvop and grvrdna, and dx12rdna on amdgpu)

@@ -1,4 +1,4 @@
-;;;; gxgpu.lisp - GX's draws through the pair GX -> Vulkan (src/isel/gxvk.lisp) on the real device, each compared with the reference rasterizer's.
+;;;; gxgpu.lisp - GX's draws through the shared Vulkan presenter (src/present/vkgfx.lisp + src/sys/gc/gpupresent.lisp) on the real device, each compared with the reference rasterizer's.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; The stream libogc's GX sends (as tests/isa/gx/cmd.lisp's set-up: a
@@ -17,7 +17,7 @@
 ;;;; written as it was, and that depth reads back. Lowered with the vulkan
 ;;;; resolute (gpu.cmake); prints "SKIP: ..." without a device.
 
-(in-package :gxvk)
+(in-package :present)
 
 (declaim (type isa.gx:flipper *g*))
 (defvar *g* (isa.gx:make-flipper))
