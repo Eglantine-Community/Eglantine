@@ -24,6 +24,9 @@ back end (or a `dxil<host>` file), and no machine changes. Test:
   (`XSPE_DX12_MODEL` selects `fl12_0`, `fl12_1`, or `fl12_2`).
 - `model/fl12_{0,1,2}.lisp`: `defmodel` definitions for
   `D3D_FEATURE_LEVEL_12_0`, `12_1`, and `12_2` (`[D3D12SPEC]`).
+- `model/xs12.lisp`: the Xbox Series X|S's model (`[BLACKWALL2]`): feature level 12_2 plus the
+  console's D3D12X extension groups as features, DXIL programs on native RDNA2. The Xbox machine
+  (`src/sys/xsx/machine.cmake`) selects it as `XSPE_DX12_MODEL`; the other models stay the default.
 - `registry.lisp`: compile-time lookup tables for D3D12/DXGI constants,
   enums, bitmasks, base types, COM interface handles, structs, unions,
   commands, formats, spec limits, and feature-level guarantees.
