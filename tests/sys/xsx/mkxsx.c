@@ -2594,11 +2594,96 @@ static int d3dq(const char *dir)
     return save(dir, "d3dq.exe");
 }
 
+/* the bridge's resources, heaps, views and copies (xd3d12r.lisp), d3dr.exe: CreateDescriptorHeap (device 14) with the
+ * CPU and GPU start handles (9, 10) and a Type 4 refusal; CreateCommittedResource (device 27) of a buffer, a texture
+ * refused without the swizzle mode, and a clear value refused; CreateShaderResourceView (18) with a null destination
+ * refused; CopyDescriptors (23) of a range of one against two refused, and of one against one served. The heap starts
+ * are the reference addresses (0x11000 and 0x20010000 for the first heap); the values are the model's, not hardware's
+ * *(unverified)*. */
+static void sub96(void) { put("\x48\x83\xEC\x60", 4); }   /* sub rsp, 0x60: eight arguments, the frame 16-aligned */
+static void add96(void) { put("\x48\x83\xC4\x60", 4); }
+
+static int d3dr(const char *dir)
+{
+    struct imp imps[] = { { "d3d12_xs.dll", "D3D12XsCreateDevice", 0, 0 } };
+    enum { D_CREATE };
+    const uint32_t G_DEV = 0x3B00, G_HEAP = 0x3A40, G_RES = 0x3A60, DHDESC = 0x3A20, HPROP = 0x3A00,
+                   RDESC = 0x3940, RDESC2 = 0x3980, PDEV = 0x3900, DEV = 0x3908, HEAP = 0x3910, PHEAP = 0x3918,
+                   RES = 0x3920, PRES = 0x3928, PRES2 = 0x3930, DST = 0x3A80, DSTSZ = 0x3A90, SRC = 0x3AA0,
+                   SRCSZ = 0x3AB0, SRCSZ2 = 0x3AC0;
+    const uint32_t E_NOT = 0x80004001, E_INV = 0x80070057;
+    const uint32_t HVA = 0x11000, HGPU = 0x20010000;
+    headers();
+    imports(imps, 1);
+    relocs();
+    wguid(G_DEV, 0x189819f1, 0x1db6, 0x4b57, "\xbe\x54\x18\x21\x33\x9b\x85\xf7");   /* ID3D12Device */
+    wguid(G_HEAP, 0x8efb471d, 0x616c, 0x4f49, "\x90\xf7\x12\x7b\xb7\x63\xfa\x51");   /* ID3D12DescriptorHeap (*unverified*) */
+    wguid(G_RES, 0x696442be, 0xa72e, 0x4059, "\xbc\x79\x5b\x5c\x98\x04\x0f\xad");    /* ID3D12Resource (*unverified*) */
+    /* the heap description: Type 0 (CBV_SRV_UAV) @0, NumDescriptors 4 @4, Flags 0 @8, NodeMask 0 @12 */
+    w32(DHDESC, 0); w32(DHDESC + 4, 4); w32(DHDESC + 8, 0); w32(DHDESC + 12, 0);
+    /* the heap properties: Type 1 (DEFAULT) @0 */
+    w32(HPROP, 1);
+    /* a buffer: Dimension 1 @0, Width 65536 @16, Height 1 @24, DepthOrArraySize 1 @28, MipLevels 1 @30, Format 0 @32,
+     * SampleDesc.Count 1 @36, Flags 0 @48 */
+    w32(RDESC, 1); w64(RDESC + 16, 65536); w32(RDESC + 24, 1); w32(RDESC + 28, 0x00010001); w32(RDESC + 32, 0);
+    w32(RDESC + 36, 1); w32(RDESC + 48, 0);
+    /* a 2D texture: Dimension 3, 256 by 256, Format 28 (R8G8B8A8_UNORM) */
+    w32(RDESC2, 3); w64(RDESC2 + 16, 256); w32(RDESC2 + 24, 256); w32(RDESC2 + 28, 0x00010001); w32(RDESC2 + 32, 28);
+    w32(RDESC2 + 36, 1); w32(RDESC2 + 48, 0);
+    /* the copy: a destination range of one, a source range of two (refused), then a source range of one */
+    w64(DST, HVA); w64(SRC, HVA + 0x20); w32(DSTSZ, 1); w32(SRCSZ, 2); w32(SRCSZ2, 1);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* D3D12XsCreateDevice: the device the methods below are called on */
+    movi(RCX, 0); movi(RDX, 0xC000); lea(R8, G_DEV); lea(R9, PDEV); call_slot(imps[D_CREATE].slot); want32(0, 1);
+    ld(RAX, PDEV); st(DEV, RAX);
+    /* CreateDescriptorHeap(device, &desc, riid, &heap): S_OK; the start handles are the reference addresses */
+    ld(RCX, DEV); lea(RDX, DHDESC); lea(R8, G_HEAP); lea(R9, PHEAP); call_vt(14); want32(0, 2);
+    ld(RAX, PHEAP); st(HEAP, RAX);
+    ld(RCX, HEAP); call_vt(9); want(HVA, 3);                                      /* CPU start */
+    ld(RCX, HEAP); call_vt(10); want(HGPU, 4);                                    /* GPU start */
+    /* a heap of Type 4 is refused: E_INVALIDARG */
+    w32(DHDESC, 4);
+    ld(RCX, DEV); lea(RDX, DHDESC); lea(R8, G_HEAP); lea(R9, PHEAP); call_vt(14); want32(E_INV, 5);
+    /* CreateCommittedResource(device, &heap, 0, &buffer, state 0, NULL, riid, &res): S_OK */
+    sub96();
+    st_imm(0x20, 0); st_imm(0x28, 0); stack_lea(0x30, G_RES); stack_lea(0x38, PRES);
+    ld(RCX, DEV); lea(RDX, HPROP); movi(R8, 0); lea(R9, RDESC); call_vt(27); want32(0, 6);
+    add96();
+    ld(RAX, PRES); st(RES, RAX);
+    /* a texture is refused without the swizzle mode: E_NOTIMPL, and the output is null */
+    sub96();
+    st_imm(0x20, 0); st_imm(0x28, 0); stack_lea(0x30, G_RES); stack_lea(0x38, PRES2);
+    ld(RCX, DEV); lea(RDX, HPROP); movi(R8, 0); lea(R9, RDESC2); call_vt(27); want32(E_NOT, 7);
+    add96();
+    ld(RAX, PRES2); want(0, 8);
+    /* a buffer with an optimized clear value is refused: E_NOTIMPL */
+    sub96();
+    st_imm(0x20, 0); st_imm(0x28, 1); stack_lea(0x30, G_RES); stack_lea(0x38, PRES2);
+    ld(RCX, DEV); lea(RDX, HPROP); movi(R8, 0); lea(R9, RDESC); call_vt(27); want32(E_NOT, 9);
+    add96();
+    /* CreateShaderResourceView(device, res, NULL, dest): S_OK; a null destination is E_INVALIDARG */
+    ld(RCX, DEV); ld(RDX, RES); movi(R8, 0); movi(R9, HVA); call_vt(18); want(0, 10);
+    ld(RCX, DEV); ld(RDX, RES); movi(R8, 0); movi(R9, 0); call_vt(18); want32(E_INV, 11);
+    /* CopyDescriptors(device, 1, dst, dstSizes, 1, src, srcSizes, 0): a size of one against two is refused: E_NOTIMPL */
+    sub96();
+    st_imm(0x20, 1); stack_lea(0x28, SRC); stack_lea(0x30, SRCSZ); st_imm(0x38, 0);
+    ld(RCX, DEV); movi(RDX, 1); lea(R8, DST); lea(R9, DSTSZ); call_vt(23); want32(E_NOT, 12);
+    add96();
+    /* the same copy with a source size of one is served */
+    sub96();
+    st_imm(0x20, 1); stack_lea(0x28, SRC); stack_lea(0x30, SRCSZ2); st_imm(0x38, 0);
+    ld(RCX, DEV); movi(RDX, 1); lea(R8, DST); lea(R9, DSTSZ); call_vt(23); want(0, 13);
+    add96();
+    finish();
+    return save(dir, "d3dr.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]) | d3dq(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]) | d3dq(argv[1]) | d3dr(argv[1]);
 }

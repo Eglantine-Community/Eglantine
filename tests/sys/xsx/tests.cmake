@@ -265,3 +265,14 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_d3d12_queue PROPERTIES TIMEOUT 120)
 endif()
+# The bridge's resources, heaps, views and copies (src/os/xbox/hle/xd3d12r.lisp, mkxsx.c d3dr, d3dr.exe): a descriptor heap
+# and its start handles, a buffer, a texture refused without the swizzle mode, a clear value refused, a null view
+# destination refused, and a copy of ranges that differ in size refused and a matching copy served
+if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
+    add_test(NAME xsx_d3d12_resource
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_d3d12_resource -DNAME=d3dr.exe
+            "-DWANT=imports: 0 from modules, 1 HLE, 0 unknown;d3d12_xs: CreateCommittedResource refused (E_NOTIMPL): a texture needs the swizzle mode;d3d12_xs: CreateCommittedResource with an optimized clear value refused (E_NOTIMPL);d3d12_xs: CopyDescriptors refused (E_NOTIMPL): ranges that differ in count or size"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_d3d12_resource PROPERTIES TIMEOUT 120)
+endif()
