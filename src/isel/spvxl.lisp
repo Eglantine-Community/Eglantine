@@ -198,13 +198,7 @@
     "the form writing leaf X (of KIND) -> its id. A float leaf is a uint
      leaf's bits: a constant a float constant, else OpBitcast of the uint. A
      handle (:handle) is no id: its texture unit + 1 (NAME-HANDLE-UNIT)"
-    (cond ((eq kind :handle)
-           (cond ((or (and (consp x) (eq (car x) :rf) (gpuxl-io-file-p (second x) :handles))
-                      (gpuxl-array-word-p x))
-                  `(,(gpuxl-sym name "HANDLE-UNIT") x (wrap 32 ,(third x))))
-                 ((and (consp x) (eq (car x) :reg))
-                  `(,(gpuxl-sym name "HANDLE-REG-UNIT") x (wrap 32 ,(second x))))
-                 (t `(,(gpuxl-sym name "FAIL") x ,+spvxl-why-texture+))))
+    (cond ((eq kind :handle) (gpuxl-common-leaf-form name x kind arrays :allow-array-handle t))
           ((and (eq kind :f32) (integerp x))
            (let ((bits (ldb (byte 32 0) x)))
              (if (and (/= (ldb (byte 31 0) bits) 0) (= (ldb (byte 8 23) bits) 0))
@@ -226,29 +220,10 @@
           ((integerp x) (if (eq kind :bool)
                             `(isa.spirv::sps-const sh 4 ,(if (= x 0) 0 1))
                             `(isa.spirv::sps-u32 sh ,(ldb (byte 32 0) x))))
-          ((and (consp x) (eq (car x) :reg)) `(,(gpuxl-sym name "GPR-LOAD") x (wrap 32 ,(second x))))
-          ;; the end's register and the next pc are no variables: a value read from them is control flow
-          ((and (consp x) (eq (car x) :slot) (not (gpuxl-slot-p (second x))))
-           `(,(gpuxl-sym name "FAIL") x ,(if (string= (symbol-name (second x)) "NPC") +spvxl-why-flow+ +spvxl-why-end+)))
-          ((and (consp x) (eq (car x) :slot)) `(,(gpuxl-sym name "SLOT-LOAD") x ,(gpuxl-slot-index name (second x))))
-          ;; a word of the stage's input file (an Input variable's component) or of its output file
-          ;; (a Private uint, the Output variables' source at the end); an index read at run time is refused
-          ((and (consp x) (eq (car x) :rf) (cddr x) (gpuxl-io-file-p (second x) :in)
-                (not (mentions-p (third x) '(:reg :rf :slot))))
-           `(,(gpuxl-sym name "IN-LOAD") x (wrap 32 ,(third x))))
-          ((and (consp x) (eq (car x) :rf) (cddr x) (gpuxl-ufile-entry (second x))
-                (not (mentions-p (third x) '(:reg :rf :slot))))
-           `(,(gpuxl-sym name "UF-LOAD") x ,(gpuxl-ufile-index (second x)) (wrap 32 ,(third x))))
-          ((and (consp x) (eq (car x) :rf) (cddr x) (gpuxl-io-file-p (second x) :out)
-                (not (mentions-p (third x) '(:reg :rf :slot))))
-           `(,(gpuxl-sym name "OUT-LOAD") x (wrap 32 ,(third x))))
-          ((and (consp x) (eq (car x) :rf)) `(,(gpuxl-sym name "FAIL") x ,+spvxl-why-file+))
-          ((gpuxl-array-word-p x)
-           (let ((k (position (second x) arrays :key #'car)))
-             (unless k (error "define-spv-translator ~S: the array ~S is not declared (:arrays)" name (second x)))
-             `(,(gpuxl-sym name "ARRAY-LOAD") x ,k (wrap 32 ,(third x)))))
-          ((eq kind :bool) `(isa.spirv::sps-const sh 4 (if (= ,x 0) 0 1)))
-          (t `(isa.spirv::sps-u32 sh (wrap 32 ,x)))))
+          (t (or (gpuxl-common-leaf-form name x kind arrays :allow-array-handle t)
+                 (if (eq kind :bool)
+                     `(isa.spirv::sps-const sh 4 (if (= ,x 0) 0 1))
+                     `(isa.spirv::sps-u32 sh (wrap 32 ,x)))))))
 
   (defun spvxl-float-op-p (key)
     "does operation KEY (op kind nargs) compute with or on a float (so the
@@ -501,42 +476,22 @@
          (corner-set (and corner-arr (getf (cdr corner-arr) :set 1)))
          (corner-storage (and corner-arr (getf (cdr corner-arr) :storage)))
          (*gpuxl-rows* nil) (*gpuxl-ops* nil) (*gpuxl-max-steps* 1) (*gpuxl-max-tests* 1)
-         (*gpuxl-max-args* 10) (*gpuxl-extra* nil)
-         (fns nil) (cases nil))
+         (*gpuxl-max-args* 10) (*gpuxl-extra* nil))
     (multiple-value-bind (flow-forms flow)
         (spvxl-flow-forms name isa host-table (first all-tilings) arrays skip decode bytes gzero)
-    ;; each instruction's emitter under each host (one for the hosts whose
-    ;; plans are equal), chosen by the host being tried (NAME-ENV); a flow
-    ;; instruction is written by the flow (spvxlf.lisp), not by its variants
-    (dolist (x (remove-if (lambda (x) (member (insn-index (find-insn isa (car x))) flow)) (first all-tilings)))
-      (let* ((insn (find-insn isa (car x)))
-             (pkg (symbol-package (insn-name insn)))
-             (why (if (spv-float-insn-p (insn-body insn) pkg) +spvxl-why-float+ +spvxl-why-plan+))
-             (made nil) (arms nil))
-        (loop for e in entries for tl in all-tilings for k from 0
-              do (let* ((variants (cdr (assoc (car x) tl)))
-                        (relaxed (and (eq (fourth e) :any-nan)
-                                      (spv-relaxed-p (insn-body insn) pkg (not (getf (third e) :fma)))))
-                        (old (assoc variants made :test #'equal))
-                        (fn (cond ((null variants)
-                                   (format t "~&plan: no variants for ~A under host ~S~%" (car x) (first e))
-                                   nil)
-                                  (old (cdr old))
-                                  (t (let ((f (gpuxl-sym name (format nil "I~D-~D" (insn-index insn) k))))
-                                       (push (gpuxl-insn-emitter name f insn variants end 'npc arrays why width) fns)
-                                       (push (cons variants f) made)
-                                       f)))))
-                   (push `(,k ,(cond ((null fn) `(,(gpuxl-sym name "FAIL") x ,why))
-                                     (relaxed `(progn (setf (,(gpuxl-sym name "RELAXED") x)
-                                                            (+ (,(gpuxl-sym name "RELAXED") x) 1))
-                                                      (,fn x word pc)))
-                                     (t `(,fn x word pc))))
-                         arms)))
-        (push `(,(insn-index insn) (case (,(gpuxl-sym name "ENV") x)
-                                     ,@(reverse arms)
-                                     (otherwise (,(gpuxl-sym name "FAIL") x ,why))))
-              cases)))
-    (flet ((s (suffix) (gpuxl-sym name suffix)))
+    (multiple-value-bind (fns cases)
+        (gpuxl-multi-host-emitters name isa entries all-tilings flow end arrays width
+                                   #'spv-float-insn-p
+                                   (lambda (body pkg e) (spv-relaxed-p body pkg (not (getf (third e) :fma))))
+                                   :log-missing t)
+    (flet ((s (suffix) (gpuxl-sym name suffix))
+           (pv-ld (arr idx)
+             `(progn (when (= (aref (,arr x) ,idx) 0) (setf (aref (,arr x) ,idx) (,(gpuxl-sym name "VAR") x)))
+                     (isa.spirv:spv-op (isa.spirv::sps-m sh) OpLoad (isa.spirv::sps-t-u32 sh) :new (aref (,arr x) ,idx))))
+           (pv-st (arr idx val)
+             `(progn (when (= (aref (,arr x) ,idx) 0) (setf (aref (,arr x) ,idx) (,(gpuxl-sym name "VAR") x)))
+                     (isa.spirv:spv-op (isa.spirv::sps-m (,(gpuxl-sym name "SH") x)) OpStore (aref (,arr x) ,idx) ,val)
+                     0)))
      (let* ((guard-fns (gpuxl-guard-forms name guard-plan arrays width))
             (rows (reverse *gpuxl-rows*))
             (table (or (loop for r in rows append r) (list 0 0 0 0 0 0 0)))
@@ -548,113 +503,22 @@
          (defstruct (,(s "XL") (:conc-name ,(s "")))
            (sh (isa.spirv::make-spv-shader) :type isa.spirv::spv-shader)
            (words (isa.spirv::make-spv-words) :type (simple-array (unsigned-byte 32) (,(isa.spirv::spv-total-words))))
-           (count 0 :type u32)
-           (code (make-array ,code-words :element-type '(unsigned-byte ,width) :initial-element 0)
-            :type (simple-array (unsigned-byte ,width) (,code-words)))
-           (why 0 :type u8) (fail-pc 0 :type u32) (fail-op -1 :type s32)
-           ;; the host being tried (an index of the translator's hosts); the
-           ;; instructions written under the :any-nan policy's identities; 1
-           ;; when the module declares a float mode the device lacks (hle)
-           (env 0 :type u8) (relaxed 0 :type u32) (modes-missing 0 :type u1) (flush-missing 0 :type u1)
-           ;; 1 when the module computes with a float: only then it declares the float modes
-           (floats 0 :type u1)
-           ;; the word and the instruction being translated
-           (pc 0 :type u32) (op -1 :type s32)
-           ;; Private variables: a register's, a slot's (0: not made yet); a declared array's banks
-           (gpr (make-array ,gcount :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (,gcount)))
-           (ufs (make-array ,(max uf-count 1) :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (,(max uf-count 1))))
-           (slots (make-array ,(max nslots 1) :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (,(max nslots 1))))
-           (banks (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (64)))
-           (bank-mask 0 :type u64)      ; bit b: the module reads a word of bank b of a declared array
-           ;; a storage array's buffer variable, and its first entry of the table of banks (the caller's)
+           ,@(gpuxl-core-slots code-words width nmax tmax)
+           ,@(gpuxl-stage-slots gcount uf-count nslots in-count out-count :unit-count 16)
+           (modes-missing 0 :type u1) (flush-missing 0 :type u1)
            (sbuf 0 :type u32) (array-base 0 :type u32)
-           ;; the stage (a shade-stage code) and its interface (the caller's, SHADE-IFACE): the
-           ;; input file's word i is component c of input slot s where IN-MAP[i] = 1 + 4 s + c (0: none),
-           ;; times the input word IN-SCALE[i] - 1 when that is not 0; output slot s's component c is
-           ;; the output file's word OUT-WORD[4 s + c] - 1, or the register OUT-REG[4 s + c] - 1 at the
-           ;; end, or 0
-           (stage 0 :type u8)
-           (iface (make-shade-iface) :type shade-iface)
-           (in-map (make-array ,in-count :element-type '(unsigned-byte 16) :initial-element 0)
-            :type (simple-array (unsigned-byte 16) (,in-count)))
-           (in-scale (make-array ,in-count :element-type '(unsigned-byte 16) :initial-element 0)
-            :type (simple-array (unsigned-byte 16) (,in-count)))
-           (out-word (make-array 128 :element-type '(unsigned-byte 16) :initial-element 0)
-            :type (simple-array (unsigned-byte 16) (128)))
-           (out-reg (make-array 128 :element-type '(unsigned-byte 16) :initial-element 0)
-            :type (simple-array (unsigned-byte 16) (128)))
-           ;; the output file's words: their Private variables (0: not made yet)
-           (outs (make-array ,out-count :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (,out-count)))
-           ;; the parts of a program that runs as one (a dual vertex program: VertexA, then VertexB):
-           ;; part k is the words PART-ENTRY[k] .. PART-END[k] - 1 of CODE; an end in part k goes on
-           ;; to part k + 1
-           (parts 1 :type u8)
-           (comps (make-array 4 :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (4)))
-           (part-entry (make-array 4 :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (4)))
-           (part-end (make-array 4 :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (4)))
-           ;; the last word that part k's walk read (its end, when the module was made)
-           (part-last (make-array 4 :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (4)))
-           ;; the texture units (a handle file's words, :io :handles): unit u reads the word TEX-WORD[u - UNIT-BASE]
-           ;; of the file (#xFFFFFFFF: none), units UNIT-BASE .. UNIT-BASE + UNIT-COUNT - 1 (the caller's: its
-           ;; stage's bindings of set 0); TEX-USED bit u: the module samples unit u
-           (unit-base 0 :type u8) (unit-count 16 :type u8) (tex-used 0 :type u32)
+           ,(gpuxl-arr-slot 'comps :u32 4)
            (corner-slots 0 :type u32) (tex-corner-mask 0 :type u32) (tex-corner-unfit 0 :type u32)
            (fixed-point-size 0 :type u8) (alpha-test 0 :type u8)
-           (tex-word (make-array 20 :element-type '(unsigned-byte 32) :initial-element #xFFFFFFFF)
-            :type (simple-array (unsigned-byte 32) (20)))
-           (tex-bindless (make-array 20 :element-type '(unsigned-byte 64) :initial-element 0)
-            :type (simple-array (unsigned-byte 64) (20)))
-           ;; texture units seen in TXQ before their first sample/fetch/gather, so TRANSLATE-ENV
-           ;; can pre-declare their real (dim, flags) on retry instead of TXQ defaulting to 2D
-           (pre-dim (make-array 20 :element-type '(unsigned-byte 8) :initial-element #xFF)
-            :type (simple-array (unsigned-byte 8) (20)))
-           (pre-flags (make-array 20 :element-type '(unsigned-byte 8) :initial-element 0)
-            :type (simple-array (unsigned-byte 8) (20)))
-           (txq-seen 0 :type u32)
-           (txq-retry 0 :type u1)
-           ;; the last texture operation of the block being written: its key (what, dim, mode, flags, unit, up to
-           ;; ten operand ids) and its vec4's id, so that its four components are one operation
-           (tex-key (make-array 15 :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (15)))
-           (tex-id 0 :type u32)
+           ,(gpuxl-arr-slot 'pre-dim :u8 20 #xFF) ,(gpuxl-arr-slot 'pre-flags :u8 20)
+           (txq-seen 0 :type u32) (txq-retry 0 :type u1)
+           ,(gpuxl-arr-slot 'tex-key :u32 15)
            (p-priv 0 :type u32) (p-uni 0 :type u32) (bank-ptr 0 :type u32)
            (buf 0 :type u32) (gid 0 :type u32) (t-v3u32 0 :type u32)
-           ;; a block's steps: each one's id, if it is live; its static tests' values
-           (ids (make-array ,nmax :element-type '(unsigned-byte 32) :initial-element 0)
-            :type (simple-array (unsigned-byte 32) (,nmax)))
-           (live (make-array ,nmax :element-type '(unsigned-byte 8) :initial-element 0)
-            :type (simple-array (unsigned-byte 8) (,nmax)))
-           (tv (make-array ,tmax :element-type '(unsigned-byte 8) :initial-element 0)
-            :type (simple-array (unsigned-byte 8) (,tmax)))
-           ;; the flow's (spvxlf.lisp)
            ,@(spvxl-flow-slots code-words (core::find-stack isa nil)))
 
-         ;; the step table: seven words a row (GPUXL-ROW), plus overflow args in *EXTRA*
-         (declaim (type (simple-array (unsigned-byte 32) (,(length table))) ,tab))
-         (defparameter ,tab
-           (let ((a (make-array ,(length table) :element-type '(unsigned-byte 32)))
-                 (i 0))
-             (declare (type u32 i))
-             (dolist (v ',table a)
-               (setf (aref a i) v)
-               (incf i))))
-         (declaim (type (simple-array (unsigned-byte 32) (,(length extra))) ,xtab))
-         (defparameter ,xtab
-           (let ((a (make-array ,(length extra) :element-type '(unsigned-byte 32)))
-                 (i 0))
-             (declare (type u32 i))
-             (dolist (v ',extra a)
-               (setf (aref a i) v)
-               (incf i))))
+         ,@(gpuxl-table-def-forms tab table)
+         ,@(gpuxl-table-def-forms xtab extra)
 
          ,(gpuxl-fail-form name)
 
@@ -669,17 +533,13 @@
            (let ((sh (,(s "SH") x)))
              (cond ((>= r ,gcount) (,(s "FAIL") x ,+spvxl-why-file+))
                    ,@(and gzero `(((= r ,gzero) (isa.spirv::sps-u32 sh 0))))
-                   (t (when (= (aref (,(s "GPR") x) r) 0) (setf (aref (,(s "GPR") x) r) (,(s "VAR") x)))
-                      (isa.spirv:spv-op (isa.spirv::sps-m sh) OpLoad (isa.spirv::sps-t-u32 sh) :new
-                                        (aref (,(s "GPR") x) r))))))
+                   (t ,(pv-ld (s "GPR") 'r)))))
 
          (defun ,(s "GPR-STORE") (x r v)
            (declare (type ,(s "XL") x) (type u32 r v))
            (cond ((>= r ,gcount) (,(s "FAIL") x ,+spvxl-why-file+))
                  ,@(and gzero `(((= r ,gzero) 0)))
-                 (t (when (= (aref (,(s "GPR") x) r) 0) (setf (aref (,(s "GPR") x) r) (,(s "VAR") x)))
-                    (isa.spirv:spv-op (isa.spirv::sps-m (,(s "SH") x)) OpStore (aref (,(s "GPR") x) r) v)
-                    0)))
+                 (t ,(pv-st (s "GPR") 'r 'v))))
 
          (defun ,(s "UF-LOAD") (x fi r)
            (declare (type ,(s "XL") x) (type u32 fi r) (ignorable x fi r))
@@ -689,11 +549,7 @@
                      ,@(loop for (uname cnt z base) in *gpuxl-ufiles* for k from 0
                              collect `(,k (cond ((>= r ,cnt) (,(s "FAIL") x ,+spvxl-why-file+))
                                                 ,@(and z `(((= r ,z) (isa.spirv::sps-u32 sh 0))))
-                                                (t (let ((slot (+ ,base r)))
-                                                     (when (= (aref (,(s "UFS") x) slot) 0)
-                                                       (setf (aref (,(s "UFS") x) slot) (,(s "VAR") x)))
-                                                     (isa.spirv:spv-op (isa.spirv::sps-m sh) OpLoad (isa.spirv::sps-t-u32 sh) :new
-                                                                       (aref (,(s "UFS") x) slot)))))))
+                                                (t (let ((slot (+ ,base r))) ,(pv-ld (s "UFS") 'slot))))))
                      (otherwise (,(s "FAIL") x ,+spvxl-why-file+))))
                 `(,(s "FAIL") x ,+spvxl-why-file+)))
 
@@ -704,26 +560,17 @@
                    ,@(loop for (uname cnt z base) in *gpuxl-ufiles* for k from 0
                            collect `(,k (cond ((>= r ,cnt) (,(s "FAIL") x ,+spvxl-why-file+))
                                               ,@(and z `(((= r ,z) 0)))
-                                              (t (let ((slot (+ ,base r)))
-                                                   (when (= (aref (,(s "UFS") x) slot) 0)
-                                                     (setf (aref (,(s "UFS") x) slot) (,(s "VAR") x)))
-                                                   (isa.spirv:spv-op (isa.spirv::sps-m (,(s "SH") x)) OpStore
-                                                                     (aref (,(s "UFS") x) slot) v)
-                                                   0)))))
+                                              (t (let ((slot (+ ,base r))) ,(pv-st (s "UFS") 'slot 'v))))))
                    (otherwise (,(s "FAIL") x ,+spvxl-why-file+)))
                 `(,(s "FAIL") x ,+spvxl-why-file+)))
 
          (defun ,(s "SLOT-LOAD") (x k)
            (declare (type ,(s "XL") x) (type u32 k))
-           (let ((sh (,(s "SH") x)))
-             (when (= (aref (,(s "SLOTS") x) k) 0) (setf (aref (,(s "SLOTS") x) k) (,(s "VAR") x)))
-             (isa.spirv:spv-op (isa.spirv::sps-m sh) OpLoad (isa.spirv::sps-t-u32 sh) :new (aref (,(s "SLOTS") x) k))))
+           (let ((sh (,(s "SH") x))) ,(pv-ld (s "SLOTS") 'k)))
 
          (defun ,(s "SLOT-STORE") (x k v)
            (declare (type ,(s "XL") x) (type u32 k v))
-           (when (= (aref (,(s "SLOTS") x) k) 0) (setf (aref (,(s "SLOTS") x) k) (,(s "VAR") x)))
-           (isa.spirv:spv-op (isa.spirv::sps-m (,(s "SH") x)) OpStore (aref (,(s "SLOTS") x) k) v)
-           0)
+           ,(pv-st (s "SLOTS") 'k 'v))
 
          (defun ,(s "IN-COMPONENT") (x e)
            "component E mod 4 of input slot E / 4, a float"
@@ -1028,40 +875,7 @@
                                                                    (isa.spirv::sps-u32 sh 0) at))
                                (isa.spirv::sps-u32 sh 0))))
 
-         (defun ,(s "HANDLE-UNIT") (x i)
-           "the texture unit of word I of the handle file -> the unit + 1 (a new one at its first use), 0 when
-            the stage's units are all taken (refused)"
-           (declare (type ,(s "XL") x) (type u32 i))
-           (let ((n (min (,(s "UNIT-COUNT") x) 20)))
-             (dotimes (k n)
-               (when (= (aref (,(s "TEX-WORD") x) k) i) (return-from ,(s "HANDLE-UNIT") (+ (,(s "UNIT-BASE") x) k 1)))
-               (when (= (aref (,(s "TEX-WORD") x) k) #xFFFFFFFF)
-                 (setf (aref (,(s "TEX-WORD") x) k) i
-                       (aref (,(s "TEX-BINDLESS") x) k) 0)
-                 (return-from ,(s "HANDLE-UNIT") (+ (,(s "UNIT-BASE") x) k 1))))
-             (,(s "FAIL") x ,+spvxl-why-texture+)))
-
-         (defun ,(s "HANDLE-REG-UNIT") (x r)
-           "the texture unit of a bindless handle in GPR R (via TRACK-HANDLE) -> the unit + 1, 0 when
-            unresolved or the stage's units are all taken (refused)"
-           (declare (type ,(s "XL") x) (type u32 r) (ignorable r))
-           ,(if track-handle
-                `(let ((tag (,track-handle (,(s "CODE") x) (,(s "I-BLOCK") x) (,(s "B-START") x)
-                                           (,(s "B-END") x) (,(s "I-TERM") x) (,(s "I-A") x)
-                                           (,(s "EXITB") x) (,(s "PC") x) r)))
-                   (declare (type (unsigned-byte 64) tag))
-                   (when (= tag 0) (return-from ,(s "HANDLE-REG-UNIT") (,(s "FAIL") x ,+spvxl-why-texture+)))
-                   (let ((n (min (,(s "UNIT-COUNT") x) 20)))
-                     (dotimes (k n)
-                       (when (and (= (aref (,(s "TEX-WORD") x) k) #xFFFFFFFE)
-                                  (= (aref (,(s "TEX-BINDLESS") x) k) tag))
-                         (return-from ,(s "HANDLE-REG-UNIT") (+ (,(s "UNIT-BASE") x) k 1)))
-                       (when (= (aref (,(s "TEX-WORD") x) k) #xFFFFFFFF)
-                         (setf (aref (,(s "TEX-WORD") x) k) #xFFFFFFFE
-                               (aref (,(s "TEX-BINDLESS") x) k) tag)
-                         (return-from ,(s "HANDLE-REG-UNIT") (+ (,(s "UNIT-BASE") x) k 1))))
-                     (,(s "FAIL") x ,+spvxl-why-texture+)))
-                `(,(s "FAIL") x ,+spvxl-why-texture+)))
+         ,@(gpuxl-handle-unit-forms name track-handle)
 
          (defun ,(s "TEX") (x what dim mode flags k u a b c d e a6 a7 a8 a9)
            "component K's bits of the texture operation WHAT (0 a sample: MODE the level's kind; 1 a fetch; 2 a
@@ -1158,11 +972,7 @@
 
          ,@(reverse fns)
 
-         (defun ,(s "DISPATCH") (x index word pc)
-           (declare (type ,(s "XL") x) (type s32 index) (type (unsigned-byte ,width) word) (type u64 pc))
-           (case index
-             ,@(reverse cases)
-             (otherwise (,(s "FAIL") x ,+spvxl-why-unlisted+) 0)))
+         ,(gpuxl-dispatch-form name width cases)
 
          (defun ,(s "INSN") (x index word pc)
            "data instruction INDEX (WORD at byte address PC) under its guard"
@@ -1371,25 +1181,4 @@
                  (setf (,(s "COUNT") x) (if (= (,(s "WHY") x) 0) k 0))
                  (return (,(s "COUNT") x)))))))
 
-         (defun ,(s "TRANSLATE") (x n entry harness)
-           "words ENTRY .. N - 1 of NAME-CODE, one part -> NAME-TRANSLATE-PARTS's"
-           (declare (type ,(s "XL") x) (type u32 n entry) (type u1 harness))
-           (setf (,(s "PARTS") x) 1 (aref (,(s "PART-ENTRY") x) 0) entry (aref (,(s "PART-END") x) 0) n)
-           (,(s "TRANSLATE-PARTS") x harness))
-
-         (defun ,(s "TRANSLATE-PARTS") (x harness)
-           "the parts of NAME-CODE (NAME-PARTS, -PART-ENTRY, -PART-END) -> the module's word count in
-            NAME-WORDS, 0 when it was refused: under each host in turn, the first that covers every
-            instruction (step 9's G9: a program whose float instructions all flush is written under
-            DenormFlushToZero where that host comes first, a program with one that does not under
-            DenormPreserve)"
-           (declare (type ,(s "XL") x) (type u1 harness))
-           (let ((k 0) (count 0))
-             (declare (type u8 k) (type u32 count))
-             (loop
-               (setf (,(s "ENV") x) k)
-               (setq count (,(s "TRANSLATE-ENV") x harness))
-               (when (or (/= count 0) (>= (+ k 1) ,(length entries))
-                         (not (or (= (,(s "WHY") x) ,+spvxl-why-plan+) (= (,(s "WHY") x) ,+spvxl-why-float+))))
-                 (return count))
-               (setq k (+ k 1)))))))))))
+         ,@(gpuxl-translate-entry-forms name (length entries)))))))))

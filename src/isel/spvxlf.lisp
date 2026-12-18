@@ -77,24 +77,20 @@
      and the blocks' (GPUXLF-SLOTS), then the structure's and the fallback's"
     (let ((size (if stack (eval (getf stack :size)) 1))
           (scopes (+ (* 2 +scfg-blocks+) 2)))
-      (flet ((arr (slot type n)
-               (let ((et (ecase type (:u32 '(unsigned-byte 32)) (:u8 '(unsigned-byte 8))
-                           (:s32 '(signed-byte 32)) (:s8 '(signed-byte 8)))))
-                 `(,slot (make-array ,n :element-type ',et :initial-element 0)
-                         :type (simple-array ,et (,n))))))
-        `((g (make-scfg) :type scfg)
-          ,@(gpuxlf-slots code-words)
-          (fallback 0 :type u8) (nfallback 0 :type u32) (reconverge 0 :type u1)
-          ;; the functions of a program's parts (NAME-WALK)
-          ,(arr 'part-fn :u32 4)
-          ;; the emission: the last block's condition and switch selector, the last body, the variables
-          (cnd 0 :type u32) (sel 0 :type u32) (lastb 0 :type u32) (flag 0 :type u32) (blk 0 :type u32)
-          (depth 0 :type u32) ,(arr 'dkind :u32 size) ,(arr 'dtarget :u32 size)
-          ;; the scopes' labels (header, body, continue, merge) and breaks; the selections open
-          ,(arr 'lab :u32 (* 4 scopes)) ,(arr 'used :u8 scopes)
-          ,(arr 's-merge :u32 +scfg-nesting+) ,(arr 's-alt :u32 +scfg-nesting+) ,(arr 's-used :u8 +scfg-nesting+)
-          ,(arr 's-case :u32 +scfg-nesting+) ,(arr 's-tok :u32 +scfg-nesting+) ,(arr 's-ntok :u32 +scfg-nesting+)
-          (nsel 0 :type u32)))))
+      `((g (make-scfg) :type scfg)
+        ,@(gpuxlf-slots code-words)
+        (fallback 0 :type u8) (nfallback 0 :type u32) (reconverge 0 :type u1)
+        ;; the functions of a program's parts (NAME-WALK)
+        ,(gpuxl-arr-slot 'part-fn :u32 4)
+        ;; the emission: the last block's condition and switch selector, the last body, the variables
+        (cnd 0 :type u32) (sel 0 :type u32) (lastb 0 :type u32) (flag 0 :type u32) (blk 0 :type u32)
+        (depth 0 :type u32) ,(gpuxl-arr-slot 'dkind :u32 size) ,(gpuxl-arr-slot 'dtarget :u32 size)
+        ;; the scopes' labels (header, body, continue, merge) and breaks; the selections open
+        ,(gpuxl-arr-slot 'lab :u32 (* 4 scopes)) ,(gpuxl-arr-slot 'used :u8 scopes)
+        ,(gpuxl-arr-slot 's-merge :u32 +scfg-nesting+) ,(gpuxl-arr-slot 's-alt :u32 +scfg-nesting+)
+        ,(gpuxl-arr-slot 's-used :u8 +scfg-nesting+) ,(gpuxl-arr-slot 's-case :u32 +scfg-nesting+)
+        ,(gpuxl-arr-slot 's-tok :u32 +scfg-nesting+) ,(gpuxl-arr-slot 's-ntok :u32 +scfg-nesting+)
+        (nsel 0 :type u32))))
 
   (defun spvxl-flow-forms (name isa host tilings arrays skip decode bytes gzero)
     "-> (values forms flow): the flow functions of the translator NAME (the walk's and the blocks', GPUXLF-FORMS;
@@ -160,24 +156,7 @@
                     ((/= cb 0) cb)
                     (t (isa.spirv::sps-const sh 4 1)))))
 
-          (defun xl-discard (x index word pc)
-            "INDEX's discard (FL-DC): the register of :role :discard set to 1 where INDEX's guard and its
-             value (not 0) hold, as the lane ends there; the fragment stage discards the fragment at the
-             end (NAME-OUTPUTS), the harness writes the register out as a slot. A stage other than the
-             fragment's has no discard: refused (+SPVXL-WHY-FLOW+)"
-            (declare (type xl-xl x) (type s32 index) (type (unsigned-byte ,(* 8 bytes)) word) (type u64 pc))
-            (let ((sh (xl-sh x)) (c (xl-combine (xl-guard-static word) (xl-fl-dc x))))
-              (declare (type s64 c) (ignorable sh c))
-              ,(if disc-k
-                   `(cond ((= c 0) nil)
-                          ((and (= (isa.spirv::sps-harness sh) 0) (/= (xl-stage x) (gfx-code shade-stage fragment)))
-                           (xl-fail x ,+spvxl-why-flow+))
-                          ((= c 1) (xl-slot-store x ,disc-k (isa.spirv::sps-u32 sh 1)))
-                          (t (xl-slot-store x ,disc-k
-                                            (xl-select x (xl-cond-id x index word pc ,+xle-discard+ (xl-fl-dc x))
-                                                       (isa.spirv::sps-u32 sh 1) (xl-slot-load x ,disc-k)))))
-                   `(xl-fail x ,+spvxl-why-flow+))
-              nil))
+          ,(gpuxlf-discard-form bytes disc-k '(isa.spirv::sps-harness (xl-sh x)) '(isa.spirv::sps-u32 (xl-sh x) 1))
 
           (defun xl-select (x c a b)
             "the uint id C ? A : B"
@@ -204,45 +183,19 @@
             (isa.spirv:spv-op (isa.spirv::sps-m (xl-sh x)) OpStore var v)
             nil)
 
-          (defun xl-dyn-push (x c kind target)
-            "a token (KIND, TARGET block) on the dynamic stack where the bool C holds
-             (0: always); past its size it is dropped"
-            (declare (type xl-xl x) (type u32 c kind target))
-            (let* ((sh (xl-sh x)) (m (isa.spirv::sps-m sh)) (tb (isa.spirv::sps-t-bool sh))
-                   (d (xl-load x (xl-depth x))))
-              (declare (type u32 d))
-              (dotimes (k ,size)
-                (let* ((at (isa.spirv:spv-op m OpIEqual tb :new d (isa.spirv::sps-u32 sh k)))
-                       (hit (if (= c 0) at (isa.spirv:spv-op m OpLogicalAnd tb :new at c))))
-                  (declare (type u32 at hit))
-                  (xl-store x (xl-dvar x k 0) (xl-select x hit (isa.spirv::sps-u32 sh kind) (xl-load x (xl-dvar x k 0))))
-                  (xl-store x (xl-dvar x k 1) (xl-select x hit (isa.spirv::sps-u32 sh target) (xl-load x (xl-dvar x k 1))))))
-              (let* ((room (isa.spirv:spv-op m OpULessThan tb :new d (isa.spirv::sps-u32 sh ,size)))
-                     (ok (if (= c 0) room (isa.spirv:spv-op m OpLogicalAnd tb :new room c))))
-                (xl-store x (xl-depth x)
-                          (xl-select x ok (isa.spirv:spv-op m OpIAdd (isa.spirv::sps-t-u32 sh) :new d (isa.spirv::sps-u32 sh 1)) d)))
-              nil))
-
-          (defun xl-dyn-pop (x c kind next)
-            "the id of the block after a pop of KIND where the bool C holds (0:
-             always), NEXT where it does not: the nearest token's target, the
-             tokens from it dropped; with none the lane ends"
-            (declare (type xl-xl x) (type u32 c kind next))
-            (let* ((sh (xl-sh x)) (m (isa.spirv::sps-m sh)) (tb (isa.spirv::sps-t-bool sh))
-                   (d (xl-load x (xl-depth x))) (at d) (found (isa.spirv::sps-const sh 4 0))
-                   (tg (isa.spirv::sps-u32 sh (xl-exitb x))))
-              (declare (type u32 d at found tg))
-              (dotimes (k ,size)
-                (let* ((below (isa.spirv:spv-op m OpULessThan tb :new (isa.spirv::sps-u32 sh k) d))
-                       (same (isa.spirv:spv-op m OpIEqual tb :new (xl-load x (xl-dvar x k 0)) (isa.spirv::sps-u32 sh kind)))
-                       (hit (isa.spirv:spv-op m OpLogicalAnd tb :new below same)))
-                  (declare (type u32 below same hit))
-                  (setq at (xl-select x hit (isa.spirv::sps-u32 sh k) at)
-                        tg (xl-select x hit (xl-load x (xl-dvar x k 1)) tg)
-                        found (isa.spirv:spv-op m OpLogicalOr tb :new found hit))))
-              (let ((upd (if (= c 0) found (isa.spirv:spv-op m OpLogicalAnd tb :new found c))))
-                (xl-store x (xl-depth x) (xl-select x upd at d)))
-              (if (= c 0) tg (xl-select x c tg (isa.spirv::sps-u32 sh next)))))
+          ,@(gpuxlf-dyn-stack-forms
+             size :bindings '((sh (xl-sh x)) (m (isa.spirv::sps-m sh)) (tb (isa.spirv::sps-t-bool sh)))
+             :dvar (lambda (k w) `(xl-dvar x ,k ,w))
+             :ld (lambda (p) `(xl-load x ,p))
+             :st (lambda (p v) `(xl-store x ,p ,v))
+             :c32 (lambda (v) `(isa.spirv::sps-u32 sh ,v))
+             :c1 (lambda (v) `(isa.spirv::sps-const sh 4 ,v))
+             :cmp-eq (lambda (a b) `(isa.spirv:spv-op m OpIEqual tb :new ,a ,b))
+             :cmp-ult (lambda (a b) `(isa.spirv:spv-op m OpULessThan tb :new ,a ,b))
+             :band (lambda (a b) `(isa.spirv:spv-op m OpLogicalAnd tb :new ,a ,b))
+             :bor (lambda (a b) `(isa.spirv:spv-op m OpLogicalOr tb :new ,a ,b))
+             :add1 (lambda (a) `(isa.spirv:spv-op m OpIAdd (isa.spirv::sps-t-u32 sh) :new ,a (isa.spirv::sps-u32 sh 1)))
+             :sel (lambda (c a b) `(xl-select x ,c ,a ,b)))
 
           (defun xl-return (x)
             "the lane ends: the body function returns (main then calls fini)"
@@ -252,20 +205,6 @@
               (setf (isa.spirv::sps-closed sh) 1)
               nil))
 
-          (defun xl-other (x e)
-            "a value of the register of the BRX at word E that none of its targets has:
-             the case of the word after it, where its condition does not hold"
-            (declare (type xl-xl x) (type u32 e))
-            (let ((v 0) (first (aref (xl-i-vals x) e)) (clash 1))
-              (declare (type u32 v first) (type u1 clash))
-              (loop
-                (when (= clash 0) (return))
-                (setq clash 0)
-                (dotimes (k (aref (xl-i-nvals x) e))
-                  (when (= (aref (xl-rvals x) (+ first k)) v) (setq clash 1)))
-                (when (= clash 1) (setq v (+ v 1))))
-              v))
-
           (defun xl-emit-block (x b n)
             "block B's code, then the ids of its condition (XL-CND) or switch selector (XL-SEL); an exit returns"
             (declare (type xl-xl x) (type u32 b n))
@@ -273,48 +212,8 @@
                 (xl-return x)
                 (let ((e (aref (xl-b-end x) b)))
                   (declare (type u32 e))
-                  (loop for i from (aref (xl-b-start x) b) to e
-                        do (let ((pc (* i ,bytes)))
-                             (declare (type u64 pc))
-                             (setf (xl-pc x) i (xl-op x) (aref (xl-i-op x) i))
-                             (when ,(if skip `(/= (,skip pc 0) 1) t)
-                               (let ((word (aref (xl-code x) i)) (index (aref (xl-i-op x) i)))
-                                 (declare (type (unsigned-byte ,(* 8 bytes)) word) (type s32 index))
-                                 (xl-info x index word pc)
-                                 (if (= (xl-fl-kind x) 0)
-                                     (xl-insn x index word pc)
-                                     (progn
-                                       (when (and (= (aref (xl-i-term x) i) ,+xlt-none+) (/= (xl-fl-dc x) 0))
-                                         (xl-discard x index word pc))
-                                       ;; a push at run time (a dynamic stack): its target's block
-                                       (let ((c (xl-combine (xl-guard-static word) (xl-fl-pc x))))
-                                         (declare (type s64 c))
-                                         (when (and (= (xl-dynamic x) 1) (/= c 0))
-                                           (xl-dyn-push x (if (= c 1) 0 (xl-cond-id x index word pc ,+xle-push+ (xl-fl-pc x)))
-                                                        (xl-fl-pk x)
-                                                        (aref (xl-i-block x) (xl-index (xl-fl-pt x) n)))))))))))
-                  ;; the branch that ends the block
-                  (let ((tm (aref (xl-i-term x) e)) (pc (* e ,bytes)) (word (aref (xl-code x) e))
-                        (index (aref (xl-i-op x) e)))
-                    (declare (type u8 tm) (type u64 pc) (type (unsigned-byte ,(* 8 bytes)) word) (type s32 index))
-                    (unless (= tm ,+xlt-none+) (xl-info x index word pc))
-                    (when (and (/= tm ,+xlt-none+) (/= (xl-fl-dc x) 0)) (xl-discard x index word pc))
-                    (let ((raw (case (aref (xl-i-eff x) e)
-                                 (,+xle-branch+ (xl-fl-bc x)) (,+xle-pop+ (xl-fl-oc x)) (otherwise (xl-fl-ec x)))))
-                      (declare (type s64 raw))
-                      (cond ((= tm ,+xlt-exit+) (xl-return x))
-                            ((or (= tm ,+xlt-cond+) (= tm ,+xlt-cexit+) (and (= tm ,+xlt-pop+) (/= (aref (xl-i-c x) e) 1)))
-                             (setf (xl-cnd x) (xl-cond-id x index word pc (aref (xl-i-eff x) e) raw)))
-                            ((= tm ,+xlt-switch+)
-                             ;; the register that the target reads: each value a case
-                             (let ((sel (xl-gpr-load x (wrap 32 (xl-fl-treg x)))))
-                               (declare (type u32 sel))
-                               (unless (= (aref (xl-i-c x) e) 1)
-                                 (setq sel (xl-select x (xl-cond-id x index word pc ,+xle-branch+ raw) sel
-                                                      (isa.spirv::sps-u32 (xl-sh x) (xl-other x e)))))
-                               (setf (xl-sel x) sel)))
-                            (t nil))))
-                  nil)))
+                  ,@(gpuxlf-block-body-forms bytes skip '(isa.spirv::sps-u32 (xl-sh x) (xl-other x e))
+                                             :on-exit '(xl-return x)))))
 
           ;; ---- the structured emission (ScarletNX's shader_structure_step) ----
 
