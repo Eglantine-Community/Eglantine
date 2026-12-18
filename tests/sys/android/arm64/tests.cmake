@@ -14,6 +14,7 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64")
     set(os_android_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_ANDROID})
     set(android_lisp ${os_android_lisp} ${XSPE_A64} ${XSPE_ARM64})
     xspe_eval_test(os_android_dev ${os_android_lisp} ${android_t}/os_dev.lisp)
+    xspe_eval_test(android_apk ${os_android_lisp} ${android_t}/apk.lisp)
     xspe_eval_test(android_dev ${android_lisp} ${android_t}/dev.lisp)
     xspe_eval_test(android_low ${android_lisp} ${android_t}/low.lisp ${android_t}/run.lisp)
     xspe_eval_test(android_vfs ${os_android_lisp} ${android_t}/vfs.lisp)
@@ -26,8 +27,19 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
         add_test(NAME android_mkbin
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/mkbin.py
                 ${android_out}/test_dyn.so ${android_out}/test_exec.elf
-                ${android_out}/libfoo.so ${android_out}/test_need.elf ${android_out}/vfsroot)
+                ${android_out}/libfoo.so ${android_out}/test_need.elf ${android_out}/vfsroot
+                ${android_out}/test_app.apk ${android_out}/test_bad_no_arm64.apk)
         set_tests_properties(android_mkbin PROPERTIES FIXTURES_SETUP android_mkbin)
+        add_test(NAME android_kit_apk
+            COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
+                --peek 0x00100000 ${android_out}/test_app.apk)
+        set_tests_properties(android_kit_apk PROPERTIES FIXTURES_REQUIRED android_mkbin
+            PASS_REGULAR_EXPRESSION "run: the program ended.*peek 00100000 00004225\npeek 00100004 00000012\npeek 00100008 0000000B\npeek 0010000C 4C524F57\npeek 00100010 DEADBEEF\npeek 00100014 FFFFFFF7\npeek 00100018 FFFFFFF3\npeek 0010001C 600DA9C0")
+        add_test(NAME android_kit_apk_refuse
+            COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 1
+                ${android_out}/test_bad_no_arm64.apk)
+        set_tests_properties(android_kit_apk_refuse PROPERTIES FIXTURES_REQUIRED android_mkbin
+            WILL_FAIL TRUE)
         add_test(NAME android_kit_dtneeded
             COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
                 --vfs-root ${android_out}/vfsroot --peek 0x00100000 ${android_out}/test_need.elf)

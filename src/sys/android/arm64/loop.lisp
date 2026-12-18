@@ -72,6 +72,7 @@
   (android-configure-abi)
   (mem-reset)
   (display-reset)
+  (apk-reset)
   (svc-reset)
   (loader-reset)
   (android-boot)

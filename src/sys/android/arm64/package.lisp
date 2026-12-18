@@ -30,6 +30,7 @@
     #:*svc-calls* #:*svc-unknown-calls* #:*bionic-calls* #:*stdout-len* #:*stdout-buf*
     #:*log-len* #:*log-buf* #:*log-count* #:*cur-pid* #:*cur-tid*
     #:vfs-reset #:vfs-clear-root #:vfs-set-root-stage #:vfs-set-root-wmem #:vfs-set-root-arg
+    #:*apk-mounted* #:*apk-entry-count* #:apk-reset #:apk-mount-bytes #:apk-mount-file
     #:*android-entry* #:*android-load-bias* #:*android-image-kind*
     #:*android-relocs-applied* #:*android-imports-bound* #:*android-sym-resolved*
     #:*android-libs-loaded* #:*android-libs-hle* #:*mod-count* #:*exp-count* #:*init-fn-count*

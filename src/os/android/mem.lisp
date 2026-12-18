@@ -16,6 +16,8 @@
 ;;;;   00810000-0081FFFF      VFS read/write chunk buffer (64 KiB)
 ;;;;   01000000-04FFFFFF      Main ELF64 file staging buffer (64 MiB)
 ;;;;   05000000-06FFFFFF      DT_NEEDED shared library staging buffer (32 MiB)
+;;;;   08000000-0BFFFFFF      Mounted APK/ZIP raw archive staging buffer (64 MiB)
+;;;;   0C000000-0FFFFFFF      Mounted APK/ZIP unpacked member pool (64 MiB)
 
 (in-package :os.android)
 
@@ -46,6 +48,10 @@
 (defconstant +vfs-io-stage+     #x00810000)
 (defconstant +stage-base+       #x01000000)
 (defconstant +lib-stage-base+   #x05000000)
+(defconstant +apk-raw-base+     #x08000000)
+(defconstant +apk-raw-max+      #x04000000)
+(defconstant +apk-pool-base+    #x0C000000)
+(defconstant +apk-pool-end+     #x10000000)
 
 ;; AOSP bionic AArch64 TLS slot indices at [TPIDR_EL0 + slot*8] ([BIONIC-TLS])
 (defconstant +tls-slot-self+        0)  ; pointer to TLS block itself

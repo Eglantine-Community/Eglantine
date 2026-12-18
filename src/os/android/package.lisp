@@ -12,6 +12,7 @@
     #:+tls-base+ #:+stack-top+ #:+lib-base+ #:+lib-end+
     #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
     #:+mmap-base+ #:+mmap-end+ #:+vfs-path-stage+ #:+vfs-io-stage+ #:+stage-base+ #:+lib-stage-base+
+    #:+apk-raw-base+ #:+apk-raw-max+ #:+apk-pool-base+ #:+apk-pool-end+
     #:+tls-slot-self+ #:+tls-slot-thread-id+ #:+tls-slot-errno+ #:+tls-slot-bionic-tls+
     #:+tls-slot-dtv+ #:+tls-slot-stack-guard+ #:+tls-errno-off+ #:+tls-stack-canary+
     #:init-bionic-tls #:mem-reset
@@ -24,6 +25,10 @@
     #:*present-count* #:*vbl-count* #:*hash-every*
     #:+fb-fmt-rgba8888+ #:+fb-fmt-rgb565+
     #:display-reset #:android-size #:android-pixel #:android-frame-hash #:android-show #:android-frame
+    ;; APK/ZIP archive reader (apk.lisp)
+    #:*apk-mounted* #:*apk-entry-count* #:*apk-data-ea* #:*apk-data-size*
+    #:apk-reset #:apk-mount-bytes #:apk-mount-file
+    #:apk-find-entry-stage #:apk-find-entry-wmem #:apk-find-lib-wmem #:apk-find-main-lib
     ;; guest VFS (vfs.lisp)
     #:+at-fdcwd+ #:+o-rdonly+ #:+o-wronly+ #:+o-rdwr+ #:+o-creat+ #:+o-trunc+ #:+o-append+
     #:+seek-set+ #:+seek-cur+ #:+seek-end+

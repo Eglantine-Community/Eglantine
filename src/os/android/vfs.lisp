@@ -40,7 +40,7 @@
 
 (declaim (type u32 *vfs-root-len* *elf-dir-len*)
          (type (simple-array (unsigned-byte 8) (512)) *vfs-root* *elf-dir*)
-         (type (simple-array (unsigned-byte 8) (64)) *fd-used*)
+         (type (simple-array (unsigned-byte 8) (64)) *fd-used* *fd-kind*)
          (type (simple-array (unsigned-byte 32) (64)) *fd-host* *fd-flags*)
          (type (simple-array (unsigned-byte 64) (64)) *fd-pos* *fd-size*))
 
@@ -50,6 +50,7 @@
 (defparameter *elf-dir-len* 0)
 
 (defparameter *fd-used* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+(defparameter *fd-kind* (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0)) ; 0=host file, 1=APK entry
 (defparameter *fd-host* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *fd-flags* (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0))
 (defparameter *fd-pos* (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0))
@@ -58,9 +59,10 @@
 (defun vfs-reset ()
   "Close any open guest VFS file descriptors and clear the fd table (preserves *vfs-root*)."
   (dotimes (i +vfs-max-fds+)
-    (when (/= (aref *fd-used* i) 0)
+    (when (and (/= (aref *fd-used* i) 0) (= (aref *fd-kind* i) 0))
       (host-file-close (aref *fd-host* i)))
     (setf (aref *fd-used* i) 0
+          (aref *fd-kind* i) 0
           (aref *fd-host* i) 0
           (aref *fd-flags* i) 0
           (aref *fd-pos* i) 0
@@ -244,11 +246,27 @@
         (declare (type u32 acc) (type s32 h))
         (cond
           ((= h host-file-emfile) +neg-emfile+)
-          ((< h 0) +neg-enoent+)
+          ((< h 0)
+           ;; Read-only fallback to mounted APK/ZIP member pool
+           (if (and (= acc +o-rdonly+) (= *apk-mounted* 1))
+               (let ((aidx (apk-find-entry-wmem path-va)))
+                 (declare (type s32 aidx))
+                 (if (< aidx 0)
+                     +neg-enoent+
+                     (progn
+                       (setf (aref *fd-used* slot) 1
+                             (aref *fd-kind* slot) 1
+                             (aref *fd-host* slot) (wrap 32 aidx)
+                             (aref *fd-flags* slot) (wrap 32 flags)
+                             (aref *fd-pos* slot) 0
+                             (aref *fd-size* slot) (aref *apk-data-size* (wrap 32 aidx)))
+                       (wrap 64 (+ slot +vfs-fd-base+)))))
+               +neg-enoent+))
           (t
            (let ((sz (host-file-size (wrap 32 h))))
              (declare (type s64 sz))
              (setf (aref *fd-used* slot) 1
+                   (aref *fd-kind* slot) 0
                    (aref *fd-host* slot) (wrap 32 h)
                    (aref *fd-flags* slot) (wrap 32 flags)
                    (aref *fd-pos* slot) 0
@@ -262,8 +280,10 @@
   (let ((slot (vfs-fd-slot fd)))
     (declare (type s32 slot))
     (when (< slot 0) (return-from vfs-close +neg-ebadf+))
-    (host-file-close (aref *fd-host* slot))
+    (when (= (aref *fd-kind* slot) 0)
+      (host-file-close (aref *fd-host* slot)))
     (setf (aref *fd-used* slot) 0
+          (aref *fd-kind* slot) 0
           (aref *fd-host* slot) 0
           (aref *fd-flags* slot) 0
           (aref *fd-pos* slot) 0
@@ -276,21 +296,22 @@
   (let ((slot (vfs-fd-slot fd)))
     (declare (type s32 slot))
     (when (< slot 0) (return-from vfs-lseek +neg-ebadf+))
-    (let* ((h (aref *fd-host* slot))
-           (sz (host-file-size h)))
-      (declare (type u32 h) (type s64 sz))
-      (when (>= sz 0) (setf (aref *fd-size* slot) (wrap 64 sz)))
-      (let* ((base (cond ((= whence +seek-set+) 0)
-                         ((= whence +seek-cur+) (aref *fd-pos* slot))
-                         ((= whence +seek-end+) (aref *fd-size* slot))
-                         (t (return-from vfs-lseek +neg-einval+))))
-             (target (wrap 64 (+ base offset))))
-        (declare (type u64 base target))
-        ;; Negative 64-bit signed result is -EINVAL
-        (when (>= target #x8000000000000000)
-          (return-from vfs-lseek +neg-einval+))
-        (setf (aref *fd-pos* slot) target)
-        target))))
+    (when (= (aref *fd-kind* slot) 0)
+      (let* ((h (aref *fd-host* slot))
+             (sz (host-file-size h)))
+        (declare (type u32 h) (type s64 sz))
+        (when (>= sz 0) (setf (aref *fd-size* slot) (wrap 64 sz)))))
+    (let* ((base (cond ((= whence +seek-set+) 0)
+                       ((= whence +seek-cur+) (aref *fd-pos* slot))
+                       ((= whence +seek-end+) (aref *fd-size* slot))
+                       (t (return-from vfs-lseek +neg-einval+))))
+           (target (wrap 64 (+ base offset))))
+      (declare (type u64 base target))
+      ;; Negative 64-bit signed result is -EINVAL
+      (when (>= target #x8000000000000000)
+        (return-from vfs-lseek +neg-einval+))
+      (setf (aref *fd-pos* slot) target)
+      target)))
 
 (defun vfs-pread (fd buf count offset)
   "Read up to COUNT bytes from guest FD at OFFSET into guest wide memory BUF."
@@ -302,6 +323,18 @@
     (when (= (logand (aref *fd-flags* slot) +o-accmode+) +o-wronly+)
       (return-from vfs-pread +neg-ebadf+))
     (when (= count 0) (return-from vfs-pread 0))
+    ;; APK-backed read-only entry in +apk-pool-base+
+    (when (= (aref *fd-kind* slot) 1)
+      (let* ((aidx (aref *fd-host* slot))
+             (ea (aref *apk-data-ea* aidx))
+             (sz (aref *apk-data-size* aidx)))
+        (declare (type u32 aidx ea sz))
+        (when (>= offset sz) (return-from vfs-pread 0))
+        (let ((n (wrap 32 (min (min count +vfs-io-cap+) (- sz offset)))))
+          (declare (type u32 n))
+          (dotimes (i n)
+            (wmem-write 8 (+ buf i) (mem-read 8 (wrap 32 (+ ea (wrap 32 offset) i)))))
+          (return-from vfs-pread n))))
     (let ((h (aref *fd-host* slot))
           (want (min count +vfs-io-cap+))
           (done 0))
@@ -340,7 +373,8 @@
   (let ((slot (vfs-fd-slot fd)))
     (declare (type s32 slot))
     (when (< slot 0) (return-from vfs-pwrite +neg-ebadf+))
-    (when (= (logand (aref *fd-flags* slot) +o-accmode+) +o-rdonly+)
+    (when (or (= (aref *fd-kind* slot) 1)
+              (= (logand (aref *fd-flags* slot) +o-accmode+) +o-rdonly+))
       (return-from vfs-pwrite +neg-ebadf+))
     (when (= count 0) (return-from vfs-pwrite 0))
     (let ((h (aref *fd-host* slot))
@@ -410,10 +444,11 @@
   (let ((slot (vfs-fd-slot fd)))
     (declare (type s32 slot))
     (when (< slot 0) (return-from vfs-fstat +neg-ebadf+))
-    (let ((sz (host-file-size (aref *fd-host* slot))))
-      (declare (type s64 sz))
-      (when (>= sz 0) (setf (aref *fd-size* slot) (wrap 64 sz)))
-      (vfs-write-stat statbuf (aref *fd-size* slot) 0 (+ slot 100)))))
+    (when (= (aref *fd-kind* slot) 0)
+      (let ((sz (host-file-size (aref *fd-host* slot))))
+        (declare (type s64 sz))
+        (when (>= sz 0) (setf (aref *fd-size* slot) (wrap 64 sz)))))
+    (vfs-write-stat statbuf (aref *fd-size* slot) 0 (+ slot 100))))
 
 (defun vfs-newfstatat (dirfd path-va statbuf flags)
   "Linux newfstatat(dirfd, pathname, statbuf, flags) -> 0 or negative errno."
@@ -429,11 +464,18 @@
     (when (<= slen 0) (return-from vfs-newfstatat +neg-enoent+))
     (let ((h (host-file-open +vfs-path-stage+ (wrap 32 slen))))
       (declare (type s32 h))
-      (when (< h 0) (return-from vfs-newfstatat +neg-enoent+))
-      (let ((sz (host-file-size (wrap 32 h))))
-        (declare (type s64 sz))
-        (host-file-close (wrap 32 h))
-        (vfs-write-stat statbuf (if (> sz 0) (wrap 64 sz) 0) 0 200)))))
+      (if (< h 0)
+          (if (= *apk-mounted* 1)
+              (let ((aidx (apk-find-entry-wmem path-va)))
+                (declare (type s32 aidx))
+                (if (< aidx 0)
+                    +neg-enoent+
+                    (vfs-write-stat statbuf (aref *apk-data-size* (wrap 32 aidx)) 0 (+ 300 (wrap 32 aidx)))))
+              +neg-enoent+)
+          (let ((sz (host-file-size (wrap 32 h))))
+            (declare (type s64 sz))
+            (host-file-close (wrap 32 h))
+            (vfs-write-stat statbuf (if (> sz 0) (wrap 64 sz) 0) 0 200))))))
 
 (defmacro vfs-try-open-prefixed (prefix-arr prefix-len sub-str soname-va soname-len)
   "Stage <prefix>[/<sub-str>]/<soname> and try HOST-FILE-OPEN -> handle or < 0."

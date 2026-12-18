@@ -8,6 +8,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mem.lisp
     ${CMAKE_CURRENT_LIST_DIR}/present.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/apk.lisp
     ${CMAKE_CURRENT_LIST_DIR}/vfs.lisp
     ${CMAKE_CURRENT_LIST_DIR}/svc.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader.lisp)

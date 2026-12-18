@@ -7,6 +7,7 @@ for android_kit_dyn and android_kit_exec tests."""
 import os
 import struct
 import sys
+import zipfile
 
 
 def movz_x(rd, imm16, hw=0):
@@ -509,22 +510,159 @@ def build_test_need(path):
         f.write(img)
 
 
+def build_test_apk_main():
+    """Return ELF64 bytes for lib/arm64-v8a/libmain.so inside test_app.apk:
+      - DT_NEEDED 'libfoo.so' (resolved from APK lib/arm64-v8a/libfoo.so) and 'libc.so'
+      - DT_INIT_ARRAY constructor appending nibble 2 to [0x00100004] (after libfoo's 1 -> 0x12)
+      - Calls GOT[0]=foo_compute(10) -> [0x00100000] = 0x00004225
+      - Reads Deflated '/assets/hello.txt' from APK: fstat size=11 -> [0x00100008],
+        lseek(6)+read -> 'WORL' (0x4C524F57) -> [0x0010000C], write on ro APK fd -> -EBADF (0xFFFFFFF7) -> [0x00100014]
+      - Reads Stored '/assets/stored.bin' from APK -> 0xDEADBEEF -> [0x00100010]
+      - openat('/../escape.txt') -> -EACCES (0xFFFFFFF3) -> [0x00100018]
+      - Sentinel 0x600DA9C0 -> [0x0010001C], exits via GOT[1]=exit(0).
+    """
+    entry_vaddr = 0x0200
+    ctor_vaddr = 0x0500
+    got_vaddr = 0x0600
+    initarr_vaddr = 0x0680
+    rodata_vaddr = 0x0700
+    strtab_vaddr = 0x0900
+    symtab_vaddr = 0x0A00
+    rela_vaddr = 0x0B00
+    jmprel_vaddr = 0x0B80
+    dyn_vaddr = 0x0C00
+
+    rodata = bytearray(0x100)
+    for off, s in [
+        (0x00, b"/assets/hello.txt\x00"),
+        (0x20, b"/assets/stored.bin\x00"),
+        (0x40, b"/../escape.txt\x00"),
+    ]:
+        rodata[off:off + len(s)] = s
+
+    ctor_code = [
+        movz_x(9, 0x0010, 1),
+        ldr_w(10, 9, 4),
+        lsl_w4(10, 10),
+        add_wi(10, 10, 2),
+        str_w(10, 9, 4),
+        ret(),
+    ]
+
+    code = [
+        adr(22, got_vaddr - entry_vaddr),
+        adr(23, rodata_vaddr - (entry_vaddr + 4)),
+        movz_x(20, 0x0010, 1),
+        # [0] GOT[0] = foo_compute(10) -> 0x00004225
+        movz_x(0, 10), ldr_x(16, 22, 0), blr(16), str_w(0, 20, 0),
+        # openat("/assets/hello.txt", O_RDONLY) -> X21
+        movn_x(0, 99), mov_x(1, 23), movz_x(2, 0), movz_x(3, 0), movz_x(8, 56), svc0(), mov_x(21, 0),
+        # [8] fstat st_size = 11 (0x0000000B)
+        mov_x(0, 21), add_xi(1, 20, 0x200), movz_x(8, 80), svc0(), ldr_w(0, 20, 0x230), str_w(0, 20, 8),
+        # [12] lseek(6) + read(5) -> "WORL" (0x4C524F57)
+        mov_x(0, 21), movz_x(1, 6), movz_x(2, 0), movz_x(8, 62), svc0(),
+        mov_x(0, 21), add_xi(1, 20, 12), movz_x(2, 5), movz_x(8, 63), svc0(),
+        # [20] write on read-only APK fd -> -EBADF (0xFFFFFFF7)
+        mov_x(0, 21), add_xi(1, 20, 12), movz_x(2, 1), movz_x(8, 64), svc0(), str_w(0, 20, 20),
+        mov_x(0, 21), movz_x(8, 57), svc0(),
+        # [16] openat("/assets/stored.bin", O_RDONLY) -> read 4 bytes (0xDEADBEEF)
+        movn_x(0, 99), add_xi(1, 23, 0x20), movz_x(2, 0), movz_x(3, 0), movz_x(8, 56), svc0(), mov_x(21, 0),
+        mov_x(0, 21), add_xi(1, 20, 16), movz_x(2, 4), movz_x(8, 63), svc0(),
+        mov_x(0, 21), movz_x(8, 57), svc0(),
+        # [24] openat("/../escape.txt", O_RDONLY) -> -EACCES (0xFFFFFFF3)
+        movn_x(0, 99), add_xi(1, 23, 0x40), movz_x(2, 0), movz_x(3, 0), movz_x(8, 56), svc0(), str_w(0, 20, 24),
+        # [28] Sentinel 0x600DA9C0 + GOT[1] = exit(0)
+        movz_w(5, 0xA9C0, 0), movk_w(5, 0x600D, 1), str_w(5, 20, 28),
+        movz_x(0, 0), ldr_x(16, 22, 8), blr(16),
+    ]
+    code_bytes = b"".join(struct.pack("<I", w) for w in code)
+    assert entry_vaddr + len(code_bytes) <= ctor_vaddr
+    ctor_bytes = b"".join(struct.pack("<I", w) for w in ctor_code)
+
+    names = ["", "foo_compute", "exit", "libfoo.so", "libc.so"]
+    dynstr = bytearray()
+    offs = []
+    for nm in names:
+        offs.append(len(dynstr))
+        dynstr.extend(nm.encode("ascii") + b"\x00")
+    dynsym = (
+        struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0)
+        + struct.pack("<IBBHQQ", offs[1], 0x12, 0, 0, 0, 0)
+        + struct.pack("<IBBHQQ", offs[2], 0x12, 0, 0, 0, 0)
+    )
+    rela_dyn = struct.pack("<QQq", initarr_vaddr, 1027, ctor_vaddr)
+    rela_plt = (
+        struct.pack("<QQq", got_vaddr + 0, (1 << 32) | 1026, 0)
+        + struct.pack("<QQq", got_vaddr + 8, (2 << 32) | 1026, 0)
+    )
+    dyn_entries = [
+        (1, offs[3]), (1, offs[4]),
+        (5, strtab_vaddr), (10, len(dynstr)),
+        (6, symtab_vaddr), (11, 24),
+        (7, rela_vaddr), (8, len(rela_dyn)), (9, 24),
+        (23, jmprel_vaddr), (2, len(rela_plt)),
+        (25, initarr_vaddr), (27, 8),
+        (0, 0),
+    ]
+    dynamic = b"".join(struct.pack("<QQ", t, v) for t, v in dyn_entries)
+
+    total_sz = 0x1000
+    img = bytearray(total_sz)
+    ehdr = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8,
+        3, 183, 1, entry_vaddr, 64, 0, 0, 64, 56, 2, 0, 0, 0,
+    )
+    ph_load = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, total_sz, total_sz, 0x1000)
+    ph_dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_vaddr, dyn_vaddr, dyn_vaddr, len(dynamic), len(dynamic), 8)
+    img[0:64] = ehdr
+    img[64:120] = ph_load
+    img[120:176] = ph_dyn
+    img[entry_vaddr:entry_vaddr + len(code_bytes)] = code_bytes
+    img[ctor_vaddr:ctor_vaddr + len(ctor_bytes)] = ctor_bytes
+    img[rodata_vaddr:rodata_vaddr + len(rodata)] = rodata
+    img[strtab_vaddr:strtab_vaddr + len(dynstr)] = dynstr
+    img[symtab_vaddr:symtab_vaddr + len(dynsym)] = dynsym
+    img[rela_vaddr:rela_vaddr + len(rela_dyn)] = rela_dyn
+    img[jmprel_vaddr:jmprel_vaddr + len(rela_plt)] = rela_plt
+    img[dyn_vaddr:dyn_vaddr + len(dynamic)] = dynamic
+    return bytes(img)
+
+
+def build_test_apks(libfoo_path, apk_ok_path, apk_bad_path):
+    with open(libfoo_path, "rb") as f:
+        libfoo_bytes = f.read()
+    libmain_bytes = build_test_apk_main()
+    with zipfile.ZipFile(apk_ok_path, "w") as zf:
+        zf.writestr("lib/arm64-v8a/libmain.so", libmain_bytes, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("lib/arm64-v8a/libfoo.so", libfoo_bytes, compress_type=zipfile.ZIP_STORED)
+        zf.writestr("assets/hello.txt", b"HELLO WORLD", compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("assets/stored.bin", struct.pack("<I", 0xDEADBEEF), compress_type=zipfile.ZIP_STORED)
+    with zipfile.ZipFile(apk_bad_path, "w") as zf:
+        zf.writestr("assets/hello.txt", b"NO ARM64", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("lib/armeabi-v7a/libmain.so", b"not-arm64", compress_type=zipfile.ZIP_STORED)
+
+
 def main():
-    if len(sys.argv) not in (3, 6):
-        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot>]")
-    for p in sys.argv[1:5]:
+    if len(sys.argv) not in (3, 6, 8):
+        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk>]]")
+    for p in sys.argv[1:]:
+        if p == sys.argv[5] if len(sys.argv) >= 6 else False:
+            continue
         d = os.path.dirname(p)
         if d:
             os.makedirs(d, exist_ok=True)
     build_et_dyn(sys.argv[1])
     build_et_exec(sys.argv[2])
-    if len(sys.argv) == 6:
+    if len(sys.argv) >= 6:
         build_libfoo(sys.argv[3])
         build_test_need(sys.argv[4])
         vfs_data = os.path.join(sys.argv[5], "data")
         os.makedirs(vfs_data, exist_ok=True)
         with open(os.path.join(vfs_data, "hello.txt"), "wb") as f:
             f.write(b"HELLO WORLD")
+    if len(sys.argv) == 8:
+        build_test_apks(sys.argv[3], sys.argv[6], sys.argv[7])
 
 
 if __name__ == "__main__":

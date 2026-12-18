@@ -7,13 +7,15 @@
 (in-package :sys.android.main)
 
 (declaim (type u64 *opt-hash*)
-         (type u32 *opt-vfs-root*))
+         (type u32 *opt-vfs-root* *opt-apk*))
 (defparameter *opt-hash* 0)
 (defparameter *opt-vfs-root* #xFFFFFFFF)
+(defparameter *opt-apk* #xFFFFFFFF)
 
-(define-machine-options "IMAGE: an AArch64 Android ELF64 executable, PIE or ET_DYN shared library (.so)"
+(define-machine-options "IMAGE: an AArch64 Android ELF64 executable, PIE, ET_DYN (.so) or APK/ZIP archive (.apk)"
   (:number "--frame-hash" *opt-hash* "N" "print a hash of the display surface every N frames (default 0: never)")
-  (:path "--vfs-root" *opt-vfs-root* "DIR" "host directory backing the guest filesystem (default: none)"))
+  (:path "--vfs-root" *opt-vfs-root* "DIR" "host directory backing the guest filesystem (default: none)")
+  (:path "--apk" *opt-apk* "FILE" "mount an APK/ZIP archive for guest VFS assets and DT_NEEDED libraries"))
 
 (define-state :packages (:os.android :sys.android))
 
@@ -35,9 +37,13 @@
 (defun machine-boot ()
   (apply-options)
   (android-reset)
-  (let ((r (android-load-file *opt-image*)))
-    (when (= r 0) (android-boot))
-    r))
+  (let ((ar (apk-mount-file *opt-apk*)))
+    (declare (type s32 ar))
+    (if (/= ar 0)
+        ar
+        (let ((r (android-load-file *opt-image*)))
+          (when (= r 0) (android-boot))
+          r))))
 
 (defun machine-open ()
   (present:present-video-mode *fb-w* *fb-h* 9 16)
