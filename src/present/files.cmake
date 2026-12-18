@@ -21,7 +21,6 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/frame.lisp
     ${CMAKE_CURRENT_LIST_DIR}/envshade.lisp
     ${CMAKE_CURRENT_LIST_DIR}/envgx.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/covshade.lisp
     ${CMAKE_CURRENT_LIST_DIR}/spvadapt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/paircache.lisp
     ${CMAKE_CURRENT_LIST_DIR}/picture.lisp
@@ -33,6 +32,8 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/progs.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/input.lisp
     ${CMAKE_CURRENT_LIST_DIR}/pdraw.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/vkcache.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/covshade.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/detilebody.lisp
     ${CMAKE_CURRENT_LIST_DIR}/detile.lisp
     ${XSPE_CORE_CODEC}
