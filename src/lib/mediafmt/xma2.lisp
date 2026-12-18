@@ -1356,8 +1356,7 @@
 
 (defun xb-signed (n)
   "Signed: N bits as a two's complement number"
-  (let ((v (xb-read n)))
-    (if (>= v (ash 1 (- n 1))) (- v (ash 1 n)) v)))
+  (sext n (xb-read n)))
 
 (defun xb-over ()
   (> *xb-pos* *xb-end*))
