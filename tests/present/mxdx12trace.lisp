@@ -252,8 +252,8 @@
     (assert (= mxdx12:*mx-dx12-unshaded* 1))
     (mxm (mxi set-zt-format) (mxv :3d set-zt-format v s8z24))
     ;; Wave 4 fixes: cbuf word bounds & CPU pixel/buffer decode (BGRA8, RGB565, pitch in bytes, HDR reject)
-    (assert (= (mxdx12::mx-dx12-cbuf-word (core:gfx-code shade-stage fragment) 1 #x4000) 0))
-    (assert (= (mxdx12::mx-dx12-cbuf-word (core:gfx-code shade-stage fragment) 1 #xFFFFFFFF) 0))
+    (assert (= (isel::mxgfx-cbuf-word dev.gpu.nvgpu::*mx-gfx* (core:gfx-code shade-stage fragment) 1 #x4000) 0))
+    (assert (= (isel::mxgfx-cbuf-word dev.gpu.nvgpu::*mx-gfx* (core:gfx-code shade-stage fragment) 1 #xFFFFFFFF) 0))
     (assert (= (dev.gpu.nvgpu::mx-show-cpu-pixel 2 #x00112233) #xFF112233))
     (assert (= (dev.gpu.nvgpu::mx-show-cpu-pixel 4 #xF800) #xFF0000FF))
     (assert (= (dev.gpu.nvgpu::mx-show-cpu-pixel 5 #x11223344) #x11443322))
@@ -263,8 +263,8 @@
     (assert (= (dev.gpu.nvgpu::mx-show-cpu-buffer #x300000 2 2 8 0 0 5 0 0 0 0 0 16) 1))
     ;; Wave 5 fixes: 40-bit VA guards, 5-stage cbuf groups, max-vertex guard, linear target span, write-gen, stencil-only skip, transform
     (assert (= (mxdx12::mx-dx12-target #x10000000000 64 64 #xD5 nil) 0))
-    (assert (= (mxdx12::mx-dx12-target-span 8 4 8 (core:gfx-code texture-layout linear) 0 4) 128))
-    (assert (= (mxdx12::mx-dx12-target-span 65536 65536 0 (core:gfx-code texture-layout linear) 0 4) #x400000000))
+    (assert (= (isel::mxgfx-target-span 8 4 8 (core:gfx-code texture-layout linear) 0 4) 128))
+    (assert (= (isel::mxgfx-target-span 65536 65536 0 (core:gfx-code texture-layout linear) 0 4) #x400000000))
     (let* ((mg mxdx12::*mx-gfx*)
            (save-addr (core:gfx-ref mg constant-buffer 0 address))
            (save-sz (core:gfx-ref mg constant-buffer 0 size))
@@ -273,12 +273,12 @@
            (save-cnt (core:gfx-ref mg draw count)))
       (setf (core:gfx-ref mg constant-buffer 0 address) #x10000000000
             (core:gfx-ref mg constant-buffer 0 size) 64)
-      (assert (= (mxdx12::mx-dx12-cbuf-word (core:gfx-code shade-stage vertex) 0 0) 0))
+      (assert (= (isel::mxgfx-cbuf-word dev.gpu.nvgpu::*mx-gfx* (core:gfx-code shade-stage vertex) 0 0) 0))
       (setf (core:gfx-ref mg constant-buffer 0 address) save-addr
             (core:gfx-ref mg constant-buffer 0 size) save-sz)
-      (mxdx12::mx-gpu-write32 #x348000 #xA1A2A3A4)
-      (mxdx12::mx-gpu-write32 #x348004 #xB1B2B3B4)
-      (mxdx12::mx-gpu-write32 #x348008 #xC1C2C3C4)
+      (isel::mxgfx-write32 #x348000 #xA1A2A3A4)
+      (isel::mxgfx-write32 #x348004 #xB1B2B3B4)
+      (isel::mxgfx-write32 #x348008 #xC1C2C3C4)
       (dolist (pair (list (cons 1 (core:gfx-code shade-stage tess-control))
                           (cons 2 (core:gfx-code shade-stage tess-eval))
                           (cons 3 (core:gfx-code shade-stage geometry))))
@@ -286,16 +286,16 @@
               (va (+ #x348000 (* (- (car pair) 1) 4))))
           (setf (core:gfx-ref mg constant-buffer slot address) va
                 (core:gfx-ref mg constant-buffer slot size) 64)))
-      (assert (= (mxdx12::mx-dx12-cbuf-word (core:gfx-code shade-stage tess-control) 2 0) #xA1A2A3A4))
-      (assert (= (mxdx12::mx-dx12-cbuf-word (core:gfx-code shade-stage tess-eval) 2 0) #xB1B2B3B4))
-      (assert (= (mxdx12::mx-dx12-cbuf-word (core:gfx-code shade-stage geometry) 2 0) #xC1C2C3C4))
+      (assert (= (isel::mxgfx-cbuf-word dev.gpu.nvgpu::*mx-gfx* (core:gfx-code shade-stage tess-control) 2 0) #xA1A2A3A4))
+      (assert (= (isel::mxgfx-cbuf-word dev.gpu.nvgpu::*mx-gfx* (core:gfx-code shade-stage tess-eval) 2 0) #xB1B2B3B4))
+      (assert (= (isel::mxgfx-cbuf-word dev.gpu.nvgpu::*mx-gfx* (core:gfx-code shade-stage geometry) 2 0) #xC1C2C3C4))
       (setf (core:gfx-ref mg draw kind) (core:gfx-code draw-kind indexed)
             (core:gfx-ref mg index address) #x10000000000
             (core:gfx-ref mg draw count) 4)
-      (assert (= (mxdx12::mx-dx12-max-vertex mg) 1))
+      (assert (= (isel::mxgfx-max-vertex mg) 1))
       (setf (core:gfx-ref mg index address) #x348000
             (core:gfx-ref mg draw count) 0)
-      (assert (= (mxdx12::mx-dx12-max-vertex mg) 1))
+      (assert (= (isel::mxgfx-max-vertex mg) 1))
       (setf (core:gfx-ref mg draw kind) save-draw
             (core:gfx-ref mg index address) save-idx
             (core:gfx-ref mg draw count) save-cnt)

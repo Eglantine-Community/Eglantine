@@ -47,18 +47,26 @@
 
 (in-package :mxdx12)
 
-;;; ---- bindless texture handle tracker for SM53 -> DXIL -------------------------------------------------------
+;;; ---- the build's DXIL translator (MXDXIL) of its SASS model ----------------------------------------------------
+;;; SM53's (the Switch) with its bindless handle tracker; or SM86's (the Switch 2, whose nvsass pair is this file too:
+;;; src/isel/files.cmake) from the declaration it shares with SPIR-V (sm86spv.lisp, DEFINE-SM86-TRANSLATOR)
+
+(defmacro isel::mx-dx12-sm53 (sm53 &optional sm86)
+  "SM53 in a build of the SASS model SM53, else SM86"
+  (if (gethash 'isa.nvsass::sm53 core::*isas*) sm53 sm86))
 
 ;; UNVERIFIED on RTX 4090: iscadd-r, iscadd-c, and iscadd32i bindless handle tracking
 ;; untested live (iscadd-i bindless PS handle verified in present_mxdx12_gpu).
-(isel:define-handle-tracker mx-dx12-track-handle
-  :isa isa.nvsass::sm53 :decode isa.nvsass::sm53-decode
-  :guard isa.nvsass::sm53-guard :skip isa.nvsass::sm53-sched-p
-  :arrays ((isa.nvsass::*sm53-cb* 16384)))
+(isel::mx-dx12-sm53
+ (isel:define-handle-tracker mx-dx12-track-handle
+   :isa isa.nvsass::sm53 :decode isa.nvsass::sm53-decode
+   :guard isa.nvsass::sm53-guard :skip isa.nvsass::sm53-sched-p
+   :arrays ((isa.nvsass::*sm53-cb* 16384))))
 
 (in-package :isel)
 
-(define-dxil-translator mxdxil :isa isa.nvsass::sm53
+(mx-dx12-sm53
+ (define-dxil-translator mxdxil :isa isa.nvsass::sm53
   :hosts (:dxil-float-flush-any :dxil-float-any)
   :decode isa.nvsass::sm53-decode
   :guard isa.nvsass::sm53-guard
@@ -115,6 +123,7 @@
           isa.nvsass::texs isa.nvsass::tlds isa.nvsass::tld4s
           isa.nvsass::tex isa.nvsass::tld isa.nvsass::tld4 isa.nvsass::txq
           isa.nvsass::tex-b isa.nvsass::tld-b isa.nvsass::tld4-b isa.nvsass::txq-b))
+ (define-sm86-translator mxdxil :ir :dxil))
 
 (in-package :mxdx12)
 
@@ -594,22 +603,6 @@
   "most recent DX12 image matching guest GPU address ADDRESS -> image id or 0"
   (declare (type (unsigned-byte 64) address))
   (present:rtcache-at address))
-
-(defun mx-gpu-write32 (gva v)
-  (declare (type (unsigned-byte 64) gva) (type (unsigned-byte 32) v))
-  (mxgfx-write32 gva v))
-
-(defun mx-dx12-target-span (w h pitch layout tile-mode bpp)
-  (declare (type (unsigned-byte 32) w h pitch layout tile-mode bpp))
-  (mxgfx-target-span w h pitch layout tile-mode bpp))
-
-(defun mx-dx12-cbuf-word (stage bank w)
-  (declare (type (unsigned-byte 8) stage) (type (unsigned-byte 32) bank w))
-  (mxgfx-cbuf-word *mx-gfx* stage bank w))
-
-(defun mx-dx12-max-vertex (gfx)
-  (declare (type gfx gfx))
-  (mxgfx-max-vertex gfx))
 
 (defun mx-dx12-use-target (addr pw ph fmt depth-p layout pitch tile-mode dirty-p)
   "obtain/allocate render target for ADDR and mark write usage + optional dirty tracking"

@@ -7,9 +7,9 @@
 ;;;; handle tracker (SM86-TRACK-HANDLE), and SPH v4 stage interface setup
 ;;;; (SM86SPV-SETUP-SPH4, SM86SPV-SETUP-DUAL-VS over SM86-SPH4-IFACE).
 ;;;;
-;;;; Also exports DEFINE-SM86-SPV-TRANSLATOR so callers with Vulkan device caps
-;;;; (FMA, float controls) can instantiate device-tuned translators sharing the
-;;;; same verified instruction set and constant-bank/I/O bindings.
+;;;; Also exports DEFINE-SM86-TRANSLATOR: device-tuned SPIR-V translators, and the
+;;;; DXIL one of a Direct3D 12 build (mxdx12.lisp), share the same verified
+;;;; instruction set and constant-bank/I/O bindings.
 ;;;;
 ;;;; Refused cleanly at translation time (spvxl reasons):
 ;;;;   * Unmapped memory loads (LDG/LDG.NOU, +SPVXL-WHY-MEMORY+)
@@ -22,7 +22,7 @@
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(*sm86spv-names* define-sm86-spv-translator
+  (export '(*sm86spv-names* define-sm86-translator
             sm86spv sm86spv-xl make-sm86spv-xl
             sm86spv-translate sm86spv-translate-parts
             sm86spv-code sm86spv-words sm86spv-count
@@ -151,27 +151,22 @@
       isa.nvsass::txd isa.nvsass::txd-u)
     "SM86 instructions lowered onto SPIR-V by DEFINE-SM86-SPV-TRANSLATOR."))
 
-(defmacro define-sm86-spv-translator
-    (name &key (hosts '(:spv-float-flush-any :spv-float-any))
-               (device-modes '(:nan-preserve :denorm-preserve :denorm-flush))
-               (uniform-range 16384))
-  "Define an SM86 -> SPIR-V run-time translator NAME using SM86's guard, modifier combine sets,
-   18-bank storage constant buffers, AIN/AOUT stage interface, and bindless handle tracker."
-  `(define-spv-translator ,name :isa isa.nvsass::sm86
-     :combine isa.nvsass:*sm86-modifier-sets*
-     :hosts ,hosts
-     :device-modes ,device-modes
-     :decode isa.nvsass:sm86-decode
-     :guard isa.nvsass:sm86-guard
-     :io (:in isa.nvsass::ain :out isa.nvsass::aout)
-     :track-handle isa.nvsass:sm86-track-handle
-     :arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :set 1 :storage 2 :banks 18))
-     :uniform-range ,uniform-range
-     :names #.*sm86spv-names*))
+(defmacro define-sm86-translator (name &key (ir :spv) hosts (device-modes '(:nan-preserve :denorm-preserve :denorm-flush)))
+  "Define an SM86 run-time translator NAME onto IR, :spv (DEFINE-SPV-TRANSLATOR) or :dxil (DEFINE-DXIL-TRANSLATOR,
+   mxdx12.lisp's), from one declaration: SM86's guard, modifier sets, 18 constant banks, AIN/AOUT stage interface,
+   bindless handle tracker and *SM86SPV-NAMES*; DEVICE-MODES and the banks' set and storage binding are SPIR-V's"
+  (let ((spv (eq ir :spv)))
+    `(,(if spv 'define-spv-translator 'define-dxil-translator) ,name :isa isa.nvsass::sm86
+      :combine isa.nvsass:*sm86-modifier-sets* :decode isa.nvsass:sm86-decode :guard isa.nvsass:sm86-guard
+      :io (:in isa.nvsass::ain :out isa.nvsass::aout) :track-handle isa.nvsass:sm86-track-handle :names ,*sm86spv-names*
+      :hosts ,(or hosts (if spv '(:spv-float-flush-any :spv-float-any) '(:dxil-float-flush-any :dxil-float-any)))
+      ,@(if spv `(:device-modes ,device-modes :uniform-range 16384
+                  :arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :set 1 :storage 2 :banks 18)))
+            '(:arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :banks 18)))))))
 
 ;; Try flush-to-zero before preserve (step 9 G9): .FTZ shaders get native DenormFlushToZero,
 ;; non-FTZ shaders fall back cleanly to DenormPreserve; mle selects exact NaN hosts.
-(define-sm86-spv-translator sm86spv
+(define-sm86-translator sm86spv
   :hosts #.(if (eq (build-value :mode :hle) :mle)
                '(:spv-float-flush :spv-float)
                '(:spv-float-flush-any :spv-float-any)))

@@ -1223,6 +1223,11 @@ add_test(NAME isel_sm86spv_core_val
         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sm86coreval -P ${CMAKE_CURRENT_LIST_DIR}/usseval.cmake)
 xspe_ctil_opts(TESTS isel_sm86spv_core_val OPTS --workers ${XSPE_CTIL_WORKERS})
 set_tests_properties(isel_sm86spv_core_val PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+# the same SM86 declaration as DXIL (sm86spv.lisp, DEFINE-SM86-TRANSLATOR :ir :dxil: the Switch 2's Direct3D 12
+# translator, mxdx12.lisp): compute programs translated and checked as DXBC containers, one refusal
+xspe_eval_test(isel_sm86dxil_xl ${sm86spv_core_lisp} ${XSPE_DXIL} ${XSPE_ISEL_DXIL} ${CMAKE_CURRENT_LIST_DIR}/sm86dxilxl.lisp)
+xspe_ctil_opts(TESTS isel_sm86dxil_xl OPTS --workers ${XSPE_CTIL_WORKERS})
+set_tests_properties(isel_sm86dxil_xl PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
 # a pair's plan search past its limit stops, the pair and the limit said, where a build would seem
 # to hang (src/isel/front.lisp, pair-search)
 xspe_eval_test(isel_pairsearch ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_SPUX86}
