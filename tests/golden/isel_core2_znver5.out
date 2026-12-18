@@ -1,0 +1,361 @@
+znver5 tiles: 3767
+core2 -> znver5 scalar
+adc.eax.imm32 [756] id 502 dearer (+254) (add.r/m32.r32 add.r/m64.r64) proved
+adc.r/m32.imm32 [756] id 502 dearer (+254) (add.r/m32.r32 add.r/m64.r64) proved
+adc.r/m32.imm8 [504] id 502 dearer (+2) (add.r/m32.r32 add.r/m64.imm8) proved
+adc.r/m32.r32 [504] id 502 dearer (+2) (add.r/m32.r32 add.r/m64.r64) proved
+adc.r/m64.imm32 [504] id 502 dearer (+2) (add.r/m64.r64 add.r/m64.imm32) proved
+adc.r/m64.imm8 [504] id 502 dearer (+2) (add.r/m64.r64 add.r/m64.imm8) proved
+adc.r/m64.r64 [504] id 502 dearer (+2) (add.r/m64.r64 add.r/m64.r64) proved
+adc.r32.r/m32 [504] id 502 dearer (+2) (add.r/m32.r32 add.r/m64.r64) proved
+adc.r64.r/m64 [504] id 502 dearer (+2) (add.r/m64.r64 add.r/m64.r64) proved
+adc.rax.imm32 [504] id 502 dearer (+2) (add.r/m64.r64 add.r/m64.imm32) proved
+add.eax.imm32 [252] id 252 equal (add.r/m32.imm32) proved
+add.r/m32.imm32 [252] id 252 equal (add.r/m32.imm32) proved
+add.r/m32.imm8 [252] id 252 equal (add.r/m32.imm8) proved
+add.r/m32.r32 [252] id 252 equal (add.r/m32.r32) proved
+add.r/m64.imm32 [252] id 252 equal (add.r/m64.imm32) proved
+add.r/m64.imm8 [252] id 252 equal (add.r/m64.imm8) proved
+add.r/m64.r64 [252] id 252 equal (add.r/m64.r64) proved
+add.r32.r/m32 [252] id 252 equal (add.r/m32.r32) proved
+add.r64.r/m64 [252] id 252 equal (add.r/m64.r64) proved
+add.rax.imm32 [252] id 252 equal (add.r/m64.imm32) proved
+and.eax.imm32 [252] id 252 equal (and.r/m32.imm32) proved
+and.r/m32.imm32 [252] id 252 equal (and.r/m32.imm32) proved
+and.r/m32.imm8 [252] id 252 equal (and.r/m32.imm32) proved
+and.r/m32.r32 [252] id 252 equal (and.r/m32.r32) proved
+and.r/m64.imm32 [504] id 252 dearer (+252) (and.r/m64.r64) proved
+and.r/m64.imm8 [504] id 252 dearer (+252) (and.r/m64.r64) proved
+and.r/m64.r64 [252] id 252 equal (and.r/m64.r64) proved
+and.r32.r/m32 [252] id 252 equal (and.r/m32.r32) proved
+and.r64.r/m64 [252] id 252 equal (and.r/m64.r64) proved
+and.rax.imm32 [504] id 252 dearer (+252) (and.r/m64.r64) proved
+bsf.r32.r/m32 [342] id 342 equal (bsf.r32.r/m32) proved
+bsf.r64.r/m64 [342] id 342 equal (bsf.r64.r/m64) proved
+bsr.r32.r/m32 [342] id 342 equal (bsr.r32.r/m32) proved
+bsr.r64.r/m64 [342] id 342 equal (bsr.r64.r/m64) proved
+bswap.r32 [252] id 252 equal (bswap.r32) proved
+bswap.r64 [252] id 252 equal (bswap.r64) proved
+btc.r/m32.imm8 [252] id 252 equal (btc.r/m32.imm8) proved
+btc.r/m32.r32 [252] id 252 equal (btc.r/m32.r32) proved
+btc.r/m64.imm8 [252] id 252 equal (btc.r/m64.imm8) proved
+btc.r/m64.r64 [252] id 252 equal (btc.r/m64.r64) proved
+btr.r/m32.imm8 [252] id 252 equal (btr.r/m32.imm8) proved
+btr.r/m32.r32 [252] id 252 equal (btr.r/m32.r32) proved
+btr.r/m64.imm8 [252] id 252 equal (btr.r/m64.imm8) proved
+btr.r/m64.r64 [252] id 252 equal (btr.r/m64.r64) proved
+bts.r/m32.imm8 [252] id 252 equal (bts.r/m32.imm8) proved
+bts.r/m32.r32 [252] id 252 equal (bts.r/m32.r32) proved
+bts.r/m64.imm8 [252] id 252 equal (bts.r/m64.imm8) proved
+bts.r/m64.r64 [252] id 252 equal (bts.r/m64.r64) proved
+cmova.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32 mov.r/m32.r32) proved
+cmova.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovae.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovae.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovb.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovb.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovbe.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 (cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovbe.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovc.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovc.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmove.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmove.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovg.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.r8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32 mov.r/m32.r32) proved
+cmovg.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.r8 cmove.r64.r/m64)) proved
+cmovge.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.r8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovge.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.r8 cmove.r64.r/m64)) proved
+cmovl.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.r8 cmovne.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovl.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.r8 cmovne.r64.r/m64)) proved
+cmovle.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 (cc cmp.r/m8.r8 cmovne.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovle.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.r8 cmovne.r64.r/m64)) proved
+cmovna.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 (cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovna.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovnae.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnae.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovnb.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnb.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovnbe.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnbe.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovnc.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnc.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovne.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovne.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovng.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 (cc cmp.r/m8.r8 cmovne.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovng.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.r8 cmovne.r64.r/m64)) proved
+cmovnge.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.r8 cmovne.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnge.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.r8 cmovne.r64.r/m64)) proved
+cmovnl.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.r8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnl.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.r8 cmove.r64.r/m64)) proved
+cmovnle.r32.r/m32 [1509] id 502 dearer (+1007) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.r8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnle.r64.r/m64 [1007] id 502 dearer (+505) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) (cc cmp.r/m8.r8 cmove.r64.r/m64)) proved
+cmovno.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovno.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovnp.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnp.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovns.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovns.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovnz.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovnz.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovo.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovo.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovp.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovp.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovpe.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovpe.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovpo.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovpo.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovs.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovs.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+cmovz.r32.r/m32 [1006] id 502 dearer (+504) ((cc cmp.r/m8.imm8 cmove.r64.r/m64) mov.r/m32.r32 mov.r/m32.r32) proved
+cmovz.r64.r/m64 [504] id 502 dearer (+2) ((cc cmp.r/m8.imm8 cmove.r64.r/m64)) proved
+dec.r/m32 [252] id 252 equal (dec.r/m32) proved
+dec.r/m64 [252] id 252 equal (dec.r/m64) proved
+imul.r32.r/m32 [1004] id 1004 equal (imul.r32.r/m32) proved
+imul.r32.r/m32.imm32 [1004] id 1004 equal (imul.r32.r/m32.imm32) proved
+imul.r32.r/m32.imm8 [1004] id 1004 equal (imul.r32.r/m32.imm8) proved
+imul.r64.r/m64 [1004] id 1004 equal (imul.r64.r/m64) proved
+imul.r64.r/m64.imm32 [1004] id 1004 equal (imul.r64.r/m64.imm32) proved
+imul.r64.r/m64.imm8 [1004] id 1004 equal (imul.r64.r/m64.imm8) proved
+inc.r/m32 [252] id 252 equal (inc.r/m32) proved
+inc.r/m64 [252] id 252 equal (inc.r/m64) proved
+mov.r/m32.imm32 [252] id 252 equal (leaf) proved
+mov.r/m32.r32 [252] id 252 equal (mov.r/m32.r32) proved
+mov.r/m64.imm32 [252] id 252 equal (leaf) proved
+mov.r/m64.r64 [0] id 252 cheaper (-252) (leaf) proved
+mov.r32.imm32 [252] id 252 equal (leaf) proved
+mov.r32.r/m32 [252] id 252 equal (mov.r/m32.r32) proved
+mov.r64.imm64 [252] id 252 equal (leaf) proved
+mov.r64.r/m64 [0] id 252 cheaper (-252) (leaf) proved
+movsxd.r32.r/m32 [252] id 252 equal (mov.r/m32.r32) proved
+movsxd.r64.r/m32 [252] id 252 equal (movsxd.r64.r/m32) proved
+neg.r/m32 [252] id 252 equal (neg.r/m32) proved
+neg.r/m64 [252] id 252 equal (neg.r/m64) proved
+not.r/m32 [252] id 252 equal (not.r/m32) proved
+not.r/m64 [252] id 252 equal (not.r/m64) proved
+or.eax.imm32 [252] id 252 equal (or.r/m32.imm32) proved
+or.r/m32.imm32 [252] id 252 equal (or.r/m32.imm32) proved
+or.r/m32.imm8 [504] id 252 dearer (+252) (or.r/m32.imm32 mov.r/m32.r32) proved
+or.r/m32.r32 [252] id 252 equal (or.r/m32.r32) proved
+or.r/m64.imm32 [504] id 252 dearer (+252) (or.r/m64.r64) proved
+or.r/m64.imm8 [504] id 252 dearer (+252) (or.r/m64.r64) proved
+or.r/m64.r64 [252] id 252 equal (or.r/m64.r64) proved
+or.r32.r/m32 [252] id 252 equal (or.r/m32.r32) proved
+or.r64.r/m64 [252] id 252 equal (or.r/m64.r64) proved
+or.rax.imm32 [504] id 252 dearer (+252) (or.r/m64.r64) proved
+pop.r/m64 [338] id 338 equal (pop.r64) unsupported
+pop.r64 [338] id 338 equal (pop.r64) unsupported
+rol.r/m32.1 [502] id 502 equal (rol.r/m32.imm8) proved
+rol.r/m32.cl [1258] id 502 dearer (+756) (or.r/m64.r64 shlx.r32a.r/m32.r32b mov.r/m32.r32 shrx.r32a.r/m32.r32b neg.r/m32) proved
+rol.r/m32.imm8 [502] id 502 equal (rol.r/m32.imm8) proved
+rol.r/m64.1 [502] id 502 equal (rol.r/m64.imm8) proved
+rol.r/m64.cl [1007] id 502 dearer (+505) (or.r/m64.r64 shlx.r64a.r/m64.r64b shrx.r64a.r/m64.r64b neg.r/m64) proved
+rol.r/m64.imm8 [502] id 502 equal (rol.r/m64.imm8) proved
+ror.r/m32.1 [502] id 502 equal (ror.r/m32.imm8) proved
+ror.r/m32.cl [1258] id 502 dearer (+756) (or.r/m64.r64 shrx.r32a.r/m32.r32b shlx.r32a.r/m32.r32b mov.r/m32.r32 neg.r/m32) proved
+ror.r/m32.imm8 [502] id 502 equal (ror.r/m32.imm8) proved
+ror.r/m64.1 [502] id 502 equal (ror.r/m64.imm8) proved
+ror.r/m64.cl [1007] id 502 dearer (+505) (or.r/m64.r64 shrx.r64a.r/m64.r64b shlx.r64a.r/m64.r64b neg.r/m64) proved
+ror.r/m64.imm8 [502] id 502 equal (ror.r/m64.imm8) proved
+sal.r/m32.1 [502] id 502 equal (sal.r/m32.imm8) proved
+sal.r/m32.cl [504] id 502 dearer (+2) (shlx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+sal.r/m32.imm8 [502] id 502 equal (sal.r/m32.imm8) proved
+sal.r/m64.1 [502] id 502 equal (sal.r/m64.imm8) proved
+sal.r/m64.cl [504] id 502 dearer (+2) (shlx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+sal.r/m64.imm8 [502] id 502 equal (sal.r/m64.imm8) proved
+sar.r/m32.1 [502] id 502 equal (sar.r/m32.imm8) proved
+sar.r/m32.cl [504] id 502 dearer (+2) (sarx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+sar.r/m32.imm8 [502] id 502 equal (sar.r/m32.imm8) proved
+sar.r/m64.1 [502] id 502 equal (sar.r/m64.imm8) proved
+sar.r/m64.cl [504] id 502 dearer (+2) (sarx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+sar.r/m64.imm8 [502] id 502 equal (sar.r/m64.imm8) proved
+sbb.eax.imm32 [756] id 502 dearer (+254) (sub.r/m32.r32 add.r/m64.r64) proved
+sbb.r/m32.imm32 [756] id 502 dearer (+254) (sub.r/m32.r32 add.r/m64.r64) proved
+sbb.r/m32.imm8 [756] id 502 dearer (+254) (sub.r/m32.r32 add.r/m64.r64) proved
+sbb.r/m32.r32 [504] id 502 dearer (+2) (sub.r/m32.r32 add.r/m64.r64) proved
+sbb.r/m64.imm32 [756] id 502 dearer (+254) (sub.r/m64.r64 add.r/m64.r64) proved
+sbb.r/m64.imm8 [756] id 502 dearer (+254) (sub.r/m64.r64 add.r/m64.r64) proved
+sbb.r/m64.r64 [504] id 502 dearer (+2) (sub.r/m64.r64 add.r/m64.r64) proved
+sbb.r32.r/m32 [504] id 502 dearer (+2) (sub.r/m32.r32 add.r/m64.r64) proved
+sbb.r64.r/m64 [504] id 502 dearer (+2) (sub.r/m64.r64 add.r/m64.r64) proved
+sbb.rax.imm32 [756] id 502 dearer (+254) (sub.r/m64.r64 add.r/m64.r64) proved
+shl.r/m32.1 [502] id 502 equal (sal.r/m32.imm8) proved
+shl.r/m32.cl [504] id 502 dearer (+2) (shlx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+shl.r/m32.imm8 [502] id 502 equal (sal.r/m32.imm8) proved
+shl.r/m64.1 [502] id 502 equal (sal.r/m64.imm8) proved
+shl.r/m64.cl [504] id 502 dearer (+2) (shlx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+shl.r/m64.imm8 [502] id 502 equal (sal.r/m64.imm8) proved
+shr.r/m32.1 [502] id 502 equal (shr.r/m32.imm8) proved
+shr.r/m32.cl [504] id 502 dearer (+2) (shrx.r32a.r/m32.r32b movzx.r32.r/m8) proved
+shr.r/m32.imm8 [502] id 502 equal (shr.r/m32.imm8) proved
+shr.r/m64.1 [502] id 502 equal (shr.r/m64.imm8) proved
+shr.r/m64.cl [504] id 502 dearer (+2) (shrx.r64a.r/m64.r64b movzx.r32.r/m8) proved
+shr.r/m64.imm8 [502] id 502 equal (shr.r/m64.imm8) proved
+sub.eax.imm32 [252] id 252 equal (sub.r/m32.imm32) proved
+sub.r/m32.imm32 [252] id 252 equal (sub.r/m32.imm32) proved
+sub.r/m32.imm8 [252] id 252 equal (sub.r/m32.imm8) proved
+sub.r/m32.r32 [252] id 252 equal (sub.r/m32.r32) proved
+sub.r/m64.imm32 [252] id 252 equal (sub.r/m64.imm32) proved
+sub.r/m64.imm8 [252] id 252 equal (sub.r/m64.imm8) proved
+sub.r/m64.r64 [252] id 252 equal (sub.r/m64.r64) proved
+sub.r32.r/m32 [252] id 252 equal (sub.r/m32.r32) proved
+sub.r64.r/m64 [252] id 252 equal (sub.r/m64.r64) proved
+sub.rax.imm32 [252] id 252 equal (sub.r/m64.imm32) proved
+xchg.eax.r32 [252] id 252 equal (mov.r/m32.r32) proved
+xchg.r/m32.r32 [252] id 252 equal (mov.r/m32.r32) proved
+xchg.r/m64.r64 [0] id 252 cheaper (-252) (leaf) proved
+xchg.r32.eax [252] id 252 equal (mov.r/m32.r32) proved
+xchg.r32.r/m32 [252] id 252 equal (mov.r/m32.r32) proved
+xchg.r64.r/m64 [0] id 252 cheaper (-252) (leaf) proved
+xchg.r64.rax [0] id 252 cheaper (-252) (leaf) proved
+xchg.rax.r64 [0] id 252 cheaper (-252) (leaf) proved
+xor.eax.imm32 [252] id 252 equal (xor.r/m32.imm32) proved
+xor.r/m32.imm32 [252] id 252 equal (xor.r/m32.imm32) proved
+xor.r/m32.imm8 [504] id 252 dearer (+252) (xor.r/m32.imm32 mov.r/m32.r32) proved
+xor.r/m32.r32 [252] id 252 equal (xor.r/m32.r32) proved
+xor.r/m64.imm32 [504] id 252 dearer (+252) (xor.r/m64.r64) proved
+xor.r/m64.imm8 [504] id 252 dearer (+252) (xor.r/m64.r64) proved
+xor.r/m64.r64 [252] id 252 equal (xor.r/m64.r64) proved
+xor.r32.r/m32 [252] id 252 equal (xor.r/m32.r32) proved
+xor.r64.r/m64 [252] id 252 equal (xor.r/m64.r64) proved
+xor.rax.imm32 [504] id 252 dearer (+252) (xor.r/m64.r64) proved
+core2 -> znver5 scalar: 218 of 218 instructions covered
+core2 -> znver5 scalar: 218 coverings, 216 proved, 0 refuted, 0 unknown, 2 unsupported
+scalar-dearer=103
+scalar-uncovered=0
+scalar-not-cheaper=212
+scalar-total-cost=118062
+scalar-excess-cost=30594
+core2 -> znver5 vector
+andnpd.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpandnq.xmm.xmm.xmm/m128) proved
+andnps.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpandnd.xmm.xmm.xmm/m128) proved
+andpd.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpandq.xmm.xmm.xmm/m128) proved
+andps.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpandd.xmm.xmm.xmm/m128) proved
+movapd.xmm.xmm/m128 [0] id 256 cheaper (-256) (leaf) proved
+movapd.xmm/m128.xmm [0] id 256 cheaper (-256) (leaf) proved
+movaps.xmm.xmm/m128 [0] id 256 cheaper (-256) (leaf) proved
+movaps.xmm/m128.xmm [0] id 256 cheaper (-256) (leaf) proved
+movddup.xmm.xmm/m64 [503] id 505 cheaper (-2) (vmovddup.xmm.xmm/m64~2) proved
+movdqa.xmm.xmm/m128 [0] id 255 cheaper (-255) (leaf) proved
+movdqa.xmm/m128.xmm [0] id 255 cheaper (-255) (leaf) proved
+movdqu.xmm.xmm/m128 [0] id 255 cheaper (-255) (leaf) proved
+movdqu.xmm/m128.xmm [0] id 255 cheaper (-255) (leaf) proved
+movhlps.xmm.xmm [503] id 506 cheaper (-3) (vpunpckhqdq.xmm.xmm.xmm/m128~2) proved
+movlhps.xmm.xmm [503] id 506 cheaper (-3) (vpunpcklqdq.xmm.xmm.xmm/m128~2) proved
+movq.xmm.xmm/m64 [253] id 255 cheaper (-2) (vmovq.xmm.xmm/m64~2) proved
+movq.xmm/m64.xmm [253] id 255 cheaper (-2) (vmovq.xmm.xmm/m64~2) proved
+movsd.xmm.xmm [254] id 506 cheaper (-252) (vpblendd.xmm.xmm.xmm/m128.imm8) proved
+movsd.xmm/m64.xmm [254] id 506 cheaper (-252) (vpblendd.xmm.xmm.xmm/m128.imm8) proved
+movshdup.xmm.xmm/m128 [503] id 505 cheaper (-2) (vmovshdup.xmm.xmm/m128~2) proved
+movsldup.xmm.xmm/m128 [503] id 505 cheaper (-2) (vmovsldup.xmm.xmm/m128~2) proved
+movss.xmm.xmm [254] id 506 cheaper (-252) (vpblendd.xmm.xmm.xmm/m128.imm8) proved
+movss.xmm/m32.xmm [254] id 506 cheaper (-252) (vpblendd.xmm.xmm.xmm/m128.imm8) proved
+movupd.xmm.xmm/m128 [0] id 256 cheaper (-256) (leaf) proved
+movupd.xmm/m128.xmm [0] id 256 cheaper (-256) (leaf) proved
+movups.xmm.xmm/m128 [0] id 256 cheaper (-256) (leaf) proved
+movups.xmm/m128.xmm [0] id 256 cheaper (-256) (leaf) proved
+orpd.xmm.xmm/m128 [254] id 256 cheaper (-2) (vpor.xmm.xmm.xmm/m128) proved
+orps.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpord.xmm.xmm.xmm/m128) proved
+pabsb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpabsb.xmm.xmm/m128~2) proved
+pabsd.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpabsd.xmm.xmm/m128~2) proved
+pabsw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpabsw.xmm.xmm/m128~2) proved
+packssdw.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpackssdw.xmm.xmm.xmm/m128) proved
+packsswb.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpacksswb.xmm.xmm.xmm/m128) proved
+packuswb.xmm.xmm/m128 [505] id 505 equal (packuswb.xmm.xmm/m128) proved
+paddb.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpaddb.xmm.xmm.xmm/m128~2) proved
+paddd.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpaddd.xmm.xmm.xmm/m128~2) proved
+paddq.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpaddq.xmm.xmm.xmm/m128~2) proved
+paddsb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpaddsb.xmm.xmm.xmm/m128~2) proved
+paddsw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpaddsw.xmm.xmm.xmm/m128~2) proved
+paddusb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpaddusb.xmm.xmm.xmm/m128) proved
+paddusw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpaddusw.xmm.xmm.xmm/m128~2) proved
+paddw.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpaddw.xmm.xmm.xmm/m128~2) proved
+palignr.xmm.xmm/m128.imm8 [503] id 505 cheaper (-2) (vpalignr.xmm.xmm.xmm/m128.imm8~2) proved
+pand.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpandd.xmm.xmm.xmm/m128) proved
+pandn.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpandnd.xmm.xmm.xmm/m128) proved
+pavgb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpavgb.xmm.xmm.xmm/m128~2) proved
+pavgw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpavgw.xmm.xmm.xmm/m128~2) proved
+pcmpeqb.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpcmpeqb.xmm.xmm.xmm/m128) proved
+pcmpeqd.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpcmpeqd.xmm.xmm.xmm/m128) proved
+pcmpeqw.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpcmpeqw.xmm.xmm.xmm/m128) proved
+pcmpgtb.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpcmpgtb.xmm.xmm.xmm/m128) proved
+pcmpgtd.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpcmpgtd.xmm.xmm.xmm/m128) proved
+pcmpgtw.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpcmpgtw.xmm.xmm.xmm/m128) proved
+phaddd.xmm.xmm/m128 [2009] id 2010 cheaper (-1) (vphaddd.xmm.xmm.xmm/m128) proved
+phaddsw.xmm.xmm/m128 [2009] id 2010 cheaper (-1) (vphaddsw.xmm.xmm.xmm/m128) proved
+phaddw.xmm.xmm/m128 [2009] id 2010 cheaper (-1) (vphaddw.xmm.xmm.xmm/m128) proved
+phsubd.xmm.xmm/m128 [2009] id 2010 cheaper (-1) (vphsubd.xmm.xmm.xmm/m128) proved
+phsubsw.xmm.xmm/m128 [2009] id 2010 cheaper (-1) (vphsubsw.xmm.xmm.xmm/m128) proved
+phsubw.xmm.xmm/m128 [2009] id 2010 cheaper (-1) (vphsubw.xmm.xmm.xmm/m128) proved
+pmaddubsw.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmaddubsw.xmm.xmm.xmm/m128~2) proved
+pmaddwd.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmaddwd.xmm.xmm.xmm/m128~2) proved
+pmaxsw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpmaxsw.xmm.xmm.xmm/m128~2) proved
+pmaxub.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpmaxub.xmm.xmm.xmm/m128~2) proved
+pminsw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpminsw.xmm.xmm.xmm/m128~2) proved
+pminub.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpminub.xmm.xmm.xmm/m128~2) proved
+pmulhrsw.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmulhrsw.xmm.xmm.xmm/m128~2) proved
+pmulhuw.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmulhuw.xmm.xmm.xmm/m128~2) proved
+pmulhw.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmulhw.xmm.xmm.xmm/m128~2) proved
+pmullw.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmullw.xmm.xmm.xmm/m128~2) proved
+pmuludq.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpmuludq.xmm.xmm.xmm/m128~2) proved
+por.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpord.xmm.xmm.xmm/m128) proved
+psadbw.xmm.xmm/m128 [504] id 506 cheaper (-2) (vpsadbw.xmm.xmm.xmm/m128~2) proved
+pshufb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpshufb.xmm.xmm.xmm/m128~2) proved
+pshufd.xmm.xmm/m128.imm8 [504] id 505 cheaper (-1) (vpshufd.xmm.xmm/m128.imm8) proved
+pshufhw.xmm.xmm/m128.imm8 [504] id 505 cheaper (-1) (vpshufhw.xmm.xmm/m128.imm8) proved
+pshuflw.xmm.xmm/m128.imm8 [504] id 505 cheaper (-1) (vpshuflw.xmm.xmm/m128.imm8) proved
+psignb.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpsignb.xmm.xmm.xmm/m128) proved
+psignd.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpsignd.xmm.xmm.xmm/m128) proved
+psignw.xmm.xmm/m128 [504] id 505 cheaper (-1) (vpsignw.xmm.xmm.xmm/m128) proved
+pslld.xmm.imm8 [503] id 505 cheaper (-2) (vpslld.xmm.xmm/m128.imm8) proved
+pslld.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpslld.xmm.xmm.xmm/m128~2) proved
+pslldq.xmm.imm8 [503] id 505 cheaper (-2) (vpslldq.xmm.xmm/m128.imm8) proved
+psllq.xmm.imm8 [503] id 505 cheaper (-2) (vpsllq.xmm.xmm/m128.imm8) proved
+psllq.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsllq.xmm.xmm.xmm/m128~2) proved
+psllw.xmm.imm8 [503] id 505 cheaper (-2) (vpsllw.xmm.xmm/m128.imm8) proved
+psllw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsllw.xmm.xmm.xmm/m128~2) proved
+psrad.xmm.imm8 [503] id 505 cheaper (-2) (vpsrad.xmm.xmm/m128.imm8) proved
+psrad.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsrad.xmm.xmm.xmm/m128~2) proved
+psraw.xmm.imm8 [503] id 505 cheaper (-2) (vpsraw.xmm.xmm/m128.imm8) proved
+psraw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsraw.xmm.xmm.xmm/m128~2) proved
+psrld.xmm.imm8 [503] id 505 cheaper (-2) (vpsrld.xmm.xmm/m128.imm8) proved
+psrld.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsrld.xmm.xmm.xmm/m128~2) proved
+psrldq.xmm.imm8 [503] id 505 cheaper (-2) (vpsrldq.xmm.xmm/m128.imm8) proved
+psrlq.xmm.imm8 [503] id 505 cheaper (-2) (vpsrlq.xmm.xmm/m128.imm8) proved
+psrlq.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsrlq.xmm.xmm.xmm/m128~2) proved
+psrlw.xmm.imm8 [503] id 505 cheaper (-2) (vpsrlw.xmm.xmm/m128.imm8) proved
+psrlw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsrlw.xmm.xmm.xmm/m128~2) proved
+psubb.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpsubb.xmm.xmm.xmm/m128~2) proved
+psubd.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpsubd.xmm.xmm.xmm/m128~2) proved
+psubq.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpsubq.xmm.xmm.xmm/m128~2) proved
+psubsb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsubsb.xmm.xmm.xmm/m128~2) proved
+psubsw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsubsw.xmm.xmm.xmm/m128~2) proved
+psubusb.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsubusb.xmm.xmm.xmm/m128~2) proved
+psubusw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpsubusw.xmm.xmm.xmm/m128~2) proved
+psubw.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpsubw.xmm.xmm.xmm/m128~2) proved
+punpckhbw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpckhbw.xmm.xmm.xmm/m128~2) proved
+punpckhdq.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpckhdq.xmm.xmm.xmm/m128~2) proved
+punpckhqdq.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpckhqdq.xmm.xmm.xmm/m128~2) proved
+punpckhwd.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpckhwd.xmm.xmm.xmm/m128~2) proved
+punpcklbw.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpcklbw.xmm.xmm.xmm/m128~2) proved
+punpckldq.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpckldq.xmm.xmm.xmm/m128~2) proved
+punpcklqdq.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpcklqdq.xmm.xmm.xmm/m128~2) proved
+punpcklwd.xmm.xmm/m128 [503] id 505 cheaper (-2) (vpunpcklwd.xmm.xmm.xmm/m128~2) proved
+pxor.xmm.xmm/m128 [253] id 255 cheaper (-2) (vpxord.xmm.xmm.xmm/m128) proved
+rcpps.xmm.xmm/m128 [507] id 508 cheaper (-1) (vrcpps.xmm.xmm/m128) proved
+rsqrtps.xmm.xmm/m128 [507] id 508 cheaper (-1) (vrsqrtps.xmm.xmm/m128) proved
+shufpd.xmm.xmm/m128.imm8 [506] id 506 equal (shufpd.xmm.xmm/m128.imm8) proved
+shufps.xmm.xmm/m128.imm8 [506] id 506 equal (shufps.xmm.xmm/m128.imm8) proved
+unpckhpd.xmm.xmm/m128 [503] id 506 cheaper (-3) (vpunpckhqdq.xmm.xmm.xmm/m128~2) proved
+unpckhps.xmm.xmm/m128 [503] id 506 cheaper (-3) (vpunpckhdq.xmm.xmm.xmm/m128~2) proved
+unpcklpd.xmm.xmm/m128 [503] id 506 cheaper (-3) (vpunpcklqdq.xmm.xmm.xmm/m128~2) proved
+unpcklps.xmm.xmm/m128 [503] id 506 cheaper (-3) (vpunpckldq.xmm.xmm.xmm/m128~2) proved
+xorpd.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpxorq.xmm.xmm.xmm/m128) proved
+xorps.xmm.xmm/m128 [253] id 256 cheaper (-3) (vpxord.xmm.xmm.xmm/m128) proved
+core2 -> znver5 vector: 125 of 125 instructions covered
+core2 -> znver5 vector: 125 coverings, 125 proved, 0 refuted, 0 unknown, 0 unsupported
+vector-dearer=0
+vector-uncovered=0
+vector-not-cheaper=3
+vector-total-cost=59418
+vector-excess-cost=0
+[exit 0]

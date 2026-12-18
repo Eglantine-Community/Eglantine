@@ -856,6 +856,15 @@ xspe_eval_test(isel_x86af ${XSPE_CORE} ${XSPE_X86} ${isel_ppc_cell} ${XSPE_ISEL_
 # (tests/isel/x86cell.lisp), so that a fix of a gap shows in the golden file
 xspe_eval_test(isel_x86cell ${XSPE_CORE} ${XSPE_X86} ${isel_ppc_cell} ${XSPE_SPU} ${XSPE_ISEL_CORE} ${XSPE_ISEL_PPC} ${XSPE_ISEL_X86}
     ${CMAKE_CURRENT_LIST_DIR}/x86cell.lisp)
+# Same-ISA newer-extension cost report (docs/plan.md): Core 2 guest (core2) -> Zen 5 host (znver5),
+# comparing identity cost vs chosen plan cost and SAT-proving every covered scalar and 128-bit vector plan
+xspe_eval_test(isel_core2_znver5 ${XSPE_CORE} ${XSPE_X86}
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/cost/core2.lisp
+    ${PROJECT_SOURCE_DIR}/src/isa/x86/cost/znver5.lisp
+    ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}
+    ${CMAKE_CURRENT_LIST_DIR}/core2zn5.lisp)
+set_tests_properties(isel_core2_znver5 PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS})
+xspe_ctil_opts(TESTS isel_core2_znver5 OPTS --workers ${XSPE_CTIL_WORKERS})
 # Generic 128-bit SIMD host-tile lane cover for Cell SPU & PPU VMX (src/isel/cellvec.lisp):
 # DEFINSN-derived SPU & VMX tiles, SAT self-checks, x86 SSE/AVX -> Cell, A64 NEON -> Cell, and VMX <-> SPU
 xspe_eval_test(isel_cellvec ${XSPE_CORE} ${XSPE_X86} ${XSPE_A64_EL0} ${isel_ppc_cell} ${XSPE_SPU}
