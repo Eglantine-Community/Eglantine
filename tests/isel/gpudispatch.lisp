@@ -75,39 +75,92 @@
       (declare (ignore e-xfer))
       (assert (equal s-xfer '((0 . 1000)))))))
 
-;;; ---- 3. plancore +PLNK-GPU+ calibrated planning ----
+;;; ---- 3. plancore: the plans as a passplan solve over the measured domains ----
 
-;; Uncalibrated: never returns +PLNK-GPU+
-(plng-gpu-cal 0 0 0 0 0 0)
-(plng-begin 1 0 1 1000000 32 0 32)
-(plng-fact +plnk-alu+ 0 64)
-(assert (/= (plng-decide) +plnk-gpu+))
+(defun gd-cal (&rest slots)
+  "calibrate plancore: the CPU's op at 2 ns, then each slot (index launch-fs op-fs lane-fs mbps int64)"
+  (plng-gpu-cal 1 2000000)
+  (dolist (sl slots) (apply #'plng-gpu-slot sl))
+  (plng-gpu-ok))
 
-;; Calibrated: small constant count stays on CPU by price; large constant count chooses +PLNK-GPU+
-;; a calibration without a lane's price (lane_fs 0) is none: a kernel of few items would be priced as one of many
-(assert (= (plng-gpu-cal 1 22000000000 50000 0 0 2000000) 0))
-(assert (= (plng-gpu-cal 1 22000000000 50000 1 0 2000000) 1))
-(plng-begin 1 0 1 8 32 0 32)
-(plng-fact +plnk-alu+ 0 4)
-(assert (/= (plng-decide) +plnk-gpu+))
+(defun gd-segs ()
+  "the last decision's segments: ((from plan slot) ...)"
+  (loop for i below (plng-segs) collect (list (plng-seg-from i) (plng-seg-plan i) (plng-seg-slot i))))
 
-(plng-begin 1 0 1 1000000 32 0 32)
-(plng-fact +plnk-alu+ 0 64)
-(assert (= (plng-decide) +plnk-gpu+))
+(defun gd-plan-at (n)
+  "the plan the segments give count N"
+  (let ((p nil))
+    (dolist (sg (gd-segs) p)
+      (when (>= n (first sg)) (setq p (second sg))))))
+
+(defun gd-loop (leaf has-const count cbits alu &optional (flags 0))
+  (plng-begin leaf 0 has-const count cbits 0 32)
+  (plng-fact +plnk-alu+ 0 alu)
+  (plng-gpu-flags flags)
+  (plng-decide))
+
+;; Uncalibrated: never the GPU; a calibration with no slot, or a slot with no lane price, is none
+(plng-gpu-cal 0 0)
+(assert (/= (gd-loop 1 1 1000000 32 64) +plnk-gpu+))
+(assert (= (gd-cal) 0))
+(assert (= (gd-cal '(0 22000000000 50000 0 0 1)) 0))
+(assert (= (gd-cal '(0 22000000000 50000 1 0 1)) 1))
+
+;; Calibrated: a small constant count stays on the CPU by price, a large one goes to the GPU
+(assert (/= (gd-loop 1 1 8 32 4) +plnk-gpu+))
+(assert (= (gd-loop 1 1 1000000 32 64) +plnk-gpu+))
 (assert (= (plng-gpu-launch) 22000000000))
 (assert (< (plng-gpu-per) (plng-cpu-per)))
-(assert (> (plng-threshold) 1))
+(assert (= (plng-segs) 1))
 
-;; Runtime-count loop: returns +PLNK-GPU+ when cbits reaches calibrated crossover, else stays on CPU
-(plng-begin 1 0 0 0 32 0 32)
-(plng-fact +plnk-alu+ 0 64)
-(assert (= (plng-decide) +plnk-gpu+))
-(let ((thr (plng-threshold)))
-  (assert (> thr 1))
-  ;; Narrow count type whose max < thr stays on CPU
-  (plng-begin 1 0 0 0 4 0 32)
-  (plng-fact +plnk-alu+ 0 64)
-  (assert (/= (plng-decide) +plnk-gpu+)))
+;; A count known at run time: the cascade of the lower envelope, the GPU from a count; a count type whose
+;; largest is below it stays on the CPU
+(assert (= (gd-loop 1 0 0 32 64) +plnk-split+))
+(let ((sg (gd-segs)))
+  (assert (= (second (car (last sg))) +plnk-gpu+))
+  (assert (> (first (car (last sg))) 1))
+  (assert (/= (gd-loop 1 0 0 4 64) +plnk-gpu+)))
+
+;; Every count of a cascade gets the plan its constant count gets (PP-RT-ENVELOPE against PP-RT-PICK-ITEMS):
+;; a body heavy enough that the plan of one thread, the workers and the GPU each take a run of the counts, with a
+;; lane's price, then a second slot of a lower launch and a slower rate
+(defun gd-check-cascade (leaf cbits alu flags)
+  (gd-loop leaf 0 0 cbits alu flags)
+  (let ((sg (gd-segs)) (top (- (ash 1 cbits) 1)))
+    (loop for n from 1 to top
+          do (gd-loop leaf 1 n cbits alu flags)
+             (let ((want (plng-seg-plan 0)))
+               (unless (= want (let ((p nil)) (dolist (s sg p) (when (>= n (first s)) (setq p (second s))))))
+                 (error "cascade ~S: count ~D gets ~D, its constant count ~D" sg n
+                        (let ((p nil)) (dolist (s sg p) (when (>= n (first s)) (setq p (second s))))) want))))
+    sg))
+(gd-cal '(0 1000000000000 50000 2000000 0 1))
+(let ((sg (gd-check-cascade 0 12 2000 +plnk-flag-kernel+)))
+  (assert (>= (length sg) 2))
+  (assert (= (second (car (last sg))) +plnk-gpu+))
+  (assert (/= (second (first sg)) +plnk-gpu+)))
+(gd-cal '(0 1000000000000 50000 2000000 0 1) '(1 40000000000 400000 3000000 0 1))
+(gd-check-cascade 0 12 2000 +plnk-flag-kernel+)
+;; with both slots, a very large constant count goes to the faster rate's slot, a middling one to the lower launch's
+(gd-loop 0 1 4000000000 32 2000 +plnk-flag-kernel+)
+(assert (equal (car (gd-segs)) (list 1 +plnk-gpu+ 0)))
+(let ((sg (progn (gd-loop 0 0 0 32 2000 +plnk-flag-kernel+) (gd-segs))))
+  (assert (= (third (find +plnk-gpu+ sg :key #'second)) 1)))
+
+;; The lane's price: an iteration runs in one lane, its operations one after another. With a lane of one
+;; femtosecond an operation the GPU takes the loop from a count; with a lane eighty thousand times the device's
+;; rate (as many lanes as that), from a later one, and the first count is refused by price
+(gd-cal '(0 22000000000 50000 1 0 1))
+(gd-loop 1 0 0 32 64)
+(assert (= (plng-gpu-lat) 64))
+(let ((thr-fast (first (find +plnk-gpu+ (gd-segs) :key #'second))))
+  (gd-cal '(0 22000000000 50000 4000000000 0 1))
+  (gd-loop 1 0 0 32 64)
+  (assert (= (plng-gpu-lat) (* 64 4000000000)))
+  (assert (> (first (find +plnk-gpu+ (gd-segs) :key #'second)) thr-fast))
+  (assert (/= (gd-loop 1 1 thr-fast 32 64) +plnk-gpu+))
+  (assert (= (plng-gpu-refuse) +plnk-gpu-price+)))
+(gd-cal '(0 22000000000 50000 1 0 1))
 
 ;; Host calls or nested loops never go to GPU
 (plng-begin 0 0 1 1000000 32 0 32)
@@ -138,41 +191,17 @@
 (plng-gpu-flags +plnk-flag-no-kernel+)
 (assert (/= (plng-decide) +plnk-gpu+))
 (assert (= (plng-gpu-refuse) +plnk-gpu-kernel+))
+;; a kernel that needs shaderInt64 is refused when no slot has it, runs on the one that has it
+(gd-cal '(0 22000000000 50000 1 0 0))
+(assert (/= (gd-loop 1 1 1000000 32 64 +plnk-flag-int64+) +plnk-gpu+))
+(assert (= (plng-gpu-refuse) +plnk-gpu-no-int64+))
+(gd-cal '(0 22000000000 50000 1 0 0) '(3 22000000000 60000 1 0 1))
+(assert (= (gd-loop 1 1 1000000 32 64 +plnk-flag-int64+) +plnk-gpu+))
+(assert (= (plng-seg-slot 0) 3))
 (assert (= (plng-gpu-ok) 1))
 
-;; The lane's price: an iteration runs in one lane, its operations one after another. PLNK-GPU-FROM, the first
-;; count from which the GPU's G + n X + max(Q, n C) is below a CPU plan's A + n B, against the first count found
-;; by trying each
-(defun gd-gpu-from-scan (g x c q a b)
-  (do ((n 1 (+ n 1))) ((< (+ g (* n x) (max q (* n c))) (+ a (* n b))) n)))
-(dolist (k '((100 0 1 0 0 2) (100 3 1 0 0 5) (100 3 1 0 40 5) (100 3 1 0 400 5)
-             (100 0 1 50 0 2) (100 0 1 500 0 2) (100 2 3 900 0 7) (100 2 3 900 300 7)
-             (0 0 1 10 0 2) (0 1 1 1000 0 3) (5000 1 2 64 100 9) (7 0 1 1000000 0 1000)))
-  (let ((want (apply #'gd-gpu-from-scan k)) (got (apply #'plnk-gpu-from k)))
-    (unless (= want got)
-      (error "plnk-gpu-from ~S: ~D, the scan finds ~D" k got want))))
-;; the same loop: with a lane's price of one femtosecond an operation the GPU takes it from a count; with a lane
-;; eighty thousand times the device's rate (as many lanes as that), from a count past it
-(plng-gpu-cal 1 22000000000 50000 1 0 2000000)
-(plng-begin 1 0 0 0 32 0 32)
-(plng-fact +plnk-alu+ 0 64)
-(assert (= (plng-decide) +plnk-gpu+))
-(assert (= (plng-gpu-lat) 64))
-(let ((thr-fast (plng-threshold)))
-  (plng-gpu-cal 1 22000000000 50000 4000000000 0 2000000)
-  (plng-begin 1 0 0 0 32 0 32)
-  (plng-fact +plnk-alu+ 0 64)
-  (assert (= (plng-decide) +plnk-gpu+))
-  (assert (= (plng-gpu-lat) (* 64 4000000000)))
-  (assert (> (plng-threshold) thr-fast))
-  ;; a constant count at the first threshold: there each iteration's lane is the whole price, refused by it
-  (plng-begin 1 0 1 thr-fast 32 0 32)
-  (plng-fact +plnk-alu+ 0 64)
-  (assert (/= (plng-decide) +plnk-gpu+))
-  (assert (= (plng-gpu-refuse) +plnk-gpu-price+)))
-
 ;; Reset plancore calibration back to CPU default
-(plng-gpu-cal 0 0 0 0 0 0)
+(plng-gpu-cal 0 0)
 (assert (= (plng-gpu-ok) 0))
 
 ;;; ---- 4. Rule 3: Same answers (CPU vs GPU on a small grvcover batch) ----

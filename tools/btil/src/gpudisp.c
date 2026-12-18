@@ -240,6 +240,37 @@ int ctil_gpu_split(uint64_t n, uint64_t gran, uint32_t nslots,
 	return 1;
 }
 
+/* A * B, or UINT64_MAX past it */
+static uint64_t sat_mul_u64(uint64_t a, uint64_t b)
+{
+	return (a != 0 && b > UINT64_MAX / a) ? UINT64_MAX : a * b;
+}
+
+/* the copies' rate of a slot's probe as the dispatch takes it: the slower of the device copy and the staging */
+static uint64_t probe_xfer_mbps(const struct ctil_gpu_probe *p)
+{
+	uint64_t mbps = p->copy_mbps;
+	if (p->stage_mbps > 0 && (mbps == 0 || p->stage_mbps < mbps))
+		mbps = p->stage_mbps;
+	return mbps;
+}
+
+/* the whole batch of N iterations of OPS operations on a slot of probe P, XFER_BYTES copied: its launch and
+ * copies, then the iterations at the device's rate but no less than one iteration's chain in a lane alone */
+static uint64_t probe_batch_fs(const struct ctil_gpu_probe *p, uint32_t n, uint64_t ops, uint64_t xfer_bytes)
+{
+	uint64_t mbps = probe_xfer_mbps(p), xfer_fs = 0, work, lat, total;
+	if (mbps > 0 && xfer_bytes > 0)
+		xfer_fs = (xfer_bytes <= UINT64_C(1000000000)) ? ((xfer_bytes * UINT64_C(1000000000)) / mbps)
+		                                               : sat_mul_u64(xfer_bytes / mbps, UINT64_C(1000000000));
+	work = sat_mul_u64((uint64_t)n, sat_mul_u64(ops, p->op_fs ? p->op_fs : 1u));
+	lat = sat_mul_u64(ops, p->lane_fs);
+	if (work < lat)
+		work = lat;
+	total = p->launch_fs + xfer_fs < p->launch_fs ? UINT64_MAX : p->launch_fs + xfer_fs;
+	return total + work < total ? UINT64_MAX : total + work;
+}
+
 #if !defined(CTIL_NO_GPU) && !defined(__XCC__) && defined(CTIL_HAVE_VULKAN_H)
 
 #define VK_NO_PROTOTYPES
@@ -2097,12 +2128,16 @@ out:
 
 static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend);
 
-static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct ctil_gpu_slot *slot_out,
-                                   struct ctil_gpu_probe *probe_out, struct ctil_cpu_probe *cpu_out)
+/* the slot of least whole-batch price (probe_batch_fs) for N iterations of OPS operations, XFER_BYTES copied, among
+ * those that can run the kernel KD (a backend and a blob for it, shaderInt64 and OpSRem as it needs) */
+static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32_t n, uint64_t ops, uint64_t xfer_bytes,
+                                   struct ctil_gpu_slot *slot_out, struct ctil_gpu_probe *probe_out,
+                                   struct ctil_cpu_probe *cpu_out)
 {
 	uint32_t i, j;
 	int best = -1;
 	const struct ctil_gpu_slot *best_sl = NULL;
+	uint64_t best_fs = UINT64_MAX;
 
 	gpu_lock();
 	if (!g_vk.probed) {
@@ -2124,7 +2159,8 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct
 		const struct ctil_gpu_slot *sl = NULL;
 		const char *bname;
 		const struct ctil_gpu_kernel_blob *blob;
-		if (!g_vk.probes[i].ok)
+		uint64_t fs;
+		if (!g_vk.probes[i].ok || g_vk.probes[i].lane_fs == 0)
 			continue;
 		for (j = 0; j < g_vk.nslots; j++) {
 			if (g_vk.slots[j].index == idx) {
@@ -2144,12 +2180,11 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct
 			continue;
 		if (blob ? (!blob->ban_opsrem_ok && sl->ban_opsrem) : (kd && !kd->ban_opsrem_ok && sl->ban_opsrem))
 			continue;
-		if (!best_sl || sl->tier > best_sl->tier ||
-		    (sl->tier == best_sl->tier && sl->discrete > best_sl->discrete) ||
-		    (sl->tier == best_sl->tier && sl->discrete == best_sl->discrete &&
-		     g_vk.probes[i].cost_fs < g_vk.probes[best].cost_fs)) {
+		fs = probe_batch_fs(&g_vk.probes[i], n, ops, xfer_bytes);
+		if (best < 0 || fs < best_fs) {
 			best = (int)i;
 			best_sl = sl;
+			best_fs = fs;
 		}
 	}
 	if (best >= 0 && best_sl) {
@@ -2198,10 +2233,14 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 
 static const struct ctil_gpu_backend_ops *gpu_find_backend_locked(const char *backend);
 
-static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, struct ctil_gpu_slot *slot_out,
-                                   struct ctil_gpu_probe *probe_out, struct ctil_cpu_probe *cpu_out)
+static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32_t n, uint64_t ops, uint64_t xfer_bytes,
+                                   struct ctil_gpu_slot *slot_out, struct ctil_gpu_probe *probe_out,
+                                   struct ctil_cpu_probe *cpu_out)
 {
 	(void)kd;
+	(void)n;
+	(void)ops;
+	(void)xfer_bytes;
 	(void)slot_out;
 	(void)probe_out;
 	if (cpu_out)
@@ -2455,10 +2494,28 @@ void ctil_gpu_force_gpu(int on)
 	gpu_unlock();
 }
 
-/* A * B, or UINT64_MAX past it */
-static uint64_t sat_mul_u64(uint64_t a, uint64_t b)
+/* the bytes a dispatch of KDESC copies up and back: its buffers in 32-bit staging words, as ctil_gpu_for lays them */
+static uint64_t kdesc_xfer_bytes(const struct ctil_gpu_kernel_desc *kdesc)
 {
-	return (a != 0 && b > UINT64_MAX / a) ? UINT64_MAX : a * b;
+	uint64_t up = 0, rb = 0;
+	uint32_t b;
+	for (b = 0; b < kdesc->nbufs; b++) {
+		uint32_t elem_b = kdesc->bufs[b].elem_bytes ? (uint32_t)kdesc->bufs[b].elem_bytes : 4u;
+		uint32_t writable = (kdesc->bufs[b].flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+		uint64_t len = (uint64_t)kdesc->bufs[b].len, w;
+		if (writable && elem_b < 4u)
+			w = len;
+		else if (!writable && elem_b < 4u)
+			w = (len * (uint64_t)elem_b + 3u) / 4u;
+		else if (elem_b == 8u)
+			w = len * 2u;
+		else
+			w = len;
+		up += w * UINT64_C(4);
+		if (writable)
+			rb += w * UINT64_C(4);
+	}
+	return up + rb;
 }
 
 void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
@@ -2472,11 +2529,12 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	uint32_t scalar_words = 0, total_u0_slots, spill_words, total_words;
 	uint32_t u0_words[16];
 	uint32_t *buf_byte_offs = NULL, *buf_off_words = NULL, *buf_wcnts = NULL, *buf_words = NULL;
-	uint64_t up_bytes = 0, rb_bytes = 0, mbps = 0, xfer_fs = 0;
-	uint64_t ops, gpu_launch, gpu_per, cpu_per, gpu_work, gpu_lat, gpu_total, cpu_total;
+	uint64_t up_bytes = 0, rb_bytes = 0;
+	uint64_t ops, cpu_per, gpu_total, cpu_total;
 	int force_fail, force_gpu, trapped = 0;
 
 	(void)gl;
+	(void)gp;
 	if (n == 0)
 		return;
 
@@ -2497,7 +2555,8 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		return;
 	}
 
-	if (!gpudisp_get_cached_slot(kdesc, &slot, &probe, &cpu_probe)) {
+	ops = kdesc->ops_per_item ? kdesc->ops_per_item : 1u;
+	if (!gpudisp_get_cached_slot(kdesc, n, ops, kdesc_xfer_bytes(kdesc), &slot, &probe, &cpu_probe)) {
 		if (force_fail)
 			gpu_log_fallback_once("forced launch failure (no GPU slot)");
 		else {
@@ -2568,31 +2627,14 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 			rb_bytes += raw_bytes;
 	}
 
-	mbps = probe.copy_mbps;
-	if (probe.stage_mbps > 0 && (mbps == 0 || probe.stage_mbps < mbps))
-		mbps = probe.stage_mbps;
-	if (mbps > 0 && (up_bytes + rb_bytes) > 0) {
-		uint64_t xb = up_bytes + rb_bytes;
-		xfer_fs = (xb <= UINT64_C(1000000000)) ? ((xb * UINT64_C(1000000000)) / mbps)
-		                                       : ((xb / mbps) * UINT64_C(1000000000));
-	}
-	ops = kdesc->ops_per_item ? kdesc->ops_per_item : 1u;
-	gpu_launch = probe.launch_fs + xfer_fs;
-	gpu_per = probe.op_fs ? sat_mul_u64(ops, probe.op_fs) : (gp ? gp : 1u);
-	if (gpu_per == 0)
-		gpu_per = 1u;
 	cpu_per = cp ? cp : sat_mul_u64(ops, cpu_probe.op_fs ? cpu_probe.op_fs : UINT64_C(1000));
 	if (cpu_per == 0)
 		cpu_per = 1u;
 
-	/* the dispatch runs every iteration on the GPU: the whole batch there (its launch and copies, then n
-	 * iterations at the device's rate, but no less than one iteration's chain of ops in a lane alone,
-	 * ctil_gpu_probe's lane_fs) against the whole batch on the CPU (plancore's price, docs/ctil.md) */
-	gpu_work = sat_mul_u64((uint64_t)n, gpu_per);
-	gpu_lat = sat_mul_u64(ops, probe.lane_fs);
-	if (gpu_work < gpu_lat)
-		gpu_work = gpu_lat;
-	gpu_total = gpu_launch + gpu_work < gpu_launch ? UINT64_MAX : gpu_launch + gpu_work;
+	/* the dispatch runs every iteration on the GPU: the whole batch there (probe_batch_fs: its launch and copies,
+	 * then n iterations at the device's rate, but no less than one iteration's chain of ops in a lane alone)
+	 * against the whole batch on the CPU (plancore's price, docs/ctil.md) */
+	gpu_total = probe_batch_fs(&probe, n, ops, up_bytes + rb_bytes);
 	cpu_total = sat_mul_u64((uint64_t)n, cpu_per);
 	if (!force_gpu && gpu_total >= cpu_total) {
 		free(buf_byte_offs);

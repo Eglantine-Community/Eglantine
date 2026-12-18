@@ -728,8 +728,18 @@ it is. ctil's planner (`lw_independent`, `lower.c`) maps it onto the host:
   lanes would carry it), and a body that leaves the loop (`RETURN-FROM`, `GO`).
 * `ctil --independent serial|workers|lanes` (default `all`) limits the plans: to measure a plan
   against the ordinary loop.
+* The choice is plancore's (`tools/ctil/src/plancore.lisp`), a passplan solve (`src/core/passplan.lisp`):
+  each plan is a domain of a `pp-rt-table` priced from measured facts, the plan of one thread (serial or
+  lanes) from the build CPU's cost model, the workers from the pool's measured costs
+  (`src/core/cost/pool.lisp`), and with `--gpu-plan` one domain for each calibrated GPU slot ([GPU
+  kernels](#gpu-kernels)). A constant count gets the domain `pp-rt-pick-items` prices least; a count
+  known at run time gets the lower envelope of the domains' prices over its type's range
+  (`pp-rt-envelope`), lowered as a cascade of tests of the count (`if (n < T1) ... else if (n < T2)
+  ...`). Of the CPU alone that is the split: one thread below the count where the workers' start pays,
+  the workers from it.
 
-Tests: `lower_indep`, `lower_indep_c`, `reject_indepset`, `reject_indepexit`.
+Tests: `lower_indep`, `lower_indep_c`, `reject_indepset`, `reject_indepexit`, `lower_passplan` (an
+envelope against the pick of every count), `isel_gpudispatch`.
 
 ### Recognised loops
 
@@ -781,11 +791,15 @@ says so, runs the workers' function on the CPU.
 
 The price, plancore's and the dispatcher's again with the running machine's probe: a kernel runs an iteration in
 one lane, its operations one after another. The probe (`ctil_gpu_probe`) measures an operation's time over all
-the device's lanes (`op_fs`) and in a lane that runs alone (`lane_fs`: one work group, a chain of dependent
+the device's lanes (`op_fs`) and in a lane that runs alone (`lane_fs`: one subgroup, a chain of dependent
 operations timed at two lengths). n iterations of ops operations cost the launch, the copies, and the larger of
 n × ops × `op_fs` and ops × `lane_fs`: fewer iterations than lanes still each pay a lane's whole chain. A probe
-with no lane price calibrates nothing. The dispatcher runs every iteration on one side, so it compares the whole
-batch on the GPU with the whole batch on the CPU.
+with no lane price calibrates nothing. In plancore's table each calibrated slot is a domain of its own (its
+launch, its memory and the copies to it at the rate the dispatcher takes, `op_fs` as the per-item price and
+ops × `lane_fs` as the item latency), so a cascade may give the GPU a run of counts. The plans of a `--gpu-plan`
+run are its probes', which no run cache key has: such a run takes nothing from the cache and keeps nothing there. The dispatcher runs every
+iteration on one side, so it compares the whole batch on each slot that can run the kernel, and takes the
+cheapest, with the whole batch on the CPU.
 
 The kernel lowering (`tools/btil/src/kern.inc`) walks the body into grvkern's graph:
 

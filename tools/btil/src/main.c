@@ -549,7 +549,10 @@ static int run(int argc, char **argv)
 			char mode[96];
 			snprintf(mode, sizeof mode, "emit%s%.80s", engine ? " --engine " : "", engine ? engine : "");
 			verify_needs(cache);
-			if (!worker_is_child() && !ctil_opt.profile && run_taken(cache, cache_max, mode, outp, res, ctil_prefix, prelude, argc - i, argv + i))
+			/* --gpu-plan's plans are the probes' of this run (lower.c's plan_calibrate_gpu): no key has them, so
+			 * such a run takes nothing from the cache and keeps nothing there */
+			if (!worker_is_child() && !ctil_opt.profile && !ctil_opt.gpu_plan &&
+			    run_taken(cache, cache_max, mode, outp, res, ctil_prefix, prelude, argc - i, argv + i))
 				return 0;
 		}
 		eval_init();

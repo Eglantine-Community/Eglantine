@@ -136,7 +136,8 @@ set(ctil_engine_lisp_matchcore
 # plancore, the plan of an independent loop (lower.c's lw_independent asks it), prices with the cost model
 # of the BUILD CPU, the one that runs ctil: cmake/hostcpu.cmake's XSPE_HOST_COST_CPU (not XSPE_COST_CPU,
 # the model of the kit's host, which another build can set to another CPU), the model file as it is,
-# with what it needs of core, and the pool's measured costs (src/core/cost/pool.lisp)
+# with what it needs of core, and the pool's measured costs (src/core/cost/pool.lisp); its domains are a
+# passplan table (src/core/passplan.lisp)
 if(XSPE_HOST_COST_CPU STREQUAL "generic" OR NOT XSPE_HOST_COST_CPU)
     set(ctil_plan_model ${PROJECT_SOURCE_DIR}/src/core/cost/generic.lisp)
 else()
@@ -152,6 +153,7 @@ set(ctil_engine_lisp_plancore
     ${PROJECT_SOURCE_DIR}/src/core/cost.lisp
     ${ctil_plan_model}
     ${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/passplan.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/plancore.lisp)
 # ctil in Lisp (tools/ctil/src): its heap, its reader into it and its printer

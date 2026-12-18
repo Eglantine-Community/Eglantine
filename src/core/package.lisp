@@ -262,7 +262,10 @@
     #:+pp-op-resolve+ #:+pp-op-write-back+ #:+pp-op-flip+
     #:pp-rt-table #:make-pp-rt-table #:pprt-ndomains #:pprt-nmems #:pprt-dom-avail
     #:pprt-dom-mem #:pprt-dom-cap #:pprt-dom-min-bytes #:pprt-dom-op-mask #:pprt-dom-launch #:pprt-dom-per-item
-    #:pprt-xfer-launch #:pprt-xfer-per-kib #:pprt-xfer-bmask
+    #:pprt-xfer-launch #:pprt-xfer-per-kib #:pprt-xfer-bmask #:pprt-dom-item-lat
+    #:+pp-rt-max-segs+ #:pp-rt-env #:make-pp-rt-env #:ppe-nseg #:ppe-from #:ppe-dom
+    #:pp-rt-sat-add #:pp-rt-sat-mul #:pp-rt-exec-cost #:pp-rt-xfer-item-cost #:pp-rt-items-legal-p
+    #:pp-rt-items-cost #:pp-rt-pick-items #:pp-rt-envelope
     #:pp-rt-dag #:make-pp-rt-dag #:ppd-nops #:ppd-nedges
     #:ppd-op-kind #:ppd-op-items #:ppd-op-bytes #:ppd-op-res-in #:ppd-op-res-out
     #:ppd-op-in-mem #:ppd-op-out-mem #:ppd-op-flags #:ppd-op-pin

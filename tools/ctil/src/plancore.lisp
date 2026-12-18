@@ -30,8 +30,13 @@
 ;;;;   - lanes: the vector's bits (the model's features: avx2 256, sse2 128) over the widest value;
 ;;;;   - workers: the pool's :start and the copy of the context once, then each iteration the pool's
 ;;;;     :item and its share of the work, 1 / :threads.
-;;;; The loop goes to the workers from the count where they are cheaper than the plan of one
-;;;; thread: n * (small - item / threads - pool item) > start.
+;;;; The plans are domains of a passplan table (src/core/passplan.lisp, PP-RT-TABLE), the solve
+;;;; picks among them by those prices (PLNK-DECIDE): domain 0 the plan of one thread (serial or
+;;;; lanes), 1 the workers, 2 on one for each GPU slot ctil calibrated (PLNG-GPU-SLOT). A constant
+;;;; count is the domain PP-RT-PICK-ITEMS picks for it; a count known at run time is the lower
+;;;; envelope of the domains' prices over the counts of its type (PP-RT-ENVELOPE), lower.c's cascade
+;;;; of tests of the count (PLNG-SEGS). Of the CPU alone that is the split: the workers from the
+;;;; count where n * (small - item / threads - pool item) > start.
 ;;;;
 ;;;; This file is an engine (docs/ctil.md, "Engines"): ctil lowers the entries (PLNG-...) into
 ;;;; ctil2 and ctil, and lower.c calls their C through the engine table. ctil1 has none and keeps
@@ -39,19 +44,15 @@
 ;;;; (the prices, from the model and the pool's entry) runs once, when ctil lowers this file: the
 ;;;; entries read only the integers it leaves.
 ;;;;
-;;;; For the GPU (Phase 1.5 PR 3): a plan +PLNK-GPU+ priced from calibrated CPU/GPU probe costs
-;;;; (ctil_cpu_probe / ctil_gpu_probe), launch latency, and transfer bandwidth over loop memory
-;;;; bytes, taking its place in PLNK-DECIDE beside the workers. Uncalibrated (gpu-ok = 0) defaults
-;;;; strictly to CPU with zero behavior change. The body is the kernel lower.c's kernel lowering
+;;;; A GPU slot's domain (Phase 1.5) has the slot's own memory, and the facts gpudisp measured of it
+;;;; (ctil_gpu_probe, tools/btil/src/gpudisp.c) are its prices as they are: the launch (launch_fs),
+;;;; the copies between the host's memory and the slot's (the transfers' rate, from copy_mbps and
+;;;; stage_mbps as the dispatch takes them), an iteration at the device's rate (ops * op_fs) and one
+;;;; alone in a lane (ops * lane_fs: the domain's item latency, PP-RT-EXEC-COST's floor). The CPU's
+;;;; probe (ctil_cpu_probe's op_fs over the model's ALU price) turns the femtoseconds into the model's
+;;;; thousandths of a cycle, the unit of the table. Uncalibrated (no slot), the table has the CPU's
+;;;; two domains: the plans are those of before. The body is the kernel lower.c's kernel lowering
 ;;;; (tools/btil/src/kern.inc) makes, its calls inlined: the facts priced are the calls' too.
-;;;;
-;;;; A kernel runs an iteration in one lane, its operations one after another. The device's rate
-;;;; (op_fs: an operation's time over all its lanes) is what n iterations cost once they fill the
-;;;; lanes; fewer iterations still each take a lane's whole chain (lane_fs: an operation's time in a
-;;;; lane that runs alone, measured by the probe as op_fs is). The GPU's price of n iterations:
-;;;;   launch + context + n * item's bytes + max(ops * lane_fs, n * ops * op_fs)
-;;;; and the GPU takes the loop from the first count where that is below the CPU's plans, as a line
-;;;; each (PLNK-GPU-FROM).
 
 (in-package :isel)
 
@@ -188,18 +189,29 @@
 
 (defconstant +plnk-facts+ (* +plnk-classes+ +plnk-depths+))
 
+(defconstant +plnk-gpu-max+ 6 "GPU slots the table has domains for: 8 (+PP-RT-MAX-DOMAINS+) but the CPU's two")
+(defconstant +plnk-dom-small+ 0 "the domains of the table: the plan of one thread")
+(defconstant +plnk-dom-workers+ 1 "the workers")
+(defconstant +plnk-dom-gpu+ 2 "GPU slot K's domain: 2 + K, its memory 1 + K (the host's is 0)")
+
 (defstore plnkg *plnkg*
   (leaf) (nest) (has-const) (count) (cbits) (ctx) (wmax)
   (facts +plnk-facts+)
   (small) (threshold nil (unsigned-byte 32)) (item nil (unsigned-byte 64))
+  ;; the last decision's segments: from count SEG-FROM, plan SEG-PLAN (+PLNK-SERIAL+ to +PLNK-GPU+), on the
+  ;; GPU slot SEG-SLOT (its probe's index)
+  (nseg) (seg-from +pp-rt-max-segs+) (seg-plan +pp-rt-max-segs+) (seg-slot +pp-rt-max-segs+)
   (gpu-ok)
-  (gpu-int64-ok)
   (gpu-flags)
   (gpu-refuse)
-  (gpu-launch nil (unsigned-byte 64))
-  (gpu-op-fs nil (unsigned-byte 64))
-  (gpu-lane-fs nil (unsigned-byte 64))
-  (gpu-copy-mbps nil (unsigned-byte 64))
+  ;; the calibrated GPU slots (PLNG-GPU-SLOT): ctil_gpu_probe's index and measures, int64 1 with shaderInt64
+  (gpu-n)
+  (gpu-index +plnk-gpu-max+)
+  (gpu-launch-fs +plnk-gpu-max+ (unsigned-byte 64))
+  (gpu-op-fs +plnk-gpu-max+ (unsigned-byte 64))
+  (gpu-lane-fs +plnk-gpu-max+ (unsigned-byte 64))
+  (gpu-mbps +plnk-gpu-max+ (unsigned-byte 64))
+  (gpu-int64 +plnk-gpu-max+)
   (cpu-op-fs nil (unsigned-byte 64))
   (gpu-bytes)
   (gpu-up-bytes nil (unsigned-byte 64))
@@ -292,12 +304,25 @@
     (declare (type (unsigned-byte 20) f0 f1 f2))
     (the (unsigned-byte 32) (+ f0 f1 f2))))
 
+;; the table of the loop being planned (PLNK-TABLE) and its envelope's segments (PP-RT-ENVELOPE)
+(declaim (type pp-rt-table *plnk-tbl*) (type pp-rt-env *plnk-env*))
+(defvar *plnk-tbl* (make-pp-rt-table) "the passplan table of the loop being planned")
+(defvar *plnk-env* (make-pp-rt-env) "its lower envelope over the counts of its type")
+
+(defun plnk-gpu-int64-slots ()
+  "the calibrated slots with shaderInt64"
+  (let ((n 0))
+    (declare (type u32 n))
+    (dotimes (k (plnkg gpu-n))
+      (when (/= (plnkg gpu-int64 k) 0) (setq n (+ n 1))))
+    n))
+
 (defun plnk-gpu-refuse ()
   "check GPU eligibility and record +PLNK-GPU-*+ refusal code in (PLNKG GPU-REFUSE) -> code (0 = eligible)"
   (let* ((flags (plnkg gpu-flags))
          (why
            (cond
-             ((or (/= (plnkg gpu-ok) 1) (= (plnkg gpu-op-fs) 0) (= (plnkg gpu-lane-fs) 0) (= (plnkg cpu-op-fs) 0))
+             ((or (/= (plnkg gpu-ok) 1) (= (plnkg gpu-n) 0) (= (plnkg cpu-op-fs) 0))
               +plnk-gpu-uncal+)
              ((/= (plnkg nest) 0) +plnk-gpu-nest+)
              ((> (plnk-class-count +plnk-host+) 0) +plnk-gpu-host+)
@@ -314,7 +339,7 @@
              ;; a kernel computes in 64 bits, and traps (to the CPU) where a value would pass them
              ((and (> (plnk-class-count +plnk-wide+) 0) (= (logand flags +plnk-flag-kernel+) 0))
               +plnk-gpu-wide+)
-             ((and (/= (logand flags +plnk-flag-int64+) 0) (= (plnkg gpu-int64-ok) 0))
+             ((and (/= (logand flags +plnk-flag-int64+) 0) (= (plnk-gpu-int64-slots) 0))
               +plnk-gpu-no-int64+)
              (t +plnk-gpu-ok+))))
     (declare (type (unsigned-byte 32) flags why))
@@ -335,93 +360,186 @@
     (declare (type (unsigned-byte 64) q r hi fs))
     (max 1 fs)))
 
-(defun plnk-gpu-from (g x c q a b)
-  "the first count n (at least 1) from which the GPU's price G + n X + max(Q, n C) is below the line
-   A + n B of a CPU plan, given B > X + C (the GPU's rate is below the line's: the counts where it is
-   below are all those from one on). Up to the count Q / C the lanes are not full: G + Q + n X"
-  (declare (type (unsigned-byte 64) g x c q a b))
-  (let* ((k (floor q c))
-         (n1 (if (<= (+ g q) a) 1 (+ (floor (- (+ g q) a) (- b x)) 1))))
-    (declare (type (unsigned-byte 64) k n1))
-    (if (<= n1 k)
-        n1
-        (max (+ k 1) (if (<= g a) 1 (+ (floor (- g a) (- b (+ x c))) 1))))))
+(defun plnk-fs-to-mc (fs)
+  "FS femtoseconds in the table's unit, the model's thousandths of a cycle: the CPU probe's op_fs is the model's
+   ALU price"
+  (declare (type (unsigned-byte 64) fs))
+  (floor (pp-rt-sat-mul fs (max 1 (the (unsigned-byte 64) (aref *plnk-price* +plnk-alu+)))) (max 1 (plnkg cpu-op-fs))))
+
+(defun plnk-mbps-per-kib-fs (mbps)
+  "a KiB's time at MBPS megabytes a second, in femtoseconds (0: no rate measured)"
+  (declare (type (unsigned-byte 64) mbps))
+  (if (= mbps 0) 0 (floor (* 1024 1000000000) mbps)))
+
+(defun plnk-dom (d mem launch per lat avail)
+  "domain D of the table: in memory MEM, its launch, an item's price, one item alone's; AVAIL 1 when the loop
+   may run there"
+  (declare (type u32 d mem avail) (type (unsigned-byte 64) launch per lat))
+  (let ((tbl *plnk-tbl*) (i (+ (* d 32) +pp-op-dispatch+)))
+    (declare (type u32 i))
+    (setf (aref (pprt-dom-mem tbl) d) mem
+          (aref (pprt-dom-cap tbl) d) 0
+          (aref (pprt-dom-min-bytes tbl) d) 0
+          (aref (pprt-dom-op-mask tbl) d) (ash 1 +pp-op-dispatch+)
+          (aref (pprt-dom-launch tbl) d) launch
+          (aref (pprt-dom-per-item tbl) i) per
+          (aref (pprt-dom-item-lat tbl) i) lat)
+    (pp-rt-set-domain-avail tbl d avail)
+    nil))
+
+(defun plnk-table (small wrk-p start wper gpu-p ops)
+  "the table of the loop: SMALL the plan of one thread's price of an iteration; the workers when WRK-P, START
+   and WPER; when GPU-P each calibrated slot, OPS an iteration's operations"
+  (declare (type (unsigned-byte 64) small start wper ops) (type u32 wrk-p gpu-p))
+  (let* ((tbl *plnk-tbl*)
+         (ns (if (= gpu-p 1) (plnkg gpu-n) 0))
+         (int64-p (/= (logand (plnkg gpu-flags) +plnk-flag-int64+) 0))
+         (op (min ops #xFFFFFFFF)))
+    (declare (type u32 ns) (type (unsigned-byte 64) op))
+    (setf (pprt-ndomains tbl) (+ +plnk-dom-gpu+ ns) (pprt-nmems tbl) (+ 1 ns) (pprt-dom-avail tbl) 0)
+    (plnk-dom +plnk-dom-small+ 0 0 small 0 1)
+    (plnk-dom +plnk-dom-workers+ 0 start wper 0 wrk-p)
+    (dotimes (k ns)
+      (let ((pk (plnk-fs-to-mc (plnk-mbps-per-kib-fs (plnkg gpu-mbps k))))
+            (m (+ k 1)))
+        (declare (type (unsigned-byte 64) pk) (type u32 m))
+        (plnk-dom (+ +plnk-dom-gpu+ k) m
+                  (plnk-fs-to-mc (plnkg gpu-launch-fs k))
+                  (max 1 (plnk-fs-to-mc (pp-rt-sat-mul ops (plnkg gpu-op-fs k))))
+                  ;; an iteration's chain in one lane: both factors below 2^32
+                  (plnk-fs-to-mc (* op (min (plnkg gpu-lane-fs k) #xFFFFFFFF)))
+                  (if (or (not int64-p) (/= (plnkg gpu-int64 k) 0)) 1 0))
+        ;; the copies between the host's memory and the slot's, each way at the measured rate
+        (setf (aref (pprt-xfer-launch tbl) m) 0 (aref (pprt-xfer-per-kib tbl) m) pk (aref (pprt-xfer-bmask tbl) m) 0
+              (aref (pprt-xfer-launch tbl) (* m 8)) 0 (aref (pprt-xfer-per-kib tbl) (* m 8)) pk
+              (aref (pprt-xfer-bmask tbl) (* m 8)) 0)))
+    nil))
+
+(defun plnk-item-in ()
+  "the bytes an iteration moves to the GPU"
+  (if (= (plnkg gpu-xfer-set) 1) (pp-rt-sat-add (plnkg gpu-up-bytes) (plnkg gpu-bytes)) (plnk-item-bytes)))
+
+(defun plnk-item-out ()
+  "the bytes an iteration moves back"
+  (if (= (plnkg gpu-xfer-set) 1) (plnkg gpu-rb-bytes) 0))
+
+(defun plnk-seg (from plan slot)
+  "a segment of the decision: from count FROM, PLAN (on GPU slot SLOT); the same plan as the last one's
+   lengthens it"
+  (declare (type (unsigned-byte 64) from) (type u32 plan slot))
+  (let ((s (plnkg nseg)))
+    (declare (type u32 s))
+    (when (and (or (= s 0) (/= (plnkg seg-plan (- s 1)) plan)) (< s +pp-rt-max-segs+))
+      (setf (plnkg seg-from s) (min from #xFFFFFFFF) (plnkg seg-plan s) plan (plnkg seg-slot s) slot
+            (plnkg nseg) (+ s 1))))
+  nil)
+
+(defun plnk-dom-plan (d small-plan)
+  "the plan of domain D (#xFFFFFFFF, none legal: the plan of one thread)"
+  (declare (type u32 d small-plan))
+  (cond ((= d +plnk-dom-workers+) +plnk-workers+)
+        ((and (>= d +plnk-dom-gpu+) (/= d #xFFFFFFFF)) +plnk-gpu+)
+        (t small-plan)))
+
+(defun plnk-gpu-report (k ops ctx-b item-b cpu-best-per)
+  "the prices --plan-debug says and CTIL_GPU_FOR_KERNEL is given, of slot K, in femtoseconds"
+  (declare (type u32 k) (type (unsigned-byte 64) ops ctx-b item-b cpu-best-per))
+  (let* ((mbps (plnkg gpu-mbps k))
+         (ctx-move (if (and (> ctx-b 0) (> mbps 0)) (floor (* (min ctx-b #xFFFFFFFF) 1000000000) mbps) 0))
+         (item-move (if (and (> item-b 0) (> mbps 0)) (floor (* (min item-b #xFFFFFFFF) 1000000000) mbps) 0)))
+    (declare (type (unsigned-byte 64) mbps ctx-move item-move))
+    (setf (plnkg gpu-eff-launch) (pp-rt-sat-add (plnkg gpu-launch-fs k) ctx-move)
+          (plnkg gpu-per) (max 1 (pp-rt-sat-add (pp-rt-sat-mul ops (plnkg gpu-op-fs k)) item-move))
+          (plnkg gpu-lat) (* (min ops #xFFFFFFFF) (min (plnkg gpu-lane-fs k) #xFFFFFFFF))
+          (plnkg gpu-xfer-fs) item-move
+          (plnkg cpu-per) cpu-best-per)
+    nil))
 
 (defun plnk-decide ()
-  "the plan of the loop of the facts: +PLNK-SERIAL+, +PLNK-LANES+, +PLNK-WORKERS+, +PLNK-SPLIT+, or
-   +PLNK-GPU+ (then THRESHOLD and SMALL)"
+  "the plan of the loop of the facts: its segments (PLNG-SEGS), and +PLNK-SERIAL+, +PLNK-LANES+, +PLNK-WORKERS+
+   or +PLNK-GPU+ when it is one, +PLNK-SPLIT+ when they are more (then THRESHOLD and SMALL: the second's count
+   and the first's plan)"
   (let* ((c (plnk-item-cost))
          (small-plan (if (= (plnkg leaf) 1) +plnk-lanes+ +plnk-serial+))
          (small (if (= (plnkg leaf) 1) (floor c (plnk-lanes)) c))
          (share (floor c +plnk-threads+))
          ;; the context, copied once: its 8-byte words at a store's price
-         (start (+ +plnk-start+ (* (ceiling (plnkg ctx) 8) (aref *plnk-price* +plnk-store64+)))))
-    (declare (type (unsigned-byte 64) c small share start) (type (unsigned-byte 32) small-plan))
-    (setf (plnkg item) c (plnkg small) small-plan (plnkg threshold) 0
+         (start (+ +plnk-start+ (* (ceiling (plnkg ctx) 8) (aref *plnk-price* +plnk-store64+))))
+         (wper (+ share +plnk-item+))
+         (gpu-p (plnk-gpu-eligible-p))
+         ;; a loop inside a worker runs there: no workers; nor on one thread
+         (wrk-p (if (and (= +plnk-measured+ 1) (= (plnkg nest) 0) (> +plnk-threads+ 1)) 1 0))
+         ;; the pool not measured: the fixed rule (ctil1's) where one thread's plan is the CPU's
+         (one-plan (if (= +plnk-measured+ 1)
+                       small-plan
+                       (cond ((= (plnkg leaf) 1) +plnk-lanes+) ((= (plnkg nest) 0) +plnk-workers+) (t +plnk-serial+))))
+         (ops (max 1 (plnk-total-ops)))
+         (in-b (plnk-item-in))
+         (out-b (plnk-item-out))
+         (ctx-b (min (the (unsigned-byte 64) (plnkg ctx)) #xFFFFFFFF))
+         (max-n (if (= (plnkg has-const) 1)
+                    (plnkg count)
+                    (if (>= (plnkg cbits) 32) #xFFFFFFFF (- (ash 1 (the (unsigned-byte 5) (plnkg cbits))) 1))))
+         (gpu-slot #xFFFFFFFF))
+    (declare (type (unsigned-byte 64) c small share start wper ops in-b out-b ctx-b max-n)
+             (type u32 small-plan gpu-p wrk-p one-plan gpu-slot))
+    (setf (plnkg item) c (plnkg small) small-plan (plnkg threshold) 0 (plnkg nseg) 0
           (plnkg gpu-eff-launch) 0 (plnkg gpu-per) 0 (plnkg gpu-lat) 0 (plnkg cpu-per) 0 (plnkg gpu-xfer-fs) 0)
-    (block decide
-      ;; Calibrated GPU-vs-CPU decision from measured launch, compute, and transfer prices (zero fixed thresholds)
-      (when (= (plnk-gpu-eligible-p) 1)
-        (let* ((alu-p (max 1 (the (unsigned-byte 64) (aref *plnk-price* +plnk-alu+))))
-               (cpu-op (plnkg cpu-op-fs))
-               (cpu-small-fs (plnk-cycles-to-fs small cpu-op alu-p))
-               (use-wrk (and (= +plnk-measured+ 1) (> +plnk-threads+ 1)))
-               (cpu-wrk-launch (if use-wrk (plnk-cycles-to-fs start cpu-op alu-p) 0))
-               (cpu-wrk-per (if use-wrk (plnk-cycles-to-fs (+ share +plnk-item+) cpu-op alu-p) cpu-small-fs))
-               (cpu-best-per (if (and use-wrk (< cpu-wrk-per cpu-small-fs)) cpu-wrk-per cpu-small-fs))
-               (ops (max 1 (plnk-total-ops)))
-               (mbps (plnkg gpu-copy-mbps))
-               (ctx-b (min (the (unsigned-byte 64) (plnkg ctx)) #xFFFFFFFF))
-               (item-b (min (plnk-item-bytes) #xFFFFFFFF))
-               (ctx-move (if (and (> ctx-b 0) (> mbps 0)) (floor (* ctx-b 1000000000) mbps) 0))
-               (item-move (if (and (> item-b 0) (> mbps 0)) (floor (* item-b 1000000000) mbps) 0))
-               (g-launch (+ (plnkg gpu-launch) ctx-move))
-               (g-op (max 1 (* ops (plnkg gpu-op-fs))))
-               (g-per (max 1 (+ (* ops (plnkg gpu-op-fs)) item-move)))
-               ;; an iteration's chain in one lane: the operations each at the lane's time (both factors
-               ;; below 2^32, the product below 2^62: no sum of prices passes 64 bits)
-               (g-lat (min (* (min ops #xFFFFFFFF) (min (plnkg gpu-lane-fs) #xFFFFFFFF)) #x3FFFFFFFFFFFFFFF)))
-          (declare (type (unsigned-byte 64) alu-p cpu-op cpu-small-fs cpu-wrk-launch cpu-wrk-per cpu-best-per
-                                            ops mbps ctx-b item-b ctx-move item-move g-launch g-op g-per g-lat))
-          (setf (plnkg gpu-eff-launch) g-launch (plnkg gpu-per) g-per (plnkg cpu-per) cpu-best-per
-                (plnkg gpu-xfer-fs) item-move (plnkg gpu-lat) g-lat)
-          (when (< g-per cpu-best-per)
-            (let* ((th-small (plnk-gpu-from g-launch item-move g-op g-lat 0 cpu-small-fs))
-                   (th-wrk (if use-wrk
-                               (plnk-gpu-from g-launch item-move g-op g-lat cpu-wrk-launch cpu-wrk-per)
-                               1))
-                   (g-th (max th-small th-wrk)))
-              (declare (type (unsigned-byte 64) th-small th-wrk g-th))
-              (when (<= g-th #xFFFFFFFF)
-                (cond ((= (plnkg has-const) 1)
-                       (when (>= (plnkg count) g-th)
-                         (setf (plnkg threshold) (the (unsigned-byte 32) g-th))
-                         (return-from decide +plnk-gpu+)))
-                      ((or (>= (plnkg cbits) 32)
-                           (>= (- (ash 1 (the (unsigned-byte 5) (plnkg cbits))) 1) g-th))
-                       (setf (plnkg threshold) (the (unsigned-byte 32) g-th))
-                       (return-from decide +plnk-gpu+))))))
-          (setf (plnkg gpu-refuse) +plnk-gpu-price+)))
-      (when (= +plnk-measured+ 0)
-        ;; the fixed rule (ctil1's): a leaf in lanes, the outermost other on the workers
-        (return-from decide
-          (cond ((= (plnkg leaf) 1) +plnk-lanes+) ((= (plnkg nest) 0) +plnk-workers+) (t +plnk-serial+))))
-      ;; a loop inside a worker runs there: no workers
-      (when (or (/= (plnkg nest) 0) (<= +plnk-threads+ 1)) (return-from decide small-plan))
-      ;; what each iteration saves on the workers; none: never the workers
-      (when (<= small (+ share +plnk-item+)) (return-from decide small-plan))
-      (let* ((gain (- small (+ share +plnk-item+)))
-             (tq (+ (floor start gain) 1))
-             (th (min tq #xFFFFFFFF)))
-        (declare (type (unsigned-byte 64) gain tq) (type (unsigned-byte 32) th))
-        (setf (plnkg threshold) th)
-        (cond ((= (plnkg has-const) 1)
-               (if (>= (plnkg count) th) +plnk-workers+ small-plan))
-              ;; the count's type cannot reach the threshold
-              ((and (< (plnkg cbits) 32) (< (- (ash 1 (the (unsigned-byte 5) (plnkg cbits))) 1) th)) small-plan)
-              ;; the pool runs a loop of one iteration in its caller: no test for so few
-              ((<= th 2) +plnk-workers+)
-              (t +plnk-split+))))))
+    (plnk-table small wrk-p start wper gpu-p ops)
+    (if (= (plnkg has-const) 1)
+        (let ((d (pp-rt-pick-items *plnk-tbl* +pp-op-dispatch+ max-n ctx-b in-b out-b 0 0)))
+          (declare (type u32 d))
+          (when (and (>= d +plnk-dom-gpu+) (/= d #xFFFFFFFF))
+            (setq gpu-slot (- d +plnk-dom-gpu+)))
+          (plnk-seg 1 (if (= d +plnk-dom-small+) one-plan (plnk-dom-plan d small-plan))
+                    (if (= gpu-slot #xFFFFFFFF) 0 (plnkg gpu-index gpu-slot))))
+        (let ((ns (pp-rt-envelope *plnk-tbl* +pp-op-dispatch+ max-n ctx-b in-b out-b 0 0 *plnk-env*)))
+          (declare (type u32 ns))
+          (dotimes (i ns)
+            (let ((d (aref (ppe-dom *plnk-env*) i)))
+              (declare (type u32 d))
+              (when (and (>= d +plnk-dom-gpu+) (/= d #xFFFFFFFF) (= gpu-slot #xFFFFFFFF))
+                (setq gpu-slot (- d +plnk-dom-gpu+)))
+              (plnk-seg (aref (ppe-from *plnk-env*) i)
+                        (if (= d +plnk-dom-small+) one-plan (plnk-dom-plan d small-plan))
+                        (if (and (>= d +plnk-dom-gpu+) (/= d #xFFFFFFFF)) (plnkg gpu-index (- d +plnk-dom-gpu+)) 0))))
+          ;; the pool runs a loop of one iteration in its caller: no test for so few
+          (when (and (>= (plnkg nseg) 2) (<= (plnkg seg-from 1) 2) (= (plnkg seg-plan 1) +plnk-workers+)
+                     (/= (plnkg seg-plan 0) +plnk-gpu+))
+            (dotimes (i (- (plnkg nseg) 1))
+              (setf (plnkg seg-from i) (if (= i 0) 1 (plnkg seg-from (+ i 1)))
+                    (plnkg seg-plan i) (plnkg seg-plan (+ i 1))
+                    (plnkg seg-slot i) (plnkg seg-slot (+ i 1))))
+            (setf (plnkg nseg) (- (plnkg nseg) 1)))
+          (when (= ns 0)
+            (plnk-seg 1 one-plan 0))))
+    ;; the GPU's prices (of its first segment's slot, or of the cheapest slot for the largest count), and why not
+    (when (= gpu-p 1)
+      (let* ((alu-p (max 1 (the (unsigned-byte 64) (aref *plnk-price* +plnk-alu+))))
+             (cpu-op (plnkg cpu-op-fs))
+             (cpu-small-fs (plnk-cycles-to-fs small cpu-op alu-p))
+             (cpu-wrk-per (if (= wrk-p 1) (plnk-cycles-to-fs wper cpu-op alu-p) cpu-small-fs))
+             (k gpu-slot))
+        (declare (type (unsigned-byte 64) alu-p cpu-op cpu-small-fs cpu-wrk-per) (type u32 k))
+        (when (= k #xFFFFFFFF)
+          (setq k 0)
+          (let ((best 0) (seen 0))
+            (declare (type (unsigned-byte 128) best) (type u32 seen))
+            (dotimes (j (plnkg gpu-n))
+              (let ((d (+ +plnk-dom-gpu+ j)))
+                (declare (type u32 d))
+                (when (pp-rt-items-legal-p *plnk-tbl* d +pp-op-dispatch+ (max 1 max-n) ctx-b in-b)
+                  (let ((cj (pp-rt-items-cost *plnk-tbl* d +pp-op-dispatch+ (max 1 max-n) ctx-b in-b out-b 0 0)))
+                    (declare (type (unsigned-byte 128) cj))
+                    (when (or (= seen 0) (< cj best)) (setq best cj k j seen 1))))))))
+        (plnk-gpu-report k ops ctx-b (pp-rt-sat-add in-b out-b) (min cpu-small-fs cpu-wrk-per))
+        (when (= gpu-slot #xFFFFFFFF)
+          (setf (plnkg gpu-refuse) +plnk-gpu-price+))))
+    (when (>= (plnkg nseg) 2)
+      (setf (plnkg threshold) (plnkg seg-from 1))
+      (when (or (= (plnkg seg-plan 0) +plnk-serial+) (= (plnkg seg-plan 0) +plnk-lanes+))
+        (setf (plnkg small) (plnkg seg-plan 0))))
+    (if (= (plnkg nseg) 1) (plnkg seg-plan 0) +plnk-split+)))
 
 ;;; ---- the entries: what lower.c calls ---------------------------------------------------------
 
@@ -453,53 +571,68 @@
   0)
 
 (plan-entry plng-decide "decide" ()
-  "the plan of the loop of the facts given: +PLNK-SERIAL+, +PLNK-LANES+, +PLNK-WORKERS+, +PLNK-SPLIT+,
-   or +PLNK-GPU+"
+  "the plan of the loop of the facts given: +PLNK-SERIAL+, +PLNK-LANES+, +PLNK-WORKERS+ or +PLNK-GPU+ for
+   every count, else +PLNK-SPLIT+: a cascade of its segments (PLNG-SEGS)"
   (plnk-decide))
 
+(plan-entry plng-segs "segs" ()
+  "the last decision's segments: the counts it splits into, each on a plan"
+  (plnkg nseg))
+
+(plan-entry plng-seg-from "seg_from" (i)
+  "the first count of segment I (the first's is 1; the last runs to the count's largest)"
+  (declare (type u32 i))
+  (plnkg seg-from (min i (- +pp-rt-max-segs+ 1))))
+
+(plan-entry plng-seg-plan "seg_plan" (i)
+  "the plan of segment I: +PLNK-SERIAL+, +PLNK-LANES+, +PLNK-WORKERS+ or +PLNK-GPU+"
+  (declare (type u32 i))
+  (plnkg seg-plan (min i (- +pp-rt-max-segs+ 1))))
+
+(plan-entry plng-seg-slot "seg_slot" (i)
+  "the GPU slot (ctil_gpu_probe's index) of segment I, a GPU one"
+  (declare (type u32 i))
+  (plnkg seg-slot (min i (- +pp-rt-max-segs+ 1))))
+
 (plan-entry plng-threshold "threshold" ()
-  "the last decision's count from which the workers or GPU are cheaper (0: none)"
+  "the last decision's second segment's first count (0: one segment)"
   (plnkg threshold))
 
 (plan-entry plng-small "small" ()
-  "the last decision's plan of one thread, below the threshold: +PLNK-SERIAL+ or +PLNK-LANES+"
+  "the last decision's plan of one thread: +PLNK-SERIAL+ or +PLNK-LANES+"
   (plnkg small))
 
 (plan-entry plng-item "item" ()
   "the last decision's cost of an iteration, in thousandths of a cycle"
   (plnkg item))
 
-(plan-entry plng-gpu-cal "gpu_cal" (ok gpu-launch-fs gpu-op-fs gpu-lane-fs gpu-copy-mbps cpu-op-fs)
-  "set calibrated GPU and CPU probe prices for +PLNK-GPU+ (GPU-OP-FS an operation over the device's lanes,
-   GPU-LANE-FS one in a lane that runs alone: ctil_gpu_probe's op_fs and lane_fs); OK 0, or a price of 0,
-   resets to CPU-only default"
-  (declare (type u32 ok) (type u64 gpu-launch-fs gpu-op-fs gpu-lane-fs gpu-copy-mbps cpu-op-fs))
-  (if (and (= ok 1) (> gpu-op-fs 0) (> gpu-lane-fs 0) (> cpu-op-fs 0))
-      (setf (plnkg gpu-ok) 1
-            (plnkg gpu-int64-ok) 1
-            (plnkg gpu-launch) gpu-launch-fs
-            (plnkg gpu-op-fs) gpu-op-fs
-            (plnkg gpu-lane-fs) gpu-lane-fs
-            (plnkg gpu-copy-mbps) gpu-copy-mbps
-            (plnkg cpu-op-fs) cpu-op-fs)
-      (setf (plnkg gpu-ok) 0
-            (plnkg gpu-int64-ok) 0
-            (plnkg gpu-launch) 0
-            (plnkg gpu-op-fs) 0
-            (plnkg gpu-lane-fs) 0
-            (plnkg gpu-copy-mbps) 0
-            (plnkg cpu-op-fs) 0))
+(plan-entry plng-gpu-cal "gpu_cal" (ok cpu-op-fs)
+  "start a calibration: OK 1 and CPU-OP-FS ctil_cpu_probe's op_fs (the femtoseconds of the model's ALU price),
+   no GPU slot yet (PLNG-GPU-SLOT adds them); OK 0, or a price of 0, resets to the CPU's plans"
+  (declare (type u32 ok) (type u64 cpu-op-fs))
+  (setf (plnkg gpu-n) 0)
+  (if (and (= ok 1) (> cpu-op-fs 0))
+      (setf (plnkg gpu-ok) 1 (plnkg cpu-op-fs) cpu-op-fs)
+      (setf (plnkg gpu-ok) 0 (plnkg cpu-op-fs) 0))
   (plnkg gpu-ok))
+
+(plan-entry plng-gpu-slot "gpu_slot" (index launch-fs op-fs lane-fs copy-mbps int64)
+  "a calibrated GPU slot, its domain in the table: ctil_gpu_probe's INDEX, LAUNCH-FS, OP-FS (an operation over
+   the device's lanes), LANE-FS (one in a lane that runs alone) and the copies' rate COPY-MBPS as the dispatch
+   takes it; INT64 1 with shaderInt64. A slot with no operation's or lane's price is none -> the slots"
+  (declare (type u32 index int64) (type u64 launch-fs op-fs lane-fs copy-mbps))
+  (when (and (= (plnkg gpu-ok) 1) (> op-fs 0) (> lane-fs 0) (< (plnkg gpu-n) +plnk-gpu-max+))
+    (let ((k (plnkg gpu-n)))
+      (declare (type u32 k))
+      (setf (plnkg gpu-index k) index (plnkg gpu-launch-fs k) launch-fs (plnkg gpu-op-fs k) op-fs
+            (plnkg gpu-lane-fs k) lane-fs (plnkg gpu-mbps k) copy-mbps (plnkg gpu-int64 k) (if (= int64 0) 0 1)
+            (plnkg gpu-n) (+ k 1))))
+  (plnkg gpu-n))
 
 (plan-entry plng-gpu-ok "gpu_ok" ()
-  "1 when PLNG-GPU-CAL gave the GPU's prices: a loop may be planned +PLNK-GPU+, its kernel worth lowering"
-  (plnkg gpu-ok))
-
-(plan-entry plng-gpu-caps "gpu_caps" (int64-ok)
-  "set calibrated GPU device capability flags (INT64-OK 1 when shaderInt64 is supported)"
-  (declare (type u32 int64-ok))
-  (setf (plnkg gpu-int64-ok) (if (= int64-ok 0) 0 1))
-  (plnkg gpu-int64-ok))
+  "1 when PLNG-GPU-CAL and PLNG-GPU-SLOT gave a GPU's prices: a loop may be planned on one, its kernel worth
+   lowering"
+  (if (and (= (plnkg gpu-ok) 1) (> (plnkg gpu-n) 0)) 1 0))
 
 (plan-entry plng-gpu-flags "gpu_flags" (flags)
   "set GPU-eligibility bitmask (+PLNK-FLAG-*+) for the current loop"
@@ -546,7 +679,8 @@
   (plnkg gpu-xfer-fs))
 
 (plan-entry plng-gpu-launch "gpu_launch" ()
-  "the last decision's calibrated GPU launch + context transfer cost, in femtoseconds"
+  "the last decision's calibrated GPU launch + context transfer cost, in femtoseconds (of its first GPU
+   segment's slot, or of the slot cheapest for the largest count when none)"
   (plnkg gpu-eff-launch))
 
 (plan-entry plng-gpu-per "gpu_per" ()

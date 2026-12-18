@@ -17,3 +17,14 @@ edge-large-aes: 2
 edge-matmul: 1
 edge-large-aes-fallback: 0
 edge-matmul-fallback: 0
+loops-10-lat: 0
+loops-cost-lanes-10: 1001104
+loops-segs: 3
+loops-seg-from: 1
+loops-seg-dom: 0
+loops-seg-from: 122
+loops-seg-dom: 1
+loops-seg-from: 11598
+loops-seg-dom: 2
+loops-envelope-is-pick: 1
+loops-segs-no-lanes: 2

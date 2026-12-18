@@ -135,14 +135,16 @@ int main(void)
 		return 0;
 	}
 
-	/* (a) Small n = 16: stays on CPU (gpu_dispatches == 0, cpu_priced_skips >= 1), exact CPU parity */
+	/* (a) Small n = 16: stays on CPU (gpu_dispatches == 0: below the cascade's GPU count, or a priced skip of the
+	 * dispatcher), exact CPU parity */
 	kit_fill_u32(100000u, UINT32_C(0x11223344));
 	ctil_gpu_reset_stats();
 	kit_run_u32(16u);
 	ctil_gpu_get_stats(&st);
-	if (st.gpu_dispatches != 0 || st.cpu_priced_skips < 1u || st.last_backend != NULL) {
-		fprintf(stderr, "FAIL(a): expected CPU skip on n=16, got gpu=%llu skips=%llu\n",
-		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_priced_skips);
+	if (st.gpu_dispatches != 0 || st.cpu_fallbacks != 0 || st.last_backend != NULL) {
+		fprintf(stderr, "FAIL(a): expected the CPU on n=16, got gpu=%llu fb=%llu skips=%llu\n",
+		        (unsigned long long)st.gpu_dispatches, (unsigned long long)st.cpu_fallbacks,
+		        (unsigned long long)st.cpu_priced_skips);
 		return 1;
 	}
 	for (i = 0; i < 16u; i++) {

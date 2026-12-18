@@ -6150,8 +6150,11 @@ static uint64_t plan_call(const char *name, const uint64_t *a)
 }
 
 static uint32_t gpu_cal_wg_size = 0u;
-static uint8_t gpu_cal_int64_ok = 1;
 
+/* --gpu-plan: the CPU's probe, then each calibrated GPU slot a domain of plancore's table (PLNG-GPU-SLOT), with
+ * the measures of its probe as they are and the copies' rate as the dispatch takes it (gpudisp.c's ctil_gpu_for);
+ * a slot shadowed by a better tier of the same device, with no compute queue, or with no lane price is none. The
+ * kernels' workgroup size (grvkern's default) is the slot of least probe cost's */
 static void plan_calibrate_gpu(void)
 {
 	struct ctil_cpu_probe cp;
@@ -6162,14 +6165,19 @@ static void plan_calibrate_gpu(void)
 	const struct ctil_gpu_slot *best_slot = NULL;
 	uint64_t a[8];
 
-	if (!plan_entry("PLNG-GPU-CAL"))
+	if (!plan_entry("PLNG-GPU-CAL") || !plan_entry("PLNG-GPU-SLOT"))
 		return;
 	memset(a, 0, sizeof a);
 	ctil_cpu_probe(&cp);
+	a[0] = cp.ok && cp.op_fs > 0;
+	a[1] = cp.op_fs;
+	if (!plan_call("PLNG-GPU-CAL", a))
+		return;
 	ns = ctil_gpu_discover(gs, CTIL_GPU_SLOTS_MAX);
 	ng = ctil_gpu_probe(UINT32_MAX, gp, CTIL_GPU_SLOTS_MAX);
 	for (i = 0; i < ng; i++) {
 		const struct ctil_gpu_slot *sl = NULL;
+		uint64_t mbps;
 		if (!gp[i].ok || gp[i].op_fs == 0 || gp[i].lane_fs == 0)
 			continue;
 		for (j = 0; j < ns; j++)
@@ -6179,30 +6187,25 @@ static void plan_calibrate_gpu(void)
 			}
 		if (sl && (sl->shadowed || sl->compute_queues == 0))
 			continue;
+		mbps = gp[i].copy_mbps;
+		if (gp[i].stage_mbps > 0 && (mbps == 0 || gp[i].stage_mbps < mbps))
+			mbps = gp[i].stage_mbps;
+		memset(a, 0, sizeof a);
+		a[0] = gp[i].index;
+		a[1] = gp[i].launch_fs;
+		a[2] = gp[i].op_fs;
+		a[3] = gp[i].lane_fs;
+		a[4] = mbps;
+		a[5] = sl ? sl->int64_ok : 1u;
+		plan_call("PLNG-GPU-SLOT", a);
 		if (!best || gp[i].cost_fs < best->cost_fs) {
 			best = &gp[i];
 			best_slot = sl;
 		}
 	}
-	if (cp.ok && cp.op_fs > 0 && best) {
-		uint64_t mbps = best->copy_mbps ? best->copy_mbps : best->stage_mbps;
-		a[0] = 1;
-		a[1] = best->launch_fs;
-		a[2] = best->op_fs;
-		a[3] = best->lane_fs;
-		a[4] = mbps;
-		a[5] = cp.op_fs;
+	if (best)
 		gpu_cal_wg_size = best->wg_size ? best->wg_size
 		                                : (best_slot ? (best_slot->wg_size ? best_slot->wg_size : best_slot->subgroup_size) : 0u);
-		gpu_cal_int64_ok = best_slot ? best_slot->int64_ok : 1;
-	}
-	plan_call("PLNG-GPU-CAL", a);
-	if (plan_entry("PLNG-GPU-CAPS")) {
-		uint64_t ca[8];
-		memset(ca, 0, sizeof ca);
-		ca[0] = gpu_cal_int64_ok;
-		plan_call("PLNG-GPU-CAPS", ca);
-	}
 }
 
 /* 1 when plancore has a GPU's prices (--gpu-plan, or PLNG-GPU-CAL from Lisp): it may plan +PLNK-GPU+, and the
@@ -6296,12 +6299,36 @@ static const char *const gpu_refuse_reasons[] = {
 };
 
 /* the plan of a loop of facts F; *THR and *SMALL the split's threshold and plan of one thread */
+/* a loop's plan as plancore's segments (PLNG-SEGS): from count FROM[I] (the first 1), plan PLAN[I], on the GPU slot
+ * SLOT[I] (a GPU one's) */
+#define PLAN_SEGS_MAX 80
+typedef struct {
+	int n;
+	uint32_t from[PLAN_SEGS_MAX];
+	int plan[PLAN_SEGS_MAX];
+	uint32_t slot[PLAN_SEGS_MAX];
+} plan_segs;
+
+/* SG with one more segment, or the last one lengthened when it is of PLAN */
+static void plan_segs_add(plan_segs *sg, uint32_t from, int plan, uint32_t slot)
+{
+	if (sg->n > 0 && sg->plan[sg->n - 1] == plan)
+		return;
+	if (sg->n >= PLAN_SEGS_MAX)
+		ctil_error(ABSENT, "a loop's plan has more than %d segments", PLAN_SEGS_MAX);
+	sg->from[sg->n] = sg->n == 0 ? 1u : from;
+	sg->plan[sg->n] = plan;
+	sg->slot[sg->n] = slot;
+	sg->n++;
+}
+
 static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint32_t count, int cbits, uint32_t ctx,
-		       const gpu_loop_info *gi, uint32_t *thr, int *small, uint64_t *item,
+		       const gpu_loop_info *gi, plan_segs *sg, uint32_t *thr, int *small, uint64_t *item,
 		       uint64_t *gpu_launch, uint64_t *gpu_per, uint64_t *gpu_lat, uint64_t *cpu_per, uint32_t *gpu_refuse)
 {
 	uint64_t a[8];
-	int k, d, plan, i;
+	int k, d, plan, i, ns;
+	sg->n = 0;
 	*thr = 0;
 	*small = leaf ? PLAN_LANES : PLAN_SERIAL;
 	*item = 0;
@@ -6311,8 +6338,11 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 	*cpu_per = 0;
 	if (gpu_refuse)
 		*gpu_refuse = 1;
-	if (!plan_entry("PLNG-BEGIN"))
-		return leaf ? PLAN_LANES : nest == 0 ? PLAN_WORKERS : PLAN_SERIAL;
+	if (!plan_entry("PLNG-BEGIN")) {
+		plan = leaf ? PLAN_LANES : nest == 0 ? PLAN_WORKERS : PLAN_SERIAL;
+		plan_segs_add(sg, 1u, plan, 0u);
+		return plan;
+	}
 	a[0] = (uint64_t)leaf, a[1] = (uint64_t)nest, a[2] = (uint64_t)has_const, a[3] = count, a[4] = (uint64_t)cbits;
 	a[5] = ctx, a[6] = f->wmax;
 	plan_call("PLNG-BEGIN", a);
@@ -6345,7 +6375,7 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 		*gpu_refuse = (uint32_t)plan_call("PLNG-GPU-REFUSE", a);
 	/* the GPU's prices: of the plan, or of the refusal by price (--plan-debug says them, --independent gpu plans
 	 * the loop there with them) */
-	if (plan == PLAN_GPU || (gpu_refuse && *gpu_refuse == PLNK_GPU_PRICE)) {
+	if ((gpu_refuse && (*gpu_refuse == PLNK_GPU_OK || *gpu_refuse == PLNK_GPU_PRICE))) {
 		*gpu_launch = plan_entry("PLNG-GPU-LAUNCH") ? plan_call("PLNG-GPU-LAUNCH", a) : 0;
 		*gpu_per = plan_entry("PLNG-GPU-PER") ? plan_call("PLNG-GPU-PER", a) : 0;
 		*gpu_lat = plan_entry("PLNG-GPU-LAT") ? plan_call("PLNG-GPU-LAT", a) : 0;
@@ -6353,6 +6383,18 @@ static int plan_decide(const pfacts *f, int leaf, int nest, int has_const, uint3
 	}
 	if (plan < PLAN_SERIAL || plan > PLAN_GPU || *small < PLAN_SERIAL || *small > PLAN_LANES)
 		ctil_error(ABSENT, "the plan engine gave the plan %d (small %d): no such plan", plan, *small);
+	ns = (int)plan_call("PLNG-SEGS", a);
+	for (i = 0; i < ns; i++) {
+		int p;
+		memset(a, 0, sizeof a);
+		a[0] = (uint64_t)i;
+		p = (int)plan_call("PLNG-SEG-PLAN", a);
+		if (p < PLAN_SERIAL || p > PLAN_GPU || p == PLAN_SPLIT)
+			ctil_error(ABSENT, "the plan engine gave segment %d the plan %d: no such plan", i, p);
+		plan_segs_add(sg, (uint32_t)plan_call("PLNG-SEG-FROM", a), p, (uint32_t)plan_call("PLNG-SEG-SLOT", a));
+	}
+	if (sg->n == 0)
+		ctil_error(ABSENT, "the plan engine gave no segment");
 	return plan;
 }
 
@@ -6368,13 +6410,14 @@ static uint32_t lt_bytes(lt *t)
 	return 8;
 }
 
-/* SRC into DST, each line one tab deeper */
-static void sb_add_deeper(sbuf *dst, const char *src)
+/* SRC into DST, each line DEPTH tabs deeper */
+static void sb_add_depth(sbuf *dst, const char *src, int depth)
 {
-	int bol = 1;
+	int bol = 1, k;
 	for (; src && *src; src++) {
 		if (bol && *src != '\n')
-			sb_add(dst, "\t");
+			for (k = 0; k < depth; k++)
+				sb_add(dst, "\t");
 		sb_addn(dst, src, 1);
 		bol = *src == '\n';
 	}
@@ -6680,8 +6723,9 @@ static cv lw_independent(fctx *c, L form, int want)
 	L spec = car(CDR(form)), lvar = car(spec), count = car(CDR(spec)), result = car(cdr(CDR(spec)));
 	L body = parse_body(CDR(CDR(form)), NULL, NULL);
 	int leaf = indep_leaf(cons(intern("PROGN"), body), c->fenv, 0);
-	int plan, small, has_const = 0, cbits = 32;
+	int plan, small, has_const = 0, cbits = 32, base_ind = c->ind;
 	uint32_t thr, kount = 0, ctxb = 0, gpu_refuse = 1;
+	plan_segs segs;
 	uint64_t item, gpu_launch = 0, gpu_per = 0, gpu_lat = 0, cpu_per = 0;
 	gpu_loop_info gi;
 	lt *it = lt_int(0, 32);
@@ -6788,14 +6832,18 @@ static cv lw_independent(fctx *c, L form, int want)
 	kn_inspect(c, form, lvar, it, body, &gi);
 	if (indep_reds != NIL)
 		gi.flags |= PLNK_FLAG_GLOBAL; /* the parts of a reduction are the CPU workers' */
-	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &thr, &small, &item,
+	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &segs, &thr, &small, &item,
 			   &gpu_launch, &gpu_per, &gpu_lat, &cpu_per, &gpu_refuse);
 	if (gpu_refuse > PLNK_GPU_UNCAL && gpu_refuse < PLNK_GPU_PRICE) {
 		fprintf(stderr, "ctil: GPU refused: %s", gpu_refuse_reasons[gpu_refuse]);
 		if (gi.why)
 			fprintf(stderr, " (%s, %s)", gi.why, where(gi.why_form));
 		fprintf(stderr, "\n");
-	} else if (gpu_refuse == PLNK_GPU_PRICE && ctil_opt.independent && !strcmp(ctil_opt.independent, "gpu")) {
+	} else if ((gpu_refuse == PLNK_GPU_PRICE || gpu_refuse == PLNK_GPU_OK) && ctil_opt.independent &&
+		   !strcmp(ctil_opt.independent, "gpu")) {
+		/* ctil --independent gpu: the loop on the GPU for every count, whatever the price */
+		segs.n = 0;
+		plan_segs_add(&segs, 1u, PLAN_GPU, 0u);
 		plan = PLAN_GPU;
 		thr = 0;
 	}
@@ -6803,17 +6851,16 @@ static cv lw_independent(fctx *c, L form, int want)
 		int k, d;
 		fprintf(stderr, "ctil: plan %s:%ld %s: %s", lowering_fn ? lowering_fn : "?", (long)OBJ_LINE(form),
 			c->sp ? c->sp->cname : "", plan_name[plan]);
-		if (plan == PLAN_SPLIT)
-			fprintf(stderr, " (n < %u: %s)", thr, plan_name[small]);
-		else if (plan == PLAN_GPU)
-			fprintf(stderr, " (n < %u: %s; gpu launch=%llu per=%llu lane=%llu cpu_per=%llu fs)",
-				thr, plan_name[small],
-				(unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)gpu_lat,
-				(unsigned long long)cpu_per);
-		else if (gpu_refuse == PLNK_GPU_PRICE)
-			fprintf(stderr, " (gpu by price: launch=%llu per=%llu lane=%llu cpu_per=%llu fs)",
-				(unsigned long long)gpu_launch, (unsigned long long)gpu_per, (unsigned long long)gpu_lat,
-				(unsigned long long)cpu_per);
+		if (segs.n > 1) {
+			fprintf(stderr, " (");
+			for (k = 0; k < segs.n; k++)
+				fprintf(stderr, "%sn >= %u: %s", k ? ", " : "", segs.from[k], plan_name[segs.plan[k]]);
+			fprintf(stderr, ")");
+		}
+		if (gpu_refuse == PLNK_GPU_OK || gpu_refuse == PLNK_GPU_PRICE)
+			fprintf(stderr, " (gpu%s: launch=%llu per=%llu lane=%llu cpu_per=%llu fs)",
+				gpu_refuse == PLNK_GPU_PRICE ? " by price" : "", (unsigned long long)gpu_launch,
+				(unsigned long long)gpu_per, (unsigned long long)gpu_lat, (unsigned long long)cpu_per);
 		fprintf(stderr, "; leaf %d nest %d count %s%u bits %d ctx %u wmax %u item %.1f cycles; facts", leaf,
 			indep_depth, has_const ? "" : "max ", has_const ? kount : (cbits >= 32 ? 0xFFFFFFFFu : (1u << cbits) - 1),
 			cbits, ctxb, f.wmax, (double)item / 1000.0);
@@ -6823,42 +6870,49 @@ static cv lw_independent(fctx *c, L form, int want)
 					fprintf(stderr, " %d.%d:%u", k, d, f.n[k][d]);
 		fprintf(stderr, "\n");
 	}
-	/* ctil --independent: a plan it does not allow is serial */
-	if (plan == PLAN_GPU && !indep_allows("gpu")) {
-		if (indep_allows("workers"))
-			plan = has_const ? PLAN_WORKERS : (thr > 0 ? PLAN_SPLIT : PLAN_WORKERS);
-		else
-			plan = small;
-	}
-	if (plan == PLAN_SPLIT && !indep_allows("workers"))
-		plan = small;
-	else if ((plan == PLAN_SPLIT || plan == PLAN_GPU) && !indep_allows(plan_name[small]))
-		small = PLAN_SERIAL;
-	if (plan != PLAN_SPLIT && plan != PLAN_GPU && !indep_allows(plan_name[plan]))
-		plan = PLAN_SERIAL;
-	if (plan == PLAN_SERIAL || plan == PLAN_LANES) {
-		if (plan == PLAN_LANES)
-			emit(c, "CTIL_LANES");
-		sb_add(c->out, lb.p ? lb.p : "");
-	} else {
-		int emit_split = (plan == PLAN_SPLIT);
-		pf_cur = NULL; /* counted already */
-		if (emit_split) {
-			emit(c, "if (%s < UINT32_C(%u)) {", nv, thr);
-			if (small == PLAN_LANES) {
-				c->ind++;
-				emit(c, "CTIL_LANES");
-				c->ind--;
-			}
-			sb_add_deeper(c->out, lb.p);
-			emit(c, "} else {");
-			c->ind++;
+	/* ctil --independent: a plan it does not allow is the workers (the GPU's), the plan of one thread (the
+	 * workers'), or serial */
+	{
+		plan_segs all = segs;
+		int i;
+		segs.n = 0;
+		for (i = 0; i < all.n; i++) {
+			int p = all.plan[i];
+			if (p == PLAN_GPU && !indep_allows("gpu"))
+				p = indep_allows("workers") ? PLAN_WORKERS : small;
+			if (p == PLAN_WORKERS && !indep_allows("workers"))
+				p = small;
+			if ((p == PLAN_SERIAL || p == PLAN_LANES) && !indep_allows(plan_name[p]))
+				p = PLAN_SERIAL;
+			plan_segs_add(&segs, all.from[i], p, all.slot[i]);
 		}
-		if (plan == PLAN_GPU)
-			kn_emit(c, form, lvar, body, capt, it, nv, &gi, &f, gpu_launch, gpu_per, cpu_per);
-		else
-			indep_workers(c, form, lvar, body, capt, it, nv);
-		if (emit_split) {
+	}
+	/* the cascade: the segments in order, each but the last under a test of the count against the next one's
+	 * first; one segment, its plan alone */
+	{
+		int i;
+		pf_cur = NULL; /* counted already */
+		for (i = 0; i < segs.n; i++) {
+			int p = segs.plan[i], last = i == segs.n - 1;
+			if (!last) {
+				emit(c, "if (%s < UINT32_C(%u)) {", nv, segs.from[i + 1]);
+				c->ind++;
+			}
+			if (p == PLAN_SERIAL || p == PLAN_LANES) {
+				if (p == PLAN_LANES)
+					emit(c, "CTIL_LANES");
+				sb_add_depth(c->out, lb.p ? lb.p : "", c->ind - base_ind);
+			} else if (p == PLAN_GPU)
+				kn_emit(c, form, lvar, body, capt, it, nv, &gi, &f, gpu_launch, gpu_per, cpu_per);
+			else
+				indep_workers(c, form, lvar, body, capt, it, nv);
+			if (!last) {
+				c->ind--;
+				emit(c, "} else {");
+				c->ind++;
+			}
+		}
+		for (i = 0; i + 1 < segs.n; i++) {
 			c->ind--;
 			emit(c, "}");
 		}

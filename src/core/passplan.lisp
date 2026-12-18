@@ -39,6 +39,7 @@
 ;;;;   :engines ((DOMAIN :ops (OP ...) :memory MEM :local-capacity BYTES-OR-NIL
 ;;;;                     :launch-cost N :base-cost N :per-item-cost N
 ;;;;                     :op-cost ((OP . N) ...) :op-item-cost ((OP . N) ...)
+;;;;                     :item-latency N :op-item-latency ((OP . N) ...)
 ;;;;                     :switch-cost N :async-with (D ...) :pass-capable BOOL) ...)
 ;;;;   :transfers ((FROM-MEM TO-MEM :launch L :per-kib K :domains (D ...)) ...)
 ;;;;   :pass-cost (:begin N :end N :load-ram N :store-ram N :load-clear N
@@ -137,6 +138,7 @@
                    (avail (if (member :available ep) (getf ep :available) t))
                    (launch (or (getf ep :launch-cost) 0))
                    (per-item (or (getf ep :per-item-cost) 0))
+                   (item-lat (or (getf ep :item-latency) 0))
                    (pass-cap (if (member :pass-capable ep)
                                  (getf ep :pass-capable)
                                  (and (eq ename :graphics)
@@ -158,6 +160,9 @@
               (unless (and (integerp per-item) (>= per-item 0))
                 (error "define-pass-host ~S: engine ~S :per-item-cost must be non-negative integer, got ~S"
                        host ename per-item))
+              (unless (and (integerp item-lat) (>= item-lat 0))
+                (error "define-pass-host ~S: engine ~S :item-latency must be non-negative integer, got ~S"
+                       host ename item-lat))
               (unless (member mem mem-list) (push mem mem-list))
               (push (cons ename (list* :memory mem
                                        :local-capacity cap
@@ -166,6 +171,7 @@
                                        :available avail
                                        :launch-cost launch
                                        :per-item-cost per-item
+                                       :item-latency item-lat
                                        :pass-capable pass-cap
                                        ep))
                     norm-engines))))
@@ -2131,6 +2137,10 @@
    :type (simple-array (unsigned-byte 64) (8)))
   (dom-per-item (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (256)))
+  ;; the least an op of at least one item costs past the launch: one item alone, its steps one after another
+  ;; (a GPU lane's chain: a few long items pay it each, not the domain's rate over all its lanes)
+  (dom-item-lat (make-array 256 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (256)))
   (xfer-launch (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
    :type (simple-array (unsigned-byte 64) (64)))
   (xfer-per-kib (make-array 64 :element-type '(unsigned-byte 64) :initial-element 0)
@@ -2200,6 +2210,169 @@
         (+ (aref (pprt-xfer-launch tbl) idx)
            (* (aref (pprt-xfer-per-kib tbl) idx) kib)))))
 
+(defconstant +pp-rt-max-segs+ 80 "segments of an envelope (PP-RT-ENVELOPE)")
+(defconstant +pp-rt-max-knees+ 32 "breakpoints of the domains' prices an envelope splits its counts at")
+
+(defstruct (pp-rt-env (:conc-name ppe-))
+  (nseg 0 :type u32)
+  (from (make-array 80 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (80)))
+  (dom (make-array 80 :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (80)))
+  (nknee 0 :type u32)
+  (knee (make-array 32 :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (32))))
+
+(defun pp-rt-sat-add (a b)
+  "A + B, or 2^64 - 1 past it"
+  (declare (type u64 a b))
+  (if (> a (- #xFFFFFFFFFFFFFFFF b)) #xFFFFFFFFFFFFFFFF (+ a b)))
+
+(defun pp-rt-sat-mul (a b)
+  "A * B, or 2^64 - 1 past it"
+  (declare (type u64 a b))
+  (if (and (/= a 0) (> b (floor #xFFFFFFFFFFFFFFFF a))) #xFFFFFFFFFFFFFFFF (* a b)))
+
+(defun pp-rt-exec-cost (tbl d k items)
+  "launch and work of ITEMS items of op kind K on domain D: the items at the domain's per-item price, but at
+   least one item alone (DOM-ITEM-LAT) when there is one"
+  (declare (type pp-rt-table tbl) (type u32 d k) (type u64 items))
+  (let* ((i (+ (* d 32) (logand k 31)))
+         (work (pp-rt-sat-mul (aref (pprt-dom-per-item tbl) i) items))
+         (lat (aref (pprt-dom-item-lat tbl) i)))
+    (declare (type u32 i) (type u64 work lat))
+    (pp-rt-sat-add (aref (pprt-dom-launch tbl) d) (if (and (> items 0) (< work lat)) lat work))))
+
+(defun pp-rt-xfer-item-cost (tbl m1 m2 bytes)
+  "BYTES moved from memory M1 to M2 at the transfer's rate, to the byte and with no launch (an item's share of
+   a transfer); 0 when M1 = M2"
+  (declare (type pp-rt-table tbl) (type u32 m1 m2) (type u64 bytes))
+  (if (or (= m1 m2) (>= m1 +pp-rt-max-mems+) (>= m2 +pp-rt-max-mems+))
+      0
+      (let ((pk (aref (pprt-xfer-per-kib tbl) (+ (* m1 8) m2))))
+        (declare (type u64 pk))
+        (pp-rt-sat-add (pp-rt-sat-mul (ash bytes -10) pk)
+                       (ash (* (logand bytes 1023) (min pk #x3FFFFFFFFFFFFF)) -10)))))
+
+(defun pp-rt-items-legal-p (tbl d op-kind items fixed-in item-in)
+  "domain D may run ITEMS items of OP-KIND, FIXED-IN + ITEMS * ITEM-IN bytes: accessible, capable, in its
+   capacity and past its least bytes"
+  (declare (type pp-rt-table tbl) (type u32 d op-kind) (type u64 items fixed-in item-in))
+  (let ((bytes (pp-rt-sat-add fixed-in (pp-rt-sat-mul items item-in)))
+        (cap (aref (pprt-dom-cap tbl) d))
+        (minb (aref (pprt-dom-min-bytes tbl) d)))
+    (declare (type u64 bytes cap minb))
+    (and (logbitp d (pprt-dom-avail tbl))
+         (/= (logand (aref (pprt-dom-op-mask tbl) d) (ash 1 (logand op-kind 31))) 0)
+         (or (= cap 0) (<= bytes cap))
+         (or (= bytes 0) (>= bytes minb)))))
+
+(defun pp-rt-items-cost (tbl d op-kind items fixed-in item-in item-out src-mem dst-mem)
+  "the price of ITEMS items of OP-KIND on domain D, exact (no saturation: up to 128 bits): its launch and work, the
+   items at the domain's per-item price but at least one item alone (DOM-ITEM-LAT); FIXED-IN bytes moved once from
+   SRC-MEM to the domain's memory (PP-RT-XFER-COST: the transfer's launch and KiB); each item's ITEM-IN bytes in
+   and ITEM-OUT bytes back to DST-MEM at the transfers' rates (PP-RT-XFER-ITEM-COST), the way back's launch once.
+   A memory of #xFFFFFFFF: no transfer that way"
+  (declare (type pp-rt-table tbl) (type u32 d op-kind src-mem dst-mem) (type u64 items fixed-in item-in item-out))
+  (let* ((mem (aref (pprt-dom-mem tbl) d))
+         (i (+ (* d 32) (logand op-kind 31)))
+         (work (* (aref (pprt-dom-per-item tbl) i) items))
+         (lat (if (> items 0) (aref (pprt-dom-item-lat tbl) i) 0))
+         (c (+ (aref (pprt-dom-launch tbl) d) (max work lat))))
+    (declare (type u32 mem i) (type (unsigned-byte 128) work c) (type u64 lat))
+    (when (and (< src-mem +pp-rt-max-mems+) (/= src-mem mem))
+      (setq c (+ c (pp-rt-xfer-cost tbl src-mem mem fixed-in)
+                 (* items (pp-rt-xfer-item-cost tbl src-mem mem item-in)))))
+    (when (and (< dst-mem +pp-rt-max-mems+) (/= dst-mem mem))
+      (setq c (+ c (aref (pprt-xfer-launch tbl) (+ (* mem 8) dst-mem))
+                 (* items (pp-rt-xfer-item-cost tbl mem dst-mem item-out)))))
+    c))
+
+(defun pp-rt-pick-items (tbl op-kind items fixed-in item-in item-out src-mem dst-mem)
+  "the legal domain of least PP-RT-ITEMS-COST for ITEMS items (the first of equal ones), or #xFFFFFFFF"
+  (declare (type pp-rt-table tbl) (type u32 op-kind src-mem dst-mem) (type u64 items fixed-in item-in item-out))
+  (let ((best #xFFFFFFFF) (best-c 0))
+    (declare (type u32 best) (type (unsigned-byte 128) best-c))
+    (dotimes (d (pprt-ndomains tbl))
+      (when (pp-rt-items-legal-p tbl d op-kind items fixed-in item-in)
+        (let ((c (pp-rt-items-cost tbl d op-kind items fixed-in item-in item-out src-mem dst-mem)))
+          (declare (type (unsigned-byte 128) c))
+          (when (or (= best #xFFFFFFFF) (< c best-c))
+            (setq best d best-c c)))))
+    best))
+
+(defun pp-rt-env-knee (env n max-n)
+  "N a count where a domain's price changes its line (or its legality): kept, in order, once"
+  (declare (type pp-rt-env env) (type u64 n max-n))
+  (when (and (> n 1) (<= n max-n) (< (ppe-nknee env) +pp-rt-max-knees+))
+    (let ((k (ppe-nknee env)) (dup nil))
+      (declare (type u32 k))
+      (dotimes (i k)
+        (when (= (aref (ppe-knee env) i) n) (setq dup t)))
+      (unless dup
+        (loop while (and (> k 0) (> (aref (ppe-knee env) (- k 1)) n))
+              do (setf (aref (ppe-knee env) k) (aref (ppe-knee env) (- k 1)))
+                 (setq k (- k 1)))
+        (setf (aref (ppe-knee env) k) n
+              (ppe-nknee env) (+ (ppe-nknee env) 1)))))
+  nil)
+
+(defun pp-rt-envelope (tbl op-kind max-n fixed-in item-in item-out src-mem dst-mem env)
+  "the lower envelope of the domains' PP-RT-ITEMS-COST over the counts 1 to MAX-N, into ENV: segment S runs on
+   domain (PPE-DOM S) (#xFFFFFFFF: none legal) from the count (PPE-FROM S) to the next segment's, the last to
+   MAX-N; each the domain PP-RT-PICK-ITEMS picks at each of its counts -> the segments.
+   Between the counts where a domain's price bends (its item latency's end) or it turns legal or not, every
+   price is a line, and the counts where one line is least are one run: each run's end is a bisection"
+  (declare (type pp-rt-table tbl) (type u32 op-kind src-mem dst-mem) (type pp-rt-env env)
+           (type u64 max-n fixed-in item-in item-out))
+  (setf (ppe-nseg env) 0 (ppe-nknee env) 0)
+  (when (= max-n 0)
+    (return-from pp-rt-envelope 0))
+  (dotimes (d (pprt-ndomains tbl))
+    (let* ((i (+ (* d 32) (logand op-kind 31)))
+           (per (aref (pprt-dom-per-item tbl) i))
+           (lat (aref (pprt-dom-item-lat tbl) i))
+           (cap (aref (pprt-dom-cap tbl) d))
+           (minb (aref (pprt-dom-min-bytes tbl) d)))
+      (declare (type u32 i) (type u64 per lat cap minb))
+      ;; the item latency's end: the first count whose work passes it
+      (when (and (> per 0) (> lat 0))
+        (pp-rt-env-knee env (+ (floor lat per) 1) max-n))
+      ;; past the capacity, and from the least bytes
+      (when (and (> cap 0) (> item-in 0) (>= cap fixed-in))
+        (pp-rt-env-knee env (+ (floor (- cap fixed-in) item-in) 1) max-n))
+      (when (and (> minb 0) (> item-in 0) (> minb fixed-in))
+        (pp-rt-env-knee env (floor (+ (- minb fixed-in) (- item-in 1)) item-in) max-n))))
+  (let ((k 0) (lo 1))
+    (declare (type u32 k) (type u64 lo))
+    (loop while (<= lo max-n)
+          do (let ((hi (if (< k (ppe-nknee env)) (- (aref (ppe-knee env) k) 1) max-n))
+                   (n lo))
+               (declare (type u64 hi n))
+               (loop while (<= n hi)
+                     do (let ((d (pp-rt-pick-items tbl op-kind n fixed-in item-in item-out src-mem dst-mem))
+                              (a n) (b hi))
+                          (declare (type u32 d) (type u64 a b))
+                          ;; the run of D from N: the last count of the interval it is picked at
+                          (unless (= (pp-rt-pick-items tbl op-kind b fixed-in item-in item-out src-mem dst-mem) d)
+                            (loop while (> (- b a) 1)
+                                  do (let ((m (+ a (ash (- b a) -1))))
+                                       (declare (type u64 m))
+                                       (if (= (pp-rt-pick-items tbl op-kind m fixed-in item-in item-out src-mem dst-mem) d)
+                                           (setq a m)
+                                           (setq b m))))
+                            (setq b a))
+                          (let ((s (ppe-nseg env)))
+                            (declare (type u32 s))
+                            (when (or (= s 0) (/= (aref (ppe-dom env) (- s 1)) d))
+                              (when (< s +pp-rt-max-segs+)
+                                (setf (aref (ppe-from env) s) n
+                                      (aref (ppe-dom env) s) d
+                                      (ppe-nseg env) (+ s 1)))))
+                          (setq n (+ b 1))))
+               (setq lo (+ hi 1) k (+ k 1)))))
+  (ppe-nseg env))
+
 (defun pp-rt-pick-domain (tbl op-kind items bytes src-mem dst-mem)
   "O(ndomains) zero-allocation dynamic domain selector: returns the minimum-cost legal accessible domain
    index in TBL for capability OP-KIND (0..31) with ITEMS and BYTES, starting in SRC-MEM and consumed
@@ -2221,8 +2394,7 @@
                    (or (= cap 0) (<= bytes cap))
                    (or (= bytes 0) (>= bytes minb)))
           (let* ((mem (aref (pprt-dom-mem tbl) d))
-                 (exec (+ (aref (pprt-dom-launch tbl) d)
-                          (* (aref (pprt-dom-per-item tbl) (+ (* d 32) ok)) items)))
+                 (exec (pp-rt-exec-cost tbl d ok items))
                  (cin (if (< src-mem +pp-rt-max-mems+) (pp-rt-xfer-cost tbl src-mem mem bytes) 0))
                  (cout (if (< dst-mem +pp-rt-max-mems+) (pp-rt-xfer-cost tbl mem dst-mem bytes) 0))
                  (tot (+ exec cin cout)))
@@ -2276,8 +2448,7 @@
                (om (aref (ppd-op-out-mem dag) i))
                (bytes (aref (ppd-op-bytes dag) i)))
           (declare (type u32 d k mem im om) (type u64 bytes))
-          (setq tot (+ tot (aref (pprt-dom-launch tbl) d)
-                       (* (aref (pprt-dom-per-item tbl) (+ (* d 32) k)) (aref (ppd-op-items dag) i))))
+          (setq tot (+ tot (pp-rt-exec-cost tbl d k (aref (ppd-op-items dag) i))))
           (when (< im +pp-rt-max-mems+)
             (setq tot (+ tot (pp-rt-xfer-cost tbl im mem bytes))))
           (when (< om +pp-rt-max-mems+)
@@ -2458,8 +2629,12 @@
         (loop for oi from 0 below nops
               for ok = (nth oi op-table) do
           (let* ((iov (assoc ok (getf ep :op-item-cost)))
-                 (per (if iov (cdr iov) (or (getf ep :per-item-cost) 0))))
-            (push `(setf (aref (pprt-dom-per-item tbl) ,(+ (* d 32) oi)) ,per) forms)))))
+                 (per (if iov (cdr iov) (or (getf ep :per-item-cost) 0)))
+                 (lov (assoc ok (getf ep :op-item-latency)))
+                 (lat (if lov (cdr lov) (or (getf ep :item-latency) 0))))
+            (push `(setf (aref (pprt-dom-per-item tbl) ,(+ (* d 32) oi)) ,per) forms)
+            (when (> lat 0)
+              (push `(setf (aref (pprt-dom-item-lat tbl) ,(+ (* d 32) oi)) ,lat) forms))))))
     (dotimes (m1 nm)
       (dotimes (m2 nm)
         (unless (= m1 m2)

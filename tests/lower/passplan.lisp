@@ -50,10 +50,25 @@
              (:edge-host :cost 14 :domains (:host))
              (:edge-all  :cost 80 :domains (:all))))
 
+;; An independent loop's domains (as ctil's plancore declares them): one thread, a pool of threads, and a device of
+;; many lanes whose item alone costs a lane's whole chain (:item-latency), its memory behind a copy
+(define-pass-host :rt-loops
+  :architecture :heterogeneous
+  :engines ((:one   :memory :host :pass-capable nil :ops (:dispatch)
+                    :base-cost 0 :launch-cost 0 :per-item-cost 500)
+            (:pool  :memory :host :pass-capable nil :ops (:dispatch)
+                    :base-cost 0 :launch-cost 50000 :per-item-cost 90)
+            (:lanes :memory :device :pass-capable nil :ops (:dispatch)
+                    :base-cost 0 :launch-cost 400000 :per-item-cost 10 :item-latency 600000))
+  :transfers ((:host   :device :launch 0 :per-kib 1024 :domains (:host :copy))
+              (:device :host   :launch 0 :per-kib 1024 :domains (:host :copy)))
+  :barriers ((:loops-sync :cost 0 :domains (:all))))
+
 (define-passplan-rt-table init-rt-rdna :rdna)
 (define-passplan-rt-table init-rt-apu  :rdna-apu)
 (define-passplan-rt-table init-rt-cell :rt-cell)
 (define-passplan-rt-table init-rt-edge :rt-edge)
+(define-passplan-rt-table init-rt-loops :rt-loops)
 
 (defconstant +rdna-host+  (passplan-mem-index :rdna :host))
 (defconstant +rdna-dev+   (passplan-mem-index :rdna :device))
@@ -70,9 +85,22 @@
 (defvar *rt-apu*  (make-pp-rt-table))
 (defvar *rt-cell* (make-pp-rt-table))
 (defvar *rt-edge* (make-pp-rt-table))
+(defvar *rt-loops* (make-pp-rt-table))
 (defvar *rt-dag*  (make-pp-rt-dag))
-(declaim (type pp-rt-table *rt-rdna* *rt-apu* *rt-cell* *rt-edge*)
-         (type pp-rt-dag *rt-dag*))
+(defvar *rt-env*  (make-pp-rt-env))
+(defconstant +loops-host+ (passplan-mem-index :rt-loops :host))
+(declaim (type pp-rt-table *rt-rdna* *rt-apu* *rt-cell* *rt-edge* *rt-loops*)
+         (type pp-rt-dag *rt-dag*) (type pp-rt-env *rt-env*))
+
+(defun loops-env-dom (n)
+  "the domain the envelope's segments give count N"
+  (declare (type u64 n))
+  (let ((d #xFFFFFFFF))
+    (declare (type u32 d))
+    (dotimes (s (ppe-nseg *rt-env*))
+      (when (>= n (aref (ppe-from *rt-env*) s))
+        (setq d (aref (ppe-dom *rt-env*) s))))
+    d))
 
 (defun show-u32 (label v)
   (declare (type string label) (type u32 v))
@@ -141,4 +169,29 @@
   (show-u32 "edge-large-aes-fallback: "
             (pp-rt-pick-domain *rt-edge* +op-aes+ 65536 65536 +edge-host+ +edge-host+))
   (show-u32 "edge-matmul-fallback: "
-            (pp-rt-pick-domain *rt-edge* +op-matmul+ 16384 65536 +edge-host+ +edge-host+)))
+            (pp-rt-pick-domain *rt-edge* +op-matmul+ 16384 65536 +edge-host+ +edge-host+))
+
+  ;; 5. An independent loop's domains (0 = one thread, 1 = the pool, 2 = the lanes): an item alone on the lanes
+  ;;    costs their latency, so ten items stay on one thread; 64 bytes once and 4 each way an item to the lanes'
+  ;;    memory; the lower envelope over 1 to 100000 items is one thread, the pool from 122, the lanes from 11598,
+  ;;    and every count of it is the domain PP-RT-PICK-ITEMS gives that count
+  (init-rt-loops *rt-loops*)
+  (show-u32 "loops-10-lat: " (pp-rt-pick-domain *rt-loops* +pp-op-dispatch+ 10 0 +loops-host+ +loops-host+))
+  (show-u32 "loops-cost-lanes-10: "
+            (pp-rt-items-cost *rt-loops* 2 +pp-op-dispatch+ 10 64 4 4 +loops-host+ +loops-host+))
+  (show-u32 "loops-segs: " (pp-rt-envelope *rt-loops* +pp-op-dispatch+ 100000 64 4 4 +loops-host+ +loops-host+
+                                           *rt-env*))
+  (dotimes (s (ppe-nseg *rt-env*))
+    (show-u32 "loops-seg-from: " (aref (ppe-from *rt-env*) s))
+    (show-u32 "loops-seg-dom: " (aref (ppe-dom *rt-env*) s)))
+  (let ((ok 1))
+    (declare (type u32 ok))
+    (loop for n from 1 to 15000
+          do (unless (= (loops-env-dom n)
+                        (pp-rt-pick-items *rt-loops* +pp-op-dispatch+ n 64 4 4 +loops-host+ +loops-host+))
+               (setq ok 0)))
+    (show-u32 "loops-envelope-is-pick: " ok))
+  ;; the lanes unavailable: one thread, then the pool
+  (pp-rt-set-domain-avail *rt-loops* 2 0)
+  (show-u32 "loops-segs-no-lanes: " (pp-rt-envelope *rt-loops* +pp-op-dispatch+ 100000 64 4 4 +loops-host+
+                                                    +loops-host+ *rt-env*)))
