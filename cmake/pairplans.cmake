@@ -22,6 +22,7 @@ set(XSPE_AUTO_PAIR_cbcx86 ":guest isa.cbc::cbc :host :x86 :var *cbcx86-auto*")
 set(XSPE_AUTO_PAIR_a64x86 ":guest isa.a64::a64 :host :x86 :var *a64x86-auto* :parts 8")
 set(XSPE_AUTO_PAIR_m68kx86 ":guest isa.m68k::m68000 :host :x86 :var *m68kx86-auto*")
 set(XSPE_AUTO_PAIR_mipsi386 ":guest isa.mips::vr4300 :host :i386 :var *mipsi386-auto*")
+set(XSPE_AUTO_PAIR_ppci386 ":guest isa.ppc::ppu :host :i386 :var *ppci386-auto* :addr-slots *ppu-addr-slots*")
 set(XSPE_AUTO_PAIR_ppcx86 ":guest isa.ppc::ppu :host :x86 :var *ppcx86-auto* :strategy :best :narrow-scalar t")
 
 function(xspe_auto_pair_write_if_changed path content)

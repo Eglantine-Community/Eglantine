@@ -1500,11 +1500,10 @@ interpreter, called from the block.
 
 | Part | Where |
 |---|---|
-| the pair: a register as two 32-bit halves, as the VR4300's (`(:reg g)`, `(:reg (+ 32 g))`, `(:gpr-then n)`); CR, XER, LR, CTR as 32-bit words; each variant proved with the halves put back together | `src/isel/ppci386.lisp` (`ppu-i386-split`, `prove-ppu-i386`) |
-| a one-bit field a write tests (CMP's L) given 0 and 1, a variant each | `ppu-i386-choices` |
+| the pair: a zero-file auto pair (`XSPE_AUTO_PAIR_ppci386`) splitting 64-bit GPRs and wide slots (`LR`, `CTR`, `XER`) into two 32-bit limbs (`(:reg g)`, `(:reg (+ 32 g))`, `(:gpr-then n)`, `*-HI`); each variant sample-checked and SAT-proved with the halves put back together | `cmake/pairplans.cmake`, `src/isel/autopair.lisp`, `src/isel/frontwide.lisp` |
+| static choices inside a write (`CMP`'s `L`, `BC`'s `BO`, `MFSPR`'s `SPR`) planned directly via `:static` decision nodes in the generic cover | `src/isel/front.lisp`, `src/isel/search.lisp` |
 | the plans, searched once per build | `cmake/kit.cmake`, `gen/ppci386pl.lisp` |
-| Cell/PS3 `npc` is 32-bit (`ppu-addr-width`: LV2 effective addresses are 32 bits), so `*ppu-i386-addr-slots*` writes its low word; `LR` and `CTR` split as 2x32 limbs like GPRs | `util.lisp`, `ppci386.lisp`, `*ppu-i386-addr-slots*` |
-| a static choice inside a write (BO's bits, MFSPR's SPR) split into guarded variants | `ppu-i386-choices` |
+| Cell/PS3 `npc` is 32-bit (`ppu-addr-width`: LV2 effective addresses are 32 bits), so `*ppu-addr-slots*` writes its low word; `LR` and `CTR` split as 2x32 limbs like GPRs | `util.lisp`, `guest-ppc.lisp`, `*ppu-addr-slots*` |
 | EBP the state; EAX ECX EDX EBX ESI EDI temporaries, ESI EDI also hot halves in a block whose instructions need four temporaries or fewer (the SPU's map shares them); 2^16 table slots | `src/rec/regmap.lisp` (`define-auto-regmap`), `emit.lisp` (`rec-choose-hot`) |
 | SETcc into a register without a byte form (ESI, EDI) through EAX; a shift by CL (`:fixed`); MUL's and IMUL's EDX | `gen.lisp` (`gen-steps`) |
 | guest memory: `[address + host-mem-base]`, one displacement (DOS: the window's 40000000h; 0 for the regions, guest = host) | `emit.lisp`, `rec-x86-mem` |

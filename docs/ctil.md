@@ -465,8 +465,7 @@ takes it as `-DCTIL_OPTS=@FILE`.
 
 The settings the description reads: `search-cache` (the plan searches'
 cache, [isel.md](isel.md#the-search-cache)), `prove-times` (the proofs
-timed), `synth-trace` (why CEGIS synthesises nothing) and `ppu-i386-skip`
-(the PPU instructions the i386 recompiler leaves out, a bisect).
+timed) and `synth-trace` (why CEGIS synthesises nothing).
 
 ## Lowering
 

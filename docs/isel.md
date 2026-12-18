@@ -362,7 +362,7 @@ one front-end per pair:
   `prove-wide-pair`): derives carries, borrows, shifts across limb
   boundaries, comparisons, narrow products, bit fields, byte swaps and
   multi-limb loads from the core-vocabulary semantics, and proves each
-  split by SAT (`isel_split`). `ppci386.lisp` and `guest-mips.lisp` use it
+  split by SAT (`isel_split`). `frontwide.lisp` and `guest-mips.lisp` use it
   for their 64-bit registers on 32-bit IA-32;
 * `frontwide.lisp`: the same split in the generic front, for every guest
   whose general registers are wider than the host table's `:gpr-width`

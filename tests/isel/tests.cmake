@@ -752,7 +752,7 @@ add_test(NAME isel_ppci386_addr_slots
         ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/p6.lisp
         ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost.lisp
         ${XSPE_ISEL_CORE} ${XSPE_ISEL_I386}
-        ${PROJECT_SOURCE_DIR}/src/isel/guest-ppc.lisp
+        ${XSPE_ISEL_PPCI386}
         ${CMAKE_CURRENT_LIST_DIR}/ppci386_addr_slots.lisp)
 set_tests_properties(isel_ppci386_addr_slots PROPERTIES PROCESSORS ${XSPE_CTIL_WORKERS}
     PASS_REGULAR_EXPRESSION "ppci386_addr_slots ok")
