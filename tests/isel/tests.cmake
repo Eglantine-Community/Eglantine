@@ -580,6 +580,14 @@ xspe_ctil_opts(TESTS isel_gf2 OPTS --workers ${XSPE_CTIL_WORKERS})
 xspe_eval_test(isel_stoke ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/stoke.lisp)
 # Unified ported engines wired into isel plan search (PPU + SPU + CEGIS)
 xspe_eval_test(isel_port ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${CMAKE_CURRENT_LIST_DIR}/port.lisp)
+# Single-worker regression for boolean IF subterms under PORT-TRY-SUBTERM-SYNTH (#2549)
+add_test(NAME isel_port_bool_if
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_port_bool_if.rsp
+        --eval ${xspe_ctil_cache_args}
+        ${XSPE_CORE} ${XSPE_ISEL_CORE}
+        ${CMAKE_CURRENT_LIST_DIR}/port_bool_if.lisp)
+set_tests_properties(isel_port_bool_if PROPERTIES PASS_REGULAR_EXPRESSION "port_bool_if ok")
+xspe_ctil_opts(TESTS isel_port_bool_if OPTS --workers 1)
 # Forward known-bits and block-level range/demanded-bit contracts (fuse.lisp)
 xspe_eval_test(isel_fuse_known ${XSPE_CORE} ${XSPE_PPC} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/fuse_known.lisp)
 # disjoint-region and non-alias queries (regcore.lisp + region.lisp), for the load and store fusion of #329
