@@ -368,6 +368,8 @@ GPU-bound iGPU.
 
 Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.
 
+The fast-draw parameter classification is precomputed once in a per-method table keyed by device dynamic-state feature bits (extended dynamic state, vertex-input dynamic state, extended dynamic state 2 extras, extended dynamic state 3 blend/enable states, color write enable and depth clamp range), so method checks intersect the cached table with the active feature mask instead of reclassifying every method. It also covers viewport, scissor, blend-color, line-width, stencil-reference and compatible vertex-attribute and blend-state changes. Repeating identical `draw.begin(Subsequent)` writes inside a front instance loop accumulates instance increments and flushes them as one split `AddInstances` entry, while the back preserves the corresponding draw dirty flags and instance-loop state.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel

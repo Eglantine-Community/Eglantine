@@ -594,6 +594,37 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         this);
     submit_while_waited =
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SubmitWhileWaited);
+    const bool dynamic_vertex_input =
+        device.IsExtVertexInputDynamicStateSupported() &&
+        Settings::values.vertex_input_dynamic_state.GetValue();
+    VideoCommon::Nx2FastDraw::g_dynamic_vertex_input.store(dynamic_vertex_input,
+                                                           std::memory_order_relaxed);
+    {
+        using Feature = VideoCommon::Nx2FastDraw::DynamicStateFeature;
+        const bool eds1 = device.IsExtExtendedDynamicStateSupported();
+        const bool eds2 = device.IsExtExtendedDynamicState2Supported();
+        const bool eds3_blend = device.IsExtExtendedDynamicState3BlendingSupported();
+        const bool eds3_enables = device.IsExtExtendedDynamicState3EnablesSupported();
+        const u32 features =
+            (u32{eds1} << static_cast<u32>(Feature::Extended)) |
+            (u32{eds2} << static_cast<u32>(Feature::Extended2)) |
+            (u32{device.IsExtExtendedDynamicState2ExtrasSupported()}
+             << static_cast<u32>(Feature::Extended2LogicOp)) |
+            (u32{eds3_blend} << static_cast<u32>(Feature::Extended3Blend)) |
+            (u32{eds3_enables} << static_cast<u32>(Feature::Extended3Enables)) |
+            (u32{dynamic_vertex_input} << static_cast<u32>(Feature::DynamicVertexInput)) |
+            (u32{eds3_enables && device.SupportsDynamicState3DepthClampEnable()}
+             << static_cast<u32>(Feature::DepthClampEnable)) |
+            (u32{eds3_enables && device.SupportsDynamicState3LogicOpEnable()}
+             << static_cast<u32>(Feature::LogicOpEnable)) |
+            (u32{eds3_enables && device.SupportsDynamicState3LineStippleEnable()}
+             << static_cast<u32>(Feature::LineStippleEnable)) |
+            (u32{device.IsExtColorWriteEnableSupported()}
+             << static_cast<u32>(Feature::ColorWriteEnable)) |
+            (u32{device.IsExtDepthClampControlSupported()}
+             << static_cast<u32>(Feature::DepthClampRange));
+        VideoCommon::Nx2FastDraw::SetDynamicStateFeatures(features);
+    }
     if (submit_while_waited) {
         const auto draws = [](const char* name, u32 fallback) {
             const char* value = std::getenv(name);
@@ -4352,9 +4383,19 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     }
 
     if (pipeline && pipeline->HasDynamicVertexInput() && !emulated_mesh &&
-        device.IsExtVertexInputDynamicStateSupported() &&
-        (flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers])) {
-        UpdateVertexInput(regs);
+        device.IsExtVertexInputDynamicStateSupported()) {
+        bool strides_changed = false;
+        for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
+            const u32 stream = std::countr_zero(streams);
+            if (regs.vertex_streams[stream].stride.Value() != input_strides[stream]) {
+                strides_changed = true;
+                break;
+            }
+        }
+        if (flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers] ||
+            strides_changed) {
+            UpdateVertexInput(regs);
+        }
     }
 }
 
@@ -5120,8 +5161,13 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         .num_attributes = max_attributes,
         .num_bindings = max_bindings,
     };
+    u32 stride_streams = 0;
     for (u32 index = 0; index < max_attributes; ++index) {
         key.attributes[index] = regs.vertex_attrib_format[index].hex;
+        const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
+        if (!attribute.constant && attribute.buffer < max_bindings) {
+            stride_streams |= 1U << attribute.buffer;
+        }
     }
     for (u32 binding = 0; binding < max_bindings; ++binding) {
         const auto& stream{regs.vertex_streams[binding]};
@@ -5131,6 +5177,8 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
                          << binding;
         key.repacked |= (buffer_cache_runtime.IsVertexRepacked(binding) ? 1U : 0U) << binding;
     }
+    input_strides = key.strides;
+    input_stride_streams = stride_streams;
     const u64 hash = key.Hash();
     std::shared_ptr<const VertexInputState> state = vertex_input_cache.Find(key, hash);
     if (!state) {
