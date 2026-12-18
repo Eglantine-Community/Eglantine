@@ -6,8 +6,10 @@
   (:export
     ;; memory layouts (tile.lisp)
     #:tile-offset #:tile-pitch-align #:tile-height-align #:tile-mode-array-mode
-    ;; formats (format.lisp), images (derive.lisp)
+    ;; formats (format.lisp), images and draw state (derive.lisp)
     #:gcn-texture-format #:gcn-format-block-side #:gcn-format-bytes #:gcn-derive-image
+    #:pm4-index #:pm4-texture-geometry #:pm4-depth-clear-aspects #:pm4-ps-cntl-fill #:pm4-user-sgprs
+    #:pm4-rdna-derive-image #:pm4-rdna-derive-target #:pm4-rdna-derive-viewport
     ;; the machine (state.lisp)
     #:lvp #:make-lvp #:*lvp* #:lvp-regs #:lvp-gfx #:lvp-status #:lvp-packets #:lvp-draws #:lvp-dispatches
     #:lvp-unknown #:lvp-irq #:lvp-irq-count #:lvp-eop-count #:lvp-waits-failed #:lvp-last-op

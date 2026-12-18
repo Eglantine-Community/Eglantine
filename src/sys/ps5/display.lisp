@@ -87,11 +87,11 @@
         (setq *dsp-refused* format)
         (say 0 "display: buffer " (udec i) " of pixel format " (hex format 16) " not shown (a format not described)"))
       (return-from display-show 0))
-    ;; a buffer the GPU drew: its image on the device (src/isel/rdnavk.lisp)
-    (let ((image (rdnavk:present-ps5-target-image base)))
+    ;; a buffer the GPU drew: its image on the device (src/present/vkgfx.lisp)
+    (let ((image (present:present-color-target-image present:*present* base)))
       (unless (= image 0)
-        (say 2 "display: buffer " (udec i) " from the GPU's image (draws " (udec rdnavk:*ps5-draws*) ", skipped "
-             (udec rdnavk:*ps5-skips*) ")")
+        (say 2 "display: buffer " (udec i) " from the GPU's image (draws " (udec (present:vgx-draws present:*vkgfx*)) ", skipped "
+             (udec (present:vgx-skips present:*vkgfx*)) ")")
         (present:present-frame-end present:*present* image)
         (setq *dsp-shown* (+ *dsp-shown* 1))
         (return-from display-show 1)))

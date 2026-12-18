@@ -5,7 +5,7 @@ why 0
 targets 1
 pass w 256
 pass h 128
-fmt 81920
+fmt 110592
 n 1
 vs walk 0
 ps walk 0

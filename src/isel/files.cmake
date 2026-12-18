@@ -312,11 +312,7 @@ if(XSPE_GPU_HAS_RASTER AND NOT XSPE_GPU_HAS_VK AND NOT XSPE_GPU STREQUAL "adreno
    AND "gs" IN_LIST XSPE_GUESTS AND XSPE_ISEL_GSVK)
     list(APPEND XSPE_LISP ${XSPE_ISEL_GSVK})
 endif()
-# a pair that needs another guest of the build too: XSPE_ISEL_NEEDS_<PAIR>, those guests (pm4vk is
-# Liverpool's command processor with its GCN programs: the PS5's PM4, with RDNA, goes without it; rdnavk
-# is the PS5's draws, RDNA's programs with gfx10's PM4)
-set(XSPE_ISEL_NEEDS_PM4VK gcn)
-set(XSPE_ISEL_NEEDS_RDNAVK pm4)
+# a pair that needs another guest of the build too: XSPE_ISEL_NEEDS_<PAIR>, those guests
 # vux86: VU's arithmetic is the EE's (src/isa/vu/files.cmake), ISA.MIPS's files before VU's
 set(XSPE_ISEL_NEEDS_VUX86 mips)
 # the Switch 2's SASS pair on Direct3D 12 is the Switch's (mxdx12.lisp defines the DXIL translator of the build's model)

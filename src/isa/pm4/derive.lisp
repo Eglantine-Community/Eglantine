@@ -279,9 +279,36 @@
     (6 (gfx-code compare-op greater-or-equal)) (7 (gfx-code compare-op always))
     (otherwise (gfx-code compare-op never))))
 
+(defun pm4-derive-sampler (gfx u s0 s1 s2 s3 shadow use-mip)
+  "populate sampler U (and texture U unnormalized) of GFX from S# words S0..S3"
+  (declare (type gfx gfx) (type u8 u) (type u32 s0 s1 s2 s3) (type u1 shadow use-mip))
+  (setf (gs texture u unnormalized) (ldb (byte 1 15) s0)
+        (gs sampler u address-u) (gcn-clamp (ldb (byte 3 0) s0))
+        (gs sampler u address-v) (gcn-clamp (ldb (byte 3 3) s0))
+        (gs sampler u address-w) (gcn-clamp (ldb (byte 3 6) s0))
+        (gs sampler u mag-filter) (if (logbitp 20 s2) (gfx-code filter linear) (gfx-code filter nearest))
+        (gs sampler u min-filter) (if (logbitp 22 s2) (gfx-code filter linear) (gfx-code filter nearest))
+        (gs sampler u mipmap-mode) (if (= use-mip 0)
+                                       (gfx-code mipmap-mode none)
+                                       (case (ldb (byte 2 26) s2)
+                                         (0 (gfx-code mipmap-mode none)) (1 (gfx-code mipmap-mode nearest))
+                                         (otherwise (gfx-code mipmap-mode linear))))
+        (gs sampler u lod-bias) (if (= use-mip 0) 0.0 (/ (float (sext 14 (ldb (byte 14 0) s2)) 1.0) 256.0))
+        (gs sampler u min-lod) (if (= use-mip 0) 0.0 (/ (float (ldb (byte 12 0) s1) 1.0) 256.0))
+        (gs sampler u max-lod) (/ (float (ldb (byte 12 12) s1) 1.0) 256.0)
+        (gs sampler u anisotropy) (if (and (= use-mip 1) (logbitp 21 s2))
+                                      (float (ash 1 (min 4 (ldb (byte 3 9) s0))) 1.0) 1.0)
+        (gs sampler u compare-enable) shadow
+        (gs sampler u compare) (gcn-compare (ldb (byte 3 12) s0)))
+  ;; BORDER_COLOR_TYPE: transparent black, opaque black, white (custom: from a table, TODO: black)
+  (let ((b (ldb (byte 2 30) s3)))
+    (setf (gs sampler u border-r) (if (= b 2) 1.0 0.0) (gs sampler u border-g) (if (= b 2) 1.0 0.0)
+          (gs sampler u border-b) (if (= b 2) 1.0 0.0) (gs sampler u border-a) (if (or (= b 1) (= b 2)) 1.0 0.0)))
+  nil)
+
 (defun gcn-derive-image (gfx u img base shadow)
   "texture unit U and sampler U of GFX from the T# at IMG[BASE..BASE+7] (a walk's 16 images of 12 dwords,
-   src/isel/amdspvt.lisp) and the S# after it; SHADOW 1
+   src/isel/amdgrv.lisp) and the S# after it; SHADOW 1
    for a depth-compare sample -> 1, or 0 when the T# is not a texture this describes"
   (declare (type gfx gfx) (type u8 u) (type (simple-array u32 (192)) img) (type u32 base) (type u1 shadow))
   (let* ((t0 (aref img base)) (t1 (aref img (+ base 1))) (t2 (aref img (+ base 2))) (t3 (aref img (+ base 3)))
@@ -312,24 +339,114 @@
           (gs texture u swizzle-g) (gcn-dst-sel (ldb (byte 3 3) t3))
           (gs texture u swizzle-b) (gcn-dst-sel (ldb (byte 3 6) t3))
           (gs texture u swizzle-a) (gcn-dst-sel (ldb (byte 3 9) t3))
-          (gs texture u srgb) (if (= nfmt 9) 7 0)
-          (gs texture u unnormalized) (ldb (byte 1 15) s0)
-          (gs sampler u address-u) (gcn-clamp (ldb (byte 3 0) s0))
-          (gs sampler u address-v) (gcn-clamp (ldb (byte 3 3) s0))
-          (gs sampler u address-w) (gcn-clamp (ldb (byte 3 6) s0))
-          (gs sampler u mag-filter) (if (logbitp 20 s2) (gfx-code filter linear) (gfx-code filter nearest))
-          (gs sampler u min-filter) (if (logbitp 22 s2) (gfx-code filter linear) (gfx-code filter nearest))
-          (gs sampler u mipmap-mode) (case (ldb (byte 2 26) s2)
-                                       (0 (gfx-code mipmap-mode none)) (1 (gfx-code mipmap-mode nearest))
-                                       (otherwise (gfx-code mipmap-mode linear)))
-          (gs sampler u lod-bias) (/ (float (sext 14 (ldb (byte 14 0) s2)) 1.0) 256.0)
-          (gs sampler u min-lod) (/ (float (ldb (byte 12 0) s1) 1.0) 256.0)
-          (gs sampler u max-lod) (/ (float (ldb (byte 12 12) s1) 1.0) 256.0)
-          (gs sampler u anisotropy) (if (logbitp 21 s2) (float (ash 1 (min 4 (ldb (byte 3 9) s0))) 1.0) 1.0)
-          (gs sampler u compare-enable) shadow
-          (gs sampler u compare) (gcn-compare (ldb (byte 3 12) s0)))
-    ;; BORDER_COLOR_TYPE: transparent black, opaque black, white (custom: from a table, TODO: black)
-    (let ((b (ldb (byte 2 30) s3)))
-      (setf (gs sampler u border-r) (if (= b 2) 1.0 0.0) (gs sampler u border-g) (if (= b 2) 1.0 0.0)
-            (gs sampler u border-b) (if (= b 2) 1.0 0.0) (gs sampler u border-a) (if (or (= b 1) (= b 2)) 1.0 0.0)))
+          (gs texture u srgb) (if (= nfmt 9) 7 0))
+    (pm4-derive-sampler gfx u s0 s1 s2 s3 shadow 1)
     1))
+
+(defun pm4-rdna-derive-image (gfx u img base fmt-pair sw-ok)
+  "gfx10 T#/S# at IMG[BASE..BASE+11] into texture/sampler U of GFX (FMT-PAIR from rdna-desc-format,
+   SW-OK 1 when SW_MODE is uploadable) -> SW_MODE + 1 or 0"
+  (declare (type gfx gfx) (type u8 u) (type (simple-array u32 (192)) img) (type u32 base fmt-pair sw-ok))
+  (let* ((t0 (aref img base)) (t1 (aref img (+ base 1))) (t2 (aref img (+ base 2))) (t3 (aref img (+ base 3)))
+         (s0 (aref img (+ base 8))) (s1 (aref img (+ base 9))) (s2 (aref img (+ base 10))) (s3 (aref img (+ base 11)))
+         (code (gcn-texture-format (ldb (byte 6 0) fmt-pair) (ldb (byte 4 8) fmt-pair)))
+         (ty (ldb (byte 4 28) t3)) (sw (ldb (byte 5 20) t3))
+         (w (+ 1 (logior (ldb (byte 2 30) t1) (ash (ldb (byte 12 0) t2) 2)))))
+    (declare (type u32 t0 t1 t2 t3 s0 s1 s2 s3 code ty sw w))
+    (setf (gs texture u enable) 0
+          (gs texture u kind) (gfx-code texture-kind d2)
+          (gs texture u format) code
+          (gs texture u address) (ash (logior t0 (ash (ldb (byte 8 0) t1) 32)) 8)
+          (gs texture u layout) (gfx-code texture-layout linear)
+          (gs texture u tile-mode) sw
+          (gs texture u width) w
+          (gs texture u height) (if (= ty 8) 1 (+ 1 (ldb (byte 14 14) t2)))
+          (gs texture u depth) 1 (gs texture u pitch) w (gs texture u levels) 1
+          (gs texture u swizzle-r) (gcn-dst-sel (ldb (byte 3 0) t3))
+          (gs texture u swizzle-g) (gcn-dst-sel (ldb (byte 3 3) t3))
+          (gs texture u swizzle-b) (gcn-dst-sel (ldb (byte 3 6) t3))
+          (gs texture u swizzle-a) (gcn-dst-sel (ldb (byte 3 9) t3))
+          (gs texture u srgb) (if (= (ldb (byte 4 8) fmt-pair) 9) 7 0))
+    (pm4-derive-sampler gfx u s0 s1 s2 s3 0 0)
+    (if (and (/= code 0) (or (= ty 8) (= ty 9)) (= sw-ok 1) (= (gcn-format-block-side code) 1)
+             (let ((b (gcn-format-bytes code))) (or (= b 1) (= b 2) (= b 4) (= b 8) (= b 16))))
+        (progn (setf (gs texture u enable) 1) (+ sw 1))
+        0)))
+
+(defun pm4-index (lvp k)
+  "index K of LVP's draw (after DRAW_INDEX_OFFSET_2), 16 or 32-bit as VGT_INDEX_TYPE"
+  (declare (type lvp lvp) (type u32 k))
+  (let ((i (+ k (lvp-draw-first lvp))))
+    (declare (type u32 i))
+    (if (= (lvp-index-type lvp) 1) (mem-read 32 (wrap 32 (+ (lvp-index-base lvp) (* 4 i))) :le)
+        (mem-read 16 (wrap 32 (+ (lvp-index-base lvp) (* 2 i))) :le))))
+
+(defun pm4-texture-geometry (g u)
+  "level-0 blocks across (low 32) and rows (high 32), aligned for the tile mode"
+  (declare (type gfx g) (type u8 u))
+  (let* ((code (gfx-ref g texture u format)) (side (gcn-format-block-side code))
+         (bits (* 8 (gcn-format-bytes code))) (mode (gfx-ref g texture u tile-mode))
+         (pa (tile-pitch-align mode bits)) (ha (tile-height-align mode bits))
+         (pitch (floor (+ (max (gfx-ref g texture u pitch) (gfx-ref g texture u width)) side -1) side))
+         (rows (floor (+ (gfx-ref g texture u height) side -1) side)))
+    (declare (type u32 code side bits mode pa ha pitch rows))
+    (when (= (gfx-ref g texture u layout) (gfx-code texture-layout amd-tiled))
+      (setq pitch (* pa (floor (+ pitch pa -1) pa)) rows (* ha (floor (+ rows ha -1) ha))))
+    (logior pitch (ash rows 32))))
+
+(defun pm4-depth-clear-aspects (lvp g has-depth)
+  "depth/stencil clear aspects (bit 1 depth, bit 2 stencil) from DB_RENDER_CONTROL and HTILE fast-clear"
+  (declare (type lvp lvp) (type gfx g) (type u32 has-depth))
+  (let* ((rc (pm4-reg lvp #xA000)) (has-stencil (/= (gfx-ref g depth-target stencil-format) 0))
+         (fast (and (/= has-depth 0) (logbitp 29 (pm4-reg lvp +db-z-info+))
+                    (= (pm4-meta-take lvp (ash (pm4-reg lvp #xA005) 8)) 1))))
+    (declare (type u32 rc))
+    (logior (if (or fast (and (logbitp 0 rc) (/= has-depth 0) (= (gfx-ref g depth test) 1) (= (gfx-ref g depth write) 1))) 2 0)
+            (if (and has-stencil (/= has-depth 0) (or fast (logbitp 1 rc))) 4 0))))
+
+(defun pm4-ps-cntl-fill (lvp base cntl)
+  "copy 32 SPI_PS_INPUT_CNTL_* registers from BASE into CNTL -> FNV-1a hash"
+  (declare (type lvp lvp) (type u32 base) (type (simple-array u32 (32)) cntl))
+  (let ((h #xCBF29CE484222325))
+    (declare (type u64 h))
+    (dotimes (i 32 h)
+      (let ((v (pm4-reg lvp (+ base i))))
+        (declare (type u32 v))
+        (setf (aref cntl i) v)
+        (setq h (wrap 64 (* (logxor h v) #x100000001B3)))))))
+
+(defun pm4-user-sgprs (lvp rsrc2)
+  "user SGPR count from SPI_SHADER_PGM_RSRC2 register RSRC2: USER_SGPR [5:1] and USER_SGPR_MSB [27]"
+  (declare (type lvp lvp) (type u32 rsrc2))
+  (let ((v (pm4-reg lvp rsrc2)))
+    (declare (type u32 v))
+    (min 32 (logior (ldb (byte 5 1) v) (ash (ldb (byte 1 27) v) 5)))))
+
+(defun pm4-rdna-derive-target (lvp g)
+  "gfx10 colour target 0 into G (CB_COLOR0_BASE/BASE_EXT/ATTRIB2/CB_TARGET_MASK), 1..7 and depth off"
+  (declare (type lvp lvp) (type gfx g))
+  (let* ((base (logior (pm4-reg lvp #xA318) (ash (ldb (byte 8 0) (pm4-reg lvp #xA390)) 32)))
+         (a2 (pm4-reg lvp #xA3B0))
+         (on (and (/= base 0) (/= (ldb (byte 4 0) (pm4-reg lvp #xA08E)) 0)))
+         (w (+ 1 (ldb (byte 14 14) a2))) (h (+ 1 (ldb (byte 14 0) a2))))
+    (declare (type u64 base) (type u32 a2 w h))
+    (setf (gfx-ref g color-target count) (if on 1 0) (gfx-ref g blend count) (if on 1 0)
+          (gfx-ref g color-target 0 format) (if on (lvp-target-format lvp 0) 0)
+          (gfx-ref g attachment 0 address) (ash base 8) (gfx-ref g attachment 0 pitch) (* 4 w)
+          (gfx-ref g pass width) (if on w 0) (gfx-ref g pass height) (if on h 0)
+          (gfx-ref g depth-target format) 0 (gfx-ref g depth-target stencil-format) 0
+          (gfx-ref g depth-attachment address) 0 (gfx-ref g depth test) 0 (gfx-ref g depth write) 0
+          (gfx-ref g stencil test) 0))
+  nil)
+
+(defun pm4-rdna-derive-viewport (lvp g)
+  "gfx10 viewport 0 from PA_CL_VPORT_XSCALE.. always (PA_CL_VTE_CNTL ignored, DX_CLIP_SPACE_DEF [19])"
+  (declare (type lvp lvp) (type gfx g))
+  (macrolet ((f (i) `(bits-f32 (pm4-reg lvp (+ #xA10F ,i)))))
+    (let ((x (f 0)) (xo (f 1)) (y (f 2)) (yo (f 3)) (z (f 4)) (zo (f 5))
+          (dx (logbitp 19 (pm4-reg lvp #xA204))))
+      (setf (gfx-ref g viewport count) 1
+            (gfx-ref g viewport 0 x) (- xo x) (gfx-ref g viewport 0 width) (* 2.0 x)
+            (gfx-ref g viewport 0 y) (- yo y) (gfx-ref g viewport 0 height) (* 2.0 y)
+            (gfx-ref g viewport 0 min-depth) (if dx zo (- zo z)) (gfx-ref g viewport 0 max-depth) (+ zo z))))
+  nil)

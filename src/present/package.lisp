@@ -157,4 +157,9 @@
     #:texdec-build-module #:texdec-dispatch #:texdec-dispatch-block #:texdec-close
     #:detile-begin #:detile-div #:detile-rem #:detile-store #:detile-pipeline-of #:detile-run
     #:detile-block-room-p #:detile-reserve #:*detile-out* #:*detile-dst*
+    ;; guest-agnostic core:gfx + core:grv Vulkan replay layer (vkgfx.lisp)
+    #:vkgfx #:make-vkgfx #:*vkgfx* #:vgx-pc #:vgx-draws #:vgx-skips #:vgx-why #:vgx-made #:vgx-failed-op
+    #:vgx-dispatches #:vgx-dispatch-skips #:vgx-dispatch-why #:vgx-dispatch-aux #:vgx-cs-img
+    #:present-vkgfx-skip #:present-vkgfx-cs-skip #:present-vkgfx-module #:present-vkgfx-texture-image
+    #:present-vkgfx-prepare-textures #:present-vkgfx-stage-draw-data #:present-vkgfx-draw #:present-vkgfx-dispatch
     #:*present-trace* #:*present-format-verbose*))
