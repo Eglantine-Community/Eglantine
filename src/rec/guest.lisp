@@ -881,7 +881,39 @@
   (defun rec-no-hook-p (insn)
     "default hook predicate: no instruction dispatches a host HLE hook before a block"
     (declare (ignore insn))
-    nil))
+    nil)
+
+  (defun rec-one-unit-p (insn)
+    "is INSN's encoding (mask and fields) in the first alignment unit of its ISA's word?"
+    (let* ((info (find-isa (insn-isa insn)))
+           (bits (core::isa-word-bits info))
+           (ctrl (core::find-control (insn-isa insn)))
+           (unit (* 8 (or (getf ctrl :insn-align)
+                          (let ((b (getf ctrl :insn-bytes))) (and (integerp b) b))
+                          (ceiling bits 8))))
+           (low (max 0 (- bits unit))))
+      (and (zerop (ldb (byte low 0) (insn-mask insn)))
+           (every (lambda (f) (>= (second f) low)) (insn-fields insn)))))
+
+  (defun rec-plan-reads-memory-p (plan)
+    "does PLAN hold an operation on memory ((:mem FORM), the host's view of a guest access)?"
+    (and (consp plan)
+         (or (eq (car plan) :mem)
+             (loop for y on plan thereis (rec-plan-reads-memory-p (car y))))))
+
+  (defun rec-reg-only-variant-p (variant)
+    "does VARIANT write registers and state places only, with no memory reads and no trap?"
+    (every (lambda (w)
+             (and (member (caar w) '(:gpr :gpr-then :rf :slot :field))
+                  (not (rec-plan-reads-memory-p (cdr w)))))
+           (third variant)))
+
+  (defun rec-filter-one-unit-plans (isa plans)
+    "keep only single-unit register/state-only variants of PLANS for variable-length ISA"
+    (loop for (name . variants) in plans
+          for kept = (and (rec-one-unit-p (find-insn isa name))
+                          (remove-if-not #'rec-reg-only-variant-p variants))
+          when kept collect (cons name kept))))
 
 (defmacro define-rec-block-guest (guest &optional (host :x86) &key (prefix 'rec))
   "derive emitters and block.lisp hooks for variable-length or machine-loop GUEST on HOST"
@@ -902,7 +934,7 @@
            (ends-fn (rec-guest-name prefix "ENDS-BLOCK-P")))
       `(progn
          (define-rec-emitters ,key :isa ,isa :prefix ,prefix :decode ,decode
-           :plans (rec-host-tilings ',isa ',state) :native-p t)
+           :plans (rec-filter-one-unit-plans ',isa (rec-host-tilings ',isa ',state)) :native-p t)
          (defun ,ends-fn (insn)
            (declare (type ,wt insn))
            (or ,@(when end-indices `((case (,decode insn) (,end-indices t))))

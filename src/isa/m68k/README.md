@@ -94,11 +94,12 @@ CCR).
 
 ## As a guest of the recompiler
 
-The 68000 on x86-64 (`src/isel/m68kx86.lisp`, `src/rec/m68kx86.lisp`, the
-Mega Drive's `src/rec/md.lisp`): the auto pair's plans (every instruction,
-no list) cover the CCR (the 16-bit SR) and are proved by SAT
-(`isel_m68kx86`). The block takes those whose cost is the one bus cycle it
-charges (`m68k-x86-tilings`): one opcode word, no memory access, no trap
+The 68000 on x86-64 (zero-file auto pair `XSPE_AUTO_PAIR_m68kx86` in
+`cmake/pairplans.cmake`, `src/rec/guest.lisp`, and the Mega Drive's
+`src/rec/md.lisp`): the auto pair's plans (every instruction, no list) cover
+the CCR (the 16-bit SR) and are proved by SAT (`isel_m68kx86`). The block
+takes those whose cost is the one bus cycle it charges
+(`rec-filter-one-unit-plans`): one opcode word, no memory access, no trap
 condition. An instruction with a general operand has plans in its register
 modes; in a memory mode no guard holds (`rec-native-p`), so the block ends
 there and the interpreter runs it with its extension words and bus cycles.

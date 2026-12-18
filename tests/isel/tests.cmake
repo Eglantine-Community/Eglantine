@@ -881,7 +881,7 @@ xspe_eval_test(isel_m68k ${XSPE_CORE} ${isel_m68k_files} ${XSPE_ISEL_CORE} ${XSP
 # 680x0 host tiles derived from src/isa/m68k DEFINSNs (src/isel/m68k.lisp): semantic soundness and encode/decode round-trip
 xspe_eval_test(isel_m68ktiles ${XSPE_CORE} ${isel_m68k_files} ${XSPE_ISEL_CORE} ${XSPE_ISEL_M68K}
     ${CMAKE_CURRENT_LIST_DIR}/m68ktiles.lisp)
-# m68000 -> x86-64: the auto pair's coverage (src/isel/m68kx86.lisp), then the plans the Mega Drive recompiler
+# m68000 -> x86-64: the zero-file auto pair's coverage (XSPE_AUTO_PAIR_m68kx86), then the plans the Mega Drive recompiler
 # takes, checked on 50 random inputs and proved by SAT (exact register results and 16-bit SR/CCR updates)
 xspe_m68k_files(isel_m68kx86_files "m68000")
 xspe_eval_test(isel_m68kx86 ${XSPE_CORE} ${isel_m68kx86_files} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86}

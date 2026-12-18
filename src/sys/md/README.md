@@ -7,8 +7,8 @@ CPU (`src/isa/z80`), the 315-5313 VDP, the I/O chip with 6-button controllers on
 A build with `-DXSPE_MACHINE=md` runs it (`build-md/kit`,
 [docs/run.md](../../../docs/run.md#the-mega-drive)).
 
-The 68000 runs in recompiled x86-64 blocks by default (`src/isel/m68kx86.lisp`,
-`src/rec/m68kx86.lisp`, `src/rec/md.lisp`; `--interp` or `-DXSPE_MACHINE_INTERP=ON`
+The 68000 runs in recompiled x86-64 blocks by default (`XSPE_AUTO_PAIR_m68kx86`,
+`src/rec/guest.lisp`, `src/rec/md.lisp`; `--interp` or `-DXSPE_MACHINE_INTERP=ON`
 interprets it), on the machine's bus (`XSPE_M68K_BUS`, `src/isa/m68k/bus.lisp`): each
 bus cycle moves the master clock by 28 clocks (4 68000 clocks of 7) and runs the VDP's
 line and HBlank events (`mem.lisp`, `vdp.lisp`). The Z80 catches up at master clock / 15 on every scanline and on 68000 accesses to Z80

@@ -14,7 +14,6 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *rec-plans*
     '((*ppu-i386-tilings* ppu-i386-tilings)
-      (*m68k-x86-tilings* m68k-x86-tilings)
       (*vu-x86-tilings* vu-x86-tilings))
     "the pairs whose plans the recompiler takes, (VARIABLE FUNCTION) each: FUNCTION's plans are
      kept in VARIABLE. An auto pair (DEFINE-AUTO-PAIR, autopair.lisp) needs no row: it keeps its own

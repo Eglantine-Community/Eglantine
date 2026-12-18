@@ -10,10 +10,10 @@
 ;;;;    before the region's end. Any WRAM write to a translated 256-byte line
 ;;;;    marks *CODE-DIRTY* (sys.md's mem.lisp) and drops the code cache before
 ;;;;    the next block runs (REC-CODE-CHECK).
-;;;;  - Time. Every native instruction in M68K-X86-TILINGS is a 1-word (2-byte)
+;;;;  - Time. Every native instruction in the block is a 1-word (2-byte)
 ;;;;    register or short-branch instruction whose exact bus cost is one
 ;;;;    opcode fetch (+BUS-CLOCKS+ = 28 master clocks): the auto pair's
-;;;;    plans read off for it (src/isel/m68kx86.lisp, M68K-X86-BLOCK-VARIANT-P:
+;;;;    plans filtered by REC-FILTER-ONE-UNIT-PLANS (src/rec/guest.lisp:
 ;;;;    no memory access, no trap condition, one opcode word). So a block may
 ;;;;    stop before any of its instructions (block.lisp's prefix exit,
 ;;;;    DEFINE-REC-PREFIX-EXIT): it runs as far as its leading native
