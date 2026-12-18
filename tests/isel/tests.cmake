@@ -215,6 +215,40 @@ add_test(NAME isel_grvspv_gfx
         -DACCEPT=${XSPE_ACCEPT} -DBIN=${PROJECT_BINARY_DIR} -DSRC=${PROJECT_SOURCE_DIR}
         -P ${CMAKE_CURRENT_LIST_DIR}/grvspv.cmake)
 set_tests_properties(isel_grvspv_gfx PROPERTIES LABELS golden)
+# Compressed texture decoders (src/present/texdecg.lisp) through core:grv -> grvspv.lisp:
+# all 24 cases validated by spirv-val, and run on lavapipe + hardware Vulkan with exact-diff/max_abs/PSNR/SSIM/dE metrics
+set(grvspv_td_in ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_exact}
+    ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_exact}
+    ${XSPE_CORE_CODEC} ${PROJECT_SOURCE_DIR}/src/present/swpkg.lisp ${PROJECT_SOURCE_DIR}/src/present/sxcd.lisp
+    ${PROJECT_SOURCE_DIR}/src/present/sxgrv.lisp ${PROJECT_SOURCE_DIR}/src/present/sxgcd.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/gfx/texdeck.lisp ${PROJECT_SOURCE_DIR}/src/present/texdecg.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/grvspvtd.lisp)
+add_test(NAME isel_grvspv_texdec
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvspv_texdec.rsp
+        -DVAL=${XSPE_SPIRV_VAL} "-DINPUT=${grvspv_td_in}"
+        -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_grvspv_texdec -P ${CMAKE_CURRENT_LIST_DIR}/grvspvtd.cmake)
+if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
+    set(grvspv_td_lvp_icd "")
+    foreach(d /usr/local/share/vulkan/icd.d /usr/share/vulkan/icd.d)
+        if(NOT grvspv_td_lvp_icd AND EXISTS ${d}/lvp_icd.x86_64.json)
+            set(grvspv_td_lvp_icd ${d}/lvp_icd.x86_64.json)
+        endif()
+    endforeach()
+    if(grvspv_td_lvp_icd)
+        add_test(NAME isel_grvspv_texdec_lvp
+            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvspv_texdec_lvp.rsp
+                ${XSPE_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB} -DVAL=${XSPE_SPIRV_VAL}
+                -DICD=${grvspv_td_lvp_icd} "-DINPUT=${grvspv_td_in}" -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/texdecrun.c
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_grvspv_texdec_lvp -P ${CMAKE_CURRENT_LIST_DIR}/grvspvtd.cmake)
+        set_tests_properties(isel_grvspv_texdec_lvp PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: ")
+    endif()
+    add_test(NAME isel_grvspv_texdec_gpu
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvspv_texdec_gpu.rsp
+            ${XSPE_VK_PINNED_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB} -DVAL=${XSPE_SPIRV_VAL}
+            "-DINPUT=${grvspv_td_in}" -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/texdecrun.c
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/isel_grvspv_texdec_gpu -P ${CMAKE_CURRENT_LIST_DIR}/grvspvtd.cmake)
+    set_tests_properties(isel_grvspv_texdec_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
+endif()
 # RSX programs -> core:grv -> SPIR-V (src/isel/rsxgrv.lisp + src/isel/grvspv.lisp)
 set(rsxspv_grv_tail ${grvspv_grv_unsafe} ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_unsafe}
     ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp)
