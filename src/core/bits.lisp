@@ -265,4 +265,22 @@
     "does X mention a symbol named NAME (any package), outside a quote?"
     (cond ((symbolp x) (string= (symbol-name x) name))
           ((consp x) (and (not (eq (car x) 'quote)) (some (lambda (y) (mentions-name-p y name)) x)))
+          (t nil)))
+
+  (defun bool-expr-p (expr)
+    "true when EXPR yields a Lisp boolean (or NIL) rather than an integer value"
+    (cond ((or (null expr) (eq expr t)) t)
+          ((atom expr) nil)
+          ((member (car expr) '(= /= < > <= >= and or not null logbitp logtest
+                                zerop plusp minusp oddp evenp eql eq equal
+                                when unless))
+           t)
+          ((eq (car expr) 'if)
+           (or (< (length expr) 4)
+               (bool-expr-p (third expr))
+               (bool-expr-p (fourth expr))))
+          ((eq (car expr) 'cond)
+           (or (null (cdr expr))
+               (not (eq (car (car (last (cdr expr)))) t))
+               (some (lambda (c) (bool-expr-p (car (last c)))) (cdr expr))))
           (t nil))))
