@@ -24,7 +24,7 @@ front-end, named `<guest><host>`. The pairs (the PS3's, and RV64's identity pair
 | PowerPC (`src/isa/ppc`, the PPU) | x86-64 | `src/isa/x86`, scraped from the Intel SDM, Vol. 2 | `src/isel/ppcx86.lisp`, `src/rec/ppcx86.lisp` |
 | SPU (`src/isa/spu`) | SPIR-V (compute) | `src/isa/spirv`, from the SPIR-V grammar plus semantics | `src/isel/spugrv.lisp` -> `grv` -> `grvspv.lisp` |
 | RSX (`src/isa/rsx`: methods as effects on the same state) | Vulkan | `src/isa/vk`: commands are instructions, their arguments the operands; semantics are effects on the abstract graphics state (`src/core/gfx/gfx.lisp`) | (planned) |
-| AArch32: A32, T32, T16 (`src/isa/a32`, the PS Vita's Cortex-A9) | x86-64 | as for the PowerPC | `src/isel/a32x86.lisp` (`define-auto-pair "a32x86"`), `a32x86p.lisp` (proofs), `src/rec/a32x86*.lisp` ([rec.md](rec.md), "AArch32") |
+| AArch32: A32, T32, T16 (`src/isa/a32`, the PS Vita's Cortex-A9) | x86-64 | as for the PowerPC | zero-file `XSPE_AUTO_PAIR_a32x86` (`cmake/pairplans.cmake`), `src/isel/guest-a32.lisp`, `src/rec/a32.lisp` ([rec.md](rec.md), "AArch32") |
 | RV64 (`src/isa/rv64`) | RV64 | the same description: the identity pair, showing one ISA in both roles ([isa.md](isa.md)) | `src/isel/rv64.lisp` (the host layer), `src/isel/pair.lisp` (generic solver) |
 | MIPS: the R5900 (`src/isa/mips`, the PS2's EE) and the R3000A (the PS1's CPU) | the R5900 | the same description, another model: R5900 -> R5900 (identity) and R3000A -> R5900 (the PS1's code on the PS2's EE) | `src/isel/mips.lisp` (the host layer, any model), `src/isel/pair.lisp` (generic solver) |
 | RSX vertex and fragment programs (`src/isa/rsx/vp.lisp`, `fp.lisp`) | SPIR-V (graphics) | `src/isa/spirv`, `src/isel/grvspv.lisp` | `src/isel/rsxgrv.lisp` -> `grv` -> `grvspv.lisp` ([shade.md](shade.md)) |
@@ -345,8 +345,7 @@ one front-end per pair:
   out (`contract-dropped-p`);
 * `front.lisp`: the generic front of a DEFINSN guest on a host table, from
   its declarations alone ("The generic front", below); the PowerPC, the SPU,
-  AArch32 and A64 on x86-64 are its clients (`ppcx86.lisp`, `spux86.lisp`,
-  `a32x86.lisp`, `a64x86.lisp`);
+  AArch32 and A64 on x86-64 are its zero-file auto-pair clients (`cmake/pairplans.cmake`);
 * `pair.lisp`: what a pair is when it declares nothing: a DEFINSN guest on
   a host table (`insn-pair-tilings`, `verify-insn-pair`,
   `prove-insn-pair`: each instruction with one result covered with the

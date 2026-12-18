@@ -14,7 +14,8 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(a32-writes a32-isas a32-pc-len *a32-slots* itstate a32-canon a32-static-view a32-uwidth-leaf
-            a32-cond-field a32-own-cond-p a32-field-widths a32-state-view a32-readers a32-sym))
+            a32-cond-field a32-own-cond-p a32-field-widths a32-state-view a32-readers a32-sym
+            a32-live-mask a32-write-contract a32-it-written a32-cond-plans a32-rec-tables))
 
   (defparameter *a32-isas* '(isa.a32::a32 isa.a32::t32 isa.a32::t16)
     "the three instruction sets of the AArch32 state")
@@ -189,4 +190,33 @@
       (symexec (a32-canon insn itstate))))
 
   (defun a32-default-npc (insn)
-    `(wrap 32 (+ (,(a32-sym "ARM-PC") ,(a32-sym "CPU")) ,(a32-pc-len insn)))))
+    `(wrap 32 (+ (,(a32-sym "ARM-PC") ,(a32-sym "CPU")) ,(a32-pc-len insn))))
+
+  (defun a32-it-written (insn)
+    "the ITSTATE INSN writes, an expression of its fields (IT), or nil: the
+     recompiler follows the IT block with it"
+    (guest-predicate-carried-written (insn-isa insn) insn))
+
+  (defun a32-cond-plans (host)
+    "for each condition c of 0 to 13: (c cost plan expr), PLAN covering EXPR, (b2i
+     (condition-holds c)) (state.lisp: a test of the CPSR's N Z C V) on HOST"
+    (guest-predicate-plans 'isa.a32::a32 (if (keywordp host) (isel-host host) host)))
+
+  (defun a32-ends-block-p (insn)
+    "may INSN write the next pc (a branch, a write of R15)? Its code then
+     ends a block"
+    (labels ((walk (x) (cond ((atom x) (and (symbolp x) (string= (symbol-name x) "ARM-NPC")))
+                             ((eq (car x) 'quote) nil)
+                             (t (or (walk (car x)) (walk (cdr x)))))))
+      (walk (insn-canon insn))))
+
+  (defun a32-rec-tables ()
+    "(ends it) for the recompiler: ENDS the names of the instructions that
+     end a block, by ISA ((isa name ...) ...); IT ((name . expr) ...) the
+     T16 instructions that write ITSTATE, an expression of their fields"
+    (list (loop for isa in *a32-isas*
+                collect (cons isa (loop for i in (isa-insn-list isa)
+                                        when (a32-ends-block-p i) collect (insn-name i))))
+          (loop for i in (isa-insn-list 'isa.a32::t16)
+                for w = (a32-it-written i)
+                when w collect (cons (insn-name i) w)))))

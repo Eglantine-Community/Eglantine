@@ -81,23 +81,25 @@
   64)
 
 (defmacro define-a32-emitters ()
-  (let ((defs nil) (cases (list (list) (list) (list))) (count 0))
-    (dolist (x (rec-host-tilings 'isa.a32::a32 'isa.a32::arm))
-      (destructuring-bind (name isa &rest variants) x
-        ;; a variant isel covers and the map cannot hold says so, with the numbers: where its guards hold
-        ;; the instruction is the interpreter's
-        (dolist (v variants)
-          (unless (variant-fits-p v)
-            (format t "rec ~(~A ~A~): the variant when ~(~S~) needs ~S (general scratch, XMM scratch, pool values, pool reads) of the map's ~S: not emitted~%"
-                    isa name (second v) (variant-needs v)
-                    (list +rec-nscratch+ +rec-nvscratch+ +rec-pool-insn+ +rec-pool-insn-loads+))))
-        (when (some #'variant-fits-p variants)
-          (let* ((insn (find-insn isa name))
-                 (code (cdr (assoc isa *a32-set-codes*)))
-                 (fn (intern (format nil "REC-NATIVE/~A/~A" (symbol-name isa) (symbol-name name)) :rec)))
-            (incf count)
-            (push (gen-emitter fn insn variants) defs)
-            (push `(,(insn-index insn) (,fn insn emit)) (nth code cases))))))
+  (let ((defs nil) (cases (list (list) (list) (list))) (count 0)
+        (host (host-layer (rec-host-key) :isel-host)))
+    (dolist (isa (isel:a32-isas))
+      (dolist (x (isel:auto-pair-plans-for isa host))
+        (destructuring-bind (name &rest variants) x
+          ;; a variant isel covers and the map cannot hold says so, with the numbers: where its guards hold
+          ;; the instruction is the interpreter's
+          (dolist (v variants)
+            (unless (variant-fits-p v)
+              (format t "rec ~(~A ~A~): the variant when ~(~S~) needs ~S (general scratch, XMM scratch, pool values, pool reads) of the map's ~S: not emitted~%"
+                      isa name (second v) (variant-needs v)
+                      (list +rec-nscratch+ +rec-nvscratch+ +rec-pool-insn+ +rec-pool-insn-loads+))))
+          (when (some #'variant-fits-p variants)
+            (let* ((insn (find-insn isa name))
+                   (code (cdr (assoc isa *a32-set-codes*)))
+                   (fn (intern (format nil "REC-NATIVE/~A/~A" (symbol-name isa) (symbol-name name)) :rec)))
+              (incf count)
+              (push (gen-emitter fn insn variants) defs)
+              (push `(,(insn-index insn) (,fn insn emit)) (nth code cases)))))))
     `(progn
        ,@(nreverse defs)
        (defun rec-native-set (set idx insn emit)
@@ -118,7 +120,7 @@
 ;; holding 1 when the condition holds (EMIT), or the scratch registers it takes
 (defmacro define-a32-conds ()
   (let ((defs nil) (cases nil))
-    (dolist (c (a32-cond-plans*))
+    (dolist (c (isel:a32-cond-plans (host-layer (rec-host-key) :isel-host)))
       (when (third c)
         (let ((fn (intern (format nil "REC-COND/~D" (first c)) :rec)))
           (push (gen-value-emitter fn (third c)) defs)
@@ -136,7 +138,7 @@
 ;; the instructions' facts the translator needs, per set and index: where
 ;; the cond field is, whether it ends a block, the ITSTATE it writes
 (defmacro define-a32-facts ()
-  (destructuring-bind (ends its) (a32-rec-tables*)
+  (destructuring-bind (ends its) (isel:a32-rec-tables)
     (flet ((insns (isa) (isa-insn-list isa)))
       `(progn
          (defun rec-cond-pos (set idx)

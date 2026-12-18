@@ -1023,7 +1023,7 @@ xspe_eval_test(isel_a32tiles ${XSPE_CORE} ${isel_a32_host} ${PROJECT_SOURCE_DIR}
 # build's XSPE_A32_MODELS
 xspe_isa_with_models(isel_a32_a9 a32 ${PROJECT_SOURCE_DIR}/src/isa/a32 a9 ${XSPE_A32})
 set(isel_a32x86_lisp ${XSPE_CORE} ${isel_a32_a9} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_A32X86}
-    ${CMAKE_CURRENT_LIST_DIR}/a32names.lisp)
+    ${CMAKE_CURRENT_LIST_DIR}/a32h.lisp ${CMAKE_CURRENT_LIST_DIR}/a32names.lisp)
 xspe_eval_test(isel_a32 ${isel_a32x86_lisp} ${CMAKE_CURRENT_LIST_DIR}/a32.lisp)
 xspe_eval_test(isel_prove_a32 ${isel_a32x86_lisp} ${CMAKE_CURRENT_LIST_DIR}/provea32.lisp)
 # ... and over the whole table, as a kit build searches it: every plan checked on samples, the ones no sample
@@ -1040,8 +1040,9 @@ xspe_search_fixture(isel_a32_search TESTS isel_a32 isel_prove_a32 INPUT ${isel_a
 # DEFPREDICATE / A32 cond-as-block & Thumb ITSTATE guarded-block unit tests (non-golden)
 set(isel_a32cond_rec
     ${PROJECT_SOURCE_DIR}/src/rec/package.lisp
-    ${PROJECT_SOURCE_DIR}/src/rec/regmap.lisp
-    ${PROJECT_SOURCE_DIR}/src/rec/a32x86m.lisp
+    ${PROJECT_SOURCE_DIR}/src/rec/regmap.lisp)
+xspe_rec_auto_regmap(isel_a32cond_rec "${CMAKE_CURRENT_BINARY_DIR}/gen/rec" a32 x86)
+list(APPEND isel_a32cond_rec
     ${PROJECT_SOURCE_DIR}/src/rec/hosts.lisp
     ${PROJECT_SOURCE_DIR}/src/rec/emit.lisp
     ${PROJECT_SOURCE_DIR}/src/rec/emitx86.lisp

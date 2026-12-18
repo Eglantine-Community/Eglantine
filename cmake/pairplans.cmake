@@ -17,6 +17,7 @@
 #                                               and the pair's files
 include_guard(GLOBAL)
 
+set(XSPE_AUTO_PAIR_a32x86 ":guest isa.a32::a32 :guests (isa.a32::a32 isa.a32::t32 isa.a32::t16) :host :x86 :var *a32x86-auto* :parts 8 :strategy :best :limit 3600")
 set(XSPE_AUTO_PAIR_spux86 ":guest isa.spu::spu :host :x86 :var *spux86-auto* :strategy :best :limit 3600")
 set(XSPE_AUTO_PAIR_cbcx86 ":guest isa.cbc::cbc :host :x86 :var *cbcx86-auto*")
 set(XSPE_AUTO_PAIR_a64x86 ":guest isa.a64::a64 :host :x86 :var *a64x86-auto* :parts 8")

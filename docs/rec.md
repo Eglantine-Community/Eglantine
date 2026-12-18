@@ -862,10 +862,10 @@ build with `-DXSPE_MACHINE_INTERP=ON`, interprets. Its known gap (a
 recompiled game run whose state is not yet compared with the
 interpreter's) is in `src/sys/vita/README.md`, "Open items".
 
-The second guest: A32, T32 and T16 on one state (`src/isa/a32`), the auto pair
-`src/isel/a32x86.lisp` (`define-auto-pair "a32x86"` over `front.lisp` / `autopair.lisp`,
-searching A32, T32 and T16 with `:strategy :best`, `:limit 3600`) and
-`src/rec/a32.lisp` (its map is derived by `define-auto-regmap`). The generic
+The second guest: A32, T32 and T16 on one state (`src/isa/a32`), the zero-file auto pair
+`XSPE_AUTO_PAIR_a32x86` (`cmake/pairplans.cmake`, `define-auto-pair "a32x86"` over `front.lisp` / `autopair.lisp`,
+searching A32, T32 and T16 with `:strategy :best`, `:limit 3600`), shared guest helpers in
+`src/isel/guest-a32.lisp`, and `src/rec/a32.lisp` (its map is derived by `define-auto-regmap`). The generic
 parts gained what a second guest needs, each a constant of the build:
 
 | Need | Where |
