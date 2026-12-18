@@ -17,6 +17,8 @@ set(GLSL_INCLUDES
     ${CMAKE_CURRENT_SOURCE_DIR}/astc_decode.glsl
     ${CMAKE_CURRENT_SOURCE_DIR}/bcn_encode.glsl
     ${CMAKE_CURRENT_SOURCE_DIR}/astc_bc.glsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_present_scaleforce.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_smaa.glsl
 )
 
 set(SHADER_FILES
@@ -63,16 +65,6 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_quad_indirect.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_vertex_stage.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_wb_merge.comp
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_convert_s8d24.comp
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_copy_bc4.comp
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_fidelityfx_fsr.frag
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_fidelityfx_fsr_easu.frag
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_fidelityfx_fsr_rcas.frag
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_lmem_warmup.comp
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_present.frag
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_present.vert
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_present_scaleforce.frag
-    ${CMAKE_CURRENT_SOURCE_DIR}/opengl_smaa.glsl
     ${CMAKE_CURRENT_SOURCE_DIR}/pitch_unswizzle.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/present_area.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/present_bicubic.frag
@@ -182,7 +174,7 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
         )
         set(SHADER_HEADERS ${SHADER_HEADERS} ${SOURCE_HEADER_FILE})
     endif()
-    # Skip compiling to SPIR-V OpenGL exclusive files
+    # Skip include-only GLSL sources: they are not standalone shaders.
     if (NOT ${FILENAME} MATCHES "opengl.*")
         set(SPIRV_DEPENDS)
         if (FILENAME STREQUAL "astc_bc.comp")

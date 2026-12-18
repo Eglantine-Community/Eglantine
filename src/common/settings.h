@@ -358,13 +358,8 @@ struct Values {
                                                                 linkage, true, "cpuopt_unsafe_ignore_global_monitor", Category::CpuUnsafe};
 
     // Renderer
-    SwitchableSetting<RendererBackend, true> renderer_backend{linkage,
-#if defined(__sun__) || defined(__managarm__)
-        RendererBackend::OpenGL_GLSL,
-#else
-        RendererBackend::Vulkan,
-#endif
-        "backend", Category::Renderer};
+    SwitchableSetting<RendererBackend, true> renderer_backend{linkage, RendererBackend::Vulkan,
+                                                        "backend", Category::Renderer};
     SwitchableSetting<u32> vulkan_device{linkage, 0, "vulkan_device", Category::Renderer, Specialization::RuntimeList};
     // Which GPU path runs a Switch 2 game's NVN graphics: the emulated Maxwell GPU (the default)
     // or VTX-HLE, the NVN high-level emulation. Read when the game boots (the NVN hooks and the
@@ -1269,7 +1264,6 @@ AstcRecompression GetAstcRecompression();
 u64 GetVramReserve(u64 budget);
 void SetAstcRecompressionOverride(std::optional<AstcRecompression> recompression);
 
-bool IsOpenGL();
 
 bool IsDockedMode();
 

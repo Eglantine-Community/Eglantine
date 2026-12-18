@@ -146,8 +146,6 @@ def default_options(preset: str) -> list[Option]:
                   "Features", False)] if scarletnx_supported else []),
 
         # Graphics and audio
-        Option("ENABLE_OPENGL", "OpenGL backend", "Enable the OpenGL graphics backend.",
-               "Graphics & audio", not macos),
         Option("ENABLE_CUBEB", "cubeb audio", "Enable the cubeb audio backend.",
                "Graphics & audio", True),
         Option("ENABLE_LIBUSB", "libusb input", "Enable the libusb input backend.",

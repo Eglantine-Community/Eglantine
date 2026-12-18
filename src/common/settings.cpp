@@ -53,6 +53,19 @@ void Setting<CpuBackend, true>::LoadString(const std::string& input) {
     SetValue(GetDefault());
 }
 
+template <>
+void Setting<RendererBackend, true>::LoadString(const std::string& input) {
+    // Configs store the enum value. 1 and 2 are Vulkan and Null; old or unknown values (including
+    // the removed OpenGL backends) fall back to Vulkan instead of becoming an invalid backend.
+    char* end = nullptr;
+    const unsigned long parsed = std::strtoul(input.c_str(), &end, 10);
+    if (end != input.c_str() && end && *end == '\0' && parsed == 2) {
+        SetValue(RendererBackend::Null);
+        return;
+    }
+    SetValue(RendererBackend::Vulkan);
+}
+
 // Clang 14 and earlier have errors when explicitly instantiating these classes
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
 #define SETTING(TYPE, RANGED) template class Setting<TYPE, RANGED>
@@ -627,18 +640,6 @@ void ToggleSlowMode() {
         SetSpeedMode(SpeedMode::Slow);
     else
         SetSpeedMode(SpeedMode::Standard);
-}
-
-bool IsOpenGL() {
-    const auto backend = Settings::values.renderer_backend.GetValue();
-    switch (backend) {
-    case RendererBackend::OpenGL_GLSL:
-    case RendererBackend::OpenGL_GLASM:
-    case RendererBackend::OpenGL_SPIRV:
-        return true;
-    default:
-        return false;
-    }
 }
 
 } // namespace Settings

@@ -27,15 +27,6 @@ set(EPOCH_DIRECTORIES
     src/shader_recompiler
     src/video_core/nvn/shader
 )
-
-# Files under a hashed directory that never take part in the NVN Vulkan translation: the OpenGL
-# text backends (GLSL, GLASM) are separate emitters nothing in the SPIR-V path includes, so an
-# edit there (upstream merges touch them often) must not start every user's cache over.
-set(EPOCH_EXCLUDED_REGEXES
-    "^src/shader_recompiler/backend/glsl/"
-    "^src/shader_recompiler/backend/glasm/"
-)
-
 # Single files: the pipeline translation and the code that builds the runtime info and record
 # keys the stored SPIR-V depends on, the guest state layouts those read, and the Vulkan profile
 # helpers feeding the translation.
@@ -61,9 +52,6 @@ foreach(dir IN LISTS EPOCH_DIRECTORIES)
         message(FATAL_ERROR "GenerateTranslationEpoch: no files under ${SOURCE_DIR}/${dir}; "
                             "update EPOCH_DIRECTORIES")
     endif()
-    foreach(excluded IN LISTS EPOCH_EXCLUDED_REGEXES)
-        list(FILTER found EXCLUDE REGEX "${excluded}")
-    endforeach()
     list(APPEND epoch_files ${found})
 endforeach()
 list(REMOVE_DUPLICATES epoch_files)

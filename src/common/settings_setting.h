@@ -287,6 +287,8 @@ protected:
 
 template <>
 void Setting<CpuBackend, true>::LoadString(const std::string& input);
+template <>
+void Setting<RendererBackend, true>::LoadString(const std::string& input);
 
 /**
  * The SwitchableSetting class is a slightly more complex version of the Setting class. This adds a
