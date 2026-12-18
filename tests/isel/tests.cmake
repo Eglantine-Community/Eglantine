@@ -1348,11 +1348,11 @@ add_test(NAME isel_spvdxil_val
         -DEXPECTED=${XSPE_GOLDEN_DIR}/isel_spvdxil_val.dxo
         -DACCEPT=${XSPE_ACCEPT} -P ${CMAKE_CURRENT_LIST_DIR}/spvdxilval.cmake)
 set_tests_properties(isel_spvdxil_val PROPERTIES LABELS golden)
-# DXIL -> RDNA 2 (src/isel/dxilrdna.lisp): each DXIL guest operation covered by RDNA's lane tiles and proved by
-# SAT, the gaps named, and kernels decoded back
+# DXIL -> RDNA 2 through grv: each DXIL operation's plan on grv's kinds (src/isel/grvop.lisp), lowered by grvrdna.lisp
+set(dxilrdna_grv ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/rdnaforms.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrdna.lisp ${rdna_grvplans} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp)
 set(xspe_dxilrdna_lisp ${XSPE_CORE} ${XSPE_DXIL} ${XSPE_RDNA_GFX1030} ${XSPE_ISEL_CORE}
-    ${XSPE_ISEL_DXIL} ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/dxilrdna.lisp)
+    ${XSPE_ISEL_DXIL} ${dxilrdna_grv})
 xspe_eval_test(isel_dxilrdna ${xspe_dxilrdna_lisp} ${CMAKE_CURRENT_LIST_DIR}/dxilrdna.lisp)
 # the same kernels read back by llvm-mc (gfx1030): another assembler's text, not our decoder's
 find_program(XSPE_LLVM_MC NAMES llvm-mc llvm-mc19)
@@ -1366,8 +1366,7 @@ set_tests_properties(isel_dxilrdna_llvm PROPERTIES LABELS golden SKIP_REGULAR_EX
 # Direct3D 12 -> RDNA 2 on the raw amdgpu host (src/isel/dx12rdna.lisp) against the reference kmd: the clears'
 # packing and fills, a DXIL dispatch's IB, the draws refused
 xspe_eval_test(dx12rdna_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DXIL} ${XSPE_DX12} ${XSPE_RDNA_GFX1036} ${XSPE_ISEL_CORE}
-    ${XSPE_ISEL_DXIL} ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/dxilrdna.lisp ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
+    ${XSPE_ISEL_DXIL} ${dxilrdna_grv} ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
     ${PROJECT_SOURCE_DIR}/src/present/vdhosts.lisp ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/dx12rdna.lisp ${CMAKE_CURRENT_LIST_DIR}/dx12rdna.lisp)
 # Direct3D 12 as a guest (cmake/guests.cmake): a machine that names dx12 (the Xbox Series, a Windows API layer)
@@ -1377,8 +1376,7 @@ add_test(NAME isel_dx12_guest COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DI
 # (src/isa/rdna/README.md, "Direct3D 12 on the raw AMD host")
 set(xspe_dx12rdna_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
 set(xspe_dx12rdna_dev_lisp ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DXIL} ${XSPE_DX12} ${XSPE_RDNA_GFX1036} ${XSPE_ISEL_CORE}
-    ${XSPE_ISEL_DXIL} ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/dxilrdna.lisp ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
+    ${XSPE_ISEL_DXIL} ${dxilrdna_grv} ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
     ${PROJECT_SOURCE_DIR}/src/present/vdhosts.lisp ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/dx12rdna.lisp ${CMAKE_CURRENT_LIST_DIR}/dx12rdnadev.lisp)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dx12rdna_dev.c

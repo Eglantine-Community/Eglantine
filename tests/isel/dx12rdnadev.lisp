@@ -11,7 +11,7 @@
 (in-package :dx12rdna)
 
 (defmacro dev-dxil-expect (ops &rest inputs)
-  "the result of the integer DXIL operations OPS (DXIL->RDNA-KERNEL's form) on INPUTS, by their semantics"
+  "the result of the integer DXIL operations OPS (GRV-OPS's form) on INPUTS, by their semantics"
   (let ((env nil) (next inputs) (last 0))
     (dolist (o ops last)
       (destructuring-bind (dst op rkind okinds args) o

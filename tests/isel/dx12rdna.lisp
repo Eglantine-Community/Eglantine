@@ -5,7 +5,7 @@
 ;;;; the test reads what the pair asked of the GPU. 1. the DXGI formats whose clear colour is packed, and
 ;;;; the D3D float -> UNORM rule at its edges ([D3D11FS] 3.2.3.6). 2. a clear of a target in guest memory:
 ;;;; the fill's arguments. 3. a clear of a format not described, and a draw: refused, said once, counted.
-;;;; 4. a dispatch of a DXIL kernel (dxilrdna.lisp): its dwords in buffer 1, its io words, and the IB's
+;;;; 4. a dispatch of a DXIL kernel (grvop.lisp -> grvrdna.lisp): its dwords in buffer 1, its io words, and the IB's
 ;;;; COMPUTE_PGM_RSRC1 with the float mode it was proved under (F0h, not the fill kernel's C0h).
 
 (in-package :dx12rdna)

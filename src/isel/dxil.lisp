@@ -319,7 +319,7 @@
           (apply #'isa.dxil::dxil-emit-inst m op (dxil-lane-type rkind 1) args)))))
 
 ;;; ---- DXIL as a guest: the operations of a shader ----
-;;; (grv's kinds, grvop.lisp, for every back end of grv; dxilrdna.lisp onto RDNA): (name result-kind
+;;; (grv's kinds, grvop.lisp, for every back end of grv): (name result-kind
 ;;; (operand-kinds)), the operation ISA.DXIL:DXIL-SEM-LAMBDA defines at those kinds; DXIL-OP-LAMBDA its lambda,
 ;;; a float one's in the IEEE environment grv's back ends declare (DXIL-FLOAT-BODY).
 

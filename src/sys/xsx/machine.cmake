@@ -8,7 +8,7 @@
 # machine's profile. The console DLLs' functions are an HLE area of their
 # own (src/os/xbox/hle): nothing of the loader or the CPU depends on it. D3D12 is the dx12 ISA's model
 # xs12 (src/isa/dx12/model/xs12.lisp, the feature level 12_2 and the console's D3D12X extensions), with
-# DXIL programs on native RDNA2 (dxilrdna, dx12rdna).
+# DXIL programs on native RDNA2 (grvop + grvrdna, dx12rdna).
 # the machine's short name, its maker and its kind, for the front ends (docs/machines.md, "The names")
 set(XSPE_MACHINE_NAME "Xbox Series X|S")
 set(XSPE_MACHINE_MAKER "Microsoft")

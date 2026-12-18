@@ -9,9 +9,9 @@
 ;;;;   ClearRenderTargetView   the colour packed by the target's DXGI format (below), then the presenter's fill
 ;;;;                           kernel over the rectangle (PRESENT-AM-FILL-GUEST): the clears of a frame one
 ;;;;                           job, written to guest memory at the frame's end
-;;;;   Dispatch                a DXIL compute kernel, translated at build time by dxilrdna.lisp (each
-;;;;                           operation's RDNA plan proved), run by PRESENT-AM-COMPUTE after the frame's
-;;;;                           clears, with the float mode it was proved under (+DXILRDNA-FLOAT-MODE+)
+;;;;   Dispatch                a DXIL compute kernel, translated at build time through grv (isel:grv-ops,
+;;;;                           grvrdna.lisp: each operation's plan proved), run by PRESENT-AM-COMPUTE after
+;;;;                           the frame's clears, with the float mode it was proved under (+DX12RDNA-FLOAT-MODE+)
 ;;;;   DrawInstanced           written to core:gfx as on every host, then refused at the flush: said once,
 ;;;;                           counted (DX12RDNA-DRAWS-REFUSED). Draws need the graphics ring: a later change
 ;;;;
@@ -263,22 +263,42 @@
   (dx12rdna-flush-ops)
   (present:present-am-submit))
 
-;;; ---- 5. compute: DXIL -> RDNA at build time (dxilrdna.lisp), run by the presenter ----
+;;; ---- 5. compute: DXIL -> RDNA at build time through grv (isel:grv-ops, grvrdna.lisp), run by the presenter ----
+
+(defconstant +dx12rdna-float-mode+ #xF0
+  "FLOAT_MODE of a DXIL kernel: round to nearest even, f32, f16 and f64 denormals preserved [LLVMAMDGPU]")
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun dx12rdna-ops-inputs (ops)
+    "number of distinct input symbols read by DXIL SSA OPS (in grv-ops order)"
+    (let ((defs nil) (ins nil))
+      (dolist (o ops (length ins))
+        (dolist (a (fifth o))
+          (unless (or (integerp a) (member a defs) (member a ins))
+            (push a ins)))
+        (push (first o) defs)))))
 
 (defmacro dx12rdna-define-compute-kernel (var count-name vgprs-name inputs-name ops)
-  "the RDNA kernel of the DXIL operations OPS (isel:dxil->rdna-kernel: each plan proved) as a static array VAR
-   of 768 dwords, its length COUNT-NAME, its VGPRs VGPRS-NAME, its inputs INPUTS-NAME"
-  (multiple-value-bind (code vgprs inputs) (isel:dxil->rdna-kernel ops)
-    (when (> (length code) 768)
-      (error "dx12rdna: the kernel of ~S is ~D dwords, 768 at most" ops (length code)))
+  "the RDNA 2 kernel of the DXIL operations OPS as one grv graph (isel:grv-ops: each operation's plan on grv's
+   kinds, proved) lowered by grvrdna.lisp, as a static array VAR of 768 dwords, its length COUNT-NAME, its
+   VGPRs VGPRS-NAME, its inputs INPUTS-NAME"
+  (let ((n-in (dx12rdna-ops-inputs ops)))
     `(progn
        (declaim (type (simple-array u32 (768)) ,var))
-       (defvar ,var (let ((a (make-array 768 :element-type 'u32 :initial-element 0)))
-                      ,@(loop for w in code for i from 0 collect `(setf (aref a ,i) ,w))
-                      a))
-       (defconstant ,count-name ,(length code))
-       (defconstant ,vgprs-name ,vgprs)
-       (defconstant ,inputs-name ,inputs))))
+       (defvar ,var
+         (let ((a (make-array 768 :element-type 'u32 :initial-element 0))
+               (isel::*grv-group-log2* 0))
+           (isel::grv-reset)
+           (isel:grv-ops ,ops isel:dxil-op-lambda)
+           (let ((n (isel::grvrdna-compile)))
+             (when (= n 0)
+               (error "dx12rdna: no RDNA kernel for ~S (why ~D, kind ~D)" ',ops isel::*grvrdna-why* isel::*grvrdna-why-kind*))
+             (when (> n 768)
+               (error "dx12rdna: the kernel of ~S is ~D dwords, 768 at most" ',ops n))
+             (dotimes (i n a) (setf (aref a i) (aref isel::*rd-code* i))))))
+       (defconstant ,count-name isel::*rd-pc*)
+       (defconstant ,vgprs-name isel::*grvrdna-vgprs*)
+       (defconstant ,inputs-name ,n-in))))
 
 (declaim (type (simple-array u32 (8)) *dx12rdna-in*))
 (defvar *dx12rdna-in* (make-array 8 :element-type 'u32 :initial-element 0))
@@ -288,7 +308,7 @@
    result to guest OUT-EA -> 1, or 0 (no GPU, or a failure)"
   (declare (type (simple-array u32 (768)) code) (type u32 n vgprs nin w0 w1 out-ea))
   (setf (aref *dx12rdna-in* 0) w0 (aref *dx12rdna-in* 1) w1)
-  (let ((r (present:present-am-compute code n vgprs isel:+dxilrdna-float-mode+ *dx12rdna-in* nin out-ea)))
+  (let ((r (present:present-am-compute code n vgprs +dx12rdna-float-mode+ *dx12rdna-in* nin out-ea)))
     (declare (type u32 r))
     (when (= r 1)
       (setq *dx12rdna-dispatches* (+ *dx12rdna-dispatches* 1)))

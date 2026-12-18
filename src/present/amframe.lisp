@@ -62,7 +62,7 @@
 ;;;;   (present-open w h mode)          -> 0, or negative (the screen's); the GPU opened, or said why not
 ;;;;   (present-am-fill-guest ea pitch w h value)  W x H pixels (4 bytes) of value VALUE (the bytes of
 ;;;;                                    guest memory, little-endian) at EA, rows PITCH apart -> 1, or 0
-;;;;   (present-am-compute code n vgprs mode in nin ea)  a guest's compute kernel (dxilrdna.lisp's ABI) run
+;;;;   (present-am-compute code n vgprs mode in nin ea)  a guest's compute kernel (grvrdna.lisp's ABI) run
 ;;;;                                    as one job, after the frame's clears; its result to guest memory at EA
 ;;;;   (present-picture w h) (present-picture-put i rgba) (present-show) (present-shot path)
 
@@ -413,15 +413,17 @@
 (defconstant +am-user-at+ 1024 "a guest's compute kernel's offset in buffer 1 (dx12rdna.lisp), 3072 bytes at most")
 (defconstant +am-user-words+ 768 "its dwords at most")
 (defconstant +am-io-at+ 3584 "its io words' offset in buffer 2: its inputs, then its result")
+(defconstant +am-kernarg-at+ 3712 "its grvrdna kernarg's offset in buffer 2: binding 0 VA -> io words (+am-io-at+)")
 (declaim (type u64 *am-computes*))
 (defparameter *am-computes* 0 "a guest's compute kernels run")
 
 (defun present-am-compute (code n vgprs float-mode inputs nin out-ea)
-  "a guest's compute kernel (N dwords of CODE, VGPRS of them, made at build time: dxilrdna.lisp's ABI) run as
-   one job of one lane, with FLOAT-MODE (COMPUTE_PGM_RSRC1's: the mode it was proved under): its io words the
-   NIN words of INPUTS, then its result, which goes to guest memory at OUT-EA (4 bytes). The frame's clears
-   recorded before it are submitted first, so the guest's order is kept -> 1, or 0 (no GPU, a kernel larger
-   than its room or more than 8 inputs, or a failure)"
+  "a guest's compute kernel (N dwords of CODE, VGPRS of them, made at build time: grvrdna.lisp's wave32 ABI)
+   run as one job of one lane, with FLOAT-MODE (COMPUTE_PGM_RSRC1's: the mode it was proved under): its io
+   words the NIN words of INPUTS, then its result, at binding 0 (+AM-IO-AT+, pointed to by the kernarg at
+   +AM-KERNARG-AT+); the result goes to guest memory at OUT-EA (4 bytes). The frame's clears recorded before
+   it are submitted first, so the guest's order is kept -> 1, or 0 (no GPU, a kernel larger than its room or
+   more than 8 inputs, or a failure)"
   (declare (type (simple-array u32 (768)) code) (type (simple-array u32 (8)) inputs)
            (type u32 n vgprs float-mode nin out-ea))
   (when (or (= *am-gpu* 0) (> n +am-user-words+) (> nin 8))
@@ -434,8 +436,12 @@
       (host-amdgpu-map-write32 k (+ +am-user-at+ (* i 4)) (aref code i)))
     (dotimes (i 9)
       (host-amdgpu-map-write32 io (+ +am-io-at+ (* i 4)) (if (< i nin) (aref inputs i) 0)))
+    (host-amdgpu-map-write64 io +am-kernarg-at+ (+ (aref (amdgpu-bo-va g) 2) +am-io-at+))
+    (dotimes (i 11)
+      (host-amdgpu-map-write64 io (+ +am-kernarg-at+ 8 (* i 8)) 0))
     (rdna-ib-reset ib (aref (amdgpu-bo-map g) 0))
-    (rdna-ib-dispatch-w32-mode ib (+ (aref (amdgpu-bo-va g) 1) +am-user-at+) (+ (aref (amdgpu-bo-va g) 2) +am-io-at+)
+    (rdna-ib-dispatch-w32-mode ib (+ (aref (amdgpu-bo-va g) 1) +am-user-at+)
+                               (+ (aref (amdgpu-bo-va g) 2) +am-kernarg-at+)
                                vgprs 1 1 float-mode)
     (rdna-ib-pad ib (amdgpu-ib-size-align g))
     (setq *am-jobs* (+ *am-jobs* 1))

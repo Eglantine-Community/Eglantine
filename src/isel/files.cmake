@@ -139,6 +139,7 @@ endif()
 # by SX's grv sink, the amdgpu compute rasterizer (amraster.lisp), and the 3D wave32 compute rasterizer (am3d.lisp)
 if(XSPE_GPU STREQUAL "amdgpu")
     list(APPEND XSPE_LISP ${XSPE_ISEL_GRV} ${CMAKE_CURRENT_LIST_DIR}/rdnaforms.lisp ${CMAKE_CURRENT_LIST_DIR}/grvrdna.lisp
+        ${CMAKE_CURRENT_LIST_DIR}/grvop.lisp
         ${PROJECT_SOURCE_DIR}/src/present/sxgrv.lisp ${PROJECT_SOURCE_DIR}/src/present/amraster.lisp
         ${PROJECT_SOURCE_DIR}/src/present/am3d.lisp ${PROJECT_SOURCE_DIR}/src/present/sxspr.lisp)
 endif()

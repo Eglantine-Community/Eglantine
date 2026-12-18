@@ -6,7 +6,7 @@
 ;;; The base is fl12_2's (the same feature level, limits and features). The extensions are the names the console's
 ;;; d3d12_xs shim gives its own calls ([BLACKWALL2], src/shims/d3d12_xs_shim.cpp, include/blackwall/gpu/d3d12_xs_abi.h):
 ;;; they are features of this model, not of the feature level. Its programs are DXIL, run on native RDNA2 (src/isel's
-;;; dxilrdna and dx12rdna). The console's values are *(unverified: the console's d3d12_xs.dll was not read)*.
+;;; grv and dx12rdna). The console's values are *(unverified: the console's d3d12_xs.dll was not read)*.
 ;;; Selected by the Xbox machine (src/sys/xsx/machine.cmake sets XSPE_DX12_MODEL to xs12).
 (defmodel xs12 :family dx12 :isa dx12 :role :gpu
   :doc "Direct3D 12 on the Xbox Series X|S: feature level 12_2 and the console's D3D12X extensions"

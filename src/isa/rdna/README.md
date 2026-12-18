@@ -397,27 +397,23 @@ ring):
   4-byte format of UNORM channels. Then the presenter's fill runs. A clear
   of another format (sRGB, float, integer, depth) is refused, said once
   and counted.
-- `Dispatch`: a DXIL kernel that `src/isel/dxilrdna.lisp` translated at
-  build time. Each DXIL operation is covered by the RDNA lane tiles
-  (`src/isel/rdna.lisp`), and PROVE-SAME proves the plan; the encoder
-  writes the dwords. `present-am-compute` runs the kernel as one job,
-  after the frame's clears. The kernel is dispatched with FLOAT_MODE F0h
+- `Dispatch`: a DXIL kernel translated at build time through `grv`
+  (`src/isel/grvop.lisp` -> `src/isel/grvrdna.lisp`). Each DXIL operation
+  is covered by `grv`'s kinds and proved by SAT (`grv-op-plan`), and
+  `grvrdna-compile` lowers the graph to RDNA 2 wave32 dwords using the
+  build's proved RDNA plans. `present-am-compute` runs the kernel as one
+  job, after the frame's clears, with binding 0 in the kernarg pointing to
+  the io words. The kernel is dispatched with FLOAT_MODE F0h
   (`rdna-ib-dispatch-w32-mode`: no denormal flushed, [LLVMAMDGPU]),
   because the proofs use DXIL's float environment (f32 denormals
   preserved). The fill kernel keeps C0h.
 - `DrawInstanced`: refused, said once and counted.
 
-The gaps of the cover, named by `isel_dxilrdna`: integer division and
-remainder, the shifts (DXIL's shift amount below 32 against the tiles'
-5-bit mask: no declared identity yet), the bit-field operations and bit
-counts, the boolean `and`, `or` and `xor` (the lane masks' SALU
-operations have no tiles), `fmin` and `fmax` (`v_min_f32` has no body),
-the unordered compares, `isnan` and `isinf`, and the transcendentals and
-roundings that the prover does not support. A float result is proved
-where the guest's result is no NaN.
+All 43 integer and 37 float DXIL guest operations are proved by SAT on
+`grv`'s kinds and lowered to RDNA 2 wave32 by `grvrdna-compile`.
 
-Tests: `isel_dxilrdna` (the tilings, the proofs, the kernels read back by
-the decoder), `isel_dxilrdna_llvm` (the same kernels read back by
+Tests: `isel_dxilrdna` (every DXIL op proved and lowered, kernels decoded
+and executed on `rdnaexec`), `isel_dxilrdna_llvm` (kernels read back by
 llvm-mc), `dx12rdna_trace` (the clears' packing and fills, a dispatch's
 dwords, io words and IB, the refusals, on the reference kernel);
 `dx12rdna_dev` (target, not a ctest: a clear and a dispatch on the device,

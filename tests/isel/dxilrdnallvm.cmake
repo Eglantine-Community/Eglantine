@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# DXIL -> RDNA 2 kernels (src/isel/dxilrdna.lisp) read back by llvm-mc's disassembler, an assembler that is not
+# DXIL -> grv -> RDNA 2 kernels (grvop.lisp, grvrdna.lisp) read back by llvm-mc's disassembler, an assembler that is not
 # ours ([LLVMMC-AMDGPU]): its text for each kernel is compared with a golden file. A kernel whose bytes llvm-mc
 # reads otherwise (another register, another operand, an instruction it does not know) fails.
 # cmake -DCTIL=... -DLLVM_MC=... -DMCPU=gfx1030 -DINPUT="a.lisp;b.lisp" -DOUT=<dir> -DEXPECTED=f.out

@@ -1,53 +1,80 @@
 add-xor:
-	s_load_dwordx8 s[4:11], s[0:1], null
+	s_load_dwordx8 s[8:15], s[0:1], null
+	s_load_dwordx8 s[16:23], s[0:1], 0x40
+	s_waitcnt lgkmcnt(0)
+	v_mov_b32_e32 v2, 0
+	global_load_dword v12, v2, s[8:9]
+	v_mov_b32_e32 v2, 4
+	global_load_dword v13, v2, s[8:9]
+	s_waitcnt vmcnt(0)
+	v_add_nc_u32_e64 v14, v12, v13
+	v_mov_b32_e32 v4, 0x3e8
+	v_xor_b32_e64 v12, v14, v4
+	v_mov_b32_e32 v2, 8
+	global_store_dword v2, v12, s[8:9]
 	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-	v_mov_b32_e32 v1, 0
-	v_mov_b32_e32 v2, s4
-	v_mov_b32_e32 v3, s5
-	v_add_nc_i32 v4, v2, v3
-	v_mov_b32_e32 v5, 0x3e8
-	v_xor_b32_e64 v6, v4, v5
-	global_store_dword v1, v6, s[0:1] offset:8
-	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
+	s_waitcnt_vscnt null, 0x0
 	s_endpgm
 fmad:
-	s_load_dwordx8 s[4:11], s[0:1], null
+	s_load_dwordx8 s[8:15], s[0:1], null
+	s_load_dwordx8 s[16:23], s[0:1], 0x40
+	s_waitcnt lgkmcnt(0)
+	v_mov_b32_e32 v2, 0
+	global_load_dword v12, v2, s[8:9]
+	v_mov_b32_e32 v2, 4
+	global_load_dword v13, v2, s[8:9]
+	v_mov_b32_e32 v2, 8
+	global_load_dword v14, v2, s[8:9]
+	s_waitcnt vmcnt(0)
+	v_fma_f32 v15, v12, v13, v14
+	v_mov_b32_e32 v2, 12
+	global_store_dword v2, v15, s[8:9]
 	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-	v_mov_b32_e32 v1, 0
-	v_mov_b32_e32 v2, s4
-	v_mov_b32_e32 v3, s5
-	v_mov_b32_e32 v4, s6
-	v_fma_f32 v5, v2, v3, v4
-	global_store_dword v1, v5, s[0:1] offset:12
-	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
+	s_waitcnt_vscnt null, 0x0
 	s_endpgm
 icmp-ult:
-	s_load_dwordx8 s[4:11], s[0:1], null
+	s_load_dwordx8 s[8:15], s[0:1], null
+	s_load_dwordx8 s[16:23], s[0:1], 0x40
+	s_waitcnt lgkmcnt(0)
+	v_mov_b32_e32 v2, 0
+	global_load_dword v12, v2, s[8:9]
+	v_mov_b32_e32 v2, 4
+	global_load_dword v13, v2, s[8:9]
+	s_waitcnt vmcnt(0)
+	v_cmp_lt_u32_e64 s52, v12, v13
+	v_cndmask_b32_e64 v12, 0, 1, s52
+	v_mov_b32_e32 v2, 8
+	global_store_dword v2, v12, s[8:9]
 	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-	v_mov_b32_e32 v1, 0
-	v_mov_b32_e32 v2, s4
-	v_mov_b32_e32 v3, s5
-	v_cmp_lt_u32_e64 s12, v2, v3
-	v_cndmask_b32_e64 v4, 0, 1, s12
-	global_store_dword v1, v4, s[0:1] offset:8
-	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
+	s_waitcnt_vscnt null, 0x0
 	s_endpgm
 fmul-2:
-	s_load_dwordx8 s[4:11], s[0:1], null
+	s_load_dwordx8 s[8:15], s[0:1], null
+	s_load_dwordx8 s[16:23], s[0:1], 0x40
+	s_waitcnt lgkmcnt(0)
+	v_mov_b32_e32 v2, 0
+	global_load_dword v12, v2, s[8:9]
+	s_waitcnt vmcnt(0)
+	v_mul_f32_e64 v13, v12, 2.0
+	v_mov_b32_e32 v2, 4
+	global_store_dword v2, v13, s[8:9]
 	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-	v_mov_b32_e32 v1, 0
-	v_mov_b32_e32 v2, s4
-	v_mul_f32_e64 v3, v2, 2.0
-	global_store_dword v1, v3, s[0:1] offset:4
-	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
+	s_waitcnt_vscnt null, 0x0
 	s_endpgm
 select-bool:
-	s_load_dwordx8 s[4:11], s[0:1], null
+	s_load_dwordx8 s[8:15], s[0:1], null
+	s_load_dwordx8 s[16:23], s[0:1], 0x40
+	s_waitcnt lgkmcnt(0)
+	v_mov_b32_e32 v2, 0
+	global_load_dword v12, v2, s[8:9]
+	s_waitcnt vmcnt(0)
+	v_cmp_ne_u32_e64 s52, v12, 0
+	v_mov_b32_e32 v2, 4
+	global_load_dword v12, v2, s[8:9]
+	s_waitcnt vmcnt(0)
+	v_cndmask_b32_e64 v13, 7, v12, s52
+	v_mov_b32_e32 v2, 8
+	global_store_dword v2, v13, s[8:9]
 	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-	v_mov_b32_e32 v1, 0
-	v_cmp_ne_u32_e64 s12, s4, 0
-	v_mov_b32_e32 v2, s5
-	v_cndmask_b32_e64 v3, 7, v2, s12
-	global_store_dword v1, v3, s[0:1] offset:8
-	s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
+	s_waitcnt_vscnt null, 0x0
 	s_endpgm

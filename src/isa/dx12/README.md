@@ -12,11 +12,10 @@ names `dx12` in `XSPE_GUESTS`, and nothing else. `files.cmake` declares
 that D3D12's programs are DXIL (`XSPE_GUEST_PROGRAMS_dx12`), so the build
 puts `dxil` in the guests before `dx12` (`cmake/guests.cmake`). The pair
 glob of `src/isel/files.cmake` then gives each GPU host its two pairs,
-the program pair first: `dxilrdna` and `dx12rdna` on amdgpu. On Vulkan
-DXIL goes through grv (`grvop.lisp`, `grvspv.lisp`) and `dx12vk` is the
-one pair. A new GPU host gets D3D12 with a `dx12<host>` file and grv's
-back end (or a `dxil<host>` file), and no machine changes. Test:
-`isel_dx12_guest`.
+the program pair first. On both Vulkan and amdgpu DXIL goes through grv
+(`grvop.lisp`, `grvspv.lisp` / `grvrdna.lisp`) and `dx12vk` / `dx12rdna`
+is the one pair. A new GPU host gets D3D12 with a `dx12<host>` file and
+grv's back end, and no machine changes. Test: `isel_dx12_guest`.
 
 ## Files
 
