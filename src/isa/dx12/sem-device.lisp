@@ -72,8 +72,11 @@
           (t (dx12-store-u64 arena pp-out 0)
              #x80004001))))
 
-(defun dx12-compute-alloc-info (arena desc-type num-descs p-descs p-info1)
+(defun dx12-compute-alloc-info (s arena desc-type num-descs p-descs p-info1)
+  "the allocation info of NUM-DESCS descriptions: a buffer or a servable texture (dx12-resource-servable-p) gets its
+   size from dx12-resource-size; any other is refused (SizeInBytes -1, as D3D12 reports an invalid description)"
   (let ((total 0)
+        (bad 0)
         (align 65536))
     (dotimes (i num-descs)
       (let* ((d (case desc-type
@@ -100,15 +103,32 @@
                        (0 (dx12-read arena "D3D12_RESOURCE_DESC" d "DepthOrArraySize"))
                        (1 (dx12-read arena "D3D12_RESOURCE_DESC1" d "DepthOrArraySize"))
                        (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" d "DepthOrArraySize")))))
-             (sz (dx12-resource-byte-size dim w h dp)))
+             (fmt (if (= p-descs 0) 0
+                      (case desc-type
+                        (0 (dx12-read arena "D3D12_RESOURCE_DESC" d "Format"))
+                        (1 (dx12-read arena "D3D12_RESOURCE_DESC1" d "Format"))
+                        (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" d "Format")))))
+             (mips (if (= p-descs 0) 1
+                       (case desc-type
+                         (0 (dx12-read arena "D3D12_RESOURCE_DESC" d "MipLevels"))
+                         (1 (dx12-read arena "D3D12_RESOURCE_DESC1" d "MipLevels"))
+                         (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" d "MipLevels")))))
+             (samples (if (= p-descs 0) 1
+                          (case desc-type
+                            (0 (dx12-read arena "D3D12_RESOURCE_DESC" d "SampleDesc.Count"))
+                            (1 (dx12-read arena "D3D12_RESOURCE_DESC1" d "SampleDesc.Count"))
+                            (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" d "SampleDesc.Count")))))
+             (sz (if (dx12-resource-servable-p s dim fmt mips dp samples)
+                     (dx12-resource-size s dim w h dp fmt)
+                     #xFFFFFFFFFFFFFFFF)))
         (when (/= p-info1 0)
           (let ((e (dx12-elt "D3D12_RESOURCE_ALLOCATION_INFO1" p-info1 i)))
             (dx12-set arena "D3D12_RESOURCE_ALLOCATION_INFO1" e
                       "Offset" total "Alignment" align "SizeInBytes" sz)))
-        (incf total sz)))
+        (if (= sz #xFFFFFFFFFFFFFFFF) (setq bad 1) (incf total sz))))
     (let ((out (dx12-alloc arena "D3D12_RESOURCE_ALLOCATION_INFO")))
       (dx12-set arena "D3D12_RESOURCE_ALLOCATION_INFO" out
-                "SizeInBytes" total "Alignment" align)
+                "SizeInBytes" (if (= bad 0) total #xFFFFFFFFFFFFFFFF) "Alignment" align)
       out)))
 
 (defun dx12-fill-copyable-footprints (arena desc-type p-desc num-subresources base-offset
@@ -288,7 +308,7 @@
   "compute size and alignment for NUM-RESOURCE-DESCS resources"
   (:cost :commands)
   (declare (ignore visible-mask))
-  (dx12-compute-alloc-info arena 0 num-resource-descs p-resource-descs 0))
+  (dx12-compute-alloc-info m arena 0 num-resource-descs p-resource-descs 0))
 
 (defdx12 ("ID3D12Device" "GetCustomHeapProperties") (node-mask heap-type)
   "return the equivalent custom D3D12_HEAP_PROPERTIES for HEAP-TYPE"
@@ -582,7 +602,7 @@
   "compute total and per-resource allocation info for NUM-RESOURCE-DESCS"
   (:cost :commands)
   (declare (ignore visible-mask))
-  (dx12-compute-alloc-info arena 0 num-resource-descs p-resource-descs p-resource-allocation-info1))
+  (dx12-compute-alloc-info m arena 0 num-resource-descs p-resource-descs p-resource-allocation-info1))
 
 (defdx12 ("ID3D12Device5" "CreateLifetimeTracker") (p-owner riid ppv-tracker)
   "create a lifetime tracker associated with P-OWNER"
@@ -688,7 +708,7 @@
   "compute allocation info for D3D12_RESOURCE_DESC1 resources"
   (:cost :commands)
   (declare (ignore visible-mask))
-  (dx12-compute-alloc-info arena 1 num-resource-descs p-resource-descs p-resource-allocation-info1))
+  (dx12-compute-alloc-info m arena 1 num-resource-descs p-resource-descs p-resource-allocation-info1))
 
 (defdx12 ("ID3D12Device8" "CreateCommittedResource2")
     (p-heap-properties heap-flags p-desc initial-resource-state
@@ -803,7 +823,7 @@
   "compute allocation info for D3D12_RESOURCE_DESC1 resources with castable format lists"
   (:cost :commands)
   (declare (ignore visible-mask p-num-castable-formats pp-castable-formats))
-  (dx12-compute-alloc-info arena 1 num-resource-descs p-resource-descs p-resource-allocation-info1))
+  (dx12-compute-alloc-info m arena 1 num-resource-descs p-resource-descs p-resource-allocation-info1))
 
 (defdx12 ("ID3D12Device13" "OpenExistingHeapFromAddress1") (p-address size riid ppv-heap)
   "create a sized heap wrapping an existing system-memory allocation"
@@ -952,7 +972,7 @@
   "compute allocation info for D3D12_RESOURCE_DESC2 resources"
   (:cost :commands)
   (declare (ignore visible-mask p-num-castable-formats pp-castable-formats))
-  (dx12-compute-alloc-info arena 2 num-resource-descs p-resource-descs p-resource-allocation-info1))
+  (dx12-compute-alloc-info m arena 2 num-resource-descs p-resource-descs p-resource-allocation-info1))
 
 (defdx12 ("ID3D12Device16" "GetCopyableFootprints2")
     (p-resource-desc first-subresource num-subresources base-offset
