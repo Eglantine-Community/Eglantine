@@ -1947,8 +1947,8 @@ bool DrawContext::TargetOverlapsView(const Storage& storage, const ViewKey& key)
         const u32 total = storage.type == VK_IMAGE_TYPE_3D
                               ? (std::max)(storage.extent.depth >> level, 1u)
                               : storage.layers;
-        u32 count = target.ref.view.set_layers ? target.ref.view.nlayers : total;
-        count = (std::min)((std::max)(count, 1u), total > layer ? total - layer : 1u);
+        const u32 count = ViewLayerCount(TexTarget::Dim2DArray, target.ref.view.set_layers != 0,
+                                         target.ref.view.nlayers, layer, total);
         const bool levels_overlap = level >= key.base_level && level < key.base_level + key.levels;
         const bool layers_overlap = layer < key.base_layer + key.layers && key.base_layer < layer + count;
         return levels_overlap && layers_overlap;
