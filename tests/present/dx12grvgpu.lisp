@@ -122,7 +122,7 @@
           (present-clear-images img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
           (present-pass-views g)
           (present-pipeline g)
-          (present-draw g 3 1 0 0 0 0 0 0)
+          (present-draw-call g 3 1 0 0 0 0 0 0)
           (let ((end-rc (present-frame-end p img))
                 (errs (present-debug-errors))
                 (bg (present-pixel 2 2))

@@ -20,12 +20,11 @@
     #:mxgfx-ds-repack-p #:mxgfx-ds-repack-bits
     #:mxgfx-depth-bpp #:mxgfx-depth-wb-info #:mxgfx-wb-depth-texel #:mxgfx-wb-stencil-texel
     #:mxgfx-depth-swizzle-component #:mxgfx-map-swizzle
-    #:mxgfx-guest-put #:mxgfx-put-bl-slice #:mxgfx-put-linear-slice #:mxgfx-widen-u8-indices #:mxgfx-bswap-copy
+    #:mxgfx-guest-put #:mxgfx-put-bl-slice #:mxgfx-put-linear-slice #:mxgfx-bswap-copy
     #:mxgfx-tex-level-geom #:mxgfx-tex-level-bytes #:mxgfx-tex-layer-bytes
     #:mxgfx-surface-va #:mxgfx-tex-src-va #:mxgfx-cbuf-word #:mxgfx-eval-bindless #:mxgfx-unit-handle
     #:mxgfx-stage-unit-range #:mxgfx-prog-key #:mxgfx-part-words #:mxgfx-pack-unit-word
     #:mxgfx-tex-dim-kind #:mxgfx-tex-view-type #:mxgfx-tex-cache-key #:mxgfx-batch-cap
-    #:mxgfx-index-bytes #:mxgfx-max-vertex #:mxgfx-index-stage-info
     #:mxgfx-put-stencil-slice #:mxgfx-wb-color-texel #:mxgfx-do-wb-pixels
     #:mxgfx-surface-row-bytes #:mxgfx-tex-layers #:mxgfx-unit-dim-ok-p
     #:mxgfx-tsc-sampler-key #:mxgfx-with-clamped-sampler
@@ -1026,56 +1025,32 @@
            (= (mx-dx12-bind-stage-cbvs p (aref *mx-dx12-mask* 1) 4 15) 1))
       1 0))
 
-(defun mx-dx12-prepare-inputs (gfx pg)
-  "translate vertex attribute formats and stage vertex/index buffers into DX12 upload ring -> 1 or 0"
-  (declare (type gfx gfx pg))
-  (let ((vb-mask 0)
-        (max-v (mxgfx-max-vertex gfx)))
-    (declare (type (unsigned-byte 32) vb-mask max-v))
-    (dotimes (i 16)
-      (when (/= (gs vertex-attribute i enable) 0)
-        (let* ((code (gs vertex-attribute i format))
-               (dxf (isa.dx12:dx12-format-of code :vertex))
-               (xfm (isa.dx12:dx12-format-transform code :vertex))
-               (slot (gs vertex-attribute i binding)))
-          (declare (type (unsigned-byte 32) code dxf xfm slot))
-          (when (or (= dxf 0) (/= xfm 0) (>= slot 16))
-            (return-from mx-dx12-prepare-inputs 0))
-          (setf (gfx-ref pg vertex-attribute i format) dxf
-                vb-mask (logior vb-mask (ash 1 slot))))))
-    (dotimes (b 16)
-      (if (logbitp b vb-mask)
-          (let ((addr (gfx-ref gfx vertex-buffer b address))
-                (bytes (gfx-vertex-buffer-bytes gfx b max-v)))
-            (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) bytes))
-          (if (not (mx-dx12-valid-va-p addr))
-              (return-from mx-dx12-prepare-inputs 0)
-              (let ((off (present:present-reserve-upload present:*present* bytes 16 0)))
-                (declare (type (unsigned-byte 32) off))
-                (when (= off #xFFFFFFFF)
-                  (return-from mx-dx12-prepare-inputs 0))
-                (mxgfx-guest-put present:present-put32 present:present-put8 off addr bytes)
-                (setf (gfx-ref pg vertex-buffer b address) (present:present-upload-gpu-va off)
-                      (gfx-ref pg vertex-buffer b size) bytes))))
-          (gfx-clear-vb-slot pg b)))
-    (when (= (gs draw kind) (gfx-code draw-kind indexed))
-      (multiple-value-bind (ok itype icnt iaddr u8-p bytes) (mxgfx-index-stage-info gfx)
-        (declare (ignore itype)
-                 (type (unsigned-byte 32) icnt bytes)
-                 (type (unsigned-byte 64) iaddr))
-        (unless ok (return-from mx-dx12-prepare-inputs 0))
-        (let ((off (present:present-reserve-upload present:*present* bytes 4 0)))
-          (declare (type (unsigned-byte 32) off))
-          (when (= off #xFFFFFFFF) (return-from mx-dx12-prepare-inputs 0))
-          (if u8-p
-              (progn
-                (mxgfx-widen-u8-indices present:present-put16 off iaddr icnt)
-                (setf (gfx-ref pg index type) (gfx-code index-type uint16)))
-              (mxgfx-guest-put present:present-put32 present:present-put8 off iaddr bytes))
-          (setf (gfx-ref pg index address) (present:present-upload-gpu-va off)
-                (gfx-ref pg index size) bytes
-                (gfx-ref pg draw first) 0))))
-  1))
+;; the presenter's draw (PRESENT-DRAW): guest bytes through the GPU's address space (MXGFX-GUEST-PUT, unmapped pages
+;; read as zero; MXGFX-READ8), and the machine's bindings once the pipeline is bound: the constant buffers, then the
+;; texture units
+(defun present::present-guest-put (at address bytes)
+  (declare (type (unsigned-byte 32) at bytes) (type (unsigned-byte 64) address))
+  (if (mx-dx12-valid-va-p address)
+      (progn (mxgfx-guest-put present:present-put32 present:present-put8 at address bytes) 1)
+      0))
+
+(defun present::present-guest-get (address bytes)
+  (declare (type (unsigned-byte 64) address) (type (unsigned-byte 32) bytes))
+  (if (mx-dx12-valid-va-p address)
+      (let ((s present::*present-guest-scratch*))
+        (dotimes (k bytes) (setf (aref s k) (mxgfx-read8 (wrap 64 (+ address k)))))
+        1)
+      0))
+
+(defun present::present-draw-bind (p)
+  (declare (type present:present p))
+  (if (= (mx-dx12-data p) 0)
+      0
+      (progn
+        (when (/= (mxdu-unit-mask *mx-dx12-units*) 0)
+          (present:host-dx12p-bind-textures (mxdu-unit-mask *mx-dx12-units*)
+                                            (mxdu-unit-srvs *mx-dx12-units*) (mxdu-unit-smps *mx-dx12-units*)))
+        1)))
 
 (defun mx-dx12-targets-in-space (gfx)
   "1 when the draw's targets are in the GPU's address space, else the refusal: 6 a colour target, 3 depth"
@@ -1110,35 +1085,17 @@
       (when (= vs 0) (return-from mx-dx12-draw nil))
       (setq ps (resolve-stage (gfx-code shade-stage fragment) rt-types 1))
       (when (= ps 0) (return-from mx-dx12-draw nil)))
-    (let ((pg *mx-dx12-gfx*))
+    (let ((pg *mx-dx12-gfx*) (va (mx-dx12-targets-in-space gfx)))
+      (declare (type (unsigned-byte 32) va))
       (present::present-copy-gfx pg gfx)
-      (setf (gfx-ref pg program 0 identity) vs (gfx-ref pg program 1 identity) ps)
-      (multiple-value-bind (t-rc img)
-          (let ((va (mx-dx12-targets-in-space gfx)))
-            (declare (type (unsigned-byte 32) va))
-            (if (= va 1) (present:present-pass-targets p pg) (values va 0)))
-        (declare (type (unsigned-byte 32) t-rc img))
-        (unless (= img 0) (setq *mx-dx12-last-image* img))
-        (unless (= t-rc 1) (mx-dx12-unshaded t-rc) (return-from mx-dx12-draw nil)))
+      (unless (= va 1) (mx-dx12-unshaded va) (return-from mx-dx12-draw nil))
       (let ((u-rc (mx-dx12-units p ch)))
         (declare (type (unsigned-byte 32) u-rc))
         (unless (= u-rc 0) (mx-dx12-unshaded u-rc) (return-from mx-dx12-draw nil)))
       (gpu-gfx-normalize-viewports pg)
       (gfx-clamp-scissors pg gfx (max 1 (gfx-ref gfx pass width)) (max 1 (gfx-ref gfx pass height)))
-      (when (= (mx-dx12-prepare-inputs gfx pg) 0)
-        (mx-dx12-unshaded 4) (return-from mx-dx12-draw nil))
-      (present:present-pass-views pg)
-      (when (= (present:present-pipeline pg) 0)
-        (mx-dx12-unshaded 3) (return-from mx-dx12-draw nil))
-      (when (= (mx-dx12-data p) 0) (mx-dx12-unshaded 5) (return-from mx-dx12-draw nil))
-      (when (/= (mxdu-unit-mask *mx-dx12-units*) 0)
-        (present:host-dx12p-bind-textures (mxdu-unit-mask *mx-dx12-units*)
-                                          (mxdu-unit-srvs *mx-dx12-units*) (mxdu-unit-smps *mx-dx12-units*)))
-      (let* ((indexed (if (= (gfx-ref pg draw kind) (gfx-code draw-kind indexed)) 1 0))
-             (cnt (gfx-ref pg draw count)) (first (gfx-ref pg draw first))
-             (ok (present:present-draw pg cnt (max 1 (gfx-ref pg draw instances))
-                                       first (gfx-ref pg draw first-instance)
-                                       indexed cnt first (gfx-ref pg draw vertex-offset))))
-        (declare (type (unsigned-byte 32) indexed cnt first ok))
-        (if (= ok 0) (mx-dx12-unshaded 7) (setq *mx-dx12-drawn* (+ *mx-dx12-drawn* 1))))))
+      (multiple-value-bind (why img) (present:present-draw p pg vs ps)
+        (declare (type (unsigned-byte 32) why img))
+        (unless (= img 0) (setq *mx-dx12-last-image* img))
+        (if (= why 1) (setq *mx-dx12-drawn* (+ *mx-dx12-drawn* 1)) (mx-dx12-unshaded why)))))
   nil)

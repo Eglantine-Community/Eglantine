@@ -112,7 +112,7 @@
     (assert (/= (present-pipeline g) 0))
     (assert (= (pr-pipe-count p) 1))
     (assert (/= (aref (pr-pipe-handle p) 0) 0))
-    (present-draw g 3 1 0 0 0 0 0 0)
+    (present-draw-call g 3 1 0 0 0 0 0 0)
     (present-frame-end p img)
     ;; Fill remaining 1022 slots and wrap by 2 to evict vs0 and ps0
     (let ((buf (dxm-out isel:*gd-m*)))

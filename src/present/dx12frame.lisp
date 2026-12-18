@@ -424,6 +424,144 @@
     (when (= why 1) (present-pass-views g))
     why))
 
+;;; ---- a draw's inputs staged from guest memory, and the draw (as core/gfx/input.lisp's and pdraw.lisp's) -------
+;;; The bytes come through (PRESENT-GUEST-PUT at address bytes) into the upload space, and the indices to bound or
+;;; widen through (PRESENT-GUEST-GET address bytes) into *PRESENT-GUEST-SCRATCH*: nothing here (0), a machine
+;;; defines them again over its memory. PRESENT-DRAW-BIND is the machine's bindings of a draw once its pipeline is
+;;; bound (constant buffers, textures): 1 here.
+
+(declaim (notinline present-guest-put present-guest-get present-draw-bind))
+(defun present-guest-put (at address bytes)
+  "BYTES of guest memory at ADDRESS into the upload space at AT -> 1, or 0 when no machine gives them (here)"
+  (declare (type u32 at bytes) (type u64 address) (ignorable at address bytes))
+  0)
+
+(declaim (type (simple-array (unsigned-byte 8) (262144)) *present-guest-scratch*))
+(defvar *present-guest-scratch* (make-array 262144 :element-type '(unsigned-byte 8) :initial-element 0))
+
+(defun present-guest-get (address bytes)
+  "BYTES (at most 256 KiB) of guest memory at ADDRESS into *PRESENT-GUEST-SCRATCH* -> 1, or 0 when no machine gives
+   them (here)"
+  (declare (type u64 address) (type u32 bytes) (ignorable address bytes))
+  0)
+
+(defun present-draw-bind (p)
+  "the machine's bindings of a draw on P once its pipeline is bound -> 1, or 0 when they cannot be made"
+  (declare (type present p) (ignorable p))
+  1)
+
+(defun present-max-vertex (g)
+  "the vertices the draw of G reads, at most #x100000: its first and count, or its indices' greatest plus its
+   vertex offset (at most 65536 indices read; 1 when they cannot be)"
+  (declare (type gfx g))
+  (if (/= (gfx-ref g draw kind) (gfx-code draw-kind indexed))
+      (the u32 (min #x100000 (+ (the (unsigned-byte 64) (gfx-ref g draw first)) (max 1 (gfx-ref g draw count)))))
+      (let* ((elem (gfx-index-bytes (gfx-ref g index type))) (icnt (gfx-ref g draw count))
+             (base (wrap 64 (+ (gfx-ref g index address) (* (the (unsigned-byte 64) (gfx-ref g draw first)) elem))))
+             (s *present-guest-scratch*) (mx 0))
+        (declare (type u32 elem icnt mx) (type (unsigned-byte 64) base))
+        (cond ((= icnt 0) 1)
+              ((> icnt 65536) 65536)
+              ((= (present-guest-get base (* icnt elem)) 0) 1)
+              (t (dotimes (k icnt)
+                   (let* ((o (* k elem))
+                          (idx (case elem
+                                 (1 (aref s o))
+                                 (2 (logior (aref s o) (ash (aref s (+ o 1)) 8)))
+                                 (otherwise (logior (aref s o) (ash (aref s (+ o 1)) 8) (ash (aref s (+ o 2)) 16)
+                                                    (ash (aref s (+ o 3)) 24))))))
+                     (declare (type u32 o idx))
+                     (when (> idx mx) (setq mx idx))))
+                 (the u32 (min #x100000 (+ (the (unsigned-byte 64) (max 0 (gfx-ref g draw vertex-offset))) mx 1))))))))
+
+(defun present-widen-u8-indices (at address count)
+  "COUNT 8-bit guest indices at ADDRESS widened to 16 bits in the upload space at AT -> 1, or 0 when not given"
+  (declare (type u32 at count) (type u64 address))
+  (let ((done 0) (s *present-guest-scratch*))
+    (declare (type u32 done))
+    (loop while (< done count)
+          do (let ((n (min 262144 (- count done))))
+               (declare (type u32 n))
+               (when (= (present-guest-get (wrap 64 (+ address done)) n) 0)
+                 (return-from present-widen-u8-indices 0))
+               (dotimes (k n)
+                 (present-put16 (wrap 32 (+ at (* 2 (+ done k)))) (aref s k)))
+               (setq done (+ done n))))
+    1))
+
+(defun present-stage-inputs (p g)
+  "the draw of G's vertex attributes in their host formats, its vertex and index buffers staged from guest memory
+   into the upload space (8-bit indices widened to 16) and G's buffers pointed at them -> 1, or 0 when a format has
+   no host one or a buffer cannot be staged"
+  (declare (type present p) (type gfx g))
+  (let ((vb-mask 0) (max-v (present-max-vertex g)))
+    (declare (type u32 vb-mask max-v))
+    (dotimes (i 16)
+      (when (/= (gfx-ref g vertex-attribute i enable) 0)
+        (let* ((code (gfx-ref g vertex-attribute i format))
+               (dxf (dx12-format-of code :vertex))
+               (slot (gfx-ref g vertex-attribute i binding)))
+          (declare (type u32 code dxf slot))
+          (when (or (= dxf 0) (/= (dx12-format-transform code :vertex) 0) (>= slot 16))
+            (return-from present-stage-inputs 0))
+          (setf (gfx-ref g vertex-attribute i format) dxf
+                vb-mask (logior vb-mask (ash 1 slot))))))
+    (dotimes (b 16)
+      (if (logbitp b vb-mask)
+          (let* ((bytes (gfx-vertex-buffer-bytes g b max-v))
+                 (off (present-reserve-upload p bytes 16 0)))
+            (declare (type u32 bytes off))
+            (when (or (= off #xFFFFFFFF) (= (present-guest-put off (gfx-ref g vertex-buffer b address) bytes) 0))
+              (return-from present-stage-inputs 0))
+            (setf (gfx-ref g vertex-buffer b address) (present-upload-gpu-va off)
+                  (gfx-ref g vertex-buffer b size) bytes))
+          (gfx-clear-vb-slot g b)))
+    (when (= (gfx-ref g draw kind) (gfx-code draw-kind indexed))
+      (let* ((u8-p (= (gfx-ref g index type) (gfx-code index-type uint8)))
+             (elem (gfx-index-bytes (gfx-ref g index type)))
+             (icnt (gfx-ref g draw count))
+             (iaddr (wrap 64 (+ (gfx-ref g index address) (* (the (unsigned-byte 64) (gfx-ref g draw first)) elem))))
+             (bytes64 (* (the (unsigned-byte 64) icnt) (if u8-p 2 elem))))
+        (declare (type u32 elem icnt) (type (unsigned-byte 64) iaddr bytes64))
+        (when (or (= icnt 0) (> bytes64 #xFFFFFFFF))
+          (return-from present-stage-inputs 0))
+        (let ((off (present-reserve-upload p (the u32 bytes64) 4 0)))
+          (declare (type u32 off))
+          (when (or (= off #xFFFFFFFF)
+                    (= (if u8-p
+                           (present-widen-u8-indices off iaddr icnt)
+                           (present-guest-put off iaddr (the u32 bytes64)))
+                       0))
+            (return-from present-stage-inputs 0))
+          (when u8-p (setf (gfx-ref g index type) (gfx-code index-type uint16)))
+          (setf (gfx-ref g index address) (present-upload-gpu-va off)
+                (gfx-ref g index size) (the u32 bytes64)
+                (gfx-ref g draw first) 0))))
+    1))
+
+(defun present-draw (p g vs fs)
+  "the draw of the state G with the vertex shader VS and the pixel shader FS (registered handles): its targets by
+   guest address (PRESENT-PASS-TARGETS), its inputs staged (PRESENT-STAGE-INPUTS), the pass recorded, its pipeline
+   bound, the machine's bindings (PRESENT-DRAW-BIND), then the draw -> (values 1 the first colour target's image),
+   or (values WHY that image): 2, 6 or 3 a target (PRESENT-PASS-TARGETS), 4 the inputs, 3 the pipeline, 5 the
+   machine's bindings, 7 the draw"
+  (declare (type present p) (type gfx g) (type u64 vs fs))
+  (setf (gfx-ref g program 0 identity) vs (gfx-ref g program 1 identity) fs)
+  (multiple-value-bind (why img) (present-pass-targets p g)
+    (declare (type u32 why img))
+    (cond ((/= why 1) (values why img))
+          ((= (present-stage-inputs p g) 0) (values 4 img))
+          (t (present-pass-views g)
+             (cond ((= (present-pipeline g) 0) (values 3 img))
+                   ((= (present-draw-bind p) 0) (values 5 img))
+                   ((= (present-draw-call g (gfx-ref g draw count) (max 1 (gfx-ref g draw instances))
+                                          (gfx-ref g draw first) (gfx-ref g draw first-instance)
+                                          (if (= (gfx-ref g draw kind) (gfx-code draw-kind indexed)) 1 0)
+                                          (gfx-ref g draw count) (gfx-ref g draw first) (gfx-ref g draw vertex-offset))
+                       0)
+                    (values 7 img))
+                   (t (values 1 img)))))))
+
 (defun present-upload (size align)
   "Reserve SIZE bytes aligned to ALIGN in the current frame's upload ring chunk, flushing if full."
   (declare (type u32 size align))
@@ -614,7 +752,7 @@
         (host-dx12-cmd-set-pipeline-state cmd pso))
       pso)))
 
-(defun present-draw (g vertex-count instance-count first-vertex base-instance indexed index-count first-index base-vertex)
+(defun present-draw-call (g vertex-count instance-count first-vertex base-instance indexed index-count first-index base-vertex)
   "Bind full dynamic state matching G and issue DrawInstanced or DrawIndexedInstanced."
   (declare (type core:gfx g)
            (type u32 vertex-count instance-count first-vertex base-instance indexed index-count first-index)
@@ -623,7 +761,7 @@
          (cmd (if (/= (pr-cmd p) 0) (pr-cmd p) (present-frame p)))
          (ar (pr-arena p)))
     (when (= (present-pipeline g) 0)
-      (return-from present-draw 0))
+      (return-from present-draw-call 0))
     (dx12-emit-state ar cmd g)
     (dx12a-reset ar)
     (if (= indexed 0)

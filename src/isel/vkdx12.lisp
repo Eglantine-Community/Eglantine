@@ -119,7 +119,7 @@
           (setf (vx-pso-dirty s) 0))
         (present:present-pass-views dg)
         (let ((direct (= (core:gfx-draw-kind vg) (core:gfx-code draw-kind direct))))
-          (present:present-draw dg
+          (present:present-draw-call dg
                                 (if direct (core:gfx-draw-count vg) 0)
                                 (core:gfx-draw-instances vg)
                                 (if direct (core:gfx-draw-first vg) 0)

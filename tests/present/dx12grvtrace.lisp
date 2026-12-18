@@ -111,7 +111,7 @@
           (present-clear-images img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
           (present-pass-views g)
           (let ((pso (present-pipeline g)))
-            (present-draw g 3 1 0 0 0 0 0 0)
+            (present-draw-call g 3 1 0 0 0 0 0 0)
             (present-frame-end p img)
             (present-target-free img)
             (present-close)

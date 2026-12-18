@@ -75,7 +75,7 @@
         (present-clear-images img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
         (present-pass-views g)
         (present-pipeline g)
-        (present-draw g 3 1 0 0 0 0 0 0)
+        (present-draw-call g 3 1 0 0 0 0 0 0)
         (let ((end-rc (present-frame-end p img))
               (errs (present-debug-errors))
               (bg (present-pixel 2 2))
@@ -115,7 +115,7 @@
                 (gfx-index-size g) 32
                 (gfx-index-type g) (gfx-code index-type uint16))
           (present-pass-views g)
-          (present-draw g 0 1 0 0 1 3 0 0)
+          (present-draw-call g 0 1 0 0 1 3 0 0)
           (let ((end2 (present-frame-end p img))
                 (errs2 (present-debug-errors))
                 (bg2 (present-pixel 2 2))
