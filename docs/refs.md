@@ -4726,6 +4726,25 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   and xgxs.lisp. The standard modes' patterns it carries agree with the bit tables of src/isa/rdna/tile.lisp (which
   cite [MESAADDR]), compared by hand for 1, 2, 4, 8 and 16 bytes an element on 2026-12-17; [MESAADDR] itself was not
   reread for this.
+- **[GDEFLATE]** Microsoft and NVIDIA. *GDeflate*, the `GDeflate/` folder of microsoft/DirectStorage
+  (https://github.com/microsoft/DirectStorage/tree/main/GDeflate), read 2026-12-18 through a web fetch that
+  summarised the pages (quotes are the fetch's, not checked against a clone); a web page: no revision is pinned.
+  Facts only: `GDeflate/GDeflate/README.md` (32 sub-streams, round-robin code lengths and symbols, the lanes'
+  32-bit words serialised in lane order, stored blocks, zero padding), `GDeflate.h` and `TileStream.h` (the 8-byte
+  tile stream header: `id`, `magic` (`id ^ 0xff`), `numTiles` (u16), a 2-bit `tileSizeIdx`, an 18-bit
+  `lastTileSize`), and `config.h` (`kGDeflateId` 4, `kDefaultTileSize` 64 KiB). Licence: the GDeflate headers are
+  `SPDX-License-Identifier: Apache-2.0` (copyright NVIDIA CORPORATION & AFFILIATES, and Microsoft Corporation); the
+  repository root LICENSE is MIT (Microsoft Corporation). *(unverified: the tile offset table, whose entry meaning
+  the wrapper `GDeflateDecompress.cpp` reads as "entry 0 is the last tile's size" and Blackwall reads as end
+  offsets; `tileSizeIdx`, which the header says must be 1 and Blackwall maps to 64 KiB at 0)*
+- **[LIBDEFLATE-GDEFLATE]** NVIDIA. *libdeflate, the GDeflate decoder template*, `lib/gdeflate_decompress_template.h`
+  at NVIDIA/libdeflate commit `8ba9502` (the submodule of `GDeflate/3rdparty`), read 2026-12-18 through a web fetch
+  that summarised the file; Apache-2.0 in the file's header (copyright 2016 Eric Biggers and NVIDIA CORPORATION &
+  AFFILIATES). Facts: the lanes are visited cyclically, one step per turn; bits are LSB-first and refilled as
+  little-endian 32-bit words; a distance is decoded about one rotation after its length; a stored block's 16-bit
+  length is read through the lanes; a block ends at length 0. *(unverified: the exact refill and advance timing
+  (the macros `ENSURE_BITS`, `ADVANCE` and `POP_BITS` are not quoted), and the stored block's NLEN check, which the
+  fetched text does not show)*
 - **[MSTIMEAPI]** Microsoft. *timeGetTime function (timeapi.h)*, Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime, read 2026-12-10; a
   web page: no revision is pinned). Its requirements name Winmm.dll: the host DLL src/sys/xsx/pe.lisp
