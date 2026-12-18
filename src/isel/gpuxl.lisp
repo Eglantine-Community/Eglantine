@@ -138,6 +138,28 @@
   (defvar *gpuxl-arrays* nil "the arrays it declares (:ARRAYS)")
   (defvar *gpuxl-io* nil "its interface files (:IO): (:in FILE :out FILE)")
 
+  (defun gpuxl-collect-ufiles (isa io)
+    "Uniform multi-register files of ISA outside GPR and IO: ((name count zero base) ...)."
+    (let ((base 0) (io-names (list (getf io :in) (getf io :out) (getf io :handles))))
+      (loop for f in (core::find-regs isa nil)
+            when (and (core::rf-count f) (core::rf-uniform f)
+                      (not (eq (core::rf-role f) :gpr))
+                      (not (member (core::rf-name f) io-names :test #'core::same-name-p)))
+              collect (prog1 (list (guest-slot-sym (core::rf-name f)) (core::rf-count f) (core::rf-zero f) base)
+                        (incf base (core::rf-count f))))))
+
+  (defun gpuxl-harness-slot-form (name hregs huf gcount gzero uf-zeros)
+    "Static-Lisp form reading the harness variable/alloca for slot K (0..127), expanding UF-ZEROS at compile time."
+    (flet ((s (suffix) (gpuxl-sym name suffix)))
+      `(cond ((< k ,hregs) (if (and ,(if gzero `(/= k ,gzero) t) (< k ,gcount)) (aref (,(s "GPR") x) k) 0))
+             ,@(when (> huf 0)
+                 `(((and (>= k ,hregs) (< k ,(+ hregs huf)))
+                    (let ((u (- k ,hregs)))
+                      ,(if uf-zeros
+                           `(if (or ,@(mapcar (lambda (z) `(= u ,z)) uf-zeros)) 0 (aref (,(s "UFS") x) u))
+                           `(aref (,(s "UFS") x) u))))))
+             (t (aref (,(s "SLOTS") x) (- k ,(+ hregs huf)))))))
+
   (defun gpuxl-ufile-entry (f)
     (find (symbol-name f) *gpuxl-ufiles* :key (lambda (x) (symbol-name (first x))) :test #'string=))
 

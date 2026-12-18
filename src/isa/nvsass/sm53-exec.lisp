@@ -121,6 +121,6 @@
     (neg-a neg-b ftz) (ftz int-rnd) (int-rnd sat) (neg-b int-rnd) (abs-b int-rnd)
     (fmz sat) (fmz neg-b) (fmz neg-c) (abs-a neg-b) (neg-b neg-c)
     (fp32 rd2)
-    (aoffi ms) (lod aoffi) (aoffi dc) (lod aoffi dc)
+    (aoffi ms) (lod aoffi) (lod array) (aoffi dc) (lod aoffi dc)
     (ftz neg-b signed) (ftz abs-b signed) (ftz abs-b neg-b signed)
     (hi a-signed b-signed)))

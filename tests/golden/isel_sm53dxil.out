@@ -262,8 +262,8 @@ shf-li [0] when 2 guards verified 8/8
 shf-rr [18000] (:GPR ISA.NVSASS::RD): 76 steps when 4 guards verified 8/8
 shf-rr [18000] (:GPR ISA.NVSASS::RD): 81 steps when 5 guards verified 8/8
 shf-rr [0] when 2 guards verified 8/8
-shf-ri [3000] (:GPR ISA.NVSASS::RD): 21 steps when 7 guards verified 8/8
-shf-ri [3000] (:GPR ISA.NVSASS::RD): 24 steps when 4 guards verified 8/8
+shf-ri [3000] (:GPR ISA.NVSASS::RD): 20 steps when 7 guards verified 8/8
+shf-ri [3000] (:GPR ISA.NVSASS::RD): 20 steps when 4 guards verified 8/8
 shf-ri [0] when 2 guards verified 8/8
 prmt-r [0] when 2 guards verified 8/8
 prmt-rc [0] when 2 guards verified 8/8
@@ -679,15 +679,15 @@ ffma-r: 3 plans, verified 24/24
 fmnmx-r: 5 plans, verified 40/40
 fsetp-r: 6 plans, verified 48/48
 fset-r: 9 plans, verified 72/72
-f2f-r: 9 plans, verified 72/72
-f2i-r: 7 plans, verified 56/56
-i2f-r: 5 plans, verified 40/40
+f2f-r: 25 plans, verified 200/200
+f2i-r: 25 plans, verified 200/200
+i2f-r: 19 plans, verified 152/152
 mufu: 1 plans, verified 8/8
 rro-r: 4 plans, verified 32/32
 fcmp-r: 3 plans, verified 24/24
 fchk-r: 1 plans, verified 8/8
 dadd-r: 1 plans, verified 8/8
-:dxil-float proofs: proved 60, unsupported 0, not proved 25
+:dxil-float proofs: proved 87, unsupported 0, not proved 46
 :dxil-float no plan: dadd-r mufu
 == :dxil-float-any
 fadd-r: 8 plans, verified 64/64
@@ -700,15 +700,15 @@ ffma-r: 5 plans, verified 40/40
 fmnmx-r: 7 plans, verified 56/56
 fsetp-r: 6 plans, verified 48/48
 fset-r: 9 plans, verified 72/72
-f2f-r: 9 plans, verified 72/72
-f2i-r: 8 plans, verified 64/64
-i2f-r: 5 plans, verified 40/40
+f2f-r: 25 plans, verified 200/200
+f2i-r: 31 plans, verified 248/248
+i2f-r: 19 plans, verified 152/152
 mufu: 5 plans, verified 36/40
 rro-r: 4 plans, verified 32/32
 fcmp-r: 3 plans, verified 24/24
 fchk-r: 1 plans, verified 8/8
 dadd-r: 1 plans, verified 8/8
-:dxil-float-any proofs: proved 37, unsupported 4, not proved 60
+:dxil-float-any proofs: proved 54, unsupported 4, not proved 96
 :dxil-float-any no plan: dadd-r
 shf-li's plan as shf-ri: refuted
 shl-i's plan as shr-i: refuted
