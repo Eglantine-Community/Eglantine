@@ -317,6 +317,80 @@
   (declare (type u64 obj vt))
   (if (and (/= obj 0) (= (mem-read 64 obj :le) vt)) (mem-read 64 (+ obj 8) :le) 0))
 
+;;; ---- the fence object and the device's CreateFence (device slot 36; Blackwall's d3d12_xs proxy) --------
+
+(defun xd3-fence-vt ()
+  "the ID3D12Fence vtable (GetCompletedValue 8, SetEventOnCompletion 9, Signal 10), made once -> its address"
+  (when (= *xd3-vt-fence* 0)
+    (let ((v (xd3-vt-new)))
+      (declare (type u64 v))
+      (when (/= v 0)
+        (mem-write 64 (+ v 64) (xd3-thunk "$xd3d12$FenceGetCompletedValue") :le)
+        (mem-write 64 (+ v 72) (xd3-thunk "$xd3d12$FenceSetEventOnCompletion") :le)
+        (mem-write 64 (+ v 80) (xd3-thunk "$xd3d12$FenceSignal") :le)
+        (setq *xd3-vt-fence* v))))
+  *xd3-vt-fence*)
+
+(defun xd3-fence-slot-of (obj)
+  "the reference state's fence slot of the fence object OBJ, or 255 when OBJ is no fence"
+  (declare (type u64 obj))
+  (if (= *xd3-vt-fence* 0)
+      255
+      (let ((h (xd3-obj-handle obj *xd3-vt-fence*)))
+        (declare (type u64 h))
+        (if (= h 0) 255 (isa.dx12::dx12-fence-slot h)))))
+
+(defun xd3-create-fence (this initial flags riid pp)
+  "ID3D12Device::CreateFence: a fence of the reference state, its object written to PP"
+  (declare (type u64 this initial riid pp) (type u32 flags))
+  (cond ((or (= pp 0) (= riid 0)) +e-invalidarg+)
+        ((= (xd3-slot this) +xd3-max+) (mem-write 64 pp 0 :le) +e-invalidarg+)
+        ((not (or (guid-is riid "00000000-0000-0000-C000-000000000046")
+                  (guid-is riid "0a753dcf-c4d8-4b91-adf6-be5a60d95a76")))
+         (mem-write 64 pp 0 :le)
+         +e-nointerface+)
+        ((>= (isa.dx12::dx12-state-fence-count *xd3-dx12*) 32)
+         (mem-write 64 pp 0 :le)
+         (xd3-refuse +xd3-i-fovf+
+                     "d3d12_xs: CreateFence refused (E_OUTOFMEMORY): the reference state has 32 fence slots, a 33rd would alias one"
+                     +e-outofmemory+))
+        (t (let* ((h (isa.dx12:dx12-register-fence *xd3-dx12* initial flags))
+                  (o (xd3-obj-new (xd3-fence-vt) h)))
+             (declare (type u64 h o))
+             (if (= o 0)
+                 (progn (mem-write 64 pp 0 :le) +e-outofmemory+)
+                 (progn (mem-write 64 pp o :le) 0))))))
+
+(defun xd3-install-device-slots (v)
+  "the device vtable V's slots this part serves (CreateFence 36); the others stay the refusal thunk"
+  (declare (type u64 v))
+  (mem-write 64 (+ v (* 8 36)) (xd3-thunk "$xd3d12$CreateFence") :le)
+  nil)
+
+(defxhle "d3d12_xs.dll" "$xd3d12$CreateFence" :ret :u64
+  :args ((this :addr) (initial :u64) (flags :u32) (riid :addr) (pp :addr))
+  (xd3-create-fence this initial flags riid pp))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$FenceGetCompletedValue" :ret :u64 :args ((this :addr))
+  (let ((slot (xd3-fence-slot-of this)))
+    (declare (type u64 slot))
+    (if (= slot 255)
+        (xd3-refuse +xd3-i-badobj+
+                    "d3d12_xs: ID3D12Fence::GetCompletedValue on an object that is no fence (0 returned)" 0)
+        (isa.dx12:dx12-fence-completed *xd3-dx12* slot))))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$FenceSetEventOnCompletion" :ret :u64 :args ()
+  (xd3-refuse +xd3-i-ev+
+              "d3d12_xs: ID3D12Fence::SetEventOnCompletion refused (E_NOTIMPL): no event is signalled in this slice"
+              +e-notimpl+))
+
+(defxhle "d3d12_xs.dll" "$xd3d12$FenceSignal" :ret :u64 :args ((this :addr) (value :u64))
+  (let ((slot (xd3-fence-slot-of this)))
+    (declare (type u64 slot))
+    (if (= slot 255)
+        +e-invalidarg+
+        (isa.dx12:dx12-fence-set-value *xd3-dx12* slot value))))
+
 ;;; ---- the device object: IUnknown, then the refused methods ---------------------------------------
 
 (defxhle "d3d12_xs.dll" "$xd3d12$QueryInterface" :ret :u64 :args ((this :addr) (riid :addr) (out :addr))
@@ -347,6 +421,7 @@
         (mem-write 64 (+ v 16) (xd3-thunk "$xd3d12$Release") :le)
         (dotimes (j (- +xd3-vt-slots+ 3))
           (mem-write 64 (+ v (* 8 (+ j 3))) (xd3-thunk "$xd3d12$notimpl") :le))
+        (xd3-install-device-slots v)
         (setq *xd3-vt* v))))
   *xd3-vt*)
 
