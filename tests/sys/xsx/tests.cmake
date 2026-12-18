@@ -243,4 +243,12 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             "-DWANT=imports: 0 from modules, 4 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_kvirt PROPERTIES TIMEOUT 120)
+    # the .pdata and the unwinder (mkxsx.c xseh, xseh.exe): RtlLookupFunctionEntry's hit and miss, RtlVirtualUnwind over a
+    # frame of PUSH_NONVOL and ALLOC_SMALL, RaiseException through an EHANDLER: disposition 0 resumes, 1 searches on
+    add_test(NAME xsx_seh
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_seh -DNAME=xseh.exe
+            "-DWANT=imports: 0 from modules, 3 HLE, 0 unknown;hle todo calls 0, unknown calls 0"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_seh PROPERTIES TIMEOUT 120)
 endif()

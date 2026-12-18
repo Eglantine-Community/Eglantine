@@ -2385,11 +2385,148 @@ static int kvirt(const char *dir)
     return save(dir, "xkvirt.exe");
 }
 
+/* xseh.exe: the exception directory (0x3800, four RUNTIME_FUNCTIONs) and their UNWIND_INFOs (0x3900 to 0x395F),
+ * written from Microsoft's x64 layout ([MSX64UNW]). The functions:
+ *   LEAF    (1400h): mov eax, 7; ret. No entry: a leaf.
+ *   FRAME   (1420h): push rbx; sub rsp, 28h; nop; nop; add rsp, 28h; pop rbx; ret. Its codes: UWOP_ALLOC_SMALL
+ *           (28h) at CodeOffset 5, UWOP_PUSH_NONVOL rbx at 1; the prolog is 5 bytes.
+ *   A       (1480h): push rbx; sub rsp, 20h; RaiseException(E0000001h, 0, 0, NULL); C_A: mov eax, 51h; the
+ *           epilog. Its UNWIND_INFO sets UNW_FLAG_EHANDLER (09h) and names H_RESUME (14C0h).
+ *   B       (1500h): the same raise, its handler H_SEARCH (1 = ExceptionContinueSearch).
+ *   OUTER   (1540h): push rbx; sub rsp, 20h; call B; C_OUTER: mov eax, 52h; the epilog. Its handler H_OUTER
+ *           resumes at C_OUTER (0 = ExceptionContinueExecution).
+ * The image's own checks, run from the entry (0x1000):
+ *   RtlLookupFunctionEntry(FRAME+6) is the first table entry and writes the image base; of LEAF it is 0.
+ *   RtlVirtualUnwind over FRAME+6 with the stack at X (the saved RBX at X+28h, the return address at X+30h,
+ *   the CONTEXT's RSP at X) gives RSP X+38h, RIP 1300h, RBX 5555h and the establisher X.
+ *   RaiseException from A returns 51h (the handler resumed it); from OUTER it returns 52h (B's handler searched,
+ *   OUTER's resumed it).
+ * The run-time addresses (the stack, the CONTEXT's pointers, the return address) are stored by the code with
+ * lea, so the image needs no relocation beyond the .data pointer's. */
+static void resume_handler(uint32_t target)
+{
+    lea(RAX, target);
+    put("\x49\x89\x80\xF8\x00\x00\x00", 7);          /* mov [r8 + 0F8h], rax: the CONTEXT's Rip */
+    put("\x31\xC0\xC3", 3);                          /* xor eax, eax; ret (ExceptionContinueExecution) */
+}
+
+static int xseh(const char *dir)
+{
+    struct imp imps[] = {
+        { "kernel32.dll", "RtlLookupFunctionEntry", 0, 0 },
+        { "kernel32.dll", "RtlVirtualUnwind", 0, 0 },
+        { "kernel32.dll", "RaiseException", 0, 0 },
+    };
+    enum { LOOKUP, UNWIND, RAISE };
+    /* .data: BASEOUT the image base out, HD and EST the unwind's out pointers, CTX a CONTEXT, X the stack */
+    const uint32_t BASEOUT = 0x3100, HD = 0x3110, EST = 0x3118, CTX = 0x3A00, X = 0x3B00;
+    const uint32_t LEAF = 0x1400, FRAME = 0x1420, A = 0x1480, HRES = 0x14C0, B = 0x1500, OUTER = 0x1540,
+                   HSEARCH = 0x15A0, HOUT = 0x15B0, RETL = 0x1300, TABLE = 0x3800;
+    uint32_t frame_end, a_end, b_end, outer_end, c_a, c_outer;
+    headers();
+    imports(imps, 3);
+    relocs();
+    w64(X + 0x28, 0x5555);                            /* the saved RBX of FRAME's push */
+    /* main */
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    lea(RCX, FRAME + 6); lea(RDX, BASEOUT); movi(R8, 0); call_slot(imps[LOOKUP].slot);
+    lea(RCX, TABLE); cmpr(RCX); unless(JZ, 1);
+    lea(RAX, BASEOUT); ldx(0); lea(RCX, 0); cmpr(RCX); unless(JZ, 2);
+    lea(RCX, LEAF); movi(RDX, 0); movi(R8, 0); call_slot(imps[LOOKUP].slot); want(0, 3);
+    /* the stack: the return address at X+30h, the CONTEXT's RSP, RIP and RBX */
+    lea(RAX, RETL); st(X + 0x30, RAX);
+    lea(RAX, X); st(CTX + 0x98, RAX);
+    lea(RAX, FRAME + 6); st(CTX + 0xF8, RAX);
+    movi(RAX, 0xBEEF); st(CTX + 0x90, RAX);
+    /* RtlVirtualUnwind(0, base, FRAME+6, TABLE, &CTX, &HD, &EST, NULL): four stack arguments */
+    put("\x48\x83\xEC\x40", 4);                        /* sub rsp, 40h */
+    put("\x48\xC7\x44\x24\x38\x00\x00\x00\x00", 9);    /* mov qword [rsp+38h], 0: ContextPointers */
+    lea(RAX, EST); put("\x48\x89\x44\x24\x30", 5);     /* mov [rsp+30h], rax */
+    lea(RAX, HD); put("\x48\x89\x44\x24\x28", 5);      /* mov [rsp+28h], rax */
+    lea(RAX, CTX); put("\x48\x89\x44\x24\x20", 5);     /* mov [rsp+20h], rax */
+    movi(RCX, 0); movi(RDX, 0); lea(R8, FRAME + 6); lea(R9, TABLE);
+    call_slot(imps[UNWIND].slot);
+    put("\x48\x83\xC4\x40", 4);                        /* add rsp, 40h */
+    want(0, 4);
+    lea(RAX, CTX); ldx(0x98); lea(RCX, X + 0x38); cmpr(RCX); unless(JZ, 5);
+    lea(RAX, CTX); ldx(0xF8); lea(RCX, RETL); cmpr(RCX); unless(JZ, 6);
+    lea(RAX, CTX); ldx(0x90); movi(RCX, 0x5555); cmpr(RCX); unless(JZ, 7);
+    lea(RAX, EST); ldx(0); lea(RCX, X); cmpr(RCX); unless(JZ, 8);
+    /* RaiseException from A: the handler resumes at C_A (51h); from OUTER through B: B searches, OUTER resumes (52h) */
+    b1(0xE8); d32(A - (pc + 4)); want(0x51, 9);
+    b1(0xE8); d32(OUTER - (pc + 4)); want(0x52, 10);
+    put("\xB8\x2A\x00\x00\x00", 5);                    /* mov eax, 42 */
+    put("\x48\x83\xC4\x28\xC3", 5);
+    if (pc > RETL) {
+        fprintf(stderr, "mkxsx: xseh's entry overruns 1300h\n");
+        return 1;
+    }
+    pc = RETL;
+    put("\x90\xC3", 2);
+    /* LEAF */
+    pc = LEAF;
+    put("\xB8\x07\x00\x00\x00\xC3", 6);
+    /* FRAME */
+    pc = FRAME;
+    put("\x53", 1); put("\x48\x83\xEC\x28", 4); put("\x90\x90", 2); put("\x48\x83\xC4\x28\x5B\xC3", 6);
+    frame_end = pc;
+    /* A */
+    pc = A;
+    put("\x53", 1); put("\x48\x83\xEC\x20", 4);
+    b1(0xB9); d32(0xE0000001); put("\x31\xD2", 2); put("\x45\x31\xC0", 3); put("\x45\x31\xC9", 3);
+    call_slot(imps[RAISE].slot);
+    c_a = pc;
+    b1(0xB8); d32(0x51); put("\x48\x83\xC4\x20\x5B\xC3", 6);
+    a_end = pc;
+    /* H_RESUME */
+    pc = HRES;
+    resume_handler(c_a);
+    /* B */
+    pc = B;
+    put("\x53", 1); put("\x48\x83\xEC\x20", 4);
+    b1(0xB9); d32(0xE0000001); put("\x31\xD2", 2); put("\x45\x31\xC0", 3); put("\x45\x31\xC9", 3);
+    call_slot(imps[RAISE].slot);
+    put("\xC3", 1);
+    b_end = pc;
+    /* OUTER */
+    pc = OUTER;
+    put("\x53", 1); put("\x48\x83\xEC\x20", 4);
+    b1(0xE8); d32(B - (pc + 4));
+    c_outer = pc;
+    b1(0xB8); d32(0x52); put("\x48\x83\xC4\x20\x5B\xC3", 6);
+    outer_end = pc;
+    /* H_SEARCH: ExceptionContinueSearch */
+    pc = HSEARCH;
+    put("\xB8\x01\x00\x00\x00\xC3", 6);
+    /* H_OUTER */
+    pc = HOUT;
+    resume_handler(c_outer);
+    if (pc > 0x1600) {
+        fprintf(stderr, "mkxsx: xseh's code overruns its area\n");
+        return 1;
+    }
+    /* the UNWIND_INFOs: version 1 with UNW_FLAG_EHANDLER (09h) for A, B and OUTER: two codes, the handler and
+     * its data (0), the prolog 5 bytes; FRAME's has no handler (flags 0) */
+    memcpy(img + 0x3900, "\x01\x05\x02\x00\x05\x42\x01\x30", 8);
+    memcpy(img + 0x3910, "\x09\x05\x02\x00\x05\x32\x01\x30", 8); w32(0x3918, HRES); w32(0x391C, 0);
+    memcpy(img + 0x3930, "\x09\x05\x02\x00\x05\x32\x01\x30", 8); w32(0x3938, HSEARCH); w32(0x393C, 0);
+    memcpy(img + 0x3950, "\x09\x05\x02\x00\x05\x32\x01\x30", 8); w32(0x3958, HOUT); w32(0x395C, 0);
+    /* the table, sorted by BeginAddress */
+    w32(TABLE + 0, FRAME); w32(TABLE + 4, frame_end); w32(TABLE + 8, 0x3900);
+    w32(TABLE + 12, A); w32(TABLE + 16, a_end); w32(TABLE + 20, 0x3910);
+    w32(TABLE + 24, B); w32(TABLE + 28, b_end); w32(TABLE + 32, 0x3930);
+    w32(TABLE + 36, OUTER); w32(TABLE + 40, outer_end); w32(TABLE + 44, 0x3950);
+    /* the exception directory: the table, 4 x 12 bytes */
+    w32(0x44 + 20 + 112 + 8 * 3, TABLE); w32(0x44 + 20 + 112 + 8 * 3 + 4, 48);
+    return save(dir, "xseh.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]);
 }
