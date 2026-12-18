@@ -368,6 +368,8 @@ GPU-bound iGPU.
 
 Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.
 
+Report-semaphore registers and the `clear_report_value` and `render_enable.mode` query methods stay on the fast-draw path. Release and report-only queries record their guest write range, so a delta draw whose handle buffer overlaps a report resolves in full while unrelated draws keep reuse. In OoT at Hyrule Field on the RTX 4060 Laptop, `EDEN_NX2_FAST_DRAW_VERIFY=1` reported a window with 6,613 verified delta candidates and zero pipeline, view or sampler mismatches (baseline windows reported up to 6,034); the three-repeat low-accuracy benchmark medians were 32.45 versus 35.23 presents/s with 38–42% spread across repeats, within run-to-run noise, and the Kakariko Village screenshot pair matched.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
