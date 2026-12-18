@@ -51,6 +51,12 @@ xspe_lower_run(lower_lib_keyfile lib_keyfile ${lib_keyfile})
 set(lib_deflate ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/deflate.lisp)
 xspe_eval_test(lib_deflate ${lib_deflate} ${CMAKE_CURRENT_LIST_DIR}/run.lisp)
 xspe_lower_run(lower_lib_deflate lib_deflate ${lib_deflate})
+# lib's GDeflate tile decoder (src/lib/gdeflate.lisp): tile streams built here by an encoder that follows the reader's
+# lane order (one stored block, two tiles of stored blocks, a fixed block with a deferred match) and three refusals
+# (a magic, a truncated header, a room too small); evaluated and lowered (both print the same)
+set(lib_gdeflate ${XSPE_CORE} ${XSPE_LIB} ${CMAKE_CURRENT_LIST_DIR}/gdeflate.lisp)
+xspe_eval_test(lib_gdeflate ${lib_gdeflate} ${CMAKE_CURRENT_LIST_DIR}/run.lisp)
+xspe_lower_run(lower_lib_gdeflate lib_gdeflate ${lib_gdeflate})
 # the Mii (src/lib/mii/db.lisp): the database's first Mii in the 3DS's form, held field by field to 3dbrew's table
 # and its CRC-16 to one computed bit by bit, a Mii already in the 3DS's colours kept as it is; evaluated and lowered
 set(lib_mii ${XSPE_CORE} ${XSPE_LIB} ${XSPE_MII} ${CMAKE_CURRENT_LIST_DIR}/mii/db.lisp)
