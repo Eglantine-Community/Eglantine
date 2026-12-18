@@ -54,6 +54,13 @@
 
 (defvar *effort-used* 0 "the steps counted since the start (EFFORT-CHECK)")
 (defvar *effort-limit* nil "nil, or the count of *EFFORT-USED* past which EFFORT-CHECK ends the work")
+(defvar *effort-base* nil
+  "nil, or *EFFORT-USED* when the outermost WITH-EFFORT began: *EFFORT-USED* less it is the effort the work under
+   way (an instruction's search) has spent so far (EFFORT-SPENT)")
+
+(defun effort-spent ()
+  "the steps the outermost WITH-EFFORT's work has taken so far, or nil outside one"
+  (and *effort-base* (- *effort-used* *effort-base*)))
 
 (defun effort-check ()
   "count a step, and end the work under way (to WITH-EFFORT) when it is past *EFFORT-LIMIT*"
@@ -67,6 +74,7 @@
    took more. A budget inside another keeps the smaller limit"
   (let ((b (gensym "BUDGET")))
     `(let* ((,b ,budget)
+            (*effort-base* (or *effort-base* *effort-used*))
             (*effort-limit* (if ,b
                                 (let ((mine (+ *effort-used* ,b)))
                                   (if *effort-limit* (min *effort-limit* mine) mine))

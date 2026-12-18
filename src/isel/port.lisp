@@ -7,14 +7,13 @@
 ;;;;   - Piece 2 (feg.lisp, fuse.lisp, rules.lisp): demanded bits, flat e-graph, Ruler rules
 ;;;;   - Piece 3 (poly.lisp, prove.lisp): modular polynomial identity + AIG/CDCL SAT proof
 ;;;;   - Piece 4 (holes.lisp): constant-hole templates, GF(2) affine, O(1) snippet DB
-;;;;   - Piece 5 (stoke.lisp, stokecore.lisp): STOKE MCMC (64 chains when :stoke-gpu is on)
+;;;;   - Piece 5 (stoke.lisp, stokecore.lisp): STOKE MCMC, its chains core's PASSPLAN-LOOP-COUNT
 ;;;;
 ;;;; Every candidate proposed by any engine must be proved equivalent to the
 ;;;; original expression by PROVE-SAME (or PROVE-STORE-SAME for stores) before it
 ;;;; can win, and wins only when the active cost model says it is strictly cheaper
 ;;;; (or covers an expression baseline COVER left uncovered). Controlled by the
-;;;; build switch XSPE_ISEL_SUPEROPT (:isel-superopt, default ON) and XSPE_STOKE_GPU
-;;;; (:stoke-gpu, default OFF).
+;;;; build switch XSPE_ISEL_SUPEROPT (:isel-superopt, default ON).
 
 (in-package :isel)
 
@@ -23,22 +22,18 @@
             port-reset-stats port-stats port-wrap-arith port-prove-plan
             port-select-cheaper port-improve-cover port-stoke-synth-candidates
             *isel-superopt-enabled* *isel-stoke-backend* *isel-stoke-steps*
-            *isel-stoke-nchains* *isel-stoke-gpu-chains* *synth-stoke-enabled*
+            *isel-stoke-nchains* *synth-stoke-enabled*
             *port-cover-memo* *isel-port-stats*))
 
   (defvar *isel-superopt-enabled* t
     "Dynamic switch for the ported superoptimization engines; ANDed with the
      build model's :isel-superopt switch when a build model is loaded.")
   (defvar *isel-stoke-backend* nil
-    "Explicit override for STOKE backend (:cpu, :gpu, :auto); NIL uses :gpu
-     when the build has :stoke-gpu, else :cpu.")
+    "Explicit override for STOKE backend (:cpu, :gpu, :auto); NIL: :cpu.")
   (defvar *isel-stoke-steps* 2000
     "Default MCMC proposals per chain when STOKE runs during isel plan search.")
   (defvar *isel-stoke-nchains* 8
-    "Default CPU chain count when STOKE runs during isel plan search.")
-  (defvar *isel-stoke-gpu-chains* 64
-    "Default chain count when :stoke-gpu is active: the chains run on the CPU until ctil's kernel
-     dispatch.")
+    "STOKE's chains when no calibration prices them (the option isel-stoke-chains's default)")
   (defvar *synth-stoke-enabled* t
     "When non-nil (and ISEL-SUPEROPT-ENABLED-P), SYNTH-COVER also asks STOKE
      to propose candidates alongside enumeration and constant holes.")
@@ -71,16 +66,14 @@
            (or (null bm) (not (null (member :isel-superopt (core::build-features))))))))
 
   (defun isel-stoke-backend ()
-    "STOKE backend for plan search: *ISEL-STOKE-BACKEND* if set, else :gpu
-     when the build model has :stoke-gpu, else :cpu."
-    (or *isel-stoke-backend*
-        (let ((bm (core::find-model 'core::build nil)))
-          (if (and bm (member :stoke-gpu (core::build-features))) :gpu :cpu))))
+    "STOKE backend for plan search: *ISEL-STOKE-BACKEND* if set, else :cpu"
+    (or *isel-stoke-backend* :cpu))
 
-  (defun isel-stoke-chains (&optional (backend (isel-stoke-backend)))
-    (if (or (eq backend :gpu) (eq backend :vulkan))
-        *isel-stoke-gpu-chains*
-        *isel-stoke-nchains*))
+  (defun isel-stoke-chains (&optional backend)
+    "the chains of a STOKE search -> (values count why): core's PASSPLAN-LOOP-COUNT of the chain loop"
+    (declare (ignore backend))
+    (passplan-loop-count "STKC-SEARCH" :setting "isel-stoke-chains" :default *isel-stoke-nchains*
+                         :hi +stk-chains+ :what "the chains of a STOKE search" :label "STOKE chains"))
 
   (defun port-active-slots ()
     "Return *PPU-SLOTS* when bound, without introducing a static reference for
@@ -430,7 +423,7 @@
                   (dolist (sub-rew (port-try-subterm-synth orig-expr kind width cover-leaves
                                                            use-memo pfields rw slots isa guards-fn))
                     (offer sub-rew :holes)))
-                ;; 3. Piece 5: STOKE MCMC (64 chains when :stoke-gpu is on)
+                ;; 3. Piece 5: STOKE MCMC (ISEL-STOKE-CHAINS's chains)
                 ;; Runs when uncovered or multi-instruction (> threshold).
                 (when (and allow-stoke
                            (or (null cur-c) (> cur-c (port-stoke-threshold kind))))
@@ -456,7 +449,7 @@
 
   (defun port-stoke-synth-candidates (spec leaves fields leaf-rows target width bound)
     "Propose host-covered (cost . plan) pairs for SYNTH-COVER via STOKE MCMC
-     (64 chains when :stoke-gpu is on) evaluated on LEAF-ROWS/TARGET.
+     (ISEL-STOKE-CHAINS's chains) evaluated on LEAF-ROWS/TARGET.
      Caller (SYNTH-COVER) proves every candidate via PROVE-SAME."
     (when (and (null fields)
                (<= 1 (length leaves) 3)

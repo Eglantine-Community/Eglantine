@@ -1686,9 +1686,11 @@ if(TARGET ${XSPE_PREFIX} AND XSPE_NET_HOST_ON)
         "^kit: --net lan with --deterministic: the host's network is not deterministic [(]loop or off is[)]; kit --help lists the options\n$")
 endif()
 
-# each test's ctil options (xspe_ctil_opts, above): the build's, then the test's own, one response file a test
+# each test's ctil options (xspe_ctil_opts, above): the build's, then STOKE's chains pinned (8, whatever the build's
+# are: isel_stokepin checks it), then the test's own, one response file a test
 get_property(xspe_all_tests DIRECTORY PROPERTY TESTS)
 file(READ ${xspe_ctil_rsp} xspe_ctil_rsp_build)
+string(APPEND xspe_ctil_rsp_build "--set \"isel-stoke-chains=8\"\n")
 foreach(t IN LISTS xspe_all_tests)
     get_property(o GLOBAL PROPERTY xspe_ctil_opts_${t})
     string(REPLACE ";" " " o "${o}")

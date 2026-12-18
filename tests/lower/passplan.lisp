@@ -191,6 +191,11 @@
                         (pp-rt-pick-items *rt-loops* +pp-op-dispatch+ n 64 4 4 +loops-host+ +loops-host+))
                (setq ok 0)))
     (show-u32 "loops-envelope-is-pick: " ok))
+  ;; a count the solve picks within a budget (an :items range): the largest whose least price fits
+  (show-u32 "loops-within-60000: "
+            (pp-rt-items-within *rt-loops* +pp-op-dispatch+ 1 100000 60000 64 4 4 +loops-host+ +loops-host+))
+  (show-u32 "loops-within-100: "
+            (pp-rt-items-within *rt-loops* +pp-op-dispatch+ 1 100000 100 64 4 4 +loops-host+ +loops-host+))
   ;; the lanes unavailable: one thread, then the pool
   (pp-rt-set-domain-avail *rt-loops* 2 0)
   (show-u32 "loops-segs-no-lanes: " (pp-rt-envelope *rt-loops* +pp-op-dispatch+ 100000 64 4 4 +loops-host+

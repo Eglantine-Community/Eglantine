@@ -6161,7 +6161,8 @@ static uint32_t gpu_cal_wg_size = 0u;
  *   # comment
  *   cpu OP_FS
  *   slot INDEX LAUNCH_FS OP_FS LANE_FS MBPS INT64 WG WARM RUNS VENDOR DEVICE DRIVER DRIVER_VERSION : NAME
- *   kernel INDEX KEY LAT_FS PER_FS ITEMS : NAME */
+ *   kernel INDEX KEY LAT_FS PER_FS ITEMS : NAME
+ *   step FS (an effort step's price: core's EFFORT-CHECK, in a reference search) */
 
 #define GPU_CAL_SLOTS CTIL_GPU_SLOTS_MAX
 #define GPU_CAL_KERNELS 64
@@ -6177,6 +6178,7 @@ typedef struct {
 } gpu_cal_kernel;
 
 static uint64_t gpu_cal_cpu_op_fs;
+static uint64_t gpu_cal_step_fs; /* an effort step's price (tests/isel/gpucal.cmake's "step" line), 0: none */
 static gpu_cal_slot gpu_cal_slots[GPU_CAL_SLOTS];
 static uint32_t gpu_cal_nslots;
 static gpu_cal_kernel gpu_cal_kernels[GPU_CAL_KERNELS];
@@ -6285,6 +6287,7 @@ static void gpu_cal_read(const char *path)
 	if (!f)
 		ctil_error(ABSENT, "--gpu-cal %s: cannot read it", path);
 	gpu_cal_cpu_op_fs = 0;
+	gpu_cal_step_fs = 0;
 	gpu_cal_nslots = gpu_cal_nkernels = 0;
 	gpu_cal_wg_size = 0;
 	while (fgets(line, sizeof line, f)) {
@@ -6305,6 +6308,8 @@ static void gpu_cal_read(const char *path)
 			c->int64_ok = a[4] != 0, c->wg = (uint32_t)a[5];
 		} else if (sscanf(line, "wg %llu", &a[0]) == 1)
 			gpu_cal_wg_size = (uint32_t)a[0];
+		else if (sscanf(line, "step %llu", &a[0]) == 1)
+			gpu_cal_step_fs = a[0];
 		else if (sscanf(line, "kernel %u %llx %llu %llu", &idx, &a[0], &a[1], &a[2]) == 4) {
 			gpu_cal_kernel *kk;
 			if (gpu_cal_nkernels >= GPU_CAL_KERNELS)
@@ -6439,6 +6444,60 @@ static const char *const gpu_refuse_reasons[] = {
 /* the plan of a loop of facts F; *THR and *SMALL the split's threshold and plan of one thread */
 /* 1 when the last plan_decide's GPU prices are its kernel's measures (a calibration's), 0 when the lane probe's */
 static int plan_gpu_measured;
+
+/* the engine being lowered (--engine), and its loops' tables when the calibration (--gpu-cal) has an effort step's
+ * price: plancore's table of each independent loop, for the Lisp to pick a count with (engine.h, %LOOP-PRICES) */
+static const char *lowering_engine;
+static sbuf loop_prices_c;
+static int loop_prices_n;
+
+/* the last plan_decide's table into loop_prices_c, as a struct ctil_loop_prices: the loop's of function FN */
+static void plan_keep_prices(const char *fn)
+{
+	/* the struct's rows of the domains, in its order, and plancore's PLNG-DOM-ROW of each */
+	static const char *const row[] = {"avail", "mem", "kind", "slot", "launch", "per", "lat"};
+	static const uint64_t row_k[] = {0, 1, 5, 6, 2, 3, 4};
+	uint64_t a[8], nd, d, k, m;
+	if (!lowering_engine || !gpu_cal_step_fs || !plan_entry("PLNG-DOMS") || !plan_entry("PLNG-FS-TO-MC"))
+		return;
+	memset(a, 0, sizeof a);
+	nd = plan_call("PLNG-DOMS", a);
+	if (nd > 8)
+		nd = 8;
+	a[0] = gpu_cal_step_fs;
+	sb_printf(&loop_prices_c, "\t{\"%s\", UINT64_C(%llu)", fn, (unsigned long long)plan_call("PLNG-FS-TO-MC", a));
+	for (k = 0; k < 3; k++) {
+		memset(a, 0, sizeof a);
+		a[0] = k;
+		sb_printf(&loop_prices_c, ", UINT64_C(%llu)", (unsigned long long)plan_call("PLNG-LOOP-ROW", a));
+	}
+	sb_printf(&loop_prices_c, ", %lluu", (unsigned long long)nd);
+	for (k = 0; k < 7; k++) {
+		sb_printf(&loop_prices_c, ",\n\t /* %s */ {", row[k]);
+		for (d = 0; d < 8; d++) {
+			uint64_t r = 0;
+			if (d < nd) {
+				memset(a, 0, sizeof a);
+				a[0] = d, a[1] = row_k[k];
+				r = plan_call("PLNG-DOM-ROW", a);
+			}
+			sb_printf(&loop_prices_c, k < 4 ? "%s%lluu" : "%sUINT64_C(%llu)", d ? ", " : "", (unsigned long long)r);
+		}
+		sb_add(&loop_prices_c, "}");
+	}
+	sb_add(&loop_prices_c, ",\n\t /* xfer_kib */ {");
+	for (m = 0; m < 8; m++) {
+		uint64_t r = 0;
+		if (m) {
+			memset(a, 0, sizeof a);
+			a[0] = m;
+			r = plan_call("PLNG-XFER-KIB", a);
+		}
+		sb_printf(&loop_prices_c, "%sUINT64_C(%llu)", m ? ", " : "", (unsigned long long)r);
+	}
+	sb_add(&loop_prices_c, "}},\n");
+	loop_prices_n++;
+}
 
 /* a loop's plan as plancore's segments (PLNG-SEGS): from count FROM[I] (the first 1), plan PLAN[I], on the GPU slot
  * SLOT[I] (a GPU one's) */
@@ -6987,6 +7046,7 @@ static cv lw_independent(fctx *c, L form, int want)
 		gi.flags |= PLNK_FLAG_GLOBAL; /* the parts of a reduction are the CPU workers' */
 	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &segs, &thr, &small, &item,
 			   &gpu_launch, &gpu_per, &gpu_lat, &cpu_per, &gpu_refuse);
+	plan_keep_prices(lowering_fn ? lowering_fn : "?");
 	if (gpu_refuse > PLNK_GPU_UNCAL && gpu_refuse < PLNK_GPU_PRICE) {
 		fprintf(stderr, "ctil: GPU refused: %s", gpu_refuse_reasons[gpu_refuse]);
 		if (gi.why)
@@ -10048,13 +10108,20 @@ static void emit_engine(FILE *out, const char *engine, L *syms, L *cnames, spec 
 		fprintf(out, "%s}, %d, ctil_engine_call_%d},\n", na ? "" : "0",
 			sps[k]->ret->sgn ? -sps[k]->ret->bits : sps[k]->ret->bits, k);
 	}
-	fprintf(out, "};\n\nconst struct ctil_engine ctil_engine_%s = {\"%s\", \"%s\", \"%s\", %d, ctil_engine_entries};\n", low,
-		up, base ? base + 1 : path, hex, n);
+	fprintf(out, "};\n\n");
+	/* the loops' tables, with a calibration that prices an effort step (plan_keep_prices); none, no field */
+	if (loop_prices_n) {
+		fprintf(out, "static const struct ctil_loop_prices ctil_engine_loops[] = {\n%s};\n\n", loop_prices_c.p);
+		fprintf(out, "const struct ctil_engine ctil_engine_%s = {\"%s\", \"%s\", \"%s\", %d, ctil_engine_entries, "
+			     "ctil_engine_loops, %d};\n", low, up, base ? base + 1 : path, hex, n, loop_prices_n);
+	} else
+		fprintf(out, "const struct ctil_engine ctil_engine_%s = {\"%s\", \"%s\", \"%s\", %d, ctil_engine_entries};\n",
+			low, up, base ? base + 1 : path, hex, n);
 }
 
 void lower_program(FILE *out, const char *resolutes, const char *engine)
 {
-	L entries = program_entries(engine), e;
+	L entries = (lowering_engine = engine, program_entries(engine)), e;
 	sbuf wrappers = {0, 0, 0}, wprotos = {0, 0, 0}, ginit = {0, 0, 0};
 	spec *s;
 	gvar *g;

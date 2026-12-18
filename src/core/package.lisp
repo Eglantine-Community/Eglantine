@@ -88,7 +88,7 @@
     #:+pt-reserved+ #:+pt-size+
     ;; worker processes for a long search at build time (worker.lisp)
     #:worker-map #:worker-count #:*workers* #:*worker-counts*
-    #:*effort-limit* #:*effort-used* #:effort-check #:with-effort
+    #:*effort-limit* #:*effort-used* #:*effort-base* #:effort-spent #:effort-check #:with-effort
     ;; independent loops: lanes and workers at run time (par.lisp)
     #:independent #:par-worker #:+par-workers-max+
     #:host-write-dec #:host-write-hex #:host-write-string #:host-write-udec #:host-write-char #:host-write-buf #:host-fresh-line #:text-hosts #:text-put-int #:insn #:insn-asm #:insn-body
@@ -267,7 +267,8 @@
     #:pprt-xfer-launch #:pprt-xfer-per-kib #:pprt-xfer-bmask #:pprt-dom-item-lat
     #:+pp-rt-max-segs+ #:pp-rt-env #:make-pp-rt-env #:ppe-nseg #:ppe-from #:ppe-dom
     #:pp-rt-sat-add #:pp-rt-sat-mul #:pp-rt-exec-cost #:pp-rt-xfer-item-cost #:pp-rt-items-legal-p
-    #:pp-rt-items-cost #:pp-rt-pick-items #:pp-rt-envelope
+    #:pp-rt-items-cost #:pp-rt-pick-items #:pp-rt-envelope #:pp-rt-least-cost #:pp-rt-items-within
+    #:passplan-items-check #:passplan-prices-within #:passplan-loop-items #:passplan-loop-count
     #:pp-rt-dag #:make-pp-rt-dag #:ppd-nops #:ppd-nedges
     #:ppd-op-kind #:ppd-op-items #:ppd-op-bytes #:ppd-op-res-in #:ppd-op-res-out
     #:ppd-op-in-mem #:ppd-op-out-mem #:ppd-op-flags #:ppd-op-pin

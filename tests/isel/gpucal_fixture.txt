@@ -1,0 +1,6 @@
+# A calibration for tests (isel_stokeworkers): its numbers are made up, not this or any machine's measures (ctil
+# --gpu-calibrate writes a machine's; tests/isel/gpucal.cmake adds its kernels and its effort step).
+cpu 260000
+wg 64
+slot 0 60000000000 700 18000000 9800 1 64 16 15 0 0 0 0 : a GPU of the tests
+step 14000000

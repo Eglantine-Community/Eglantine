@@ -812,6 +812,18 @@ kernel has such a line is priced by it on that slot (`PLNG-GPU-KERNEL`), any oth
 `--plan-debug` says which, "the kernel's measures" or "the lane probe's: a lower bound". The measures are kept as
 they are: calibrate on a quiet machine (`lock.sh measure`).
 
+STOKE's chains are a count the solve picks (`ISEL-STOKE-CHAINS`, core's `PASSPLAN-LOOP-COUNT` in
+`src/core/passplan.lisp`). With the engines lowered
+from a calibration that prices an effort step (its `step` line: `tests/isel/gpucal_step.lisp` times the cover's
+searches, core's `EFFORT-CHECK` steps over their time), ctil carries the chain loop's table (`%LOOP-PRICES`, the
+engine's `struct ctil_loop_prices`), and a search gets the largest count up to 256 whose least price over the domains
+is within the effort the pass has spent on the instruction so far (`EFFORT-SPENT`) at that price
+(`pp-rt-items-within`, the same solve). `--set isel-stoke-chains=N` pins the count (the CMake option
+`XSPE_ISEL_STOKE_CHAINS` puts it in the build's options); with no calibration, or outside a pass's budget, it is 8,
+the option's default. Every test's options pin 8 (`isel_stokepin` fails without it), so that a test's output is the
+same on every machine; with one calibration and one pin it is the same with any count of workers
+(`isel_stokeworkers`, `isel_stokeworkers_w4`). `--plan-debug` says each search's count and why.
+
 The engines' build plans no GPU by default. With `-DXSPE_CTIL_GPU_CAL=FILE` (a calibration), `ctil3` (the third
 stage, the first with grvkern) lowers the engines again with `--gpu-cal FILE` into a fourth stage, `ctil`, the one
 every other step runs, and `ctil_stages_<engine>` holds the fourth's C to `ctil`'s with the same file: like with

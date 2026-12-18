@@ -665,6 +665,42 @@
    probe's: a lower bound of a kernel's"
   (plnkg gpu-measured))
 
+(plan-entry plng-doms "doms" ()
+  "the last decision's table: its domains (one thread, the workers, then each calibrated slot's)"
+  (pprt-ndomains *plnk-tbl*))
+
+(plan-entry plng-dom-row "dom_row" (d k)
+  "the last decision's domain D: available (K 0), memory (1), launch (2), an item's price (3), one item alone (4),
+   kind (5: 0 one thread, 1 the workers, 2 a GPU slot), the slot's probe index (6); prices in the model's
+   thousandths of a cycle"
+  (declare (type u32 d k))
+  (let* ((tbl *plnk-tbl*) (dd (min d (- +pp-rt-max-domains+ 1))) (i (+ (* dd 32) +pp-op-dispatch+)))
+    (declare (type u32 dd i))
+    (case k
+      (0 (if (logbitp dd (pprt-dom-avail tbl)) 1 0))
+      (1 (aref (pprt-dom-mem tbl) dd))
+      (2 (aref (pprt-dom-launch tbl) dd))
+      (3 (aref (pprt-dom-per-item tbl) i))
+      (4 (aref (pprt-dom-item-lat tbl) i))
+      (5 (min dd +plnk-dom-gpu+))
+      (t (if (>= dd +plnk-dom-gpu+) (plnkg gpu-index (- dd +plnk-dom-gpu+)) 0)))))
+
+(plan-entry plng-xfer-kib "xfer_kib" (m)
+  "the last decision's copies between the host's memory and memory M (1 on): a KiB's price each way"
+  (declare (type u32 m))
+  (aref (pprt-xfer-per-kib *plnk-tbl*) (min (* (min m 7) 8) 63)))
+
+(plan-entry plng-loop-row "loop_row" (k)
+  "the last decision's loop: the bytes copied once to a GPU (K 0), an iteration's in (1) and back (2)"
+  (declare (type u32 k))
+  (the u64 (min (case k (0 (the (unsigned-byte 64) (plnkg ctx))) (1 (plnk-item-in)) (t (plnk-item-out)))
+                #xFFFFFFFFFFFFFFFF)))
+
+(plan-entry plng-fs-to-mc "fs_to_mc" (fs)
+  "FS femtoseconds in the table's unit (the CPU probe's op_fs is the model's ALU price; 0 uncalibrated)"
+  (declare (type u64 fs))
+  (if (= (plnkg cpu-op-fs) 0) 0 (the u64 (min (plnk-fs-to-mc fs) #xFFFFFFFFFFFFFFFF))))
+
 (plan-entry plng-gpu-ok "gpu_ok" ()
   "1 when PLNG-GPU-CAL and PLNG-GPU-SLOT gave a GPU's prices: a loop may be planned on one, its kernel worth
    lowering"

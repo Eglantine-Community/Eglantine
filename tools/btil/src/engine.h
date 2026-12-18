@@ -23,12 +23,28 @@ struct ctil_engine_entry {
 	uint64_t (*call)(const uint64_t *args); /* each argument and the result as their 64-bit two's complement */
 };
 
+/* an independent loop of an engine as plancore priced it with a calibration that has an effort step's price
+ * (ctil --gpu-cal, lower.c): plancore's table of the loop, so that the Lisp can pick a count with the same solve
+ * (%LOOP-PRICES, passplan's PP-RT-ITEMS-WITHIN); prices in the build CPU model's thousandths of a cycle */
+#define CTIL_LOOP_DOMS 8
+struct ctil_loop_prices {
+	const char *fn;     /* the function the loop is in, in upper case */
+	uint64_t step;      /* an effort step's price (core's EFFORT-CHECK) */
+	uint64_t fixed_in, item_in, item_out; /* bytes copied to a GPU once, and each iteration in and back */
+	uint32_t ndom;
+	uint32_t avail[CTIL_LOOP_DOMS], mem[CTIL_LOOP_DOMS], kind[CTIL_LOOP_DOMS], slot[CTIL_LOOP_DOMS];
+	uint64_t launch[CTIL_LOOP_DOMS], per[CTIL_LOOP_DOMS], lat[CTIL_LOOP_DOMS];
+	uint64_t xfer_kib[CTIL_LOOP_DOMS]; /* memory M's copies from and to the host's (memory 0), a KiB */
+};
+
 struct ctil_engine {
 	const char *name;   /* as (%engine 'name) names it, in upper case */
 	const char *file;   /* the file of its entries, without its directory */
 	const char *sha256; /* that file's bytes, in hex */
 	int n;
 	const struct ctil_engine_entry *entries;
+	const struct ctil_loop_prices *loops; /* lowered with a calibration (--gpu-cal): its loops' tables, else none */
+	int nloops;
 };
 
 /* a signed argument from its 64-bit two's complement, without C's implementation-defined conversion */

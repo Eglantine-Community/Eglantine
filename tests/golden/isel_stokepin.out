@@ -1,0 +1,19 @@
+pinned: 8 (pinned (--set isel-stoke-chains=8))
+pin "0": --set isel-stoke-chains=0: the chains of a STOKE search are an integer from 1 to 256
+pin "257": --set isel-stoke-chains=257: the chains of a STOKE search are an integer from 1 to 256
+pin "8x": --set isel-stoke-chains=8x: the chains of a STOKE search are an integer from 1 to 256
+pin "-1": --set isel-stoke-chains=-1: the chains of a STOKE search are an integer from 1 to 256
+pin "16": 16
+unpinned: 8 (no calibration: 8, the option's default)
+unpinned: 8 (no pass's budget under way: 8, the option's default)
+spent 1: 1 (the pass spent 1 steps at 100 a step: 100 is past even one item's price, one)
+spent 9: 1 (the pass spent 9 steps at 100 a step: 900 is past even one item's price, one)
+spent 50: 1 (the pass spent 50 steps at 100 a step: within 5000, the least price 5000 on one thread (thousandths of a cycle))
+spent 100: 2 (the pass spent 100 steps at 100 a step: within 10000, the least price 10000 on one thread (thousandths of a cycle))
+spent 600: 12 (the pass spent 600 steps at 100 a step: within 60000, the least price 60000 on one thread (thousandths of a cycle))
+spent 1000: 55 (the pass spent 1000 steps at 100 a step: within 100000, the least price 99500 on the workers (thousandths of a cycle))
+spent 9999: 256 (the pass spent 9999 steps at 100 a step: within 999900, the least price 280400 on the workers (thousandths of a cycle))
+spent 10000: 256 (the pass spent 10000 steps at 100 a step: within 1000000, the least price 280400 on the workers (thousandths of a cycle))
+spent 10001: 256 (the pass spent 10001 steps at 100 a step: within 1000100, the least price 280400 on the workers (thousandths of a cycle))
+spent 20000: 256 (the pass spent 20000 steps at 100 a step: within 2000000, the least price 280400 on the workers (thousandths of a cycle))
+[exit 0]

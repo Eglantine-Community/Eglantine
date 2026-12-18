@@ -27,4 +27,6 @@ loops-seg-dom: 1
 loops-seg-from: 11598
 loops-seg-dom: 2
 loops-envelope-is-pick: 1
+loops-within-60000: 120
+loops-within-100: 0
 loops-segs-no-lanes: 2

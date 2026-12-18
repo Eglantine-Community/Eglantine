@@ -418,8 +418,9 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
         ${PROJECT_SOURCE_DIR}/src/isel/holecore.lisp ${PROJECT_SOURCE_DIR}/src/isel/stokecore.lisp
         ${CMAKE_CURRENT_LIST_DIR}/gpukern.lisp)
     string(REPLACE ";" "\\;" gpucal_input "${gpucal_input}")
+    string(REPLACE ";" "\\;" gpucal_step_input "${isel_ppcx86_lisp}")
     set(gpucal_args -DCTIL=$<TARGET_FILE:ctil> ${XSPE_VK_PINNED_CC_ARG} -DVKINC=${XSPE_VULKAN_INCLUDE}
-        -DVKLIB=${XSPE_VULKAN_LIB} "-DINPUT=${gpucal_input}"
+        -DVKLIB=${XSPE_VULKAN_LIB} "-DINPUT=${gpucal_input}" "-DSTEP_INPUT=${gpucal_step_input}"
         -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/common
         -DPLATRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/${XSPE_PLATFORM}
         -DVKRES=${PROJECT_SOURCE_DIR}/tools/ctil/resolute/vulkan
@@ -433,7 +434,7 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_custom_target(ctil_gpucal
         COMMAND ${CMAKE_COMMAND} ${gpucal_args} -DOUT=${PROJECT_BINARY_DIR}/tools/ctil/gpucal.txt
             -DWORK=${PROJECT_BINARY_DIR}/tools/ctil/gpucal -P ${CMAKE_CURRENT_LIST_DIR}/gpucal.cmake
-        DEPENDS ctil
+        DEPENDS ctil isel_x86_tiles
         COMMENT "ctil: this machine's GPU calibration, tools/ctil/gpucal.txt (for -DXSPE_CTIL_GPU_CAL)"
         VERBATIM)
 endif()
@@ -551,6 +552,16 @@ xspe_eval_test(isel_matchnative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_L
 # STOKE's chains (stokecore.lisp) as ctil runs their lowered C, against their Lisp; and the checks of the C test
 # they replace
 xspe_eval_test(isel_stokenative ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/stokenative.lisp)
+# STOKE's chains (src/isel/port.lisp, ISEL-STOKE-CHAINS): the tests' pin is there, a pin that is no count is an error
+# naming it and the range, the option's default with no calibration or budget, and the solve against every count
+# tried (isel_stokepin); searches in a WORKER-MAP, pinned and solved, with one calibration file: the same output with
+# one worker and with four (isel_stokeworkers, isel_stokeworkers_w4, one golden)
+xspe_eval_test(isel_stokepin ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/stokepin.lisp)
+xspe_eval_test(isel_stokeworkers ${XSPE_CORE} ${XSPE_ISEL_CORE} ${CMAKE_CURRENT_LIST_DIR}/stokeworkers.lisp)
+ctil_golden(isel_stokeworkers_w4 --eval ${XSPE_GOLDEN_DIR}/isel_stokeworkers.out ${XSPE_CORE} ${XSPE_ISEL_CORE}
+    ${CMAKE_CURRENT_LIST_DIR}/stokeworkers.lisp)
+xspe_ctil_opts(TESTS isel_stokeworkers OPTS --workers 1 --gpu-cal ${CMAKE_CURRENT_LIST_DIR}/gpucal_fixture.txt)
+xspe_ctil_opts(TESTS isel_stokeworkers_w4 OPTS --workers 4 --gpu-cal ${CMAKE_CURRENT_LIST_DIR}/gpucal_fixture.txt)
 # the store's failures named, each with its value: a width it cannot keep, a capacity reached
 add_test(NAME isel_egwidth COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_egwidth.rsp --eval ${xspe_ctil_cache_args} ${XSPE_CORE} ${XSPE_ISEL_CORE}
     ${CMAKE_CURRENT_LIST_DIR}/egwidth.lisp)

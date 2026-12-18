@@ -1,0 +1,13 @@
+pinned search 1: 8 chains, hits ((:SUB (:VAR 1) (:NEG (:VAR 0))))
+pinned search 2: 8 chains, hits ((:ADD (:VAR 0) (:VAR 1)) (:ADD (:VAR 1) (:VAR 0)))
+pinned search 3: 8 chains, hits ((:ADD (:VAR 0) (:VAR 1)) (:ADD (:VAR 1) (:VAR 0)) (:SUB (:VAR 0) (:NEG (:VAR 1))))
+pinned search 4: 8 chains, hits ((:ADD (:VAR 0) (:VAR 1)) (:ADD (:VAR 1) (:VAR 0)) (:ADD (:ADD (:VAR 0) (:VAR 1)) 0))
+pinned search 5: 8 chains, hits ((:ADD (:VAR 1) (:VAR 0)) (:MUL 4 (:VAR 0)))
+pinned search 6: 8 chains, hits ((:ADD (:VAR 0) (:VAR 1)) (:ADD (:VAR 1) (:VAR 0)))
+solved search 1: 1 chains, hits NIL
+solved search 2: 1 chains, hits ((:ADD (:VAR 1) (:VAR 0)))
+solved search 3: 2 chains, hits ((:ADD (:VAR 0) (:VAR 1)))
+solved search 4: 3 chains, hits ((:ADD (:VAR 1) (:VAR 0)))
+solved search 5: 4 chains, hits ((:MUL 4 (:VAR 0)))
+solved search 6: 4 chains, hits ((:ADD (:VAR 0) (:VAR 1)))
+[exit 0]

@@ -973,8 +973,6 @@ xspe_switch(ps4-write-back VAR XSPE_PS4_WRITE_BACK
     DOC "the PS4's flipped GPU-drawn buffers are copied back to guest memory (re-tiled) at every flip: waits for the device")
 xspe_switch(isel-superopt VAR XSPE_ISEL_SUPEROPT DEFAULT ON
     DOC "run the ported superoptimization engines (e-graph/fusion, SAT holes/snippet DB, STOKE MCMC) during isel plan search")
-xspe_switch(stoke-gpu VAR XSPE_STOKE_GPU DEFAULT OFF
-    DOC "ask the GPU for STOKE MCMC's chains (64 of them) during isel plan search; they run on the CPU until ctil's kernel dispatch (stokecore.lisp)")
 # The kit as a Compiler Explorer (tools/gui's Explore tab): --explore FILE puts the main CPU's code in FILE through
 # the kit's own recompiler and writes the host code it makes (docs/run.md, "Explore"). Off by default: the kit is
 # then without the guest's assembler tables and the host's disassembler, and refuses --explore with a message.
@@ -1795,5 +1793,5 @@ if(NOT xspe_switches_reported)
     else()
         message(STATUS "Page tables: ${xspe_pt_default} (pt-sparse, from ${XSPE_SWITCH_FROM_pt-sparse})")
     endif()
-    message(STATUS "isel superopt engines: ${XSPE_ISEL_SUPEROPT} (XSPE_ISEL_SUPEROPT, from ${XSPE_SWITCH_FROM_isel-superopt}); STOKE GPU: ${XSPE_STOKE_GPU} (XSPE_STOKE_GPU, from ${XSPE_SWITCH_FROM_stoke-gpu})")
+    message(STATUS "isel superopt engines: ${XSPE_ISEL_SUPEROPT} (XSPE_ISEL_SUPEROPT, from ${XSPE_SWITCH_FROM_isel-superopt})")
 endif()

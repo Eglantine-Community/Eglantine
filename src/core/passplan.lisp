@@ -2301,6 +2301,105 @@
             (setq best d best-c c)))))
     best))
 
+(defun pp-rt-least-cost (tbl op-kind items fixed-in item-in item-out src-mem dst-mem)
+  "PP-RT-ITEMS-COST of the domain PP-RT-PICK-ITEMS picks for ITEMS (the least legal price), or 0 when none is legal"
+  (declare (type pp-rt-table tbl) (type u32 op-kind src-mem dst-mem) (type u64 items fixed-in item-in item-out))
+  (let ((d (pp-rt-pick-items tbl op-kind items fixed-in item-in item-out src-mem dst-mem)))
+    (declare (type u32 d))
+    (if (= d #xFFFFFFFF) 0 (pp-rt-items-cost tbl d op-kind items fixed-in item-in item-out src-mem dst-mem))))
+
+(defun pp-rt-items-within (tbl op-kind lo hi budget fixed-in item-in item-out src-mem dst-mem)
+  "the largest count from LO to HI whose least price (PP-RT-LEAST-COST) is within BUDGET, in the table's unit: an
+   op whose count is the solve's to pick (an :items range), priced as every count is -> the count, or 0 when even
+   LO's price is past BUDGET (or no domain is legal). A count's least price grows with it (every domain's does),
+   so the counts within BUDGET are LO to one count: a bisection finds it"
+  (declare (type pp-rt-table tbl) (type u32 op-kind src-mem dst-mem)
+           (type u64 lo hi fixed-in item-in item-out) (type (unsigned-byte 128) budget))
+  (if (or (> lo hi) (= (pp-rt-pick-items tbl op-kind lo fixed-in item-in item-out src-mem dst-mem) #xFFFFFFFF)
+          (> (pp-rt-least-cost tbl op-kind lo fixed-in item-in item-out src-mem dst-mem) budget))
+      0
+      (let ((a lo) (b hi))
+        (declare (type u64 a b))
+        (if (<= (pp-rt-least-cost tbl op-kind b fixed-in item-in item-out src-mem dst-mem) budget)
+            b
+            (progn
+              ;; A within, B past
+              (loop while (> (- b a) 1)
+                    do (let ((m (+ a (ash (- b a) -1))))
+                         (declare (type u64 m))
+                         (if (<= (pp-rt-least-cost tbl op-kind m fixed-in item-in item-out src-mem dst-mem) budget)
+                             (setq a m)
+                             (setq b m))))
+              a)))))
+
+;;; ---- a count the solve picks for a loop of ctil's own (an :items range within a pass's budget) ----------------
+;;;
+;;; With ctil's engines lowered from a calibration that prices an effort step (ctil --gpu-cal, docs/ctil.md "GPU
+;;; kernels"), ctil carries each independent loop's table as plancore priced it (%LOOP-PRICES). A caller that picks
+;;; the loop's count asks PASSPLAN-LOOP-COUNT: the largest count whose least price is within the effort the pass has
+;;; spent so far (EFFORT-SPENT) at the step's price, PP-RT-ITEMS-WITHIN on that table; --set SETTING=N pins it.
+
+(defun passplan-items-check (v hi setting what)
+  "the count of --set SETTING=V -> (values count nil), or (values nil why) when V is not an integer from 1 to HI
+   (WHY names V, WHAT and the range)"
+  (let ((n (and (stringp v) (> (length v) 0) (<= (length v) 9) (every #'digit-char-p v) (parse-integer v))))
+    (if (and n (<= 1 n hi))
+        (values n nil)
+        (values nil (format nil "--set ~A=~A: ~A are an integer from 1 to ~D" setting v what hi)))))
+
+(defun passplan-prices-within (prices budget lo hi)
+  "the largest count from LO to HI whose least price in PRICES (a %LOOP-PRICES table) is within BUDGET, its
+   unit's -> (values count domain price), PP-RT-ITEMS-WITHIN on the table rebuilt; (values LO nil nil) when even
+   LO's is past BUDGET"
+  (let ((tbl (make-pp-rt-table)) (doms (getf prices :domains)) (kib (getf prices :xfer-kib))
+        (fixed (getf prices :fixed-in)) (in (getf prices :item-in)) (out (getf prices :item-out)) (nmem 1))
+    (loop for d in doms for i from 0
+          do (let ((k (+ (* i 32) +pp-op-dispatch+)))
+               (setq nmem (max nmem (1+ (getf d :mem))))
+               (setf (aref (pprt-dom-mem tbl) i) (getf d :mem) (aref (pprt-dom-op-mask tbl) i) (ash 1 +pp-op-dispatch+)
+                     (aref (pprt-dom-launch tbl) i) (getf d :launch) (aref (pprt-dom-per-item tbl) k) (getf d :per)
+                     (aref (pprt-dom-item-lat tbl) k) (getf d :lat))
+               (pp-rt-set-domain-avail tbl i (getf d :avail))))
+    (setf (pprt-ndomains tbl) (length doms) (pprt-nmems tbl) nmem)
+    (loop for m from 1 below (min nmem 8)
+          do (setf (aref (pprt-xfer-per-kib tbl) m) (nth m kib) (aref (pprt-xfer-per-kib tbl) (* m 8)) (nth m kib)))
+    (let ((n (pp-rt-items-within tbl +pp-op-dispatch+ lo hi budget fixed in out 0 0)))
+      (if (= n 0)
+          (values lo nil nil)
+          (let ((d (pp-rt-pick-items tbl +pp-op-dispatch+ n fixed in out 0 0)))
+            (values n d (pp-rt-items-cost tbl d +pp-op-dispatch+ n fixed in out 0 0)))))))
+
+(defun passplan-loop-items (pin prices spent &key default hi setting what)
+  "a loop's count -> (values count why): PIN (a --set SETTING value, or nil) when given; else the solve's
+   (PASSPLAN-PRICES-WITHIN, 1 to HI) with PRICES (the loop's %LOOP-PRICES table) and SPENT (EFFORT-SPENT) steps at
+   the table's price of a step; else DEFAULT. WHY says which, and the solve's numbers"
+  (cond (pin (multiple-value-bind (n why) (passplan-items-check pin hi setting what)
+               (unless n (error "~A" why))
+               (values n (format nil "pinned (--set ~A=~D)" setting n))))
+        ((null prices) (values default (format nil "no calibration: ~D, the option's default" default)))
+        ((null spent) (values default (format nil "no pass's budget under way: ~D, the option's default" default)))
+        (t (let ((budget (* spent (getf prices :step))))
+             (multiple-value-bind (n d price) (passplan-prices-within prices budget 1 hi)
+               (values n
+                       (if d
+                           (format nil "the pass spent ~D steps at ~D a step: within ~D, the least price ~D on ~A (thousandths of a cycle)"
+                                   spent (getf prices :step) budget price
+                                   (let ((dp (nth d (getf prices :domains))))
+                                     (case (getf dp :kind)
+                                       (0 "one thread") (1 "the workers")
+                                       (t (format nil "GPU slot ~D" (getf dp :slot))))))
+                           (format nil "the pass spent ~D steps at ~D a step: ~D is past even one item's price, one"
+                                   spent (getf prices :step) budget))))))))
+
+(defun passplan-loop-count (fn &key default hi setting what label)
+  "the count of ctil's loop of function FN (PASSPLAN-LOOP-ITEMS): --set SETTING's pin, ctil's table of the loop
+   (%LOOP-PRICES) and the effort spent; --plan-debug says LABEL, the count and why -> (values count why)"
+  (multiple-value-bind (n why)
+      (passplan-loop-items #+ctil (%setting setting) #-ctil nil #+ctil (%loop-prices fn) #-ctil nil (effort-spent)
+                           :default default :hi hi :setting setting :what what)
+    #+ctil (%plan-debug (format nil "~A ~D: ~A" label n why))
+    (values n why)))
+
 (defun pp-rt-env-knee (env n max-n)
   "N a count where a domain's price changes its line (or its legality): kept, in order, once"
   (declare (type pp-rt-env env) (type u64 n max-n))

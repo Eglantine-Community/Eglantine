@@ -3,6 +3,7 @@
  */
 #define _DEFAULT_SOURCE /* glibc: clock_gettime under -std=c99 */
 #include "lisp.h"
+#include "engine.h"
 #include "gpudisp.h"
 #include "value.h"
 
@@ -3338,6 +3339,59 @@ DEF(p_setting)
 	return v ? mk_str(v, strlen(v)) : NIL;
 }
 
+static L plist_u64(L pl, const char *key, uint64_t v)
+{
+	return cons(intern(key), cons(mk_int(iv_from_u64(v)), pl));
+}
+
+/* (%loop-prices "FN") -> the table plancore priced the independent loop of function FN of an engine with, when
+ * ctil's engines were lowered with a calibration that prices an effort step (engine.h's ctil_loop_prices,
+ * --gpu-cal): (:step S :fixed-in B :item-in B :item-out B :domains ((:avail :mem :kind :slot :launch :per :lat)
+ * ...) :xfer-kib (K ...)), each price in the build CPU model's thousandths of a cycle; NIL when none */
+DEF(p_loop_prices)
+{
+	const char *fn = str_arg(A0, form);
+	int i, k;
+	for (i = 0; ctil_engines[i]; i++)
+		for (k = 0; k < ctil_engines[i]->nloops; k++) {
+			const struct ctil_loop_prices *lp = &ctil_engines[i]->loops[k];
+			L doms = NIL, kib = NIL, pl = NIL;
+			uint32_t d;
+			if (strcmp(lp->fn, fn))
+				continue;
+			for (d = lp->ndom; d-- > 0;) {
+				L dp = NIL;
+				dp = plist_u64(dp, ":LAT", lp->lat[d]);
+				dp = plist_u64(dp, ":PER", lp->per[d]);
+				dp = plist_u64(dp, ":LAUNCH", lp->launch[d]);
+				dp = plist_u64(dp, ":SLOT", lp->slot[d]);
+				dp = plist_u64(dp, ":KIND", lp->kind[d]);
+				dp = plist_u64(dp, ":MEM", lp->mem[d]);
+				dp = plist_u64(dp, ":AVAIL", lp->avail[d]);
+				doms = cons(dp, doms);
+			}
+			for (d = CTIL_LOOP_DOMS; d-- > 0;)
+				kib = cons(mk_int(iv_from_u64(lp->xfer_kib[d])), kib);
+			pl = cons(intern(":XFER-KIB"), cons(kib, pl));
+			pl = cons(intern(":DOMAINS"), cons(doms, pl));
+			pl = plist_u64(pl, ":ITEM-OUT", lp->item_out);
+			pl = plist_u64(pl, ":ITEM-IN", lp->item_in);
+			pl = plist_u64(pl, ":FIXED-IN", lp->fixed_in);
+			pl = plist_u64(pl, ":STEP", lp->step);
+			return pl;
+		}
+	return NIL;
+}
+
+/* (%plan-debug [TEXT]) -> T under ctil --plan-debug, and TEXT on stderr as "ctil: TEXT": a plan the Lisp makes says
+ * there what it picked and why (the C's plans say it as lower.c's --plan-debug does) */
+DEF(p_plan_debug)
+{
+	if (ctil_opt.plan_debug && args != NIL && A0 != NIL)
+		fprintf(stderr, "ctil: %s\n", str_arg(A0, form));
+	return ctil_opt.plan_debug ? T : NIL;
+}
+
 static L gpu_tier_sym(uint8_t tier)
 {
 	switch (tier) {
@@ -3723,6 +3777,8 @@ void builtins_init(void)
 	defprim("%SETTING", p_setting, 1, 1);
 	defprim("%GPU-SLOTS", p_gpu_slots, 0, 0);
 	defprim("%GPU-PROBE", p_gpu_probe, 0, 1);
+	defprim("%LOOP-PRICES", p_loop_prices, 1, 1);
+	defprim("%PLAN-DEBUG", p_plan_debug, 0, 1);
 	defprim("%CPU-PROBE", p_cpu_probe, 0, 0);
 	defprim("%GPU-DISPATCH", p_gpu_dispatch, 8, 8);
 	defprim("LOAD", p_load, 1, 1);

@@ -4,9 +4,11 @@
 # GPU, their own times appended to OUT (gpukern_run.c --calibrate): what ctil --gpu-cal OUT plans from. Run it on a
 # quiet machine (lock.sh measure): the measures are kept as they are.
 # cmake -DCTIL=<ctil> -DOUT=<file> -DWORK=<dir> "-DINPUT=<the kit's files>" -DRUNNER=<gpukern_run.c> -DBTIL=<dir>
-#       -DRT=<dir> -DPLATRES=<dir> -DVKRES=<dir> -DVKINC=<dir> -DVKLIB=<lib> [-DCHECK=1] -P gpucal.cmake
-# CHECK (the test isel_gpucal): OUT has the kernels of the searches, and two lowerings of the kit from it are the
-# same C, its plans priced by the kernels' measures.
+#       -DRT=<dir> -DPLATRES=<dir> -DVKRES=<dir> -DVKINC=<dir> -DVKLIB=<lib> ["-DSTEP_INPUT=<files>"] [-DCHECK=1]
+#       -P gpucal.cmake
+# STEP_INPUT: the files tests/isel/gpucal_step.lisp needs (the x86-64 host's isel), to price an effort step
+# CHECK (the test isel_gpucal): OUT has the kernels of the searches and the step's price, and two lowerings of the
+# kit from it are the same C, its plans priced by the kernels' measures.
 cmake_minimum_required(VERSION 3.28)
 if(CTIL_OPTS)
     list(APPEND CTIL ${CTIL_OPTS})
@@ -18,6 +20,18 @@ file(MAKE_DIRECTORY ${WORK})
 execute_process(COMMAND ${CTIL} --gpu-calibrate ${OUT} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "ctil --gpu-calibrate ${OUT} failed (${rc}): ${out}${err}")
+endif()
+# an effort step's price (core's EFFORT-CHECK): the cover's searches of tests/isel/gpucal_step.lisp, over their time
+if(STEP_INPUT)
+    execute_process(COMMAND ${CTIL} --eval ${STEP_INPUT} ${CMAKE_CURRENT_LIST_DIR}/gpucal_step.lisp
+        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+    string(REGEX MATCH "step [0-9]+" step "${out}")
+    if(NOT rc EQUAL 0 OR NOT step)
+        message(FATAL_ERROR "gpucal: the effort step's price failed (${rc}): ${out}${err}")
+    endif()
+    string(REGEX MATCH "# [^\n]*" note "${out}")
+    file(APPEND ${OUT} "# an effort step's price (tests/isel/gpucal_step.lisp: ${note})\n${step}\n")
+    message("gpucal: ${step} fs (${note})")
 endif()
 file(STRINGS ${OUT} slots REGEX "^slot ")
 if(NOT slots)
@@ -63,6 +77,10 @@ endif()
 file(STRINGS ${OUT} kernels REGEX "^kernel ")
 if(NOT kernels)
     message(FATAL_ERROR "gpucal: ${OUT} has no kernel line after gpukern_run --calibrate")
+endif()
+file(STRINGS ${OUT} steps REGEX "^step [0-9]+$")
+if(STEP_INPUT AND NOT steps)
+    message(FATAL_ERROR "gpucal: ${OUT} has no step line")
 endif()
 foreach(n 1 2)
     execute_process(COMMAND ${CTIL} --gpu-cal ${OUT} --recognise --plan-debug --emit ${WORK}/priced${n}.c ${INPUT}
