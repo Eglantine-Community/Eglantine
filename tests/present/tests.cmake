@@ -64,10 +64,7 @@ if(XSPE_MACHINE STREQUAL "ps3")
 else()
     set(present_rsx OFF)
 endif()
-set(present_rsx_grv ${XSPE_CORE_FMODEL_UNSAFE} ${PROJECT_SOURCE_DIR}/src/core/grv.lisp
-    ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${CMAKE_CURRENT_BINARY_DIR}/grvspvpl_unsafe.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp)
+set(present_rsx_grv ${XSPE_CORE_FMODEL_UNSAFE} ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp)
 set(present_lisp ${XSPE_CORE} ${XSPE_LIB} ${XSPE_RSX} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
     ${present_rsx_grv} ${XSPE_ISEL_RSXVK} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
 if(present_rsx)

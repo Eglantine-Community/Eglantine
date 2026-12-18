@@ -40,7 +40,8 @@
             sx-begin sx-end sx-gid sx-const sx-param sx-mem-read sx-mem-write sx-mem-and sx-mem-or sx-out-write
             sx-when-begin sx-when-end sx-private sx-load sx-store
             sx-ctl-if sx-ctl-else sx-ctl-end sx-loop-enter sx-loop-cond sx-loop-cont sx-loop-exit
-            *sx-mem-w* *sx-mem-h* *sx-mem-bits*)))
+            *sx-mem-w* *sx-mem-h* *sx-mem-bits* *sx-wrote-mem* *sx-wrote-out*
+            *sx-vk-raster* *sxg-group-y-log2* *sx-image-io*)))
 
 (defconstant +sxg-bindings+ 4 "the bindings a shader may use: 0 to 3")
 
@@ -50,7 +51,9 @@
          (type (simple-array u32 (128)) *sxg-pend*)
          (type (simple-array u32 (256)) *sxg-saved*)
          (type (simple-array (unsigned-byte 8) (65536)) *sxg-kinds*)
-         (type u32 *sxg-depth* *sxg-kinds-hi* *sx-mem-w* *sx-mem-h* *sx-mem-bits*))
+         (type u32 *sxg-depth* *sxg-kinds-hi* *sx-mem-w* *sx-mem-h* *sx-mem-bits*
+               *sxg-group-y-log2* *sx-image-io* *sx-vk-raster*)
+         (type u8 *sx-wrote-mem* *sx-wrote-out*))
 (defvar *sxg-state* (make-array 4 :element-type 'u32 :initial-element 0) "each binding's current state")
 (defvar *sxg-pend* (make-array 128 :element-type 'u32 :initial-element 0)
   "each binding's loads of its current state (32 a binding)")
@@ -64,6 +67,11 @@
 (defparameter *sx-mem-w* 1024 "local memory width in words (power of two)")
 (defparameter *sx-mem-h* 4096 "local memory height in rows (power of two)")
 (defparameter *sx-mem-bits* 32 "local memory texel width in bits")
+(defparameter *sxg-group-y-log2* 0 "log2 of Y workgroup dimension (0 for 1D, 3 for 8x8 Vulkan rasterizer)")
+(defparameter *sx-image-io* 0 "1: emit 2D storage-image load/store/texel-atomics on bindings 0 and 2 (Vulkan rasterizer)")
+(defparameter *sx-vk-raster* 0 "1 when Vulkan raster.lisp is active: SX-BEGIN selects 8x8 workgroups and image I/O")
+(defparameter *sx-wrote-mem* 0 "1 when current SX shader writes binding 0 (mem)")
+(defparameter *sx-wrote-out* 0 "1 when current SX shader writes binding 2 (out)")
 
 (declaim (type (simple-array u32 (64)) *sxg-vals* *sxg-vtys*)
          (type (simple-array u32 (512)) *sxg-ifs*)
@@ -128,16 +136,22 @@
 (defun sxg-dconst (bits) (declare (type u64 bits)) (sxg-note (isel::grv-const64 bits) 4))
 
 (defun sxg-gid (k)
-  "component K of the invocation's global id: x the group's lanes (2^ISEL::*GRV-GROUP-LOG2*: the back end's) after
-   the groups before, y the group's"
+  "component K of the invocation's global id: x/y scaled by *GRV-GROUP-LOG2* and *SXG-GROUP-Y-LOG2*"
   (declare (type u32 k))
-  (if (= k 0)
-      (sxg-node "add" (sxg-node "shl" (sxg-node "group-id" :imm 0) (sxg-const isel::*grv-group-log2*))
-                (sxg-node "local-id" :imm 0))
-      (sxg-node "group-id" :imm k)))
+  (cond ((= k 0)
+         (sxg-node "add" (sxg-node "shl" (sxg-node "group-id" :imm 0) (sxg-const isel::*grv-group-log2*))
+                   (sxg-node "local-id" :imm 0)))
+        ((and (= k 1) (> *sxg-group-y-log2* 0))
+         (sxg-node "add" (sxg-node "shl" (sxg-node "group-id" :imm 1) (sxg-const *sxg-group-y-log2*))
+                   (sxg-node "local-id" :imm 1)))
+        (t (sxg-node "group-id" :imm k))))
 
-;; SX's own names (sx.lisp's), for the forms both sinks share (detilebody.lisp, guest-gs.lisp)
-(defun sx-begin () (sxg-begin))
+;; SX's own names, for the forms all GPU backends share (detilebody.lisp, sxspr.lisp, guest-gs.lisp)
+(defun sx-begin ()
+  (setq *sx-wrote-mem* 0 *sx-wrote-out* 0)
+  (when (= *sx-vk-raster* 1)
+    (setq isel::*grv-group-log2* 3 *sxg-group-y-log2* 3 *sx-image-io* 1))
+  (sxg-begin))
 (defun sx-const (v) (declare (type s32 v)) (sxg-const (wrap 32 v)))
 (defun sx-gid (k) (declare (type u32 k)) (sxg-gid k))
 
@@ -267,25 +281,38 @@
   (let ((xx (sxg-node "and" x (sxg-const (- *sx-mem-w* 1))))
         (yy (sxg-node "and" y (sxg-const (- *sx-mem-h* 1)))))
     (declare (type u32 xx yy))
-    (sxg-load 0 (sxg-mem-addr xx yy))))
+    (if (= *sx-image-io* 1)
+        (sxg-image-load 0 xx yy)
+        (sxg-load 0 (sxg-mem-addr xx yy)))))
 
 (defun sx-mem-write (x y v)
   "store word V at (X, Y) of local memory (binding 0); masked to 16 bits when *SX-MEM-BITS* is 16"
   (declare (type u32 x y v))
+  (setq *sx-wrote-mem* 1)
   (let ((val (if (= *sx-mem-bits* 16) (sxg-node "and" v (sxg-const #xFFFF)) v)))
     (declare (type u32 val))
-    (sxg-store 0 (sxg-mem-addr x y) val)))
+    (if (= *sx-image-io* 1)
+        (sxg-image-store 0 x y val)
+        (sxg-store 0 (sxg-mem-addr x y) val))))
+
+(defun sxg-atomic-mem-addr (x y)
+  (declare (type u32 x y))
+  (if (= *sx-image-io* 1)
+      (sxg-node "or" (sxg-node "and" x (sxg-const #xFFFF)) (sxg-node "shl" y (sxg-const 16)))
+      (sxg-mem-addr x y)))
 
 (defun sx-mem-and (x y v)
   "atomically AND V into word (X, Y) of local memory (binding 0)"
   (declare (type u32 x y v))
-  (sxg-atomic-and 0 (sxg-mem-addr x y) v)
+  (setq *sx-wrote-mem* 1)
+  (sxg-atomic-and 0 (sxg-atomic-mem-addr x y) v)
   nil)
 
 (defun sx-mem-or (x y v)
   "atomically OR V into word (X, Y) of local memory (binding 0)"
   (declare (type u32 x y v))
-  (sxg-atomic-or 0 (sxg-mem-addr x y) v)
+  (setq *sx-wrote-mem* 1)
+  (sxg-atomic-or 0 (sxg-atomic-mem-addr x y) v)
   nil)
 
 (declaim (type u32 *sx-out-bgrx*))
@@ -298,16 +325,21 @@
   "store opaque pixel (R, G, B, 255) at (X, Y) of the output picture (binding 2, stride :W), its bytes in the
    order *SX-OUT-BGRX* gives"
   (declare (type u32 x y r g b))
-  (let* ((w (sxg-param (sxg-const 3)))
-         (addr (sxg-node "shl" (sxg-node "add" (sxg-node "mul" y w) x) (sxg-const 2)))
-         (lo (if (= *sx-out-bgrx* 0) r b))
+  (setq *sx-wrote-out* 1)
+  (let* ((lo (if (= *sx-out-bgrx* 0) r b))
          (hi (if (= *sx-out-bgrx* 0) b r))
          (rg (sxg-node "or" (sxg-node "and" lo (sxg-const 255))
                        (sxg-node "shl" (sxg-node "and" g (sxg-const 255)) (sxg-const 8))))
          (ba (sxg-node "or" (sxg-node "shl" (sxg-node "and" hi (sxg-const 255)) (sxg-const 16))
-                       (sxg-const #xFF000000))))
-    (declare (type u32 w addr lo hi rg ba))
-    (sxg-store 2 addr (sxg-node "or" rg ba))))
+                       (sxg-const #xFF000000)))
+         (px (sxg-node "or" rg ba)))
+    (declare (type u32 lo hi rg ba px))
+    (if (= *sx-image-io* 1)
+        (sxg-image-store 2 x y px)
+        (let* ((w (sxg-param (sxg-const 3)))
+               (addr (sxg-node "shl" (sxg-node "add" (sxg-node "mul" y w) x) (sxg-const 2))))
+          (declare (type u32 w addr))
+          (sxg-store 2 addr px)))))
 
 ;;; ---- 32/64-bit integer and float value helpers
 

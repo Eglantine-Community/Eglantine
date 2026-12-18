@@ -125,7 +125,7 @@
     #:bits-f32 #:f+ #:f- #:f* #:f/ #:f< #:f<= #:f> #:f>= #:f= #:fmax #:fabs #:ffloor #:floor-i32
     #:floor-i64
     #:sx-begin #:sx-end #:sx-gid #:sx-const #:sx-param #:sx-mem-write #:sx-mem-and #:sx-mem-or #:sx-out-write
-    #:sx-when-begin #:sx-when-end #:sx-op-banned-p #:sx-rem-sdiv #:sx-private #:sx-load #:sx-store #:sx-ctl-if
+    #:sx-when-begin #:sx-when-end #:sx-private #:sx-load #:sx-store #:sx-ctl-if
     #:sx-ctl-else #:sx-ctl-end #:sx-loop-enter #:sx-loop-cond #:sx-loop-cont #:sx-loop-exit
     ;; the device layer (hosts.lisp), declared once for every machine
     #:host-vkp-title #:host-vkp-title-fact #:*ref-title* #:host-vkp-video-mode #:host-vkp-surface-size

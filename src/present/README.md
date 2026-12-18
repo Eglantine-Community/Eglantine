@@ -36,8 +36,7 @@ areas, before `src/isel` (whose pairs use it).
 | `frame.lisp` | the Vulkan presenter: frames, renderings to the state's targets, clears, pipelines (`present-pass`, `present-clear`, `present-pipeline`, `present-frame-end`); `present-gpu-open`/`-close`, which a GPU's pair defines again |
 | `mtlpkg.lisp`, `mtlhosts.lisp`, `mtlshade.lisp`, `mtlstate.lisp`, `mtlframe.lisp` | the Metal 4 presenter (`XSPE_GPU=mtl`) over `ISA.MTL`, binary AIR 2.9 (`ISA.AIR`), and `tools/ctil/resolute/metal`, sharing `state.lisp`, `common.lisp`, and `texcache.lisp` |
 | `picture.lisp` | pictures a machine makes itself (a display area read on the CPU), uploaded and shown (`present-picture`, `present-show`) |
-| `sx.lisp` | integer shader expressions: Lisp forms written as SPIR-V instructions when a shader is built (`sx`, `define-sx`, `define-sx-params`), and the bodies of a machine's lane functions (`deflane`) |
-| `sxgrv.lisp` | the non-Vulkan sink for `sx`: builds the same shader forms as `grv` RVSDG nodes (`src/isel/grv.lisp`) for raw GPU and CPU compute hosts (`amdgpu`, `i915`, `sw`, `adreno`) |
+| `sxgrv.lisp` | integer shader expressions (`sx`, `define-sx`, `define-sx-params`, `deflane`): builds shader forms as `core:grv` RVSDG nodes (`src/core/grv.lisp`), lowered to SPIR-V by `grvspv.lisp` on Vulkan and to native shaders on raw GPU / CPU hosts (`amdgpu`, `i915`, `sw`, `adreno`) |
 | `texcache.lisp` | the generic texture cache, for every GPU and both hosts: entries by key (address, format, size, levels, layout, tile mode, pitch), a fixed bound of 256 taken over in turn, and page buckets whose write serials make an entry invalid, skipping bumps on unread buckets (`texcache-find`, `-uploaded`, `-wrote`, `-range-now`) |
 | `input.lisp` | the generic vertex input and constant buffers: a draw's buffers, named by guest address in the abstract state, staged into the upload space (`present-stage-inputs`) through `present-guest-put`, which a machine defines over its memory; at most 64 KiB a buffer |
 | `detile.lisp` | a texture layout's detile compute shader, written through SX from the machine's own offset lane function, as the Vita's layouts are (`docs/texfmt.md`, "Layouts"; `define-detile`; the Switch's from `mx-bl-offset`), a word path and a byte path; blocks of at most 16 MiB (`detile-reserve`) |
@@ -324,8 +323,9 @@ hardware has a texture cache that neither models). Drawn: the rules
 `index4`, `index8`, `a1b5g5r5` in the same memory. The GS's (`gs-corners`,
 local memory layouts) are counted as skipped (TODO).
 
-The shaders are built once at `present-raster-open` with `sx`
-(`sx.lisp` on Vulkan, `sxgrv.lisp` on raw GPU and CPU hosts). `sxspr.lisp`
+The shaders are built once at `present-raster-open` with `sx` (`sxgrv.lisp`
+into `core:grv`, lowered through `grvspv.lisp` on Vulkan and the native back
+ends on raw GPU and CPU hosts). `sxspr.lisp`
 holds the host-neutral PS1 `psx-spans` shaders and primitive setup over the
 `present-raster-*` compute surface implemented by `raster.lisp` (Vulkan),
 `amraster.lisp` (`amdgpu`), `swgrvraster.lisp` (`sw` and `adreno`), and

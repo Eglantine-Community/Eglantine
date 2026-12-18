@@ -13,8 +13,20 @@ endif()
 if(NOT DEFINED XSPE_TEXDEC_SPV_LISP)
     set(XSPE_TEXDEC_SPV_LISP ${XSPE_GEN_DIR}/texdecspv.lisp)
 endif()
+if(NOT DEFINED XSPE_GRVSPV_PLANS)
+    set(XSPE_GRVSPV_PLANS ${XSPE_GEN_DIR}/grvspvpl.lisp)
+endif()
 set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/bufplan.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/fmodelunsafe.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grv.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvexp.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvpass.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvpeep.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/grvcover.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
+    ${XSPE_GRVSPV_PLANS}
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp
     ${CMAKE_CURRENT_LIST_DIR}/hosts.lisp
     ${CMAKE_CURRENT_LIST_DIR}/shader.lisp
@@ -27,7 +39,7 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/spvadapt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/paircache.lisp
     ${CMAKE_CURRENT_LIST_DIR}/picture.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/sx.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/sxgrv.lisp
     ${CMAKE_CURRENT_LIST_DIR}/raster.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sxspr.lisp
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/texcache.lisp

@@ -53,25 +53,19 @@
 (in-package :present)
 
 (defun detile-div (a b)
-  "A / B (ids of values that are not negative)"
+  "A / B (grv nodes of values that are not negative)"
   (declare (type u32 a b))
-  (isa.spirv:spv-op *present-spv* OpSDiv *sx-i32* :new a b))
+  (sxg-node "sdiv" a b))
 
 (defun detile-rem (a b)
+  "A rem B (grv nodes of values that are not negative)"
   (declare (type u32 a b))
-  (if (sx-op-banned-p "OpSRem")
-      (let* ((q (isa.spirv:spv-op *present-spv* OpSDiv *sx-i32* :new a b))
-             (p (isa.spirv:spv-op *present-spv* OpIMul *sx-i32* :new q b)))
-        (isa.spirv:spv-op *present-spv* OpISub *sx-i32* :new a p))
-      (isa.spirv:spv-op *present-spv* OpSRem *sx-i32* :new a b)))
+  (sxg-node "srem" a b))
 
 (defun detile-store (index value)
-  "word INDEX (an i32 id) of the block := VALUE"
+  "word INDEX (a grv node) of the block := VALUE"
   (declare (type u32 index value))
-  (isa.spirv:spv-op *present-spv* OpStore
-                    (isa.spirv:spv-op *present-spv* OpAccessChain *sx-p-param* :new *sx-params* (sx-const 0) index)
-                    value)
-  nil)
+  (sxg-store 1 (sxg-node "add" (sxg-node "param" :imm 0) (sxg-node "shl" index (sxg-const 2))) value))
 
 ;;; ---- the blocks and the shader -------------------------------------------------------------------------------
 
@@ -106,67 +100,32 @@
     (host-vkp-put32 (+ at 20) (max 16 (+ 15 src-words)))
     at))
 
-(defun detile-begin-head ()
-  "the compute module's head up to ExecutionMode (block at set 1 binding 2, invocation id, 64/wg) -> main id"
-  (let ((m *present-spv*))
-    (present-spv-clear m)
-    (sx-reset-tables)
-    (isa.spirv:spv-op m OpCapability 'Shader)
-    (isa.spirv:spv-op m OpMemoryModel 'Logical 'GLSL450)
-    (let ((main (isa.spirv::spv-id m)))
-      (setq *sx-void* (isa.spirv:spv-op m OpTypeVoid :new)
-            *sx-i32* (isa.spirv:spv-op m OpTypeInt :new 32 1)
-            *sx-u32* (isa.spirv:spv-op m OpTypeInt :new 32 0)
-            *sx-bool* (isa.spirv:spv-op m OpTypeBool :new))
-      (setq *sx-v3u* (isa.spirv:spv-op m OpTypeVector :new *sx-u32* 3))
-      (let* ((fn (isa.spirv:spv-op m OpTypeFunction :new *sx-void*))
-             (rt (isa.spirv:spv-op m OpTypeRuntimeArray :new *sx-i32*))
-             (st (isa.spirv:spv-op m OpTypeStruct :new rt))
-             (pst (isa.spirv:spv-op m OpTypePointer :new 'Uniform st))
-             (pgid (isa.spirv:spv-op m OpTypePointer :new 'Input *sx-v3u*)))
-        (setq *sx-main-fn-ty* fn
-              *sx-p-param* (isa.spirv:spv-op m OpTypePointer :new 'Uniform *sx-i32*)
-              *sx-params* (isa.spirv:spv-op-in m :types OpVariable pst :new 'Uniform)
-              *sx-gid* (isa.spirv:spv-op-in m :types OpVariable pgid :new 'Input))
-        (isa.spirv:spv-op m OpDecorate rt 'ArrayStride 4)
-        (isa.spirv:spv-op m OpMemberDecorate st 0 'Offset 0)
-        (isa.spirv:spv-op m OpDecorate st 'BufferBlock)
-        (isa.spirv:spv-op m OpDecorate *sx-params* 'DescriptorSet 1)
-        (isa.spirv:spv-op m OpDecorate *sx-params* 'Binding 2)
-        (isa.spirv:spv-op m OpDecorate *sx-gid* 'BuiltIn 'GlobalInvocationId)
-        (isa.spirv:spv-op m OpEntryPoint 'GLCompute main "main" *sx-gid*)
-        (isa.spirv:spv-op m OpExecutionMode main 'LocalSize 64 1 1))
-      main)))
-
-(defun detile-begin-main (main)
-  "start MAIN's entry function body and label"
-  (declare (type u32 main))
-  (let ((m *present-spv*))
-    (isa.spirv:spv-op m OpFunction *sx-void* main 'None *sx-main-fn-ty*)
-    (isa.spirv:spv-op m OpLabel :new))
-  main)
-
 (defun detile-begin ()
-  "the compute module's head: the block at set 1 binding 2, the invocation's id, 64 a workgroup"
-  (let ((main (detile-begin-head)))
-    (detile-begin-main main)))
+  "begin a 64-lane detile compute graph (flat SSBO at set 1 binding 2)"
+  (setq isel::*grv-group-log2* 6 *sxg-group-y-log2* 0 *sx-image-io* 0)
+  (sxg-begin))
+
+(defun detile-compile-spv ()
+  "close the detile graph and compile it via grvspv -> word count in ISEL:*GS-WORDS*, or 0"
+  (sxg-end)
+  (setq isel:*gs-sb-flat* 1 isel:*gs-sb-set* 1 isel:*gs-sb-base* 2 isel:*gs-sb-readonly* 0
+        isel:*gs-local-x* 64 isel:*gs-local-y* 1 isel:*gs-local-z* 1
+        isel:*gs-nan-preserve* 0 isel:*gs-denorm-preserve* 0 isel:*gs-use-iface* 0 isel:*gs-harness* 0
+        isel:*gs-const-pool-words* 0 isel:*gs-priv-words* 0 isel:*gs-raster-mem-bits* 0
+        isel::*gs-ban-srem* #.(if (driver-banned :spirv "OpSRem") 1 0))
+  (isel:grvspv-compile-stage (gfx-code shade-stage compute)))
 
 (defun detile-pipeline-of (p)
   "the module built since DETILE-BEGIN, ended, as a compute pipeline -> its handle, 0 on failure"
   (declare (type present p))
-  (sx-end)
-  (let* ((m *present-spv*) (words *present-spv-words*) (n (isa.spirv:spv-finish m words #x00010000)) (pipe 0))
+  (let ((n (detile-compile-spv)) (pipe 0))
     (declare (type u32 n) (type u64 pipe))
-    (unless (= n 0)
-      (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)))
-        (unless (= (vka-overflow a) 1)
-          (dotimes (i n) (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
-          (let ((module (vk-emit-shader-module a (pr-device p) code (* 4 n))))
-            (unless (= module 0)
-              (setq pipe (host-vkp-compute-pipeline module))
-              ;; the pipeline keeps what it needs of the module
-              (host-vk-destroy-shader-module (pr-device p) module 0))))
-        (vka-reset a)))
+    (when (> n 0)
+      (let ((module (present-vk-module (pr-device p) isel:*gs-words* n)))
+        (declare (type u64 module))
+        (unless (= module 0)
+          (setq pipe (host-vkp-compute-pipeline module))
+          (host-vk-destroy-shader-module (pr-device p) module 0))))
     pipe))
 
 (defun detile-run (p pipe at row-bytes rows word)

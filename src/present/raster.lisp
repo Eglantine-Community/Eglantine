@@ -10,6 +10,10 @@
 
 (in-package :present)
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (setq *sx-vk-raster* 1))
+(setq *sx-vk-raster* 1)
+
 (defconstant +raster-param-bytes+ 512)
 (defconstant +vkr-recs-total+ 16777216 "16 MiB dedicated batch records/states buffer (2 x 8 MiB in-flight slots)")
 (defconstant +vkr-recs-slot+   8388608 "8 MiB per in-flight slot in recs buffer")
@@ -263,32 +267,36 @@
     (when (= (aref *vkr-pipe-handles* i) pipeline)
       (return (aref *vkr-pipe-pass* i)))))
 
+(defun present-raster-compile-spv ()
+  "lower the active grv graph (SX-BEGIN ... SX-END) via grvspv -> word count in ISEL:*GS-WORDS*, or 0"
+  (setq isel:*gs-sb-flat* 2 isel:*gs-sb-set* 0 isel:*gs-sb-base* 0 isel:*gs-sb-readonly* 0
+        isel:*gs-local-x* 8 isel:*gs-local-y* 8 isel:*gs-local-z* 1
+        isel:*gs-nan-preserve* 0 isel:*gs-denorm-preserve* 0 isel:*gs-use-iface* 0 isel:*gs-harness* 0
+        isel:*gs-const-pool-words* 0 isel:*gs-priv-words* 0 isel:*gs-raster-mem-bits* *sx-mem-bits*
+        isel::*gs-ban-srem* #.(if (driver-banned :spirv "OpSRem") 1 0))
+  (isel:grvspv-compile-stage (gfx-code shade-stage compute)))
+
 (defun present-raster-module-pipeline ()
-  "the compute pipeline of the shader just built in *PRESENT-SPV* (SX-BEGIN ... SX-END) -> its handle, 0
-   when the module is incomplete (a section full, an id past SX's table) or the device refuses it"
-  (let ((m *present-spv*) (words *present-spv-words*) (a *present-arena*) (p *present*)
-        (pass (if (and (= *sx-wrote-out* 1) (= *sx-wrote-mem* 0)) 3 2)))
-    (declare (type u8 pass))
-    (let ((n (isa.spirv:spv-finish m words #x00010000)))
-      (if (= n 0)
+  "the compute pipeline of the shader just built (SX-BEGIN ... SX-END -> core:grv -> grvspv) -> handle, or 0"
+  (let* ((p *present*)
+         (pass (if (and (= *sx-wrote-out* 1) (= *sx-wrote-mem* 0)) 3 2))
+         (n (present-raster-compile-spv)))
+    (declare (type u8 pass) (type u32 n))
+    (when (or (= n 0)
+              (and (= isel:*gs-int64* 1) (= (host-vkp-shader-int64) 0))
+              (and (= isel:*gs-float64* 1) (= (host-vkp-shader-float64) 0)))
+      (return-from present-raster-module-pipeline 0))
+    (let ((module (present-vk-module (pr-device p) isel:*gs-words* n)))
+      (declare (type u64 module))
+      (if (= module 0)
           0
-          (let ((code (vk-alloc a "uint32_t" n)))
-            (if (= (vka-overflow a) 1)
-                (progn (vka-reset a) 0)
-                (progn
-                  (dotimes (i n)
-                    (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
-                  (let ((module (vk-emit-shader-module a (pr-device p) code (* 4 n))))
-                    (vka-reset a)
-                    (if (= module 0)
-                        0
-                        (let ((h (host-vkp-raster-pipeline module)))
-                          (declare (type u64 h))
-                          (when (and (/= h 0) (< *vkr-npipes* 64))
-                            (setf (aref *vkr-pipe-handles* *vkr-npipes*) h
-                                  (aref *vkr-pipe-pass* *vkr-npipes*) pass)
-                            (setq *vkr-npipes* (+ *vkr-npipes* 1)))
-                          h))))))))))
+          (let ((h (host-vkp-raster-pipeline module)))
+            (declare (type u64 h))
+            (when (and (/= h 0) (< *vkr-npipes* 64))
+              (setf (aref *vkr-pipe-handles* *vkr-npipes*) h
+                    (aref *vkr-pipe-pass* *vkr-npipes*) pass)
+              (setq *vkr-npipes* (+ *vkr-npipes* 1)))
+            h)))))
 
 (defun present-raster-memory (width height bits)
   "the rasterizer's memory, WIDTH x HEIGHT texels of BITS (16 or 32) bits, powers of two -> 0, or -1

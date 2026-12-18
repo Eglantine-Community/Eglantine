@@ -24,13 +24,11 @@
 (defun check-detile-spirv ()
   (present::detile-begin)
   (mx-bl-detile-body)
-  (present::sx-end)
-  (let* ((m present::*present-spv*)
-         (words present::*present-spv-words*)
-         (n (isa.spirv:spv-finish m words #x00010000))
-         (overflow (isa.spirv::spvm-overflow m))
-         (said present::*sx-said*)
-         (bound (isa.spirv::spvm-bound m))
+  (let* ((n (present::detile-compile-spv))
+         (words isel:*gs-words*)
+         (overflow (isa.spirv::spvm-overflow isel::*gs-m*))
+         (why isel:*grvspv-why*)
+         (bound (isa.spirv::spvm-bound isel::*gs-m*))
          (const-val (make-array bound :initial-element -1))
          (and-mask (make-array bound :initial-element -1))
          (entry-ok nil)
@@ -46,9 +44,7 @@
                (when (and (= op 16) (>= wc 6) (= (aref words (+ i 2)) 17) ; OpExecutionMode LocalSize 64 1 1
                           (= (aref words (+ i 3)) 64) (= (aref words (+ i 4)) 1) (= (aref words (+ i 5)) 1))
                  (setq local-ok t))
-               (when (and (= op 43) (= wc 4) ; OpConstant 32-bit int
-                          (or (= (aref words (+ i 1)) present::*sx-i32*)
-                              (= (aref words (+ i 1)) present::*sx-u32*)))
+               (when (and (= op 43) (= wc 4) (= (aref words (+ i 1)) isel::*gs-t-u32*)) ; OpConstant 32-bit int
                  (setf (aref const-val (aref words (+ i 2))) (aref words (+ i 3))))
                (when (and (= op 199) (= wc 5)) ; OpBitwiseAnd
                  (let ((c (aref const-val (aref words (+ i 4)))))
@@ -67,9 +63,9 @@
                           (not (member '(1 . 4) pairs :test #'equal))))
            (ok (and (> n 5)
                     (= (aref words 0) #x07230203)
-                    (= (aref words 1) #x00010000)
+                    (= (aref words 1) #x00010300)
                     (= overflow 0)
-                    (= said 0)
+                    (= why 0)
                     entry-ok
                     local-ok
                     t239-ok

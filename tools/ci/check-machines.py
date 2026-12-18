@@ -97,6 +97,9 @@ _cm_write_if_changed("${XSPE_HOST_CPU_LISP}"
 set(XSPE_TEXDEC_SPV_LISP "${XSPE_GEN_DIR}/texdecspv.lisp")
 _cm_write_if_changed("${XSPE_TEXDEC_SPV_LISP}"
     "(in-package :present)\n(declaim (type (simple-array u32 (1)) *texdec-spv-data*) (type (simple-array u32 (40)) *texdec-spv-off* *texdec-spv-len*))\n(defparameter *texdec-spv-data* (make-array 1 :element-type 'u32 :initial-element 0))\n(defparameter *texdec-spv-off* (make-array 40 :element-type 'u32 :initial-element 0))\n(defparameter *texdec-spv-len* (make-array 40 :element-type 'u32 :initial-element 0))\n")
+set(XSPE_GRVSPV_PLANS "${XSPE_GEN_DIR}/grvspvpl.lisp")
+_cm_write_if_changed("${XSPE_GRVSPV_PLANS}"
+    "(in-package :isel)\n(define-grvspv-plans :spv () ())\n")
 
 if(MACHINE STREQUAL "ps3")
     set(XSPE_PS3_FONT_LISP "${XSPE_GEN_DIR}/ps3font.lisp")
@@ -130,8 +133,9 @@ foreach(_grv_spec
     list(GET _grv_spec 1 _grv_macro)
     list(GET _grv_spec 2 _grv_host)
     list(FIND all "${SRC}/src/isel/${_grv_name}.lisp" _grv_at)
-    if(_grv_at GREATER_EQUAL 0)
-        set(_grv_stub "${XSPE_GEN_DIR}/${_grv_name}pl.lisp")
+    set(_grv_stub "${XSPE_GEN_DIR}/${_grv_name}pl.lisp")
+    list(FIND all "${_grv_stub}" _grv_has)
+    if(_grv_at GREATER_EQUAL 0 AND _grv_has LESS 0)
         _cm_write_if_changed("${_grv_stub}"
             "(in-package :isel)\n(${_grv_macro} ${_grv_host} () ())\n")
         math(EXPR _grv_at "${_grv_at} + 1")

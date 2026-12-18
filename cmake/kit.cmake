@@ -278,7 +278,8 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
     endif()
     # grv's plans on SPIR-V (src/isel/grvrules.lisp, cmake/grvspv.lisp), when grvspv.lisp is in the kit
     list(FIND kit_lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp at)
-    if(at GREATER_EQUAL 0)
+    list(FIND kit_lisp ${XSPE_GRVSPV_PLANS} pat)
+    if(at GREATER_EQUAL 0 AND pat LESS 0)
         math(EXPR at "${at} + 1")
         list(INSERT kit_lisp ${at} ${XSPE_GRVSPV_PLANS})
     endif()
