@@ -66,8 +66,8 @@
   "show the frame buffer through the presenter -> 1, or 0 when nothing was shown"
   (let ((w (min *dsp-width* +dsp-width+)) (h (min *dsp-height* +dsp-height+)) (base *dsp-base*))
     (declare (type u32 w h base))
-    (when (and (/= base 0) (/= (gxmvk:present-vita-target-image base) 0))
-      (present:present-frame-end present:*present* (gxmvk:present-vita-target-image base))
+    (when (and (/= base 0) (/= (present:present-color-target-image present:*present* base) 0))
+      (present:present-frame-end present:*present* (present:present-color-target-image present:*present* base))
       (setq *dsp-shown* (+ *dsp-shown* 1))
       (when (= *dsp-hash* 1) (display-say-hash))
       (return-from display-show 1))

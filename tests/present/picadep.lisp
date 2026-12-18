@@ -1,4 +1,4 @@
-;;;; picadep.lisp - PICA200 depth buffers in memory and texture levels through the presenter (src/isel/picavk.lisp), on the device.
+;;;; picadep.lisp - PICA200 depth buffers in memory and texture levels through the shared Vulkan presenter (src/present/vkgfx.lisp), on the device.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Depth: a 64 x 64 RGBA8 colour buffer (grey) and a D24S8 depth buffer
@@ -15,7 +15,7 @@
 ;;;; Lowered with the vulkan resolute (gpu.cmake); prints "SKIP: ..."
 ;;;; without a device.
 
-(in-package :picavk)
+(in-package :present)
 
 (defconstant +fb+ #x18000000)
 (defconstant +zb+ #x18100000)
@@ -113,10 +113,10 @@
         (progn
           (quad -1.0 -1.0 1.0 1.0 1.0)
           (present-pica-sync 0 0)
-          (count-line "draws" *pv-draws*)
-          (count-line "skipped" *pv-skips*)
-          (count-line "depth loads" *pv-depth-loads*)
-          (count-line "depth write-backs" *pv-depth-writebacks*)
+          (count-line "draws" (vgx-draws *vkgfx*))
+          (count-line "skipped" (vgx-skips *vkgfx*))
+          (count-line "depth loads" (vgx-depth-loads *vkgfx*))
+          (count-line "depth write-backs" (vgx-depth-writebacks *vkgfx*))
           (line "colour, memory nearer (10,20)" (colour-at 10 20))
           (line "colour, memory farther (50,20)" (colour-at 50 20))
           (line "depth, kept (10,20)" (depth-at 10 20))
@@ -145,8 +145,8 @@
           (put-reg (+ isa.pica::+r-tex0+ 3) (logior (ash 2 16) 256))    ; a bias of +1
           (quad 0.0 -1.0 1.0 0.0 0.0)                               ; 32 x 32 pixels, biased: level 1
           (present-pica-sync 0 0)
-          (count-line "draws" *pv-draws*)
-          (count-line "skipped" *pv-skips*)
+          (count-line "draws" (vgx-draws *vkgfx*))
+          (count-line "skipped" (vgx-skips *vkgfx*))
           (line "level 0 (16,48)" (colour-at 16 48))
           (line "level 2 (51,12)" (colour-at 51 12))
           (line "level 1 (48,48)" (colour-at 48 48))

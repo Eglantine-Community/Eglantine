@@ -12,7 +12,7 @@
 ;;;; Lowered with the vulkan resolute (gpu.cmake); prints "SKIP: ..."
 ;;;; without a device.
 
-(in-package :picavk)
+(in-package :present)
 
 (defconstant +fb+ #x18000000)
 
@@ -142,7 +142,7 @@
         (progn
           (quad)
           (present-pica-sync 0 0)
-          (count-line "draws" *pv-draws*)
-          (count-line "skipped" *pv-skips*)
+          (count-line "draws" (vgx-draws *vkgfx*))
+          (count-line "skipped" (vgx-skips *vkgfx*))
           (probe 5 5) (probe 20 9) (probe 37 30) (probe 50 44) (probe 60 61) (probe 11 52)
           (present-close)))))

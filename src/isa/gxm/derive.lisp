@@ -262,3 +262,17 @@
            " fmt " (hex (sgx-color-format g) 8) " z " (hex (sgx-depth-format g) 8)
            " cull " (udec (sgx-cull g)) " blend " (udec (sgx-blend-on g)) " " (hex (sgx-blend-info g) 8))))
   nil)
+
+(defun gxm-index (g k)
+  "index K of G's draw (16 or 32-bit)"
+  (declare (type sgx g) (type u32 k))
+  (if (= (sgx-index-format g) 0)
+      (mem-read 16 (wrap 32 (+ (sgx-indices g) (* 2 k))) :le)
+      (mem-read 32 (wrap 32 (+ (sgx-indices g) (* 4 k))) :le)))
+
+(defun gxm-max-index (g)
+  "the largest index G's draw reads"
+  (declare (type sgx g))
+  (let ((m 0))
+    (declare (type u32 m))
+    (dotimes (k (sgx-count g) m) (setq m (max m (gxm-index g k))))))

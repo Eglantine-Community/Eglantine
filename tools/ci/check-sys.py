@@ -37,7 +37,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 LEGACY_BACKEND_FILES = frozenset({
-    'src/sys/ctr/gpuvk.lisp',
     'src/sys/gc/gpuvk.lisp',
     'src/sys/n64/showvd.lisp',
     'src/sys/nx/gpudx12.lisp',

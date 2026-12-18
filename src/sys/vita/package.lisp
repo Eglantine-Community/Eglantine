@@ -24,5 +24,5 @@
     #:say-trail #:hle-tick #:hle-say-summary #:*hle-todo-calls* #:*hle-unknown-calls*
     ;; the display (display.lisp)
     ;; the GPU (gpu.lisp)
-    #:gpu-tick #:*gpu-done-at* #:*gpu-fences-written*
+    #:gpu-tick #:gpu-say-status #:*gpu-done-at* #:*gpu-fences-written*
     #:display-tick #:*dsp-vblanks* #:*dsp-flips* #:*dsp-shown* #:*dsp-next-vblank* #:*dsp-hash*))

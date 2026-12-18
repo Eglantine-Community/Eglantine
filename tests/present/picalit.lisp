@@ -18,7 +18,7 @@
 ;;;; Lowered with the vulkan resolute (gpu.cmake); prints "SKIP: ..."
 ;;;; without a device.
 
-(in-package :picavk)
+(in-package :present)
 
 (defconstant +fb+ #x18000000)
 
@@ -162,8 +162,8 @@
           (put-reg #x1c3 (ash 2 28))                                  ; tangent map
           (band 50)
           (present-pica-sync 0 0)
-          (count-line "draws" *pv-draws*)
-          (count-line "skipped" *pv-skips*)
+          (count-line "draws" (vgx-draws *vkgfx*))
+          (count-line "skipped" (vgx-skips *vkgfx*))
           (line "shadow, left (16,4)" (colour-at 16 4))
           (line "shadow, right (48,4)" (colour-at 48 4))
           (line "inverted, left (16,14)" (colour-at 16 14))

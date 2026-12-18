@@ -1,4 +1,4 @@
-;;;; picagpu.lisp - a PICA200 triangle through the presenter (src/isel/picavk.lisp), on the real device.
+;;;; picagpu.lisp - a PICA200 triangle through the shared Vulkan presenter (src/present/vkgfx.lisp), on the real device.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A 64 x 64 RGBA8 colour buffer at #x18000000 is filled with grey in guest
@@ -20,7 +20,7 @@
 ;;;; with the vulkan resolute (gpu.cmake); prints "SKIP: ..." without a
 ;;;; device.
 
-(in-package :picavk)
+(in-package :present)
 
 (defconstant +fb+ #x18000000)
 (defconstant +tex+ #x18200000)
@@ -144,10 +144,10 @@
           (isa.pica:pica-derive g)
           (present-pica-draw g b)
           (present-pica-sync 0 0)
-          (count-line "draws" *pv-draws*)
-          (count-line "skipped" *pv-skips*)
-          (count-line "loads" *pv-loads*)
-          (count-line "write-backs" *pv-writebacks*)
+          (count-line "draws" (vgx-draws *vkgfx*))
+          (count-line "skipped" (vgx-skips *vkgfx*))
+          (count-line "loads" (vgx-loads *vkgfx*))
+          (count-line "write-backs" (vgx-writebacks *vkgfx*))
           (pixel "inside, left (2,32)" 2 32)
           (pixel "inside, bottom (32,61)" 32 61)
           (pixel "inside, corner (1,62)" 1 62)

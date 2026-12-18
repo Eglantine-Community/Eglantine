@@ -98,7 +98,7 @@
   (declare (type u64 real-us))
   (when (>= *fmt-verbose* 2) (say-trail))
   (hle-say-summary)
-  (gxmvk:vita-say-status)
+  (gpu-say-status)
   (say 0 "run: instructions " (udec *cpu-insns*) ", vblanks " (udec *dsp-vblanks*) ", frame buffers set "
        (udec *dsp-flips*) ", shown " (udec *dsp-shown*))
   (say 0 "run: hle todo calls " (udec *hle-todo-calls*) ", unknown calls " (udec *hle-unknown-calls*)

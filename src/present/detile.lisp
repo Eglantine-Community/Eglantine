@@ -142,6 +142,21 @@
     (host-vkp-compute-dispatch pipe at 0 0 gx gy 1)
     (+ at (* 4 *detile-dst*))))
 
+(defun detile-dispatch-to-image (p pipe at count src dst dw dh mode w8 w9 w10 w11 w12 w13 end image level layer w h)
+  "write detile block header words, run PIPE, and copy packed output into IMAGE -> 0, or 2 if PIPE is 0"
+  (declare (type present p) (type u64 pipe)
+           (type u32 at count src dst dw dh mode w8 w9 w10 w11 w12 w13 end image level layer w h))
+  (when (= pipe 0) (return-from detile-dispatch-to-image 2))
+  (host-vkp-put32 at count) (host-vkp-put32 (+ at 4) src) (host-vkp-put32 (+ at 8) dst)
+  (host-vkp-put32 (+ at 20) (- end 1)) (host-vkp-put32 (+ at 32) w8) (host-vkp-put32 (+ at 36) w9)
+  (host-vkp-put32 (+ at 40) w10) (host-vkp-put32 (+ at 44) w11)
+  (host-vkp-put32 (+ at 48) w12) (host-vkp-put32 (+ at 52) w13)
+  (setf (pr-upload p) (+ at (* 4 end)) *detile-out* count *detile-dst* dst)
+  (let ((packed (detile-run p pipe at dw dh mode)))
+    (declare (type u32 packed))
+    (host-vkp-texture-copy image level layer w h 1 packed))
+  0)
+
 ;; (define-detile name lane n): NAME, the dispatch of the detile shader of LANE, a lane function of (x y z) and N
 ;; words of its layout; its pipeline made at first use (*NAME-PIPE*)
 (defmacro define-detile (name lane n)

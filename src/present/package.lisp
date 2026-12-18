@@ -155,11 +155,26 @@
     #:+texdec-eac-unorm+ #:+texdec-eac-snorm+ #:+texdec-eacx2-unorm+ #:+texdec-eacx2-snorm+
     #:texdec-kind-of-codec #:texdec-format-kind #:texdec-format-block-w #:texdec-format-block-h
     #:texdec-build-module #:texdec-dispatch #:texdec-dispatch-block #:texdec-close
-    #:detile-begin #:detile-div #:detile-rem #:detile-store #:detile-pipeline-of #:detile-run
+    #:detile-begin #:detile-div #:detile-rem #:detile-store #:detile-pipeline-of #:detile-run #:detile-dispatch-to-image
     #:detile-block-room-p #:detile-reserve #:*detile-out* #:*detile-dst*
+    ;; envshade data & vertex staging (envshade.lisp, vkgfx.lisp)
+    #:present-env-stage-data #:present-env-upload-vertices #:present-env-vertex-input
     ;; guest-agnostic core:gfx + core:grv Vulkan replay layer (vkgfx.lisp)
-    #:vkgfx #:make-vkgfx #:*vkgfx* #:vgx-pc #:vgx-draws #:vgx-skips #:vgx-why #:vgx-made #:vgx-failed-op
-    #:vgx-dispatches #:vgx-dispatch-skips #:vgx-dispatch-why #:vgx-dispatch-aux #:vgx-cs-img
-    #:present-vkgfx-skip #:present-vkgfx-cs-skip #:present-vkgfx-module #:present-vkgfx-texture-image
-    #:present-vkgfx-prepare-textures #:present-vkgfx-stage-draw-data #:present-vkgfx-draw #:present-vkgfx-dispatch
+    #:vkgfx #:make-vkgfx #:*vkgfx* #:vgx-pc #:vgx-draws #:vgx-skips #:vgx-why #:vgx-why-count
+    #:vgx-made #:vgx-failed #:vgx-failed-op #:vgx-dispatches #:vgx-dispatch-skips #:vgx-dispatch-why #:vgx-dispatch-aux
+    #:vgx-loads #:vgx-writebacks #:vgx-depth-loads #:vgx-depth-writebacks #:vgx-tex-decoded
+    #:vgx-aux1 #:vgx-aux2 #:vgx-pending #:vgx-vs-slot #:vgx-detile-pipe #:vgx-wb-refused #:vgx-wb-said
+    #:vgx-depth-form #:vgx-depth-said #:vgx-tex-dispatches #:vgx-tex-yuv
+    #:vgx-dirty #:vgx-stale #:vgx-known #:vgx-fmt #:vgx-cs-img
+    #:present-vkgfx-skip #:present-vkgfx-cs-skip #:present-vkgfx-module #:present-vkgfx-env-module
+    #:present-vkgfx-progs-module #:present-vkgfx-depth-form #:present-vkgfx-local-read-p
+    #:present-vkgfx-uniform-data #:present-vkgfx-upload-vertices
+    #:present-vkgfx-texture-image #:present-vkgfx-prepare-textures #:present-vkgfx-prepare-env-textures
+    #:present-vkgfx-prepare-masked-textures #:present-vkgfx-decode-tex-levels #:present-vkgfx-ensure-cube-tex
+    #:present-vkgfx-upload-tex-linear #:present-vkgfx-upload-tex-paletted #:present-vkgfx-upload-tex-detile
+    #:present-vkgfx-tex-finish-upload #:present-vkgfx-pass-color-view
+    #:present-vkgfx-note-target #:present-vkgfx-load-color-pixels #:present-vkgfx-load-depth-pixels
+    #:present-vkgfx-writeback-color-pixels #:present-vkgfx-writeback-depth-pixels #:present-vkgfx-sync-targets
+    #:present-vkgfx-transfer-surface #:present-vkgfx-color-format-ok-p
+    #:present-vkgfx-stage-draw-data #:present-vkgfx-draw #:present-vkgfx-draw-vb #:present-vkgfx-dispatch
     #:*present-trace* #:*present-format-verbose*))

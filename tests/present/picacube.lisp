@@ -1,4 +1,4 @@
-;;;; picacube.lisp - PICA200 cube, projected and shadow textures in unit 0 through the presenter (src/isel/picavk.lisp), on the device.
+;;;; picacube.lisp - PICA200 cube, projected and shadow textures in unit 0 through the shared Vulkan presenter (src/present/vkgfx.lisp), on the device.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A 64 x 64 RGBA8 colour buffer; stage 0 takes texture 0 as it is.
@@ -19,7 +19,7 @@
 ;;;; Lowered with the vulkan resolute (gpu.cmake); prints "SKIP: ..."
 ;;;; without a device.
 
-(in-package :picavk)
+(in-package :present)
 
 (defconstant +fb+ #x18000000)
 
@@ -168,8 +168,8 @@
           (quad 40 26 8 8 0.5 0.1 0.5 0.1 1.0)
           (quad 50 26 8 8 -0.5 0.1 -0.5 0.1 1.0)
           (present-pica-sync 0 0)
-          (count-line "draws" *pv-draws*)
-          (count-line "skipped" *pv-skips*)
+          (count-line "draws" (vgx-draws *vkgfx*))
+          (count-line "skipped" (vgx-skips *vkgfx*))
           (line "cube +x (4,4)" (colour-at 4 4))
           (line "cube -x (14,4)" (colour-at 14 4))
           (line "cube +y (24,4)" (colour-at 24 4))

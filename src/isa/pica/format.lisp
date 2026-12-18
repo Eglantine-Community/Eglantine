@@ -257,3 +257,67 @@
            (otherwise
             (let ((v (pica-read-bytes (+ base (floor index 2)) 1)))
               (pica-rgba 0 0 0 (pica-c4to8 (if (= (logand index 1) 1) (ldb (byte 4 4) v) (ldb (byte 4 0) v))))))))))))
+
+(defun pica-write-bytes (pa n v)
+  "the N (1-4) low bytes of V at physical PA, little-endian"
+  (declare (type u32 pa n v))
+  (if (and (= n 4) (= (logand pa 3) 0))
+      (pica-write32 pa v)
+      (dotimes (i n)
+        (let* ((a (wrap 32 (+ pa i))) (word (logand a (lognot 3))) (shift (* 8 (logand a 3)))
+               (w (pica-read32 word)) (b (logand (ash v (- (* 8 i))) #xFF)))
+          (declare (type u32 a word shift w b))
+          (pica-write32 word (logior (logand w (lognot (ash #xFF shift))) (ash b shift))))))
+  nil)
+
+(defun pica-depth-bits (n)
+  "the depth bits of PICA depth format N"
+  (declare (type u32 n))
+  (if (= n 0) 16 24))
+
+(defun pica-depth-fill (address n)
+  "the first pixel of the depth buffer at ADDRESS (depth format N) -> depth (bits of an f32) and stencil << 32"
+  (declare (type u32 address n))
+  (let* ((bytes (pica-depth-bytes n)) (v (if (= bytes 0) 0 (pica-read-bytes address bytes)))
+         (d (case n
+              (0 (/ (float (ldb (byte 16 0) v) 1.0) 65535.0))
+              (otherwise (/ (float (ldb (byte 24 0) v) 1.0) 16777215.0)))))
+    (declare (type u32 bytes v) (type single-float d))
+    (logior (f32-bits d) (ash (if (= n 3) (ldb (byte 8 24) v) 0) 32))))
+
+(defun pica-texture-bytes (n w h)
+  (declare (type u32 n w h))
+  (* (pica-tile-bytes n) (floor w 8) (floor h 8)))
+
+(defun pica-levels (w h levels)
+  "the levels of a W x H texture that LEVELS asks for and that are 8 x 8 or larger"
+  (declare (type u32 w h levels))
+  (let ((n 1))
+    (declare (type u32 n))
+    (loop (when (or (>= n levels) (< (ash w (- n)) 8) (< (ash h (- n)) 8)) (return))
+          (setq n (+ n 1)))
+    n))
+
+(defun pica-level-offset (n w h k)
+  "the byte offset of level K of a W x H texture of format N"
+  (declare (type u32 n w h k))
+  (let ((at 0))
+    (declare (type u32 at))
+    (dotimes (i k at) (setq at (+ at (pica-texture-bytes n (ash w (- i)) (ash h (- i))))))))
+
+(defun pica-face (g address f)
+  "the address of layer F of a texture at ADDRESS: ADDRESS for 0, else G's cube face F's"
+  (declare (type gfx g) (type u32 address f))
+  (if (= f 0) address (wrap 32 (gfx-ref g cube-face f address))))
+
+(defun pica-texture-hashes (g address bytes layers)
+  "FNV-1a hash of LAYERS faces of BYTES each from PICA physical memory"
+  (declare (type gfx g) (type u32 address bytes layers))
+  (let ((out 0))
+    (declare (type u64 out))
+    (dotimes (f layers out)
+      (let ((a (pica-face g address f)) (h #xCBF29CE484222325))
+        (declare (type u32 a) (type u64 h))
+        (dotimes (i (floor bytes 4))
+          (setq h (wrap 64 (* (logxor h (pica-read32 (wrap 32 (+ a (* 4 i))))) #x100000001B3))))
+        (setq out (wrap 64 (* (logxor out h) #x100000001B3)))))))
