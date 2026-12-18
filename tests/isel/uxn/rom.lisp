@@ -1,4 +1,4 @@
-;;;; rom.lisp - a Uxntal text of src/isel/cbcuxn.lisp assembled to a Varvara ROM, its stack's room checked.
+;;;; rom.lisp - a Uxntal text of src/isel/aot.lisp + src/isel/uxn.lisp assembled to a Varvara ROM, its stack's room checked.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;; ctil --set tal=FILE --set rom=FILE.
 (in-package :isel)

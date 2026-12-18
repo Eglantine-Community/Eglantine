@@ -27,14 +27,14 @@
 ;;;;    bits of an address cell (the bitcode's memory is Uxn's memory).
 ;;;;
 ;;;; The emitter (UX-*) collects Uxntal lines; UX-TEXT gives the program's
-;;;; text with its data. The Uxn host is used by cbcuxn.lisp (the C bitcode
-;;;; to Uxn).
+;;;; text with its data. Static-bytecode AOT lowering uses src/isel/aot.lisp.
 
 (in-package :isel)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(ux-reset ux-line ux-comment ux-call ux-label ux-mark ux-jmp ux-jz ux-jnz ux-const ux-temp
-            ux-temps-free ux-cell ux-text ux-size-guess *ux-runtime*))
+            ux-temps-free ux-cell ux-text ux-size-guess *ux-runtime*
+            cbc-uxn-tal cbc-uxn-rom *cu-stats* *cu-refused* +cu-stack-room+))
 
   (defvar *ux-lines* nil "the code's lines, last first")
   (defvar *ux-cells* nil "the data cells, last first: (label . initial value)")
@@ -305,4 +305,158 @@
     '("|0000 @rt ( the runtime's zero page )"
       "	&p $2 &p2 $2 &pv $2 &z $1 &zs $1 &zn $1 &za $1 &zb $1 &zd $1 &zp $1 &zq $1"
       "	&i $1 &ia $1 &ib $1 &pos $1 &cy $1 &t $1 &n $1 &sq $1 &sr $1 &fl $1 &sa $1 &sb $1 &cnt $2 &port $1"
-      "	&zero $8 &acc $8 &y $8 &ny $8 &rem $8 &x $8")))
+      "	&zero $8 &acc $8 &y $8 &ny $8 &rem $8 &x $8"))
+
+  ;;; ---- static-bytecode AOT host adapter (shared compiler in src/isel/aot.lisp) --------------
+
+  (defconstant +cu-stack-room+ #x1000)
+
+  (defvar *cu-regs* nil "register number -> its cell")
+  (defvar *cu-stats* nil "instruction name -> (count lines)")
+  (defvar *cu-refused* nil "(address why) of words that did not lower, last first")
+  (defvar *cu-trace* nil "true: each word's code writes its address to Console/error first")
+
+  (defun cu-reg (n)
+    (or (gethash n *cu-regs*) (setf (gethash n *cu-regs*) (ux-cell (format nil "r~D" n) 0))))
+  (defun cu-pc-label (pc) (format nil "p~(~4,'0X~)" (logand pc #xffff)))
+
+  (defun cu-emit-flag (op signed ca cb)
+    (ecase op
+      (= (ux-call "eq-64" ca cb))
+      (/= (ux-call "eq-64" ca cb) (ux-line "	#01 EOR"))
+      (< (ux-call (if signed "lts-64" "ltu-64") ca cb))
+      (<= (ux-call (if signed "lts-64" "ltu-64") cb ca) (ux-line "	#01 EOR"))))
+
+  (defun cu-sys (k)
+    "The system call K: 0 exit, 2 write to Console/write or Console/error, else -38 (ENOSYS)"
+    (cond ((= k 0) (ux-line "	;~A !exit" (cu-reg 0)))
+          ((= k 2) (cu-reg 1) (cu-reg 2) (ux-line "	sys-write") (ux-call "mov-64" (cu-reg 2) (cu-reg 0)))
+          (t (ux-call "mov-64" (ux-const -38) (cu-reg 0)))))
+
+  (defun cu-machine-text (base)
+    "The routines of the machine: halts, write, and indirect jump through the table"
+    (list "( -- the machine: src/isel/uxn.lisp -- )"
+          "@stop ( -- ) #80 .System/state DEO BRK"
+          "@exit ( c* -- ) #0007 ADD2 LDA #7f AND #80 ORA .System/state DEO BRK"
+          "@trap ( -- ) ;trap/msg"
+          "	&l LDAk DUP ?{ POP POP2 #ff .System/state DEO BRK } .Console/error DEO INC2 !&l"
+          "	&msg \"cbcuxn: 20 \"a 20 \"word 20 \"that 20 \"did 20 \"not 20 \"lower 20 \"ran 0a 00"
+          (format nil "@jumpi ( a* -- ) #0006 ADD2 LDA2 #~(~4,'0X~) SUB2 #02 SFT2 #fffe AND2 ;table ADD2 LDA2 JMP2"
+                  (- base 8))
+          "@sys-write ( -- )"
+          "	;r2 #0006 ADD2 LDA2 .rt/cnt STZ2"
+          "	;r1 #0006 ADD2 LDA2 .rt/p STZ2"
+          "	;r0 #0007 ADD2 LDA #02 EQU #18 ADD .rt/port STZ"
+          "	&l .rt/cnt LDZ2 ORA ?&go JMP2r"
+          "	&go .rt/p LDZ2 LDA .rt/port LDZ DEO"
+          "	.rt/p LDZ2 INC2 .rt/p STZ2 .rt/cnt LDZ2 #0001 SUB2 .rt/cnt STZ2 !&l"))
+
+  (defun ux-cell-aot-host ()
+    "Host descriptor plist binding Uxn cell operations to src/isel/aot.lisp"
+    (list :name "Uxn" :direct-into t :remark-on-trap t
+          :const #'ux-const :reg #'cu-reg :temp #'ux-temp :temps-free #'ux-temps-free
+          :label #'ux-label :mark #'ux-mark :pc-label #'cu-pc-label
+          :pos (lambda () (length *ux-lines*))
+          :mark-rollback (lambda () *ux-lines*)
+          :rollback (lambda (saved) (setq *ux-lines* saved))
+          :trap (lambda () (ux-line "	!trap"))
+          :halt (lambda () (ux-jmp "stop"))
+          :sys #'cu-sys
+          :before-insn (lambda (name fields pc)
+                         (ux-comment (format nil "#~(~4,'0X~) ~(~A~)~{ ~(~A~)=~D~}" (logand pc #xffff) name
+                                             (loop for (f . v) in fields collect f collect v)))
+                         (when *cu-trace*
+                           (ux-line "	#~(~4,'0X~) .Console/error #01 ADD DEO2 #0a .Console/error DEO"
+                                    (logand pc #xffff))))
+          :mov (lambda (d c) (ux-call "mov-64" c d))
+          :neg (lambda (d c) (ux-call "neg-64" c d))
+          :add (lambda (d a b) (ux-call "add-64" a b d))
+          :sub (lambda (d a b) (ux-call "sub-64" a b d))
+          :mul (lambda (d a b) (ux-call "mul-64" a b d))
+          :divrem (lambda (d op signed a b)
+                    (ux-call (if signed
+                                 (if (eq op 'truncate) "divs-64" "rems-64")
+                                 (if (eq op 'truncate) "divu-64" "remu-64"))
+                             a b d))
+          :zext (lambda (d c w) (ux-call "zext-64" c w d))
+          :sext (lambda (d c w) (ux-call "sext-64" c w d))
+          :bitwise (lambda (d op a b)
+                     (ux-call (ecase op (:and "and-64") (:or "or-64") (:xor "xor-64")) a b d))
+          :shl-const (lambda (d c n) (ux-call "shl-64" c (min n 255) d))
+          :shr-const (lambda (d c n signed) (ux-call (if signed "sar-64" "shr-64") c (min n 255) d))
+          :shl-var (lambda (d c s) (ux-call "shlv-64" c s d))
+          :shr-var (lambda (d c s signed) (ux-call (if signed "sarv-64" "shrv-64") c s d))
+          :load (lambda (d addr n) (ux-call "load-64" addr n d))
+          :store (lambda (addr v n) (ux-call "store-64" addr v n))
+          :jmp #'ux-jmp
+          :jump-ind (lambda (c) (ux-line "	;~A !jumpi" c))
+          :test-cmp (lambda (op signed ca cb no) (cu-emit-flag op signed ca cb) (ux-jz no))
+          :cmp-val (lambda (d op signed ca cb) (cu-emit-flag op signed ca cb) (ux-line "	;~A setb-64" d))))
+
+  (defun cbc-uxn-tal (image base entry &key (arg 0) (name "the program") trace
+                                             (code-words (length image)) (bss 0))
+    "The Uxntal text of a Varvara ROM that runs the bitcode IMAGE (64-bit words from address BASE,
+     the first CODE-WORDS of them code, BSS zeroed bytes after them) from address ENTRY, r0 ARG,
+     until the entry returns or calls exit."
+    (unless (and (>= base #x200) (< (+ base (* 8 (length image)) bss) #x10000) (= (mod base 8) 0))
+      (error "cbcuxn: the image of ~D words at #~X does not fit Uxn's memory from #0200 (xcc --base #x200)"
+             (length image) base))
+    (let ((*cu-regs* (make-hash-table)) (*cu-trace* trace) (code nil))
+      (ux-reset)
+      (multiple-value-bind (stats refused)
+          (cell-aot-lower-image (ux-cell-aot-host) image base :code-words code-words)
+        (setq *cu-stats* stats *cu-refused* refused))
+      (setq code (reverse *ux-lines*) *ux-lines* nil)
+      (let* ((r255 (cu-reg 255)) (r254 (cu-reg 254)) (r0 (cu-reg 0))
+             (stop (- base 8))
+             (head
+               (append
+                (list (format nil "( ~A: made by src/isel/aot.lisp + src/isel/uxn.lisp from xcc: do not edit )" name)
+                      (format nil "( ~D words from #~(~4,'0X~), the entry #~(~4,'0X~); ~D refused )"
+                              (length image) base entry (length *cu-refused*)))
+                (loop for (pc why) in (reverse *cu-refused*)
+                      collect (format nil "( refused at #~(~4,'0X~): ~A )" pc
+                                      (substitute #\] #\) (substitute #\[ #\( why))))
+                (list ""
+                      "|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1"
+                      "|10 @Console &vector $2 &read $1 &pad $4 &type $1 &write $1 &error $1"
+                      "")
+                (ux-zero-page)
+                (list ""
+                      "|0100 @reset"
+                      (format nil "	;~A ;~A mov-64" (ux-const #x10000) r255)
+                      (format nil "	;~A ;~A mov-64" (ux-const stop) r254)
+                      (format nil "	;~A ;~A mov-64" (ux-const arg) r0)
+                      (format nil "	!~A" (cu-pc-label entry))
+                      ""
+                      (format nil "|~(~4,'0X~) @image ( the bitcode's memory: its words' bytes, little-endian )" base))
+                (loop for i from 0 below (length image) by 4
+                      collect (format nil "	~{~A~^  ~}"
+                                      (loop for j from i below (min (length image) (+ i 4))
+                                            collect (let ((w (aref image j)))
+                                                      (format nil "~{~(~2,'0X~2,'0X~)~^ ~}"
+                                                              (loop for b from 0 below 8 by 2
+                                                                    collect (ldb (byte 8 (* 8 b)) w)
+                                                                    collect (ldb (byte 8 (* 8 (1+ b))) w)))))))
+                (list (format nil "	$~(~X~) ( the zeroed data: ~D bytes )" (max bss 1) bss)
+                      "" "( the code: a block for each word, its instruction in a comment )")
+                code
+                (list "")
+                (cu-machine-text base)
+                (list ""
+                      "@table ( the code of each word from the stop address: a jr or a callr goes through it )"
+                      "	=stop")
+                (loop for pc from base below (+ base (* 8 code-words)) by 8
+                      collect (format nil "	=~A" (cu-pc-label pc)))
+                (list "	( the data words: a jump there traps )")
+                (loop repeat (- (length image) code-words) collect "	=trap"))))
+        (ux-text head))))
+
+  (defun cbc-uxn-rom (text)
+    "The ROM of TEXT (CBC-UXN-TAL's), refused when the bitcode's stack would have less than
+     +CU-STACK-ROOM+ bytes above it"
+    (let* ((rom (isa.uxn:uxn-assemble text)) (end (+ #x100 (length rom))))
+      (when (> end (- #x10000 +cu-stack-room+))
+        (error "cbcuxn: the ROM ends at #~X: the stack would have ~D bytes, fewer than ~D"
+               end (- #x10000 end) +cu-stack-room+))
+      rom)))

@@ -3,7 +3,7 @@
 # ISA.SUBLEQ): one description, instantiated for each model of
 # XSPE_SUBLEQ_MODELS (model/<name>.lisp: the word width, the I/O
 # convention, the branch rule, the memory's size), all of them by default.
-# the name of the ISA in isel's file names (src/isel/sq.lisp, cbcsq.lisp)
+# the name of the ISA in isel's file names (src/isel/sq.lisp)
 set(XSPE_PAIR_NAME_subleq sq)
 # the build's models of the family (cmake/models.cmake)
 xspe_isa_models(subleq ${CMAKE_CURRENT_LIST_DIR} sq32 sq8 sq16 sq64 eso32 sn32)

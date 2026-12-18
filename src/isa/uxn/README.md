@@ -62,13 +62,12 @@ Choices where [UXNTAL7] does not say, all as [UXN11] does:
 ## As a host
 
 C runs on Uxn through xcc's C bitcode, as it does on SUBLEQ
-(src/isel/cbcsq.lisp). `src/isel/cbcuxn.lisp` lowers each bitcode
-instruction from its definsn's writes (GUEST-WRITES) to calls of
+(src/isel/sq.lisp). `src/isel/aot.lisp` lowers each bitcode
+instruction from its definsn's writes (GUEST-WRITES) onto
 `src/isel/uxn.lisp`'s routines on 64-bit cells. The output is readable
 Uxntal text: each word is a block `@pADDR` with its instruction in a
 comment. The assembler here makes the ROM, which Varvara runs
-(src/sys/varvara). The memory map and the limits are in cbcuxn.lisp's
-header:
+(src/sys/varvara). The memory map and limits are in uxn.lisp:
 
 - the bitcode's image at #0200 (`xcc --base 0x200`), its zeroed data
   after it, then the code; the stack goes down from #10000;
@@ -89,7 +88,7 @@ To see a C program's Uxntal, in a build with `-DXSPE_MACHINE=varvara
         tests/isel/uxn/gen.lisp > prog.tal
 
 `<the files>` are those of `cu_lisp` in tests/sys/varvara/tests.cmake
-(core, src/isa/uxn, src/isa/cbc, the isel core, uxn.lisp, cbcuxn.lisp).
+(core, src/isa/uxn, src/isa/cbc, the isel core, aot.lisp, uxn.lisp).
 `--set trace=1` makes each word write its address to Console/error.
 `tests/isel/uxn/rom.lisp` (`--set tal=... --set rom=...`) assembles the
 text. The build makes the test programs' text and ROM in

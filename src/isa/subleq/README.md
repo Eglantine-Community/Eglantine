@@ -73,7 +73,7 @@ loops, done in one go.
 
 ## As a host
 
-src/isel/sq.lisp and src/isel/cbcsq.lisp lower the C bitcode (tools/xcc's
+src/isel/aot.lisp and src/isel/sq.lisp lower the C bitcode (tools/xcc's
 output) to cells for sq64; src/sys/subleq runs them (tests/isel/sq,
 tests/sys/subleq/tests.cmake).
 

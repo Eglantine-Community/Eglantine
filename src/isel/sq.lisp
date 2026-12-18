@@ -28,8 +28,8 @@
 ;;;;
 ;;;; Every operation leaves Z at 0 and writes only its result and its own
 ;;;; temporaries. The cost of an operation is its count of cells (static)
-;;;; and of instructions run (dynamic): SUBLEQ has no timing. cbcsq.lisp
-;;;; counts the cells of each bitcode instruction (*CS-STATS*).
+;;;; and of instructions run (dynamic): SUBLEQ has no timing. AOT lowering via
+;;;; aot.lisp counts the cells of each bitcode instruction (*CS-STATS*).
 
 (in-package :isel)
 
@@ -38,7 +38,8 @@
             sq-clr sq-add sq-sub sq-mov sq-neg sq-jmp sq-jle sq-jz sq-jnz sq-jneg sq-dbl
             sq-loop sq-loop-cell sq-extract sq-lowbits sq-sext sq-shr-s sq-lts sq-ltu sq-eq sq-bitwise
             sq-mul sq-divu sq-divs sq-deref-add sq-deref-store sq-load sq-store sq-jump-ind sq-bool
-            sq-shl-var sq-shr-var *sq-z* *sq-one*))
+            sq-shl-var sq-shr-var *sq-z* *sq-one*
+            cbc-sq-program *cs-stats* *cs-refused* +cs-mem+ +cs-stop+ +cs-stack+))
 
   (defvar *sq-code* nil "the operands emitted, in order (the first *SQ-N*)")
   (defvar *sq-n* 0)
@@ -339,4 +340,95 @@
     (let ((a (sq-temp)) (j (sq-label "J")))
       (sq-mov a x) (sq-add a (sq-const table))
       (sq-clr `(:+ ,j 2)) (sq-deref-add `(:+ ,j 2) a)
-      (sq-mark j) (sq-op *sq-z* *sq-z* 0))))
+      (sq-mark j) (sq-op *sq-z* *sq-z* 0)))
+
+  ;;; ---- static-bytecode AOT host adapter (shared compiler in src/isel/aot.lisp) --------------
+
+  (defconstant +cs-mem+ #x100000)
+  (defconstant +cs-stop+ #x8000)
+  (defconstant +cs-stack+ #x80000)
+
+  (defvar *cs-regs* nil "register number -> its cell")
+  (defvar *cs-pc-labels* nil "bitcode address -> the label of its code")
+  (defvar *cs-stats* nil "instruction name -> (count cells)")
+  (defvar *cs-refused* nil "(address why) of words that did not lower, last first")
+
+  (defun cs-reg (n)
+    (or (gethash n *cs-regs*) (setf (gethash n *cs-regs*) (sq-cell (if (= n 255) +cs-stack+ 0)))))
+  (defun cs-pc-label (pc)
+    (or (gethash pc *cs-pc-labels*) (setf (gethash pc *cs-pc-labels*) (sq-label "P"))))
+
+  (defun cs-sys (k)
+    "The system call K: 0 exit, 2 write to model output ('a -1'), else -38 (ENOSYS)"
+    (let ((r0 (cs-reg 0)) (r1 (cs-reg 1)) (r2 (cs-reg 2)))
+      (cond ((= k 0) (sq-op *sq-z* *sq-z* -1))
+            ((= k 2)
+             (let ((a (sq-temp)) (b (sq-temp)))
+               (sq-mov a r1)
+               (sq-loop-cell r2 (lambda ()
+                                  (sq-clr b) (sq-deref-add b a) (sq-op b -1)
+                                  (sq-add a *sq-one*)))
+               (sq-mov r0 r2)))
+            (t (sq-mov r0 (sq-const -38))))))
+
+  (defun sq-cell-aot-host ()
+    "Host descriptor plist binding SUBLEQ cell operations to src/isel/aot.lisp"
+    (list :name "SUBLEQ" :direct-into nil :remark-on-trap nil
+          :const #'sq-const :reg #'cs-reg :temp #'sq-temp :temps-free #'sq-temps-free
+          :label #'sq-label :mark #'sq-mark :pc-label #'cs-pc-label
+          :pos #'sq-here :mark-rollback (lambda () *sq-n*) :rollback (lambda (n) (setq *sq-n* n))
+          :trap (lambda () (sq-op *sq-z* *sq-z* -2))
+          :halt (lambda () (sq-op *sq-z* *sq-z* -1))
+          :sys #'cs-sys
+          :mov #'sq-mov :neg #'sq-neg
+          :add (lambda (d a b) (sq-mov d a) (sq-add d b))
+          :sub (lambda (d a b) (sq-mov d a) (sq-sub d b))
+          :mul #'sq-mul
+          :divrem (lambda (d op signed a b)
+                    (let ((q (if (eq op 'truncate) d nil)) (r (if (eq op 'rem) d nil)))
+                      (if signed (sq-divs q r a b) (sq-divu q r a b))))
+          :zext #'sq-lowbits :sext #'sq-sext
+          :bitwise (lambda (d op a b) (sq-bitwise d a b op))
+          :shl-const (lambda (d c n) (sq-mov d c) (sq-loop n (lambda () (sq-dbl d))))
+          :shr-const (lambda (d c n signed)
+                       (if signed (sq-shr-s d c n) (sq-extract d c 0 (max 0 (- 64 n)))))
+          :shl-var #'sq-shl-var :shr-var #'sq-shr-var
+          :load #'sq-load :store #'sq-store
+          :jmp #'sq-jmp :jump-ind (lambda (x) (sq-jump-ind x (- +cs-mem+ +cs-stop+)))
+          :bool #'sq-bool
+          :test-cmp (lambda (op signed ca cb no)
+                      (let ((tm (sq-temp)))
+                        (ecase op
+                          (= (sq-mov tm ca) (sq-sub tm cb) (sq-jnz tm no))
+                          (/= (sq-mov tm ca) (sq-sub tm cb) (sq-jz tm no))
+                          (< (if signed (sq-lts tm ca cb) (sq-ltu tm ca cb)) (sq-jz tm no))
+                          (<= (if signed (sq-lts tm cb ca) (sq-ltu tm cb ca)) (sq-jnz tm no)))))))
+
+  (defun cbc-sq-program (image base entry &key (arg 0))
+    "The cells of a SUBLEQ program (sq64, from cell 0) that runs the bitcode IMAGE (64-bit words
+     from address BASE) from address ENTRY, r0 ARG, until the entry returns or calls exit"
+    (let* ((end (+ base (* 8 (length image))))
+           (table-size (- end +cs-stop+))
+           (*cs-regs* (make-hash-table)) (*cs-pc-labels* (make-hash-table)))
+      (sq-reset (+ +cs-mem+ table-size))
+      (let ((start (sq-here)))
+        (sq-mov (cs-reg 255) (sq-const +cs-stack+))
+        (sq-mov (cs-reg 254) (sq-const +cs-stop+))
+        (sq-mov (cs-reg 0) (sq-const arg))
+        (sq-jmp (cs-pc-label entry))
+        (sq-mark (cs-pc-label +cs-stop+))
+        (sq-op *sq-z* *sq-z* -1)
+        (multiple-value-bind (stats refused)
+            (cell-aot-lower-image (sq-cell-aot-host) image base :skip-unknown-words t)
+          (setq *cs-stats* stats *cs-refused* refused))
+        (let* ((code (sq-link))
+               (mem (make-array +cs-mem+ :initial-element 0)))
+          (setf (aref mem 0) 0 (aref mem 1) 0 (aref mem 2) start)
+          (loop for w across image for i from 0
+                do (dotimes (b 8) (setf (aref mem (+ base (* 8 i) b)) (ldb (byte 8 (* 8 b)) w))))
+          (let ((table (make-array table-size :initial-element (gethash (cs-pc-label +cs-stop+) *sq-labels*))))
+            (maphash (lambda (pc l)
+                       (when (and (>= pc +cs-stop+) (< pc end))
+                         (setf (aref table (- pc +cs-stop+)) (gethash l *sq-labels*))))
+                     *cs-pc-labels*)
+            (append (coerce mem 'list) (coerce table 'list) code)))))))

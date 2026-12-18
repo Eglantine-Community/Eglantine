@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # cmake -DKIT=... -DROM=... -DNATIVE=... -P same.cmake: the varvara machine's run of ROM (a C
-# program lowered to Uxn by src/isel/cbcuxn.lisp) against the native build's run: the same
+# program lowered to Uxn by src/isel/aot.lisp + src/isel/uxn.lisp) against the native build's run: the same
 # output and both exit statuses 0
 cmake_minimum_required(VERSION 3.28)
 execute_process(COMMAND ${KIT} --no-gpu --deterministic --log 0 ${ROM}

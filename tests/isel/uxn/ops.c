@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* the operations of C on Uxn (tests/isel/uxn): xcc makes the C bitcode,
- * src/isel/cbcuxn.lisp the Uxntal, and Varvara runs it; built by the C
+ * src/isel/aot.lisp + src/isel/uxn.lisp the Uxntal, and Varvara runs it; built by the C
  * compiler of the build too, whose output it must give. Each line is a
  * 64-bit result in hex: sums, differences, products, quotients and
  * remainders (unsigned and signed), shifts, the bitwise operations and the

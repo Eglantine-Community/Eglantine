@@ -64,8 +64,8 @@ if(XSPE_MACHINE STREQUAL "varvara" AND TARGET ${XSPE_PREFIX})
     endif()
 endif()
 
-# C on Uxn (src/isel/cbcuxn.lisp), where xcc is built: each program lowered by xcc to the
-# bitcode at #0200 (--base 0x200), by cbcuxn to Uxntal (gen.lisp: tests/isel/uxn/NAME.tal in
+# C on Uxn (src/isel/aot.lisp + src/isel/uxn.lisp), where xcc is built: each program lowered by xcc to the
+# bitcode at #0200 (--base 0x200), by aot.lisp + uxn.lisp to Uxntal (gen.lisp: tests/isel/uxn/NAME.tal in
 # the build, readable) and by src/isa/uxn/asm.lisp to a ROM (rom.lisp), at build time; the
 # kit's run compared with the native build's output (cc_uxn_<name>, same.cmake):
 # tests/isel/sq/hello.c, sqvm.c and edge.c (SUBLEQ's programs: arithmetic, calls through a
@@ -77,7 +77,7 @@ if(XSPE_MACHINE STREQUAL "varvara" AND TARGET ${XSPE_PREFIX} AND XSPE_BUILD_XCC 
     set(cu_t ${PROJECT_SOURCE_DIR}/tests/isel/uxn)
     set(cu_b ${CMAKE_CURRENT_BINARY_DIR}/uxn)
     set(cu_lisp ${XSPE_CORE} ${XSPE_UXN} ${XSPE_CBC} ${XSPE_ISEL_CORE}
-        ${PROJECT_SOURCE_DIR}/src/isel/uxn.lisp ${PROJECT_SOURCE_DIR}/src/isel/cbcuxn.lisp)
+        ${PROJECT_SOURCE_DIR}/src/isel/aot.lisp ${PROJECT_SOURCE_DIR}/src/isel/uxn.lisp)
     file(MAKE_DIRECTORY ${cu_b})
     # cu_rom(NAME SOURCE ARG): xcc, cbcuxn and the assembler: cu_b/NAME.tal and cu_b/NAME.rom
     function(cu_rom name src arg)

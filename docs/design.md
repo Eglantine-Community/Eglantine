@@ -389,7 +389,7 @@ src/isa/subleq    SUBLEQ, the one-instruction computer: 8- to 64-bit cells, the 
                   esolangs.org I/O, SUBNEG, as models of one description; a guest, and a host (src/isel/sq.lisp)
 src/isa/uxn       Uxn, the 8-bit stack machine of Varvara: the 256 opcodes from 31 stack effects and their
                   modes, a Uxntal assembler; a guest (its machine: src/sys/varvara), and a host for C
-                  (src/isel/cbcuxn.lisp)
+                  (src/isel/aot.lisp + src/isel/uxn.lisp)
 src/isa/bf        brainfuck: the cell width, the tape length and the end of input as models of one
                   description (Müller's compiler and interpreter, and three others); a guest, the CPU only
 src/isa/malbolge  Malbolge: the 10-trit machine of 1998 and Malbolge Unshackled (3-adic values to a bound of
@@ -674,11 +674,10 @@ src/dev/storage/nvme      an NVM Express controller on the baseline device: its 
                   src/dev/bus/pci, the Admin command set, one namespace over src/dev/storage/blk with Read, Write,
                   Flush and Write Zeroes; mapped by no machine yet, as src/dev/usb/ehci
 src/present       the presenter: the abstract graphics state as Vulkan commands, shown
-src/isel          instruction selection: the generic matcher, pair front-ends; sq.lisp and
-                  cbcsq.lisp: the C bitcode lowered to SUBLEQ cells, each instruction's
-                  semantics compiled to [MK2011]'s sequences; uxn.lisp and cbcuxn.lisp: the
-                  C bitcode lowered to readable Uxntal for Varvara, 64-bit cells and a runtime
-                  of Uxntal routines
+src/isel          instruction selection: the generic matcher, pair front-ends; aot.lisp:
+                  the shared static-bytecode AOT compiler onto 64-bit cell hosts; sq.lisp:
+                  SUBLEQ host cells ([MK2011]'s sequences); uxn.lisp: Uxn host 64-bit cells
+                  and Uxntal runtime for Varvara
 src/rec           the recompiler (x86-64 host): the core, pair glue
 src/run           around a machine in the emulator binary: the command line, settings,
                   pacing to real time; the machine's entry is src/sys/<machine>/main.lisp; the

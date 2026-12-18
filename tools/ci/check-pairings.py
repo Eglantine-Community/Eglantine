@@ -33,8 +33,6 @@ LEGACY_PAIRING_FILES = frozenset({
     'src/isel/a32x86p.lisp',
     'src/isel/amdspv.lisp',
     'src/isel/amdspvt.lisp',
-    'src/isel/cbcsq.lisp',
-    'src/isel/cbcuxn.lisp',
     'src/isel/cudasm89.lisp',
     'src/isel/dx12rdna.lisp',
     'src/isel/dx12vk.lisp',

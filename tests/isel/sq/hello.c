@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* a C program lowered to SUBLEQ (tests/isel/sq): xcc makes the C bitcode,
- * src/isel/cbcsq.lisp the cells; built by the C compiler of the build too,
+ * src/isel/aot.lisp + src/isel/sq.lisp the cells; built by the C compiler of the build too,
  * whose output it must give. run(arg) writes its text with one system
  * call: the bitcode's write, or write(2) in the native build. */
 #include <stdint.h>
