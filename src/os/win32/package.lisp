@@ -13,6 +13,6 @@
   (:use :cl :core :lib :isa.x86 :sys.x64)
   (:export
     #:defwin32-dll #:defwin32-stdcall #:defwin32-cdecl #:defwin32-thiscall #:defwin32-fastcall
-    #:defwin32-stub #:defwin32-extern #:defwin32-variable #:defwin32-equate #:defwin32-apiset #:defwin32-type #:*win32-types*
+    #:defwin32-stub #:defwin32-unix #:defwin32-extern #:defwin32-variable #:defwin32-equate #:defwin32-apiset #:defwin32-type #:*win32-types*
     #:*win32-dlls* #:*win32-exports* #:*win32-apisets* #:win32-dll-exports #:win32-find-export
     #:win32-apiset-host))

@@ -52,6 +52,7 @@
   (defvar *win32-export-order* nil "(\"dll!name\" ...): the entries, newest first")
   (defvar *win32-apisets* (make-hash-table :test #'equal) "API set name -> its host DLLs")
   (defvar *win32-types* (make-hash-table :test #'eq) "win-<type> -> (:hook TYPE :kind KIND :c WORDS ...)")
+  (defvar *win32-unix* nil "((dll code body) ...): the Unix library calls of the DLLs (defwin32-unix), newest first")
 
   (defun win32-key (dll name) (concatenate 'string (string-downcase dll) "!" name))
 
@@ -118,6 +119,16 @@
 (defmacro defwin32-extern (name &rest plist) (win32-def-data :extern 'defwin32-extern name plist))
 (defmacro defwin32-variable (name &rest plist) (win32-def-data :variable 'defwin32-variable name plist))
 (defmacro defwin32-equate (name &rest plist) (win32-def-data :equate 'defwin32-equate name plist))
+
+;; (defwin32-unix CODE body...): function CODE of the Unix library of the file's DLL (Wine's __wine_unix_call,
+;; nt/syscall.lisp's UNIXCALL-CALL). The body has ARGS, the address of the call's parameters (u64), and gives an
+;; NTSTATUS. A code no form names is said and refused.
+(defmacro defwin32-unix (code &body body)
+  (unless *win32-dll* (error "defwin32-unix ~D: no defwin32-dll before it" code))
+  (when (find-if (lambda (e) (and (string-equal (first e) *win32-dll*) (eql (second e) code))) *win32-unix*)
+    (error "~A: defwin32-unix ~D twice" *win32-dll* code))
+  (push (list *win32-dll* code body) *win32-unix*)
+  nil)
 
 (defmacro defwin32-apiset (name &key hosts)
   (setf (gethash (string-downcase name) *win32-apisets*) hosts)

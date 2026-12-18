@@ -40,7 +40,10 @@
       (if (os.win32::wine-ntdll-p) (os.win32::wine-start) (os.win32::w32-start)))
     r))
 
-(defun machine-exit-status () "the program's exit code (its entry's result, or ExitProcess's)" (wrap 32 *exit-code*))
+(defun machine-exit-status ()
+  "the program's exit code (its entry's result, or ExitProcess's), a signed 32-bit status as the host takes it
+   (an NTSTATUS such as C0000142h is negative)"
+  (sext 32 (wrap 32 *exit-code*)))
 
 (defun machine-peek (address) (declare (type u32 address)) (mem-read 32 address :le))
 

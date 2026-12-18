@@ -31,6 +31,7 @@
 (defconstant +syscall-max+ #x2000 "the numbers: ntdll's from 0, win32u's from 1000h")
 (defconstant +status-not-implemented+ #xC0000002)
 (defconstant +ntdll-unixlib+ 1 "__wine_unixlib_handle of ntdll.dll")
+(defconstant +unixlib-base+ #x100 "the Unix library handle of module M: +UNIXLIB-BASE+ + M")
 
 (declaim (type (simple-array u32 (#.+syscall-max+)) *sys-fn* *sys-calls*)
          (type u32 *sys-count* *unix-said*))
@@ -68,7 +69,8 @@
           (when (< n +syscall-max+)
             (let ((k (hle-resolve (name-hash dllh s (cstr-len s 256)))))
               (setq got (+ got 1))
-              (when (>= k 0)
+              ;; Nt* and Zw* name one stub: the name whose function has a body keeps the number
+              (when (and (>= k 0) (or (= (aref *sys-fn* n) 0) (< k w32-body-count)))
                 (hle-bound (wrap 32 k) dll s 0)
                 (setf (aref *sys-fn* n) (wrap 32 (+ k 1)))))))))
     (setq *sys-count* (+ *sys-count* got))
@@ -97,6 +99,34 @@
            (setf (gpr 0) +status-not-implemented+)))
     nil))
 
+(defun unixlib-load (addr buf len res)
+  "NtQueryVirtualMemory's MemoryWineLoadUnixLib (1000, [WINESRC] include/winternl.h; dlls/winecrt0/unix_lib.c,
+   __wine_init_unix_call): the module at ADDR gets a Unix library handle (a unixlib_handle_t, 8 bytes at BUF).
+   No module's Unix library is described yet: each of its calls is said and refused (UNIXCALL-CALL)"
+  (declare (type u64 addr buf len res))
+  (let ((m -1))
+    (declare (type (signed-byte 32) m))
+    (dotimes (k *mod-count*) (when (= (aref *mod-base* k) addr) (setq m k)))
+    (cond ((< m 0) +status-invalid-parameter+)
+          ((< len 8) +status-info-length-mismatch+)
+          (t (mem-write 64 buf (+ +unixlib-base+ m) :le)
+             (when (/= res 0) (mem-write 64 res 8 :le))
+             0))))
+
+(defmacro define-win32-unix-dispatch ()
+  "UNIXLIB-CALL: the defwin32-unix forms of the DLLs' files (win32.lisp), by the DLL's key and the code"
+  `(defun unixlib-call (key code args)
+     "the Unix library call CODE of the DLL whose key is KEY, ARGS its parameters -> 1 when a form has it (its
+      NTSTATUS in RAX), 0 when none"
+     (declare (type u64 key args) (type u32 code) (ignorable args))
+     (cond ,@(loop for (dll c body) in (reverse *win32-unix*)
+                   collect `((and (= key ,(dll-key-of dll)) (= code ,c))
+                             (setf (gpr 0) (wrap 64 (progn ,@body)))
+                             1))
+           (t 0))))
+
+(define-win32-unix-dispatch)
+
 (defun unixcall-call ()
   "the unix-call thunk: __wine_unix_call (handle RCX, code EDX, args R8). ntdll's own library ([WINESRC]
    dlls/ntdll/unixlib.h, enum ntdll_unix_funcs; dlls/ntdll/unix/loader.c, unix_call_funcs): 2
@@ -111,12 +141,18 @@
           ((and (= h +ntdll-unixlib+) (= code 7))
            (mem-write 64 args (nt-system-time) :le)
            (setf (gpr 0) 0))
+          ((and (>= h +unixlib-base+) (< h (+ +unixlib-base+ *mod-count*))
+                (= (unixlib-call (aref *mod-key* (- h +unixlib-base+)) code args) 1))
+           nil)
           (t
            (setq *hle-todo-calls* (+ *hle-todo-calls* 1))
            (when (< *unix-said* 64)
              (setq *unix-said* (+ *unix-said* 1))
-             (say 0 "win32: unix call (" (hex h 1) ", " (udec code) ", " (hex args 1)
-                  ") from " (hex (mem-read 64 (gpr 4) :le) 1) ": not implemented"))
+             (host-write-string "win32: unix call ")
+             (if (and (>= h +unixlib-base+) (< h (+ +unixlib-base+ *mod-count*)))
+                 (let ((m (- h +unixlib-base+))) (say-on 0 (text (aref *mod-name* m) (aref *mod-namelen* m))))
+                 (say-on 0 (hex h 1)))
+             (say 0 " #" (udec code) " (" (hex args 1) ") from " (hex (mem-read 64 (gpr 4) :le) 1) ": not implemented"))
            (setf (gpr 0) +status-not-implemented+))))
   nil)
 

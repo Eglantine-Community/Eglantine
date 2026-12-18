@@ -10,6 +10,21 @@
 
 (defwin32-dll "opengl32.dll" :path "C:\\Windows\\System32\\opengl32.dll")
 
+;;; ---- the Unix library ([WINESRC] dlls/opengl32/unixlib.h, enum unix_funcs; unix_wgl.c) ----
+;;; The host has no OpenGL driver here: the process and its threads attach, as Wine's do; every GL call
+;;; (code 3 on) is said and refused (nt/syscall.lisp).
+
+;; [WINESRC] dlls/opengl32/unix_wgl.c, process_attach: it keeps the debug callback's address and returns
+;; STATUS_SUCCESS (a 64-bit process: no WoW64 zero bits)
+(defwin32-unix 0 0)
+
+;; [WINESRC] dlls/opengl32/unix_wgl.c, thread_attach: TEB->glTable is the Unix side's null table, a host
+;; address no PE code reads; STATUS_SUCCESS
+(defwin32-unix 1 0)
+
+;; [WINESRC] dlls/opengl32/unix_wgl.c, process_detach: STATUS_SUCCESS
+(defwin32-unix 2 0)
+
 ;;; STUBS (tools/winspec): 361. A stub says its name at its first call and returns 0.
 (defwin32-stdcall "glAccum" :ret :void :args ((op :u32) (value :f32)) :win-ret win-void :win-args (win-glenum win-glfloat))
 (defwin32-stdcall "glAlphaFunc" :ret :void :args ((func :u32) (ref :f32)) :win-ret win-void :win-args (win-glenum win-glfloat))

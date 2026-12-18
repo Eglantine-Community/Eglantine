@@ -337,6 +337,11 @@
                  (let ((r (if (or stripped (= base own))
                               fmt-ok
                               (pe-relocate base (wrap 64 (- base own)) (dir-rva m +dir-reloc+) (dir-size m +dir-reloc+)))))
+                   ;; a relocated view's header names its own base ([WINESRC] dlls/ntdll/unix/virtual.c,
+                   ;; map_image_into_view: OptionalHeader.ImageBase = map_addr), so a loader that reads it (Wine's
+                   ;; perform_relocations) does not relocate it again; ImageBase is at 18h of the PE32+ header
+                   (when (and (= r fmt-ok) (/= base own))
+                     (mem-write 64 (+ (aref *mod-opt* m) #x18) base :le))
                    (when (= r fmt-ok)
                      (pe-name m path len)
                      (pe-keep m)

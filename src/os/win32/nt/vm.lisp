@@ -766,7 +766,8 @@
             ((= c 4) (vm-todo 12 "MemoryWorkingSetExInformation"))
             ((= c 5) (vm-todo 13 "MemorySharedCommitInformation"))
             ((and (>= c 7) (<= c 13)) (vm-todo 14 "a MEMORY_INFORMATION_CLASS of 7 to 13"))
-            ((>= c 1000) (vm-todo 15 "a Wine Unix library class (no Unix library is loaded)"))
+            ((= c 1000) (unixlib-load addr buf len res))
+            ((>= c 1000) (vm-todo 15 "a Wine Unix library class other than MemoryWineLoadUnixLib"))
             (t +status-invalid-info-class+)))))
 
 ;;; ---- the copies ([WINESRC] dlls/ntdll/unix/virtual.c, NtReadVirtualMemory, NtWriteVirtualMemory) --------
