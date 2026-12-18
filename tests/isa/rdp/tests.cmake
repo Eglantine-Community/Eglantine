@@ -20,32 +20,31 @@ xspe_eval_test(rdp_gaps ${XSPE_CORE} ${XSPE_RDP} ${rdp_t}/asm.lisp ${rdp_t}/draw
     ${rdp_t}/run.lisp)
 xspe_lower_test(rdp_gaps ${XSPE_CORE} ${XSPE_RDP} ${rdp_t}/asm.lisp ${rdp_t}/draw.lisp ${rdp_t}/gaps.lisp)
 
-# The RDP's pair with the Voodoo2 (src/isel/rdpvd.lisp) in an hle build: draw.lisp's lists drawn
-# by the pair into the reference Voodoo and by the rasteriser, compared, with the pair's counts
-# of what it mapped, approximated and refused (vd_rdp).
+# The RDP wired onto the guest-agnostic Voodoo2 presenter (src/present/vdgfx.lisp,
+# src/sys/n64/rdppair.lisp) in an hle build: draw.lisp's lists drawn into the reference Voodoo
+# and by the rasteriser, compared, with counts of what mapped, approximated and refused (vd_rdp).
 if("voodoo" IN_LIST XSPE_ISAS)
-    # the pair's table of the units' configurations, made once per build (cmake/rdpvdkeys.lisp)
-    # and loaded before rdpvd.lisp, as the kit's is (cmake/kit.cmake)
-    set(rdpvd_keys ${CMAKE_CURRENT_BINARY_DIR}/rdpvdkeys.lisp)
-    set(rdpvd_keys_in ${XSPE_CORE} ${rdp_t}/vdbuild.lisp ${XSPE_RDP} ${XSPE_VOODOO} ${PROJECT_SOURCE_DIR}/src/isel/rdpvd.lisp)
-    add_custom_command(OUTPUT ${rdpvd_keys}
-        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${rdpvd_keys_in}"
-            -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/rdpvdkeys.lisp -DOUT=${rdpvd_keys}
+    # the Voodoo2 combiner table, made once per build (cmake/vdgfxkeys.lisp)
+    # and loaded before vdgfx.lisp, as the kit's is (cmake/kit.cmake)
+    set(vdgfx_keys ${CMAKE_CURRENT_BINARY_DIR}/vdgfxkeys.lisp)
+    set(vdgfx_keys_in ${XSPE_CORE} ${rdp_t}/vdbuild.lisp ${XSPE_VOODOO} ${PROJECT_SOURCE_DIR}/src/present/vdgfx.lisp)
+    add_custom_command(OUTPUT ${vdgfx_keys}
+        COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${vdgfx_keys_in}"
+            -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/vdgfxkeys.lisp -DOUT=${vdgfx_keys}
             ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
-        DEPENDS ctil ${rdpvd_keys_in} ${PROJECT_SOURCE_DIR}/cmake/rdpvdkeys.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
-        COMMENT "isel: the Voodoo2 pair's table of the units, for the tests"
+        DEPENDS ctil ${vdgfx_keys_in} ${PROJECT_SOURCE_DIR}/cmake/vdgfxkeys.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+        COMMENT "present: the Voodoo2 combiner table, for the tests"
         VERBATIM)
-    add_custom_target(rdpvd_keys ALL DEPENDS ${rdpvd_keys})
-    set(rdpvd_in ${XSPE_CORE} ${rdp_t}/vdbuild.lisp ${XSPE_RDP} ${XSPE_VOODOO} ${rdpvd_keys}
-        ${PROJECT_SOURCE_DIR}/src/isel/rdpvd.lisp)
-    # the pair lowered: the draw cases through it, the C against the evaluator
+    add_custom_target(vdgfx_keys ALL DEPENDS ${vdgfx_keys})
+    set(rdpvd_in ${XSPE_CORE} ${rdp_t}/vdbuild.lisp ${XSPE_RDP} ${XSPE_VOODOO} ${vdgfx_keys}
+        ${PROJECT_SOURCE_DIR}/src/present/vdgfx.lisp ${PROJECT_SOURCE_DIR}/src/sys/n64/rdppair.lisp)
+    # the adapter lowered: the draw cases through it, the C against the evaluator
     set(vd_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute/voodoo)
     xspe_eval_test(vd_rdp_low ${rdpvd_in} ${rdp_t}/asm.lisp ${rdp_t}/draw.lisp
         ${PROJECT_SOURCE_DIR}/tests/isel/rdpvdlow.lisp ${rdp_t}/run.lisp)
     xspe_lower_test(vd_rdp ${rdpvd_in} ${rdp_t}/asm.lisp ${rdp_t}/draw.lisp
         ${PROJECT_SOURCE_DIR}/tests/isel/rdpvdlow.lisp ${vd_rt}/voodoo.h ${vd_rt}/voodoo.c)
-    xspe_eval_test(vd_rdp ${XSPE_CORE} ${rdp_t}/vdbuild.lisp ${XSPE_RDP} ${XSPE_VOODOO} ${rdpvd_keys}
-        ${PROJECT_SOURCE_DIR}/src/isel/rdpvd.lisp
+    xspe_eval_test(vd_rdp ${rdpvd_in}
         ${rdp_t}/asm.lisp ${rdp_t}/draw.lisp ${PROJECT_SOURCE_DIR}/tests/isel/rdpvd.lisp)
     set_tests_properties(vd_rdp PROPERTIES TIMEOUT 600)
 endif()

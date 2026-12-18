@@ -32,7 +32,7 @@ set(XSPE_MIPS_BUS ON)
 # the RSP on a host thread of its own, unless a run is --deterministic (src/sys/n64/rspthr.lisp, src/core/sched's
 # units); off on MS-DOS, which has none
 set(XSPE_THREADS_HOST ON)
-# the RDP's drawing goes to the Voodoo2 (the voodoo switch, src/isel/rdpvd.lisp) in an hle build on
+# the RDP's drawing goes to the Voodoo2 (the voodoo switch, src/present/vdgfx.lisp + src/sys/n64/rdppair.lisp) in an hle build on
 # MS-DOS, where the card is the display. Elsewhere the RDP's own rasteriser draws: without a card the
 # pair runs on the reference Voodoo, slower than the rasteriser and with other pixels.
 # -DXSPE_VOODOO_GPU=ON|OFF decides in any build; lle keeps the rasteriser.

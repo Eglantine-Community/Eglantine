@@ -31,7 +31,6 @@ ROOT = Path(__file__).resolve().parents[2]
 LEGACY_PAIRING_FILES = frozenset({
     'src/isel/mxdx12.lisp',
     'src/isel/ppca64.lisp',
-    'src/isel/rdpvd.lisp',
     'src/isel/spua64.lisp',
     'src/isel/vux86.lisp',
 })

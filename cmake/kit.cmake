@@ -283,19 +283,19 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
         math(EXPR at "${at} + 1")
         list(INSERT kit_lisp ${at} ${XSPE_GRVSPV_PLANS})
     endif()
-    # the Voodoo2 pair's table of the units (src/isel/rdpvd.lisp), made once per change of what it
-    # depends on (cmake/rdpvdkeys.lisp) and loaded before rdpvd.lisp
-    list(FIND kit_lisp ${PROJECT_SOURCE_DIR}/src/isel/rdpvd.lisp at)
+    # the Voodoo2 combiner table (src/present/vdgfx.lisp), made once per change of what it
+    # depends on (cmake/vdgfxkeys.lisp) and loaded before vdgfx.lisp
+    list(FIND kit_lisp ${PROJECT_SOURCE_DIR}/src/present/vdgfx.lisp at)
     if(at GREATER_EQUAL 0)
-        set(kit_keys ${XSPE_GEN_DIR}/rdpvdkeys.lisp)
-        set(kit_keys_in ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_RDP} ${XSPE_VOODOO} ${PROJECT_SOURCE_DIR}/src/isel/rdpvd.lisp)
+        set(kit_keys ${XSPE_GEN_DIR}/vdgfxkeys.lisp)
+        set(kit_keys_in ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_VOODOO} ${PROJECT_SOURCE_DIR}/src/present/vdgfx.lisp)
         add_custom_command(OUTPUT ${kit_keys}
             COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${kit_keys_in}"
-                -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/rdpvdkeys.lisp -DOUT=${kit_keys}
+                -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/vdgfxkeys.lisp -DOUT=${kit_keys}
                 ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
-            DEPENDS ctil ${kit_keys_in} ${PROJECT_SOURCE_DIR}/cmake/rdpvdkeys.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
+            DEPENDS ctil ${kit_keys_in} ${PROJECT_SOURCE_DIR}/cmake/vdgfxkeys.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
                 ${PROJECT_SOURCE_DIR}/tools/ctil/lisp/prelude.lisp
-            COMMENT "isel: the Voodoo2 pair's table of the units"
+            COMMENT "present: the Voodoo2 combiner table"
             VERBATIM)
         list(INSERT kit_lisp ${at} ${kit_keys})
     endif()

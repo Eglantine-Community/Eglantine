@@ -155,7 +155,6 @@ derived by hand from [N64BREW] and against [AETHER64]'s tests/test_rdp.c
 `rdp_hle` and `lower_rdp_hle` do the same in a build with `:hle`.
 `gaps.lisp` (`rdp_gaps`, `lower_rdp_gaps`) meets each gap with its own
 list and checks its count and its one console line.
-`vd_rdp` sends the same lists through the Voodoo2 pair
-(src/isel/rdpvd.lisp) into the reference Voodoo. It compares the result
-with the rasteriser, case by case (src/isa/voodoo/README.md, "The N64 RDP
-pair").
+`vd_rdp` sends the same lists through the Voodoo2 presenter
+(src/present/vdgfx.lisp, src/sys/n64/rdppair.lisp) into the reference Voodoo. It compares the result
+with the rasteriser, case by case (src/isa/voodoo/README.md, "The Voodoo2 fixed-function presenter").

@@ -871,7 +871,7 @@ xspe_switch(mme-alu-zero VAR XSPE_MME_ALU_ZERO HLE ON MLE OFF LLE OFF
 xspe_switch(pt-sparse VAR XSPE_PT_SPARSE HLE ON MLE OFF LLE OFF
     DOC "page tables (src/core/pt.lisp) in the sparse form: an index by u32 on a fixed arena, no permission checks, no faults but a recoverable format's; off, the fine form: each level walked, each permission checked")
 xspe_switch(voodoo VAR XSPE_VOODOO_GPU
-    DOC "the N64 RDP's drawing goes to a 3dfx Voodoo2 (src/isel/rdpvd.lisp; the card, or the reference without one): the Voodoo in the build as a GPU host")
+    DOC "the N64 RDP's drawing goes to a 3dfx Voodoo2 (src/present/vdgfx.lisp, src/sys/n64/rdppair.lisp; the card, or the reference without one): the Voodoo in the build as a GPU host")
 # the GPU host (XSPE_GPU, src/files.cmake) as a switch, so that a description tells the builds apart
 # at build time; set from XSPE_GPU only
 if(DEFINED CACHE{XSPE_GPU_VOODOO})

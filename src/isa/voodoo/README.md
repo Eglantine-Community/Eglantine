@@ -77,29 +77,31 @@ targets, too large, other topologies), approximated (RGB 565, the card's
 dither, edges, Gouraud steps, lines as parallelograms). The summary at
 exit gives their counts.
 
-The guests' pairs: rdpvd (the N64 RDP) stays guest-specific, as its
-draws need the RDP's own state (TMEM, the combiner's two cycles, the
-colour image in RDRAM) that the abstract state does not hold; it shares
-the display and its registers' shadow (`*vd-shadow*`, `vd-restore`) with
-the presenter. psxgpuvd has been retired: the PS1 GPU's draws go through
+The guests' adapters: the guest-agnostic Voodoo2 fixed-function presenter
+(`src/present/vdgfx.lisp`) handles LFB sync, combiner/blender matching,
+TMU texture format selection/caching, and register emission with zero
+guest-ISA dependencies; the N64 RDP adapter (`src/sys/n64/rdppair.lisp`)
+and pure RDP geometry/eval helpers (`src/isa/rdp/geom.lisp`) wire the
+RDP's `with-pair` hooks onto it, sharing the display and shadow state
+(`*vd-shadow*`, `vd-restore`) with the presenter. psxgpuvd has been retired: the PS1 GPU's draws go through
 the presenter (`src/present/vdraster.lisp`, tested by `voodoo_present`),
 using the blend helpers (`vd-blend-1`, `vd-config-register`) here.
 
-## The N64 RDP pair (src/isel/rdpvd.lisp)
+## The Voodoo2 fixed-function presenter (src/present/vdgfx.lisp, src/sys/n64/rdppair.lisp)
 
 The RDP's three drawing commands (triangles, texture rectangles, fill
 rectangles) go to the Voodoo2 through `vd-out`. The RDP still decodes
 every command (`triangle-setup`, `tex-rect-setup`, `rect-edges`). In a
 build with the `voodoo` switch, an RDP whose `pair` slot is on sends its
 drawing here (`with-pair` in src/isa/rdp/cmd.lisp and exec.lisp). The
-pair is in the static subset: it lowers to C (`lower_vd_rdp` prints what
-the evaluator prints, `vd_rdp_low`). Its plans are searched when a
+presenter and adapter are in the static subset: they lower to C (`lower_vd_rdp` prints what
+the evaluator prints, `vd_rdp_low`). Plans are searched when a
 primitive needs one and kept in small caches (64 combiner plans, 32
 blender plans, 64 textures). The combiner's exact match is a look-up in a
 sorted table of the hashes of the units' outputs on 42 samples (31104
 colour and 5184 alpha configurations). The table is made once per build
-(cmake/rdpvdkeys.lisp, about 100 s in the evaluator) and loaded before
-rdpvd.lisp. Its header gives the design. Each primitive is counted as
+(cmake/vdgfxkeys.lisp, about 100 s in the evaluator) and loaded before
+vdgfx.lisp. Each primitive is counted as
 mapped, approximated or refused, with a name and a reason
 (`*rv-reasons*`).
 

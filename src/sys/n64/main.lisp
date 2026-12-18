@@ -95,8 +95,8 @@
 (define-machine-counters :frames *frames* :insns *insns* :clock (virtual-usec) :loaded ((apply-options)))
 (defun machine-peek (address) (declare (type u32 address)) (bus-read32 (logand address #x1FFFFFFC)))
 
-;; the Voodoo2 pair (the voodoo switch, src/isel/rdpvd.lisp): its package is in the build only
-;; with the switch, so its functions and counts are found by name
+;; the Voodoo2 adapter (the voodoo switch, src/present/vdgfx.lisp + src/sys/n64/rdppair.lisp): its
+;; package is in the build only with the switch, so its functions and counts are found by name
 (defmacro n64-pair (name &rest args)
   (let ((f (and (find-package :isa.voodoo) (find-symbol name :isa.voodoo))))
     (and f `(,f ,@args))))
@@ -108,8 +108,8 @@
     (when reasons
       (flet ((v (name) (find-symbol name :isa.voodoo)))
         `(when (= *opt-rdp-software* 0)
-           (say 1 "rdpvd: Voodoo writes " (udec ,(v "*RV-WRITES*")) ", LFB pixels up " (udec ,(v "*RV-LFB-UP*"))
-                " down " (udec ,(v "*RV-LFB-DOWN*")) ", texels " (udec ,(v "*RV-TEXELS*")))
+           (say 1 "rdpvd: Voodoo writes " (udec ,(v "*VDGFX-WRITES*")) ", LFB pixels up " (udec ,(v "*VDGFX-LFB-UP*"))
+                " down " (udec ,(v "*VDGFX-LFB-DOWN*")) ", texels " (udec ,(v "*VDGFX-TEXELS*")))
            ,@(loop for (nil kind text) in (symbol-value reasons) for i from 0
                    collect (let ((at (search "~D" text)))
                              `(unless (= (aref ,(v "*RV-COUNT*") ,i) 0)

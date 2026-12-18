@@ -8593,7 +8593,7 @@ code is never translated or copied. Cite the file and the commit.
   pseudo-random input sets (the guest combine matched by trial, fallbacks
   counted) is what src/isel/vd.lisp does with a proof instead. Its RDP
   mapping (docs/platforms.md "The 3dfx kernel", core/hle/raster.s,
-  vd_kernel.s) is what src/isel/rdpvd.lisp's design follows, re-derived
+  vd_kernel.s) is what src/present/vdgfx.lisp + src/sys/n64/rdppair.lisp follow, re-derived
   from src/isa/rdp: the primitive and environment colours in color0 and
   color1, the shade-free part of the combiner baked into the texture, a
   texture of one wrap period or the clamp range at a power of two up to

@@ -4,12 +4,12 @@
 ;;;; Input: a recording of the binary's lists (--rdp-record FILE, --rdp-frames A-B,
 ;;;; src/sys/n64/dp.lisp), loaded after this file: (r KIND A B) forms, RDRAM's and DMEM's
 ;;;; changes, then each list. *RR-PAIR* t: the lists' drawing goes to the reference Voodoo
-;;;; through the pair (src/isel/rdpvd.lisp); nil: the RDP's own rasteriser. At the end of each
+;;;; through the Voodoo2 presenter (src/present/vdgfx.lisp, src/sys/n64/rdppair.lisp); nil: the RDP's own rasteriser. At the end of each
 ;;;; VI frame: <*RR-DIR*>/<*RR-NAME*>-NNNNN.ppm, the last colour image drawn (16-bit RGBA, its
 ;;;; width, *RR-HEIGHT* rows), and with the pair its counts and its work on the card. By hand,
 ;;;; not a ctest (a game's lists are not in git):
 ;;;;   ctil --eval <core> tests/isa/rdp/vdbuild.lisp <rdp> <voodoo> \
-;;;;        isel/rdpvd.lisp <settings> tests/sys/n64/rdpreplay.lisp game.rec
+;;;;        src/present/vdgfx.lisp src/sys/n64/rdppair.lisp <settings> tests/sys/n64/rdpreplay.lisp game.rec
 ;;;; <settings>: a file setting *RR-PAIR*, *RR-DIR*, *RR-NAME* before this one.
 
 (in-package :isa.voodoo)
@@ -47,7 +47,7 @@
   (when *rr-ci*
     (rr-ppm (format nil "~A/~A-~5,'0D.ppm" *rr-dir* *rr-name* n)))
   (format t "frame ~D: ~D lists~@[; Voodoo writes ~D, LFB pixels up ~D down ~D, texels ~D~]~%" n *rr-lists*
-          (and *rr-pair* *rv-writes*) *rv-lfb-up* *rv-lfb-down* *rv-texels*)
+          (and *rr-pair* *vdgfx-writes*) *vdgfx-lfb-up* *vdgfx-lfb-down* *vdgfx-texels*)
   (when *rr-pair*
     (let ((kinds (list :mapped 0 :approx 0 :refused 0)))
       (dolist (c (rv-counts)) (incf (getf kinds (car (car c))) (cdr c)))

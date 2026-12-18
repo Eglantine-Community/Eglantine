@@ -215,8 +215,8 @@
 
 (defstruct (rdp (:conc-name rdp-))
   (rdram-size #x800000 :type u32)
-  ;; in a build with the voodoo switch: 1 when its drawing goes to the Voodoo2 pair
-  ;; (src/isel/rdpvd.lisp, WITH-PAIR)
+  ;; in a build with the voodoo switch: 1 when its drawing goes to the Voodoo2 presenter
+  ;; (src/sys/n64/rdppair.lisp, WITH-PAIR)
   (pair 0 :type u8)
   (tmem (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (4096)))
@@ -547,8 +547,8 @@
 (defmacro on (x) `(/= ,x 0))
 
 (defmacro with-pair (rdp pair-form &optional (form nil))
-  "PAIR-FORM when RDP's drawing goes to the Voodoo2 pair (a build with the voodoo switch, the
-   PAIR slot on: src/isel/rdpvd.lisp defines the PAIR-... functions), else FORM"
+  "PAIR-FORM when RDP's drawing goes to the Voodoo2 presenter (a build with the voodoo switch, the
+   PAIR slot on: src/sys/n64/rdppair.lisp defines the PAIR-... functions), else FORM"
   `(build-case (:voodoo (if (on (rdp-pair ,rdp)) ,pair-form ,form)) (t ,form)))
 
 (defmacro set-colour (arr off r g b a)

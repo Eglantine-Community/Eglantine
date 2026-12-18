@@ -260,7 +260,7 @@ if("rdna" IN_LIST XSPE_GUESTS AND XSPE_GPU MATCHES "^(vk-rocm|rocm|amdgpu)$")
     message(FATAL_ERROR "XSPE_GPU=${XSPE_GPU}: the machine ${XSPE_MACHINE} has RDNA as a guest ISA (${XSPE_GUESTS}), "
         "and a build holds one RDNA model: an RDNA GPU host is for a machine with no RDNA guest for now")
 endif()
-# with the Voodoo as the GPU host, a guest's pair with it (src/isel/rdpvd.lisp) is on unless the
+# with the Voodoo as the GPU host, the Voodoo2 fixed-function presenter (src/present/vdgfx.lisp) is on unless the
 # user or the machine says otherwise (the voodoo switch)
 if(XSPE_GPU STREQUAL "voodoo" AND NOT DEFINED XSPE_VOODOO_GPU)
     set(XSPE_VOODOO_GPU ON)
@@ -269,8 +269,7 @@ endif()
 # <build>/gen/build.lisp, the build as a model (docs/design.md, "Build switches")
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/switch.cmake)
 list(APPEND XSPE_LISP ${XSPE_BUILD_LISP} ${XSPE_BUILD_MODEL_LISP})
-# the voodoo switch: the Voodoo a GPU host beside Vulkan (its files, and the guests' pairs with it,
-# src/isel/rdpvd.lisp)
+# the voodoo switch: the Voodoo a GPU host beside Vulkan (its files and src/present/vdgfx.lisp)
 if(XSPE_VOODOO_GPU)
     list(APPEND XSPE_GPU_ISAS voodoo)
     list(REMOVE_DUPLICATES XSPE_GPU_ISAS)

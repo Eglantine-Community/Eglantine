@@ -173,7 +173,7 @@
 
 (defmacro code-write (p)
   "RDRAM at physical P is written (header): the recompiler's code lines, and the Voodoo2 pair's
-   copies of the RDP's images (src/isel/rdpvd.lisp RV-RDRAM-WRITTEN, a build with the voodoo
+   copies of the RDP's images (src/sys/n64/rdppair.lisp RV-RDRAM-WRITTEN, a build with the voodoo
    switch)"
   (let ((pair (and (find-package :isa.voodoo) (find-symbol "RV-RDRAM-WRITTEN" :isa.voodoo))))
     `(progn (build-case (:interp nil) (t (code-line-check ,p)))

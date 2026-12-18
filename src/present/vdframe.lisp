@@ -8,7 +8,7 @@
 ;;;;   front   what is shown: a machine's picture, written by LFB writes ([SST1] 5.20, format 0:
 ;;;;           RGB 565), at twice its size when it fits twice in 640 x 480; swapped only when a
 ;;;;           guest's pair shows its drawing (present-show-drawn)
-;;;;   back    a guest GPU's drawing on the card: the N64 RDP's colour image (src/isel/rdpvd.lisp),
+;;;;   back    a guest GPU's drawing on the card: the Voodoo2 fixed-function presenter (vdgfx.lisp),
 ;;;;           or a rasterizer's memory (vdraster.lisp: the PS1's VRAM)
 ;;;;
 ;;;; so a picture never overwrites what a guest's pair keeps on the card. A register the

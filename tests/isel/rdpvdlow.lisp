@@ -1,7 +1,7 @@
 ;;;; rdpvdlow.lisp - the Voodoo2 pair lowered to C: the RDP's draw cases drawn through it, as sums.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Loaded after vdbuild.lisp, the RDP, the Voodoo, the pair's table and rdpvd.lisp, asm.lisp
+;;;; Loaded after vdbuild.lisp, the RDP, the Voodoo, the combiner table, vdgfx.lisp, rdppair.lisp, asm.lisp
 ;;;; and draw.lisp: a new MAIN. The RDP *R* draws through the pair (its PAIR slot on) into
 ;;;; the reference Voodoo, its images written back at the end of each list (RV-SYNC-FULL).
 ;;;; For each case its line: the image's hash, then the pair's counts as "reason:count"
@@ -66,9 +66,9 @@
   (case-dither)
   (case-fill-triangle)
   (host-write-string "checks that differ ") (host-write-udec *bad*)
-  (host-write-string "; Voodoo writes ") (host-write-udec isa.voodoo::*rv-writes*)
-  (host-write-string ", LFB pixels up ") (host-write-udec isa.voodoo::*rv-lfb-up*)
-  (host-write-string " down ") (host-write-udec isa.voodoo::*rv-lfb-down*)
-  (host-write-string ", texels ") (host-write-udec isa.voodoo::*rv-texels*)
+  (host-write-string "; Voodoo writes ") (host-write-udec isa.voodoo::*vdgfx-writes*)
+  (host-write-string ", LFB pixels up ") (host-write-udec isa.voodoo::*vdgfx-lfb-up*)
+  (host-write-string " down ") (host-write-udec isa.voodoo::*vdgfx-lfb-down*)
+  (host-write-string ", texels ") (host-write-udec isa.voodoo::*vdgfx-texels*)
   (host-newline))
 #-ctil (main)

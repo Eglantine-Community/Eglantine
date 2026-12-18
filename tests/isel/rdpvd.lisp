@@ -1,7 +1,7 @@
 ;;;; rdpvd.lisp - the RDP's command lists drawn by the Voodoo pair, against the RDP's own rasteriser.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Loaded after the RDP (an hle build with the voodoo switch), the Voodoo and rdpvd.lisp, and
+;;;; Loaded after the RDP (an hle build with the voodoo switch), the Voodoo, vdgfx.lisp and rdppair.lisp, and
 ;;;; tests/isa/rdp/asm.lisp and draw.lisp (their cases are the command lists). Each list the
 ;;;; cases run (RUN-LIST) goes to two RDPs: *R*, the RDP's rasteriser, and *RV*, whose drawing
 ;;;; goes to the reference Voodoo (src/isa/voodoo/raster.lisp) through the pair, its images
@@ -103,7 +103,7 @@
 (case-dither)
 (case-fill-triangle)
 (format t "failed checks ~D; Voodoo writes ~D, LFB pixels up ~D down ~D, texels ~D~%"
-        *bad* isa.voodoo::*rv-writes* isa.voodoo::*rv-lfb-up* isa.voodoo::*rv-lfb-down* isa.voodoo::*rv-texels*)
+        *bad* isa.voodoo::*vdgfx-writes* isa.voodoo::*vdgfx-lfb-up* isa.voodoo::*vdgfx-lfb-down* isa.voodoo::*vdgfx-texels*)
 
 ;;; The cases again with their colour images in 16-bit RGBA, the Voodoo's: the pair against the
 ;;; rasteriser only (the cases' own checks expect their own images)
