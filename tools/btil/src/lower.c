@@ -787,6 +787,7 @@ typedef struct var {
 	int declared;
 	int has_const; /* bound to a constant and never assigned */
 	iv cval;
+	uint8_t memo_arr; /* 1 when bound to a classified pure-function memo array */
 	L key; /* binding form, for the type store */
 	struct var *next;
 } var;
@@ -2444,6 +2445,50 @@ static cv lw_struct_ref(fctx *c, L form, int set)
 
 /* ---- arrays ------------------------------------------------------------------- */
 
+static L indep_memos = NIL;  /* classified pure-function memo arrays ((base . slot) ...) for the current loop */
+static L all_memo_arrs = NIL; /* all memo arrays classified in this lowering (so helpers emit atomic access too) */
+static int indep_in_worker;  /* 1 while lowering the outlined worker body (indep_outline) */
+
+static void indep_record_memos(L memos)
+{
+	for (; CONSP(memos); memos = CDR(memos)) {
+		L m = CAR(memos), p;
+		int seen = 0;
+		for (p = all_memo_arrs; CONSP(p); p = CDR(p))
+			if (CAR(CAR(p)) == CAR(m) && iv_cmp(INT_IV(CDR(CAR(p))), INT_IV(CDR(m))) == 0)
+				seen = 1;
+		if (!seen)
+			all_memo_arrs = cons(m, all_memo_arrs);
+	}
+}
+
+static var *find_var(fctx *c, L sym);
+
+static int indep_is_memo_arr(fctx *c, L af, L fenv)
+{
+	L e, p;
+	var *lv;
+	if (!indep_in_worker && all_memo_arrs == NIL)
+		return 0;
+	e = mexpand(af, fenv);
+	if (c && SYMBOLP(e) && (lv = find_var(c, e)) && lv->memo_arr)
+		return 1;
+	for (int pass = 0; pass < 2; pass++) {
+		L list = pass == 0 ? (indep_in_worker ? indep_memos : NIL) : all_memo_arrs;
+		for (p = list; CONSP(p); p = CDR(p)) {
+			L base = CAR(CAR(p));
+			int slot = (int)iv_to_i64(INT_IV(CDR(CAR(p))));
+			if (slot < 0 && e == base)
+				return 1;
+			if (slot >= 0 && CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(pct_STRUCT_REF)) &&
+			    car(CDR(e)) == base && INTP(car(CDR(CDR(CDR(e))))) &&
+			    (int)iv_to_i64(INT_IV(car(CDR(CDR(CDR(e)))))) == slot)
+				return 1;
+		}
+	}
+	return 0;
+}
+
 static cv lw_aref(fctx *c, L form, int set)
 {
 	/* (aref a i) / (svref a i) / set: (%set-svref a i v) or (funcall #'(setf aref) v a i) */
@@ -2451,6 +2496,7 @@ static cv lw_aref(fctx *c, L form, int set)
 	L af, idxf, vf = ABSENT;
 	cv arr, idx;
 	char *lv;
+	int memo_atomic = 0;
 	if (set == 1) { /* %set-svref a i v */
 		af = car(a);
 		idxf = car(CDR(a));
@@ -2469,6 +2515,7 @@ static cv lw_aref(fctx *c, L form, int set)
 		vf = car(a);
 		af = car(CDR(a));
 		idxf = car(CDR(CDR(a)));
+		memo_atomic = indep_is_memo_arr(c, af, c->fenv);
 		v = lw(c, vf, 1);
 		v = materialise(c, v);
 		arr = lw(c, af, 1);
@@ -2480,9 +2527,13 @@ static cv lw_aref(fctx *c, L form, int set)
 		if (arr.t->elem->k == LT_STRUCT || arr.t->elem->k == LT_ARRAY)
 			ctil_error(form, "struct or array elements cannot be replaced at run time");
 		pf_mem(arr.t->elem, 1);
-		emit(c, "%s = %s;", lv, conv(c, v, arr.t->elem, form));
+		if (memo_atomic)
+			emit(c, "CTIL_MEMO_STORE(&(%s), (%s)(%s));", lv, lt_ctype(arr.t->elem), conv(c, v, arr.t->elem, form));
+		else
+			emit(c, "%s = %s;", lv, conv(c, v, arr.t->elem, form));
 		return v;
 	}
+	memo_atomic = indep_is_memo_arr(c, af, c->fenv);
 	arr = lw(c, af, 1);
 	idx = lw(c, idxf, 1);
 	if (arr.t->k != LT_ARRAY)
@@ -2498,15 +2549,24 @@ static cv lw_aref(fctx *c, L form, int set)
 		lv = fmt("(%s)[%s]", arr.e, ie);
 	}
 	pf_mem(arr.t->elem, set != 0);
-	if (!set)
+	if (!set) {
+		if (memo_atomic) {
+			char *t = newtmp(c, "m");
+			emit(c, "%s %s = CTIL_MEMO_LOAD(&(%s));", lt_ctype(arr.t->elem), t, lv);
+			return CV(t, arr.t->elem);
+		}
 		return place_value(lv, arr.t->elem);
+	}
 	{
 		cv v = lw(c, vf, 1);
 		char *t = newtmp(c, "t");
 		if (arr.t->elem->k == LT_STRUCT || arr.t->elem->k == LT_ARRAY)
 			ctil_error(form, "struct or array elements cannot be replaced at run time");
 		emit(c, "%s %s = %s;", lt_ctype(arr.t->elem), t, conv(c, v, arr.t->elem, form));
-		emit(c, "%s = %s;", lv, t);
+		if (memo_atomic)
+			emit(c, "CTIL_MEMO_STORE(&(%s), %s);", lv, t);
+		else
+			emit(c, "%s = %s;", lv, t);
 		return CV(t, arr.t->elem);
 	}
 }
@@ -2868,6 +2928,8 @@ static cv lw_let(fctx *c, L form, int seq)
 				v = bind_local(c, syms[i], t, dt != ABSENT, form);
 				if (t->k == LT_NIL)
 					t = lt_k(LT_BOOL), v->t = t;
+				if (CONSP(CAR(b)) && indep_is_memo_arr(c, car(CDR(CAR(b))), c->fenv))
+					v->memo_arr = 1;
 				note_const(c, v, CONSP(CAR(b)) ? car(CDR(CAR(b))) : NIL, form);
 				emit(c, "%s %s = %s;", lt_ctype(t), v->c, conv(c, vals[i], t, form));
 			}
@@ -2893,6 +2955,8 @@ static cv lw_let(fctx *c, L form, int seq)
 				if (t->k == LT_NONE || t->k == LT_BOT)
 					ctil_error(form, "cannot infer a runtime type for %s", SYM_NAME(syms[i]));
 				v = bind_local(c, syms[i], t, dt != ABSENT, form);
+				if (indep_is_memo_arr(c, inits[i], c->fenv))
+					v->memo_arr = 1;
 				note_const(c, v, inits[i], form);
 				emit(c, "%s %s = %s;", lt_ctype(t), v->c, conv(c, vals[i], t, form));
 			}
@@ -6651,7 +6715,8 @@ static int pg_member(L x, L list);
 static int pg_exits(L form, L fenv, L blocks, L tags, int depth);
 
 static int indep_depth;      /* independent loops around the form being lowered, in this function */
-static L indep_reds = NIL;   /* the reductions of the independent loop being lowered: ((sym . op) ...), recog.inc */
+static L indep_reds = NIL;   /* local reductions of the independent loop being lowered: ((sym . op) ...), recog.inc */
+static L indep_greds = NIL;  /* global scalar reductions of the independent loop: ((sym . op) ...), recog.inc */
 static sbuf *par_out;        /* the outlined functions of the spec being lowered */
 static int par_count;        /* outlined functions of the spec being lowered */
 
@@ -6789,10 +6854,9 @@ static int indep_red_op(L sym)
 	return 0;
 }
 
-/* the identity of SYM's reduction op in type T, as a C literal */
-static const char *indep_red_identity(L sym, lt *t)
+/* the identity of reduction op OP in type T, as a C literal */
+static const char *indep_red_identity_op(int op, lt *t)
 {
-	int op = indep_red_op(sym);
 	int64_t lo = 0, hi = 0;
 	if (t->sgn)
 		lo = t->bits >= 64 ? INT64_MIN : -((int64_t)1 << (t->bits - 1)),
@@ -6811,6 +6875,9 @@ static const char *indep_red_identity(L sym, lt *t)
 		return "0";
 	}
 }
+
+/* the identity of SYM's reduction op in type T, as a C literal */
+static const char *indep_red_identity(L sym, lt *t) { return indep_red_identity_op(indep_red_op(sym), t); }
 
 /* outline the loop's body into a worker/kernel callback FN(ctx, i) */
 static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
@@ -6854,15 +6921,41 @@ static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
 		emit(c, "%s.%s = %s;", ctx, v->c, v->c);
 		emit(&c2, "%s %s = x_->%s;", lt_ctype(v->t), v->c, v->c);
 	}
+	/* global scalar reductions (e.g. effort counters): per-worker part in ctx, shadowed locally in c2 */
+	{
+		L gp;
+		for (gp = indep_greds; CONSP(gp); gp = CDR(gp)) {
+			L gs = CAR(CAR(gp));
+			int op = (int)iv_to_i64(INT_IV(CDR(CAR(gp))));
+			gvar *gv = get_gvar(gs, form);
+			var *sv = ctil_alloc(sizeof *sv);
+			sv->sym = gs;
+			sv->c = fmt("%s_gr_%d", mangle_var("v_", gs), ++c2.tmp);
+			sv->t = gv->t;
+			sv->declared = 1;
+			sv->key = ABSENT;
+			sv->next = c2.vars;
+			c2.vars = sv;
+			sb_printf(&sb, " %s %s_gred[32];", lt_ctype(gv->t), gv->cname);
+			emit(c, "for (uint32_t w_ = 0; w_ < 32u; w_++) %s.%s_gred[w_] = (%s)(%s);", ctx, gv->cname,
+			     lt_ctype(gv->t), indep_red_identity_op(op, gv->t));
+			emit(&c2, "%s %s = x_->%s_gred[CTIL_PAR_WORKER()];", lt_ctype(gv->t), sv->c, gv->cname);
+		}
+	}
 	sb_printf(&sb, " int unused_; };\n");
 	iv2 = bind_local(&c2, lvar, it, 1, form);
 	emit(&c2, "%s %s = (%s)i_;", lt_ctype(it), iv2->c, lt_ctype(it));
 	indep_depth++;
 	{
-		L save_reds = indep_reds;
+		L save_reds = indep_reds, save_greds = indep_greds;
+		int save_iw = indep_in_worker;
 		indep_reds = NIL; /* an independent loop inside has its own */
+		indep_greds = NIL;
+		indep_in_worker = 1;
 		(void)lw_progn(&c2, body, 0);
+		indep_in_worker = save_iw;
 		indep_reds = save_reds;
+		indep_greds = save_greds;
 	}
 	indep_depth--;
 	for (v = c->vars; v; v = v->next) {
@@ -6873,6 +6966,13 @@ static void indep_outline(fctx *c, L form, L lvar, L body, L capt, lt *it,
 				shadowed = 1;
 		if (!shadowed && pg_member(v->sym, capt) && indep_red_op(v->sym))
 			emit(&c2, "x_->%s_red[CTIL_PAR_WORKER()] = %s;", v->c, v->c);
+	}
+	for (L gp = indep_greds; CONSP(gp); gp = CDR(gp)) {
+		L gs = CAR(CAR(gp));
+		gvar *gv = get_gvar(gs, form);
+		var *sv = find_var(&c2, gs);
+		if (sv)
+			emit(&c2, "x_->%s_gred[CTIL_PAR_WORKER()] = %s;", gv->cname, sv->c);
 	}
 	c->tmp = c2.tmp;
 	c->changed |= c2.changed;
@@ -6920,6 +7020,23 @@ static void indep_workers(fctx *c, L form, L lvar, L body, L capt, lt *it, const
 		c->ind--;
 		emit(c, "}");
 	}
+	for (L gp = indep_greds; CONSP(gp); gp = CDR(gp)) {
+		static const char *const opn[] = {"", "+", "LOGIOR", "LOGXOR", "LOGAND", "MIN", "MAX"};
+		L gs = CAR(CAR(gp)), g;
+		int op = (int)iv_to_i64(INT_IV(CDR(CAR(gp))));
+		gvar *gv = get_gvar(gs, form);
+		var *lv, *saved;
+		emit(c, "for (uint32_t w_ = 0; w_ < 32u; w_++) {");
+		c->ind++;
+		saved = c->vars;
+		g = make_symbol("PART");
+		lv = bind_local(c, g, gv->t, 1, form);
+		emit(c, "%s %s = %s.%s_gred[w_];", lt_ctype(gv->t), lv->c, ctx, gv->cname);
+		(void)lw(c, list3(cl_sym("SETQ"), gs, list3(cl_sym(opn[op]), gs, g)), 0);
+		c->vars = saved;
+		c->ind--;
+		emit(c, "}");
+	}
 }
 
 static uint64_t pf_sum_ops(const pfacts *f)
@@ -6960,7 +7077,9 @@ static cv lw_independent(fctx *c, L form, int want)
 	int save_pfd = pf_depth;
 	uint32_t save_pfm = pf_mult;
 	sbuf lb = {0, 0, 0}, *save_out;
-	L save_reds = indep_reds; /* an independent loop in this one's body has its own */
+	L save_reds = indep_reds;   /* an independent loop in this one's body has its own */
+	L save_greds = indep_greds;
+	L save_memos = indep_memos;
 	if (!SYMBOLP(lvar) || lvar == NIL)
 		ctil_error(form, "an independent DOTIMES needs a variable");
 	if (pg_exits(cons(intern("PROGN"), body), c->fenv, NIL, NIL, 0))
@@ -6985,14 +7104,23 @@ static cv lw_independent(fctx *c, L form, int want)
 			}
 		}
 		{
-			/* a reduction the recognition found may be assigned: each worker has its part */
-			L reds = memo_get(form, RG_MEMO + 2), plain = NIL, p;
+			/* a reduction or pure-function memo the recognition found: each worker has its part */
+			L reds = memo_get(form, RG_MEMO + 2), greds = memo_get(form, RG_MEMO + 3);
+			L memos = memo_get(form, RG_MEMO + 4), plain = NIL, p;
 			indep_reds = reds == ABSENT ? NIL : reds;
+			indep_greds = greds == ABSENT ? NIL : greds;
+			indep_memos = memos == ABSENT ? NIL : memos;
+			if (indep_memos != NIL)
+				indep_record_memos(indep_memos);
+			if (indep_greds != NIL || indep_memos != NIL)
+				leaf = 0; /* no SIMD lanes pragma across global reductions or shared memo slots */
 			for (p = capt; CONSP(p); p = CDR(p))
 				if (indep_red_op(CAR(p)))
 					ctxb += 31 * 8;
 				else
 					plain = cons(CAR(p), plain);
+			for (p = indep_greds; CONSP(p); p = CDR(p))
+				ctxb += 32 * 8;
 			if ((bad = indep_assigns(cons(intern("PROGN"), body), plain, 0)) != NIL)
 				ctil_error(form, "an independent loop assigns the outer variable %s: each worker would "
 						 "change a copy (docs/ctil.md, \"Independent loops\")", SYM_NAME(bad));
@@ -7054,8 +7182,8 @@ static cv lw_independent(fctx *c, L form, int want)
 		pf_mult = m;
 	}
 	kn_inspect(c, form, lvar, it, body, &gi);
-	if (indep_reds != NIL)
-		gi.flags |= PLNK_FLAG_GLOBAL; /* the parts of a reduction are the CPU workers' */
+	if (indep_reds != NIL || indep_greds != NIL || indep_memos != NIL)
+		gi.flags |= PLNK_FLAG_GLOBAL; /* reductions and pure memo tables run on CPU workers */
 	plan = plan_decide(&f, leaf, indep_depth, has_const, kount, cbits, ctxb, &gi, &segs, &thr, &small, &item,
 			   &gpu_launch, &gpu_per, &gpu_lat, &cpu_per, &gpu_refuse);
 	plan_keep_prices(lowering_fn ? lowering_fn : "?");
@@ -7146,6 +7274,8 @@ static cv lw_independent(fctx *c, L form, int want)
 	}
 	free(lb.p);
 	indep_reds = save_reds;
+	indep_greds = save_greds;
+	indep_memos = save_memos;
 	if (result != NIL)
 		return lw_tail(c, result, want);
 	return CV("0", lt_k(LT_NIL));
@@ -10142,6 +10272,7 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 	spec **esps = ctil_alloc(sizeof(spec *) * (size_t)(nent ? nent : 1));
 	lt ***eplts = ctil_alloc(sizeof(lt **) * (size_t)(nent ? nent : 1));
 	addr_entries = NIL;
+	all_memo_arrs = NIL;
 	if (ctil_opt.gpu_plan)
 		plan_calibrate_gpu();
 	for (e = entries; CONSP(e); e = CDR(e), k++) {
@@ -10205,6 +10336,7 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		sb_add(&wrappers, ");\n}\n\n");
 	}
 	addr_entries = NIL;
+	all_memo_arrs = NIL;
 	FILE *final = out;
 	out = tmpfile();
 	if (!out)
@@ -10242,7 +10374,15 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		     "#endif\n"
 		     "#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) do { (void)(kdesc); (void)(gl); "
 		     "(void)(gp); (void)(cp); CTIL_PAR_FOR((fn), (ctx), (n)); } while (0)\n#endif\n"
-		     "#ifndef CTIL_PAR_WORKER\n#define CTIL_PAR_WORKER() 0u\n#endif\n\n");
+		     "#ifndef CTIL_PAR_WORKER\n#define CTIL_PAR_WORKER() 0u\n#endif\n"
+		     "#ifndef CTIL_MEMO_LOAD\n"
+		     "#if defined(__GNUC__) || defined(__clang__)\n"
+		     "#define CTIL_MEMO_LOAD(p) __atomic_load_n((p), __ATOMIC_RELAXED)\n"
+		     "#define CTIL_MEMO_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)\n"
+		     "#else\n"
+		     "#define CTIL_MEMO_LOAD(p) (*(p))\n"
+		     "#define CTIL_MEMO_STORE(p, v) (*(p) = (v))\n"
+		     "#endif\n#endif\n\n");
 	fputs(structs_out.p ? structs_out.p : "", out);
 	/* the entries first: lowered code may take their addresses */
 	fputs(wprotos.p ? wprotos.p : "", out);

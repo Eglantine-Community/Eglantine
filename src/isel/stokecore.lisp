@@ -41,8 +41,8 @@
 (defconstant +stk-nop+ 20 "opcodes, UNUSED included")
 ;; The chains, which the C allocated: measured with the C on the isel tests that use STOKE (stoke:
 ;; 9 searches, port: 122) and the PPU -> x86-64 search (21), at most 16 chains and 25 tests in one
-;; search. The build switch XSPE_STOKE_GPU asks 64 (*ISEL-STOKE-GPU-CHAINS*). 256 is 4 times that:
-;; a search of more chains is not run (+STK-FULL-CHAINS+), and %STOKE-SEARCH answers no hits.
+;; search. PASSPLAN-LOOP-COUNT picks up to 256 chains from the pass's effort budget and runtime
+;; device prices; a search of more chains is not run (+STK-FULL-CHAINS+), and %STOKE-SEARCH answers no hits.
 (defconstant +stk-chains+ 256 "chains of a search")
 (defconstant +stk-progs+ (+ 2 16 (* 3 256)) "programs: the start, the scratch, the hits, 3 of each chain")
 (defconstant +stk-slots+ (* (+ 2 16 (* 3 256)) 12) "their slots")

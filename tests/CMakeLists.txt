@@ -1161,6 +1161,19 @@ add_test(NAME lower_recog_c
         "-DERRMATCH=RC-ROWS:[0-9]+: independent \\(static\\);RC-GATHER:[0-9]+: independent \\(static\\);RC-CHAINS:[0-9]+: independent \\(hybrid: count <= 64\\);RC-SCRATCH:[0-9]+: independent \\(hybrid: \\(%STRUCT-REF CORE::[*]RCS[*] 'CORE::RCS 0\\) <= 12\\);RC-SUM:[0-9]+: dependent: writes a value every iteration shares;RC-SHIFT:[0-9]+: dependent: two iterations meet at once;RC-WINDOW:[0-9]+: dependent: two iterations meet at once;RC-REDUCE:[0-9]+: independent \\(static; reductions: HITS [+] BITS logior TOP max\\);RC-UNREDUCE:[0-9]+: dependent: assigns a variable of the function around it"
         -P ${xspe_tests}/cmatch.cmake)
 xspe_ctil_opts(TESTS lower_recog_c OPTS --recognise --indep-debug)
+# shared-state classification gate (tools/btil/src/recog.inc): global commutative reductions (effort counters)
+# and pure-function memo tables classified safe with deterministic merge / atomic worker access, while
+# unclassified/impure shared writes stay conservatively dependent (lower_recog_gate, lower_recog_gate_c)
+xspe_lower_test(recog_gate ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/recog_gate.lisp)
+xspe_ctil_opts(TESTS lower_recog_gate OPTS --recognise)
+add_test(NAME lower_recog_gate_c
+    COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/lower_recog_gate_c.rsp -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lower -DNAME=recog_gate_c
+        "-DINPUT=${XSPE_CORE};${CMAKE_CURRENT_SOURCE_DIR}/lower/recog_gate.lisp"
+        "-DMATCH=CTIL_PAR_FOR\\(f_core__rcg_effort_[0-9]+_parfn1, ;_gred\\[CTIL_PAR_WORKER\\(\\)\\];CTIL_PAR_FOR\\(f_core__rcg_memo_[0-9]+_parfn1, ;CTIL_PAR_FOR\\(f_core__rcg_memo_when_[0-9]+_parfn1, ;CTIL_MEMO_LOAD\\(;CTIL_MEMO_STORE\\("
+        "-DNOMATCH=rcg_bad_memo_i_[0-9]+_parfn;rcg_bad_memo_se_[0-9]+_parfn;rcg_bad_gread_[0-9]+_parfn"
+        "-DERRMATCH=RCG-EFFORT:[0-9]+: independent \\(static; reductions:.*[*]RCG-EFFORT[*] [+];RCG-MEMO:[0-9]+: independent \\(static; memos: [*]RCG-MEMO[*]\\);RCG-MEMO-WHEN:[0-9]+: independent \\(static; memos: [*]RCG-MEMO2[*]\\);RCG-BAD-MEMO-I:[0-9]+: dependent:;RCG-BAD-MEMO-SE:[0-9]+: dependent:;RCG-BAD-GREAD:[0-9]+: dependent:"
+        -P ${xspe_tests}/cmatch.cmake)
+xspe_ctil_opts(TESTS lower_recog_gate_c OPTS --recognise --indep-debug)
 # a DEFINE-PAGED function (src/core/host.lisp): its values as ECL's (lower_paged), and in the C the scope that
 # the loop that stores nothing opens, not the loop that changes the table (lower_paged_c)
 xspe_lower_test(paged ${XSPE_CORE} ${CMAKE_CURRENT_SOURCE_DIR}/lower/paged.lisp)

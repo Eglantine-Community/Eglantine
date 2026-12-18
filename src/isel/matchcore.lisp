@@ -17,16 +17,14 @@
 ;;;; The pool. Each pattern is its nodes in prefix order: P-TAG (+MTC-VAR+, +MTC-ATOM+, +MTC-FORM+,
 ;;;; +MTC-OPEN+), P-VAL (a variable's slot, an atom's id, a form's length) and P-NEXT (the node after
 ;;;; its subtree). A form's elements follow it, its head first. An atom's id is the same for EQUAL atoms
-;;;; (tile.lisp interns them); 0 is an atom of no pattern. A candidate is a row: C-ROOT, its pattern's
-;;;; first node, C-NVARS, its variables, and C-BIND0, its first slot of R-BIND.
+;;;; (tile.lisp interns them); 0 is an atom of no pattern. A candidate is a row: C-ROOT and C-NVARS.
 ;;;;
 ;;;; The nodes. A batch holds one node or more, each its parts in prefix order as the pool's, after
 ;;;; the last node's: S-TAG (+MTC-ATOM+ or +MTC-FORM+), S-VAL, S-NEXT, and S-ID: two parts of the batch
 ;;;; are EQUAL if and only if their ids are equal (tile.lisp numbers them). A node is its first part.
 ;;;;
 ;;;; The items. Item I matches candidate I-ROW against the node at part I-NODE. Its answers: R-CODE,
-;;;; and from I-BIND0 on, for each of the row's variables, the part its first rigid place holds
-;;;; (+MTC-UNSET+: none). One dispatch can so carry the candidates of many nodes.
+;;;; and slots I * +MTC-MAXV+ .. of R-BIND (+MTC-UNSET+: none). One dispatch carries many nodes.
 ;;;;
 ;;;; This file is an engine (docs/ctil.md, "Engines"). ctil lowers the entries (MTCG-...) to C and runs
 ;;;; that C in their place; ECL runs this Lisp. The batch loop (MTCG-RUN) is independent: ctil runs its
@@ -44,6 +42,7 @@
 (defconstant +mtc-rows+ 65536 "the candidates loaded, over every set")
 (defconstant +mtc-subj+ 65536 "the parts of the nodes of one batch")
 (defconstant +mtc-items+ 65536 "the items of one batch")
+(defconstant +mtc-maxv+ 16 "the most variables of a pattern in the batch (16 x +MTC-ITEMS+ = +MTC-POOL+)")
 
 (defconstant +mtc-var+ 0 "a variable: P-VAL its slot")
 (defconstant +mtc-atom+ 1 "an atom: P-VAL its id")
@@ -64,11 +63,11 @@
 ;;; ---- the store ----------------------------------------------------------------------------
 
 (defstore mtcs *mtcs*
-  (failed) (npool) (nrows) (nsubj) (nitems) (nbind)
+  (failed) (npool) (nrows) (nsubj) (nitems)
   (p-tag +mtc-pool+ (unsigned-byte 8)) (p-val +mtc-pool+) (p-next +mtc-pool+)
   (c-root +mtc-rows+) (c-nvars +mtc-rows+)
   (s-tag +mtc-subj+ (unsigned-byte 8)) (s-val +mtc-subj+) (s-next +mtc-subj+) (s-id +mtc-subj+)
-  (i-row +mtc-items+) (i-node +mtc-items+) (i-bind0 +mtc-items+)
+  (i-row +mtc-items+) (i-node +mtc-items+)
   (r-code +mtc-items+ (unsigned-byte 8)) (r-bind +mtc-pool+))
 
 (defmacro mtcs (slot &optional (index nil index-p))
@@ -83,19 +82,21 @@
   "ITEM's candidate against its node: its answer into R-CODE, its bindings into its slots of R-BIND. It
    reads the pool, the rows and the nodes, and writes only ITEM's slots"
   (declare (type u32 item))
-  (let* ((row (mtcs i-row item)) (p (mtcs c-root row)) (end (mtcs p-next p)) (b0 (mtcs i-bind0 item))
+  (let* ((row (mtcs i-row item)) (p (mtcs c-root row)) (end (mtcs p-next p)) (b0 (* item +mtc-maxv+))
          (s (mtcs i-node item)) (code +mtc-match+) (open 0))
     (declare (type u32 row p end b0 s code open))
-    (dotimes (v (mtcs c-nvars row))
+    (dotimes (v (min (mtcs c-nvars row) +mtc-maxv+))
       (setf (mtcs r-bind (+ b0 v)) +mtc-unset+))
     (loop while (and (< p end) (/= code +mtc-fail+))
           do (let ((tag (mtcs p-tag p)) (val (mtcs p-val p)))
                (declare (type u32 tag val))
                (cond ((= tag +mtc-var+)
-                      (let ((cur (mtcs r-bind (+ b0 val))))
-                        (declare (type u32 cur))
-                        (cond ((= cur +mtc-unset+) (setf (mtcs r-bind (+ b0 val)) s))
-                              ((/= (mtcs s-id cur) (mtcs s-id s)) (setq code +mtc-fail+))))
+                      (if (< val +mtc-maxv+)
+                          (let ((cur (mtcs r-bind (+ b0 val))))
+                            (declare (type u32 cur))
+                            (cond ((= cur +mtc-unset+) (setf (mtcs r-bind (+ b0 val)) s))
+                                  ((/= (mtcs s-id cur) (mtcs s-id s)) (setq code +mtc-fail+))))
+                          (setq code +mtc-fail+))
                       (setq s (mtcs s-next s) p (+ p 1)))
                      ((= tag +mtc-open+)
                       ;; UNIFY decides this part: the rest may still fail
@@ -116,7 +117,7 @@
 
 (mtc-entry mtcg-reset "reset" ()
   "no pattern, no candidate and no batch loaded"
-  (setf (mtcs npool) 0 (mtcs nrows) 0 (mtcs nsubj) 0 (mtcs nitems) 0 (mtcs nbind) 0 (mtcs failed) 0)
+  (setf (mtcs npool) 0 (mtcs nrows) 0 (mtcs nsubj) 0 (mtcs nitems) 0 (mtcs failed) 0)
   0)
 
 (mtc-entry mtcg-failed "failed" ()
@@ -154,14 +155,14 @@
   (declare (type u32 root nvars))
   (let ((r (mtcs nrows)))
     (declare (type u32 r))
-    (if (>= r +mtc-rows+)
+    (if (or (>= r +mtc-rows+) (> nvars +mtc-maxv+))
         (progn (setf (mtcs failed) +mtc-full-rows+) +mtc-unset+)
         (progn (setf (mtcs c-root r) root (mtcs c-nvars r) nvars (mtcs nrows) (+ r 1))
                r))))
 
 (mtc-entry mtcg-batch "batch" ()
   "a new batch, of no node and no item yet (a batch that did not fit is forgotten: MTCG-FAILED is 0)"
-  (setf (mtcs nsubj) 0 (mtcs nitems) 0 (mtcs nbind) 0 (mtcs failed) 0)
+  (setf (mtcs nsubj) 0 (mtcs nitems) 0 (mtcs failed) 0)
   0)
 
 (mtc-entry mtcg-part "part" (tag val id)
@@ -186,12 +187,11 @@
   "an item of the batch: candidate ROW against the node at part NODE -> its index; +MTC-UNSET+ when the
    batch is full (MTCG-FAILED)"
   (declare (type u32 row node))
-  (let ((i (mtcs nitems)) (b (mtcs nbind)) (nv (mtcs c-nvars row)))
-    (declare (type u32 i b nv))
-    (if (or (>= i +mtc-items+) (> (+ b nv) +mtc-pool+))
+  (let ((i (mtcs nitems)))
+    (declare (type u32 i))
+    (if (>= i +mtc-items+)
         (progn (setf (mtcs failed) +mtc-full-items+) +mtc-unset+)
-        (progn (setf (mtcs i-row i) row (mtcs i-node i) node (mtcs i-bind0 i) b
-                     (mtcs nitems) (+ i 1) (mtcs nbind) (+ b nv))
+        (progn (setf (mtcs i-row i) row (mtcs i-node i) node (mtcs nitems) (+ i 1))
                i))))
 
 (mtc-entry mtcg-run "run" ()
@@ -199,7 +199,6 @@
   (let ((n (mtcs nitems)) (hits 0))
     (declare (type u32 n hits))
     (dotimes (i n)
-      (declare (independent))
       (mtck-item i))
     (dotimes (i n)
       (when (/= (mtcs r-code i) +mtc-fail+) (setq hits (+ hits 1))))
@@ -221,7 +220,7 @@
 (mtc-entry mtcg-bind "bind" (item v)
   "the part that variable V of ITEM's candidate binds, or +MTC-UNSET+"
   (declare (type u32 item v))
-  (mtcs r-bind (+ (mtcs i-bind0 item) v)))
+  (mtcs r-bind (+ (* item +mtc-maxv+) v)))
 
 ;; the evaluator runs ctil's C of the entries above from here on, when ctil was built from this file
 #+ctil (%engine 'matchcore)

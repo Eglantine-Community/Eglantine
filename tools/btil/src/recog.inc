@@ -110,6 +110,9 @@ typedef struct {
 	int ncaps;
 	L hints; /* ((sym lo . hi) ...) of LOOP's FOR clauses */
 	L reds;  /* ((sym . op) ...): variables around the loop the body only accumulates into (rg_red_scan) */
+	L greds; /* ((sym . op) ...): scalar globals the body only accumulates into (rg_global_reductions) */
+	L memos; /* ((base . slot) ...): pure-function memo arrays classified safe (rg_classify_memo) */
+	L body_progn; /* (PROGN . body) of the loop being analysed, for shared-state memo classification */
 	L blocks; /* ((name . index) ...) of the BLOCKs walked: RETURN-FROM's values */
 	rgv bres[64];
 	int nblk;
@@ -599,14 +602,13 @@ static rgv rg_atom(rgctx *x, L base, int slot, int64_t lo, int64_t hi, L rform)
 	return v;
 }
 
-/* S's assignment of V is one of its reduction's accumulations: S is a reduction (rg_reductions), and for
- * a sum, V is s and a term of 0 at least */
-static int rg_red_check(rgctx *x, L s, rgv v, L form)
+/* S's assignment of V is one of its reduction's accumulations: S is a reduction (rg_reductions or
+ * rg_global_reductions), and for a sum, V is s and a term of 0 at least */
+static int rg_red_check_in(rgctx *x, L list, int atom_slot, L s, rgv v)
 {
 	L r;
 	int i;
-	(void)form;
-	for (r = x->reds; CONSP(r); r = CDR(r))
+	for (r = list; CONSP(r); r = CDR(r))
 		if (car(CAR(r)) == s)
 			break;
 	if (!CONSP(r))
@@ -615,7 +617,7 @@ static int rg_red_check(rgctx *x, L s, rgv v, L form)
 		return 1;
 	/* (+ s e): the value's term of s once, the rest at least 0 */
 	for (i = 0; i < x->natoms; i++)
-		if (x->atoms[i].base == s && x->atoms[i].slot == -3)
+		if (x->atoms[i].base == s && x->atoms[i].slot == atom_slot)
 			break;
 	if (i == x->natoms || v.k != RG_INT || v.a != 0)
 		return 0;
@@ -626,6 +628,26 @@ static int rg_red_check(rgctx *x, L s, rgv v, L form)
 			e = rg_fold(e);
 			return v.co[k] == 1 && e.lo >= 0;
 		}
+	return 0;
+}
+
+static int rg_red_check(rgctx *x, L s, rgv v, L form)
+{
+	(void)form;
+	return rg_red_check_in(x, x->reds, -3, s, v);
+}
+
+static int rg_gred_check(rgctx *x, L s, rgv v, L form)
+{
+	(void)form;
+	return rg_red_check_in(x, x->greds, -2, s, v);
+}
+
+static int rg_in_list_car(L list, L sym)
+{
+	for (; CONSP(list); list = CDR(list))
+		if (CAR(CAR(list)) == sym)
+			return 1;
 	return 0;
 }
 
@@ -660,6 +682,11 @@ static rgv rg_global(rgctx *x, L sym, L form)
 		if (!(t && t->k == LT_ARRAY && rg_lt_range(t->elem, &v.elo, &v.ehi)))
 			v.elo = v.ehi = 0;
 		return v;
+	}
+	if (rg_in_list_car(x->greds, sym)) {
+		if (!rg_type_range(ty, &lo, &hi))
+			lo = RG_NINF, hi = RG_INF;
+		return rg_atom(x, sym, -2, lo, hi, ABSENT);
 	}
 	rg_log(x, sym, -2, 0, rg_int(0, 0), form);
 	if (INTP(val) || ty != NIL) {
@@ -785,6 +812,95 @@ static L rg_reductions(fctx *c, L form)
 		seen = cons(v->sym, seen);
 		if (rg_red_count(cons(intern("PROGN"), body), v->sym, c->fenv, &op, 0) == 0 && op > 0)
 			out = cons(cons(v->sym, mk_int64(op)), out);
+	}
+	return out;
+}
+
+/* 1 when any user Lisp function called inside FORM mentions S (macros expanded); conservative on recursion */
+static int rg_callee_mentions(L form, L s, L fenv, L *vis, int in_callee, int depth)
+{
+	L h, a, m, p;
+	if (depth > 200)
+		return 1;
+	if (in_callee && form == s)
+		return 1;
+	if (!CONSP(form))
+		return 0;
+	h = CAR(form);
+	a = CDR(form);
+	if (h == S_QUOTE || h == S_DECLARE)
+		return 0;
+	if (SYMBOLP(h) && sym_is(h, NV(MACROLET)))
+		return rg_callee_mentions(cons(intern("PROGN"), parse_body(cdr(a), NULL, NULL)), s,
+					  fenv_add_macrolet(car(a), fenv), vis, in_callee, depth + 1);
+	if (SYMBOLP(h) && (SYM_FLAGS(h) & SF_MACRO) && (m = mexpand1(form, fenv)) != form)
+		return rg_callee_mentions(m, s, fenv, vis, in_callee, depth + 1);
+	if (SYMBOLP(h) && (SYM_FLAGS(h) & SF_FBOUND) && KIND(SYM_FN(h)) == K_FN && SYM_HOME(h) != pkg_cl) {
+		if (!pg_member(h, *vis)) {
+			L fn = SYM_FN(h);
+			*vis = cons(h, *vis);
+			if (rg_callee_mentions(cons(intern("PROGN"), parse_body(FN_BODY(fn), NULL, NULL)), s,
+					       FN_FENV(fn), vis, 1, depth + 1))
+				return 1;
+		}
+	}
+	for (p = a; CONSP(p); p = CDR(p))
+		if (rg_callee_mentions(CAR(p), s, fenv, vis, in_callee, depth + 1))
+			return 1;
+	return 0;
+}
+
+/* collect scalar integer globals (<= 64 bits) assigned by SETQ directly in FORM (macros expanded) */
+static void rg_collect_set_globals(L form, L fenv, L *out, int depth)
+{
+	L h, a, m, p;
+	if (!CONSP(form) || depth > 500)
+		return;
+	h = CAR(form);
+	a = CDR(form);
+	if (h == S_QUOTE || h == S_DECLARE)
+		return;
+	if (SYMBOLP(h) && sym_is(h, NV(SETQ))) {
+		for (p = a; CONSP(p) && CONSP(CDR(p)); p = CDR(CDR(p))) {
+			L s = CAR(p);
+			if (SYMBOLP(s) && (SYM_FLAGS(s) & SF_SPECIAL) && !(SYM_FLAGS(s) & SF_CONST) &&
+			    (SYM_FLAGS(s) & SF_BOUND) && !pg_member(s, *out)) {
+				L ty = getprop(s, "%TYPE");
+				lt *t = ty != NIL ? lt_parse(ty, form) : type_of_value(SYM_VALUE(s), form);
+				if (t && t->k == LT_INT && t->bits <= 64)
+					*out = cons(s, *out);
+			}
+			rg_collect_set_globals(car(CDR(p)), fenv, out, depth + 1);
+		}
+		return;
+	}
+	if (SYMBOLP(h) && sym_is(h, NV(MACROLET))) {
+		rg_collect_set_globals(cons(intern("PROGN"), parse_body(cdr(a), NULL, NULL)),
+				       fenv_add_macrolet(car(a), fenv), out, depth + 1);
+		return;
+	}
+	if (SYMBOLP(h) && (SYM_FLAGS(h) & SF_MACRO) && (m = mexpand1(form, fenv)) != form) {
+		rg_collect_set_globals(m, fenv, out, depth + 1);
+		return;
+	}
+	for (p = a; CONSP(p); p = CDR(p))
+		rg_collect_set_globals(CAR(p), fenv, out, depth + 1);
+}
+
+/* global scalar integer reductions (e.g. effort counters): globals of <= 64 bits that FORM only
+ * accumulates into via an associative+commutative op and that no callee mentions -> ((sym . op) ...) */
+static L rg_global_reductions(fctx *c, L form)
+{
+	L body = parse_body(CDR(CDR(form)), NULL, NULL), progn = cons(intern("PROGN"), body);
+	L cands = NIL, out = NIL, p;
+	rg_collect_set_globals(progn, c->fenv, &cands, 0);
+	for (p = cands; CONSP(p); p = CDR(p)) {
+		L s = CAR(p), vis = NIL;
+		int op = 0;
+		if (rg_callee_mentions(progn, s, c->fenv, &vis, 0, 0))
+			continue;
+		if (rg_red_count(progn, s, c->fenv, &op, 0) == 0 && op > 0)
+			out = cons(cons(s, mk_int64(op)), out);
 	}
 	return out;
 }
@@ -1312,9 +1428,10 @@ static rgv rg_eval(rgctx *x, L form, L fenv, rgvar **env, int depth)
 					b->v = b->tlo != RG_NINF || b->thi != RG_INF ? rg_clamp(v, b->tlo, b->thi) : v;
 				else if (s == x->lvar)
 					rg_fail(x, form, "assigns its loop variable");
-				else if (SYMBOLP(s) && (SYM_FLAGS(s) & SF_SPECIAL))
-					rg_log(x, s, -2, 1, rg_int(0, 0), form);
-				else if (x->ncall == 0 && rg_red_check(x, s, v, form))
+				else if (SYMBOLP(s) && (SYM_FLAGS(s) & SF_SPECIAL)) {
+					if (!(x->ncall == 0 && rg_gred_check(x, s, v, form)))
+						rg_log(x, s, -2, 1, rg_int(0, 0), form);
+				} else if (x->ncall == 0 && rg_red_check(x, s, v, form))
 					; /* an accumulation of a reduction */
 				else
 					rg_fail(x, form, "assigns a variable of the function around it");
@@ -1592,6 +1709,545 @@ static int64_t rg_first_meet(int64_t A, int64_t L, int64_t H, int64_t lim)
 	return d > lim ? 0 : d;
 }
 
+/* ---- pure-function memo table classification (shared-state classification gate) ---------------------
+ *
+ * A shared integer array M (global simple-array or struct array slot, element <= 64 bits) whose
+ * writes are not proved disjoint across iterations may still be classified safe when EVERY write to M
+ * stores a pure deterministic function of its index/key and loop-invariant values only, and no branch
+ * observing a hit/miss of M performs any side effect other than filling M[key] with that same value.
+ * In worker mode, classified memo arrays are accessed via CTIL_MEMO_LOAD / CTIL_MEMO_STORE (relaxed
+ * scalar atomics), guaranteeing race-free C11 execution and byte-identical output for any worker count.
+ * Anything unclassified stays conservatively dependent. */
+
+static int rg_expr_eq(L a, L b, int depth)
+{
+	if (depth > 64)
+		return 0;
+	if (a == b)
+		return 1;
+	if (INTP(a) && INTP(b))
+		return iv_cmp(INT_IV(a), INT_IV(b)) == 0;
+	if (CONSP(a) && CONSP(b))
+		return rg_expr_eq(CAR(a), CAR(b), depth + 1) && rg_expr_eq(CDR(a), CDR(b), depth + 1);
+	return 0;
+}
+
+static int rg_memo_arr_id(L arr_form, L fenv, L *base_out, int *slot_out)
+{
+	L e = mexpand(arr_form, fenv);
+	if (SYMBOLP(e) && (SYM_FLAGS(e) & SF_SPECIAL) && (SYM_FLAGS(e) & SF_BOUND)) {
+		L val = SYM_VALUE(e), ty = getprop(e, "%TYPE");
+		lt *t = NULL;
+		if (KIND(val) != K_PVEC && KIND(val) != K_VEC)
+			return 0;
+		if (CONSP(ty) && !sym_is(CAR(ty), NV(SIMPLE_VECTOR)))
+			t = lt_parse(ty, e);
+		if (!t || t->k != LT_ARRAY)
+			t = KIND(val) == K_PVEC ? type_of_value(val, e) : NULL;
+		if (t && t->k == LT_ARRAY && t->elem && t->elem->k == LT_INT && t->elem->bits <= 64) {
+			*base_out = e;
+			*slot_out = -1;
+			return 1;
+		}
+		return 0;
+	}
+	if (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(pct_STRUCT_REF))) {
+		L obj = car(CDR(e)), qt = car(CDR(CDR(e))), ixf = car(CDR(CDR(CDR(e))));
+		if (SYMBOLP(obj) && (SYM_FLAGS(obj) & SF_SPECIAL) && (SYM_FLAGS(obj) & SF_BOUND) &&
+		    KIND(SYM_VALUE(obj)) == K_STRUCT && CONSP(qt) && CAR(qt) == S_QUOTE &&
+		    SYMBOLP(car(CDR(qt))) && INTP(ixf)) {
+			L sname = car(CDR(qt));
+			int idx = (int)iv_to_i64(INT_IV(ixf));
+			L slot = nth(idx, struct_slots(sname));
+			L ty = car(CDR(CDR(slot)));
+			if (CONSP(ty) && (sym_is(CAR(ty), NV(SIMPLE_ARRAY)) || sym_is(CAR(ty), NV(ARRAY)) ||
+					  sym_is(CAR(ty), NV(VECTOR)))) {
+				lt *t = lt_parse(ty, e);
+				if (t && t->k == LT_ARRAY && t->elem && t->elem->k == LT_INT && t->elem->bits <= 64) {
+					*base_out = obj;
+					*slot_out = idx;
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+static int rg_arr_is_written(const rgctx *x, L base, int slot)
+{
+	for (int i = 0; i < x->nacc; i++)
+		if (x->acc[i].w && x->acc[i].base == base && x->acc[i].slot == slot)
+			return 1;
+	return 0;
+}
+
+static int rg_is_aref_of(L form, L fenv, L base, int slot, L *key_out)
+{
+	L e = mexpand(form, fenv), op, a, b;
+	int sl;
+	if (!CONSP(e) || !SYMBOLP(CAR(e)))
+		return 0;
+	op = CAR(e);
+	a = CDR(e);
+	if ((NV_EQ(SYM_NV(op), NV(AREF)) || NV_EQ(SYM_NV(op), NV(SVREF)) || NV_EQ(SYM_NV(op), NV(ELT)) ||
+	     !strcmp(SYM_NAME(op), "%AREF")) &&
+	    list_length(a) == 2 && rg_memo_arr_id(car(a), fenv, &b, &sl) && b == base && sl == slot) {
+		if (key_out)
+			*key_out = car(CDR(a));
+		return 1;
+	}
+	return 0;
+}
+
+static int rg_is_set_aref_of(L form, L fenv, L base, int slot, L *key_out, L *val_out)
+{
+	L e = form, op, a, b;
+	int sl;
+	/* match unexpanded (SETF (AREF M K) V) / (SETF (SVREF M K) V) before SETF macro-expands to LET* */
+	if (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(SETF)) && list_length(CDR(e)) == 2) {
+		L place = car(CDR(e)), val = car(CDR(CDR(e))), k;
+		if (rg_is_aref_of(place, fenv, base, slot, &k)) {
+			if (key_out)
+				*key_out = k;
+			if (val_out)
+				*val_out = val;
+			return 1;
+		}
+	}
+	e = mexpand(form, fenv);
+	if (!CONSP(e) || !SYMBOLP(CAR(e)))
+		return 0;
+	op = CAR(e);
+	a = CDR(e);
+	if ((!strcmp(SYM_NAME(op), "%SET-AREF") || NV_EQ(SYM_NV(op), NV(pct_SET_SVREF))) && list_length(a) == 3 &&
+	    rg_memo_arr_id(car(a), fenv, &b, &sl) && b == base && sl == slot) {
+		if (key_out)
+			*key_out = car(CDR(a));
+		if (val_out)
+			*val_out = car(CDR(CDR(a)));
+		return 1;
+	}
+	if (NV_EQ(SYM_NV(op), NV(FUNCALL)) && list_length(a) == 4) {
+		L f = car(a), name = ABSENT;
+		if (CONSP(f) && (CAR(f) == S_FUNCTION || CAR(f) == S_QUOTE))
+			name = fn_name_sym(car(CDR(f)));
+		if (name != ABSENT &&
+		    (NV_EQ(SYM_NV(name), NV(setf_AREF)) || NV_EQ(SYM_NV(name), NV(setf_SVREF)) ||
+		     NV_EQ(SYM_NV(name), NV(setf_ELT))) &&
+		    rg_memo_arr_id(car(CDR(CDR(a))), fenv, &b, &sl) && b == base && sl == slot) {
+			if (key_out)
+				*key_out = car(CDR(CDR(CDR(a))));
+			if (val_out)
+				*val_out = car(CDR(a));
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* 1 when FORM is a pure deterministic function of KEY_EXPR and loop-invariant values only */
+static int rg_pure_of_key(const rgctx *x, L form, L key_expr, L fenv, L locals, L *vis, int depth)
+{
+	L op, a, m, p;
+	nview nv;
+	if (depth > 150)
+		return 0;
+	if (key_expr != ABSENT && rg_expr_eq(form, key_expr, 0))
+		return 1;
+	if (!CONSP(form)) {
+		if (!SYMBOLP(form) || form == NIL || form == T)
+			return 1;
+		if (pg_member(form, locals))
+			return 1;
+		if (form == x->lvar)
+			return 0; /* direct dependence on loop variable i instead of key */
+		if ((SYM_FLAGS(form) & SF_CONST) && (SYM_FLAGS(form) & SF_BOUND))
+			return 1;
+		if (SYM_FLAGS(form) & SF_SPECIAL) {
+			if (rg_in_list_car(x->greds, form) || rg_arr_is_written(x, form, -2))
+				return 0;
+			return 1;
+		}
+		for (var *ov = x->c->vars; ov; ov = ov->next)
+			if (ov->sym == form)
+				return !rg_in_list_car(x->reds, form);
+		return 0; /* body-local variable derived from i, not proved a function of key */
+	}
+	op = CAR(form);
+	a = CDR(form);
+	if (!SYMBOLP(op))
+		return 0;
+	nv = SYM_NV(op);
+	if (op == S_QUOTE || op == S_DECLARE)
+		return 1;
+	if (op == S_FUNCTION)
+		return 0;
+	if (SYM_FLAGS(op) & SF_SPECOP) {
+		if (NV_EQ(nv, NV(LET)) || NV_EQ(nv, NV(LET_star))) {
+			L loc = locals;
+			int star = NV_EQ(nv, NV(LET_star));
+			for (p = car(a); CONSP(p); p = CDR(p)) {
+				L s = CONSP(CAR(p)) ? CAR(CAR(p)) : CAR(p);
+				if (CONSP(CAR(p)) && !rg_pure_of_key(x, car(CDR(CAR(p))), key_expr, fenv,
+								     star ? loc : locals, vis, depth + 1))
+					return 0;
+				if (star)
+					loc = cons(s, loc);
+			}
+			if (!star)
+				for (p = car(a); CONSP(p); p = CDR(p))
+					loc = cons(CONSP(CAR(p)) ? CAR(CAR(p)) : CAR(p), loc);
+			for (p = parse_body(cdr(a), NULL, NULL); CONSP(p); p = CDR(p))
+				if (!rg_pure_of_key(x, CAR(p), key_expr, fenv, loc, vis, depth + 1))
+					return 0;
+			return 1;
+		}
+		if (NV_EQ(nv, NV(SETQ))) {
+			for (p = a; CONSP(p) && CONSP(CDR(p)); p = CDR(CDR(p))) {
+				if (!pg_member(CAR(p), locals))
+					return 0;
+				if (!rg_pure_of_key(x, car(CDR(p)), key_expr, fenv, locals, vis, depth + 1))
+					return 0;
+			}
+			return 1;
+		}
+		if (NV_EQ(nv, NV(IF)) || NV_EQ(nv, NV(PROGN)) || NV_EQ(nv, NV(LOCALLY)) || NV_EQ(nv, NV(VALUES))) {
+			L forms = NV_EQ(nv, NV(LOCALLY)) ? parse_body(a, NULL, NULL) : a;
+			for (p = forms; CONSP(p); p = CDR(p))
+				if (!rg_pure_of_key(x, CAR(p), key_expr, fenv, locals, vis, depth + 1))
+					return 0;
+			return 1;
+		}
+		if (NV_EQ(nv, NV(THE)))
+			return rg_pure_of_key(x, car(CDR(a)), key_expr, fenv, locals, vis, depth + 1);
+		if (NV_EQ(nv, NV(BLOCK)) || NV_EQ(nv, NV(RETURN_FROM))) {
+			for (p = cdr(a); CONSP(p); p = CDR(p))
+				if (!rg_pure_of_key(x, CAR(p), key_expr, fenv, locals, vis, depth + 1))
+					return 0;
+			return 1;
+		}
+		if (NV_EQ(nv, NV(TAGBODY))) {
+			for (p = a; CONSP(p); p = CDR(p))
+				if (CONSP(CAR(p)) && !rg_pure_of_key(x, CAR(p), key_expr, fenv, locals, vis, depth + 1))
+					return 0;
+			return 1;
+		}
+		if (NV_EQ(nv, NV(GO)))
+			return 1;
+		if (NV_EQ(nv, NV(MACROLET))) {
+			L nf = fenv_add_macrolet(car(a), fenv);
+			for (p = parse_body(cdr(a), NULL, NULL); CONSP(p); p = CDR(p))
+				if (!rg_pure_of_key(x, CAR(p), key_expr, nf, locals, vis, depth + 1))
+					return 0;
+			return 1;
+		}
+		return 0;
+	}
+	if ((SYM_FLAGS(op) & SF_MACRO) && (m = mexpand1(form, fenv)) != form)
+		return rg_pure_of_key(x, m, key_expr, fenv, locals, vis, depth + 1);
+	if (host_entry(op) != ABSENT || NV_EQ(nv, NV(FUNCALL)) || NV_EQ(nv, NV(pct_STRUCT_SET)) ||
+	    NV_EQ(nv, NV(pct_SET_SVREF)) || !strcmp(SYM_NAME(op), "%SET-AREF"))
+		return 0;
+	if (NV_EQ(nv, NV(AREF)) || NV_EQ(nv, NV(SVREF)) || NV_EQ(nv, NV(ELT)) || !strcmp(SYM_NAME(op), "%AREF")) {
+		L b;
+		int sl;
+		if (!rg_memo_arr_id(car(a), fenv, &b, &sl) || rg_arr_is_written(x, b, sl))
+			return 0;
+		for (p = CDR(a); CONSP(p); p = CDR(p))
+			if (!rg_pure_of_key(x, CAR(p), key_expr, fenv, locals, vis, depth + 1))
+				return 0;
+		return 1;
+	}
+	if (NV_EQ(nv, NV(pct_STRUCT_REF))) {
+		L obj = car(a), ixf = car(CDR(CDR(a)));
+		if (SYMBOLP(obj) && (SYM_FLAGS(obj) & SF_SPECIAL) && INTP(ixf) &&
+		    !rg_arr_is_written(x, obj, -1000 - (int)iv_to_i64(INT_IV(ixf))))
+			return 1;
+		return 0;
+	}
+	for (p = a; CONSP(p); p = CDR(p))
+		if (!rg_pure_of_key(x, CAR(p), key_expr, fenv, locals, vis, depth + 1))
+			return 0;
+	if (!(SYM_FLAGS(op) & SF_FBOUND))
+		return 0;
+	if (KIND(SYM_FN(op)) == K_FN && SYM_HOME(op) != pkg_cl) {
+		L fn = SYM_FN(op), floc = NIL, ll;
+		if (pg_member(op, *vis))
+			return 0; /* recursive function: conservative */
+		*vis = cons(op, *vis);
+		for (ll = FN_PARAMS(fn); CONSP(ll); ll = CDR(ll)) {
+			L pr = CAR(ll);
+			if (pr == S_OPTIONAL || pr == S_KEY || pr == S_REST || pr == S_AUX || pr == S_ALLOW_OTHER_KEYS)
+				return 0;
+			floc = cons(CONSP(pr) ? CAR(pr) : pr, floc);
+		}
+		for (p = parse_body(FN_BODY(fn), NULL, NULL); CONSP(p); p = CDR(p))
+			if (!rg_pure_of_key(x, CAR(p), ABSENT, FN_FENV(fn), floc, vis, depth + 1))
+				return 0;
+		return 1;
+	}
+	if (rg_effect_prim(op))
+		return 0;
+	return 1;
+}
+
+/* unwrap a single-form PROGN */
+static L rg_unwrap1(L f)
+{
+	while (CONSP(f) && SYMBOLP(CAR(f)) && NV_EQ(SYM_NV(CAR(f)), NV(PROGN)) && CONSP(CDR(f)) && CDR(CDR(f)) == NIL)
+		f = CAR(CDR(f));
+	return f;
+}
+
+/* 1 when FORM is (= A CONST) or (/= A CONST) (either operand order): sets *EQ_P (1 =, 0 /=) and *LHS */
+static int rg_is_cmp_const(L form, L fenv, int *eq_p, L *lhs_out)
+{
+	L e = mexpand(form, fenv), op, a, x, y;
+	if (!CONSP(e) || !SYMBOLP(CAR(e)))
+		return 0;
+	op = CAR(e);
+	a = CDR(e);
+	if (list_length(a) != 2)
+		return 0;
+	if (sym_is(op, NV(eq)))
+		*eq_p = 1;
+	else if (SYM_HOME(op) == pkg_cl && !strcmp(SYM_NAME(op), "/="))
+		*eq_p = 0;
+	else
+		return 0;
+	x = car(a);
+	y = car(CDR(a));
+	if (INTP(y) || (SYMBOLP(y) && (SYM_FLAGS(y) & SF_CONST) && (SYM_FLAGS(y) & SF_BOUND) && INTP(SYM_VALUE(y)))) {
+		*lhs_out = x;
+		return 1;
+	}
+	if (INTP(x) || (SYMBOLP(x) && (SYM_FLAGS(x) & SF_CONST) && (SYM_FLAGS(x) & SF_BOUND) && INTP(SYM_VALUE(x)))) {
+		*lhs_out = y;
+		return 1;
+	}
+	return 0;
+}
+
+/* 1 when FILL is a pure memo fill of (BASE, SLOT)[KEY] returning its value (or NIL for guarded fill):
+ *   (setf (aref M k) VAL)
+ *   (let[*] ((r VAL)) (setf (aref M k) r) r)
+ *   (progn (setf (aref M k) VAL)) */
+static int rg_match_memo_fill(const rgctx *x, L fill, L base, int slot, L key, L fenv, L locals)
+{
+	L f = rg_unwrap1(fill), wk, wv, vis = NIL;
+	if (rg_is_set_aref_of(f, fenv, base, slot, &wk, &wv))
+		return rg_expr_eq(wk, key, 0) && rg_pure_of_key(x, wv, key, fenv, locals, &vis, 0);
+	f = rg_unwrap1(mexpand(f, fenv));
+	if (rg_is_set_aref_of(f, fenv, base, slot, &wk, &wv))
+		return rg_expr_eq(wk, key, 0) && rg_pure_of_key(x, wv, key, fenv, locals, &vis, 0);
+	if (CONSP(f) && SYMBOLP(CAR(f)) && (NV_EQ(SYM_NV(CAR(f)), NV(LET)) || NV_EQ(SYM_NV(CAR(f)), NV(LET_star)))) {
+		L binds = car(CDR(f)), body = parse_body(CDR(CDR(f)), NULL, NULL);
+		if (list_length(binds) == 1 && CONSP(CAR(binds)) && list_length(body) == 2) {
+			L rv = CAR(CAR(binds)), init = car(CDR(CAR(binds)));
+			L s1 = car(body), s2 = car(CDR(body));
+			if (SYMBOLP(rv) && rg_is_set_aref_of(s1, fenv, base, slot, &wk, &wv) &&
+			    rg_expr_eq(wk, key, 0) && wv == rv && s2 == rv &&
+			    rg_pure_of_key(x, init, key, fenv, locals, &vis, 0))
+				return 1;
+		}
+	}
+	return 0;
+}
+
+static int rg_form_uses_sym(L form, L sym, int depth)
+{
+	if (depth > 64)
+		return 1;
+	if (form == sym)
+		return 1;
+	if (!CONSP(form) || CAR(form) == S_QUOTE)
+		return 0;
+	for (L p = form; CONSP(p); p = CDR(p))
+		if (rg_form_uses_sym(CAR(p), sym, depth + 1))
+			return 1;
+	return 0;
+}
+
+static int rg_form_reads_arr(L form, L fenv, L base, int slot, int depth)
+{
+	L e;
+	if (depth > 48 || !CONSP(form))
+		return 0;
+	if (CAR(form) == S_QUOTE)
+		return 0;
+	if (rg_is_aref_of(form, fenv, base, slot, NULL))
+		return 1;
+	e = (SYMBOLP(CAR(form)) && (SYM_FLAGS(CAR(form)) & SF_MACRO)) ? mexpand1(form, fenv) : form;
+	if (e != form)
+		return rg_form_reads_arr(e, fenv, base, slot, depth + 1);
+	for (L p = form; CONSP(p); p = CDR(p))
+		if (rg_form_reads_arr(CAR(p), fenv, base, slot, depth + 1))
+			return 1;
+	return 0;
+}
+
+/* scan FORM (and called Lisp functions) verifying every write and hit/miss test on array (BASE, SLOT)
+ * obeys the pure-function memo gate. Sets *OK = 0 on any unclassified use. */
+static void rg_scan_memo(const rgctx *x, L form, L base, int slot, L fenv, L locals, L hit_syms, L *vis,
+			 int *nw, int *ok, int depth)
+{
+	L op, a, m, p, wk, wv;
+	nview nv;
+	if (!*ok || !CONSP(form))
+		return;
+	if (depth > 250) {
+		*ok = 0;
+		return;
+	}
+	op = CAR(form);
+	a = CDR(form);
+	if (!SYMBOLP(op) || op == S_QUOTE || op == S_DECLARE)
+		return;
+	nv = SYM_NV(op);
+	/* Idiom 1: (if (= (aref M k) CONST) <pure-fill> NIL) or (/= ... NIL <pure-fill>) */
+	if (NV_EQ(nv, NV(IF))) {
+		int eq_p = 0;
+		L lhs = NIL, k1 = NIL, test = car(a), th = car(CDR(a)), el = CONSP(CDR(CDR(a))) ? car(CDR(CDR(a))) : NIL;
+		if (rg_is_cmp_const(test, fenv, &eq_p, &lhs) && rg_is_aref_of(lhs, fenv, base, slot, &k1)) {
+			L fill = eq_p ? th : el, other = eq_p ? el : th;
+			if (other == NIL && rg_match_memo_fill(x, fill, base, slot, k1, fenv, locals)) {
+				(*nw)++;
+				return;
+			}
+			/* hit/miss test with non-memo side effect or impure value -> unclassified */
+			*ok = 0;
+			return;
+		}
+		/* any other IF whose test depends on a memo read or hit_sym is unclassified */
+		if (rg_form_reads_arr(test, fenv, base, slot, 0)) {
+			*ok = 0;
+			return;
+		}
+		for (L hs = hit_syms; CONSP(hs); hs = CDR(hs))
+			if (rg_form_uses_sym(test, CAR(hs), 0)) {
+				*ok = 0;
+				return;
+			}
+		rg_scan_memo(x, test, base, slot, fenv, locals, hit_syms, vis, nw, ok, depth + 1);
+		rg_scan_memo(x, th, base, slot, fenv, locals, hit_syms, vis, nw, ok, depth + 1);
+		rg_scan_memo(x, el, base, slot, fenv, locals, hit_syms, vis, nw, ok, depth + 1);
+		return;
+	}
+	/* Idiom 2: (let[*] ((h (aref M k))) (if (= h CONST) <pure-fill-returning-val> h)) */
+	if (NV_EQ(nv, NV(LET)) || NV_EQ(nv, NV(LET_star))) {
+		L binds = car(a), body = parse_body(cdr(a), NULL, NULL), loc = locals, hs = hit_syms;
+		if (list_length(binds) == 1 && CONSP(CAR(binds)) && list_length(body) == 1) {
+			L hv = CAR(CAR(binds)), init = car(CDR(CAR(binds))), bf = rg_unwrap1(mexpand(car(body), fenv));
+			L k1 = NIL, lhs = NIL;
+			int eq_p = 0;
+			if (SYMBOLP(hv) && rg_is_aref_of(init, fenv, base, slot, &k1) && CONSP(bf) &&
+			    SYMBOLP(CAR(bf)) && NV_EQ(SYM_NV(CAR(bf)), NV(IF))) {
+				L test = car(CDR(bf)), th = car(CDR(CDR(bf))),
+				  el = CONSP(CDR(CDR(CDR(bf)))) ? car(CDR(CDR(CDR(bf)))) : NIL;
+				if (rg_is_cmp_const(test, fenv, &eq_p, &lhs) && lhs == hv) {
+					L fill = eq_p ? th : el, hitb = eq_p ? el : th;
+					if (hitb == hv && rg_match_memo_fill(x, fill, base, slot, k1, fenv, locals)) {
+						(*nw)++;
+						return;
+					}
+					*ok = 0;
+					return;
+				}
+			}
+		}
+		for (p = binds; CONSP(p) && *ok; p = CDR(p)) {
+			L s = CONSP(CAR(p)) ? CAR(CAR(p)) : CAR(p);
+			if (CONSP(CAR(p))) {
+				L init = car(CDR(CAR(p)));
+				rg_scan_memo(x, init, base, slot, fenv, NV_EQ(nv, NV(LET_star)) ? loc : locals, hs, vis,
+					     nw, ok, depth + 1);
+				if (rg_form_reads_arr(init, fenv, base, slot, 0))
+					hs = cons(s, hs);
+			}
+			loc = cons(s, loc);
+		}
+		for (p = body; CONSP(p) && *ok; p = CDR(p))
+			rg_scan_memo(x, CAR(p), base, slot, fenv, loc, hs, vis, nw, ok, depth + 1);
+		return;
+	}
+	if (NV_EQ(nv, NV(MACROLET))) {
+		L nf = fenv_add_macrolet(car(a), fenv);
+		for (p = parse_body(cdr(a), NULL, NULL); CONSP(p) && *ok; p = CDR(p))
+			rg_scan_memo(x, CAR(p), base, slot, nf, locals, hit_syms, vis, nw, ok, depth + 1);
+		return;
+	}
+	/* Idiom 3: direct idempotent pure write (setf (aref M k) VAL) — check before SETF macro-expands */
+	if (rg_is_set_aref_of(form, fenv, base, slot, &wk, &wv)) {
+		L pvis = NIL;
+		if (rg_pure_of_key(x, wv, wk, fenv, locals, &pvis, 0)) {
+			(*nw)++;
+			return;
+		}
+		*ok = 0;
+		return;
+	}
+	if ((SYM_FLAGS(op) & SF_MACRO) && (m = mexpand1(form, fenv)) != form) {
+		rg_scan_memo(x, m, base, slot, fenv, locals, hit_syms, vis, nw, ok, depth + 1);
+		return;
+	}
+	/* plain read of M: check key subexpression */
+	if (rg_is_aref_of(form, fenv, base, slot, &wk)) {
+		rg_scan_memo(x, wk, base, slot, fenv, locals, hit_syms, vis, nw, ok, depth + 1);
+		return;
+	}
+	/* walk arguments first */
+	for (p = a; CONSP(p) && *ok; p = CDR(p))
+		rg_scan_memo(x, CAR(p), base, slot, fenv, locals, hit_syms, vis, nw, ok, depth + 1);
+	/* walk called user Lisp functions */
+	if (*ok && (SYM_FLAGS(op) & SF_FBOUND) && KIND(SYM_FN(op)) == K_FN && SYM_HOME(op) != pkg_cl &&
+	    !pg_member(op, *vis)) {
+		L fn = SYM_FN(op), floc = NIL, ll;
+		*vis = cons(op, *vis);
+		for (ll = FN_PARAMS(fn); CONSP(ll); ll = CDR(ll)) {
+			L pr = CAR(ll);
+			if (pr != S_OPTIONAL && pr != S_KEY && pr != S_REST && pr != S_AUX && pr != S_ALLOW_OTHER_KEYS)
+				floc = cons(CONSP(pr) ? CAR(pr) : pr, floc);
+		}
+		for (p = parse_body(FN_BODY(fn), NULL, NULL); CONSP(p) && *ok; p = CDR(p))
+			rg_scan_memo(x, CAR(p), base, slot, FN_FENV(fn), floc, NIL, vis, nw, ok, depth + 1);
+	}
+}
+
+/* try to classify array (BASE, SLOT) as a pure-function memo table; caches in x->memos -> 1 if safe */
+static int rg_classify_memo(rgctx *x, L base, int slot)
+{
+	L p, vis = NIL;
+	int nw = 0, ok = 1;
+	if (base == ABSENT || slot < -1 || x->body_progn == NIL)
+		return 0;
+	for (p = x->memos; CONSP(p); p = CDR(p))
+		if (CAR(CAR(p)) == base && (int)iv_to_i64(INT_IV(CDR(CAR(p)))) == slot)
+			return 1;
+	/* element type must be scalar integer <= 64 bits (lock-free atomic in C) */
+	if (slot == -1) {
+		L b;
+		int sl;
+		if (!rg_memo_arr_id(base, x->c->fenv, &b, &sl))
+			return 0;
+	} else {
+		L val = (SYM_FLAGS(base) & SF_BOUND) ? SYM_VALUE(base) : NIL;
+		if (KIND(val) != K_STRUCT)
+			return 0;
+		L sslot = nth(slot, struct_slots(STRUCT_TYPE(val)));
+		L ty = car(CDR(CDR(sslot)));
+		lt *t = CONSP(ty) ? lt_parse(ty, base) : NULL;
+		if (!t || t->k != LT_ARRAY || !t->elem || t->elem->k != LT_INT || t->elem->bits > 64)
+			return 0;
+	}
+	rg_scan_memo(x, x->body_progn, base, slot, x->c->fenv, NIL, NIL, &vis, &nw, &ok, 0);
+	if (ok && nw > 0) {
+		x->memos = cons(cons(base, mk_int64(slot)), x->memos);
+		return 1;
+	}
+	return 0;
+}
+
 /* -> 0 dependent (x->why says why), or the largest count for which the iterations are apart (RG_INF:
  * any) */
 static int64_t rg_apart(rgctx *x, int64_t count_hi)
@@ -1624,6 +2280,8 @@ static int64_t rg_apart(rgctx *x, int64_t count_hi)
 			if (!rg_same_terms(&pv, &qv))
 				pv = rg_fold(pv), qv = rg_fold(qv);
 			if (pv.lo == RG_NINF || pv.hi == RG_INF || qv.lo == RG_NINF || qv.hi == RG_INF) {
+				if (p->slot >= -1 && rg_classify_memo(x, p->base, p->slot))
+					continue;
 				rg_fail(x, p->form, p->slot <= -1000 || p->slot == -2 ? "writes a value every iteration shares"
 										      : "writes an element at an index it cannot bound");
 				return 0;
@@ -1632,6 +2290,8 @@ static int64_t rg_apart(rgctx *x, int64_t count_hi)
 				if (pv.a == 0) {
 					/* the same elements in every iteration */
 					if (count_hi > 1) {
+						if (p->slot >= -1 && rg_classify_memo(x, p->base, p->slot))
+							continue;
 						rg_fail(x, p->form, p->slot <= -1000 || p->slot == -2
 									? "writes a value every iteration shares"
 									: "writes an element every iteration may touch");
@@ -1647,6 +2307,8 @@ static int64_t rg_apart(rgctx *x, int64_t count_hi)
 					if (d2 && (!d || d2 < d))
 						d = d2;
 				}
+				if (d && d <= 1 && p->slot >= -1 && rg_classify_memo(x, p->base, p->slot))
+					continue;
 				if (d && d < bound)
 					bound = d; /* apart while the count is at most d */
 			} else {
@@ -1654,6 +2316,8 @@ static int64_t rg_apart(rgctx *x, int64_t count_hi)
 				rg_span(pv, n, &pl, &ph);
 				rg_span(qv, n, &ql, &qh);
 				if (!(ph < ql || qh < pl)) {
+					if (p->slot >= -1 && rg_classify_memo(x, p->base, p->slot))
+						continue;
 					rg_fail(x, p->form, "writes elements another iteration reads or writes at another stride");
 					return 0;
 				}
@@ -1679,7 +2343,9 @@ typedef struct {
 	rgatom caps[RG_MAXCAP]; /* hi: the guard atom <= hi */
 	const char *why;
 	L why_form;
-	L reds; /* ((sym . op) ...): the loop's reductions, each worker's part merged after it */
+	L reds;  /* ((sym . op) ...): local reductions, each worker's part merged after it */
+	L greds; /* ((sym . op) ...): global scalar reductions, each worker's part merged after it */
+	L memos; /* ((base . slot) ...): pure-function memo arrays, race-free atomic in workers */
 } rgres;
 
 static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rgctx *keep)
@@ -1694,6 +2360,8 @@ static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rg
 	rg_cur = &x;
 	x.c = c;
 	x.reds = rg_reductions(c, form);
+	x.greds = rg_global_reductions(c, form);
+	x.memos = NIL;
 	x.budget = RG_BUDGET;
 	x.lvar = car(spec);
 	x.hints = NIL;
@@ -1714,6 +2382,7 @@ static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rg
 	}
 	chi = n.a == 0 && n.hi >= 0 ? n.hi : RG_INF;
 	body = parse_body(CDR(CDR(form)), &decls, NULL);
+	x.body_progn = cons(intern("PROGN"), body);
 	if (!x.why)
 		(void)rg_progn(&x, body, c->fenv, &env, 0);
 	b = x.why ? 0 : rg_apart(&x, chi);
@@ -1724,6 +2393,8 @@ static int rg_run(fctx *c, L form, const rgatom *caps, int ncaps, rgres *out, rg
 	out->why = x.why;
 	out->why_form = x.why_form;
 	out->reds = x.reds;
+	out->greds = x.greds;
+	out->memos = x.memos;
 	if (keep) {
 		keep->natoms = x.natoms;
 		memcpy(keep->atoms, x.atoms, sizeof x.atoms);
@@ -1821,12 +2492,26 @@ static void rg_say_reds(const rgres *r)
 {
 	static const char *const ops[] = {"?", "+", "logior", "logxor", "logand", "min", "max"};
 	L p;
-	if (r->reds == NIL)
-		return;
-	fprintf(stderr, "; reductions:");
-	for (p = r->reds; CONSP(p); p = CDR(p)) {
-		int op = (int)iv_to_i64(INT_IV(CDR(CAR(p))));
-		fprintf(stderr, " %s %s", SYM_NAME(CAR(CAR(p))), ops[op >= 1 && op <= 6 ? op : 0]);
+	if (r->reds != NIL || r->greds != NIL) {
+		fprintf(stderr, "; reductions:");
+		for (p = r->reds; CONSP(p); p = CDR(p)) {
+			int op = (int)iv_to_i64(INT_IV(CDR(CAR(p))));
+			fprintf(stderr, " %s %s", SYM_NAME(CAR(CAR(p))), ops[op >= 1 && op <= 6 ? op : 0]);
+		}
+		for (p = r->greds; CONSP(p); p = CDR(p)) {
+			int op = (int)iv_to_i64(INT_IV(CDR(CAR(p))));
+			fprintf(stderr, " %s %s", SYM_NAME(CAR(CAR(p))), ops[op >= 1 && op <= 6 ? op : 0]);
+		}
+	}
+	if (r->memos != NIL) {
+		fprintf(stderr, "; memos:");
+		for (p = r->memos; CONSP(p); p = CDR(p)) {
+			int sl = (int)iv_to_i64(INT_IV(CDR(CAR(p))));
+			if (sl < 0)
+				fprintf(stderr, " %s", SYM_NAME(CAR(CAR(p))));
+			else
+				fprintf(stderr, " %s.%d", SYM_NAME(CAR(CAR(p))), sl);
+		}
 	}
 }
 
@@ -1911,7 +2596,11 @@ static L rg_rewrite(fctx *c, L form, int apply)
 	memo_put(plain, RG_MEMO, NIL);
 	memo_put(indep, RG_MEMO + 1, T); /* the solver's, not a mark to report */
 	if (res.reds != NIL)
-		memo_put(indep, RG_MEMO + 2, res.reds); /* lw_independent's reductions */
+		memo_put(indep, RG_MEMO + 2, res.reds); /* lw_independent's local reductions */
+	if (res.greds != NIL)
+		memo_put(indep, RG_MEMO + 3, res.greds); /* lw_independent's global reductions */
+	if (res.memos != NIL)
+		memo_put(indep, RG_MEMO + 4, res.memos); /* lw_independent's pure-function memo tables */
 	if (res.count_max != RG_INF)
 		guard = cons(list3(cl_sym("<="), nn, mk_int64(res.count_max)), guard);
 	for (i = 0; i < res.ncaps; i++) {
