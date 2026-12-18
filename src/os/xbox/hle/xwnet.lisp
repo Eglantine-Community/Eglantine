@@ -96,17 +96,12 @@
   (declare (type u64 ea k) (type u8 wide))
   (if (= wide 1) (mem-read 16 (+ ea (* 2 k)) :le) (mem-read 8 (+ ea k))))
 
-(defun xwnet-lower (u)
-  "the ASCII letter U in lower case"
-  (declare (type u64 u))
-  (if (and (>= u 65) (<= u 90)) (+ u 32) u))
-
 (defmacro xwnet-text-at (ea wide text ci whole)
   "t when the characters at EA spell TEXT (lower case; ASCII case folded when CI), and a NUL follows when WHOLE"
   (let ((e (gensym "EA")) (w (gensym "W")))
     `(let ((,e ,ea) (,w ,wide))
        (and ,@(loop for ch across text for k from 0
-                    collect `(= ,(if ci `(xwnet-lower (xwnet-unit ,e ,w ,k)) `(xwnet-unit ,e ,w ,k))
+                    collect `(= ,(if ci `(lib::net-lower (xwnet-unit ,e ,w ,k)) `(xwnet-unit ,e ,w ,k))
                                 ,(char-code ch)))
             ,@(when whole `((= (xwnet-unit ,e ,w ,(length text)) 0)))))))
 
