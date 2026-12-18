@@ -127,6 +127,7 @@
     (setf (aref (pr-shader-ptr p) i) 0
           (aref (pr-shader-len p) i) 0
           (aref (pr-shader-owned p) i) 0))
+  (setq *present-zero-serial* #xFFFFFFFFFFFFFFFF *present-zero-cbv* 0)
   nil)
 
 (defun present-open (width height mode)
@@ -445,10 +446,54 @@
   (declare (type u64 address) (type u32 bytes) (ignorable address bytes))
   0)
 
-(defun present-draw-bind (p)
-  "the machine's bindings of a draw on P once its pipeline is bound -> 1, or 0 when they cannot be made"
-  (declare (type present p) (ignorable p))
+(defun present-draw-bind (p g)
+  "the machine's bindings of the draw of G on P once its pipeline is bound (its constant buffers, PRESENT-BIND-
+   CONSTANTS; its textures) -> 1, or 0 when they cannot be made"
+  (declare (type present p) (type gfx g) (ignorable p g))
   1)
+
+(declaim (type u64 *present-zero-serial*) (type u32 *present-zero-cbv*))
+(defparameter *present-zero-serial* #xFFFFFFFFFFFFFFFF) ; the frame of *PRESENT-ZERO-CBV*
+(defparameter *present-zero-cbv* 0)                      ; a 256-byte zeroed constant buffer in its upload space
+
+(defun present-zero-cbv (p)
+  "a 256-byte zeroed constant buffer in the frame's upload space, made once a frame -> its offset, or #xFFFFFFFF"
+  (declare (type present p))
+  (let ((serial (pr-frames p)))
+    (declare (type u64 serial))
+    (when (/= *present-zero-serial* serial)
+      (let ((off (present-reserve-upload p 256 256 0)))
+        (declare (type u32 off))
+        (when (= off #xFFFFFFFF)
+          (return-from present-zero-cbv #xFFFFFFFF))
+        (dotimes (k 64) (present-put32 (wrap 32 (+ off (* 4 k))) 0))
+        (setq *present-zero-cbv* off *present-zero-serial* serial)))
+    *present-zero-cbv*))
+
+(defun present-bind-constants (p g first count mask root-base)
+  "constant buffers FIRST + b of G, for each bit b below COUNT in MASK, staged from guest memory (PRESENT-GUEST-PUT,
+   at most 64 KiB, zeroed from their last whole word to 256 bytes) and bound to root slots ROOT-BASE + b; one of
+   size 0, or whose bytes the machine does not give, bound to a zeroed one -> 1, or 0 when the upload space is full"
+  (declare (type present p) (type gfx g) (type u32 first count root-base) (type u64 mask))
+  (dotimes (b count 1)
+    (when (logbitp b mask)
+      (let* ((e (+ first b))
+             (addr (gfx-ref g constant-buffer e address))
+             (csz (min #x10000 (gfx-ref g constant-buffer e size)))
+             (off (if (or (= addr 0) (= csz 0)) #xFFFFFFFF (present-reserve-upload p (gfx-align-up-u32 csz 256) 256 0))))
+        (declare (type u32 e csz off) (type u64 addr))
+        (when (and (/= addr 0) (/= csz 0) (= off #xFFFFFFFF))
+          (return-from present-bind-constants 0))
+        (if (and (/= off #xFFFFFFFF) (= (present-guest-put off addr csz) 1))
+            (progn
+              (loop for k from (logand csz (lognot 3)) below (gfx-align-up-u32 csz 256) by 4
+                    do (present-put32 (wrap 32 (+ off k)) 0))
+              (present-bind-cbv (+ root-base b) off))
+            (let ((zoff (present-zero-cbv p)))
+              (declare (type u32 zoff))
+              (when (= zoff #xFFFFFFFF)
+                (return-from present-bind-constants 0))
+              (present-bind-cbv (+ root-base b) zoff)))))))
 
 (defun present-max-vertex (g)
   "the vertices the draw of G reads, at most #x100000: its first and count, or its indices' greatest plus its
@@ -553,7 +598,7 @@
           ((= (present-stage-inputs p g) 0) (values 4 img))
           (t (present-pass-views g)
              (cond ((= (present-pipeline g) 0) (values 3 img))
-                   ((= (present-draw-bind p) 0) (values 5 img))
+                   ((= (present-draw-bind p g) 0) (values 5 img))
                    ((= (present-draw-call g (gfx-ref g draw count) (max 1 (gfx-ref g draw instances))
                                           (gfx-ref g draw first) (gfx-ref g draw first-instance)
                                           (if (= (gfx-ref g draw kind) (gfx-code draw-kind indexed)) 1 0)

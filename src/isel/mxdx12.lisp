@@ -137,11 +137,10 @@
   `(/= (mxgfx-valid-va-p ,addr) 0))
 
 (declaim (type (unsigned-byte 64) *mx-dx12-root-sig* *mx-dx12-saved-root-sig*
-               *mx-dx12-unshaded* *mx-dx12-drawn* *mx-dx12-say-mask* *mx-dx12-zero-serial*
-               *mx-dx12-sync-gen*)
+               *mx-dx12-unshaded* *mx-dx12-drawn* *mx-dx12-say-mask* *mx-dx12-sync-gen*)
          (type (simple-array (unsigned-byte 64) (10)) *mx-dx12-why*)
          (type (simple-array (unsigned-byte 64) (2)) *mx-dx12-mask*)
-         (type (unsigned-byte 32) *mx-dx12-zero-cbv* *mx-dx12-last-image*)
+         (type (unsigned-byte 32) *mx-dx12-last-image*)
          (type gfx *mx-dx12-gfx*))
 
 (defparameter *mx-dx12-root-sig* 0)
@@ -149,9 +148,7 @@
 (defparameter *mx-dx12-unshaded* 0)
 (defparameter *mx-dx12-drawn* 0)
 (defparameter *mx-dx12-say-mask* 0)
-(defparameter *mx-dx12-zero-serial* #xFFFFFFFFFFFFFFFF)
 (defparameter *mx-dx12-sync-gen* 1)
-(defparameter *mx-dx12-zero-cbv* 0)
 (defparameter *mx-dx12-last-image* 0)
 ;; 0=missing stage, 1=header/SPH, 2=translator/bank-range/target-format, 3=dx12pso/pass, 4=vertex/index,
 ;; 5=cbv/upload, 6=target, 7=texture, 8=integer-texture
@@ -281,8 +278,6 @@
   (declare (type present:present p))
   (mx-dx12-coherence-reset)
   (setq *mx-dx12-saved-root-sig* (present:pr-root-sig p)
-        *mx-dx12-zero-serial* #xFFFFFFFFFFFFFFFF
-        *mx-dx12-zero-cbv* 0
         *mx-dx12-last-image* 0)
   (let ((rs (mx-dx12-build-root-signature (present:pr-device p) (present:pr-arena p))))
     (declare (type (unsigned-byte 64) rs))
@@ -975,56 +970,6 @@
 
 ;;; ---- constant buffers, vertex/index inputs, and draw ----------------------------------------------------------
 
-(defun mx-dx12-zero-cbv (p)
-  "allocate once per frame a 256-byte zeroed CBV in the DX12 upload ring -> ring offset, or #xFFFFFFFF"
-  (declare (type present:present p))
-  (let ((serial (present:pr-frames p)))
-    (declare (type (unsigned-byte 64) serial))
-    (when (/= *mx-dx12-zero-serial* serial)
-      (let ((off (present:present-reserve-upload p 256 256 0)))
-        (declare (type (unsigned-byte 32) off))
-        (when (= off #xFFFFFFFF)
-          (return-from mx-dx12-zero-cbv #xFFFFFFFF))
-        (dotimes (k 64)
-          (present:present-put32 (wrap 32 (+ off (* 4 k))) 0))
-        (setq *mx-dx12-zero-cbv* off
-              *mx-dx12-zero-serial* serial)))
-    *mx-dx12-zero-cbv*))
-
-(defun mx-dx12-bind-stage-cbvs (p mask group root-base)
-  "upload and bind active CBV banks (0..14) for Maxwell bind group GROUP onto D3D12 root slots ROOT-BASE + b"
-  (declare (type present:present p) (type (unsigned-byte 64) mask) (type (unsigned-byte 32) group root-base))
-  (let ((gfx *mx-gfx*))
-    (dotimes (b (+mx-dx12-cb-banks+) 1)
-      (when (logbitp b mask)
-        (let* ((e (+ (* 18 group) b))
-               (addr (gs constant-buffer e address))
-               (sz (gs constant-buffer e size)))
-          (declare (type (unsigned-byte 32) e sz) (type (unsigned-byte 64) addr))
-          (if (and (mx-dx12-valid-va-p addr) (> sz 0))
-              (let* ((csz (min #x10000 (mxgfx-clamp-span addr sz)))
-                     (asz (gfx-align-up-u32 csz 256))
-                     (off (present:present-reserve-upload p asz 256 0)))
-                (declare (type (unsigned-byte 32) csz asz off))
-                (when (= off #xFFFFFFFF)
-                  (return-from mx-dx12-bind-stage-cbvs 0))
-                (mxgfx-guest-put present:present-put32 present:present-put8 off addr csz)
-                (loop for k from (logand csz (lognot 3)) below asz by 4
-                      do (present:present-put32 (wrap 32 (+ off k)) 0))
-                (present:present-bind-cbv (+ root-base b) off))
-              (let ((zoff (mx-dx12-zero-cbv p)))
-                (declare (type (unsigned-byte 32) zoff))
-                (when (= zoff #xFFFFFFFF)
-                  (return-from mx-dx12-bind-stage-cbvs 0))
-                (present:present-bind-cbv (+ root-base b) zoff))))))))
-
-(defun mx-dx12-data (p)
-  "upload and bind active VS (slots 0..14) and PS (slots 15..29) constant buffers -> 1 on ok, 0 on failure"
-  (declare (type present:present p))
-  (if (and (= (mx-dx12-bind-stage-cbvs p (aref *mx-dx12-mask* 0) 0 0) 1)
-           (= (mx-dx12-bind-stage-cbvs p (aref *mx-dx12-mask* 1) 4 15) 1))
-      1 0))
-
 ;; the presenter's draw (PRESENT-DRAW): guest bytes through the GPU's address space (MXGFX-GUEST-PUT, unmapped pages
 ;; read as zero; MXGFX-READ8), and the machine's bindings once the pipeline is bound: the constant buffers, then the
 ;; texture units
@@ -1042,15 +987,22 @@
         1)
       0))
 
-(defun present::present-draw-bind (p)
-  (declare (type present:present p))
-  (if (= (mx-dx12-data p) 0)
-      0
+(defun present::present-draw-bind (p g)
+  "the constant buffers in the GPU's address space (to its end) of bind groups 0 (vertex, root slots 0..14) and 4
+   (pixel, 15..29) the programs read, then the texture units"
+  (declare (type present:present p) (type gfx g))
+  (dotimes (e 90)
+    (let ((addr (gfx-ref g constant-buffer e address)))
+      (setf (gfx-ref g constant-buffer e size)
+            (if (mx-dx12-valid-va-p addr) (mxgfx-clamp-span addr (gfx-ref g constant-buffer e size)) 0))))
+  (if (and (= (present:present-bind-constants p g 0 (+mx-dx12-cb-banks+) (aref *mx-dx12-mask* 0) 0) 1)
+           (= (present:present-bind-constants p g (* 18 4) (+mx-dx12-cb-banks+) (aref *mx-dx12-mask* 1) 15) 1))
       (progn
         (when (/= (mxdu-unit-mask *mx-dx12-units*) 0)
           (present:host-dx12p-bind-textures (mxdu-unit-mask *mx-dx12-units*)
                                             (mxdu-unit-srvs *mx-dx12-units*) (mxdu-unit-smps *mx-dx12-units*)))
-        1)))
+        1)
+      0))
 
 (defun mx-dx12-targets-in-space (gfx)
   "1 when the draw's targets are in the GPU's address space, else the refusal: 6 a colour target, 3 depth"
