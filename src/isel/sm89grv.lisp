@@ -23,7 +23,8 @@
 (defconstant +sm89grv-expand-slot+ (grv-reserve-expand-slot :sm89))
 (grv-define-expand-table *sm89grv-expanded* :sm89
   "udiv" "urem" "sdiv" "srem" "udiv64" "urem64" "sdiv64" "srem64"
-  "fmin64" "fmax64" "funpack-unorm8" "fpack-unorm8")
+  "fmin64" "fmax64" "funpack-unorm8" "fpack-unorm8"
+  "brev" "ubfe" "ibfe" "fceil")
 
 (defvar *sm89grv-why* nil "Reason string when SM89GRV-COMPILE refuses a graph.")
 (defvar *sm89grv-gpr-count* 8 "GPR allocation count reported for Ada QMD setup.")

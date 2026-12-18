@@ -1410,9 +1410,10 @@ xspe_eval_test(isel_prove_sm89 ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_ISEL_CORE
 xspe_eval_test(isel_sm89grv_opt ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89} ${XSPE_ISEL_GRV}
     ${PROJECT_SOURCE_DIR}/src/isel/sm89grv.lisp ${CMAKE_CURRENT_LIST_DIR}/sm89grvopt.lisp)
 
-# CUDA/PTX <-> SM89: SAT-matched instruction selection, 128-bit SASS and PTX translation
+# CUDA/PTX -> SM89 through grv (grvop.lisp lift, sm89grv.lisp lowering) and SM89 -> PTX
 xspe_eval_test(isel_cudasm89 ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89}
-    ${XSPE_ISEL_CUDA} ${XSPE_ISEL_CUDASM89} ${CMAKE_CURRENT_LIST_DIR}/cudasm89.lisp)
+    ${XSPE_ISEL_CUDA} ${XSPE_ISEL_GRV} ${PROJECT_SOURCE_DIR}/src/isel/sm89grv.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${CMAKE_CURRENT_LIST_DIR}/cudasm89.lisp)
 xspe_eval_test(isel_sm89cuda ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SM89}
     ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SM89CUDA} ${CMAKE_CURRENT_LIST_DIR}/sm89cuda.lisp)
 

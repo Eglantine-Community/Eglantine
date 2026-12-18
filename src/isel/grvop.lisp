@@ -39,13 +39,13 @@
   (defvar *grv-op-tiles* nil)
 
   (defun grv-op-tiles ()
-    "grv's kinds of the sets :base and :lift with a meaning on u32 and bool operands, as tiles"
+    "grv's kinds of the sets :base and :lift with a meaning on u32, u64 and bool operands, as tiles"
     (or *grv-op-tiles*
         (setq *grv-op-tiles*
               (loop for (name . p) in (grv-kind-list)
                     when (and (getf p :fold) (getf p :params) (member (getf p :set) '(:base :lift))
-                              (member (getf p :type) '(:u32 :bool))
-                              (every (lambda (k) (member k '(:u32 :bool))) (getf p :okinds)))
+                              (member (getf p :type) '(:u32 :u64 :bool))
+                              (every (lambda (k) (member k '(:u32 :u64 :bool))) (getf p :okinds)))
                       collect (list :op name :rkind (getf p :type) :params (getf p :params)
                                     :okinds (getf p :okinds) :body (grv-op-body (getf p :body)))))))
 
@@ -54,7 +54,7 @@
   (defun grv-op-leaf-p (expr kind leaves)
     (if (member expr leaves)
         (eq (cdr (assoc expr *grv-op-leaves*)) kind)
-        (and (integerp expr) (<= 0 expr (if (eq kind :bool) 1 #xFFFFFFFF)))))
+        (and (integerp expr) (<= 0 expr (ecase kind (:bool 1) (:u32 #xFFFFFFFF) (:u64 #xFFFFFFFFFFFFFFFF))))))
 
   (defun grv-op-unify-hook (pattern subject vars bindings)
     "a kind's (- b) (SHR's count) reads a negative constant shift -n as b = n"
@@ -62,9 +62,15 @@
         (unify (second pattern) (- subject) vars bindings)
         :none))
 
+  (defun grv-op-alternatives (expr kind)
+    "when SIMP strips the redundant outer (wrap 32 ...) on a 64->32 high-word shift, expose (wrap 32 expr) for hi64"
+    (when (and (eq kind :u32) (consp expr) (eq (car expr) 'ash) (eql (third expr) -32))
+      (list `(wrap 32 ,expr))))
+
   (defun grv-op-host ()
     (list :tiles #'grv-op-tiles :leaf-p #'grv-op-leaf-p :cost (lambda (op kind) (declare (ignore op kind)) 1)
-          :unify-hook #'grv-op-unify-hook :operand (lambda (kind x) (if (eq kind :u32) `(wrap 32 ,x) x))))
+          :unify-hook #'grv-op-unify-hook :alternatives #'grv-op-alternatives
+          :operand (lambda (kind x) (case kind (:u32 `(wrap 32 ,x)) (:u64 `(wrap 64 ,x)) (t x)))))
 
   ;; N low ones, spelled as the cover keeps it (a subtraction's wrap is dropped by the simplifier where it is
   ;; positive, and no kind reads the bare subtraction)
@@ -101,14 +107,21 @@
       ;; where N is 32; inserted, extracted, or sign-extended
       (grv-op-dpb (i n o b) (dpb i (byte n o) b)
                   (if (= (b2i (= n 32)) 1) i ,(grv-op-insert 'i '(logand n 31) '(logand o 31) 'b)))
+      ;; high 32 bits of 32x32->64 unsigned/signed products via 64-bit grv kinds (before general grv-op-bits)
+      (grv-op-smulhi (a b) (bit-field (* (sext 32 a) (sext 32 b)) 32 32)
+                     (wrap 32 (ash (wrap 64 (* (wrap 64 (sext 32 a)) (wrap 64 (sext 32 b)))) -32)))
+      (grv-op-umulhi (a b) (bit-field (* a b) 32 32) (wrap 32 (ash (wrap 64 (* a b)) -32)))
       (grv-op-bits (a o n) (bit-field a o n) ,(grv-op-field 'a 'o 'n))
       (grv-op-sbits (a o n) (if (= (b2i (and (> n 0) (logbitp (1- n) (bit-field a o n)))) 1)
                                 (wrap 32 (- (bit-field a o n) (ash 1 n)))
                                 (bit-field a o n))
                     (if (= (b2i (= n 0)) 1) 0
                         (wrap 32 (- (logxor ,(grv-op-field 'a 'o 'n) ,(grv-op-top 'n)) ,(grv-op-top 'n)))))
-      ;; a float's NaN: unequal to itself
+      ;; a float's NaN: unequal to itself; canonical qNaN32 as its bit pattern
+      (grv-op-fdefault-nan () (fdefault-nan :f32) #x7FC00000)
       (grv-op-nan (a) (b2i (fnan-p :f32 a)) (logxor (feq :f32 a a) 1))
+      (grv-op-or-nan (a b) (b2i (or (fnan-p :f32 a) (fnan-p :f32 b)))
+                     (logior (logxor (feq :f32 a a) 1) (logxor (feq :f32 b b) 1)))
       (grv-op-unord (a b) (funord :f32 a b) (logior (logxor (feq :f32 a a) 1) (logxor (feq :f32 b b) 1)))
       (grv-op-not (a) (- 1 a) (logxor a 1)))
     "identities of core's vocabulary the cover reads (DEFREWRITE's form); every plan is proved, not these")
@@ -160,7 +173,10 @@
             (and yp (list :gamma cp xp yp)))))))
 
   (defun grv-op-const (x kind)
-    (if (eq kind :bool) `(grv-make (grv-kind "const") +grv-bool+ ,x 0 0 0 0) `(grv "const" :imm ,x)))
+    (case kind
+      (:bool `(grv-make (grv-kind "const") +grv-bool+ ,x 0 0 0 0))
+      (:u64 `(grv-const64 ,x))
+      (t `(grv "const" :imm ,x))))
 
   (defun grv-op-form (plan kind leafmap)
     "-> the form of PLAN's result (a result of KIND), and the bindings ((var form) ...) making its nodes, each
