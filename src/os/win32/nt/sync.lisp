@@ -268,7 +268,7 @@
         (declare (type u64 v us))
         (if (>= v #x8000000000000000)
             (setq us (floor (wrap 64 (- 0 v)) 10))
-            (let ((now (+ +sy-boot-filetime+ (* 10 (host-real-usec)))))
+            (let ((now (+ +sy-boot-filetime+ (* 10 (w32-usec)))))
               (declare (type u64 now))
               (setq us (if (> v now) (floor (- v now) 10) 0))))
         (if (< us 1) 1 us))))
@@ -278,7 +278,7 @@
    stops [WINESRC] server/timer.c, timer_expire (the period in ms)"
   (declare (type u32 idx))
   (when (and (= (aref *sy-kind* idx) +obj-timer+) (= (aref *sy-active* idx) 1))
-    (let ((now (host-real-usec)))
+    (let ((now (w32-usec)))
       (declare (type u64 now))
       (when (>= now (aref *sy-due* idx))
         (setf (aref *sy-state* idx) 1)
@@ -391,7 +391,7 @@
    is true) the wait ends -> 0. A poll (US 1) ends at once -> 0. Otherwise -> 1 (the thread is blocked; its call
    is made again) or 0 (it cannot block)"
   (declare (type u32 kind tid) (type u64 obj us lim))
-  (let* ((s (sy-th tid)) (now (host-real-usec)))
+  (let* ((s (sy-th tid)) (now (w32-usec)))
     (declare (type u32 s) (type u64 now))
     (cond ((= s +sy-th-max+) 0)
           ((= (aref *sy-th-busy* s) 0)
@@ -408,7 +408,7 @@
 (defun sy-timer-lim (n)
   "the time until the first unsignalled timer of the N slots in *SY-WT-SLOT* is due (at least 1 us), 0 none"
   (declare (type u32 n))
-  (let ((r 0) (now (host-real-usec)))
+  (let ((r 0) (now (w32-usec)))
     (declare (type u64 r now))
     (dotimes (i n)
       (let ((idx (aref *sy-wt-slot* i)))
@@ -644,3 +644,10 @@
 ;;; - NtSetIoCompletionEx is not here
 ;;; - NtAlertThreadByThreadId: only the current thread (the threads' table: nt/thread.lisp, one thread)
 ;;; - sy-reset is for dispatch.lisp's w32-state-reset (not called here)
+
+(defun sync-event-set (payload)
+  "the event PAYLOAD signalled, as NtSetEvent does (nt/file.lisp after an I/O with an event; the caller wakes
+   the waits)"
+  (declare (type u32 payload))
+  (setf (aref *sy-state* payload) 1)
+  nil)

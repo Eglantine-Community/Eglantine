@@ -11,6 +11,9 @@
   (syscall-reset)
   (obj-reset)
   (thread-reset)
+  (vm-reset)
+  (sy-reset)
+  (file-reset)
   nil)
 
 (define-win32-dispatch)
