@@ -275,6 +275,103 @@
       (present-frame p)))
   (host-dx12p-image-use img use))
 
+;;; ---- a state's targets by guest address, in the shared render-target cache ----------------------------------
+;;; As the Vulkan and Metal presenters' (frame.lisp, mtlframe.lisp): PRESENT-TARGET-OF finds or makes the image of
+;;; the surface at an address, and PRESENT-CLEAR clears a state's targets by their addresses. A surface's layout,
+;;; pitch and tile mode are the state's own (core:gfx); a machine whose surfaces span memory otherwise, or are
+;;; written back to it, defines PRESENT-TARGET-SPAN and PRESENT-TARGET-EVICTED again.
+
+(declaim (notinline present-target-span present-target-evicted))
+(defun present-target-span (width height pitch layout tile-mode format depth-p)
+  "the guest bytes of a surface of FORMAT (core:gfx), WIDTH x HEIGHT: rows of PITCH bytes, or of WIDTH blocks"
+  (declare (type u32 width height pitch format) (type u8 layout tile-mode depth-p) (ignorable layout tile-mode))
+  (* (the (unsigned-byte 64)
+          (max pitch (* width (max 1 (if (= depth-p 1)
+                                         (dx12-format-host-bytes format :depth)
+                                         (dx12-format-host-bytes format :color))))))
+     height))
+
+(defun present-target-evicted (p slot address)
+  "render-target cache SLOT's image is freed for the surface at ADDRESS: nothing here (a machine that writes its
+   targets back to memory, or keeps views of them, defines it again)"
+  (declare (type present p) (type u32 slot) (type u64 address) (ignorable p slot address))
+  nil)
+
+(defun present-target-format (format depth-p)
+  "the DXGI format a render target of FORMAT (core:gfx) is, 0 when Direct3D 12 cannot render to it as it is"
+  (declare (type u32 format) (type u8 depth-p))
+  (if (= depth-p 1)
+      (let ((dxf (dx12-format-of format :depth)))
+        (declare (type u32 dxf))
+        (if (or (= (dx12-format-transform format :depth) 0) (= dxf (dx12-value "DXGI_FORMAT_D24_UNORM_S8_UINT"))) dxf 0))
+      (if (= (dx12-format-transform format :color) 1) 0 (dx12-format-of format :color))))
+
+(defun present-target-of (p address width height format depth-p layout pitch tile-mode dirty)
+  "the image of the surface at ADDRESS (FORMAT, a depth one when DEPTH-P) in the shared render-target cache, made
+   when missing, used for writing and marked written when DIRTY -> its number, 0 when it cannot be made"
+  (declare (type present p) (type u64 address) (type u32 width height format pitch)
+           (type u8 depth-p layout tile-mode dirty))
+  (let ((dxf (present-target-format format depth-p)))
+    (declare (type u32 dxf))
+    (when (or (= address 0) (= width 0) (= height 0) (= dxf 0))
+      (return-from present-target-of 0))
+    (let* ((rc *rtcache*)
+           (span (present-target-span width height pitch layout tile-mode format depth-p))
+           (hit (rtcache-find-match address width height dxf))
+           (img (if (< hit (+rtcache-entries+))
+                    (rtcache-record hit (aref (rtc-image rc) hit) 0 address width height dxf format layout pitch
+                                    tile-mode span depth-p)
+                    (let ((new (present-target width height dxf)) (slot (rtcache-pick-slot address)))
+                      (declare (type u32 new slot))
+                      (if (= new 0)
+                          0
+                          (let ((old (aref (rtc-image rc) slot)))
+                            (declare (type u32 old))
+                            (unless (= old 0)
+                              (present-target-evicted p slot address)
+                              (present-target-free old))
+                            (rtcache-record slot new 1 address width height dxf format layout pitch tile-mode
+                                            span depth-p)))))))
+      (declare (type (unsigned-byte 64) span) (type u32 hit img))
+      (unless (= img 0)
+        (present-target-use img 0)
+        (unless (= dirty 0) (rtcache-mark-dirty img)))
+      img)))
+
+(defun present-clear (p g)
+  "the clear event of the state G on its targets, found or made by their guest addresses and marked written: the
+   colour attachment's channels of the write mask, then depth and stencil, in the clear's rectangle within the
+   pass -> the colour target's image, 0 when it has none"
+  (declare (type present p) (type gfx g))
+  (let ((cmask (logand (gfx-ref g clear write-mask) #xF))
+        (aspects (logand (gfx-ref g clear aspects) (if (= (gfx-ref g clear stencil-mask) 0) (lognot 4) #xFF)))
+        (dmask (if (/= (gfx-ref g depth-target stencil-format) 0) 6 2))
+        (att (gfx-ref g clear attachment))
+        (pw (max 1 (gfx-ref g pass width))) (ph (max 1 (gfx-ref g pass height)))
+        (cimg 0) (dimg 0))
+    (declare (type u8 cmask aspects dmask) (type u32 att pw ph cimg dimg))
+    (multiple-value-bind (x y w h)
+        (gfx-clamp-rect (gfx-ref g clear x) (gfx-ref g clear y) (gfx-ref g clear width) (gfx-ref g clear height) pw ph)
+      (declare (type (signed-byte 32) x y) (type u32 w h))
+      (when (or (= w 0) (= h 0) (= aspects 0))
+        (return-from present-clear 0))
+      (present-frame p)
+      (when (and (/= (logand aspects 1) 0) (/= cmask 0) (< att (min 8 (gfx-ref g color-target count))))
+        (setq cimg (present-target-of p (gfx-ref g attachment att address) pw ph (gfx-ref g color-target att format) 0
+                                      (gfx-ref g attachment att layout) (gfx-ref g attachment att pitch)
+                                      (gfx-ref g attachment att tile-mode) 1)))
+      (when (/= (logand aspects dmask) 0)
+        (setq dimg (present-target-of p (gfx-ref g depth-attachment address) pw ph (gfx-ref g depth-target format) 1
+                                      (gfx-ref g depth-attachment layout) (gfx-ref g depth-attachment pitch)
+                                      (gfx-ref g depth-attachment tile-mode) 1)))
+      (unless (= cimg 0)
+        (present-clear-masked cimg (gfx-ref g clear r) (gfx-ref g clear g) (gfx-ref g clear b) (gfx-ref g clear a)
+                              cmask x y w h))
+      (unless (= dimg 0)
+        (present-clear-images 0 dimg 0.0 0.0 0.0 0.0 (gfx-ref g clear depth) (gfx-ref g clear stencil) x y w h
+                              (logand aspects dmask))))
+    cimg))
+
 (defun present-upload (size align)
   "Reserve SIZE bytes aligned to ALIGN in the current frame's upload ring chunk, flushing if full."
   (declare (type u32 size align))
@@ -394,7 +491,7 @@
       (present-dx12-clear-color p cmd (pr-arena p) color-img r g b a wmask x y w h)))
   0)
 
-(defun present-clear (color-img depth-img r g b a depth stencil x y w h aspects)
+(defun present-clear-images (color-img depth-img r g b a depth stencil x y w h aspects)
   "Clear COLOR-IMG (RTV) and/or DEPTH-IMG (DSV) on the active DX12 command list."
   (declare (type u32 color-img depth-img stencil x y w h aspects)
            (type single-float r g b a depth))

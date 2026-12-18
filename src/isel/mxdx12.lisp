@@ -28,7 +28,7 @@
     #:mxgfx-index-bytes #:mxgfx-max-vertex #:mxgfx-index-stage-info
     #:mxgfx-put-stencil-slice #:mxgfx-wb-color-texel #:mxgfx-do-wb-pixels
     #:mxgfx-surface-row-bytes #:mxgfx-tex-layers #:mxgfx-unit-dim-ok-p
-    #:mxgfx-tsc-sampler-key #:mxgfx-with-clamped-sampler #:mxgfx-clear-rect-info
+    #:mxgfx-tsc-sampler-key #:mxgfx-with-clamped-sampler
     #:gpu-page-walk #:gpu-gfx-normalize-viewports #:gpu-gfx-clamp-scissor
     #:gpu-tex-levels #:gpu-bl-level-bh #:gpu-bl-level-bd)
   (:import-from :dev.gpu.nvgpu
@@ -550,54 +550,20 @@
       (present:rtcache-clear-slot rc i)))
   nil)
 
-(defun mx-dx12-target-dxf-info (mxfmt depth-p)
-  "Resolve (values dxgifmt xform supported-p) for guest render target format MXFMT."
-  ;; UNVERIFIED on RTX 4090: X8Z24_X16V8S8 (#x1D) and byte-swapped B8G8R8A8 (#x47, xfm=4) RT paths.
-  (declare (type (unsigned-byte 32) mxfmt))
-  (let* ((dxf (if depth-p
-                  (isa.dx12:dx12-format-of mxfmt :depth)
-                  (isa.dx12:dx12-format-of mxfmt :color)))
-         (xfm (if depth-p
-                  (isa.dx12:dx12-format-transform mxfmt :depth)
-                  (isa.dx12:dx12-format-transform mxfmt :color)))
-         (ok (and (/= dxf 0)
-                  (if depth-p
-                      (or (= xfm 0) (= dxf (isa.dx12:dx12-value "DXGI_FORMAT_D24_UNORM_S8_UINT")))
-                      (/= xfm 1)))))
-    (declare (type (unsigned-byte 32) dxf xfm))
-    (values dxf xfm ok)))
+;; the presenter's targets by address (PRESENT-TARGET-OF): a Maxwell surface's guest span, linear or block-linear,
+;; and the writeback of a written target whose slot another surface takes, with its cached views dropped
+;; UNVERIFIED on RTX 4090: X8Z24_X16V8S8 (#x1D) and byte-swapped B8G8R8A8 (#x47, xfm=4) render targets.
+(defun present::present-target-span (width height pitch layout tile-mode format depth-p)
+  (declare (type (unsigned-byte 32) width height pitch format) (type (unsigned-byte 8) layout tile-mode depth-p))
+  (mxgfx-target-span width height pitch layout tile-mode (mx-dx12-target-bpp format (= depth-p 1))))
 
-(defun mx-dx12-target (address width height mxfmt depth-p &optional (layout 0) (pitch 0) (tile-mode 0))
-  "find or allocate a DX12 presenter target for (ADDRESS WIDTH HEIGHT MXFMT DEPTH-P) -> image id, 0 on refusal"
-  (declare (type (unsigned-byte 64) address)
-           (type (unsigned-byte 32) width height mxfmt layout pitch tile-mode))
-  (when (or (not (mx-dx12-valid-va-p address)) (= width 0) (= height 0) (= mxfmt 0))
-    (return-from mx-dx12-target 0))
-  (multiple-value-bind (dxgifmt xform ok) (mx-dx12-target-dxf-info mxfmt depth-p)
-    (declare (ignore xform))
-    (let* ((bpp (mx-dx12-target-bpp mxfmt depth-p))
-           (lay (logand layout #xFF)) (tm (logand tile-mode #xFF))
-           (dp (if depth-p 1 0))
-           (span (mxgfx-target-span width height pitch lay tm bpp))
-           (rc present:*rtcache*)
-           (hit (present:rtcache-find-match address width height dxgifmt)))
-      (declare (type (unsigned-byte 32) dxgifmt bpp hit) (type (unsigned-byte 8) lay tm dp)
-               (type (unsigned-byte 64) span))
-      (unless ok (return-from mx-dx12-target 0))
-      (when (< hit (present:+rtcache-entries+))
-        (return-from mx-dx12-target
-          (present:rtcache-record hit (aref (present:rtc-image rc) hit) 0 address width height
-                                  dxgifmt mxfmt lay pitch tm span dp)))
-      (let ((img (present:present-target width height dxgifmt))
-            (slot (present:rtcache-pick-slot address)))
-        (declare (type (unsigned-byte 32) img slot))
-        (when (= img 0) (return-from mx-dx12-target 0))
-        (unless (= (aref (present:rtc-image rc) slot) 0)
-          (when (and (/= (aref (present:rtc-dirty rc) slot) 0)
-                     (/= (aref (present:rtc-address rc) slot) address))
-            (mx-dx12-writeback-slot present:*present* slot))
-          (mx-dx12-drop-target-image (aref (present:rtc-image rc) slot)))
-        (present:rtcache-record slot img 1 address width height dxgifmt mxfmt lay pitch tm span dp)))))
+(defun present::present-target-evicted (p slot address)
+  (declare (type present:present p) (type (unsigned-byte 32) slot) (type (unsigned-byte 64) address))
+  (let ((rc present:*rtcache*))
+    (when (and (/= (aref (present:rtc-dirty rc) slot) 0) (/= (aref (present:rtc-address rc) slot) address))
+      (mx-dx12-writeback-slot p slot))
+    (mx-dx12-srvs-drop (aref (present:rtc-image rc) slot)))
+  nil)
 
 (defun mx-dx12-target-at (address)
   "most recent DX12 image matching guest GPU address ADDRESS -> image id or 0"
@@ -605,56 +571,26 @@
   (present:rtcache-at address))
 
 (defun mx-dx12-use-target (addr pw ph fmt depth-p layout pitch tile-mode dirty-p)
-  "obtain/allocate render target for ADDR and mark write usage + optional dirty tracking"
+  "the presenter's target of the surface at ADDR in the GPU's address space, marked written when DIRTY-P, or 0"
   (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) pw ph fmt pitch)
            (type (unsigned-byte 8) layout tile-mode dirty-p))
-  (let ((img (mx-dx12-target addr pw ph fmt depth-p layout pitch tile-mode)))
-    (declare (type (unsigned-byte 32) img))
-    (when (/= img 0)
-      (present:present-target-use img 0)
-      (when (/= dirty-p 0)
-        (present:rtcache-mark-dirty img)))
-    img))
+  (if (mx-dx12-valid-va-p addr)
+      (present::present-target-of present:*present* addr pw ph fmt (if depth-p 1 0) layout pitch tile-mode dirty-p)
+      0))
 
 (defun mx-dx12-clear (p ch)
-  "execute a Maxwell 3D clear event on the DX12 presenter over abstract *MX-GFX*"
+  "a Maxwell 3D clear event on the DX12 presenter: PRESENT-CLEAR of *MX-GFX*, without its targets outside the GPU's
+   address space"
   (declare (type present:present p) (type (unsigned-byte 32) ch))
-  (unless (dev.gpu.nvgpu::mx-render-on-p ch)
-    (return-from mx-dx12-clear nil))
-  (let* ((gfx *mx-gfx*)
-         (att (gs clear attachment))
-         (cimg 0)
-         (dimg 0))
-    (declare (type (unsigned-byte 32) att cimg dimg))
-    (multiple-value-bind (x0 y0 cw ch-px pw ph cmask aspects) (mxgfx-clear-rect-info gfx)
-      (declare (type (signed-byte 32) x0 y0) (type (unsigned-byte 32) cw ch-px pw ph)
-               (type (unsigned-byte 8) cmask aspects))
-      (when (or (= cw 0) (= ch-px 0) (= aspects 0))
-        (return-from mx-dx12-clear nil))
-      (present:present-frame p)
-      (when (and (/= (logand aspects 1) 0) (/= cmask 0) (< att (min 8 (gs color-target count))))
-        (setq cimg (mx-dx12-use-target (gs attachment att address) pw ph (gs color-target att format)
-                                       nil (gs attachment att layout) (gs attachment att pitch)
-                                       (gs attachment att tile-mode) 1))
-        (unless (= cimg 0)
-          (setq *mx-dx12-last-image* cimg)))
-      (when (/= (logand aspects (if (/= (gs depth-target stencil-format) 0) 6 2)) 0)
-        (setq dimg (mx-dx12-use-target (gs depth-attachment address) pw ph (gs depth-target format)
-                                       t (gs depth-attachment layout) (gs depth-attachment pitch)
-                                       (gs depth-attachment tile-mode) 1)))
-      (let* ((dmask (if (and (/= dimg 0) (/= (gs depth-target stencil-format) 0)) 6 2))
-             (c-en (if (and (/= cimg 0) (/= cmask 0)) 1 0))
-             (dx-aspects (logior c-en (if (/= dimg 0) (logand aspects dmask) 0))))
-        (declare (type (unsigned-byte 8) dmask c-en dx-aspects))
-        (when (/= dx-aspects 0)
-          ;; UNVERIFIED: partial Maxwell clear write-mask routing compiled & routed to
-          ;; hardware-validated present-clear-masked; partial-mask Maxwell trigger untested in mxdx12_gpu.
-          (when (/= c-en 0)
-            (present:present-clear-masked cimg (gs clear r) (gs clear g) (gs clear b) (gs clear a)
-                                          cmask x0 y0 cw ch-px))
-          (when (/= (logand dx-aspects 6) 0)
-            (present:present-clear 0 dimg 0.0 0.0 0.0 0.0 (gs clear depth) (gs clear stencil)
-                                   x0 y0 cw ch-px (logand dx-aspects 6)))))))
+  (when (dev.gpu.nvgpu::mx-render-on-p ch)
+    (let ((pg *mx-dx12-gfx*))
+      (present::present-copy-gfx pg *mx-gfx*)
+      (dotimes (i 8)
+        (unless (mx-dx12-valid-va-p (gfx-ref pg attachment i address)) (setf (gfx-ref pg attachment i address) 0)))
+      (unless (mx-dx12-valid-va-p (gfx-ref pg depth-attachment address)) (setf (gfx-ref pg depth-attachment address) 0))
+      (let ((img (present:present-clear p pg)))
+        (declare (type (unsigned-byte 32) img))
+        (unless (= img 0) (setq *mx-dx12-last-image* img)))))
   nil)
 
 ;;; ---- textures and samplers (t0..t19, s0..s19) ---------------------------------------------------------------
@@ -1159,9 +1095,9 @@
       (let ((addr (gfx-ref gfx attachment c address)) (mxfmt (gfx-ref gfx color-target c format)))
         (declare (type (unsigned-byte 64) addr) (type (unsigned-byte 32) mxfmt))
         (when (and (/= addr 0) (/= mxfmt 0))
-          (multiple-value-bind (dxf xfm ok) (mx-dx12-target-dxf-info mxfmt nil)
-            (declare (ignore xfm))
-            (unless ok (return-from mx-dx12-prepare-targets 2))
+          (let ((dxf (present::present-target-format mxfmt 0)))
+            (declare (type (unsigned-byte 32) dxf))
+            (when (= dxf 0) (return-from mx-dx12-prepare-targets 2))
             (let ((img (mx-dx12-use-target addr w h mxfmt nil (gfx-ref gfx attachment c layout)
                                            (gfx-ref gfx attachment c pitch) (gfx-ref gfx attachment c tile-mode) 1)))
               (declare (type (unsigned-byte 32) img))
@@ -1174,9 +1110,9 @@
       (when depth-on
         (let ((da (gfx-ref gfx depth-attachment address)) (dfmt (gfx-ref gfx depth-target format)))
           (declare (type (unsigned-byte 64) da) (type (unsigned-byte 32) dfmt))
-          (multiple-value-bind (dxf xfm ok) (mx-dx12-target-dxf-info dfmt t)
-            (declare (ignore xfm))
-            (unless ok (return-from mx-dx12-prepare-targets 2))
+          (let ((dxf (present::present-target-format dfmt 1)))
+            (declare (type (unsigned-byte 32) dxf))
+            (when (= dxf 0) (return-from mx-dx12-prepare-targets 2))
             (let ((dimg (mx-dx12-use-target da w h dfmt t (gfx-ref gfx depth-attachment layout)
                                             (gfx-ref gfx depth-attachment pitch) (gfx-ref gfx depth-attachment tile-mode)
                                             (if depth-dirty 1 0))))

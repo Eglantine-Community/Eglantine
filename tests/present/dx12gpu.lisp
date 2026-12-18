@@ -72,7 +72,7 @@
               (gfx-ref g vertex-attribute 1 format) (dx12-value "DXGI_FORMAT_R32G32B32A32_FLOAT")
               (gfx-ref g vertex-attribute 1 offset) 16)
         ;; Clear to black (0, 0, 0, 1) matching default optimizedClearValue -> #x000000FF
-        (present-clear img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
+        (present-clear-images img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
         (present-pass g)
         (present-pipeline g)
         (present-draw g 3 1 0 0 0 0 0 0)
@@ -103,7 +103,7 @@
           (present-put16 (wrap 32 (+ ib-off 16)) 0)
           (present-put16 (wrap 32 (+ ib-off 18)) 1)
           (present-put16 (wrap 32 (+ ib-off 20)) 2)
-          (present-clear img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
+          (present-clear-images img 0 0.0 0.0 0.0 1.0 1.0 0 0 0 64 64 1)
           (present-clear-masked img 0.0 1.0 0.0 0.0 #x2 0 0 64 64)
           (present-clear-masked img 1.0 0.0 1.0 0.0 #x5 0 0 64 64)
           (present-clear-masked img 0.0 0.0 0.0 0.0 #x2 16 16 16 16)

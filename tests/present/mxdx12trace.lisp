@@ -262,7 +262,7 @@
     (assert (= (dev.gpu.nvgpu::mx-show-cpu-buffer #x1000 4 2 16 0 0 5 0 0 0 0 0 16) 0))
     (assert (= (dev.gpu.nvgpu::mx-show-cpu-buffer #x300000 2 2 8 0 0 5 0 0 0 0 0 16) 1))
     ;; Wave 5 fixes: 40-bit VA guards, 5-stage cbuf groups, max-vertex guard, linear target span, write-gen, stencil-only skip, transform
-    (assert (= (mxdx12::mx-dx12-target #x10000000000 64 64 #xD5 nil) 0))
+    (assert (= (mxdx12::mx-dx12-use-target #x10000000000 64 64 #xD5 nil 0 0 0 0) 0))
     (assert (= (isel::mxgfx-target-span 8 4 8 (core:gfx-code texture-layout linear) 0 4) 128))
     (assert (= (isel::mxgfx-target-span 65536 65536 0 (core:gfx-code texture-layout linear) 0 4) #x400000000))
     (let* ((mg mxdx12::*mx-gfx*)

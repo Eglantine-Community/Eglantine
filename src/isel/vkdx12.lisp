@@ -98,7 +98,7 @@
           (declare (type u32 asp))
           (flet ((emit-clr (ci di r g b a ca)
                    (declare (type u32 ci di ca) (type single-float r g b a))
-                   (present:present-clear ci di r g b a (core:gfx-clear-depth vg) (core:gfx-clear-stencil vg)
+                   (present:present-clear-images ci di r g b a (core:gfx-clear-depth vg) (core:gfx-clear-stencil vg)
                                           (core:gfx-clear-x vg) (core:gfx-clear-y vg)
                                           (core:gfx-clear-width vg) (core:gfx-clear-height vg) ca)))
             (when (/= (logand asp 1) 0)

@@ -49,7 +49,7 @@
             (gfx-ref g vertex-attribute 1 format) (dx12-value "DXGI_FORMAT_R32G32B32A32_FLOAT")
             (gfx-ref g vertex-attribute 1 offset) 16)
       (present-frame p)
-      (present-clear img 0 0.0 0.0 0.5 1.0 1.0 0 0 0 64 64 1)
+      (present-clear-images img 0 0.0 0.0 0.5 1.0 1.0 0 0 0 64 64 1)
       (present-pass g)
       (present-pipeline g)
       (present-draw g 3 1 0 0 0 0 0 0)
