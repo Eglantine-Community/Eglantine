@@ -56,7 +56,7 @@ plan calls the interpreter. So coverage only changes speed, never results.
 | `lcode.lisp` | `define-local-code`: the block table of a guest whose code lives in a writable memory of its own (the SPU's local store), blocks found by their words |
 | `guest.lisp` | `define-rec-guest`, `define-rec-auto-guest`, `define-rec-block-guest`: a guest's interface (its emitters, block ends and hooks, interpreter entries, translator and lookup) made from its declarations, one form a guest |
 | `a32x86.lisp` | the AArch32 guest's glue (below, "AArch32"; its map is derived by `define-auto-regmap`): it gives block.lisp's hooks and is translated by `rec-translate-key` |
-| `a64x86.lisp` | the A64 guest's glue (below, "A64"): its register map is derived via `define-auto-regmap`, its memory the wide space |
+| `a64.lisp` | the A64 guest's host-neutral glue (below, "A64"): its register map is derived via `define-auto-regmap`, its memory the wide space |
 | `place.lisp` | `define-place-prices`, `define-placement`: each instruction's price on the CPU host and on the GPU, and a program priced whole to choose where it runs |
 | `ppc.lisp` | the PowerPC guest's host-neutral glue (shared across `x86`, `i386` and `a64`): `rec-ppu-guest`, `host-code-run`, `define-rec-run-loops`, the scheduler's step, and GameCube blocks |
 
@@ -1291,8 +1291,8 @@ interprets both); IA-32 has no register map of it, and runs it in the
 interpreter.
 
 The RSP is the machine's second MIPS guest on x86-64: its map is
-`XSPE_REC_MACHINE_REGMAP_n64x86`'s `:rsp`, its glue `src/rec/n64x86.lisp` (a
-machine's own guest on one host: `src/rec/files.cmake`). Its emitters and
+`XSPE_REC_MACHINE_REGMAP_n64x86`'s `:rsp`, its host-neutral glue in `src/rec/n64.lisp`
+(`define-n64-rsp-rec`, expanded whenever `:rsp` has a register map). Its emitters and
 its branches with their delay slots come from the macros the CPU's glue
 is made of (`src/rec/mips.lisp`: `define-mips-emitters`,
 `define-mips-block-glue`, each guest's functions named from its prefix);
@@ -1586,7 +1586,7 @@ refused.
 
 The fifth guest: A64 at EL0 (`src/isa/a64`, the models el0 and a78c), the
 pair `src/isel/a64x86.lisp` (the generic front, as the SPU's) with
-`define-auto-regmap` and `src/rec/a64x86.lisp` (the map and the glue). The glue is
+`define-auto-regmap` and `src/rec/a64.lisp` (the map and the host-neutral glue). The glue is
 the PowerPC's (`define-rec-guest`: one instruction set of words, blocks
 keyed by their address, linked, translated by one host thread at a time and
 run by Horizon's threads on host threads), with:

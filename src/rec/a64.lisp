@@ -1,12 +1,13 @@
-;;;; a64x86.lisp - A64 on x86-64: the emitters, state, step entries and run loops.
+;;;; a64.lisp - A64 host-neutral recompiler glue: emitters, state, step entries and run loops.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The glue of the A64 guest (src/isa/a64, the models el0 and a78c: a
-;;;; program at EL0 under Horizon) on the x86-64 host, with its register map
-;;;; (a64x86m.lisp): its DEFINE-REC-GUEST (guest.lisp), its fetch, step body
-;;;; and run loops; the rest of src/rec is guest-neutral (docs/rec.md, "A64").
+;;;; The host-neutral glue of the A64 guest (src/isa/a64, the models el0 and
+;;;; a78c: a program at EL0 under Horizon), paired with its derived register
+;;;; map (define-auto-regmap): its DEFINE-REC-GUEST (guest.lisp), its fetch,
+;;;; step body and run loops; the rest of src/rec is guest-neutral
+;;;; (docs/rec.md, "A64").
 ;;;;
-;;;; The PowerPC's glue (ppcx86.lisp) is its model: one instruction set of
+;;;; The PowerPC's glue (ppc.lisp) is its model: one instruction set of
 ;;;; words, so blocks keyed by their address alone, translated by one host
 ;;;; thread at a time and run by several (Horizon's threads on host threads),
 ;;;; linked through their cells. What differs is memory: A64's is the wide
@@ -34,14 +35,14 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (use-package :isa.a64 :rec)
   (when (isa.a64::a64-has :el3)
-    (error "the A64 recompiler (src/rec/a64x86.lisp) runs EL0 code in the wide space (the models el0 and a78c); ~
+    (error "the A64 recompiler (src/rec/a64.lisp) runs EL0 code in the wide space (the models el0 and a78c); ~
             this build's model is ~(~A~), with exception levels, an MMU and interrupts it does not translate: ~
             -DXSPE_MACHINE_INTERP=ON interprets it"
            (isa-model 'isa.a64::a64))))
 
 (define-rec-wide-space isa.a64::a64)
 
-;;; ---- the emitters, from (auto-pair-plans-for 'a64 :x86) ----------------------------------
+;;; ---- the emitters, from (rec-host-tilings 'a64 'a64) ----------------------------------
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun a64-hook-p (insn)
@@ -73,11 +74,11 @@
 ;; decodes: one step at (a64-pc cpu), which raises :illegal; true when the block must be left
 (define-rec-step-entry a64 a64-step)
 
-;; A64 as a guest of the recompiler (guest.lisp): its emitters from (auto-pair-plans-for 'a64 :x86), its block
+;; A64 as a guest of the recompiler (guest.lisp): its emitters from (rec-host-tilings 'a64 'a64), its block
 ;; ends, an interpreter entry per instruction (rec_step_<index>: a direct call the host predicts),
 ;; its translator and lookup, its blocks linked
 (define-rec-guest :a64 :isa a64 :prefix rec :decode a64-decode :fetch rec-fetch
-  :plans (auto-pair-plans-for 'a64 :x86) :ends-block-p a64-ends-block-p :hook-p a64-hook-p
+  :plans (rec-host-tilings 'a64 'a64) :ends-block-p a64-ends-block-p :hook-p a64-hook-p
   :step a64-step-body :step-default rec-step :chain t)
 
 ;; a block of A64 code: uint32_t (*)(a64 *cpu, uint8_t *wmem) -> the instructions run. A Lisp

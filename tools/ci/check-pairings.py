@@ -58,8 +58,6 @@ LEGACY_PAIRING_FILES = frozenset({
     'src/isel/vkdx12.lisp',
     'src/isel/vux86.lisp',
     'src/rec/a32x86.lisp',
-    'src/rec/a64x86.lisp',
-    'src/rec/n64x86.lisp',
     'src/rec/ps2x86.lisp',
     'src/rec/spua64.lisp',
     'src/rec/spui386.lisp',

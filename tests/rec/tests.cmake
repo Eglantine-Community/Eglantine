@@ -86,8 +86,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
             -DEXPECTED=${XSPE_GOLDEN_DIR}/rec_vr4300_ultra.out ${xspe_golden_args} ${xspe_lowcmp_cache} -P ${PROJECT_SOURCE_DIR}/tests/lowcmp.cmake)
     set_tests_properties(rec_vr4300_ultra PROPERTIES LABELS golden ${xspe_rec_props})
     xspe_ctil_opts(TESTS rec_vr4300_ultra OPTS --workers ${xspe_rec_workers})
-# The N64's RSP recompiled onto x86-64 (src/rec/n64x86.lisp, its map n64x86m.lisp, the CPU's glue first: mips.lisp,
-# whose macros it takes, and n64.lisp) against its interpreter (rspdiff.lisp): both MIPS models, its code in IMEM
+# The N64's RSP recompiled onto x86-64 (src/rec/n64.lisp, its map n64x86m.lisp, the CPU's glue first: mips.lisp,
+# whose macros it takes) against its interpreter (rspdiff.lisp): both MIPS models, its code in IMEM
 # kept by content (lcode.lisp)
     xspe_mips_files(rec_rsp "vr4300;rsp" ON)
     set(rec_rsp_x86_lisp ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/vrbuild.lisp ${rec_rsp} ${CMAKE_CURRENT_LIST_DIR}/vrn64.lisp ${PROJECT_SOURCE_DIR}/src/sys/n64/libultra.lisp
@@ -97,7 +97,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     endforeach()
     xspe_rec_auto_regmap(rec_rsp_x86_lisp "${rec_auto_gen}" mips x86)
     xspe_rec_machine_auto_regmap(rec_rsp_x86_lisp "${rec_auto_gen}" n64 x86)
-    foreach(f hosts emit emitx86 vec space gen genx86 block lcode mips n64 n64x86)
+    foreach(f hosts emit emitx86 vec space gen genx86 block lcode mips n64)
         list(APPEND rec_rsp_x86_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
     endforeach()
     add_test(NAME rec_rsp_x86
@@ -319,7 +319,7 @@ xspe_eval_test(rec_spui386_ends ${rec_spu_i386_lisp} ${CMAKE_CURRENT_LIST_DIR}/s
 # Lowered IA-32 SPU declared-space call sequence (src/rec/space.lisp, rec-space-store-check)
 xspe_lower_run(rec_spui386_space rec_spui386_space NO_ECL ${rec_spu_i386_lisp}
     ${CMAKE_CURRENT_LIST_DIR}/spui386space.lisp)
-# A64 recompiled onto x86-64 (src/rec/a64x86.lisp, a64x86m.lisp) against its interpreter (a64diff.lisp), in any
+# A64 recompiled onto x86-64 (src/rec/a64.lisp, derived regmap) against its interpreter (a64diff.lisp), in any
 # build on an x86-64 machine: the blocks are x86-64 code reading the wide space; Horizon's part is
 # tests/rec/a64hz.lisp's
 # In the pinned x86-64-v4 selection (XSPE_X86_V4, tests/CMakeLists.txt), so that its golden lines do not follow the
@@ -332,7 +332,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND XSPE_REC_V4)
         list(APPEND rec_a64_x86_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
     endforeach()
     xspe_rec_auto_regmap(rec_a64_x86_lisp "${rec_auto_gen}" a64 x86)
-    foreach(f hosts emit emitx86 vec space gen genx86 block lcode guest place a64x86)
+    foreach(f hosts emit emitx86 vec space gen genx86 block lcode guest place a64)
         list(APPEND rec_a64_x86_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
     endforeach()
     add_test(NAME rec_a64_x86
@@ -350,9 +350,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND XSPE_REC_V4)
     # with another (the plain one), each against the interpreter (a64devirt.lisp). Its files are rec_a64_x86's,
     # the fold's before the A64 glue, whose DEFINE-REC-GUEST reads it
     set(rec_a64_devirt_lisp ${rec_a64_x86_lisp})
-    list(FIND rec_a64_devirt_lisp ${PROJECT_SOURCE_DIR}/src/rec/a64x86.lisp at)
+    list(FIND rec_a64_devirt_lisp ${PROJECT_SOURCE_DIR}/src/rec/a64.lisp at)
     if(at LESS 0)
-        message(FATAL_ERROR "rec_a64_devirt: rec_a64_x86's files have no src/rec/a64x86.lisp to put the fold before")
+        message(FATAL_ERROR "rec_a64_devirt: rec_a64_x86's files have no src/rec/a64.lisp to put the fold before")
     endif()
     list(INSERT rec_a64_devirt_lisp ${at} ${PROJECT_SOURCE_DIR}/src/rec/devirt.lisp ${CMAKE_CURRENT_LIST_DIR}/a64devirtfold.lisp)
     add_test(NAME rec_a64_devirt
