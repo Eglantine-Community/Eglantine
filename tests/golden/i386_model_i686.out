@@ -1,7 +1,7 @@
 model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat), -march=pentiumpro
   adx: 0 present, 2 absent
   aes: 0 present, 6 absent
-  base: 539 present, 0 absent
+  base: 541 present, 0 absent
   bmi1: 0 present, 2 absent
   cet-ibt: 0 present, 2 absent
   cet-ss: 0 present, 4 absent
@@ -57,5 +57,5 @@ model i686: (:fpu :i486 :cpuid :cx8 :tsc :msr :cmov :pmc :i686 :pat), -march=pen
   xsavec: 0 present, 1 absent
   xsaveopt: 0 present, 1 absent
   xss: 0 present, 2 absent
-753 forms present, 426 absent, 0 failures
+755 forms present, 426 absent, 0 failures
 [exit 0]

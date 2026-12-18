@@ -345,6 +345,7 @@ L-*n* found here.
 | L-103 | VINSERTI32X4, VINSERTI64X2 | `TEMP_DEST` set from SRC1, then `TMP_DEST` written; a loop over the writemask | the EVEX.256 forms, unmasked, as VINSERTI128's section | `VINSERTI128_VINSERTI32x4.sdm` |
 | L-104 | VEXTRACTI32X4, VEXTRACTI64X2 | a loop over the writemask into `TMP_DEST` | the EVEX.256 forms, unmasked, as VEXTRACTI128's register destination section | `VEXTRACTI128_VEXTRACTI32x4.sdm` |
 | L-105 | PSHUFHW | VPSHUFHW VEX.256's `DEST[207192]`, a colon lost (read as a 1-bit write at bit 207192) | `DEST[207:192]` | `PSHUFHW.sdm`, `lisp.c` |
+| L-106 | MOV | note 2's mark glued to the segment register rows' operands (`Sreg2`, `r/m162`); `r16/r32/m16`; `MOV Sreg, r/m16`'s `r/m16` | `Sreg`, `r/m16`; the 32-bit operand size's row (the 16-bit one is `MOV r/m16, Sreg`, 66H): a register zero-extended, 16 bits of memory; 8E /r reads 16 bits at any operand size, its row the encoding with no 66H | `pages.c` (the marks), `forms.c` |
 | L-19 | COMISD, COMISS, UCOMISD, UCOMISS | `RESULT := OrderedCompare(DEST[63:0] <> SRC[63:0]) { CASE (RESULT) OF UNORDERED: ZF,PF,CF := 111; ... }` | the compare of two operands, then each flag | the four `.sdm` |
 
 Floating-point pages (a title that says `Floating-Point`, a precision, or

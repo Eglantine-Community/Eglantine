@@ -28,8 +28,8 @@ vpmaskmovd.m128.xmm.xmm vmaskst x: lat 1 rtp 6 uops 3 [p0 p4 p5 p7] g units 6001
 movbe.m64.r64 store x: lat 1 rtp 1 uops 1 [p4] g units 1001
 cpuid unpriced x: lat 20 rtp 15 uops 20 [p0 p1 p5 p6] g units 15020
 movsd unpriced x: lat 20 rtp 15 uops 20 [p0 p1 p5 p6] g units 15020
-coverage: 2072 of 2575 forms priced, 2070 of 2506 with semantics; 35 priced but lacking in x86v4
-alu: 225 forms, 31 mnemonics, added: bswap bt btc btr bts cbw cdq cdqe clc cmc cqo cwd cwde movsx movsxd movzx nop stc xchg
+coverage: 2075 of 2578 forms priced, 2073 of 2509 with semantics; 35 priced but lacking in x86v4
+alu: 228 forms, 31 mnemonics, added: bswap bt btc btr bts cbw cdq cdqe clc cmc cqo cwd cwde movsx movsxd movzx nop stc xchg
 lea: 3 forms, 1 mnemonics
 shift: 48 forms, 6 mnemonics, added: sal
 shiftx: 8 forms, 4 mnemonics

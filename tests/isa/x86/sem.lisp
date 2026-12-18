@@ -429,5 +429,29 @@
 (let ((op (second (x86f-operands (find-x86-form 'lddqu.xmm.mem)))))
   (check "lddqu memory operand width is 128" (list (fourth op) (getf (nthcdr 5 op) :mem)) (list 128 128)))
 
+;;; MOV to and from a segment register (L-106). 64-bit mode's selectors read 0 here (state.lisp's X86-SREG: a
+;;; machine defines them again), so the checks are the widths: 8C /r with no prefix writes the selector
+;;; zero-extended to a 32-bit register (so to all 64 bits) or 16 bits of memory; REX.W + 8C a 64-bit register;
+;;; 66 8C only the low 16 bits; 8E /r has no 66H and reads 16 bits
+(fresh #xFFFFFFFFFFFFFFFF)
+(check-op "mov r32, ds zero extends" (x86-run mov.r16/r32/m16.sreg 0 3) ((0 0)))
+(fresh #xFFFFFFFFFFFFFFFF)
+(check-op "mov r64, ds zero extends" (x86-run mov.r64/m16.sreg 0 3) ((0 0)))
+(fresh #xFFFFFFFFFFFFFFFF)
+(check-op "mov r16, ds keeps the rest" (x86-run mov.r/m16.sreg 0 3) ((0 #xFFFFFFFFFFFF0000)))
+(fresh)
+(mem-write 64 #x4D00 #xAAAAAAAAAAAAAAAA :le)
+(x86m/mov.r16/r32/m16.sreg *cpu* #x4D00 3)
+(check "mov m16, ds writes 16 bits" (mem-read 64 #x4D00 :le) #xAAAAAAAAAAAA0000)
+(mem-write 64 #x4D00 #xAAAAAAAAAAAAAAAA :le)
+(x86m/mov.r64/m16.sreg *cpu* #x4D00 3)
+(check "mov m16, ds (rex.w) writes 16 bits" (mem-read 64 #x4D00 :le) #xAAAAAAAAAAAA0000)
+(let ((op (second (x86f-operands (find-x86-form 'mov.sreg.r/m16)))))
+  (check "mov sreg, r/m16 reads 16 bits" (list (fourth op) (getf (nthcdr 5 op) :mem)) (list 16 16)))
+(check "mov sreg, r/m16 and mov r32/m16, sreg have no 66h"
+       (list (x86f-opsize (find-x86-form 'mov.sreg.r/m16)) (x86f-opsize (find-x86-form 'mov.r16/r32/m16.sreg))
+             (x86f-opsize (find-x86-form 'mov.r/m16.sreg)))
+       (list 32 32 16))
+
 (format t "~D checks, ~D failed~%" *checks* *failed*)
 (unless (= *failed* 0) (error "~D x86 semantics checks failed" *failed*))

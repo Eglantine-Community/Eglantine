@@ -289,11 +289,13 @@ static int operand(Form* f, const char* s, Opnd* o, const char** why) {
     if (starts(s, "mm") || starts(s, "ST(") || !strcmp(s, "ST")) return *why = "MMX and x87 are not modelled", 0;
     if (starts(s, "k") || strchr(s, '{')) return *why = "AVX-512 is not modelled", 0;
     if (!strcmp(s, "reg")) return o->cls = CL_GPR, o->width = f->rex_w || (f->vex && f->vex_w) ? 64 : 32, o->regonly = 1, 1;
-    if (starts(s, "reg/m") || starts(s, "r32/m") || starts(s, "r64/m")) {
-        n = atoi(strchr(s, 'm') + 1);
+    /* MOV's 'r16/r32/m16, Sreg' (8C /r, L-106): its 16-bit operand size is the row before ('r/m16, Sreg',
+       66H), so this one is the 32-bit size's: a register zero-extended to 32 bits, or 16 bits of memory */
+    if (starts(s, "reg/m") || starts(s, "r32/m") || starts(s, "r64/m") || starts(s, "r16/r32/m")) {
+        n = atoi(strrchr(s, 'm') + 1);
         if (n != 8 && n != 16 && n != 32 && n != 64) return *why = "an operand it can't read", 0;
         o->cls = CL_GPR;
-        o->width = starts(s, "r64") ? 64 : starts(s, "r32") ? 32 : (f->rex_w ? 64 : 32);
+        o->width = starts(s, "r64") ? 64 : starts(s, "r32") || starts(s, "r16/r32") ? 32 : (f->rex_w ? 64 : 32);
         o->mem = n;
         return 1;
     }
@@ -767,6 +769,9 @@ static void forms_of(const Page* p, Forms* out) {
            operand-size prefix (its row has none, as the x87's memory forms have none); its operand size is the
            mode's default */
         if (!f.vex && f.map == 0 && f.opc >= 0xD8 && f.opc <= 0xDF && f.opsize == 16) f.opsize = 32;
+        /* MOV Sreg, r/m16 (8E /r, L-106): it reads 16 bits at any operand size, and the row is the encoding with no
+           66H (as sysforms.lisp's form of the name has it); its 'r/m16' names what it reads, not the size */
+        if (!f.vex && f.map == 0 && f.opc == 0x8E && !f.rex_w && f.opsize == 16) f.opsize = 32;
         /* a 16-bit operand size is the operand-size prefix's, which the opcode column leaves out (Vol. 2A, 2.1.1) */
         if (f.opsize == 16 && !f.vex && !f.vlen) f.p66 = 1;
         if (strstr(p->name, "cc") || (f.mnem[0] == 'J' && strcmp(f.mnem, "JMP") && strstr(p->name, "Jcc"))) {

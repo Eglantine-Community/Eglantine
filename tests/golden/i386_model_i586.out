@@ -1,7 +1,7 @@
 model i586: (:fpu :i486 :cpuid :cx8 :tsc :msr :pat), -march=pentium
   adx: 0 present, 2 absent
   aes: 0 present, 6 absent
-  base: 539 present, 0 absent
+  base: 541 present, 0 absent
   bmi1: 0 present, 2 absent
   cet-ibt: 0 present, 2 absent
   cet-ss: 0 present, 4 absent
@@ -57,5 +57,5 @@ model i586: (:fpu :i486 :cpuid :cx8 :tsc :msr :pat), -march=pentium
   xsavec: 0 present, 1 absent
   xsaveopt: 0 present, 1 absent
   xss: 0 present, 2 absent
-677 forms present, 502 absent, 0 failures
+679 forms present, 502 absent, 0 failures
 [exit 0]

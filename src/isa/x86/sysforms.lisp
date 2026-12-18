@@ -215,14 +215,6 @@
 (defx86 mov.sreg.r/m64 "REX.W + 8E /r" ((dest :reg sreg 16 :w) (src :rm gpr 64 :r :mem 64)) (:asm "MOV Sreg, r/m64")
   (:page "MOV") (:opsize 64)
   (x86-sys cpu +xs-load-sreg+ dest-n (wrap 16 src) 0))
-;; the store without an operand-size prefix (gen's MOV r/m16, Sreg needs 66h): a register takes the selector
-;; zero-extended, memory 16 bits
-(defx86 mov.r32/m16.sreg "8C /r" ((dest :rm gpr 32 :w :mem 16) (src :reg sreg 16 :r)) (:asm "MOV r32/m16, Sreg")
-  (:page "MOV") (:opsize 32)
-  (setq dest src))
-(defx86 mov.r64/m16.sreg "REX.W + 8C /r" ((dest :rm gpr 64 :w :mem 16) (src :reg sreg 16 :r))
-  (:asm "MOV r64/m16, Sreg") (:page "MOV") (:opsize 64)
-  (setq dest src))
 (defx86 push.fs "0F A0" () (:asm "PUSH FS") (:page "PUSH") (:opsize 64) (x86-sys cpu +xs-push-sreg+ 4 8 0))
 (defx86 push.gs "0F A8" () (:asm "PUSH GS") (:page "PUSH") (:opsize 64) (x86-sys cpu +xs-push-sreg+ 5 8 0))
 (defx86 pop.fs "0F A1" () (:asm "POP FS") (:page "POP") (:opsize 64) (x86-sys cpu +xs-pop-sreg+ 4 8 0))

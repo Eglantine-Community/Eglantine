@@ -273,11 +273,6 @@
   (i386-mov-sreg cpu dest-n src)
   (sys-stop))
 
-(defx86 mov.r32/m16.sreg "8C /r"
-  ((dest :rm gpr 32 :w :mem 16) (src :reg sreg 16 :r))
-  (:asm "MOV r32/m16, Sreg") (:page "MOV") (:opsize 32)
-  (setq dest src))
-
 (defmacro define-sreg-stack (n push pop pushop popop)
   `(progn
      (defx86 ,push ,pushop () (:asm ,(format nil "PUSH ~A" (subseq (symbol-name push) 5))) (:page "PUSH") (:opsize 32)

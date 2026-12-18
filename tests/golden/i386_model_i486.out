@@ -1,7 +1,7 @@
 model i486: (:fpu :i486), -march=i486
   adx: 0 present, 2 absent
   aes: 0 present, 6 absent
-  base: 539 present, 0 absent
+  base: 541 present, 0 absent
   bmi1: 0 present, 2 absent
   cet-ibt: 0 present, 2 absent
   cet-ss: 0 present, 4 absent
@@ -57,5 +57,5 @@ model i486: (:fpu :i486), -march=i486
   xsavec: 0 present, 1 absent
   xsaveopt: 0 present, 1 absent
   xss: 0 present, 2 absent
-673 forms present, 506 absent, 0 failures
+675 forms present, 506 absent, 0 failures
 [exit 0]

@@ -3654,6 +3654,21 @@
   (:props :opcode "8C /r" :asm "MOV r/m16, Sreg" :page "MOV" :opsize 16)
   (setq dest src))
 
+(definsn x86 mov.r16/r32/m16.sreg "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000000000010001100"
+  (:operands (dest :rm gpr 32 :w :mem 16) (src :reg sreg 16 :r))
+  (:props :opcode "8C /r" :asm "MOV r16/r32/m16, Sreg" :page "MOV" :opsize 32)
+  (setq dest src))
+
+(definsn x86 mov.r64/m16.sreg "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000010000010001100"
+  (:operands (dest :rm gpr 64 :w :mem 16) (src :reg sreg 16 :r))
+  (:props :opcode "REX.W + 8C /r" :asm "MOV r64/m16, Sreg" :page "MOV" :opsize 64)
+  (setq dest src))
+
+(definsn x86 mov.sreg.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000000000010001110"
+  (:operands (dest :reg sreg 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "8E /r" :asm "MOV Sreg, r/m16" :page "MOV" :opsize 32)
+  (setq dest src))
+
 (definsn x86 mov.sreg.r/m64 "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000010000010001110"
   (:operands (dest :reg sreg 16 :w) (src :rm gpr 64 :r :mem 64))
   (:props :opcode "REX.W + 8E /r" :asm "MOV Sreg, r/m64" :page "MOV" :opsize 64)
@@ -8108,4 +8123,4 @@
   (:operands (src :rm mem 8 :r :mem 8))
   (:props :opcode "0F 0D /2" :asm "PREFETCHWT1 m8" :page "PREFETCHWT1" :opsize 32 :cpuid (:prefetchwt1)))
 
-;;; 876 forms: 726 with semantics, 150 unread
+;;; 879 forms: 729 with semantics, 150 unread

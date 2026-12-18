@@ -489,9 +489,6 @@
     ("VMINPS zmm1 {k1}{z}, zmm2, zmm3/m512/m32bcst{sae}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.0F.W0 5D /r")
     ("VMINSD xmm1 {k1}{z}, xmm2, xmm3/m64{sae}" "an EVEX scalar form without embedded rounding: only the scalar forms with {er} are read" "EVEX.LLIG.F2.0F.W1 5D /r")
     ("VMINSS xmm1 {k1}{z}, xmm2, xmm3/m32{sae}" "an EVEX scalar form without embedded rounding: only the scalar forms with {er} are read" "EVEX.LLIG.F3.0F.W0 5D /r")
-    ("MOV r16/r32/m16, Sreg2" "an operand it can't read" "8C /r")
-    ("MOV r64/m16, Sreg2" "an operand it can't read" "REX.W + 8C /r")
-    ("MOV Sreg, r/m162" "an operand it can't read" "8E /r")
     ("MOV AL, moffs83" "a memory offset operand is not modelled in 64-bit mode" "A0")
     ("MOV AL, moffs83" "a memory offset operand is not modelled in 64-bit mode" "REX.W + A0")
     ("MOV AX, moffs163" "a memory offset operand is not modelled in 64-bit mode" "A1")
@@ -1891,4 +1888,4 @@
     ("VSCATTERPF1QPS vm64z {k1}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F38.W0 C7 /6 /vsib")
     ("VSCATTERPF1DPD vm32y {k1}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F38.W1 C6 /6 /vsib")
     ("VSCATTERPF1QPD vm64z {k1}" "an EVEX 256/512-bit vector form is not modelled" "EVEX.512.66.0F38.W1 C7 /6 /vsib")))
-;;; 1727 rows not read as forms
+;;; 1724 rows not read as forms

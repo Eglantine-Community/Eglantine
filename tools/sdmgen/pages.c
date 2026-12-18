@@ -253,9 +253,10 @@ static int opcode_start(const char* line) {
     return is_hex(p[0]) && is_hex(p[1]) && (!is_alnum(p[2]) || p[2] == '+' || (p[2] == '+'));
 }
 
-/* "r/m8*1", "r81" or "imm81" (a footnote's mark after an 8-bit operand): the mark dropped */
+/* "r/m8*1", "r81" or "imm81" (a footnote's mark after an 8-bit operand): the mark dropped; and MOV's
+   "Sreg2" and "r/m162" (L-106: its note 2 on the segment register rows) */
 static void drop_footnotes(char* s) {
-    static const char* const ops[] = {"r/m8", "r8", "m8", NULL};
+    static const char* const ops[] = {"r/m8", "r8", "m8", "r/m16", "Sreg", NULL};
     size_t i;
     for (i = 0; s[i]; ++i) {
         int k;

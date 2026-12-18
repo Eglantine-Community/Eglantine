@@ -3269,6 +3269,16 @@
   (:props :opcode "8C /r" :asm "MOV r/m16, Sreg" :page "MOV" :opsize 16)
   (setq dest src))
 
+(definsn i386 mov.r16/r32/m16.sreg "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000000000010001100"
+  (:operands (dest :rm gpr 32 :w :mem 16) (src :reg sreg 16 :r))
+  (:props :opcode "8C /r" :asm "MOV r16/r32/m16, Sreg" :page "MOV" :opsize 32)
+  (setq dest src))
+
+(definsn i386 mov.sreg.r/m16 "imm:64 vvvv:5 rm:5 reg:5 000001101000000000000000000000000000010010000000000010001110"
+  (:operands (dest :reg sreg 16 :w) (src :rm gpr 16 :r :mem 16))
+  (:props :opcode "8E /r" :asm "MOV Sreg, r/m16" :page "MOV" :opsize 32)
+  (setq dest src))
+
 (definsn i386 mov.al.moffs8 "imm:64 vvvv:5 rm:5 reg:5 000000000000000000000000000000000100000000000000000010100000"
   (:operands (dest :fixed gpr 8 :rw :fixed 0) (src :moffs mem 8 :r))
   (:props :opcode "A0" :asm "MOV AL, moffs8" :page "MOV" :opsize 8)
@@ -6690,4 +6700,4 @@
   (:operands (src :rm mem 8 :r :mem 8))
   (:props :opcode "0F 0D /2" :asm "PREFETCHWT1 m8" :page "PREFETCHWT1" :opsize 32 :cpuid (:prefetchwt1)))
 
-;;; 744 forms: 613 with semantics, 131 unread
+;;; 746 forms: 615 with semantics, 131 unread

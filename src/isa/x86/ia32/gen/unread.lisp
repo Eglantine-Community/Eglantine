@@ -590,9 +590,7 @@
     ("VMINSD xmm1 {k1}{z}, xmm2, xmm3/m64{sae}" "EVEX (AVX-512) is not modelled" "EVEX.LLIG.F2.0F.W1 5D /r")
     ("VMINSS xmm1, xmm2, xmm3/m32" "VEX (AVX): no i386 model has it" "VEX.LIG.F3.0F.WIG 5D /r")
     ("VMINSS xmm1 {k1}{z}, xmm2, xmm3/m32{sae}" "EVEX (AVX-512) is not modelled" "EVEX.LLIG.F3.0F.W0 5D /r")
-    ("MOV r16/r32/m16, Sreg2" "an operand it can't read" "8C /r")
-    ("MOV r64/m16, Sreg2" "REX.W: 64-bit mode only" "REX.W + 8C /r")
-    ("MOV Sreg, r/m162" "an operand it can't read" "8E /r")
+    ("MOV r64/m16, Sreg" "REX.W: 64-bit mode only" "REX.W + 8C /r")
     ("MOV Sreg, r/m64" "REX.W: 64-bit mode only" "REX.W + 8E /r")
     ("MOV r32, CR0–CR7" "a system or segment operand is not modelled" "0F 20/r")
     ("MOV CR0–CR7, r32" "a system or segment operand is not modelled" "0F 22 /r")
@@ -2922,4 +2920,4 @@
     ("VSCATTERPF1QPS vm64z {k1}" "EVEX (AVX-512) is not modelled" "EVEX.512.66.0F38.W0 C7 /6 /vsib")
     ("VSCATTERPF1DPD vm32y {k1}" "EVEX (AVX-512) is not modelled" "EVEX.512.66.0F38.W1 C6 /6 /vsib")
     ("VSCATTERPF1QPD vm64z {k1}" "EVEX (AVX-512) is not modelled" "EVEX.512.66.0F38.W1 C7 /6 /vsib")))
-;;; 2776 rows not read as forms
+;;; 2774 rows not read as forms
