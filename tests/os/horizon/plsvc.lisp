@@ -87,4 +87,24 @@
 (format t "MapSharedMemory: ~X~%" (map-shm *shm* +shm-va+ +pl-memory+ 1))
 (check "the first font's header and bytes at the mapping" (list (wr32 +shm-va+) (be32 (+ +shm-va+ 8)))
        '(#x18029A7F #x00010000))
+
+(format t "~%---- IPlatformServiceManagerForSystem built-in fonts~%")
+(let* ((plsys-obj (obj-new (iface-of "nn::pl::detail::IPlatformServiceManagerForSystem") 0))
+       (plsys (session-new plsys-obj)))
+  (request 4 2000 '())
+  (ask plsys "ForSystem GetBuiltInFontSharedMemory" 1)
+  (check "ForSystem: the memory's size and a handle"
+         (list (reply32 0) (/= (or (first *handles*) 0) 0)) (list +pl-memory+ t))
+  (request 4 2010 (list 3))
+  (ask plsys "ForSystem GetBuiltInFontData 3" 4)
+  (check "ForSystem found 3: 1, 1, the offset, the size"
+         (list (logand (reply32 0) #xFF) (reply32 1) (reply32 2) (reply32 3)) '(1 1 48 13))
+  (request 4 2010 (list 2))
+  (ask plsys "ForSystem GetBuiltInFontData 2" 4)
+  (check "ForSystem found 2: matches type 1"
+         (list (logand (reply32 0) #xFF) (reply32 1) (reply32 2) (reply32 3)) '(1 1 28 11))
+  (request 4 2010 (list 6))
+  (ask plsys "ForSystem GetBuiltInFontData 6" 4)
+  (check "ForSystem past six: not found and zeroed"
+         (list (logand (reply32 0) #xFF) (reply32 1) (reply32 2) (reply32 3)) '(0 0 0 0)))
 (format t "requests with no body here: ~D, to undeclared commands: ~D~%" *ipc-todo* *ipc-unknown*)

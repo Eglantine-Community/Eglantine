@@ -69,5 +69,15 @@ ok: a type past the six: not found
 ---- the map
 MapSharedMemory: 0
 ok: the first font's header and bytes at the mapping
+
+---- IPlatformServiceManagerForSystem built-in fonts
+ForSystem GetBuiltInFontSharedMemory: 0 01100000 handles 30005
+ok: ForSystem: the memory's size and a handle
+ForSystem GetBuiltInFontData 3: 0 00000001 00000001 00000030 0000000D
+ok: ForSystem found 3: 1, 1, the offset, the size
+ForSystem GetBuiltInFontData 2: 0 00000001 00000001 0000001C 0000000B
+ok: ForSystem found 2: matches type 1
+ForSystem GetBuiltInFontData 6: 0 00000000 00000000 00000000 00000000
+ok: ForSystem past six: not found and zeroed
 requests with no body here: 0, to undeclared commands: 0
 [exit 0]

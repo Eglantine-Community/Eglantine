@@ -9,13 +9,21 @@ OpenDefaultAudioIn: 299
 pl: the shared fonts are at 0x0008000000 in the game, read only
 ok: nn::pl GetBuiltInFontData
 ok: nn::pl GetBuiltInFontData flag
+ok: nn::pl GetBuiltInFontData pad zeroed
 ok: nn::pl GetBuiltInFontData addr
 ok: nn::pl GetBuiltInFontData size
+ok: nn::pl GetBuiltInFontData null font
+ok: nn::pl GetBuiltInFontData invalid kind
+ok: nn::pl GetBuiltInFontData invalid zeroed
 ok: nn::pl GetBuiltInFontDataSet ok
 ok: nn::pl GetBuiltInFontDataSet count
+ok: nn::pl GetBuiltInFontDataSet null fonts
+ok: nn::pl GetBuiltInFontDataSet null fonts count
+ok: nn::pl GetBuiltInFontDataSet null count
 ok: nn::pl GetBuiltInFontSize 1
 ok: nn::pl GetSharedFontSize 2 equals 1
 ok: nn::pl GetSharedFontAddress 0
+ok: nn::pl GetSharedFontAddress invalid
 ok: nn::pl GetSharedFontLoadState 0
 ok: nn::pl GetSharedFont ok
 ok: nn::pl GetSharedFont count

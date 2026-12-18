@@ -37,6 +37,9 @@
   (defun spv-sec-sym (key suffix)
     (intern (concatenate 'string "SPVM-" (symbol-name key) suffix) :isa.spirv))
 
+  (defun spv-put-sym (key)
+    (intern (concatenate 'string "SPV-PUT-" (symbol-name key)) :isa.spirv))
+
   (defun spv-sec-cap (key)
     (or (second (assoc key *spv-sections*)) (error "unknown SPIR-V section ~S" key)))
 
@@ -44,17 +47,33 @@
     (+ 5 (reduce #'+ (mapcar #'second *spv-sections*) :initial-value 0))))
 
 (defmacro define-spv-module ()
-  `(defstruct (spv-module (:conc-name spvm-))
-     ,@(mapcan (lambda (s)
-                 (let ((name (intern (symbol-name (first s)))) (cap (second s)))
-                   `((,name (make-array ,cap :element-type '(unsigned-byte 32) :initial-element 0)
-                            :type (simple-array (unsigned-byte 32) (,cap)))
-                     (,(intern (concatenate 'string (symbol-name (first s)) "-N")) 0
-                      :type (unsigned-byte 32)))))
-               *spv-sections*)
-     (bound 1 :type (unsigned-byte 32))
-     ;; set when a section was full: the module is then incomplete
-     (overflow 0 :type (unsigned-byte 1))))
+  `(progn
+     (defstruct (spv-module (:conc-name spvm-))
+       ,@(mapcan (lambda (s)
+                   (let ((name (intern (symbol-name (first s)))) (cap (second s)))
+                     `((,name (make-array ,cap :element-type '(unsigned-byte 32) :initial-element 0)
+                              :type (simple-array (unsigned-byte 32) (,cap)))
+                       (,(intern (concatenate 'string (symbol-name (first s)) "-N")) 0
+                        :type (unsigned-byte 32)))))
+                 *spv-sections*)
+       (bound 1 :type (unsigned-byte 32))
+       ;; set when a section was full: the module is then incomplete
+       (overflow 0 :type (unsigned-byte 1)))
+     ,@(mapcar (lambda (s)
+                 (let ((fn (spv-put-sym (first s)))
+                       (arr (spv-sec-sym (first s) ""))
+                       (n (spv-sec-sym (first s) "-N"))
+                       (cap (second s)))
+                   `(defun ,fn (m word)
+                      (declare (type spv-module m) (type (unsigned-byte 32) word))
+                      (let ((i (,n m)))
+                        (declare (type (unsigned-byte 32) i))
+                        (if (< i ,cap)
+                            (progn (setf (aref (,arr m) i) word)
+                                   (setf (,n m) (+ i 1)))
+                            (setf (spvm-overflow m) 1)))
+                      nil)))
+               *spv-sections*)))
 
 (define-spv-module)
 
@@ -73,14 +92,7 @@
 
 ;; (spv-put m :section word): append a word to a section
 (defmacro spv-put (m sec word)
-  (let ((mm (gensym "M")) (i (gensym "I"))
-        (arr (spv-sec-sym sec "")) (n (spv-sec-sym sec "-N")))
-    `(let* ((,mm ,m) (,i (,n ,mm)))
-       (if (< ,i ,(spv-sec-cap sec))
-           (progn (setf (aref (,arr ,mm) ,i) (ldb (byte 32 0) ,word))
-                  (setf (,n ,mm) (1+ ,i)))
-           (setf (spvm-overflow ,mm) 1))
-       nil)))
+  `(,(spv-put-sym sec) ,m ,(if (integerp word) (ldb (byte 32 0) word) `(ldb (byte 32 0) ,word))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
@@ -170,8 +182,9 @@
 ;; (spv-op m OpStore p (spv-op m OpLoad ty :new q)).
 (defmacro spv-op-in (m sec op &rest args)
   (let* ((inst (spv-find-inst op))
-         (mm (gensym "M")) (id (gensym "ID"))
          (newp (member :new args))
+         (mm (if (symbolp m) m (gensym "M")))
+         (id (when newp (gensym "ID")))
          (temps nil)
          (args (mapcar (lambda (a)
                          (flet ((hoist (form)
@@ -183,12 +196,17 @@
                                  (t (hoist a)))))
                        args)))
     (multiple-value-bind (words result) (spv-encode-args inst args)
-      `(let* ((,mm ,m)
-              ,@(reverse temps)
-              ,@(and newp `((,id (spv-id ,mm)))))
-         (spv-put ,mm ,sec ,(logior (ash (1+ (length words)) 16) (spvi-opcode inst)))
-         ,@(mapcar (lambda (w) `(spv-put ,mm ,sec ,w)) words)
-         ,(or result 0)))))
+      (let* ((put (spv-put-sym sec))
+             (hdr (logior (ash (1+ (length words)) 16) (spvi-opcode inst)))
+             (binds (append (unless (symbolp m) `((,mm ,m)))
+                            (reverse temps)
+                            (and newp `((,id (spv-id ,mm))))))
+             (body `((,put ,mm ,hdr)
+                     ,@(mapcar (lambda (w)
+                                 `(,put ,mm ,(if (integerp w) (ldb (byte 32 0) w) `(ldb (byte 32 0) ,w))))
+                               words)
+                     ,(or result 0))))
+        (if binds `(let* ,binds ,@body) `(progn ,@body))))))
 
 ;; (spv-op m OpName args...): in the section the instruction belongs to
 (defmacro spv-op (m op &rest args)

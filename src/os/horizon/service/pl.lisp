@@ -115,6 +115,20 @@
   (setq count (pl-in-order font-codes font-codes-size offsets offsets-size sizes sizes-size) loaded 1)
   rc-ok)
 
+(defun pl-write-built-in-font (out-off font-type)
+  "write the 12-byte built-in font data (present, offset, size) at reply offset OUT-OFF -> 1 if found, else 0"
+  (declare (type (unsigned-byte 32) out-off font-type))
+  (sysh-zero-out out-off 12)
+  (let ((sz (pl-font-size font-type)))
+    (declare (type (unsigned-byte 32) sz))
+    (if (= sz 0)
+        0
+        (progn
+          (out-put out-off 1 1)
+          (out-put (+ out-off 4) 4 (pl-font-off font-type))
+          (out-put (+ out-off 8) 4 sz)
+          1))))
+
 (defipc-command "nn::pl::detail::IPlatformServiceManager" 2000 "GetBuiltInFontSharedMemory"
   :outs ((size u32))
   :out-handles ((shared-memory copy))
@@ -124,11 +138,7 @@
 (defipc-command "nn::pl::detail::IPlatformServiceManager" 2010 "GetBuiltInFontData"
   :args ((font-type u8) (flag b8))
   :outs ((found b8) (data (bytes #xC 4)))
-  (when (/= (pl-font-size font-type) 0)
-    (setq found 1)
-    (out-put data 1 1)
-    (out-put (+ data 4) 4 (pl-font-off font-type))
-    (out-put (+ data 8) 4 (pl-font-size font-type)))
+  (setq found (pl-write-built-in-font data font-type))
   rc-ok)
 
 ;;; ---- promoted pl family commands [UNVERIFIED] --------------------------------------------
@@ -211,6 +221,18 @@
   :outs ((out-raw (bytes #x4 4)))
   (sysh-zero-out out-raw 4) rc-ok)
 
+(defipc-command "nn::pl::detail::IPlatformServiceManagerForSystem" 2000 "GetBuiltInFontSharedMemory"
+  :outs ((size u32))
+  :out-handles ((shared-memory copy))
+  (setq size +pl-shm-size+ shared-memory (pl-handle))
+  (if (= shared-memory 0) rc-out-of-handles rc-ok))
+
+(defipc-command "nn::pl::detail::IPlatformServiceManagerForSystem" 2010 "GetBuiltInFontData"
+  :args ((font-type u8) (flag b8))
+  :outs ((found b8) (data (bytes #xC 4)))
+  (setq found (pl-write-built-in-font data font-type))
+  rc-ok)
+
 (defipc-command "nn::pl::sharedresource::detail::IPlatformSharedResourceManager" 0 "RequestLoad"
   :args ((in-raw (bytes #x4 4)))
   rc-ok)
@@ -256,12 +278,8 @@
   :outs ((out-raw (bytes #x10 8)))
   (let ((font-type (wr8 in-raw)))
     (declare (type (unsigned-byte 8) font-type))
-    (sysh-zero-out out-raw 16)
-    (when (/= (pl-font-size font-type) 0)
-      (out-put out-raw 1 1)
-      (out-put (+ out-raw 4) 1 1)
-      (out-put (+ out-raw 8) 4 (pl-font-off font-type))
-      (out-put (+ out-raw 12) 4 (pl-font-size font-type))))
+    (sysh-zero-out out-raw 4)
+    (out-put out-raw 1 (pl-write-built-in-font (+ out-raw 4) font-type)))
   rc-ok)
 
 (defipc-command "nn::pl::sharedresource::detail::IPlatformSharedResourceManager" 2020 "Cmd2020"

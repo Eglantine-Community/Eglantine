@@ -34,18 +34,32 @@
 (format t "OpenDefaultAudioIn: ~X~%" (hk/nnaudio-open-default-in-event *cpu* +infos+ 0 0))
 
 (ww32 +infos+ 7)
+(dotimes (i #x18) (ww8 (+ +infos+ 8 i) #xAA))
 (let ((ok (hk/nnpl-get-built-in-font-data *cpu* (+ +infos+ 8) 0 1)))
   (check-eq "nn::pl GetBuiltInFontData" ok 1)
   (check-eq "nn::pl GetBuiltInFontData flag" (wr8 (+ +infos+ 8)) 1)
+  (check-eq "nn::pl GetBuiltInFontData pad zeroed"
+            (loop for i from 1 below 8 always (= (wr8 (+ +infos+ 8 i)) 0)) t)
   (check-eq "nn::pl GetBuiltInFontData addr" (wr64 (+ +infos+ #x10)) #x08000008)
   (check-eq "nn::pl GetBuiltInFontData size" (wr64 (+ +infos+ #x18)) 10)
+  (check-eq "nn::pl GetBuiltInFontData null font" (hk/nnpl-get-built-in-font-data *cpu* 0 0 1) 0)
+  (dotimes (i #x18) (ww8 (+ +infos+ #x20 i) #xAA))
+  (check-eq "nn::pl GetBuiltInFontData invalid kind" (hk/nnpl-get-built-in-font-data *cpu* (+ +infos+ #x20) 99 1) 0)
+  (check-eq "nn::pl GetBuiltInFontData invalid zeroed"
+            (loop for i below #x18 always (= (wr8 (+ +infos+ #x20 i)) 0)) t)
   (ww32 (+ +infos+ #x100) 0)
   (check-eq "nn::pl GetBuiltInFontDataSet ok"
             (hk/nnpl-get-built-in-font-data-set *cpu* +infos+ (+ +infos+ #x40) (+ +infos+ #x100) 1 0 1) 1)
   (check-eq "nn::pl GetBuiltInFontDataSet count" (wr32 +infos+) 1)
+  (check-eq "nn::pl GetBuiltInFontDataSet null fonts"
+            (hk/nnpl-get-built-in-font-data-set *cpu* +infos+ 0 (+ +infos+ #x100) 1 0 1) 1)
+  (check-eq "nn::pl GetBuiltInFontDataSet null fonts count" (wr32 +infos+) 0)
+  (check-eq "nn::pl GetBuiltInFontDataSet null count"
+            (hk/nnpl-get-built-in-font-data-set *cpu* 0 (+ +infos+ #x40) (+ +infos+ #x100) 1 0 1) 1)
   (check-eq "nn::pl GetBuiltInFontSize 1" (hk/nnpl-get-shared-font-size *cpu* 1) 11)
   (check-eq "nn::pl GetSharedFontSize 2 equals 1" (hk/nnpl-get-shared-font-size *cpu* 2) 11)
   (check-eq "nn::pl GetSharedFontAddress 0" (hk/nnpl-get-shared-font-address *cpu* 0) #x08000008)
+  (check-eq "nn::pl GetSharedFontAddress invalid" (hk/nnpl-get-shared-font-address *cpu* 99) 0)
   (check-eq "nn::pl GetSharedFontLoadState 0" (hk/nnpl-get-shared-font-load-state *cpu* 0) 1)
   (check-eq "nn::pl GetSharedFont ok"
             (hk/nnpl-get-shared-font *cpu* +infos+ (+ +infos+ #x140) 6 0) 1)
