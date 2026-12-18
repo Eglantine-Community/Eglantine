@@ -81,8 +81,8 @@ exports with no prototype (kernel32, ucrtbase, ...) stay unprototyped stubs.
 - XTaskQueue's thread-pool callbacks run on the one thread: at the end of the HLE call that
   made them due, or between two slices of the run (a million instructions); time is the
   instructions run (a million a millisecond), and a wait with only a delayed callback left moves
-  it on. A wait runs what it waits for itself, from a Manual port too. Waiters (Win32 wait
-  handles) are E_NOT_SUPPORTED. At most 32 queues, 256 queued callbacks, 64 operations.
+  it on. A wait runs what it waits for itself, from a Manual port too. Waiters (events,
+  semaphores, threads; a mutex is E_NOT_SUPPORTED) queue their callback when the handle is ready. At most 32 queues, 256 queued callbacks, 64 operations.
 - XUser is offline: one local user; its xuid, gamertag ("xspe"), the device and console ids,
   the versions (10.0.0.0), the locale ("en-US") and the title id (58535045h) are ours. The
   table has one XPackage function (XPackageGetUserLocale).

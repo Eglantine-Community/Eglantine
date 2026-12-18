@@ -101,6 +101,7 @@
 (defun xs-reevaluate ()
   "an object changed: the waiters whose waits now end are woken, the first to block first, until none does"
   (loop while (= (xs-wake-one) 1))
+  (xw-check-all)                          ; the registrations of XTaskQueueRegisterWaiter (xwait.lisp)
   nil)
 
 (defun xs-set-entry (slot j h)

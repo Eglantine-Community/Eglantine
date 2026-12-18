@@ -24,9 +24,9 @@
 ;;;;   holds of the queue. The process's queue is made on first use with two
 ;;;;   ThreadPool ports; XTaskQueueGetCurrentProcessTaskQueue gives a handle
 ;;;;   the caller closes (false, NULL once it was set to none).
-;;;;   XTaskQueueRegisterWaiter is E_NOT_SUPPORTED (80070032h) where there
-;;;;   are no Win32 wait handles; a monitor is called (context, queue, port)
-;;;;   when a callback is submitted.
+;;;;   XTaskQueueRegisterWaiter (xwait.lisp): a ready event, semaphore or
+;;;;   thread queues its callback on the port when it becomes ready; a monitor
+;;;;   is called (context, queue, port) when a callback is submitted.
 ;;;; - XAsyncBegin(block, context, identity, name, provider): the block's
 ;;;;   queue (duplicated), or the process's (none: E_NO_TASK_QUEUE,
 ;;;;   800701ABh); the provider called with Begin, a failure completing the
@@ -82,6 +82,7 @@
 (defconstant +item-callback+ 0)
 (defconstant +item-work+ 1)
 (defconstant +item-done+ 2)
+(defconstant +item-waiter+ 3)                ; a registered waiter's callback (xwait.lisp)
 
 ;; an operation's kind: a provider in guest code, XAsyncRun's work function, the HLE's own (XUserAddAsync, ...)
 (defconstant +as-provider+ 0)
@@ -146,6 +147,7 @@
 (defparameter *xgr-result* 0)            ; the value of the HLE operation HLE-ASYNC-RESULT ended
 
 (defun xtask-reset ()
+  (xw-reset)
   (dotimes (q +queues+)
     (setf (aref *q-refs* q) 0 (aref *q-pending* q) 0 (aref *q-state* q) 0 (aref *q-term-cb* q) 0
           (aref *q-term-ctx* q) 0))
@@ -278,6 +280,7 @@
     (case kind
       (0 (guest-call cb ctx cancel 0 0))
       (1 (async-work (wrap 32 ctx) cancel))
+      (3 (guest-call cb ctx (q-handle owner) (aref *it-port* i) 0))
       (otherwise (async-done (wrap 32 ctx))))
     (setf (aref *q-pending* owner) (- (aref *q-pending* owner) 1))
     (q-finish owner))
@@ -469,13 +472,6 @@
     (when (and (>= q 0) (>= token (+ (* q +monitors+) 1)) (<= token (* (+ q 1) +monitors+)))
       (setf (aref *q-mon-cb* (- token 1)) 0))
     0))
-
-(defxhle "xgameruntime.dll" "XTaskQueueRegisterWaiter"
-  +e-not-supported+)
-
-;; no waiter is ever registered (RegisterWaiter is refused above): the token names none, nothing is removed
-(defxhle "xgameruntime.dll" "XTaskQueueUnregisterWaiter"
-  0)
 
 ;;; ---- XAsync ----------------------------------------------------------------------------------
 
