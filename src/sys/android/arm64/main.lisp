@@ -6,11 +6,14 @@
 
 (in-package :sys.android.main)
 
-(declaim (type u64 *opt-hash*))
+(declaim (type u64 *opt-hash*)
+         (type u32 *opt-vfs-root*))
 (defparameter *opt-hash* 0)
+(defparameter *opt-vfs-root* #xFFFFFFFF)
 
 (define-machine-options "IMAGE: an AArch64 Android ELF64 executable, PIE or ET_DYN shared library (.so)"
-  (:number "--frame-hash" *opt-hash* "N" "print a hash of the display surface every N frames (default 0: never)"))
+  (:number "--frame-hash" *opt-hash* "N" "print a hash of the display surface every N frames (default 0: never)")
+  (:path "--vfs-root" *opt-vfs-root* "DIR" "host directory backing the guest filesystem (default: none)"))
 
 (define-state :packages (:os.android :sys.android))
 
@@ -18,6 +21,7 @@
   (host-wmem-reserve +aspace-bits+)
   (setq *fmt-verbose* (min *opt-log* 3)
         *hash-every* *opt-hash*)
+  (vfs-set-root-arg *opt-vfs-root*)
   nil)
 
 (defun virtual-usec () (android-clock-usec))

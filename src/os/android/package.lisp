@@ -8,9 +8,10 @@
     ;; shared OS run state (mem.lisp)
     #:*frames* #:*android-stop* #:*frame-done* #:*exit-code*
     ;; 64-bit guest memory, bionic TLS, brk/mmap/malloc (mem.lisp)
-    #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+
-    #:+tls-base+ #:+stack-top+ #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
-    #:+mmap-base+ #:+mmap-end+ #:+stage-base+
+    #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+ #:+init-trampoline+
+    #:+tls-base+ #:+stack-top+ #:+lib-base+ #:+lib-end+
+    #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
+    #:+mmap-base+ #:+mmap-end+ #:+vfs-path-stage+ #:+vfs-io-stage+ #:+stage-base+ #:+lib-stage-base+
     #:+tls-slot-self+ #:+tls-slot-thread-id+ #:+tls-slot-errno+ #:+tls-slot-bionic-tls+
     #:+tls-slot-dtv+ #:+tls-slot-stack-guard+ #:+tls-errno-off+ #:+tls-stack-canary+
     #:init-bionic-tls #:mem-reset
@@ -23,6 +24,13 @@
     #:*present-count* #:*vbl-count* #:*hash-every*
     #:+fb-fmt-rgba8888+ #:+fb-fmt-rgb565+
     #:display-reset #:android-size #:android-pixel #:android-frame-hash #:android-show #:android-frame
+    ;; guest VFS (vfs.lisp)
+    #:+at-fdcwd+ #:+o-rdonly+ #:+o-wronly+ #:+o-rdwr+ #:+o-creat+ #:+o-trunc+ #:+o-append+
+    #:+seek-set+ #:+seek-cur+ #:+seek-end+
+    #:+neg-enoent+ #:+neg-ebadf+ #:+neg-eacces+ #:+neg-einval+ #:+neg-emfile+
+    #:vfs-reset #:vfs-clear-root #:vfs-set-root-stage #:vfs-set-root-wmem #:vfs-set-root-arg
+    #:vfs-set-elf-dir-from-stage #:vfs-openat #:vfs-close #:vfs-lseek #:vfs-read #:vfs-write
+    #:vfs-pread #:vfs-pwrite #:vfs-fstat #:vfs-newfstatat #:vfs-open-lib
     ;; Linux asm-generic syscall & bionic HLE core + ISA hooks (svc.lisp)
     #:+hook-log-print+ #:+hook-log-write+ #:+hook-malloc+ #:+hook-calloc+ #:+hook-free+
     #:+hook-memcpy+ #:+hook-memmove+ #:+hook-memset+ #:+hook-strlen+ #:+hook-puts+
@@ -33,9 +41,11 @@
     #:android-linux-syscall #:android-bionic-call
     #:*svc-calls* #:*svc-unknown-calls* #:*bionic-calls* #:*stdout-len* #:*stdout-buf*
     #:*log-len* #:*log-buf* #:*log-count* #:*cur-pid* #:*cur-tid*
-    ;; ELF64 / ET_DYN loader (loader.lisp)
+    ;; ELF64 / ET_DYN multi-library loader (loader.lisp)
     #:*android-elf-machine* #:*android-reloc-relative* #:*android-reloc-abs64*
     #:*android-reloc-glob-dat* #:*android-reloc-jump-slot*
     #:*android-entry* #:*android-load-bias* #:*android-image-kind*
-    #:*android-relocs-applied* #:*android-imports-bound*
-    #:android-load-bytes #:android-load-file))
+    #:*android-relocs-applied* #:*android-imports-bound* #:*android-sym-resolved*
+    #:*android-libs-loaded* #:*android-libs-hle* #:*mod-count* #:*exp-count*
+    #:*init-fn-count* #:*init-fns*
+    #:loader-reset #:lookup-export-symbol #:android-load-bytes #:android-load-file))

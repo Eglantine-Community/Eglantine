@@ -16,9 +16,14 @@
 ;; Linux AArch64 (asm-generic/unistd.h) syscall numbers ([LINUX-A64-ABI])
 (defconstant +sys-openat+          56)
 (defconstant +sys-close+           57)
+(defconstant +sys-lseek+           62)
 (defconstant +sys-read+            63)
 (defconstant +sys-write+           64)
 (defconstant +sys-writev+          66)
+(defconstant +sys-pread64+         67)
+(defconstant +sys-pwrite64+        68)
+(defconstant +sys-newfstatat+      79)
+(defconstant +sys-fstat+           80)
 (defconstant +sys-exit+            93)
 (defconstant +sys-exit-group+      94)
 (defconstant +sys-set-tid-addr+    96)
@@ -40,12 +45,7 @@
 (defconstant +sys-mprotect+        226)
 (defconstant +sys-getrandom+       278)
 
-;; Linux negative errno values (64-bit two's complement)
-(defconstant +neg-enoent+          #xFFFFFFFFFFFFFFFE) ; -2
-(defconstant +neg-eagain+          #xFFFFFFFFFFFFFFF5) ; -11
-(defconstant +neg-enomem+          #xFFFFFFFFFFFFFFF4) ; -12
-(defconstant +neg-einval+          #xFFFFFFFFFFFFFFEA) ; -22
-(defconstant +neg-enosys+          #xFFFFFFFFFFFFFFDA) ; -38
+;; Linux negative errno constants (+neg-enoent+, +neg-ebadf+, etc.) are defined in vfs.lisp.
 
 ;; Bionic HLE hook IDs (1..+max-bionic-hooks+; 0 = reserved for Linux SVC #0)
 (defconstant +hook-log-print+      1)
@@ -120,6 +120,7 @@
   (dotimes (i +buf-cap+)
     (setf (aref *stdout-buf* i) 0
           (aref *log-buf* i) 0))
+  (vfs-reset)
   (bionic-install-thunks)
   nil)
 
@@ -216,31 +217,69 @@
   :reg-form (lambda (idx) (nth idx '(a0 a1 a2 a3)))
   :stack-form (lambda (off) (declare (ignore off)) 0))
 
-(defandroid-svc +sys-openat+ "linux::openat" :ret :u64 :args () +neg-enoent+)
-(defandroid-svc (+sys-close+ +sys-read+ +sys-sched-yield+ +sys-mprotect+) "linux::noop0" :ret :u64 :args () 0)
+(defandroid-svc +sys-openat+ "linux::openat" :ret :u64
+  :args ((dirfd :u64) (pathname :addr) (flags :u64) (mode :u64))
+  (vfs-openat dirfd pathname flags mode))
+
+(defandroid-svc +sys-close+ "linux::close" :ret :u64 :args ((fd :u64))
+  (vfs-close fd))
+
+(defandroid-svc +sys-lseek+ "linux::lseek" :ret :u64 :args ((fd :u64) (offset :u64) (whence :u64))
+  (vfs-lseek fd offset whence))
+
+(defandroid-svc +sys-read+ "linux::read" :ret :u64 :args ((fd :u64) (buf :addr) (count :usize))
+  (vfs-read fd buf count))
+
+(defandroid-svc +sys-pread64+ "linux::pread64" :ret :u64
+  :args ((fd :u64) (buf :addr) (count :usize) (offset :u64))
+  (vfs-pread fd buf count offset))
+
+(defandroid-svc +sys-pwrite64+ "linux::pwrite64" :ret :u64
+  :args ((fd :u64) (buf :addr) (count :usize) (offset :u64))
+  (vfs-pwrite fd buf count offset))
+
+(defandroid-svc +sys-newfstatat+ "linux::newfstatat" :ret :u64
+  :args ((dirfd :u64) (pathname :addr) (statbuf :addr) (flags :u64))
+  (vfs-newfstatat dirfd pathname statbuf flags))
+
+(defandroid-svc +sys-fstat+ "linux::fstat" :ret :u64 :args ((fd :u64) (statbuf :addr))
+  (vfs-fstat fd statbuf))
+
+(defandroid-svc (+sys-sched-yield+ +sys-mprotect+) "linux::noop0" :ret :u64 :args () 0)
 
 (defandroid-svc +sys-write+ "linux::write" :ret :u64 :args ((fd :u64) (buf :addr) (count :usize))
-  (let ((cnt (min count 4096)))
-    (declare (type u64 cnt))
-    (when (or (= fd 1) (= fd 2))
-      (dotimes (i (wrap 32 cnt))
-        (stdout-push-byte (wmem-read 8 (+ buf i)))))
-    count))
+  (if (or (= fd 1) (= fd 2))
+      (let ((cnt (min count 4096)))
+        (declare (type u64 cnt))
+        (dotimes (i (wrap 32 cnt))
+          (stdout-push-byte (wmem-read 8 (+ buf i))))
+        count)
+      (vfs-write fd buf count)))
 
 (defandroid-svc +sys-writev+ "linux::writev" :ret :u64 :args ((fd :u64) (iov :addr) (iovcnt :usize))
   (let ((total 0)
+        (err 0)
         (n (min iovcnt 32)))
-    (declare (type u64 total n))
+    (declare (type u64 total err n))
     (dotimes (i (wrap 32 n))
       (let* ((base (wmem-read 64 (+ iov (* i 16))))
-             (len (wmem-read 64 (+ iov (* i 16) 8)))
-             (c (min len 1024)))
-        (declare (type u64 base len c))
-        (when (or (= fd 1) (= fd 2))
-          (dotimes (k (wrap 32 c))
-            (stdout-push-byte (wmem-read 8 (+ base k)))))
-        (setq total (+ total len))))
-    total))
+             (len (wmem-read 64 (+ iov (* i 16) 8))))
+        (declare (type u64 base len))
+        (cond
+          ((or (= fd 1) (= fd 2))
+           (let ((c (min len 1024)))
+             (declare (type u64 c))
+             (dotimes (k (wrap 32 c))
+               (stdout-push-byte (wmem-read 8 (+ base k)))))
+           (setq total (+ total len)))
+          (t
+           (let ((w (vfs-write fd base len)))
+             (declare (type u64 w))
+             (when (>= w #x8000000000000000)
+               (setq err w)
+               (return))
+             (setq total (+ total w)))))))
+    (if (and (/= err 0) (= total 0)) err total)))
 
 (defandroid-svc (+sys-exit+ +sys-exit-group+) "linux::exit" :ret :u64 :args ((code :u64))
   :outcomes (:go :ended)

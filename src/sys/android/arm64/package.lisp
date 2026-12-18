@@ -29,6 +29,8 @@
     #:svc-reset #:bionic-thunk-addr #:bionic-lookup-name #:svc-dispatch #:bionic-dispatch
     #:*svc-calls* #:*svc-unknown-calls* #:*bionic-calls* #:*stdout-len* #:*stdout-buf*
     #:*log-len* #:*log-buf* #:*log-count* #:*cur-pid* #:*cur-tid*
+    #:vfs-reset #:vfs-clear-root #:vfs-set-root-stage #:vfs-set-root-wmem #:vfs-set-root-arg
     #:*android-entry* #:*android-load-bias* #:*android-image-kind*
-    #:*android-relocs-applied* #:*android-imports-bound*
-    #:android-load-bytes #:android-load-file))
+    #:*android-relocs-applied* #:*android-imports-bound* #:*android-sym-resolved*
+    #:*android-libs-loaded* #:*android-libs-hle* #:*mod-count* #:*exp-count* #:*init-fn-count*
+    #:loader-reset #:android-load-bytes #:android-load-file))

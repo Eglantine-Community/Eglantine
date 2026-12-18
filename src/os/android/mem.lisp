@@ -2,16 +2,20 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Guest virtual address layout (39-bit little-endian wide space, core/mem.lisp):
-;;;;   0000200000-000020FFFF  Bionic HLE PLT/symbol thunk stubs (board ISA trap + return)
-;;;;   0000400000-0000FFFFFF  Loaded ELF64 / ET_DYN / PIE image (default load bias 00400000h)
+;;;;   0000200000-000020FFFF  Bionic HLE PLT/symbol thunk stubs & DT_INIT trampoline
+;;;;   0000400000-0000FFFFFF  Loaded ELF64 / ET_DYN / PIE main image (default bias 00400000h)
 ;;;;   0001000000-000100FFFF  Bionic TLS block, errno and pthread_internal_t stub
 ;;;;   0001E00000-0002000000  Main thread stack (2 MiB, SP initialized near 02000000h)
+;;;;   0003000000-000EFFFFFF  DT_NEEDED shared library arena (192 MiB)
 ;;;;   0010000000-001FFFFFFF  Program break heap (sys_brk, 256 MiB)
 ;;;;   0020000000-002FFFFFFF  Bionic malloc/calloc heap (256 MiB)
 ;;;;   0040000000-007FFFFFFF  Anonymous mmap arena (1 GiB)
 ;;;;
-;;;; Core 32-bit flat staging space (used only by arg-file-load before copying to wide space):
-;;;;   01000000-04FFFFFF      Loader file staging buffer
+;;;; Core 32-bit flat staging space (used by host file I/O and loader staging):
+;;;;   00800000-00800FFF      VFS host path staging buffer (4 KiB)
+;;;;   00810000-0081FFFF      VFS read/write chunk buffer (64 KiB)
+;;;;   01000000-04FFFFFF      Main ELF64 file staging buffer (64 MiB)
+;;;;   05000000-06FFFFFF      DT_NEEDED shared library staging buffer (32 MiB)
 
 (in-package :os.android)
 
@@ -26,16 +30,22 @@
 (defconstant +aspace-bits+      39)
 (defconstant +hle-thunk-base+   #x0000200000)
 (defconstant +hle-thunk-size+   #x0000010000)
+(defconstant +init-trampoline+  #x0000202000)
 (defconstant +image-base+       #x0000400000)
 (defconstant +tls-base+         #x0001000000)
 (defconstant +stack-top+        #x0002000000)
+(defconstant +lib-base+         #x0003000000)
+(defconstant +lib-end+          #x000F000000)
 (defconstant +brk-base+         #x0010000000)
 (defconstant +brk-end+          #x0020000000)
 (defconstant +malloc-base+      #x0020000000)
 (defconstant +malloc-end+       #x0030000000)
 (defconstant +mmap-base+        #x0040000000)
 (defconstant +mmap-end+         #x0080000000)
+(defconstant +vfs-path-stage+   #x00800000)
+(defconstant +vfs-io-stage+     #x00810000)
 (defconstant +stage-base+       #x01000000)
+(defconstant +lib-stage-base+   #x05000000)
 
 ;; AOSP bionic AArch64 TLS slot indices at [TPIDR_EL0 + slot*8] ([BIONIC-TLS])
 (defconstant +tls-slot-self+        0)  ; pointer to TLS block itself

@@ -18,10 +18,36 @@
     (t (vsync-event)))
   nil)
 
+(defun emit-a64-mov64 (pc rd val)
+  "Emit MOVZ + 2x MOVK (12 bytes) at PC to load 48-bit guest VA VAL into AArch64 X<RD> -> next PC."
+  (declare (type u64 pc val) (type u32 rd))
+  (let ((r (logand rd 31)))
+    (declare (type u32 r))
+    (wmem-write 32 pc (logior #xD2800000 (ash (ldb (byte 16 0) val) 5) r))
+    (wmem-write 32 (+ pc 4) (logior #xF2A00000 (ash (ldb (byte 16 16) val) 5) r))
+    (wmem-write 32 (+ pc 8) (logior #xF2C00000 (ash (ldb (byte 16 32) val) 5) r)))
+  (+ pc 12))
+
+(defun install-init-trampoline ()
+  "Emit an AArch64 trampoline at +init-trampoline+ that calls *init-fns* in dependency order
+   and then branches to *android-entry* with LR = bionic exit thunk."
+  (let ((pc +init-trampoline+)
+        (exit-thunk (bionic-thunk-addr +hook-exit+)))
+    (declare (type u64 pc exit-thunk))
+    (dotimes (i *init-fn-count*)
+      (setq pc (emit-a64-mov64 pc 16 (aref *init-fns* i)))
+      (wmem-write 32 pc #xD63F0200) ; blr x16
+      (setq pc (+ pc 4)))
+    (setq pc (emit-a64-mov64 pc 30 exit-thunk))
+    (setq pc (emit-a64-mov64 pc 16 *android-entry*))
+    (wmem-write 32 pc #xD61F0200)) ; br x16
+  +init-trampoline+)
+
 (defun android-boot ()
-  "Initialize AArch64 EL0 CPU state at *android-entry* with stack, bionic TPIDR_EL0 and exit LR."
-  (let ((cpu *cpu*))
-    (declare (type a64 cpu))
+  "Initialize AArch64 EL0 CPU state at *android-entry* (or init trampoline) with stack, bionic TPIDR_EL0 and exit LR."
+  (let ((cpu *cpu*)
+        (start-pc (if (> *init-fn-count* 0) (install-init-trampoline) *android-entry*)))
+    (declare (type a64 cpu) (type u64 start-pc))
     (dotimes (i 32)
       (setf (aref (a64-x cpu) i) 0
             (aref (a64-v cpu) i) 0))
@@ -32,8 +58,8 @@
           (a64-exc cpu) 0
           (a64-tpidr cpu) +tls-base+
           (a64-tpidrro cpu) +tls-base+
-          (a64-pc cpu) *android-entry*
-          (a64-npc cpu) *android-entry*
+          (a64-pc cpu) start-pc
+          (a64-npc cpu) start-pc
           (aref (a64-x cpu) 31) (- +stack-top+ #x80)
           (aref (a64-x cpu) 30) (bionic-thunk-addr +hook-exit+)))
   nil)
@@ -47,6 +73,7 @@
   (mem-reset)
   (display-reset)
   (svc-reset)
+  (loader-reset)
   (android-boot)
   (sched-in ev-vsync +frame-cycles+)
   nil)
