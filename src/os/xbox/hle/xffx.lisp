@@ -97,9 +97,7 @@
 
 (defun fx-s32 (v)
   "the low 32 bits of V read as a signed integer (an i32 argument, sign-extended by the ABI)"
-  (let ((u (logand v #xFFFFFFFF)))
-    (declare (type u32 u))
-    (if (>= u #x80000000) (- u #x100000000) u)))
+  (sext 32 v))
 
 (defun fx-find (ctx)
   "the context slot of the handle CTX, -1 when there is none"
