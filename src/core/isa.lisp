@@ -551,20 +551,38 @@
                          (setq k (ash k (- (cdr f)))))
                        (unless (apply fn (reverse vals)) (return nil)))))))))))
 
+  (defun expr-preserves-leaf-p (expr leaf)
+    "may EXPR evaluate to LEAF itself or preserve bits of LEAF (via IF, DPB, WRAP, or SEXT)?"
+    (cond ((equal expr leaf) t)
+          ((atom expr) nil)
+          ((eq (car expr) 'if)
+           (or (expr-preserves-leaf-p (third expr) leaf)
+               (expr-preserves-leaf-p (fourth expr) leaf)))
+          ((eq (car expr) 'dpb)
+           (expr-preserves-leaf-p (fourth expr) leaf))
+          ((member (car expr) '(wrap sext))
+           (expr-preserves-leaf-p (third expr) leaf))
+          (t nil)))
+
   (defun rf-targets-alias-p (effects field-widths)
-    "may two (:rf file idx) writes in EFFECTS target the same file and slot?"
+    "may two (:rf file idx) writes in EFFECTS target the same slot with a stale read-modify-write
+     or conditional self-preserving branch (IF/DPB preserving the pre-instruction target leaf)?"
     (let ((by-file nil))
       (dolist (e effects)
         (let ((tgt (car e)))
           (when (and (consp tgt) (eq (car tgt) :rf) (= (length tgt) 3))
             (let ((entry (assoc (second tgt) by-file)))
               (if entry
-                  (push (third tgt) (cdr entry))
-                  (push (list (second tgt) (third tgt)) by-file))))))
+                  (push e (cdr entry))
+                  (push (list (second tgt) e) by-file))))))
       (loop for entry in by-file
-            for idxs = (cdr entry)
-            thereis (loop for (a . rest) on idxs
-                          thereis (some (lambda (b) (not (expr-never-equal-p a b field-widths))) rest)))))
+            for writes = (cdr entry)
+            thereis (loop for (a . rest) on writes
+                          thereis (some (lambda (b)
+                                          (and (not (expr-never-equal-p (third (car a)) (third (car b)) field-widths))
+                                               (or (expr-preserves-leaf-p (cdr a) (car a))
+                                                   (expr-preserves-leaf-p (cdr b) (car b)))))
+                                        rest)))))
 
   (defun tested-insn-fields (fields body)
     "fields in FIELDS read in a test of BODY (IF/WHEN/UNLESS/CASE/ECASE/COND)"
