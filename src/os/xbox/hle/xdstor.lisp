@@ -270,7 +270,7 @@
            (declare (type u32 mark buf))
            (if (= buf 0)
                (ds-refuse 10)
-               (let ((r (gdeflate-decode src ssz buf dsz)))
+               (let ((r (lib::gdeflate-decode src ssz buf dsz)))
                  (declare (type (signed-byte 32) r))
                  (prog1 (cond ((= r fmt-e-space) +ds-e-buffer-small+)
                               ((< r 0) +ds-e-fail+)
