@@ -629,7 +629,207 @@ def build_test_apk_main():
     return bytes(img)
 
 
-def build_test_apks(libfoo_path, apk_ok_path, apk_bad_path):
+def build_classes_dex():
+    """Build a valid DEX 039 binary defining Lcom/example/Calc;.compute(II)I:
+      public static int compute(int a, int b) { return a * 3 + b * 2 + 7; }
+    """
+    def uleb128(v):
+        out = bytearray()
+        while True:
+            b = v & 0x7F
+            v >>= 7
+            if v:
+                out.append(b | 0x80)
+            else:
+                out.append(b)
+                return bytes(out)
+
+    strings = [b"I", b"III", b"Lcom/example/Calc;", b"Ljava/lang/Object;", b"compute"]
+    # Layout:
+    #   0x000..0x06F: header (112)
+    #   0x070..0x083: string_ids (5 * 4 = 20)
+    #   0x084..0x08F: type_ids (3 * 4 = 12)
+    #   0x090..0x09B: proto_ids (1 * 12 = 12)
+    #   0x09C..0x0A3: method_ids (1 * 8 = 8)
+    #   0x0A4..0x0C3: class_defs (1 * 32 = 32)
+    #   0x0C4..0x0CB: type_list for (II): size=2, [0, 0]
+    #   0x0D0..: string_data items
+    #   0x120..: code_item (16B header + 7 * 2B insns)
+    #   0x150..: class_data_item
+    str_ids_off = 0x070
+    type_ids_off = 0x084
+    proto_ids_off = 0x090
+    method_ids_off = 0x09C
+    class_defs_off = 0x0A4
+    type_list_off = 0x0C4
+    str_data_off = 0x0D0
+    code_off = 0x120
+    class_data_off = 0x150
+    file_size = 0x180
+
+    dex = bytearray(file_size)
+
+    # String data + string_ids
+    cur = str_data_off
+    for idx, s in enumerate(strings):
+        struct.pack_into("<I", dex, str_ids_off + idx * 4, cur)
+        enc = uleb128(len(s)) + s + b"\x00"
+        dex[cur:cur + len(enc)] = enc
+        cur += len(enc)
+    assert cur <= code_off
+
+    # type_ids: 0->"I"(0), 1->"Lcom/example/Calc;"(2), 2->"Ljava/lang/Object;"(3)
+    for idx, sidx in enumerate([0, 2, 3]):
+        struct.pack_into("<I", dex, type_ids_off + idx * 4, sidx)
+
+    # type_list: 2 params, both type 0 ("I")
+    struct.pack_into("<IHH", dex, type_list_off, 2, 0, 0)
+
+    # proto_ids[0]: shorty="III"(1), ret="I"(0), params=type_list_off
+    struct.pack_into("<III", dex, proto_ids_off, 1, 0, type_list_off)
+
+    # method_ids[0]: class=1, proto=0, name="compute"(4)
+    struct.pack_into("<HHI", dex, method_ids_off, 1, 0, 4)
+
+    # class_defs[0]: class=1, access=1(public), super=2, iface=0, src=-1, ann=0, data=class_data_off, static=0
+    struct.pack_into("<IIIIIIII", dex, class_defs_off, 1, 1, 2, 0, 0xFFFFFFFF, 0, class_data_off, 0)
+
+    # code_item at code_off: regs=4, ins=2 (v2=a, v3=b), outs=0, tries=0, debug=0, insns_size=7
+    insns = [
+        0x00DA, 0x0302,  # mul-int/lit8 v0, v2, #3
+        0x30B0,          # add-int/2addr v0, v3
+        0x30B0,          # add-int/2addr v0, v3
+        0x00D8, 0x0700,  # add-int/lit8 v0, v0, #7
+        0x000F,          # return v0
+    ]
+    struct.pack_into("<HHHHII", dex, code_off, 4, 2, 0, 0, 0, len(insns))
+    for i, u in enumerate(insns):
+        struct.pack_into("<H", dex, code_off + 16 + i * 2, u)
+
+    # class_data_item at class_data_off: sf=0, if=0, dm=1, vm=0; dm[0]=(diff=0, flags=9 public static, code_off)
+    cdata = uleb128(0) + uleb128(0) + uleb128(1) + uleb128(0) + uleb128(0) + uleb128(0x0009) + uleb128(code_off)
+    dex[class_data_off:class_data_off + len(cdata)] = cdata
+
+    # DEX header
+    dex[0:8] = b"dex\n039\x00"
+    struct.pack_into("<III", dex, 32, file_size, 112, 0x12345678)
+    struct.pack_into("<II", dex, 56, len(strings), str_ids_off)
+    struct.pack_into("<II", dex, 64, 3, type_ids_off)
+    struct.pack_into("<II", dex, 72, 1, proto_ids_off)
+    struct.pack_into("<II", dex, 88, 1, method_ids_off)
+    struct.pack_into("<II", dex, 96, 1, class_defs_off)
+    return bytes(dex)
+
+
+def build_test_jni_lib():
+    """Return ELF64 bytes for lib/arm64-v8a/libmain.so exporting JNI_OnLoad(JavaVM*, void*) (e_entry=0):
+      Calls (*vm)->GetEnv -> (*env)->GetVersion / FindClass / GetStaticMethodID / CallStaticIntMethod(10, 5)
+      / NewStringUTF / GetStringUTFLength / GetStringUTFChars / NewIntArray / SetIntArrayRegion / GetIntArrayRegion.
+    """
+    fn_vaddr = 0x0200
+    rodata_vaddr = 0x0500
+    strtab_vaddr = 0x0700
+    symtab_vaddr = 0x0800
+    hash_vaddr = 0x0900
+    dyn_vaddr = 0x0A00
+
+    rodata = bytearray(0x100)
+    for off, s in [
+        (0x00, b"com/example/Calc\x00"),
+        (0x20, b"compute\x00"),
+        (0x30, b"(II)I\x00"),
+        (0x40, b"JNI!\x00"),
+    ]:
+        rodata[off:off + len(s)] = s
+
+    # JNI_OnLoad(X0 = vm, X1 = reserved):
+    # Save LR in X29, results base in X20 = 0x00100000, rodata in X23, vm in X19.
+    code = [
+        mov_x(29, 30),
+        adr(23, rodata_vaddr - (fn_vaddr + 4)),
+        movz_x(20, 0x0010, 1),
+        mov_x(19, 0),                           # X19 = JavaVM*
+        # (*vm)->GetEnv(vm, &env_slot@0x00100100, 0x00010006): slot 6 (off +48)
+        mov_x(0, 19),
+        add_xi(1, 20, 0x100),
+        movz_x(2, 0x0006, 0), movk_x(2, 0x0001, 1),
+        ldr_x(16, 19, 0),                       # *vm -> JNIInvokeInterface*
+        ldr_x(16, 16, 6 * 8),                   # GetEnv
+        blr(16),
+        ldr_x(21, 20, 0x100),                   # X21 = JNIEnv*
+        ldr_x(22, 21, 0),                       # X22 = *env -> JNINativeInterface*
+        # [0] (*env)->GetVersion(env) (slot 4, off +32) -> 0x00010006
+        mov_x(0, 21), ldr_x(16, 22, 4 * 8), blr(16), str_w(0, 20, 0),
+        # [4] (*env)->FindClass(env, "com/example/Calc") (slot 6, off +48) -> X24 = jclass
+        mov_x(0, 21), mov_x(1, 23), ldr_x(16, 22, 6 * 8), blr(16), mov_x(24, 0), str_w(0, 20, 4),
+        # [8] (*env)->GetStaticMethodID(env, cls, "compute", "(II)I") (slot 113, off +904) -> X25 = jmethodID
+        mov_x(0, 21), mov_x(1, 24), add_xi(2, 23, 0x20), add_xi(3, 23, 0x30),
+        ldr_x(16, 22, 113 * 8), blr(16), mov_x(25, 0), str_w(0, 20, 8),
+        # [12] (*env)->CallStaticIntMethod(env, cls, mid, 10, 5) (slot 129, off +1032) -> 47 (0x2F)
+        mov_x(0, 21), mov_x(1, 24), mov_x(2, 25), movz_x(3, 10), movz_x(4, 5),
+        ldr_x(16, 22, 129 * 8), blr(16), str_w(0, 20, 12),
+        # [16] NewStringUTF("JNI!") (slot 167) -> GetStringUTFLength (slot 168) -> 4
+        # [20] GetStringUTFChars (slot 169) -> "JNI!" (0x21494E4A)
+        mov_x(0, 21), add_xi(1, 23, 0x40), ldr_x(16, 22, 167 * 8), blr(16), mov_x(26, 0),
+        mov_x(0, 21), mov_x(1, 26), ldr_x(16, 22, 168 * 8), blr(16), str_w(0, 20, 16),
+        mov_x(0, 21), mov_x(1, 26), movz_x(2, 0), ldr_x(16, 22, 169 * 8), blr(16),
+        ldr_w(1, 0, 0), str_w(1, 20, 20),
+        # [24] NewIntArray(2) (slot 179) -> SetIntArrayRegion(0, 2) (slot 211) -> GetIntArrayRegion(1, 1) (slot 203) -> 0x55667788
+        movz_w(5, 0x3344, 0), movk_w(5, 0x1122, 1), str_w(5, 20, 0x140),
+        movz_w(5, 0x7788, 0), movk_w(5, 0x5566, 1), str_w(5, 20, 0x144),
+        mov_x(0, 21), movz_x(1, 2), ldr_x(16, 22, 179 * 8), blr(16), mov_x(27, 0),
+        mov_x(0, 21), mov_x(1, 27), movz_x(2, 0), movz_x(3, 2), add_xi(4, 20, 0x140),
+        ldr_x(16, 22, 211 * 8), blr(16),
+        mov_x(0, 21), mov_x(1, 27), movz_x(2, 1), movz_x(3, 1), add_xi(4, 20, 24),
+        ldr_x(16, 22, 203 * 8), blr(16),
+        # [28] Sentinel 0x600D1A7A + return JNI_VERSION_1_6
+        movz_w(5, 0x1A7A, 0), movk_w(5, 0x600D, 1), str_w(5, 20, 28),
+        movz_x(0, 0x0006, 0), movk_x(0, 0x0001, 1),
+        mov_x(30, 29),
+        ret(),
+    ]
+    code_bytes = b"".join(struct.pack("<I", w) for w in code)
+    assert fn_vaddr + len(code_bytes) <= rodata_vaddr
+
+    names = ["", "JNI_OnLoad"]
+    dynstr = bytearray()
+    offs = []
+    for nm in names:
+        offs.append(len(dynstr))
+        dynstr.extend(nm.encode("ascii") + b"\x00")
+    dynsym = (
+        struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0)
+        + struct.pack("<IBBHQQ", offs[1], 0x12, 0, 1, fn_vaddr, len(code_bytes))
+    )
+    dt_hash = struct.pack("<IIIII", 1, 2, 1, 0, 0)
+    dyn_entries = [
+        (4, hash_vaddr), (5, strtab_vaddr), (10, len(dynstr)),
+        (6, symtab_vaddr), (11, 24), (0, 0),
+    ]
+    dynamic = b"".join(struct.pack("<QQ", t, v) for t, v in dyn_entries)
+
+    total_sz = 0x1000
+    img = bytearray(total_sz)
+    ehdr = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8,
+        3, 183, 1, 0, 64, 0, 0, 64, 56, 2, 0, 0, 0,
+    )
+    ph_load = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, total_sz, total_sz, 0x1000)
+    ph_dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_vaddr, dyn_vaddr, dyn_vaddr, len(dynamic), len(dynamic), 8)
+    img[0:64] = ehdr
+    img[64:120] = ph_load
+    img[120:176] = ph_dyn
+    img[fn_vaddr:fn_vaddr + len(code_bytes)] = code_bytes
+    img[rodata_vaddr:rodata_vaddr + len(rodata)] = rodata
+    img[strtab_vaddr:strtab_vaddr + len(dynstr)] = dynstr
+    img[symtab_vaddr:symtab_vaddr + len(dynsym)] = dynsym
+    img[hash_vaddr:hash_vaddr + len(dt_hash)] = dt_hash
+    img[dyn_vaddr:dyn_vaddr + len(dynamic)] = dynamic
+    return bytes(img)
+
+
+def build_test_apks(libfoo_path, apk_ok_path, apk_bad_path, apk_jni_path=None):
     with open(libfoo_path, "rb") as f:
         libfoo_bytes = f.read()
     libmain_bytes = build_test_apk_main()
@@ -641,11 +841,15 @@ def build_test_apks(libfoo_path, apk_ok_path, apk_bad_path):
     with zipfile.ZipFile(apk_bad_path, "w") as zf:
         zf.writestr("assets/hello.txt", b"NO ARM64", compress_type=zipfile.ZIP_STORED)
         zf.writestr("lib/armeabi-v7a/libmain.so", b"not-arm64", compress_type=zipfile.ZIP_STORED)
+    if apk_jni_path:
+        with zipfile.ZipFile(apk_jni_path, "w") as zf:
+            zf.writestr("classes.dex", build_classes_dex(), compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("lib/arm64-v8a/libmain.so", build_test_jni_lib(), compress_type=zipfile.ZIP_DEFLATED)
 
 
 def main():
-    if len(sys.argv) not in (3, 6, 8):
-        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk>]]")
+    if len(sys.argv) not in (3, 6, 8, 9):
+        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk> [<out_jni.apk>]]]")
     for p in sys.argv[1:]:
         if p == sys.argv[5] if len(sys.argv) >= 6 else False:
             continue
@@ -661,8 +865,8 @@ def main():
         os.makedirs(vfs_data, exist_ok=True)
         with open(os.path.join(vfs_data, "hello.txt"), "wb") as f:
             f.write(b"HELLO WORLD")
-    if len(sys.argv) == 8:
-        build_test_apks(sys.argv[3], sys.argv[6], sys.argv[7])
+    if len(sys.argv) >= 8:
+        build_test_apks(sys.argv[3], sys.argv[6], sys.argv[7], sys.argv[8] if len(sys.argv) == 9 else None)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 ;;;;
 ;;;; Guest virtual address layout (39-bit little-endian wide space, core/mem.lisp):
 ;;;;   0000200000-000020FFFF  Bionic HLE PLT/symbol thunk stubs & DT_INIT trampoline
+;;;;   0000210000-000021FFFF  JNI JavaVM / JNIEnv vtables and JNI HLE trap stubs
 ;;;;   0000400000-0000FFFFFF  Loaded ELF64 / ET_DYN / PIE main image (default bias 00400000h)
 ;;;;   0001000000-000100FFFF  Bionic TLS block, errno and pthread_internal_t stub
 ;;;;   0001E00000-0002000000  Main thread stack (2 MiB, SP initialized near 02000000h)
@@ -33,6 +34,12 @@
 (defconstant +hle-thunk-base+   #x0000200000)
 (defconstant +hle-thunk-size+   #x0000010000)
 (defconstant +init-trampoline+  #x0000202000)
+(defconstant +jni-base+         #x0000210000)
+(defconstant +jni-vm-ptr+       #x0000210000)
+(defconstant +jni-vm-vtable+    #x0000210020)
+(defconstant +jni-env-ptr+      #x0000210100)
+(defconstant +jni-env-vtable+   #x0000210120)
+(defconstant +jni-thunk-base+   #x0000212000)
 (defconstant +image-base+       #x0000400000)
 (defconstant +tls-base+         #x0001000000)
 (defconstant +stack-top+        #x0002000000)

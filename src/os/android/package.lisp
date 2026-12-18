@@ -9,6 +9,7 @@
     #:*frames* #:*android-stop* #:*frame-done* #:*exit-code*
     ;; 64-bit guest memory, bionic TLS, brk/mmap/malloc (mem.lisp)
     #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+ #:+init-trampoline+
+    #:+jni-base+ #:+jni-vm-ptr+ #:+jni-vm-vtable+ #:+jni-env-ptr+ #:+jni-env-vtable+ #:+jni-thunk-base+
     #:+tls-base+ #:+stack-top+ #:+lib-base+ #:+lib-end+
     #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
     #:+mmap-base+ #:+mmap-end+ #:+vfs-path-stage+ #:+vfs-io-stage+ #:+stage-base+ #:+lib-stage-base+
@@ -46,10 +47,25 @@
     #:android-linux-syscall #:android-bionic-call
     #:*svc-calls* #:*svc-unknown-calls* #:*bionic-calls* #:*stdout-len* #:*stdout-buf*
     #:*log-len* #:*log-buf* #:*log-count* #:*cur-pid* #:*cur-tid*
+    ;; DEX 035..040 loader, bytecode executor & defjava-* class registry (dex.lisp)
+    #:*dex-loaded* #:*dex-class-count* #:*dex-field-count* #:*dex-method-count* #:*dex-todo-count*
+    #:dex-reset #:dex-register-class-hash #:dex-register-method-hash
+    #:dex-find-class-hash #:dex-find-class-wmem #:dex-find-method-hash #:dex-find-method-wmem
+    #:dex-load-bytes #:dex-exec-method
+    #:defjava-class #:defjava-field #:defjava #:defjava-todo
+    ;; JNI JavaVM / JNIEnv vtables & HLE dispatch (jni.lisp)
+    #:+jni-version-1-6+ #:+jni-ok+ #:+jni-hook-base+ #:+jni-hook-count+
+    #:+jni-get-env+ #:+jni-get-version+ #:+jni-find-class+
+    #:+jni-get-method-id+ #:+jni-call-int-method+ #:+jni-get-static-mid+ #:+jni-call-static-int+
+    #:+jni-new-string-utf+ #:+jni-get-string-len+ #:+jni-get-string-chars+ #:+jni-rel-string-chars+
+    #:+jni-get-array-len+ #:+jni-new-int-array+ #:+jni-get-int-region+ #:+jni-set-int-region+
+    #:+jni-exception-check+ #:+jni-exception-clear+ #:+jni-delete-local-ref+
+    #:*jni-exception* #:*jni-calls*
+    #:jni-thunk-addr #:jni-reset #:android-jni-call
     ;; ELF64 / ET_DYN multi-library loader (loader.lisp)
     #:*android-elf-machine* #:*android-reloc-relative* #:*android-reloc-abs64*
     #:*android-reloc-glob-dat* #:*android-reloc-jump-slot*
-    #:*android-entry* #:*android-load-bias* #:*android-image-kind*
+    #:*android-entry* #:*android-load-bias* #:*android-image-kind* #:*android-jni-onload*
     #:*android-relocs-applied* #:*android-imports-bound* #:*android-sym-resolved*
     #:*android-libs-loaded* #:*android-libs-hle* #:*mod-count* #:*exp-count*
     #:*init-fn-count* #:*init-fns*

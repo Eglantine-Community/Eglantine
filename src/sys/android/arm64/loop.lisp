@@ -29,8 +29,9 @@
   (+ pc 12))
 
 (defun install-init-trampoline ()
-  "Emit an AArch64 trampoline at +init-trampoline+ that calls *init-fns* in dependency order
-   and then branches to *android-entry* with LR = bionic exit thunk."
+  "Emit an AArch64 trampoline at +init-trampoline+ that calls *init-fns* in dependency order,
+   invokes JNI_OnLoad(+jni-vm-ptr+, NULL) if exported, and then branches to *android-entry*
+   (or exits cleanly if *android-entry* is 0)."
   (let ((pc +init-trampoline+)
         (exit-thunk (bionic-thunk-addr +hook-exit+)))
     (declare (type u64 pc exit-thunk))
@@ -38,15 +39,31 @@
       (setq pc (emit-a64-mov64 pc 16 (aref *init-fns* i)))
       (wmem-write 32 pc #xD63F0200) ; blr x16
       (setq pc (+ pc 4)))
+    (when (/= *android-jni-onload* 0)
+      (setq pc (emit-a64-mov64 pc 0 +jni-vm-ptr+))
+      (wmem-write 32 pc #xD2800001) ; movz x1, #0
+      (setq pc (+ pc 4))
+      (setq pc (emit-a64-mov64 pc 16 *android-jni-onload*))
+      (wmem-write 32 pc #xD63F0200) ; blr x16
+      (setq pc (+ pc 4)))
     (setq pc (emit-a64-mov64 pc 30 exit-thunk))
-    (setq pc (emit-a64-mov64 pc 16 *android-entry*))
-    (wmem-write 32 pc #xD61F0200)) ; br x16
+    (if (/= *android-entry* 0)
+        (progn
+          (setq pc (emit-a64-mov64 pc 16 *android-entry*))
+          (wmem-write 32 pc #xD61F0200)) ; br x16
+        (progn
+          (wmem-write 32 pc #xD2800000) ; movz x0, #0 (exit status 0)
+          (setq pc (+ pc 4))
+          (setq pc (emit-a64-mov64 pc 16 exit-thunk))
+          (wmem-write 32 pc #xD61F0200)))) ; br x16
   +init-trampoline+)
 
 (defun android-boot ()
-  "Initialize AArch64 EL0 CPU state at *android-entry* (or init trampoline) with stack, bionic TPIDR_EL0 and exit LR."
+  "Initialize AArch64 EL0 CPU state at *android-entry* (or init/JNI_OnLoad trampoline) with stack, bionic TPIDR_EL0 and exit LR."
   (let ((cpu *cpu*)
-        (start-pc (if (> *init-fn-count* 0) (install-init-trampoline) *android-entry*)))
+        (start-pc (if (or (> *init-fn-count* 0) (/= *android-jni-onload* 0))
+                      (install-init-trampoline)
+                      *android-entry*)))
     (declare (type a64 cpu) (type u64 start-pc))
     (dotimes (i 32)
       (setf (aref (a64-x cpu) i) 0
@@ -73,7 +90,9 @@
   (mem-reset)
   (display-reset)
   (apk-reset)
+  (dex-reset)
   (svc-reset)
+  (jni-reset)
   (loader-reset)
   (android-boot)
   (sched-in ev-vsync +frame-cycles+)

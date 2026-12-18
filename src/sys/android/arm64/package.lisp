@@ -31,7 +31,10 @@
     #:*log-len* #:*log-buf* #:*log-count* #:*cur-pid* #:*cur-tid*
     #:vfs-reset #:vfs-clear-root #:vfs-set-root-stage #:vfs-set-root-wmem #:vfs-set-root-arg
     #:*apk-mounted* #:*apk-entry-count* #:apk-reset #:apk-mount-bytes #:apk-mount-file
-    #:*android-entry* #:*android-load-bias* #:*android-image-kind*
+    #:*dex-loaded* #:*dex-class-count* #:*dex-field-count* #:*dex-method-count* #:*dex-todo-count*
+    #:dex-reset #:dex-load-bytes #:dex-exec-method #:defjava-class #:defjava-field #:defjava #:defjava-todo
+    #:+jni-vm-ptr+ #:+jni-env-ptr+ #:+jni-version-1-6+ #:*jni-calls* #:*jni-exception* #:jni-reset #:android-jni-call
+    #:*android-entry* #:*android-load-bias* #:*android-image-kind* #:*android-jni-onload*
     #:*android-relocs-applied* #:*android-imports-bound* #:*android-sym-resolved*
     #:*android-libs-loaded* #:*android-libs-hle* #:*mod-count* #:*exp-count* #:*init-fn-count*
     #:loader-reset #:android-load-bytes #:android-load-file))

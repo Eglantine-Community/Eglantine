@@ -58,7 +58,7 @@
 (defparameter *android-reloc-jump-slot* 1026) ; R_AARCH64_JUMP_SLOT
 (defparameter *android-reloc-relative*  1027) ; R_AARCH64_RELATIVE
 
-(declaim (type u64 *android-entry* *android-load-bias* *mod-load-cursor*)
+(declaim (type u64 *android-entry* *android-load-bias* *android-jni-onload* *mod-load-cursor*)
          (type u32 *android-image-kind* *android-relocs-applied* *android-imports-bound*
                    *android-sym-resolved* *android-libs-loaded* *android-libs-hle*
                    *mod-count* *exp-count* *init-fn-count*)
@@ -75,6 +75,7 @@
 
 (defparameter *android-entry* +image-base+)
 (defparameter *android-load-bias* 0)
+(defparameter *android-jni-onload* 0)
 (defparameter *android-image-kind* 0)      ; 1: raw, 2: ELF64 ET_EXEC, 3: ELF64 ET_DYN
 (defparameter *android-relocs-applied* 0)
 (defparameter *android-imports-bound* 0)
@@ -119,6 +120,7 @@
         *android-sym-resolved* 0
         *android-libs-loaded* 0
         *android-libs-hle* 0
+        *android-jni-onload* 0
         *mod-load-cursor* +lib-base+
         *mod-count* 0
         *exp-count* 0
@@ -546,6 +548,16 @@
               (append-init-fn (wmem-read 64 (+ arr (* k 8))) entry)))))))
   nil)
 
+(defmacro define-lookup-jni-onload ()
+  `(defun lookup-jni-onload ()
+     "Return the resolved guest VA of exported 'JNI_OnLoad' across loaded modules, or 0."
+     (let ((want ,(bionic-fnv32-string "JNI_OnLoad")))
+       (declare (type u32 want))
+       (dotimes (i *exp-count* 0)
+         (when (= (aref *exp-hash* i) want)
+           (return-from lookup-jni-onload (aref *exp-addr* i)))))))
+(define-lookup-jni-onload)
+
 (defun load-elf64 (base size)
   "Load a little-endian ELF64 executable (ET_EXEC) or shared/PIE object (ET_DYN)
    and all transitive DT_NEEDED shared libraries."
@@ -573,11 +585,19 @@
       (collect-init-functions entry)
       (setq *android-load-bias* (aref *mod-bias* 0)
             *android-entry* entry
+            *android-jni-onload* (lookup-jni-onload)
             *android-image-kind* (if (= etype +et-dyn+) 3 2)))
     fmt-ok))
 
+(defmacro apk-find-lit (lit)
+  `(progn
+     ,@(loop for k from 0 below (length lit)
+             collect `(mem-write 8 (wrap 32 (+ +vfs-path-stage+ ,k)) ,(char-code (char lit k))))
+     (apk-find-entry-stage +vfs-path-stage+ ,(length lit))))
+
 (defun load-apk (base size)
-  "Mount an APK/ZIP archive at BASE (SIZE bytes) and load its main lib/arm64-v8a/*.so ELF64."
+  "Mount an APK/ZIP archive at BASE (SIZE bytes), load classes.dex if present,
+   and load its main lib/arm64-v8a/*.so ELF64."
   (declare (type u32 base size))
   (when (> size +apk-raw-max+) (return-from load-apk fmt-e-space))
   (when (/= base +apk-raw-base+)
@@ -586,6 +606,11 @@
   (let ((r (apk-mount-bytes +apk-raw-base+ size)))
     (declare (type s32 r))
     (when (/= r fmt-ok) (return-from load-apk r))
+    (let ((dex-idx (apk-find-lit "classes.dex")))
+      (declare (type s32 dex-idx))
+      (when (>= dex-idx 0)
+        (dex-load-bytes (aref *apk-data-ea* (wrap 32 dex-idx))
+                        (aref *apk-data-size* (wrap 32 dex-idx)))))
     (let ((main-idx (apk-find-main-lib *android-elf-machine*)))
       (declare (type s32 main-idx))
       (when (< main-idx 0)

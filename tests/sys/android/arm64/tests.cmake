@@ -13,9 +13,12 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64")
     set(android_t ${CMAKE_CURRENT_LIST_DIR})
     set(os_android_lisp ${XSPE_CORE} ${XSPE_BUILD_LISP} ${XSPE_LIB} ${XSPE_ANDROID})
     set(android_lisp ${os_android_lisp} ${XSPE_A64} ${XSPE_ARM64})
+    file(GLOB xspe_android_java_all CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/os/android/java/*.lisp)
+    list(SORT xspe_android_java_all)
     xspe_eval_test(os_android_dev ${os_android_lisp} ${android_t}/os_dev.lisp)
     xspe_eval_test(android_apk ${os_android_lisp} ${android_t}/apk.lisp)
     xspe_eval_test(android_dev ${android_lisp} ${android_t}/dev.lisp)
+    xspe_eval_test(android_java_load ${os_android_lisp} ${xspe_android_java_all} ${android_t}/java_load.lisp)
     xspe_eval_test(android_low ${android_lisp} ${android_t}/low.lisp ${android_t}/run.lisp)
     xspe_eval_test(android_vfs ${os_android_lisp} ${android_t}/vfs.lisp)
     xspe_lower_test(android_low ${android_lisp} ${android_t}/low.lisp)
@@ -28,7 +31,7 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/mkbin.py
                 ${android_out}/test_dyn.so ${android_out}/test_exec.elf
                 ${android_out}/libfoo.so ${android_out}/test_need.elf ${android_out}/vfsroot
-                ${android_out}/test_app.apk ${android_out}/test_bad_no_arm64.apk)
+                ${android_out}/test_app.apk ${android_out}/test_bad_no_arm64.apk ${android_out}/test_jni.apk)
         set_tests_properties(android_mkbin PROPERTIES FIXTURES_SETUP android_mkbin)
         add_test(NAME android_kit_apk
             COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
@@ -55,5 +58,10 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
                 --peek 0x00100000 ${android_out}/test_exec.elf)
         set_tests_properties(android_kit_exec PROPERTIES FIXTURES_REQUIRED android_mkbin
             PASS_REGULAR_EXPRESSION "run: the program ended.*peek 00100000 01000000\npeek 00100004 D4E5F600\npeek 00100008 000003E8\npeek 0010000C 10000000\npeek 00100010 40000000\npeek 00100014 600DA640")
+        add_test(NAME android_kit_jni
+            COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
+                --peek 0x00100000 ${android_out}/test_jni.apk)
+        set_tests_properties(android_kit_jni PROPERTIES FIXTURES_REQUIRED android_mkbin
+            PASS_REGULAR_EXPRESSION "run: the program ended.*peek 00100000 00010006\npeek 00100004 00000001\npeek 00100008 00000001\npeek 0010000C 0000002F\npeek 00100010 00000004\npeek 00100014 21494E4A\npeek 00100018 55667788\npeek 0010001C 600D1A7A")
     endif()
 endif()
