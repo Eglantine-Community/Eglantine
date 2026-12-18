@@ -35,21 +35,27 @@
 
 (defconstant +sxg-cd-binding+ 2 "the binding of the codecs' tables: the pool and the scratch")
 
-(declaim (type u32 *sxg-cd-pool* *sxg-cd-frame*))
+(declaim (type u32 *sxg-cd-pool* *sxg-cd-frame* *sxg-cd-priv-binding* *sxg-cd-priv-shift*))
 (defparameter *sxg-cd-pool* 0 "the node of the pool's byte offset")
 (defparameter *sxg-cd-frame* 0 "the node of this lane's frame: its word 0's byte offset")
+(defparameter *sxg-cd-priv-binding* 2 "binding for mutable scratch tables (2 = SSBO, 3 = per-invocation Private)")
+(defparameter *sxg-cd-priv-shift* 6 "log2 byte stride per scratch word (6 = 16-lane SSBO, 2 = per-invocation Private)")
+
+(defun sxg-cd-binding (mut)
+  (declare (type u32 mut))
+  (if (= mut 1) *sxg-cd-priv-binding* +sxg-cd-binding+))
 
 (defun sxg-cd-taddr (mut off)
   "the byte offset of word OFF of the frame (MUT 1) or the pool"
   (declare (type u32 mut off))
   (if (= mut 1)
-      (sxg-node "add" *sxg-cd-frame* (sxg-const (* off 64)))
+      (sxg-node "add" *sxg-cd-frame* (sxg-const (ash off *sxg-cd-priv-shift*)))
       (sxg-node "add" *sxg-cd-pool* (sxg-const (* off 4)))))
 
 (defun sxg-cd-addr (base mut idx)
   "element IDX of the table at BASE (of the frame: MUT 1)"
   (declare (type u32 base mut idx))
-  (sxg-node "add" base (sxg-node "shl" idx (sxg-const (if (= mut 1) 6 2)))))
+  (sxg-node "add" base (sxg-node "shl" idx (sxg-const (if (= mut 1) *sxg-cd-priv-shift* 2)))))
 
 (defun sxg-cd-ash (x k signed)
   "X shifted by the signed K: left where K >= 0, right (arithmetic when SIGNED 1) by -K"
@@ -66,12 +72,13 @@
   (sxg-node "bor" (sxg-node "band" c a) (sxg-node "band" (sxg-node "bnot" c) b)))
 
 (defun sxg-cd-zero (off n)
-  "words OFF .. OFF + N - 1 (N > 0) of the frame := 0, in a loop"
+  "words OFF .. OFF + N - 1 (N > 0) of the frame := 0, in a loop (skipped for OpConstantNull Private arrays)"
   (declare (type u32 off n))
+  (when (= *sxg-cd-priv-shift* 2) (return-from sxg-cd-zero nil))
   (setf (aref *sxg-vals* 0) (sxg-const 0) (aref *sxg-vtys* 0) isel::+grv-u32+)
   (let* ((lp (sxg-loop-begin 1)) (i (aref *sxg-vals* 0)) (i2 (sxg-node "add" i (sxg-const 1))))
     (declare (type u32 lp i i2))
-    (sxg-store +sxg-cd-binding+ (sxg-cd-addr *sxg-cd-frame* 1 (sxg-node "add" i (sxg-const off))) (sxg-const 0))
+    (sxg-store (sxg-cd-binding 1) (sxg-cd-addr *sxg-cd-frame* 1 (sxg-node "add" i (sxg-const off))) (sxg-const 0))
     (setf (aref *sxg-vals* 0) i2 (aref *sxg-vtys* 0) isel::+grv-u32+)
     (sxg-loop-end lp 1 (sxg-node "ult" i2 (sxg-const n))))
   nil)
@@ -235,9 +242,9 @@
                     `(progn ,@(loop for x on a collect (sxg-cd-emit (car x) kenv (and vn (null (cdr x))) cx)))))
                ((setq) `(setq ,(first a) ,(e (second a))))
                ((aref)
-                `(sxg-load +sxg-cd-binding+ (sxg-cd-addr ,(e (first a)) ,(mut-of (first a)) ,(e (second a)))))
+                `(sxg-load (sxg-cd-binding ,(mut-of (first a))) (sxg-cd-addr ,(e (first a)) ,(mut-of (first a)) ,(e (second a)))))
                ((aset)
-                `(progn (sxg-store +sxg-cd-binding+ (sxg-cd-addr ,(e (first a)) ,(mut-of (first a)) ,(e (second a)))
+                `(progn (sxg-store (sxg-cd-binding ,(mut-of (first a))) (sxg-cd-addr ,(e (first a)) ,(mut-of (first a)) ,(e (second a)))
                                    ,(e (third a)))
                         0))
                ((if)
@@ -428,13 +435,13 @@
                   (visit name))
                 (push `(defun ,(intern (format nil "SXG-CD-ZERO-~A" (symbol-name name)) :present) ()
                          ,@(loop for tb in reach for ti = (assoc tb tinfo)
-                                 collect `(sxg-cd-zero ,(third ti) ,(second (assoc tb table-kinds))))
+                                 collect `(sxg-cd-zero ,(third ti) ,(third (assoc tb table-kinds))))
                          nil)
                       defs)
                 ;; its frame's words: to the end of the last table it reaches
                 (push `(defun ,(intern (format nil "SXG-CD-FRAME-~A" (symbol-name name)) :present) ()
                          ,(or (loop for tb in reach for ti = (assoc tb tinfo)
-                                    maximize (+ (third ti) (second (assoc tb table-kinds))))
+                                    maximize (+ (third ti) (third (assoc tb table-kinds))))
                               0))
                       defs))))))
       `(progn
@@ -450,13 +457,15 @@
                (incf i))))
          (defun sxg-codec-begin (pool scratch tidx words)
            "the codecs' tables: the pool at byte POOL, this invocation's frame of WORDS (SXG-CODEC-FRAME) in
-            SCRATCH by its index TIDX"
+            SCRATCH by its index TIDX (or Private zero-based arrays when *SXG-CD-PRIV-SHIFT* is 2)"
            (declare (type u32 pool scratch tidx words))
-           (setq *sxg-cd-pool* pool
-                 *sxg-cd-frame* (sxg-node "add" scratch
-                                          (sxg-node "add" (sxg-node "mul" (sxg-node "shr" tidx (sxg-const 4))
-                                                                    (sxg-const (* words 64)))
-                                                    (sxg-node "shl" (sxg-node "and" tidx (sxg-const 15)) (sxg-const 2)))))
+           (setq *sxg-cd-pool* (if (= *sxg-cd-priv-shift* 2) (sxg-const 0) pool)
+                 *sxg-cd-frame* (if (= *sxg-cd-priv-shift* 2)
+                                    (sxg-const 0)
+                                    (sxg-node "add" scratch
+                                              (sxg-node "add" (sxg-node "mul" (sxg-node "shr" tidx (sxg-const 4))
+                                                                        (sxg-const (* words 64)))
+                                                        (sxg-node "shl" (sxg-node "and" tidx (sxg-const 15)) (sxg-const 2))))))
            nil)
          ,@(nreverse defs)))))
 
@@ -471,7 +480,7 @@
 (defmacro sxg-codec-aref (table idx)
   "element IDX (a node) of codec table TABLE"
   (let ((ti (or (assoc table *sxg-cd-tables*) (error "sxgcd: no codec table ~S" table))))
-    `(sxg-load +sxg-cd-binding+ (sxg-cd-addr (sxg-cd-taddr ,(second ti) ,(third ti)) ,(second ti) ,idx))))
+    `(sxg-load (sxg-cd-binding ,(second ti)) (sxg-cd-addr (sxg-cd-taddr ,(second ti) ,(third ti)) ,(second ti) ,idx))))
 
 (defmacro sxg-codec-frame (fn)
   "the words of FN's frame"

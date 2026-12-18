@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Validate all 19 texdec compute SPIR-V modules against golden output and spirv-val (--target-env vulkan1.0).
+# Validate all 19 texdec compute SPIR-V modules against golden output and spirv-val (--target-env vulkan1.1).
 # cmake -DCTIL=... -DVAL=... -DINPUT="files" -DEXPECTED=... -DOUT=dir -P texdec.cmake
 cmake_minimum_required(VERSION 3.28)
 # ctil's options from the test (-DCTIL_OPTS=@<file>, tests/CMakeLists.txt): ctil reads no environment variable
@@ -24,7 +24,7 @@ file(GLOB modules ${OUT}/texdec_*.spv)
 list(SORT modules)
 set(valid 0)
 foreach(m ${modules})
-    execute_process(COMMAND ${VAL} --target-env vulkan1.0 ${m}
+    execute_process(COMMAND ${VAL} --target-env vulkan1.1 ${m}
         RESULT_VARIABLE vrc OUTPUT_QUIET ERROR_VARIABLE verr)
     if(vrc EQUAL 0)
         math(EXPR valid "${valid} + 1")

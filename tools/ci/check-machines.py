@@ -94,6 +94,9 @@ endfunction()
 set(XSPE_HOST_CPU_LISP "${XSPE_GEN_DIR}/hostcpu.lisp")
 _cm_write_if_changed("${XSPE_HOST_CPU_LISP}"
     "(in-package :isa.x86)\n(defmodel host :family x86 :isa x86 :role :host :march \"generic\" :source \"check\" :features (:sse :sse2))\n")
+set(XSPE_TEXDEC_SPV_LISP "${XSPE_GEN_DIR}/texdecspv.lisp")
+_cm_write_if_changed("${XSPE_TEXDEC_SPV_LISP}"
+    "(in-package :present)\n(declaim (type (simple-array u32 (1)) *texdec-spv-data*) (type (simple-array u32 (40)) *texdec-spv-off* *texdec-spv-len*))\n(defparameter *texdec-spv-data* (make-array 1 :element-type 'u32 :initial-element 0))\n(defparameter *texdec-spv-off* (make-array 40 :element-type 'u32 :initial-element 0))\n(defparameter *texdec-spv-len* (make-array 40 :element-type 'u32 :initial-element 0))\n")
 
 if(MACHINE STREQUAL "ps3")
     set(XSPE_PS3_FONT_LISP "${XSPE_GEN_DIR}/ps3font.lisp")

@@ -300,8 +300,8 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (export '(grvspv-compile grvspv-compile-stage grvspv-compile-iface grvspv-compile-vs grvspv-compile-fs
             *gs-iface* *gs-use-iface* *gs-harness* *gs-nan-preserve* *gs-denorm-preserve* *gs-allow-fpow*
-            *gs-sb-set* *gs-sb-base* *gs-sb-readonly* *gs-img-set* *gs-img-base*
-            *gs-lds-dwords* *gs-local-x* *gs-local-y* *gs-local-z*
+            *gs-sb-set* *gs-sb-base* *gs-sb-readonly* *gs-sb-flat* *gs-const-pool-data* *gs-const-pool-words*
+            *gs-priv-words* *gs-img-set* *gs-img-base* *gs-lds-dwords* *gs-local-x* *gs-local-y* *gs-local-z*
             *gs-words* *gs-words-n* *grvspv-why* *grvspv-why-kind*)))
 
 (defmacro define-grvspv-module ()
@@ -318,7 +318,7 @@
                *gs-dim-img* *gs-dim-si* *gs-dim-ptr*)
          (type (simple-array u32 (8)) *gs-cbank* *gs-cbank-used* *gs-cbank-size* *gs-sto-var* *gs-sto-img*)
          (type (simple-array (unsigned-byte 64) (1024)) *gs-ckey*)
-         (type (simple-array u32 (1024)) *gs-cid*)
+         (type (simple-array u32 (1024)) *gs-cid* *gs-const-pool-data* *gs-const-pool-ids*)
          (type (simple-array u64 (512)) *gs-c64val*)
          (type (simple-array u32 (512)) *gs-c64cid*)
          (type (simple-array u32 (4096)) *gs-phi-at*)
@@ -330,7 +330,8 @@
                *gs-p-in-u32* *gs-p-out-v4f32* *gs-p-out-f32* *gs-params* *gs-wgid* *gs-lid* *gs-gid*
                *gs-clip-var* *gs-stage* *gs-use-iface* *gs-harness* *gs-nan-preserve* *gs-denorm-preserve*
                *gs-allow-fpow* *gs-depth-out* *gs-clip-cap* *gs-demote* *gs-cap-1d* *gs-cap-cube-arr*
-               *gs-cap-query* *gs-last-deriv* *gs-sb-readonly* *gs-color-in-var* *gs-color-in-img*
+               *gs-cap-query* *gs-last-deriv* *gs-sb-readonly* *gs-sb-flat* *gs-const-pool-words* *gs-priv-words*
+               *gs-pool-var* *gs-priv-var* *gs-p-priv-u32* *gs-color-in-var* *gs-color-in-img*
                *gs-img-set* *gs-img-base* *gs-lds-dwords* *gs-lds-var* *gs-p-wg-u32*
                *gs-local-x* *gs-local-y* *gs-local-z* *gs-words-n*))
 (defvar *gs-iface* (make-shade-iface) "stage interface for graphics stages (populated automatically when *GS-USE-IFACE* is 0)")
@@ -352,78 +353,29 @@
 (defvar *gs-ckey* (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0)
   "a constant's key: its kind (0 u32, 1 bool, 2 f32) << 32 | its bits")
 (defvar *gs-cid* (make-array 1024 :element-type 'u32 :initial-element 0) "its id, 0 a free slot")
+(defvar *gs-const-pool-data* (make-array 1024 :element-type 'u32 :initial-element 0) "Private u32 pool words for binding 2")
+(defvar *gs-const-pool-ids* (make-array 1024 :element-type 'u32 :initial-element 0) "scratch constant ids for *GS-CONST-POOL-DATA*")
 (defvar *gs-c64val* (make-array 512 :element-type 'u64 :initial-element 0) "64-bit constant values")
 (defvar *gs-c64cid* (make-array 512 :element-type 'u32 :initial-element 0) "64-bit constant ids, 0 a free slot")
 (defvar *gs-phi-at* (make-array 4096 :element-type 'u32 :initial-element 0)
   "a θ header's OpPhi: its first word in the code section (its next value written after the body)")
-(defparameter *grvspv-why* 0 "0, or why the last graph was refused (header)")
-(defparameter *grvspv-why-kind* 0 "the kind refused (*GRVSPV-WHY* 1 and 2)")
-(defparameter *gs-block* 0 "the label of the block being written")
-(defparameter *gs-cn* 0)
-(defparameter *gs-c64n* 0)
-(defparameter *gs-float* 0 "1: the module has a float form")
-(defparameter *gs-int64* 0 "1: the module uses 64-bit integer types or ops (OpCapability Int64)")
-(defparameter *gs-ban-srem* 0 "1: expand signed OpSRem via OpSDiv/OpIMul/OpISub when active slot bans OpSRem (bans.h)")
-(defparameter *gs-spec-wg* 0 "1: emit SpecId specialization-constant BuiltIn WorkgroupSize instead of LocalSize")
-(defparameter *gs-spec-wg-id* 0 "SpecId for BuiltIn WorkgroupSize X component when *GS-SPEC-WG* is 1")
-(defparameter *gs-spec-wg-default* 0 "default WorkgroupSize X specialization constant value when *GS-SPEC-WG* is 1 (0 = runtime/subgroup specialization)")
-(defparameter *gs-approx* 0 "the nodes written by an approximate form (the unsafe float model)")
-(defparameter *gs-phi-n* 0)
-(defparameter *gs-words-n* 0 "the words of the module written last")
-(defparameter *gs-main* 0)
-(defparameter *gs-glsl* 0 "GLSL.std.450's id")
-(defparameter *gs-t-void* 0)
-(defparameter *gs-t-fn* 0)
-(defparameter *gs-t-u32* 0)
-(defparameter *gs-t-u64* 0)
-(defparameter *gs-t-bool* 0)
-(defparameter *gs-t-f32* 0)
-(defparameter *gs-t-v2f32* 0 "made at its first use, as the others below")
-(defparameter *gs-t-v3f32* 0)
-(defparameter *gs-t-v4f32* 0)
-(defparameter *gs-t-v2u32* 0)
-(defparameter *gs-t-v3u32* 0)
-(defparameter *gs-t-pair* 0 "struct { u32, u32 } (OpUMulExtended's)")
-(defparameter *gs-p-sb-u32* 0 "a pointer to a storage buffer's word")
-(defparameter *gs-p-uni-u32* 0 "a pointer to a parameter word")
-(defparameter *gs-p-uni-v4f32* 0)
-(defparameter *gs-p-uni-f32* 0)
-(defparameter *gs-p-in-v3u32* 0)
-(defparameter *gs-p-in-v4f32* 0)
-(defparameter *gs-p-in-v2f32* 0)
-(defparameter *gs-p-in-bool* 0)
-(defparameter *gs-p-in-u32* 0)
-(defparameter *gs-p-out-v4f32* 0)
-(defparameter *gs-p-out-f32* 0)
-(defparameter *gs-params* 0 "the parameters' variable")
-(defparameter *gs-wgid* 0 "WorkgroupId's variable")
-(defparameter *gs-lid* 0 "LocalInvocationId's variable")
-(defparameter *gs-gid* 0 "GlobalInvocationId's variable (compute harness)")
-(defparameter *gs-clip-var* 0 "shared Output float[6] BuiltIn ClipDistance variable")
+(defmacro define-gs-u32s (&rest names)
+  `(progn ,@(loop for n in names collect `(defparameter ,n 0))))
+(define-gs-u32s *grvspv-why* *grvspv-why-kind* *gs-block* *gs-cn* *gs-c64n* *gs-float* *gs-int64*
+  *gs-ban-srem* *gs-spec-wg* *gs-spec-wg-id* *gs-spec-wg-default* *gs-approx* *gs-phi-n* *gs-words-n*
+  *gs-main* *gs-glsl* *gs-t-void* *gs-t-fn* *gs-t-u32* *gs-t-u64* *gs-t-bool* *gs-t-f32*
+  *gs-t-v2f32* *gs-t-v3f32* *gs-t-v4f32* *gs-t-v2u32* *gs-t-v3u32* *gs-t-pair*
+  *gs-p-sb-u32* *gs-p-uni-u32* *gs-p-uni-v4f32* *gs-p-uni-f32*
+  *gs-p-in-v3u32* *gs-p-in-v4f32* *gs-p-in-v2f32* *gs-p-in-bool* *gs-p-in-u32* *gs-p-out-v4f32* *gs-p-out-f32*
+  *gs-params* *gs-wgid* *gs-lid* *gs-gid* *gs-clip-var* *gs-use-iface* *gs-harness* *gs-allow-fpow*
+  *gs-depth-out* *gs-clip-cap* *gs-demote* *gs-cap-1d* *gs-cap-cube-arr* *gs-cap-query* *gs-last-deriv*
+  *gs-sb-readonly* *gs-sb-flat* *gs-const-pool-words* *gs-priv-words* *gs-pool-var* *gs-priv-var* *gs-p-priv-u32*
+  *gs-color-in-var* *gs-color-in-img* *gs-img-set* *gs-lds-dwords* *gs-lds-var* *gs-p-wg-u32*
+  *gs-local-x* *gs-local-y* *gs-local-z*)
 (defparameter *gs-stage* (gfx-code shade-stage compute) "current stage (shade-stage code)")
-(defparameter *gs-use-iface* 0 "1: caller populated *GS-IFACE*; 0: auto-populate default slot map")
-(defparameter *gs-harness* 0 "1: emit graphics stage as GLCompute harness over SSBO set 2 binding 0")
 (defparameter *gs-nan-preserve* 1 "1: emit SignedZeroInfNanPreserve for f32 when *GS-FLOAT* is 1")
 (defparameter *gs-denorm-preserve* 1 "1: emit DenormPreserve for f32 when *GS-FLOAT* is 1")
-(defparameter *gs-allow-fpow* 0 "1: lower fpow via GLSL.std.450 Pow when no plan exists")
-(defparameter *gs-depth-out* 0)
-(defparameter *gs-clip-cap* 0)
-(defparameter *gs-demote* 0)
-(defparameter *gs-cap-1d* 0)
-(defparameter *gs-cap-cube-arr* 0)
-(defparameter *gs-cap-query* 0)
-(defparameter *gs-last-deriv* 0)
-(defparameter *gs-sb-readonly* 0 "1: decorate storage buffers NonWritable (read-only graphics data block)")
-(defparameter *gs-color-in-var* 0 "SubpassData UniformConstant OpVariable for fragment local pixel-color read")
-(defparameter *gs-color-in-img* 0 "SubpassData OpTypeImage for fragment local pixel-color read")
-(defparameter *gs-img-set* 0 "descriptor set of 4-component typed storage images")
 (defparameter *gs-img-base* 20 "first binding number of 4-component typed storage images")
-(defparameter *gs-lds-dwords* 0 "workgroup shared memory size in dwords (0: none)")
-(defparameter *gs-lds-var* 0 "Workgroup OpVariable for LDS")
-(defparameter *gs-p-wg-u32* 0 "OpTypePointer Workgroup u32")
-(defparameter *gs-local-x* 0 "explicit compute LocalSize X (0: use 1 << *GRV-GROUP-LOG2*)")
-(defparameter *gs-local-y* 0 "explicit compute LocalSize Y")
-(defparameter *gs-local-z* 0 "explicit compute LocalSize Z")
 
 (defun gs-refuse (why kind)
   "refuse the graph: WHY (header), the kind KIND; the first reason is kept"
@@ -508,65 +460,26 @@
     (declare (type u32 a nan))
     (isa.spirv:spv-op *gs-m* isa.spirv::OpSelect *gs-t-u32* :new nan (gs-u32 qnan) id)))
 
-(defun gs-v2f32 ()
-  (when (= *gs-t-v2f32* 0) (setq *gs-t-v2f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypeVector :new *gs-t-f32* 2)))
-  *gs-t-v2f32*)
-
-(defun gs-v3f32 ()
-  (when (= *gs-t-v3f32* 0) (setq *gs-t-v3f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypeVector :new *gs-t-f32* 3)))
-  *gs-t-v3f32*)
-
-(defun gs-v4f32 ()
-  (when (= *gs-t-v4f32* 0) (setq *gs-t-v4f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypeVector :new *gs-t-f32* 4)))
-  *gs-t-v4f32*)
-
-(defun gs-v2u32 ()
-  (when (= *gs-t-v2u32* 0) (setq *gs-t-v2u32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypeVector :new *gs-t-u32* 2)))
-  *gs-t-v2u32*)
-
-(defun gs-v3u32 ()
-  (when (= *gs-t-v3u32* 0) (setq *gs-t-v3u32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypeVector :new *gs-t-u32* 3)))
-  *gs-t-v3u32*)
-
-(defun gs-p-in-v4f32 ()
-  (when (= *gs-p-in-v4f32* 0)
-    (setq *gs-p-in-v4f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Input (gs-v4f32))))
-  *gs-p-in-v4f32*)
-
-(defun gs-p-in-v2f32 ()
-  (when (= *gs-p-in-v2f32* 0)
-    (setq *gs-p-in-v2f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Input (gs-v2f32))))
-  *gs-p-in-v2f32*)
-
-(defun gs-p-in-bool ()
-  (when (= *gs-p-in-bool* 0)
-    (setq *gs-p-in-bool* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Input *gs-t-bool*)))
-  *gs-p-in-bool*)
-
-(defun gs-p-in-u32 ()
-  (when (= *gs-p-in-u32* 0)
-    (setq *gs-p-in-u32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Input *gs-t-u32*)))
-  *gs-p-in-u32*)
-
-(defun gs-p-out-v4f32 ()
-  (when (= *gs-p-out-v4f32* 0)
-    (setq *gs-p-out-v4f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Output (gs-v4f32))))
-  *gs-p-out-v4f32*)
-
-(defun gs-p-out-f32 ()
-  (when (= *gs-p-out-f32* 0)
-    (setq *gs-p-out-f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Output *gs-t-f32*)))
-  *gs-p-out-f32*)
-
-(defun gs-p-uni-v4f32 ()
-  (when (= *gs-p-uni-v4f32* 0)
-    (setq *gs-p-uni-v4f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Uniform (gs-v4f32))))
-  *gs-p-uni-v4f32*)
-
-(defun gs-p-uni-f32 ()
-  (when (= *gs-p-uni-f32* 0)
-    (setq *gs-p-uni-f32* (isa.spirv:spv-op *gs-m* isa.spirv::OpTypePointer :new 'isa.spirv::Uniform *gs-t-f32*)))
-  *gs-p-uni-f32*)
+(defmacro define-gs-types (&rest specs)
+  `(progn ,@(loop for (fn var op . args) in specs
+                  collect `(defun ,fn ()
+                             (when (= ,var 0) (setq ,var (isa.spirv:spv-op *gs-m* ,op :new ,@args)))
+                             ,var))))
+(define-gs-types
+  (gs-v2f32 *gs-t-v2f32* isa.spirv::OpTypeVector *gs-t-f32* 2)
+  (gs-v3f32 *gs-t-v3f32* isa.spirv::OpTypeVector *gs-t-f32* 3)
+  (gs-v4f32 *gs-t-v4f32* isa.spirv::OpTypeVector *gs-t-f32* 4)
+  (gs-v2u32 *gs-t-v2u32* isa.spirv::OpTypeVector *gs-t-u32* 2)
+  (gs-v3u32 *gs-t-v3u32* isa.spirv::OpTypeVector *gs-t-u32* 3)
+  (gs-p-in-v4f32 *gs-p-in-v4f32* isa.spirv::OpTypePointer 'isa.spirv::Input (gs-v4f32))
+  (gs-p-in-v2f32 *gs-p-in-v2f32* isa.spirv::OpTypePointer 'isa.spirv::Input (gs-v2f32))
+  (gs-p-in-bool *gs-p-in-bool* isa.spirv::OpTypePointer 'isa.spirv::Input *gs-t-bool*)
+  (gs-p-in-u32 *gs-p-in-u32* isa.spirv::OpTypePointer 'isa.spirv::Input *gs-t-u32*)
+  (gs-p-out-v4f32 *gs-p-out-v4f32* isa.spirv::OpTypePointer 'isa.spirv::Output (gs-v4f32))
+  (gs-p-out-f32 *gs-p-out-f32* isa.spirv::OpTypePointer 'isa.spirv::Output *gs-t-f32*)
+  (gs-p-uni-v4f32 *gs-p-uni-v4f32* isa.spirv::OpTypePointer 'isa.spirv::Uniform (gs-v4f32))
+  (gs-p-uni-f32 *gs-p-uni-f32* isa.spirv::OpTypePointer 'isa.spirv::Uniform *gs-t-f32*)
+  (gs-p-priv-u32 *gs-p-priv-u32* isa.spirv::OpTypePointer 'isa.spirv::Private *gs-t-u32*))
 
 (defun gs-mulhi (signed a b)
   "the high word of A * B (SIGNED 1: OpSMulExtended, else OpUMulExtended)"
@@ -626,26 +539,68 @@
         (isa.spirv:spv-op m isa.spirv::OpMemberDecorate st 0 'isa.spirv::NonWritable))
       (isa.spirv:spv-op m isa.spirv::OpDecorate st 'isa.spirv::Block)
       (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::DescriptorSet *gs-sb-set*)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::Binding (+ *gs-sb-base* b))
+      (isa.spirv:spv-op m isa.spirv::OpDecorate v 'isa.spirv::Binding
+                        (if (= *gs-sb-flat* 1) *gs-sb-base* (+ *gs-sb-base* b)))
       (when (= *gs-p-sb-u32* 0)
         (setq *gs-p-sb-u32* (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::StorageBuffer *gs-t-u32*)))
       (setf (aref *gs-sb* b) v)))
   (aref *gs-sb* b))
 
+(defun gs-const-pool-var ()
+  "Private u32[*GS-CONST-POOL-WORDS*] initialized from *GS-CONST-POOL-DATA*"
+  (when (= *gs-pool-var* 0)
+    (let* ((m *gs-m*) (n *gs-const-pool-words*)
+           (ar (isa.spirv:spv-op m isa.spirv::OpTypeArray :new *gs-t-u32* (gs-u32 n)))
+           (pt (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::Private ar))
+           (cid (isa.spirv::spv-id m)))
+      (declare (type u32 n ar pt cid))
+      (dotimes (k n) (setf (aref *gs-const-pool-ids* k) (gs-u32 (aref *gs-const-pool-data* k))))
+      (let ((at (isa.spirv:spv-open m :types isa.spirv::OpConstantComposite)))
+        (declare (type u32 at))
+        (isa.spirv::spv-put m :types ar)
+        (isa.spirv::spv-put m :types cid)
+        (dotimes (k n) (isa.spirv::spv-put m :types (aref *gs-const-pool-ids* k)))
+        (isa.spirv:spv-close m :types at))
+      (setq *gs-pool-var* (isa.spirv:spv-op-in m :types isa.spirv::OpVariable pt :new 'isa.spirv::Private cid))))
+  *gs-pool-var*)
+
+(defun gs-priv-var ()
+  "zero-initialized Private u32[*GS-PRIV-WORDS*] for per-invocation scratch"
+  (when (= *gs-priv-var* 0)
+    (let* ((m *gs-m*)
+           (ar (isa.spirv:spv-op m isa.spirv::OpTypeArray :new *gs-t-u32* (gs-u32 *gs-priv-words*)))
+           (pt (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::Private ar))
+           (z (isa.spirv:spv-op m isa.spirv::OpConstantNull ar :new)))
+      (declare (type u32 ar pt z))
+      (setq *gs-priv-var* (isa.spirv:spv-op-in m :types isa.spirv::OpVariable pt :new 'isa.spirv::Private z))))
+  *gs-priv-var*)
+
 (defun gs-word-ptr (b a)
   "a pointer to the dword at byte address id A of binding B"
   (declare (type u32 b a))
-  (let ((v (gs-binding b)))
-    (declare (type u32 v))
-    (if (= v 0)
-        0
-        (isa.spirv:spv-op *gs-m* isa.spirv::OpAccessChain *gs-p-sb-u32* :new v (gs-u32 0)
-                          (isa.spirv:spv-op *gs-m* isa.spirv::OpShiftRightLogical *gs-t-u32* :new a (gs-u32 2))))))
+  (cond ((and (= b 2) (> *gs-const-pool-words* 0))
+         (isa.spirv:spv-op *gs-m* isa.spirv::OpAccessChain (gs-p-priv-u32) :new (gs-const-pool-var)
+                           (isa.spirv:spv-op *gs-m* isa.spirv::OpShiftRightLogical *gs-t-u32* :new a (gs-u32 2))))
+        ((and (= b 3) (> *gs-priv-words* 0))
+         (isa.spirv:spv-op *gs-m* isa.spirv::OpAccessChain (gs-p-priv-u32) :new (gs-priv-var)
+                           (isa.spirv:spv-op *gs-m* isa.spirv::OpShiftRightLogical *gs-t-u32* :new a (gs-u32 2))))
+        (t (let ((v (gs-binding b)))
+             (declare (type u32 v))
+             (if (= v 0)
+                 0
+                 (isa.spirv:spv-op *gs-m* isa.spirv::OpAccessChain *gs-p-sb-u32* :new v (gs-u32 0)
+                                   (isa.spirv:spv-op *gs-m* isa.spirv::OpShiftRightLogical *gs-t-u32* :new a (gs-u32 2))))))))
 
 (defun gs-param (k)
-  "parameter word K: component K & 3 of vec4 K >> 2 of the uniform block (set 1, binding 0)"
+  "parameter word K: flat SSBO header word K-1 when *GS-SB-FLAT* is 1, else Uniform block set 1 binding 0"
   (declare (type u32 k))
   (let ((m *gs-m*))
+    (when (= *gs-sb-flat* 1)
+      (when (= k 0) (return-from gs-param (gs-u32 0)))
+      (let* ((sb (gs-binding 1))
+             (ptr (isa.spirv:spv-op m isa.spirv::OpAccessChain *gs-p-sb-u32* :new sb (gs-u32 0) (gs-u32 (- k 1)))))
+        (declare (type u32 sb ptr))
+        (return-from gs-param (isa.spirv:spv-op m isa.spirv::OpLoad *gs-t-u32* :new ptr))))
     (when (= (aref *gs-cbank-used* 0) 1)
       (let* ((v (gs-cbank-var 0))
              (ptr (isa.spirv:spv-op m isa.spirv::OpAccessChain (gs-p-uni-f32) :new v (gs-u32 0)
@@ -1521,7 +1476,8 @@
           *gs-p-in-v3u32* 0 *gs-p-in-v4f32* 0 *gs-p-in-v2f32* 0 *gs-p-in-bool* 0 *gs-p-in-u32* 0
           *gs-p-out-v4f32* 0 *gs-p-out-f32* 0 *gs-params* 0 *gs-wgid* 0 *gs-lid* 0 *gs-gid* 0 *gs-clip-var* 0
           *gs-depth-out* 0 *gs-clip-cap* 0 *gs-demote* 0 *gs-cap-1d* 0 *gs-cap-cube-arr* 0 *gs-cap-query* 0
-          *gs-last-deriv* 0 *gs-color-in-var* 0 *gs-color-in-img* 0 *gs-lds-var* 0 *gs-p-wg-u32* 0)
+          *gs-last-deriv* 0 *gs-color-in-var* 0 *gs-color-in-img* 0 *gs-lds-var* 0 *gs-p-wg-u32* 0
+          *gs-pool-var* 0 *gs-priv-var* 0 *gs-p-priv-u32* 0)
     (if (= *gs-use-iface* 0)
         (let ((f *gs-iface*))
           (shade-iface-reset f stage)
@@ -1695,13 +1651,17 @@
   (declare (type u32 spec-wg spec-wg-id spec-wg-default))
   (let ((saved-use *gs-use-iface*) (saved-h *gs-harness*) (saved-np *gs-nan-preserve*)
         (saved-dp *gs-denorm-preserve*) (saved-ro *gs-sb-readonly*) (saved-lds *gs-lds-dwords*)
-        (saved-lx *gs-local-x*) (saved-ly *gs-local-y*) (saved-lz *gs-local-z*))
-    (declare (type u32 saved-use saved-h saved-np saved-dp saved-ro saved-lds saved-lx saved-ly saved-lz))
+        (saved-lx *gs-local-x*) (saved-ly *gs-local-y*) (saved-lz *gs-local-z*)
+        (saved-flat *gs-sb-flat*) (saved-cp *gs-const-pool-words*) (saved-pv *gs-priv-words*))
+    (declare (type u32 saved-use saved-h saved-np saved-dp saved-ro saved-lds saved-lx saved-ly saved-lz
+                   saved-flat saved-cp saved-pv))
     (setq *gs-use-iface* 0 *gs-harness* 0 *gs-nan-preserve* 1 *gs-denorm-preserve* 1 *gs-sb-readonly* 0
-          *gs-lds-dwords* 0 *gs-local-x* 0 *gs-local-y* 0 *gs-local-z* 0)
+          *gs-lds-dwords* 0 *gs-local-x* 0 *gs-local-y* 0 *gs-local-z* 0
+          *gs-sb-flat* 0 *gs-const-pool-words* 0 *gs-priv-words* 0)
     (let ((n (grvspv-compile-stage-raw (gfx-code shade-stage compute) spec-wg spec-wg-id spec-wg-default)))
       (declare (type u32 n))
       (setq *gs-use-iface* saved-use *gs-harness* saved-h *gs-nan-preserve* saved-np
             *gs-denorm-preserve* saved-dp *gs-sb-readonly* saved-ro *gs-lds-dwords* saved-lds
-            *gs-local-x* saved-lx *gs-local-y* saved-ly *gs-local-z* saved-lz)
+            *gs-local-x* saved-lx *gs-local-y* saved-ly *gs-local-z* saved-lz
+            *gs-sb-flat* saved-flat *gs-const-pool-words* saved-cp *gs-priv-words* saved-pv)
       n)))

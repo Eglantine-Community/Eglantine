@@ -10,6 +10,9 @@
 if(NOT DEFINED XSPE_CORE_CODEC)
     include(${CMAKE_CURRENT_LIST_DIR}/../core/codec/files.cmake)
 endif()
+if(NOT DEFINED XSPE_TEXDEC_SPV_LISP)
+    set(XSPE_TEXDEC_SPV_LISP ${XSPE_GEN_DIR}/texdecspv.lisp)
+endif()
 set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/bufplan.lisp
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp
@@ -24,7 +27,6 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/spvadapt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/paircache.lisp
     ${CMAKE_CURRENT_LIST_DIR}/picture.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/sxcd.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sx.lisp
     ${CMAKE_CURRENT_LIST_DIR}/raster.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sxspr.lisp
@@ -38,7 +40,7 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/detile.lisp
     ${XSPE_CORE_CODEC}
     ${CMAKE_CURRENT_LIST_DIR}/../core/gfx/texdeck.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/texdec.lisp
+    ${XSPE_TEXDEC_SPV_LISP}
     ${CMAKE_CURRENT_LIST_DIR}/texup.lisp)
 set(XSPE_PRESENT_VD
     ${CMAKE_CURRENT_LIST_DIR}/vdpkg.lisp

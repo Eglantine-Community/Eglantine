@@ -5,6 +5,7 @@
 # installed: the window, input, audio). The target is named after the C
 # prefix (XSPE_PREFIX, default kit); the binary is XSPE_KIT_NAME below.
 include(${PROJECT_SOURCE_DIR}/src/files.cmake)
+include(${PROJECT_SOURCE_DIR}/cmake/texdec.cmake)
 string(TOUPPER ${XSPE_PREFIX} xspe_env_prefix)
 # The binary's name (docs/run.md, "The binary's name"): <prefix>.<console>.<model>.<mode> in lower case,
 # kit.ps3.cell.hle. The console is XSPE_MACHINE and the mode XSPE_MODE. The model is the machine's main CPU,
@@ -278,19 +279,8 @@ elseif(XSPE_GPU STREQUAL "voodoo" OR XSPE_GPU STREQUAL "sgx" OR XSPE_GPU STREQUA
     # grv's plans on SPIR-V (src/isel/grvrules.lisp, cmake/grvspv.lisp), when grvspv.lisp is in the kit
     list(FIND kit_lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp at)
     if(at GREATER_EQUAL 0)
-        set(kit_grvspvplans ${XSPE_GEN_DIR}/grvspvpl.lisp)
-        set(kit_grvspvplans_in ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_GRV}
-            ${PROJECT_SOURCE_DIR}/src/isel/grvrules.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp)
-        list(TRANSFORM kit_grvspvplans_in REPLACE "/fmodelexact\\.lisp$" "/fmodelunsafe.lisp")
-        add_custom_command(OUTPUT ${kit_grvspvplans}
-            COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> "-DINPUT=${kit_grvspvplans_in}"
-                -DSCRIPT=${PROJECT_SOURCE_DIR}/cmake/grvspv.lisp -DOUT=${kit_grvspvplans}
-                -DWORKERS=${XSPE_CTIL_WORKERS} ${xspe_isplans_cache} -P ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
-            DEPENDS ctil ${kit_grvspvplans_in} ${PROJECT_SOURCE_DIR}/cmake/grvspv.lisp ${PROJECT_SOURCE_DIR}/cmake/isplans.cmake
-            COMMENT "isel: grv's plans on SPIR-V"
-            VERBATIM)
         math(EXPR at "${at} + 1")
-        list(INSERT kit_lisp ${at} ${kit_grvspvplans})
+        list(INSERT kit_lisp ${at} ${XSPE_GRVSPV_PLANS})
     endif()
     # the Voodoo2 pair's table of the units (src/isel/rdpvd.lisp), made once per change of what it
     # depends on (cmake/rdpvdkeys.lisp) and loaded before rdpvd.lisp

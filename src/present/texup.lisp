@@ -11,6 +11,110 @@
 
 (in-package :present)
 
+;;; ---- build-time compressed texture decode compute shaders (texdecg -> core:grv -> grvspv) ----
+
+(declaim (type (simple-array (unsigned-byte 64) (40)) *texdec-pipes*))
+(defparameter *texdec-pipes* (make-array 40 :element-type '(unsigned-byte 64) :initial-element 0))
+
+(defmacro texdec-format-kind (code)
+  "the +TEXDEC-*+ decoder kind for guest texture format CODE (derived from *TEXFMTS*), or 0"
+  `(case ,code
+     ,@(loop for f in *texfmts*
+             for codec = (and (not (tf-host f)) (member :texture (tf-usage f)) (tf-codec f))
+             for kind = (and codec (texdec-kind-of-codec codec))
+             when (and kind (/= kind 0)) collect `(,(tf-code f) ,kind))
+     (otherwise 0)))
+
+(defmacro texdec-format-block-w (code)
+  "block width in texels for codec guest format CODE (derived from *TEXFMTS*), or 1"
+  `(case ,code
+     ,@(loop for f in *texfmts*
+             when (and (not (tf-host f)) (member :texture (tf-usage f)) (tf-codec f))
+             collect `(,(tf-code f) ,(first (tf-block f))))
+     (otherwise 1)))
+
+(defmacro texdec-format-block-h (code)
+  "block height in texels for codec guest format CODE (derived from *TEXFMTS*), or 1"
+  `(case ,code
+     ,@(loop for f in *texfmts*
+             when (and (not (tf-host f)) (member :texture (tf-usage f)) (tf-codec f))
+             collect `(,(tf-code f) ,(second (tf-block f))))
+     (otherwise 1)))
+
+(defun texdec-slot (kind flags)
+  "precompiled *TEXDEC-SPV-* slot for decoder KIND and FLAGS (bit 1 selects R32/R32G32 SFLOAT output)"
+  (declare (type u32 kind flags))
+  (if (and (/= (logand flags 2) 0)
+           (or (texdec-r16-kind-p kind) (= kind +texdec-bc5-unorm+) (= kind +texdec-bc5-snorm+)
+               (= kind +texdec-eacx2-unorm+) (= kind +texdec-eacx2-snorm+)))
+      (+ kind 20)
+      kind))
+
+(defun texdec-build-module (kind)
+  "copy build-time grvspv SPIR-V module for codec slot KIND into *PRESENT-SPV-WORDS* -> word count"
+  (declare (type u32 kind))
+  (when (or (< kind 1) (>= kind 40)) (return-from texdec-build-module 0))
+  (let ((off (aref *texdec-spv-off* kind)) (len (aref *texdec-spv-len* kind)))
+    (declare (type u32 off len))
+    (setf (isa.spirv::spvm-overflow *present-spv*) 0)
+    (dotimes (i len len)
+      (setf (aref *present-spv-words* i) (aref *texdec-spv-data* (+ off i))))))
+
+(defun texdec-dispatch-block (p kind at width height bw bh flags)
+  "run GPU compute decoder KIND over block AT for WIDTH x HEIGHT texels with BW x BH block and FLAGS -> dst offset or #xFFFFFFFF"
+  (declare (type present p) (type u32 kind at width height bw bh flags))
+  (when (or (< kind 1) (>= kind +texdec-count+)) (return-from texdec-dispatch-block #xFFFFFFFF))
+  (let ((slot (texdec-slot kind flags)))
+    (declare (type u32 slot))
+    (when (= (aref *texdec-pipes* slot) 0)
+      (let ((n (texdec-build-module slot)))
+        (declare (type u32 n))
+        (when (> n 0)
+          (let ((mod (present-vk-module (pr-device p) *present-spv-words* n)))
+            (declare (type u64 mod))
+            (unless (= mod 0)
+              (setf (aref *texdec-pipes* slot) (host-vkp-compute-pipeline mod))
+              (host-vk-destroy-shader-module (pr-device p) mod 0))))))
+    (let ((pipe (aref *texdec-pipes* slot)))
+      (declare (type u64 pipe))
+      (if (= pipe 0)
+          #xFFFFFFFF
+          (let* ((texels (* width height))
+                 (blocks-x (floor (+ width (- bw 1)) bw))
+                 (invocs (if (and (texdec-r16-kind-p kind) (= (logand flags 2) 0))
+                             (floor (+ texels 1) 2)
+                             texels))
+                 (groups (floor (+ (max 1 invocs) 63) 64))
+                 (gx (min groups 32768))
+                 (gy (floor (+ groups gx -1) gx)))
+            (declare (type u32 texels blocks-x invocs groups gx gy))
+            (host-vkp-put32 at texels)
+            (host-vkp-put32 (+ at 12) width)
+            (host-vkp-put32 (+ at 16) blocks-x)
+            (host-vkp-put32 (+ at 24) (* 64 gx))
+            (host-vkp-put32 (+ at 28) flags)
+            (host-vkp-put32 (+ at 32) bw)
+            (host-vkp-put32 (+ at 36) bh)
+            (present-end-pass p)
+            (host-vkp-compute-dispatch pipe at 0 0 gx gy 1)
+            (+ at (* 4 *detile-dst*)))))))
+
+(defun texdec-dispatch (p kind at width height)
+  "run GPU compute decoder KIND over the block at AT (DETILE-RESERVE) for WIDTH x HEIGHT texels -> dst offset or #xFFFFFFFF"
+  (declare (type present p) (type u32 kind at width height))
+  (let ((dim (if (= kind +texdec-e5b9g9r9+) 1 4)))
+    (declare (type u32 dim))
+    (texdec-dispatch-block p kind at width height dim dim 0)))
+
+(defun texdec-close (p)
+  "destroy all cached block-decode compute pipelines"
+  (declare (type present p))
+  (dotimes (k 40)
+    (unless (= (aref *texdec-pipes* k) 0)
+      (host-vk-destroy-pipeline (pr-device p) (aref *texdec-pipes* k) 0)
+      (setf (aref *texdec-pipes* k) 0)))
+  nil)
+
 (defmacro present-tex-uput (bytes base off val)
   "Write BYTES (1, 2, 4, or 8) of VAL to the upload buffer at BASE + OFF."
   (case bytes

@@ -102,7 +102,9 @@
   (sxg-begin)
   (let* ((tidx (sx (+ (sxg-gid 0) (* (sxg-gid 1) (param 6))))) (texels (sxg-param (sxg-const 0))))
     (declare (type u32 tidx texels))
-    (sxg-codec-begin (sxg-param (sxg-const 10)) (sxg-param (sxg-const 11)) tidx (texdecg-frame kind))
+    (if (= *sxg-cd-priv-shift* 2)
+        (sxg-codec-begin 0 0 tidx 0)
+        (sxg-codec-begin (sxg-param (sxg-const 10)) (sxg-param (sxg-const 11)) tidx (texdecg-frame kind)))
     (case kind
       (1 (sxg-codec-zero core::bc1-texel))
       (2 (sxg-codec-zero core::bc2-texel-words))
