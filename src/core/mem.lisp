@@ -813,6 +813,8 @@
 (defhost host-mem-hash ((ea (unsigned-byte 32)) (bytes (unsigned-byte 32))) (unsigned-byte 64)
   ;; eight bytes a step, so a native one reads a word where it can: each group of eight (the first
   ;; byte lowest) is mixed in by a multiply and a fold; the bytes past the last group, FNV-1a
+  ;; The FNV-1a basis and prime are written here, not taken from +gfx-fnv-offset+ and
+  ;; +gfx-fnv-prime+ (src/core/gfx/gfx.lisp): this file loads before gfx.lisp (files.cmake).
   (let ((h #xCBF29CE484222325) (i 0))
     (loop while (<= (+ i 8) bytes)
           do (let ((w 0))
