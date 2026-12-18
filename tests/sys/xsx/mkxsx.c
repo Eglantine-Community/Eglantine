@@ -66,7 +66,8 @@
  *              empty id, the unlocked list, the whole list, skip, an unknown one), a statistic's value, a multiplayer
  *              session's join, close and leave.
  *   ffx.exe:   the FidelityFX upscaler's context; a flat 2x2 image dispatched to 4x4 (every pixel flat, the frame hash
- *              of the flat image); the render size of quality mode 1 at 1920x1080 (1280x720); destroy, and destroy again.
+ *              of the flat image); the render size of quality mode 1 at 1920x1080 (1280x720); destroy, and destroy again;
+ *              a configure with sharpness 1.0 and sharpening on makes the next dispatch RUNTIME_ERROR (3, refused).
  *
  *   xthread.exe: two CreateThread threads (their records, ids, TLS pointers and exit codes 77 and 5),
  *              the main thread's Sleep rounds until both have run; CloseHandle once, then again.
@@ -2230,13 +2231,15 @@ static int ffx(const char *dir)
         { "amd_fidelityfx_upscaler_xbox.dll", "ffxUpscalerDestroyContext", 0, 0 },
         { "amd_fidelityfx_upscaler_xbox.dll", "ffxUpscalerDispatch", 0, 0 },
         { "amd_fidelityfx_upscaler_xbox.dll", "ffxFsr2GetRenderResolutionFromQualityMode", 0, 0 },
+        { "amd_fidelityfx_upscaler_xbox.dll", "ffxUpscalerConfigure", 0, 0 },
     };
-    enum { F_CREATE, F_DESTROY, F_DISPATCH, F_RENDER };
+    enum { F_CREATE, F_DESTROY, F_DISPATCH, F_RENDER, F_CONFIGURE };
+    const uint32_t CFG = 0x3340;
     const uint32_t CDESC = 0x3100, CTX = 0x3140, SRC = 0x3150, OUT = 0x3190, DDESC = 0x3200, HASH = 0x3250,
                    OW = 0x3260, OH = 0x3264;
     const uint64_t FLAT_HASH = 0xC6893F658711B9A5ull;
     headers();
-    imports(imps, 4);
+    imports(imps, 5);
     relocs();
     /* the create desc: type 10000h, flags, the maxima at 20 (render 4x4) and 28 (upscale 8x8) */
     w64(CDESC, 0x00010000ull);
@@ -2260,6 +2263,10 @@ static int ffx(const char *dir)
     call_slot(imps[F_RENDER].slot); want32(0, 15);
     lea(RAX, OW); ldx32(0); want32(1280, 16);
     lea(RAX, OH); ldx32(0); want32(720, 17);
+    /* the configure desc: type 10006h, the sharpness 1.0 (3F800000h) and sharpening on: a dispatch is refused (3) */
+    w64(CFG, 0x00010006ull); w32(CFG + 16, 0x3F800000u); w32(CFG + 20, 1);
+    lea(RCX, CTX); lea(RDX, CFG); call_slot(imps[F_CONFIGURE].slot); want32(0, 20);
+    lea(RCX, CTX); lea(RDX, DDESC); call_slot(imps[F_DISPATCH].slot); want32(3, 21);
     lea(RCX, CTX); call_slot(imps[F_DESTROY].slot); want32(0, 18);
     lea(RCX, CTX); call_slot(imps[F_DESTROY].slot); want32(6, 19);
     finish();
