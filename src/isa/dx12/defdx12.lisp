@@ -207,10 +207,10 @@
   "normalize a C BOOL / uint8_t flag to 0 or 1"
   (if (zerop x) 0 1))
 
-(defun dx12-alloc-handle (m tag)
-  "allocate a tagged 64-bit COM object handle on M"
-  (let ((id (dx12-model-next-handle m)))
-    (setf (dx12-model-next-handle m) (1+ id))
+(defun dx12-alloc-handle (s tag)
+  "allocate a tagged 64-bit COM object handle on S"
+  (let ((id (dx12-state-next-handle s)))
+    (setf (dx12-state-next-handle s) (1+ id))
     (logior (ash tag 32) id)))
 
 (defun dx12-store-u64 (arena ptr val)
@@ -251,65 +251,65 @@
          (raw (if (= dim 1) w (* w h d 4))))
     (logand (+ raw 65535) (lognot 65535))))
 
-(defun dx12-register-resource (m dim width height depth mips fmt flags init-state
+(defun dx12-register-resource (s dim width height depth mips fmt flags init-state
                                heap-type heap-flags castable-count)
-  "register a newly created ID3D12Resource in M and return its tagged handle"
-  (let* ((idx (logand (dx12-model-resource-count m) 31))
+  "register a newly created ID3D12Resource in S and return its tagged handle"
+  (let* ((idx (logand (dx12-state-resource-count s) 31))
          (sz (dx12-resource-byte-size dim width height depth))
-         (va (if (/= (dx12-model-forced-next-va m) 0)
-                 (prog1 (dx12-model-forced-next-va m)
-                   (setf (dx12-model-forced-next-va m) 0))
-                 (prog1 (dx12-model-next-gpu-va m)
-                   (setf (dx12-model-next-gpu-va m) (+ (dx12-model-next-gpu-va m) sz)))))
+         (va (if (/= (dx12-state-forced-next-va s) 0)
+                 (prog1 (dx12-state-forced-next-va s)
+                   (setf (dx12-state-forced-next-va s) 0))
+                 (prog1 (dx12-state-next-gpu-va s)
+                   (setf (dx12-state-next-gpu-va s) (+ (dx12-state-next-gpu-va s) sz)))))
          (h (logior (ash #x8E 32) idx)))
-    (setf (dx12-model-resource-count m) (1+ (dx12-model-resource-count m))
-          (dx12-model-active-resource m) idx
-          (aref (dx12-model-resource-dim m) idx) dim
-          (aref (dx12-model-resource-width m) idx) width
-          (aref (dx12-model-resource-height m) idx) (max 1 height)
-          (aref (dx12-model-resource-depth m) idx) (max 1 depth)
-          (aref (dx12-model-resource-mips m) idx) (max 1 mips)
-          (aref (dx12-model-resource-format m) idx) fmt
-          (aref (dx12-model-resource-flags m) idx) flags
-          (aref (dx12-model-resource-state m) idx) init-state
-          (aref (dx12-model-resource-va m) idx) va
-          (aref (dx12-model-resource-heap-type m) idx) heap-type
-          (aref (dx12-model-resource-heap-flags m) idx) heap-flags
-          (aref (dx12-model-resource-mapped m) idx) 0
-          (aref (dx12-model-resource-castable-count m) idx) castable-count)
+    (setf (dx12-state-resource-count s) (1+ (dx12-state-resource-count s))
+          (dx12-state-active-resource s) idx
+          (aref (dx12-state-resource-dim s) idx) dim
+          (aref (dx12-state-resource-width s) idx) width
+          (aref (dx12-state-resource-height s) idx) (max 1 height)
+          (aref (dx12-state-resource-depth s) idx) (max 1 depth)
+          (aref (dx12-state-resource-mips s) idx) (max 1 mips)
+          (aref (dx12-state-resource-format s) idx) fmt
+          (aref (dx12-state-resource-flags s) idx) flags
+          (aref (dx12-state-resource-state s) idx) init-state
+          (aref (dx12-state-resource-va s) idx) va
+          (aref (dx12-state-resource-heap-type s) idx) heap-type
+          (aref (dx12-state-resource-heap-flags s) idx) heap-flags
+          (aref (dx12-state-resource-mapped s) idx) 0
+          (aref (dx12-state-resource-castable-count s) idx) castable-count)
     h))
 
-(defun dx12-register-heap (m size htype hflags)
-  "register a newly created ID3D12Heap in M and return its tagged handle"
-  (let* ((idx (logand (dx12-model-heap-count m) 15))
+(defun dx12-register-heap (s size htype hflags)
+  "register a newly created ID3D12Heap in S and return its tagged handle"
+  (let* ((idx (logand (dx12-state-heap-count s) 15))
          (h (logior (ash #xAE 32) idx)))
-    (setf (dx12-model-heap-count m) (1+ (dx12-model-heap-count m))
-          (dx12-model-active-heap m) idx
-          (aref (dx12-model-heap-size m) idx) size
-          (aref (dx12-model-heap-type m) idx) htype
-          (aref (dx12-model-heap-flags m) idx) hflags)
+    (setf (dx12-state-heap-count s) (1+ (dx12-state-heap-count s))
+          (dx12-state-active-heap s) idx
+          (aref (dx12-state-heap-size s) idx) size
+          (aref (dx12-state-heap-type s) idx) htype
+          (aref (dx12-state-heap-flags s) idx) hflags)
     h))
 
-(defun dx12-register-dheap (m dtype num flags)
-  "register a newly created ID3D12DescriptorHeap in M and return its tagged handle"
-  (let* ((idx (logand (dx12-model-dheap-count m) 15))
+(defun dx12-register-dheap (s dtype num flags)
+  "register a newly created ID3D12DescriptorHeap in S and return its tagged handle"
+  (let* ((idx (logand (dx12-state-dheap-count s) 15))
          (h (logior (ash #xD0 32) idx)))
-    (setf (dx12-model-dheap-count m) (1+ (dx12-model-dheap-count m))
-          (dx12-model-active-dheap m) idx
-          (aref (dx12-model-dheap-type m) idx) dtype
-          (aref (dx12-model-dheap-num m) idx) num
-          (aref (dx12-model-dheap-flags m) idx) flags)
+    (setf (dx12-state-dheap-count s) (1+ (dx12-state-dheap-count s))
+          (dx12-state-active-dheap s) idx
+          (aref (dx12-state-dheap-type s) idx) dtype
+          (aref (dx12-state-dheap-num s) idx) num
+          (aref (dx12-state-dheap-flags s) idx) flags)
     h))
 
-(defun dx12-register-fence (m init-val flags)
-  "register a newly created ID3D12Fence in M and return its tagged handle"
-  (let* ((idx (logand (dx12-model-fence-count m) 31))
+(defun dx12-register-fence (s init-val flags)
+  "register a newly created ID3D12Fence in S and return its tagged handle"
+  (let* ((idx (logand (dx12-state-fence-count s) 31))
          (h (logior (ash #xFE 32) idx)))
-    (setf (dx12-model-fence-count m) (1+ (dx12-model-fence-count m))
-          (dx12-model-active-fence m) idx
-          (aref (dx12-model-fence-value m) idx) init-val
-          (aref (dx12-model-fence-flags m) idx) flags
-          (aref (dx12-model-fence-event m) idx) 0)
+    (setf (dx12-state-fence-count s) (1+ (dx12-state-fence-count s))
+          (dx12-state-active-fence s) idx
+          (aref (dx12-state-fence-value s) idx) init-val
+          (aref (dx12-state-fence-flags s) idx) flags
+          (aref (dx12-state-fence-event s) idx) 0)
     h))
 
 ;; ---- canonical core:gfx <-> Direct3D 12 enum maps ----

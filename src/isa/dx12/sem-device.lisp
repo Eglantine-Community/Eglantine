@@ -19,7 +19,7 @@
     (3 8)  ; DSV
     (otherwise 32)))
 
-(defun dx12-register-resource-from-desc (m arena desc-type p-desc init-state
+(defun dx12-register-resource-from-desc (s arena desc-type p-desc init-state
                                          heap-type heap-flags castable-count pp-out)
   (let* ((dim (if (= p-desc 0) 1
                   (case desc-type
@@ -56,7 +56,7 @@
                       (0 (dx12-read arena "D3D12_RESOURCE_DESC" p-desc "Flags"))
                       (1 (dx12-read arena "D3D12_RESOURCE_DESC1" p-desc "Flags"))
                       (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" p-desc "Flags")))))
-         (h (dx12-register-resource m dim width height depth mips fmt flags
+         (h (dx12-register-resource s dim width height depth mips fmt flags
                                     init-state heap-type heap-flags castable-count)))
     (dx12-store-u64 arena pp-out h)
     0))
