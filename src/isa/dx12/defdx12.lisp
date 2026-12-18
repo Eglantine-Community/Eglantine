@@ -462,6 +462,18 @@
       (dx12-register-resource s dim width height depth mips fmt flags init-state heap-type heap-flags 0)
       0))
 
+(defun dx12-resource-room (s)
+  "T when a resource slot is free (the reference state has 32)"
+  (< (dx12-state-resource-count s) 32))
+
+(defun dx12-dheap-room (s)
+  "T when a descriptor heap slot is free (the reference state has 16)"
+  (< (dx12-state-dheap-count s) 16))
+
+(defun dx12-resource-gpu-va (s h)
+  "the GPU virtual address of the resource with tagged handle H"
+  (aref (dx12-state-resource-va s) (logand h 31)))
+
 (defun dx12-dheap-cpu-start (slot)
   "the CPU descriptor handle of the start of descriptor heap SLOT (the reference's address)"
   (+ #x10000 (* (1+ slot) #x1000)))
