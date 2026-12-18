@@ -18,6 +18,7 @@ adc.r16.r/m16: dest 7, sf -, zf 6, pf -, of -, af -, cf -
 adc.r32.r/m32: dest 3, sf -, zf 5, pf -, of -, af -, cf -
 adc.r64.r/m64: dest 2, sf -, zf 5, pf -, of -, af -, cf -
 adcx.r32.r/m32: dest 3, cf -
+adcx.r64.r/m64: dest 2, cf -
 add.al.imm8: dest -, sf -, zf -, pf -, of -, af -, cf -
 add.ax.imm16: dest -, sf -, zf -, pf -, of -, af -, cf -
 add.eax.imm32: dest -, sf -, zf -, pf -, of -, af -, cf -
@@ -38,6 +39,7 @@ add.r16.r/m16: dest 6, sf -, zf 5, pf -, of -, af 6, cf 8
 add.r32.r/m32: dest 2, sf -, zf 4, pf -, of -, af 6, cf 6
 add.r64.r/m64: dest 1, sf -, zf 4, pf -, of -, af 6, cf 4
 adox.r32.r/m32: dest 3, of -
+adox.r64.r/m64: dest 2, of -
 and.al.imm8: dest 5, af u, of 1, cf 1, sf -, zf 5, pf -
 and.ax.imm16: dest 6, af u, of 1, cf 1, sf -, zf 5, pf -
 and.eax.imm32: dest -, af u, of 1, cf 1, sf -, zf -, pf -
@@ -537,15 +539,15 @@ shrx.r32a.r/m32.r32b: dest -
 sarx.r64a.r/m64.r64b: dest -
 shlx.r64a.r/m64.r64b: dest -
 shrx.r64a.r/m64.r64b: dest -
-forms: 539
-dest: covered 153, not covered 313
+forms: 541
+dest: covered 155, not covered 313
 implicit: covered 6, not covered 12
-cf: covered 94, not covered 195
+cf: covered 94, not covered 196
 pf: covered 3, not covered 222, undefined 59
 af: covered 25, not covered 99, undefined 160
 zf: covered 108, not covered 135, undefined 17
 sf: covered 9, not covered 226, undefined 49
-of: covered 90, not covered 129, undefined 78
+of: covered 90, not covered 130, undefined 78
 form: unread 47
 andnpd.xmm.xmm/m128: w64 -
 andnps.xmm.xmm/m128: w32 -

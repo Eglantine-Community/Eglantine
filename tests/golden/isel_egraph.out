@@ -60,6 +60,10 @@ min-is-select<: proved, 1 instances
 abs-is-select: proved, 1 instances
 abs-is-select<: proved, 1 instances
 three-way-compare-field: proved, 1 instances
+b2i-is-one: proved, 1 instances
+one-minus-is-one: proved, 1 instances
+b2i-is-zero: proved, 1 instances
+not-equal: proved, 1 instances
 carry-out-compare: proved for operands of its :widths ((a w)), 4 instances (wider operands: refuted)
 carry-out-compare-wide: proved, 4 instances
 carry-out-zero-cin: proved, 4 instances
@@ -76,10 +80,6 @@ add-overflow-signs: proved, 4 instances
 add-overflow-sub: proved, 4 instances
 logand-wrapped-operands: proved, 4 instances
 bit-complement: proved, 1 instances
-b2i-is-one: proved, 1 instances
-one-minus-is-one: proved, 1 instances
-b2i-is-zero: proved, 1 instances
-not-equal: proved, 1 instances
 bit-field-is-shift-and-mask: proved, 16 instances
 bit-field-is-wrapped-shift: proved, 16 instances
 unordered-is-self-unequal: proved, 1 instances

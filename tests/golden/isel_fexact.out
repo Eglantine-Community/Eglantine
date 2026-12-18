@@ -5,41 +5,41 @@ alternatives of a product rounded toward zero:
   ((FMUL :F64 :RNE (IF (<= (LOGAND X 2147483647) 8388607) (ASH (BIT-AT X 31) 63) (LOGIOR (ASH (BIT-AT X 31) 63) (ASH (+ (BIT-FIELD X 23 8) 896) 52) (ASH (BIT-FIELD X 0 23) 29))) (IF (<= (LOGAND Y 2147483647) 8388607) (ASH (BIT-AT Y 31) 63) (LOGIOR (ASH (BIT-AT Y 31) 63) (ASH (+ (BIT-FIELD Y 23 8) 896) 52) (ASH (BIT-FIELD Y 0 23) 29)))))
   of plain doubles: NIL
 a sum rounded toward zero has 1 alternative; rounded down 0 (rdn's -0 of x + -x)
-negative samples: 163 and 138 of 300 singles, 153 and 143 of 300 doubles
+negative samples: 146 and 135 of 300 singles, 148 and 144 of 300 doubles
 product in rtz = in rne, widened singles: 0 of 300 differ
 product in rup = in rne, widened singles: 0 of 300 differ
 product in rdn = in rne, widened singles: 0 of 300 differ
 product in rne = in rne, widened singles: 0 of 300 differ
-  plain doubles, toward zero (the condition broken): 152 of 300 differ
+  plain doubles, toward zero (the condition broken): 139 of 300 differ
 sum in rtz = TwoSum's step, widened singles: 0 of 300 differ
 sum in rup = TwoSum's step, widened singles: 0 of 300 differ
-  the step toward +inf used for toward zero (wrong): 70 of 300 differ
-  no step at all (wrong): 72 of 300 differ
+  the step toward +inf used for toward zero (wrong): 95 of 300 differ
+  no step at all (wrong): 93 of 300 differ
 a fused multiply-add of widened singles has 1 alternative: (FADD FMUL)
 fused multiply-add in rtz = the sum of the product, widened singles: 0 of 300 differ
 fused multiply-add in rup = the sum of the product, widened singles: 0 of 300 differ
 fused multiply-add in rdn = the sum of the product, widened singles: 0 of 300 differ
 fused multiply-add in rne = the sum of the product, widened singles: 0 of 300 differ
-  plain doubles (the condition broken): 0 alternatives; the same rule differs on 113 of 300
+  plain doubles (the condition broken): 0 alternatives; the same rule differs on 104 of 300
 difference in rtz = the sum of the negated subtrahend, plain doubles: 0 of 300 differ
 difference in rup = the sum of the negated subtrahend, plain doubles: 0 of 300 differ
 difference in rdn = the sum of the negated subtrahend, plain doubles: 0 of 300 differ
   the sum of the subtrahend itself (wrong): 300 of 300 differ
 sign = bit 63: 0 of 300 differ; zero test = the magnitude bits zero: 0 of 300 differ
 order of two widened singles' magnitudes = their patterns' order: 1 alternative, 0 of 300 differ
-  of signed doubles (the condition broken): 1 alternatives; the patterns' order differs on 224 of 300
+  of signed doubles (the condition broken): 1 alternatives; the patterns' order differs on 204 of 300
   flt of doubles, NaNs and infinities among them, by keys behind NaN tests: 0 of 300 differ
   fle of doubles, NaNs and infinities among them, by keys behind NaN tests: 0 of 300 differ
   feq of doubles, NaNs and infinities among them, by keys behind NaN tests: 0 of 300 differ
 flt of signed widened singles by order keys: 1 alternative, 0 of 300 differ; of doubles: 0 of 300 differ
 fle of signed widened singles by order keys: 1 alternative, 0 of 300 differ; of doubles: 0 of 300 differ
 feq of signed widened singles by order keys: 1 alternative, 0 of 300 differ; of doubles: 0 of 300 differ
-  the patterns as two's complement integers, no key (wrong): 70 of 300 differ
+  the patterns as two's complement integers, no key (wrong): 64 of 300 differ
 a signed word converted = by its offset fraction: 1 alternative, 0 of 300 differ
-  a signed word without the 2^31 offset (wrong): 100 of 300 differ
+  a signed word without the 2^31 offset (wrong): 126 of 300 differ
 truncation to [-2147483648, 2147483647] by the magic number: 1 alternative, 0 of 300 differ; as a word: 0 of 300 differ
 truncation to [0, 4294967295] by the magic number: 1 alternative, 0 of 300 differ; as a word: 0 of 300 differ
-  rounded to nearest, no step toward zero (wrong): 16 of 300 differ
+  rounded to nearest, no step toward zero (wrong): 17 of 300 differ
 product of widened singles: 5 trailing zeros, exponents 769..1280; 0 of 300 products outside
 a product of widened singles toward zero = to nearest even: (:proved :exact ("exact product" "finite results by the operands' facts") :lemma "host float results no nan")
   its operands swapped: (:proved :exact ("exact product" "finite results by the operands' facts") :lemma "host float results no nan")
@@ -115,8 +115,8 @@ fed, any value: refuted ((D . 1) (E . 2)), run there the guest gives #x5 and the
 sampled: refuted ((D . 3) (E . 4)), a sampled input of an hle build (the model's own counterexample was not the machine's): the guest gives #x7 and the plan #x8
 not run: refuted ((D . 1)), it reads float applications the other side has no pair for, free values in the prover's model: 1 of the guest's 1 (1 not the IEEE value), 0 of the host's 0; not run there: an undefined value
 the report's rows: 6 coverings, 0 proved, 5 refuted, 1 unknown, 0 unsupported
-1/x toward zero and to nearest even, as doubles: 136 of 300 differ
-x/y toward zero and to nearest even, as doubles: 89 of 300 differ
+1/x toward zero and to nearest even, as doubles: 100 of 300 differ
+x/y toward zero and to nearest even, as doubles: 104 of 300 differ
 (bit-field q 29 23): of 1/x 0 of 300 differ, of x/y 0 of 300 differ
 (bit-field q 52 11): of 1/x 0 of 300 differ, of x/y 0 of 300 differ
 (fsign :f64 q): of 1/x 0 of 300 differ, of x/y 0 of 300 differ
@@ -126,7 +126,7 @@ x/y toward zero and to nearest even, as doubles: 89 of 300 differ
 (fle :f64 (fneg :f64 q) wy): of 1/x 0 of 300 differ, of x/y 0 of 300 differ
 (feq :f64 wy q): of 1/x 0 of 300 differ, of x/y 0 of 300 differ
 a field of 1/x's magnitude: of the quotient to nearest even T, by a name's name the same tree T
-an order against the quotient to nearest even (53 bits): no spelling; made by hand 89 of 300 differ
+an order against the quotient to nearest even (53 bits): no spelling; made by hand 104 of 300 differ
 operands of 53 bits: no spelling; the field toward zero #x0, to nearest even #x1
 a quotient past the largest finite value: no spelling; the field toward zero #x7FFFFF, to nearest even #x0
 1 over a root toward zero: no spelling
@@ -161,19 +161,19 @@ overflow to nearest as an infinite result of finite operands, sampled by the run
 underflow before rounding as an inexact directed result under the least normal, sampled by the run: 0 of 14800 differ
 a quotient's underflow flag from its result and residual: (if (logbitp 4 (fflags fdiv :f64 :rne d e :tiny :after)) (if (< (logand (fdiv :f64 :rne d e) 9223372036854775807) 4503599627370496) t (if (= (logand (fdiv :f64 :rne d e) 9223372036854775807) 4503599627370496) (if (/= (logand (logxor (ffma :f64 :rne (logxor (fdiv :f64 :rne d e) 9223372036854775808) e d) e (fdiv :f64 :rne d e)) 9223372036854775808) 0) t nil) nil)) nil)
 underflow before rounding from the inexact result and its residual's sign, sampled by the run: 0 of 10400 differ
-  without the clause at the least normal: 71 of 10400 differ
+  without the clause at the least normal: 95 of 10400 differ
 a directed result from the result to nearest and its residual's sign, sampled by the run: 0 of 13200 differ
-  the result to nearest instead: 2593 of 13200 differ
-  overflow as an infinite result alone: 196 of 3600 differ
+  the result to nearest instead: 2542 of 13200 differ
+  overflow as an infinite result alone: 16 of 3600 differ
   underflow without the zero clause, on x + -x: 400 of 400 differ
   invalid with no test of a NaN addend, on 0 * inf + a quiet NaN: 400 of 400 differ
-directed sums of singles: 5000 pairs, 298 NaN operands, 634 infinite sums
+directed sums of singles: 5000 pairs, 256 NaN operands, 644 infinite sums
 sum in rtz = FDIR-SUM32: 0 of 5000 differ
-  without the overflow case: 581 differ; the operands unordered: 658 differ
+  without the overflow case: 580 differ; the operands unordered: 637 differ
 sum in rup = FDIR-SUM32: 0 of 5000 differ
-  without the overflow case: 270 differ; the operands unordered: 659 differ
+  without the overflow case: 276 differ; the operands unordered: 576 differ
 sum in rdn = FDIR-SUM32: 0 of 5000 differ
-  without the overflow case: 311 differ; the operands unordered: 656 differ
-  without the zero sum's sign: 241 differ
-the step of the wrong mode (toward +inf for toward zero): 1753 differ
+  without the overflow case: 304 differ; the operands unordered: 626 differ
+  without the zero sum's sign: 222 differ
+the step of the wrong mode (toward +inf for toward zero): 1673 differ
 [exit 0]
