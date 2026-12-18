@@ -1,6 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-xspe_eval_test(isel_spu ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${CMAKE_CURRENT_LIST_DIR}/spu.lisp)
-xspe_eval_test(isel_tile ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${CMAKE_CURRENT_LIST_DIR}/tile.lisp)
 # SPU -> x86-64 lane by lane (src/isel/x86vec.lisp, spux86l.lisp): the lane tiles off the SDM,
 # every lane covering proved by SAT (lane and register), the identities, mutants refuted
 xspe_eval_test(isel_spux86l ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_SPUX86} ${CMAKE_CURRENT_LIST_DIR}/spux86l.lisp)
@@ -41,9 +39,9 @@ set_tests_properties(isel_verify_call_regs PROPERTIES PASS_REGULAR_EXPRESSION "P
 # the PPU's float instructions under an hle build (the kit's, tests/isa/spu/hlebuild.lisp after core) and what
 # keeps each from x86-64 code (the float work's yardstick)
 xspe_eval_test(isel_ppu_floats ${XSPE_CORE} ${CMAKE_CURRENT_LIST_DIR}/../isa/spu/hlebuild.lisp ${XSPE_PPC} ${XSPE_SPU}
-    ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_x86_tiles}
+    ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_X86} ${isel_x86_tiles}
     ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${CMAKE_CURRENT_LIST_DIR}/ppufloats.lisp)
-xspe_eval_test(isel_ppu ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/ppu.lisp)
+xspe_eval_test(isel_ppu ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/ppu.lisp)
 # RSX programs -> SPIR-V: the plans, the tiles' normal forms against the
 # SPIR-V semantics, every covering against the RSX semantics on samples
 set(rsxspv_lisp ${XSPE_CORE} ${XSPE_RSX} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_RSXSPV})
@@ -140,8 +138,7 @@ xspe_eval_test(isel_regnames ${XSPE_CORE} ${isel_m65_l} ${XSPE_ISEL_CORE} ${CMAK
 xspe_eval_test(isel_rv64 ${XSPE_CORE} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSPE_ISEL_RV64}
     ${CMAKE_CURRENT_LIST_DIR}/rv64.lisp)
 # proofs instead of samples (src/isel/prove.lisp): the bit-blaster against
-# CL, identities, and every integer covering of the CPU pairs proved by SAT
-xspe_eval_test(isel_prove ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/prove.lisp)
+# CL, identities, and every integer covering of the CPU pairs proved by SAT (isel_prove is registered after grvspv_plans)
 xspe_eval_test(isel_prove_rv64 ${XSPE_CORE} ${XSPE_RV64} ${XSPE_ISEL_CORE} ${XSPE_ISEL_RV64}
     ${CMAKE_CURRENT_LIST_DIR}/proverv.lisp)
 # the prover where a value or a store is read only where an assumption or a choice holds: a shift count
@@ -219,6 +216,12 @@ foreach(model exact unsafe)
         ${CMAKE_CURRENT_LIST_DIR}/grvspvk.lisp ${CMAKE_CURRENT_LIST_DIR}/grvspv.lisp)
 endforeach()
 add_custom_target(grvspv_plans ALL DEPENDS ${grvspv_plans_exact} ${grvspv_plans_unsafe})
+# SPU 32-bit lane maps -> core:grv -> SPIR-V (src/isel/spugrv.lisp + src/isel/grvspv.lisp)
+set(spugrv_grv ${grvspv_grv_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp
+    ${grvspv_plans_exact} ${PROJECT_SOURCE_DIR}/src/isel/grvop.lisp ${XSPE_ISEL_SPUGRV})
+xspe_eval_test(isel_spu ${XSPE_CORE} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${spugrv_grv} ${CMAKE_CURRENT_LIST_DIR}/spu.lisp)
+xspe_eval_test(isel_tile ${XSPE_CORE} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${spugrv_grv} ${CMAKE_CURRENT_LIST_DIR}/tile.lisp)
+xspe_eval_test(isel_prove ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${spugrv_grv} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${isel_ppu_plans} ${CMAKE_CURRENT_LIST_DIR}/prove.lisp)
 foreach(model exact unsafe)
     set(t isel_grvspv)
     if(model STREQUAL "unsafe")
@@ -597,7 +600,7 @@ xspe_ctil_opts(TESTS isel_gf2 OPTS --workers ${XSPE_CTIL_WORKERS})
 # STOKE MCMC superoptimizer (stokecore.lisp's chains + CEGIS SAT)
 xspe_eval_test(isel_stoke ${isel_ppcx86_lisp} ${CMAKE_CURRENT_LIST_DIR}/stoke.lisp)
 # Unified ported engines wired into isel plan search (PPU + SPU + CEGIS)
-xspe_eval_test(isel_port ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_SPUSPV} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${CMAKE_CURRENT_LIST_DIR}/port.lisp)
+xspe_eval_test(isel_port ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_SPIRV} ${XSPE_X86} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${spugrv_grv} ${XSPE_ISEL_X86} ${isel_x86_tiles} ${isel_ppu_start} ${XSPE_ISEL_PPCX86} ${CMAKE_CURRENT_LIST_DIR}/port.lisp)
 # Single-worker regression for boolean IF subterms under PORT-TRY-SUBTERM-SYNTH (#2549)
 add_test(NAME isel_port_bool_if
     COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_port_bool_if.rsp

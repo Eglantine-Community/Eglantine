@@ -1,7 +1,64 @@
-;; SPU -> SPIR-V: covering each lane map with SPIR-V operations, cheapest first,
-;; each covering checked against the SPU instruction on random inputs
+;; SPU -> grv -> SPIR-V: covering each 32-bit lane map with grv kinds (priced
+;; via grvspv), compiled to SPIR-V and checked against the SPU on random inputs
 (in-package :isel)
-(print-spu-tilings 16)
+
+(declaim (type u32 *spu-tile-got*))
+(defparameter *spu-tile-got* 0)
+(defun grvrun-store (binding addr val)
+  (declare (type u32 binding addr val) (ignorable binding addr))
+  (setq *spu-tile-got* val)
+  nil)
+
+(let* ((ts (spu-grv-tilings))
+       (frame (make-array +gf-size+ :element-type 'u32 :initial-element 0))
+       (banks (make-array 4096 :element-type 'u32 :initial-element 0))
+       (*print-pretty* nil))
+  (setf (aref frame +gf-ctl+) 1)
+  (dolist (x ts)
+    (destructuring-bind (name cost ssa plan params args) x
+      (when cost
+        (spu-grv-emit-plan plan params)
+        (let ((nwords (grvspv-compile)))
+          (when (or (= nwords 0) (/= *grvspv-why* 0))
+            (error "~A: grvspv-compile failed: why ~D kind ~D" name *grvspv-why* *grvspv-why-kind*)))
+        (grvrun-prepare)
+        (let ((insn (find-insn 'isa.spu::spu name)) (ok 0))
+          (dotimes (s 16)
+            (let* ((fields (mapcar (lambda (f)
+                                     (cons (first f)
+                                           (let ((nm (symbol-name (first f))))
+                                             (cond ((string= nm "RT") 3) ((string= nm "RA") 1)
+                                                   ((string= nm "RB") 2) ((string= nm "RC") 4)
+                                                   (t (rnd (third f)))))))
+                                   (insn-fields insn)))
+                   (regs (loop for r from 1 to 4 collect (cons r (rnd 128))))
+                   (regs (if (oddp s)
+                             (mapcar (lambda (r) (if (= (car r) 2) (cons 2 (cdr (assoc 1 regs))) r)) regs)
+                             regs))
+                   (cpu (isa.spu:make-spu))
+                   (arg-vals (mapcar (lambda (a)
+                                       (cond ((integerp a) (vsplat 32 a))
+                                             ((and (consp a) (eq (car a) :reg))
+                                              (cdr (assoc (cdr (assoc (second a) fields)) regs)))
+                                             (t (eval `(let ,(mapcar (lambda (f) (list (car f) (cdr f))) fields) ,a)))))
+                                     args)))
+              (dolist (r regs) (setf (aref (isa.spu:spu-gpr cpu) (car r)) (cdr r)))
+              (funcall (insn-fn insn) cpu
+                       (apply #'isa-encode 'isa.spu::spu name
+                              (loop for f in fields
+                                    append (list (intern (symbol-name (car f)) :keyword) (cdr f)))))
+              (let ((got128 0))
+                (dotimes (lane 4)
+                  (loop for v in arg-vals for k from 0
+                        do (setf (aref frame (+ +gf-param+ k)) (ldb (byte 32 (* 32 lane)) v)))
+                  (unless (= (grvrun-wave frame banks 0 0 0 0) 0)
+                    (error "~A: grvrun-wave failed: why ~D" name *grvrun-why*))
+                  (setq got128 (logior got128 (ash *spu-tile-got* (* 32 lane)))))
+                (when (= (aref (isa.spu:spu-gpr cpu) 3) got128) (incf ok)))))
+          (format t "~(~A~) [~D]~{ ~S~} verified ~D/16~%" name cost ssa ok)))))
+  (format t "spu: ~D 32-bit lane maps, ~D covered by grv -> SPIR-V~%"
+          (length ts) (count-if #'second ts))
+  (format t "not covered:~{ ~(~A~)~}~%" (mapcar #'first (remove-if #'second ts))))
 
 ;;; Regression checks for bitrev width and BFE/BFI constant-range inference
 (let ((*uwidth-leaf* nil)

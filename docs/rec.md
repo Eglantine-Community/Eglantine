@@ -617,7 +617,7 @@ SPU's blocks and after a PPU block.
 ### Where a program runs
 
 The SPU has two hosts: x86-64 (src/isel's `:x86` table) and SPIR-V
-(`spuspv.lisp`'s coverings). The maintainer's choice: match a whole
+(`spugrv.lisp` -> `grv` -> `grvspv.lisp`). The maintainer's choice: match a whole
 program on both, price both with the cost models, take the cheaper
 (`place.lisp`).
 

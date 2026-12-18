@@ -12,7 +12,7 @@
 (defun lv2-syscall (cpu) (declare (type ppu cpu) (ignore cpu)) nil)
 (defun hle-trap (cpu index) (declare (type ppu cpu) (ignore cpu index)) nil)
 
-(define-place-prices isa.spu::spu :spv (isel:spu-tilings))
+(define-place-prices isa.spu::spu :spv (isel:spu-grv-tilings))
 
 (format t "an interpreter call: ~D units~%" +place-call-units+)
 (let ((gpu 0) (n 0))

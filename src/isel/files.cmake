@@ -21,7 +21,7 @@
 # all come before it).
 #
 # XSPE_ISEL_CORE is the generic part, XSPE_ISEL_<HOST> a host layer and
-# XSPE_ISEL_<PAIR> each pair's files (XSPE_ISEL_SPUSPV, XSPE_ISEL_RSXSPV,
+# XSPE_ISEL_<PAIR> each pair's files (XSPE_ISEL_RSXSPV,
 # XSPE_ISEL_PPCX86, XSPE_ISEL_RV64RV64...), for tests that load one pair:
 # they are set for every host layer and pair in src/isel, whatever the build
 # selects. xspe_isel_host_pairs: the build's pairs onto its CPU host.
@@ -39,6 +39,8 @@ set(XSPE_ISEL_SOFTF ${CMAKE_CURRENT_LIST_DIR}/softf.lisp)
 set(XSPE_ISEL_CELLVEC ${CMAKE_CURRENT_LIST_DIR}/cellvec.lisp)
 # Backend-neutral Maxwell/Ampere 3D -> core:gfx bridge (mxgfx.lisp)
 set(XSPE_ISEL_MXGFX ${CMAKE_CURRENT_LIST_DIR}/mxgfx.lisp)
+# SPU 32-bit lane maps -> core:grv RVSDG nodes (lowered by grvspv or any grv back end)
+set(XSPE_ISEL_SPUGRV ${CMAKE_CURRENT_LIST_DIR}/spugrv.lisp)
 # Xbox NV2A vertex program lane maps and grv lowering (guest-nv2a.lisp)
 set(XSPE_ISEL_NV2A ${CMAKE_CURRENT_LIST_DIR}/guest-nv2a.lisp)
 set(XSPE_ISEL_CORE

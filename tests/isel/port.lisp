@@ -90,9 +90,9 @@
           (format t "port proof gate (unsound): rejected=~A cost-kept=~A~%"
                   (null won2) (eql nc2 bc)))))))
 
-;; Win 3: SPU -> SPIR-V lane tilings OFF vs ON (mpyu/addx newly covered, 0 dearer, all proved)
-(let* ((t-off (let ((*isel-superopt-enabled* nil)) (spu-tilings)))
-       (t-on  (let ((*isel-superopt-enabled* t)) (spu-tilings)))
+;; Win 3: SPU -> grv -> SPIR-V lane tilings OFF vs ON (mpyu/addx newly covered, 0 dearer, all proved)
+(let* ((t-off (let ((*isel-superopt-enabled* nil)) (spu-grv-tilings)))
+       (t-on  (let ((*isel-superopt-enabled* t)) (spu-grv-tilings)))
        (mpyu-off (second (assoc 'isa.spu::mpyu t-off)))
        (mpyu-on  (second (assoc 'isa.spu::mpyu t-on)))
        (addx-off (second (assoc 'isa.spu::addx t-off)))
@@ -104,7 +104,7 @@
         ((and (null ca) cb) (incf gained))
         ((and ca cb (< cb ca)) (incf gained))
         ((and ca (or (null cb) (> cb ca))) (incf dearer)))))
-  (dolist (p (prove-spu-spv))
+  (dolist (p (prove-spu-grv))
     (unless (eq (car (second p)) :proved)
       (incf unproved)))
   (format t "port win spu-lanes: mpyu=~A->~A addx=~A->~A gained>=2=~A dearer=0=~A all-proved=~A~%"

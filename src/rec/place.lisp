@@ -2,7 +2,7 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; A guest that two hosts cover (the SPU: x86-64 through src/isel's :x86
-;;;; table, SPIR-V through spuspv.lisp) runs each of its programs where it
+;;;; table, SPIR-V through spugrv.lisp -> grvspv.lisp) runs each of its programs where it
 ;;;; costs less, the program priced whole (docs/rec.md, "Where a program
 ;;;; runs"). The prices of its instructions are build-time facts, so
 ;;;; DEFINE-PLACE-PRICES makes them tables indexed by the decoder's

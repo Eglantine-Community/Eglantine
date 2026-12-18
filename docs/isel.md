@@ -22,7 +22,7 @@ front-end, named `<guest><host>`. The pairs (the PS3's, and RV64's identity pair
 | Guest | Host | Host description | Front-ends |
 |---|---|---|---|
 | PowerPC (`src/isa/ppc`, the PPU) | x86-64 | `src/isa/x86`, scraped from the Intel SDM, Vol. 2 | `src/isel/ppcx86.lisp`, `src/rec/ppcx86.lisp` |
-| SPU (`src/isa/spu`) | SPIR-V (compute) | `src/isa/spirv`, from the SPIR-V grammar plus semantics | `src/isel/spuspv.lisp` |
+| SPU (`src/isa/spu`) | SPIR-V (compute) | `src/isa/spirv`, from the SPIR-V grammar plus semantics | `src/isel/spugrv.lisp` -> `grv` -> `grvspv.lisp` |
 | RSX (`src/isa/rsx`: methods as effects on the same state) | Vulkan | `src/isa/vk`: commands are instructions, their arguments the operands; semantics are effects on the abstract graphics state (`src/core/gfx/gfx.lisp`) | (planned) |
 | AArch32: A32, T32, T16 (`src/isa/a32`, the PS Vita's Cortex-A9) | x86-64 | as for the PowerPC | `src/isel/a32x86.lisp`, `a32x86p.lisp` (proofs), `src/rec/a32x86*.lisp` ([rec.md](rec.md), "AArch32") |
 | RV64 (`src/isa/rv64`) | RV64 | the same description: the identity pair, showing one ISA in both roles ([isa.md](isa.md)) | `src/isel/rv64.lisp` (the host layer), `src/isel/pair.lisp` (generic solver) |
@@ -245,9 +245,10 @@ one front-end per pair:
   as tokens that an emitter writes in order (`isel_struct`: named graphs,
   and random graphs walked through the graph and through the tokens;
   `lower_struct`);
-* `spuspv.lisp` (SPU -> SPIR-V): `spu-matches` finds a single SPIR-V
-  operation with the same meaning as an SPU instruction; `spu-tilings`
-  covers an SPU lane map with several of the integer tiles, cheapest
+* `spugrv.lisp` (SPU -> `grv` -> SPIR-V): `spu-grv-tilings` covers an
+  SPU 32-bit lane map onto `grv` kinds (priced via `grvspv.lisp` when
+  loaded), `spu-grv-emit-plan` lowers it to `grv` RVSDG nodes for
+  `grvspv-compile`, and `prove-spu-grv` SAT-proves every covering;
   first. A pattern variable binds any subtree, which is covered in turn,
   and the memoised cover with the lowest cost wins; `rsxspv.lisp` covers
   the RSX programs' lane maps with the float tiles, `ussespv.lisp` the PS

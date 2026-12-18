@@ -290,10 +290,10 @@
                              '(wrap 64 (fcvt-to-int :f64 :rna a -9223372036854775808 9223372036854775807))
                              :fields '((a . 64))))))
 
-;; 3. every covering of the pairs: SPU -> SPIR-V, then PowerPC -> x86-64, each
+;; 3. every covering of the pairs: SPU -> grv, then PowerPC -> x86-64, each
 ;;    variant of each PPU instruction under its guards, every write it makes
 ;;    (ppcx86p.lisp)
-(print-spu-spv-proofs)
+(print-spu-grv-proofs)
 (print-ppu-x86-proofs)
 
 ;; 4. a wrong plan is refuted: add's plans for subf, rlwinm's for rlwimi

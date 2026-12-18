@@ -1,7 +1,7 @@
 ;;;; spv.lisp - the SPIR-V host layer: SPIR-V operations on four 32-bit lanes as tiles, for every guest.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; A pair onto SPIR-V (spuspv.lisp, rsxspv.lisp) covers a guest's lane
+;;;; A pair onto SPIR-V (rsxspv.lisp) or grvspv.lisp covers a guest's lane
 ;;;; body (one lane of a VMAP: LANE-MAP, guest.lisp) with these tiles. A tile
 ;;;; is one SPIR-V operation instance on a four-lane vector, its lane body
 ;;;; taken from the operation's DEFSPV semantics (SPV-SEM-LAMBDA), with a

@@ -24,7 +24,7 @@ mpyhh x86 6272 gpu -
 mpyhha x86 6272 gpu -
 mpyhhu x86 6272 gpu 28026
 mpyhhau x86 6272 gpu -
-clz x86 5896 gpu -
+clz x86 5896 gpu 197084
 cntb x86 5896 gpu -
 xsbh x86 5646 gpu -
 xshw x86 5646 gpu -
@@ -130,10 +130,10 @@ fnms x86 5773 gpu -
 frest x86 9782 gpu -
 frsqest x86 12787 gpu -
 fi x86 5646 gpu -
-fceq x86 5646 gpu 64012
+fceq x86 5646 gpu 56000
 fcgt x86 5770 gpu -
-fcmeq x86 5646 gpu -
-fcmgt x86 5646 gpu -
+fcmeq x86 5646 gpu 64000
+fcmgt x86 5646 gpu 64000
 cflts x86 6275 gpu -
 cfltu x86 6275 gpu -
 csflt x86 6274 gpu -
@@ -193,7 +193,7 @@ mtspr x86 5646 gpu -
 rdch x86 5646 gpu -
 wrch x86 5646 gpu -
 rchcnt x86 5646 gpu -
-spu: 194 instructions, 30 with a GPU price
+spu: 194 instructions, 33 with a GPU price
 byte loop, 10 words, 1 instances:
 place: program at 04C00, 10 instructions in 2 blocks: x86 57291, not on the gpu: lqd at 04C00: x86
   window 4096 bytes, gpu cheaper: 0

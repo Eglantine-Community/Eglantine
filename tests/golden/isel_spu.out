@@ -1,14 +1,36 @@
-a -> OpIAdd (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)
-ai -> OpIAdd (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))
-sf -> OpISub (:REG ISA.SPU::RB) (:REG ISA.SPU::RA)
-sfi -> OpISub (VSPLAT 32 (SEXT 10 ISA.SPU::I10)) (:REG ISA.SPU::RA)
-and -> OpBitwiseAnd (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)
-or -> OpBitwiseOr (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)
-xor -> OpBitwiseXor (:REG ISA.SPU::RA) (:REG ISA.SPU::RB)
-andi -> OpBitwiseAnd (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))
-ori -> OpBitwiseOr (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))
-xori -> OpBitwiseXor (:REG ISA.SPU::RA) (VSPLAT 32 (SEXT 10 ISA.SPU::I10))
-iohl -> OpBitwiseOr (:REG ISA.SPU::RT) (VSPLAT 32 ISA.SPU::I16)
-spu: 194 instructions, 62 32-bit lane maps, 11 matched to one SPIR-V operation
-unmatched lane maps: cg bg addx sfx cgx bgx mpy mpyu mpyi mpyui mpya mpyh mpys mpyhh mpyhha mpyhhu mpyhhau clz xshw andc orc nand nor eqv shl rot roti rotm rotma ceq ceqi cgt cgti clgt clgti fa fs fm fma fms fnms frest frsqest fceq fcgt fcmeq fcmgt cflts cfltu csflt cuflt
+a: 6 nodes, 188 words, 1 grv ops
+ai: 6 nodes, 188 words, 1 grv ops
+sf: 6 nodes, 188 words, 1 grv ops
+sfi: 6 nodes, 188 words, 1 grv ops
+cg: 9 nodes, 199 words, 3 grv ops
+bg: 8 nodes, 194 words, 2 grv ops
+addx: 10 nodes, 209 words, 3 grv ops
+sfx: 11 nodes, 213 words, 4 grv ops
+mpyu: 9 nodes, 202 words, 3 grv ops
+mpyui: 9 nodes, 202 words, 3 grv ops
+mpyhhu: 9 nodes, 202 words, 3 grv ops
+clz: 45 nodes, 355 words, 1 grv ops
+and: 6 nodes, 188 words, 1 grv ops
+or: 6 nodes, 188 words, 1 grv ops
+xor: 6 nodes, 188 words, 1 grv ops
+andc: 7 nodes, 192 words, 2 grv ops
+orc: 7 nodes, 192 words, 2 grv ops
+nand: 7 nodes, 192 words, 2 grv ops
+nor: 7 nodes, 192 words, 2 grv ops
+eqv: 7 nodes, 192 words, 2 grv ops
+andi: 6 nodes, 188 words, 1 grv ops
+ori: 6 nodes, 188 words, 1 grv ops
+xori: 6 nodes, 188 words, 1 grv ops
+iohl: 6 nodes, 188 words, 1 grv ops
+ceq: 8 nodes, 198 words, 2 grv ops
+ceqi: 8 nodes, 198 words, 2 grv ops
+cgt: 8 nodes, 198 words, 2 grv ops
+cgti: 8 nodes, 198 words, 2 grv ops
+clgt: 8 nodes, 198 words, 2 grv ops
+clgti: 8 nodes, 198 words, 2 grv ops
+fceq: 15 nodes, 234 words, 8 grv ops
+fcmeq: 16 nodes, 238 words, 10 grv ops
+fcmgt: 16 nodes, 238 words, 10 grv ops
+spu: 194 instructions, 62 32-bit lane maps, 33 lowered to grv -> SPIR-V (12 single-op)
+uncovered lane maps: cgx bgx mpy mpyi mpya mpyh mpys mpyhh mpyhha mpyhhau xshw shl rot roti rotm rotma fa fs fm fma fms fnms frest frsqest fcgt cflts cfltu csflt cuflt
 [exit 0]

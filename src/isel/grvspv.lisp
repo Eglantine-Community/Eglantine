@@ -231,11 +231,54 @@
 (defvar *grvspv-expanded* (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0)
   "the kinds the SPIR-V back end expands (grvexp.lisp), registered as :spv")
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (export '(grvspv-plan-cost grvspv-kind-cost))
+  (defvar *grvspv-kind-plans* nil "((kind . spirv-plan) ...): set by DEFINE-GRVSPV-PLANS")
+  (defvar *grvspv-kind-cost-memo* nil "cache of (name *cost-gpu* lanes) -> cost")
+
+  (defun grvspv-plan-cost (plan &optional (lanes 1))
+    "cost of a grvrules SPIR-V PLAN tree under *COST-GPU* for LANES lanes"
+    (if (or (atom plan) (eq (car plan) :const))
+        0
+        (let* ((op (first plan)) (tl (grvspv-tile-of op (length (rest plan))))
+               (rk (if tl (getf tl :spv-rkind) :u32)))
+          (+ (if (= lanes 1) (spv-scalar-tile-cost op rk) (spv-tile-cost op rk))
+             (loop for a in (rest plan) sum (grvspv-plan-cost a lanes))))))
+
+  (defun grvspv-kind-cost (name &optional (lanes 1))
+    "cost of grv kind NAME lowered by grvspv under *COST-GPU* for LANES lanes, or nil"
+    (let* ((key (list name *cost-gpu* lanes)) (hit (assoc key *grvspv-kind-cost-memo* :test #'equal)))
+      (if hit (cdr hit)
+          (let* ((p (cdr (assoc name *grvspv-kind-plans* :test #'string=)))
+                 (c (cond
+                      (p (grvspv-plan-cost p lanes))
+                      ((and (boundp '*grvspv-expanded*) (fboundp 'grv-expand-graph)
+                            (let ((k (grv-kind-number name))) (and k (/= (aref *grvspv-expanded* k) 0))))
+                       (grv-reset)
+                       (let* ((nargs (length (grv-kind-prop name :params)))
+                              (args (loop for i below nargs collect (grv "param" :imm i))))
+                         (grv-root (grv "store" (grv "state0" :imm 0) (grv "const" :imm 0)
+                                        (grv-node (grv-kind-number name) (grv-type-number name) 0
+                                                  (or (first args) 0) (or (second args) 0) (or (third args) 0) nargs)
+                                        :imm 0))
+                         (grv-expand-graph *grvspv-expanded* +grvspv-expand-slot+)
+                         (when (fboundp 'grv-p-mark) (grv-p-mark))
+                         (let ((klist (grv-kind-list)))
+                           (loop for i below *grv-n* when (or (not (fboundp 'grv-p-mark)) (grv-live-p i))
+                                 sum (let ((kp (cdr (assoc (car (nth (aref *grv-kind* i) klist))
+                                                           *grvspv-kind-plans* :test #'string=))))
+                                       (if kp (grvspv-plan-cost kp lanes) 0)))))))))
+            (push (cons key c) *grvspv-kind-cost-memo*)
+            c)))))
+
 (defmacro define-grvspv-plans (host kinds fusions &optional expand)
   "the back end's switches from grvrules.lisp's plans (the file cmake/grvspv.lisp writes); EXPAND the kinds of
    no form that grvexp.lisp expands; a kind of no plan and no expansion is refused (*GRVSPV-WHY* 1)"
   (declare (ignore host))
   `(progn
+     (eval-when (:compile-toplevel :load-toplevel :execute)
+       (setq *grvspv-kind-plans* ',(loop for (name cost plan) in kinds when plan collect (cons name plan))
+             *grvspv-kind-cost-memo* nil))
      (grv-populate-expand-table *grvspv-expanded* :spv ,@expand)
      (defun grvspv-emit-kind (x)
        "node X by its kind's plan -> 1, or 0: no plan"
