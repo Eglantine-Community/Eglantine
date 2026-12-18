@@ -824,19 +824,19 @@ xspe_eval_test(present_pcraster ${XSPE_CORE} ${XSPE_PSXGPU} ${XSPE_PICA} ${XSPE_
 set_tests_properties(present_pcraster PROPERTIES TIMEOUT 2400)
 
 # dedicated Direct3D 12 presenter (src/present/dx12*.lisp): eval/trace and live D3D12 GPU
-xspe_eval_test(present_dx12_trace ${XSPE_CORE} ${XSPE_DX12} ${XSPE_DXIL} ${XSPE_PRESENT_DX12} ${present_t}/dx12trace.lisp)
+xspe_eval_test(present_dx12_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DX12} ${XSPE_DXIL} ${XSPE_PRESENT_DX12} ${present_t}/dx12trace.lisp)
 if(WIN32)
     add_test(NAME present_dx12_gpu
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> -DCTIL_OPTS=@${xspe_ctil_optdir}/present_dx12_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG} ${present_cc_launcher_arg}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
-            "-DINPUT=${XSPE_CORE};${XSPE_DX12};${XSPE_DXIL};${XSPE_PRESENT_DX12};${present_t}/dx12gpu.lisp"
+            "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/src/lib/surface.lisp;${XSPE_DX12};${XSPE_DXIL};${XSPE_PRESENT_DX12};${present_t}/dx12gpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/present_dx12_gpu.out
             -DACCEPT=${XSPE_ACCEPT} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/present_dx12_gpu
             ${xspe_lowcmp_cache} -P ${present_t}/dx12gpu.cmake)
     set_tests_properties(present_dx12_gpu PROPERTIES LABELS golden RUN_SERIAL TRUE)
 endif()
 # shared grv -> DXIL presenter shader bridge (src/present/dx12grv.lisp)
-set(present_dx12_grv_lisp ${XSPE_CORE} ${XSPE_DX12} ${XSPE_DXIL} ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXIL}
+set(present_dx12_grv_lisp ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DX12} ${XSPE_DXIL} ${XSPE_ISEL_CORE} ${XSPE_ISEL_DXIL}
     ${XSPE_ISEL_FMODEL_EXACT} ${PROJECT_SOURCE_DIR}/src/isel/grv.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvexp.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/grvpass.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvdxil.lisp
     ${CMAKE_CURRENT_BINARY_DIR}/grvdxilpl_exact.lisp ${XSPE_PRESENT_DX12} ${XSPE_PRESENT_DX12_GRV})

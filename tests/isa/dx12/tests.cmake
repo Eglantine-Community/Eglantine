@@ -4,7 +4,7 @@
 set(dx12_dir ${CMAKE_CURRENT_LIST_DIR})
 
 # Pinned fl12_0 selection for deterministic golden tests
-set(XSPE_DX12_FL12_0 ${XSPE_DX12})
+set(XSPE_DX12_FL12_0 ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DX12})
 list(TRANSFORM XSPE_DX12_FL12_0 REPLACE "/model/${XSPE_DX12_MODEL}\\.lisp$" "/model/fl12_0.lisp")
 
 # Registry tables, constants, enums, bitmasks, types, structs, commands, formats, limits

@@ -1379,7 +1379,7 @@ add_test(NAME isel_dxilrdna_llvm
 set_tests_properties(isel_dxilrdna_llvm PROPERTIES LABELS golden SKIP_REGULAR_EXPRESSION "SKIP: ")
 # Direct3D 12 -> RDNA 2 on the raw amdgpu host (src/isel/dx12rdna.lisp) against the reference kmd: the clears'
 # packing and fills, a DXIL dispatch's IB, the draws refused
-xspe_eval_test(dx12rdna_trace ${XSPE_CORE} ${XSPE_DXIL} ${XSPE_DX12} ${XSPE_RDNA_GFX1036} ${XSPE_ISEL_CORE}
+xspe_eval_test(dx12rdna_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DXIL} ${XSPE_DX12} ${XSPE_RDNA_GFX1036} ${XSPE_ISEL_CORE}
     ${XSPE_ISEL_DXIL} ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/dxilrdna.lisp ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
     ${PROJECT_SOURCE_DIR}/src/present/vdhosts.lisp ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp
@@ -1390,7 +1390,7 @@ add_test(NAME isel_dx12_guest COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DI
 # the same on the device (not a ctest): build the target dx12rdna_dev, run build/tests/dx12rdna_dev
 # (src/isa/rdna/README.md, "Direct3D 12 on the raw AMD host")
 set(xspe_dx12rdna_rt ${PROJECT_SOURCE_DIR}/tools/ctil/resolute)
-set(xspe_dx12rdna_dev_lisp ${XSPE_CORE} ${XSPE_DXIL} ${XSPE_DX12} ${XSPE_RDNA_GFX1036} ${XSPE_ISEL_CORE}
+set(xspe_dx12rdna_dev_lisp ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_DXIL} ${XSPE_DX12} ${XSPE_RDNA_GFX1036} ${XSPE_ISEL_CORE}
     ${XSPE_ISEL_DXIL} ${PROJECT_SOURCE_DIR}/src/isel/host-gpu.lisp ${PROJECT_SOURCE_DIR}/src/isel/rdna.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/dxilrdna.lisp ${PROJECT_SOURCE_DIR}/src/present/ampkg.lisp
     ${PROJECT_SOURCE_DIR}/src/present/vdhosts.lisp ${PROJECT_SOURCE_DIR}/src/present/amframe.lisp
@@ -1433,27 +1433,27 @@ xspe_eval_test(isel_sm89cuda ${XSPE_CORE} ${XSPE_NVSASS_SM89} ${XSPE_CUDA} ${XSP
     ${XSPE_ISEL_CUDA} ${XSPE_ISEL_SM89CUDA} ${CMAKE_CURRENT_LIST_DIR}/sm89cuda.lisp)
 
 # Bidirectional Vulkan <-> DX12 lowering: thin pairs routed via core:gfx + grv (grvop.lisp, grvdxil.lisp, grvspv.lisp)
-xspe_eval_test(vkdx12_trace ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}
+xspe_eval_test(vkdx12_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_DXIL} ${spvdxil_grv}
     ${XSPE_PRESENT_DX12} ${XSPE_ISEL_VKDX12} ${CMAKE_CURRENT_LIST_DIR}/vkdx12.lisp)
 if(WIN32)
     add_test(NAME vk_to_dx12_gpu
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/vk_to_dx12_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute
-            "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${spvdxil_grv};${XSPE_PRESENT_DX12};${XSPE_ISEL_VKDX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
+            "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/src/lib/surface.lisp;${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${spvdxil_grv};${XSPE_PRESENT_DX12};${XSPE_ISEL_VKDX12};${CMAKE_CURRENT_LIST_DIR}/vkdx12gpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/vk_to_dx12_gpu.out
             -DACCEPT=${XSPE_ACCEPT} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vk_to_dx12_gpu
             -P ${PROJECT_SOURCE_DIR}/tests/present/dx12gpu.cmake)
     set_tests_properties(vk_to_dx12_gpu PROPERTIES LABELS golden RUN_SERIAL TRUE)
 endif()
-xspe_eval_test(dx12vk_trace ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}
+xspe_eval_test(dx12vk_trace ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/lib/surface.lisp ${XSPE_SPIRV} ${XSPE_DXIL} ${XSPE_VK} ${XSPE_DX12}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${XSPE_ISEL_DXIL} ${dxilspv_grv}
     ${XSPE_PRESENT_VK} ${XSPE_ISEL_DX12VK} ${CMAKE_CURRENT_LIST_DIR}/dx12vk.lisp)
 if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
     add_test(NAME dx12_to_vk_gpu
         COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/dx12_to_vk_gpu.rsp -DPREFIX=${XSPE_PREFIX} ${XSPE_CC_ARG}
             -DRT=${PROJECT_SOURCE_DIR}/tools/ctil/resolute -DVKINC=${XSPE_VULKAN_INCLUDE} -DVKLIB=${XSPE_VULKAN_LIB}
-            "-DINPUT=${XSPE_CORE};${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${dxilspv_grv};${XSPE_PRESENT_VK};${XSPE_ISEL_DX12VK};${CMAKE_CURRENT_LIST_DIR}/dx12vkgpu.lisp"
+            "-DINPUT=${XSPE_CORE};${PROJECT_SOURCE_DIR}/src/lib/surface.lisp;${XSPE_SPIRV};${XSPE_DXIL};${XSPE_VK};${XSPE_DX12};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_DXIL};${dxilspv_grv};${XSPE_PRESENT_VK};${XSPE_ISEL_DX12VK};${CMAKE_CURRENT_LIST_DIR}/dx12vkgpu.lisp"
             -DEXPECTED=${XSPE_GOLDEN_DIR}/dx12_to_vk_gpu.out
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/dx12_to_vk_gpu -DVALIDATE=ON
             -P ${PROJECT_SOURCE_DIR}/tests/present/gpu.cmake)
