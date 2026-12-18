@@ -5,16 +5,12 @@
 ;;;; at each draw (derive.lisp); what only Liverpool needs on Vulkan is here,
 ;;;; as the RSX's is in rsxvk*.lisp. Package PM4VK.
 ;;;;
-;;;;   programs   the VS and PS at SPI_SHADER_PGM_LO_VS/PS, walked with their
-;;;;              user SGPRs (SPI_SHADER_USER_DATA_VS/PS_0..15) and
-;;;;              translated (amdspvt.lisp); modules cached by stage and the
-;;;;              walk's hash (the trace and the formats it read)
-;;;;   data       per draw, in the upload buffer: both stages' tables, then
-;;;;              every buffer a vector memory instruction reads, copied from
-;;;;              guest memory (the vertex data the fetch shader loads among
-;;;;              them); bound as set 1 binding 2 (host-vkp-bind-gcn)
-;;;;   textures   the images the programs sample (pm4vktx.lisp): T#/S# -> units, uploads (detiled),
-;;;;              views, samplers, pushed as set 0
+;;;;   programs   the VS, PS and CS walked with their user SGPRs and translated via
+;;;;              amdgrv -> grvspv; modules cached by stage and walk hash
+;;;;   data       per draw/dispatch, in the upload buffer: stages' tables and
+;;;;              guest buffers via pair-stage-draw-data / pair-stage-compute-data
+;;;;   textures   sampled T#/S# units and compute storage images via src/present/
+;;;;              (pair-upload-blocks-le, pair-prepare-sampled-unit, pair-prepare-storage-images)
 ;;;;   targets    the colour targets of the derived state as the presenter's
 ;;;;              images (one per address); a flip of a buffer that is one
 ;;;;              shows the image (PRESENT-PS4-TARGET-IMAGE); PRESENT-PS4-READ-TARGET
@@ -35,28 +31,33 @@
 (in-package :pm4vk)
 
 (declaim (type pair-cache *ps4-pc*)
-         (type u32 *ps4-draws* *ps4-skips* *ps4-why* *ps4-made* *ps4-failed-op*))
+         (type u32 *ps4-draws* *ps4-skips* *ps4-why* *ps4-made* *ps4-failed-op*
+               *ps4-dispatches* *ps4-dispatch-skips* *ps4-dispatch-why*)
+         (type (simple-array u32 (192)) *cs-img*))
 (defparameter *ps4-pc* (make-pair-cache))
 (defparameter *ps4-draws* 0)
 (defparameter *ps4-skips* 0)
-(defparameter *ps4-why* 0)              ; the last skip's reason: 1 walk, 2 translate, 3 data, 4 pass, 5 pipeline
+(defparameter *ps4-why* 0)              ; 1 walk, 2 translate, 3 data, 4 pass, 5 pipeline, 6 viewport
 (defparameter *ps4-made* 0)             ; modules translated
 (defparameter *ps4-failed-op* 0)        ; the last opcode index (+ 1) a translation failed on
+(defparameter *ps4-dispatches* 0)
+(defparameter *ps4-dispatch-skips* 0)
+(defparameter *ps4-dispatch-why* 0)     ; 1 walk, 2 translate, 3 data, 5 pipeline, 6 LDS, 7 storage image
 (defparameter *vs-walk* (isel:make-gcn-walk :stage 0))
 (defparameter *ps-walk* (isel:make-gcn-walk :stage 1))
+(defparameter *cs-walk* (isel:make-gcn-walk :stage 2))
 (defparameter *xl* (isel:make-gcn-xl))
+(defparameter *cs-img* (make-array 192 :element-type 'u32 :initial-element 0))
 
 (defun present-gpu-open (p)
   "the PS4's modules and caches start empty"
   (declare (type present p) (ignorable p))
   (pair-cache-open *ps4-pc*)
-  (ps4-textures-reset)
   nil)
 
 (defun present-gpu-close (p)
   (declare (type present p))
   (pair-cache-close *ps4-pc* p)
-  (ps4-textures-reset)
   nil)
 
 (defun ps4-module (p w ps-ena extra)
@@ -116,40 +117,140 @@
 
 (defun ps4-data (p lvp rect)
   "both stages' tables and their buffers into the upload buffer, bound -> 1, or 0 when there is no room;
-   RECT 1: a rectangle list, whose indices (when LVP's draw has them) follow as u32 (VS table slot
-   +gcn-rect-indices+: their first dword, 0 for none)"
+   RECT 1: a rectangle list, whose indices (when LVP's draw has them) follow as u32"
   (declare (type present p) (type lvp lvp) (type u32 rect))
-  (let* ((at (logand (+ (pr-upload p) 255) (lognot 255))) (next (* 4 isel:+gcn-data-buffers+)))
-    (declare (type u32 at next))
-    ;; the buffers first (their offsets go into the tables)
-    (dotimes (s 2)
-      (let ((w (if (= s 0) *vs-walk* *ps-walk*)))
-       (dotimes (b (isel:gw-nbuf w))
-        (let ((bytes (logand (+ (aref (isel:gw-buf-bytes w) b) 3) (lognot 3))))
-          (when (or (> (+ next bytes) (* 16 1024 1024)) (> (+ at next bytes) (pr-upload-size p)))
-            (return-from ps4-data 0))
-          (host-vkp-put-guest (+ at next) (wrap 32 (aref (isel:gw-buf-addr w) b)) bytes 0)
-          (setf (aref (isel:gw-table w) (aref (isel:gw-buf-slot w) b)) next)
-          (setq next (logand (+ next bytes 15) (lognot 15)))))))
+  (pair-stage-draw-data
+    (p isel:+gcn-data-buffers+ isel:+gcn-table-dwords+ *vs-walk* *ps-walk*
+     isel:gw-nbuf isel:gw-buf-addr isel:gw-buf-bytes isel:gw-buf-slot isel:gw-table isel:gw-tn at next)
     (setf (aref (isel:gw-table *vs-walk*) isel:+gcn-rect-indices+) 0)
     (when (and (= rect 1) (= (lvp-draw-index lvp) 1))
       (let ((count (lvp-draw-count lvp)))
         (when (or (> (+ next (* 4 count)) (* 16 1024 1024)) (> (+ at next (* 4 count)) (pr-upload-size p)))
           (return-from ps4-data 0))
-        (dotimes (k count)
-          (host-vkp-put32 (+ at next (* 4 k))
-                          (ps4-index lvp k)))
+        (dotimes (k count) (host-vkp-put32 (+ at next (* 4 k)) (ps4-index lvp k)))
         (setf (aref (isel:gw-table *vs-walk*) isel:+gcn-rect-indices+) (floor next 4))
         (setq next (logand (+ next (* 4 count) 15) (lognot 15)))))
     (when (> (+ at next) (pr-upload-size p)) (return-from ps4-data 0))
-    (host-vkp-put32 (+ at (* 4 isel:+gcn-rect-indices+)) (aref (isel:gw-table *vs-walk*) isel:+gcn-rect-indices+))
-    (dotimes (s 2)
-      (let ((w (if (= s 0) *vs-walk* *ps-walk*)))
-        (dotimes (i (isel:gw-tn w))
-          (host-vkp-put32 (+ at (* 4 (+ i (* s isel:+gcn-table-dwords+)))) (aref (isel:gw-table w) i)))))
-    (setf (pr-upload p) (+ at next))
-    (host-vkp-bind-gcn at)
-    1))
+    (host-vkp-put32 (+ at (* 4 isel:+gcn-rect-indices+)) (aref (isel:gw-table *vs-walk*) isel:+gcn-rect-indices+))))
+
+;;; ---- textures & compute dispatches (via src/present/ subsystems) ----------------------------------
+
+(defun ps4-texture-geometry (g u)
+  "level-0 blocks across (low 32) and rows (high 32), aligned for the tile mode"
+  (declare (type gfx g) (type u8 u))
+  (let* ((code (gfx-ref g texture u format)) (side (gcn-format-block-side code))
+         (bits (* 8 (gcn-format-bytes code))) (mode (gfx-ref g texture u tile-mode))
+         (pa (tile-pitch-align mode bits)) (ha (tile-height-align mode bits))
+         (pitch (floor (+ (max (gfx-ref g texture u pitch) (gfx-ref g texture u width)) side -1) side))
+         (rows (floor (+ (gfx-ref g texture u height) side -1) side)))
+    (declare (type u32 code side bits mode pa ha pitch rows))
+    (when (= (gfx-ref g texture u layout) (gfx-code texture-layout amd-tiled))
+      (setq pitch (* pa (floor (+ pitch pa -1) pa)) rows (* ha (floor (+ rows ha -1) ha))))
+    (logior pitch (ash rows 32))))
+
+(defun ps4-upload-tex (p g u image)
+  "detile and upload level 0 of unit U into IMAGE -> 1 on fit, 0 when the upload buffer is full"
+  (declare (type present p) (type gfx g) (type u8 u) (type u32 image))
+  (let* ((code (gfx-ref g texture u format)) (side (gcn-format-block-side code))
+         (gbytes (gcn-format-bytes code)) (hbytes (vk-format-host-bytes code :texture))
+         (w (gfx-ref g texture u width)) (h (gfx-ref g texture u height)) (d (gfx-ref g texture u depth))
+         (wb (floor (+ w side -1) side)) (hb (floor (+ h side -1) side))
+         (geo (ps4-texture-geometry g u)) (pitch (ldb (byte 32 0) geo)) (rows (ldb (byte 32 32) geo))
+         (mode (gfx-ref g texture u tile-mode)) (base (wrap 32 (gfx-ref g texture u address))))
+    (declare (type u32 code side gbytes hbytes w h d wb hb pitch rows mode base))
+    (pair-upload-blocks-le
+      (p image code w h d wb hb gbytes hbytes (= (gfx-ref g texture u layout) (gfx-code texture-layout amd-tiled))
+       x y z *ps4-pc*)
+      (wrap 32 (+ base (* (+ (* z pitch rows) (* y pitch)) gbytes)))
+      (wrap 32 (+ base (* z pitch rows gbytes) (tile-offset mode (* 8 gbytes) x y pitch rows))))))
+
+(defun ps4-texture-image (p g u)
+  "unit U's cached image, uploaded when new or changed -> cache entry + 1, or 0"
+  (declare (type present p) (type gfx g) (type u8 u))
+  (let* ((pc *ps4-pc*) (address (gfx-ref g texture u address)) (geo (ps4-texture-geometry g u))
+         (bytes (* (ldb (byte 32 0) geo) (ldb (byte 32 32) geo) (gfx-ref g texture u depth)
+                   (gcn-format-bytes (gfx-ref g texture u format))))
+         (vk 0) (flags 0))
+    (declare (type u32 bytes vk flags))
+    (pair-texture-ensure
+      (pc p address (present-vk-texture-shape-key g u) (+ (pr-frames p) 1) image slot
+       :return-slot t :vkfmt vk :w (gfx-ref g texture u width) :h (gfx-ref g texture u height)
+       :d (gfx-ref g texture u depth) :flags flags
+       :hash-form (present-vk-mem-hash (wrap 32 address) bytes)
+       :on-hit (setf (pc-tex-hits pc) (+ (pc-tex-hits pc) 1))
+       :on-upload-hit (when (= (ps4-upload-tex p g u image) 0)
+                        (setf (aref (pc-tex-hash pc) slot) 0 (pc-tex-full pc) (+ (pc-tex-full pc) 1)))
+       :on-upload-new (when (= (ps4-upload-tex p g u image) 0)
+                        (setf (aref (pc-tex-hash pc) slot) 0 (pc-tex-full pc) (+ (pc-tex-full pc) 1))))
+      (setq vk (vk-format-of (gfx-ref g texture u format) :texture)
+            flags (logior (if (= (gfx-ref g texture u kind) (gfx-code texture-kind d3)) 2 0)
+                          (if (= (vk-srgb-format vk) 0) 0 4)))
+      (when (= vk 0) (return-from ps4-texture-image 0)))))
+
+(defun ps4-prepare-textures (p g w first)
+  "the walk W's images as units FIRST.. of G, prepared (before the rendering) -> unit bitmask"
+  (declare (type present p) (type gfx g) (type isel:gcn-walk w) (type u8 first))
+  (let ((mask 0) (img (isel:gw-img w)))
+    (declare (type u32 mask))
+    (dotimes (k (min (isel:gw-nimg w) (if (= first 0) 16 4)))
+      (let ((u (+ first k)) (key #xCBF29CE484222325))
+        (declare (type u8 u) (type u64 key))
+        (gcn-derive-image g u img (* 12 k) (aref (isel:gw-img-shadow w) k))
+        (dotimes (i 4) (setq key (present-mix key (aref img (+ (* 12 k) 8 i)))))
+        (setq key (present-mix key (aref (isel:gw-img-shadow w) k)))
+        (pair-prepare-sampled-unit (*ps4-pc* p g u key (= (gfx-ref g texture u enable) 1) :depth-rtt t :allow-3d t)
+          (ps4-texture-image p g u))
+        (setq mask (logior mask (ash 1 u)))))
+    mask))
+
+(defun ps4-cs-skip (why)
+  (declare (type u32 why))
+  (setq *ps4-dispatch-skips* (+ *ps4-dispatch-skips* 1) *ps4-dispatch-why* why)
+  nil)
+
+(defun present-ps4-dispatch (lvp)
+  "the compute dispatch LVP's registers say, through the presenter"
+  (declare (type lvp lvp))
+  (let ((p *present*))
+    (when (= (pr-open p) 0) (return-from present-ps4-dispatch nil))
+    (present-frame p)
+    (let* ((g (lvp-gfx lvp)) (w *cs-walk*) (x *xl*)
+           (rsrc2 (pm4-reg lvp (+ isa.pm4::+compute-pgm-rsrc1+ 1)))
+           (tx (ldb (byte 16 0) (pm4-reg lvp isa.pm4::+compute-num-thread-x+)))
+           (ty (ldb (byte 16 0) (pm4-reg lvp (+ isa.pm4::+compute-num-thread-x+ 1))))
+           (tz (ldb (byte 16 0) (pm4-reg lvp (+ isa.pm4::+compute-num-thread-x+ 2))))
+           (gx (lvp-dispatch-x lvp)) (gy (lvp-dispatch-y lvp)) (gz (lvp-dispatch-z lvp))
+           (lds (* 128 (ldb (byte 9 15) rsrc2))))
+      (declare (type u32 rsrc2 tx ty tz gx gy gz lds))
+      (when (or (= gx 0) (= gy 0) (= gz 0)) (return-from present-ps4-dispatch nil))
+      (when (= (ps4-walk lvp w isa.pm4::+compute-pgm-lo+ isa.pm4::+compute-user-data-0+ (ldb (byte 5 1) rsrc2)) 0)
+        (return-from present-ps4-dispatch (ps4-cs-skip 1)))
+      (setf (isel::gx-cs-rsrc2 x) rsrc2 (isel::gx-cs-x x) tx (isel::gx-cs-y x) ty (isel::gx-cs-z x) tz
+            (isel::gx-lds-dwords x) lds)
+      (let ((data (pair-run-compute-dispatch
+                    (*ps4-pc* p 20 (isel:gw-nsto w) (isel::gx-sto-format x) (isel:gw-hash w)
+                     rsrc2 tx ty tz lds gx gy gz extra)
+                    :prepare-storage
+                    (pair-prepare-storage-images
+                      (*ps4-pc* p g (isel:gw-nsto w) (isel::gx-sto-format x) 16 k u :post-reject-vk t)
+                      (progn
+                        (dotimes (i 12) (setf (aref *cs-img* (+ (* 12 k) i)) (if (< i 8) (aref (isel:gw-sto w) (+ (* 8 k) i)) 0)))
+                        (gcn-derive-image g u *cs-img* (* 12 k) 0))
+                      (ps4-texture-image p g u))
+                    :prepare-textures (ps4-prepare-textures p g w 0)
+                    :compile-module (ps4-module p w 0 extra)
+                    :stage-data (pair-stage-compute-data p (isel:gw-nbuf w) (isel:gw-buf-addr w) (isel:gw-buf-bytes w)
+                                                         (isel:gw-buf-slot w) (isel:gw-table w) (isel:gw-tn w)
+                                                         (pc-cs-buf-off *ps4-pc*) isel:+gcn-data-buffers+)
+                    :on-skip ps4-cs-skip)))
+        (declare (type u32 data))
+        (unless (= data 0)
+          (setq *ps4-dispatches* (+ *ps4-dispatches* 1))
+          (present-readback-compute-buffers
+           (p (isel:gw-nbuf w) (isel:gw-buf-wr w) (isel:gw-buf-addr w) (isel:gw-buf-bytes w)
+              (pc-cs-buf-off *ps4-pc*) (- data 1) addr)
+            (pm4-meta-cleared lvp addr))))))
+  nil)
 
 (define-present-skip ps4-skip *ps4-skips* *ps4-why*)
 

@@ -34,6 +34,7 @@
   (tex-vkformat (make-array 1024 :element-type 'u32 :initial-element 0) :type (simple-array u32 (1024)))
   (tex-checked (make-array 1024 :element-type 'u32 :initial-element 0) :type (simple-array u32 (1024)))
   (tex-count 0 :type u32) (tex-next 0 :type u32)
+  (tex-uploads 0 :type u32) (tex-hits 0 :type u32) (tex-rtt 0 :type u32) (tex-full 0 :type u32) (tex-failed 0 :type u32)
   (smp-key (make-array 128 :element-type 'u64 :initial-element 0) :type (simple-array u64 (128)))
   (smp-handle (make-array 128 :element-type 'u64 :initial-element 0) :type (simple-array u64 (128)))
   (smp-count 0 :type u32) (smp-next 0 :type u32)
@@ -45,14 +46,20 @@
   ;; a draw's textures: per binding its view, sampler and layout
   (views (make-array 20 :element-type 'u64 :initial-element 0) :type (simple-array u64 (20)))
   (samplers (make-array 20 :element-type 'u64 :initial-element 0) :type (simple-array u64 (20)))
-  (layouts (make-array 20 :element-type 'u32 :initial-element 0) :type (simple-array u32 (20))))
+  (layouts (make-array 20 :element-type 'u32 :initial-element 0) :type (simple-array u32 (20)))
+  ;; a compute dispatch's storage images and buffer upload offsets
+  (sto-image (make-array 4 :element-type 'u32 :initial-element 0) :type (simple-array u32 (4)))
+  (sto-target (make-array 4 :element-type 'u32 :initial-element 0) :type (simple-array u32 (4)))
+  (sto-view (make-array 4 :element-type 'u64 :initial-element 0) :type (simple-array u64 (4)))
+  (cs-buf-off (make-array 32 :element-type 'u32 :initial-element 0) :type (simple-array u32 (32))))
 
 (defun pair-cache-open (c)
   "the presenter opened: everything the cache held is gone with the old device"
   (declare (type pair-cache c))
   (setf (pc-mod-count c) 0 (pc-mod-next c) 0 (pc-cs-count c) 0 (pc-cs-next c) 0
-        (pc-tex-count c) 0 (pc-tex-next c) 0 (pc-smp-count c) 0
-        (pc-smp-next c) 0 (pc-view-count c) 0 (pc-view-next c) 0 (pc-dummy c) 0)
+        (pc-tex-count c) 0 (pc-tex-next c) 0 (pc-tex-uploads c) 0 (pc-tex-hits c) 0
+        (pc-tex-rtt c) 0 (pc-tex-full c) 0 (pc-tex-failed c) 0
+        (pc-smp-count c) 0 (pc-smp-next c) 0 (pc-view-count c) 0 (pc-view-next c) 0 (pc-dummy c) 0)
   nil)
 
 (defun pair-cache-close (c p)
@@ -75,7 +82,9 @@
     (setf (aref (pc-tex-image c) i) 0 (aref (pc-tex-address c) i) 0 (aref (pc-tex-key c) i) 0
           (aref (pc-tex-vkformat c) i) 0))
   (setf (pc-mod-count c) 0 (pc-cs-count c) 0 (pc-cs-next c) 0
-        (pc-view-count c) 0 (pc-tex-count c) 0 (pc-smp-count c) 0 (pc-dummy c) 0)
+        (pc-view-count c) 0 (pc-tex-count c) 0 (pc-tex-uploads c) 0 (pc-tex-hits c) 0
+        (pc-tex-rtt c) 0 (pc-tex-full c) 0 (pc-tex-failed c) 0
+        (pc-smp-count c) 0 (pc-dummy c) 0)
   nil)
 
 ;;; ---- modules --------------------------------------------------------------------------------------
@@ -460,3 +469,146 @@
            (host-vkp-put32 (+ ,at (* 4 ,i)) (aref ,table ,i)))
          (setf (pr-upload ,pv) (+ ,at ,next))
          (+ ,at 1)))))
+
+(defmacro pair-stage-draw-data
+    ((p base-words table-dwords w0 w1 nbuf-fn addr-fn bytes-fn slot-fn table-fn tn-fn at-var next-var)
+     &body extra-body)
+  "Stage two draw stages' tables and guest buffers into P's upload buffer (256-byte aligned, starting after
+   BASE-WORDS dwords), running EXTRA-BODY before writing both tables, then bind via HOST-VKP-BIND-GCN -> 1 or 0."
+  (let ((pv (gensym "P")) (s (gensym "S")) (w (gensym "W")) (b (gensym "B")) (bytes (gensym "BYTES")) (i (gensym "I")))
+    `(block pair-stage-draw
+       (let* ((,pv ,p) (,at-var (logand (+ (pr-upload ,pv) 255) (lognot 255))) (,next-var (* 4 ,base-words)))
+         (declare (type present ,pv) (type u32 ,at-var ,next-var))
+         (dotimes (,s 2)
+           (let ((,w (if (= ,s 0) ,w0 ,w1)))
+             (dotimes (,b (,nbuf-fn ,w))
+               (let ((,bytes (logand (+ (aref (,bytes-fn ,w) ,b) 3) (lognot 3))))
+                 (declare (type u32 ,bytes))
+                 (when (or (> (+ ,next-var ,bytes) (* 16 1024 1024)) (> (+ ,at-var ,next-var ,bytes) (pr-upload-size ,pv)))
+                   (return-from pair-stage-draw 0))
+                 (host-vkp-put-guest (+ ,at-var ,next-var) (wrap 32 (aref (,addr-fn ,w) ,b)) ,bytes 0)
+                 (setf (aref (,table-fn ,w) (aref (,slot-fn ,w) ,b)) ,next-var)
+                 (setq ,next-var (logand (+ ,next-var ,bytes 15) (lognot 15)))))))
+         ,@extra-body
+         (when (> (+ ,at-var ,next-var) (pr-upload-size ,pv)) (return-from pair-stage-draw 0))
+         (dotimes (,s 2)
+           (let ((,w (if (= ,s 0) ,w0 ,w1)))
+             (dotimes (,i (,tn-fn ,w))
+               (host-vkp-put32 (+ ,at-var (* 4 (+ ,i (* ,s ,table-dwords)))) (aref (,table-fn ,w) ,i)))))
+         (setf (pr-upload ,pv) (+ ,at-var ,next-var))
+         (host-vkp-bind-gcn ,at-var)
+         1))))
+
+(defmacro pair-prepare-sampled-unit
+    ((c p g u sampler-key enabled-p &key (depth-rtt nil) (allow-3d nil)) texture-image-form)
+  "Populate pair-cache C's layout, view, and sampler for unit U from abstract gfx G: RTT colour/depth target,
+   cached texture image (from TEXTURE-IMAGE-FORM -> slot+1 or 0), or 1x1 dummy fallback."
+  (let ((cv (gensym "PC")) (pv (gensym "P")) (gv (gensym "G")) (uv (gensym "U")) (skv (gensym "KEY"))
+        (en (gensym "EN")) (tgt (gensym "TGT")) (img (gensym "IMG")) (vk (gensym "VK"))
+        (dp (gensym "DEPTH")) (ent (gensym "ENT")) (code (gensym "CODE")) (srgb (gensym "SRGB")))
+    `(let* ((,cv ,c) (,pv ,p) (,gv ,g) (,uv ,u) (,skv ,sampler-key) (,en (if ,enabled-p 1 0))
+            (,tgt (if (/= ,en 0) (present-target-at ,pv (gfx-ref ,gv texture ,uv address)) 0)))
+       (declare (type pair-cache ,cv) (type present ,pv) (type gfx ,gv) (type u8 ,uv) (type u64 ,skv) (type u32 ,en ,tgt))
+       (setf (aref (pc-layouts ,cv) ,uv) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
+       (cond ((= ,en 0)
+              (setf (pc-tex-failed ,cv) (+ (pc-tex-failed ,cv) 1) (aref (pc-views ,cv) ,uv) (pair-dummy ,cv ,pv 0)))
+             ((/= ,tgt 0)
+              (let* ((,img (aref (pr-target-image ,pv) (- ,tgt 1)))
+                     (,vk (present-surface-vk-format (aref (pr-target-format ,pv) (- ,tgt 1))))
+                     ,@(when depth-rtt `((,dp (if (vk-depth-format-p ,vk) 1 0)))))
+                (declare (type u32 ,img ,vk ,@(when depth-rtt `(,dp))))
+                (present-sample-image ,pv ,img)
+                (setf (pc-tex-rtt ,cv) (+ (pc-tex-rtt ,cv) 1)
+                      (aref (pc-views ,cv) ,uv)
+                      (pair-view-of ,cv ,pv ,img ,vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
+                                    ,(if depth-rtt
+                                         `(if (/= ,dp 0) (present-vk-depth-swizzle (present-vk-tex-swizzle 0 ,gv ,uv 1))
+                                              (present-vk-tex-swizzle 0 ,gv ,uv 1))
+                                         `(present-vk-tex-swizzle 0 ,gv ,uv 1))
+                                    ,(if depth-rtt
+                                         `(if (/= ,dp 0) (vk-value VK_IMAGE_ASPECT_DEPTH_BIT) (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
+                                         `(vk-value VK_IMAGE_ASPECT_COLOR_BIT))
+                                    1 1))
+                ,@(when depth-rtt
+                    `((when (/= ,dp 0)
+                        (setf (aref (pc-layouts ,cv) ,uv) (vk-value VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)))))))
+             (t
+              (let ((,ent ,texture-image-form))
+                (declare (type u32 ,ent))
+                (if (= ,ent 0)
+                    (setf (pc-tex-failed ,cv) (+ (pc-tex-failed ,cv) 1) (aref (pc-views ,cv) ,uv) (pair-dummy ,cv ,pv 0))
+                    (let* ((,code (gfx-ref ,gv texture ,uv format)) (,vk (aref (pc-tex-vkformat ,cv) (- ,ent 1)))
+                           (,srgb (if (and (= (gfx-ref ,gv texture ,uv srgb) 7) (/= (vk-srgb-format ,vk) 0)) 1 0)))
+                      (declare (type u32 ,code ,vk ,srgb))
+                      (setf (aref (pc-views ,cv) ,uv)
+                            (pair-view-of ,cv ,pv (aref (pc-tex-image ,cv) (- ,ent 1)) (if (/= ,srgb 0) (vk-srgb-format ,vk) ,vk)
+                                          ,(if allow-3d
+                                               `(if (= (gfx-ref ,gv texture ,uv kind) (gfx-code texture-kind d3))
+                                                    (vk-value VK_IMAGE_VIEW_TYPE_3D) (vk-value VK_IMAGE_VIEW_TYPE_2D))
+                                               `(vk-value VK_IMAGE_VIEW_TYPE_2D))
+                                          (present-vk-tex-swizzle ,code ,gv ,uv 0)
+                                          (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))))))
+       (setf (aref (pc-samplers ,cv) ,uv) (pair-sampler-key ,cv ,pv ,gv ,uv ,skv))
+       nil)))
+
+(defmacro pair-prepare-storage-images
+    ((c p g nsto sto-fmt unit-base k-var u-var &key pre-reject-form post-reject-vk) derive-form tex-image-form)
+  "Resolve NSTO compute storage images into C's PC-STO-* arrays and STO-FMT[k] -> 1 on success, 0 on failure."
+  (let ((cv (gensym "PC")) (pv (gensym "P")) (gv (gensym "G")) (img (gensym "IMG")) (vk (gensym "VK"))
+        (tgt (gensym "TGT")) (ent (gensym "ENT")) (vw (gensym "VIEW")))
+    `(block pair-sto-imgs
+       (let ((,cv ,c) (,pv ,p) (,gv ,g))
+         (declare (type pair-cache ,cv) (type present ,pv) (type gfx ,gv))
+         (dotimes (,k-var ,nsto 1)
+           (let ((,u-var (+ ,unit-base ,k-var)) (,img 0) (,vk 0) (,tgt 0))
+             (declare (type u8 ,u-var) (type u32 ,img ,vk ,tgt))
+             (when (= ,derive-form 0) (return-from pair-sto-imgs 0))
+             (setq ,tgt (present-target-at ,pv (gfx-ref ,gv texture ,u-var address)))
+             (if (/= ,tgt 0)
+                 (setq ,img (aref (pr-target-image ,pv) (- ,tgt 1))
+                       ,vk (present-surface-vk-format (aref (pr-target-format ,pv) (- ,tgt 1))))
+                 (progn
+                   ,@(when pre-reject-form `((when ,pre-reject-form (return-from pair-sto-imgs 0))))
+                   (let ((,ent ,tex-image-form))
+                     (declare (type u32 ,ent))
+                     (when (= ,ent 0) (return-from pair-sto-imgs 0))
+                     (setq ,img (aref (pc-tex-image ,cv) (- ,ent 1)) ,vk (aref (pc-tex-vkformat ,cv) (- ,ent 1)))
+                     ,@(when post-reject-vk `((when (/= (vk-srgb-format ,vk) 0) (return-from pair-sto-imgs 0)))))))
+             (let ((,vw (pair-storage-image-view ,cv ,pv ,img ,vk)))
+               (declare (type u64 ,vw))
+               (when (= ,vw 0) (return-from pair-sto-imgs 0))
+               (setf (aref (pc-sto-image ,cv) ,k-var) ,img (aref (pc-sto-target ,cv) ,k-var) (if (= ,tgt 0) 0 1)
+                     (aref (pc-sto-view ,cv) ,k-var) ,vw (aref ,sto-fmt ,k-var) (present-vk-storage-format ,vk)))))))))
+
+(defmacro pair-run-compute-dispatch
+    ((c p nunits nsto sto-fmt base-hash rsrc2 tx ty tz lds gx gy gz extra-var)
+     &key prepare-storage prepare-textures compile-module stage-data on-skip)
+  "Validate LDS, prepare storage/sampled images, compile/cache compute pipeline, stage data, and dispatch
+   GX x GY x GZ through PAIR-DISPATCH-COMPUTE -> data offset + 1 (> 0) on success, or 0 after running ON-SKIP."
+  (let ((cv (gensym "PC")) (pv (gensym "P")) (tex (gensym "TEX")) (mod (gensym "MOD"))
+        (key (gensym "KEY")) (pipe (gensym "PIPE")) (data (gensym "DATA")) (k (gensym "K")))
+    `(block pair-cs-run
+       (let ((,cv ,c) (,pv ,p) (,extra-var #xCBF29CE484222325) (,tex 0))
+         (declare (type pair-cache ,cv) (type present ,pv) (type u64 ,extra-var) (type u32 ,tex))
+         (when (> (* 4 ,lds) (or (vk-limit isa.vk::max-compute-shared-memory-size) 16384))
+           (,on-skip 6) (return-from pair-cs-run 0))
+         (present-end-pass ,pv)
+         (dotimes (,k 4) (setf (aref ,sto-fmt ,k) 0))
+         (when (= ,prepare-storage 0) (,on-skip 7) (return-from pair-cs-run 0))
+         (setq ,tex ,prepare-textures
+               ,extra-var (present-mix (present-mix (present-mix ,extra-var ,rsrc2)
+                                                    (logior ,tx (ash ,ty 16) (ash ,tz 32)))
+                                       (logior (aref ,sto-fmt 0) (ash (aref ,sto-fmt 1) 8)
+                                               (ash (aref ,sto-fmt 2) 16) (ash (aref ,sto-fmt 3) 24))))
+         (let* ((,mod ,compile-module) (,key (wrap 64 (logxor ,base-hash ,extra-var))))
+           (declare (type u64 ,mod ,key))
+           (when (= ,mod 0) (,on-skip 2) (return-from pair-cs-run 0))
+           (let ((,pipe (pair-cs-pipeline ,cv ,key ,mod)) (,data ,stage-data))
+             (declare (type u64 ,pipe) (type u32 ,data))
+             (when (= ,pipe 0) (,on-skip 5) (return-from pair-cs-run 0))
+             (when (= ,data 0) (,on-skip 3) (return-from pair-cs-run 0))
+             (when (= (pair-dispatch-compute ,cv ,pv ,pipe (- ,data 1) ,tex ,nunits ,nsto
+                                             (pc-sto-image ,cv) (pc-sto-target ,cv) (pc-sto-view ,cv) ,gx ,gy ,gz)
+                      0)
+               (,on-skip 3) (return-from pair-cs-run 0))
+             ,data))))))

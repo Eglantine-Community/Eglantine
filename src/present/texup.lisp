@@ -40,6 +40,55 @@
                  (vk-repack ,cv ,use rd wr))))
            (host-vkp-put-guest ,dv ,sv (* ,nv ,gv) 0)))))
 
+(defun present-vk-texture-shape-key (g u)
+  "FNV-1a key of abstract gfx texture unit U's shape (format, dimensions, pitch, tile mode, layout)."
+  (declare (type gfx g) (type u8 u))
+  (present-mix (present-mix (present-mix #xCBF29CE484222325 (gfx-ref g texture u format))
+                            (logior (gfx-ref g texture u width) (ash (gfx-ref g texture u height) 16)
+                                    (ash (gfx-ref g texture u depth) 32)))
+               (logior (gfx-ref g texture u pitch) (ash (gfx-ref g texture u tile-mode) 16)
+                       (ash (gfx-ref g texture u layout) 24))))
+
+(defun present-vk-depth-swizzle (w)
+  "Collapse any R/G/B/A component swizzle in mapping word W to R (a depth view's single channel)."
+  (declare (type u32 w))
+  (let ((r 0))
+    (declare (type u32 r))
+    (dotimes (o 4 r)
+      (let ((v (ldb (byte 8 (* 8 o)) w)))
+        (setq r (logior r (ash (if (>= v (gfx-code component-swizzle r)) (gfx-code component-swizzle r) v) (* 8 o))))))))
+
+(defmacro pair-upload-blocks-le
+    ((p image code w h d wb hb gbytes hbytes tiled-p x-var y-var z-var &optional cache) linear-addr-form tiled-addr-form)
+  "Stage level-0 little-endian blocks (WB x HB x D) of format CODE into IMAGE via PRESENT-VK-CONVERT-LE,
+   ending any open pass, copying into IMAGE, and transitioning to sampled -> 1 on fit, 0 when upload is full."
+  (let ((pv (gensym "P")) (iv (gensym "IMG")) (cv (gensym "CODE")) (wv (gensym "W")) (hv (gensym "H"))
+        (dv (gensym "D")) (wbv (gensym "WB")) (hbv (gensym "HB")) (gv (gensym "GB")) (hb2 (gensym "HB2"))
+        (tv (gensym "TILED")) (at (gensym "AT")) (row (gensym "ROW")) (cvfn (gensym "CV")))
+    `(let* ((,pv ,p) (,iv ,image) (,cv ,code) (,wv ,w) (,hv ,h) (,dv ,d)
+            (,wbv ,wb) (,hbv ,hb) (,gv ,gbytes) (,hb2 ,hbytes) (,tv (if ,tiled-p 1 0)))
+       (declare (type present ,pv) (type u32 ,iv ,cv ,wv ,hv ,dv ,wbv ,hbv ,gv ,hb2 ,tv))
+       (present-end-pass ,pv)
+       (let ((,at (present-upload-block ,pv (* ,wbv ,hbv ,dv ,hb2))))
+         (declare (type u32 ,at))
+         (if (= ,at #xFFFFFFFF)
+             0
+             (flet ((,cvfn (src dst cnt)
+                      (declare (type u32 src dst cnt))
+                      (present-vk-convert-le :texture ,cv src dst cnt ,gv ,hb2)))
+               (dotimes (,z-var ,dv)
+                 (dotimes (,y-var ,hbv)
+                   (let ((,row (+ ,at (* ,hb2 ,wbv (+ ,y-var (* ,hbv ,z-var))))))
+                     (declare (type u32 ,row))
+                     (if (/= ,tv 0)
+                         (dotimes (,x-var ,wbv)
+                           (,cvfn ,tiled-addr-form (+ ,row (* ,x-var ,hb2)) 1))
+                         (,cvfn ,linear-addr-form ,row ,wbv)))))
+               (host-vkp-texture-copy ,iv 0 0 ,wv ,hv ,dv ,at)
+               (host-vkp-image-use ,iv 1)
+               ,@(when cache `((setf (pc-tex-uploads ,cache) (+ (pc-tex-uploads ,cache) 1))))
+               1))))))
+
 (defun present-vk-view-type (kind)
   "Vulkan VkImageViewType corresponding to abstract gfx texture-kind KIND."
   (declare (type u8 kind))

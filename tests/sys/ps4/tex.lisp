@@ -96,8 +96,8 @@
   (count-line "ps walk" (isel:gw-why pm4vk::*ps-walk*))
   (count-line "images" (isel:gw-nimg pm4vk::*ps-walk*))
   (count-line "failed op" pm4vk:*ps4-failed-op*)
-  (count-line "uploads" (pm4vk::ptc-uploads pm4vk::*ps4-tc*))
-  (count-line "units failed" (pm4vk::ptc-failed pm4vk::*ps4-tc*)))
+  (count-line "uploads" (present:pc-tex-uploads pm4vk::*ps4-pc*))
+  (count-line "units failed" (present:pc-tex-failed pm4vk::*ps4-pc*)))
 
 (define-entry main "main" ()
   (vs-triangle-uv) (vs-fetch-uv) (ps-texture)

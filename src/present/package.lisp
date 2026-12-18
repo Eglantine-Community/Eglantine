@@ -56,7 +56,8 @@
     #:*present-texpart* #:ptp-stage-entry #:ptp-stage-key #:ptp-stage-mask
     #:present-texpart-invalidate #:present-texpart-env-ok-p #:present-texpart-miss-why #:present-texpart-commit
     ;; generic Vulkan texture upload, RT alias/crop lookup & cache sync (texup.lisp)
-    #:present-vk-convert-le #:present-vk-view-type #:present-vk-tex-aspect #:present-vk-tex-ds-stencil-p
+    #:present-vk-convert-le #:present-vk-texture-shape-key #:present-vk-depth-swizzle #:pair-upload-blocks-le
+    #:present-vk-view-type #:present-vk-tex-aspect #:present-vk-tex-ds-stencil-p
     #:present-vk-resolve-tex-format #:present-vk-corner-put
     #:present-vk-tex-reserve #:present-vk-tex-pitch-stage #:present-vk-tex-decode-slices
     #:present-vk-tex-commit #:present-vk-tex-rt-lookup #:present-vk-tex-find #:present-vk-tex-finish
@@ -71,8 +72,11 @@
     #:pair-module-at #:define-pair-module #:pair-sampler #:pair-sampler-key #:pair-cs-pipeline
     #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
     #:pair-texture-check #:pair-texture-new #:pair-texture-ensure #:pair-ready-mask #:pair-bind-textures
-    #:pair-dispatch-compute #:pair-stage-compute-data #:pair-storage-image-view
+    #:pair-prepare-sampled-unit #:pair-prepare-storage-images #:pair-run-compute-dispatch
+    #:pair-dispatch-compute #:pair-stage-compute-data #:pair-stage-draw-data #:pair-storage-image-view
     #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
+    #:pc-tex-uploads #:pc-tex-hits #:pc-tex-rtt #:pc-tex-full #:pc-tex-failed
+    #:pc-sto-image #:pc-sto-target #:pc-sto-view #:pc-cs-buf-off
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits
     #:pair-put-depth-texel #:pair-get-depth-texel
