@@ -1,24 +1,22 @@
 ;; The N64's RSP recompiled against its interpreter: random programs of
 ;; straight code in IMEM run by rsp-step and by the RSP's run of blocks
-;; (src/rec/n64x86.lisp's RSP-REC-STEPS: blocks made from the plans of
+;; (src/rec/n64.lisp's RSP-REC-STEPS: blocks made from the plans of
 ;; src/isel/mipsx86.lisp's pair (:x86 :rsp), a register the low word of its slot)
 ;; from the same state must end in the same state: the registers, pc, npc,
 ;; nnpc, the vector unit's registers and DMEM. Lowered to C
 ;; (tests/rec/tests.cmake) the blocks are real x86-64 code.
 ;;
-;; The programs: the instructions with plans (RSP-REC-COVERED-NAMES), the
-;; loads and stores of DMEM (r29 holds FF0h, so that a word or a halfword
-;; at r29 + 0 .. 15 often wraps at DMEM's end: the interpreter's way, else
-;; one host access), forward branches and jumps of 1 to 4 words (never in a
-;; delay slot), and instructions a block calls the interpreter for (SRAV,
-;; COP0's MFC0 and MTC0 on the description's store, the vector unit's
-;; VADD, VMUDH, MTC2, MFC2, LQV and SQV). The register fields are random (r0
-;; among them, never r29), the registers random 32-bit values. Half the
-;; programs start at IMEM offset F80h, so their blocks wrap at IMEM's end.
-;; Each runs whole, then with budgets that end blocks early; then every
-;; program runs again: its blocks are found by their words, each program
-;; written over the last one (and told, as the machine tells every write
-;; into IMEM: sys.n64's RSP-IMEM-WRITTEN).
+;; The programs: straight instructions drawn from the RSP description
+;; (ISA-INSN-LIST 'ISA.MIPS::RSP, independent of host plans), with extra draws
+;; for scalar loads and stores of DMEM (r29 holds FF0h, so that a word or a
+;; halfword at r29 + 0 .. 15 often wraps at DMEM's end: the interpreter's way,
+;; else one host access), and forward branches and jumps of 1 to 4 words (never
+;; in a delay slot). The register fields are random (r0 among them, never r29),
+;; the registers random 32-bit values. Half the programs start at IMEM offset
+;; F80h, so their blocks wrap at IMEM's end. Each runs whole, then with budgets
+;; that end blocks early; then every program runs again: its blocks are found by
+;; their words, each program written over the last one (and told, as the machine
+;; tells every write into IMEM: sys.n64's RSP-IMEM-WRITTEN).
 (in-package :rec)
 
 (defconstant +nrandom+ 32)
@@ -32,16 +30,25 @@
     (mod (ash *seed* -24) n))
 
   (defparameter *window-names* '("LB" "LBU" "LH" "LHU" "LW" "LWU" "SB" "SH" "SW"))
-  (defparameter *other-names* '("SRAV" "MFC0" "MTC0" "VADD" "VMUDH" "MTC2" "MFC2" "LQV" "SQV"))
 
-  (defun rsp-names ()
-    (append (mapcar #'symbol-name (rsp-rec-covered-names)) *window-names* *window-names* *other-names*))
+  ;; Draw in ISA definition order, independent of the host's plans. RANDOM-BRANCH
+  ;; supplies forward control flow; keep branches, jumps and BREAK out of straight code.
+  (defparameter *straight-insns*
+    (loop for insn in (isa-insn-list 'isa.mips::rsp)
+          unless (intersection (fifth (isa.mips::mips-encoding-entry (insn-name insn) :rsp))
+                               '(:cbd :ubd :trap))
+            collect insn))
+
+  ;; Keep extra draws for scalar DMEM accesses so window wrapping stays exercised.
+  (defparameter *drawn-insns*
+    (let ((window (loop for name in *window-names*
+                        collect (find-insn 'isa.mips::rsp (intern name :isa.mips)))))
+      (append *straight-insns* window window)))
 
   (defun origin (k) (if (oddp k) #xF80 0))
 
   (defun random-insn ()
-    (let* ((names (rsp-names))
-           (insn (find-insn 'isa.mips::rsp (intern (nth (lcg (length names)) names) :isa.mips)))
+    (let* ((insn (nth (lcg (length *drawn-insns*)) *drawn-insns*))
            (window (member (symbol-name (insn-name insn)) *window-names* :test #'string=))
            (at29 (and window (= (lcg 2) 0))))
       (apply #'isa-encode 'isa.mips::rsp (insn-name insn)
@@ -136,7 +143,8 @@
         (aref (isa.mips::mips-gpr cpu) 29) #xFF0)
   (dotimes (i 32) (setf (aref (isa.mips::mips-rspvr cpu) i) 0))
   (dotimes (i 8) (setf (aref (isa.mips::mips-rspacc cpu) i) 0))
-  (setf (isa.mips::mips-rspvco cpu) 0 (isa.mips::mips-rspvcc cpu) 0 (isa.mips::mips-rspvce cpu) 0)
+  (setf (isa.mips::mips-rspvco cpu) 0 (isa.mips::mips-rspvcc cpu) 0 (isa.mips::mips-rspvce cpu) 0
+        (isa.mips::mips-rspdivin cpu) 0 (isa.mips::mips-rspdivout cpu) 0 (isa.mips::mips-rspdph cpu) 0)
   (dotimes (i 16) (setf (aref isa.mips::*rsp-cop0* i) (wrap 32 (* (+ i 1) #x01000193))))
   (dotimes (i 1024)
     (isa.mips::mips-bus-write32 (+ isa.mips:+rsp-dmem+ (* 4 i)) (wrap 32 (* (+ i k 1) #x9E3779B9)))))
@@ -161,6 +169,10 @@
     (dotimes (i 8) (setq h (mix h (aref (isa.mips::mips-rspacc cpu) i))))
     (setq h (mix h (isa.mips::mips-rspvco cpu)))
     (setq h (mix h (isa.mips::mips-rspvcc cpu)))
+    (setq h (mix h (isa.mips::mips-rspvce cpu)))
+    (setq h (mix h (isa.mips::mips-rspdivin cpu)))
+    (setq h (mix h (isa.mips::mips-rspdivout cpu)))
+    (setq h (mix h (isa.mips::mips-rspdph cpu)))
     (dotimes (i 16) (setq h (mix h (aref isa.mips::*rsp-cop0* i))))
     (dotimes (i 1024) (setq h (mix h (isa.mips::mips-bus-read32 (+ isa.mips:+rsp-dmem+ (* 4 i))))))
     h))
@@ -236,9 +248,12 @@
   (host-write-string " (found by content ") (host-write-udec (lcode-found))
   (host-write-string ", IMEM writes over code ") (host-write-udec (lcode-bumps))
   (host-write-string "), run ") (host-write-udec (lcode-entered))
-  (host-write-string "; instructions native ") (host-write-udec *rsp-rec-native*)
-  (host-write-string ", interpreted ") (host-write-udec *rsp-rec-fallback*)
-  (host-write-string "; branches ") (host-write-udec *rsp-rec-branches*)
+  (host-newline)
+  (host-write-string "instructions native ") (host-write-udec *rsp-rec-native*)
+  (host-newline)
+  (host-write-string "instructions fallback ") (host-write-udec *rsp-rec-fallback*)
+  (host-newline)
+  (host-write-string "branches ") (host-write-udec *rsp-rec-branches*)
   (host-write-string " (native slots ") (host-write-udec *rsp-rec-slots-native*) (host-write-string ")")
   (host-newline)
   ;; the DMEM accesses a block runs natively (RSP-REC-WINDOW-BITS): one gone turns into the interpreter's

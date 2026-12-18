@@ -115,6 +115,12 @@ with a plan: add-imm
 [exit 0]
 """
 
+REC_BASE = """prog 0 at 000 budget 1000: state 1122334455667788 same
+blocks 100
+instructions native 1000
+instructions fallback 200
+"""
+
 
 def plan(d, got, base=BASE):
     want = write(d, 'want.out', base)
@@ -169,6 +175,23 @@ d = tempfile.mkdtemp(prefix='goldplan-')
 rc, out = plan(d, AUTO_TIMEOUT_AND_LOST, base=AUTO_BASE)
 if rc != 1 or 'timeout' not in out or 'lost' not in out or 'sub-imm' not in out:
     bad.append('goldplan.py, auto-pair clock stop + lost: exit %d (want 1), output:\n%s' % (rc, out))
+
+# rec differential goldens: more native + fewer fallback is a gain; fewer native, more fallback, or a moved hash fails
+for label, got, want_rc, words in (
+    ('rec native gain', REC_BASE.replace('native 1000', 'native 1050').replace('fallback 200', 'fallback 150'), 0,
+     ['gained', 'instructions native 1000 -> 1050', 'instructions fallback 200 -> 150']),
+    ('rec native loss', REC_BASE.replace('native 1000', 'native 950'), 1, ['FAIL', 'lost', 'instructions native']),
+    ('rec fallback rise', REC_BASE.replace('fallback 200', 'fallback 250'), 1, ['FAIL', 'lost', 'instructions fallback']),
+    ('rec hash moved', REC_BASE.replace('1122334455667788', '99AABBCCDDEEFF00'), 1, ['FAIL', 'other']),
+):
+    d = tempfile.mkdtemp(prefix='goldplan-')
+    rc, out = plan(d, got, base=REC_BASE)
+    if rc != want_rc or any(w not in out for w in words):
+        bad.append('goldplan.py, %s: exit %d (want %d), output:\n%s' % (label, rc, want_rc, out))
+    golden = write(d, 'rec_fake.out', REC_BASE)
+    rc, out, _ = golden_check(d, golden, got)
+    if (rc == 0) != (want_rc == 0):
+        bad.append('goldcmp, %s: exit %d (want %s), output:\n%s' % (label, rc, want_rc, out))
 
 # a golden file that is not a plan's: any change fails, a cheaper plan too
 d = tempfile.mkdtemp(prefix='goldplan-')

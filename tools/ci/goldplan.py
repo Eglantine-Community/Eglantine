@@ -39,6 +39,9 @@ PRICE = re.compile(r'^(\S.*?)=(\d+|NIL)$')
 # the e-graph's plan cheaper than the tree cover's (isel_egraph): priced by the e-graph's, A; the tree's, B, may move
 EGRAPH = re.compile(r'^(cheaper: \S+) (\d+) < \d+, proved$')
 INSNS_COVERED = re.compile(r'^(.*?): (\d+) of (\d+) instructions covered$')
+# rec differential tests: separate native and fallback counts (higher native, lower fallback = coverage gain)
+REC_NATIVE = re.compile(r'^instructions native (\d+)$')
+REC_FALLBACK = re.compile(r'^instructions fallback (\d+)$')
 CLOCK_STOP = re.compile(r'isel: (.+?): the search ran past \d+ s on this machine')
 TIMEOUT = re.compile(r'timed out', re.I)
 TIMEOUT_LINE = re.compile(r'^\s+\d+\s+.*timed out.*:\s*(.+)$', re.I)
@@ -212,22 +215,25 @@ def classify(want, got):
     for rx, groups, what in ((COUNTS, (2,), 'proved'), (COUNTS, (3,), 'refuted'), (AUTO, (2,), 'planned'),
                              (NATIVE, (3,), 'with native code'), (COVERED, (2,), 'covered'),
                              (INSNS_COVERED, (2,), 'instructions covered'),
+                             (REC_NATIVE, (1,), 'instructions native'),
+                             (REC_FALLBACK, (1,), 'instructions fallback'),
                              (SAMPLED, (1,), 'variants'), (SAMPLED, (2,), 'fail a sample')):
         a, b = counted(wl, rx, groups), counted(gl, rx, groups)
         for k in sorted(set(a) & set(b)):
             (na, _), (nb, lb) = a[k], b[k]
             if na == nb:
                 continue
-            rising_bad = what in ('refuted', 'fail a sample')
-            worse = nb > na if rising_bad else nb < na
+            rising_refuted = what in ('refuted', 'fail a sample')
+            lower_better = what == 'instructions fallback'
+            worse = nb > na if (rising_refuted or lower_better) else nb < na
             line = '%s %d -> %d: %s' % (what, na[0], nb[0], lb)
             if worse:
                 if what == 'planned' and (na[0] - nb[0]) <= len(timed_lost):
                     r['timeout'].append(line)
                 else:
-                    r['refuted' if rising_bad else 'lost'].append(line)
+                    r['refuted' if rising_refuted else 'lost'].append(line)
             else:
-                r['equal' if rising_bad else 'gained'].append(line)
+                r['equal' if rising_refuted else 'gained'].append(line)
         read |= {l for l in gone + new if rx.search(l)}
 
     # priced records, by section and name, each variant against the one in its place
