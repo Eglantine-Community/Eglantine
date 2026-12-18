@@ -34,7 +34,6 @@ LEGACY_PAIRING_FILES = frozenset({
     'src/isel/rdpvd.lisp',
     'src/isel/spua64.lisp',
     'src/isel/vux86.lisp',
-    'src/rec/spua64.lisp',
 })
 
 # Non-host-layer files whose filename is not a <guest><host> pair, but whose code

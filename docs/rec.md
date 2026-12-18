@@ -1533,7 +1533,7 @@ IA-32 yet: a local table's cells (their epochs and page stamps,
 ## The PPU on A64 (the PS3 on Android)
 
 Status: active bring-up. An Android build (`XSPE_PLATFORM=android`, `XSPE_HOST=a64`) recompiles both the PPU
-(`src/rec/ppc.lisp`, derived map) and the SPU (`spua64.lisp`, derived map) onto A64 (`xspe_rec_pairs` selects
+(`src/rec/ppc.lisp`, derived map) and the SPU (`src/rec/spu.lisp`, derived map) onto A64 (`xspe_rec_pairs` selects
 `ppca64 spua64` for PS3 on `a64`).
 
 | Part | Where |
@@ -1546,7 +1546,7 @@ Status: active bring-up. An Android build (`XSPE_PLATFORM=android`, `XSPE_HOST=a
 | memory: `[membase, Waddr, UXTW]` flat 8-to-128-bit loads/stores and `[context + slot + addr]` secondary-space loads/stores | `a64-memory-tiles`, `a64-smem-tiles`, `rec-a64-mem`, `rec-a64-vmem`, `rec-a64-space` |
 | the block: AAPCS64, the ten callee-saved GPRs saved, guest memory in X19, the state in X20, hot PPU GPRs in X21-X28, temporaries X8-X15 and X1-X7; X16 and X17 the emitter's, X18 the platform's | `regmap.lisp` (`define-auto-regmap`), `emita64.lisp` |
 | every word from `isa/a64`'s encodings (`a64w`, `a64-form-word`), branches and literal loads patched once their targets are known | `emita64.lisp`, `veca64.lisp` |
-| links as on x86-64: the chain record at `[sp, #96]`, both single-cell address blocks (PPU) and per-instance epoch-checked local-code cells (SPU, `*rec-cell-per-inst*`) | `emita64.lisp`, `rec-emit-link`; `ppc.lisp`, `spua64.lisp` |
+| links as on x86-64: the chain record at `[sp, #96]`, both single-cell address blocks (PPU) and per-instance epoch-checked local-code cells (SPU, `*rec-cell-per-inst*`) | `emita64.lisp`, `rec-emit-link`; `ppc.lisp`, `spu.lisp` |
 
 The A64 host uses the scalar state, call and block exit definitions in `emit.lisp` (with `rec-pool-flush` emitting
 the 16-byte-aligned 128-bit literal pool after `rec-emit-end`). During the build, `proved-glue-plan` in
@@ -1563,11 +1563,11 @@ Covered on A64:
 - **PPU**: **190 of 376** instructions via `ppu-a64-vec-tilings` (the 123 scalar integer core instructions from
   `ppu-a64-search` plus 67 VMX/FP instructions including `vaddubm`, `vadduwm`, `vsubuwm`, `vand`, `vor`, `vxor`,
   `vslw`, `vsrw`, `vsraw`, `vcmpequw`, `vcmpgtuw`, `lvx`, `stvx`, `fmr`, `fabs`, `fneg`).
-- **SPU**: **146 of 194** instructions via `spu-a64-tilings` (`src/rec/spua64.lisp`), covering integer/vector ALU,
-  carries/borrows, bitwise/select/gather, multiplies/MAC, shifts/rotates, quadword `TBL`/`EXT`/`FSMBI`, compares,
-  128-bit Local Store loads/stores with write-filter tracking, branches/halts, and native channel/event calls.
-  Uncovered instructions (primarily float/double ops with FPSCR flags kept and dynamic quadword variable shifts)
-  fall back cleanly to their decoded interpreter entries.
+- **SPU**: **146 of 194** instructions via `spu-a64-tilings` (`src/rec/spu.lisp`'s `rec-host-tilings`), covering
+  integer/vector ALU, carries/borrows, bitwise/select/gather, multiplies/MAC, shifts/rotates, quadword
+  `TBL`/`EXT`/`FSMBI`, compares, 128-bit Local Store loads/stores with write-filter tracking, branches/halts, and
+  native channel/event calls. Uncovered instructions (primarily float/double ops with FPSCR flags kept and dynamic
+  quadword variable shifts) fall back cleanly to their decoded interpreter entries.
 - **Verification**: `rec_a64emit` checks exact scalar, NEON, scalar-FP and literal-pool A64 words against
   `llvm-mc` encodings; `rec_spua64` lowers the full PS3 A64 recompiler (`ppca64` + `spua64`) to C, verifies all
   146 SPU emitters decode cleanly, and executes multi-instruction SPU and PPU VMX/FP/scalar blocks through

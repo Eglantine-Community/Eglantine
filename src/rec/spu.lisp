@@ -6,7 +6,7 @@
 ;;;; its local store, which jobs, DMA, the HLE and its own stores rewrite:
 ;;;; blocks are kept by their words (lcode.lisp), one table instance per
 ;;;; local store. On 64-bit hosts with vector registers and local-code
-;;;; chaining (:lcode-chain t), plans come from rec-host-tilings and blocks
+;;;; chaining (:lcode-chain t: x86-64, A64), plans come from rec-host-tilings and blocks
 ;;;; chain per instance; on 32-bit scalar hosts (:word-bits 32, :lcode-chain
 ;;;; nil), strided 32-bit word plans lower to (:word n) and blocks run one at
 ;;;; a time.
