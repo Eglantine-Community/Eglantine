@@ -24,7 +24,7 @@
     ;; frame, target, state & drawing API (for Direct3D 12 & vkdx12)
     #:present-frame #:present-frame-end #:present-wait #:present-flush
     #:present-target #:present-target-free #:present-target-handle #:present-target-view #:present-target-use
-    #:present-clear #:present-clear-images #:present-clear-masked #:present-pass #:present-pipeline #:present-draw
+    #:present-clear #:present-clear-images #:present-clear-masked #:present-pass #:present-pass-targets #:present-pass-views #:present-pipeline #:present-draw
     #:present-align #:present-skip #:present-mix #:present-copy-gfx #:present-register-shader #:present-retire-shader
     #:present-destroy-retired #:present-drain-retired #:present-upload-slice #:present-reserve-upload #:present-bind-cbv
     #:present-upload #:present-put8 #:present-put16 #:present-put32

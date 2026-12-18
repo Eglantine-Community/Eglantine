@@ -372,6 +372,58 @@
                               (logand aspects dmask))))
     cimg))
 
+(defun present-pass-targets (p g)
+  "the targets of the state G found or made by their guest addresses (PRESENT-TARGET-OF; colour ones written,
+   depth when G tests or writes it, written when it writes depth or tests stencil): G's attachment views and
+   formats become the host's, its blending off on integer targets -> (values 1 the first colour target's image),
+   or (values WHY that image, 0 when not made yet), WHY 2 a format Direct3D 12 cannot render to, 6 a colour target
+   or 3 the depth target that cannot be made"
+  (declare (type present p) (type gfx g))
+  (let ((w (max 1 (gfx-ref g pass width))) (h (max 1 (gfx-ref g pass height)))
+        (n (min 8 (gfx-ref g color-target count))) (first 0))
+    (declare (type u32 w h n first))
+    (multiple-value-bind (depth-on depth-dirty) (gfx-depth-state-info g)
+      (let ((dfmt (gfx-ref g depth-target format)) (stencil (gfx-ref g depth-target stencil-format)))
+        (declare (type u32 dfmt stencil))
+        (dotimes (c 8)
+          (let ((addr (gfx-ref g attachment c address)) (fmt (gfx-ref g color-target c format)))
+            (declare (type u64 addr) (type u32 fmt))
+            (setf (gfx-ref g color-target c format) 0 (gfx-ref g attachment c view) 0)
+            (when (and (< c n) (/= addr 0) (/= fmt 0))
+              (let ((dxf (present-target-format fmt 0)))
+                (declare (type u32 dxf))
+                (when (= dxf 0) (return-from present-pass-targets (values 2 0)))
+                (let ((img (present-target-of p addr w h fmt 0 (gfx-ref g attachment c layout)
+                                              (gfx-ref g attachment c pitch) (gfx-ref g attachment c tile-mode) 1)))
+                  (declare (type u32 img))
+                  (when (= img 0) (return-from present-pass-targets (values 6 0)))
+                  (when (= c 0) (setq first img))
+                  (setf (gfx-ref g color-target c format) dxf (gfx-ref g attachment c view) (present-target-view img))
+                  (unless (= (dx12-format-int-kind dxf) 0) (setf (gfx-ref g blend c enable) 0)))))))
+        (setf (gfx-ref g color-target count) n (gfx-ref g blend count) n (gfx-ref g depth-target format) 0
+              (gfx-ref g depth-target stencil-format) 0 (gfx-ref g depth-attachment view) 0)
+        (when depth-on
+          (let ((dxf (present-target-format dfmt 1)))
+            (declare (type u32 dxf))
+            (when (= dxf 0) (return-from present-pass-targets (values 2 first)))
+            (let ((img (present-target-of p (gfx-ref g depth-attachment address) w h dfmt 1
+                                          (gfx-ref g depth-attachment layout) (gfx-ref g depth-attachment pitch)
+                                          (gfx-ref g depth-attachment tile-mode) (if depth-dirty 1 0))))
+              (declare (type u32 img))
+              (when (= img 0) (return-from present-pass-targets (values 3 first)))
+              (setf (gfx-ref g depth-target format) dxf (gfx-ref g depth-target stencil-format) (if (/= stencil 0) dxf 0)
+                    (gfx-ref g depth-attachment view) (present-target-view img)))))))
+    (values 1 first)))
+
+(defun present-pass (p g)
+  "the rendering to the targets of the state G, by their guest addresses (PRESENT-PASS-TARGETS), recorded with
+   its viewports and scissors (PRESENT-PASS-VIEWS) -> 1, or PRESENT-PASS-TARGETS's reason"
+  (declare (type present p) (type gfx g))
+  (let ((why (present-pass-targets p g)))
+    (declare (type u32 why))
+    (when (= why 1) (present-pass-views g))
+    why))
+
 (defun present-upload (size align)
   "Reserve SIZE bytes aligned to ALIGN in the current frame's upload ring chunk, flushing if full."
   (declare (type u32 size align))
@@ -456,7 +508,7 @@
                                 ((= ikind 1) (pr-clear-ps-u-ptr p))
                                 (t (pr-clear-ps-f-ptr p)))
                           wmask x y w h)
-      (present-pass cg)
+      (present-pass-views cg)
       (let ((pso (present-pipeline cg)))
         (declare (type u64 pso))
         (when (/= pso 0)
@@ -506,7 +558,7 @@
       (dx12a-reset ar))
     0))
 
-(defun present-pass (g)
+(defun present-pass-views (g)
   "Record OMSetRenderTargets + RSSetViewports + RSSetScissorRects for core:gfx G."
   (declare (type core:gfx g))
   (let* ((p *present*)

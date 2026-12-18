@@ -117,7 +117,7 @@
         (when (= (vx-pso-dirty s) 1)
           (present:present-pipeline dg)
           (setf (vx-pso-dirty s) 0))
-        (present:present-pass dg)
+        (present:present-pass-views dg)
         (let ((direct (= (core:gfx-draw-kind vg) (core:gfx-code draw-kind direct))))
           (present:present-draw dg
                                 (if direct (core:gfx-draw-count vg) 0)

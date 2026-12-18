@@ -108,7 +108,7 @@
     (assert (= (pr-shader-count p) 2))
     ;; Draw once so a cached graphics PSO references vs0/ps0
     (present-frame p)
-    (present-pass g)
+    (present-pass-views g)
     (assert (/= (present-pipeline g) 0))
     (assert (= (pr-pipe-count p) 1))
     (assert (/= (aref (pr-pipe-handle p) 0) 0))
