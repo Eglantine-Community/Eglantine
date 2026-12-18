@@ -28,6 +28,10 @@
 
 (defconstant +xgl-bytes+ 6976)
 
+;;; The size formula and the DXGI byte table below are a copy of the shared ones, isa.dx12:dx12-surf-* (src/isa/dx12/surf.lisp,
+;;; round 4). The copy stays because xone loads this area (the Xbox HLE) without dx12 (XSPE_GUESTS x86 only), so it cannot
+;;; name isa.dx12. Open question: when xone serves no xg_xs, switch this file to the shared functions (option (b)).
+
 (defun xgt-bytes (code)
   "bytes an element of DXGI format CODE (per 4x4 block when block-compressed); 0 for a format the table does not hold"
   (declare (type u32 code))
