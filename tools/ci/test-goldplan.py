@@ -95,8 +95,29 @@ def write(d, name, text):
     return p
 
 
-def plan(d, got):
-    want = write(d, 'want.out', BASE)
+AUTO_BASE = """a64 -> x86-64, part 15 of 16: 37 of 46 instructions (835 in all) with a proved plan (79 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 9 refused
+  9 no covering: the host's tiles cover none of its cases: foo bar
+with a plan: add-imm mvni-advsimd sub-imm
+[exit 0]
+"""
+
+AUTO_TIMEOUT = """a64 -> x86-64, part 15 of 16: 36 of 46 instructions (835 in all) with a proved plan (77 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 9 refused, 1 timed out (the clock's stop, not a refusal: this machine's)
+  9 no covering: the host's tiles cover none of its cases: foo bar
+  1 timed out: past the clock's stop of 900 s: mvni-advsimd
+with a plan: add-imm sub-imm
+[exit 0]
+"""
+
+AUTO_TIMEOUT_AND_LOST = """a64 -> x86-64, part 15 of 16: 35 of 46 instructions (835 in all) with a proved plan (75 variants), 0 of them partial; 0 with only plans that write nothing (0 variants); 10 refused, 1 timed out (the clock's stop, not a refusal: this machine's)
+  10 no covering: the host's tiles cover none of its cases: foo bar sub-imm
+  1 timed out: past the clock's stop of 900 s: mvni-advsimd
+with a plan: add-imm
+[exit 0]
+"""
+
+
+def plan(d, got, base=BASE):
+    want = write(d, 'want.out', base)
     path = write(d, 'got.out', got)
     p = subprocess.run([sys.executable, PLAN, want, path], capture_output=True, text=True)
     return p.returncode, p.stdout + p.stderr
@@ -122,6 +143,21 @@ for name, got, want_rc, words in CASES:
     if (rc == 0) != (want_rc == 0) or (rc == 0 and got != BASE and not kept):
         bad.append('goldcmp, %s: exit %d (want %s), .got kept %s, output:\n%s'
                    % (name, rc, 'success' if want_rc == 0 else 'failure', kept, out))
+
+# an auto-pair form that leaves "with a plan:" because of a clock stop is timeout, not lost
+d = tempfile.mkdtemp(prefix='goldplan-')
+rc, out = plan(d, AUTO_TIMEOUT, base=AUTO_BASE)
+if rc != 1 or 'timeout' not in out or 'mvni-advsimd' not in out or 'lost' in out:
+    bad.append('goldplan.py, auto-pair clock stop: exit %d (want 1), output:\n%s' % (rc, out))
+golden = write(d, 'isel_fake_auto.out', AUTO_BASE)
+rc, out, _ = golden_check(d, golden, AUTO_TIMEOUT)
+if rc == 0:
+    bad.append('goldcmp, auto-pair clock stop: exit 0 (want failure), output:\n%s' % out)
+# a genuine loss beside a clock stop still reports both timeout and lost
+d = tempfile.mkdtemp(prefix='goldplan-')
+rc, out = plan(d, AUTO_TIMEOUT_AND_LOST, base=AUTO_BASE)
+if rc != 1 or 'timeout' not in out or 'lost' not in out or 'sub-imm' not in out:
+    bad.append('goldplan.py, auto-pair clock stop + lost: exit %d (want 1), output:\n%s' % (rc, out))
 
 # a golden file that is not a plan's: any change fails, a cheaper plan too
 d = tempfile.mkdtemp(prefix='goldplan-')

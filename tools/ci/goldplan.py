@@ -14,7 +14,8 @@ WANT is the checked-in golden file, GOT what the test printed. Every line that m
                    `cheaper: name A < B, proved` priced A) whose price went up
           refuted  a proof refuted that was not (a claim marked "(false" or "(not proved" is expected to be refuted)
           crash    the exit status changed
-          timeout  a new line that says "timed out" (machine-local: run the test again on an unloaded machine)
+          timeout  a new line that says "timed out", and any form a "timed out" line names that left "with a plan:"
+                   (machine-local: run the test again on an unloaded machine)
           other    a moved line none of the above reads: compared exactly, as before
   passes  cheaper, equal (the same price, another plan or text of a record), gained (a new plan, variant or proof)
 
@@ -39,6 +40,7 @@ PRICE = re.compile(r'^(\S.*?)=(\d+|NIL)$')
 EGRAPH = re.compile(r'^(cheaper: \S+) (\d+) < \d+, proved$')
 INSNS_COVERED = re.compile(r'^(.*?): (\d+) of (\d+) instructions covered$')
 TIMEOUT = re.compile(r'timed out', re.I)
+TIMEOUT_LINE = re.compile(r'^\s+\d+\s+.*timed out.*:\s*(.+)$', re.I)
 # the lists of the instructions with no plan
 NOT_PLANNED = ('not covered:', 'not native:')
 # lines that only count what the host or the run holds: informational, never a plan
@@ -116,6 +118,16 @@ def names_after(lines, head):
     return s
 
 
+def timed_out_names(lines):
+    """the form names an auto pair's "timed out" refusal lines of LINES list"""
+    s = set()
+    for l in lines:
+        m = TIMEOUT_LINE.match(l)
+        if m:
+            s |= set(m.group(1).split())
+    return s
+
+
 def statuses(lines):
     out = {}
     for l in lines:
@@ -162,16 +174,23 @@ def classify(want, got):
             read.add(l)
 
     # an auto pair's planned instructions, and the lists of what is not covered
+    timed_out = timed_out_names(gl)
     wp, gp = names_after(wl, 'with a plan:'), names_after(gl, 'with a plan:')
     auto = bool(wp or gp)
     for n in sorted(wp - gp):
-        r['lost'].append('%s: no longer in "with a plan:"' % n)
+        if n in timed_out:
+            r['timeout'].append('%s: timed out, left "with a plan:"' % n)
+        else:
+            r['lost'].append('%s: no longer in "with a plan:"' % n)
     for n in sorted(gp - wp):
         r['gained'].append('%s: planned' % n)
     for head in NOT_PLANNED:
         wn, gn = names_after(wl, head), names_after(gl, head)
         for n in sorted(gn - wn):
-            r['lost'].append('%s: now in "%s"' % (n, head))
+            if n in timed_out:
+                r['timeout'].append('%s: timed out, now in "%s"' % (n, head))
+            else:
+                r['lost'].append('%s: now in "%s"' % (n, head))
         for n in sorted(wn - gn):
             r['gained'].append('%s: no longer in "%s"' % (n, head))
     for l in gone + new:
@@ -182,6 +201,7 @@ def classify(want, got):
             read.add(l)
 
     # the counts of plans and proofs
+    timed_lost = (wp - gp) & timed_out
     for rx, groups, what in ((COUNTS, (2,), 'proved'), (COUNTS, (3,), 'refuted'), (AUTO, (2,), 'planned'),
                              (NATIVE, (3,), 'with native code'), (COVERED, (2,), 'covered'),
                              (INSNS_COVERED, (2,), 'instructions covered'),
@@ -195,7 +215,10 @@ def classify(want, got):
             worse = nb > na if rising_bad else nb < na
             line = '%s %d -> %d: %s' % (what, na[0], nb[0], lb)
             if worse:
-                r['refuted' if rising_bad else 'lost'].append(line)
+                if what == 'planned' and (na[0] - nb[0]) <= len(timed_lost):
+                    r['timeout'].append(line)
+                else:
+                    r['refuted' if rising_bad else 'lost'].append(line)
             else:
                 r['equal' if rising_bad else 'gained'].append(line)
         read |= {l for l in gone + new if rx.search(l)}
