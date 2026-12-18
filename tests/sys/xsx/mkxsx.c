@@ -2522,11 +2522,83 @@ static int xseh(const char *dir)
     return save(dir, "xseh.exe");
 }
 
+/* the bridge's command queue, command list and fence objects (xd3d12.lisp), d3dq.exe: CreateFence (device 36) with
+ * GetCompletedValue and Signal; CreateCommandQueue (device 8), ExecuteCommandLists, QueueSignal and QueueWait on that
+ * fence; CreateCommandList (device 12, seven arguments) with Close and Reset; the refusals: a second queue, a list with an
+ * initial state, SetEventOnCompletion (a second list is not in this fixture) */
+static int d3dq(const char *dir)
+{
+    struct imp imps[] = { { "d3d12_xs.dll", "D3D12XsCreateDevice", 0, 0 } };
+    enum { D_CREATE };
+    const uint32_t G_DEV = 0x3700, G_FENCE = 0x3740, G_QUEUE = 0x3760, G_LIST = 0x3780, DESC = 0x37A0,
+                   PDEV = 0x37C0, PFENCE = 0x37C8, PQUEUE = 0x37D0, PLIST = 0x37D8, PLIST2 = 0x37E0, PQUEUE2 = 0x37E8,
+                   DEV = 0x3800, FENCE = 0x3808, QUEUE = 0x3810, LIST = 0x3818;
+    const uint32_t E_NOT = 0x80004001;
+    headers();
+    imports(imps, 1);
+    relocs();
+    wguid(G_DEV, 0x189819f1, 0x1db6, 0x4b57, "\xbe\x54\x18\x21\x33\x9b\x85\xf7");   /* ID3D12Device */
+    wguid(G_FENCE, 0x0a753dcf, 0xc4d8, 0x4b91, "\xad\xf6\xbe\x5a\x60\xd9\x5a\x76");  /* ID3D12Fence (*unverified*) */
+    wguid(G_QUEUE, 0x0ec870a6, 0x5d7e, 0x4c22, "\x8c\xfc\x5b\xaa\xe0\x76\x16\xed");  /* ID3D12CommandQueue (*unverified*) */
+    wguid(G_LIST, 0x5b160d0f, 0xac1b, 0x4185, "\x8b\xa8\xb3\xae\x42\xa5\xa4\x55");   /* ID3D12GraphicsCommandList (*unverified*) */
+    /* the queue descriptor: Type 0 (DIRECT) @0, Priority 0 @4, Flags 0 @8, NodeMask 1 @12 */
+    w32(DESC + 12, 1);
+    pc = 0x1000;
+    put("\x48\x83\xEC\x28", 4);
+    /* D3D12XsCreateDevice: the device the methods below are called on */
+    movi(RCX, 0); movi(RDX, 0xC000); lea(R8, G_DEV); lea(R9, PDEV); call_slot(imps[D_CREATE].slot); want32(0, 1);
+    ld(RAX, PDEV); st(DEV, RAX);
+    /* CreateFence(device, 5, 0, riid, &fence): the value reads back as 5, then Signal(9) reads 9 */
+    sub48();
+    stack_lea(0x20, PFENCE);                        /* the fifth argument, pp */
+    ld(RCX, DEV); movi(RDX, 5); movi(R8, 0); lea(R9, G_FENCE);
+    call_vt(36); want32(0, 2);
+    add48();
+    ld(RAX, PFENCE); st(FENCE, RAX);
+    ld(RCX, FENCE); call_vt(8); want(5, 3);
+    ld(RCX, FENCE); movi(RDX, 9); call_vt(10); want32(0, 4);
+    ld(RCX, FENCE); call_vt(8); want(9, 5);
+    /* CreateCommandQueue(device, &desc, riid, &queue): S_OK; the queue signals the fence to 11 and a lower wait changes
+     * nothing (the fence stays 11), a higher wait raises it to 20 */
+    ld(RCX, DEV); lea(RDX, DESC); lea(R8, G_QUEUE); lea(R9, PQUEUE); call_vt(8); want32(0, 6);
+    ld(RAX, PQUEUE); st(QUEUE, RAX);
+    ld(RCX, QUEUE); movi(RDX, 2); movi(R8, 0); call_vt(10);                       /* ExecuteCommandLists(2, NULL) */
+    ld(RCX, QUEUE); ld(RDX, FENCE); movi(R8, 11); call_vt(14); want32(0, 7);      /* Signal(fence, 11) */
+    ld(RCX, FENCE); call_vt(8); want(11, 8);
+    ld(RCX, QUEUE); ld(RDX, FENCE); movi(R8, 4); call_vt(15); want32(0, 9);       /* Wait(fence, 4) */
+    ld(RCX, FENCE); call_vt(8); want(11, 10);
+    ld(RCX, QUEUE); ld(RDX, FENCE); movi(R8, 20); call_vt(15); want32(0, 11);    /* Wait(fence, 20) */
+    ld(RCX, FENCE); call_vt(8); want(20, 12);
+    /* a second queue is refused: E_NOTIMPL */
+    ld(RCX, DEV); lea(RDX, DESC); lea(R8, G_QUEUE); lea(R9, PQUEUE2); call_vt(8); want32(E_NOT, 13);
+    /* CreateCommandList(device, 0, DIRECT, NULL, NULL, riid, &list): S_OK; Close and Reset are S_OK */
+    sub48();
+    st_imm(0x20, 0);                                /* pInitialState */
+    stack_lea(0x28, G_LIST);                        /* riid */
+    stack_lea(0x30, PLIST);                         /* ppCommandList */
+    ld(RCX, DEV); movi(RDX, 0); movi(R8, 0); movi(R9, 0); call_vt(12); want32(0, 14);
+    add48();
+    ld(RAX, PLIST); st(LIST, RAX);
+    ld(RCX, LIST); call_vt(9); want32(0, 15);                                     /* Close */
+    ld(RCX, LIST); movi(RDX, 0); movi(R8, 0); call_vt(10); want32(0, 16);         /* Reset(NULL, NULL) */
+    /* a list with an initial state is refused: E_NOTIMPL */
+    sub48();
+    st_imm(0x20, 1);
+    stack_lea(0x28, G_LIST);
+    stack_lea(0x30, PLIST2);
+    ld(RCX, DEV); movi(RDX, 0); movi(R8, 0); movi(R9, 0); call_vt(12); want32(E_NOT, 17);
+    add48();
+    /* SetEventOnCompletion is refused: E_NOTIMPL (no event is signalled in this slice) */
+    ld(RCX, FENCE); movi(RDX, 1); movi(R8, 0); call_vt(9); want32(E_NOT, 18);
+    finish();
+    return save(dir, "d3dq.exe");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "usage: mkxsx DIR\n");
         return 2;
     }
-    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]);
+    return xload(argv[1]) | xmem(argv[1]) | xvirt(argv[1]) | xthread(argv[1]) | xsync(argv[1]) | xtask(argv[1]) | xlife(argv[1]) | xuser(argv[1]) | xapi(argv[1]) | xsave(argv[1]) | xmisc(argv[1]) | xbl(argv[1]) | xwinrt(argv[1]) | apu(argv[1]) | shim(argv[1]) | xd3d12(argv[1]) | xgxs(argv[1]) | xnet(argv[1]) | xreg(argv[1]) | xdstor(argv[1]) | opus(argv[1]) | opus_decode(argv[1]) | xfile(argv[1]) | dstor(argv[1]) | ffx(argv[1]) | dsgd(argv[1]) | kvirt(argv[1]) | xseh(argv[1]) | d3dq(argv[1]);
 }

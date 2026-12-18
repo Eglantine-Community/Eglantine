@@ -254,3 +254,14 @@ if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
             -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
     set_tests_properties(xsx_seh PROPERTIES TIMEOUT 120)
 endif()
+# The bridge's command queue, command list and fence objects (src/os/xbox/hle/xd3d12.lisp, mkxsx.c d3dq, d3dq.exe): the
+# fence's value and Signal, a queue's signal and waits on that fence, a list's Close and Reset, and the refusals (a second
+# queue, a list with an initial state, SetEventOnCompletion)
+if(XSPE_MACHINE STREQUAL "xsx" AND TARGET ${XSPE_PREFIX})
+    add_test(NAME xsx_d3d12_queue
+        COMMAND ${CMAKE_COMMAND} -DCC=${CMAKE_C_COMPILER} -DKIT=$<TARGET_FILE:${XSPE_PREFIX}>
+            -DSRC=${CMAKE_CURRENT_LIST_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/xsx_d3d12_queue -DNAME=d3dq.exe
+            "-DWANT=imports: 0 from modules, 1 HLE, 0 unknown;d3d12_xs: CreateCommandList refused (E_NOTIMPL): an initial pipeline state;d3d12_xs: ID3D12Fence::SetEventOnCompletion refused (E_NOTIMPL)"
+            -P ${CMAKE_CURRENT_LIST_DIR}/load.cmake)
+    set_tests_properties(xsx_d3d12_queue PROPERTIES TIMEOUT 120)
+endif()
