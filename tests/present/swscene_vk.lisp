@@ -1,7 +1,7 @@
 ;; swscene_vk.lisp - swscene.lisp's frame drawn by the Vulkan presenter offscreen, the frame as swscene.ppm: what
 ;; tests/present/swgpu.cmake compares with the software rasterizer's (on a device it names: lavapipe or NVIDIA)
 
-(in-package :rsxvk)
+(in-package :sys.ps3.present)
 
 (define-entry main "main" ()
   (if (/= (present-open swscene:+scene-w+ swscene:+scene-h+ 2) 0)

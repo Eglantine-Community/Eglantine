@@ -66,12 +66,12 @@ else()
 endif()
 set(present_rsx_grv ${XSPE_CORE_FMODEL_UNSAFE} ${PROJECT_SOURCE_DIR}/src/isel/rsxgrv.lisp)
 set(present_lisp ${XSPE_CORE} ${XSPE_LIB} ${XSPE_RSX} ${XSPE_SPIRV} ${XSPE_VK} ${XSPE_PRESENT} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV}
-    ${present_rsx_grv} ${XSPE_ISEL_RSXVK} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
+    ${present_rsx_grv} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
 if(present_rsx)
     set(present_lisp_pinned ${XSPE_CORE} ${XSPE_LIB} ${XSPE_RSX} ${XSPE_SPIRV} ${XSPE_VK_PINNED} ${XSPE_PRESENT}
-        ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${present_rsx_grv} ${XSPE_ISEL_RSXVK} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
+        ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${present_rsx_grv} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
     set(present_lisp_dyn ${XSPE_CORE} ${XSPE_LIB} ${XSPE_RSX} ${XSPE_SPIRV} ${XSPE_VK_PINNED_DYN} ${XSPE_PRESENT}
-        ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${present_rsx_grv} ${XSPE_ISEL_RSXVK} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
+        ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${present_rsx_grv} ${PROJECT_SOURCE_DIR}/src/sys/ps3/present.lisp)
     xspe_eval_test(present_trace ${present_lisp_pinned} ${present_t}/frame.lisp ${present_t}/trace.lisp)
     # frame.lisp's arrays interleaved: each array to the upload buffer in one call (interleave.lisp)
     xspe_eval_test(present_interleave ${present_lisp_pinned} ${present_t}/interleave.lisp ${present_t}/trace.lisp)

@@ -5,17 +5,17 @@
 ;; texture unnormalized flag, and share the cached handle with normalised units.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(in-package :rsxvk)
+(in-package :sys.ps3.present)
 
-(defvar *m* (make-vk-model))
-(defvar *a* (vkm-arena *m*))
-(vka-init *a*)
+(defvar *m* (isa.vk:make-vk-model))
+(defvar *a* (isa.vk:vkm-arena *m*))
+(isa.vk:vka-init *a*)
 (setq *present-arena* *a*
-      *vk-reference-model* *m*)
+      isa.vk:*vk-reference-model* *m*)
 
 (defvar *p* (present::make-present))
 (setf (pr-device *p*) 1)
-(setq *texcache* (make-texcache))
+(pair-cache-open (vgx-pc *vkgfx*))
 
 (let ((g (make-gfx)))
   (setf (gfx-ref g texture 0 unnormalized) 1
@@ -28,19 +28,19 @@
         (gfx-ref g sampler 0 max-lod) 4.0
         (gfx-ref g sampler 0 anisotropy) 8.0
         (gfx-ref g sampler 0 compare-enable) 1)
-  (vka-reset *a*)
-  (let* ((base (vk-alloc *a* VkSamplerCreateInfo))
-         (s1 (progn (vka-reset *a*) (present-sampler *p* g 0)))
+  (isa.vk:vka-reset *a*)
+  (let* ((base (isa.vk:vk-alloc *a* isa.vk::VkSamplerCreateInfo))
+         (s1 (progn (isa.vk:vka-reset *a*) (present-vkgfx-sampler-normalized *vkgfx* *p* g 0)))
          (after-unnorm (gfx-ref g texture 0 unnormalized))
-         (unnorm-vk (vk-read *a* VkSamplerCreateInfo base :unnormalized-coordinates))
-         (min-f (vk-read *a* VkSamplerCreateInfo base :min-filter))
-         (mag-f (vk-read *a* VkSamplerCreateInfo base :mag-filter))
-         (mip-m (vk-read *a* VkSamplerCreateInfo base :mipmap-mode))
-         (addr-u (vk-read *a* VkSamplerCreateInfo base :address-mode-u))
-         (addr-v (vk-read *a* VkSamplerCreateInfo base :address-mode-v))
-         (cmp-en (vk-read *a* VkSamplerCreateInfo base :compare-enable)))
+         (unnorm-vk (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :unnormalized-coordinates))
+         (min-f (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :min-filter))
+         (mag-f (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :mag-filter))
+         (mip-m (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :mipmap-mode))
+         (addr-u (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :address-mode-u))
+         (addr-v (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :address-mode-v))
+         (cmp-en (isa.vk:vk-read *a* isa.vk::VkSamplerCreateInfo base :compare-enable)))
     (setf (gfx-ref g texture 0 unnormalized) 0)
-    (let ((s2 (present-sampler *p* g 0)))
+    (let ((s2 (present-vkgfx-sampler-normalized *vkgfx* *p* g 0)))
       (format t "rsx-unnorm: ok=~D same=~D kept=~D vk-unnorm=~D min=~D mag=~D mip=~D u=~D v=~D cmp=~D~%"
               (if (/= s1 0) 1 0) (if (= s1 s2) 1 0) after-unnorm
               unnorm-vk min-f mag-f mip-m addr-u addr-v cmp-en))))

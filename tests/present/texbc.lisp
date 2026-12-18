@@ -5,6 +5,6 @@
 ;; them natively: the device's own BC decoder rounds the interpolated texels its
 ;; way (measured up to 1 per channel on lavapipe, 2 on RADV, 3/4/5 for BC1/BC2/BC3
 ;; on NVIDIA RTX 4090), within the Khronos/D3D 3% UNORM8 spec bound (TEXEL_TOL=8)
-(in-package :rsxvk)
+(in-package :sys.ps3.present)
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (setf (symbol-value '*texgpu-bc*) t))     ; texgpu.lisp defines it (nil when alone)

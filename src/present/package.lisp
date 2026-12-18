@@ -166,7 +166,9 @@
     #:vgx-aux1 #:vgx-aux2 #:vgx-pending #:vgx-vs-slot #:vgx-detile-pipe #:vgx-wb-refused #:vgx-wb-said
     #:vgx-depth-form #:vgx-depth-said #:vgx-tex-dispatches #:vgx-tex-yuv
     #:vgx-dirty #:vgx-stale #:vgx-known #:vgx-fmt #:vgx-cs-img
-    #:present-vkgfx-skip #:present-vkgfx-cs-skip #:present-vkgfx-module #:present-vkgfx-env-module
+    #:vgx-vs-cache #:vgx-fs-cache #:vgx-dummy #:vgx-no-format #:vgx-no-format-codes #:vgx-no-format-said
+    #:vgx-untranslated #:vgx-vp-up #:vgx-vp-off #:vgx-fp-up #:vgx-fp-off #:vgx-bound-up #:vgx-bound-vp #:vgx-bound-fp
+    #:present-vkgfx-reset #:present-vkgfx-skip #:present-vkgfx-cs-skip #:present-vkgfx-module #:present-vkgfx-env-module
     #:present-vkgfx-progs-module #:present-vkgfx-depth-form #:present-vkgfx-local-read-p
     #:present-vkgfx-uniform-data #:present-vkgfx-upload-vertices
     #:present-vkgfx-texture-image #:present-vkgfx-prepare-textures #:present-vkgfx-prepare-env-textures
@@ -177,4 +179,15 @@
     #:present-vkgfx-writeback-color-pixels #:present-vkgfx-writeback-depth-pixels #:present-vkgfx-sync-targets
     #:present-vkgfx-transfer-surface #:present-vkgfx-color-format-ok-p
     #:present-vkgfx-stage-draw-data #:present-vkgfx-draw #:present-vkgfx-draw-vb #:present-vkgfx-dispatch
+    #:present-vkgfx-topology #:present-vkgfx-upload-indices #:present-vkgfx-compile-stage-cache
+    #:present-vkgfx-viewport-params #:present-vkgfx-put-constants #:present-vkgfx-bind-programs
+    #:present-vkgfx-put32 #:present-vkgfx-shade-debug #:present-vkgfx-convert-be #:present-vkgfx-host-block-bytes
+    #:present-vkgfx-vertex-format-ok-p #:present-vkgfx-upload-const4 #:present-vkgfx-upload-imm4
+    #:present-vkgfx-bind-vertex-attr #:present-vkgfx-commit-draw #:present-vkgfx-target-at-for
+    #:present-vkgfx-depth-target-at-p #:present-vkgfx-record-readback #:present-vkgfx-note-main-targets
+    #:present-vkgfx-target-containing #:present-vkgfx-bc-codec #:present-vkgfx-srgb-by-view
+    #:present-vkgfx-texture-key #:present-vkgfx-texture-faces #:present-vkgfx-texture-shadow-p
+    #:present-vkgfx-sampler-normalized #:present-vkgfx-dummy #:present-vkgfx-texture-no-format
+    #:present-vkgfx-texture-decoded #:present-vkgfx-rtt-view-format #:present-vkgfx-swizzle-word
+    #:present-vkgfx-upload-gfx-level #:present-vkgfx-upload-gfx-texture #:present-vkgfx-ensure-gfx-texture #:present-vkgfx-prepare-gfx-unit
     #:*present-trace* #:*present-format-verbose*))

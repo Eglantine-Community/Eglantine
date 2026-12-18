@@ -8,7 +8,7 @@
 ;; the vulkan resolute (tests/present/gpu.cmake) it prints pixels of the
 ;; shown frame.
 
-(in-package :rsxvk)
+(in-package :sys.ps3.present)
 
 (defconstant +io+ #x10000000)           ; IO offset 0
 (defconstant +control+ #x0FFFF000)

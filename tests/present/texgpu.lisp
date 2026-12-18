@@ -17,7 +17,7 @@
 ;;   vertex    the colour (array 3, through the vertex program) in F, SF, S1,
 ;;             UB and CMP formats
 
-(in-package :rsxvk)
+(in-package :sys.ps3.present)
 
 (defconstant +local+ #xC0000000)
 
@@ -301,7 +301,7 @@
       (host-write-string "rtt:")
       (texgpu-pixels 2 4)
       (host-write-string "render to texture lookups ")
-      (host-write-udec (tc-rtt *texcache*))
+      (host-write-udec (pc-tex-rtt (vgx-pc *vkgfx*)))
       (host-newline)
       ;; write-back: the shown surface's first pixel in guest memory, A R G B
       (host-write-string "writeback ")
@@ -334,7 +334,7 @@
       (host-write-string "frames ") (host-write-udec (pr-frames p))
       (host-write-string " draws ") (host-write-udec (pr-draws p))
       (host-write-string " skipped ") (host-write-udec (pr-skipped p))
-      (host-write-string " uploads ") (host-write-udec (tc-uploads *texcache*))
+      (host-write-string " uploads ") (host-write-udec (pc-tex-uploads (vgx-pc *vkgfx*)))
       (host-newline)
       (host-vkp-dump "texgpu.ppm")
       (present-close))))

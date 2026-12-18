@@ -7,7 +7,7 @@
 ;; the real device and prints pixels of the shown frame; in ECL and ctil
 ;; --eval (trace.lisp) the reference device traces the calls instead.
 
-(in-package :rsxvk)
+(in-package :sys.ps3.present)
 
 (defconstant +io+ #x10000000)           ; IO offset 0
 (defconstant +control+ #x0FFFF000)

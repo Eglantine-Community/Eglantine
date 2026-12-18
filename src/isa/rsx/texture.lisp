@@ -318,3 +318,38 @@
         (let ((lw (integer-length (- (rsx-level-blocks code width level) 1)))
               (lh (integer-length (- (rsx-level-blocks code height level) 1))))
           (* bytes (texfmt-morton-3d x y z lw lh (integer-length (- (rsx-level-extent depth level) 1))))))))
+
+(defun rsx-rtt-channel (code ch)
+  "canonical component-swizzle for channel CH (0..3: R G B A) when sampling a colour render target as RSX texture CODE"
+  (declare (type u32 code) (type u8 ch))
+  (case code
+    (#x1009C (gfx-code component-swizzle r))
+    ((#x1009F #x10095 #x1008B #x10098 #x10099)
+     (if (= (logand ch 1) 0) (gfx-code component-swizzle r) (gfx-code component-swizzle g)))
+    (#x10081 (if (= ch 3) (gfx-code component-swizzle one) (gfx-code component-swizzle r)))
+    (#x10094 (if (= (logand ch 1) 0) (gfx-code component-swizzle one) (gfx-code component-swizzle r)))
+    ((#x1009E #x10084 #x1008F #x1009D)
+     (if (= ch 3) (gfx-code component-swizzle one) (+ (gfx-code component-swizzle r) ch)))
+    (otherwise (+ (gfx-code component-swizzle r) ch))))
+
+(defun rsx-depth-texture-format-p (code)
+  "T when RSX texture format CODE is a depth texture format"
+  (declare (type u32 code))
+  (<= #x10090 code #x10093))
+
+(defun rsx-rtt-depth-color-bits (code)
+  "shader control bits when sampling a depth render target as RSX colour format CODE (0 if not applicable)"
+  (declare (type u32 code))
+  (cond ((= code #x1009E) #xC000) ((= code #x10085) #x4000) (t 0)))
+
+(defun rsx-guest-index (rsx k)
+  "index K of the RSX's index array (big-endian u16 or u32), with the restart index as #xFFFFFFFF"
+  (declare (type rsx rsx) (type u32 k))
+  (let* ((g (rsx-gfx rsx))
+         (wide (= (gfx-ref g index type) (gfx-code index-type uint32)))
+         (at (wrap 32 (+ (gfx-ref g index address) (* (if wide 4 2) k))))
+         (i (if wide (mem-read 32 at) (mem-read 16 at))))
+    (if (and (= (gfx-ref g primitive restart) 1)
+             (= i (logand (gfx-ref g primitive restart-index) (if wide #xFFFFFFFF #xFFFF))))
+        #xFFFFFFFF
+        i)))
