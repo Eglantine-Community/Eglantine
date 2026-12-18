@@ -41,12 +41,13 @@
 ;;;;   cancel after that point misses them), and 8 status arrays of 256 entries. More is E_OUTOFMEMORY.
 ;;;; - Not implemented, each counted in *DS-REFUSED* by its reason:
 ;;;;   0 retired: a zlib request is decoded (above).
-;;;;   1 GDeflate tile stream: the public sources give the 8-byte tile header ([GDEFLATE]: id 04h, magic id ^ 0ffh,
-;;;;   numTiles, tileSizeIdx, lastTileSize), 64 KiB tiles and 32 lanes ([GDEFLATE], [LIBDEFLATE-GDEFLATE]). Not decoded
-;;;;   yet, for three reasons: the tile table's entry meaning is read two ways (the wrapper: entry 0 is the last tile's
-;;;;   size; Blackwall [BLACKWALL2]: every entry an end offset); tileSizeIdx is 1 in the header comment and 0 in
-;;;;   Blackwall; and the exact refill and advance timing of the lanes is not quoted verbatim. A decoder written now
-;;;;   would be a guess, so the tile is refused and counted until those are read (*(unverified)*).
+;;;;   1 retired: a GDeflate request is decoded by lib's gdeflate-decode (src/lib/gdeflate.lisp, ported from
+;;;;   [GDEFLATE] and [LIBDEFLATE-GDEFLATE], both read verbatim). Its tile table is read as the Microsoft wrapper reads
+;;;;   it (entry 0: the last tile's size; entries 1.. the tile starts). Blackwall [BLACKWALL2] reads every entry as an
+;;;;   end offset, which the verbatim source does not do, so that reading is not followed. tileSizeIdx is not read
+;;;;   (the reference ignores it; the header comment says it must be 1). The stream is decoded into the staging area
+;;;;   and copied only when all of it decodes. *(unverified: no GDeflate stream from a console or a reference tool
+;;;;   has been decoded here; the tests build their streams from the reader's own schedule)*
 ;;;;   2 BCPack stream and BCPack decompress: Blackwall's bcpack.h says the packed stream has no header (the caller gives
 ;;;;   the format and the block count), and its 12 or 16 rANS lanes, 128 models and tables are Blackwall's own model
 ;;;;   with no console source ([BLACKWALL2]). Blackwall's ROADMAP lists a real BCPack
@@ -257,6 +258,25 @@
                               (t (ds-copy-bytes dst buf r) 0))
                    (setq *stage-top* mark))))))))
 
+(defun ds-gdeflate (dst dsz src ssz)
+  "the GDeflate tile stream of SSZ bytes at SRC (lib's gdeflate-decode, [GDEFLATE], [LIBDEFLATE-GDEFLATE]) decoded into
+   the staging area, copied to DST only when the whole stream decodes -> its HRESULT; *DS-BYTES* the source bytes"
+  (declare (type u64 dst src) (type u32 dsz ssz))
+  (setq *ds-bytes* ssz)
+  (cond ((< ssz 8) +ds-e-fail+)
+        (t
+         (let* ((mark *stage-top*)
+                (buf (if (> dsz stage-size) 0 (stage-alloc dsz))))
+           (declare (type u32 mark buf))
+           (if (= buf 0)
+               (ds-refuse 10)
+               (let ((r (gdeflate-decode src ssz buf dsz)))
+                 (declare (type (signed-byte 32) r))
+                 (prog1 (cond ((= r fmt-e-space) +ds-e-buffer-small+)
+                              ((< r 0) +ds-e-fail+)
+                              (t (ds-copy-bytes dst buf r) 0))
+                   (setq *stage-top* mark))))))))
+
 (defun ds-exec (k)
   "the request of entry K carried out -> its HRESULT; *DS-BYTES* holds the source bytes it read"
   (declare (type u32 k))
@@ -272,7 +292,7 @@
                  ((logtest opt +ds-opt-swizzle-mask+) (ds-refuse 3))
                  ((logtest opt +ds-opt-compress-mask+)
                   (cond ((logtest opt +ds-opt-bcpack+) (ds-refuse 2))
-                        ((logtest opt +ds-opt-gdeflate+) (ds-refuse 1))
+                        ((logtest opt +ds-opt-gdeflate+) (ds-gdeflate dst dsz src ssz))
                         (t (ds-zlib dst dsz src ssz))))
                  ((> ssz dsz) +ds-e-buffer-small+)
                  ((= (ds-overlap-p dst dsz src ssz) 1) (ds-refuse 6))
