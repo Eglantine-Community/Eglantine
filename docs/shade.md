@@ -27,8 +27,8 @@ time and writes the translator that runs.
 | `src/core/shade.lisp` | the abstract programmable pipeline: stages, interfaces, 4-lane values, the shading machine |
 | `src/isa/rsx/vp.lisp`, `fp.lisp` | the RSX's vertex and fragment programs: encodings, decoders, semantics, interpreters, assemblers |
 | `src/isa/spirv/shade.lisp` | the pipeline in SPIR-V, at run time: registers, interface slots, uniform banks, samplers, control, a test harness |
-| `src/isel/rsxspv.lisp` | the pair at build time: RSX operations covered by SPIR-V tiles, the generated emitters |
-| `src/isel/rsxspvt.lisp` | the pair at run time: the translator (operands, writeback, precisions, control flow, the stage interface) |
+| `src/isel/rsxgrv.lisp` | RSX vertex and fragment programs lowered to `core:grv` RVSDG graphs (operations covered at build time; structured flow, stage keys and interfaces at run time) |
+| `src/isel/grvspv.lisp` | `core:grv` RVSDG graphs lowered to SPIR-V (Compute, Vertex, and Fragment stages) |
 | `src/isa/nv2a/vp.lisp`, `combine.lisp` | the Xbox NV2A's vertex program (MAC and ILU slots) and register combiners |
 | `src/isel/guest-nv2a.lisp` | the NV2A's vertex program lane maps and lowering to `grv` RVSDG nodes (`grvspv` compiles to SPIR-V; no run-time translator yet) |
 | `src/isel/rsxvkpg.lisp` | modules per program and key, cached; constants uploaded per draw |
@@ -424,11 +424,9 @@ The translator is generated from SM53's description (`define-spv-translator`,
 | Test | What |
 |---|---|
 | `rsx_vp`, `rsx_fp` | decoders on every operation, listings of BLES02219's programs (`tests/isa/rsx/gta`), the interpreters (branches, loops, aliasing) |
-| `isel_rsxspv` | the plans, each tile's normal form against the SPIR-V semantics, each covering against the RSX semantics |
-| `isel_rsxspvlane` | the lane functions' covers: every choice covered, each against its lane function on special and random lanes, and against the precision functions they replaced |
-| `isel_rsxspvvec` | the vector functions' covers: the shuffle and the select against SPIR-V's semantics on every selector and mask, each cover against its function on every choice and on special and random vectors |
-| `isel_rsxspv_val` | 112 modules (every operation, control flow, precisions, texture kinds, state variants, BLES02219's programs) through `spirv-val` |
-| `lower_rsxspv` | the translator lowered to C on BLES02219's programs |
+| `isel_grvspv_gfx` | `grvspv.lisp` Vertex and Fragment graphics stages (inputs, outputs, built-ins, `cbank`, `sample` dims/LOD/shadow/unnorm, `ddx`/`ddy`, `kill`/`demote`, stage refusals) through `spirv-val` |
+| `isel_rsxspv_val` | 112 modules (every operation, control flow, precisions, texture kinds, state variants, reference game programs) via `rsxgrv` -> `grvspv` through `spirv-val` |
+| `lower_rsxspv` | `rsxgrv` -> `grvspv` lowered to C on reference game programs |
 | `isel_rsxspv_gpu` | 52 random and structured programs, the interpreters against the device (compute harness, `tests/isel/gpurun.c`) |
 | `present_gpu`, `present_texgpu` | frames drawn with translated programs on the device |
 | `isel_rsxgrv` | fragment programs as graphs against FP-RUN, and vertex programs against VP-RUN: each operation, ARL's edges, random dual-issue programs, loops, calls, recursion past the stack, an entry inside a loop, the limit, random flow; on grvrun's eight lanes, bit for bit |

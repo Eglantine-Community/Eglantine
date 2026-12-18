@@ -11,14 +11,15 @@
 
 (in-package :isel)
 
-(defvar *rs* (make-rsx-shade))
+(defvar *rkey* (make-rsx-shade-key))
+(defvar *rslots* (make-array 256 :element-type 'u32 :initial-element 0))
+(defvar *rcount* 0)
 (defvar *modules* 0)
 
-(defun write-module (name)
-  (let ((n (rss-count *rs*)))
-    (file-out-words (format nil "~A.spv" name) (loop for i below n collect (aref (rss-words *rs*) i)))
-    (incf *modules*)
-    (format t "~A ~D words~:[~; (~D not translated)~]~%" name n (> (rss-failures *rs*) 0) (rss-failures *rs*))))
+(defun write-module (name n)
+  (file-out-words (format nil "~A.spv" name) (loop for i below n collect (aref *gs-words* i)))
+  (incf *modules*)
+  (format t "~A ~D words~:[~; (~D not translated)~]~%" name n (> *rsxgrv-untranslated* 0) *rsxgrv-untranslated*))
 
 (defun vp-program (insns &optional (start 0))
   (let ((prog (make-array 2176 :element-type '(unsigned-byte 32) :initial-element 0)))
@@ -27,13 +28,22 @@
     prog))
 
 (defun vp-module (name insns &optional (start 0))
-  (rsx-vp-translate *rs* (vp-program insns start) start)
-  (write-module name))
+  (setq *gs-use-iface* 1 *gs-harness* 0 *gs-nan-preserve* 0 *gs-denorm-preserve* 0 *gs-allow-fpow* 1)
+  (let ((ok (rsxgrv-vp-stage-graph (vp-program insns start) start 65536 *rkey* *gs-iface* 0)))
+    (let ((n (if (= ok 1) (grvspv-compile-vs) 0)))
+      (setq *gs-use-iface* 0)
+      (when (= n 0) (error "vp-module ~A failed: rsxgrv=~D grvspv=~D kind=~D" name *rsxgrv-why* *grvspv-why* *grvspv-why-kind*))
+      (write-module name n))))
 
 (defun fp-module (name slots &optional (address #x20000))
   (loop for w in (isa.rsx::fp-memory-words slots) for a from address by 4 do (mem-write 32 a w))
-  (rsx-fp-translate *rs* address)
-  (write-module name))
+  (setq *gs-use-iface* 1 *gs-harness* 0 *gs-nan-preserve* 0 *gs-denorm-preserve* 0 *gs-allow-fpow* 1)
+  (let ((nc (rsxgrv-fp-stage-graph address *rkey* *gs-iface* *rslots*)))
+    (setq *rcount* (if (= nc #xFFFFFFFF) 0 nc))
+    (let ((n (if (/= nc #xFFFFFFFF) (grvspv-compile-fs) 0)))
+      (setq *gs-use-iface* 0)
+      (when (= n 0) (error "fp-module ~A failed: rsxgrv=~D grvspv=~D kind=~D" name *rsxgrv-why* *grvspv-why* *grvspv-why-kind*))
+      (write-module name n))))
 
 ;;; vertex programs: each vector operation, each scalar operation (writing o[0], end)
 (let ((s0 (isa.rsx::vp-src-bits :input 0)) (s1 (isa.rsx::vp-src-bits :const 0 :swz "yzwx"))
@@ -51,7 +61,7 @@
                                              :end t))))))
 
 ;;; vertex: relative constants, saturation, conditional writes, clip planes and the output mask
-(setf (rsk-clip-control (rss-key *rs*)) #x210021 (rsk-output-mask (rss-key *rs*)) #x3FFFFF)
+(setf (rsk-clip-control *rkey*) #x210021 (rsk-output-mask *rkey*) #x3FFFFF)
 (vp-module "vp-modifiers"
            (list (isa.rsx::vp-assemble :vec 'isa.rsx::varl :dtmp 1 :src0 (isa.rsx::vp-src-bits :input 0) :vmask "x")
                  (isa.rsx::vp-assemble :vec 'isa.rsx::vmov :dtmp 63 :src0 (isa.rsx::vp-src-bits :input 0 :swz "w"))
@@ -60,7 +70,7 @@
                  (isa.rsx::vp-assemble :vec 'isa.rsx::vadd :vres t :dst 0 :cct t :cond 4 :csw "xxyy"
                                        :src0 (isa.rsx::vp-src-bits :temp 2) :src2 (isa.rsx::vp-src-bits :const 0) :csrc 500
                                        :end t)))
-(setf (rsk-clip-control (rss-key *rs*)) 0 (rsk-output-mask (rss-key *rs*)) #xFFFFFFFF)
+(setf (rsk-clip-control *rkey*) 0 (rsk-output-mask *rkey*) #xFFFFFFFF)
 
 ;;; vertex: branches, calls, static branches (the dispatcher)
 (vp-module "vp-flow"
@@ -88,7 +98,7 @@
                      (isa.rsx::fp-constant 0.5 2.0 -1.0 4.0)))))
 
 ;;; fragment: precisions, scale, conditions, half outputs, R/H aliasing, depth export
-(setf (rsk-shader-control (rss-key *rs*)) #x0E)
+(setf (rsk-shader-control *rkey*) #x0E)
 (fp-module "fp-precision"
            (list (isa.rsx::fp-assemble 'isa.rsx::mad :dst 1 :prec 2 :scale 6 :setcc t :src0 (isa.rsx::fp-src-bits :input 0)
                                        :attr 1 :src1 (isa.rsx::fp-src-bits :input 0 :neg t) :p1 3 :abs1 t
@@ -99,7 +109,7 @@
                                        :mask "y" :prec 1)
                  (isa.rsx::fp-assemble 'isa.rsx::mov :dst 1 :half t :sat t :src0 (isa.rsx::fp-src-bits :input 0) :persp t
                                        :attr 6 :end t)))
-(setf (rsk-shader-control (rss-key *rs*)) #x40)
+(setf (rsk-shader-control *rkey*) #x40)
 
 ;;; fragment: structured control flow, kills, an indexed input
 (fp-module "fp-flow"
@@ -117,7 +127,7 @@
                  (isa.rsx::fp-assemble 'isa.rsx::mov :dst 0 :src0 (isa.rsx::fp-src-bits :temp 1) :end t)))
 
 ;;; fragment: two-sided colours, flat shading, four targets, alpha test, window origin, 16-bit exports
-(let ((k (rss-key *rs*)))
+(let ((k *rkey*))
   (setf (rsk-two-side k) 1 (rsk-flat k) 1 (rsk-targets k) 4 (rsk-alpha-test k) 1 (rsk-alpha-func k) 4
         (rsk-window-origin k) 1 (rsk-shader-control k) 0)
   (fp-module "fp-state"
@@ -129,7 +139,7 @@
         (rsk-window-origin k) 0 (rsk-shader-control k) #x40))
 
 ;;; fragment: textures of every kind, the texture layer's format work, each sampling form
-(let ((k (rss-key *rs*)))
+(let ((k *rkey*))
   (dotimes (u 6) (setf (aref (rsk-tex-kind k) u) u))
   (setf (aref (rsk-tex-control k) 1) #x3FFF)
   (fp-module "fp-textures"
@@ -149,17 +159,25 @@
                                                  :end t))))
   (dotimes (u 16) (setf (aref (rsk-tex-kind k) u) 1 (aref (rsk-tex-control k) u) 0)))
 
-;;; GTA SA's programs
+;;; Reference game programs
 (dolist (p isa.rsx::*gta-vps*)
   (destructuring-bind (name start &rest words) p
     (let ((prog (make-array 2176 :element-type '(unsigned-byte 32) :initial-element 0)))
       (loop for w in words for i from (* 4 start) do (setf (aref prog i) w))
-      (rsx-vp-translate *rs* prog start)
-      (write-module (subseq name 0 7)))))
+      (setq *gs-use-iface* 1 *gs-harness* 0 *gs-nan-preserve* 0 *gs-denorm-preserve* 0 *gs-allow-fpow* 1)
+      (let* ((ok (rsxgrv-vp-stage-graph prog start 65536 *rkey* *gs-iface* 0))
+             (n (if (= ok 1) (grvspv-compile-vs) 0)))
+        (setq *gs-use-iface* 0)
+        (when (= n 0) (error "vp ~A failed: rsxgrv=~D grvspv=~D kind=~D" name *rsxgrv-why* *grvspv-why* *grvspv-why-kind*))
+        (write-module (subseq name 0 7) n)))))
 (dolist (p isa.rsx::*gta-fps*)
   (destructuring-bind (name address &rest words) p
     (loop for w in words for a from address by 4 do (mem-write 32 a w))
-    (rsx-fp-translate *rs* address)
-    (format t "  constants at slots~{ ~D~}~%" (loop for i below (rss-const-count *rs*) collect (aref (rss-const-slot *rs*) i)))
-    (write-module (subseq name 0 7))))
+    (setq *gs-use-iface* 1 *gs-harness* 0 *gs-nan-preserve* 0 *gs-denorm-preserve* 0 *gs-allow-fpow* 1)
+    (let* ((nc (rsxgrv-fp-stage-graph address *rkey* *gs-iface* *rslots*))
+           (n (if (/= nc #xFFFFFFFF) (grvspv-compile-fs) 0)))
+      (setq *gs-use-iface* 0)
+      (when (= n 0) (error "fp ~A failed: rsxgrv=~D grvspv=~D kind=~D" name *rsxgrv-why* *grvspv-why* *grvspv-why-kind*))
+      (format t "  constants at slots~{ ~D~}~%" (loop for i below nc collect (aref *rslots* i)))
+      (write-module (subseq name 0 7) n))))
 (format t "~D modules~%" *modules*)

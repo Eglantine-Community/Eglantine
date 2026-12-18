@@ -1,7 +1,0 @@
-OpVectorShuffle as vec4-swizzle: 256 selectors, 0 differ
-OpVectorShuffle as vec4-merge: 16 masks, 0 differ
-OpSelect as vec4-merge: 16 masks, 0 differ
-vp-operand-value: cost 8320, 144 choices x vectors, the cover computes it on all
-fp-operand-value: cost 111268, 864 choices x vectors, the cover computes it on all
-shade-write-merge: cost 11700, 960 choices x vectors, the cover computes it on all
-[exit 0]

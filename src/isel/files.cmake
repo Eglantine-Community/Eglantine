@@ -276,6 +276,12 @@ foreach(host ${XSPE_GPU_ISAS} ${XSPE_HOST})
     string(TOUPPER ${h} name)
     list(APPEND XSPE_LISP ${XSPE_ISEL_${name}})
 endforeach()
+# on Vulkan (XSPE_GPU=vk) when RSX is a guest, RSX shaders route through core:grv (rsxgrv.lisp -> grvspv.lisp,
+# after XSPE_ISEL_SPV; cmake/kit.cmake inserts grvspvpl.lisp right after grvspv.lisp)
+if(XSPE_GPU STREQUAL "vk" AND "rsx" IN_LIST XSPE_GUESTS)
+    list(APPEND XSPE_LISP ${XSPE_ISEL_GRV} ${CMAKE_CURRENT_LIST_DIR}/grvspv.lisp
+        ${CMAKE_CURRENT_LIST_DIR}/rsxgrv.lisp)
+endif()
 # on non-Vulkan hosts with a compute rasterizer where present loads before isel (amdgpu, sw),
 # the PS2 GS uses the same host-neutral SX shaders and gsvk queue over sxgrv + PRESENT-RASTER-*
 # (adreno and i915 load isel before present, so src/present/files.cmake appends XSPE_ISEL_GSVK after present)

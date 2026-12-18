@@ -27,29 +27,35 @@
           (set-reg #x0208 fmt)
           (check (format nil "packer-on-float-fmt-~D" fmt) (= (isa.rsx:rsx-srgb-output-p rsx) 0)))))
 
-    ;; 2. SPIR-V translator (rsxspvt.lisp): MOV H0, c0 with srgb-output 0 vs 1
-    (let* ((rs (make-rsx-shade))
-           (k (rss-key rs))
+    ;; 2. SPIR-V translator (rsxgrv -> grvspv): MOV H0, c0 with srgb-output 0 vs 1
+    (let* ((k (make-rsx-shade-key))
+           (cslots (make-array 256 :element-type 'u32 :initial-element 0))
            (addr #x24000)
            (slots (list (isa.rsx::fp-assemble 'isa.rsx::mov :dst 0 :half t
                                               :src0 (isa.rsx::fp-src-bits :const 0) :end t)
                         (isa.rsx::fp-constant 0.25 0.002 0.75 0.5))))
-      (loop for w in (isa.rsx::fp-memory-words slots) for a from addr by 4 do (mem-write 32 a w))
-      ;; 16-bit exports: srgb-output=1 changes hash and emits linear->sRGB instructions
-      (setf (rsk-shader-control k) 0 (rsk-srgb-output k) 0)
-      (let ((h0 (rsx-shade-key-hash k 1 0))
-            (n0 (rsx-fp-translate rs addr)))
-        (setf (rsk-srgb-output k) 1)
-        (let ((h1 (rsx-shade-key-hash k 1 0))
-              (n1 (rsx-fp-translate rs addr)))
-          (check "spv-hash-differs" (/= h0 h1))
-          (check "spv-srgb-emits-ops" (and (> n0 0) (> n1 n0)))))
-      ;; 32-bit exports (#x40): srgb-output=1 must not emit sRGB encode
-      (setf (rsk-shader-control k) #x40 (rsk-srgb-output k) 0)
-      (let ((n0 (rsx-fp-translate rs addr)))
-        (setf (rsk-srgb-output k) 1)
-        (let ((n1 (rsx-fp-translate rs addr)))
-          (check "spv-fp32-skips-srgb" (and (> n0 0) (= n0 n1)))))
+      (flet ((compile-fp (a)
+               (setq *gs-use-iface* 1 *gs-harness* 0 *gs-nan-preserve* 0 *gs-denorm-preserve* 0 *gs-allow-fpow* 1)
+               (let* ((nc (rsxgrv-fp-stage-graph a k *gs-iface* cslots))
+                      (n (if (/= nc #xFFFFFFFF) (grvspv-compile-fs) 0)))
+                 (setq *gs-use-iface* 0)
+                 n)))
+        (loop for w in (isa.rsx::fp-memory-words slots) for a from addr by 4 do (mem-write 32 a w))
+        ;; 16-bit exports: srgb-output=1 changes hash and emits linear->sRGB instructions
+        (setf (rsk-shader-control k) 0 (rsk-srgb-output k) 0)
+        (let ((h0 (rsx-shade-key-hash k 1 0))
+              (n0 (compile-fp addr)))
+          (setf (rsk-srgb-output k) 1)
+          (let ((h1 (rsx-shade-key-hash k 1 0))
+                (n1 (compile-fp addr)))
+            (check "spv-hash-differs" (/= h0 h1))
+            (check "spv-srgb-emits-ops" (and (> n0 0) (> n1 n0)))))
+        ;; 32-bit exports (#x40): srgb-output=1 must not emit sRGB encode
+        (setf (rsk-shader-control k) #x40 (rsk-srgb-output k) 0)
+        (let ((n0 (compile-fp addr)))
+          (setf (rsk-srgb-output k) 1)
+          (let ((n1 (compile-fp addr)))
+            (check "spv-fp32-skips-srgb" (and (> n0 0) (= n0 n1))))))
 
       ;; 3. grv graph (rsxgrv.lisp): used by SW-x64, Raw RDNA, and Raw Adreno
       (let ((gh0 (rsxgrv-fp-hash addr 0))
