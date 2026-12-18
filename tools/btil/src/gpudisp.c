@@ -2737,8 +2737,6 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	void (*log_fn)(uint32_t, uint64_t, uint32_t, uint64_t) = NULL;
 	int force_fail, force_gpu, trapped = 0;
 
-	(void)gl;
-	(void)gp;
 	if (n == 0)
 		return;
 
@@ -2835,10 +2833,19 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	if (cpu_per == 0)
 		cpu_per = 1u;
 
-	/* the dispatch runs every iteration on the GPU: the whole batch there (probe_batch_fs: its launch and copies,
-	 * then n iterations at the device's rate, but no less than one iteration's chain of ops in a lane alone)
-	 * against the whole batch on the CPU (plancore's price, docs/ctil.md) */
+	/* the dispatch runs every iteration on the GPU: compare the whole batch there against the whole batch on the
+	 * CPU, honoring both the runtime device probe (probe_batch_fs) and calibrated compile-time prices (gl, gp,
+	 * cal_lat_fs from plancore / --gpu-cal) when supplied */
 	gpu_total = probe_batch_fs(&probe, n, ops, up_bytes + rb_bytes);
+	if (gl > 0 || gp > 0 || kdesc->cal_lat_fs > 0) {
+		uint64_t cal_work = sat_mul_u64((uint64_t)n, gp);
+		uint64_t cal_total;
+		if (kdesc->cal_lat_fs > cal_work)
+			cal_work = kdesc->cal_lat_fs;
+		cal_total = (gl + cal_work < gl) ? UINT64_MAX : gl + cal_work;
+		if (cal_total > gpu_total)
+			gpu_total = cal_total;
+	}
 	cpu_total = sat_mul_u64((uint64_t)n, cpu_per);
 	if (!force_gpu && gpu_total >= cpu_total) {
 		free(buf_byte_offs);

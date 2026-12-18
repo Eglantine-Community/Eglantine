@@ -136,6 +136,7 @@ struct ctil_gpu_kernel_desc {
 	uint8_t ban_opsrem_ok;
 	const struct ctil_gpu_kernel_blob *blobs;
 	uint32_t nblobs;
+	uint64_t cal_lat_fs; /* calibrated single-item lane latency floor (fs, 0 if uncalibrated) */
 };
 
 struct ctil_gpu_launch_req {

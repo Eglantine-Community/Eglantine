@@ -7117,7 +7117,7 @@ static cv lw_independent(fctx *c, L form, int want)
 					emit(c, "CTIL_LANES");
 				sb_add_depth(c->out, lb.p ? lb.p : "", c->ind - base_ind);
 			} else if (p == PLAN_GPU)
-				kn_emit(c, form, lvar, body, capt, it, nv, &gi, &f, gpu_launch, gpu_per, cpu_per);
+				kn_emit(c, form, lvar, body, capt, it, nv, &gi, &f, gpu_launch, gpu_per, gpu_lat, cpu_per);
 			else
 				indep_workers(c, form, lvar, body, capt, it, nv);
 			if (!last) {
@@ -10222,7 +10222,7 @@ void lower_program(FILE *out, const char *resolutes, const char *engine)
 		     "struct ctil_gpu_buf_desc { void *host_ptr; uint32_t len; uint8_t elem_bytes; uint8_t signed_elem; uint8_t flags; uint8_t is_float; };\n"
 		     "struct ctil_gpu_scalar_desc { uint32_t ctx_off; uint8_t size_bytes; uint8_t signed_val; uint8_t is_bool; uint8_t is_float; const void *addr; };\n"
 		     "struct ctil_gpu_kernel_blob { const char *backend; const void *code; uint32_t code_bytes; uint8_t needs_int64; uint8_t ban_opsrem_ok; };\n"
-		     "struct ctil_gpu_kernel_desc { const struct ctil_gpu_buf_desc *bufs; uint32_t nbufs; const struct ctil_gpu_scalar_desc *scalars; uint32_t nscalars; uint64_t ops_per_item; uint8_t has_exec_counter; uint8_t needs_int64; uint8_t ban_opsrem_ok; const struct ctil_gpu_kernel_blob *blobs; uint32_t nblobs; };\n"
+		     "struct ctil_gpu_kernel_desc { const struct ctil_gpu_buf_desc *bufs; uint32_t nbufs; const struct ctil_gpu_scalar_desc *scalars; uint32_t nscalars; uint64_t ops_per_item; uint8_t has_exec_counter; uint8_t needs_int64; uint8_t ban_opsrem_ok; const struct ctil_gpu_kernel_blob *blobs; uint32_t nblobs; uint64_t cal_lat_fs; };\n"
 		     "#endif\n"
 		     "#define CTIL_GPU_FOR_KERNEL(fn, ctx, n, kdesc, gl, gp, cp) do { (void)(kdesc); (void)(gl); "
 		     "(void)(gp); (void)(cp); CTIL_PAR_FOR((fn), (ctx), (n)); } while (0)\n#endif\n"

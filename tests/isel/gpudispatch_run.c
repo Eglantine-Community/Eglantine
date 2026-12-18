@@ -358,7 +358,51 @@ int main(void)
 		}
 	}
 
-	printf("PASS: gpudispatch_run (a)-(f) verified on %s slot %u\n",
+	/* (g) Calibrated gl/gp/cal_lat_fs passed to ctil_gpu_for are honored (not ignored):
+	 *     even when the runtime ALU probe would prefer GPU for 100000 items, an expensive calibrated
+	 *     per-kernel price (gp > cp, or cal_lat_fs >= n * cp) skips GPU via cpu_priced_skips. */
+	{
+		struct ctil_gpu_stats gst;
+		static const uint32_t dummy_spv[1] = {0x07230203u};
+		struct ctil_gpu_kernel_blob kb;
+		struct ctil_gpu_kernel_desc kd;
+		memset(&kb, 0, sizeof kb);
+		kb.backend = "vk";
+		kb.code = dummy_spv;
+		kb.code_bytes = (uint32_t)sizeof dummy_spv;
+		kb.ban_opsrem_ok = 1u;
+		memset(&kd, 0, sizeof kd);
+		kd.ops_per_item = 256u;
+		kd.has_exec_counter = 1u;
+		kd.ban_opsrem_ok = 1u;
+		kd.blobs = &kb;
+		kd.nblobs = 1u;
+
+		ctil_gpu_reset_stats();
+		/* gp = 200 ns/item > cp = 100 ns/item -> must skip GPU by price */
+		ctil_gpu_for(noop_fn, NULL, 100000u, &kd, UINT64_C(1000000), UINT64_C(200000000), UINT64_C(100000000));
+		ctil_gpu_get_stats(&gst);
+		if (gst.gpu_dispatches != 0 || gst.cpu_fallbacks != 0 || gst.cpu_priced_skips != 1u) {
+			fprintf(stderr, "FAIL(g1): calibrated gp>cp expected priced skip, got gpu=%llu fb=%llu skips=%llu\n",
+			        (unsigned long long)gst.gpu_dispatches, (unsigned long long)gst.cpu_fallbacks,
+			        (unsigned long long)gst.cpu_priced_skips);
+			return 1;
+		}
+
+		/* cal_lat_fs = 50 ms >= n * cp (10 ms) -> must skip GPU by calibrated lane floor */
+		kd.cal_lat_fs = UINT64_C(50000000000000);
+		ctil_gpu_reset_stats();
+		ctil_gpu_for(noop_fn, NULL, 100000u, &kd, UINT64_C(1000000), UINT64_C(1000), UINT64_C(100000000));
+		ctil_gpu_get_stats(&gst);
+		if (gst.gpu_dispatches != 0 || gst.cpu_fallbacks != 0 || gst.cpu_priced_skips != 1u) {
+			fprintf(stderr, "FAIL(g2): calibrated cal_lat_fs expected priced skip, got gpu=%llu fb=%llu skips=%llu\n",
+			        (unsigned long long)gst.gpu_dispatches, (unsigned long long)gst.cpu_fallbacks,
+			        (unsigned long long)gst.cpu_priced_skips);
+			return 1;
+		}
+	}
+
+	printf("PASS: gpudispatch_run (a)-(g) verified on %s slot %u\n",
 	       st.last_backend ? st.last_backend : "unknown", st.last_slot);
 	return 0;
 }
