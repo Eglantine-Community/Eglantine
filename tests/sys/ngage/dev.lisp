@@ -45,6 +45,14 @@
   (setf (aref (arm-r *cpu*) 0) #x00400000 (aref (arm-r *cpu*) 1) 512)
   (symbian-swi *cpu* #x09)              ; AudioWrite
   (chk "audio-samples" *audio-samples* 512)
+  ;; Stop on the instruction budget just after a Thumb KeypadRead.
+  (setq *ng-entry* (+ +code-base+ 1) *insn-limit* 1)
+  (ng-write16 +code-base+ (isa-encode 'isa.a32::t16 'isa.a32::svc-t1 :imm8 6))
+  (ngage-boot)
+  (ngage-run)
+  (chk "thumb-svc" (aref (arm-r *cpu*) 0) #x55)
+  (chk "thumb-next" (arm-pc *cpu*) (+ +code-base+ 2))
+  (chk "insn-limit" *ngage-stop* 1)
   (chk "unmapped-zero" (wrap 32 *ng-unmapped*) 0)
 
   (format t "ngage_dev: ~D failures~%" *fail*))

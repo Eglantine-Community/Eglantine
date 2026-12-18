@@ -38,20 +38,6 @@
       (zb-write32 (+ vtbl (* i 4)) (emit-trampoline (+ base-slot i) (+ base-swi i)))))
   nil)
 
-(defun brew-install-tables ()
-  "Populate IShell, IDisplay, IHeap, ISound and IGLES objects, vtables and ARM trampolines in SDRAM."
-  ;; IShell (SWI 0x10..0x15): AddRef, Release, CreateInstance, GetDeviceInfo, GetUpTimeMS, CloseApplet
-  (install-iface +ishell-ptr+   0  #x10 6)
-  ;; IDisplay (SWI 0x20..0x25): AddRef, Release, GetDeviceBitmap, ClearScreen, FillRect, Update
-  (install-iface +idisplay-ptr+ 8  #x20 6)
-  ;; IHeap (SWI 0x30..0x33): AddRef, Release, Malloc, Free
-  (install-iface +iheap-ptr+    16 #x30 4)
-  ;; ISound (SWI 0x40..0x42): AddRef, Release, WritePCM
-  (install-iface +isound-ptr+   24 #x40 3)
-  ;; IGLES (SWI 0x50..0x55): AddRef, Release, glClearColor, glClear, glDrawRect, eglSwapBuffers
-  (install-iface +igles-ptr+    32 #x50 6)
-  nil)
-
 (defun fb-fill-rect (x y w h rgb565)
   "Fill an RGB565 rectangle clipped to the active MDP framebuffer."
   (declare (type u32 x y w h) (type u16 rgb565))
@@ -71,20 +57,7 @@
   (declare (type u8 r g b))
   (logior (ash (ash r -3) 11) (ash (ash g -2) 5) (ash b -3)))
 
-(define-swi-hook-macro defbrew
-  :abi :aapcs32
-  :at +brew-stub-base+
-  :selector :imm
-  :selector-mask #xFF
-  :prefix "BREW/SWI-"
-  :package :sys.zeebo
-  :outcomes (:go :ended)
-  :cpu-sym cpu
-  :cpu-type arm
-  :arg-type u32
-  :reg-form (lambda (idx) `(aref (arm-r cpu) ,idx))
-  :stack-form (lambda (off) `(zb-read32 (wrap 32 (+ (aref (arm-r cpu) 13) ,off))))
-  :ret-form (lambda (place val) `(setf (aref (arm-r cpu) ,(second place)) (wrap 32 ,val))))
+(define-arm-swi-hooks defbrew cpu +brew-stub-base+ "BREW/SWI-")
 
 ;;; ---- Shared COM AddRef / Release across IShell, IDisplay, IHeap, ISound, IGLES ----
 
@@ -197,3 +170,18 @@
   :doc "Dispatch BREW vtable / SWI call NUM on CPU."
   :prologue ((setq *brew-calls* (+ *brew-calls* 1)))
   :otherwise ((setf (aref (arm-r cpu) 0) #xFFFFFFFF)))
+
+;; Each interface owns eight trampoline slots. Its hooks start at the
+;; selector's high nibble and must form a dense vtable from AddRef onward.
+(defmacro define-brew-tables (&rest interfaces)
+  (let ((ids (mapcar #'first (hook-syscalls :aapcs32 +brew-stub-base+))))
+    `(defun brew-install-tables ()
+       ,@(loop for (obj slot base) in interfaces
+               for n = (count-if (lambda (id) (= (logand id #xF0) base)) ids)
+               do (unless (and (<= 2 n 8) (loop for i below n always (member (+ base i) ids)))
+                    (error "invalid BREW method selectors for ~S" obj))
+               collect `(install-iface ,obj ,slot ,base ,n))
+       nil)))
+
+(define-brew-tables (+ishell-ptr+ 0 #x10) (+idisplay-ptr+ 8 #x20) (+iheap-ptr+ 16 #x30)
+                    (+isound-ptr+ 24 #x40) (+igles-ptr+ 32 #x50))

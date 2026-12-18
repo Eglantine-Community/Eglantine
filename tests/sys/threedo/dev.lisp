@@ -7,6 +7,14 @@
   (setq *rom-size* 0)
   (td-power-on 1)
 
+  ;; A guest SWI still enters the SVC vector and returns via the default stub.
+  (td-write32 #x1000 (isa-encode 'isa.a32::a32 'isa.a32::svc-a1 :cond 14 :imm24 1))
+  (setf (arm-pc *cpu*) #x1000)
+  (td-step *cpu*)
+  (unless (= (arm-pc *cpu*) 8) (error "SWI missed SVC vector"))
+  (td-step *cpu*)
+  (unless (= (arm-pc *cpu*) #x1004) (error "SVC return missed next instruction"))
+
   ;; 1. DRAM, VRAM and word-strided NVRAM R/W
   (td-write32 #x00001000 #xCAFEBABE)
   (td-write32 #x00200000 #x03E07C00)

@@ -679,6 +679,20 @@
      ,@(when clock-p `((defun machine-clock () ,clock)))
      ,@(when loaded-p `((defun machine-loaded () ,@loaded nil)))))
 
+(defmacro define-machine-frame (run stop frame-limit insn-limit &key exit-code)
+  "Run to the next frame or instruction limit. Stop 1 is a limit, 2 a fault
+unless the machine has an exit code, in which case 2 exits and 3 faults."
+  `(progn
+     (defun machine-run (until)
+       (declare (type u64 until) (ignore until))
+       (setq ,frame-limit (wrap 64 (+ (machine-frames) 1)) ,insn-limit *opt-insns* ,stop 0)
+       (,run)
+       (case ,stop
+         ,@(when exit-code '((2 +run-exit+)))
+         (,(if exit-code 3 2) +run-fault+)
+         (t +run-go+)))
+     ,@(when exit-code `((defun machine-exit-status () (wrap 32 ,exit-code))))))
+
 ;;; ---- the run --------------------------------------------------------------------------------
 
 (defun window-closed-p ()

@@ -58,11 +58,9 @@
   (declare (type arm cpu))
   (arm-step cpu)
   (setq *insns* (wrap 64 (+ *insns* 1)))
-  (when (/= (arm-exc cpu) 0)
-    (if (= (arm-take-exception cpu) 0)
-        (progn
-          (say 0 "run: ARM60 stopped at $" (hex (arm-pc cpu) 8) ": exception " (udec (arm-exc cpu)))
-          (setq *td-stop* 2))))
+  (arm-handle-exception cpu ()
+    (say 0 "run: ARM60 stopped at $" (hex (arm-pc cpu) 8) ": exception " (udec (arm-exc cpu)))
+    (setq *td-stop* 2))
   (when (= (arm-halted cpu) 1)
     (let ((rem (if (< *line-cycle* +cycles-per-line+)
                    (- +cycles-per-line+ *line-cycle*)
@@ -73,7 +71,5 @@
 
 (defun td-run ()
   "run until a frame ends, a limit is reached, or the ARM60 faults"
-  (let ((cpu *cpu*))
-    (declare (type arm cpu))
-    (run-until-frame-end (*td-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-        (td-step cpu))))
+  (run-until-frame-end (*td-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
+      (td-step *cpu*)))

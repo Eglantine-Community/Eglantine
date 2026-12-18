@@ -50,20 +50,7 @@
           (mem-write 16 (wrap 32 (+ base (* idx 2))) (logand col #xFFFF) :le))))
   nil)
 
-(define-swi-hook-macro defsymbian
-  :abi :aapcs32
-  :at +thunk-base+
-  :selector :imm
-  :selector-mask #xFF
-  :prefix "SYMBIAN/SWI-"
-  :package :sys.ngage
-  :outcomes (:go :ended)
-  :cpu-sym cpu
-  :cpu-type arm
-  :arg-type u32
-  :reg-form (lambda (idx) `(aref (arm-r cpu) ,idx))
-  :stack-form (lambda (off) `(ng-read32 (wrap 32 (+ (aref (arm-r cpu) 13) ,off))))
-  :ret-form (lambda (place val) `(setf (aref (arm-r cpu) ,(second place)) (wrap 32 ,val))))
+(define-arm-swi-hooks defsymbian cpu +thunk-base+ "SYMBIAN/SWI-")
 
 (defsymbian #x00 "Exec::UserExit" :ret :void :args ((reason :u32)) :outcomes (:ended)
   (setq *exit-code* reason *ngage-stop* 2)

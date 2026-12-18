@@ -29,7 +29,5 @@
 
 (defun pce-run ()
   "Run until a frame ends or a limit stops it."
-  (let ((cpu *cpu*))
-    (declare (type m6502 cpu))
-    (run-until-frame-end (*pce-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-      (m6502-step-or-fault cpu (pce-step cpu) *pce-stop* :report nil))))
+  (run-until-frame-end (*pce-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
+      (m6502-step-or-fault *cpu* (pce-step *cpu*) *pce-stop* :report nil)))

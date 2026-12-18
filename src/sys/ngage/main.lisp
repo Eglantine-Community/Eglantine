@@ -38,16 +38,7 @@
   (present:present-video-mode +screen-w+ +screen-h+ 176 208)
   0)
 
-(defun machine-run (until)
-  (declare (type u64 until) (ignore until))
-  (setq *frame-limit* (wrap 64 (+ *frames* 1)) *insn-limit* *opt-insns* *ngage-stop* 0)
-  (ngage-run)
-  (cond ((= *ngage-stop* 2) +run-exit+)
-        ((= *ngage-stop* 3) +run-fault+)
-        (t +run-go+)))
-
-(defun machine-exit-status ()
-  (wrap 32 *exit-code*))
+(define-machine-frame ngage-run *ngage-stop* *frame-limit* *insn-limit* :exit-code *exit-code*)
 
 (defun machine-status ()
   (say 0 "ok frame " (udec *frames*) " insns " (udec *insns*)

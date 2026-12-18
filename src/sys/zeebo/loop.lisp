@@ -51,39 +51,18 @@
 
 (defun zeebo-step ()
   "Execute one ARM11 instruction and dispatch any BREW SWI/SVC. Returns 0=ok, 2=exit, 3=fault."
-  (when (/= *zeebo-stop* 0)
-    (return-from zeebo-step *zeebo-stop*))
-  (let ((pc (arm-pc *cpu*))
-        (thumb (logbitp 5 (arm-cpsr *cpu*))))
-    (declare (type u32 pc))
+  (when (= *zeebo-stop* 0)
     (setf (arm-exc *cpu*) 0)
     (arm-step *cpu*)
     (setq *insns* (+ *insns* 1) *now* (+ *now* 1))
-    (let ((exc (arm-exc *cpu*)))
-      (declare (type u32 exc))
-      (cond
-        ((= exc 0) *zeebo-stop*)
-        ((= exc +exc-syscall+)
-         (let ((imm (if thumb
-                        (zb-read8 pc)
-                        (logand (zb-read32 pc) #xFFFFFF))))
-           (declare (type u32 imm))
-           (setf (arm-pc *cpu*) (wrap 32 (+ pc (if thumb 2 4)))
-                 (arm-exc *cpu*) 0)
-           (brew-svc *cpu* imm)
-           *zeebo-stop*))
-        (t
-         (say 0 "zeebo: cpu exception " (udec exc) " at pc=" (hex pc 8))
-         (setq *zeebo-stop* 3)
-         3)))))
+    (arm-handle-exception *cpu* (:swi brew-svc :vectors nil)
+      (say 0 "zeebo: cpu exception " (udec (arm-exc *cpu*)) " at pc=" (hex (arm-pc *cpu*) 8))
+      (setq *zeebo-stop* 3)))
+  *zeebo-stop*)
 
 (defun zeebo-run-frame ()
   (run-until-frame-end (*zeebo-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
-      (progn
-        (when (>= (zeebo-step) 2)
-          (return))
-        (when (>= *now* *next-event*)
-          (run-events))))
+      (when (and (< (zeebo-step) 2) (>= *now* *next-event*)) (run-events)))
   *zeebo-stop*)
 
 (defun zeebo-run ()

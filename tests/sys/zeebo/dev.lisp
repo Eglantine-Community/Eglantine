@@ -12,7 +12,7 @@
 (defun check (name ok)
   (unless ok
     (setq *fails* (+ *fails* 1))
-    (say 0 "FAIL " name))
+    (format t "FAIL ~A~%" name))
   nil)
 
 (defun run-tests ()
@@ -68,6 +68,12 @@
     (check "mod-clsid" (= *brew-class-id* #x0100ABCD))
     (check "mod-word" (= (zb-read32 +code-base+) #xE1A00000)))
 
+  ;; A Thumb AddRef resumes at the halfword following SVC.
+  (setq *entry-pc* (+ +code-base+ 1))
+  (zb-write16 +code-base+ (isa-encode 'isa.a32::t16 'isa.a32::svc-t1 :imm8 #x10))
+  (zeebo-boot)
+  (check "thumb-svc" (and (= (zeebo-step) 0) (= (aref (arm-r *cpu*) 0) 2)
+                          (= (arm-pc *cpu*) (+ +code-base+ 2)) (= (arm-exc *cpu*) 0)))
   (check "zero-unmapped" (= (+ *unmapped-reads* *unmapped-writes*) 0))
   (say 0 "zeebo_dev: " (udec *fails*) " failures")
   nil)

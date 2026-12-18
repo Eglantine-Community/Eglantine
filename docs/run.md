@@ -1304,13 +1304,16 @@ Save states work for the three machines: the PS1's state is its
 packages' globals (`sys.ps1`, `sys.ps1.bios`: the CPU, the devices, the
 GPU with VRAM) with guest memory (RAM); the PS2's `sys.ps2`'s.
 
-New machines should build on the shared frame-loop and hook primitives rather
-than duplicating them in `src/sys/<machine>/loop.lisp`: use
-`lib:run-until-frame-end` (`src/lib/sched.lisp`) for frame-paced step loops
-(with `lib:define-event-slots` for cycle-scheduled device events when needed),
-and declare HLE/BIOS/OS call interceptions with `define-hook`
-(`src/core/hook.lisp`, as in `src/sys/ps1`, `src/sys/xbox`, and
-`src/os/horizon`) instead of ad-hoc PC or SWI dispatch tables.
+Frame-paced machines use `lib:run-until-frame-end` for stepping and
+`lib:define-event-slots` for scheduled events. In the kit,
+`(run:define-machine-frame run stop frame-limit insn-limit)` sets the next
+frame and instruction limits and translates stop 1 as a limit and 2 as a fault.
+With `:exit-code value`, stop 2 returns the guest status and 3 signals a fault.
+
+Declare SWI handlers with `define-swi-hook-macro` and generate dispatch with
+`define-swi-dispatch` (`src/core/hook.lisp`). Zeebo and N-Gage use
+`define-arm-swi-hooks` for AAPCS32 and `arm-handle-exception` to intercept SVC.
+Without an HLE dispatcher, 3DO delivers SVC through the guest vector.
 `tools/ci/check-sys.py` rejects new hand-rolled `*frame-done*` loops under
 `src/sys/`.
 

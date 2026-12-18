@@ -38,16 +38,7 @@
   (present:present-video-mode *mdp-w* *mdp-h* 320 240)
   0)
 
-(defun machine-run (until)
-  (declare (type u64 until) (ignore until))
-  (setq *frame-limit* (wrap 64 (+ *frames* 1)) *insn-limit* *opt-insns* *zeebo-stop* 0)
-  (zeebo-run)
-  (cond ((= *zeebo-stop* 2) +run-exit+)
-        ((= *zeebo-stop* 3) +run-fault+)
-        (t +run-go+)))
-
-(defun machine-exit-status ()
-  (wrap 32 *exit-code*))
+(define-machine-frame zeebo-run *zeebo-stop* *frame-limit* *insn-limit* :exit-code *exit-code*)
 
 (defun machine-status ()
   (say 0 "ok frame " (udec *frames*) " insns " (udec *insns*)

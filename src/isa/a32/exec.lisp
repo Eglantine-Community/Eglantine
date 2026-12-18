@@ -116,6 +116,32 @@
     (error "ARM-STEP-OF: ~(~A~) is not one of the build's AArch32 models (~{~(~A~)~^ ~})" model (a32-models)))
   `(,(a32-model-name 'arm-step model) ,cpu))
 
+(defmacro arm-handle-exception (cpu (&key swi (vectors t)) &body fault)
+  "After ARM-STEP, intercept SVC when SWI names a hook dispatcher. Other
+exceptions enter the guest vectors when enabled. FAULT handles any left over."
+  `(when (/= (arm-exc ,cpu) 0)
+     (cond
+       ,@(when swi
+           `(((= (arm-exc ,cpu) +exc-syscall+)
+              ;; STEP-BEGIN already computed the ARM or Thumb fall-through.
+              (let* ((pc (arm-pc ,cpu))
+                     (imm (if (logbitp 5 (arm-cpsr ,cpu))
+                              (arm-bus-read8 pc) (logand (arm-bus-read32 pc) #xFFFFFF))))
+                (declare (type u32 pc imm))
+                (setf (arm-pc ,cpu) (arm-npc ,cpu) (arm-exc ,cpu) 0)
+                (,swi ,cpu imm)))))
+       ,@(when vectors `(((/= (arm-take-exception ,cpu) 0) nil)))
+       (t ,@fault))))
+
+(defmacro define-arm-swi-hooks (name cpu at prefix)
+  "AAPCS32 hooks selected by the low byte of the SVC immediate."
+  `(define-swi-hook-macro ,name :abi :aapcs32 :at ,at :prefix ,prefix
+     :package ,(package-name (symbol-package name)) :outcomes (:go :ended)
+     :cpu-sym ,cpu :cpu-type arm :arg-type u32
+     :reg-form (lambda (idx) (list 'aref '(arm-r ,cpu) idx))
+     :stack-form (lambda (off) (list 'arm-bus-read32 (list 'wrap 32 (list '+ '(aref (arm-r ,cpu) 13) off))))
+     :ret-form (lambda (place val) (list 'setf (list 'aref '(arm-r ,cpu) (second place)) (list 'wrap 32 val)))))
+
 ;; step until pc = STOP, an exception, or MAX steps; -> the steps run
 (defun arm-run (cpu stop max)
   (declare (type arm cpu) (type (unsigned-byte 32) stop) (type (unsigned-byte 32) max))

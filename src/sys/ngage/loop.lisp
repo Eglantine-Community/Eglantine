@@ -49,29 +49,6 @@
           (arm-exc cpu) 0))
   nil)
 
-(defun ngage-handle-exc (cpu)
-  "Intercept SWI (+exc-syscall+) for Symbian OS 6.1 HLE; otherwise deliver ARM exception."
-  (declare (type arm cpu))
-  (let ((exc (arm-exc cpu)))
-    (declare (type u8 exc))
-    (cond ((= exc 0) nil)
-          ((= exc +exc-syscall+)
-           (let* ((pc (arm-pc cpu))
-                  (thumb (/= (logand (arm-cpsr cpu) #x20) 0))
-                  (imm (if thumb
-                           (logand (ng-read16 pc) #xFF)
-                           (logand (ng-read32 pc) #x00FFFFFF)))
-                  (next (wrap 32 (+ pc (if thumb 2 4)))))
-             (declare (type u32 pc imm next))
-             (setf (arm-exc cpu) 0
-                   (arm-pc cpu) next
-                   (arm-npc cpu) next)
-             (symbian-swi cpu imm)))
-          (t
-           (when (= (arm-take-exception cpu) 0)
-             (setq *ngage-stop* 3)))))
-  nil)
-
 (defun ngage-run-frame ()
   (let ((cpu *cpu*)
         (cpi *cpi*))
@@ -79,7 +56,7 @@
     (run-until-frame-end (*ngage-stop* *frame-done* *insns* *insn-limit* *frames* *frame-limit*)
         (progn
           (arm-step cpu)
-          (ngage-handle-exc cpu)
+          (arm-handle-exception cpu (:swi symbian-swi) (setq *ngage-stop* 3))
           (setq *insns* (+ *insns* 1)
                 *now* (+ *now* cpi))
           (when (>= *now* *next-event*)
