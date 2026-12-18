@@ -137,8 +137,7 @@ set(ctil_engine_lisp_matchcore
     ${PROJECT_SOURCE_DIR}/src/core/types.lisp
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp
     ${PROJECT_SOURCE_DIR}/src/core/par.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/package.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/matchcore.lisp)
+    ${PROJECT_SOURCE_DIR}/src/core/matchcore.lisp)
 # plancore, the plan of an independent loop (lower.c's lw_independent asks it), prices with the cost model
 # of the BUILD CPU, the one that runs ctil: cmake/hostcpu.cmake's XSPE_HOST_COST_CPU (not XSPE_COST_CPU,
 # the model of the kit's host, which another build can set to another CPU), the model file as it is,
@@ -303,7 +302,8 @@ set(grvkern_lisp_base
     ${PROJECT_SOURCE_DIR}/src/isel/holecore.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/stokecore.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/mcacore.lisp
-    ${PROJECT_SOURCE_DIR}/src/isel/matchcore.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/matchcore.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/coverbatch.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/match.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/mca.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/regclass.lisp

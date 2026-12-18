@@ -31,7 +31,18 @@
 ;;;; items on its pool of threads, and a kernel dispatch may run them on a GPU (MTCK-ITEM). The layout is
 ;;;; the one gidoneon's SPIR-V kernel reads (issue #2381).
 
-(in-package :isel)
+(in-package :core)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (export '(+mtc-pool+ +mtc-rows+ +mtc-subj+ +mtc-items+ +mtc-maxv+
+            +mtc-var+ +mtc-atom+ +mtc-form+ +mtc-open+
+            +mtc-fail+ +mtc-match+ +mtc-ask+ +mtc-unset+
+            +mtc-full-pool+ +mtc-full-rows+ +mtc-full-subj+ +mtc-full-items+
+            mtcs *mtcs* mtck-item
+            mtcg-reset mtcg-failed mtcg-pool-count mtcg-row-count
+            mtcg-subj-count mtcg-item-count
+            mtcg-node mtcg-skip mtcg-row mtcg-batch mtcg-part mtcg-part-skip
+            mtcg-item mtcg-run mtcg-hit mtcg-code mtcg-bind)))
 
 ;;; ---- capacities ---------------------------------------------------------------------------
 
@@ -72,7 +83,7 @@
 
 (defmacro mtcs (slot &optional (index nil index-p))
   "the store's counter SLOT, or element INDEX of its array SLOT"
-  (let ((reader (intern (format nil "MTCS-~A" slot) :isel)))
+  (let ((reader (intern (format nil "MTCS-~A" slot) :core)))
     (if index-p `(aref (,reader *mtcs*) ,index) `(,reader *mtcs*))))
 
 ;;; ---- one candidate: the kernel ------------------------------------------------------------
@@ -131,6 +142,14 @@
 (mtc-entry mtcg-row-count "row_count" ()
   "the candidates loaded"
   (mtcs nrows))
+
+(mtc-entry mtcg-subj-count "subj_count" ()
+  "the subject parts loaded in the current multi-subject batch"
+  (mtcs nsubj))
+
+(mtc-entry mtcg-item-count "item_count" ()
+  "the items loaded in the current multi-subject batch"
+  (mtcs nitems))
 
 (mtc-entry mtcg-node "node" (tag val)
   "a pattern node of TAG and VAL after the last -> its index, its P-NEXT the node after it (MTCG-SKIP

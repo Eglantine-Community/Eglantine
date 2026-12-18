@@ -337,10 +337,19 @@ if(XSPE_VULKAN_INCLUDE AND XSPE_VULKAN_LIB)
             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/grvspv64gpu -P ${CMAKE_CURRENT_LIST_DIR}/grvspv.cmake)
     set_tests_properties(isel_grvspv64_gpu PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: " RUN_SERIAL TRUE)
 endif()
-# Generalized flat-array cover-search batch UNIFY (src/isel/grvcover.lisp): spirv-val + CPU/grvrun/GPU parity
+# Generalized flat-array cover-search batch UNIFY (src/core/grvcover.lisp): spirv-val + CPU/grvrun/GPU parity
 set(grvcover_in ${XSPE_CORE} ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_exact}
-    ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvcover.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/core/grvcover.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_exact})
+list(REMOVE_DUPLICATES grvcover_in)
+set(coverbatch_in ${grvcover_in}
+    ${PROJECT_SOURCE_DIR}/src/core/cputopo.lisp ${PROJECT_SOURCE_DIR}/src/core/contend.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/gpuslot.lisp)
+list(REMOVE_DUPLICATES coverbatch_in)
+add_test(NAME isel_coverbatch
+    COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/isel_coverbatch.rsp --eval ${xspe_ctil_cache_args}
+        ${coverbatch_in} ${CMAKE_CURRENT_LIST_DIR}/coverbatch.lisp)
+set_tests_properties(isel_coverbatch PROPERTIES RUN_SERIAL TRUE)
 add_test(NAME isel_grvcover
     COMMAND ${CMAKE_COMMAND} -DCTIL=$<TARGET_FILE:ctil> ${xspe_test_caches} -DCTIL_OPTS=@${xspe_ctil_optdir}/isel_grvspv.rsp
         -DVAL=${XSPE_SPIRV_VAL} -DPLANS=${grvspv_plans_exact} "-DINPUT=${grvcover_in};${CMAKE_CURRENT_LIST_DIR}/grvcover.lisp"
@@ -366,7 +375,7 @@ set(gpudispatch_in ${gpudispatch_core}
     ${PROJECT_SOURCE_DIR}/src/core/gpuslot.lisp
     ${gpudispatch_model} ${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp
     ${XSPE_SPIRV} ${XSPE_ISEL_CORE} ${XSPE_ISEL_SPV} ${grvspv_grv_exact}
-    ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/isel/grvcover.lisp
+    ${PROJECT_SOURCE_DIR}/src/isel/grvrun.lisp ${PROJECT_SOURCE_DIR}/src/core/grvcover.lisp
     ${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp ${grvspv_plans_exact}
     ${PROJECT_SOURCE_DIR}/tools/ctil/src/plancore.lisp ${CMAKE_CURRENT_LIST_DIR}/gpudispatch.lisp)
 list(REMOVE_DUPLICATES gpudispatch_in)

@@ -29,7 +29,7 @@
 # XSPE_ISEL_FMODEL_* and XSPE_ISEL_GRV keep backwards-compatible variables for isel back ends and tests
 set(XSPE_ISEL_FMODEL_EXACT ${XSPE_CORE_FMODEL_EXACT})
 set(XSPE_ISEL_FMODEL_UNSAFE ${XSPE_CORE_FMODEL_UNSAFE})
-set(XSPE_ISEL_GRV ${XSPE_CORE_GRV} ${CMAKE_CURRENT_LIST_DIR}/grvcover.lisp)
+set(XSPE_ISEL_GRV ${XSPE_CORE_GRV})
 # host APIs as command ISAs (docs/hostisa.md): the declarations and the frame's solver, after XSPE_ISEL_CORE's
 # package.lisp; each back end's table is src/hostisa/<option>/<host>.lisp
 set(XSPE_ISEL_HOSTISA ${CMAKE_CURRENT_LIST_DIR}/hostisa.lisp)
@@ -54,7 +54,8 @@ set(XSPE_ISEL_CORE
     ${CMAKE_CURRENT_LIST_DIR}/holecore.lisp
     ${CMAKE_CURRENT_LIST_DIR}/stokecore.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mcacore.lisp
-    ${CMAKE_CURRENT_LIST_DIR}/matchcore.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/matchcore.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/coverbatch.lisp
     ${CMAKE_CURRENT_LIST_DIR}/match.lisp
     ${CMAKE_CURRENT_LIST_DIR}/mca.lisp
     ${CMAKE_CURRENT_LIST_DIR}/regclass.lisp

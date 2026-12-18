@@ -182,16 +182,63 @@
         (put x 0)
         (and (= (mtcg-failed) 0) root))))
 
-  (defun batch-match (buckets expr)
+  (defun batch-match-shape-fallback (buckets expr)
+    "Lisp shape-filter fallback for BATCH-MATCH: ((entry . :ask) ...) in canonical bucket order."
+    (let ((out nil))
+      (dolist (b buckets (nreverse out))
+        (dolist (e b)
+          (when (shape-fits-p (fourth e) expr) (push (cons e :ask) out))))))
+
+  (defun batch-match-frontier (requests &key spv-words spv-n
+                                             (cpu-probe nil cpu-probe-p)
+                                             (gpu-probes nil gpu-probes-p)
+                                             (discovered nil discovered-p))
+    "Pre-match a multi-subject frontier REQUESTS = ((expr tag buckets) ...) into a fresh EQUAL cache
+     using matchcore CPU batching or grvcover VRAM GPU offload (when SPV-WORDS/SPV-N are provided and
+     calibrated pricing favors GPU), preserving canonical candidate order."
+    (let* ((cache (make-hash-table :test 'equal))
+           (total-n (loop for req in requests sum (loop for b in (third req) sum (length b)))))
+      (cond
+        ((or (= total-n 0) (eq *cover-batch-mode* :lisp))
+         (dolist (req requests)
+           (setf (gethash (cons (first req) (second req)) cache)
+                 (batch-match-shape-fallback (third req) (first req))))
+         (values cache :lisp total-n))
+        ((and spv-words spv-n (> spv-n 0)
+              (or (eq *cover-batch-mode* :gpu) (eq *cover-batch-mode* :cpu-ref) (eq *cover-batch-mode* :auto)))
+         (let ((kw (nconc (list :pool-tag (max 1 *match-epoch*))
+                          (cond ((eq *cover-batch-mode* :cpu-ref) (list :cpu-probe (list :ok nil)))
+                                (cpu-probe-p (list :cpu-probe cpu-probe)))
+                          (when gpu-probes-p (list :gpu-probes gpu-probes))
+                          (when discovered-p (list :discovered discovered)))))
+           (multiple-value-bind (backend nc total-words out-word-off)
+               (apply #'cover-batch-subjects-grvcover requests cache spv-words spv-n
+                      (lambda (a &optional lookup-only)
+                        (if lookup-only (gethash a *match-atoms* 0) (match-atom-id a)))
+                      #'unify-rigid-p #'batch-match-shape-fallback kw)
+             (declare (ignore total-words out-word-off))
+             (values cache backend nc))))
+        ((or (eq *cover-batch-mode* :matchcore) (match-batch-p total-n))
+         (multiple-value-bind (nc chunks)
+             (cover-batch-subjects-matchcore requests cache #'entries-load #'match-put-node #'batch-match-shape-fallback)
+           (declare (ignore chunks))
+           (values cache :matchcore nc)))
+        (t
+         (dolist (req requests)
+           (setf (gethash (cons (first req) (second req)) cache)
+                 (batch-match-shape-fallback (third req) (first req))))
+         (values cache :lisp total-n)))))
+
+  (defun batch-match (buckets expr &optional cache-tag)
     "((entry . answer) ...): the entries (MATCH-ENTRY) of BUCKETS, lists of them, in their order, whose
-     pattern may match EXPR: ANSWER the bindings, or :ask where UNIFY decides. In Lisp, or as one batch of
-     the engine (MATCH-BATCH-P): EXPR's parts, and an item for each entry"
+     pattern may match EXPR: ANSWER the bindings, or :ask where UNIFY decides. Checks *MATCH-FRONTIER-CACHE*
+     first when CACHE-TAG is supplied; otherwise runs in Lisp or as one batch of matchcore (MATCH-BATCH-P)."
+    (when (and *match-frontier-cache* cache-tag)
+      (multiple-value-bind (hit found) (gethash (cons expr cache-tag) *match-frontier-cache*)
+        (when found (return-from batch-match hit))))
     (let ((out nil))
       (unless (match-batch-p (loop for b in buckets sum (length b)))
-        (dolist (b buckets)
-          (dolist (e b)
-            (when (shape-fits-p (fourth e) expr) (push (cons e :ask) out))))
-        (return-from batch-match (nreverse out)))
+        (return-from batch-match (batch-match-shape-fallback buckets expr)))
       (when (some #'identity buckets)
         (let* ((box (cons 0 nil))
                (items nil)
@@ -256,7 +303,7 @@
     (let* ((index (rewrite-index))
            (mine (and (consp expr) (symbolp (car expr)) (listp (cdr (last expr)))
                       (gethash (cons (car expr) (length expr)) (third index))))
-           (hits (sort (batch-match (list mine (fourth index)) expr) #'< :key (lambda (h) (car (first (car h)))))))
+           (hits (sort (batch-match (list mine (fourth index)) expr :rewrite) #'< :key (lambda (h) (car (first (car h)))))))
       (loop for (e . answer) in hits
             for b = (destructuring-bind (name vars pattern replacement &optional widths) (cdr (first e))
                       (declare (ignore name replacement))
@@ -1145,7 +1192,7 @@
      operands in this order, and a later match replaces the best only where it is better
      (COVER-BETTER-P): of two equal covers the first tile in this order wins, a canonical order that no
      match changes"
-    (loop for (e . answer) in (batch-match (tile-buckets expr kind) expr)
+    (loop for (e . answer) in (batch-match (tile-buckets expr kind) expr kind)
           for b = (tile-match (first e) expr answer)
           unless (eq b :fail)
             collect (cons (first e) b)))
