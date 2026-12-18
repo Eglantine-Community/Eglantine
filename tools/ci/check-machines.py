@@ -50,6 +50,8 @@ DEFAULT_CASES = (
 )
 
 RESOLVE_CMAKE = r"""cmake_minimum_required(VERSION 3.28)
+set(CMAKE_SOURCE_DIR "${SRC}")
+set(CMAKE_BINARY_DIR "${BIN}")
 set(PROJECT_SOURCE_DIR "${SRC}")
 set(PROJECT_BINARY_DIR "${BIN}")
 set(CMAKE_CURRENT_SOURCE_DIR "${SRC}")
@@ -177,6 +179,7 @@ def run_case(
             '-P',
             str(resolve_script),
         ],
+        cwd=str(mdir),
         capture_output=True,
         text=True,
         timeout=timeout,

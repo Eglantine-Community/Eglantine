@@ -97,7 +97,40 @@ def main() -> int:
             print('FAIL: syntax error not caught', file=sys.stderr)
             return 1
 
-    print('OK: ctil --check passes valid entry (cold+cached) and catches i64 type, missing package, syntax error')
+        # 5. Parallel check-machines jobs isolate CMAKE_BINARY_DIR and never dirty CWD with gen/.
+        iso_cwd = td_path / 'cwd'
+        iso_cwd.mkdir()
+        iso_work = td_path / 'work'
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / 'tools/ci/check-machines.py'),
+                '--ctil',
+                str(ctil),
+                '--root',
+                str(ROOT),
+                '--work-dir',
+                str(iso_work),
+                '--cache',
+                str(cache),
+                '--jobs',
+                '2',
+                'ps3:vk',
+                'ps3:sw',
+            ],
+            cwd=str(iso_cwd),
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        if r.returncode != 0:
+            print(f'FAIL: parallel check-machines failed (rc={r.returncode}): {r.stdout}\n{r.stderr}', file=sys.stderr)
+            return 1
+        if (iso_cwd / 'gen').exists():
+            print(f'FAIL: check-machines polluted CWD with {iso_cwd / "gen"}', file=sys.stderr)
+            return 1
+
+    print('OK: ctil --check and check-machines.py pass (cold+cached, i64/pkg/syntax checks, isolated per-job bindir)')
     return 0
 
 
