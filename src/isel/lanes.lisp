@@ -25,32 +25,45 @@
   (defun lane-access (host op uw w lsb &key (reg 0) (imms '(0 1 2 3)) (model nil model-p))
     "-> (cost form imm) of the cheapest form of HOST (a table) that does OP (:get or :put) on the W-bit lane
      at LSB of a UW-bit register view, register REG of its file, proved for its immediate (one of IMMS), or
-     nil when none does. The host's :lane-forms gives the candidates: (name cost (dest . width) ((operand .
-     width) ...) imm-operand body-fn room), BODY-FN of an immediate the destination's expression over the
-     operands, ROOM the registers its fields name (its encoding's reach: REG below it)"
+     nil when none does. At LSB 0, :put also accepts two-UW-bit blend forms whose low W bits of one operand
+     replace lane 0 of the other while preserving upper lanes."
     (let ((forms (funcall (host-entry host :lane-forms (lambda () nil))))
           (runs-p (and model-p (host-entry host :lane-form-runs-p nil)))
           (best nil))
       (dolist (c forms best)
         (destructuring-bind (name cost (dest . dw) ins imm body-fn room) c
-          (let ((widths (sort (mapcar #'cdr ins) #'>)))
+          (let* ((widths (sort (mapcar #'cdr ins) #'>))
+                 (blend-p (and (eq op :put) (= lsb 0) (= dw uw) (equal widths (list uw uw)))))
             (when (and cost (< reg room)
                        (or (null runs-p) (funcall runs-p name model))
-                       (ecase op
-                         (:get (and (= dw w) (equal widths (list uw))))
-                         (:put (and (= dw uw) (equal widths (list uw w))))))
+                       (or blend-p
+                           (ecase op
+                             (:get (and (= dw w) (equal widths (list uw))))
+                             (:put (and (= dw uw) (equal widths (list uw w)))))))
               (dolist (i (if imm imms '(0)))
                 (let ((e (funcall body-fn i)))
                   (when (and e (not (eq e :unknown)) (or (null best) (< cost (first best))))
-                    (let* ((u (car (find uw ins :key #'cdr)))
-                           (v (and (eq op :put) (car (find w ins :key #'cdr))))
-                           (ref (sublis (list (cons 'u u) (cons 'v v)) (lane-reference op w lsb)))
-                           ;; the destination's old bits, when the body keeps some (a write of its low
-                           ;; part), are one more operand: the result must not depend on them
-                           (r (prove-same ref `(wrap ,dw ,e) :fields (append ins (list (cons dest dw)))
-                                                             :reg-width dw)))
-                      (when (eq (car r) :proved)
-                        (setq best (list cost name (and imm i))))))))))))))
+                    (let ((pairs (if blend-p
+                                     (list (cons (caar ins) (caadr ins)) (cons (caadr ins) (caar ins)))
+                                     (list (cons (car (find uw ins :key #'cdr))
+                                                 (and (eq op :put) (car (find w ins :key #'cdr))))))))
+                      (dolist (uv pairs)
+                        (when (or (null best) (< cost (first best)))
+                          (let* ((ref (sublis (list (cons 'u (car uv))
+                                                    (cons 'v (if blend-p `(wrap ,w ,(cdr uv)) (cdr uv))))
+                                              (lane-reference op w lsb)))
+                                 (r (prove-same ref `(wrap ,dw ,e) :fields (append ins (list (cons dest dw)))
+                                                                   :reg-width dw)))
+                            (when (eq (car r) :proved)
+                              (setq best (list cost name (and imm i)))))))))))))))))
+
+  (defun lane-preserve-price (host uw w &optional (reg 0) (model nil model-p))
+    "-> (cost form imm) of the cheapest proved HOST form that writes lane 0 (W bits) into a UW-bit view
+     while preserving its upper bits (e.g. a lane-0 insert or blend), or nil"
+    (let ((imms '(0 1 2 3 #x03 #x0C #x0F #xF0)))
+      (if model-p
+          (lane-access host :put uw w 0 :reg reg :imms imms :model model)
+          (lane-access host :put uw w 0 :reg reg :imms imms))))
 
   (defun lane-price (host uw w lsb &optional (reg 0) (model nil model-p))
     "-> (values get put): LANE-ACCESS's (cost form imm) of each for register REG, or nil; the lane at LSB 0

@@ -155,6 +155,7 @@ set(ctil_engine_lisp_plancore
     ${PROJECT_SOURCE_DIR}/src/core/host.lisp
     ${PROJECT_SOURCE_DIR}/src/core/model.lisp
     ${PROJECT_SOURCE_DIR}/src/core/regs.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/regplace.lisp
     ${PROJECT_SOURCE_DIR}/src/core/cost.lisp
     ${ctil_plan_model}
     ${PROJECT_SOURCE_DIR}/src/core/cost/pool.lisp
@@ -241,6 +242,7 @@ set(grvkern_lisp_base
     ${PROJECT_SOURCE_DIR}/src/core/model.lisp
     ${PROJECT_SOURCE_DIR}/src/core/abi.lisp
     ${PROJECT_SOURCE_DIR}/src/core/regs.lisp
+    ${PROJECT_SOURCE_DIR}/src/core/regplace.lisp
     ${PROJECT_SOURCE_DIR}/src/core/lock.lisp
     ${PROJECT_SOURCE_DIR}/src/core/exc.lisp
     ${PROJECT_SOURCE_DIR}/src/core/flow.lisp

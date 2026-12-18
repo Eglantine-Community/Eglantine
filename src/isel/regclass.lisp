@@ -46,93 +46,10 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
-  (defconstant +rc-inf+ 1000000000)
-
-  (defparameter *rc-write-roles*
-    '(:load-dst :inc :alu-write :logic-write :shift-write :const-small :fp-write :vec-write :vec-evex-write :flag-write)
-    "operation roles that write back to the guest register (requiring a return cross-file move if executed in another file)")
-
   ;;; ============================================================================
   ;;; Part 1: Multi-File Host Model & Guest-Register Placement Solver (Gaps 9 & 10)
+  ;;; (model/cost algebra lives in src/core/regplace.lisp, inherited via :core)
   ;;; ============================================================================
-
-  (defun rc-same-name-p (a b)
-    (and (symbolp a) (symbolp b) (string= (symbol-name a) (symbol-name b))))
-
-  (defun make-regfile-spec (&key name width regs reserved zero roles subclasses default-role-cost)
-    "Declarative descriptor of one host register file:
-       NAME              file keyword/symbol (e.g. :x, :b, :gpr, :xmm, :fpr, :vr, :cr)
-       WIDTH             bit width of each register in the file
-       REGS              ordered list of register symbols in the file
-       RESERVED          list of registers reserved/pinned (excluded from allocatable pool)
-       ZERO              optional hard-wired zero register (excluded from allocatable pool)
-       ROLES             alist ((role . native-cost) ...) directly supported by this file
-       SUBCLASSES        alist ((role-or-class . (reg ...)) ...) preferred registers inside this file
-       DEFAULT-ROLE-COST optional fallback native cost for unlisted roles (nil = unsupported)"
-    (let* ((excluded (append (and zero (list zero)) reserved))
-           (usable (remove-if (lambda (r) (member r excluded :test #'eq)) regs)))
-      (list :name name
-            :width width
-            :regs regs
-            :reserved reserved
-            :zero zero
-            :usable usable
-            :capacity (length usable)
-            :roles roles
-            :subclasses subclasses
-            :default-role-cost default-role-cost)))
-
-  (defun host-file-spec (model file-name)
-    (find file-name (getf model :files) :key (lambda (f) (getf f :name)) :test #'eq))
-
-  (defun host-file-usable-regs (model file-name)
-    (let ((f (host-file-spec model file-name)))
-      (and f (getf f :usable))))
-
-  (defun host-file-capacity (model file-name)
-    (let ((f (host-file-spec model file-name)))
-      (if f (getf f :capacity) 0)))
-
-  (defun compute-move-matrix (file-names moves)
-    "Shortest-path directed move-cost table (hash table of (from . to) -> cost) via Floyd-Warshall."
-    (let ((dist (make-hash-table :test 'equal)))
-      (dolist (a file-names)
-        (dolist (b file-names)
-          (setf (gethash (cons a b) dist) (if (eq a b) 0 +rc-inf+))))
-      (dolist (m moves)
-        (destructuring-bind (from to cost) m
-          (let* ((k (cons from to))
-                 (old (gethash k dist +rc-inf+)))
-            (when (< cost old)
-              (setf (gethash k dist) cost)))))
-      (dolist (mid file-names)
-        (dolist (a file-names)
-          (let ((da (gethash (cons a mid) dist +rc-inf+)))
-            (when (< da +rc-inf+)
-              (dolist (b file-names)
-                (let ((db (gethash (cons mid b) dist +rc-inf+)))
-                  (when (< db +rc-inf+)
-                    (let ((cand (+ da db))
-                          (cur (gethash (cons a b) dist +rc-inf+)))
-                      (when (< cand cur)
-                        (setf (gethash (cons a b) dist) cand))))))))))
-      dist))
-
-  (defun make-host-file-model (&key name files moves (spill-cost 10) (same-file-copy-cost 1)
-                                    pair-costs classes home-groups)
-    "Declarative multi-file host description for Gap 9/10 register placement."
-    (let* ((fnames (mapcar (lambda (f) (getf f :name)) files))
-           (mmat (compute-move-matrix fnames moves)))
-      (list :name name
-            :files files
-            :file-names fnames
-            :moves moves
-            :move-matrix mmat
-            :spill-cost spill-cost
-            :same-file-copy-cost same-file-copy-cost
-            :pair-costs pair-costs
-            :classes classes
-            :home-groups home-groups)))
 
   (defun infer-tile-file-roles (tiles gpr-file)
     "Infer operation-role support per register file from host DEFINSN tiles.
@@ -220,130 +137,6 @@
                             :pair-costs pair-costs
                             :classes classes)))
 
-  (defun host-move-cost (model from-file to-file)
-    "Directed transfer cost from FROM-FILE to TO-FILE (+RC-INF+ if unreachable)."
-    (if (eq from-file to-file)
-        0
-        (gethash (cons from-file to-file) (getf model :move-matrix) +rc-inf+)))
-
-  (defun native-role-cost (fspec role)
-    (let ((e (assoc role (getf fspec :roles))))
-      (if e (cdr e) (getf fspec :default-role-cost))))
-
-  (defun role-write-p (role)
-    (member role *rc-write-roles* :test #'eq))
-
-  (defun host-role-cost (model file-name role &key (write-p nil wp))
-    "Cost of executing ROLE on a guest register placed in FILE-NAME (or :spill).
-     Returns (values cost moved-p exec-file)."
-    (let ((is-write (if wp write-p (role-write-p role)))
-          (files (getf model :files))
-          (spill (getf model :spill-cost)))
-      (cond
-        ((eq file-name :spill)
-         (let ((best +rc-inf+) (best-f nil))
-           (dolist (f files)
-             (let ((nc (native-role-cost f role)))
-               (when (and nc (< nc best))
-                 (setq best nc best-f (getf f :name)))))
-           (if (< best +rc-inf+)
-               (values (+ spill best) t best-f)
-               (values (+ spill 1) t nil))))
-        (t
-         (let* ((fspec (host-file-spec model file-name))
-                (nc (and fspec (native-role-cost fspec role))))
-           (if nc
-               (values nc nil file-name)
-               ;; Not natively supported: find cheapest target file + cross-file transfer(s)
-               (let ((best +rc-inf+) (best-f nil))
-                 (dolist (f files)
-                   (let* ((fname (getf f :name))
-                          (tc (native-role-cost f role)))
-                     (when tc
-                       (let* ((m-to (if (eq role :load-dst) 0 (host-move-cost model file-name fname)))
-                              (m-back (if is-write (host-move-cost model fname file-name) 0)))
-                         (when (and (< m-to +rc-inf+) (< m-back +rc-inf+))
-                           (let ((tot (+ m-to tc m-back)))
-                             (when (< tot best)
-                               (setq best tot best-f fname))))))))
-                 (if (< best +rc-inf+)
-                     (values best t best-f)
-                     ;; Fallback via spill if no register transfer path exists
-                     (values (+ spill 2) t nil)))))))))
-
-  (defun host-pair-cost (model op-role file-a file-b)
-    "Cost of a binary operation OP-ROLE with operands in FILE-A and FILE-B."
-    (let ((explicit (find-if (lambda (e)
-                               (and (eq (first e) op-role)
-                                    (eq (second e) file-a)
-                                    (eq (third e) file-b)))
-                             (getf model :pair-costs))))
-      (if explicit
-          (fourth explicit)
-          ;; Derive from explicit entries by adding cross-file moves (or spill cost) to the best native pair
-          (let ((best +rc-inf+)
-                (spill (getf model :spill-cost)))
-            (dolist (e (getf model :pair-costs))
-              (when (eq (first e) op-role)
-                (let ((ma (if (eq file-a :spill) spill (host-move-cost model file-a (second e))))
-                      (mb (if (eq file-b :spill) spill (host-move-cost model file-b (third e)))))
-                  (when (and (< ma +rc-inf+) (< mb +rc-inf+))
-                    (let ((cand (+ ma mb (fourth e))))
-                      (when (< cand best) (setq best cand)))))))
-            (if (< best +rc-inf+) best 0)))))
-
-  (defun make-guest-reg-profile (&key name (width 8) uses pinned-file live-start live-end home-role)
-    "Declarative weighted use profile for one guest register in a block.
-     USES is an alist ((role . weight) ...). Optional LIVE-START/LIVE-END enable
-     interval-based register pressure; when omitted, the register is live across the block."
-    (list :name name
-          :width width
-          :uses uses
-          :pinned-file pinned-file
-          :live-start live-start
-          :live-end live-end
-          :home-role home-role))
-
-  (defun profile-unary-cost (model prof file-name)
-    "Evaluate unary cost and count of cross-file moved uses for PROF placed in FILE-NAME.
-     Returns (values cost moved-uses)."
-    (let ((tot 0) (moved 0))
-      (dolist (u (getf prof :uses))
-        (let ((role (car u))
-              (w (cdr u)))
-          (multiple-value-bind (c mv) (host-role-cost model file-name role)
-            (incf tot (* w c))
-            (when mv (incf moved w)))))
-      (values tot moved)))
-
-  (defun profile-compatible-files (model prof)
-    "Candidate files (including :spill) that can hold guest register PROF."
-    (let ((pin (getf prof :pinned-file))
-          (w (getf prof :width)))
-      (if pin
-          (list pin)
-          (let ((cands nil))
-            (dolist (f (getf model :files))
-              (when (and (>= (getf f :width) w)
-                         (> (getf f :capacity) 0))
-                (push (getf f :name) cands)))
-            (append (nreverse cands) (list :spill))))))
-
-  (defun profiles-interfere-p (p1 p2)
-    "Do guest register profiles P1 and P2 overlap in liveness?
-     When live intervals are absent on either, conservatively assume simultaneous liveness."
-    (let ((s1 (getf p1 :live-start)) (e1 (getf p1 :live-end))
-          (s2 (getf p2 :live-start)) (e2 (getf p2 :live-end)))
-      (if (and s1 e1 s2 e2)
-          (and (<= s1 e2) (<= s2 e1))
-          t)))
-
-  (defun effective-file-capacity (model file-name reserve-temps)
-    (if (eq file-name :spill)
-        +rc-inf+
-        (max 0 (- (host-file-capacity model file-name)
-                  (or (cdr (assoc file-name reserve-temps)) 0)))))
-
   (defun choose-preferred-home (model file-name prof used-homes)
     "Select the best concrete physical home register in FILE-NAME for guest register PROF,
      honouring subclass affinities (e.g. :store-src -> X6/X7 on CDC 6600; :addr-base -> non-R0 on PPC)."
@@ -374,18 +167,6 @@
             (when (> score best-score)
               (setq best-score score best-r r))))
         best-r)))
-
-  (defun active-pair-ops (model pair-ops)
-    "Filter PAIR-OPS to positive finite integer weights whose role has pair costs in MODEL;
-     refuse negative or non-integer weights."
-    (let ((pair-costs (getf model :pair-costs)))
-      (loop for po in pair-ops
-            for role = (first po)
-            for w = (if (cdddr po) (fourth po) 1)
-            do (unless (and (integerp w) (>= w 0))
-                 (error "pair-ops weight ~S must be a finite non-negative integer" w))
-            when (and (> w 0) (find role pair-costs :key #'first :test #'eq))
-              collect (list role (second po) (third po) w))))
 
   (defun choose-paired-home (model fn prof used-homes partners homes assign-vec home-group group-free)
     "Select a concrete physical home in FN for PROF, preferring family-unit HOME-GROUPs shared with
@@ -508,16 +289,18 @@
               (incf pair-tot (* w (host-pair-cost model op-role
                                                   (svref assign-vec i1)
                                                   (svref assign-vec i2))))))))
-      (let ((usage (mapcar (lambda (f)
+      (let ((shared-tot (shared-write-cost-of model pvec assign-vec pair-ops))
+            (usage (mapcar (lambda (f)
                              (let ((fn (getf f :name)))
                                (list fn
                                      (gethash fn count-by-file 0)
                                      (effective-file-capacity model fn reserve-temps))))
                            (getf model :files))))
         (list :method method
-              :total-cost (+ unary-tot pair-tot)
+              :total-cost (+ unary-tot pair-tot shared-tot)
               :unary-cost unary-tot
               :pair-cost pair-tot
+              :shared-write-cost shared-tot
               :cross-moves cross-moves
               :spills spills
               :assignments (nreverse assignments)
@@ -649,8 +432,16 @@
                          (when (or (< (svref cur-assign (second pe)) 0)
                                    (< (svref cur-assign (third pe)) 0))
                            (incf lb (gethash pe min-pair-cost 0))))))
+                   (shared-cost-of (assign)
+                     (if (null (getf model :unit-shares))
+                         0
+                         (let ((fa (make-array n :initial-element nil)))
+                           (dotimes (i n)
+                             (let ((fi (svref assign i)))
+                               (when (>= fi 0) (setf (svref fa i) (svref fvec fi)))))
+                           (shared-write-cost-of model pvec fa pair-ops))))
                    (total-cost-of (assign)
-                     (let ((tot 0))
+                     (let ((tot (shared-cost-of assign)))
                        (dotimes (i n)
                          (incf tot (svref ucost (+ (* i nf) (svref assign i)))))
                        (dolist (pe pair-list tot)
@@ -667,10 +458,11 @@
                       (labels ((dfs (depth cost-so-far)
                                  (incf nodes)
                                  (if (= depth n)
-                                     (when (< cost-so-far best-cost)
-                                       (setq best-cost cost-so-far)
-                                       (dotimes (i n)
-                                         (setf (svref best-assign i) (svref cur i))))
+                                     (let ((full-cost (+ cost-so-far (shared-cost-of cur))))
+                                       (when (< full-cost best-cost)
+                                         (setq best-cost full-cost)
+                                         (dotimes (i n)
+                                           (setf (svref best-assign i) (svref cur i)))))
                                      (when (< (+ cost-so-far (rem-lower-bound depth cur)) best-cost)
                                        (let ((r (svref ord-vec depth)))
                                          (dolist (fi (svref cands r))

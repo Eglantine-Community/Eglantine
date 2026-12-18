@@ -19,6 +19,15 @@ zmm quad (w=2, all 4 pack in zmm), :search: total 8026, spills 0; :vec 1 :park 1
 zmm quad (w=0), :sat: total 2648, spills 3; :vec 1 :spill 3
 zmm quad (w=1, lone write spills), :sat: total 7666, spills 1; :vec 1 :park 1 :park-2 1 :spill 1
 zmm quad (w=2, all 4 pack in zmm), :sat: total 8026, spills 0; :vec 1 :park 1 :park-2 2
+lane-0 preserve (AVX-512): ymm0 331, ymm16 1004, zmm0 2006
+evex ymm pair, written A (w=1, lane-0 VINSERT forces spill), :search: total 2328, spills 1; :wide 1 :spill 1
+evex ymm pair, written A (w=1, lane-0 VINSERT forces spill), :sat: total 2328, spills 1; :wide 1 :spill 1
+evex ymm pair, written A (w=3, packs with lane-0 VINSERT), :search: total 4016, spills 0; :wide 1 :park 1
+evex ymm pair, written A (w=3, packs with lane-0 VINSERT), :sat: total 4016, spills 0; :wide 1 :park 1
+zmm quad, mixed read/write (places read-only Q1 in lane 0), :search: total 8026, spills 0; :vec 1 :park 1 :park-2 2
+zmm quad, mixed read/write (places read-only Q1 in lane 0), :sat: total 8026, spills 0; :vec 1 :park 1 :park-2 2
+zmm quad, all written (w=4, lane-0 pays VINSERTF32X4 once per write), :search: total 20064, spills 0; :vec 1 :park 1 :park-2 2
+zmm quad, all written (w=4, lane-0 pays VINSERTF32X4 once per write), :sat: total 20064, spills 0; :vec 1 :park 1 :park-2 2
 64 temporaries, 1 use each (spill 5000), :search: total 37424, spills 0; :vec 16 :wide 16 :park 32
 64 temporaries, 1 use each (spill 5000), :sat: total 37424, spills 0; :vec 16 :wide 16 :park 32
 128 temporaries, 1 use each (spill 5000), :search: total 165808, spills 0; :vec 16 :wide 16 :park 32 :park-2 64
@@ -29,14 +38,25 @@ x86-64, a model without AVX-512:
   moves ((:park :vec 1004) (:vec :park 1004)), spill 662
 23 temporaries, 3 uses each, :search: total 13902, spills 7; :vec 16 :spill 7
 23 temporaries, 3 uses each, :sat: total 13902, spills 7; :vec 16 :spill 7
+lane-0 preserve (AVX2): ymm0 331
 avx2 ymm pair (w=0), :search: total 1324, spills 1; :vec 1 :spill 1
 avx2 ymm pair (w=1, 2 lone writes spill), :search: total 2990, spills 1; :vec 1 :spill 1
-avx2 ymm pair (w=2, packs in ymm), :search: total 4016, spills 0; :vec 1 :park 1
+avx2 ymm pair (w=2, lane-0 writes tip to spill), :search: total 4656, spills 1; :vec 1 :spill 1
+avx2 ymm pair (w=3, packs with lane-0 preserve), :search: total 5009, spills 0; :vec 1 :park 1
 avx2 ymm pair (w=0), :sat: total 1324, spills 1; :vec 1 :spill 1
 avx2 ymm pair (w=1, 2 lone writes spill), :sat: total 2990, spills 1; :vec 1 :spill 1
-avx2 ymm pair (w=2, packs in ymm), :sat: total 4016, spills 0; :vec 1 :park 1
-avx2 two ymm pairs + unpaired, :search: total 8032, spills 0; :vec 3 :park 2
-avx2 two ymm pairs + unpaired, :sat: total 8032, spills 0; :vec 3 :park 2
+avx2 ymm pair (w=2, lane-0 writes tip to spill), :sat: total 4656, spills 1; :vec 1 :spill 1
+avx2 ymm pair (w=3, packs with lane-0 preserve), :sat: total 5009, spills 0; :vec 1 :park 1
+avx2 ymm pair, read-only A (w=2, 0 lane-0 write cost), :search: total 4016, spills 0; :vec 1 :park 1
+avx2 ymm pair, read-only A (w=2, 0 lane-0 write cost), :sat: total 4016, spills 0; :vec 1 :park 1
+avx2 ymm pair across call (w=3, call clobber forces spill), :search: total 6984, spills 1; :vec 1 :spill 1
+avx2 ymm pair across call (w=3, call clobber forces spill), :sat: total 6984, spills 1; :vec 1 :spill 1
+avx2 ymm pair across vzeroupper (w=3, upper clobber forces spill), :search: total 6322, spills 1; :vec 1 :spill 1
+avx2 ymm pair across vzeroupper (w=3, upper clobber forces spill), :sat: total 6322, spills 1; :vec 1 :spill 1
+avx2 17 written temps (spill 5000, 1 pigeonhole shared unit), :search: total 2339, spills 0; :vec 16 :park 1
+avx2 17 written temps (spill 5000, 1 pigeonhole shared unit), :sat: total 2339, spills 0; :vec 16 :park 1
+avx2 two ymm pairs + unpaired, :search: total 10018, spills 0; :vec 3 :park 2
+avx2 two ymm pairs + unpaired, :sat: total 10018, spills 0; :vec 3 :park 2
 A64, AAPCS64:
   :vec 128 bits, 24 homes: vreg0 vreg1 vreg2 vreg3 vreg4 vreg5 vreg6 vreg7 vreg16 vreg17 vreg18 vreg19 vreg20 vreg21 vreg22 vreg23 vreg24 vreg25 vreg26 vreg27 vreg28 vreg29 vreg30 vreg31
   moves nil, spill 10
