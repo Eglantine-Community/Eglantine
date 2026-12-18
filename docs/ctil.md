@@ -132,8 +132,10 @@ each worker with it at once, in the middle of its item (Linux's
 elsewhere (macOS) each worker stops at the item under way and says so on
 stderr.
 
-* `ctil --workers N` (1 to 256) gives the count. Not set, it is 1: the search
-  runs in ctil alone. Where there is no `fork` or Win32 worker spawning
+* `ctil --workers N` (1 to 256) gives the count. The default is 1. With one
+  worker, a map with `:failed` starts a worker to isolate errors and give
+  each failed item its own result. Other maps run in ctil itself.
+  Where there is no `fork` or Win32 worker spawning
   (MS-DOS), the count is always 1. It is 1 in a worker too: a map inside a
   map runs in the worker that meets it. The build's searches take
   `XSPE_CTIL_WORKERS` (the build's `ctilw.rsp`, below); a test takes its

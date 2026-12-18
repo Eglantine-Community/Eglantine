@@ -509,6 +509,8 @@ ctil_golden(core_worker --eval ${XSPE_GOLDEN_DIR}/core_worker.out ${XSPE_CORE} $
 ctil_golden(core_workerr --eval ${XSPE_GOLDEN_DIR}/core_workerr.out ${XSPE_CORE} ${xspe_tests}/core/workerr.lisp)
 # a function that leaves the map in a worker (a RETURN-FROM to a block outside it): an error with the item
 ctil_golden(core_workesc --eval ${XSPE_GOLDEN_DIR}/core_workesc.out ${XSPE_CORE} ${xspe_tests}/core/workesc.lisp)
+ctil_golden(core_workone --eval ${XSPE_GOLDEN_DIR}/core_workone.out ${XSPE_CORE} ${xspe_tests}/core/workone.lisp)
+xspe_ctil_opts(TESTS core_workone OPTS --workers 2)
 # a result that does not read back (a struct in it): an error with the item, not a read error in ctil
 ctil_golden(core_workunr --eval ${XSPE_GOLDEN_DIR}/core_workunr.out ${XSPE_CORE} ${xspe_tests}/core/workunr.lisp)
 xspe_ctil_opts(TESTS core_worker core_workerr core_workesc core_workunr OPTS --workers 3)

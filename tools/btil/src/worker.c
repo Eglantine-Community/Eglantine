@@ -5,7 +5,7 @@
  * work goes to copies of the process, not to threads. src/core/worker.lisp (WORKER-MAP) starts the workers
  * after the setup:
  *
- *   (%WORKER-COUNT)         the workers ctil may start: ctil --workers (1 when it is not set), and 1 where
+ *   (%WORKER-COUNT)         the workers ctil may start: ctil --workers (1 when it is not set), and 0 where
  *                           there is neither fork nor Win32 worker spawning (MS-DOS) and inside a worker
  *                           (a map inside a map runs in the worker itself)
  *   (%WORKER-FORK N ITEMS)  starts N workers for the items 0 to ITEMS-1; returns NIL in ctil, and K (0 to
@@ -291,17 +291,17 @@ DEF(p_worker_count)
 	(void)args;
 #ifdef CTIL_HAVE_FORK
 	if (worker_fd >= 0)
-		return mk_int64(1); /* in a worker: a map inside the map runs in the worker itself */
+		return mk_int64(0); /* in a worker: a map inside the map runs in the worker itself */
 #elif defined(CTIL_HAVE_WIN32)
 	if (win_in_map)
-		return mk_int64(1);
+		return mk_int64(0);
 #endif
 	if (n < 1 || n > CTIL_MAX_WORKERS)
 		ctil_error(form, "--workers %ld is not a count of workers from 1 to %d", n, CTIL_MAX_WORKERS);
 #ifdef CTIL_HAVE_WORKERS
 	return mk_int64(n);
 #else
-	return mk_int64(1);
+	return mk_int64(0);
 #endif
 }
 
@@ -1208,7 +1208,7 @@ DEF(p_worker_results)
 	return out;
 }
 
-#else /* no fork or Win32 spawning: %WORKER-COUNT is 1, so WORKER-MAP calls none of these */
+#else /* no fork or Win32 spawning: %WORKER-COUNT is 0, so WORKER-MAP calls none of these */
 
 void worker_fail(const char *msg) { (void)msg; }
 

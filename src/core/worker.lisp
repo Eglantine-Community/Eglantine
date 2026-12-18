@@ -24,11 +24,11 @@
 ;;;; The results are the same with any count of workers only when FN gives
 ;;;; the same result for an item whatever items it did before (the cover's
 ;;;; memo table keeps only such results: tile.lisp, *COVER-SCRATCH*). A
-;;;; global that FN sets keeps its new value in ctil with 1 worker and not
-;;;; with more, so FN binds one that the build keeps or kit.c reads (the x86
+;;;; global that FN sets keeps its new value in ctil with MAPCAR and not
+;;;; in a worker, so FN binds one that the build keeps or kit.c reads (the x86
 ;;;; flag pairs' samples bind core's *UNDEFINED*: host-x86.lisp).
 ;;;;
-;;;; ctil --workers gives the count (docs/ctil.md). With 1 worker, and in ECL
+;;;; ctil --workers gives the count (docs/ctil.md). With 1 worker without FAILED, in ECL
 ;;;; and where ctil has no fork (MS-DOS), WORKER-MAP is MAPCAR. It is MAPCAR
 ;;;; in a worker too: a map inside a map runs in the worker that meets it.
 
@@ -36,7 +36,7 @@
 
 (defvar *workers* nil
   "the most workers a WORKER-MAP starts, or nil: as many as ctil --workers
-   gives. 1 makes WORKER-MAP a MAPCAR (a test's reference)")
+   gives. 1 runs a map without FAILED as MAPCAR")
 
 (defvar *worker-counts* nil
   "the symbols of the hash tables of counts (key -> integer) that a search
@@ -83,7 +83,7 @@
 
 (defun worker-count ()
   "the workers that a WORKER-MAP may start"
-  (let ((n #+ctil (%worker-count) #-ctil 1))
+  (let ((n #+ctil (max 1 (%worker-count)) #-ctil 1))
     (if *workers* (min n *workers*) n)))
 
 (defun worker-print (x)
@@ -152,17 +152,15 @@
    item message) as its result, and the map goes on: the other workers go
    on with the items left, and the items the failed worker had done are
    done again (it sends its results at its end). LIMIT: the seconds an item
-   may run by the clock (not on Win32: worker.c). With one worker, in ECL
-   and where ctil has no fork, an error in FN is still an error: only a
+   may run by the clock (not on Win32: worker.c). In ECL, inside a worker
+   and where ctil cannot start workers, an error in FN is still an error: only a
    worker isolates an item"
-  (let ((n (min (worker-count) (length items))))
-    (if (<= n 1)
-        (mapcar fn items)
-        #-ctil (mapcar fn items)
-        #+ctil
-        (if failed
-            (worker-map-isolated fn items what name limit failed)
-            (worker-map-1 fn items what name limit)))))
+  #-ctil (mapcar fn items)
+  #+ctil
+  (cond ((and failed (plusp (%worker-count)))
+         (worker-map-isolated fn items what name limit failed))
+        ((<= (min (worker-count) (length items)) 1) (mapcar fn items))
+        (t (worker-map-1 fn items what name limit))))
 
 #+ctil
 (defun worker-map-round (fn items limit keep)
