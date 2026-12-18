@@ -633,24 +633,24 @@
       (clrhash table))
     (setf (gethash key table) value))
 
-  (defvar *uwidth-memo* nil
-    "UWIDTH's answers for the forms of the instruction being searched (an EQ hash table, or nil: none
-     kept), each with the *UWIDTH-LEAF*, *FIELD-WIDTHS* and *SIZED-FORMS* it was found under")
+  (defvar *uwidth-memo* nil "UWIDTH's answers for the active search (EQ/EQUAL hash table, or nil)")
 
-  (defvar *range-facts* nil
-    "((expr lo . hi) ...): what the tests of the choices around the expression being read say of
-     an expression's range (tile.lisp's RANGE-ASSUME; lo or hi nil: not bounded by them)")
+  (defvar *range-facts* nil "((expr lo . hi) ...): choice-test range facts (RANGE-ASSUME)")
 
   (defun uwidth (x)
     "n when X is provably in [0, 2^n), else nil"
-    ;; an answer found under a choice's facts holds in that branch only: not kept
     (if (and *uwidth-memo* (consp x) (null *range-facts*))
         (let ((m (gethash x *uwidth-memo*)))
-          (if (and m (eq (first m) *uwidth-leaf*) (eq (second m) *field-widths*) (eq (third m) *sized-forms*))
-              (fourth m)
+          (if (and m (let ((c (car m)))
+                       (and (eq (first c) *uwidth-leaf*) (eq (second c) *field-widths*) (eq (third c) *sized-forms*))))
+              (cdr m)
               (let ((v (uwidth-1 x)))
-                (memo-keep *uwidth-memo* x (list *uwidth-leaf* *field-widths* *sized-forms* v))
-                v)))
+                (when (>= (hash-table-count *uwidth-memo*) (min *memo-limit* 8192)) (clrhash *uwidth-memo*))
+                (let* ((ctxs (gethash :ctxs *uwidth-memo*))
+                       (ctx (or (loop for c in ctxs when (and (eq (first c) *uwidth-leaf*) (eq (second c) *field-widths*) (eq (third c) *sized-forms*)) return c)
+                                (let ((c (list *uwidth-leaf* *field-widths* *sized-forms*)))
+                                  (setf (gethash :ctxs *uwidth-memo*) (cons c ctxs)) c))))
+                  (setf (gethash x *uwidth-memo*) (cons ctx v)) v))))
         (uwidth-1 x)))
 
   (defun uwidth-1 (x)
@@ -1231,26 +1231,21 @@
            (list 'if (mask-and-not (second x)) (mask-and-not (third x) w) (mask-and-not (fourth x) w)))
           (t (mapcar #'mask-and-not x))))
 
-  (defvar *mentions-memo* nil
-    "while a search runs (SEARCH-VARIANTS), an EQ table: a form -> ((syms . place) ...), MENTIONS-P's
-     answers for the lists SYMS (EQUAL) it was asked with, the place of the tail it gave (nil: none); at
-     most 4 lists a form; nil: none kept. SIMP asks it of each form it
-     builds, and the cover of each subform, so the same forms are asked again and again")
+  (defvar *mentions-memo* nil "while a search runs, an EQ table: form -> ((key . place) ...), bounded")
 
   (defun mentions-p (form syms)
-    "does FORM name one of SYMS (outside a quote)? -> its tail of SYMS. A form met again in a DAG is
-     not walked again (a table past a few dozen conses); a form asked again while a search runs is not
-     walked again (*MENTIONS-MEMO*)"
+    "does FORM name one of SYMS (outside a quote)? -> its tail of SYMS"
     (if (and *mentions-memo* (consp form) (not (eq (car form) 'quote)))
-        (let* ((kept (gethash form *mentions-memo*))
-               (hit (assoc syms kept :test #'equal)))
-          (if hit
-              ;; the answer is a tail of SYMS: kept as its place, for a list EQUAL to the one asked first
-              (and (cdr hit) (nthcdr (cdr hit) syms))
+        (let* ((key (if (and (consp syms) (null (cdr syms)) (car syms)) (car syms) syms))
+               (kept (gethash form *mentions-memo*))
+               (hit (assoc key kept :test #'equal)))
+          (if hit (and (cdr hit) (nthcdr (cdr hit) syms))
               (let ((answer (mentions-p-1 form syms)))
-                (memo-keep *mentions-memo* form
-                           (cons (cons syms (and answer (- (length syms) (length answer))))
-                                 (if (cdr (cdr (cdr kept))) (list (first kept) (second kept) (third kept)) kept)))
+                (when (>= (hash-table-count *mentions-memo*) (min *memo-limit* 4096))
+                  (clrhash *mentions-memo*) (setq kept nil))
+                (setf (gethash form *mentions-memo*)
+                      (cons (cons key (and answer (- (length syms) (length answer))))
+                            (if (cdr kept) (list (car kept)) kept)))
                 answer)))
         (mentions-p-1 form syms)))
 

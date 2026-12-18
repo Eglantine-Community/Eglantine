@@ -1886,21 +1886,22 @@
     "forms other than the fields that a pair knows when it translates one instruction word (a decoded
      operand's type, which the word alone gives): STATIC-P counts each one (EQUAL) as static")
 
-  (defvar *static-memo* nil
-    "STATIC-P's answers for the forms of the instruction being searched (an EQ hash table, or nil: none
-     kept), each with the *FIELD-WIDTHS*, *PURE-FNS*, *NEVER-STATIC* and *STATIC-LEAVES* it was found under")
+  (defvar *static-memo* nil "STATIC-P's answers for the active search (EQ hash table, or nil)")
 
   (defun static-p (x)
-    "is X known when the instruction is translated: built of its fields
-     (*FIELD-WIDTHS*, with PC), constants and pure functions of them?"
+    "is X known at translation time: built of fields (*FIELD-WIDTHS*, PC), constants and pure functions?"
     (if (and *static-memo* (consp x))
-        (let ((m (gethash x *static-memo*)))
-          (if (and m (eq (first m) *field-widths*) (eq (second m) *pure-fns*) (eq (third m) *never-static*)
-                   (eq (fifth m) *static-leaves*))
-              (fourth m)
-              (let ((v (static-p-1 x)))
-                (memo-keep *static-memo* x (list *field-widths* *pure-fns* *never-static* v *static-leaves*))
-                v)))
+        (let ((ctx (gethash :ctx *static-memo*)))
+          (unless (and ctx (eq (first ctx) *field-widths*) (eq (second ctx) *pure-fns*)
+                       (eq (third ctx) *never-static*) (eq (fourth ctx) *static-leaves*))
+            (clrhash *static-memo*)
+            (setq ctx (setf (gethash :ctx *static-memo*) (list *field-widths* *pure-fns* *never-static* *static-leaves*))))
+          (multiple-value-bind (v found) (gethash x *static-memo*)
+            (if found v
+                (let ((v (static-p-1 x)))
+                  (when (>= (hash-table-count *static-memo*) (min *memo-limit* 8192))
+                    (clrhash *static-memo*) (setf (gethash :ctx *static-memo*) ctx))
+                  (setf (gethash x *static-memo*) v)))))
         (static-p-1 x)))
 
   (defun static-p-1 (x)
