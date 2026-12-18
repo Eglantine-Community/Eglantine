@@ -454,6 +454,31 @@
             (aref (dx12-state-view-desc s) slot) desc))
     slot))
 
+;; value-taking cores of the bridge's resource, heap and copy calls (round 5). Each takes decoded values.
+
+(defun dx12-resource-create (s dim width height depth mips fmt flags init-state heap-type heap-flags samples)
+  "a committed resource from decoded values: its handle when dx12-resource-servable-p allows it, else 0 (nothing registered)"
+  (if (dx12-resource-servable-p s dim fmt mips depth samples)
+      (dx12-register-resource s dim width height depth mips fmt flags init-state heap-type heap-flags 0)
+      0))
+
+(defun dx12-dheap-cpu-start (slot)
+  "the CPU descriptor handle of the start of descriptor heap SLOT (the reference's address)"
+  (+ #x10000 (* (1+ slot) #x1000)))
+
+(defun dx12-dheap-gpu-start (slot)
+  "the GPU descriptor handle of the start of descriptor heap SLOT (the reference's address)"
+  (+ #x20000000 (* (1+ slot) #x10000)))
+
+(defun dx12-copy-range (s dst src n type)
+  "copy N descriptor views from the range at SRC to the range at DST, the stride of descriptor heap TYPE, as
+   CopyDescriptorsSimple does -> N"
+  (let ((stride (dx12-desc-handle-increment type)))
+    (dotimes (i n)
+      (dx12-view-copy s (+ dst (* i stride)) (+ src (* i stride))))
+    (setf (dx12-state-desc-copy-count s) (+ (dx12-state-desc-copy-count s) n))
+    n))
+
 ;; the static view copy: the view at SRC (when there is one) is written at DST -> 1 when copied, 0 when there is none
 (defun dx12-view-copy (s dst src)
   "copy the static view record of descriptor handle SRC to DST -> 1 when SRC holds a view, else 0"

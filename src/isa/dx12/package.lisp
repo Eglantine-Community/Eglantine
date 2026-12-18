@@ -50,6 +50,7 @@
     #:dx12-register-resource-from-desc
     #:dx12-queue-set-desc #:dx12-queue-execute #:dx12-queue-signal #:dx12-queue-wait
     #:dx12-pipe-add #:dx12-rootsig-add #:dx12-view-put #:dx12-view-copy
+    #:dx12-resource-create #:dx12-dheap-cpu-start #:dx12-dheap-gpu-start #:dx12-copy-range
     #:dx12-surf-bytes #:dx12-surf-compressed-p #:dx12-surf-block-bytes #:dx12-surf-block-dims
     #:dx12-surf-elements #:dx12-surf-size #:dx12-resource-size #:dx12-resource-servable-p
     #:dx12-fence-completed #:dx12-fence-set-event #:dx12-fence-set-value
