@@ -220,9 +220,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun mtl-key-hash (key)
     "FNV-1a hash (32 bits) of KEY's name"
-    (let ((h #x811C9DC5))
-      (loop for c across key do (setq h (logand (* (logxor h (char-code c)) #x01000193) #xFFFFFFFF)))
-      h)))
+    (cost-key-hash key)))
 
 (defmacro mtl-on (key)
   "1 when the Metal device enables KEY (a feature, family, or command string), else 0"

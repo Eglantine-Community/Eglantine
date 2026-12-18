@@ -269,9 +269,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun vk-key-hash (key)
     "the FNV-1a hash (32 bits) of a key's name, as the presenter hashes it (vk_key_hash)"
-    (let ((h #x811C9DC5))
-      (loop for c across key do (setq h (logand (* (logxor h (char-code c)) #x01000193) #xFFFFFFFF)))
-      h)))
+    (cost-key-hash key)))
 
 (defmacro vk-on (key)
   "1 when the device takes KEY (an extension, a command, a feature, a form: what the driver table

@@ -46,6 +46,12 @@
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
+  (defun cost-key-hash (key)
+    "the FNV-1a hash (32 bits) of the string KEY: a host feature's key, as the presenter hashes it"
+    (let ((h #x811C9DC5))
+      (loop for c across key do (setq h (logand (* (logxor h (char-code c)) #x01000193) #xFFFFFFFF)))
+      h))
+
   (defstruct (cost-entry (:conc-name cost-))
     lat            ; latency (nil: not known)
     rtp            ; reciprocal throughput: the model's unit per instruction

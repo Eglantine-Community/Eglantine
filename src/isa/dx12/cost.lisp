@@ -225,11 +225,7 @@
 
   (defun dx12-key-hash (key)
     "FNV-1a 32-bit hash matching host_dx12_on in tools/ctil/resolute/dx12/dx12.c"
-    (let ((s (if (symbolp key) (string-downcase (symbol-name key)) key))
-          (h #x811C9DC5))
-      (loop for c across s do
-        (setq h (logand (* (logxor h (char-code c)) #x01000193) #xFFFFFFFF)))
-      h)))
+    (cost-key-hash (if (symbolp key) (string-downcase (symbol-name key)) key))))
 
 (defmacro dx12-on (key)
   "1 when the D3D12 host enables KEY (a feature or command name), else 0"
