@@ -14,4 +14,5 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/dex.lisp
     ${CMAKE_CURRENT_LIST_DIR}/jni.lisp
     ${CMAKE_CURRENT_LIST_DIR}/vulkan.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/gles.lisp
     ${CMAKE_CURRENT_LIST_DIR}/loader.lisp)

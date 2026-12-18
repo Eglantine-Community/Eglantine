@@ -10,7 +10,7 @@
     ;; 64-bit guest memory, bionic TLS, brk/mmap/malloc (mem.lisp)
     #:+aspace-bits+ #:+image-base+ #:+hle-thunk-base+ #:+hle-thunk-size+ #:+init-trampoline+
     #:+jni-base+ #:+jni-vm-ptr+ #:+jni-vm-vtable+ #:+jni-env-ptr+ #:+jni-env-vtable+ #:+jni-thunk-base+
-    #:+vk-thunk-base+
+    #:+vk-thunk-base+ #:+gles-thunk-base+ #:+gles-str-base+
     #:+tls-base+ #:+stack-top+ #:+lib-base+ #:+lib-end+
     #:+brk-base+ #:+brk-end+ #:+malloc-base+ #:+malloc-end+
     #:+mmap-base+ #:+mmap-end+ #:+vfs-path-stage+ #:+vfs-io-stage+ #:+stage-base+ #:+lib-stage-base+
@@ -68,6 +68,10 @@
     #:+vk-api-version-1-3+ #:+vk-success+ #:+vk-hook-base+ #:+vk-thunk-count+
     #:*vk-calls* #:*vk-submit-count* #:*vk-draw-count* #:*vk-shader-count*
     #:vk-thunk-addr #:vk-lookup-name #:vk-reset #:android-vulkan-call
+    ;; Guest EGL 1.5 / GLES 3.2 HLE forwarding (gles.lisp)
+    #:+gles-hook-base+ #:+gles-thunk-count+ #:+egl-true+ #:+egl-false+ #:+egl-success+
+    #:*gles-calls* #:*gles-draw-count* #:*gles-swap-count*
+    #:gles-thunk-addr #:gles-lookup-name #:gles-reset #:android-gles-call
     ;; ELF64 / ET_DYN multi-library loader (loader.lisp)
     #:*android-elf-machine* #:*android-reloc-relative* #:*android-reloc-abs64*
     #:*android-reloc-glob-dat* #:*android-reloc-jump-slot*

@@ -57,6 +57,9 @@ def str_x(rt, rn, off):
     assert off % 8 == 0
     return 0xF9000000 | ((off // 8) << 10) | ((rn & 31) << 5) | (rt & 31)
 
+def fmov_sw(sd, wn):
+    return 0x1E270000 | ((wn & 31) << 5) | (sd & 31)
+
 def blr(rn):
     return 0xD63F0000 | ((rn & 31) << 5)
 
@@ -1120,9 +1123,226 @@ def build_test_vk(path):
         f.write(img)
 
 
+def build_test_gles(path):
+    """Build an ET_DYN AArch64 executable linking libEGL.so + libGLESv2.so + libc.so that
+    initializes EGL 1.5, resolves glDrawArrays via eglGetProcAddress, uploads a 3-vertex VBO,
+    sets yellow uniform color and blue clear color via AAPCS64 S0..S3 (FMOV Sd, Wn), draws a
+    triangle, verifies glReadPixels at corner & center, and presents via eglSwapBuffers."""
+    entry_vaddr = 0x0200
+    got_vaddr = 0x0800
+    rodata_vaddr = 0x0900
+    strtab_vaddr = 0x0A00
+    symtab_vaddr = 0x0D00
+    jmprel_vaddr = 0x1000
+    dyn_vaddr = 0x1300
+
+    rodata = bytearray(0x100)
+    rodata[0x00:0x0D] = b"glDrawArrays\x00"
+    # Surface attribs at rodata + 0x20: EGL_WIDTH=64, EGL_HEIGHT=48, EGL_NONE
+    rodata[0x20:0x34] = struct.pack("<IIIII", 0x3057, 64, 0x3056, 48, 0x3038)
+    # 3 2D NDC vertices at rodata + 0x40: (0, +0.5), (-0.5, -0.5), (+0.5, -0.5)
+    rodata[0x40:0x58] = struct.pack("<ffffff", 0.0, 0.5, -0.5, -0.5, 0.5, -0.5)
+
+    imports = [
+        "eglGetDisplay",             # 0
+        "eglInitialize",             # 1
+        "eglChooseConfig",           # 2
+        "eglCreateWindowSurface",    # 3
+        "eglCreateContext",          # 4
+        "eglMakeCurrent",            # 5
+        "eglGetProcAddress",         # 6
+        "glGetIntegerv",             # 7
+        "glGenBuffers",              # 8
+        "glBindBuffer",              # 9
+        "glBufferData",              # 10
+        "glVertexAttribPointer",     # 11
+        "glEnableVertexAttribArray", # 12
+        "glUniform4f",               # 13
+        "glClearColor",              # 14
+        "glClear",                   # 15
+        "glReadPixels",              # 16
+        "eglSwapBuffers",            # 17
+        "glGetError",                # 18
+        "exit",                      # 19
+    ]
+
+    def call_got(slot):
+        return [ldr_x(16, 22, slot * 8), blr(16)]
+
+    # X20 = 0x00100000 (results + scratch), X22 = &GOT, X23 = &rodata
+    # Callee-saved: X21=dpy, X24=cfg, X25=surf, X26=ctx, X28=pfnDrawArrays
+    code = []
+    code.append(adr(22, got_vaddr - entry_vaddr))
+    code.append(adr(23, rodata_vaddr - (entry_vaddr + 4)))
+    code.append(movz_x(20, 0x0010, 1))
+
+    # eglGetDisplay(0) -> X21 = dpy
+    code.append(movz_x(0, 0))
+    code.extend(call_got(0))
+    code.append(mov_x(21, 0))
+
+    # eglInitialize(dpy, X20+0x100, X20+0x104) -> [0] = (maj << 16) | min = 0x00010005
+    code.extend([mov_x(0, 21), add_xi(1, 20, 0x100), add_xi(2, 20, 0x104)])
+    code.extend(call_got(1))
+    code.extend([
+        ldr_w(5, 20, 0x100), lsl_w4(5, 5), lsl_w4(5, 5), lsl_w4(5, 5), lsl_w4(5, 5),
+        ldr_w(6, 20, 0x104), add_x(5, 5, 6), str_w(5, 20, 0),
+    ])
+
+    # eglChooseConfig(dpy, 0, X20+0x110, 1, X20+0x118) -> X24 = cfg
+    code.extend([mov_x(0, 21), movz_x(1, 0), add_xi(2, 20, 0x110), movz_x(3, 1), add_xi(4, 20, 0x118)])
+    code.extend(call_got(2))
+    code.append(ldr_x(24, 20, 0x110))
+
+    # eglCreateWindowSurface(dpy, cfg, 0, rodata+0x20) -> X25 = surf
+    code.extend([mov_x(0, 21), mov_x(1, 24), movz_x(2, 0), add_xi(3, 23, 0x20)])
+    code.extend(call_got(3))
+    code.append(mov_x(25, 0))
+
+    # eglCreateContext(dpy, cfg, 0, 0) -> X26 = ctx
+    code.extend([mov_x(0, 21), mov_x(1, 24), movz_x(2, 0), movz_x(3, 0)])
+    code.extend(call_got(4))
+    code.append(mov_x(26, 0))
+
+    # eglMakeCurrent(dpy, surf, surf, ctx)
+    code.extend([mov_x(0, 21), mov_x(1, 25), mov_x(2, 25), mov_x(3, 26)])
+    code.extend(call_got(5))
+
+    # [4] eglGetProcAddress("glDrawArrays") -> X28 (0x00230198)
+    code.append(mov_x(0, 23))
+    code.extend(call_got(6))
+    code.extend([mov_x(28, 0), str_w(28, 20, 4)])
+
+    # [8] glGetIntegerv(GL_MAJOR_VERSION=0x821B, GL_MINOR_VERSION=0x821C) -> 0x00030002
+    code.extend([movz_x(0, 0x821B), add_xi(1, 20, 0x120)])
+    code.extend(call_got(7))
+    code.extend([movz_x(0, 0x821C), add_xi(1, 20, 0x124)])
+    code.extend(call_got(7))
+    code.extend([
+        ldr_w(5, 20, 0x120), lsl_w4(5, 5), lsl_w4(5, 5), lsl_w4(5, 5), lsl_w4(5, 5),
+        ldr_w(6, 20, 0x124), add_x(5, 5, 6), str_w(5, 20, 8),
+    ])
+
+    # glGenBuffers(1, X20+0x130) + glBindBuffer(GL_ARRAY_BUFFER=0x8892, vbo) + glBufferData(0x8892, 24, rodata+0x40, 0x88E4)
+    code.extend([movz_x(0, 1), add_xi(1, 20, 0x130)])
+    code.extend(call_got(8))
+    code.extend([movz_x(0, 0x8892), ldr_w(1, 20, 0x130)])
+    code.extend(call_got(9))
+    code.extend([movz_x(0, 0x8892), movz_x(1, 24), add_xi(2, 23, 0x40), movz_x(3, 0x88E4)])
+    code.extend(call_got(10))
+
+    # glVertexAttribPointer(0, 2, GL_FLOAT=0x1406, 0, 8, 0) + glEnableVertexAttribArray(0)
+    code.extend([movz_x(0, 0), movz_x(1, 2), movz_x(2, 0x1406), movz_x(3, 0), movz_x(4, 8), movz_x(5, 0)])
+    code.extend(call_got(11))
+    code.append(movz_x(0, 0))
+    code.extend(call_got(12))
+
+    # glUniform4f(1, 1.0f, 1.0f, 0.0f, 1.0f) via S0..S3 -> yellow triangle
+    code.extend([
+        movz_x(0, 1),
+        movz_w(5, 0x3F80, 1), movz_w(6, 0),
+        fmov_sw(0, 5), fmov_sw(1, 5), fmov_sw(2, 6), fmov_sw(3, 5),
+    ])
+    code.extend(call_got(13))
+
+    # glClearColor(0.0f, 0.0f, 1.0f, 1.0f) via S0..S3 -> blue clear + glClear(0x4000)
+    code.extend([
+        movz_w(5, 0x3F80, 1), movz_w(6, 0),
+        fmov_sw(0, 6), fmov_sw(1, 6), fmov_sw(2, 5), fmov_sw(3, 5),
+    ])
+    code.extend(call_got(14))
+    code.append(movz_x(0, 0x4000))
+    code.extend(call_got(15))
+
+    # Dynamic call via X28 = eglGetProcAddress("glDrawArrays"): glDrawArrays(GL_TRIANGLES=4, 0, 3)
+    code.extend([movz_x(0, 4), movz_x(1, 0), movz_x(2, 3), blr(28)])
+
+    # [12] glReadPixels(0, 0, 1, 1, GL_RGBA=0x1908, GL_UNSIGNED_BYTE=0x1401, X20+12) -> 0xFFFF0000 (blue)
+    code.extend([
+        movz_x(0, 0), movz_x(1, 0), movz_x(2, 1), movz_x(3, 1),
+        movz_x(4, 0x1908), movz_x(5, 0x1401), add_xi(6, 20, 12),
+    ])
+    code.extend(call_got(16))
+
+    # [16] glReadPixels(32, 24, 1, 1, 0x1908, 0x1401, X20+16) -> 0xFF00FFFF (yellow)
+    code.extend([
+        movz_x(0, 32), movz_x(1, 24), movz_x(2, 1), movz_x(3, 1),
+        movz_x(4, 0x1908), movz_x(5, 0x1401), add_xi(6, 20, 16),
+    ])
+    code.extend(call_got(16))
+
+    # [20] eglSwapBuffers(dpy, surf) -> 1 (EGL_TRUE)
+    code.extend([mov_x(0, 21), mov_x(1, 25)])
+    code.extend(call_got(17))
+    code.append(str_w(0, 20, 20))
+
+    # [24] glGetError() -> 0
+    code.extend(call_got(18))
+    code.append(str_w(0, 20, 24))
+
+    # [28] Sentinel 0x600D61E5 + exit(0)
+    code.extend([movz_w(5, 0x61E5, 0), movk_w(5, 0x600D, 1), str_w(5, 20, 28), movz_x(0, 0)])
+    code.extend(call_got(19))
+
+    code_bytes = b"".join(struct.pack("<I", w) for w in code)
+    assert entry_vaddr + len(code_bytes) <= got_vaddr, f"code too large: {len(code_bytes)}"
+
+    names = [""] + imports + ["libEGL.so", "libGLESv2.so", "libc.so"]
+    dynstr = bytearray()
+    offs = []
+    for nm in names:
+        offs.append(len(dynstr))
+        dynstr.extend(nm.encode("ascii") + b"\x00")
+    assert strtab_vaddr + len(dynstr) <= symtab_vaddr
+
+    dynsym = bytearray(struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0))
+    jmprel = bytearray()
+    for i in range(len(imports)):
+        dynsym.extend(struct.pack("<IBBHQQ", offs[i + 1], 0x12, 0, 0, 0, 0))
+        jmprel.extend(struct.pack("<QQq", got_vaddr + i * 8, ((i + 1) << 32) | 1026, 0))
+    assert symtab_vaddr + len(dynsym) <= jmprel_vaddr
+    assert jmprel_vaddr + len(jmprel) <= dyn_vaddr
+
+    dyn_entries = [
+        (1, offs[len(imports) + 1]),  # DT_NEEDED libEGL.so
+        (1, offs[len(imports) + 2]),  # DT_NEEDED libGLESv2.so
+        (1, offs[len(imports) + 3]),  # DT_NEEDED libc.so
+        (5, strtab_vaddr),
+        (10, len(dynstr)),
+        (6, symtab_vaddr),
+        (11, 24),
+        (23, jmprel_vaddr),
+        (2, len(jmprel)),
+        (20, 7),
+        (0, 0),
+    ]
+    dynamic = b"".join(struct.pack("<QQ", t, v) for t, v in dyn_entries)
+
+    total_sz = 0x2000
+    img = bytearray(total_sz)
+    ehdr = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8,
+        3, 183, 1, entry_vaddr, 64, 0, 0, 64, 56, 2, 0, 0, 0,
+    )
+    ph_load = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, total_sz, total_sz, 0x1000)
+    ph_dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_vaddr, dyn_vaddr, dyn_vaddr, len(dynamic), len(dynamic), 8)
+    img[0:64] = ehdr
+    img[64:120] = ph_load
+    img[120:176] = ph_dyn
+    img[entry_vaddr:entry_vaddr + len(code_bytes)] = code_bytes
+    img[rodata_vaddr:rodata_vaddr + len(rodata)] = rodata
+    img[strtab_vaddr:strtab_vaddr + len(dynstr)] = dynstr
+    img[symtab_vaddr:symtab_vaddr + len(dynsym)] = dynsym
+    img[jmprel_vaddr:jmprel_vaddr + len(jmprel)] = jmprel
+    img[dyn_vaddr:dyn_vaddr + len(dynamic)] = dynamic
+    with open(path, "wb") as f:
+        f.write(img)
+
+
 def main():
-    if len(sys.argv) not in (3, 6, 8, 9, 10):
-        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk> [<out_jni.apk> [<out_vk.elf>]]]]")
+    if len(sys.argv) not in (3, 6, 8, 9, 10, 11):
+        sys.exit("usage: mkbin.py <out_dyn.so> <out_exec.elf> [<out_libfoo.so> <out_need.elf> <out_vfsroot> [<out_app.apk> <out_bad.apk> [<out_jni.apk> [<out_vk.elf> [<out_gles.elf>]]]]]")
     for p in sys.argv[1:]:
         if p == sys.argv[5] if len(sys.argv) >= 6 else False:
             continue
@@ -1142,6 +1362,8 @@ def main():
         build_test_apks(sys.argv[3], sys.argv[6], sys.argv[7], sys.argv[8] if len(sys.argv) >= 9 else None)
     if len(sys.argv) >= 10:
         build_test_vk(sys.argv[9])
+    if len(sys.argv) >= 11:
+        build_test_gles(sys.argv[10])
 
 
 if __name__ == "__main__":

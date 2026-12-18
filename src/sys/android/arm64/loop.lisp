@@ -94,6 +94,7 @@
   (svc-reset)
   (jni-reset)
   (vk-reset)
+  (gles-reset)
   (loader-reset)
   (android-boot)
   (sched-in ev-vsync +frame-cycles+)

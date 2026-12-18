@@ -18,6 +18,7 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64")
     xspe_eval_test(os_android_dev ${os_android_lisp} ${android_t}/os_dev.lisp)
     xspe_eval_test(android_apk ${os_android_lisp} ${android_t}/apk.lisp)
     xspe_eval_test(android_dev ${android_lisp} ${android_t}/dev.lisp)
+    xspe_eval_test(android_gles ${android_lisp} ${android_t}/gles.lisp)
     xspe_eval_test(android_java_load ${os_android_lisp} ${xspe_android_java_all} ${android_t}/java_load.lisp)
     xspe_eval_test(android_low ${android_lisp} ${android_t}/low.lisp ${android_t}/run.lisp)
     xspe_eval_test(android_vfs ${os_android_lisp} ${android_t}/vfs.lisp)
@@ -33,7 +34,7 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
                 ${android_out}/test_dyn.so ${android_out}/test_exec.elf
                 ${android_out}/libfoo.so ${android_out}/test_need.elf ${android_out}/vfsroot
                 ${android_out}/test_app.apk ${android_out}/test_bad_no_arm64.apk
-                ${android_out}/test_jni.apk ${android_out}/test_vk.elf)
+                ${android_out}/test_jni.apk ${android_out}/test_vk.elf ${android_out}/test_gles.elf)
         set_tests_properties(android_mkbin PROPERTIES FIXTURES_SETUP android_mkbin)
         add_test(NAME android_kit_apk
             COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
@@ -60,6 +61,11 @@ if(XSPE_MACHINE_PATH STREQUAL "android/arm64" AND TARGET ${XSPE_PREFIX} AND XSPE
                 --peek 0x00100000 ${android_out}/test_exec.elf)
         set_tests_properties(android_kit_exec PROPERTIES FIXTURES_REQUIRED android_mkbin
             PASS_REGULAR_EXPRESSION "run: the program ended.*peek 00100000 01000000\npeek 00100004 D4E5F600\npeek 00100008 000003E8\npeek 0010000C 10000000\npeek 00100010 40000000\npeek 00100014 600DA640")
+        add_test(NAME android_kit_gles
+            COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
+                --frame-hash 1 --peek 0x00100000 ${android_out}/test_gles.elf)
+        set_tests_properties(android_kit_gles PROPERTIES FIXTURES_REQUIRED android_mkbin
+            PASS_REGULAR_EXPRESSION "frame 1 hash 5CF4EC5143D562BA size 64x48.*peek 00100000 00010005\npeek 00100004 00230198\npeek 00100008 00030002\npeek 0010000C FFFF0000\npeek 00100010 FF00FFFF\npeek 00100014 00000001\npeek 00100018 00000000\npeek 0010001C 600D61E5")
         add_test(NAME android_kit_jni
             COMMAND $<TARGET_FILE:${XSPE_PREFIX}> --headless --no-gpu --deterministic --frames 2
                 --peek 0x00100000 ${android_out}/test_jni.apk)
