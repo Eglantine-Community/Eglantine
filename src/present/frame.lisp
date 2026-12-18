@@ -164,6 +164,11 @@
           (aref (pr-vb-size p) b) vsize))
   nil)
 
+(defun present-emit-upload-vb (p b at)
+  "bind upload-buffer offset AT on vertex binding B (deduplicated per command buffer)"
+  (declare (type present p) (type u32 b at))
+  (present-emit-vertex-buffer p *present-arena* (pr-cb p) b (present-upload-buffer-of p at) (present-upload-local p at)))
+
 (defun present-reset (p)
   (declare (type present p))
   (present-reset-common p)
@@ -1415,17 +1420,64 @@
     (setf (gfx-ref pg logic-op enable) 0))
   nil)
 
-(defun present-read-image-wait (p image w h texel)
+(defun present-read-image-wait (p image w h texel &optional (wait-last 0))
   "end pass, read IMAGE (W x H, TEXEL bytes/texel) into the write-back buffer, flush and wait -> 0 or negative error"
-  (declare (type present p) (type u32 image w h texel))
+  (declare (type present p) (type u32 image w h texel) (type u8 wait-last))
   (present-end-pass p)
   (present-frame p)
   (let ((r (host-vkp-read-image image w h 0 texel)))
     (declare (type (signed-byte 32) r))
     (when (= r 0)
       (present-flush p)
-      (host-vkp-wait))
+      (if (= wait-last 1) (host-vkp-wait-last) (host-vkp-wait)))
     r))
+
+(defun present-writeback-sync-p (mode)
+  "1 when eager synchronous write-back is forced (MODE >= 2 or --vk-sync-writeback 1)"
+  (declare (type u8 mode))
+  (if (or (>= mode 2) (/= (host-vkp-sync-writeback) 0)) 1 0))
+
+(defun present-writeback-slot (p slot bytes pitch)
+  "synchronously read back colour target SLOT into guest memory at PITCH (min w*BYTES) -> bytes written, or 0"
+  (declare (type present p) (type u32 slot bytes pitch))
+  (let* ((i (- slot 1)) (code (aref (pr-target-format p) i)) (swap (vk-format-transform code :color)))
+    (declare (type u32 i code swap))
+    (when (or (= swap 1) (vk-depth-format-p (present-surface-vk-format code)))
+      (return-from present-writeback-slot 0))
+    (let* ((image (aref (pr-target-image p) i)) (base (wrap 32 (aref (pr-target-address p) i)))
+           (w (aref (pr-target-width p) i)) (h (aref (pr-target-height p) i))
+           (stride (max pitch (* w bytes))))
+      (declare (type u32 image base w h stride))
+      (unless (= (present-read-image-wait p image w h bytes 1) 0)
+        (return-from present-writeback-slot 0))
+      (host-vkp-get-guest-rect base 0 (* w bytes) h stride swap)
+      (* h stride))))
+
+(defun present-writeback-display (p slot bytes pitch mode finish-p)
+  "defer (FINISH-P nil) or finish (FINISH-P t) display write-back for target SLOT -> byte extent, or 0"
+  (declare (type present p) (type u32 slot bytes pitch) (type u8 mode))
+  (when (= slot 0) (return-from present-writeback-display 0))
+  (when finish-p (host-vkp-wait-last))
+  (let* ((i (- slot 1)) (code (aref (pr-target-format p) i)) (swap (vk-format-transform code :color))
+         (w (aref (pr-target-width p) i)) (h (aref (pr-target-height p) i))
+         (stride (max pitch (* w bytes))) (address (wrap 32 (aref (pr-target-address p) i))))
+    (declare (type u32 i code swap w h stride address))
+    (if finish-p
+        (host-vkp-get-guest-rect address 0 (* w bytes) h stride swap)
+        (when (and (= mode 1) (= (present-writeback-sync-p mode) 0) (/= swap 1))
+          (host-vkp-defer-writeback (aref (pr-target-image p) i) w h bytes address stride swap)))
+    (* h stride)))
+
+(defun present-read-target-at (p address width height bytes)
+  "end pass and record a copy of the target at ADDRESS (>= WIDTH x HEIGHT, BYTES/texel) to write-back -> 1 or 0"
+  (declare (type present p) (type u64 address) (type u32 width height bytes))
+  (when (= (pr-open p) 0) (return-from present-read-target-at 0))
+  (dotimes (i (pr-target-count p) 0)
+    (when (and (= (aref (pr-target-address p) i) address)
+               (>= (aref (pr-target-width p) i) width) (>= (aref (pr-target-height p) i) height))
+      (present-frame p)
+      (present-end-pass p)
+      (return (if (= (host-vkp-read-image (aref (pr-target-image p) i) width height 0 bytes) 0) 1 0)))))
 
 (defconstant +present-writeback-limit+ (* 16 1024 1024))
 (defconstant +present-writeback-chunk+ (* 8 1024 1024))

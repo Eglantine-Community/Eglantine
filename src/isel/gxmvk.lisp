@@ -75,8 +75,7 @@
 (in-package :gxmvk)
 
 (declaim (type u32 *vita-draws* *vita-skips* *vita-why* *vita-filled* *vita-msaa* *vita-made* *vita-failed*)
-         (type (simple-array u32 (9)) *vita-why-count*)
-         (type (simple-array u32 (16)) *vita-offsets*))
+         (type (simple-array u32 (9)) *vita-why-count*))
 (defparameter *vita-draws* 0)
 (defparameter *vita-skips* 0)
 (defparameter *vita-why* 0)              ; the last skip's reason: 1 program, 2 data, 3 vertices, 4 pass, 5 pipeline,
@@ -86,7 +85,6 @@
 (defparameter *vita-msaa* 0)             ; draws to a multisampled target, at one sample
 (defparameter *vita-made* 0)             ; modules translated
 (defparameter *vita-failed* 0)           ; programs that did not translate
-(defparameter *vita-offsets* (make-array 16 :element-type 'u32 :initial-element 0))     ; this draw's bindings
 (declaim (type isel:usse-shade-key *vita-key*))
 (defparameter *vita-key* (isel:make-usse-shade-key))  ; the key of the program translated next (VITA-KEY)
 
@@ -304,7 +302,7 @@
   (let ((fed 0) (vgxp (sgx-vertex-gxp g)))
     (declare (type u32 fed vgxp))
     (present-reset-vertex-input pg)
-    (dotimes (i 16) (setf (aref *vita-offsets* i) 0))
+    (dotimes (i 16) (setf (aref (pc-vb-offsets *vita-tc*) i) 0))
     (dotimes (k (sgx-attr-count g))
       (let* ((loc (gxp-attribute-location vgxp (aref (sgx-attr-register g) k)))
              (code (gxm-attribute-format (aref (sgx-attr-format g) k) (aref (sgx-attr-components g) k)))
@@ -317,21 +315,17 @@
         (declare (type u32 loc code vk s count stride hbytes gbytes base))
         (when (< loc 16)
           (when (= vk 0) (return-from vita-vertex-input 1))
-          (let ((at (present-align p)))
+          (let ((at (pair-upload-vertex-stream
+                      (*vita-tc* p code base count stride gbytes hbytes :v-var v :at-var dst)
+                      :packed-form (host-vkp-put-guest dst base (* count gbytes) (vk-format-transform code :vertex))
+                      :element-form (present-vk-convert-le :vertex code (wrap 32 (+ base (* v stride)))
+                                                           (+ dst (* v hbytes)) 1 gbytes hbytes))))
             (declare (type u32 at))
-            (when (> (+ at (* count hbytes)) (pr-upload-size p)) (return-from vita-vertex-input 1))
-            (if (and (= stride gbytes) (= (vk-format-transform code :vertex) 0))
-                (host-vkp-put-guest at base (* count gbytes) 0)
-                (dotimes (v count)
-                  (present-vk-convert-le :vertex code (wrap 32 (+ base (* v stride)))
-                                         (+ at (* v hbytes)) 1 gbytes hbytes)))
-            (setf (pr-upload p) (+ at (* count hbytes)) (aref *vita-offsets* loc) at fed (logior fed (ash 1 loc))
-                  (gfx-ref pg vertex-attribute loc enable) 1 (gfx-ref pg vertex-attribute loc binding) loc
-                  (gfx-ref pg vertex-attribute loc format) vk (gfx-ref pg vertex-attribute loc offset) 0
-                  (gfx-ref pg vertex-binding loc stride) (if (= stride 0) 0 hbytes)
-                  (gfx-ref pg vertex-binding loc input-rate) (if instanced (gfx-code input-rate instance)
-                                                                 (gfx-code input-rate vertex)))))))
-    (setf (gfx-ref pg vertex-binding count) 16)
+            (when (= at #xFFFFFFFF) (return-from vita-vertex-input 1))
+            (setf (aref (pc-vb-offsets *vita-tc*) loc) at fed (logior fed (ash 1 loc)))
+            (pair-vertex-binding-set pg loc loc vk (if (= stride 0) 0 hbytes) 0
+                                     (if instanced (gfx-code input-rate instance) (gfx-code input-rate vertex)))))))
+    (setf (gfx-ref pg vertex-binding count) 16 (pc-vb-count *vita-tc*) 16)
     (if (= (logand used (lognot fed)) 0) 0 1)))
 
 ;;; ---- scenes --------------------------------------------------------------------------------------------------
@@ -506,9 +500,7 @@
            (gfx-ref pg depth test) (gfx-ref pg depth write) (gfx-ref gfx depth compare)
            (gfx-ref gfx raster cull-mode) (gfx-ref gfx raster front-face)
            (gfx-ref gfx stencil-face 0 reference) (gfx-ref gfx stencil-face 1 reference) 0 0.0 0.0 0.0 0.0)
-          (dotimes (i 16)
-            (let ((off (aref *vita-offsets* i)))
-              (present-emit-vertex-buffer p a cb i (present-upload-buffer-of p off) (present-upload-local p off))))
+          (pair-bind-upload-vbs *vita-tc* p)
           (vk-emit-index-buffer a cb (present-upload-buffer-of p at) (present-upload-local p at)
                                 (if (= (sgx-index-format g) 0) (gfx-code index-type uint16) (gfx-code index-type uint32)))
           (vk-emit-draw-indexed a cb (sgx-count g) (max 1 (sgx-instances g)) 0 0 0))

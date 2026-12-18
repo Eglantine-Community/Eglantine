@@ -349,15 +349,6 @@
   (present-color-target-image *present* address))
 
 (defun present-ps4-read-target (address width height bytes)
-  "record the copy of the colour target at ADDRESS (WIDTH x HEIGHT, BYTES a texel) to the write-back
-   buffer, rows packed -> 1, or 0 when there is none of that size or it does not fit. The frame's
-   pass is ended first (a copy is not recorded inside one)"
+  "record the copy of the colour target at ADDRESS (WIDTH x HEIGHT, BYTES a texel) to the write-back buffer -> 1 or 0"
   (declare (type u64 address) (type u32 width height bytes))
-  (let ((p *present*))
-    (when (= (pr-open p) 0) (return-from present-ps4-read-target 0))
-    (dotimes (i (pr-target-count p) 0)
-      (when (and (= (aref (pr-target-address p) i) address)
-                 (>= (aref (pr-target-width p) i) width) (>= (aref (pr-target-height p) i) height))
-        (present-frame p)
-        (present-end-pass p)
-        (return (if (= (host-vkp-read-image (aref (pr-target-image p) i) width height 0 bytes) 0) 1 0))))))
+  (present-read-target-at *present* address width height bytes))

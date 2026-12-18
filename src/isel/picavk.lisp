@@ -437,15 +437,12 @@
   (declare (type gfx pg))
   (present-reset-vertex-input pg)
   (dotimes (loc 7)
-    (setf (gfx-ref pg vertex-attribute loc enable) 1 (gfx-ref pg vertex-attribute loc binding) 0
-          (gfx-ref pg vertex-attribute loc format) (case loc
-                                                     (3 (vk-value VK_FORMAT_R32G32_SFLOAT))
-                                                     (5 (vk-value VK_FORMAT_R32G32B32_SFLOAT))
-                                                     (6 (vk-value VK_FORMAT_R32_SFLOAT))
-                                                     (otherwise (vk-value VK_FORMAT_R32G32B32A32_SFLOAT)))
-          (gfx-ref pg vertex-attribute loc offset) (case loc (0 0) (1 32) (2 48) (3 88) (4 16) (5 72) (otherwise 64))))
-  (setf (gfx-ref pg vertex-binding 0 stride) (* 4 isa.pica:+pica-vertex-words+)
-        (gfx-ref pg vertex-binding count) 1)
+    (pair-vertex-binding-set pg loc 0
+                             (case loc (3 (vk-value VK_FORMAT_R32G32_SFLOAT)) (5 (vk-value VK_FORMAT_R32G32B32_SFLOAT))
+                                   (6 (vk-value VK_FORMAT_R32_SFLOAT)) (otherwise (vk-value VK_FORMAT_R32G32B32A32_SFLOAT)))
+                             (* 4 isa.pica:+pica-vertex-words+)
+                             (case loc (0 0) (1 32) (2 48) (3 88) (4 16) (5 72) (otherwise 64))))
+  (setf (gfx-ref pg vertex-binding count) 1)
   nil)
 
 ;;; ---- the draw -----------------------------------------------------------------------------------
@@ -530,7 +527,7 @@
            (gfx-ref gfx stencil-face 0 reference) (gfx-ref gfx stencil-face 1 reference) 0
            (gfx-ref gfx blend-constant r) (gfx-ref gfx blend-constant g)
            (gfx-ref gfx blend-constant b) (gfx-ref gfx blend-constant a))
-          (present-emit-vertex-buffer p a cb 0 (present-upload-buffer-of p vertices) (present-upload-local p vertices))
+          (present-emit-upload-vb p 0 vertices)
           (vk-emit-draw a cb (isa.pica:pb-count b) 1 0 0))
         (vka-reset a)
         (unless (or (= cimg 0) (>= cimg (pv-images))) (setf (aref *pv-dirty* cimg) 1))

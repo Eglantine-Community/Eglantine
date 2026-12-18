@@ -11,12 +11,13 @@
     #:present-image-attach #:present-max-images #:present-gpu-open #:present-gpu-close #:present-target-forget
     #:present-retire-shader #:present-texture-fs #:present-read-tile-w #:present-read-tile-h
     #:present-read-rect #:present-read-depth-stencil-rect #:present-read-image-wait
+    #:present-writeback-sync-p #:present-writeback-slot #:present-writeback-display #:present-read-target-at
     #:present-clear-pass-rect #:present-reset-vertex-input #:present-reset-blend-default
     #:present-emit-rewritten-draw #:present-readback-compute-buffers
     #:define-present-skip #:present-valid-viewport-p #:present-set-sampler
     #:present-reserve-gcn-data #:present-prepare-pipeline-gfx
     #:present-reserve-upload #:present-upload-block #:present-with-image-upload
-    #:present-emit-dynamic-state #:present-emit-vertex-buffer
+    #:present-emit-dynamic-state #:present-emit-vertex-buffer #:present-emit-upload-vb
     #:present-sample-image #:present-quad-vertices #:present-init-quad-gfx #:present-draw-texture-quad
     #:present-target-at #:present-color-target-at #:present-color-target-image #:present-has-target-image-p
     #:present-refresh-crop #:present-show-target
@@ -56,7 +57,7 @@
     #:*present-texpart* #:ptp-stage-entry #:ptp-stage-key #:ptp-stage-mask
     #:present-texpart-invalidate #:present-texpart-env-ok-p #:present-texpart-miss-why #:present-texpart-commit
     ;; generic Vulkan texture upload, RT alias/crop lookup & cache sync (texup.lisp)
-    #:present-vk-convert-le #:present-vk-texture-shape-key #:present-vk-depth-swizzle #:pair-upload-blocks-le
+    #:present-vk-convert-le #:present-vk-convert-be #:present-vk-texture-shape-key #:present-vk-depth-swizzle #:pair-upload-blocks-le
     #:present-vk-view-type #:present-vk-tex-aspect #:present-vk-tex-ds-stencil-p
     #:present-vk-resolve-tex-format #:present-vk-corner-put
     #:present-vk-tex-reserve #:present-vk-tex-pitch-stage #:present-vk-tex-decode-slices
@@ -73,10 +74,12 @@
     #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
     #:pair-texture-check #:pair-texture-new #:pair-texture-ensure #:pair-ready-mask #:pair-bind-textures
     #:pair-prepare-sampled-unit #:pair-prepare-storage-images #:pair-run-compute-dispatch
+    #:pair-vertex-binding-set #:pair-bind-upload-vbs #:pair-upload-vertex-stream
     #:pair-dispatch-compute #:pair-stage-compute-data #:pair-stage-draw-data #:pair-storage-image-view
     #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
     #:pc-tex-uploads #:pc-tex-hits #:pc-tex-rtt #:pc-tex-full #:pc-tex-failed
     #:pc-sto-image #:pc-sto-target #:pc-sto-view #:pc-cs-buf-off
+    #:pc-vb-offsets #:pc-vb-count #:pc-main-addrs #:pc-main-pitches #:pc-main-count #:pc-sync-draws
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits
     #:pair-put-depth-texel #:pair-get-depth-texel

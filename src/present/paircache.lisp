@@ -51,7 +51,22 @@
   (sto-image (make-array 4 :element-type 'u32 :initial-element 0) :type (simple-array u32 (4)))
   (sto-target (make-array 4 :element-type 'u32 :initial-element 0) :type (simple-array u32 (4)))
   (sto-view (make-array 4 :element-type 'u64 :initial-element 0) :type (simple-array u64 (4)))
-  (cs-buf-off (make-array 32 :element-type 'u32 :initial-element 0) :type (simple-array u32 (32))))
+  (cs-buf-off (make-array 32 :element-type 'u32 :initial-element 0) :type (simple-array u32 (32)))
+  ;; a draw's vertex buffer offsets and 64-slot per-run vertex array upload reuse cache
+  (vb-offsets (make-array 16 :element-type 'u32 :initial-element 0) :type (simple-array u32 (16)))
+  (vb-count 0 :type u32)
+  (va-address (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (va-count (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (va-stride (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (va-format (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (va-offset (make-array 64 :element-type 'u32 :initial-element #xFFFFFFFF) :type (simple-array u32 (64)))
+  (va-run (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (va-writes (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  (va-uploads (make-array 64 :element-type 'u32 :initial-element 0) :type (simple-array u32 (64)))
+  ;; small CPU-visible (main-memory) render targets pending flip/sync write-back
+  (main-addrs (make-array 8 :element-type 'u64 :initial-element 0) :type (simple-array u64 (8)))
+  (main-pitches (make-array 8 :element-type 'u32 :initial-element 0) :type (simple-array u32 (8)))
+  (main-count 0 :type u32) (sync-draws 0 :type u32))
 
 (defun pair-cache-open (c)
   "the presenter opened: everything the cache held is gone with the old device"
@@ -59,7 +74,9 @@
   (setf (pc-mod-count c) 0 (pc-mod-next c) 0 (pc-cs-count c) 0 (pc-cs-next c) 0
         (pc-tex-count c) 0 (pc-tex-next c) 0 (pc-tex-uploads c) 0 (pc-tex-hits c) 0
         (pc-tex-rtt c) 0 (pc-tex-full c) 0 (pc-tex-failed c) 0
-        (pc-smp-count c) 0 (pc-smp-next c) 0 (pc-view-count c) 0 (pc-view-next c) 0 (pc-dummy c) 0)
+        (pc-smp-count c) 0 (pc-smp-next c) 0 (pc-view-count c) 0 (pc-view-next c) 0 (pc-dummy c) 0
+        (pc-vb-count c) 0 (pc-main-count c) 0 (pc-sync-draws c) 0)
+  (dotimes (i 64) (setf (aref (pc-va-offset c) i) #xFFFFFFFF))
   nil)
 
 (defun pair-cache-close (c p)
@@ -612,3 +629,66 @@
                       0)
                (,on-skip 3) (return-from pair-cs-run 0))
              ,data))))))
+
+;;; ---- vertex input & upload reuse ------------------------------------------------------------------
+
+(defun pair-vertex-binding-set (pg loc bind vk stride &optional (offset 0) (rate (gfx-code input-rate vertex)))
+  "configure vertex attribute LOC and binding BIND in pipeline state PG"
+  (declare (type gfx pg) (type u8 loc bind rate) (type u32 vk stride offset))
+  (setf (gfx-ref pg vertex-attribute loc enable) 1 (gfx-ref pg vertex-attribute loc binding) bind
+        (gfx-ref pg vertex-attribute loc format) vk (gfx-ref pg vertex-attribute loc offset) offset
+        (gfx-ref pg vertex-binding bind stride) stride (gfx-ref pg vertex-binding bind input-rate) rate
+        (gfx-ref pg vertex-binding bind divisor) 1)
+  nil)
+
+(defun pair-bind-upload-vbs (c p)
+  "bind this draw's active upload-buffer vertex bindings from pair-cache C"
+  (declare (type pair-cache c) (type present p))
+  (dotimes (b (pc-vb-count c))
+    (present-emit-upload-vb p b (aref (pc-vb-offsets c) b)))
+  nil)
+
+(defmacro pair-upload-vertex-stream
+    ((c p code address count stride gbytes hbytes
+      &key (freq 1) (key-fmt code) (run 0) (writes 0) (cache-p nil) (v-var (gensym "V")) (at-var (gensym "AT")))
+     &key packed-form element-form)
+  "Stage COUNT vertex elements of format CODE at ADDRESS (STRIDE/GBYTES -> HBYTES) into P's upload buffer using
+   packed, strided (HOST-VKP-PUT-GUEST-STRIDED), or per-element conversion, with optional 64-slot reuse cache C
+   -> upload offset, or #xFFFFFFFF when full."
+  (let ((cv (gensym "C")) (pv (gensym "P")) (cdv (gensym "CODE")) (av (gensym "ADDR")) (nv (gensym "CNT"))
+        (sv (gensym "STR")) (gv (gensym "GB")) (hv (gensym "HB")) (fv (gensym "FREQ"))
+        (kfv (gensym "KF")) (rv (gensym "RUN")) (wv (gensym "WR")) (slv (gensym "SLOT")))
+    `(block pair-up-vtx
+       (let* ((,cv ,c) (,pv ,p) (,cdv ,code) (,av ,address) (,nv ,count) (,sv ,stride) (,gv ,gbytes) (,hv ,hbytes)
+              (,fv ,freq)
+              ,@(when cache-p
+                  `((,kfv ,key-fmt) (,rv ,run) (,wv ,writes)
+                    (,slv (logand (logxor (ash ,av -4) (ash ,av -12) ,nv) 63))))
+              (,at-var (present-align ,pv)))
+         (declare (type pair-cache ,cv) (type present ,pv)
+                  (type u32 ,cdv ,av ,nv ,sv ,gv ,hv ,fv ,at-var ,@(when cache-p `(,kfv ,rv ,wv ,slv)))
+                  (ignorable ,cv))
+         ,@(when cache-p
+             `((when (and (= (aref (pc-va-address ,cv) ,slv) ,av) (= (aref (pc-va-count ,cv) ,slv) ,nv)
+                          (= (aref (pc-va-stride ,cv) ,slv) ,sv) (= (aref (pc-va-format ,cv) ,slv) ,kfv)
+                          (= (aref (pc-va-run ,cv) ,slv) ,rv) (= (aref (pc-va-writes ,cv) ,slv) ,wv)
+                          (= (aref (pc-va-uploads ,cv) ,slv) (pr-uploads ,pv))
+                          (/= (aref (pc-va-offset ,cv) ,slv) #xFFFFFFFF))
+                 (return-from pair-up-vtx (aref (pc-va-offset ,cv) ,slv)))))
+         (when (> (+ ,at-var (* ,nv ,hv)) (pr-upload-size ,pv))
+           (return-from pair-up-vtx #xFFFFFFFF))
+         (cond ((and (= ,sv ,gv) (<= ,fv 1) (/= (vk-format-transform ,cdv :vertex) 1))
+                ,packed-form)
+               ((and (> ,sv ,gv) (> ,nv 0) (<= ,fv 1) (/= (vk-format-transform ,cdv :vertex) 1)
+                     (<= (the (unsigned-byte 64) (+ ,av (* ,sv (- ,nv 1)) ,gv)) #x100000000))
+                (host-vkp-put-guest-strided ,at-var ,av ,nv ,sv ,gv ,hv (vk-format-transform ,cdv :vertex)))
+               (t
+                (dotimes (,v-var ,nv)
+                  ,element-form)))
+         (setf (pr-upload ,pv) (+ ,at-var (* ,nv ,hv)))
+         ,@(when cache-p
+             `((setf (aref (pc-va-address ,cv) ,slv) ,av (aref (pc-va-count ,cv) ,slv) ,nv
+                     (aref (pc-va-stride ,cv) ,slv) ,sv (aref (pc-va-format ,cv) ,slv) ,kfv
+                     (aref (pc-va-offset ,cv) ,slv) ,at-var (aref (pc-va-run ,cv) ,slv) ,rv
+                     (aref (pc-va-writes ,cv) ,slv) ,wv (aref (pc-va-uploads ,cv) ,slv) (pr-uploads ,pv))))
+         ,at-var))))

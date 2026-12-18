@@ -5,15 +5,9 @@
 ;;;; whatever GPU wrote it; what only the RSX needs is this pair's
 ;;;; (src/isel/rsxvk*.lisp, loaded when the build's GPUs include the RSX):
 ;;;;
-;;;;   rsxvk.lisp    draws: the RSX's arrays and indices in guest memory
-;;;;                 (topologies Vulkan lacks as the core rewrites them, the
-;;;;                 restart index), the pipeline state with the translated
-;;;;                 programs, the dynamic state;
-;;;;                 flips: the display buffer's image shown
-;;;;   rsxvkpg.lisp  the RSX's programs as shader modules (src/isel/rsxspvt.lisp)
-;;;;   rsxvksf.lisp  surfaces and guest memory: write-back, CPU-drawn buffers
+;;;;   rsxvk.lisp    draws, flips, vertex input & surface write-back (over src/present/)
+;;;;   rsxvkpg.lisp  the RSX's programs as shader modules (src/isel/rsxgrv.lisp -> grvspv)
 ;;;;   rsxvktx.lisp  the texture cache: RSX textures as images, views, samplers
-;;;;   rsxvkvx.lisp  the RSX's vertex arrays as vertex input
 ;;;;
 ;;;; The RSX calls (rsx-event rsx kind) after each clear, draw and flip
 ;;;; (src/isa/rsx/state.lisp); the PS3 machine defines it again over
@@ -27,7 +21,7 @@
     ;; textures (rsxvktx.lisp): the shader translation's interface
     #:present-texture-kind #:present-texture-control #:present-texture-remap #:present-prepare-textures #:present-bind-textures
     #:present-texture-view #:present-texture-sampler #:*texcache* #:tc-uploads #:tc-hits #:tc-rtt #:tc-full #:tc-no-format #:tc-decoded
-    ;; surfaces (rsxvksf.lisp)
+    ;; surfaces & write-back
     #:*present-write-back*
     ;; the translated programs (rsxvkpg.lisp)
     #:present-program-texture-mask #:*present-shaders* #:psh-made #:psh-failed #:psh-untranslated))
@@ -41,7 +35,6 @@
   (declare (type present p) (ignorable p))
   (present-shaders-reset *present-shaders* 0)
   (texcache-reset *texcache*)
-  (setf *present-main-count* 0)
   nil)
 
 (defun present-gpu-close (p)
@@ -187,7 +180,7 @@
          (gfx-ref g blend-constant r) (gfx-ref g blend-constant g)
          (gfx-ref g blend-constant b) (gfx-ref g blend-constant a)))
       ;; vertex buffers, and the textures the programs sample
-      (present-bind-vertex-buffers p)
+      (pair-bind-upload-vbs *rsx-pc* p)
       (present-bind-textures p rsx (present-program-texture-mask p))
       (if (or indexed (= listed 1))
           (progn
@@ -200,31 +193,230 @@
       (setf (pr-draws p) (+ (pr-draws p) 1))))
   nil)
 
-;;; ---- flips ---------------------------------------------------------------------------------------
+;;; ---- vertex input (via src/present/paircache.lisp) -----------------------------------------------
+
+(defun present-convert-vertex (code src dst n gbytes hbytes)
+  "N vertices of format CODE from big-endian guest SRC (GBYTES apart) to upload DST (HBYTES apart)"
+  (declare (type u32 code src dst n gbytes hbytes))
+  (present-vk-convert-be :vertex code src dst n gbytes hbytes)
+  nil)
+
+(defun present-vertex-element (g i v)
+  "the element of array I vertex V reads"
+  (declare (type gfx g) (type u8 i) (type u32 v))
+  (let ((f (gfx-ref g vertex-buffer i frequency)))
+    (cond ((<= f 1) v) ((= (gfx-ref g vertex-buffer i modulo) 1) (mod v f)) (t (floor v f)))))
+
+(defun present-upload-vertices (p rsx g i first-base last)
+  "vertices FIRST-BASE..LAST of array I, converted or reused -> upload offset, #xFFFFFFFF when full"
+  (declare (type present p) (type rsx rsx) (type gfx g) (type u8 i) (type u32 first-base last))
+  (let* ((code (gfx-ref g vertex-attribute i format)) (stride (gfx-ref g vertex-binding i stride))
+         (raw-address (wrap 32 (gfx-ref g vertex-buffer i address)))
+         (address (if (or (= stride 0) (= first-base 0)) raw-address (wrap 32 (+ raw-address (* stride first-base)))))
+         (gbytes (rsx-format-bytes code)) (hbytes (vk-format-host-bytes code :vertex))
+         (count (if (= stride 0) 1 (- (+ last 1) first-base)))
+         (freq (gfx-ref g vertex-buffer i frequency))
+         (fmt (logior code (ash freq 8) (ash (gfx-ref g vertex-buffer i modulo) 31))))
+    (declare (type u32 code stride raw-address address gbytes hbytes count freq fmt))
+    (pair-upload-vertex-stream
+      (*rsx-pc* p code address count stride gbytes hbytes :freq freq :key-fmt fmt
+       :run (rsx-runs rsx) :writes (wrap 32 (+ (rsx-transfers rsx) (rsx-blits rsx))) :cache-p t :v-var v :at-var at)
+      :packed-form (present-convert-vertex code address at count gbytes hbytes)
+      :element-form (present-convert-vertex code (wrap 32 (+ raw-address (* stride (present-vertex-element g i (+ first-base v)))))
+                                            (+ at (* v hbytes)) 1 gbytes hbytes))))
+
+(defun present-upload-immediate (p rsx i count)
+  "attribute I of the RSX's COUNT immediate vertices, four floats each -> upload offset, #xFFFFFFFF when full"
+  (declare (type present p) (type rsx rsx) (type u8 i) (type u32 count))
+  (let ((at (present-align p)))
+    (when (> (+ at (* count 16)) (pr-upload-size p)) (return-from present-upload-immediate #xFFFFFFFF))
+    (dotimes (v count)
+      (dotimes (k 4) (host-vkp-put32 (+ at (* 16 v) (* 4 k)) (aref (rsx-immediate rsx) (+ (* 64 v) (* 4 i) k)))))
+    (setf (pr-upload p) (+ at (* count 16)))
+    at))
+
+(defun present-vertex-constant (p rsx i)
+  "attribute I's constant as four floats in the upload buffer -> offset"
+  (declare (type present p) (type rsx rsx) (type u8 i))
+  (let ((at (present-align p)) (zero 1))
+    (declare (type u1 zero))
+    (dotimes (k 4) (unless (= (aref (rsx-regs rsx) (+ (ash #x1C00 -2) (* 4 i) k)) 0) (setq zero 0)))
+    (dotimes (k 4)
+      (host-vkp-put32 (+ at (* 4 k))
+                      (if (and (= i 3) (= zero 1)) #x3F800000 (aref (rsx-regs rsx) (+ (ash #x1C00 -2) (* 4 i) k)))))
+    (setf (pr-upload p) (+ at 16))
+    at))
+
+(defun present-vertex-input (p rsx pg first-base last)
+  "every attribute the vertex shader reads into PG and the upload buffer -> 0, or 1 on failure"
+  (declare (type present p) (type rsx rsx) (type gfx pg) (type u32 first-base last))
+  (let* ((g (rsx-gfx rsx)) (immediate (rsx-immediate-count rsx))
+         (used (aref (psh-vs-inputs *present-shaders*) (psh-vs-entry *present-shaders*))) (nbind 0))
+    (declare (type u32 immediate used nbind))
+    (present-reset-vertex-input pg)
+    (dotimes (i 16)
+      (when (logbitp i used)
+        (let* ((code (gfx-ref g vertex-attribute i format)) (vk (vk-format-of code :vertex))
+               (on (and (= immediate 0) (= (gfx-ref g vertex-attribute i enable) 1) (/= code 0))))
+          (when (and on (= vk 0)) (return-from present-vertex-input 1))
+          (let ((at (cond ((/= immediate 0) (present-upload-immediate p rsx i immediate))
+                          (on (present-upload-vertices p rsx g i first-base last))
+                          (t (present-vertex-constant p rsx i)))))
+            (when (= at #xFFFFFFFF) (return-from present-vertex-input 1))
+            (setf (aref (pc-vb-offsets *rsx-pc*) nbind) at)
+            (pair-vertex-binding-set pg i nbind (if on vk (vk-value VK_FORMAT_R32G32B32A32_SFLOAT))
+                                     (cond ((/= immediate 0) 16)
+                                           ((and on (/= (gfx-ref g vertex-binding i stride) 0)) (vk-format-host-bytes code :vertex))
+                                           (t 0)))
+            (setq nbind (+ nbind 1))))))
+    (setf (gfx-ref pg vertex-binding count) nbind (pc-vb-count *rsx-pc*) nbind)
+    0))
+
+;;; ---- surfaces, write-back & flips (via src/present/frame.lisp) -----------------------------------
+
+(declaim (type (unsigned-byte 8) *present-write-back*) (type gfx *present-display-gfx*))
+(defvar *present-write-back* 1 "1: display buffers are written back to guest memory at each flip")
+(defvar *present-display-gfx* (make-gfx) "scratch: a display buffer as texture unit 0")
+
+(defun present-display-target (p rsx)
+  "the colour target slot + 1 of the display buffer of the last flip, 0 for none"
+  (declare (type present p) (type rsx rsx))
+  (let ((b (ldb (byte 3 0) (rsx-flip-buffer rsx))))
+    (present-color-target-at p (wrap 32 (+ (rsx-local-base rsx) (aref (rsx-display-offset rsx) b))))))
+
+(defun present-cpu-display-image (p rsx)
+  "the display buffer of the last flip uploaded from guest memory -> its image, 0 for none"
+  (declare (type present p) (type rsx rsx))
+  (let* ((b (ldb (byte 3 0) (rsx-flip-buffer rsx))) (g *present-display-gfx*)
+         (w (aref (rsx-display-width rsx) b)) (h (aref (rsx-display-height rsx) b)))
+    (when (or (= w 0) (= h 0) (>= b (max 1 (rsx-display-count rsx)))) (return-from present-cpu-display-image 0))
+    (setf (gfx-ref g texture 0 enable) 1 (gfx-ref g texture 0 kind) (gfx-code texture-kind d2)
+          (gfx-ref g texture 0 format) (rsx-color-format-code 8)
+          (gfx-ref g texture 0 address) (wrap 32 (+ (rsx-local-base rsx) (aref (rsx-display-offset rsx) b)))
+          (gfx-ref g texture 0 layout) (gfx-code texture-layout linear) (gfx-ref g texture 0 pitch) (aref (rsx-display-pitch rsx) b)
+          (gfx-ref g texture 0 width) w (gfx-ref g texture 0 height) h (gfx-ref g texture 0 depth) 1
+          (gfx-ref g texture 0 levels) 1 (gfx-ref g texture 0 border) 0)
+    (let ((entry (present-texture-image p g 0 2)))
+      (if (= entry 0) 0 (aref (pc-tex-image *rsx-pc*) (- entry 1))))))
+
+(defun present-write-back-record (p rsx)
+  "record an eager display-buffer readback when synchronous write-back is forced -> target slot + 1, or 0"
+  (declare (type present p) (type rsx rsx))
+  (when (or (= (present-writeback-sync-p *present-write-back*) 0) (= *present-write-back* 0))
+    (return-from present-write-back-record 0))
+  (let ((slot (present-display-target p rsx)))
+    (when (= slot 0) (return-from present-write-back-record 0))
+    (let* ((i (- slot 1)) (code (aref (pr-target-format p) i)))
+      (when (= (vk-format-transform code :color) 1) (return-from present-write-back-record 0))
+      (if (= (host-vkp-read-image (aref (pr-target-image p) i) (aref (pr-target-width p) i)
+                                  (aref (pr-target-height p) i) 0 (rsx-format-bytes code))
+             0)
+          slot 0))))
+
+(defun present-write-back-slot (p rsx slot pitch)
+  "read back colour target SLOT into guest memory at PITCH -> 1 if written back, 0 otherwise"
+  (declare (type present p) (type rsx rsx) (type u32 slot pitch))
+  (let* ((i (- slot 1)) (code (aref (pr-target-format p) i))
+         (wrote (present-writeback-slot p slot (rsx-format-bytes code) pitch)))
+    (declare (type u32 i code wrote))
+    (when (= wrote 0) (return-from present-write-back-slot 0))
+    (rsx-display-wrote rsx (wrap 32 (aref (pr-target-address p) i)) wrote)
+    1))
+
+(defun present-write-back-display (p rsx slot finish-p)
+  "defer (FINISH-P nil) or finish (FINISH-P t) display write-back for target SLOT"
+  (declare (type present p) (type rsx rsx) (type u32 slot))
+  (unless (= slot 0)
+    (let* ((i (- slot 1)) (code (aref (pr-target-format p) i))
+           (b (ldb (byte 3 0) (rsx-flip-buffer rsx)))
+           (wrote (present-writeback-display p slot (rsx-format-bytes code) (aref (rsx-display-pitch rsx) b)
+                                             *present-write-back* finish-p)))
+      (declare (type u32 i code b wrote))
+      (rsx-display-wrote rsx (wrap 32 (aref (pr-target-address p) i)) wrote)))
+  nil)
+
+(defun present-note-main-targets (p rsx)
+  "record any small main-memory colour attachment drawn in this pass for flip write-back"
+  (declare (type present p) (type rsx rsx))
+  (let* ((pc *rsx-pc*) (g (rsx-gfx rsx)) (n (min 4 (gfx-ref g color-target count)))
+         (w (gfx-ref g pass width)) (h (gfx-ref g pass height)) (local (rsx-local-base rsx)))
+    (declare (type u32 n w h local))
+    (dotimes (i n)
+      (unless (= (aref (pr-pass-color p) i) 0)
+        (let ((addr (gfx-ref g attachment i address)))
+          (when (and (/= addr 0) (< addr local))
+            (let* ((code (gfx-ref g color-target i format)) (size (* w h (rsx-format-bytes code))))
+              (when (and (> size 0) (<= size 65536) (/= (vk-format-transform code :color) 1))
+                (let ((found 0))
+                  (declare (type u1 found))
+                  (dotimes (k (pc-main-count pc))
+                    (when (= (aref (pc-main-addrs pc) k) addr)
+                      (setf (aref (pc-main-pitches pc) k) (gfx-ref g attachment i pitch))
+                      (setq found 1)))
+                  (when (and (= found 0) (< (pc-main-count pc) 8))
+                    (let ((k (pc-main-count pc)))
+                      (setf (aref (pc-main-addrs pc) k) addr (aref (pc-main-pitches pc) k) (gfx-ref g attachment i pitch)
+                            (pc-main-count pc) (+ k 1))))))))))))
+  nil)
+
+(defun present-flush-main-targets (p rsx)
+  "write back small main-memory colour targets rendered this frame into guest RAM"
+  (declare (type present p) (type rsx rsx))
+  (let* ((pc *rsx-pc*) (n (pc-main-count pc)))
+    (declare (type u32 n))
+    (setf (pc-main-count pc) 0)
+    (unless (or (= *present-write-back* 0) (= n 0))
+      (dotimes (k n)
+        (let ((slot (present-target-at-for p (aref (pc-main-addrs pc) k) 0)))
+          (unless (= slot 0) (present-write-back-slot p rsx slot (aref (pc-main-pitches pc) k)))))))
+  nil)
+
+(defun present-target-containing (p address)
+  "the colour target slot + 1 whose memory range contains guest ADDRESS, 0 for none"
+  (declare (type present p) (type u64 address))
+  (dotimes (i (pr-target-count p) 0)
+    (let* ((base (aref (pr-target-address p) i)) (code (aref (pr-target-format p) i))
+           (size (* (aref (pr-target-width p) i) (aref (pr-target-height p) i) (rsx-format-bytes code))))
+      (when (and (>= address base) (< address (+ base size))
+                 (not (vk-depth-format-p (present-surface-vk-format code))))
+        (return (+ i 1))))))
+
+(defun present-sync (p rsx)
+  "write back the colour target to guest memory on sync / NV3089_IMAGE_IN"
+  (declare (type present p) (type rsx rsx))
+  (let* ((pc *rsx-pc*) (req (rsx-sync-addr rsx)) (g (rsx-gfx rsx)) (c0 (gfx-ref g attachment 0 address))
+         (main-c0 (if (and (= req 0) (/= c0 0) (< c0 (rsx-local-base rsx))) 1 0)))
+    (declare (type u32 req) (type u64 c0) (type u1 main-c0))
+    (when (or (= *present-write-back* 0) (= (pr-draws p) (pc-sync-draws pc))
+              (and (= req 0) (= main-c0 0) (= (present-writeback-sync-p *present-write-back*) 0)))
+      (return-from present-sync nil))
+    (let ((address (if (/= req 0) req c0)) (pitch (if (/= req 0) 0 (gfx-ref g attachment 0 pitch))))
+      (when (= address 0) (return-from present-sync nil))
+      (let ((slot (if (/= req 0) (present-target-containing p address) (present-target-at-for p address 0))))
+        (when (and (/= slot 0) (= (present-write-back-slot p rsx slot pitch) 1))
+          (let ((base (aref (pr-target-address p) (- slot 1))))
+            (setf (pc-sync-draws pc) (pr-draws p))
+            (dotimes (k (pc-main-count pc))
+              (when (= (aref (pc-main-addrs pc) k) base) (setf (aref (pc-main-addrs pc) k) 0))))))))
+  nil)
 
 (defun present-display-image (p rsx)
-  "the image the display buffer of the last flip is: the colour target at its address, or its
-   memory uploaded (a frame the CPU drew; surface.lisp), 0 for none"
+  "the image the display buffer of the last flip is: the colour target at its address, or its memory uploaded"
   (declare (type present p) (type rsx rsx))
   (let ((slot (present-display-target p rsx)))
-    (if (= slot 0)
-        (present-cpu-display-image p rsx)
-        (aref (pr-target-image p) (- slot 1)))))
+    (if (= slot 0) (present-cpu-display-image p rsx) (aref (pr-target-image p) (- slot 1)))))
 
 (defun present-flip (p rsx)
   (declare (type present p) (type rsx rsx))
   (present-frame p)
   (present-flush-main-targets p rsx)
-  (let* ((slot (present-display-target p rsx))
-         (sync (present-write-back-sync-p)))
+  (let* ((slot (present-display-target p rsx)) (sync (present-writeback-sync-p *present-write-back*)))
     (declare (type u32 slot) (type u1 sync))
-    ;; end the pass with a barrier only when a CPU display upload or eager readback follows in this CB
-    (when (or (= slot 0) (= sync 1))
-      (present-end-pass p))
+    (when (or (= slot 0) (= sync 1)) (present-end-pass p))
     (let* ((image (if (= slot 0) (present-cpu-display-image p rsx) (aref (pr-target-image p) (- slot 1))))
            (written (if (= sync 1) (present-write-back-record p rsx) 0)))
       (present-frame-end p image)
       (if (/= written 0)
-          (present-write-back-finish p rsx written)
-          (present-write-back-defer p rsx slot))))
+          (present-write-back-display p rsx written t)
+          (present-write-back-display p rsx slot nil))))
   nil)

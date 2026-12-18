@@ -40,6 +40,25 @@
                  (vk-repack ,cv ,use rd wr))))
            (host-vkp-put-guest ,dv ,sv (* ,nv ,gv) 0)))))
 
+(defmacro present-vk-convert-be (use code src dst n gbytes hbytes)
+  "Convert N big-endian guest elements/blocks of format CODE (USE :texture, :shadow, :color, or :vertex)
+   from SRC (GBYTES apart) to upload DST (HBYTES apart): repack via VK-REPACK or byte-swap via HOST-VKP-PUT-GUEST."
+  (let ((cv (gensym "CODE")) (sv (gensym "SRC")) (dv (gensym "DST")) (nv (gensym "N"))
+        (gv (gensym "GB")) (hv (gensym "HB")) (tr (gensym "TR")) (kv (gensym "K")) (s (gensym "S")) (d (gensym "D")))
+    `(let* ((,cv ,code) (,sv ,src) (,dv ,dst) (,nv ,n) (,gv ,gbytes) (,hv ,hbytes) (,tr (vk-format-transform ,cv ,use)))
+       (declare (type u32 ,cv ,sv ,dv ,nv ,gv ,hv ,tr))
+       (if (= ,tr 1)
+           (dotimes (,kv ,nv)
+             (let ((,s (wrap 32 (+ ,sv (* ,kv ,gv)))) (,d (+ ,dv (* ,kv ,hv))))
+               (declare (type u32 ,s ,d) (ignorable ,s ,d))
+               (macrolet ((rd (bytes off) `(mem-read ,(* 8 bytes) (+ ,',s ,off)))
+                          (wr (bytes off val) `(present-tex-uput ,bytes ,',d ,off ,val)))
+                 (vk-repack ,cv ,use rd wr))))
+           (if (= ,gv ,hv)
+               (host-vkp-put-guest ,dv ,sv (* ,nv ,gv) ,tr)
+               (dotimes (,kv ,nv)
+                 (host-vkp-put-guest (+ ,dv (* ,kv ,hv)) (wrap 32 (+ ,sv (* ,kv ,gv))) ,hv ,tr)))))))
+
 (defun present-vk-texture-shape-key (g u)
   "FNV-1a key of abstract gfx texture unit U's shape (format, dimensions, pitch, tile mode, layout)."
   (declare (type gfx g) (type u8 u))

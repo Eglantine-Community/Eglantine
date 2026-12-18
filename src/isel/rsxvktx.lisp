@@ -171,27 +171,10 @@
                              (gfx-ref g texture u border) (gfx-ref g texture u levels))))
 
 ;; one block of format CODE, use USE, converted from guest SRC to upload offset DST
-(defmacro present-guest-word (bytes offset)
-  `(mem-read ,(* 8 bytes) (+ src ,offset)))
-(defmacro present-host-word (bytes offset value)
-  `(,(ecase bytes (1 'host-vkp-put8) (2 'host-vkp-put16) (4 'host-vkp-put32)) (+ dst ,offset) ,value))
-
 (defmacro define-present-convert (name use)
   `(defun ,name (code src dst n gbytes hbytes)
-     ,(format nil "N blocks of format CODE (~(~A~)) from guest SRC (GBYTES apart) to upload DST (HBYTES
-   apart): copied, swapped or repacked by the format's plan" use)
      (declare (type u32 code src dst n gbytes hbytes))
-     (let ((transform (vk-format-transform code ,use)))
-       (declare (type u32 transform))
-       (if (= transform 1)
-           (dotimes (k n)
-             (let ((src (wrap 32 (+ src (* k gbytes)))) (dst (+ dst (* k hbytes))))
-               (declare (type u32 src dst) (ignorable src dst))
-               (vk-repack code ,use present-guest-word present-host-word)))
-           (if (= gbytes (rsx-format-bytes code))
-               (host-vkp-put-guest dst src (* n gbytes) transform)
-               (dotimes (k n)
-                 (host-vkp-put-guest (+ dst (* k hbytes)) (wrap 32 (+ src (* k gbytes))) hbytes transform)))))
+     (present-vk-convert-be ,use code src dst n gbytes hbytes)
      nil))
 (define-present-convert present-convert-texture :texture)
 (define-present-convert present-convert-shadow :shadow)

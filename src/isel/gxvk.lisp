@@ -345,11 +345,8 @@
   "the batch's layout into PG: eleven vec4s, 176 bytes a vertex"
   (declare (type gfx pg))
   (present-reset-vertex-input pg)
-  (dotimes (loc 11)
-    (setf (gfx-ref pg vertex-attribute loc enable) 1 (gfx-ref pg vertex-attribute loc binding) 0
-          (gfx-ref pg vertex-attribute loc format) (vk-value VK_FORMAT_R32G32B32A32_SFLOAT)
-          (gfx-ref pg vertex-attribute loc offset) (* 16 loc)))
-  (setf (gfx-ref pg vertex-binding 0 stride) (* 4 +gv-floats+) (gfx-ref pg vertex-binding count) 1)
+  (dotimes (loc 11) (pair-vertex-binding-set pg loc 0 (vk-value VK_FORMAT_R32G32B32A32_SFLOAT) (* 4 +gv-floats+) (* 16 loc)))
+  (setf (gfx-ref pg vertex-binding count) 1)
   nil)
 
 ;;; ---- the EFB's images -----------------------------------------------------------------------------
@@ -444,7 +441,7 @@
            (gfx-ref gfx scissor 0 x) (gfx-ref gfx scissor 0 y) (gfx-ref gfx scissor 0 width) (gfx-ref gfx scissor 0 height)
            (gfx-ref pg depth test) (gfx-ref pg depth write) (gfx-ref gfx depth compare)
            (gfx-ref gfx raster cull-mode) (gfx-ref gfx raster front-face) 0 0 1 0.0 0.0 0.0 0.0)
-          (present-emit-vertex-buffer p a cb 0 (present-upload-buffer-of p vertices) (present-upload-local p vertices))
+          (present-emit-upload-vb p 0 vertices)
           (vk-emit-draw a cb *gv-count* 1 0 0))
         (vka-reset a)
         (setq *gv-pending* 1 *gv-dirty* 1 *gv-draws* (+ *gv-draws* 1) *gv-count* 0)
@@ -712,7 +709,7 @@
        p a cb 0.0 0.0 (float ow 1.0) (float oh 1.0) 0.0 1.0 0 0 ow oh
        0 0 (gfx-code compare-op always) (gfx-code cull-mode none) (gfx-code front-face counter-clockwise)
        0 0 1 0.0 0.0 0.0 0.0)
-      (present-emit-vertex-buffer p a cb 0 (present-upload-buffer-of p vertices) (present-upload-local p vertices))
+      (present-emit-upload-vb p 0 vertices)
       (vk-emit-draw a cb 3 1 0 0))
     (vka-reset a)
     (setq *gv-pending* 1)
