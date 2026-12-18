@@ -299,11 +299,12 @@
                         ;; all of them only when the first has a plan (a float lane map has none either way)
                         (let ((lx (and (null c) (lane-index-fields expr)
                                        (static-split-lanes expr (and guards (funcall guards))))))
-                          (if (and lx (cover-whole (static-split (loop with y = lx
-                                                                       while (and (consp y) (eq (car y) 'if) (= (length y) 4))
-                                                                       do (setq y (third y))
-                                                                       finally (return y)))
-                                                   kind nil memo))
+                          (if (and lx (cover-0 (static-split (loop with y = lx
+                                                                   while (and (consp y) (eq (car y) 'if) (= (length y) 4)
+                                                                              *static-p* (funcall *static-p* (second y)))
+                                                                   do (setq y (third y))
+                                                                   finally (return y)))
+                                               kind nil memo))
                               (cover-whole (static-split lx) kind nil memo)
                               (values c p))))
                     ;; no cover: the same value with its and-nots as masks (MASK-AND-NOT), the SPU's branch targets

@@ -2719,24 +2719,24 @@
             r))))
 
   (defun store-static-test (x fields)
-    "the test of the fields (STATIC-P, FIELDS their widths) that X, a store, chooses by at its top, (if TEST a
-     b), else nil: the size field of A64's STR (SIMD&FP) picks a store of 8 to 128 bits"
-    (cond ((atom x) nil)
-          ((eq (car x) '%plan-node) (store-static-test (third x) fields))
-          ((and (eq (car x) 'if) (= (length x) 4) (fboundp 'static-p)
-                (let ((*field-widths* (or fields *field-widths*))) (static-p (second x))))
-           (second x))
-          (t nil)))
+    "the static test (STATIC-P) at X's top, or a nested (= f k) choice by one of FIELDS, else nil"
+    (or (and (consp x) (if (eq (car x) '%plan-node) (store-static-test (third x) fields)
+                           (and (eq (car x) 'if) (= (length x) 4) (fboundp 'static-p)
+                                (let ((*field-widths* (or fields *field-widths*))) (static-p (second x))) (second x))))
+        (let ((seen (make-hash-table :test 'eq)))
+          (labels ((walk (y) (when (and (consp y) (not (eq (car y) 'quote)) (not (gethash y seen)))
+                               (setf (gethash y seen) t)
+                               (cond ((and (eq (car y) 'if) (= (length y) 4) (static-field-value-test-p (second y) fields)) (second y))
+                                     ((member (car y) '(let let*)) (or (some (lambda (b) (and (consp b) (walk (second b)))) (second y)) (some #'walk (cddr y))))
+                                     (t (some #'walk (cdr y)))))))
+            (walk x)))))
 
   (defun store-static-take (x test value)
-    "X, a store, with its choices by TEST at its top made as TEST's VALUE (t or nil) says"
-    (cond ((atom x) x)
-          ((eq (car x) '%plan-node) (store-static-take (third x) test value))
-          ((and (eq (car x) 'if) (= (length x) 4) (equal (second x) test))
-           (store-static-take (if value (third x) (fourth x)) test value))
-          ((and (eq (car x) 'if) (= (length x) 4))
-           (list 'if (second x) (store-static-take (third x) test value) (store-static-take (fourth x) test value)))
-          (t x)))
+    "X with every choice (if TEST a b) made as TEST's VALUE (t or nil) says, preserving DAG sharing"
+    (dag-rewrite (lambda (y walk)
+                   (cond ((and (eq (car y) 'if) (= (length y) 4) (equal (second y) test)) (values (funcall walk (if value (third y) (fourth y))) t))
+                         ((member (car y) '(let let*)) (values (list* (car y) (mapcar (lambda (b) (if (consp b) (list (first b) (funcall walk (second b))) b)) (second y)) (mapcar walk (cddr y))) t))
+                         (t (values nil nil)))) x))
 
   (defun static-test-pre (assume test value)
     "ASSUME (a test, or nil) with TEST holding (VALUE t) or not"
