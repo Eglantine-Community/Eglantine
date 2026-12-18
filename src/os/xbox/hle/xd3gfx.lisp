@@ -12,8 +12,9 @@
 ;;;; Refused, counted and named once, with no change of state (the methods are void: no HRESULT):
 ;;;;   93: every other command list method (draws, dispatches, copies, pipeline and root bindings, render target sets,
 ;;;;       barriers): their vtable slots all lead here
-;;;;   94: a clear of a handle that is no render target view, or of a resource whose format is not 28
+;;;;   94: a clear of a handle that is no render target view
 ;;;;   95: a method on an object that is no command list
+;;;;   96: a clear of a resource whose format is not 28 (one index a message: each index is named once)
 ;;;; The Vulkan-free rule: nothing here names a host API; the presenter's surface is the machine's hooks.
 ;;;; Layout facts (the list's vtable slots, the flip's plane) are *unverified*: see docs/xbox-gfx.md.
 
@@ -24,6 +25,7 @@
 (defconstant +xd3g-i-list+ 93)
 (defconstant +xd3g-i-clear+ 94)
 (defconstant +xd3g-i-notlist+ 95)
+(defconstant +xd3g-i-format+ 96)
 (defconstant +xd3g-dxgi-rgba8+ 28)            ; DXGI_FORMAT_R8G8B8A8_UNORM (gen/formats.lisp)
 (defconstant +xd3g-surface-rgba8+ #x13000)    ; texfmt a8b8g8r8 (src/core/texfmt.lisp): the guest surface of format 28
 (defconstant +xd3g-rtv-kind+ 4)               ; the view kinds of dx12-view-put: 4 RTV
@@ -139,7 +141,7 @@
           (t (let ((res (isa.dx12::dx12-resource-slot (aref (isa.dx12::dx12-state-view-res *xd3-dx12*) vs))))
                (declare (type u32 res))
                (if (/= (aref (isa.dx12::dx12-state-resource-format *xd3-dx12*) res) +xd3g-dxgi-rgba8+)
-                   (xd3-refuse +xd3g-i-clear+
+                   (xd3-refuse +xd3g-i-format+
                                "d3d12_xs: ClearRenderTargetView of a format other than DXGI_FORMAT_R8G8B8A8_UNORM refused (ignored): the other formats need their surface mapping (docs/xbox-gfx.md)"
                                0)
                    (xd3g-clear-target res rgba prects num)))))
