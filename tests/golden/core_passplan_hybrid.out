@@ -1,0 +1,15 @@
+=== 1. Weak iGPU / mobile GPU + CPU hybrid multiplexing ===
+  weak-igpu:     hud=cpu med=cpu scene=(weak-gpu,weak-gpu) stats=cpu cost=286788
+  stronger-igpu: hud=weak-gpu med=weak-gpu scene=(weak-gpu,weak-gpu) stats=cpu cost=138579
+=== 2. CPU workload offloaded onto GPU by cost model ===
+  small=cpu big=gpu chain=(gpu->cpu, xfers=1) no-gpu-fallback=cpu
+=== 3. Fixed-function (src/isa/voodoo) + CPU hybrid multiplexing ===
+  voodoo2 (fb=4 MiB, ops=(:draw :clear :fill :flip :copy)): dag=(cpu,voodoo-ff,voodoo-ff,cpu,cpu) xfers=3
+  voodoo2 flip: normal-pci=voodoo-ff high-pci=cpu over-4m=cpu neg-checks=3/3
+=== 4. NPU/TPU (src/isa/tpu) + CPU + GPU 3-device multiplexing ===
+  tpu-v1 (n=256, ub=24 MiB, tile=64 KiB): pool=(tpu,tpu,tpu,gpu,cpu,cpu) async=2
+  tpu-v1 gates: below-thresh=cpu over-24m=cpu no-tpu=(cpu,gpu)
+=== 5. Runtime-probed PP-RT-TABLE (2b) & determinism ===
+  rt-probed crossover: slow-launch=636 fast-launch=369
+  rt-3dom-dag=(2,2,1,0) cost=737318 deterministic=ok
+[exit 0]

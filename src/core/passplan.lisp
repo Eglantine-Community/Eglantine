@@ -734,15 +734,19 @@
 
   (defun passplan-op-engine-cost (host engine kind &optional (items nil))
     "Execution cost of op KIND on ENGINE of HOST. When ITEMS is an integer, includes :launch-cost
-     plus per-item throughput; when ITEMS is nil (abstract DAG), uses :op-cost / :base-cost."
+     plus per-item throughput (floored by :op-item-latency / :item-latency when ITEMS > 0, matching
+     PP-RT-EXEC-COST); when ITEMS is nil (abstract DAG), uses :op-cost / :base-cost."
     (let* ((ep (passplan-engine-spec host engine))
            (ov (assoc kind (getf ep :op-cost)))
            (base (cond (ov (cdr ov)) ((getf ep :base-cost)) (t 1))))
       (if (and (integerp items) (>= items 0))
           (let* ((launch (or (getf ep :launch-cost) 0))
                  (iov (assoc kind (getf ep :op-item-cost)))
-                 (per (if iov (cdr iov) (or (getf ep :per-item-cost) 0))))
-            (+ launch base (* per items)))
+                 (per (if iov (cdr iov) (or (getf ep :per-item-cost) 0)))
+                 (lov (assoc kind (getf ep :op-item-latency)))
+                 (lat (if lov (cdr lov) (or (getf ep :item-latency) 0)))
+                 (work (* per items)))
+            (+ launch base (if (and (> items 0) (< work lat)) lat work)))
           base)))
 
   (defun passplan-transfer-rule (host from-mem to-mem)
@@ -2187,6 +2191,68 @@
    :type (simple-array (unsigned-byte 64) (64)))
   (edge-kind (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (64))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (export '(pp-rt-table-reset pp-rt-set-domain pp-rt-set-op-cost pp-rt-set-xfer) :core))
+
+(defun pp-rt-table-reset (tbl ndomains nmems)
+  "reset a runtime cost table for NDOMAINS execution domains and NMEMS memory spaces (zero allocation,
+   configured dynamically at run time from probed/measured device facts with no baked machine constants)"
+  (declare (type pp-rt-table tbl) (type u32 ndomains nmems))
+  (let ((nd (min ndomains +pp-rt-max-domains+))
+        (nm (min nmems +pp-rt-max-mems+)))
+    (declare (type u32 nd nm))
+    (setf (pprt-ndomains tbl) nd
+          (pprt-nmems tbl) nm
+          (pprt-dom-avail tbl) 0)
+    (dotimes (d +pp-rt-max-domains+)
+      (setf (aref (pprt-dom-mem tbl) d) 0
+            (aref (pprt-dom-cap tbl) d) 0
+            (aref (pprt-dom-min-bytes tbl) d) 0
+            (aref (pprt-dom-op-mask tbl) d) 0
+            (aref (pprt-dom-launch tbl) d) 0))
+    (dotimes (i 256)
+      (setf (aref (pprt-dom-per-item tbl) i) 0
+            (aref (pprt-dom-item-lat tbl) i) 0))
+    (dotimes (i 64)
+      (setf (aref (pprt-xfer-launch tbl) i) 0
+            (aref (pprt-xfer-per-kib tbl) i) 0
+            (aref (pprt-xfer-bmask tbl) i) 0)))
+  tbl)
+
+(defun pp-rt-set-domain (tbl dom mem cap min-bytes op-mask launch avail)
+  "configure runtime-probed execution domain DOM in TBL: memory index MEM, capacity CAP (0 = unlimited),
+   MIN-BYTES, supported capability bitmask OP-MASK, fixed LAUNCH cost, and availability AVAIL (0/1)"
+  (declare (type pp-rt-table tbl) (type u32 dom mem op-mask avail) (type u64 cap min-bytes launch))
+  (when (< dom +pp-rt-max-domains+)
+    (setf (aref (pprt-dom-mem tbl) dom) (if (< mem +pp-rt-max-mems+) mem 0)
+          (aref (pprt-dom-cap tbl) dom) cap
+          (aref (pprt-dom-min-bytes tbl) dom) min-bytes
+          (aref (pprt-dom-op-mask tbl) dom) op-mask
+          (aref (pprt-dom-launch tbl) dom) launch)
+    (pp-rt-set-domain-avail tbl dom avail))
+  nil)
+
+(defun pp-rt-set-op-cost (tbl dom op-kind per-item item-lat)
+  "set runtime-measured PER-ITEM cost and single-item latency floor ITEM-LAT for (DOM, OP-KIND) in TBL"
+  (declare (type pp-rt-table tbl) (type u32 dom op-kind) (type u64 per-item item-lat))
+  (when (< dom +pp-rt-max-domains+)
+    (let ((idx (+ (* dom 32) (logand op-kind 31))))
+      (declare (type u32 idx))
+      (setf (aref (pprt-dom-per-item tbl) idx) per-item
+            (aref (pprt-dom-item-lat tbl) idx) item-lat)))
+  nil)
+
+(defun pp-rt-set-xfer (tbl from-mem to-mem launch per-kib bmask)
+  "set runtime-measured directed memory transfer FROM-MEM -> TO-MEM in TBL (LAUNCH, PER-KIB, barrier BMASK)"
+  (declare (type pp-rt-table tbl) (type u32 from-mem to-mem bmask) (type u64 launch per-kib))
+  (when (and (< from-mem +pp-rt-max-mems+) (< to-mem +pp-rt-max-mems+) (/= from-mem to-mem))
+    (let ((idx (+ (* from-mem 8) to-mem)))
+      (declare (type u32 idx))
+      (setf (aref (pprt-xfer-launch tbl) idx) launch
+            (aref (pprt-xfer-per-kib tbl) idx) per-kib
+            (aref (pprt-xfer-bmask tbl) idx) bmask)))
+  nil)
 
 (defun pp-rt-set-domain-avail (tbl dom avail)
   "toggle runtime accessibility of execution domain DOM (1 accessible, 0 unavailable/unprobed)"

@@ -570,6 +570,10 @@ xspe_eval_test(core_passplan ${XSPE_CORE} ${XSPE_VK}
     ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
     ${PROJECT_SOURCE_DIR}/src/isa/adreno/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/adreno/cost.lisp
     ${xspe_tests}/core/passplan.lisp)
+# generalized multi-device multiplexing (src/core/passplan.lisp, #2497): weak iGPU + CPU, CPU-to-GPU offload,
+# fixed-function Voodoo2 + CPU, TPU v1 + GPU + CPU 3-device pools, and runtime-probed PP-RT-TABLE configuration
+xspe_eval_test(core_passplan_hybrid ${XSPE_CORE} ${XSPE_VOODOO} ${XSPE_TPU}
+    ${xspe_tests}/core/passplan_hybrid.lisp)
 # declarative raw GPU state-shadow, context-roll elimination, draw-batch grouping & fast-clear metadata
 # state machine across all six backend profiles (:rdna, :adreno, :i915, :d3dkmt-nvidia, :mali, :rsx)
 xspe_eval_test(core_gpustate ${XSPE_CORE} ${xspe_tests}/core/gpustate.lisp)
@@ -1077,6 +1081,9 @@ xspe_lower_test(gsplit ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/core/cputopo.lisp 
 # the zero-allocation Data-Oriented heterogeneous DAG evaluator (src/core/passplan.lisp), lowered to C99
 xspe_lower_test(passplan ${XSPE_CORE} ${PROJECT_SOURCE_DIR}/src/isa/rdna/package.lisp ${PROJECT_SOURCE_DIR}/src/isa/rdna/cost.lisp
     ${CMAKE_CURRENT_SOURCE_DIR}/lower/passplan.lisp)
+# runtime-probed multi-device multiplexing in machine-independent lowered C99 (#2497)
+xspe_lower_test(passplan_hybrid ${XSPE_CORE} ${XSPE_VOODOO} ${XSPE_TPU}
+    ${CMAKE_CURRENT_SOURCE_DIR}/lower/passplan_hybrid.lisp)
 # the zero-allocation Data-Oriented Cell (:ppu/:spu/:rsx) runtime dispatcher (src/sys/ps3/cellplan.lisp), lowered to C99
 xspe_lower_test(cell_dispatch ${XSPE_CORE} ${XSPE_PPC} ${XSPE_SPU} ${XSPE_RSX}
     ${PROJECT_SOURCE_DIR}/src/sys/ps3/cellplan.lisp ${CMAKE_CURRENT_SOURCE_DIR}/lower/cell_dispatch.lisp)
