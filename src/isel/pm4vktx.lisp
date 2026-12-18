@@ -22,8 +22,6 @@
 (in-package :pm4vk)
 
 (defmacro ps4-textures () 256)
-(defmacro ps4-views () 512)
-(defmacro ps4-samplers () 64)
 
 (defstruct (ps4-texcache (:conc-name ptc-))
   (address (make-array 256 :element-type 'u64 :initial-element 0) :type (simple-array u64 (256)))
@@ -33,18 +31,6 @@
   (vkformat (make-array 256 :element-type 'u32 :initial-element 0) :type (simple-array u32 (256)))
   (checked (make-array 256 :element-type 'u32 :initial-element 0) :type (simple-array u32 (256)))
   (count 0 :type u32) (next 0 :type u32)
-  (view-image (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
-  (view-key (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
-  (view-handle (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
-  (view-count 0 :type u32) (view-next 0 :type u32)
-  (sampler-key (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
-  (sampler-handle (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
-  (sampler-count 0 :type u32) (sampler-next 0 :type u32)
-  (dummy 0 :type u32)
-  ;; this draw's units
-  (views (make-array 20 :element-type 'u64 :initial-element 0) :type (simple-array u64 (20)))
-  (samplers (make-array 20 :element-type 'u64 :initial-element 0) :type (simple-array u64 (20)))
-  (layouts (make-array 20 :element-type 'u32 :initial-element 0) :type (simple-array u32 (20)))
   (uploads 0 :type u32) (hits 0 :type u32) (rtt 0 :type u32) (full 0 :type u32) (failed 0 :type u32))
 
 (declaim (type ps4-texcache *ps4-tc*))
@@ -52,20 +38,9 @@
 
 (defun ps4-textures-reset ()
   (let ((c *ps4-tc*))
-    (setf (ptc-count c) 0 (ptc-next c) 0 (ptc-view-count c) 0 (ptc-view-next c) 0 (ptc-sampler-count c) 0
-          (ptc-sampler-next c) 0 (ptc-dummy c) 0 (ptc-uploads c) 0 (ptc-hits c) 0 (ptc-rtt c) 0 (ptc-full c) 0
+    (setf (ptc-count c) 0 (ptc-next c) 0 (ptc-uploads c) 0 (ptc-hits c) 0 (ptc-rtt c) 0 (ptc-full c) 0
           (ptc-failed c) 0))
   nil)
-
-(defun ps4-textures-close (p)
-  "destroy the views and samplers (the device layer destroys the images)"
-  (declare (type present p))
-  (let ((c *ps4-tc*))
-    (dotimes (i (ptc-view-count c))
-      (unless (= (aref (ptc-view-handle c) i) 0) (vk-destroy-image-view (pr-device p) (aref (ptc-view-handle c) i))))
-    (dotimes (i (ptc-sampler-count c))
-      (vk-destroy-sampler (pr-device p) (aref (ptc-sampler-handle c) i))))
-  (ps4-textures-reset))
 
 ;;; ---- images ----------------------------------------------------------------------------------------
 
@@ -96,17 +71,6 @@
   (let ((geo (ps4-texture-geometry g u)))
     (* (ldb (byte 32 0) geo) (ldb (byte 32 32) geo) (gfx-ref g texture u depth)
        (gcn-format-bytes (gfx-ref g texture u format)))))
-
-(defun ps4-texture-hash (address bytes)
-  "the content hash of BYTES of guest memory: all of it up to 64 KiB, else 256 bytes per 4 KiB"
-  (declare (type u32 address bytes))
-  (if (<= bytes #x10000)
-      (host-mem-hash address bytes)
-      (let ((h #xCBF29CE484222325))
-        (declare (type u64 h))
-        (loop for o of-type u32 from 0 below bytes by #x1000
-              do (setq h (present-mix h (host-mem-hash (wrap 32 (+ address o)) (min 256 (- bytes o))))))
-        (present-mix h bytes))))
 
 ;; one block converted by a repack plan: the guest's words little-endian
 (defmacro ps4-guest-word (bytes offset)
@@ -167,7 +131,7 @@
         (progn
           (unless (= (aref (ptc-checked c) slot) frame)
             (setf (aref (ptc-checked c) slot) frame)
-            (let ((hash (ps4-texture-hash (wrap 32 address) bytes)))
+            (let ((hash (present-vk-mem-hash (wrap 32 address) bytes)))
               (unless (= hash (aref (ptc-hash c) slot))
                 (setf (aref (ptc-hash c) slot) hash)
                 (present-end-pass p)
@@ -188,13 +152,13 @@
           (when (= slot (ptc-count c)) (setf (ptc-count c) (+ (ptc-count c) 1)))
           (setf (ptc-next c) (mod (+ slot 1) (ps4-textures)))
           (unless (= (aref (ptc-image c) slot) 0)
-            (ps4-forget-views p (aref (ptc-image c) slot))
+            (pair-forget-views *ps4-pc* p (aref (ptc-image c) slot))
             (host-vkp-image-free (aref (ptc-image c) slot)))
           (let ((image (host-vkp-texture (gfx-ref g texture u width) (gfx-ref g texture u height)
                                          (gfx-ref g texture u depth) 1 1 vk flags)))
             (setf (aref (ptc-address c) slot) address (aref (ptc-key c) slot) key (aref (ptc-image c) slot) image
                   (aref (ptc-vkformat c) slot) vk (aref (ptc-checked c) slot) frame
-                  (aref (ptc-hash c) slot) (ps4-texture-hash (wrap 32 address) bytes))
+                  (aref (ptc-hash c) slot) (present-vk-mem-hash (wrap 32 address) bytes))
             (when (= image 0)
               (setf (aref (ptc-address c) slot) 0 (aref (ptc-key c) slot) 0)
               (return-from ps4-texture-image 0))
@@ -204,67 +168,6 @@
             (+ slot 1))))))
 
 ;;; ---- views, samplers -------------------------------------------------------------------------------
-
-(defun ps4-forget-views (p image)
-  (declare (type present p) (type u32 image))
-  (let ((c *ps4-tc*))
-    (dotimes (i (ptc-view-count c))
-      (when (= (aref (ptc-view-image c) i) image)
-        (vk-destroy-image-view (pr-device p) (aref (ptc-view-handle c) i))
-        (setf (aref (ptc-view-image c) i) 0 (aref (ptc-view-key c) i) 0 (aref (ptc-view-handle c) i) 0))))
-  nil)
-
-(defun ps4-view (p image format view-type swizzle aspect)
-  "a view of IMAGE (level 0, layer 0), from the cache or made -> its handle, 0 on failure"
-  (declare (type present p) (type u32 image format view-type swizzle aspect))
-  (let ((c *ps4-tc*) (key (present-mix (logior format (ash view-type 32) (ash aspect 40)) swizzle)))
-    (declare (type u64 key))
-    (dotimes (i (ptc-view-count c))
-      (when (and (= (aref (ptc-view-image c) i) image) (= (aref (ptc-view-key c) i) key))
-        (return-from ps4-view (aref (ptc-view-handle c) i))))
-    (let ((v (vk-emit-image-view *present-arena* (pr-device p) (host-vkp-image-handle image) format view-type
-                                 swizzle aspect 1 1)))
-      (vka-reset *present-arena*)
-      (unless (= v 0)
-        (let ((slot (if (< (ptc-view-count c) (ps4-views))
-                        (prog1 (ptc-view-count c) (setf (ptc-view-count c) (+ (ptc-view-count c) 1)))
-                        (prog1 (ptc-view-next c) (setf (ptc-view-next c) (mod (+ (ptc-view-next c) 1) (ps4-views)))))))
-          (unless (= (aref (ptc-view-handle c) slot) 0)
-            (vk-destroy-image-view (pr-device p) (aref (ptc-view-handle c) slot)))
-          (setf (aref (ptc-view-image c) slot) image (aref (ptc-view-key c) slot) key (aref (ptc-view-handle c) slot) v)))
-      v)))
-
-(defun ps4-sampler (p g u key)
-  "the VkSampler of sampler U (KEY: its S# and compare, hashed), from the cache or made"
-  (declare (type present p) (type gfx g) (type u8 u) (type u64 key))
-  (let ((c *ps4-tc*))
-    (dotimes (i (ptc-sampler-count c))
-      (when (= (aref (ptc-sampler-key c) i) key) (return-from ps4-sampler (aref (ptc-sampler-handle c) i))))
-    (let ((s (vk-emit-sampler *present-arena* (pr-device p) g u)))
-      (vka-reset *present-arena*)
-      (unless (= s 0)
-        (let ((slot (if (< (ptc-sampler-count c) (ps4-samplers))
-                        (prog1 (ptc-sampler-count c) (setf (ptc-sampler-count c) (+ (ptc-sampler-count c) 1)))
-                        (prog1 (ptc-sampler-next c)
-                          (setf (ptc-sampler-next c) (mod (+ (ptc-sampler-next c) 1) (ps4-samplers)))))))
-          ;; TODO: a replaced sampler may still be in use by the frame being recorded
-          (setf (aref (ptc-sampler-key c) slot) key (aref (ptc-sampler-handle c) slot) s)))
-      s)))
-
-(defun ps4-swizzle-word (code g u rtt)
-  "the view's component mapping of unit U: its swizzle over the format's channels, through the
-   plan's mapping (a render target's channels as they are)"
-  (declare (type u32 code) (type gfx g) (type u8 u) (type u1 rtt))
-  (let ((w 0))
-    (declare (type u32 w))
-    (dotimes (o 4)
-      (let* ((s (case o (0 (gfx-ref g texture u swizzle-r)) (1 (gfx-ref g texture u swizzle-g))
-                  (2 (gfx-ref g texture u swizzle-b)) (otherwise (gfx-ref g texture u swizzle-a))))
-             (v (if (or (< s (gfx-code component-swizzle r)) (= rtt 1))
-                    s
-                    (vk-texture-channel code (- s (gfx-code component-swizzle r))))))
-        (setq w (logior w (ash v (* 8 o))))))
-    w))
 
 (defun ps4-depth-swizzle (w)
   "a mapping word W with every channel selected (R G B A) reading R: a depth view's one channel"
@@ -276,29 +179,14 @@
         (setq r (logior r (ash (if (>= v (gfx-code component-swizzle r)) (gfx-code component-swizzle r) v) (* 8 o))))))
     r))
 
-(defun ps4-dummy (p)
-  "a 1 x 1 image of (0, 0, 0, 0) for a unit that cannot be made -> its view"
-  (declare (type present p))
-  (let ((c *ps4-tc*) (format (vk-value VK_FORMAT_R8G8B8A8_UNORM)))
-    (when (= (ptc-dummy c) 0)
-      (let ((image (host-vkp-texture 1 1 1 1 1 format 0)) (at (present-align p)))
-        (when (= image 0) (return-from ps4-dummy 0))
-        (host-vkp-put32 at 0)
-        (setf (pr-upload p) (+ at 4))
-        (present-end-pass p)
-        (host-vkp-texture-copy image 0 0 1 1 1 at)
-        (host-vkp-image-use image 1)
-        (setf (ptc-dummy c) image)))
-    (ps4-view p (ptc-dummy c) format (vk-value VK_IMAGE_VIEW_TYPE_2D) #x06050403 (vk-value VK_IMAGE_ASPECT_COLOR_BIT))))
-
 (defun ps4-prepare-unit (p g u key)
   "unit U's view, sampler and layout for this draw (uploads end the rendering)"
   (declare (type present p) (type gfx g) (type u8 u) (type u64 key))
-  (let* ((c *ps4-tc*) (read-only (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
-         (target (if (= (gfx-ref g texture u enable) 1) (ps4-target-at p (gfx-ref g texture u address)) 0)))
-    (setf (aref (ptc-layouts c) u) read-only)
+  (let* ((c *ps4-tc*) (pc *ps4-pc*) (read-only (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
+         (target (if (= (gfx-ref g texture u enable) 1) (present-target-at p (gfx-ref g texture u address)) 0)))
+    (setf (aref (pc-layouts pc) u) read-only)
     (cond ((= (gfx-ref g texture u enable) 0)
-           (setf (ptc-failed c) (+ (ptc-failed c) 1) (aref (ptc-views c) u) (ps4-dummy p)))
+           (setf (ptc-failed c) (+ (ptc-failed c) 1) (aref (pc-views pc) u) (pair-dummy pc p 0)))
           ((/= target 0)
            ;; render to texture: the target's image, whatever guest memory holds. A depth buffer sampled
            ;; (its Z surface's address in the T#): its depth aspect, every channel the T# selects reading
@@ -311,32 +199,27 @@
                (host-vkp-image-use image 1)
                (setf (aref (pr-sampled p) image) 1))
              (setf (ptc-rtt c) (+ (ptc-rtt c) 1)
-                   (aref (ptc-views c) u) (ps4-view p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
-                                                    (if depth (ps4-depth-swizzle (ps4-swizzle-word 0 g u 1))
-                                                        (ps4-swizzle-word 0 g u 1))
-                                                    (if depth (vk-value VK_IMAGE_ASPECT_DEPTH_BIT)
-                                                        (vk-value VK_IMAGE_ASPECT_COLOR_BIT))))
+                   (aref (pc-views pc) u) (pair-view-of pc p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
+                                                        (if depth (ps4-depth-swizzle (present-vk-tex-swizzle 0 g u 1))
+                                                            (present-vk-tex-swizzle 0 g u 1))
+                                                        (if depth (vk-value VK_IMAGE_ASPECT_DEPTH_BIT)
+                                                            (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
+                                                        1 1))
              (when depth
-               (setf (aref (ptc-layouts c) u) (vk-value VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)))))
+               (setf (aref (pc-layouts pc) u) (vk-value VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)))))
           (t
            (let ((entry (ps4-texture-image p g u)))
              (if (= entry 0)
-                 (setf (ptc-failed c) (+ (ptc-failed c) 1) (aref (ptc-views c) u) (ps4-dummy p))
+                 (setf (ptc-failed c) (+ (ptc-failed c) 1) (aref (pc-views pc) u) (pair-dummy pc p 0))
                  (let* ((code (gfx-ref g texture u format)) (vk (aref (ptc-vkformat c) (- entry 1)))
                         (srgb (and (= (gfx-ref g texture u srgb) 7) (/= (vk-srgb-format vk) 0))))
-                   (setf (aref (ptc-views c) u)
-                         (ps4-view p (aref (ptc-image c) (- entry 1)) (if srgb (vk-srgb-format vk) vk)
-                                   (if (= (gfx-ref g texture u kind) (gfx-code texture-kind d3))
-                                       (vk-value VK_IMAGE_VIEW_TYPE_3D) (vk-value VK_IMAGE_VIEW_TYPE_2D))
-                                   (ps4-swizzle-word code g u 0) (vk-value VK_IMAGE_ASPECT_COLOR_BIT))))))))
-    (setf (aref (ptc-samplers c) u) (ps4-sampler p g u key))
+                   (setf (aref (pc-views pc) u)
+                         (pair-view-of pc p (aref (ptc-image c) (- entry 1)) (if srgb (vk-srgb-format vk) vk)
+                                       (if (= (gfx-ref g texture u kind) (gfx-code texture-kind d3))
+                                           (vk-value VK_IMAGE_VIEW_TYPE_3D) (vk-value VK_IMAGE_VIEW_TYPE_2D))
+                                       (present-vk-tex-swizzle code g u 0) (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))))))
+    (setf (aref (pc-samplers pc) u) (pair-sampler-key pc p g u key))
     nil))
-
-(defun ps4-target-at (p address)
-  "the colour target image at guest ADDRESS -> its slot + 1, 0 for none"
-  (declare (type present p) (type u64 address))
-  (dotimes (i (pr-target-count p) 0)
-    (when (= (aref (pr-target-address p) i) address) (return (+ i 1)))))
 
 (defun ps4-prepare-textures (p g w first)
   "the walk W's images as units FIRST.. of G, prepared (before the rendering) -> the mask of units"
@@ -352,21 +235,3 @@
         (ps4-prepare-unit p g u key)
         (setq mask (logior mask (ash 1 u)))))
     mask))
-
-(defun ps4-bind-textures (p mask)
-  "the prepared units of MASK for the draw (after the pipeline)"
-  (declare (type present p) (type u32 mask))
-  (let ((c *ps4-tc*) (m mask))
-    (declare (type u32 m))
-    (unless (= m 0)
-      (dotimes (u 20)
-        (when (or (= (aref (ptc-views c) u) 0) (= (aref (ptc-samplers c) u) 0))
-          (setq m (logand m (lognot (ash 1 u))))))
-      ;; by the plan the device takes (VK-EMIT-DESCRIPTORS), as the RSX's are
-      (let ((writes (vk-texture-writes *present-arena* m (ptc-views c) (ptc-samplers c) (ptc-layouts c) 0)))
-        (declare (type (unsigned-byte 64) writes))
-        (unless (= writes 0)
-          (vk-emit-descriptors *present-arena* (pr-cb p) (pr-layout p) (pr-device p) (host-vkp-texture-pool)
-                               (host-vkp-texture-set-layout) (logcount m) writes)))
-      (vka-reset *present-arena*)))
-  nil)

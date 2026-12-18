@@ -34,14 +34,9 @@
 
 (in-package :pm4vk)
 
-(defmacro ps4-modules () 64)
-
-(declaim (type (simple-array u64 (64)) *mod-key* *mod-handle*) (type u32 *mod-count* *mod-next*)
+(declaim (type pair-cache *ps4-pc*)
          (type u32 *ps4-draws* *ps4-skips* *ps4-why* *ps4-made* *ps4-failed-op*))
-(defparameter *mod-key* (make-array 64 :element-type 'u64 :initial-element 0))
-(defparameter *mod-handle* (make-array 64 :element-type 'u64 :initial-element 0))
-(defparameter *mod-count* 0)
-(defparameter *mod-next* 0)
+(defparameter *ps4-pc* (make-pair-cache))
 (defparameter *ps4-draws* 0)
 (defparameter *ps4-skips* 0)
 (defparameter *ps4-why* 0)              ; the last skip's reason: 1 walk, 2 translate, 3 data, 4 pass, 5 pipeline
@@ -52,29 +47,26 @@
 (defparameter *xl* (isel:make-gcn-xl))
 
 (defun present-gpu-open (p)
-  "the PS4's modules start empty"
+  "the PS4's modules and caches start empty"
   (declare (type present p) (ignorable p))
-  (setq *mod-count* 0 *mod-next* 0)
+  (pair-cache-open *ps4-pc*)
   (ps4-textures-reset)
-  (ps4-compute-reset)
   nil)
 
 (defun present-gpu-close (p)
   (declare (type present p))
-  (dotimes (i *mod-count*) (host-vk-destroy-shader-module (pr-device p) (aref *mod-handle* i) 0))
-  (dotimes (i *cs-count*) (host-vk-destroy-pipeline (pr-device p) (aref *cs-pipe* i) 0))
-  (ps4-compute-reset)
-  (setq *mod-count* 0 *mod-next* 0)
-  (ps4-textures-close p)
+  (pair-cache-close *ps4-pc* p)
+  (ps4-textures-reset)
   nil)
 
 (defun ps4-module (p w ps-ena extra)
   "the shader module of the walked program W, cached or translated -> its handle, 0 on failure;
    EXTRA: the hash of the rest of the state its translation reads (SPI_PS_INPUT_CNTL_*)"
   (declare (type present p) (type isel:gcn-walk w) (type u32 ps-ena) (type u64 extra))
-  (let ((key (wrap 64 (logxor (isel:gw-hash w) (* ps-ena #x9E3779B9) extra))))
-    (dotimes (i *mod-count*)
-      (when (= (aref *mod-key* i) key) (return-from ps4-module (aref *mod-handle* i))))
+  (let* ((key (wrap 64 (logxor (isel:gw-hash w) (* ps-ena #x9E3779B9) extra)))
+         (found (pair-module-find *ps4-pc* key)))
+    (declare (type u64 key) (type u32 found))
+    (unless (= found 0) (return-from ps4-module (pair-module-at *ps4-pc* (- found 1))))
     (let* ((x *xl*) (ok (isel:amdgrv-translate x w ps-ena)) (n 0))
       (declare (type u32 ok n))
       (when (= ok 1)
@@ -97,21 +89,12 @@
         ;; the opcode index + 1, #x10000 + a construct's why, #x20000 the module's words did not fit
         (setq *ps4-failed-op* (if (= (isel:gx-failed x) 0) #x20000 (isel:gx-failed x)))
         (return-from ps4-module 0))
-      (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words isel:*gs-words*))
-        (when (= (vka-overflow a) 1) (vka-reset a) (setq *ps4-failed-op* #x20001) (return-from ps4-module 0))
-        (dotimes (i n) (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
-        (let ((h (vk-emit-shader-module a (pr-device p) code (* 4 n))))
-          (vka-reset a)
-          (when (= h 0) (setq *ps4-failed-op* #x20002))
-          (unless (= h 0)
-            (let ((slot (if (< *mod-count* (ps4-modules))
-                            (prog1 *mod-count* (setq *mod-count* (+ *mod-count* 1)))
-                            (prog1 *mod-next*
-                              (host-vk-destroy-shader-module (pr-device p) (aref *mod-handle* *mod-next*) 0)
-                              (setq *mod-next* (mod (+ *mod-next* 1) (ps4-modules)))))))
-              (setf (aref *mod-key* slot) key (aref *mod-handle* slot) h)
-              (setq *ps4-made* (+ *ps4-made* 1))))
-          h)))))
+      (let ((h (present-vk-module (pr-device p) isel:*gs-words* n)))
+        (when (= h 0) (setq *ps4-failed-op* #x20002))
+        (unless (= h 0)
+          (pair-module-store *ps4-pc* p key h 0)
+          (setq *ps4-made* (+ *ps4-made* 1)))
+        h))))
 
 (defun ps4-walk (lvp w pgm user &optional (nuser 16))
   "walk the program whose address register is PGM with the user data from register USER (NUSER
@@ -252,27 +235,20 @@
                 (gfx-ref pg depth-target stencil-format) 0))
         (when (= (gfx-ref pg depth-target stencil-format) 0) (setf (gfx-ref pg stencil test) 0))
         (when (= dclear 1) (setf (gfx-ref pg depth write) 0))
-        (let ((pipeline (present-pipeline p pg)))
-          (when (= pipeline 0) (return-from present-ps4-draw (ps4-skip p 5)))
-          (unless (= pipeline (pr-pipeline p))
-            (vk-emit-bind-pipeline a cb pipeline)
-            (setf (pr-pipeline p) pipeline)))
-        (ps4-bind-textures p textures)
-        (vk-emit-viewport a cb 0 (gfx-ref g viewport 0 x) (gfx-ref g viewport 0 y) (gfx-ref g viewport 0 width)
-                          (gfx-ref g viewport 0 height)
-                          ;; [0, 1] without VK_EXT_depth_range_unrestricted
-                          (min 1.0 (max 0.0 (gfx-ref g viewport 0 min-depth))) (min 1.0 (max 0.0 (gfx-ref g viewport 0 max-depth))))
+        (when (= (present-use-pipeline p a cb pg) 0) (return-from present-ps4-draw (ps4-skip p 5)))
+        (pair-bind-textures *ps4-pc* p textures)
         (let* ((x (min (gfx-ref g scissor 0 x) (pr-pass-width p))) (y (min (gfx-ref g scissor 0 y) (pr-pass-height p))))
-          (vk-emit-scissor a cb 0 x y (min (gfx-ref g scissor 0 width) (- (pr-pass-width p) x))
-                           (min (gfx-ref g scissor 0 height) (- (pr-pass-height p) y))))
-        (vk-emit-depth a cb (gfx-ref pg depth test) (gfx-ref pg depth write) (gfx-ref g depth compare))
-        ;; rectangles are not culled (shadPS4's liverpool_to_vk.cpp IsPrimitiveCulled: RectList)
-        (vk-emit-raster a cb (if (= rect 1) 0 (gfx-ref g raster cull-mode)) (gfx-ref g raster front-face))
-        (vk-emit-stencil-reference a cb 1 (gfx-ref g stencil-face 0 reference))
-        (vk-emit-stencil-reference a cb 2 (gfx-ref g stencil-face 1 reference))
-        ;; CB_BLEND_RED..ALPHA
-        (vk-emit-blend-constants a cb (bits-f32 (pm4-reg lvp #xA105)) (bits-f32 (pm4-reg lvp #xA106))
-                                 (bits-f32 (pm4-reg lvp #xA107)) (bits-f32 (pm4-reg lvp #xA108)))
+          (present-emit-dynamic-state
+           p a cb (gfx-ref g viewport 0 x) (gfx-ref g viewport 0 y) (gfx-ref g viewport 0 width)
+           (gfx-ref g viewport 0 height)
+           (min 1.0 (max 0.0 (gfx-ref g viewport 0 min-depth))) (min 1.0 (max 0.0 (gfx-ref g viewport 0 max-depth)))
+           x y (min (gfx-ref g scissor 0 width) (- (pr-pass-width p) x))
+           (min (gfx-ref g scissor 0 height) (- (pr-pass-height p) y))
+           (gfx-ref pg depth test) (gfx-ref pg depth write) (gfx-ref g depth compare)
+           (if (= rect 1) 0 (gfx-ref g raster cull-mode)) (gfx-ref g raster front-face)
+           (gfx-ref g stencil-face 0 reference) (gfx-ref g stencil-face 1 reference) 0
+           (bits-f32 (pm4-reg lvp #xA105)) (bits-f32 (pm4-reg lvp #xA106))
+           (bits-f32 (pm4-reg lvp #xA107)) (bits-f32 (pm4-reg lvp #xA108))))
         (cond
           ((= rect 1)
            ;; two triangles per rectangle; the vertex stage reads the indices itself (ps4-data)
@@ -298,12 +274,7 @@
 (defun present-ps4-target-image (address)
   "the presenter's image of the colour target at ADDRESS (a buffer the GPU drew), 0 for none"
   (declare (type u64 address))
-  (let ((p *present*))
-    (when (= (pr-open p) 0) (return-from present-ps4-target-image 0))
-    (dotimes (i (pr-target-count p))
-      (when (= (aref (pr-target-address p) i) address)
-        (return-from present-ps4-target-image (aref (pr-target-image p) i))))
-    0))
+  (present-color-target-image *present* address))
 
 (defun present-ps4-read-target (address width height bytes)
   "record the copy of the colour target at ADDRESS (WIDTH x HEIGHT, BYTES a texel) to the write-back

@@ -114,17 +114,7 @@
 (defun present-module (device n)
   "the module of N words in ISEL:*GS-WORDS* -> its handle, 0 on failure"
   (declare (type u64 device) (type u32 n))
-  (let ((a *present-arena*) (words isel:*gs-words*))
-    (if (= n 0)
-        0
-        (let ((code (vk-alloc a "uint32_t" n)))
-          (if (= (vka-overflow a) 1)
-              (progn (vka-reset a) 0)
-              (progn
-                (dotimes (i n) (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
-                (let ((h (vk-emit-shader-module a device code (* 4 n))))
-                  (vka-reset a)
-                  h)))))))
+  (present-vk-module device isel:*gs-words* n))
 
 (defun present-slot (count next)
   "the cache slot a new module takes: the next free one, else round robin"

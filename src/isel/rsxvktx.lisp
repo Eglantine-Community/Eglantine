@@ -41,8 +41,6 @@
 (in-package :rsxvk)
 
 (defmacro present-textures () 1024)
-(defmacro present-views () 2048)
-(defmacro present-samplers () 128)
 (defmacro present-units () 20)
 
 (defstruct (texcache (:conc-name tc-))
@@ -61,32 +59,9 @@
    :type (simple-array (unsigned-byte 32) (1024)))
   (count 0 :type u32)
   (next 0 :type u32)
-  ;; views: (image, format, mapping, type) -> view
-  (view-image (make-array 2048 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (2048)))
-  (view-key (make-array 2048 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (2048)))
-  (view-handle (make-array 2048 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (2048)))
-  (view-count 0 :type u32)
-  (view-next 0 :type u32)
-  ;; samplers: hash of the sampler fields -> sampler
-  (sampler-key (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (128)))
-  (sampler-handle (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (128)))
-  (sampler-count 0 :type u32)
-  (sampler-next 0 :type u32)
   ;; the dummy images per texture kind (d2 d3 cube d2-shadow cube-shadow), made on first use
   (dummy (make-array 6 :element-type '(unsigned-byte 32) :initial-element 0)
    :type (simple-array (unsigned-byte 32) (6)))
-  ;; this draw's bindings
-  (views (make-array 20 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (20)))
-  (samplers (make-array 20 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (20)))
-  (layouts (make-array 20 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (20)))
   (controls (make-array 20 :element-type '(unsigned-byte 16) :initial-element 0)
    :type (simple-array (unsigned-byte 16) (20)))
   ;; counters
@@ -100,15 +75,16 @@
    :type (simple-array (unsigned-byte 32) (8)))
   (no-format-said 0 :type u8))
 
-(declaim (type texcache *texcache*))
+(declaim (type texcache *texcache*) (type pair-cache *rsx-pc*))
 (defvar *texcache* (make-texcache))
+(defvar *rsx-pc* (make-pair-cache))
 
 (defun texcache-reset (c)
   "forget everything (the device was opened or closed)"
   (declare (type texcache c))
-  (setf (tc-count c) 0 (tc-next c) 0 (tc-view-count c) 0 (tc-view-next c) 0 (tc-sampler-count c) 0
-        (tc-sampler-next c) 0 (tc-uploads c) 0 (tc-hits c) 0 (tc-rtt c) 0 (tc-no-format c) 0 (tc-no-format-said c) 0
-        (tc-decoded c) 0)
+  (pair-cache-open *rsx-pc*)
+  (setf (tc-count c) 0 (tc-next c) 0 (tc-uploads c) 0 (tc-hits c) 0 (tc-rtt c) 0
+        (tc-no-format c) 0 (tc-no-format-said c) 0 (tc-decoded c) 0)
   (dotimes (i 6) (setf (aref (tc-dummy c) i) 0))
   (dotimes (i 8) (setf (aref (tc-no-format-codes c) i) 0))
   nil)
@@ -116,13 +92,8 @@
 (defun present-close-textures (p)
   "destroy the samplers and views (the device layer destroys the images)"
   (declare (type present p))
-  (let ((c *texcache*))
-    (dotimes (i (tc-view-count c))
-      (unless (= (aref (tc-view-handle c) i) 0)
-        (vk-destroy-image-view (pr-device p) (aref (tc-view-handle c) i))))
-    (dotimes (i (tc-sampler-count c))
-      (vk-destroy-sampler (pr-device p) (aref (tc-sampler-handle c) i)))
-    (texcache-reset c))
+  (pair-cache-close *rsx-pc* p)
+  (texcache-reset *texcache*)
   nil)
 
 ;;; ---- what the shader translation keys on -------------------------------------------------------
@@ -218,13 +189,7 @@
 (defun present-texture-hash (address bytes)
   "the content hash of BYTES of guest memory: all of it up to 64 KiB, else 256 bytes per 4 KiB"
   (declare (type u32 address bytes))
-  (if (<= bytes #x10000)
-      (host-mem-hash address bytes)
-      (let ((h #xCBF29CE484222325))
-        (declare (type (unsigned-byte 64) h))
-        (loop for o of-type u32 from 0 below bytes by #x1000
-              do (setq h (present-mix h (host-mem-hash (wrap 32 (+ address o)) (min 256 (- bytes o))))))
-        (present-mix h bytes))))
+  (present-vk-mem-hash address bytes))
 
 ;; one block of format CODE, use USE, converted from guest SRC to upload offset DST
 (defmacro present-guest-word (bytes offset)
@@ -515,36 +480,12 @@
 (defun present-forget-views (p image)
   "destroy the views of IMAGE (it is being freed)"
   (declare (type present p) (type u32 image))
-  (let ((c *texcache*))
-    (dotimes (i (tc-view-count c))
-      (when (= (aref (tc-view-image c) i) image)
-        (vk-destroy-image-view (pr-device p) (aref (tc-view-handle c) i))
-        (setf (aref (tc-view-image c) i) 0 (aref (tc-view-key c) i) 0 (aref (tc-view-handle c) i) 0)))
-    nil))
+  (pair-forget-views *rsx-pc* p image))
 
 (defun present-view (p image format view-type swizzle aspect levels layers)
   "a view of IMAGE, from the cache or made -> its handle, 0 on failure"
   (declare (type present p) (type u32 image format view-type swizzle aspect levels layers))
-  (let ((c *texcache*)
-        (key (present-mix (present-mix (logior format (ash view-type 32) (ash aspect 40)) swizzle)
-                          (logior levels (ash layers 32)))))
-    (declare (type (unsigned-byte 64) key))
-    (dotimes (i (tc-view-count c))
-      (when (and (= (aref (tc-view-image c) i) image) (= (aref (tc-view-key c) i) key))
-        (return-from present-view (aref (tc-view-handle c) i))))
-    (let ((v (vk-emit-image-view *present-arena* (pr-device p) (host-vkp-image-handle image) format view-type
-                                 swizzle aspect levels layers)))
-      (vka-reset *present-arena*)
-      (unless (= v 0)
-        (let ((slot (if (< (tc-view-count c) (present-views))
-                        (prog1 (tc-view-count c) (setf (tc-view-count c) (+ (tc-view-count c) 1)))
-                        (prog1 (tc-view-next c)
-                          (setf (tc-view-next c) (mod (+ (tc-view-next c) 1) (present-views)))))))
-          (unless (= (aref (tc-view-handle c) slot) 0)
-            (vk-destroy-image-view (pr-device p) (aref (tc-view-handle c) slot)))
-          (setf (aref (tc-view-image c) slot) image (aref (tc-view-key c) slot) key
-                (aref (tc-view-handle c) slot) v)))
-      v)))
+  (pair-view-of *rsx-pc* p image format view-type swizzle aspect levels layers))
 
 (defmacro define-present-sampler-key ()
   (let ((fields (remove-if-not (lambda (f) (string= (symbol-name (gff-group f)) "SAMPLER")) *gfx-fields*)))
@@ -564,26 +505,13 @@
 (defun present-sampler (p g u)
   "the VkSampler of sampler U, from the cache or made.
    RSX fragment shaders divide unnormalised texture coordinates by the texture size in SPIR-V
-   (rsxspvt.lisp, control bit 12), so the VkSampler uses normalised coordinates."
+   (rsxgrv.lisp, control bit 12), so the VkSampler uses normalised coordinates."
   (declare (type present p) (type gfx g) (type u8 u))
-  (let ((c *texcache*) (key (present-sampler-key g u)))
-    (dotimes (i (tc-sampler-count c))
-      (when (= (aref (tc-sampler-key c) i) key)
-        (return-from present-sampler (aref (tc-sampler-handle c) i))))
-    (let ((unnorm (gfx-ref g texture u unnormalized)))
-      (declare (type u8 unnorm))
-      (setf (gfx-ref g texture u unnormalized) 0)
-      (let ((s (vk-emit-sampler *present-arena* (pr-device p) g u)))
-        (setf (gfx-ref g texture u unnormalized) unnorm)
-        (vka-reset *present-arena*)
-        (unless (= s 0)
-          (let ((slot (if (< (tc-sampler-count c) (present-samplers))
-                          (prog1 (tc-sampler-count c) (setf (tc-sampler-count c) (+ (tc-sampler-count c) 1)))
-                          (prog1 (tc-sampler-next c)
-                            (setf (tc-sampler-next c) (mod (+ (tc-sampler-next c) 1) (present-samplers)))))))
-            ;; TODO: a replaced sampler may still be in use by the frame being recorded
-            (setf (aref (tc-sampler-key c) slot) key (aref (tc-sampler-handle c) slot) s)))
-        s))))
+  (let ((unnorm (gfx-ref g texture u unnormalized)))
+    (declare (type u8 unnorm))
+    (setf (gfx-ref g texture u unnormalized) 0)
+    (prog1 (pair-sampler-key *rsx-pc* p g u (present-sampler-key g u))
+      (setf (gfx-ref g texture u unnormalized) unnorm))))
 
 ;;; ---- a draw's units --------------------------------------------------------------------------------
 
@@ -692,7 +620,7 @@
 (defun present-prepare-unit (p g u)
   "unit U's view, sampler and layout for this draw (uploads and layout changes end the rendering)"
   (declare (type present p) (type gfx g) (type u8 u))
-  (let* ((c *texcache*) (kind (gfx-ref g texture u kind)) (shadow (present-texture-shadow-p g u))
+  (let* ((c *texcache*) (pc *rsx-pc*) (kind (gfx-ref g texture u kind)) (shadow (present-texture-shadow-p g u))
          (tex-code (gfx-ref g texture u format))
          (want-depth (if (or shadow (<= #x10090 tex-code #x10093)) 1 0))
          (target (if (= (gfx-ref g texture u enable) 1)
@@ -701,8 +629,8 @@
                      0)))
     (setf (aref (tc-controls c) u) 0)
     (cond ((or (= (gfx-ref g texture u enable) 0) (= kind (gfx-code texture-kind none)))
-           (setf (aref (tc-views c) u) (present-dummy p kind)
-                 (aref (tc-layouts c) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)))
+           (setf (aref (pc-views pc) u) (present-dummy p kind)
+                 (aref (pc-layouts pc) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)))
           ((/= target 0)
            ;; render to texture: the target's image, whatever guest memory holds
            (let* ((image (aref (pr-target-image p) (- target 1)))
@@ -720,22 +648,22 @@
                    (host-vkp-image-use image 1)
                    (setf (aref (pr-sampled p) image) 1)))
              (setf (tc-rtt c) (+ (tc-rtt c) 1)
-                   (aref (tc-views c) u)
+                   (aref (pc-views pc) u)
                    (present-view p image view-vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
                                  (if depth #x03030303 (present-swizzle-word tex-code g u 1))
                                  (if depth (vk-value VK_IMAGE_ASPECT_DEPTH_BIT) (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
                                  1 1)
-                   (aref (tc-layouts c) u) (cond (self (vk-value VK_IMAGE_LAYOUT_GENERAL))
-                                                 (depth (vk-value VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL))
-                                                 (t (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))))))
+                   (aref (pc-layouts pc) u) (cond (self (vk-value VK_IMAGE_LAYOUT_GENERAL))
+                                                  (depth (vk-value VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL))
+                                                  (t (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))))))
           (t
            (let* ((use (if shadow 1 0)) (entry (present-texture-image p g u use)))
              (if (= entry 0)
-                 (setf (aref (tc-views c) u) (present-dummy p kind)
-                       (aref (tc-layouts c) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
+                 (setf (aref (pc-views pc) u) (present-dummy p kind)
+                       (aref (pc-layouts pc) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
                  (let* ((code (gfx-ref g texture u format)) (vk (aref (tc-vkformat c) (- entry 1)))
                         (by-view (if shadow 0 (present-srgb-by-view code (gfx-ref g texture u srgb)))))
-                   (setf (aref (tc-views c) u)
+                   (setf (aref (pc-views pc) u)
                          (present-view p (aref (tc-image c) (- entry 1)) (if (= by-view 0) vk (vk-srgb-format vk))
                                        (present-view-type g u)
                                        (if shadow #x03030303 (present-swizzle-word code g u 0))
@@ -743,8 +671,8 @@
                                            (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
                                        (gfx-ref g texture u levels) (present-texture-faces g u))
                          ;; a texture, depth or not, is sampled in SHADER_READ_ONLY (host-vkp-image-use)
-                         (aref (tc-layouts c) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)))))))
-    (setf (aref (tc-samplers c) u) (present-sampler p g u))
+                         (aref (pc-layouts pc) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)))))))
+    (setf (aref (pc-samplers pc) u) (present-sampler p g u))
     nil))
 
 (defun present-prepare-textures (p rsx mask)
@@ -758,29 +686,17 @@
   nil)
 
 (defun present-bind-textures (p rsx mask)
-  "bind the units in MASK (bit u: unit u) of the prepared units for the draw
-   (after the pipeline), by the plan the device takes (VK-EMIT-DESCRIPTORS:
-   pushed, or a set of the frame's texture pool written and bound)"
+  "bind the units in MASK (bit u: unit u) of the prepared units for the draw (after the pipeline)"
   (declare (type present p) (type rsx rsx) (type u32 mask) (ignorable rsx))
-  (let ((c *texcache*) (m (logand mask #xFFFFF)))
-    (declare (type u32 m))
-    (dotimes (u (present-units))
-      (when (or (= (aref (tc-views c) u) 0) (= (aref (tc-samplers c) u) 0))
-        (setq m (logand m (lognot (ash 1 u))))))
-    (let ((writes (vk-texture-writes *present-arena* m (tc-views c) (tc-samplers c) (tc-layouts c) 0)))
-      (declare (type (unsigned-byte 64) writes))
-      (unless (= writes 0)
-        (vk-emit-descriptors *present-arena* (pr-cb p) (pr-layout p) (pr-device p) (host-vkp-texture-pool)
-                             (host-vkp-texture-set-layout) (logcount m) writes)))
-    (vka-reset *present-arena*)
-    nil))
+  (pair-bind-textures *rsx-pc* p (logand mask #xFFFFF))
+  nil)
 
 (defun present-texture-view (u)
   "the view bound to unit U for this draw"
   (declare (type u8 u))
-  (aref (tc-views *texcache*) u))
+  (aref (pc-views *rsx-pc*) u))
 
 (defun present-texture-sampler (u)
   "the sampler bound to unit U for this draw"
   (declare (type u8 u))
-  (aref (tc-samplers *texcache*) u))
+  (aref (pc-samplers *rsx-pc*) u))

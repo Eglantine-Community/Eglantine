@@ -216,3 +216,88 @@
   (let ((m *present-spv*))
     (present-texture-fragment-shader m alpha-test compare)
     (present-emit-spv-module a device m)))
+
+(defun present-vk-module (device words n)
+  "create a VkShaderModule on DEVICE from the first N SPIR-V words of WORDS using *PRESENT-ARENA* -> handle, 0 on failure"
+  (declare (type u64 device)
+           (type (simple-array (unsigned-byte 32) (#.(isa.spirv::spv-total-words))) words)
+           (type u32 n))
+  (let ((a *present-arena*))
+    (if (= n 0)
+        0
+        (let ((code (vk-alloc a "uint32_t" n)))
+          (if (= (vka-overflow a) 1)
+              (progn (vka-reset a) 0)
+              (progn
+                (dotimes (i n) (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
+                (let ((h (vk-emit-shader-module a device code (* 4 n))))
+                  (vka-reset a)
+                  h)))))))
+
+(defun present-vk-storage-format (vk)
+  "SPIR-V ImageFormat id for storage images of VkFormat VK without shaderStorageImageExtendedFormats
+   (Rgba32f 1, Rgba16f 2, R32f 3, Rgba8 4, Rgba8Snorm 5; 0 for another)"
+  (declare (type u32 vk))
+  (cond ((= vk (vk-value VK_FORMAT_R32G32B32A32_SFLOAT)) 1)
+        ((= vk (vk-value VK_FORMAT_R16G16B16A16_SFLOAT)) 2)
+        ((= vk (vk-value VK_FORMAT_R32_SFLOAT)) 3)
+        ((= vk (vk-value VK_FORMAT_R8G8B8A8_UNORM)) 4)
+        ((= vk (vk-value VK_FORMAT_R8G8B8A8_SNORM)) 5)
+        (t 0)))
+
+(defun present-vk-compute-writes (mask nunits samplers views layouts nsto sto-views)
+  "set 0 descriptor writes for a compute dispatch: sampled units of MASK (0..NUNITS-1), then NSTO storage
+   images at bindings 20..20+NSTO-1 -> VkWriteDescriptorSet array in *PRESENT-ARENA*, 0 when none or full"
+  (declare (type u32 mask nunits nsto)
+           (type (simple-array u64 (20)) samplers views)
+           (type (simple-array u32 (20)) layouts)
+           (type (simple-array u64 (4)) sto-views))
+  (let* ((a *present-arena*) (n (+ (logcount mask) nsto))
+         (writes (vk-alloc a VkWriteDescriptorSet (max n 1))) (infos (vk-alloc a VkDescriptorImageInfo (max n 1)))
+         (k 0))
+    (declare (type u32 n k))
+    (when (or (= n 0) (= (vka-overflow a) 1)) (return-from present-vk-compute-writes 0))
+    (dotimes (b nunits)
+      (when (logbitp b mask)
+        (let ((info (vk-elt VkDescriptorImageInfo infos k)))
+          (vk-set a VkDescriptorImageInfo info :sampler (aref samplers b) :image-view (aref views b)
+                  :image-layout (aref layouts b))
+          (vk-set a VkWriteDescriptorSet (vk-elt VkWriteDescriptorSet writes k)
+                  :dst-binding b :descriptor-count 1
+                  :descriptor-type (vk-value VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) :p-image-info info)
+          (setq k (+ k 1)))))
+    (dotimes (s nsto)
+      (let ((info (vk-elt VkDescriptorImageInfo infos k)))
+        (vk-set a VkDescriptorImageInfo info :sampler 0 :image-view (aref sto-views s)
+                :image-layout (vk-value VK_IMAGE_LAYOUT_GENERAL))
+        (vk-set a VkWriteDescriptorSet (vk-elt VkWriteDescriptorSet writes k)
+                :dst-binding (+ 20 s) :descriptor-count 1
+                :descriptor-type (vk-value VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) :p-image-info info)
+        (setq k (+ k 1))))
+    writes))
+
+(defun present-vk-tex-swizzle (code g u rtt)
+  "view component mapping word for texture unit U: its swizzle over format CODE's channels through
+   VK-TEXTURE-CHANNEL (or raw channels when RTT = 1)"
+  (declare (type u32 code) (type gfx g) (type u8 u) (type u1 rtt))
+  (let ((w 0))
+    (declare (type u32 w))
+    (dotimes (o 4)
+      (let* ((s (case o (0 (gfx-ref g texture u swizzle-r)) (1 (gfx-ref g texture u swizzle-g))
+                  (2 (gfx-ref g texture u swizzle-b)) (otherwise (gfx-ref g texture u swizzle-a))))
+             (v (if (or (< s (gfx-code component-swizzle r)) (= rtt 1))
+                    s
+                    (vk-texture-channel code (- s (gfx-code component-swizzle r))))))
+        (setq w (logior w (ash v (* 8 o))))))
+    w))
+
+(defun present-vk-mem-hash (address bytes)
+  "content hash of BYTES of guest memory at ADDRESS: all bytes up to 64 KiB, else 256 bytes per 4 KiB"
+  (declare (type u32 address bytes))
+  (if (<= bytes #x10000)
+      (host-mem-hash address bytes)
+      (let ((h #xCBF29CE484222325))
+        (declare (type u64 h))
+        (loop for o of-type u32 from 0 below bytes by #x1000
+              do (setq h (present-mix h (host-mem-hash (wrap 32 (+ address o)) (min 256 (- bytes o))))))
+        (present-mix h bytes))))

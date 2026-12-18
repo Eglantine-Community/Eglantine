@@ -26,17 +26,10 @@
 
 (in-package :pm4vk)
 
-(defmacro ps4-cs-pipes () 32)
-
-(declaim (type (simple-array u64 (32)) *cs-key* *cs-pipe*) (type u32 *cs-count* *cs-next*)
-         (type u32 *ps4-dispatches* *ps4-dispatch-skips* *ps4-dispatch-why*)
+(declaim (type u32 *ps4-dispatches* *ps4-dispatch-skips* *ps4-dispatch-why*)
          (type (simple-array u32 (192)) *cs-img*)
          (type (simple-array u32 (4)) *sto-image* *sto-target*) (type (simple-array u64 (4)) *sto-view*)
          (type (simple-array u32 (32)) *cs-buf-off*))
-(defparameter *cs-key* (make-array 32 :element-type 'u64 :initial-element 0))
-(defparameter *cs-pipe* (make-array 32 :element-type 'u64 :initial-element 0))
-(defparameter *cs-count* 0)
-(defparameter *cs-next* 0)
 (defparameter *ps4-dispatches* 0)
 (defparameter *ps4-dispatch-skips* 0)
 (defparameter *ps4-dispatch-why* 0)     ; the last skip's reason: 1 walk, 2 translate, 3 data, 5 pipeline,
@@ -48,41 +41,10 @@
 (defparameter *sto-view* (make-array 4 :element-type 'u64 :initial-element 0))
 (defparameter *cs-buf-off* (make-array 32 :element-type 'u32 :initial-element 0))
 
-(defun ps4-compute-reset ()
-  "the compute pipelines start empty (the device is new)"
-  (setq *cs-count* 0 *cs-next* 0)
-  nil)
-
-(defun ps4-storage-format (vk)
-  "the SPIR-V ImageFormat of storage images of VkFormat VK: the formats every Vulkan device stores
-   without shaderStorageImageExtendedFormats, floats (Rgba32f 1, Rgba16f 2, R32f 3, Rgba8 4,
-   Rgba8Snorm 5); 0 for another"
-  (declare (type u32 vk))
-  (cond ((= vk (vk-value VK_FORMAT_R32G32B32A32_SFLOAT)) 1)
-        ((= vk (vk-value VK_FORMAT_R16G16B16A16_SFLOAT)) 2)
-        ((= vk (vk-value VK_FORMAT_R32_SFLOAT)) 3)
-        ((= vk (vk-value VK_FORMAT_R8G8B8A8_UNORM)) 4)
-        ((= vk (vk-value VK_FORMAT_R8G8B8A8_SNORM)) 5)
-        (t 0)))
-
 (defun ps4-cs-skip (why)
   (declare (type u32 why))
   (setq *ps4-dispatch-skips* (+ *ps4-dispatch-skips* 1) *ps4-dispatch-why* why)
   nil)
-
-(defun ps4-cs-pipeline (p key module)
-  "the compute pipeline of MODULE (cached by KEY, the module's) -> its handle, 0 on failure"
-  (declare (type present p) (type u64 key module) (ignorable p))
-  (dotimes (i *cs-count*)
-    (when (= (aref *cs-key* i) key) (return-from ps4-cs-pipeline (aref *cs-pipe* i))))
-  (let ((h (host-vkp-compute-pipeline module)))
-    (unless (= h 0)
-      ;; a pipeline replaced may still be in the frame being recorded: kept (a few are made)
-      (let ((slot (if (< *cs-count* (ps4-cs-pipes))
-                      (prog1 *cs-count* (setq *cs-count* (+ *cs-count* 1)))
-                      (prog1 *cs-next* (setq *cs-next* (mod (+ *cs-next* 1) (ps4-cs-pipes)))))))
-        (setf (aref *cs-key* slot) key (aref *cs-pipe* slot) h)))
-    h))
 
 (defun ps4-cs-data (p)
   "the compute stage's table and its buffers into the upload buffer -> the data's offset + 1, 0 when
@@ -113,7 +75,7 @@
         (declare (type u8 u) (type u32 image vk target))
         (dotimes (i 12) (setf (aref img (+ (* 12 k) i)) (if (< i 8) (aref (isel:gw-sto w) (+ (* 8 k) i)) 0)))
         (when (= (gcn-derive-image g u img (* 12 k) 0) 0) (return-from ps4-storage-images 0))
-        (setq target (ps4-target-at p (gfx-ref g texture u address)))
+        (setq target (present-target-at p (gfx-ref g texture u address)))
         (if (/= target 0)
             (setq image (aref (pr-target-image p) (- target 1))
                   vk (present-surface-vk-format (aref (pr-target-format p) (- target 1))))
@@ -122,42 +84,15 @@
               (setq image (aref (ptc-image *ps4-tc*) (- entry 1)) vk (aref (ptc-vkformat *ps4-tc*) (- entry 1)))
               ;; an image whose views may be sRGB is not made with storage (present.c host_vkp_texture)
               (unless (= (vk-srgb-format vk) 0) (return-from ps4-storage-images 0))))
-        (let ((fmt (ps4-storage-format vk)))
+        (let ((fmt (present-vk-storage-format vk)))
           (when (or (= fmt 0) (= image 0) (not (logbitp 5 (host-vkp-format-features vk))))
             (return-from ps4-storage-images 0))
-          (let ((view (ps4-view p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D) #x06050403 (vk-value VK_IMAGE_ASPECT_COLOR_BIT))))
+          (let ((view (pair-view-of *ps4-pc* p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D) #x06050403
+                                    (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))
             (when (= view 0) (return-from ps4-storage-images 0))
             (setf (aref *sto-image* k) image (aref *sto-target* k) (if (= target 0) 0 1) (aref *sto-view* k) view
                   (aref (isel::gx-sto-format *xl*) k) fmt))))))
   1)
-
-(defun ps4-compute-writes (mask)
-  "set 0 of the dispatch: the prepared texture units of MASK, then the storage images -> the
-   VkWriteDescriptorSet array (in the arena), 0 when there is none or the arena is full"
-  (declare (type u32 mask))
-  (let* ((a *present-arena*) (c *ps4-tc*) (ns (isel:gw-nsto *cs-walk*)) (n (+ (logcount mask) ns))
-         (writes (vk-alloc a VkWriteDescriptorSet (max n 1))) (infos (vk-alloc a VkDescriptorImageInfo (max n 1)))
-         (k 0))
-    (declare (type u32 ns n k))
-    (when (or (= n 0) (= (vka-overflow a) 1)) (return-from ps4-compute-writes 0))
-    (dotimes (b 20)
-      (when (logbitp b mask)
-        (let ((info (vk-elt VkDescriptorImageInfo infos k)))
-          (vk-set a VkDescriptorImageInfo info :sampler (aref (ptc-samplers c) b) :image-view (aref (ptc-views c) b)
-                  :image-layout (aref (ptc-layouts c) b))
-          (vk-set a VkWriteDescriptorSet (vk-elt VkWriteDescriptorSet writes k)
-                  :dst-binding b :descriptor-count 1
-                  :descriptor-type (vk-value VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) :p-image-info info)
-          (setq k (+ k 1)))))
-    (dotimes (s ns)
-      (let ((info (vk-elt VkDescriptorImageInfo infos k)))
-        (vk-set a VkDescriptorImageInfo info :sampler 0 :image-view (aref *sto-view* s)
-                :image-layout (vk-value VK_IMAGE_LAYOUT_GENERAL))
-        (vk-set a VkWriteDescriptorSet (vk-elt VkWriteDescriptorSet writes k)
-                :dst-binding (+ 20 s) :descriptor-count 1
-                :descriptor-type (vk-value VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) :p-image-info info)
-        (setq k (+ k 1))))
-    writes))
 
 (defun present-ps4-dispatch (lvp)
   "the dispatch LVP's registers say, through the presenter"
@@ -190,14 +125,17 @@
                                        (ash (aref (isel::gx-sto-format x) 2) 16) (ash (aref (isel::gx-sto-format x) 3) 24))))
       (let* ((module (ps4-module p w 0 extra)) (key (wrap 64 (logxor (isel:gw-hash w) extra))))
         (when (= module 0) (return-from present-ps4-dispatch (ps4-cs-skip 2)))
-        (let ((pipe (ps4-cs-pipeline p key module)) (data (ps4-cs-data p)))
+        (let ((pipe (pair-cs-pipeline *ps4-pc* key module)) (data (ps4-cs-data p)) (pc *ps4-pc*))
           (when (= pipe 0) (return-from present-ps4-dispatch (ps4-cs-skip 5)))
           (when (= data 0) (return-from present-ps4-dispatch (ps4-cs-skip 3)))
           (dotimes (k (isel:gw-nsto w))
             (host-vkp-image-use (aref *sto-image* k) 4)
             (when (= (aref *sto-target* k) 1) (setf (aref (pr-sampled p) (aref *sto-image* k)) 0)))
-          (host-vkp-compute-dispatch pipe (- data 1) (+ (logcount textures) (isel:gw-nsto w))
-                                     (ps4-compute-writes textures) gx gy gz)
+          (host-vkp-compute-dispatch
+           pipe (- data 1) (+ (logcount textures) (isel:gw-nsto w))
+           (present-vk-compute-writes textures 20 (pc-samplers pc) (pc-views pc) (pc-layouts pc)
+                                      (isel:gw-nsto w) *sto-view*)
+           gx gy gz)
           (vka-reset *present-arena*)
           ;; the images back to what they are used as: attachments, sampled textures
           (dotimes (k (isel:gw-nsto w))

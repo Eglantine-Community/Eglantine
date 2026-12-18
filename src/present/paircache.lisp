@@ -17,12 +17,16 @@
 (defmacro pair-modules () 64)
 (defmacro pair-textures () 512)
 (defmacro pair-samplers () 128)
-(defmacro pair-views () 1024)
+(defmacro pair-views () 2048)
+(defmacro pair-cs-pipes () 64)
 
 (defstruct (pair-cache (:conc-name pc-))
   (mod-key (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
   (mod-handle (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
   (mod-count 0 :type u32) (mod-next 0 :type u32)
+  (cs-key (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
+  (cs-pipe (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
+  (cs-count 0 :type u32) (cs-next 0 :type u32)
   (tex-key (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
   (tex-hash (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
   (tex-address (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
@@ -33,9 +37,9 @@
   (smp-key (make-array 128 :element-type 'u64 :initial-element 0) :type (simple-array u64 (128)))
   (smp-handle (make-array 128 :element-type 'u64 :initial-element 0) :type (simple-array u64 (128)))
   (smp-count 0 :type u32) (smp-next 0 :type u32)
-  (view-key (make-array 1024 :element-type 'u64 :initial-element 0) :type (simple-array u64 (1024)))
-  (view-handle (make-array 1024 :element-type 'u64 :initial-element 0) :type (simple-array u64 (1024)))
-  (view-image (make-array 1024 :element-type 'u32 :initial-element 0) :type (simple-array u32 (1024)))
+  (view-key (make-array 2048 :element-type 'u64 :initial-element 0) :type (simple-array u64 (2048)))
+  (view-handle (make-array 2048 :element-type 'u64 :initial-element 0) :type (simple-array u64 (2048)))
+  (view-image (make-array 2048 :element-type 'u32 :initial-element 0) :type (simple-array u32 (2048)))
   (view-count 0 :type u32) (view-next 0 :type u32)
   (dummy 0 :type u32)
   ;; a draw's textures: per binding its view, sampler and layout
@@ -46,7 +50,8 @@
 (defun pair-cache-open (c)
   "the presenter opened: everything the cache held is gone with the old device"
   (declare (type pair-cache c))
-  (setf (pc-mod-count c) 0 (pc-mod-next c) 0 (pc-tex-count c) 0 (pc-tex-next c) 0 (pc-smp-count c) 0
+  (setf (pc-mod-count c) 0 (pc-mod-next c) 0 (pc-cs-count c) 0 (pc-cs-next c) 0
+        (pc-tex-count c) 0 (pc-tex-next c) 0 (pc-smp-count c) 0
         (pc-smp-next c) 0 (pc-view-count c) 0 (pc-view-next c) 0 (pc-dummy c) 0)
   nil)
 
@@ -56,6 +61,9 @@
   (dotimes (i (pc-mod-count c))
     (unless (= (aref (pc-mod-handle c) i) 0) (host-vk-destroy-shader-module (pr-device p) (aref (pc-mod-handle c) i) 0))
     (setf (aref (pc-mod-handle c) i) 0 (aref (pc-mod-key c) i) 0))
+  (dotimes (i (pc-cs-count c))
+    (unless (= (aref (pc-cs-pipe c) i) 0) (host-vk-destroy-pipeline (pr-device p) (aref (pc-cs-pipe c) i) 0))
+    (setf (aref (pc-cs-pipe c) i) 0 (aref (pc-cs-key c) i) 0))
   (dotimes (i (pc-view-count c))
     (unless (= (aref (pc-view-handle c) i) 0) (vk-destroy-image-view (pr-device p) (aref (pc-view-handle c) i)))
     (setf (aref (pc-view-handle c) i) 0 (aref (pc-view-image c) i) 0))
@@ -66,7 +74,8 @@
     (unless (= (aref (pc-tex-image c) i) 0) (host-vkp-image-free (aref (pc-tex-image c) i)))
     (setf (aref (pc-tex-image c) i) 0 (aref (pc-tex-address c) i) 0 (aref (pc-tex-key c) i) 0
           (aref (pc-tex-vkformat c) i) 0))
-  (setf (pc-mod-count c) 0 (pc-view-count c) 0 (pc-tex-count c) 0 (pc-smp-count c) 0 (pc-dummy c) 0)
+  (setf (pc-mod-count c) 0 (pc-cs-count c) 0 (pc-cs-next c) 0
+        (pc-view-count c) 0 (pc-tex-count c) 0 (pc-smp-count c) 0 (pc-dummy c) 0)
   nil)
 
 ;;; ---- modules --------------------------------------------------------------------------------------
@@ -77,19 +86,34 @@
   (dotimes (i (pc-mod-count c) 0)
     (when (= (aref (pc-mod-key c) i) key) (return (+ i 1)))))
 
-(defun pair-module-store (c p key handle)
-  "the module HANDLE of KEY kept -> its slot + 1; a full cache replaces from slot 1 (the vertex shader,
-   made first, keeps slot 0), destroying what it replaces"
-  (declare (type pair-cache c) (type present p) (type u64 key handle))
-  (let ((slot (if (< (pc-mod-count c) (pair-modules))
-                  (prog1 (pc-mod-count c) (setf (pc-mod-count c) (+ (pc-mod-count c) 1)))
-                  (prog1 (+ 1 (pc-mod-next c)) (setf (pc-mod-next c) (mod (+ (pc-mod-next c) 1) (- (pair-modules) 1)))))))
-    (declare (type u32 slot))
+(defun pair-module-store (c p key handle &optional (keep-first 1))
+  "the module HANDLE of KEY kept -> its slot + 1; when KEEP-FIRST = 1 a full cache replaces from slot 1
+   (the vertex shader, made first, keeps slot 0), else from slot 0, destroying what it replaces"
+  (declare (type pair-cache c) (type present p) (type u64 key handle) (type u1 keep-first))
+  (let* ((base keep-first)
+         (span (- (pair-modules) base))
+         (slot (if (< (pc-mod-count c) (pair-modules))
+                   (prog1 (pc-mod-count c) (setf (pc-mod-count c) (+ (pc-mod-count c) 1)))
+                   (prog1 (+ base (pc-mod-next c)) (setf (pc-mod-next c) (mod (+ (pc-mod-next c) 1) span))))))
+    (declare (type u32 base span slot))
     (let ((old (aref (pc-mod-handle c) slot)))
       (declare (type u64 old))
       (unless (= old 0) (host-vk-destroy-shader-module (pr-device p) old 0)))
     (setf (aref (pc-mod-key c) slot) key (aref (pc-mod-handle c) slot) handle)
     (+ slot 1)))
+
+(defun pair-cs-pipeline (c key module)
+  "compute pipeline of MODULE cached in C by KEY -> its handle, 0 on failure"
+  (declare (type pair-cache c) (type u64 key module))
+  (dotimes (i (pc-cs-count c))
+    (when (= (aref (pc-cs-key c) i) key) (return-from pair-cs-pipeline (aref (pc-cs-pipe c) i))))
+  (let ((h (host-vkp-compute-pipeline module)))
+    (unless (= h 0)
+      (let ((slot (if (< (pc-cs-count c) (pair-cs-pipes))
+                      (prog1 (pc-cs-count c) (setf (pc-cs-count c) (+ (pc-cs-count c) 1)))
+                      (prog1 (pc-cs-next c) (setf (pc-cs-next c) (mod (+ (pc-cs-next c) 1) (pair-cs-pipes)))))))
+        (setf (aref (pc-cs-key c) slot) key (aref (pc-cs-pipe c) slot) h)))
+    h))
 
 (defmacro define-pair-module (name cache maker g fragment-key pair)
   "(NAME p G kind): the vertex shader (KIND 0) or the fragment shader of state G -> its slot + 1 in CACHE, 0 on
@@ -117,6 +141,20 @@
 
 ;;; ---- samplers -------------------------------------------------------------------------------------
 
+(defun pair-sampler-key (c p g u key)
+  "the VkSampler of state G's sampler U keyed by KEY, from cache C or made (0 on failure)"
+  (declare (type pair-cache c) (type present p) (type gfx g) (type u8 u) (type u64 key))
+  (dotimes (i (pc-smp-count c))
+    (when (= (aref (pc-smp-key c) i) key) (return-from pair-sampler-key (aref (pc-smp-handle c) i))))
+  (let ((s (vk-emit-sampler *present-arena* (pr-device p) g u)))
+    (vka-reset *present-arena*)
+    (unless (= s 0)
+      (let ((slot (if (< (pc-smp-count c) (pair-samplers))
+                      (prog1 (pc-smp-count c) (setf (pc-smp-count c) (+ (pc-smp-count c) 1)))
+                      (prog1 (pc-smp-next c) (setf (pc-smp-next c) (mod (+ (pc-smp-next c) 1) (pair-samplers)))))))
+        (setf (aref (pc-smp-key c) slot) key (aref (pc-smp-handle c) slot) s)))
+    s))
+
 (defun pair-sampler (c p g u)
   "the VkSampler of state G's sampler U, from the cache or made (0 on failure)"
   (declare (type pair-cache c) (type present p) (type gfx g) (type u8 u))
@@ -132,16 +170,7 @@
                                      (ash (f32-bits (gfx-ref g sampler u max-lod)) 32))))
          (key (present-mix k2 (f32-bits (gfx-ref g sampler u lod-bias)))))
     (declare (type u64 k0 k1 k2 key))
-    (dotimes (i (pc-smp-count c))
-      (when (= (aref (pc-smp-key c) i) key) (return-from pair-sampler (aref (pc-smp-handle c) i))))
-    (let ((s (vk-emit-sampler *present-arena* (pr-device p) g u)))
-      (vka-reset *present-arena*)
-      (unless (= s 0)
-        (let ((slot (if (< (pc-smp-count c) (pair-samplers))
-                        (prog1 (pc-smp-count c) (setf (pc-smp-count c) (+ (pc-smp-count c) 1)))
-                        (prog1 (pc-smp-next c) (setf (pc-smp-next c) (mod (+ (pc-smp-next c) 1) (pair-samplers)))))))
-          (setf (aref (pc-smp-key c) slot) key (aref (pc-smp-handle c) slot) s)))
-      s)))
+    (pair-sampler-key c p g u key)))
 
 ;;; ---- views and the dummy image --------------------------------------------------------------------
 

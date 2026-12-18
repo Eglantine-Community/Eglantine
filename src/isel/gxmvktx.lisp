@@ -279,13 +279,7 @@
   (declare (type gfx g) (type u8 u))
   (let* ((address (wrap 32 (gfx-ref g texture u address)))
          (bytes (min #x1000000 (* (max 1 (gfx-ref g texture u pitch)) (gfx-ref g texture u height) 2)))
-         (h (if (<= bytes #x10000)
-                (host-mem-hash address bytes)
-                (let ((x #xCBF29CE484222325))
-                  (declare (type u64 x))
-                  (loop for o of-type u32 from 0 below bytes by #x1000
-                        do (setq x (present-mix x (host-mem-hash (wrap 32 (+ address o)) (min 256 (- bytes o))))))
-                  x))))
+         (h (present-vk-mem-hash address bytes)))
     (declare (type u32 address bytes) (type u64 h))
     (if (= (gfx-ref g texture u clut-address) 0)
         h

@@ -35,6 +35,8 @@
     ;; the texture-environment stages as shaders (envshade.lisp) and coverage resolve shaders (covshade.lisp)
     #:present-env-key #:present-env-module #:present-gx-key #:present-gx-module #:present-gx-copy-key
     #:present-gx-copy-module #:present-texture-shader-module
+    #:present-vk-module #:present-vk-storage-format #:present-vk-compute-writes
+    #:present-vk-tex-swizzle #:present-vk-mem-hash
     #:present-cov-open #:present-cov-close #:present-cov-sampler #:present-cov-bit-fs #:present-cov-resolve-fs
     #:present-spv-adapt-interface
     ;; program cache (progs.lisp)
@@ -44,7 +46,8 @@
     #:progs-unit-bindless #:progs-set-unit-bindless #:progs-say
     ;; a pair's caches (paircache.lisp)
     #:pair-cache #:make-pair-cache #:pair-cache-open #:pair-cache-close #:pair-module-find #:pair-module-store
-    #:pair-module-at #:define-pair-module #:pair-sampler #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
+    #:pair-module-at #:define-pair-module #:pair-sampler #:pair-sampler-key #:pair-cs-pipeline
+    #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
     #:pair-texture-check #:pair-texture-new #:pair-bind-textures #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits
