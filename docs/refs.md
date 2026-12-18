@@ -4726,25 +4726,29 @@ The OpenHCI controller (src/dev/usb/ohci) is [OHCI], under the PS2 above.
   and xgxs.lisp. The standard modes' patterns it carries agree with the bit tables of src/isa/rdna/tile.lisp (which
   cite [MESAADDR]), compared by hand for 1, 2, 4, 8 and 16 bytes an element on 2026-12-17; [MESAADDR] itself was not
   reread for this.
-- **[GDEFLATE]** Microsoft and NVIDIA. *GDeflate*, the `GDeflate/` folder of microsoft/DirectStorage
-  (https://github.com/microsoft/DirectStorage/tree/main/GDeflate), read 2026-12-18 through a web fetch that
-  summarised the pages (quotes are the fetch's, not checked against a clone); a web page: no revision is pinned.
-  Facts only: `GDeflate/GDeflate/README.md` (32 sub-streams, round-robin code lengths and symbols, the lanes'
-  32-bit words serialised in lane order, stored blocks, zero padding), `GDeflate.h` and `TileStream.h` (the 8-byte
-  tile stream header: `id`, `magic` (`id ^ 0xff`), `numTiles` (u16), a 2-bit `tileSizeIdx`, an 18-bit
-  `lastTileSize`), and `config.h` (`kGDeflateId` 4, `kDefaultTileSize` 64 KiB). Licence: the GDeflate headers are
-  `SPDX-License-Identifier: Apache-2.0` (copyright NVIDIA CORPORATION & AFFILIATES, and Microsoft Corporation); the
-  repository root LICENSE is MIT (Microsoft Corporation). *(unverified: the tile offset table, whose entry meaning
-  the wrapper `GDeflateDecompress.cpp` reads as "entry 0 is the last tile's size" and Blackwall reads as end
-  offsets; `tileSizeIdx`, which the header says must be 1 and Blackwall maps to 64 KiB at 0)*
-- **[LIBDEFLATE-GDEFLATE]** NVIDIA. *libdeflate, the GDeflate decoder template*, `lib/gdeflate_decompress_template.h`
-  at NVIDIA/libdeflate commit `8ba9502` (the submodule of `GDeflate/3rdparty`), read 2026-12-18 through a web fetch
-  that summarised the file; Apache-2.0 in the file's header (copyright 2016 Eric Biggers and NVIDIA CORPORATION &
-  AFFILIATES). Facts: the lanes are visited cyclically, one step per turn; bits are LSB-first and refilled as
-  little-endian 32-bit words; a distance is decoded about one rotation after its length; a stored block's 16-bit
-  length is read through the lanes; a block ends at length 0. *(unverified: the exact refill and advance timing
-  (the macros `ENSURE_BITS`, `ADVANCE` and `POP_BITS` are not quoted), and the stored block's NLEN check, which the
-  fetched text does not show)*
+- **[GDEFLATE]** Microsoft and NVIDIA. *GDeflate*, the `GDeflate/` folder of microsoft/DirectStorage at commit
+  `1a68f632f0c88cb69d393b02343d0f5bddc932a7` (2026-11-30, shallow clone, read 2026-12-18; no revision of the
+  repository is otherwise pinned). Read verbatim: `GDeflate/GDeflate/README.md`, `TileStream.h` (the 8-byte tile
+  header: `id`, `magic` = `id ^ 0xff`, `numTiles` u16, then a bit field `tileSizeIdx : 2` (its comment says it must be
+  1; the constructor sets 1, the decoder does not read it), `lastTileSize : 18`, `reserved1 : 12`), `config.h`
+  (`kGDeflateId` 4, `kDefaultTileSize` 64 KiB), `GDeflateDecompress.cpp` (the table: 32-bit entries after the
+  header; entry 0 is the last tile's compressed length, entry k >= 1 the start of tile k; tile k's length is
+  entry k+1 minus entry k) and `GDeflateCompress.cpp` (the writer of the same layout). Licence: the files in
+  `GDeflate/GDeflate` carry `SPDX-License-Identifier: Apache-2.0` with copyright NVIDIA CORPORATION & AFFILIATES
+  (2020-2022) and Microsoft Corporation; the repository root LICENSE is MIT (Microsoft Corporation). Blackwall's
+  reading of the table (every entry an end offset, `tileSizeIdx` 0 for 64 KiB) disagrees with this source and is not
+  followed ([BLACKWALL2]).
+- **[LIBDEFLATE-GDEFLATE]** NVIDIA, with Eric Biggers. *libdeflate, the GDeflate decoder*, NVIDIA/libdeflate at commit
+  `8ba9502fb30d2bf728592d121f0d402e40c8cb05` (the submodule `GDeflate/3rdparty/libdeflate` of [GDEFLATE]; shallow
+  clone, read 2026-12-18). Read verbatim: `lib/gdeflate_decompress_template.h` (the lanes, `ENSURE_BITS`, `ADVANCE`,
+  `POP_BITS`, `STORE_COPY`, `DO_COPY`, the stored block, `block_done`), `lib/gdeflate_decompress.c`, `lib/deflate_constants.h`
+  (NUM_STREAMS 32, LOW_WATERMARK_BITS 32, BITS_PER_PACKET 32) and `lib/deflate_compress.c` (the writer's GDeflate
+  bitstream, `deflate_write_uncompressed_block`: a 16-bit LEN with no NLEN and no alignment). Licence: Apache-2.0 in
+  the template's header (copyright 2016 Eric Biggers; 2020-2022 NVIDIA CORPORATION & AFFILIATES). `gdeflate_decompress.c`
+  always passes `decompress_impl` a non-null count, so the template's `out_next != out_end` check is not run: a tile
+  may write fewer bytes than its room (this decoder requires the exact tile size).
+  *(unverified: the bit order of the writer's packets was not run; the stored block's header is not byte aligned in
+  the code, while the README says it is)*
 - **[MSTIMEAPI]** Microsoft. *timeGetTime function (timeapi.h)*, Microsoft Learn
   (https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime, read 2026-12-10; a
   web page: no revision is pinned). Its requirements name Winmm.dll: the host DLL src/sys/xsx/pe.lisp
