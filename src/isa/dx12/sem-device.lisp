@@ -56,10 +56,15 @@
                       (0 (dx12-read arena "D3D12_RESOURCE_DESC" p-desc "Flags"))
                       (1 (dx12-read arena "D3D12_RESOURCE_DESC1" p-desc "Flags"))
                       (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" p-desc "Flags")))))
+         (samples (if (= p-desc 0) 1
+                      (case desc-type
+                        (0 (dx12-read arena "D3D12_RESOURCE_DESC" p-desc "SampleDesc.Count"))
+                        (1 (dx12-read arena "D3D12_RESOURCE_DESC1" p-desc "SampleDesc.Count"))
+                        (otherwise (dx12-read arena "D3D12_RESOURCE_DESC2" p-desc "SampleDesc.Count")))))
          )
-    ;; round 3: buffers only. A texture (any other dimension) is refused with E_NOTIMPL and nothing is registered, until
-    ;; the texture layout (round 4, the swizzle mode of dx12-state) is served.
-    (cond ((= dim 1)
+    ;; a buffer, or a texture the surface layout serves (dx12-resource-servable-p: the swizzle mode must be set, else
+    ;; refused). A refused resource registers nothing and returns E_NOTIMPL.
+    (cond ((dx12-resource-servable-p s dim fmt mips depth samples)
            (dx12-store-u64 arena pp-out
                            (dx12-register-resource s dim width height depth mips fmt flags
                                                    init-state heap-type heap-flags castable-count))

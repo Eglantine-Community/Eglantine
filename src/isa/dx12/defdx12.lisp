@@ -266,11 +266,28 @@
          (raw (if (= dim 1) w (* w h d 4))))
     (logand (+ raw 65535) (lognot 65535))))
 
+(defun dx12-resource-size (s dim width height depth fmt)
+  "the size in bytes of a resource of DIM: a buffer (1) as before; a texture (3) in the swizzle mode of S, from the
+   surface layout (surf.lisp)"
+  (if (= dim 1)
+      (dx12-resource-byte-size dim width height depth)
+      (values (dx12-surf-size width height fmt (dx12-state-texture-swizzle-mode s)))))
+
+(defun dx12-resource-servable-p (s dim fmt mips depth samples)
+  "true when the resource can be laid out and served: a buffer, or a single-level, single-slice, single-sample 2D texture
+   of a format the surface table holds, in the swizzle mode S has set (1, 5 or 9). Anything else is refused."
+  (cond ((= dim 1) t)
+        ((/= dim 3) nil)
+        (t (let ((mode (dx12-state-texture-swizzle-mode s)))
+             (and (or (= mode 1) (= mode 5) (= mode 9))
+                  (= mips 1) (= depth 1) (= samples 1)
+                  (> (dx12-surf-bytes fmt) 0))))))
+
 (defun dx12-register-resource (s dim width height depth mips fmt flags init-state
                                heap-type heap-flags castable-count)
   "register a newly created ID3D12Resource in S and return its tagged handle"
   (let* ((idx (logand (dx12-state-resource-count s) 31))
-         (sz (dx12-resource-byte-size dim width height depth))
+         (sz (dx12-resource-size s dim width height depth fmt))
          (va (if (/= (dx12-state-forced-next-va s) 0)
                  (prog1 (dx12-state-forced-next-va s)
                    (setf (dx12-state-forced-next-va s) 0))
