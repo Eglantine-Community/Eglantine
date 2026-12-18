@@ -2,15 +2,61 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
 ;;;; Moved here from src/os/xbox/hle/xgtile.lisp (round 4 of the refactor), where the xg_xs computers kept them, so the
-;;;; Direct3D 12 resource path can size a texture too. The element offsets come from isa.rdna's std-tile-offset
-;;;; (src/isa/rdna/tile.lisp), the standard modes 1, 5 and 9 of RDNA 2's gfx10 addressing ([MESAADDR], [KYTYPS5]). The
-;;;; DXGI element sizes are those of [DXHEADERS] (dxgiformat.idl). A block-compressed format counts 4x4 texels an
-;;;; element. The xg_xs facts are [BLACKWALL-XG] as xgtile.lisp states them (*unverified against the console*).
+;;;; Direct3D 12 resource path can size a texture too. The element offsets are the standard modes 1, 5 and 9 of RDNA 2's
+;;;; gfx10 addressing ([MESAADDR], [KYTYPS5]). The bit tables and the offset rule are the same as src/isa/rdna/tile.lisp's
+;;;; std-tile-offset: a copy, not a load. This file reads no isa.rdna symbol, so every list that loads the dx12 ISA
+;;;; (XSPE_DX12, in any test or build) loads it once and alone; isa.rdna keeps its own. The DXGI element sizes are those of
+;;;; [DXHEADERS] (dxgiformat.idl). A block-compressed format counts 4x4 texels an element. The xg_xs facts are
+;;;; [BLACKWALL-XG] as xgtile.lisp states them (*unverified against the console*).
 ;;;;
 ;;;; Not described here, so the callers refuse them: a mip chain, an array of slices, a sample count above 1, a 1D or 3D
 ;;;; surface, a mode other than 1, 5 or 9, and a format the table does not hold (dx12-surf-bytes gives 0 for it).
 
 (in-package :isa.dx12)
+
+(defparameter *dx12-surf-tile-bits*
+  ;; bytes an element -> the source of byte-offset bits 0..15 (0: none), as src/isa/rdna/tile.lisp's *std-tile-bits*
+  '((1 (x0 x1 x2 x3 y0 y1 y2 y3  y4 x4 y5 x5  y6 x6 y7 x7))
+    (2 (0 x0 x1 x2 y0 y1 y2 x3   y3 x4 y4 x5  y5 x6 y6 x7))
+    (4 (0 0 x0 x1 y0 y1 y2 x2    y3 x3 y4 x4  y5 x5 y6 x6))
+    (8 (0 0 0 x0 y0 y1 x1 x2     y2 x3 y3 x4  y4 x5 y5 x6))
+    (16 (0 0 0 0 y0 y1 x0 x1     y2 x2 y3 x3  y4 x4 y5 x5))))
+
+(defun dx12-surf-src (s)
+  "(axis . bit) of a pattern entry, nil for 0"
+  (unless (eql s 0)
+    (let ((n (symbol-name s)))
+      (cons (if (char-equal (char n 0) #\x) :x :y) (parse-integer n :start 1)))))
+
+(defun dx12-surf-side (bits places axis)
+  "log2 of the block's side along AXIS: the highest bit of AXIS its first PLACES entries name, plus 1"
+  (let ((top 0))
+    (dolist (s (subseq bits 0 places) (1+ top))
+      (let ((src (dx12-surf-src s)))
+        (when (and src (eq (car src) axis) (> (cdr src) top))
+          (setq top (cdr src)))))))
+
+(defun dx12-surf-tile-offset (mode bytes x y width)
+  "the byte offset of element (X, Y) of a surface of standard tile MODE (1, 5 or 9), WIDTH elements wide, of BYTES (1,
+   2, 4, 8 or 16) an element, from its first byte; 0 for another mode or size"
+  (let ((places (case mode (1 8) (5 12) (9 16) (t 0)))
+        (bits (second (assoc bytes *dx12-surf-tile-bits*))))
+    (if (or (= places 0) (null bits))
+        0
+        (let* ((lw (dx12-surf-side bits places :x))
+               (lh (dx12-surf-side bits places :y))
+               (bx (ash x (- lw)))
+               (by (ash y (- lh)))
+               (row (ash (+ width (1- (ash 1 lw))) (- lw)))
+               (inblock 0))
+          (dotimes (i places)
+            (let ((src (dx12-surf-src (nth i bits))))
+              (when src
+                (setq inblock (logior inblock
+                                      (ash (ldb (byte 1 (cdr src))
+                                                (if (eq (car src) :x) x y))
+                                           i))))))
+          (+ (* (ash 1 places) (+ bx (* by row))) inblock)))))
 
 (defun dx12-surf-bytes (code)
   "bytes an element of DXGI format CODE (per 4x4 block when block-compressed); 0 for a format the table does not hold"
@@ -43,10 +89,10 @@
    starts a new block (its offset is the block's size), along x, then along y in one block column"
   (let ((bb (dx12-surf-block-bytes mode)) (bw 0) (bh 0) (w 1) (h 1))
     (loop while (and (< w 65536) (= bw 0))
-          do (when (= (isa.rdna:std-tile-offset mode bpe w 0 (* 2 w)) bb) (setq bw w))
+          do (when (= (dx12-surf-tile-offset mode bpe w 0 (* 2 w)) bb) (setq bw w))
              (setq w (* w 2)))
     (loop while (and (< h 65536) (= bh 0))
-          do (when (= (isa.rdna:std-tile-offset mode bpe 0 h bw) bb) (setq bh h))
+          do (when (= (dx12-surf-tile-offset mode bpe 0 h bw) bb) (setq bh h))
              (setq h (* h 2)))
     (values bw bh)))
 

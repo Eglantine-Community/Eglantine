@@ -13,7 +13,7 @@
 set(XSPE_MACHINE_NAME "Xbox Series X|S")
 set(XSPE_MACHINE_MAKER "Microsoft")
 set(XSPE_MACHINE_KIND home)
-set(XSPE_GUESTS x86 rdna dx12)   # rdna before dx12: dx12's surf.lisp reads isa.rdna's tile offset (src/isa/dx12/files.cmake)
+set(XSPE_GUESTS x86 dx12 rdna)
 set(XSPE_MACHINE_OS xbox)
 set(XSPE_X64_PARAMS ${CMAKE_CURRENT_LIST_DIR}/params.lisp)
 set(XSPE_XBOX_PROFILE ${CMAKE_CURRENT_LIST_DIR}/profile.lisp)
