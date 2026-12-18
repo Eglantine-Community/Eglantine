@@ -363,28 +363,27 @@
     (let ((c (simp (subst 0 *guest-trap-place* v :test #'equal))))
       (if (and (consp c) (eq (car c) 'logior) (= (length c) 3) (eql (second c) 0)) (third c) c)))
 
-  (defun guest-trap-spell (e)
-    "E, the trap place's value, with *GUEST-TRAP-PLACE* replaced by 0 and (b2i (if p p q))
-     rewritten to (logior (b2i p) (b2i q))"
-    (cond ((atom e) e)
-          ((equal e *guest-trap-place*) 0)
-          ((eq (car e) 'quote) e)
-          ((and (eq (car e) 'b2i) (consp (second e)) (eq (car (second e)) 'if) (= (length (second e)) 4)
-                (or (eq (third (second e)) t) (equal (third (second e)) (second (second e)))))
-           (guest-trap-spell `(logior (b2i ,(second (second e))) (b2i ,(fourth (second e))))))
-          (t (cons (car e) (mapcar #'guest-trap-spell (cdr e))))))
-
   (defun guest-split-trap (e)
-    "split viewed trap expression E into dynamic trap tree and promoted static guards:
-     -> (values tree guards), :always when every path traps unconditionally"
+    "split viewed trap expression E into dynamic trap tree and promoted static guards -> (values tree guards),
+     :always when every path traps unconditionally; returns E unchanged if nothing static is promoted or dropped"
     (let ((guards nil))
-      (labels ((always-p (x)
+      (labels ((spell (x)
+                 (cond ((atom x) x)
+                       ((equal x *guest-trap-place*) 0)
+                       ((eq (car x) 'quote) x)
+                       ((and (eq (car x) 'b2i) (consp (second x)) (eq (car (second x)) 'if) (= (length (second x)) 4)
+                             (or (eq (third (second x)) t) (equal (third (second x)) (second (second x)))))
+                        (spell `(logior (b2i ,(second (second x))) (b2i ,(fourth (second x))))))
+                       (t (cons (car x) (mapcar #'spell (cdr x))))))
+               (flat (x)
+                 (if (and (consp x) (eq (car x) 'logior)) (mapcan #'flat (cdr x)) (list x)))
+               (always-p (x)
                  (or (and (integerp x) (/= x 0))
                      (and (consp x) (eq (car x) 'logior) (some #'always-p (cdr x)))))
                (guard (g path)
                  (push (if path `(or (not (and ,@(reverse path))) ,g) g) guards))
                (leaf (x path)
-                 (let* ((terms (if (and (consp x) (eq (car x) 'logior)) (cdr x) (list x)))
+                 (let* ((terms (flat x))
                         (dynamic (remove-if #'static-p terms)))
                    (dolist (s terms)
                      (when (and (static-p s) (not (eql s 0)))
@@ -407,8 +406,8 @@
                                 (t (list 'if c a b)))))
                        ((always-p x) :always)
                        (t (leaf x path)))))
-        (let ((tree (walk (static-split (simp (guest-trap-spell e))) nil)))
-          (values tree (nreverse guards))))))
+        (let ((tree (walk (static-split (simp (spell e))) nil)))
+          (values (if (or guards (eq tree :always) (eql tree 0)) tree e) (nreverse guards))))))
 
   (defun guest-per-field-writes-p (isa)
     "true when ISA keeps individual :flag writes as (:field slot pos width) instead of
