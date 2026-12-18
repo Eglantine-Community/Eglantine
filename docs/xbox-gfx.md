@@ -19,7 +19,7 @@ and the back end layer that already exists. `src/os/xbox` and `src/isa/dx12` nam
 | Reference state | `src/isa/dx12/defdx12.lisp` (`dx12-state`, the static record), `src/isa/dx12/sem*.lisp` (the `defdx12` bodies) | the resources, views, heaps, root signatures and fences as integers and typed arrays; each `defdx12` body changes a `core:gfx` (`GFX`) |
 | Abstract state | `src/core/gfx/gfx.lisp` (`gs`, `gfx-ref`, `gfx-clear`, `gfx-flip`) | the target, the pass, the clear and the flip as groups and events |
 | Presenter, shared | `src/present/frame.lisp` (Vulkan), `src/present/mtlframe.lisp` (Metal), `src/core/gfx/common.lisp` (both) | `present-pass`, `present-clear`, `present-target`, `present-frame-end`, `present-show-black` |
-| Machine hook | `src/sys/xsx/xsxgpu.lisp` (step 2) | the two calls the HLE makes into the presenter; the Switch's `src/sys/nx/gpudx12.lisp` is the same kind of glue for its engine |
+| Machine hook | `src/sys/xsx/main.lisp` (step 2) | the two calls the HLE makes into the presenter; the Switch's `src/sys/nx/gpudx12.lisp` is the same kind of glue for its engine |
 
 The guest's D3D12 is not a presenter back end. It is a source of `core:gfx` state, as the Maxwell engine
 (`src/isa/sm53`) and the RSX are. Its objects are described in `defdx12`; the presenter draws what they say.
@@ -44,7 +44,7 @@ Question (a) asks whether the bridge should hold a `dx12-model` instead.
 
 ## The machine hook (src/sys/xsx)
 
-The HLE does not know the presenter. It calls two hooks that the machine defines (in `src/sys/xsx/xsxgpu.lisp`,
+The HLE does not know the presenter. It calls two hooks that the machine defines (in `src/sys/xsx/main.lisp`,
 as `os.xbox::` functions, the way the Switch's `mx-show` is the engine's glue):
 
 - `xd3g-hook-clear (g)`: when the presenter is open (`present:*present*`, `present:pr-open`), `present:present-clear`
@@ -84,6 +84,9 @@ Served:
   `xd3g-hook-clear`.
 - `D3D12XboxPresentX`: the flip shows the target of the last clear through `xd3g-hook-show`. The plane's resource
   field is not read, because its layout is not verified (question (c)). With no clear yet, black is shown and counted.
+- `D3D12XboxSetTextureSwizzleMode(resource, mode)`: the modes 1, 5 and 9 are kept in the reference state. A texture is
+  refused until one is set, and a render target is a texture, so this call is on the clear's path. The mode is one for
+  the whole state, not per resource (question (h)); the resource argument is only checked for null.
 
 Refused, counted and named once, with no change of state:
 
@@ -113,9 +116,14 @@ exists (not in this slice).
 (e) Command list methods: one refusal index for all of them, or one per class (draws, copies, state)? Step 2 uses
 one; its text names the classes.
 
-(f) The `xd3d12` refusal arrays are declared with 85 entries, while `xd3d12r.lisp` uses indices up to 92 and the
-reset loop runs to 93. Step 2 sizes them to the index count: a latent out-of-bounds write, found by reading. Please
-confirm this is the fix you want, rather than a wider refusal table.
+(f) The `xd3d12` refusal arrays were declared with 85 entries, while `xd3d12r.lisp` uses indices up to 92 and the
+reset loop runs to 93: a latent out-of-bounds write, found by reading. Step 2 sizes them to 97 (the indices 93 to 95
+are its own). Please confirm this is the fix you want, rather than a wider refusal table.
+
+(h) D3D12XboxSetTextureSwizzleMode takes a resource (the generated export table says so). The reference state holds
+one mode for every texture, so a title that sets two modes gets the last one for both. Options: (a) a mode per
+resource, recorded at CreateCommittedResource (the layout is computed then, so the record is the resource's);
+(b) keep one mode, and refuse a second, different mode by count; (c) keep step 2's state-wide mode.
 
 (g) Machine GPU: `src/sys/xsx/machine.cmake` leaves `XSPE_MACHINE_GPUS` at its default (Vulkan, plus `sw`). Should
 xsx also list `mtl` and `dx12`, so that the presenter's Metal and Direct3D 12 hosts are accepted for it? The hook
