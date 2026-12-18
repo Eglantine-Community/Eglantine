@@ -20,7 +20,6 @@
 
 (in-package :os.xbox)
 
-(declaim (ftype function xd3g-hook-clear xd3g-hook-show))
 
 (defconstant +xd3g-i-list+ 93)
 (defconstant +xd3g-i-clear+ 94)
