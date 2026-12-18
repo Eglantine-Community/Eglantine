@@ -57,7 +57,7 @@ generated in `gen/sem.lisp` and 600 hand-written in `sem.lisp`, including
 64-bit integer and binary64 ALU/VOPC, packed conversions, SAD/QSAD/MQSAD,
 wave/branch/fork control, SMRD, DS including `src2`/GWS, FLAT, MUBUF, MTBUF,
 MIMG, and VINTRP). `gcn-alu-sem-p` separates single-lane ALU semantics for
-the static SALU walker in `src/isel/gcnspv.lisp`. `gcn-say-op` prints the
+the static SALU walker in `src/isel/guest-gcn.lisp`. `gcn-say-op` prints the
 opcode's name (1182 strings: ctil's lowering of the PS4 machine takes them
 since the arena fix 2bd14e9; before it printed a format and an opcode index).
 

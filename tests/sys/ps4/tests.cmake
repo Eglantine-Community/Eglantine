@@ -4,9 +4,9 @@
 # one flipped and shown offscreen on the real device (pixels against flip.out).
 set(ps4_t ${CMAKE_CURRENT_LIST_DIR})
 find_library(XSPE_VULKAN_LIB vulkan)
-# the PS4's GPU on the presenter: the GCN/SPIR-V pair and the PM4/Vulkan draws (src/isel)
-set(ps4_inputs "${XSPE_CORE};${XSPE_LIB};${XSPE_GCN};${XSPE_PM4};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_GCNSPV};${XSPE_ISEL_PM4VK};${ps4_t}/stub.lisp;${PROJECT_SOURCE_DIR}/src/os/orbis/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/gpu.lisp;${ps4_t}/asm.lisp")
-set(ps4_spec_inputs "${XSPE_CORE};${XSPE_LIB};${XSPE_GCN};${XSPE_PM4};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${XSPE_ISEL_GCNSPV};${XSPE_ISEL_PM4VK};${ps4_t}/stub.lisp;${PROJECT_SOURCE_DIR}/src/os/orbis/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/gpu.lisp;${ps4_t}/asm.lisp")
+# the PS4's GPU on the presenter: GCN -> core:grv -> SPIR-V and the PM4/Vulkan draws (src/isel)
+set(ps4_inputs "${XSPE_CORE};${XSPE_LIB};${XSPE_GCN};${XSPE_PM4};${XSPE_SPIRV};${XSPE_VK};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${grvspv_grv_unsafe};${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp;${grvspv_plans_unsafe};${XSPE_ISEL_GCNGRV};${XSPE_ISEL_PM4VK};${ps4_t}/stub.lisp;${PROJECT_SOURCE_DIR}/src/os/orbis/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/gpu.lisp;${ps4_t}/asm.lisp")
+set(ps4_spec_inputs "${XSPE_CORE};${XSPE_LIB};${XSPE_GCN};${XSPE_PM4};${XSPE_SPIRV};${XSPE_VK_PINNED};${XSPE_PRESENT};${XSPE_ISEL_CORE};${XSPE_ISEL_SPV};${grvspv_grv_unsafe};${PROJECT_SOURCE_DIR}/src/isel/grvspv.lisp;${grvspv_plans_unsafe};${XSPE_ISEL_GCNGRV};${XSPE_ISEL_PM4VK};${ps4_t}/stub.lisp;${PROJECT_SOURCE_DIR}/src/os/orbis/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/display.lisp;${PROJECT_SOURCE_DIR}/src/sys/ps4/gpu.lisp;${ps4_t}/asm.lisp")
 if(XSPE_PRESENT)
     add_test(NAME ps4_spec_lower
         COMMAND $<TARGET_FILE:ctil> @${xspe_ctil_optdir}/ps4_spec_lower.rsp --emit ${CMAKE_CURRENT_BINARY_DIR}/ps4_spec.c ${xspe_ctil_cache_args} -R unix,vulkan

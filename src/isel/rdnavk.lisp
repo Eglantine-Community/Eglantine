@@ -439,7 +439,24 @@
     (dotimes (i *mod-count*)
       (when (= (aref *mod-key* i) key) (return-from ps5-module (aref *mod-handle* i))))
     (setq isel::*gx-lds-why* 0 isel::*gx-buf-why* 0)
-    (let* ((x *xl*) (n (isel:gcnspv-translate x w ps-ena)))
+    (let* ((x *xl*) (ok (isel:amdgrv-translate x w ps-ena)) (n 0))
+      (declare (type u32 ok n))
+      (when (= ok 1)
+        (let ((st (cond ((= (isel:gw-stage w) 2) (gfx-code shade-stage compute))
+                        ((= (isel:gw-stage w) 1) (gfx-code shade-stage fragment))
+                        (t (gfx-code shade-stage vertex)))))
+          (declare (type u32 st))
+          (isel:amdgrv-copy-iface isel:*gs-iface*)
+          (setq isel:*gs-use-iface* 1 isel:*gs-harness* 0
+                isel:*gs-nan-preserve* 0 isel:*gs-denorm-preserve* 0
+                isel:*gs-sb-set* 1 isel:*gs-sb-base* 2
+                isel:*gs-sb-readonly* (if (= (isel:gw-stage w) 2) 0 1)
+                isel:*gs-img-set* 0 isel:*gs-img-base* 20
+                isel:*gs-lds-dwords* (if (= (isel:gw-stage w) 2) (isel::gx-lds-dwords x) 0)
+                isel:*gs-local-x* (if (= (isel:gw-stage w) 2) (isel::gx-cs-x x) 0)
+                isel:*gs-local-y* (if (= (isel:gw-stage w) 2) (isel::gx-cs-y x) 0)
+                isel:*gs-local-z* (if (= (isel:gw-stage w) 2) (isel::gx-cs-z x) 0))
+          (setq n (isel:grvspv-compile-stage st))))
       (when (= n 0)
         (setq *ps5-failed-op* (if (= (isel:gx-failed x) 0) #x20000 (isel:gx-failed x)))
         (lib:say 2 "rdnavk: stage " (udec (isel:gw-stage w)) " not translated: " (hex *ps5-failed-op* 1))
@@ -455,7 +472,7 @@
             (lib:say 2 "rdnavk:   a DS instruction: why " (udec isel::*gx-lds-why*) " (1 GDS, 2 no LDS, 3 its opcode), LDS "
                      (udec (isel::gx-lds-dwords x)) " dwords")))
         (return-from ps5-module 0))
-      (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words (isel:gx-words x)))
+      (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words isel:*gs-words*))
         (when (= (vka-overflow a) 1) (vka-reset a) (setq *ps5-failed-op* #x20001) (return-from ps5-module 0))
         (dotimes (i n) (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
         ;; --log 3: the module's words, 8 a line, for spirv-dis and spirv-val

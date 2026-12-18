@@ -312,6 +312,12 @@
                                           (- (min (logand n 31) (- 32 (logand o 31))) 32)))))
 (defgrv-kind "fceil" (a) :u32 :float t :set :lift (fround-int :f32 :rup a))
 
+;;; workgroup-shared memory and 4-component typed storage images (declared last: earlier kind numbers stay fixed)
+(defgrv-kind "lds-load" (s a) :u32 :fold nil 0)                                 ; dword at byte A of workgroup memory
+(defgrv-kind "lds-store" (s a v) :state :effect t :fold nil 0)                  ; V to byte A of workgroup memory
+(defgrv-kind "image-load4" (s u v) :tuple :uniform :never :fold nil :cse nil 0) ; IMM = slot | fmt<<8; out 0..3 = rgba
+(defgrv-kind "image-store4" () :state :effect t :fold nil :cse nil 0)           ; operands s u v r g b a; IMM = slot | fmt<<8
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun grv-kind-prop (name key) (getf (rest (assoc name *grv-kinds* :test #'string=)) key))
   (defun grv-kind-table (fn)

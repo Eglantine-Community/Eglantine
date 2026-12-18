@@ -75,12 +75,29 @@
   (let ((key (wrap 64 (logxor (isel:gw-hash w) (* ps-ena #x9E3779B9) extra))))
     (dotimes (i *mod-count*)
       (when (= (aref *mod-key* i) key) (return-from ps4-module (aref *mod-handle* i))))
-    (let* ((x *xl*) (n (isel:gcnspv-translate x w ps-ena)))
+    (let* ((x *xl*) (ok (isel:amdgrv-translate x w ps-ena)) (n 0))
+      (declare (type u32 ok n))
+      (when (= ok 1)
+        (let ((st (cond ((= (isel:gw-stage w) 2) (gfx-code shade-stage compute))
+                        ((= (isel:gw-stage w) 1) (gfx-code shade-stage fragment))
+                        (t (gfx-code shade-stage vertex)))))
+          (declare (type u32 st))
+          (isel:amdgrv-copy-iface isel:*gs-iface*)
+          (setq isel:*gs-use-iface* 1 isel:*gs-harness* 0
+                isel:*gs-nan-preserve* 0 isel:*gs-denorm-preserve* 0
+                isel:*gs-sb-set* 1 isel:*gs-sb-base* 2
+                isel:*gs-sb-readonly* (if (= (isel:gw-stage w) 2) 0 1)
+                isel:*gs-img-set* 0 isel:*gs-img-base* 20
+                isel:*gs-lds-dwords* (if (= (isel:gw-stage w) 2) (isel::gx-lds-dwords x) 0)
+                isel:*gs-local-x* (if (= (isel:gw-stage w) 2) (isel::gx-cs-x x) 0)
+                isel:*gs-local-y* (if (= (isel:gw-stage w) 2) (isel::gx-cs-y x) 0)
+                isel:*gs-local-z* (if (= (isel:gw-stage w) 2) (isel::gx-cs-z x) 0))
+          (setq n (isel:grvspv-compile-stage st))))
       (when (= n 0)
         ;; the opcode index + 1, #x10000 + a construct's why, #x20000 the module's words did not fit
         (setq *ps4-failed-op* (if (= (isel:gx-failed x) 0) #x20000 (isel:gx-failed x)))
         (return-from ps4-module 0))
-      (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words (isel:gx-words x)))
+      (let* ((a *present-arena*) (code (vk-alloc a "uint32_t" n)) (words isel:*gs-words*))
         (when (= (vka-overflow a) 1) (vka-reset a) (setq *ps4-failed-op* #x20001) (return-from ps4-module 0))
         (dotimes (i n) (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
         (let ((h (vk-emit-shader-module a (pr-device p) code (* 4 n))))

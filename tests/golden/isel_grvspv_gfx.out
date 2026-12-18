@@ -9,3 +9,5 @@ refuse_input_in_compute: refused why 2 (ok)
 refuse_kill_in_vs: refused why 2 (ok)
 refuse_ddx_in_vs: refused why 2 (ok)
 refuse_bias_in_vs: refused why 2 (ok)
+cs_lds_img4: 383 words, hash 9EF20BF1
+refuse_lds_in_vs: refused why 2 (ok)

@@ -7134,7 +7134,7 @@ to FFmpeg's reading of the same streams (tests/media/fmt.c), which is how a tran
   the link [SHADPS4]'s `src/shader_recompiler/frontend/structured_control_flow.cpp`
   (lines 282-284, after yuzu's) gives for its structurizer. Goto elimination
   by moving a goto outward/inward until it is a sibling of its label, then
-  replacing it by a conditional or a loop. src/isel/amdspvt.lisp
+  replacing it by a conditional or a loop. src/isel/amdgrv.lisp
   ("structured control flow": the forms a compiler emits, without the
   movements).
 - **[SPLITMIX]** G. L. Steele Jr., D. Lea, C. H. Flood. Fast splittable
@@ -7988,13 +7988,13 @@ code is never translated or copied. Cite the file and the commit.
   gfx10's resource descriptors by word and field: the V#'s FORMAT (word 3
   [18:12]), the T#'s BASE_ADDRESS, FORMAT, WIDTH, HEIGHT, DST_SEL,
   SW_MODE and TYPE, the S#'s words, and the GFX10_FORMAT enumeration
-  (src/isa/rdna/desc.lisp, src/isel/rdnaspv.lisp, src/isel/rdnavk.lisp).
+  (src/isa/rdna/desc.lisp, src/isel/guest-rdna.lisp, src/isel/rdnavk.lisp).
 - **[MESAARGS]** Mesa 26.3.1 (cpmfile `mesa`, the release tarball),
   `src/amd/common/nir/ac_nir_lower_intrinsics_to_args.c` (SHA-256
   `9a2bdbbe0b6515d6ed503fd88bf2a2c8640bc25d02cb0136caaddcd3e90ad5fe`), MIT:
   the merged wave info SGPR of a merged (NGG) stage: load_num_subgroups
   reads [31:28] (line 127), the second stage's thread count [15:8] (line
-  36). src/isel/rdnaspv.lisp's NGG start.
+  36). src/isel/guest-rdna.lisp's NGG start.
 - **[MESAADDR]** Mesa 26.3.1 (cpmfile `mesa`, the release tarball), AMD's
   addrlib, MIT: `src/amd/addrlib/src/gfx10/gfx10SwizzlePattern.h` (SHA-256
   `9eebab3b83d184ff13ee856c3b6e0d02426d56f70f56bf7f3255c81fbf0c7012`):
