@@ -151,14 +151,7 @@
          (used (aref (psh-vs-inputs *present-shaders*) (psh-vs-entry *present-shaders*)))
          (nbind 0))
     (declare (type u32 immediate used nbind))
-    (dotimes (i 16)
-      (setf (gfx-ref pg vertex-attribute i enable) 0
-            (gfx-ref pg vertex-attribute i binding) 0
-            (gfx-ref pg vertex-attribute i format) 0
-            (gfx-ref pg vertex-attribute i offset) 0
-            (gfx-ref pg vertex-binding i stride) 0
-            (gfx-ref pg vertex-binding i input-rate) (gfx-code input-rate vertex)
-            (gfx-ref pg vertex-binding i divisor) 1))
+    (present-reset-vertex-input pg)
     (dotimes (i 16)
       (when (logbitp i used)
         (let* ((code (gfx-ref g vertex-attribute i format))

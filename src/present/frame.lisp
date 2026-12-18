@@ -1284,6 +1284,71 @@
       (setf (pr-pipeline p) pipeline))
     pipeline))
 
+(defun present-clear-pass-rect (p aspects att r g b a depth stencil x y w h)
+  "emit an in-pass vkCmdClearAttachments on P's open pass for ASPECTS/ATT in rectangle (X, Y, W, H)"
+  (declare (type present p) (type u32 aspects att stencil x y w h) (type single-float r g b a depth))
+  (let ((pg *present-gfx*))
+    (gfx-clear pg aspects att r g b a depth stencil x y w h)
+    (let ((gfx pg)) (vk-emit-clear *present-arena* (pr-cb p) gfx))
+    (vka-reset *present-arena*))
+  nil)
+
+(defun present-reset-vertex-input (pg)
+  "reset all 16 vertex attributes and bindings of pipeline state PG to disabled/default"
+  (declare (type gfx pg))
+  (dotimes (i 16)
+    (setf (gfx-ref pg vertex-attribute i enable) 0 (gfx-ref pg vertex-attribute i binding) 0
+          (gfx-ref pg vertex-attribute i format) 0 (gfx-ref pg vertex-attribute i offset) 0
+          (gfx-ref pg vertex-binding i stride) 0
+          (gfx-ref pg vertex-binding i input-rate) (gfx-code input-rate vertex)
+          (gfx-ref pg vertex-binding i divisor) 1))
+  nil)
+
+(defun present-reserve-gcn-data (p)
+  "ensure 16 MiB (the uniform/GCN descriptor binding range) fits in the active upload chunk at a 256-byte
+   boundary -> aligned offset, or #xFFFFFFFF when there is no room"
+  (declare (type present p))
+  (present-upload-room p (+ 256 (* 16 1024 1024)))
+  (let ((at (logand (+ (pr-upload p) 255) (lognot 255))))
+    (declare (type u32 at))
+    (if (> (+ at (* 16 1024 1024)) (pr-upload-size p)) #xFFFFFFFF at)))
+
+(defun present-prepare-pipeline-gfx (p pg g vs fs)
+  "copy guest state G into pipeline state PG and populate pass VkFormats, shader modules VS/FS, and Vulkan
+   dynamic-rendering defaults (viewport/scissor/sample counts, disabling depth/stencil when absent from pass)"
+  (declare (type present p) (type gfx pg g) (type u64 vs fs))
+  (present-copy-gfx pg g)
+  (dotimes (i 8)
+    (setf (gfx-ref pg color-target i format)
+          (if (and (< i 4) (= (aref (pr-pass-color p) i) 0))
+              0
+              (present-surface-vk-format (gfx-ref g color-target i format)))))
+  (setf (gfx-ref pg program (gfx-code shade-stage vertex) identity) vs
+        (gfx-ref pg program (gfx-code shade-stage fragment) identity) fs
+        (gfx-ref pg viewport count) 1 (gfx-ref pg scissor count) 1 (gfx-ref pg multisample samples) 1
+        (gfx-ref pg primitive restart) 0
+        (gfx-ref pg depth-target format)
+        (if (= (pr-pass-depth p) 0) 0 (present-surface-vk-format (gfx-ref g depth-target format)))
+        (gfx-ref pg depth-target stencil-format)
+        (if (= (pr-pass-depth p) 0) 0 (present-surface-vk-format (gfx-ref g depth-target stencil-format))))
+  (when (= (pr-pass-depth p) 0)
+    (setf (gfx-ref pg depth test) 0 (gfx-ref pg depth write) 0))
+  (when (= (gfx-ref pg depth-target stencil-format) 0)
+    (setf (gfx-ref pg stencil test) 0))
+  nil)
+
+(defun present-read-image-wait (p image w h texel)
+  "end pass, read IMAGE (W x H, TEXEL bytes/texel) into the write-back buffer, flush and wait -> 0 or negative error"
+  (declare (type present p) (type u32 image w h texel))
+  (present-end-pass p)
+  (present-frame p)
+  (let ((r (host-vkp-read-image image w h 0 texel)))
+    (declare (type (signed-byte 32) r))
+    (when (= r 0)
+      (present-flush p)
+      (host-vkp-wait))
+    r))
+
 (defconstant +present-writeback-limit+ (* 16 1024 1024))
 (defconstant +present-writeback-chunk+ (* 8 1024 1024))
 

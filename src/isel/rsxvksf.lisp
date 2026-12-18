@@ -57,7 +57,7 @@
           (gfx-ref g texture 0 width) w (gfx-ref g texture 0 height) h (gfx-ref g texture 0 depth) 1
           (gfx-ref g texture 0 levels) 1 (gfx-ref g texture 0 border) 0)
     (let ((entry (present-texture-image p g 0 2)))
-      (if (= entry 0) 0 (aref (tc-image *texcache*) (- entry 1))))))
+      (if (= entry 0) 0 (aref (pc-tex-image *rsx-pc*) (- entry 1))))))
 
 (defun present-write-back-sync-p ()
   "1 when eager synchronous write-back is forced (*PRESENT-WRITE-BACK* >= 2 or --vk-sync-writeback 1)"

@@ -159,37 +159,17 @@
                   index-count (gfx-rewrite-count guest count))))
         (setq last (+ first count -1)))
     ;; the pipeline state: the RSX's, with the translated programs and their inputs
-    (present-copy-gfx pg g)
+    (present-prepare-pipeline-gfx p pg g (psh-vs *present-shaders*) (psh-fs *present-shaders*))
+    (unless (= (present-vertex-input p rsx pg first-base last) 0)
+      (return-from present-draw (present-skip p 3)))
+    (setf (gfx-ref pg primitive topology) topology)
+    (when (and (/= topology (gfx-code topology triangle-list))
+               (/= topology (gfx-code topology line-list))
+               (/= topology (gfx-code topology point-list)))
+      (setf (gfx-ref pg primitive restart) (gfx-ref g primitive restart)))
     (progn
-      ;; texfmt: every vertex array (vertex.lisp), the targets' host formats (surface.lisp)
-      (unless (= (present-vertex-input p rsx pg first-base last) 0)
-        (return-from present-draw (present-skip p 3)))
-      (dotimes (i 8)
-        (setf (gfx-ref pg color-target i format) (present-surface-vk-format (gfx-ref g color-target i format))))
-      ;; the depth target's too: the pipeline's rendering formats are VkFormats, the state's the guest's
-      (setf (gfx-ref pg depth-target format) (present-surface-vk-format (gfx-ref g depth-target format))
-            (gfx-ref pg depth-target stencil-format) (present-surface-vk-format (gfx-ref g depth-target stencil-format))))
-    (progn
-      (setf (gfx-ref pg program (gfx-code shade-stage vertex) identity) (psh-vs *present-shaders*)
-            (gfx-ref pg program (gfx-code shade-stage fragment) identity) (psh-fs *present-shaders*)
-            (gfx-ref pg viewport count) 1 (gfx-ref pg scissor count) 1
-            (gfx-ref pg primitive topology) topology
-            (gfx-ref pg multisample samples) 1)
-      (when (or (= topology (gfx-code topology triangle-list)) (= topology (gfx-code topology line-list))
-                (= topology (gfx-code topology point-list)))
-        (setf (gfx-ref pg primitive restart) 0))          ; lists restart only with a feature
-      (dotimes (i 4)
-        (when (= (aref (pr-pass-color p) i) 0)
-          (setf (gfx-ref pg color-target i format) 0)))
-      (when (= (pr-pass-depth p) 0)
-        (setf (gfx-ref pg depth-target format) 0 (gfx-ref pg depth-target stencil-format) 0
-              (gfx-ref pg depth test) 0 (gfx-ref pg depth write) 0 (gfx-ref pg stencil test) 0))
-      (let ((pipeline (present-pipeline p pg)))
-        (when (= pipeline 0)
-          (return-from present-draw (present-skip p 4)))
-        (unless (= pipeline (pr-pipeline p))
-          (vk-emit-bind-pipeline a cb pipeline)
-          (setf (pr-pipeline p) pipeline)))
+      (when (= (present-use-pipeline p a cb pg) 0)
+        (return-from present-draw (present-skip p 4)))
       ;; the dynamic state, from the RSX's (deduplicated per command buffer); the viewport is the pass,
       ;; the vertex program puts positions where the RSX's viewport does (isel::rsxspv-vp-window)
       (let* ((x (min (max (gfx-ref g scissor 0 x) 0) (pr-pass-width p)))

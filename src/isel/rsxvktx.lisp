@@ -40,25 +40,9 @@
 
 (in-package :rsxvk)
 
-(defmacro present-textures () 1024)
 (defmacro present-units () 20)
 
 (defstruct (texcache (:conc-name tc-))
-  ;; images: guest texture -> image
-  (address (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (1024)))
-  (key (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0)   ; the rest of the key, hashed
-   :type (simple-array (unsigned-byte 64) (1024)))
-  (hash (make-array 1024 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (1024)))
-  (image (make-array 1024 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (1024)))
-  (vkformat (make-array 1024 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (1024)))
-  (checked (make-array 1024 :element-type '(unsigned-byte 32) :initial-element 0) ; frame + 1 of the last check
-   :type (simple-array (unsigned-byte 32) (1024)))
-  (count 0 :type u32)
-  (next 0 :type u32)
   ;; the dummy images per texture kind (d2 d3 cube d2-shadow cube-shadow), made on first use
   (dummy (make-array 6 :element-type '(unsigned-byte 32) :initial-element 0)
    :type (simple-array (unsigned-byte 32) (6)))
@@ -83,7 +67,7 @@
   "forget everything (the device was opened or closed)"
   (declare (type texcache c))
   (pair-cache-open *rsx-pc*)
-  (setf (tc-count c) 0 (tc-next c) 0 (tc-uploads c) 0 (tc-hits c) 0 (tc-rtt c) 0
+  (setf (tc-uploads c) 0 (tc-hits c) 0 (tc-rtt c) 0
         (tc-no-format c) 0 (tc-no-format-said c) 0 (tc-decoded c) 0)
   (dotimes (i 6) (setf (aref (tc-dummy c) i) 0))
   (dotimes (i 8) (setf (aref (tc-no-format-codes c) i) 0))
@@ -185,11 +169,6 @@
      (rsx-texture-face-bytes (gfx-ref g texture u format) (gfx-ref g texture u layout) (gfx-ref g texture u width)
                              (gfx-ref g texture u height) (gfx-ref g texture u depth) (gfx-ref g texture u pitch)
                              (gfx-ref g texture u border) (gfx-ref g texture u levels))))
-
-(defun present-texture-hash (address bytes)
-  "the content hash of BYTES of guest memory: all of it up to 64 KiB, else 256 bytes per 4 KiB"
-  (declare (type u32 address bytes))
-  (present-vk-mem-hash address bytes))
 
 ;; one block of format CODE, use USE, converted from guest SRC to upload offset DST
 (defmacro present-guest-word (bytes offset)
@@ -344,10 +323,10 @@
   "upload unit U's texture into cache entry SLOT; one that does not fit in this frame's upload
    buffer is uploaded again by the next frame that uses it"
   (declare (type present p) (type gfx g) (type u8 u use) (type u32 slot))
-  (let ((c *texcache*))
+  (let ((c *texcache*) (pc *rsx-pc*))
     (present-end-pass p)
-    (unless (= (present-upload-texture p g u use (aref (tc-image c) slot)) 0)
-      (setf (aref (tc-hash c) slot) 0
+    (unless (= (present-upload-texture p g u use (aref (pc-tex-image pc) slot)) 0)
+      (setf (aref (pc-tex-hash pc) slot) 0
             (tc-full c) (+ (tc-full c) 1)))
     nil))
 
@@ -415,20 +394,14 @@
   "the image of unit U's texture from guest memory, uploaded when new or changed -> its cache
    entry + 1, 0 when it cannot be made"
   (declare (type present p) (type gfx g) (type u8 u use))
-  (let* ((c *texcache*) (address (gfx-ref g texture u address)) (key (present-texture-key g u))
-         (frame (+ (pr-frames p) 1)) (bytes (present-texture-bytes g u)) (slot #xFFFFFFFF))
+  (let* ((c *texcache*) (pc *rsx-pc*) (address (gfx-ref g texture u address)) (key (present-texture-key g u))
+         (frame (+ (pr-frames p) 1)) (bytes (present-texture-bytes g u)) (slot (pair-texture-find pc address key)))
     (declare (type u32 slot))
-    (dotimes (i (tc-count c))
-      (when (and (= (aref (tc-address c) i) address) (= (aref (tc-key c) i) key))
-        (setq slot i)
-        (return)))
     (cond ((/= slot #xFFFFFFFF)
-           (unless (= (aref (tc-checked c) slot) frame)
-             (setf (aref (tc-checked c) slot) frame)
-             (let ((h (present-texture-hash (wrap 32 address) bytes)))
-               (unless (= h (aref (tc-hash c) slot))
-                 (setf (aref (tc-hash c) slot) h)
-                 (present-end-pass p)
+           (when (= (pair-texture-check pc slot frame) 1)
+             (let ((h (present-vk-mem-hash (wrap 32 address) bytes)))
+               (unless (= h (aref (pc-tex-hash pc) slot))
+                 (setf (aref (pc-tex-hash pc) slot) h)
                  (present-upload-entry p g u use slot))))
            (setf (tc-hits c) (+ (tc-hits c) 1))
            (+ slot 1))
@@ -447,45 +420,22 @@
              (when (= vk 0)
                (present-texture-no-format c code use)
                (return-from present-texture-image 0))
-             ;; a slot: a free one, or the next not used in this frame
-             (if (< (tc-count c) (present-textures))
-                 (setq slot (tc-count c))
-                 (dotimes (k (present-textures))
-                   (let ((i (mod (+ (tc-next c) k) (present-textures))))
-                     (unless (= (aref (tc-checked c) i) frame)
-                       (setq slot i)
-                       (return)))))
+             (setq slot (pair-texture-new pc p frame))
              (when (= slot #xFFFFFFFF)
                (return-from present-texture-image 0))
-             (when (= slot (tc-count c))
-               (setf (tc-count c) (+ (tc-count c) 1)))
-             (setf (tc-next c) (mod (+ slot 1) (present-textures)))
-             (unless (= (aref (tc-image c) slot) 0)
-               (present-forget-views p (aref (tc-image c) slot))
-               (host-vkp-image-free (aref (tc-image c) slot)))
              (let ((image (host-vkp-texture (gfx-ref g texture u width) (gfx-ref g texture u height)
                                             (gfx-ref g texture u depth) faces (gfx-ref g texture u levels) vk flags)))
-               (setf (aref (tc-address c) slot) address (aref (tc-key c) slot) key
-                     (aref (tc-image c) slot) image (aref (tc-vkformat c) slot) vk
-                     (aref (tc-checked c) slot) frame
-                     (aref (tc-hash c) slot) (present-texture-hash (wrap 32 address) bytes))
+               (setf (aref (pc-tex-address pc) slot) address (aref (pc-tex-key pc) slot) key
+                     (aref (pc-tex-image pc) slot) image (aref (pc-tex-vkformat pc) slot) vk
+                     (aref (pc-tex-checked pc) slot) frame
+                     (aref (pc-tex-hash pc) slot) (present-vk-mem-hash (wrap 32 address) bytes))
                (when (= image 0)
-                 (setf (aref (tc-address c) slot) 0 (aref (tc-key c) slot) 0)
+                 (setf (aref (pc-tex-address pc) slot) 0 (aref (pc-tex-key pc) slot) 0)
                  (return-from present-texture-image 0))
                (present-upload-entry p g u use slot)
                (+ slot 1)))))))
 
 ;;; ---- views and samplers ----------------------------------------------------------------------------
-
-(defun present-forget-views (p image)
-  "destroy the views of IMAGE (it is being freed)"
-  (declare (type present p) (type u32 image))
-  (pair-forget-views *rsx-pc* p image))
-
-(defun present-view (p image format view-type swizzle aspect levels layers)
-  "a view of IMAGE, from the cache or made -> its handle, 0 on failure"
-  (declare (type present p) (type u32 image format view-type swizzle aspect levels layers))
-  (pair-view-of *rsx-pc* p image format view-type swizzle aspect levels layers))
 
 (defmacro define-present-sampler-key ()
   (let ((fields (remove-if-not (lambda (f) (string= (symbol-name (gff-group f)) "SAMPLER")) *gfx-fields*)))
@@ -592,7 +542,7 @@
         (dotimes (f layers) (host-vkp-texture-copy image 0 f 1 1 1 at))
         (host-vkp-image-use image 1)
         (setf (aref (tc-dummy c) k) image)))
-    (present-view p (aref (tc-dummy c) k) format
+    (pair-view-of *rsx-pc* p (aref (tc-dummy c) k) format
                   (cond ((= k (gfx-code texture-kind d3)) (vk-value VK_IMAGE_VIEW_TYPE_3D))
                         (cube (vk-value VK_IMAGE_VIEW_TYPE_CUBE))
                         (t (vk-value VK_IMAGE_VIEW_TYPE_2D)))
@@ -643,13 +593,10 @@
                   (self (and (not depth) (= (gfx-ref g texture u address) (gfx-ref g attachment 0 address)))))
              (if self
                  (setf (pr-want-read p) 1)
-                 (when (= (aref (pr-sampled p) image) 0)
-                   (present-end-pass p)
-                   (host-vkp-image-use image 1)
-                   (setf (aref (pr-sampled p) image) 1)))
+                 (present-sample-image p image))
              (setf (tc-rtt c) (+ (tc-rtt c) 1)
                    (aref (pc-views pc) u)
-                   (present-view p image view-vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
+                   (pair-view-of pc p image view-vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
                                  (if depth #x03030303 (present-swizzle-word tex-code g u 1))
                                  (if depth (vk-value VK_IMAGE_ASPECT_DEPTH_BIT) (vk-value VK_IMAGE_ASPECT_COLOR_BIT))
                                  1 1)
@@ -661,10 +608,10 @@
              (if (= entry 0)
                  (setf (aref (pc-views pc) u) (present-dummy p kind)
                        (aref (pc-layouts pc) u) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
-                 (let* ((code (gfx-ref g texture u format)) (vk (aref (tc-vkformat c) (- entry 1)))
+                 (let* ((code (gfx-ref g texture u format)) (vk (aref (pc-tex-vkformat pc) (- entry 1)))
                         (by-view (if shadow 0 (present-srgb-by-view code (gfx-ref g texture u srgb)))))
                    (setf (aref (pc-views pc) u)
-                         (present-view p (aref (tc-image c) (- entry 1)) (if (= by-view 0) vk (vk-srgb-format vk))
+                         (pair-view-of pc p (aref (pc-tex-image pc) (- entry 1)) (if (= by-view 0) vk (vk-srgb-format vk))
                                        (present-view-type g u)
                                        (if shadow #x03030303 (present-swizzle-word code g u 0))
                                        (if (vk-depth-format-p vk) (vk-value VK_IMAGE_ASPECT_DEPTH_BIT)

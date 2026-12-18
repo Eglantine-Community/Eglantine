@@ -325,21 +325,6 @@
                      (return-from vita-texture-image 0))))
             (+ slot 1))))))
 
-(defun vita-swizzle-word (code g u rtt)
-  "the view's component mapping of unit U: its swizzle over the format's channels, through the plan's
-   mapping (a render target's channels as they are)"
-  (declare (type u32 code) (type gfx g) (type u8 u) (type u1 rtt))
-  (let ((w 0))
-    (declare (type u32 w))
-    (dotimes (o 4)
-      (let* ((s (case o (0 (gfx-ref g texture u swizzle-r)) (1 (gfx-ref g texture u swizzle-g))
-                  (2 (gfx-ref g texture u swizzle-b)) (otherwise (gfx-ref g texture u swizzle-a))))
-             (v (if (or (< s (gfx-code component-swizzle r)) (= rtt 1))
-                    s
-                    (vk-texture-channel code (- s (gfx-code component-swizzle r))))))
-        (setq w (logior w (ash v (* 8 o))))))
-    w))
-
 (defun vita-prepare-unit (p g u)
   "unit U's view, sampler and layout for this draw (uploads end the rendering)"
   (declare (type present p) (type gfx g) (type u8 u))
@@ -353,13 +338,10 @@
            ;; render to texture: the target's image, whatever guest memory holds
            (let ((image (aref (pr-target-image p) (- target 1)))
                  (vk (present-surface-vk-format (aref (pr-target-format p) (- target 1)))))
-             (when (= (aref (pr-sampled p) image) 0)
-               (present-end-pass p)
-               (host-vkp-image-use image 1)
-               (setf (aref (pr-sampled p) image) 1))
+             (present-sample-image p image)
              (setq *vita-tex-rtt* (+ *vita-tex-rtt* 1))
              (setf (aref (pc-views c) u) (pair-view-of c p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D)
-                                                       (vita-swizzle-word 0 g u 1)
+                                                       (present-vk-tex-swizzle 0 g u 1)
                                                        (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1))))
           (t
            (let ((entry (vita-texture-image p g u)))
@@ -372,7 +354,7 @@
                    (setf (aref (pc-views c) u)
                          (pair-view-of c p (aref (pc-tex-image c) (- entry 1)) (if srgb (vk-srgb-format vk) vk)
                                        (if cube (vk-value VK_IMAGE_VIEW_TYPE_CUBE) (vk-value VK_IMAGE_VIEW_TYPE_2D))
-                                       (vita-swizzle-word code g u 0) (vk-value VK_IMAGE_ASPECT_COLOR_BIT)
+                                       (present-vk-tex-swizzle code g u 0) (vk-value VK_IMAGE_ASPECT_COLOR_BIT)
                                        (gfx-ref g texture u levels) (if cube 6 1))))))))
     (setf (aref (pc-samplers c) u) (pair-sampler c p g u))
     nil))

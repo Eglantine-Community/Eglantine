@@ -15,7 +15,7 @@
 (in-package :present)
 
 (defmacro pair-modules () 64)
-(defmacro pair-textures () 512)
+(defmacro pair-textures () 1024)
 (defmacro pair-samplers () 128)
 (defmacro pair-views () 2048)
 (defmacro pair-cs-pipes () 64)
@@ -27,12 +27,12 @@
   (cs-key (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
   (cs-pipe (make-array 64 :element-type 'u64 :initial-element 0) :type (simple-array u64 (64)))
   (cs-count 0 :type u32) (cs-next 0 :type u32)
-  (tex-key (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
-  (tex-hash (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
-  (tex-address (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
-  (tex-image (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
-  (tex-vkformat (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
-  (tex-checked (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
+  (tex-key (make-array 1024 :element-type 'u64 :initial-element 0) :type (simple-array u64 (1024)))
+  (tex-hash (make-array 1024 :element-type 'u64 :initial-element 0) :type (simple-array u64 (1024)))
+  (tex-address (make-array 1024 :element-type 'u64 :initial-element 0) :type (simple-array u64 (1024)))
+  (tex-image (make-array 1024 :element-type 'u32 :initial-element 0) :type (simple-array u32 (1024)))
+  (tex-vkformat (make-array 1024 :element-type 'u32 :initial-element 0) :type (simple-array u32 (1024)))
+  (tex-checked (make-array 1024 :element-type 'u32 :initial-element 0) :type (simple-array u32 (1024)))
   (tex-count 0 :type u32) (tex-next 0 :type u32)
   (smp-key (make-array 128 :element-type 'u64 :initial-element 0) :type (simple-array u64 (128)))
   (smp-handle (make-array 128 :element-type 'u64 :initial-element 0) :type (simple-array u64 (128)))
@@ -234,7 +234,7 @@
 
 (defun pair-texture-find (c address key)
   "the slot of the texture at ADDRESS of KEY, or #xFFFFFFFF"
-  (declare (type pair-cache c) (type u32 address) (type u64 key))
+  (declare (type pair-cache c) (type u64 address key))
   (dotimes (i (pc-tex-count c) #xFFFFFFFF)
     (when (and (= (aref (pc-tex-address c) i) address) (= (aref (pc-tex-key c) i) key)) (return i))))
 
@@ -267,7 +267,7 @@
 ;; a texture whose bytes may have changed under it this frame: checked against them at its next use
 (defun pair-texture-recheck (c start end)
   "every texture at an address from START up to END to be checked against its bytes at its next use"
-  (declare (type pair-cache c) (type u32 start end))
+  (declare (type pair-cache c) (type u64 start end))
   (dotimes (i (pc-tex-count c))
     (when (and (>= (aref (pc-tex-address c) i) start) (< (aref (pc-tex-address c) i) end))
       (setf (aref (pc-tex-checked c) i) 0)))
@@ -330,3 +330,31 @@
                                           (+ (logcount m) (if (= color-view 0) 0 1)) writes))))
       (vka-reset *present-arena*))
     ok))
+
+(defun pair-dispatch-compute (c p pipe data mask nunits nsto sto-image sto-target sto-view gx gy gz)
+  "transition NSTO storage images to GENERAL, emit set-0 descriptor writes for sampled units of MASK
+   (0..NUNITS-1) plus storage images, dispatch compute PIPE at DATA over GX x GY x GZ, and restore storage
+   image layouts -> 1 on dispatch, 0 if descriptor arena overflowed"
+  (declare (type pair-cache c) (type present p) (type u64 pipe) (type u32 data mask nunits nsto gx gy gz)
+           (type (simple-array u32 (4)) sto-image sto-target) (type (simple-array u64 (4)) sto-view))
+  (let ((m mask))
+    (declare (type u32 m))
+    (dotimes (u nunits)
+      (when (or (= (aref (pc-views c) u) 0) (= (aref (pc-samplers c) u) 0))
+        (setq m (logand m (lognot (ash 1 u))))))
+    (let* ((nw (+ (logcount m) nsto))
+           (writes (if (= nw 0) 0
+                       (present-vk-compute-writes m nunits (pc-samplers c) (pc-views c) (pc-layouts c)
+                                                  nsto sto-view))))
+      (declare (type u32 nw) (type u64 writes))
+      (when (and (/= nw 0) (= writes 0))
+        (vka-reset *present-arena*)
+        (return-from pair-dispatch-compute 0))
+      (dotimes (k nsto)
+        (host-vkp-image-use (aref sto-image k) 4)
+        (when (= (aref sto-target k) 1) (setf (aref (pr-sampled p) (aref sto-image k)) 0)))
+      (host-vkp-compute-dispatch pipe data nw writes gx gy gz)
+      (vka-reset *present-arena*)
+      (dotimes (k nsto)
+        (host-vkp-image-use (aref sto-image k) (if (= (aref sto-target k) 1) 0 1)))
+      1)))

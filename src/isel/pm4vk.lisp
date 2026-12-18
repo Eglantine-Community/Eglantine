@@ -213,27 +213,12 @@
           ;; a clear draw writes no depth; a draw after a fast clear does
           (setq dclear (if (and (logbitp 1 aspects) (logbitp 0 rc)) 1 0))
           (unless (= aspects 0)
-            (gfx-clear pg aspects 0 0.0 0.0 0.0 0.0 (min 1.0 (max 0.0 (bits-f32 (pm4-reg lvp #xA00B))))
-                       (ldb (byte 8 0) (pm4-reg lvp #xA00A)) 0 0 (pr-pass-width p) (pr-pass-height p))
-            (let ((gfx pg)) (vk-emit-clear a cb gfx))
-            (vka-reset a)))
-        (present-copy-gfx pg g)
+            (present-clear-pass-rect p aspects 0 0.0 0.0 0.0 0.0 (min 1.0 (max 0.0 (bits-f32 (pm4-reg lvp #xA00B))))
+                                     (ldb (byte 8 0) (pm4-reg lvp #xA00A)) 0 0 (pr-pass-width p) (pr-pass-height p))))
+        (present-prepare-pipeline-gfx p pg g vs fs)
         ;; a topology Vulkan lacks (Liverpool's quad list, DI_PT_QUADLIST #x13) through the declared
         ;; rewrites (src/core/gfx.lisp defgfxrewrite): a list of the draw's vertices below
         (setf (gfx-ref pg primitive topology) (gfx-rewrite-topology (gfx-ref g primitive topology)))
-        (dotimes (i 8)
-          (setf (gfx-ref pg color-target i format) (present-surface-vk-format (gfx-ref g color-target i format))))
-        (dotimes (i 4)
-          (when (= (aref (pr-pass-color p) i) 0) (setf (gfx-ref pg color-target i format) 0)))
-        (setf (gfx-ref pg program (gfx-code shade-stage vertex) identity) vs (gfx-ref pg program (gfx-code shade-stage fragment) identity) fs
-              (gfx-ref pg viewport count) 1 (gfx-ref pg scissor count) 1 (gfx-ref pg multisample samples) 1
-              (gfx-ref pg primitive restart) 0
-              (gfx-ref pg depth-target format) (present-surface-vk-format (gfx-ref g depth-target format))
-              (gfx-ref pg depth-target stencil-format) (present-surface-vk-format (gfx-ref g depth-target stencil-format)))
-        (when (= (pr-pass-depth p) 0)
-          (setf (gfx-ref pg depth-target format) 0 (gfx-ref pg depth test) 0 (gfx-ref pg depth write) 0
-                (gfx-ref pg depth-target stencil-format) 0))
-        (when (= (gfx-ref pg depth-target stencil-format) 0) (setf (gfx-ref pg stencil test) 0))
         (when (= dclear 1) (setf (gfx-ref pg depth write) 0))
         (when (= (present-use-pipeline p a cb pg) 0) (return-from present-ps4-draw (ps4-skip p 5)))
         (pair-bind-textures *ps4-pc* p textures)

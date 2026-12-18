@@ -10,7 +10,9 @@
     #:present-copy-gfx #:present-align #:present-skip #:present-mix #:present-surface-vk-format
     #:present-image-attach #:present-max-images #:present-gpu-open #:present-gpu-close #:present-target-forget
     #:present-retire-shader #:present-texture-fs #:present-read-tile-w #:present-read-tile-h
-    #:present-read-rect #:present-read-depth-stencil-rect #:present-reserve-upload #:present-with-image-upload
+    #:present-read-rect #:present-read-depth-stencil-rect #:present-read-image-wait
+    #:present-clear-pass-rect #:present-reset-vertex-input #:present-reserve-gcn-data #:present-prepare-pipeline-gfx
+    #:present-reserve-upload #:present-upload-block #:present-with-image-upload
     #:present-emit-dynamic-state #:present-emit-vertex-buffer
     #:present-sample-image #:present-quad-vertices #:present-init-quad-gfx #:present-draw-texture-quad
     #:present-target-at #:present-color-target-at #:present-color-target-image #:present-has-target-image-p
@@ -65,7 +67,8 @@
     #:pair-cache #:make-pair-cache #:pair-cache-open #:pair-cache-close #:pair-module-find #:pair-module-store
     #:pair-module-at #:define-pair-module #:pair-sampler #:pair-sampler-key #:pair-cs-pipeline
     #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
-    #:pair-texture-check #:pair-texture-new #:pair-bind-textures #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
+    #:pair-texture-check #:pair-texture-new #:pair-bind-textures #:pair-dispatch-compute
+    #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits
     #:pr-open #:pr-quit #:pr-device #:pr-layout #:pr-cb #:pr-upload #:pr-upload-buffer #:pr-upload-size
