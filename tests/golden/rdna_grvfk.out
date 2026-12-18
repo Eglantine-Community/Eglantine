@@ -1,0 +1,17 @@
+fadd: 42 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+fmul: 42 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+ffloor: 37 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+ftrunc: 37 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+fround: 37 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+flt: 44 dwords, compares v_cmp_lt_i32 v_cmp_lt_f32, 0 of 1000 lanes unlike the exact meaning
+fle: 44 dwords, compares v_cmp_lt_i32 v_cmp_le_f32, 0 of 1000 lanes unlike the exact meaning
+feq: 44 dwords, compares v_cmp_lt_i32 v_cmp_eq_f32, 0 of 1000 lanes unlike the exact meaning
+fmad: 47 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+fdiv: 44 dwords, compares v_cmp_lt_i32, 99 of 1000 lanes unlike the exact meaning (68 in the bound's domain, the farthest 1 ulps from it, the bound 2; 31 outside the domain)
+fmin2: 44 dwords, compares v_cmp_lt_i32 v_cmp_lt_f32, 0 of 1000 lanes unlike the exact meaning
+fmax2: 44 dwords, compares v_cmp_lt_i32 v_cmp_lt_f32, 0 of 1000 lanes unlike the exact meaning
+frcp: 37 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+ffract: 39 dwords, compares v_cmp_lt_i32, 0 of 1000 lanes unlike the exact meaning
+fne: 44 dwords, compares v_cmp_lt_i32 v_cmp_lg_f32, 0 of 1000 lanes unlike the exact meaning
+rdna grvfk: PASS
+[exit 0]
