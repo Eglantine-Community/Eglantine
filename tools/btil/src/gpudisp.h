@@ -102,12 +102,13 @@ enum {
 };
 
 struct ctil_gpu_buf_desc {
-	void *host_ptr;      /* base pointer to host array */
-	uint32_t len;        /* element count */
-	uint8_t elem_bytes;  /* raw host element size: 1, 2, 4, 8 */
-	uint8_t signed_elem; /* 1 for signed integer host element */
-	uint8_t flags;       /* CTIL_GPU_BUF_READ | CTIL_GPU_BUF_WRITE */
-	uint8_t is_float;    /* 1 for single-float */
+	void *host_ptr;            /* base pointer to host array */
+	uint32_t len;              /* element count */
+	uint8_t elem_bytes;        /* raw host element size: 1, 2, 4, 8 */
+	uint8_t signed_elem;       /* 1 for signed integer host element */
+	uint8_t flags;             /* CTIL_GPU_BUF_READ | CTIL_GPU_BUF_WRITE | CTIL_GPU_BUF_SLICE_N */
+	uint8_t is_float;          /* 1 for single-float */
+	const uint64_t *epoch_ptr; /* NULL: upload every dispatch; non-NULL + read-only: VRAM-resident per *epoch_ptr */
 };
 
 struct ctil_gpu_scalar_desc {
@@ -141,6 +142,16 @@ struct ctil_gpu_kernel_desc {
 	uint64_t cal_lat_fs; /* calibrated single-item lane latency floor (fs, 0 if uncalibrated) */
 };
 
+struct ctil_gpu_ro_upload {
+	const void *host_ptr;
+	uint32_t eff_len;
+	uint8_t elem_bytes;
+	uint8_t signed_elem;
+	uint32_t vram_word_off;
+	uint32_t word_count;
+	uint64_t epoch;
+};
+
 struct ctil_gpu_launch_req {
 	uint32_t slot_index;
 	const struct ctil_gpu_kernel_blob *blob;
@@ -149,6 +160,10 @@ struct ctil_gpu_launch_req {
 	uint32_t u0_word_count;
 	uint32_t *buf_words;
 	uint32_t buf_word_count;
+	uint32_t readback_word_count; /* 0: full buf_word_count; >0: read back only [0..readback_word_count) */
+	uint32_t ssbo_min_words;      /* 0: buf_word_count; >0: minimum SSBO capacity in words (for resident pools) */
+	const struct ctil_gpu_ro_upload *ro_uploads;
+	uint32_t nro_uploads;
 	uint32_t groups_x;
 	uint32_t groups_y;
 	uint32_t groups_z;
@@ -182,6 +197,9 @@ struct ctil_gpu_stats {
 	uint64_t last_key;
 	uint32_t last_n;
 	uint64_t last_dispatch_fs;
+	uint64_t ro_resident_hits;    /* read-only buffers served from VRAM resident arena without upload/readback */
+	uint64_t ro_resident_uploads; /* read-only buffers uploaded to VRAM resident arena (cold or epoch bump) */
+	uint64_t last_xfer_bytes;     /* actual host<->device bytes transferred on the last GPU dispatch */
 };
 
 /* A per-kernel calibration's log (tests/isel/gpucal.cmake): FN is called after each GPU dispatch that ran, with its

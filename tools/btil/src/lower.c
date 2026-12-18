@@ -788,6 +788,7 @@ typedef struct var {
 	int has_const; /* bound to a constant and never assigned */
 	iv cval;
 	uint8_t memo_arr; /* 1 when bound to a classified pure-function memo array */
+	const char *ep_name; /* epoch counter C name if bound to a global/store array */
 	L key; /* binding form, for the type store */
 	struct var *next;
 } var;
@@ -2449,6 +2450,173 @@ static L indep_memos = NIL;  /* classified pure-function memo arrays ((base . sl
 static L all_memo_arrs = NIL; /* all memo arrays classified in this lowering (so helpers emit atomic access too) */
 static int indep_in_worker;  /* 1 while lowering the outlined worker body (indep_outline) */
 
+/* Epoch counters for read-only global & global-store GPU buffers (Phase 1.5 resident VRAM pools). */
+typedef struct gpu_epoch_ent {
+	L sym;
+	int slot;
+	char *cname;
+	struct gpu_epoch_ent *next;
+} gpu_epoch_ent;
+
+static gpu_epoch_ent *gpu_epochs;
+
+static int gpu_epoch_enabled(void)
+{
+	return ctil_opt.multi_target || ctil_opt.gpu_plan;
+}
+
+static const char *gpu_epoch_for(L sym, int slot, L form)
+{
+	gpu_epoch_ent *e;
+	gvar *g;
+	char *cn;
+	if (!gpu_epoch_enabled() || !SYMBOLP(sym))
+		return NULL;
+	for (e = gpu_epochs; e; e = e->next)
+		if (e->sym == sym && e->slot == slot)
+			return e->cname;
+	g = get_gvar(sym, form);
+	cn = slot < 0 ? fmt("ctil_ep_%s", g->cname) : fmt("ctil_ep_%s_%d", g->cname, slot);
+	e = ctil_alloc(sizeof *e);
+	e->sym = sym;
+	e->slot = slot;
+	e->cname = cn;
+	e->next = gpu_epochs;
+	gpu_epochs = e;
+	sb_printf(&structs_out, "static uint64_t %s = UINT64_C(1);\n", cn);
+	return cn;
+}
+
+static var *find_var(fctx *c, L sym);
+
+/* Match a defstruct slot reader ((%struct-ref obj 'T idx)) or writer ((%struct-set obj 'T idx val)). */
+static int fn_is_struct_accessor(L fsym, L *tsym_out, int *slot_out, int *is_set_out)
+{
+	L fn, body, e, tsym, idxf;
+	int is_set = 0;
+	if (!SYMBOLP(fsym) || !(SYM_FLAGS(fsym) & SF_FBOUND) || KIND(SYM_FN(fsym)) != K_FN)
+		return 0;
+	fn = SYM_FN(fsym);
+	body = parse_body(FN_BODY(fn), NULL, NULL);
+	if (!CONSP(body) || CDR(body) != NIL)
+		return 0;
+	e = CAR(body);
+	for (;;) {
+		if (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(BLOCK)) &&
+		    CONSP(CDR(e)) && CONSP(CDR(CDR(e))) && CDR(CDR(CDR(e))) == NIL) {
+			e = car(CDR(CDR(e)));
+			continue;
+		}
+		if (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(THE)) &&
+		    CONSP(CDR(e)) && CONSP(CDR(CDR(e)))) {
+			e = car(CDR(CDR(e)));
+			continue;
+		}
+		break;
+	}
+	if (!CONSP(e) || !SYMBOLP(CAR(e)))
+		return 0;
+	if (NV_EQ(SYM_NV(CAR(e)), NV(pct_STRUCT_REF)))
+		is_set = 0;
+	else if (NV_EQ(SYM_NV(CAR(e)), NV(pct_STRUCT_SET)))
+		is_set = 1;
+	else
+		return 0;
+	tsym = car(CDR(CDR(e)));
+	idxf = car(CDR(CDR(CDR(e))));
+	if (CONSP(tsym) && CAR(tsym) == S_QUOTE)
+		tsym = car(CDR(tsym));
+	if (!SYMBOLP(tsym) || !INTP(idxf) || !iv_fits_i64(INT_IV(idxf)))
+		return 0;
+	if (tsym_out)
+		*tsym_out = tsym;
+	if (slot_out)
+		*slot_out = (int)iv_to_i64(INT_IV(idxf));
+	if (is_set_out)
+		*is_set_out = is_set;
+	return 1;
+}
+
+static const char *gpu_epoch_of_form(fctx *c, L af, L fenv)
+{
+	L e = af;
+	var *lv;
+	if (!gpu_epoch_enabled())
+		return NULL;
+	while (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(THE)) && CONSP(CDR(e)) && CONSP(CDR(CDR(e))))
+		e = car(CDR(CDR(e)));
+	e = mexpand(e, fenv);
+	while (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(THE)) && CONSP(CDR(e)) && CONSP(CDR(CDR(e))))
+		e = car(CDR(CDR(e)));
+	if (c && SYMBOLP(e) && (lv = find_var(c, e)))
+		return lv->ep_name;
+	if (SYMBOLP(e) && (SYM_FLAGS(e) & SF_SPECIAL)) {
+		gvar *g = get_gvar(e, af);
+		if (g->t->k == LT_ARRAY)
+			return gpu_epoch_for(e, -1, af);
+	}
+	if (CONSP(e) && SYMBOLP(CAR(e)) && NV_EQ(SYM_NV(CAR(e)), NV(pct_STRUCT_REF))) {
+		L base = car(CDR(e)), tsym = car(CDR(CDR(e))), idxf = car(CDR(CDR(CDR(e))));
+		int idx = -1;
+		if (CONSP(tsym) && CAR(tsym) == S_QUOTE)
+			tsym = car(CDR(tsym));
+		if (SYMBOLP(base) && (SYM_FLAGS(base) & SF_SPECIAL) && !(c && find_var(c, base)) &&
+		    SYMBOLP(tsym) && const_small(c, idxf, &idx) && idx >= 0) {
+			gvar *g = get_gvar(base, af);
+			if (g->t->k == LT_STRUCT) {
+				lt *st = slot_type(tsym, idx, af);
+				if (st && st->k == LT_ARRAY)
+					return gpu_epoch_for(base, idx, af);
+			}
+		}
+	}
+	if (CONSP(e) && SYMBOLP(CAR(e)) && CONSP(CDR(e)) && CDR(CDR(e)) == NIL) {
+		L tsym = NIL;
+		int idx = -1, is_set = 0;
+		if (fn_is_struct_accessor(CAR(e), &tsym, &idx, &is_set) && !is_set && idx >= 0) {
+			L base = car(CDR(e));
+			if (SYMBOLP(base) && (SYM_FLAGS(base) & SF_SPECIAL) && !(c && find_var(c, base))) {
+				gvar *g = get_gvar(base, af);
+				if (g->t->k == LT_STRUCT) {
+					lt *st = slot_type(tsym, idx, af);
+					if (st && st->k == LT_ARRAY)
+						return gpu_epoch_for(base, idx, af);
+				}
+			}
+		}
+	}
+	return NULL;
+}
+
+static void gpu_epoch_bump_arg(fctx *c, L arg)
+{
+	const char *ep;
+	L e;
+	if (!gpu_epoch_enabled() || indep_in_worker)
+		return;
+	ep = gpu_epoch_of_form(c, arg, c->fenv);
+	if (ep) {
+		emit(c, "++%s;", ep);
+		return;
+	}
+	e = mexpand(arg, c->fenv);
+	if (SYMBOLP(e) && (SYM_FLAGS(e) & SF_SPECIAL) && !find_var(c, e)) {
+		gvar *g = get_gvar(e, arg);
+		if (g->t->k == LT_STRUCT) {
+			L sl = struct_slots(g->t->sname);
+			int idx = 0;
+			for (; CONSP(sl); sl = CDR(sl), idx++) {
+				lt *st = slot_type(g->t->sname, idx, arg);
+				if (st && st->k == LT_ARRAY) {
+					const char *sep = gpu_epoch_for(e, idx, arg);
+					if (sep)
+						emit(c, "++%s;", sep);
+				}
+			}
+		}
+	}
+}
+
 static void indep_record_memos(L memos)
 {
 	for (; CONSP(memos); memos = CDR(memos)) {
@@ -2531,6 +2699,11 @@ static cv lw_aref(fctx *c, L form, int set)
 			emit(c, "CTIL_MEMO_STORE(&(%s), (%s)(%s));", lv, lt_ctype(arr.t->elem), conv(c, v, arr.t->elem, form));
 		else
 			emit(c, "%s = %s;", lv, conv(c, v, arr.t->elem, form));
+		{
+			const char *ep = gpu_epoch_of_form(c, af, c->fenv);
+			if (ep && !indep_in_worker)
+				emit(c, "++%s;", ep);
+		}
 		return v;
 	}
 	memo_atomic = indep_is_memo_arr(c, af, c->fenv);
@@ -2567,6 +2740,11 @@ static cv lw_aref(fctx *c, L form, int set)
 			emit(c, "CTIL_MEMO_STORE(&(%s), %s);", lv, t);
 		else
 			emit(c, "%s = %s;", lv, t);
+		{
+			const char *ep = gpu_epoch_of_form(c, af, c->fenv);
+			if (ep && !indep_in_worker)
+				emit(c, "++%s;", ep);
+		}
 		return CV(t, arr.t->elem);
 	}
 }
@@ -2930,6 +3108,8 @@ static cv lw_let(fctx *c, L form, int seq)
 					t = lt_k(LT_BOOL), v->t = t;
 				if (CONSP(CAR(b)) && indep_is_memo_arr(c, car(CDR(CAR(b))), c->fenv))
 					v->memo_arr = 1;
+				if (CONSP(CAR(b)))
+					v->ep_name = gpu_epoch_of_form(c, car(CDR(CAR(b))), c->fenv);
 				note_const(c, v, CONSP(CAR(b)) ? car(CDR(CAR(b))) : NIL, form);
 				emit(c, "%s %s = %s;", lt_ctype(t), v->c, conv(c, vals[i], t, form));
 			}
@@ -2957,6 +3137,7 @@ static cv lw_let(fctx *c, L form, int seq)
 				v = bind_local(c, syms[i], t, dt != ABSENT, form);
 				if (indep_is_memo_arr(c, inits[i], c->fenv))
 					v->memo_arr = 1;
+				v->ep_name = gpu_epoch_of_form(c, inits[i], c->fenv);
 				note_const(c, v, inits[i], form);
 				emit(c, "%s %s = %s;", lt_ctype(t), v->c, conv(c, vals[i], t, form));
 			}
@@ -3485,6 +3666,8 @@ static cv lw_host_call(fctx *c, L h, L form)
 	L params = car(CDR(h)), rt = car(CDR(CDR(h))), p;
 	int n, i;
 	cv *v = lw_args(c, CDR(form), &n);
+	for (p = CDR(form); CONSP(p); p = CDR(p))
+		gpu_epoch_bump_arg(c, CAR(p));
 	sbuf b = {0, 0, 0};
 	if (n != list_length(params))
 		ctil_error(form, "host function %s takes %d arguments", SYM_NAME(CAR(h)), list_length(params));
@@ -3653,6 +3836,9 @@ static cv lw_call(fctx *c, L fsym, L argforms, L form)
 		}
 	}
 	v = lw_args(c, argforms, &n);
+	if (!fn_is_struct_accessor(fsym, NULL, NULL, NULL))
+		for (p = argforms; CONSP(p); p = CDR(p))
+			gpu_epoch_bump_arg(c, CAR(p));
 	np = list_length(params);
 	if (np != n)
 		ctil_error(form, "%s takes %d arguments, got %d", SYM_NAME(fsym), np, n);

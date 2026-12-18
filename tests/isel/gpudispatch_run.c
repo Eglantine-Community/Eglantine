@@ -62,6 +62,15 @@ static void ref_wide(uint32_t i, uint8_t in8, uint8_t *out8, uint16_t *out16)
 	*out16 = (uint16_t)((x >> 8) & 0xFFFFu);
 }
 
+static uint32_t ref_ro(uint32_t i, uint32_t tbl_val)
+{
+	uint32_t x = tbl_val;
+	uint32_t r;
+	for (r = 0; r < 32u; r++)
+		x = x * UINT32_C(2654435761) + r + i;
+	return x;
+}
+
 static void noop_fn(void *ctx, uint32_t i)
 {
 	(void)ctx;
@@ -507,7 +516,153 @@ int main(void)
 		}
 	}
 
-	printf("PASS: gpudispatch_run (a)-(i) verified on %s slot %u\n",
+	/* (j) Epoch-resident read-only GPU pool + mutation negative test + honest passplan transfer pricing:
+	 *     1) Cold run uploads the 1 MiB read-only table once (ro_resident_uploads=1, ro_resident_hits=0).
+	 *     2) Warm run hits VRAM-resident cache (ro_resident_uploads=1, ro_resident_hits=1, xfer < 64 KiB).
+	 *     3) Mutating an entry via kit_set_ro_tbl bumps the compiler-emitted epoch counter, triggering an
+	 *        immediate re-upload (ro_resident_uploads=2) and bit-exact updated output!
+	 *     4) ctil_passplan_pick honestly charges 0 transfer bytes for a resident pool and full upload when dirty. */
+	{
+		struct ctil_gpu_stats jst;
+		uint32_t n_ro = 24576u;
+		uint32_t mut_i = 123u;
+		uint32_t mut_idx = (mut_i * 17u) & 262143u;
+		uint32_t mut_val = UINT32_C(0x13579BDF);
+
+		for (i = 0; i < 262144u; i++)
+			kit_set_ro_tbl(i, i * 3u + 7u);
+
+		ctil_gpu_reset_stats();
+		ctil_gpu_force_gpu(1);
+		kit_run_ro(n_ro);
+		ctil_gpu_force_gpu(0);
+		ctil_gpu_get_stats(&jst);
+		if (jst.gpu_dispatches != 1u || jst.ro_resident_uploads != 1u || jst.ro_resident_hits != 0u ||
+		    jst.last_xfer_bytes < (UINT64_C(1) << 20)) {
+			fprintf(stderr,
+			        "FAIL(j1): cold ro run got disp=%llu up=%llu hits=%llu xfer=%llu\n",
+			        (unsigned long long)jst.gpu_dispatches, (unsigned long long)jst.ro_resident_uploads,
+			        (unsigned long long)jst.ro_resident_hits, (unsigned long long)jst.last_xfer_bytes);
+			return 1;
+		}
+		for (i = 0; i < n_ro; i++) {
+			uint32_t idx = (i * 17u) & 262143u;
+			uint32_t want = ref_ro(i, idx * 3u + 7u), got = kit_get_ro_out(i);
+			if (got != want) {
+				fprintf(stderr, "FAIL(j1): parity mismatch at %u: got 0x%08x want 0x%08x\n", i, got, want);
+				return 1;
+			}
+		}
+
+		/* Warm run: no mutation -> must hit resident VRAM pool with 0 bytes transferred for the 1 MiB table */
+		ctil_gpu_force_gpu(1);
+		kit_run_ro(n_ro);
+		ctil_gpu_force_gpu(0);
+		ctil_gpu_get_stats(&jst);
+		if (jst.gpu_dispatches != 2u || jst.ro_resident_uploads != 1u || jst.ro_resident_hits != 1u ||
+		    jst.last_xfer_bytes >= UINT64_C(262144)) {
+			fprintf(stderr,
+			        "FAIL(j2): warm ro run expected hit & xfer<256KiB, got disp=%llu up=%llu hits=%llu xfer=%llu\n",
+			        (unsigned long long)jst.gpu_dispatches, (unsigned long long)jst.ro_resident_uploads,
+			        (unsigned long long)jst.ro_resident_hits, (unsigned long long)jst.last_xfer_bytes);
+			return 1;
+		}
+		for (i = 0; i < n_ro; i++) {
+			uint32_t idx = (i * 17u) & 262143u;
+			uint32_t want = ref_ro(i, idx * 3u + 7u), got = kit_get_ro_out(i);
+			if (got != want) {
+				fprintf(stderr, "FAIL(j2): warm parity mismatch at %u: got 0x%08x want 0x%08x\n", i, got, want);
+				return 1;
+			}
+		}
+
+		/* Negative/mutation test: mutate one entry -> compiler-emitted epoch bumps -> immediate re-upload! */
+		kit_set_ro_tbl(mut_idx, mut_val);
+		ctil_gpu_force_gpu(1);
+		kit_run_ro(n_ro);
+		ctil_gpu_force_gpu(0);
+		ctil_gpu_get_stats(&jst);
+		if (jst.gpu_dispatches != 3u || jst.ro_resident_uploads != 2u || jst.ro_resident_hits != 1u ||
+		    jst.last_xfer_bytes < (UINT64_C(1) << 20)) {
+			fprintf(stderr,
+			        "FAIL(j3): mutated ro run expected re-upload, got disp=%llu up=%llu hits=%llu xfer=%llu\n",
+			        (unsigned long long)jst.gpu_dispatches, (unsigned long long)jst.ro_resident_uploads,
+			        (unsigned long long)jst.ro_resident_hits, (unsigned long long)jst.last_xfer_bytes);
+			return 1;
+		}
+		for (i = 0; i < n_ro; i++) {
+			uint32_t idx = (i * 17u) & 262143u;
+			uint32_t tv = (idx == mut_idx) ? mut_val : (idx * 3u + 7u);
+			uint32_t want = ref_ro(i, tv), got = kit_get_ro_out(i);
+			if (got != want) {
+				fprintf(stderr, "FAIL(j3): mutated parity mismatch at %u: got 0x%08x want 0x%08x\n", i, got, want);
+				return 1;
+			}
+		}
+
+		/* Honest transfer pricing in ctil_passplan_pick: 1 MiB resident pool costs 0 bytes on warm slot */
+		{
+			static const uint32_t dummy_spv3[5] = {0x07230203u, 0x00010000u, 0u, 2u, 0u};
+			struct ctil_gpu_kernel_blob kb;
+			struct ctil_gpu_kernel_desc kd;
+			struct ctil_gpu_buf_desc bd;
+			const char *cal_path = "gpudispatch_ro_cal.tmp";
+			FILE *cf;
+			uint64_t fake_ep = 1u;
+			int p_cold, p_warm;
+
+			memset(&kb, 0, sizeof kb);
+			kb.backend = "vk";
+			kb.code = dummy_spv3;
+			kb.code_bytes = (uint32_t)sizeof dummy_spv3;
+			kb.ban_opsrem_ok = 1u;
+
+			/* Point bd at *gd-ro-tbl* (already resident on jst.last_slot with its real epoch!) */
+			memset(&bd, 0, sizeof bd);
+			bd.host_ptr = (void *)g_core__Sgd_ro_tblS;
+			bd.len = 262144u;
+			bd.elem_bytes = 4u;
+			bd.flags = CTIL_GPU_BUF_READ;
+			bd.epoch_ptr = &ctil_ep_g_core__Sgd_ro_tblS;
+
+			memset(&kd, 0, sizeof kd);
+			kd.bufs = &bd;
+			kd.nbufs = 1u;
+			kd.ops_per_item = 200u;
+			kd.has_exec_counter = 1u;
+			kd.ban_opsrem_ok = 1u;
+			kd.blobs = &kb;
+			kd.nblobs = 1u;
+
+			/* Calibration: slot = jst.last_slot, 1000 MB/s link -> 1 MiB upload = 1.05 ms;
+			 * CPU workers for n=512: 50M + 512 * 500k = 306M mc = 61 us * 10 = 610 us (< 1.05 ms, > 60 us GPU launch!) */
+			cf = fopen(cal_path, "w");
+			if (!cf)
+				return 1;
+			fprintf(cf, "cpu 200000\nwg 64\nstep 20000000000\n");
+			fprintf(cf, "slot %u 60000000000 500 5000000 1000 1 64 16 15 0 0 0 0 : synth 1GB/s gpu\n",
+			        jst.last_slot);
+			fclose(cf);
+			if (!ctil_gpu_load_cal(cal_path)) {
+				remove(cal_path);
+				return 1;
+			}
+			remove(cal_path);
+
+			/* Warm (resident on jst.last_slot): 0-byte upload -> GPU (~60 us + ~50 us = 110 us) beats CPU workers */
+			p_warm = ctil_passplan_pick(512u, &kd, UINT64_C(2000000), UINT64_C(50000000), UINT64_C(500000), 1u);
+			/* Cold/dirty (different epoch pointer): 1 MiB upload (~1.05 ms) -> CPU workers beats GPU! */
+			bd.epoch_ptr = &fake_ep;
+			p_cold = ctil_passplan_pick(512u, &kd, UINT64_C(2000000), UINT64_C(50000000), UINT64_C(500000), 1u);
+			if (p_warm != CTIL_PLAN_GPU || p_cold != CTIL_PLAN_WORKERS) {
+				fprintf(stderr, "FAIL(j4): expected warm=GPU(2) cold=WORKERS(1), got warm=%d cold=%d\n",
+				        p_warm, p_cold);
+				return 1;
+			}
+		}
+	}
+
+	printf("PASS: gpudispatch_run (a)-(j) verified on %s slot %u\n",
 	       st.last_backend ? st.last_backend : "unknown", st.last_slot);
 	return 0;
 }

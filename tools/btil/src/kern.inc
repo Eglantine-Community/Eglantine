@@ -3020,8 +3020,15 @@ static void kn_emit_core(fctx *c, L form, L lvar, L body, L capt, lt *it, const 
 			const gpu_buf_info *b = &gi->bufs[i];
 			uint8_t flags = (uint8_t)((b->read ? CTIL_GPU_BUF_READ : 0u) | (b->write ? CTIL_GPU_BUF_WRITE : 0u) |
 						  (b->slice_n && (b->read || b->write) ? CTIL_GPU_BUF_SLICE_N : 0u));
-			emit(c, "{ (void *)(%s), UINT32_C(%ld), %uu, %uu, %uu, %uu }%s", b->c_expr, b->arr_t->n, b->elem_bytes,
-			     b->signed_elem, flags, b->is_float, i + 1u < (uint32_t)gi->nbufs ? "," : "");
+			const char *ep_expr = "NULL";
+			if (gpu_epoch_enabled() && !b->write && !b->slice_n &&
+			    (b->kind == KB_GLOBAL || b->kind == KB_SLOT)) {
+				const char *ep = gpu_epoch_for(b->sym, b->kind == KB_SLOT ? b->slot : -1, form);
+				if (ep)
+					ep_expr = fmt("&%s", ep);
+			}
+			emit(c, "{ (void *)(%s), UINT32_C(%ld), %uu, %uu, %uu, %uu, %s }%s", b->c_expr, b->arr_t->n, b->elem_bytes,
+			     b->signed_elem, flags, b->is_float, ep_expr, i + 1u < (uint32_t)gi->nbufs ? "," : "");
 		}
 		c->ind--;
 		emit(c, "};");

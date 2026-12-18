@@ -350,6 +350,132 @@ static uint64_t probe_batch_fs(const struct ctil_gpu_probe *p, uint32_t n, uint6
 	return total + work < total ? UINT64_MAX : total + work;
 }
 
+/* ---- Per-slot epoch-resident read-only GPU buffer arena (Phase 1.5) ---- */
+#define CTIL_RO_CACHE_MAX 32u
+#define CTIL_RO_BASE_INIT_WORDS (UINT32_C(1) << 18) /* 1 MiB transient prefix before resident arena */
+#define CTIL_RO_MIN_SSBO_BYTES (UINT64_C(32) << 20) /* 32 MiB initial resident SSBO to avoid realloc churn */
+
+struct ctil_ro_entry {
+	const void *host_ptr;
+	uint32_t eff_len;
+	uint8_t elem_bytes;
+	uint8_t signed_elem;
+	uint8_t valid;
+	uint64_t epoch;
+	uint32_t vram_word_off;
+	uint32_t word_count;
+};
+
+struct ctil_ro_arena {
+	struct ctil_ro_entry entries[CTIL_RO_CACHE_MAX];
+	uint32_t nentries;
+	uint32_t base_words;
+	uint32_t top_words;
+	uint64_t ssbo_cap_bytes;
+};
+
+static struct ctil_ro_arena g_ro_arenas[CTIL_GPU_SLOTS_MAX];
+
+static void ro_arena_reset_locked(uint32_t slot, int keep_cap)
+{
+	uint64_t cap;
+	if (slot >= CTIL_GPU_SLOTS_MAX)
+		return;
+	cap = keep_cap ? g_ro_arenas[slot].ssbo_cap_bytes : 0;
+	memset(&g_ro_arenas[slot], 0, sizeof g_ro_arenas[slot]);
+	g_ro_arenas[slot].base_words = CTIL_RO_BASE_INIT_WORDS;
+	g_ro_arenas[slot].top_words = CTIL_RO_BASE_INIT_WORDS;
+	g_ro_arenas[slot].ssbo_cap_bytes = cap;
+}
+
+static int ro_arena_has_locked(uint32_t slot, const struct ctil_gpu_buf_desc *bd, uint32_t eff_len)
+{
+	uint32_t i;
+	uint64_t ep;
+	uint8_t eb;
+	struct ctil_ro_arena *ar;
+	if (slot >= CTIL_GPU_SLOTS_MAX || !bd || !bd->epoch_ptr || !bd->host_ptr || eff_len == 0)
+		return 0;
+	if ((bd->flags & CTIL_GPU_BUF_WRITE) || (bd->flags & CTIL_GPU_BUF_SLICE_N))
+		return 0;
+	ar = &g_ro_arenas[slot];
+	ep = *bd->epoch_ptr;
+	eb = bd->elem_bytes ? bd->elem_bytes : 4u;
+	for (i = 0; i < ar->nentries; i++) {
+		const struct ctil_ro_entry *e = &ar->entries[i];
+		if (e->valid && e->host_ptr == bd->host_ptr && e->eff_len == eff_len &&
+		    e->elem_bytes == eb && e->signed_elem == bd->signed_elem && e->epoch == ep)
+			return 1;
+	}
+	return 0;
+}
+
+static void ro_pack_upload(uint32_t *dst, const struct ctil_gpu_ro_upload *ru)
+{
+	uint32_t elem_b = ru->elem_bytes ? (uint32_t)ru->elem_bytes : 4u;
+	if (elem_b < 4u && ru->word_count > 0)
+		dst[ru->word_count - 1u] = 0u;
+	memcpy(dst, ru->host_ptr, (size_t)ru->eff_len * (size_t)elem_b);
+}
+
+static uint32_t ro_align16(uint32_t w)
+{
+	return (w + 15u) & ~15u;
+}
+
+static uint32_t gpu_buf_eff_len(const struct ctil_gpu_buf_desc *bd, uint32_t n)
+{
+	return ((bd->flags & CTIL_GPU_BUF_SLICE_N) && n < bd->len) ? n : bd->len;
+}
+
+static uint64_t gpu_buf_word_count(const struct ctil_gpu_buf_desc *bd, uint32_t eff_len)
+{
+	uint32_t elem_b = bd->elem_bytes ? (uint32_t)bd->elem_bytes : 4u;
+	uint32_t writable = (bd->flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+	if (writable && elem_b < 4u)
+		return (uint64_t)eff_len;
+	if (!writable && elem_b < 4u)
+		return ((uint64_t)eff_len * (uint64_t)elem_b + 3u) / 4u;
+	if (elem_b == 8u)
+		return (uint64_t)eff_len * 2u;
+	return (uint64_t)eff_len;
+}
+
+/* Honest per-slot transfer bytes for N iterations of KDESC: writable buffers upload + read back;
+ * epoch-resident read-only buffers already cached for SLOT at matching *epoch_ptr transfer 0 bytes;
+ * cold or non-epoch read-only buffers upload once and are never read back. Caller holds gpu_lock(). */
+static uint64_t kdesc_xfer_bytes_locked(uint32_t slot, const struct ctil_gpu_kernel_desc *kdesc, uint32_t n)
+{
+	uint64_t up = 0, rb = 0;
+	uint32_t b;
+	if (!kdesc)
+		return 0;
+	for (b = 0; b < kdesc->nbufs; b++) {
+		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+		uint32_t writable = (bd->flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+		uint32_t eff_len = gpu_buf_eff_len(bd, n);
+		uint64_t w;
+		if (eff_len == 0)
+			continue;
+		if (!writable && ro_arena_has_locked(slot, bd, eff_len))
+			continue;
+		w = gpu_buf_word_count(bd, eff_len);
+		up += w * UINT64_C(4);
+		if (writable)
+			rb += w * UINT64_C(4);
+	}
+	return up + rb;
+}
+
+static uint64_t kdesc_xfer_bytes_for_slot(uint32_t slot, const struct ctil_gpu_kernel_desc *kdesc, uint32_t n)
+{
+	uint64_t xb;
+	gpu_lock();
+	xb = kdesc_xfer_bytes_locked(slot, kdesc, n);
+	gpu_unlock();
+	return xb;
+}
+
 #if !defined(CTIL_NO_GPU) && !defined(__XCC__) && defined(CTIL_HAVE_VULKAN_H)
 
 #define VK_NO_PROTOTYPES
@@ -1762,8 +1888,10 @@ static void vk_global_atexit(void)
 {
 	uint32_t i;
 	gpu_lock();
-	for (i = 0; i < CTIL_GPU_SLOTS_MAX; i++)
+	for (i = 0; i < CTIL_GPU_SLOTS_MAX; i++) {
 		vk_slot_dev_destroy(&g_vk.devs[i]);
+		ro_arena_reset_locked(i, 0);
+	}
 	if (g_vk.vs_open) {
 		vk_session_close(&g_vk.vs);
 		g_vk.vs_open = 0;
@@ -2070,22 +2198,49 @@ static int vk_ensure_ubo_locked(struct vk_slot_dev *sd, VkBuffer *buf, VkDeviceM
 	return 1;
 }
 
-static int vk_ensure_ssbo_locked(struct vk_slot_dev *sd, VkDeviceSize needed)
+static int vk_ensure_ssbo_locked(struct vk_slot_dev *sd, uint32_t slot_index,
+                                 VkDeviceSize ssbo_needed, VkDeviceSize stage_needed, int for_resident)
 {
 	VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 	VkMemoryPropertyFlags cached = hv | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
 	VkBufferUsageFlags dev_usage =
 	    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	VkBufferUsageFlags stg_usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-	VkDeviceSize alloc_bytes = needed;
+	VkDeviceSize alloc_bytes = ssbo_needed;
+	VkDeviceSize stg_bytes = stage_needed > 0 ? stage_needed : ssbo_needed;
 
-	if (sd->bs != VK_NULL_HANDLE && sd->bs_cap >= needed)
+	if (sd->bs != VK_NULL_HANDLE && sd->bs_cap >= ssbo_needed) {
+		/* SSBO already large enough: preserve VRAM contents! Only grow staging if needed. */
+		if (sd->bs_staged && sd->stage_cap < stg_bytes) {
+			VkDeviceSize new_stg = stg_bytes;
+			if (sd->stage_cap > 0 && new_stg < sd->stage_cap * 2u)
+				new_stg = sd->stage_cap * 2u;
+			vk_free_buf_locked(sd, &sd->stage, &sd->mstage, &sd->stage_map, &sd->stage_cap);
+			if (!vk_try_alloc_buf_locked(sd, new_stg, stg_usage, cached, 0, 1, &sd->stage, &sd->mstage,
+			                             &sd->stage_map) &&
+			    !vk_try_alloc_buf_locked(sd, new_stg, stg_usage, hv, 0, 1, &sd->stage, &sd->mstage,
+			                             &sd->stage_map))
+				return 0;
+			sd->stage_cap = new_stg;
+		}
+		if (slot_index < CTIL_GPU_SLOTS_MAX)
+			g_ro_arenas[slot_index].ssbo_cap_bytes = (uint64_t)sd->bs_cap;
 		return 1;
+	}
+	if (for_resident && alloc_bytes < CTIL_RO_MIN_SSBO_BYTES) {
+		alloc_bytes = CTIL_RO_MIN_SSBO_BYTES;
+		if (sd->max_storage_range > 0 && alloc_bytes > sd->max_storage_range)
+			alloc_bytes = sd->max_storage_range;
+	}
 	if (sd->bs_cap > 0 && alloc_bytes < sd->bs_cap * 2u) {
 		alloc_bytes = sd->bs_cap * 2u;
 		if (sd->max_storage_range > 0 && alloc_bytes > sd->max_storage_range)
 			alloc_bytes = sd->max_storage_range;
 	}
+	if (alloc_bytes < ssbo_needed)
+		alloc_bytes = ssbo_needed;
+	if (stg_bytes < ssbo_needed && !for_resident)
+		stg_bytes = alloc_bytes;
 	vk_free_buf_locked(sd, &sd->bs, &sd->ms, &sd->bs_map, &sd->bs_cap);
 	vk_free_buf_locked(sd, &sd->stage, &sd->mstage, &sd->stage_map, &sd->stage_cap);
 	sd->bs_staged = 0;
@@ -2096,6 +2251,8 @@ static int vk_ensure_ssbo_locked(struct vk_slot_dev *sd, VkDeviceSize needed)
 	                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | cached, 0, 1, &sd->bs, &sd->ms,
 	                            &sd->bs_map)) {
 		sd->bs_cap = alloc_bytes;
+		if (slot_index < CTIL_GPU_SLOTS_MAX)
+			g_ro_arenas[slot_index].ssbo_cap_bytes = (uint64_t)sd->bs_cap;
 		return 1;
 	}
 
@@ -2107,13 +2264,15 @@ static int vk_ensure_ssbo_locked(struct vk_slot_dev *sd, VkDeviceSize needed)
 		              vk_try_alloc_buf_locked(sd, alloc_bytes, dev_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
 		                                      0, 0, &sd->bs, &sd->ms, NULL);
 		if (got_dev) {
-			if (vk_try_alloc_buf_locked(sd, alloc_bytes, stg_usage, cached, 0, 1, &sd->stage, &sd->mstage,
+			if (vk_try_alloc_buf_locked(sd, stg_bytes, stg_usage, cached, 0, 1, &sd->stage, &sd->mstage,
 			                            &sd->stage_map) ||
-			    vk_try_alloc_buf_locked(sd, alloc_bytes, stg_usage, hv, 0, 1, &sd->stage, &sd->mstage,
+			    vk_try_alloc_buf_locked(sd, stg_bytes, stg_usage, hv, 0, 1, &sd->stage, &sd->mstage,
 			                            &sd->stage_map)) {
 				sd->bs_cap = alloc_bytes;
-				sd->stage_cap = alloc_bytes;
+				sd->stage_cap = stg_bytes;
 				sd->bs_staged = 1;
+				if (slot_index < CTIL_GPU_SLOTS_MAX)
+					g_ro_arenas[slot_index].ssbo_cap_bytes = (uint64_t)sd->bs_cap;
 				return 1;
 			}
 			vk_free_buf_locked(sd, &sd->bs, &sd->ms, &sd->bs_map, &sd->bs_cap);
@@ -2126,6 +2285,8 @@ static int vk_ensure_ssbo_locked(struct vk_slot_dev *sd, VkDeviceSize needed)
 	    vk_try_alloc_buf_locked(sd, alloc_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hv, 0, 1, &sd->bs, &sd->ms,
 	                            &sd->bs_map)) {
 		sd->bs_cap = alloc_bytes;
+		if (slot_index < CTIL_GPU_SLOTS_MAX)
+			g_ro_arenas[slot_index].ssbo_cap_bytes = (uint64_t)sd->bs_cap;
 		return 1;
 	}
 	return 0;
@@ -2218,12 +2379,13 @@ static uint64_t g_last_vk_exec_ns; /* steady-state vkQueueSubmit..vkWaitForFence
 
 static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, uint32_t code_word_count,
                                uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
-                               uint32_t *buf_words, uint32_t buf_word_count,
-                               uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
+                               uint32_t *buf_words, uint32_t buf_word_count, uint32_t readback_word_count,
+                               uint32_t ssbo_min_words, const struct ctil_gpu_ro_upload *ro_uploads,
+                               uint32_t nro_uploads, uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
 {
 	struct vk_slot_dev *sd;
 	VkPipeline pipe;
-	VkDeviceSize u0_bytes, u1_bytes = 64u, buf_bytes;
+	VkDeviceSize u0_bytes, u1_bytes = 64u, buf_bytes, rb_bytes, ssbo_needed, stage_needed;
 	VkDescriptorBufferInfo dbi[3];
 	VkWriteDescriptorSet w[3];
 	VkCommandBufferBeginInfo cbbi;
@@ -2231,13 +2393,30 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 	void *mapped = NULL;
 	uint32_t gy = groups_y ? groups_y : 1u;
 	uint32_t gz = groups_z ? groups_z : 1u;
+	uint32_t rb_words = (readback_word_count > 0 && readback_word_count < buf_word_count)
+	                        ? readback_word_count
+	                        : buf_word_count;
+	uint32_t k;
 	int dev_lost = 0, ok = 0;
 	VkResult vr;
 
 	if (!code_words || code_word_count == 0 || !buf_words || buf_word_count == 0 || groups_x == 0)
 		return 0;
+	if (nro_uploads > CTIL_RO_CACHE_MAX)
+		return 0;
 	u0_bytes = (u0_words && u0_word_count > 0) ? (VkDeviceSize)u0_word_count * sizeof(uint32_t) : (VkDeviceSize)64u;
 	buf_bytes = (VkDeviceSize)buf_word_count * sizeof(uint32_t);
+	rb_bytes = (VkDeviceSize)rb_words * sizeof(uint32_t);
+	ssbo_needed = buf_bytes;
+	if (ssbo_min_words > 0 && (VkDeviceSize)ssbo_min_words * sizeof(uint32_t) > ssbo_needed)
+		ssbo_needed = (VkDeviceSize)ssbo_min_words * sizeof(uint32_t);
+	stage_needed = buf_bytes;
+	for (k = 0; k < nro_uploads; k++) {
+		VkDeviceSize eb = (VkDeviceSize)(ro_uploads[k].vram_word_off + ro_uploads[k].word_count) * sizeof(uint32_t);
+		if (eb > ssbo_needed)
+			ssbo_needed = eb;
+		stage_needed += (VkDeviceSize)ro_uploads[k].word_count * sizeof(uint32_t);
+	}
 
 	gpu_lock();
 	sd = vk_get_slot_dev_locked(slot_index);
@@ -2245,11 +2424,11 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 		goto out;
 	if (sd->max_groups_x > 0 && groups_x > sd->max_groups_x)
 		goto out;
-	if (sd->max_storage_range > 0 && buf_bytes > (VkDeviceSize)sd->max_storage_range)
+	if (sd->max_storage_range > 0 && ssbo_needed > (VkDeviceSize)sd->max_storage_range)
 		goto out;
 	if (!vk_ensure_ubo_locked(sd, &sd->b0, &sd->m0, &sd->b0_map, &sd->b0_cap, u0_bytes) ||
 	    !vk_ensure_ubo_locked(sd, &sd->b1, &sd->m1, &sd->b1_map, &sd->b1_cap, u1_bytes) ||
-	    !vk_ensure_ssbo_locked(sd, buf_bytes))
+	    !vk_ensure_ssbo_locked(sd, slot_index, ssbo_needed, stage_needed, ssbo_min_words > 0 || nro_uploads > 0))
 		goto out;
 
 	if (u0_words && u0_word_count > 0)
@@ -2261,6 +2440,16 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 	if (!mapped)
 		goto out;
 	memcpy(mapped, buf_words, (size_t)buf_bytes);
+	if (sd->bs_staged) {
+		VkDeviceSize stg_off = buf_bytes;
+		for (k = 0; k < nro_uploads; k++) {
+			ro_pack_upload((uint32_t *)((uint8_t *)sd->stage_map + stg_off), &ro_uploads[k]);
+			stg_off += (VkDeviceSize)ro_uploads[k].word_count * sizeof(uint32_t);
+		}
+	} else {
+		for (k = 0; k < nro_uploads; k++)
+			ro_pack_upload((uint32_t *)sd->bs_map + ro_uploads[k].vram_word_off, &ro_uploads[k]);
+	}
 
 	pipe = vk_get_pipeline_locked(sd, code_words, code_word_count, wg_size, &dev_lost);
 	if (pipe == VK_NULL_HANDLE)
@@ -2303,11 +2492,22 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 	if (sd->d_bcb(sd->cb, &cbbi) != VK_SUCCESS)
 		goto out;
 	if (sd->bs_staged) {
-		VkBufferCopy reg;
+		VkBufferCopy regs[1u + CTIL_RO_CACHE_MAX];
 		VkMemoryBarrier mb;
-		memset(&reg, 0, sizeof reg);
-		reg.size = buf_bytes;
-		sd->d_copy(sd->cb, sd->stage, sd->bs, 1, &reg);
+		VkDeviceSize stg_off = buf_bytes;
+		memset(&regs[0], 0, sizeof regs[0]);
+		regs[0].srcOffset = 0;
+		regs[0].dstOffset = 0;
+		regs[0].size = buf_bytes;
+		for (k = 0; k < nro_uploads; k++) {
+			VkDeviceSize rbytes = (VkDeviceSize)ro_uploads[k].word_count * sizeof(uint32_t);
+			memset(&regs[1u + k], 0, sizeof regs[1u + k]);
+			regs[1u + k].srcOffset = stg_off;
+			regs[1u + k].dstOffset = (VkDeviceSize)ro_uploads[k].vram_word_off * sizeof(uint32_t);
+			regs[1u + k].size = rbytes;
+			stg_off += rbytes;
+		}
+		sd->d_copy(sd->cb, sd->stage, sd->bs, 1u + nro_uploads, regs);
 		memset(&mb, 0, sizeof mb);
 		mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 		mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -2328,7 +2528,7 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 		sd->d_bar(sd->cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0,
 		          NULL, 0, NULL);
 		memset(&reg, 0, sizeof reg);
-		reg.size = buf_bytes;
+		reg.size = rb_bytes;
 		sd->d_copy(sd->cb, sd->bs, sd->stage, 1, &reg);
 		memset(&mb, 0, sizeof mb);
 		mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -2365,12 +2565,14 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 		}
 	}
 
-	memcpy(buf_words, mapped, (size_t)buf_bytes);
+	memcpy(buf_words, mapped, (size_t)rb_bytes);
 	ok = 1;
 
 out:
-	if (dev_lost && sd)
+	if (dev_lost && sd) {
 		vk_slot_dev_destroy(sd);
+		ro_arena_reset_locked(slot_index, 0);
+	}
 	gpu_unlock();
 	return ok;
 }
@@ -2449,7 +2651,7 @@ static int gpudisp_get_cached_slot(const struct ctil_gpu_kernel_desc *kd, uint32
 			continue;
 		if (blob ? (!blob->ban_opsrem_ok && sl->ban_opsrem) : (kd && !kd->ban_opsrem_ok && sl->ban_opsrem))
 			continue;
-		fs = probe_batch_fs(&g_vk.probes[i], n, ops, xfer_bytes);
+		fs = probe_batch_fs(&g_vk.probes[i], n, ops, kd ? kdesc_xfer_bytes_locked(idx, kd, n) : xfer_bytes);
 		if (best < 0 || fs < best_fs) {
 			best = (int)i;
 			best_sl = sl;
@@ -2473,7 +2675,7 @@ int ctil_gpu_dispatch(const struct ctil_gpu_dispatch_desc *desc)
 	return gpudisp_exec_cached(desc->slot_index, (const uint32_t *)desc->code,
 	                           desc->code_bytes / (uint32_t)sizeof(uint32_t), 0,
 	                           desc->u0_words, desc->u0_word_count,
-	                           desc->buf_words, desc->buf_word_count,
+	                           desc->buf_words, desc->buf_word_count, 0u, 0u, NULL, 0u,
 	                           desc->groups_x, desc->groups_y, desc->groups_z);
 }
 
@@ -2548,8 +2750,9 @@ static uint64_t g_last_vk_exec_ns;
 
 static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, uint32_t code_word_count,
                                uint32_t wg_size, const uint32_t *u0_words, uint32_t u0_word_count,
-                               uint32_t *buf_words, uint32_t buf_word_count,
-                               uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
+                               uint32_t *buf_words, uint32_t buf_word_count, uint32_t readback_word_count,
+                               uint32_t ssbo_min_words, const struct ctil_gpu_ro_upload *ro_uploads,
+                               uint32_t nro_uploads, uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
 {
 	(void)slot_index;
 	(void)code_words;
@@ -2559,6 +2762,10 @@ static int gpudisp_exec_cached(uint32_t slot_index, const uint32_t *code_words, 
 	(void)u0_word_count;
 	(void)buf_words;
 	(void)buf_word_count;
+	(void)readback_word_count;
+	(void)ssbo_min_words;
+	(void)ro_uploads;
+	(void)nro_uploads;
 	(void)groups_x;
 	(void)groups_y;
 	(void)groups_z;
@@ -2606,7 +2813,8 @@ static int vk_backend_launch(void *handle, const struct ctil_gpu_launch_req *req
 	words = req->blob->code_bytes / 4u;
 	if (!gpudisp_exec_cached(req->slot_index, spv, words, req->wg_size,
 	                         req->u0_words, req->u0_word_count,
-	                         req->buf_words, req->buf_word_count,
+	                         req->buf_words, req->buf_word_count, req->readback_word_count,
+	                         req->ssbo_min_words, req->ro_uploads, req->nro_uploads,
 	                         req->groups_x, req->groups_y, req->groups_z))
 		return 0;
 	h->executed = 1;
@@ -2775,9 +2983,12 @@ static void rt_clear_obs_locked(void);
 
 void ctil_gpu_reset_stats(void)
 {
+	uint32_t i;
 	gpu_lock();
 	memset(&g_gpu_stats, 0, sizeof g_gpu_stats);
 	rt_clear_obs_locked();
+	for (i = 0; i < CTIL_GPU_SLOTS_MAX; i++)
+		ro_arena_reset_locked(i, 1);
 	gpu_unlock();
 }
 
@@ -2809,35 +3020,6 @@ void ctil_gpu_force_gpu(int on)
 	gpu_lock();
 	g_gpu_force_gpu = on;
 	gpu_unlock();
-}
-
-static uint32_t gpu_buf_eff_len(const struct ctil_gpu_buf_desc *bd, uint32_t n)
-{
-	return ((bd->flags & CTIL_GPU_BUF_SLICE_N) && n < bd->len) ? n : bd->len;
-}
-
-/* the bytes a dispatch of KDESC copies up and back for N iterations: its buffers in 32-bit staging words */
-static uint64_t kdesc_xfer_bytes(const struct ctil_gpu_kernel_desc *kdesc, uint32_t n)
-{
-	uint64_t up = 0, rb = 0;
-	uint32_t b;
-	for (b = 0; b < kdesc->nbufs; b++) {
-		uint32_t elem_b = kdesc->bufs[b].elem_bytes ? (uint32_t)kdesc->bufs[b].elem_bytes : 4u;
-		uint32_t writable = (kdesc->bufs[b].flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
-		uint64_t len = (uint64_t)gpu_buf_eff_len(&kdesc->bufs[b], n), w;
-		if (writable && elem_b < 4u)
-			w = len;
-		else if (!writable && elem_b < 4u)
-			w = (len * (uint64_t)elem_b + 3u) / 4u;
-		else if (elem_b == 8u)
-			w = len * 2u;
-		else
-			w = len;
-		up += w * UINT64_C(4);
-		if (writable)
-			rb += w * UINT64_C(4);
-	}
-	return up + rb;
 }
 
 /* ---- Runtime passplan calibration cache & adaptive per-kernel observations (Phase 1.5 ruling 2(b)) ---- */
@@ -3141,7 +3323,6 @@ int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
 		return cpu_plan;
 
 	ops = kdesc->ops_per_item ? kdesc->ops_per_item : UINT64_C(1);
-	xfer_bytes = kdesc_xfer_bytes(kdesc, n);
 	kkey = rt_kdesc_key(kdesc, "vk");
 	nd = ctil_gpu_rt_domains(kkey, 1, &cy, NULL, doms, CTIL_GPU_SLOTS_MAX);
 	if (nd == 0 || cy == 0)
@@ -3153,6 +3334,7 @@ int ctil_passplan_pick(uint32_t n, const struct ctil_gpu_kernel_desc *kdesc,
 		uint64_t xfer, work_probe, work_cal = 0, work, total;
 		if (kdesc->needs_int64 && !d->int64_ok)
 			continue;
+		xfer_bytes = kdesc_xfer_bytes_for_slot(d->slot, kdesc, n);
 		xfer = rt_xfer_fs(xfer_bytes, d->mbps);
 		work_probe = sat_mul_u64(sat_mul_u64((uint64_t)n, ops), d->op_fs);
 		{
@@ -3183,9 +3365,13 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	struct ctil_gpu_probe probe = {0};
 	struct ctil_cpu_probe cpu_probe = {0};
 	uint32_t wg_size, groups_x, b, i;
-	uint32_t scalar_words = 0, total_u0_slots, spill_words, total_words;
+	uint32_t scalar_words = 0, total_u0_slots, spill_words, wr_end_words, total_words, ssbo_min_words = 0;
 	uint32_t u0_words[16];
 	uint32_t *buf_byte_offs = NULL, *buf_off_words = NULL, *buf_wcnts = NULL, *buf_words = NULL;
+	uint8_t *buf_is_ro_res = NULL;
+	struct ctil_gpu_ro_upload ro_uploads[CTIL_RO_CACHE_MAX];
+	uint32_t ro_upload_idx[CTIL_RO_CACHE_MAX];
+	uint32_t nro_uploads = 0, ro_hit_cnt = 0;
 	uint64_t up_bytes = 0, rb_bytes = 0;
 	uint64_t ops, cpu_per, gpu_total, cpu_total, t_disp0 = 0, t_disp1 = 0;
 	void (*log_fn)(uint32_t, uint64_t, uint32_t, uint64_t) = NULL;
@@ -3212,7 +3398,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 
 	ops = kdesc->ops_per_item ? kdesc->ops_per_item : 1u;
-	if (!gpudisp_get_cached_slot(kdesc, n, ops, kdesc_xfer_bytes(kdesc, n), &slot, &probe, &cpu_probe)) {
+	if (!gpudisp_get_cached_slot(kdesc, n, ops, 0u, &slot, &probe, &cpu_probe)) {
 		if (force_fail)
 			gpu_log_fallback_once("forced launch failure (no GPU slot)");
 		else {
@@ -3241,46 +3427,199 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		buf_byte_offs = (uint32_t *)malloc((size_t)kdesc->nbufs * sizeof(uint32_t));
 		buf_off_words = (uint32_t *)malloc((size_t)kdesc->nbufs * sizeof(uint32_t));
 		buf_wcnts = (uint32_t *)malloc((size_t)kdesc->nbufs * sizeof(uint32_t));
-		if (!buf_byte_offs || !buf_off_words || !buf_wcnts) {
+		buf_is_ro_res = (uint8_t *)calloc((size_t)kdesc->nbufs, sizeof(uint8_t));
+		if (!buf_byte_offs || !buf_off_words || !buf_wcnts || !buf_is_ro_res) {
 			free(buf_byte_offs);
 			free(buf_off_words);
 			free(buf_wcnts);
+			free(buf_is_ro_res);
 			gpu_log_fallback_once("staging metadata allocation failed");
 			ctil_engine_par_for(fn, ctx, n);
 			return;
 		}
 	}
 
+	/* Pass 1: writable buffers first in [1 + spill_words .. wr_end_words) so readback copies ONLY writable outputs. */
 	for (b = 0; b < kdesc->nbufs; b++) {
-		uint32_t elem_b = kdesc->bufs[b].elem_bytes ? (uint32_t)kdesc->bufs[b].elem_bytes : 4u;
-		uint32_t writable = (kdesc->bufs[b].flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
-		uint64_t len = (uint64_t)gpu_buf_eff_len(&kdesc->bufs[b], n);
-		uint64_t wcnt64;
-		uint64_t raw_bytes;
-		if (writable && elem_b < 4u)
-			wcnt64 = len;
-		else if (!writable && elem_b < 4u)
-			wcnt64 = (len * (uint64_t)elem_b + 3u) / 4u;
-		else if (elem_b == 8u)
-			wcnt64 = len * 2u;
-		else
-			wcnt64 = len;
-		if (wcnt64 > (uint64_t)UINT32_MAX || (uint64_t)total_words + wcnt64 > (uint64_t)(UINT32_C(1) << 28)) {
+		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+		uint32_t writable = (bd->flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
+		uint32_t eff_len = gpu_buf_eff_len(bd, n);
+		uint64_t wcnt64 = gpu_buf_word_count(bd, eff_len);
+		if (wcnt64 > (uint64_t)UINT32_MAX) {
 			free(buf_byte_offs);
 			free(buf_off_words);
 			free(buf_wcnts);
+			free(buf_is_ro_res);
+			gpu_log_fallback_once("staging buffer exceeds safety limit");
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
+		buf_wcnts[b] = (uint32_t)wcnt64;
+		if (!writable) {
+			if (!(bd->flags & CTIL_GPU_BUF_SLICE_N) && bd->epoch_ptr && bd->host_ptr && eff_len > 0 &&
+			    slot.index < CTIL_GPU_SLOTS_MAX)
+				buf_is_ro_res[b] = 1u;
+			continue;
+		}
+		if ((uint64_t)total_words + wcnt64 > (uint64_t)(UINT32_C(1) << 28)) {
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			free(buf_is_ro_res);
 			gpu_log_fallback_once("staging buffer exceeds safety limit");
 			ctil_engine_par_for(fn, ctx, n);
 			return;
 		}
 		buf_off_words[b] = total_words;
 		buf_byte_offs[b] = total_words * 4u;
-		buf_wcnts[b] = (uint32_t)wcnt64;
 		total_words += (uint32_t)wcnt64;
-		raw_bytes = wcnt64 * UINT64_C(4);
-		up_bytes += raw_bytes;
-		if (writable)
-			rb_bytes += raw_bytes;
+		up_bytes += wcnt64 * UINT64_C(4);
+		rb_bytes += wcnt64 * UINT64_C(4);
+	}
+	wr_end_words = total_words;
+
+	/* Pass 2: non-resident read-only buffers in [wr_end_words .. total_words): uploaded, never read back. */
+	for (b = 0; b < kdesc->nbufs; b++) {
+		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+		uint64_t wcnt64;
+		if ((bd->flags & CTIL_GPU_BUF_WRITE) || buf_is_ro_res[b])
+			continue;
+		wcnt64 = (uint64_t)buf_wcnts[b];
+		if ((uint64_t)total_words + wcnt64 > (uint64_t)(UINT32_C(1) << 28)) {
+			free(buf_byte_offs);
+			free(buf_off_words);
+			free(buf_wcnts);
+			free(buf_is_ro_res);
+			gpu_log_fallback_once("staging buffer exceeds safety limit");
+			ctil_engine_par_for(fn, ctx, n);
+			return;
+		}
+		buf_off_words[b] = total_words;
+		buf_byte_offs[b] = total_words * 4u;
+		total_words += (uint32_t)wcnt64;
+		up_bytes += wcnt64 * UINT64_C(4);
+	}
+
+	/* Pass 3: epoch-resident read-only pools in persistent VRAM arena [ro_base_words .. ro_top_words). */
+	{
+		uint32_t nres = 0;
+		for (b = 0; b < kdesc->nbufs; b++)
+			if (buf_is_ro_res[b])
+				nres++;
+		if (nres > 0) {
+			struct ctil_ro_arena *ar;
+			uint32_t add_words = 0, add_cnt = 0;
+			int need_reset = 0;
+			gpu_lock();
+			ar = &g_ro_arenas[slot.index];
+			if (ar->base_words == 0)
+				ro_arena_reset_locked(slot.index, 1);
+			if (total_words > ar->base_words) {
+				ar->base_words = ro_align16(total_words * 2u);
+				ar->nentries = 0;
+				ar->top_words = ar->base_words;
+			}
+			for (b = 0; b < kdesc->nbufs; b++) {
+				const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+				uint32_t eff_len, j;
+				uint8_t eb;
+				int found = 0;
+				if (!buf_is_ro_res[b])
+					continue;
+				eff_len = gpu_buf_eff_len(bd, n);
+				eb = bd->elem_bytes ? bd->elem_bytes : 4u;
+				for (j = 0; j < ar->nentries; j++) {
+					if (ar->entries[j].host_ptr == bd->host_ptr && ar->entries[j].eff_len == eff_len &&
+					    ar->entries[j].elem_bytes == eb &&
+					    ar->entries[j].signed_elem == bd->signed_elem) {
+						found = 1;
+						break;
+					}
+				}
+				if (!found) {
+					add_words += ro_align16(buf_wcnts[b]);
+					add_cnt++;
+				}
+			}
+			if (ar->nentries + add_cnt > CTIL_RO_CACHE_MAX)
+				need_reset = 1;
+			if (ar->ssbo_cap_bytes > 0 &&
+			    (uint64_t)(ar->top_words + add_words) * UINT64_C(4) > ar->ssbo_cap_bytes)
+				need_reset = 1;
+			if (need_reset) {
+				ar->nentries = 0;
+				ar->top_words = ar->base_words;
+			}
+			for (b = 0; b < kdesc->nbufs; b++) {
+				const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
+				uint32_t eff_len, wcnt, j;
+				uint64_t ep;
+				uint8_t eb;
+				int idx = -1;
+				if (!buf_is_ro_res[b])
+					continue;
+				eff_len = gpu_buf_eff_len(bd, n);
+				wcnt = buf_wcnts[b];
+				eb = bd->elem_bytes ? bd->elem_bytes : 4u;
+				ep = *bd->epoch_ptr;
+				for (j = 0; j < ar->nentries; j++) {
+					if (ar->entries[j].host_ptr == bd->host_ptr && ar->entries[j].eff_len == eff_len &&
+					    ar->entries[j].elem_bytes == eb &&
+					    ar->entries[j].signed_elem == bd->signed_elem) {
+						idx = (int)j;
+						break;
+					}
+				}
+				if (idx >= 0 && ar->entries[idx].valid && ar->entries[idx].epoch == ep) {
+					buf_off_words[b] = ar->entries[idx].vram_word_off;
+					buf_byte_offs[b] = ar->entries[idx].vram_word_off * 4u;
+					if (ar->entries[idx].vram_word_off + wcnt > ssbo_min_words)
+						ssbo_min_words = ar->entries[idx].vram_word_off + wcnt;
+					ro_hit_cnt++;
+					continue;
+				}
+				if (idx < 0) {
+					if (ar->nentries >= CTIL_RO_CACHE_MAX ||
+					    (uint64_t)ar->top_words + (uint64_t)wcnt > (uint64_t)(UINT32_C(1) << 28)) {
+						/* Fallback: place in dynamic prefix if arena full or exceeds limit */
+						buf_is_ro_res[b] = 0;
+						buf_off_words[b] = total_words;
+						buf_byte_offs[b] = total_words * 4u;
+						total_words += wcnt;
+						up_bytes += (uint64_t)wcnt * UINT64_C(4);
+						continue;
+					}
+					idx = (int)ar->nentries++;
+					ar->entries[idx].host_ptr = bd->host_ptr;
+					ar->entries[idx].eff_len = eff_len;
+					ar->entries[idx].elem_bytes = eb;
+					ar->entries[idx].signed_elem = bd->signed_elem;
+					ar->entries[idx].valid = 0;
+					ar->entries[idx].epoch = 0;
+					ar->entries[idx].vram_word_off = ar->top_words;
+					ar->entries[idx].word_count = wcnt;
+					ar->top_words += ro_align16(wcnt);
+				}
+				if (nro_uploads < CTIL_RO_CACHE_MAX) {
+					struct ctil_gpu_ro_upload *ru = &ro_uploads[nro_uploads];
+					ru->host_ptr = bd->host_ptr;
+					ru->eff_len = eff_len;
+					ru->elem_bytes = eb;
+					ru->signed_elem = bd->signed_elem;
+					ru->vram_word_off = ar->entries[idx].vram_word_off;
+					ru->word_count = wcnt;
+					ru->epoch = ep;
+					ro_upload_idx[nro_uploads] = (uint32_t)idx;
+					nro_uploads++;
+				}
+				buf_off_words[b] = ar->entries[idx].vram_word_off;
+				buf_byte_offs[b] = ar->entries[idx].vram_word_off * 4u;
+				if (ar->entries[idx].vram_word_off + wcnt > ssbo_min_words)
+					ssbo_min_words = ar->entries[idx].vram_word_off + wcnt;
+				up_bytes += (uint64_t)wcnt * UINT64_C(4);
+			}
+			gpu_unlock();
+		}
 	}
 
 	cpu_per = cp ? cp : sat_mul_u64(ops, cpu_probe.op_fs ? cpu_probe.op_fs : UINT64_C(1000));
@@ -3323,6 +3662,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		free(buf_byte_offs);
 		free(buf_off_words);
 		free(buf_wcnts);
+		free(buf_is_ro_res);
 		gpu_lock();
 		g_gpu_stats.cpu_priced_skips++;
 		gpu_unlock();
@@ -3334,6 +3674,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		free(buf_byte_offs);
 		free(buf_off_words);
 		free(buf_wcnts);
+		free(buf_is_ro_res);
 		gpu_log_fallback_once("forced launch failure");
 		ctil_engine_par_for(fn, ctx, n);
 		return;
@@ -3345,6 +3686,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		free(buf_byte_offs);
 		free(buf_off_words);
 		free(buf_wcnts);
+		free(buf_is_ro_res);
 		gpu_log_fallback_once("staging buffer allocation failed");
 		ctil_engine_par_for(fn, ctx, n);
 		return;
@@ -3361,22 +3703,26 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 
 	for (b = 0; b < kdesc->nbufs; b++) {
 		const struct ctil_gpu_buf_desc *bd = &kdesc->bufs[b];
-		uint32_t *dst = buf_words + buf_off_words[b];
+		uint32_t *dst;
 		uint32_t elem_b = bd->elem_bytes ? (uint32_t)bd->elem_bytes : 4u;
 		uint32_t writable = (bd->flags & CTIL_GPU_BUF_WRITE) ? 1u : 0u;
 		uint32_t eff_len = gpu_buf_eff_len(bd, n);
 		uint32_t j;
+		if (buf_is_ro_res[b])
+			continue;
 		if (!bd->host_ptr && eff_len > 0) {
 			free(buf_words);
 			free(buf_byte_offs);
 			free(buf_off_words);
 			free(buf_wcnts);
+			free(buf_is_ro_res);
 			gpu_log_fallback_once("null host buffer pointer");
 			ctil_engine_par_for(fn, ctx, n);
 			return;
 		}
 		if (eff_len == 0)
 			continue;
+		dst = buf_words + buf_off_words[b];
 		if (writable && elem_b == 1u) {
 			if (bd->signed_elem) {
 				const int8_t *s8 = (const int8_t *)bd->host_ptr;
@@ -3416,6 +3762,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 			free(buf_byte_offs);
 			free(buf_off_words);
 			free(buf_wcnts);
+			free(buf_is_ro_res);
 			gpu_lock();
 			g_gpu_stats.cpu_priced_skips++;
 			gpu_unlock();
@@ -3430,6 +3777,10 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 		req.u0_word_count = 16u;
 		req.buf_words = buf_words;
 		req.buf_word_count = total_words;
+		req.readback_word_count = wr_end_words;
+		req.ssbo_min_words = ssbo_min_words;
+		req.ro_uploads = nro_uploads > 0 ? ro_uploads : NULL;
+		req.nro_uploads = nro_uploads;
 		req.groups_x = groups_x;
 		req.groups_y = 1u;
 		req.groups_z = 1u;
@@ -3459,6 +3810,7 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 			free(buf_byte_offs);
 			free(buf_off_words);
 			free(buf_wcnts);
+			free(buf_is_ro_res);
 			if (trapped) {
 				/* the CPU runs it again, and traps where the C does */
 				gpu_lock();
@@ -3494,7 +3846,21 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	}
 
 	gpu_lock();
+	if (slot.index < CTIL_GPU_SLOTS_MAX && nro_uploads > 0) {
+		struct ctil_ro_arena *ar = &g_ro_arenas[slot.index];
+		uint32_t k;
+		for (k = 0; k < nro_uploads; k++) {
+			uint32_t idx = ro_upload_idx[k];
+			if (idx < ar->nentries && ar->entries[idx].host_ptr == ro_uploads[k].host_ptr) {
+				ar->entries[idx].epoch = ro_uploads[k].epoch;
+				ar->entries[idx].valid = 1;
+			}
+		}
+	}
 	g_gpu_stats.gpu_dispatches++;
+	g_gpu_stats.ro_resident_hits += ro_hit_cnt;
+	g_gpu_stats.ro_resident_uploads += nro_uploads;
+	g_gpu_stats.last_xfer_bytes = up_bytes + rb_bytes;
 	g_gpu_stats.last_slot = slot.index;
 	g_gpu_stats.last_groups_x = groups_x;
 	g_gpu_stats.last_exec_counter = buf_words[0];
@@ -3528,4 +3894,5 @@ void ctil_gpu_for(void (*fn)(void *, uint32_t), void *ctx, uint32_t n,
 	free(buf_byte_offs);
 	free(buf_off_words);
 	free(buf_wcnts);
+	free(buf_is_ro_res);
 }

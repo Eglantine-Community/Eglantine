@@ -24,6 +24,12 @@ file(WRITE ${OUT}/kernels.lisp
 (declaim (type (simple-array double-float (256)) *gd-f64*))
 (defvar *gd-f64* (make-array 256 :element-type 'double-float :initial-element 0.0d0))
 
+(declaim (type (simple-array (unsigned-byte 32) (262144)) *gd-ro-tbl*))
+(defvar *gd-ro-tbl* (make-array 262144 :element-type '(unsigned-byte 32) :initial-element 0))
+
+(declaim (type (simple-array (unsigned-byte 32) (32768)) *gd-ro-out*))
+(defvar *gd-ro-out* (make-array 32768 :element-type '(unsigned-byte 32) :initial-element 0))
+
 (define-entry fill_u32 \"fill_u32\" (n val)
   (declare (type (unsigned-byte 32) n val))
   (dotimes (i n)
@@ -80,6 +86,25 @@ file(WRITE ${OUT}/kernels.lisp
     (declare (independent))
     (setf (aref *gd-f64* i) (+ (* (aref *gd-f64* i) 1.5d0) 2.25d0)))
   (aref *gd-f64* 0))
+
+(define-entry set_ro_tbl \"set_ro_tbl\" (i v)
+  (declare (type (unsigned-byte 32) i v))
+  (setf (aref *gd-ro-tbl* i) v)
+  0)
+
+(define-entry get_ro_out \"get_ro_out\" (i)
+  (declare (type (unsigned-byte 32) i))
+  (aref *gd-ro-out* i))
+
+(define-entry run_ro \"run_ro\" (n)
+  (declare (type (unsigned-byte 32) n))
+  (dotimes (i n)
+    (declare (independent))
+    (let ((x (aref *gd-ro-tbl* (logand (* i 17) 262143))))
+      (declare (type (unsigned-byte 32) x))
+      (dotimes (r 32) (setq x (logand (+ (* x 2654435761) r i) #xFFFFFFFF)))
+      (setf (aref *gd-ro-out* i) x)))
+  (aref *gd-ro-out* 0))
 ")
 
 execute_process(COMMAND ${CTIL} --gpu-plan --emit ${OUT}/kernels.c ${ctil_cache_args}
