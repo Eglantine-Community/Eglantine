@@ -18,7 +18,7 @@
 ;;;;              instances, a stream indexed by instance) converted by the
 ;;;;              format's plan into the upload buffer
 ;;;;   indices    the guest's, copied, 16 or 32-bit
-;;;;   textures   the units the programs sample (gxmvktx.lisp)
+;;;;   textures   the units the programs sample (over src/present/{paircache,detile}.lisp)
 ;;;;
 ;;;; The binding contract with the translation (src/isel/ussegrv.lisp's
 ;;;; header has the same list; a change goes into both):
@@ -74,8 +74,14 @@
 
 (in-package :gxmvk)
 
-(declaim (type u32 *vita-draws* *vita-skips* *vita-why* *vita-filled* *vita-msaa* *vita-made* *vita-failed*)
+(declaim (type pair-cache *vita-tc*) (type u64 *vita-detile-pipe*)
+         (type u32 *vita-draws* *vita-skips* *vita-why* *vita-filled* *vita-msaa* *vita-made* *vita-failed*
+               *vita-tex-dispatches* *vita-tex-yuv*)
          (type (simple-array u32 (9)) *vita-why-count*))
+(defparameter *vita-tc* (make-pair-cache))
+(defparameter *vita-detile-pipe* 0)
+(defparameter *vita-tex-dispatches* 0)
+(defparameter *vita-tex-yuv* 0)
 (defparameter *vita-draws* 0)
 (defparameter *vita-skips* 0)
 (defparameter *vita-why* 0)              ; the last skip's reason: 1 program, 2 data, 3 vertices, 4 pass, 5 pipeline,
@@ -107,9 +113,6 @@
 
 ;;; ---- programs ----------------------------------------------------------------------------------------------
 
-(defmacro vita-nan-preserve ()
-  (if (isa.vk:vk-limit isa.vk::shader-signed-zero-inf-nan-preserve-float32) 1 0))
-
 (defun vita-module (p gxp stage key)
   "the module of the GXP at GXP for STAGE (0 vertex, 1 fragment) under *VITA-KEY*, whose hash is KEY (VITA-KEY)
    -> its cache slot + 1, 0 when it cannot be made"
@@ -124,14 +127,12 @@
       (return-from vita-module (if (= (progs-handle found) 0) 0 (+ found 1))))
     (let* ((st-code (if (= stage 0) (gfx-code shade-stage vertex) (gfx-code shade-stage fragment)))
            (ok (isel:ussegrv-translate-graph isel:*gs-iface* gxp st-code *vita-key*))
-           (n 0) (h 0))
+           (n (if (= ok 1)
+                  (isel:grvspv-compile-iface st-code :sb-set 1 :sb-base 0 :sb-readonly 1
+                                             :nan-preserve (present-nan-preserve))
+                  0))
+           (h (if (= n 0) 0 (present-vk-module (pr-device p) isel:*gs-words* n))))
       (declare (type u32 st-code ok n) (type u64 h))
-      (when (= ok 1)
-        (setq isel:*gs-use-iface* 1 isel:*gs-harness* 0 isel:*gs-sb-set* 1 isel:*gs-sb-base* 0
-              isel:*gs-sb-readonly* 1 isel:*gs-nan-preserve* (vita-nan-preserve) isel:*gs-denorm-preserve* 0
-              n (isel:grvspv-compile-stage st-code)))
-      (unless (= n 0)
-        (setq h (present-vk-module (pr-device p) isel:*gs-words* n)))
       (if (= h 0)
           (progn (setq *vita-failed* (+ *vita-failed* 1))
                  (when (>= lib:*fmt-verbose* 1)
@@ -521,9 +522,221 @@
            (udec (aref *vita-why-count* 1)) ", data " (udec (aref *vita-why-count* 2)) ", vertices "
            (udec (aref *vita-why-count* 3)) ", pass " (udec (aref *vita-why-count* 4)) ", pipeline "
            (udec (aref *vita-why-count* 5)) ", viewport " (udec (aref *vita-why-count* 6)) ", indices "
-           (udec (aref *vita-why-count* 7)) ", descriptors " (udec (aref *vita-why-count* 8)) "), modules " (udec *vita-made* ) " made " (udec *vita-failed*)
+           (udec (aref *vita-why-count* 7)) ", descriptors " (udec (aref *vita-why-count* 8)) "), modules " (udec *vita-made*) " made " (udec *vita-failed*)
            " failed, filled " (udec *vita-filled*) ", one-sample " (udec *vita-msaa*) ", surfaces loaded "
            (udec *vita-loads*) ", written back " (udec *vita-write-backs*) " (not: " (udec *vita-write-backs-refused*)
            ")")
   (vita-textures-say)
   nil)
+
+;;; ---- textures (via src/present/{paircache,texup,detile}.lisp) ---------------------------------------------
+
+(defun vita-textures-reset ()
+  (pair-cache-open *vita-tc*)
+  (setq *vita-detile-pipe* 0 *vita-tex-dispatches* 0 *vita-tex-yuv* 0)
+  nil)
+
+(defun vita-textures-close (p)
+  (declare (type present p))
+  (pair-cache-close *vita-tc* p)
+  (unless (= *vita-detile-pipe* 0) (host-vk-destroy-pipeline (pr-device p) *vita-detile-pipe* 0))
+  (vita-textures-reset))
+
+(defun vita-textures-say ()
+  (let ((c *vita-tc*))
+    (lib:say 0 "gxmvk: textures " (udec (pc-tex-count c)) ", uploads " (udec (pc-tex-uploads c))
+             " (dispatches " (udec *vita-tex-dispatches*) "), hits " (udec (pc-tex-hits c))
+             ", render to texture " (udec (pc-tex-rtt c)) ", full " (udec (pc-tex-full c))
+             ", not made " (udec (pc-tex-failed c)) " (YUV " (udec *vita-tex-yuv*) ")"))
+  nil)
+
+(defmacro define-vita-layout-sx ()
+  "the layouts' forms (isa.gxm:*gxm-layout-forms*) as SX expressions; shifts by a variable as SX's own"
+  `(progn
+     ,@(mapcar (lambda (f)
+                 (destructuring-bind (name params form) f
+                   `(present::define-sx ,name ,params
+                      ,(sublis (list (cons 'isa.gxm::shl 'present::shl) (cons 'isa.gxm::lsr 'present::lsr)) form))))
+               *gxm-layout-forms*)))
+(define-vita-layout-sx)
+
+(defun vita-source-element (x y)
+  (declare (type u32 x y))
+  (present::sx (let ((mode (param 7)))
+                 (if (= mode 0) (gxm-morton-yx x y (param 12))
+                     (if (= mode 1) (gxm-tile32 x y (param 13)) (+ (* y (param 11)) x))))))
+
+(defun vita-byte (s)
+  (declare (type u32 s))
+  (present::sx (logand (lsr (param (min (+ (param 1) (lsr s 2)) (param 5))) (shl (logand s 3) 3)) 255)))
+
+(defun vita-detile-body ()
+  (let* ((w (present::sx (+ (present::sx-gid 0) (* (present::sx-gid 1) (param 6)))))
+         (merge (present::sx-when-begin (present::sx (< w (param 0))))))
+    (let ((m2 (present::sx-when-begin (present::sx (and (= (param 10) 0) (>= (param 8) 2))))))
+      (let* ((es2 (present::sx (- (param 8) 2))) (e (present::sx (lsr w es2)))
+             (x (detile-rem e (present::sx (param 3)))) (y (detile-div e (present::sx (param 3))))
+             (se (vita-source-element x y))
+             (idx (present::sx (min (+ (param 1) (+ (shl se es2) (logand w (- (shl 1 es2) 1)))) (param 5)))))
+        (detile-store (present::sx (+ (param 2) w)) (present::sx (param idx))))
+      (present::sx-when-end m2))
+    (let ((m2 (present::sx-when-begin (present::sx (and (= (param 10) 0) (< (param 8) 2))))))
+      (let ((v (present::sx 0)))
+        (dotimes (b 4)
+          (let* ((at (present::sx (+ (ash w 2) (present::sx-const b)))) (es (present::sx (param 8)))
+                 (e (present::sx (lsr at es)))
+                 (x (detile-rem e (present::sx (param 3)))) (y (detile-div e (present::sx (param 3))))
+                 (se (vita-source-element x y))
+                 (s (present::sx (+ (shl se es) (logand at (- (shl 1 es) 1)))))
+                 (bits (present::sx-const (* 8 b))))
+            (setq v (present::sx (logior v (shl (vita-byte s) bits))))))
+        (detile-store (present::sx (+ (param 2) w)) v))
+      (present::sx-when-end m2))
+    (let ((m2 (present::sx-when-begin (present::sx (= (param 10) 1)))))
+      (let* ((x (detile-rem w (present::sx (param 3)))) (y (detile-div w (present::sx (param 3))))
+             (se (vita-source-element x y)))
+        (detile-store (present::sx (+ (param 2) w)) (present::sx (param (min (+ (param 9) (vita-byte se)) (param 5))))))
+      (present::sx-when-end m2))
+    (let ((m2 (present::sx-when-begin (present::sx (= (param 10) 2)))))
+      (let* ((x (detile-rem w (present::sx (param 3)))) (y (detile-div w (present::sx (param 3))))
+             (se (vita-source-element x y))
+             (i (present::sx (logand (lsr (vita-byte (present::sx (lsr se 1))) (shl (logand se 1) 2)) 15))))
+        (detile-store (present::sx (+ (param 2) w)) (present::sx (param (min (+ (param 9) i) (param 5))))))
+      (present::sx-when-end m2))
+    (present::sx-when-end merge))
+  nil)
+
+(defun vita-detile-pipeline (p)
+  (declare (type present p))
+  (when (= *vita-detile-pipe* 0) (detile-begin) (vita-detile-body) (setq *vita-detile-pipe* (detile-pipeline-of p)))
+  *vita-detile-pipe*)
+
+(defun vita-convert (code src dst n)
+  (declare (type u32 code src dst n))
+  (present-vk-convert-le :texture code src dst n (gxm-format-bytes code) (vk-format-host-bytes code :texture))
+  nil)
+
+(defun vita-dispatch-block (p at count src dst dw dh pcols prows mode eshift pal kind pitch end image level layer w h)
+  (declare (type present p) (type u32 at count src dst dw dh pcols prows mode eshift pal kind pitch end image level layer w h))
+  (let ((pipe (vita-detile-pipeline p)))
+    (declare (type u64 pipe))
+    (when (= pipe 0) (return-from vita-dispatch-block 2))
+    (host-vkp-put32 at count) (host-vkp-put32 (+ at 4) src) (host-vkp-put32 (+ at 8) dst)
+    (host-vkp-put32 (+ at 20) (- end 1)) (host-vkp-put32 (+ at 32) eshift) (host-vkp-put32 (+ at 36) pal)
+    (host-vkp-put32 (+ at 40) kind) (host-vkp-put32 (+ at 44) pitch)
+    (host-vkp-put32 (+ at 48) (min (gxm-log2 pcols) (gxm-log2 prows))) (host-vkp-put32 (+ at 52) (floor (+ dw 31) 32))
+    (setf (pr-upload p) (+ at (* 4 end)) *detile-out* count *detile-dst* dst)
+    (let ((packed (detile-run p pipe at dw dh mode)))
+      (declare (type u32 packed))
+      (setq *vita-tex-dispatches* (+ *vita-tex-dispatches* 1))
+      (host-vkp-texture-copy image level layer w h 1 packed)))
+  0)
+
+(defun vita-upload-level (p g u image level layer base)
+  (declare (type present p) (type gfx g) (type u8 u) (type u32 image level layer base))
+  (let* ((code (gfx-ref g texture u format)) (cls (gfx-ref g texture u tile-mode))
+         (entries (gxm-palette-entries cls)) (block (gxm-format-block-side code))
+         (hbytes (vk-format-host-bytes code :texture))
+         (w (max 1 (ash (gfx-ref g texture u width) (- level)))) (h (max 1 (ash (gfx-ref g texture u height) (- level))))
+         (cols (floor (+ w block -1) block)) (rows (floor (+ h block -1) block))
+         (mode (gxm-layout-mode (gfx-ref g texture u layout)))
+         (pcols (gxm-padded-extent mode cols)) (prows (gxm-padded-extent mode rows))
+         (pitch (gfx-ref g texture u pitch)) (block-at (logand (+ (pr-upload p) 255) (lognot 255)))
+         (out-bytes (* cols rows hbytes)))
+    (declare (type u32 code cls entries block hbytes w h cols rows mode pcols prows pitch block-at out-bytes))
+    (cond
+      ((/= entries 0)
+       (let* ((p4 (= entries 16))
+              (src-bytes (if (= mode 2) (* pitch h) (if p4 (floor (+ (* pcols prows) 1) 2) (* pcols prows))))
+              (src 16) (pal (+ src (* 4 (floor (+ src-bytes 15) 16)))) (dst (+ pal entries)) (end (+ dst (* w h))))
+         (declare (type u32 src-bytes src pal dst end))
+         (unless (detile-block-room-p p block-at (* 4 end)) (return-from vita-upload-level 1))
+         (host-vkp-put-guest (+ block-at (* 4 src)) base src-bytes 0)
+         (host-vkp-put-guest (+ block-at (* 4 pal)) (gfx-ref g texture u clut-address) (* 4 entries) 0)
+         (return-from vita-upload-level
+           (vita-dispatch-block p block-at (* w h) src dst w h pcols prows mode 0 pal
+                                (if p4 2 1) (if (= mode 2) (if p4 (* 2 pitch) pitch) w) end image level layer w h))))
+      ((/= cls +gxm-class-plain+) (setq *vita-tex-yuv* (+ *vita-tex-yuv* 1)) (return-from vita-upload-level 2))
+      ((= mode 2)
+       (when (> (+ block-at out-bytes) (pr-upload-size p)) (return-from vita-upload-level 1))
+       (if (and (= pitch (* cols (gxm-format-bytes code))) (= (vk-format-transform code :texture) 0))
+           (host-vkp-put-guest block-at base (* pitch rows) 0)
+           (dotimes (y rows) (vita-convert code (wrap 32 (+ base (* y pitch))) (+ block-at (* y cols hbytes)) cols)))
+       (setf (pr-upload p) (+ block-at out-bytes))
+       (host-vkp-texture-copy image level layer w h 1 block-at))
+      (t
+       (when (/= (ash 1 (gxm-log2 hbytes)) hbytes) (return-from vita-upload-level 2))
+       (let* ((src 16) (src-words (floor (+ (* pcols prows hbytes) 15) 16)) (dst (+ src (* 4 src-words)))
+              (out-words (floor (+ out-bytes 3) 4)) (end (+ dst (* 4 (floor (+ out-words 3) 4)))))
+         (declare (type u32 src src-words dst out-words end))
+         (unless (detile-block-room-p p block-at (* 4 end)) (return-from vita-upload-level 1))
+         (vita-convert code base (+ block-at (* 4 src)) (* pcols prows))
+         (return-from vita-upload-level
+           (vita-dispatch-block p block-at out-words src dst cols rows pcols prows mode (gxm-log2 hbytes) 0 0 cols end
+                                image level layer w h)))))
+    0))
+
+(defun vita-upload (p g u image)
+  (declare (type present p) (type gfx g) (type u8 u) (type u32 image))
+  (multiple-value-bind (bytes block) (gxm-texture-upload-unit (gfx-ref g texture u format) (gfx-ref g texture u tile-mode))
+    (declare (type u32 bytes block))
+    (let* ((cube (= (gfx-ref g texture u kind) (gfx-code texture-kind cube)))
+           (w (gfx-ref g texture u width)) (h (gfx-ref g texture u height)) (levels (gfx-ref g texture u levels))
+           (type (gxm-texture-layout-type (gfx-ref g texture u layout) levels cube))
+           (face (if cube (gxm-cube-face-bytes (if (= levels 1) 15 0) w h bytes block) 0)) (r 0))
+      (declare (type u32 w h levels type face r))
+      (dotimes (f (if cube 6 1))
+        (dotimes (l levels)
+          (when (= r 0)
+            (setq r (vita-upload-level p g u image l f
+                                       (wrap 32 (+ (gfx-ref g texture u address) (* f face)
+                                                   (gxm-level-offset type (if (= levels 1) 1 0) w h bytes block l))))))))
+      (when (= r 0) (host-vkp-image-use image 1) (setf (pc-tex-uploads *vita-tc*) (+ (pc-tex-uploads *vita-tc*) 1)))
+      r)))
+
+(defun vita-texture-image (p g u)
+  (declare (type present p) (type gfx g) (type u8 u))
+  (let* ((c *vita-tc*) (addr (wrap 32 (gfx-ref g texture u address)))
+         (key (present-mix (present-mix (present-vk-texture-shape-key g u)
+                                        (logior (gfx-ref g texture u levels) (ash (gfx-ref g texture u kind) 16)))
+                           (gfx-ref g texture u clut-address)))
+         (hbytes (min #x1000000 (* (max 1 (gfx-ref g texture u pitch)) (gfx-ref g texture u height) 2)))
+         (vk 0) (cube nil) (flags 0))
+    (declare (type u32 addr hbytes vk flags) (type u64 key))
+    (pair-texture-ensure
+      (c p addr key (+ (pr-frames p) 1) image slot
+       :return-slot t :vkfmt vk :w (gfx-ref g texture u width) :h (gfx-ref g texture u height)
+       :layers (if cube 6 1) :levels (gfx-ref g texture u levels) :flags flags
+       :hash-form (let ((h (present-vk-mem-hash addr hbytes)))
+                    (if (= (gfx-ref g texture u clut-address) 0) h
+                        (present-mix h (host-mem-hash (wrap 32 (gfx-ref g texture u clut-address)) 1024))))
+       :on-hit (setf (pc-tex-hits c) (+ (pc-tex-hits c) 1))
+       :on-upload-hit (progn (present-end-pass p)
+                             (unless (= (vita-upload p g u image) 0)
+                               (setf (aref (pc-tex-hash c) slot) 0 (pc-tex-full c) (+ (pc-tex-full c) 1))))
+       :on-upload-new (progn (present-end-pass p)
+                             (let ((r (vita-upload p g u image)))
+                               (declare (type u32 r))
+                               (cond ((= r 1) (setf (aref (pc-tex-hash c) slot) 0 (pc-tex-full c) (+ (pc-tex-full c) 1)))
+                                     ((= r 2) (setf (aref (pc-tex-address c) slot) 0 (aref (pc-tex-key c) slot) 0)
+                                      (return-from vita-texture-image 0))))))
+      (setq vk (vk-format-of (gfx-ref g texture u format) :texture)
+            cube (= (gfx-ref g texture u kind) (gfx-code texture-kind cube))
+            flags (logior (if cube 1 0) (if (= (vk-srgb-format vk) 0) 0 4)))
+      (when (= vk 0) (return-from vita-texture-image 0)))))
+
+(defun vita-prepare-textures (p g mask)
+  (declare (type present p) (type sgx g) (type u32 mask))
+  (let ((gfx (sgx-gfx g)))
+    (dotimes (u 20)
+      (when (logbitp u mask)
+        (gxm-derive-texture g gfx u)
+        (lib:say 2 "gxmvk: texture " (udec u) " at " (hex (gfx-ref gfx texture u address) 8) " "
+                 (udec (gfx-ref gfx texture u width)) "x" (udec (gfx-ref gfx texture u height)) " format "
+                 (hex (gfx-ref gfx texture u format) 1) " layout " (udec (gfx-ref gfx texture u layout)) " levels "
+                 (udec (gfx-ref gfx texture u levels)) " host " (hex (vk-format-of (gfx-ref gfx texture u format) :texture) 1)
+                 " enable " (udec (gfx-ref gfx texture u enable)))
+        (pair-prepare-sampled-unit (*vita-tc* p gfx u nil (= (gfx-ref gfx texture u enable) 1)
+                                    :color-only-rtt t :allow-cube t)
+          (vita-texture-image p gfx u)))))
+  mask)

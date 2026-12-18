@@ -18,6 +18,7 @@
     #:present-reserve-gcn-data #:present-prepare-pipeline-gfx
     #:present-reserve-upload #:present-upload-block #:present-with-image-upload
     #:present-emit-dynamic-state #:present-emit-vertex-buffer #:present-emit-upload-vb
+    #:present-ubo-align #:present-ubo-alloc #:present-nan-preserve
     #:present-sample-image #:present-quad-vertices #:present-init-quad-gfx #:present-draw-texture-quad
     #:present-target-at #:present-color-target-at #:present-color-target-image #:present-has-target-image-p
     #:present-refresh-crop #:present-show-target
@@ -80,6 +81,8 @@
     #:pc-tex-uploads #:pc-tex-hits #:pc-tex-rtt #:pc-tex-full #:pc-tex-failed
     #:pc-sto-image #:pc-sto-target #:pc-sto-view #:pc-cs-buf-off
     #:pc-vb-offsets #:pc-vb-count #:pc-main-addrs #:pc-main-pitches #:pc-main-count #:pc-sync-draws
+    #:stage-cache #:make-stage-cache #:sc-handle #:sc-inputs #:sc-samplers #:sc-aux
+    #:stage-cache-reset #:stage-cache-find #:stage-cache-store
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits
     #:pair-put-depth-texel #:pair-get-depth-texel
@@ -153,5 +156,5 @@
     #:texdec-kind-of-codec #:texdec-format-kind #:texdec-format-block-w #:texdec-format-block-h
     #:texdec-build-module #:texdec-dispatch #:texdec-dispatch-block #:texdec-close
     #:detile-begin #:detile-div #:detile-rem #:detile-store #:detile-pipeline-of #:detile-run
-    #:detile-reserve #:*detile-out* #:*detile-dst*
+    #:detile-block-room-p #:detile-reserve #:*detile-out* #:*detile-dst*
     #:*present-trace* #:*present-format-verbose*))

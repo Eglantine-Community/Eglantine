@@ -71,21 +71,16 @@
     (let* ((x *xl*) (ok (isel:amdgrv-translate x w ps-ena)) (n 0))
       (declare (type u32 ok n))
       (when (= ok 1)
-        (let ((st (cond ((= (isel:gw-stage w) 2) (gfx-code shade-stage compute))
-                        ((= (isel:gw-stage w) 1) (gfx-code shade-stage fragment))
-                        (t (gfx-code shade-stage vertex)))))
+        (let* ((cs (= (isel:gw-stage w) 2))
+               (st (cond (cs (gfx-code shade-stage compute))
+                         ((= (isel:gw-stage w) 1) (gfx-code shade-stage fragment))
+                         (t (gfx-code shade-stage vertex)))))
           (declare (type u32 st))
           (isel:amdgrv-copy-iface isel:*gs-iface*)
-          (setq isel:*gs-use-iface* 1 isel:*gs-harness* 0
-                isel:*gs-nan-preserve* 0 isel:*gs-denorm-preserve* 0
-                isel:*gs-sb-set* 1 isel:*gs-sb-base* 2
-                isel:*gs-sb-readonly* (if (= (isel:gw-stage w) 2) 0 1)
-                isel:*gs-img-set* 0 isel:*gs-img-base* 20
-                isel:*gs-lds-dwords* (if (= (isel:gw-stage w) 2) (isel::gx-lds-dwords x) 0)
-                isel:*gs-local-x* (if (= (isel:gw-stage w) 2) (isel::gx-cs-x x) 0)
-                isel:*gs-local-y* (if (= (isel:gw-stage w) 2) (isel::gx-cs-y x) 0)
-                isel:*gs-local-z* (if (= (isel:gw-stage w) 2) (isel::gx-cs-z x) 0))
-          (setq n (isel:grvspv-compile-stage st))))
+          (setq n (isel:grvspv-compile-iface st :sb-set 1 :sb-base 2 :sb-readonly (if cs 0 1) :img-set 0 :img-base 20
+                                             :lds-dwords (if cs (isel::gx-lds-dwords x) 0)
+                                             :local-x (if cs (isel::gx-cs-x x) 0) :local-y (if cs (isel::gx-cs-y x) 0)
+                                             :local-z (if cs (isel::gx-cs-z x) 0)))))
       (when (= n 0)
         ;; the opcode index + 1, #x10000 + a construct's why, #x20000 the module's words did not fit
         (setq *ps4-failed-op* (if (= (isel:gx-failed x) 0) #x20000 (isel:gx-failed x)))

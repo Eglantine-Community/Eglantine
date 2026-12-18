@@ -298,7 +298,7 @@
 (defconstant +gs-phis+ 4096 "θ values carried at once (nested loops' together)")
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (export '(grvspv-compile grvspv-compile-stage grvspv-compile-vs grvspv-compile-fs
+  (export '(grvspv-compile grvspv-compile-stage grvspv-compile-iface grvspv-compile-vs grvspv-compile-fs
             *gs-iface* *gs-use-iface* *gs-harness* *gs-nan-preserve* *gs-denorm-preserve* *gs-allow-fpow*
             *gs-sb-set* *gs-sb-base* *gs-sb-readonly* *gs-img-set* *gs-img-base*
             *gs-lds-dwords* *gs-local-x* *gs-local-y* *gs-local-z*
@@ -1669,6 +1669,18 @@
   "lower the active grv graph for STAGE (vertex, fragment, or compute) -> words in *GS-WORDS*, or 0"
   (declare (type u32 stage))
   (grvspv-compile-stage-raw stage *gs-spec-wg* *gs-spec-wg-id* *gs-spec-wg-default*))
+
+(defun grvspv-compile-iface (stage &key (sb-set 0) (sb-base 0) (sb-readonly 1) (img-set 0) (img-base 20)
+                                        (lds-dwords 0) (local-x 0) (local-y 0) (local-z 0)
+                                        (nan-preserve 0) (allow-fpow 0))
+  "lower the active grv graph using *GS-IFACE* with explicit binding/stage knobs -> words in *GS-WORDS*, or 0"
+  (declare (type u32 stage sb-set sb-base sb-readonly img-set img-base lds-dwords local-x local-y local-z nan-preserve allow-fpow))
+  (setq *gs-use-iface* 1 *gs-harness* 0 *gs-denorm-preserve* 0
+        *gs-sb-set* sb-set *gs-sb-base* sb-base *gs-sb-readonly* sb-readonly
+        *gs-img-set* img-set *gs-img-base* img-base
+        *gs-lds-dwords* lds-dwords *gs-local-x* local-x *gs-local-y* local-y *gs-local-z* local-z
+        *gs-nan-preserve* nan-preserve *gs-allow-fpow* allow-fpow)
+  (prog1 (grvspv-compile-stage-raw stage 0 0 0) (setq *gs-use-iface* 0)))
 
 (defun grvspv-compile-vs ()
   "lower the active grv graph as a Vertex SPIR-V module -> words in *GS-WORDS*, or 0"

@@ -1367,6 +1367,16 @@
     (declare (type u32 at))
     (if (> (+ at (* 16 1024 1024)) (pr-upload-size p)) #xFFFFFFFF at)))
 
+(defmacro present-ubo-align () (or (vk-limit isa.vk::min-uniform-buffer-offset-alignment) 256))
+(defmacro present-nan-preserve () (if (vk-limit isa.vk::shader-signed-zero-inf-nan-preserve-float32) 1 0))
+
+(defun present-ubo-alloc (p bytes)
+  "allocate BYTES at minUniformBufferOffsetAlignment in P's upload buffer -> offset, or #xFFFFFFFF"
+  (declare (type present p) (type u32 bytes))
+  (let ((at (logand (+ (pr-upload p) (- (present-ubo-align) 1)) (lognot (- (present-ubo-align) 1)))))
+    (declare (type u32 at))
+    (if (> (+ at bytes) (pr-upload-size p)) #xFFFFFFFF (progn (setf (pr-upload p) (+ at bytes)) at))))
+
 (defmacro define-present-skip (name skips-var why-var &optional count-var (limit 9))
   "Define a presenter skip counter function NAME incrementing SKIPS-VAR, recording WHY-VAR (and COUNT-VAR[why]),
    and notifying PRESENT-SKIP."

@@ -517,15 +517,20 @@
          1))))
 
 (defmacro pair-prepare-sampled-unit
-    ((c p g u sampler-key enabled-p &key (depth-rtt nil) (allow-3d nil)) texture-image-form)
+    ((c p g u sampler-key enabled-p &key (depth-rtt nil) (color-only-rtt nil) (allow-3d nil) (allow-cube nil))
+     texture-image-form)
   "Populate pair-cache C's layout, view, and sampler for unit U from abstract gfx G: RTT colour/depth target,
    cached texture image (from TEXTURE-IMAGE-FORM -> slot+1 or 0), or 1x1 dummy fallback."
   (let ((cv (gensym "PC")) (pv (gensym "P")) (gv (gensym "G")) (uv (gensym "U")) (skv (gensym "KEY"))
         (en (gensym "EN")) (tgt (gensym "TGT")) (img (gensym "IMG")) (vk (gensym "VK"))
-        (dp (gensym "DEPTH")) (ent (gensym "ENT")) (code (gensym "CODE")) (srgb (gensym "SRGB")))
-    `(let* ((,cv ,c) (,pv ,p) (,gv ,g) (,uv ,u) (,skv ,sampler-key) (,en (if ,enabled-p 1 0))
-            (,tgt (if (/= ,en 0) (present-target-at ,pv (gfx-ref ,gv texture ,uv address)) 0)))
-       (declare (type pair-cache ,cv) (type present ,pv) (type gfx ,gv) (type u8 ,uv) (type u64 ,skv) (type u32 ,en ,tgt))
+        (dp (gensym "DEPTH")) (ent (gensym "ENT")) (code (gensym "CODE")) (srgb (gensym "SRGB")) (cb (gensym "CUBE")))
+    `(let* ((,cv ,c) (,pv ,p) (,gv ,g) (,uv ,u) ,@(when sampler-key `((,skv ,sampler-key))) (,en (if ,enabled-p 1 0))
+            (,tgt (if (/= ,en 0)
+                      (,(if color-only-rtt 'present-color-target-at 'present-target-at)
+                       ,pv (gfx-ref ,gv texture ,uv address))
+                      0)))
+       (declare (type pair-cache ,cv) (type present ,pv) (type gfx ,gv) (type u8 ,uv)
+                ,@(when sampler-key `((type u64 ,skv))) (type u32 ,en ,tgt))
        (setf (aref (pc-layouts ,cv) ,uv) (vk-value VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
        (cond ((= ,en 0)
               (setf (pc-tex-failed ,cv) (+ (pc-tex-failed ,cv) 1) (aref (pc-views ,cv) ,uv) (pair-dummy ,cv ,pv 0)))
@@ -555,17 +560,23 @@
                 (if (= ,ent 0)
                     (setf (pc-tex-failed ,cv) (+ (pc-tex-failed ,cv) 1) (aref (pc-views ,cv) ,uv) (pair-dummy ,cv ,pv 0))
                     (let* ((,code (gfx-ref ,gv texture ,uv format)) (,vk (aref (pc-tex-vkformat ,cv) (- ,ent 1)))
-                           (,srgb (if (and (= (gfx-ref ,gv texture ,uv srgb) 7) (/= (vk-srgb-format ,vk) 0)) 1 0)))
-                      (declare (type u32 ,code ,vk ,srgb))
+                           (,srgb (if (and (= (gfx-ref ,gv texture ,uv srgb) 7) (/= (vk-srgb-format ,vk) 0)) 1 0))
+                           ,@(when allow-cube `((,cb (if (= (gfx-ref ,gv texture ,uv kind) (gfx-code texture-kind cube)) 1 0)))))
+                      (declare (type u32 ,code ,vk ,srgb ,@(when allow-cube `(,cb))))
                       (setf (aref (pc-views ,cv) ,uv)
                             (pair-view-of ,cv ,pv (aref (pc-tex-image ,cv) (- ,ent 1)) (if (/= ,srgb 0) (vk-srgb-format ,vk) ,vk)
-                                          ,(if allow-3d
-                                               `(if (= (gfx-ref ,gv texture ,uv kind) (gfx-code texture-kind d3))
-                                                    (vk-value VK_IMAGE_VIEW_TYPE_3D) (vk-value VK_IMAGE_VIEW_TYPE_2D))
-                                               `(vk-value VK_IMAGE_VIEW_TYPE_2D))
+                                          ,(cond (allow-3d
+                                                  `(if (= (gfx-ref ,gv texture ,uv kind) (gfx-code texture-kind d3))
+                                                       (vk-value VK_IMAGE_VIEW_TYPE_3D) (vk-value VK_IMAGE_VIEW_TYPE_2D)))
+                                                 (allow-cube
+                                                  `(if (/= ,cb 0) (vk-value VK_IMAGE_VIEW_TYPE_CUBE) (vk-value VK_IMAGE_VIEW_TYPE_2D)))
+                                                 (t `(vk-value VK_IMAGE_VIEW_TYPE_2D)))
                                           (present-vk-tex-swizzle ,code ,gv ,uv 0)
-                                          (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))))))
-       (setf (aref (pc-samplers ,cv) ,uv) (pair-sampler-key ,cv ,pv ,gv ,uv ,skv))
+                                          (vk-value VK_IMAGE_ASPECT_COLOR_BIT)
+                                          ,(if allow-cube `(gfx-ref ,gv texture ,uv levels) 1)
+                                          ,(if allow-cube `(if (/= ,cb 0) 6 1) 1))))))))
+       (setf (aref (pc-samplers ,cv) ,uv)
+             ,(if sampler-key `(pair-sampler-key ,cv ,pv ,gv ,uv ,skv) `(pair-sampler ,cv ,pv ,gv ,uv)))
        nil)))
 
 (defmacro pair-prepare-storage-images
@@ -692,3 +703,40 @@
                      (aref (pc-va-offset ,cv) ,slv) ,at-var (aref (pc-va-run ,cv) ,slv) ,rv
                      (aref (pc-va-writes ,cv) ,slv) ,wv (aref (pc-va-uploads ,cv) ,slv) (pr-uploads ,pv))))
          ,at-var))))
+
+;;; ---- 512-entry staged shader module cache ---------------------------------------------------------
+
+(defstruct (stage-cache (:conc-name sc-))
+  (key (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
+  (handle (make-array 512 :element-type 'u64 :initial-element 0) :type (simple-array u64 (512)))
+  (inputs (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
+  (samplers (make-array 512 :element-type 'u32 :initial-element 0) :type (simple-array u32 (512)))
+  (aux (make-array 512 :element-type 'u16 :initial-element 0) :type (simple-array u16 (512)))
+  (count 0 :type u32) (next 0 :type u32))
+
+(defun stage-cache-reset (sc device)
+  "forget every cached shader module in SC (destroying handles when DEVICE /= 0)"
+  (declare (type stage-cache sc) (type u64 device))
+  (unless (= device 0)
+    (dotimes (i (sc-count sc)) (host-vk-destroy-shader-module device (aref (sc-handle sc) i) 0)))
+  (setf (sc-count sc) 0 (sc-next sc) 0)
+  nil)
+
+(defun stage-cache-find (sc key)
+  "find KEY in stage-cache SC -> slot + 1, or 0 on miss"
+  (declare (type stage-cache sc) (type u64 key))
+  (dotimes (i (sc-count sc) 0)
+    (when (= (aref (sc-key sc) i) key) (return (+ i 1)))))
+
+(defun stage-cache-store (sc p key handle inputs samplers aux)
+  "insert (KEY, HANDLE, INPUTS, SAMPLERS, AUX) into stage-cache SC with round-robin eviction -> slot"
+  (declare (type stage-cache sc) (type present p) (type u64 key handle) (type u32 inputs samplers) (type u16 aux))
+  (let ((slot (if (< (sc-count sc) 512) (sc-count sc) (sc-next sc))))
+    (declare (type u32 slot))
+    (if (< (sc-count sc) 512)
+        (setf (sc-count sc) (+ (sc-count sc) 1))
+        (progn (host-vk-destroy-shader-module (pr-device p) (aref (sc-handle sc) slot) 0)
+               (setf (sc-next sc) (mod (+ slot 1) 512))))
+    (setf (aref (sc-key sc) slot) key (aref (sc-handle sc) slot) handle
+          (aref (sc-inputs sc) slot) inputs (aref (sc-samplers sc) slot) samplers (aref (sc-aux sc) slot) aux)
+    slot))

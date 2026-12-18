@@ -81,6 +81,12 @@
 (defparameter *detile-out* 0)           ; the last block's output words
 (defparameter *detile-dst* 0)           ; and its output's first word
 
+(defun detile-block-room-p (p at end-bytes)
+  "true when a detile block of END-BYTES at AT fits inside both P's upload buffer and +DETILE-WINDOW+"
+  (declare (type present p) (type u32 at end-bytes))
+  (and (<= (+ at end-bytes) (pr-upload-size p)) (<= end-bytes +detile-window+)
+       (<= at (- (pr-upload-size p) +detile-window+))))
+
 (defun detile-reserve (p src-bytes out-bytes)
   "a block of the upload space for SRC-BYTES of the guest's and OUT-BYTES of packed rows -> its offset, or
    #xFFFFFFFF when the frame's upload space or the window has no room"
@@ -91,8 +97,7 @@
          (out-words (floor (+ out-bytes 3) 4))
          (end (* 4 (+ dst out-words))))
     (declare (type u32 at src-words dst out-words end))
-    (when (or (> (+ src-bytes 64) +detile-window+) (> out-bytes +detile-window+) (> end +detile-window+)
-              (> (+ at end) (pr-upload-size p)) (> at (- (pr-upload-size p) +detile-window+)))
+    (when (or (> (+ src-bytes 64) +detile-window+) (> out-bytes +detile-window+) (not (detile-block-room-p p at end)))
       (return-from detile-reserve #xFFFFFFFF))
     (setf (pr-upload p) (+ at end) *detile-out* out-words *detile-dst* dst)
     (host-vkp-put32 at out-words)
