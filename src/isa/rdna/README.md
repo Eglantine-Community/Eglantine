@@ -387,7 +387,7 @@ cmake --build build --target rdna_filldev && build/tests/rdna_filldev
 
 ### Direct3D 12 on the raw AMD host
 
-`src/isel/dx12rdna.lisp` runs a guest's D3D12 commands here, compute
+`src/isa/dx12/stream.lisp` + `src/present/amframe.lisp` run a guest's D3D12 commands here, compute
 only (the maintainer chose this order: draws come with the graphics
 ring):
 

@@ -17,6 +17,10 @@
     #:present-shot
     ;; the GPU: a fill of guest memory, run on the device (amframe.lisp)
     #:present-am-gpu #:present-am-fill-guest #:present-am-submit #:present-am-status #:present-am-compute
+    ;; guest-agnostic compute-only core:gfx stream replay & kernel runner (amframe.lisp)
+    #:*am-gfx-clears* #:*am-gfx-clears-refused* #:*am-gfx-draws-refused* #:*am-gfx-dispatches*
+    #:present-am-gfx-reset #:present-am-gfx-say-once #:present-am-gfx-refuse-clear #:present-am-gfx-refuse-draw
+    #:present-am-gfx-flush #:present-am-define-compute-kernel #:present-am-gfx-dispatch
     ;; the raster compute API on amdgpu (amraster.lisp, sxspr.lisp)
     #:+put-span-words+
     #:present-raster-int64-p #:present-raster-memory #:present-raster-module-pipeline

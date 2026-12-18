@@ -17,6 +17,11 @@
   (rtvs (make-array 8 :element-type 'u64 :initial-element 0) :type (simple-array u64 (8)))
   (rtv-count 0 :type u32)
   (dsv 0 :type u64)
+  (t-ea (make-array 8 :element-type 'u32 :initial-element 0) :type (simple-array u32 (8)))
+  (t-pitch (make-array 8 :element-type 'u32 :initial-element 0) :type (simple-array u32 (8)))
+  (t-w (make-array 8 :element-type 'u32 :initial-element 0) :type (simple-array u32 (8)))
+  (t-h (make-array 8 :element-type 'u32 :initial-element 0) :type (simple-array u32 (8)))
+  (t-fmt (make-array 8 :element-type 'u32 :initial-element 0) :type (simple-array u32 (8)))
   (vb-bufs (make-array 16 :element-type 'u64 :initial-element 0) :type (simple-array u64 (16)))
   (vb-offs (make-array 16 :element-type 'u64 :initial-element 0) :type (simple-array u64 (16)))
   (clear-serial 0 :type u32)
@@ -32,7 +37,21 @@
   (setf (dxs-pipe-count s) 0 (dxs-current-pso s) 0 (dxs-rtv-count s) 0 (dxs-dsv s) 0
         (dxs-clear-serial s) 0 (dxs-draw-serial s) 0 (dxs-pso-dirty s) 1
         (core:gfx-clear-serial (dxs-gfx s)) 0 (core:gfx-draw-serial (dxs-gfx s)) 0)
+  (dotimes (i 8)
+    (setf (aref (dxs-rtvs s) i) 0 (aref (dxs-t-ea s) i) 0 (aref (dxs-t-pitch s) i) 0
+          (aref (dxs-t-w s) i) 0 (aref (dxs-t-h s) i) 0 (aref (dxs-t-fmt s) i) 0))
   (dotimes (i 16) (setf (aref (dxs-vb-bufs s) i) 0 (aref (dxs-vb-offs s) i) 0))
+  0)
+
+(defun dx12-stream-set-guest-target (att ea pitch width height fmt &optional (s *dx12-stream*))
+  "Name attachment ATT's guest render target: WIDTH x HEIGHT texels of DXGI format FMT at guest EA, PITCH bytes/row."
+  (declare (type u32 att ea pitch width height fmt) (type dx12-stream s))
+  (when (< att 8)
+    (setf (aref (dxs-t-ea s) att) ea (aref (dxs-t-pitch s) att) pitch (aref (dxs-t-w s) att) width
+          (aref (dxs-t-h s) att) height (aref (dxs-t-fmt s) att) fmt)
+    (when (= att 0)
+      (setf (core:gfx-pass-width (dxs-gfx s)) width (core:gfx-pass-height (dxs-gfx s)) height
+            (core:gfx-pass-layers (dxs-gfx s)) 1)))
   0)
 
 (defun dx12-stream-ensure-binding (slot g)
@@ -192,3 +211,60 @@
   (declare (type u32 vtx-count inst-count first-vtx first-inst) (type dx12-stream s))
   (core:gfx-draw (dxs-gfx s) (core:gfx-code draw-kind direct) vtx-count inst-count first-vtx 0 first-inst)
   0)
+
+;;; ---- clear-colour UNORM packing ([D3D11FS] 3.2.3.6, derived from core:texfmt) ----
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun dx12-channel-shift (f name)
+    (let ((bits (core::texfmt-field-bits f name :little)))
+      (when bits
+        (let ((at (mapcar (lambda (b) (+ (* 8 (car b)) (cdr b))) bits)))
+          (when (loop for x in at for k from (first at) always (= x k)) (first at))))))
+
+  (defun dx12-pack-plans ()
+    "((dxgi-code (channel shift bits) ...) ...): each 4-byte UNORM-channel DXGI format in core:texfmt."
+    (let ((out nil) (seen nil))
+      (dolist (f core::*texfmts* (nreverse out))
+        (let ((nm (string (core::tf-name f))))
+          (when (and (core::tf-host f) (core::tf-words f)
+                     (>= (length nm) 12) (string= "DXGI_FORMAT_" nm :end2 12)
+                     (not (member (core::tf-code f) seen))
+                     (= (reduce #'+ (mapcar #'first (core::tf-words f))) 32))
+            (let ((plan nil) (ok t))
+              (dolist (fl (core::texfmt-fields f))
+                (let ((ch (intern (symbol-name (first fl)) :keyword)) (bits (second fl)) (kind (third fl)))
+                  (cond ((eq ch :x))
+                        ((and (member ch '(:r :g :b :a)) (string= (symbol-name kind) "UNORM")
+                              (dx12-channel-shift f (first fl)))
+                         (push (list ch (dx12-channel-shift f (first fl)) bits) plan))
+                        (t (setq ok nil)))))
+              (push (core::tf-code f) seen)
+              (when (and ok plan) (push (cons (core::tf-code f) (nreverse plan)) out)))))))))
+
+(defun dx12-unorm (c bits)
+  "Float C as an UNORM of BITS bits ([D3D11FS] 3.2.3.6): NaN 0, clamped to [0, 1], round-to-nearest."
+  (declare (type single-float c) (type u32 bits))
+  (if (not (> c 0.0)) 0
+      (let ((m (- (ash 1 bits) 1)))
+        (declare (type u32 m))
+        (if (>= c 1.0) m (floor (+ (* c (float m 1.0)) 0.5))))))
+
+(defmacro define-dx12-pack-clear ()
+  (let ((plans (dx12-pack-plans)))
+    `(progn
+       (defun dx12-clear-format-p (fmt)
+         (declare (type u32 fmt))
+         (case fmt ,@(mapcar (lambda (p) `(,(car p) 1)) plans) (otherwise 0)))
+       (defun dx12-pack-clear (fmt r g b a)
+         (declare (type u32 fmt) (type single-float r g b a) (ignorable r g b a))
+         (case fmt
+           ,@(mapcar (lambda (p)
+                       `(,(car p)
+                         (logior ,@(mapcar (lambda (c)
+                                             (destructuring-bind (ch shift bits) c
+                                               `(ash (dx12-unorm ,(ecase ch (:r 'r) (:g 'g) (:b 'b) (:a 'a)) ,bits)
+                                                     ,shift)))
+                                           (cdr p)))))
+                     plans)
+           (otherwise 0))))))
+(define-dx12-pack-clear)

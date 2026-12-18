@@ -804,7 +804,7 @@ they belong to.
   (read 2026-12-09), section 3.2.3.6 "FLOAT -> UNORM": a NaN is 0, the
   value clamped to [0, 1] (+INF 1, -INF 0), times 2^n - 1, plus 0.5, the
   fraction dropped; 0.6 ULP of tolerance. For the clear colour of
-  src/isel/dx12rdna.lisp (DX12RDNA-UNORM).
+  src/isa/dx12/stream.lisp (DX12-UNORM).
 
 ### Host: DirectX Bytecode (src/isa/dxbc)
 

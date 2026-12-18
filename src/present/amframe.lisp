@@ -570,3 +570,109 @@
     (setq *am-open* 0 *am-screen* 0 *am-gpu* 0 *am-bo-fill-target* -1 *am-bo-fill-out* -1)
     (setf (pr-open *present*) 0))
   nil)
+
+;;; ---- guest-agnostic compute-only core:gfx stream replay & kernel dispatch ----
+
+(declaim (type u64 *am-gfx-clears* *am-gfx-clears-refused* *am-gfx-draws-refused* *am-gfx-dispatches*)
+         (type u32 *am-gfx-said*)
+         (type (simple-array u32 (8)) *am-gfx-in*))
+(defvar *am-gfx-clears* 0)
+(defvar *am-gfx-clears-refused* 0)
+(defvar *am-gfx-draws-refused* 0)
+(defvar *am-gfx-dispatches* 0)
+(defvar *am-gfx-said* 0)
+(defvar *am-gfx-in* (make-array 8 :element-type 'u32 :initial-element 0))
+
+(defun present-am-gfx-reset ()
+  (setq *am-gfx-clears* 0 *am-gfx-clears-refused* 0 *am-gfx-draws-refused* 0
+        *am-gfx-dispatches* 0 *am-gfx-said* 0)
+  0)
+
+(defun present-am-gfx-say-once (bit text)
+  (declare (type u32 bit))
+  (when (= (logand *am-gfx-said* bit) 0)
+    (setq *am-gfx-said* (logior *am-gfx-said* bit))
+    (host-write-string text) (host-newline))
+  0)
+
+(defun present-am-gfx-refuse-clear (bit text)
+  (declare (type u32 bit))
+  (setq *am-gfx-clears-refused* (+ *am-gfx-clears-refused* 1))
+  (present-am-gfx-say-once bit text))
+
+(defun present-am-gfx-refuse-draw (text)
+  (setq *am-gfx-draws-refused* (+ *am-gfx-draws-refused* 1))
+  (present-am-gfx-say-once 1 text))
+
+(defun present-am-gfx-dispatch (code n vgprs float-mode nin w0 w1 out-ea)
+  "Dispatch a compiled compute kernel with W0 W1 (NIN inputs) writing its result to guest OUT-EA -> 1 or 0."
+  (declare (type (simple-array u32 (768)) code) (type u32 n vgprs float-mode nin w0 w1 out-ea))
+  (setf (aref *am-gfx-in* 0) w0 (aref *am-gfx-in* 1) w1)
+  (let ((r (present-am-compute code n vgprs float-mode *am-gfx-in* nin out-ea)))
+    (declare (type u32 r))
+    (when (= r 1) (setq *am-gfx-dispatches* (+ *am-gfx-dispatches* 1)))
+    r))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun am-ops-inputs (ops)
+    (let ((defs nil) (ins nil))
+      (dolist (o ops (length ins))
+        (dolist (a (fifth o))
+          (unless (or (integerp a) (member a defs) (member a ins)) (push a ins)))
+        (push (first o) defs)))))
+
+(defmacro present-am-define-compute-kernel (var count-name vgprs-name inputs-name op-lambda ops)
+  "Compile SSA OPS via grv-ops + OP-LAMBDA -> grvrdna-compile into static 768-dword array VAR."
+  (let ((n-in (am-ops-inputs ops))
+        (s-gl2 (intern "*GRV-GROUP-LOG2*" :isel)) (s-rst (intern "GRV-RESET" :isel))
+        (s-ops (intern "GRV-OPS" :isel)) (s-cmp (intern "GRVRDNA-COMPILE" :isel))
+        (s-why (intern "*GRVRDNA-WHY*" :isel)) (s-wk (intern "*GRVRDNA-WHY-KIND*" :isel))
+        (s-cd (intern "*RD-CODE*" :isel)) (s-pc (intern "*RD-PC*" :isel))
+        (s-vg (intern "*GRVRDNA-VGPRS*" :isel)))
+    `(progn
+       (declaim (type (simple-array u32 (768)) ,var))
+       (defvar ,var
+         (let ((a (make-array 768 :element-type 'u32 :initial-element 0)) (,s-gl2 0))
+           (,s-rst)
+           (,s-ops ,ops ,op-lambda)
+           (let ((n (,s-cmp)))
+             (when (= n 0) (error "amframe: no RDNA kernel for ~S (why ~D, kind ~D)" ',ops ,s-why ,s-wk))
+             (when (> n 768) (error "amframe: kernel of ~S is ~D dwords, 768 max" ',ops n))
+             (dotimes (i n a) (setf (aref a i) (aref ,s-cd i))))))
+       (defconstant ,count-name ,s-pc)
+       (defconstant ,vgprs-name ,s-vg)
+       (defconstant ,inputs-name ,n-in))))
+
+(defmacro present-am-gfx-flush (dg clear-serial-place draw-serial-place
+                                t-ea t-pitch t-w t-h t-fmt format-ok-fn pack-clear-fn
+                                no-target-msg bad-fmt-msg draw-msg)
+  "Flush any pending core:gfx clear (via present-am-fill-guest) or draw (refused) on the compute-only amdgpu host."
+  `(let* ((dg ,dg) (cs (core:gfx-clear-serial dg)) (ds (core:gfx-draw-serial dg)))
+     (declare (type u32 cs ds))
+     (when (/= cs ,clear-serial-place)
+       (setf ,clear-serial-place cs)
+       (when (/= (logand (core:gfx-clear-aspects dg) 1) 0)
+         (let* ((att (core:gfx-clear-attachment dg))
+                (fmt (if (< att 8) (aref ,t-fmt att) 0))
+                (tw (if (< att 8) (aref ,t-w att) 0)) (th (if (< att 8) (aref ,t-h att) 0))
+                (x (max 0 (core:gfx-clear-x dg))) (y (max 0 (core:gfx-clear-y dg)))
+                (w (if (= (core:gfx-clear-width dg) 0) tw (core:gfx-clear-width dg)))
+                (h (if (= (core:gfx-clear-height dg) 0) th (core:gfx-clear-height dg))))
+           (declare (type u32 att fmt tw th w h) (type s32 x y))
+           (cond
+             ((or (= tw 0) (= th 0)) (present-am-gfx-refuse-clear 4 ,no-target-msg))
+             ((= (,format-ok-fn fmt) 0) (present-am-gfx-refuse-clear 2 ,bad-fmt-msg))
+             (t (let ((cw (if (>= x tw) 0 (min w (- tw x)))) (ch (if (>= y th) 0 (min h (- th y)))))
+                  (declare (type u32 cw ch))
+                  (when (and (> cw 0) (> ch 0))
+                    (if (= (present-am-fill-guest
+                            (wrap 32 (+ (aref ,t-ea att) (* y (aref ,t-pitch att)) (* x 4)))
+                            (aref ,t-pitch att) cw ch
+                            (,pack-clear-fn fmt (core:gfx-clear-r dg) (core:gfx-clear-g dg)
+                                            (core:gfx-clear-b dg) (core:gfx-clear-a dg))) 1)
+                        (setq *am-gfx-clears* (+ *am-gfx-clears* 1))
+                        (setq *am-gfx-clears-refused* (+ *am-gfx-clears-refused* 1))))))))))
+     (when (/= ds ,draw-serial-place)
+       (setf ,draw-serial-place ds)
+       (present-am-gfx-refuse-draw ,draw-msg))
+     0))

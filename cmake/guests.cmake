@@ -2,7 +2,7 @@
 # A guest whose programs are in another guest ISA: XSPE_GUEST_PROGRAMS_<isa> in its src/isa/<isa>/files.cmake
 # (Direct3D 12's are DXIL). xspe_guests_expand puts each such ISA in the guests, before the guest that names
 # it, once: the pairs load in the guests' order (src/isel/files.cmake), and a command pair reads its program
-# pair (dx12rdna.lisp lowers DXIL through grv). A machine names only the API (src/sys/xsx: dx12).
+# command-stream replay goes through src/isa/dx12/stream.lisp + the host presenter (vkgfx / amframe). A machine names only the API (src/sys/xsx: dx12).
 # xspe_guests_expand(OUT guest ...)
 function(xspe_guests_expand out)
     set(all)

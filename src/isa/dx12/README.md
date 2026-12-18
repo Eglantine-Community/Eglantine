@@ -13,9 +13,10 @@ that D3D12's programs are DXIL (`XSPE_GUEST_PROGRAMS_dx12`), so the build
 puts `dxil` in the guests before `dx12` (`cmake/guests.cmake`). The pair
 glob of `src/isel/files.cmake` then gives each GPU host its two pairs,
 the program pair first. On both Vulkan and amdgpu DXIL goes through grv
-(`grvop.lisp`, `grvspv.lisp` / `grvrdna.lisp`) and `dx12vk` / `dx12rdna`
-is the one pair. A new GPU host gets D3D12 with a `dx12<host>` file and
-grv's back end, and no machine changes. Test: `isel_dx12_guest`.
+(`grvop.lisp`, `grvspv.lisp` / `grvrdna.lisp`) and D3D12 commands route through
+`src/isa/dx12/stream.lisp` onto the guest-agnostic presenters (`src/present/vkgfx.lisp`
+on Vulkan, `src/present/amframe.lisp` on amdgpu) with no per-pair `src/isel/dx12<host>.lisp`
+file and no machine changes. Test: `isel_dx12_guest`.
 
 ## Files
 
