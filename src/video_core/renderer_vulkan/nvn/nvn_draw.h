@@ -1044,11 +1044,16 @@ private:
         u64 address;
         u64 size;
         VkFormat format;
+        VkBuffer pool_buffer;
         VkBufferView view;
     };
     std::vector<TexelView> texel_views;
     u64 texel_views_seq{~u64{0}};
-    [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
+    [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture, bool storage = false);
+    [[nodiscard]] VkBufferView PoolTexelView(DrawPlan& plan, const Texture& texture, bool storage,
+                                             bool write);
+    [[nodiscard]] VkBufferView CreateTexelView(const TexelView& key, VkBuffer buffer, u64 offset);
+    [[nodiscard]] VkBufferView FindTexelView(const TexelView& key);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 

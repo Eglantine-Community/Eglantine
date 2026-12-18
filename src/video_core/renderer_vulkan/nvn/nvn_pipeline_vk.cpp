@@ -345,9 +345,8 @@ VC::DescriptorLayout PipelineCache::Impl::MergeLayouts(
             }
             for (const VC::DescriptorBinding& binding : stage->record->layout.bindings) {
                 if (!binding.supported) {
-                    issues.insert(fmt::format("{} [{} program {:016x}]", binding.issue,
-                                              StageNameOf(stage->record->stage),
-                                              stage->record->program_hash));
+                    issues.insert(fmt::format("{} {:016x}: {}", StageNameOf(stage->record->stage),
+                                              stage->record->program_hash, binding.issue));
                 }
             }
         }

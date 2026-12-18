@@ -444,6 +444,35 @@ movie is composited by a fragment shader that loads a 2560x1440 RGBA8 sRGB image
 was dropped (`texture ... cannot be bound as a storage image of shader type 2`, one
 `replay_ops_unsupported` per frame) and the screen stayed black.
 
+A texture whose target is a buffer has no image: it is bound as a texel buffer view of the pool's own
+buffer (`PoolTexelView`), tracked as a range of the draw plan like a storage buffer, so uploads,
+barriers and later reads see it. Inside an open pass a small range the CPU rewrote is copied to the
+arena instead, by the same rule as storage buffers (`TryCopyMirrorRangeToArena`). Guest bytes are
+only read (`TexelBufferView`) when the pool's buffer cannot be viewed: they lack what the GPU wrote.
+Unreal keeps its exposure in two such one-texel buffers, one written each frame. Storage texel
+buffers (Unreal's `RWBuffer`) were left unbound before.
+
+A shader can take its texture word and its sampler word from two uniform buffer words (Unreal's
+material tables). Nothing in the shader says which is which, but a texture id uses the low 20 bits
+and a sampler id the high 12, so the draw ORs both (`ReadBindingHandleWord`). For the texture type,
+`NvnEnvironment::CombineHandleWords` gives the pair a key of its own and asks for both words; the
+one that names a texture answers. Before, such bindings read a black dummy: Lies of P showed a black
+screen.
+
+Other shaders load the handle from a buffer at a computed offset. The texture pass records that
+computation as a handle program, which the replay evaluates per draw (`EvaluateHandleProgram`). Words
+of the program's own constants (c1) are folded into it when it is built (`FoldHandleProgram`,
+`Environment::ProgramConstant`), because the evaluation only reads the game's uniform buffers. A 1D
+fetch through such a handle is declared as a texel buffer: nothing tells its type at translation and
+Unreal's `Buffer` compiles to it. Before, Lies of P's compute passes read their handles from the wrong
+offset and its 3D scenes went black on some frames. A size query does not carry a type either. It takes
+the type of the sampled or storage image uses of the same handle program. Typed as 2D, the query on a
+volume returned a depth of 0 and the shader's bounds check discarded every write.
+
+A shader can also pick one of two handle tables with a select on a condition that a branch around the
+texture instruction already tests. `ConditionalSelectPass` replaces such a select with the side the
+branch proves (`KnownPredicate`), so the handle is a single table again.
+
 The same holds for an NVN texture view of another format of the same texel size: the view can be
 registered as an image even when the texture's own format cannot be stored. Every uncompressed
 colour format that cannot be stored but whose texel size has a storable unsigned integer format

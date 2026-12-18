@@ -981,6 +981,14 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         lowered_programs[stage] = GetLowered(source, stage);
         const auto& lowered_program = lowered_programs[stage].program;
         if (!lowered_program || !lowered_program->error.empty()) {
+            if (lowered_program && lowered_program->failed_instruction != ~0U &&
+                in.purpose == TranslateInput::Purpose::Demand) {
+                const auto& words = lowered_program->error_words;
+                LOG_ERROR(Render_Vulkan,
+                          "[nvn] shader {:016x} instruction {}: {:08x} {:08x} {:08x} {:08x}",
+                          source.hash, lowered_program->failed_instruction, words[0], words[1],
+                          words[2], words[3]);
+            }
             reject(source.hash, stage, "lower",
                    lowered_program ? lowered_program->error : std::string{"no result"});
             return false;

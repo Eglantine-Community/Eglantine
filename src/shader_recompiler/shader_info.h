@@ -463,6 +463,41 @@ std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& r
     };
     for (size_t pc = 0; pc < code.size();) {
         const HandleOp op = static_cast<HandleOp>(code[pc++]);
+template <typename ReadConstant>
+void FoldHandleProgram(std::span<const u32> code, std::vector<u32>& folded, ReadConstant&& read_constant) {
+    folded.clear();
+    for (size_t pc = 0; pc < code.size();) {
+        const HandleOp op = static_cast<HandleOp>(code[pc]);
+        size_t words = 1;
+        switch (op) {
+        case HandleOp::Cbuf:
+            words = 3;
+            break;
+        case HandleOp::Immediate:
+        case HandleOp::CbufDynamic:
+        case HandleOp::Storage:
+        case HandleOp::Tee:
+        case HandleOp::Load:
+            words = 2;
+            break;
+        default:
+            break;
+        }
+        words = (std::min)(words, code.size() - pc);
+        std::optional<u32> constant;
+        if (op == HandleOp::Cbuf && words == 3) {
+            constant = read_constant(code[pc + 1], code[pc + 2]);
+        }
+        if (constant) {
+            folded.push_back(static_cast<u32>(HandleOp::Immediate));
+            folded.push_back(*constant);
+        } else {
+            folded.insert(folded.end(), code.begin() + pc, code.begin() + pc + words);
+        }
+        pc += words;
+    }
+}
+
         const auto operand = [&]() -> u32 { return pc < code.size() ? code[pc++] : 0; };
         if (op == HandleOp::Immediate) {
             push(operand());

@@ -430,6 +430,75 @@ TEST_CASE("Hosts without handle table arrays keep the word the earlier search fi
     }
 }
 
+TEST_CASE("A select on a branch's own condition resolves inside that branch",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const Value depth{shader.Emit(Opcode::BitCastF32U32,
+                                  {shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})})};
+    const Value inside{shader.Emit(Opcode::FPOrdGreaterThan32, {depth, Value{1.0f}})};
+    const Value table{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0xe0U}})};
+    const Value other{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R1}})};
+    const Value address{shader.Emit(Opcode::SelectU32, {inside, table, other})};
+    const Value opposite{shader.Emit(
+        Opcode::SelectU32, {shader.Emit(Opcode::LogicalNot, {inside}), table, other})};
+    const Value unrelated{shader.Emit(
+        Opcode::SelectU32,
+        {shader.Emit(Opcode::FPOrdGreaterThan32, {depth, Value{2.0f}}), table, other})};
+    shader.Emit(Opcode::ConditionRef, {inside});
+    shader.block.AddBranch(&shader.left);
+    shader.block.AddBranch(&shader.merge);
+    shader.left.AddBranch(&shader.merge);
+    shader.program.blocks = {&shader.block, &shader.left, &shader.merge};
+    shader.program.post_order_blocks = {&shader.merge, &shader.left, &shader.block};
+    shader.insertion_block = &shader.left;
+    const Value taken{shader.Add(address, opposite)};
+    const Value kept{shader.Add(unrelated, Value{1U})};
+    shader.insertion_block = &shader.merge;
+    const Value after{shader.Add(address, Value{1U})};
+
+    Shader::Optimization::ConditionalSelectPass(shader.program);
+    CHECK(taken.Inst()->Arg(0) == table);
+    CHECK(taken.Inst()->Arg(1) == other);
+    CHECK(kept.Inst()->Arg(0) == unrelated);
+    CHECK(after.Inst()->Arg(0) == address);
+}
+
+TEST_CASE("Handles selected by shader values become a small table",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const Value depth{shader.Emit(Opcode::BitCastF32U32,
+                                  {shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})})};
+    const Value near_split{shader.Emit(Opcode::FPOrdGreaterThan32, {depth, Value{1.0f}})};
+    const Value far_split{shader.Emit(Opcode::FPOrdGreaterThan32, {depth, Value{2.0f}})};
+    const auto entry = [&](u32 offset) {
+        return shader.Emit(Opcode::LoadStorage32, {Value{1U}, Value{offset}});
+    };
+    const Value inner{shader.Emit(Opcode::SelectU32, {far_split, entry(8), entry(4)})};
+    const Value handle{shader.Emit(Opcode::SelectU32, {near_split, inner, entry(0)})};
+
+    SECTION("supported") {
+        auto& sample{shader.Sample(handle)};
+        shader.Run();
+        const auto& descriptor{shader.Descriptor(sample)};
+        REQUIRE(descriptor.count == 4);
+        CHECK(EvaluateTableElement(shader, descriptor, 0) == 0x1000);
+        CHECK(EvaluateTableElement(shader, descriptor, 1) == 0x1004);
+        CHECK(EvaluateTableElement(shader, descriptor, 2) == 0x1000);
+        CHECK(EvaluateTableElement(shader, descriptor, 3) == 0x1008);
+        CHECK_FALSE(sample.Arg(0).IsImmediate());
+    }
+    SECTION("one condition used twice") {
+        const Value twice{shader.Emit(Opcode::SelectU32, {near_split, entry(12), handle})};
+        const Value other{shader.Emit(Opcode::SelectU32, {near_split, twice, entry(0)})};
+        auto& sample{shader.Sample(other)};
+        shader.Run();
+        const auto& descriptor{shader.Descriptor(sample)};
+        REQUIRE(descriptor.count == 4);
+        CHECK(EvaluateTableElement(shader, descriptor, 0) == 0x1000);
+        CHECK(EvaluateTableElement(shader, descriptor, 1) == 0x100c);
+    }
+}
+
 TEST_CASE("Handle tracking skips the floating-point math a reused register leads to",
           "[video_core][texture_handles]") {
     HandleProgram shader;
@@ -490,4 +559,32 @@ TEST_CASE("A spilled shared index reads its handle table as a descriptor array",
     CHECK(evaluate(0) == 0x24001000U);
     CHECK(evaluate(3) == 0x24001000U + 3U * 96U);
     CHECK(evaluate(63) == 0x24001000U + 63U * 96U);
+}
+
+TEST_CASE("A size query takes its type from the other uses of its handle",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const Value handle{shader.Storage(0)};
+    IR::IREmitter ir{shader.block};
+    IR::Inst& query{*ir.ImageQueryDimension(handle, ir.Imm32(0U), ir.Imm1(true)).Inst()};
+    const auto write = [&](Shader::TextureType type) {
+        IR::TextureInstInfo flags{};
+        flags.type.Assign(type);
+        ir.ImageWrite(handle, ir.CompositeConstruct(ir.Imm32(0U), ir.Imm32(0U), ir.Imm32(0U)),
+                      ir.CompositeConstruct(ir.Imm32(0U), ir.Imm32(0U), ir.Imm32(0U),
+                                            ir.Imm32(0U)),
+                      flags);
+    };
+
+    SECTION("an image write") {
+        write(Shader::TextureType::Color3D);
+        shader.Run();
+        CHECK(query.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color3D);
+    }
+    SECTION("a sample wins over an image write") {
+        write(Shader::TextureType::ColorArray2D);
+        shader.Sample(handle, Shader::TextureType::ColorCube);
+        shader.Run();
+        CHECK(query.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorCube);
+    }
 }

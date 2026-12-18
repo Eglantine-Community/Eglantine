@@ -130,6 +130,14 @@ public:
 
     [[nodiscard]] virtual u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) = 0;
 
+    [[nodiscard]] virtual std::optional<u32> ProgramConstant(u32, u32) {
+        return std::nullopt;
+    }
+
+    [[nodiscard]] virtual u32 CombineHandleWords(u32 lhs, u32 rhs) {
+        return lhs | rhs;
+    }
+
     [[nodiscard]] virtual TextureType ReadTextureType(u32 raw_handle) = 0;
 
     [[nodiscard]] virtual TexturePixelFormat ReadTexturePixelFormat(u32 raw_handle) = 0;

@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -172,6 +173,8 @@ struct NvnTextureInfo {
     Shader::TextureType type{Shader::TextureType::Color2D};
     Shader::TexturePixelFormat format{Shader::TexturePixelFormat::A8B8G8R8_UNORM};
     bool is_integer{};
+
+    bool operator==(const NvnTextureInfo&) const = default;
 };
 using NvnTextureInfoFn = std::function<NvnTextureInfo(const NvnHandleRecord&)>;
 
@@ -197,6 +200,8 @@ public:
     }
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 cbuf_index, u32 cbuf_offset) override;
     [[nodiscard]] u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) override;
+    [[nodiscard]] std::optional<u32> ProgramConstant(u32 cbuf_index, u32 cbuf_offset) override;
+    [[nodiscard]] u32 CombineHandleWords(u32 lhs, u32 rhs) override;
     [[nodiscard]] Shader::TextureType ReadTextureType(u32 raw_handle) override;
     [[nodiscard]] Shader::TexturePixelFormat ReadTexturePixelFormat(u32 raw_handle) override;
     [[nodiscard]] bool IsTexturePixelFormatInteger(u32 raw_handle) override;
@@ -232,6 +237,7 @@ private:
     NvnEnvironmentOptions options;
     std::vector<NvnHandleRecord> records;
     std::unordered_map<u64, u32> record_index;
+    std::vector<std::pair<u32, u32>> handle_pairs;
     u32 texture_bound{};
     u32 local_memory_size{};
     u32 shared_memory_size{};
