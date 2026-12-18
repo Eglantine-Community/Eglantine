@@ -21,6 +21,8 @@ set(XSPE_PRESENT_VK
     ${CMAKE_CURRENT_LIST_DIR}/frame.lisp
     ${CMAKE_CURRENT_LIST_DIR}/envshade.lisp
     ${CMAKE_CURRENT_LIST_DIR}/envgx.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/covshade.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/spvadapt.lisp
     ${CMAKE_CURRENT_LIST_DIR}/paircache.lisp
     ${CMAKE_CURRENT_LIST_DIR}/picture.lisp
     ${CMAKE_CURRENT_LIST_DIR}/sxcd.lisp

@@ -79,7 +79,9 @@
                    (isel::mxspv-parts x) 1)
              (let ((n (isel::mxspv-translate-parts x 0)))
                (when (and (/= n 0) (/= key 0))
-                 (setq n (dev.gpu.nvgpu::mx-spv-adapt-int (isel::mxspv-sh x) stage key (isel::mxspv-words x) n)))
+                 (setq n (present:present-spv-adapt-interface (isel::mxspv-sh x) stage key
+                                                              (isel::mxspv-unit-base x) (isel::mxspv-unit-count x)
+                                                              (isel::mxspv-words x) n)))
                n))))
     ;; Cube FS: verify sps-iface recorded dim-cube (3) on unit 0
     (let* ((n (translate-at (gfx-code shade-stage fragment) #x400 0))

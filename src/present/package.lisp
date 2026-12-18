@@ -32,9 +32,11 @@
     #:rtcache-record #:rtcache-attached-p #:do-rtcache-overlapping #:rtcache-find-for-cpu
     #:with-rtcache-slot
     #:present-video-mode #:present-fit-rect #:pr-aspect-w #:pr-aspect-h
-    ;; the texture-environment stages as shaders (envshade.lisp)
+    ;; the texture-environment stages as shaders (envshade.lisp) and coverage resolve shaders (covshade.lisp)
     #:present-env-key #:present-env-module #:present-gx-key #:present-gx-module #:present-gx-copy-key
     #:present-gx-copy-module #:present-texture-shader-module
+    #:present-cov-open #:present-cov-close #:present-cov-sampler #:present-cov-bit-fs #:present-cov-resolve-fs
+    #:present-spv-adapt-interface
     ;; program cache (progs.lisp)
     #:+progs-entries+ #:*progs* #:*progs-evicted*
     #:progs-reset #:progs-find #:progs-check #:progs-store #:progs-gen #:progs-handle #:progs-mask

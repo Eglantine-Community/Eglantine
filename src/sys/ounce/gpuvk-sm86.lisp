@@ -1,11 +1,11 @@
-;;;; sm86vk.lisp - the pair SM86 -> Vulkan: Switch 2 (GA10F / SM86) shader interface glue.
+;;;; gpuvk-sm86.lisp - GA10F / SM86 shader loader glue for the Vulkan presenter.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Loaded by src/isel/files.cmake (XSPE_ISEL_SM86VK, needs sm53) after src/present and
-;;;; src/isel/sm86spv.lisp, before src/sys/nx/gpuvk.lisp. Provides only the SM86-specific
-;;;; SPH v4 header setup and 128-bit instruction read over GMMU-TRANSLATE for ISEL:SM86SPV;
-;;;; gpuvk.lisp parameterizes its single translation, emission, caching, and diagnostic path
-;;;; over package SM86VK when loaded, skipping SM53's translator instantiation.
+;;;; Loaded by src/sys/ounce/files.cmake (when XSPE_NVSASS_MODEL is sm86 and XSPE_GPU is not dx12)
+;;;; after src/present and src/isel/sm86spv.lisp, before src/sys/nx/gpuvk.lisp. Provides only the
+;;;; SM86-specific SPH v4 header setup and 128-bit instruction read over GMMU-TRANSLATE for
+;;;; ISEL:SM86SPV; gpuvk.lisp parameterizes its single translation, emission, caching, and
+;;;; diagnostic path over package SM86VK when loaded, skipping SM53's translator instantiation.
 
 (defpackage :sm86vk
   (:use :cl :core)
