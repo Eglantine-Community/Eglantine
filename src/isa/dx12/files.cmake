@@ -9,6 +9,12 @@ if(NOT XSPE_DX12_MODEL IN_LIST xspe_dx12_models)
     message(FATAL_ERROR "XSPE_DX12_MODEL=${XSPE_DX12_MODEL}: no such model (valid: ${xspe_dx12_models})")
 endif()
 
+# The texture surface layout (surf.lisp) reads isa.rdna's std-tile-offset. A build with RDNA loads the package and the tile
+# file in its rdna area, which comes before dx12 (src/sys/xsx/machine.cmake lists rdna first); a build without RDNA loads
+# them here, so the package exists. Not both: a test that loads both ISAs loads tile.lisp twice (see the round-4 report).
+if(NOT ("rdna" IN_LIST XSPE_GUESTS OR "rdna" IN_LIST XSPE_GPU_ISAS))
+    list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/../rdna/package.lisp ${CMAKE_CURRENT_LIST_DIR}/../rdna/tile.lisp)
+endif()
 list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/package.lisp
     ${CMAKE_CURRENT_LIST_DIR}/model/${XSPE_DX12_MODEL}.lisp
@@ -21,6 +27,7 @@ list(APPEND XSPE_LISP
     ${CMAKE_CURRENT_LIST_DIR}/gen/formats.lisp
     ${CMAKE_CURRENT_LIST_DIR}/layout.lisp
     ${CMAKE_CURRENT_LIST_DIR}/format.lisp
+    ${CMAKE_CURRENT_LIST_DIR}/surf.lisp
     ${CMAKE_CURRENT_LIST_DIR}/arena.lisp
     ${CMAKE_CURRENT_LIST_DIR}/defdx12.lisp
     ${CMAKE_CURRENT_LIST_DIR}/pipe.lisp
