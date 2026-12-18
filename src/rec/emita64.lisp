@@ -626,6 +626,20 @@
   (rec-a64 (a64w cbnz-64 :rt 10 :imm19 0))
   *rec-pos*)
 
+(defun rec-emit-link-guard-call (fn-addr)
+  "link guard that calls C predicate FN-ADDR(context, cell-index), preserving X9 (cell) and X15 (chain record),
+   and branches out when the returned C bool (W0 low byte) is nonzero -> where that branch ends"
+  (declare (type u64 fn-addr))
+  (rec-a64 (a64w stp-64-pre :rt 9 :rt2 15 :rn +a64-zr+ :imm7 #x7E))         ; stp x9, x15, [sp, #-16]!
+  (rec-mov-imm +a64-ip0+ (host-code-link-at 0))
+  (rec-a64 (a64w sub-addsub-shift-64 :rd 1 :rn 9 :rm +a64-ip0+ :shift 0 :imm6 0))
+  (rec-a64 (a64w ubfm-64 :rd 1 :rn 1 :n 1 :immr 5 :imms 63))               ; x1 = (cell - link0) >> 5
+  (rec-mov 0 (rec-reg :context))                                           ; x0 = context
+  (rec-emit-entry-call fn-addr 0)
+  (rec-a64 (a64w ldp-64-post :rt 9 :rt2 15 :rn +a64-zr+ :imm7 2))          ; ldp x9, x15, [sp], #16
+  (rec-a64 (a64w ands-log-imm-32 :rd +a64-zr+ :rn 0 :n 0 :immr 0 :imms 7)) ; tst w0, #0xff
+  (rec-a64-bcond 1))                                                       ; b.ne out
+
 (defmacro rec-bulk-dst-reg () 10)
 (defmacro rec-bulk-src-reg () 11)
 (defmacro rec-bulk-tmp-reg () 12)

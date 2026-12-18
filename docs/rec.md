@@ -55,7 +55,7 @@ plan calls the interpreter. So coverage only changes speed, never results.
 | `block.lisp` | the block table, keyed by address and mode; the translator of a guest that gives block.lisp's hooks |
 | `lcode.lisp` | `define-local-code`: the block table of a guest whose code lives in a writable memory of its own (the SPU's local store), blocks found by their words |
 | `guest.lisp` | `define-rec-guest`, `define-rec-auto-guest`, `define-rec-block-guest`: a guest's interface (its emitters, block ends and hooks, interpreter entries, translator and lookup) made from its declarations, one form a guest |
-| `a32x86.lisp` | the AArch32 guest's glue (below, "AArch32"; its map is derived by `define-auto-regmap`): it gives block.lisp's hooks and is translated by `rec-translate-key` |
+| `a32.lisp` | the AArch32 guest's host-neutral glue (below, "AArch32"; its map is derived by `define-auto-regmap`): it gives block.lisp's hooks and is translated by `rec-translate-key` |
 | `a64.lisp` | the A64 guest's host-neutral glue (below, "A64"): its register map is derived via `define-auto-regmap`, its memory the wide space |
 | `place.lisp` | `define-place-prices`, `define-placement`: each instruction's price on the CPU host and on the GPU, and a program priced whole to choose where it runs |
 | `ppc.lisp` | the PowerPC guest's host-neutral glue (shared across `x86`, `i386` and `a64`): `rec-ppu-guest`, `host-code-run`, `define-rec-run-loops`, the scheduler's step, and GameCube blocks |
@@ -565,7 +565,7 @@ check mode), and `rec-reset`.
 
 ### The SPU
 
-The SPU's glue (`define-auto-regmap`, `spux86.lisp`) declares it
+The SPU's host-neutral glue (`define-auto-regmap`, `spu.lisp`) declares it
 `(define-rec-guest :spu ... :table :local)`: its blocks are in the local
 code table (`define-local-code isa.spu::spu`, one instance per local
 store, refused at build time when the HLE's SPU pool is larger), its
@@ -865,7 +865,7 @@ interpreter's) is in `src/sys/vita/README.md`, "Open items".
 The second guest: A32, T32 and T16 on one state (`src/isa/a32`), the auto pair
 `src/isel/a32x86.lisp` (`define-auto-pair "a32x86"` over `front.lisp` / `autopair.lisp`,
 searching A32, T32 and T16 with `:strategy :best`, `:limit 3600`) and
-`src/rec/a32x86.lisp` (its map is derived by `define-auto-regmap`). The generic
+`src/rec/a32.lisp` (its map is derived by `define-auto-regmap`). The generic
 parts gained what a second guest needs, each a constant of the build:
 
 | Need | Where |
@@ -882,7 +882,7 @@ plans (docs/norm.md, topic 2): an instruction's flags are four writes, each
 covered on its own (N: SUB then BT and SETB; Z: SETE; C: CMP and SETBE; V
 from the operands' signs [HD13]) and put in the CPSR word. A flag a later
 instruction of the block writes before anything reads the CPSR is dead (the
-flags' liveness in a block, `a32x86.lisp`; the flags are N, Z, C, V, Q and
+flags' liveness in a block, `a32.lisp`; the flags are N, Z, C, V, Q and
 GE, isel's `a32-live-mask`): going from the block's last instruction to its
 first (`rec-block-counted`, a hook of `block.lisp`), each one's dead flags
 are those no instruction after it reads (its plans, its condition, an
@@ -950,7 +950,7 @@ list has no plan: it writes more than `*a32-max-writes*` registers, each
 under a test of its bit.
 
 **The run loop.** `src/sys/vita/cpu.lisp` runs the instructions at the pc
-through `cpu-steps`, which `a32x86.lisp` redefines: a block when it fits in
+through `cpu-steps`, which `a32.lisp` redefines: a block when it fits in
 what is left of the run's budget, else one interpreted step. The HLE's
 thunks are addresses the loop dispatches before it runs a block, so their
 calls and the scheduler's thread switches (which copy the state struct)
@@ -960,7 +960,7 @@ interpreter.
 **The GBA's board.** The GBA (`src/sys/gbads`, the a32-bus switch) counts
 the cycles of every access of its CPU, its fetches too, and runs its events
 and takes its interrupts between instructions. Its loop asks `cpu-block`
-(`a32x86.lisp`) to run the block at the pc. A block holds only code the
+(`a32.lisp`) to run the block at the pc. A block holds only code the
 bus says it may (`code-block-p`: the cartridge's ROM but the GPIO port's
 registers, the first mirror of EWRAM and IWRAM), read through the bus's
 `peek`. No load or store has a plan there (each goes through the bus), so

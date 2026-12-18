@@ -753,6 +753,33 @@
   (rec-x86 (rec-form jne.rel32) 0 0 0 0)
   *rec-pos*)
 
+(defun rec-emit-link-guard-call (fn-addr)
+  "link guard that calls C predicate FN-ADDR(context, cell-index), preserving membase, context, chain record
+   and cell registers, and branches out when the returned C bool is nonzero -> where that branch ends"
+  (declare (type u64 fn-addr) (ignorable fn-addr))
+  (rec-host-case
+    :x86-64 ((rec-x86 (rec-form push.r64) 0 (rec-reg :membase) 0 0)
+             (rec-x86 (rec-form push.r64) 0 (rec-reg :context) 0 0)
+             (rec-x86 (rec-form push.r64) 0 1 0 0)
+             (rec-x86 (rec-form push.r64) 0 2 0 0)
+             (rec-mov 6 2)                                                 ; rsi: the cell's address
+             (rec-x86 (rec-form mov.r64.imm64) 0 0 0 (host-code-link-at 0))
+             (rec-bytes-address 8)
+             (rec-x86 (rec-form sub.r64.r/m64) 6 0 0 0)                    ; less the first cell's
+             (rec-x86 (rec-form shr.r/m64.imm8) 0 6 0 5)                   ; its index, 32 bytes each
+             (rec-mov 7 (rec-reg :context))                                ; rdi: the state
+             (rec-x86 (rec-form mov.r64.imm64) 0 0 0 fn-addr)
+             (rec-bytes-address 8)
+             (rec-x86 (rec-form call.r/m64) 0 0 0 0)
+             (rec-x86 (rec-form pop.r64) 0 2 0 0)
+             (rec-x86 (rec-form pop.r64) 0 1 0 0)
+             (rec-x86 (rec-form pop.r64) 0 (rec-reg :context) 0 0)
+             (rec-x86 (rec-form pop.r64) 0 (rec-reg :membase) 0 0)
+             (rec-x86 (rec-form test.r/m8.r8) 0 0 0 0)
+             (rec-x86 (rec-form jne.rel32) 0 0 0 0)
+             *rec-pos*)
+    :i386 (0)))
+
 (defmacro rec-bulk-dst-reg () 7)
 (defmacro rec-bulk-src-reg () 6)
 (defmacro rec-bulk-tmp-reg () 0)

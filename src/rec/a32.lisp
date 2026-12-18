@@ -1,9 +1,9 @@
-;;;; a32x86.lisp - AArch32 on x86-64: the emitters, the conditions, the IT block, the step entries and the run loop.
+;;;; a32.lisp - AArch32 host-neutral recompiler glue: emitters, conditions, IT blocks, step entries and run loop.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The glue of the AArch32 guest (src/isa/a32: A32, T32 and T16 on one
-;;;; state) on the x86-64 host, with its register map (a32x86m.lisp); the
-;;;; rest of src/rec is guest-neutral (docs/rec.md).
+;;;; The host-neutral glue of the AArch32 guest (src/isa/a32: A32, T32 and T16
+;;;; on one state), paired with its derived register map (define-auto-regmap);
+;;;; the rest of src/rec is guest-neutral (docs/rec.md).
 ;;;;
 ;;;; A block is keyed by its address, its instruction set (the CPSR's T bit)
 ;;;; and ITSTATE, so the translator knows both when it translates (a block
@@ -82,7 +82,7 @@
 
 (defmacro define-a32-emitters ()
   (let ((defs nil) (cases (list (list) (list) (list))) (count 0))
-    (dolist (x (a32-x86-tilings))
+    (dolist (x (rec-host-tilings 'isa.a32::a32 'isa.a32::arm))
       (destructuring-bind (name isa &rest variants) x
         ;; a variant isel covers and the map cannot hold says so, with the numbers: where its guards hold
         ;; the instruction is the interpreter's
@@ -474,10 +474,8 @@
   (when (/= *rec-it-now* *rec-it-cpsr*)
     (let ((it *rec-it-now*) (off (rec-state-off cpsr)))
       ;; IT[7:2] at 15-10, IT[1:0] at 26-25 (state.lisp)
-      (rec-x86-ctx-imm (x86-form-index 'and.r/m32.imm32) off (wrap 32 (lognot #x0600FC00)))
-      (when (/= it 0)
-        (rec-x86-ctx-imm (x86-form-index 'or.r/m32.imm32) off
-                         (logior (ash (ash it -2) 10) (ash (logand it 3) 25))))
+      (rec-slot-mask-update off #x0600FC00
+                            (if (/= it 0) (logior (ash (ash it -2) 10) (ash (logand it 3) 25)) 0))
       (setq *rec-it-cpsr* it)))
   nil)
 
@@ -548,14 +546,10 @@
              ;; a skipped branch leaves the next pc the next instruction
              (when (= *rec-writes-npc* 1)
                (rec-store-pc (rec-npc-off) (+ at (if (= set 2) 2 4))))
-             (let ((r (rec-cond-value c t)))
-               (rec-x86 (x86-form-index 'test.r/m32.r32) r r 0 0)
-               (rec-x86 (x86-form-index 'je.rel32) 0 0 0 0)
-               (setq *rec-cond-patch* *rec-pos*)))
+             (setq *rec-cond-patch* (rec-cond-skip (rec-cond-value c t))))
            (rec-native-set set idx word t)
            (when (/= *rec-cond-patch* 0)
-             (let ((d (- *rec-pos* *rec-cond-patch*)) (p (- *rec-cond-patch* 4)))
-               (dotimes (k 4) (setf (aref *rec-code* (+ p k)) (ldb (byte 8 (* 8 k)) d)))))
+             (rec-patch-rel32 *rec-cond-patch*))
            t))))
 
 (defun rec-count-one (insn)
@@ -835,28 +829,8 @@
        (defun rec-links-p () t)
 
        (defun rec-emit-link-guard ()
-         ;; the exit's call of REC-BOARD-LINK with the state and its cell's index, RCX (the chain record) and RDX
-         ;; (the cell's address) kept, as the state and memory registers: true goes back to the run loop
-         (rec-x86 (rec-form push.r64) 0 (rec-reg :membase) 0 0)
-         (rec-x86 (rec-form push.r64) 0 (rec-reg :context) 0 0)
-         (rec-x86 (rec-form push.r64) 0 1 0 0)
-         (rec-x86 (rec-form push.r64) 0 2 0 0)
-         (rec-mov 6 2)                                                            ; rsi: the cell's address
-         (rec-x86 (rec-form mov.r64.imm64) 0 0 0 (host-code-link-at 0))
-         (rec-bytes-address 8)
-         (rec-x86 (rec-form sub.r64.r/m64) 6 0 0 0)                               ; less the first cell's
-         (rec-x86 (rec-form shr.r/m64.imm8) 0 6 0 5)                              ; its index, 32 bytes each
-         (rec-mov 7 (rec-reg :context))                                           ; rdi: the state
-         (rec-x86 (rec-form mov.r64.imm64) 0 0 0 (entry-address rec-board-link))
-         (rec-bytes-address 8)
-         (rec-x86 (rec-form call.r/m64) 0 0 0 0)
-         (rec-x86 (rec-form pop.r64) 0 2 0 0)
-         (rec-x86 (rec-form pop.r64) 0 1 0 0)
-         (rec-x86 (rec-form pop.r64) 0 (rec-reg :context) 0 0)
-         (rec-x86 (rec-form pop.r64) 0 (rec-reg :membase) 0 0)
-         (rec-x86 (rec-form test.r/m8.r8) 0 0 0 0)
-         (rec-x86 (rec-form jne.rel32) 0 0 0 0)
-         *rec-pos*)
+         ;; the exit's call of REC-BOARD-LINK with the state and its cell's index: true goes back to the run loop
+         (rec-emit-link-guard-call (entry-address rec-board-link)))
 
        ;; the block at ENTRY and those its normal exits link to, within LEFT instructions; the reference follows the
        ;; cells as the exits' code does, the board asked first (REC-BOARD-LINK)

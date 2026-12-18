@@ -302,7 +302,7 @@ if("a32" IN_LIST XSPE_GUESTS AND XSPE_HOST STREQUAL "x86")
     endforeach()
     xspe_eval_test(rec_fieldpin ${rec_fieldpin_lisp} ${CMAKE_CURRENT_LIST_DIR}/fieldpin.lisp)
 endif()
-# Where the SPU's blocks end on IA-32 (src/rec/spui386.lisp, the PS3 on MS-DOS), in any build: a stop
+# Where the SPU's blocks end on IA-32 (src/rec/spu.lisp, the PS3 on MS-DOS), in any build: a stop
 # and a halt end theirs, as on x86-64
 i386_files(rec_spu_i386 i686 ${PROJECT_SOURCE_DIR}/tests/isa/x86/ia32/feat0.lisp)
 set(rec_spu_i386_lisp ${XSPE_CORE} ${XSPE_SPU} ${rec_spu_i386} ${PROJECT_SOURCE_DIR}/src/isa/x86/ia32/cost/p6.lisp
@@ -312,7 +312,7 @@ foreach(f package regmap)
     list(APPEND rec_spu_i386_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
 endforeach()
 xspe_rec_auto_regmap(rec_spu_i386_lisp "${rec_auto_gen}" spu i386)
-foreach(f hosts emit emitx86 vec space gen genx86 block lcode guest spui386)
+foreach(f hosts emit emitx86 vec space gen genx86 block lcode guest spu)
     list(APPEND rec_spu_i386_lisp ${PROJECT_SOURCE_DIR}/src/rec/${f}.lisp)
 endforeach()
 xspe_eval_test(rec_spui386_ends ${rec_spu_i386_lisp} ${CMAKE_CURRENT_LIST_DIR}/spui386ends.lisp)
@@ -535,7 +535,7 @@ set(rec_spu ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_SPUX86} ${rec_core}/p
 xspe_eval_test(rec_spuenc ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${rec_spu} ${rec_t}/spuenc.lisp)
 # its SPU plan search (spuglue.lisp's, in the pinned selection)
 xspe_search_fixture(rec_spuenc_search TESTS rec_spuenc INPUT ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${rec_spu})
-# SPU channel call lowering (rdch, wrch, rchcnt) through spux86.lisp: decode, block formation,
+# SPU channel call lowering (rdch, wrch, rchcnt) through spu.lisp: decode, block formation,
 # stall/resume, outbound mbox, MFC DMA, halt, and lockstep checks against the interpreter
 set(rec_spu_full ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86}
     ${XSPE_ISEL_CORE} ${XSPE_ISEL_X86} ${XSPE_ISEL_SPUX86}
@@ -544,9 +544,9 @@ xspe_rec_auto_regmap(rec_spu_full "${rec_auto_gen}" spu x86)
 list(APPEND rec_spu_full
     ${rec_core}/hosts.lisp ${rec_core}/emit.lisp ${rec_core}/emitx86.lisp ${rec_core}/vec.lisp ${rec_core}/space.lisp
     ${rec_core}/gen.lisp ${rec_core}/genx86.lisp ${rec_core}/block.lisp ${rec_core}/lcode.lisp
-    ${rec_core}/guest.lisp ${rec_core}/place.lisp ${rec_core}/spux86.lisp)
+    ${rec_core}/guest.lisp ${rec_core}/place.lisp ${rec_core}/spu.lisp)
 xspe_eval_test(rec_spuchan ${rec_spu_full} ${rec_t}/spuchan.lisp)
-# its SPU plan search (src/rec/spux86.lisp's define-rec-guest)
+# its SPU plan search (src/rec/spu.lisp's define-rec-guest)
 xspe_search_fixture(rec_spuchan_search TESTS rec_spuchan INPUT ${rec_spu_full})
 # each host's 128-bit moves name forms the x86 description has (vec.lisp)
 xspe_eval_test(rec_vmoves ${XSPE_CORE} ${XSPE_SPU} ${XSPE_X86} ${XSPE_ISEL_CORE} ${rec_core}/package.lisp

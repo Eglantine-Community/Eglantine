@@ -15,6 +15,8 @@ include(${CMAKE_CURRENT_LIST_DIR}/pairplans.cmake)
 set(XSPE_REC_PAIR_MODELS_mipsx86 vr4300 r5900 r3000a allegrex)
 set(XSPE_REC_PAIR_MODELS_mipsi386 vr4300 r3000a)
 set(XSPE_REC_PAIR_MODELS_m68kx86 m68000)
+# pairs whose isel plans come from a host-neutral guest-<isa>.lisp (not <guest><host>.lisp or XSPE_AUTO_PAIR_*)
+set(XSPE_REC_PAIR_spui386 ON)
 set(XSPE_REC_AUTO_REGMAP_a32x86
     ":key :a32 :pins ((:vec-scratch (xmm0) \"the AArch32 bring-up's one vector temporary\") (:vec-alias (xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15) \"the AArch32 bring-up's vector aliases\")) :keys ((:gpr-bits 32) (:pc-bits 32) (:slot-shift 1))")
 set(XSPE_REC_MACHINE_REGMAP_n64x86 "rsp :key :rsp")
@@ -24,6 +26,7 @@ function(xspe_rec_pairs out recdir host cpu)
     foreach(guest ${ARGN})
         if(EXISTS ${recdir}/${guest}${host}m.lisp
                 OR EXISTS ${recdir}/${guest}${host}.lisp
+                OR DEFINED XSPE_REC_PAIR_${guest}${host}
                 OR (EXISTS ${recdir}/guest.lisp
                     AND (EXISTS ${recdir}/../isel/${guest}${host}.lisp
                          OR DEFINED XSPE_AUTO_PAIR_${guest}${host})))
