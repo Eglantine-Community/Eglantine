@@ -11,7 +11,92 @@
 (defwin32-dll "ntdll.dll" :path "C:\\Windows\\System32\\ntdll.dll")
 
 ;;; ---- the system calls: virtual memory and sections (nt/vm.lisp) ----
-;;; (end of nt/vm.lisp)
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtAllocateVirtualMemory
+(defwin32-stdcall "NtAllocateVirtualMemory" :ret :i32 :args ((process :addr) (ret :addr) (zero-bits :u64) (size-ptr :addr) (type :u32) (protect :u32))
+  (vm-in-process process (vm-allocate ret size-ptr zero-bits type protect)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtAllocateVirtualMemoryEx (its parameters: not yet made)
+(defwin32-stdcall "NtAllocateVirtualMemoryEx" :ret :i32 :args ((process :addr) (ret :addr) (size-ptr :addr) (type :u32) (protect :u32) (parameters :addr) (count :u32))
+  (vm-in-process process
+    (if (/= count 0)
+        (vm-todo 22 "NtAllocateVirtualMemoryEx with extended parameters")
+        (vm-allocate ret size-ptr 0 type protect))))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtAreMappedFilesTheSame
+(defwin32-stdcall "NtAreMappedFilesTheSame" :ret :i32 :args ((addr1 :addr) (addr2 :addr))
+  (vm-same-file addr1 addr2))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtCreateSection
+(defwin32-stdcall "NtCreateSection" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (size :addr) (protect :u32) (sec-flags :u32) (file :addr))
+  (vm-section-create handle access attr size protect sec-flags file))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtCreateSectionEx (its parameters: not yet made)
+(defwin32-stdcall "NtCreateSectionEx" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr) (size :addr) (protect :u32) (sec-flags :u32) (file :addr) (parameters :addr) (count :u32))
+  (if (/= count 0)
+      (vm-todo 23 "NtCreateSectionEx with extended parameters")
+      (vm-section-create handle access attr size protect sec-flags file)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtExtendSection
+(defwin32-stdcall "NtExtendSection" :ret :i32 :args ((handle :addr) (size-ptr :addr))
+  (vm-extend handle size-ptr))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtFlushInstructionCache (the translated code is dropped: all of it)
+(defwin32-stdcall "NtFlushInstructionCache" :ret :i32 :args ((process :addr) (addr :addr) (size :usize))
+  (vm-in-process process
+    (progn (isa.x86:x86-cache-flush)
+           +status-success+)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtFlushProcessWriteBuffers (one guest CPU: no write buffer to drain)
+(defwin32-stdcall "NtFlushProcessWriteBuffers" :ret :i32 :args ()
+  +status-success+)
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtFlushVirtualMemory
+(defwin32-stdcall "NtFlushVirtualMemory" :ret :i32 :args ((process :addr) (addr-ptr :addr) (size-ptr :addr) (unknown :u32))
+  (vm-in-process process (vm-flush addr-ptr size-ptr)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtFreeVirtualMemory
+(defwin32-stdcall "NtFreeVirtualMemory" :ret :i32 :args ((process :addr) (addr-ptr :addr) (size-ptr :addr) (type :u32))
+  (vm-in-process process (vm-release addr-ptr size-ptr type)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtGetWriteWatch (no write is watched: not made)
+(defwin32-stdcall "NtGetWriteWatch" :ret :i32 :args ((process :addr) (flags :u32) (base :addr) (size :usize) (addresses :addr) (count :addr) (granularity :addr))
+  (vm-todo 26 "NtGetWriteWatch"))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtLockVirtualMemory
+(defwin32-stdcall "NtLockVirtualMemory" :ret :i32 :args ((process :addr) (addr :addr) (size :addr) (unknown :u32))
+  (vm-in-process process (vm-lock-range addr size)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtMapViewOfSection
+(defwin32-stdcall "NtMapViewOfSection" :ret :i32 :args ((handle :addr) (process :addr) (addr-ptr :addr) (zero-bits :u64) (commit-size :usize) (offset :addr) (size-ptr :addr) (inherit :i32) (alloc-type :u32) (protect :u32))
+  (vm-in-process process (vm-section-map handle addr-ptr offset size-ptr alloc-type protect)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtMapViewOfSectionEx (its parameters: not yet made)
+(defwin32-stdcall "NtMapViewOfSectionEx" :ret :i32 :args ((handle :addr) (process :addr) (addr-ptr :addr) (offset :addr) (size-ptr :addr) (alloc-type :u32) (protect :u32) (parameters :addr) (count :u32))
+  (vm-in-process process
+    (if (/= count 0)
+        (vm-todo 24 "NtMapViewOfSectionEx with extended parameters")
+        (vm-section-map handle addr-ptr offset size-ptr alloc-type protect))))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtOpenSection
+(defwin32-stdcall "NtOpenSection" :ret :i32 :args ((handle :addr) (access :u32) (attr :addr))
+  (vm-section-open attr))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtProtectVirtualMemory
+(defwin32-stdcall "NtProtectVirtualMemory" :ret :i32 :args ((process :addr) (addr-ptr :addr) (size-ptr :addr) (new-prot :u32) (old-prot :addr))
+  (vm-in-process process (vm-protect addr-ptr size-ptr new-prot old-prot)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtQuerySection
+(defwin32-stdcall "NtQuerySection" :ret :i32 :args ((handle :addr) (class :i32) (ptr :addr) (size :usize) (ret-size :addr))
+  (vm-section-query handle class ptr size ret-size))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtQueryVirtualMemory
+(defwin32-stdcall "NtQueryVirtualMemory" :ret :i32 :args ((process :addr) (addr :addr) (info-class :i32) (buffer :addr) (len :usize) (res-len :addr))
+  (vm-query process addr info-class buffer len res-len))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtReadVirtualMemory
+(defwin32-stdcall "NtReadVirtualMemory" :ret :i32 :args ((process :addr) (addr :addr) (buffer :addr) (size :usize) (bytes-read :addr))
+  (vm-in-process process (vm-read addr buffer size bytes-read)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtResetWriteWatch (no write is watched: not made)
+(defwin32-stdcall "NtResetWriteWatch" :ret :i32 :args ((process :addr) (base :addr) (size :usize))
+  (vm-todo 27 "NtResetWriteWatch"))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtUnlockVirtualMemory
+(defwin32-stdcall "NtUnlockVirtualMemory" :ret :i32 :args ((process :addr) (addr :addr) (size :addr) (unknown :u32))
+  (vm-in-process process (vm-lock-range addr size)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtUnmapViewOfSection
+(defwin32-stdcall "NtUnmapViewOfSection" :ret :i32 :args ((process :addr) (addr :addr))
+  (vm-in-process process (vm-unmap addr)))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtUnmapViewOfSectionEx (its flags: not yet made)
+(defwin32-stdcall "NtUnmapViewOfSectionEx" :ret :i32 :args ((process :addr) (addr :addr) (flags :u32))
+  (vm-in-process process
+    (if (/= flags 0)
+        (vm-todo 25 "NtUnmapViewOfSectionEx with flags")
+        (vm-unmap addr))))
+;; [WINESRC] dlls/ntdll/unix/virtual.c, NtWriteVirtualMemory
+(defwin32-stdcall "NtWriteVirtualMemory" :ret :i32 :args ((process :addr) (addr :addr) (buffer :addr) (size :usize) (bytes-written :addr))
+  (vm-in-process process (vm-write addr buffer size bytes-written)))
+;; (end of nt/vm.lisp)
 
 ;;; ---- the system calls: objects, synchronisation and waits (nt/sync.lisp) ----
 ;;; ---- the system calls: the objects ---------------------------------------------------------------------------
