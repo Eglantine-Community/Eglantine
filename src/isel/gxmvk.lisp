@@ -107,9 +107,7 @@
 
 (defun present-gpu-close (p)
   (declare (type present p))
-  (dotimes (i (+progs-entries+))
-    (unless (= (progs-handle i) 0) (host-vk-destroy-shader-module (pr-device p) (progs-handle i) 0)))
-  (progs-reset)
+  (present-vk-close-progs p)
   (rtcache-reset)
   (vita-textures-close p)
   nil)
@@ -308,22 +306,6 @@
     (dotimes (k (sgx-count g)) (setq m (max m (vita-index g k))))
     m))
 
-;; one element converted by a repack plan: the guest's words little-endian
-(defmacro vita-guest-word (bytes offset)
-  (if (= bytes 3)
-      `(logior (mem-read 16 (+ src ,offset) :le) (ash (mem-read 8 (+ src ,offset 2)) 16))
-      `(mem-read ,(* 8 bytes) (+ src ,offset) :le)))
-(defmacro vita-host-word (bytes offset value)
-  `(,(ecase bytes (1 'host-vkp-put8) (2 'host-vkp-put16) (4 'host-vkp-put32)) (+ dst ,offset) ,value))
-
-(defun vita-convert-vertex (code src dst)
-  "one element of vertex format CODE from guest SRC to upload DST by its plan"
-  (declare (type u32 code src dst))
-  (if (= (vk-format-transform code :vertex) 1)
-      (vk-repack code :vertex vita-guest-word vita-host-word)
-      (host-vkp-put-guest dst src (gxm-format-bytes code) 0))
-  nil)
-
 (defun vita-vertex-input (p g pg last used)
   "every attribute of the vertex program into PG and the upload buffer -> 0, or 1 when the draw cannot
    be made (no room, a format with no host plan, an input the program reads that no attribute feeds)"
@@ -350,7 +332,8 @@
             (if (and (= stride gbytes) (= (vk-format-transform code :vertex) 0))
                 (host-vkp-put-guest at base (* count gbytes) 0)
                 (dotimes (v count)
-                  (vita-convert-vertex code (wrap 32 (+ base (* v stride))) (+ at (* v hbytes)))))
+                  (present-vk-convert-le :vertex code (wrap 32 (+ base (* v stride)))
+                                         (+ at (* v hbytes)) 1 gbytes hbytes)))
             (setf (pr-upload p) (+ at (* count hbytes)) (aref *vita-offsets* loc) at fed (logior fed (ash 1 loc))
                   (gfx-ref pg vertex-attribute loc enable) 1 (gfx-ref pg vertex-attribute loc binding) loc
                   (gfx-ref pg vertex-attribute loc format) vk (gfx-ref pg vertex-attribute loc offset) 0
@@ -494,11 +477,11 @@
       ;; the textures first: uploads end the rendering
       (setq textures (vita-prepare-textures p g (logior (logand (ldb (byte 32 0) (progs-extra (- fs 1))) #xFFFF)
                                                         (logand (ldb (byte 32 0) (progs-extra (- vs 1))) #xF0000))))
-      (let ((at (present-align p)) (bytes (* (sgx-count g) (if (= (sgx-index-format g) 0) 2 4))))
-        (declare (type u32 at bytes))
-        (when (> (+ at bytes) (pr-upload-size p)) (return-from present-vita-draw (vita-skip p 7)))
+      (let* ((bytes (* (sgx-count g) (if (= (sgx-index-format g) 0) 2 4)))
+             (at (present-upload-block p bytes)))
+        (declare (type u32 bytes at))
+        (when (= at #xFFFFFFFF) (return-from present-vita-draw (vita-skip p 7)))
         (host-vkp-put-guest at (sgx-indices g) bytes 0)
-        (setf (pr-upload p) (+ at bytes))
         (setf (pr-want-read p) (ldb (byte 1 32) (progs-extra (- fs 1))))
         (let ((open (present-pass p gfx)))
           (setf (pr-want-read p) 0)

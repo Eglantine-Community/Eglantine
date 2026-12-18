@@ -11,7 +11,9 @@
     #:present-image-attach #:present-max-images #:present-gpu-open #:present-gpu-close #:present-target-forget
     #:present-retire-shader #:present-texture-fs #:present-read-tile-w #:present-read-tile-h
     #:present-read-rect #:present-read-depth-stencil-rect #:present-read-image-wait
-    #:present-clear-pass-rect #:present-reset-vertex-input #:present-reserve-gcn-data #:present-prepare-pipeline-gfx
+    #:present-clear-pass-rect #:present-reset-vertex-input #:present-reset-blend-default
+    #:present-emit-rewritten-draw #:present-readback-compute-buffers
+    #:present-reserve-gcn-data #:present-prepare-pipeline-gfx
     #:present-reserve-upload #:present-upload-block #:present-with-image-upload
     #:present-emit-dynamic-state #:present-emit-vertex-buffer
     #:present-sample-image #:present-quad-vertices #:present-init-quad-gfx #:present-draw-texture-quad
@@ -38,7 +40,7 @@
     #:present-env-key #:present-env-module #:present-gx-key #:present-gx-module #:present-gx-copy-key
     #:present-gx-copy-module #:present-texture-shader-module
     #:present-vk-module #:present-vk-storage-format #:present-vk-compute-writes
-    #:present-vk-tex-swizzle #:present-vk-mem-hash
+    #:present-vk-tex-swizzle #:present-vk-mem-hash #:present-shader-module
     #:present-cov-open #:present-cov-close #:present-cov-sampler #:present-cov-bit-fs #:present-cov-resolve-fs
     #:present-cov-set-sample-pos #:present-cov-set-mod-coeff #:present-cov-clear-ms-depth #:present-cov-draw
     #:present-spv-adapt-interface
@@ -53,7 +55,7 @@
     #:*present-texpart* #:ptp-stage-entry #:ptp-stage-key #:ptp-stage-mask
     #:present-texpart-invalidate #:present-texpart-env-ok-p #:present-texpart-miss-why #:present-texpart-commit
     ;; generic Vulkan texture upload, RT alias/crop lookup & cache sync (texup.lisp)
-    #:present-vk-view-type #:present-vk-tex-aspect #:present-vk-tex-ds-stencil-p
+    #:present-vk-convert-le #:present-vk-view-type #:present-vk-tex-aspect #:present-vk-tex-ds-stencil-p
     #:present-vk-resolve-tex-format #:present-vk-corner-put
     #:present-vk-tex-reserve #:present-vk-tex-pitch-stage #:present-vk-tex-decode-slices
     #:present-vk-tex-commit #:present-vk-tex-rt-lookup #:present-vk-tex-find #:present-vk-tex-finish
@@ -67,7 +69,8 @@
     #:pair-cache #:make-pair-cache #:pair-cache-open #:pair-cache-close #:pair-module-find #:pair-module-store
     #:pair-module-at #:define-pair-module #:pair-sampler #:pair-sampler-key #:pair-cs-pipeline
     #:pair-view #:pair-view-of #:pair-forget-views #:pair-dummy #:pair-texture-find
-    #:pair-texture-check #:pair-texture-new #:pair-bind-textures #:pair-dispatch-compute
+    #:pair-texture-check #:pair-texture-new #:pair-texture-ensure #:pair-bind-textures #:pair-dispatch-compute
+    #:pair-stage-compute-data #:pair-storage-image-view
     #:pc-mod-count #:pc-tex-count #:pc-tex-hash #:pc-tex-image
     #:pc-tex-address #:pc-tex-key #:pc-tex-vkformat #:pc-tex-checked #:pc-views #:pc-samplers #:pc-layouts #:present-target
     #:pair-texture-recheck #:pair-depth-texel #:pair-depth-to-bits #:pair-depth-from-bits

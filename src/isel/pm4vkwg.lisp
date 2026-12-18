@@ -50,20 +50,10 @@
   "the compute stage's table and its buffers into the upload buffer -> the data's offset + 1, 0 when
    there is no room. *CS-BUF-OFF* gets each buffer's byte offset in the data"
   (declare (type present p))
-  (let* ((w *cs-walk*) (at (logand (+ (pr-upload p) 255) (lognot 255))) (next (* 4 isel:+gcn-data-buffers+)))
-    (declare (type u32 at next))
-    (dotimes (b (isel:gw-nbuf w))
-      (let ((bytes (logand (+ (aref (isel:gw-buf-bytes w) b) 3) (lognot 3))))
-        (when (or (> (+ next bytes) (* 16 1024 1024)) (> (+ at next bytes) (pr-upload-size p)))
-          (return-from ps4-cs-data 0))
-        (host-vkp-put-guest (+ at next) (wrap 32 (aref (isel:gw-buf-addr w) b)) bytes 0)
-        (setf (aref (isel:gw-table w) (aref (isel:gw-buf-slot w) b)) next (aref *cs-buf-off* b) next)
-        (setq next (logand (+ next bytes 15) (lognot 15)))))
-    (when (> (+ at next) (pr-upload-size p)) (return-from ps4-cs-data 0))
-    (dotimes (i (isel:gw-tn w))
-      (host-vkp-put32 (+ at (* 4 i)) (aref (isel:gw-table w) i)))
-    (setf (pr-upload p) (+ at next))
-    (+ at 1)))
+  (let ((w *cs-walk*))
+    (pair-stage-compute-data p (isel:gw-nbuf w) (isel:gw-buf-addr w) (isel:gw-buf-bytes w)
+                             (isel:gw-buf-slot w) (isel:gw-table w) (isel:gw-tn w) *cs-buf-off*
+                             isel:+gcn-data-buffers+)))
 
 (defun ps4-storage-images (p g)
   "the walk's storage images as images, views and formats (*STO-IMAGE* ..., the translator's
@@ -84,14 +74,10 @@
               (setq image (aref (pc-tex-image *ps4-pc*) (- entry 1)) vk (aref (pc-tex-vkformat *ps4-pc*) (- entry 1)))
               ;; an image whose views may be sRGB is not made with storage (present.c host_vkp_texture)
               (unless (= (vk-srgb-format vk) 0) (return-from ps4-storage-images 0))))
-        (let ((fmt (present-vk-storage-format vk)))
-          (when (or (= fmt 0) (= image 0) (not (logbitp 5 (host-vkp-format-features vk))))
-            (return-from ps4-storage-images 0))
-          (let ((view (pair-view-of *ps4-pc* p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D) #x06050403
-                                    (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))
-            (when (= view 0) (return-from ps4-storage-images 0))
-            (setf (aref *sto-image* k) image (aref *sto-target* k) (if (= target 0) 0 1) (aref *sto-view* k) view
-                  (aref (isel::gx-sto-format *xl*) k) fmt))))))
+        (let ((view (pair-storage-image-view *ps4-pc* p image vk)))
+          (when (= view 0) (return-from ps4-storage-images 0))
+          (setf (aref *sto-image* k) image (aref *sto-target* k) (if (= target 0) 0 1) (aref *sto-view* k) view
+                (aref (isel::gx-sto-format *xl*) k) (present-vk-storage-format vk))))))
   1)
 
 (defun present-ps4-dispatch (lvp)
@@ -134,16 +120,8 @@
             (return-from present-ps4-dispatch (ps4-cs-skip 3)))
           (setq *ps4-dispatches* (+ *ps4-dispatches* 1))
           ;; what it stored to buffers, into guest memory
-          (let ((stored 0))
-            (declare (type u32 stored))
-            (dotimes (b (isel:gw-nbuf w)) (setq stored (logior stored (aref (isel:gw-buf-wr w) b))))
-            (unless (= stored 0)
-              (present-flush p)
-              (host-vkp-wait)
-              (dotimes (b (isel:gw-nbuf w))
-                (unless (= (aref (isel:gw-buf-wr w) b) 0)
-                  ;; a store to a metadata surface (an HTILE) is taken as its clear (pm4-meta-cleared)
-                  (pm4-meta-cleared lvp (aref (isel:gw-buf-addr w) b))
-                  (host-vkp-upload-to-guest (wrap 32 (aref (isel:gw-buf-addr w) b)) (+ (- data 1) (aref *cs-buf-off* b))
-                                            (aref (isel:gw-buf-bytes w) b)))))))))
+          (present-readback-compute-buffers
+           (p (isel:gw-nbuf w) (isel:gw-buf-wr w) (isel:gw-buf-addr w) (isel:gw-buf-bytes w) *cs-buf-off* (- data 1) addr)
+            ;; a store to a metadata surface (an HTILE) is taken as its clear (pm4-meta-cleared)
+            (pm4-meta-cleared lvp addr)))))
     nil))

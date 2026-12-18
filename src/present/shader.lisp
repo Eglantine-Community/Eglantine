@@ -33,9 +33,9 @@
         (isa.spirv::spvm-code-n m) 0 (isa.spirv::spvm-bound m) 1 (isa.spirv::spvm-overflow m) 0)
   nil)
 
-(defun present-vertex-shader (m &optional (num-kind 0))
-  "the vertex shader: position through, colour from location 3 to location 0 (float, uint or sint)"
-  (declare (type isa.spirv::spv-module m) (type u8 num-kind))
+(defun present-vertex-shader (m &optional (num-kind 0) (col-loc 3))
+  "the vertex shader: position (loc 0) through, colour from location COL-LOC to location 0 (float, uint or sint)"
+  (declare (type isa.spirv::spv-module m) (type u8 num-kind col-loc))
   (present-spv-clear m)
   (isa.spirv:spv-op m OpCapability 'Shader)
   (isa.spirv:spv-op m OpMemoryModel 'Logical 'GLSL450)
@@ -56,7 +56,7 @@
          (vcol (isa.spirv:spv-op-in m :types OpVariable cout :new 'Output)))
     (isa.spirv:spv-op m OpEntryPoint 'Vertex main "main" pos col glpos vcol)
     (isa.spirv:spv-op m OpDecorate pos 'Location 0)
-    (isa.spirv:spv-op m OpDecorate col 'Location 3)
+    (isa.spirv:spv-op m OpDecorate col 'Location col-loc)
     (isa.spirv:spv-op m OpDecorate glpos 'BuiltIn 'Position)
     (isa.spirv:spv-op m OpDecorate vcol 'Location 0)
     (when (/= num-kind 0) (isa.spirv:spv-op m OpDecorate vcol 'Flat))
@@ -200,12 +200,12 @@
                   (vk-set a "uint32_t" (vk-elt "uint32_t" code i) (aref words i)))
                 (vk-emit-shader-module a device code (* 4 n))))))))
 
-(defun present-shader-module (a device kind &optional (num-kind 0) (att 0))
-  "the vertex shader (KIND 0), the fragment shader to KIND colour attachments (1 to 4) or attachment ATT for
-   integer targets, or the textured quad fragment shader (KIND 5) as a module -> its handle, 0 on failure"
-  (declare (type vk-arena a) (type (unsigned-byte 64) device) (type u8 kind num-kind att))
+(defun present-shader-module (a device kind &optional (num-kind 0) (att 0) (col-loc 3))
+  "the vertex shader (KIND 0, colour at COL-LOC), the fragment shader to KIND colour attachments (1 to 4) or
+   attachment ATT for integer targets, or the textured quad fragment shader (KIND 5) as a module -> its handle, 0 on failure"
+  (declare (type vk-arena a) (type (unsigned-byte 64) device) (type u8 kind num-kind att col-loc))
   (let ((m *present-spv*))
-    (cond ((= kind 0) (present-vertex-shader m num-kind))
+    (cond ((= kind 0) (present-vertex-shader m num-kind col-loc))
           ((= kind 5) (present-texture-fragment-shader m))
           (t (present-fragment-shader m (min kind 4) num-kind att)))
     (present-emit-spv-module a device m)))

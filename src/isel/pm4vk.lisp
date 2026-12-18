@@ -234,23 +234,14 @@
            (gfx-ref g stencil-face 0 reference) (gfx-ref g stencil-face 1 reference) 0
            (bits-f32 (pm4-reg lvp #xA105)) (bits-f32 (pm4-reg lvp #xA106))
            (bits-f32 (pm4-reg lvp #xA107)) (bits-f32 (pm4-reg lvp #xA108))))
-        (cond
-          ((= rect 1)
-           ;; two triangles per rectangle; the vertex stage reads the indices itself (ps4-data)
-           (vk-emit-draw a cb (* 6 (floor count 3)) 1 0 0))
-          ((or (= (lvp-draw-index lvp) 1) (= (gfx-rewrite-indexed (gfx-ref g primitive topology)) 1))
-           ;; the guest's indices (or the vertices in a rewrite's order), as u32
-           (let* ((at (present-align p)) (topo (gfx-ref g primitive topology)) (n (gfx-rewrite-count topo count)))
-             (declare (type u32 at n) (type u8 topo))
-             (when (= n 0) (return-from present-ps4-draw (ps4-skip p 6)))
-             (when (> (+ at (* 4 n)) (pr-upload-size p)) (return-from present-ps4-draw (ps4-skip p 3)))
-             (dotimes (h n)
-               (let ((k (gfx-rewrite-source topo h count)))
-                 (host-vkp-put32 (+ at (* 4 h)) (if (= (lvp-draw-index lvp) 1) (ps4-index lvp k) k))))
-             (setf (pr-upload p) (+ at (* 4 n)))
-             (vk-emit-index-buffer a cb (present-upload-buffer-of p at) (present-upload-local p at) (gfx-code index-type uint32))
-             (vk-emit-draw-indexed a cb n 1 0 0 0)))
-          (t (vk-emit-draw a cb count 1 0 0)))
+        (if (= rect 1)
+            ;; two triangles per rectangle; the vertex stage reads the indices itself (ps4-data)
+            (vk-emit-draw a cb (* 6 (floor count 3)) 1 0 0)
+            (present-emit-rewritten-draw
+             (p a cb (gfx-ref g primitive topology) count (= (lvp-draw-index lvp) 1) k
+              (return-from present-ps4-draw (ps4-skip p 6))
+              (return-from present-ps4-draw (ps4-skip p 3)))
+             (ps4-index lvp k)))
         (vka-reset a)
         (setq *ps4-draws* (+ *ps4-draws* 1))
         (setf (pr-draws p) (+ (pr-draws p) 1)))))

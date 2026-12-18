@@ -338,36 +338,24 @@
 (defun pv-texture-image (p g u)
   "unit U's image, decoded when new or changed -> the image, 0 when it cannot be made"
   (declare (type present p) (type gfx g) (type u8 u))
-  (let* ((c *pv-cache*) (address (gfx-ref g texture u address)) (n (- (gfx-ref g texture u format) #x17000))
+  (let* ((address (gfx-ref g texture u address)) (n (- (gfx-ref g texture u format) #x17000))
          (w (gfx-ref g texture u width)) (h (gfx-ref g texture u height))
          (levels (pv-levels w h (gfx-ref g texture u levels)))
-         (key (logior n (ash w 8) (ash h 20) (ash levels 32))) (frame (+ (pr-frames p) 1)) (slot #xFFFFFFFF)
          (bytes (pv-level-offset n w h levels))
          (cube (if (and (= u 0) (= (gfx-ref g texture u kind) (gfx-code texture-kind cube))) 1 0))
-         (layers (if (= cube 1) 6 1)))
-    (declare (type u32 address n w h levels slot bytes cube layers) (type u64 key))
-    (setq key (logior key (ash cube 40)))
+         (layers (if (= cube 1) 6 1))
+         (key (logior n (ash w 8) (ash h 20) (ash levels 32) (ash cube 40))))
+    (declare (type u32 address n w h levels bytes cube layers) (type u64 key))
     (when (or (> n 13) (= w 0) (= h 0) (> w 1024) (> h 1024) (= bytes 0)) (return-from pv-texture-image 0))
-    (setq slot (pair-texture-find c address key))
-    (if (/= slot #xFFFFFFFF)
-        (progn
-          (when (= (pair-texture-check c slot frame) 1)
-            (let ((hash (pv-texture-hashes g address bytes layers)))
-              (unless (= hash (aref (pc-tex-hash c) slot))
-                (setf (aref (pc-tex-hash c) slot) hash)
-                (when (= (pv-decode-levels p g (aref (pc-tex-image c) slot) address n w h levels layers) 0)
-                  (setf (aref (pc-tex-hash c) slot) 0)))))
-          (aref (pc-tex-image c) slot))
-        (progn
-          (setq slot (pair-texture-new c p frame))
-          (when (= slot #xFFFFFFFF) (return-from pv-texture-image 0))
-          (let ((image (host-vkp-texture w h 1 layers levels +pv-rgba8+ cube)))
-            (setf (aref (pc-tex-address c) slot) address (aref (pc-tex-key c) slot) key (aref (pc-tex-image c) slot) image
-                  (aref (pc-tex-checked c) slot) frame (aref (pc-tex-hash c) slot) (pv-texture-hashes g address bytes layers))
-            (when (or (= image 0) (= (pv-decode-levels p g image address n w h levels layers) 0))
-              (setf (aref (pc-tex-address c) slot) 0 (aref (pc-tex-key c) slot) 0)
-              (return-from pv-texture-image 0))
-            image)))))
+    (pair-texture-ensure
+      (*pv-cache* p address key (+ (pr-frames p) 1) image slot
+       :vkfmt +pv-rgba8+ :w w :h h :layers layers :levels levels :flags cube
+       :hash-form (pv-texture-hashes g address bytes layers)
+       :on-upload-hit (when (= (pv-decode-levels p g image address n w h levels layers) 0)
+                        (setf (aref (pc-tex-hash *pv-cache*) slot) 0))
+       :on-upload-new (when (= (pv-decode-levels p g image address n w h levels layers) 0)
+                        (setf (aref (pc-tex-address *pv-cache*) slot) 0 (aref (pc-tex-key *pv-cache*) slot) 0)
+                        (return-from pv-texture-image 0))))))
 
 (defun pv-prepare-textures (p g)
   "units 0-2's views and samplers (before the rendering: decoding ends it) -> the mask of units to bind"

@@ -155,19 +155,6 @@
         (progn (setf (gfx-ref g texture u enable) 1) (+ sw 1))
         0)))
 
-(defmacro ps5-guest-word (bytes offset)
-  `(mem-read ,(* 8 bytes) (+ src ,offset) :le))
-(defmacro ps5-host-word (bytes offset value)
-  `(,(ecase bytes (1 'host-vkp-put8) (2 'host-vkp-put16) (4 'host-vkp-put32)) (+ dst ,offset) ,value))
-
-(defun ps5-convert (code src dst gbytes)
-  "one texel of format CODE from guest SRC to upload DST"
-  (declare (type u32 code src dst gbytes))
-  (if (= (vk-format-transform code :texture) 1)
-      (vk-repack code :texture ps5-guest-word ps5-host-word)
-      (host-vkp-put-guest dst src gbytes 0))
-  nil)
-
 (defun ps5-texture-at (g u x y)
   "the guest address of texel (X, Y) of unit U"
   (declare (type gfx g) (type u8 u) (type u32 x y))
@@ -180,6 +167,17 @@
             ((= mode isa.rdna:+tile-mode-render-target+) (wrap 32 (+ base (isa.rdna:rt-tile-offset b x y w))))
             (t (wrap 32 (+ base (isa.rdna:std-tile-offset mode b x y w))))))))
 
+(defun ps5-upload-texture (p g u image code w h gbytes hbytes)
+  "upload level 0 of PS5 texture unit U into IMAGE -> 1, or 0 when the upload buffer is full"
+  (declare (type present p) (type gfx g) (type u8 u) (type u32 image code w h gbytes hbytes))
+  (if (present-with-image-upload (p at image 0 0 w h (* w h hbytes))
+        (dotimes (y h)
+          (dotimes (x w)
+            (present-vk-convert-le :texture code (ps5-texture-at g u x y)
+                                   (+ at (* hbytes (+ x (* y w)))) 1 gbytes hbytes))))
+      (progn (host-vkp-image-use image 1) 1)
+      0))
+
 (defun ps5-texture-image (p g u)
   "unit U's image from the cache, uploaded when new or changed -> its cache entry + 1, 0 when it cannot
    be made. Non-sRGB images are created without MUTABLE_FORMAT so compute may bind them as storage"
@@ -189,33 +187,19 @@
          (w (gfx-ref g texture u width)) (h (gfx-ref g texture u height)) (gbytes (gcn-format-bytes code))
          (hbytes (vk-format-host-bytes code :texture)) (address (gfx-ref g texture u address))
          (key (present-mix (logior code (ash w 16) (ash h 32))
-                           (logior (gfx-ref g texture u tile-mode) (ash srgb-flag 8))))
-         (frame (+ (pr-frames p) 1)) (hash 0) (slot (pair-texture-find pc address key)))
-    (declare (type u32 code vk srgb-flag w h gbytes hbytes frame slot) (type u64 address key hash))
+                           (logior (gfx-ref g texture u tile-mode) (ash srgb-flag 8)))))
+    (declare (type u32 code vk srgb-flag w h gbytes hbytes) (type u64 address key))
     (when (or (= vk 0) (> (* w h) (* 4096 4096))) (return-from ps5-texture-image 0))
-    (setq hash (present-vk-mem-hash (wrap 32 address) (* w h gbytes)))
-    (when (and (/= slot #xFFFFFFFF) (= (aref (pc-tex-hash pc) slot) hash))
-      (setf (aref (pc-tex-checked pc) slot) frame)
-      (return-from ps5-texture-image (+ slot 1)))
-    (when (= slot #xFFFFFFFF)
-      (setq slot (pair-texture-new pc p frame))
-      (when (= slot #xFFFFFFFF) (return-from ps5-texture-image 0))
-      (let ((img (host-vkp-texture w h 1 1 1 vk (if (= srgb-flag 1) 4 0))))
-        (setf (aref (pc-tex-address pc) slot) address (aref (pc-tex-key pc) slot) key
-              (aref (pc-tex-vkformat pc) slot) vk (aref (pc-tex-image pc) slot) img)
-        (when (= img 0)
-          (setf (aref (pc-tex-address pc) slot) 0 (aref (pc-tex-key pc) slot) 0)
-          (return-from ps5-texture-image 0))))
-    (let ((image (aref (pc-tex-image pc) slot)))
-      (declare (type u32 image))
-      (unless (present-with-image-upload (p at image 0 0 w h (* w h hbytes))
-                (dotimes (y h)
-                  (dotimes (x w)
-                    (ps5-convert code (ps5-texture-at g u x y) (+ at (* hbytes (+ x (* y w)))) gbytes))))
-        (return-from ps5-texture-image 0))
-      (host-vkp-image-use image 1)
-      (setf (aref (pc-tex-checked pc) slot) frame (aref (pc-tex-hash pc) slot) hash)
-      (+ slot 1))))
+    (pair-texture-ensure
+      (pc p address key (+ (pr-frames p) 1) image slot
+       :check-once nil :return-slot t :vkfmt vk :w w :h h :flags (if (= srgb-flag 1) 4 0)
+       :hash-form (present-vk-mem-hash (wrap 32 address) (* w h gbytes))
+       :on-upload-hit (when (= (ps5-upload-texture p g u image code w h gbytes hbytes) 0)
+                        (setf (aref (pc-tex-hash pc) slot) 0)
+                        (return-from ps5-texture-image 0))
+       :on-upload-new (when (= (ps5-upload-texture p g u image code w h gbytes hbytes) 0)
+                        (setf (aref (pc-tex-hash pc) slot) 0)
+                        (return-from ps5-texture-image 0))))))
 
 (defun ps5-texture-view (p g u)
   "unit U's sampled view: its colour target or cached texture -> the view, 0 when it cannot be made"
@@ -474,18 +458,11 @@ as derive.lisp"
            0 0 (gfx-ref g depth compare) (gfx-ref g raster cull-mode) (gfx-ref g raster front-face)
            0 0 0 (bits-f32 (pm4-reg lvp #xA105)) (bits-f32 (pm4-reg lvp #xA106))
            (bits-f32 (pm4-reg lvp #xA107)) (bits-f32 (pm4-reg lvp #xA108))))
-        (if (or (= (lvp-draw-index lvp) 1) (= (gfx-rewrite-indexed (gfx-ref g primitive topology)) 1))
-            (let* ((at (present-align p)) (topo (gfx-ref g primitive topology)) (n (gfx-rewrite-count topo count)))
-              (declare (type u32 at n) (type u8 topo))
-              (when (= n 0) (return-from present-ps5-draw (ps5-skip p 6)))
-              (when (> (+ at (* 4 n)) (pr-upload-size p)) (return-from present-ps5-draw (ps5-skip p 3)))
-              (dotimes (h n)
-                (let ((k (gfx-rewrite-source topo h count)))
-                  (host-vkp-put32 (+ at (* 4 h)) (if (= (lvp-draw-index lvp) 1) (ps5-index lvp k) k))))
-              (setf (pr-upload p) (+ at (* 4 n)))
-              (vk-emit-index-buffer a cb (present-upload-buffer-of p at) (present-upload-local p at) (gfx-code index-type uint32))
-              (vk-emit-draw-indexed a cb n 1 0 0 0))
-            (vk-emit-draw a cb count 1 0 0))
+        (present-emit-rewritten-draw
+         (p a cb (gfx-ref g primitive topology) count (= (lvp-draw-index lvp) 1) k
+          (return-from present-ps5-draw (ps5-skip p 6))
+          (return-from present-ps5-draw (ps5-skip p 3)))
+         (ps5-index lvp k))
         (vka-reset a)
         (setq *ps5-draws* (+ *ps5-draws* 1))
         (lib:say 3 "rdnavk: draw " (udec *ps5-draws*) " of " (udec count) " to " (hex (gfx-ref g attachment 0 address) 8)
@@ -532,20 +509,10 @@ as derive.lisp"
   "the compute stage's table and its buffers into the upload buffer -> the data's offset + 1, 0 when there
    is no room. *CS-BUF-OFF* gets each buffer's byte offset in the data"
   (declare (type present p))
-  (let* ((w *cs-walk*) (at (logand (+ (pr-upload p) 255) (lognot 255))) (next (* 4 isel:+gcn-data-buffers+)))
-    (declare (type u32 at next))
-    (dotimes (b (isel:gw-nbuf w))
-      (let ((bytes (logand (+ (aref (isel:gw-buf-bytes w) b) 3) (lognot 3))))
-        (when (or (> (+ next bytes) (* 16 1024 1024)) (> (+ at next bytes) (pr-upload-size p)))
-          (return-from ps5-cs-data 0))
-        (host-vkp-put-guest (+ at next) (wrap 32 (aref (isel:gw-buf-addr w) b)) bytes 0)
-        (setf (aref (isel:gw-table w) (aref (isel:gw-buf-slot w) b)) next (aref *cs-buf-off* b) next)
-        (setq next (logand (+ next bytes 15) (lognot 15)))))
-    (when (> (+ at next) (pr-upload-size p)) (return-from ps5-cs-data 0))
-    (dotimes (i (isel:gw-tn w))
-      (host-vkp-put32 (+ at (* 4 i)) (aref (isel:gw-table w) i)))
-    (setf (pr-upload p) (+ at next))
-    (+ at 1)))
+  (let ((w *cs-walk*))
+    (pair-stage-compute-data p (isel:gw-nbuf w) (isel:gw-buf-addr w) (isel:gw-buf-bytes w)
+                             (isel:gw-buf-slot w) (isel:gw-table w) (isel:gw-tn w) *cs-buf-off*
+                             isel:+gcn-data-buffers+)))
 
 (defun ps5-storage-images (p g)
   "the walk's storage images as images, views and formats (*STO-IMAGE* ..., the translator's
@@ -568,14 +535,10 @@ as derive.lisp"
                 (when (= entry 0) (return-from ps5-storage-images 0))
                 (setq image (aref (pc-tex-image *ps5-pc*) (- entry 1))
                       vk (aref (pc-tex-vkformat *ps5-pc*) (- entry 1))))))
-        (let ((fmt (present-vk-storage-format vk)))
-          (when (or (= fmt 0) (= image 0) (not (logbitp 5 (host-vkp-format-features vk))))
-            (return-from ps5-storage-images 0))
-          (let ((view (pair-view-of *ps5-pc* p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D) #x06050403
-                                    (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))
-            (when (= view 0) (return-from ps5-storage-images 0))
-            (setf (aref *sto-image* k) image (aref *sto-target* k) (if (= target 0) 0 1) (aref *sto-view* k) view
-                  (aref (isel::gx-sto-format *xl*) k) fmt))))))
+        (let ((view (pair-storage-image-view *ps5-pc* p image vk)))
+          (when (= view 0) (return-from ps5-storage-images 0))
+          (setf (aref *sto-image* k) image (aref *sto-target* k) (if (= target 0) 0 1) (aref *sto-view* k) view
+                (aref (isel::gx-sto-format *xl*) k) (present-vk-storage-format vk))))))
   1)
 
 (defun present-ps5-dispatch (lvp)
@@ -621,17 +584,9 @@ as derive.lisp"
             (return-from present-ps5-dispatch (ps5-cs-skip 3)))
           (setq *ps5-dispatches* (+ *ps5-dispatches* 1) *ps5-dispatch-w32* (+ *ps5-dispatch-w32* w32))
           ;; what it stored to buffers, into guest memory
-          (let ((stored 0))
-            (declare (type u32 stored))
-            (dotimes (b (isel:gw-nbuf w)) (setq stored (logior stored (aref (isel:gw-buf-wr w) b))))
-            (unless (= stored 0)
-              (present-flush p)
-              (host-vkp-wait)
-              (dotimes (b (isel:gw-nbuf w))
-                (unless (= (aref (isel:gw-buf-wr w) b) 0)
-                  (pm4-meta-cleared lvp (aref (isel:gw-buf-addr w) b))
-                  (host-vkp-upload-to-guest (wrap 32 (aref (isel:gw-buf-addr w) b)) (+ (- data 1) (aref *cs-buf-off* b))
-                                            (aref (isel:gw-buf-bytes w) b))))))
+          (present-readback-compute-buffers
+           (p (isel:gw-nbuf w) (isel:gw-buf-wr w) (isel:gw-buf-addr w) (isel:gw-buf-bytes w) *cs-buf-off* (- data 1) addr)
+            (pm4-meta-cleared lvp addr))
           (lib:say 3 "rdnavk: dispatch " (udec *ps5-dispatches*) " " (udec gx) "x" (udec gy) "x" (udec gz) " of "
                    (udec tx) "x" (udec ty) "x" (udec tz) " wave32 " (udec w32) " buffers "
                    (udec (isel:gw-nbuf w)) " images " (udec (isel:gw-nimg w)) " storage " (udec (isel:gw-nsto w)))))))

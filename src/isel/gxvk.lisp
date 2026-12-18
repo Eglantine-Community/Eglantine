@@ -277,32 +277,22 @@
   (let ((kept (gv-kept-texture p g map)))
     (declare (type u32 kept))
     (unless (= kept 0) (return-from gv-texture-image kept)))
-  (let* ((c *gv-cache*) (hi (if (>= map 4) #x20 0)) (m (logand map 3)) (bp (isa.gx:fl-bp g))
+  (let* ((hi (if (>= map 4) #x20 0)) (m (logand map 3)) (bp (isa.gx:fl-bp g))
          (img0 (aref bp (+ #x88 hi m))) (address (ash (ldb (byte 24 0) (aref bp (+ #x94 hi m))) 5))
          (tlut (aref bp (+ #x98 hi m)))
          (w (+ (ldb (byte 10 0) img0) 1)) (h (+ (ldb (byte 10 10) img0) 1)) (fmt (ldb (byte 4 20) img0))
          (key (logior fmt (ash w 4) (ash h 14) (ash (ldb (byte 12 0) tlut) 24)))
-         (bytes (gv-texture-bytes fmt w h)) (frame (+ (pr-frames p) 1)) (slot (pair-texture-find c address key)))
-    (declare (type u32 img0 address tlut w h bytes slot) (type (unsigned-byte 4) fmt) (type u64 key))
-    (if (/= slot #xFFFFFFFF)
-        (progn
-          (when (= (pair-texture-check c slot frame) 1)
-            (let ((hash (gv-hash g address bytes tlut fmt)))
-              (unless (= hash (aref (pc-tex-hash c) slot))
-                (setf (aref (pc-tex-hash c) slot) hash)
-                (when (= (gv-decode p g (aref (pc-tex-image c) slot) map) 0)
-                  (setf (aref (pc-tex-hash c) slot) 0)))))
-          (aref (pc-tex-image c) slot))
-        (progn
-          (setq slot (pair-texture-new c p frame))
-          (when (= slot #xFFFFFFFF) (return-from gv-texture-image 0))
-          (let ((image (host-vkp-texture w h 1 1 1 +gv-rgba8+ 0)))
-            (setf (aref (pc-tex-address c) slot) address (aref (pc-tex-key c) slot) key (aref (pc-tex-image c) slot) image
-                  (aref (pc-tex-checked c) slot) frame (aref (pc-tex-hash c) slot) (gv-hash g address bytes tlut fmt))
-            (when (or (= image 0) (= (gv-decode p g image map) 0))
-              (setf (aref (pc-tex-address c) slot) 0 (aref (pc-tex-key c) slot) 0)
-              (return-from gv-texture-image 0))
-            image)))))
+         (bytes (gv-texture-bytes fmt w h)))
+    (declare (type u32 img0 address tlut w h bytes) (type (unsigned-byte 4) fmt) (type u64 key))
+    (pair-texture-ensure
+      (*gv-cache* p address key (+ (pr-frames p) 1) image slot
+       :vkfmt +gv-rgba8+ :w w :h h
+       :hash-form (gv-hash g address bytes tlut fmt)
+       :on-upload-hit (when (= (gv-decode p g image map) 0)
+                        (setf (aref (pc-tex-hash *gv-cache*) slot) 0))
+       :on-upload-new (when (= (gv-decode p g image map) 0)
+                        (setf (aref (pc-tex-address *gv-cache*) slot) 0 (aref (pc-tex-key *gv-cache*) slot) 0)
+                        (return-from gv-texture-image 0))))))
 
 (defun gv-wrap-mode (w)
   "GX's wrap (0 clamp, 1 repeat, 2 mirror) as the abstract state's address mode"
@@ -744,13 +734,9 @@
     (present-copy-gfx cg (isa.gx:fl-gfx g))
     (gv-vertex-input cg)
     ;; every attachment's blend the same (the feature independentBlend is not required)
+    (present-reset-blend-default cg)
     (dotimes (i 8)
-      (setf (gfx-ref cg color-target i format) (if (< i 2) (present-surface-vk-format +gv-color-code+) 0)
-            (gfx-ref cg blend i enable) 0 (gfx-ref cg blend i write-enable) 1 (gfx-ref cg blend i write-mask) #xF
-            (gfx-ref cg blend i src-color) (gfx-code blend-factor one) (gfx-ref cg blend i dst-color) (gfx-code blend-factor zero)
-            (gfx-ref cg blend i color-op) (gfx-code blend-op add)
-            (gfx-ref cg blend i src-alpha) (gfx-code blend-factor one) (gfx-ref cg blend i dst-alpha) (gfx-code blend-factor zero)
-            (gfx-ref cg blend i alpha-op) (gfx-code blend-op add) (gfx-ref cg blend i write-bits) #xFFFFFFFF))
+      (setf (gfx-ref cg color-target i format) (if (< i 2) (present-surface-vk-format +gv-color-code+) 0)))
     (setf (gfx-ref cg color-target count) 2 (gfx-ref cg blend count) 2
           (gfx-ref cg depth-target format) 0 (gfx-ref cg depth-target stencil-format) 0
           (gfx-ref cg program (gfx-code shade-stage vertex) identity) (pair-module-at *gv-cache* (- *gv-vs* 1))

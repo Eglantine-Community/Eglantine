@@ -1304,6 +1304,55 @@
           (gfx-ref pg vertex-binding i divisor) 1))
   nil)
 
+(defun present-reset-blend-default (pg &optional (write-mask #xF))
+  "reset all 8 colour blend attachments of PG to disabled identity blending with WRITE-MASK"
+  (declare (type gfx pg) (type u4 write-mask))
+  (dotimes (i 8)
+    (setf (gfx-ref pg blend i enable) 0 (gfx-ref pg blend i write-enable) 1 (gfx-ref pg blend i write-mask) write-mask
+          (gfx-ref pg blend i src-color) (gfx-code blend-factor one) (gfx-ref pg blend i dst-color) (gfx-code blend-factor zero)
+          (gfx-ref pg blend i color-op) (gfx-code blend-op add)
+          (gfx-ref pg blend i src-alpha) (gfx-code blend-factor one) (gfx-ref pg blend i dst-alpha) (gfx-code blend-factor zero)
+          (gfx-ref pg blend i alpha-op) (gfx-code blend-op add) (gfx-ref pg blend i write-bits) #xFFFFFFFF))
+  nil)
+
+(defmacro present-emit-rewritten-draw ((p a cb topo count indexed-p k-var on-empty on-full) index-expr)
+  "Emit an indexed or direct Vulkan draw for TOPO/COUNT, staging u32 rewritten/guest indices via INDEX-EXPR (bound to K-VAR)."
+  (let ((pv (gensym "P")) (av (gensym "A")) (cbv (gensym "CB")) (tv (gensym "TOPO")) (cv (gensym "CNT"))
+        (iv (gensym "IDX")) (at (gensym "AT")) (n (gensym "N")) (h (gensym "H")))
+    `(let ((,pv ,p) (,av ,a) (,cbv ,cb) (,tv ,topo) (,cv ,count) (,iv ,indexed-p))
+       (declare (type present ,pv) (type vk-arena ,av) (type u64 ,cbv) (type u8 ,tv) (type u32 ,cv))
+       (if (or ,iv (= (gfx-rewrite-indexed ,tv) 1))
+           (let* ((,n (gfx-rewrite-count ,tv ,cv)) (,at (if (= ,n 0) 0 (present-upload-block ,pv (* 4 ,n)))))
+             (declare (type u32 ,n ,at))
+             (when (= ,n 0) ,on-empty)
+             (when (= ,at #xFFFFFFFF) ,on-full)
+             (dotimes (,h ,n)
+               (let ((,k-var (gfx-rewrite-source ,tv ,h ,cv)))
+                 (declare (type u32 ,k-var))
+                 (host-vkp-put32 (+ ,at (* 4 ,h)) (if ,iv ,index-expr ,k-var))))
+             (vk-emit-index-buffer ,av ,cbv (present-upload-buffer-of ,pv ,at) (present-upload-local ,pv ,at)
+                                   (gfx-code index-type uint32))
+             (vk-emit-draw-indexed ,av ,cbv ,n 1 0 0 0))
+           (vk-emit-draw ,av ,cbv ,cv 1 0 0)))))
+
+(defmacro present-readback-compute-buffers ((p nbuf buf-wr buf-addr buf-bytes buf-off data-base addr-var) &body on-write)
+  "If any of NBUF compute buffers was written (BUF-WR /= 0), flush and wait on P, run ON-WRITE with ADDR-VAR
+   bound to each written buffer's guest address, and copy its bytes back from UPLOAD[DATA-BASE + BUF-OFF]."
+  (let ((pv (gensym "P")) (nv (gensym "N")) (dbv (gensym "DB")) (stored (gensym "ST")) (b (gensym "B")))
+    `(let ((,pv ,p) (,nv ,nbuf) (,dbv ,data-base) (,stored 0))
+       (declare (type present ,pv) (type u32 ,nv ,dbv ,stored))
+       (dotimes (,b ,nv) (setq ,stored (logior ,stored (aref ,buf-wr ,b))))
+       (unless (= ,stored 0)
+         (present-flush ,pv)
+         (host-vkp-wait)
+         (dotimes (,b ,nv)
+           (unless (= (aref ,buf-wr ,b) 0)
+             (let ((,addr-var (aref ,buf-addr ,b)))
+               (declare (type u64 ,addr-var))
+               ,@on-write
+               (host-vkp-upload-to-guest (wrap 32 ,addr-var) (+ ,dbv (aref ,buf-off ,b))
+                                         (aref ,buf-bytes ,b)))))))))
+
 (defun present-reserve-gcn-data (p)
   "ensure 16 MiB (the uniform/GCN descriptor binding range) fits in the active upload chunk at a 256-byte
    boundary -> aligned offset, or #xFFFFFFFF when there is no room"

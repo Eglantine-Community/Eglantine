@@ -273,6 +273,55 @@
       (setf (aref (pc-tex-checked c) i) 0)))
   nil)
 
+(defmacro pair-texture-ensure
+    ((cache p address key frame img-var slot-var
+      &key (check-once t) (return-slot nil) (vkfmt 37) (w 1) (h 1) (d 1) (layers 1) (levels 1) (flags 0)
+           hash-form on-hit on-upload-hit on-upload-new)
+     &body miss-setup)
+  "Look up or allocate a texture in pair-cache CACHE for (ADDRESS, KEY) in FRAME.
+   On hit: checks HASH-FORM (once per frame when CHECK-ONCE), runs ON-UPLOAD-HIT on change, runs ON-HIT, and
+   returns IMG-VAR (or SLOT-VAR + 1 when RETURN-SLOT). On miss: executes MISS-SETUP (may return early from
+   PAIR-TEX-ENSURE), allocates a slot, creates the VkImage, records metadata, runs ON-UPLOAD-NEW, and returns."
+  (let ((cv (gensym "C")) (pv (gensym "P")) (av (gensym "ADDR")) (kv (gensym "KEY"))
+        (fv (gensym "FR")) (hv (gensym "H")) (vfv (gensym "VK")))
+    `(block pair-tex-ensure
+       (let* ((,cv ,cache) (,pv ,p) (,av ,address) (,kv ,key) (,fv ,frame)
+              (,slot-var (pair-texture-find ,cv ,av ,kv)))
+         (declare (type pair-cache ,cv) (type present ,pv) (type u64 ,av ,kv) (type u32 ,fv ,slot-var))
+         (if (/= ,slot-var #xFFFFFFFF)
+             (let ((,img-var (aref (pc-tex-image ,cv) ,slot-var)))
+               (declare (type u32 ,img-var) (ignorable ,img-var))
+               ,(if check-once
+                    `(when (= (pair-texture-check ,cv ,slot-var ,fv) 1)
+                       (let ((,hv ,hash-form))
+                         (declare (type u64 ,hv))
+                         (unless (= ,hv (aref (pc-tex-hash ,cv) ,slot-var))
+                           (setf (aref (pc-tex-hash ,cv) ,slot-var) ,hv)
+                           ,on-upload-hit)))
+                    `(let ((,hv ,hash-form))
+                       (declare (type u64 ,hv))
+                       (setf (aref (pc-tex-checked ,cv) ,slot-var) ,fv)
+                       (unless (= ,hv (aref (pc-tex-hash ,cv) ,slot-var))
+                         (setf (aref (pc-tex-hash ,cv) ,slot-var) ,hv)
+                         ,on-upload-hit)))
+               ,@(when on-hit `(,on-hit))
+               ,(if return-slot `(+ ,slot-var 1) img-var))
+             (progn
+               ,@miss-setup
+               (setq ,slot-var (pair-texture-new ,cv ,pv ,fv))
+               (when (= ,slot-var #xFFFFFFFF) (return-from pair-tex-ensure 0))
+               (let* ((,vfv ,vkfmt)
+                      (,img-var (host-vkp-texture ,w ,h ,d ,layers ,levels ,vfv ,flags)))
+                 (declare (type u32 ,vfv ,img-var))
+                 (setf (aref (pc-tex-address ,cv) ,slot-var) ,av (aref (pc-tex-key ,cv) ,slot-var) ,kv
+                       (aref (pc-tex-image ,cv) ,slot-var) ,img-var (aref (pc-tex-vkformat ,cv) ,slot-var) ,vfv
+                       (aref (pc-tex-checked ,cv) ,slot-var) ,fv (aref (pc-tex-hash ,cv) ,slot-var) ,hash-form)
+                 (when (= ,img-var 0)
+                   (setf (aref (pc-tex-address ,cv) ,slot-var) 0 (aref (pc-tex-key ,cv) ,slot-var) 0)
+                   (return-from pair-tex-ensure 0))
+                 ,on-upload-new
+                 ,(if return-slot `(+ ,slot-var 1) img-var))))))))
+
 ;;; ---- depth texels ---------------------------------------------------------------------------------
 ;;; A depth image's texel as a copy to or from a buffer holds it: 2 bytes for D16, 4 for the
 ;;; 24-bit formats (the depth in the low 24 bits) and D32_SFLOAT (its float's bits)
@@ -358,3 +407,34 @@
       (dotimes (k nsto)
         (host-vkp-image-use (aref sto-image k) (if (= (aref sto-target k) 1) 0 1)))
       1)))
+
+(defun pair-storage-image-view (c p image vk)
+  "validate IMAGE/VK as a Vulkan storage image and return its 2D identity color VkImageView, or 0"
+  (declare (type pair-cache c) (type present p) (type u32 image vk))
+  (if (or (= image 0) (= (present-vk-storage-format vk) 0) (not (logbitp 5 (host-vkp-format-features vk))))
+      0
+      (pair-view-of c p image vk (vk-value VK_IMAGE_VIEW_TYPE_2D) #x06050403
+                    (vk-value VK_IMAGE_ASPECT_COLOR_BIT) 1 1)))
+
+(defmacro pair-stage-compute-data (p nbuf buf-addr buf-bytes buf-slot table tn buf-off base-words)
+  "Stage a compute stage's uniform/descriptor TABLE (TN words) and NBUF guest buffers into P's upload buffer
+   at a 256-byte boundary starting after BASE-WORDS dwords, recording each buffer's byte offset in BUF-OFF
+   and TABLE[BUF-SLOT] -> upload offset + 1, or 0 when there is no room."
+  (let ((pv (gensym "P")) (at (gensym "AT")) (next (gensym "NEXT")) (b (gensym "B"))
+        (bytes (gensym "BYTES")) (i (gensym "I")))
+    `(block pair-stage-cs
+       (let* ((,pv ,p) (,at (logand (+ (pr-upload ,pv) 255) (lognot 255))) (,next (* 4 ,base-words)))
+         (declare (type present ,pv) (type u32 ,at ,next))
+         (dotimes (,b ,nbuf)
+           (let ((,bytes (logand (+ (aref ,buf-bytes ,b) 3) (lognot 3))))
+             (declare (type u32 ,bytes))
+             (when (or (> (+ ,next ,bytes) (* 16 1024 1024)) (> (+ ,at ,next ,bytes) (pr-upload-size ,pv)))
+               (return-from pair-stage-cs 0))
+             (host-vkp-put-guest (+ ,at ,next) (wrap 32 (aref ,buf-addr ,b)) ,bytes 0)
+             (setf (aref ,table (aref ,buf-slot ,b)) ,next (aref ,buf-off ,b) ,next)
+             (setq ,next (logand (+ ,next ,bytes 15) (lognot 15)))))
+         (when (> (+ ,at ,next) (pr-upload-size ,pv)) (return-from pair-stage-cs 0))
+         (dotimes (,i ,tn)
+           (host-vkp-put32 (+ ,at (* 4 ,i)) (aref ,table ,i)))
+         (setf (pr-upload ,pv) (+ ,at ,next))
+         (+ ,at 1)))))

@@ -21,6 +21,25 @@
           (host-vkp-put32 (+ ,base ,off) (ldb (byte 32 0) v64))
           (host-vkp-put32 (+ ,base ,off 4) (ldb (byte 32 32) v64))))))
 
+(defmacro present-vk-convert-le (use code src dst n gbytes hbytes)
+  "Convert N little-endian guest elements/blocks of format CODE (USE :texture or :vertex) from SRC (GBYTES
+   apart) to upload DST (HBYTES apart), repacking via VK-REPACK when needed or copying via HOST-VKP-PUT-GUEST."
+  (let ((cv (gensym "CODE")) (sv (gensym "SRC")) (dv (gensym "DST")) (nv (gensym "N"))
+        (gv (gensym "GB")) (hv (gensym "HB")) (kv (gensym "K")) (s (gensym "S")) (d (gensym "D")))
+    `(let ((,cv ,code) (,sv ,src) (,dv ,dst) (,nv ,n) (,gv ,gbytes) (,hv ,hbytes))
+       (declare (type u32 ,cv ,sv ,dv ,nv ,gv ,hv))
+       (if (= (vk-format-transform ,cv ,use) 1)
+           (dotimes (,kv ,nv)
+             (let ((,s (wrap 32 (+ ,sv (* ,kv ,gv)))) (,d (+ ,dv (* ,kv ,hv))))
+               (declare (type u32 ,s ,d) (ignorable ,s ,d))
+               (macrolet ((rd (bytes off)
+                            (if (= bytes 3)
+                                `(logior (mem-read 16 (+ ,',s ,off) :le) (ash (mem-read 8 (+ ,',s ,off 2)) 16))
+                                `(mem-read ,(* 8 bytes) (+ ,',s ,off) :le)))
+                          (wr (bytes off val) `(present-tex-uput ,bytes ,',d ,off ,val)))
+                 (vk-repack ,cv ,use rd wr))))
+           (host-vkp-put-guest ,dv ,sv (* ,nv ,gv) 0)))))
+
 (defun present-vk-view-type (kind)
   "Vulkan VkImageViewType corresponding to abstract gfx texture-kind KIND."
   (declare (type u8 kind))

@@ -62,21 +62,10 @@
     (* (ldb (byte 32 0) geo) (ldb (byte 32 32) geo) (gfx-ref g texture u depth)
        (gcn-format-bytes (gfx-ref g texture u format)))))
 
-;; one block converted by a repack plan: the guest's words little-endian
-(defmacro ps4-guest-word (bytes offset)
-  `(mem-read ,(* 8 bytes) (+ src ,offset) :le))
-(defmacro ps4-host-word (bytes offset value)
-  `(,(ecase bytes (1 'host-vkp-put8) (2 'host-vkp-put16) (4 'host-vkp-put32)) (+ dst ,offset) ,value))
-
 (defun ps4-convert (code src dst n gbytes hbytes)
   "N blocks of format CODE from guest SRC (GBYTES apart) to upload DST (HBYTES apart)"
   (declare (type u32 code src dst n gbytes hbytes))
-  (if (= (vk-format-transform code :texture) 1)
-      (dotimes (k n)
-        (let ((src (wrap 32 (+ src (* k gbytes)))) (dst (+ dst (* k hbytes))))
-          (declare (type u32 src dst) (ignorable src dst))
-          (vk-repack code :texture ps4-guest-word ps4-host-word)))
-      (host-vkp-put-guest dst src (* n gbytes) 0))
+  (present-vk-convert-le :texture code src dst n gbytes hbytes)
   nil)
 
 (defun ps4-upload (p g u image)
@@ -110,38 +99,25 @@
 (defun ps4-texture-image (p g u)
   "unit U's image, uploaded when new or changed -> its cache entry + 1, 0 when it cannot be made"
   (declare (type present p) (type gfx g) (type u8 u))
-  (let* ((c *ps4-tc*) (pc *ps4-pc*) (address (gfx-ref g texture u address)) (key (ps4-texture-key g u))
-         (frame (+ (pr-frames p) 1)) (bytes (ps4-texture-bytes g u)) (slot (pair-texture-find pc address key)))
-    (declare (type u32 slot))
-    (if (/= slot #xFFFFFFFF)
-        (progn
-          (when (= (pair-texture-check pc slot frame) 1)
-            (let ((hash (present-vk-mem-hash (wrap 32 address) bytes)))
-              (unless (= hash (aref (pc-tex-hash pc) slot))
-                (setf (aref (pc-tex-hash pc) slot) hash)
-                (present-end-pass p)
-                (unless (= (ps4-upload p g u (aref (pc-tex-image pc) slot)) 0)
-                  (setf (aref (pc-tex-hash pc) slot) 0 (ptc-full c) (+ (ptc-full c) 1))))))
-          (setf (ptc-hits c) (+ (ptc-hits c) 1))
-          (+ slot 1))
-        (let* ((code (gfx-ref g texture u format)) (vk (vk-format-of code :texture))
-               (flags (logior (if (= (gfx-ref g texture u kind) (gfx-code texture-kind d3)) 2 0)
-                              (if (= (vk-srgb-format vk) 0) 0 4))))
-          (when (= vk 0) (return-from ps4-texture-image 0))
-          (setq slot (pair-texture-new pc p frame))
-          (when (= slot #xFFFFFFFF) (return-from ps4-texture-image 0))
-          (let ((image (host-vkp-texture (gfx-ref g texture u width) (gfx-ref g texture u height)
-                                         (gfx-ref g texture u depth) 1 1 vk flags)))
-            (setf (aref (pc-tex-address pc) slot) address (aref (pc-tex-key pc) slot) key (aref (pc-tex-image pc) slot) image
-                  (aref (pc-tex-vkformat pc) slot) vk (aref (pc-tex-checked pc) slot) frame
-                  (aref (pc-tex-hash pc) slot) (present-vk-mem-hash (wrap 32 address) bytes))
-            (when (= image 0)
-              (setf (aref (pc-tex-address pc) slot) 0 (aref (pc-tex-key pc) slot) 0)
-              (return-from ps4-texture-image 0))
-            (present-end-pass p)
-            (unless (= (ps4-upload p g u image) 0)
-              (setf (aref (pc-tex-hash pc) slot) 0 (ptc-full c) (+ (ptc-full c) 1)))
-            (+ slot 1))))))
+  (let* ((c *ps4-tc*) (pc *ps4-pc*) (address (gfx-ref g texture u address))
+         (bytes (ps4-texture-bytes g u)) (vk 0) (flags 0))
+    (declare (type u32 bytes vk flags))
+    (pair-texture-ensure
+      (pc p address (ps4-texture-key g u) (+ (pr-frames p) 1) image slot
+       :return-slot t :vkfmt vk :w (gfx-ref g texture u width) :h (gfx-ref g texture u height)
+       :d (gfx-ref g texture u depth) :flags flags
+       :hash-form (present-vk-mem-hash (wrap 32 address) bytes)
+       :on-hit (setf (ptc-hits c) (+ (ptc-hits c) 1))
+       :on-upload-hit (progn (present-end-pass p)
+                             (unless (= (ps4-upload p g u image) 0)
+                               (setf (aref (pc-tex-hash pc) slot) 0 (ptc-full c) (+ (ptc-full c) 1))))
+       :on-upload-new (progn (present-end-pass p)
+                             (unless (= (ps4-upload p g u image) 0)
+                               (setf (aref (pc-tex-hash pc) slot) 0 (ptc-full c) (+ (ptc-full c) 1)))))
+      (setq vk (vk-format-of (gfx-ref g texture u format) :texture)
+            flags (logior (if (= (gfx-ref g texture u kind) (gfx-code texture-kind d3)) 2 0)
+                          (if (= (vk-srgb-format vk) 0) 0 4)))
+      (when (= vk 0) (return-from ps4-texture-image 0)))))
 
 ;;; ---- views, samplers -------------------------------------------------------------------------------
 

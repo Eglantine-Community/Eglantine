@@ -114,69 +114,12 @@
   (color-h 0 :type u32)
   (vs-mod 0 :type u64))
 
-(defmacro define-dx12vk-spv-buf ()
-  `(progn
-     (declaim (type isa.spirv::spv-module *dx12vk-spv*)
-              (type (simple-array u32 (,(isa.spirv::spv-total-words))) *dx12vk-spv-words*))
-     (defvar *dx12vk-spv* (isa.spirv::make-spv-module))
-     (defvar *dx12vk-spv-words* (isa.spirv::make-spv-words))))
-(define-dx12vk-spv-buf)
-
 (declaim (type dx12vk-state *dx12vk*))
 (defvar *dx12vk* (make-dx12vk-state))
 
 (defun dx12vk-dg () (dv-dg *dx12vk*))
 (defun dx12vk-vg () (dv-vg *dx12vk*))
 (defun dx12vk-arena () (dv-arena *dx12vk*))
-
-(defun dx12vk-build-vs (device)
-  "Build a 2-attribute SPIR-V vertex shader (loc 0 POSITION, loc 1 COLOR -> loc 0 out) for DX12 layouts."
-  (declare (type u64 device))
-  (let* ((m *dx12vk-spv*)
-         (words *dx12vk-spv-words*)
-         (a present:*present-arena*))
-    (setf (isa.spirv::spvm-cap-n m) 0 (isa.spirv::spvm-ext-n m) 0 (isa.spirv::spvm-import-n m) 0
-          (isa.spirv::spvm-model-n m) 0 (isa.spirv::spvm-entry-n m) 0 (isa.spirv::spvm-mode-n m) 0
-          (isa.spirv::spvm-debug-n m) 0 (isa.spirv::spvm-annot-n m) 0 (isa.spirv::spvm-types-n m) 0
-          (isa.spirv::spvm-code-n m) 0 (isa.spirv::spvm-bound m) 1 (isa.spirv::spvm-overflow m) 0)
-    (isa.spirv:spv-op m isa.spirv::OpCapability 'isa.spirv::Shader)
-    (isa.spirv:spv-op m isa.spirv::OpMemoryModel 'isa.spirv::Logical 'isa.spirv::GLSL450)
-    (let* ((main (isa.spirv::spv-id m))
-           (void (isa.spirv:spv-op m isa.spirv::OpTypeVoid :new))
-           (fn (isa.spirv:spv-op m isa.spirv::OpTypeFunction :new void))
-           (f32 (isa.spirv:spv-op m isa.spirv::OpTypeFloat :new 32))
-           (v4 (isa.spirv:spv-op m isa.spirv::OpTypeVector :new f32 4))
-           (in (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::Input v4))
-           (out (isa.spirv:spv-op m isa.spirv::OpTypePointer :new 'isa.spirv::Output v4))
-           (pos (isa.spirv:spv-op-in m :types isa.spirv::OpVariable in :new 'isa.spirv::Input))
-           (col (isa.spirv:spv-op-in m :types isa.spirv::OpVariable in :new 'isa.spirv::Input))
-           (glpos (isa.spirv:spv-op-in m :types isa.spirv::OpVariable out :new 'isa.spirv::Output))
-           (vcol (isa.spirv:spv-op-in m :types isa.spirv::OpVariable out :new 'isa.spirv::Output)))
-      (isa.spirv:spv-op m isa.spirv::OpEntryPoint 'isa.spirv::Vertex main "main" pos col glpos vcol)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate pos 'isa.spirv::Location 0)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate col 'isa.spirv::Location 1)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate glpos 'isa.spirv::BuiltIn 'isa.spirv::Position)
-      (isa.spirv:spv-op m isa.spirv::OpDecorate vcol 'isa.spirv::Location 0)
-      (isa.spirv:spv-op m isa.spirv::OpFunction void main 'isa.spirv::None fn)
-      (isa.spirv:spv-op m isa.spirv::OpLabel :new)
-      (let ((p (isa.spirv:spv-op m isa.spirv::OpLoad v4 :new pos))
-            (c (isa.spirv:spv-op m isa.spirv::OpLoad v4 :new col)))
-        (isa.spirv:spv-op m isa.spirv::OpStore glpos p)
-        (isa.spirv:spv-op m isa.spirv::OpStore vcol c))
-      (isa.spirv:spv-op m isa.spirv::OpReturn)
-      (isa.spirv:spv-op m isa.spirv::OpFunctionEnd))
-    (let ((n (isa.spirv:spv-finish m words #x00010000)))
-      (if (= n 0)
-          0
-          (let ((code (isa.vk:vk-alloc a "uint32_t" n)))
-            (if (= (isa.vk:vka-overflow a) 1)
-                0
-                (progn
-                  (dotimes (i n)
-                    (isa.vk:vk-set a "uint32_t" (isa.vk:vk-elt "uint32_t" code i) (aref words i)))
-                  (let ((mod (isa.vk:vk-emit-shader-module a device code (* 4 n))))
-                    (isa.vk:vka-reset a)
-                    mod))))))))
 
 (defun dx12vk-reset ()
   (let ((s *dx12vk*))
@@ -205,7 +148,9 @@
   (let ((rc (present:present-open width height mode)))
     (declare (type s32 rc))
     (when (< rc 0) (return-from dx12vk-open rc))
-    (setf (dv-vs-mod *dx12vk*) (dx12vk-build-vs (present:pr-device present:*present*)))
+    (setf (dv-vs-mod *dx12vk*)
+          (present:present-shader-module present:*present-arena* (present:pr-device present:*present*) 0 0 0 1))
+    (isa.vk:vka-reset present:*present-arena*)
     0))
 
 (defun dx12vk-close ()
@@ -285,22 +230,13 @@
             (core:gfx-color-target-count g) nrt
             (core:gfx-blend-count g) (max 1 nrt)
             (core:gfx-depth-target-format g) dsv-fmt)
+      (present:present-reset-blend-default g)
       (dotimes (c 8)
         (let ((fmt-addr (+ desc (isa.dx12:dx12-offsetof "Dx12GraphicsPipelineDesc" "rtv_formats") (* c 4))))
           (declare (type u64 fmt-addr))
           (setf (core:gfx-ref g color-target c format)
-                (if (< c nrt) (isa.dx12::dx12a-get32 a (isa.dx12::dx12a-off a fmt-addr)) 0)
-                (core:gfx-ref g blend c enable) 0
-                (core:gfx-ref g blend c write-enable) 1
-                (core:gfx-ref g blend c write-mask) #xF
-                (core:gfx-ref g blend c src-color) (core:gfx-code blend-factor one)
-                (core:gfx-ref g blend c dst-color) (core:gfx-code blend-factor zero)
-                (core:gfx-ref g blend c color-op) (core:gfx-code blend-op add)
-                (core:gfx-ref g blend c src-alpha) (core:gfx-code blend-factor one)
-                (core:gfx-ref g blend c dst-alpha) (core:gfx-code blend-factor zero)
-                (core:gfx-ref g blend c alpha-op) (core:gfx-code blend-op add))))
-      (dotimes (i 16)
-        (setf (core:gfx-ref g vertex-attribute i enable) 0))
+                (if (< c nrt) (isa.dx12::dx12a-get32 a (isa.dx12::dx12a-off a fmt-addr)) 0))))
+      (present:present-reset-vertex-input g)
       (when (and (> nelt 0) (/= elts 0))
         (dotimes (i nelt)
           (let ((e (isa.dx12:dx12-elt "Dx12InputElementDesc" elts i))
@@ -516,7 +452,7 @@
                                              (core:gfx-blend-constant-b vg) (core:gfx-blend-constant-a vg))
             (dotimes (b (core:gfx-vertex-binding-count vg))
               (when (/= (aref (dv-vb-bufs s) b) 0)
-                (isa.vk:vk-emit-vertex-buffer a cb b (aref (dv-vb-bufs s) b) (aref (dv-vb-offs s) b))))
+                (present:present-emit-vertex-buffer p a cb b (aref (dv-vb-bufs s) b) (aref (dv-vb-offs s) b))))
             (isa.vk:vk-op-case draw (:kind 0)
               ("vkCmdDraw"
                (isa.vk:vk-emit-draw a cb
@@ -545,9 +481,9 @@
    proved) lowered by grvspv.lisp into the presenter's compute layout (the data at set 1, binding 2), made when the
    program is built; COUNT-NAME their count"
   `(progn
-     (declaim (type (simple-array u32 (65536)) ,var-name) (type u32 ,count-name))
+     (declaim (type (simple-array u32 (,(isa.spirv::spv-total-words))) ,var-name) (type u32 ,count-name))
      (defvar ,var-name
-       (let ((a (make-array 65536 :element-type 'u32 :initial-element 0))
+       (let ((a (isa.spirv::make-spv-words))
              (isel::*gs-sb-set* 1) (isel::*gs-sb-base* 2) (isel::*grv-group-log2* 0))
          (isel::grv-reset)
          (isel:grv-ops ,ops isel:dxil-op-lambda)
@@ -557,27 +493,18 @@
 
 (defun dx12vk-dispatch-compute (spv-words spv-nwords w0 w1 out-ea)
   "Create VkShaderModule + Compute VkPipeline from translated SPIR-V words, seed SSBO[0..1]=(W0,W1), dispatch (1,1,1) on Vulkan, and copy SSBO[2] to guest OUT-EA."
-  (declare (type (simple-array u32 (65536)) spv-words)
+  (declare (type (simple-array u32 (#.(isa.spirv::spv-total-words))) spv-words)
            (type u32 spv-nwords w0 w1 out-ea))
   (let* ((p present:*present*)
-         (a present:*present-arena*)
          (dev (present:pr-device p)))
     (declare (type u64 dev))
     (present:present-frame p)
-    (let ((at (gfx-align-up-u32 (present:pr-upload p) 256))
-          (code (isa.vk:vk-alloc a "uint32_t" spv-nwords)))
+    (let ((at (present:present-upload-block p 256)))
       (declare (type u32 at))
-      (when (or (= (isa.vk:vka-overflow a) 1)
-                (> (+ at 256) (present:pr-upload-size p)))
-        (isa.vk:vka-reset a)
-        (return-from dx12vk-dispatch-compute 0))
-      (setf (present:pr-upload p) (+ at 256))
+      (when (= at #xFFFFFFFF) (return-from dx12vk-dispatch-compute 0))
       (gfx-put-4x32 present:host-vkp-put32 at w0 w1 0 0)
-      (dotimes (i spv-nwords)
-        (isa.vk:vk-set a "uint32_t" (isa.vk:vk-elt "uint32_t" code i) (aref spv-words i)))
-      (let ((mod (isa.vk:vk-emit-shader-module a dev code (* 4 spv-nwords))))
+      (let ((mod (present:present-vk-module dev spv-words spv-nwords)))
         (declare (type u64 mod))
-        (isa.vk:vka-reset a)
         (when (= mod 0) (return-from dx12vk-dispatch-compute 0))
         (let ((pipe (present:host-vkp-compute-pipeline mod)))
           (declare (type u64 pipe))
