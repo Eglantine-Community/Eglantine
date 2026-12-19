@@ -66,6 +66,7 @@ add_executable(tests
     common/range_map.cpp
     common/range_set_subtract.cpp
     common/ring_buffer.cpp
+    common/spin_recursive_mutex.cpp
     common/scratch_buffer.cpp
     common/slot_vector.cpp
     common/undefined_fix.cpp
