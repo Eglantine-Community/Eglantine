@@ -398,7 +398,7 @@ void TextureCache<P>::RunGarbageCollector() {
 }
 
 template <class P>
-void TextureCache<P>::ApplyThresholdOverrides(bool log) {
+void TextureCache<P>::ApplyThresholdOverrides(bool log, u64 burst_reserve) {
     u64 card_critical = critical_memory;
     if constexpr (requires { runtime.GetDeviceLocalMemory(); }) {
         const u64 device_local = runtime.GetDeviceLocalMemory();
@@ -412,6 +412,7 @@ void TextureCache<P>::ApplyThresholdOverrides(bool log) {
     if constexpr (requires { runtime.GetDeviceMemoryBudget(); }) {
         max_critical = (std::max)(max_critical, runtime.GetDeviceMemoryBudget() / 8 * 5);
     }
+    max_critical = TextureCacheBurstLimit(max_critical, burst_reserve);
     critical_memory = native_thresholds_applied && NativeTextureCacheBudgetEnabled()
                           ? NativeTextureCacheCriticalLimit(critical_memory, native_heap_budget,
                                                             max_critical)
@@ -504,10 +505,20 @@ void TextureCache<P>::TickFrame() {
                                 ? slack
                                 : slack_margin - (std::min)(slack_margin - slack, 16_MiB);
                     }
+                    static const bool burst_override_set =
+                        std::getenv("EDEN_NX2_TC_BURST_RESERVE_MIB") != nullptr;
+                    static const u64 burst_override = [] {
+                        const char* value = std::getenv("EDEN_NX2_TC_BURST_RESERVE_MIB");
+                        return value != nullptr
+                                   ? static_cast<u64>(std::strtoull(value, nullptr, 10)) << 20
+                                   : u64{0};
+                    }();
+                    const u64 burst_reserve =
+                        TextureCacheBurstReserve(budget, burst_override_set, burst_override);
                     critical_memory =
                         budget - (std::min)(margin + pressure_margin + slack_margin, budget / 2);
                     expected_memory = critical_memory - (std::min)(margin, critical_memory / 2);
-                    ApplyThresholdOverrides(false);
+                    ApplyThresholdOverrides(false, burst_reserve);
                     const u64 change = critical_memory > old_critical
                                            ? critical_memory - old_critical
                                            : old_critical - critical_memory;
@@ -520,8 +531,10 @@ void TextureCache<P>::TickFrame() {
                                  minimum_memory >> 20);
                         LOG_INFO(
                             HW_GPU,
-                            "Memory margins: base {} MiB, out of memory {} MiB, block slack {} MiB",
-                            margin >> 20, pressure_margin >> 20, slack_margin >> 20);
+                            "Memory margins: base {} MiB, out of memory {} MiB, block slack {} MiB, "
+                            "burst reserve {} MiB",
+                            margin >> 20, pressure_margin >> 20, slack_margin >> 20,
+                            burst_reserve >> 20);
                     }
                 }
             }
