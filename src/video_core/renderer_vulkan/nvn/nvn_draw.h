@@ -337,6 +337,7 @@ public:
     [[nodiscard]] bool HasOverlappingShadow(const Pool& pool, u64 begin, u64 end) const noexcept;
 
     [[nodiscard]] std::optional<u32> ReadUniformWord(u32 stage, u32 slot, u32 byte_offset) const;
+    [[nodiscard]] bool UsesPushConstantBank(u32 stage, u32 slot) const;
     [[nodiscard]] std::optional<u32> ReadGuestWord(u64 address) const;
     [[nodiscard]] u64 ReadRawPointer(const PipelineBase& pipe,
                                      const VC::RawPointerSource& source) const;
@@ -1052,10 +1053,14 @@ private:
     };
     std::vector<TexelView> texel_views;
     u64 texel_views_seq{~u64{0}};
-    [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture, bool storage = false);
+    [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
+    [[nodiscard]] VkBufferView EmptyTexelView(VkFormat format);
+    [[nodiscard]] VkBufferView CopiedTexelView(TexelView key, const u8* source);
     [[nodiscard]] VkBufferView PoolTexelView(DrawPlan& plan, const Texture& texture, bool storage,
                                              bool write);
-    [[nodiscard]] VkBufferView CreateTexelView(const TexelView& key, VkBuffer buffer, u64 offset);
+    [[nodiscard]] VkBufferView CreateTexelView(VkBuffer buffer, u64 offset, u64 size,
+                                               VkFormat format);
+    [[nodiscard]] VkBufferView CacheTexelView(TexelView key, VkBuffer buffer, u64 offset);
     [[nodiscard]] VkBufferView FindTexelView(const TexelView& key);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};

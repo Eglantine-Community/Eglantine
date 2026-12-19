@@ -82,6 +82,7 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
                    secondary.source == HandleSource::UniformBuffer) {
             result.texture = primary_ref;
             result.sampler = secondary_ref;
+            result.sampler.per_element = false;
         } else {
             return fail(fmt::format("unsupported handle word pair {} + {}",
                                     HandleSourceName(primary.source),

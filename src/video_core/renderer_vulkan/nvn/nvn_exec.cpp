@@ -3189,7 +3189,8 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                     .output_offset = gpu_regions.size() * SPARSE_TILE_BYTES,
                     .columns = layout.shape.tile_cols, .rows = layout.shape.tile_rows,
                     .slices = 1, .bytes_per_block = layout.block.bytes,
-                    .tile_height = layout.shape.tile_h, .tile_depth = 0};
+                    .tile_height = layout.shape.tile_h, .tile_depth = 0,
+                    .native_tiling = !s.desc.maxwell_gob_layout};
                 if (!UntileGpu::Fits(piece) || UntileGpu::InputSize(piece) != SPARSE_TILE_BYTES ||
                     UntileGpu::OutputSize(piece) != SPARSE_TILE_BYTES) {
                     continue;

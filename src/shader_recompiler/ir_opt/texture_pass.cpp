@@ -378,6 +378,44 @@ u32 DynamicSampledTextureArrayCount(const TextureInstVector& to_replace) {
     return count;
 }
 
+bool IsComputed1DFetch(const TextureInst& inst) {
+    return inst.cbuf.handle_program != ~0U &&
+           IndexedInstruction(*inst.inst) == IR::Opcode::ImageFetch &&
+           inst.inst->Flags<IR::TextureInstInfo>().type == TextureType::Color1D;
+}
+
+bool OnlyImagesSupport(const IR::Inst& inst) {
+    const IR::Opcode opcode{IndexedInstruction(inst)};
+    if (opcode == IR::Opcode::ImageQueryDimensions || IsStorageImageOpcode(opcode)) {
+        return false;
+    }
+    if (opcode != IR::Opcode::ImageFetch) {
+        return true;
+    }
+    const IR::Value offset{inst.Arg(2)};
+    const IR::Value lod{inst.Arg(3)};
+    return !offset.IsEmpty() || (!lod.IsEmpty() && (!lod.IsImmediate() || lod.U32() != 0));
+}
+
+std::unordered_set<u32> TexelBufferHandlePrograms(const Environment& env,
+                                                  const TextureInstVector& to_replace) {
+    std::unordered_set<u32> programs;
+    if (!env.IsNvnHleProgram()) {
+        return programs;
+    }
+    for (const TextureInst& inst : to_replace) {
+        if (IsComputed1DFetch(inst)) {
+            programs.insert(inst.cbuf.handle_program);
+        }
+    }
+    for (const TextureInst& inst : to_replace) {
+        if (inst.cbuf.handle_program != ~0U && OnlyImagesSupport(*inst.inst)) {
+            programs.erase(inst.cbuf.handle_program);
+        }
+    }
+    return programs;
+}
+
 bool IsBindless(const IR::Inst& inst) {
     switch (inst.GetOpcode()) {
     case IR::Opcode::BindlessImageSampleImplicitLod:
@@ -462,11 +500,6 @@ static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr
 static inline TextureType ReadTextureTypeCached(Environment& env, const ConstBufferAddr& cbuf) {
     if (cbuf.handle_program != ~0U) return TextureType::Color2D;
     return env.ReadTextureType(GetTextureHandleCached(env, cbuf));
-}
-static inline bool IsComputedBufferFetch(const Environment& env, const ConstBufferAddr& cbuf,
-                                         IR::Opcode opcode, TextureType type) {
-    return cbuf.handle_program != ~0U && env.IsNvnHleProgram() &&
-           opcode == IR::Opcode::ImageFetch && type == TextureType::Color1D;
 }
 static inline TexturePixelFormat ReadTexturePixelFormatCached(Environment& env,
                                                                 const ConstBufferAddr& cbuf) {
@@ -1485,6 +1518,7 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                 .count = count,
                 .has_secondary = false,
                 .handle_program = static_cast<u32>(it - programs.begin()),
+                .needs_every_element = select_count != 0,
             };
         }
     } else {
@@ -1715,6 +1749,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         program.info.image_descriptors,
     };
     const u32 sampled_dynamic_cap = DynamicSampledTextureCap(program.info, host_info, DynamicSampledTextureArrayCount(to_replace));
+    const std::unordered_set<u32> texel_buffer_programs{TexelBufferHandlePrograms(env, to_replace)};
     bool has_last_is_integer{false};
     u32 last_cbuf_index{};
     u32 last_cbuf_offset{};
@@ -1752,8 +1787,9 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             handle_program_types.try_emplace(
                 texture_inst.cbuf.handle_program,
-                IsComputedBufferFetch(env, texture_inst.cbuf, opcode, type) ? TextureType::Buffer
-                                                                            : type);
+                texel_buffer_programs.contains(texture_inst.cbuf.handle_program)
+                    ? TextureType::Buffer
+                    : type);
         }
     }
     for (TextureInst& texture_inst : to_replace) {
@@ -1804,7 +1840,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             if (!cbuf.bindless &&
                 (ReadTextureTypeCached(env, cbuf) == TextureType::Buffer ||
-                 IsComputedBufferFetch(env, cbuf, inst->GetOpcode(), flags.type))) {
+                 texel_buffer_programs.contains(cbuf.handle_program))) {
                 flags.type.Assign(TextureType::Buffer);
             }
             break;
@@ -1885,6 +1921,11 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 if (cbuf.element_stride != 0) {
                     set_bit_form = true;
                     count = 32;
+                }
+                if (cbuf.needs_every_element && count > sampled_dynamic_cap) {
+                    throw NotImplementedException(
+                        "A table of {} selected texture handles does not fit the {} descriptors left",
+                        count, sampled_dynamic_cap);
                 }
                 count = std::min(count, sampled_dynamic_cap);
                 static const bool depth_float_fix{Common::EnvGate("EGLANTINE_DEPTH_FLOAT_FIX")};

@@ -2092,9 +2092,11 @@ void Context::Impl::PrepareRawPointer(u64 address) {
         return;
     }
     const u64 generation = pool_generation.load(std::memory_order_acquire);
-    if (raw_pointer_spans_generation != generation) {
+    if (raw_pointer_spans_generation != generation ||
+        raw_pointer_spans_mappings != mkw_mapping_generation) {
         raw_pointer_spans.fill({});
         raw_pointer_spans_generation = generation;
+        raw_pointer_spans_mappings = mkw_mapping_generation;
     }
     RawPoolSpan& cached = raw_pointer_spans[(address >> 20) % raw_pointer_spans.size()];
     if (address >= cached.begin && address < cached.end) {

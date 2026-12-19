@@ -9,6 +9,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
@@ -22,6 +23,7 @@ using IR::Value;
 class HandleEnvironment final : public Shader::Environment {
 public:
     bool integer_texture{};
+    bool nvn_hle{};
     u32 format_reads{};
     u32 expected_handle{0xabc};
     std::map<std::pair<u32, u32>, u32> cbuf_values{{{0, 0}, 0xabc}};
@@ -41,6 +43,7 @@ public:
         ++format_reads;
         return integer_texture;
     }
+    bool IsNvnHleProgram() const override { return nvn_hle; }
     u32 ReadViewportTransformState() override { return 1; }
     u32 TextureBoundBuffer() const override { return 0; }
     u32 LocalMemorySize() const override { return 0; }
@@ -63,6 +66,7 @@ struct HandleProgram {
     IR::Program program;
     HandleEnvironment env;
     bool handle_table_arrays{true};
+    u32 sampled_image_limit{};
 
     HandleProgram() {
         program.stage = Shader::Stage::Fragment;
@@ -110,6 +114,7 @@ struct HandleProgram {
     void Run() {
         Shader::HostTranslateInfo host;
         host.support_handle_table_arrays = handle_table_arrays;
+        host.max_per_stage_descriptor_sampled_images = sampled_image_limit;
         host.ApplyDescriptorLimitPolicy();
         Shader::Optimization::TexturePass(env, program, host);
     }
@@ -487,6 +492,17 @@ TEST_CASE("Handles selected by shader values become a small table",
         CHECK(EvaluateTableElement(shader, descriptor, 3) == 0x1008);
         CHECK_FALSE(sample.Arg(0).IsImmediate());
     }
+    SECTION("a table of the exact size of the descriptor budget") {
+        shader.sampled_image_limit = 4;
+        auto& sample{shader.Sample(handle)};
+        shader.Run();
+        CHECK(shader.Descriptor(sample).count == 4);
+    }
+    SECTION("a table larger than the descriptor budget") {
+        shader.sampled_image_limit = 3;
+        shader.Sample(handle);
+        CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+    }
     SECTION("one condition used twice") {
         const Value twice{shader.Emit(Opcode::SelectU32, {near_split, entry(12), handle})};
         const Value other{shader.Emit(Opcode::SelectU32, {near_split, twice, entry(0)})};
@@ -586,5 +602,42 @@ TEST_CASE("A size query takes its type from the other uses of its handle",
         shader.Sample(handle, Shader::TextureType::ColorCube);
         shader.Run();
         CHECK(query.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorCube);
+    }
+}
+
+TEST_CASE("A 1D fetch through a computed handle is a texel buffer unless only an image fits",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    const Value handle{shader.Storage(0)};
+    IR::IREmitter ir{shader.block};
+    const auto fetch = [&](const IR::U32& lod) -> IR::Inst& {
+        IR::TextureInstInfo flags{};
+        flags.type.Assign(Shader::TextureType::Color1D);
+        return *ir.ImageFetch(handle, ir.Imm32(0U), {}, lod, {}, flags).Inst();
+    };
+    const auto type_of = [](const IR::Inst& inst) {
+        return inst.Flags<IR::TextureInstInfo>().type.Value();
+    };
+    IR::Inst& level_zero{fetch(ir.Imm32(0U))};
+
+    SECTION("a level 0 fetch") {
+        shader.Run();
+        CHECK(type_of(level_zero) == Shader::TextureType::Buffer);
+        CHECK(shader.program.info.texture_buffer_descriptors.size() == 1);
+        CHECK(shader.program.info.texture_descriptors.empty());
+    }
+    SECTION("a fetch that selects a level") {
+        IR::Inst& other_level{fetch(IR::U32{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})})};
+        shader.Run();
+        CHECK(type_of(level_zero) == Shader::TextureType::Color1D);
+        CHECK(type_of(other_level) == Shader::TextureType::Color1D);
+        CHECK(shader.program.info.texture_buffer_descriptors.empty());
+    }
+    SECTION("a sample of the same handle") {
+        shader.Sample(handle, Shader::TextureType::Color1D);
+        shader.Run();
+        CHECK(type_of(level_zero) == Shader::TextureType::Color1D);
+        CHECK(shader.program.info.texture_buffer_descriptors.empty());
     }
 }

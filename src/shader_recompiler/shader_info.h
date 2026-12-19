@@ -186,11 +186,11 @@ struct StorageBufferDescriptor {
 };
 
 struct RawPointerDescriptor {
-    static constexpr u32 NO_LOAD{~0U};
+    static constexpr s32 NO_LOAD{-1};
 
     u32 cbuf_index{};
     u32 cbuf_offset{};
-    u32 load_offset{NO_LOAD};
+    s32 load_offset{NO_LOAD};
 
     auto operator<=>(const RawPointerDescriptor&) const = default;
 };

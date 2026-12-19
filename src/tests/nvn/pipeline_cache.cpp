@@ -93,7 +93,7 @@ VC::DescriptorLayout MakeLayout() {
     layout.unsupported_count = 1;
     layout.raw_pointers = {
         {VC::ShaderStage::Vertex, {.cbuf_index = 16, .cbuf_offset = 0x40}},
-        {VC::ShaderStage::Compute, {.cbuf_index = 0, .cbuf_offset = 0xe0, .load_offset = 0x20}},
+        {VC::ShaderStage::Compute, {.cbuf_index = 0, .cbuf_offset = 0xe0, .load_offset = -0x20}},
     };
 
     VC::DescriptorBinding a;
@@ -143,6 +143,9 @@ VC::DescriptorLayout MakeLayout() {
     a.texture = {VC::HandleSource::Program, 0, 0, 0};
     a.handle_program = {5u, 4u, 0x88u, 1u};
 
+    b.texture.element_stride = 16;
+    b.sampler.per_element = false;
+
     layout.bindings = {a, b};
     return layout;
 }
@@ -152,6 +155,8 @@ void RequireSameHandle(const VC::HandleRef& x, const VC::HandleRef& y) {
     REQUIRE(x.slot == y.slot);
     REQUIRE(x.bank == y.bank);
     REQUIRE(x.byte_offset == y.byte_offset);
+    REQUIRE(x.element_stride == y.element_stride);
+    REQUIRE(x.per_element == y.per_element);
 }
 
 void RequireSameLayout(const VC::DescriptorLayout& x, const VC::DescriptorLayout& y) {

@@ -1031,6 +1031,7 @@ struct Context::Impl {
     [[nodiscard]] bool ReachRawPool(Pool& pool, u64 address);
     std::array<RawPoolSpan, 16> raw_pointer_spans{};
     u64 raw_pointer_spans_generation{~u64{0}};
+    u64 raw_pointer_spans_mappings{~u64{0}};
     void PrepareRawPointer(u64 address);
     [[nodiscard]] u64 RawCoverageRingFor(u64 seq);
     std::unordered_map<u64, std::shared_ptr<Texture>> textures;

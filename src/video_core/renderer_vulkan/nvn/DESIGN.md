@@ -463,8 +463,10 @@ Other shaders load the handle from a buffer at a computed offset. The texture pa
 computation as a handle program, which the replay evaluates per draw (`EvaluateHandleProgram`). Words
 of the program's own constants (c1) are folded into it when it is built (`FoldHandleProgram`,
 `Environment::ProgramConstant`), because the evaluation only reads the game's uniform buffers. A 1D
-fetch through such a handle is declared as a texel buffer: nothing tells its type at translation and
-Unreal's `Buffer` compiles to it. Before, Lies of P's compute passes read their handles from the wrong
+fetch through such a handle is declared as a texel buffer, because Unreal's `Buffer` compiles to it,
+unless the program also samples the handle, or fetches from it with an offset or another level than 0:
+only an image allows that (`TexelBufferHandlePrograms`). A real 1D image that is only fetched at level 0
+looks the same at translation and is bound as an empty buffer (`DescReason::TexelBuffer`). Before, Lies of P's compute passes read their handles from the wrong
 offset and its 3D scenes went black on some frames. A size query does not carry a type either. It takes
 the type of the sampled or storage image uses of the same handle program. Typed as 2D, the query on a
 volume returned a depth of 0 and the shader's bounds check discarded every write.
@@ -2452,7 +2454,8 @@ texture/buffer a draw bound, by reason.
   draws, but the access that missed is lost. So the pool has to be there before the first access: the storage
   buffer pass records where each raw address comes from, a constant word or one load through a constant word
   (`Info::raw_pointers`), the descriptor layout carries it (`RawPointerSource`), and `BuildDescriptors` reads
-  those addresses and adds their pools (`PrepareRawPointer`) before it builds the table. The report stays as the
+  those addresses and adds their pools (`PrepareRawPointer`) before it builds the table. A holder that is read
+  at several offsets gives one entry per offset; the walk takes each loop once. The report stays as the
   fallback for an address with another origin. Before, Lies of P lost the first uploads to Unreal's GPU scene,
   the buffer with every object's transform. Unreal uploads an object only when it changes, so a different part
   of the level was invisible in each session and never came back.

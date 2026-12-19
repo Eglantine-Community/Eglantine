@@ -2926,6 +2926,11 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
 }
 
 
+bool DrawContext::UsesPushConstantBank(u32 stage, u32 slot) const {
+    return slot + VC::FirstUniformBank == VC::PushConstantBank &&
+           (slot >= stages[stage].uniform.size() || stages[stage].uniform[slot].size == 0);
+}
+
 std::optional<u32> DrawContext::ReadGuestWord(u64 address) const {
     for (auto it = inline_updates.rbegin(); it != inline_updates.rend(); ++it) {
         if (address >= it->address && address + sizeof(u32) <= it->address + it->size) {
@@ -2987,15 +2992,22 @@ u64 DrawContext::ReadRawPointer(const PipelineBase& pipe, const VC::RawPointerSo
     u64 address = 0;
     if (source.pointer.cbuf_index >= VC::FirstUniformBank) {
         const u32 slot = source.pointer.cbuf_index - VC::FirstUniformBank;
-        address = join(ReadUniformWord(stage, slot, offset),
-                       ReadUniformWord(stage, slot, offset + sizeof(u32)));
+        if (UsesPushConstantBank(stage, slot)) {
+            const auto& bank = push_constants[source.stage == VC::ShaderStage::Compute ? 1 : 0];
+            if (offset <= bank.size() - sizeof(address)) {
+                std::memcpy(&address, bank.data() + offset, sizeof(address));
+            }
+        } else {
+            address = join(ReadUniformWord(stage, slot, offset),
+                           ReadUniformWord(stage, slot, offset + sizeof(u32)));
+        }
     } else if (source.pointer.cbuf_index == VC::DriverBank) {
         address = driver_bank();
     }
     if (address == 0 || source.pointer.load_offset == Shader::RawPointerDescriptor::NO_LOAD) {
         return address;
     }
-    address += source.pointer.load_offset;
+    address += static_cast<u64>(s64{source.pointer.load_offset});
     return join(ReadGuestWord(address), ReadGuestWord(address + sizeof(u32)));
 }
 

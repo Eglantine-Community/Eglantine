@@ -866,6 +866,31 @@ TEST_CASE("NVN handle arrays keep their 16-byte cbuf stride and a fixed sampler"
     CHECK(HandleElement(binding.sampler, 3) == binding.sampler);
 }
 
+TEST_CASE("NVN handle arrays keep the second uniform word fixed", "[nvn][shaders]") {
+    Shader::Info info;
+    Shader::TextureDescriptor texture{};
+    texture.type = Shader::TextureType::Color2D;
+    texture.has_secondary = true;
+    texture.cbuf_index = 3;
+    texture.cbuf_offset = 0x10;
+    texture.secondary_cbuf_index = 4;
+    texture.secondary_cbuf_offset = 0x20;
+    texture.count = 4;
+    texture.size_shift = 3;
+    texture.handle_program = ~0U;
+    info.texture_descriptors.push_back(texture);
+    const StageInfo stages[] = {{ShaderStage::Fragment, info}};
+    const auto layout = BuildDescriptorLayout(stages);
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.AllSupported());
+    REQUIRE(layout.bindings.size() == 1);
+    const auto& binding = layout.bindings[0];
+    REQUIRE(binding.texture.source == HandleSource::UniformBuffer);
+    REQUIRE(binding.sampler.source == HandleSource::UniformBuffer);
+    CHECK(HandleElement(binding.texture, 1).byte_offset == 0x18);
+    CHECK(HandleElement(binding.sampler, 1).byte_offset == 0x20);
+}
+
 TEST_CASE("NVN handle programs fold the program constants they index with", "[nvn][shaders]") {
     using Op = Shader::HandleOp;
     const std::array<u32, 1> c1{0x50};

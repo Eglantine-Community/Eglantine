@@ -1841,21 +1841,43 @@ void CollectLoadedRawPointers(Info& info, const IR::Inst& load, u32 byte_offset)
     if (!address) {
         return;
     }
-    small_vector<std::pair<const IR::Inst*, u32>, 8> pending{
-        {address->low, byte_offset + address->offset}};
-    std::unordered_set<const IR::Inst*> visited{address->low};
+    constexpr size_t MAX_VISITS = 64;
+    constexpr size_t NO_PARENT = ~size_t{0};
+    struct Visit {
+        const IR::Inst* inst;
+        u32 offset;
+        size_t parent;
+    };
+    small_vector<Visit, 8> pending{{address->low, byte_offset + address->offset, NO_PARENT}};
+    size_t next{};
+    const auto is_cycle = [&](const IR::Inst* inst) {
+        for (size_t visit = next; visit != NO_PARENT; visit = pending[visit].parent) {
+            if (pending[visit].inst == inst) {
+                return true;
+            }
+        }
+        return false;
+    };
     const auto enqueue = [&](const IR::Value& value, u32 offset) {
-        if (!value.IsImmediate() && visited.insert(value.InstRecursive()).second) {
-            pending.emplace_back(value.InstRecursive(), offset);
+        if (value.IsImmediate() || pending.size() == MAX_VISITS) {
+            return;
+        }
+        const IR::Inst* const inst{value.InstRecursive()};
+        const bool visited{std::ranges::any_of(pending, [&](const Visit& visit) {
+            return visit.inst == inst && visit.offset == offset;
+        })};
+        if (!visited && !is_cycle(inst)) {
+            pending.push_back({inst, offset, next});
         }
     };
-    for (size_t next = 0; next < pending.size(); ++next) {
-        const auto [inst, offset]{pending[next]};
+    for (; next < pending.size(); ++next) {
+        const IR::Inst* const inst{pending[next].inst};
+        const u32 offset{pending[next].offset};
         if (const std::optional<StorageBufferAddr> holder{LowCbufWord(inst)}) {
             if (Common::IsAligned(holder->offset, 8) && Common::IsAligned(offset, 8)) {
                 AddRawPointer(info, {.cbuf_index = holder->index,
                                      .cbuf_offset = holder->offset,
-                                     .load_offset = offset});
+                                     .load_offset = static_cast<s32>(offset)});
             }
             continue;
         }

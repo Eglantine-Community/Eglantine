@@ -77,6 +77,7 @@ struct ConstBufferAddr {
     u32 count;
     bool has_secondary;
     u32 handle_program{~0U};
+    bool needs_every_element{};
     IR::U32 element_index{};
     u32 element_offset{};
     u32 element_stride{};
