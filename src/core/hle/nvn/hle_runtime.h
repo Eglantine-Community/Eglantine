@@ -55,6 +55,7 @@ public:
                   bool observer = false);
 
     [[nodiscard]] VideoCommon::Nvn::Recorder* ReadyScalarRecorder(Core::System& system);
+    void PublishSubmittedWork(Core::System& system);
 
     void Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory,
              VideoCommon::Nvn::Recorder& recorder, Handler handler);

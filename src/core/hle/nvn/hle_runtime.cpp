@@ -26,6 +26,7 @@
 #include "common/thread_worker.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/device_memory.h"
 #include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_scheduler.h"
@@ -450,6 +451,27 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
     handler(call);
     if (count_call) {
         calls_in_progress.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    if (Core::Det::ModeActive()) {
+        PublishSubmittedWork(system);
+    }
+}
+
+void Runtime::PublishSubmittedWork(Core::System& system) {
+    const u64 last = recorder->LastSeq();
+    if (last == 0 || recorder->PublishedSeq() >= last) {
+        return;
+    }
+    VideoCommon::Nvn::SetDeterministicReportBase(
+        static_cast<u64>(system.CoreTiming().GetGlobalTimeNs().count()));
+    while (!recorder->WaitPublished(last, std::chrono::seconds{5})) {
+        if (IsStopped() || HasFailed()) {
+            return;
+        }
+        LOG_WARNING(Core,
+                    "[nvn] deterministic mode: still waiting for the host GPU to finish "
+                    "submission {} ({} published)",
+                    last, recorder->PublishedSeq());
     }
 }
 

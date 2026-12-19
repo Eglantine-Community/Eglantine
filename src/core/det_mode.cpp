@@ -30,6 +30,14 @@
 
 namespace Core::Det {
 
+std::chrono::steady_clock::time_point PacingNow(Core::System& system) {
+    if (!ModeActive()) {
+        return std::chrono::steady_clock::now();
+    }
+    return std::chrono::steady_clock::time_point{std::chrono::duration_cast<
+        std::chrono::steady_clock::duration>(system.CoreTiming().GetGlobalTimeNs())};
+}
+
 std::optional<s64> WallSeconds(Core::System& system) {
     if (!ModeActive() && !ModeEligible()) {
         return std::nullopt;

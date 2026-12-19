@@ -1007,6 +1007,13 @@ void Recorder::Impl::OnComplete(u64 seq) {
     if (observer) {
         observer(seq);
     }
+    {
+        std::lock_guard lock{published_mutex};
+        if (seq > published_seq.load()) {
+            published_seq.store(seq);
+        }
+    }
+    published_cv.notify_all();
 }
 
 void Recorder::Impl::OnQueueFinish(u64 seq) {
@@ -1459,6 +1466,16 @@ bool Recorder::WaitForSeq(u64 seq, std::chrono::nanoseconds timeout) {
         return true;
     }
     return impl->completion_cv.wait_for(lock, timeout, done);
+}
+
+u64 Recorder::PublishedSeq() const {
+    return impl->published_seq.load();
+}
+
+bool Recorder::WaitPublished(u64 seq, std::chrono::nanoseconds timeout) {
+    std::unique_lock lock{impl->published_mutex};
+    return impl->published_cv.wait_for(lock, timeout,
+                                       [&] { return impl->published_seq.load() >= seq; });
 }
 
 void Recorder::FlushDestroys() {

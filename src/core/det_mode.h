@@ -31,6 +31,8 @@ inline bool ModeActive() {
 
 std::optional<s64> WallSeconds(Core::System& system);
 
+std::chrono::steady_clock::time_point PacingNow(Core::System& system);
+
 void ActivateMode(bool multicore);
 
 void Shutdown();
