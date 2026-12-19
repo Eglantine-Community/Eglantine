@@ -92,6 +92,7 @@ add_executable(tests
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp
     video_core/texture_alias_ticks.cpp
+    video_core/join_whole_copy.cpp
     video_core/padded_square.cpp
     video_core/blit_dither.cpp
     video_core/texture_handles.cpp
