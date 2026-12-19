@@ -277,6 +277,12 @@ public:
         return {};
     }
 
+    virtual bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+        static_cast<void>(timeout);
+        static_cast<void>(reason);
+        return true;
+    }
+
     [[nodiscard]] virtual std::string DescribeState() const {
         return {};
     }
@@ -287,6 +293,19 @@ public:
 
     virtual void NoteTextureHolders(TextureHolderReport&& report) {
         static_cast<void>(report);
+    }
+
+    [[nodiscard]] virtual bool SupportsTextureFormat(s32 format) const {
+        static_cast<void>(format);
+        return true;
+    }
+
+    virtual void RestoreCompletedSync(u64 serial) {
+        static_cast<void>(serial);
+    }
+
+    virtual void ClearSync(u64 serial) {
+        static_cast<void>(serial);
     }
 };
 
