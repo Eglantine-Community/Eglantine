@@ -1,0 +1,27 @@
+---
+title: "0023 Mark kernel pages dirty only when freed"
+---
+
+# 0023 Mark kernel pages dirty only when freed
+
+**Status:** Accepted
+
+## Context
+
+Kernel physical pages can be shared through reference counts. Marking every
+closed range dirty tracks pages that another owner still references, and the
+host backing only needs clearing when the last reference releases a page to the
+free pool.
+
+## Decision
+
+`KMemoryManager::Close` passes an on-free callback to each page manager. Only
+contiguous runs whose reference count reaches zero are marked dirty before they
+return to the page heap.
+
+## Consequences
+
+Pages that remain referenced keep their dirty state until their final close.
+Pages entering the free pool are still marked dirty before reuse, so allocation
+clearing observes stale contents while unreferenced pages avoid unnecessary
+dirty tracking.

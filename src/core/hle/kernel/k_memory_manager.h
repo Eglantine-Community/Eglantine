@@ -100,15 +100,16 @@ public:
     }
 
     void Close(KPhysicalAddress address, size_t num_pages) {
-        this->MarkDirty(address, num_pages);
-
         while (num_pages) {
             auto& manager = this->GetManager(address);
             const size_t cur_pages = (std::min)(num_pages, manager.GetPageOffsetToEnd(address));
 
             {
                 KScopedLightLock lk(m_pool_locks[static_cast<size_t>(manager.GetPool())]);
-                manager.Close(address, cur_pages);
+                manager.Close(address, cur_pages,
+                              [this](KPhysicalAddress free_addr, size_t free_pages) {
+                                  this->MarkDirty(free_addr, free_pages);
+                              });
             }
 
             num_pages -= cur_pages;
@@ -289,7 +290,8 @@ private:
             }
         }
 
-        void Close(KPhysicalAddress address, size_t num_pages) {
+        template <typename OnFree>
+        void Close(KPhysicalAddress address, size_t num_pages, OnFree&& on_free) {
             size_t index = this->GetPageOffset(address);
             const size_t end = index + num_pages;
 
@@ -308,7 +310,10 @@ private:
                     }
                 } else {
                     if (free_count > 0) {
-                        this->Free(m_heap.GetAddress() + free_start * PageSize, free_count);
+                        const KPhysicalAddress free_addr =
+                            m_heap.GetAddress() + free_start * PageSize;
+                        on_free(free_addr, free_count);
+                        this->Free(free_addr, free_count);
                         free_count = 0;
                     }
                 }
@@ -317,7 +322,9 @@ private:
             }
 
             if (free_count > 0) {
-                this->Free(m_heap.GetAddress() + free_start * PageSize, free_count);
+                const KPhysicalAddress free_addr = m_heap.GetAddress() + free_start * PageSize;
+                on_free(free_addr, free_count);
+                this->Free(free_addr, free_count);
             }
         }
 
