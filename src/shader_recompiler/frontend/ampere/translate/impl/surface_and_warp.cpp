@@ -181,7 +181,8 @@ void TranslatorVisitor::SUST(const Instruction& insn) {
     const u32 channels = insn.Bits(72, 4);
     const u32 dimension = insn.Bits(61, 3);
     const u32 data = insn.Bits(32, 8);
-    const bool strong = (insn.words[2] & ~0xfffU) == 0x0010a000U;
+    const u32 uniform_handle = insn.Bits(0, 12) == 0xf9bU ? 0x08000000U : 0U;
+    const bool strong = (insn.words[2] & ~(uniform_handle | 0xfffU)) == 0x0010a000U;
 
     const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
     const IR::Value handle = SurfaceHandle(insn);

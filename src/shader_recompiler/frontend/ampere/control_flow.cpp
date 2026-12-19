@@ -1926,7 +1926,8 @@ struct AmpereBranchTableInfo {
             order == 0U || order == 4U || order == 5U || order == 7U || order == 10U;
         if ((insn.words[2] & ~0x0011ef00U) != 0x000e0000U || !known_order || channels == 0U ||
             dimension == 2U || dimension > 5U || binding >= 18U ||
-            offset > 0x1fffU || insn.Bits(59, 2) || dest == 255U ||
+            offset > 0x1fffU || insn.Bits(59, 2) ||
+            dest + static_cast<u32>(std::popcount(channels)) > 255U ||
             coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
             return fail("native formatted surface load mode");
         }
@@ -2001,7 +2002,8 @@ struct AmpereBranchTableInfo {
         const bool handle_ok = uniform ? insn.Bits(40, 6) < 63U && !insn.Bits(46, 15)
                                        : !insn.Bits(40, 21) && insn.Bits(64, 8) != 255U;
         if (mode != (uniform ? 0x080e0000U : 0x000e0000U) || !handle_ok || insn.Bits(32, 8) ||
-            !known_order || channels == 0U || dimension == 2U || dimension > 5U || dest == 255U ||
+            !known_order || channels == 0U || dimension == 2U || dimension > 5U ||
+            dest + static_cast<u32>(std::popcount(channels)) > 255U ||
             coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
             return fail("native bindless surface load mode");
         }
@@ -2196,7 +2198,9 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             op == 0x348 || op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
         }
-        const u32 count = (op == 0x225 || op == 0x625 || op == 0x825 || op == 0x805) ? 2U
+        const bool surface_load = op == 0xb97 || op == 0x998 || op == 0xf97;
+        const u32 count = surface_load ? static_cast<u32>(std::popcount(def.Bits(72, 4)))
+                          : (op == 0x225 || op == 0x625 || op == 0x825 || op == 0x805) ? 2U
                           : WritesDouble(def)                                       ? 2U
                           : (op == 0x305 && def.Bits(75, 2) == 3U)                  ? 2U
                                                                                     : 1U;
