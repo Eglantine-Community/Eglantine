@@ -46,6 +46,7 @@
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/translate_program.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
+#include "video_core/nx2_compute_writes.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/program_header.h"
@@ -1262,8 +1263,33 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     const size_t fast_slot = static_cast<size_t>((key.unique_hash ^ (key.unique_hash >> 32) ^
                                                   key.shared_memory_size ^ key.workgroup_size[0]) &
                                                  (ComputeFastCacheSize - 1));
+    const auto publish_schema = [this, &qmd](ComputePipeline* pipeline, bool null_slots_empty,
+                                             u64& generation, u64& address, u64& address_space,
+                                             bool& mapping_sized) {
+        if (pipeline == nullptr || !kepler_compute->IsNativeMode()) {
+            return;
+        }
+        const u64 current_generation = VideoCommon::Nx2ComputeWrites::Generation();
+        const GPUVAddr code_addr = kepler_compute->regs.code_loc.Address() + qmd.program_start;
+        const u64 current_address_space = gpu_memory->GetID();
+        const bool current_mapping_sized = kepler_compute->IsDlssDispatch();
+        if (generation == current_generation && address == code_addr &&
+            address_space == current_address_space && mapping_sized == current_mapping_sized) {
+            return;
+        }
+        VideoCommon::Nx2ComputeWrites::Publish(current_address_space, code_addr,
+                                               pipeline->ShaderInfo(), null_slots_empty,
+                                               current_mapping_sized);
+        generation = current_generation;
+        address = code_addr;
+        address_space = current_address_space;
+        mapping_sized = current_mapping_sized;
+    };
     auto& fast_entry = compute_fast_cache[fast_slot];
     if (fast_entry.pipeline != nullptr && fast_entry.key == key) {
+        publish_schema(fast_entry.pipeline, fast_entry.null_slots_empty,
+                       fast_entry.schema_generation, fast_entry.schema_addr, fast_entry.schema_as,
+                       fast_entry.schema_mapping_sized);
         return fast_entry.pipeline;
     }
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
@@ -1345,7 +1371,13 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
          entry.rebuilds >= MaxComputeRebuilds)) {
         fast_entry.key = key;
         fast_entry.pipeline = entry.pipeline.get();
+        fast_entry.null_slots_empty =
+            entry.null_pointer_slots.empty() && entry.null_table_slots.empty();
     }
+    publish_schema(entry.pipeline.get(),
+                   entry.null_pointer_slots.empty() && entry.null_table_slots.empty(),
+                   entry.write_schema_generation, entry.write_schema_addr,
+                   entry.write_schema_as, entry.write_schema_mapping_sized);
     return entry.pipeline.get();
 }
 

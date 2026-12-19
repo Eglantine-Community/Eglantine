@@ -60,6 +60,13 @@ struct Registers {
     } dest;
 };
 
+struct WrittenRange {
+    GPUVAddr address{};
+    u64 size{};
+};
+
+[[nodiscard]] WrittenRange UploadedRange(const Registers& regs, bool is_linear);
+
 class State {
 public:
     explicit State(MemoryManager& memory_manager_, Registers& regs_);

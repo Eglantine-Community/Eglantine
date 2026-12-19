@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <bit>
 #include <cstring>
 
 #include "common/algorithm.h"
@@ -18,6 +19,30 @@
 #include "video_core/textures/decoders.h"
 
 namespace Tegra::Engines::Upload {
+
+namespace {
+
+u32 SwizzleBppShift(const Registers& regs) {
+    return Common::FoldRight(
+        4U, [](u32 x, u32 y) { return (std::min)(x, static_cast<u32>(std::countr_zero(y))); },
+        regs.dest.width, regs.line_length_in, regs.dest.x, static_cast<u32>(regs.dest.Address()));
+}
+
+}
+
+WrittenRange UploadedRange(const Registers& regs, bool is_linear) {
+    const GPUVAddr address = regs.dest.Address();
+    if (is_linear) {
+        if (regs.line_count == 0 || regs.line_length_in == 0) {
+            return {};
+        }
+        return {address, u64{regs.dest.pitch} * (regs.line_count - 1) + regs.line_length_in};
+    }
+    const u32 bpp_shift = SwizzleBppShift(regs);
+    return {address, Tegra::Texture::CalculateSize(
+                         true, 1U << bpp_shift, regs.dest.width >> bpp_shift, regs.dest.height,
+                         regs.dest.depth, regs.dest.BlockHeight(), regs.dest.BlockDepth())};
+}
 
 State::State(MemoryManager& memory_manager_, Registers& regs_)
     : regs{regs_}, memory_manager{memory_manager_} {}

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 #include "common/bit_field.h"
@@ -231,6 +232,18 @@ public:
     };
     static_assert(sizeof(RemapConst) == 12);
 
+    static constexpr u32 RegisterCount = 0x800;
+    static constexpr u32 LaunchDmaMethod = 0x300 / sizeof(u32);
+    struct WriteRange {
+        GPUVAddr address{};
+        u64 size{};
+    };
+    struct LaunchWrites {
+        WriteRange destination;
+        WriteRange semaphore;
+    };
+    [[nodiscard]] static LaunchWrites WritesOfLaunch(std::span<const u32, RegisterCount> registers);
+
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
     explicit MaxwellDMA(MemoryManager& memory_manager_);
@@ -296,6 +309,8 @@ private:
         };
     } regs{};
     static_assert(sizeof(Regs) == NUM_REGS * 4);
+    static_assert(RegisterCount == NUM_REGS);
+    static_assert(LaunchDmaMethod * sizeof(u32) == offsetof(Regs, launch_dma));
 
 #define ASSERT_REG_POSITION(field_name, position)                                                  \
     static_assert(offsetof(MaxwellDMA::Regs, field_name) == position,                              \
