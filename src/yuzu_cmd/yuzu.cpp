@@ -51,6 +51,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/det_mode.h"
 #include "core/crypto/key_manager.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/nup_writer.h"
@@ -62,6 +63,8 @@
 #include "core/savestate/kernel_state.h"
 #include "core/savestate/savestate.h"
 #include "frontend_common/config.h"
+#include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
 #include "network/network.h"
@@ -933,12 +936,95 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
     std::filesystem::remove(taken, error);
 }
 
-static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
-    struct KeyEvent {
-        double seconds;
-        u64 frame;
-        int code;
+struct KeyEvent {
+    double seconds;
+    u64 frame;
+    int code;
+};
+
+static Core::HID::InjectedInput KeyStateInput(const std::vector<int>& held) {
+    using Core::HID::NpadButton;
+    const auto is_held = [&](int code) { return std::ranges::find(held, code) != held.end(); };
+    static constexpr std::array<std::pair<int, NpadButton>, 15> buttons{{
+        {4, NpadButton::A}, {22, NpadButton::B}, {29, NpadButton::X}, {27, NpadButton::Y},
+        {9, NpadButton::L}, {11, NpadButton::R}, {20, NpadButton::ZL}, {26, NpadButton::ZR},
+        {16, NpadButton::Plus}, {17, NpadButton::Minus}, {30, NpadButton::Left},
+        {31, NpadButton::Up}, {5, NpadButton::Right}, {23, NpadButton::StickL},
+        {10, NpadButton::StickR},
+    }};
+    Core::HID::InjectedInput input{};
+    for (const auto& [code, button] : buttons) {
+        if (is_held(code)) {
+            input.buttons |= button;
+        }
+    }
+    const auto stick = [&](int right, int left, int up, int down,
+                           float amplitude) -> std::optional<Core::HID::AnalogStickState> {
+        bool r = is_held(right);
+        bool l = is_held(left);
+        bool u = is_held(up);
+        bool d = is_held(down);
+        if (r && l) {
+            r = l = false;
+        }
+        if (u && d) {
+            u = d = false;
+        }
+        const float x = static_cast<float>(r) - static_cast<float>(l);
+        const float y = static_cast<float>(u) - static_cast<float>(d);
+        if (x == 0.0f && y == 0.0f) {
+            return std::nullopt;
+        }
+        const float angle = std::atan2(y, x);
+        return Core::HID::AnalogStickState{
+            .x = static_cast<s32>(
+                std::lround(std::cos(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
+            .y = static_cast<s32>(
+                std::lround(std::sin(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
+        };
     };
+    input.left = stick(79, 80, 82, 81, is_held(7) ? 0.5f : 1.0f);
+    input.right = stick(15, 13, 12, 14, 1.0f);
+    return input;
+}
+
+static void InstallSyncKeyScript(const std::vector<KeyEvent>& script, Core::System& system) {
+    auto timeline = std::make_shared<std::vector<std::pair<u64, Core::HID::InjectedInput>>>();
+    std::vector<KeyEvent> events;
+    std::ranges::copy_if(script, std::back_inserter(events),
+                         [](const KeyEvent& e) { return e.frame != 0; });
+    std::ranges::stable_sort(events, {}, &KeyEvent::frame);
+    std::vector<int> held;
+    for (size_t i = 0; i < events.size();) {
+        const u64 frame = events[i].frame;
+        for (; i < events.size() && events[i].frame == frame; ++i) {
+            const int code = events[i].code;
+            std::erase(held, code < 0 ? -code : code);
+            if (code > 0) {
+                held.push_back(code);
+            }
+        }
+        timeline->emplace_back(frame, KeyStateInput(held));
+    }
+    const auto injector = [timeline]() -> std::optional<Core::HID::InjectedInput> {
+        const u64 now = Core::g_nx2_present_count.load(std::memory_order_relaxed);
+        const auto after = std::ranges::upper_bound(
+            *timeline, now, {}, &std::pair<u64, Core::HID::InjectedInput>::first);
+        if (after == timeline->begin()) {
+            return std::nullopt;
+        }
+        return std::prev(after)->second;
+    };
+    auto& hid = system.HIDCore();
+    hid.GetEmulatedController(Core::HID::NpadIdType::Player1)->SetInputInjector(injector);
+    hid.GetEmulatedController(Core::HID::NpadIdType::Handheld)->SetInputInjector(injector);
+    LOG_INFO(Frontend,
+             "Key script: {} frame events on {} frames go through the npad injector, read at "
+             "guest time",
+             events.size(), timeline->size());
+}
+
+static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
     static const std::vector<KeyEvent> script = [] {
         std::vector<KeyEvent> events;
         const auto parse_event = [](const std::string& when,
@@ -989,11 +1075,25 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
         }
         return events;
     }();
+    static const bool sync = [] {
+        const char* value = std::getenv("EDEN_NX2_KEY_SYNC");
+        return Core::Det::g_mode_requested ||
+               (value != nullptr && *value != '\0' && std::string_view{value} != "0");
+    }();
+    static bool installed = false;
+    if (sync && !installed) {
+        installed = true;
+        InstallSyncKeyScript(script, system);
+    }
     static size_t next = 0;
     const double elapsed = Nx2KeyClockSeconds();
     const u64 frame = Core::g_nx2_present_count.load();
     while (next < script.size() && (script[next].frame != 0 ? script[next].frame <= frame
                                                             : script[next].seconds <= elapsed)) {
+        if (sync && script[next].frame != 0) {
+            ++next;
+            continue;
+        }
         const int code = script[next].code;
         LOG_INFO(Frontend, "Key script: {} key {} at {:.1f} s (frame {})",
                  code < 0 ? "release" : "press", code < 0 ? -code : code, elapsed, frame);
