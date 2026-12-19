@@ -1,0 +1,35 @@
+---
+title: "ADR 0023: Empty KIP non-code sections keep no backing"
+sidebar_label: "0023 KIP non-code sections"
+---
+
+# ADR 0023: Empty KIP non-code sections keep no backing
+
+- Status: Accepted
+- Date: 2026-12-19
+
+## Context
+
+A KIP header can give a section a decompressed size while storing no compressed
+bytes. Sections 0 to 2 are loaded as code, read-only data and data, so a
+zero-filled vector of the declared size is their backing. Sections 3 to 5 are
+the BSS section and two unused sections. The loader reads the BSS size and offset
+from the header metadata and copies no bytes from those sections.
+
+A file can declare sizes of several GiB for sections 3 to 5. Allocating those
+vectors during KIP parsing wastes host memory and lets a small malformed file
+force a large allocation.
+
+## Decision
+
+`KIP::KIP` leaves `decompressed_sections[3]` to `decompressed_sections[5]`
+empty when their compressed size is zero. Sections 0 to 2 keep their
+zero-filled backing behaviour. `GetBSSSize` and `GetBSSOffset` continue to read
+the header metadata.
+
+## Consequences
+
+`GetSectionDecompressed` returns an empty vector for empty sections 3 to 5;
+nothing in the loader reads those sections' backing. The Catch2 tests
+`[core][file_sys][kip]` cover empty BSS and unused sections, the preserved
+code/data backing, and the BSS metadata.
