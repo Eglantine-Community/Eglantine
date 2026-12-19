@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -502,6 +503,22 @@ TEST_CASE("Handles selected by shader values become a small table",
         shader.sampled_image_limit = 3;
         shader.Sample(handle);
         CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+    }
+    SECTION("a static descriptor next to a table counts towards the budget") {
+        const bool static_first{GENERATE(false, true)};
+        const u32 limit{GENERATE(4U, 5U)};
+        CAPTURE(static_first, limit);
+        const Value fixed{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+        shader.sampled_image_limit = limit;
+        auto& first{shader.Sample(static_first ? fixed : handle)};
+        auto& second{shader.Sample(static_first ? handle : fixed)};
+        if (limit == 4) {
+            CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+        } else {
+            shader.Run();
+            CHECK(shader.Descriptor(static_first ? second : first).count == 4);
+            CHECK(shader.Descriptor(static_first ? first : second).count == 1);
+        }
     }
     SECTION("one condition used twice") {
         const Value twice{shader.Emit(Opcode::SelectU32, {near_split, entry(12), handle})};

@@ -249,10 +249,28 @@ template <typename T>
     });
 }
 
+u32 SampledDescriptorLimit(const HostTranslateInfo& host_info) {
+    return (std::max)(1U, std::min(host_info.max_per_stage_descriptor_sampled_images,
+                                   host_info.max_descriptor_set_sampled_images));
+}
+
+u32 ResourceLimit(const HostTranslateInfo& host_info) {
+    return (std::max)(1U, host_info.max_per_stage_resources);
+}
+
+bool FitsDescriptorLimits(const Info& info, const HostTranslateInfo& host_info) {
+    const u32 sampled{NumDescriptors(info.texture_buffer_descriptors) +
+                      NumDescriptors(info.texture_descriptors)};
+    const u32 resources{sampled + NumDescriptors(info.constant_buffer_descriptors) +
+                        NumDescriptors(info.storage_buffers_descriptors) +
+                        NumDescriptors(info.image_buffer_descriptors) +
+                        NumDescriptors(info.image_descriptors)};
+    return sampled <= SampledDescriptorLimit(host_info) && resources <= ResourceLimit(host_info);
+}
+
 u32 DynamicSampledTextureCap(const Info& info, const HostTranslateInfo& host_info, u32 dynamic_arrays) {
-    auto const sampled_limit = (std::max)(1U, std::min(host_info.max_per_stage_descriptor_sampled_images,
-                                                       host_info.max_descriptor_set_sampled_images));
-    auto const resource_limit = (std::max)(1U, host_info.max_per_stage_resources);
+    auto const sampled_limit = SampledDescriptorLimit(host_info);
+    auto const resource_limit = ResourceLimit(host_info);
     if (dynamic_arrays > 0) {
         auto const sampled_static_count = StaticDescriptorCount(info.texture_buffer_descriptors) + StaticDescriptorCount(info.texture_descriptors);
         auto const resource_static_count =
@@ -1922,12 +1940,9 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     set_bit_form = true;
                     count = 32;
                 }
-                if (cbuf.needs_every_element && count > sampled_dynamic_cap) {
-                    throw NotImplementedException(
-                        "A table of {} selected texture handles does not fit the {} descriptors left",
-                        count, sampled_dynamic_cap);
+                if (!cbuf.needs_every_element) {
+                    count = std::min(count, sampled_dynamic_cap);
                 }
-                count = std::min(count, sampled_dynamic_cap);
                 static const bool depth_float_fix{Common::EnvGate("EGLANTINE_DEPTH_FLOAT_FIX")};
                 const bool is_integer{!cbuf.bindless && (!depth_float_fix || flags.is_depth == 0) &&
                                       is_texture_pixel_format_integer(cbuf)};
@@ -1999,6 +2014,12 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 PatchTexelFetch(*texture_inst.block, *texture_inst.inst, pixel_format);
             }
         }
+    }
+    const bool has_selected_table{std::ranges::any_of(
+        to_replace, [](const TextureInst& inst) { return inst.cbuf.needs_every_element; })};
+    if (has_selected_table && !FitsDescriptorLimits(program.info, host_info)) {
+        throw NotImplementedException(
+            "A table of selected texture handles does not fit the descriptor limits");
     }
 }
 
