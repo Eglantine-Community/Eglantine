@@ -620,7 +620,6 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
-// Same files and order as the Qt frontend (yuzu/main.cpp LoadNx2Switches, yuzu/nx2_switches.h).
 static void ParseNx2SwitchFile(const std::filesystem::path& path,
                                std::map<std::string, std::string>& entries) {
     std::ifstream file{path};
