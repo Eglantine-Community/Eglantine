@@ -7,14 +7,22 @@
 // SPDX-FileCopyrightText: 2014 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <climits>
+#include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
-#include <regex>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -23,27 +31,27 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #endif
 
-#include <boost/algorithm/string/replace.hpp>
 #include <fmt/ranges.h>
 
 #include "common/exception_boundary.h"
-#include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/fs_paths.h"
 #include "common/fs/path_util.h"
 #include "common/literals.h"
 #include "common/log_ring.h"
-#include "common/polyfill_thread.h"
+#include "common/log_shm.h"
 #include "common/terminate_handler.h"
 #include "common/thread.h"
 
+#include "common/bounded_threadsafe_queue.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/string_util.h"
-#include "common/bounded_threadsafe_queue.h"
 
 namespace Common::Log {
 
@@ -87,6 +95,7 @@ const char* GetLevelName(Level log_level) {
 
 constexpr char LogLineFormat[] = "[{:4d}.{:06d}] {} <{}> {}:{}:{}: {}\n";
 
+#ifdef _WIN32
 std::string FormatLogMessage(const Entry& entry) {
     if (!entry.filename) return "";
     auto const time_seconds = uint32_t(entry.timestamp.count() / 1000000);
@@ -95,6 +104,7 @@ std::string FormatLogMessage(const Entry& entry) {
     auto const level_name = GetLevelName(entry.log_level);
     return fmt::format(LogLineFormat, time_seconds, time_fractional, class_name, level_name, entry.filename, entry.line_num, entry.function, entry.message);
 }
+#endif
 
 template <typename It>
 Level GetLevelByName(const It begin, const It end) {
@@ -234,57 +244,329 @@ struct ColorConsoleBackend final : public Backend {
 };
 
 #ifndef __OPENORBIS__
-struct FileBackend final : public Backend {
-    explicit FileBackend(const std::filesystem::path filename) noexcept {
-        auto old_filename = filename;
-        old_filename += ".old.txt";
-        void(FS::RemoveFile(old_filename));
-        void(FS::RenameFile(filename, old_filename));
-        file.emplace(filename, FS::FileAccessMode::Write, FS::FileType::TextFile);
-    }
-    ~FileBackend() noexcept override = default;
+struct SharedLogBackend final : public Backend {
+    SharedLogWriter* writer = nullptr;
 
     void Write(const Entry& entry) noexcept override {
-        if (!enabled)
+        if (writer == nullptr || !writer->IsOpen() || !entry.filename) {
             return;
+        }
+        auto df = GetDirectFormatArgs(entry);
+        const char* class_name = df.class_name;
+        const char* level_name = df.level_name;
+        const char* filename = entry.filename;
+        const char* function = entry.function != nullptr ? entry.function : "";
+        const char* message = entry.message != nullptr ? entry.message : "";
+        unsigned int line_num = entry.line_num;
+        auto args = fmt::make_format_args(df.time_seconds, df.time_fractional, class_name,
+                                           level_name, filename, line_num, function, message);
+        (void)writer->WriteLine(fmt::string_view{LogLineFormat, sizeof(LogLineFormat) - 1}, args);
+    }
 
-        auto message = FormatLogMessage(entry);
+    void Flush() noexcept override {}
+};
+
+struct FileBackend {
+    FileBackend(const std::filesystem::path& filename, SharedLogWriter& ring) noexcept
+        : file_path(filename), ring(&ring) {
+        auto old_path = filename;
+        old_path += ".old.txt";
+        std::error_code ec;
+        std::filesystem::remove(old_path, ec);
+        ec.clear();
+        if (std::filesystem::exists(filename, ec)) {
+            ec.clear();
+            std::filesystem::rename(filename, old_path, ec);
+        }
 #ifndef __ANDROID__
-        if (Settings::values.censor_username.GetValue()) {
-            static std::string username = []() -> std::string {
-                for (auto const var : { "LOGNAME", "USERNAME", "USER", })
-                    if (auto const s = ::getenv(var); s != nullptr)
-                        return std::string{s};
-                return std::string{};
-            }();
-            if (!username.empty())
-                boost::replace_all(message, username, "user");
+        for (const auto var : {"LOGNAME", "USERNAME", "USER"}) {
+            if (const char* value = std::getenv(var); value != nullptr && value[0] != '\0') {
+                username = value;
+                break;
+            }
         }
 #endif
-        bytes_written += file->WriteSpan(std::span<const char>{message.begin(), message.end()});
+        OpenFile();
+    }
 
-        if (Settings::values.log_flush_line.GetValue())
-            file->Flush();
+    ~FileBackend() {
+        Stop();
+        CloseFile();
+    }
 
-        using namespace Common::Literals;
-        const auto write_limit = Settings::values.extended_logging.GetValue() ? 1_GiB : 100_MiB;
-        const bool write_limit_exceeded = bytes_written > write_limit;
-        if (entry.log_level >= Level::Error || write_limit_exceeded) {
-            if (write_limit_exceeded)
-                enabled = false;
-            file->Flush();
+    FileBackend(const FileBackend&) = delete;
+    FileBackend& operator=(const FileBackend&) = delete;
+
+    void Start() {
+        if (thread.joinable()) {
+            return;
+        }
+        if (!enabled) {
+            ring->SetConsumerActive(false);
+            return;
+        }
+        stop_requested.store(false, std::memory_order_release);
+        running.store(true, std::memory_order_release);
+        ring->SetConsumerActive(true);
+        thread = std::thread([this] { ThreadMain(); });
+    }
+
+    void Stop() {
+        if (thread.joinable()) {
+            stop_boundary.store(ring->NewestSequence(), std::memory_order_release);
+            stop_requested.store(true, std::memory_order_release);
+            {
+                std::scoped_lock lock{wake_mutex};
+                ++wake_generation;
+            }
+            wake_cv.notify_all();
+            thread.join();
+        }
+        running.store(false, std::memory_order_release);
+        ring->SetConsumerActive(false);
+        CloseFile();
+    }
+
+    void Notify() noexcept {
+        if (!running.load(std::memory_order_acquire)) {
+            return;
+        }
+        {
+            std::scoped_lock lock{wake_mutex};
+            ++wake_generation;
+        }
+        wake_cv.notify_one();
+    }
+
+private:
+    void OpenFile() {
+#ifdef _WIN32
+        handle = CreateFileW(file_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        enabled = handle != INVALID_HANDLE_VALUE;
+#else
+        int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_CLOEXEC
+        flags |= O_CLOEXEC;
+#endif
+        fd = ::open(file_path.c_str(), flags, 0644);
+        enabled = fd >= 0;
+#endif
+        if (!enabled) {
+            std::fprintf(stderr, "Failed to open log file %s\n",
+                         Common::FS::PathToUTF8String(file_path).c_str());
         }
     }
 
-    void Flush() noexcept override {
-        file->Flush();
+    void CloseFile() {
+#ifdef _WIN32
+        if (handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle);
+            handle = INVALID_HANDLE_VALUE;
+        }
+#else
+        if (fd >= 0) {
+            ::close(fd);
+            fd = -1;
+        }
+#endif
     }
-private:
-    std::optional<FS::IOFile> file;
+
+    void Disable() {
+        if (enabled) {
+            enabled = false;
+            running.store(false, std::memory_order_release);
+            ring->SetConsumerActive(false);
+        }
+    }
+
+    bool WriteBytes(const char* data, std::size_t length) {
+        if (!enabled) {
+            return false;
+        }
+#ifdef _WIN32
+        std::size_t total = 0;
+        while (total < length) {
+            const DWORD chunk = static_cast<DWORD>(
+                (std::min)(length - total, static_cast<std::size_t>(1u << 30)));
+            DWORD written = 0;
+            if (!WriteFile(static_cast<HANDLE>(handle), data + total, chunk, &written,
+                           nullptr) ||
+                written == 0) {
+                Disable();
+                return false;
+            }
+            total += written;
+            bytes_written += written;
+        }
+#else
+        std::size_t total = 0;
+        while (total < length) {
+            const ssize_t written = ::write(fd, data + total, length - total);
+            if (written < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                Disable();
+                return false;
+            }
+            if (written == 0) {
+                Disable();
+                return false;
+            }
+            total += static_cast<std::size_t>(written);
+            bytes_written += static_cast<std::size_t>(written);
+        }
+#endif
+        return true;
+    }
+
+    static std::size_t ChunkBytes(const SharedLogChunkRef* chunks, u32 count) {
+        std::size_t total = 0;
+        for (u32 i = 0; i < count; ++i) {
+            total += chunks[i].length;
+        }
+        return total;
+    }
+
+    char ChunkChar(const SharedLogChunkRef* chunks, u32 count, std::size_t index) const {
+        std::size_t offset = 0;
+        for (u32 i = 0; i < count; ++i) {
+            const std::size_t length = chunks[i].length;
+            if (index < offset + length) {
+                return chunks[i].slot->data[index - offset];
+            }
+            offset += length;
+        }
+        return '\0';
+    }
+
+    bool WriteChunkRange(const SharedLogChunkRef* chunks, u32 count, std::size_t begin,
+                         std::size_t end) {
+        std::size_t offset = 0;
+        for (u32 i = 0; i < count && offset < end; ++i) {
+            const std::size_t length = chunks[i].length;
+            const std::size_t start = (std::max)(begin, offset);
+            const std::size_t stop = (std::min)(end, offset + length);
+            if (start < stop &&
+                !WriteBytes(chunks[i].slot->data + (start - offset), stop - start)) {
+                return false;
+            }
+            offset += length;
+        }
+        return true;
+    }
+
+    bool WriteCensored(const SharedLogChunkRef* chunks, u32 count, std::size_t total) {
+        const std::size_t name_size = username.size();
+        std::size_t position = 0;
+        std::size_t segment_start = 0;
+        while (position + name_size <= total) {
+            bool match = true;
+            for (std::size_t i = 0; i < name_size; ++i) {
+                if (ChunkChar(chunks, count, position + i) != username[i]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (!match) {
+                ++position;
+                continue;
+            }
+            if (!WriteChunkRange(chunks, count, segment_start, position) ||
+                !WriteBytes("user", 4)) {
+                return false;
+            }
+            position += name_size;
+            segment_start = position;
+        }
+        return WriteChunkRange(chunks, count, segment_start, total);
+    }
+
+    void WriteBatch(const SharedLogBatch& batch) {
+        if (!enabled) {
+            return;
+        }
+        const bool censor =
+            Settings::values.censor_username.GetValue() && !username.empty();
+        using namespace Common::Literals;
+        for (const SharedLogLineRef& line : batch.lines) {
+            if (!enabled) {
+                break;
+            }
+            const SharedLogChunkRef* chunks = batch.chunks.data() + line.first_chunk;
+            const std::size_t total = ChunkBytes(chunks, line.chunk_count);
+            const bool ok = censor ? WriteCensored(chunks, line.chunk_count, total)
+                                   : WriteChunkRange(chunks, line.chunk_count, 0, total);
+            if (!ok) {
+                Disable();
+                break;
+            }
+            const auto write_limit =
+                Settings::values.extended_logging.GetValue() ? 1_GiB : 100_MiB;
+            if (bytes_written > write_limit) {
+                Disable();
+                break;
+            }
+        }
+    }
+
+    void ThreadMain() {
+        u64 last = 0;
+        for (;;) {
+            if (enabled) {
+                for (;;) {
+                    SharedLogBatch batch;
+                    if (!ring->BeginBatch(last, batch)) {
+                        break;
+                    }
+                    WriteBatch(batch);
+                    last = batch.newest_sequence;
+                    ring->ReleaseThrough(batch.slot_end);
+                    if (!enabled) {
+                        break;
+                    }
+                    if (stop_requested.load(std::memory_order_acquire) &&
+                        last >= stop_boundary.load(std::memory_order_acquire)) {
+                        break;
+                    }
+                }
+            }
+            if (stop_requested.load(std::memory_order_acquire) &&
+                (!enabled || last >= stop_boundary.load(std::memory_order_acquire))) {
+                break;
+            }
+            std::unique_lock lock{wake_mutex};
+            const u64 seen = wake_generation;
+            wake_cv.wait(lock, [this, seen, last] {
+                return stop_requested.load(std::memory_order_acquire) ||
+                       wake_generation != seen ||
+                       (enabled && ring->NewestSequence() > last);
+            });
+        }
+        running.store(false, std::memory_order_release);
+    }
+
+    std::filesystem::path file_path;
+    SharedLogWriter* ring = nullptr;
+    std::thread thread;
+    std::atomic<bool> stop_requested{false};
+    std::atomic<bool> running{false};
+    std::atomic<u64> stop_boundary{0};
+    std::mutex wake_mutex;
+    std::condition_variable wake_cv;
+    u64 wake_generation = 0;
     std::size_t bytes_written = 0;
-    bool enabled = true;
+    bool enabled = false;
+    std::string username;
+#ifdef _WIN32
+    HANDLE handle = INVALID_HANDLE_VALUE;
+#else
+    int fd = -1;
+#endif
 };
 #endif
+
 struct RingBackend final : public Backend {
     void Write(const Entry& entry) noexcept override {
         if (capacity.load(std::memory_order_relaxed) == 0) {
@@ -342,16 +624,121 @@ struct LogcatBackend : public Backend {
 };
 #endif
 
+#ifndef __OPENORBIS__
+std::filesystem::path SharedLogMetadataPath(const std::filesystem::path& log_dir) {
+    return log_dir / "eglantine_log.shm";
+}
+
+std::string SharedLogObjectName(const std::filesystem::path& log_dir, u64 pid) {
+#ifdef _WIN32
+    (void)log_dir;
+    return "Local\\EglantineLog_" + std::to_string(pid);
+#elif defined(__ANDROID__)
+    return Common::FS::PathToUTF8String(log_dir /
+                                         ("eglantine_log_" + std::to_string(pid) + ".shm"));
+#else
+    (void)log_dir;
+    return "/eglantine_log_" + std::to_string(pid);
+#endif
+}
+
+u64 CurrentProcessId() {
+#ifdef _WIN32
+    return static_cast<u64>(GetCurrentProcessId());
+#else
+    return static_cast<u64>(getpid());
+#endif
+}
+
+void CleanupStaleSharedLog(const std::filesystem::path& metadata_path, u64 current_pid) {
+#ifndef _WIN32
+    std::ifstream input{metadata_path, std::ios::binary};
+    if (!input) {
+        return;
+    }
+    std::string tag;
+    std::string old_name;
+    u64 old_pid = 0;
+    u64 old_size = 0;
+    if (!(input >> tag >> old_name >> old_pid >> old_size) || tag != "v1") {
+        return;
+    }
+    if (old_name.empty() || old_name.front() != '/') {
+        return;
+    }
+    bool alive = old_pid == current_pid;
+    if (!alive && old_pid != 0) {
+        if (kill(static_cast<pid_t>(old_pid), 0) == 0 || errno == EPERM) {
+            alive = true;
+        }
+    }
+    if (!alive) {
+#ifdef __ANDROID__
+        ::unlink(old_name.c_str());
+#else
+        shm_unlink(old_name.c_str());
+#endif
+    }
+#else
+    (void)metadata_path;
+    (void)current_pid;
+#endif
+}
+
+void WriteSharedLogMetadata(const std::filesystem::path& metadata_path, const SharedLogWriter& writer,
+                            u64 pid) {
+    if (!writer.IsShared()) {
+        return;
+    }
+    std::ofstream output{metadata_path, std::ios::binary | std::ios::trunc};
+    if (!output) {
+        return;
+    }
+    output << "v1 " << writer.Name() << ' ' << pid << ' ' << SharedLogTotalSize << '\n';
+}
+
+void RemoveSharedLogMetadata(const std::filesystem::path& metadata_path,
+                             const SharedLogWriter& writer) {
+    if (!writer.IsShared()) {
+        return;
+    }
+    std::ifstream input{metadata_path, std::ios::binary};
+    if (!input) {
+        return;
+    }
+    std::string tag;
+    std::string name;
+    u64 pid = 0;
+    u64 size = 0;
+    if (!(input >> tag >> name >> pid >> size) || tag != "v1" || name != writer.Name()) {
+        return;
+    }
+    input.close();
+    std::error_code ec;
+    std::filesystem::remove(metadata_path, ec);
+}
+#endif
+
 struct Impl {
     explicit Impl() noexcept : filter(Level::Trace) {}
+
+    ~Impl() {
+#ifndef __OPENORBIS__
+        if (file_writer) {
+            file_writer->Stop();
+        }
+        if (shared_log && shared_metadata_path) {
+            RemoveSharedLogMetadata(*shared_metadata_path, *shared_log);
+        }
+#endif
+    }
 
     template<typename F>
     void ForEachBackend(F&& lambda) noexcept {
         lambda(static_cast<Backend&>(color_console_backend));
         lambda(static_cast<Backend&>(ring_backend));
 #ifndef __OPENORBIS__
-        if (file_backend)
-            lambda(static_cast<Backend&>(*file_backend));
+        lambda(static_cast<Backend&>(shared_log_backend));
 #endif
 #ifdef _WIN32
         lambda(static_cast<Backend&>(debugger_backend));
@@ -361,11 +748,22 @@ struct Impl {
 #endif
     }
 
+    void NotifyFileWriter() noexcept {
+#ifndef __OPENORBIS__
+        if (file_writer) {
+            file_writer->Notify();
+        }
+#endif
+    }
+
     Filter filter;
     ColorConsoleBackend color_console_backend{};
     RingBackend ring_backend{};
 #ifndef __OPENORBIS__
-    std::optional<FileBackend> file_backend;
+    SharedLogBackend shared_log_backend{};
+    std::optional<SharedLogWriter> shared_log;
+    std::optional<std::filesystem::path> shared_metadata_path;
+    std::optional<FileBackend> file_writer;
 #endif
 #ifdef _WIN32
     DebuggerBackend debugger_backend{};
@@ -408,18 +806,42 @@ void Initialize() {
         using namespace Common::FS;
         const auto& log_dir = GetEdenPath(EdenPath::LogDir);
         void(CreateDir(log_dir));
-        logging_instance->file_backend.emplace(log_dir / LOG_FILE);
+        const u64 pid = CurrentProcessId();
+        const auto metadata_path = SharedLogMetadataPath(log_dir);
+        CleanupStaleSharedLog(metadata_path, pid);
+        logging_instance->shared_log.emplace();
+        (void)logging_instance->shared_log->Create(SharedLogObjectName(log_dir, pid));
+        logging_instance->shared_log_backend.writer = &*logging_instance->shared_log;
+        logging_instance->shared_metadata_path = metadata_path;
+        if (logging_instance->shared_log->IsShared()) {
+            WriteSharedLogMetadata(metadata_path, *logging_instance->shared_log, pid);
+        } else {
+            std::error_code ec;
+            std::filesystem::remove(metadata_path, ec);
+        }
+        logging_instance->file_writer.emplace(log_dir / LOG_FILE, *logging_instance->shared_log);
 #endif
         InstallTerminateHandler();
     }
 }
 
 void Start() {
+#ifndef __OPENORBIS__
+    if (logging_instance && logging_instance->file_writer) {
+        logging_instance->file_writer->Start();
+    }
+#endif
 }
 
 void Stop() {
-    if (logging_instance)
-        logging_instance->ForEachBackend([](Backend& backend) { backend.Flush(); });
+    if (!logging_instance)
+        return;
+#ifndef __OPENORBIS__
+    if (logging_instance->file_writer) {
+        logging_instance->file_writer->Stop();
+    }
+#endif
+    logging_instance->ForEachBackend([](Backend& backend) { backend.Flush(); });
 }
 
 void SetGlobalFilter(const Filter& filter) {
@@ -498,6 +920,7 @@ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, u
                 backend.Write(e);
                 if (flush) backend.Flush();
             });
+            logging_instance->NotifyFileWriter();
             if (sink) sink(GetLogClassName(log_class), log_level, {e.message, e.message_len});
         } else {
             std::string s = fmt::vformat(format, args);
@@ -507,6 +930,7 @@ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, u
                 backend.Write(e);
                 if (flush) backend.Flush();
             });
+            logging_instance->NotifyFileWriter();
             if (sink) sink(GetLogClassName(log_class), log_level, s);
         }
     }

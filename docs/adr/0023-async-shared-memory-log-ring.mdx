@@ -1,0 +1,51 @@
+---
+title: "0023 Logging uses an asynchronous shared-memory ring"
+---
+
+# 0023 Logging uses an asynchronous shared-memory ring
+
+**Status:** Accepted
+
+## Context
+
+Log calls happened on emulation and GPU threads, and the file backend formatted
+and wrote every line synchronously. Slow or contended disk I/O could stall the
+thread that emitted a diagnostic, and buffered stdio could lose the tail of a
+run when the process stopped unexpectedly.
+
+## Decision
+
+Every accepted log line is formatted directly into a slot of a named
+shared-memory ring (`Common::Log::SharedLogWriter`). The ring contains 1024
+slots of 4096 bytes; lines up to 256 KiB are split across consecutive slots.
+Each slot publishes a seqlock state and line sequence, and producers serialize
+slot allocation in-process. External processes can map the same segment through
+`Common::Log::SharedLogReader`.
+
+The process creates a PID-specific object (`/eglantine_log_<pid>` on Linux and
+macOS, `Local\EglantineLog_<pid>` on Windows, and `eglantine_log_<pid>.shm` in
+the log directory on Android, where bionic has no `shm_open`) and advertises it
+in the log directory as `eglantine_log.shm` with the line
+`v1 <object> <pid> <size>`. Normal shutdown removes the object and discovery
+file; a POSIX crash leaves the segment for an external listener to dump, and the
+next startup removes a dead object.
+
+The frontend reads completed slots on a dedicated file-writer thread and writes
+their payload ranges straight from the mapped memory with the operating-system
+file write call, without an intermediate string or stream buffer. That thread
+applies username censoring, the size limit, startup rotation, and shutdown
+draining. While it is active it holds a slot-release cursor and producers wait
+for free slots instead of overwriting unread lines; an external listener is not
+on this cursor and reads a validated snapshot.
+
+## Consequences
+
+Log calls perform memory formatting and slot publication only; disk I/O is
+asynchronous. The log file format and path stay the same, and `flush_line` is
+redundant because each line is handed to the kernel directly.
+
+The ring retains recent lines across a hanging process and, on POSIX, after a
+crash. On Windows a pagefile-backed mapping ends with the process, so only a
+running or hung process can be inspected. If logging outpaces the file-writer
+thread, emitting threads wait rather than drop lines. A line longer than the
+256 KiB slot budget is truncated and still terminated with a newline.
