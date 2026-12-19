@@ -80,6 +80,9 @@ public:
     void ScheduleEvent(std::chrono::nanoseconds ns_into_future,
                        const std::shared_ptr<EventType>& event_type, bool absolute_time = false);
 
+    void RescheduleEvent(std::chrono::nanoseconds ns_into_future,
+                         const std::shared_ptr<EventType>& event_type, bool absolute_time = false);
+
     void ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
                               std::chrono::nanoseconds resched_time,
                               const std::shared_ptr<EventType>& event_type,
