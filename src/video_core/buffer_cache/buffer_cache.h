@@ -3203,6 +3203,8 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
         buffer_bytes += Common::AlignUp(size, 1024);
         total_used_memory += Common::AlignUp(size, 1024);
         buffer.setLRUID(lru_cache.Insert(buffer_id, frame_tick));
+        // Ported from https://github.com/zortos293/Lichii/commit/91f2160c8536fd1c1620ddac4887feaca5a7b2fc
+        buffer.setLruTick(frame_tick);
     } else {
         buffer_bytes -= Common::AlignUp(size, 1024);
         total_used_memory -= Common::AlignUp(size, 1024);
