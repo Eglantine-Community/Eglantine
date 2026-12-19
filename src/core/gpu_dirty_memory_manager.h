@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
+
 #include "core/device_memory_manager.h"
 #include "video_core/nx2_perf.h"
 
@@ -42,11 +44,16 @@ public:
     }
 
     void ForEachPending(const std::function<void(PAddr, size_t)>& callback) {
-        std::vector<TransformAddress> pending;
+        if (!MayHavePending() && !in_gather.load(std::memory_order_acquire)) {
+            return;
+        }
+        boost::container::small_vector<TransformAddress, 16> pending;
         {
+            std::scoped_lock gather_lk(gather_guard);
             std::scoped_lock lk(guard);
-            pending = back_buffer;
-            const TransformAddress t = current.load(std::memory_order_acquire);
+            pending.assign(back_buffer.begin(), back_buffer.end());
+            pending.insert(pending.end(), front_buffer.begin(), front_buffer.end());
+            const TransformAddress t = current.load(std::memory_order_seq_cst);
             if (IsValid(t.address)) {
                 pending.push_back(t);
             }
@@ -60,15 +67,17 @@ public:
         return current.load(std::memory_order_acquire).mask != 0;
     }
 
-    void Gather(std::function<void(PAddr, size_t)>& callback) {
+    template <typename Func>
+    void Gather(Func&& callback) {
         if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::DirtyGatherFast) &&
             !IsValid(current.load(std::memory_order_acquire).address)) {
             return;
         }
         std::scoped_lock gather_lk(gather_guard);
+        in_gather.store(true, std::memory_order_release);
         {
             std::scoped_lock lk(guard);
-            TransformAddress t = current.exchange(default_transform, std::memory_order_relaxed);
+            TransformAddress t = current.exchange(default_transform, std::memory_order_acq_rel);
             front_buffer.swap(back_buffer);
             if (IsValid(t.address)) {
                 front_buffer.emplace_back(t);
@@ -78,6 +87,11 @@ public:
             ForEachRun(transform, callback);
         }
         front_buffer.clear();
+        in_gather.store(false, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool InGather() const {
+        return in_gather.load(std::memory_order_acquire);
     }
 
 private:
@@ -96,7 +110,7 @@ private:
                 if (IsValid(tmp.address)) {
                     std::scoped_lock lk(guard);
                     back_buffer.emplace_back(tmp);
-                    current.exchange(t, std::memory_order_relaxed);
+                    current.exchange(t, std::memory_order_seq_cst);
                     return;
                 }
                 tmp.address = t.address;
@@ -106,7 +120,7 @@ private:
                 return;
             }
             tmp.mask |= t.mask;
-        } while (!current.compare_exchange_weak(original, tmp, std::memory_order_release,
+        } while (!current.compare_exchange_weak(original, tmp, std::memory_order_seq_cst,
                                                 std::memory_order_relaxed));
     }
 
@@ -160,6 +174,7 @@ private:
     }
 
     std::atomic<TransformAddress> current{};
+    std::atomic<bool> in_gather{false};
     std::mutex guard;
     std::mutex gather_guard;
     std::vector<TransformAddress> back_buffer;
