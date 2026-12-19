@@ -145,6 +145,46 @@ TEST_CASE("CoreTiming[BasicOrderNoPausing]", "[core]") {
            timer_time / 1000000.f);
 }
 
+TEST_CASE("CoreTiming RescheduleEvent removes every duplicate of the event type",
+          "[core][core_timing]") {
+    Core::Timing::CoreTiming timing;
+    int calls = 0;
+    const auto event = Core::Timing::CreateEvent(
+        "duplicated", [&](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+            ++calls;
+            return std::nullopt;
+        });
+    for (int i = 0; i < 8; ++i) {
+        timing.ScheduleEvent(std::chrono::nanoseconds{0}, event);
+    }
+
+    timing.RescheduleEvent(std::chrono::nanoseconds{0}, event);
+
+    CHECK_FALSE(timing.Advance().has_value());
+    CHECK(calls == 1);
+}
+
+TEST_CASE("CoreTiming RescheduleEvent updates a pending event deadline in place",
+          "[core][core_timing]") {
+    Core::Timing::CoreTiming timing;
+    int calls = 0;
+    const auto event = Core::Timing::CreateEvent(
+        "rescheduled", [&](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+            ++calls;
+            return std::nullopt;
+        });
+    timing.ScheduleEvent(std::chrono::nanoseconds{0}, event);
+    timing.RescheduleEvent(std::chrono::seconds{1}, event);
+
+    CHECK(timing.Advance() == std::chrono::nanoseconds{std::chrono::seconds{1}}.count());
+    CHECK(calls == 0);
+
+    timing.RescheduleEvent(std::chrono::nanoseconds{0}, event);
+
+    CHECK_FALSE(timing.Advance().has_value());
+    CHECK(calls == 1);
+}
+
 TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock", "[core][guest_counter]") {
     struct RestoreSettings {
         Settings::CpuClock cpu_clock = Settings::values.cpu_clock.GetValue();
