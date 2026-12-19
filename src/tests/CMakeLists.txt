@@ -84,6 +84,7 @@ add_executable(tests
     core/nup_zstd_read.cpp
     core/nx2_debug_server.cpp
     core/nx2_movie_pacing.cpp
+    core/nvdrv_ioctl.cpp
     core/nx2_gpu_memory_registry.cpp
     core/page_tracker.cpp
     core/priority_queue.cpp
