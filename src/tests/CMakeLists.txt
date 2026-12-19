@@ -145,6 +145,7 @@ add_executable(tests
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_surface.cpp
     video_core/vk_timeline_waits.cpp
+    video_core/submission_policy.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
     video_core/nvn_storage_descriptor.cpp
