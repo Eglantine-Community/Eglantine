@@ -300,6 +300,15 @@ With `EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
 - Compute pipelines are rebuilt and their preloaded variants swapped in at a point that does not
   depend on how far the background build got: rebuilds are synchronous and a ready variant is
   used when it is present.
+- NVN HLE (`EDEN_NX2_NVN_HLE`): after each NVN call the CPU thread waits until the host GPU has
+  finished every submission so far and its completion has been applied (guest writes, event words,
+  retired objects, woken waiters), so the game sees GPU work finish at the same point in every run.
+  GPU timestamp reports carry guest time (1 µs apart within a call) instead of host GPU ticks;
+  window slot timing, the frame-interval driver and the OoT frame delta use guest time; wall-clock
+  present pacing is skipped; and the scalar fast path is off, so every call takes the same route.
+- In `eden-cli`, frame-timed key script events (`f<present>:code`) are applied by the controller
+  at its npad update, looked up by present count, instead of by the SDL loop, so a press lands at
+  the same guest point. `EDEN_NX2_KEY_SYNC=1` does the same outside deterministic mode.
 
 The GPU no longer overlaps guest code, so this mode is slower than plain single-core. Turn off
 asynchronous shader compilation for comparable runs: draws skipped while a pipeline compiles
@@ -309,5 +318,4 @@ Not covered yet: wakes from host threads that are not replies to synchronous req
 composed on the vi thread, audio in, event signals from the FS and nvservices threads, deferred
 replies) still land at host-timed points; which of a host server's threads takes a request is
 host-timed (no guest-visible effect seen); CoreTiming events
-that host threads schedule (traced as `hostwake sched=`) have host-timed times and order; NVN HLE
-paths are not gated.
+that host threads schedule (traced as `hostwake sched=`) have host-timed times and order.
