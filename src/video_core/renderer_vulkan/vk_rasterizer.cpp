@@ -3202,6 +3202,10 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             }
         }
     };
+    static thread_local VideoCommon::DeferredPageCaching deferred;
+    const bool defer = VideoCommon::t_deferred_page_caching == nullptr &&
+                       !VideoCommon::GpuSplit::OwnsScheduler();
+    bool gpu_modified{};
     {
         VideoCommon::Nx2DrawStats::LockTimer lock_probe{VideoCommon::Nx2DrawStats::Site::LockCpuWrite};
         const auto lock_start = spikes ? SpikeClock::now() : SpikeClock::time_point{};
@@ -3210,11 +3214,25 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             lock_wait += SpikeClock::now() - lock_start;
         }
         lock_probe.Acquired();
-        if (buffer_cache.OnCPUWrite(addr, size)) {
-            Tegra::Nx2NoteDeferredCodeWrite(addr, size);
-            finish();
-            return true;
+        if (defer) {
+            VideoCommon::t_deferred_page_caching = &deferred;
         }
+        gpu_modified = buffer_cache.OnCPUWrite(addr, size);
+        if (defer) {
+            VideoCommon::t_deferred_page_caching = nullptr;
+            if (!deferred.Empty()) {
+                device_memory.BeginDeferredCachedUpdates();
+            }
+        }
+    }
+    if (defer && !deferred.Empty()) {
+        deferred.ApplyAll();
+        device_memory.EndDeferredCachedUpdates();
+    }
+    if (gpu_modified) {
+        Tegra::Nx2NoteDeferredCodeWrite(addr, size);
+        finish();
+        return true;
     }
     if (!CleanInvalidationPage(addr, size)) {
         if (texture_cache.page_filter.Any(addr, size)) {
