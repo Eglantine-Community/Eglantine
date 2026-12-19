@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <boost/container/small_vector.hpp>
 #include <bit>
 #include <bitset>
 #include <cstdlib>
@@ -194,12 +195,35 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         if (native_data_ram) native_macro->native_interpreter.active_dram = native_data_ram;
         const u32 dram0_before = (*native_macro->native_interpreter.active_dram)[0x27];
         const u32 start = native_macro_positions[entry];
+        constexpr u32 data_upload = KEPLER_COMPUTE_REG_INDEX(data_upload);
+        boost::container::small_vector<u32, 64> upload_batch;
+        const auto flush_upload_batch = [&] {
+            if (upload_batch.empty()) {
+                return;
+            }
+            const u32 count = static_cast<u32>(upload_batch.size());
+            VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
+            CallMultiMethod(system, data_upload, upload_batch.data(), count, count);
+            upload_batch.clear();
+        };
         const auto emit = [&](u32 address, u32 value) {
             static u32 diagnostic_writes{};
             static const bool log_emits = std::getenv("EDEN_NX2_SEM_WATCH_EMITS") != nullptr;
             if (watched && log_emits) LOG_INFO(HW_GPU, "Semaphore watch: compute macro emit {:#x} = {:#x}", address, value);
             if (diagnostic_writes++ < 4096) LOG_DEBUG(HW_GPU, "Native compute MME emit method={:#x}, value={:#x}", address, value);
-            if (address >= 0xe00) return false;
+            if (address >= 0xe00) {
+                flush_upload_batch();
+                return false;
+            }
+            if (address == data_upload && upload_state.CanFastLinearBatch()) {
+                native_registers[address] = value;
+                if (address < Regs::NUM_REGS) {
+                    regs.reg_array[address] = value;
+                }
+                upload_batch.push_back(value);
+                return true;
+            }
+            flush_upload_batch();
             VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
             CallMethod(system, address, value, true);
             return true;
@@ -225,6 +249,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 LOG_ERROR(HW_GPU, "Native MME (JIT) failed: compute start={:#x}, consumed={}/{}, error={}",
                           start, result.consumed, native_parameters.size(), result.error);
             }
+            flush_upload_batch();
             native_parameters.clear();
             return true;
         }
@@ -246,6 +271,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 for (size_t i = 0; i < effects.writes.size(); i += 2) {
                     emit(effects.writes[i], effects.writes[i + 1]);
                 }
+                flush_upload_batch();
                 native_parameters.clear();
                 return true;
             }
@@ -262,6 +288,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 }
                 return emit(address, value);
             });
+        flush_upload_batch();
         const auto& interpreter = native_macro->native_interpreter;
         if (use_memo && !watched && result.success && !interpreter.read_registers &&
             !interpreter.reread_data_ram && code_generation == native_macro->native_code_generation) {
@@ -544,35 +571,46 @@ void KeplerCompute::CallMethod(Core::System& system, u32 method, u32 method_argu
 }
 
 void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {
-    if (native_mode) {
-        if (front_macros && !VideoCommon::GpuSplit::OnBackThread()) [[unlikely]] {
-            ReleaseFront();
-        }
-        if (method < native_plain_methods.size() && native_plain_methods[method]) {
-            if (amount > 0) {
-                const u32 last = base_start[amount - 1];
-                native_registers[method] = last;
-                if (method < Regs::NUM_REGS) {
-                    regs.reg_array[method] = last;
-                }
-            }
-            return;
-        }
-        for (u32 i = 0; i < amount; ++i) CallMethod(system, method, base_start[i], methods_pending - i <= 1);
+    if (amount == 0) {
         return;
     }
-    switch (method) {
-    case KEPLER_COMPUTE_REG_INDEX(data_upload):
+    if (method == KEPLER_COMPUTE_REG_INDEX(data_upload) &&
+        (!native_mode || upload_state.CanFastLinearBatch())) {
+        if (native_mode) {
+            if (front_macros && !VideoCommon::GpuSplit::OnBackThread()) {
+                ReleaseFront();
+            }
+            const u32 last = base_start[amount - 1];
+            native_registers[method] = last;
+            if (method < Regs::NUM_REGS) {
+                regs.reg_array[method] = last;
+            }
+        }
         upload_address = current_dma_segment;
         upload_dirty = current_dirty;
         current_dirty = false;
         upload_state.ProcessData(base_start, amount);
         return;
-    default:
-        for (u32 i = 0; i < amount; i++) {
+    }
+    if (native_mode) {
+        if (front_macros && !VideoCommon::GpuSplit::OnBackThread()) [[unlikely]] {
+            ReleaseFront();
+        }
+        if (method < native_plain_methods.size() && native_plain_methods[method]) {
+            const u32 last = base_start[amount - 1];
+            native_registers[method] = last;
+            if (method < Regs::NUM_REGS) {
+                regs.reg_array[method] = last;
+            }
+            return;
+        }
+        for (u32 i = 0; i < amount; ++i) {
             CallMethod(system, method, base_start[i], methods_pending - i <= 1);
         }
-        break;
+        return;
+    }
+    for (u32 i = 0; i < amount; i++) {
+        CallMethod(system, method, base_start[i], methods_pending - i <= 1);
     }
 }
 
@@ -2179,11 +2217,28 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     const auto read = [&fs](u32 address) {
         return address < fs.registers.size() ? fs.registers[address] : 0U;
     };
+    constexpr u32 data_upload = KEPLER_COMPUTE_REG_INDEX(data_upload);
+    boost::container::small_vector<u32, 64> upload_batch;
+    const auto flush_upload_batch = [&] {
+        if (upload_batch.empty()) {
+            return;
+        }
+        const u32 count = static_cast<u32>(upload_batch.size());
+        split.MultiMethod(this, data_upload, upload_batch.data(), count, count, nullptr,
+                          FrontEffect(data_upload));
+        upload_batch.clear();
+    };
     const auto emit = [&](u32 address, u32 value) {
         if (address >= 0xe00) {
+            flush_upload_batch();
             return false;
         }
         FrontApply(fs, address, value);
+        if (address == data_upload) {
+            upload_batch.push_back(value);
+            return true;
+        }
+        flush_upload_batch();
         split.MacroWrite(this, address, value, FrontEffect(address));
         FrontNoteWrites(split, fs, address);
         return true;
@@ -2198,6 +2253,7 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     const auto result = macro.native_jit->Execute(
         start, fs.parameters, {}, std::span<u32>{*macro.native_interpreter.active_dram}, read, emit,
         jit_options);
+    flush_upload_batch();
     if (!result.success) {
         macro.native_execution_failed = true;
         LOG_ERROR(HW_GPU, "Native MME (JIT, split front) failed: compute start={:#x}, consumed={}, error={}",
