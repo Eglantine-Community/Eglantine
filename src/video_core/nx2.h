@@ -273,6 +273,34 @@ inline void Nx2ClearAsyncReports() {
     return (g_nx2_gpu_written_pages[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1;
 }
 
+[[nodiscard]] inline bool Nx2MayBeGpuWritten(u64 device_address, u64 size) {
+    if (size == 0) {
+        return false;
+    }
+    const u64 first = device_address >> Nx2WrittenPageBits;
+    const u64 last = (device_address + size - 1) >> Nx2WrittenPageBits;
+    if (last < first || last >= g_nx2_gpu_written_pages.size() * 64) {
+        return true;
+    }
+    const u64 first_word = first >> 6;
+    const u64 last_word = last >> 6;
+    const u64 first_mask = ~u64{0} << (first & 63);
+    const u64 last_mask = ~u64{0} >> (63 - (last & 63));
+    if (first_word == last_word) {
+        return (g_nx2_gpu_written_pages[first_word].load(std::memory_order_relaxed) &
+                (first_mask & last_mask)) != 0;
+    }
+    if ((g_nx2_gpu_written_pages[first_word].load(std::memory_order_relaxed) & first_mask) != 0) {
+        return true;
+    }
+    for (u64 word = first_word + 1; word < last_word; ++word) {
+        if (g_nx2_gpu_written_pages[word].load(std::memory_order_relaxed) != 0) {
+            return true;
+        }
+    }
+    return (g_nx2_gpu_written_pages[last_word].load(std::memory_order_relaxed) & last_mask) != 0;
+}
+
 inline constexpr size_t Nx2MaxSemaphoreRegions = 32;
 inline std::array<std::atomic<u64>, Nx2MaxSemaphoreRegions> g_nx2_semaphore_regions{};
 inline std::array<std::array<std::atomic<u64>, 0x1000 / 4 / 64>, Nx2MaxSemaphoreRegions>
