@@ -1233,6 +1233,25 @@ MemoryManager::GetSubmappedRangeUncached(GPUVAddr gpu_addr, std::size_t size) co
 boost::container::small_vector<std::pair<DAddr, std::size_t>, 32>
 MemoryManager::GetSubmappedDeviceRange(GPUVAddr gpu_addr, std::size_t size) const {
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> result{};
+    if (!SubmappedRangeFromRuns<false>(gpu_addr, size, result)) {
+        return GetSubmappedDeviceRangeUncached(gpu_addr, size);
+    }
+    if (VideoCommon::Nx2Perf::Verify()) {
+        auto expected = GetSubmappedDeviceRangeUncached(gpu_addr, size);
+        static std::atomic<u32> logged{};
+        if (expected != result && logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+            LOG_ERROR(HW_GPU,
+                      "Nx2Perf mapping runs: GetSubmappedDeviceRange({:#x}, {:#x}) mismatch",
+                      gpu_addr, size);
+        }
+        return expected;
+    }
+    return result;
+}
+
+boost::container::small_vector<std::pair<DAddr, std::size_t>, 32>
+MemoryManager::GetSubmappedDeviceRangeUncached(GPUVAddr gpu_addr, std::size_t size) const {
+    boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> result{};
     if (IsWithinGPUAddressRange(gpu_addr)) {
         GetSubmappedRangeImpl<false>(gpu_addr, (std::min)(size, address_space_size - gpu_addr),
                                      result);
