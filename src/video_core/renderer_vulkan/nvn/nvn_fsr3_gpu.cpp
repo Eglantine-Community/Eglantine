@@ -102,6 +102,10 @@ constexpr std::array LUMA_INSTABILITY{T, T, T, T, T, T, T, I, I, U};
 constexpr std::array ACCUMULATE{T, T, T, T, T, T, T, T, T, I, I, I, U};
 constexpr std::array RCAS{T, T, I, U, U};
 
+constexpr u32 StorageImages(std::span<const Kind> kinds) {
+    return static_cast<u32>(std::ranges::count(kinds, Kind::Image));
+}
+
 enum PassId : size_t {
     PassPrepareInputs,
     PassLumaPyramid,
@@ -155,11 +159,6 @@ constexpr VkMemoryBarrier MemoryBarrier(VkAccessFlags src, VkAccessFlags dst) {
         .srcAccessMask = src,
         .dstAccessMask = dst,
     };
-}
-
-s32 JitterPhaseCount(u32 render_width, u32 display_width) {
-    const f32 ratio = static_cast<f32>(display_width) / static_cast<f32>(render_width);
-    return static_cast<s32>(8.0f * ratio * ratio);
 }
 
 Texture MakeTexture(const Device& device, MemoryAllocator& allocator, VkFormat format, u32 width,
@@ -327,7 +326,14 @@ struct Fsr3Gpu::Resources {
 };
 
 bool Fsr3Gpu::Supported(const Device& device) {
-    if (!device.IsStorageImageExtendedFormatsSupported()) {
+    constexpr u32 storage_images =
+        (std::max)({StorageImages(PREPARE_INPUTS), StorageImages(LUMA_PYRAMID),
+                    StorageImages(SHADING_CHANGE_PYRAMID), StorageImages(SHADING_CHANGE),
+                    StorageImages(PREPARE_REACTIVITY), StorageImages(LUMA_INSTABILITY),
+                    StorageImages(ACCUMULATE), StorageImages(RCAS)});
+    if (!device.IsStorageImageExtendedFormatsSupported() ||
+        device.GetPhysical().GetProperties().limits.maxPerStageDescriptorStorageImages <
+            storage_images) {
         return false;
     }
     constexpr VkFormatFeatureFlags storage =
@@ -458,8 +464,9 @@ std::shared_ptr<Fsr3Gpu::Resources> Fsr3Gpu::CreateResources(VkExtent2D render_c
     res->farthest_depth = MakeTexture(device, allocator, VK_FORMAT_R16_SFLOAT, rw, rh);
     res->shading_change = MakeTexture(device, allocator, VK_FORMAT_R8_UNORM, rw / 2, rh / 2);
     res->new_locks = MakeTexture(device, allocator, VK_FORMAT_R8_UNORM, uw, uh);
-    res->spd_mips = MakeTexture(device, allocator, VK_FORMAT_R16G16_SFLOAT, rw / 2, rh / 2,
-                                PyramidLevels(render_capacity));
+    const VkExtent2D pyramid = PyramidExtent(render_capacity);
+    res->spd_mips = MakeTexture(device, allocator, VK_FORMAT_R16G16_SFLOAT, pyramid.width,
+                                pyramid.height, PyramidLevels(render_capacity));
     res->farthest_depth_mip1 = MakeTexture(device, allocator, VK_FORMAT_R16_SFLOAT, rw / 2, rh / 2);
     res->dilated_motion_vectors = MakeTexture(device, allocator, VK_FORMAT_R16G16_SFLOAT, rw, rh);
     res->dilated_depth = MakeTexture(device, allocator, VK_FORMAT_R32_SFLOAT, rw, rh);
@@ -569,8 +576,8 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
     viewport.previous_jitter = in.jitter;
     viewport.previous_pre_exposure = pre_exposure;
 
-    const u32 spd_groups_x = (in.render_size.width - 1) / 64 + 1;
-    const u32 spd_groups_y = (in.render_size.height - 1) / 64 + 1;
+    const u32 spd_groups_x = (in.render_size.width - 1) / PYRAMID_TILE + 1;
+    const u32 spd_groups_y = (in.render_size.height - 1) / PYRAMID_TILE + 1;
     const SpdConstants spd{
         .mips = static_cast<u32>((std::min)(
             std::floor(std::log2(static_cast<f32>(

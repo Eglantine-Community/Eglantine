@@ -12,6 +12,7 @@
 #include <memory>
 #include <vector>
 
+#include "common/alignment.h"
 #include "common/common_types.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -25,6 +26,7 @@ namespace Vulkan::Nvn {
 class Fsr3Gpu {
 public:
     static constexpr u32 PYRAMID_MIPS = 6;
+    static constexpr u32 PYRAMID_TILE = 64;
 
     [[nodiscard]] static constexpr VkExtent2D ImageCapacity(VkExtent2D render,
                                                             VkExtent2D upscale) noexcept {
@@ -36,6 +38,17 @@ public:
     [[nodiscard]] static constexpr u32 PyramidLevels(VkExtent2D capacity) noexcept {
         return static_cast<u32>(
             std::bit_width((std::max)({capacity.width / 2, capacity.height / 2, 1u})));
+    }
+    [[nodiscard]] static constexpr VkExtent2D PyramidExtent(VkExtent2D capacity) noexcept {
+        return {
+            .width = Common::AlignUp(capacity.width, PYRAMID_TILE) / 2,
+            .height = Common::AlignUp(capacity.height, PYRAMID_TILE) / 2,
+        };
+    }
+    [[nodiscard]] static constexpr s32 JitterPhaseCount(u32 render_width,
+                                                        u32 display_width) noexcept {
+        const f32 ratio = static_cast<f32>(display_width) / static_cast<f32>(render_width);
+        return (std::max)(static_cast<s32>(8.0f * ratio * ratio), 1);
     }
     [[nodiscard]] static constexpr bool SupportsSize(VkExtent2D render,
                                                      VkExtent2D upscale) noexcept {

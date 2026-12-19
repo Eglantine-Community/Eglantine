@@ -953,7 +953,9 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   with a colour range that does not match the depth direction (HDR with
   inverted depth or LDR with standard depth), and with images too small for its six mip levels
   (`Fsr3Gpu::SupportsSize`). A refused job is enlarged with FSR1 or copied 1:1. After a failed evaluation the
-  context drops every FSR 3.1 history and stays on that fallback. A history that no evaluation used for 600
+  context drops every FSR 3.1 history and stays on that fallback. A frame of a game network that anything else
+  evaluates resets the network's history (`RunUpscale`), because the next motion vectors do not reach back past
+  that frame. A history that no evaluation used for 600
   presents is dropped too, because finalizing a game network does not reach the replay. The colour history is
   scaled by the change in the game's pre-exposure. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS,
   `fsr1` skips FSR 3.1 as well. A game network whose input has the size of a DLSS output of the same frame is

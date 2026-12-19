@@ -14,6 +14,7 @@
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "video_core/host_shaders/blit_color_srgb_to_linear_frag_spv.h"
 #include "video_core/host_shaders/full_screen_triangle_vert_spv.h"
@@ -955,6 +956,14 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
 }
 
 bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
+    bool fsr3_ran = false;
+    SCOPE_EXIT {
+        if (job.game_dlss && !fsr3_ran) {
+            if (const auto it = impl.game_fsr3.find(job.viewport); it != impl.game_fsr3.end()) {
+                it->second.has_last_time = false;
+            }
+        }
+    };
     const bool same_extent = job.input_rect.width == job.output_rect.width &&
                              job.input_rect.height == job.output_rect.height;
     const Settings::Upscaler setting = VideoCore::Upscaler::Effective();
@@ -1011,7 +1020,8 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
         }
     }
     if (dlss_requested && !skip_fsr3 && job.game_dlss && !dlaa_input_too_large) {
-        if (EvaluateFsr3(job)) {
+        fsr3_ran = EvaluateFsr3(job);
+        if (fsr3_ran) {
             stage = same_extent ? "FSR 3.1 (native AA)" : "FSR 3.1";
             return true;
         }
