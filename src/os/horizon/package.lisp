@@ -19,7 +19,7 @@
     #:+npad-max+ #:+npad-hotplug+ #:*hotplug* #:+am-events+ #:+npad-entries+ #:+nv-fds+ #:+nv-ctrl-slots+ #:+nv-fd-events+ #:+ev-requests+ #:+ev-am+
     #:+ev-hid+ #:+ev-nv-ctrl+ #:+ev-nv-fd+ #:+vi-events+ #:+ev-vi+ #:+ev-devices+ #:+event-max+
     #:+audio-in-microphone+ #:+am-graphics-supervisor+ #:*am-gsv-other*
-    #:+nvn-pool-cpu-gva+ #:+nvn-gva-base-default+ #:+nvn-push-constants+
+    #:+nvn-pool-cpu-gva+ #:+nvn-gva-base-default+ #:+nvn-push-constants+ #:+nvn-device-info-nvn2+
     ;; the wide space (loader/lz4.lisp)
     #:wr8 #:wr16 #:wr32 #:wr64 #:ww8 #:ww16 #:ww32 #:ww64 #:lz4-decode
     ;; the module table (loader/nso.lisp, nro.lisp, mod0.lisp)
@@ -48,7 +48,11 @@
     #:*nacp-bytes* #:*nacp-size* #:+nacp-max+ #:nacp-reset #:nacp-stage-set #:nacp-present-p
     #:nacp-u8 #:nacp-u32 #:nacp-u64
     #:program-load-nro #:program-load-exefs #:program-load-dump #:program-load-image #:program-game-dir
-    #:*game-dir-len* #:*program-kind* #:+program-nro+ #:+program-exefs+ #:+program-dump+ #:*program-entry*
+    #:*game-dir-len* #:*program-kind* #:+program-nro+ #:+program-exefs+ #:+program-dump+ #:+program-nup+ #:*program-entry*
+    ;; NUP archives (loader/nup.lisp)
+    #:+nup-no-dir+ #:nup-active-p #:nup-base-romfs-dir #:nup-update-romfs-dir #:nup-dir-child-count #:nup-dir-child
+    #:nup-node-dir-p #:nup-node-name-length #:nup-node-name-address #:nup-node-file #:nup-file-size
+    #:nup-romfs-file-read
     ;; the SVC table (svcdef.lisp, <build>/gen/svc.lisp, svc.lisp)
     #:defsvc-types #:defsvc-decl #:*svc-types* #:*svc-decls* #:svc-decl #:svc-decl-by-name #:svc-arg
     #:svc-say-name #:svc-known-p #:svc-stub-p #:+svc-count+ #:*horizon-trace*

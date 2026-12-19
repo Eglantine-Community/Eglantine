@@ -17,6 +17,61 @@
 (defparameter *sm86-modifier-sets* *sass128-modifier-sets*
   "Compatibility alias for *SASS128-MODIFIER-SETS*.")
 
+(defparameter *sm86-memory-modifier-sets*
+  '((e ue ra) (e ue ur) (e ue rd) (e ra rd) (ue ra rd))
+  "Memory-field modifier sets planned together by GUEST-FRONT (:combine) for SM86 global loads/stores.")
+
+(defparameter *sm86-fpu-modifier-sets*
+  '(
+    ;; operand magnitude/sign combinations
+    (a-abs a-neg) (b-abs b-neg) (c-abs c-neg)
+    ;; FTZ with each operand modifier and SAT
+    (a-neg ftz) (a-abs ftz) (b-neg ftz) (b-abs ftz) (c-neg ftz) (c-abs ftz) (ftz sat)
+    ;; SAT with each operand modifier
+    (a-neg sat) (a-abs sat) (b-neg sat) (b-abs sat) (c-neg sat) (c-abs sat)
+    ;; two operand modifiers
+    (a-neg b-neg) (a-neg b-abs) (a-abs b-neg) (a-abs b-abs)
+    (a-neg c-neg) (a-neg c-abs) (a-abs c-neg) (a-abs c-abs)
+    (b-neg c-neg) (b-neg c-abs) (b-abs c-neg) (b-abs c-abs)
+    ;; FTZ with two operand modifiers
+    (a-neg b-neg ftz) (a-neg b-abs ftz) (a-abs b-neg ftz) (a-abs b-abs ftz)
+    (a-neg c-neg ftz) (a-neg c-abs ftz) (a-abs c-neg ftz) (a-abs c-abs ftz)
+    (b-neg c-neg ftz) (b-neg c-abs ftz) (b-abs c-neg ftz) (b-abs c-abs ftz)
+    (a-abs a-neg ftz) (b-abs b-neg ftz) (c-abs c-neg ftz)
+    ;; SAT with FTZ or two operand modifiers
+    (ftz sat a-neg) (ftz sat a-abs) (ftz sat b-neg) (ftz sat b-abs) (ftz sat c-neg) (ftz sat c-abs)
+    (a-neg b-neg sat) (a-neg b-abs sat) (a-abs b-neg sat) (a-abs b-abs sat)
+    (a-abs a-neg sat) (b-abs b-neg sat)
+    ;; three operand modifiers and magnitude+sign with another operand and FTZ
+    (a-neg b-neg c-neg) (a-neg b-neg c-abs) (a-abs b-abs c-neg) (a-abs b-abs c-abs)
+    (a-neg b-neg c-neg ftz) (a-neg b-neg c-abs ftz) (a-neg b-abs c-neg ftz) (a-neg b-abs c-abs ftz)
+    (a-abs b-neg c-neg ftz) (a-abs b-neg c-abs ftz) (a-abs b-abs c-neg ftz) (a-abs b-abs c-abs ftz)
+    (a-abs a-neg ftz b-neg) (a-abs a-neg ftz b-abs)
+    (b-abs b-neg ftz a-neg) (b-abs b-neg ftz a-abs)
+    (a-abs a-neg ftz sat) (b-abs b-neg ftz sat)
+    ;; FMNMX/FSET/FSETP: b80 is FTZ, b90 selects predicate/minmax
+    (a-neg b80) (a-abs b80) (b-neg b80) (b-abs b80) (b90 b80)
+    (a-neg b90) (a-abs b90) (b-neg b90) (b-abs b90)
+    (a-neg b-neg b80) (a-neg b-abs b80) (a-abs b-neg b80) (a-abs b-abs b80)
+    (a-abs a-neg b80) (b-abs b-neg b80)
+    (a-neg b-neg b90) (a-abs b-abs b90)
+    (a-neg b-neg b80 b90) (a-abs b-abs b80 b90)
+    ;; FSETP's negated source predicate with operand modifiers
+    (pred-s-not a-neg) (pred-s-not a-abs) (pred-s-not b-neg) (pred-s-not b-abs)
+    (pred-s-not b80) (pred-s-not b90)
+    (pred-s-not a-neg b80) (pred-s-not a-abs b80) (pred-s-not b-neg b80) (pred-s-not b-abs b80)
+    ;; FP16 packed operations (b78/b77 select output and FTZ)
+    (b78 a-abs) (b78 b-abs) (b77 a-abs) (b77 b-abs)
+    (a-abs a-neg b77) (b-abs b-neg b77)
+    (b78 a-neg a-abs) (b78 b-neg b-abs) (b77 a-neg b-neg) (b77 a-abs b-abs))
+  "SM86 scalar/FP16 floating-point modifier sets planned together by GUEST-FRONT (:combine).")
+
+(defparameter *sm86-dxil-modifier-sets*
+  (remove-duplicates
+   (append *sm86-modifier-sets* *sm86-memory-modifier-sets* *sm86-fpu-modifier-sets*)
+   :test #'equal)
+  "SM86 :combine sets for the DXIL translator: arithmetic modifier combinations and memory-address fields.")
+
 ;;; ---- Bindless texture handle descriptor tags -----------------------------------
 
 (defun sass128-btag-make (mode op bank1 off1 bank2 off2 imm)
@@ -99,9 +154,9 @@
                (let ((i (find name (isa-insn-list ',isa-sym) :key #'insn-name)))
                  (and i (core::insn-index i)))))
            (defun ,track-fn (code i-block b-start b-end i-term i-a exitb pc reg)
-             (declare (type (simple-array (unsigned-byte 128) (4096)) code)
-                      (type (simple-array (unsigned-byte 32) (4096)) i-block i-a)
-                      (type (simple-array (unsigned-byte 8) (4096)) i-term)
+             (declare (type (simple-array (unsigned-byte 128) (16384)) code)
+                      (type (simple-array (unsigned-byte 32) (16384)) i-block i-a)
+                      (type (simple-array (unsigned-byte 8) (16384)) i-term)
                       (type (simple-array (unsigned-byte 32) (1024)) b-start b-end)
                       (type (unsigned-byte 32) exitb pc reg)
                       (ignore code i-block b-start b-end i-term i-a exitb pc reg))
@@ -237,9 +292,9 @@
 
              (defun ,walk-fn (code i-block b-start b-end i-term i-a exitb b end-pc kind reg depth visited)
                "Resolve KIND (0 GPR, 1 UGPR) REG backwards from word END-PC (#xFFFFFFFF: preds only) in block B."
-               (declare (type (simple-array (unsigned-byte 128) (4096)) code)
-                        (type (simple-array (unsigned-byte 32) (4096)) i-block i-a)
-                        (type (simple-array (unsigned-byte 8) (4096)) i-term)
+               (declare (type (simple-array (unsigned-byte 128) (16384)) code)
+                        (type (simple-array (unsigned-byte 32) (16384)) i-block i-a)
+                        (type (simple-array (unsigned-byte 8) (16384)) i-term)
                         (type (simple-array (unsigned-byte 32) (1024)) b-start b-end)
                         (type (unsigned-byte 32) exitb b end-pc kind reg depth)
                         (type (unsigned-byte 64) visited))
@@ -532,9 +587,9 @@
 
              (defun ,track-fn (code i-block b-start b-end i-term i-a exitb pc reg)
                "Trace bindless handle GPR REG at word PC -> descriptor tag (bit 63=1), 0 when unresolved."
-               (declare (type (simple-array (unsigned-byte 128) (4096)) code)
-                        (type (simple-array (unsigned-byte 32) (4096)) i-block i-a)
-                        (type (simple-array (unsigned-byte 8) (4096)) i-term)
+               (declare (type (simple-array (unsigned-byte 128) (16384)) code)
+                        (type (simple-array (unsigned-byte 32) (16384)) i-block i-a)
+                        (type (simple-array (unsigned-byte 8) (16384)) i-term)
                         (type (simple-array (unsigned-byte 32) (1024)) b-start b-end)
                         (type (unsigned-byte 32) exitb pc reg))
                (when (or (= pc 0) (= reg 255)) (return-from ,track-fn 0))
@@ -821,7 +876,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *sm86-xl-names*
     '(;; control flow and convergence / barriers
-      exit bra kill nop depbar bssy bsync break errbar
+      exit bra kill nop depbar bssy bsync break errbar call-rel
       warpsync-rr warpsync-ir warpsync-cr warpsync-ur lepc
       ;; UNVERIFIED: derived from ScarletNX sm86.sail execute_BMOV_* (barrier clears into RZ / B0..B15).
       bmov-r bmov-bi bmov-bl

@@ -355,6 +355,13 @@ xspe_eval_test(horizon_fs ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc
 # game folder and RomFS resolution from ExeFS paths with '/' and '\' (loader/program.lisp, fs/romfs.lisp)
 xspe_eval_test(horizon_gamedir ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
     ${hz_t}/gamedir.lisp)
+# a game's NUP archive read in place (loader/nup.lisp, fs/romfs.lisp): synthetic ExeFS and RomFS packages,
+# their TOC and file SHA-256 checks, the update over the base, a spilled zstd extent, and the refusals
+if(XSPE_LLVM_MC AND XSPE_LD_LLD)
+    xspe_eval_test(horizon_nup ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc} ${hz_kernel_ipc}
+        ${hz_out}/paths.lisp ${hz_t}/nup.lisp)
+    set_tests_properties(horizon_nup PROPERTIES FIXTURES_REQUIRED horizon_fix)
+endif()
 # the system data by its id (src/os/horizon/fs/sysdata.lisp): the MiiModel's RomFS image, its six files, and an
 # empty archive for another id; lowered only (the MiiModel takes minutes evaluated)
 xspe_lower_run(lower_horizon_sysdata horizon_sysdata ${XSPE_CORE} ${XSPE_LIB} ${XSPE_A64_EL0} ${hz_area_svc}

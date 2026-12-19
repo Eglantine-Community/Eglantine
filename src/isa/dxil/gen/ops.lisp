@@ -59,6 +59,7 @@
   (defconstant +cst-undef+            3)
   (defconstant +cst-integer+          4)
   (defconstant +cst-float+            6)
+  (defconstant +cst-aggregate+        7)
   (defconstant +cst-data+             22)
 
   ;; Function block record codes
@@ -207,6 +208,12 @@
   (defconstant +dxop-groupid+         94)
   (defconstant +dxop-threadidingroup+ 95)
   (defconstant +dxop-flatthreadid+    96)
+  (defconstant +dxop-rawbufferload+   139)
+  (defconstant +dxop-rawbufferstore+  140)
+  (defconstant +dxop-wavegetlaneindex+ 111)
+  (defconstant +dxop-wavereadlaneat+   117)
+  (defconstant +dxop-annotatehandle+   216)
+  (defconstant +dxop-createhandlefrombinding+ 217)
 
   ;; ---- DXIL Instruction Registry ----
 

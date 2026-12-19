@@ -486,6 +486,10 @@
   "emit GA10F root-table selector and inline words for PushGraphicsConstants/PushComputeConstants"
   (declare (type (unsigned-byte 64) cb data) (type (unsigned-byte 32) sub)
            (type (signed-byte 32) table off bytes))
+  ;; NVN2 compute push constants are packed into the dispatch's c0 block by nvn-c0-pack;
+  ;; the compute class has no root-table selector methods (#0x141/#0x142 are set-falcon there).
+  (when (= sub +nvn-sub-compute+)
+    (nvn-c0-push-roots cb table off bytes data))
   (if (= os.horizon:+nvn-push-constants+ 0)
       (nvn-cmd-not-run 60 3)
       (when (and (/= cb 0) (/= data 0) (>= off 0) (< off 256) (>= bytes 4))

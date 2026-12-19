@@ -611,8 +611,11 @@
   "bind NVN uniform buffer slot INDEX of STAGE to Maxwell constant buffer slot (3 + INDEX)"
   (declare (type (unsigned-byte 64) cb buffer size) (type (unsigned-byte 32) stage index))
   (if (= stage +nvn-stage-compute+)
-      (when (< index +nvn-comp-ubo-slots+)
-        (nvn-comp-ubo-set cb index buffer size))
+      (progn
+        (when (< index +nvn-c0-max-ubos+)
+          (nvn-c0-ubo-set cb (the (signed-byte 32) index) buffer size))
+        (when (< index +nvn-comp-ubo-slots+)
+          (nvn-comp-ubo-set cb index buffer size)))
       (let ((grp (nvn-mx-cb-group stage))
             (slot (+ 3 index)))
         (declare (type (unsigned-byte 32) grp slot))

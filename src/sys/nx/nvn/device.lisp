@@ -65,113 +65,163 @@
   (nr32 (+ dev +dev-depth-mode+)))
 
 (defun nvn-device-info-value (what)
-  "standard GM20B NVN_DEVICE_INFO_* value (NVN 55.8, ScarletNX nvn_object.c [SCARLETNX])"
+  "the machine's NVNdeviceInfo value (nvnDeviceGetInteger item WHAT)"
   (declare (type (unsigned-byte 32) what))
-  (case what
-    (#x00 55)         ; API_MAJOR_VERSION
-    (#x01 8)          ; API_MINOR_VERSION
-    (#x02 14)         ; UNIFORM_BUFFER_BINDINGS_PER_STAGE
-    (#x03 #x10000)    ; MAX_UNIFORM_BUFFER_SIZE
-    (#x04 #x100)      ; UNIFORM_BUFFER_ALIGNMENT
-    (#x05 8)          ; COLOR_BUFFER_BINDINGS
-    (#x06 16)         ; VERTEX_BUFFER_BINDINGS
-    (#x07 4)          ; TRANSFORM_FEEDBACK_BUFFER_BINDINGS
-    (#x08 16)         ; SHADER_STORAGE_BUFFER_BINDINGS_PER_STAGE
-    (#x09 32)         ; TEXTURE_BINDINGS_PER_STAGE
-    (#x0A 16)         ; COUNTER_ALIGNMENT
-    (#x0B 4)          ; TRANSFORM_FEEDBACK_BUFFER_ALIGNMENT
-    (#x0C 4)          ; TRANSFORM_FEEDBACK_CONTROL_ALIGNMENT
-    (#x0D 4)          ; INDIRECT_DRAW_ALIGNMENT
-    (#x0E 16)         ; VERTEX_ATTRIBUTES
-    (#x0F 32)         ; TEXTURE_DESCRIPTOR_SIZE
-    (#x10 32)         ; SAMPLER_DESCRIPTOR_SIZE
-    (#x11 256)        ; RESERVED_TEXTURE_DESCRIPTORS
-    (#x12 256)        ; RESERVED_SAMPLER_DESCRIPTORS
-    (#x13 4)          ; COMMAND_BUFFER_COMMAND_ALIGNMENT
-    (#x14 8)          ; COMMAND_BUFFER_CONTROL_ALIGNMENT
-    (#x15 #x200)      ; COMMAND_BUFFER_MIN_COMMAND_SIZE
-    (#x16 #x100)      ; COMMAND_BUFFER_MIN_CONTROL_SIZE
-    (#x17 2)          ; SHADER_SCRATCH_MEMORY_SCALE_FACTOR_MINIMUM
-    (#x18 256)        ; SHADER_SCRATCH_MEMORY_SCALE_FACTOR_RECOMMENDED
-    (#x19 #x1000)     ; SHADER_SCRATCH_MEMORY_ALIGNMENT
-    (#x1A #x20000)    ; SHADER_SCRATCH_MEMORY_GRANULARITY
-    (#x1B 16)         ; MAX_TEXTURE_ANISOTROPY
-    (#x1C 1536)       ; MAX_COMPUTE_WORK_GROUP_SIZE_X
-    (#x1D 1024)       ; MAX_COMPUTE_WORK_GROUP_SIZE_Y
-    (#x1E 64)         ; MAX_COMPUTE_WORK_GROUP_SIZE_Z
-    (#x1F 1536)       ; MAX_COMPUTE_WORK_GROUP_SIZE_THREADS
-    (#x20 65535)      ; MAX_COMPUTE_DISPATCH_WORK_GROUPS_X
-    (#x21 65535)      ; MAX_COMPUTE_DISPATCH_WORK_GROUPS_Y
-    (#x22 65535)      ; MAX_COMPUTE_DISPATCH_WORK_GROUPS_Z
-    (#x23 8)          ; IMAGE_BINDINGS_PER_STAGE
-    (#x24 #x100000)   ; MAX_TEXTURE_POOL_SIZE
-    (#x25 4096)       ; MAX_SAMPLER_POOL_SIZE
-    (#x26 16)         ; MAX_VIEWPORTS
-    (#x27 #x1000)     ; MEMPOOL_TEXTURE_OBJECT_PAGE_ALIGNMENT
-    (#x28 1)          ; SUPPORTS_MIN_MAX_FILTERING
-    (#x29 1)          ; SUPPORTS_STENCIL8_FORMAT
-    (#x2A 1)          ; SUPPORTS_ASTC_FORMATS
-    (#x2B #x40000)    ; L2_SIZE
-    (#x2C 15)         ; MAX_TEXTURE_LEVELS
-    (#x2D 2048)       ; MAX_TEXTURE_LAYERS
-    (#x2E 1)          ; GLSLC_MAX_SUPPORTED_GPU_CODE_MAJOR_VERSION
-    (#x2F 1)          ; GLSLC_MIN_SUPPORTED_GPU_CODE_MAJOR_VERSION
-    (#x30 16)         ; GLSLC_MAX_SUPPORTED_GPU_CODE_MINOR_VERSION
-    (#x31 5)          ; GLSLC_MIN_SUPPORTED_GPU_CODE_MINOR_VERSION
-    (#x32 1)          ; SUPPORTS_CONSERVATIVE_RASTER
-    (#x33 8)          ; SUBPIXEL_BITS
-    (#x34 8)          ; MAX_SUBPIXEL_BIAS_BITS
-    (#x35 4)          ; INDIRECT_DISPATCH_ALIGNMENT
-    (#x36 32)         ; ZCULL_SAVE_RESTORE_ALIGNMENT
-    (#x37 128)        ; SHADER_SCRATCH_MEMORY_COMPUTE_SCALE_FACTOR_MINIMUM
-    (#x38 #x20)       ; LINEAR_TEXTURE_STRIDE_ALIGNMENT
-    (#x39 #x80)       ; LINEAR_RENDER_TARGET_STRIDE_ALIGNMENT
-    (#x3A #x10000)    ; MEMORY_POOL_PAGE_SIZE (UNVERIFIED: derived from ScarletNX nvn_object.c)
-    (#x3B 1)          ; SUPPORTS_ZERO_FROM_UNMAPPED_VIRTUAL_POOL_PAGES
-    (#x3C 4)          ; UNIFORM_BUFFER_UPDATE_ALIGNMENT (UNVERIFIED: derived from ScarletNX nvn_object.c)
-    (#x3D 16384)      ; MAX_TEXTURE_SIZE
-    (#x3E #x8000000)  ; MAX_BUFFER_TEXTURE_SIZE
-    (#x3F 2048)       ; MAX_3D_TEXTURE_SIZE
-    (#x40 16384)      ; MAX_CUBE_MAP_TEXTURE_SIZE
-    (#x41 16384)      ; MAX_RECTANGLE_TEXTURE_SIZE
-    (#x42 1)          ; SUPPORTS_PASSTHROUGH_GEOMETRY_SHADERS
-    (#x43 1)          ; SUPPORTS_VIEWPORT_SWIZZLE
-    (#x44 1)          ; SUPPORTS_SPARSE_TILED_PACKAGED_TEXTURES
-    (#x45 1)          ; SUPPORTS_ADVANCED_BLEND_MODES
-    (#x46 5)          ; MAX_PRESENT_INTERVAL
-    (#x47 1)          ; SUPPORTS_DRAW_TEXTURE
-    (#x48 1)          ; SUPPORTS_TARGET_INDEPENDENT_RASTERIZATION
-    (#x49 1)          ; SUPPORTS_FRAGMENT_COVERAGE_TO_COLOR
-    (#x4A 1)          ; SUPPORTS_POST_DEPTH_COVERAGE
-    (#x4B 1)          ; SUPPORTS_IMAGES_USING_TEXTURE_HANDLES
-    (#x4C 1)          ; SUPPORTS_SAMPLE_LOCATIONS
-    (#x4D 16)         ; MAX_SAMPLE_LOCATION_TABLE_ENTRIES
-    (#x4E #x400)      ; SHADER_CODE_MEMORY_POOL_PADDING_SIZE
-    (#x4F 32)         ; MAX_PATCH_SIZE
-    (#x50 #x1000)     ; QUEUE_COMMAND_MEMORY_GRANULARITY
-    (#x51 #x10000)    ; QUEUE_COMMAND_MEMORY_MIN_SIZE (UNVERIFIED: derived from ScarletNX nvn_object.c)
-    (#x52 #x10000)    ; QUEUE_COMMAND_MEMORY_DEFAULT_SIZE
-    (#x53 #x100)      ; QUEUE_COMPUTE_MEMORY_GRANULARITY
-    (#x54 #x4000)     ; QUEUE_COMPUTE_MEMORY_MIN_SIZE
-    (#x55 #x40000)    ; QUEUE_COMPUTE_MEMORY_DEFAULT_SIZE
-    (#x56 #x1000)     ; QUEUE_COMMAND_MEMORY_MIN_FLUSH_THRESHOLD
-    (#x57 1)          ; SUPPORTS_FRAGMENT_SHADER_INTERLOCK
-    (#x58 4)          ; MAX_TEXTURES_PER_WINDOW
-    (#x59 2)          ; MIN_TEXTURES_PER_WINDOW
-    (#x5B #x1000)     ; QUEUE_CONTROL_MEMORY_MIN_SIZE (UNVERIFIED: derived from ScarletNX nvn_object.c)
-    (#x5C #x4000)     ; QUEUE_CONTROL_MEMORY_DEFAULT_SIZE
-    (#x5D #x1000)     ; QUEUE_CONTROL_MEMORY_GRANULARITY (UNVERIFIED: derived from ScarletNX nvn_object.c)
-    (#x5E 128)        ; SEPARATE_TEXTURE_BINDINGS_PER_STAGE
-    (#x5F 32)         ; SEPARATE_SAMPLER_BINDINGS_PER_STAGE
-    (#x60 65535)      ; DEBUG_GROUPS_MAX_DOMAIN_ID
-    (#x61 1)          ; EVENTS_SUPPORT_REDUCTION_OPERATIONS
-    (#x63 256)
-    (#x64 16)
-    (#x65 65535)
-    (#x66 65535)
-    (#x67 256)
-    (#x68 16383)
-    (otherwise 0)))
+  (if (= os.horizon:+nvn-device-info-nvn2+ 1)
+      (case what
+        ;; NVN2 (Switch 2, GA10F): API 231.40 (SDK 22.2.8), GPU code 201.20, 12 SMs,
+        ;; 48 warps an SM, 1 MiB L2, 16 KiB shader scratch granularity, items to 0xB0.
+    (#x00 231) (#x01 40) (#x02 14) (#x03 #x10000)
+    (#x04 #x100) (#x05 8) (#x06 #x20) (#x07 4)
+    (#x08 #x10) (#x09 #x20) (#x0A #x10) (#x0B 4)
+    (#x0C 4) (#x0D 4) (#x0E #x20) (#x0F #x20)
+    (#x10 #x20) (#x11 #x100) (#x12 #x100) (#x13 4)
+    (#x14 8) (#x15 #x200) (#x16 #x100) (#x17 12)
+    (#x18 #x240) (#x19 #x1000) (#x1A #x4000) (#x1B #x10)
+    (#x1C #x400) (#x1D #x400) (#x1E #x40) (#x1F #x400)
+    (#x20 #x7FFFFFFF) (#x21 #xFFFF) (#x22 #xFFFF) (#x23 8)
+    (#x24 #x100000) (#x25 #x1000) (#x26 #x10) (#x27 #x1000)
+    (#x28 1) (#x29 1) (#x2A 1) (#x2B #x100000)
+    (#x2C #x10) (#x2D #x800) (#x2E 201) (#x2F 201)
+    (#x30 20) (#x31 0) (#x32 1) (#x33 8)
+    (#x34 8) (#x35 4) (#x36 #x20) (#x37 #x60)
+    (#x38 #x20) (#x39 #x80) (#x3A #x10000) (#x3B 1)
+    (#x3C 4) (#x3D #x8000) (#x3E #x10000000) (#x3F #x4000)
+    (#x40 #x8000) (#x41 #x8000) (#x42 1) (#x43 1)
+    (#x44 1) (#x45 1) (#x46 5) (#x47 1)
+    (#x48 1) (#x49 1) (#x4A 1) (#x4B 1)
+    (#x4C 1) (#x4D #x10) (#x4E #x800) (#x4F #x20)
+    (#x50 #x1000) (#x51 #x10000) (#x52 #x10000) (#x53 #x100)
+    (#x54 #x4000) (#x55 #x40000) (#x56 #x1000) (#x57 1)
+    (#x58 4) (#x59 2) (#x5A 0) (#x5B #x1000)
+    (#x5C #x4000) (#x5D #x1000) (#x5E #x80) (#x5F #x20)
+    (#x60 #xFFFF) (#x61 1) (#x62 #x20) (#x63 #x100)
+    (#x64 #x10) (#x65 #xFFFF) (#x66 #xFFFF) (#x67 #x100)
+    (#x68 1) (#x69 #x10) (#x6A #x10) (#x6B #x10)
+    (#x6C 1) (#x6D 1) (#x6E 1) (#x6F #x100)
+    (#x70 0) (#x71 #x10) (#x72 8) (#x73 #x10)
+    (#x74 #x20) (#x75 31) (#x76 #x20000000) (#x77 #x1000000)
+    (#x78 #x1000000) (#x79 #x40000000) (#x7A #x20) (#x7B 1)
+    (#x7C #x40) (#x7D 8) (#x7E 1) (#x7F #x7FFFFFFF)
+    (#x80 #x20) (#x81 #x20) (#x82 #x3FFFFF) (#x83 #x200)
+    (#x84 #x100) (#x85 #x20) (#x86 16383) (#x87 1)
+    (#x88 8) (#x89 0) (#x8A 0) (#x8B 4)
+    (#x8C #x100) (#x8D #x10) (#x8E 0) (#x8F 1)
+    (#x90 31) (#x91 0) (#x92 #x40) (#x93 1)
+    (#x94 #xE400) (#x95 #x6000) (#x96 0) (#x97 #x100)
+    (#x98 #x40000) (#x99 2) (#x9A 1) (#x9B 0)
+    (#x9C 201) (#x9D 14) (#x9E 201) (#x9F 20)
+    (#xA0 #x28000) (#xA1 8) (#xA2 4) (#xA3 #x100)
+    (#xA4 #x100) (#xA5 4) (#xA6 #x10000) (#xA7 201)
+    (#xA8 5) (#xA9 1) (#xAA 0) (#xAB 63)
+    (#xAC 1) (#xAD 0) (#xAE 1) (#xAF 0)
+    (#xB0 #x1000)
+        (otherwise 0))
+      (case what
+        (#x00 55)         ; API_MAJOR_VERSION
+        (#x01 8)          ; API_MINOR_VERSION
+        (#x02 14)         ; UNIFORM_BUFFER_BINDINGS_PER_STAGE
+        (#x03 #x10000)    ; MAX_UNIFORM_BUFFER_SIZE
+        (#x04 #x100)      ; UNIFORM_BUFFER_ALIGNMENT
+        (#x05 8)          ; COLOR_BUFFER_BINDINGS
+        (#x06 16)         ; VERTEX_BUFFER_BINDINGS
+        (#x07 4)          ; TRANSFORM_FEEDBACK_BUFFER_BINDINGS
+        (#x08 16)         ; SHADER_STORAGE_BUFFER_BINDINGS_PER_STAGE
+        (#x09 32)         ; TEXTURE_BINDINGS_PER_STAGE
+        (#x0A 16)         ; COUNTER_ALIGNMENT
+        (#x0B 4)          ; TRANSFORM_FEEDBACK_BUFFER_ALIGNMENT
+        (#x0C 4)          ; TRANSFORM_FEEDBACK_CONTROL_ALIGNMENT
+        (#x0D 4)          ; INDIRECT_DRAW_ALIGNMENT
+        (#x0E 16)         ; VERTEX_ATTRIBUTES
+        (#x0F 32)         ; TEXTURE_DESCRIPTOR_SIZE
+        (#x10 32)         ; SAMPLER_DESCRIPTOR_SIZE
+        (#x11 256)        ; RESERVED_TEXTURE_DESCRIPTORS
+        (#x12 256)        ; RESERVED_SAMPLER_DESCRIPTORS
+        (#x13 4)          ; COMMAND_BUFFER_COMMAND_ALIGNMENT
+        (#x14 8)          ; COMMAND_BUFFER_CONTROL_ALIGNMENT
+        (#x15 #x200)      ; COMMAND_BUFFER_MIN_COMMAND_SIZE
+        (#x16 #x100)      ; COMMAND_BUFFER_MIN_CONTROL_SIZE
+        (#x17 2)          ; SHADER_SCRATCH_MEMORY_SCALE_FACTOR_MINIMUM
+        (#x18 256)        ; SHADER_SCRATCH_MEMORY_SCALE_FACTOR_RECOMMENDED
+        (#x19 #x1000)     ; SHADER_SCRATCH_MEMORY_ALIGNMENT
+        (#x1A #x20000)    ; SHADER_SCRATCH_MEMORY_GRANULARITY
+        (#x1B 16)         ; MAX_TEXTURE_ANISOTROPY
+        (#x1C 1536)       ; MAX_COMPUTE_WORK_GROUP_SIZE_X
+        (#x1D 1024)       ; MAX_COMPUTE_WORK_GROUP_SIZE_Y
+        (#x1E 64)         ; MAX_COMPUTE_WORK_GROUP_SIZE_Z
+        (#x1F 1536)       ; MAX_COMPUTE_WORK_GROUP_SIZE_THREADS
+        (#x20 65535)      ; MAX_COMPUTE_DISPATCH_WORK_GROUPS_X
+        (#x21 65535)      ; MAX_COMPUTE_DISPATCH_WORK_GROUPS_Y
+        (#x22 65535)      ; MAX_COMPUTE_DISPATCH_WORK_GROUPS_Z
+        (#x23 8)          ; IMAGE_BINDINGS_PER_STAGE
+        (#x24 #x100000)   ; MAX_TEXTURE_POOL_SIZE
+        (#x25 4096)       ; MAX_SAMPLER_POOL_SIZE
+        (#x26 16)         ; MAX_VIEWPORTS
+        (#x27 #x1000)     ; MEMPOOL_TEXTURE_OBJECT_PAGE_ALIGNMENT
+        (#x28 1)          ; SUPPORTS_MIN_MAX_FILTERING
+        (#x29 1)          ; SUPPORTS_STENCIL8_FORMAT
+        (#x2A 1)          ; SUPPORTS_ASTC_FORMATS
+        (#x2B #x40000)    ; L2_SIZE
+        (#x2C 15)         ; MAX_TEXTURE_LEVELS
+        (#x2D 2048)       ; MAX_TEXTURE_LAYERS
+        (#x2E 1)          ; GLSLC_MAX_SUPPORTED_GPU_CODE_MAJOR_VERSION
+        (#x2F 1)          ; GLSLC_MIN_SUPPORTED_GPU_CODE_MAJOR_VERSION
+        (#x30 16)         ; GLSLC_MAX_SUPPORTED_GPU_CODE_MINOR_VERSION
+        (#x31 5)          ; GLSLC_MIN_SUPPORTED_GPU_CODE_MINOR_VERSION
+        (#x32 1)          ; SUPPORTS_CONSERVATIVE_RASTER
+        (#x33 8)          ; SUBPIXEL_BITS
+        (#x34 8)          ; MAX_SUBPIXEL_BIAS_BITS
+        (#x35 4)          ; INDIRECT_DISPATCH_ALIGNMENT
+        (#x36 32)         ; ZCULL_SAVE_RESTORE_ALIGNMENT
+        (#x37 128)        ; SHADER_SCRATCH_MEMORY_COMPUTE_SCALE_FACTOR_MINIMUM
+        (#x38 #x20)       ; LINEAR_TEXTURE_STRIDE_ALIGNMENT
+        (#x39 #x80)       ; LINEAR_RENDER_TARGET_STRIDE_ALIGNMENT
+        (#x3A #x10000)    ; MEMORY_POOL_PAGE_SIZE (UNVERIFIED: derived from ScarletNX nvn_object.c)
+        (#x3B 1)          ; SUPPORTS_ZERO_FROM_UNMAPPED_VIRTUAL_POOL_PAGES
+        (#x3C 4)          ; UNIFORM_BUFFER_UPDATE_ALIGNMENT (UNVERIFIED: derived from ScarletNX nvn_object.c)
+        (#x3D 16384)      ; MAX_TEXTURE_SIZE
+        (#x3E #x8000000)  ; MAX_BUFFER_TEXTURE_SIZE
+        (#x3F 2048)       ; MAX_3D_TEXTURE_SIZE
+        (#x40 16384)      ; MAX_CUBE_MAP_TEXTURE_SIZE
+        (#x41 16384)      ; MAX_RECTANGLE_TEXTURE_SIZE
+        (#x42 1)          ; SUPPORTS_PASSTHROUGH_GEOMETRY_SHADERS
+        (#x43 1)          ; SUPPORTS_VIEWPORT_SWIZZLE
+        (#x44 1)          ; SUPPORTS_SPARSE_TILED_PACKAGED_TEXTURES
+        (#x45 1)          ; SUPPORTS_ADVANCED_BLEND_MODES
+        (#x46 5)          ; MAX_PRESENT_INTERVAL
+        (#x47 1)          ; SUPPORTS_DRAW_TEXTURE
+        (#x48 1)          ; SUPPORTS_TARGET_INDEPENDENT_RASTERIZATION
+        (#x49 1)          ; SUPPORTS_FRAGMENT_COVERAGE_TO_COLOR
+        (#x4A 1)          ; SUPPORTS_POST_DEPTH_COVERAGE
+        (#x4B 1)          ; SUPPORTS_IMAGES_USING_TEXTURE_HANDLES
+        (#x4C 1)          ; SUPPORTS_SAMPLE_LOCATIONS
+        (#x4D 16)         ; MAX_SAMPLE_LOCATION_TABLE_ENTRIES
+        (#x4E #x400)      ; SHADER_CODE_MEMORY_POOL_PADDING_SIZE
+        (#x4F 32)         ; MAX_PATCH_SIZE
+        (#x50 #x1000)     ; QUEUE_COMMAND_MEMORY_GRANULARITY
+        (#x51 #x10000)    ; QUEUE_COMMAND_MEMORY_MIN_SIZE (UNVERIFIED: derived from ScarletNX nvn_object.c)
+        (#x52 #x10000)    ; QUEUE_COMMAND_MEMORY_DEFAULT_SIZE
+        (#x53 #x100)      ; QUEUE_COMPUTE_MEMORY_GRANULARITY
+        (#x54 #x4000)     ; QUEUE_COMPUTE_MEMORY_MIN_SIZE
+        (#x55 #x40000)    ; QUEUE_COMPUTE_MEMORY_DEFAULT_SIZE
+        (#x56 #x1000)     ; QUEUE_COMMAND_MEMORY_MIN_FLUSH_THRESHOLD
+        (#x57 1)          ; SUPPORTS_FRAGMENT_SHADER_INTERLOCK
+        (#x58 4)          ; MAX_TEXTURES_PER_WINDOW
+        (#x59 2)          ; MIN_TEXTURES_PER_WINDOW
+        (#x5B #x1000)     ; QUEUE_CONTROL_MEMORY_MIN_SIZE (UNVERIFIED: derived from ScarletNX nvn_object.c)
+        (#x5C #x4000)     ; QUEUE_CONTROL_MEMORY_DEFAULT_SIZE
+        (#x5D #x1000)     ; QUEUE_CONTROL_MEMORY_GRANULARITY (UNVERIFIED: derived from ScarletNX nvn_object.c)
+        (#x5E 128)        ; SEPARATE_TEXTURE_BINDINGS_PER_STAGE
+        (#x5F 32)         ; SEPARATE_SAMPLER_BINDINGS_PER_STAGE
+        (#x60 65535)      ; DEBUG_GROUPS_MAX_DOMAIN_ID
+        (#x61 1)          ; EVENTS_SUPPORT_REDUCTION_OPERATIONS
+        (#x63 256)
+        (#x64 16)
+        (#x65 65535)
+        (#x66 65535)
+        (#x67 256)
+        (#x68 16383)
+        (otherwise 0))))
 
 (defun nvn-device-get-integer (dev what out)
   (declare (type (unsigned-byte 64) dev out) (type (unsigned-byte 32) what) (ignore dev))

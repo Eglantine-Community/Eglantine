@@ -47,11 +47,11 @@
 (defconstant +nnfs-tag-romdir+             #x4E4E463400000000) ; RomFS dir slot
 (defconstant +nnfs-cache-list-handle+      #x4E4E463500000001)
 
-;; Scratch addresses inside unused tail of +hook-base+ (+0xD000..+0xDCFF)
-(defconstant +nnfs-scratch-attr+           (+ +hook-base+ #xD000)) ; 0x40 SaveDataAttribute
-(defconstant +nnfs-scratch-romhdr+         (+ +hook-base+ #xD100)) ; 0x50 RomFS header
-(defconstant +nnfs-scratch-roment+         (+ +hook-base+ #xD200)) ; 0x380 RomFS entry
-(defconstant +nnfs-scratch-path+           (+ +hook-base+ #xD600)) ; 0x320 temp path
+;; Scratch addresses past the hook sites in +hook-base+ (+0x40000..+0x4091F)
+(defconstant +nnfs-scratch-attr+           (+ +hook-base+ #x40000)) ; 0x40 SaveDataAttribute
+(defconstant +nnfs-scratch-romhdr+         (+ +hook-base+ #x40100)) ; 0x50 RomFS header
+(defconstant +nnfs-scratch-roment+         (+ +hook-base+ #x40200)) ; 0x380 RomFS entry
+(defconstant +nnfs-scratch-path+           (+ +hook-base+ #x40600)) ; 0x320 temp path
 
 ;; Mount kinds
 (defconstant +nnfs-kind-free+              0)

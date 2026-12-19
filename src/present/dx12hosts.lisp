@@ -177,7 +177,19 @@
   (dx12p-trace "bind-textures" mask)
   nil)
 
-(defhost host-dx12p-shader-make ((bytes (simple-array (unsigned-byte 8) (131072))) (len u32)) u64
+(defhost host-dx12p-compute-bind-textures ((mask u32)
+                                           (srv-ids (simple-array (unsigned-byte 32) (20)))
+                                           (smp-ids (simple-array (unsigned-byte 32) (20))))
+    nil
+  (declare (ignore srv-ids smp-ids))
+  (dx12p-trace "compute-bind-textures" mask)
+  nil)
+
+(defhost host-dx12p-mem-copy ((dst (simple-array (unsigned-byte 8) (65536))) (src u64) (bytes u32)) nil
+  (declare (ignore dst src bytes))
+  nil)
+
+(defhost host-dx12p-shader-make ((bytes (simple-array (unsigned-byte 8) (8388608))) (len u32)) u64
   (declare (ignore bytes len))
   (let ((h *present-dx12-next-shader*))
     (incf *present-dx12-next-shader* #x100)

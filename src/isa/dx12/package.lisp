@@ -66,6 +66,7 @@
     #:*dx12-trace* #:*dx12-reference-model* #:*dx12-reference-off* #:*dx12-hosts*
     #:dx12-trace-call #:dx12-reference-call
     #:host-dx12-on #:host-dx12-debug-active #:host-dx12-debug-check
+    #:host-dx12-device-wave-lane-max
     #:host-dx12-create-command-queue #:host-dx12-create-command-allocator
     #:host-dx12-command-allocator-reset #:host-dx12-create-command-list
     #:host-dx12-command-list-close #:host-dx12-command-list-reset
@@ -85,6 +86,7 @@
     #:host-dx12-cmd-set-descriptor-heaps #:host-dx12-cmd-set-graphics-root-descriptor-table
     #:host-dx12-cmd-set-graphics-root-32bit-constants #:host-dx12-cmd-set-graphics-root-constant-buffer-view
     #:host-dx12-cmd-set-graphics-root-shader-resource-view
+    #:host-dx12-cmd-set-graphics-root-unordered-access-view
     #:host-dx12-cmd-set-compute-root-descriptor-table #:host-dx12-cmd-set-compute-root-32bit-constants
     #:host-dx12-cmd-set-compute-root-constant-buffer-view #:host-dx12-cmd-set-compute-root-shader-resource-view
     #:host-dx12-cmd-set-compute-root-unordered-access-view

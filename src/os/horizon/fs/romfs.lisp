@@ -59,6 +59,7 @@
 (defconstant +romfs-image+ 1)            ; romfs.bin, read in place
 (defconstant +romfs-built+ 2)            ; made from romfs/
 (defconstant +romfs-dump+ 3)             ; the program's NCA's, read in place (src/os/horizon/loader/dump.lisp)
+(defconstant +romfs-nup+ 4)              ; made from a NUP archive's virtual RomFS (loader/nup.lisp)
 (defconstant romfs-game-max 512)         ; the game folder's path
 (defconstant romfs-path-max 4096)        ; a host path below the game folder
 (defconstant romfs-chunk #x10000)        ; a read's piece, through the staging area
@@ -70,7 +71,7 @@
 (declaim (type u32 *romfs-kind* *romfs-n* *romfs-names-used* *romfs-dirs* *romfs-files* *romfs-meta-size*
                *romfs-game-len* *romfs-h* *romfs-open* *romfs-open-h* *romfs-path-len* *rn-base* *rn-cap*
                *rn-pool* *rn-pool-cap* *romfs-meta* *rc-nodes* *rc-names* *rc-dirs* *rc-files* *rc-dbytes*
-               *rc-fbytes*)
+               *rc-fbytes* *nup-filemap*)
          (type u64 *romfs-size* *romfs-data-off*)
          (type (simple-array u8 (512)) *romfs-game*))
 (defparameter *romfs-kind* +romfs-none+)
@@ -104,6 +105,7 @@
 (defparameter *rn-pool* 0)
 (defparameter *rn-pool-cap* 0)
 (defparameter *romfs-meta* 0)
+(defparameter *nup-filemap* 0)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun rn-field (f)
@@ -482,6 +484,172 @@
     (t (setq *romfs-n* 0) (say 1 "fs: the game has no RomFS (no romfs.bin, nothing in romfs/)")))
   nil)
 
+(defun nup-name-cmp (aea alen bea blen)
+  "compare two NUP names bytewise -> -1, 0 or 1"
+  (declare (type u32 aea alen bea blen))
+  (let ((n (min alen blen)) (i 0))
+    (declare (type u32 n i))
+    (loop while (< i n) do
+      (let ((a (mem-read 8 (+ aea i))) (b (mem-read 8 (+ bea i))))
+        (declare (type u8 a b))
+        (cond ((< a b) (return-from nup-name-cmp -1))
+              ((> a b) (return-from nup-name-cmp 1))))
+      (setq i (+ i 1)))
+    (cond ((< alen blen) -1)
+          ((> alen blen) 1)
+          (t 0))))
+
+(defun nup-romfs-count-dir (db du)
+  "count the merged NUP folders DB and DU recursively into *RC-*"
+  (declare (type u32 db du))
+  (let ((nb (if (/= db +nup-no-dir+) (nup-dir-child-count db) 0))
+        (nu (if (/= du +nup-no-dir+) (nup-dir-child-count du) 0))
+        (ib 0) (iu 0))
+    (declare (type u32 nb nu ib iu))
+    (loop while (or (< ib nb) (< iu nu)) do
+      (let ((chosen 0) (selbase +nup-no-dir+) (selup +nup-no-dir+))
+        (declare (type u32 chosen selbase selup))
+        (cond
+          ((and (< ib nb) (< iu nu))
+           (let* ((cb0 (nup-dir-child db ib)) (cu0 (nup-dir-child du iu))
+                  (cmp (nup-name-cmp (nup-node-name-address cb0) (nup-node-name-length cb0)
+                                     (nup-node-name-address cu0) (nup-node-name-length cu0))))
+             (declare (type u32 cb0 cu0) (type (signed-byte 32) cmp))
+             (cond
+               ((< cmp 0)
+                (setq chosen cb0 selbase cb0 selup +nup-no-dir+ ib (+ ib 1)))
+               ((> cmp 0)
+                (setq chosen cu0 selbase +nup-no-dir+ selup cu0 iu (+ iu 1)))
+               (t
+                (if (and (= (nup-node-dir-p cb0) 1) (= (nup-node-dir-p cu0) 1))
+                    (setq chosen cu0 selbase cb0 selup cu0)
+                    (setq chosen cu0 selbase +nup-no-dir+ selup cu0))
+                (setq ib (+ ib 1) iu (+ iu 1))))))
+          ((< ib nb)
+           (let ((cb0 (nup-dir-child db ib)))
+             (declare (type u32 cb0))
+             (setq chosen cb0 selbase cb0 selup +nup-no-dir+ ib (+ ib 1))))
+          (t
+           (let ((cu0 (nup-dir-child du iu)))
+             (declare (type u32 cu0))
+             (setq chosen cu0 selbase +nup-no-dir+ selup cu0 iu (+ iu 1)))))
+        (let ((nl (nup-node-name-length chosen)) (isdir (nup-node-dir-p chosen)))
+          (declare (type u32 nl isdir))
+          (setq *rc-nodes* (+ *rc-nodes* 1) *rc-names* (+ *rc-names* nl))
+          (if (= isdir 1)
+              (progn
+                (setq *rc-dirs* (+ *rc-dirs* 1)
+                      *rc-dbytes* (+ *rc-dbytes* (name-entry rom-dir-entry nl)))
+                (nup-romfs-count-dir selbase selup))
+              (setq *rc-files* (+ *rc-files* 1)
+                    *rc-fbytes* (+ *rc-fbytes* (name-entry rom-file-entry nl)))))))))
+
+(defun nup-romfs-list (dirmap db du)
+  "list the merged NUP folders DB and DU breadth-first into the nodes -> 0, or 1 when the region is full"
+  (declare (type u32 dirmap db du))
+  (setq *romfs-n* 0 *romfs-names-used* 0)
+  (romfs-add 0 0 0 1)
+  (mem-write 32 (+ dirmap 0) db)
+  (mem-write 32 (+ dirmap 4) du)
+  (let ((k 0) (over 0))
+    (declare (type u32 k over))
+    (loop while (and (< k *romfs-n*) (= over 0)) do
+      (when (= (rn :dir k) 1)
+        (let ((dbk (mem-read 32 (+ dirmap (* k 8))))
+              (duk (mem-read 32 (+ dirmap (+ (* k 8) 4)))))
+          (declare (type u32 dbk duk))
+          (rn-set :first k *romfs-n*)
+          (let ((nb (if (/= dbk +nup-no-dir+) (nup-dir-child-count dbk) 0))
+                (nu (if (/= duk +nup-no-dir+) (nup-dir-child-count duk) 0))
+                (ib 0) (iu 0))
+            (declare (type u32 nb nu ib iu))
+            (loop while (and (= over 0) (or (< ib nb) (< iu nu))) do
+              (let ((chosen 0) (selbase +nup-no-dir+) (selup +nup-no-dir+))
+                (declare (type u32 chosen selbase selup))
+                (cond
+                  ((and (< ib nb) (< iu nu))
+                   (let* ((cb0 (nup-dir-child dbk ib)) (cu0 (nup-dir-child duk iu))
+                          (cmp (nup-name-cmp (nup-node-name-address cb0) (nup-node-name-length cb0)
+                                             (nup-node-name-address cu0) (nup-node-name-length cu0))))
+                     (declare (type u32 cb0 cu0) (type (signed-byte 32) cmp))
+                     (cond
+                       ((< cmp 0)
+                        (setq chosen cb0 selbase cb0 selup +nup-no-dir+ ib (+ ib 1)))
+                       ((> cmp 0)
+                        (setq chosen cu0 selbase +nup-no-dir+ selup cu0 iu (+ iu 1)))
+                       (t
+                        (if (and (= (nup-node-dir-p cb0) 1) (= (nup-node-dir-p cu0) 1))
+                            (setq chosen cu0 selbase cb0 selup cu0)
+                            (setq chosen cu0 selbase +nup-no-dir+ selup cu0))
+                        (setq ib (+ ib 1) iu (+ iu 1))))))
+                  ((< ib nb)
+                   (let ((cb0 (nup-dir-child dbk ib)))
+                     (declare (type u32 cb0))
+                     (setq chosen cb0 selbase cb0 selup +nup-no-dir+ ib (+ ib 1))))
+                  (t
+                   (let ((cu0 (nup-dir-child duk iu)))
+                     (declare (type u32 cu0))
+                     (setq chosen cu0 selbase +nup-no-dir+ selup cu0 iu (+ iu 1)))))
+                (let* ((nl (nup-node-name-length chosen)) (isdir (nup-node-dir-p chosen))
+                       (c (romfs-add k (nup-node-name-address chosen) nl isdir)))
+                  (declare (type u32 nl isdir c))
+                  (cond
+                    ((>= c *rn-cap*) (setq over 1))
+                    ((= isdir 1)
+                     (mem-write 32 (+ dirmap (* c 8)) selbase)
+                     (mem-write 32 (+ dirmap (+ (* c 8) 4)) selup))
+                    (t
+                     (let ((fi (nup-node-file chosen)) (sz (nup-file-size (nup-node-file chosen))))
+                       (declare (type u32 fi) (type u64 sz))
+                       (mem-write 32 (+ *nup-filemap* (* c 4)) fi)
+                       (rn64-set :size c sz))))))))
+          (rn-set :count k (- *romfs-n* (rn :first k)))))
+      (setq k (+ k 1)))
+    over))
+
+(defun romfs-init-nup ()
+  "the RomFS of the program's NUP archive (src/os/horizon/loader/nup.lisp): its base package's and newest update's
+   virtual folders merged, the metadata made here"
+  (romfs-close-open)
+  (when (/= *romfs-h* 0) (host-file-close (- *romfs-h* 1)))
+  (setq *romfs-kind* +romfs-none+ *romfs-size* 0 *romfs-h* 0 *romfs-n* 0 *romfs-dirs* 0 *romfs-files* 0
+        *romfs-meta-size* 0 *romfs-data-off* 0 *romfs-base* 0 *romfs-game-len* 0 *nup-filemap* 0)
+  (let ((db (nup-base-romfs-dir)) (du (nup-update-romfs-dir)))
+    (declare (type u32 db du))
+    (cond
+      ((and (= db +nup-no-dir+) (= du +nup-no-dir+))
+       (say 1 "fs: the NUP program has no RomFS"))
+      (t
+       (setq *rc-nodes* 1 *rc-names* 0 *rc-dirs* 1 *rc-files* 0 *rc-dbytes* rom-dir-entry *rc-fbytes* 0)
+       (nup-romfs-count-dir db du)
+       (cond
+         ((= *rc-nodes* 1) nil)
+         ((/= (romfs-region) 0)
+          (say 0 "fs: the staging area cannot hold the tables of the NUP program's RomFS (" (udec *rc-nodes*)
+               " folders and files, " (udec *rc-names*) " bytes of names): no RomFS"))
+         (t
+          (let* ((after (let ((m (stage-alloc (wrap 32 (* 4 *rc-nodes*))))) (declare (type u32 m)) m))
+                 (drmap 0) (after2 0) (over 1))
+            (declare (type u32 after drmap after2 over))
+            ;; *rc-nodes* u32 per node: file node -> NUP file index
+            (setq *nup-filemap* after after2 *stage-top*)
+            (when (= *nup-filemap* 0)
+              (say 0 "fs: the staging area cannot hold the NUP RomFS's file map: no RomFS"))
+            (when (/= *nup-filemap* 0)
+              (setq drmap (stage-alloc (wrap 32 (* 8 *rc-nodes*))))
+              (when (= drmap 0)
+                (say 0 "fs: the staging area cannot hold the NUP RomFS's folder map: no RomFS"))
+              (when (/= drmap 0)
+                (setq over (nup-romfs-list drmap db du))
+                (setq *stage-top* after2)
+                (when (= over 0)
+                  (romfs-layout)
+                  (setq *romfs-kind* +romfs-nup+))))))))))
+  (when (= *romfs-kind* +romfs-nup+)
+    (say 1 "fs: the RomFS: the NUP's, " (udec *romfs-dirs*) " folders, " (udec *romfs-files*) " files, "
+         (udec *romfs-size*) " bytes"))
+  nil)
+
 (defun romfs-init-dump ()
   "the RomFS of the program's NSP or XCI (src/os/horizon/loader/dump.lisp): its NCA's, decrypted as it is read"
   (romfs-close-open)
@@ -515,15 +683,20 @@
 (defun romfs-file-read (c rel dst n)
   "N bytes of file node C at REL into the wide space at DST -> 0, or -1"
   (declare (type u32 c) (type u64 rel dst n))
-  (when (/= *romfs-open* (+ c 1))
-    (romfs-close-open)
-    (let* ((top *stage-top*) (p (romfs-node-path c)) (h (host-file-open p *romfs-path-len*)))
-      (declare (type (signed-byte 32) h))
-      (when (>= h 0) (setq *romfs-open* (+ c 1) *romfs-open-h* (wrap 32 h)))
-      (setq *stage-top* top)))
-  (if (/= *romfs-open* (+ c 1))
-      (progn (zero-wide dst n) -1)
-      (host-file-to-wide *romfs-open-h* rel dst n)))
+  (if (= *romfs-kind* +romfs-nup+)
+      (let ((fi (mem-read 32 (+ *nup-filemap* (* c 4)))))
+        (declare (type u32 fi))
+        (nup-romfs-file-read fi rel dst n))
+      (progn
+        (when (/= *romfs-open* (+ c 1))
+          (romfs-close-open)
+          (let* ((top *stage-top*) (p (romfs-node-path c)) (h (host-file-open p *romfs-path-len*)))
+            (declare (type (signed-byte 32) h))
+            (when (>= h 0) (setq *romfs-open* (+ c 1) *romfs-open-h* (wrap 32 h)))
+            (setq *stage-top* top)))
+        (if (/= *romfs-open* (+ c 1))
+            (progn (zero-wide dst n) -1)
+            (host-file-to-wide *romfs-open-h* rel dst n)))))
 
 (defun romfs-read (off dst size)
   "SIZE bytes of the image at OFF into the wide space at DST (the caller

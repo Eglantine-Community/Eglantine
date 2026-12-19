@@ -19,8 +19,8 @@
 (defconstant +nn-ar-diff-no-split+  2)
 (defconstant +nn-ar-method-count+   18)
 
-;; Disjoint scratch inside unused tail of +hook-base+ (+0xDE00..+0xDE3F)
-(defconstant +nn-ar-scratch-params+ (+ +hook-base+ #xDE00))
+;; Disjoint scratch past the hook sites in +hook-base+ (+0x40A00..+0x40A33)
+(defconstant +nn-ar-scratch-params+ (+ +hook-base+ #x40A00))
 
 ;; Method indices matching ScarletNX's g_methods[M_BEHAVIOR_IN..M_VOICE_INFO_IN]
 (defconstant +nn-ar-m-behavior-in+       0)

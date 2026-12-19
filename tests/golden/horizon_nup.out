@@ -1,0 +1,12 @@
+the synthetic TOC has its planned size                       yes
+the synthetic superblock is 0x80 bytes                       yes
+the fixture ExeFS loads                                      yes
+the folder's RomFS builds                                    yes
+the NUP loads                                                yes
+the program kind is NUP                                      yes
+the NUP's ExeFS modules are the folder's, byte for byte      yes
+the NUP's RomFS is the folder's build, the update over the base, zstd decoded yes
+a damaged TOC is refused                                     yes
+a damaged file is refused when its bytes are read            yes
+0 failures
+[exit 0]

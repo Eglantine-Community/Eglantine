@@ -53,12 +53,25 @@
            (udec (wrap 32 (+ first fit))) "): not written"))
     fit))
 
+(defun nvn-c0-track-handles (cb stage base first count handles)
+  "record compute-stage texture/image handles from guest HANDLES for NVN2 c0 packing"
+  (declare (type (unsigned-byte 64) cb handles) (type (unsigned-byte 32) stage base count)
+           (type (signed-byte 32) first))
+  (when (and (= (wrap 32 stage) +nvn-stage-compute+) (/= handles 0) (> count 0))
+    (let ((image-p (if (= base +bank2-img+) 1 0)))
+      (declare (type (unsigned-byte 32) image-p))
+      (when (or (= base +bank2-tex+) (= base +bank2-img+))
+        (dotimes (k count)
+          (nvn-c0-handle-set cb image-p (+ first k) (nr64 (+ handles (* 8 k))))))))
+  nil)
+
 (defun nvn-emit-bank-handles (cb stage base first n handles)
   "write N handles (8 bytes each, from guest memory at HANDLES) to bank 2 of STAGE at BASE + 8 * FIRST"
   (declare (type (unsigned-byte 64) cb handles) (type (unsigned-byte 32) stage base n) (type (signed-byte 32) first))
   (let ((fit (nvn-handles-fit base first n)))
     (declare (type (unsigned-byte 32) fit))
     (when (> fit 0)
+      (nvn-c0-track-handles cb stage base first fit handles)
       (let ((at (+ base (* 8 first))))
         (declare (type (signed-byte 64) at))
         (nvn-emit-bank-select cb stage 2 (wrap 32 at)))
@@ -85,6 +98,7 @@
              (let ((fit (nvn-handles-fit base first (wrap 32 n))))
                (declare (type (unsigned-byte 32) fit))
                (when (> fit 0)
+                 (nvn-c0-track-handles cb stage base first fit handles)
                  (nvn-ctl-write-ind cb +nvn-ind-bind-handles+ (wrap 32 stage) 0 handles 0 0 fit
                                     (logior (logand base #xFFFF) (ash (logand (wrap 32 first) #xFFFF) 16)))))
              (nvn-emit-bank-handles cb (wrap 32 stage) base first (wrap 32 n) handles))))
@@ -102,6 +116,9 @@
             (say 0 "nvn: a handle bound past the driver bank's " (udec +bank2-bytes+) " bytes (slot "
                  (udec (wrap 32 slot)) "): not written"))
           (progn
+            (when (and (= (wrap 32 stage) +nvn-stage-compute+)
+                       (or (= base +bank2-img+) (= base +bank2-tex+)))
+              (nvn-c0-handle-set cb (if (= base +bank2-img+) 1 0) slot handle))
             (nvn-emit-bank-select cb (wrap 32 stage) 2 (wrap 32 at))
             (nvn-emit-2 cb +nvn-sub-3d+ (mxr :3d load-constant-buffer 0)
                         (ldb (byte 32 0) handle) (ldb (byte 32 32) handle))))))
@@ -112,6 +129,8 @@
   (declare (type (unsigned-byte 64) cb address size) (type (signed-byte 32) stage index))
   (when (and (= (nvn-bind-stage-ok stage) 1) (>= index 0) (< index 16))
     (nvn-bind-said stage 0)
+    (when (= (wrap 32 stage) +nvn-stage-compute+)
+      (nvn-c0-ssbo-set cb index address size))
     (nvn-emit-bank-select cb (wrap 32 stage) 0 (wrap 32 (+ (nvn-bank-ssbo (wrap 32 stage)) (* 16 index))))
     (nvn-emit-inc cb +nvn-sub-3d+ (mxr :3d load-constant-buffer 0) 3)
     (nvn-emit-word cb (ldb (byte 32 0) address))
@@ -124,7 +143,11 @@
   (declare (type (unsigned-byte 64) cb ranges) (type (signed-byte 32) stage first n) (type (unsigned-byte 32) deferred))
   (when (and (> n 0) (/= ranges 0) (= (nvn-bind-stage-ok stage) 1))
     (if (= deferred 1)
-        (nvn-ctl-write-ind cb +nvn-ind-bind-ssbo+ (wrap 32 stage) 0 ranges 0 0 (wrap 32 n) (wrap 32 first))
+        (progn
+          (when (= (wrap 32 stage) +nvn-stage-compute+)
+            (dotimes (i n)
+              (nvn-c0-ssbo-set cb (+ first i) (nr64 (+ ranges (* 16 i))) (nr64 (+ ranges (* 16 i) 8)))))
+          (nvn-ctl-write-ind cb +nvn-ind-bind-ssbo+ (wrap 32 stage) 0 ranges 0 0 (wrap 32 n) (wrap 32 first)))
         (dotimes (i n)
           (nvn-cmd-bind-storage-buffer cb stage (+ first i) (nr64 (+ ranges (* 16 i))) (nr64 (+ ranges (* 16 i) 8))))))
   nil)

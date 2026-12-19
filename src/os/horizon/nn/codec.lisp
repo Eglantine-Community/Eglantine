@@ -26,7 +26,7 @@
 (defconstant +codec-pcm-none+ #xFFFFFFFF)
 (defconstant +codec-free-buffers+ 256)
 (defconstant +codec-failed+ #x1EE6F)                   ; 111-123: codec's error on refused hwacod calls
-(defconstant +codec-pcm-scratch+ (+ +hook-base+ #x10000)) ; unused gap past 64 KiB hook trampolines, below +shm-base+
+(defconstant +codec-pcm-scratch+ (+ +hook-base+ #x41000)) ; scratch past the hook sites and nn filesystem/audio scratch
 
 (declaim (type (simple-array (unsigned-byte 64) (8)) *cod-mgr-guest*)
          (type (simple-array (unsigned-byte 32) (8)) *cod-mgr-ev*)

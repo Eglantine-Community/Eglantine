@@ -15,21 +15,21 @@ and perform all draws, clears, copies, blits and sync.
 | File | What |
 |---|---|
 | `package.lisp` | `SYS.NX.NVN` |
-| `defs.lisp` | NVN enums, guest object layouts (fitting ScarletNX's measured SDK footprints), NVN-to-Maxwell format tables, shared state and scratch allocator |
+| `defs.lisp` | NVN enums, guest object layouts (fitting ScarletNX's measured SDK footprints), NVN-to-Maxwell format tables, shared state and scratch allocator, and NVN2 compute c0 tracking (pushed roots, UBOs, SSBOs, texture and image handles) |
 | `bank.lisp` | The driver's constant banks 0 and 2 of each shader stage (storage buffer descriptors, the point size, the bound handles): their GPU addresses, their first contents, and the binds that a queue writes as it starts |
 | `emit.lisp` | Maxwell pushbuffer word emission into command memory and compact 16-byte control stream records (segment, call, end) |
-| `device.lisp` | `NVNdevice` and `NVNdeviceBuilder`: window origin, depth mode, `GetInteger`, texture/sampler/image handles, timestamps |
+| `device.lisp` | `NVNdevice` and `NVNdeviceBuilder`: window origin, depth mode, `GetInteger` (Switch NVN 55.8 or, for `+nvn-device-info-nvn2+`, Switch 2 NVN2 231.40 and the GA10F's device-info table), texture/sampler/image handles, timestamps |
 | `mem.lisp` | `NVNmemoryPool` (mapped in Maxwell's GMMU), `NVNbuffer`, `NVNtexture`, `NVNtexturePool` and `NVNsamplerPool` |
 | `queue.lisp` | `NVNqueue` and `NVNqueueBuilder`: opens a Maxwell channel, binds subchannels 0..4 (`+class-3d+`..`+class-dma+`), submits flattened control streams as GPFIFO entries |
 | `cmdbuf.lisp` | `NVNcommandBuffer`: command/control memory, recording lifecycle, `CallCommands`, `Barrier` (3D WFI/cache invalidations), texture/sampler pool binds |
 | `state.lisp` | State objects (`Blend`, `Color`, `ChannelMask`, `DepthStencil`, `Polygon`, `Multisample`, `VertexAttrib`, `VertexStream`) and command buffer binds, dynamic state, uniform/vertex buffers, and `SetRenderTargets` |
-| `prog.lisp` | `NVNprogram` (Switch ver 1 and Ounce ver `0xC9`) and `BindProgram`: 3D pipeline shader slots (including `VertexA` prefix) and compute program state |
-| `draw.lisp` | `DrawArrays`, `DrawElements` (base vertex and instanced), `ClearColor`, `ClearDepthStencil` and `DispatchCompute` (QMD 1.7 / 3.0) |
+| `prog.lisp` | `NVNprogram` (Switch ver 1 and Ounce ver `0xC9`) and `BindProgram`: 3D pipeline shader slots (including `VertexA` prefix) and compute program state, including the Ounce compute block and layout counts |
+| `draw.lisp` | `DrawArrays`, `DrawElements` (base vertex and instanced), `ClearColor`, `ClearDepthStencil` and `DispatchCompute` (QMD 1.7 / 3.0), packing the NVN2 compute `c0` block |
 | `copy.lisp` | `CopyBufferToBuffer`, `CopyBufferToTexture`, `CopyTextureToBuffer` (DMA engine), `CopyTextureToTexture` (2D engine) and `UpdateUniformBuffer` (3D `LOAD_CONSTANT_BUFFER`) |
 | `sync.lisp` | `NVNsync` (`QueueFenceSync`/`WaitSync`, `CommandBufferFenceSync`/`WaitSync`, `SyncWait` over puller syncpoints) and `NVNevent` (`SignalEvent`/`WaitEvent` over puller semaphores) |
 | `stateget.lisp` | The state objects' getters, which read back the fields that `state.lisp` packs |
 | `debug.lisp` | The calls for NVIDIA's debug tools (labels, markers, groups, checkpoints, the debugger): no effect, with ScarletNX's results |
-| `cmdbind.lisp` | The command buffer's binds of textures, images, samplers and storage buffers (`LOAD_CONSTANT_BUFFER` into the driver's banks), its lists of uniform and vertex buffers, and the transform feedback buffers |
+| `cmdbind.lisp` | The command buffer's binds of textures, images, samplers and storage buffers (`LOAD_CONSTANT_BUFFER` into the driver's banks; compute-stage handle and storage-buffer binds also feed the c0 tracking), its lists of uniform and vertex buffers, and the transform feedback buffers |
 | `cmdstate.lisp` | The command buffer's lists of viewports, scissors, depth ranges and swizzles, its other dynamic state (depth bounds and clamp, sample mask, provoking vertex, patches, tessellation levels, render enable, conservative raster, subpixel precision), the hints with nothing to write, and its own fields (copy strides, memory callback) |
 | `cmdwork.lisp` | The command buffer's other work: the integer clears and ClearBuffer, the counter reports and ReportValue, DrawTexture, transform feedback, CopyCommands and the downsamples; the indirect draws, the mesh draws, the push constants, DLSS and the acceleration structures say once that they are not run |
 | `devext.lisp` | The device's texel fetch and uniform buffer handles, the counters' timestamps in ns, the fast clear and shader cache hints, the made-up sizes of an acceleration structure, the device command and message buffers' fields, and the getters of the event and its builder |

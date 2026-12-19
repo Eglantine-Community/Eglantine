@@ -10,6 +10,7 @@
 
 (in-package :isel)
 (define-sm86-translator sm86spv
+  :code-words 16384
   :hosts #.(if (eq (build-value :mode :hle) :mle)
                '(:spv-float-flush :spv-float)
                '(:spv-float-flush-any :spv-float-any)))

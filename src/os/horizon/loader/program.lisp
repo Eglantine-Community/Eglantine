@@ -9,7 +9,7 @@
 ;;;; loader.c, module_names and load_modules), or FMT-E-IO when DIR is
 ;;;; missing on the host. (program-load-dump path len):
 ;;;; the same files from the ExeFS of an NSP's or XCI's program, read in place
-;;;; (dump.lisp). (program-load-image path len): the machine's IMAGE, any of
+;;;; (dump.lisp), or from a NUP archive (nup.lisp). (program-load-image path len): the machine's IMAGE, any of
 ;;;; them. Each reads each module's MOD0
 ;;;; -> FMT-OK, or a negative FMT-E- code. *PROGRAM-ENTRY* is then the first
 ;;;; module's base, where the main thread starts (an ExeFS's rtld, else main).
@@ -271,11 +271,12 @@
 
 
 ;; where the ExeFS's files are: *EXEFS-DUMP* 0, the folder of *EXEFS-DIR-LEN* bytes staged at *EXEFS-DIR*; 1, the
-;; program's NCA (dump.lisp)
-(declaim (type u32 *exefs-dir* *exefs-dir-len* *exefs-dump*))
+;; program's NCA (dump.lisp). *EXEFS-NUP* 1 reads them from the selected NUP package instead.
+(declaim (type u32 *exefs-dir* *exefs-dir-len* *exefs-dump* *exefs-nup*))
 (defparameter *exefs-dir* 0)
 (defparameter *exefs-dir-len* 0)
 (defparameter *exefs-dump* 0)
+(defparameter *exefs-nup* 0)
 
 (defun path-sep-p (c)
   "T when host path byte C is a directory separator ('/' or '\\')"
@@ -284,29 +285,36 @@
 
 (defun exefs-stage (name nlen)
   "the ExeFS's file named by the NLEN bytes staged at NAME, staged -> its address, its size in *STAGED-SIZE*; 0 when
-   the ExeFS has none (or, from a dump, when it cannot be read: *DUMP-ERROR* says it)"
+   the ExeFS has none (or, from a dump or NUP, when it cannot be read: *DUMP-ERROR* or *NUP-ERROR* says it)"
   (declare (type u32 name nlen))
-  (if (= *exefs-dump* 1)
-      (let ((f (dump-exefs-stage name nlen)))
-        (declare (type u32 f))
-        (setq *staged-size* *dump-staged-size*)
-        f)
-      (let* ((sep (if (and (> *exefs-dir-len* 0)
-                           (path-sep-p (mem-read 8 (+ *exefs-dir* (- *exefs-dir-len* 1)))))
-                      0
-                      1))
-             (p (stage-alloc (+ *exefs-dir-len* sep nlen))))
-        (declare (type u32 sep p))
-        (if (= p 0)
-            0
-            (progn (guest-move p *exefs-dir* *exefs-dir-len*)
-                   (when (= sep 1) (mem-write 8 (+ p *exefs-dir-len*) 47))  ; /
-                   (guest-move (+ p *exefs-dir-len* sep) name nlen)
-                   (stage-file p (+ *exefs-dir-len* sep nlen)))))))
+  (cond
+    ((= *exefs-nup* 1)
+     (let ((f (nup-exefs-stage name nlen)))
+       (declare (type u32 f))
+       (setq *staged-size* *nup-staged-size*)
+       f))
+    ((= *exefs-dump* 1)
+     (let ((f (dump-exefs-stage name nlen)))
+       (declare (type u32 f))
+       (setq *staged-size* *dump-staged-size*)
+       f))
+    (t
+     (let* ((sep (if (and (> *exefs-dir-len* 0)
+                          (path-sep-p (mem-read 8 (+ *exefs-dir* (- *exefs-dir-len* 1)))))
+                     0
+                     1))
+            (p (stage-alloc (+ *exefs-dir-len* sep nlen))))
+       (declare (type u32 sep p))
+       (if (= p 0)
+           0
+           (progn (guest-move p *exefs-dir* *exefs-dir-len*)
+                  (when (= sep 1) (mem-write 8 (+ p *exefs-dir-len*) 47))  ; /
+                  (guest-move (+ p *exefs-dir-len* sep) name nlen)
+                  (stage-file p (+ *exefs-dir-len* sep nlen))))))))
 
 (defmacro load-exefs-file (name r form)
   "the ExeFS's file NAME (a literal) staged, FORM run with F its address and SIZE its size when it is there and R is
-   FMT-OK; a dump's file that cannot be read sets R"
+   FMT-OK; a dump's or NUP's file that cannot be read sets R"
   `(when (= ,r fmt-ok)
      (let ((n (stage-alloc ,(length name))))
        (declare (type u32 n))
@@ -315,18 +323,25 @@
          (let ((f (exefs-stage n ,(length name))) (size *staged-size*))
            (declare (type u32 f size) (ignorable size))
            (cond ((/= f 0) ,form)
+                 ((and (= *exefs-nup* 1) (/= *nup-error* fmt-ok)) (setq ,r *nup-error*))
                  ((and (= *exefs-dump* 1) (/= *dump-error* fmt-ok)) (setq ,r *dump-error*))))))))
 
 (defmacro load-exefs-module (name r)
   `(load-exefs-file ,name ,r
      (let ((m (nso-load f size n ,(length name))))
-       (when (< m 0) (setq ,r m)))))
+       (when (< m 0)
+         (say 2 "loader: module " (text n ,(length name)) " failed (" (dec m) ")")
+         (setq ,r m)))))
 
 (defun program-load-modules ()
   "the ExeFS's main.npdm if it has one, then its NSOs -> FMT-OK or a FMT-E- code"
   (let ((r fmt-ok))
     (declare (type (signed-byte 32) r))
-    (load-exefs-file "main.npdm" r (setq r (npdm-read f size)))
+    (load-exefs-file "main.npdm" r
+      (let ((m (npdm-read f size)))
+        (unless (= m fmt-ok)
+          (say 2 "loader: main.npdm failed (" (dec m) "), " (udec size) " bytes"))
+        (setq r m)))
     (load-exefs-module "rtld" r)
     (load-exefs-module "main" r)
     (load-exefs-module "subsdk0" r)
@@ -388,7 +403,7 @@
   (module-reset)
   (nacp-reset)
   (npdm-default)
-  (setq *exefs-dump* 0 *exefs-dir* dir *exefs-dir-len* len *program-dump* 0)
+  (setq *exefs-dump* 0 *exefs-nup* 0 *exefs-dir* dir *exefs-dir-len* len *program-dump* 0)
   (let ((r (program-load-modules)))
     (declare (type (signed-byte 32) r))
     (when (and (= r fmt-ok) (= *nacp-size* 0))
@@ -408,15 +423,35 @@
     (declare (type (signed-byte 32) r))
     (if (/= r fmt-ok)
         r
-        (progn (setq *exefs-dump* 1)
+        (progn (setq *exefs-dump* 1 *exefs-nup* 0)
                (setq r (program-load-modules))
                (unless (= r fmt-ok) (setq *program-dump* 0))
                r))))
 
-;; what program-load-image loaded: 0 an NRO, 1 an ExeFS folder, 2 a dump
+(defun program-load-nup (p n)
+  "the program of the NUP named by the N bytes at P (nup.lisp), with its SHA-256 checks -> FMT-OK or an error"
+  (declare (type u32 p n))
+  (module-reset)
+  (nacp-reset)
+  (npdm-default)
+  (let ((r (nup-open p n)))
+    (declare (type (signed-byte 32) r))
+    (if (/= r fmt-ok)
+        r
+        (progn
+          (setq *exefs-dump* 0 *exefs-nup* 1 *program-dump* 0)
+          (setq r (program-load-modules))
+          (say 2 "nup: program modules: " (dec r) ", " (udec *mod-count*) " modules")
+          (when (and (= r fmt-ok) (= *nacp-size* 0))
+            (nup-nacp-stage))
+          (unless (= r fmt-ok) (setq *program-dump* 0))
+          r))))
+
+;; what program-load-image loaded: 0 an NRO, 1 an ExeFS folder, 2 an NSP/XCI dump, 3 a NUP archive
 (defconstant +program-nro+ 0)
 (defconstant +program-exefs+ 1)
 (defconstant +program-dump+ 2)
+(defconstant +program-nup+ 3)
 (declaim (type u32 *program-kind*))
 (defparameter *program-kind* 0)
 
@@ -428,10 +463,14 @@
        (= (upcase8 (mem-read 8 (+ p (- n 1)))) 79)))
 
 (defun program-load-image (p n)
-  "the program the machine's IMAGE names, the N bytes at P: an NRO (a name that ends in .nro), an NSP or an XCI (the
-   file's first bytes say it), else an ExeFS folder -> FMT-OK or a FMT-E- code; *PROGRAM-KIND* says which"
+  "the program the machine's IMAGE names, the N bytes at P: an NRO (a name that ends in .nro), an NSP or an XCI, a
+   NUP archive, or an ExeFS folder (the file's first bytes say which) -> FMT-OK or a FMT-E- code; *PROGRAM-KIND*
+   says which"
   (declare (type u32 p n))
+  (nup-reset)
+  (setq *exefs-nup* 0)
   (cond ((nro-name-p p n) (setq *program-kind* +program-nro+ *program-dump* 0) (program-load-nro p n))
+        ((nup-file-p p n) (setq *program-kind* +program-nup+ *program-dump* 0) (program-load-nup p n))
         ((/= (dump-file-kind p n) dump-none) (setq *program-kind* +program-dump+) (program-load-dump p n))
         (t (setq *program-kind* +program-exefs+) (program-load-exefs p n))))
 

@@ -254,7 +254,13 @@
                                (dxil-tile "fptosi" :u32 '(:f32) :fenv fenv :lanes 1 :guarded t)
                                (dxil-tile "uitofp" :f32 '(:u32) :lanes 1)
                                (dxil-tile "sitofp" :f32 '(:u32) :lanes 1)
-                               (dxil-gpu-bitcast-tile)))
+                               (dxil-gpu-bitcast-tile)
+                               (list :op '(:half-to-f32) :rkind :f32 :params '(u) :okinds '(:u32) :lanes 1
+                                     :body '(fcvt :f32 :f16 :rne (bit-field u 0 16)))
+                               (list :op '(:f32-to-half) :rkind :u32 :params '(x) :okinds '(:f32) :lanes 1
+                                     :body (if (eq (getf fenv :denorm) :flush)
+                                               '(fcvt :f16 :f32 :rne (fdaz :f32 x))
+                                               '(fcvt :f16 :f32 :rne x)))))
                       (dxil-gpu-tex-tiles))))
           (push (cons fenv tiles) *dxil-gpu-float-tiles*)
           tiles)))

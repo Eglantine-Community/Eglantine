@@ -103,6 +103,6 @@ Each refusal is counted, and said once: a symbol none of whose variants
 holds for the module's version (`*hook-missed*`), a declared function with
 no body here (`*hook-undescribed*`: its own code runs), a second symbol of
 a hooked function (`*hook-aliases*`), an unallocated literal encoding
-(`*hook-no-original*`), more than 1024 sites (`*hook-full*`).
+(`*hook-no-original*`), more than 4096 sites (`*hook-full*`).
 
 Not ported yet: operator new (`_Znam`/`_Znwm`) and the vector allocator patterns in `stubs/alloc.lisp` (with a check line or `:pattern 1`), `putchar` in `stubs/libc-fmt.lisp` (runs its own code for `horizon_nn_run`), the hooks of a 32-bit program, the families' checks against the module (ScarletNX's `check` lines and the verify mode), and the hooks of the other `.hook` files.

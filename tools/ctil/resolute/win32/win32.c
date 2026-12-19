@@ -3818,6 +3818,28 @@ uint64_t CTIL_N(host_rec_count)(uint32_t k)
 	return n;
 }
 
+/* a host thread leaving: its counters move to the gone sum and its node leaves the list, as Unix's pthread key
+ * destructor does (whose TLS is reused by a later thread on Windows, which would put the node in the list twice) */
+static void rec_counts_leave(void)
+{
+	struct CTIL_N(rec_counts) *c = &CTIL_N(rec_counts_mine);
+	struct CTIL_N(rec_counts) **q;
+	int k;
+	if (!c->joined)
+		return;
+	AcquireSRWLockExclusive(&rec_counts_lock);
+	for (q = &rec_counts_all; *q; q = &(*q)->next) {
+		if (*q == c) {
+			*q = c->next;
+			break;
+		}
+	}
+	for (k = 0; k < REC_COUNTS; k++)
+		rec_counts_gone[k] += c->n[k];
+	memset(c, 0, sizeof *c);
+	ReleaseSRWLockExclusive(&rec_counts_lock);
+}
+
 static uint8_t *code_wide_base(const char *who)
 {
 #if CTIL_SOFT_ALIAS
@@ -4099,6 +4121,7 @@ static DWORD WINAPI sched_main(LPVOID arg)
 	sched_self_1 = slot + 1u;
 	CTIL_N(fpu_init)();
 	CTIL_N(sched_thread)(slot);
+	rec_counts_leave();
 	return 0;
 }
 

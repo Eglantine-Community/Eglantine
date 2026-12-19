@@ -15,7 +15,7 @@
 ;;;; shmem.lisp), which no region of a 39-bit space's program reaches: its
 ;;;; stack and its heap are below 0x7800000000 (Switchbrew "Address
 ;;;; space") *(unverified)*. Below that, the nn hooks (src/os/horizon/nn)
-;;;; keep their trampolines in the 64 KiB at 0x7FE0000000, and the blocks of
+;;;; keep their trampolines and scratch at 0x7FE0000000, and the blocks of
 ;;;; their allocator from 0x7800000000 to there, which no program region
 ;;;; reaches either.
 
@@ -29,7 +29,7 @@
 (defconstant +max-modules+ 13)            ; rtld, main, subsdk0-9, sdk
 (defconstant +tls-base+ #x06000000)       ; the threads' TLS blocks, 0x200 bytes a slot (the kernel's)
 (defconstant +shm-base+ #x7FF0000000)      ; the backing blocks of shared memory (the kernel's)
-(defconstant +hook-base+ #x7FE0000000)     ; the nn hooks' resume word and trampolines, 64 KiB
+(defconstant +hook-base+ #x7FE0000000)     ; the nn hooks' resume word, trampolines and scratch
 (defconstant +alloc-lo+ #x7800000000)      ; the window of the nn hooks' allocator (malloc's blocks)
 (defconstant +alloc-hi+ #x7FE0000000)
 
@@ -155,3 +155,6 @@
 (defconstant +nvn-pool-cpu-gva+ 0)
 (defconstant +nvn-gva-base-default+ #x10000000)
 (defconstant +nvn-push-constants+ 0)
+;; Switch 1 reports the NVN 55.8 device-info values (src/sys/nx/nvn/device.lisp);
+;; the Switch 2 reports NVN2's.
+(defconstant +nvn-device-info-nvn2+ 0)

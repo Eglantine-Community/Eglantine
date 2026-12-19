@@ -1115,15 +1115,23 @@
         (* (if (= pitch 0) lwb pitch) lrows ld))))
 
 (defun mxgfx-unit-handle (gfx ch stage tag word)
-  "Resolve Maxwell texture/sampler handle word for STAGE from bindless TAG or constant buffer WORD."
+  "Resolve Maxwell/Ampere texture/sampler handle word for STAGE from bindless TAG or constant buffer WORD."
   (declare (type gfx gfx) (type (unsigned-byte 32) ch word) (type (unsigned-byte 8) stage)
            (type (unsigned-byte 64) tag))
   (if (= tag 0)
-      (let ((bank (dev.gpu.nvgpu:mxf :3d dev.gpu.nvgpu::set-bindless-texture dev.gpu.nvgpu::constant-buffer-slot-select
-                                (dev.gpu.nvgpu::reg-3d ch dev.gpu.nvgpu::set-bindless-texture)))
-            (w (logand word #xFFFF)))
-        (declare (type (unsigned-byte 32) bank w))
-        (mxgfx-cbuf-word gfx stage bank w))
+      (dev.gpu.nvgpu:mx-model-case
+       (:ga10f
+        (let* ((h (logior (logand word #xFFFF) (ash (ldb (byte 3 19) word) 16)))
+               (bank (ldb (byte 5 14) h))
+               (w (logand h #x3FFF)))
+          (declare (type (unsigned-byte 32) h bank w))
+          (mxgfx-cbuf-word gfx stage bank w)))
+       (t
+        (let ((bank (dev.gpu.nvgpu:mxf :3d dev.gpu.nvgpu::set-bindless-texture dev.gpu.nvgpu::constant-buffer-slot-select
+                                       (dev.gpu.nvgpu::reg-3d ch dev.gpu.nvgpu::set-bindless-texture)))
+              (w (logand word #xFFFF)))
+          (declare (type (unsigned-byte 32) bank w))
+          (mxgfx-cbuf-word gfx stage bank w))))
       (mxgfx-eval-bindless gfx stage tag)))
 
 (defun mxgfx-ds-repack-p (comps)
@@ -1346,9 +1354,11 @@
         `(+ 20 (* 2 (- ,last ,entry -1))))))
 
 (defun mxgfx-pack-unit-word (tw flags dim)
-  "Pack texture unit word, sample flags, and dimension into a 32-bit progs unit descriptor."
+  "Pack a 19-bit cbuf unit index TW, 3-bit sample FLAGS, and DIM into a 32-bit progs unit descriptor.
+Bits 0..15 hold TW low bits, 16..18 FLAGS low bits, 19..21 TW bits 16..18, 24..31 DIM."
   (declare (type (unsigned-byte 32) tw flags dim))
-  (logior (logand tw #xFFFF) (ash flags 16) (ash dim 24)))
+  (logior (logand tw #xFFFF) (ash (logand flags #x7) 16) (ash (ldb (byte 3 16) tw) 19)
+          (ash (logand dim #xFF) 24)))
 
 (defun mxgfx-tex-dim-kind (d3 is-cube)
   "Encode texture dimension class (0=2D, 2=3D, 4=cube)."

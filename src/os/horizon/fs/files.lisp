@@ -662,7 +662,8 @@
    folder: the RomFS among its assets when it has one (romfs-init-nro), else none"
   (declare (type u32 dir len))
   (fs-temp-empty)
-  (cond ((= *program-dump* 1) (romfs-init-dump))
+  (cond ((= *program-kind* +program-nup+) (romfs-init-nup))
+        ((= *program-dump* 1) (romfs-init-dump))
         ((and (= len 0) (> *nro-romfs-size* 0)) (romfs-init-nro))
         ((= len 0) (say 1 "fs: an NRO has no game folder: no RomFS"))
         (t (romfs-init dir len)))

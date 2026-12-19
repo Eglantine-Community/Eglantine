@@ -712,12 +712,12 @@
   nil)
 
 (defun present-dx12-build-gfx-root-sig (p cb-banks tex-units)
-  "build and install a graphics root signature with CB-BANKS VS CBVs, CB-BANKS PS CBVs, and TEX-UNITS SRV/Sampler
-   tables on P -> (values rs saved-rs)"
+  "build and install a graphics root signature with CB-BANKS VS CBVs, CB-BANKS PS CBVs, TEX-UNITS SRV/Sampler
+   tables, and one window UAV at u0 on P -> (values rs saved-rs)"
   (declare (type present p) (type u32 cb-banks tex-units))
   (let* ((ar (pr-arena p))
          (saved (pr-root-sig p))
-         (nparams (+ (* 2 cb-banks) 2)))
+         (nparams (+ (* 2 cb-banks) 3)))
     (declare (type u64 saved) (type u32 nparams))
     (dx12a-reset ar)
     (let ((params (dx12-alloc ar "Dx12RootParamDesc" nparams))
@@ -744,6 +744,10 @@
           (dx12-set ar "Dx12RootParamDesc" (dx12-elt "Dx12RootParamDesc" params (+ (* 2 cb-banks) dt))
                     :parameter-type 0 :shader-visibility 0
                     :ranges rng :num-ranges 1 :shader-register 0 :register-space 0 :num-32bit-values 0)))
+      (dx12-set ar "Dx12RootParamDesc" (dx12-elt "Dx12RootParamDesc" params (+ (* 2 cb-banks) 2))
+                :parameter-type (dx12-value "D3D12_ROOT_PARAMETER_TYPE_UAV")
+                :shader-visibility (dx12-value "D3D12_SHADER_VISIBILITY_ALL")
+                :ranges 0 :num-ranges 0 :shader-register 0 :register-space 0 :num-32bit-values 0)
       (dx12-set ar "Dx12RootSignatureDesc" desc
                 :parameters params :num-parameters nparams :static-samplers 0 :num-static-samplers 0 :flags 1)
       (let ((rs (host-dx12-create-root-signature (pr-device p) desc)))

@@ -57,9 +57,14 @@
 ;;;;   * Close closes the state's socket when no other descriptor names it.
 ;;;;     DuplicateSocket (bsd:s only, Eden; else EINVAL) gives a second
 ;;;;     descriptor of the same socket.
+;;;;   * EventFd gives an eventfd descriptor beside the sockets: a 64-bit
+;;;;     counter starting at its initval, which Write adds to, Read returns
+;;;;     and clears (or takes 1 with EFD_SEMAPHORE), Poll and Select report
+;;;;     readable while it is nonzero and writable always, and Fcntl/Ioctl
+;;;;     set O_NONBLOCK, as on Linux (eventfd(2)).
 ;;;;
-;;;; Not ported: Sysctl and EventFd (answered with success and zeros,
-;;;; counted and said once, *IPC-TODO*); Open (no devices: ENOENT); MSG_OOB
+;;;; Not ported: Sysctl (answered with success and zeros, counted and said
+;;;; once, *IPC-TODO*); Open (no devices: ENOENT); MSG_OOB
 ;;;; and MSG_WAITALL (a recv answers with what came; MSG_WAITALL said once);
 ;;;; Eden's rooms and the broadcast companions of ScarletNX.
 
@@ -116,6 +121,128 @@
 (defparameter *bsd-late* 0)            ; the parked calls whose time ran out
 (defparameter *bsd-monitor-pid* 0)
 
+;;; ---- eventfd descriptors (IClient command 31: EventFd) ------------------------------------------
+;;; An eventfd is a bsd descriptor whose socket id is +NET-SOCKETS+ + k, so it lives beside the
+;;; network state's ids without taking one. It has a 64-bit counter (write adds, read returns and
+;;; clears, or takes 1 with EFD_SEMAPHORE), is writable always, readable while the counter is
+;;; nonzero, and wakes parked Poll/Select through the network state's change count.
+(defconstant bsd-efd-max 64)
+(defconstant bsd-efd-base (+ +net-sockets+ 1))    ; +NET-SOCKETS+ is the poll set's NVAL slot
+(defconstant bsd-efd-semaphore 1)
+(defconstant bsd-efd-nonblock-flags (logior #x800 #x4 #x20000000))
+(defparameter *bsd-efd-used* (make-array bsd-efd-max :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *bsd-efd-val* (make-array bsd-efd-max :element-type '(unsigned-byte 64) :initial-element 0))
+(defparameter *bsd-efd-sem* (make-array bsd-efd-max :element-type '(unsigned-byte 32) :initial-element 0))
+(defparameter *bsd-efd-nonblock* (make-array bsd-efd-max :element-type '(unsigned-byte 32) :initial-element 0))
+
+(defun bsd-efd-p (id)
+  "T when socket id ID names an eventfd"
+  (declare (type (unsigned-byte 32) id))
+  (and (>= id bsd-efd-base) (< id (+ bsd-efd-base bsd-efd-max))))
+
+(defun bsd-efd-index (id)
+  (declare (type (unsigned-byte 32) id))
+  (- id bsd-efd-base))
+
+(defun bsd-efd-reset ()
+  (dotimes (i bsd-efd-max)
+    (setf (aref *bsd-efd-used* i) 0 (aref *bsd-efd-val* i) 0
+          (aref *bsd-efd-sem* i) 0 (aref *bsd-efd-nonblock* i) 0))
+  nil)
+
+(defun bsd-efd-open (initval flags)
+  "a new eventfd with counter INITVAL and EventFd FLAGS -> its socket id, or -errno"
+  (declare (type (unsigned-byte 64) initval) (type (unsigned-byte 32) flags))
+  (let ((k bsd-efd-max))
+    (declare (type (unsigned-byte 32) k))
+    (dotimes (i bsd-efd-max)
+      (when (and (= k bsd-efd-max) (= (aref *bsd-efd-used* i) 0)) (setq k i)))
+    (if (= k bsd-efd-max)
+        (- bsd-emfile)
+        (progn
+          (setf (aref *bsd-efd-used* k) 1
+                (aref *bsd-efd-val* k) initval
+                (aref *bsd-efd-sem* k) (if (= (logand flags bsd-efd-semaphore) 0) 0 1)
+                (aref *bsd-efd-nonblock* k) (if (= (logand flags bsd-efd-nonblock-flags) 0) 0 1))
+          (+ bsd-efd-base k)))))
+
+(defun bsd-efd-close (id)
+  (declare (type (unsigned-byte 32) id))
+  (let ((k (bsd-efd-index id)))
+    (declare (type (unsigned-byte 32) k))
+    (when (/= (aref *bsd-efd-used* k) 0)
+      (setf (aref *bsd-efd-used* k) 0 (aref *bsd-efd-val* k) 0
+            (aref *bsd-efd-sem* k) 0 (aref *bsd-efd-nonblock* k) 0)
+      (net-changed)))
+  nil)
+
+(defun bsd-efd-nonblock-p (id)
+  (declare (type (unsigned-byte 32) id))
+  (= (aref *bsd-efd-nonblock* (bsd-efd-index id)) 1))
+
+(defun bsd-efd-set-nonblock (id on)
+  (declare (type (unsigned-byte 32) id) (type (unsigned-byte 32) on))
+  (setf (aref *bsd-efd-nonblock* (bsd-efd-index id)) (if (= on 0) 0 1))
+  0)
+
+(defun bsd-efd-events (id)
+  "eventfd ID's poll bits: IN while the counter is nonzero, OUT always"
+  (declare (type (unsigned-byte 32) id))
+  (let ((k (bsd-efd-index id)))
+    (declare (type (unsigned-byte 32) k))
+    (if (= (aref *bsd-efd-used* k) 0)
+        +net-pollnval+
+        (logior +net-pollout+ (if (> (aref *bsd-efd-val* k) 0) +net-pollin+ 0)))))
+
+(defun bsd-efd-pending (id)
+  "bytes an eventfd read would return now: 8 with a counter value, else 0"
+  (declare (type (unsigned-byte 32) id))
+  (let ((k (bsd-efd-index id)))
+    (declare (type (unsigned-byte 32) k))
+    (if (and (= (aref *bsd-efd-used* k) 1) (> (aref *bsd-efd-val* k) 0)) 8 0)))
+
+(defun bsd-efd-write (id flat size)
+  "a Write of SIZE bytes at staging FLAT to eventfd ID -> 8, or -errno"
+  (declare (type (unsigned-byte 32) id) (type (unsigned-byte 64) flat size))
+  (let ((k (bsd-efd-index id)))
+    (declare (type (unsigned-byte 32) k))
+    (cond ((/= size 8) (- bsd-einval))
+          ((= (aref *bsd-efd-used* k) 0) (- bsd-ebadf))
+          (t
+            (let ((v (mem-read 64 flat :le)) (old (aref *bsd-efd-val* k)))
+              (declare (type (unsigned-byte 64) v old))
+              (if (> v (- #xFFFFFFFFFFFFFFFF old))
+                  (- bsd-eagain)
+                  (progn
+                    (setf (aref *bsd-efd-val* k) (wrap 64 (+ old v)))
+                    (net-changed)
+                    8)))))))
+
+(defun bsd-efd-read (id flat size)
+  "a Read of SIZE bytes from eventfd ID into staging FLAT -> 8, or -errno"
+  (declare (type (unsigned-byte 32) id) (type (unsigned-byte 64) flat size))
+  (let ((k (bsd-efd-index id)))
+    (declare (type (unsigned-byte 32) k))
+    (cond ((/= size 8) (- bsd-einval))
+          ((= (aref *bsd-efd-used* k) 0) (- bsd-ebadf))
+          ((= (aref *bsd-efd-val* k) 0) (- bsd-eagain))
+          (t
+            (let ((v (if (= (aref *bsd-efd-sem* k) 1) 1 (aref *bsd-efd-val* k))))
+              (declare (type (unsigned-byte 64) v))
+              (if (= (aref *bsd-efd-sem* k) 1)
+                  (setf (aref *bsd-efd-val* k) (- (aref *bsd-efd-val* k) 1))
+                  (setf (aref *bsd-efd-val* k) 0))
+              (mem-write 64 flat v :le)
+              (net-changed)
+              8)))))
+
+(defun bsd-eventfd (self initval flags)
+  "EventFd -> the new descriptor, or -errno"
+  (declare (type (unsigned-byte 32) self) (type (unsigned-byte 64) initval) (type (unsigned-byte 32) flags))
+  (let ((id (bsd-efd-open initval flags)))
+    (declare (type (signed-byte 32) id))
+    (if (< id 0) id (bsd-new self (wrap 32 id)))))
+
 (defun bsd-say-once (bit)
   (declare (type (unsigned-byte 32) bit))
   (if (logbitp bit *bsd-said*) nil (progn (setq *bsd-said* (logior *bsd-said* (ash 1 bit))) t)))
@@ -125,17 +252,19 @@
   (dotimes (i bsd-slots) (setf (aref *bsd-owner* i) 0))
   (net-reset)
   (loopnet-reset)
+  (bsd-efd-reset)
   (setq *bsd-changes* 0 *bsd-said* 0 *bsd-parked* 0 *bsd-late* 0 *bsd-monitor-pid* 0)
   nil)
 
 (defun bsd-release (s)
   "slot S let go; its socket closed when no other slot names it"
   (declare (type (unsigned-byte 32) s))
-  (setf (aref *bsd-owner* s) 0)
-  (let ((shared nil))
+  (let ((id (aref *bsd-sock* s)) (shared nil))
+    (declare (type (unsigned-byte 32) id))
+    (setf (aref *bsd-owner* s) 0)
     (dotimes (i bsd-slots)
-      (when (and (/= (aref *bsd-owner* i) 0) (= (aref *bsd-sock* i) (aref *bsd-sock* s))) (setq shared t)))
-    (unless shared (net-close (aref *bsd-sock* s))))
+      (when (and (/= (aref *bsd-owner* i) 0) (= (aref *bsd-sock* i) id)) (setq shared t)))
+    (unless shared (if (bsd-efd-p id) (bsd-efd-close id) (net-close id))))
   nil)
 
 ;; bsd's part of OBJ-FREED (hooks.lisp): a session's descriptors close with it
@@ -182,7 +311,7 @@
     (if (or (= fd bsd-max-fd) (= s bsd-slots))
         (let ((shared nil))
           (dotimes (i bsd-slots) (when (and (/= (aref *bsd-owner* i) 0) (= (aref *bsd-sock* i) id)) (setq shared t)))
-          (unless shared (net-close id))
+          (unless shared (if (bsd-efd-p id) (bsd-efd-close id) (net-close id)))
           (ipc-say 1 "bsd: no free descriptor")
           (- bsd-emfile))
         (progn (setf (aref *bsd-owner* s) (+ self 1) (aref *bsd-fd* s) fd (aref *bsd-sock* s) id)
@@ -321,21 +450,23 @@
   "Send (A 0), SendTo or Write of the SIZE bytes at MSG on slot S -> the count, or -errno; a send that would
    block a blocking socket waits (SO_SNDTIMEO)"
   (declare (type (unsigned-byte 32) s flags) (type (unsigned-byte 64) msg size a n))
-  (let ((id (aref *bsd-sock* s)) (r (if (= a 0) 0 (bsd-addr-in a n))))
+  (let* ((id (aref *bsd-sock* s)) (efd (bsd-efd-p id)) (r (if (= a 0) 0 (bsd-addr-in a n))))
     (declare (type (unsigned-byte 32) id) (type (signed-byte 32) r))
     (when (= r 0)
       (let* ((top *stage-top*) (m (wrap 32 (min size bsd-chunk))) (flat (stage-alloc bsd-chunk)))
         (declare (type (unsigned-byte 32) top m flat))
         (if (= flat 0)
             (setq r (- bsd-enobufs))
-            (progn
-              (bsd-to-flat flat msg m)
-              ;; a datagram longer than the chunk keeps its size: the state refuses it (EMSGSIZE, past 65507
-              ;; bytes) before a byte moves
-              (setq r (bsd-net (net-send id flat (if (= (net-type id) +net-stream+) m (wrap 32 (min size #xFFFFFFFF)))
-                                         0 (if (= a 0) 0 1))))))
+            (if efd
+                (progn (bsd-to-flat flat msg (min m 8)) (setq r (bsd-efd-write id flat size)))
+                (progn
+                  (bsd-to-flat flat msg m)
+                  ;; a datagram longer than the chunk keeps its size: the state refuses it (EMSGSIZE, past 65507
+                  ;; bytes) before a byte moves
+                  (setq r (bsd-net (net-send id flat (if (= (net-type id) +net-stream+) m (wrap 32 (min size #xFFFFFFFF)))
+                                             0 (if (= a 0) 0 1)))))))
         (setq *stage-top* top)))
-    (bsd-wait r id (logbitp 7 flags) (net-sndtimeo id))))
+    (if efd r (bsd-wait r id (logbitp 7 flags) (net-sndtimeo id)))))
 
 (defun bsd-recv (s msg size flags a cap)
   "Recv, RecvFrom (the sender to A of CAP bytes, A 0: none) or Read into the SIZE bytes at MSG on slot S -> the
@@ -345,15 +476,25 @@
   (setq *bsd-addr-len* 0)
   (when (and (logbitp 6 flags) (bsd-say-once 0))
     (ipc-say 1 "bsd: MSG_WAITALL: a recv answers with what came"))
-  (let* ((id (aref *bsd-sock* s)) (top *stage-top*) (m (wrap 32 (min size bsd-chunk))) (flat (stage-alloc bsd-chunk))
-         (v (if (= flat 0) +net-fail+ (net-recv id flat m (if (logbitp 1 flags) +net-msg-peek+ 0))))
-         (r (if (= flat 0) (- bsd-enobufs) (bsd-net v))))
-    (declare (type (unsigned-byte 32) id top m flat v) (type (signed-byte 32) r))
+  (let* ((id (aref *bsd-sock* s)) (efd (bsd-efd-p id)) (top *stage-top*)
+         (m (wrap 32 (min size bsd-chunk))) (flat (stage-alloc bsd-chunk))
+         (r (cond ((= flat 0) (- bsd-enobufs))
+                  (efd (bsd-efd-read id flat size))
+                  (t (let ((v (net-recv id flat m (if (logbitp 1 flags) +net-msg-peek+ 0))))
+                       (declare (type (unsigned-byte 32) v))
+                       (bsd-net v))))))
+    (declare (type (unsigned-byte 32) id top m flat) (type (signed-byte 32) r))
     (when (>= r 0)
       (bsd-from-flat msg flat (wrap 32 r))
-      (unless (or (= a 0) (= (net-type id) +net-stream+)) (setq *bsd-addr-len* (bsd-addr-out a cap))))
+      (unless (or efd (= a 0) (= (net-type id) +net-stream+)) (setq *bsd-addr-len* (bsd-addr-out a cap))))
     (setq *stage-top* top)
-    (bsd-wait r id (logbitp 7 flags) (net-rcvtimeo id))))
+    (if efd
+        (if (and (= r (- bsd-eagain)) (not (bsd-efd-nonblock-p id)) (not (logbitp 7 flags)))
+            (progn (setq *bsd-parked* (+ *bsd-parked* 1))
+                   (request-park bsd-park-word 0)
+                   r)
+            r)
+        (bsd-wait r id (logbitp 7 flags) (net-rcvtimeo id)))))
 
 ;;; ---- the options ----------------------------------------------------------------------------------
 
@@ -476,11 +617,17 @@
   (declare (type (unsigned-byte 32) s) (type (signed-byte 32) cmd arg))
   (let ((id (aref *bsd-sock* s)))
     (declare (type (unsigned-byte 32) id))
-    (cond ((= cmd 3) (if (= (net-nonblock id) 1) bsd-o-nonblock-nx 0))                         ; F_GETFL
-          ((= cmd 4) (net-set-nonblock id (if (/= (logand (wrap 32 arg) (logior bsd-o-nonblock-nx bsd-o-nonblock)) 0)
-                                              1 0)))                                          ; F_SETFL
-          ((or (= cmd 1) (= cmd 2)) 0)                                                         ; F_GETFD, F_SETFD
-          (t (- bsd-einval)))))
+    (if (bsd-efd-p id)
+        (cond ((= cmd 3) (if (bsd-efd-nonblock-p id) bsd-o-nonblock-nx 0))                     ; F_GETFL
+              ((= cmd 4) (bsd-efd-set-nonblock id (if (/= (logand (wrap 32 arg) (logior bsd-o-nonblock-nx bsd-o-nonblock)) 0)
+                                                      1 0)))                                  ; F_SETFL
+              ((or (= cmd 1) (= cmd 2)) 0)                                                     ; F_GETFD, F_SETFD
+              (t (- bsd-einval)))
+        (cond ((= cmd 3) (if (= (net-nonblock id) 1) bsd-o-nonblock-nx 0))                     ; F_GETFL
+              ((= cmd 4) (net-set-nonblock id (if (/= (logand (wrap 32 arg) (logior bsd-o-nonblock-nx bsd-o-nonblock)) 0)
+                                                  1 0)))                                      ; F_SETFL
+              ((or (= cmd 1) (= cmd 2)) 0)                                                     ; F_GETFD, F_SETFD
+              (t (- bsd-einval))))))
 
 (defun bsd-ioctl (s request ia is oa os)
   "Ioctl of slot S: FIONBIO from the first in buffer (or out), FIONREAD to the first out buffer (or in) -> 0, or
@@ -488,7 +635,23 @@
   (declare (type (unsigned-byte 32) s request) (type (unsigned-byte 64) ia is oa os))
   (let ((id (aref *bsd-sock* s)))
     (declare (type (unsigned-byte 32) id))
-    (cond ((= request bsd-fionbio)
+    (cond ((bsd-efd-p id)
+           (cond ((= request bsd-fionbio)
+                  (let ((src (if (/= ia 0) ia oa)) (size (if (/= ia 0) is os)))
+                    (declare (type (unsigned-byte 64) src size))
+                    (if (and (/= src 0) (>= size 4))
+                        (bsd-efd-set-nonblock id (if (= (wr32 src) 0) 0 1))
+                        (- bsd-efault))))
+                 ((= request bsd-fionread)
+                  (let ((v (bsd-efd-pending id)))
+                    (declare (type (unsigned-byte 32) v))
+                    (cond ((and (/= oa 0) (>= os 4)) (ww32 oa v) 0)
+                          ((and (/= ia 0) (>= is 4)) (ww32 ia v) 0)
+                          (t 0))))
+                 (t (when (ipc-say-once (logior #xB5E00000 (logand request #xFFFF)))
+                      (ipc-say 1 "bsd: Ioctl 0x" (hex request 8) " is not implemented: EINVAL"))
+                    (- bsd-einval))))
+          ((= request bsd-fionbio)
            (let ((src (if (/= ia 0) ia oa)) (size (if (/= ia 0) is os)))
              (declare (type (unsigned-byte 64) src size))
              (if (and (/= src 0) (>= size 4)) (net-set-nonblock id (if (= (wr32 src) 0) 0 1)) (- bsd-efault))))
@@ -539,17 +702,22 @@
         (declare (type (signed-byte 32) n bad))
         (net-poll-clear)
         (dotimes (i nfds)
-          (let* ((fd (sext 32 (wr32 (+ ia (* 8 i))))) (s (bsd-slot self fd)))
-            (declare (type (signed-byte 32) fd) (type (unsigned-byte 32) s))
-            (net-poll-add (if (= s bsd-slots) +net-sockets+ (aref *bsd-sock* s))
+          (let* ((fd (sext 32 (wr32 (+ ia (* 8 i))))) (s (bsd-slot self fd))
+                 (id (if (= s bsd-slots) +net-sockets+ (aref *bsd-sock* s))))
+            (declare (type (signed-byte 32) fd) (type (unsigned-byte 32) s id))
+            (net-poll-add (if (bsd-efd-p id) +net-sockets+ id)
                           (bsd-poll-in (logand (wr32 (+ ia (* 8 i) 4)) #xFFFF)))))
         (net-poll)
         (dotimes (i nfds)
           (let* ((fd (sext 32 (wr32 (+ ia (* 8 i))))) (want (logand (wr32 (+ ia (* 8 i) 4)) #xFFFF))
+                 (s (bsd-slot self fd))
+                 (id (if (= s bsd-slots) +net-sockets+ (aref *bsd-sock* s)))
                  (rev (cond ((< fd 0) 0)
+                            ((= s bsd-slots) (setq bad 1) +net-pollnval+)
+                            ((bsd-efd-p id) (bsd-poll-out (bsd-efd-events id) want))
                             ((= (aref *net-poll-id* i) +net-sockets+) (setq bad 1) +net-pollnval+)
                             (t (bsd-poll-out (aref *net-poll-got* i) want)))))
-            (declare (type (signed-byte 32) fd) (type (unsigned-byte 32) want rev))
+            (declare (type (signed-byte 32) fd) (type (unsigned-byte 32) s id want rev))
             (unless (= rev 0) (setq n (+ n 1)))
             (when (/= oa 0)
               (ww32 (+ oa (* 8 i)) (wrap 32 fd))
@@ -579,7 +747,9 @@
                 (declare (type (unsigned-byte 32) s))
                 (if (= s bsd-slots)
                     (setq r (- bsd-ebadf))
-                    (net-poll-add (aref *bsd-sock* s) ev))))))
+                    (let ((id (aref *bsd-sock* s)))
+                      (declare (type (unsigned-byte 32) id))
+                      (net-poll-add (if (bsd-efd-p id) +net-sockets+ id) ev)))))))
         (if (< r 0)
             r
             (let ((n 0) (k 0))
@@ -599,8 +769,10 @@
                       (when (and (/= a 0) (< (ash fd -3) size) (logbitp (logand fd 7) (wr8 (+ a (ash fd -3)))))
                         (setq ev (logior ev (ash 1 j))))))
                   (unless (= ev 0)
-                    (let ((got (aref *net-poll-got* k)))
-                      (declare (type (unsigned-byte 32) got))
+                    (let* ((s (bsd-slot self fd))
+                           (id (if (= s bsd-slots) 0 (aref *bsd-sock* s)))
+                           (got (if (bsd-efd-p id) (bsd-efd-events id) (aref *net-poll-got* k))))
+                      (declare (type (unsigned-byte 32) s id got))
                       (dotimes (j 3)
                         (when (and (logbitp j ev)
                                    (/= (logand got (cond ((= j 0) (logior +net-pollin+ +net-pollhup+ +net-pollerr+))
@@ -841,11 +1013,10 @@
       (bsd-with (s fd) ret bsd-errno
         (bsd-reply (bsd-new self (aref *bsd-sock* s)) ret bsd-errno))))
 
-;; EventFd unsupported on current net backend -> EOPNOTSUPP; RegisterResourceStatisticsName -> 0
 (defipc-command "nn::socket::sf::IClient" 31 "EventFd"
   :args ((initval u64) (flags u32))
   :outs ((ret i32) (bsd-errno u32))
-  (bsd-reply (- bsd-eopnotsupp) ret bsd-errno))
+  (bsd-reply (bsd-eventfd self initval flags) ret bsd-errno))
 
 (defipc-command "nn::socket::sf::IClient" 32 "RegisterResourceStatisticsName"
   :args ((pid pid))

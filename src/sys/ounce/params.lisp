@@ -33,7 +33,7 @@
 (defconstant +max-modules+ 13)            ; rtld, main, subsdk0-9, sdk
 (defconstant +tls-base+ #x06000000)       ; the threads' TLS blocks, 0x200 bytes a slot (the kernel's)
 (defconstant +shm-base+ #x7FF0000000)      ; the backing blocks of shared memory (the kernel's)
-(defconstant +hook-base+ #x7FE0000000)     ; the nn hooks' resume word and trampolines, 64 KiB
+(defconstant +hook-base+ #x7FE0000000)     ; the nn hooks' resume word, trampolines and scratch
 (defconstant +alloc-lo+ #x7800000000)      ; the window of the nn hooks' allocator (malloc's blocks)
 (defconstant +alloc-hi+ #x7FE0000000)
 
@@ -157,3 +157,5 @@
 (defconstant +nvn-gva-base-default+ #x8000000000)
 ;; Ounce emits GA10F root-table push constants (methods #x141/#x142; [SCARLETNX] nvn_cmd.c; UNVERIFIED).
 (defconstant +nvn-push-constants+ 1)
+;; Ounce reports NVN2's device-info values, API 231.40 on the GA10F (src/sys/nx/nvn/device.lisp).
+(defconstant +nvn-device-info-nvn2+ 1)

@@ -2,10 +2,11 @@
 ;; network state's loop backend: the registration, the sockets and their
 ;; refusals, bind and the names, the timeouts, the options, fcntl and ioctl,
 ;; the commands that send and receive, a stream on the loopback, Poll and
-;; Select, and the waits. Each "ok" line checks a value against the one
-;; ScarletNX's tests/bsd_service.c (at 6954af42) takes from its bsd, or
-;; against what ScarletNX answers with its network option off, or against
-;; Linux's answer to the same calls (docs/refs.md [LINUXSOCK]).
+;; Select, EventFd and its eventfd descriptors, and the waits. Each "ok" line
+;; checks a value against the one ScarletNX's tests/bsd_service.c (at
+;; 6954af42) takes from its bsd, or against what ScarletNX answers with its
+;; network option off, or against Linux's answer to the same calls
+;; (docs/refs.md [LINUXSOCK]).
 (in-package :os.horizon.ipc)
 
 (defun bsd (h what cmd raw &rest keys)
@@ -248,9 +249,54 @@
        (bsd *bsd* "Sysctl" 7 '() :a (list (list +in+ 8) (list 0 0)) :x (list (list 0 0 0) (list 0 0 1))
             :b (list (list +out+ 16)) :c (list (list 0 0)))
        '(-1 95))
-(check "EventFd -> -1 / EOPNOTSUPP"
-       (bsd *bsd* "EventFd" 31 '(0 0 0 0))
-       '(-1 95))
+(defparameter *e* (first (bsd *bsd* "EventFd" 31 '(0 0 0 0))))
+(check "EventFd: a descriptor" (>= *e* 0) t)
+(check "eventfd Ioctl FIONREAD before a value: 0"
+       (progn (ioctl "Ioctl FIONREAD eventfd" *e* #x4004667F nil (list +out+ 4)) (wr32 +out+)) 0)
+(pollfd +in+ *e* 1)
+(buf-fill +out+ 8 #xEE)
+(check "Poll: an empty eventfd is not readable"
+       (list (bsd *bsd* "Poll eventfd, empty" 6 (list 1 0) :a (list (list +in+ 8)) :x (list (list 0 0 0))
+                  :b (list (list +out+ 8)))
+             (ldb (byte 16 16) (wr32 (+ +out+ 4))))
+       '((0 0) 0))
+(ww64 +in+ 1)
+(check "Write eventfd 1" (bsd *bsd* "Write eventfd 1" 24 (list *e*) :a (list (list +in+ 8)) :x (list (list 0 0 0)))
+       '(8 0))
+(check "eventfd Ioctl FIONREAD after a value: 8"
+       (progn (ioctl "Ioctl FIONREAD eventfd after write" *e* #x4004667F nil (list +out+ 4)) (wr32 +out+)) 8)
+(pollfd +in+ *e* 1)
+(check "Poll: an eventfd with a value is readable"
+       (list (bsd *bsd* "Poll eventfd, readable" 6 (list 1 0) :a (list (list +in+ 8)) :x (list (list 0 0 0))
+                  :b (list (list +out+ 8)))
+             (ldb (byte 16 16) (wr32 (+ +out+ 4))))
+       '((1 0) 1))
+(buf-fill +in+ 1 0)
+(ww8 (+ +in+ (ash *e* -3)) (ash 1 (logand *e* 7)))
+(buf-fill +out+ 1 0)
+(check "Select: the eventfd in the read set"
+       (list (bsd *bsd* "Select eventfd" 5 (select-raw (1+ *e*) 0 0 0)
+                  :a (list (list +in+ 1) (list 0 0) (list 0 0))
+                  :x (list (list 0 0 0) (list 0 0 1) (list 0 0 2))
+                  :b (list (list +out+ 1) (list 0 0) (list 0 0)))
+             (wr8 +out+))
+       (list '(1 0) (ash 1 (logand *e* 7))))
+(buf-fill +out+ 8 0)
+(check "Read eventfd: 8 bytes, 1"
+       (list (bsd *bsd* "Read eventfd" 25 (list *e*) :b (list (list +out+ 8))) (wr64 +out+))
+       '((8 0) 1))
+(check "Fcntl F_SETFL O_NONBLOCK on the eventfd" (bsd *bsd* "Fcntl F_SETFL eventfd" 20 (list *e* 4 #x800)) '(0 0))
+(check "Fcntl F_GETFL: O_NONBLOCK as the SDK reads it"
+       (logand (first (bsd *bsd* "Fcntl F_GETFL eventfd" 20 (list *e* 3 0))) #x800) #x800)
+(check "Read an empty eventfd: EAGAIN"
+       (bsd *bsd* "Read eventfd, empty" 25 (list *e*) :b (list (list +out+ 8))) '(-1 11))
+(defparameter *es* (first (bsd *bsd* "EventFd EFD_SEMAPHORE, 2" 31 '(1 0 2 0))))
+(check "EventFd EFD_SEMAPHORE: each Read takes 1"
+       (list (bsd *bsd* "Read semaphore 1" 25 (list *es*) :b (list (list +out+ 8))) (wr64 +out+)
+             (bsd *bsd* "Read semaphore 2" 25 (list *es*) :b (list (list +out+ 8))) (wr64 +out+))
+       '((8 0) 1 (8 0) 1))
+(check "Close the eventfds" (list (bsd *bsd* "Close eventfd" 26 (list *e*)) (bsd *bsd* "Close semaphore eventfd" 26 (list *es*)))
+       '((0 0) (0 0)))
 (put-string +in+ "res" 4)
 (check "RegisterResourceStatisticsName -> 0"
        (bsd *bsd* "RegisterResourceStatisticsName" 32 '(0 0) :pid t :a (list (list +in+ 4)) :x (list (list 0 0 0)))

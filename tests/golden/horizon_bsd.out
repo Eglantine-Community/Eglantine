@@ -170,8 +170,35 @@ StartMonitoring: 0
 ok: StartMonitoring
 Sysctl: 0 FFFFFFFF 0000005F 00000000
 ok: Sysctl -> -1 / EOPNOTSUPP
-EventFd: 0 FFFFFFFF 0000005F 00000000
-ok: EventFd -> -1 / EOPNOTSUPP
+EventFd: 0 00000000 00000000 00000000
+ok: EventFd: a descriptor
+Ioctl FIONREAD eventfd: 0 00000000 00000000 00000000
+ok: eventfd Ioctl FIONREAD before a value: 0
+Poll eventfd, empty: 0 00000000 00000000 00000000
+ok: Poll: an empty eventfd is not readable
+Write eventfd 1: 0 00000008 00000000 00000018
+ok: Write eventfd 1
+Ioctl FIONREAD eventfd after write: 0 00000000 00000000 00000000
+ok: eventfd Ioctl FIONREAD after a value: 8
+Poll eventfd, readable: 0 00000001 00000000 00000000
+ok: Poll: an eventfd with a value is readable
+Select eventfd: 0 00000001 00000000 00000000
+ok: Select: the eventfd in the read set
+Read eventfd: 0 00000008 00000000 00000019
+ok: Read eventfd: 8 bytes, 1
+Fcntl F_SETFL eventfd: 0 00000000 00000000 00000800
+ok: Fcntl F_SETFL O_NONBLOCK on the eventfd
+Fcntl F_GETFL eventfd: 0 00000800 00000000 00000000
+ok: Fcntl F_GETFL: O_NONBLOCK as the SDK reads it
+Read eventfd, empty: 0 FFFFFFFF 0000000B 00000019
+ok: Read an empty eventfd: EAGAIN
+EventFd EFD_SEMAPHORE, 2: 0 00000002 00000000 00000002
+Read semaphore 1: 0 00000008 00000000 00000019
+Read semaphore 2: 0 00000008 00000000 00000019
+ok: EventFd EFD_SEMAPHORE: each Read takes 1
+Close eventfd: 0 00000000 00000000 DEADBEEF
+Close semaphore eventfd: 0 00000000 00000000 DEADBEEF
+ok: Close the eventfds
 RegisterResourceStatisticsName: 0 00000000 00000000 00000000
 ok: RegisterResourceStatisticsName -> 0
 [exit 0]

@@ -16,7 +16,7 @@
 (declaim (type (simple-array (unsigned-byte 32) (32)) *sm86-dual-sph*))
 (defvar *sm86-dual-sph* (make-array 32 :element-type '(unsigned-byte 32) :initial-element 0))
 
-(defmacro define-sm86-translator (name &key (ir :spv) hosts (device-modes '(:nan-preserve :denorm-preserve :denorm-flush)))
+(defmacro define-sm86-translator (name &key (ir :spv) hosts (device-modes '(:nan-preserve :denorm-preserve :denorm-flush)) float-model (combine 'isa.nvsass:*sm86-modifier-sets*) custom pre-finish entry code-words)
   "Define an SM86 runtime translator NAME onto IR (:spv or :dxil) plus NAME-SETUP-SPH4 and NAME-SETUP-DUAL-VS."
   (let ((spv (eq ir :spv)))
     (flet ((s (suffix) (gpuxl-sym name suffix)))
@@ -33,10 +33,15 @@
                      ,(s "SH") ,(s "CORNER-SLOTS") ,(s "TEX-CORNER-MASK")
                      ,(s "SETUP-SPH4") ,(s "SETUP-DUAL-VS"))))
          (,(if spv 'define-spv-translator 'define-dxil-translator) ,name :isa isa.nvsass::sm86
-          :combine isa.nvsass:*sm86-modifier-sets* :decode isa.nvsass:sm86-decode :guard isa.nvsass:sm86-guard
+          :combine ,combine :decode isa.nvsass:sm86-decode :guard isa.nvsass:sm86-guard
           :io (:in isa.nvsass::ain :out isa.nvsass::aout) :track-handle isa.nvsass:sm86-track-handle
           :names ,isa.nvsass:*sm86-xl-names*
           :hosts ,(or hosts (if spv '(:spv-float-flush-any :spv-float-any) '(:dxil-float-flush-any :dxil-float-any)))
+          ,@(when (and (not spv) float-model) `(:float-model ,float-model))
+          ,@(when (and (not spv) custom) `(:custom ,custom))
+          ,@(when (and (not spv) pre-finish) `(:pre-finish ,pre-finish))
+          ,@(when (and (not spv) entry) `(:entry ,entry))
+          ,@(when code-words `(:code-words ,code-words))
           ,@(if spv `(:device-modes ,device-modes :uniform-range 16384
                       :arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :set 1 :storage 2 :banks 18)))
                 '(:arrays ((isa.nvsass::*sm86-cb* :bank-words 16384 :banks 18)))))

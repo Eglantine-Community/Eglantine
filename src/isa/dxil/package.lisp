@@ -11,6 +11,7 @@
     #:*dxil-fenv* #:*dxil-default-fenv* #:*dxil-inst-list*
     #:dxil-op-class #:dxil-op-cost #:dxil-op-cost-units
     #:dxil-module #:make-dxil-module #:dxil-finish #:dxil-bytes
+    #:dxil-set-wave-size
     #:dxm-out #:dxm-out-len #:dxm-stage #:dxm-overflow #:dxm-viewid-vals #:dxm-term-n
     #:+dxil-stage-cs+ #:+dxil-stage-vs+ #:+dxil-stage-ps+
     #:+dxil-sem-texcoord+ #:+dxil-sem-sv-position+ #:+dxil-sem-color+ #:+dxil-sem-sv-target+
@@ -39,6 +40,9 @@
     #:dxil-emit-uav-load #:dxil-emit-uav-load-vref #:dxil-emit-uav-load-handle
     #:dxil-emit-uav-store #:dxil-emit-uav-store-vref #:dxil-emit-uav-store-handle
     #:dxil-emit-barrier
+    #:dxil-emit-dxop0 #:dxil-emit-wave-lane-index #:dxil-emit-wave-read-lane #:dxil-emit-flat-thread-id
+    #:dxil-emit-half-to-f32 #:dxil-emit-f32-to-half
+    #:dxil-begin-helper #:dxil-emit-helper-call #:dxil-emit-ret-value
     #:dxil-emit-atomic-binop #:dxil-emit-atomic-cas
     #:dxil-emit-thread-id #:dxil-emit-group-id #:dxil-emit-thread-id-in-group
     #:dxil-emit-inst

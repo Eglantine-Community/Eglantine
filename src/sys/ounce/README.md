@@ -29,7 +29,7 @@ A game's NSP or XCI is read in place, with the user's keys, as on `nx`
 | File | What |
 |---|---|
 | `machine.cmake`, `files.cmake` | the guests, the CPU model, `XSPE_MACHINE_GPUS` (`vk`, `dx12`), `XSPE_NN_HOOK_AREAS` (`sys/nx/nvn`), and the areas; Horizon's area first (`XSPE_MACHINE_BASE os/horizon`) with this machine's `params.lisp` (`XSPE_HORIZON_PARAMS`), then `../nx/gpuvk.lisp` (or `../nx/gpudx12.lisp` when `-DXSPE_GPU=dx12`) |
-| `params.lisp` | the Switch 2's constants of the shared area (in `OS.HORIZON`): the ACID's magic at 0x300 and the Switch's at 0x200 refused, an NRR's fields 0x180 bytes further on, the regions and the application pool that GetInfo gives; the other values are the Switch's for now |
+| `params.lisp` | the Switch 2's constants of the shared area (in `OS.HORIZON`): the ACID's magic at 0x300 and the Switch's at 0x200 refused, an NRR's fields 0x180 bytes further on, the regions and the application pool that GetInfo gives, and the NVN2 device-info table flag (`+nvn-device-info-nvn2+`); the other values are the Switch's for now |
 | `package.lisp` | `SYS.OUNCE` and its exports |
 | `main.lisp` | the binary's entry, from `src/sys/nx/main.lisp` with no lle mode: an NRO, an NSP or XCI, or an ExeFS loaded, then run on the kernel, reporting presented frames (`*VI-SHOWN*`) and `--log 4` NVN lookups (`nvn-lookups-say`) |
 
@@ -64,7 +64,9 @@ and `nvsass` (`sm86`). `machine.cmake` declares
 count frames via `*VI-SHOWN*`. The Switch 2 has an Ampere GPU (GA10F)
 with SM86 shaders and Turing's macro unit ([SCARLETNX]). `src/isel/guest-sm86.lisp`
 and `src/sys/ounce/gpuvk-sm86.lisp` lower SM86 shaders onto SPIR-V through `dev/gpu/nvgpu`
-without loading SM53.
+without loading SM53. With `-DXSPE_GPU=dx12`, `src/isel/mxdx12.lisp` and
+`src/isel/mxdx12comp.lisp` lower SM86 compute shaders onto DXIL and dispatch them
+through the DX12 presenter (`tools/ctil/resolute/dx12`).
 
 ## The NPDM: which machine a program is for
 

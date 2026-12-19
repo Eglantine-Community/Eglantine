@@ -32,7 +32,8 @@
     (when (and p (/= (present:pr-open p) 0))
       (case kind
         (#.+mx-event-clear+ (mxdx12:mx-dx12-clear p ch))
-        (#.+mx-event-draw+ (mxdx12:mx-dx12-draw p ch)))))
+        (#.+mx-event-draw+ (mxdx12:mx-dx12-draw p ch))
+        (#.+mx-event-launch+ (mxdx12:mx-dx12-compute-launch p)))))
   nil)
 
 (defun mx-present-image (p img)

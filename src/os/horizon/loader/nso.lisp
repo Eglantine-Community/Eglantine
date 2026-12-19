@@ -132,7 +132,7 @@
    a negative FMT-E- code"
   (declare (type u32 f size) (type u64 name namelen))
   (if (or (< size #x100) (not (bytes= f "NSO0")))
-      fmt-e-format
+      (progn (say 2 "nso: " (text name namelen) " is malformed (size " (udec size) ")") fmt-e-format)
       (let ((flags (f32 f #x0C)) (image 0) (bad 0))
         (declare (type u64 image) (type (signed-byte 32) bad))
         ;; the segments: inside the file, non-overlapping, under 4 GiB, the image their end
@@ -152,7 +152,7 @@
                   (when (and (/= ni 0) (/= nj 0) (< mi (+ mj nj)) (< mj (+ mi ni)))
                     (setq bad fmt-e-format)))))))
         (if (/= bad 0)
-            bad
+            (progn (say 2 "nso: " (text name namelen) " segments are malformed") bad)
             (let ((m (module-add +mod-nso+ name namelen image (f32 f #x3C))))
               (if (< m 0)
                   fmt-e-space
@@ -164,15 +164,19 @@
                              (dst (+ base moff)))
                         (if (logbitp i flags)
                             (let ((stored (f32 f (+ #x60 (* i 4)))))
-                              (when (and (/= n 0)
-                                         (/= (if (and (>= stored 4) (bytes= (+ f foff) "ZBIC"))
-                                                 (zbic-frame-wide (+ f foff) stored dst n)
-                                                 (lz4-decode (+ f foff) stored dst n))
-                                             n))
-                                (setq bad fmt-e-format)))
+                              (when (/= n 0)
+                                (let ((got (if (and (>= stored 4) (bytes= (+ f foff) "ZBIC"))
+                                               (zbic-frame-wide (+ f foff) stored dst n)
+                                               (lz4-decode (+ f foff) stored dst n))))
+                                  (declare (type (signed-byte 64) got))
+                                  (when (/= got n)
+                                    (say 2 "nso: " (text name namelen) " segment " (dec i)
+                                         " decoded " (dec got) " of " (udec n))
+                                    (setq bad fmt-e-format)))))
                             (dotimes (k n) (ww8 (+ dst k) (mem-read 8 (+ f foff k)))))
                         (when (and (= bad 0) (logbitp (+ i 3) flags)
                                    (not (nso-sha256-match-p dst n (+ f #xA0 (* i #x20)))))
+                          (say 2 "nso: " (text name namelen) " segment " (dec i) " SHA-256 mismatch")
                           (setq bad fmt-e-format))))
                     (setf (aref *mod-text* m) (f32 f #x14) (aref *mod-text-size* m) (f32 f #x18)
                           (aref *mod-ro* m) (f32 f #x24) (aref *mod-ro-size* m) (f32 f #x28)

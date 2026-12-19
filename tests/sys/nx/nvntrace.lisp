@@ -75,7 +75,7 @@
 (format t "nvnBootstrapLoader nvnNonExistentFunc, x30 in no module~%")
 (show "nvnNonExistentFunc" (sys.nx.nvn:nvn-bootstrap-loader *unk*))
 (let ((sites *hook-sites*))
-  (setq *hook-sites* 1024)
+  (setq *hook-sites* hook-site-max)
   (format t "nvnDeviceGetImageHandle with each site taken: no hook site is free~%")
   (show "nvnDeviceGetImageHandle" (sys.nx.nvn:nvn-device-get-proc-address 0 *ih*))
   (setq *hook-sites* sites *hook-full* 0))

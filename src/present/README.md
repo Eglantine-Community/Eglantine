@@ -67,7 +67,8 @@ areas, before `src/isel` (whose pairs use it).
 
 | The Maxwell's DX12 pair (`src/isel`) | Role |
 |---|---|
-| `mxdx12.lisp` | the package `MXDX12` (`XSPE_GPU=dx12`): SM53-to-DXIL shader translation (`isel:define-dxil-translator mxdxil`), bindless handle tracking, dedicated VS/PS root signature, target/texture/sampler caches, CBV/vertex/index staging, and draws/clears onto `dx12*.lisp`, wired by thin machine event hooks in `src/sys/nx/gpudx12.lisp` |
+| `mxdx12.lisp` | the package `MXDX12` (`XSPE_GPU=dx12`): SM53-to-DXIL shader translation (`isel:define-dxil-translator mxdxil`), SM86 compute-to-DXIL dispatch (`mx-dx12-compute-launch`: compute root signature, `u0`/`u1` UAV windows, SSBO/image staging and readback, `b0`/`b1` CBVs, descriptor tables; compute translation requests `WaveSize` 32 only when the D3D12 device reports a 32-lane maximum wave), bindless handle tracking, dedicated VS/PS root signature, target/texture/sampler caches, CBV/vertex/index staging, and draws/clears onto `dx12*.lisp`, wired by thin machine event hooks in `src/sys/nx/gpudx12.lisp` |
+| `mxdx12comp.lisp` | the SM86 compute emitters for `MXDXIL`: shared memory through the `u1` UAV, barriers, `LDSM`/`MOVM`/`SHFL`/`HMMA` (with a shared out-of-line half helper), texture/image loads, and the per-dispatch `b1` window setup |
 
 The PS3 machine defines `rsx-event` again over `present-clear`,
 `present-draw` and `present-flip` (`src/sys/ps3/present.lisp`); the PS1

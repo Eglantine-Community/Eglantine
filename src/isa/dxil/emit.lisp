@@ -9,15 +9,16 @@
 
 (in-package :isa.dxil)
 
-(defconstant +dxil-buf-cap+ 131072)
-(defconstant +dxil-max-cst+ 2048)
-(defconstant +dxil-max-ins+ 8192)
+(defconstant +dxil-buf-cap+ (* 8 1024 1024))
+(defconstant +dxil-max-cst+ 32768)
+(defconstant +dxil-max-ins+ 131072)
 (defconstant +dxil-arg-stride+ 18)
 (defconstant +dxil-max-blk+ 8)
 (defconstant +dxil-max-bb+  1024)
 (defconstant +dxil-max-sig+ 32)
 (defconstant +dxil-max-res+ 48)
 (defconstant +dxil-max-viewid+ 256)
+(defconstant +dxil-max-agg+ 256)
 
 ;; Shader stage kinds
 (defconstant +dxil-stage-cs+ 0)
@@ -148,7 +149,18 @@
 (defconstant +ty-texcube-u32-ptr+       83)
 (defconstant +ty-tex2darray-u32-struct+ 84)
 (defconstant +ty-tex2darray-u32-ptr+    85)
-(defconstant +ty-gfx-ext-count+         86)
+;; Additional extended types for compute: native half, lane intrinsics and helper calls
+(defconstant +ty-i16+                   86)
+(defconstant +ty-half+                  87)
+(defconstant +ty-fn-i32-i32+            88) ; i32 (i32)  (dx.op with only the opcode)
+(defconstant +ty-fn-helper+             89) ; i64 (i32 x 8)  (compute helper function)
+(defconstant +ty-resbind+               90) ; dx.types.ResBind
+(defconstant +ty-resprops+              91) ; dx.types.ResourceProperties
+(defconstant +ty-fn-chbind+             92) ; Handle (i32, ResBind, i32, i1)
+(defconstant +ty-fn-annotate+           93) ; Handle (i32, Handle, ResourceProperties)
+(defconstant +ty-fn-rbld+               94) ; ResRet.i32 (i32, Handle, i32*2, i8, i32)
+(defconstant +ty-fn-rbst+               95) ; void (i32, Handle, i32*2, i32*4, i8, i32)
+(defconstant +ty-gfx-ext-count+         96)
 
 ;; Intrinsic slot IDs (in dxm-fn-used bitmask, indices 0..36)
 (defconstant +dfn-createhandle+    0)
@@ -188,7 +200,12 @@
 (defconstant +dfn-storeoutput-i32+ 34)
 (defconstant +dfn-textureload-i32+ 35)
 (defconstant +dfn-gather-i32+      36)
-(defconstant +dfn-count+           37)
+(defconstant +dfn-wave-lane-index+ 37)
+(defconstant +dfn-wave-read-lane+  38)
+(defconstant +dfn-flat-thread-id+  39)
+(defconstant +dfn-chbind+          40)
+(defconstant +dfn-annotate+        41)
+(defconstant +dfn-count+           42)
 
 ;; Buffered instruction kinds
 (defconstant +ins-binop+       1)
@@ -203,16 +220,19 @@
 (defconstant +ins-store+       10)
 (defconstant +ins-br+          11)
 (defconstant +ins-br-cond+     12)
+(defconstant +ins-call-helper+ 13)
 
 ;; Value reference encoding in buffered ops:
 ;;   bit 31 = 0 -> constant index (0..+dxil-max-cst+-1)
 ;;   bit 31 = 1 -> instruction index (0..+dxil-max-ins+-1)
+;;   bit 30 = 1 (without bit 31) -> helper function argument index
 (defconstant +vref-ins-bit+ #x80000000)
+(defconstant +vref-arg-bit+ #x40000000)
 
 (defstruct (dxil-module (:conc-name dxm-))
   ;; Bitcode output buffer and bitstream writer state
-  (bc (make-array 131072 :element-type '(unsigned-byte 8) :initial-element 0)
-   :type (simple-array (unsigned-byte 8) (131072)))
+  (bc (make-array +dxil-buf-cap+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (8388608)))
   (bc-len 0 :type (unsigned-byte 32))
   (bitbuf 0 :type (unsigned-byte 64))
   (bitcnt 0 :type (unsigned-byte 8))
@@ -223,36 +243,48 @@
   (blk-pos (make-array 8 :element-type '(unsigned-byte 32) :initial-element 0)
    :type (simple-array (unsigned-byte 32) (8)))
   ;; Final DXBC container buffer
-  (out (make-array 131072 :element-type '(unsigned-byte 8) :initial-element 0)
-   :type (simple-array (unsigned-byte 8) (131072)))
+  (out (make-array +dxil-buf-cap+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (8388608)))
   (out-len 0 :type (unsigned-byte 32))
   (overflow 0 :type (unsigned-byte 1))
   ;; Constant pool: kind (0=int, 1=float, 2=null, 3=undef), ty, 64-bit value
   (cst-n 0 :type (unsigned-byte 32))
-  (cst-kind (make-array 2048 :element-type '(unsigned-byte 8) :initial-element 0)
-   :type (simple-array (unsigned-byte 8) (2048)))
-  (cst-ty (make-array 2048 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (2048)))
-  (cst-val (make-array 2048 :element-type '(unsigned-byte 64) :initial-element 0)
-   :type (simple-array (unsigned-byte 64) (2048)))
+  (cst-kind (make-array +dxil-max-cst+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (32768)))
+  (cst-ty (make-array +dxil-max-cst+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (32768)))
+  (cst-val (make-array +dxil-max-cst+ :element-type '(unsigned-byte 64) :initial-element 0)
+   :type (simple-array (unsigned-byte 64) (32768)))
   ;; Buffered instructions in @main
   (ins-n 0 :type (unsigned-byte 32))
-  (ins-kind (make-array 8192 :element-type '(unsigned-byte 8) :initial-element 0)
-   :type (simple-array (unsigned-byte 8) (8192)))
-  (ins-op (make-array 8192 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (8192)))
-  (ins-ty (make-array 8192 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (8192)))
-  (ins-nargs (make-array 8192 :element-type '(unsigned-byte 8) :initial-element 0)
-   :type (simple-array (unsigned-byte 8) (8192)))
-  (ins-args (make-array 147456 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (147456)))
-  (ins-has-res (make-array 8192 :element-type '(unsigned-byte 8) :initial-element 0)
-   :type (simple-array (unsigned-byte 8) (8192)))
-  (ins-vid (make-array 8192 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (8192)))
+  (ins-kind (make-array +dxil-max-ins+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (131072)))
+  (ins-op (make-array +dxil-max-ins+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (131072)))
+  (ins-ty (make-array +dxil-max-ins+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (131072)))
+  (ins-nargs (make-array +dxil-max-ins+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (131072)))
+  (ins-args (make-array (* +dxil-max-ins+ +dxil-arg-stride+) :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (2359296)))
+  (ins-has-res (make-array +dxil-max-ins+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (131072)))
+  (ins-vid (make-array +dxil-max-ins+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (131072)))
   ;; Function usage & UAV state
   (fn-used 0 :type (unsigned-byte 64))
+  ;; Optional one helper function (i64 (i32 x 8)) appended after main.
+  (need-helper 0 :type (unsigned-byte 1))
+  (helper-ins-start 0 :type (unsigned-byte 32))
+  (helper-fn-vid 0 :type (unsigned-byte 32))
+  (helper-arg-base 0 :type (unsigned-byte 32))
+  (main-term-n 0 :type (unsigned-byte 32))
+  (comp-cbv1-done 0 :type (unsigned-byte 1))
+  (comp-cbv1-handle 0 :type (unsigned-byte 32))
+  (comp-shared-done 0 :type (unsigned-byte 1))
+  (comp-shared-handle 0 :type (unsigned-byte 32))
+  (comp-group-linear 0 :type (unsigned-byte 32))
+  (comp-shared-base 0 :type (unsigned-byte 32))
   (fn-vid (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
    :type (simple-array (unsigned-byte 32) (64)))
   (uav-count 0 :type (unsigned-byte 32))
@@ -261,12 +293,16 @@
   (has-ret 0 :type (unsigned-byte 1))
   (has-ext 0 :type (unsigned-byte 1))
   (uses-i64 0 :type (unsigned-byte 8))
+  (uses-wave 0 :type (unsigned-byte 1))
+  (uses-half 0 :type (unsigned-byte 1))
   (term-n 0 :type (unsigned-byte 32))
   (num-threads-x 1 :type (unsigned-byte 32))
   (num-threads-y 1 :type (unsigned-byte 32))
   (num-threads-z 1 :type (unsigned-byte 32))
   ;; Graphics shader stage & input/output signatures (stage 0=cs, 1=vs, 2=ps)
   (stage 0 :type (unsigned-byte 8))
+  ;; Requested compute wave size for PSV0/WaveSize metadata (32, or 0 to omit).
+  (wave-size 32 :type (unsigned-byte 32))
   (sig-in-n 0 :type (unsigned-byte 8))
   (sig-in-sem (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)
    :type (simple-array (unsigned-byte 8) (32)))
@@ -327,7 +363,19 @@
   (tmp-sidx (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
    :type (simple-array (unsigned-byte 32) (64)))
   (tmp-sidx-pos (make-array 64 :element-type '(unsigned-byte 32) :initial-element 0)
-   :type (simple-array (unsigned-byte 32) (64))))
+   :type (simple-array (unsigned-byte 32) (64)))
+  ;; Aggregate constants: count and field scalar-constant indices.
+  (agg-n 0 :type (unsigned-byte 32))
+  (agg-nf (make-array +dxil-max-agg+ :element-type '(unsigned-byte 8) :initial-element 0)
+   :type (simple-array (unsigned-byte 8) (256)))
+  (agg-f0 (make-array +dxil-max-agg+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (256)))
+  (agg-f1 (make-array +dxil-max-agg+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (256)))
+  (agg-f2 (make-array +dxil-max-agg+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (256)))
+  (agg-f3 (make-array +dxil-max-agg+ :element-type '(unsigned-byte 32) :initial-element 0)
+   :type (simple-array (unsigned-byte 32) (256))))
 
 ;;; ---- Low-level bitstream writer (static subset) ----
 
@@ -538,6 +586,28 @@
   (declare (type dxil-module m) (type (unsigned-byte 64) v))
   (dxil-add-cst m (if (= v 0) 2 0) +ty-i64+ v))
 
+(defun dxil-const-aggregate (m agg-ty n f0 f1 f2 f3)
+  "Add an aggregate constant of type AGG-TY with N (2..4) fields (scalar constant indices F0..F3).
+   Returns its constant-pool index (vref)."
+  (declare (type dxil-module m) (type (unsigned-byte 32) agg-ty f0 f1 f2 f3)
+           (type (unsigned-byte 8) n))
+  (let ((a (dxm-agg-n m)) (ci (dxm-cst-n m)))
+    (declare (type (unsigned-byte 32) a ci))
+    (if (or (>= a +dxil-max-agg+) (>= ci +dxil-max-cst+))
+        (progn (setf (dxm-overflow m) 1) 0)
+        (progn
+          (setf (aref (dxm-agg-nf m) a) n
+                (aref (dxm-agg-f0 m) a) f0
+                (aref (dxm-agg-f1 m) a) f1
+                (aref (dxm-agg-f2 m) a) f2
+                (aref (dxm-agg-f3 m) a) f3
+                (dxm-agg-n m) (wrap 32 (+ a 1)))
+          (setf (aref (dxm-cst-kind m) ci) 4
+                (aref (dxm-cst-ty m) ci) agg-ty
+                (aref (dxm-cst-val m) ci) a)
+          (setf (dxm-cst-n m) (wrap 32 (+ ci 1)))
+          ci))))
+
 (defun dxil-push-ins18 (m kind op ty has-res nargs a0 a1 a2 a3 a4 a5 a6 a7 a8
                          a9 a10 a11 a12 a13 a14 a15 a16 a17)
   (declare (type dxil-module m) (type (unsigned-byte 8) kind has-res nargs)
@@ -631,31 +701,190 @@
   (let ((c-op (dxil-const-i32 m dxop)))
     (dxil-push-ins m +ins-call+ fn-slot fn-ty 1 5 c-op a0 a1 a2 a3 0 0 0 0)))
 
+(defun dxil-emit-dxop0 (m fn-slot fn-ty dxop)
+  "Emit a dx.op intrinsic with no arguments besides the opcode."
+  (declare (type dxil-module m) (type (unsigned-byte 8) fn-slot)
+           (type (unsigned-byte 32) fn-ty dxop))
+  (dxil-mark-fn m fn-slot)
+  (let ((c-op (dxil-const-i32 m dxop)))
+    (dxil-push-ins m +ins-call+ fn-slot fn-ty 1 1 c-op 0 0 0 0 0 0 0 0)))
+
+(defun dxil-emit-wave-lane-index (m)
+  "Emit dx.op.waveGetLaneIndex -> i32 vref."
+  (declare (type dxil-module m))
+  (setf (dxm-uses-wave m) 1
+        (dxm-has-ext m) 1)
+  (dxil-emit-dxop0 m +dfn-wave-lane-index+ +ty-fn-i32-i32+ +dxop-wavegetlaneindex+))
+
+(defun dxil-emit-flat-thread-id (m)
+  "Emit dx.op.flattenedThreadIdInGroup.i32 -> i32 vref."
+  (declare (type dxil-module m))
+  (dxil-emit-dxop0 m +dfn-flat-thread-id+ +ty-fn-i32-i32+ +dxop-flatthreadid+))
+
+(defun dxil-emit-wave-read-lane (m value lane)
+  "Emit dx.op.waveReadLaneAt.i32 -> i32 vref."
+  (declare (type dxil-module m) (type (unsigned-byte 32) value lane))
+  (setf (dxm-uses-wave m) 1
+        (dxm-has-ext m) 1)
+  (dxil-emit-dxop2 m +dfn-wave-read-lane+ +ty-fn-b2i+ +dxop-wavereadlaneat+ value lane))
+
+(defun dxil-emit-half-to-f32 (m u)
+  "Convert the low 16 bits of U (packed f16 pair) to an f32 vref (native half)."
+  (declare (type dxil-module m) (type (unsigned-byte 32) u))
+  (setf (dxm-uses-half m) 1
+        (dxm-has-ext m) 1)
+  (let* ((i16 (dxil-emit-cast m +cast-trunc+ +ty-i16+ u))
+         (h (dxil-emit-cast m +cast-bitcast+ +ty-half+ i16)))
+    (declare (type (unsigned-byte 32) i16 h))
+    (dxil-emit-cast m +cast-fpext+ +ty-f32+ h)))
+
+(defun dxil-emit-f32-to-half (m x &optional (flush 1))
+  "Convert f32 X to a 16-bit f16 pattern, optionally flushing f32 subnormal inputs (host DAZ)."
+  (declare (type dxil-module m) (type (unsigned-byte 32) x) (type (unsigned-byte 8) flush))
+  (setf (dxm-uses-half m) 1
+        (dxm-has-ext m) 1)
+  (let ((src x))
+    (declare (type (unsigned-byte 32) src))
+    (when (/= flush 0)
+      (let* ((bits (dxil-emit-cast m +cast-bitcast+ +ty-i32+ x))
+             (abs-bits (dxil-emit-binop m +binop-and+ +ty-i32+ bits (dxil-const-i32 m #x7FFFFFFF)))
+             (is-sub (dxil-emit-cmp2 m +icmp-ult+ +ty-i1+ abs-bits (dxil-const-i32 m #x00800000)))
+             (is-nz (dxil-emit-cmp2 m +icmp-ne+ +ty-i1+ abs-bits (dxil-const-i32 m 0)))
+             (sub-p (dxil-emit-binop m +binop-and+ +ty-i1+ is-sub is-nz))
+             (sign (dxil-emit-binop m +binop-and+ +ty-i32+ bits (dxil-const-i32 m #x80000000)))
+             (flushed (dxil-emit-select m +ty-i32+ sub-p sign bits)))
+        (declare (type (unsigned-byte 32) bits abs-bits is-sub is-nz sub-p sign flushed))
+        (setq src (dxil-emit-cast m +cast-bitcast+ +ty-f32+ flushed))))
+    (let* ((h (dxil-emit-cast m +cast-fptrunc+ +ty-half+ src))
+           (i16 (dxil-emit-cast m +cast-bitcast+ +ty-i16+ h)))
+      (declare (type (unsigned-byte 32) h i16))
+      (dxil-emit-cast m +cast-zext+ +ty-i32+ i16))))
+
+(defun dxil-begin-helper (m)
+  "Remember the current instruction count as the start of the helper function body."
+  (declare (type dxil-module m))
+  (setf (dxm-helper-ins-start m) (dxm-ins-n m)
+        (dxm-main-term-n m) (dxm-term-n m)
+        (dxm-need-helper m) 1)
+  0)
+
+(defun dxil-emit-helper-call (m a0 a1 a2 a3 a4 a5 a6 a7)
+  "Emit a call to the helper function with 8 i32 arguments -> i64 vref."
+  (declare (type dxil-module m)
+           (type (unsigned-byte 32) a0 a1 a2 a3 a4 a5 a6 a7))
+  (setf (dxm-need-helper m) 1
+        (dxm-uses-i64 m) 1
+        (dxm-has-ext m) 1)
+  (dxil-push-ins18 m +ins-call-helper+ 0 +ty-fn-helper+ 1 8
+                   a0 a1 a2 a3 a4 a5 a6 a7 0 0 0 0 0 0 0 0 0 0))
+
+(defun dxil-emit-ret-value (m val)
+  "Emit ret of VAL from the current (helper) function."
+  (declare (type dxil-module m) (type (unsigned-byte 32) val))
+  (setf (dxm-term-n m) (wrap 32 (+ (dxm-term-n m) 1)))
+  (dxil-push-ins m +ins-ret+ 0 +ty-void+ 0 1 val 0 0 0 0 0 0 0 0))
+
+(defun dxil-res-find (m kind rid)
+  "Find the resource record index of KIND with metadata id RID, or #xFFFFFFFF."
+  (declare (type dxil-module m) (type (unsigned-byte 8) kind) (type (unsigned-byte 32) rid))
+  (let ((n (dxm-res-n m)))
+    (declare (type (unsigned-byte 32) n))
+    (dotimes (i n #xFFFFFFFF)
+      (when (and (= (aref (dxm-res-kind m) i) kind)
+                 (= (aref (dxm-res-id m) i) rid))
+        (return-from dxil-res-find i)))))
+
+(defun dxil-res-props-const (m kind rid reg)
+  "ResourceProperties constant pool index for resource (KIND, RID) at REG (0-based)."
+  (declare (type dxil-module m) (type (unsigned-byte 8) kind)
+           (type (unsigned-byte 32) rid reg))
+  (declare (ignore reg))
+  (let* ((ri (dxil-res-find m kind rid))
+         (shape 0) (extra 0))
+    (declare (type (unsigned-byte 32) ri) (type (unsigned-byte 8) shape) (type (unsigned-byte 32) extra))
+    (unless (= ri #xFFFFFFFF)
+      (setq shape (aref (dxm-res-shape m) ri)
+            extra (aref (dxm-res-extra m) ri)))
+    (let ((p0 0) (p1 0))
+      (declare (type (unsigned-byte 32) p0 p1))
+      (cond
+        ((= kind +dxil-res-cbv+) (setq p0 13 p1 extra))
+        ((= kind +dxil-res-srv+)
+         (let ((tag (dxil-srv-elem-tag extra)))
+           (declare (type (unsigned-byte 8) tag))
+           (setq p0 (if (= shape 0) 2 shape)
+                 p1 (logior (ash 4 8) tag))))
+        ((= kind +dxil-res-uav+)
+         (setq p0 (logior #x1000 (if (= shape 0) 12 shape)) p1 4))
+        ((= kind +dxil-res-smp+) (setq p0 14 p1 0))
+        (t (setq p0 0 p1 0)))
+      (let ((c0 (dxil-const-i32 m p0))
+            (c1 (dxil-const-i32 m p1)))
+        (declare (type (unsigned-byte 32) c0 c1))
+        (dxil-const-aggregate m +ty-resprops+ 2 c0 c1 0 0)))))
+
+(defun dxil-emit-new-handle (m cls rid reg-idx)
+  "SM6.6 handle: createHandleFromBinding + annotateHandle, returning the annotated handle vref."
+  (declare (type dxil-module m) (type (unsigned-byte 8) cls)
+           (type (unsigned-byte 32) rid reg-idx))
+  (dxil-mark-fn m +dfn-chbind+)
+  (dxil-mark-fn m +dfn-annotate+)
+  (let* ((c-reg (dxil-const-i32 m reg-idx))
+         (c-zero (dxil-const-i32 m 0))
+         (c-cls (dxil-const-i8 m cls))
+         (c-bind (dxil-const-aggregate m +ty-resbind+ 4 c-reg c-reg c-zero c-cls))
+         (c-op (dxil-const-i32 m +dxop-createhandlefrombinding+))
+         (c-idx (dxil-const-i32 m reg-idx))
+         (c-nu (dxil-const-i1 m 0))
+         (raw (dxil-push-ins m +ins-call+ +dfn-chbind+ +ty-fn-chbind+ 1 4
+                             c-op c-bind c-idx c-nu 0 0 0 0 0))
+         (c-prop (dxil-res-props-const m cls rid reg-idx))
+         (c-aop (dxil-const-i32 m +dxop-annotatehandle+)))
+    (declare (type (unsigned-byte 32) c-reg c-zero c-cls c-bind c-op c-idx c-nu raw c-prop c-aop))
+    (dxil-push-ins m +ins-call+ +dfn-annotate+ +ty-fn-annotate+ 1 3
+                   c-aop raw c-prop 0 0 0 0 0 0)))
+
 (defun dxil-ensure-uav-handle (m)
   (declare (type dxil-module m))
+  (when (and (= (dxm-stage m) +dxil-stage-cs+)
+             (= (dxil-res-find m +dxil-res-uav+ 0) #xFFFFFFFF))
+    (dxil-add-res m +dxil-res-uav+ 0 0 12 0))
   (when (= (dxm-has-uav-handle m) 0)
-    (dxil-mark-fn m +dfn-createhandle+)
-    (let ((c-op (dxil-const-i32 m +dxop-createhandle+))
-          (c-cls (dxil-const-i8 m 1))
-          (c-rid (dxil-const-i32 m 0))
-          (c-idx (dxil-const-i32 m 0))
-          (c-nu (dxil-const-i1 m 0)))
+    (let ((h (if (= (dxm-stage m) +dxil-stage-cs+)
+                 (dxil-emit-new-handle m +dxil-res-uav+ 0 0)
+                 (progn
+                   (dxil-mark-fn m +dfn-createhandle+)
+                   (let ((c-op (dxil-const-i32 m +dxop-createhandle+))
+                         (c-cls (dxil-const-i8 m 1))
+                         (c-rid (dxil-const-i32 m 0))
+                         (c-idx (dxil-const-i32 m 0))
+                         (c-nu (dxil-const-i1 m 0)))
+                     (dxil-push-ins m +ins-call+ +dfn-createhandle+ +ty-fn-ch+ 1 5
+                                    c-op c-cls c-rid c-idx c-nu 0 0 0 0))))))
+      (declare (type (unsigned-byte 32) h))
       (setf (dxm-uav-count m) 1
-            (dxm-uav-handle-vref m)
-            (dxil-push-ins m +ins-call+ +dfn-createhandle+ +ty-fn-ch+ 1 5
-                           c-op c-cls c-rid c-idx c-nu 0 0 0 0)
+            (dxm-uav-handle-vref m) h
             (dxm-has-uav-handle m) 1)))
   (dxm-uav-handle-vref m))
 
 (defun dxil-emit-uav-load-handle (m h idx-vref)
-  "Emit BufferLoad.i32 at SSA element index IDX-VREF of UAV handle H; returns i32 SSA vref."
+  "Emit BufferLoad/rawBufferLoad.i32 at SSA element index IDX-VREF of UAV handle H; returns i32 SSA vref."
   (declare (type dxil-module m) (type (unsigned-byte 32) h idx-vref))
-  (let ((c-op (dxil-const-i32 m +dxop-bufferload+))
-        (c-wot (dxil-const-i32 m 0)))
-    (dxil-mark-fn m +dfn-bufferload+)
-    (let ((ret (dxil-push-ins m +ins-call+ +dfn-bufferload+ +ty-fn-bld+ 1 4
-                              c-op h idx-vref c-wot 0 0 0 0 0)))
-      (dxil-push-ins m +ins-extractval+ 0 +ty-i32+ 1 1 ret 0 0 0 0 0 0 0 0))))
+  (dxil-mark-fn m +dfn-bufferload+)
+  (if (= (dxm-stage m) +dxil-stage-cs+)
+      (let ((c-op (dxil-const-i32 m +dxop-rawbufferload+))
+            (c-eo (dxil-const-i32 m 0))
+            (c-mask (dxil-const-i8 m 1))
+            (c-align (dxil-const-i32 m 4)))
+        (declare (type (unsigned-byte 32) c-op c-eo c-mask c-align))
+        (let ((ret (dxil-push-ins m +ins-call+ +dfn-bufferload+ +ty-fn-rbld+ 1 6
+                                  c-op h idx-vref c-eo c-mask c-align 0 0 0)))
+          (dxil-push-ins m +ins-extractval+ 0 +ty-i32+ 1 1 ret 0 0 0 0 0 0 0 0)))
+      (let ((c-op (dxil-const-i32 m +dxop-bufferload+))
+            (c-wot (dxil-const-i32 m 0)))
+        (let ((ret (dxil-push-ins m +ins-call+ +dfn-bufferload+ +ty-fn-bld+ 1 4
+                                  c-op h idx-vref c-wot 0 0 0 0 0)))
+          (dxil-push-ins m +ins-extractval+ 0 +ty-i32+ 1 1 ret 0 0 0 0 0 0 0 0)))))
 
 (defun dxil-emit-uav-load-vref (m idx-vref)
   "Emit BufferLoad.i32 at SSA element index IDX-VREF of UAV u0; returns i32 SSA vref."
@@ -671,15 +900,23 @@
   (dxil-emit-uav-load-vref m (dxil-const-i32 m idx)))
 
 (defun dxil-emit-uav-store-handle (m h idx-vref val)
-  "Emit BufferStore.i32 at SSA element index IDX-VREF of UAV handle H storing i32 VAL."
+  "Emit BufferStore/rawBufferStore.i32 at SSA element index IDX-VREF of UAV handle H storing i32 VAL."
   (declare (type dxil-module m) (type (unsigned-byte 32) h idx-vref val))
-  (let ((c-op (dxil-const-i32 m +dxop-bufferstore+))
-        (c-wot (dxil-const-i32 m 0))
-        (c-undef (dxil-const-undef m +ty-i32+))
+  (dxil-mark-fn m +dfn-bufferstore+)
+  (let ((c-undef (dxil-const-undef m +ty-i32+))
         (c-mask (dxil-const-i8 m 1)))
-    (dxil-mark-fn m +dfn-bufferstore+)
-    (dxil-push-ins m +ins-call+ +dfn-bufferstore+ +ty-fn-bst+ 0 9
-                   c-op h idx-vref c-wot val c-undef c-undef c-undef c-mask)))
+    (if (= (dxm-stage m) +dxil-stage-cs+)
+        (let ((c-op (dxil-const-i32 m +dxop-rawbufferstore+))
+              (c-eo (dxil-const-i32 m 0))
+              (c-align (dxil-const-i32 m 4)))
+          (declare (type (unsigned-byte 32) c-op c-eo c-align))
+          (dxil-push-ins18 m +ins-call+ +dfn-bufferstore+ +ty-fn-rbst+ 0 10
+                           c-op h idx-vref c-eo val c-undef c-undef c-undef c-mask c-align
+                           0 0 0 0 0 0 0 0))
+        (let ((c-op (dxil-const-i32 m +dxop-bufferstore+))
+              (c-wot (dxil-const-i32 m 0)))
+          (dxil-push-ins m +ins-call+ +dfn-bufferstore+ +ty-fn-bst+ 0 9
+                         c-op h idx-vref c-wot val c-undef c-undef c-undef c-mask)))))
 
 (defun dxil-emit-uav-store-vref (m idx-vref val)
   "Emit BufferStore.i32 at SSA element index IDX-VREF of UAV u0 storing i32 VAL."
@@ -795,6 +1032,7 @@
         (dxm-out-len m) 0
         (dxm-overflow m) 0
         (dxm-cst-n m) 0
+        (dxm-agg-n m) 0
         (dxm-ins-n m) 0
         (dxm-fn-used m) 0
         (dxm-uav-count m) 0
@@ -803,6 +1041,19 @@
         (dxm-has-ret m) 0
         (dxm-has-ext m) 0
         (dxm-uses-i64 m) 0
+        (dxm-uses-wave m) 0
+        (dxm-uses-half m) 0
+        (dxm-need-helper m) 0
+        (dxm-helper-ins-start m) 0
+        (dxm-helper-fn-vid m) 0
+        (dxm-helper-arg-base m) 0
+        (dxm-main-term-n m) 0
+        (dxm-comp-cbv1-done m) 0
+        (dxm-comp-cbv1-handle m) 0
+        (dxm-comp-shared-done m) 0
+        (dxm-comp-shared-handle m) 0
+        (dxm-comp-group-linear m) 0
+        (dxm-comp-shared-base m) 0
         (dxm-term-n m) 0
         (dxm-stage m) stage
         (dxm-sig-in-n m) 0
@@ -813,6 +1064,12 @@
     (setf (aref (dxm-sig-in-cty m) i) 0
           (aref (dxm-sig-out-cty m) i) 0))
   0)
+
+(defun dxil-set-wave-size (m size)
+  "Set M's compute wave size for PSV0/WaveSize metadata (32, or 0 to omit and
+use the device's native wave size, such as a 4-lane software rasterizer)."
+  (declare (type dxil-module m) (type (unsigned-byte 32) size))
+  (setf (dxm-wave-size m) size))
 
 (defun dxil-set-uses-i64 (m)
   "Mark module M as requiring SM 6.0 Int64Ops (#x100000)."
@@ -960,17 +1217,20 @@
                    c-op c-sig c-row c-col val 0 0 0 0)))
 
 (defun dxil-emit-create-handle (m cls rid reg-idx)
-  "Emit dx.op.createHandle for CLS (0=SRV,2=CBV,3=Sampler), RID, REG-IDX."
+  "Emit dx.op.createHandle (SM6.0) or createHandleFromBinding+annotateHandle (SM6.6) for CLS, RID, REG-IDX."
   (declare (type dxil-module m) (type (unsigned-byte 8) cls) (type (unsigned-byte 32) rid reg-idx))
   (setf (dxm-has-ext m) 1)
-  (dxil-mark-fn m +dfn-createhandle+)
-  (let ((c-op (dxil-const-i32 m +dxop-createhandle+))
-        (c-cls (dxil-const-i8 m cls))
-        (c-rid (dxil-const-i32 m rid))
-        (c-idx (dxil-const-i32 m reg-idx))
-        (c-nu (dxil-const-i1 m 0)))
-    (dxil-push-ins m +ins-call+ +dfn-createhandle+ +ty-fn-ch+ 1 5
-                   c-op c-cls c-rid c-idx c-nu 0 0 0 0)))
+  (if (= (dxm-stage m) +dxil-stage-cs+)
+      (dxil-emit-new-handle m cls rid reg-idx)
+      (progn
+        (dxil-mark-fn m +dfn-createhandle+)
+        (let ((c-op (dxil-const-i32 m +dxop-createhandle+))
+              (c-cls (dxil-const-i8 m cls))
+              (c-rid (dxil-const-i32 m rid))
+              (c-idx (dxil-const-i32 m reg-idx))
+              (c-nu (dxil-const-i1 m 0)))
+          (dxil-push-ins m +ins-call+ +dfn-createhandle+ +ty-fn-ch+ 1 5
+                         c-op c-cls c-rid c-idx c-nu 0 0 0 0)))))
 
 (defun dxil-emit-cbuf-load (m cb-handle reg-idx)
   "Emit dx.op.cbufferLoadLegacy.f32; returns CBufRet.f32 vref."
@@ -1346,24 +1606,64 @@
       (dxil-rec2 m +type-pointer+ +ty-texcube-u32-struct+ 0)
       (dxil-rec-str m +type-struct-name+ "class.Texture2DArray<vector<unsigned int, 4> >")
       (dxil-rec5 m +type-struct-named+ 0 +ty-i32+ +ty-i32+ +ty-i32+ +ty-i32+)
-      (dxil-rec2 m +type-pointer+ +ty-tex2darray-u32-struct+ 0)))
+      (dxil-rec2 m +type-pointer+ +ty-tex2darray-u32-struct+ 0)
+      ;; 86: i16, 87: half, 88: i32 (i32), 89: i64 (i32 x 8)
+      (dxil-rec1 m +type-integer+ 16)
+      (dxil-rec0 m +type-half+)
+      (dxil-rec3 m +type-function+ 0 +ty-i32+ +ty-i32+)
+      (dxil-rec-hdr m +type-function+ 10)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-i64+)
+      (dotimes (i 8) (dxil-rec-op m +ty-i32+))
+      ;; 90: dx.types.ResBind = { i32, i32, i32, i8 }
+      (dxil-rec-str m +type-struct-name+ "dx.types.ResBind")
+      (dxil-rec-hdr m +type-struct-named+ 5)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-i32+) (dxil-rec-op m +ty-i32+)
+      (dxil-rec-op m +ty-i32+) (dxil-rec-op m +ty-i8+)
+      ;; 91: dx.types.ResourceProperties = { i32, i32 }
+      (dxil-rec-str m +type-struct-name+ "dx.types.ResourceProperties")
+      (dxil-rec-hdr m +type-struct-named+ 3)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-i32+) (dxil-rec-op m +ty-i32+)
+      ;; 92: Handle (i32, ResBind, i32, i1)
+      (dxil-rec-hdr m +type-function+ 6)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-handle+) (dxil-rec-op m +ty-i32+)
+      (dxil-rec-op m +ty-resbind+) (dxil-rec-op m +ty-i32+) (dxil-rec-op m +ty-i1+)
+      ;; 93: Handle (i32, Handle, ResourceProperties)
+      (dxil-rec-hdr m +type-function+ 5)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-handle+) (dxil-rec-op m +ty-i32+)
+      (dxil-rec-op m +ty-handle+) (dxil-rec-op m +ty-resprops+)
+      ;; 94: rawBufferLoad.i32 : ResRet.i32 (i32, Handle, i32, i32, i8, i32)
+      (dxil-rec-hdr m +type-function+ 8)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-resret+) (dxil-rec-op m +ty-i32+)
+      (dxil-rec-op m +ty-handle+) (dxil-rec-op m +ty-i32+) (dxil-rec-op m +ty-i32+)
+      (dxil-rec-op m +ty-i8+) (dxil-rec-op m +ty-i32+)
+      ;; 95: rawBufferStore.i32 : void (i32, Handle, i32, i32, i32*4, i8, i32)
+      (dxil-rec-hdr m +type-function+ 12)
+      (dxil-rec-op m 0) (dxil-rec-op m +ty-void+) (dxil-rec-op m +ty-i32+)
+      (dxil-rec-op m +ty-handle+) (dxil-rec-op m +ty-i32+) (dxil-rec-op m +ty-i32+)
+      (dotimes (i 4) (dxil-rec-op m +ty-i32+))
+      (dxil-rec-op m +ty-i8+) (dxil-rec-op m +ty-i32+)))
     (dxil-exit-block m)))
 
-(defun dxil-emit-fn-decl (m fn-ty is-proto paramattr)
-  (declare (type dxil-module m) (type (unsigned-byte 32) fn-ty is-proto paramattr))
+(defun dxil-emit-fn-decl-link (m fn-ty is-proto linkage paramattr &optional (calling-conv 0))
+  (declare (type dxil-module m) (type (unsigned-byte 32) fn-ty is-proto linkage paramattr calling-conv))
   (dxil-rec-hdr m +mod-function+ 15)
   (dxil-rec-op m fn-ty)
-  (dxil-rec-op m 0)
+  (dxil-rec-op m calling-conv)
   (dxil-rec-op m is-proto)
-  (dxil-rec-op m 0)
+  (dxil-rec-op m linkage)
   (dxil-rec-op m paramattr)
   (dotimes (i 10) (dxil-rec-op m 0))
   0)
 
-(defun dxil-fn-type-of (slot)
-  (declare (type (unsigned-byte 8) slot))
+(defun dxil-emit-fn-decl (m fn-ty is-proto paramattr)
+  (declare (type dxil-module m) (type (unsigned-byte 32) fn-ty is-proto paramattr))
+  (dxil-emit-fn-decl-link m fn-ty is-proto 0 paramattr))
+
+(defun dxil-fn-type-of (m slot)
+  (declare (type dxil-module m) (type (unsigned-byte 8) slot))
+  (let ((cs (= (dxm-stage m) +dxil-stage-cs+)))
   (case slot
-    (0 +ty-fn-ch+) (1 +ty-fn-bld+) (2 +ty-fn-bst+)
+    (0 +ty-fn-ch+) (1 (if cs +ty-fn-rbld+ +ty-fn-bld+)) (2 (if cs +ty-fn-rbst+ +ty-fn-bst+))
     (3 +ty-fn-u1i+) (4 +ty-fn-u1i+) (5 +ty-fn-b2i+) (6 +ty-fn-t3i+) (7 +ty-fn-q4i+)
     (8 +ty-fn-u1f+) (9 +ty-fn-b2f+) (10 +ty-fn-t3f+) (11 +ty-fn-spf+)
     (12 +ty-fn-atb+) (13 +ty-fn-atcas+) (14 +ty-fn-bar+) (15 +ty-fn-t3d+)
@@ -1382,7 +1682,12 @@
     (34 +ty-fn-stout-i32+)
     (35 +ty-fn-texload-i32+)
     (36 +ty-fn-gather-i32+)
-    (t +ty-fn-u1i+)))
+    (37 +ty-fn-i32-i32+)
+    (38 +ty-fn-b2i+)
+    (39 +ty-fn-i32-i32+)
+    (40 +ty-fn-chbind+)
+    (41 +ty-fn-annotate+)
+    (t +ty-fn-u1i+))))
 
 (defun dxil-fn-attr-of (slot)
   (declare (type (unsigned-byte 8) slot))
@@ -1393,19 +1698,25 @@
          (= slot +dfn-sample-cmp+) (= slot +dfn-sample-cmplz+)
          (= slot +dfn-textureload+) (= slot +dfn-getdims+)
          (= slot +dfn-gather+) (= slot +dfn-gather-cmp+)
-         (= slot +dfn-textureload-i32+) (= slot +dfn-gather-i32+)) 2)
+         (= slot +dfn-textureload-i32+) (= slot +dfn-gather-i32+)
+         (= slot +dfn-wave-lane-index+)) 2)
     ((or (= slot +dfn-bufferstore+) (= slot +dfn-atomic-bin+)
          (= slot +dfn-atomic-cas+) (= slot +dfn-barrier+)
          (= slot +dfn-storeoutput+) (= slot +dfn-storeoutput-i32+)
-         (= slot +dfn-discard+)) 3)
+         (= slot +dfn-discard+)
+         (= slot +dfn-wave-read-lane+)) 3)
     (t 1)))
 
 (defun dxil-emit-fn-name (m slot vid)
   (declare (type dxil-module m) (type (unsigned-byte 8) slot) (type (unsigned-byte 32) vid))
   (case slot
     (0  (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.createHandle"))
-    (1  (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.bufferLoad.i32"))
-    (2  (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.bufferStore.i32"))
+    (1  (if (= (dxm-stage m) +dxil-stage-cs+)
+            (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.rawBufferLoad.i32")
+            (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.bufferLoad.i32")))
+    (2  (if (= (dxm-stage m) +dxil-stage-cs+)
+            (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.rawBufferStore.i32")
+            (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.bufferStore.i32")))
     (3  (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.unary.i32"))
     (4  (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.unaryBits.i32"))
     (5  (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.binary.i32"))
@@ -1439,14 +1750,22 @@
     (33 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.threadIdInGroup.i32"))
     (34 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.storeOutput.i32"))
     (35 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.textureLoad.i32"))
-    (36 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.textureGather.i32")))
+    (36 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.textureGather.i32"))
+    (37 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.waveGetLaneIndex"))
+    (38 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.waveReadLaneAt.i32"))
+    (39 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.flattenedThreadIdInGroup.i32"))
+    (40 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.createHandleFromBinding"))
+    (41 (dxil-rec-str-pfx m +vst-entry+ vid "dx.op.annotateHandle")))
   0)
 
 (defun dxil-resolve-vref (m vref cst-base)
   (declare (type dxil-module m) (type (unsigned-byte 32) vref cst-base))
-  (if (/= (logand vref +vref-ins-bit+) 0)
-      (aref (dxm-ins-vid m) (logand vref #x7FFFFFFF))
-      (+ cst-base vref)))
+  (cond
+    ((/= (logand vref +vref-arg-bit+) 0)
+     (wrap 32 (+ (dxm-helper-arg-base m) (logand vref #x3FFFFFFF))))
+    ((/= (logand vref +vref-ins-bit+) 0)
+     (aref (dxm-ins-vid m) (logand vref #x7FFFFFFF)))
+    (t (+ cst-base vref))))
 
 (defun dxil-md-sysval (sv)
   (declare (type (unsigned-byte 8) sv))
@@ -1781,13 +2100,54 @@
           (aref (dxm-tmp-offs m) 1) res-idx0)
     n))
 
-(defun dxil-emit-gfx-metadata (m cst-base c-1 c-0 c-7 c-6 viewid-vid)
-  (declare (type dxil-module m) (type (unsigned-byte 32) cst-base c-1 c-0 c-7 c-6 viewid-vid))
+(defun dxil-shader-flags (m)
+  "Raw DXIL ShaderFlags for module M: raw/structured buffers (0x10), UAVsAtEveryStage (0x10000)
+   for non-fragment stages that declare a UAV, and Int64Ops (0x100000)."
+  (declare (type dxil-module m))
+  (let ((uav 0) (flags 0))
+    (declare (type (unsigned-byte 1) uav) (type (unsigned-byte 64) flags))
+    (when (> (dxm-uav-count m) 0)
+      (setq uav 1))
+    (dotimes (r (dxm-res-n m))
+      (when (= (aref (dxm-res-kind m) r) +dxil-res-uav+)
+        (setq uav 1)))
+    (when (= uav 1)
+      (setq flags #x10)
+      (when (= (dxm-stage m) +dxil-stage-vs+)
+        (setq flags (logior flags #x10000))))
+    (when (= (dxm-uses-wave m) 1)
+      (setq flags (logior flags #x80000)))
+    (when (= (dxm-uses-half m) 1)
+      ;; native half (Enable-16Bit-Types / UseNativeLowPrecision) needs both flags DXC sets
+      (setq flags (logior flags #x20 #x800000)))
+    (when (= (dxm-uses-i64 m) 1)
+      (setq flags (logior flags #x100000)))
+    flags))
+
+(defun dxil-shader-feature-info (m)
+  "SFI0 ShaderFeatureInfo bits for module M's dxil-shader-flags."
+  (declare (type dxil-module m))
+  (let ((flags (dxil-shader-flags m)) (info 0))
+    (declare (type (unsigned-byte 64) flags) (type (unsigned-byte 32) info))
+    (when (/= (logand flags #x10000) 0)
+      (setq info #x4))
+    (when (/= (logand flags #x100000) 0)
+      (setq info (logior info #x8000)))
+    (when (= (dxm-uses-wave m) 1)
+      (setq info (logior info #x4000)))
+    (when (= (dxm-uses-half m) 1)
+      (setq info (logior info #x40000)))
+    info))
+
+(defun dxil-emit-gfx-metadata (m cst-base c-1 c-0 c-7 c-6 viewid-vid flags-cst)
+  (declare (type dxil-module m) (type (unsigned-byte 32) cst-base c-1 c-0 c-7 c-6 viewid-vid flags-cst))
   (let ((n 12)
         (in-refs (dxm-tmp-in m))
         (out-refs (dxm-tmp-out m))
-        (ref-in 0) (ref-out 0) (ref-sigs 0) (ref-res1 0) (ref-res0 0) (ref-ep 0) (idx-vid 0))
-    (declare (type (unsigned-byte 32) n ref-in ref-out ref-sigs ref-res1 ref-res0 ref-ep idx-vid))
+        (ref-in 0) (ref-out 0) (ref-sigs 0) (ref-res1 0) (ref-res0 0) (ref-ep 0) (idx-vid 0)
+        (ref-flags 0))
+    (declare (type (unsigned-byte 32) n ref-in ref-out ref-sigs ref-res1 ref-res0 ref-ep idx-vid
+                   ref-flags))
     (dxil-enter-block m +bc-metadata+ 3)
     (dxil-rec-str m +md-string+ "xspe")                      ; 0
     (dxil-rec1 m +md-node+ 1)                               ; 1: !{!0}
@@ -1840,7 +2200,15 @@
       (setq n (dxil-emit-gfx-resources-md m cst-base c-1 c-0 n)
             ref-res1 (aref (dxm-tmp-offs m) 0)
             ref-res0 (aref (dxm-tmp-offs m) 1)))
-    (dxil-rec5 m +md-node+ 11 12 ref-sigs ref-res1 0)
+    (when (/= flags-cst #xFFFFFFFF)
+      (dxil-rec2 m +md-value+ +ty-i64+ (+ cst-base flags-cst))
+      (let ((flags-val (+ n 1)))
+        (declare (type (unsigned-byte 32) flags-val))
+        (setq n (+ n 1))
+        (dxil-rec2 m +md-node+ 4 flags-val)
+        (setq ref-flags (+ n 1) n (+ n 1))))
+    ;; 4 is the encoded metadata reference to !3 = i32 0.
+    (dxil-rec5 m +md-node+ 11 12 ref-sigs ref-res1 ref-flags)
     (setq ref-ep n)
     (dxil-rec-str m +md-name+ "llvm.ident")     (dxil-rec1 m +md-named-node+ 1)
     (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ 4)
@@ -1853,6 +2221,82 @@
     (dxil-rec-str m +md-name+ "dx.entryPoints") (dxil-rec1 m +md-named-node+ ref-ep)
     (dxil-exit-block m)
     0))
+
+(defun dxil-emit-body-ins (m i cst-base)
+  "Emit the buffered instruction at index I into bitcode currently inside a FUNCTION_BLOCK."
+  (declare (type dxil-module m) (type (unsigned-byte 32) i cst-base))
+  (let ((kind (aref (dxm-ins-kind m) i))
+        (op   (aref (dxm-ins-op m) i))
+        (ty   (aref (dxm-ins-ty m) i))
+        (nargs (aref (dxm-ins-nargs m) i))
+        (cur  (aref (dxm-ins-vid m) i))
+        (base (* i +dxil-arg-stride+)))
+    (declare (type (unsigned-byte 8) kind nargs)
+             (type (unsigned-byte 32) op ty cur base))
+    (cond
+      ((= kind +ins-binop+)
+       (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
+             (a1 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base)))
+         (dxil-rec3 m +func-inst-binop+ (- cur a0) (- cur a1) op)))
+      ((= kind +ins-cmp2+)
+       (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
+             (a1 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base)))
+         (dxil-rec3 m +func-inst-cmp2+ (- cur a0) (- cur a1) op)))
+      ((= kind +ins-select+)
+       (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
+             (a1 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base))
+             (a2 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 2)) cst-base)))
+         (dxil-rec3 m +func-inst-vselect+ (- cur a0) (- cur a1) (- cur a2))))
+      ((= kind +ins-cast+)
+       (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
+         (dxil-rec3 m +func-inst-cast+ (- cur a0) ty op)))
+      ((= kind +ins-extractval+)
+       (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
+             (idx (aref (dxm-ins-args m) (+ base 1))))
+         (dxil-rec2 m +func-inst-extractval+ (- cur a0) idx)))
+      ((= kind +ins-alloca+)
+       (let ((sz (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
+         (dxil-rec4 m +func-inst-alloca+ op +ty-i32+ sz 67)))
+      ((= kind +ins-load+)
+       (let ((p (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
+         (dxil-rec4 m +func-inst-load+ (- cur p) ty 3 0)))
+      ((= kind +ins-store+)
+       (let ((p (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
+             (v (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base)))
+         (dxil-rec4 m +func-inst-store+ (- cur p) (- cur v) 3 0)))
+      ((= kind +ins-br+)
+       (dxil-rec1 m +func-inst-br+ (aref (dxm-ins-args m) base)))
+      ((= kind +ins-br-cond+)
+       (let ((c (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 2)) cst-base)))
+         (dxil-rec3 m +func-inst-br+
+                    (aref (dxm-ins-args m) base)
+                    (aref (dxm-ins-args m) (+ base 1))
+                    (- cur c))))
+      ((or (= kind +ins-call+) (= kind +ins-call-helper+))
+       (let ((fvid (if (= kind +ins-call-helper+)
+                       (dxm-helper-fn-vid m)
+                       (aref (dxm-fn-vid m) op))))
+         (declare (type (unsigned-byte 32) fvid))
+         (dxil-rec-hdr m +func-inst-call+ (+ 4 nargs))
+         (dxil-rec-op m 0)
+         (dxil-rec-op m (if (= kind +ins-call-helper+) #x8010 #x8000))
+         (dxil-rec-op m ty)
+         (dxil-rec-op m (- cur fvid))
+         (dotimes (k nargs)
+           (let ((av (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base k)) cst-base)))
+             (dxil-rec-op m (- cur av))))))
+      ((= kind +ins-ret+)
+       (if (= nargs 0)
+           (dxil-rec0 m +func-inst-ret+)
+           (let ((v (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
+             (dxil-rec1 m +func-inst-ret+ (- cur v))))))))
+
+(defun dxil-emit-body (m i0 i1 cst-base)
+  (declare (type dxil-module m) (type (unsigned-byte 32) i0 i1 cst-base))
+  (let ((i i0))
+    (declare (type (unsigned-byte 32) i))
+    (loop while (< i i1) do (dxil-emit-body-ins m i cst-base) (setq i (+ i 1))))
+  0)
 
 (defun dxil-emit-bitcode (m)
   "Serialize the complete LLVM 3.7 bitcode module into M's BC buffer."
@@ -1881,30 +2325,33 @@
                    (dxil-const-i32 m sh)
                    (dxil-const-undef m (dxil-tex-ptr-ty sh extra)))
                   ((= k +dxil-res-smp+) (dxil-const-undef m +ty-smp-ptr+)))))))
-  (let* ((has-res-uav nil)
-         (c-1    (dxil-const-i32 m 1))
+  (let* ((c-1    (dxil-const-i32 m 1))
          (c-0    (dxil-const-i32 m 0))
          (c-8    (if (= (dxm-stage m) +dxil-stage-cs+) (dxil-const-i32 m 8) (dxil-const-i32 m 7)))
          (c-6    (dxil-const-i32 m 6))
          (c-4    (dxil-const-i32 m 4))
          (c-12   (dxil-const-i32 m 12))
          (c-i1-0 (dxil-const-i1 m 0))
-         (c-shf  (progn
-                   (dotimes (r (dxm-res-n m))
-                     (when (= (aref (dxm-res-kind m) r) +dxil-res-uav+)
-                       (setq has-res-uav t)))
-                   (if (= (dxm-stage m) +dxil-stage-cs+)
-                       (dxil-const-i64 m (logior (if (or (> (dxm-uav-count m) 0) has-res-uav) 16 0)
-                                                 (if (= (dxm-uses-i64 m) 1) #x100000 0)))
-                       0)))
+         (sh-flags (dxil-shader-flags m))
+         (flags-cst (if (and (/= (dxm-stage m) +dxil-stage-cs+) (/= sh-flags 0))
+                        (dxil-const-i64 m sh-flags) #xFFFFFFFF))
+         (c-shf  (if (= (dxm-stage m) +dxil-stage-cs+)
+                       (dxil-const-i64 m sh-flags)
+                       0))
          (c-uav  (if (and (= (dxm-stage m) +dxil-stage-cs+) (> (dxm-uav-count m) 0))
                      (dxil-const-undef m +ty-uav-ptr+)
                      0))
          (c-tx   (if (= (dxm-stage m) +dxil-stage-cs+) (dxil-const-i32 m (dxm-num-threads-x m)) 0))
          (c-ty   (if (= (dxm-stage m) +dxil-stage-cs+) (dxil-const-i32 m (dxm-num-threads-y m)) 0))
          (c-tz   (if (= (dxm-stage m) +dxil-stage-cs+) (dxil-const-i32 m (dxm-num-threads-z m)) 0))
+         (c-2    (dxil-const-i32 m 2))
+         (c-9    (dxil-const-i32 m 9))
+         (c-11   (dxil-const-i32 m 11))
+         (c-32   (dxil-const-i32 m 32))
          (next-vid 1))
-    (declare (type (unsigned-byte 32) c-1 c-0 c-8 c-6 c-4 c-12 c-i1-0 c-shf c-uav c-tx c-ty c-tz next-vid))
+    (declare (type (unsigned-byte 32) c-1 c-0 c-8 c-6 c-4 c-12 c-i1-0 c-shf c-uav c-tx c-ty c-tz c-2 c-9 c-11 c-32 next-vid
+                   flags-cst)
+             (type (unsigned-byte 64) sh-flags))
 
     (dxil-emit-u32 m +dxil-bc-magic+)
     (dxil-enter-block m +bc-module+ 3)
@@ -1915,6 +2362,8 @@
     (dxil-rec-hdr m +pa-grp-entry+ 6) (dxil-rec-op m 1) (dxil-rec-op m #xFFFFFFFF) (dxil-rec-op m 0) (dxil-rec-op m 18) (dxil-rec-op m 0) (dxil-rec-op m 20)
     (dxil-rec-hdr m +pa-grp-entry+ 6) (dxil-rec-op m 2) (dxil-rec-op m #xFFFFFFFF) (dxil-rec-op m 0) (dxil-rec-op m 18) (dxil-rec-op m 0) (dxil-rec-op m 21)
     (dxil-rec-hdr m +pa-grp-entry+ 4) (dxil-rec-op m 3) (dxil-rec-op m #xFFFFFFFF) (dxil-rec-op m 0) (dxil-rec-op m 18)
+    ;; group 4: nounwind noinline (compute helper: keep calls out-of-line for drivers)
+    (dxil-rec-hdr m +pa-grp-entry+ 6) (dxil-rec-op m 4) (dxil-rec-op m #xFFFFFFFF) (dxil-rec-op m 0) (dxil-rec-op m 18) (dxil-rec-op m 0) (dxil-rec-op m 14)
     (dxil-exit-block m)
 
     ;; ParamAttr Block (9)
@@ -1922,6 +2371,7 @@
     (dxil-rec1 m +pa-entry+ 1)
     (dxil-rec1 m +pa-entry+ 2)
     (dxil-rec1 m +pa-entry+ 3)
+    (dxil-rec1 m +pa-entry+ 4)
     (dxil-exit-block m)
 
     ;; Type Block (17)
@@ -1937,7 +2387,11 @@
       (when (/= (logand (dxm-fn-used m) (ash 1 slot)) 0)
         (setf (aref (dxm-fn-vid m) slot) next-vid)
         (setq next-vid (wrap 32 (+ next-vid 1)))
-        (dxil-emit-fn-decl m (dxil-fn-type-of slot) 1 (dxil-fn-attr-of slot))))
+        (dxil-emit-fn-decl m (dxil-fn-type-of m slot) 1 (dxil-fn-attr-of slot))))
+    (when (= (dxm-need-helper m) 1)
+      (setf (dxm-helper-fn-vid m) next-vid)
+      (setq next-vid (wrap 32 (+ next-vid 1)))
+      (dxil-emit-fn-decl-link m +ty-fn-helper+ 0 3 4 8))
 
     ;; Constants Block (11)
     (let ((cst-base next-vid)
@@ -1957,6 +2411,17 @@
             ((= kind 2) (dxil-rec0 m +cst-null+))
             ((= kind 3) (dxil-rec0 m +cst-undef+))
             ((= kind 1) (dxil-rec1 m +cst-float+ val))
+            ((= kind 4)
+             (let ((a val))
+               (declare (type (unsigned-byte 32) a))
+               (dxil-rec-hdr m +cst-aggregate+ (aref (dxm-agg-nf m) a))
+               (dxil-rec-op m (+ cst-base (aref (dxm-agg-f0 m) a)))
+               (when (>= (aref (dxm-agg-nf m) a) 2)
+                 (dxil-rec-op m (+ cst-base (aref (dxm-agg-f1 m) a))))
+               (when (>= (aref (dxm-agg-nf m) a) 3)
+                 (dxil-rec-op m (+ cst-base (aref (dxm-agg-f2 m) a))))
+               (when (>= (aref (dxm-agg-nf m) a) 4)
+                 (dxil-rec-op m (+ cst-base (aref (dxm-agg-f3 m) a))))))
             ((= ty +ty-i64+) (dxil-rec1 m +cst-integer+ (dxil-zigzag-u64 val)))
             (t (dxil-rec1 m +cst-integer+ (dxil-zigzag-i32 (ldb (byte 32 0) val)))))))
       (when (and (/= (dxm-stage m) +dxil-stage-cs+) (> (dxm-viewid-n m) 0))
@@ -1969,17 +2434,31 @@
       (setq next-vid (wrap 32 (+ cst-base (dxm-cst-n m)
                                  (if (and (/= (dxm-stage m) +dxil-stage-cs+) (> (dxm-viewid-n m) 0)) 1 0))))
 
-      ;; Assign instruction value IDs before emitting metadata / function body
-      (let ((iv next-vid))
-        (declare (type (unsigned-byte 32) iv))
-        (dotimes (i (dxm-ins-n m))
+      ;; Assign instruction value IDs before emitting metadata / function body.
+      ;; A helper function (if used) has 8 arguments whose value IDs follow main's
+      ;; instructions and precede the helper body's instructions.
+      (let ((iv next-vid)
+            (base next-vid)
+            (main-n (if (= (dxm-need-helper m) 1) (dxm-helper-ins-start m) (dxm-ins-n m))))
+        (declare (type (unsigned-byte 32) iv base main-n))
+        (dotimes (i main-n)
           (setf (aref (dxm-ins-vid m) i) iv)
           (when (= (aref (dxm-ins-has-res m) i) 1)
-            (setq iv (wrap 32 (+ iv 1))))))
+            (setq iv (wrap 32 (+ iv 1)))))
+        (when (= (dxm-need-helper m) 1)
+          ;; Function-local value IDs restart after the module's constants for each
+          ;; function's body; the helper's eight arguments precede its instructions.
+          (setq iv base)
+          (setf (dxm-helper-arg-base m) iv)
+          (setq iv (wrap 32 (+ iv 8)))
+          (loop for i from main-n below (dxm-ins-n m)
+                do (setf (aref (dxm-ins-vid m) i) iv)
+                   (when (= (aref (dxm-ins-has-res m) i) 1)
+                     (setq iv (wrap 32 (+ iv 1)))))))
 
       ;; Metadata Block (15)
       (if (/= (dxm-stage m) +dxil-stage-cs+)
-          (dxil-emit-gfx-metadata m cst-base c-1 c-0 c-8 c-6 viewid-vid)
+          (dxil-emit-gfx-metadata m cst-base c-1 c-0 c-8 c-6 viewid-vid flags-cst)
           (progn
             (dxil-enter-block m +bc-metadata+ 3)
             (dxil-rec-str m +md-string+ "xspe")                      ; 0
@@ -1987,8 +2466,8 @@
             (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-1))      ; 2: i32 1
             (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-0))      ; 3: i32 0
             (dxil-rec2 m +md-node+ 3 4)                             ; 4: !{1, 0}
-            (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-8))      ; 5: i32 8
-            (dxil-rec2 m +md-node+ 3 6)                             ; 6: !{1, 8}
+            (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-9))      ; 5: i32 9
+            (dxil-rec2 m +md-node+ 3 6)                             ; 6: !{1, 9}
             (dxil-rec-str m +md-string+ "cs")                        ; 7
             (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-6))      ; 8: i32 6
             (dxil-rec3 m +md-node+ 8 9 4)                           ; 9: !{"cs", 6, 0}
@@ -1999,16 +2478,31 @@
             (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-ty))     ; 14
             (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-tz))     ; 15
             (dxil-rec3 m +md-node+ 14 15 16)                        ; 16: !{tx, ty, tz}
+            (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-6))      ; 17: i32 6
             (if (> (dxm-res-n m) 0)
-                (let ((n 17) (res-n (dxm-res-n m)) (res-md (dxm-res-md m))
+                (let ((n 18) (res-n (dxm-res-n m)) (res-md (dxm-res-md m))
                       (c0 (+ cst-base c-0)) (c1 (+ cst-base c-1))
                       (uav-refs (dxm-tmp-in m)) (uav-n 0)
                       (ref-srvs 0) (ref-uavs 0) (ref-cbvs 0) (ref-smps 0)
-                      (n-srv 0) (n-cbv 0) (n-smp 0) (ref-ep-props 0))
-                  (declare (type (unsigned-byte 32) n c0 c1 ref-srvs ref-uavs ref-cbvs ref-smps ref-ep-props)
+                      (n-srv 0) (n-cbv 0) (n-smp 0) (ref-ep-props 0)
+                      (ref-shf 0) (ref-tag 0) (ref-wave 0))
+                  (declare (type (unsigned-byte 32) n c0 c1 ref-srvs ref-uavs ref-cbvs ref-smps ref-ep-props
+                                         ref-shf ref-tag ref-wave)
                            (type (unsigned-byte 8) res-n uav-n n-srv n-cbv n-smp))
-                  (dxil-rec2 m +md-value+ +ty-i64+ (+ cst-base c-shf)) (setq n (+ n 1))
-                  (dxil-rec4 m +md-node+ 4 n 13 17)                   (setq n (+ n 1) ref-ep-props n)
+                  (dxil-rec2 m +md-value+ +ty-i64+ (+ cst-base c-shf)) (setq n (+ n 1) ref-shf n)
+                  (if (= (dxm-wave-size m) 32)
+                      (progn
+                        (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-11))  (setq n (+ n 1) ref-tag n)
+                        (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-32))  (setq n (+ n 1))
+                        (dxil-rec1 m +md-node+ n)                            (setq n (+ n 1) ref-wave n)
+                        (dxil-rec-hdr m +md-node+ 6)
+                        (dxil-rec-op m 4) (dxil-rec-op m ref-shf) (dxil-rec-op m 13)
+                        (dxil-rec-op m 17) (dxil-rec-op m ref-tag) (dxil-rec-op m ref-wave))
+                      (progn
+                        (dxil-rec-hdr m +md-node+ 4)
+                        (dxil-rec-op m 4) (dxil-rec-op m ref-shf) (dxil-rec-op m 13)
+                        (dxil-rec-op m 17)))
+                  (setq n (+ n 1) ref-ep-props n)
                   (let ((remp 0) (rc0 0) (rc1 0) (r12 0) (ri0 0) (rt 0)
                         (rsrv-f32 0) (rsrv-i32 0) (rsrv-u32 0)
                         (n-srv-f32 0) (n-srv-i32 0) (n-srv-u32 0))
@@ -2020,16 +2514,6 @@
                     (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-12)) (setq r12 (+ n 1) n (+ n 1))
                     (dxil-rec2 m +md-value+ +ty-i1+ (+ cst-base c-i1-0)) (setq ri0 (+ n 1) n (+ n 1))
                     (dxil-rec2 m +md-node+ 3 13)          (setq rt (+ n 1) n (+ n 1))
-                    (when (> (dxm-uav-count m) 0)
-                      (let ((ruav 0))
-                        (declare (type (unsigned-byte 32) ruav))
-                        (dxil-rec2 m +md-value+ +ty-uav-ptr+ (+ cst-base c-uav)) (setq ruav (+ n 1) n (+ n 1))
-                        (dxil-rec-hdr m +md-node+ 11)
-                        (dxil-rec-op m 4) (dxil-rec-op m ruav) (dxil-rec-op m remp) (dxil-rec-op m 4)
-                        (dxil-rec-op m 4) (dxil-rec-op m 3) (dxil-rec-op m r12) (dxil-rec-op m ri0)
-                        (dxil-rec-op m ri0) (dxil-rec-op m ri0) (dxil-rec-op m rt)
-                        (setq n (+ n 1))
-                        (setf (aref uav-refs uav-n) n uav-n (wrap 8 (+ uav-n 1)))))
                     (dotimes (r res-n)
                       (when (= (aref (dxm-res-kind m) r) +dxil-res-srv+)
                         (setq n-srv (wrap 8 (+ n-srv 1)))
@@ -2139,48 +2623,75 @@
                           (dxil-rec-op m (aref res-md r))))
                       (setq n (+ n 1) ref-smps n))
                     (dxil-rec4 m +md-node+ ref-srvs ref-uavs ref-cbvs ref-smps)
-                    (let ((ref-res (+ n 1)) (ref-ep 0))
-                      (declare (type (unsigned-byte 32) ref-res ref-ep))
+                    (let ((ref-res (+ n 1)) (ref-ep 0) (ref-ver 0) (ref-model 0) (r2 0))
+                      (declare (type (unsigned-byte 32) ref-res ref-ep ref-ver ref-model r2))
                       (setq n (+ n 1))
                       (dxil-rec5 m +md-node+ 11 12 0 ref-res ref-ep-props)
                       (setq ref-ep (+ n 1))
+                      (setq r2 (+ n 2)
+                            ref-ver (+ n 2)
+                            ref-model (+ n 3))
+                      (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-6))
+                      (dxil-rec2 m +md-node+ 3 r2)
+                      (dxil-rec3 m +md-node+ 8 9 r2)
                       (dxil-rec-str m +md-name+ "llvm.ident")     (dxil-rec1 m +md-named-node+ 1)
-                      (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ 4)
+                      (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ ref-ver)
                       (dxil-rec-str m +md-name+ "dx.valver")      (dxil-rec1 m +md-named-node+ 6)
-                      (dxil-rec-str m +md-name+ "dx.shaderModel") (dxil-rec1 m +md-named-node+ 9)
+                      (dxil-rec-str m +md-name+ "dx.shaderModel") (dxil-rec1 m +md-named-node+ ref-model)
                       (dxil-rec-str m +md-name+ "dx.resources")   (dxil-rec1 m +md-named-node+ (- ref-res 1))
                       (dxil-rec-str m +md-name+ "dx.entryPoints") (dxil-rec1 m +md-named-node+ (- ref-ep 1)))))
                 (if (> (dxm-uav-count m) 0)
                     (progn
-                      (dxil-rec2 m +md-value+ +ty-i64+ (+ cst-base c-shf))  ; 17: i64 16
-                      (dxil-rec4 m +md-node+ 4 18 13 17)                    ; 18: !{0, i64 16, 4, !16}
-                      (dxil-rec2 m +md-value+ +ty-uav-ptr+ (+ cst-base c-uav)) ; 19: uav* undef
-                      (dxil-rec-str m +md-string+ "")                       ; 20: !""
-                      (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-12))   ; 21: i32 12
-                      (dxil-rec2 m +md-value+ +ty-i1+ (+ cst-base c-i1-0))  ; 22: i1 false
-                      (dxil-rec2 m +md-node+ 3 13)                          ; 23: !{1, 4}
-                      ;; 24: !{0, uav* undef, !"", 0, 0, 1, 12, false, false, false, !23}
+                      (dxil-rec2 m +md-value+ +ty-i64+ (+ cst-base c-shf))  ; 18: i64
+                      (dxil-rec4 m +md-node+ 4 19 13 17)                    ; 19: !{0, i64, 4, !16}
+                      (dxil-rec2 m +md-value+ +ty-uav-ptr+ (+ cst-base c-uav)) ; 20: uav* undef
+                      (dxil-rec-str m +md-string+ "")                       ; 21: !""
+                      (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-12))   ; 22: i32 12
+                      (dxil-rec2 m +md-value+ +ty-i1+ (+ cst-base c-i1-0))  ; 23: i1 false
+                      (dxil-rec2 m +md-node+ 3 13)                          ; 24: !{1, 4}
+                      ;; 25: !{0, uav* undef, !"", 0, 0, 1, 12, false, false, false, !24}
                       (dxil-rec-hdr m +md-node+ 11)
-                      (dxil-rec-op m 4) (dxil-rec-op m 20) (dxil-rec-op m 21) (dxil-rec-op m 4)
-                      (dxil-rec-op m 4) (dxil-rec-op m 3) (dxil-rec-op m 22) (dxil-rec-op m 23)
-                      (dxil-rec-op m 23) (dxil-rec-op m 23) (dxil-rec-op m 24)
-                      (dxil-rec1 m +md-node+ 25)                            ; 25: !{!24}
-                      (dxil-rec4 m +md-node+ 0 26 0 0)                      ; 26: !{null, !25, null, null}
-                      (dxil-rec5 m +md-node+ 11 12 0 27 19)                 ; 27: !{@main, "main", null, !26, !18}
+                      (dxil-rec-op m 4) (dxil-rec-op m 21) (dxil-rec-op m 22) (dxil-rec-op m 4)
+                      (dxil-rec-op m 4) (dxil-rec-op m 3) (dxil-rec-op m 23) (dxil-rec-op m 24)
+                      (dxil-rec-op m 24) (dxil-rec-op m 24) (dxil-rec-op m 25)
+                      (dxil-rec1 m +md-node+ 26)                            ; 26: !{!25}
+                      (dxil-rec4 m +md-node+ 0 27 0 0)                      ; 27: !{null, !26, null, null}
+                      (dxil-rec5 m +md-node+ 11 12 0 28 20)                 ; 28: !{@main, "main", null, !27, !19}
+                      (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-6))    ; 29: i32 2
+                      (dxil-rec2 m +md-node+ 3 30)                          ; 30: !{1, 2}
+                      (dxil-rec3 m +md-node+ 8 9 30)                        ; 31: !{"cs", 6, 2}
                       (dxil-rec-str m +md-name+ "llvm.ident")     (dxil-rec1 m +md-named-node+ 1)
-                      (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ 4)
+                      (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ 30)
                       (dxil-rec-str m +md-name+ "dx.valver")      (dxil-rec1 m +md-named-node+ 6)
-                      (dxil-rec-str m +md-name+ "dx.shaderModel") (dxil-rec1 m +md-named-node+ 9)
-                      (dxil-rec-str m +md-name+ "dx.resources")   (dxil-rec1 m +md-named-node+ 26)
-                      (dxil-rec-str m +md-name+ "dx.entryPoints") (dxil-rec1 m +md-named-node+ 27))
+                      (dxil-rec-str m +md-name+ "dx.shaderModel") (dxil-rec1 m +md-named-node+ 31)
+                      (dxil-rec-str m +md-name+ "dx.resources")   (dxil-rec1 m +md-named-node+ 27)
+                      (dxil-rec-str m +md-name+ "dx.entryPoints") (dxil-rec1 m +md-named-node+ 28))
                     (progn
-                      (dxil-rec2 m +md-node+ 13 17)                         ; 17: !{4, !16}
-                      (dxil-rec5 m +md-node+ 11 12 0 0 18)                  ; 18: !{@main, "main", null, null, !17}
-                      (dxil-rec-str m +md-name+ "llvm.ident")     (dxil-rec1 m +md-named-node+ 1)
-                      (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ 4)
-                      (dxil-rec-str m +md-name+ "dx.valver")      (dxil-rec1 m +md-named-node+ 6)
-                      (dxil-rec-str m +md-name+ "dx.shaderModel") (dxil-rec1 m +md-named-node+ 9)
-                      (dxil-rec-str m +md-name+ "dx.entryPoints") (dxil-rec1 m +md-named-node+ 18))))
+                      (let ((n 18) (ref-tag 0) (ref-wave 0) (ref-props 0)
+                            (ep-idx 0) (v6-id 0) (ver-idx 0) (model-idx 0))
+                        (declare (type (unsigned-byte 32) n ref-tag ref-wave ref-props
+                                       ep-idx v6-id ver-idx model-idx))
+                        (if (= (dxm-wave-size m) 32)
+                            (progn
+                              (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-11)) (setq n (+ n 1) ref-tag n)
+                              (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-32)) (setq n (+ n 1))
+                              (dxil-rec1 m +md-node+ n) (setq n (+ n 1) ref-wave n)
+                              (dxil-rec4 m +md-node+ 13 17 ref-tag ref-wave))
+                            (dxil-rec2 m +md-node+ 13 17))
+                        (setq ref-props (+ n 1) n (+ n 1))
+                        (dxil-rec5 m +md-node+ 11 12 0 0 ref-props)
+                        (setq ep-idx n n (+ n 1))
+                        (dxil-rec2 m +md-value+ +ty-i32+ (+ cst-base c-6))
+                        (setq v6-id (+ n 1) n (+ n 1))
+                        (dxil-rec2 m +md-node+ 3 v6-id)
+                        (setq ver-idx n n (+ n 1))
+                        (dxil-rec3 m +md-node+ 8 9 v6-id)
+                        (setq model-idx n n (+ n 1))
+                        (dxil-rec-str m +md-name+ "llvm.ident")     (dxil-rec1 m +md-named-node+ 1)
+                        (dxil-rec-str m +md-name+ "dx.version")     (dxil-rec1 m +md-named-node+ ver-idx)
+                        (dxil-rec-str m +md-name+ "dx.valver")      (dxil-rec1 m +md-named-node+ 6)
+                        (dxil-rec-str m +md-name+ "dx.shaderModel") (dxil-rec1 m +md-named-node+ model-idx)
+                        (dxil-rec-str m +md-name+ "dx.entryPoints") (dxil-rec1 m +md-named-node+ ep-idx)))))
             (dxil-exit-block m)))
 
       ;; Value Symbol Table Block (14)
@@ -2189,73 +2700,23 @@
       (dotimes (slot +dfn-count+)
         (when (/= (logand (dxm-fn-used m) (ash 1 slot)) 0)
           (dxil-emit-fn-name m slot (aref (dxm-fn-vid m) slot))))
+      (when (= (dxm-need-helper m) 1)
+        (dxil-rec-str-pfx m +vst-entry+ (dxm-helper-fn-vid m) "hmma_helper"))
       (dxil-exit-block m)
 
       ;; Function Block (12) for @main
-      (dxil-enter-block m +bc-function+ 4)
-      (dxil-rec1 m +func-declareblocks+ (max 1 (dxm-term-n m)))
-      (dotimes (i (dxm-ins-n m))
-        (let ((kind (aref (dxm-ins-kind m) i))
-              (op   (aref (dxm-ins-op m) i))
-              (ty   (aref (dxm-ins-ty m) i))
-              (nargs (aref (dxm-ins-nargs m) i))
-              (cur  (aref (dxm-ins-vid m) i))
-              (base (* i +dxil-arg-stride+)))
-          (declare (type (unsigned-byte 8) kind nargs)
-                   (type (unsigned-byte 32) op ty cur base))
-          (cond
-            ((= kind +ins-binop+)
-             (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
-                   (a1 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base)))
-               (dxil-rec3 m +func-inst-binop+ (- cur a0) (- cur a1) op)))
-            ((= kind +ins-cmp2+)
-             (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
-                   (a1 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base)))
-               (dxil-rec3 m +func-inst-cmp2+ (- cur a0) (- cur a1) op)))
-            ((= kind +ins-select+)
-             (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
-                   (a1 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base))
-                   (a2 (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 2)) cst-base)))
-               (dxil-rec3 m +func-inst-vselect+ (- cur a0) (- cur a1) (- cur a2))))
-            ((= kind +ins-cast+)
-             (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
-               (dxil-rec3 m +func-inst-cast+ (- cur a0) ty op)))
-            ((= kind +ins-extractval+)
-             (let ((a0 (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
-                   (idx (aref (dxm-ins-args m) (+ base 1))))
-               (dxil-rec2 m +func-inst-extractval+ (- cur a0) idx)))
-            ((= kind +ins-alloca+)
-             (let ((sz (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
-               (dxil-rec4 m +func-inst-alloca+ op +ty-i32+ sz 67)))
-            ((= kind +ins-load+)
-             (let ((p (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base)))
-               (dxil-rec4 m +func-inst-load+ (- cur p) ty 3 0)))
-            ((= kind +ins-store+)
-             (let ((p (dxil-resolve-vref m (aref (dxm-ins-args m) base) cst-base))
-                   (v (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 1)) cst-base)))
-               (dxil-rec4 m +func-inst-store+ (- cur p) (- cur v) 3 0)))
-            ((= kind +ins-br+)
-             (dxil-rec1 m +func-inst-br+ (aref (dxm-ins-args m) base)))
-            ((= kind +ins-br-cond+)
-             (let ((c (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base 2)) cst-base)))
-               (dxil-rec3 m +func-inst-br+
-                          (aref (dxm-ins-args m) base)
-                          (aref (dxm-ins-args m) (+ base 1))
-                          (- cur c))))
-            ((= kind +ins-call+)
-             (let ((fvid (aref (dxm-fn-vid m) op)))
-               (declare (type (unsigned-byte 32) fvid))
-               (dxil-rec-hdr m +func-inst-call+ (+ 4 nargs))
-               (dxil-rec-op m 0)
-               (dxil-rec-op m #x8000)
-               (dxil-rec-op m ty)
-               (dxil-rec-op m (- cur fvid))
-               (dotimes (k nargs)
-                 (let ((av (dxil-resolve-vref m (aref (dxm-ins-args m) (+ base k)) cst-base)))
-                   (dxil-rec-op m (- cur av))))))
-            ((= kind +ins-ret+)
-             (dxil-rec0 m +func-inst-ret+)))))
-      (dxil-exit-block m))
+      (let ((main-n (if (= (dxm-need-helper m) 1) (dxm-helper-ins-start m) (dxm-ins-n m)))
+            (main-term (if (= (dxm-need-helper m) 1) (dxm-main-term-n m) (dxm-term-n m))))
+        (declare (type (unsigned-byte 32) main-n main-term))
+        (dxil-enter-block m +bc-function+ 4)
+        (dxil-rec1 m +func-declareblocks+ (max 1 main-term))
+        (dxil-emit-body m 0 main-n cst-base)
+        (dxil-exit-block m)
+        (when (= (dxm-need-helper m) 1)
+          (dxil-enter-block m +bc-function+ 4)
+          (dxil-rec1 m +func-declareblocks+ 1)
+          (dxil-emit-body m main-n (dxm-ins-n m) cst-base)
+          (dxil-exit-block m))))
 
     (dxil-exit-block m)
     (dxil-align32 m)
@@ -2485,7 +2946,7 @@
     ;; SFI0
     (dxil-out-fourcc m 83 70 73 48)
     (dxil-out-u32 m 8)
-    (dxil-out-u32 m (if (= (dxm-uses-i64 m) 1) #x8000 0))
+    (dxil-out-u32 m (dxil-shader-feature-info m))
     (dxil-out-u32 m 0)
     ;; ISG1 & OSG1
     (dxil-out-sig-chunk m 73 83 71 49 n-in (dxm-sig-in-sem m) (dxm-sig-in-idx m)
@@ -2594,7 +3055,7 @@
       (return-from dxil-finish (dxil-finish-gfx m bc-bytes)))
     (let* ((dxil-words (wrap 32 (+ 6 (floor bc-bytes 4))))
            (dxil-sz (wrap 32 (* dxil-words 4)))
-           (uav-n (if (> (dxm-uav-count m) 0) 1 0))
+           (uav-n 0)
            (res-total (+ uav-n (dxm-res-n m)))
            (psv-sz (if (> res-total 0) (+ 76 4 (* 24 res-total)) 76))
            (hdr-sz 52) ;; 32-byte DXBC header + 5 part offsets (20 bytes)
@@ -2618,10 +3079,10 @@
       (dxil-out-u32 m off-osg1)
       (dxil-out-u32 m off-psv0)
       (dxil-out-u32 m off-dxil)
-      ;; SFI0 (8 bytes): ShaderFeatureInfo flags (64-bit, #x8000 when Int64Ops is used)
+      ;; SFI0 (8 bytes): ShaderFeatureInfo flags (64-bit)
       (dxil-out-fourcc m 83 70 73 48)
       (dxil-out-u32 m 8)
-      (dxil-out-u32 m (if (= (dxm-uses-i64 m) 1) #x8000 0))
+      (dxil-out-u32 m (dxil-shader-feature-info m))
       (dxil-out-u32 m 0)
       ;; ISG1 (8 bytes)
       (dxil-out-fourcc m 73 83 71 49)
@@ -2633,8 +3094,14 @@
       (dxil-out-fourcc m 80 83 86 48)
       (dxil-out-u32 m psv-sz)
       (dxil-out-u32 m 52) ; sizeof(PSVRuntimeInfo2)
-      (dotimes (i 5) (dxil-out-u32 m 0))
-      (dxil-out-u32 m #xFFFFFFFF)
+      (dotimes (i 4) (dxil-out-u32 m 0))
+      (if (= (dxm-wave-size m) 32)
+          (progn
+            (dxil-out-u32 m 32) ; MinimumExpectedWaveLaneCount
+            (dxil-out-u32 m 32)) ; MaximumExpectedWaveLaneCount
+          (progn
+            (dxil-out-u32 m 0)
+            (dxil-out-u32 m #xFFFFFFFF)))
       (dxil-out-u32 m 5) ; Compute Shader
       (dxil-out-u32 m 0)
       (dxil-out-u32 m 0)
@@ -2680,10 +3147,10 @@
       ;; DXIL part
       (dxil-out-fourcc m 68 88 73 76)
       (dxil-out-u32 m dxil-sz)
-      (dxil-out-u32 m #x00050060) ; cs_6_0
+      (dxil-out-u32 m #x00050066) ; cs_6_6
       (dxil-out-u32 m dxil-words)
       (dxil-out-u32 m +dxil-part-magic+)
-      (dxil-out-u32 m #x00000100) ; DXIL 1.0
+      (dxil-out-u32 m #x00000106) ; DXIL 1.6
       (dxil-out-u32 m 16)
       (dxil-out-u32 m bc-bytes)
       (dotimes (i bc-bytes)

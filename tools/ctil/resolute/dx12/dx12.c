@@ -421,6 +421,20 @@ int32_t CTIL_N(host_dx12_debug_check)(void)
 	return CTIL_N(dx12_poll_debug_messages)("host_dx12_debug_check");
 }
 
+uint32_t CTIL_N(host_dx12_device_wave_lane_max)(uint64_t device)
+{
+	ID3D12Device *dev = (ID3D12Device *)(uintptr_t)device;
+	D3D12_FEATURE_DATA_D3D12_OPTIONS1 opt;
+	HRESULT hr;
+	if (!dev)
+		return 0;
+	memset(&opt, 0, sizeof opt);
+	hr = ID3D12Device_CheckFeatureSupport(dev, D3D12_FEATURE_D3D12_OPTIONS1, &opt, sizeof opt);
+	if (FAILED(hr) || !opt.WaveOps)
+		return 0;
+	return opt.WaveLaneCountMax;
+}
+
 /* ---- Adapter selection ------------------------------------------------------------------------- */
 
 static void wchar_to_utf8(const WCHAR *w, char *out, size_t cap)
@@ -705,7 +719,8 @@ uint64_t CTIL_N(host_dx12_descriptor_heap_cpu_start)(uint64_t heap)
 	D3D12_CPU_DESCRIPTOR_HANDLE cpu;
 	if (!h)
 		return 0;
-	cpu = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(h);
+	memset(&cpu, 0, sizeof cpu);
+	ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(h, &cpu);
 	return (uint64_t)cpu.ptr;
 }
 
@@ -715,7 +730,8 @@ uint64_t CTIL_N(host_dx12_descriptor_heap_gpu_start)(uint64_t heap)
 	D3D12_GPU_DESCRIPTOR_HANDLE gpu;
 	if (!h)
 		return 0;
-	gpu = ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(h);
+	memset(&gpu, 0, sizeof gpu);
+	ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(h, &gpu);
 	return (uint64_t)gpu.ptr;
 }
 
@@ -953,7 +969,7 @@ uint64_t CTIL_N(host_dx12_create_root_signature)(uint64_t device, uint64_t p_des
 {
 	ID3D12Device *dev = (ID3D12Device *)(uintptr_t)device;
 	const Dx12RootSignatureDesc *in_rs = (const Dx12RootSignatureDesc *)(uintptr_t)p_desc;
-	D3D12_ROOT_PARAMETER params[32];
+	D3D12_ROOT_PARAMETER params[64];
 	D3D12_DESCRIPTOR_RANGE ranges[64];
 	D3D12_STATIC_SAMPLER_DESC samplers[16];
 	D3D12_ROOT_SIGNATURE_DESC rs_desc;
@@ -963,7 +979,7 @@ uint64_t CTIL_N(host_dx12_create_root_signature)(uint64_t device, uint64_t p_des
 	uint32_t i, j, r_used = 0;
 	HRESULT hr;
 
-	if (!dev || !in_rs || in_rs->num_parameters > 32 || in_rs->num_static_samplers > 16)
+	if (!dev || !in_rs || in_rs->num_parameters > 64 || in_rs->num_static_samplers > 16)
 		return 0;
 	memset(params, 0, sizeof params);
 	memset(ranges, 0, sizeof ranges);
@@ -1263,6 +1279,14 @@ void CTIL_N(host_dx12_cmd_set_graphics_root_shader_resource_view)(uint64_t cmd_l
 	ID3D12GraphicsCommandList *cl = (ID3D12GraphicsCommandList *)(uintptr_t)cmd_list;
 	if (cl)
 		ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl, root_idx, gpu_va);
+}
+
+void CTIL_N(host_dx12_cmd_set_graphics_root_unordered_access_view)(uint64_t cmd_list, uint32_t root_idx,
+	uint64_t gpu_va)
+{
+	ID3D12GraphicsCommandList *cl = (ID3D12GraphicsCommandList *)(uintptr_t)cmd_list;
+	if (cl)
+		ID3D12GraphicsCommandList_SetGraphicsRootUnorderedAccessView(cl, root_idx, gpu_va);
 }
 
 void CTIL_N(host_dx12_cmd_set_compute_root_descriptor_table)(uint64_t cmd_list, uint32_t root_idx, uint64_t gpu_handle)

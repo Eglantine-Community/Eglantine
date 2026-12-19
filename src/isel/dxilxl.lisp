@@ -41,6 +41,7 @@
       (declare (ignore nargs))
       (or (eq kind :f32)
           (and (consp op) (eq (car op) :tex) (not (eq (second op) :query)))
+          (and (consp op) (eq (car op) :f32-to-half))
           (and (stringp op)
                (or (and (> (length op) 1) (char-equal (char op 0) #\f))
                    (member op '("sqrt" "rsqrt" "exp" "log" "sin" "cos" "isnan" "isinf"
@@ -50,7 +51,7 @@
   (defun dxilxl-leaf-form (name x kind arrays)
     "Form producing SSA value reference for matcher leaf X of KIND."
     (flet ((s (suffix) (gpuxl-sym name suffix)))
-      (cond ((eq kind :handle) (gpuxl-common-leaf-form name x kind arrays))
+      (cond ((eq kind :handle) (gpuxl-common-leaf-form name x kind arrays :allow-array-handle t))
             ((and (eq kind :f32) (integerp x))
              `(progn (setf (,(s "FLOATS") x) 1) (,(s "CONST-F32") x ,(ldb (byte 32 0) x))))
             ((eq kind :f32)
@@ -60,7 +61,7 @@
              (if (eq kind :bool)
                  `(,(s "CONST-I1") x ,(if (= x 0) 0 1))
                  `(,(s "CONST-I32") x ,(ldb (byte 32 0) x))))
-            (t (or (gpuxl-common-leaf-form name x kind arrays)
+            (t (or (gpuxl-common-leaf-form name x kind arrays :allow-array-handle t)
                    (if (eq kind :bool)
                        `(,(s "CONST-I1") x (if (= ,x 0) 0 1))
                        `(,(s "CONST-I32") x (wrap 32 ,x))))))))
@@ -78,6 +79,10 @@
          (let ((k (position (second op) *gpuxl-arrays* :key #'car)))
            (unless k (error "define-dxil-translator ~S: undeclared array ~S" name (second op)))
            `(,(gpuxl-sym name "ARRAY-AT") x ,k a)))
+        ((and (consp op) (eq (car op) :half-to-f32))
+         `(isa.dxil:dxil-emit-half-to-f32 m a))
+        ((and (consp op) (eq (car op) :f32-to-half))
+         `(isa.dxil:dxil-emit-f32-to-half m a 1))
         ((and (consp op) (eq (car op) :tex))
          (destructuring-bind (what dim mode flags k) (cdr op)
            `(,(gpuxl-sym name "TEX") x ,(ecase what (:sample 0) (:fetch 1) (:gather 2) (:query 3))
@@ -472,9 +477,12 @@
         (progn (isa.dxil:dxil-emit-uav-store-handle m handle widx val) 0))))
 
 (defmacro define-dxil-translator (name &key isa (host :dxil-gpu) hosts names decode guard skip arrays io
-                                            track-handle (code-words 4096) (uniform-range 8256) (combine 1))
+                                            track-handle custom pre-finish entry
+                                            (code-words 4096) (uniform-range 8256) (combine 1)
+                                            (float-model nil float-model-p))
     "Define a static-Lisp run-time translator NAME from guest ISA onto DXIL bitcode."
-    (let* ((combine (if (and combine (symbolp combine)) (symbol-value combine) combine))
+    (let ((*grv-float-model* (if float-model-p float-model *grv-float-model*)))
+      (let* ((combine (if (and combine (symbolp combine)) (symbol-value combine) combine))
            (entries (dxilxl-entries (or hosts (list host))))
            (host-table (second (first entries)))
            (all-tilings (mapcar (lambda (e)
@@ -525,6 +533,15 @@
                  (nmax *gpuxl-max-steps*) (tmax *gpuxl-max-tests*)
                  (tab (s "*STEPS*"))
                  (dyn-size (let ((st (core::find-stack isa nil))) (if st (eval (getf st :size)) 0))))
+            (let ((custom-cases
+                    (loop for (iname fn) in custom
+                          for insn = (find-insn isa iname)
+                          collect `(,(insn-index insn) (,fn x word pc))))
+                  (custom-indices (loop for (iname nil) in custom
+                                        collect (insn-index (find-insn isa iname)))))
+              (setq cases
+                    (append custom-cases
+                            (remove-if (lambda (c) (member (car c) custom-indices)) cases))))
             `(progn
                (defstruct (,(s "XL") (:conc-name ,(s "")))
                  (m (isa.dxil:make-dxil-module) :type isa.dxil:dxil-module)
@@ -544,6 +561,13 @@
                  ,(gpuxl-arr-slot 'srv-handles :u32 20) ,(gpuxl-arr-slot 'smp-handles :u32 20)
                  ,(gpuxl-arr-slot 'tex-key :u32 11)
                  (win-used 0 :type u1) (win-handle 0 :type u32) (cur-part 0 :type u8)
+                 (comp-cbv1-handle 0 :type u32) (comp-u0-handle 0 :type u32) (comp-u1-handle 0 :type u32)
+                 (comp-m0 0 :type u32) (comp-m1 0 :type u32) (comp-m2 0 :type u32) (comp-m3 0 :type u32)
+                 (comp-m4 0 :type u32) (comp-m5 0 :type u32) (comp-m6 0 :type u32) (comp-m7 0 :type u32)
+                 (comp-m8 0 :type u32) (comp-m9 0 :type u32) (comp-m10 0 :type u32) (comp-m11 0 :type u32)
+                 (comp-shared-base 0 :type u32) (comp-img-handle #xFFFFFFFF :type u32)
+                 (comp-tx 1 :type u32) (comp-ty 1 :type u32) (comp-tz 1 :type u32)
+                 (comp-hmma-used 0 :type u8)
                  ,@(dxilxl-flow-slots code-words (core::find-stack isa nil)))
 
                ,@(gpuxl-table-def-forms tab table)
@@ -914,6 +938,7 @@
 
                (defun ,(s "OUTPUTS") (x)
                  (declare (type ,(s "XL") x))
+                 (when (/= (,(s "STAGE") x) (gfx-code shade-stage compute))
                  (let* ((m (,(s "M") x)) (f (,(s "IFACE") x))
                         (z (isa.dxil:dxil-const-f32 m 0))
                         (zi (isa.dxil:dxil-const-i32 m 0)))
@@ -946,7 +971,7 @@
                                (if is-i32
                                    (isa.dxil:dxil-emit-store-output-i32 m sig 0 k v)
                                    (isa.dxil:dxil-emit-store-output m sig 0 k v))))))))
-                   nil))
+                   nil)))
 
                (defun ,(s "ENTRY-BLOCK") (x)
                  (declare (type ,(s "XL") x))
@@ -1015,6 +1040,7 @@
                                       (dotimes (k ,cnt)
                                         (when (/= (aref (,(s arr) x) k) 0)
                                           (isa.dxil:dxil-emit-store m (aref (,(s arr) x) k) c0)))))
+                   ,@(when entry `((,entry x)))
                    (isa.dxil:dxil-emit-br m 1)
                    nil))
 
@@ -1046,6 +1072,12 @@
                          (,(s "FLOATS") x) 0 (,(s "RELAXED") x) 0 (,(s "BANK-MASK") x) 0
                          (,(s "TEX-USED") x) 0 (,(s "TEX-ID") x) 0
                          (,(s "WIN-USED") x) 0 (,(s "WIN-HANDLE") x) 0
+                         (,(s "COMP-CBV1-HANDLE") x) 0 (,(s "COMP-U0-HANDLE") x) 0 (,(s "COMP-U1-HANDLE") x) 0
+                         (,(s "COMP-M0") x) 0 (,(s "COMP-M1") x) 0 (,(s "COMP-M2") x) 0 (,(s "COMP-M3") x) 0
+                         (,(s "COMP-M4") x) 0 (,(s "COMP-M5") x) 0 (,(s "COMP-M6") x) 0 (,(s "COMP-M7") x) 0
+                         (,(s "COMP-M8") x) 0 (,(s "COMP-M9") x) 0 (,(s "COMP-M10") x) 0 (,(s "COMP-M11") x) 0
+                         (,(s "COMP-SHARED-BASE") x) 0 (,(s "COMP-IMG-HANDLE") x) #xFFFFFFFF
+                         (,(s "COMP-HMMA-USED") x) 0
                          (,(s "DYNAMIC") x) 0 (,(s "ANY-DYNAMIC") x) 0)
                    ,@(loop for (cnt arr used) in `((,gcount "GPR" "GPR-USED")
                                                    (,(max uf-count 1) "UFS" "UF-USED")
@@ -1087,6 +1119,7 @@
                    (when (= (isa.dxil:dxm-overflow m) 1)
                      (,(s "FAIL") x ,+dxilxl-why-room+)
                      (return-from ,(s "TRANSLATE-ENV") 0))
+                   ,@(when pre-finish `((when (= (,(s "WHY") x) 0) (,pre-finish x))))
                    (let ((k (isa.dxil:dxil-finish m)))
                      (when (or (= k 0) (= (isa.dxil:dxm-overflow m) 1))
                        (,(s "FAIL") x ,+dxilxl-why-room+)
@@ -1094,4 +1127,4 @@
                      (setf (,(s "COUNT") x) k)
                      k)))
 
-               ,@(gpuxl-translate-entry-forms name (length entries)))))))))
+               ,@(gpuxl-translate-entry-forms name (length entries))))))))))

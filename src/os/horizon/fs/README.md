@@ -13,7 +13,7 @@ no IPC. The behaviour is ScarletNX's `src/nx/hle/filesystem/fs.c` and
 | `package.lisp` | `OS.HORIZON.FS` |
 | `host.lisp` | the platform's file system (the `host-fs-` interfaces, as the PS3's lv2 declares them, and `host-fs-name-max`), with a reference in memory for the tests |
 | `path.lisp` | fs's results; a guest's path read from its buffer and normalized (separators, `.`, `..`, the refusals) into one of two slots |
-| `romfs.lisp` | the game's RomFS: a dump's, decrypted from its NCA as it is read (src/os/horizon/loader/dump.lisp), an NRO's, among its assets, read in place from the NRO's file (`romfs-init-nro`), its folder's `romfs.bin` read in place, or an image made from its `romfs/` folder (the header and tables in the staging area, sized when the folder is read; each file's data read from its host file) |
+| `romfs.lisp` | the game's RomFS: a dump's, decrypted from its NCA as it is read (src/os/horizon/loader/dump.lisp), an NRO's, among its assets, read in place from the NRO's file (`romfs-init-nro`), a NUP archive's virtual RomFS, its base and update merged (`romfs-init-nup`, src/os/horizon/loader/nup.lisp), its folder's `romfs.bin` read in place, or an image made from its `romfs/` folder (the header and tables in the staging area, sized when the folder is read; each file's data read from its host file) |
 | `sysdata.lisp` | the system data a program opens by its id (fsp-srv's OpenDataStorageByDataId): the MiiModel (0100000000000802, `src/lib/mii`'s six files) in a RomFS image made at its first open, any other id an archive with no file |
 | `files.lisp` | the file systems of folders: the saves (`/nx/save/<title>/<kind>`, with explicit `SaveDataAttribute` `program_id` / `system_save_data_id` support) and the SD card (`/nx/sdmc`) below the platform's file system root, their open files, clipped directory entry reads, and I/O errors |
 
@@ -39,7 +39,9 @@ The launch (`fs-launch`, files.lisp): the step that boots the kernel in the
 kit binary (src/os/horizon/kernel/boot.lisp, from src/sys/nx/main.lisp)
 empties the program's temporary storage, as the console does at each
 launch, then mounts the RomFS: a dump's (`romfs-init-dump`, read from its
-NCA), else the game folder's (`romfs-init`): the parent of the ExeFS folder,
+NCA), a NUP archive's (`romfs-init-nup`, its base and update virtual
+folders merged), else the game folder's (`romfs-init`): the parent of the
+ExeFS folder,
 as the extraction leaves it. An NRO has no game folder: its RomFS is the one
 among its assets, after its image (`romfs-init-nro`, its place kept by
 src/os/horizon/loader/nro.lisp), read in place from the NRO's file; an NRO

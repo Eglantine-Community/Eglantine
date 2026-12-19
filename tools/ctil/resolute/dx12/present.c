@@ -74,13 +74,18 @@
 #define DX12P_MAX_IMAGES 512u
 #define DX12P_MAX_SRV_VIEWS 2048u
 #define DX12P_MAX_SAMPLER_DEFS 512u
-#define DX12P_MAX_PERSIST_SAMPLERS 256u
-#define DX12P_MAX_EXTRA_SRV 32768u
-#define DX12P_MAX_SAMPLERS 2048u
-#define DX12P_SMP_TABLES_PER_SLOT 44u
+#define DX12P_MAX_PERSIST_SAMPLERS 248u
 #define DX12P_SRV_TABLES_PER_SLOT 819u
+#define DX12P_SMP_TABLES_PER_SLOT 44u
+#define DX12P_GRAPHICS_SRV_AREA 16384u
+#define DX12P_GRAPHICS_SMP_AREA 880u
+#define DX12P_COMP_TABLES_PER_SLOT 1u
+#define DX12P_SRV_SLOT_STRIDE (DX12P_GRAPHICS_SRV_AREA + DX12P_COMP_TABLES_PER_SLOT * 20u)
+#define DX12P_SMP_SLOT_STRIDE (DX12P_GRAPHICS_SMP_AREA + DX12P_COMP_TABLES_PER_SLOT * 20u)
+#define DX12P_MAX_EXTRA_SRV (DX12P_IN_FLIGHT * DX12P_SRV_SLOT_STRIDE)
+#define DX12P_MAX_SAMPLERS 2048u
 #define DX12P_MAX_SHADERS 2048u
-#define DX12P_UPLOAD_DEFAULT (64u * 1024u * 1024u)
+#define DX12P_UPLOAD_DEFAULT (512u * 1024u * 1024u)
 #define DX12P_UPLOAD_MIN (1u * 1024u * 1024u)
 #define DX12P_TEX_STAGE_SIZE (64u * 1024u * 1024u)
 #define DX12P_WRITEBACK_SIZE (16u * 1024u * 1024u)
@@ -134,10 +139,12 @@ static struct {
 	uint8_t srv_view_used[DX12P_MAX_SRV_VIEWS];
 	uint8_t smp_def_used[DX12P_MAX_SAMPLER_DEFS];
 	uint32_t srv_tbl_used[DX12P_IN_FLIGHT];
+	uint32_t comp_srv_tbl_used[DX12P_IN_FLIGHT];
 	uint32_t srv_last_keys[DX12P_IN_FLIGHT][20];
 	uint64_t srv_last_gpu[DX12P_IN_FLIGHT];
 	int srv_last_valid[DX12P_IN_FLIGHT];
 	uint32_t smp_tbl_count[DX12P_IN_FLIGHT];
+	uint32_t comp_smp_tbl_used[DX12P_IN_FLIGHT];
 	uint32_t smp_tbl_keys[DX12P_IN_FLIGHT][DX12P_SMP_TABLES_PER_SLOT][20];
 	int heaps_bound;
 	uint32_t srv_root_slot;
@@ -329,14 +336,18 @@ static void format_block_info(DXGI_FORMAT fmt, uint32_t *bw, uint32_t *bh, uint3
 
 static D3D12_CPU_DESCRIPTOR_HANDLE heap_cpu_at(ID3D12DescriptorHeap *heap, uint32_t inc, uint32_t idx)
 {
-	D3D12_CPU_DESCRIPTOR_HANDLE h = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
+	D3D12_CPU_DESCRIPTOR_HANDLE h;
+	memset(&h, 0, sizeof h);
+	ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap, &h);
 	h.ptr += (SIZE_T)idx * (SIZE_T)inc;
 	return h;
 }
 
 static D3D12_GPU_DESCRIPTOR_HANDLE heap_gpu_at(ID3D12DescriptorHeap *heap, uint32_t inc, uint32_t idx)
 {
-	D3D12_GPU_DESCRIPTOR_HANDLE h = ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap);
+	D3D12_GPU_DESCRIPTOR_HANDLE h;
+	memset(&h, 0, sizeof h);
+	ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap, &h);
 	h.ptr += (UINT64)idx * (UINT64)inc;
 	return h;
 }
@@ -1524,9 +1535,11 @@ void CTIL_N(host_dx12p_texture_copy_box)(uint32_t image, uint32_t level, uint32_
 	t = &P.img[image - 1u];
 	d = depth ? depth : 1u;
 	if (t->is_depth) {
-		D3D12_RESOURCE_DESC box_rd = ID3D12Resource_GetDesc(t->res);
+		D3D12_RESOURCE_DESC box_rd;
 		UINT num_rows = 0;
 		UINT64 rb64 = 0, tb64 = 0;
+		memset(&box_rd, 0, sizeof box_rd);
+		ID3D12Resource_GetDesc(t->res, &box_rd);
 		box_rd.Width = width;
 		box_rd.Height = height;
 		box_rd.DepthOrArraySize = 1;
@@ -1775,9 +1788,9 @@ void CTIL_N(host_dx12p_bind_textures)(uint32_t mask, const uint32_t *srv_ids, co
 	} else {
 		if (P.srv_tbl_used[s] >= DX12P_SRV_TABLES_PER_SLOT) {
 			/* Overflow safety: wrap inside half-heap */
-			srv_gpu = heap_gpu_at(P.srv_heap, P.srv_inc, DX12P_MAX_IMAGES + s * (DX12P_MAX_EXTRA_SRV / 2u));
+			srv_gpu = heap_gpu_at(P.srv_heap, P.srv_inc, DX12P_MAX_IMAGES + s * DX12P_SRV_SLOT_STRIDE);
 		} else {
-			srv_base = DX12P_MAX_IMAGES + s * (DX12P_MAX_EXTRA_SRV / 2u) + P.srv_tbl_used[s] * 20u;
+			srv_base = DX12P_MAX_IMAGES + s * DX12P_SRV_SLOT_STRIDE + P.srv_tbl_used[s] * 20u;
 			for (u = 0; u < 20u; u++) {
 				D3D12_CPU_DESCRIPTOR_HANDLE src_h =
 					eff_srv[u] ? heap_cpu_at(P.srv_cpu_heap, P.srv_inc, eff_srv[u] - 1u) : null_srv;
@@ -1803,7 +1816,7 @@ void CTIL_N(host_dx12p_bind_textures)(uint32_t mask, const uint32_t *srv_ids, co
 	if (tbl_idx == UINT32_MAX) {
 		if (P.smp_tbl_count[s] < DX12P_SMP_TABLES_PER_SLOT) {
 			tbl_idx = P.smp_tbl_count[s]++;
-			smp_base = DX12P_MAX_PERSIST_SAMPLERS + s * 896u + tbl_idx * 20u;
+			smp_base = DX12P_MAX_PERSIST_SAMPLERS + s * DX12P_SMP_SLOT_STRIDE + tbl_idx * 20u;
 			memcpy(P.smp_tbl_keys[s][tbl_idx], eff_smp, sizeof eff_smp);
 			for (u = 0; u < 20u; u++) {
 				D3D12_CPU_DESCRIPTOR_HANDLE src_h =
@@ -1816,11 +1829,62 @@ void CTIL_N(host_dx12p_bind_textures)(uint32_t mask, const uint32_t *srv_ids, co
 			tbl_idx = 0;
 		}
 	}
-	smp_base = DX12P_MAX_PERSIST_SAMPLERS + s * 896u + tbl_idx * 20u;
+	smp_base = DX12P_MAX_PERSIST_SAMPLERS + s * DX12P_SMP_SLOT_STRIDE + tbl_idx * 20u;
 	smp_gpu = heap_gpu_at(P.sampler_heap, P.sampler_inc, smp_base);
 
 	ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(P.cl, P.srv_root_slot, srv_gpu);
 	ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(P.cl, P.smp_root_slot, smp_gpu);
+}
+
+void CTIL_N(host_dx12p_compute_bind_textures)(uint32_t mask, const uint32_t *srv_ids, const uint32_t *smp_ids)
+{
+	uint32_t eff_srv[20], eff_smp[20], u, s;
+	uint32_t srv_base, smp_base;
+	D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, smp_gpu;
+	D3D12_CPU_DESCRIPTOR_HANDLE null_srv, null_smp;
+
+	if (!P.open || !P.recording || !P.cl || !P.srv_heap || !P.sampler_heap || !P.srv_cpu_heap || !P.smp_cpu_heap)
+		return;
+	if (!P.heaps_bound) {
+		ID3D12DescriptorHeap *heaps[2];
+		heaps[0] = P.srv_heap;
+		heaps[1] = P.sampler_heap;
+		ID3D12GraphicsCommandList_SetDescriptorHeaps(P.cl, 2, heaps);
+		P.heaps_bound = 1;
+	}
+	s = P.slot;
+	null_srv = heap_cpu_at(P.srv_cpu_heap, P.srv_inc, DX12P_MAX_IMAGES + DX12P_MAX_SRV_VIEWS);
+	null_smp = heap_cpu_at(P.smp_cpu_heap, P.sampler_inc, DX12P_MAX_SAMPLER_DEFS);
+	for (u = 0; u < 20u; u++) {
+		uint32_t sv = ((mask & (1u << u)) && srv_ids) ? srv_ids[u] : 0u;
+		uint32_t sp = ((mask & (1u << u)) && smp_ids) ? smp_ids[u] : 0u;
+		eff_srv[u] = (sv >= 1u && sv <= DX12P_MAX_IMAGES + DX12P_MAX_SRV_VIEWS) ? sv : 0u;
+		eff_smp[u] = (sp >= 1u && sp <= DX12P_MAX_SAMPLER_DEFS) ? sp : 0u;
+	}
+	srv_base = DX12P_MAX_IMAGES + s * DX12P_SRV_SLOT_STRIDE + DX12P_GRAPHICS_SRV_AREA;
+	for (u = 0; u < 20u; u++) {
+		D3D12_CPU_DESCRIPTOR_HANDLE src_h =
+			eff_srv[u] ? heap_cpu_at(P.srv_cpu_heap, P.srv_inc, eff_srv[u] - 1u) : null_srv;
+		D3D12_CPU_DESCRIPTOR_HANDLE dst_h = heap_cpu_at(P.srv_heap, P.srv_inc, srv_base + u);
+		ID3D12Device_CopyDescriptorsSimple(P.dev, 1, dst_h, src_h, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+	}
+	srv_gpu = heap_gpu_at(P.srv_heap, P.srv_inc, srv_base);
+	smp_base = DX12P_MAX_PERSIST_SAMPLERS + s * DX12P_SMP_SLOT_STRIDE + DX12P_GRAPHICS_SMP_AREA;
+	for (u = 0; u < 20u; u++) {
+		D3D12_CPU_DESCRIPTOR_HANDLE src_h =
+			eff_smp[u] ? heap_cpu_at(P.smp_cpu_heap, P.sampler_inc, eff_smp[u] - 1u) : null_smp;
+		D3D12_CPU_DESCRIPTOR_HANDLE dst_h = heap_cpu_at(P.sampler_heap, P.sampler_inc, smp_base + u);
+		ID3D12Device_CopyDescriptorsSimple(P.dev, 1, dst_h, src_h, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+	}
+	smp_gpu = heap_gpu_at(P.sampler_heap, P.sampler_inc, smp_base);
+	ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(P.cl, 4, srv_gpu);
+	ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(P.cl, 5, smp_gpu);
+}
+
+void CTIL_N(host_dx12p_mem_copy)(uint8_t *dst, uint64_t src, uint32_t bytes)
+{
+	if (dst && src && bytes)
+		memcpy(dst, (const void *)(uintptr_t)src, bytes);
 }
 
 uint64_t CTIL_N(host_dx12p_shader_make)(const uint8_t *bytes, uint32_t len)
@@ -1937,8 +2001,10 @@ uint64_t CTIL_N(host_dx12p_frame_begin)(void)
 	P.tex_stage_used = 0;
 	P.heaps_bound = 0;
 	P.srv_tbl_used[P.slot] = 0;
+	P.comp_srv_tbl_used[P.slot] = 0;
 	P.srv_last_valid[P.slot] = 0;
 	P.smp_tbl_count[P.slot] = 0;
+	P.comp_smp_tbl_used[P.slot] = 0;
 
 	hr = ID3D12CommandAllocator_Reset(P.alloc[P.slot]);
 	if (FAILED(hr))
@@ -2165,8 +2231,10 @@ int32_t CTIL_N(host_dx12p_frame_end)(uint32_t image)
 
 	memset(&fp, 0, sizeof fp);
 	if (src) {
-		D3D12_RESOURCE_DESC rd = ID3D12Resource_GetDesc(src->res);
+		D3D12_RESOURCE_DESC rd;
 		D3D12_TEXTURE_COPY_LOCATION dst_loc, src_loc;
+		memset(&rd, 0, sizeof rd);
+		ID3D12Resource_GetDesc(src->res, &rd);
 		ID3D12Device_GetCopyableFootprints(P.dev, &rd, 0, 1, 0, &fp, &num_rows, &row_bytes, &total_bytes);
 		if (ensure_read_buffer(total_bytes, src->w, src->h) == 0) {
 			prev_state = src->state;
@@ -2302,7 +2370,8 @@ int32_t CTIL_N(host_dx12p_read_image_rect)(uint32_t image, uint32_t x, uint32_t 
 	if ((uint64_t)offset + (uint64_t)width * height * texel_bytes > DX12P_WRITEBACK_SIZE)
 		return -1;
 	t = &P.img[image - 1u];
-	rd = ID3D12Resource_GetDesc(t->res);
+	memset(&rd, 0, sizeof rd);
+	ID3D12Resource_GetDesc(t->res, &rd);
 	tile_rd = rd;
 	tile_rd.Width = width;
 	tile_rd.Height = height;

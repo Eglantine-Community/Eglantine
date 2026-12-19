@@ -53,6 +53,12 @@
 (define-dx12-host host-dx12-debug-check "host_dx12_debug_check" () (signed-byte 32)
   0)
 
+(define-dx12-host host-dx12-device-wave-lane-max "host_dx12_device_wave_lane_max"
+    ((device (unsigned-byte 64)))
+    (unsigned-byte 32)
+  (dx12-trace-log "host_dx12_device_wave_lane_max" device)
+  0)
+
 ;; ---- device, queue, allocator, command list, fence ----
 
 (define-dx12-host host-dx12-create-command-queue "host_dx12_create_command_queue"
@@ -333,6 +339,12 @@
   (dx12-trace-log "host_dx12_cmd_set_graphics_root_shader_resource_view" cmd-list root-idx gpu-va)
   (when *dx12-reference-model*
     (dx12/set-graphics-root-shader-resource-view *dx12-reference-model* root-idx gpu-va))
+  (values))
+
+(define-dx12-host host-dx12-cmd-set-graphics-root-unordered-access-view "host_dx12_cmd_set_graphics_root_unordered_access_view"
+    ((cmd-list (unsigned-byte 64)) (root-idx (unsigned-byte 32)) (gpu-va (unsigned-byte 64)))
+    nil
+  (dx12-trace-log "host_dx12_cmd_set_graphics_root_unordered_access_view" cmd-list root-idx gpu-va)
   (values))
 
 (define-dx12-host host-dx12-cmd-set-compute-root-descriptor-table "host_dx12_cmd_set_compute_root_descriptor_table"

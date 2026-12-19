@@ -394,6 +394,8 @@ uint32_t CTIL_N(host_dx12_on)(uint32_t key);
 uint32_t CTIL_N(host_dx12_debug_active)(void);
 int32_t CTIL_N(host_dx12_debug_check)(void);
 
+uint32_t CTIL_N(host_dx12_device_wave_lane_max)(uint64_t device);
+
 /* ---- Device, queue, allocator, command list, fence --------------------------------------------- */
 
 uint64_t CTIL_N(host_dx12_create_command_queue)(uint64_t device, uint32_t type, int32_t priority, uint32_t flags);
@@ -458,6 +460,8 @@ void CTIL_N(host_dx12_cmd_set_graphics_root_32bit_constants)(uint64_t cmd_list, 
 void CTIL_N(host_dx12_cmd_set_graphics_root_constant_buffer_view)(uint64_t cmd_list, uint32_t root_idx,
 	uint64_t gpu_va);
 void CTIL_N(host_dx12_cmd_set_graphics_root_shader_resource_view)(uint64_t cmd_list, uint32_t root_idx,
+	uint64_t gpu_va);
+void CTIL_N(host_dx12_cmd_set_graphics_root_unordered_access_view)(uint64_t cmd_list, uint32_t root_idx,
 	uint64_t gpu_va);
 void CTIL_N(host_dx12_cmd_set_compute_root_descriptor_table)(uint64_t cmd_list, uint32_t root_idx, uint64_t gpu_handle);
 void CTIL_N(host_dx12_cmd_set_compute_root_32bit_constants)(uint64_t cmd_list, uint32_t root_idx, uint32_t count,
@@ -543,6 +547,8 @@ uint32_t CTIL_N(host_dx12p_sampler_make)(uint64_t p_desc);
 void CTIL_N(host_dx12p_sampler_free)(uint32_t smp_id);
 void CTIL_N(host_dx12p_texture_slots)(uint32_t srv_slot, uint32_t smp_slot);
 void CTIL_N(host_dx12p_bind_textures)(uint32_t mask, const uint32_t *srv_ids, const uint32_t *smp_ids);
+void CTIL_N(host_dx12p_compute_bind_textures)(uint32_t mask, const uint32_t *srv_ids, const uint32_t *smp_ids);
+void CTIL_N(host_dx12p_mem_copy)(uint8_t *dst, uint64_t src, uint32_t bytes);
 uint64_t CTIL_N(host_dx12p_shader_make)(const uint8_t *bytes, uint32_t len);
 void CTIL_N(host_dx12p_shader_free)(uint64_t handle);
 uint64_t CTIL_N(host_dx12p_upload_buffer)(uint32_t k);
