@@ -368,6 +368,10 @@ GPU-bound iGPU.
 
 Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.
 
+## Native submission at render-pass boundaries
+
+Native submissions end early at a natural render-pass boundary once half the native draw budget has been used. A boundary is a point between render passes, a pass with dirty render targets while recording it, or a compute dispatch that closes its pass. The full-budget submission and the existing waited and idle submit paths are unchanged, and legacy and Android submission schedules keep their budgets. The unit test `Native submissions flush at a pass boundary from half the budget` covers the half-budget condition.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
