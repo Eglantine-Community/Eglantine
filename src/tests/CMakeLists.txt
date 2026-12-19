@@ -19,6 +19,7 @@ add_executable(tests
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
+    video_core/astc_decode_pool.cpp
     video_core/texture_swizzle.cpp
     video_core/disabled_color_aliases.cpp
     core/nx2_oot_time.cpp
