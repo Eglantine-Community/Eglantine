@@ -355,6 +355,10 @@ public:
         return recording_epoch;
     }
 
+    [[nodiscard]] u64 RecordingChunk() const noexcept {
+        return recording_chunk;
+    }
+
     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
         return master_semaphore->IsFree(tick);
     }
@@ -600,6 +604,7 @@ private:
 
     State state;
     u64 recording_epoch = 0;
+    u64 recording_chunk = 0;
     u32 draws_since_submit = 0;
 
     u32 num_renderpass_images = 0;
