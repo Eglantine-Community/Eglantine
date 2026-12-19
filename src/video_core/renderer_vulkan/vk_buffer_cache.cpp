@@ -17,6 +17,7 @@
 
 #include "common/scope_exit.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/gpu_split.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -646,6 +647,28 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     });
 }
 
+bool BufferCacheRuntime::CanBatchListPageCopies() const noexcept {
+    return VideoCommon::GpuSplit::OnBackThread();
+}
+
+u64 BufferCacheRuntime::CopyListPageBatch(
+    std::vector<VideoCommon::Nx2ListPageCopy<VkBuffer>> copies) {
+    if (copies.empty()) {
+        return 0;
+    }
+    const std::span records{copies};
+    scheduler.Record([copies = std::move(copies)](vk::CommandBuffer cmdbuf) {
+        for (const auto& copy : copies) {
+            if (!copy.superseded) {
+                const VkBufferCopy region = MakeBufferCopy(copy.region);
+                cmdbuf.CopyBuffer(copy.src, copy.dst, region);
+            }
+        }
+    });
+    const u64 chunk = scheduler.RecordingChunk();
+    return VideoCommon::MarkNx2ListPageCopies(records, chunk);
+}
+
 void BufferCacheRuntime::PreCopyBarrier() {
     static constexpr VkMemoryBarrier READ_BARRIER{
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -665,12 +688,13 @@ void BufferCacheRuntime::PostCopyBarrier() {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .pNext = nullptr,
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        .dstAccessMask =
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT,
     };
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([](vk::CommandBuffer cmdbuf) {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0, WRITE_BARRIER);
+                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER_HOST, 0, WRITE_BARRIER);
     });
 }
 
