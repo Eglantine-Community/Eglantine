@@ -141,6 +141,7 @@ add_executable(tests
     video_core/vertex_input_cache.cpp
     video_core/pipeline_layout_cache.cpp
     video_core/nx2_backx.cpp
+    video_core/syncpoint_actions.cpp
     video_core/descriptor_table.cpp
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_surface.cpp
@@ -255,6 +256,12 @@ if (ENABLE_MCP_SERVER)
     target_link_libraries(tests PRIVATE mcp)
 endif()
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2 Threads::Threads)
+
+add_executable(syncpoint_publication_tests
+    video_core/syncpoint_publication.cpp
+    ../video_core/host1x/syncpoint_manager.cpp)
+target_link_libraries(syncpoint_publication_tests PRIVATE common Catch2::Catch2WithMain
+    ${PLATFORM_LIBRARIES} Threads::Threads)
 
 target_compile_definitions(tests PRIVATE
     EGLANTINE_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
