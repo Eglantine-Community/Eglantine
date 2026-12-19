@@ -72,9 +72,9 @@ TEST_CASE("Shared log ring is readable through a second mapping", "[common][log_
     CHECK(after[1].sequence == 3);
 }
 
-TEST_CASE("Shared log ring splits long lines across chunks", "[common][log_shm]") {
+TEST_CASE("Shared log ring caps long lines at one complete packet", "[common][log_shm]") {
     Common::Log::SharedLogWriter writer;
-    REQUIRE(writer.Create(NextSharedLogName("chunks")));
+    REQUIRE(writer.Create(NextSharedLogName("packet")));
     Common::Log::SharedLogReader reader;
     REQUIRE(reader.Open(writer.Name()));
 
@@ -88,8 +88,9 @@ TEST_CASE("Shared log ring splits long lines across chunks", "[common][log_shm]"
     const auto lines = reader.Read(0);
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].sequence == 1);
-    CHECK(lines[0].text.size() == 10000);
-    CHECK(lines[0].text == std::string_view{long_line}.substr(0, 10000));
+    CHECK(lines[0].text.size() == Common::Log::SharedLogPacketBytes - 1);
+    CHECK(lines[0].text ==
+          std::string_view{long_line}.substr(0, Common::Log::SharedLogPacketBytes - 1));
 }
 
 TEST_CASE("Shared log ring wraps over old records", "[common][log_shm]") {
@@ -112,27 +113,6 @@ TEST_CASE("Shared log ring wraps over old records", "[common][log_shm]") {
     CHECK(lines.back().text == "line " + std::to_string(total));
 }
 
-TEST_CASE("Shared log ring reassembles a wrapped multi-chunk line", "[common][log_shm]") {
-    Common::Log::SharedLogWriter writer;
-    REQUIRE(writer.Create(NextSharedLogName("wrapped_chunks")));
-    Common::Log::SharedLogReader reader;
-    REQUIRE(reader.Open(writer.Name()));
-
-    for (u32 i = 1; i < Common::Log::SharedLogSlotCount; ++i) {
-        REQUIRE(AppendText(writer, "filler " + std::to_string(i) + "\n"));
-    }
-    std::string long_line(5000, 'q');
-    long_line.push_back('\n');
-    REQUIRE(AppendText(writer, long_line));
-    CHECK(reader.NewestSequence() == Common::Log::SharedLogSlotCount);
-
-    const auto lines = reader.Read(0);
-    REQUIRE(lines.size() == Common::Log::SharedLogSlotCount - 1);
-    CHECK(lines.back().sequence == Common::Log::SharedLogSlotCount);
-    CHECK(lines.back().text.size() == 5000);
-    CHECK(lines.back().text == std::string_view{long_line}.substr(0, 5000));
-}
-
 TEST_CASE("Shared log ring applies backpressure until the consumer releases slots",
           "[common][log_shm]") {
     Common::Log::SharedLogWriter writer;
@@ -141,8 +121,7 @@ TEST_CASE("Shared log ring applies backpressure until the consumer releases slot
     REQUIRE(reader.Open(writer.Name()));
 
     writer.SetConsumerActive(true);
-    const u32 writable_before_blocking =
-        Common::Log::SharedLogSlotCount - Common::Log::SharedLogMaxChunksPerLine + 1;
+    const u32 writable_before_blocking = Common::Log::SharedLogSlotCount;
     for (u32 i = 0; i < writable_before_blocking; ++i) {
         REQUIRE(AppendText(writer, "buffered\n"));
     }
@@ -163,12 +142,13 @@ TEST_CASE("Shared log ring applies backpressure until the consumer releases slot
     Common::Log::SharedLogBatch batch;
     REQUIRE(writer.BeginBatch(0, batch));
     CHECK(batch.lines.size() == writable_before_blocking);
-    writer.ReleaseThrough(batch.slot_end);
+    writer.Release(batch.newest_sequence);
     blocked.join();
     CHECK(finished.load(std::memory_order_acquire));
 
     const auto lines = reader.Read(0);
-    REQUIRE(lines.size() == writable_before_blocking + 1);
+    REQUIRE(lines.size() == Common::Log::SharedLogSlotCount);
+    CHECK(lines.front().sequence == 2);
     CHECK(lines.back().sequence == writable_before_blocking + 1);
     CHECK(lines.back().text == "after release");
 }

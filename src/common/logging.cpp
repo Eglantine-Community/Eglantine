@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -421,66 +422,23 @@ private:
         return true;
     }
 
-    static std::size_t ChunkBytes(const SharedLogChunkRef* chunks, u32 count) {
-        std::size_t total = 0;
-        for (u32 i = 0; i < count; ++i) {
-            total += chunks[i].length;
-        }
-        return total;
-    }
-
-    char ChunkChar(const SharedLogChunkRef* chunks, u32 count, std::size_t index) const {
-        std::size_t offset = 0;
-        for (u32 i = 0; i < count; ++i) {
-            const std::size_t length = chunks[i].length;
-            if (index < offset + length) {
-                return chunks[i].slot->data[index - offset];
-            }
-            offset += length;
-        }
-        return '\0';
-    }
-
-    bool WriteChunkRange(const SharedLogChunkRef* chunks, u32 count, std::size_t begin,
-                         std::size_t end) {
-        std::size_t offset = 0;
-        for (u32 i = 0; i < count && offset < end; ++i) {
-            const std::size_t length = chunks[i].length;
-            const std::size_t start = (std::max)(begin, offset);
-            const std::size_t stop = (std::min)(end, offset + length);
-            if (start < stop &&
-                !WriteBytes(chunks[i].slot->data + (start - offset), stop - start)) {
-                return false;
-            }
-            offset += length;
-        }
-        return true;
-    }
-
-    bool WriteCensored(const SharedLogChunkRef* chunks, u32 count, std::size_t total) {
+    bool WriteCensored(const char* data, std::size_t length) {
         const std::size_t name_size = username.size();
         std::size_t position = 0;
         std::size_t segment_start = 0;
-        while (position + name_size <= total) {
-            bool match = true;
-            for (std::size_t i = 0; i < name_size; ++i) {
-                if (ChunkChar(chunks, count, position + i) != username[i]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (!match) {
+        while (position + name_size <= length) {
+            if (std::memcmp(data + position, username.data(), name_size) != 0) {
                 ++position;
                 continue;
             }
-            if (!WriteChunkRange(chunks, count, segment_start, position) ||
+            if (!WriteBytes(data + segment_start, position - segment_start) ||
                 !WriteBytes("user", 4)) {
                 return false;
             }
             position += name_size;
             segment_start = position;
         }
-        return WriteChunkRange(chunks, count, segment_start, total);
+        return WriteBytes(data + segment_start, length - segment_start);
     }
 
     void WriteBatch(const SharedLogBatch& batch) {
@@ -490,14 +448,13 @@ private:
         const bool censor =
             Settings::values.censor_username.GetValue() && !username.empty();
         using namespace Common::Literals;
-        for (const SharedLogLineRef& line : batch.lines) {
+        for (const SharedLogLineView& line : batch.lines) {
             if (!enabled) {
                 break;
             }
-            const SharedLogChunkRef* chunks = batch.chunks.data() + line.first_chunk;
-            const std::size_t total = ChunkBytes(chunks, line.chunk_count);
-            const bool ok = censor ? WriteCensored(chunks, line.chunk_count, total)
-                                   : WriteChunkRange(chunks, line.chunk_count, 0, total);
+            const char* data = line.slot->data;
+            const bool ok = censor ? WriteCensored(data, line.length)
+                                   : WriteBytes(data, line.length);
             if (!ok) {
                 Disable();
                 break;
@@ -522,7 +479,7 @@ private:
                     }
                     WriteBatch(batch);
                     last = batch.newest_sequence;
-                    ring->ReleaseThrough(batch.slot_end);
+                    ring->Release(batch.newest_sequence);
                     if (!enabled) {
                         break;
                     }

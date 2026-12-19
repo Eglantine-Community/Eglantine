@@ -4,9 +4,7 @@
 #include "common/log_shm.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <cerrno>
 #include <cstring>
 #include <new>
 
@@ -24,8 +22,8 @@
 
 #ifndef __OPENORBIS__
 
-static_assert(sizeof(Common::Log::SharedLogHeader) == 128);
-static_assert(sizeof(Common::Log::SharedLogSlot) == 4136);
+static_assert(sizeof(Common::Log::SharedLogState) == 64);
+static_assert(sizeof(Common::Log::SharedLogSlot) == 4112);
 static_assert(std::atomic_ref<u64>::is_always_lock_free);
 
 namespace Common::Log {
@@ -40,22 +38,22 @@ void StoreAtomic(u64& value, u64 new_value, std::memory_order order) {
     std::atomic_ref<u64>(value).store(new_value, order);
 }
 
-void InitializeHeader(SharedLogHeader* header) {
-    header->magic = SharedLogMagic;
-    header->version = SharedLogVersion;
-    header->header_size = sizeof(SharedLogHeader);
-    header->slot_count = SharedLogSlotCount;
-    header->chunk_size = SharedLogChunkBytes;
-    header->total_size = SharedLogTotalSize;
-    header->newest_sequence = 0;
-    std::memset(header->reserved, 0, sizeof(header->reserved));
+SharedLogSlot* SlotsFrom(void* base) {
+    return reinterpret_cast<SharedLogSlot*>(static_cast<std::byte*>(base) +
+                                            SharedLogSlotsOffset);
 }
 
-bool ValidateHeader(const SharedLogHeader* header) {
-    return header->magic == SharedLogMagic && header->version == SharedLogVersion &&
-           header->header_size == sizeof(SharedLogHeader) &&
-           header->slot_count == SharedLogSlotCount &&
-           header->chunk_size == SharedLogChunkBytes && header->total_size == SharedLogTotalSize;
+const SharedLogSlot* SlotsFrom(const void* base) {
+    return reinterpret_cast<const SharedLogSlot*>(static_cast<const std::byte*>(base) +
+                                                  SharedLogSlotsOffset);
+}
+
+SharedLogSlot& SlotFor(SharedLogSlot* slots, u64 sequence) {
+    return slots[(sequence - 1) & (SharedLogSlotCount - 1)];
+}
+
+const SharedLogSlot& SlotFor(const SharedLogSlot* slots, u64 sequence) {
+    return slots[(sequence - 1) & (SharedLogSlotCount - 1)];
 }
 
 #ifdef _WIN32
@@ -73,6 +71,7 @@ void UnlinkSharedObject(const std::string& name) {
 #endif
 
 }
+
 SharedLogWriter::~SharedLogWriter() {
     Close();
 }
@@ -142,11 +141,7 @@ bool SharedLogWriter::Create(std::string object_name) {
         shared = true;
         name = std::move(candidate);
         std::memset(mapping, 0, mapping_size);
-        header = static_cast<SharedLogHeader*>(mapping);
-        InitializeHeader(header);
-        next_sequence = 0;
-        next_slot = 0;
-        released_slot = 0;
+        state = static_cast<SharedLogState*>(mapping);
         consumer_active = false;
         return true;
     }
@@ -156,11 +151,7 @@ bool SharedLogWriter::Create(std::string object_name) {
     shared = false;
     name.clear();
     std::memset(mapping, 0, mapping_size);
-    header = static_cast<SharedLogHeader*>(mapping);
-    InitializeHeader(header);
-    next_sequence = 0;
-    next_slot = 0;
-    released_slot = 0;
+    state = static_cast<SharedLogState*>(mapping);
     consumer_active = false;
     return true;
 }
@@ -190,17 +181,14 @@ void SharedLogWriter::Close() {
 #endif
     mapping = nullptr;
     mapping_size = 0;
-    header = nullptr;
+    state = nullptr;
     shared = false;
     name.clear();
-    next_sequence = 0;
-    next_slot = 0;
-    released_slot = 0;
     consumer_active = false;
 }
 
 bool SharedLogWriter::IsOpen() const {
-    return header != nullptr;
+    return state != nullptr;
 }
 
 bool SharedLogWriter::IsShared() const {
@@ -212,83 +200,48 @@ const std::string& SharedLogWriter::Name() const {
 }
 
 u64 SharedLogWriter::NewestSequence() const {
-    if (header == nullptr) {
+    if (state == nullptr) {
         return 0;
     }
-    return LoadAtomic(header->newest_sequence, std::memory_order_acquire);
+    return LoadAtomic(state->write_sequence, std::memory_order_acquire);
 }
 
 void SharedLogWriter::WaitForSpace(std::unique_lock<std::mutex>& lock) {
-    while (consumer_active &&
-           next_slot - released_slot + SharedLogMaxChunksPerLine > SharedLogSlotCount) {
+    while (consumer_active) {
+        const u64 written = LoadAtomic(state->write_sequence, std::memory_order_relaxed);
+        const u64 released = LoadAtomic(state->released_sequence, std::memory_order_relaxed);
+        if (written - released < SharedLogSlotCount) {
+            return;
+        }
         space_cv.wait(lock);
     }
 }
 
-SharedLogSlot* SharedLogWriter::AcquireSlot(u64 sequence) {
-    const u64 cursor = next_slot++;
-    auto* slots = reinterpret_cast<SharedLogSlot*>(static_cast<std::byte*>(mapping) +
-                                                   SharedLogSlotsOffset);
-    SharedLogSlot* slot = &slots[cursor & (SharedLogSlotCount - 1)];
-    StoreAtomic(slot->state, (sequence << 1) | 1, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    return slot;
-}
-
-void SharedLogWriter::PublishSlot(SharedLogSlot* slot, u64 sequence, u64 slot_cursor,
-                                  u32 chunk_index, u32 chunk_count, u32 length) {
-    slot->slot_cursor = slot_cursor;
-    slot->line_sequence = sequence;
-    slot->chunk_index = chunk_index;
-    slot->chunk_count = chunk_count;
-    slot->length = length;
-    StoreAtomic(slot->state, sequence << 1, std::memory_order_release);
-}
-
 bool SharedLogWriter::WriteLine(fmt::string_view format, fmt::format_args args) {
-    if (header == nullptr) {
+    if (state == nullptr) {
         return false;
     }
 
     std::unique_lock lock{producer_mutex};
     WaitForSpace(lock);
 
-    const u64 sequence = next_sequence + 1;
-    const u64 base_cursor = next_slot;
-    SharedLogSlot* const first = AcquireSlot(sequence);
-    const auto result = fmt::vformat_to_n(first->data, SharedLogChunkBytes, format, args);
-
-    if (result.size <= SharedLogChunkBytes) {
-        PublishSlot(first, sequence, base_cursor, 0, 1, static_cast<u32>(result.size));
-        next_sequence = sequence;
-        StoreAtomic(header->newest_sequence, sequence, std::memory_order_release);
-        return true;
+    const u64 sequence = LoadAtomic(state->write_sequence, std::memory_order_relaxed) + 1;
+    SharedLogSlot& slot = SlotFor(SlotsFrom(mapping), sequence);
+    StoreAtomic(slot.sequence, 0, std::memory_order_release);
+    const auto result = fmt::vformat_to_n(slot.data, SharedLogPacketBytes, format, args);
+    if (result.size <= SharedLogPacketBytes) {
+        slot.length = static_cast<u32>(result.size);
+    } else {
+        std::string text = fmt::vformat(format, args);
+        if (text.size() > SharedLogPacketBytes) {
+            text.resize(SharedLogPacketBytes);
+            text.back() = '\n';
+        }
+        std::memcpy(slot.data, text.data(), text.size());
+        slot.length = static_cast<u32>(text.size());
     }
-
-    std::string text = fmt::vformat(format, args);
-    const std::size_t max_bytes =
-        static_cast<std::size_t>(SharedLogChunkBytes) * SharedLogMaxChunksPerLine;
-    if (text.size() > max_bytes) {
-        text.resize(max_bytes);
-        text.back() = '\n';
-    }
-    const u32 chunk_count =
-        static_cast<u32>((text.size() + SharedLogChunkBytes - 1) / SharedLogChunkBytes);
-    std::array<SharedLogSlot*, SharedLogMaxChunksPerLine> chunks{};
-    chunks[0] = first;
-    for (u32 i = 1; i < chunk_count; ++i) {
-        chunks[i] = AcquireSlot(sequence);
-    }
-    for (u32 i = 0; i < chunk_count; ++i) {
-        const std::size_t offset = static_cast<std::size_t>(i) * SharedLogChunkBytes;
-        const std::size_t length =
-            (std::min)(static_cast<std::size_t>(SharedLogChunkBytes), text.size() - offset);
-        std::memcpy(chunks[i]->data, text.data() + offset, length);
-        PublishSlot(chunks[i], sequence, base_cursor + i, i, chunk_count,
-                    static_cast<u32>(length));
-    }
-    next_sequence = sequence;
-    StoreAtomic(header->newest_sequence, sequence, std::memory_order_release);
+    StoreAtomic(slot.sequence, sequence, std::memory_order_release);
+    StoreAtomic(state->write_sequence, sequence, std::memory_order_release);
     return true;
 }
 
@@ -302,92 +255,44 @@ void SharedLogWriter::SetConsumerActive(bool active) {
 
 bool SharedLogWriter::BeginBatch(u64 after_sequence, SharedLogBatch& batch) {
     batch = {};
-    if (header == nullptr) {
+    if (state == nullptr) {
         return false;
     }
 
     std::scoped_lock lock{producer_mutex};
-    const u64 newest = LoadAtomic(header->newest_sequence, std::memory_order_relaxed);
+    const u64 newest = LoadAtomic(state->write_sequence, std::memory_order_relaxed);
     batch.newest_sequence = newest;
-    batch.slot_end = next_slot;
     if (newest <= after_sequence) {
         return false;
     }
 
-    struct ScannedChunk {
-        u64 sequence;
-        u32 chunk_index;
-        u32 chunk_count;
-        const SharedLogSlot* slot;
-        u32 length;
-    };
-    std::vector<ScannedChunk> scanned;
-    const auto* slots =
-        reinterpret_cast<const SharedLogSlot*>(static_cast<const std::byte*>(mapping) +
-                                               SharedLogSlotsOffset);
-    for (u32 i = 0; i < SharedLogSlotCount; ++i) {
-        const SharedLogSlot& slot = slots[i];
-        const u64 state = LoadAtomic(slot.state, std::memory_order_relaxed);
-        if (state == 0 || (state & 1) != 0) {
+    const u64 oldest =
+        newest >= SharedLogSlotCount ? newest - SharedLogSlotCount + 1 : 1;
+    const u64 begin = (std::max)(after_sequence + 1, oldest);
+    const SharedLogSlot* slots = SlotsFrom(static_cast<const void*>(mapping));
+    for (u64 sequence = begin; sequence <= newest; ++sequence) {
+        const SharedLogSlot& slot = SlotFor(slots, sequence);
+        if (LoadAtomic(slot.sequence, std::memory_order_relaxed) != sequence) {
             continue;
         }
-        const u64 sequence = state >> 1;
-        if (sequence <= after_sequence || sequence > newest) {
-            continue;
-        }
-        if (slot.line_sequence != sequence) {
-            continue;
-        }
-        const u32 chunk_count = slot.chunk_count;
-        const u32 chunk_index = slot.chunk_index;
         const u32 length = slot.length;
-        if (chunk_count == 0 || chunk_count > SharedLogMaxChunksPerLine ||
-            chunk_index >= chunk_count || length > SharedLogChunkBytes) {
+        if (length > SharedLogPacketBytes) {
             continue;
         }
-        scanned.push_back({sequence, chunk_index, chunk_count, &slot, length});
-    }
-    if (scanned.empty()) {
-        return true;
-    }
-
-    std::sort(scanned.begin(), scanned.end(), [](const ScannedChunk& a, const ScannedChunk& b) {
-        if (a.sequence != b.sequence) {
-            return a.sequence < b.sequence;
-        }
-        return a.chunk_index < b.chunk_index;
-    });
-
-    for (std::size_t pos = 0; pos < scanned.size();) {
-        std::size_t end = pos + 1;
-        while (end < scanned.size() && scanned[end].sequence == scanned[pos].sequence) {
-            ++end;
-        }
-        const u64 sequence = scanned[pos].sequence;
-        const u32 chunk_count = scanned[pos].chunk_count;
-        bool complete = end - pos == chunk_count;
-        for (u32 i = 0; complete && i < chunk_count; ++i) {
-            const ScannedChunk& chunk = scanned[pos + i];
-            complete = chunk.chunk_index == i && chunk.chunk_count == chunk_count;
-        }
-        if (complete) {
-            const u32 first_chunk = static_cast<u32>(batch.chunks.size());
-            for (u32 i = 0; i < chunk_count; ++i) {
-                const ScannedChunk& chunk = scanned[pos + i];
-                batch.chunks.push_back({chunk.slot, chunk.length});
-            }
-            batch.lines.push_back({sequence, first_chunk, chunk_count});
-        }
-        pos = end;
+        batch.lines.push_back({&slot, length});
     }
     return true;
 }
 
-void SharedLogWriter::ReleaseThrough(u64 slot_end) {
+void SharedLogWriter::Release(u64 sequence) {
     std::scoped_lock lock{producer_mutex};
-    const u64 clamped = (std::min)(slot_end, next_slot);
-    if (clamped > released_slot) {
-        released_slot = clamped;
+    if (state == nullptr) {
+        return;
+    }
+    const u64 written = LoadAtomic(state->write_sequence, std::memory_order_relaxed);
+    const u64 target = (std::min)(sequence, written);
+    if (target > LoadAtomic(state->released_sequence, std::memory_order_relaxed)) {
+        StoreAtomic(state->released_sequence, target, std::memory_order_release);
         space_cv.notify_all();
     }
 }
@@ -438,13 +343,8 @@ bool SharedLogReader::Open(std::string object_name) {
     mapping = view;
 #endif
     mapping_size = SharedLogTotalSize;
-    header = static_cast<const SharedLogHeader*>(mapping);
-    if (!ValidateHeader(header)) {
-        Close();
-        return false;
-    }
-    slots = reinterpret_cast<const SharedLogSlot*>(static_cast<const std::byte*>(mapping) +
-                                                   SharedLogSlotsOffset);
+    state = static_cast<const SharedLogState*>(mapping);
+    slots = SlotsFrom(static_cast<const void*>(mapping));
     name = std::move(object_name);
     return true;
 }
@@ -463,25 +363,25 @@ void SharedLogReader::Close() {
     }
     mapping = nullptr;
     mapping_size = 0;
-    header = nullptr;
+    state = nullptr;
     slots = nullptr;
     name.clear();
 }
 
 bool SharedLogReader::IsOpen() const {
-    return header != nullptr;
+    return state != nullptr;
 }
 
 u64 SharedLogReader::NewestSequence() const {
-    if (header == nullptr) {
+    if (state == nullptr) {
         return 0;
     }
-    return LoadAtomic(header->newest_sequence, std::memory_order_acquire);
+    return LoadAtomic(state->write_sequence, std::memory_order_acquire);
 }
 
 std::vector<RingLine> SharedLogReader::Read(u64 after_sequence) const {
     std::vector<RingLine> result;
-    if (header == nullptr) {
+    if (state == nullptr) {
         return result;
     }
     const u64 newest = NewestSequence();
@@ -489,78 +389,30 @@ std::vector<RingLine> SharedLogReader::Read(u64 after_sequence) const {
         return result;
     }
 
-    struct ScannedChunk {
-        u64 sequence;
-        u32 chunk_index;
-        u32 chunk_count;
-        std::string text;
-    };
-    std::vector<ScannedChunk> chunks;
-    for (u32 i = 0; i < SharedLogSlotCount; ++i) {
-        const SharedLogSlot& slot = slots[i];
+    const u64 oldest =
+        newest >= SharedLogSlotCount ? newest - SharedLogSlotCount + 1 : 1;
+    const u64 begin = (std::max)(after_sequence + 1, oldest);
+    for (u64 sequence = begin; sequence <= newest; ++sequence) {
+        const SharedLogSlot& slot = SlotFor(slots, sequence);
         for (int attempt = 0; attempt < 4; ++attempt) {
-            const u64 s1 = LoadAtomic(slot.state, std::memory_order_acquire);
-            if (s1 == 0 || (s1 & 1) != 0) {
+            if (LoadAtomic(slot.sequence, std::memory_order_acquire) != sequence) {
                 break;
             }
-            const u64 sequence = s1 >> 1;
-            if (sequence <= after_sequence || sequence > newest) {
-                break;
-            }
-            if (slot.line_sequence != sequence) {
-                continue;
-            }
-            const u32 chunk_count = slot.chunk_count;
-            const u32 chunk_index = slot.chunk_index;
             const u32 length = slot.length;
-            if (chunk_count == 0 || chunk_count > SharedLogMaxChunksPerLine ||
-                chunk_index >= chunk_count || length > SharedLogChunkBytes) {
+            if (length > SharedLogPacketBytes) {
                 break;
             }
             std::string text{slot.data, length};
             std::atomic_thread_fence(std::memory_order_acquire);
-            if (LoadAtomic(slot.state, std::memory_order_relaxed) == s1) {
-                chunks.push_back({sequence, chunk_index, chunk_count, std::move(text)});
-                break;
-            }
-        }
-    }
-    if (chunks.empty()) {
-        return result;
-    }
-
-    std::sort(chunks.begin(), chunks.end(), [](const ScannedChunk& a, const ScannedChunk& b) {
-        if (a.sequence != b.sequence) {
-            return a.sequence < b.sequence;
-        }
-        return a.chunk_index < b.chunk_index;
-    });
-
-    for (std::size_t pos = 0; pos < chunks.size();) {
-        std::size_t end = pos + 1;
-        while (end < chunks.size() && chunks[end].sequence == chunks[pos].sequence) {
-            ++end;
-        }
-        const u32 chunk_count = chunks[pos].chunk_count;
-        bool complete = end - pos == chunk_count;
-        std::size_t total_size = 0;
-        for (u32 i = 0; complete && i < chunk_count; ++i) {
-            const ScannedChunk& chunk = chunks[pos + i];
-            complete = chunk.chunk_index == i && chunk.chunk_count == chunk_count;
-            total_size += chunk.text.size();
-        }
-        if (complete) {
-            std::string text;
-            text.reserve(total_size);
-            for (u32 i = 0; i < chunk_count; ++i) {
-                text += chunks[pos + i].text;
+            if (LoadAtomic(slot.sequence, std::memory_order_relaxed) != sequence) {
+                continue;
             }
             if (!text.empty() && text.back() == '\n') {
                 text.pop_back();
             }
-            result.push_back({chunks[pos].sequence, std::move(text)});
+            result.push_back({sequence, std::move(text)});
+            break;
         }
-        pos = end;
     }
     return result;
 }
