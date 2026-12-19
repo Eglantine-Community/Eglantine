@@ -183,9 +183,27 @@ bool Argument::IsInMemory(RegAlloc& reg_alloc) const noexcept {
     return HostLocIsSpill(*reg_alloc.ValueLocation(value.GetInst()));
 }
 
-RegAlloc::RegAlloc(std::bitset<32> gpr_order, std::bitset<32> xmm_order) noexcept
-    : gpr_order(gpr_order), xmm_order(xmm_order)
-{}
+void RegAlloc::Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order) noexcept {
+    for (u64 mask = std::exchange(lru_touched_lo, 0); mask != 0; mask &= mask - 1) {
+        const size_t index = std::countr_zero(mask);
+        hostloc_info[index].lru_counter = 0;
+    }
+    for (u64 mask = std::exchange(lru_touched_hi, 0); mask != 0; mask &= mask - 1) {
+        const size_t index = 64 + std::countr_zero(mask);
+        hostloc_info[index].lru_counter = 0;
+    }
+    for (auto& word : touched) {
+        word = 0;
+    }
+    definition_locations.fill(HostLoc{});
+    gpr_order = new_gpr_order;
+    xmm_order = new_xmm_order;
+    reserved_stack_space = 0;
+    occupied_lo = 0;
+    occupied_hi = 0;
+    DEBUG_ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(),
+                             [](const auto& loc) noexcept { return loc.IsEmpty(); }));
+}
 
 RegAlloc::ArgumentInfo RegAlloc::GetArgumentInfo(const IR::Inst* inst) noexcept {
     ArgumentInfo ret{
@@ -251,7 +269,11 @@ void RegAlloc::DefineValue(BlockOfCode& code, IR::Inst* inst, Argument& arg) {
 void RegAlloc::Release(const Xbyak::Reg& reg) noexcept {
     ASSERT(reg.getKind() == Xbyak::Operand::XMM || reg.getKind() == Xbyak::Operand::REG);
     const auto hostloc = static_cast<HostLoc>(reg.getIdx() + static_cast<size_t>(reg.getKind() == Xbyak::Operand::XMM ? HostLoc::XMM0 : HostLoc::RAX));
+    const bool occupied = !hostloc_info[size_t(hostloc)].values.empty();
     LocInfo(hostloc).ReleaseOne();
+    if (occupied && hostloc_info[size_t(hostloc)].values.empty()) {
+        SetOccupied(hostloc, false);
+    }
 }
 
 HostLoc RegAlloc::UseImpl(BlockOfCode& code, IR::Value use_value, std::bitset<32> desired_locations) {
@@ -420,6 +442,7 @@ HostLoc RegAlloc::SelectARegister(std::bitset<32> desired_locations) const noexc
         ? it_candidate : it_rex_candidate;
     ASSERT(it_final != HostLoc::FirstSpill && "All candidate registers have already been allocated");
     const_cast<RegAlloc*>(this)->LocInfo(HostLoc(it_final)).lru_counter++;
+    MarkLruTouched(HostLoc(it_final));
     return HostLoc(it_final);
 }
 
@@ -428,9 +451,16 @@ std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const noex
     if (hostloc_info[size_t(hint)].ContainsValue(value)) {
         return hint;
     }
-    for (size_t i = 0; i < hostloc_info.size(); ++i) {
-        if (hostloc_info[i].ContainsValue(value)) {
-            return HostLoc(i);
+    for (u64 occupied = occupied_lo; occupied != 0; occupied &= occupied - 1) {
+        const size_t index = std::countr_zero(occupied);
+        if (hostloc_info[index].ContainsValue(value)) {
+            return HostLoc(index);
+        }
+    }
+    for (u64 occupied = occupied_hi; occupied != 0; occupied &= occupied - 1) {
+        const size_t index = 64 + std::countr_zero(occupied);
+        if (hostloc_info[index].ContainsValue(value)) {
+            return HostLoc(index);
         }
     }
     return std::nullopt;
@@ -439,6 +469,7 @@ std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const noex
 void RegAlloc::DefineValueImpl(BlockOfCode&, IR::Inst* def_inst, HostLoc host_loc) {
     DEBUG_ASSERT(!ValueLocation(def_inst) && "def_inst has already been defined");
     LocInfo(host_loc).AddValue(host_loc, def_inst);
+    SetOccupied(host_loc, true);
     definition_locations[def_inst->GetName() % definition_locations.size()] = host_loc;
     DEBUG_ASSERT(*ValueLocation(def_inst) == host_loc);
 }
@@ -463,6 +494,9 @@ void RegAlloc::Move(BlockOfCode& code, HostLoc to, HostLoc from) {
     ASSERT(!LocInfo(from).IsEmpty() && "Mov eliminated");
     EmitMove(code, bit_width, to, from);
     LocInfo(to) = std::exchange(LocInfo(from), {});
+    SetOccupied(from, false);
+    SetOccupied(to, true);
+    MarkLruTouched(to);
 }
 
 void RegAlloc::CopyToScratch(BlockOfCode& code, size_t bit_width, HostLoc to, HostLoc from) {
@@ -482,6 +516,8 @@ void RegAlloc::Exchange(BlockOfCode& code, HostLoc a, HostLoc b) {
     } else {
         EmitExchange(code, a, b);
         std::swap(LocInfo(a), LocInfo(b));
+        MarkLruTouched(a);
+        MarkLruTouched(b);
     }
 }
 
@@ -501,9 +537,17 @@ void RegAlloc::SpillRegister(BlockOfCode& code, HostLoc loc) {
 }
 
 HostLoc RegAlloc::FindFreeSpill([[maybe_unused]] bool is_xmm) const noexcept {
-    for (size_t i = size_t(HostLoc::FirstSpill); i < hostloc_info.size(); ++i)
-        if (const auto loc = HostLoc(i); LocInfo(loc).IsEmpty())
-            return loc;
+    constexpr u64 spill_lo_mask = ~((u64{1} << size_t(HostLoc::FirstSpill)) - 1);
+    const u64 free_lo = (~occupied_lo) & spill_lo_mask;
+    if (free_lo != 0) {
+        return HostLoc(size_t(std::countr_zero(free_lo)));
+    }
+    constexpr size_t hi_count = NonSpillHostLocCount + SpillCount - 64;
+    constexpr u64 spill_hi_mask = (u64{1} << hi_count) - 1;
+    const u64 free_hi = (~occupied_hi) & spill_hi_mask;
+    if (free_hi != 0) {
+        return HostLoc(size_t{64} + size_t(std::countr_zero(free_hi)));
+    }
     UNREACHABLE();
 }
 
