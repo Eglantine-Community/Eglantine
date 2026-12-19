@@ -648,6 +648,14 @@ struct AmpereBranchTableInfo {
     return writes_pair && rd < 62U && (rd + 1U) == ur;
 }
 
+[[nodiscard]] constexpr bool IsSurfaceLoadOpcode(u32 op) noexcept {
+    return op == 0xb97 || op == 0x998 || op == 0xf97;
+}
+
+[[nodiscard]] u32 SurfaceLoadRegisters(const Instruction& insn) noexcept {
+    return static_cast<u32>(std::popcount(insn.Bits(72, 4)));
+}
+
 [[nodiscard]] bool InstructionWritesGpr(const Instruction& insn, u32 reg) noexcept {
     if (reg >= 255U || insn.Bits(12, 4) == 15U) {
         return false;
@@ -686,7 +694,10 @@ struct AmpereBranchTableInfo {
         WritesDouble(insn) || (op == 0xb82 && insn.Bits(73, 3) >= 5U)) {
         return reg == rd + 1U;
     }
-    if (op == 0x381 || op == 0x981 || op == 0x998 || op == 0xb97 || op == 0xf97 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
+    if (IsSurfaceLoadOpcode(op)) {
+        return reg < rd + SurfaceLoadRegisters(insn);
+    }
+    if (op == 0x381 || op == 0x981 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
         op == 0x364 || op == 0xb63 || op == 0xf63 || op == 0xb66 || op == 0xf66 || op == 0x367 ||
         op == 0xb69 || op == 0xf69 || op == 0x36a || op == 0xb6c || op == 0xf6c || op == 0xb6f ||
         op == 0x370) {
@@ -2198,8 +2209,7 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             op == 0x348 || op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
         }
-        const bool surface_load = op == 0xb97 || op == 0x998 || op == 0xf97;
-        const u32 count = surface_load ? static_cast<u32>(std::popcount(def.Bits(72, 4)))
+        const u32 count = IsSurfaceLoadOpcode(op) ? SurfaceLoadRegisters(def)
                           : (op == 0x225 || op == 0x625 || op == 0x825 || op == 0x805) ? 2U
                           : WritesDouble(def)                                       ? 2U
                           : (op == 0x305 && def.Bits(75, 2) == 3U)                  ? 2U

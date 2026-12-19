@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "common/alignment.h"
 #include "common/common_types.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 
@@ -26,6 +27,11 @@ struct UploadPiece {
     u32 depth;
     u32 tile_h;
     u32 tile_d;
+    u32 stride_alignment;
+
+    [[nodiscard]] u32 RowColumns() const noexcept {
+        return Common::AlignUpLog2(cols, stride_alignment);
+    }
 };
 
 struct UploadPlan {

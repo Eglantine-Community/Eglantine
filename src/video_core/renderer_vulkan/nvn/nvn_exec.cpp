@@ -3340,7 +3340,7 @@ bool Recorder::AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input
         if (piece.layer != 0) {
             continue;
         }
-        if (piece.slices != 1 ||
+        if (piece.slices != 1 || piece.RowColumns() != piece.cols ||
             ((input_offset + piece.guest_offset) % decoder.OffsetAlignment()) != 0) {
             return false;
         }
@@ -3988,6 +3988,9 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         direct = pool.backing == Pool::Backing::DeviceLocal && !pool.upload_pending;
     }
     for (const UploadPiece& piece : linear.pieces) {
+        if (piece.RowColumns() != piece.cols) {
+            return false;
+        }
         UntileGpu::Piece gpu{
             .input_offset = 0,
             .output_offset = 0,
@@ -4633,7 +4636,7 @@ bool DenseStorageByteSpan(const Storage& s, u64& dense_begin, u64& dense_end) {
         dense_end = begin + row_bytes * piece.rows;
         return dense_end > dense_begin;
     }
-    const u64 gobs_in_x = (static_cast<u64>(piece.cols) * block.bytes + 63) / 64;
+    const u64 gobs_in_x = (static_cast<u64>(piece.RowColumns()) * block.bytes + 63) / 64;
     const u64 row_bytes = gobs_in_x << (9 + piece.tile_h + piece.tile_d);
     if (row_bytes == 0 || static_cast<u64>(piece.cols) * block.bytes != gobs_in_x * 64) {
         return false;
@@ -5002,10 +5005,10 @@ bool CollectAliasPieces(const Storage& s, const UploadPlan& plan, u64 window_beg
             pitch = static_cast<u32>(row_bytes);
             span = row_bytes * piece.rows;
         } else {
-            gobs_in_x = (static_cast<u64>(piece.cols) * block.bytes + 63) / 64;
+            gobs_in_x = (static_cast<u64>(piece.RowColumns()) * block.bytes + 63) / 64;
             row_bytes = gobs_in_x << (9 + piece.tile_h + piece.tile_d);
             rows_per_step = 8u << piece.tile_h;
-            span = Tegra::Texture::CalculateSize(true, block.bytes, piece.cols, piece.rows,
+            span = Tegra::Texture::CalculateSize(true, block.bytes, piece.RowColumns(), piece.rows,
                                                  piece.slices, piece.tile_h, piece.tile_d);
         }
         const u64 end = begin + span;

@@ -375,12 +375,15 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                                                       VC::HandleWordKind kind,
                                                       u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
-    if (ref.source == VC::HandleSource::UniformBuffer &&
-        binding.sampler.source == VC::HandleSource::UniformBuffer) {
+    if (VC::IsUniformHandlePair(binding)) {
         const VC::HandleRef other = VC::HandleElement(binding.sampler, element);
-        const std::optional<u32> first = ReadHandleWord(stage, ref, kind);
-        const std::optional<u32> second = ReadHandleWord(stage, other, kind);
-        return first && second ? std::optional<u32>{*first | *second} : std::nullopt;
+        const std::optional<u32> first = ReadUniformWord(stage, ref.slot, ref.byte_offset);
+        const std::optional<u32> second = ReadUniformWord(stage, other.slot, other.byte_offset);
+        if (!first || !second) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(VC::RebaseHandleWord(*first | *second, kind, texture_pool_base,
+                                                     sampler_pool_base));
     }
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
@@ -1481,7 +1484,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             bool binding_scaled = false;
             for (u32 i = 0; i < count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
-                const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
+                const VC::HandleRef sampler_ref = VC::SeparateSamplerElement(binding, i);
                 const u32 texture_word =
                     texture_ref.source == VC::HandleSource::Combined && stage < BIND_STAGES &&
                             texture_ref.slot < stages[stage].combined.size()
@@ -1824,9 +1827,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             const bool storage = binding.kind == VC::DescriptorKind::StorageTexelBuffer;
             bool usable = true;
             for (u32 i = 0; i < count; ++i) {
-                VC::HandleRef texture_ref = binding.texture;
-                texture_ref.slot += i;
-                texture_ref.byte_offset += i * VC::HandleStride;
+                const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
                     ReadBindingHandleWord(layout, binding, texture_ref,
                                           storage ? VC::HandleWordKind::Image

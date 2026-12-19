@@ -94,6 +94,16 @@ struct DescriptorBinding {
     std::string issue;
 };
 
+[[nodiscard]] constexpr bool IsUniformHandlePair(const DescriptorBinding& binding) noexcept {
+    return binding.texture.source == HandleSource::UniformBuffer &&
+           binding.sampler.source == HandleSource::UniformBuffer;
+}
+
+[[nodiscard]] constexpr HandleRef SeparateSamplerElement(const DescriptorBinding& binding,
+                                                         u32 index) noexcept {
+    return IsUniformHandlePair(binding) ? HandleRef{} : HandleElement(binding.sampler, index);
+}
+
 struct StageInfo {
     ShaderStage stage{};
     const Shader::Info& info;

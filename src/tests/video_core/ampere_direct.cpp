@@ -702,6 +702,39 @@ TEST_CASE("Direct Ampere BRX finds a jump table loaded before an if/else",
     }
 }
 
+TEST_CASE("Direct Ampere BRX keeps its table next to a narrow surface load",
+          "[ampere_direct][video_core]") {
+    const auto code_with_mask = [](u32 mask) {
+        const auto brx_rel = Rel50(-6 * 16);
+        const auto self_rel = Rel50(-16);
+        return std::vector<Instruction>{
+            NOP,
+            {{0x04047817U, 1U, 0x03800000U, Sched}},
+            {{0x04047819U, 2U, 0x000006ffU, Sched}},
+            {{0x04047b82U, (1U << 22), 0x00000800U, Sched}},
+            {{0x08027b97U, 0x60804800U, 0x001f4000U | (mask << 8),
+              Sched}},
+            {{0x04007949U, brx_rel[0], 0x03800000U | brx_rel[1], Sched}},
+            {{0x00057802U, 11U, 0xf00U, Sched}},
+            EXIT,
+            {{0x00057802U, 22U, 0xf00U, Sched}},
+            EXIT,
+            {{0x00007947U, self_rel[0], 0x03800000U | self_rel[1], Sched}},
+        };
+    };
+    for (const u32 mask : {0x1U, 0x3U}) {
+        CAPTURE(mask);
+        IrPools pools;
+        CHECK_NOTHROW(TranslateDirect(pools, code_with_mask(mask), {6U * 16U, 8U * 16U}));
+    }
+    for (const u32 mask : {0x7U, 0xfU}) {
+        CAPTURE(mask);
+        IrPools pools;
+        CHECK_THROWS_AS(TranslateDirect(pools, code_with_mask(mask), {6U * 16U, 8U * 16U}),
+                        Shader::NotImplementedException);
+    }
+}
+
 TEST_CASE("Direct Ampere SULD keeps strong memory order", "[ampere_direct][video_core]") {
     for (const auto& [word, barriers] : {std::pair{0x001f4100U, 2U}, std::pair{0x001e8100U, 0U}}) {
         CAPTURE(word);

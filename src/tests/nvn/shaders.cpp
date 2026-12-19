@@ -866,6 +866,37 @@ TEST_CASE("NVN handle arrays keep their 16-byte cbuf stride and a fixed sampler"
     CHECK(HandleElement(binding.sampler, 3) == binding.sampler);
 }
 
+TEST_CASE("NVN handle arrays of samplers keep the texture word fixed", "[nvn][shaders]") {
+    Shader::Info info;
+    Shader::TextureDescriptor texture{};
+    texture.type = Shader::TextureType::Color2D;
+    texture.has_secondary = true;
+    texture.cbuf_index = 2;
+    texture.cbuf_offset = 0x570;
+    texture.secondary_cbuf_index = 6;
+    texture.secondary_cbuf_offset = 0x10;
+    texture.count = 4;
+    texture.size_shift = 3;
+    texture.handle_program = ~0U;
+    const auto build = [&] {
+        info.texture_descriptors.clear();
+        info.texture_descriptors.push_back(texture);
+        const StageInfo stages[] = {{ShaderStage::Fragment, info}};
+        return BuildDescriptorLayout(stages);
+    };
+    const auto layout = build();
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.AllSupported());
+    REQUIRE(layout.bindings.size() == 1);
+    const auto& binding = layout.bindings[0];
+    REQUIRE(binding.texture.source == HandleSource::UniformBuffer);
+    REQUIRE(binding.sampler.source == HandleSource::SeparateSampler);
+    CHECK(HandleElement(binding.texture, 3) == binding.texture);
+    CHECK(HandleElement(binding.sampler, 3).slot == binding.sampler.slot + 3);
+    texture.size_shift = 4;
+    CHECK_FALSE(build().AllSupported());
+}
+
 TEST_CASE("NVN handle arrays keep the second uniform word fixed", "[nvn][shaders]") {
     Shader::Info info;
     Shader::TextureDescriptor texture{};
@@ -889,6 +920,8 @@ TEST_CASE("NVN handle arrays keep the second uniform word fixed", "[nvn][shaders
     REQUIRE(binding.sampler.source == HandleSource::UniformBuffer);
     CHECK(HandleElement(binding.texture, 1).byte_offset == 0x18);
     CHECK(HandleElement(binding.sampler, 1).byte_offset == 0x20);
+    CHECK(IsUniformHandlePair(binding));
+    CHECK(SeparateSamplerElement(binding, 1).source == HandleSource::None);
 }
 
 TEST_CASE("NVN handle programs fold the program constants they index with", "[nvn][shaders]") {
@@ -1070,7 +1103,8 @@ TEST_CASE("NVN compute arrays check the table of the bank they read", "[nvn][sha
     CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase,
                                 SeparateSamplerSlots + 1, 3)));
     CHECK(supported(array(6, 0x10, DriverBank, 0x20, 4, 4)));
-    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
+    CHECK(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
+    CHECK_FALSE(supported(array(DriverBank, 0x20, HandleBank, SeparateTextureBase, 2, 3)));
 }
 
 TEST_CASE("NVN compute control rejects bindings past the driver bank", "[nvn][shaders]") {

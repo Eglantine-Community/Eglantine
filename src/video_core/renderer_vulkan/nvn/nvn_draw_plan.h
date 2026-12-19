@@ -12,6 +12,10 @@
 
 namespace Vulkan::Nvn {
 
+[[nodiscard]] constexpr bool RangeContains(u64 begin, u64 size, u64 at, u64 bytes) noexcept {
+    return at >= begin && bytes <= size && at - begin <= size - bytes;
+}
+
 struct DrawPlan {
     struct ImageUse {
         Storage* storage;

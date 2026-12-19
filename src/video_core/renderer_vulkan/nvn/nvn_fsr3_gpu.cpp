@@ -102,6 +102,8 @@ constexpr std::array LUMA_INSTABILITY{T, T, T, T, T, T, T, I, I, U};
 constexpr std::array ACCUMULATE{T, T, T, T, T, T, T, T, T, I, I, I, U};
 constexpr std::array RCAS{T, T, I, U, U};
 
+constexpr f32 NO_PREVIOUS_LUMA = 1e8f;
+
 constexpr u32 StorageImages(std::span<const Kind> kinds) {
     return static_cast<u32>(std::ranges::count(kinds, Kind::Image));
 }
@@ -771,7 +773,7 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
     for (const VkImage image : clear_frame_info) {
         VkClearColorValue value{};
         value.float32[0] = -1.0f;
-        value.float32[1] = 1.0f;
+        value.float32[1] = NO_PREVIOUS_LUMA;
         cmd.ClearColorImage(image, VK_IMAGE_LAYOUT_GENERAL, value, ALL_LEVELS);
     }
     cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,

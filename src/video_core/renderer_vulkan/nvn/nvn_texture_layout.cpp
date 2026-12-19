@@ -9,7 +9,10 @@
 #include <array>
 #include <optional>
 
+#include "common/alignment.h"
+#include "common/div_ceil.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
+#include "video_core/textures/decoders.h"
 
 namespace Vulkan::Nvn {
 namespace {
@@ -323,6 +326,26 @@ u32 TextureLevelGobs(const TextureLayoutDesc& d, u32 level) {
     u32 gobs = 0;
     LevelWalk(d, level, s, layout.tile_h, layout.tile_d, t, &gobs);
     return gobs;
+}
+
+u32 TextureLevelStrideAlignment(const TextureLayoutDesc& d, u32 level) {
+    u32 sx, sy;
+    SamplesXY(d.samples, sx, sy);
+    if (!IsSparse(d) || sx * sy != 1) {
+        return 0;
+    }
+    const u32 gobs = TextureLevelGobs(d, level);
+    if (gobs == 0) {
+        return 0;
+    }
+    const BlockInfo t = FormatBlockInfo(d.format);
+    const u32 columns = Blk(Mip(static_cast<u32>(d.width), level), t.width);
+    u32 alignment = 0;
+    while (Common::DivCeilLog2(Common::AlignUpLog2(columns, alignment) * t.bytes,
+                               Tegra::Texture::GOB_SIZE_X_SHIFT) < gobs) {
+        ++alignment;
+    }
+    return alignment;
 }
 
 void TextureLevelTiles(const TextureLayoutDesc& d, u32 level, u32& tile_h, u32& tile_d) {

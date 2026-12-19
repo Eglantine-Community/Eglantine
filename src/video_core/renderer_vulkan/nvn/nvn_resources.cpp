@@ -2008,13 +2008,15 @@ Context::Impl::RawPoolSpan Context::Impl::FindRawPool(u64 address) {
     if (it == pools_by_address.begin()) {
         return {};
     }
+    const u64 next_pool = it != pools_by_address.end() ? it->first : ~u64{0};
     Pool& candidate = *std::prev(it)->second;
     const u64 offset = address - candidate.address;
     if (offset >= candidate.size) {
         return {};
     }
     if (!candidate.IsVirtual()) {
-        return {&candidate, candidate.address, candidate.address + candidate.size};
+        return {&candidate, candidate.address,
+                (std::min)(candidate.address + candidate.size, next_pool)};
     }
     const auto run_it = candidate.virtual_runs.upper_bound(offset);
     if (run_it == candidate.virtual_runs.begin()) {
@@ -2029,7 +2031,7 @@ Context::Impl::RawPoolSpan Context::Impl::FindRawPool(u64 address) {
         return {};
     }
     const u64 begin = candidate.address + run_offset;
-    return {phys_it->second.get(), begin, begin + run.size};
+    return {phys_it->second.get(), begin, (std::min)(begin + run.size, next_pool)};
 }
 
 bool Context::Impl::ReachRawPool(Pool& pool, u64 address) {

@@ -364,6 +364,10 @@ private:
         u8* data{};
         VkBuffer buffer{};
         u64 buffer_offset{};
+
+        [[nodiscard]] const u8* Find(u64 at, u64 bytes) const noexcept {
+            return RangeContains(address, size, at, bytes) ? data + (at - address) : nullptr;
+        }
     };
 
     void SetRenderTargets(const VC::RecordHeader* header);

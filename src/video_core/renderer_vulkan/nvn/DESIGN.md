@@ -2481,8 +2481,8 @@ queue keeps running) and a CPU signal that releases a waiting stream (`RunEventP
 - `[UNVERIFIED]` the 16-bit packed format bit orders (RGBA4, RGB565, BGR565).
 - `[UNVERIFIED]` layer handling of the clear/copy regions against the recorder's encoding
   (`layer_count`, `region.z/depth`).
-- Sparse tiled mip padding in the unswizzle (`TextureLevelGobs` is computed but unswizzling assumes
-  an unpadded row).
+- The GPU untile and the GPU ASTC decoder do not take sparse levels with padded rows
+  (`TextureLevelStrideAlignment`); the CPU path does those.
 - ASTC/BC transcode on devices without native support.
 - The per-op barriers are the simple version.
 

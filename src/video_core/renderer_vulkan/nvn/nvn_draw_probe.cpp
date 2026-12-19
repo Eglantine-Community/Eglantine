@@ -258,7 +258,7 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             const bool is_image = binding.kind == VC::DescriptorKind::StorageImage;
             for (u32 i = 0; i < binding.count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
-                const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
+                const VC::HandleRef sampler_ref = VC::SeparateSamplerElement(binding, i);
                 const u32 texture_word =
                     ReadBindingHandleWord(layout, binding, texture_ref,
                                           is_image ? VC::HandleWordKind::Image

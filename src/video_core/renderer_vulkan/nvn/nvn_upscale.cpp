@@ -568,10 +568,20 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
             return false;
         }
     }
-    const auto view_of = [&](const UpscaleImage& image) -> VkImageView {
-        if (image.texture == nullptr) {
-            return VK_NULL_HANDLE;
+    const std::array<const UpscaleImage*, 3> input_images{&job.input, &job.depth,
+                                                          &job.motion_vectors};
+    for (const UpscaleImage* const image : input_images) {
+        if (image->texture == nullptr) {
+            return false;
         }
+        Storage& storage = *image->texture->storage;
+        if ((!storage.FormatListAllows(ViewFormat(*image->texture, image->format)) ||
+             storage.pending_unrestricted_formats) &&
+            !host->HostUpgradeImageCaps(storage, false, true)) {
+            return false;
+        }
+    }
+    const auto view_of = [&](const UpscaleImage& image) -> VkImageView {
         const Storage& storage = *image.texture->storage;
         const VkImageAspectFlags aspect =
             (storage.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0
@@ -586,10 +596,6 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
             .base_layer = image.layer,
             .layers = 1,
         };
-        if ((!storage.FormatListAllows(key.format) || storage.pending_unrestricted_formats) &&
-            !host->HostUpgradeImageCaps(*image.texture->storage, false, true)) {
-            return VK_NULL_HANDLE;
-        }
         return resources.GetView(*image.texture, key);
     };
     const VkImageView color_view = view_of(job.input);
@@ -632,7 +638,7 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         .sharpen = sharpen,
         .sharpness = 1.0f - stops / 2.0f,
     };
-    for (const UpscaleImage* image : {&job.input, &job.depth, &job.motion_vectors}) {
+    for (const UpscaleImage* const image : input_images) {
         host->HostTransition(*image->texture->storage, VK_IMAGE_LAYOUT_GENERAL);
     }
     host->HostFlushBarrier();

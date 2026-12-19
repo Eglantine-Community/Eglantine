@@ -2879,9 +2879,9 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
     const u64 address = binding.address + byte_offset;
     if (!inline_updates.empty()) {
         for (auto it = inline_updates.rbegin(); it != inline_updates.rend(); ++it) {
-            if (address >= it->address && address + sizeof(u32) <= it->address + it->size) {
+            if (const u8* const data = it->Find(address, sizeof(u32))) {
                 u32 value;
-                std::memcpy(&value, it->data + (address - it->address), sizeof(value));
+                std::memcpy(&value, data, sizeof(value));
                 return value;
             }
         }
@@ -2933,9 +2933,9 @@ bool DrawContext::UsesPushConstantBank(u32 stage, u32 slot) const {
 
 std::optional<u32> DrawContext::ReadGuestWord(u64 address) const {
     for (auto it = inline_updates.rbegin(); it != inline_updates.rend(); ++it) {
-        if (address >= it->address && address + sizeof(u32) <= it->address + it->size) {
+        if (const u8* const data = it->Find(address, sizeof(u32))) {
             u32 value;
-            std::memcpy(&value, it->data + (address - it->address), sizeof(value));
+            std::memcpy(&value, data, sizeof(value));
             return value;
         }
     }
