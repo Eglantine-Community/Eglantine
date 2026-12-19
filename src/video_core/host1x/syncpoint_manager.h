@@ -13,8 +13,10 @@
 #include <list>
 #include <optional>
 #include <mutex>
+#include <thread>
 
 #include "common/common_types.h"
+#include "common/intrusive_list.h"
 
 namespace Tegra {
 
@@ -32,13 +34,16 @@ public:
         return syncpoints_host[id].load(std::memory_order_acquire);
     }
 
+    using ActionHandle = u64;
+
     struct RegisteredAction {
-        explicit RegisteredAction(u32 expected_value_, std::function<void()>&& action_)
-            : expected_value{expected_value_}, action{std::move(action_)} {}
+        RegisteredAction(u32 expected_value_, ActionHandle id_,
+                         std::function<void()>&& action_)
+            : expected_value{expected_value_}, id{id_}, action{std::move(action_)} {}
         u32 expected_value;
+        ActionHandle id;
         std::function<void()> action;
     };
-    using ActionHandle = std::list<RegisteredAction>::iterator;
 
     template <typename Func>
     ActionHandle RegisterGuestAction(u32 syncpoint_id, u32 expected_value, Func&& action) {
@@ -94,6 +99,12 @@ private:
 
     void Wait(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv, u32 expected_value);
 
+    struct DueActions : Common::IntrusiveListBaseNode<DueActions> {
+        std::list<RegisteredAction> pending;
+        ActionHandle running{};
+        std::thread::id thread{std::this_thread::get_id()};
+    };
+
     std::array<std::atomic<u32>, NUM_MAX_SYNCPOINTS> syncpoints_guest{};
     std::array<std::atomic<u32>, NUM_MAX_SYNCPOINTS> syncpoints_host{};
 
@@ -101,9 +112,12 @@ private:
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> host_action_storage;
 
     std::mutex guard;
+    u64 last_action_id{};
     GuestMirror guest_mirror;
+    Common::IntrusiveListBaseTraits<DueActions>::ListType due_actions;
     std::condition_variable wait_guest_cv;
     std::condition_variable wait_host_cv;
+    std::condition_variable action_done_cv;
 };
 
 }
