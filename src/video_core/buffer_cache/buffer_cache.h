@@ -24,6 +24,7 @@
 #include "common/range_sets.inc"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/download_coalesce.h"
+#include "video_core/buffer_cache/readback_batch.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
@@ -406,12 +407,19 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
         return;
     }
     auto download_staging = runtime.DownloadStagingBuffer(total_size_bytes);
-    for (Download& download : downloads) {
-        download.copy.dst_offset += download_staging.offset;
-        Buffer& buffer = slot_buffers[download.buffer_id];
-        buffer.MarkUsage(download.copy.src_offset, download.copy.size);
-        runtime.CopyBuffer(download_staging.buffer, buffer, std::span{&download.copy, 1}, true);
-    }
+    boost::container::small_vector<BufferCopy, 16> buffer_copies;
+    ForEachReadbackBatch(std::span{downloads}, &Download::buffer_id,
+                         [&](BufferId buffer_id, std::span<Download> batch) {
+                             Buffer& buffer = slot_buffers[buffer_id];
+                             buffer_copies.clear();
+                             for (Download& download : batch) {
+                                 download.copy.dst_offset += download_staging.offset;
+                                 buffer.MarkUsage(download.copy.src_offset, download.copy.size);
+                                 buffer_copies.push_back(download.copy);
+                             }
+                             runtime.CopyBuffer(download_staging.buffer, buffer, buffer_copies,
+                                                true);
+                         });
     runtime.Finish();
     const u8* const mapped_memory = download_staging.mapped_span.data();
     const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
