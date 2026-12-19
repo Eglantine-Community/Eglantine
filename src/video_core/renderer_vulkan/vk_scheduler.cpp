@@ -674,6 +674,7 @@ void Scheduler::EndRenderPass()
 
 void Scheduler::AcquireNewChunk() {
     chunk = TakeReserveChunk();
+    ++recording_chunk;
 }
 
 std::unique_ptr<Scheduler::CommandChunk> Scheduler::TakeReserveChunk() {
