@@ -398,3 +398,29 @@ Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 ## NVN scaled and format-converted texture copies
 
 `Recorder::CopyTextureToTexture` clamped copies to the source region size, ignored differing destination region sizes, and selected blit/copy formats from each storage image rather than the texture's view format. Kirby Air Riders' character-select background is a 2048x1152 -> 2560x1440 `LINEAR_FILTER_BIT` copy between RGB10A2 texture views over an RGBA8 storage image, so it left the destination's right and bottom edges unwritten and read the source as the wrong format. The recorder now blits same-format regions and uses the compute shader `nvn_scaled_copy.comp` when a texture view format differs from its storage format or from the other texture, sampling the source view into a storage view of the destination with linear or nearest filtering and relaxing image format lists first. Tests cover upscaling, an offset partial destination region, downscaling, cross-format conversion and a view-format override over shared storage; the Kirby VTX-HLE character-select capture's pure-white fraction fell from 0.285 to 0.040 (emulated 0.044) and its background matches the emulated GPU capture.
+
+## Constant-buffer method batching and front write coalescing
+
+Front constant-buffer data writes accumulate in `GpuSplit::CbDataWrite` as one
+`Kind::CbData` entry of up to 64 contiguous words with a slot mask and the last
+word index per slot, flushed at engine, address, buffer-state, full-batch,
+publish and wait boundaries. On the back, `Maxwell3D::WriteConstBufferBlock`
+restores the last value of each touched register, marks its dirty flags once and
+uploads the whole block with one `ProcessCBMultiData` call. Back batches of
+consecutive constant-buffer method entries use the same batched register,
+shadow and dirty updates in `Maxwell3D::CallConstBufferWords` and upload all
+words with one `MemoryManager::WriteWordsCached` call, updating its CPU write
+accumulator once for the range. `EDEN_NX2_PERF_OFF=cb_batch` restores one
+entry per constant-buffer write.
+
+The Maxwell and GPU-split tests check constant-buffer blocks and front
+coalescing against per-word `CallMethod` writes, including shadow replay and
+tracking modes, deferred draws, buffer limits, page remaps, and wraparound.
+
+The batched cost test measures three constant-buffer words at 73.7 ns one by
+one and 28.0 ns as a run on the Ryzen 7 7840HS host (unmapped buffer). A
+three-repeat background Ocarina of Time Hyrule Field A/B (RTX 4060 Laptop,
+Low accuracy, 1×, 100% speed limit) measured a 27.37 presents/s median for the
+baseline (18.92, 29.18, 27.37) and 27.27 presents/s with batching (18.27, 27.35,
+27.27) while other builds compiled on the same host; the route did not resolve
+an end-to-end difference beyond that noise.
