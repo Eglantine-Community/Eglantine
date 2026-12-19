@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -18,9 +19,11 @@
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
+#include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/raw_coverage_layout.h"
 #include "shader_recompiler/runtime_info.h"
@@ -265,6 +268,13 @@ constexpr std::array<u64, 4> POINTER_THROUGH_TABLE{
     Exit,
 };
 
+constexpr std::array<u64, 4> POINTER_BEFORE_BASE{
+    Ldc(4, 0x110, B64),
+    LdgE(6, 4, 0xfffff8, B64),
+    StgE(8, 6, 0, B32),
+    Exit,
+};
+
 constexpr std::array<u64, 4> TRACKED_ONLY{
     Ldc(4, 0x110, B64),
     LdgE(2, 4, 0, B32),
@@ -295,6 +305,16 @@ TEST_CASE("NVN raw global memory: an address read from memory is not a storage b
         CHECK(info.stores_raw_global_memory);
         CHECK((info.constant_buffer_mask & 1u) != 0);
         CHECK(info.constant_buffer_used_sizes[0] >= 0x1000);
+        REQUIRE(info.raw_pointers.size() == 1);
+        CHECK(info.raw_pointers[0] ==
+              Shader::RawPointerDescriptor{.cbuf_index = 0, .cbuf_offset = 0x110, .load_offset = 0});
+    }
+    SECTION("on: a pointer loaded from below its base keeps the negative offset") {
+        const auto translated = Translate(POINTER_BEFORE_BASE, true);
+        const Shader::Info& info = translated->program.info;
+        REQUIRE(info.raw_pointers.size() == 1);
+        CHECK(info.raw_pointers[0] ==
+              Shader::RawPointerDescriptor{.cbuf_index = 0, .cbuf_offset = 0x110, .load_offset = -8});
     }
     SECTION("on: accesses with a known c0 storage buffer base are still tracked") {
         const auto translated = Translate(TRACKED_ONLY, true);
@@ -303,6 +323,65 @@ TEST_CASE("NVN raw global memory: an address read from memory is not a storage b
         CHECK(translated->Count(Opcode::LoadGlobal32) == 0);
         CHECK(translated->Count(Opcode::WriteGlobal32) == 0);
         CHECK_FALSE(translated->program.info.uses_raw_global_memory);
+        CHECK(translated->program.info.raw_pointers.empty());
+    }
+}
+
+TEST_CASE("NVN raw global memory: one holder read at several offsets lists each pointer",
+          "[nvn][shaders]") {
+    namespace IR = Shader::IR;
+    Shader::ObjectPool<IR::Inst> pool{256};
+    IR::Block block{pool};
+    IR::Program program;
+    program.stage = Shader::Stage::Compute;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    const auto emit = [&](IR::Opcode opcode, std::initializer_list<IR::Value> args) {
+        block.AppendNewInst(opcode, args);
+        return IR::Value{&block.back()};
+    };
+    const auto offset_by = [&](const IR::Value& value, u32 offset) {
+        return emit(IR::Opcode::IAdd32, {value, IR::Value{offset}});
+    };
+    const auto store_through = [&](const IR::Value& low, const IR::Value& high) {
+        const IR::Value holder{emit(IR::Opcode::CompositeConstructU32x2, {low, high})};
+        const IR::Value pointer{emit(IR::Opcode::LoadGlobal64,
+                                     {emit(IR::Opcode::PackUint2x32, {holder})})};
+        emit(IR::Opcode::WriteGlobal32,
+             {emit(IR::Opcode::PackUint2x32, {pointer}), IR::Value{0U}});
+    };
+    const IR::Value low{emit(IR::Opcode::GetCbufU32, {IR::Value{0U}, IR::Value{0x800U}})};
+    const IR::Value high{emit(IR::Opcode::GetCbufU32, {IR::Value{0U}, IR::Value{0x804U}})};
+    const auto run = [&] {
+        VertexEnvironment env{std::span<const u64>{}};
+        Shader::HostTranslateInfo host_info = MakeReferenceHostInfo();
+        host_info.nvn_raw_global_memory = true;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host_info);
+        std::vector<s32> offsets;
+        for (const Shader::RawPointerDescriptor& pointer : program.info.raw_pointers) {
+            if (pointer.cbuf_offset == 0x800 &&
+                pointer.load_offset != Shader::RawPointerDescriptor::NO_LOAD) {
+                offsets.push_back(pointer.load_offset);
+            }
+        }
+        std::ranges::sort(offsets);
+        return offsets;
+    };
+
+    SECTION("a select between two offsets") {
+        const IR::Value condition{emit(IR::Opcode::UndefU1, {})};
+        store_through(emit(IR::Opcode::SelectU32, {condition, offset_by(low, 8), offset_by(low, 16)}),
+                      high);
+        CHECK(run() == std::vector<s32>{8, 16});
+    }
+    SECTION("a loop that advances the holder") {
+        const IR::Value phi{emit(IR::Opcode::Phi, {})};
+        phi.Inst()->SetFlags(IR::Type::U32);
+        const IR::Value next{offset_by(phi, 8)};
+        phi.Inst()->AddPhiOperand(&block, low);
+        phi.Inst()->AddPhiOperand(&block, next);
+        store_through(phi, high);
+        CHECK(run() == std::vector<s32>{0});
     }
 }
 

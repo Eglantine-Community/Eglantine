@@ -255,13 +255,14 @@ TEST_CASE("NVN pass state: template descriptors elide identical buffer and image
 TEST_CASE("NVN descriptor templates read interleaved bindings from typed scratch arrays",
           "[nvn][pass_state][descriptor-template]") {
     using Vulkan::Nvn::DescriptorTemplateLayout;
-    const DescriptorTemplateLayout layout{{2, 3, 1}};
-    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{{
+    const DescriptorTemplateLayout layout{{2, 3, 2}};
+    const std::array<VkDescriptorSetLayoutBinding, 6> bindings{{
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2, {}, nullptr},
         {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, {}, nullptr},
         {2, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1, {}, nullptr},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, {}, nullptr},
         {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, {}, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1, {}, nullptr},
     }};
     const std::array buffers{
         VkDescriptorBufferInfo{Handle<VkBuffer>(8), 0, 256},
@@ -274,7 +275,7 @@ TEST_CASE("NVN descriptor templates read interleaved bindings from typed scratch
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         VkDescriptorImageInfo{VK_NULL_HANDLE, Handle<VkImageView>(6), VK_IMAGE_LAYOUT_GENERAL},
     };
-    const std::array views{Handle<VkBufferView>(7)};
+    const std::array views{Handle<VkBufferView>(7), Handle<VkBufferView>(10)};
     std::vector<std::byte> scratch;
     auto offsets = layout.Offsets();
     std::array<VkDescriptorUpdateTemplateEntry, bindings.size()> entries;
@@ -296,6 +297,7 @@ TEST_CASE("NVN descriptor templates read interleaved bindings from typed scratch
         CHECK(std::memcmp(data + entries[2].offset, &views[0], entries[2].stride) == 0);
         CHECK(std::memcmp(data + entries[3].offset, &buffers[1], entries[3].stride) == 0);
         CHECK(std::memcmp(data + entries[4].offset, &images[2], entries[4].stride) == 0);
+        CHECK(std::memcmp(data + entries[5].offset, &views[1], entries[5].stride) == 0);
     };
     check();
     images[2].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

@@ -866,6 +866,98 @@ TEST_CASE("NVN handle arrays keep their 16-byte cbuf stride and a fixed sampler"
     CHECK(HandleElement(binding.sampler, 3) == binding.sampler);
 }
 
+TEST_CASE("NVN handle arrays of samplers keep the texture word fixed", "[nvn][shaders]") {
+    Shader::Info info;
+    Shader::TextureDescriptor texture{};
+    texture.type = Shader::TextureType::Color2D;
+    texture.has_secondary = true;
+    texture.cbuf_index = 2;
+    texture.cbuf_offset = 0x570;
+    texture.secondary_cbuf_index = 6;
+    texture.secondary_cbuf_offset = 0x10;
+    texture.count = 4;
+    texture.size_shift = 3;
+    texture.handle_program = ~0U;
+    const auto build = [&] {
+        info.texture_descriptors.clear();
+        info.texture_descriptors.push_back(texture);
+        const StageInfo stages[] = {{ShaderStage::Fragment, info}};
+        return BuildDescriptorLayout(stages);
+    };
+    const auto layout = build();
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.AllSupported());
+    REQUIRE(layout.bindings.size() == 1);
+    const auto& binding = layout.bindings[0];
+    REQUIRE(binding.texture.source == HandleSource::UniformBuffer);
+    REQUIRE(binding.sampler.source == HandleSource::SeparateSampler);
+    CHECK(HandleElement(binding.texture, 3) == binding.texture);
+    CHECK(HandleElement(binding.sampler, 3).slot == binding.sampler.slot + 3);
+    texture.size_shift = 4;
+    CHECK_FALSE(build().AllSupported());
+}
+
+TEST_CASE("NVN handle arrays keep the second uniform word fixed", "[nvn][shaders]") {
+    Shader::Info info;
+    Shader::TextureDescriptor texture{};
+    texture.type = Shader::TextureType::Color2D;
+    texture.has_secondary = true;
+    texture.cbuf_index = 3;
+    texture.cbuf_offset = 0x10;
+    texture.secondary_cbuf_index = 4;
+    texture.secondary_cbuf_offset = 0x20;
+    texture.count = 4;
+    texture.size_shift = 3;
+    texture.handle_program = ~0U;
+    info.texture_descriptors.push_back(texture);
+    const StageInfo stages[] = {{ShaderStage::Fragment, info}};
+    const auto layout = BuildDescriptorLayout(stages);
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.AllSupported());
+    REQUIRE(layout.bindings.size() == 1);
+    const auto& binding = layout.bindings[0];
+    REQUIRE(binding.texture.source == HandleSource::UniformBuffer);
+    REQUIRE(binding.sampler.source == HandleSource::UniformBuffer);
+    CHECK(HandleElement(binding.texture, 1).byte_offset == 0x18);
+    CHECK(HandleElement(binding.sampler, 1).byte_offset == 0x20);
+    CHECK(IsUniformHandlePair(binding));
+    CHECK(SeparateSamplerElement(binding, 1).source == HandleSource::None);
+}
+
+TEST_CASE("NVN handle programs fold the program constants they index with", "[nvn][shaders]") {
+    using Op = Shader::HandleOp;
+    const std::array<u32, 1> c1{0x50};
+    const std::array<Instruction, 1> program{Exit};
+    const auto binary = MakeBinary(ShaderStage::Fragment, program, c1);
+    auto lowered = PrepareNvnProgram(binary.View(ShaderStage::Fragment));
+    REQUIRE(lowered->error.empty());
+    NvnEnvironment env{lowered};
+    CHECK(env.ProgramConstant(ProgramBank, 0) == 0x50u);
+    CHECK_FALSE(env.ProgramConstant(DriverBank, 0));
+    CHECK_FALSE(env.ProgramConstant(FirstUniformBank, 0));
+
+    std::vector<u32> code{static_cast<u32>(Op::Cbuf),      ProgramBank, 0,
+                          static_cast<u32>(Op::Tee),       ProgramBank,
+                          static_cast<u32>(Op::Cbuf),      DriverBank,  0xe0,
+                          static_cast<u32>(Op::Immediate), 3,
+                          static_cast<u32>(Op::And),       static_cast<u32>(Op::Add),
+                          static_cast<u32>(Op::Immediate), 0xffffffe0,
+                          static_cast<u32>(Op::Add),       static_cast<u32>(Op::Storage),
+                          0};
+    std::vector<u32> folded;
+    Shader::FoldHandleProgram(code, folded, [&](u32 bank, u32 offset) {
+        return env.ProgramConstant(bank, offset);
+    });
+    CHECK(folded.size() == code.size() - 1);
+    const auto uniform = [](u32, u32) { return 0u; };
+    const auto storage = [](u32) { return HandleProgramBuffer{0x20000, 0x100}; };
+    const auto memory = [](u64 address) -> std::optional<u32> {
+        return address == 0x20030 ? 0xb18u : 0u;
+    };
+    CHECK(EvaluateHandleProgram(code, 4, uniform, storage, memory) == 0u);
+    CHECK(EvaluateHandleProgram(folded, 4, uniform, storage, memory) == 0xb18u);
+}
+
 TEST_CASE("NVN SPIR-V emission matches the layout's binding numbering", "[nvn][shaders]") {
     const Shader::Profile profile = MakeReferenceProfile();
     Shader::RuntimeInfo runtime_info;
@@ -1011,7 +1103,8 @@ TEST_CASE("NVN compute arrays check the table of the bank they read", "[nvn][sha
     CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase,
                                 SeparateSamplerSlots + 1, 3)));
     CHECK(supported(array(6, 0x10, DriverBank, 0x20, 4, 4)));
-    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
+    CHECK(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
+    CHECK_FALSE(supported(array(DriverBank, 0x20, HandleBank, SeparateTextureBase, 2, 3)));
 }
 
 TEST_CASE("NVN compute control rejects bindings past the driver bank", "[nvn][shaders]") {
@@ -1042,7 +1135,7 @@ TEST_CASE("NVN geometry after tessellation takes its input from the domain",
                    Shader::InputTopology::Triangles);
 }
 
-TEST_CASE("NVN layout rejects ambiguous uniform-buffer handle pairs", "[nvn][shaders]") {
+TEST_CASE("NVN layout accepts texture and sampler words from uniform buffers", "[nvn][shaders]") {
     Shader::Info info;
     info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, false, true, 3,
                                         0x10, 0, 4, 0x20, 0, 1, 0});
@@ -1052,9 +1145,46 @@ TEST_CASE("NVN layout rejects ambiguous uniform-buffer handle pairs", "[nvn][sha
     const auto layout = BuildDescriptorLayout(stages);
     INFO(DescribeLayout(layout));
     REQUIRE(layout.bindings.size() == 2);
-    CHECK_FALSE(layout.bindings[0].supported);
-    CHECK(layout.bindings[0].issue.find("type key ambiguous") != std::string::npos);
-    CHECK(layout.bindings[1].supported);
+    CHECK(layout.AllSupported());
+    CHECK(layout.bindings[0].texture.source == HandleSource::UniformBuffer);
+    CHECK(layout.bindings[0].texture.slot == 0);
+    CHECK(layout.bindings[0].texture.byte_offset == 0x10);
+    CHECK(layout.bindings[0].sampler.source == HandleSource::UniformBuffer);
+    CHECK(layout.bindings[0].sampler.slot == 1);
+    CHECK(layout.bindings[0].sampler.byte_offset == 0x20);
+    CHECK(layout.bindings[1].sampler.source == HandleSource::SeparateSampler);
+}
+
+TEST_CASE("NVN environment types a uniform-buffer handle pair by its texture word",
+          "[nvn][shaders]") {
+    const std::array<Instruction, 1> program{Exit};
+    const auto binary = MakeBinary(ShaderStage::Fragment, program);
+    auto lowered = PrepareNvnProgram(binary.View(ShaderStage::Fragment));
+    REQUIRE(lowered->error.empty());
+    NvnEnvironment env{lowered, {[](const NvnHandleRecord& record) {
+                           NvnTextureInfo info;
+                           if (record.bank == 3 && record.offset == 0x10) {
+                               info.type = Shader::TextureType::ColorCube;
+                               info.is_integer = true;
+                           } else if (record.bank == 5) {
+                               info.type = Shader::TextureType::Color3D;
+                           }
+                           return info;
+                       }}};
+    CHECK(env.ReadCbufValue(5, 0) == 1);
+    CHECK(env.ReadCbufValue(5, 4) == 2);
+    const u32 texture = env.ReadCbufValue(3, 0x10);
+    const u32 sampler = env.ReadCbufValue(4, 0x20);
+    const u32 forward = env.CombineHandleWords(texture, sampler);
+    const u32 reverse = env.CombineHandleWords(sampler, texture);
+    CHECK(env.ReadTextureType(forward) == Shader::TextureType::ColorCube);
+    CHECK(env.ReadTextureType(reverse) == Shader::TextureType::ColorCube);
+    CHECK(env.IsTexturePixelFormatInteger(forward));
+    CHECK(env.CombineHandleWords(texture, sampler) == forward);
+    CHECK(env.CombineHandleWords(texture, texture) == texture);
+    const u32 bound_sampler = env.ReadCbufValue(HandleBank, SeparateSamplerBase);
+    CHECK(env.CombineHandleWords(texture, bound_sampler) == (texture | bound_sampler));
+    CHECK(env.HandleRecords().size() == 5);
 }
 
 TEST_CASE("NVN environment reserves the last handle key", "[nvn][shaders]") {

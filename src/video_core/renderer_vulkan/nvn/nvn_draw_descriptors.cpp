@@ -29,6 +29,35 @@ namespace {
 
 constexpr u64 MAX_UNIFORM_RANGE = 65536;
 constexpr u64 ZERO_SIZE_RANGE_MAX = u64{8} << 20;
+constexpr u64 EMPTY_TEXEL_VIEW_BYTES = 256;
+
+VkFormat EmptyStorageTexelFormat(const Device& device, const VC::DescriptorBinding& binding) {
+    const VkFormat format = [&] {
+        switch (binding.image_format) {
+        case Shader::ImageFormat::Typeless:
+            return binding.is_integer ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SFLOAT;
+        case Shader::ImageFormat::R8_UINT:
+            return VK_FORMAT_R8_UINT;
+        case Shader::ImageFormat::R8_SINT:
+            return VK_FORMAT_R8_SINT;
+        case Shader::ImageFormat::R16_UINT:
+            return VK_FORMAT_R16_UINT;
+        case Shader::ImageFormat::R16_SINT:
+            return VK_FORMAT_R16_SINT;
+        case Shader::ImageFormat::R32_UINT:
+            return VK_FORMAT_R32_UINT;
+        case Shader::ImageFormat::R32G32_UINT:
+            return VK_FORMAT_R32G32_UINT;
+        case Shader::ImageFormat::R32G32B32A32_UINT:
+            return VK_FORMAT_R32G32B32A32_UINT;
+        }
+        return VK_FORMAT_R32_UINT;
+    }();
+    return device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
+                                    FormatType::Buffer)
+               ? format
+               : VK_FORMAT_R32_UINT;
+}
 
 enum class TargetKind { Dim1D, Dim2D, Dim3D, Dim1DArray, Dim2DArray, Cube, CubeArray, Buffer, Rect };
 
@@ -346,6 +375,16 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                                                       VC::HandleWordKind kind,
                                                       u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
+    if (VC::IsUniformHandlePair(binding)) {
+        const VC::HandleRef other = VC::HandleElement(binding.sampler, element);
+        const std::optional<u32> first = ReadUniformWord(stage, ref.slot, ref.byte_offset);
+        const std::optional<u32> second = ReadUniformWord(stage, other.slot, other.byte_offset);
+        if (!first || !second) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(VC::RebaseHandleWord(*first | *second, kind, texture_pool_base,
+                                                     sampler_pool_base));
+    }
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
     }
@@ -965,6 +1004,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         if (coverage_ring != 0) {
             host->HostNeedHostReadBarrier();
         }
+        for (const VC::RawPointerSource& source : layout.raw_pointers) {
+            impl.PrepareRawPointer(ReadRawPointer(pipe, source));
+        }
         raw_table = &impl.RawGlobalMemoryTable();
         impl.stats.raw_global_draws.fetch_add(1, std::memory_order_relaxed);
         if (raw_noted_seq != raw_flight.seq || raw_noted_generation != raw_table->generation) {
@@ -1384,9 +1426,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 default: {
                     const u32 slot = binding.slot + i;
                     const size_t block = binding.stage == VC::ShaderStage::Compute ? 1 : 0;
-                    if (slot + VC::FirstUniformBank == VC::PushConstantBank &&
-                        (slot >= stages[stage].uniform.size() ||
-                         stages[stage].uniform[slot].size == 0)) {
+                    if (UsesPushConstantBank(stage, slot)) {
                         BankCache& cache = push_banks[block];
                         const u64 seq = host->HostFlight().seq;
                         if (cache.seq != seq || cache.a != push_gen[block]) {
@@ -1444,7 +1484,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             bool binding_scaled = false;
             for (u32 i = 0; i < count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
-                const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
+                const VC::HandleRef sampler_ref = VC::SeparateSamplerElement(binding, i);
                 const u32 texture_word =
                     texture_ref.source == VC::HandleSource::Combined && stage < BIND_STAGES &&
                             texture_ref.slot < stages[stage].combined.size()
@@ -1782,14 +1822,16 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             ++(is_image ? image_index : texture_index);
             break;
         }
-        case VC::DescriptorKind::UniformTexelBuffer: {
+        case VC::DescriptorKind::UniformTexelBuffer:
+        case VC::DescriptorKind::StorageTexelBuffer: {
+            const bool storage = binding.kind == VC::DescriptorKind::StorageTexelBuffer;
             bool usable = true;
             for (u32 i = 0; i < count; ++i) {
-                VC::HandleRef texture_ref = binding.texture;
-                texture_ref.slot += i;
-                texture_ref.byte_offset += i * VC::HandleStride;
+                const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture,
+                    ReadBindingHandleWord(layout, binding, texture_ref,
+                                          storage ? VC::HandleWordKind::Image
+                                                  : VC::HandleWordKind::Texture,
                                           i)
                         .value_or(0);
                 const std::shared_ptr<Texture>& texture =
@@ -1798,7 +1840,16 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 if (!is_buffer) {
                     note(DescReason::TexelBuffer);
                 }
-                const VkBufferView view = TexelBufferView(is_buffer ? texture.get() : nullptr);
+                VkBufferView view =
+                    is_buffer ? PoolTexelView(plan, *texture, storage, storage && binding.is_written)
+                              : VK_NULL_HANDLE;
+                if (view == VK_NULL_HANDLE) {
+                    if (storage && is_buffer) {
+                        note(DescReason::TexelBuffer);
+                    }
+                    view = storage ? EmptyTexelView(EmptyStorageTexelFormat(impl.device, binding))
+                                   : TexelBufferView(is_buffer ? texture.get() : nullptr);
+                }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
             }
@@ -1813,7 +1864,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         default:
             ++counters.descriptors_unsupported;
             note(DescReason::TexelBuffer);
-            host->HostUnsupported("Draw", "storage texel buffer descriptors are not supported");
+            host->HostUnsupported("Draw", "unknown descriptor kind");
             scratch_template_ok = false;
             continue;
         }
@@ -1856,6 +1907,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             image += count;
             break;
         case VC::DescriptorKind::UniformTexelBuffer:
+        case VC::DescriptorKind::StorageTexelBuffer:
             write.pTexelBufferView = &scratch_views[view];
             view += count;
             if (std::ranges::any_of(std::span{write.pTexelBufferView, count},
@@ -1871,61 +1923,123 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     return true;
 }
 
-VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
-    InFlight& flight = host->HostFlight();
-    if (texel_views_seq != flight.seq) {
+VkBufferView DrawContext::FindTexelView(const TexelView& key) {
+    const u64 seq = host->HostFlight().seq;
+    if (texel_views_seq != seq) {
         texel_views.clear();
-        texel_views_seq = flight.seq;
+        texel_views_seq = seq;
     }
-    u64 address = 0;
-    u64 size = 256;
-    VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    const auto it = std::ranges::find_if(texel_views, [&](const TexelView& entry) {
+        return entry.pool_buffer == key.pool_buffer && entry.address == key.address &&
+               entry.size == key.size && entry.format == key.format;
+    });
+    return it != texel_views.end() ? it->view : VK_NULL_HANDLE;
+}
+
+VkBufferView DrawContext::CreateTexelView(VkBuffer buffer, u64 offset, u64 size,
+                                          VkFormat format) {
+    auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .buffer = buffer,
+        .format = format,
+        .offset = offset,
+        .range = size,
+    }));
+    const VkBufferView handle = **view;
+    host->HostFlight().keepalive.push_back(std::move(view));
+    return handle;
+}
+
+VkBufferView DrawContext::CacheTexelView(TexelView key, VkBuffer buffer, u64 offset) {
+    key.view = CreateTexelView(buffer, offset, key.size, key.format);
+    texel_views.push_back(key);
+    return key.view;
+}
+
+VkBufferView DrawContext::PoolTexelView(DrawPlan& plan, const Texture& texture, bool storage,
+                                        bool write) {
+    const VC::TextureDesc& desc = texture.desc;
+    const VkFormat format = texture.host.format;
+    const u64 bytes =
+        u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture.host.pixel_format);
+    const auto it = impl.pools.find(desc.pool_serial);
+    const VkFormatFeatureFlagBits feature = storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT
+                                                    : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
+    if (it == impl.pools.end() || bytes == 0 ||
+        desc.width > impl.device.GetMaxTexelBufferElements() ||
+        !impl.device.IsFormatSupported(format, feature, FormatType::Buffer)) {
+        return VK_NULL_HANDLE;
+    }
+    const u64 address = it->second->address + desc.pool_offset;
+    BufferRef ref;
+    if (!ResolveBuffer(address, bytes, write, ref, ShadowPolicy::Defer) ||
+        ref.offset % impl.device.GetTexelBufferAlignment() != 0) {
+        return VK_NULL_HANDLE;
+    }
+    if (plan.graphics && !storage && !ref.direct_imported) {
+        const BufferRef copy =
+            TryCopyMirrorRangeToArena(*ref.pool, ref.pool_offset, address, bytes, 256);
+        if (copy.buffer) {
+            return CreateTexelView(copy.buffer, copy.offset, bytes, format);
+        }
+    }
+    for (const InlineUpdate& update : inline_updates) {
+        plan.flush_inline |=
+            update.address < address + bytes && address < update.address + update.size;
+    }
+    plan.UseRange(ref.pool, ref.pool_offset, bytes, write, DrawPlan::RangeUse::NO_INFO, false,
+                  false, ref.direct_imported);
+    const TexelView key{ref.buffer, address, bytes, format, VK_NULL_HANDLE};
+    const VkBufferView found = FindTexelView(key);
+    return found != VK_NULL_HANDLE ? found : CacheTexelView(key, ref.buffer, ref.offset);
+}
+
+VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
+    TexelView key{VK_NULL_HANDLE, 0, EMPTY_TEXEL_VIEW_BYTES, VK_FORMAT_R32G32B32A32_SFLOAT,
+                  VK_NULL_HANDLE};
     const u8* source = nullptr;
     if (texture != nullptr) {
         const VC::TextureDesc& desc = texture->desc;
         const u64 bytes =
             u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture->host.pixel_format);
-        format = texture->host.format;
+        key.format = texture->host.format;
         if (const auto it = impl.pools.find(desc.pool_serial); it != impl.pools.end() && bytes != 0) {
             const u64 guest = it->second->address + desc.pool_offset;
             source = impl.GuestPointer(guest, bytes);
             if (source != nullptr) {
-                address = guest;
-                size = bytes;
+                key.address = guest;
+                key.size = bytes;
             }
         }
         if (source == nullptr) {
             NoteFallback(true, DescReason::TexelBuffer);
         }
     }
-    for (const TexelView& entry : texel_views) {
-        if (entry.address == address && entry.size == size && entry.format == format) {
-            return entry.view;
-        }
+    return CopiedTexelView(key, source);
+}
+
+VkBufferView DrawContext::EmptyTexelView(VkFormat format) {
+    return CopiedTexelView({VK_NULL_HANDLE, 0, EMPTY_TEXEL_VIEW_BYTES, format, VK_NULL_HANDLE},
+                           nullptr);
+}
+
+VkBufferView DrawContext::CopiedTexelView(TexelView key, const u8* source) {
+    if (const VkBufferView found = FindTexelView(key); found != VK_NULL_HANDLE) {
+        return found;
     }
     u8* pointer = nullptr;
-    const BufferRef copy = AllocArena(size, 256, &pointer);
+    const BufferRef copy = AllocArena(key.size, 256, &pointer);
     if (!copy.buffer) {
         return VK_NULL_HANDLE;
     }
     if (source != nullptr) {
-        std::memcpy(pointer, source, size);
+        std::memcpy(pointer, source, key.size);
     } else {
-        std::memset(pointer, 0, size);
+        std::memset(pointer, 0, key.size);
     }
-    auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
-        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-        .buffer = copy.buffer,
-        .format = format,
-        .offset = copy.offset,
-        .range = size,
-    }));
-    const VkBufferView handle = **view;
-    flight.keepalive.push_back(std::move(view));
-    texel_views.push_back({address, size, format, handle});
-    return handle;
+    return CacheTexelView(key, copy.buffer, copy.offset);
 }
 
 bool DrawContext::IsBoundTarget(const Storage* storage) const {
@@ -1947,8 +2061,8 @@ bool DrawContext::TargetOverlapsView(const Storage& storage, const ViewKey& key)
         const u32 total = storage.type == VK_IMAGE_TYPE_3D
                               ? (std::max)(storage.extent.depth >> level, 1u)
                               : storage.layers;
-        u32 count = target.ref.view.set_layers ? target.ref.view.nlayers : total;
-        count = (std::min)((std::max)(count, 1u), total > layer ? total - layer : 1u);
+        const u32 count = ViewLayerCount(TexTarget::Dim2DArray, target.ref.view.set_layers != 0,
+                                         target.ref.view.nlayers, layer, total);
         const bool levels_overlap = level >= key.base_level && level < key.base_level + key.levels;
         const bool layers_overlap = layer < key.base_layer + key.layers && key.base_layer < layer + count;
         return levels_overlap && layers_overlap;

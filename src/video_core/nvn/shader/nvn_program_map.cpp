@@ -35,6 +35,7 @@ u32 ReadU16(std::span<const u8> bytes, size_t offset) {
 }
 
 constexpr u32 UnknownHandleKey = 0xFFF;
+constexpr u32 HandlePairBase = 0x80000;
 
 Shader::Ampere::LoweringOptions MakeLoweringOptions(ShaderStage stage,
                                                     NativeTensorLowering tensor) {
@@ -519,6 +520,24 @@ u32 NvnEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
     return key;
 }
 
+std::optional<u32> NvnEnvironment::ProgramConstant(u32 cbuf_index, u32 cbuf_offset) {
+    return cbuf_index == ProgramBank ? std::optional<u32>{ReadCbufValue(cbuf_index, cbuf_offset)}
+                                     : std::nullopt;
+}
+
+u32 NvnEnvironment::CombineHandleWords(u32 lhs, u32 rhs) {
+    if (lhs == rhs || RecordOf(lhs) == nullptr || RecordOf(rhs) == nullptr) {
+        return lhs | rhs;
+    }
+    const std::pair pair{lhs, rhs};
+    const auto it = std::ranges::find(handle_pairs, pair);
+    const auto index = static_cast<u32>(it - handle_pairs.begin());
+    if (it == handle_pairs.end()) {
+        handle_pairs.push_back(pair);
+    }
+    return HandlePairBase + index;
+}
+
 u32 NvnEnvironment::RecordHandle(NvnHandleRecord record) {
     const u64 word_key =
         (u64{record.storage_image} << 63) | (u64{record.bank} << 32) | record.offset;
@@ -544,6 +563,13 @@ const NvnHandleRecord* NvnEnvironment::RecordOf(u32 raw_handle) const noexcept {
 }
 
 NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle) const {
+    if (const u32 key = TextureIdOf(raw_handle);
+        key >= HandlePairBase && key - HandlePairBase < handle_pairs.size()) {
+        const auto& [lhs, rhs] = handle_pairs[key - HandlePairBase];
+        const NvnTextureInfo first = InfoOf(lhs);
+        const NvnTextureInfo second = InfoOf(rhs);
+        return first == NvnTextureInfo{} ? second : first;
+    }
     if (options.texture_info) {
         if (const NvnHandleRecord* record = RecordOf(raw_handle)) {
             return options.texture_info(*record);

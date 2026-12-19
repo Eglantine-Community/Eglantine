@@ -1038,8 +1038,8 @@ bool DrawContext::ShapeOf(const TargetBinding& target, bool is_depth, Attachment
                                      level, layer));
         return false;
     }
-    u32 count = target.ref.view.set_layers ? target.ref.view.nlayers : total;
-    count = std::clamp(count, 1u, total - layer);
+    const u32 count = ViewLayerCount(TexTarget::Dim2DArray, target.ref.view.set_layers != 0,
+                                     target.ref.view.nlayers, layer, total);
     out.format = format.format;
     out.layer_count = count;
     out.extent = {Mip(storage.extent.width, level), Mip(storage.extent.height, level)};
@@ -2879,9 +2879,9 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
     const u64 address = binding.address + byte_offset;
     if (!inline_updates.empty()) {
         for (auto it = inline_updates.rbegin(); it != inline_updates.rend(); ++it) {
-            if (address >= it->address && address + sizeof(u32) <= it->address + it->size) {
+            if (const u8* const data = it->Find(address, sizeof(u32))) {
                 u32 value;
-                std::memcpy(&value, it->data + (address - it->address), sizeof(value));
+                std::memcpy(&value, data, sizeof(value));
                 return value;
             }
         }
@@ -2925,6 +2925,91 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
     return value;
 }
 
+
+bool DrawContext::UsesPushConstantBank(u32 stage, u32 slot) const {
+    return slot + VC::FirstUniformBank == VC::PushConstantBank &&
+           (slot >= stages[stage].uniform.size() || stages[stage].uniform[slot].size == 0);
+}
+
+std::optional<u32> DrawContext::ReadGuestWord(u64 address) const {
+    for (auto it = inline_updates.rbegin(); it != inline_updates.rend(); ++it) {
+        if (const u8* const data = it->Find(address, sizeof(u32))) {
+            u32 value;
+            std::memcpy(&value, data, sizeof(value));
+            return value;
+        }
+    }
+    u32 value = 0;
+    if (usnap.Active() && ReadSnapshotBytes(address, &value, sizeof(value))) {
+        return value;
+    }
+    VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
+    if (!memory || !memory->Read(address, &value, sizeof(value))) {
+        return std::nullopt;
+    }
+    if (host != nullptr) {
+        impl.ApplyPendingInlineWrites(address, reinterpret_cast<u8*>(&value), sizeof(value),
+                                      host->HostFlight().seq);
+    }
+    return value;
+}
+
+u64 DrawContext::ReadRawPointer(const PipelineBase& pipe, const VC::RawPointerSource& source) const {
+    const u32 stage = static_cast<u32>(source.stage);
+    const u32 offset = source.pointer.cbuf_offset;
+    const auto join = [](std::optional<u32> low, std::optional<u32> high) {
+        return low && high ? u64{*low} | u64{*high} << 32 : u64{0};
+    };
+    const auto driver_bank = [&]() -> u64 {
+        const bool compute = source.stage == VC::ShaderStage::Compute;
+        const VC::ComputeDriverLayout& layout = pipe.compute_layout;
+        const u32 push_base = compute ? layout.push_constant_offset : 0x10;
+        const u32 push_size =
+            compute ? layout.push_constant_words * 4 : u32{VC::PushConstantTableSize};
+        if (offset >= push_base && offset + sizeof(u64) <= push_base + push_size) {
+            u64 value = 0;
+            std::memcpy(&value, PushConstants(compute).data() + (offset - push_base),
+                        sizeof(value));
+            return value;
+        }
+        if (!compute) {
+            const auto slot = VC::StorageBufferSlot(source.stage, offset);
+            return slot ? stages[stage].storage[*slot].address : 0;
+        }
+        if (const auto slot = VC::StorageBufferSlot(layout.uniform_offset, offset);
+            slot && *slot < layout.uniform_count && *slot < stages[stage].uniform.size()) {
+            return stages[stage].uniform[*slot].address;
+        }
+        if (const auto slot = VC::StorageBufferSlot(layout.storage_offset, offset);
+            slot && *slot < layout.storage_count && *slot < stages[stage].storage.size()) {
+            return stages[stage].storage[*slot].address;
+        }
+        return 0;
+    };
+    if (stage >= BIND_STAGES) {
+        return 0;
+    }
+    u64 address = 0;
+    if (source.pointer.cbuf_index >= VC::FirstUniformBank) {
+        const u32 slot = source.pointer.cbuf_index - VC::FirstUniformBank;
+        if (UsesPushConstantBank(stage, slot)) {
+            const auto& bank = push_constants[source.stage == VC::ShaderStage::Compute ? 1 : 0];
+            if (offset <= bank.size() - sizeof(address)) {
+                std::memcpy(&address, bank.data() + offset, sizeof(address));
+            }
+        } else {
+            address = join(ReadUniformWord(stage, slot, offset),
+                           ReadUniformWord(stage, slot, offset + sizeof(u32)));
+        }
+    } else if (source.pointer.cbuf_index == VC::DriverBank) {
+        address = driver_bank();
+    }
+    if (address == 0 || source.pointer.load_offset == Shader::RawPointerDescriptor::NO_LOAD) {
+        return address;
+    }
+    address += static_cast<u64>(s64{source.pointer.load_offset});
+    return join(ReadGuestWord(address), ReadGuestWord(address + sizeof(u32)));
+}
 
 namespace {
 

@@ -444,6 +444,37 @@ movie is composited by a fragment shader that loads a 2560x1440 RGBA8 sRGB image
 was dropped (`texture ... cannot be bound as a storage image of shader type 2`, one
 `replay_ops_unsupported` per frame) and the screen stayed black.
 
+A texture whose target is a buffer has no image: it is bound as a texel buffer view of the pool's own
+buffer (`PoolTexelView`), tracked as a range of the draw plan like a storage buffer, so uploads,
+barriers and later reads see it. Inside an open pass a small range the CPU rewrote is copied to the
+arena instead, by the same rule as storage buffers (`TryCopyMirrorRangeToArena`). Guest bytes are
+only read (`TexelBufferView`) when the pool's buffer cannot be viewed: they lack what the GPU wrote.
+Unreal keeps its exposure in two such one-texel buffers, one written each frame. Storage texel
+buffers (Unreal's `RWBuffer`) were left unbound before.
+
+A shader can take its texture word and its sampler word from two uniform buffer words (Unreal's
+material tables). Nothing in the shader says which is which, but a texture id uses the low 20 bits
+and a sampler id the high 12, so the draw ORs both (`ReadBindingHandleWord`). For the texture type,
+`NvnEnvironment::CombineHandleWords` gives the pair a key of its own and asks for both words; the
+one that names a texture answers. Before, such bindings read a black dummy: Lies of P showed a black
+screen.
+
+Other shaders load the handle from a buffer at a computed offset. The texture pass records that
+computation as a handle program, which the replay evaluates per draw (`EvaluateHandleProgram`). Words
+of the program's own constants (c1) are folded into it when it is built (`FoldHandleProgram`,
+`Environment::ProgramConstant`), because the evaluation only reads the game's uniform buffers. A 1D
+fetch through such a handle is declared as a texel buffer, because Unreal's `Buffer` compiles to it,
+unless the program also samples the handle, or fetches from it with an offset or another level than 0:
+only an image allows that (`TexelBufferHandlePrograms`). A real 1D image that is only fetched at level 0
+looks the same at translation and is bound as an empty buffer (`DescReason::TexelBuffer`). Before, Lies of P's compute passes read their handles from the wrong
+offset and its 3D scenes went black on some frames. A size query does not carry a type either. It takes
+the type of the sampled or storage image uses of the same handle program. Typed as 2D, the query on a
+volume returned a depth of 0 and the shader's bounds check discarded every write.
+
+A shader can also pick one of two handle tables with a select on a condition that a branch around the
+texture instruction already tests. `ConditionalSelectPass` replaces such a select with the side the
+branch proves (`KnownPredicate`), so the handle is a single table again.
+
 The same holds for an NVN texture view of another format of the same texel size: the view can be
 registered as an image even when the texture's own format cannot be stored. Every uncompressed
 colour format that cannot be stored but whose texel size has a storable unsigned integer format
@@ -552,6 +583,11 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
 
 - **Layout.** `nvn_texture_layout.*` is the nxnative layout (block height/depth from the packaged
   nibble or the automatic rule, per-level offsets, minimal layout, linear stride).
+  Its size has to equal what `nvnTextureBuilderGetStorageSize` told the game, because the game packs
+  its textures by that answer and `ResolveOverlaps` copies between storages whose ranges meet. The
+  sparse flag alone changes nothing: the sparse tile shape, and the rounding of each array layer to
+  64 KiB, apply only to a texture whose first level holds a whole tile. Rounding every sparse texture
+  up to 64 KiB made small ones overlap their neighbours and take over their texels (Lies of P).
 - **Storages are cached and lazy.** `Context::Impl::storage_cache` keeps every storage (key: pool,
   offset, size and everything the layout and the decode depend on) after its textures died, so the
   transient render targets DK re-creates over the same bytes every frame reuse one image
@@ -914,10 +950,14 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. Selecting the FSR
   or bilinear upscaler never tries it. FSR 3.1 also refuses a job without depth or motion vectors, with
   jittered motion vectors, with a colour, depth or motion rectangle that does not start at 0,0, with motion
-  vectors of another size than the input, with a colour range that does not match the depth direction (HDR with
+  vectors of neither the input nor the output size (`Fsr3Gpu::ClassifyMotion`; output-size vectors, which
+  Lies of P passes, use the passes compiled without `FFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS`),
+  with a colour range that does not match the depth direction (HDR with
   inverted depth or LDR with standard depth), and with images too small for its six mip levels
   (`Fsr3Gpu::SupportsSize`). A refused job is enlarged with FSR1 or copied 1:1. After a failed evaluation the
-  context drops every FSR 3.1 history and stays on that fallback. A history that no evaluation used for 600
+  context drops every FSR 3.1 history and stays on that fallback. A frame of a game network that anything else
+  evaluates resets the network's history (`RunUpscale`), because the next motion vectors do not reach back past
+  that frame. A history that no evaluation used for 600
   presents is dropped too, because finalizing a game network does not reach the replay. The colour history is
   scaled by the change in the game's pre-exposure. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS,
   `fsr1` skips FSR 3.1 as well. A game network whose input has the size of a DLSS output of the same frame is
@@ -1845,8 +1885,10 @@ Per-call, per-draw, per-submit and per-present cost with every debug switch unse
   the texture (`DestroyNow`) after its last use.
 - **3D render targets.** A 3D storage is created with `2D_ARRAY_COMPATIBLE`; an attachment is a `2D`
   (one slice) or `2D_ARRAY` (a slice range) view of it, `baseArrayLayer` = slice (`RenderTargetRef`
-  layer / view min_layer + nlayers; no view = every slice from the base layer), framebuffer layers =
-  slice count, the tracked layout stays whole-image. Masked clears draw one pass per slice.
+  layer / view min_layer + nlayers; no view, or a view of 0 layers = every slice from the base layer),
+  framebuffer layers = slice count, the tracked layout stays whole-image. Masked clears draw one pass per
+  slice. Unreal names 0 layers to clear its fog volume before it adds lights: clearing only the first slice
+  left the old contents of the memory in the others, which Lies of P showed as coloured glows.
   Sampling follows the type the shader was translated for (`QueryTexture` reports the texture's real
   target): a 3D texture is a `3D` view.
 - **Block-view render targets** (GPU block encoders: OoT renders BC4 through an `R16G16B16A16_UINT`
@@ -2407,6 +2449,16 @@ texture/buffer a draw bound, by reason.
   `vulkan_device.cpp`; Vulkan 1.2+ never set the extension flag). Pipelines with raw accesses are
   treated as writers: the pass ends before an indirect draw reads arguments (ALL_COMMANDS barrier).
   Result: the chunk records are reset to {0,1,0,0,0} every frame (`EDEN_NX2_NVN_WATCH=ind`).
+  A mirrored pool (no host import) and a GPU-only pool whose buffer is not created yet join the table on
+  demand. The shader reports an address it cannot translate (`RawCoverageRingFor`) and the pool joins for later
+  draws, but the access that missed is lost. So the pool has to be there before the first access: the storage
+  buffer pass records where each raw address comes from, a constant word or one load through a constant word
+  (`Info::raw_pointers`), the descriptor layout carries it (`RawPointerSource`), and `BuildDescriptors` reads
+  those addresses and adds their pools (`PrepareRawPointer`) before it builds the table. A holder that is read
+  at several offsets gives one entry per offset; the walk takes each loop once. The report stays as the
+  fallback for an address with another origin. Before, Lies of P lost the first uploads to Unreal's GPU scene,
+  the buffer with every object's transform. Unreal uploads an object only when it changes, so a different part
+  of the level was invisible in each session and never came back.
   Unit tests: `tests/nvn/raw_global.cpp`; `EDEN_NVN_RAW_GLOBAL=1` runs the coverage tool with the path.
 - Diagnostics added: `EDEN_NX2_NVN_ONLY_VS=h,..`, `_DEPTH_PROBE=3` (ALWAYS+write), `_OPLOG=1` (buffer/pass ops
   and dispatch bindings of the selected frame), `_WATCH=gs|ind|<hex addr>[:<hex bytes>]` (a buffer range
@@ -2429,8 +2481,8 @@ queue keeps running) and a CPU signal that releases a waiting stream (`RunEventP
 - `[UNVERIFIED]` the 16-bit packed format bit orders (RGBA4, RGB565, BGR565).
 - `[UNVERIFIED]` layer handling of the clear/copy regions against the recorder's encoding
   (`layer_count`, `region.z/depth`).
-- Sparse tiled mip padding in the unswizzle (`TextureLevelGobs` is computed but unswizzling assumes
-  an unpadded row).
+- The GPU untile and the GPU ASTC decoder do not take sparse levels with padded rows
+  (`TextureLevelStrideAlignment`); the CPU path does those.
 - ASTC/BC transcode on devices without native support.
 - The per-op barriers are the simple version.
 

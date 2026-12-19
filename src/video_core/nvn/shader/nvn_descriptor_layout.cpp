@@ -60,7 +60,8 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
     }
     if (has_secondary && (secondary_index != index || secondary_offset != offset)) {
         const auto secondary = ClassifyHandleWord(secondary_index, secondary_offset, want, compute);
-        const HandleRef secondary_ref = MakeRef(secondary, secondary_index, secondary_offset);
+        HandleRef secondary_ref = MakeRef(secondary, secondary_index, secondary_offset);
+        secondary_ref.per_element = count <= 1;
         if (secondary.source == HandleSource::Unsupported) {
             return fail(fmt::format("{} (c{}[{:#x}])", secondary.reason, secondary_index,
                                     secondary_offset));
@@ -80,7 +81,8 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
             result.sampler = primary_sampler ? primary_ref : secondary_ref;
         } else if (primary.source == HandleSource::UniformBuffer &&
                    secondary.source == HandleSource::UniformBuffer) {
-            return fail("two uniform-buffer handle words: type key ambiguous");
+            result.texture = primary_ref;
+            result.sampler = secondary_ref;
         } else {
             return fail(fmt::format("unsupported handle word pair {} + {}",
                                     HandleSourceName(primary.source),
@@ -93,22 +95,13 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
         result.texture = primary_ref;
     }
     if (count > 1) {
-        bool uniform_array{};
-        if (result.texture.source == HandleSource::UniformBuffer) {
-            result.texture.element_stride = 1U << size_shift;
-            uniform_array = true;
-        }
-        if (result.sampler.source == HandleSource::UniformBuffer) {
-            result.sampler.element_stride = 1U << size_shift;
-            uniform_array = true;
-        }
-        if (!uniform_array && size_shift != 3) {
+        HandleRef& array =
+            primary.source == HandleSource::SeparateSampler ? result.sampler : result.texture;
+        if (array.source == HandleSource::UniformBuffer) {
+            array.element_stride = 1U << size_shift;
+        } else if (size_shift != 3) {
             return fail(fmt::format("handle array element size {} is not {}", 1U << size_shift,
                                     HandleStride));
-        }
-        if (result.texture.source == HandleSource::UniformBuffer &&
-            result.sampler.source == HandleSource::SeparateSampler) {
-            result.sampler.per_element = false;
         }
         for (const HandleRef* ref : {&result.texture, &result.sampler}) {
             if (ref->source == HandleSource::None) {
@@ -180,6 +173,9 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
         layout.uses_raw_global_memory |= info.uses_raw_global_memory;
         layout.stores_raw_global_memory |= info.stores_raw_global_memory;
         raw_stores_not_through |= info.stores_raw_global_memory && !RawStoresWrittenThrough(info);
+        for (const Shader::RawPointerDescriptor& pointer : info.raw_pointers) {
+            layout.raw_pointers.push_back({stage.stage, pointer});
+        }
 
         u32 running = binding;
         for (const Shader::ConstantBufferDescriptor& desc : info.constant_buffer_descriptors) {

@@ -435,19 +435,19 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.TXQ(insn);
             break;
 
-        case 0xb97:
+        case 0x998: case 0xb97: case 0xf97:
             visitor.SULD(insn);
             break;
         case 0xb9d:
             visitor.SUST_D(insn);
             break;
-        case 0x99c: case 0xb9b:
+        case 0x99c: case 0xb9b: case 0xf9b:
             visitor.SUST(insn);
             break;
         case 0x394: case 0x593:
             visitor.SUATOM(insn);
             break;
-        case 0x59f:
+        case 0x3a0: case 0x59f: case 0xf9f:
             visitor.SURED(insn);
             break;
         case 0x589: case 0x989: case 0xf89:

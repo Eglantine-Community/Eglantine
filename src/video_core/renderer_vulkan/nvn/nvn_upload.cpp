@@ -355,6 +355,7 @@ UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size) {
                 continue;
             }
             TextureLevelTiles(s.desc, level, piece.tile_h, piece.tile_d);
+            piece.stride_alignment = TextureLevelStrideAlignment(s.desc, level);
             switch (plan.decode) {
             case UploadPlan::Decode::None:
                 piece.staging_size = static_cast<u64>(piece.cols) * block.bytes * piece.rows *
@@ -404,7 +405,8 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
             }
         }
         if (!plan.linear) {
-            const u64 needed = Tegra::Texture::CalculateSize(true, block.bytes, piece.cols,
+            const u64 needed = Tegra::Texture::CalculateSize(true, block.bytes,
+                                                             piece.RowColumns(),
                                                              piece.rows, piece.slices,
                                                              piece.tile_h, piece.tile_d);
             const u64 available = guest_size - piece.guest_offset;
@@ -417,8 +419,8 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
             }
             Tegra::Texture::UnswizzleTexture(
                 std::span<u8>{block_destination, static_cast<size_t>(block_bytes)}, input,
-                block.bytes, piece.cols, piece.rows, piece.slices, piece.tile_h, piece.tile_d, 0,
-                !s.desc.maxwell_gob_layout);
+                block.bytes, piece.cols, piece.rows, piece.slices, piece.tile_h, piece.tile_d,
+                piece.stride_alignment,                !s.desc.maxwell_gob_layout);
         }
         if (plan.decode != UploadPlan::Decode::None) {
             DecodeBlocks(s.host, block, blocks, piece.width, piece.height, piece.slices,
