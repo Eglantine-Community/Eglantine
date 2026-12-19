@@ -28,6 +28,7 @@
 #include "common/settings.h"
 
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/renderer_vulkan/vk_astc_decode_pool.h"
 #include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/nx2.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -5403,33 +5404,45 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     const u32 levels = static_cast<u32>(info.resources.levels);
     const u32 layers = static_cast<u32>(info.resources.layers);
     constexpr VkFormat DecodeFormat = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
-    static constexpr u64 MaxTranscodeScratchBytes = u64{128} << 20;
-    static constexpr u64 MaxDecodeChunkBytes = u64{64} << 20;
-    u64 layer_decode_bytes{};
-    for (u32 level = 0; level < levels; ++level) {
-        layer_decode_bytes += u64{(std::max)(width >> level, 1U)} * (std::max)(height >> level, 1U) * 4;
-    }
-    const u32 chunk_layers =
-        layer_decode_bytes * layers <= MaxDecodeChunkBytes
-            ? layers
-            : static_cast<u32>(std::clamp<u64>(MaxDecodeChunkBytes / layer_decode_bytes, 1, layers));
+    using namespace VideoCore::AstcDecodePool;
+    const u32 decode_width = SizeClass(width);
+    const u32 decode_height = SizeClass(height);
+    const u32 decode_levels = DecodeLevels(decode_width, decode_height, levels);
+    const u64 layer_decode_bytes = DecodeChainBytes(decode_width, decode_height, decode_levels);
+    const u32 chunk_layers = BatchLayers(layer_decode_bytes, layers);
     const bool chunked = chunk_layers < layers;
-    size_t scratch_index = transcode_scratch.size();
+    const auto capacity = [](const TranscodeScratch& t) {
+        return ScratchCapacity{t.width, t.height, t.levels, t.layers};
+    };
+    const auto fits = [&](const TranscodeScratch& t) {
+        return Fits(capacity(t), decode_width, decode_height, decode_levels, chunk_layers);
+    };
+    size_t best_free = transcode_scratch.size();
+    size_t best_busy = transcode_scratch.size();
     for (size_t i = 0; i < transcode_scratch.size(); ++i) {
         const TranscodeScratch& t = transcode_scratch[i];
-        if (t.width == width && t.height == height && t.levels == levels &&
-            t.layers == chunk_layers) {
-            scratch_index = i;
-            break;
+        if (!fits(t)) {
+            continue;
+        }
+        if (scheduler.IsFree(t.tick)) {
+            if (best_free == transcode_scratch.size() ||
+                Smaller(capacity(t), capacity(transcode_scratch[best_free]))) {
+                best_free = i;
+            }
+        } else if (best_busy == transcode_scratch.size() ||
+                   Smaller(capacity(t), capacity(transcode_scratch[best_busy]))) {
+            best_busy = i;
         }
     }
+    size_t scratch_index =
+        best_free != transcode_scratch.size() ? best_free : best_busy;
     if (scratch_index == transcode_scratch.size()) {
         const u64 needed_bytes = layer_decode_bytes * chunk_layers;
         u64 total_bytes{};
         for (const TranscodeScratch& t : transcode_scratch) {
             total_bytes += TranscodeDecodeBytes(t);
         }
-        while (total_bytes + needed_bytes > MaxTranscodeScratchBytes) {
+        while (total_bytes + needed_bytes > MaxDecodeBytes) {
             size_t victim = transcode_scratch.size();
             for (size_t i = 0; i < transcode_scratch.size(); ++i) {
                 if (!scheduler.IsFree(transcode_scratch[i].tick)) {
@@ -5455,8 +5468,8 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
                 .flags = 0,
                 .imageType = VK_IMAGE_TYPE_2D,
                 .format = DecodeFormat,
-                .extent = {width, height, 1},
-                .mipLevels = levels,
+                .extent = {decode_width, decode_height, 1},
+                .mipLevels = decode_levels,
                 .arrayLayers = chunk_layers,
                 .samples = VK_SAMPLE_COUNT_1_BIT,
                 .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -5468,14 +5481,14 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             }, dedicated),
             .views = {},
             .layer_views = {},
-            .width = width,
-            .height = height,
-            .levels = levels,
+            .width = decode_width,
+            .height = decode_height,
+            .levels = decode_levels,
             .layers = chunk_layers,
             .unused_frames = 0,
             .initialized = false,
         };
-        for (u32 level = 0; level < levels; ++level) {
+        for (u32 level = 0; level < decode_levels; ++level) {
             created.views.push_back(
                 MakeStorageView(device.GetLogical(), level, *created.image, DecodeFormat));
         }
@@ -5485,8 +5498,8 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     TranscodeScratch& scratch = transcode_scratch[scratch_index];
     scratch.unused_frames = 0;
     if (chunked && scratch.layer_views.empty()) {
-        for (u32 level = 0; level < levels; ++level) {
-            for (u32 layer = 0; layer < chunk_layers; ++layer) {
+        for (u32 level = 0; level < scratch.levels; ++level) {
+            for (u32 layer = 0; layer < scratch.layers; ++layer) {
                 scratch.layer_views.push_back(MakeStorageView(
                     device.GetLogical(), level, *scratch.image, DecodeFormat, layer, 1));
             }
@@ -5517,8 +5530,8 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
                     .wait = false,
                     .compute_only_barrier = true,
                     .layers = std::span<const u32>(chunk_layer_indices).first(count),
-                    .layer_view = [&scratch, chunk_layers](s32 level, u32 layer) {
-                        return *scratch.layer_views[static_cast<size_t>(level) * chunk_layers +
+                    .layer_view = [&scratch](s32 level, u32 layer) {
+                        return *scratch.layer_views[static_cast<size_t>(level) * scratch.layers +
                                                     layer];
                     },
                 },
