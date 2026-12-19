@@ -240,8 +240,6 @@ private:
 
     bool Parse();
     bool ParseMeta(PackageInfo& package);
-    /// Gives an empty directory the child slots that follow its first_child when no directory
-    /// lists them (a packer that wrote the slots but a child count of 0).
     void AdoptUncoveredChildren();
     bool ValidateDirTree() const;
     /// Gives a program package without a RomFS record the romfs folder beside its ExeFS.

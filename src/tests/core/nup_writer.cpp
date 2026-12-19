@@ -411,8 +411,6 @@ TEST_CASE("NUP adopts the unlisted children of a directory recorded as empty", "
     const auto archive = t.path / "Game.nup";
     REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
 
-    // A dump seen in the wild: the base romfs folder keeps its first_child but says 0 children,
-    // so no directory lists its entries.
     std::string nup = ReadAll(archive);
     const u64 toc = Le(nup, 0x08, 8);
     const u64 dirs = toc + 0x30 + Le(nup, toc + 0x04, 4) * 0x40;
