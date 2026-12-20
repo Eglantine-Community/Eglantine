@@ -619,10 +619,11 @@ static void A64GetSetElimination(IR::Block& block) {
             break;
         }
         default: {
-            if (ReadsFromCPSR(opcode) || WritesToCPSR(opcode)) {
+            const bool atomic = IsExclusiveMemoryRead(opcode) && IsExclusiveMemoryWrite(opcode);
+            if (atomic || ReadsFromCPSR(opcode) || WritesToCPSR(opcode)) {
                 nzcv_info = {};
             }
-            if (ReadsFromCoreRegister(opcode) || WritesToCoreRegister(opcode)) {
+            if (atomic || ReadsFromCoreRegister(opcode) || WritesToCoreRegister(opcode)) {
                 reg_info = {};
                 vec_info = {};
                 sp_info = {};
