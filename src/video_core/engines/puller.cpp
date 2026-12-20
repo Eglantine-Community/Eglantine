@@ -89,6 +89,14 @@ u32 ReadSemaphoreWord(DmaPusher& dma_pusher, GPUVAddr address) {
     return ReadSemaphoreWord(dma_pusher.memory_manager, *dma_pusher.rasterizer, address);
 }
 
+u32* HostSemaphoreWord(MemoryManager& memory, GPUVAddr address) {
+    u32* word = reinterpret_cast<u32*>(memory.GetPointer(address));
+    if (reinterpret_cast<uintptr_t>(word) % alignof(u32) != 0) {
+        return nullptr;
+    }
+    return word;
+}
+
 template <typename Func>
 void OnBack(const Func& func,
             VideoCommon::GpuSplit::Effect effect = VideoCommon::GpuSplit::Effect::Unknown,
@@ -499,11 +507,13 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::AcquireWaits, 1);
                 auto& split = VideoCommon::GpuSplit::Get();
                 const auto device = dma_pusher.memory_manager.GpuToCpuAddress(acquire.address);
+                u32* const word = HostSemaphoreWord(dma_pusher.memory_manager, acquire.address);
                 split.Defer(
-                    [this, device, value = acquire.value, operation = acquire.operation,
+                    [this, device, value = acquire.value, operation = acquire.operation, word,
                      rasterizer = dma_pusher.rasterizer] {
                         if (device) {
-                            Nx2SemaphoreWaiters::Get().Add(this, *device, value, operation);
+                            Nx2SemaphoreWaiters::Get().Add(this, *device, value, operation, false,
+                                                          word);
                         }
                         rasterizer->ReleaseFences();
                     },
@@ -527,14 +537,15 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
             op == GpuSemaphoreOperation::AcquireGequal &&
             split.ConsumedNow() < split.WritePosition()) {
             acquire.deferred_check = true;
-            split.Defer([this, acquire, memory = &dma_pusher.memory_manager,
+            u32* const word = HostSemaphoreWord(dma_pusher.memory_manager, acquire.address);
+            split.Defer([this, acquire, memory = &dma_pusher.memory_manager, word,
                          rasterizer = dma_pusher.rasterizer] {
                 const bool met = acquire.Matches(ReadSemaphoreWord(*memory, *rasterizer,
                                                                     acquire.address));
                 const auto device = memory->GpuToCpuAddress(acquire.address);
                 if (device || met) {
                     Nx2SemaphoreWaiters::Get().Add(this, device.value_or(0), acquire.value,
-                                                  acquire.operation, met);
+                                                  acquire.operation, met, word);
                 }
                 if (!met) {
                     rasterizer->ReleaseFences();
@@ -554,7 +565,8 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         }
         auto& waiters = Nx2SemaphoreWaiters::Get();
         if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(acquire.address)) {
-            waiters.Add(this, *device, acquire.value, acquire.operation);
+            waiters.Add(this, *device, acquire.value, acquire.operation, false,
+                        HostSemaphoreWord(dma_pusher.memory_manager, acquire.address));
         }
         ReleaseFences(dma_pusher);
         if (!waiters.Latched(this) && !acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
