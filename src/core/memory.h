@@ -163,6 +163,8 @@ public:
 
     void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size);
 
+    [[nodiscard]] bool IsReadTrapArmed(Common::ProcessAddress vaddr, u64 size) const;
+
     [[nodiscard]] bool CanBridgeCachedProtection() const noexcept;
 
     void MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug);

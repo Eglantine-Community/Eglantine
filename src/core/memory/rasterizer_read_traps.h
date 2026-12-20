@@ -56,6 +56,13 @@ public:
     template <typename Func>
     void Disarm(u64 first, u64 end, Func&& unprotect) {
         ForEach(first, end, std::forward<Func>(unprotect));
+        Forget(first, end);
+    }
+
+    void Forget(u64 first, u64 end) {
+        if (first >= end) {
+            return;
+        }
         armed.Subtract(first, end - first);
         empty.store(armed.Empty(), std::memory_order_relaxed);
     }
