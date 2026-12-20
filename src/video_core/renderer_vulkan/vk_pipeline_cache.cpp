@@ -1272,19 +1272,28 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     const bool det_mode = Core::Det::ModeActive();
     const bool rebuild_async =
         !det_mode && VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
-    if (entry.pending) {
-        if (entry.pending->IsBuilt()) {
+    if (entry.pending_rebuild) {
+        auto& pending{*entry.pending_rebuild};
+        const bool built{pending.pipeline->IsBuilt()};
+        const auto decision{DecideComputeRebuild(
+            true, built, built && pending.pipeline->IsBound(), rebuild_async)};
+        if (decision == ComputeRebuildDecision::Replace) {
+            auto installed{std::move(pending)};
+            entry.pending_rebuild.reset();
             if (entry.pipeline) {
                 retired_compute_pipelines.emplace_back(scheduler.CurrentTick(),
                                                        std::move(entry.pipeline));
             }
-            entry.pipeline = std::move(entry.pending);
-        } else if (!rebuild_async) {
-            if (entry.pipeline) {
-                retired_compute_pipelines.emplace_back(scheduler.CurrentTick(),
-                                                       std::move(entry.pipeline));
-            }
-            entry.pipeline = std::move(entry.pending);
+            installed.alternates = std::move(entry.alternates);
+            installed.rebuilds = entry.rebuilds + 1;
+            entry = std::move(installed);
+        } else if (decision == ComputeRebuildDecision::Reject) {
+            LOG_WARNING(Render_Vulkan, "Keeping compute shader {:016x}: rebuild failed to compile",
+                        key.unique_hash);
+            retired_compute_pipelines.emplace_back(scheduler.CurrentTick(),
+                                                   std::move(entry.pending_rebuild->pipeline));
+            entry.pending_rebuild.reset();
+            entry.rebuilds = MaxComputeRebuilds;
         }
     }
     if (is_new) {
@@ -1294,7 +1303,7 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
             ClaimPrecacheProgram(key);
         }
         entry = CreateComputePipeline(key, shader.get());
-    } else if (!entry.pending &&
+    } else if (!entry.pending_rebuild &&
                (!entry.null_pointer_slots.empty() || !entry.null_table_slots.empty()) &&
                entry.rebuilds < MaxComputeRebuilds && StaleNullPointerSlot(entry)) {
         bool swapped_alternate = false;
@@ -1304,8 +1313,7 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                     .null_pointer_slots = alt.null_pointer_slots,
                     .null_table_slots = alt.null_table_slots,
                 };
-                if (alt.pipeline && (det_mode || alt.pipeline->IsBuilt()) &&
-                    !StaleNullPointerSlot(alt_check)) {
+                if (alt.pipeline && alt.pipeline->IsBound() && !StaleNullPointerSlot(alt_check)) {
                     std::swap(entry.pipeline, alt.pipeline);
                     std::swap(entry.null_pointer_slots, alt.null_pointer_slots);
                     std::swap(entry.null_table_slots, alt.null_table_slots);
@@ -1319,13 +1327,11 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
         if (!swapped_alternate) {
             auto rebuilt{CreateComputePipeline(key, shader.get(), entry.mapped_pointers)};
             if (rebuilt.pipeline) {
-                if (rebuild_async && entry.pipeline && !rebuilt.pipeline->IsBuilt()) {
-                    entry.pending = std::move(rebuilt.pipeline);
-                    entry.null_pointer_slots = std::move(rebuilt.null_pointer_slots);
-                    entry.null_table_slots = std::move(rebuilt.null_table_slots);
-                    entry.mapped_pointers = std::move(rebuilt.mapped_pointers);
-                    ++entry.rebuilds;
-                } else {
+                const bool built{rebuilt.pipeline->IsBuilt()};
+                const auto decision{DecideComputeRebuild(
+                    entry.pipeline != nullptr, built, built && rebuilt.pipeline->IsBound(),
+                    rebuild_async)};
+                if (decision == ComputeRebuildDecision::Replace) {
                     if (entry.pipeline) {
                         retired_compute_pipelines.emplace_back(scheduler.CurrentTick(),
                                                                std::move(entry.pipeline));
@@ -1333,6 +1339,16 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                     rebuilt.alternates = std::move(entry.alternates);
                     rebuilt.rebuilds = entry.rebuilds + 1;
                     entry = std::move(rebuilt);
+                } else if (decision == ComputeRebuildDecision::Defer) {
+                    entry.pending_rebuild =
+                        std::make_unique<ComputePipelineCacheEntry>(std::move(rebuilt));
+                } else {
+                    LOG_WARNING(Render_Vulkan,
+                                "Keeping compute shader {:016x}: rebuild failed to compile",
+                                key.unique_hash);
+                    retired_compute_pipelines.emplace_back(scheduler.CurrentTick(),
+                                                           std::move(rebuilt.pipeline));
+                    entry.rebuilds = MaxComputeRebuilds;
                 }
             } else {
                 LOG_WARNING(Render_Vulkan, "Keeping compute shader {:016x}: rebuild failed: {}",
@@ -1341,7 +1357,7 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
             }
         }
     }
-    if (entry.pipeline && !entry.pending &&
+    if (entry.pipeline && !entry.pending_rebuild &&
         ((entry.null_pointer_slots.empty() && entry.null_table_slots.empty()) ||
          entry.rebuilds >= MaxComputeRebuilds)) {
         fast_entry.key = key;
