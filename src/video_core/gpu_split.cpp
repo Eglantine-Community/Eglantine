@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <optional>
 #include <thread>
 
 #ifdef _MSC_VER
@@ -27,6 +28,7 @@
 #include <string>
 
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/core.h"
@@ -57,19 +59,14 @@ void Pause() {
 #endif
 }
 
-[[maybe_unused]] std::atomic<u32> g_back_thread_id{};
-
 }
 
 void GpuSplit::CheckOwner(const char* where) {
+    if (!instance.BackRunning() || OwnsScheduler()) {
+        return;
+    }
 #ifdef _WIN32
-    if (!instance.back_running.load(std::memory_order_acquire)) {
-        return;
-    }
     const DWORD thread = GetCurrentThreadId();
-    if (thread == g_back_thread_id.load(std::memory_order_relaxed)) {
-        return;
-    }
     static std::atomic<u32> reports{};
     if (reports.fetch_add(1) >= 12) {
         return;
@@ -90,12 +87,9 @@ void GpuSplit::CheckOwner(const char* where) {
                              reinterpret_cast<uintptr_t>(frames[i]) -
                                  reinterpret_cast<uintptr_t>(module));
     }
-    LOG_ERROR(HW_GPU, "GPU split owner check: {} on thread {} while the back runs; stack:{}",
+    LOG_ERROR(HW_GPU, "GPU split owner check: {} on thread {} without scheduler ownership; stack:{}",
               where, thread, stack);
 #else
-    if (on_back_thread || !instance.back_running.load(std::memory_order_acquire)) {
-        return;
-    }
     static std::atomic<u32> reports{};
     if (reports.fetch_add(1) >= 12) {
         return;
@@ -111,7 +105,7 @@ void GpuSplit::CheckOwner(const char* where) {
         std::free(symbols);
     }
 #endif
-    LOG_ERROR(HW_GPU, "GPU split owner check: {} on a thread other than the back; stack:{}", where,
+    LOG_ERROR(HW_GPU, "GPU split owner check: {} without scheduler ownership; stack:{}", where,
               stack);
 #endif
 }
@@ -164,6 +158,18 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     check_owner = std::getenv("EDEN_NX2_SPLIT_CHECK") != nullptr;
     ring = std::make_unique<u64[]>(RingWords);
     verify_repeats = Nx2Perf::Verify() && Nx2Perf::On(Nx2Perf::Opt::DrawBeginCoalesce);
+    static const bool render_follower_enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_RENDER_FOLLOWER");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (render_follower_supported && render_follower_enabled) {
+        render_terminal_draw = false;
+        render_overlap_entries = 0;
+        render_joins = 0;
+        render_follower.emplace();
+        render_thread = std::jthread([this] { RenderLoop(); });
+        LOG_INFO(HW_GPU, "GPU render follower: enabled");
+    }
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     eager_publish = Nx2Perf::On(Nx2Perf::Opt::EagerPublish);
@@ -183,6 +189,15 @@ void GpuSplit::Stop() {
     wake.fetch_add(1, std::memory_order_seq_cst);
     wake.notify_one();
     back_thread.join();
+    if (render_follower) {
+        render_follower->Stop();
+        if (render_thread.joinable()) {
+            render_thread.join();
+        }
+        render_follower.reset();
+        render_thread = {};
+    }
+    render_terminal_draw = false;
     active = false;
     ring.reset();
     write_position = 0;
@@ -209,6 +224,8 @@ void GpuSplit::Stop() {
     back_waiting.store(false, std::memory_order_relaxed);
     back_idle.store(false, std::memory_order_relaxed);
     front_waiting.store(false, std::memory_order_relaxed);
+    render_overlap_entries = 0;
+    render_joins = 0;
 }
 
 u64* GpuSplit::ReserveSlow(size_t words) {
@@ -609,7 +626,22 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
 }
 
 YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
+    using Tegra::Engines::Maxwell3D;
     const u64 head = entry[0];
+    const auto entry_kind = static_cast<Kind>(head & 0xf);
+    const u32 entry_method = static_cast<u32>((head >> 8) & 0xffff);
+    const bool terminal_draw =
+        render_follower && back_engine != nullptr && back_engine->reports_fast_draw_breaks &&
+        (entry_kind == Kind::Method || entry_kind == Kind::MaxwellMethod) &&
+        entry_method == MAXWELL3D_REG_INDEX(draw.end);
+    if (terminal_draw) {
+        render_terminal_draw = true;
+    }
+    SCOPE_EXIT {
+        if (terminal_draw) {
+            render_terminal_draw = false;
+        }
+    };
     const auto note_engine_method = [this] {
         if (back_engine != nullptr && !back_engine->reports_fast_draw_breaks) {
             Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
@@ -779,6 +811,44 @@ void GpuSplit::RunIdleHook() {
     idle_hook(idle_argument);
 }
 
+void GpuSplit::WaitRender() {
+    if (on_back_thread && RenderPending()) {
+        ++render_joins;
+        const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
+        render_follower->Wait();
+    }
+}
+
+bool GpuSplit::CanOverlapRender(u64 entry) const {
+    const auto kind = static_cast<Kind>(entry & 0xf);
+    if (kind == Kind::Wrap || kind == Kind::Engine) {
+        return true;
+    }
+    if (kind != Kind::StateMethod && kind != Kind::StateBlock) {
+        return false;
+    }
+    if (back_engine == nullptr || !back_engine->reports_fast_draw_breaks ||
+        !back_engine->method_sink.empty()) {
+        return false;
+    }
+    const auto& engine = *static_cast<Tegra::Engines::Maxwell3D*>(back_engine);
+    return !engine.draw_manager.HasDeferredDraw();
+}
+
+void GpuSplit::RenderLoop() {
+    Common::SetCurrentThreadName("GPURender");
+    system->RegisterHostThread();
+    on_render_thread = true;
+    u64 packets{};
+    Nx2Profile::Report("GPU render thread");
+    while (render_follower->PlayNext() != Nx2RenderFollower::Kind::Stop) {
+        ++packets;
+        Nx2Profile::Report("GPU render thread");
+    }
+    LOG_INFO(HW_GPU, "GPU render follower: {} packets, {} overlapping entries, {} joins",
+             packets, render_overlap_entries, render_joins);
+}
+
 void GpuSplit::BackLoop(std::stop_token stop_token) {
     using Tegra::Engines::Maxwell3D;
     Common::SetCurrentThreadName("GPUBack");
@@ -787,9 +857,6 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
     system->RegisterHostThread();
-#ifdef _WIN32
-    g_back_thread_id.store(GetCurrentThreadId(), std::memory_order_relaxed);
-#endif
     static constexpr bool direct_loop = true;
     static constexpr bool short_spin = true;
     const u32 spin_limit = short_spin ? 256 : 8192;
@@ -868,6 +935,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 const bool requested = hook_requested.exchange(false, std::memory_order_seq_cst);
                 if (requested || !back_quiet.load(std::memory_order_relaxed)) {
                     if (idle_hook != nullptr) {
+                        WaitRender();
                         RunIdleHook();
                     }
                     back_quiet.store(true, std::memory_order_seq_cst);
@@ -898,6 +966,13 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         const bool plain_replay = direct_loop && !verify_repeats;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
+            if (RenderPending()) {
+                if (CanOverlapRender(ring_data[index])) {
+                    ++render_overlap_entries;
+                } else {
+                    WaitRender();
+                }
+            }
             const u64 head = collect_stats ? ring_data[index] : 0;
             const auto kind = static_cast<Kind>(head & 0xf);
             const bool maxwell = collect_stats &&
@@ -918,12 +993,14 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             read_position += size != 0 ? size : RingWords - index;
             if (hook_requested.load(std::memory_order_relaxed) &&
                 idle_hook != nullptr) [[unlikely]] {
+                WaitRender();
                 hook_requested.store(false, std::memory_order_seq_cst);
                 RunIdleHook();
             }
             if ((read_position - last_store >= 4096 ||
                  read_position >= wait_target.load(std::memory_order_relaxed)) &&
                 read_position != available) {
+                WaitRender();
                 if (idle_hook != nullptr &&
                     read_position >= wait_target.load(std::memory_order_relaxed)) {
                     RunIdleHook();
@@ -933,6 +1010,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 NotifyFront();
             }
         }
+        WaitRender();
         const bool flush_for_front =
             read_position >= wait_target.load(std::memory_order_acquire) ||
             hook_requested.load(std::memory_order_acquire);
@@ -950,6 +1028,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             }
         }
     }
+    WaitRender();
     back_running.store(false, std::memory_order_seq_cst);
     front_wake.fetch_add(1, std::memory_order_seq_cst);
     front_wake.notify_all();

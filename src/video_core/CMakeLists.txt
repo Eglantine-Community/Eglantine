@@ -178,6 +178,7 @@ add_library(video_core STATIC
     nx2_debug_control.h
     nx2_fast_draw.cpp
     nx2_fast_draw.h
+    nx2_render_follower.h
     nx2_resource_trace.cpp
     nx2_resource_trace.h
     nx2_diag.h

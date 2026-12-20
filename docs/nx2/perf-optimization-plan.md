@@ -374,6 +374,10 @@ The fast-draw parameter table covers registers that are dynamic state on the act
 
 Sampled-binding reuse now keys on descriptor-table refreshes and validates each entry's table bound id, TIC/TSC bytes and view, so deleting unrelated images or re-resolving descriptors no longer discards reusable bindings; reuse also refreshes each image's LRU mark. Buffer bind memos persist across frames until the buffer, mapping serial, memory epoch or tracked region changes, while usage tracking still refreshes on each submit tick. Uniform-bank checks remember their result per `(stage, slot, bank)` within a frame. Maxwell state runs read a packed dirty-flag pair table, update dirty words locally, and constant-buffer runs apply the same flag updates while replaying batched words. `EDEN_NX2_GPU_PROFILE=light` additionally reports Maxwell state-run time, buffer-update sub-zones and sampled-memo miss reasons.
 
+## Opt-in GPU render follower
+
+The GPU split can start a third `GPURender` thread behind `EDEN_NX2_RENDER_FOLLOWER=1` (off by default). Back-thread draws pass their Vulkan binding, dynamic-state and draw recording to `GPURender` through an SPSC packet ring (`src/video_core/nx2_render_follower.h`), while state runs can keep executing on the back thread; gates and the idle hook wait for pending render work. Direct draws defer only when the pipeline is already bound and the draw is not indirect, generated-index, instanced mesh, transform-feedback, primitive-restart, debug, trace or capture work. The initial Lichii-port foundation covers the ring and ordered direct-draw posting; render-view verification, draw unlending, posted fences/flushes, readback and GPU-resident lists remain follow-up work. The ring tests cover ordering, wrap, wakeups and lends (`[nx2_render_follower]`); an Ocarina of Time Hyrule Field run with the switch enabled logged 685,701 packets with 556,092 overlapping state entries and a matching screenshot, without claiming a speedup yet.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel

@@ -14,12 +14,15 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/nx2_render_follower.h"
 #include "video_core/split_write_tracker.h"
 
 namespace Core {
@@ -85,7 +88,10 @@ public:
         on_gpu_thread = true;
     }
     [[nodiscard]] static bool OwnsScheduler() {
-        return Get().BackRunning() ? on_back_thread : on_gpu_thread;
+        if (on_render_thread) {
+            return true;
+        }
+        return Get().BackRunning() ? on_back_thread && !instance.RenderPending() : on_gpu_thread;
     }
     void SetIdleHook(void (*hook)(void*), void* argument) {
         idle_hook = hook;
@@ -103,6 +109,18 @@ public:
 
     void MaybeStart(Core::System& system);
     void Stop();
+
+    void SetRenderFollowerSupported(bool supported) {
+        render_follower_supported = supported;
+    }
+    [[nodiscard]] bool CanPostRender() const {
+        return on_back_thread && render_terminal_draw && render_follower.has_value();
+    }
+    template <typename Packet>
+    void PostRender(Packet&& packet) {
+        render_follower->Post(0, std::forward<Packet>(packet));
+    }
+    void WaitRender();
 
     using Effect = SplitWriteTracker::Effect;
     using WriteKind = SplitWriteTracker::WriteKind;
@@ -391,6 +409,11 @@ private:
     }
 
     void BackLoop(std::stop_token stop_token);
+    void RenderLoop();
+    [[nodiscard]] bool RenderPending() const {
+        return render_follower.has_value() && render_follower->Pending();
+    }
+    [[nodiscard]] bool CanOverlapRender(u64 entry) const;
     size_t Execute(const u64* entry, size_t words);
     size_t ExecuteImpl(const u64* entry, size_t words);
     void ExecuteRepeated(u64 head);
@@ -464,6 +487,13 @@ private:
     alignas(128) std::atomic<bool> front_waiting{};
     std::atomic<u32> front_wake{};
     std::jthread back_thread;
+    static inline thread_local bool on_render_thread{};
+    bool render_follower_supported{};
+    bool render_terminal_draw{};
+    std::optional<Nx2RenderFollower> render_follower;
+    std::jthread render_thread;
+    u64 render_overlap_entries{};
+    u64 render_joins{};
 };
 
 #if defined(__GNUC__) || defined(__clang__)

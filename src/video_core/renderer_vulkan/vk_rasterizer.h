@@ -13,10 +13,12 @@
 #include <chrono>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_types.h"
+#include "common/unique_function.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -193,7 +195,8 @@ private:
 
     template <typename Func>
     void PrepareDraw(bool is_indexed, bool is_indirect, Func&&,
-                     bool use_generated_indices = false);
+                     bool use_generated_indices = false,
+                     std::optional<u32> direct_instances = std::nullopt);
     void DrawIndirectWithGeneratedIndices();
     bool TryNx2IndirectReset();
     void Nx2ProveNonWriterDraw(const GraphicsPipeline& pipeline);
@@ -214,6 +217,13 @@ private:
     bool FrameDumpDrawInputs(bool is_indexed, std::span<const u64> shader_hashes);
 
     void UpdateDynamicStates(const GraphicsPipeline* pipeline);
+
+    using DynamicCommands =
+        std::vector<Common::UniqueFunction<void, const vk::CommandBuffer&>>;
+    DynamicCommands* dynamic_commands{};
+
+    template <typename F>
+    void RecordDynamic(F&& command);
 
     void NoteCameraMotionDraw();
     void NoteCameraMotionClear();
