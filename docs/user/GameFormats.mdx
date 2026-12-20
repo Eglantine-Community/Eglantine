@@ -82,6 +82,8 @@ When a Switch 2 Edition requests an add-on from the same application's Switch 1 
 
 NUP metadata is application-facing information, not game content: name, icon, display version and publisher. Metadata is written from the dump when packing and can be edited separately. It does not replace or change the title IDs or the underlying game packages. The name, icon and publisher stay on the base package, so they still appear in the game list when the base has no executable and the game boots from the bundled update.
 
+Zstd-compressed members are decoded only as far as reads need them, and members larger than half of the 128 MiB memory cache are spilled to temporary files that grow with their reads. A container may spill up to 16 times its own size plus 2 GiB, and a spill that would leave less than 1 GiB free on the cache drive is deferred until space is available. Spill files are removed when the container closes, and leftovers from crashed runs are cleaned at startup.
+
 Use the SDL command-line application (`eden-cli`) to pack or unpack:
 
 ```sh
