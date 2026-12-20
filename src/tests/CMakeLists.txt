@@ -209,6 +209,7 @@ add_executable(tests
     video_core/object_pool.cpp
     video_core/ocarina_upscale.cpp
     video_core/nx2_render_follower.cpp
+    video_core/nx2_render_view.cpp
     input_common/calibration_configuration_job.cpp
     input_common/input_engine.cpp
     common/vtx_hle_settings.cpp

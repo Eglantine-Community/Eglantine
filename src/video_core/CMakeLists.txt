@@ -182,6 +182,8 @@ add_library(video_core STATIC
     nx2_fast_draw.cpp
     nx2_fast_draw.h
     nx2_render_follower.h
+    nx2_render_view.cpp
+    nx2_render_view.h
     nx2_resource_trace.cpp
     nx2_resource_trace.h
     nx2_diag.h
@@ -452,6 +454,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_rasterizer.h
     renderer_vulkan/vk_render_pass_cache.cpp
     renderer_vulkan/vk_render_pass_cache.h
+    renderer_vulkan/vk_render_view.cpp
+    renderer_vulkan/vk_render_view.h
     renderer_vulkan/vk_resource_pool.cpp
     renderer_vulkan/vk_resource_pool.h
     renderer_vulkan/vk_gpu_pass_timer.cpp
