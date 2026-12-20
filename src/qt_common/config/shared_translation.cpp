@@ -361,6 +361,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 #else
     INSERT(Settings, driver_shader_cache_size, QString(), QString());
 #endif
+    INSERT(Settings, build_all_cached_shaders, tr("Build all cached shaders before game start"),
+           tr("Builds every shader saved by earlier play sessions on the loading screen and keeps "
+              "them built, so places you visited long ago don't stutter. Without it, only the "
+              "shaders of recent sessions are built there and the rest in the background or when "
+              "the game first needs them.\nLoading takes longer and uses more memory, about 0.3 "
+              "MB per shader, up to a quarter of the RAM. Takes effect when a game starts."));
     INSERT(Settings, enable_compute_pipelines, tr("Enable Compute Pipelines (Intel Vulkan Only)"),
            tr("Required by some games.\nThis setting only exists for Intel "
               "proprietary drivers and may crash if enabled.\nCompute pipelines are always enabled "
