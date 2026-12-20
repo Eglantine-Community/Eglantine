@@ -10,12 +10,15 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
@@ -36,18 +39,29 @@ struct TensorProgram {
     IR::Program program;
     Profile profile;
 
-    explicit TensorProgram(u32 count = 1, u32 software_depth = 0) {
+    struct Blank {};
+
+    void Initialize() {
         program.stage = Stage::Compute;
         program.workgroup_size = {64, 1, 1};
         program.blocks = {&block};
         program.post_order_blocks = {&block};
         program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
                                {{}, IR::AbstractSyntaxNode::Type::Return}};
-        program.info.uses_subgroup_shuffles = count != 0 && software_depth != 0;
-        program.info.uses_subgroup_invocation_id = count != 0;
         profile.supported_spirv = 0x00010500;
         profile.supported_subgroup_stages = 1U << static_cast<u32>(Stage::Compute);
         profile.max_subgroup_size = 32;
+    }
+
+    explicit TensorProgram(Blank) {
+        Initialize();
+        program.info.uses_subgroup_invocation_id = true;
+    }
+
+    explicit TensorProgram(u32 count = 1, u32 software_depth = 0) {
+        Initialize();
+        program.info.uses_subgroup_shuffles = count != 0 && software_depth != 0;
+        program.info.uses_subgroup_invocation_id = count != 0;
         IR::IREmitter ir{block};
         if (count == 0) {
             return;
@@ -192,6 +206,8 @@ constexpr u32 OP_COMPOSITE_EXTRACT = 81;
 constexpr u32 OP_COMPOSITE_INSERT = 82;
 constexpr u32 OP_BITCAST = 124;
 constexpr u32 OP_TYPE_COOPERATIVE_MATRIX = 4456;
+constexpr u32 OP_COOPERATIVE_MATRIX_LOAD = 4457;
+constexpr u32 OP_COOPERATIVE_MATRIX_STORE = 4458;
 constexpr u32 OP_COOPERATIVE_MATRIX_MUL_ADD = 4459;
 constexpr u32 CAPABILITY_COOPERATIVE_MATRIX = 6022;
 constexpr u32 CAPABILITY_FLOAT16 = 9;
@@ -206,7 +222,7 @@ std::map<u32, u32> Constants(const std::vector<u32>& code) {
     return constants;
 }
 
-void RequireHmmaMatrixTypes(const std::vector<u32>& code) {
+void RequireHmmaMatrixTypes(const std::vector<u32>& code, u32 columns = 8) {
     const auto constants = Constants(code);
     const auto types = Instructions(code, OP_TYPE_COOPERATIVE_MATRIX);
     REQUIRE(types.size() == 3);
@@ -217,7 +233,7 @@ void RequireHmmaMatrixTypes(const std::vector<u32>& code) {
         REQUIRE(constants.at(words[3]) == 16);
         columns_by_use.at(constants.at(words[5])) = constants.at(words[4]);
     }
-    REQUIRE(columns_by_use == std::array<u32, 3>{16, 8, 8});
+    REQUIRE(columns_by_use == std::array<u32, 3>{16, columns, columns});
 }
 
 void RequireVulkanMemoryModel(const std::vector<u32>& code) {
@@ -232,6 +248,76 @@ void RequireVulkanMemoryModel(const std::vector<u32>& code) {
                      "SPV_KHR_vulkan_memory_model";
     }
     REQUIRE(extension == (code[1] < 0x00010500));
+}
+
+struct WorkgroupMemoryOperands {
+    u32 loads{};
+    u32 stores{};
+    u32 cooperative_loads{};
+    u32 cooperative_stores{};
+    u32 barriers{};
+};
+
+WorkgroupMemoryOperands RequireWorkgroupMemoryOperands(const std::vector<u32>& code,
+                                                       bool vulkan_memory_model) {
+    constexpr u32 STORAGE_CLASS_WORKGROUP = 4;
+    constexpr u32 SCOPE_WORKGROUP = 2;
+    constexpr u32 MAKE_POINTER_AVAILABLE = 0x8, MAKE_POINTER_VISIBLE = 0x10,
+                  NON_PRIVATE_POINTER = 0x20;
+    constexpr u32 MAKE_AVAILABLE = 0x2000, MAKE_VISIBLE = 0x4000;
+    const auto constants = Constants(code);
+    std::set<u32> pointer_types;
+    for (const auto& words : Instructions(code, 32)) {
+        if (words[1] == STORAGE_CLASS_WORKGROUP) {
+            pointer_types.insert(words[0]);
+        }
+    }
+    std::set<u32> pointers;
+    for (const u32 opcode : {59U, 65U}) {
+        for (const auto& words : Instructions(code, opcode)) {
+            if (pointer_types.contains(words[0])) {
+                pointers.insert(words[1]);
+            }
+        }
+    }
+    WorkgroupMemoryOperands result;
+    struct Access {
+        u32 opcode;
+        size_t pointer;
+        size_t operands;
+        u32 availability;
+        u32 WorkgroupMemoryOperands::*count;
+    };
+    for (const Access& access : {
+             Access{61, 2, 3, MAKE_POINTER_VISIBLE, &WorkgroupMemoryOperands::loads},
+             Access{62, 0, 2, MAKE_POINTER_AVAILABLE, &WorkgroupMemoryOperands::stores},
+             Access{OP_COOPERATIVE_MATRIX_LOAD, 2, 5, MAKE_POINTER_VISIBLE,
+                    &WorkgroupMemoryOperands::cooperative_loads},
+             Access{OP_COOPERATIVE_MATRIX_STORE, 0, 4, MAKE_POINTER_AVAILABLE,
+                    &WorkgroupMemoryOperands::cooperative_stores}}) {
+        for (const auto& words : Instructions(code, access.opcode)) {
+            if (!pointers.contains(words[access.pointer])) {
+                continue;
+            }
+            ++(result.*access.count);
+            if (!vulkan_memory_model) {
+                REQUIRE(words.size() == access.operands);
+                continue;
+            }
+            REQUIRE(words.size() == access.operands + 2);
+            REQUIRE(words[access.operands] == (access.availability | NON_PRIVATE_POINTER));
+            REQUIRE(constants.at(words[access.operands + 1]) == SCOPE_WORKGROUP);
+        }
+    }
+    const u32 expected_semantics = vulkan_memory_model ? MAKE_AVAILABLE | MAKE_VISIBLE : 0;
+    for (const auto& [opcode, semantics] : {std::pair{224U, 2U}, std::pair{225U, 1U}}) {
+        for (const auto& words : Instructions(code, opcode)) {
+            REQUIRE((constants.at(words[semantics]) & (MAKE_AVAILABLE | MAKE_VISIBLE)) ==
+                    expected_semantics);
+            ++result.barriers;
+        }
+    }
+    return result;
 }
 
 }
@@ -368,6 +454,336 @@ TEST_CASE("Cooperative HMMA self-test shader runs one lowering on one warp",
                        static_cast<std::streamsize>(code.size() * sizeof(u32)));
         }
     }
+}
+
+
+TEST_CASE("16x16x16 cooperative HMMA runs both depths through shared memory",
+          "[video_core][tensor][ampere]") {
+    for (const auto& [depth, version] : {std::pair{16U, 0x00010500U}, std::pair{16U, 0x00010600U},
+                                        std::pair{8U, 0x00010600U}}) {
+        TensorProgram fixture{3, depth};
+        fixture.profile.supported_spirv = version;
+        fixture.profile.support_cooperative_hmma_16x16x16 = true;
+        const auto code = fixture.Emit("cooperative-16x16x16-k" + std::to_string(depth) + "-" +
+                                       std::to_string(version));
+        REQUIRE(code[1] == version);
+        REQUIRE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
+        REQUIRE(HasCapability(code, CAPABILITY_FLOAT16));
+        RequireVulkanMemoryModel(code);
+        RequireHmmaMatrixTypes(code, 16);
+        REQUIRE(fixture.program.info.uses_cooperative_matrix);
+        REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_LOAD).size() == 3);
+        REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 3);
+        REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_STORE).size() == 1);
+        REQUIRE(Instructions(code, 202).empty());
+        REQUIRE(Instructions(code, 57).empty());
+        REQUIRE(Instructions(code, 345).empty());
+        REQUIRE(fixture.program.shared_memory_size == 2 * 576 * 4);
+        const auto constants = Constants(code);
+        for (const auto& words : Instructions(code, OP_COOPERATIVE_MATRIX_LOAD)) {
+            REQUIRE(words.size() == 7);
+            REQUIRE(constants.at(words[3]) <= 1);
+            REQUIRE(constants.at(words[4]) == 12);
+            REQUIRE(words[5] == (0x10U | 0x20U));
+            REQUIRE(constants.at(words[6]) == 2);
+        }
+        for (const auto& words : Instructions(code, OP_COOPERATIVE_MATRIX_STORE)) {
+            REQUIRE(words.size() == 6);
+            REQUIRE(constants.at(words[2]) == 0);
+            REQUIRE(constants.at(words[3]) == 12);
+            REQUIRE(words[4] == (0x8U | 0x20U));
+            REQUIRE(constants.at(words[5]) == 2);
+        }
+        const auto operands = RequireWorkgroupMemoryOperands(code, true);
+        REQUIRE(operands.cooperative_loads == 3);
+        REQUIRE(operands.cooperative_stores == 1);
+        REQUIRE(operands.stores == 10);
+        REQUIRE(operands.loads == 2);
+        REQUIRE(operands.barriers == 6);
+    }
+}
+
+TEST_CASE("16x16x16 cooperative HMMA aligns scratch past guest shared memory",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{1, 16};
+    fixture.profile.support_cooperative_hmma_16x16x16 = true;
+    fixture.program.shared_memory_size = 8;
+    const auto code = fixture.Emit("cooperative-16x16x16-aligned");
+    REQUIRE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
+    REQUIRE(fixture.program.shared_memory_size == 16 + 2 * 576 * 4);
+}
+
+TEST_CASE("16x16x16 cooperative HMMA falls back to the software helper",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{1, 16};
+    fixture.profile.support_cooperative_hmma_16x16x16 = true;
+    SECTION("a workgroup that leaves a warp unfilled") {
+        fixture.program.workgroup_size = {48, 1, 1};
+    }
+    SECTION("a workgroup row that leaves a warp unfilled") {
+        fixture.program.workgroup_size = {16, 2, 1};
+    }
+    SECTION("coherent memory, which the Vulkan memory model has no decoration for") {
+        fixture.program.info.requires_coherent_image_memory = true;
+    }
+    SECTION("scratch past the shared memory limit") {
+        fixture.profile.max_compute_shared_memory_size = 2 * 576 * 4 - 4;
+    }
+    const auto code = fixture.Emit();
+    REQUIRE_FALSE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
+    REQUIRE(Instructions(code, 57).size() == 1);
+    REQUIRE(fixture.program.shared_memory_size == 0);
+    REQUIRE_FALSE(fixture.program.info.uses_cooperative_matrix);
+}
+
+TEST_CASE("Cooperative HMMA keeps workgroup memory coherent under the Vulkan memory model",
+          "[video_core][tensor][ampere]") {
+    const auto emit = [](std::string_view variant, auto configure) {
+        TensorProgram fixture{1, 16};
+        fixture.profile.supported_spirv = 0x00010600;
+        fixture.program.shared_memory_size = 64;
+        configure(fixture.profile);
+        IR::IREmitter ir{fixture.block};
+        ir.WriteShared(32, ir.Imm32(4), ir.LaneId());
+        ir.Barrier();
+        static_cast<void>(ir.LoadShared(32, false, ir.Imm32(8)));
+        ir.WorkgroupMemoryBarrier();
+        ir.DeviceMemoryBarrier();
+        return fixture.Emit("workgroup-memory-" + std::string{variant});
+    };
+    SECTION("16x8x16") {
+        const auto code = emit("16x8x16", [](Profile& profile) {
+            profile.support_cooperative_hmma = true;
+        });
+        RequireVulkanMemoryModel(code);
+        const auto operands = RequireWorkgroupMemoryOperands(code, true);
+        REQUIRE(operands.loads == 1);
+        REQUIRE(operands.stores == 1);
+        REQUIRE(operands.barriers == 3);
+    }
+    SECTION("16x16x16") {
+        const auto code = emit("16x16x16", [](Profile& profile) {
+            profile.support_cooperative_hmma_16x16x16 = true;
+        });
+        RequireVulkanMemoryModel(code);
+        const auto operands = RequireWorkgroupMemoryOperands(code, true);
+        REQUIRE(operands.loads == 3);
+        REQUIRE(operands.stores == 11);
+        REQUIRE(operands.cooperative_loads == 3);
+        REQUIRE(operands.cooperative_stores == 1);
+        REQUIRE(operands.barriers == 5);
+    }
+    SECTION("software HMMA on GLSL450") {
+        const auto code = emit("software", [](Profile&) {});
+        REQUIRE_FALSE(HasCapability(code, CAPABILITY_VULKAN_MEMORY_MODEL));
+        const auto operands = RequireWorkgroupMemoryOperands(code, false);
+        REQUIRE(operands.loads == 1);
+        REQUIRE(operands.stores == 1);
+        REQUIRE(operands.barriers == 3);
+    }
+}
+
+TEST_CASE("16x16x16 cooperative HMMA reuses unchanged operand matrices",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{TensorProgram::Blank{}};
+    fixture.profile.support_cooperative_hmma_16x16x16 = true;
+    fixture.program.shared_memory_size = 64;
+    IR::IREmitter ir{fixture.block};
+    const auto a = ir.CompositeConstruct(ir.Imm32(0x3c003c00U), ir.Imm32(0x3c013c01U),
+                                         ir.Imm32(0x3c023c02U), ir.Imm32(0x3c033c03U));
+    const auto b = ir.CompositeConstruct(ir.Imm32(0x3c043c04U), ir.Imm32(0x3c053c05U));
+    const auto c = ir.CompositeConstruct(ir.Imm32(1U), ir.Imm32(2U));
+    static_cast<void>(ir.TensorMulAdd(a, b, c, 16));
+    static_cast<void>(ir.TensorMulAdd(a, b, c, 16));
+    const auto chained = Backend::SPIRV::FindChainedHmmaResults(fixture.program);
+    REQUIRE(chained.empty());
+    const auto pairs = Backend::SPIRV::FindHmmaPairs(fixture.program, chained);
+    REQUIRE(pairs.empty());
+    std::vector<const IR::Inst*> hmma;
+    for (const auto& inst : fixture.block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::TensorMulAdd) {
+            hmma.push_back(&inst);
+        }
+    }
+    REQUIRE(hmma.size() == 2);
+    const auto sources = Backend::SPIRV::FindHmmaOperandSources(fixture.program, pairs);
+    REQUIRE(sources.size() == 1);
+    REQUIRE(sources.at(hmma[1])[0] == hmma[0]);
+    REQUIRE(sources.at(hmma[1])[1] == hmma[0]);
+    const auto code = fixture.Emit("cooperative-16x16x16-reuse");
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_LOAD).size() == 4);
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_STORE).size() == 2);
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 2);
+    const auto operands = RequireWorkgroupMemoryOperands(code, true);
+    REQUIRE(operands.stores == 12);
+    REQUIRE(operands.barriers == 4);
+}
+
+TEST_CASE("16x16x16 cooperative HMMA fuses a zero-accumulator pair",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{TensorProgram::Blank{}};
+    fixture.profile.support_cooperative_hmma_16x16x16 = true;
+    IR::IREmitter ir{fixture.block};
+    const auto a = ir.CompositeConstruct(ir.Imm32(0x3c003c00U), ir.Imm32(0x3c013c01U),
+                                         ir.Imm32(0x3c023c02U), ir.Imm32(0x3c033c03U));
+    const auto b0 = ir.CompositeConstruct(ir.Imm32(0x3c043c04U), ir.Imm32(0x3c053c05U));
+    const auto b1 = ir.CompositeConstruct(ir.Imm32(0x3c063c06U), ir.Imm32(0x3c073c07U));
+    const auto zero = ir.CompositeConstruct(ir.Imm32(0U), ir.Imm32(0U));
+    static_cast<void>(ir.TensorMulAdd(a, b0, zero, 16));
+    static_cast<void>(ir.TensorMulAdd(a, b1, zero, 16));
+    const auto chained = Backend::SPIRV::FindChainedHmmaResults(fixture.program);
+    REQUIRE(chained.empty());
+    const auto pairs = Backend::SPIRV::FindHmmaPairs(fixture.program, chained);
+    REQUIRE(pairs.size() == 1);
+    std::vector<const IR::Inst*> hmma;
+    for (const auto& inst : fixture.block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::TensorMulAdd) {
+            hmma.push_back(&inst);
+        }
+    }
+    REQUIRE(hmma.size() == 2);
+    REQUIRE(pairs.at(hmma[0]) == hmma[1]);
+    const auto sources = Backend::SPIRV::FindHmmaOperandSources(fixture.program, pairs);
+    REQUIRE(sources.empty());
+    const auto code = fixture.Emit("cooperative-16x16x16-pair");
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 1);
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_LOAD).size() == 2);
+    REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_STORE).size() == 1);
+    const auto operands = RequireWorkgroupMemoryOperands(code, true);
+    REQUIRE(operands.stores == 8);
+    REQUIRE(operands.loads == 4);
+    REQUIRE(operands.barriers == 2);
+}
+
+TEST_CASE("16x16x16 cooperative HMMA checks shared load epochs for operand reuse",
+          "[video_core][tensor][ampere]") {
+    enum class Mode { SameEpoch, AfterWrite, AfterBarrier, OtherAddress };
+    for (const Mode mode : {Mode::SameEpoch, Mode::AfterWrite, Mode::AfterBarrier,
+                            Mode::OtherAddress}) {
+        CAPTURE(static_cast<int>(mode));
+        TensorProgram fixture{TensorProgram::Blank{}};
+        fixture.profile.support_cooperative_hmma_16x16x16 = true;
+        fixture.program.shared_memory_size = 64;
+        IR::IREmitter ir{fixture.block};
+        const auto load = [&](u32 offset) {
+            return IR::Value{ir.LoadShared(32, false, ir.Imm32(offset * 4U))};
+        };
+        const auto construct_a = [&](u32 base) {
+            return ir.CompositeConstruct(load(base), load(base + 1), load(base + 2),
+                                         load(base + 3));
+        };
+        const auto c = ir.CompositeConstruct(ir.Imm32(1U), ir.Imm32(2U));
+        const auto a1 = construct_a(0);
+        const auto b1 = ir.CompositeConstruct(ir.Imm32(3U), ir.Imm32(4U));
+        static_cast<void>(ir.TensorMulAdd(a1, b1, c, 16));
+        if (mode == Mode::AfterWrite) {
+            ir.WriteShared(32, ir.Imm32(0), ir.Imm32(9U));
+        } else if (mode == Mode::AfterBarrier) {
+            ir.Barrier();
+        }
+        const auto a2 = construct_a(mode == Mode::OtherAddress ? 4U : 0U);
+        const auto b2 = ir.CompositeConstruct(ir.Imm32(5U), ir.Imm32(6U));
+        static_cast<void>(ir.TensorMulAdd(a2, b2, c, 16));
+        std::vector<const IR::Inst*> hmma;
+        for (const auto& inst : fixture.block.Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::TensorMulAdd) {
+                hmma.push_back(&inst);
+            }
+        }
+        REQUIRE(hmma.size() == 2);
+        const std::unordered_map<const IR::Inst*, const IR::Inst*> no_pairs;
+        const auto sources =
+            Backend::SPIRV::FindHmmaOperandSources(fixture.program, no_pairs);
+        const bool reused =
+            sources.contains(hmma[1]) && sources.at(hmma[1])[0] == hmma[0];
+        REQUIRE(reused == (mode == Mode::SameEpoch));
+    }
+}
+
+TEST_CASE("16x16x16 cooperative HMMA keeps a shared copy in the accumulator chain",
+          "[video_core][tensor][ampere]") {
+    const auto build_chain = [](TensorProgram& fixture, bool shared_copy) {
+        fixture.profile.support_cooperative_hmma_16x16x16 = true;
+        fixture.program.shared_memory_size = 64;
+        IR::IREmitter ir{fixture.block};
+        const auto a = ir.CompositeConstruct(ir.Imm32(0x3c003c00U), ir.Imm32(0x3c013c01U),
+                                             ir.Imm32(0x3c023c02U), ir.Imm32(0x3c033c03U));
+        const auto b = ir.CompositeConstruct(ir.Imm32(0x3c043c04U), ir.Imm32(0x3c053c05U));
+        const auto c = ir.CompositeConstruct(ir.Imm32(1U), ir.Imm32(2U));
+        const auto first = ir.TensorMulAdd(a, b, c, 16);
+        const auto e0 = IR::Value{ir.CompositeExtract(first, 0)};
+        const auto e1 = IR::Value{ir.CompositeExtract(first, 1)};
+        IR::Value c0{e0};
+        IR::Value c1{e1};
+        if (shared_copy) {
+            const auto it0 = fixture.block.PrependNewInst(
+                fixture.block.Instructions().end(), IR::Opcode::Identity, {e0});
+            const auto it1 = fixture.block.PrependNewInst(
+                fixture.block.Instructions().end(), IR::Opcode::Identity, {e1});
+            c0 = IR::Value{&*it0};
+            c1 = IR::Value{&*it1};
+            const auto extra = ir.IAdd(IR::U32{c0}, ir.Imm32(1U));
+            static_cast<void>(extra);
+        }
+        static_cast<void>(ir.TensorMulAdd(a, b, ir.CompositeConstruct(c0, c1), 16));
+    };
+    {
+        TensorProgram fixture{TensorProgram::Blank{}};
+        build_chain(fixture, false);
+        REQUIRE(Backend::SPIRV::FindChainedHmmaResults(fixture.program).size() == 1);
+        const auto code = fixture.Emit();
+        REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_STORE).size() == 1);
+    }
+    {
+        TensorProgram fixture{TensorProgram::Blank{}};
+        build_chain(fixture, true);
+        REQUIRE(Backend::SPIRV::FindChainedHmmaResults(fixture.program).empty());
+        const auto code = fixture.Emit();
+        REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_STORE).size() == 2);
+    }
+}
+
+TEST_CASE("16x16x16 cooperative HMMA rejects reuse that precedes its source",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{TensorProgram::Blank{}};
+    fixture.profile.support_cooperative_hmma_16x16x16 = true;
+    fixture.program.shared_memory_size = 64;
+    IR::Block second_block{fixture.pool};
+    fixture.program.blocks = {&fixture.block, &second_block};
+    fixture.program.post_order_blocks = {&second_block, &fixture.block};
+    fixture.program.syntax_list = {
+        {{.block = &second_block}, IR::AbstractSyntaxNode::Type::Block},
+        {{.block = &fixture.block}, IR::AbstractSyntaxNode::Type::Block},
+        {{}, IR::AbstractSyntaxNode::Type::Return}};
+    IR::IREmitter first_ir{fixture.block};
+    const auto a1 = first_ir.CompositeConstruct(first_ir.Imm32(0x3c003c00U),
+                                                first_ir.Imm32(0x3c013c01U),
+                                                first_ir.Imm32(0x3c023c02U),
+                                                first_ir.Imm32(0x3c033c03U));
+    const auto b1 = first_ir.CompositeConstruct(first_ir.Imm32(0x3c043c04U),
+                                                first_ir.Imm32(0x3c053c05U));
+    const auto c1 = first_ir.CompositeConstruct(first_ir.Imm32(1U), first_ir.Imm32(2U));
+    const auto first = first_ir.TensorMulAdd(a1, b1, c1, 16);
+    IR::IREmitter second_ir{second_block};
+    const auto a2 = second_ir.CompositeConstruct(second_ir.Imm32(0x3c103c10U),
+                                                 second_ir.Imm32(0x3c113c11U),
+                                                 second_ir.Imm32(0x3c123c12U),
+                                                 second_ir.Imm32(0x3c133c13U));
+    const auto b2 = second_ir.CompositeConstruct(second_ir.Imm32(0x3c143c14U),
+                                                 second_ir.Imm32(0x3c153c15U));
+    const auto c2 = second_ir.CompositeConstruct(second_ir.CompositeExtract(first, 0),
+                                                 second_ir.CompositeExtract(first, 1));
+    static_cast<void>(second_ir.TensorMulAdd(a2, b2, c2, 16));
+    REQUIRE_FALSE(Backend::SPIRV::HmmaEmissionOrderHolds(
+        fixture.program, Backend::SPIRV::FindChainedHmmaResults(fixture.program), {}, {}));
+    TensorProgram ordered{3, 16};
+    ordered.profile.support_cooperative_hmma_16x16x16 = true;
+    const auto ordered_chained = Backend::SPIRV::FindChainedHmmaResults(ordered.program);
+    const auto ordered_pairs = Backend::SPIRV::FindHmmaPairs(ordered.program, ordered_chained);
+    const auto ordered_sources =
+        Backend::SPIRV::FindHmmaOperandSources(ordered.program, ordered_pairs);
+    REQUIRE(Backend::SPIRV::HmmaEmissionOrderHolds(ordered.program, ordered_chained,
+                                                   ordered_pairs, ordered_sources));
 }
 
 TEST_CASE("Compact HMMA lowering emits one helper call per matrix multiply",

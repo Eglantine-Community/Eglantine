@@ -945,6 +945,16 @@ Shader::Profile MakeProfile(const Device& device) {
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
         supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
     }
+    const bool lowers_tensors =
+        VideoCommon::LowersNativeTensorPrograms(Settings::GetCurrentProgramID());
+    const char* const tensor_mode = std::getenv("EDEN_NX2_TENSOR");
+    const bool direct_cooperative_hmma =
+        lowers_tensors &&
+        CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(), tensor_mode) &&
+        TestCooperativeHmma(device);
+    const bool cooperative_hmma_16x16x16 =
+        !direct_cooperative_hmma && lowers_tensors &&
+        CooperativeMatrixLoweringEnabled(device.IsCooperativeHmma16x16x16Supported(), tensor_mode);
     return Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
@@ -1024,6 +1034,7 @@ Shader::Profile MakeProfile(const Device& device) {
         .has_broken_unsigned_image_offsets = false,
         .has_broken_signed_operations = false,
         .has_broken_fp16_float_controls = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY,
+        .max_compute_shared_memory_size = device.GetMaxComputeSharedMemorySize(),
         .has_broken_fp32_denorm_flush = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
         .mesh_global_load_output_parameters =
             Shader::Backend::SPIRV::MeshGlobalLoadOutputParametersEnabled(),
@@ -1032,11 +1043,8 @@ Shader::Profile MakeProfile(const Device& device) {
             driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY &&
             device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
         .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
-        .support_cooperative_hmma =
-            VideoCommon::LowersNativeTensorPrograms(Settings::GetCurrentProgramID()) &&
-            CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(),
-                                             std::getenv("EDEN_NX2_TENSOR")) &&
-            TestCooperativeHmma(device),
+        .support_cooperative_hmma = direct_cooperative_hmma,
+        .support_cooperative_hmma_16x16x16 = cooperative_hmma_16x16x16,
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
             device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_BALLOT_BIT) &&

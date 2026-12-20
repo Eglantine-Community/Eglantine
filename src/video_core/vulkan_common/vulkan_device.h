@@ -686,7 +686,11 @@ FN_MAX_LIMIT_LIST
     }
 
     bool IsCooperativeHmmaSupported() const {
-        return extensions.cooperative_matrix;
+        return cooperative_hmma_16x8x16;
+    }
+
+    bool IsCooperativeHmma16x16x16Supported() const {
+        return cooperative_hmma_16x16x16;
     }
 
     bool IsKhrShaderQuadControlSupported() const {
@@ -1306,6 +1310,7 @@ private:
         VkPhysicalDeviceSampleLocationsPropertiesEXT sample_locations{};
         VkPhysicalDeviceCustomBorderColorPropertiesEXT custom_border_color{};
         VkPhysicalDeviceCooperativeMatrixPropertiesKHR cooperative_matrix{};
+        VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product{};
         VkPhysicalDeviceDescriptorIndexingProperties descriptor_indexing{};
 
         VkPhysicalDeviceProperties properties{};
@@ -1323,6 +1328,8 @@ private:
     bool is_blit_depth32_stencil8_supported{};
     bool is_warp_potentially_bigger{};
     bool float16_math{};
+    bool cooperative_hmma_16x8x16{};
+    bool cooperative_hmma_16x16x16{};
     bool is_integrated{};
     bool is_virtual{};
     bool is_non_gpu{};
