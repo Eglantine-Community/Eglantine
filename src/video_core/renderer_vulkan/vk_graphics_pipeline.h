@@ -236,9 +236,35 @@ public:
 
     void AddTransition(GraphicsPipeline* transition);
 
-    bool Configure(bool is_indexed, bool use_generated_indices) {
-        return !IsRejected() && configure_func(this, is_indexed, use_generated_indices);
+    struct PreparedBinding {
+        std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS> rescaling{};
+        std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_SCALING_WORDS> rectangles{};
+        RenderAreaPushConstant render_area{};
+        std::shared_ptr<const std::vector<DescriptorUpdateEntry>> descriptors{};
+        std::shared_ptr<VkDescriptorSet> mesh_set_slot{};
+        VkDescriptorSet bindless_set{};
+        std::shared_ptr<SeparateArraySet> separate_set{};
+        VkDeviceSize descriptor_buffer_offset{};
+        u32 descriptor_buffer_chunk{};
+        f32 down_factor{};
+        bool bind_pipeline{};
+        bool update_rescaling{};
+        bool bind_descriptor_buffer{};
+        bool update_descriptors{};
+        bool set_descriptor_offset{};
+        bool push_rescaling{};
+        bool push_render_area{};
+        bool push_rectangles{};
+        bool is_rescaling{};
+    };
+
+    bool Configure(bool is_indexed, bool use_generated_indices,
+                   std::optional<PreparedBinding>* deferred = nullptr) {
+        return !IsRejected() &&
+               configure_func(this, is_indexed, use_generated_indices, deferred);
     }
+
+    void RecordPreparedBinding(const PreparedBinding& binding);
 
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept;
 
@@ -314,7 +340,7 @@ public:
     [[nodiscard]] bool CanReuseOwnDeltaState(u32* reject = nullptr) noexcept;
 
     bool TakeDeltaStateFrom(const GraphicsPipeline& other);
-    bool ConfigureDelta(bool is_indexed);
+    bool ConfigureDelta(bool is_indexed, std::optional<PreparedBinding>* deferred = nullptr);
 
     void CaptureNextDelta(bool verify) noexcept {
         capture_delta = true;
@@ -355,8 +381,9 @@ public:
 
     template <typename Spec>
     static auto MakeConfigureSpecFunc() {
-        return [](GraphicsPipeline* pl, bool is_indexed, bool use_generated_indices) {
-            return pl->ConfigureImpl<Spec>(is_indexed, use_generated_indices);
+        return [](GraphicsPipeline* pl, bool is_indexed, bool use_generated_indices,
+                  std::optional<PreparedBinding>* deferred) {
+            return pl->ConfigureImpl<Spec>(is_indexed, use_generated_indices, deferred);
         };
     }
 
@@ -369,10 +396,15 @@ private:
     void RunBuild();
 
     template <typename Spec>
-    bool ConfigureImpl(bool is_indexed, bool use_generated_indices);
+    bool ConfigureImpl(bool is_indexed, bool use_generated_indices,
+                       std::optional<PreparedBinding>* deferred);
 
     bool ConfigureDraw(const RescalingPushConstant& rescaling,
-                       const RenderAreaPushConstant& render_are, bool is_indexed);
+                       const RenderAreaPushConstant& render_are, bool is_indexed,
+                       std::optional<PreparedBinding>* deferred);
+
+    void RecordBinding(const PreparedBinding& binding,
+                       const DescriptorUpdateEntry* descriptor_data);
 
     bool BindSeparateSet(const SeparateArrayRefs& refs);
 
@@ -394,7 +426,7 @@ private:
     GuestDescriptorQueue& guest_descriptor_queue;
     DescriptorBufferRing& descriptor_buffer_ring;
 
-    bool (*configure_func)(GraphicsPipeline*, bool, bool){};
+    bool (*configure_func)(GraphicsPipeline*, bool, bool, std::optional<PreparedBinding>*){};
 
     std::vector<GraphicsPipelineCacheKey> transition_keys;
     std::vector<GraphicsPipeline*> transitions;
