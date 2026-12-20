@@ -3384,7 +3384,9 @@ private:
     bool current_macro_dirty{};
 
     struct FrontState;
+    struct FrontJitCtx;
     FrontState& Front(Core::System& system, VideoCommon::GpuSplit& split);
+    void SyncFastMasks(FrontState& state, u32 method) const;
     void ReleaseFront();
     void FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
                     bool is_last_call, bool from_macro);

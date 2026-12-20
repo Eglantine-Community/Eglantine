@@ -54,6 +54,10 @@ struct GpuSplitTestAccess {
         return GpuSplit::RingWords - 1;
     }
 
+    static void SetBackThread(bool value) {
+        GpuSplit::on_back_thread = value;
+    }
+
     static u64 Execute(GpuSplit& split, u64 position, u64 available) {
         const size_t index = position & GpuSplit::RingMask;
         const size_t size = split.Execute(
@@ -178,6 +182,78 @@ struct Fixture {
         REQUIRE(fast.root_tables.offset == slow.root_tables.offset);
     }
 };
+
+constexpr u32 MacroMethod = 0xe00;
+constexpr u32 MacroTarget = MAXWELL3D_REG_INDEX(global_base_instance_index);
+constexpr u32 MacroOutput = MAXWELL3D_REG_INDEX(global_base_vertex_index);
+
+void SetMacroField(std::array<u32, 3>& bits, u32 offset, u32 count, u32 value) {
+    for (u32 bit = 0; bit < count; ++bit) {
+        bits[(offset + bit) / 32] |= ((value >> bit) & 1) << ((offset + bit) % 32);
+    }
+}
+
+std::array<u32, 3> MacroFifoEmit(u32 method, bool end) {
+    std::array<u32, 3> bits{};
+    SetMacroField(bits, 0, 1, end ? 1U : 0U);
+    for (u32 lane = 0; lane < 2; ++lane) {
+        SetMacroField(bits, 15 + lane * 36, 5, 24);
+        SetMacroField(bits, 20 + lane * 36, 5, 24);
+        SetMacroField(bits, 25 + lane * 36, 5, 24);
+    }
+    SetMacroField(bits, 30, 16, method);
+    SetMacroField(bits, 82, 3, 5);
+    SetMacroField(bits, 85, 4, 3);
+    return {bits[2], bits[1], bits[0]};
+}
+
+std::array<u32, 3> MacroConstantEmit(u32 method, u32 value, bool end) {
+    std::array<u32, 3> bits{};
+    SetMacroField(bits, 0, 1, end ? 1U : 0U);
+    SetMacroField(bits, 30, 16, method);
+    SetMacroField(bits, 66, 16, value);
+    SetMacroField(bits, 82, 3, 5);
+    SetMacroField(bits, 85, 4, 6);
+    return {bits[2], bits[1], bits[0]};
+}
+
+std::array<u32, 3> MacroReadEmit(u32 method, bool end) {
+    std::array<u32, 3> bits{};
+    SetMacroField(bits, 0, 1, end ? 1U : 0U);
+    SetMacroField(bits, 10, 5, 22);
+    SetMacroField(bits, 15, 5, 24);
+    SetMacroField(bits, 20, 5, 28);
+    SetMacroField(bits, 25, 5, 24);
+    SetMacroField(bits, 30, 16, method);
+    SetMacroField(bits, 82, 3, 5);
+    SetMacroField(bits, 85, 4, 1);
+    return {bits[2], bits[1], bits[0]};
+}
+
+void InstallMacro(Maxwell3D& engine, std::span<const std::array<u32, 3>> instructions) {
+    engine.SetNativeTuringMacroMode(true);
+    auto& macro = engine.GetNativeMacroEngine();
+    macro.ClearCode(0);
+    for (const auto& instruction : instructions) {
+        for (const u32 word : instruction) {
+            macro.AddCode(0, word);
+        }
+    }
+    engine.GetNativeMacroPositions()[0] = 0;
+}
+
+void ExecuteSplit(VideoCommon::GpuSplit& split) {
+    const bool saved = VideoCommon::GpuSplit::OnBackThread();
+    VideoCommon::GpuSplitTestAccess::SetBackThread(true);
+    SCOPE_EXIT {
+        VideoCommon::GpuSplitTestAccess::SetBackThread(saved);
+    };
+    u64 position = 0;
+    while (position < VideoCommon::GpuSplitTestAccess::End(split)) {
+        position = VideoCommon::GpuSplitTestAccess::Execute(
+            split, position, VideoCommon::GpuSplitTestAccess::End(split));
+    }
+}
 
 u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
     switch (rng() % 4) {
@@ -758,6 +834,90 @@ TEST_CASE("GpuSplit counts a draw.begin repeat only into the unpublished entry b
         position = Access::Execute(split, position, Access::End(split));
     }
     REQUIRE(f.fast.draw_manager.draw_state.instance_count == 9);
+}
+
+TEST_CASE("Split front native macro fast paths match back execution across shadow RAM modes",
+          "[video_core][maxwell_fast_method][native_macro_front]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    const std::array<std::array<u32, 3>, 2> code{MacroFifoEmit(MacroTarget, true), {0, 0, 0}};
+    for (const u32 mode : {0U, 1U, 2U, 3U}) {
+        CAPTURE(mode);
+        Fixture f;
+        InstallMacro(f.slow, code);
+        InstallMacro(f.fast, code);
+        const auto initialize = [&](Maxwell3D& engine) {
+            engine.CallMethod(f.system, ShadowControl, 0, true);
+            engine.CallMethod(f.system, MacroTarget, 0x1234, true);
+            if (mode == 1) {
+                engine.CallMethod(f.system, ShadowControl, 1, true);
+            } else if (mode == 2) {
+                engine.CallMethod(f.system, ShadowControl, 2, true);
+                engine.CallMethod(f.system, MacroTarget, 0x5678, true);
+            } else if (mode == 3) {
+                engine.CallMethod(f.system, ShadowControl, 2, true);
+                engine.CallMethod(f.system, MacroTarget, 0x5678, true);
+                engine.CallMethod(f.system, ShadowControl, 3, true);
+            }
+        };
+        initialize(f.slow);
+        initialize(f.fast);
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        f.fast.FrontCallMethod(f.system, split, MacroMethod, 0x9abc, true);
+        ExecuteSplit(split);
+        f.slow.CallMethod(f.system, MacroMethod, 0x9abc, true);
+        f.Compare();
+    }
+}
+
+TEST_CASE("Split front native macro clears fast skip when shadow RAM control changes",
+          "[video_core][maxwell_fast_method][native_macro_front]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    const std::array<std::array<u32, 3>, 3> code{
+        MacroConstantEmit(ShadowControl, 0, false),
+        MacroConstantEmit(MacroTarget, 0x5678, true),
+        {0, 0, 0},
+    };
+    Fixture f;
+    InstallMacro(f.slow, code);
+    InstallMacro(f.fast, code);
+    const auto initialize = [&](Maxwell3D& engine) {
+        engine.CallMethod(f.system, ShadowControl, 0, true);
+        engine.CallMethod(f.system, MacroTarget, 0x1234, true);
+        engine.CallMethod(f.system, ShadowControl, 2, true);
+        engine.CallMethod(f.system, MacroTarget, 0x5678, true);
+    };
+    initialize(f.slow);
+    initialize(f.fast);
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    f.fast.FrontCallMethod(f.system, split, MacroMethod, 0, true);
+    ExecuteSplit(split);
+    f.slow.CallMethod(f.system, MacroMethod, 0, true);
+    f.Compare();
+    CHECK(f.fast.shadow_state.reg_array[MacroTarget] == 0x5678);
+}
+
+TEST_CASE("Split front native macro direct register reads match back execution",
+          "[video_core][maxwell_fast_method][native_macro_front]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    const std::array<std::array<u32, 3>, 2> code{MacroReadEmit(MacroOutput, true), {0, 0, 0}};
+    Fixture f;
+    InstallMacro(f.slow, code);
+    InstallMacro(f.fast, code);
+    const auto initialize = [&](Maxwell3D& engine) {
+        engine.CallMethod(f.system, ShadowControl, 0, true);
+        engine.CallMethod(f.system, MacroTarget, 0xabcdef, true);
+    };
+    initialize(f.slow);
+    initialize(f.fast);
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    f.fast.FrontCallMethod(f.system, split, MacroMethod, MacroTarget, true);
+    ExecuteSplit(split);
+    f.slow.CallMethod(f.system, MacroMethod, MacroTarget, true);
+    f.Compare();
+    CHECK(f.fast.regs.reg_array[MacroOutput] == 0xabcdef);
 }
 
 TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]") {
