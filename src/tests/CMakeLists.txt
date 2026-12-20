@@ -259,7 +259,7 @@ if (ENABLE_SCARLETNX)
 endif()
 
 if (ARCHITECTURE_x86_64)
-    target_sources(tests PRIVATE core/dynarmic.cpp)
+    target_sources(tests PRIVATE core/dynarmic.cpp core/dynarmic_ir.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 
