@@ -33,8 +33,6 @@
 namespace Tegra {
 namespace {
 
-// Draws alternate between several buffers. Keep candidate indices only, and check the
-// bounds in the current snapshot even on a hit so remapping needs no cache invalidation.
 struct MappingHints {
     size_t& ForAddress(GPUVAddr address) {
         const u64 page = address >> 16;
@@ -44,7 +42,7 @@ struct MappingHints {
     std::array<size_t, 64> indices{};
 };
 
-} // Anonymous namespace
+}
 
 bool MemoryManager::IsShuttingDown() const {
     return system.IsShuttingDown();
@@ -132,8 +130,6 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr de
     if (entry_type == EntryType::Mapped) {
         page_table.ReserveRange(gpu_addr, size);
     }
-    // The caches hear about each run of pages whose entry changed in one call, not page by page
-    // (a 1.45 GB Switch 2 region made ~370,000 texture cache scans).
     GPUVAddr modified_start{};
     u64 modified_size{};
     const auto flush_modified = [&] {
@@ -265,8 +261,6 @@ GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
     if (UsesNativeTiling() && rasterizer != nullptr && size != 0 &&
         !IsMappedContinuouslyTo(gpu_addr, dev_addr, size)) {
         PreserveMapping(gpu_addr, size);
-        // Another virtual view can own the newest image contents at this device address.
-        // Publish it while its translation is valid, then make sampled aliases reload it.
         rasterizer->FlushRegion(dev_addr, size, VideoCommon::CacheType::All);
         rasterizer->InvalidateRegion(dev_addr, size, VideoCommon::CacheType::TextureCache);
     }
@@ -303,11 +297,62 @@ void MemoryManager::ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr) {
               device_addr);
 }
 
+std::optional<DAddr> MemoryManager::TranslatePage(GPUVAddr gpu_addr) const {
+    struct alignas(32) TlbEntry {
+        u64 owner{};
+        u64 serial{};
+        u64 page{};
+        DAddr base{};
+    };
+    static constexpr size_t BigTlbSize = 512;
+    static constexpr size_t SmallTlbSize = 1024;
+    static thread_local std::array<TlbEntry, BigTlbSize> big_tlb{};
+    static thread_local std::array<TlbEntry, SmallTlbSize> small_tlb{};
+    const u64 owner = static_cast<u64>(unique_identifier) + 1;
+    const u64 serial = map_serial.load(std::memory_order_acquire);
+    const u64 big_page = gpu_addr >> big_page_bits;
+    TlbEntry& big_slot =
+        big_tlb[static_cast<size_t>((big_page ^ (big_page >> 9)) & (BigTlbSize - 1))];
+    if (big_slot.owner == owner && big_slot.serial == serial && big_slot.page == big_page) {
+        return big_slot.base + (gpu_addr & big_page_mask);
+    }
+    const u64 small_page = gpu_addr >> page_bits;
+    TlbEntry& small_slot =
+        small_tlb[static_cast<size_t>((small_page ^ (small_page >> 10)) & (SmallTlbSize - 1))];
+    if (small_slot.owner == owner && small_slot.serial == serial &&
+        small_slot.page == small_page) {
+        return small_slot.base + (gpu_addr & page_mask);
+    }
+    if (GetEntry(gpu_addr, true) == EntryType::Mapped) {
+        const size_t index = PageEntryIndex(gpu_addr, true);
+        const DAddr base = DAddr(big_page_table_dev[index]) << cpu_page_bits;
+        const DAddr device_addr = base + (gpu_addr & big_page_mask);
+        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+            ReportInvalidAddress(gpu_addr, device_addr);
+            return std::nullopt;
+        }
+        if (map_serial.load(std::memory_order_acquire) == serial) {
+            big_slot = {owner, serial, big_page, base};
+        }
+        return device_addr;
+    }
+    if (GetEntry(gpu_addr, false) != EntryType::Mapped) {
+        return std::nullopt;
+    }
+    const size_t index = PageEntryIndex(gpu_addr, false);
+    const DAddr base = DAddr(page_table[index]) << cpu_page_bits;
+    const DAddr device_addr = base + (gpu_addr & page_mask);
+    if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+        ReportInvalidAddress(gpu_addr, device_addr);
+        return std::nullopt;
+    }
+    if (map_serial.load(std::memory_order_acquire) == serial) {
+        small_slot = {owner, serial, small_page, base};
+    }
+    return device_addr;
+}
+
 std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial) const {
-    // The same few pages are looked up over and over (every draw rebinds its buffers and
-    // textures): a small per-thread cache of page translations, dropped whenever any entry
-    // changes (map_serial moves after each map or unmap). EDEN_NX2_NO_TRANSLATION_CACHE=1
-    // turns it off.
     struct CachedPage {
         u64 owner;
         u64 serial;
@@ -319,7 +364,7 @@ std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial)
     static const bool use_cache = std::getenv("EDEN_NX2_NO_TRANSLATION_CACHE") == nullptr;
     constexpr u64 SubpageBits = 12;
     constexpr u64 SubpageMask = (u64{1} << SubpageBits) - 1;
-    const u64 owner_id = (u64{unique_identifier} << 1) | 1; // Never 0, the empty slot
+    const u64 owner_id = (u64{unique_identifier} << 1) | 1;
     const u64 page = gpu_addr >> SubpageBits;
     static constexpr bool cache_runs = true;
     struct CachedRun {
@@ -349,7 +394,6 @@ std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial)
         if (it != runs.begin()) {
             const auto& run = *std::prev(it);
             constexpr u64 DeviceLimit = u64{1} << MaxwellDeviceMemoryManager::AS_BITS;
-            // Cache translations only, never pointers or guest bytes. Clip invalid device space.
             const GPUVAddr end =
                 run.device_addr < DeviceLimit
                     ? run.begin + (std::min)(run.end - run.begin, DeviceLimit - run.device_addr)
@@ -394,7 +438,6 @@ T MemoryManager::Read(GPUVAddr addr) const {
     }
 
     if (auto page_pointer{GetPointer(addr)}; page_pointer) {
-        // NOTE: Avoid adding any extra logic to this fast-path block
         T value;
         std::memcpy(&value, page_pointer, sizeof(T));
         return value;
@@ -415,7 +458,7 @@ u32 MemoryManager::ReadU32(GPUVAddr addr, ReadPageCache& cache) const {
     }
     const GPUVAddr offset = addr & (page_size - 1);
     if (offset > page_size - sizeof(u32)) {
-        return Read<u32>(addr); // Crosses into the next page
+        return Read<u32>(addr);
     }
     const GPUVAddr page = addr - offset;
     if (page != cache.page) {
@@ -423,7 +466,7 @@ u32 MemoryManager::ReadU32(GPUVAddr addr, ReadPageCache& cache) const {
         cache.pointer = GetPointer(page);
     }
     if (cache.pointer == nullptr) {
-        return Read<u32>(addr); // Unmapped or sparse: Read logs and handles it
+        return Read<u32>(addr);
     }
     u32 value;
     std::memcpy(&value, cache.pointer + offset, sizeof(value));
@@ -433,11 +476,9 @@ u32 MemoryManager::ReadU32(GPUVAddr addr, ReadPageCache& cache) const {
 template <typename T>
 void MemoryManager::Write(GPUVAddr addr, T data) {
     if (auto page_pointer{GetPointer(addr)}; page_pointer) {
-        // NOTE: Avoid adding any extra logic to this fast-path block
         std::memcpy(page_pointer, &data, sizeof(T));
         return;
     }
-    // A Switch 2 sparse block nobody wrote yet gets its memory now.
     Tegra::Nx2BackSparseWrite(addr, sizeof(T), &data);
     if (auto page_pointer{GetPointer(addr)}; page_pointer) {
         std::memcpy(page_pointer, &data, sizeof(T));
@@ -477,8 +518,7 @@ const u8* MemoryManager::GetPointer(GPUVAddr gpu_addr) const {
     return memory.GetPointer<u8>(*address);
 }
 
-#if defined(_MSC_VER) && !defined(__clang__) // no need for gcc / clang but msvc's compiler is more
-                                             // conservative with inlining.
+#if defined(_MSC_VER) && !defined(__clang__)
 #pragma inline_recursion(on)
 #endif
 
@@ -571,7 +611,6 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
         if (!unsafe) {
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
-        // A device page without memory (a sparse block nobody wrote yet) reads zero.
         if (const u8* physical = memory.GetPointer<u8>(dev_addr_base)) [[likely]] {
             std::memcpy(dest_buffer, physical, copy_amount);
         } else {
@@ -585,8 +624,6 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
         if (!unsafe) {
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
-        // A continuous big page may still have no host memory (a Switch 2 region backed as it is
-        // written, while its backing is pending): the per-page copy handles that.
         u8* const physical =
             IsBigPageContinuous(page_index) ? memory.GetPointer<u8>(dev_addr_base) : nullptr;
         if (physical != nullptr) [[likely]] {
@@ -611,9 +648,6 @@ void MemoryManager::ReadBlock(GPUVAddr gpu_src_addr, void* dest_buffer, std::siz
 
 void MemoryManager::ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer,
                                     const std::size_t size) const {
-    // Small reads within one 4 KiB page (texture and sampler descriptors, several per draw): one
-    // translation and a copy, as Read<T> does, instead of the page walk (~3% of the GPU thread
-    // in title 1). Anything else, unmapped or sparse pages included, takes the full path.
     constexpr std::size_t SmallPage = 0x1000;
     if (size <= SmallPage && (gpu_src_addr & (SmallPage - 1)) + size <= SmallPage) {
         if (const u8* const pointer = GetPointer(gpu_src_addr)) {
@@ -640,7 +674,6 @@ void MemoryManager::ReadWordsUnsafe(GPUVAddr gpu_src_addr, u32* dest, std::size_
 template <MemoryManager::WriteMode mode>
 void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size,
                                    VideoCommon::CacheType which) {
-    // Give Switch 2 sparse pages the write lands on their memory first (otherwise it is dropped).
     Tegra::Nx2BackSparseWrite(gpu_dest_addr, size, src_buffer);
     auto just_advance = [&]([[maybe_unused]] std::size_t page_index,
                             [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
@@ -648,10 +681,8 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
     };
     const auto finish_copy = [&](DAddr address, std::size_t amount) {
         if constexpr (mode == WriteMode::Safe) {
-            // The buffer cache may upload the written bytes from guest memory.
             rasterizer->InvalidateRegion(address, amount, which);
         } else if constexpr (mode == WriteMode::Cached) {
-            // Check the pages we just translated before deferring the cache invalidation.
             Tegra::Nx2NoteDeferredCodeWrite(address, amount);
         }
         src_buffer = static_cast<const u8*>(src_buffer) + amount;
@@ -731,7 +762,6 @@ void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buf
 
 void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, std::size_t count) {
     const std::size_t size = count * sizeof(u32);
-    // Words on Switch 2 sparse memory go one at a time, as Nx2BackSparseWrite saw them.
     if (gpu_dest_addr + size > Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) &&
         gpu_dest_addr < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed)) {
         for (std::size_t i = 0; i < count; ++i) {
@@ -740,10 +770,7 @@ void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, s
         return;
     }
     WriteBlockImpl<WriteMode::Cached>(gpu_dest_addr, words, size);
-    // The accumulator merges word by word differently from one range: keep its ranges.
-    for (std::size_t i = 0; i < count; ++i) {
-        accumulator.Add(gpu_dest_addr + i * sizeof(u32), sizeof(u32));
-    }
+    accumulator.Add(gpu_dest_addr, size);
 }
 
 void MemoryManager::FlushQueryResults(GPUVAddr gpu_addr, size_t size) const {
@@ -811,8 +838,6 @@ bool MemoryManager::IsMemoryDirty(GPUVAddr gpu_addr, size_t size,
 }
 
 size_t MemoryManager::MaxContinuousRange(GPUVAddr gpu_addr, size_t size) const {
-    // Native storage buffers ask this for up to 8 MiB on each bind, ~90,000 times a second in
-    // Ocarina of Time: answer from the runs kept at map time instead of walking pages.
     if (!VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::Bounds)) {
         return MaxContinuousRangeUncached(gpu_addr, size);
     }
@@ -849,7 +874,6 @@ size_t MemoryManager::MaxContinuousRange(GPUVAddr gpu_addr, size_t size) const {
 }
 
 void MemoryManager::UpdateContinuousRuns(GPUVAddr gpu_addr, size_t size) {
-    // Every entry the operation set lies in these big pages; the walk reads nothing else there.
     const GPUVAddr begin = gpu_addr & ~big_page_mask;
     const GPUVAddr end =
         (std::min)(Common::AlignUp(gpu_addr + size, big_page_size), address_space_size);
@@ -869,7 +893,6 @@ void MemoryManager::UpdateContinuousRuns(GPUVAddr gpu_addr, size_t size) {
         rebuilt.push_back({address, {address + length, device_addr}});
     };
     std::scoped_lock lock{runs_guard};
-    // Runs that overlap or touch [begin, end) are cut at its edges and merged again.
     auto it = continuous_runs.lower_bound(begin);
     if (it != continuous_runs.begin() && std::prev(it)->second.end >= begin) {
         --it;
@@ -984,7 +1007,6 @@ size_t MemoryManager::GetMemoryLayoutSize(GPUVAddr gpu_addr,
     if (!VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::Bounds)) {
         return GetMemoryLayoutSizeUncached(gpu_addr);
     }
-    // RangeMap::GetContinuousSizeFrom on the snapshot's copy of the kind map, without its lock.
     size_t result = 0;
     const s64 address = static_cast<s64>(gpu_addr);
     const auto& kinds = CurrentSnapshot().kinds;
@@ -1210,8 +1232,6 @@ bool MemoryManager::SubmappedRangeFromRuns(
     if (size == 0) {
         return true;
     }
-    // A run is a maximal GPU range mapped to one device range, so the page walk ends a segment
-    // exactly where a run ends: at an unmapped page or where the device address jumps.
     const GPUVAddr end = gpu_addr + size;
     const auto& runs = CurrentSnapshot().runs;
     auto it = std::upper_bound(
@@ -1260,6 +1280,18 @@ boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32>
 MemoryManager::GetSubmappedRangeUncached(GPUVAddr gpu_addr, std::size_t size) const {
     boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> result{};
     GetSubmappedRangeImpl<true>(gpu_addr, size, result);
+    return result;
+}
+
+boost::container::small_vector<std::pair<DAddr, std::size_t>, 32>
+MemoryManager::GetSubmappedDeviceRange(GPUVAddr gpu_addr, std::size_t size) const {
+    boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> result{};
+    if (IsWithinGPUAddressRange(gpu_addr)) {
+        GetSubmappedRangeImpl<false>(
+            gpu_addr,
+            static_cast<std::size_t>((std::min<u64>)(size, address_space_size - gpu_addr)),
+            result);
+    }
     return result;
 }
 
@@ -1334,7 +1366,6 @@ void MemoryManager::GetSubmappedRangeImpl(
 
 void MemoryManager::FlushCaching() {
     static constexpr bool short_range = true;
-    // Flush from the invalidate accumulator
     if (accumulator.InvalidateAll([this](GPUVAddr addr, size_t size) {
             if (short_range && size != 0 && size <= page_size - (addr & page_mask)) {
                 if (const auto device = GpuToCpuAddress(addr)) {
@@ -1393,4 +1424,4 @@ u8* MemoryManager::GetSpan(const GPUVAddr src_addr, const std::size_t size) {
     return nullptr;
 }
 
-} // namespace Tegra
+}

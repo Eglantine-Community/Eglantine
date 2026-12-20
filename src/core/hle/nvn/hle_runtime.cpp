@@ -37,6 +37,7 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
+#include "core/savestate/enabled.h"
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "video_core/gpu.h"
@@ -48,8 +49,6 @@ namespace Core::NvnHle::Hle {
 
 namespace {
 
-/// Queue of a guest thread asleep for an NVN wait. The base class' EndWait / CancelWait make the
-/// thread runnable again and cancel its timer task.
 class NvnWaitQueue final : public Kernel::KThreadQueue {
 public:
     explicit NvnWaitQueue(Kernel::KernelCore& kernel) : KThreadQueue(kernel) {}
@@ -60,33 +59,33 @@ bool DiagnosticEnabled(const char* name) {
     return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
 }
 
-/// EDEN_NX2_NVN_GPU_PROFILE is set (read once): the heartbeat also reports where the guest blocked.
 bool GpuProfileOn() {
     static const bool on = DiagnosticEnabled("EDEN_NX2_NVN_GPU_PROFILE");
     return on;
 }
 
-/// EDEN_NX2_NVN_TIMELINE is set (read once), like the replay's Debug::Timeline().
 bool TimelineOn() {
     static const bool on = DiagnosticEnabled("EDEN_NX2_NVN_TIMELINE");
     return on;
 }
 
-} // namespace
+}
 
-/// GuestMemory over the application process' memory. Reads and writes skip the rasterizer's
-/// cache flushing: the HLE has no legacy GPU state on this memory.
 class Runtime::ProcessMemory final : public VideoCommon::Nvn::GuestMemory {
 public:
-    ProcessMemory(Core::Memory::Memory& memory_, Common::HostMemory& host_memory_,
-                  const std::atomic<bool>& stopped_)
-        : memory{memory_}, host_memory{host_memory_}, stopped{stopped_} {}
+    ProcessMemory(Kernel::KernelCore& kernel_, Kernel::KProcess& process_,
+                  Common::HostMemory& host_memory_, const std::atomic<bool>& stopped_)
+        : kernel{kernel_}, process{process_}, memory{process_.GetMemory()},
+          host_memory{host_memory_}, stopped{stopped_} {
+        process.Open(kernel);
+    }
 
     ~ProcessMemory() override {
         if (cold_worker) {
             cold_worker->ClearRequests();
             cold_worker.reset();
         }
+        process.Close(kernel);
     }
 
     bool Read(u64 va, void* dst, size_t size) override {
@@ -98,6 +97,9 @@ public:
     }
     u8* Pointer(u64 va) override {
         return stopped.load(std::memory_order_relaxed) ? nullptr : memory.GetPointerSilent(va);
+    }
+    Common::HostMemory* HostMemoryBacking() override {
+        return &host_memory;
     }
 
     bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
@@ -157,8 +159,6 @@ public:
             return;
         }
 #ifdef _WIN32
-        // HostMemory has no cheap cold mark on Windows. Avoid walking a texture
-        // page by page and queuing an empty job when the host has ample RAM.
         if (mode != Settings::ColdHintMode::Always && !Common::MemoryIsLow()) {
             return;
         }
@@ -244,6 +244,8 @@ private:
         return *cold_worker;
     }
 
+    Kernel::KernelCore& kernel;
+    Kernel::KProcess& process;
     Core::Memory::Memory& memory;
     Common::HostMemory& host_memory;
     const std::atomic<bool>& stopped;
@@ -305,7 +307,6 @@ bool Call::WaitUntil(const std::function<bool()>& ready, std::chrono::nanosecond
 Runtime::Runtime() = default;
 
 Runtime::~Runtime() {
-    // Without a Shutdown the renderer may be gone already: never touch the sink from here.
     if (gate) {
         gate->Abandon();
     }
@@ -326,7 +327,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     memory = std::move(guest_memory);
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
-    recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
+    recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(seq); });
     recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
@@ -348,7 +349,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     }
     sink->SetTitleId(system.GetApplicationProcessProgramID(), system.GetApplicationProcessBuildID());
     if (!Start(*sink,
-               std::make_unique<ProcessMemory>(system.ApplicationMemory(),
+               std::make_unique<ProcessMemory>(system.Kernel(), *system.ApplicationProcess(),
                                                system.DeviceMemory().buffer, stopped),
                &system.Kernel())) {
         created.store(true, std::memory_order_release);
@@ -360,9 +361,6 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     recorder->SetCommandListBatching(true);
     LOG_INFO(Core, "[nvn] batching command-list copies at submit");
     {
-        // Uniform snapshot at submit: on (strict) for Ocarina of Time, the variable overrides it
-        // for any title (0 off, 2 raw-reachable pages left to the CPU-written test,
-        // anything else strict).
         using VideoCommon::Nvn::UniformSnapshotMode;
         const char* const value = std::getenv("EDEN_NX2_NVN_UBO_SNAPSHOT");
         const bool forced = value != nullptr && *value != '\0';
@@ -377,7 +375,6 @@ bool Runtime::EnsureRecorder(Core::System& system) {
             mode = UniformSnapshotMode::Strict;
             default_reason = "Ocarina of Time";
         } else if (title == Settings::MarioKartWorldProgramId) {
-            // Exposure and other per-frame uniforms must reflect the bytes at guest submit.
             mode = UniformSnapshotMode::Strict;
             default_reason = "Mario Kart World";
         }
@@ -390,8 +387,6 @@ bool Runtime::EnsureRecorder(Core::System& system) {
                         : default_reason);
     }
     {
-        // Byte cap of the lists recorded at synthetic command memory: off unless set (dropping
-        // one is not provably safe, the game holds its handle).
         const char* const value = std::getenv("EDEN_NX2_NVN_SYNTH_LIST_MIB");
         const u64 mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0;
         synth_list_cap_mib.store(mib);
@@ -404,8 +399,6 @@ bool Runtime::EnsureRecorder(Core::System& system) {
                      mib, VideoCommon::Nvn::DEFAULT_SYNTHETIC_LIST_IDLE_PRESENTS);
         }
     }
-    // Legacy-mode report timestamps are the GPU emulation path's own (`GPU::GetTicks()`); real
-    // reports and nvnDeviceGetCurrentTimestampInNanoseconds run on the guest's global clock.
     VideoCommon::Nvn::SetLegacyTickSource([&system] { return system.GPU().GetTicks(); });
     VideoCommon::Nvn::SetGuestClockSource(
         [&system] { return static_cast<u64>(system.CoreTiming().GetGlobalTimeNs().count()); });
@@ -429,13 +422,10 @@ void Runtime::OnSinkFailure(Core::System& system, std::string reason) {
                  "[nvn] the host GPU failed ({}): the game's graphics work can no longer run; "
                  "stopping the emulation",
                  reason);
-    // The replay completes every later submission without executing it, so no guest wait hangs
-    // until the frontend has stopped the emulation.
     system.Exit();
 }
 
 VideoCommon::Nvn::Recorder* Runtime::ReadyScalarRecorder(Core::System& system) {
-    // Release and reset run after the CPU threads have joined.
     if (!created.load(std::memory_order_acquire) || IsStopped() || HasFailed() ||
         kernel != &system.Kernel()) {
         return nullptr;
@@ -453,13 +443,33 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
         return;
     }
     Call call{*this, &system, ctx, *memory, *recorder};
+    const bool count_call = Core::SaveState::Enabled();
+    if (count_call) {
+        calls_in_progress.fetch_add(1, std::memory_order_acq_rel);
+    }
     handler(call);
+    if (count_call) {
+        calls_in_progress.fetch_sub(1, std::memory_order_acq_rel);
+    }
 }
 
 void Runtime::Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory_,
                   VideoCommon::Nvn::Recorder& recorder_, Handler handler) {
     Call call{*this, nullptr, ctx, memory_, recorder_};
     handler(call);
+}
+
+void Runtime::RunWithCallForSaveState(Core::System& system, const std::function<void(Call&)>& fn) {
+    if (recorder == nullptr || memory == nullptr) {
+        return;
+    }
+    Kernel::Svc::ThreadContext ctx{};
+    Call call{*this, &system, ctx, *memory, *recorder};
+    fn(call);
+}
+
+std::unique_lock<std::mutex> Runtime::PauseHeartbeatForSaveState() {
+    return std::unique_lock<std::mutex>{heartbeat_mutex};
 }
 
 void Runtime::Shutdown() {
@@ -486,9 +496,6 @@ void Runtime::Shutdown() {
         heartbeat.join();
     }
     WakeWaiters();
-    // The renderer is destroyed after this (while a guest thread can still be inside an NVN call,
-    // using the Recorder): from here on the Recorder's calls end at the gate. The completion
-    // thread can no longer be in the Recorder's callback once Detach returned.
     if (gate) {
         gate->Detach();
     }
@@ -506,16 +513,11 @@ void Runtime::Release() {
 }
 
 void Runtime::HeartbeatLoop(std::stop_token token) {
-    // A status line every 10 s: what the recorder and the replay have done, and what is waiting.
     u64 last_presents = ~0ull;
-    // EDEN_NX2_NVN_MEMORY_LOG=0 turns the `[nvn] memory:` line off.
     const char* const memory_log_value = std::getenv("EDEN_NX2_NVN_MEMORY_LOG");
     const bool memory_log = memory_log_value == nullptr || std::strcmp(memory_log_value, "0") != 0;
-    // The ownership census walks every list here and every texture on the replay
-    // thread. Reserve it for explicit diagnostics, keeping the regular heap totals.
     const bool report_holders = DiagnosticEnabled("EDEN_NX2_NVN_MEMORY_LOG") ||
                                 DiagnosticEnabled("EDEN_NX2_NVN_STORAGE_CENSUS");
-    // What the previous status line saw: per heartbeat (per boot), never carried into the next one.
     std::map<std::string, std::pair<u64, u64>> last_waits;
     std::map<std::string, u64> last_calls;
     while (!token.stop_requested()) {
@@ -524,6 +526,10 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         }
         if (token.stop_requested() || recorder == nullptr) {
             break;
+        }
+        std::unique_lock heartbeat_lock{heartbeat_mutex, std::try_to_lock};
+        if (!heartbeat_lock.owns_lock()) {
+            continue;
         }
         const VideoCommon::Nvn::RecorderStats s = recorder->Stats();
         u64 replay_ops_unsupported = 0;
@@ -549,8 +555,6 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
                  waiter_count.load(), blocking_waits.load(), blocking_wait_ns.load() / 1'000'000,
                  wait_timeouts.load(), replay_ops_unsupported);
         if (GpuProfileOn()) {
-            // Where the guest blocked since the last line: function: waits / total ms.
-            // `last_waits` is the heartbeat's own: waits are reported as the change since the last line.
             std::string line;
             std::scoped_lock lock{wait_by_mutex};
             for (const auto& [name, now] : wait_by_function) {
@@ -584,8 +588,6 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
             LOG_INFO(Core, "[nvn] windows:{}", slots);
         }
         if (Bridge::Instance().GetConfig().thread_dump && kernel != nullptr) {
-            // Diagnostic: which NVN functions were called since the last line.
-            // `last_calls`: the census rows are cumulative; print the change since the last line.
             std::string calls;
             for (const auto& row : Bridge::Instance().CensusRows()) {
                 const u64 before = last_calls[row.name];
@@ -627,8 +629,6 @@ void Runtime::ResetForNewProcess() {
         return;
     }
     std::scoped_lock lock{create_mutex};
-    // What the previous boot left (a Release already freed it): its Recorder is destroyed here, the
-    // previous system's guest threads are gone and its gate is detached.
     recorder.reset();
     gate.reset();
     memory.reset();
@@ -664,18 +664,22 @@ void Runtime::ResetForNewProcess() {
     }
     waiter_count = 0;
     waiters.clear();
+    calls_in_progress = 0;
     stopped.store(false, std::memory_order_release);
 }
 
-void Runtime::WakeWaiters() {
+void Runtime::WakeWaiters(u64 completed) {
     if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    for (const Waiter& waiter : waiters) {
+    std::erase_if(waiters, [&](const Waiter& waiter) {
+        if (waiter.fence_seq > completed) {
+            return false;
+        }
         waiter.thread->EndWait(*kernel, ResultSuccess);
-    }
-    waiters.clear();
+        return true;
+    });
 }
 
 void Runtime::WakeQueueFinish(u64 seq) {
@@ -721,12 +725,11 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
                         std::chrono::nanoseconds timeout, const std::source_location& where,
-                        u64 queue_finish_seq) {
+                        u64 queue_finish_seq, u64 fence_seq) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
     if (system == nullptr || kernel == nullptr) {
-        // No kernel to sleep in: poll on the host.
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!ready()) {
             if (timeout.count() >= 0 && std::chrono::steady_clock::now() >= deadline) {
@@ -749,7 +752,6 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                             : now_tick + offset + 2;
     }
     bool satisfied = false;
-    // Infinite waits sleep in slices so a wait that never ends is reported.
     constexpr s64 SliceTicks = 2'000'000'000;
     int reports = 0;
     while (true) {
@@ -780,11 +782,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 sleep.CancelSleep();
                 break;
             }
-            // The waiter is registered before the final check: a completion that lands after the
-            // check cannot slip past WakeWaiters, which runs after CompletedSeq is updated.
             waiter_count.fetch_add(1, std::memory_order_seq_cst);
-            // `ready` may have side effects (a window slot is claimed): it runs once per check, and
-            // a success here is final (never re-evaluated by the loop).
             const bool ready_now = ready();
             if (ready_now || stopped.load(std::memory_order_acquire)) {
                 waiter_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -792,13 +790,11 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.push_back({thread, queue_finish_seq});
+            waiters.push_back({thread, queue_finish_seq, fence_seq});
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);
         }
-        // The thread slept here (the scheduler lock is released and the host fiber switched) and
-        // was woken by a completion or by the timer.
         {
             Kernel::KScopedSchedulerLock lock{kernel_ref};
             if (const auto it = std::ranges::find(waiters, thread, &Waiter::thread); it != waiters.end()) {
@@ -885,7 +881,7 @@ void PublishHandler(std::string_view name, Handler handler) {
     std::scoped_lock lock{process_handlers_mutex};
     process_handlers.insert_or_assign(std::string{name}, handler);
 }
-} // namespace
+}
 
 Handler Registry::Find(std::string_view name) {
     std::scoped_lock lock{process_handlers_mutex};
@@ -958,4 +954,4 @@ void RegisterAll(Bridge& bridge) {
              registry.Rejected());
 }
 
-} // namespace Core::NvnHle::Hle
+}

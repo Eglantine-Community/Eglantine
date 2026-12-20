@@ -13,6 +13,8 @@ add_executable(tests
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
+    core/nx2_video_ready.cpp
+    core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
@@ -48,6 +50,7 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
+    common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/cpu_backend_settings.cpp
@@ -55,6 +58,7 @@ add_executable(tests
     common/event.cpp
     common/fibers.cpp
     common/game_presets.cpp
+    common/settings_restart.cpp
     common/host_memory.cpp
     common/page_table.cpp
     common/progress_counter.cpp
@@ -74,6 +78,8 @@ add_executable(tests
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
     core/ncz_decompressor.cpp
+    core/savestate_result.cpp
+    core/savestate_svci_command.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
     core/launch_params.cpp
@@ -88,6 +94,11 @@ add_executable(tests
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp
+    video_core/texture_alias_ticks.cpp
+    video_core/padded_square.cpp
+    video_core/blit_dither.cpp
+    video_core/texture_handles.cpp
+    video_core/fast_draw.cpp
     video_core/memory_tracker.cpp
     video_core/nx2_perf.cpp
     video_core/nx2_perf_draw_binds.cpp
@@ -108,6 +119,7 @@ add_executable(tests
     video_core/shader_precache_identity.cpp
     video_core/stage_cache_in_flight.cpp
     video_core/h264_packet.cpp
+    video_core/savestate_stream_restart.cpp
     video_core/nx2_video_gpu_fallback.cpp
     video_core/vertex_repack.cpp
     video_core/virtual_range_cache.cpp
@@ -144,6 +156,7 @@ add_executable(tests
     video_core/ampere_ldc.cpp
     video_core/ampere_vote.cpp
     video_core/shader_attributes.cpp
+    video_core/nx2_present.cpp
     video_core/indirect_reset.cpp
     video_core/ocarina_upscale.cpp
     input_common/calibration_configuration_job.cpp
@@ -165,16 +178,22 @@ add_executable(tests
     nvn/costsplit.cpp
     nvn/draw.cpp
     nvn/draw_debug.cpp
+    nvn/frame_gen.cpp
+    nvn/game_dlss.cpp
+    nvn/gpu_conversions.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
     nvn/hle_core.cpp
+    nvn/hle_device.cpp
     nvn/hle_dlss.cpp
     nvn/hle_native_image.cpp
+    nvn/hle_queue.cpp
     nvn/hle_resources.cpp
     nvn/hle_state.cpp
     nvn/hle_texture.cpp
+    nvn/hle_window.cpp
     nvn/indirect.cpp
     nvn/lifecycle.cpp
     nvn/line_guard.cpp
@@ -189,6 +208,7 @@ add_executable(tests
     nvn/recorder.cpp
     nvn/rescale.cpp
     nvn/screenshot.cpp
+    nvn/sampler_aniso.cpp
     nvn/sdk_device_info.cpp
     nvn/sdk_dlss_layout.cpp
     nvn/sdk_impl_table.cpp
@@ -197,11 +217,15 @@ add_executable(tests
     nvn/shaders_coverage.cpp
     nvn/shaders_position.cpp
     nvn/sparse_layout.cpp
+    nvn/sparse_writes.cpp
+    nvn/submit_hashes.cpp
     nvn/timestamps.cpp
     nvn/types.cpp
     nvn/uniform_snapshot.cpp
     nvn/untile_gpu.cpp
+    nvn/upscale.cpp
     nvn/vulkan.cpp
+    nvn/vulkan_fixture.cpp
     nvn/write_back.cpp
     temp_path.cpp
     temp_path.h
@@ -250,7 +274,6 @@ target_compile_definitions(tests PRIVATE
 
 add_test(NAME tests COMMAND tests)
 
-# needed for vma
 if(NOT MSVC)
     target_compile_options(tests PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>

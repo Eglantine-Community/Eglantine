@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <memory>
+#include <utility>
 #include <QScreen>
 #include <QScrollArea>
 #include <QTabWidget>
@@ -94,6 +95,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     SetConfiguration();
     PopulateSelectionList();
+    applied_settings = CaptureState();
 
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
     connect(general_tab.get(), &ConfigureGeneral::ExternalContentDirsChanged, this,
@@ -124,7 +126,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     const QSize available = screen()->availableGeometry().size() - QSize{48, 64};
     resize(sizeHint().expandedTo(QSize{1150, 780}).boundedTo(available));
 
-    // Selects the leftmost button on the bottom bar (Cancel as of writing)
     ui->buttonBox->setFocus();
 }
 
@@ -155,6 +156,37 @@ void ConfigureDialog::ApplyConfiguration() {
     applets_tab->ApplyConfiguration();
     system.ApplySettings();
     Settings::LogSettings();
+
+    Settings::SettingsSnapshot current = CaptureState();
+    const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
+    applied_settings = std::move(current);
+    RequestRestart(changes);
+}
+
+Settings::SettingsSnapshot ConfigureDialog::CaptureState() const {
+    Settings::SettingsSnapshot snapshot =
+        Settings::CaptureSettings({&Settings::values.linkage, &UISettings::values.linkage});
+    Settings::CaptureSettingValue(snapshot, "nx2_switches", performance_state->Fingerprint(),
+                                  Settings::RestartRequirement::Emulator);
+    return snapshot;
+}
+
+void ConfigureDialog::RequestRestart(const Settings::RestartChanges& changes) {
+    if (!changes.RequiresAnyRestart()) {
+        return;
+    }
+    const auto choice =
+        ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
+    if (choice == ConfigurationShared::RestartChoice::Emulator) {
+        emit RestartEmulatorRequested();
+    } else if (choice == ConfigurationShared::RestartChoice::Game) {
+        emit RestartGameRequested();
+    } else {
+        return;
+    }
+    if (isVisible()) {
+        reject();
+    }
 }
 
 void ConfigureDialog::changeEvent(QEvent* event) {
@@ -244,9 +276,7 @@ void ConfigureDialog::SelectProfilesTab() {
 
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
     emit LanguageChanged(locale);
-    //  Reloading the game list is needed to force retranslation.
     UISettings::values.is_game_list_reload_pending = true;
-    // first apply the configuration, and then restore the display
     ApplyConfiguration();
     RetranslateUI();
     SetConfiguration();
