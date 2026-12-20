@@ -148,6 +148,7 @@ add_executable(tests
     video_core/descriptor_table.cpp
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_surface.cpp
+    video_core/amd_legacy_gcn.cpp
     video_core/vk_timeline_waits.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp

@@ -1030,6 +1030,10 @@ FN_MAX_LIMIT_LIST
         return has_broken_cube_compatibility;
     }
 
+    bool IsAmdLegacyGcn() const {
+        return is_amd_legacy_gcn;
+    }
+
     bool HasBrokenParallelShaderCompiling() const {
         return has_broken_parallel_compiling;
     }
@@ -1331,6 +1335,7 @@ private:
     bool host_float16_supported{};
     bool has_broken_descriptor_aliasing{};
     bool has_broken_parallel_compiling{};
+    bool is_amd_legacy_gcn{};
     bool has_renderdoc{};
     bool has_nsight_graphics{};
     bool has_radeon_gpu_profiler{};
