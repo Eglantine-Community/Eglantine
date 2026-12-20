@@ -382,7 +382,24 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
 
     while (true) {
         if (!highest_priority_thread) {
-
+            if (kernel.IsMulticore() && !m_state.interrupt_task_runnable) {
+                SwitchThread(kernel, m_idle_thread);
+                auto& physical_core = kernel.PhysicalCore(m_core_id);
+                while (!m_state.needs_scheduling.load(std::memory_order_acquire)) {
+                    if (!physical_core.IsInterrupted()) {
+                        physical_core.Idle(kernel);
+                    }
+                    physical_core.ClearInterrupt();
+                    if (m_state.highest_priority_thread != nullptr ||
+                        m_state.interrupt_task_runnable) {
+                        break;
+                    }
+                }
+                if (physical_core.IsInterrupted()) {
+                    physical_core.ClearInterrupt();
+                }
+                goto retry;
+            }
             highest_priority_thread = m_idle_thread;
         }
 
