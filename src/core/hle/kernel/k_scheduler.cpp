@@ -561,7 +561,7 @@ void KScheduler::RotateScheduledQueue(KernelCore& kernel, s32 core_id, s32 prior
     SetSchedulerUpdateNeeded(kernel);
 }
 
-void KScheduler::YieldWithoutCoreMigration(KernelCore& kernel) {
+bool KScheduler::YieldWithoutCoreMigration(KernelCore& kernel) {
     ASSERT(CanSchedule(kernel));
     ASSERT(GetCurrentProcessPointer(kernel) != nullptr);
 
@@ -569,7 +569,7 @@ void KScheduler::YieldWithoutCoreMigration(KernelCore& kernel) {
     KProcess& cur_process = GetCurrentProcess(kernel);
 
     if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
-        return;
+        return true;
     }
 
     auto& priority_queue = GetPriorityQueue(kernel);
@@ -589,9 +589,10 @@ void KScheduler::YieldWithoutCoreMigration(KernelCore& kernel) {
             }
         }
     }
+    return false;
 }
 
-void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
+bool KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
     ASSERT(CanSchedule(kernel));
     ASSERT(GetCurrentProcessPointer(kernel) != nullptr);
 
@@ -604,7 +605,7 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
                                fmt::format("yieldm t={} skip count={}", cur_thread.GetThreadId(),
                                            cur_process.GetScheduledCount()));
         }
-        return;
+        return true;
     }
 
     auto& priority_queue = GetPriorityQueue(kernel);
@@ -670,9 +671,10 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
             }
         }
     }
+    return false;
 }
 
-void KScheduler::YieldToAnyThread(KernelCore& kernel) {
+bool KScheduler::YieldToAnyThread(KernelCore& kernel) {
     ASSERT(CanSchedule(kernel));
     ASSERT(GetCurrentProcessPointer(kernel) != nullptr);
 
@@ -680,7 +682,7 @@ void KScheduler::YieldToAnyThread(KernelCore& kernel) {
     KProcess& cur_process = GetCurrentProcess(kernel);
 
     if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
-        return;
+        return true;
     }
 
     auto& priority_queue = GetPriorityQueue(kernel);
@@ -728,6 +730,7 @@ void KScheduler::YieldToAnyThread(KernelCore& kernel) {
             }
         }
     }
+    return false;
 }
 
 void KScheduler::RescheduleOtherCores(KernelCore& kernel, u64 cores_needing_scheduling) {

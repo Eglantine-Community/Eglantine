@@ -107,6 +107,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "emulated CPU and GPU threads to the 3D V-Cache CCD and offloads background "
               "shader/worker threads to the secondary CCD to prevent cross-CCD latency and "
               "cache thrashing."));
+    INSERT(Settings, yield_backoff, tr("Back off spinning threads"),
+           tr("When a game thread keeps yielding with nothing else to run, briefly gives its "
+              "host CPU core away instead of spinning.\nSaves CPU time and power, but on hosts "
+              "that lower their clocks with the load it can cost some frame pacing."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
 
 
