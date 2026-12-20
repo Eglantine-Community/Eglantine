@@ -443,6 +443,10 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
         }
         return;
     }
+    if (Core::Det::ModeActive()) {
+        VideoCommon::Nvn::SetDeterministicReportBase(
+            static_cast<u64>(system.CoreTiming().GetGlobalTimeNs().count()));
+    }
     Call call{*this, &system, ctx, *memory, *recorder};
     const bool count_call = Core::SaveState::Enabled();
     if (count_call) {
@@ -462,8 +466,6 @@ void Runtime::PublishSubmittedWork(Core::System& system) {
     if (last == 0 || recorder->PublishedSeq() >= last) {
         return;
     }
-    VideoCommon::Nvn::SetDeterministicReportBase(
-        static_cast<u64>(system.CoreTiming().GetGlobalTimeNs().count()));
     while (!recorder->WaitPublished(last, std::chrono::seconds{5})) {
         if (IsStopped() || HasFailed()) {
             return;

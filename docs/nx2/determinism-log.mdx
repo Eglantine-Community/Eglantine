@@ -307,9 +307,13 @@ With `EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
   GPU timestamp reports carry guest time (1 µs apart within a call) instead of host GPU ticks;
   window slot timing, the frame-interval driver and the OoT frame delta use guest time; wall-clock
   present pacing is skipped; and the scalar fast path is off, so every call takes the same route.
-- In `eden-cli`, frame-timed key script events (`f<present>:code`) are applied by the controller
-  at its npad update, looked up by present count, instead of by the SDL loop, so a press lands at
-  the same guest point. `EDEN_NX2_KEY_SYNC=1` does the same outside deterministic mode.
+  A submitted list that waits for an event the CPU signals only after the submit returns holds
+  that wait: the replay releases it after its 5 s parked timeout and logs it, so the run goes on
+  but is no longer correct from there. No tested game does this.
+- In `eden-cli`, frame-timed key script events (`f<present>:code`, `f0` included) are applied by
+  the controller at its npad update, looked up by present count, instead of by the SDL loop, so a
+  press lands at the same guest point. They use player 1's keyboard bindings.
+  `EDEN_NX2_KEY_SYNC=1` does the same outside deterministic mode.
 
 The GPU no longer overlaps guest code, so this mode is slower than plain single-core. Turn off
 asynchronous shader compilation for comparable runs: draws skipped while a pipeline compiles

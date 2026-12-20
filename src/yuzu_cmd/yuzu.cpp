@@ -45,6 +45,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/nx2_sampler.h"
+#include "common/param_package.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/string_util.h"
@@ -940,30 +941,70 @@ struct KeyEvent {
     double seconds;
     u64 frame;
     int code;
+    bool framed;
 };
 
-static Core::HID::InjectedInput KeyStateInput(const std::vector<int>& held) {
+struct SyncKeyMap {
+    std::vector<std::pair<int, Core::HID::NpadButton>> buttons;
+    std::array<std::array<int, 4>, 2> sticks{};
+    std::array<int, 2> modifiers{};
+    std::array<float, 2> modifier_scales{1.0f, 1.0f};
+};
+
+static int KeyboardCode(const Common::ParamPackage& param) {
+    return param.Get("engine", std::string{}) == "keyboard" ? param.Get("code", 0) : 0;
+}
+
+static SyncKeyMap LoadSyncKeyMap() {
     using Core::HID::NpadButton;
-    const auto is_held = [&](int code) { return std::ranges::find(held, code) != held.end(); };
-    static constexpr std::array<std::pair<int, NpadButton>, 15> buttons{{
-        {4, NpadButton::A}, {22, NpadButton::B}, {29, NpadButton::X}, {27, NpadButton::Y},
-        {9, NpadButton::L}, {11, NpadButton::R}, {20, NpadButton::ZL}, {26, NpadButton::ZR},
-        {16, NpadButton::Plus}, {17, NpadButton::Minus}, {30, NpadButton::Left},
-        {31, NpadButton::Up}, {5, NpadButton::Right}, {23, NpadButton::StickL},
-        {10, NpadButton::StickR},
-    }};
+    static constexpr std::array<NpadButton, 16> native_to_npad{
+        NpadButton::A,      NpadButton::B,      NpadButton::X,    NpadButton::Y,
+        NpadButton::StickL, NpadButton::StickR, NpadButton::L,    NpadButton::R,
+        NpadButton::ZL,     NpadButton::ZR,     NpadButton::Plus, NpadButton::Minus,
+        NpadButton::Left,   NpadButton::Up,     NpadButton::Right, NpadButton::Down,
+    };
+    const auto& player = Settings::values.players.GetValue()[0];
+    SyncKeyMap map;
+    for (size_t i = 0; i < native_to_npad.size(); ++i) {
+        if (const int code = KeyboardCode(Common::ParamPackage{player.buttons[i]}); code != 0) {
+            map.buttons.emplace_back(code, native_to_npad[i]);
+        }
+    }
+    for (size_t s = 0; s < map.sticks.size(); ++s) {
+        const Common::ParamPackage analog{player.analogs[s]};
+        if (analog.Get("engine", std::string{}) != "analog_from_button") {
+            continue;
+        }
+        const std::array<const char*, 4> directions{"up", "down", "left", "right"};
+        for (size_t d = 0; d < directions.size(); ++d) {
+            map.sticks[s][d] =
+                KeyboardCode(Common::ParamPackage{analog.Get(directions[d], std::string{})});
+        }
+        map.modifiers[s] = KeyboardCode(Common::ParamPackage{analog.Get("modifier", std::string{})});
+        map.modifier_scales[s] = analog.Get("modifier_scale", 0.5f);
+    }
+    return map;
+}
+
+static Core::HID::InjectedInput KeyStateInput(const std::vector<int>& held,
+                                              const SyncKeyMap& map) {
+    const auto is_held = [&](int code) {
+        return code != 0 && std::ranges::find(held, code) != held.end();
+    };
     Core::HID::InjectedInput input{};
-    for (const auto& [code, button] : buttons) {
+    for (const auto& [code, button] : map.buttons) {
         if (is_held(code)) {
             input.buttons |= button;
         }
     }
-    const auto stick = [&](int right, int left, int up, int down,
-                           float amplitude) -> std::optional<Core::HID::AnalogStickState> {
-        bool r = is_held(right);
-        bool l = is_held(left);
-        bool u = is_held(up);
-        bool d = is_held(down);
+    const auto stick = [&](size_t index) -> std::optional<Core::HID::AnalogStickState> {
+        const auto& keys = map.sticks[index];
+        const float amplitude =
+            is_held(map.modifiers[index]) ? map.modifier_scales[index] : 1.0f;
+        bool u = is_held(keys[0]);
+        bool d = is_held(keys[1]);
+        bool l = is_held(keys[2]);
+        bool r = is_held(keys[3]);
         if (r && l) {
             r = l = false;
         }
@@ -983,16 +1024,17 @@ static Core::HID::InjectedInput KeyStateInput(const std::vector<int>& held) {
                 std::lround(std::sin(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
         };
     };
-    input.left = stick(79, 80, 82, 81, is_held(7) ? 0.5f : 1.0f);
-    input.right = stick(15, 13, 12, 14, 1.0f);
+    input.left = stick(0);
+    input.right = stick(1);
     return input;
 }
 
 static void InstallSyncKeyScript(const std::vector<KeyEvent>& script, Core::System& system) {
     auto timeline = std::make_shared<std::vector<std::pair<u64, Core::HID::InjectedInput>>>();
+    const SyncKeyMap map = LoadSyncKeyMap();
     std::vector<KeyEvent> events;
     std::ranges::copy_if(script, std::back_inserter(events),
-                         [](const KeyEvent& e) { return e.frame != 0; });
+                         [](const KeyEvent& e) { return e.framed; });
     std::ranges::stable_sort(events, {}, &KeyEvent::frame);
     std::vector<int> held;
     for (size_t i = 0; i < events.size();) {
@@ -1004,7 +1046,7 @@ static void InstallSyncKeyScript(const std::vector<KeyEvent>& script, Core::Syst
                 held.push_back(code);
             }
         }
-        timeline->emplace_back(frame, KeyStateInput(held));
+        timeline->emplace_back(frame, KeyStateInput(held, map));
     }
     const auto injector = [timeline]() -> std::optional<Core::HID::InjectedInput> {
         const u64 now = Core::g_nx2_present_count.load(std::memory_order_relaxed);
@@ -1036,8 +1078,10 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
                 return std::nullopt;
             }
 
-            KeyEvent event{.seconds = 0.0, .frame = 0, .code = static_cast<int>(code)};
+            KeyEvent event{
+                .seconds = 0.0, .frame = 0, .code = static_cast<int>(code), .framed = false};
             if (when.starts_with('f')) {
+                event.framed = true;
                 const auto digits = when.find_first_not_of(" \t\r\n\v\f", 1);
                 if (digits == std::string::npos || when[digits] == '-' ||
                     Common::ParseNumberPrefix(when.c_str() + digits, event.frame, std::strtoull,
@@ -1088,9 +1132,9 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
     static size_t next = 0;
     const double elapsed = Nx2KeyClockSeconds();
     const u64 frame = Core::g_nx2_present_count.load();
-    while (next < script.size() && (script[next].frame != 0 ? script[next].frame <= frame
-                                                            : script[next].seconds <= elapsed)) {
-        if (sync && script[next].frame != 0) {
+    while (next < script.size() && (script[next].framed ? script[next].frame <= frame
+                                                        : script[next].seconds <= elapsed)) {
+        if (sync && script[next].framed) {
             ++next;
             continue;
         }
