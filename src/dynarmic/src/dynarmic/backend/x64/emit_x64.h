@@ -17,11 +17,11 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
-#include <boost/container/stable_vector.hpp>
 #include <boost/container/small_vector.hpp>
 
 #include "dynarmic/backend/x64/xbyak.h"
@@ -55,20 +55,54 @@ template<typename T>
 using HalfVectorArray = std::array<T, A64FullVectorWidth::value / mcl::bitsizeof<T> / 2>;
 
 using SharedLabel = Xbyak::Label*;
+
+// Ported from https://github.com/zortos293/Lichii/commit/8ff6f228486bffa0d403e05dd47365e0b6a60da0
+class LabelPool {
+public:
+    static constexpr size_t ChunkSize = 64;
+    static constexpr size_t MaxRetainedChunks = 8;
+
+    [[nodiscard]] Xbyak::Label* Allocate() {
+        const size_t chunk_idx = count / ChunkSize;
+        const size_t elem_idx = count % ChunkSize;
+        if (chunk_idx == chunks.size()) {
+            chunks.push_back(std::make_unique<std::array<Xbyak::Label, ChunkSize>>());
+        }
+        ++count;
+        return &(*chunks[chunk_idx])[elem_idx];
+    }
+
+    void Clear() noexcept {
+        for (size_t i = 0; i < count; ++i) {
+            Xbyak::Label& label = (*chunks[i / ChunkSize])[i % ChunkSize];
+            std::destroy_at(&label);
+            std::construct_at(&label);
+        }
+        count = 0;
+        if (chunks.size() > MaxRetainedChunks) {
+            chunks.resize(MaxRetainedChunks);
+        }
+    }
+
+private:
+    std::vector<std::unique_ptr<std::array<Xbyak::Label, ChunkSize>>> chunks;
+    size_t count = 0;
+};
+
 struct EmitContext {
-    EmitContext(RegAlloc& reg_alloc, IR::Block& block, boost::container::stable_vector<Xbyak::Label>& shared_labels);
+    EmitContext(RegAlloc& reg_alloc, IR::Block& block, LabelPool& shared_labels);
     virtual ~EmitContext();
     virtual FP::FPCR FPCR(bool fpcr_controlled = true) const = 0;
     virtual bool HasOptimization(OptimizationFlag flag) const = 0;
 
     [[nodiscard]] inline Xbyak::Label* GenSharedLabel() {
-        return &shared_labels.emplace_back();
+        return shared_labels.Allocate();
     }
 
     std::vector<std::function<void()>> deferred_emits;
     RegAlloc& reg_alloc;
     IR::Block& block;
-    boost::container::stable_vector<Xbyak::Label>& shared_labels;
+    LabelPool& shared_labels;
 };
 
 class EmitX64 {

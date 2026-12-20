@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <unordered_set>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "dynarmic/backend/x64/emit_x64.h"
 #include "dynarmic/tests/A64/testenv.h"
 
 TEST_CASE("Dynarmic preserves live scalar and vector values across spills", "[dynarmic]") {
@@ -42,4 +44,28 @@ TEST_CASE("Dynarmic preserves live scalar and vector values across spills", "[dy
     CHECK(jit.GetRegisters() == regs);
     CHECK(jit.GetVectors() == vectors);
     CHECK(jit.GetPC() == (env.code_mem.size() - 1) * sizeof(u32));
+}
+
+TEST_CASE("LabelPool reuses pointer-stable chunks across clears", "[dynarmic][label_pool]") {
+    using Dynarmic::Backend::X64::LabelPool;
+    LabelPool pool;
+    constexpr size_t count = LabelPool::ChunkSize * 3 + 7;
+    std::array<Xbyak::Label*, count> first{};
+    std::unordered_set<Xbyak::Label*> seen;
+    for (size_t i = 0; i < count; ++i) {
+        first[i] = pool.Allocate();
+        REQUIRE(first[i] != nullptr);
+        CHECK(seen.insert(first[i]).second);
+    }
+
+    pool.Clear();
+    for (size_t i = 0; i < count; ++i) {
+        CHECK(pool.Allocate() == first[i]);
+    }
+
+    for (size_t i = 0; i < LabelPool::ChunkSize * (LabelPool::MaxRetainedChunks + 2); ++i) {
+        REQUIRE(pool.Allocate() != nullptr);
+    }
+    pool.Clear();
+    CHECK(pool.Allocate() == first[0]);
 }

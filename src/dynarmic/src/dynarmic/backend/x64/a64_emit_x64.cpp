@@ -39,7 +39,7 @@ namespace Dynarmic::Backend::X64 {
 
 using namespace Xbyak::util;
 
-A64EmitContext::A64EmitContext(const A64::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block, boost::container::stable_vector<Xbyak::Label>& shared_labels)
+A64EmitContext::A64EmitContext(const A64::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block, LabelPool& shared_labels)
     : EmitContext(reg_alloc, block, shared_labels)
     , conf(conf)
 {}
@@ -163,7 +163,7 @@ finish_this_inst:
 
     auto bdesc = RegisterBlock(descriptor, entrypoint, size);
     code.DisableWriting();
-    shared_labels.clear();
+    shared_labels.Clear();
     output = bdesc.entrypoint;
     return 0;
 } catch (const Xbyak::Error& error) {
