@@ -60,15 +60,20 @@ class SigHandler {
     struct sigaction old_sa_segv;
     struct sigaction old_sa_bus;
     std::unique_ptr<uint8_t[]> signal_stack_memory;
+    size_t signal_stack_size = 0;
     bool supports_fast_mem = true;
-public:
-    SigHandler() noexcept {
-        auto const stack_size = std::max<size_t>(SIGSTKSZ, 2 * 1024 * 1024);
-        signal_stack_memory = std::make_unique<uint8_t[]>(stack_size);
 
+    static bool IsOwnHandler(const struct sigaction& action) noexcept {
+        return (action.sa_flags & SA_SIGINFO) != 0 && action.sa_sigaction == &SigHandler::SigAction;
+    }
+
+    void Install() noexcept {
+        if (!supports_fast_mem) {
+            return;
+        }
         stack_t signal_stack{};
         signal_stack.ss_sp = signal_stack_memory.get();
-        signal_stack.ss_size = stack_size;
+        signal_stack.ss_size = signal_stack_size;
         signal_stack.ss_flags = 0;
         if (sigaltstack(&signal_stack, nullptr) != 0) {
             fmt::print(stderr, "dynarmic: POSIX SigHandler: init failure at sigaltstack\n");
@@ -76,23 +81,34 @@ public:
             return;
         }
 
+        struct sigaction current{};
         struct sigaction sa{};
         sa.sa_handler = nullptr;
         sa.sa_sigaction = &SigHandler::SigAction;
         sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
         sigemptyset(&sa.sa_mask);
-        if (sigaction(SIGSEGV, &sa, &old_sa_segv) != 0) {
-            fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGSEGV handler\n");
-            supports_fast_mem = false;
-            return;
+        if (sigaction(SIGSEGV, nullptr, &current) != 0 || !IsOwnHandler(current)) {
+            if (sigaction(SIGSEGV, &sa, &old_sa_segv) != 0) {
+                fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGSEGV handler\n");
+                supports_fast_mem = false;
+                return;
+            }
         }
 #if defined(__APPLE__)
-        if (sigaction(SIGBUS, &sa, &old_sa_bus) != 0) {
-            fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGBUS handler\n");
-            supports_fast_mem = false;
-            return;
+        if (sigaction(SIGBUS, nullptr, &current) != 0 || !IsOwnHandler(current)) {
+            if (sigaction(SIGBUS, &sa, &old_sa_bus) != 0) {
+                fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGBUS handler\n");
+                supports_fast_mem = false;
+                return;
+            }
         }
 #endif
+    }
+public:
+    SigHandler() noexcept {
+        signal_stack_size = std::max<size_t>(SIGSTKSZ, 2 * 1024 * 1024);
+        signal_stack_memory = std::make_unique<uint8_t[]>(signal_stack_size);
+        Install();
     }
 
     void AddCodeBlock(u64 offset, CodeBlockInfo cbi) noexcept {
@@ -117,7 +133,9 @@ std::optional<SigHandler> sig_handler;
 void SigHandler::RegisterHandler() {
     if (!sig_handler) {
         sig_handler.emplace();
+        return;
     }
+    sig_handler->Install();
 }
 
 void SigHandler::SigAction(int sig, siginfo_t* info, void* raw_context) {
