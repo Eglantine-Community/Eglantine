@@ -3104,6 +3104,7 @@ public:
         void SetInlineIndexBuffer(Maxwell3D& maxwell3d, u32 method, const u32* base_start, u32 amount);
         void DrawBegin(Maxwell3D& maxwell3d);
         void AddInstances(Maxwell3D& maxwell3d, u32 repeats);
+        void AddDeferredInstances(Maxwell3D& maxwell3d, u32 count) noexcept;
         void DrawEnd(Maxwell3D& maxwell3d, u32 instance_count = 1, bool force_draw = false);
         void DrawIndexSmall(Maxwell3D& maxwell3d, u32 argument);
         void DrawTexture(Maxwell3D& maxwell3d);
@@ -3397,10 +3398,12 @@ private:
     void ReleaseFront();
     void FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
                     bool is_last_call, bool from_macro);
+    void FrontFlushInstances(VideoCommon::GpuSplit& split, FrontState& state);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state,
                        std::span<const u32> borrowed = {});
     void FrontTrackInstanceLoop(FrontState& state, u32 method, u32 value);
-    bool FrontSkipsLoopWrite(FrontState& state, u32 method, u32 value, bool shadow_kept);
+    bool FrontSkipsLoopWrite(FrontState& state, u32 method, u32 value, bool shadow_kept,
+                             bool from_macro);
     void FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& state, u32 macro, u32 method,
                       u32 count);
     bool IsIndirectDrawMacro(FrontState& state, u32 method);

@@ -46,6 +46,7 @@ add_executable(tests
     video_core/null_rasterizer.h
     video_core/semaphore_waiters.cpp
     video_core/engine_upload.cpp
+    video_core/kepler_upload_batch.cpp
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp

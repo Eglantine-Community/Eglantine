@@ -1674,6 +1674,8 @@ struct Maxwell3D::FrontState {
     std::vector<u8> indirect_macros;
     u64 indirect_generation{~u64{0}};
     bool instance_loop{};
+    bool instance_coalesce_ready{};
+    u32 pending_instances{};
     bool same_first{};
     bool lean{};
     bool instance_coalesce{};
@@ -2105,6 +2107,11 @@ bool Maxwell3D::SaveStateShadow(Regs& out) const {
 }
 
 void Maxwell3D::ReleaseFront() {
+    if (front->pending_instances != 0) {
+        if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
+            FrontFlushInstances(split, *front);
+        }
+    }
     executing_macro = front->executing_macro;
     macro_params = std::move(front->parameters);
     std::memcpy(shadow_state.reg_array.data(), front->shadow.data(), sizeof(front->shadow));
@@ -2211,7 +2218,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     }
     using Effect = VideoCommon::GpuSplit::Effect;
     Effect effect = fs.draw_pending ? FrontDrawEffect(split, fs) : Effect::None;
-    if (executable && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
+    if (executable && FrontSkipsLoopWrite(fs, method, value, shadow_kept, from_macro)) {
         if (profile) [[unlikely]] {
             Profile::Add(Profile::Counter::SameValueWrites, 1);
         }
@@ -2223,6 +2230,16 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
                 Profile::Add(Profile::Counter::SameValueWrites, 1);
             }
             return;
+        }
+        if (fs.pending_instances != 0) {
+            FrontFlushInstances(split, fs);
+        }
+        if (method != MAXWELL3D_REG_INDEX(draw.end) &&
+            method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
+            method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
+            method != MAXWELL3D_REG_INDEX(index_buffer.first) &&
+            method != MAXWELL3D_REG_INDEX(index_buffer.count)) {
+            fs.instance_coalesce_ready = false;
         }
         fs.regs[method] = value;
         if (IsDrawProgramRegister(method)) {
@@ -2241,6 +2258,18 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     if (method == MAXWELL3D_REG_INDEX(shadow_ram_control) && FrontVerifyEnabled()) [[unlikely]] {
         fs.control_writes[fs.control_count++ % fs.control_writes.size()] = {
             argument, static_cast<u32>(fs.control), from_macro ? 2U : 1U};
+    }
+    if (fs.pending_instances != 0) {
+        FrontFlushInstances(split, fs);
+    }
+    if (method == MAXWELL3D_REG_INDEX(draw.begin)) {
+        fs.instance_coalesce_ready = (((value >> 26) & 3) == 1);
+    } else if (method != MAXWELL3D_REG_INDEX(draw.end) &&
+               method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
+               method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
+               method != MAXWELL3D_REG_INDEX(index_buffer.first) &&
+               method != MAXWELL3D_REG_INDEX(index_buffer.count)) {
+        fs.instance_coalesce_ready = false;
     }
     if (profile && fs.regs[method] == value) [[unlikely]] {
         Profile::AddSameExecutable(method);
@@ -2326,6 +2355,13 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         split.NoteConstBufferWrite(memory_manager, *cb_write, &value, 1, (std::min)(cb_room, 1U));
     } else if (method == MAXWELL3D_REG_INDEX(report_semaphore.query)) {
         NoteFrontReport(split, memory_manager, fs.regs);
+    }
+}
+
+void Maxwell3D::FrontFlushInstances(VideoCommon::GpuSplit& split, FrontState& fs) {
+    if (fs.pending_instances != 0) {
+        split.AddInstances(this, fs.pending_instances);
+        fs.pending_instances = 0;
     }
 }
 
@@ -2445,6 +2481,8 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         }
         return;
     }
+    FrontFlushInstances(split, fs);
+    fs.instance_coalesce_ready = false;
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
     const auto tracked = [&fs] {
         return fs.control == Regs::ShadowRamControl::Track ||
@@ -2674,6 +2712,9 @@ struct Maxwell3D::FrontJitCtx {
         auto effect = VideoCommon::GpuSplit::Effect::None;
         bool effect_known = false;
         const auto flush = [&] {
+            if (fs.pending_instances != 0) {
+                self->FrontFlushInstances(split, fs);
+            }
             if (fs.lean && pending == 0) {
                 return;
             }
@@ -2681,6 +2722,9 @@ struct Maxwell3D::FrontJitCtx {
                                    fs.lean && pending != 0
                                        ? fs.method_kinds[out[0]]
                                        : VideoCommon::GpuSplit::AutoMethodKind);
+            if (pending != 0) {
+                fs.instance_coalesce_ready = false;
+            }
             pending = 0;
             effect_known = false;
         };
@@ -3007,7 +3051,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         ++traced_calls;
     }
     fs.parameters.clear();
+    if (fs.pending_instances != 0) {
+        FrontFlushInstances(split, fs);
+    }
     if (fs.draw_pending) {
+        fs.instance_coalesce_ready = false;
         split.FlushCbData();
         const auto finish_effect = FrontDrawEffect(split, fs);
         fs.draw_pending = false;
@@ -3056,20 +3104,27 @@ void Maxwell3D::FrontTrackInstanceLoop(FrontState& fs, u32 method, u32 value) {
     }
 }
 
-bool Maxwell3D::FrontSkipsLoopWrite(FrontState& fs, u32 method, u32 value, bool shadow_kept) {
+bool Maxwell3D::FrontSkipsLoopWrite(FrontState& fs, u32 method, u32 value, bool shadow_kept,
+                                    bool from_macro) {
     FrontTrackInstanceLoop(fs, method, value);
-    switch (method) {
-    case MAXWELL3D_REG_INDEX(draw.end):
-    case MAXWELL3D_REG_INDEX(vertex_buffer.first):
-    case MAXWELL3D_REG_INDEX(vertex_buffer.count):
-        break;
-    default:
-        return false;
-    }
     if (!fs.skip_same || !shadow_kept || fs.regs[method] != value) {
         return false;
     }
-    return method != MAXWELL3D_REG_INDEX(draw.end) || fs.instance_loop;
+    switch (method) {
+    case MAXWELL3D_REG_INDEX(draw.begin):
+        if (from_macro && fs.instance_coalesce_ready && ((value >> 26) & 3) == 1) {
+            ++fs.pending_instances;
+            return true;
+        }
+        return false;
+    case MAXWELL3D_REG_INDEX(draw.end):
+        return fs.instance_loop;
+    case MAXWELL3D_REG_INDEX(vertex_buffer.first):
+    case MAXWELL3D_REG_INDEX(vertex_buffer.count):
+        return true;
+    default:
+        return false;
+    }
 }
 
 void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 macro, u32 method,
@@ -3300,6 +3355,7 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
 }
 
 void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
+    FrontFlushInstances(split, fs);
     split.Drain(VideoCommon::DrainSite::FrontVerify);
     static u64 checks{};
     static u64 differences{};
@@ -3372,6 +3428,7 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
 void Maxwell3D::FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSplit& split,
                                        FrontState& fs, GPUVAddr record) {
     VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::IndirectRecords, 1);
+    FrontFlushInstances(split, fs);
     const u32 topology = fs.parameters[0];
     fs.parameters.clear();
     split.FlushCbData();

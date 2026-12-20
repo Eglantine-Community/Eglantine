@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <stop_token>
+#include <thread>
 #include <random>
 #include <vector>
 
@@ -72,6 +74,28 @@ struct GpuSplitTestAccess {
         const size_t size = split.Execute(
             &split.ring[index], std::min<u64>(available - position, GpuSplit::RingWords - index));
         return position + (size != 0 ? size : GpuSplit::RingWords - index);
+    }
+
+    static void BackLoop(GpuSplit& split, std::stop_token token) {
+        split.BackLoop(token);
+    }
+
+    static void Publish(GpuSplit& split) {
+        split.Publish();
+    }
+
+    static void Wake(GpuSplit& split) {
+        split.wake.fetch_add(1, std::memory_order_seq_cst);
+        split.wake.notify_all();
+    }
+
+    static bool WaitConsumed(const GpuSplit& split, u64 target) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+        while (split.consumed.load(std::memory_order_acquire) < target &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        return split.consumed.load(std::memory_order_acquire) >= target;
     }
 };
 
@@ -1001,6 +1025,37 @@ TEST_CASE("GpuSplit draw.begin repeat counts match separate entries",
     }
 }
 
+TEST_CASE("GpuSplit AddInstances matches repeated draw.begin increments",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    constexpr u32 subsequent = (1u << 26) | 4;
+    for (const u32 repeats : {1u, 7u, 255u, 4096u}) {
+        CAPTURE(repeats);
+        Fixture f;
+        f.Call(DrawBegin, subsequent, true);
+        f.Compare();
+        f.fast.dirty.flags.reset();
+        f.slow.dirty.flags.reset();
+        f.fast.dirty.pipeline_state_dirty = false;
+        f.slow.dirty.pipeline_state_dirty = false;
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        split.AddInstances(&f.fast, repeats);
+        REQUIRE(Access::End(split) == 3);
+        for (u32 i = 0; i < repeats; ++i) {
+            f.slow.CallMethod(f.system, DrawBegin, subsequent, true);
+        }
+        u64 position{};
+        while (position < Access::End(split)) {
+            position = Access::Execute(split, position, Access::End(split));
+        }
+        f.Compare();
+        REQUIRE(f.fast.draw_manager.draw_state.instance_count == repeats + 1);
+        REQUIRE(f.fast.draw_manager.draw_state.draw_mode ==
+                Maxwell3D::DrawManager::DrawMode::Instance);
+    }
+}
+
 TEST_CASE("GpuSplit counts a draw.begin repeat only into the unpublished entry before it",
           "[video_core][split_writes][draw_begin_coalesce]") {
     using Access = VideoCommon::GpuSplitTestAccess;
@@ -1122,6 +1177,56 @@ TEST_CASE("Split front native macro direct register reads match back execution",
     f.slow.CallMethod(f.system, MacroMethod, MacroTarget, true);
     f.Compare();
     CHECK(f.fast.regs.reg_array[MacroOutput] == 0xabcdef);
+}
+
+TEST_CASE("GpuSplit back loop replays inline state entries across published batches",
+          "[video_core][maxwell_fast_method][gpu_split_back_loop]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    std::jthread back([&](std::stop_token token) { Access::BackLoop(split, token); });
+    SCOPE_EXIT {
+        if (back.joinable()) {
+            back.request_stop();
+            Access::Wake(split);
+            back.join();
+        }
+    };
+    const u32 first = f.state_methods[0];
+    split.Method(&f.fast, first, 0x1234, true, nullptr);
+    const u64 first_end = Access::End(split);
+    Access::Publish(split);
+    REQUIRE(Access::WaitConsumed(split, first_end));
+    REQUIRE(f.fast.regs.reg_array[first] == 0x1234);
+
+    const u32 second = f.state_methods[1];
+    split.Method(&f.fast, second, 0x5678, true, nullptr);
+    const u64 second_end = Access::End(split);
+    Access::Publish(split);
+    REQUIRE(Access::WaitConsumed(split, second_end));
+    REQUIRE(f.fast.regs.reg_array[second] == 0x5678);
+
+    u32 block_first = 0;
+    bool found_block = false;
+    for (size_t i = 0; i + 6 <= f.state_methods.size(); ++i) {
+        if (f.state_methods[i + 5] == f.state_methods[i] + 5) {
+            block_first = f.state_methods[i];
+            found_block = true;
+            break;
+        }
+    }
+    REQUIRE(found_block);
+    const std::array<u32, 6> arguments{11, 12, 13, 14, 15, 16};
+    split.StateMethodRun(&f.fast, block_first, arguments.data(),
+                         static_cast<u32>(arguments.size()), VideoCommon::GpuSplit::Effect::Unknown);
+    const u64 block_end = Access::End(split);
+    Access::Publish(split);
+    REQUIRE(Access::WaitConsumed(split, block_end));
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        REQUIRE(f.fast.regs.reg_array[block_first + i] == arguments[i]);
+    }
 }
 
 TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]") {
