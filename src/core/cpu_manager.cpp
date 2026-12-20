@@ -312,9 +312,11 @@ void CpuManager::PreemptSingleCore(Kernel::KernelCore& kernel, bool from_running
         kernel.SetIsPhantomModeForSingleCore(false);
         if (deterministic) {
             SettleHeldReplies(kernel);
-            kernel.SetIsPhantomModeForSingleCore(true);
-            Core::Det::RunDeferred();
-            kernel.SetIsPhantomModeForSingleCore(false);
+            if (!Core::Det::RepliesHeld()) {
+                kernel.SetIsPhantomModeForSingleCore(true);
+                Core::Det::RunDeferred();
+                kernel.SetIsPhantomModeForSingleCore(false);
+            }
         }
     }
     current_core.store((current_core + 1) % Core::Hardware::NUM_CPU_CORES);
