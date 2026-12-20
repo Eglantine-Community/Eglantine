@@ -93,6 +93,8 @@ See also [an extended breakdown of graphics options](./Graphics.mdx).
 | **Vertex Input Dynamic State** | Enables Vulkan vertex input dynamic state. |
 | **Use persistent pipeline cache** | Saves shaders to storage to speed up later game launches. The UI describes disabling it as intended for debugging. |
 | **Use Vulkan pipeline cache** | Enables a GPU-vendor-specific Vulkan pipeline cache, which may improve shader loading when the driver does not save pipeline cache files itself. If the driver rejects saved cache data, Eglantine discards it and retries with an empty cache. |
+| **Precache shaders before game start** | **Off**, **Ask**, or **Always** for NVN disk shader caching. Builds the compute shaders found in the game's files on the loading screen. **Ask** prompts while the game has no finished precache. Per-game configuration can override it, and **Precompile All Shaders** in a game's context menu enables the full precache and resumes after it is stopped. See [shader precache](./Performance.mdx#shader-precache-and-precompile-all-shaders). |
+
 | **Force Maxwell lowering for vertex shaders** | Translates Switch 2 vertex shaders through the Maxwell lowering instead of the direct Ampere frontend. The same lowering is used automatically when a vertex shader's direct translation is rejected or its pipeline fails to build. It is slower to translate, so leave it off unless the direct path misbehaves. |
 
 :::warning[Graphics extensions]

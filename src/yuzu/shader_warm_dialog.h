@@ -34,6 +34,10 @@ class QTimer;
 
 bool ShaderWarmFilesExist(u64 title_id);
 
+bool ShaderWarmRequested(u64 title_id);
+
+bool SetShaderWarmRequested(u64 title_id, bool requested);
+
 bool DeleteShaderWarmFiles(u64 title_id, std::string& error);
 
 class ShaderWarmDialog : public QDialog {

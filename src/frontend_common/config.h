@@ -4,6 +4,10 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Zortos
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from https://github.com/zortos293/Lichii/pull/2344
+
 // SPDX-FileCopyrightText: 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -45,6 +49,9 @@ public:
     [[nodiscard]] const std::string& GetConfigFilePath() const;
 
     [[nodiscard]] bool Exists(const std::string& section, const std::string& key) const;
+
+    static void SaveGameValue(const std::string& config_name, const Settings::BasicSetting& setting,
+                              const std::string& value);
 
     static void ReadGlobalSettingEarly(const std::string& config_name,
                                        Settings::BasicSetting& setting);
