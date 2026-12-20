@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <thread>
@@ -89,6 +90,9 @@ struct Memory::Impl final : PageClaimSink {
                    GetInteger(target));
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, target,
                  Common::PageType::Memory);
+        if (&page_table == current_page_table) {
+            ForgetReadTraps(GetInteger(base), size);
+        }
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Map(GetInteger(base), GetInteger(target) - DramMemoryMap::Base, size, perms, separate_heap);
@@ -111,6 +115,9 @@ struct Memory::Impl final : PageClaimSink {
         }
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, 0,
                  Common::PageType::Unmapped);
+        if (&page_table == current_page_table) {
+            ForgetReadTraps(GetInteger(base), size);
+        }
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Unmap(GetInteger(base), size, separate_heap);
@@ -528,13 +535,7 @@ struct Memory::Impl final : PageClaimSink {
         const bool cached = claim.Cached();
         if (current_page_table->fastmem_arena) {
             Common::MemoryPermission perm{};
-            static const bool nx2_no_reactive = [] {
-                const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
-                return value != nullptr && value[0] == '1';
-            }();
-            const bool reactive_flushing =
-                Settings::values.use_reactive_flushing.GetValue() &&
-                !(nx2_no_reactive && Settings::CurrentProgramIsSwitch2());
+            const bool reactive_flushing = ReactiveFlushingActive();
             if (!claim.access && !(claim.device && reactive_flushing)) {
                 perm |= Common::MemoryPermission::Read;
             }
@@ -630,6 +631,15 @@ struct Memory::Impl final : PageClaimSink {
         }
     }
 
+    bool ReactiveFlushingActive() const noexcept {
+        static const bool nx2_no_reactive = [] {
+            const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
+            return value != nullptr && value[0] == '1';
+        }();
+        return Settings::values.use_reactive_flushing.GetValue() &&
+               !(nx2_no_reactive && Settings::CurrentProgramIsSwitch2());
+    }
+
     bool ReadTrapsEnabled() const {
         static const bool disabled = [] {
             const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
@@ -640,23 +650,129 @@ struct Memory::Impl final : PageClaimSink {
                Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::Nce;
     }
 
-    [[nodiscard]] bool CanBridgeCachedProtection() const noexcept {
-        static const bool nx2_no_reactive = [] {
-            const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
-            return value != nullptr && value[0] == '1';
+    bool SoftwareReadTrapsEnabled() const {
+        static const bool disabled = [] {
+            const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
+            return value != nullptr && value[0] == '0';
         }();
-        const bool reactive_flushing =
-            Settings::values.use_reactive_flushing.GetValue() &&
-            !(nx2_no_reactive && Settings::CurrentProgramIsSwitch2());
-        return reactive_flushing || armed_read_traps.Empty();
+        return ReactiveFlushingActive() && !disabled &&
+               Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::Nce;
+    }
+
+    void ArmSoftwareReadTraps(u64 vaddr, u64 size) {
+        vaddr &= 0xffffffffffffULL;
+        if (size == 0 || vaddr + size - 1 < vaddr) [[unlikely]] {
+            read_trap_generation.fetch_add(1, std::memory_order_release);
+            return;
+        }
+        const u64 first_page = vaddr >> YUZU_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        bool any_new = false;
+        u64 page = first_page;
+        while (page < page_end) {
+            const u64 l1 = page >> SwTrapL2Shift;
+            if (l1 >= SwTrapL1Count) [[unlikely]] {
+                read_trap_generation.fetch_add(1, std::memory_order_release);
+                return;
+            }
+            SwTrapBlock* block = sw_trap_l1[l1].load(std::memory_order_acquire);
+            if (block == nullptr) [[unlikely]] {
+                std::scoped_lock lk{sw_trap_alloc_mutex};
+                block = sw_trap_l1[l1].load(std::memory_order_relaxed);
+                if (block == nullptr) {
+                    auto owned = std::make_unique<SwTrapBlock>();
+                    block = owned.get();
+                    sw_trap_blocks.push_back(std::move(owned));
+                    sw_trap_l1[l1].store(block, std::memory_order_release);
+                }
+            }
+            const u64 word_idx = (page >> 6) & 511;
+            const u64 bit = page & 63;
+            const u64 take = (std::min)(page_end - page, u64{64} - bit);
+            const u64 mask = take == 64 ? ~u64{0} : ((u64{1} << take) - 1) << bit;
+            const u64 prev = block->words[word_idx].fetch_or(mask, std::memory_order_release);
+            if ((prev & mask) != mask) {
+                any_new = true;
+            }
+            page += take;
+        }
+        if (any_new && !sw_trap_any.load(std::memory_order_relaxed)) {
+            sw_trap_any.store(true, std::memory_order_release);
+        }
+        read_trap_generation.fetch_add(1, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool SoftwareReadTrapArmed(u64 vaddr, size_t size) const {
+        if (size == 0 || !sw_trap_any.load(std::memory_order_acquire)) {
+            return false;
+        }
+        vaddr &= 0xffffffffffffULL;
+        if (vaddr + size - 1 < vaddr) [[unlikely]] {
+            return true;
+        }
+        const u64 first_page = vaddr >> YUZU_PAGEBITS;
+        const u64 last_page = (vaddr + size - 1) >> YUZU_PAGEBITS;
+        for (u64 page = first_page; page <= last_page; ++page) {
+            const u64 l1 = page >> SwTrapL2Shift;
+            if (l1 >= SwTrapL1Count) [[unlikely]] {
+                return true;
+            }
+            const SwTrapBlock* block = sw_trap_l1[l1].load(std::memory_order_acquire);
+            if (block != nullptr &&
+                (block->words[(page >> 6) & 511].load(std::memory_order_acquire) &
+                 (u64{1} << (page & 63))) != 0) [[unlikely]] {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void DisarmSoftwareReadTraps(u64 vaddr, size_t size) {
+        if (size == 0 || !sw_trap_any.load(std::memory_order_acquire)) {
+            return;
+        }
+        vaddr &= 0xffffffffffffULL;
+        if (vaddr + size - 1 < vaddr) [[unlikely]] {
+            return;
+        }
+        const u64 first_page = vaddr >> YUZU_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        u64 page = first_page;
+        while (page < page_end) {
+            const u64 l1 = page >> SwTrapL2Shift;
+            if (l1 >= SwTrapL1Count) [[unlikely]] {
+                return;
+            }
+            SwTrapBlock* block = sw_trap_l1[l1].load(std::memory_order_acquire);
+            const u64 word_idx = (page >> 6) & 511;
+            const u64 bit = page & 63;
+            const u64 take = (std::min)(page_end - page, u64{64} - bit);
+            if (block != nullptr) {
+                const u64 mask = take == 64 ? ~u64{0} : ((u64{1} << take) - 1) << bit;
+                if ((block->words[word_idx].load(std::memory_order_relaxed) & mask) != 0) {
+                    block->words[word_idx].fetch_and(~mask, std::memory_order_acq_rel);
+                }
+            }
+            page += take;
+        }
+    }
+
+    [[nodiscard]] bool CanBridgeCachedProtection() const noexcept {
+        return ReactiveFlushingActive() || armed_read_traps.Empty();
     }
 
     void RasterizerArmReadTraps(u64 vaddr, u64 size) {
-        if (Settings::values.use_reactive_flushing.GetValue()) {
+        if (vaddr == 0 || size == 0 || !AddressSpaceContains(*current_page_table, vaddr, size)) {
+            return;
+        }
+        if (SoftwareReadTrapsEnabled()) {
+            ArmSoftwareReadTraps(vaddr, size);
+            return;
+        }
+        if (ReactiveFlushingActive()) {
             read_trap_generation.fetch_add(1, std::memory_order_release);
         }
-        if (vaddr == 0 || size == 0 || !AddressSpaceContains(*current_page_table, vaddr, size) ||
-            !ReadTrapsEnabled()) {
+        if (!ReadTrapsEnabled()) {
             return;
         }
         const u64 first = vaddr >> YUZU_PAGEBITS;
@@ -689,7 +805,51 @@ struct Memory::Impl final : PageClaimSink {
         });
     }
 
+    bool ReadTrapArmed(u64 vaddr, u64 size) const {
+        if (size == 0 || armed_read_traps.Empty()) {
+            return false;
+        }
+        std::scoped_lock lk{read_trap_mutex};
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        bool armed = false;
+        armed_read_traps.ForEach(first, end, [&](u64, u64) { armed = true; });
+        return armed;
+    }
+
+    [[nodiscard]] bool IsReadTrapArmed(u64 vaddr, size_t size) const {
+        if (size == 0) {
+            return false;
+        }
+        if (SoftwareReadTrapsEnabled()) {
+            return SoftwareReadTrapArmed(vaddr, size);
+        }
+        if (ReadTrapsEnabled()) {
+            return ReadTrapArmed(vaddr, size);
+        }
+        return false;
+    }
+
+    void ForgetReadTraps(u64 vaddr, size_t size) {
+        if (size == 0) {
+            return;
+        }
+        DisarmSoftwareReadTraps(vaddr, size);
+        if (armed_read_traps.Empty()) {
+            return;
+        }
+        vaddr &= 0xffffffffffffULL;
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        std::scoped_lock lk{read_trap_mutex};
+        armed_read_traps.Forget(first, end);
+    }
+
     void DisarmReadTraps(u64 vaddr, size_t size) {
+        if (size == 0) {
+            return;
+        }
+        DisarmSoftwareReadTraps(vaddr, size);
         if (armed_read_traps.Empty()) {
             return;
         }
@@ -844,7 +1004,17 @@ struct Memory::Impl final : PageClaimSink {
             }
             ++UnmappedReadFlag();
         }, [&]() {
-            HandleRasterizerDownload(addr, sizeof(T));
+            const u64 masked_addr = addr & 0xffffffffffffULL;
+            if (SoftwareReadTrapsEnabled()) {
+                if (SoftwareReadTrapArmed(masked_addr, sizeof(T))) [[unlikely]] {
+                    DisarmSoftwareReadTraps(masked_addr, sizeof(T));
+                    HandleRasterizerDownload(addr, sizeof(T));
+                } else if (!page_tracker_state.Empty()) [[unlikely]] {
+                    HandleRasterizerDownload(addr, sizeof(T));
+                }
+            } else if (!ReadTrapsEnabled() || ReadTrapArmed(masked_addr, sizeof(T))) {
+                HandleRasterizerDownload(addr, sizeof(T));
+            }
         }); ptr) [[likely]] {
             T result{};
             std::memcpy(&result, ptr, sizeof(T));
@@ -1107,8 +1277,17 @@ struct Memory::Impl final : PageClaimSink {
     std::array<VideoCore::RasterizerDownloadArea, Core::Hardware::NUM_CPU_CORES> rasterizer_read_areas{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
+    struct SwTrapBlock {
+        std::array<std::atomic<u64>, 512> words{};
+    };
+    static constexpr u64 SwTrapL2Shift = 15;
+    static constexpr u64 SwTrapL1Count = 8192;
+    std::array<std::atomic<SwTrapBlock*>, SwTrapL1Count> sw_trap_l1{};
+    std::vector<std::unique_ptr<SwTrapBlock>> sw_trap_blocks;
+    std::atomic<bool> sw_trap_any{};
+    std::mutex sw_trap_alloc_mutex;
     RasterizerReadTraps armed_read_traps;
-    std::mutex read_trap_mutex;
+    mutable std::mutex read_trap_mutex;
     std::atomic<bool> page_tracker_enabled{};
     PageTrackerState page_tracker_state{*this};
     Core::Memory::PageTracker page_tracker{*this};
@@ -1352,6 +1531,10 @@ void Memory::RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, 
 
 void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size) {
     impl->RasterizerArmReadTraps(GetInteger(vaddr), size);
+}
+
+bool Memory::IsReadTrapArmed(Common::ProcessAddress vaddr, u64 size) const {
+    return impl->IsReadTrapArmed(GetInteger(vaddr), size);
 }
 
 bool Memory::CanBridgeCachedProtection() const noexcept {
