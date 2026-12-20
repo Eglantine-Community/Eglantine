@@ -64,6 +64,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
+#include "video_core/renderer_vulkan/submission_policy.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -2552,7 +2553,7 @@ void RasterizerVulkan::DispatchCompute() {
         VideoCommon::Nx2Profile::FlushOriginTag tag{VideoCommon::Nx2Profile::FlushOrigin::Waited};
         scheduler.Flush();
     }
-    FlushWork();
+    FlushWork(true);
     gpu_memory->FlushCaching();
     if (frame_dump.Capturing()) {
         frame_dump.EndPass();
@@ -4087,25 +4088,19 @@ void RasterizerVulkan::FrameDumpPass(const Framebuffer* framebuffer) {
     }
 }
 
-void RasterizerVulkan::FlushWork() {
+void RasterizerVulkan::FlushWork(bool ends_pass) {
 #ifdef __ANDROID__
+    static constexpr bool is_android = true;
     static constexpr u32 DRAWS_TO_DISPATCH = 512;
     static constexpr u32 CHECK_MASK = 3;
 #else
+    static constexpr bool is_android = false;
     static constexpr u32 DRAWS_TO_DISPATCH = 4096;
     static constexpr u32 CHECK_MASK = 31;
 #endif
     static_assert(DRAWS_TO_DISPATCH % (CHECK_MASK + 1) == 0);
     if (submit_while_waited) {
         scheduler.NoteDraw();
-    }
-    if ((++draw_counter & CHECK_MASK) != 0) {
-        return;
-    }
-    if (submit_while_waited && Tegra::g_nx2_ampere.load(std::memory_order_relaxed) &&
-        VideoCommon::GpuSplit::OnBackThread() && SubmitWhileWaited()) {
-        draw_counter = 0;
-        return;
     }
     static const u32 native_flush_draws = [] {
         const u32 fallback = VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SubmitBudget) ? 4096U : 128U;
@@ -4120,13 +4115,42 @@ void RasterizerVulkan::FlushWork() {
         }
         return static_cast<u32>(std::clamp(parsed, 32UL, 1'048'576UL));
     }();
-    const u32 native_draws = Settings::GetDebugKnobAt(VideoCommon::Nx2Knob::FlushDraws32) ? 32U
-                             : Settings::GetDebugKnobAt(VideoCommon::Nx2Knob::FlushDraws512)
-                                 ? 512U
-                                 : native_flush_draws;
-    const u32 draws_to_dispatch = Tegra::g_nx2_ampere.load(std::memory_order_relaxed)
-                                     ? native_draws
-                                     : DRAWS_TO_DISPATCH;
+    const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
+    const auto DrawsToDispatch = [&] {
+        const u32 native_draws =
+            Settings::GetDebugKnobAt(VideoCommon::Nx2Knob::FlushDraws32) ? 32U
+            : Settings::GetDebugKnobAt(VideoCommon::Nx2Knob::FlushDraws512) ? 512U
+                                                                            : native_flush_draws;
+        return ampere ? native_draws : DRAWS_TO_DISPATCH;
+    };
+    const auto FlushBudget = [&] {
+        VideoCommon::Nx2Profile::FlushOriginTag tag{VideoCommon::Nx2Profile::FlushOrigin::Budget};
+        scheduler.Flush();
+        draw_counter = 0;
+    };
+    ++draw_counter;
+    if (ampere && !is_android && ends_pass &&
+        SubmissionPolicy::NativePassBoundaryFlush(draw_counter, DrawsToDispatch(), true)) {
+        FlushBudget();
+        return;
+    }
+    if ((draw_counter & CHECK_MASK) != 0) {
+        return;
+    }
+    if (submit_while_waited && ampere && VideoCommon::GpuSplit::OnBackThread() &&
+        SubmitWhileWaited()) {
+        draw_counter = 0;
+        return;
+    }
+    const u32 draws_to_dispatch = DrawsToDispatch();
+    if (ampere && !is_android &&
+        SubmissionPolicy::NativePassBoundaryFlush(
+            draw_counter, draws_to_dispatch,
+            scheduler.IsBetweenRenderPasses() ||
+                (texture_cache.RenderTargetsDirty() && scheduler.IsRenderPassActive()))) {
+        FlushBudget();
+        return;
+    }
     if (draw_counter < draws_to_dispatch) {
         static constexpr bool batch_dispatch = true;
         if (!batch_dispatch || !maxwell3d->GetNativeMacroEngine().native_turing ||
@@ -4135,11 +4159,7 @@ void RasterizerVulkan::FlushWork() {
         }
         return;
     }
-    {
-        VideoCommon::Nx2Profile::FlushOriginTag tag{VideoCommon::Nx2Profile::FlushOrigin::Budget};
-        scheduler.Flush();
-    }
-    draw_counter = 0;
+    FlushBudget();
 }
 
 bool RasterizerVulkan::SubmitWhileWaited() {

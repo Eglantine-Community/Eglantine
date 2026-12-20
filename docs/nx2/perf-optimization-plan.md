@@ -374,6 +374,10 @@ The fast-draw parameter table covers registers that are dynamic state on the act
 
 Sampled-binding reuse now keys on descriptor-table refreshes and validates each entry's table bound id, TIC/TSC bytes and view, so deleting unrelated images or re-resolving descriptors no longer discards reusable bindings; reuse also refreshes each image's LRU mark. Buffer bind memos persist across frames until the buffer, mapping serial, memory epoch or tracked region changes, while usage tracking still refreshes on each submit tick. Uniform-bank checks remember their result per `(stage, slot, bank)` within a frame. Maxwell state runs read a packed dirty-flag pair table, update dirty words locally, and constant-buffer runs apply the same flag updates while replaying batched words. `EDEN_NX2_GPU_PROFILE=light` additionally reports Maxwell state-run time, buffer-update sub-zones and sampled-memo miss reasons.
 
+## Native submission at render-pass boundaries
+
+Native submissions end early at a natural render-pass boundary once half the native draw budget has been used. A boundary is a point between render passes, a pass with dirty render targets while recording it, or a compute dispatch that closes its pass. The full-budget submission and the existing waited and idle submit paths are unchanged, and legacy and Android submission schedules keep their budgets. The unit test `Native submissions flush at a pass boundary from half the budget` covers the half-budget condition.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel

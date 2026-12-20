@@ -425,6 +425,8 @@ public:
 
     [[nodiscard]] bool HasAsyncFlushWork() const noexcept;
 
+    [[nodiscard]] bool RenderTargetsDirty() const noexcept;
+
     [[nodiscard]] bool ShouldWaitAsyncFlushes() const noexcept;
 
     void CommitAsyncFlushes();

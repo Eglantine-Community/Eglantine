@@ -198,7 +198,7 @@ private:
     bool TryNx2IndirectReset();
     void Nx2ProveNonWriterDraw(const GraphicsPipeline& pipeline);
 
-    void FlushWork();
+    void FlushWork(bool ends_pass = false);
     bool SubmitWhileWaited();
 
     void SubmitNx2ListCopies();
