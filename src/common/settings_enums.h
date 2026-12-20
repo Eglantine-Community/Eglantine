@@ -165,6 +165,7 @@ ENUM(GraphicsPath, Hle, Emulated);
 ENUM(Upscaler, Auto, Game, Fsr, Bilinear, Dlss, Dlaa);
 ENUM(ColdHintMode, Off, WhenRamIsLow, Always);
 ENUM(MeshShaderMode, Auto, Native, ComputeFallback);
+ENUM(PrecacheShaders, Off, Ask, Always);
 ENUM(UpdateChannel, Unset, Stable, ReleaseCandidate, Daily);
 ENUM(UpdateVariant, Auto, Standard, Pgo);
 

@@ -48,6 +48,7 @@ add_executable(tests
     video_core/mesh_fallback.cpp
     video_core/spirv_software_matrix.cpp
     core/nx_archive.cpp
+    frontend_common/config.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
     common/savestate_archive.cpp

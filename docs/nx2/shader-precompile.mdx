@@ -1,0 +1,117 @@
+---
+title: Shader precache and PDAT asset-pack extraction
+sidebar_label: Shader precache
+---
+
+# Shader precache and PDAT asset-pack extraction
+
+Switch 2 (NVN) game files hold compute programs that Eglantine can extract and lower
+ahead of play. The builder lives in `src/video_core/shader_warm/`, and the frontend
+uses `src/yuzu/shader_warm_dialog.cpp` plus the desktop menu action **Precompile All
+Shaders**.
+
+## Per-game next-launch full precache
+
+**Precompile All Shaders** is a checkable entry in a game's context menu. Enabling it
+writes `<shader dir>/<title id>/warm-compute.requested`, sets the title's own
+`precache_shaders` to **Always** in `custom/<title id>.ini`, and starts a build of
+`warm-compute.bin` immediately. On later starts the request overrides a global
+**Off** or **Ask** setting. Disabling the entry removes only the request; **Remove
+Pre-compiled Shaders** removes the request, precache file, marker, count, progress,
+and leftover temporary file.
+
+The global `precache_shaders` setting is per-game switchable with **Off**, **Ask**, and
+**Always**. **Precache shaders before game start** on the Performance > Shaders page
+selects when the full precache runs before the game starts:
+
+- Off: no new loading-screen precache pass. Existing background refresh behavior is
+  preserved.
+- Ask: the desktop frontend asks at launch while the title has no finished precache.
+- Always: the full precache runs on the loading screen.
+
+`PrecacheBeforeStart(mode, asked, requested)` is the single decision point; the
+renderer consumes the frontend's answer with `WarmBeforeStart` and also honors the
+title's request file. When the full pass is active, the renderer also builds every
+graphics and compute pipeline the title's own pipeline cache holds, and builds the
+compute programs in `warm-compute.bin` synchronously on the loading screen with
+progress reported through `LoadCallbackStage::Build`. When it is inactive, the
+existing background precache path remains unchanged.
+
+## Markers, cancellation, and resume
+
+`warm-compute.bin` is written to a temporary file and renamed atomically, so a
+stopped or failed build keeps the previous precache file. Its `.done` marker stores
+the file size, content hash, entry count, driver version, device ID, cache version,
+and a variant covering settings that change emitted SPIR-V and whether the build's
+pipelines persist. `warm-compute.progress` stores completed compute pipeline keys for
+the same stamp. The next full precache skips keys already present in the disk cache
+or recorded as built.
+
+Progress is written only when built pipelines outlive the run: on drivers that keep
+their own pipeline cache (`DriverCachesPipelines`) or in Eglantine's Vulkan pipeline
+cache. For the Vulkan file, progress is committed only after `SerializeVulkanPipelineCache`
+reports a successful replacement, and is read back only when the boot restored that
+cache file. A boot that starts with an empty, missing, or rejected Vulkan cache
+deletes the title's progress before saving the empty cache. Cancelling
+(`std::stop_token` or `RequestSkipWarm`) stops scheduling new builds, waits for
+in-flight builds, and records only the keys that reached a bound pipeline.
+
+## Asset packs (PDAT)
+
+Kirby Air Riders stores bare NVN2 programs inside compressed members of large asset
+packs (`Asset/assets_a*.dat`, magic `PDAT`). The reader is adapted from Zachary
+McKenney's Lichii #1117 with the fixes from Lichii #2331, #2605, and #2799:
+
+- `IsFramePack` accepts a file whose first four bytes are `PDAT`, or an unclassified
+  non-media file of 1 GiB or more. For `.nup` games and loose ExeFS dumps the header
+  probe is limited to `Asset/assets_*.dat` and `*.pdat` paths so boot does not open
+  or decode every loose asset or NUP member. A smaller pack under another name is
+  not discovered in those formats.
+- `ScanFrames` reads a pack through bounded `ReadAt` windows (64 MiB by default,
+  never the whole file), overlapping by three bytes so a zstd magic split across a
+  window is found. A frame must parse to its end with `ZSTD_findFrameCompressedSize`
+  before it is inflated, and frames are bounded by `max_frame` (256 MiB by default).
+  A frame larger than a window is read separately; a frame that declares its content
+  size is first read up to `ZSTD_compressBound` of that size and again up to
+  `max_frame` when it is larger. A short read before the pack's end fails the scan
+  and keeps the previous precache file. The stop token is checked before each window.
+- `FindBarePrograms` locates a control section (`0x98761234`, version `0xc9`), reads
+  its length at +0x30 and code length at +0x44, and takes the stage from the control
+  byte at +0x56 (5 compute, 6 task, 7 mesh) or the graphics header at the code start.
+  Malformed, oversized, and non-inflating frames are counted and skipped.
+
+The builder runs extraction and conversion on all hardware threads, bounds pending
+conversion jobs, and deduplicates extracted compute programs by code/control hash
+before conversion and by compute key before writing. Progress reports archive and
+asset-pack reads, conversion, and writing; pack progress is measured in MiB read.
+
+## Tests and evidence
+
+Focused tests live in `src/tests/video_core/shader_precache.cpp` and
+`src/tests/frontend_common/config.cpp`:
+
+- `ShaderPrecache: a pack's frames are found across window ends`
+- `ShaderPrecache: a frame of many small blocks is read past its compress bound`
+- `ShaderPrecache: a complete frame over max_frame is skipped`
+- `ShaderPrecache: a short read before the end of a pack fails the scan`
+- `ShaderPrecache: malformed and oversized frames are skipped, not fatal`
+- `ShaderPrecache: a pack is read past its first GiB`
+- `ShaderPrecache: a pack scan stops between windows`
+- `ShaderPrecache: loose and NUP pack probes are limited to PDAT paths`
+- `ShaderPrecache: the precompile request is set, cleared and deleted`
+- `ShaderPrecache: progress carries over only to the same file and driver`
+- `Precompile All Shaders sets only that game's precache to Always`
+
+No game library, keys, or GPU is needed for these tests. A full game run and
+driver-cache hit measurement require the user's own game files and a compatible
+Vulkan device; use the log lines `Shader precache: Asset/... zstd frames ...` and
+`Shader precache: building ... compute programs on ... threads` together with a
+cold driver cache for a before/after comparison.
+
+## Licences and credits
+
+The asset-pack reader is adapted from Zachary McKenney's GPL-3.0 Lichii pull request
+#1117; the per-game request, progress, and probe fixes are adapted from Zortos's
+Lichii pull requests #2331, #2344, and #2605, and AJUKNO's #2799. The container
+walk and lowering code keeps its prior Eden/Eglantine attributions. All of these are
+compatible with GPL-3.0-or-later and are credited in the source headers.

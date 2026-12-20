@@ -708,6 +708,14 @@ struct Values {
                                          true,
                                          true};
 
+    SwitchableSetting<PrecacheShaders> precache_shaders{linkage,
+                                                         PrecacheShaders::Off,
+                                                         "precache_shaders",
+                                                         Category::RendererAdvanced,
+                                                         Specialization::Default,
+                                                         true,
+                                                         true};
+
     SwitchableSetting<bool> enable_compute_pipelines{linkage, false, "enable_compute_pipelines",
                                                      Category::RendererAdvanced};
 
