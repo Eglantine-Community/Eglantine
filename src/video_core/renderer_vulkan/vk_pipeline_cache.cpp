@@ -29,6 +29,9 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <emmintrin.h>
+#endif
 
 #include "common/cityhash.h"
 #include "common/env_gate.h"
@@ -518,12 +521,74 @@ size_t GraphicsPipelineCacheKey::Hash() const noexcept {
 }
 
 bool GraphicsPipelineCacheKey::operator==(const GraphicsPipelineCacheKey& rhs) const noexcept {
+#if defined(_M_X64) || defined(__x86_64__)
+    static_assert(sizeof(unique_hashes) == 48);
+    const char* const ua = reinterpret_cast<const char*>(unique_hashes.data());
+    const char* const ub = reinterpret_cast<const char*>(rhs.unique_hashes.data());
+    const __m128i u0 = _mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(ua)),
+                                      _mm_loadu_si128(reinterpret_cast<const __m128i*>(ub)));
+    const __m128i u1 = _mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(ua + 16)),
+                                      _mm_loadu_si128(reinterpret_cast<const __m128i*>(ub + 16)));
+    const __m128i u2 = _mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(ua + 32)),
+                                      _mm_loadu_si128(reinterpret_cast<const __m128i*>(ub + 32)));
+    if (_mm_movemask_epi8(_mm_and_si128(_mm_and_si128(u0, u1), u2)) != 0xFFFF) {
+        return false;
+    }
+#else
     if (unique_hashes != rhs.unique_hashes) {
         return false;
     }
-    return std::memcmp(reinterpret_cast<const char*>(this) + sizeof(unique_hashes),
-                       reinterpret_cast<const char*>(&rhs) + sizeof(unique_hashes),
-                       state.Size()) == 0;
+#endif
+    const char* const a = reinterpret_cast<const char*>(this) + sizeof(unique_hashes);
+    const char* const b = reinterpret_cast<const char*>(&rhs) + sizeof(unique_hashes);
+    const size_t size = state.Size();
+    size_t offset = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+    while (offset + 32 <= size) {
+        const __m128i va0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + offset));
+        const __m128i vb0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + offset));
+        const __m128i va1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + offset + 16));
+        const __m128i vb1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + offset + 16));
+        const __m128i eq = _mm_and_si128(_mm_cmpeq_epi8(va0, vb0), _mm_cmpeq_epi8(va1, vb1));
+        if (_mm_movemask_epi8(eq) != 0xFFFF) {
+            return false;
+        }
+        offset += 32;
+    }
+    if (offset + 16 <= size) {
+        const __m128i va = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + offset));
+        const __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + offset));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi8(va, vb)) != 0xFFFF) {
+            return false;
+        }
+        offset += 16;
+    }
+#endif
+    while (offset + sizeof(u64) <= size) {
+        u64 va, vb;
+        std::memcpy(&va, a + offset, sizeof(u64));
+        std::memcpy(&vb, b + offset, sizeof(u64));
+        if (va != vb) {
+            return false;
+        }
+        offset += sizeof(u64);
+    }
+    if (offset + sizeof(u32) <= size) {
+        u32 va, vb;
+        std::memcpy(&va, a + offset, sizeof(u32));
+        std::memcpy(&vb, b + offset, sizeof(u32));
+        if (va != vb) {
+            return false;
+        }
+        offset += sizeof(u32);
+    }
+    while (offset < size) {
+        if (a[offset] != b[offset]) {
+            return false;
+        }
+        ++offset;
+    }
+    return true;
 }
 
 namespace {
@@ -1096,13 +1161,14 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
                               draw_state.use_array_instance_id !=
                                   (graphics_key.state.use_array_instance_id != 0) ||
                               squashed_blend != graphics_key_squashed_blend;
-    if (reuse && !refresh_state && !dirty.flags[VideoCommon::Dirty::Shaders] &&
-        last_shaders_valid && graphics_key_current && current_pipeline != nullptr) {
+    const bool stages_clean = StagesClean();
+    if (reuse && !refresh_state && stages_clean && graphics_key_current &&
+        current_pipeline != nullptr) {
         current_pipeline->MarkUsed(frame_count);
         return BuiltPipeline(current_pipeline, is_indexed);
     }
     graphics_key_current = false;
-    if (!RefreshStages(graphics_key.unique_hashes)) {
+    if (!stages_clean && !RefreshStages(graphics_key.unique_hashes)) {
         current_pipeline = nullptr;
         graphics_miss = "stage-rejected";
         return nullptr;
@@ -2756,16 +2822,18 @@ void PipelineCache::StopShaderPrecache() {
 
 GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
                                                bool is_indexed) noexcept {
-    if (pipeline->IsRejected()) {
-        graphics_miss = "creation-failed";
-        return nullptr;
-    }
-    if (pipeline->IsBuilt()) {
-        if (ShouldSkipDepthOnlyGeometry(is_indexed, *pipeline)) {
-            graphics_miss = "geometry-consistency";
+    if (pipeline->IsBuilt()) [[likely]] {
+        if (pipeline->IsRejected()) {
+            graphics_miss = "creation-failed";
             return nullptr;
         }
-        ClearSkippedGeometryIfDrawn(is_indexed);
+        if (last_skipped_geometry_frame != ~u64{}) {
+            if (ShouldSkipDepthOnlyGeometry(is_indexed, *pipeline)) {
+                graphics_miss = "geometry-consistency";
+                return nullptr;
+            }
+            ClearSkippedGeometryIfDrawn(is_indexed);
+        }
         return pipeline;
     }
     if (frame_count == 0 || !use_asynchronous_shaders || pipeline->IsMeshPipeline()) {

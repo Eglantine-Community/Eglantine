@@ -147,6 +147,11 @@ u64 ShaderCache::MeshStateHash() const {
     return Common::CityHash64(reinterpret_cast<const char*>(state.data()), sizeof(state)) | 1;
 }
 
+bool ShaderCache::StagesClean() const noexcept {
+    return !maxwell3d->dirty.flags[VideoCommon::Dirty::Shaders] && last_shaders_valid &&
+           graphics_stage_serial == InvalidationSerial();
+}
+
 bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     auto& dirty{maxwell3d->dirty.flags};
     const u64 inv_serial = InvalidationSerial();

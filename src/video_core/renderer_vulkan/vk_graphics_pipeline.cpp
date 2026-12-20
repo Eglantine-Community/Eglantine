@@ -980,7 +980,10 @@ bool ReuseTransitionKeys() {
 GraphicsPipeline* GraphicsPipeline::Next(const GraphicsPipelineCacheKey& current_key) noexcept {
     static constexpr bool hash_transitions = true;
     if (hash_transitions && ReuseTransitionKeys()) {
-        const size_t hash = current_key.Hash();
+        if (key == current_key) {
+            return this;
+        }
+        const size_t hash = current_key.QuickHash();
         if (transition_hash == hash && key == current_key) {
             return this;
         }

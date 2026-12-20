@@ -111,6 +111,8 @@ protected:
         return invalidation_serial.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] bool StagesClean() const noexcept;
+
     std::shared_ptr<const ShaderInfo> ComputeShader();
 
     void GetGraphicsEnvironments(GraphicsEnvironments& result,
