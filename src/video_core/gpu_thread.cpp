@@ -304,6 +304,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
                 list != nullptr && !next.block) {
                 HoldForGpuLatency(*list, stop_token);
             }
+            if (!std::holds_alternative<SubmitListCommand>(next.data)) {
+                Tegra::DmaPusher::WaitForSnapshotCopies();
+            }
             if (split.Active()) {
                 auto* const rasterizer_ptr = renderer.ReadRasterizer();
                 if (auto* submit_list = std::get_if<SubmitListCommand>(&next.data)) {
@@ -474,6 +477,7 @@ void ThreadManager::NotifyShutdown() {
         thread.request_stop();
         thread.join();
     }
+    Tegra::DmaPusher::WaitForSnapshotCopies();
     Core::Det::GpuThreadStopped();
     VideoCommon::GpuSplit::Get().Stop();
 }

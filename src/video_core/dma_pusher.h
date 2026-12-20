@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <vector>
@@ -108,6 +109,33 @@ inline CommandHeader BuildCommandHeader(BufferMethods method, u32 arg_count, Sub
     return result;
 }
 
+namespace CommandWordsPool {
+[[nodiscard]] void* Allocate(std::size_t bytes);
+void Deallocate(void* pointer, std::size_t bytes) noexcept;
+void Trim() noexcept;
+[[nodiscard]] std::size_t PooledBytes() noexcept;
+}
+
+template <typename T>
+struct CommandWordsAllocator {
+    using value_type = T;
+
+    CommandWordsAllocator() noexcept = default;
+    template <typename U>
+    CommandWordsAllocator(const CommandWordsAllocator<U>&) noexcept {}
+
+    [[nodiscard]] T* allocate(std::size_t count) {
+        return static_cast<T*>(CommandWordsPool::Allocate(count * sizeof(T)));
+    }
+    void deallocate(T* pointer, std::size_t count) noexcept {
+        CommandWordsPool::Deallocate(pointer, count * sizeof(T));
+    }
+    template <typename U>
+    bool operator==(const CommandWordsAllocator<U>&) const noexcept {
+        return true;
+    }
+};
+
 struct CommandList final {
     CommandList() = default;
     explicit CommandList(std::size_t size) : command_lists(size) {}
@@ -117,10 +145,11 @@ struct CommandList final {
     boost::container::small_vector<CommandListHeader, 512> command_lists;
     boost::container::small_vector<CommandHeader, 512> prefetch_command_list;
     std::vector<u64> submit_hashes;
-    std::vector<CommandHeader> submitted_words;
+    std::vector<CommandHeader, CommandWordsAllocator<CommandHeader>> submitted_words;
     std::vector<u32> submitted_offsets;
     std::vector<u32> deferred_entries;
     u64 snapshot_suspensions = 0;
+    u64 copy_job = 0;
     size_t front_deferred_cursor{};
     u32 front_deferred_index{};
 
@@ -168,11 +197,9 @@ public:
     void DispatchCalls();
 
     [[nodiscard]] bool HasPendingAcquire() const {
-        return puller.HasPendingAcquire();
+        return puller.HasPendingAcquire() || pending_list_tick.has_value();
     }
-    [[nodiscard]] bool CanResumeAcquire() {
-        return puller.CanResumeAcquire(*this);
-    }
+    [[nodiscard]] bool CanResumeAcquire();
 
     void BindSubchannel(Engines::EngineInterface* engine, u32 subchannel_id, Engines::EngineTypes engine_type) {
         subchannels[subchannel_id] = engine;
@@ -216,6 +243,8 @@ public:
     void RecordParsedEntry(const CommandListHeader& header, std::span<const CommandHeader> commands);
     bool IsGpuWrittenCommands(GPUVAddr address, size_t size);
     void RefreshSnapshot(CommandList& list, u64 now, size_t first_entry = 0);
+    bool QueueSnapshotCopy(CommandList& list, u64 now);
+    static void WaitForSnapshotCopies();
     void RefreshDeferredEntries(CommandList& list);
 
     static bool ResnapshotEnabled() {
@@ -225,7 +254,7 @@ public:
         }();
         return enabled;
     }
-    bool ReadGpuWrittenCommands(GPUVAddr address, u32 count);
+    bool ReadGpuWrittenCommands(GPUVAddr address, u32 count, bool* pending = nullptr);
     void FlushGpuWrittenCommands(GPUVAddr address, size_t size);
 
 private:
@@ -283,6 +312,8 @@ public:
     std::condition_variable sync_cv;
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
+    std::optional<u64> pending_list_tick;
+    bool resumed_list_read{};
 
     const bool ib_enable : 1 = true;
     bool dma_increment_once : 1 = false;
