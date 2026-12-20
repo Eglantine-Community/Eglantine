@@ -153,6 +153,8 @@ public:
 
     void TickWork();
 
+    [[nodiscard]] bool HasSyncRequests() const;
+
     [[nodiscard]] Host1x::Host1x& Host1x();
 
     [[nodiscard]] const Host1x::Host1x& Host1x() const;

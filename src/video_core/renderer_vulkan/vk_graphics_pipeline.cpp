@@ -241,7 +241,8 @@ bool Passes(const std::array<VkShaderModule, NUM_STAGES>& modules,
     return true;
 }
 
-using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool, bool);
+using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool, bool,
+                                  std::optional<GraphicsPipeline::PreparedBinding>*);
 
 template <typename Spec, typename... Specs>
 ConfigureFuncPtr FindSpec(const std::array<VkShaderModule, NUM_STAGES>& modules,
@@ -760,7 +761,8 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
 }
 
 template <typename Spec>
-bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices) {
+bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices,
+                                     std::optional<PreparedBinding>* deferred) {
     boost::container::small_vector<VideoCommon::ImageViewInOut, 160> views;
     boost::container::small_vector<VideoCommon::SamplerId, 96> samplers;
     views.reserve(num_image_elements);
@@ -1302,7 +1304,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         return false;
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area, is_indexed);
+    return ConfigureDraw(rescaling, render_area, is_indexed, deferred);
 }
 
 bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
@@ -1342,7 +1344,8 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
     return true;
 }
 
-bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
+bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
+                                      std::optional<PreparedBinding>* deferred) {
     namespace Profile = VideoCommon::Nx2Profile;
     const auto& regs{maxwell3d->regs};
     delta_draw_views.assign(delta_views.begin(), delta_views.end());
@@ -1474,7 +1477,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
         return false;
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area, is_indexed);
+    return ConfigureDraw(rescaling, render_area, is_indexed, deferred);
 }
 
 
@@ -1484,7 +1487,8 @@ const Framebuffer* GraphicsPipeline::DrawFramebuffer() const {
 
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                      const RenderAreaPushConstant& render_area,
-                                     bool is_indexed) {
+                                     bool is_indexed,
+                                     std::optional<PreparedBinding>* deferred) {
     static constexpr bool reuse_descriptors = true;
     static constexpr bool reuse_draw_state = true;
     const void* const descriptor_data{guest_descriptor_queue.UpdateData()};
@@ -1793,6 +1797,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             });
         }
     }
+    const u64 render_pass = deferred != nullptr ? scheduler.RenderPassSerial() : 0;
     scheduler.RequestRenderpass(framebuffer);
     if (writes_storage) {
         scheduler.NoteRenderPassStores();
@@ -1829,6 +1834,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             ReportPipelineBuildWait("Graphics", key.Hash(), begin, details);
         });
     }
+    const bool already_bound = scheduler.BoundGraphicsPipeline() == this;
     const bool is_rescaling{texture_cache.IsRescaling()};
     const bool update_rescaling{scheduler.UpdateRescaling(is_rescaling)};
     const bool bind_pipeline{scheduler.UpdateGraphicsPipeline(this)};
@@ -1899,32 +1905,77 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         last_bound_descriptor_chunk != descriptor_buffer_chunk;
     last_bound_descriptor_offset = descriptor_buffer_offset;
     last_bound_descriptor_chunk = descriptor_buffer_chunk;
-    if (VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::DrawState) &&
+    const bool unchanged =
+        VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::DrawState) &&
         !mesh_emulation && !bind_pipeline && !bind_descriptor_buffer && !push_rescaling &&
         !update_rescaling && !push_render_area && !push_rectangles &&
         (!descriptor_set_layout ||
-         (uses_descriptor_buffer ? !set_descriptor_offset : !update_descriptors))) {
+         (uses_descriptor_buffer ? !set_descriptor_offset : !update_descriptors));
+    if (unchanged && deferred == nullptr) {
         return true;
     }
     const VkDescriptorSet bindless_set = bindless_table ? bindless_table->Set() : VkDescriptorSet{};
-    scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,
-                      set_descriptor_offset,
-                      descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
-                      mesh_set_slot, bindless_set, rescaling_data, is_rescaling, update_rescaling,
-                      push_rescaling, push_render_area, push_rectangles, rectangles,
-                      uses_render_area = render_area.uses_render_area,
-                      render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
+    PreparedBinding binding{
+        .rescaling = rescaling_data,
+        .rectangles = rectangles,
+        .render_area = render_area,
+        .mesh_set_slot = mesh_set_slot,
+        .bindless_set = bindless_set,
+        .descriptor_buffer_offset = descriptor_buffer_offset,
+        .descriptor_buffer_chunk = descriptor_buffer_chunk,
+        .down_factor = Settings::values.resolution_info.down_factor,
+        .bind_pipeline = bind_pipeline,
+        .update_rescaling = update_rescaling,
+        .bind_descriptor_buffer = bind_descriptor_buffer,
+        .update_descriptors = update_descriptors,
+        .set_descriptor_offset = set_descriptor_offset,
+        .push_rescaling = push_rescaling,
+        .push_render_area = push_render_area,
+        .push_rectangles = push_rectangles,
+        .is_rescaling = is_rescaling,
+    };
+    const bool can_defer =
+        deferred != nullptr && IsBuilt() && !IsRejected() && !IsMeshPipeline() &&
+        !mesh_emulation && !writes_storage && scheduler.RenderPassSerial() == render_pass &&
+        already_bound && !bind_pipeline &&
+        (!descriptor_set_layout || num_descriptor_entries != 0);
+    if (can_defer) {
+        if (descriptor_set_layout && !uses_descriptor_buffer && num_descriptor_entries != 0) {
+            const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
+            binding.descriptors = std::make_shared<const std::vector<DescriptorUpdateEntry>>(
+                entries, entries + num_descriptor_entries);
+        }
+        *deferred = std::move(binding);
+        return true;
+    }
+    RecordBinding(binding, static_cast<const DescriptorUpdateEntry*>(descriptor_data));
+    return true;
+}
+
+void GraphicsPipeline::RecordPreparedBinding(const PreparedBinding& binding) {
+    RecordBinding(binding, binding.descriptors ? binding.descriptors->data() : nullptr);
+}
+
+void GraphicsPipeline::RecordBinding(const PreparedBinding& binding,
+                                     const DescriptorUpdateEntry* descriptor_data) {
+    if (!mesh_emulation && !binding.bind_pipeline && !binding.update_rescaling &&
+        !binding.bind_descriptor_buffer && !binding.update_descriptors &&
+        !binding.set_descriptor_offset && !binding.push_rescaling &&
+        !binding.push_render_area && !binding.push_rectangles) {
+        return;
+    }
+    scheduler.Record([this, descriptor_data, binding](vk::CommandBuffer cmdbuf) {
         const VkPipeline host_pipeline = Handle();
         if (!host_pipeline) {
             scheduler.SetGraphicsPipelineMissing(true);
             return;
         }
-        if (bind_descriptor_buffer) {
+        if (binding.bind_descriptor_buffer) {
             const VkDescriptorBufferBindingInfoEXT binding_info{
-                descriptor_buffer_ring.BindingInfo(descriptor_buffer_chunk)};
+                descriptor_buffer_ring.BindingInfo(binding.descriptor_buffer_chunk)};
             cmdbuf.BindDescriptorBuffersEXT(binding_info);
         }
-        if (bind_pipeline) {
+        if (binding.bind_pipeline) {
             scheduler.SetGraphicsPipelineMissing(false);
             cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, host_pipeline);
         }
@@ -1936,8 +1987,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 : VK_SHADER_STAGE_ALL_GRAPHICS;
         const bool combined_rescaling =
             VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::DrawState) &&
-            push_rescaling && update_rescaling && push_stages == VK_SHADER_STAGE_ALL_GRAPHICS &&
-            !mesh_emulation;
+            binding.push_rescaling && binding.update_rescaling &&
+            push_stages == VK_SHADER_STAGE_ALL_GRAPHICS && !mesh_emulation;
         if (combined_rescaling) {
             struct ScalingConstants {
                 std::array<u32, 6> words;
@@ -1946,55 +1997,54 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             static_assert(RESCALING_LAYOUT_DOWN_FACTOR_OFFSET ==
                           RESCALING_LAYOUT_WORDS_OFFSET + offsetof(ScalingConstants, down_factor));
             const ScalingConstants constants{
-                rescaling_data, is_rescaling ? Settings::values.resolution_info.down_factor : 1.0f};
+                binding.rescaling, binding.is_rescaling ? binding.down_factor : 1.0f};
             cmdbuf.PushConstants(pipeline_layout, push_stages, RESCALING_LAYOUT_WORDS_OFFSET,
                                  sizeof(constants), &constants);
-        } else if (push_rescaling) {
+        } else if (binding.push_rescaling) {
             cmdbuf.PushConstants(pipeline_layout, push_stages, RESCALING_LAYOUT_WORDS_OFFSET,
-                                 sizeof(rescaling_data), rescaling_data.data());
+                                 sizeof(binding.rescaling), binding.rescaling.data());
         }
-        if (!combined_rescaling && (update_rescaling || mesh_emulation)) {
-            const f32 config_down_factor{Settings::values.resolution_info.down_factor};
-            const f32 scale_down_factor{is_rescaling ? config_down_factor : 1.0f};
+        if (!combined_rescaling && (binding.update_rescaling || mesh_emulation)) {
+            const f32 scale_down_factor{binding.is_rescaling ? binding.down_factor : 1.0f};
             cmdbuf.PushConstants(pipeline_layout, VK_SHADER_STAGE_ALL_GRAPHICS,
                                  RESCALING_LAYOUT_DOWN_FACTOR_OFFSET, sizeof(scale_down_factor),
                                  &scale_down_factor);
         }
-        if (uses_render_area && push_render_area) {
+        if (binding.render_area.uses_render_area && binding.push_render_area) {
             cmdbuf.PushConstants(pipeline_layout, VK_SHADER_STAGE_ALL_GRAPHICS,
-                                 RENDERAREA_LAYOUT_OFFSET, sizeof(render_area_data),
-                                 &render_area_data);
+                                 RENDERAREA_LAYOUT_OFFSET, sizeof(binding.render_area.words),
+                                 &binding.render_area.words);
         }
-        if (push_rectangles) {
+        if (binding.push_rectangles) {
             cmdbuf.PushConstants(pipeline_layout, push_stages,
                                  Shader::Backend::SPIRV::RECTANGLE_TEXTURES_OFFSET,
-                                 sizeof(rectangles), rectangles.data());
+                                 sizeof(binding.rectangles), binding.rectangles.data());
         }
         [&] {
             if (!descriptor_set_layout) {
                 return;
             }
             if (mesh_emulation) {
-                if (mesh_set_slot && *mesh_set_slot) {
+                if (binding.mesh_set_slot && *binding.mesh_set_slot) {
                     cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0,
-                                              *mesh_set_slot, nullptr);
+                                              *binding.mesh_set_slot, nullptr);
                 }
                 return;
             }
             if (uses_descriptor_buffer) {
-                if (!set_descriptor_offset) {
+                if (!binding.set_descriptor_offset) {
                     return;
                 }
                 const u32 buffer_index{};
                 cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_GRAPHICS,
                                                      pipeline_layout, 0, buffer_index,
-                                                     descriptor_buffer_offset);
+                                                     binding.descriptor_buffer_offset);
             } else if (uses_push_descriptor) {
-                if (update_descriptors) {
+                if (binding.update_descriptors) {
                     cmdbuf.PushDescriptorSetWithTemplateKHR(descriptor_update_template,
                                                              pipeline_layout, 0, descriptor_data);
                 }
-            } else if (update_descriptors) {
+            } else if (binding.update_descriptors) {
                 const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
                 const vk::Device& dev{device.GetLogical()};
                 dev.UpdateDescriptorSet(descriptor_set, descriptor_update_template,
@@ -2003,12 +2053,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                           descriptor_set, nullptr);
             }
         }();
-        if (bindless_set != VK_NULL_HANDLE) {
+        if (binding.bindless_set != VK_NULL_HANDLE) {
             cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout,
-                                      Shader::BINDLESS_SET, bindless_set, nullptr);
+                                      Shader::BINDLESS_SET, binding.bindless_set, nullptr);
         }
     });
-    return true;
 }
 
 GraphicsPipeline::~GraphicsPipeline() {
