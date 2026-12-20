@@ -374,6 +374,8 @@ The fast-draw parameter table covers registers that are dynamic state on the act
 
 Sampled-binding reuse now keys on descriptor-table refreshes and validates each entry's table bound id, TIC/TSC bytes and view, so deleting unrelated images or re-resolving descriptors no longer discards reusable bindings; reuse also refreshes each image's LRU mark. Buffer bind memos persist across frames until the buffer, mapping serial, memory epoch or tracked region changes, while usage tracking still refreshes on each submit tick. Uniform-bank checks remember their result per `(stage, slot, bank)` within a frame. Maxwell state runs read a packed dirty-flag pair table, update dirty words locally, and constant-buffer runs apply the same flag updates while replaying batched words. `EDEN_NX2_GPU_PROFILE=light` additionally reports Maxwell state-run time, buffer-update sub-zones and sampled-memo miss reasons.
 
+Report-semaphore registers and the `clear_report_value` and `render_enable.mode` query methods stay on the fast-draw path. Release and report-only queries record their guest write range, so a delta draw whose handle buffer overlaps a report resolves in full while unrelated draws keep reuse. In OoT at Hyrule Field on the RTX 4060 Laptop, `EDEN_NX2_FAST_DRAW_VERIFY=1` reported a window with 6,613 verified delta candidates and zero pipeline, view or sampler mismatches (baseline windows reported up to 6,034); the three-repeat low-accuracy benchmark medians were 32.45 versus 35.23 presents/s with 38–42% spread across repeats, within run-to-run noise, and the Kakariko Village screenshot pair matched.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
