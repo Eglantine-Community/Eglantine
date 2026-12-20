@@ -52,6 +52,15 @@ struct A64JitState {
     std::array<u64, RSB_SIZE> rsb_location_descriptors;
     std::array<u64, RSB_SIZE> rsb_codeptrs;
 
+    u64 callbacks = 0;
+    u64 jit_impl = 0;
+    u64 user_config = 0;
+    u64 tpidr_el0 = 0;
+    u64 tpidrro_el0 = 0;
+    u64 exclusive_address = 0;
+    u64 exclusive_value = 0;
+    u64 fast_dispatch_table = 0;
+
     u32 GetPstate() const {
         return NZCV::FromX64(cpsr_nzcv);
     }

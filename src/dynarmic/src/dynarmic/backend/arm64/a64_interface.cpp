@@ -22,6 +22,10 @@
 
 namespace Dynarmic::A64 {
 
+std::shared_ptr<SharedCodeCache> MakeSharedCodeCache() {
+    return nullptr;
+}
+
 using namespace Backend::Arm64;
 
 struct Jit::Impl final {
