@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Adapted from https://github.com/zortos293/Lichii/commit/26c26cb49b0b19d9cf74e781569773b595807131
+
 #pragma once
 
 #include <algorithm>
@@ -28,6 +30,11 @@ inline std::atomic<bool> g_nx2_ampere{false};
 
 inline constexpr u64 Nx2WrittenPageBits = 12;
 inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_gpu_written_pages{};
+inline std::atomic<u64> g_nx2_gpu_written_generation{1};
+
+[[nodiscard]] inline u64 Nx2GpuWrittenGeneration() noexcept {
+    return g_nx2_gpu_written_generation.load(std::memory_order_acquire);
+}
 
 inline constexpr u64 Nx2WrittenRegionBits = 20;
 inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenRegionBits)) / 64>
@@ -37,6 +44,7 @@ inline void Nx2MarkGpuWritten(u64 device_address, u64 size) {
     if (size == 0) {
         return;
     }
+    bool added = false;
     {
         const u64 last_region =
             std::min<u64>((device_address + size - 1) >> Nx2WrittenRegionBits,
@@ -46,7 +54,9 @@ inline void Nx2MarkGpuWritten(u64 device_address, u64 size) {
             auto& word = g_nx2_gpu_written_regions[region / 64];
             const u64 bit = u64{1} << (region % 64);
             if ((word.load(std::memory_order_relaxed) & bit) == 0) {
-                word.fetch_or(bit, std::memory_order_relaxed);
+                if ((word.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
+                    added = true;
+                }
             }
         }
     }
@@ -58,9 +68,14 @@ inline void Nx2MarkGpuWritten(u64 device_address, u64 size) {
         const u64 mask = (bits == 64 ? ~u64{0} : (u64{1} << bits) - 1) << first_bit;
         auto& word = g_nx2_gpu_written_pages[page / 64];
         if ((word.load(std::memory_order_relaxed) & mask) != mask) {
-            word.fetch_or(mask, std::memory_order_relaxed);
+            if ((word.fetch_or(mask, std::memory_order_relaxed) & mask) != mask) {
+                added = true;
+            }
         }
         page += bits;
+    }
+    if (added) {
+        g_nx2_gpu_written_generation.fetch_add(1, std::memory_order_release);
     }
 }
 
@@ -215,6 +230,7 @@ inline void Nx2ClearGpuWrittenPages() {
         word.store(0, std::memory_order_relaxed);
     }
     g_nx2_has_command_list_pages.store(false, std::memory_order_relaxed);
+    g_nx2_gpu_written_generation.fetch_add(1, std::memory_order_release);
     for (auto& word : g_nx2_graphics_writer_shaders) {
         word.store(0, std::memory_order_relaxed);
     }
