@@ -66,10 +66,13 @@ struct EmitContext {
     }
 
     std::vector<std::function<void()>> deferred_emits;
+    std::vector<std::function<void()>> far_deferred_emits;
     RegAlloc& reg_alloc;
     IR::Block& block;
     boost::container::stable_vector<Xbyak::Label>& shared_labels;
 };
+
+bool IsZeroExtendedU32Producer(const IR::Inst* inst) noexcept;
 
 class EmitX64 {
 public:

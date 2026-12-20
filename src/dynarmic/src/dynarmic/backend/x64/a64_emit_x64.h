@@ -15,6 +15,8 @@
 #include <map>
 #include <optional>
 #include <tuple>
+#include <utility>
+#include <vector>
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <boost/container/static_vector.hpp>
@@ -29,6 +31,13 @@
 #include "dynarmic/ir/terminal.h"
 
 namespace Dynarmic::Backend::X64 {
+
+constexpr size_t HostCallFrameSize = 16 + ABI_SHADOW_SPACE;
+constexpr size_t HostCallMaxDepth = 512;
+
+inline bool HostCallReturn(const A64::UserConfig& conf) {
+    return conf.host_call_return && conf.omit_block_frame && !conf.enable_cycle_counting;
+}
 
 struct A64EmitContext final : public EmitContext {
     A64EmitContext(const A64::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block, boost::container::stable_vector<Xbyak::Label>& shared_labels);
@@ -60,8 +69,8 @@ public:
         const void* code_ptr = nullptr;
     };
     static_assert(sizeof(FastDispatchEntry) == 0x10);
-    static constexpr u64 fast_dispatch_table_mask = 0xFFFFF0;
-    static constexpr size_t fast_dispatch_table_size = 0x100000;
+    static constexpr size_t default_fast_dispatch_table_bits = 20;
+    static constexpr size_t fast_dispatch_ways = 4;
 
     void ClearFastDispatchTable();
     void GenMemory128Accessors();
@@ -118,7 +127,21 @@ public:
     const A64::UserConfig conf;
     RegAlloc reg_alloc;
     BlockRangeInformation<u64> block_ranges;
-    std::array<FastDispatchEntry, fast_dispatch_table_size> fast_dispatch_table;
+    std::vector<FastDispatchEntry> fast_dispatch_table;
+    u32 fast_dispatch_table_mask = 0;
+    size_t fast_dispatch_set_size = 1;
+    bool check_bit_in_zf = false;
+    std::optional<IR::LocationDescriptor> call_return_target;
+    void EmitHostCall(const IR::LocationDescriptor& return_target);
+    Xbyak::Address CheckBitAddress() const;
+
+    ::Common::unordered_map<u64, CodePtr> exit_stubs;
+    std::vector<std::pair<u64, Xbyak::Label*>> pending_exit_stubs;
+    bool emitting_block = false;
+    Xbyak::Label* PendingExitStub(const IR::LocationDescriptor& target);
+    void EnsureExitStub(const IR::LocationDescriptor& target);
+    void FlushPendingExitStubs();
+    void EmitUnlinkedExit(const IR::LocationDescriptor& target);
     std::vector<FastmemPatchInfo> fastmem_patch_info;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;

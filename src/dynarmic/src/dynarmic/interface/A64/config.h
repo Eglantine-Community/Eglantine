@@ -155,6 +155,20 @@ struct UserConfig {
     bool fastmem_exclusive_access = false;
     bool recompile_on_exclusive_fastmem_failure = true;
 
+    bool spill_to_free_gpr = false;
+    bool scratch_copy_to_free_reg = false;
+    bool fold_address_offsets = false;
+    bool elide_redundant_zext = false;
+    bool omit_block_frame = false;
+    bool halt_check_on_back_edges = false;
+    std::uint32_t rsb_size = 8;
+    bool compact_block_exits = false;
+    bool far_code = false;
+    std::uint32_t fast_dispatch_table_bits = 0;
+    bool fast_dispatch_set_associative = false;
+    bool reuse_host_flags = false;
+    bool host_call_return = false;
+
     bool define_unpredictable_behaviour = false;
 
     bool wall_clock_cntpct = false;
