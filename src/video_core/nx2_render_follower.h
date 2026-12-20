@@ -32,7 +32,6 @@ public:
     static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{30};
     static constexpr size_t DefaultBytes = size_t{1} << 20;
     static constexpr size_t Align = 16;
-    static constexpr size_t HeaderBytes = sizeof(Header);
 
     enum class Kind : u8 { Pad, Packet, Lent, Stop };
 
@@ -43,6 +42,8 @@ public:
         u64 position;
         void (*play)(void*);
     };
+
+    static constexpr size_t HeaderBytes = sizeof(Header);
 
     static constexpr size_t PacketBytes(size_t payload) {
         return (sizeof(Header) + payload + sizeof(Header) - 1) / sizeof(Header) * sizeof(Header);

@@ -620,6 +620,10 @@ void GPU::TickWork() {
     impl->TickWork();
 }
 
+bool GPU::HasSyncRequests() const {
+    return impl->has_sync_requests.load(std::memory_order_acquire);
+}
+
 Host1x::Host1x& GPU::Host1x() {
     return impl->system.Host1x();
 }

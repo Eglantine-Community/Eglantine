@@ -116,9 +116,36 @@ public:
     [[nodiscard]] bool CanPostRender() const {
         return on_back_thread && render_terminal_draw && render_follower.has_value();
     }
+    [[nodiscard]] bool CanPostRenderClear() const {
+        return on_back_thread && render_terminal_clear && render_unlend_clear &&
+               render_follower.has_value();
+    }
+    [[nodiscard]] static bool UnlendEnabled() {
+        return instance.render_unlend_clear;
+    }
+    [[nodiscard]] static bool UnlendsClear() {
+        return on_back_thread && instance.render_unlend_clear;
+    }
+    void NoteUnlentClear() {
+        ++render_unlent_clears;
+    }
+    void NoteClearLent() {
+        ++render_lent_clears;
+    }
     template <typename Packet>
     void PostRender(Packet&& packet) {
         render_follower->Post(0, std::forward<Packet>(packet));
+    }
+    template <typename Call>
+    void LendRender(Call&& call) {
+        if (!on_back_thread || !render_follower) {
+            call();
+            return;
+        }
+        using Stored = std::remove_reference_t<Call>;
+        Stored* const target = std::addressof(call);
+        render_follower->Lend(
+            0, [](void* argument) { (*static_cast<Stored*>(argument))(); }, target);
     }
     void WaitRender();
 
@@ -490,10 +517,14 @@ private:
     static inline thread_local bool on_render_thread{};
     bool render_follower_supported{};
     bool render_terminal_draw{};
+    bool render_terminal_clear{};
+    bool render_unlend_clear{};
     std::optional<Nx2RenderFollower> render_follower;
     std::jthread render_thread;
     u64 render_overlap_entries{};
     u64 render_joins{};
+    u64 render_unlent_clears{};
+    u64 render_lent_clears{};
 };
 
 #if defined(__GNUC__) || defined(__clang__)

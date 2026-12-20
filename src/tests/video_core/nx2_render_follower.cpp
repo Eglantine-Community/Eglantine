@@ -217,6 +217,39 @@ TEST_CASE("Render follower lends a call to GPURender and returns its result",
     CHECK_FALSE(pending_after);
 }
 
+TEST_CASE("Render follower orders unlent clear packets with draws and lends",
+          "[nx2_render_follower]") {
+    Nx2RenderFollower follower;
+    std::vector<u64> order;
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    struct Clear {
+        std::vector<u64>* out;
+        u64 sequence;
+        void operator()() const {
+            out->push_back(sequence);
+        }
+    };
+    follower.Post(100, [] {});
+    follower.Post(200, Clear{&order, 200});
+    follower.Post(300, [&order] { order.push_back(300); });
+    follower.Lend(
+        400,
+        [](void* argument) {
+            auto& order = *static_cast<std::vector<u64>*>(argument);
+            order.push_back(400);
+        },
+        &order);
+    follower.Post(500, Clear{&order, 500});
+    follower.Wait();
+    follower.Stop();
+    render.join();
+    REQUIRE(order.size() == 4);
+    CHECK(order[0] == 200);
+    CHECK(order[1] == 300);
+    CHECK(order[2] == 400);
+    CHECK(order[3] == 500);
+}
+
 TEST_CASE("Render follower floor is the oldest unplayed packet's position",
           "[nx2_render_follower]") {
     Nx2RenderFollower follower{Nx2RenderFollower::DefaultSpin, true};

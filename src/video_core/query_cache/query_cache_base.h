@@ -140,6 +140,8 @@ public:
 
     void BindToChannel(s32 id) override;
 
+    Tegra::Engines::Maxwell3D* SwapMaxwell3D(Tegra::Engines::Maxwell3D* engine);
+
 protected:
     template <bool remove_from_cache, typename Func>
     void IterateCache(VAddr addr, std::size_t size, Func&& func) {

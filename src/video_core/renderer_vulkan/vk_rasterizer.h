@@ -193,6 +193,11 @@ private:
 
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
 
+    struct UnlentClear;
+    bool TryUnlendClear(u32 layer_count);
+    void PlayUnlentClear(UnlentClear& clear);
+    void ClearImpl(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
+
     template <typename Func>
     void PrepareDraw(bool is_indexed, bool is_indirect, Func&&,
                      bool use_generated_indices = false,
@@ -230,7 +235,8 @@ private:
 
     void HandleTransformFeedback();
 
-    void UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs);
+    void UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs,
+                              Tegra::Engines::Maxwell3D* engine = nullptr);
     void UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateBlendConstants(Tegra::Engines::Maxwell3D::Regs& regs);

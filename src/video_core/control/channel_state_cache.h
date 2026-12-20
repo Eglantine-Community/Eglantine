@@ -71,6 +71,12 @@ public:
         return ref->second.storage_id;
     }
 
+    Tegra::Engines::Maxwell3D* SwapMaxwell3D(Tegra::Engines::Maxwell3D* engine) {
+        auto* const old = maxwell3d;
+        maxwell3d = engine;
+        return old;
+    }
+
 protected:
     static constexpr size_t UNSET_CHANNEL{(std::numeric_limits<size_t>::max)()};
 

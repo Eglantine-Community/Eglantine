@@ -162,13 +162,23 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         const char* const value = std::getenv("EDEN_NX2_RENDER_FOLLOWER");
         return value != nullptr && value[0] == '1';
     }();
+    static const bool render_unlend_clear_enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_RENDER_UNLEND_CLEAR");
+        return value == nullptr || value[0] != '0';
+    }();
+    render_unlend_clear = false;
     if (render_follower_supported && render_follower_enabled) {
         render_terminal_draw = false;
+        render_terminal_clear = false;
+        render_unlend_clear = render_unlend_clear_enabled;
         render_overlap_entries = 0;
         render_joins = 0;
+        render_unlent_clears = 0;
+        render_lent_clears = 0;
         render_follower.emplace();
         render_thread = std::jthread([this] { RenderLoop(); });
-        LOG_INFO(HW_GPU, "GPU render follower: enabled");
+        LOG_INFO(HW_GPU, "GPU render follower: enabled{}",
+                 render_unlend_clear ? ", unlent clears" : "");
     }
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
@@ -198,6 +208,8 @@ void GpuSplit::Stop() {
         render_thread = {};
     }
     render_terminal_draw = false;
+    render_terminal_clear = false;
+    render_unlend_clear = false;
     active = false;
     ring.reset();
     write_position = 0;
@@ -226,6 +238,8 @@ void GpuSplit::Stop() {
     front_waiting.store(false, std::memory_order_relaxed);
     render_overlap_entries = 0;
     render_joins = 0;
+    render_unlent_clears = 0;
+    render_lent_clears = 0;
 }
 
 u64* GpuSplit::ReserveSlow(size_t words) {
@@ -634,12 +648,23 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         render_follower && back_engine != nullptr && back_engine->reports_fast_draw_breaks &&
         (entry_kind == Kind::Method || entry_kind == Kind::MaxwellMethod) &&
         entry_method == MAXWELL3D_REG_INDEX(draw.end);
+    const bool terminal_clear =
+        render_follower && render_unlend_clear && back_engine != nullptr &&
+        back_engine->reports_fast_draw_breaks &&
+        (entry_kind == Kind::Method || entry_kind == Kind::MaxwellMethod) &&
+        entry_method == MAXWELL3D_REG_INDEX(clear_surface);
     if (terminal_draw) {
         render_terminal_draw = true;
+    }
+    if (terminal_clear) {
+        render_terminal_clear = true;
     }
     SCOPE_EXIT {
         if (terminal_draw) {
             render_terminal_draw = false;
+        }
+        if (terminal_clear) {
+            render_terminal_clear = false;
         }
     };
     const auto note_engine_method = [this] {
@@ -845,8 +870,11 @@ void GpuSplit::RenderLoop() {
         ++packets;
         Nx2Profile::Report("GPU render thread");
     }
-    LOG_INFO(HW_GPU, "GPU render follower: {} packets, {} overlapping entries, {} joins",
-             packets, render_overlap_entries, render_joins);
+    LOG_INFO(HW_GPU,
+             "GPU render follower: {} packets, {} overlapping entries, {} joins; unlent clear "
+             "packets {}, clears lent {}",
+             packets, render_overlap_entries, render_joins, render_unlent_clears,
+             render_lent_clears);
 }
 
 void GpuSplit::BackLoop(std::stop_token stop_token) {

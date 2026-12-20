@@ -83,6 +83,8 @@
 #include "video_core/nx2_knobs.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_render_view.h"
+#include "video_core/renderer_vulkan/vk_render_view.h"
 
 namespace Vulkan {
 
@@ -1278,6 +1280,12 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
                                    bool use_generated_indices,
                                    std::optional<u32> direct_instances) {
     auto& split = VideoCommon::GpuSplit::Get();
+    if (VideoCommon::Nx2RenderView::VerifyAll()) {
+        const VideoCommon::Nx2RenderView::DrawCheck view_check{*maxwell3d, true};
+        if (Tegra::Engines::Maxwell3D* const view = view_check.View()) {
+            VerifyRenderViewBuild(*view, *maxwell3d, pipeline_cache.Features());
+        }
+    }
     SCOPE_EXIT {
         gpu.TickWork();
     };
@@ -2412,6 +2420,74 @@ static u8 ColorClearMask(VideoCore::Surface::PixelFormat format) {
     }
 }
 
+struct RasterizerVulkan::UnlentClear {
+    RasterizerVulkan* rasterizer;
+    Tegra::Engines::Maxwell3D* engine;
+    VideoCommon::Nx2RenderView::Packet view;
+    u32 layer_count{};
+
+    void operator()() {
+        rasterizer->PlayUnlentClear(*this);
+    }
+};
+
+bool RasterizerVulkan::TryUnlendClear(u32 layer_count) {
+    auto& split = VideoCommon::GpuSplit::Get();
+    const auto& regs = maxwell3d->regs;
+    static const bool diagnostics = [] {
+        for (const char* name :
+             {"EDEN_NX2_FRAME_DUMP", "EDEN_NATIVE_DRAW_CAPTURE", "EDEN_NX2_CB24_TRACE",
+              "EDEN_NX2_TRACE_VS", "EDEN_NX2_SKIP_VS", "EDEN_NX2_RT_TRACE", "EDEN_NX2_WINDOW_TRACE",
+              "EDEN_NX2_PENDING_WRITE_TRACE", "EDEN_NX2_NO_MESH", "EDEN_NX2_NO_MESH_FILE"}) {
+            if (std::getenv(name) != nullptr) {
+                return true;
+            }
+        }
+        return false;
+    }();
+    if (diagnostics || frame_dump.Capturing() || VideoCommon::ResourceTrace::Sampling() ||
+        VideoCommon::Nx2Diag::Active() || GPU::Logging::IsActive() ||
+        Tegra::Engines::g_nx2_trace_draws_after_upscale > 0) {
+        return false;
+    }
+    if (!VideoCommon::Nx2RenderView::ClearUnlendEligible(regs)) {
+        return false;
+    }
+    if (!maxwell3d->render_view_writes) {
+        maxwell3d->render_view_writes =
+            std::make_unique<VideoCommon::Nx2RenderView::Writes>(*maxwell3d);
+    }
+    UnlentClear clear{
+        .rasterizer = this,
+        .engine = maxwell3d,
+        .view = maxwell3d->render_view_writes->Pack(*maxwell3d, true),
+        .layer_count = layer_count,
+    };
+    split.NoteUnlentClear();
+    split.PostRender(std::move(clear));
+    if (gpu.HasSyncRequests()) {
+        split.WaitRender();
+        gpu.TickWork();
+    }
+    return true;
+}
+
+void RasterizerVulkan::PlayUnlentClear(UnlentClear& clear) {
+    VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Clear};
+    Tegra::Engines::Maxwell3D& engine = *clear.engine;
+    Tegra::Engines::Maxwell3D& view = engine.render_view_writes->View();
+    VideoCommon::Nx2RenderView::Apply(view, clear.view);
+    auto* const old_texture_engine = texture_cache.SwapMaxwell3D(&view);
+    auto* const old_query_engine = query_cache.SwapMaxwell3D(&view);
+    auto* const old_flags = state_tracker.SwapFlags(&view.dirty.flags);
+    SCOPE_EXIT {
+        state_tracker.SwapFlags(old_flags);
+        query_cache.SwapMaxwell3D(old_query_engine);
+        texture_cache.SwapMaxwell3D(old_texture_engine);
+    };
+    ClearImpl(view, clear.layer_count);
+}
+
 void RasterizerVulkan::Clear(u32 layer_count) {
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Clear};
     if (Tegra::Engines::g_nx2_trace_draws_after_upscale > 0) {
@@ -2424,7 +2500,6 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     TraceWindowTarget(*maxwell3d, *gpu_memory, "clear", layer_count);
     FlushWork();
     gpu_memory->FlushCaching();
-
     auto& regs = maxwell3d->regs;
     const bool use_color = regs.clear_surface.R || regs.clear_surface.G || regs.clear_surface.B ||
                            regs.clear_surface.A;
@@ -2435,6 +2510,25 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     }
     if (use_depth) {
         NoteCameraMotionClear();
+    }
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (split.CanPostRenderClear() && TryUnlendClear(layer_count)) {
+        return;
+    }
+    if (split.UnlendsClear()) {
+        split.NoteClearLent();
+    }
+    ClearImpl(*maxwell3d, layer_count);
+}
+
+void RasterizerVulkan::ClearImpl(Tegra::Engines::Maxwell3D& engine, u32 layer_count) {
+    auto& regs = engine.regs;
+    const bool use_color = regs.clear_surface.R || regs.clear_surface.G || regs.clear_surface.B ||
+                           regs.clear_surface.A;
+    const bool use_depth = regs.clear_surface.Z;
+    const bool use_stencil = regs.clear_surface.S;
+    if (!use_color && !use_depth && !use_stencil) {
+        return;
     }
 
     std::scoped_lock lock{texture_cache.mutex};
@@ -2538,7 +2632,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     }
 
     query_cache.NotifySegment(true);
-    UpdateViewportsState(regs);
+    UpdateViewportsState(regs, &engine);
 
     if (has_color && (color_mask & format_mask) != 0) {
         VkClearValue clear_value{};
@@ -4569,12 +4663,14 @@ void RasterizerVulkan::HandleTransformFeedback() {
     }
 }
 
-void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs) {
+void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs,
+                                            Tegra::Engines::Maxwell3D* engine_override) {
     if (!state_tracker.TouchViewports()) {
         return;
     }
 
-    maxwell3d->dirty.flags[Dirty::Scissors] = true;
+    auto& flags_engine = engine_override != nullptr ? *engine_override : *maxwell3d;
+    flags_engine.dirty.flags[Dirty::Scissors] = true;
 
     if (!regs.viewport_scale_offset_enabled) {
         float x = static_cast<float>(regs.surface_clip.x);
