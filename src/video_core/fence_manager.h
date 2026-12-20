@@ -23,6 +23,7 @@
 #include <queue>
 
 #include "common/common_types.h"
+#include "common/core_pinning.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/switches.h"
@@ -261,6 +262,7 @@ private:
         Common::SetCurrentThreadName("GPUFencingThread");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
+        Common::PinCurrentThread(Common::PinnedRole::GuestCore);
 
         static const size_t MaxBatch = [] {
             const char* value = Common::Switch::Get("EDEN_NX2_FENCE_BATCH");

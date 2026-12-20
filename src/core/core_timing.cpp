@@ -19,6 +19,7 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include "common/core_pinning.h"
 #include "common/cpu_features.h"
 #include "common/logging.h"
 #include "common/switches.h"
@@ -192,6 +193,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
         Common::SetCurrentThreadName("HostTiming");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
         Common::SetCurrentThreadToPerformanceCores();
+        Common::PinCurrentThread(Common::PinnedRole::GuestCore);
         on_thread_init();
         has_started = true;
 

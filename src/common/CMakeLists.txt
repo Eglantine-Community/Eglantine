@@ -73,6 +73,8 @@ add_library(
     progress_counter.h
     cityhash.cpp
     cityhash.h
+    core_pinning.cpp
+    core_pinning.h
     common_funcs.h
     common_types.h
     cpu_layout.h

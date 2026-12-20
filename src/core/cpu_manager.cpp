@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 
+#include "common/core_pinning.h"
 #include "common/fiber.h"
 #include "common/scope_exit.h"
 #include "common/thread.h"
@@ -95,6 +96,7 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
     Common::SetCurrentThreadName(name.c_str());
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    Common::PinCurrentThread(Common::PinnedRole::GuestCore);
     auto& data = core_data[core];
     data.host_context = Common::Fiber::ThreadToFiber();
 

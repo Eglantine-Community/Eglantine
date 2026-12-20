@@ -18,6 +18,7 @@
 #endif
 
 #include "common/assert.h"
+#include "common/core_pinning.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -177,6 +178,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
         VideoCommon::GpuSplit::MarkGpuThread();
         Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
         Common::SetCurrentThreadToPerformanceCores();
+        Common::PinCurrentThread(Common::PinnedRole::GpuFront);
         system.RegisterHostThread();
 
         CommandDataContainer next;

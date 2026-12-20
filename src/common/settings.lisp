@@ -1035,6 +1035,17 @@ This option may improve rendering quality and performance consistency in some ga
   :save t
   :runtime-modifiable t)
 
+(defswitchable "pin_gpu_threads" :type "bool"
+  :text "Pin GPU threads"
+  :tooltip "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it."
+  :default nil
+  :category "RendererHacks"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable t)
+
+(defswitch "EDEN_NX2_PIN_GPU_THREADS" :type string :category Diagnostics)
+
 (defswitchable "async_presentation" :type "bool"
   :text "Enable asynchronous presentation (Vulkan only)"
   :tooltip "Slightly improves performance by moving presentation to a separate CPU thread."

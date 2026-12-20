@@ -74,6 +74,7 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
+    common/core_pinning.cpp
     common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp

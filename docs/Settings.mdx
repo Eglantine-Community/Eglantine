@@ -345,3 +345,17 @@ void ExperimentalFeature() {
 * This setting is intended for development and testing purposes only
 * Remove temporary feature wiring before submitting a change, unless the knob is intentionally retained and documented
 * The setting is per-game configurable, allowing different debug setups for different titles
+
+## GPU thread pinning
+
+`pin_gpu_threads` (off by default) pins the GPU front, GPU back, optional GPU render follower, and other
+GPU-adjacent worker threads to separate physical performance cores when the host exposes at least the
+cores needed for a safe plan. On Linux the topology comes from sysfs (`core_id`, physical package, and
+the `cpu_atom` / `cpu_core` CPU lists); hybrid 4 P-core / 4 E-core CPUs keep front and back on distinct
+P-cores and leave the remaining P-core and E-cores for guest and worker threads. Hosts with fewer than
+four performance cores, uniform four-core SMT CPUs, or missing topology information leave thread
+affinity unchanged.
+
+`EDEN_NX2_PIN_GPU_THREADS=1` enables the same placement for a single run and
+`EDEN_NX2_PIN_GPU_THREADS=0` disables it, overriding the setting. The environment override is read once
+when the first GPU thread starts.

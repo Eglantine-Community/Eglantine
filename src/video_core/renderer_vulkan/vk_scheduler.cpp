@@ -19,6 +19,7 @@
 
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
+#include "common/core_pinning.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/switches.h"
@@ -423,6 +424,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
     Common::SetCurrentThreadName("VulkanWorker");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    Common::PinCurrentThread(Common::PinnedRole::GuestCore);
 
     const auto TryPopQueue{[this](auto& work) -> bool {
         if (work_queue.empty()) {
