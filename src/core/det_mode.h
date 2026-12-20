@@ -61,6 +61,8 @@ bool HostRequestsUnresolved();
 
 bool RepliesHeld();
 
+bool HostInterruptedHold();
+
 void ServiceHeldReplies(Core::System& system);
 
 void ApplyHostReplies(Core::System& system);

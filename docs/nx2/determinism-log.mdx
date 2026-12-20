@@ -247,20 +247,21 @@ With `EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
   guest time when it serves none, instead of to whatever guest time the CPU thread has reached.
 - A request whose reply is already due when it is registered holds guest code from then on, not
   from the reply event's turn, so no guest thread runs ahead while the server works.
-- While a held reply keeps guest code from running, the round-robin still visits every core
-  (so guest-core service threads can answer), but it resumes at the first core whose guest turn
-  it skipped once the hold ends. Before, how many turns the wait took depended on host speed, and
-  the guest slices after a host reply ran in a different core order.
+- While a reply is held, the CPU thread waits for it where the hold began: it applies the reply,
+  finishes the CoreTiming advance the hold interrupted, and only then moves on to the next core.
+  Before, the round-robin kept stepping through the cores without running guest code and the hold
+  ended at whichever step first saw the reply ready. That step depended on host speed, and the
+  timer events that came due during the hold were delivered from there, so a sleeping thread could
+  wake on a different core (Age of Imprisonment split this way at a battle loading screen in about
+  half the runs). If a host thread wakes a guest core during the hold (the server may need a
+  guest-core service thread to answer), the cores take turns again until the reply is applied,
+  and a warning says that the core order from there is host-timed.
 - A guest thread's exit is finished (thread signalled, waiters woken) on the CPU thread between
   guest turns, as soon as the thread runs on no core, instead of on the kernel's host worker
   thread, which woke the waiters at a host-timed point.
 - `nx2:vi2` presents are paced to the vblank on guest time, as in multicore mode. The
   single-core path measured the gap to the next vblank on the host clock and slept the presenting
   thread that long, so the present returned at a host-dependent guest time.
-- Every hold on a host reply first goes once around all cores before the reply is applied.
-  Switching to a thread can finish an SVC it waited in (its return path runs then); with a fast
-  server the reply used to be applied before the rotation reached the other cores, with a slow one
-  after, so threads continued in a different order.
 - Trace records `sched sw core= from= to=` / `sched sw-retry` (thread switches) and `sched hreq`,
   `hready`, `hhold`, `happly` (host request queued, answered on the host, holding, applied) are
   written in the `EDEN_NX2_DET_TRACE_SLICES` range.
