@@ -67,6 +67,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_driver_build_report.h"
 #include "video_core/renderer_vulkan/vk_bindless_table.h"
+#include "video_core/renderer_vulkan/pipeline_shader_emission.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -691,6 +692,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             device.IsUniformTexelBufferArrayNonUniformIndexingSupported(),
         .support_storage_texel_buffer_array_nonuniform_indexing =
             device.IsStorageTexelBufferArrayNonUniformIndexingSupported(),
+        .select_global_memory_buffer = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+                                       device.IsNonUniformStorageBufferPointerSupported(),
 
         .warp_size_potentially_larger_than_guest = device.IsWarpSizePotentiallyBiggerThanGuest(),
 
@@ -723,6 +726,9 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .max_subgroup_size = device.GetMaxSubgroupSize(),
         .has_broken_robust =
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
+        .has_broken_global_memory_search_call =
+            driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+            device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
         .max_user_clip_distances = device.GetMaxUserClipDistances()};
     profile.support_cooperative_hmma =
@@ -3382,7 +3388,9 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                                            programs[static_cast<size_t>(Maxwell::ShaderType::Pixel)],
                                            key, device.IsNvGeometryShaderPassthroughSupported());
             }
-            if (const auto error = TryEmitSPIRV(profile, runtime_info, program, binding, code)) {
+            if (const auto error = TryEmitSPIRV(
+                    PipelineShaderProfile(profile, program.stage, key.unique_hashes[index]),
+                    runtime_info, program, binding, code)) {
                 LOG_ERROR(Render_Vulkan,
                           "SPIR-V emission failed for graphics shader {:016x} in pipeline {:016x}: {}",
                           key.unique_hashes[index], hash, error->message);
@@ -4161,7 +4169,9 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
     }
     Shader::Backend::Bindings bindings;
     std::vector<u32> code;
-    if (const auto error = TryEmitSPIRV(profile, runtime_info, program, bindings, code)) {
+    if (const auto error = TryEmitSPIRV(
+            PipelineShaderProfile(profile, program.stage, key.unique_hash), runtime_info, program,
+            bindings, code)) {
         LOG_ERROR(Render_Vulkan, "SPIR-V emission failed for compute shader {:016x}: {}",
                   key.unique_hash, error->message);
         return {.failure = error->message};
