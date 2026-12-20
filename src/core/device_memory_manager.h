@@ -142,6 +142,11 @@ public:
 
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
+    [[nodiscard]] bool IsRangeUnbackedZero(DAddr addr, size_t size) const;
+
+    [[nodiscard]] bool CollectReadableHostSpans(DAddr addr, size_t size,
+                                                std::vector<std::span<const u8>>& out) const;
+
     void ArmReadTraps(DAddr addr, size_t size);
 
 private:
@@ -167,6 +172,7 @@ private:
     }
 
     void UpdatePagesCachedCountNoLock(DAddr addr, size_t size, s32 delta);
+    void UpdatePagesCachedRangesNoLock(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
 private:
     static constexpr size_t device_virtual_bits = Traits::device_virtual_bits;

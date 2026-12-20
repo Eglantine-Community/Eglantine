@@ -640,6 +640,17 @@ struct Memory::Impl final : PageClaimSink {
                Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::Nce;
     }
 
+    [[nodiscard]] bool CanBridgeCachedProtection() const noexcept {
+        static const bool nx2_no_reactive = [] {
+            const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
+            return value != nullptr && value[0] == '1';
+        }();
+        const bool reactive_flushing =
+            Settings::values.use_reactive_flushing.GetValue() &&
+            !(nx2_no_reactive && Settings::CurrentProgramIsSwitch2());
+        return reactive_flushing || armed_read_traps.Empty();
+    }
+
     void RasterizerArmReadTraps(u64 vaddr, u64 size) {
         if (Settings::values.use_reactive_flushing.GetValue()) {
             read_trap_generation.fetch_add(1, std::memory_order_release);
@@ -1341,6 +1352,10 @@ void Memory::RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, 
 
 void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size) {
     impl->RasterizerArmReadTraps(GetInteger(vaddr), size);
+}
+
+bool Memory::CanBridgeCachedProtection() const noexcept {
+    return impl->CanBridgeCachedProtection();
 }
 
 void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug) {

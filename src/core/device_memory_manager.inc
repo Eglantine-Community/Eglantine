@@ -486,6 +486,9 @@ void DeviceMemoryManager<Traits>::WalkBlock(DAddr addr, std::size_t size, auto o
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, size_t size) {
+    if (size == 0) {
+        return;
+    }
     device_inter->FlushRegion(address, size);
     const std::size_t page_offset = address & Memory::YUZU_PAGEMASK;
     if (size <= Memory::YUZU_PAGESIZE - page_offset) {
@@ -507,6 +510,9 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
+    } else if (const u8* const span = GetSpan(address, size); span != nullptr) {
+        std::memcpy(dest_pointer, span, size);
+        return;
     }
     WalkBlock(
         address, size,
@@ -530,6 +536,36 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
+    if (size == 0) {
+        return;
+    }
+    const std::size_t page_offset = address & Memory::YUZU_PAGEMASK;
+    if (size <= Memory::YUZU_PAGESIZE - page_offset) {
+        const DAddr guest_page = address & ~static_cast<DAddr>(Memory::YUZU_PAGEMASK);
+        TranslationCache& cache = Translations();
+        for (const TranslationEntry& entry : cache.slots) {
+            if (entry.guest_page == guest_page && entry.host_ptr != nullptr) {
+                std::memcpy(entry.host_ptr + page_offset, src_pointer, size);
+                device_inter->InvalidateRegion(address, size);
+                return;
+            }
+        }
+
+        const std::size_t page_index = address >> Memory::YUZU_PAGEBITS;
+        const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
+        if (phys_addr != 0) {
+            auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS));
+            cache.slots[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
+            cache.cursor = (cache.cursor + 1) & 3U;
+            std::memcpy(mem_ptr + page_offset, src_pointer, size);
+            device_inter->InvalidateRegion(address, size);
+            return;
+        }
+    } else if (u8* const span = GetSpan(address, size); span != nullptr) {
+        std::memcpy(span, src_pointer, size);
+        device_inter->InvalidateRegion(address, size);
+        return;
+    }
     WalkBlock(
         address, size,
         [&](size_t copy_amount, DAddr current_vaddr) {
@@ -552,6 +588,9 @@ void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_poin
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size) {
+    if (size == 0) {
+        return;
+    }
     const std::size_t page_offset = address & Memory::YUZU_PAGEMASK;
     if (size <= Memory::YUZU_PAGESIZE - page_offset) {
         const DAddr guest_page = address & ~static_cast<DAddr>(Memory::YUZU_PAGEMASK);
@@ -572,6 +611,9 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
+    } else if (const u8* const span = GetSpan(address, size); span != nullptr) {
+        std::memcpy(dest_pointer, span, size);
+        return;
     }
     WalkBlock(
         address, size,
@@ -596,6 +638,33 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlockUnsafe(DAddr address, const void* src_pointer,
                                                    size_t size) {
+    if (size == 0) {
+        return;
+    }
+    const std::size_t page_offset = address & Memory::YUZU_PAGEMASK;
+    if (size <= Memory::YUZU_PAGESIZE - page_offset) {
+        const DAddr guest_page = address & ~static_cast<DAddr>(Memory::YUZU_PAGEMASK);
+        TranslationCache& cache = Translations();
+        for (const TranslationEntry& entry : cache.slots) {
+            if (entry.guest_page == guest_page && entry.host_ptr != nullptr) {
+                std::memcpy(entry.host_ptr + page_offset, src_pointer, size);
+                return;
+            }
+        }
+
+        const std::size_t page_index = address >> Memory::YUZU_PAGEBITS;
+        const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
+        if (phys_addr != 0) {
+            auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS));
+            cache.slots[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
+            cache.cursor = (cache.cursor + 1) & 3U;
+            std::memcpy(mem_ptr + page_offset, src_pointer, size);
+            return;
+        }
+    } else if (u8* const span = GetSpan(address, size); span != nullptr) {
+        std::memcpy(span, src_pointer, size);
+        return;
+    }
     WalkBlock(
         address, size,
         [&](size_t copy_amount, DAddr current_vaddr) {
@@ -637,20 +706,41 @@ void DeviceMemoryManager<Traits>::UnregisterProcess(Asid asid) {
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_t size, s32 delta) {
+    const std::array<std::pair<DAddr, size_t>, 1> single{{{addr, size}}};
+    UpdatePagesCachedRangesNoLock(single, delta);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::UpdatePagesCachedRangesNoLock(
+    std::span<const std::pair<DAddr, size_t>> ranges, s32 delta) {
+    if (ranges.empty()) {
+        return;
+    }
+    const auto MarkRegionCaching = &DeviceMemoryManager<Traits>::DeviceMethods::MarkRegionCaching;
+    const auto can_bridge_for = [](Memory::Memory* inter) noexcept -> bool {
+        if constexpr (requires {
+                          DeviceMemoryManager<Traits>::DeviceMethods::CanBridgeCachedProtection(
+                              inter);
+                      }) {
+            return inter != nullptr &&
+                   DeviceMemoryManager<Traits>::DeviceMethods::CanBridgeCachedProtection(inter);
+        }
+        return false;
+    };
+
+    std::atomic_thread_fence(std::memory_order_acquire);
+
     u64 uncache_begin = 0;
     u64 cache_begin = 0;
     u64 uncache_bytes = 0;
     u64 cache_bytes = 0;
-    const auto MarkRegionCaching = &DeviceMemoryManager<Traits>::DeviceMethods::MarkRegionCaching;
+    Asid asid{0};
+    Memory::Memory* memory_device_inter = nullptr;
+    bool can_bridge = false;
+    bool have_state = false;
+    size_t old_vpage = 0;
+    size_t prev_page_end = 0;
 
-    std::atomic_thread_fence(std::memory_order_acquire);
-    const size_t page_end = Common::DivCeil(addr + size, Memory::YUZU_PAGESIZE);
-    size_t page = addr >> Memory::YUZU_PAGEBITS;
-    auto [asid, base_vaddress] = ExtractCPUBacking(page);
-    if (asid.id >= registered_processes.size()) {
-        return;
-    }
-    auto* memory_device_inter = registered_processes[asid.id];
     const auto release_pending = [&] {
         if (uncache_bytes > 0) {
             if (memory_device_inter != nullptr) {
@@ -667,50 +757,100 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
             cache_bytes = 0;
         }
     };
-    size_t old_vpage = (base_vaddress >> Memory::YUZU_PAGEBITS) - 1;
-    for (; page != page_end; ++page) {
-        CounterAtomicType& count = cached_pages->at(page >> subentries_shift).Count(page);
-        auto [asid_2, vpage] = ExtractCPUBacking(page);
-        vpage >>= Memory::YUZU_PAGEBITS;
 
-        if (vpage == 0) [[unlikely]] {
-            release_pending();
+    static constexpr size_t MaxBridgeGapPages = 16;
+
+    for (const auto& [addr, size] : ranges) {
+        const size_t page_end = Common::DivCeil(addr + size, Memory::YUZU_PAGESIZE);
+        size_t page = addr >> Memory::YUZU_PAGEBITS;
+        if (page >= page_end) {
             continue;
         }
-
-        if (asid.id != asid_2.id) [[unlikely]] {
-            release_pending();
-            memory_device_inter = registered_processes[asid_2.id];
-        }
-
-        if (vpage != old_vpage + 1) [[unlikely]] {
-            release_pending();
-        }
-
-        old_vpage = vpage;
-
-        count.fetch_add(static_cast<CounterType>(delta), std::memory_order_release);
-
-        if (count.load(std::memory_order::relaxed) == 0) {
-            if (uncache_bytes == 0) {
-                uncache_begin = vpage;
+        if (!have_state) {
+            auto [init_asid, base_vaddress] = ExtractCPUBacking(page);
+            asid = init_asid;
+            memory_device_inter =
+                asid.id < registered_processes.size() ? registered_processes[asid.id] : nullptr;
+            can_bridge = delta > 0 && can_bridge_for(memory_device_inter);
+            old_vpage = (base_vaddress >> Memory::YUZU_PAGEBITS) - 1;
+            have_state = true;
+        } else if (delta > 0 && cache_bytes > 0 && can_bridge && page > prev_page_end &&
+                   page - prev_page_end <= MaxBridgeGapPages) {
+            bool bridge_ok = true;
+            size_t gap_vpage = old_vpage;
+            for (size_t gp = prev_page_end; gp < page; ++gp) {
+                const auto [gap_asid, gap_vaddr] = ExtractCPUBacking(gp);
+                const size_t gv = gap_vaddr >> Memory::YUZU_PAGEBITS;
+                if (gv == 0 || gap_asid.id != asid.id || gv != gap_vpage + 1 ||
+                    cached_pages->at(gp >> subentries_shift).Count(gp).load(
+                        std::memory_order_relaxed) == 0) {
+                    bridge_ok = false;
+                    break;
+                }
+                gap_vpage = gv;
             }
-            uncache_bytes += Memory::YUZU_PAGESIZE;
-        } else if (uncache_bytes > 0) {
-            MarkRegionCaching(memory_device_inter, uncache_begin << Memory::YUZU_PAGEBITS,
-                              uncache_bytes, false);
-            uncache_bytes = 0;
-        }
-        if (count.load(std::memory_order::relaxed) == 1 && delta > 0) {
-            if (cache_bytes == 0) {
-                cache_begin = vpage;
+            if (bridge_ok) {
+                cache_bytes += (page - prev_page_end) * Memory::YUZU_PAGESIZE;
+                old_vpage = gap_vpage;
             }
-            cache_bytes += Memory::YUZU_PAGESIZE;
-        } else if (cache_bytes > 0) {
-            MarkRegionCaching(memory_device_inter, cache_begin << Memory::YUZU_PAGEBITS,
-                              cache_bytes, true);
-            cache_bytes = 0;
         }
+
+        for (; page != page_end; ++page) {
+            CounterAtomicType& count = cached_pages->at(page >> subentries_shift).Count(page);
+            auto [asid_2, vpage] = ExtractCPUBacking(page);
+            vpage >>= Memory::YUZU_PAGEBITS;
+
+            if (vpage == 0) [[unlikely]] {
+                release_pending();
+                continue;
+            }
+
+            if (asid.id != asid_2.id) [[unlikely]] {
+                release_pending();
+                asid = asid_2;
+                memory_device_inter = asid_2.id < registered_processes.size()
+                                          ? registered_processes[asid_2.id]
+                                          : nullptr;
+                can_bridge = delta > 0 && can_bridge_for(memory_device_inter);
+            }
+
+            if (vpage != old_vpage + 1) [[unlikely]] {
+                release_pending();
+            }
+
+            old_vpage = vpage;
+
+            const CounterType new_count =
+                static_cast<CounterType>(count.fetch_add(static_cast<CounterType>(delta),
+                                                         std::memory_order_release) +
+                                         static_cast<CounterType>(delta));
+
+            if (new_count == 0) {
+                if (uncache_bytes == 0) {
+                    uncache_begin = vpage;
+                }
+                uncache_bytes += Memory::YUZU_PAGESIZE;
+            } else if (uncache_bytes > 0) {
+                if (memory_device_inter != nullptr) {
+                    MarkRegionCaching(memory_device_inter, uncache_begin << Memory::YUZU_PAGEBITS,
+                                      uncache_bytes, false);
+                }
+                uncache_bytes = 0;
+            }
+            if (delta > 0 && (new_count == 1 || (cache_bytes > 0 && can_bridge && new_count >= 1))) {
+                if (cache_bytes == 0) {
+                    cache_begin = vpage;
+                }
+                cache_bytes += Memory::YUZU_PAGESIZE;
+            } else if (cache_bytes > 0) {
+                if (memory_device_inter != nullptr) {
+                    MarkRegionCaching(memory_device_inter, cache_begin << Memory::YUZU_PAGEBITS,
+                                      cache_bytes, true);
+                }
+                cache_bytes = 0;
+            }
+        }
+        prev_page_end = page_end;
     }
     release_pending();
 }
@@ -736,9 +876,7 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedBatch(std::span<const std::pa
         const DAddr lock_end = ranges.back().first + ranges.back().second;
         Common::ScopedRangeLock lk(counter_guard, lock_begin,
                                    static_cast<size_t>(lock_end - lock_begin));
-        for (const auto& [addr, size] : ranges) {
-            UpdatePagesCachedCountNoLock(addr, size, delta);
-        }
+        UpdatePagesCachedRangesNoLock(ranges, delta);
         return;
     }
     std::vector<std::pair<DAddr, size_t>> tmp(ranges.begin(), ranges.end());
@@ -772,10 +910,71 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedBatch(std::span<const std::pa
     const DAddr lock_begin = coalesced.front().first;
     const DAddr lock_end = coalesced.back().first + coalesced.back().second;
     Common::ScopedRangeLock lk(counter_guard, lock_begin, static_cast<size_t>(lock_end - lock_begin));
+    UpdatePagesCachedRangesNoLock(coalesced, delta);
+}
 
-    for (const auto& [addr, size] : coalesced) {
-        UpdatePagesCachedCountNoLock(addr, size, delta);
+template <typename Traits>
+bool DeviceMemoryManager<Traits>::IsRangeUnbackedZero(DAddr addr, size_t size) const {
+    if (size == 0) {
+        return true;
     }
+    if (addr + size < addr) {
+        return false;
+    }
+    const size_t start_page = addr >> Memory::YUZU_PAGEBITS;
+    const size_t end_page = (addr + size - 1) >> Memory::YUZU_PAGEBITS;
+    if (end_page >= tracked_entries.size()) {
+        return false;
+    }
+    for (size_t page = start_page; page <= end_page; ++page) {
+        if (tracked_entries[page].compressed_physical_ptr != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+template <typename Traits>
+bool DeviceMemoryManager<Traits>::CollectReadableHostSpans(
+    DAddr addr, size_t size, std::vector<std::span<const u8>>& out) const {
+    if (size == 0) {
+        return true;
+    }
+    if (addr + size < addr) {
+        return false;
+    }
+    const size_t end_page = (addr + size - 1) >> Memory::YUZU_PAGEBITS;
+    if (end_page >= tracked_entries.size()) {
+        return false;
+    }
+    size_t remaining = size;
+    size_t page_index = addr >> Memory::YUZU_PAGEBITS;
+    size_t page_offset = addr & Memory::YUZU_PAGEMASK;
+    while (remaining != 0) {
+        const TrackedEntry& entry = tracked_entries[page_index];
+        const auto phys_addr = entry.compressed_physical_ptr;
+        if (phys_addr == 0) {
+            const size_t skip = (std::min)(Memory::YUZU_PAGESIZE - page_offset, remaining);
+            page_index += 1;
+            page_offset = 0;
+            remaining -= skip;
+            continue;
+        }
+        const size_t run_pages = static_cast<size_t>(entry.continuity_tracker) + 1;
+        const size_t run_bytes =
+            (std::min)((run_pages << Memory::YUZU_PAGEBITS) - page_offset, remaining);
+        const u8* const ptr =
+            GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS) + page_offset);
+        if (!out.empty() && out.back().data() + out.back().size() == ptr) {
+            out.back() = std::span<const u8>{out.back().data(), out.back().size() + run_bytes};
+        } else {
+            out.emplace_back(ptr, run_bytes);
+        }
+        page_index += run_pages;
+        page_offset = 0;
+        remaining -= run_bytes;
+    }
+    return true;
 }
 
 template <typename Traits>
