@@ -1594,6 +1594,8 @@ struct Maxwell3D::FrontState {
     std::vector<u32> dma_words;
     std::bitset<Regs::NUM_REGS> unknown_regs;
     u32 unknown_count{};
+    std::array<u8, Regs::NUM_REGS> fast_skip_mask{};
+    std::array<u8, Regs::NUM_REGS> fast_read_mask{};
     std::bitset<256> dma_macros;
     void MarkUnknown(u32 method) {
         if (!unknown_regs[method]) {
@@ -1991,6 +1993,11 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         front->draw_begin_coalesce =
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::DrawBeginCoalesce);
         front->verify = VideoCommon::Nx2Perf::Verify();
+        for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
+            front->fast_read_mask[method] = 1;
+            front->fast_skip_mask[method] =
+                (!execution_mask[method] && method != 0x157 && method != 0x158) ? 1 : 0;
+        }
         front->executing_macro = executing_macro;
         front->parameters = std::move(macro_params);
         macro_params.clear();
@@ -2033,6 +2040,16 @@ void Maxwell3D::ReleaseFront() {
     LOG_INFO(HW_GPU, "GPU thread split stopped: 3D macros back on the engine");
 }
 
+void Maxwell3D::SyncFastMasks(FrontState& fs, u32 method) const {
+    if (method >= Regs::NUM_REGS) {
+        return;
+    }
+    const bool unknown = fs.unknown_count != 0 && fs.unknown_regs[method];
+    fs.fast_read_mask[method] = unknown ? 0 : 1;
+    fs.fast_skip_mask[method] =
+        (!unknown && !execution_mask[method] && method != 0x157 && method != 0x158) ? 1 : 0;
+}
+
 void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
                            u32 argument, bool is_last_call, bool from_macro) {
     static_assert(MAXWELL3D_REG_INDEX(draw.begin) == 0x586);
@@ -2052,6 +2069,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         } else {
             fs.Learn(*this, split, method);
         }
+        SyncFastMasks(fs, method);
     }
     const bool executable = execution_mask[method];
     bool same_first = false;
@@ -2423,6 +2441,194 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     }
 }
 
+struct Maxwell3D::FrontJitCtx {
+    using State = TuringMacroJit::State;
+
+    Maxwell3D* self{};
+    FrontState* fs{};
+    VideoCommon::GpuSplit* split{};
+    std::span<const u32> borrowed{};
+    u32 method{};
+    u32 macro_index{};
+    bool trace{};
+    bool profile{};
+    bool verify_forward{};
+    std::string* trace_line{};
+    std::array<std::array<u32, 2>, VideoCommon::DmaForward::MaxWrites>* verify_writes{};
+    size_t* verify_count{};
+    std::array<u32, VideoCommon::DmaForward::MaxDmaWords>* verify_words{};
+    u32* verify_word_count{};
+    u32* dma_reads{};
+    FrontMacroSwitches options{};
+
+    static bool SameValue(Maxwell3D* self, FrontState& fs, u32 address, u32 value) {
+        if (self->execution_mask[address] || !fs.skip_same) {
+            return false;
+        }
+        if (fs.control == Regs::ShadowRamControl::Track ||
+            fs.control == Regs::ShadowRamControl::TrackWithFilter) {
+            return fs.shadow[address] == value && fs.regs[address] == value;
+        }
+        const u32 stored =
+            fs.control == Regs::ShadowRamControl::Replay ? fs.shadow[address] : value;
+        return fs.regs[address] == stored;
+    }
+
+    static u32 Read(FrontJitCtx* ctx, u32 address) {
+        auto& fs = *ctx->fs;
+        if (address >= Regs::NUM_REGS) {
+            return 0U;
+        }
+        if (fs.unknown_count != 0 && fs.unknown_regs[address]) [[unlikely]] {
+            fs.Learn(*ctx->self, *ctx->split, address);
+            ctx->self->SyncFastMasks(fs, address);
+        }
+        return fs.regs[address];
+    }
+
+    static bool Emit(FrontJitCtx* ctx, u32 address, u32 value) {
+        namespace Profile = VideoCommon::Nx2Profile;
+        auto* const self = ctx->self;
+        auto& fs = *ctx->fs;
+        auto& split = *ctx->split;
+        if (ctx->trace) [[unlikely]] {
+            *ctx->trace_line += fmt::format(" {:#x}={:#x}", address, value);
+        }
+        if (ctx->verify_forward && *ctx->verify_count < ctx->verify_writes->size()) [[unlikely]] {
+            (*ctx->verify_writes)[(*ctx->verify_count)++] = {address, value};
+        }
+        if (address >= MacroRegistersStart) {
+            return false;
+        }
+        if (!ctx->options.batch || !SameValue(self, fs, address, value)) {
+            self->FrontWrite(split, fs, address, value, true, true);
+        } else if (!ctx->options.verify) [[likely]] {
+            if (ctx->profile) [[unlikely]] {
+                Profile::Add(Profile::Counter::MethodWrites, 1);
+                Profile::Add(Profile::Counter::SameValueWrites, 1);
+            }
+        } else {
+            const u64 ring = split.WritePosition();
+            const u32 reg = fs.regs[address];
+            const u32 shadow = fs.shadow[address];
+            const auto control = fs.control;
+            self->FrontWrite(split, fs, address, value, true, true);
+            static u64 differences{};
+            if ((split.WritePosition() != ring || fs.regs[address] != reg ||
+                 fs.shadow[address] != shadow || fs.control != control) &&
+                ++differences <= 64) {
+                LOG_ERROR(HW_GPU,
+                          "Nx2Perf macro: macro {:#x} write {:#x} = {:#x} taken as same "
+                          "value: register {:#x} -> {:#x}, shadow {:#x} -> {:#x}, ring "
+                          "words {} ({} so far)",
+                          ctx->method, address, value, reg, fs.regs[address], shadow,
+                          fs.shadow[address], split.WritePosition() - ring, differences);
+            }
+        }
+        if (address == 0x157 || address == 0x158) {
+            if (!ctx->borrowed.empty() && fs.parameters.empty()) {
+                fs.parameters.assign(ctx->borrowed.begin(), ctx->borrowed.end());
+            }
+            ++*ctx->dma_reads;
+            if (ctx->macro_index < fs.dma_macros.size()) {
+                fs.dma_macros[ctx->macro_index] = true;
+            }
+            const size_t parameters_before = fs.parameters.size();
+            self->FrontDmaRead(split, fs, ctx->method, address, value);
+            if (ctx->verify_forward && address == 0x158) [[unlikely]] {
+                for (size_t i = parameters_before;
+                     i < fs.parameters.size() && *ctx->verify_word_count < ctx->verify_words->size();
+                     ++i) {
+                    (*ctx->verify_words)[(*ctx->verify_word_count)++] = fs.parameters[i];
+                }
+            }
+            if (ctx->trace) [[unlikely]] {
+                *ctx->trace_line += " [dma";
+                if (address == 0x158) {
+                    for (size_t i = parameters_before; i < fs.parameters.size(); ++i) {
+                        *ctx->trace_line += fmt::format(" {:#x}", fs.parameters[i]);
+                    }
+                } else {
+                    const u32 ram = fs.regs[0x156];
+                    for (u32 i = 0; i < value && ram + i < self->native_data_ram.size(); ++i) {
+                        *ctx->trace_line += fmt::format(" ram[{:#x}]={:#x}", ram + i,
+                                                        self->native_data_ram[ram + i]);
+                    }
+                }
+                *ctx->trace_line += "]";
+            }
+        }
+        return true;
+    }
+
+    static void Batch(FrontJitCtx* ctx, const u32* pairs, u32 count) {
+        auto* const self = ctx->self;
+        auto& fs = *ctx->fs;
+        auto& split = *ctx->split;
+        std::array<u32, 2 * TuringMacroJit::EmitBatch> out;
+        u32 pending = 0;
+        auto effect = VideoCommon::GpuSplit::Effect::None;
+        bool effect_known = false;
+        const auto flush = [&] {
+            if (fs.lean && pending == 0) {
+                return;
+            }
+            split.MacroStateWrites(self, out.data(), pending, effect,
+                                   fs.lean && pending != 0
+                                       ? fs.method_kinds[out[0]]
+                                       : VideoCommon::GpuSplit::AutoMethodKind);
+            pending = 0;
+            effect_known = false;
+        };
+        const bool tracked = fs.control == Regs::ShadowRamControl::Track ||
+                             fs.control == Regs::ShadowRamControl::TrackWithFilter;
+        const bool replay = fs.control == Regs::ShadowRamControl::Replay;
+        for (u32 i = 0; i < count; ++i) {
+            const u32 address = pairs[i * 2];
+            const u32 value = pairs[i * 2 + 1];
+            if (address >= MacroRegistersStart || self->execution_mask[address] ||
+                address == 0x157 || address == 0x158 ||
+                (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
+                IsDrawProgramRegister(address) || pending == out.size() / 2) [[unlikely]] {
+                flush();
+                Emit(ctx, address, value);
+                continue;
+            }
+            if (SameValue(self, fs, address, value)) {
+                continue;
+            }
+            u32 stored = value;
+            if (tracked) {
+                fs.shadow[address] = value;
+            } else if (replay) {
+                stored = fs.shadow[address];
+            }
+            if (!effect_known) {
+                effect = fs.draw_pending ? self->FrontDrawEffect(split, fs)
+                                         : VideoCommon::GpuSplit::Effect::None;
+                effect_known = true;
+            }
+            fs.regs[address] = stored;
+            out[pending * 2] = address;
+            out[pending * 2 + 1] = value;
+            ++pending;
+        }
+        flush();
+    }
+
+    static bool RawEmit(State* st, u32 address, u32 value) {
+        return Emit(static_cast<FrontJitCtx*>(st->user), address, value);
+    }
+
+    static u32 RawRead(State* st, u32 address) {
+        return Read(static_cast<FrontJitCtx*>(st->user), address);
+    }
+
+    static void RawBatch(State* st, const u32* pairs, u32 count) {
+        Batch(static_cast<FrontJitCtx*>(st->user), pairs, count);
+    }
+};
+
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                               FrontState& fs, std::span<const u32> borrowed) {
 #ifdef ARCHITECTURE_x86_64
@@ -2573,6 +2779,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                                     VideoCommon::GpuSplit::FastDrawNeutral);
                     }
                     fs.MarkUnknown(write.method);
+                    SyncFastMasks(fs, write.method);
                     continue;
                 }
                 FrontWrite(split, fs, write.method, write.value, true, true);
@@ -2605,178 +2812,55 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         engine.native_jit->Prepare(engine.native_code, engine.native_code_generation,
                                    options.batch);
         const size_t parameter_count = borrowed.empty() ? fs.parameters.size() : borrowed.size();
-        const auto same_value = [&fs, this](u32 address, u32 value) NX2_FRONT_LAMBDA_INLINE {
-            if (execution_mask[address] || !fs.skip_same) {
-                return false;
-            }
-            if (fs.control == Regs::ShadowRamControl::Track ||
-                fs.control == Regs::ShadowRamControl::TrackWithFilter) {
-                return fs.shadow[address] == value && fs.regs[address] == value;
-            }
-            const u32 stored =
-                fs.control == Regs::ShadowRamControl::Replay ? fs.shadow[address] : value;
-            return fs.regs[address] == stored;
-        };
-        const auto front_read = [&](u32 address) {
-            if (address >= Regs::NUM_REGS) {
-                return 0U;
-            }
-            if (fs.unknown_count != 0 && fs.unknown_regs[address]) [[unlikely]] {
-                fs.Learn(*this, split, address);
-            }
-            return fs.regs[address];
-        };
-        const auto front_emit = [&](u32 address, u32 value) {
-            if (trace) [[unlikely]] {
-                trace_line += fmt::format(" {:#x}={:#x}", address, value);
-            }
-            if (verify_forward && verify_count < verify_writes.size()) [[unlikely]] {
-                verify_writes[verify_count++] = {address, value};
-            }
-            if (address >= MacroRegistersStart) {
-                return false;
-            }
-            if (!options.batch || !same_value(address, value)) {
-                FrontWrite(split, fs, address, value, true, true);
-            } else if (!options.verify) [[likely]] {
-                if (profile) [[unlikely]] {
-                    Profile::Add(Profile::Counter::MethodWrites, 1);
-                    Profile::Add(Profile::Counter::SameValueWrites, 1);
-                }
-            } else {
-                const u64 ring = split.WritePosition();
-                const u32 reg = fs.regs[address];
-                const u32 shadow = fs.shadow[address];
-                const auto control = fs.control;
-                FrontWrite(split, fs, address, value, true, true);
-                static u64 differences{};
-                if ((split.WritePosition() != ring || fs.regs[address] != reg ||
-                     fs.shadow[address] != shadow || fs.control != control) &&
-                    ++differences <= 64) {
-                    LOG_ERROR(HW_GPU,
-                              "Nx2Perf macro: macro {:#x} write {:#x} = {:#x} taken as same "
-                              "value: register {:#x} -> {:#x}, shadow {:#x} -> {:#x}, ring "
-                              "words {} ({} so far)",
-                              method, address, value, reg, fs.regs[address], shadow,
-                              fs.shadow[address], split.WritePosition() - ring, differences);
-                }
-            }
-            if (address == 0x157 || address == 0x158) {
-                if (!borrowed.empty() && fs.parameters.empty()) {
-                    fs.parameters.assign(borrowed.begin(), borrowed.end());
-                }
-                ++dma_reads;
-                if (macro_index < fs.dma_macros.size()) {
-                    fs.dma_macros[macro_index] = true;
-                }
-                const size_t parameters_before = fs.parameters.size();
-                FrontDmaRead(split, fs, method, address, value);
-                if (verify_forward && address == 0x158) [[unlikely]] {
-                    for (size_t i = parameters_before;
-                         i < fs.parameters.size() && verify_word_count < verify_words.size();
-                         ++i) {
-                        verify_words[verify_word_count++] = fs.parameters[i];
-                    }
-                }
-                if (trace) [[unlikely]] {
-                    trace_line += " [dma";
-                    if (address == 0x158) {
-                        for (size_t i = parameters_before; i < fs.parameters.size(); ++i) {
-                            trace_line += fmt::format(" {:#x}", fs.parameters[i]);
-                        }
-                    } else {
-                        const u32 ram = fs.regs[0x156];
-                        for (u32 i = 0; i < value && ram + i < native_data_ram.size(); ++i) {
-                            trace_line += fmt::format(" ram[{:#x}]={:#x}", ram + i,
-                                                      native_data_ram[ram + i]);
-                        }
-                    }
-                    trace_line += "]";
-                }
-            }
-            return true;
-        };
+        FrontJitCtx jit_ctx;
+        jit_ctx.self = this;
+        jit_ctx.fs = &fs;
+        jit_ctx.split = &split;
+        jit_ctx.borrowed = borrowed;
+        jit_ctx.method = method;
+        jit_ctx.macro_index = macro_index;
+        jit_ctx.trace = trace;
+        jit_ctx.profile = profile;
+        jit_ctx.verify_forward = verify_forward;
+        jit_ctx.trace_line = &trace_line;
+        jit_ctx.verify_writes = &verify_writes;
+        jit_ctx.verify_count = &verify_count;
+        jit_ctx.verify_words = &verify_words;
+        jit_ctx.verify_word_count = &verify_word_count;
+        jit_ctx.dma_reads = &dma_reads;
+        jit_ctx.options = options;
         const TuringMacroJit::Options jit_options{.batch_emits = options.batch,
                                                   .keep_state = options.keep_state};
         static constexpr bool state_batch_enabled = true;
         const bool state_batch = state_batch_enabled && options.batch && !options.verify &&
                                  !trace && !verify_forward &&
                                  (!profile || !Profile::FastPathsDisabled());
-        const auto batch_emit = [&](const u32* pairs, u32 count) {
-            std::array<u32, 2 * TuringMacroJit::EmitBatch> out;
-            u32 pending = 0;
-            auto effect = VideoCommon::GpuSplit::Effect::None;
-            bool effect_known = false;
-            const auto flush = [&] {
-                if (fs.lean && pending == 0) {
-                    return;
+        TuringMacroJit::FastAccess fast_access{};
+        if (!trace) {
+            fast_access.regs = fs.regs.data();
+            fast_access.read_mask = fs.fast_read_mask.data();
+            fast_access.regs_limit = Regs::NUM_REGS;
+            fast_access.control_method = MAXWELL3D_REG_INDEX(shadow_ram_control);
+            if (!profile && fs.skip_same && !fs.verify && !options.verify &&
+                !FrontVerifyEnabled() && !verify_forward &&
+                fs.control != Regs::ShadowRamControl::Replay) {
+                fast_access.skip_mask = fs.fast_skip_mask.data();
+                if (fs.control == Regs::ShadowRamControl::Track ||
+                    fs.control == Regs::ShadowRamControl::TrackWithFilter) {
+                    fast_access.shadow = fs.shadow.data();
                 }
-                split.MacroStateWrites(this, out.data(), pending, effect,
-                                       fs.lean && pending != 0
-                                           ? fs.method_kinds[out[0]]
-                                           : VideoCommon::GpuSplit::AutoMethodKind);
-                pending = 0;
-                effect_known = false;
-            };
-            const bool tracked = fs.control == Regs::ShadowRamControl::Track ||
-                                 fs.control == Regs::ShadowRamControl::TrackWithFilter;
-            const bool replay = fs.control == Regs::ShadowRamControl::Replay;
-            for (u32 i = 0; i < count; ++i) {
-                const u32 address = pairs[i * 2];
-                const u32 value = pairs[i * 2 + 1];
-                if (address >= MacroRegistersStart || execution_mask[address] ||
-                    address == 0x157 || address == 0x158 ||
-                    (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
-                    IsDrawProgramRegister(address) || pending == out.size() / 2) [[unlikely]] {
-                    flush();
-                    front_emit(address, value);
-                    continue;
-                }
-                if (same_value(address, value)) {
-                    continue;
-                }
-                u32 stored = value;
-                if (tracked) {
-                    fs.shadow[address] = value;
-                } else if (replay) {
-                    stored = fs.shadow[address];
-                }
-                if (!effect_known) {
-                    effect = fs.draw_pending ? FrontDrawEffect(split, fs)
-                                             : VideoCommon::GpuSplit::Effect::None;
-                    effect_known = true;
-                }
-                fs.regs[address] = stored;
-                out[pending * 2] = address;
-                out[pending * 2 + 1] = value;
-                ++pending;
             }
-            flush();
-        };
-        struct BatchingEmitter {
-            decltype(front_emit)& scalar;
-            decltype(batch_emit)& batch;
-            bool operator()(u32 address, u32 value) const {
-                return scalar(address, value);
-            }
-            void Batch(const u32* pairs, u32 count) const {
-                batch(pairs, count);
-            }
-        };
-        struct ScalarEmitter {
-            decltype(front_emit)& scalar;
-            bool operator()(u32 address, u32 value) const {
-                return scalar(address, value);
-            }
-        };
+        }
         const auto result =
             state_batch
-                ? engine.native_jit->Execute(start, fs.parameters, borrowed,
-                                             std::span<u32>{native_data_ram}, front_read,
-                                             BatchingEmitter{front_emit, batch_emit}, jit_options)
-                : engine.native_jit->Execute(start, fs.parameters, borrowed,
-                                             std::span<u32>{native_data_ram}, front_read,
-                                             ScalarEmitter{front_emit}, jit_options);
+                ? engine.native_jit->ExecuteRaw(
+                      start, fs.parameters, borrowed, std::span<u32>{native_data_ram}, &jit_ctx,
+                      &FrontJitCtx::RawEmit, &FrontJitCtx::RawRead, &FrontJitCtx::RawBatch,
+                      fast_access, jit_options)
+                : engine.native_jit->ExecuteRaw(
+                      start, fs.parameters, borrowed, std::span<u32>{native_data_ram}, &jit_ctx,
+                      &FrontJitCtx::RawEmit, &FrontJitCtx::RawRead, nullptr, fast_access,
+                      jit_options);
         if (!result.success) {
             engine.native_execution_failed = true;
             LOG_ERROR(HW_GPU, "Native MME (JIT, split front) failed: start={:#x}, consumed={}/{}, error={}",
@@ -3139,6 +3223,7 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
             fs.regs[i] = expected[i];
             fs.shadow[i] = shadow_state.reg_array[i];
             fs.ForgetUnknown(i);
+            SyncFastMasks(fs, i);
             continue;
         }
         if (fs.regs[i] != expected[i]) {
@@ -3168,6 +3253,9 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
             }
             fs.shadow[i] = shadow_state.reg_array[i];
         }
+    }
+    for (u32 i = 0; i < Regs::NUM_REGS; ++i) {
+        SyncFastMasks(fs, i);
     }
     if ((checks & 63) == 1) {
         LOG_INFO(HW_GPU, "Split front register checks: {} done, {} differences", checks, differences);
