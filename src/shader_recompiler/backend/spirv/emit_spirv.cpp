@@ -672,7 +672,29 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
                                      IR::Program& program, Bindings& bindings,
                                      std::vector<u32>& code) {
     Bindings next_bindings = bindings;
-    EmitContext ctx{profile, runtime_info, program, next_bindings};
+    const std::optional<u32> tensor_scratch_word{ReserveCooperativeHmmaScratch(profile, program)};
+    const bool cooperative_hmma{tensor_scratch_word.has_value() ||
+                                UsesCooperativeHmma(profile, program)};
+    EmitContext ctx{profile, runtime_info, program, next_bindings, cooperative_hmma};
+    ctx.tensor_scratch_word = tensor_scratch_word;
+    if (tensor_scratch_word) {
+        ctx.hmma_chained_results = FindChainedHmmaResults(program);
+        ctx.hmma_pairs = FindHmmaPairs(program, ctx.hmma_chained_results);
+        for (const auto& entry : ctx.hmma_pairs) {
+            ctx.hmma_pair_seconds.insert(entry.second);
+        }
+        ctx.hmma_operand_sources = FindHmmaOperandSources(program, ctx.hmma_pairs);
+        if (!HmmaEmissionOrderHolds(program, ctx.hmma_chained_results, ctx.hmma_pairs,
+                                    ctx.hmma_operand_sources)) {
+            LOG_WARNING(Shader_SPIRV,
+                        "HMMA matrix reuse would precede its source; shader keeps the plain "
+                        "cooperative path");
+            ctx.hmma_chained_results.clear();
+            ctx.hmma_pairs.clear();
+            ctx.hmma_pair_seconds.clear();
+            ctx.hmma_operand_sources.clear();
+        }
+    }
     DefineSoftwareMatrixFunctions(ctx, program);
     if (ctx.error) {
         return std::move(ctx.error);
