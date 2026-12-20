@@ -7,8 +7,12 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// Ported from https://github.com/zortos293/Lichii/commit/8ff6f228486bffa0d403e05dd47365e0b6a60da0
+// Ported from https://github.com/zortos293/Lichii/commit/617b3864a68c493ea49d0b83824c80be9782dc75
+
 #pragma once
 
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -25,6 +29,8 @@ namespace FileSys {
 
 struct FileReference : public Common::IntrusiveListBaseNode<FileReference> {
     std::shared_ptr<Common::FS::IOFile> file{};
+    size_t active_reads{};
+    size_t pending_closes{};
 };
 
 class RealVfsFile;
@@ -57,13 +63,14 @@ private:
     ReferenceListType open_references;
     ReferenceListType closed_references;
     std::mutex list_lock;
+    std::condition_variable reads_cv;
     size_t num_open_files{};
     bool in_dtor = false;
 
 private:
     friend class RealVfsFile;
-    std::unique_lock<std::mutex> RefreshReference(const std::string& path, OpenMode perms,
-                                                  FileReference& reference);
+    void RefreshReferenceLocked(const std::string& path, OpenMode perms,
+                                FileReference& reference);
     void DropReference(std::unique_ptr<FileReference>&& reference, const std::string& path);
 
 private:
@@ -72,6 +79,8 @@ private:
                                   OpenMode perms = OpenMode::Read);
 
 private:
+    void CloseCachedReferenceLocked(std::unique_lock<std::mutex>& lock, const std::string& path);
+    void CloseReferenceLocked(FileReference& reference);
     void EvictSingleReferenceLocked();
     void InsertReferenceIntoListLocked(FileReference& reference);
     void RemoveReferenceFromListLocked(FileReference& reference);

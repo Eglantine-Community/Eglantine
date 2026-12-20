@@ -144,6 +144,8 @@ public:
         }
     }
 
+    [[nodiscard]] size_t ReadAt(u64 offset, std::span<u8> data) const;
+
     template <typename T>
         requires std::is_trivially_copyable_v<T>
     [[nodiscard]] size_t ReadSpan(std::span<T> data) const {
@@ -210,6 +212,9 @@ private:
     FileType file_type{};
 
     std::FILE* file = nullptr;
+#ifdef _WIN32
+    void* overlapped_handle = nullptr;
+#endif
 };
 
 }
