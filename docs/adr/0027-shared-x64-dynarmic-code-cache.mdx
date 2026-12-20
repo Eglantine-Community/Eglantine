@@ -1,0 +1,80 @@
+---
+title: "ADR 0027: Shared x64 Dynarmic process code cache"
+sidebar_label: "0027 Shared x64 code cache"
+---
+
+# ADR 0027: Shared x64 Dynarmic process code cache
+
+- Status: Accepted
+- Date: 2026-12-20
+
+## Context
+
+On x86-64, every emulated core of a multicore process created its own Dynarmic
+A64 code cache, block map, and fast dispatch table. The same guest blocks were
+translated, optimized, and emitted once per core that ran them, and each core
+reserved its own configured code-cache address range. Guest instruction-cache
+invalidation and fastmem recompilation also only cleared one core's blocks.
+
+Sharing emitted x64 code across cores requires per-Jit state to be loaded from
+the Jit state instead of embedded as absolute runtime addresses, a cross-core
+invalidation path, and a safe way to relink published branches while other
+cores run code from the same buffer.
+
+## Decision
+
+`Dynarmic::A64::SharedCodeCache` owns the x64 `BlockOfCode`, its `A64EmitX64`
+emitter, block descriptors, and invalidation state. `MakeSharedCodeCache`
+returns a cache on x86-64 when the backend can share executable memory and
+returns `nullptr` under `DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT`; a `Jit` created
+with a null or missing shared cache receives a private cache with the same
+mechanics.
+
+`KProcess` creates one shared cache per 64-bit multicore process on x86-64 and
+passes it to every `ArmDynarmic64`. `MakeJit` only attaches the cache when the
+process has a page table, is not in deterministic single-core mode, is not
+Paranoid, and uses no cycle counting or memory-abort halt checks; otherwise
+each core keeps its private cache. The shared cache size is twice the
+configured per-core cache size, capped at 2,048 MiB.
+
+Emitted A64 code reads per-Jit `UserCallbacks`, `UserConfig`, TPIDR pointers,
+exclusive-monitor slot pointers, and each Jit's own fast dispatch table from
+`A64JitState`. The fast dispatch table and return stack buffer remain per Jit.
+A seqlock-protected, lock-free 65,536-entry directory lets cores resolve blocks
+published by another core without taking the cache mutex; misses fall back to
+the shared block map under a shared lock and translation/emission under an
+exclusive lock.
+
+Published branch sites in shared mode use 4-byte aligned rel32 compact exits
+relinked with one atomic store, with a shared unlinked-exit stub per target.
+Return-stack-buffer code-pointer immediates are padded so the 8-byte immediate
+is 8-byte aligned and relinked with one atomic 8-byte store. Range invalidation
+records pending ranges, bumps an invalidation generation and halts other Jits;
+applying ranges drops blocks from the directory, bumps the cache epoch so every
+Jit clears its RSB and fast dispatch table, and leaves old code readable until a
+full cache clear. Full clears wait until no Jit is executing code.
+
+A fastmem fault that recompiles one block surgically evicts only that
+descriptor from the shared directory, the faulting Jit's fast dispatch table
+and RSB, and records the descriptor in a small ring that other Jits apply
+before their next run. It does not halt all cores or flush every fast dispatch
+table.
+
+`MemoryReadCode` caches host pointers for 64 guest code pages, validated by a
+shared invalidation generation and a guest page-table map generation that
+increments on mapping, protection, and page-claim changes.
+
+## Consequences
+
+Cores of one x86-64 process compile each guest block once and reuse it through
+the lock-free directory, and invalidation or fastmem recompilation propagates
+to every core. Per-core caching behavior is unchanged when the shared cache
+cannot be used (W^X builds, Paranoid, debugging memory-abort checks, missing
+page table, deterministic mode, or non-multicore processes).
+
+Shared-mode relinking relies on compact atomic rel32 exits and aligned 8-byte
+RSB immediates rather than the private cache's in-place multi-byte jump and
+move patches. Host call/return and the full Lichii code-generation option
+suite (K4) can later replace shared-mode RSB handling with host call/return.
+The ARM64 equivalent (U12), cross-launch code persistence (U3), and
+relocation/fastmem flat maps (U13) remain separate work.

@@ -12,6 +12,10 @@
 
 namespace Dynarmic::A64 {
 
+std::shared_ptr<SharedCodeCache> MakeSharedCodeCache() {
+    return nullptr;
+}
+
 struct Jit::Impl final {
     explicit Impl(UserConfig conf_) : conf(std::move(conf_)) {}
 

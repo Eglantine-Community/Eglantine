@@ -89,6 +89,7 @@ public:
 
     u8* GetPointer(Common::ProcessAddress vaddr);
     u8* GetPointerSilent(Common::ProcessAddress vaddr);
+    [[nodiscard]] u64 GetMapGeneration() const noexcept;
     [[nodiscard]] bool TryReadNormalPage(Common::ProcessAddress addr, void* dst, size_t size) const;
 
     template <typename T>

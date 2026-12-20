@@ -64,6 +64,7 @@ struct Memory::Impl final : PageClaimSink {
     explicit Impl(Core::System& system_) : system{system_} {}
 
     void SetCurrentPageTable(Kernel::KProcess& process) {
+        map_generation.fetch_add(1, std::memory_order_release);
         current_page_table = &process.GetPageTable().GetImpl();
 
         if (process.IsApplication() && Settings::IsFastmemEnabled()) {
@@ -121,6 +122,7 @@ struct Memory::Impl final : PageClaimSink {
                        Common::MemoryPermission perms) {
         ASSERT_MSG((size & YUZU_PAGEMASK) == 0, "non-page aligned size: {:016X}", size);
         ASSERT_MSG((vaddr & YUZU_PAGEMASK) == 0, "non-page aligned base: {:016X}", vaddr);
+        map_generation.fetch_add(1, std::memory_order_release);
 
         if (!current_page_table->fastmem_arena) {
             return;
@@ -724,6 +726,7 @@ struct Memory::Impl final : PageClaimSink {
 
         const auto end = base + size;
         ASSERT_MSG(end <= page_table.entries.size(), "out of range mapping at {:016X}", base + page_table.entries.size());
+        map_generation.fetch_add(1, std::memory_order_release);
 
         if (!target) {
             ASSERT_MSG(type != Common::PageType::Memory,
@@ -1115,6 +1118,7 @@ struct Memory::Impl final : PageClaimSink {
     std::array<VideoCore::RasterizerDownloadArea, Core::Hardware::NUM_CPU_CORES> rasterizer_read_areas{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
+    std::atomic<u64> map_generation{1};
     RasterizerReadTraps armed_read_traps;
     std::mutex read_trap_mutex;
     std::atomic<bool> page_tracker_enabled{};
@@ -1201,6 +1205,10 @@ u8* Memory::GetPointer(Common::ProcessAddress vaddr) {
 
 u8* Memory::GetPointerSilent(Common::ProcessAddress vaddr) {
     return impl->GetPointerSilent(vaddr);
+}
+
+u64 Memory::GetMapGeneration() const noexcept {
+    return impl->map_generation.load(std::memory_order_acquire);
 }
 
 bool Memory::TryReadNormalPage(Common::ProcessAddress addr, void* dst, size_t size) const {

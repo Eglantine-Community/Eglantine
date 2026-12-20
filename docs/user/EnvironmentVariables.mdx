@@ -15,7 +15,7 @@ The **Performance > GPU** page writes its switches to `nx2_switches.txt` instead
 
 | Variable | Value | Overrides | Platforms | Notes |
 | --- | --- | --- | --- | --- |
-| `EDEN_JIT_CODE_CACHE_MB` | `32`–`1024`, MiB per core | Performance > RAM > Cache > JIT code cache size per core | Hosts with configurable cache size (not ARM64, Solaris, NetBSD, DragonFly BSD, OpenBSD) | Clamped to 32–1024. Hosts with a fixed cache always use 128 MiB. |
+| `EDEN_JIT_CODE_CACHE_MB` | `32`–`1024`, MiB per core | Performance > RAM > Cache > JIT code cache size per core | Hosts with configurable cache size (not ARM64, Solaris, NetBSD, DragonFly BSD, OpenBSD) | Clamped to 32–1024. Hosts with a fixed cache always use 128 MiB. On x86-64 multicore processes the shared process cache uses twice the value, capped at 2,048 MiB. |
 | `EDEN_JIT_COMPILE_ORIGIN` | `1` enables; `0` or unset disables | General → Debug → Enable JIT Compile Diagnostics | All platforms using Dynarmic | Takes effect when a game starts. |
 | `EDEN_NX2_AUTO_STUB` | Any value (presence; use `1`) | General → Debug → Enable Auto-Stub | All platforms | Only the variable's presence is checked, so `EDEN_NX2_AUTO_STUB=0` also turns auto-stubbing on. Unset it to turn it off. |
 | `EDEN_NX2_DEBUG_SERVER` | `<port>` or `<host>:<port>` | General → Debug → MCP → Start Debug Session Automatically and Debug server port | Desktop settings; server code is shared | Takes precedence over the saved setting. Only loopback hosts are accepted. See [NX2 Debug MCP](../nx2/debug-mcp.mdx). |
