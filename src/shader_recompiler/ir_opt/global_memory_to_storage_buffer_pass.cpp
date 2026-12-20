@@ -65,6 +65,24 @@ using StorageInstVector = small_vector<StorageInst, 24>;
 using StorageWritesSet =
     flat_set<StorageBufferAddr, std::less<StorageBufferAddr>, small_vector<StorageBufferAddr, 16>>;
 
+struct PointerArray {
+    StorageBufferAddr first;
+    u32 stride;
+};
+
+struct NativeCandidates {
+    small_vector<StorageBufferAddr, 4> pointers;
+    small_vector<PointerArray, 2> arrays;
+    bool complete{};
+    const IR::Block* pruned_at{};
+};
+
+struct RoutedAccess {
+    IR::Inst* inst;
+    StorageBufferSet buffers;
+    small_vector<PointerArray, 2> arrays;
+};
+
 struct StorageInfo {
     StorageBufferSet set;
     StorageInstVector to_replace;
@@ -75,7 +93,8 @@ struct StorageInfo {
     std::unordered_map<const IR::Inst*, std::optional<StorageBufferAddr>> unbiased_tracks;
     std::unordered_set<const IR::Inst*> biased_exhausted;
     std::unordered_set<const IR::Inst*> unbiased_exhausted;
-    std::unordered_map<const IR::Inst*, small_vector<StorageBufferAddr, 4>> native_candidates;
+    std::unordered_map<const IR::Inst*, NativeCandidates> native_candidates;
+    std::vector<RoutedAccess> routed;
     std::unordered_set<const IR::Inst*> native_dynamic;
     bool native_runtime_bounds{};
     bool bind_competing_loaded{true};
@@ -1031,43 +1050,91 @@ std::optional<std::pair<u32, u32>> DynamicPointerSlots(const IR::Value& offset) 
     return std::pair{base, *stride};
 }
 
-void CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u32>, 4>& slots,
+bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u32>, 4>& slots,
                          std::unordered_set<const IR::Inst*>& visited) {
     if (offset.IsImmediate()) {
         if (std::ranges::find(slots, std::pair{offset.U32(), 0U}) == slots.end()) {
             slots.emplace_back(offset.U32(), 0U);
         }
-        return;
+        return true;
     }
     const IR::Inst* const inst{offset.InstRecursive()};
     if (!visited.insert(inst).second) {
-        return;
+        return true;
     }
     if (const auto pattern{DynamicPointerSlots(offset)}) {
         if (std::ranges::find(slots, *pattern) == slots.end()) {
             slots.push_back(*pattern);
         }
-        return;
+        return true;
     }
     switch (inst->GetOpcode()) {
-    case IR::Opcode::Phi:
+    case IR::Opcode::Phi: {
+        bool complete{true};
         for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-            CollectPointerSlots(inst->Arg(arg), slots, visited);
+            complete &= CollectPointerSlots(inst->Arg(arg), slots, visited);
         }
-        break;
-    case IR::Opcode::SelectU32:
-        CollectPointerSlots(inst->Arg(1), slots, visited);
-        CollectPointerSlots(inst->Arg(2), slots, visited);
-        break;
+        return complete;
+    }
+    case IR::Opcode::SelectU32: {
+        const bool lhs{CollectPointerSlots(inst->Arg(1), slots, visited)};
+        return CollectPointerSlots(inst->Arg(2), slots, visited) && lhs;
+    }
     default:
-        break;
+        return false;
     }
 }
 
-small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_addr,
-                                                           Environment& env, bool& dynamic,
-                                                           StorageInfo& info) {
-    small_vector<StorageBufferAddr, 4> candidates;
+NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& env, bool& dynamic,
+                                         StorageInfo& info, const TrackingConditions& conditions) {
+    NativeCandidates result;
+    auto& candidates{result.pointers};
+    std::unordered_map<const IR::Inst*, bool> sources;
+    std::unordered_set<const IR::Inst*> foreign_loads;
+    {
+        std::deque<std::pair<const IR::Inst*, bool>> queue{{low_addr.InstRecursive(), false}};
+        std::array<std::unordered_set<const IR::Inst*>, 2> seen;
+        while (!queue.empty()) {
+            const auto [inst, foreign] = queue.front();
+            queue.pop_front();
+            if (!seen[foreign].insert(inst).second) {
+                continue;
+            }
+            const auto follow = [&](const IR::Value& value, bool next_foreign) {
+                if (!value.IsImmediate()) {
+                    queue.emplace_back(value.InstRecursive(), next_foreign);
+                }
+            };
+            switch (inst->GetOpcode()) {
+            case IR::Opcode::IAdd32:
+            case IR::Opcode::Phi:
+                for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                    follow(inst->Arg(arg), foreign || (inst->GetOpcode() == IR::Opcode::Phi &&
+                                                       conditions.IsBackEdge(inst, arg)));
+                }
+                break;
+            case IR::Opcode::SelectU32:
+                follow(inst->Arg(1), foreign);
+                follow(inst->Arg(2), foreign);
+                break;
+            case IR::Opcode::ShuffleIndex:
+                follow(inst->Arg(0), true);
+                break;
+            case IR::Opcode::CompositeExtractU32x2:
+                if (inst->Arg(1).IsImmediate() && inst->Arg(1).U32() == 0) {
+                    follow(inst->Arg(0), foreign);
+                }
+                break;
+            case IR::Opcode::LoadGlobal64:
+                if (foreign) {
+                    foreign_loads.insert(inst);
+                }
+                break;
+            default:
+                break;
+            }
+        }
+    }
     small_vector<const IR::Inst*, 16> pending{low_addr.InstRecursive()};
     std::unordered_set<const IR::Inst*> visited{pending.front()};
     const auto enqueue = [&](const IR::Value& value) {
@@ -1086,8 +1153,13 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                 static constexpr u32 max_slots{16};
                 small_vector<std::pair<u32, u32>, 4> slots;
                 std::unordered_set<const IR::Inst*> slot_visited;
-                CollectPointerSlots(offset, slots, slot_visited);
+                const bool complete{CollectPointerSlots(offset, slots, slot_visited) &&
+                                    !slots.empty()};
                 for (const auto& [first, stride] : slots) {
+                    if (stride != 0) {
+                        result.arrays.push_back(
+                            {.first{.index = index.U32(), .offset = first}, .stride = stride});
+                    }
                     for (u32 slot = 0; slot < (stride ? max_slots : 1U); ++slot) {
                         const StorageBufferAddr pointer{.index = index.U32(),
                                                         .offset = first + slot * stride};
@@ -1099,17 +1171,19 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                         }
                     }
                 }
+                sources.emplace(inst, complete);
                 break;
             }
             if (!index.IsImmediate() || !offset.IsImmediate()) {
                 break;
             }
             const StorageBufferAddr pointer{.index = index.U32(), .offset = offset.U32()};
-            if (Common::IsAligned(pointer.offset, 8) &&
-                std::ranges::find(candidates, pointer) == candidates.end() &&
-                env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)) {
+            const bool is_pointer{Common::IsAligned(pointer.offset, 8) &&
+                                  env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)};
+            if (is_pointer && std::ranges::find(candidates, pointer) == candidates.end()) {
                 candidates.push_back(pointer);
             }
+            sources.emplace(inst, is_pointer);
             break;
         }
         case IR::Opcode::IAdd32:
@@ -1160,16 +1234,19 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                 break;
             }
             const u32 indirect{static_cast<u32>(holder_offset)};
+            bool table_complete{true};
             const auto add = [&](const StorageBufferAddr& pointer, bool table) {
                 if (std::ranges::find(candidates, pointer) != candidates.end()) {
                     return;
                 }
                 if (table && env.ShaderStage() != Stage::Compute) {
+                    table_complete = false;
                     return;
                 }
                 if (table) {
                     info.tables_seen = true;
                     if (!info.tables_enabled) {
+                        table_complete = false;
                         return;
                     }
                     if (std::ranges::find(info.table_candidates, pointer) ==
@@ -1180,27 +1257,54 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                 candidates.push_back(pointer);
                 dynamic = true;
             };
-            small_vector<std::pair<const IR::Inst*, bool>, 4> holders{{holder_root, false}};
-            std::unordered_set<const IR::Inst*> holder_visited{holder_root};
+            small_vector<std::tuple<const IR::Inst*, bool, bool>, 4> holders{
+                {holder_root, false, foreign_loads.contains(inst)}};
+            std::array<std::unordered_set<const IR::Inst*>, 2> holder_visited;
+            holder_visited[std::get<2>(holders.front())].insert(holder_root);
             for (size_t pending_holder = 0; pending_holder < holders.size(); ++pending_holder) {
-                const auto [holder, via_phi] = holders[pending_holder];
-                const auto enqueue_holder = [&](const IR::Value& value, bool branch) {
-                    if (!value.IsImmediate() && holders.size() < 8 &&
-                        holder_visited.insert(value.InstRecursive()).second) {
-                        holders.emplace_back(value.InstRecursive(), via_phi || branch);
+                const auto [holder, via_phi, foreign] = holders[pending_holder];
+                const auto enqueue_holder = [&](const IR::Value& value, bool branch,
+                                                bool back_edge = false) {
+                    const bool next_foreign{foreign || back_edge};
+                    if (value.IsImmediate() ||
+                        (holders.size() >= 8 &&
+                         !holder_visited[next_foreign].contains(value.InstRecursive()))) {
+                        table_complete = false;
+                        return;
+                    }
+                    if (holder_visited[next_foreign].insert(value.InstRecursive()).second) {
+                        holders.emplace_back(value.InstRecursive(), via_phi || branch,
+                                             next_foreign);
                     }
                 };
                 switch (holder->GetOpcode()) {
                 case IR::Opcode::CompositeExtractU32x2:
                     if (holder->Arg(1).IsImmediate() && holder->Arg(1).U32() == 0) {
                         enqueue_holder(holder->Arg(0), false);
+                    } else {
+                        table_complete = false;
                     }
                     continue;
-                case IR::Opcode::Phi:
+                case IR::Opcode::Phi: {
+                    small_vector<size_t, 4> feasible;
                     for (size_t arg = 0; arg < holder->NumArgs(); ++arg) {
-                        enqueue_holder(holder->Arg(arg), true);
+                        if (foreign || conditions.AllowsPhi(holder, arg)) {
+                            feasible.push_back(arg);
+                        }
+                    }
+                    if (feasible.empty()) {
+                        for (size_t arg = 0; arg < holder->NumArgs(); ++arg) {
+                            feasible.push_back(arg);
+                        }
+                    } else if (feasible.size() < holder->NumArgs()) {
+                        result.pruned_at = conditions.current;
+                    }
+                    for (const size_t arg : feasible) {
+                        enqueue_holder(holder->Arg(arg), feasible.size() > 1,
+                                       conditions.IsBackEdge(holder, arg));
                     }
                     continue;
+                }
                 case IR::Opcode::SelectU32:
                     enqueue_holder(holder->Arg(1), true);
                     enqueue_holder(holder->Arg(2), true);
@@ -1209,9 +1313,11 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                 case IR::Opcode::GetCbufU32x2:
                     break;
                 default:
+                    table_complete = false;
                     continue;
                 }
                 if (!holder->Arg(0).IsImmediate()) {
+                    table_complete = false;
                     continue;
                 }
                 const u32 index{holder->Arg(0).U32()};
@@ -1221,14 +1327,22 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                     if (Common::IsAligned(pointer.offset, 8) &&
                         env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)) {
                         add(pointer, via_phi || !holder_addr);
+                    } else {
+                        table_complete = false;
                     }
                     continue;
                 }
                 static constexpr u32 max_slots{16};
                 small_vector<std::pair<u32, u32>, 4> slots;
                 std::unordered_set<const IR::Inst*> slot_visited;
-                CollectPointerSlots(holder->Arg(1), slots, slot_visited);
+                table_complete &=
+                    CollectPointerSlots(holder->Arg(1), slots, slot_visited) && !slots.empty();
                 for (const auto& [first, stride] : slots) {
+                    if (stride != 0) {
+                        result.arrays.push_back(
+                            {.first{.index = index, .offset = first, .indirect = indirect},
+                             .stride = stride});
+                    }
                     for (u32 slot = 0; slot < (stride ? max_slots : 1U); ++slot) {
                         const StorageBufferAddr pointer{
                             .index = index, .offset = first + slot * stride, .indirect = indirect};
@@ -1240,15 +1354,59 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                     }
                 }
             }
+            sources.emplace(inst, table_complete);
             break;
         }
         default:
             break;
         }
     }
-    return candidates;
+    std::unordered_map<const IR::Inst*, bool> complete;
+    for (const IR::Inst* const inst : pending) {
+        complete.emplace(inst, true);
+    }
+    const auto is_complete = [&](const IR::Value& value) {
+        return !value.IsImmediate() && complete.at(value.InstRecursive());
+    };
+    for (bool changed{true}; changed;) {
+        changed = false;
+        for (const IR::Inst* const inst : pending) {
+            bool value{};
+            switch (inst->GetOpcode()) {
+            case IR::Opcode::IAdd32:
+                value = is_complete(inst->Arg(0)) || is_complete(inst->Arg(1));
+                break;
+            case IR::Opcode::Phi:
+                value = true;
+                for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                    value &= is_complete(inst->Arg(arg));
+                }
+                break;
+            case IR::Opcode::SelectU32:
+                value = is_complete(inst->Arg(1)) && is_complete(inst->Arg(2));
+                break;
+            case IR::Opcode::ShuffleIndex:
+                value = is_complete(inst->Arg(0));
+                break;
+            case IR::Opcode::CompositeExtractU32x2:
+                value = inst->Arg(1).IsImmediate() && inst->Arg(1).U32() == 0 &&
+                        is_complete(inst->Arg(0));
+                break;
+            default: {
+                const auto source{sources.find(inst)};
+                value = source != sources.end() && source->second;
+                break;
+            }
+            }
+            if (value != complete[inst]) {
+                complete[inst] = value;
+                changed = true;
+            }
+        }
+    }
+    result.complete = complete.at(low_addr.InstRecursive());
+    return result;
 }
-
 void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env,
                            const TrackingConditions& conditions) {
     static constexpr Bias nvn_bias{
@@ -1274,16 +1432,22 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
     if (native && !low_addr.IsImmediate()) {
         const IR::Inst* const start{low_addr.InstRecursive()};
         auto it{info.native_candidates.find(start)};
+        if (it != info.native_candidates.end() && it->second.pruned_at &&
+            it->second.pruned_at != conditions.current) {
+            info.native_candidates.erase(it);
+            it = info.native_candidates.end();
+        }
         if (it == info.native_candidates.end()) {
             bool dynamic{};
             it = info.native_candidates
-                     .emplace(start, NativePointerCandidates(low_addr, env, dynamic, info))
+                     .emplace(start, NativePointerCandidates(low_addr, env, dynamic, info,
+                                                              conditions))
                      .first;
             if (dynamic) {
                 info.native_dynamic.insert(start);
             }
         }
-        const auto& candidates{it->second};
+        const auto& candidates{it->second.pointers};
         const bool has_loaded_pointer{std::ranges::any_of(
             candidates, [](const StorageBufferAddr& c) { return c.indirect != ~0U; })};
         if (paired_found &&
@@ -1291,9 +1455,12 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         } else if (candidates.size() > 1 || paired_found ||
                    (!candidates.empty() && info.native_dynamic.contains(start))) {
             bool accepted{};
+            RoutedAccess routed{.inst = &inst, .arrays = it->second.arrays};
+            bool all_bound{it->second.complete};
             if (paired_found) {
                 info.competing_loaded_bound = true;
                 info.set.insert(*storage_buffer);
+                routed.buffers.insert(*storage_buffer);
                 if (IsGlobalMemoryWrite(inst)) {
                     info.writes.insert(*storage_buffer);
                 }
@@ -1311,11 +1478,13 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
                         (takes_binding(candidate) ? 1U : 0U) +
                         (candidate.indirect != ~0U && takes_binding(holder) ? 1U : 0U)};
                     if (info.table_used + added > info.table_budget) {
+                        all_bound = false;
                         continue;
                     }
                     info.table_used += added;
                 }
                 info.set.insert(candidate);
+                routed.buffers.insert(candidate);
                 if (IsGlobalMemoryWrite(inst)) {
                     info.writes.insert(candidate);
                 }
@@ -1327,6 +1496,9 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
             }
             if (accepted) {
                 info.native_runtime_bounds = true;
+                if (all_bound) {
+                    info.routed.push_back(std::move(routed));
+                }
                 return;
             }
         } else if (candidates.size() == 1 && !paired_found) {
@@ -1926,6 +2098,39 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
             .is_written = info.writes.contains(storage_buffer),
             .indirect_offset = storage_buffer.indirect,
         });
+    }
+    std::map<std::vector<u32>, u32> route_indices;
+    for (RoutedAccess& routed : info.routed) {
+        for (const PointerArray& array : routed.arrays) {
+            for (const StorageBufferAddr& buffer : info.set) {
+                if (buffer.index == array.first.index &&
+                    buffer.indirect == array.first.indirect &&
+                    buffer.offset >= array.first.offset &&
+                    (buffer.offset - array.first.offset) % array.stride == 0) {
+                    routed.buffers.insert(buffer);
+                }
+            }
+        }
+        if (routed.buffers.size() == info.set.size()) {
+            continue;
+        }
+        std::vector<u32> buffers;
+        for (const StorageBufferAddr& buffer : routed.buffers) {
+            const auto it{info.set.find(buffer)};
+            if (it == info.set.end()) {
+                continue;
+            }
+            buffers.push_back(static_cast<u32>(info.set.index_of(it)));
+        }
+        if (buffers.empty() || buffers.size() == info.set.size()) {
+            continue;
+        }
+        const auto [route, inserted] = route_indices.try_emplace(
+            buffers, static_cast<u32>(program.global_memory_routes.size()));
+        if (inserted) {
+            program.global_memory_routes.push_back(std::move(buffers));
+        }
+        program.global_memory_route.emplace(routed.inst, route->second);
     }
     for (const StorageInst& storage_inst : info.to_replace) {
         const StorageBufferAddr storage_buffer{storage_inst.storage_buffer};
