@@ -115,6 +115,7 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
     bound_pipeline = VK_NULL_HANDLE;
     vertex_input_set = false;
     inline_updates.clear();
+    ClearInlineUniformCopies();
     pending_clears.Reset();
     shadows.clear();
     ClearStagedVertex();
@@ -161,6 +162,7 @@ void DrawContext::EndSubmission() {
     usnap.Reset(nullptr);
     pass_open = false;
     inline_updates.clear();
+    ClearInlineUniformCopies();
     pending_clears.Reset();
     shadows.clear();
     ClearStagedVertex();
@@ -190,6 +192,7 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
         shadows.clear();
     }
     ClearStagedVertex();
+    ClearInlineUniformCopies();
     bound_pipeline = VK_NULL_HANDLE;
     bound_state.Reset();
     vertex_input_set = false;
@@ -757,6 +760,113 @@ void DrawContext::UpdateUniformBuffer(const VC::RecordHeader* header) {
     inline_updates.push_back({p->address, size, reinterpret_cast<const u8*>(p + 1), slice.buffer,
                               slice.offset});
     ++counters.inline_updates;
+}
+
+std::optional<VkDescriptorBufferInfo> DrawContext::CachedUniformCopy(u64 address, u64 size,
+                                                                     u64 current_seq) {
+    constexpr size_t MaxCopies = 64;
+    const u64 pool_generation = impl.pool_generation.load(std::memory_order_acquire);
+    const u64 mapping_generation = impl.mkw_mapping_generation;
+    InlineUniformCopy* entry = nullptr;
+    InlineUniformCopy* free_slot = nullptr;
+    InlineUniformCopy* oldest = nullptr;
+    for (InlineUniformCopy& candidate : inline_uniform_copies) {
+        if (candidate.valid && candidate.address == address && candidate.size == size) {
+            entry = &candidate;
+            break;
+        }
+        if (!candidate.valid && free_slot == nullptr) {
+            free_slot = &candidate;
+        }
+        if (oldest == nullptr || candidate.tick < oldest->tick) {
+            oldest = &candidate;
+        }
+    }
+    const auto initialize = [&](InlineUniformCopy& copy) {
+        copy.valid = true;
+        copy.address = address;
+        copy.size = size;
+        copy.applied = 0;
+        copy.pool_generation = pool_generation;
+        copy.mapping_generation = mapping_generation;
+        copy.bytes.resize(static_cast<size_t>(size));
+        if (const u8* source = impl.GuestPointer(address, size)) {
+            std::memcpy(copy.bytes.data(), source, static_cast<size_t>(size));
+        } else if (VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
+                   !memory || !memory->Read(address, copy.bytes.data(), size)) {
+            std::memset(copy.bytes.data(), 0, static_cast<size_t>(size));
+        }
+        impl.ApplyPendingInlineWrites(address, copy.bytes.data(), size, current_seq);
+        copy.result = {};
+    };
+    if (entry == nullptr) {
+        if (inline_uniform_copies.size() < MaxCopies) {
+            inline_uniform_copies.emplace_back();
+            entry = &inline_uniform_copies.back();
+        } else if (free_slot != nullptr) {
+            entry = free_slot;
+        } else {
+            entry = oldest;
+        }
+        initialize(*entry);
+    } else if (entry->pool_generation != pool_generation ||
+               entry->mapping_generation != mapping_generation ||
+               entry->applied > inline_updates.size()) {
+        initialize(*entry);
+    }
+    bool changed = !entry->result.buffer;
+    for (size_t i = entry->applied; i < inline_updates.size(); ++i) {
+        const InlineUpdate& update = inline_updates[i];
+        const u64 begin = (std::max)(update.address, address);
+        const u64 end = (std::min)(update.address + update.size, address + size);
+        if (begin >= end) {
+            continue;
+        }
+        std::memcpy(entry->bytes.data() + (begin - address),
+                    update.data + (begin - update.address), static_cast<size_t>(end - begin));
+        changed = true;
+    }
+    entry->applied = inline_updates.size();
+    entry->tick = ++inline_uniform_copy_tick;
+    if (changed) {
+        u8* pointer = nullptr;
+        const BufferRef copy = AllocArena(size, 256, &pointer);
+        if (!copy.buffer) {
+            entry->valid = false;
+            entry->result = {};
+            entry->applied = 0;
+            return std::nullopt;
+        }
+        std::memcpy(pointer, entry->bytes.data(), static_cast<size_t>(size));
+        entry->result = copy;
+    }
+    return VkDescriptorBufferInfo{entry->result.buffer, entry->result.offset, size};
+}
+
+void DrawContext::ClearInlineUniformCopies() noexcept {
+    for (InlineUniformCopy& entry : inline_uniform_copies) {
+        entry.valid = false;
+        entry.applied = 0;
+        entry.result = {};
+    }
+}
+
+void DrawContext::InvalidateInlineUniformCopies(const Pool& pool, u64 offset, u64 size) noexcept {
+    if (inline_uniform_copies.empty() || size == 0 || offset >= pool.size) {
+        return;
+    }
+    const u64 begin = pool.address + offset;
+    const u64 end = begin + (std::min)(size, pool.size - offset);
+    for (InlineUniformCopy& entry : inline_uniform_copies) {
+        if (!entry.valid) {
+            continue;
+        }
+        if (entry.address < end && begin < entry.address + entry.size) {
+            entry.valid = false;
+            entry.applied = 0;
+            entry.result = {};
+        }
+    }
 }
 
 
@@ -1469,6 +1579,7 @@ void DrawContext::EndPass(BreakCause cause) {
 }
 
 void DrawContext::FlushInlineUpdates() {
+    ClearInlineUniformCopies();
     if (inline_updates.empty()) {
         return;
     }
@@ -1582,6 +1693,7 @@ void DrawContext::FlushInlineUpdates() {
 }
 
 void DrawContext::OnPoolWrite(const Pool& pool, u64 offset, u64 size) {
+    InvalidateInlineUniformCopies(pool, offset, size);
     if (staged_vertex.empty() || size == 0) {
         return;
     }
