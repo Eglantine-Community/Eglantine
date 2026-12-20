@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
 #include <atomic>
 #include <chrono>
 #include <limits>
@@ -159,7 +160,30 @@ struct DeviceMemoryManagerAllocator {
         return addr >= 0 && addr + size <= max_device_area;
     }
 
+    static constexpr size_t max_recycled_bytes = 1ULL << 30;
+
+    std::mutex recycle_mutex;
+    std::vector<std::pair<DAddr, size_t>> recycled;
+    size_t recycled_bytes = 0;
+
     DAddr Allocate(size_t size) {
+        std::scoped_lock lock{recycle_mutex};
+        const auto it = std::find_if(recycled.rbegin(), recycled.rend(),
+                                     [size](const auto& block) { return block.second == size; });
+        if (it != recycled.rend()) {
+            const DAddr address = it->first;
+            recycled.erase(std::next(it).base());
+            recycled_bytes -= size;
+            return address;
+        }
+        if (const DAddr address = main_allocator.Allocate(size); address != 0) {
+            return address;
+        }
+        for (const auto& [address, block_size] : recycled) {
+            main_allocator.Free(address, block_size);
+        }
+        recycled.clear();
+        recycled_bytes = 0;
         return main_allocator.Allocate(size);
     }
 
@@ -168,7 +192,15 @@ struct DeviceMemoryManagerAllocator {
     }
 
     void Free(DAddr b_address, size_t b_size) {
-        main_allocator.Free(b_address, b_size);
+        std::scoped_lock lock{recycle_mutex};
+        recycled.emplace_back(b_address, b_size);
+        recycled_bytes += b_size;
+        while (recycled_bytes > max_recycled_bytes) {
+            const auto [address, size] = recycled.front();
+            recycled.erase(recycled.begin());
+            recycled_bytes -= size;
+            main_allocator.Free(address, size);
+        }
     }
 };
 
