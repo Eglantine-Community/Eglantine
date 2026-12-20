@@ -240,6 +240,15 @@ void QueryCacheBase<Traits>::BindToChannel(s32 id) {
 }
 
 template <typename Traits>
+Tegra::Engines::Maxwell3D* QueryCacheBase<Traits>::SwapMaxwell3D(
+    Tegra::Engines::Maxwell3D* engine) {
+    auto* const old = maxwell3d;
+    maxwell3d = engine;
+    impl->runtime.Bind3DEngine(engine);
+    return old;
+}
+
+template <typename Traits>
 void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type,
                                            QueryPropertiesFlags flags, u32 payload, u32 subreport) {
     const bool has_timestamp = True(flags & QueryPropertiesFlags::HasTimeout);

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -45,6 +46,11 @@ struct Nx2DrawPrograms;
 
 namespace VideoCommon {
 class GpuSplit;
+}
+
+namespace VideoCommon::Nx2RenderView {
+class Writes;
+void NoteWrite(Writes& writes, u32 index) noexcept;
 }
 
 namespace VideoCore {
@@ -3242,6 +3248,8 @@ public:
         bool pipeline_state_dirty{true};
         bool method_info_valid{};
     } dirty;
+
+    std::unique_ptr<VideoCommon::Nx2RenderView::Writes> render_view_writes;
 
     DrawManager draw_manager;
 

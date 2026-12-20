@@ -151,6 +151,9 @@ public:
     ~PipelineCache();
 
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline(bool is_indexed = false);
+    [[nodiscard]] const DynamicFeatures& Features() const noexcept {
+        return dynamic_features;
+    }
     [[nodiscard]] bool IsIndirectResetShader() const;
     [[nodiscard]] u64 Nx2ResolvedEpoch() const noexcept {
         return nx2_resolved_epoch;
