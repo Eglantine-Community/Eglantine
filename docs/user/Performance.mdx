@@ -83,9 +83,19 @@ Vulkan replay can prepare the next draw while a worker records earlier commands.
 worker preserves command order and finishes before submission. Presentation stays on
 the replay thread. If the worker cannot start, replay records commands directly.
 
+When a shader samples a 2D texture as a cube, the Vulkan renderer copies all six faces
+in one command. Draws in the same pass can reuse that copy until a barrier, a target
+change or a pending source update requires fresh contents. The same checks apply to
+2D textures sampled as single-slice volumes.
+
 NVN textures over the same Vulkan image can share matching views. Draws can reuse a
 pipeline when only dynamic settings change, such as vertex offsets on devices with
 dynamic vertex input. Replay still binds the current values for each draw.
+
+The Vulkan NVN renderer checks that a cached vertex or index buffer still refers to
+the current memory range and that any VRAM mirror is up to date. If a write has
+invalidated the mirror, the draw can read from the resolved buffer while the cache
+refreshes on a later pass.
 
 On supported Vulkan devices, a draw can sample its depth attachment while the pass
 keeps depth and stencil read-only. A subsequent write ends that read-only pass.
@@ -109,6 +119,50 @@ Hard pressure continues to use physical memory usage.
 NVN keeps images used by in-flight submissions alive through GPU completion. Under
 memory pressure, trimming favors cold images and can release a redundant copy of a
 scaled texture while preserving the current contents.
+
+On the default Mario Kart World path, the renderer submits completed command batches
+at a sync fence. At a blocked event it can send four or more pending segments with
+GPU work when the queue is short. The renderer tracks the age of recorded GPU
+work across event waits. While recording later commands, it can submit the ready
+batch after 0.3 ms on an idle queue or 1.5 ms on a busy queue, without ending
+the current render pass. Custom early-submit intervals override this policy.
+
+At normal speed in Mario Kart World, the presentation thread can buffer light
+scenes that sustain about 60 FPS for 30 intervals without mesh task draws.
+This smooths short gaps between
+frames and can add up to 26 ms of display latency. Heavier scenes, 30 FPS mode and
+frame generation bypass this pacing. The `light_holds` count in `PresentCadence`
+shows how often the thread waited. The frame CSV measures arrivals before this wait.
+
+Compressed sparse texture tiles with active host write tracking copy directly
+into staging memory. The renderer uses the tracked generation and offset to
+detect changes. Untracked tiles still use content hashes.
+
+When you enable `EDEN_NX2_FRAME_STATS`, the CSV includes CPU timings in microseconds
+for graphics pipeline selection (`draw_pipeline`), descriptor building (`descriptors`),
+pass preparation (`prepare_pass`) and recording mirror write-back (`mirror_writeback`).
+The `encode_wait` column measures waits for the Vulkan recording worker and
+`encode_inline` measures queued commands executed directly during a drain.
+These timings can overlap with each other and with `replay_exec`. The recorder flushes
+the CSV every eight presents and after intervals longer than 33.333 ms.
+
+NVN replay caches imported storage buffer lookups by guest address and size when
+the shader gets its buffer address from a uniform. Pool, mapping and alias changes
+invalidate the lookup. Replay still checks each draw for writes and overlapping
+ranges. Inside an open render pass it reuses the matching shadow range found
+during that draw's conflict check. Closing the pass forces a fresh lookup.
+
+Mario Kart World uses exact changed-word writes for CPU-cached storage mirrors up to
+64 KiB. This avoids making the guest CPU wait for line writes on these small buffers.
+Larger mirrors still use guarded line writes. Setting `EDEN_NX2_TRY_WB_LINES` explicitly
+overrides this size policy. The renderer also prepares batches of four or more sparse
+texture mip tails across upload workers, preserving layer order for the GPU copies.
+
+On Vulkan devices whose default compute subgroup has at least 32 invocations
+and supports ballot and vote operations, NVN can count changed words within a
+subgroup during mirrored buffer write-back. This removes two workgroup barriers
+and shared-memory atomics from the merge. Devices without these features use
+the workgroup merge, as do devices that cannot create the subgroup pipeline.
 
 On the Vulkan NVN path, a required draw or compute dispatch can immediately prepare its
 matching saved native pipeline recipe. It can also join preparation already in progress for that

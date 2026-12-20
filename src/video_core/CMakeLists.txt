@@ -153,6 +153,8 @@ add_library(video_core STATIC
     nvn/sink_gate.cpp
     nvn/sink_gate.h
     nvn/state_layouts.h
+    nvn/submit_hashes.cpp
+    nvn/submit_hashes.h
     nvn/timestamp_mode.cpp
     nvn/timestamp_mode.h
     nvn/uniform_snapshot.cpp
@@ -199,6 +201,8 @@ add_library(video_core STATIC
     query_cache.h
     rasterizer_interface.h
     renderer_base.cpp
+    savestate_channel.cpp
+    savestate_channel.h
     renderer_base.h
 
     renderer_null/null_rasterizer.cpp
@@ -263,12 +267,17 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_counters.cpp
     renderer_vulkan/nvn/nvn_counters.h
     renderer_vulkan/nvn/nvn_debug.cpp
+    renderer_vulkan/nvn/nvn_debug_capture.cpp
+    renderer_vulkan/nvn/nvn_debug_capture.h
+    renderer_vulkan/nvn/nvn_debug_read.h
+    renderer_vulkan/nvn/nvn_debug_requests.cpp
     renderer_vulkan/nvn/nvn_debug.h
     renderer_vulkan/nvn/nvn_diag_textures.cpp
     renderer_vulkan/nvn/nvn_diag_textures.h
     renderer_vulkan/nvn/nvn_draw.cpp
     renderer_vulkan/nvn/nvn_draw.h
     renderer_vulkan/nvn/nvn_draw_clear.cpp
+    renderer_vulkan/nvn/nvn_draw_capture.cpp
     renderer_vulkan/nvn/nvn_draw_debug.cpp
     renderer_vulkan/nvn/nvn_draw_probe.cpp
     renderer_vulkan/nvn/nvn_bindless.cpp

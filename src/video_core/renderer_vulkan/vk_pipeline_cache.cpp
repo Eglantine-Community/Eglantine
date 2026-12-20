@@ -40,6 +40,7 @@
 #include "common/scope_exit.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
@@ -245,6 +246,7 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                                     const Vulkan::Device& device) {
     Shader::RuntimeInfo info;
     info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     info.mesh_has_task =
         std::ranges::any_of(programs, [](const Shader::IR::Program& stage_program) {
             return stage_program.stage == Shader::Stage::Task;
@@ -1267,8 +1269,9 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     }
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
     auto& entry{pair->second};
+    const bool det_mode = Core::Det::ModeActive();
     const bool rebuild_async =
-        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
+        !det_mode && VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
     if (entry.pending) {
         if (entry.pending->IsBuilt()) {
             if (entry.pipeline) {
@@ -1301,7 +1304,8 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                     .null_pointer_slots = alt.null_pointer_slots,
                     .null_table_slots = alt.null_table_slots,
                 };
-                if (alt.pipeline && alt.pipeline->IsBuilt() && !StaleNullPointerSlot(alt_check)) {
+                if (alt.pipeline && (det_mode || alt.pipeline->IsBuilt()) &&
+                    !StaleNullPointerSlot(alt_check)) {
                     std::swap(entry.pipeline, alt.pipeline);
                     std::swap(entry.null_pointer_slots, alt.null_pointer_slots);
                     std::swap(entry.null_table_slots, alt.null_table_slots);
@@ -2023,7 +2027,7 @@ void PipelineCache::ClearSkippedGeometryIfDrawn(bool is_indexed) noexcept {
 }
 
 bool PipelineCache::DeferRuntimeBuild() {
-    if (!use_asynchronous_shaders ||
+    if (frame_count == 0 || !use_asynchronous_shaders ||
         !VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ShaderBuildBudget)) {
         return false;
     }
@@ -2133,7 +2137,8 @@ void PipelineCache::DrainReadyDiskPipelines() {
 }
 
 bool PipelineCache::CanSkipForDiskReplay() const noexcept {
-    if (!use_asynchronous_shaders || !maxwell3d || maxwell3d->regs.IsMeshEnabled()) {
+    if (frame_count == 0 || !use_asynchronous_shaders || !maxwell3d ||
+        maxwell3d->regs.IsMeshEnabled()) {
         return false;
     }
     if (maxwell3d->regs.zeta_enable) {
@@ -2690,7 +2695,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
         ClearSkippedGeometryIfDrawn(is_indexed);
         return pipeline;
     }
-    if (!use_asynchronous_shaders || pipeline->IsMeshPipeline()) {
+    if (frame_count == 0 || !use_asynchronous_shaders || pipeline->IsMeshPipeline()) {
         ClearSkippedGeometryIfDrawn(is_indexed);
         return pipeline;
     }
@@ -2735,7 +2740,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
 }
 
 bool PipelineCache::CanSkipDraw() noexcept {
-    if (OneTimeColorDraw()) {
+    if (frame_count == 0 || OneTimeColorDraw()) {
         return false;
     }
     const auto& regs = maxwell3d->regs;
@@ -4145,6 +4150,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
     }
     Shader::RuntimeInfo runtime_info;
     runtime_info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    runtime_info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
         Settings::GetCurrentProgramID() == Common::GameIds::OcarinaOfTimeProgramId) {
         if (const auto native = env.NativeAmpereProgram()) {

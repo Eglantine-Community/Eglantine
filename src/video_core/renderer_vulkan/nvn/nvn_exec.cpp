@@ -42,6 +42,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
+#include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
 #include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -275,6 +276,8 @@ public:
                                      const VideoCommon::Nvn::PresentCrop& window_crop,
                                      u32 window_origin);
     VkImage RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled = false);
+    void RecordDebugRawPresent(InFlight::Capture& capture, Storage& s, const Storage& guest,
+                               const PixelRect& crop);
     struct PictureReadback {
         vk::Image image;
         vk::Buffer buffer;
@@ -591,6 +594,74 @@ public:
         host_barrier_needed = true;
         entry.info = std::move(dump);
         flight.dumps.push_back(std::move(entry));
+    }
+    void HostDebugCaptureImage(Storage& storage, u32 level, u32 layer, VkImageAspectFlags aspect,
+                               std::shared_ptr<DebugCaptureFrame> frame, size_t index,
+                               size_t bytes) override {
+        if (!storage.image || !frame || bytes == 0) {
+            if (frame) {
+                frame->FailReadback(index);
+            }
+            return;
+        }
+        InFlight::DebugImage entry;
+        entry.buffer = impl.CreateHostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                             MemoryUsage::Download);
+        PrepareImages({{&storage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
+        FlushPending();
+        const bool is_3d = storage.type == VK_IMAGE_TYPE_3D;
+        const VkBufferImageCopy region{
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {aspect, level, is_3d ? 0u : layer, 1},
+            .imageOffset = {0, 0, is_3d ? static_cast<s32>(layer) : 0},
+            .imageExtent = {(std::max)(storage.extent.width >> level, 1u),
+                            (std::max)(storage.extent.height >> level, 1u), 1},
+        };
+        Cmd().CopyImageToBuffer(*storage.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                *entry.buffer, region);
+        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        host_barrier_needed = true;
+        entry.frame = std::move(frame);
+        entry.index = index;
+        entry.bytes = bytes;
+        flight.debug_images.push_back(std::move(entry));
+    }
+    void HostDebugCaptureBuffers(std::span<const DebugBufferCopy> copies,
+                                 std::shared_ptr<DebugCaptureFrame> frame) override {
+        if (!frame || copies.empty()) {
+            return;
+        }
+        u64 total = 0;
+        InFlight::DebugBuffer entry;
+        std::vector<VkBufferCopy> regions;
+        std::vector<VkBuffer> sources;
+        for (const DebugBufferCopy& copy : copies) {
+            if (copy.buffer == VK_NULL_HANDLE || copy.size == 0) {
+                frame->FailReadback(copy.index);
+                continue;
+            }
+            entry.slices.emplace_back(copy.index, total, copy.size);
+            regions.push_back({.srcOffset = copy.offset, .dstOffset = total, .size = copy.size});
+            sources.push_back(copy.buffer);
+            total += (copy.size + 15) & ~u64{15};
+        }
+        if (regions.empty()) {
+            return;
+        }
+        entry.buffer =
+            impl.CreateHostBuffer(total, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+        MarkWritten(ALL_STAGES, ALL_WRITES);
+        FlushPending();
+        for (size_t i = 0; i < regions.size(); ++i) {
+            Cmd().CopyBuffer(sources[i], *entry.buffer, regions[i]);
+        }
+        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        FlushPending();
+        host_barrier_needed = true;
+        entry.frame = std::move(frame);
+        flight.debug_buffers.push_back(std::move(entry));
     }
     void HostDumpTexture(Storage& storage, const DiagTextures::Job& job) override {
         constexpr u64 MaxFlightBytes = u64{256} << 20;
@@ -933,6 +1004,7 @@ private:
     std::vector<MirrorUploadSpan> condition_upload_scratch;
     bool host_barrier_needed{false};
     bool segment_signaled{false};
+    bool has_sync_fence{false};
 
     enum class RenderState { Enabled, Disabled, Conditional };
     RenderState render_state{RenderState::Enabled};
@@ -1081,6 +1153,10 @@ void Recorder::Abort() {
     }
     std::erase_if(impl.submit_batch.entries,
                   [&](const Context::Impl::SubmitBatch::Entry& e) { return e.flight_seq == flight.seq; });
+    if (std::ranges::none_of(impl.submit_batch.entries,
+                             [](const auto& entry) { return entry.has_gpu_work; })) {
+        impl.submit_batch.ready_since = {};
+    }
     std::erase_if(impl.submit_batch.marks,
                   [&](const Context::Impl::SubmitBatch::Mark& m) { return m.flight == &flight; });
     if (flight.gpu_submitted_value != 0) {
@@ -3027,7 +3103,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
     const u64 tail_bytes = layout.TailSize();
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
     constexpr u64 STAGING_BUDGET = u64{32} << 20;
-    const u64 estimated_tile_bytes = two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
+    const u64 estimated_tile_bytes = direct || two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
     const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(estimated_tile_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
     const bool bulk_upload = est_bytes > STAGING_BUDGET && !draw.PassOpen() && !condition_open;
@@ -3111,10 +3187,18 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
         std::vector<u64> hashes(tile_offsets.size());
         const auto log_begin = std::chrono::steady_clock::now();
-        RunParallel(tile_offsets.size(), [&](size_t i) {
+        const auto tracked_copy = [&](size_t i) {
+            return compressed && sources[i].generation != 0 && sources[i].physical->host;
+        };
+        const auto fill_tile = [&](size_t i) {
             const u32 id = uploads.tiles[first_tile + i];
-            thread_local std::vector<u8> bytes;
             const auto& source = sources[i];
+            u8* const destination = staging.pointer + tile_offsets[i];
+            if (tracked_copy(i)) {
+                std::memcpy(destination, source.physical->host + source.offset, SPARSE_TILE_BYTES);
+                return;
+            }
+            thread_local std::vector<u8> bytes;
             if (source.generation != 0 && source.physical->host) {
                 const u8* const begin = source.physical->host + source.offset;
                 bytes.assign(begin, begin + SPARSE_TILE_BYTES);
@@ -3125,13 +3209,20 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             }
             hashes[i] =
                 Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            u8* const destination = staging.pointer + tile_offsets[i];
             if (compressed) {
                 std::memcpy(destination, bytes.data(), bytes.size());
             } else {
-                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)});
+                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)},
+                                 tile_offsets.size() < 4);
             }
-        });
+        };
+        if (compressed && tile_offsets.size() < 4) {
+            for (size_t i = 0; i < tile_offsets.size(); ++i) {
+                fill_tile(i);
+            }
+        } else {
+            RunParallel(tile_offsets.size(), fill_tile);
+        }
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(tile_offsets.size() + tail_offsets.size() * tail_plan.pieces.size());
         for (size_t i = 0; i < tile_offsets.size(); ++i) {
@@ -3152,20 +3243,36 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 .imageExtent = {rect.width, rect.height, 1},
             });
             const auto& source = sources[i];
+            if (tracked_copy(i)) {
+                sparse.GuestSnapshot(id).CaptureOverwrite(impl, source);
+                continue;
+            }
             sparse.GuestSnapshot(id) = {.hash = hashes[i],
                                         .pool_serial = source.physical ? source.physical->serial : 0,
                                         .generation = source.generation,
                                         .has_hash = true};
         }
-        for (size_t i = 0; i < tail_offsets.size(); ++i) {
+        const bool batch_tails = tail_offsets.size() >= 4;
+        const auto fill_tail = [&](size_t i) {
             const u32 layer = uploads.tails[first_tail + i];
-            std::vector<u8> bytes(static_cast<size_t>(tail_bytes), 0);
+            thread_local std::vector<u8> bytes;
+            bytes.assign(static_cast<size_t>(tail_bytes), 0);
             impl.GatherVirtual(pool,
                                s.pool_offset + static_cast<u64>(layer) * layout.layer_size +
                                    layout.tail_offset,
                                tail_bytes, bytes.data());
             FillStorageUpload(s, tail_plan, bytes.data(), bytes.size(),
-                              staging.pointer + tail_offsets[i]);
+                              staging.pointer + tail_offsets[i], nullptr, !batch_tails);
+        };
+        if (batch_tails) {
+            RunParallel(tail_offsets.size(), fill_tail);
+        } else {
+            for (size_t i = 0; i < tail_offsets.size(); ++i) {
+                fill_tail(i);
+            }
+        }
+        for (size_t i = 0; i < tail_offsets.size(); ++i) {
+            const u32 layer = uploads.tails[first_tail + i];
             for (VkBufferImageCopy region :
                  MakeUploadRegions(s, tail_plan, staging.offset + tail_offsets[i])) {
                 region.imageSubresource.baseArrayLayer = layer;
@@ -3361,7 +3468,7 @@ bool Recorder::AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input
     }
     const BlockInfo block = FormatBlockInfo(s.desc.format);
     levels.clear();
-    levels.reserve(plan.pieces.size());
+    levels.reserve((std::min<size_t>)(s.levels, plan.pieces.size()));
     for (const UploadPiece& piece : plan.pieces) {
         if (piece.layer != 0) {
             continue;
@@ -3470,6 +3577,9 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     std::vector<BcChunk> chunks;
     std::vector<AstcGpuDecoder::Level> chunk_levels;
     std::vector<u64> chunk_bytes;
+    chunks.reserve(levels.size());
+    chunk_levels.reserve(levels.size());
+    chunk_bytes.reserve(levels.size());
     for (const AstcGpuDecoder::Level& level : levels) {
         const u32 width = (std::max)(s.extent.width >> level.level, 1u);
         const u32 height = (std::max)(s.extent.height >> level.level, 1u);
@@ -4733,7 +4843,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
+    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         Storage* const other = it->second;
         if (s.sparse && (other->sparse || other->host.format != s.host.format || !other->image ||
@@ -6389,6 +6499,7 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
 }
 
 void Recorder::FenceSync(const VC::FenceSyncPayload& p) {
+    has_sync_fence = true;
     impl.NoteUse(p.sync_serial, flight.seq);
     impl.syncs[p.sync_serial] =
         SyncPoint{*queue.timeline, segments.back().signal_value, queue_index};
@@ -6402,7 +6513,7 @@ void Recorder::WaitSync(const VC::WaitSyncPayload& p) {
         Failed("WaitSync", fmt::format("sync {:#x} was never fenced", p.sync_serial));
         return;
     }
-    if (it->second.queue == queue_index) {
+    if (it->second.semaphore == VK_NULL_HANDLE || it->second.queue == queue_index) {
         return;
     }
     if (draw.HasShadows()) {
@@ -6485,6 +6596,13 @@ void Recorder::Suspend() {
         return;
     }
     SubmitPiece();
+    const auto& entries = impl.submit_batch.entries;
+    if (impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit &&
+        SubmitAtEventWait(entries.size(), impl.gpu_submitted_seq.load(std::memory_order_relaxed),
+                          impl.gpu_completed_seq.load(std::memory_order_relaxed)) &&
+        std::ranges::any_of(entries, [](const auto& entry) { return entry.has_gpu_work; })) {
+        impl.FlushSubmitBatch();
+    }
     if (Debug::Timeline()) {
         Debug::TimelineEvent("event_wait", flight.seq);
     }
@@ -7251,6 +7369,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         piece_start = std::chrono::steady_clock::now();
     }
     current_list = list;
+    impl.ApplyLiveSwitches();
     const auto& debug = Debug::Get();
     const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
     const u64 watch = debug.watch_address;
@@ -7483,6 +7602,56 @@ Common::Hdr::Encoding PresentEncoding(VkFormat texture_format) {
     return Common::Hdr::Encoding::Srgb;
 }
 
+}
+
+void Recorder::RecordDebugRawPresent(InFlight::Capture& capture, Storage& s, const Storage& guest,
+                                     const PixelRect& crop) {
+    using namespace VideoCore::Surface;
+    DebugCaptureRaw& raw = capture.debug_raw;
+    raw.width = crop.width;
+    raw.height = crop.height;
+    raw.crop = crop;
+    raw.rescaled = &s != &guest;
+    if (const auto it = impl.pools.find(guest.pool_serial); it != impl.pools.end() && it->second) {
+        raw.gpu_addr = it->second->address + guest.pool_offset;
+    }
+    const HostFormat& host = s.host;
+    raw.format = host.pixel_format;
+    if (host.needs_transcode || host.bc_standin || host.depth || host.stencil ||
+        DefaultBlockWidth(host.pixel_format) != 1 || DefaultBlockHeight(host.pixel_format) != 1) {
+        raw.skipped = "format";
+        return;
+    }
+    const VkFormat guest_format =
+        MaxwellToVK::SurfaceFormat(impl.device, FormatType::Optimal, true, host.pixel_format).format;
+    if (UnormOfSrgb(guest_format) != UnormOfSrgb(host.format)) {
+        raw.skipped = "host_format";
+        return;
+    }
+    const size_t bytes =
+        static_cast<size_t>(crop.width) * crop.height * BytesPerBlock(host.pixel_format);
+    if (bytes == 0) {
+        raw.skipped = "empty";
+        return;
+    }
+    if (bytes > impl.debug_writer->Limits().max_bytes) {
+        raw.skipped = "size";
+        return;
+    }
+    capture.debug_raw_buffer =
+        impl.CreateHostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
+    const VkBufferImageCopy region{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageOffset = {static_cast<s32>(crop.x), static_cast<s32>(crop.y), 0},
+        .imageExtent = {crop.width, crop.height, 1},
+    };
+    Cmd().CopyImageToBuffer(*s.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            *capture.debug_raw_buffer, region);
+    host_barrier_needed = true;
 }
 
 VkImage Recorder::RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled) {
@@ -7737,6 +7906,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                              const VideoCommon::Nvn::PresentCrop& window_crop,
                              u32 window_origin) {
     VideoCommon::NvnDrawProbe::OnPresent();
+    impl.NoteDebugCapturePresent();
     if (impl.vtxcov_diag) {
         impl.VtxCovOnPresent();
     }
@@ -8146,10 +8316,16 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         }
     };
     const bool gpu_capture_due = !gpu_capture_png.empty();
-    if (environment_due || request_due || gpu_capture_due) {
+    InFlight::Capture debug_capture{};
+    const bool debug_capture_due = impl.TakeDueDebugCapture(debug_capture);
+    if (environment_due || request_due || gpu_capture_due || debug_capture_due) try {
         const Layout::FramebufferLayout capture_layout =
             debug.capture_present ? Layout::DefaultFrameLayout(frame.width, frame.height)
-                                  : Layout::DefaultFrameLayout(1280, 720);
+            : debug_capture_due
+                ? Layout::DefaultFrameLayout((std::max)(guest_crop.width, 1u),
+                                             (std::max)(guest_crop.height, 1u),
+                                             Settings::AspectRatio::Stretch)
+                : Layout::DefaultFrameLayout(1280, 720);
         PictureReadback readback =
             CreatePictureReadback(frame, capture_layout.width, capture_layout.height);
         record_readback(readback, capture_layout);
@@ -8160,7 +8336,25 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             .to_environment_directory = environment_due,
             .request_directory = std::move(request_directory),
             .gpu_capture_png = std::move(gpu_capture_png),
+            .debug_id = debug_capture.debug_id,
+            .debug_directory = std::move(debug_capture.debug_directory),
+            .debug_manifest = std::move(debug_capture.debug_manifest),
+            .debug_summary = std::move(debug_capture.debug_summary),
+            .debug_after_draws = debug_capture.debug_after_draws,
+            .debug_seconds = debug_capture.debug_seconds,
+            .debug_frame = std::move(debug_capture.debug_frame),
         };
+        if (debug_capture_due) {
+            RecordDebugRawPresent(*flight.capture, s, guest, crop_rect);
+        }
+    } catch (const std::exception& exception) {
+        if (debug_capture_due) {
+            VideoCore::Nx2Debug::FinishCapture(
+                debug_capture.debug_id,
+                {.error = fmt::format("recording the VTX-HLE present readback failed: {}",
+                                      exception.what())});
+        }
+        throw;
     }
 
     VideoCore::RendererSettings* const requests =
@@ -8322,6 +8516,9 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
+        if (has_sync_fence && impl.mario_kart_world) {
+            impl.FlushSubmitBatch();
+        }
     } else {
         impl.MarkSubmitted(flight, *queue.timeline, segments.back().signal_value);
     }
@@ -8369,6 +8566,11 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             entry.queue_timeline = *queue.timeline;
             entry.queue_signal_value = segment.signal_value;
             entry.has_gpu_work = segment.has_gpu_work;
+            auto& ready = impl.submit_batch.ready_since;
+            if (segment.has_gpu_work && ready == std::chrono::steady_clock::time_point{} &&
+                impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit) {
+                ready = std::chrono::steady_clock::now();
+            }
             impl.submit_batch.entries.push_back(std::move(entry));
         }
         submitted_segments = segments.size();
@@ -8538,19 +8740,37 @@ void Recorder::WaitForSegment(u64 value) {
 
 void Recorder::MaybeSubmitEarly() {
     const Debug::Config& config = Debug::Get();
-    if (config.early_interval_us == 0 || !impl.options.early_submit || finished || condition_open ||
-        (!draw.PassOpen() && (draw.HasInlineUpdates() || draw.HasPendingClears()))) {
+    if (config.early_interval_us == 0 || !impl.options.early_submit || finished) {
+        return;
+    }
+    const auto ready = impl.submit_batch.ready_since;
+    const bool can_split = !condition_open &&
+                           (draw.PassOpen() || (!draw.HasInlineUpdates() && !draw.HasPendingClears()));
+    if (!can_split && ready == std::chrono::steady_clock::time_point{}) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
+    if (ready != std::chrono::steady_clock::time_point{}) {
+        const auto age = std::chrono::duration_cast<std::chrono::microseconds>(now - ready);
+        if (ReadyBatchDue(static_cast<u64>(age.count()),
+                          impl.gpu_submitted_seq.load(std::memory_order_relaxed),
+                          impl.gpu_completed_seq.load(std::memory_order_relaxed),
+                          config.early_first_us, config.early_interval_us)) {
+            impl.FlushSubmitBatch();
+            return;
+        }
+    }
+    if (!can_split) {
+        return;
+    }
     const u64 elapsed = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::microseconds>(now - piece_start).count());
     const u64 normal_us = early_pieces == 0 ? config.early_first_us : config.early_interval_us;
     if (impl.mkw_coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
-        const u64 busy_wait_us = impl.mario_kart_world ? 8000 : 4000;
-        if (done < busy_until && busy_until < flight.seq && elapsed < busy_wait_us) {
+        if (done < busy_until && busy_until < flight.seq &&
+            elapsed < BusySubmitDelayUs(impl.mario_kart_world, busy_until - done)) {
             return;
         }
         if (!CoalescedEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
@@ -8620,6 +8840,10 @@ private:
 };
 
 VC::StreamItem::Step SubmissionItem::Advance(bool release) {
+    SCOPE_EXIT {
+        flight->replay_processed.store(true, std::memory_order_release);
+        impl.wait_cv.notify_all();
+    };
     if (impl.device_lost.load(std::memory_order_acquire)) {
         recorder.reset();
         impl.stats.dropped_after_device_loss.fetch_add(1, std::memory_order_relaxed);
@@ -8751,6 +8975,7 @@ void Context::Impl::FlushSubmitBatch() {
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
     }
+    submit_batch.ready_since = {};
     auto entries = std::move(submit_batch.entries);
     auto marks = std::move(submit_batch.marks);
     submit_batch.entries.clear();
@@ -8970,6 +9195,7 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
     }
     try {
         replay_seq.store(request.seq, std::memory_order_relaxed);
+        ServiceDebugRequests();
         replay_stage.store("present: acquire frame", std::memory_order_relaxed);
         if (Debug::Timeline()) {
             Debug::TimelineEvent("pres_begin", request.seq);
@@ -9017,6 +9243,18 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
             for (Frame* extra : generated) {
                 present_target->PresentFrame(extra);
             }
+            const u64 draws = stats.indirect_draws.load(std::memory_order_relaxed);
+            const u64 mesh_draws = stats.mesh_task_draws.load(std::memory_order_relaxed);
+            const bool light = mario_kart_world && mesh_draws == last_present_mesh_draws &&
+                               draws - last_present_indirect_draws < 64 &&
+                               !Settings::values.frame_gen.GetValue() &&
+                               !Settings::values.mkw_30fps.GetValue() &&
+                               Settings::values.use_speed_limit.GetValue() &&
+                               Settings::SpeedLimit() == 100;
+            last_present_indirect_draws = draws;
+            last_present_mesh_draws = mesh_draws;
+            frame->light_frame_arrival = light ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
             present_target->PresentFrame(frame);
         }
         if (draw_resources) {

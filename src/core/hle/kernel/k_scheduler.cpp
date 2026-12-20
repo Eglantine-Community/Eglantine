@@ -14,6 +14,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/debugger/det_log.h"
 #include "core/hle/kernel/k_interrupt_manager.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
@@ -161,12 +162,19 @@ void KScheduler::OnThreadStart(KernelCore& kernel) {
 }
 
 u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest_thread) {
-    if (KThread* prev_highest_thread = m_state.highest_priority_thread;
+    if (KThread* prev_highest_thread = m_state.highest_priority_thread.load();
         prev_highest_thread != highest_thread) [[likely]] {
         if (prev_highest_thread != nullptr) [[likely]] {
             IncrementScheduledCount(prev_highest_thread);
             prev_highest_thread->SetLastScheduledTick(
                 kernel.System().CoreTiming().GetClockTicks());
+        }
+        if (Core::Det::g_slices_requested) {
+            Core::Det::OnSched(kernel.System(),
+                               fmt::format("hp core={} prev={} new={} tick={}", m_core_id,
+                                           prev_highest_thread ? prev_highest_thread->GetThreadId() : 0,
+                                           highest_thread ? highest_thread->GetThreadId() : 0,
+                                           kernel.System().CoreTiming().GetClockTicks()));
         }
         if (m_state.should_count_idle) {
             if (highest_thread != nullptr) [[likely]] {
@@ -178,7 +186,7 @@ u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest
             }
         }
 
-        m_state.highest_priority_thread = highest_thread;
+        m_state.highest_priority_thread.store(highest_thread);
         m_state.needs_scheduling = true;
         return (1ULL << m_core_id);
     } else {
@@ -289,6 +297,14 @@ void KScheduler::SwitchThread(KernelCore& kernel, KThread* next_thread) {
         next_thread = m_idle_thread;
     }
 
+    if (Core::Det::g_slices_requested) {
+        Core::Det::OnSched(kernel.System(),
+                           fmt::format("sw core={} from={} to={} host_core={}", m_core_id,
+                                       cur_thread ? cur_thread->GetThreadId() : 0,
+                                       next_thread->GetThreadId(),
+                                       kernel.CurrentPhysicalCoreIndex()));
+    }
+
     if (next_thread->GetCurrentCore() != m_core_id) {
         next_thread->SetCurrentCore(m_core_id);
     }
@@ -331,7 +347,7 @@ void KScheduler::ScheduleImpl(KernelCore& kernel) {
     std::atomic_thread_fence(std::memory_order_seq_cst);
 
     KThread* const cur_thread{GetCurrentThreadPointer(kernel)};
-    KThread* highest_priority_thread{m_state.highest_priority_thread};
+    KThread* highest_priority_thread{m_state.highest_priority_thread.load()};
 
     if (m_state.interrupt_task_runnable) {
         highest_priority_thread = nullptr;
@@ -386,11 +402,14 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
         }
 
     retry:
+        if (Core::Det::g_slices_requested) {
+            Core::Det::OnSched(kernel.System(), fmt::format("sw-retry core={}", m_core_id));
+        }
 
         m_state.needs_scheduling.store(false, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
-        highest_priority_thread = m_state.highest_priority_thread;
+        highest_priority_thread = m_state.highest_priority_thread.load();
     }
 
     Reload(kernel, highest_priority_thread);
@@ -580,6 +599,11 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
     KProcess& cur_process = GetCurrentProcess(kernel);
 
     if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
+        if (Core::Det::g_slices_requested) {
+            Core::Det::OnSched(kernel.System(),
+                               fmt::format("yieldm t={} skip count={}", cur_thread.GetThreadId(),
+                                           cur_process.GetScheduledCount()));
+        }
         return;
     }
 
@@ -602,7 +626,7 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
 
                 if (KThread* running_on_suggested_core =
                         (suggested_core >= 0)
-                            ? kernel.Scheduler(suggested_core).m_state.highest_priority_thread
+                            ? kernel.Scheduler(suggested_core).m_state.highest_priority_thread.load()
                             : nullptr;
                     running_on_suggested_core != suggested) {
                     if ((suggested->GetPriority() > cur_thread.GetPriority()) ||
@@ -628,6 +652,17 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
                 suggested = priority_queue.GetSuggestedNext(core_id, suggested);
             }
 
+            if (Core::Det::g_slices_requested) {
+                Core::Det::OnSched(
+                    kernel.System(),
+                    fmt::format("yieldm t={} core={} next={} sugg={} recheck={} count={} "
+                                "next_tick={} cur_tick={}",
+                                cur_thread.GetThreadId(), core_id, next_thread->GetThreadId(),
+                                suggested ? suggested->GetThreadId() : 0, recheck ? 1 : 0,
+                                cur_process.GetScheduledCount(),
+                                next_thread->GetLastScheduledTick(),
+                                cur_thread.GetLastScheduledTick()));
+            }
             if (suggested != nullptr || next_thread != std::addressof(cur_thread)) {
                 SetSchedulerUpdateNeeded(kernel);
             } else if (!recheck) {

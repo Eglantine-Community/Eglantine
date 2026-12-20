@@ -26,8 +26,37 @@ add_library(core STATIC
     core_timing.h
     cpu_manager.cpp
     cpu_manager.h
+    det_mode.cpp
+    det_mode.h
     launch_params.cpp
     launch_params.h
+    savestate/core_timing_state.cpp
+    savestate/core_timing_state.h
+    savestate/cpu_state.cpp
+    savestate/cpu_state.h
+    savestate/driver_globals.cpp
+    savestate/gpu_state.cpp
+    savestate/gpu_state.h
+    savestate/driver_globals.h
+    savestate/enabled.cpp
+    savestate/enabled.h
+    savestate/kernel_state.cpp
+    savestate/kernel_state.h
+    savestate/nvn_state.cpp
+    savestate/nvn_state.h
+    savestate/page_table_state.cpp
+    savestate/page_table_state.h
+    savestate/exception_boundary.cpp
+    savestate/exception_boundary.h
+    savestate/process_memory.cpp
+    savestate/process_memory.h
+    savestate/savestate.cpp
+    savestate/savestate.h
+    savestate/service_inventory.cpp
+    savestate/service_inventory.h
+    savestate/service_state.cpp
+    savestate/service_state.h
+    savestate/service_state_blobs.h
     crypto/aes_util.cpp
     crypto/aes_util.h
     crypto/ctr_encryption_layer.cpp
@@ -45,6 +74,8 @@ add_library(core STATIC
     debugger/debugger.cpp
     debugger/debugger.h
     debugger/debugger_interface.h
+    debugger/det_log.cpp
+    debugger/det_log.h
     debugger/gdbstub.cpp
     debugger/gdbstub.h
     debugger/gdbstub_arch.cpp
@@ -933,6 +964,9 @@ add_library(core STATIC
     hle/service/nvdrv/devices/nvmap.cpp
     hle/service/nvdrv/devices/nvmap.h
     hle/service/nvdrv/devices/nx2_stub_device.h
+    hle/service/nvdrv/ioctl_journal.cpp
+    hle/service/nvdrv/ioctl_journal.h
+    hle/service/nvdrv/ioctl_journal_boundary.cpp
     hle/service/nvdrv/nvdata.h
     hle/service/nvdrv/nvdrv.cpp
     hle/service/nvdrv/nvdrv.h
@@ -1305,9 +1339,11 @@ else()
             file_sys/extraction_boundary.cpp
             file_sys/nup_writer.cpp
             hle/service/bcat/news/builtin_news_boundary.cpp
+            hle/service/nvdrv/ioctl_journal_boundary.cpp
             launch_timestamp_cache_json.cpp
             loader/nx.cpp
             reporter_json.cpp
+            savestate/exception_boundary.cpp
             APPEND PROPERTY COMPILE_OPTIONS -fexceptions
         )
     endif()

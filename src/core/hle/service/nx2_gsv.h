@@ -33,6 +33,7 @@
 
 #include "common/alignment.h"
 #include "common/div_ceil.h"
+#include "common/frame_capture_list.h"
 #include "common/game_ids.h"
 #include "common/game_presets.h"
 #include "common/nx2_sampler.h"
@@ -49,6 +50,8 @@
 #include "video_core/gpu.h"
 #include "video_core/framebuffer_config.h"
 #include "core/core_timing.h"
+#include "core/debugger/det_log.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_client_session.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
@@ -69,6 +72,7 @@
 #include "core/memory.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nx2_video_decoder.h"
+#include "video_core/native_qmd.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_job_stats.h"
 #include "video_core/nx2_gpu_latency.h"
@@ -96,8 +100,18 @@
 #include "core/hle/service/sm/sm.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/savestate/service_state_blobs.h"
 
 namespace Service {
+
+inline std::chrono::steady_clock::time_point MkwMovieNow(Core::System& system) {
+    if (Core::Det::ModeActive()) {
+        return std::chrono::steady_clock::time_point{
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                system.CoreTiming().GetGlobalTimeNs())};
+    }
+    return std::chrono::steady_clock::now();
+}
 
 template <class T>
 inline Kernel::KClientSession* CreateRawSession(Core::System& system, HLERequestContext& ctx,
@@ -209,6 +223,7 @@ private:
 
     struct SlotRequest {
         u32 syncpoint{};
+        u64 value{};
         std::atomic<bool> pending{};
         Tegra::Host1x::SyncpointManager::ActionHandle handle{};
     };
@@ -241,10 +256,17 @@ private:
         Cancel(request);
         event->Clear(system.Kernel());
         request.syncpoint = syncpoint;
+        request.value = value;
+        Register(slot, request, event);
+        TipcReplyWords(ctx, {});
+    }
+
+    void Register(u32 slot, SlotRequest& request, Kernel::KEvent* event) {
+        (void)slot;
         request.pending = true;
         auto& manager = system.Host1x().GetSyncpointManager();
         request.handle = manager.RegisterGuestAction(
-            syncpoint, static_cast<u32>(value),
+            request.syncpoint, static_cast<u32>(request.value),
             [shared = m_shared, &kernel = system.Kernel(), &request, event] {
                 std::scoped_lock lk{shared->mutex};
                 if (!shared->alive) {
@@ -253,8 +275,82 @@ private:
                 request.pending = false;
                 event->Signal(kernel);
             });
-        TipcReplyWords(ctx, {});
     }
+
+public:
+    bool CaptureSaveState(SaveStateBlob& out) override {
+        Core::SaveState::ServiceBlobs::Nx2SyncptState state{};
+        for (const auto& [slot, request] : m_requests) {
+            if (request.pending.load()) {
+                state.pending.push_back({slot, request.syncpoint, request.value});
+            }
+        }
+        auto ar = Common::SaveState::Archive::ForWrite();
+        if (!state.Serialize(ar)) {
+            return false;
+        }
+        out.kind = Core::SaveState::ServiceBlobs::KindNx2Syncpt;
+        out.data = ar.TakeBuffer();
+        return true;
+    }
+
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        Core::SaveState::ServiceBlobs::Nx2SyncptState state{};
+        if (!ParseSyncptBlob(blob, state)) {
+            return false;
+        }
+        for (auto& [slot, request] : m_requests) {
+            Cancel(request);
+        }
+        return ApplySyncptState(state);
+    }
+
+    bool RestoreSaveState(const SaveStateBlob& blob) override {
+        Core::SaveState::ServiceBlobs::Nx2SyncptState state{};
+        if (!ParseSyncptBlob(blob, state)) {
+            return false;
+        }
+        return ApplySyncptState(state);
+    }
+
+    static bool ParseSyncptBlob(const SaveStateBlob& blob,
+                                Core::SaveState::ServiceBlobs::Nx2SyncptState& state) {
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Syncpt) {
+            return false;
+        }
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            return false;
+        }
+        std::set<u32> slots;
+        for (const auto& saved : state.pending) {
+            if (saved.syncpoint >= HostSyncpoints || !slots.insert(saved.slot).second) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool ApplySyncptState(const Core::SaveState::ServiceBlobs::Nx2SyncptState& state) {
+        for (const auto& saved : state.pending) {
+            auto*& event = m_events[saved.slot];
+            if (event == nullptr) {
+                event = m_context.CreateEvent(fmt::format("nx2:syncpt:Slot{:x}", saved.slot));
+            }
+            auto& request = m_requests[saved.slot];
+            Cancel(request);
+            request.syncpoint = saved.syncpoint;
+            request.value = saved.value;
+            Register(saved.slot, request, event);
+        }
+        LOG_INFO(Service, "nx2:syncpt save state: {} pending slot requests", state.pending.size());
+        return true;
+    }
+
+private:
 
     void CancelSlotEvent(HLERequestContext& ctx) {
         const u32 slot = ctx.CommandBuffer()[2];
@@ -338,7 +434,317 @@ public:
         }
     }
 
+    bool CaptureSaveState(SaveStateBlob& out) override {
+        using State = Core::SaveState::ServiceBlobs::Nx2GpuState;
+        std::scoped_lock lk{m_region_mutex};
+        FreeReleasedRegions();
+        if (!m_gpu_only_regions.empty() || !m_released_regions.empty()) {
+            out.refusal = fmt::format("{} GPU-only/sparse backings ({} MiB, {} being released) "
+                                      "hold GPU-written data that is not saved yet",
+                                      m_gpu_only_regions.size(), m_gpu_only_bytes >> 20,
+                                      m_released_regions.size());
+            return false;
+        }
+        State state{};
+        state.next_memory_handle = m_next_memory_handle;
+        for (u32 id = 0; id < m_devices.size(); ++id) {
+            if (m_devices[id]) {
+                state.devices |= u64{1} << id;
+            }
+        }
+        for (const auto& [handle, memory] : m_memory) {
+            state.memory.push_back({handle, 0, memory.address, memory.size});
+        }
+        for (const auto& [start, region] : m_sparse_regions) {
+            for (const u8 block : region.blocks) {
+                if (block == BlockPending || block == BlockBacked) {
+                    out.refusal = fmt::format("sparse region at {:#x} has a block being backed",
+                                              start);
+                    return false;
+                }
+            }
+            state.regions.push_back({start, region.size, u8{region.gpu_only}, u8{region.tiles},
+                                     u8{region.warned}, {}});
+            state.region_blocks.insert(state.region_blocks.end(), region.blocks.begin(),
+                                       region.blocks.end());
+            if (region.tiles) {
+                State::PackBits(state.region_tile_pages, region.tile_pages);
+            }
+        }
+        for (const auto& [address, size] : m_gpu_only_ranges) {
+            state.gpu_only_ranges.push_back({address, size});
+        }
+        for (const auto& [address, tile] : m_gpu_only_tiles) {
+            state.gpu_only_tiles.push_back(
+                {address, tile.size, tile.region, tile.offset, tile.memory_handle, 0});
+        }
+        for (const auto& [key, value] : m_gpu_only_memory) {
+            state.gpu_only_memory.push_back({key.second, value.first, value.second, key.first, 0});
+        }
+        for (const auto& [key, region] : m_shared_memory) {
+            state.shared_memory.push_back({key.second, region, key.first, 0});
+        }
+        state.shared_regions.assign(m_shared_regions.begin(), m_shared_regions.end());
+        state.gpu_only_tile_max = m_gpu_only_tile_max;
+        state.gpu_only_tile_bytes = m_gpu_only_tile_bytes;
+        state.tile_bytes = m_tile_bytes;
+        state.alias_hint = m_alias_hint.load();
+        const auto video = Tegra::Nx2SnapshotSparse();
+        state.sparse_low = video.low;
+        state.sparse_high = video.high;
+        for (const auto& [start, region] : video.regions) {
+            state.video_regions.push_back(
+                {start, region.size, region.block_size, region.written.size(), region.mapped.size()});
+            State::PackBits(state.video_bits, region.written);
+            State::PackBits(state.video_bits, region.mapped);
+        }
+        Tegra::Nx2SnapshotSemaphores(state.semaphore_regions, state.semaphore_direct);
+        const auto qmds = Tegra::NativeQmdScheduler::SnapshotStates();
+        state.qmd_states.reserve(qmds.size());
+        for (const auto& q : qmds) {
+            state.qmd_states.push_back({q.address, q.descriptor, q.dependencies, q.deferred,
+                                        q.loaded, q.scheduled, q.completed, {}});
+        }
+        LOG_INFO(Service, "nx2:gpu save state: {} native QMDs in the dependency table, {} waiting",
+                 qmds.size(), Tegra::NativeQmdScheduler::PendingStates(qmds));
+        auto ar = Common::SaveState::Archive::ForWrite();
+        if (!state.Serialize(ar)) {
+            return false;
+        }
+        LOG_INFO(Service, "nx2:gpu save state: {} memory handles, {} lazily backed regions, {} "
+                          "GPU-only ranges, {} GPU-only tiles, {} MiB of sparse tiles mapped",
+                 state.memory.size(), state.regions.size(), state.gpu_only_ranges.size(),
+                 state.gpu_only_tiles.size(), m_tile_bytes >> 20);
+        out.kind = Core::SaveState::ServiceBlobs::KindNx2Gpu;
+        out.data = ar.TakeBuffer();
+        return true;
+    }
+
+    bool RestoreSaveState(const SaveStateBlob& blob) override {
+        using State = Core::SaveState::ServiceBlobs::Nx2GpuState;
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Gpu || !m_memory.empty() ||
+            m_next_memory_handle != 1) {
+            return false;
+        }
+        static_assert(SparseBlockSize == State::RegionBlockSize);
+        static_assert(BlockEmpty == State::RegionBlockEmpty &&
+                      BlockFailed == State::RegionBlockFailed &&
+                      BlockWritten == State::RegionBlockWritten);
+        State state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            return false;
+        }
+        std::string why;
+        if (!state.CheckLayout(SaveStateLimits(), why)) {
+            LOG_ERROR(Service, "nx2:gpu save state: {}", why);
+            return false;
+        }
+        std::scoped_lock lk{m_region_mutex};
+        if (!m_sparse_regions.empty() || !m_gpu_only_ranges.empty() ||
+            !m_gpu_only_regions.empty()) {
+            LOG_ERROR(Service, "nx2:gpu save state: this boot already has GPU regions");
+            return false;
+        }
+        std::map<u64, SparseRegion> regions;
+        size_t block_pos = 0;
+        size_t page_pos = 0;
+        for (const auto& r : state.regions) {
+            const u64 blocks = Common::DivCeil(r.size, SparseBlockSize);
+            if (r.size == 0 || blocks > state.region_blocks.size() - block_pos) {
+                LOG_ERROR(Service, "nx2:gpu save state: region {:#x} block data is short", r.start);
+                return false;
+            }
+            SparseRegion region{
+                .gpu_only = r.gpu_only != 0,
+                .size = r.size,
+                .blocks = std::vector<u8>(state.region_blocks.begin() + block_pos,
+                                          state.region_blocks.begin() + block_pos + blocks),
+                .warned = r.warned != 0,
+                .tiles = r.tiles != 0,
+            };
+            block_pos += blocks;
+            for (const u8 block : region.blocks) {
+                if (block != BlockEmpty && block != BlockFailed && block != BlockWritten) {
+                    LOG_ERROR(Service, "nx2:gpu save state: region {:#x} has a backed block",
+                              r.start);
+                    return false;
+                }
+            }
+            if (region.tiles &&
+                !State::UnpackBits(state.region_tile_pages, page_pos,
+                                   Common::DivCeil(r.size, Core::Memory::YUZU_PAGESIZE),
+                                   region.tile_pages)) {
+                LOG_ERROR(Service, "nx2:gpu save state: region {:#x} tile data is short", r.start);
+                return false;
+            }
+            regions.emplace(r.start, std::move(region));
+        }
+        Tegra::Nx2SparseSnapshot video{state.sparse_low, state.sparse_high, {}};
+        size_t bit_pos = 0;
+        for (const auto& v : state.video_regions) {
+            Tegra::Nx2SparseRegionState region{v.size, v.block_size, {}, {}};
+            if (!State::UnpackBits(state.video_bits, bit_pos, v.written_count, region.written) ||
+                !State::UnpackBits(state.video_bits, bit_pos, v.mapped_count, region.mapped)) {
+                LOG_ERROR(Service, "nx2:gpu save state: video_core region {:#x} data is short",
+                          v.start);
+                return false;
+            }
+            video.regions.emplace(v.start, std::move(region));
+        }
+        if (block_pos != state.region_blocks.size() || page_pos != state.region_tile_pages.size() ||
+            bit_pos != state.video_bits.size()) {
+            LOG_ERROR(Service, "nx2:gpu save state: region data has trailing bytes");
+            return false;
+        }
+        const bool exact_semaphores = state.version >= 3;
+
+        m_next_memory_handle = state.next_memory_handle;
+        for (u32 id = 0; id < m_devices.size(); ++id) {
+            m_devices[id] = ((state.devices >> id) & 1) != 0;
+        }
+        u32 semaphores = 0;
+        for (const auto& memory : state.memory) {
+            m_memory[memory.handle] = {memory.address, memory.size};
+            if (memory.size == 0x2000) {
+                if (!exact_semaphores) {
+                    Tegra::Nx2AddSemaphoreRegion(memory.address);
+                }
+                ++semaphores;
+            }
+        }
+        if (exact_semaphores) {
+            std::vector<Tegra::NativeQmdScheduler::SavedState> qmds;
+            qmds.reserve(state.qmd_states.size());
+            for (const auto& q : state.qmd_states) {
+                qmds.push_back({q.address, q.descriptor, q.dependencies, q.deferred, q.loaded,
+                                q.scheduled, q.completed, {}});
+            }
+            Tegra::NativeQmdScheduler::RestoreStates(qmds);
+            LOG_INFO(Service, "nx2:gpu save state: {} native QMDs restored, {} waiting",
+                     qmds.size(), Tegra::NativeQmdScheduler::PendingStates(qmds));
+            Tegra::Nx2RestoreSemaphores(state.semaphore_regions, state.semaphore_direct);
+            const auto used = std::count_if(state.semaphore_regions.begin(),
+                                            state.semaphore_regions.end(),
+                                            [](u64 start) { return start != 0; });
+            LOG_INFO(Service, "nx2:gpu save state: semaphore mirror table restored, {} of {} "
+                              "slots in use",
+                     used, state.semaphore_regions.size());
+        }
+        m_sparse_regions = std::move(regions);
+        for (const auto& r : state.gpu_only_ranges) {
+            m_gpu_only_ranges[r.address] = r.size;
+        }
+        for (const auto& t : state.gpu_only_tiles) {
+            m_gpu_only_tiles[t.address] = {t.size, t.region, t.memory_handle, t.offset};
+        }
+        for (const auto& m : state.gpu_only_memory) {
+            m_gpu_only_memory[{m.handle, m.offset}] = {m.end, m.region};
+        }
+        for (const auto& m : state.shared_memory) {
+            m_shared_memory[{m.handle, m.offset}] = m.region;
+        }
+        m_shared_regions.insert(state.shared_regions.begin(), state.shared_regions.end());
+        m_gpu_only_tile_max = state.gpu_only_tile_max;
+        m_gpu_only_tile_bytes = state.gpu_only_tile_bytes;
+        m_tile_bytes = state.tile_bytes;
+        m_alias_hint.store(state.alias_hint);
+        Tegra::Nx2RestoreSparse(std::move(video));
+        LOG_INFO(Service, "nx2:gpu save state: {} memory handles ({} semaphore regions), next {}; "
+                          "{} lazily backed regions, {} GPU-only ranges, {} GPU-only tiles, {} MiB "
+                          "of sparse tiles mapped",
+                 m_memory.size(), semaphores, m_next_memory_handle, m_sparse_regions.size(),
+                 m_gpu_only_ranges.size(), m_gpu_only_tiles.size(), m_tile_bytes >> 20);
+        return true;
+    }
+
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+
+    bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) override {
+        return MatchSameBootLayout(blob, why).has_value();
+    }
+
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        std::string why;
+        const auto saved = MatchSameBootLayout(blob, why);
+        if (!saved) {
+            LOG_ERROR(Service, "nx2:gpu same-boot load: {}", why);
+            return false;
+        }
+        std::vector<Tegra::NativeQmdScheduler::SavedState> qmds;
+        qmds.reserve(saved->qmd_states.size());
+        for (const auto& q : saved->qmd_states) {
+            qmds.push_back({q.address, q.descriptor, q.dependencies, q.deferred, q.loaded,
+                            q.scheduled, q.completed, {}});
+        }
+        Tegra::NativeQmdScheduler::RestoreStates(qmds);
+        if (!Tegra::Nx2RestoreSemaphores(saved->semaphore_regions, saved->semaphore_direct)) {
+            LOG_ERROR(Service, "nx2:gpu same-boot load: semaphore mirror table doesn't fit");
+            return false;
+        }
+        m_alias_hint.store(saved->alias_hint);
+        LOG_INFO(Service, "nx2:gpu same-boot load: {} native QMDs and the semaphore mirror table "
+                          "restored",
+                 qmds.size());
+        return true;
+    }
+
+    static Core::SaveState::ServiceBlobs::Nx2GpuState::Limits SaveStateLimits() {
+        return {Core::Memory::YUZU_PAGESIZE, Tegra::Nx2SparseTileSize,
+                Tegra::Nx2MaxSemaphoreRegions, Tegra::Nx2MaxSemaphoreRegions * (0x1000 / 4 / 64)};
+    }
+
 private:
+    std::optional<Core::SaveState::ServiceBlobs::Nx2GpuState> MatchSameBootLayout(
+        const SaveStateBlob& blob, std::string& why) {
+        using State = Core::SaveState::ServiceBlobs::Nx2GpuState;
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Gpu) {
+            why = "the saved nx2:gpu state has the wrong kind";
+            return std::nullopt;
+        }
+        State saved{};
+        auto saved_ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!saved.Serialize(saved_ar) || saved_ar.Remaining() != 0) {
+            why = "the saved nx2:gpu state is damaged";
+            return std::nullopt;
+        }
+        if (saved.version != State::Version) {
+            why = fmt::format("the saved nx2:gpu state is version {}, same-boot loads need {}",
+                              saved.version, State::Version);
+            return std::nullopt;
+        }
+        if (!saved.CheckLayout(SaveStateLimits(), why)) {
+            return std::nullopt;
+        }
+        SaveStateBlob live_blob{};
+        if (!CaptureSaveState(live_blob)) {
+            why = fmt::format("the live nx2:gpu state can't be captured: {}", live_blob.refusal);
+            return std::nullopt;
+        }
+        State live{};
+        auto live_ar = Common::SaveState::Archive::ForRead(live_blob.data);
+        if (!live.Serialize(live_ar)) {
+            why = "the live nx2:gpu state can't be read back";
+            return std::nullopt;
+        }
+        const auto layout = [](State state) {
+            state.qmd_states.clear();
+            state.semaphore_regions.clear();
+            state.semaphore_direct.clear();
+            state.alias_hint = 0;
+            auto ar = Common::SaveState::Archive::ForWrite();
+            state.Serialize(ar);
+            return ar.TakeBuffer();
+        };
+        if (layout(saved) != layout(live)) {
+            why = "GPU memory handles, sparse regions or GPU-only ranges changed since the save";
+            return std::nullopt;
+        }
+        return saved;
+    }
+
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:gpu");
     }
@@ -1639,7 +2045,8 @@ public:
         if (m_release_timer) {
             system.CoreTiming().UnscheduleEvent(m_release_timer);
             auto& syncpoints = system.Host1x().GetSyncpointManager();
-            while (syncpoints.GetGuestSyncpointValue(m_release_syncpoint) != m_release_value) {
+            while (static_cast<s32>(m_release_value -
+                                    syncpoints.GetGuestSyncpointValue(m_release_syncpoint)) > 0) {
                 syncpoints.IncrementGuest(m_release_syncpoint);
             }
             NvdrvSyncpoints().FreeSyncpoint(m_release_syncpoint);
@@ -1661,6 +2068,99 @@ public:
         }
     }
 
+    bool CaptureSaveState(SaveStateBlob& out) override {
+        Core::SaveState::ServiceBlobs::Nx2Vi2State state{};
+        state.release_syncpoint = m_release_syncpoint;
+        state.release_value = m_release_value;
+        state.release_time_ns = m_release_time.count();
+        state.release_queued = m_release_queued;
+        state.swap_word = m_swap_word;
+        state.presents = m_presents;
+        state.previous_fence_id = m_previous_fence_id;
+        state.previous_fence_value = m_previous_fence_value;
+        state.next_core_vblank_ns = m_next_core_vblank.count();
+        auto ar = Common::SaveState::Archive::ForWrite();
+        if (!state.Serialize(ar)) {
+            return false;
+        }
+        out.kind = Core::SaveState::ServiceBlobs::KindNx2Vi2;
+        out.data = ar.TakeBuffer();
+        return true;
+    }
+
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Vi2) {
+            return false;
+        }
+        Core::SaveState::ServiceBlobs::Nx2Vi2State state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar)) {
+            return false;
+        }
+        if (state.release_syncpoint != m_release_syncpoint) {
+            LOG_ERROR(Service, "nx2:vi2 same-boot load: release syncpoint {} saved, {} now",
+                      state.release_syncpoint, m_release_syncpoint);
+            return false;
+        }
+        const auto now = system.CoreTiming().GetGlobalTimeNs();
+        const auto live_presents = m_presents;
+        m_release_value = state.release_value;
+        m_release_queued = state.release_queued;
+        m_swap_word = state.swap_word;
+        m_presents = state.presents;
+        m_previous_fence_id = state.previous_fence_id;
+        m_previous_fence_value = state.previous_fence_value;
+        const auto live_release = m_release_time;
+        const auto live_vblank = m_next_core_vblank;
+        m_release_time = std::chrono::nanoseconds{state.release_time_ns};
+        m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
+        m_rebase_vblank.store(true);
+        LOG_INFO(Service,
+                 "nx2:vi2 same-boot load: present #{} -> #{}, release value {}; release time "
+                 "{} -> {} ms, next vblank {} -> {} ms (clock {} ms)",
+                 live_presents, m_presents, m_release_value, live_release.count() / 1'000'000,
+                 m_release_time.count() / 1'000'000, live_vblank.count() / 1'000'000,
+                 m_next_core_vblank.count() / 1'000'000, now.count() / 1'000'000);
+        return true;
+    }
+
+    bool RestoreSaveState(const SaveStateBlob& blob) override {
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Vi2 || m_release_timer ||
+            m_presents != 0) {
+            return false;
+        }
+        Core::SaveState::ServiceBlobs::Nx2Vi2State state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar)) {
+            return false;
+        }
+        if (state.release_syncpoint != ~0U) {
+            if (!NvdrvSyncpoints().IsSyncpointAllocated(state.release_syncpoint)) {
+                LOG_ERROR(Service, "nx2:vi2 save state: release syncpoint {} is not allocated",
+                          state.release_syncpoint);
+                return false;
+            }
+            m_release_syncpoint = state.release_syncpoint;
+            m_release_timer = MakeReleaseTimer();
+        }
+        m_release_value = state.release_value;
+        m_release_time = std::chrono::nanoseconds{state.release_time_ns};
+        m_release_queued = state.release_queued;
+        m_swap_word = state.swap_word;
+        m_presents = state.presents;
+        m_previous_fence_id = state.previous_fence_id;
+        m_previous_fence_value = state.previous_fence_value;
+        m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
+        LOG_INFO(Service,
+                 "nx2:vi2 save state: release syncpoint {} value {}, present #{}, swap word {:#x}",
+                 m_release_syncpoint, m_release_value, m_presents, m_swap_word);
+        return true;
+    }
+
 private:
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:vi2");
@@ -1671,6 +2171,9 @@ private:
         ++m_presents;
         VideoCommon::Nx2GpuLatency::NotePresent();
         Core::g_nx2_present_count.fetch_add(1, std::memory_order_relaxed);
+        if (Core::Det::Enabled()) {
+            Core::Det::OnPresent(system);
+        }
         if (m_presents <= 4 || (m_presents % 600) == 0) {
             LOG_INFO(Service, "nx2:vi2 229 present #{} token={:#x} slot={} image={}", m_presents,
                      u64{w[2]} | (u64{w[3]} << 32), w[4], w[5]);
@@ -1846,13 +2349,7 @@ private:
             m_release_syncpoint = NvdrvSyncpoints().AllocateSyncpoint(true);
             m_release_value = system.Host1x().GetSyncpointManager().GetGuestSyncpointValue(
                 m_release_syncpoint);
-            m_release_timer = Core::Timing::CreateEvent(
-                "nx2:vi2 buffer release",
-                [&syncpoints = system.Host1x().GetSyncpointManager(), id = m_release_syncpoint](
-                    s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
-                    syncpoints.IncrementGuest(id);
-                    return std::nullopt;
-                });
+            m_release_timer = MakeReleaseTimer();
             LOG_INFO(Service, "nx2:vi2 display release syncpoint {}", m_release_syncpoint);
         }
         const u32 swap_interval = SwapInterval(timing);
@@ -1874,6 +2371,16 @@ private:
         return {~m_release_syncpoint, 0, ++m_release_value, 0};
     }
 
+    std::shared_ptr<Core::Timing::EventType> MakeReleaseTimer() {
+        return Core::Timing::CreateEvent(
+            std::string{Core::SaveState::ServiceBlobs::Nx2Vi2State::ReleaseEventName},
+            [&syncpoints = system.Host1x().GetSyncpointManager(), id = m_release_syncpoint](
+                s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+                syncpoints.IncrementGuest(id);
+                return std::nullopt;
+            });
+    }
+
     u32 m_release_syncpoint{~0U};
     u32 m_release_value{};
     std::chrono::nanoseconds m_release_time{};
@@ -1893,6 +2400,7 @@ private:
 
     std::chrono::steady_clock::time_point m_next_vblank{};
     std::chrono::nanoseconds m_next_core_vblank{};
+    std::atomic<bool> m_rebase_vblank{};
     u32 m_swap_word{};
     Nx2OotTime::FrameDelta m_oot_frame_delta;
     Nx2FrameInterval::Driver m_frame_interval_driver;
@@ -1918,13 +2426,12 @@ private:
 
     u32 PresentationSpeed() const {
         const u32 speed = Settings::values.use_speed_limit.GetValue() ? Settings::SpeedLimit() : 0;
-        return m_objects->mkw_movie_activity.PresentationSpeed(std::chrono::steady_clock::now(),
-                                                               speed);
+        return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(system), speed);
     }
 
     bool PresentCoreClock() const {
         static constexpr bool enabled = true;
-        return enabled && kernel.IsMulticore();
+        return enabled && (kernel.IsMulticore() || Core::Det::ModeActive());
     }
 
     void PaceToVblank(u32 timing) {
@@ -1946,6 +2453,12 @@ private:
             std::chrono::nanoseconds phase{}, period{};
             {
                 std::scoped_lock lk{m_vsync->mutex};
+                if (m_rebase_vblank.exchange(false)) {
+                    if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
+                        m_vsync->phase -=
+                            m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
+                    }
+                }
                 if (!m_vsync->events.empty()) {
                     phase = m_vsync->phase;
                     period = m_vsync->period;
@@ -1998,6 +2511,7 @@ private:
             }
             wake->cv.notify_all();
         });
+        Core::Det::GpuWaitPoint(system, "nx2-back-thread");
         std::unique_lock lk{wake->mutex};
         wake->cv.wait_for(lk, std::chrono::milliseconds{4000},
                           [&] { return wake->done || !system.IsPoweredOn(); });
@@ -2008,6 +2522,9 @@ private:
             return true;
         }
         auto& syncpoints = system.Host1x().GetSyncpointManager();
+        if (Core::Det::GpuGateArmed() && Core::Det::OnCpuThread()) {
+            return WaitForFrameDeterministic(fence_id, fence_value, unless_gpu_waits);
+        }
         const auto start = std::chrono::steady_clock::now();
         auto deadline = start + std::chrono::milliseconds{unless_gpu_waits ? 4000 : 15000};
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
@@ -2091,6 +2608,27 @@ private:
         return syncpoints.IsReadyGuest(fence_id, fence_value);
     }
 
+    bool WaitForFrameDeterministic(u32 fence_id, u32 fence_value, bool unless_gpu_waits) {
+        auto& syncpoints = system.Host1x().GetSyncpointManager();
+        Core::Det::GpuWindow(system, "nx2-present");
+        if (syncpoints.IsReadyGuest(fence_id, fence_value)) {
+            return true;
+        }
+        if (unless_gpu_waits && system.GPU().HasSuspendedChannels()) {
+            return false;
+        }
+        constexpr u32 MaxSlices = 15000;
+        u32 slices = 0;
+        const auto abort = [&] {
+            return !system.IsPoweredOn() ||
+                   (unless_gpu_waits && system.GPU().HasSuspendedChannels()) ||
+                   ++slices > MaxSlices;
+        };
+        WaitForFrameInGuest(fence_id, fence_value, std::chrono::steady_clock::time_point::max(),
+                            abort, std::chrono::milliseconds{1}, unless_gpu_waits);
+        return syncpoints.IsReadyGuest(fence_id, fence_value);
+    }
+
     static bool GuestFenceWait() {
         static const bool guest = [] {
             const char* value = std::getenv("EDEN_NX2_FENCE_WAIT");
@@ -2112,7 +2650,7 @@ private:
     template <typename Abort>
     void WaitForFrameInGuest(u32 fence_id, u32 fence_value,
                              const std::chrono::steady_clock::time_point& deadline, Abort& abort,
-                             std::chrono::nanoseconds poll) {
+                             std::chrono::nanoseconds poll, bool exit_on_suspended = true) {
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         auto& waiter = *m_frame_waiter;
         if (waiter.event == nullptr) {
@@ -2133,7 +2671,8 @@ private:
                                            });
         }
         while (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
-            if (abort() || (m_host_while_suspended && system.GPU().HasSuspendedChannels())) {
+            if (abort() || (exit_on_suspended && m_host_while_suspended &&
+                            system.GPU().HasSuspendedChannels())) {
                 return;
             }
             const auto now = std::chrono::steady_clock::now();
@@ -2267,7 +2806,8 @@ private:
             }
         }
         if (path.empty() && directory != nullptr &&
-            (m_burst_left > 0 || (m_presents % 120) == 1)) {
+            (m_burst_left > 0 || (Common::FrameCapture::Periodic() && (m_presents % 120) == 1) ||
+             Common::FrameCapture::Listed(m_presents))) {
             path = fmt::format("{}/nx2-frame-{:05}.tga", directory, m_presents);
             if (m_burst_left > 0 && !m_capture_pending->load()) {
                 m_burst_left--;
@@ -2601,6 +3141,7 @@ public:
                               const char* name)
         : ServiceFramework{system_, name}, m_context{system_, name},
           m_objects{std::move(objects_)} {
+        m_release_wake->owner = this;
         RegisterHandlersTipc({
             {1, &INx2VideoSession::CreateDecoderService, "CreateVideoDecoderSession"},
             {3, &INx2VideoSession::GetEvent, "GetInputEvent"},
@@ -2622,8 +3163,263 @@ public:
         });
     }
 
-    ~INx2VideoSession() override {
-        m_ready->SetRunning(system.Kernel(), false);
+    bool CaptureSaveState(SaveStateBlob& out) override {
+        if (!m_worker.joinable() && m_ready_timer == nullptr && m_syncpoint == NoSyncpoint) {
+            return false;
+        }
+        Core::SaveState::ServiceBlobs::Nx2VideoState state{};
+        state.stopped = m_ready->IsRunning() ? 0 : 1;
+        size_t decoded_lost = 0;
+        {
+            std::unique_lock lk{m_mutex};
+            if (m_worker.joinable() && !m_codec.empty() &&
+                !Tegra::Host1x::CanDetectVideoKeyframe(m_codec)) {
+                out.refusal = fmt::format("{}: codec \"{}\" cannot restart at a keyframe",
+                                          GetServiceName(), m_codec);
+                return false;
+            }
+            if (m_worker.joinable() &&
+                !m_idle_cv.wait_for(lk, std::chrono::milliseconds{500}, [&] { return m_idle; })) {
+                out.refusal = fmt::format("{}: the video decoder thread didn't get idle",
+                                          GetServiceName());
+                return false;
+            }
+            state.codec = m_codec;
+            state.width = m_width;
+            state.height = m_height;
+            state.movie_program_id = m_movie_program_id;
+            state.configured = m_worker.joinable() ? 1 : 0;
+            state.stream_ended = m_stream_ended ? 1 : 0;
+            state.submitted = m_submitted;
+            state.syncpoint = m_syncpoint;
+            state.sync_base = m_sync_base;
+            state.handed = m_handed;
+            if (m_syncpoint != NoSyncpoint) {
+                state.syncpoint_value =
+                    system.Host1x().GetSyncpointManager().GetGuestSyncpointValue(m_syncpoint);
+            }
+            state.pending_ends = static_cast<u32>(m_inputs.PendingEndsForSaveState());
+            state.frames_out = m_frames_out;
+            state.frames_dropped = m_frames_dropped;
+            state.frame_interval = m_frame_interval;
+            state.last_decoded_pts = m_last_decoded_pts;
+            for (const auto& in : m_inputs.PacketsForSaveState()) {
+                state.inputs.push_back({in.data, in.pts, static_cast<u8>(in.end ? 1 : 0)});
+            }
+            if (const auto& refused = m_inputs.RefusedForSaveState()) {
+                state.has_refused = 1;
+                state.refused = {refused->data, refused->pts, static_cast<u8>(refused->end ? 1 : 0)};
+            }
+            state.free_images.assign(m_free.begin(), m_free.end());
+            state.completed_free.assign(m_completed_free.begin(), m_completed_free.end());
+            state.parameter_sets = m_parameter_sets;
+            state.registered.assign(m_registered.begin(), m_registered.end());
+            for (const auto& [image, fence] : m_release_fences) {
+                state.release_fences.push_back({image, fence.syncpoint, fence.value});
+            }
+            for (const auto& o : m_outputs) {
+                state.outputs.push_back({o.image, o.width, o.height, o.end ? 1U : 0U, o.pts});
+            }
+            if (std::any_of(m_decoded.begin(), m_decoded.end(),
+                            [](const Decoded& frame) { return frame.end; })) {
+                out.refusal = fmt::format("{}: the end of the stream was already decoded but not "
+                                          "yet delivered",
+                                          GetServiceName());
+                return false;
+            }
+            decoded_lost = m_decoded.size();
+        }
+        auto ar = Common::SaveState::Archive::ForWrite();
+        if (!state.Serialize(ar)) {
+            out.refusal = ar.Error();
+            return false;
+        }
+        out.kind = Core::SaveState::ServiceBlobs::KindNx2Video;
+        out.data = ar.TakeBuffer();
+        LOG_INFO(Service,
+                 "{} save state: codec \"{}\" {}x{}, {} inputs queued, {} images free, {} finished, "
+                 "{} handed on syncpoint {}, {} decoded frames not kept",
+                 GetServiceName(), state.codec, state.width, state.height, state.inputs.size(),
+                 state.free_images.size(), state.outputs.size(), state.handed, state.syncpoint,
+                 decoded_lost);
+        return true;
+    }
+
+    bool HoldForSaveState(std::string& why) override {
+        std::unique_lock lk{m_mutex};
+        m_save_hold = true;
+        if (m_worker.joinable() &&
+            !m_idle_cv.wait_for(lk, std::chrono::seconds{2}, [&] { return m_idle; })) {
+            m_save_hold = false;
+            lk.unlock();
+            m_cv.notify_all();
+            why = "the video decoder thread didn't stop";
+            return false;
+        }
+        return true;
+    }
+
+    bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) override {
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Video) {
+            return true;
+        }
+        Core::SaveState::ServiceBlobs::Nx2VideoState state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            why = "the saved video decoder state is damaged";
+            return false;
+        }
+        if (!state.codec.empty() && !Tegra::Host1x::CanDetectVideoKeyframe(state.codec)) {
+            why = fmt::format("codec \"{}\" cannot restart at a keyframe", state.codec);
+            return false;
+        }
+        return true;
+    }
+
+    void ReleaseSaveStateHold() override {
+        {
+            std::scoped_lock lk{m_mutex};
+            m_save_hold = false;
+        }
+        m_cv.notify_all();
+    }
+
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        StopWorker();
+        if (blob.kind == Core::SaveState::ServiceBlobs::KindNx2Video) {
+            Core::SaveState::ServiceBlobs::Nx2VideoState state{};
+            auto ar = Common::SaveState::Archive::ForRead(blob.data);
+            if (state.Serialize(ar) && state.version >= 2 && state.syncpoint != NoSyncpoint &&
+                state.syncpoint == m_syncpoint && state.syncpoint < HostSyncpoints) {
+                auto& syncpoints = system.Host1x().GetSyncpointManager();
+                const u32 live = syncpoints.GetGuestSyncpointValue(state.syncpoint);
+                if (live != state.syncpoint_value) {
+                    syncpoints.SetGuestValueForSaveState(state.syncpoint, state.syncpoint_value);
+                    LOG_INFO(Service, "{} save state: syncpoint {} put back from {} to {}",
+                             GetServiceName(), state.syncpoint, live, state.syncpoint_value);
+                }
+            }
+        }
+        {
+            std::scoped_lock lk{m_mutex};
+            m_inputs.Clear();
+            m_decoded.clear();
+            m_free.clear();
+            m_completed_free.clear();
+            m_registered.clear();
+            m_release_fences.clear();
+            m_outputs.clear();
+            m_flush = false;
+            m_quit = false;
+        }
+        return RestoreSaveState(blob);
+    }
+
+    bool RestoreSaveState(const SaveStateBlob& blob) override {
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Video || m_worker.joinable()) {
+            return false;
+        }
+        Core::SaveState::ServiceBlobs::Nx2VideoState state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            return false;
+        }
+        if (!state.codec.empty() && !Tegra::Host1x::CanDetectVideoKeyframe(state.codec)) {
+            LOG_ERROR(Service, "{} save state: codec \"{}\" cannot restart at a keyframe",
+                      GetServiceName(), state.codec);
+            return false;
+        }
+        if (state.syncpoint != NoSyncpoint && !NvdrvSyncpoints().IsSyncpointAllocated(state.syncpoint)) {
+            LOG_ERROR(Service, "{} save state: syncpoint {} is not allocated", GetServiceName(),
+                      state.syncpoint);
+            return false;
+        }
+        {
+            std::scoped_lock lk{m_mutex};
+            m_codec = state.codec;
+            m_width = state.width;
+            m_height = state.height;
+            m_movie_program_id = state.movie_program_id;
+            m_stream_ended = state.stream_ended != 0;
+            m_submitted = state.submitted;
+            m_syncpoint = state.syncpoint;
+            m_sync_base = state.sync_base;
+            m_handed = state.handed;
+            m_frames_out = state.frames_out;
+            m_frames_dropped = state.frames_dropped;
+            m_frame_interval = state.frame_interval;
+            m_last_decoded_pts = state.last_decoded_pts;
+            std::deque<Input> inputs;
+            for (auto& in : state.inputs) {
+                inputs.push_back({std::move(in.data), in.pts, in.end != 0});
+            }
+            std::optional<Input> refused;
+            if (state.has_refused != 0) {
+                refused = Input{std::move(state.refused.data), state.refused.pts,
+                                state.refused.end != 0};
+            }
+            m_inputs.RestoreForSaveState(std::move(inputs), std::move(refused), state.pending_ends);
+            m_free.assign(state.free_images.begin(), state.free_images.end());
+            m_completed_free.clear();
+            for (const u32 image : state.completed_free) {
+                if (std::find(m_free.begin(), m_free.end(), image) != m_free.end()) {
+                    m_completed_free.insert(image);
+                }
+            }
+            m_writing = false;
+            m_writing_completed = false;
+            m_parameter_sets = std::move(state.parameter_sets);
+            m_registered = std::set<u32>(state.registered.begin(), state.registered.end());
+            m_release_fences.clear();
+            for (const auto& f : state.release_fences) {
+                m_release_fences[f.image] = Fence{f.syncpoint, f.value};
+            }
+            m_outputs.clear();
+            for (const auto& o : state.outputs) {
+                m_outputs.push_back({o.image, o.width, o.height, o.pts, o.end != 0});
+            }
+            m_decoded.clear();
+            m_clock.Reset();
+            m_dropped_in_a_row = 0;
+            m_wait_keyframe = true;
+            m_keyframe_drops = 0;
+            m_ready->room.store(!m_stream_ended && m_inputs.HasRoom(), std::memory_order_relaxed);
+        }
+        m_ready->SetRunning(system.Kernel(), state.stopped == 0);
+        if (state.configured != 0) {
+            std::scoped_lock lk{m_mutex};
+            m_pending_worker_start = true;
+        }
+        LOG_INFO(Service,
+                 "{} save state restored: codec \"{}\" {}x{}, {} inputs, {} images free, {} "
+                 "finished, {} handed on syncpoint {}; decoding restarts at the next keyframe",
+                 GetServiceName(), state.codec, state.width, state.height, state.inputs.size(),
+                 state.free_images.size(), state.outputs.size(), state.handed, state.syncpoint);
+        return true;
+    }
+
+    void FinishSaveStateRestore() override {
+        bool start = false;
+        {
+            std::scoped_lock lk{m_mutex};
+            start = m_pending_worker_start && !m_quit && !m_worker.joinable();
+        }
+        if (start) {
+            m_worker = std::thread{[this] { DecodeLoop(); }};
+            std::scoped_lock lk{m_mutex};
+            m_pending_worker_start = false;
+        }
+    }
+
+    void StopWorker() {
+        {
+            std::scoped_lock lk{m_mutex};
+            m_pending_worker_start = false;
+        }
         if (m_worker.joinable()) {
             {
                 std::scoped_lock lk{m_mutex};
@@ -2632,6 +3428,19 @@ public:
             m_cv.notify_all();
             m_worker.join();
         }
+    }
+
+    ~INx2VideoSession() override {
+        m_ready->SetRunning(system.Kernel(), false);
+        {
+            std::unique_lock lk{m_release_wake->mutex};
+            m_release_wake->alive = false;
+            m_release_wake->owner = nullptr;
+            m_release_wake->drained_cv.wait(lk, [this] {
+                return m_release_wake->active_drains == 0;
+            });
+        }
+        StopWorker();
         if (m_movie_program_id == Common::GameIds::MarioKartWorldProgramId && m_width >= 1920) {
             m_objects->mkw_movie_activity.Reset();
         }
@@ -2750,6 +3559,9 @@ private:
                  w[6], w[7]);
         {
             std::scoped_lock lk{m_mutex};
+            if (!codec.empty() && codec != m_codec) {
+                m_parameter_sets.clear();
+            }
             m_codec = std::move(codec);
             m_width = w[5];
             m_height = w[6];
@@ -2795,6 +3607,8 @@ private:
                      GetServiceName(), m_syncpoint, m_sync_base);
         }
         u32 value;
+        std::optional<std::pair<u32, u32>> advance;
+        std::unique_lock sp_lk{m_syncpoint_mutex};
         {
             std::scoped_lock lk{m_mutex};
             if (release_fence) {
@@ -2820,11 +3634,15 @@ private:
             } else {
                 value = m_sync_base + ++m_handed;
                 if (release_fence && !m_ready->IsRunning()) {
-                    CompleteHandedFences();
+                    advance = TakeHandedFences();
                 }
             }
         }
-        m_cv.notify_one();
+        if (advance) {
+            AdvanceSyncpoint(*advance);
+        }
+        sp_lk.unlock();
+        NotifyWorker();
         return {~m_syncpoint, 0, value, 0};
     }
 
@@ -2878,7 +3696,7 @@ private:
             }
             m_stream_ended = false;
         }
-        m_cv.notify_one();
+        NotifyWorker();
         const u64 id = ++m_submitted;
         TipcReplyWords(ctx, {static_cast<u32>(id), static_cast<u32>(id >> 32)});
     }
@@ -2888,6 +3706,8 @@ private:
         if (ctx.GetCommand() == 207) {
             m_ready->SetRunning(system.Kernel(), false);
         }
+        std::optional<std::pair<u32, u32>> advance;
+        std::unique_lock sp_lk{m_syncpoint_mutex};
         {
             std::scoped_lock lk{m_mutex};
             m_inputs.Clear();
@@ -2896,21 +3716,31 @@ private:
             m_clock.Reset();
             m_ready->room.store(true, std::memory_order_relaxed);
             if (ctx.GetCommand() == 207) {
-                CompleteHandedFences();
+                advance = TakeHandedFences();
             }
         }
-        m_cv.notify_one();
+        if (advance) {
+            AdvanceSyncpoint(*advance);
+        }
+        sp_lk.unlock();
+        NotifyWorker();
         TipcReplyWords(ctx, {});
     }
 
     void Finalize(HLERequestContext& ctx) {
         Log(ctx, "finalize");
         m_ready->SetRunning(system.Kernel(), false);
+        std::optional<std::pair<u32, u32>> advance;
+        std::unique_lock sp_lk{m_syncpoint_mutex};
         {
             std::scoped_lock lk{m_mutex};
-            CompleteHandedFences();
+            advance = TakeHandedFences();
             m_clock.Reset();
         }
+        if (advance) {
+            AdvanceSyncpoint(*advance);
+        }
+        sp_lk.unlock();
         TipcReplyWords(ctx, {});
     }
 
@@ -2922,7 +3752,10 @@ private:
         return enabled;
     }
 
-    static s64 HostTimeUs() {
+    s64 HostTimeUs() const {
+        if (Core::Det::ModeActive()) {
+            return system.CoreTiming().GetGlobalTimeNs().count() / 1000;
+        }
         return std::chrono::duration_cast<std::chrono::microseconds>(
                    std::chrono::steady_clock::now().time_since_epoch())
             .count();
@@ -2959,23 +3792,29 @@ private:
         return m_registered.size() > ours ? m_registered.size() - ours : 0;
     }
 
-    void CompleteHandedFences() {
+    std::optional<std::pair<u32, u32>> TakeHandedFences() {
         if (m_syncpoint == NoSyncpoint) {
-            return;
+            return std::nullopt;
         }
         m_completed_free.insert(m_free.begin(), m_free.end());
         m_writing_completed |= m_writing;
+        return std::pair{m_syncpoint, m_sync_base + m_handed};
+    }
+
+    void AdvanceSyncpoint(std::pair<u32, u32> fence) {
         auto& syncpoints = system.Host1x().GetSyncpointManager();
-        const u32 target = m_sync_base + m_handed;
-        u32 current = static_cast<u32>(syncpoints.GetGuestSyncpointValue(m_syncpoint));
-        while (static_cast<s32>(target - current) > 0) {
-            syncpoints.IncrementGuest(m_syncpoint);
+        u32 current = static_cast<u32>(syncpoints.GetGuestSyncpointValue(fence.first));
+        while (static_cast<s32>(fence.second - current) > 0) {
+            syncpoints.IncrementGuest(fence.first);
             ++current;
         }
     }
 
     void GetOutputInfo(HLERequestContext& ctx) {
         Log(ctx, "output info");
+        if (Core::Det::ModeActive()) {
+            NotifyWorker();
+        }
         std::optional<Output> output;
         {
             std::scoped_lock lk{m_mutex};
@@ -3000,18 +3839,127 @@ private:
                              0, 0, 0});
     }
 
+    void NotifyWorker() {
+        if (Core::Det::ModeActive()) {
+            std::scoped_lock lk{m_mutex};
+            m_idle = false;
+        }
+        m_cv.notify_one();
+        WaitDecodeIdle();
+    }
+
+    void WaitDecodeIdle() {
+        if (!Core::Det::ModeActive() || !m_worker.joinable()) {
+            return;
+        }
+        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        const auto boundary = Core::Det::BoundaryDeadline();
+        const bool bounded = boundary.has_value() && *boundary < limit;
+        if (bounded) {
+            limit = *boundary;
+        }
+        std::unique_lock lk{m_mutex};
+        if (!m_idle_cv.wait_until(lk, limit, [this] { return m_idle; })) {
+            if (bounded) {
+                Core::Det::NoteBoundaryStall();
+                LOG_WARNING(Service,
+                            "{} decode thread still busy at the held request deadline "
+                            "(deterministic mode)",
+                            GetServiceName());
+            } else {
+                LOG_ERROR(Service, "{} decode thread still busy after 5 s (deterministic mode)",
+                          GetServiceName());
+            }
+        }
+    }
+
+    bool FreeImageReady() const {
+        if (m_free.empty()) {
+            return false;
+        }
+        if (!Core::Det::ModeActive()) {
+            return true;
+        }
+        const auto it = m_release_fences.find(m_free.front());
+        return it == m_release_fences.end() || it->second.syncpoint >= HostSyncpoints ||
+               system.Host1x().GetSyncpointManager().IsReadyGuest(it->second.syncpoint,
+                                                                  it->second.value);
+    }
+
     void DecodeLoop() {
         Common::SetCurrentThreadName("nx2:vdec");
         std::unique_ptr<Tegra::Host1x::Nx2VideoDecoder> decoder;
         std::vector<Tegra::Host1x::Nx2Picture> pictures;
         std::vector<u8> bytes;
         std::unique_lock lk{m_mutex};
+        u32 armed_syncpoint{HostSyncpoints};
+        u32 armed_value{};
         while (true) {
-            m_cv.wait(lk, [&] {
-                return m_quit || m_flush || (!m_decoded.empty() && !m_free.empty()) ||
-                       (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead);
-            });
+            const auto has_work = [&] {
+                return m_quit ||
+                       (!m_save_hold &&
+                        (m_flush || (!m_decoded.empty() && FreeImageReady()) ||
+                         (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead)));
+            };
+            while (!has_work()) {
+                if (Core::Det::ModeActive() && !m_decoded.empty() && !m_free.empty()) {
+                    if (const auto it = m_release_fences.find(m_free.front());
+                        it != m_release_fences.end() && it->second.syncpoint < HostSyncpoints &&
+                        (armed_syncpoint != it->second.syncpoint ||
+                         armed_value != it->second.value)) {
+                        const Fence fence = it->second;
+                        armed_syncpoint = fence.syncpoint;
+                        armed_value = fence.value;
+                        lk.unlock();
+                        system.Host1x().GetSyncpointManager().RegisterGuestAction(
+                            fence.syncpoint, fence.value, [wake = m_release_wake] {
+                                bool scheduled = false;
+                                {
+                                    std::scoped_lock wake_lk{wake->mutex};
+                                    if (wake->alive && wake->owner != nullptr) {
+                                        {
+                                            std::scoped_lock owner_lk{wake->owner->m_mutex};
+                                            wake->owner->m_idle = false;
+                                        }
+                                        wake->owner->m_cv.notify_all();
+                                        scheduled = true;
+                                    }
+                                }
+                                if (scheduled && Core::Det::ModeActive()) {
+                                    Core::Det::DeferToBoundary([wake] {
+                                        INx2VideoSession* owner = nullptr;
+                                        {
+                                            std::scoped_lock wake_lk{wake->mutex};
+                                            if (!wake->alive || wake->owner == nullptr) {
+                                                return;
+                                            }
+                                            owner = wake->owner;
+                                            ++wake->active_drains;
+                                        }
+                                        owner->WaitDecodeIdle();
+                                        {
+                                            std::scoped_lock wake_lk{wake->mutex};
+                                            if (--wake->active_drains == 0) {
+                                                wake->drained_cv.notify_all();
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                        lk.lock();
+                        continue;
+                    }
+                }
+                m_idle = true;
+                if (Core::Det::ModeActive() || Core::SaveState::Enabled()) {
+                    m_idle_cv.notify_all();
+                }
+                m_cv.wait(lk);
+            }
+            m_idle = false;
             if (m_quit) {
+                m_idle = true;
+                m_idle_cv.notify_all();
                 return;
             }
             if (m_flush) {
@@ -3030,7 +3978,7 @@ private:
                 }
                 continue;
             }
-            if (!m_decoded.empty() && !m_free.empty() && !DropOvertakenFrames()) {
+            if (!m_decoded.empty() && FreeImageReady() && !DropOvertakenFrames()) {
                 m_dropped_in_a_row = 0;
                 Decoded frame = std::move(m_decoded.front());
                 m_decoded.pop_front();
@@ -3049,10 +3997,11 @@ private:
                     WaitForRelease(*fence);
                 }
                 const auto [width, height] = WriteImage(decoder.get(), image, frame, bytes);
+                std::unique_lock sp_lk{m_syncpoint_mutex};
                 lk.lock();
                 if (!m_flush && frame.picture && frame.picture->frame &&
                     MkwMovieActivity::IsLargeMovie(m_movie_program_id, frame.picture->width)) {
-                    m_objects->mkw_movie_activity.RecordFrame(std::chrono::steady_clock::now());
+                    m_objects->mkw_movie_activity.RecordFrame(MkwMovieNow(system));
                 }
                 m_outputs.push_back({image, width, height, frame.pts, frame.end});
                 if (frame.end && !m_flush) {
@@ -3063,9 +4012,8 @@ private:
                 }
                 m_writing = false;
                 fence_passed |= m_writing_completed;
-                if (!fence_passed) {
-                    system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
-                }
+                const bool increment_sync = !fence_passed;
+                const u32 syncpoint = m_syncpoint;
                 ++m_frames_out;
                 if (m_frames_out == 1 || (m_frames_out % 600) == 0 || frame.end) {
                     LOG_INFO(Service,
@@ -3075,10 +4023,38 @@ private:
                              frame.end ? ", end of stream" : "", image, m_frames_dropped,
                              ClientHeldImages(), m_registered.size());
                 }
+                if (increment_sync) {
+                    lk.unlock();
+                    system.Host1x().GetSyncpointManager().IncrementGuest(syncpoint);
+                    sp_lk.unlock();
+                    lk.lock();
+                }
                 continue;
             }
             Input input = m_inputs.Pop();
             m_ready->room.store(!m_stream_ended && m_inputs.HasRoom(), std::memory_order_relaxed);
+            if (m_wait_keyframe) {
+                const auto action =
+                    input.end ? Tegra::Host1x::VideoRecoveryPacket::Keyframe
+                              : Tegra::Host1x::ClassifyVideoRecoveryPacket(m_codec, input.data);
+                if (action == Tegra::Host1x::VideoRecoveryPacket::Drop) {
+                    ++m_keyframe_drops;
+                    continue;
+                }
+                if (action == Tegra::Host1x::VideoRecoveryPacket::Keyframe) {
+                    m_wait_keyframe = false;
+                    if (!input.end) {
+                        Tegra::Host1x::PrependVideoParameterSets(m_codec, m_parameter_sets,
+                                                                 input.data);
+                    }
+                    LOG_INFO(Service,
+                             "{} save state: decoding restarts at pts {} after {} inputs dropped",
+                             GetServiceName(), input.pts, m_keyframe_drops);
+                }
+            }
+            if (!input.end && Core::SaveState::Enabled()) {
+                Tegra::Host1x::CollectVideoParameterSets(m_codec, input.data, m_parameter_sets);
+            }
             std::string codec = m_codec;
             if (codec.empty() && Tegra::Host1x::IsH264Stream(input.data)) {
                 codec = "video/avc";
@@ -3227,8 +4203,19 @@ private:
     u32 m_sync_base{};
     std::vector<u8> m_tiled;
 
+    struct ReleaseWake {
+        std::mutex mutex;
+        std::condition_variable drained_cv;
+        bool alive{true};
+        u32 active_drains{};
+        INx2VideoSession* owner{};
+    };
+    std::shared_ptr<ReleaseWake> m_release_wake = std::make_shared<ReleaseWake>();
+    std::mutex m_syncpoint_mutex;
     std::mutex m_mutex;
     std::condition_variable m_cv;
+    std::condition_variable m_idle_cv;
+    bool m_idle{true};
     std::string m_codec;
     u32 m_width{};
     u32 m_height{};
@@ -3252,6 +4239,15 @@ private:
     bool m_stream_ended{};
     bool m_flush{};
     bool m_quit{};
+    bool m_save_hold{};
+    bool m_wait_keyframe{};
+    u64 m_keyframe_drops{};
+    std::vector<std::vector<u8>> m_parameter_sets;
+    static_assert(Tegra::Host1x::MaxVideoParameterSets ==
+                      Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSets &&
+                  Tegra::Host1x::MaxVideoParameterSetSize ==
+                      Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSetSize);
+    bool m_pending_worker_start{};
     std::thread m_worker;
 };
 
@@ -3572,6 +4568,9 @@ private:
     void PollSyncpts() {
         if (m_syncpt_memory == nullptr) {
             return;
+        }
+        if (Core::Det::GpuGateArmed() && !Core::Det::HostRequestsUnresolved()) {
+            Core::Det::GpuWindow(system, "nx2-syncpt-poll");
         }
         UpdateSyncptValues();
         bool acked = false;
@@ -3919,6 +4918,83 @@ private:
         }
         LOG_INFO(Service, "nx2:gsv {} window image pool image {}", ctx.GetCommand(), id);
         TipcReplyWords(ctx, {});
+    }
+
+    bool CaptureSaveState(SaveStateBlob& out) override {
+        using State = Core::SaveState::ServiceBlobs::Nx2GsvState;
+        State state{};
+        {
+            std::scoped_lock lk{m_objects->mutex};
+            state.next_memory = m_objects->next_memory;
+            state.next_image = m_objects->next_image;
+            for (const auto& [id, memory] : m_objects->memories) {
+                state.memories.push_back({id, 0, memory.size, memory.address});
+            }
+            for (const auto& [id, image] : m_objects->images) {
+                if (image.gpu_maps != 0 || image.mapped_here) {
+                    out.refusal = fmt::format(
+                        "native image {} has an outstanding decoder GPU mapping", id);
+                    return false;
+                }
+                state.images.push_back({id, image.memory, image.preference, image.size,
+                                        image.offset, image.count,
+                                        static_cast<u8>(image.window_pool),
+                                        static_cast<u8>(image.decoder),
+                                        static_cast<u8>(image.gpu_read), 0});
+            }
+        }
+        if (state.memories.empty() && state.images.empty() && state.next_memory == 1 &&
+            state.next_image == 1) {
+            return false;
+        }
+        auto ar = Common::SaveState::Archive::ForWrite();
+        if (!state.Serialize(ar)) {
+            return false;
+        }
+        out.kind = Core::SaveState::ServiceBlobs::KindNx2Gsv;
+        out.data = ar.TakeBuffer();
+        return true;
+    }
+
+    bool RestoreSaveState(const SaveStateBlob& blob) override {
+        using State = Core::SaveState::ServiceBlobs::Nx2GsvState;
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Gsv) {
+            return false;
+        }
+        State state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            return false;
+        }
+        std::string why;
+        if (!state.CheckLayout(why)) {
+            LOG_ERROR(Service, "nx2:gsv save state: {}", why);
+            return false;
+        }
+        std::scoped_lock lk{m_objects->mutex};
+        if (!m_objects->memories.empty() || !m_objects->images.empty()) {
+            LOG_ERROR(Service, "nx2:gsv save state: the session already holds native objects");
+            return false;
+        }
+        for (const auto& saved : state.memories) {
+            m_objects->memories[saved.id] = {saved.size, saved.address};
+        }
+        for (const auto& saved : state.images) {
+            auto& image = m_objects->images[saved.id];
+            image.memory = saved.memory;
+            image.preference = saved.preference;
+            image.size = saved.size;
+            image.offset = saved.offset;
+            image.count = saved.count;
+            image.window_pool = saved.window_pool != 0;
+            image.decoder = saved.decoder != 0;
+            image.gpu_read = saved.gpu_read != 0;
+        }
+        m_objects->next_memory = state.next_memory;
+        m_objects->next_image = state.next_image;
+        LOG_INFO(Service, "nx2:gsv save state: {} native memories, {} native images restored",
+                 state.memories.size(), state.images.size());
+        return true;
     }
 
     void OpenViSession(HLERequestContext& ctx) {

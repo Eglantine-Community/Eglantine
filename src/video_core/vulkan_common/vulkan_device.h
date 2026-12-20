@@ -543,6 +543,10 @@ FN_MAX_LIMIT_LIST
         return properties.subgroup_properties.supportedStages;
     }
 
+    u32 GetDefaultSubgroupSize() const {
+        return properties.subgroup_properties.subgroupSize;
+    }
+
     u32 GetMaxSubgroupSize() const {
         return (std::max)(properties.subgroup_properties.subgroupSize,
                           properties.subgroup_size_control.maxSubgroupSize);
@@ -1036,6 +1040,10 @@ FN_MAX_LIMIT_LIST
 
     const std::set<std::string, std::less<>>& GetAvailableExtensions() const {
         return supported_extensions;
+    }
+
+    const std::set<std::string, std::less<>>& GetEnabledExtensions() const {
+        return loaded_extensions;
     }
 
     u64 GetDeviceLocalMemory() const {

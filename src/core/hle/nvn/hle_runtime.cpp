@@ -37,6 +37,7 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
+#include "core/savestate/enabled.h"
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "video_core/gpu.h"
@@ -96,6 +97,9 @@ public:
     }
     u8* Pointer(u64 va) override {
         return stopped.load(std::memory_order_relaxed) ? nullptr : memory.GetPointerSilent(va);
+    }
+    Common::HostMemory* HostMemoryBacking() override {
+        return &host_memory;
     }
 
     bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
@@ -323,7 +327,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     memory = std::move(guest_memory);
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
-    recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
+    recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(seq); });
     recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
@@ -439,13 +443,33 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
         return;
     }
     Call call{*this, &system, ctx, *memory, *recorder};
+    const bool count_call = Core::SaveState::Enabled();
+    if (count_call) {
+        calls_in_progress.fetch_add(1, std::memory_order_acq_rel);
+    }
     handler(call);
+    if (count_call) {
+        calls_in_progress.fetch_sub(1, std::memory_order_acq_rel);
+    }
 }
 
 void Runtime::Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory_,
                   VideoCommon::Nvn::Recorder& recorder_, Handler handler) {
     Call call{*this, nullptr, ctx, memory_, recorder_};
     handler(call);
+}
+
+void Runtime::RunWithCallForSaveState(Core::System& system, const std::function<void(Call&)>& fn) {
+    if (recorder == nullptr || memory == nullptr) {
+        return;
+    }
+    Kernel::Svc::ThreadContext ctx{};
+    Call call{*this, &system, ctx, *memory, *recorder};
+    fn(call);
+}
+
+std::unique_lock<std::mutex> Runtime::PauseHeartbeatForSaveState() {
+    return std::unique_lock<std::mutex>{heartbeat_mutex};
 }
 
 void Runtime::Shutdown() {
@@ -502,6 +526,10 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         }
         if (token.stop_requested() || recorder == nullptr) {
             break;
+        }
+        std::unique_lock heartbeat_lock{heartbeat_mutex, std::try_to_lock};
+        if (!heartbeat_lock.owns_lock()) {
+            continue;
         }
         const VideoCommon::Nvn::RecorderStats s = recorder->Stats();
         u64 replay_ops_unsupported = 0;
@@ -636,18 +664,22 @@ void Runtime::ResetForNewProcess() {
     }
     waiter_count = 0;
     waiters.clear();
+    calls_in_progress = 0;
     stopped.store(false, std::memory_order_release);
 }
 
-void Runtime::WakeWaiters() {
+void Runtime::WakeWaiters(u64 completed) {
     if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    for (const Waiter& waiter : waiters) {
+    std::erase_if(waiters, [&](const Waiter& waiter) {
+        if (waiter.fence_seq > completed) {
+            return false;
+        }
         waiter.thread->EndWait(*kernel, ResultSuccess);
-    }
-    waiters.clear();
+        return true;
+    });
 }
 
 void Runtime::WakeQueueFinish(u64 seq) {
@@ -693,7 +725,7 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
                         std::chrono::nanoseconds timeout, const std::source_location& where,
-                        u64 queue_finish_seq) {
+                        u64 queue_finish_seq, u64 fence_seq) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
@@ -758,7 +790,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.push_back({thread, queue_finish_seq});
+            waiters.push_back({thread, queue_finish_seq, fence_seq});
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);

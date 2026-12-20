@@ -20,6 +20,7 @@
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/state_layouts.h"
+#include "video_core/nx2_knobs.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
@@ -807,10 +808,20 @@ void MakeKeyState(GraphicsFixedState& state, VertexInputMode mode,
                   bool must_emulate_scaled_formats) {
     state.vertex_types.fill(0);
     if (mode == VertexInputMode::Dynamic) {
+        static const auto types = [] {
+            std::array<std::array<u8, 256>, 2> table{};
+            for (size_t scaled = 0; scaled < table.size(); ++scaled) {
+                for (u32 format = 0; format < table[scaled].size(); ++format) {
+                    table[scaled][format] =
+                        static_cast<u8>(ResolveVertexFormat(scaled != 0, format).type);
+                }
+            }
+            return table;
+        }();
+        const auto& formats = types[must_emulate_scaled_formats];
         for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
-            const u32 format = VCN::VertexAttribState::Format(state.attributes[location]);
             state.vertex_types[location] =
-                static_cast<u8>(ResolveVertexFormat(must_emulate_scaled_formats, format).type);
+                formats[VCN::VertexAttribState::Format(state.attributes[location])];
         }
     }
     Disk::CanonicalizeState(state, mode);
@@ -1506,6 +1517,7 @@ TranslationSwitches CurrentTranslationSwitches() {
     switches.ro_mirror_exact = Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
     switches.storage_raw_write_through =
         Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH");
+    switches.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     return switches;
 }
 u64 TrySwitchesHash() {
@@ -1516,7 +1528,9 @@ u64 TrySwitchesHash() {
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_ATOMIC_RESERVE")} << 3) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_RO_MIRROR_EXACT")} << 4) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_STORAGE_RAW_WRITE_THROUGH")}
-            << 5);
+            << 5) |
+           (u64{Debug::Get().equal_lequal} << 6) |
+           (u64{VideoCommon::Nx2Knob::StrictFpContractionOn()} << 7);
 }
 
 u64 HashTranslationSwitches(const TranslationSwitches& switches) {
@@ -1535,6 +1549,9 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     }
     if (switches.strong_global_fence) {
         key += " strong_fence=1";
+    }
+    if (switches.strict_fp_contraction) {
+        key += " strict_fp=1";
     }
     if (switches.resolution_scaling_active) {
         key += fmt::format(" scale={}/{}/{:08x}/{:08x}", switches.resolution_up_scale,

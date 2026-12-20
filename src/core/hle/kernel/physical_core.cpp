@@ -14,7 +14,10 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/core_timing.h"
 #include "core/debugger/debugger.h"
+#include "core/debugger/det_log.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
@@ -22,6 +25,7 @@
 #include "core/hle/kernel/svc.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
+#include "core/savestate/enabled.h"
 
 namespace Kernel {
 
@@ -54,8 +58,9 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         return true;
     };
 
-    const auto ExitContext = [&]() {
-        if (system.DebuggerEnabled()) {
+    const auto ExitContext = [&](Core::HaltReason hr) {
+        if (system.DebuggerEnabled() ||
+            (Core::SaveState::Enabled() && True(hr & Core::HaltReason::BreakLoop))) {
             interface->GetContext(thread->GetContext());
         }
 
@@ -91,10 +96,23 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     thread->SetStepState(StepState::StepPerformed);
                 }
             } else {
+                const bool slice = Core::Det::g_slices_requested &&
+                                   Core::Det::SliceTraceWanted(
+                                       system.CoreTiming().GetGlobalTimeNs().count());
+                const u64 cycles_before = slice ? system.CoreTiming().ExecutedCycles() : 0;
+                const s64 downcount_before = system.CoreTiming().GetDowncount();
                 hr = interface->RunThread(thread);
+                if (slice) {
+                    Kernel::Svc::ThreadContext context{};
+                    interface->GetContext(context);
+                    Core::Det::OnSlice(system, m_core_index, thread->GetThreadId(),
+                                       system.CoreTiming().ExecutedCycles() - cycles_before,
+                                       context.pc, context.lr, static_cast<u64>(hr),
+                                       downcount_before);
+                }
             }
 
-            ExitContext();
+            ExitContext(hr);
         }
 
         const bool step_completed = True(hr & Core::HaltReason::StepThread)
@@ -250,6 +268,11 @@ bool PhysicalCore::IsInterrupted() const {
 }
 
 void PhysicalCore::Interrupt() {
+    if (m_is_single_core && Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
+        Core::Det::OnHostInterrupt(m_core_index);
+        return;
+    }
+
     std::scoped_lock lk{m_guard};
 
     auto* arm_interface = m_arm_interface;

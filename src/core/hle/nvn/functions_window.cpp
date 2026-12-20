@@ -15,9 +15,11 @@
 #include "common/game_presets.h"
 #include "common/hdr.h"
 #include "common/logging.h"
+#include "common/nx2_sampler.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/debugger/det_log.h"
 #include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
@@ -723,6 +725,10 @@ void nvnQueuePresentTexture(Call& c) {
         LOG_INFO(Core, "[nvn] present #{} (window {:#x}, slot {})", presents, window, slot);
     }
     Core::g_nx2_present_count.fetch_add(1, std::memory_order_relaxed);
+    if (Core::Det::Enabled() && c.system != nullptr) {
+        Core::Det::OnPresent(*c.system);
+    }
+    Nx2Sampler::NotePresent();
     WaitPresentDepth(c, present_seq);
     if (c.system != nullptr) {
         const auto entered = std::chrono::steady_clock::now();
@@ -756,6 +762,10 @@ void nvnQueuePresentTexture(Call& c) {
     }
 }
 
+}
+
+void RestoreWindowHdrRequest(Call& c, u64 window, u32 color_space) {
+    PublishWindowRequest(c, window, color_space, window + WindowHdrDisplayMetadata);
 }
 
 void RegisterWindowFunctions(Registry& registry) {

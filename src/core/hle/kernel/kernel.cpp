@@ -27,6 +27,7 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/cpu_manager.h"
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/init/init_slab_setup.h"
@@ -34,6 +35,7 @@
 #include "core/hle/kernel/k_dynamic_resource_manager.h"
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_hardware_timer.h"
+#include "core/savestate/enabled.h"
 #include "core/hle/kernel/k_memory_layout.h"
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_object_name.h"
@@ -192,6 +194,10 @@ struct KernelCore::Impl {
                 registered_objects.clear();
             }
         }
+        {
+            std::scoped_lock lk{creation_nodes_lock};
+            object_creation_nodes.clear();
+        }
 
         object_name_global_data.reset();
 
@@ -203,8 +209,24 @@ struct KernelCore::Impl {
     }
 
     void CloseServices() {
-        std::scoped_lock lk{server_lock};
-        server_managers.clear();
+        std::vector<std::unique_ptr<Service::ServerManager>> closing;
+        {
+            std::scoped_lock lk{server_lock};
+            if (is_shutting_down.load(std::memory_order_relaxed)) {
+                closing.swap(server_managers);
+            } else {
+                for (auto it = server_managers.begin(); it != server_managers.end();) {
+                    if (!(*it)->HasGuestWorkers()) {
+                        closing.push_back(std::move(*it));
+                        it = server_managers.erase(it);
+                    } else {
+                        (*it)->RequestStop();
+                        ++it;
+                    }
+                }
+            }
+        }
+        closing.clear();
     }
 
     void InitializePhysicalCores() {
@@ -721,8 +743,13 @@ struct KernelCore::Impl {
     ::Common::unordered_set<KAutoObject*> registered_objects;
     ::Common::unordered_set<KAutoObject*> registered_in_use_objects;
 
-    std::mutex server_lock;
+    mutable std::mutex server_lock;
+    std::vector<Service::ServerManager*> all_server_managers;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
+
+    mutable std::mutex creation_nodes_lock;
+    ::Common::unordered_map<const KAutoObject*, std::shared_ptr<const Service::CreationNode>>
+        object_creation_nodes;
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
@@ -907,6 +934,7 @@ void KernelCore::RegisterKernelObject(KAutoObject* object) {
 }
 
 void KernelCore::UnregisterKernelObject(KAutoObject* object) {
+    EraseObjectCreationNode(object);
     std::scoped_lock lk{impl->registered_objects_lock};
     impl->registered_objects.erase(object);
 }
@@ -919,6 +947,32 @@ void KernelCore::RegisterInUseObject(KAutoObject* object) {
 void KernelCore::UnregisterInUseObject(KAutoObject* object) {
     std::scoped_lock lk{impl->registered_in_use_objects_lock};
     impl->registered_in_use_objects.erase(object);
+}
+
+void KernelCore::RegisterServerManager(Service::ServerManager* server_manager) {
+    if (server_manager == nullptr) {
+        return;
+    }
+    std::scoped_lock lk{impl->server_lock};
+    impl->all_server_managers.push_back(server_manager);
+}
+
+void KernelCore::UnregisterServerManager(Service::ServerManager* server_manager) {
+    std::scoped_lock lk{impl->server_lock};
+    std::erase(impl->all_server_managers, server_manager);
+}
+
+Service::ServerManager* KernelCore::FindServerManagerForPort(const KServerPort* server_port) const {
+    if (server_port == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lk{impl->server_lock};
+    for (auto* server_manager : impl->all_server_managers) {
+        if (server_manager->HasPort(server_port)) {
+            return server_manager;
+        }
+    }
+    return nullptr;
 }
 
 void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_manager) {
@@ -936,12 +990,69 @@ void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_mana
     manager->LoopProcess();
 }
 
+std::shared_ptr<Service::SessionRequestManager> KernelCore::FindSessionRequestManager(
+    const KServerSession* server_session) const {
+    if (server_session == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lk{impl->server_lock};
+    for (const auto* server_manager : impl->all_server_managers) {
+        if (auto found = server_manager->FindSessionManager(server_session)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+void KernelCore::SetObjectCreationNode(const KAutoObject* object,
+                                       std::shared_ptr<const Service::CreationNode> node,
+                                       bool overwrite) {
+    if (!Core::SaveState::Enabled() || object == nullptr || !node) {
+        return;
+    }
+    std::scoped_lock lk{impl->creation_nodes_lock};
+    if (overwrite) {
+        impl->object_creation_nodes[object] = std::move(node);
+    } else {
+        impl->object_creation_nodes.try_emplace(object, std::move(node));
+    }
+}
+
+std::shared_ptr<const Service::CreationNode> KernelCore::FindObjectCreationNode(
+    const KAutoObject* object) const {
+    if (object == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lk{impl->creation_nodes_lock};
+    const auto it = impl->object_creation_nodes.find(object);
+    return it != impl->object_creation_nodes.end() ? it->second : nullptr;
+}
+
+void KernelCore::EraseObjectCreationNode(const KAutoObject* object) {
+    if (!Core::SaveState::Enabled() || object == nullptr) {
+        return;
+    }
+    std::scoped_lock lk{impl->creation_nodes_lock};
+    impl->object_creation_nodes.erase(object);
+}
+
 u32 KernelCore::CreateNewObjectID() {
     return impl->next_object_id++;
 }
 
 u64 KernelCore::CreateNewThreadID() {
     return impl->next_thread_id++;
+}
+
+void KernelCore::AdvanceThreadIDPast(u64 thread_id) {
+    if (thread_id == (std::numeric_limits<u64>::max)()) {
+        return;
+    }
+    const u64 min_next = thread_id + 1;
+    u64 cur = impl->next_thread_id.load(std::memory_order_relaxed);
+    while (cur < min_next &&
+           !impl->next_thread_id.compare_exchange_weak(cur, min_next, std::memory_order_relaxed)) {
+    }
 }
 
 u64 KernelCore::CreateNewKernelProcessID() {
@@ -965,6 +1076,9 @@ void KernelCore::RegisterHostThread(KThread* existing_thread) {
 }
 
 static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std::string&& thread_name, std::function<void()>&& func) {
+    if (process != nullptr && process == kernel.ApplicationProcess()) {
+        LOG_WARNING(Kernel, "host thread '{}' joins the application process", thread_name);
+    }
     KScopedResourceReservation thread_reservation(kernel, process, LimitableResource::ThreadCountMax);
     ASSERT(thread_reservation.Succeeded());
 
@@ -977,6 +1091,7 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std
 
     return std::jthread([&kernel, thread, thread_name_{std::move(thread_name)}, func_{std::move(func)}] {
         Common::SetCurrentThreadName(thread_name_.c_str());
+        Core::Det::SetThreadTag(thread_name_.c_str());
 
         kernel.RegisterHostThread(thread);
 
@@ -1006,6 +1121,30 @@ std::jthread KernelCore::RunOnHostCoreThread(std::string&& thread_name,
     KProcess* process = GetCurrentProcessPointer(*this);
 
     return RunHostThreadFunc(*this, process, std::move(thread_name), std::move(func));
+}
+
+std::jthread KernelCore::RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func,
+                                             KProcess* process) {
+    return RunHostThreadFunc(*this, process, std::move(thread_name), std::move(func));
+}
+
+void KernelCore::RunOnGuestCoreThread(std::function<void()> func) {
+    constexpr s32 ServiceThreadPriority = 16;
+    constexpr s32 ServiceThreadCore = 3;
+    KProcess* process = GetCurrentProcessPointer(*this);
+
+    KScopedResourceReservation thread_reservation(*this, process, LimitableResource::ThreadCountMax);
+    ASSERT(thread_reservation.Succeeded());
+
+    KThread* thread = KThread::Create(*this);
+    ASSERT(R_SUCCEEDED(KThread::InitializeServiceThread(
+        System(), thread, std::move(func), ServiceThreadPriority, ServiceThreadCore, process)));
+
+    thread_reservation.Commit();
+
+    KThread::Register(*this, thread);
+
+    ASSERT(R_SUCCEEDED(thread->Run(*this)));
 }
 
 void KernelCore::RunOnGuestCoreProcess(std::string&& process_name, std::function<void()> func) {
