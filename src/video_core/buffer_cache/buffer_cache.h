@@ -194,6 +194,14 @@ void BufferCache<P>::TickFrame() {
     }
     delayed_destruction_ring.Tick();
 
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        RecordEarlyDownloads();
+        early_bytes_this_frame = 0;
+        if (!read_downloads.empty()) {
+            (void)runtime.IsFreeNow(read_downloads.front().tick);
+        }
+        WriteCompletedReadDownloads();
+    }
     if (!async_buffers_death_ring.empty()) {
         for (auto& buffer : async_buffers_death_ring) {
             runtime.FreeDeferredStagingBuffer(buffer);
@@ -220,7 +228,7 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu
         if (IsRegionGpuModified(device_addr, size)) {
             VideoCommon::Nx2Hazard::NoteGpuModifiedWrite(
                 VideoCommon::Nx2Hazard::Site::WriteGpuModified, device_addr, size);
-            ClearDownload(device_addr, size);
+            ClearReplacedDownload(device_addr, size);
             gpu_modified_ranges.Subtract(device_addr, size);
         }
         if (keep_page_gpu_data && VideoCommon::GpuSplit::OwnsScheduler() &&
@@ -287,20 +295,34 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
     DAddr device_addr_end_aligned = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
     area->start_address = device_addr_start_aligned;
     area->end_address = device_addr_end_aligned;
+    const u64 aligned_size = device_addr_end_aligned - device_addr_start_aligned;
     if (memory_tracker.IsRegionPreflushable(device_addr, size) &&
-        !HasGpuWritesNotDownloadedAtFence(device_addr_start_aligned,
-                                          device_addr_end_aligned - device_addr_start_aligned)) {
-        area->preemtive = true;
-        read_trapped_ranges.Subtract(device_addr_start_aligned,
-                                     device_addr_end_aligned - device_addr_start_aligned);
+        !HasGpuWritesNotDownloadedAtFence(device_addr_start_aligned, aligned_size)) {
+        area->in_flight = std::ranges::any_of(read_downloads, [&](const ReadDownload& download) {
+            return download.write_ranges.Intersects(device_addr_start_aligned, aligned_size);
+        });
+        area->preemtive = !area->in_flight;
+        read_trapped_ranges.Subtract(device_addr_start_aligned, aligned_size);
         if (Nx2Perf::On(Nx2Perf::Opt::PreflushAging) &&
             !Tegra::SaveState::g_snapshot_reads.load(std::memory_order_relaxed)) {
             Nx2StampPreflushBlocks(device_addr_start_aligned, device_addr_end_aligned, false);
         }
         return area;
     };
-    area->preemtive = !IsRegionGpuModified(device_addr_start_aligned,
-                                           device_addr_end_aligned - device_addr_start_aligned);
+    area->preemtive = !IsRegionGpuModified(device_addr_start_aligned, aligned_size);
+    NoteReadBack(device_addr_start_aligned, device_addr_end_aligned, !area->preemtive);
+    if (!area->preemtive && !read_downloads.empty() &&
+        ReadDownloadsCover(device_addr_start_aligned, aligned_size)) {
+        read_trapped_ranges.Subtract(device_addr_start_aligned, aligned_size);
+        if (!WriteFinishedReadDownloads(device_addr_start_aligned, aligned_size)) {
+            area->in_flight = true;
+            return area;
+        }
+        area->preemtive = !IsRegionGpuModified(device_addr_start_aligned, aligned_size);
+        if (area->preemtive) {
+            return area;
+        }
+    }
     static const std::optional<bool> forced_preflush = []() -> std::optional<bool> {
         const char* value = std::getenv("EDEN_NX2_PREFLUSH");
         if (value != nullptr) {
@@ -380,6 +402,403 @@ void BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
 }
 
 template <class P>
+void BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
+    if constexpr (IS_OPENGL || !USE_MEMORY_MAPS) {
+        DownloadMemory(device_addr, size);
+    } else {
+        if (read_downloads_cancelled) {
+            return;
+        }
+        WriteCompletedReadDownloads();
+        RecordEarlyDownloads();
+        boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges{{device_addr, size}};
+        if (download_cpu_read_ranges) {
+            download_cpu_read_ranges = false;
+            cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
+                gpu_modified_ranges.ForEachInRange(
+                    lower, upper - lower,
+                    [&](DAddr start, DAddr end) {
+                        ranges.emplace_back(start, end - start);
+                        const DAddr page_begin = Common::AlignDown(start, Core::DEVICE_PAGESIZE);
+                        const DAddr page_end = Common::AlignUp(end, Core::DEVICE_PAGESIZE);
+                        read_trapped_ranges.Subtract(page_begin, page_end - page_begin);
+                    });
+            });
+        }
+        RecordReadDownload(ranges, false);
+    }
+}
+
+template <class P>
+void BufferCache<P>::RecordReadDownload(std::span<const std::pair<DAddr, u64>> ranges, bool early) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (read_downloads_cancelled) {
+            return;
+        }
+        struct Copy {
+            BufferId buffer_id;
+            BufferCopy copy;
+        };
+        boost::container::small_vector<Copy, 16> copies;
+        ReadDownload download;
+        download.early = early;
+        u64 total_size_bytes = 0;
+        const auto add_copy = [&](BufferId buffer_id, DAddr buffer_addr, DAddr begin, DAddr end) {
+            copies.push_back({buffer_id, BufferCopy{
+                                             .src_offset = begin - buffer_addr,
+                                             .dst_offset = total_size_bytes,
+                                             .size = end - begin,
+                                         }});
+            total_size_bytes += Common::AlignUp(end - begin, 64);
+            download.write_ranges.Add(begin, end - begin);
+            download.clean_ranges.Add(begin, end - begin);
+            read_download_ranges.Add(begin, end - begin);
+        };
+        boost::container::small_vector<std::pair<DAddr, DAddr>, 8> gaps;
+        for (const auto& [range_addr, range_size] : ranges) {
+            ForEachBufferInRange(range_addr, range_size, [&](BufferId buffer_id, Buffer& buffer) {
+                const DAddr buffer_addr = buffer.CpuAddr();
+                const DAddr begin = (std::max)(range_addr, buffer_addr);
+                const DAddr end =
+                    (std::min)(range_addr + range_size, buffer_addr + buffer.SizeBytes());
+                if (begin >= end) {
+                    return;
+                }
+                memory_tracker.ForEachDownloadRange(
+                    begin, end - begin, false, [&](u64 run_addr, u64 run_size) {
+                        gpu_modified_ranges.ForEachInRange(
+                            run_addr, run_size, [&](DAddr start, DAddr range_end) {
+                                gaps.clear();
+                                DAddr next = start;
+                                read_download_ranges.ForEachInRange(
+                                    start, range_end - start, [&](DAddr lower, DAddr upper) {
+                                        if (lower > next) {
+                                            gaps.emplace_back(next, lower);
+                                        }
+                                        next = (std::max)(next, upper);
+                                    });
+                                if (next < range_end) {
+                                    gaps.emplace_back(next, range_end);
+                                }
+                                for (const auto& [gap_begin, gap_end] : gaps) {
+                                    add_copy(buffer_id, buffer_addr, gap_begin, gap_end);
+                                }
+                            });
+                        ClearFenceDownloads(run_addr, run_size);
+                    });
+            });
+        }
+        if (copies.empty()) {
+            return;
+        }
+        auto staging = runtime.DownloadStagingBuffer(total_size_bytes, true);
+        for (Copy& entry : copies) {
+            Buffer& buffer = slot_buffers[entry.buffer_id];
+            entry.copy.dst_offset += staging.offset;
+            buffer.MarkUsage(entry.copy.src_offset, entry.copy.size);
+            runtime.CopyBuffer(staging.buffer, buffer, std::span{&entry.copy, 1}, true);
+            download.copies.push_back(BufferCopy{
+                .src_offset = static_cast<size_t>(buffer.CpuAddr()) + entry.copy.src_offset,
+                .dst_offset = entry.copy.dst_offset,
+                .size = entry.copy.size,
+            });
+        }
+        download.staging = staging;
+        download.tick = early ? runtime.QueueForHostRead() : runtime.SubmitForHostRead();
+        if (early) {
+            ++pending_early_downloads;
+            early_bytes_this_frame += total_size_bytes;
+        }
+        read_downloads.push_back(std::move(download));
+        VideoCore::g_read_downloads.fetch_add(1, std::memory_order_release);
+    }
+}
+
+template <class P>
+std::optional<u64> BufferCache<P>::FinishReadDownloads(DAddr device_addr, u64 size) {
+    if constexpr (!IS_OPENGL) {
+        std::unique_lock lock{mutex};
+        if (read_downloads_cancelled) {
+            return std::nullopt;
+        }
+        std::optional<u64> tick;
+        const bool finished_only = VideoCore::AsyncReadback::t_finished_reads_only;
+        for (const ReadDownload& download : read_downloads) {
+            if (download.write_ranges.Intersects(device_addr, size)) {
+                if (finished_only && !runtime.IsFree(download.tick)) {
+                    continue;
+                }
+                tick = download.tick;
+            }
+        }
+        if (!tick) {
+            return std::nullopt;
+        }
+        u64 waited = 0;
+        if (!runtime.IsFree(*tick)) {
+            lock.unlock();
+            const u64 wait_start = VideoCore::AsyncReadback::Now();
+            runtime.WaitForHostRead(*tick);
+            waited = (std::max)(VideoCore::AsyncReadback::Now() - wait_start, u64{1});
+            VideoCore::AsyncReadback::CountHostWait(waited);
+            lock.lock();
+        }
+        if (read_downloads_cancelled) {
+            return waited;
+        }
+        WriteReadDownloads(*tick, VideoCore::AsyncReadback::t_reading
+                                      ? VideoCore::AsyncReadback::Landing::Reader
+                                      : VideoCore::AsyncReadback::Landing::GpuSideWrite);
+        return waited;
+    }
+    return std::nullopt;
+}
+
+template <class P>
+void BufferCache<P>::OutdateReadDownloads(DAddr device_addr, u64 size) {
+    if (!read_downloads.empty()) {
+        for (ReadDownload& download : read_downloads) {
+            download.clean_ranges.Subtract(device_addr, size);
+        }
+        read_download_ranges.Subtract(device_addr, size);
+    }
+}
+
+template <class P>
+bool BufferCache<P>::WriteFinishedReadDownloads(DAddr device_addr, u64 size) {
+    if constexpr (!IS_OPENGL) {
+        std::optional<u64> tick;
+        for (const ReadDownload& download : read_downloads) {
+            if (download.write_ranges.Intersects(device_addr, size)) {
+                tick = download.tick;
+            }
+        }
+        if (!tick || !runtime.IsFreeNow(*tick)) {
+            return false;
+        }
+        WriteReadDownloads(*tick, VideoCore::AsyncReadback::Landing::Completed);
+        return true;
+    } else {
+        return false;
+    }
+}
+
+template <class P>
+void BufferCache<P>::NoteWorkRecorded(bool dispatch) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (dispatch) {
+            RecordEarlyDownloads();
+        }
+        if (pending_early_downloads != 0 && (dispatch || ++early_landing_checks % 32 == 0) &&
+            !read_downloads.empty() && runtime.IsFreeNow(read_downloads.front().tick)) {
+            WriteCompletedReadDownloads();
+        }
+    }
+}
+
+template <class P>
+void BufferCache<P>::NoteReadBack(DAddr begin, DAddr end, bool gpu_modified) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (!gpu_modified && read_back_pages.empty()) {
+            return;
+        }
+        for (DAddr page = begin; page < end; page += DEVICE_PAGESIZE) {
+            auto it = std::ranges::lower_bound(read_back_pages, page, {}, &ReadBackPage::page);
+            if (it == read_back_pages.end() || it->page != page) {
+                if (!gpu_modified) {
+                    continue;
+                }
+                if (read_back_pages.size() >= MaxReadBackPages) {
+                    read_back_pages.erase(
+                        std::ranges::min_element(read_back_pages, {}, &ReadBackPage::last_read));
+                    it = std::ranges::lower_bound(read_back_pages, page, {}, &ReadBackPage::page);
+                }
+                it = read_back_pages.insert(it, ReadBackPage{.page = page, .written = true});
+            }
+            if (!it->written) {
+                continue;
+            }
+            it->written = false;
+            it->unread_writes = 0;
+            it->reads = (std::min)(static_cast<u16>(it->reads + 1), EarlyAfterReads);
+            it->last_read = ++read_back_reads;
+        }
+    }
+}
+
+template <class P>
+bool BufferCache<P>::NoteReportPending(DAddr device_addr, u64 size) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        const DAddr page = Common::AlignDown(device_addr, DEVICE_PAGESIZE);
+        if (std::ranges::binary_search(read_back_pages, page, {}, &ReadBackPage::page)) {
+            pending_reports.push_back({device_addr, size, false});
+            return true;
+        }
+    }
+    return false;
+}
+
+template <class P>
+void BufferCache<P>::FinishReport(DAddr device_addr, u64 size) {
+    const auto it = std::ranges::find_if(pending_reports, [&](const PendingReport& report) {
+        return report.addr == device_addr && report.size == size;
+    });
+    if (it != pending_reports.end()) {
+        pending_reports.erase(it);
+    }
+}
+
+template <class P>
+void BufferCache<P>::NoteReadBackWrite(DAddr device_addr, u64 size) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        for (PendingReport& report : pending_reports) {
+            if (report.addr < device_addr + size && device_addr < report.addr + report.size) {
+                report.rewritten = true;
+            }
+        }
+        if (read_back_pages.empty()) {
+            return;
+        }
+        const DAddr end = device_addr + size;
+        for (auto it = std::ranges::lower_bound(read_back_pages,
+                                                Common::AlignDown(device_addr, DEVICE_PAGESIZE), {},
+                                                &ReadBackPage::page);
+             it != read_back_pages.end() && it->page < end; ++it) {
+            it->written = true;
+            if (it->unread_writes < MaxUnreadWrites) {
+                ++it->unread_writes;
+            } else {
+                it->reads = 0;
+            }
+            if (it->reads >= EarlyAfterReads &&
+                std::ranges::find(early_pages, it->page) == early_pages.end()) {
+                early_pages.push_back(it->page);
+            }
+        }
+    }
+}
+
+template <class P>
+void BufferCache<P>::RecordEarlyDownloads() {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (early_pages.empty()) {
+            return;
+        }
+        boost::container::small_vector<std::pair<DAddr, u64>, 8> pages;
+        for (const DAddr page : early_pages) {
+            pages.emplace_back(page, DEVICE_PAGESIZE);
+        }
+        early_pages.clear();
+        if (pending_early_downloads >= MaxPendingEarlyDownloads ||
+            early_bytes_this_frame >= EarlyBytesPerFrame) {
+            return;
+        }
+        RecordReadDownload(pages, true);
+    }
+}
+
+template <class P>
+void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Landing landed_by) {
+    if constexpr (!IS_OPENGL) {
+        while (!read_downloads.empty() && read_downloads.front().tick <= tick) {
+            ReadDownload& download = read_downloads.front();
+            DAddr landing_begin = ~DAddr{0};
+            DAddr landing_end = 0;
+            for (const BufferCopy& copy : download.copies) {
+                landing_begin = (std::min)(landing_begin, static_cast<DAddr>(copy.src_offset));
+                landing_end =
+                    (std::max)(landing_end, static_cast<DAddr>(copy.src_offset + copy.size));
+            }
+            const VideoCore::DownloadLanding landing{landing_begin, landing_end};
+            const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
+            const u8* const base = download.staging.mapped_span.data();
+            for (const BufferCopy& copy : download.copies) {
+                const DAddr copy_addr = static_cast<DAddr>(copy.src_offset);
+                const u8* const data = base + (copy.dst_offset - download.staging.offset);
+                download.write_ranges.ForEachInRange(
+                    copy_addr, copy.size, [&](DAddr start, DAddr end) {
+                        WriteDownloadedMemory(cpu_written, start, data + (start - copy_addr),
+                                              end - start);
+                    });
+            }
+            for (const PendingReport& report : pending_reports) {
+                if (report.rewritten) {
+                    download.clean_ranges.Subtract(report.addr, report.size);
+                    read_download_ranges.Subtract(report.addr, report.size);
+                }
+            }
+            download.clean_ranges.ForEach([&](DAddr start, DAddr end) {
+                gpu_modified_ranges.Subtract(start, end - start);
+                read_download_ranges.Subtract(start, end - start);
+            });
+            download.clean_ranges.ForEach([&](DAddr start, DAddr end) {
+                const DAddr last = Common::AlignUp(end, DEVICE_PAGESIZE);
+                for (DAddr page = Common::AlignDown(start, DEVICE_PAGESIZE); page < last;
+                     page += DEVICE_PAGESIZE) {
+                    if (!gpu_modified_ranges.Intersects(page, DEVICE_PAGESIZE)) {
+                        memory_tracker.UnmarkRegionAsGpuModified(page, DEVICE_PAGESIZE);
+                    }
+                }
+            });
+            if (!download.copies.empty()) {
+                async_buffers_death_ring.push_back(download.staging);
+            }
+            if (download.early) {
+                --pending_early_downloads;
+            }
+            read_downloads.pop_front();
+            VideoCore::g_read_downloads.fetch_sub(1, std::memory_order_release);
+        }
+    }
+    (void)landed_by;
+}
+
+template <class P>
+void BufferCache<P>::WriteCompletedReadDownloads() {
+    if constexpr (!IS_OPENGL) {
+        while (!read_downloads.empty() && runtime.IsFree(read_downloads.front().tick)) {
+            WriteReadDownloads(read_downloads.front().tick,
+                               VideoCore::AsyncReadback::Landing::Completed);
+        }
+    }
+}
+
+template <class P>
+bool BufferCache<P>::ReadDownloadsCover(DAddr device_addr, u64 size) const {
+    bool covered = true;
+    gpu_modified_ranges.ForEachInRange(device_addr, size, [&](DAddr start, DAddr end) {
+        DAddr next = start;
+        read_download_ranges.ForEachInRange(start, end - start, [&](DAddr lower, DAddr upper) {
+            covered = covered && lower <= next;
+            next = (std::max)(next, upper);
+        });
+        covered = covered && next >= end;
+    });
+    return covered;
+}
+
+template <class P>
+void BufferCache<P>::CancelReadDownloads() {
+    if constexpr (!IS_OPENGL) {
+        read_downloads_cancelled = true;
+        for (ReadDownload& download : read_downloads) {
+            if (!download.copies.empty()) {
+                async_buffers_death_ring.push_back(download.staging);
+            }
+        }
+        const u32 count = static_cast<u32>(read_downloads.size());
+        read_downloads.clear();
+        read_download_ranges.Clear();
+        pending_early_downloads = 0;
+        early_pages.clear();
+        pending_reports.clear();
+        if (count != 0) {
+            VideoCore::g_read_downloads.fetch_sub(count, std::memory_order_release);
+        }
+    }
+}
+
+template <class P>
 void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>> ranges) {
     struct Download {
         BufferId buffer_id;
@@ -406,7 +825,7 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
                                                             }});
                             total_size_bytes += Common::AlignUp(upper - lower, 64);
                         });
-                    ClearDownload(device_addr_out, out_size);
+                    ClearReplacedDownload(device_addr_out, out_size);
                     gpu_modified_ranges.Subtract(device_addr_out, out_size);
                 });
         });
@@ -421,7 +840,15 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
         buffer.MarkUsage(download.copy.src_offset, download.copy.size);
         runtime.CopyBuffer(download_staging.buffer, buffer, std::span{&download.copy, 1}, true);
     }
-    runtime.Finish();
+    runtime.FinishForHostRead();
+    DAddr landing_begin = ~DAddr{0};
+    DAddr landing_end = 0;
+    for (const Download& download : downloads) {
+        const DAddr address = slot_buffers[download.buffer_id].CpuAddr() + download.copy.src_offset;
+        landing_begin = (std::min)(landing_begin, address);
+        landing_end = (std::max)(landing_end, address + download.copy.size);
+    }
+    const VideoCore::DownloadLanding landing{landing_begin, landing_end};
     const u8* const mapped_memory = download_staging.mapped_span.data();
     const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     for (const Download& download : downloads) {
@@ -434,7 +861,27 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
 
 template <class P>
 void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size) {
+    if (const std::optional<u64> waited = FinishReadDownloads(device_addr, size)) {
+        VideoCore::AsyncReadback::CountClearLanding(*waited);
+    }
+    ClearReplacedDownload(device_addr, size);
+}
+
+template <class P>
+void BufferCache<P>::ClearReplacedDownload(DAddr device_addr, u64 size) {
     memory_tracker.BumpGpuEpoch();
+    ClearFenceDownloads(device_addr, size);
+    if (!read_downloads.empty()) {
+        for (ReadDownload& download : read_downloads) {
+            download.write_ranges.Subtract(device_addr, size);
+            download.clean_ranges.Subtract(device_addr, size);
+        }
+        read_download_ranges.Subtract(device_addr, size);
+    }
+}
+
+template <class P>
+void BufferCache<P>::ClearFenceDownloads(DAddr device_addr, u64 size) {
     for (auto& ranges : pending_download_ranges) {
         ranges.Subtract(device_addr, size);
     }
@@ -493,6 +940,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
             inline_gpu_write_filter.Mark(pair.first, pair.second);
         }
         gpu_modified_ranges.Add(pair.first, pair.second);
+        NoteReadBackWrite(pair.first, pair.second);
         if (nx2_buffer_deps) {
             nx2_buffer_deps->Write(pair.first, pair.second,
                                   {BufferDependencyTrace::Producer::Other, 0, frame_tick});
@@ -1211,7 +1659,7 @@ void BufferCache<P>::ClaimCpuWrites(std::span<const std::pair<DAddr, u64>> range
         if (IsRegionGpuModified(device_addr, size)) {
             VideoCommon::Nx2Hazard::NoteGpuModifiedWrite(
                 VideoCommon::Nx2Hazard::Site::ClaimGpuModified, device_addr, size);
-            ClearDownload(device_addr, size);
+            ClearReplacedDownload(device_addr, size);
             gpu_modified_ranges.Subtract(device_addr, size);
         }
     }
@@ -1246,6 +1694,7 @@ void BufferCache<P>::WriteDownloadedMemory(const Common::RangeSet<DAddr>& cpu_wr
 
 template <class P>
 void BufferCache<P>::PopAsyncBuffers() {
+    WriteCompletedReadDownloads();
     if (async_buffers.empty()) {
         return;
     }
@@ -1258,6 +1707,13 @@ void BufferCache<P>::PopAsyncBuffers() {
     auto& async_buffer = async_buffers.front();
     u8* base = async_buffer->mapped_span.data();
     const size_t base_offset = async_buffer->offset;
+    DAddr landing_begin = ~DAddr{0};
+    DAddr landing_end = 0;
+    for (const auto& copy : downloads) {
+        landing_begin = (std::min)(landing_begin, static_cast<DAddr>(copy.src_offset));
+        landing_end = (std::max)(landing_end, static_cast<DAddr>(copy.src_offset + copy.size));
+    }
+    const VideoCore::DownloadLanding landing{landing_begin, landing_end};
     const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     u64 written_bytes = 0;
     for (const auto& copy : downloads) {
@@ -2642,6 +3098,8 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     for (auto& ranges : pending_download_ranges) {
         ranges.Subtract(device_addr, size);
     }
+    OutdateReadDownloads(device_addr, size);
+    NoteReadBackWrite(device_addr, size);
     memory_tracker.MarkRegionAsGpuModified(device_addr, size);
     MarkVertexBuffersStale(device_addr, size);
     last_synced_count = 0;
@@ -3641,7 +4099,7 @@ void BufferCache<P>::DownloadBuffersMemory(std::span<const BufferId> buffer_ids)
                                                         }});
                         total_size_bytes += Common::AlignUp(end - start, 64);
                     });
-                ClearDownload(device_addr_out, range_size);
+                ClearReplacedDownload(device_addr_out, range_size);
                 gpu_modified_ranges.Subtract(device_addr_out, range_size);
             });
     }
@@ -3655,7 +4113,15 @@ void BufferCache<P>::DownloadBuffersMemory(std::span<const BufferId> buffer_ids)
         buffer.MarkUsage(download.copy.src_offset, download.copy.size);
         runtime.CopyBuffer(download_staging.buffer, buffer, std::span{&download.copy, 1}, true);
     }
-    runtime.Finish();
+    runtime.FinishForHostRead();
+    DAddr landing_begin = ~DAddr{0};
+    DAddr landing_end = 0;
+    for (const Download& download : downloads) {
+        const DAddr address = slot_buffers[download.buffer_id].CpuAddr() + download.copy.src_offset;
+        landing_begin = (std::min)(landing_begin, address);
+        landing_end = (std::max)(landing_end, address + download.copy.size);
+    }
+    const VideoCore::DownloadLanding landing{landing_begin, landing_end};
     const u8* const mapped_memory = download_staging.mapped_span.data();
     const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     for (const Download& download : downloads) {
@@ -3690,15 +4156,26 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
             };
 
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
-            ClearDownload(device_addr_out, range_size);
+            ClearReplacedDownload(device_addr_out, range_size);
             gpu_modified_ranges.Subtract(device_addr_out, range_size);
         });
     if (total_size_bytes == 0) {
         return;
     }
+    const auto cover_downloads = [&] {
+        DAddr landing_begin = ~DAddr{0};
+        DAddr landing_end = 0;
+        for (const BufferCopy& copy : copies) {
+            const DAddr address = buffer.CpuAddr() + copy.src_offset;
+            landing_begin = (std::min)(landing_begin, address);
+            landing_end = (std::max)(landing_end, address + copy.size);
+        }
+        return VideoCore::DownloadLanding{landing_begin, landing_end};
+    };
     if constexpr (requires { buffer.Mapped(); }) {
         if (const auto mapped = buffer.Mapped(); !mapped.empty()) {
             runtime.Wait(buffer.LastUsageTick());
+            const VideoCore::DownloadLanding landing = cover_downloads();
             const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
             for (const BufferCopy& copy : copies) {
                 WriteDownloadedMemory(cpu_written, buffer.CpuAddr() + copy.src_offset,
@@ -3716,7 +4193,8 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
             buffer.MarkUsage(copy.src_offset, copy.size);
         }
         runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
-        runtime.Finish();
+        runtime.FinishForHostRead();
+        const VideoCore::DownloadLanding landing = cover_downloads();
         const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
         for (const BufferCopy& copy : copies) {
             const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
@@ -3726,6 +4204,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
         }
     } else {
         const std::span<u8> immediate_buffer = ImmediateBuffer(largest_copy);
+        const VideoCore::DownloadLanding landing = cover_downloads();
         for (const BufferCopy& copy : copies) {
             buffer.ImmediateDownload(copy.src_offset, immediate_buffer.subspan(0, copy.size));
             const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();

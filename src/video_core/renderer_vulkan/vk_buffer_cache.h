@@ -149,6 +149,16 @@ public:
 
     void Finish();
 
+    void FinishForHostRead();
+
+    u64 SubmitForHostRead();
+
+    u64 QueueForHostRead();
+
+    void WaitForHostRead(u64 tick);
+
+    [[nodiscard]] bool IsFreeNow(u64 tick);
+
     u64 GetDeviceLocalMemory() const;
 
     u64 GetDeviceMemoryUsage() const;

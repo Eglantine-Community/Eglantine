@@ -27,6 +27,7 @@ public:
     DAddr guest_address{};
     QueryFlagBits flags{};
     u64 value{};
+    bool report_noted{};
 
 protected:
     QueryBase() = default;
