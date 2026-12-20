@@ -145,6 +145,15 @@ public:
         return 0;
     }
 
+    [[nodiscard]] u64 LastWriteTo(u64 begin, u64 end, u64 max_position) const {
+        for (auto it = writes.rbegin(); it != writes.rend(); ++it) {
+            if (it->begin < end && begin < it->end && it->position <= max_position) {
+                return it->position;
+            }
+        }
+        return 0;
+    }
+
     [[nodiscard]] u64 LastWriteTo(u64 begin, u64 end, WriteKind kind) const {
         for (auto it = writes.rbegin(); it != writes.rend(); ++it) {
             if (it->kind == kind && it->begin < end && begin < it->end) {

@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
 #include <thread>
 
 #ifdef _MSC_VER
@@ -187,10 +188,14 @@ void GpuSplit::Stop() {
     ring.reset();
     write_position = 0;
     last_writer_position = 0;
+    last_placed_position = 0;
+    synced_writer_position = 0;
+    synced_placed_position = 0;
     last_sync_position = 0;
     last_function_position = 0;
     writes.Reset();
     std::ranges::fill(async_writes, u64{0});
+    async_page_writes.fill(0);
     any_async_write = false;
     cb_words.clear();
     cb_words_lost = 0;
@@ -321,6 +326,114 @@ bool GpuSplit::WaitForWriters() {
     return WaitFor(std::min(last_writer_position, write_position), DrainSite::ListWriters);
 }
 
+bool GpuSplit::NotePlacedWriter(DAddr device_begin, u64 size) {
+    if (size == 0) {
+        return true;
+    }
+    if (device_begin + size < device_begin) {
+        return false;
+    }
+    const DAddr begin = device_begin & ~DAddr{0xfff};
+    const DAddr end = (device_begin + size + 0xfff) & ~DAddr{0xfff};
+    if (end <= begin) {
+        return false;
+    }
+    writes.Write(begin, end, write_position, WriteKind::Other);
+    last_placed_position = write_position;
+    return true;
+}
+
+bool GpuSplit::NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    if (size == 0) {
+        return true;
+    }
+    if (address + size < address || last_function_position > consumed_cache) {
+        return false;
+    }
+    if (address < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed) &&
+        Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) < address + size) {
+        return false;
+    }
+    GPUVAddr current = address;
+    u64 remaining = size;
+    while (remaining != 0) {
+        const size_t request = static_cast<size_t>(
+            (std::min)(remaining, static_cast<u64>((std::numeric_limits<size_t>::max)())));
+        const size_t contiguous = memory.MaxContinuousRange(current, request);
+        if (contiguous == 0) {
+            return false;
+        }
+        const size_t chunk = (std::min)(contiguous, request);
+        const auto device = memory.GpuToCpuAddress(current);
+        if (!device || !NotePlacedWriter(*device, chunk)) {
+            return false;
+        }
+        current += chunk;
+        remaining -= chunk;
+    }
+    return true;
+}
+
+bool GpuSplit::WaitForListCopyWriters(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                      u64 size) {
+    if (!active) {
+        return false;
+    }
+    u64 target = last_writer_position;
+    if (size == 0 || address + size < address) {
+        return WaitFor(write_position, DrainSite::ListWriters);
+    }
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    const bool need_placed = last_placed_position > (std::max)(target, consumed_cache);
+    const bool need_async = any_async_write;
+    for (GPUVAddr page = address & ~GPUVAddr{0xfff}; page < address + size; page += 0x1000) {
+        const auto device = memory.GpuToCpuAddress(page);
+        if (!device) {
+            return WaitFor(write_position, DrainSite::ListWriters);
+        }
+        const DAddr begin = *device & ~DAddr{0xfff};
+        const DAddr end = begin + 0x1000;
+        if (need_placed) {
+            target = (std::max)(target, writes.LastWriteTo(begin, end));
+        }
+        if (need_async) {
+            target = (std::max)(target, HasAsyncPageWrite(begin));
+        }
+    }
+    return WaitFor(std::min(target, write_position), DrainSite::ListWriters);
+}
+
+bool GpuSplit::WaitForSyncedListWrites(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                       u64 size) {
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    if (!active || last_sync_position <= consumed_cache) {
+        return false;
+    }
+    u64 target = synced_writer_position;
+    if (size == 0 || address + size < address) {
+        return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListWriters);
+    }
+    const bool need_placed =
+        synced_placed_position > (std::max)(target, consumed_cache);
+    const bool need_async = any_async_write;
+    for (GPUVAddr page = address & ~GPUVAddr{0xfff}; page < address + size; page += 0x1000) {
+        const auto device = memory.GpuToCpuAddress(page);
+        if (!device) {
+            return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListWriters);
+        }
+        const DAddr begin = *device & ~DAddr{0xfff};
+        const DAddr end = begin + 0x1000;
+        if (need_placed) {
+            target = (std::max)(target, writes.LastWriteTo(begin, end, last_sync_position));
+        }
+        if (need_async) {
+            target = (std::max)(target, HasAsyncPageWrite(begin));
+        }
+    }
+    target = (std::min)(target, last_sync_position);
+    return WaitFor(std::min(target, write_position), DrainSite::ListWriters);
+}
+
 bool GpuSplit::WaitForSync() {
     return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListSync);
 }
@@ -435,6 +548,7 @@ bool GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u
         }
         writes.Write(note_device, note_device + 0x1000, write_position, kind);
     }
+    last_placed_position = write_position;
     return true;
 }
 

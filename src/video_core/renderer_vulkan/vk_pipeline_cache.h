@@ -137,6 +137,10 @@ struct ComputePipelineCacheEntry {
     std::vector<u64> null_table_slots;
     std::vector<u64> mapped_pointers;
     u32 rebuilds{};
+    u64 write_schema_generation{};
+    u64 write_schema_addr{};
+    u64 write_schema_as{};
+    bool write_schema_mapping_sized{};
 };
 
 class PipelineCache : public VideoCommon::ShaderCache {
@@ -314,6 +318,11 @@ private:
     struct ComputeFastCacheEntry {
         ComputePipelineCacheKey key{};
         ComputePipeline* pipeline{};
+        bool null_slots_empty{true};
+        u64 schema_generation{};
+        u64 schema_addr{};
+        u64 schema_as{};
+        bool schema_mapping_sized{};
     };
     std::array<ComputeFastCacheEntry, ComputeFastCacheSize> compute_fast_cache{};
 

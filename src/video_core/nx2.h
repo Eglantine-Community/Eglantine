@@ -25,6 +25,7 @@
 namespace Tegra {
 
 inline std::atomic<bool> g_nx2_ampere{false};
+inline std::atomic<bool> g_nx2_compute_mapping_sized{false};
 
 inline constexpr u64 Nx2WrittenPageBits = 12;
 inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_gpu_written_pages{};

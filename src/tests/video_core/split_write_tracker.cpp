@@ -46,6 +46,24 @@ struct Model {
 
 }
 
+TEST_CASE("Split write tracker caps overlapping placed writes at a sync position",
+          "[video_core][split_writes]") {
+    SplitWriteTracker tracker;
+    tracker.Write(0x1000, 0x1800, 10);
+    tracker.Write(0x2000, 0x2800, 20);
+    tracker.Write(0x3000, 0x3800, 30);
+    tracker.Write(0x1000, 0x1800, 40);
+    CHECK(tracker.LastWriteTo(0x1000, 0x1004) == 40);
+    CHECK(tracker.LastWriteTo(0x1000, 0x1004, 10) == 10);
+    CHECK(tracker.LastWriteTo(0x1000, 0x1004, 9) == 0);
+    CHECK(tracker.LastWriteTo(0x1000, 0x1004, 20) == 10);
+    CHECK(tracker.LastWriteTo(0x1000, 0x1004, 40) == 40);
+    CHECK(tracker.LastWriteTo(0x2000, 0x2004, 15) == 0);
+    CHECK(tracker.LastWriteTo(0x2000, 0x2004, 20) == 20);
+    CHECK(tracker.LastWriteTo(0x2700, 0x3100, 25) == 20);
+    CHECK(tracker.LastWriteTo(0x2700, 0x3100, 30) == 30);
+}
+
 TEST_CASE("Split write tracker adds, overlaps and retires writes", "[video_core][split_writes]") {
     SplitWriteTracker tracker;
     tracker.Write(0x1000, 0x2000, 10);
