@@ -11,6 +11,7 @@ add_executable(tests
     main.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
+    audio_core/playback_queue_limit.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp

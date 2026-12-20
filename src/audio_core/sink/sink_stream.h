@@ -19,6 +19,7 @@
 
 #include "audio_core/common/common.h"
 #include "audio_core/sink/output_underrun.h"
+#include "audio_core/sink/playback_queue_limit.h"
 #include "common/bounded_threadsafe_queue.h"
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
@@ -92,6 +93,8 @@ public:
         return queued_buffers.load();
     }
 
+    [[nodiscard]] u32 GetQueueLimit() const;
+
     void SetRingSize(u32 ring_size) {
         max_queue_size = ring_size;
     }
@@ -131,8 +134,10 @@ protected:
 private:
     static constexpr u32 BufferQueueCapacity = 0x10000;
     static constexpr std::size_t SampleBufferCapacity = 0x10000;
+    static constexpr u32 QueueWaitExtraBlocks = 4;
 
     void QueueOutput(SinkBuffer buffer, std::span<const s16> samples);
+    [[nodiscard]] u32 PlaybackQueueLimit(u32 minimum_blocks, u32 extra_blocks) const;
 
     Common::RingBuffer<s16, SampleBufferCapacity> samples_buffer;
     Common::SPSCQueue<SinkBuffer, BufferQueueCapacity> queue;
@@ -144,6 +149,7 @@ private:
     std::atomic<s32> level_guest_peak{};
     u64 level_frames{};
     std::atomic<u32> queued_buffers{};
+    RenderCallbackDemand render_callback_demand;
     u32 max_queue_size{};
     std::mutex sample_count_lock;
     u64 min_played_sample_count{};
