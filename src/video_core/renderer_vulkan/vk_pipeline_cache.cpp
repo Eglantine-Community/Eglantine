@@ -40,6 +40,7 @@
 #include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/thread_worker.h"
+#include "common/zstd_compression.h"
 #include "core/core.h"
 #include "core/det_mode.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -575,6 +576,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       disk_replay_workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : 2ULL,
                           "VkDiskPipelineReplay", {}, Common::ThreadPlacement::Background),
       serialization_thread(1, "VkPipelineSerialization", {}, Common::ThreadPlacement::Background) {
+    const u64 ram = Common::GetMemInfo().TotalPhysicalMemory;
+    kept_stages = decltype(kept_stages){ram != 0 ? ram / 64 : u64{256} << 20};
     VideoCommon::SetNativeGeometryAllowed(device.SupportsExperimentalGeometry());
     if (Settings::values.use_vulkan_driver_pipeline_cache.GetValue() && !use_vulkan_pipeline_cache) {
         LOG_INFO(Render_Vulkan, "Driver keeps its own pipeline cache, not saving a Vulkan one");
@@ -2382,6 +2385,13 @@ void PipelineCache::EvictUnusedPipelines() {
             used_and_evicted.insert(it->first.Hash());
         }
         evicted_keys.insert(it->first.Hash());
+        if (it->second) {
+            KeptGraphicsStages kept = it->second->TakeKeptStages();
+            if (kept.HasStages()) {
+                const u64 bytes = kept.Bytes();
+                kept_stages.Add(it->first, std::move(kept), bytes);
+            }
+        }
         evicted_pipelines.emplace_back(tick, std::move(it->second));
         graphics_cache.erase(it);
     }
@@ -2394,8 +2404,13 @@ void PipelineCache::EvictUnusedPipelines() {
     skipped_geometry = {};
     last_skipped_geometry_frame = ~u64{};
     LOG_INFO(Render_Vulkan,
-             "Evicted {} graphics pipelines unused for {} frames, {} built left (kept limit {})",
-             evict.size(), EvictAfterFrames, built - evict.size(), kept);
+             "Evicted {} graphics pipelines unused for {} frames, {} built left (kept limit {}); "
+             "{} evicted ones kept for rebuild ({} KiB), {} rebuilt from them and {} translated "
+             "again since the last",
+             evict.size(), EvictAfterFrames, built - evict.size(), kept, kept_stages.Size(),
+             kept_stages.Bytes() >> 10, rebuilt_from_kept, translated_again);
+    rebuilt_from_kept = 0;
+    translated_again = 0;
 }
 
 void PipelineCache::EvictPipelinesUsing(std::span<const u64> unique_hashes) {
@@ -2804,6 +2819,15 @@ bool PipelineCache::BuildNewGraphicsPipeline(bool is_indexed) {
         return graphics_cache.contains(graphics_key);
     }
     std::unique_ptr<GraphicsPipeline> pipeline{TakeBackgroundPipeline(graphics_key)};
+    if (!pipeline) {
+        if (auto kept = kept_stages.Take(graphics_key)) {
+            pipeline = RebuildGraphicsPipeline(std::move(*kept));
+            if (pipeline) {
+                graphics_cache.emplace(graphics_key, std::move(pipeline));
+                return true;
+            }
+        }
+    }
     if (!pipeline && DeferRuntimeBuild()) {
         if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::QueueDeferredTranslation) &&
             CanQueueGraphicsTranslation()) {
@@ -3453,9 +3477,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                 }
             }
         }
-        if (share_modules) {
-            stage_code[stage_index] = code;
-        } else {
+        if (!share_modules) {
             PhaseTimer module_timer{BuildPhase::Module, build_in_parallel};
             const VkResult status = BuildShader(device, code, modules[stage_index]);
             if (status == VK_ERROR_INVALID_SHADER_NV) {
@@ -3490,6 +3512,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             const std::string name{fmt::format("Shader {:016x}", key.unique_hashes[index])};
             modules[stage_index].SetObjectNameEXT(name.c_str());
         }
+        stage_code[stage_index] = std::move(code);
         previous_stage = &program;
     }
     for (auto& [new_translation, entry] : new_translations) {
@@ -3514,17 +3537,15 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     }
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
     PhaseTimer object_timer{BuildPhase::Object, build_in_parallel};
-    auto pipeline = std::make_unique<GraphicsPipeline>(
+    auto pipeline = std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, thread_worker, statistics,
-        render_pass_cache, key, std::move(modules), infos,
-        std::function<
-            std::array<vk::ShaderModule, Tegra::Engines::Maxwell3D::Regs::MaxShaderStage>()>{},
+        render_pass_cache, key, std::move(modules), infos, std::move(stage_code), {},
         std::move(mesh_emulation), std::move(shader_set), library_cache.get(),
         library_part_workers.get(),
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SharedPipelineLayouts) ? &layout_cache
                                                                                   : nullptr,
-        new_pipeline && library_cache, bindless_table.get());
+        new_pipeline && library_cache, bindless_table.get()));
     pipeline->SetStageDebug(std::move(stage_debug));
     const auto* vertex_env = stage_envs[vertex_index];
     if (vertex_env && Settings::GetCurrentProgramID() == Common::GameIds::SplatoonRaidersProgramId) {
@@ -3739,10 +3760,62 @@ void ReportRuntimePipeline(const char* kind, std::chrono::steady_clock::time_poi
 }
 }
 
+std::unique_ptr<GraphicsPipeline> PipelineCache::RebuildGraphicsPipeline(KeptGraphicsStages kept) try {
+    const auto begin = std::chrono::steady_clock::now();
+    const u64 key_hash = graphics_key.Hash();
+    const bool after_eviction = evicted_keys.contains(key_hash);
+    SCOPE_EXIT {
+        ReportRuntimePipeline("Graphics", begin, after_eviction, false);
+        ChargeRuntimeBuild(begin);
+        last_runtime_build.store(std::chrono::steady_clock::now().time_since_epoch().count(),
+                                 std::memory_order_relaxed);
+    };
+    std::array<const Shader::Info*, Maxwell::MaxShaderStage> infos{};
+    for (size_t stage = 0; stage < infos.size(); ++stage) {
+        infos[stage] = kept.infos[stage].get();
+    }
+    auto emit = [spirv = std::move(kept.spirv)] {
+        std::array<std::vector<u32>, Maxwell::MaxShaderStage> code;
+        for (size_t stage = 0; stage < code.size(); ++stage) {
+            if (spirv[stage].empty()) {
+                continue;
+            }
+            const std::vector<u8> data = Common::Compression::DecompressDataZSTD(spirv[stage]);
+            code[stage].resize(data.size() / sizeof(u32));
+            if (!code[stage].empty()) {
+                std::memcpy(code[stage].data(), data.data(), code[stage].size() * sizeof(u32));
+            }
+        }
+        return code;
+    };
+    auto pipeline = std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(
+        scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
+        descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, &workers, nullptr,
+        render_pass_cache, graphics_key, std::array<vk::ShaderModule, Maxwell::MaxShaderStage>{},
+        infos, std::array<std::vector<u32>, Maxwell::MaxShaderStage>{}, std::move(emit),
+        std::move(kept.mesh_emulation), {}, nullptr, nullptr,
+        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SharedPipelineLayouts) ? &layout_cache
+                                                                                  : nullptr,
+        false, bindless_table.get()));
+    ++rebuilt_from_kept;
+    return pipeline;
+} catch (const Shader::Exception& exception) {
+    LOG_ERROR(Render_Vulkan, "Graphics pipeline {:016x} rebuild from kept stages failed: {}",
+              graphics_key.Hash(), exception.what());
+    return nullptr;
+} catch (const vk::Exception& exception) {
+    LOG_ERROR(Render_Vulkan, "Graphics pipeline {:016x} rebuild from kept stages failed: {}",
+              graphics_key.Hash(), exception.what());
+    return nullptr;
+}
+
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
     const auto begin = std::chrono::steady_clock::now();
     const u64 key_hash = graphics_key.Hash();
     const bool after_eviction = evicted_keys.contains(key_hash);
+    if (after_eviction) {
+        ++translated_again;
+    }
     const bool from_disk = !after_eviction && disk_pipelines.contains(key_hash);
     SCOPE_EXIT {
         ReportRuntimePipeline("Graphics", begin, after_eviction, from_disk);
