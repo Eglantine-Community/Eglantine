@@ -428,10 +428,11 @@ namespace Kernel {
             }
         }
 
-        KScopedSchedulerLock sl{kernel};
-
-        m_signaled = true;
-        KSynchronizationObject::NotifyAvailable(kernel);
+        {
+            KScopedSchedulerLock sl{kernel};
+            m_signaled = true;
+            KSynchronizationObject::NotifyAvailable(kernel);
+        }
 
         this->Close(kernel);
     }
