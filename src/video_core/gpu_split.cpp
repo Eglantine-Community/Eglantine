@@ -207,6 +207,13 @@ void GpuSplit::Stop() {
     instance_pair_end = ~u64{0};
     publish_every = PublishEvery;
     front_engine = nullptr;
+    cb_data_engine = nullptr;
+    cb_data_memory = nullptr;
+    cb_data_start_addr = 0;
+    cb_data_effect = Effect::None;
+    cb_data_count = 0;
+    cb_data_slot_mask = 0;
+    cb_data_slot_last.fill(0);
     back_engine = nullptr;
     front_macros = false;
     published.store(0, std::memory_order_relaxed);
@@ -250,6 +257,7 @@ void GpuSplit::WaitForSpace(size_t words) {
 }
 
 void GpuSplit::Publish() {
+    FlushCbData();
     if (published_local == write_position) {
         return;
     }
@@ -283,6 +291,7 @@ void GpuSplit::Drain(DrainSite site) {
     if (!active) {
         return;
     }
+    FlushCbData();
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (consumed_cache == write_position && BackQuiet()) {
         return;
@@ -323,6 +332,7 @@ void GpuSplit::WaitForPending(DrainSite site) {
     if (!active) {
         return;
     }
+    FlushCbData();
     if (ordered) {
         WaitFor(write_position, site);
     } else {
@@ -331,14 +341,17 @@ void GpuSplit::WaitForPending(DrainSite site) {
 }
 
 bool GpuSplit::WaitForWriters() {
+    FlushCbData();
     return WaitFor(std::min(last_writer_position, write_position), DrainSite::ListWriters);
 }
 
 bool GpuSplit::WaitForSync() {
+    FlushCbData();
     return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListSync);
 }
 
 bool GpuSplit::WaitFor(u64 target, DrainSite site) {
+    FlushCbData();
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (consumed_cache >= target) {
         return false;
@@ -381,6 +394,7 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle) {
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
+    FlushCbData();
     front_engine = engine;
     u64* const entry = Reserve(2);
     entry[0] = static_cast<u64>(Kind::Engine);
@@ -426,6 +440,7 @@ bool GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u
     if (size == 0 || !Nx2Perf::On(Nx2Perf::Opt::MacroReadEarly)) {
         return false;
     }
+    FlushCbData();
     const bool sparse = address < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed) &&
                         Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) < address + size;
     if (last_function_position > consumed_cache || sparse) {
@@ -606,6 +621,7 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(
 
 void GpuSplit::NoteConstBufferWrite(const Tegra::MemoryManager& memory, GPUVAddr address,
                                     const u32* words, u32 count, u32 stored) {
+    FlushCbData();
     const bool noted =
         NoteWrite(memory, address, u64{count} * sizeof(u32), WriteKind::ConstantBuffer);
     if (!noted || stored == 0 || !Nx2Perf::On(Nx2Perf::Opt::MacroReadCbOverlay)) {
@@ -653,6 +669,7 @@ void GpuSplit::OverlayConstBufferWords(u64 consumed_position, u64 begin, u64 siz
 }
 
 u64 GpuSplit::SettleWrites() {
+    FlushCbData();
     WaitFor((std::min)(last_function_position, write_position), DrainSite::Map);
     return RetireWrites();
 }
@@ -735,6 +752,7 @@ void GpuSplit::StateMethodRun(Tegra::Engines::EngineInterface* engine, u32 metho
     if (count == 0) {
         return;
     }
+    FlushCbData();
     DEBUG_ASSERT(count <= 64);
     if (count < 4 || !WritePipeEnabled() ||
         MethodKind(engine, method, false) != Kind::StateMethod) {
@@ -750,6 +768,52 @@ void GpuSplit::StateMethodRun(Tegra::Engines::EngineInterface* engine, u32 metho
     entry[words - 1] = 0;
     std::memcpy(entry + 1, arguments, size_t{count} * sizeof(u32));
     Commit(words, effect);
+}
+
+void GpuSplit::CbDataWrite(Tegra::Engines::EngineInterface* engine,
+                           const Tegra::MemoryManager& memory, u32 slot, GPUVAddr gpu_addr,
+                           u32 value, Effect effect) {
+    DEBUG_ASSERT(slot < 16);
+    if (cb_data_count != 0 &&
+        (engine != cb_data_engine || cb_data_count == MaxCbWords ||
+         gpu_addr != cb_data_start_addr + u64{cb_data_count} * sizeof(u32))) {
+        FlushCbDataSlow();
+    }
+    if (cb_data_count == 0) {
+        cb_data_engine = engine;
+        cb_data_memory = &memory;
+        cb_data_start_addr = gpu_addr;
+        cb_data_effect = effect;
+        cb_data_slot_last.fill(0);
+        cb_data_slot_mask = 0;
+    } else {
+        cb_data_effect = SplitWriteTracker::Combine(cb_data_effect, effect);
+    }
+    const u32 index = cb_data_count++;
+    cb_data_words[index] = value;
+    cb_data_slot_mask |= static_cast<u16>(1u << slot);
+    cb_data_slot_last[slot] = static_cast<u8>(index);
+}
+
+void GpuSplit::FlushCbDataSlow() {
+    const u32 count = std::exchange(cb_data_count, 0);
+    const u16 slot_mask = std::exchange(cb_data_slot_mask, u16{0});
+    auto* const engine = cb_data_engine;
+    const auto* const memory = cb_data_memory;
+    const GPUVAddr start_addr = cb_data_start_addr;
+    const Effect effect = cb_data_effect;
+    cb_data_effect = Effect::None;
+    if (engine != front_engine) [[unlikely]] {
+        SwitchEngine(engine);
+    }
+    const size_t size = 3 + (count + 1) / 2;
+    u64* const entry = Reserve(size);
+    entry[0] = static_cast<u64>(Kind::CbData) | (u64{slot_mask} << 16) | (u64{count} << 32);
+    std::memcpy(entry + 1, cb_data_slot_last.data(), sizeof(cb_data_slot_last));
+    entry[size - 1] = 0;
+    std::memcpy(entry + 3, cb_data_words.data(), size_t{count} * sizeof(u32));
+    Commit(size, effect);
+    NoteConstBufferWrite(*memory, start_addr, cb_data_words.data(), count, count);
 }
 
 size_t GpuSplit::Execute(const u64* entry, size_t words) {
@@ -780,6 +844,17 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         maxwell3d->ConsumeSink(*system);
         maxwell3d->CallStateMethodBlock(method, reinterpret_cast<const u32*>(entry + 1), count);
         return 1 + (count + 1) / 2;
+    }
+    case Kind::CbData: {
+        note_engine_method();
+        const u16 slot_mask = static_cast<u16>((head >> 16) & 0xffff);
+        const u32 count = static_cast<u32>(head >> 32);
+        std::array<u8, 16> slot_last;
+        std::memcpy(slot_last.data(), entry + 1, sizeof(slot_last));
+        static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
+            ->WriteConstBufferBlock(*system, slot_mask, slot_last,
+                                    reinterpret_cast<const u32*>(entry + 3), count);
+        return 3 + (count + 1) / 2;
     }
     case Kind::StateMethod: {
         note_engine_method();
@@ -865,7 +940,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
             methods[0] = method;
             arguments[0] = argument;
             u32 count = 1;
-            while (count < Maxwell3D::MaxConstBufferBatch && count < words) {
+            while (count < methods.size() && count < words) {
                 const u64 next = entry[count];
                 const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
                 if ((static_cast<Kind>(next & 0xf) != Kind::Method &&
@@ -977,6 +1052,9 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             } else if (kind == Kind::StateBlock) {
                 ++state_blocks;
                 state_block_methods += head >> 32;
+            } else if (kind == Kind::CbData) {
+                ++cb_runs;
+                cb_words += head >> 32;
             } else if (maxwell && (kind == Kind::MaxwellMethod || kind == Kind::Method)) {
                 const u32 method = static_cast<u32>((head >> 8) & 0xffff);
                 constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);

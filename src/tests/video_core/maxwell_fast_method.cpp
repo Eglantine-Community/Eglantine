@@ -397,6 +397,174 @@ TEST_CASE("Maxwell3D constant buffer word runs match single CallMethod writes",
     }
 }
 
+TEST_CASE("GpuSplit constant buffer data blocks match per-word writes",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT { f.system.Kernel().UnregisterKernelObject(&process); };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    for (u64 page = 0; page < 3; ++page) {
+        const VAddr virtual_address = 0x4000 + page * 0x1000;
+        auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000 + page * 0x8000);
+        table.entries.GetAndFault(virtual_address >> 12)
+            .Store(false, Common::PageType::Memory, 1,
+                   reinterpret_cast<uintptr_t>(backing) - virtual_address);
+    }
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 0x3000);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 0x3000, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 0x3000, Tegra::PTEKind::PITCH, false);
+
+    for (auto* engine : {&f.slow, &f.fast}) {
+        engine->CallMethod(f.system, CbAddressHigh, 0, true);
+        engine->CallMethod(f.system, CbAddressLow, static_cast<u32>(gpu_address), true);
+        engine->CallMethod(f.system, CbSize, 0x3000, true);
+        engine->CallMethod(f.system, CbOffset, 0, true);
+        engine->dirty.flags.reset();
+    }
+    std::array<u8, 0x3000> cleared{};
+    f.memory.WriteBlockUnsafe(gpu_address, cleared.data(), cleared.size());
+    std::array<u32, 64> methods{};
+    std::array<u32, 64> arguments{};
+    for (u32 i = 0; i < 64; ++i) {
+        methods[i] = CbData + (i * 7) % 16;
+        arguments[i] = 0x12340000 + i * 3;
+    }
+    for (u32 i = 0; i < 64; ++i) {
+        f.slow.CallMethod(f.system, methods[i], arguments[i], true);
+    }
+    f.slow.CallMethod(f.system, CbData + 5, 0xfedcba98, true);
+    std::array<u8, 0x3000> expected{};
+    f.memory.ReadBlockUnsafe(gpu_address, expected.data(), expected.size());
+    f.memory.WriteBlockUnsafe(gpu_address, cleared.data(), cleared.size());
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    for (u32 i = 0; i < 64; ++i) {
+        split.CbDataWrite(&f.fast, f.memory, methods[i] - CbData, gpu_address + i * 4,
+                          arguments[i], VideoCommon::GpuSplit::Effect::None);
+    }
+    split.CbDataWrite(&f.fast, f.memory, 5, gpu_address + 64 * 4, 0xfedcba98,
+                      VideoCommon::GpuSplit::Effect::None);
+    split.FlushCbData();
+    REQUIRE(Access::End(split) == 41);
+    REQUIRE((Access::Word(split, 2) & 0xf) == 8);
+    REQUIRE((Access::Word(split, 2) >> 32) == 64);
+    REQUIRE((Access::Word(split, 37) & 0xf) == 8);
+    REQUIRE((Access::Word(split, 37) >> 32) == 1);
+    for (u64 position = 0; position < Access::End(split);) {
+        position = Access::Execute(split, position, Access::End(split));
+    }
+    std::array<u8, 0x3000> actual{};
+    f.memory.ReadBlockUnsafe(gpu_address, actual.data(), actual.size());
+    REQUIRE(actual == expected);
+    REQUIRE(f.fast.regs.reg_array == f.slow.regs.reg_array);
+    REQUIRE(f.fast.shadow_state.reg_array == f.slow.shadow_state.reg_array);
+    REQUIRE(f.fast.dirty.flags == f.slow.dirty.flags);
+    REQUIRE(f.fast.regs.const_buffer.offset == f.slow.regs.const_buffer.offset);
+    REQUIRE(f.fast.regs.reg_array[CbData + 5] == 0xfedcba98);
+}
+
+TEST_CASE("GpuSplit front constant buffer writes coalesce into data blocks",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT { f.system.Kernel().UnregisterKernelObject(&process); };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    for (u64 page = 0; page < 3; ++page) {
+        const VAddr virtual_address = 0x4000 + page * 0x1000;
+        auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000 + page * 0x8000);
+        table.entries.GetAndFault(virtual_address >> 12)
+            .Store(false, Common::PageType::Memory, 1,
+                   reinterpret_cast<uintptr_t>(backing) - virtual_address);
+    }
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 0x3000);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 0x3000, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 0x3000, Tegra::PTEKind::PITCH, false);
+
+    std::vector<std::pair<u32, u32>> stream;
+    const auto write = [&](u32 method, u32 argument) { stream.emplace_back(method, argument); };
+    write(ShadowControl, 0);
+    write(CbAddressHigh, 0);
+    write(CbAddressLow, static_cast<u32>(gpu_address));
+    write(CbSize, 0x2000);
+    write(CbOffset, 0);
+    for (u32 i = 0; i < 70; ++i) {
+        write(CbData + (i * 7) % 16, 0x11000000 + i);
+    }
+    write(ShadowControl, 1);
+    for (u32 i = 0; i < 10; ++i) {
+        write(CbData + i % 16, 0x22000000 + i);
+    }
+    write(CbOffset, 0x100);
+    for (u32 i = 0; i < 19; ++i) {
+        write(CbData + (i * 3) % 16, 0x33000000 + i);
+    }
+    write(CbOffset, 0x1000);
+    write(CbSize, 0x400);
+    for (u32 i = 0; i < 5; ++i) {
+        write(CbData + i % 16, 0x44000000 + i);
+    }
+    write(CbSize, 0x2000);
+    write(ShadowControl, 2);
+    for (u32 i = 0; i < 5; ++i) {
+        write(CbData + i % 16, 0x55000000 + i);
+    }
+    write(ShadowControl, 0);
+    write(CbOffset, 0);
+    for (u32 i = 0; i < 5; ++i) {
+        write(CbData + i, 0x66000000 + i);
+    }
+
+    std::array<u8, 0x3000> cleared{};
+    f.memory.WriteBlockUnsafe(gpu_address, cleared.data(), cleared.size());
+    for (const auto& [method, argument] : stream) {
+        f.slow.CallMethod(f.system, method, argument, true);
+    }
+    std::array<u8, 0x3000> expected{};
+    f.memory.ReadBlockUnsafe(gpu_address, expected.data(), expected.size());
+    f.memory.WriteBlockUnsafe(gpu_address, cleared.data(), cleared.size());
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    for (const auto& [method, argument] : stream) {
+        f.fast.FrontCallMethod(f.system, split, method, argument, true);
+    }
+    split.FlushCbData();
+    for (u64 position = 0; position < Access::End(split);) {
+        position = Access::Execute(split, position, Access::End(split));
+    }
+    std::array<u8, 0x3000> actual{};
+    f.memory.ReadBlockUnsafe(gpu_address, actual.data(), actual.size());
+    REQUIRE(actual == expected);
+    REQUIRE(f.fast.regs.reg_array == f.slow.regs.reg_array);
+    REQUIRE(f.fast.shadow_state.reg_array == f.slow.shadow_state.reg_array);
+    REQUIRE(f.fast.shadow_state.shadow_ram_control == f.slow.shadow_state.shadow_ram_control);
+    REQUIRE(f.fast.dirty.flags == f.slow.dirty.flags);
+    REQUIRE(f.fast.regs.const_buffer.offset == f.slow.regs.const_buffer.offset);
+}
+
 TEST_CASE("Maxwell3D batched constant buffer words flush deferred draws in every shadow mode",
           "[video_core][maxwell_fast_method]") {
     Fixture f;

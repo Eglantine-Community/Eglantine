@@ -937,9 +937,6 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
     const bool replay = control == Regs::ShadowRamControl::Replay;
     const bool tracked = control == Regs::ShadowRamControl::Track ||
                          control == Regs::ShadowRamControl::TrackWithFilter;
-    if (draw_manager.HasDeferredDraw()) {
-        draw_manager.DrawDeferred(*this, true);
-    }
     for (u32 i = 0; i < count; ++i) {
         values[i] = replay ? shadow_state.reg_array[methods[i]] : arguments[i];
     }
@@ -967,24 +964,32 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
         }
         return;
     }
+    if (draw_manager.HasDeferredDraw()) {
+        draw_manager.DrawDeferred(*this, true);
+    }
+    auto& reg_array = regs.reg_array;
+    auto& shadow_array = shadow_state.reg_array;
     if (!dirty.method_info_valid) [[unlikely]] {
         dirty.RebuildMethodInfo();
     }
     auto flag_words = std::bit_cast<std::array<u64, 4>>(dirty.flags);
     bool pipeline_dirty = false;
+    u32 last_pair = ~u32{0};
     for (u32 i = 0; i < count; ++i) {
         const u32 method = methods[i];
-        const u32 argument = arguments[i];
+        reg_array[method] = values[i];
         if (tracked) {
-            shadow_state.reg_array[method] = argument;
+            shadow_array[method] = arguments[i];
         }
-        regs.reg_array[method] = replay ? shadow_state.reg_array[method] : values[i];
         const u32 pair = dirty.method_info[method];
-        const u32 first = pair & 0xff;
-        const u32 second = pair >> 8;
-        flag_words[first >> 6] |= u64{1} << (first & 63);
-        if (first != second) {
-            flag_words[second >> 6] |= u64{1} << (second & 63);
+        if (pair != last_pair) {
+            const u32 first = pair & 0xff;
+            const u32 second = pair >> 8;
+            flag_words[first >> 6] |= u64{1} << (first & 63);
+            if (first != second) {
+                flag_words[second >> 6] |= u64{1} << (second & 63);
+            }
+            last_pair = pair;
         }
         pipeline_dirty |= dirty.pipeline_state_registers[method];
     }
@@ -997,6 +1002,34 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
     }
     memory_manager.WriteWordsCached(address + offset, values.data(), count);
     regs.const_buffer.offset += static_cast<u32>(bytes);
+}
+
+void Maxwell3D::WriteConstBufferBlock(Core::System& system, u16 slot_mask,
+                                      const std::array<u8, 16>& slot_last, const u32* words,
+                                      u32 count) {
+    ConsumeSink(system);
+    if (draw_manager.HasDeferredDraw()) {
+        draw_manager.DrawDeferred(*this, true);
+    }
+    const auto control = shadow_state.shadow_ram_control;
+    const bool tracked = control == Regs::ShadowRamControl::Track ||
+                         control == Regs::ShadowRamControl::TrackWithFilter;
+    constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+    bool pipeline_dirty = false;
+    for (u32 bits = slot_mask; bits != 0; bits &= bits - 1) {
+        const u32 slot = static_cast<u32>(std::countr_zero(bits));
+        const u32 method = cb_data + slot;
+        const u32 value = words[slot_last[slot]];
+        regs.reg_array[method] = value;
+        if (tracked) {
+            shadow_state.reg_array[method] = value;
+        }
+        dirty.flags[dirty.tables[0][method]] = true;
+        dirty.flags[dirty.tables[1][method]] = true;
+        pipeline_dirty |= dirty.pipeline_state_registers[method];
+    }
+    dirty.pipeline_state_dirty |= pipeline_dirty;
+    ProcessCBMultiData(words, count);
 }
 
 void Maxwell3D::CallStateMethodBlock(u32 method, const u32* arguments, u32 count) {
@@ -2156,6 +2189,26 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         Profile::Add(Profile::Counter::MethodWrites, 1);
         Profile::Add(from_macro ? Profile::Counter::MacroWrites : Profile::Counter::DirectWrites, 1);
     }
+    constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+    const bool cb_method = method >= cb_data && method < cb_data + 16;
+    std::optional<GPUVAddr> cb_write;
+    u32 cb_room{};
+    bool cb_fast = false;
+    const auto cb_fast_eligible = [&] {
+        return cb_method && fs.skip_same && fast_maxwell3d && !fs.verify &&
+               fs.control != Regs::ShadowRamControl::Replay &&
+               VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::CbBatch);
+    };
+    if (split.HasCbData()) {
+        if (cb_fast_eligible()) {
+            cb_write = ConstBufferWriteAddress(fs.regs);
+            cb_room = ConstBufferRoomWords(fs.regs);
+            cb_fast = cb_room != 0 && split.CbDataAppends(this, *cb_write);
+        }
+        if (!cb_fast) {
+            split.FlushCbData();
+        }
+    }
     using Effect = VideoCommon::GpuSplit::Effect;
     Effect effect = fs.draw_pending ? FrontDrawEffect(split, fs) : Effect::None;
     if (executable && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
@@ -2189,8 +2242,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         fs.control_writes[fs.control_count++ % fs.control_writes.size()] = {
             argument, static_cast<u32>(fs.control), from_macro ? 2U : 1U};
     }
-    std::optional<GPUVAddr> cb_write;
-    u32 cb_room{};
     if (profile && fs.regs[method] == value) [[unlikely]] {
         Profile::AddSameExecutable(method);
     }
@@ -2227,9 +2278,19 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         break;
     default:
         if ((cls & ClassCbData) != 0) {
-            cb_write = ConstBufferWriteAddress(fs.regs);
-            cb_room = ConstBufferRoomWords(fs.regs);
+            if (!cb_write) {
+                cb_write = ConstBufferWriteAddress(fs.regs);
+                cb_room = ConstBufferRoomWords(fs.regs);
+            }
+            if (!cb_fast && cb_fast_eligible() && cb_room != 0) {
+                cb_fast = true;
+            }
             fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] += sizeof(u32);
+            if (cb_fast) {
+                split.CbDataWrite(this, memory_manager, method - cb_data, *cb_write, value,
+                                  effect);
+                return;
+            }
         } else if ((cls & ClassOutsideDrawManager) == 0) {
             fs.draw_pending = true;
         }
@@ -2292,6 +2353,7 @@ void Maxwell3D::FrontCallMethodRun(Core::System& system, VideoCommon::GpuSplit& 
                                    u32 methods_pending) {
     DEBUG_ASSERT(count <= methods_pending &&
                  (incrementing ? method + count : method + 1) <= MacroRegistersStart);
+    split.FlushCbData();
     auto &fs = front && front->lean ? *front : Front(system, split);
     if (incrementing && count >= 3 && fast_maxwell3d && !fs.verify &&
         VideoCommon::GpuSplit::WritePipeEnabled() && fs.unknown_count == 0) {
@@ -2388,6 +2450,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         return fs.control == Regs::ShadowRamControl::Track ||
                fs.control == Regs::ShadowRamControl::TrackWithFilter;
     };
+    split.FlushCbData();
     using Effect = VideoCommon::GpuSplit::Effect;
     Effect effect = fs.draw_pending ? FrontDrawEffect(split, fs) : Effect::None;
     std::optional<GPUVAddr> cb_write;
@@ -2645,6 +2708,7 @@ struct Maxwell3D::FrontJitCtx {
                 stored = fs.shadow[address];
             }
             if (!effect_known) {
+                split.FlushCbData();
                 effect = fs.draw_pending ? self->FrontDrawEffect(split, fs)
                                          : VideoCommon::GpuSplit::Effect::None;
                 effect_known = true;
@@ -2672,6 +2736,7 @@ struct Maxwell3D::FrontJitCtx {
 
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                               FrontState& fs, std::span<const u32> borrowed) {
+    split.FlushCbData();
 #ifdef ARCHITECTURE_x86_64
     namespace Profile = VideoCommon::Nx2Profile;
     fs.in_macro = fs.lean && split.MappingsSettled(split.ConsumedNow());
@@ -2943,6 +3008,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     }
     fs.parameters.clear();
     if (fs.draw_pending) {
+        split.FlushCbData();
         const auto finish_effect = FrontDrawEffect(split, fs);
         fs.draw_pending = false;
         fs.draw_window_writer = false;
@@ -3308,6 +3374,7 @@ void Maxwell3D::FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSpl
     VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::IndirectRecords, 1);
     const u32 topology = fs.parameters[0];
     fs.parameters.clear();
+    split.FlushCbData();
     if (fs.draw_pending) {
         const auto finish_effect = FrontDrawEffect(split, fs);
         fs.draw_pending = false;
