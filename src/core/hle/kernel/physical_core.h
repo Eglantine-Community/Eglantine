@@ -69,6 +69,11 @@ private:
     std::atomic<bool> m_is_interrupted{};
     bool m_is_single_core{};
     bool m_is_sleeping_on_cv{};
+
+    mutable const KThread* m_loaded_thread{};
+    mutable const KProcess* m_loaded_process{};
+    mutable u64 m_loaded_thread_id{};
+    mutable u64 m_loaded_context_gen{};
 };
 
 }
