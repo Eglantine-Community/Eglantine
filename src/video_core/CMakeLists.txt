@@ -470,6 +470,7 @@ add_library(video_core STATIC
     shader_environment.cpp
     shader_environment.h
     load_progress.h
+    bounded_store.h
     stage_cache.cpp
     stage_cache.h
     shader_handle_program.h
