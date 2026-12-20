@@ -4735,6 +4735,11 @@ std::string Recorder::ApplyFreshSaveState(
     const auto start = std::chrono::steady_clock::now();
     im.next_seq.store(saved.next_seq);
     im.completed_seq.store((std::max)(saved.completed_seq, saved.next_seq));
+    {
+        std::lock_guard lock{im.published_mutex};
+        im.published_seq.store(im.completed_seq.load());
+    }
+    im.published_cv.notify_all();
     im.synthetic_cursor.store(saved.synthetic_cursor);
     im.virtual_pool_cursor.store(saved.virtual_pool_cursor);
     im.next_queue_index.store(saved.next_queue_index);
