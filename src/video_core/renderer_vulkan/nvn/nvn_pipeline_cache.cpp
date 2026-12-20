@@ -916,7 +916,6 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     info.input_topology = nvn_stage == STAGE_GEOMETRY && tessellation
                               ? VC::TessellatedTopology(tessellation->primitive)
                               : topology;
-    info.force_early_z = false;
     info.y_negate = false;
     return info;
 }
@@ -1062,9 +1061,10 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
     for (const u32 stage : order) {
         const StageProgram& source = *in.programs[stage];
         Shader::IR::Program& program = programs[stage];
-        const Shader::RuntimeInfo runtime_info =
+        Shader::RuntimeInfo runtime_info =
             MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation,
                             !is_compute && in.programs[STAGE_TASK] != nullptr);
+        runtime_info.force_early_z = ForceEarlyFragmentTests(stage, *source.control);
         const auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
         if (reuse) {
             std::shared_ptr<const CachedStage> cached;
