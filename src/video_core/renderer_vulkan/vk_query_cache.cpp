@@ -17,6 +17,7 @@
 #include "common/container/unordered_map.h"
 #include <utility>
 #include <vector>
+#include <boost/container/small_vector.hpp>
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "common/bit_util.h"
 #include "common/common_types.h"
@@ -1726,6 +1727,57 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
         }
     });
 
+    if constexpr (SyncValuesType::GeneratesBaseBuffer) {
+        struct InlineUpdate {
+            VkBuffer buffer;
+            u64 offset;
+            u64 value;
+            u32 size;
+        };
+        constexpr size_t MaxInlineUpdates = 16;
+        bool use_update_buffer = values.size() <= MaxInlineUpdates;
+        boost::container::small_vector<InlineUpdate, MaxInlineUpdates> updates;
+        if (use_update_buffer) {
+            for (size_t i = 0; i < values.size(); ++i) {
+                const size_t which = impl->redirect_cache[i];
+                const VkBuffer buffer = impl->buffers_to_upload_to[which].first;
+                const u64 dst_offset = impl->buffers_to_upload_to[which].second +
+                                       values[i].address - impl->little_cache[which].first;
+                if ((dst_offset & 3) != 0 || values[i].size == 0 || (values[i].size & 3) != 0 ||
+                    values[i].size > sizeof(values[i].value)) {
+                    use_update_buffer = false;
+                    break;
+                }
+                const u64 dst_end = dst_offset + values[i].size;
+                for (const InlineUpdate& prev : updates) {
+                    if (prev.buffer == buffer && dst_offset < prev.offset + prev.size &&
+                        prev.offset < dst_end) {
+                        use_update_buffer = false;
+                        break;
+                    }
+                }
+                if (!use_update_buffer) {
+                    break;
+                }
+                updates.push_back(
+                    {buffer, dst_offset, values[i].value, static_cast<u32>(values[i].size)});
+            }
+        }
+        if (use_update_buffer) {
+            impl->scheduler.RequestOutsideRenderPassOperationContext();
+            impl->scheduler.RecordWithArray<InlineUpdate>(
+                std::span<const InlineUpdate>{updates.data(), updates.size()},
+                [](std::span<const InlineUpdate> span) {
+                    return [span](vk::CommandBuffer cmdbuf) {
+                        for (const InlineUpdate& u : span) {
+                            cmdbuf.UpdateBuffer(u.buffer, u.offset, u.size, &u.value);
+                        }
+                    };
+                });
+            return;
+        }
+    }
+
     VkBuffer src_buffer;
     [[maybe_unused]] StagingBufferRef ref;
     impl->copies_setup.clear();
@@ -1793,33 +1845,62 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
                 if (impl->host_query_copies.size() + values.size() > 65536) {
                     impl->host_query_copies.clear();
                 }
-                std::vector<VkBufferCopy> host_copies;
+                boost::container::small_vector<VkBufferCopy, 8> host_copies;
                 host_copies.reserve(values.size());
                 for (size_t i = 0; i < values.size(); ++i) {
                     host_copies.push_back({values[i].offset, i * sizeof(u64), sizeof(u64)});
                     impl->host_query_copies.insert_or_assign(values[i].address,
                         QueryCacheRuntimeImpl::HostQueryCopy{slot, batch.generation, i * sizeof(u64)});
                 }
-                impl->scheduler.Record([src_buffer, dst = *batch.buffer,
-                                        copies = std::move(host_copies)](vk::CommandBuffer cmdbuf) {
-                    cmdbuf.CopyBuffer(src_buffer, dst, copies);
-                    const VkMemoryBarrier host_barrier{
-                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
-                    };
-                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                           VK_PIPELINE_STAGE_HOST_BIT, 0, host_barrier);
-                });
+                impl->scheduler.RecordWithArray<VkBufferCopy>(
+                    std::span<const VkBufferCopy>{host_copies.data(), host_copies.size()},
+                    [src_buffer, dst = *batch.buffer](std::span<const VkBufferCopy> copies) {
+                        return [src_buffer, dst, copies](vk::CommandBuffer cmdbuf) {
+                            cmdbuf.CopyBuffer(src_buffer, dst, copies);
+                            const VkMemoryBarrier host_barrier{
+                                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+                            };
+                            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                                   VK_PIPELINE_STAGE_HOST_BIT, 0, host_barrier);
+                        };
+                    });
             }
         }
     }
-    impl->scheduler.Record([src_buffer, dst_buffers = std::move(impl->buffers_to_upload_to), vk_copies = std::move(impl->copies_setup)](vk::CommandBuffer cmdbuf) {
-        size_t size = dst_buffers.size();
-        for (size_t i = 0; i < size; i++) {
-            cmdbuf.CopyBuffer(src_buffer, dst_buffers[i].first, vk_copies[i]);
+    struct DstCopyGroup {
+        VkBuffer dst;
+        u32 first;
+        u32 count;
+    };
+    boost::container::small_vector<DstCopyGroup, 4> dst_groups;
+    boost::container::small_vector<VkBufferCopy, 8> flat_copies;
+    for (size_t i = 0; i < impl->buffers_to_upload_to.size(); ++i) {
+        const auto& group_copies = impl->copies_setup[i];
+        if (group_copies.empty()) {
+            continue;
         }
-    });
+        const u32 first = static_cast<u32>(flat_copies.size());
+        flat_copies.insert(flat_copies.end(), group_copies.begin(), group_copies.end());
+        dst_groups.push_back(DstCopyGroup{
+            .dst = impl->buffers_to_upload_to[i].first,
+            .first = first,
+            .count = static_cast<u32>(flat_copies.size()) - first,
+        });
+    }
+    impl->scheduler.RecordWithTwoArrays<DstCopyGroup, VkBufferCopy>(
+        std::span<const DstCopyGroup>{dst_groups.data(), dst_groups.size()},
+        std::span<const VkBufferCopy>{flat_copies.data(), flat_copies.size()},
+        [src_buffer](std::span<const DstCopyGroup> groups, std::span<const VkBufferCopy> copies) {
+            return [src_buffer, groups, copies](vk::CommandBuffer cmdbuf) {
+                for (const DstCopyGroup& g : groups) {
+                    cmdbuf.CopyBuffer(
+                        src_buffer, g.dst,
+                        vk::Span<VkBufferCopy>(copies.data() + g.first, g.count));
+                }
+            };
+        });
 }
 
 }
