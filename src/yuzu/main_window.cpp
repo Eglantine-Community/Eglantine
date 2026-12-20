@@ -6785,7 +6785,7 @@ void MainWindow::OnEmulatorUpdateAvailable() {
         if (UISettings::values.skipped_update.GetValue() == SkippedUpdateKey(release)) {
             return;
         }
-        if (UpdateChecker::IsChannelSwitch(UpdateChecker::BuildTag(), release.tag)) {
+        if (result.channel_switch) {
             return;
         }
     }
