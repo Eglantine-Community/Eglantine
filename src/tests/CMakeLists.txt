@@ -48,6 +48,7 @@ add_executable(tests
     video_core/mesh_fallback.cpp
     video_core/spirv_software_matrix.cpp
     core/nx_archive.cpp
+    frontend/game_list_scan_cache.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
     common/savestate_archive.cpp
@@ -246,6 +247,9 @@ if (ENABLE_UPDATE_CHECKER)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)
+if (ENABLE_QT)
+    target_link_libraries(tests PRIVATE Qt6::Core)
+endif()
 
 if (ENABLE_SCARLETNX)
     set_property(SOURCE common/cpu_backend_settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)

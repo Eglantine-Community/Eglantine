@@ -413,8 +413,9 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
                 QCoreApplication::postEvent(m_currentView, event);
             });
 
+    connect(item_model, &GameListModel::RowsReady, this, &GameList::OnRowsReady);
     connect(item_model, &GameListModel::PopulatingCompleted, this,
-            &GameList::OnPopulatingCompleted);
+            &GameList::PopulatingCompleted);
 
     connect(item_model, &GameListModel::ShowList, this, &GameList::ShowList);
     connect(item_model, &GameListModel::SaveConfig, this, &GameList::SaveConfig);
@@ -518,6 +519,10 @@ void GameList::SetScanEnabled(bool enabled) {
     if (!enabled && details_pool) {
         details_pool->waitForDone();
     }
+}
+
+bool GameList::IsVerifyingVisibleRows() const {
+    return !m_populating && item_model->DeferLaunch();
 }
 
 void GameList::SaveInterfaceLayout() {
@@ -1570,9 +1575,7 @@ void GameList::OnTextChanged(const QString& new_text) {
     }
 }
 
-void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
-    emit ShowList(!item_model->IsEmpty());
-
+void GameList::OnRowsReady() {
     if (item_model->rowCount() > 0) {
         tree_view->setRowHidden(0, item_model->invisibleRootItem()->index(),
                                 UISettings::values.favorited_ids.size() == 0);
@@ -1595,43 +1598,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
             }
         }
     }
-
-    auto* watcher = item_model->GetWatcher();
-    auto current_watch_list = watcher->directories();
-
-    constexpr qsizetype LIMIT_WATCH_DIRECTORIES = 5000;
-    constexpr int SLICE_SIZE = 25;
-
-    QStringList to_remove, to_add;
-    const QSet<QString> new_paths(watch_list.cbegin(), watch_list.cend());
-    const QSet<QString> old_paths(current_watch_list.cbegin(), current_watch_list.cend());
-
-    const auto slice = [&](const QStringList& list,
-                           std::function<void(const QStringList&)> callback) {
-        const int len = (std::min)(list.size(), LIMIT_WATCH_DIRECTORIES);
-        for (int i = 0; i < len; i += SLICE_SIZE) {
-            auto chunk = list.mid(i, SLICE_SIZE);
-            if (!chunk.isEmpty()) {
-                callback(chunk);
-            }
-        }
-    };
-
-    for (const auto& path : std::as_const(current_watch_list)) {
-        if (!new_paths.contains(path)) {
-            to_remove.emplaceBack(path);
-        }
-    }
-
-    slice(to_remove, [watcher](const QStringList& chunk) { watcher->removePaths(chunk); });
-
-    for (const auto& path : std::as_const(watch_list)) {
-        if (!old_paths.contains(path)) {
-            to_add.emplaceBack(path);
-        }
-    }
-
-    slice(to_add, [watcher](const QStringList& chunk) { watcher->addPaths(chunk); });
 
     m_populating = false;
     m_currentView->setEnabled(true);
@@ -1658,16 +1624,27 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     if (!search_field->filterText().isEmpty()) {
         OnTextChanged(search_field->filterText());
     }
-
-    emit PopulatingCompleted();
 }
 
-void GameList::RefreshGameDirectory() {
-    item_model->RefreshGameDirectory();
+void GameList::RefreshPresentation() {
+    UpdateIconSizes();
+    m_currentView->viewport()->update();
 }
 
-void GameList::RefreshExternalContent() {
-    item_model->RefreshExternalContent();
+void GameList::RefreshContent(bool reload_keys) {
+    item_model->RefreshContent(reload_keys);
+}
+
+void GameList::InvalidateCache() {
+    item_model->InvalidateCache();
+}
+
+void GameList::RefreshPath(const QString& path) {
+    item_model->QueuePathChange(path);
+}
+
+void GameList::UpdatePlayTime(u64 program_id) {
+    item_model->UpdatePlayTime(program_id);
 }
 
 void GameList::UpdateIconSizes() {
