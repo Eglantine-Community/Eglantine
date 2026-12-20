@@ -13,6 +13,7 @@
 #include "common/common_types.h"
 
 #include "dynarmic/backend/x64/nzcv_util.h"
+#include "dynarmic/backend/x64/stack_layout.h"
 #include "dynarmic/frontend/A64/a64_location_descriptor.h"
 
 namespace Dynarmic::Backend::X64 {
@@ -30,7 +31,7 @@ struct A64JitState {
     A64JitState() { ResetRSB(); }
 
     static constexpr u64 RESERVATION_GRANULE_MASK = 0xFFFF'FFFF'FFFF'FFF0ull;
-    static constexpr size_t RSB_SIZE = 8;
+    static constexpr size_t RSB_SIZE = 32;
     static constexpr size_t RSB_PTR_MASK = RSB_SIZE - 1;
 
     std::array<u64, 31> reg{};
@@ -51,6 +52,11 @@ struct A64JitState {
     u32 rsb_ptr = 0;
     std::array<u64, RSB_SIZE> rsb_location_descriptors;
     std::array<u64, RSB_SIZE> rsb_codeptrs;
+
+    alignas(16) std::array<std::array<u64, 2>, SpillCount> spill{};
+    u64 host_stack_base = 0;
+    u64 host_stack_limit = 0;
+    u8 check_bit = 0;
 
     u32 GetPstate() const {
         return NZCV::FromX64(cpsr_nzcv);

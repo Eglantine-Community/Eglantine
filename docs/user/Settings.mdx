@@ -68,6 +68,8 @@ The **UI** page has a **Performance Overlay** section for the **EGL PERF** panel
 
 ## CPU
 
+On x86-64 hosts, the Dynarmic A64 backend enables its code-generation suite for every **CPU Accuracy** except **Paranoid**, which keeps the conservative defaults. The suite spills into free callee-saved registers, omits the per-block frame pointer, folds base-plus-immediate fastmem addresses, elides redundant 32-to-64-bit zero extensions, uses compact shared block exits, a cold-code region, a 16-bit 4-way set-associative fast dispatch table, and a 32-entry return stack buffer. Host-flag reuse, back-edge halt checks and host call/return for guest calls need cycle counting to be off, as in multicore wall-clock runs; single-core cycle-counted runs keep the conservative checks for those three. There is no separate user switch. The options are Dynarmic `UserConfig` fields described in [the Dynarmic design notes](../dynarmic/Design.mdx#x86-64-a64-code-generation-options).
+
 | Setting | What it does |
 | --- | --- |
 | **Enable Host MMU Emulation (fastmem)** | Uses host memory management for guest memory accesses. See [fast memory (fastmem)](../dynarmic/Design.mdx#fast-memory-fastmem). |

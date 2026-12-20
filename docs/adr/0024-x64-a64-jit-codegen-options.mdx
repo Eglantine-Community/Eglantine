@@ -1,0 +1,68 @@
+---
+title: "ADR 0024: x86-64 A64 JIT code-generation options"
+sidebar_label: "0024 x64 A64 JIT options"
+---
+
+# ADR 0024: x86-64 A64 JIT code-generation options
+
+- Status: Accepted
+- Date: 2026-12-20
+
+## Context
+
+The x86-64 A64 backend has several independent code-generation optimizations that
+change register allocation, block layout, address modes, host flags and guest
+call/return handling. They are unsafe to enable when a debug configuration or a
+cycle-counted single-core run depends on the conservative checks, and several
+have prerequisites in fastmem, block linking, or the return stack buffer. The
+choices cannot be inferred from the option names alone.
+
+## Decision
+
+`Dynarmic::A64::UserConfig` exposes each option with a conservative default:
+`spill_to_free_gpr`, `scratch_copy_to_free_reg`, `fold_address_offsets`,
+`elide_redundant_zext`, `omit_block_frame`, `halt_check_on_back_edges`,
+`compact_block_exits`, `far_code`, `fast_dispatch_set_associative`,
+`reuse_host_flags` and `host_call_return` default to `false`; `rsb_size` defaults
+to 8 and `fast_dispatch_table_bits` defaults to 0, meaning the 20-bit table.
+
+`ArmDynarmic64::MakeJit` enables the suite on x86-64 for every `CpuAccuracy`
+except `Paranoid`, which keeps Dynarmic's defaults. It selects a 16-bit,
+4-way set-associative dispatch table (1 MiB per core) and a 32-entry return stack
+buffer. `reuse_host_flags`, `halt_check_on_back_edges` and `host_call_return`
+are enabled only when `enable_cycle_counting` is off. `host_call_return` also
+requires the block linking and return stack buffer optimizations to remain on,
+so disabling those debug options keeps conservative exits.
+
+The option-specific invariants are:
+
+- `fold_address_offsets` only folds an `Add64` with an immediate offset whose
+  only use is a 64-bit fastmem access with `fastmem_address_space_bits == 64`,
+  so the effective address wraps like the guest's. The fault and fallback paths
+  add the displacement before calling the fallback and subtract it on return.
+- `elide_redundant_zext` only applies to a value known to be zero-extended in a
+  GPR; a 32-bit spill slot is not treated as holding the upper half.
+- `far_code` is disabled where the code space needs W^X switching. The last
+  quarter of the code cache holds cold deferred paths and exit stubs.
+- `compact_block_exits` keeps one shared exit stub per target until
+  `ClearCache` and records its stub when the first link is emitted, so unpatching
+  always finds a target.
+- `reuse_host_flags` tracks a live host-flag position only across flag-neutral
+  moves and restores; any other emitted instruction invalidates it.
+- `host_call_return` needs `omit_block_frame` and no cycle counting. Its call
+  frames move spills and the check bit into `A64JitState`, and the dispatcher,
+  fast-dispatch miss path and run exit reset the host stack pointer so stale
+  frames can only cause a dispatcher miss.
+
+The code-generation options are not separate user settings or environment
+switches. Tests cover default values, random-block equivalence with all options
+against the defaults, fastmem fault/recompile equivalence, back-edge halting and
+host call/return programs.
+
+## Consequences
+
+New code-generation optimizations should follow the same pattern: conservative
+`UserConfig` default, explicit prerequisite checks, a differential test against
+the defaults, and activation only in `ArmDynarmic64::MakeJit` with a documented
+guard. `Paranoid` remains the escape hatch that restores the conservative
+backend.

@@ -507,6 +507,35 @@ compiled block. Otherwise, we return to the dispatcher.
 
 This is the essential idea behind this optimization.
 
+## x86-64 A64 code generation options
+
+The x64 A64 backend exposes twelve code-generation optimizations as thirteen `Dynarmic::A64::UserConfig`
+fields. They are off by default, so a bare `UserConfig` keeps the conservative generated code.
+`ArmDynarmic64::MakeJit` enables them on x86-64 hosts for every `CpuAccuracy` except
+`Paranoid`, with the cycle-counting guards below.
+
+| Option | Default | Effect and activation |
+| --- | --- | --- |
+| `spill_to_free_gpr` | `false` | Evicted GPR values go to a free callee-saved GPR before a stack spill slot. |
+| `scratch_copy_to_free_reg` | `false` | An operand that is overwritten while still needed is copied to a free register instead of evicting the original. |
+| `omit_block_frame` | `false` | Blocks omit saving, setting and restoring `%rbp`; nothing in the JIT reads it. |
+| `fold_address_offsets` | `false` | An `Add64(base, immediate)` that is only used as one load or store address is folded into the fastmem addressing mode. Applies only with unchecked 64-bit fastmem (`fastmem_address_space_bits == 64`). The fault path adds the displacement for the callback and removes it on return. |
+| `elide_redundant_zext` | `false` | A 32-bit producer's result in a GPR is known zero-extended, so `A64SetW` and `ZeroExtendWordToLong` skip the redundant 32-bit move. A spilled 32-bit value is not treated as zero-extended in 64 bits. |
+| `compact_block_exits` | `false` | Unlinked exits jump to a shared exit stub per target instead of an inline PC store and dispatcher return; patch sites shrink to 5/6-byte `rel32` jumps. |
+| `far_code` | `false` | Fault and abort paths, atomic fallbacks and exit stubs are emitted into the last quarter of the code cache. Disabled when the build uses W^X memory protection. |
+| `fast_dispatch_table_bits` | `0` (20) | Log2 of the fast dispatch table entry count, clamped to 8–24. `ArmDynarmic64` selects 16. |
+| `fast_dispatch_set_associative` | `false` | Makes the fast dispatch table 4-way set-associative; the four ways of a set share one 64-byte cache line. `ArmDynarmic64` enables it, giving a 1 MiB table per core instead of 16 MiB. |
+| `rsb_size` | `8` | Return stack buffer entries used by A64, rounded down to a power of two between 8 and 32. `ArmDynarmic64` selects 32. |
+| `reuse_host_flags` | `false` | Conditional branches, `CSEL` and `CBZ`/`TBZ` reuse host flags when the flag-setting instruction was emitted immediately before them. Requires cycle counting to be off. |
+| `halt_check_on_back_edges` | `false` | Forward links skip the halt comparison; links to the same or a lower PC and indirect handlers check it. Requires cycle counting to be off. |
+| `host_call_return` | `false` | Guest `BL`/`BLR` use a host `call` frame and `RET` a host `ret` when the return location descriptor matches. Requires `omit_block_frame`, no cycle counting, and enabled block linking and return stack buffer optimizations. Spills and the check bit move into `A64JitState`, and the dispatcher resets the host stack on return. |
+
+The differential tests in `src/tests/core/jit_codegen_options.cpp` run random A64 blocks and
+fastmem fault/recompile cases with the options off and on, require identical end state, and
+cover back-edge halting. `src/tests/core/jit_host_call_return.cpp` (and the Dynarmic test of the
+same name) compares nested calls, non-caller returns, deep recursion, FPCR changes and spills
+with `host_call_return` on and off.
+
 ## Location descriptor identity
 
 The PC alone does not always identify a compiled block: architecture-specific state is
@@ -526,8 +555,10 @@ point. Each element in `rsb_location_descriptors` is a `UniqueHash` and they
 each correspond to an element in `rsb_codeptrs`. `rsb_codeptrs` contains the
 host addresses for the corresponding the compiled blocks.
 
-The current x64 A32 and A64 JIT-state definitions use an eight-entry ring buffer;
-its size is required to be a power of two.
+The current x64 A32 and A64 JIT-state definitions keep their return stack buffers as
+power-of-two ring buffers. A32 has eight entries. A64 has 32 entries and uses
+`UserConfig::rsb_size` (8 to 32) to select the active power-of-two portion, so the
+default A64 mask still behaves as an eight-entry buffer unless a caller enables more.
 
 ```cpp
 struct A32JitState {
