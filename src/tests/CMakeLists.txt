@@ -77,6 +77,7 @@ add_executable(tests
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
+    core/nca_lazy_sections.cpp
     core/ncz_decompressor.cpp
     core/savestate_result.cpp
     core/savestate_svci_command.cpp
