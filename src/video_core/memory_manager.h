@@ -89,6 +89,9 @@ public:
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
 
+    [[nodiscard]] std::pair<std::optional<DAddr>, u64> GpuToCpuSpan(GPUVAddr addr,
+                                                                    u64 max_size) const;
+
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
 
@@ -180,6 +183,10 @@ public:
 
     [[nodiscard]] u64 GetMapSerial() const noexcept {
         return map_serial.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] u64 HostPointerSerial() const noexcept {
+        return GetMapSerial() + memory.TranslationGeneration();
     }
 
     size_t GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const;
@@ -298,13 +305,13 @@ private:
 
     bool native_tiling{};
     mutable std::mutex guard;
-    std::atomic<u64> map_serial{};
+    alignas(64) std::atomic<u64> map_serial{};
 
     struct ContinuousRun {
         GPUVAddr end;
         DAddr device_addr;
     };
-    std::map<GPUVAddr, ContinuousRun> continuous_runs;
+    alignas(64) std::map<GPUVAddr, ContinuousRun> continuous_runs;
     mutable std::shared_ptr<const MappingSnapshot> snapshot;
     mutable u64 snapshot_serial{};
     mutable std::mutex runs_guard;
@@ -312,7 +319,7 @@ private:
     static constexpr size_t continuous_bits = 64;
 
     const size_t unique_identifier;
-    VideoCommon::InvalidationAccumulator accumulator;
+    alignas(64) VideoCommon::InvalidationAccumulator accumulator;
 
     static std::atomic<size_t> unique_identifier_generator;
 

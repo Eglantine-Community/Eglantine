@@ -948,3 +948,34 @@ TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     manager.UpdatePagesCachedBatch(ranges, 1);
     SUCCEED("UpdatePagesCachedBatch executed without error");
 }
+
+TEST_CASE("MemoryTracker serialized clean checks separate external from tracked writes",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, WORD * 2);
+    const u64 ext = tracker.ExternalCpuDirtySerial();
+    const u64 tracked = tracker.TrackedWriteSerial();
+    const u64 gpu = tracker.GpuDirtySerial();
+    CHECK(tracker.CleanSince(ext, tracked, c, WORD));
+    tracker.NoteTrackedWrite(c + 3 * PAGE, PAGE);
+    CHECK(tracker.ExternalCpuDirtySerial() == ext);
+    CHECK(tracker.TrackedWriteSerial() != tracked);
+    CHECK_FALSE(tracker.CleanSince(ext, tracked, c + 2 * PAGE, 2 * PAGE));
+    CHECK(tracker.CleanSince(ext, tracked, c, 2 * PAGE));
+    CHECK(tracker.CleanSince(ext, tracker.TrackedWriteSerial(), c + 3 * PAGE, PAGE));
+    tracker.MarkRegionAsCpuModified(c + PAGE, 1);
+    CHECK(tracker.ExternalCpuDirtySerial() != ext);
+    CHECK_FALSE(tracker.CleanSince(ext, tracked, c, WORD));
+    const u64 ext_after = tracker.ExternalCpuDirtySerial();
+    const u64 tracked_after = tracker.TrackedWriteSerial();
+    tracker.MarkRegionAsGpuModified(c + 2 * PAGE, PAGE);
+    CHECK(tracker.GpuDirtySerial() != gpu);
+    CHECK(tracker.CleanSince(ext_after, tracked_after, c, WORD));
+    for (u32 i = 0; i < 70; ++i) {
+        tracker.NoteTrackedWrite(c + WORD + i * PAGE, PAGE);
+    }
+    CHECK_FALSE(tracker.CleanSince(ext_after, tracked_after, c + WORD, PAGE));
+    tracker.NoteExternalCpuWrite();
+    CHECK(tracker.ExternalCpuDirtySerial() != ext_after);
+}

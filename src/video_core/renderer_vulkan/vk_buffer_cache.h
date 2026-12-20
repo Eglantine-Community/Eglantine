@@ -64,12 +64,19 @@ public:
 
     [[nodiscard]] bool IsRegionUsedInPass(u64 offset, u64 size) const noexcept;
 
+    void NoteUpload() noexcept;
+
     void MarkUsage(u64 offset, u64 size) noexcept;
 
-    void ResetUsageTracking() noexcept {
-        tracker.Reset();
-        last_mark_tick = ~u64{0};
-        ++usage_serial;
+    void ResetUsageTracking() noexcept;
+
+    void ResetPrevUsageTracking() noexcept {
+        if (prev_tracker_dirty) {
+            prev_tracker.Reset();
+            prev_tracker_dirty = false;
+        }
+        prev_whole_used = false;
+        prev_usage_tick = 0;
     }
 
     [[nodiscard]] u64 LastUsageTick() const noexcept {
@@ -92,18 +99,32 @@ private:
     Scheduler* scheduler{};
     vk::Buffer buffer;
     std::vector<BufferView> views;
+    void RollUsageTick(u64 now) noexcept;
+    void MarkUsageWhole(u64 now) noexcept;
+    void MarkUsageSlow(u64 offset, u64 size, u64 now) noexcept;
+
     VideoCommon::UsageTracker tracker;
+    VideoCommon::UsageTracker prev_tracker;
     VideoCommon::UsageTracker pass_tracker;
     VkDeviceAddress device_address{};
     u64 last_usage_tick{};
+    u64 prev_usage_tick{};
     u64 pass_epoch{};
     u64 last_mark_tick{~u64{0}};
     u64 last_mark_epoch{};
     u64 last_mark_offset{};
     u64 last_mark_size{};
+    u64 last_upload_tick{};
+    std::array<u64, 2> last_tracked_offset{~u64{0}, ~u64{0}};
+    std::array<u64, 2> last_tracked_size{};
     u32 usage_serial{};
     bool is_null{};
     bool sparse_compatible{};
+    bool has_usage_tracking{};
+    bool curr_whole_used{};
+    bool prev_whole_used{};
+    bool tracker_dirty{};
+    bool prev_tracker_dirty{};
 };
 
 class QuadIndexBuffer;
@@ -198,20 +219,37 @@ public:
         VkDeviceAddress device_address;
         u32 offset;
         const u8* mapped{};
+        u32 alloc_size{};
+        u64 stream_epoch0{};
+        u64 stream_epoch1{};
     };
 
     std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
                                           [[maybe_unused]] u32 binding_index,
                                           u32 size) {
         const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
+        const bool stream = ref.buffer == staging_pool.StreamBuf();
+        const auto epochs =
+            stream ? staging_pool.StreamRangeEpochs(ref.offset, size) : std::pair<u64, u64>{0, 0};
         last_stream_uniform = StreamUniformRef{
             .buffer = ref.buffer,
             .device_address = ref.device_address,
             .offset = static_cast<u32>(ref.offset),
             .mapped = ref.mapped_span.data(),
+            .alloc_size = size,
+            .stream_epoch0 = epochs.first,
+            .stream_epoch1 = epochs.second,
         };
         RebindStreamUniform(last_stream_uniform, size);
         return ref.mapped_span;
+    }
+
+    [[nodiscard]] bool IsStreamUniformAlive(const StreamUniformRef& ref) const noexcept {
+        if (ref.stream_epoch0 != 0) [[likely]] {
+            return staging_pool.IsStreamRangeReusable(ref.offset, ref.alloc_size, ref.stream_epoch0,
+                                                      ref.stream_epoch1);
+        }
+        return false;
     }
 
     [[nodiscard]] bool HostImportByDefault() const noexcept {
@@ -251,6 +289,9 @@ public:
     }
 
     void RebindStreamUniform(const StreamUniformRef& ref, u32 size) {
+        if (ref.stream_epoch0 != 0) [[likely]] {
+            staging_pool.TouchStreamRange(ref.offset, ref.alloc_size);
+        }
         guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, ref.offset, size);
         if (ref.mapped) guest_descriptor_queue.TraceMappedBuffer({ref.mapped, size});
     }

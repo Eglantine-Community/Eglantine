@@ -110,6 +110,65 @@ void StagingBufferPool::EnsureStreamBuffer() {
     }
     stream_pointer = stream_buffer.Mapped();
     ASSERT_MSG(!stream_pointer.empty(), "Stream buffer must be host visible!");
+    region_epochs.fill(1);
+    region_fresh.fill(true);
+}
+
+std::pair<u64, u64> StagingBufferPool::StreamRangeEpochs(size_t offset,
+                                                         size_t bytes) const noexcept {
+    if (bytes == 0 || offset + bytes > stream_buffer_size || !stream_buffer) {
+        return {0, 0};
+    }
+    const size_t r0 = Region(offset);
+    const size_t r1 = Region(offset + bytes - 1);
+    return {region_epochs[r0], region_epochs[r1]};
+}
+
+bool StagingBufferPool::IsStreamRangeReusable(size_t offset, size_t bytes, u64 epoch0,
+                                              u64 epoch1) const noexcept {
+    if (bytes == 0 || epoch0 == 0 || offset + bytes > stream_buffer_size || !stream_buffer) {
+        return false;
+    }
+    const size_t r0 = Region(offset);
+    const size_t r1 = Region(offset + bytes - 1);
+    return region_epochs[r0] == epoch0 && region_epochs[r1] == epoch1;
+}
+
+void StagingBufferPool::BumpStreamEpochs(size_t offset, size_t bytes) noexcept {
+    if (bytes == 0 || offset + bytes > stream_buffer_size) {
+        return;
+    }
+    const size_t r0 = Region(offset);
+    const size_t r1 = Region(offset + bytes - 1);
+    for (size_t r = r0; r <= r1; ++r) {
+        if (region_fresh[r]) {
+            region_fresh[r] = false;
+            ++region_epochs[r];
+        }
+    }
+}
+
+void StagingBufferPool::TouchStreamRange(size_t offset, size_t bytes) noexcept {
+    if (bytes == 0 || offset + bytes > stream_buffer_size) {
+        return;
+    }
+    const u64 tick = scheduler.CurrentTick();
+    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+    if (gpu_tick != cached_gpu_tick) {
+        RefreshActiveRegions();
+    }
+    const size_t r0 = Region(offset);
+    const size_t r1 = Region(offset + bytes - 1);
+    for (size_t r = r0; r <= r1; ++r) {
+        if (sync_ticks[r] < tick) {
+            sync_ticks[r] = tick;
+        }
+        if (tick > gpu_tick) {
+            active_regions |= 1u << r;
+        } else {
+            active_regions &= ~(1u << r);
+        }
+    }
 }
 
 StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
@@ -193,6 +252,7 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
         used_iterator = 0;
         iterator = 0;
         free_iterator = size;
+        region_fresh.fill(true);
 
         if (AreRegionsActive(0, Region(size) + 1)) {
             return GetStagingBuffer(size, MemoryUsage::Upload);
@@ -200,6 +260,7 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     }
     const size_t offset = iterator;
     iterator = Common::AlignUp(iterator + size, MAX_ALIGNMENT);
+    BumpStreamEpochs(offset, size);
     return StagingBufferRef{
         .buffer = *stream_buffer,
         .device_address = stream_buffer_address,

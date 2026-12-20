@@ -114,8 +114,9 @@ struct Binding {
     u32 size{};
     BufferId buffer_id;
     u32 segment_first{};
-    u32 segment_count{};
+    u16 segment_count{};
     bool single_range{};
+    bool known_single_range{};
 };
 
 struct MultiRangeSegment {
@@ -181,6 +182,7 @@ public:
     std::array<u32, NUM_STAGES> enabled_texture_buffers{};
     std::array<u32, NUM_STAGES> written_texture_buffers{};
     std::array<u32, NUM_STAGES> image_texture_buffers{};
+    u8 enabled_texture_buffers_stage_mask = 0;
     u32 enabled_compute_texture_buffers = 0;
     u32 written_compute_texture_buffers = 0;
     u32 image_compute_texture_buffers = 0;
@@ -375,6 +377,7 @@ public:
                                    bool is_written, u32 indirect_offset = ~0U);
 
     void UnbindGraphicsTextureBuffers(size_t stage) {
+        channel_state->enabled_texture_buffers_stage_mask &= ~(u8{1} << stage);
         if (channel_state->enabled_texture_buffers[stage] == 0) {
             return;
         }
@@ -579,6 +582,27 @@ public:
 
     [[nodiscard]] bool IsRegionCpuModified(DAddr addr, size_t size);
 
+    [[nodiscard]] u64 ExternalCpuDirtySerial() const noexcept {
+        return memory_tracker.ExternalCpuDirtySerial();
+    }
+
+    [[nodiscard]] u64 TrackedWriteSerial() const noexcept {
+        return memory_tracker.TrackedWriteSerial();
+    }
+
+    [[nodiscard]] u64 GpuDirtySerial() const noexcept {
+        return memory_tracker.GpuDirtySerial();
+    }
+
+    [[nodiscard]] bool CleanSince(u64 saved_ext_serial, u64 saved_tracked_serial, DAddr addr,
+                                  u64 size) const noexcept {
+        return memory_tracker.CleanSince(saved_ext_serial, saved_tracked_serial, addr, size);
+    }
+
+    [[nodiscard]] bool HasAnyGraphicsTextureBuffers() const noexcept {
+        return channel_state != nullptr && channel_state->enabled_texture_buffers_stage_mask != 0;
+    }
+
     void SetDrawIndirect(
         const Tegra::Engines::Maxwell3D::DrawManager::IndirectParams* current_draw_indirect_) {
         current_draw_indirect = current_draw_indirect_;
@@ -655,8 +679,12 @@ public:
         u32 size{};
         bool valid{};
         bool usage_marked{};
-        u64 cpu_epoch{};
-        u64 gpu_epoch{};
+        bool native_checked{};
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 gpu_serial{};
+        u64 gpu_written_gen{};
+        bool may_be_gpu_written{};
         u64 tick{};
         u32 usage_serial{};
         bool usage_serial_init{};
@@ -707,7 +735,22 @@ public:
         BufferId buffer_id{};
         bool sparse_compatible{};
     };
-    std::array<FindMemo, 256> find_memos{};
+    std::array<FindMemo, 512> find_memos{};
+    struct CleanUploadMemo {
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        DAddr device_addr{};
+        u32 size{};
+    };
+    std::array<CleanUploadMemo, 1024> clean_upload_memos{};
+    struct NativeBankHash {
+        u64 size{};
+        u64 hash{};
+        u64 creation_id{};
+        u32 stable_checks{};
+    };
+    Common::unordered_map<DAddr, NativeBankHash> native_indirect_hashes;
+    u64 next_buffer_creation_id{1};
     u64 buffer_deletions = 0;
 
 private:
@@ -833,6 +876,8 @@ private:
     [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
                                    size_t stage, u32 index);
+    [[nodiscard]] bool BindMemoSyncHit(BindMemo& memo, BufferId buffer_id, DAddr device_addr,
+                                       u32 size) const noexcept;
     template <typename B>
     [[nodiscard]] static u32 UsageSerial(const B& buffer) noexcept {
         if constexpr (requires { buffer.usage_serial; }) {
@@ -842,7 +887,8 @@ private:
         }
     }
     void BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr device_addr, u32 size,
-                      u64 cpu_epoch_before, u32 usage_serial);
+                      u64 ext_cpu_before, u64 tracked_before, u32 usage_serial,
+                      bool native_checked = false);
     void BindMemoNoteUsage(BindMemo& memo, u32 usage_serial);
 
     void MappedUploadMemory(Buffer& buffer, u64 total_size_bytes, std::span<BufferCopy> copies);

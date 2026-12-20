@@ -156,6 +156,10 @@ public:
 
     void UpdatePagesCachedCount(DAddr addr, size_t size, s32 delta);
 
+    [[nodiscard]] u64 TranslationGeneration() const noexcept {
+        return translation_generation.load(std::memory_order_acquire);
+    }
+
     [[nodiscard]] bool IsAnyPageCached(DAddr addr, size_t size) const {
         const size_t page_end = (addr + size + page_size - 1) >> page_bits;
         for (size_t page = addr >> page_bits; page < page_end; ++page) {

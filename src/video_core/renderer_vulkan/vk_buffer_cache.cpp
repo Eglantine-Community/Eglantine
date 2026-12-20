@@ -116,10 +116,83 @@ Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_p
 }
 
 bool Buffer::IsRegionUsed(u64 offset, u64 size) const noexcept {
-    if (scheduler->CurrentTick() != last_usage_tick) {
-        return false;
+    return curr_whole_used || (tracker_dirty && tracker.IsUsed(offset, size)) ||
+           (prev_usage_tick != 0 &&
+            (prev_whole_used || (prev_tracker_dirty && prev_tracker.IsUsed(offset, size))));
+}
+
+void Buffer::RollUsageTick(u64 now) noexcept {
+    if (last_usage_tick == 0 || last_usage_tick == now) {
+        return;
     }
-    return tracker.IsUsed(offset, size);
+    const auto is_free = [this](u64 tick) { return scheduler->IsFree(tick); };
+    if (is_free(last_usage_tick)) {
+        if (tracker_dirty) {
+            tracker.Reset();
+            tracker_dirty = false;
+        }
+        curr_whole_used = false;
+        last_tracked_offset[0] = ~u64{0};
+        last_tracked_offset[1] = ~u64{0};
+        last_tracked_size[0] = 0;
+        last_tracked_size[1] = 0;
+        if (prev_usage_tick != 0) {
+            if (prev_tracker_dirty) {
+                prev_tracker.Reset();
+                prev_tracker_dirty = false;
+            }
+            prev_whole_used = false;
+            prev_usage_tick = 0;
+        }
+    } else {
+        if (prev_usage_tick != 0 && is_free(prev_usage_tick)) {
+            if (prev_tracker_dirty) {
+                prev_tracker.Reset();
+                prev_tracker_dirty = false;
+            }
+            prev_whole_used = false;
+            prev_usage_tick = 0;
+        }
+        if (prev_usage_tick == 0) {
+            if (tracker_dirty) {
+                prev_tracker.EnsureSize((std::max<size_t>)(SizeBytes(), 4096));
+                std::swap(tracker, prev_tracker);
+                prev_tracker_dirty = true;
+                tracker_dirty = false;
+            }
+            prev_whole_used = curr_whole_used;
+            curr_whole_used = false;
+            last_tracked_offset[0] = ~u64{0};
+            last_tracked_offset[1] = ~u64{0};
+            last_tracked_size[0] = 0;
+            last_tracked_size[1] = 0;
+            prev_usage_tick = last_usage_tick;
+        }
+    }
+}
+
+void Buffer::MarkUsageWhole(u64 now) noexcept {
+    RollUsageTick(now);
+    curr_whole_used = true;
+    last_usage_tick = now;
+    if (!has_usage_tracking) {
+        has_usage_tracking = true;
+    }
+}
+
+void Buffer::MarkUsageSlow(u64 offset, u64 size, u64 now) noexcept {
+    RollUsageTick(now);
+    tracker.EnsureSize((std::max<size_t>)(SizeBytes(), 4096));
+    tracker.Track(offset, size);
+    tracker_dirty = true;
+    last_tracked_offset[1] = last_tracked_offset[0];
+    last_tracked_size[1] = last_tracked_size[0];
+    last_tracked_offset[0] = offset;
+    last_tracked_size[0] = size;
+    last_usage_tick = now;
+    if (!has_usage_tracking) {
+        has_usage_tracking = true;
+    }
 }
 
 void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
@@ -133,16 +206,79 @@ void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
     last_mark_epoch = epoch;
     last_mark_offset = offset;
     last_mark_size = size;
-    if (current_tick != last_usage_tick) {
-        tracker.Reset();
-        last_usage_tick = current_tick;
-    }
-    tracker.Track(offset, size);
     if (epoch != pass_epoch) {
         pass_tracker.Reset();
         pass_epoch = epoch;
     }
     pass_tracker.Track(offset, size);
+
+    constexpr u64 FineUsageWindow = 64;
+    if (last_upload_tick == 0 || current_tick - last_upload_tick > FineUsageWindow) [[likely]] {
+        if (has_usage_tracking && curr_whole_used) [[likely]] {
+            if (last_usage_tick == current_tick) [[likely]] {
+                return;
+            }
+            if (!scheduler->IsFree(last_usage_tick)) [[likely]] {
+                last_usage_tick = current_tick;
+                return;
+            }
+        }
+        MarkUsageWhole(current_tick);
+        return;
+    }
+    if (has_usage_tracking) [[likely]] {
+        if (last_usage_tick == current_tick) [[likely]] {
+            if ((offset == last_tracked_offset[0] && size == last_tracked_size[0]) ||
+                (offset == last_tracked_offset[1] && size == last_tracked_size[1])) [[likely]] {
+                return;
+            }
+            tracker.Track(offset, size);
+            tracker_dirty = true;
+            last_tracked_offset[1] = last_tracked_offset[0];
+            last_tracked_size[1] = last_tracked_size[0];
+            last_tracked_offset[0] = offset;
+            last_tracked_size[0] = size;
+            return;
+        }
+        if (!scheduler->IsFree(last_usage_tick)) [[likely]] {
+            RollUsageTick(current_tick);
+            tracker.Track(offset, size);
+            tracker_dirty = true;
+            last_tracked_offset[1] = last_tracked_offset[0];
+            last_tracked_size[1] = last_tracked_size[0];
+            last_tracked_offset[0] = offset;
+            last_tracked_size[0] = size;
+            last_usage_tick = current_tick;
+            return;
+        }
+    }
+    MarkUsageSlow(offset, size, current_tick);
+}
+
+void Buffer::ResetUsageTracking() noexcept {
+    if (tracker_dirty) {
+        tracker.Reset();
+        tracker_dirty = false;
+    }
+    if (prev_tracker_dirty) {
+        prev_tracker.Reset();
+        prev_tracker_dirty = false;
+    }
+    curr_whole_used = false;
+    prev_whole_used = false;
+    last_usage_tick = 0;
+    prev_usage_tick = 0;
+    last_tracked_offset[0] = ~u64{0};
+    last_tracked_offset[1] = ~u64{0};
+    last_tracked_size[0] = 0;
+    last_tracked_size[1] = 0;
+    last_mark_tick = ~u64{0};
+    has_usage_tracking = false;
+    ++usage_serial;
+}
+
+void Buffer::NoteUpload() noexcept {
+    last_upload_tick = scheduler->CurrentTick();
 }
 
 bool Buffer::IsRegionUsedInPass(u64 offset, u64 size) const noexcept {
@@ -579,6 +715,7 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
     if (Settings::values.disable_buffer_reorder) {
         return false;
     }
+    buffer.NoteUpload();
     const bool can_use_upload_cmdbuf =
         std::ranges::all_of(copies, [&](const VideoCommon::BufferCopy& copy) {
             return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
