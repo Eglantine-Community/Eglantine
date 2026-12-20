@@ -6,89 +6,37 @@
 
 #pragma once
 
+// Ported from https://github.com/zortos293/Lichii/commit/b49273aba88e9d12b6a73f1b6f9b41afd3c5af1b
+
 #include <array>
 #include <filesystem>
 #include <functional>
-#include <list>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "common/common_types.h"
-#include "common/fs/file.h"
-#include "common/scratch_buffer.h"
 #include "core/file_sys/vfs/vfs_types.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/loader/loader.h"
 
+struct ZSTD_DCtx_s;
+
 namespace FileSys {
 
-struct NupSpillFile {
-    ~NupSpillFile();
+struct NupDecompressCache;
 
-    std::mutex mutex;
-    std::filesystem::path path;
-    Common::FS::IOFile file;
-    bool attempted{};
-};
+constexpr int NupZstdWindowLogMax = 27;
 
-struct NupDecompressCache {
-    static constexpr std::size_t DefaultCap = 128 * 1024 * 1024;
-
-    using Buffer = Common::ScratchBuffer<u8>;
-    using Entry = std::pair<std::size_t, Buffer>;
-
-    std::mutex mutex;
-    std::list<Entry> lru;
-    std::unordered_map<std::size_t, std::list<Entry>::iterator> index;
-    std::size_t bytes{};
-    std::size_t cap{DefaultCap};
-    std::filesystem::path spill_dir;
-    std::unordered_map<std::size_t, std::shared_ptr<NupSpillFile>> spills;
-
-    Buffer* Find(std::size_t file_index) {
-        const auto it = index.find(file_index);
-        if (it == index.end()) {
-            return nullptr;
-        }
-        lru.splice(lru.begin(), lru, it->second);
-        return &it->second->second;
-    }
-
-    void Insert(std::size_t file_index, Buffer& data) {
-        if (index.contains(file_index)) {
-            return;
-        }
-        while (bytes + data.size() > cap && !lru.empty()) {
-            bytes -= lru.back().second.size();
-            index.erase(lru.back().first);
-            lru.pop_back();
-        }
-        if (bytes + data.size() > cap) {
-            return;
-        }
-        bytes += data.size();
-        lru.emplace_front(file_index, std::move(data));
-        index.emplace(file_index, lru.begin());
-    }
-
-    std::shared_ptr<NupSpillFile> GetSpill(std::size_t file_index) {
-        auto& spill = spills[file_index];
-        if (!spill) {
-            spill = std::make_shared<NupSpillFile>();
-        }
-        return spill;
-    }
-};
+[[nodiscard]] ZSTD_DCtx_s* CreateNupZstdDecoder();
 
 class NupContainer {
 public:
     static constexpr std::array<u8, 4> HeaderMagic{'N', 'U', 'P', 0x01};
+    static constexpr std::size_t DefaultCacheCap = 128 * 1024 * 1024;
 
     enum class PackageKind : u8 {
         Base = 0,
@@ -127,8 +75,23 @@ public:
 
     static VirtualDir MergeShadowDirs(const VirtualDir& base, const VirtualDir& overlay);
 
+    static constexpr u64 SpillBudgetRatio = 16;
+    static constexpr u64 SpillBudgetFloor = u64{2} << 30;
+    [[nodiscard]] static constexpr u64 SpillBudget(u64 container_size) {
+        constexpr u64 max = ~u64{0};
+        const u64 scaled = container_size > (max - SpillBudgetFloor) / SpillBudgetRatio
+                               ? max - SpillBudgetFloor
+                               : container_size * SpillBudgetRatio;
+        return scaled + SpillBudgetFloor;
+    }
+
+    static constexpr u64 SpillFreeSpaceMargin = u64{1} << 30;
+
+    using FreeSpaceProvider = std::optional<u64> (*)(const std::filesystem::path& dir);
+    static void SetFreeSpaceProviderForTest(FreeSpaceProvider provider);
+
     explicit NupContainer(VirtualFile file_,
-                          std::size_t memory_cache_cap = NupDecompressCache::DefaultCap,
+                          std::size_t memory_cache_cap = DefaultCacheCap,
                           std::filesystem::path spill_dir_ = {});
     ~NupContainer();
 
@@ -202,11 +165,14 @@ private:
     void ResolveSiblingRomFS();
     [[nodiscard]] std::map<u64, std::size_t> SelectAddonPackages(u64 program_id,
                                                                 u64 alternate_id) const;
-    void BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins);
+    struct ZstdProbeScratch;
+    void BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins,
+                      ZstdProbeScratch& scratch);
     VirtualFile OpenFileAs(std::size_t file_index, const std::string& name);
-    std::optional<bool> HasZstdMagic(std::size_t file_index) const;
-    std::optional<std::size_t> FindStandIn(std::size_t damaged,
-                                           std::span<const std::size_t> siblings) const;
+    std::optional<bool> HasZstdMagic(std::size_t file_index, ZstdProbeScratch& scratch) const;
+    std::optional<std::size_t> FindStandIn(std::size_t file_index,
+                                           std::span<const std::size_t> siblings,
+                                           ZstdProbeScratch& scratch) const;
     VirtualDir BuildPackageDir(u32 dir_index, bool serve_stand_ins);
     bool WalkDir(u32 dir_index, std::vector<std::string>& path, const TreeVisitor& visit) const;
     std::vector<u8> ReadExtentRaw(const FileNode& node) const;
