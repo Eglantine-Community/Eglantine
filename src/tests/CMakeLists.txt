@@ -12,6 +12,7 @@ add_executable(tests
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
+    core/cheat_engine.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
     core/vfs_vector.cpp
