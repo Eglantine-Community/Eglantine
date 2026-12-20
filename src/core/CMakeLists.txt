@@ -1255,6 +1255,7 @@ add_library(core STATIC
     loader/kip.cpp
     loader/kip.h
     loader/loader.cpp
+    loader/loose_metadata.h
     loader/loader.h
     loader/nax.cpp
     loader/nax.h

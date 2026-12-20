@@ -96,6 +96,7 @@ public:
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void SetScanEnabled(bool enabled);
+    bool IsVerifyingVisibleRows() const;
 
     void SaveInterfaceLayout();
     void LoadInterfaceLayout();
@@ -116,8 +117,11 @@ public:
 public slots:
     void SetNupConversionRunning(bool running);
     void SetNxToolRunning(bool running);
-    void RefreshGameDirectory();
-    void RefreshExternalContent();
+    void RefreshPresentation();
+    void RefreshContent(bool reload_keys = false);
+    void InvalidateCache();
+    void RefreshPath(const QString& path);
+    void UpdatePlayTime(u64 program_id);
     void UpdateIconSizes();
     void OnPopulate();
 
@@ -161,7 +165,7 @@ signals:
 
 private slots:
     void OnTextChanged(const QString& new_text);
-    void OnPopulatingCompleted(const QStringList& watch_list);
+    void OnRowsReady();
 
 private:
     void SetupViews();
