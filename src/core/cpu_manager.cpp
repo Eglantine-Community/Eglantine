@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <string>
+#include <thread>
 
 #include <fmt/format.h>
 
@@ -157,6 +158,11 @@ void CpuManager::SingleCoreRunIdleThread(Kernel::KernelCore& kernel) {
 void CpuManager::ReportDeterministicStall(Kernel::KernelCore& kernel) {
     const s64 now_ns = system.CoreTiming().GetGlobalTimeNs().count();
     const auto wall = std::chrono::steady_clock::now();
+    if (system.CoreTiming().IsPaused()) {
+        det_progress_since = wall;
+        det_stuck_since = wall;
+        return;
+    }
     if (det_progress != det_stuck_progress ||
         det_progress_since == std::chrono::steady_clock::time_point{}) {
         det_stuck_progress = det_progress;
@@ -233,6 +239,12 @@ void CpuManager::DeterministicIdle(Kernel::KernelCore& kernel) {
                 return;
             }
         }
+    }
+
+    if (system.CoreTiming().IsPaused()) {
+        det_last_path = "paused";
+        std::this_thread::sleep_for(std::chrono::microseconds{100});
+        return;
     }
 
     det_last_path = "skip";
