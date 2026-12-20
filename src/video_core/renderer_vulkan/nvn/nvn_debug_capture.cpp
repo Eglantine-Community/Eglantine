@@ -175,7 +175,7 @@ std::string WriteImage(const DebugCaptureJob& job, const DebugCaptureImage& imag
                        static_cast<u32>(image.depth_encoding), image.name, png, preview.stats,
                        image.host_blocks
                            ? fmt::format(R"(,"host_format":"{}","preview":"decoded")",
-                                         *image.host_blocks)
+                                         FormatName(*image.host_blocks))
                            : std::string{});
 }
 
