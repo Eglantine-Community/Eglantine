@@ -600,6 +600,8 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
+static void InstallSyncKeyScriptIfEnabled(Core::System& system);
+
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
@@ -856,6 +858,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         state->system.Run();
     });
 
+    InstallSyncKeyScriptIfEnabled(state->system);
     void(state->system.Run());
     if (state->system.DebuggerEnabled())
         state->system.InitializeDebugger();
@@ -952,7 +955,18 @@ struct SyncKeyMap {
 };
 
 static int KeyboardCode(const Common::ParamPackage& param) {
-    return param.Get("engine", std::string{}) == "keyboard" ? param.Get("code", 0) : 0;
+    if (param.Get("engine", std::string{}) != "keyboard") {
+        return 0;
+    }
+    const int code = param.Get("code", 0);
+    if (param.Get("toggle", 0) != 0 || param.Get("turbo", 0) != 0 ||
+        param.Get("inverted", 0) != 0) {
+        LOG_WARNING(Frontend,
+                    "Key script: key {} is bound with toggle, turbo or inverted; synced key "
+                    "scripts treat it as a plain hold",
+                    code);
+    }
+    return code;
 }
 
 static SyncKeyMap LoadSyncKeyMap() {
@@ -1066,7 +1080,7 @@ static void InstallSyncKeyScript(const std::vector<KeyEvent>& script, Core::Syst
              events.size(), timeline->size());
 }
 
-static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
+static const std::vector<KeyEvent>& KeyScript() {
     static const std::vector<KeyEvent> script = [] {
         std::vector<KeyEvent> events;
         const auto parse_event = [](const std::string& when,
@@ -1119,16 +1133,29 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
         }
         return events;
     }();
+    return script;
+}
+
+static bool KeySyncEnabled() {
     static const bool sync = [] {
         const char* value = std::getenv("EDEN_NX2_KEY_SYNC");
         return Core::Det::g_mode_requested ||
                (value != nullptr && *value != '\0' && std::string_view{value} != "0");
     }();
+    return sync;
+}
+
+static void InstallSyncKeyScriptIfEnabled(Core::System& system) {
     static bool installed = false;
-    if (sync && !installed) {
+    if (KeySyncEnabled() && !installed) {
         installed = true;
-        InstallSyncKeyScript(script, system);
+        InstallSyncKeyScript(KeyScript(), system);
     }
+}
+
+static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
+    const std::vector<KeyEvent>& script = KeyScript();
+    const bool sync = KeySyncEnabled();
     static size_t next = 0;
     const double elapsed = Nx2KeyClockSeconds();
     const u64 frame = Core::g_nx2_present_count.load();

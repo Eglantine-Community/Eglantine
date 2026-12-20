@@ -16,7 +16,7 @@ the list from a file. Use a negative scancode to release a key. The CLI logs
 and skips invalid entries so later inputs can still run. With `EDEN_NX2_KEY_SYNC=1` (always in
 deterministic mode), `f<frame>` entries are applied at the controller's own
 update instead of the SDL loop, so a press lands at the same guest point in
-every run. They go to player 1 through its keyboard bindings, `f0` entries
+every run. They go to player 1 through its keyboard bindings (toggle, turbo and inverted are ignored), `f0` entries
 included. Seconds-timed entries still go through the keyboard, so press and
 release a key with entries of the same kind.
 
