@@ -1012,19 +1012,64 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         const bool plain_replay = direct_loop && !verify_repeats;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
-            const u64 head = collect_stats ? ring_data[index] : 0;
+            const u64* const entry = ring_data + index;
+            const u64 head = entry[0];
             const auto kind = static_cast<Kind>(head & 0xf);
             const bool maxwell = collect_stats &&
                                  (kind == Kind::MaxwellMethod || kind == Kind::Method) &&
                                  back_engine != nullptr && back_engine->fast_maxwell3d;
+            const size_t words =
+                std::min<u64>(available - read_position, RingWords - index);
             size_t size;
             if (plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile())) {
-                size = ExecuteImpl(ring_data + index,
-                                   std::min<u64>(available - read_position, RingWords - index));
+                switch (kind) {
+                case Kind::Wrap:
+                    size = 0;
+                    break;
+                case Kind::Engine:
+                    back_engine =
+                        reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
+                    size = 2;
+                    break;
+                case Kind::StateMethod: {
+                    auto* const engine = back_engine;
+                    if (engine != nullptr && engine->fast_maxwell3d) {
+                        if (!engine->reports_fast_draw_breaks) {
+                            Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
+                        }
+                        auto* const maxwell3d = static_cast<Maxwell3D*>(engine);
+                        maxwell3d->ConsumeSink(*system);
+                        size = maxwell3d->CallStateMethodRun(entry, words, true);
+                    } else {
+                        size = ExecuteImpl(entry, words);
+                    }
+                    break;
+                }
+                case Kind::StateBlock: {
+                    auto* const engine = back_engine;
+                    if (engine != nullptr && engine->fast_maxwell3d) {
+                        if (!engine->reports_fast_draw_breaks) {
+                            Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
+                        }
+                        const u32 method = static_cast<u32>((head >> 8) & 0xffff);
+                        const u32 count = static_cast<u32>(head >> 32);
+                        auto* const maxwell3d = static_cast<Maxwell3D*>(engine);
+                        maxwell3d->ConsumeSink(*system);
+                        maxwell3d->CallStateMethodBlock(
+                            method, reinterpret_cast<const u32*>(entry + 1), count);
+                        size = 1 + (count + 1) / 2;
+                    } else {
+                        size = ExecuteImpl(entry, words);
+                    }
+                    break;
+                }
+                default:
+                    size = ExecuteImpl(entry, words);
+                    break;
+                }
             } else {
                 Nx2Profile::Scope replay_scope{Nx2Profile::Zone::BackReplay};
-                size = Execute(&ring[index],
-                               std::min<u64>(available - read_position, RingWords - index));
+                size = Execute(entry, words);
             }
             if (collect_stats) [[unlikely]] {
                 stats.Record(head, size, maxwell);
@@ -1034,6 +1079,22 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 idle_hook != nullptr) [[unlikely]] {
                 hook_requested.store(false, std::memory_order_seq_cst);
                 RunIdleHook();
+            }
+            if (read_position == available) {
+                const u64 next_available = published.load(std::memory_order_acquire);
+                if (next_available != available) {
+                    const bool flush_for_front =
+                        read_position >= wait_target.load(std::memory_order_acquire) ||
+                        hook_requested.load(std::memory_order_acquire);
+                    if (idle_hook != nullptr && flush_for_front) {
+                        hook_requested.store(false, std::memory_order_seq_cst);
+                        RunIdleHook();
+                    }
+                    consumed.store(read_position, std::memory_order_seq_cst);
+                    last_store = read_position;
+                    NotifyFront();
+                    available = next_available;
+                }
             }
             if ((read_position - last_store >= 4096 ||
                  read_position >= wait_target.load(std::memory_order_relaxed)) &&
