@@ -754,7 +754,8 @@ void DrawContext::UpdateUniformBuffer(const VC::RecordHeader* header) {
         return;
     }
     std::memcpy(pointer, reinterpret_cast<const u8*>(p + 1), size);
-    inline_updates.push_back({p->address, size, pointer, slice.buffer, slice.offset});
+    inline_updates.push_back({p->address, size, reinterpret_cast<const u8*>(p + 1), slice.buffer,
+                              slice.offset});
     ++counters.inline_updates;
 }
 

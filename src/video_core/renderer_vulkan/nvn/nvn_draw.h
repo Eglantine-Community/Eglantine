@@ -385,7 +385,7 @@ private:
     struct InlineUpdate {
         u64 address{};
         u64 size{};
-        u8* data{};
+        const u8* data{};
         VkBuffer buffer{};
         u64 buffer_offset{};
     };
