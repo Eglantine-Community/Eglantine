@@ -32,6 +32,11 @@ struct Profile {
     bool support_separate_denorm_behavior{};
     bool support_separate_rounding_mode{};
     bool support_fp16_denorm_preserve{};
+    bool support_fp16_rounding_rte{};
+    bool fp16_float_controls_shared_with_fp64{};
+    bool fp16_float_controls_independent_of_fp32{};
+    bool support_fp64_rounding_rte{};
+    bool support_fp64_denorm_preserve{};
     bool support_fp32_denorm_preserve{};
     bool support_fp16_denorm_flush{};
     bool support_fp32_denorm_flush{};

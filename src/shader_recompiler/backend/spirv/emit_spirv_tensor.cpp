@@ -86,6 +86,19 @@ Id EmitCooperativeHmma(Sirit::Module& module, const CooperativeHmmaTypes& types,
     return module.OpCompositeConstruct(u32x2_type, extract_word(0), extract_word(1));
 }
 
+bool CanRoundHalfNatively(const Profile& profile, const Info& info) {
+    if (!profile.support_float_controls || profile.has_broken_fp16_float_controls ||
+        !profile.support_fp16_rounding_rte || !profile.support_fp16_denorm_preserve ||
+        !profile.fp16_float_controls_independent_of_fp32 || info.uses_fp16_denorms_flush) {
+        return false;
+    }
+    if (profile.support_separate_denorm_behavior && profile.support_separate_rounding_mode) {
+        return true;
+    }
+    return profile.fp16_float_controls_shared_with_fp64 && profile.support_fp64_rounding_rte &&
+           profile.support_fp64_denorm_preserve;
+}
+
 }
 
 void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program) {
@@ -109,6 +122,13 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
             needed[depth == 16] = true;
         }
     }
+    if (!needed[0] && !needed[1]) {
+        return;
+    }
+    ctx.native_half_rounding = CanRoundHalfNatively(ctx.profile, program.info);
+    if (ctx.native_half_rounding && !Sirit::ValidId(ctx.F16[1])) {
+        ctx.F16.Define(ctx, ctx.TypeFloat(16), "f16");
+    }
     for (u32 variant = 0; variant < 2; ++variant) {
         if (!needed[variant]) continue;
         ctx.AddCapability(spv::Capability::GroupNonUniform);
@@ -119,11 +139,21 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
             return;
         }
         const Id u32ty = ctx.U32[1], f32ty = ctx.F32[1];
+        if (ctx.native_half_rounding) {
+            ctx.AddCapability(spv::Capability::Float16);
+        }
         const auto imm = [&](u32 v) { return ctx.Const(v); };
         const auto add = [&](Id a, Id b) { return ctx.OpIAdd(u32ty, a, b); };
         const auto and_ = [&](Id a, u32 b) { return ctx.OpBitwiseAnd(u32ty, a, imm(b)); };
         const auto unpack = [&](Id v) { return ctx.OpUnpackHalf2x16(ctx.F32[2], v); };
         const auto round_half = [&](Id value) {
+            if (ctx.native_half_rounding) {
+                const Id half = ctx.OpFConvert(ctx.F16[1], value);
+                ctx.Decorate(half, spv::Decoration::NoContraction);
+                const Id widened = ctx.OpFConvert(f32ty, half);
+                ctx.Decorate(widened, spv::Decoration::NoContraction);
+                return widened;
+            }
             const Id bits = ctx.OpBitcast(u32ty, value);
             const Id magnitude = and_(bits, 0x7fffffffU);
             const Id tie = and_(ctx.OpShiftRightLogical(u32ty, magnitude, imm(13)), 1);
