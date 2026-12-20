@@ -30,6 +30,7 @@
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
+#include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/rasterizer_interface.h"
@@ -237,7 +238,9 @@ private:
                 }
             }
             VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Fence);
+            VideoCore::AsyncReadback::t_finished_reads_only = true;
             PopAsyncFlushes(pending_flushes.front());
+            VideoCore::AsyncReadback::t_finished_reads_only = false;
             pending_flushes.pop_front();
             auto operations = std::move(pending_operations.front());
             pending_operations.pop_front();
@@ -307,6 +310,7 @@ private:
                 texture_pops += (released.flushes & TextureFlushes) != 0 ? 1 : 0;
                 buffer_pops += (released.flushes & BufferFlushes) != 0 ? 1 : 0;
             }
+            VideoCore::AsyncReadback::t_finished_reads_only = true;
             if (texture_pops != 0) {
                 std::scoped_lock lock{texture_cache.mutex};
                 for (size_t i = 0; i < texture_pops; ++i) {
@@ -325,6 +329,7 @@ private:
                     Nx2Profile::g_fencing_pops.fetch_add(buffer_pops, std::memory_order_relaxed);
                 }
             }
+            VideoCore::AsyncReadback::t_finished_reads_only = false;
             for (Released& released : batch) {
                 query_cache.PopAsyncFlushes();
                 for (auto& operation : released.operations) {

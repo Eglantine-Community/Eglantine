@@ -21,6 +21,7 @@
 
 #include "common/assert.h"
 #include "common/game_presets.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "core/core.h"
@@ -48,7 +49,9 @@
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_profile.h"
 #include "video_core/renderer_base.h"
 #include "video_core/load_progress.h"
 #include "video_core/shader_notify.h"
@@ -155,20 +158,33 @@ struct GPU::Impl {
                                  &Core::GPUDirtyMemoryManager::MayHavePending)) {
             return;
         }
-        thread_local std::vector<std::pair<DAddr, u64>> thread_writes;
-        auto& writes = thread_writes;
-        writes.clear();
-        std::function<void(PAddr, size_t)> callback_writes(
-            [&writes](PAddr address, size_t size) { writes.emplace_back(address, size); });
-        system.GatherGPUDirtyMemory(callback_writes);
-        if (!writes.empty()) {
-            renderer->ReadRasterizer()->OnCacheInvalidations(writes);
+        std::vector<std::pair<DAddr, u64>> writes;
+        {
+            std::scoped_lock lock{applying_writes_mutex};
+            std::function<void(PAddr, size_t)> callback_writes(
+                [&writes](PAddr address, size_t size) { writes.emplace_back(address, size); });
+            system.GatherGPUDirtyMemory(callback_writes);
+            if (writes.empty()) {
+                return;
+            }
+            applying_writes.push_back(&writes);
         }
+        SCOPE_EXIT {
+            std::scoped_lock lock{applying_writes_mutex};
+            std::erase(applying_writes, &writes);
+        };
+        renderer->ReadRasterizer()->OnCacheInvalidations(writes);
     }
 
     void ForEachPendingCpuWrite(const std::function<void(DAddr, size_t)>& callback) {
+        std::scoped_lock lock{applying_writes_mutex};
         for (auto& manager : system.GetGPUDirtyMemoryManager()) {
             manager.ForEachPending(callback);
+        }
+        for (const auto* writes : applying_writes) {
+            for (const auto& [address, size] : *writes) {
+                callback(address, size);
+            }
         }
     }
 
@@ -267,6 +283,9 @@ struct GPU::Impl {
 
     void NotifyShutdown() {
         shutting_down.store(true, std::memory_order_relaxed);
+        if (renderer) {
+            renderer->ReadRasterizer()->CancelReadDownloads();
+        }
         gpu_thread.NotifyShutdown();
         CancelSyncOperations();
         std::unique_lock lk{sync_mutex};
@@ -365,19 +384,38 @@ struct GPU::Impl {
         using Clock = std::chrono::steady_clock;
         using Micros = std::chrono::microseconds;
         static std::atomic<u64> completed{}, cpu_wait_us{}, gpu_flush_us{};
+        namespace AsyncReadback = VideoCore::AsyncReadback;
+        const u64 request = AsyncReadback::Now();
         const auto started = readback_stats ? Clock::now() : Clock::time_point{};
-        const u64 fence = RequestSyncOperation([this, raster_area]() {
-            const auto issuing = readback_stats ? Clock::now() : Clock::time_point{};
-            InvalidateGPUCache();
-            renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, raster_area.end_address - raster_area.start_address);
-            if (readback_stats) {
-                const auto elapsed = std::chrono::duration_cast<Micros>(Clock::now() - issuing);
-                gpu_flush_us.fetch_add(elapsed.count(), std::memory_order_relaxed);
+        const u64 area_size = raster_area.end_address - raster_area.start_address;
+        if (!raster_area.in_flight) {
+            const u64 fence = RequestSyncOperation([this, raster_area, area_size]() {
+                const auto issuing = readback_stats ? Clock::now() : Clock::time_point{};
+                const u64 start = AsyncReadback::Now();
+                InvalidateGPUCache();
+                renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address,
+                                                               area_size);
+                AsyncReadback::Add(AsyncReadback::g_counters.flush_ns,
+                                   AsyncReadback::Now() - start);
+                if (readback_stats) {
+                    const auto elapsed =
+                        std::chrono::duration_cast<Micros>(Clock::now() - issuing);
+                    gpu_flush_us.fetch_add(elapsed.count(), std::memory_order_relaxed);
+                }
+            });
+            gpu_thread.TickGPU(is_async);
+            if (!WaitForSyncOperation(fence)) {
+                return {};
             }
-        });
-        gpu_thread.TickGPU(is_async);
-        if (!WaitForSyncOperation(fence)) {
-            return {};
+        }
+        AsyncReadback::t_reading = true;
+        renderer->ReadRasterizer()->FinishRead(raster_area.start_address, area_size);
+        AsyncReadback::t_reading = false;
+        AsyncReadback::CountRead(raster_area.in_flight ? AsyncReadback::Read::InFlight
+                                                       : AsyncReadback::Read::Async,
+                                 AsyncReadback::Now() - request);
+        if (VideoCommon::Nx2Profile::Enabled()) {
+            AsyncReadback::MaybeReport();
         }
         if (readback_stats) {
             const auto elapsed = std::chrono::duration_cast<Micros>(Clock::now() - started);
@@ -522,6 +560,8 @@ struct GPU::Impl {
     std::mutex sync_request_mutex;
     std::condition_variable sync_request_cv;
     bool sync_requests_cancelled{};
+    std::vector<const std::vector<std::pair<DAddr, u64>>*> applying_writes;
+    std::mutex applying_writes_mutex;
 
     const bool is_async;
 
@@ -767,6 +807,15 @@ bool GPU::OnCPUWrite(DAddr addr, u64 size) {
 
 void GPU::FlushAndInvalidateRegion(DAddr addr, u64 size) {
     impl->FlushAndInvalidateRegion(addr, size);
+}
+
+}
+
+namespace VideoCore {
+
+bool MayHoldGpuWrites(DAddr addr, u64 size) {
+    return !Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
+           Tegra::Nx2MayBeGpuWritten(addr, size);
 }
 
 }

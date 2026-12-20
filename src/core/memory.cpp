@@ -1081,6 +1081,7 @@ struct Memory::Impl final : PageClaimSink {
             }
             VideoCommon::Nx2Hazard::NoteGuestWrite(address, size);
             gpu_dirty_managers[core].Collect(address, size);
+            VideoCore::DownloadLanding::Await(address, size);
         });
     }
 

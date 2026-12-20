@@ -49,8 +49,10 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/page_filter.h"
+#include "video_core/rasterizer_download_area.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/types.h"
 
@@ -201,6 +203,7 @@ public:
 
 template <class P>
 class BufferCache : public VideoCommon::ChannelSetupCaches<BufferCacheChannelInfo> {
+    friend struct BufferCacheTestAccess;
 #ifdef YUZU_LEGACY
     static constexpr u32 CACHING_PAGEBITS = 12;
 #else
@@ -266,9 +269,25 @@ public:
 
     void ClearDownload(DAddr base_addr, u64 size);
 
+    void ClearReplacedDownload(DAddr base_addr, u64 size);
+
     bool OnCPUWrite(DAddr device_addr, u64 size);
 
     void DownloadMemory(DAddr device_addr, u64 size);
+
+    void DownloadMemoryForRead(DAddr device_addr, u64 size);
+
+    std::optional<u64> FinishReadDownloads(DAddr device_addr, u64 size);
+
+    void OutdateReadDownloads(DAddr device_addr, u64 size);
+
+    [[nodiscard]] bool NoteReportPending(DAddr device_addr, u64 size);
+
+    void FinishReport(DAddr device_addr, u64 size);
+
+    void CancelReadDownloads();
+
+    void NoteWorkRecorded(bool dispatch);
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
@@ -875,6 +894,24 @@ private:
 
     void DownloadRangesMemory(std::span<const std::pair<DAddr, u64>> ranges);
 
+    void ClearFenceDownloads(DAddr device_addr, u64 size);
+
+    [[nodiscard]] bool ReadDownloadsCover(DAddr device_addr, u64 size) const;
+
+    void WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Landing landed_by);
+
+    void WriteCompletedReadDownloads();
+
+    bool WriteFinishedReadDownloads(DAddr device_addr, u64 size);
+
+    void RecordReadDownload(std::span<const std::pair<DAddr, u64>> ranges, bool early);
+
+    void NoteReadBack(DAddr begin, DAddr end, bool gpu_modified);
+
+    void NoteReadBackWrite(DAddr device_addr, u64 size);
+
+    void RecordEarlyDownloads();
+
     void DeleteBuffer(BufferId buffer_id, bool do_not_mark = false);
 
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
@@ -1047,6 +1084,43 @@ private:
     std::deque<Common::RangeSet<DAddr>> pending_download_ranges;
     PendingCpuWrites pending_cpu_writes;
     std::optional<Async_Buffer> current_buffer;
+
+    struct ReadBackPage {
+        DAddr page{};
+        u64 last_read{};
+        u16 reads{};
+        u16 unread_writes{};
+        bool written{};
+    };
+    static constexpr u16 EarlyAfterReads = 2;
+    static constexpr u16 MaxUnreadWrites = 256;
+    static constexpr size_t MaxReadBackPages = 512;
+    static constexpr u64 EarlyBytesPerFrame = 8_MiB;
+    static constexpr u32 MaxPendingEarlyDownloads = 512;
+    std::vector<ReadBackPage> read_back_pages;
+    struct PendingReport {
+        DAddr addr;
+        u64 size;
+        bool rewritten;
+    };
+    std::vector<PendingReport> pending_reports;
+    boost::container::small_vector<DAddr, 8> early_pages;
+    u64 read_back_reads{};
+    u64 early_bytes_this_frame{};
+    u32 pending_early_downloads{};
+    u32 early_landing_checks{};
+
+    struct ReadDownload {
+        u64 tick{};
+        Async_Buffer staging{};
+        boost::container::small_vector<BufferCopy, 4> copies;
+        Common::RangeSet<DAddr> write_ranges;
+        Common::RangeSet<DAddr> clean_ranges;
+        bool early{};
+    };
+    std::deque<ReadDownload> read_downloads;
+    Common::RangeSet<DAddr> read_download_ranges;
+    bool read_downloads_cancelled{};
 
     std::deque<Async_Buffer> async_buffers_death_ring;
 
