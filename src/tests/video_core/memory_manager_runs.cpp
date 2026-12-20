@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
 #include <exception>
 #include <limits>
 #include <random>
@@ -17,12 +18,13 @@
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/rasterizer_interface.h"
 
 namespace {
 
-class NullRasterizer final : public VideoCore::RasterizerInterface {
+class NullRasterizer : public VideoCore::RasterizerInterface {
 public:
     void Draw(bool, u32) override {}
     void DrawTexture() override {}
@@ -64,6 +66,26 @@ public:
         std::terminate();
     }
     void AccelerateInlineToMemory(GPUVAddr, size_t, std::span<const u8>) override {}
+};
+
+class PendingListRasterizer final : public NullRasterizer {
+public:
+    bool done{};
+    int reads{};
+    VideoCore::RasterizerInterface::GpuWrittenList ReadGpuWrittenCommandList(
+        DAddr, std::span<u8>, bool, u64* pending_tick) override {
+        ++reads;
+        if (!done) {
+            if (pending_tick != nullptr) {
+                *pending_tick = 77;
+            }
+            return VideoCore::RasterizerInterface::GpuWrittenList::Pending;
+        }
+        return VideoCore::RasterizerInterface::GpuWrittenList::Unknown;
+    }
+    bool IsGpuTickDone(u64 tick) override {
+        return done && tick == 77;
+    }
 };
 
 }
@@ -271,6 +293,98 @@ TEST_CASE("Command snapshots refresh the interrupted entry and all subsequent en
     REQUIRE(list.snapshot_suspensions == 4);
     REQUIRE(list.submitted_words[0].argument == 0);
     REQUIRE(list.submitted_words[1].argument == 0);
+}
+
+TEST_CASE("Command list word blocks are reused by size and trimmed",
+          "[video_core][dma_pusher]") {
+    namespace Pool = Tegra::CommandWordsPool;
+    Pool::Trim();
+    REQUIRE(Pool::PooledBytes() == 0);
+
+    void* const block = Pool::Allocate(5000);
+    Pool::Deallocate(block, 5000);
+    REQUIRE(Pool::PooledBytes() == 8192);
+    void* const reused = Pool::Allocate(6000);
+    REQUIRE(reused == block);
+    REQUIRE(Pool::PooledBytes() == 0);
+    Pool::Deallocate(reused, 6000);
+
+    constexpr std::size_t large = std::size_t{4} << 20;
+    std::array<void*, 3> blocks{};
+    for (void*& b : blocks) {
+        b = Pool::Allocate(large);
+    }
+    void* const huge = Pool::Allocate(large + 1);
+    for (void* const b : blocks) {
+        Pool::Deallocate(b, large);
+    }
+    Pool::Deallocate(huge, large + 1);
+    REQUIRE(Pool::PooledBytes() == 8192 + 2 * large);
+
+    Pool::Trim();
+    REQUIRE(Pool::PooledBytes() == 0);
+}
+
+TEST_CASE("A synchronous snapshot refresh waits for the list's queued copy",
+          "[video_core][dma_pusher]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+    Tegra::Control::ChannelState channel{0};
+    Tegra::DmaPusher dma_pusher{system, memory, channel};
+
+    Tegra::CommandList list;
+    list.submitted_offsets.push_back(0);
+    list.deferred_entries.push_back(0);
+    REQUIRE(dma_pusher.QueueSnapshotCopy(list, 2));
+    REQUIRE(list.copy_job != 0);
+    REQUIRE(list.snapshot_suspensions == 2);
+    REQUIRE(list.deferred_entries.empty());
+
+    dma_pusher.RefreshSnapshot(list, 4);
+    REQUIRE(list.copy_job == 0);
+    REQUIRE(list.snapshot_suspensions == 4);
+    Tegra::DmaPusher::WaitForSnapshotCopies();
+}
+
+TEST_CASE("A GPU-written list whose copy is still running suspends only its channel",
+          "[memory_manager]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    PendingListRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+    Tegra::Control::ChannelState channel{0};
+    Tegra::DmaPusher dma_pusher{system, memory, channel};
+    dma_pusher.BindRasterizer(&rasterizer);
+
+    constexpr GPUVAddr window = 0x4000'0000;
+    constexpr DAddr device = 0x1000'0000;
+    memory.Map(window, device, 0x1000, Tegra::PTEKind::PITCH, false);
+    const bool previous_ampere = Tegra::g_nx2_ampere.exchange(true);
+    Tegra::Nx2MarkGpuWritten(device, 0x1000);
+
+    bool pending = false;
+    REQUIRE_FALSE(dma_pusher.ReadGpuWrittenCommands(window, 4, &pending));
+    REQUIRE(pending);
+    REQUIRE(rasterizer.reads == 1);
+    REQUIRE(dma_pusher.HasPendingAcquire());
+
+    Tegra::Nx2PendingWake::Arm();
+    REQUIRE_FALSE(dma_pusher.CanResumeAcquire());
+    rasterizer.done = true;
+    REQUIRE(dma_pusher.CanResumeAcquire());
+    Tegra::Nx2PendingWake::OnGpuTick(77);
+    Tegra::Nx2PendingWake::Arm();
+
+    Tegra::Nx2ClearGpuWrittenPages();
+    Tegra::g_nx2_ampere.store(previous_ampere);
 }
 
 TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manager]") {
