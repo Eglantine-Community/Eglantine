@@ -204,6 +204,8 @@ private:
     void FlushSplitIdle();
 
     bool WaitPendingResultsFence(DAddr addr);
+    bool CleanInvalidationPage(DAddr addr, u64 size);
+    static u64 NextCleanInvalInstance();
 
     void FrameDumpPass(const Framebuffer* framebuffer);
     void TraceNormalTarget(std::string_view outcome, const GraphicsPipeline* pipeline = nullptr);
@@ -283,6 +285,7 @@ private:
     QueryCacheRuntime query_cache_runtime;
     QueryCache query_cache;
     PipelineCache pipeline_cache;
+    u64 clean_inval_instance{NextCleanInvalInstance()};
     Tegra::Nx2DrawPrograms last_non_writer_programs{};
     u64 last_non_writer_epoch{};
     AccelerateDMA accelerate_dma;

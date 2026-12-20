@@ -45,6 +45,7 @@
 #include "common/settings.h"
 #include "core/hle/nvn/hle_running.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/clean_inval_table.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/control/channel_state.h"
@@ -2866,15 +2867,59 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
     return false;
 }
 
+u64 RasterizerVulkan::NextCleanInvalInstance() {
+    static std::atomic<u64> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool RasterizerVulkan::CleanInvalidationPage(DAddr addr, u64 size) {
+    if (!Tegra::g_nx2_ampere.load(std::memory_order_relaxed) || addr == 0 || size == 0 ||
+        size > Core::DEVICE_PAGESIZE ||
+        (addr & (Core::DEVICE_PAGESIZE - 1)) + size > Core::DEVICE_PAGESIZE) {
+        return false;
+    }
+    const VideoCommon::CleanInvalGenerations generations{
+        .pipeline = pipeline_cache.page_filter.Generation(),
+        .texture = texture_cache.page_filter.Generation(),
+        .query = query_cache.page_filter.Generation(),
+        .gpu_written = Tegra::Nx2GpuWrittenGeneration(),
+    };
+    struct Memo {
+        const RasterizerVulkan* owner{};
+        u64 instance{};
+        VideoCommon::CleanInvalTable table;
+    };
+    static thread_local Memo memo;
+    if (memo.owner != this || memo.instance != clean_inval_instance) {
+        memo.owner = this;
+        memo.instance = clean_inval_instance;
+        memo.table = {};
+    }
+    memo.table.Sync(generations);
+    const DAddr page = addr >> Core::DEVICE_PAGEBITS;
+    if (memo.table.Contains(page)) {
+        return true;
+    }
+    if (pipeline_cache.page_filter.Any(addr, size) ||
+        texture_cache.page_filter.Any(addr, size) ||
+        query_cache.page_filter.Any(addr, size) ||
+        Tegra::Nx2MayBeGpuWritten(addr, size)) {
+        return false;
+    }
+    memo.table.Insert(page);
+    return true;
+}
+
 VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64 size) {
     std::optional<VideoCore::RasterizerDownloadArea> texture_area;
     static const bool flush_stats = [] {
         const char* value = std::getenv("EDEN_NX2_FLUSH_AREA_STATS");
         return value != nullptr && value[0] == '1';
     }();
+    const bool clean = CleanInvalidationPage(addr, size);
     const auto lock_begin = flush_stats ? std::chrono::steady_clock::now()
                                         : std::chrono::steady_clock::time_point{};
-    if (texture_cache.page_filter.Any(addr, size)) {
+    if (!clean && texture_cache.page_filter.Any(addr, size)) {
         std::scoped_lock lock{texture_cache.mutex};
         const auto locked = flush_stats ? std::chrono::steady_clock::now()
                                         : std::chrono::steady_clock::time_point{};
@@ -2908,7 +2953,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         buffer_cache.ForgetReadTraps(addr, size);
         return *texture_area;
     }
-    if (buffer_cache.FlushesOnCpuRead() &&
+    if (!clean && buffer_cache.FlushesOnCpuRead() &&
         (!Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
          Tegra::Nx2MayBeGpuWritten(addr, size))) {
         std::scoped_lock lock{buffer_cache.mutex};
@@ -2937,7 +2982,8 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
     if (addr == 0 || size == 0) {
         return;
     }
-    if (True(which & VideoCommon::CacheType::TextureCache)) {
+    const bool clean = CleanInvalidationPage(addr, size);
+    if (!clean && True(which & VideoCommon::CacheType::TextureCache)) {
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.WriteMemory(addr, size, "InvalidateRegion");
     }
@@ -2945,10 +2991,10 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.WriteMemory(addr, size);
     }
-    if ((True(which & VideoCommon::CacheType::QueryCache))) {
+    if (!clean && (True(which & VideoCommon::CacheType::QueryCache))) {
         query_cache.InvalidateRegion(addr, size);
     }
-    if ((True(which & VideoCommon::CacheType::ShaderCache))) {
+    if (!clean && (True(which & VideoCommon::CacheType::ShaderCache))) {
         pipeline_cache.InvalidateRegion(addr, size);
     }
 }
@@ -2962,13 +3008,21 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         }
         return false;
     };
-    if (any(texture_cache.page_filter)) {
+    const bool all_clean = !sequences.empty() && [&] {
+        for (const auto& [addr, size] : sequences) {
+            if (!CleanInvalidationPage(addr, size)) {
+                return false;
+            }
+        }
+        return true;
+    }();
+    if (!all_clean && any(texture_cache.page_filter)) {
         std::scoped_lock lock{texture_cache.mutex};
         for (const auto& [addr, size] : sequences) {
             texture_cache.WriteMemory(addr, size, "InnerInvalidation");
         }
     }
-    if (any(pipeline_cache.page_filter)) {
+    if (!all_clean && any(pipeline_cache.page_filter)) {
         pipeline_cache.InvalidateRegions(sequences);
     }
     if (Settings::values.skip_cpu_inner_invalidation.GetValue()) {
@@ -2991,7 +3045,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
             buffer_cache.WriteMemory(addr, size);
         }
     }
-    if (any(query_cache.page_filter)) {
+    if (!all_clean && any(query_cache.page_filter)) {
         for (const auto& [addr, size] : sequences) {
             query_cache.InvalidateRegion(addr, size);
         }
@@ -3027,15 +3081,17 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             return true;
         }
     }
-    if (texture_cache.page_filter.Any(addr, size)) {
-        const auto lock_start = spikes ? SpikeClock::now() : SpikeClock::time_point{};
-        std::scoped_lock lock{texture_cache.mutex};
-        if (spikes) {
-            lock_wait += SpikeClock::now() - lock_start;
+    if (!CleanInvalidationPage(addr, size)) {
+        if (texture_cache.page_filter.Any(addr, size)) {
+            const auto lock_start = spikes ? SpikeClock::now() : SpikeClock::time_point{};
+            std::scoped_lock lock{texture_cache.mutex};
+            if (spikes) {
+                lock_wait += SpikeClock::now() - lock_start;
+            }
+            texture_cache.WriteMemory(addr, size, "OnCPUWrite");
         }
-        texture_cache.WriteMemory(addr, size, "OnCPUWrite");
+        pipeline_cache.InvalidateRegion(addr, size);
     }
-    pipeline_cache.InvalidateRegion(addr, size);
     finish();
     return false;
 }
@@ -3044,8 +3100,8 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
     if (addr == 0 || size == 0) {
         return;
     }
-
-    {
+    const bool clean = CleanInvalidationPage(addr, size);
+    if (!clean) {
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.WriteMemory(addr, size, "OnCacheInvalidation");
     }
@@ -3053,13 +3109,31 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.WriteMemory(addr, size);
     }
-    pipeline_cache.InvalidateRegion(addr, size);
+    if (!clean) {
+        pipeline_cache.InvalidateRegion(addr, size);
+    }
 }
 
 void RasterizerVulkan::OnCacheInvalidations(std::span<const std::pair<DAddr, u64>> ranges) {
     if (ranges.empty()) {
         return;
     }
+    const auto any = [&](const VideoCommon::PageFilter& filter) {
+        for (const auto& [addr, size] : ranges) {
+            if (addr != 0 && size != 0 && filter.Any(addr, size)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool all_clean = [&] {
+        for (const auto& [addr, size] : ranges) {
+            if (addr == 0 || size == 0 || !CleanInvalidationPage(addr, size)) {
+                return false;
+            }
+        }
+        return true;
+    }();
     {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.ClaimCpuWrites(ranges);
@@ -3069,7 +3143,7 @@ void RasterizerVulkan::OnCacheInvalidations(std::span<const std::pair<DAddr, u64
             }
         }
     }
-    {
+    if (!all_clean && any(texture_cache.page_filter)) {
         std::scoped_lock lock{texture_cache.mutex};
         for (const auto& [addr, size] : ranges) {
             if (addr != 0 && size != 0) {
@@ -3077,9 +3151,11 @@ void RasterizerVulkan::OnCacheInvalidations(std::span<const std::pair<DAddr, u64
             }
         }
     }
-    for (const auto& [addr, size] : ranges) {
-        if (addr != 0 && size != 0) {
-            pipeline_cache.InvalidateRegion(addr, size);
+    if (!all_clean && any(pipeline_cache.page_filter)) {
+        for (const auto& [addr, size] : ranges) {
+            if (addr != 0 && size != 0) {
+                pipeline_cache.InvalidateRegion(addr, size);
+            }
         }
     }
 }
