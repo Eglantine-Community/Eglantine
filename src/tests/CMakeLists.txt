@@ -56,6 +56,7 @@ add_executable(tests
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/event.cpp
+    common/poll_window.cpp
     common/fibers.cpp
     common/game_presets.cpp
     common/settings_restart.cpp
