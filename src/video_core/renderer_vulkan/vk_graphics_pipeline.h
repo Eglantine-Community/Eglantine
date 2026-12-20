@@ -108,6 +108,17 @@ struct MeshEmulationSetup {
     std::array<u32, 4> position_lines{~0U, ~0U, ~0U, ~0U};
 };
 
+struct KeptGraphicsStages {
+    static constexpr size_t NUM_STAGES = Tegra::Engines::Maxwell3D::Regs::MaxShaderStage;
+
+    std::array<std::vector<u8>, NUM_STAGES> spirv;
+    std::array<std::unique_ptr<Shader::Info>, NUM_STAGES> infos;
+    std::optional<MeshEmulationSetup> mesh_emulation;
+
+    [[nodiscard]] u64 Bytes() const noexcept;
+    [[nodiscard]] bool HasStages() const noexcept;
+};
+
 class GraphicsPipeline {
     static constexpr size_t NUM_STAGES = Tegra::Engines::Maxwell3D::Regs::MaxShaderStage;
 
@@ -121,7 +132,8 @@ public:
         PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
         const GraphicsPipelineCacheKey& key, std::array<vk::ShaderModule, NUM_STAGES> stages,
         const std::array<const Shader::Info*, NUM_STAGES>& infos,
-        std::function<std::array<vk::ShaderModule, NUM_STAGES>()> emit_stages = {},
+        std::array<std::vector<u32>, NUM_STAGES> stage_spirv = {},
+        std::function<std::array<std::vector<u32>, NUM_STAGES>()> emit_stages = {},
         std::optional<MeshEmulationSetup> mesh_emulation = std::nullopt,
         std::shared_ptr<const GraphicsShaderSet> shader_set = {},
         GraphicsPipelineLibraryCache* library_cache = nullptr,
@@ -215,6 +227,8 @@ public:
         mesh_task_buffers = {payload, offsets, args, counter};
         mesh_capacity = capacity_words;
     }
+
+    [[nodiscard]] KeptGraphicsStages TakeKeptStages();
 
     [[nodiscard]] bool MeshEmulationHasTask() const noexcept {
         return mesh_emulation && mesh_emulation->has_task;
@@ -384,6 +398,7 @@ private:
     u64 last_use_frame{};
 
     std::array<vk::ShaderModule, NUM_STAGES> spv_modules;
+    std::array<std::vector<u8>, NUM_STAGES> kept_spirv;
     std::array<VkShaderModule, NUM_STAGES> modules{};
     std::shared_ptr<const GraphicsShaderSet> shader_set;
     GraphicsPipelineLibraryCache* library_cache{};
