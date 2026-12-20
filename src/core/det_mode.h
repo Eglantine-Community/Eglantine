@@ -47,6 +47,8 @@ std::optional<std::chrono::steady_clock::time_point> BoundaryDeadline();
 
 void NoteBoundaryStall();
 
+std::chrono::milliseconds StallTimeout();
+
 u64 NextThreadSeed();
 
 bool HostRequestQueued(const void* request, u64 client_thread_id);

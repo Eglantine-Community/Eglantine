@@ -73,6 +73,9 @@ public:
     [[nodiscard]] bool HasFailed() const {
         return failed.load(std::memory_order_acquire);
     }
+    [[nodiscard]] bool PublishWaitAbandoned() const {
+        return publish_wait_abandoned.load(std::memory_order_acquire);
+    }
 
     [[nodiscard]] u32 CallsInProgress() const {
         return calls_in_progress.load(std::memory_order_acquire);
@@ -158,6 +161,7 @@ private:
     std::atomic<bool> created{};
     std::atomic<bool> stopped{false};
     std::atomic<bool> failed{false};
+    std::atomic<bool> publish_wait_abandoned{false};
     std::unique_ptr<VideoCommon::Nvn::GuestMemory> memory;
     std::unique_ptr<VideoCommon::Nvn::SinkGate> gate;
     std::unique_ptr<VideoCommon::Nvn::Recorder> recorder;

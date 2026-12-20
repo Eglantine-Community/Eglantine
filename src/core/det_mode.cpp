@@ -356,6 +356,10 @@ void NoteBoundaryStall() {
     CountStall();
 }
 
+std::chrono::milliseconds StallTimeout() {
+    return GetTracker().stall_timeout;
+}
+
 void RunDeferred() {
     RunBoundaryDeferred(std::nullopt);
     std::vector<std::function<void()>> tasks;
