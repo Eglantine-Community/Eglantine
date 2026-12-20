@@ -26,6 +26,8 @@ class ExclusiveMonitor;
 namespace Dynarmic {
 namespace A64 {
 
+struct SharedCodeCache;
+
 using VAddr = std::uint64_t;
 
 using Vector = std::array<std::uint64_t, 2>;
@@ -129,6 +131,8 @@ struct UserConfig {
     std::uint32_t fastmem_address_space_bits = 36;
 
     std::uint32_t code_cache_size = 128 * 1024 * 1024;
+
+    std::shared_ptr<SharedCodeCache> shared_code_cache;
 
     std::uint8_t detect_misaligned_access_via_page_table = 0;
 

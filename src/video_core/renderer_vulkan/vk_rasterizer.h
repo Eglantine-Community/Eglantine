@@ -13,10 +13,12 @@
 #include <chrono>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_types.h"
+#include "common/unique_function.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -191,9 +193,15 @@ private:
 
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
 
+    struct UnlentClear;
+    bool TryUnlendClear(u32 layer_count);
+    void PlayUnlentClear(UnlentClear& clear);
+    void ClearImpl(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
+
     template <typename Func>
     void PrepareDraw(bool is_indexed, bool is_indirect, Func&&,
-                     bool use_generated_indices = false);
+                     bool use_generated_indices = false,
+                     std::optional<u32> direct_instances = std::nullopt);
     void DrawIndirectWithGeneratedIndices();
     bool TryNx2IndirectReset();
     void Nx2ProveNonWriterDraw(const GraphicsPipeline& pipeline);
@@ -215,12 +223,20 @@ private:
 
     void UpdateDynamicStates(const GraphicsPipeline* pipeline);
 
+    using DynamicCommands =
+        std::vector<Common::UniqueFunction<void, const vk::CommandBuffer&>>;
+    DynamicCommands* dynamic_commands{};
+
+    template <typename F>
+    void RecordDynamic(F&& command);
+
     void NoteCameraMotionDraw();
     void NoteCameraMotionClear();
 
     void HandleTransformFeedback();
 
-    void UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs);
+    void UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs,
+                              Tegra::Engines::Maxwell3D* engine = nullptr);
     void UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateBlendConstants(Tegra::Engines::Maxwell3D::Regs& regs);

@@ -21,6 +21,8 @@
 namespace Dynarmic {
 namespace A64 {
 
+std::shared_ptr<SharedCodeCache> MakeSharedCodeCache();
+
 class Jit final {
 public:
     explicit Jit(UserConfig conf);

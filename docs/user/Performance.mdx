@@ -46,9 +46,23 @@ The emulator and graphics driver compile shaders and pipelines as a game uses th
 
 If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. If a replacement cache cannot be saved, Eglantine keeps the previous cache. Do not clear caches repeatedly as a routine performance tweak.
 
-Under **Performance > RAM > Cache**, **JIT code cache size per core** offers **Minimum (128 MiB)**, **Default (512 MiB)**, **RAM Altman (1,024 MiB)**, and **Custom**. Custom accepts 32–1,024 MiB per core. The disabled **JIT code cache budget** field estimates how much RAM the compiled code could use in one emulated process if all six core caches filled. At 1,024 MiB per core, that estimate is 6 GiB per process. RAM is committed as code is compiled.
+Under **Performance > RAM > Cache**, **JIT code cache size per core** offers **Minimum (128 MiB)**, **Default (512 MiB)**, **RAM Altman (1,024 MiB)**, and **Custom**. Custom accepts 32–1,024 MiB per core. On x86-64 multicore processes the emulated cores share one code cache sized at twice the per-core value (at most 2,048 MiB), so blocks are translated once and reused across cores. The disabled **JIT code cache budget** field estimates how much RAM the compiled code could use in one emulated process if all six core caches filled; at 1,024 MiB per core that estimate is 6 GiB per process. RAM is committed as code is compiled.
 
 A larger cache can reduce stalls from recompiling code when the cache fills. On upgrade, configurations without a saved cache size start at **Default (512 MiB)**. The saved value takes effect the next time you start a game. `EDEN_JIT_CODE_CACHE_MB` overrides it for that emulator launch, and the preview reflects the effective size. Hosts with a fixed cache size, including ARM64, omit the control.
+
+## Shader precache and Precompile All Shaders
+
+Switch 2 (NVN) titles can build their compute shaders before play. Eglantine reads the player's own game file and keys and extracts compute programs from the game's shader containers and, for games such as Kirby Air Riders, from compressed members inside large `PDAT` asset packs (for example `Asset/assets_*.dat`). The extracted compute programs are lowered into the title's shader precache file (`warm-compute.bin`), and the next launch compiles them into the GPU driver cache or Eglantine's Vulkan pipeline cache. Nothing is uploaded or downloaded, and the precache only reads the player's own files.
+
+**Configure → Performance → Shaders → Precache shaders before game start** controls when the precache runs before a game starts:
+
+- **Off** (default) keeps the existing background refresh and does not add a loading-screen precache pass.
+- **Ask** asks once, on a launch with no finished precache, whether to precache now.
+- **Always** builds the precache on the loading screen before the game starts.
+
+The per-game setting uses the same choices and overrides the global value for that title. To opt one game in from the library, right-click it and enable **Precompile All Shaders** (also available while configuring the game). Eglantine then records the request in the game's shader folder, sets that game's `precache_shaders` to **Always** in its custom configuration (`custom/<title id>.ini`), builds the precache file immediately, and runs the full precache on the next start: it compiles the game-file compute programs and every pipeline saved in the title's pipeline cache for that game. Turning the request off keeps the precache files and the game's saved setting; use **Remove → Remove Pre-compiled Shaders** to delete them.
+
+Closing the loading screen, cancelling the **Pre-compile Shaders** window, or stopping the build stops it safely. The previous precache file is kept until a new one is complete. If a full precache is stopped after some pipelines were built, Eglantine records the built keys in `warm-compute.progress` and the next full precache builds only the remainder. Progress is reused only for the same precache file, GPU driver, device, cache version, and shader-affecting settings, and only when those builds persist in the driver's own cache or in Eglantine's Vulkan pipeline cache; if the Vulkan pipeline cache file is missing or rejected, the progress is discarded. The first build reads the game's own files and can take a few minutes; later starts skip finished work until the driver or shader-affecting settings change.
 
 ## Resolution, upscaling, and frame generation
 

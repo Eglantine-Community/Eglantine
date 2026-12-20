@@ -1205,10 +1205,17 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     } else
 #endif
     if (this->Is64Bit()) {
+        std::shared_ptr<Dynarmic::A64::SharedCodeCache> shared_code_cache;
+#if defined(ARCHITECTURE_x86_64)
+        if (kernel.IsMulticore()) {
+            shared_code_cache = Dynarmic::A64::MakeSharedCodeCache();
+        }
+#endif
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
             auto interface = std::make_unique<Core::ArmDynarmic64>(
                 kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
+                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i,
+                shared_code_cache);
             R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
             interfaces[i] = std::move(interface);
         }

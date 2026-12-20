@@ -32,6 +32,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_render_view.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/textures/texture.h"
 #include "video_core/macro_dma_forward.h"
@@ -350,6 +351,9 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
     const u16 meta = dirty.method_info[method];
     const u8 first = static_cast<u8>(meta);
     const u8 second = static_cast<u8>(meta >> 8);
+    if (render_view_writes) [[unlikely]] {
+        VideoCommon::Nx2RenderView::NoteWrite(*render_view_writes, method);
+    }
     if ((first | second) == 0) {
         dirty.flags[0] = true;
         return;
@@ -967,6 +971,9 @@ void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64
             shadow_state.reg_array[method] = argument;
         }
         regs.reg_array[method] = replay_control ? shadow_state.reg_array[method] : values[i];
+        if (render_view_writes) [[unlikely]] {
+            render_view_writes->Note(method);
+        }
         const u32 pair = dirty.method_info[method];
         const u32 first = pair & 0xff;
         const u32 second = pair >> 8;
@@ -1029,6 +1036,9 @@ void Maxwell3D::CallStateMethodBlock(u32 method, const u32* arguments, u32 count
                 last_dirty = pair;
             }
             pipeline_dirty |= dirty.pipeline_state_registers[index];
+            if (render_view_writes) [[unlikely]] {
+                render_view_writes->Note(index);
+            }
             changed = true;
         }
     }
@@ -1140,6 +1150,9 @@ size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool ta
                     }
                 }
                 reg_array[method] = value;
+                if (render_view_writes) [[unlikely]] {
+                    render_view_writes->Note(method);
+                }
                 pipeline_dirty |= pipeline_regs[method];
                 const u32 pair = method_info[method];
                 if (pair != last_pair) {
@@ -1291,6 +1304,9 @@ void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* bas
 
 void Maxwell3D::ProcessMacroUpload(u32 data) {
     GetNativeMacroEngine().AddCode(regs.load_mme.instruction_ptr++, data);
+    if (render_view_writes) [[unlikely]] {
+        render_view_writes->Note(MAXWELL3D_REG_INDEX(load_mme.instruction_ptr));
+    }
 }
 
 void Maxwell3D::ProcessMacroBind(u32 data) {
@@ -1298,6 +1314,9 @@ void Maxwell3D::ProcessMacroBind(u32 data) {
     const u32 index = regs.load_mme.start_address_ptr++;
     if (index < positions.size()) {
         positions[index] = data;
+    }
+    if (render_view_writes) [[unlikely]] {
+        render_view_writes->Note(MAXWELL3D_REG_INDEX(load_mme.start_address_ptr));
     }
 }
 
@@ -1451,6 +1470,9 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
     buffer.enabled = bind_data.valid.Value() != 0;
     buffer.address = regs.const_buffer.Address();
     buffer.size = regs.const_buffer.size;
+    if (render_view_writes) [[unlikely]] {
+        render_view_writes->NoteBind(stage_index, bind_data.shader_slot);
+    }
 
     const bool is_enabled = bind_data.valid.Value() != 0;
     if (!is_enabled) {

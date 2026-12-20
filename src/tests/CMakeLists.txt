@@ -48,6 +48,7 @@ add_executable(tests
     video_core/mesh_fallback.cpp
     video_core/spirv_software_matrix.cpp
     core/nx_archive.cpp
+    frontend_common/config.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
     common/savestate_archive.cpp
@@ -151,6 +152,7 @@ add_executable(tests
     video_core/vk_timeline_waits.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
+    video_core/global_memory_routes.cpp
     video_core/nvn_storage_descriptor.cpp
     video_core/ampere_f2i.cpp
     video_core/ampere_ldc.cpp
@@ -159,6 +161,8 @@ add_executable(tests
     video_core/nx2_present.cpp
     video_core/indirect_reset.cpp
     video_core/ocarina_upscale.cpp
+    video_core/nx2_render_follower.cpp
+    video_core/nx2_render_view.cpp
     input_common/calibration_configuration_job.cpp
     input_common/input_engine.cpp
     common/vtx_hle_settings.cpp
@@ -259,8 +263,12 @@ if (ENABLE_SCARLETNX)
 endif()
 
 if (ARCHITECTURE_x86_64)
-    target_sources(tests PRIVATE core/dynarmic.cpp)
+    target_sources(tests PRIVATE core/dynarmic.cpp core/jit_shared_cache.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+    if (DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+        set_property(SOURCE core/jit_shared_cache.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+    endif()
 endif()
 
 if (ENABLE_MCP_SERVER)

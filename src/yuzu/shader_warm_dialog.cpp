@@ -63,6 +63,11 @@ QString StageText(const QString& stage, size_t done, size_t total, size_t progra
             .arg(locale.toString(qulonglong{total}))
             .arg(locale.toString(qulonglong{programs}));
     }
+    if (stage == QStringLiteral("Reading asset packs (MiB)")) {
+        return ShaderWarmDialog::tr("Reading asset packs: %1 / %2 MiB")
+            .arg(locale.toString(qulonglong{done}))
+            .arg(locale.toString(qulonglong{total}));
+    }
     if (stage == QStringLiteral("Converting")) {
         return ShaderWarmDialog::tr("Converting shaders: %1 of %2")
             .arg(locale.toString(qulonglong{done}))
@@ -90,6 +95,15 @@ QString DurationText(double seconds) {
 
 bool ShaderWarmFilesExist(u64 title_id) {
     return ShaderWarm::HasWarmFile(title_id);
+}
+
+bool ShaderWarmRequested(u64 title_id) {
+    return title_id != 0 && ShaderWarm::WarmRequested(ShaderWarm::ComputeWarmPath(title_id));
+}
+
+bool SetShaderWarmRequested(u64 title_id, bool requested) {
+    return title_id != 0 &&
+           ShaderWarm::SetWarmRequested(ShaderWarm::ComputeWarmPath(title_id), requested);
 }
 
 bool DeleteShaderWarmFiles(u64 title_id, std::string& error) {
@@ -300,12 +314,17 @@ void ShaderWarmDialog::OnFinished(const ShaderWarm::Result& result) {
     progress_bar->setValue(ProgressSteps);
     stage_label->setText(tr("Done."));
     if (result.compute_programs == 0) {
-        result_label->setText(tr("No compute shaders were found in this game's files."));
+        result_label->setText(
+            result.archives == 0 && result.packs == 0
+                ? tr("This game keeps its shaders in a format Eglantine cannot read, so none were "
+                     "prepared from the game files.")
+                : tr("The game files have no compute shaders to prepare."));
         return;
     }
     const QLocale locale;
     result_label->setText(
-        tr("%1 compute shaders are ready. They are compiled into the GPU driver's cache in the "
-           "background the next time you start the game, so the game doesn't wait for them later.")
+        tr("%1 compute shaders are ready. They are compiled into the GPU driver's cache on the "
+           "loading screen of the next start when Precache shaders before game start or "
+           "Precompile All Shaders is enabled.")
             .arg(locale.toString(qulonglong{result.compute_programs})));
 }

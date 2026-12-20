@@ -368,6 +368,7 @@ private slots:
     void OnGameListVerifyIntegrity(const std::string& game_path);
     void OnGameListConvertToNup(const std::string& game_path);
     void OnGameListPrepareShaderWarm(u64 program_id, const std::string& game_path);
+    void OnGameListPrecompileShaders(u64 program_id, const std::string& game_path, bool on);
     void OnGameListDeleteShaderWarm(u64 program_id);
     void OnGameListExtractNup(const std::string& game_path);
     void OnGameListExtractMusic(const std::string& game_path);

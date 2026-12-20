@@ -4,6 +4,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Zortos
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from https://github.com/zortos293/Lichii/pull/2331
+
 #pragma once
 
 #include <cstddef>
@@ -12,8 +16,10 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <unordered_set>
 
 #include "common/common_types.h"
+#include "common/settings_enums.h"
 
 namespace Core {
 class System;
@@ -31,24 +37,57 @@ u64 ReadWarmCount(const std::filesystem::path& warm_file);
 
 struct WarmStamp {
     u64 size{};
-    s64 write_time{};
+    u64 content_hash{};
     u64 entries{};
     u32 driver{};
     u32 device_id{};
     u32 cache_version{};
+    u64 variant{};
 
     [[nodiscard]] bool Matches(const WarmStamp& other) const noexcept {
-        return size == other.size && write_time == other.write_time && driver == other.driver &&
-               device_id == other.device_id && cache_version == other.cache_version;
+        return size == other.size && content_hash == other.content_hash &&
+               driver == other.driver && device_id == other.device_id &&
+               cache_version == other.cache_version && variant == other.variant;
     }
 };
 
 std::optional<WarmStamp> CurrentWarmStamp(const std::filesystem::path& warm_file, u64 entries,
-                                          u32 driver, u32 device_id, u32 cache_version);
+                                          u32 driver, u32 device_id, u32 cache_version,
+                                          u64 variant = 0);
 
 std::optional<WarmStamp> ReadWarmMarker(const std::filesystem::path& warm_file);
 
 bool WriteWarmMarker(const std::filesystem::path& warm_file, const WarmStamp& stamp);
+
+void DropStaleWarmMarker(const std::filesystem::path& warm_file,
+                         const std::filesystem::path& new_file);
+
+std::filesystem::path WarmProgressPath(const std::filesystem::path& warm_file);
+
+std::unordered_set<u64> ReadWarmProgress(const std::filesystem::path& warm_file,
+                                         const WarmStamp& current);
+
+bool WriteWarmProgress(const std::filesystem::path& warm_file, const WarmStamp& stamp,
+                       const std::unordered_set<u64>& built);
+
+std::filesystem::path WarmRequestPath(const std::filesystem::path& warm_file);
+
+bool WarmRequested(const std::filesystem::path& warm_file);
+
+bool SetWarmRequested(const std::filesystem::path& warm_file, bool requested);
+
+bool WarmPending(u64 title_id);
+
+[[nodiscard]] constexpr bool PrecacheBeforeStart(Settings::PrecacheShaders mode, bool asked,
+                                                 bool requested = false) {
+    return requested || mode == Settings::PrecacheShaders::Always ||
+           (mode == Settings::PrecacheShaders::Ask && asked);
+}
+
+void RequestWarmBeforeStart(bool before_start);
+bool TakeWarmBeforeStart();
+void RequestSkipWarm();
+bool TakeSkipWarm();
 
 bool HasWarmFile(u64 title_id);
 
@@ -66,6 +105,7 @@ struct Result {
     bool ok{};
     std::string error;
     size_t archives{};
+    size_t packs{};
     size_t compute_programs{};
     size_t skipped{};
 };

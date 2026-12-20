@@ -1991,6 +1991,8 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::ConvertToNupRequested, this, &MainWindow::OnGameListConvertToNup);
     connect(game_list, &GameList::PrepareShaderWarmRequested, this,
             &MainWindow::OnGameListPrepareShaderWarm);
+    connect(game_list, &GameList::PrecompileShadersRequested, this,
+            &MainWindow::OnGameListPrecompileShaders);
     connect(game_list, &GameList::DeleteShaderWarmRequested, this,
             &MainWindow::OnGameListDeleteShaderWarm);
     connect(game_list, &GameList::ExtractNupRequested, this, &MainWindow::OnGameListExtractNup);
@@ -2888,6 +2890,35 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
 
     Settings::LogSettings();
+
+    namespace ShaderWarm = VideoCommon::ShaderWarm;
+    ShaderWarm::RequestWarmBeforeStart(false);
+    const auto precache_mode = Settings::values.precache_shaders.GetValue();
+    const auto warm_file = ShaderWarm::ComputeWarmPath(title_id);
+    const bool warm_requested = title_id != 0 && ShaderWarm::WarmRequested(warm_file);
+    if (title_id != 0 && type == StartGameType::Normal &&
+        Settings::values.use_disk_shader_cache.GetValue() &&
+        precache_mode == Settings::PrecacheShaders::Ask && !warm_requested &&
+        ShaderWarm::WarmPending(title_id)) {
+        QMessageBox box(QMessageBox::Question, tr("Precache Shaders"),
+                        tr("This game's shaders are not precached yet. Precache them now?\n\n"
+                           "The game starts when they are done. The first time, the game files "
+                           "are read and their compute shaders are built on all CPU threads, "
+                           "which can take a few minutes. Later launches only build what is new, "
+                           "until the GPU driver changes.\n\n"
+                           "You can change this under Configure, Performance, Shaders."),
+                        QMessageBox::NoButton, this);
+        QPushButton* const precache =
+            box.addButton(tr("Precache now"), QMessageBox::AcceptRole);
+        box.addButton(tr("Start without"), QMessageBox::RejectRole);
+        box.setDefaultButton(precache);
+        box.exec();
+        const bool now = box.clickedButton() == precache;
+        LOG_INFO(Frontend, "Shader precache before the game starts: {}", now ? "yes" : "no");
+        if (now) {
+            ShaderWarm::RequestWarmBeforeStart(true);
+        }
+    }
 
     if (UISettings::values.select_user_on_boot && !user_flag_cmd_line) {
         const Core::Frontend::ProfileSelectParameters parameters{
@@ -6217,6 +6248,21 @@ void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& 
     shader_warm_dialog->setAttribute(Qt::WA_DeleteOnClose);
     shader_warm_dialog->show();
     shader_warm_dialog->Start();
+}
+
+void MainWindow::OnGameListPrecompileShaders(u64 program_id, const std::string& game_path,
+                                             bool on) {
+    if (!SetShaderWarmRequested(program_id, on)) {
+        QMessageBox::warning(this, tr("Precompile All Shaders"),
+                             tr("The setting could not be saved in the shader folder."));
+        return;
+    }
+    LOG_INFO(Frontend, "Precompile all shaders for {:016x}: {}", program_id, on ? "on" : "off");
+    if (on) {
+        Config::SaveGameValue(fmt::format("{:016X}", program_id), Settings::values.precache_shaders,
+                              std::to_string(static_cast<u32>(Settings::PrecacheShaders::Always)));
+        OnGameListPrepareShaderWarm(program_id, game_path);
+    }
 }
 
 void MainWindow::OnGameListDeleteShaderWarm(u64 program_id) {
