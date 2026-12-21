@@ -5415,6 +5415,9 @@ bool Recorder::TransferOverlapBytesBatch(std::span<Storage* const> sources, Stor
             if (!try_build(chunk_begin, chunk.end + 1, cand, cand_err)) {
                 break;
             }
+            if (impl.limited_amd_vram && cand.total > (u64{32} << 20)) {
+                break;
+            }
             chunk = std::move(cand);
         }
         chunk_begin = chunk.end;

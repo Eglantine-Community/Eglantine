@@ -834,7 +834,8 @@ bool Context::Impl::EnsureImage(Storage& s) {
     if (s.image) {
         return true;
     }
-    if (s.image_failed) {
+    if (s.image_failed || (s.retry_image_present != 0 &&
+                           stats.presents.load(std::memory_order_relaxed) < s.retry_image_present)) {
         return false;
     }
     if (s.smart_standin && !s.standin_pinned && s.origin == StorageOrigin::None) {
@@ -896,7 +897,13 @@ bool Context::Impl::EnsureImage(Storage& s) {
         }
         ++s.image_gen;
     } catch (const vk::Exception& exception) {
-        s.image_failed = true;
+        if (limited_amd_vram && exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+            s.retry_image_present = stats.presents.load(std::memory_order_relaxed) + 1;
+            ClearRecycledImages();
+            trim_next_present = 0;
+        } else {
+            s.image_failed = true;
+        }
         NoteBindlessStorageChanged(s);
         stats.textures_failed.fetch_add(1, std::memory_order_relaxed);
         LOG_ERROR(Render_Vulkan, "[nvn] texture storage ({}x{}x{}, {} levels, format {:#x}) image failed: {}",
@@ -1990,7 +1997,8 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         const u64 slack = presents >= trim_slack_credit_resume_present
                               ? snapshot.replay_allocator_slack
                               : 0;
-        return MeasureStoragePressure(snapshot.budget, snapshot.occupied, slack);
+        const u64 reserve = limited_amd_vram ? (std::min)(snapshot.budget / 12, u64{512} << 20) : 0;
+        return MeasureStoragePressure(snapshot.budget - reserve, snapshot.occupied, slack);
     };
     StoragePressure current_pressure{};
     if (!trim_legacy) {
@@ -2063,7 +2071,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
-    constexpr u64 DEMOTE_KEEP_GPU_PRESENTS = 60;
+    const u64 keep_gpu_presents = limited_amd_vram && plan.pressure ? 16 : 60;
     const bool can_demote = at_present && (trim_for_budget || plan.pressure);
     const u64 done_seq = completed_seq.load(std::memory_order_acquire);
     struct Candidate {
@@ -2080,7 +2088,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     const auto idle_target = [&](const Storage& s) {
         return !s.InUseAfter(done_seq) && s.bindless_active_count == 0 &&
                presents >= s.last_used_present &&
-               presents - s.last_used_present >= DEMOTE_KEEP_GPU_PRESENTS;
+               presents - s.last_used_present >= keep_gpu_presents;
     };
     if (plan.pressure || !trim_for_budget) {
         trim_candidates.clear();
@@ -2132,7 +2140,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 if (storage_cache_bytes > keep_below) {
                     demotable.push_back({storage->last_used_seq, it, keep_below});
                 }
-            } else if (gpu && idle >= DEMOTE_KEEP_GPU_PRESENTS) {
+            } else if (gpu && idle >= keep_gpu_presents) {
                 auto& candidates = plan.DeferRebuiltTarget(presents, storage->last_demoted_present,
                                                             idle)
                                        ? rebuilt_targets
