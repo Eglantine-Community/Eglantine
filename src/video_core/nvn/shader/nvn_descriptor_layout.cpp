@@ -80,7 +80,8 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
             result.sampler = primary_sampler ? primary_ref : secondary_ref;
         } else if (primary.source == HandleSource::UniformBuffer &&
                    secondary.source == HandleSource::UniformBuffer) {
-            return fail("two uniform-buffer handle words: type key ambiguous");
+            result.texture = primary_ref;
+            result.sampler = secondary_ref;
         } else {
             return fail(fmt::format("unsupported handle word pair {} + {}",
                                     HandleSourceName(primary.source),
@@ -107,7 +108,8 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
                                     HandleStride));
         }
         if (result.texture.source == HandleSource::UniformBuffer &&
-            result.sampler.source == HandleSource::SeparateSampler) {
+            (result.sampler.source == HandleSource::SeparateSampler ||
+             result.sampler.source == HandleSource::UniformBuffer)) {
             result.sampler.per_element = false;
         }
         for (const HandleRef* ref : {&result.texture, &result.sampler}) {

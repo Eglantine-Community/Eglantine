@@ -1114,6 +1114,14 @@ private:
     };
     std::vector<TexelView> texel_views;
     u64 texel_views_seq{~u64{0}};
+    [[nodiscard]] static bool IsUniformHandlePair(const VC::HandleRef& texture,
+                                                  const VC::HandleRef& sampler) noexcept {
+        return texture.source == VC::HandleSource::UniformBuffer &&
+               sampler.source == VC::HandleSource::UniformBuffer;
+    }
+    [[nodiscard]] std::optional<u32> ReadUniformHandlePair(u32 stage, const VC::HandleRef& first,
+                                                           const VC::HandleRef& second,
+                                                           VC::HandleWordKind kind) const;
     [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
