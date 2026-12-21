@@ -2087,6 +2087,10 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, BufferR
             return entry.view;
         }
     }
+    if (!impl.device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
+                                       FormatType::Buffer)) {
+        return VK_NULL_HANDLE;
+    }
     auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
         .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
         .pNext = nullptr,
