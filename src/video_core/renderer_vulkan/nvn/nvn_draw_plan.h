@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
@@ -34,17 +35,18 @@ struct DrawPlan {
             return is_storage_image || layout == VK_IMAGE_LAYOUT_GENERAL;
         }
     };
+    u64 classified_revision{};
     struct RangeUse {
         static constexpr u32 NO_INFO = ~u32{0};
         Pool* pool;
         u64 offset;
         u64 size;
-        bool write;
-        bool shadowable{false};
         u32 info_index{NO_INFO};
-        bool redirected{false};
-        bool creates_mirror{false};
-        bool direct_imported{false};
+        bool write : 1 {};
+        bool shadowable : 1 {};
+        bool redirected : 1 {};
+        bool creates_mirror : 1 {};
+        bool direct_imported : 1 {};
         u8 shadow_index{0xFF};
     };
     struct ImageBinding {
@@ -87,6 +89,17 @@ struct DrawPlan {
     std::vector<ImageUse> images;
     u64 image_mask{};
     std::vector<RangeUse> ranges;
+    size_t first_write{};
+    size_t write_end{};
+
+    [[nodiscard]] auto WriteSpan() const {
+        return std::span{ranges}.subspan(first_write, write_end - first_write);
+    }
+
+    [[nodiscard]] auto WriteSpan() {
+        return std::span{ranges}.subspan(first_write, write_end - first_write);
+    }
+
     std::vector<ImageBinding> bindings;
     std::vector<ImageDiagnostic> diagnostics;
     std::vector<FeedbackCopy> feedback;
@@ -112,6 +125,7 @@ struct DrawPlan {
         images.clear();
         image_mask = 0;
         ranges.clear();
+        first_write = write_end = 0;
         bindings.clear();
         diagnostics.clear();
         feedback.clear();
@@ -187,9 +201,15 @@ struct DrawPlan {
                   bool shadowable = false, bool creates_mirror = false,
                   bool direct_imported = false) {
         if (pool != nullptr) {
-            buffer_writes |= write;
+            if (write) {
+                if (!buffer_writes) {
+                    first_write = ranges.size();
+                    buffer_writes = true;
+                }
+                write_end = ranges.size() + 1;
+            }
             mirror_ranges |= !direct_imported && pool->backing == Pool::Backing::Mirror;
-            ranges.push_back({pool, offset, size, write, shadowable, info_index, false,
+            ranges.push_back({pool, offset, size, info_index, write, shadowable, false,
                               creates_mirror, direct_imported});
         }
     }

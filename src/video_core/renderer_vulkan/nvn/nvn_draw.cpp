@@ -757,6 +757,8 @@ void DrawContext::UpdateUniformBuffer(const VC::RecordHeader* header) {
         return;
     }
     std::memcpy(pointer, reinterpret_cast<const u8*>(p + 1), size);
+    inline_begin = inline_updates.empty() ? p->address : (std::min)(inline_begin, p->address);
+    inline_end = inline_updates.empty() ? p->address + size : (std::max)(inline_end, p->address + size);
     inline_updates.push_back({p->address, size, reinterpret_cast<const u8*>(p + 1), slice.buffer,
                               slice.offset});
     ++counters.inline_updates;
@@ -3014,7 +3016,7 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
         return std::nullopt;
     }
     const u64 address = binding.address + byte_offset;
-    if (!inline_updates.empty()) {
+    if (!inline_updates.empty() && address < inline_end && address + sizeof(u32) > inline_begin) {
         for (auto it = inline_updates.rbegin(); it != inline_updates.rend(); ++it) {
             if (address >= it->address && address + sizeof(u32) <= it->address + it->size) {
                 u32 value;
@@ -3024,11 +3026,17 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
         }
     }
     u32 value = 0;
-    if (usnap.Active() && ReadSnapshotBytes(address, &value, sizeof(value))) {
-        return value;
+    const CachedBuffer& cached = uniform_cache[stage][slot];
+    if (usnap.Active()) {
+        if (const auto* bytes = usnap.CachedBytes(cached.snapshot_index, address, sizeof(value))) {
+            std::memcpy(&value, bytes, sizeof(value));
+            return value;
+        }
+        if (ReadSnapshotBytes(address, &value, sizeof(value))) {
+            return value;
+        }
     }
     bool read_ok = false;
-    const CachedBuffer& cached = uniform_cache[stage][slot];
     if (cached.ref.pool != nullptr && cached.address == binding.address &&
         cached.binding_size == binding.size && byte_offset + sizeof(u32) <= cached.ref.range &&
         cached.pool_gen == impl.pool_generation.load(std::memory_order_acquire) &&
