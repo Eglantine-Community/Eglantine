@@ -42,6 +42,7 @@ inline void Nx2MarkGpuWritten(u64 device_address, u64 size) {
     if (size == 0) {
         return;
     }
+    bool added = false;
     {
         const u64 last_region =
             std::min<u64>((device_address + size - 1) >> Nx2WrittenRegionBits,
@@ -51,13 +52,14 @@ inline void Nx2MarkGpuWritten(u64 device_address, u64 size) {
             auto& word = g_nx2_gpu_written_regions[region / 64];
             const u64 bit = u64{1} << (region % 64);
             if ((word.load(std::memory_order_relaxed) & bit) == 0) {
-                word.fetch_or(bit, std::memory_order_relaxed);
+                if ((word.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
+                    added = true;
+                }
             }
         }
     }
     const u64 last = std::min<u64>((device_address + size - 1) >> Nx2WrittenPageBits,
                                    g_nx2_gpu_written_pages.size() * 64 - 1);
-    bool added = false;
     for (u64 page = device_address >> Nx2WrittenPageBits; page <= last;) {
         const u64 first_bit = page % 64;
         const u64 bits = std::min<u64>(64 - first_bit, last - page + 1);
