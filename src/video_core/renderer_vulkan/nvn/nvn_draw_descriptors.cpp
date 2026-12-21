@@ -2148,7 +2148,7 @@ VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef&
     return handle;
 }
 
-bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64 bytes) {
+bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64 bytes) const {
     const auto pool = impl.pools.find(texture.desc.pool_serial);
     if (pool == impl.pools.end() || !pool->second->IsVirtual()) {
         return false;
@@ -2157,9 +2157,10 @@ bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64
     for (u64 offset = 0; offset < bytes;) {
         const u64 address = guest + offset;
         const u64 length = (std::min)(PAGE - address % PAGE, bytes - offset);
-        BufferRef run;
-        if (ResolveBuffer(address, length, false, run, ShadowPolicy::Defer) && run.pool != nullptr &&
-            StorageTexelWritten(run.pool->address + run.pool_offset, length)) {
+        Pool* run = nullptr;
+        u64 run_offset = 0;
+        if (impl.ResolveBuffer(address, length, run, run_offset) && run != nullptr &&
+            StorageTexelWritten(run->address + run_offset, length)) {
             return true;
         }
         offset += length;

@@ -1149,7 +1149,8 @@ private:
                                                    u64& bytes, u64& guest,
                                                    VkFormatFeatureFlags feature);
     [[nodiscard]] bool StorageTexelWritten(u64 begin, u64 bytes) const;
-    [[nodiscard]] bool StorageTexelRunsWritten(const Texture& texture, u64 guest, u64 bytes);
+    [[nodiscard]] bool StorageTexelRunsWritten(const Texture& texture, u64 guest,
+                                               u64 bytes) const;
     void NoteStorageTexelWrite(u64 guest, u64 bytes);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
