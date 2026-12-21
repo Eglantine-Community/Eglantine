@@ -1246,7 +1246,16 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         return false;
     }
 
-    if (last_vibration_value[index] == vibration) {
+    const Common::Input::VibrationSide vib_side =
+        device_index == DeviceIndex::Left    ? Common::Input::VibrationSide::Left
+        : device_index == DeviceIndex::Right ? Common::Input::VibrationSide::Right
+                                             : Common::Input::VibrationSide::Both;
+    const bool streamed = output_devices[index]->IsVibrationStreamed();
+    const bool non_zero = vibration.low_amplitude != 0.0f || vibration.high_amplitude != 0.0f;
+    const bool holds = !non_zero || output_devices[index]->HoldsVibration(vib_side);
+
+    if (holds && last_vibration_value[index] == vibration &&
+        !(Settings::values.hd_rumble_enabled.GetValue() && streamed)) {
         return Settings::values.vibration_enabled.GetValue();
     }
 
@@ -1265,8 +1274,8 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
     }
 
     const bool hd_rumble_paces_packets =
-        Settings::values.hd_rumble_enabled.GetValue() &&
-        Settings::values.renhdrum_available.GetValue();
+        streamed || (Settings::values.hd_rumble_enabled.GetValue() &&
+                     Settings::values.renhdrum_available.GetValue());
     if (!Settings::values.enable_accurate_vibrations.GetValue() && !hd_rumble_paces_packets) {
         using std::chrono::duration_cast;
         using std::chrono::milliseconds;
@@ -1292,6 +1301,7 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         .high_amplitude = (std::min)(vibration.high_amplitude * strength, 1.0f),
         .high_frequency = vibration.high_frequency,
         .type = type,
+        .side = vib_side,
     };
 
     output_devices[4]->SetVibration(status);

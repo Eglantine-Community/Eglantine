@@ -938,6 +938,7 @@ struct Values {
     SwitchableSetting<int> hd_rumble_gain{linkage, 100, "hd_rumble_gain", Category::Controls};
     SwitchableSetting<int> hd_rumble_low_boost{linkage, 0, "hd_rumble_low_boost",
                                                Category::Controls};
+    Setting<int> sw2_rumble_gain{linkage, 100, "sw2_rumble_gain", Category::Controls};
     Setting<int> hd_rumble_usb_interval_ms{linkage, 15, "hd_rumble_usb_interval_ms", Category::Controls};
     Setting<bool> hd_rumble_envelope_5ms{linkage, true, "hd_rumble_envelope_5ms",
                                          Category::Controls};

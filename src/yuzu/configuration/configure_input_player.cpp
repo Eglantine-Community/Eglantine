@@ -19,6 +19,9 @@
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#endif
 #include "input_common/main.h"
 #include "qt_common/config/qt_config.h"
 #include "ui_configure_input_player.h"
@@ -100,6 +103,12 @@ QString GetButtonName(Common::Input::ButtonNames button_name) {
         return QObject::tr("Home");
     case Common::Input::ButtonNames::ButtonCapture:
         return QObject::tr("Capture");
+    case Common::Input::ButtonNames::ButtonC:
+        return QObject::tr("C");
+    case Common::Input::ButtonNames::ButtonGL:
+        return QObject::tr("GL");
+    case Common::Input::ButtonNames::ButtonGR:
+        return QObject::tr("GR");
     case Common::Input::ButtonNames::L1:
         return QObject::tr("L1");
     case Common::Input::ButtonNames::L2:
@@ -788,6 +797,22 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
     connect(ui->comboDevices, &QComboBox::currentTextChanged, ui->comboDevices,
             &QWidget::setToolTip);
     ui->comboDevices->installEventFilter(this);
+
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (auto* dev_parent = ui->comboDevices->parentWidget()) {
+        if (auto* dev_layout = dev_parent->layout()) {
+            auto* scan_sw2_btn = new QPushButton(tr("Scan && Pair Switch 2"), dev_parent);
+            scan_sw2_btn->setToolTip(
+                tr("Trigger an active Switch 2 BLE/USB scan (saved controllers reconnect automatically)."));
+            connect(scan_sw2_btn, &QPushButton::clicked, this, [this] {
+                InputCommon::TriggerSwitch2ActiveScan(6000);
+                QTimer::singleShot(1200, this, [this] { RefreshInputDevices(); });
+                QTimer::singleShot(3000, this, [this] { RefreshInputDevices(); });
+            });
+            dev_layout->addWidget(scan_sw2_btn);
+        }
+    }
+#endif
 
     ui->comboDevices->setCurrentIndex(-1);
 

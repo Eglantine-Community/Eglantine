@@ -17,6 +17,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(yuzu
     Info.plist
+    stl_compat_shim.cpp
     about_dialog.cpp
     about_dialog.h
     aboutdialog.ui
