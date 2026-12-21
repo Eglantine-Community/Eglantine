@@ -1131,6 +1131,9 @@ private:
                                                            const VC::HandleRef& second,
                                                            VC::HandleWordKind kind) const;
     [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
+    std::vector<TexelView> storage_texel_views;
+    u64 storage_texel_views_seq{~u64{0}};
+    [[nodiscard]] VkBufferView StorageTexelBufferView(const Texture* texture, DrawPlan& plan);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 

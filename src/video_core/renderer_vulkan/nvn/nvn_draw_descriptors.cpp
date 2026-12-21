@@ -1955,6 +1955,33 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             }
             break;
         }
+        case VC::DescriptorKind::StorageTexelBuffer: {
+            bool usable = true;
+            for (u32 i = 0; i < count; ++i) {
+                const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
+                const u32 texture_word =
+                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Image,
+                                          i)
+                        .value_or(0);
+                const std::shared_ptr<Texture>& texture =
+                    TextureOfId(VC::TextureIdOf(texture_word));
+                const bool is_buffer = texture && IsTextureBuffer(*texture);
+                const VkBufferView view =
+                    is_buffer ? StorageTexelBufferView(texture.get(), plan) : VK_NULL_HANDLE;
+                if (view == VK_NULL_HANDLE) {
+                    note(DescReason::TexelBuffer);
+                }
+                usable &= view != VK_NULL_HANDLE;
+                scratch_views.push_back(view);
+            }
+            if (!usable) {
+                ++counters.descriptors_unsupported;
+                host->HostUnsupported("Draw", "a storage texel buffer could not be viewed in its pool");
+                scratch_template_ok = false;
+                continue;
+            }
+            break;
+        }
         default:
             ++counters.descriptors_unsupported;
             note(DescReason::TexelBuffer);
@@ -2001,6 +2028,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             image += count;
             break;
         case VC::DescriptorKind::UniformTexelBuffer:
+        case VC::DescriptorKind::StorageTexelBuffer:
             write.pTexelBufferView = &scratch_views[view];
             view += count;
             if (std::ranges::any_of(std::span{write.pTexelBufferView, count},
@@ -2014,6 +2042,56 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         scratch_writes.push_back(write);
     }
     return true;
+}
+
+VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, DrawPlan& plan) {
+    InFlight& flight = host->HostFlight();
+    if (storage_texel_views_seq != flight.seq) {
+        storage_texel_views.clear();
+        storage_texel_views_seq = flight.seq;
+    }
+    const VC::TextureDesc& desc = texture->desc;
+    const u64 bytes =
+        u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture->host.pixel_format);
+    const auto it = impl.pools.find(desc.pool_serial);
+    if (it == impl.pools.end() || bytes == 0) {
+        return VK_NULL_HANDLE;
+    }
+    const u64 guest = it->second->address + desc.pool_offset;
+    BufferRef ref;
+    if (!ResolveBuffer(guest, bytes, true, ref, ShadowPolicy::Defer) || !ref.buffer ||
+        ref.pool == nullptr) {
+        return VK_NULL_HANDLE;
+    }
+    const VkDeviceSize alignment =
+        (std::max<VkDeviceSize>)(impl.device.GetMinTexelBufferOffsetAlignment(), 1);
+    if (ref.offset % alignment != 0) {
+        return VK_NULL_HANDLE;
+    }
+    if (!shadows.empty()) {
+        FlushShadowsOverlapping(*ref.pool, ref.pool_offset, bytes);
+    }
+    plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO, false, false,
+                  ref.direct_imported);
+    const VkFormat format = texture->host.format;
+    for (const TexelView& entry : storage_texel_views) {
+        if (entry.address == guest && entry.size == bytes && entry.format == format) {
+            return entry.view;
+        }
+    }
+    auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .buffer = ref.buffer,
+        .format = format,
+        .offset = ref.offset,
+        .range = bytes,
+    }));
+    const VkBufferView handle = **view;
+    flight.keepalive.push_back(std::move(view));
+    storage_texel_views.push_back({guest, bytes, format, handle});
+    return handle;
 }
 
 VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
