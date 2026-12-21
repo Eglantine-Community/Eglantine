@@ -1131,7 +1131,15 @@ private:
                                                            const VC::HandleRef& second,
                                                            VC::HandleWordKind kind) const;
     [[nodiscard]] VkBufferView TexelBufferView(const Texture* texture);
-    std::vector<TexelView> storage_texel_views;
+    struct StorageTexelView {
+        u64 address;
+        u64 size;
+        VkFormat format;
+        VkBuffer buffer;
+        u64 offset;
+        VkBufferView view;
+    };
+    std::vector<StorageTexelView> storage_texel_views;
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView StorageTexelBufferView(const Texture* texture, DrawPlan& plan);
     DrawPlan draw_plan;

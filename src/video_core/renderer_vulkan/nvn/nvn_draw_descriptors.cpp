@@ -2074,8 +2074,9 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, DrawPla
     plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO, false, false,
                   ref.direct_imported);
     const VkFormat format = texture->host.format;
-    for (const TexelView& entry : storage_texel_views) {
-        if (entry.address == guest && entry.size == bytes && entry.format == format) {
+    for (const StorageTexelView& entry : storage_texel_views) {
+        if (entry.address == guest && entry.size == bytes && entry.format == format &&
+            entry.buffer == ref.buffer && entry.offset == ref.offset) {
             return entry.view;
         }
     }
@@ -2090,7 +2091,7 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, DrawPla
     }));
     const VkBufferView handle = **view;
     flight.keepalive.push_back(std::move(view));
-    storage_texel_views.push_back({guest, bytes, format, handle});
+    storage_texel_views.push_back({guest, bytes, format, ref.buffer, ref.offset, handle});
     return handle;
 }
 
