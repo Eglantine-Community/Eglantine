@@ -11,7 +11,10 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "common/common_types.h"
 #include "common/x64/xbyak.h"
@@ -35,6 +38,7 @@ struct RunCodeCallbacks {
     ArgCallback AddTicks;
     ArgCallback GetTicksRemaining;
     bool enable_cycle_counting;
+    std::optional<u32> host_stack_base_offset = std::nullopt;
 };
 
 class BlockOfCode final : public Xbyak::CodeGenerator {
@@ -143,11 +147,42 @@ public:
 
     bool HasHostFeature(HostFeature feature) const noexcept;
 
+    const void* nzcv_live_pos = nullptr;
+    const void* nzcv_flags_pos = nullptr;
+    const void* nzcv_flags_inst = nullptr;
+
+    std::vector<std::pair<const void*, s32>> folded_address_adds;
+
+    bool elide_redundant_zext = false;
+
+    void EnableFarCode(size_t far_size);
+    bool HasFarCode() const { return far_code_begin != nullptr; }
+    void SwitchToFarCode();
+    void SwitchToNearCode();
+    std::optional<s32> FoldedAddressDisp(const void* inst) const {
+        for (const auto& [add, disp] : folded_address_adds) {
+            if (add == inst) {
+                return disp;
+            }
+        }
+        return std::nullopt;
+    }
+
 private:
     using RunCodeFuncType = HaltReason (*)(void*, CodePtr);
     static constexpr size_t MXCSR_ALREADY_EXITED = 1 << 0;
     static constexpr size_t FORCE_RETURN = 1 << 1;
 
+#ifdef _WIN32
+    size_t committed_size = 0;
+#endif
+    const u8* far_code_begin = nullptr;
+    const u8* far_code_ptr = nullptr;
+    const u8* near_code_ptr = nullptr;
+    bool in_far_code = false;
+#ifdef _WIN32
+    size_t far_committed_end = 0;
+#endif
     ConstantPool constant_pool;
     JitStateInfo jsi;
     std::array<const void*, 4> return_from_run_code;
@@ -155,9 +190,6 @@ private:
     RunCodeFuncType step_code = nullptr;
     RunCodeCallbacks cb;
     CodePtr code_begin = nullptr;
-#ifdef _WIN32
-    size_t committed_size = 0;
-#endif
     bool prelude_complete = false;
 
     void GenRunCode(std::function<void(BlockOfCode&)> rcp);

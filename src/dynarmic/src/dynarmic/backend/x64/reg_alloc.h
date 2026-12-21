@@ -107,6 +107,9 @@ public:
     inline bool IsVoid() const noexcept {
         return GetType() == IR::Type::Void;
     }
+    inline IR::Inst* GetInst() const noexcept {
+        return value.GetInst();
+    }
 
     bool FitsInImmediateU32() const noexcept;
     bool FitsInImmediateS32() const noexcept;
@@ -135,7 +138,9 @@ class RegAlloc final {
 public:
     using ArgumentInfo = std::array<Argument, IR::max_arg_count>;
     RegAlloc() noexcept = default;
-    RegAlloc(std::bitset<32> gpr_order, std::bitset<32> xmm_order) noexcept;
+    RegAlloc(std::bitset<32> gpr_order, std::bitset<32> xmm_order, bool spill_to_gpr = false, bool scratch_copy = false,
+             std::optional<s32> spill_jit_offset = std::nullopt) noexcept;
+    std::optional<s32> SpillJitOffset() const noexcept { return spill_jit_offset; }
 
     ArgumentInfo GetArgumentInfo(const IR::Inst* inst) noexcept;
     void RegisterPseudoOperation(const IR::Inst* inst) noexcept;
@@ -253,6 +258,9 @@ private:
     std::bitset<32> gpr_order;
     std::bitset<32> xmm_order;
     size_t reserved_stack_space = 0;
+    bool spill_to_gpr = false;
+    bool scratch_copy = false;
+    std::optional<s32> spill_jit_offset;
 };
 
 }

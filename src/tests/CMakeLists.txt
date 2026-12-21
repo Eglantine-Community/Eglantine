@@ -260,7 +260,7 @@ if (ENABLE_SCARLETNX)
 endif()
 
 if (ARCHITECTURE_x86_64)
-    target_sources(tests PRIVATE core/dynarmic.cpp)
+    target_sources(tests PRIVATE core/dynarmic.cpp core/jit_codegen_options.cpp core/jit_host_call_return.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 
