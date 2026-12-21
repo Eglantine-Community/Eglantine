@@ -854,10 +854,12 @@ std::shared_ptr<ArenaChunk> DrawResources::AcquireArena(u64 min_size) {
 }
 
 void DrawResources::ReleaseArenas(std::vector<std::shared_ptr<ArenaChunk>>& chunks) {
-    std::scoped_lock lock{arena_mutex};
-    for (auto& chunk : chunks) {
-        if (chunk->size == ARENA_CHUNK_SIZE && free_arenas.size() < 8) {
-            free_arenas.push_back(std::move(chunk));
+    {
+        std::scoped_lock lock{arena_mutex};
+        for (auto& chunk : chunks) {
+            if (chunk->size == ARENA_CHUNK_SIZE && free_arenas.size() < 8) {
+                free_arenas.push_back(std::move(chunk));
+            }
         }
     }
     chunks.clear();
@@ -866,13 +868,22 @@ void DrawResources::ReleaseArenas(std::vector<std::shared_ptr<ArenaChunk>>& chun
 std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
     {
         std::scoped_lock lock{shadow_mutex};
+        auto best = free_shadows.end();
         for (auto it = free_shadows.begin(); it != free_shadows.end(); ++it) {
-            if ((*it)->size >= min_size) {
-                std::shared_ptr<ShadowChunk> chunk = std::move(*it);
-                free_shadows.erase(it);
-                chunk->used = 0;
-                return chunk;
+            if ((*it)->size >= min_size &&
+                (best == free_shadows.end() || (*it)->size < (*best)->size)) {
+                best = it;
+                if ((*it)->size == (std::max)(min_size, SHADOW_CHUNK_SIZE)) {
+                    break;
+                }
             }
+        }
+        if (best != free_shadows.end()) {
+            std::swap(*best, free_shadows.back());
+            auto chunk = std::move(free_shadows.back());
+            free_shadows.pop_back();
+            chunk->used = 0;
+            return chunk;
         }
     }
     auto chunk = std::make_shared<ShadowChunk>();
@@ -890,18 +901,20 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
 }
 
 void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& chunks) {
-    std::scoped_lock lock{shadow_mutex};
-    u64 free_bytes = 0;
-    for (const auto& existing : free_shadows) {
-        free_bytes += existing->size;
-    }
-    for (auto& chunk : chunks) {
-        if (chunk->size <= SHADOW_KEEP_MAX && free_shadows.size() < MAX_FREE_SHADOWS &&
-            free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
-            free_bytes += chunk->size;
-            free_shadows.push_back(std::move(chunk));
-        } else {
-            counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::scoped_lock lock{shadow_mutex};
+        u64 free_bytes = 0;
+        for (const auto& existing : free_shadows) {
+            free_bytes += existing->size;
+        }
+        for (auto& chunk : chunks) {
+            if (chunk->size <= SHADOW_KEEP_MAX && free_shadows.size() < MAX_FREE_SHADOWS &&
+                free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
+                free_bytes += chunk->size;
+                free_shadows.push_back(std::move(chunk));
+            } else {
+                counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
     chunks.clear();
@@ -950,10 +963,12 @@ std::shared_ptr<vk::DescriptorPool> DrawResources::AcquireDescriptorPool(u32 max
 
 void DrawResources::ReleaseDescriptorPools(
     std::vector<std::shared_ptr<vk::DescriptorPool>>& pools) {
-    std::scoped_lock lock{descriptor_pool_mutex};
-    for (auto& pool : pools) {
-        if (pool && free_descriptor_pools.size() < MAX_FREE_DESCRIPTOR_POOLS) {
-            free_descriptor_pools.push_back(std::move(pool));
+    {
+        std::scoped_lock lock{descriptor_pool_mutex};
+        for (auto& pool : pools) {
+            if (pool && free_descriptor_pools.size() < MAX_FREE_DESCRIPTOR_POOLS) {
+                free_descriptor_pools.push_back(std::move(pool));
+            }
         }
     }
     pools.clear();

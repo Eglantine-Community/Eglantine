@@ -228,6 +228,16 @@ TEST_CASE("NVN cubemap views cover six faces whatever layer count they name", "[
     CHECK(ViewLayerCount(TexTarget::Dim2DArray, false, 0, 2, 6) == 4);
 }
 
+TEST_CASE("NVN render target views with no layer count cover the remaining layers", "[nvn][draw]") {
+    using Vulkan::Nvn::RenderTargetLayerCount;
+    CHECK(RenderTargetLayerCount(true, 0, 0, 64) == 64);
+    CHECK(RenderTargetLayerCount(true, 0, 10, 64) == 54);
+    CHECK(RenderTargetLayerCount(false, 0, 0, 6) == 6);
+    CHECK(RenderTargetLayerCount(true, 1, 3, 6) == 1);
+    CHECK(RenderTargetLayerCount(true, 4, 3, 6) == 3);
+    CHECK(RenderTargetLayerCount(true, 0, 0, 1) == 1);
+}
+
 TEST_CASE("NVN draw: a render target pass clears with a scissor", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -615,12 +625,27 @@ TEST_CASE("NVN draw: viewport and winding rules of the window origin", "[nvn]") 
     CHECK(inverted.y == 100.0f);
     CHECK(inverted.height == 300.0f);
 
-    CHECK(VulkanFrontFaceCcw(true));
-    CHECK_FALSE(VulkanFrontFaceCcw(false));
-
     CHECK(PresentFlipsY(0));
     CHECK_FALSE(PresentFlipsY(1));
+
+    CHECK(VulkanFrontFaceCcw(true, false));
+    CHECK_FALSE(VulkanFrontFaceCcw(false, false));
     CHECK_FALSE(VulkanFrontFaceCcw(true, true));
+    CHECK(VulkanFrontFaceCcw(false, true));
+    for (const bool lower_left : {false, true}) {
+        const bool positive_height = ToVulkanViewport(full, lower_left).height > 0.0f;
+        CHECK(positive_height == lower_left);
+        const float sign = positive_height ? 1.0f : -1.0f;
+        const float fb[3][2]{{0.0f, -sign}, {1.0f, -sign}, {0.0f, sign}};
+        float area = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            const int j = (i + 1) % 3;
+            area += fb[i][0] * fb[j][1] - fb[j][0] * fb[i][1];
+        }
+        area *= -0.5f;
+        CHECK((area > 0.0f) == VulkanFrontFaceCcw(true, positive_height));
+    }
+    CHECK_FALSE(VulkanFrontFaceCcw(true, false, true));
 }
 
 TEST_CASE("NVN draw: block views of compressed textures alias one level in blocks", "[nvn]") {
