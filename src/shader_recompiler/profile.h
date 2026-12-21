@@ -70,6 +70,8 @@ struct Profile {
     bool support_storage_image_array_nonuniform_indexing{};
     bool support_uniform_texel_buffer_array_nonuniform_indexing{};
     bool support_storage_texel_buffer_array_nonuniform_indexing{};
+    bool select_global_memory_buffer{};
+    bool route_single_candidates{};
 
     bool warp_size_potentially_larger_than_guest{};
 
@@ -100,6 +102,7 @@ struct Profile {
     u32 gl_max_compute_smem_size{};
 
     bool has_broken_robust{};
+    bool has_broken_global_memory_search_call{};
 
     u64 min_ssbo_alignment{};
     u32 max_user_clip_distances{};

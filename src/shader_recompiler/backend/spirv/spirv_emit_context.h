@@ -12,6 +12,7 @@
 #include <array>
 #include <bit>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include <sirit/sirit.h>
@@ -423,13 +424,24 @@ public:
     enum class GlobalAtomic : size_t {
         IAdd, SMin, UMin, SMax, UMax, Inc, Dec, And, Or, Xor, Exchange, AddF32, Count,
     };
-    std::array<Id, static_cast<size_t>(GlobalAtomic::Count)> global_atomic_funcs{};
+    struct GlobalMemoryFunctions {
+        Id load_u32{};
+        Id load_u32x2{};
+        Id load_u32x4{};
+        Id write_u32{};
+        Id write_u32x2{};
+        Id write_u32x4{};
+        std::array<Id, static_cast<size_t>(GlobalAtomic::Count)> atomics{};
+        Id compare_exchange_u32{};
+    };
+    std::vector<GlobalMemoryFunctions> global_memory_functions;
+    std::unordered_map<const IR::Inst*, u32> global_memory_route;
+    [[nodiscard]] const GlobalMemoryFunctions& GlobalMemoryFunctionsOf(const IR::Inst& inst) const;
     static constexpr size_t NUM_GLOBAL_ATOMICS{static_cast<size_t>(IR::Opcode::GlobalAtomicMaxF32x2) -
                                                static_cast<size_t>(IR::Opcode::GlobalAtomicIAdd32) + 1};
     std::array<Id, NUM_GLOBAL_ATOMICS> raw_global_atomic_funcs{};
     bool raw_global_memory{};
     Id raw_global_subword_write_func{};
-    Id atomic_cas_global_func_u32{};
 
     bool need_input_position_indirect{};
     Id input_position{};
