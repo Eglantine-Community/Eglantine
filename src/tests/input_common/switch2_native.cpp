@@ -60,7 +60,17 @@ TEST_CASE("Switch2Native: 40-bit HD Rumble 2 encoder frequency clamp & noise flo
     CHECK(((w_clamp >> 20) & 0x3FFu) == 812u);
     const uint32_t lf_amp = static_cast<uint32_t>((w_clamp >> 10) & 0x3FFu);
     const uint32_t hf_amp = static_cast<uint32_t>((w_clamp >> 30) & 0x3FFu);
-    CHECK(lf_amp + hf_amp <= 1004u);
+    CHECK(lf_amp + hf_amp <= 1002u);
+
+    std::array<uint8_t, 5> f_boost{};
+    sw2_bridge_encode_hd_rumble2_frame(0.05f, 160.0f, 0.0f, 320.0f, 2, 1.0f, f_boost.data());
+    const uint64_t w_boost =
+        static_cast<uint64_t>(f_boost[0]) | (static_cast<uint64_t>(f_boost[1]) << 8) |
+        (static_cast<uint64_t>(f_boost[2]) << 16) | (static_cast<uint64_t>(f_boost[3]) << 24) |
+        (static_cast<uint64_t>(f_boost[4]) << 32);
+    const uint32_t subtle_lf = static_cast<uint32_t>((w_boost >> 10) & 0x3FFu);
+    CHECK(subtle_lf >= 300u);
+    CHECK(subtle_lf <= 450u);
 }
 
 TEST_CASE("Switch2Native: 30s dual Joy-Con 2 steady 0x70 3-slot delivery & rolling Hz",

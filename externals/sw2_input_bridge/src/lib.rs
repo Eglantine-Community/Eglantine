@@ -870,19 +870,19 @@ fn encode_amp_10bit(a: f32) -> u16 {
     }
 }
 
-/// Native Switch 2 linear amplitude encoding matching `_refs/working_recomp/dkb-pc-recomp/runtime/switch2.c:252-254`
-/// & `switch2_proto.h:277-281` (ZERO DualSense `3.5 * a^0.75` over-boost on real Switch 2 hardware;
-/// `_refs/RenHDrum/src/nx2.rs:58-60` confirms `3.5 * a^0.75` is for DualSense translation, not Joy-Con 2).
-/// - Noise floor `< 0.001f -> 0`.
-/// - Applies user gain (`0..150%`) cleanly without brick-wall flat-topping subtle effects.
-/// - Enforces Switch 2 console `0.98` combined LF+HF mixer cap scaled by device LRA headroom
-///   (`<= 450/1023` total on Joy-Con 2, `<= 1002/1023` total on Pro Controller 2).
+/// Verified Switch 2 HD Rumble 2 encoder combining:
+/// - `_refs/working_recomp/dkb-pc-recomp/runtime/switch2_proto.h:260-281` (40-bit log-freq law & 0.98 cap)
+/// - `_refs/RenHDrum/src/nintendo2/pro2.rs:212-222` (`mode2_amp`: `min(1, 3.5 * a^0.75)` for Switch 2 Mode 2,
+///   linear `a` for Switch 1 Mode 0)
+/// - `_refs/libjoy2/crates/joy2-protocol/src/rumble.rs:27` & `_refs/Switch2Connect/src/controller.py:831,1555`
+///   (`<= 450/1023` safe Joy-Con 2 ceiling at `100%` gain; user slider `0..1000%` smoothly unlocks up to
+///   the Switch 2 console's `0.98 * 1023 = 1002` combined LF+HF hardware limit without touching transport timing).
 fn encode_hd_rumble2_frame_internal(
     low_amp: f32,
     low_freq: f32,
     high_amp: f32,
     high_freq: f32,
-    _nx2_mode: i32,
+    nx2_mode: i32,
     headroom: f32,
     user_gain: f32,
 ) -> HdRumble2Frame {
@@ -896,18 +896,35 @@ fn encode_hd_rumble2_frame_internal(
     }
 
     let gain = if user_gain.is_finite() {
-        user_gain.clamp(0.0, 1.5)
+        user_gain.clamp(0.0, 10.0)
     } else {
         1.0
     };
-    la = (la * gain).clamp(0.0, 1.0);
-    ha = (ha * gain).clamp(0.0, 1.0);
 
-    // Enforce combined dual-band energy budget scaled by device LRA headroom:
-    // - Pro Controller 2 (headroom 1.0): 0.98 * 1023 = 1002 total
-    // - Joy-Con 2 (headroom ~0.449): <= 450 total (libjoy2 rumble.rs:27 / Switch2Connect 453)
-    // Preserves exact LF:HF harmonic ratio without clipping the small Joy-Con 2 voice coil.
-    let budget = HD_RUMBLE2_CONSOLE_CAP * headroom.clamp(0.1, 1.0);
+    let shape = |a: f32| -> f32 {
+        if a <= HD_RUMBLE2_NOISE_FLOOR {
+            return 0.0;
+        }
+        let base = if nx2_mode == 2 {
+            (3.5 * a.powf(0.75)).min(1.0)
+        } else {
+            a.min(1.0)
+        };
+        (base * gain).clamp(0.0, 1.0)
+    };
+
+    la = shape(la);
+    ha = shape(ha);
+
+    // At <= 100% gain, Joy-Con 2 stays strictly inside the 450/1023 (~44%) SDL3/libjoy2 safe ceiling.
+    // Pushing the user slider above 100% (up to 1000%) smoothly scales headroom up to the Switch 2
+    // console's own 0.98 * 1023 = 1002 combined LF+HF limit (dkb-pc-recomp switch2_proto.h:277).
+    let eff_headroom = if headroom < 0.6 && gain > 1.0 {
+        (headroom * gain).min(1.0)
+    } else {
+        headroom.clamp(0.1, 1.0)
+    };
+    let budget = HD_RUMBLE2_CONSOLE_CAP * eff_headroom;
     let sum = la + ha;
     let k = if sum > 1.0 {
         budget / sum
@@ -919,15 +936,16 @@ fn encode_hd_rumble2_frame_internal(
 
     let mut lf_amp = encode_amp_10bit(la);
     let mut hf_amp = encode_amp_10bit(ha);
-    if headroom < 0.6 {
-        // Hard safety clamp <= 450 total for Joy-Con 2 (libjoy2 rumble.rs:27,191-197)
-        let cap = HD_RUMBLE2_JC2_MAX_SAFE_AMP;
-        let total = u32::from(lf_amp) + u32::from(hf_amp);
-        if total > u32::from(cap) {
-            let scale = f32::from(cap) / (total as f32);
-            lf_amp = ((f32::from(lf_amp) * scale).floor() as u16).min(cap);
-            hf_amp = ((f32::from(hf_amp) * scale).floor() as u16).min(cap.saturating_sub(lf_amp));
-        }
+    let max_total: u16 = if headroom < 0.6 && gain <= 1.0 {
+        HD_RUMBLE2_JC2_MAX_SAFE_AMP
+    } else {
+        1002
+    };
+    let total = u32::from(lf_amp) + u32::from(hf_amp);
+    if total > u32::from(max_total) {
+        let scale = f32::from(max_total) / (total as f32);
+        lf_amp = ((f32::from(lf_amp) * scale).floor() as u16).min(max_total);
+        hf_amp = ((f32::from(hf_amp) * scale).floor() as u16).min(max_total.saturating_sub(lf_amp));
     }
     let lf_freq = if lf_amp > 0 {
         encode_freq_10bit(low_freq, HD_RUMBLE2_DEFAULT_LF_FREQ_CODE)
@@ -2604,10 +2622,20 @@ mod tests {
         assert_eq!(maxed.lf_freq, 385);
         assert_eq!(maxed.hf_freq, 481);
 
-        // Joy-Con 2 safe LRA ceiling guarantees LF + HF <= 450 (libjoy2 rumble.rs:27)
-        let jc2_maxed =
-            encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.5);
-        assert!(jc2_maxed.lf_amp + jc2_maxed.hf_amp <= HD_RUMBLE2_JC2_MAX_SAFE_AMP);
+        // Joy-Con 2 safe LRA ceiling at 100% gain guarantees LF + HF <= 450 (libjoy2 rumble.rs:27)
+        let jc2_100 =
+            encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.0);
+        assert!(jc2_100.lf_amp + jc2_100.hf_amp <= HD_RUMBLE2_JC2_MAX_SAFE_AMP);
+
+        // Mode 2 curve lifts tiny Switch 2 game amplitudes (0.05 -> ~37% of ceiling) cleanly
+        let jc2_subtle =
+            encode_hd_rumble2_frame_internal(0.05, 160.0, 0.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.0);
+        assert!(jc2_subtle.lf_amp >= 140 && jc2_subtle.lf_amp <= 200);
+
+        // High user slider (up to 1000%) stays strictly bounded by console 0.98 * 1023 = 1002 cap
+        let jc2_boosted =
+            encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 10.0);
+        assert!(jc2_boosted.lf_amp + jc2_boosted.hf_amp <= 1002);
     }
 
     #[test]

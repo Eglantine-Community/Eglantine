@@ -310,7 +310,7 @@ Common::Input::DriverResult Switch2Native::SetVibration(
     }
 
     const int nx2_mode = Settings::values.nx2_active_mode.load(std::memory_order_relaxed);
-    const int gain_pct = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 150);
+    const int gain_pct = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
     const float user_gain = static_cast<float>(gain_pct) / 100.0f;
 
     std::uint32_t side = SW2_RUMBLE_SIDE_BOTH;
@@ -782,7 +782,7 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
         test_thread.join();
     }
 
-    const int gain_pct = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 150);
+    const int gain_pct = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
     const float user_gain = static_cast<float>(gain_pct) / 100.0f;
 
     test_thread = std::jthread([this, kind, targets = std::move(targets), gen, gain_pct,

@@ -299,18 +299,18 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
         sw2_gain_row->setSpacing(8);
         auto* sw2_gain_label = new QLabel(tr("Switch 2 Native Rumble Strength:"));
         sw2_gain_slider = new QSlider(Qt::Horizontal);
-        sw2_gain_slider->setRange(0, 150);
+        sw2_gain_slider->setRange(0, 1000);
         sw2_gain_spin = new QSpinBox;
-        sw2_gain_spin->setRange(0, 150);
+        sw2_gain_spin->setRange(0, 1000);
         sw2_gain_spin->setSuffix(QStringLiteral("%"));
-        const int cur_sw2_gain = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 150);
+        const int cur_sw2_gain = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
         sw2_gain_slider->setValue(cur_sw2_gain);
         sw2_gain_spin->setValue(cur_sw2_gain);
         connect(sw2_gain_slider, &QSlider::valueChanged, sw2_gain_spin, &QSpinBox::setValue);
         connect(sw2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), sw2_gain_slider,
                 &QSlider::setValue);
         connect(sw2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), this,
-                [](int v) { Settings::values.sw2_rumble_gain.SetValue(std::clamp(v, 0, 150)); });
+                [](int v) { Settings::values.sw2_rumble_gain.SetValue(std::clamp(v, 0, 1000)); });
         sw2_gain_row->addWidget(sw2_gain_label);
         sw2_gain_row->addWidget(sw2_gain_slider, 1);
         sw2_gain_row->addWidget(sw2_gain_spin);
@@ -938,7 +938,7 @@ void ConfigureHdRumble::LoadConfiguration() {
         }
     }
     if (sw2_gain_spin != nullptr) {
-        sw2_gain_spin->setValue(std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 150));
+        sw2_gain_spin->setValue(std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000));
     }
     UpdateEnabledState();
 }
@@ -1017,6 +1017,6 @@ void ConfigureHdRumble::ApplyConfiguration() {
         }
     }
     if (sw2_gain_spin != nullptr) {
-        Settings::values.sw2_rumble_gain.SetValue(std::clamp(sw2_gain_spin->value(), 0, 150));
+        Settings::values.sw2_rumble_gain.SetValue(std::clamp(sw2_gain_spin->value(), 0, 1000));
     }
 }
