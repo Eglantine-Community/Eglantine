@@ -184,6 +184,7 @@ add_executable(tests
     video_core/pipeline_layout_cache.cpp
     video_core/nx2_backx.cpp
     video_core/descriptor_table.cpp
+    video_core/texture_cache_churn.cpp
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_surface.cpp
     video_core/vk_timeline_waits.cpp

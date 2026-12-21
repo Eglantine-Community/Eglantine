@@ -42,6 +42,7 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_resource_trace.h"
+#include "video_core/texture_cache/clear_overwrite.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/memory_budget.h"
@@ -4159,55 +4160,8 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         DeleteImage(overlap_id);
     }
 
-    const auto overwritten_by_clear = [&] {
-        if (!clearing_render_targets || !join_copies_to_do.empty() ||
-            new_info.type != ImageType::e2D || new_info.resources.levels != 1 ||
-            new_info.resources.layers != 1 || new_info.num_samples != 1) {
-            return false;
-        }
-        const auto& regs = maxwell3d->regs;
-        const auto& surface = regs.clear_surface;
-        if (surface.layer != 0) {
-            return false;
-        }
-        const u32 width = new_info.size.width;
-        const u32 height = new_info.size.height;
-        if (regs.clear_control.use_scissor != 0) {
-            const auto& scissor = regs.scissor_test[0];
-            if (scissor.min_x != 0 || scissor.min_y != 0 || scissor.max_x < width ||
-                scissor.max_y < height) {
-                return false;
-            }
-        }
-        for (u32 index = 0; index < regs.rt_control.count && index < NUM_RT; ++index) {
-            const auto& rt = regs.rt[index];
-            if (rt.Address() != 0 && rt.format != Tegra::RenderTargetFormat::NONE &&
-                (rt.width < width || rt.height < height)) {
-                return false;
-            }
-        }
-        if (regs.zeta_enable && regs.zeta.Address() != 0 &&
-            (regs.zeta_size.width < width || regs.zeta_size.height < height)) {
-            return false;
-        }
-        const bool is_depth_target = regs.zeta_enable && regs.zeta.Address() == gpu_addr;
-        const bool full_stencil = surface.S && regs.stencil_front_mask == 0xFF;
-        switch (VideoCore::Surface::GetFormatType(new_info.format)) {
-        case VideoCore::Surface::SurfaceType::ColorTexture: {
-            const u32 index = surface.RT;
-            return surface.R && surface.G && surface.B && surface.A && index < NUM_RT &&
-                   index < regs.rt_control.count && regs.rt[index].Address() == gpu_addr;
-        }
-        case VideoCore::Surface::SurfaceType::Depth:
-            return is_depth_target && surface.Z;
-        case VideoCore::Surface::SurfaceType::Stencil:
-            return is_depth_target && full_stencil;
-        case VideoCore::Surface::SurfaceType::DepthStencil:
-            return is_depth_target && surface.Z && full_stencil;
-        default:
-            return false;
-        }
-    };
+    const bool clear_overwrites = ClearOverwritesImage(maxwell3d->regs, clearing_render_targets,
+                                                       info, new_info, gpu_addr);
     std::ranges::sort(join_copies_to_do, [this](const JoinCopy& lhs, const JoinCopy& rhs) {
         const ImageBase& lhs_image = slot_images[lhs.id];
         const ImageBase& rhs_image = slot_images[rhs.id];
@@ -4334,7 +4288,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         }
         return true;
     };
-    if (overwritten_by_clear()) {
+    if (clear_overwrites) {
         runtime.TransitionImageLayout(new_image);
     } else if (copied_whole || stale_guest_bytes()) {
         new_image.flags &= ~ImageFlagBits::CpuModified;
@@ -4366,6 +4320,9 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             continue;
         }
         if (copy_object.is_alias) {
+            if (clear_overwrites) {
+                continue;
+            }
             const AliasedImage* const aliased =
                 index >= first_copy ? alias_copy(copy_object) : nullptr;
             if (aliased == nullptr) {
@@ -4377,32 +4334,35 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         }
         if (True(overlap.flags & ImageFlagBits::GpuModified)) {
             new_image.flags |= ImageFlagBits::GpuModified;
-            const auto& resolution = Settings::values.resolution_info;
-            const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
-            const u32 up_scale = can_rescale ? resolution.up_scale : 1;
-            const u32 down_shift = can_rescale ? resolution.down_shift : 0;
-            auto copies = MakeShrinkImageCopies(new_info, overlap.info, base, up_scale, down_shift);
-            if (overlap.info.num_samples != new_image.info.num_samples) {
-                bool preserved_clear = false;
-                if constexpr (requires { runtime.PreserveDepthClear(new_image, overlap); }) {
-                    if (maxwell3d) {
-                        const auto& regs = maxwell3d->regs;
-                        if (regs.tir_mode ==
-                                Tegra::Engines::Maxwell3D::Regs::TIRMode::RasterNTargetM &&
-                            regs.zeta_enable && regs.zeta.Address() == gpu_addr &&
-                            new_info.format == VideoCore::Surface::PixelFormatFromDepthFormat(
-                                                   regs.zeta.format)) {
-                            preserved_clear = runtime.PreserveDepthClear(new_image, overlap);
+            if (!clear_overwrites) {
+                const auto& resolution = Settings::values.resolution_info;
+                const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
+                const u32 up_scale = can_rescale ? resolution.up_scale : 1;
+                const u32 down_shift = can_rescale ? resolution.down_shift : 0;
+                auto copies =
+                    MakeShrinkImageCopies(new_info, overlap.info, base, up_scale, down_shift);
+                if (overlap.info.num_samples != new_image.info.num_samples) {
+                    bool preserved_clear = false;
+                    if constexpr (requires { runtime.PreserveDepthClear(new_image, overlap); }) {
+                        if (maxwell3d) {
+                            const auto& regs = maxwell3d->regs;
+                            if (regs.tir_mode ==
+                                    Tegra::Engines::Maxwell3D::Regs::TIRMode::RasterNTargetM &&
+                                regs.zeta_enable && regs.zeta.Address() == gpu_addr &&
+                                new_info.format == VideoCore::Surface::PixelFormatFromDepthFormat(
+                                                       regs.zeta.format)) {
+                                preserved_clear = runtime.PreserveDepthClear(new_image, overlap);
+                            }
                         }
                     }
+                    if (!preserved_clear) {
+                        runtime.CopyImageMSAA(new_image, overlap, copies);
+                    }
+                } else {
+                    runtime.CopyImage(new_image, overlap, copies);
                 }
-                if (!preserved_clear) {
-                    runtime.CopyImageMSAA(new_image, overlap, copies);
-                }
-            } else {
-                runtime.CopyImage(new_image, overlap, copies);
+                SetModificationTick(slot_images, new_image, overlap.modification_tick);
             }
-            SetModificationTick(slot_images, new_image, overlap.modification_tick);
         }
         if (True(overlap.flags & ImageFlagBits::Tracked)) {
             UntrackImage(overlap, copy_object.id);
