@@ -1100,6 +1100,8 @@ TEST_CASE("NVN layout rejects a uniform-buffer handle pair with an integer sampl
     REQUIRE(layout.bindings.size() == 1);
     CHECK_FALSE(layout.bindings[0].supported);
     CHECK(layout.bindings[0].issue.find("integer sampled type") != std::string::npos);
+    CHECK(layout.bindings[0].texture.source == HandleSource::None);
+    CHECK(layout.bindings[0].sampler.source == HandleSource::None);
 }
 
 TEST_CASE("NVN layout keeps the sampler word of a uniform-buffer handle array fixed",

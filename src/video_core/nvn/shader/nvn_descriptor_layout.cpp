@@ -161,6 +161,8 @@ void RejectIntegerUniformPair(DescriptorBinding& binding) {
         binding.sampler.source == HandleSource::UniformBuffer) {
         binding.supported = false;
         binding.issue = "two uniform-buffer handle words with an integer sampled type";
+        binding.texture = {};
+        binding.sampler = {};
     }
 }
 
