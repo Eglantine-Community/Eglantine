@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -16,6 +17,7 @@ namespace Vulkan::Nvn {
 struct DrawPlan {
     struct ImageUse {
         Storage* storage;
+        u32 next_image{};
         VkImageLayout layout;
         bool needs_contents{false};
         bool skip{false};
@@ -87,7 +89,7 @@ struct DrawPlan {
     InFlight* flight{};
     std::vector<std::shared_ptr<Storage>> retained;
     std::vector<ImageUse> images;
-    u64 image_mask{};
+    std::array<u32, 64> image_heads{};
     std::vector<RangeUse> ranges;
     size_t first_write{};
     size_t write_end{};
@@ -123,7 +125,7 @@ struct DrawPlan {
         flight = nullptr;
         retained.clear();
         images.clear();
-        image_mask = 0;
+        image_heads.fill(0);
         ranges.clear();
         first_write = write_end = 0;
         bindings.clear();
@@ -150,35 +152,34 @@ struct DrawPlan {
                   bool layout_only = false, bool from_bindless_prime = false) {
         image_writes |= write;
         tracked_images |= is_storage_img || layout == VK_IMAGE_LAYOUT_GENERAL;
-        const u64 bit = u64{1} << ((reinterpret_cast<uintptr_t>(storage.get()) >> 6) & 63);
-        if (image_mask & bit) {
-            for (u32 i = 0; i < images.size(); ++i) {
-                ImageUse& use = images[i];
-                if (use.storage == storage.get()) {
-                    if (use.layout != layout) {
-                        images_resolved = false;
-                        use.layout = VK_IMAGE_LAYOUT_GENERAL;
-                        tracked_images = true;
-                    }
-                    use.sample_only = use.sample_only && sample_only;
-                    use.write |= write;
-                    use.write_only = use.write_only && write_only_image;
-                    use.is_storage_image |= is_storage_img;
-                    use.layout_only &= layout_only;
-                    use.from_bindless_prime &= from_bindless_prime;
-                    if (view_fmt != VK_FORMAT_UNDEFINED) {
-                        if (use.view_format == VK_FORMAT_UNDEFINED) {
-                            use.view_format = view_fmt;
-                        } else if (view_fmt != use.view_format &&
-                                   !storage->FormatListAllows(view_fmt)) {
-                            use.view_format_needs_unrestricted = true;
-                        }
-                    }
-                    return i;
+        const auto address = reinterpret_cast<uintptr_t>(storage.get());
+        u32& head = image_heads[((address >> 6) ^ (address >> 13)) & 63];
+        for (u32 link = head; link != 0; link = images[link - 1].next_image) {
+            const u32 i = link - 1;
+            ImageUse& use = images[i];
+            if (use.storage == storage.get()) {
+                if (use.layout != layout) {
+                    images_resolved = false;
+                    use.layout = VK_IMAGE_LAYOUT_GENERAL;
+                    tracked_images = true;
                 }
+                use.sample_only = use.sample_only && sample_only;
+                use.write |= write;
+                use.write_only = use.write_only && write_only_image;
+                use.is_storage_image |= is_storage_img;
+                use.layout_only &= layout_only;
+                use.from_bindless_prime &= from_bindless_prime;
+                if (view_fmt != VK_FORMAT_UNDEFINED) {
+                    if (use.view_format == VK_FORMAT_UNDEFINED) {
+                        use.view_format = view_fmt;
+                    } else if (view_fmt != use.view_format &&
+                               !storage->FormatListAllows(view_fmt)) {
+                        use.view_format_needs_unrestricted = true;
+                    }
+                }
+                return i;
             }
         }
-        image_mask |= bit;
         if (flight) {
             flight->RetainStorage(storage);
         } else {
@@ -186,6 +187,7 @@ struct DrawPlan {
         }
         images.push_back({
             .storage = storage.get(),
+            .next_image = head,
             .layout = layout,
             .sample_only = sample_only,
             .write = write,
@@ -195,7 +197,8 @@ struct DrawPlan {
             .layout_only = layout_only,
             .from_bindless_prime = from_bindless_prime,
         });
-        return static_cast<u32>(images.size() - 1);
+        head = static_cast<u32>(images.size());
+        return head - 1;
     }
     void UseRange(Pool* pool, u64 offset, u64 size, bool write, u32 info_index = RangeUse::NO_INFO,
                   bool shadowable = false, bool creates_mirror = false,
