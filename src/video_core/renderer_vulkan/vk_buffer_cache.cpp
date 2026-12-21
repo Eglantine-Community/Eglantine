@@ -580,8 +580,14 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
 }
 
 u32 BufferCacheRuntime::SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs,
-                                            bool dynamic_input) {
+                                            bool dynamic_input, bool state_dirty) {
     const u32 old_mask = vertex_repack_mask;
+    if (!state_dirty && dynamic_input && vertex_repack_layout_valid &&
+        dynamic_input == vertex_repack_dynamic_input) {
+        return 0;
+    }
+    vertex_repack_layout_valid = true;
+    vertex_repack_dynamic_input = dynamic_input;
     const bool input_supported = VertexRepackInputSupported(dynamic_input, static_vertex_repack);
     vertex_repack_mask = vertex_repack_pass && input_supported ? VertexRepackMask(regs) : 0;
     if (vertex_repack_mask != old_mask) {

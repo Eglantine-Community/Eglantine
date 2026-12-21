@@ -102,6 +102,14 @@ bool TrimDrawCommands() {
     return enabled;
 }
 
+bool FastDrawStatsRequested() {
+    static const bool requested = [] {
+        const char* value = Common::Switch::Get("EDEN_NX2_FAST_DRAW_STATS");
+        return value != nullptr && value[0] == '1';
+    }();
+    return requested;
+}
+
 VideoCore::Nx2Debug::GpuReadResult ReadGpuMemory(std::span<Tegra::MemoryManager* const> spaces,
                                                  GPUVAddr address, u64 size) {
     VideoCore::Nx2Debug::GpuReadResult result{};
@@ -799,10 +807,7 @@ void RasterizerVulkan::ReportFastDraws() {
     if (now - stats.window_start < 10'000'000'000ULL) {
         return;
     }
-    static const bool stats_requested = [] {
-        const char* value = Common::Switch::Get("EDEN_NX2_FAST_DRAW_STATS");
-        return value != nullptr && value[0] == '1';
-    }();
+    const bool stats_requested = FastDrawStatsRequested();
     if (!VideoCommon::Nx2Profile::Enabled() && !fast_draw_verify && !stats_requested) {
         stats = FastDrawStats{.window_start = now};
         return;
@@ -1283,7 +1288,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
         fast_draw_stats = {};
     }
     fast_draw_verify = fast_draw_on && FastDraw::VerifyEnabled();
-    const u64 fast_draw_start = fast_draw_on ? Profile::Now() : 0;
+    const bool fast_draw_timing =
+        fast_draw_on && (Profile::Enabled() || fast_draw_verify || FastDrawStatsRequested());
+    const u64 fast_draw_start = fast_draw_timing ? Profile::Now() : 0;
     {
         Profile::Scope scope{Profile::Zone::FlushWork};
         FlushWork();
@@ -1499,10 +1506,13 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
         SubmitNx2ListCopies();
     }
     pipeline->SetEngine(maxwell3d, gpu_memory);
+    auto& dirty_flags = maxwell3d->dirty.flags;
+    const bool vertex_state_dirty =
+        dirty_flags[Dirty::VertexInput] || dirty_flags[VideoCommon::Dirty::VertexBuffers];
     u32 repack_dirty = buffer_cache_runtime.SetVertexRepackLayout(
-        maxwell3d->regs, pipeline->HasDynamicVertexInput());
+        maxwell3d->regs, pipeline->HasDynamicVertexInput(), vertex_state_dirty);
     if (repack_dirty &= VideoCommon::VERTEX_BUFFER_MASK) {
-        auto& flags = maxwell3d->dirty.flags;
+        auto& flags = dirty_flags;
         flags[VideoCommon::Dirty::VertexBuffers] = true;
         flags[Dirty::VertexInput] = true;
         for (u32 binding = 0; binding < VideoCommon::NUM_VERTEX_BUFFERS; ++binding) {
@@ -1629,9 +1639,11 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
     TraceNormalTarget("submitted", pipeline);
     if (fast_draw_on) {
         NoteResolvedDraw(pipeline, is_indexed, is_indirect, use_generated_indices);
-        const size_t path_index = static_cast<size_t>(path);
-        fast_draw_stats.prepare_ns[path_index] += Profile::Now() - fast_draw_start;
-        ++fast_draw_stats.prepare_draws[path_index];
+        if (fast_draw_timing) {
+            const size_t path_index = static_cast<size_t>(path);
+            fast_draw_stats.prepare_ns[path_index] += Profile::Now() - fast_draw_start;
+            ++fast_draw_stats.prepare_draws[path_index];
+        }
     }
     static u32 native_capture_count{};
     if (maxwell3d->GetNativeMacroEngine().native_turing &&
@@ -1797,10 +1809,10 @@ void TraceWindowTarget(const Tegra::Engines::Maxwell3D& maxwell3d, Tegra::Memory
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Draw};
     VideoCommon::Nx2DrawStats::OnDraw();
+    const auto& draw_state = maxwell3d->draw_manager.draw_state;
     {
-        const auto& state = maxwell3d->draw_manager.draw_state;
-        const u64 first = is_indexed ? state.index_buffer.first : state.vertex_buffer.first;
-        const u64 count = is_indexed ? state.index_buffer.count : state.vertex_buffer.count;
+        const u64 first = is_indexed ? draw_state.index_buffer.first : draw_state.vertex_buffer.first;
+        const u64 count = is_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
         if (first + count > MaxVerticesPerDraw) {
             static std::atomic<u32> skipped{};
             if (skipped.fetch_add(1, std::memory_order_relaxed) < 16) {
@@ -1810,13 +1822,13 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
             return;
         }
     }
+    DrawParams draw_params = MakeDrawParams(draw_state, instance_count, is_indexed);
     static const bool skip_empty_draw = [] {
         const char* const value = Common::Switch::Get("EDEN_NX2_SKIP_EMPTY_DRAW");
         return value == nullptr || value[0] != '0';
     }();
     if (skip_empty_draw && maxwell3d->regs.transform_feedback_enabled == 0 &&
-        (MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed)
-                 .num_vertices == 0 ||
+        (draw_params.num_vertices == 0 ||
          (instance_count == 0 && [this] {
              const GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
              return pipeline != nullptr && !pipeline->IsMeshPipeline();
@@ -1945,8 +1957,6 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     }
     dump_instance_count = instance_count;
     dump_indirect = nullptr;
-    const auto& draw_state = maxwell3d->draw_manager.draw_state;
-    DrawParams draw_params = MakeDrawParams(draw_state, instance_count, is_indexed);
     const auto& regs = maxwell3d->regs;
     const bool line_loop = draw_state.topology == Maxwell::PrimitiveTopology::LineLoop;
     const bool polygon_outline = DrawsPolygonOutline(regs, draw_state.topology);
@@ -4569,16 +4579,19 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
 
     if (pipeline && pipeline->HasDynamicVertexInput() && !emulated_mesh &&
         device.IsExtVertexInputDynamicStateSupported()) {
+        const bool vertex_flags_dirty =
+            flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers];
         bool strides_changed = false;
-        for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
-            const u32 stream = std::countr_zero(streams);
-            if (regs.vertex_streams[stream].stride.Value() != input_strides[stream]) {
-                strides_changed = true;
-                break;
+        if (!vertex_flags_dirty) {
+            for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
+                const u32 stream = std::countr_zero(streams);
+                if (regs.vertex_streams[stream].stride.Value() != input_strides[stream]) {
+                    strides_changed = true;
+                    break;
+                }
             }
         }
-        if (flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers] ||
-            strides_changed) {
+        if (vertex_flags_dirty || strides_changed) {
             UpdateVertexInput(regs);
         }
     }

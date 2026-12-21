@@ -144,7 +144,8 @@ public:
 
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
-    u32 SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs, bool dynamic_input);
+    u32 SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs, bool dynamic_input,
+                              bool state_dirty = true);
 
     [[nodiscard]] u32 VertexRepackBindings() const noexcept {
         return vertex_repack_mask;
@@ -397,6 +398,8 @@ private:
     std::unique_ptr<VertexRepackPass> vertex_repack_pass;
     u32 vertex_repack_mask{};
     bool static_vertex_repack{};
+    bool vertex_repack_layout_valid{};
+    bool vertex_repack_dynamic_input{};
     QuadIndexedPass quad_index_pass;
 
     MultiRangeBufferCache multi_range_buffers;

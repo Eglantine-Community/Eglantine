@@ -2129,25 +2129,19 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
             return;
         }
         Buffer& buffer = slot_buffers[binding.buffer_id];
+        const u32 offset = buffer.Offset(binding.device_addr);
         BindMemo* const memo = BindMemoEnabled() && binding.buffer_id != NULL_BUFFER_ID
                                    ? &storage_bind_memo[stage][index]
                                    : nullptr;
-        const bool memo_hit =
-            memo != nullptr && !is_written &&
-            BindMemoHit(*memo, buffer, binding.buffer_id, binding.device_addr, binding.size,
-                        buffer.Offset(binding.device_addr), "storage", stage, index);
-        const u64 ext_cpu_before = memory_tracker.ExternalCpuDirtySerial();
-        const u64 tracked_before = memory_tracker.TrackedWriteSerial();
-        if (!memo_hit) {
-            TouchBuffer(buffer, binding.buffer_id);
-        }
+        const bool memo_hit = memo != nullptr && !is_written &&
+                              BindMemoHit(*memo, buffer, binding.buffer_id, binding.device_addr,
+                                          binding.size, offset, "storage", stage, index);
         const u32 size = binding.size;
         if (!memo_hit) {
+            const u64 ext_cpu_before = memory_tracker.ExternalCpuDirtySerial();
+            const u64 tracked_before = memory_tracker.TrackedWriteSerial();
+            TouchBuffer(buffer, binding.buffer_id);
             SynchronizeBuffer(buffer, binding.device_addr, size);
-        }
-
-        const u32 offset = buffer.Offset(binding.device_addr);
-        if (!memo_hit) {
             buffer.MarkUsage(offset, size);
             if (memo != nullptr && is_written) {
                 memo->valid = false;

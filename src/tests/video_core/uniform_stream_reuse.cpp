@@ -246,6 +246,54 @@ TEST_CASE("Uniform stream reuse spans alive submissions and invalidates recycled
     VideoCommon::ResetUniformStreamReuse<AliveRuntime>();
 }
 
+TEST_CASE("Uniform stream same-tick reuse skips range liveness queries",
+          "[video_core][uniform_stream]") {
+    struct TickRuntime {
+        struct StreamUniformRef {
+            size_t allocation;
+        };
+        std::vector<std::vector<u8>> allocations;
+        StreamUniformRef last{}, bound{};
+        u64 tick{7};
+        mutable u32 alive_queries{};
+        u64 CurrentTick() const {
+            return tick;
+        }
+        StreamUniformRef LastStreamUniformRef() const {
+            return last;
+        }
+        std::span<u8> BindMappedUniformBuffer(size_t, u32, u32 size) {
+            allocations.emplace_back(size);
+            last = bound = StreamUniformRef{allocations.size() - 1};
+            return allocations.back();
+        }
+        void RebindStreamUniform(StreamUniformRef ref, u32 size) {
+            Check(ref.allocation < allocations.size(), "reused a recycled allocation");
+            Check(allocations[ref.allocation].size() == size, "reused wrong allocation size");
+            bound = ref;
+        }
+        bool IsStreamUniformAlive(StreamUniformRef ref) const {
+            ++alive_queries;
+            return ref.allocation < allocations.size();
+        }
+        void NextTick() {
+            ++tick;
+        }
+    };
+    using VideoCommon::BindSmallUniformReusing;
+    Memory memory;
+    TickRuntime runtime;
+    VideoCommon::ResetUniformStreamReuse<TickRuntime>();
+    REQUIRE(BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 32));
+    REQUIRE(runtime.alive_queries == 0);
+    REQUIRE(BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 32));
+    REQUIRE(runtime.alive_queries == 0);
+    runtime.NextTick();
+    REQUIRE(BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 32));
+    REQUIRE(runtime.alive_queries == 1);
+    VideoCommon::ResetUniformStreamReuse<TickRuntime>();
+}
+
 TEST_CASE("Uniform stream small byte helpers cover short and long lengths",
           "[video_core][uniform_stream]") {
     std::array<u8, 4096> a{};

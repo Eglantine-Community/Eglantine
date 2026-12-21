@@ -465,7 +465,6 @@ private:
     u64 delta_handle_shim{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
     std::vector<VideoCommon::SamplerId> delta_samplers;
-    std::vector<VideoCommon::ImageViewInOut> delta_draw_views;
     bool has_render_area_push_constants{};
 
     std::shared_ptr<const PipelineLayouts> layouts;

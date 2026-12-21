@@ -1090,7 +1090,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     built_handle_words.clear();
     bool built_handle_words_ready = true;
     const u64 built_handle_shim = gpu_memory->GetNativeSyncpointShim();
-    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value) {
+    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value, const u8* ptr) {
         if (!built_handle_words_ready) {
             return;
         }
@@ -1100,10 +1100,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             built_handle_words_ready = false;
             return;
         }
-        const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
-        const u8* ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
-                            ? gpu_memory->GetPointer(word_addr)
-                            : nullptr;
+        if (ptr == nullptr) {
+            const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
+            ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
+                      ? gpu_memory->GetPointer(word_addr)
+                      : nullptr;
+        }
         if (ptr == nullptr) {
             built_handle_words_ready = false;
             return;
@@ -1146,6 +1148,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                    (sampled_binding_misses & 15) == 0);
     u32 last_sampler_handle = ~0U;
     VideoCommon::SamplerId last_sampler{};
+    Tegra::MemoryManager::ReadPageCache handle_page{~GPUVAddr{0}, nullptr};
+    const bool cache_handles{
+        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         buffer_cache.UnbindGraphicsStorageBuffers(stage);
@@ -1163,26 +1168,41 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return true;
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        Tegra::MemoryManager::ReadPageCache handle_page{};
-        const bool cache_handles{
-            VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
         const auto read_word{[&](GPUVAddr word_addr) -> u32 {
             if (!cache_handles) {
                 const u32 value = gpu_memory->Read<u32>(word_addr);
-                record_handle_word(word_addr, value);
+                record_handle_word(word_addr, value, nullptr);
                 return value;
             }
-            const u32 value{gpu_memory->ReadU32(word_addr, handle_page)};
-            if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
-                const u32 expected{gpu_memory->Read<u32>(word_addr)};
-                if (value != expected) {
-                    LOG_ERROR(Render_Vulkan, "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
-                              word_addr, value, expected);
-                    record_handle_word(word_addr, expected);
-                    return expected;
+            const u32 offset = static_cast<u32>(word_addr & Core::Memory::YUZU_PAGEMASK);
+            const GPUVAddr page = word_addr - offset;
+            const bool shim_addr = built_handle_shim != 0 && word_addr >= built_handle_shim &&
+                                   word_addr - built_handle_shim <
+                                       Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32);
+            if (!shim_addr && offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE) {
+                if (handle_page.page != page || handle_page.pointer == nullptr) {
+                    handle_page.page = page;
+                    handle_page.pointer = gpu_memory->GetPointer(page);
+                }
+                if (handle_page.pointer != nullptr) [[likely]] {
+                    u32 value;
+                    std::memcpy(&value, handle_page.pointer + offset, sizeof(value));
+                    if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
+                        const u32 expected{gpu_memory->Read<u32>(word_addr)};
+                        if (value != expected) {
+                            LOG_ERROR(Render_Vulkan,
+                                      "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
+                                      word_addr, value, expected);
+                            record_handle_word(word_addr, expected, nullptr);
+                            return expected;
+                        }
+                    }
+                    record_handle_word(word_addr, value, handle_page.pointer + offset);
+                    return value;
                 }
             }
-            record_handle_word(word_addr, value);
+            const u32 value = gpu_memory->Read<u32>(word_addr);
+            record_handle_word(word_addr, value, nullptr);
             return value;
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
@@ -1818,8 +1838,6 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     }
     namespace Profile = VideoCommon::Nx2Profile;
     const auto& regs{maxwell3d->regs};
-    delta_draw_views.assign(delta_views.begin(), delta_views.end());
-    texture_cache.ReplaceAttachmentFeedbackViews(delta_draw_views);
     buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
     {
         Profile::Scope scope{Profile::Zone::ReadHandles};
@@ -1840,7 +1858,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     }
     {
         Profile::Scope scope{Profile::Zone::TextureBuffers};
-        VideoCommon::ImageViewInOut* texture_buffer_it{delta_draw_views.data()};
+        VideoCommon::ImageViewInOut* texture_buffer_it{delta_views.data()};
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (!configured_stages[stage]) {
                 continue;
@@ -1902,7 +1920,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     RescalingPushConstant rescaling;
     RenderAreaPushConstant render_area;
     const VideoCommon::SamplerId* samplers_it{delta_samplers.data()};
-    const VideoCommon::ImageViewInOut* views_it{delta_draw_views.data()};
+    const VideoCommon::ImageViewInOut* views_it{delta_views.data()};
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         if (!configured_stages[stage]) {
             continue;
@@ -1933,7 +1951,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
         texture_cache.UpdateRenderTargets(false);
-        const std::span<const VideoCommon::ImageViewInOut> view_span{delta_draw_views};
+        const std::span<const VideoCommon::ImageViewInOut> view_span{delta_views};
         if (!view_span.empty()) {
             texture_cache.CheckFeedbackLoop(view_span);
         }

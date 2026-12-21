@@ -81,11 +81,21 @@ inline u32 VertexRepackMask(const Tegra::Engines::Maxwell3D::Regs& regs) {
     if (!VertexRepackEnabled()) {
         return 0;
     }
+    u32 stride69 = 0;
+    for (u32 binding = 0; binding < regs.vertex_streams.size(); ++binding) {
+        if (regs.vertex_streams[binding].stride != 69) {
+            continue;
+        }
+        stride69 |= 1U << binding;
+    }
+    if (stride69 == 0) {
+        return 0;
+    }
     u32 candidates = 0;
     u32 excluded = 0;
     for (const auto& attribute : regs.vertex_attrib_format) {
         const u32 binding = attribute.buffer;
-        if (attribute.constant || regs.vertex_streams[binding].stride != 69) {
+        if (attribute.constant || (stride69 & (1U << binding)) == 0) {
             continue;
         }
         if (attribute.size == Attribute::Size::Invalid) {
