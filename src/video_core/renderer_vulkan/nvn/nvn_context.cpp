@@ -1794,7 +1794,7 @@ void Context::Impl::CompleteMain() {
                     }
                     if (target < large_staging_cache.size() &&
                         (!large_staging_cache[target] || buf_size > smallest)) {
-                        large_staging_cache[target] = std::move(buffer);
+                        std::swap(large_staging_cache[target], buffer);
                     }
                 }
             }
