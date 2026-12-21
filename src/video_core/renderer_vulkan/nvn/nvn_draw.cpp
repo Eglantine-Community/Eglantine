@@ -2471,7 +2471,9 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     input.depth_mode = Debug::Get().depth_mode >= 0
                            ? static_cast<u32>(Debug::Get().depth_mode)
                            : impl.device_depth_mode.load(std::memory_order_relaxed);
-    input.window_origin = impl.device_window_origin.load(std::memory_order_relaxed);
+    if (lookahead) {
+        input.window_origin = impl.device_window_origin.load(std::memory_order_relaxed);
+    }
     const RenderPassKey targets = lookahead ? lookahead->targets : MakePassKey();
     std::array<u64, GRAPHICS_STAGE_COUNT> programs;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
@@ -2832,7 +2834,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
 void DrawContext::ApplyDynamicState(const GraphicsPipeline& active) {
     vk::CommandBuffer cmd = host->HostCmd();
     const u32 count = active.viewport_count;
-    const bool lower_left = impl.device_window_origin.load(std::memory_order_relaxed) == 0;
+    const bool lower_left = fixed.window_origin == 0;
     if (lower_left != last_viewport_lower_left) {
         dynamic_dirty |= DIRTY_VIEWPORT;
         last_viewport_lower_left = lower_left;
@@ -3091,6 +3093,11 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             hold = ~size_t{0};
         }
     } diag_hold_release{diag_hold};
+    const u32 window_origin = impl.device_window_origin.load(std::memory_order_relaxed);
+    if (fixed.window_origin != window_origin) {
+        fixed.window_origin = window_origin;
+        pipeline_dirty = true;
+    }
     bool awaiting_async = false;
     std::shared_ptr<GraphicsPipeline> active = ResolvePipeline(mode, element_count, awaiting_async);
     if (!active) {
