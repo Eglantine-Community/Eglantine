@@ -1957,6 +1957,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         }
         case VC::DescriptorKind::StorageTexelBuffer: {
             bool usable = true;
+            storage_texel_writes.clear();
             for (u32 i = 0; i < count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
@@ -1966,10 +1967,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 const std::shared_ptr<Texture>& texture =
                     TextureOfId(VC::TextureIdOf(texture_word));
                 const bool is_buffer = texture && IsTextureBuffer(*texture);
-                const VkBufferView view =
-                    is_buffer ? StorageTexelBufferView(texture.get(), plan) : VK_NULL_HANDLE;
+                BufferRef ref;
+                u64 bytes = 0;
+                const VkBufferView view = is_buffer
+                                              ? StorageTexelBufferView(texture.get(), ref, bytes)
+                                              : VK_NULL_HANDLE;
                 if (view == VK_NULL_HANDLE) {
                     note(DescReason::TexelBuffer);
+                } else {
+                    storage_texel_writes.push_back({ref, bytes});
                 }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
@@ -1979,6 +1985,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 host->HostUnsupported("Draw", "a storage texel buffer could not be viewed in its pool");
                 scratch_template_ok = false;
                 continue;
+            }
+            for (const auto& [ref, bytes] : storage_texel_writes) {
+                if (!shadows.empty()) {
+                    FlushShadowsOverlapping(*ref.pool, ref.pool_offset, bytes);
+                }
+                plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO,
+                              false, false, ref.direct_imported);
             }
             break;
         }
@@ -2044,21 +2057,21 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     return true;
 }
 
-VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, DrawPlan& plan) {
+VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, BufferRef& ref,
+                                                 u64& bytes) {
     InFlight& flight = host->HostFlight();
     if (storage_texel_views_seq != flight.seq) {
         storage_texel_views.clear();
         storage_texel_views_seq = flight.seq;
     }
     const VC::TextureDesc& desc = texture->desc;
-    const u64 bytes =
-        u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture->host.pixel_format);
+    bytes = u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture->host.pixel_format);
     const auto it = impl.pools.find(desc.pool_serial);
-    if (it == impl.pools.end() || bytes == 0) {
+    if (it == impl.pools.end() || bytes == 0 || desc.pool_offset >= it->second->size ||
+        bytes > it->second->size - desc.pool_offset) {
         return VK_NULL_HANDLE;
     }
     const u64 guest = it->second->address + desc.pool_offset;
-    BufferRef ref;
     if (!ResolveBuffer(guest, bytes, true, ref, ShadowPolicy::Defer) || !ref.buffer ||
         ref.pool == nullptr) {
         return VK_NULL_HANDLE;
@@ -2068,11 +2081,6 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, DrawPla
     if (ref.offset % alignment != 0) {
         return VK_NULL_HANDLE;
     }
-    if (!shadows.empty()) {
-        FlushShadowsOverlapping(*ref.pool, ref.pool_offset, bytes);
-    }
-    plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO, false, false,
-                  ref.direct_imported);
     const VkFormat format = texture->host.format;
     for (const StorageTexelView& entry : storage_texel_views) {
         if (entry.address == guest && entry.size == bytes && entry.format == format &&

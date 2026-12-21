@@ -1140,8 +1140,10 @@ private:
         VkBufferView view;
     };
     std::vector<StorageTexelView> storage_texel_views;
+    std::vector<std::pair<BufferRef, u64>> storage_texel_writes;
     u64 storage_texel_views_seq{~u64{0}};
-    [[nodiscard]] VkBufferView StorageTexelBufferView(const Texture* texture, DrawPlan& plan);
+    [[nodiscard]] VkBufferView StorageTexelBufferView(const Texture* texture, BufferRef& ref,
+                                                      u64& bytes);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 
