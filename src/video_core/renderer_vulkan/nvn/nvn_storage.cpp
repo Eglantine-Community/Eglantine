@@ -565,9 +565,12 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
         return false;
     }
     const bool terrain = s.sparse && mario_kart_world && IsMkwTerrainMap(s);
-    if (!terrain && s.sparse && s.image && !will_overwrite && s.checked_seq == seq &&
-        !s.sparse->HasWork()) {
-        return false;
+    if (s.sparse && s.image && !will_overwrite && s.checked_seq == seq &&
+        !s.sparse->HasWork() && (scaled_ok || !Rescale::NativeIsStale(s.scale_state))) {
+        if (!terrain || (s.pool_index && s.pool_index_epoch == storage_index_epoch &&
+                         static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen)) {
+            return false;
+        }
     }
     if (!(scaled_ok && !will_overwrite && s.HasNewerTwin()) && !EnsureImage(s)) {
         return false;
@@ -588,6 +591,10 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
         }
         if (terrain) {
             const auto it = storage_index.find(s.pool_serial);
+            if (it != storage_index.end()) {
+                s.pool_index = &it->second;
+                s.pool_index_epoch = storage_index_epoch;
+            }
             if (it != storage_index.end() && it->second.write_gen != s.pool_gen_seen) {
                 const auto& index = it->second;
                 const u64 end = s.pool_offset + s.layout.size;

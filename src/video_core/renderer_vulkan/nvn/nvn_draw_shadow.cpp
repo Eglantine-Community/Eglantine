@@ -98,11 +98,26 @@ void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
             const auto cause = plan.raw_global ? &DrawCounters::shadow_flush_raw
                                                : &DrawCounters::shadow_flush_conflict;
             const ShadowCopyBatch batch{*this};
+            thread_local std::vector<Shadow> pending;
+            pending.clear();
             for (size_t i = shadows.size(); i-- > 0;) {
-                if (decision.flush_mask.test(i)) {
-                    FlushShadow(i, cause);
+                if (!decision.flush_mask.test(i)) {
+                    continue;
                 }
+                if (!shadows[i].mirror) {
+                    if (!pending.empty()) {
+                        WriteBackMirrorEntries(pending, cause);
+                        pending.clear();
+                    }
+                    FlushShadow(i, cause);
+                    continue;
+                }
+                pending.push_back(shadows[i]);
+                ++shadow_revision;
+                indexed_shadows = 0;
+                shadows.erase(shadows.begin() + static_cast<std::ptrdiff_t>(i));
             }
+            WriteBackMirrorEntries(pending, cause);
         }
     }
     if (impl.pool_mirror_mode != 0) {
@@ -443,16 +458,31 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
     }
     host->HostBeginBufferOp(accesses);
+    std::array<VkBufferCopy, MAX_LIVE_SHADOWS> regions;
+    size_t count = 0;
+    VkBuffer source{};
+    VkBuffer destination{};
+    const auto flush = [&] {
+        if (count != 0) {
+            host->HostCmd().CopyBuffer(source, destination, std::span{regions}.first(count));
+            count = 0;
+        }
+    };
     for (Shadow& entry : shadows) {
         if (!entry.snapshot_pending) {
             continue;
         }
         entry.snapshot_pending = false;
-        const VkBufferCopy region{.srcOffset = entry.begin,
-                                  .dstOffset = entry.snapshot_offset,
-                                  .size = entry.end - entry.begin};
-        host->HostCmd().CopyBuffer(entry.buffer, entry.snapshot, region);
+        if (entry.buffer != source || entry.snapshot != destination) {
+            flush();
+            source = entry.buffer;
+            destination = entry.snapshot;
+        }
+        regions[count++] = {.srcOffset = entry.begin,
+                            .dstOffset = entry.snapshot_offset,
+                            .size = entry.end - entry.begin};
     }
+    flush();
     host->HostEndBufferOp();
 }
 
