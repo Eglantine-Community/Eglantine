@@ -22,6 +22,7 @@
 #include "common/cityhash.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "common/zstd_compression.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -210,10 +211,10 @@ size_t NumAttachments(const FixedPipelineState& state) {
 }
 
 template <typename Spec>
-bool Passes(const std::array<VkShaderModule, NUM_STAGES>& modules,
+bool Passes(const std::array<bool, NUM_STAGES>& stages,
             const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-        if (!Spec::enabled_stages[stage] && modules[stage]) {
+        if (!Spec::enabled_stages[stage] && stages[stage]) {
             return false;
         }
         const auto& info{stage_infos[stage]};
@@ -244,11 +245,11 @@ bool Passes(const std::array<VkShaderModule, NUM_STAGES>& modules,
 using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool, bool);
 
 template <typename Spec, typename... Specs>
-ConfigureFuncPtr FindSpec(const std::array<VkShaderModule, NUM_STAGES>& modules,
+ConfigureFuncPtr FindSpec(const std::array<bool, NUM_STAGES>& stages,
                           const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
     if constexpr (sizeof...(Specs) > 0) {
-        if (!Passes<Spec>(modules, stage_infos)) {
-            return FindSpec<Specs...>(modules, stage_infos);
+        if (!Passes<Spec>(stages, stage_infos)) {
+            return FindSpec<Specs...>(stages, stage_infos);
         }
     }
     return GraphicsPipeline::MakeConfigureSpecFunc<Spec>();
@@ -329,10 +330,10 @@ void ReportLibraryBuild(LibraryBuild kind, std::chrono::steady_clock::duration t
     window = now;
 }
 
-ConfigureFuncPtr ConfigureFunc(const std::array<VkShaderModule, NUM_STAGES>& modules,
+ConfigureFuncPtr ConfigureFunc(const std::array<bool, NUM_STAGES>& stages,
                                const std::array<Shader::Info, NUM_STAGES>& infos) {
     return FindSpec<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec, SimpleImageSpec,
-                    DefaultSpec>(modules, infos);
+                    DefaultSpec>(stages, infos);
 }
 }
 
@@ -345,7 +346,8 @@ GraphicsPipeline::GraphicsPipeline(
     PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
     const GraphicsPipelineCacheKey& key_, std::array<vk::ShaderModule, NUM_STAGES> stages,
     const std::array<const Shader::Info*, NUM_STAGES>& infos,
-    std::function<std::array<vk::ShaderModule, NUM_STAGES>()> emit_stages,
+    std::array<std::vector<u32>, NUM_STAGES> stage_spirv,
+    std::function<std::array<std::vector<u32>, NUM_STAGES>()> emit_stages,
     std::optional<MeshEmulationSetup> mesh_emulation_,
     std::shared_ptr<const GraphicsShaderSet> shader_set_,
     GraphicsPipelineLibraryCache* library_cache_, Common::ThreadWorker* library_part_workers_,
@@ -363,6 +365,10 @@ GraphicsPipeline::GraphicsPipeline(
         if (key.state.color_formats[i] != static_cast<u8>(Tegra::RenderTargetFormat::NONE)) {
             color_slots |= 1U << i;
         }
+    }
+    std::array<bool, NUM_STAGES> stage_present{};
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        stage_present[stage] = infos[stage] != nullptr;
     }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         modules[stage] = shader_set ? *shader_set->modules[stage] : *spv_modules[stage];
@@ -590,7 +596,9 @@ GraphicsPipeline::GraphicsPipeline(
     }
 
     const auto queued_at = std::chrono::steady_clock::now();
-    auto func{[this, shader_notify, &render_pass_cache, pipeline_statistics, queued_at] {
+    auto func{[this, shader_notify, &render_pass_cache, pipeline_statistics, queued_at, stage_present,
+               stage_spirv = std::move(stage_spirv),
+               emit_stages = std::move(emit_stages)]() mutable {
         const auto started_at = std::chrono::steady_clock::now();
         const auto complete = [&] {
             if (shader_notify) {
@@ -611,6 +619,35 @@ GraphicsPipeline::GraphicsPipeline(
                 return;
             }
             try {
+                if (emit_stages) {
+                    stage_spirv = emit_stages();
+                    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+                        if (stage_spirv[stage].empty()) {
+                            if (stage_present[stage]) {
+                                LOG_ERROR(Render_Vulkan,
+                                          "Graphics pipeline {:016x} rebuild had no SPIR-V for stage "
+                                          "{}",
+                                          key.Hash(), stage);
+                                return;
+                            }
+                            continue;
+                        }
+                        const VkResult status =
+                            BuildShader(device, stage_spirv[stage], spv_modules[stage]);
+                        if (status != VK_SUCCESS) {
+                            LOG_ERROR(Render_Vulkan,
+                                      "Vulkan rejected graphics shader {:016x}: {}",
+                                      key.unique_hashes[stage + 1], vk::Exception(status).what());
+                            return;
+                        }
+                        modules[stage] = *spv_modules[stage];
+                        if (device.HasDebuggingToolAttached()) {
+                            const std::string name{
+                                fmt::format("Shader {:016x}", key.unique_hashes[stage + 1])};
+                            spv_modules[stage].SetObjectNameEXT(name.c_str());
+                        }
+                    }
+                }
                 Validate();
                 MakePipeline(render_pass);
             } catch (const vk::Exception& exception) {
@@ -636,6 +673,15 @@ GraphicsPipeline::GraphicsPipeline(
                               exception.what());
                 }
             }
+            for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+                if (!stage_spirv[stage].empty()) {
+                    kept_spirv[stage] = Common::Compression::CompressDataZSTD(
+                        reinterpret_cast<const u8*>(stage_spirv[stage].data()),
+                        stage_spirv[stage].size() * sizeof(u32), 1);
+                    kept_spirv[stage].shrink_to_fit();
+                }
+            }
+            stage_spirv = {};
             for (vk::ShaderModule& module : spv_modules) {
                 module.reset();
             }
@@ -646,7 +692,7 @@ GraphicsPipeline::GraphicsPipeline(
             QueueLibraryParts(render_pass_cache);
         }
     }};
-    configure_func = ConfigureFunc(modules, stage_infos);
+    configure_func = ConfigureFunc(stage_present, stage_infos);
     build_task = std::move(func);
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
@@ -656,6 +702,35 @@ GraphicsPipeline::GraphicsPipeline(
     } else {
         RunBuild();
     }
+}
+
+u64 KeptGraphicsStages::Bytes() const noexcept {
+    u64 bytes = sizeof(*this);
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        bytes += spirv[stage].size() + (infos[stage] ? sizeof(Shader::Info) : 0);
+    }
+    if (mesh_emulation) {
+        bytes += (mesh_emulation->vertex_spirv.size() + mesh_emulation->distribution_spirv.size()) *
+                 sizeof(u32);
+    }
+    return bytes;
+}
+
+bool KeptGraphicsStages::HasStages() const noexcept {
+    return std::ranges::any_of(infos, [](const auto& info) { return info != nullptr; });
+}
+
+KeptGraphicsStages GraphicsPipeline::TakeKeptStages() {
+    KeptGraphicsStages kept{
+        .spirv = std::move(kept_spirv),
+        .mesh_emulation = mesh_emulation,
+    };
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        if (!kept.spirv[stage].empty()) {
+            kept.infos[stage] = std::make_unique<Shader::Info>(stage_infos[stage]);
+        }
+    }
+    return kept;
 }
 
 bool GraphicsPipeline::Nx2MayWriteMemory() const noexcept {

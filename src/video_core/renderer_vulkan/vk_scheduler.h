@@ -15,12 +15,15 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <queue>
 #include <span>
+#include <vector>
 
 #include "common/alignment.h"
 #include "common/common_types.h"
@@ -157,6 +160,10 @@ public:
         return state.renderpass != VK_NULL_HANDLE;
     }
 
+    [[nodiscard]] bool IsBetweenRenderPasses() const {
+        return state.renderpass == VK_NULL_HANDLE && deferred_clear.framebuffer == nullptr;
+    }
+
     [[nodiscard]] GraphicsPipeline* BoundGraphicsPipeline() const noexcept {
         return state.graphics_pipeline;
     }
@@ -238,6 +245,85 @@ public:
         }
         DispatchWork();
         (void)chunk->Record(command);
+    }
+
+    template <typename T, typename BuildCmd>
+    void RecordWithArray(std::span<const T> items, BuildCmd&& build_cmd) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        commands_pending = true;
+        if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
+            VideoCommon::GpuSplit::CheckOwner("Scheduler::RecordWithArray");
+        }
+        if (uploads_pending) {
+            FlushUploads();
+        }
+        const auto wrap = [&](std::span<const T> span) {
+            return [fn = build_cmd(span)](vk::CommandBuffer cmdbuf) { fn(cmdbuf); };
+        };
+        if (items.size_bytes() <= 0x4000) {
+            if (chunk->RecordWithSpan<true>(items, wrap)) {
+                return;
+            }
+            if (pass_held && HoldFullPassChunk() && chunk->RecordWithSpan<true>(items, wrap)) {
+                return;
+            }
+            DispatchWork();
+        }
+        std::vector<T> fallback(items.begin(), items.end());
+        auto cmd = [data = std::move(fallback),
+                    build = std::forward<BuildCmd>(build_cmd)](vk::CommandBuffer cmdbuf) {
+            build(std::span<const T>{data})(cmdbuf);
+        };
+        if (chunk->Record<true>(cmd)) {
+            return;
+        }
+        if (pass_held && HoldFullPassChunk()) {
+            (void)chunk->Record<true>(cmd);
+            return;
+        }
+        DispatchWork();
+        (void)chunk->Record<true>(cmd);
+    }
+
+    template <typename T1, typename T2, typename BuildCmd>
+    void RecordWithTwoArrays(std::span<const T1> items1, std::span<const T2> items2,
+                             BuildCmd&& build_cmd) {
+        static_assert(std::is_trivially_copyable_v<T1> && std::is_trivially_copyable_v<T2>);
+        commands_pending = true;
+        if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
+            VideoCommon::GpuSplit::CheckOwner("Scheduler::RecordWithTwoArrays");
+        }
+        if (uploads_pending) {
+            FlushUploads();
+        }
+        const auto wrap = [&](std::span<const T1> s1, std::span<const T2> s2) {
+            return [fn = build_cmd(s1, s2)](vk::CommandBuffer cmdbuf) { fn(cmdbuf); };
+        };
+        if (items1.size_bytes() + items2.size_bytes() <= 0x4000) {
+            if (chunk->RecordWithTwoSpans<true>(items1, items2, wrap)) {
+                return;
+            }
+            if (pass_held && HoldFullPassChunk() &&
+                chunk->RecordWithTwoSpans<true>(items1, items2, wrap)) {
+                return;
+            }
+            DispatchWork();
+        }
+        std::vector<T1> fb1(items1.begin(), items1.end());
+        std::vector<T2> fb2(items2.begin(), items2.end());
+        auto cmd = [d1 = std::move(fb1), d2 = std::move(fb2),
+                    build = std::forward<BuildCmd>(build_cmd)](vk::CommandBuffer cmdbuf) {
+            build(std::span<const T1>{d1}, std::span<const T2>{d2})(cmdbuf);
+        };
+        if (chunk->Record<true>(cmd)) {
+            return;
+        }
+        if (pass_held && HoldFullPassChunk()) {
+            (void)chunk->Record<true>(cmd);
+            return;
+        }
+        DispatchWork();
+        (void)chunk->Record<true>(cmd);
     }
 
     [[nodiscard]] bool CanHoistUpload() const {
@@ -488,6 +574,84 @@ private:
                 first = last;
             }
             command_offset += sizeof(FuncType);
+            return true;
+        }
+
+        template <bool SingleBuffer = true, typename T, typename BuildCmd>
+        bool RecordWithSpan(std::span<const T> items, BuildCmd&& build_cmd) {
+            using CmdT = decltype(build_cmd(std::span<const T>{}));
+            using FuncType = TypedCommand<CmdT, SingleBuffer>;
+            static_assert(sizeof(FuncType) < sizeof(data), "Lambda is too large");
+            static_assert(alignof(T) <= alignof(std::max_align_t));
+
+            const size_t cmd_off = Common::AlignUp(command_offset, alignof(FuncType));
+            if (cmd_off > sizeof(data) || sizeof(FuncType) > sizeof(data) - cmd_off) {
+                return false;
+            }
+            const size_t arr_off = Common::AlignUp(cmd_off + sizeof(FuncType), alignof(T));
+            const size_t arr_bytes = items.size_bytes();
+            if (arr_off > sizeof(data) || arr_bytes > sizeof(data) - arr_off) {
+                return false;
+            }
+            T* const dst = reinterpret_cast<T*>(data.data() + arr_off);
+            if (arr_bytes != 0) {
+                std::memcpy(dst, items.data(), arr_bytes);
+            }
+            auto cmd = build_cmd(std::span<const T>{dst, items.size()});
+            Command* const current_last = last;
+            last = new (data.data() + cmd_off) FuncType(std::move(cmd));
+
+            if (current_last) {
+                current_last->SetNext(last);
+            } else {
+                first = last;
+            }
+            command_offset = arr_off + arr_bytes;
+            return true;
+        }
+
+        template <bool SingleBuffer = true, typename T1, typename T2, typename BuildCmd>
+        bool RecordWithTwoSpans(std::span<const T1> items1, std::span<const T2> items2,
+                                BuildCmd&& build_cmd) {
+            using CmdT = decltype(build_cmd(std::span<const T1>{}, std::span<const T2>{}));
+            using FuncType = TypedCommand<CmdT, SingleBuffer>;
+            static_assert(sizeof(FuncType) < sizeof(data), "Lambda is too large");
+            static_assert(alignof(T1) <= alignof(std::max_align_t));
+            static_assert(alignof(T2) <= alignof(std::max_align_t));
+
+            const size_t cmd_off = Common::AlignUp(command_offset, alignof(FuncType));
+            if (cmd_off > sizeof(data) || sizeof(FuncType) > sizeof(data) - cmd_off) {
+                return false;
+            }
+            const size_t arr1_off = Common::AlignUp(cmd_off + sizeof(FuncType), alignof(T1));
+            const size_t arr1_bytes = items1.size_bytes();
+            if (arr1_off > sizeof(data) || arr1_bytes > sizeof(data) - arr1_off) {
+                return false;
+            }
+            const size_t arr2_off = Common::AlignUp(arr1_off + arr1_bytes, alignof(T2));
+            const size_t arr2_bytes = items2.size_bytes();
+            if (arr2_off > sizeof(data) || arr2_bytes > sizeof(data) - arr2_off) {
+                return false;
+            }
+            T1* const dst1 = reinterpret_cast<T1*>(data.data() + arr1_off);
+            if (arr1_bytes != 0) {
+                std::memcpy(dst1, items1.data(), arr1_bytes);
+            }
+            T2* const dst2 = reinterpret_cast<T2*>(data.data() + arr2_off);
+            if (arr2_bytes != 0) {
+                std::memcpy(dst2, items2.data(), arr2_bytes);
+            }
+            auto cmd = build_cmd(std::span<const T1>{dst1, items1.size()},
+                                 std::span<const T2>{dst2, items2.size()});
+            Command* const current_last = last;
+            last = new (data.data() + cmd_off) FuncType(std::move(cmd));
+
+            if (current_last) {
+                current_last->SetNext(last);
+            } else {
+                first = last;
+            }
+            command_offset = arr2_off + arr2_bytes;
             return true;
         }
 

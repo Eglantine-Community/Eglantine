@@ -242,12 +242,16 @@ void Scheduler::RecordUpload(VkBuffer src, VkBuffer dst, std::span<const VkBuffe
 }
 
 void Scheduler::FlushUploads() {
-    auto command = [copies = upload_batch->copies, groups = upload_batch->groups](
-                       vk::CommandBuffer cmdbuf) { UploadBatch::Record(cmdbuf, copies, groups); };
+    uploads_pending = false;
+    RecordWithTwoArrays<VkBufferCopy, UploadBatch::Group>(
+        upload_batch->copies, upload_batch->groups,
+        [](std::span<const VkBufferCopy> copies, std::span<const UploadBatch::Group> groups) {
+            return [copies, groups](vk::CommandBuffer cmdbuf) {
+                UploadBatch::Record(cmdbuf, copies, groups);
+            };
+        });
     upload_batch->copies.clear();
     upload_batch->groups.clear();
-    uploads_pending = false;
-    Record(std::move(command));
 }
 
 void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass renderpass,

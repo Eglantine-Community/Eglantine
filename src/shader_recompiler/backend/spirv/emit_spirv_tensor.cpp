@@ -53,7 +53,7 @@ CooperativeHmmaTypes DefineCooperativeHmmaTypes(Sirit::Module& module, Id u32_ty
 }
 
 Id EmitCooperativeHmma(Sirit::Module& module, const CooperativeHmmaTypes& types, Id u32_type,
-                       Id u32x2_type, Id a, Id b, Id c) {
+                       Id u32x2_type, Id a, Id b, Id c, u32 depth = 16) {
     const auto insert_word{[&](Id matrix_type, Id matrix, Id vector, u32 word, u32 slot) {
         const Id halves{module.OpBitcast(types.float16x2,
                                          module.OpCompositeExtract(u32_type, vector, word))};
@@ -64,15 +64,32 @@ Id EmitCooperativeHmma(Sirit::Module& module, const CooperativeHmmaTypes& types,
         }
         return matrix;
     }};
+    const auto insert_zero_word{[&](Id matrix_type, Id matrix, u32 slot) {
+        const Id zero_half{module.OpBitcast(types.float16x2, module.Constant(u32_type, 0U))};
+        for (u32 half = 0; half < 2; ++half) {
+            matrix = module.OpCompositeInsert(
+                matrix_type, module.OpCompositeExtract(types.float16, zero_half, half), matrix,
+                slot * 2 + half);
+        }
+        return matrix;
+    }};
     constexpr std::array<u32, 4> a_words{0, 2, 1, 3};
     Id matrix_a{module.OpUndef(types.matrix_a)};
     for (u32 slot = 0; slot < a_words.size(); ++slot) {
-        matrix_a = insert_word(types.matrix_a, matrix_a, a, a_words[slot], slot);
+        if (depth == 8 && a_words[slot] >= 2) {
+            matrix_a = insert_zero_word(types.matrix_a, matrix_a, slot);
+        } else {
+            matrix_a = insert_word(types.matrix_a, matrix_a, a, a_words[slot], slot);
+        }
     }
     Id matrix_b{module.OpUndef(types.matrix_b)};
     Id matrix_c{module.OpUndef(types.matrix_c)};
     for (u32 slot = 0; slot < 2; ++slot) {
-        matrix_b = insert_word(types.matrix_b, matrix_b, b, slot, slot);
+        if (depth == 8 && slot >= 1) {
+            matrix_b = insert_zero_word(types.matrix_b, matrix_b, slot);
+        } else {
+            matrix_b = insert_word(types.matrix_b, matrix_b, b, slot, slot);
+        }
         matrix_c = insert_word(types.matrix_c, matrix_c, c, slot, slot);
     }
     const Id matrix_d{module.OpSelect(types.matrix_c, matrix_a, matrix_b, matrix_c)};
@@ -99,7 +116,7 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
                 ctx.error.emplace(EmitError::Kind::Logic, "Invalid software HMMA depth");
                 return;
             }
-            if (depth == 16 && cooperative) {
+            if (cooperative) {
                 if (!ctx.cooperative_hmma) {
                     ctx.cooperative_hmma =
                         DefineCooperativeHmmaTypes(ctx, ctx.U32[1], ctx.profile.supported_spirv);
@@ -230,8 +247,9 @@ Id EmitTensorMulAdd(EmitContext& ctx, IR::Inst* inst, Id a, Id b, Id c) {
     if (depth != 8 && depth != 16) {
         throw NotImplementedException("Unsupported matrix multiply depth");
     }
-    if (depth == 16 && ctx.cooperative_hmma) {
-        return EmitCooperativeHmma(ctx, *ctx.cooperative_hmma, ctx.U32[1], ctx.U32[2], a, b, c);
+    if ((depth == 8 || depth == 16) && ctx.cooperative_hmma) {
+        return EmitCooperativeHmma(ctx, *ctx.cooperative_hmma, ctx.U32[1], ctx.U32[2], a, b, c,
+                                   depth);
     }
     return ctx.OpFunctionCall(ctx.U32[2], ctx.software_matrix_functions[depth == 16], a, b, c);
 }

@@ -237,6 +237,7 @@ add_library(video_core STATIC
     renderer_vulkan/framebuffer_limits.h
     renderer_vulkan/maxwell_to_vk.cpp
     renderer_vulkan/maxwell_to_vk.h
+    renderer_vulkan/mesh_vertex_input.h
     renderer_vulkan/present/pass_recorder.h
     renderer_vulkan/vk_pipeline_library.cpp
     renderer_vulkan/vk_pipeline_library.h
@@ -359,6 +360,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_write_back.h
     renderer_vulkan/pipeline_cache_dir.cpp
     renderer_vulkan/pipeline_cache_dir.h
+    renderer_vulkan/pipeline_eviction_policy.h
     renderer_vulkan/pipeline_helper.h
     renderer_vulkan/pipeline_optimization.h
     renderer_vulkan/pipeline_statistics.cpp
@@ -469,6 +471,7 @@ add_library(video_core STATIC
     shader_environment.cpp
     shader_environment.h
     load_progress.h
+    bounded_store.h
     stage_cache.cpp
     stage_cache.h
     shader_handle_program.h

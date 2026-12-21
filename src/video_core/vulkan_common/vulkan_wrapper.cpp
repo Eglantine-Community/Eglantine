@@ -117,6 +117,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
 #define VK_COMMAND(name) X(name);
 #include "video_core/vulkan_common/vulkan_commands.inc"
 #undef VK_COMMAND
+    X(vkCmdUpdateBuffer);
     X(vkCreateBuffer);
     X(vkCreateBufferView);
     X(vkCreateCommandPool);

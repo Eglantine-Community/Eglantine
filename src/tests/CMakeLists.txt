@@ -41,11 +41,13 @@ add_executable(tests
     video_core/ampere_logged_numeric.cpp
     video_core/pipeline_optimization.cpp
     video_core/spirv_screen_linear.cpp
+    video_core/spirv_uniform_image_index.cpp
     video_core/spirv_nan_safe_min_max.cpp
     video_core/spirv_atomic_retry.cpp
     video_core/spirv_storage_alignment.cpp
     video_core/spirv_fragment_shuffle.cpp
     video_core/mesh_fallback.cpp
+    video_core/mesh_vertex_input.cpp
     video_core/spirv_software_matrix.cpp
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
@@ -107,9 +109,12 @@ add_executable(tests
     video_core/nx2_perf_query_callback.cpp
     video_core/nx2_perf_switches.cpp
     video_core/memory_manager_runs.cpp
+    video_core/shader_object_pool.cpp
     video_core/nx2_sparse_residency.cpp
     video_core/spirv_storage_alignment.cpp
     video_core/pipeline_cache_dir.cpp
+    video_core/pipeline_eviction_policy.cpp
+    video_core/bounded_store.cpp
     video_core/pipeline_optimization.cpp
     video_core/spirv_atomic_retry.cpp
     video_core/spirv_fragment_shuffle.cpp
@@ -149,6 +154,7 @@ add_executable(tests
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_surface.cpp
     video_core/vk_timeline_waits.cpp
+    video_core/submission_policy.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
     video_core/nvn_storage_descriptor.cpp
