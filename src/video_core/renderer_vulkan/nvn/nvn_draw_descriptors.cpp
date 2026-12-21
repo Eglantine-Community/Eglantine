@@ -1955,7 +1955,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     const bool written =
                         ref.pool != nullptr
                             ? StorageTexelWritten(ref.pool->address + ref.pool_offset, bytes)
-                            : guest != 0 && StorageTexelWritten(guest, bytes);
+                            : guest != 0 && (StorageTexelWritten(guest, bytes) ||
+                                             StorageTexelRunsWritten(*texture, guest, bytes));
                     if (written) {
                         if (pool_view == VK_NULL_HANDLE) {
                             ++counters.descriptors_unsupported;
@@ -2145,6 +2146,25 @@ VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef&
     flight.keepalive.push_back(std::move(view));
     storage_texel_views.push_back({guest, bytes, format, ref.buffer, ref.offset, handle});
     return handle;
+}
+
+bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64 bytes) {
+    const auto pool = impl.pools.find(texture.desc.pool_serial);
+    if (pool == impl.pools.end() || !pool->second->IsVirtual()) {
+        return false;
+    }
+    constexpr u64 PAGE = 4096;
+    for (u64 offset = 0; offset < bytes;) {
+        const u64 address = guest + offset;
+        const u64 length = (std::min)(PAGE - address % PAGE, bytes - offset);
+        BufferRef run;
+        if (ResolveBuffer(address, length, false, run, ShadowPolicy::Defer) && run.pool != nullptr &&
+            StorageTexelWritten(run.pool->address + run.pool_offset, length)) {
+            return true;
+        }
+        offset += length;
+    }
+    return false;
 }
 
 bool DrawContext::StorageTexelWritten(u64 begin, u64 bytes) const {
