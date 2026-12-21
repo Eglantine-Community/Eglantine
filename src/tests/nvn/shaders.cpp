@@ -1089,6 +1089,19 @@ TEST_CASE("NVN layout keeps both words of a uniform-buffer handle pair", "[nvn][
     CHECK(layout.bindings[1].supported);
 }
 
+TEST_CASE("NVN layout rejects a uniform-buffer handle pair with an integer sampled type",
+          "[nvn][shaders]") {
+    Shader::Info info;
+    info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, true, true, 3,
+                                        0x10, 0, 4, 0x20, 0, 1, 0});
+    const StageInfo stages[] = {{ShaderStage::Fragment, info}};
+    const auto layout = BuildDescriptorLayout(stages);
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.bindings.size() == 1);
+    CHECK_FALSE(layout.bindings[0].supported);
+    CHECK(layout.bindings[0].issue.find("integer sampled type") != std::string::npos);
+}
+
 TEST_CASE("NVN layout keeps the sampler word of a uniform-buffer handle array fixed",
           "[nvn][shaders]") {
     Shader::Info info;

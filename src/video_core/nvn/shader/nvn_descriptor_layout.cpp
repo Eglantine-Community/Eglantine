@@ -155,6 +155,15 @@ void ApplyHandles(DescriptorBinding& binding, HandleResult&& handles) {
     }
 }
 
+void RejectIntegerUniformPair(DescriptorBinding& binding) {
+    if (binding.supported && binding.is_integer &&
+        binding.texture.source == HandleSource::UniformBuffer &&
+        binding.sampler.source == HandleSource::UniformBuffer) {
+        binding.supported = false;
+        binding.issue = "two uniform-buffer handle words with an integer sampled type";
+    }
+}
+
 void ApplyHandleProgram(DescriptorBinding& binding, const Shader::Info& info, u32 program) {
     if (program >= info.handle_programs.size()) {
         binding.supported = false;
@@ -329,6 +338,7 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
                                                    desc.secondary_shift_left, desc.count,
                                                    desc.size_shift, HandleWant::Texture, compute));
             }
+            RejectIntegerUniformPair(entry);
             Finish(layout, std::move(entry));
             ++binding;
         }
