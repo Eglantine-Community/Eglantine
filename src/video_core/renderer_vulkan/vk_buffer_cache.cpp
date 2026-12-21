@@ -883,6 +883,16 @@ bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written) {
 void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat index_format,
                                          u32 first_index, u32 num_indices, VkBuffer buffer,
                                          u32 offset, [[maybe_unused]] u32 size, bool provoke_last) {
+    const bool check_rebind =
+        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::IndexRebind) &&
+        !VideoCommon::Nx2Perf::Verify();
+    if (check_rebind && bound_index_valid &&
+        scheduler.RecordingEpoch() == bound_index_epoch && topology == bound_index_topology &&
+        index_format == bound_index_format && first_index == bound_index_first &&
+        num_indices == bound_index_num && buffer == bound_index_source &&
+        offset == bound_index_source_offset && provoke_last == bound_index_provoke_last) {
+        return;
+    }
     VkIndexType vk_index_type = MaxwellToVK::IndexFormat(index_format);
     VkDeviceSize vk_offset = offset;
     VkBuffer vk_buffer = buffer;
@@ -905,11 +915,18 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         ReserveNullBuffer();
         vk_buffer = *null_buffer;
     }
-    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::IndexRebind) && !VideoCommon::Nx2Perf::Verify()) {
+    if (check_rebind) {
         const u64 epoch = scheduler.RecordingEpoch();
         if (bound_index_valid && vk_buffer == bound_index_buffer &&
             vk_offset == bound_index_offset && vk_index_type == bound_index_type &&
             epoch == bound_index_epoch) {
+            bound_index_topology = topology;
+            bound_index_format = index_format;
+            bound_index_first = first_index;
+            bound_index_num = num_indices;
+            bound_index_source = buffer;
+            bound_index_source_offset = offset;
+            bound_index_provoke_last = provoke_last;
             return;
         }
         bound_index_valid = true;
@@ -917,6 +934,13 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         bound_index_offset = vk_offset;
         bound_index_type = vk_index_type;
         bound_index_epoch = epoch;
+        bound_index_topology = topology;
+        bound_index_format = index_format;
+        bound_index_first = first_index;
+        bound_index_num = num_indices;
+        bound_index_source = buffer;
+        bound_index_source_offset = offset;
+        bound_index_provoke_last = provoke_last;
     }
     scheduler.RecordState([vk_buffer, vk_offset, vk_index_type](vk::CommandBuffer cmdbuf) {
         cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);

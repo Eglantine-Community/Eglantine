@@ -1925,14 +1925,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             if (VideoCommon::UniformStreamReuseEnabled() && !Nx2Knob::FreshBuffersOn()) {
                 VideoCommon::Nx2Hazard::CheckRead(VideoCommon::Nx2Hazard::Site::UniformReuse,
                                                   device_addr, size);
-                const u64 host_serial =
-                    gpu_memory != nullptr
-                        ? ((static_cast<u64>(gpu_memory->GetID() + 1) << 48) |
-                           (gpu_memory->HostPointerSerial() & ((u64{1} << 48) - 1)))
-                        : 0;
                 streamed = VideoCommon::BindSmallUniformReusing(
-                    runtime, device_memory, stage, index, binding_index, device_addr, size,
-                    host_serial);
+                    runtime, device_memory, stage, index, binding_index, device_addr, size);
             }
         }
         if (!streamed) {
@@ -3227,7 +3221,7 @@ bool BufferCache<P>::BindMemoEnabled() const {
 
 template <class P>
 bool BufferCache<P>::BindMemoSyncHit(BindMemo& memo, BufferId buffer_id, DAddr device_addr,
-                                     u32 size) const noexcept {
+                                     u32 size) {
         const size_t memory_id = gpu_memory != nullptr ? gpu_memory->GetID() : 0;
         const u64 map_serial = gpu_memory != nullptr ? gpu_memory->GetMapSerial() : 0;
         if (!memo.valid || memo.channel != channel_state || memo.buffer_id != buffer_id ||
@@ -3244,12 +3238,19 @@ bool BufferCache<P>::BindMemoSyncHit(BindMemo& memo, BufferId buffer_id, DAddr d
             }
             memo.gpu_serial = cur_gpu;
         }
-        if (!memory_tracker.CleanSince(memo.ext_cpu_serial, memo.tracked_write_serial,
-                                       device_addr, size)) {
-            return false;
+        if (memory_tracker.CleanSince(memo.ext_cpu_serial, memo.tracked_write_serial,
+                                      device_addr, size)) {
+            memo.tracked_write_serial = memory_tracker.TrackedWriteSerial();
+            return true;
         }
-        memo.tracked_write_serial = memory_tracker.TrackedWriteSerial();
-        return true;
+        if ((memory_tracker.IsSingleWordUploadClean(device_addr, size) ||
+             memory_tracker.IsRegionUploadClean(device_addr, size)) &&
+            memory_tracker.TrackedWritesCleanSince(memo.tracked_write_serial, device_addr, size)) {
+            memo.ext_cpu_serial = memory_tracker.ExternalCpuDirtySerial();
+            memo.tracked_write_serial = memory_tracker.TrackedWriteSerial();
+            return true;
+        }
+        return false;
 }
 
 template <class P>

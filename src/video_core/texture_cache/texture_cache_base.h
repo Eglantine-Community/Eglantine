@@ -557,6 +557,8 @@ private:
 
     ImageViewId VisitImageView(u32 index, bool compute);
 
+    ImageViewId VisitImageViewPrepared(u32 index, bool compute, bool byte_offsets);
+
     FramebufferId GetFramebufferId(const RenderTargets& key);
 
     [[nodiscard]] bool IsDownloadable(const ImageBase& image) const noexcept;

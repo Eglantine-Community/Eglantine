@@ -441,6 +441,7 @@ private:
         u32 value;
     };
     std::vector<DeltaHandleWord> delta_handle_words;
+    std::vector<DeltaHandleWord> built_handle_words;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_programs;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_program_values;
     bool delta_handle_words_ready{};

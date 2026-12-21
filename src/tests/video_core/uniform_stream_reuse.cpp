@@ -29,12 +29,26 @@ struct Memory {
     }
 };
 
+struct PointerMemory {
+    std::array<u8, 8192> bytes{};
+    mutable u32 pointer_lookups{};
+    template <typename T>
+    const T* GetPointer(u64 address) const {
+        ++pointer_lookups;
+        return reinterpret_cast<const T*>(bytes.data() + address);
+    }
+    void ReadBlockUnsafe(u64, void*, u32) {
+        Check(false, "mapped uniform fell back to a block read");
+    }
+};
+
 struct Runtime {
     struct StreamUniformRef {
         size_t allocation;
     };
     std::vector<std::vector<u8>> allocations;
     StreamUniformRef last{}, bound{};
+    u32 bound_size{};
     u64 tick{1};
     u64 CurrentTick() const {
         return tick;
@@ -45,12 +59,14 @@ struct Runtime {
     std::span<u8> BindMappedUniformBuffer(size_t, u32, u32 size) {
         allocations.emplace_back(size);
         last = bound = StreamUniformRef{allocations.size() - 1};
+        bound_size = size;
         return allocations.back();
     }
     void RebindStreamUniform(StreamUniformRef ref, u32 size) {
         Check(ref.allocation < allocations.size(), "reused a recycled allocation");
-        Check(allocations[ref.allocation].size() == size, "reused wrong allocation size");
+        Check(allocations[ref.allocation].size() >= size, "reused too small an allocation");
         bound = ref;
+        bound_size = size;
     }
     void NextTick() {
         ++tick;
@@ -58,10 +74,10 @@ struct Runtime {
     }
 };
 
-template <class RuntimeType>
-void CheckBound(const RuntimeType& runtime, const Memory& memory, u64 address, u32 size) {
+template <class RuntimeType, class MemoryType>
+void CheckBound(const RuntimeType& runtime, const MemoryType& memory, u64 address, u32 size) {
     const auto& bytes = runtime.allocations.at(runtime.bound.allocation);
-    Check(bytes.size() == size &&
+    Check(runtime.bound_size == size && bytes.size() >= size &&
               std::memcmp(bytes.data(), memory.bytes.data() + address, size) == 0,
           "bound uniform data differs from guest memory");
 }
@@ -171,6 +187,7 @@ TEST_CASE("Uniform stream reuse spans alive submissions and invalidates recycled
         std::vector<u64> epochs;
         StreamUniformRef last{};
         StreamUniformRef bound{};
+        u32 bound_size{};
         u64 tick{1};
         u64 CurrentTick() const {
             return tick;
@@ -183,13 +200,15 @@ TEST_CASE("Uniform stream reuse spans alive submissions and invalidates recycled
             epochs.push_back(epochs.empty() ? 1 : epochs.back() + 1);
             last = {allocations.size() - 1, epochs.back()};
             bound = last;
+            bound_size = size;
             return allocations.back();
         }
         void RebindStreamUniform(StreamUniformRef ref, u32 size) {
             Check(ref.allocation < allocations.size(), "reused a recycled allocation");
             Check(epochs[ref.allocation] == ref.epoch, "reused an invalidated range");
-            Check(allocations[ref.allocation].size() == size, "reused wrong allocation size");
+            Check(allocations[ref.allocation].size() >= size, "reused too small an allocation");
             bound = ref;
+            bound_size = size;
         }
         bool IsStreamUniformAlive(StreamUniformRef ref) const {
             return ref.allocation < epochs.size() && epochs[ref.allocation] == ref.epoch;
@@ -275,4 +294,36 @@ TEST_CASE("Uniform stream host pointer cache tracks guest bytes without re-resol
     CHECK(memory.lookups == 1);
     CheckBound(runtime, memory, 64, 64);
     VideoCommon::ResetUniformStreamReuse<HostRuntime>();
+}
+
+TEST_CASE("Uniform stream reuse accepts a larger allocation prefix",
+          "[video_core][uniform_stream]") {
+    Memory memory;
+    Runtime runtime;
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+    for (u32 i = 0; i < 64; ++i) {
+        memory.bytes[i] = static_cast<u8>(i * 5 + 3);
+    }
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 64));
+    const auto allocations = runtime.allocations.size();
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 32));
+    CHECK(runtime.allocations.size() == allocations);
+    CheckBound(runtime, memory, 0, 32);
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+}
+
+TEST_CASE("Uniform stream direct pointer resolution prefers mapped pages",
+          "[video_core][uniform_stream]") {
+    PointerMemory memory;
+    Runtime runtime;
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+    for (u32 i = 0; i < 64; ++i) {
+        memory.bytes[i] = static_cast<u8>(i);
+    }
+    const u64 serial = 0x55aa;
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 64, serial));
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 64, serial));
+    CHECK(memory.pointer_lookups == 1);
+    CheckBound(runtime, memory, 0, 64);
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
 }

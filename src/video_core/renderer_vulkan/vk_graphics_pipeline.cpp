@@ -1098,7 +1098,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool use_sampled_memo = reuse_mode != ReuseMode::Off &&
                                   direct_sampled_bindings && gpu_memory->UsesNativeTiling();
     boost::container::small_vector<VideoCommon::SampledBindingInput, 32> sampled_inputs;
-    boost::container::small_vector<DeltaHandleWord, 32> built_handle_words;
+    built_handle_words.clear();
     bool built_handle_words_ready = true;
     const u64 built_handle_shim = gpu_memory->GetNativeSyncpointShim();
     const auto record_handle_word = [&](GPUVAddr word_addr, u32 value) {
@@ -1749,7 +1749,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
-    delta_handle_words.assign(built_handle_words.begin(), built_handle_words.end());
+    std::swap(delta_handle_words, built_handle_words);
     delta_handle_words_ready = built_handle_words_ready;
     delta_handle_shim = built_handle_shim;
     {

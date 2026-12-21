@@ -18,13 +18,20 @@
 #endif
 
 #include "common/common_types.h"
-#include "common/switches.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
 #include "video_core/nx2_draw_stats.h"
 
 namespace VideoCommon {
 
 [[nodiscard]] inline bool SmallBytesEqual(const u8* a, const u8* b, u32 size) noexcept {
+    if (size >= 8) {
+        u64 x0, y0;
+        std::memcpy(&x0, a, sizeof(u64));
+        std::memcpy(&y0, b, sizeof(u64));
+        if (x0 != y0) {
+            return false;
+        }
+    }
 #if defined(ARCHITECTURE_x86_64)
     if (size <= 512) [[likely]] {
         if (size >= 32) [[likely]] {
@@ -131,34 +138,10 @@ template <class Runtime>
                                                  const typename Runtime::StreamUniformRef& ref,
                                                  u64 slot_tick) noexcept {
     if constexpr (requires { runtime.IsStreamUniformAlive(ref); }) {
-        return runtime.IsStreamUniformAlive(ref) || slot_tick == runtime.CurrentTick();
+        return slot_tick == runtime.CurrentTick() || runtime.IsStreamUniformAlive(ref);
     } else {
         return slot_tick == runtime.CurrentTick();
     }
-}
-
-template <class DeviceMemory>
-[[nodiscard]] inline const u8* DirectUniformPointer(DeviceMemory& device_memory, u64 device_addr,
-                                                    u32 size) {
-    if constexpr (requires { device_memory.template GetPointer<u8>(device_addr); }) {
-        constexpr u64 PageSize = 0x1000ULL;
-        const u64 page_off = device_addr & (PageSize - 1);
-        if (page_off + size <= PageSize) [[likely]] {
-            return device_memory.template GetPointer<u8>(device_addr);
-        }
-        if (const u8* const first = device_memory.template GetPointer<u8>(device_addr)) {
-            const u64 first_chunk = PageSize - page_off;
-            if (size - first_chunk <= PageSize &&
-                device_memory.template GetPointer<u8>(device_addr + first_chunk) ==
-                    first + first_chunk) [[likely]] {
-                return first;
-            }
-        }
-    }
-    if constexpr (requires { device_memory.GetSpan(device_addr, size); }) {
-        return device_memory.GetSpan(device_addr, size);
-    }
-    return nullptr;
 }
 
 template <class R>
@@ -170,13 +153,10 @@ concept StreamUniformReusable = requires(R& runtime, u32 size) {
     { runtime.CurrentTick() } -> std::convertible_to<u64>;
 };
 
-inline bool g_uniform_stream_reuse_enabled{};
-inline const Common::Switch::Latch g_uniform_stream_reuse_enabled_latch{[] {
-    g_uniform_stream_reuse_enabled = [] {
-        const char* const value = Common::Switch::Get("EDEN_NX2_UBOREUSE");
-        return value == nullptr || value[0] != '0';
-    }();
-}};
+inline const bool g_uniform_stream_reuse_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
+    return value == nullptr || value[0] != '0';
+}();
 
 [[nodiscard]] inline bool UniformStreamReuseEnabled() noexcept {
     return g_uniform_stream_reuse_enabled;
@@ -190,7 +170,7 @@ inline const Common::Switch::Latch g_uniform_stream_reuse_enabled_latch{[] {
 template <class Ref>
 class UniformStreamReuse {
 public:
-    static constexpr u32 MaxBytes = 32768;
+    static constexpr u32 MaxBytes = 4096;
     static constexpr size_t NumStages = 5;
     static constexpr size_t NumSlots = 18;
 
@@ -250,6 +230,30 @@ inline void ResetUniformStreamReuse() noexcept {
     }
 }
 
+template <class DeviceMemory>
+[[nodiscard]] inline const u8* DirectUniformPointer(DeviceMemory& device_memory, u64 device_addr,
+                                                    u32 size) {
+    if constexpr (requires { device_memory.template GetPointer<u8>(device_addr); }) {
+        constexpr u64 PageSize = 0x1000ULL;
+        const u64 page_off = device_addr & (PageSize - 1);
+        if (page_off + size <= PageSize) [[likely]] {
+            return device_memory.template GetPointer<u8>(device_addr);
+        }
+        if (const u8* const p0 = device_memory.template GetPointer<u8>(device_addr)) {
+            const u64 first_chunk = PageSize - page_off;
+            if (size - first_chunk <= PageSize &&
+                device_memory.template GetPointer<u8>(device_addr + first_chunk) ==
+                    p0 + first_chunk) [[likely]] {
+                return p0;
+            }
+        }
+    }
+    if constexpr (requires { device_memory.GetSpan(device_addr, size); }) {
+        return device_memory.GetSpan(device_addr, size);
+    }
+    return nullptr;
+}
+
 template <class Runtime, class DeviceMemory>
 [[nodiscard]] bool BindSmallUniformReusing(Runtime& runtime, DeviceMemory& device_memory,
                                            size_t stage, u32 index, u32 binding_index,
@@ -264,17 +268,11 @@ template <class Runtime, class DeviceMemory>
     constexpr u64 PageSize = 0x1000ULL;
     const u64 page_off = device_addr & (PageSize - 1);
     const u64 page = device_addr & ~(PageSize - 1);
-    const auto cached_direct = [&]() -> const u8* {
+    const auto resolve_direct = [&]() -> const u8* {
         if (host_serial != 0 && page_off + size <= PageSize &&
             slot.cached_host_serial == host_serial && slot.cached_page == page &&
             slot.cached_page_ptr != nullptr) [[likely]] {
             return slot.cached_page_ptr + page_off;
-        }
-        return nullptr;
-    };
-    const auto resolve_direct = [&]() -> const u8* {
-        if (const u8* const cached = cached_direct()) {
-            return cached;
         }
         const u8* const direct = DirectUniformPointer(device_memory, device_addr, size);
         if (host_serial != 0 && page_off + size <= PageSize) {
@@ -297,7 +295,6 @@ template <class Runtime, class DeviceMemory>
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
         }
-        slot.device_addr = device_addr;
         return true;
     }
     u8* const scratch = reuse.scratch.data();
@@ -307,9 +304,7 @@ template <class Runtime, class DeviceMemory>
         device_memory.ReadBlockUnsafe(device_addr, scratch, size);
         source = scratch;
     }
-
-    const bool same_bytes =
-        slot.size >= size && SmallBytesEqual(slot.bytes.data(), source, size);
+    const bool same_bytes = slot.size >= size && SmallBytesEqual(slot.bytes.data(), source, size);
     const bool same_slot = same_bytes && StreamUniformSlotAlive(runtime, slot.ref, slot.tick);
     if (VideoCommon::Nx2DrawStats::Enabled()) [[unlikely]] {
         VideoCommon::Nx2DrawStats::Note(VideoCommon::Nx2DrawStats::Site::UniformSmallBinds,
@@ -366,9 +361,9 @@ template <class Runtime, class DeviceMemory>
     }
     Reuse& reuse = UniformStreamReuseState<typename Runtime::StreamUniformRef>();
     typename Reuse::Slot& slot = reuse.compute_slots[index];
-    if (const u8* const direct = DirectUniformPointer(device_memory, device_addr, size)) {
+    if (const u8* const direct_ptr = DirectUniformPointer(device_memory, device_addr, size)) {
         const bool same_bytes =
-            slot.size >= size && SmallBytesEqual(slot.bytes.data(), direct, size);
+            slot.size >= size && SmallBytesEqual(slot.bytes.data(), direct_ptr, size);
         if (same_bytes && StreamUniformSlotAlive(runtime, slot.ref, slot.tick)) {
             if (slot.device_addr != device_addr) {
                 slot.device_addr = device_addr;
@@ -378,21 +373,19 @@ template <class Runtime, class DeviceMemory>
             return true;
         }
         const std::span<u8> span = runtime.BindMappedUniformBuffer(0, binding_index, size);
-        SmallBytesCopy(span.data(), direct, size);
+        SmallBytesCopy(span.data(), direct_ptr, size);
         slot.ref = runtime.LastStreamUniformRef();
         slot.tick = runtime.CurrentTick();
         slot.device_addr = device_addr;
         slot.size = size;
         if (!same_bytes) {
-            SmallBytesCopy(slot.bytes.data(), direct, size);
+            SmallBytesCopy(slot.bytes.data(), direct_ptr, size);
         }
         return true;
     }
     u8* const scratch = reuse.scratch.data();
     device_memory.ReadBlockUnsafe(device_addr, scratch, size);
-
-    const bool same_bytes =
-        slot.size >= size && SmallBytesEqual(slot.bytes.data(), scratch, size);
+    const bool same_bytes = slot.size >= size && std::memcmp(slot.bytes.data(), scratch, size) == 0;
     if (same_bytes && StreamUniformSlotAlive(runtime, slot.ref, slot.tick)) {
         if (slot.device_addr != device_addr) {
             slot.device_addr = device_addr;

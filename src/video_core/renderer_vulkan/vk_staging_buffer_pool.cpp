@@ -159,11 +159,16 @@ void StagingBufferPool::TouchStreamRange(size_t offset, size_t bytes) noexcept {
     }
     const size_t r0 = Region(offset);
     const size_t r1 = Region(offset + bytes - 1);
+    const bool active = tick > gpu_tick;
+    if (r0 == r1 && sync_ticks[r0] == tick &&
+        ((active_regions >> r0) & 1u) == static_cast<u32>(active)) {
+        return;
+    }
     for (size_t r = r0; r <= r1; ++r) {
         if (sync_ticks[r] < tick) {
             sync_ticks[r] = tick;
         }
-        if (tick > gpu_tick) {
+        if (active) {
             active_regions |= 1u << r;
         } else {
             active_regions &= ~(1u << r);
@@ -237,7 +242,6 @@ void StagingBufferPool::MarkRegions(size_t region_begin, size_t region_end, u64 
 
 StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     EnsureStreamBuffer();
-    RefreshActiveRegions();
     if (AreRegionsActive(Region(free_iterator) + 1,
                          (std::min)(Region(iterator + size) + 1, NUM_SYNCS))) {
         return GetStagingBuffer(size, MemoryUsage::Upload);

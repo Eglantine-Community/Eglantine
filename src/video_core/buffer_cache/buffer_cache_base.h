@@ -877,7 +877,7 @@ private:
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
                                    size_t stage, u32 index);
     [[nodiscard]] bool BindMemoSyncHit(BindMemo& memo, BufferId buffer_id, DAddr device_addr,
-                                       u32 size) const noexcept;
+                                       u32 size);
     template <typename B>
     [[nodiscard]] static u32 UsageSerial(const B& buffer) noexcept {
         if constexpr (requires { buffer.usage_serial; }) {

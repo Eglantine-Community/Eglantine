@@ -412,6 +412,13 @@ private:
     VkDeviceSize bound_index_offset = 0;
     VkIndexType bound_index_type = VK_INDEX_TYPE_UINT32;
     u64 bound_index_epoch = 0;
+    PrimitiveTopology bound_index_topology{};
+    IndexFormat bound_index_format{};
+    u32 bound_index_first = 0;
+    u32 bound_index_num = 0;
+    VkBuffer bound_index_source = VK_NULL_HANDLE;
+    u32 bound_index_source_offset = 0;
+    bool bound_index_provoke_last = false;
     bool bound_index_valid = false;
 };
 

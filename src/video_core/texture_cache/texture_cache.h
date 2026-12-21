@@ -895,6 +895,10 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
     if (views.empty()) {
         return;
     }
+    auto& desc_table =
+        compute ? channel_state->compute_image_table : channel_state->graphics_image_table;
+    const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(
+        gpu_memory->UsesNativeTiling());
     using VisitTable = FillImageViewsTable;
     static thread_local std::unique_ptr<VisitTable> visit_table;
     VisitTable* table{};
@@ -911,6 +915,7 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
         if (blacklist) {
             has_blacklisted = false;
         }
+        desc_table.PrepareRead(*gpu_memory);
         if (table != nullptr && ++table->stamp == 0) {
             table->stamps.fill(0);
             table->stamp = 1;
@@ -927,7 +932,10 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
                 if (table->stamps[slot] == table->stamp) {
                     view.id = table->ids[slot];
                 } else {
-                    view.id = VisitImageView(view.index, compute);
+                    if (desc_table.invalidated) {
+                        desc_table.PrepareRead(*gpu_memory);
+                    }
+                    view.id = VisitImageViewPrepared(view.index, compute, byte_offsets);
                     if (!has_deleted_images) {
                         table->stamps[slot] = table->stamp;
                         table->keys[slot] = view.index;
@@ -935,7 +943,10 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
                     }
                 }
             } else {
-                view.id = VisitImageView(view.index, compute);
+                if (desc_table.invalidated) {
+                    desc_table.PrepareRead(*gpu_memory);
+                }
+                view.id = VisitImageViewPrepared(view.index, compute, byte_offsets);
             }
             previous = &view;
             if (blacklist) {
@@ -1802,15 +1813,24 @@ template <class P>
 ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
     auto& table =
         compute ? channel_state->compute_image_table : channel_state->graphics_image_table;
-    index = Tegra::Texture::TextureHeaderIndex(
-        index, table.current_limit,
-        Tegra::Texture::UsesHeaderByteOffsetHandles(gpu_memory->UsesNativeTiling()));
+    table.PrepareRead(*gpu_memory);
+    const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(
+        gpu_memory->UsesNativeTiling());
+    return VisitImageViewPrepared(index, compute, byte_offsets);
+}
+
+template <class P>
+ImageViewId TextureCache<P>::VisitImageViewPrepared(u32 index, bool compute, bool byte_offsets) {
+    auto& table =
+        compute ? channel_state->compute_image_table : channel_state->graphics_image_table;
+    index = Tegra::Texture::TextureHeaderIndex(index, table.current_limit, byte_offsets);
     if (index > table.current_limit) {
         LOG_TRACE(HW_GPU, "Invalid image view index={}", index);
         return NULL_IMAGE_VIEW_ID;
     }
     VideoCommon::Nx2DrawStats::Timer probe{VideoCommon::Nx2DrawStats::Site::ImageViewLookup};
-    auto const [descriptor, is_new] = table.ReadReference(*gpu_memory, index, !compute);
+    auto const [descriptor, is_new] =
+        table.ReadReferencePrepared(*gpu_memory, index, !compute);
     probe.hit = !is_new;
     const auto prepare_cached = [this](ImageViewId id) {
         if (!id) {
