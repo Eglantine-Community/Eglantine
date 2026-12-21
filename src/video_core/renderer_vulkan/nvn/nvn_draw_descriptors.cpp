@@ -1983,8 +1983,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             if (!usable) {
                 ++counters.descriptors_unsupported;
                 host->HostUnsupported("Draw", "a storage texel buffer could not be viewed in its pool");
-                scratch_template_ok = false;
-                continue;
+                return false;
             }
             for (const auto& [ref, bytes] : storage_texel_writes) {
                 if (!shadows.empty()) {
