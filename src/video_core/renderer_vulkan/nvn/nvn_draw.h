@@ -1141,9 +1141,15 @@ private:
     };
     std::vector<StorageTexelView> storage_texel_views;
     std::vector<std::pair<BufferRef, u64>> storage_texel_writes;
+    std::vector<std::pair<BufferRef, u64>> uniform_texel_reads;
+    std::vector<std::pair<u64, u64>> storage_texel_written;
+    std::map<u64, u64> storage_texel_ranges;
     u64 storage_texel_views_seq{~u64{0}};
-    [[nodiscard]] VkBufferView StorageTexelBufferView(const Texture* texture, BufferRef& ref,
-                                                      u64& bytes);
+    [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
+                                                   u64& bytes, u64& guest,
+                                                   VkFormatFeatureFlags feature);
+    [[nodiscard]] bool StorageTexelWritten(const Texture& texture) const;
+    void NoteStorageTexelWrite(u64 guest, u64 bytes);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 

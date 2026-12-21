@@ -1921,6 +1921,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         }
         case VC::DescriptorKind::UniformTexelBuffer: {
             bool usable = true;
+            uniform_texel_reads.clear();
             for (u32 i = 0; i < count; ++i) {
                 VC::HandleRef texture_ref = binding.texture;
                 texture_ref.slot += i;
@@ -1943,7 +1944,20 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 if (!is_buffer) {
                     note(DescReason::TexelBuffer);
                 }
-                const VkBufferView view = TexelBufferView(is_buffer ? texture.get() : nullptr);
+                VkBufferView view = VK_NULL_HANDLE;
+                if (is_buffer && StorageTexelWritten(*texture)) {
+                    BufferRef ref;
+                    u64 bytes = 0;
+                    u64 guest = 0;
+                    view = PoolTexelBufferView(texture.get(), ref, bytes, guest,
+                                               VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
+                    if (view != VK_NULL_HANDLE) {
+                        uniform_texel_reads.push_back({ref, bytes});
+                    }
+                }
+                if (view == VK_NULL_HANDLE) {
+                    view = TexelBufferView(is_buffer ? texture.get() : nullptr);
+                }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
             }
@@ -1953,11 +1967,19 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 scratch_template_ok = false;
                 continue;
             }
+            for (const auto& [ref, bytes] : uniform_texel_reads) {
+                if (!shadows.empty()) {
+                    FlushShadowsOverlapping(*ref.pool, ref.pool_offset, bytes);
+                }
+                plan.UseRange(ref.pool, ref.pool_offset, bytes, false, DrawPlan::RangeUse::NO_INFO,
+                              false, false, ref.direct_imported);
+            }
             break;
         }
         case VC::DescriptorKind::StorageTexelBuffer: {
             bool usable = true;
             storage_texel_writes.clear();
+            storage_texel_written.clear();
             for (u32 i = 0; i < count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
@@ -1969,13 +1991,16 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 const bool is_buffer = texture && IsTextureBuffer(*texture);
                 BufferRef ref;
                 u64 bytes = 0;
-                const VkBufferView view = is_buffer
-                                              ? StorageTexelBufferView(texture.get(), ref, bytes)
-                                              : VK_NULL_HANDLE;
+                u64 guest = 0;
+                const VkBufferView view =
+                    is_buffer ? PoolTexelBufferView(texture.get(), ref, bytes, guest,
+                                                    VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT)
+                              : VK_NULL_HANDLE;
                 if (view == VK_NULL_HANDLE) {
                     note(DescReason::TexelBuffer);
                 } else {
                     storage_texel_writes.push_back({ref, bytes});
+                    storage_texel_written.emplace_back(guest, bytes);
                 }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
@@ -1991,6 +2016,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 }
                 plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO,
                               false, false, ref.direct_imported);
+            }
+            for (const auto& [guest, bytes] : storage_texel_written) {
+                NoteStorageTexelWrite(guest, bytes);
             }
             break;
         }
@@ -2056,8 +2084,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     return true;
 }
 
-VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, BufferRef& ref,
-                                                 u64& bytes) {
+VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef& ref, u64& bytes,
+                                              u64& guest, VkFormatFeatureFlags feature) {
     InFlight& flight = host->HostFlight();
     if (storage_texel_views_seq != flight.seq) {
         storage_texel_views.clear();
@@ -2070,7 +2098,7 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, BufferR
         bytes > it->second->size - desc.pool_offset) {
         return VK_NULL_HANDLE;
     }
-    const u64 guest = it->second->address + desc.pool_offset;
+    guest = it->second->address + desc.pool_offset;
     if (!ResolveBuffer(guest, bytes, true, ref, ShadowPolicy::Defer) || !ref.buffer ||
         ref.pool == nullptr) {
         return VK_NULL_HANDLE;
@@ -2081,15 +2109,14 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, BufferR
         return VK_NULL_HANDLE;
     }
     const VkFormat format = texture->host.format;
+    if (!impl.device.IsFormatSupported(format, feature, FormatType::Buffer)) {
+        return VK_NULL_HANDLE;
+    }
     for (const StorageTexelView& entry : storage_texel_views) {
         if (entry.address == guest && entry.size == bytes && entry.format == format &&
             entry.buffer == ref.buffer && entry.offset == ref.offset) {
             return entry.view;
         }
-    }
-    if (!impl.device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
-                                       FormatType::Buffer)) {
-        return VK_NULL_HANDLE;
     }
     auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
         .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
@@ -2104,6 +2131,43 @@ VkBufferView DrawContext::StorageTexelBufferView(const Texture* texture, BufferR
     flight.keepalive.push_back(std::move(view));
     storage_texel_views.push_back({guest, bytes, format, ref.buffer, ref.offset, handle});
     return handle;
+}
+
+bool DrawContext::StorageTexelWritten(const Texture& texture) const {
+    if (storage_texel_ranges.empty()) {
+        return false;
+    }
+    const VC::TextureDesc& desc = texture.desc;
+    const u64 bytes = u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture.host.pixel_format);
+    const auto pool = impl.pools.find(desc.pool_serial);
+    if (pool == impl.pools.end() || bytes == 0) {
+        return false;
+    }
+    const u64 begin = pool->second->address + desc.pool_offset;
+    auto it = storage_texel_ranges.lower_bound(begin + bytes);
+    if (it == storage_texel_ranges.begin()) {
+        return false;
+    }
+    --it;
+    return it->second > begin;
+}
+
+void DrawContext::NoteStorageTexelWrite(u64 guest, u64 bytes) {
+    u64 begin = guest;
+    u64 end = guest + bytes;
+    auto it = storage_texel_ranges.upper_bound(begin);
+    if (it != storage_texel_ranges.begin()) {
+        const auto previous = std::prev(it);
+        if (previous->second >= begin) {
+            it = previous;
+        }
+    }
+    while (it != storage_texel_ranges.end() && it->first <= end) {
+        begin = (std::min)(begin, it->first);
+        end = (std::max)(end, it->second);
+        it = storage_texel_ranges.erase(it);
+    }
+    storage_texel_ranges.emplace(begin, end);
 }
 
 VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
