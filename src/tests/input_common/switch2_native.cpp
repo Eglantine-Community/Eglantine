@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/joycon2_mouse.h"
+#include "input_common/drivers/switch2_dsp.h"
 #include "sw2_input_bridge.h"
 
 namespace {
@@ -247,6 +248,198 @@ TEST_CASE("Switch2Native: JoyCon2MouseHub dual-side delta accumulation, lift-off
     const auto cleared = hub.Consume(0, 1);
     CHECK(!cleared.connected);
     CHECK(!cleared.on_surface);
+}
+
+TEST_CASE("Switch2Native: Optical mouse stabilizer, 1000 Hz interpolation, lift-off & hybrid mode",
+          "[input_common][switch2][mouse]") {
+    using namespace InputCommon;
+    Sw2OpticalMouseFilter filter;
+    Sw2OpticalConfig cfg{};
+    cfg.enabled = true;
+    cfg.mode = Sw2MouseMode::AutoSurface;
+    cfg.stabilizer = Sw2MouseStabilizer::Raw;
+    cfg.smoothing_1000hz = false;
+    cfg.liftoff_threshold = 1000;
+    cfg.sensitivity_scale = 1.0f;
+
+    auto first = filter.ProcessRaw(32760, -10, 120, 400, true, false, 10'000ULL, cfg);
+    CHECK(first.active);
+    CHECK(first.on_surface);
+    CHECK(first.dx == 0);
+    CHECK(first.dy == 0);
+
+    auto wrapped = filter.ProcessRaw(-32760, 10, 120, 400, true, false, 25'000ULL, cfg);
+    CHECK(wrapped.on_surface);
+    CHECK(wrapped.dx == 16);
+    CHECK(wrapped.dy == 20);
+
+    auto lifted = filter.ProcessRaw(-32700, 50, 10, 1500, true, false, 40'000ULL, cfg);
+    CHECK(!lifted.on_surface);
+    CHECK(lifted.dx == 0);
+    CHECK(lifted.dy == 0);
+
+    auto reland = filter.ProcessRaw(-32600, 100, 120, 400, true, false, 55'000ULL, cfg);
+    CHECK(reland.on_surface);
+    CHECK(reland.dx == 0);
+    CHECK(reland.dy == 0);
+
+    Sw2OpticalMouseFilter stable_f;
+    Sw2OpticalMouseFilter vstable_f;
+    Sw2OpticalConfig c_stable = cfg;
+    c_stable.stabilizer = Sw2MouseStabilizer::Stable;
+    Sw2OpticalConfig c_vstable = cfg;
+    c_vstable.stabilizer = Sw2MouseStabilizer::VStable;
+    stable_f.ProcessRaw(0, 0, 120, 300, true, false, 10'000ULL, c_stable);
+    vstable_f.ProcessRaw(0, 0, 120, 300, true, false, 10'000ULL, c_vstable);
+    const auto out_stable = stable_f.ProcessRaw(20, 0, 120, 300, true, false, 25'000ULL, c_stable);
+    const auto out_vstable =
+        vstable_f.ProcessRaw(20, 0, 120, 300, true, false, 25'000ULL, c_vstable);
+    CHECK(out_stable.dx > out_vstable.dx);
+
+    Sw2OpticalMouseFilter interp_f;
+    Sw2OpticalConfig c_interp = cfg;
+    c_interp.smoothing_1000hz = true;
+    interp_f.ProcessRaw(0, 0, 120, 300, true, false, 10'000ULL, c_interp);
+    s32 sum_dx = interp_f.ProcessRaw(30, 0, 120, 300, true, false, 25'000ULL, c_interp).dx;
+    for (u64 ms = 1; ms <= 30; ++ms) {
+        sum_dx += interp_f.StepInterpolator(25'000ULL + ms * 1'000ULL, c_interp).dx;
+    }
+    CHECK(sum_dx >= 25);
+    CHECK(sum_dx <= 30);
+
+    Sw2OpticalConfig c_hybrid = cfg;
+    c_hybrid.mode = Sw2MouseMode::RightHybridOverlay;
+    CHECK(!filter.ProcessRaw(100, 100, 120, 300, false, true, 70'000ULL, c_hybrid).active);
+    CHECK(!filter.ProcessRaw(100, 100, 120, 300, true, false, 85'000ULL, c_hybrid).active);
+    CHECK(filter.ProcessRaw(100, 100, 120, 300, true, true, 100'000ULL, c_hybrid).active);
+
+    CHECK(SensitivityScaleForCycleStep(0) == 0.0f);
+    CHECK(SensitivityScaleForCycleStep(1) == 0.50f);
+    CHECK(SensitivityScaleForCycleStep(2) == 1.00f);
+    CHECK(SensitivityScaleForCycleStep(3) == 1.75f);
+}
+
+TEST_CASE("Switch2Native: 9-Axis/6-Axis gyro, Horizon Lock, Soft Deadzone, DJG & calibration",
+          "[input_common][switch2][gyro]") {
+    using namespace InputCommon;
+    Sw2GyroProcessor proc;
+    Sw2GyroCalibration gcal{};
+    gcal.bias_dps = {2.0f, -1.0f, 0.5f};
+    proc.SetGyroCalibration(gcal);
+
+    Sw2GyroConfig cfg{};
+    cfg.mode = Sw2GyroMode::SixAxisOnly;
+    cfg.horizon_lock = false;
+    cfg.soft_deadzone_dps = 1.0f;
+
+    Sw2MotionSample raw{};
+    raw.accel_z = 1.0f;
+    raw.gyro_x = 2.5f / 360.0f;
+    raw.gyro_y = -1.0f / 360.0f;
+    raw.gyro_z = 5.5f / 360.0f;
+    raw.delta_us = 15'000ULL;
+
+    const auto s6 = proc.Process(raw, 0, 0, 0, false, cfg);
+    CHECK(std::abs(s6.gyro_x) < 1e-5f);
+    CHECK(std::abs(s6.gyro_y) < 1e-5f);
+    CHECK(std::abs(s6.gyro_z * 360.0f - 4.0f) < 0.05f);
+
+    cfg.mode = Sw2GyroMode::NineAxisAssist;
+    cfg.soft_deadzone_dps = 0.0f;
+    Sw2MotionSample flat{};
+    flat.accel_z = 1.0f;
+    flat.delta_us = 15'000ULL;
+    for (int i = 0; i < 80; ++i) {
+        proc.Process(flat, 200, 0, 0, true, cfg);
+    }
+    CHECK(proc.GetMagConfidence() > 0.5f);
+    proc.Process(flat, 900, 0, 0, true, cfg);
+    CHECK(proc.GetMagConfidence() == 0.0f);
+
+    cfg.horizon_lock = true;
+    Sw2MotionSample roll_in{};
+    roll_in.accel_z = 1.0f;
+    roll_in.gyro_y = 40.0f / 360.0f;
+    roll_in.gyro_z = 15.0f / 360.0f;
+    roll_in.delta_us = 15'000ULL;
+    const auto hl = proc.Process(roll_in, 0, 0, 0, false, cfg);
+    CHECK(std::abs(hl.gyro_y) < 1e-4f);
+
+    CHECK(Sw2DjgFusion::FuseAxis(10.0f, -8.0f, 1.0f) == 10.0f);
+    CHECK(Sw2DjgFusion::FuseAxis(10.0f, 25.0f, 1.0f) == 20.0f);
+    CHECK(Sw2DjgFusion::FuseAxis(-10.0f, -6.0f, 1.0f) == -16.0f);
+
+    Sw2DjgFusion djg;
+    Sw2DjgConfig dcfg{};
+    dcfg.enabled = true;
+    dcfg.dominant_side = Sw2DjgDominantSide::Right;
+    dcfg.trigger_action = Sw2DjgTriggerAction::SingleSideToggle;
+    Sw2MotionSample ml{};
+    ml.gyro_z = 0.25f;
+    Sw2MotionSample mr{};
+    mr.gyro_z = 0.50f;
+    CHECK(std::abs(djg.Fuse(ml, true, mr, true, dcfg).gyro_z - 0.75f) < 1e-5f);
+    djg.HandleTrigger(false, true, dcfg);
+    CHECK(!djg.IsRightActive());
+    CHECK(std::abs(djg.Fuse(ml, true, mr, true, dcfg).gyro_z - 0.25f) < 1e-5f);
+
+    dcfg.trigger_action = Sw2DjgTriggerAction::SwitchDominantSide;
+    djg.HandleTrigger(false, true, dcfg);
+    CHECK(dcfg.dominant_side == Sw2DjgDominantSide::Left);
+    CHECK(djg.IsLeftActive());
+    CHECK(djg.IsRightActive());
+
+    const std::string gser = SerializeGyroCalibration(gcal);
+    Sw2GyroCalibration gparsed{};
+    REQUIRE(ParseGyroCalibration(gser, gparsed));
+    CHECK(std::abs(gparsed.bias_dps[0] - 2.0f) < 1e-3f);
+
+    Sw2MagCalibration mcal{{10.0f, -20.0f, 5.0f}, {1.05f, 0.95f, 1.00f}, true};
+    const std::string mser = SerializeMagCalibration(mcal);
+    Sw2MagCalibration mparsed{};
+    REQUIRE(ParseMagCalibration(mser, mparsed));
+    CHECK(mparsed.valid);
+    CHECK(std::abs(mparsed.offset[1] - (-20.0f)) < 1e-2f);
+}
+
+TEST_CASE("Switch2Native: GL/GR/C programmable remapping, chords, presets & mouse-mode rumble",
+          "[input_common][switch2][remap]") {
+    using namespace InputCommon;
+    Sw2ExtraButtonMapper mapper;
+    auto cfg = Sw2ExtraButtonMapper::ConfigForPreset(Sw2ButtonPreset::Shooter);
+    const auto r1 = mapper.Apply(SW2_BTN_GL | SW2_BTN_GR | SW2_BTN_C, false, cfg);
+    CHECK((r1.output_buttons & SW2_BTN_B) != 0);
+    CHECK((r1.output_buttons & SW2_BTN_R_STICK) != 0);
+    CHECK((r1.output_buttons & SW2_BTN_GL) == 0);
+    CHECK(r1.mouse_sens_cycle_edge);
+
+    cfg.gl_action = Sw2ExtraButtonAction::CustomChord;
+    cfg.gl_chord_mask = SW2_BTN_L | SW2_BTN_R;
+    cfg.c_action = Sw2ExtraButtonAction::MouseRightOverlayToggle;
+    mapper.Reset();
+    const auto r2 = mapper.Apply(SW2_BTN_GL | SW2_BTN_C, false, cfg);
+    CHECK((r2.output_buttons & (SW2_BTN_L | SW2_BTN_R)) == (SW2_BTN_L | SW2_BTN_R));
+    CHECK(r2.mouse_right_overlay_edge);
+
+    const auto reg_r = MakeTestReg(0x990000004444ULL, SW2_KIND_JOYCON2_RIGHT,
+                                   SW2_PID_JOYCON2_RIGHT, SW2_TRANSPORT_BLE, 15.0f);
+    const int32_t slot_i = sw2_bridge_register_device(&reg_r);
+    REQUIRE(slot_i >= 0);
+    const uint32_t slot = static_cast<uint32_t>(slot_i);
+    REQUIRE(sw2_bridge_submit_vibration(slot, SW2_RUMBLE_SIDE_RIGHT, 0.5f, 160.0f, 0.3f, 320.0f, 2,
+                                        1.0f, 100'000ULL));
+    Common::Input::JoyCon2MouseHub::Instance().ReportSample(0, 1, 14, -8, 120, 350, true, 0x01u);
+    std::array<uint8_t, SW2_USB_PRO2_RUMBLE_SIZE> pkt{};
+    bool act = false;
+    bool neu = false;
+    const size_t len = sw2_bridge_build_rumble_packet(slot, 115'000ULL, pkt.data(), pkt.size(),
+                                                      &act, &neu);
+    CHECK(len == SW2_BLE_JC2_RUMBLE_SIZE);
+    CHECK(act);
+    CHECK(!neu);
+    CHECK((pkt[1] & 0xF0u) == 0x70u);
+    Common::Input::JoyCon2MouseHub::Instance().SetConnected(0, 1, false);
+    sw2_bridge_unregister_device(slot);
 }
 
 #endif

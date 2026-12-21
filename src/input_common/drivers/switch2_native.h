@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/polyfill_thread.h"
+#include "input_common/drivers/switch2_dsp.h"
 #include "input_common/input_engine.h"
 
 namespace Sw2Bridge {
@@ -30,11 +31,29 @@ enum class Sw2RumbleTestKind : int {
     Checkup5Part = 6,
 };
 
+struct Sw2DeviceInfo {
+    std::uint32_t slot{0};
+    std::size_t port{0};
+    std::uint32_t kind{0};
+    std::uint32_t transport{0};
+    std::uint8_t battery_percent{100};
+    std::uint8_t charging{0};
+    float ci_ms{15.0f};
+    float polling_hz{0.0f};
+    bool on_surface{false};
+    std::string name;
+};
+
 bool IsSwitch2NativeConnected();
 std::string GetSwitch2NativeStatusSummary();
+std::vector<Sw2DeviceInfo> GetSwitch2DeviceInfos();
 void TriggerSwitch2ActiveScan(std::uint32_t duration_ms = 6000);
 bool RunSwitch2RumbleTest(Sw2RumbleTestKind kind);
 void StopSwitch2RumbleAll();
+void StartSwitch2GyroCalibration();
+void StartSwitch2MagCalibration();
+std::string GetSwitch2CalibrationStatus();
+void ApplySwitch2LiveSettings();
 
 class Switch2Native final : public InputEngine {
 public:
@@ -61,6 +80,11 @@ public:
     void StopAllRumble();
     bool HasConnectedController() const;
     std::string GetStatusSummary() const;
+    std::vector<Sw2DeviceInfo> GetDeviceInfos() const;
+    void BeginGyroCalibration();
+    void BeginMagCalibration();
+    std::string GetCalibrationStatus() const;
+    void ReloadLiveSettings();
 
 private:
     enum class PadType : std::size_t {
@@ -83,9 +107,27 @@ private:
         std::size_t port{0};
         std::uint64_t last_seq{0};
         std::uint8_t has_rumble{0};
+        std::uint8_t battery_percent{100};
+        std::uint8_t charging{0};
+        bool on_surface{false};
         float ci_ms{15.0f};
         float polling_hz{0.0f};
         std::string name;
+    };
+
+    struct SlotDspState {
+        Sw2OpticalMouseFilter optical{};
+        Sw2GyroProcessor gyro{};
+        Sw2ExtraButtonMapper extra_buttons{};
+        Sw2CalibratorState calibrator{};
+        Sw2MotionSample last_motion{};
+        bool has_motion{false};
+    };
+
+    struct PortRuntimeState {
+        Sw2DjgFusion djg{};
+        bool hybrid_overlay_active{false};
+        int sens_cycle_step{2};
     };
 
     static constexpr std::size_t MaxPorts = 8;
@@ -94,10 +136,21 @@ private:
     Common::ParamPackage MakeParamPackage(std::size_t port, PadType type) const;
     void PollThread(std::stop_token st);
     int FindBridgeSlotForIdentifier(const PadIdentifier& identifier) const;
+    void EnsureRuntimeStarted();
+    void ApplyCalibrationsToSlot(SlotDspState& dsp, PadType ptype) const;
 
     std::unique_ptr<Sw2Bridge::Runtime> runtime;
+    std::string storage_dir_utf8;
+    std::atomic<bool> runtime_started{false};
     mutable std::mutex bindings_mutex;
     std::array<SlotBinding, 16> bindings{};
+    std::array<SlotDspState, 16> slot_dsp{};
+    std::array<PortRuntimeState, MaxPorts> port_state{};
+    std::atomic<bool> pending_gyro_cal{false};
+    std::atomic<bool> pending_mag_cal{false};
+    std::atomic<bool> pending_settings_reload{true};
+    mutable std::mutex cal_status_mutex;
+    std::string cal_status_text{"Idle"};
     std::jthread poll_thread;
     std::jthread test_thread;
     std::atomic<std::uint32_t> test_generation{0};

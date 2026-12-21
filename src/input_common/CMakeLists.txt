@@ -101,6 +101,8 @@ endif()
 
 if (ENABLE_SW2_NATIVE_CONTROLLERS)
     target_sources(input_common PRIVATE
+        drivers/switch2_dsp.cpp
+        drivers/switch2_dsp.h
         drivers/switch2_native.cpp
         drivers/switch2_native.h)
     target_link_libraries(input_common PUBLIC sw2_input_bridge)

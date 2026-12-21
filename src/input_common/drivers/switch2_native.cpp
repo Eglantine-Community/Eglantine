@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 
 #include "common/fs/path_util.h"
+#include "common/joycon2_mouse.h"
 #include "common/logging.h"
 #include "common/param_package.h"
 #include "common/settings.h"
@@ -200,6 +201,14 @@ std::string GetSwitch2NativeStatusSummary() {
     return g_sw2_instance->GetStatusSummary();
 }
 
+std::vector<Sw2DeviceInfo> GetSwitch2DeviceInfos() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (!g_sw2_instance) {
+        return {};
+    }
+    return g_sw2_instance->GetDeviceInfos();
+}
+
 void TriggerSwitch2ActiveScan(std::uint32_t duration_ms) {
     std::scoped_lock lk{g_sw2_instance_mutex};
     if (g_sw2_instance) {
@@ -219,6 +228,35 @@ void StopSwitch2RumbleAll() {
     }
 }
 
+void StartSwitch2GyroCalibration() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (g_sw2_instance) {
+        g_sw2_instance->BeginGyroCalibration();
+    }
+}
+
+void StartSwitch2MagCalibration() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (g_sw2_instance) {
+        g_sw2_instance->BeginMagCalibration();
+    }
+}
+
+std::string GetSwitch2CalibrationStatus() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (!g_sw2_instance) {
+        return "Idle";
+    }
+    return g_sw2_instance->GetCalibrationStatus();
+}
+
+void ApplySwitch2LiveSettings() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (g_sw2_instance) {
+        g_sw2_instance->ReloadLiveSettings();
+    }
+}
+
 Switch2Native::Switch2Native(std::string input_engine_)
     : InputEngine(std::move(input_engine_)), runtime(std::make_unique<Sw2Bridge::Runtime>()) {
     for (std::size_t port = 0; port < MaxPorts; ++port) {
@@ -229,17 +267,47 @@ Switch2Native::Switch2Native(std::string input_engine_)
     }
 
     const auto cfg_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
-    const std::string storage_utf8 = Common::FS::PathToUTF8String(cfg_dir);
-    runtime->Start(storage_utf8);
+    storage_dir_utf8 = Common::FS::PathToUTF8String(cfg_dir);
+    if (Settings::values.sw2_auto_connect.GetValue()) {
+        EnsureRuntimeStarted();
+    }
 
     {
         std::scoped_lock lk{g_sw2_instance_mutex};
         g_sw2_instance = this;
     }
 
+    ReloadLiveSettings();
     poll_thread = std::jthread([this](std::stop_token st) { PollThread(st); });
     LOG_INFO(Input, "Switch2Native driver started (ABI v{}, passive BLE + wired USB ready)",
              sw2_bridge_abi_version());
+}
+
+void Switch2Native::EnsureRuntimeStarted() {
+    if (!runtime) {
+        return;
+    }
+    bool expected = false;
+    if (runtime_started.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        runtime->Start(storage_dir_utf8);
+    }
+}
+
+void Switch2Native::ApplyCalibrationsToSlot(SlotDspState& dsp, PadType ptype) const {
+    Sw2GyroCalibration gcal{};
+    Sw2MagCalibration mcal{};
+    if (ptype == PadType::Left) {
+        ParseGyroCalibration(Settings::values.sw2_gyro_bias_l.GetValue(), gcal);
+        ParseMagCalibration(Settings::values.sw2_mag_cal_l.GetValue(), mcal);
+    } else if (ptype == PadType::Right) {
+        ParseGyroCalibration(Settings::values.sw2_gyro_bias_r.GetValue(), gcal);
+        ParseMagCalibration(Settings::values.sw2_mag_cal_r.GetValue(), mcal);
+    } else {
+        ParseGyroCalibration(Settings::values.sw2_gyro_bias_pro.GetValue(), gcal);
+        ParseMagCalibration(Settings::values.sw2_mag_cal_pro.GetValue(), mcal);
+    }
+    dsp.gyro.SetGyroCalibration(gcal);
+    dsp.gyro.SetMagCalibration(mcal);
 }
 
 Switch2Native::~Switch2Native() {
@@ -310,11 +378,15 @@ Common::Input::DriverResult Switch2Native::SetVibration(
     }
 
     const int nx2_mode = Settings::values.nx2_active_mode.load(std::memory_order_relaxed);
-    const int gain_pct = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
-    const float user_gain = static_cast<float>(gain_pct) / 100.0f;
-
     std::uint32_t side = SW2_RUMBLE_SIDE_BOTH;
     const auto pad_type = static_cast<PadType>(identifier.pad);
+    const bool is_jc2 = (pad_type == PadType::Left || pad_type == PadType::Right);
+    const int gain_pct = std::clamp(
+        is_jc2 ? Settings::values.sw2_jc2_rumble_gain.GetValue()
+               : Settings::values.sw2_pro2_rumble_gain.GetValue(),
+        0, 1000);
+    const float user_gain = static_cast<float>(gain_pct) / 100.0f;
+
     if (pad_type == PadType::Left) {
         side = SW2_RUMBLE_SIDE_LEFT;
     } else if (pad_type == PadType::Right) {
@@ -357,24 +429,90 @@ void Switch2Native::PollThread(std::stop_token st) {
     Common::SetCurrentThreadName("Switch2NativePoll");
 
     while (!st.stop_requested()) {
+        const u64 now_us = SteadyNowUs();
+        const bool start_gyro_cal = pending_gyro_cal.exchange(false, std::memory_order_acq_rel);
+        const bool start_mag_cal = pending_mag_cal.exchange(false, std::memory_order_acq_rel);
+        const bool reload_cfg = pending_settings_reload.exchange(false, std::memory_order_acq_rel);
+
+        const float stick_dz =
+            static_cast<float>(std::clamp(Settings::values.sw2_stick_deadzone.GetValue(), 0, 20));
+        const Sw2OpticalConfig opt_base_cfg{
+            .enabled = Settings::values.sw2_mouse_enabled.GetValue(),
+            .mode = static_cast<Sw2MouseMode>(
+                std::clamp(Settings::values.sw2_mouse_mode.GetValue(), 0, 3)),
+            .stabilizer = static_cast<Sw2MouseStabilizer>(
+                std::clamp(Settings::values.sw2_mouse_stabilizer.GetValue(), 0, 2)),
+            .smoothing_1000hz = Settings::values.sw2_mouse_smoothing_1000hz.GetValue(),
+            .liftoff_threshold = static_cast<u16>(
+                std::clamp(Settings::values.sw2_mouse_liftoff_threshold.GetValue(), 100, 2500)),
+            .sensitivity_scale =
+                static_cast<f32>(
+                    std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300)) /
+                100.0f,
+        };
+        const Sw2GyroConfig gyro_cfg{
+            .mode = static_cast<Sw2GyroMode>(
+                std::clamp(Settings::values.sw2_gyro_mode.GetValue(), 0, 1)),
+            .horizon_lock = Settings::values.sw2_gyro_horizon_lock.GetValue(),
+            .soft_deadzone_dps =
+                static_cast<f32>(
+                    std::clamp(Settings::values.sw2_gyro_soft_deadzone.GetValue(), 0, 50)) *
+                0.1f,
+        };
+        Sw2DjgConfig djg_cfg{
+            .enabled = Settings::values.sw2_djg_enabled.GetValue(),
+            .dominant_side = static_cast<Sw2DjgDominantSide>(
+                std::clamp(Settings::values.sw2_djg_dominant_side.GetValue(), 0, 2)),
+            .trigger_action = static_cast<Sw2DjgTriggerAction>(
+                std::clamp(Settings::values.sw2_djg_trigger_action.GetValue(), 0, 2)),
+            .sub_scale = 1.0f,
+        };
+        const Sw2ExtraButtonConfig extra_cfg{
+            .gl_action = static_cast<Sw2ExtraButtonAction>(
+                std::clamp(Settings::values.sw2_btn_gl_action.GetValue(), 0, 22)),
+            .gr_action = static_cast<Sw2ExtraButtonAction>(
+                std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 22)),
+            .c_action = static_cast<Sw2ExtraButtonAction>(
+                std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 22)),
+            .gl_chord_mask = Settings::values.sw2_btn_gl_chord.GetValue(),
+            .gr_chord_mask = Settings::values.sw2_btn_gr_chord.GetValue(),
+            .c_chord_mask = Settings::values.sw2_btn_c_chord.GetValue(),
+        };
+
+        bool any_optical_active = false;
+        std::array<int, MaxPorts> port_left_slot{};
+        std::array<int, MaxPorts> port_right_slot{};
+        port_left_slot.fill(-1);
+        port_right_slot.fill(-1);
+
         for (std::uint32_t slot = 0; slot < SW2_MAX_SLOTS; ++slot) {
             Sw2ControllerSnapshot snap{};
             const bool alive = sw2_bridge_read_snapshot(slot, &snap);
 
             PadIdentifier id{};
+            PadType ptype = PadType::None;
+            std::size_t assigned_port = 0;
             bool should_emit = false;
+            bool newly_connected = false;
             {
                 std::scoped_lock lk{bindings_mutex};
                 auto& b = bindings[slot];
                 if (!alive) {
                     if (b.occupied) {
+                        if (b.pad_type == PadType::Left || b.pad_type == PadType::Right) {
+                            Common::Input::JoyCon2MouseHub::Instance().SetConnected(
+                                b.port, b.pad_type == PadType::Right ? 1 : 0, false);
+                        }
+                        slot_dsp[slot].optical.Reset();
+                        slot_dsp[slot].gyro.Reset();
+                        slot_dsp[slot].extra_buttons.Reset();
+                        slot_dsp[slot].has_motion = false;
                         LOG_INFO(Input, "Switch2Native: disconnected '{}' (slot={})", b.name, slot);
                         b = {};
                     }
                     continue;
                 }
 
-                PadType ptype = PadType::ThirdParty;
                 switch (snap.kind) {
                 case SW2_KIND_JOYCON2_LEFT:
                     ptype = PadType::Left;
@@ -401,7 +539,7 @@ void Switch2Native::PollThread(std::stop_token st) {
                             used[bindings[j].port] = true;
                         }
                     }
-                    std::size_t assigned_port = 0;
+                    assigned_port = 0;
                     if (snap.player_hint < MaxPorts && !used[snap.player_hint]) {
                         assigned_port = snap.player_hint;
                     } else {
@@ -421,33 +559,108 @@ void Switch2Native::PollThread(std::stop_token st) {
                     b.port = assigned_port;
                     b.last_seq = 0;
                     b.has_rumble = snap.has_rumble_handle;
+                    b.battery_percent = snap.battery_percent;
+                    b.charging = snap.charging;
                     b.ci_ms = snap.ci_ms;
                     b.polling_hz = snap.polling_hz;
                     b.name = snap.name[0] != '\0' ? std::string{snap.name} : "Switch 2 Controller";
+                    newly_connected = true;
                     sw2_bridge_set_player_hint(snap.device_key, static_cast<std::uint8_t>(assigned_port));
                     LOG_INFO(Input,
                              "Switch2Native: connected '{}' (slot={}, port={}, transport={}, ci={:.2f}ms)",
                              b.name, slot, assigned_port,
                              snap.transport == SW2_TRANSPORT_USB ? "USB" : "BLE", snap.ci_ms);
                 } else {
+                    assigned_port = b.port;
                     b.has_rumble = snap.has_rumble_handle;
+                    b.battery_percent = snap.battery_percent;
+                    b.charging = snap.charging;
                     b.ci_ms = snap.ci_ms;
                     b.polling_hz = snap.polling_hz;
                 }
 
+                id = MakeIdentifier(b.port, b.pad_type);
                 if (snap.seq != b.last_seq) {
                     b.last_seq = snap.seq;
-                    id = MakeIdentifier(b.port, b.pad_type);
                     should_emit = true;
                 }
             }
 
+            auto& dsp = slot_dsp[slot];
+            if (newly_connected || reload_cfg) {
+                sw2_bridge_set_deadzone(slot, stick_dz);
+                ApplyCalibrationsToSlot(dsp, ptype);
+            }
+            if (start_gyro_cal) {
+                StartGyroCalibration(dsp.calibrator, now_us);
+                std::scoped_lock lk{cal_status_mutex};
+                cal_status_text = "Calibrating Gyro (keep stationary for 2 s)...";
+            }
+            if (start_mag_cal) {
+                StartMagCalibration(dsp.calibrator, now_us);
+                std::scoped_lock lk{cal_status_mutex};
+                cal_status_text = "Calibrating Magnetometer (move in Figure-8 for 7 s)...";
+            }
+
+            const bool is_jc2 = (ptype == PadType::Left || ptype == PadType::Right);
+            const bool is_right = (ptype == PadType::Right);
+            if (is_jc2 && assigned_port < MaxPorts) {
+                if (is_right) {
+                    port_right_slot[assigned_port] = static_cast<int>(slot);
+                } else {
+                    port_left_slot[assigned_port] = static_cast<int>(slot);
+                }
+            }
+
+            auto& pstate = port_state[assigned_port < MaxPorts ? assigned_port : 0];
+            Sw2OpticalConfig opt_cfg = opt_base_cfg;
+            if (extra_cfg.c_action == Sw2ExtraButtonAction::MouseSensCycle ||
+                extra_cfg.gl_action == Sw2ExtraButtonAction::MouseSensCycle ||
+                extra_cfg.gr_action == Sw2ExtraButtonAction::MouseSensCycle) {
+                const f32 cycle_scale = SensitivityScaleForCycleStep(pstate.sens_cycle_step);
+                if (cycle_scale <= 0.0f) {
+                    opt_cfg.enabled = false;
+                } else {
+                    opt_cfg.sensitivity_scale =
+                        std::clamp(opt_base_cfg.sensitivity_scale * cycle_scale, 0.25f, 3.00f);
+                }
+            }
+
             if (!should_emit) {
+                if (is_jc2 && opt_cfg.enabled && opt_cfg.smoothing_1000hz &&
+                    dsp.optical.IsOnSurface()) {
+                    const auto interp = dsp.optical.StepInterpolator(now_us, opt_cfg);
+                    if (interp.active && (interp.dx != 0 || interp.dy != 0)) {
+                        const u32 mouse_btns = is_right
+                                                   ? (((snap.buttons & SW2_BTN_R) != 0 ? 1u : 0u) |
+                                                      ((snap.buttons & SW2_BTN_ZR) != 0 ? 2u : 0u))
+                                                   : (((snap.buttons & SW2_BTN_L) != 0 ? 1u : 0u) |
+                                                      ((snap.buttons & SW2_BTN_ZL) != 0 ? 2u : 0u));
+                        Common::Input::JoyCon2MouseHub::Instance().ReportSample(
+                            assigned_port, is_right ? 1 : 0, interp.dx, interp.dy,
+                            snap.mouse_quality, snap.mouse_surface, interp.on_surface, mouse_btns);
+                    }
+                    any_optical_active = true;
+                }
                 continue;
             }
 
+            const auto btn_res =
+                dsp.extra_buttons.Apply(snap.buttons, ptype == PadType::Left, extra_cfg);
+            if (btn_res.djg_trigger_edge) {
+                pstate.djg.HandleTrigger(btn_res.djg_trigger_from_left, true, djg_cfg);
+                Settings::values.sw2_djg_dominant_side.SetValue(
+                    static_cast<int>(djg_cfg.dominant_side));
+            }
+            if (btn_res.mouse_sens_cycle_edge) {
+                pstate.sens_cycle_step = (pstate.sens_cycle_step + 1) % 4;
+            }
+            if (btn_res.mouse_right_overlay_edge) {
+                pstate.hybrid_overlay_active = !pstate.hybrid_overlay_active;
+            }
+
             for (const auto& entry : kButtonBits) {
-                SetButton(id, entry.id, (snap.buttons & entry.mask) != 0);
+                SetButton(id, entry.id, (btn_res.output_buttons & entry.mask) != 0);
             }
             SetAxis(id, AxisLeftX, snap.left_stick_x);
             SetAxis(id, AxisLeftY, snap.left_stick_y);
@@ -459,19 +672,128 @@ void Switch2Native::PollThread(std::stop_token st) {
             }
             SetBattery(id, BatteryFromPercent(snap.battery_percent, snap.charging));
 
-            const BasicMotion motion{
-                .gyro_x = snap.gyro_x,
-                .gyro_y = snap.gyro_y,
-                .gyro_z = snap.gyro_z,
+            if (is_jc2 && snap.mouse_present != 0) {
+                const int side = is_right ? 1 : 0;
+                const auto opt_out = dsp.optical.ProcessRaw(
+                    snap.mouse_x, snap.mouse_y, snap.mouse_quality, snap.mouse_surface, is_right,
+                    pstate.hybrid_overlay_active, now_us, opt_cfg);
+                {
+                    std::scoped_lock lk{bindings_mutex};
+                    bindings[slot].on_surface = opt_out.on_surface;
+                }
+                if (opt_cfg.enabled && opt_cfg.mode != Sw2MouseMode::Off &&
+                    (opt_cfg.mode != Sw2MouseMode::RightHybridOverlay ||
+                     (is_right && pstate.hybrid_overlay_active))) {
+                    u32 mouse_btns = 0;
+                    if (is_right) {
+                        if ((btn_res.output_buttons & SW2_BTN_R) != 0) {
+                            mouse_btns |= 1u;
+                        }
+                        if ((btn_res.output_buttons & SW2_BTN_ZR) != 0) {
+                            mouse_btns |= 2u;
+                        }
+                    } else {
+                        if ((btn_res.output_buttons & SW2_BTN_L) != 0) {
+                            mouse_btns |= 1u;
+                        }
+                        if ((btn_res.output_buttons & SW2_BTN_ZL) != 0) {
+                            mouse_btns |= 2u;
+                        }
+                    }
+                    Common::Input::JoyCon2MouseHub::Instance().ReportSample(
+                        assigned_port, side, opt_out.dx, opt_out.dy, snap.mouse_quality,
+                        snap.mouse_surface, opt_out.on_surface, mouse_btns);
+                    if (opt_out.on_surface) {
+                        any_optical_active = true;
+                    }
+                } else {
+                    Common::Input::JoyCon2MouseHub::Instance().SetConnected(assigned_port, side,
+                                                                            false);
+                }
+            }
+
+            if (dsp.calibrator.gyro_active) {
+                Sw2GyroCalibration new_gcal{};
+                if (FeedGyroCalibration(dsp.calibrator, snap.gyro_x * 360.0f, snap.gyro_y * 360.0f,
+                                        snap.gyro_z * 360.0f, now_us, new_gcal)) {
+                    dsp.gyro.SetGyroCalibration(new_gcal);
+                    const std::string encoded = SerializeGyroCalibration(new_gcal);
+                    if (ptype == PadType::Left) {
+                        Settings::values.sw2_gyro_bias_l.SetValue(encoded);
+                    } else if (ptype == PadType::Right) {
+                        Settings::values.sw2_gyro_bias_r.SetValue(encoded);
+                    } else {
+                        Settings::values.sw2_gyro_bias_pro.SetValue(encoded);
+                    }
+                    std::scoped_lock lk{cal_status_mutex};
+                    cal_status_text = fmt::format("Gyro calibrated ({})", encoded);
+                }
+            }
+            if (dsp.calibrator.mag_active) {
+                Sw2MagCalibration new_mcal{};
+                if (FeedMagCalibration(dsp.calibrator, snap.mag_raw_x, snap.mag_raw_y, snap.mag_raw_z,
+                                       snap.mag_valid != 0, now_us, new_mcal)) {
+                    dsp.gyro.SetMagCalibration(new_mcal);
+                    const std::string encoded = SerializeMagCalibration(new_mcal);
+                    if (ptype == PadType::Left) {
+                        Settings::values.sw2_mag_cal_l.SetValue(encoded);
+                    } else if (ptype == PadType::Right) {
+                        Settings::values.sw2_mag_cal_r.SetValue(encoded);
+                    } else {
+                        Settings::values.sw2_mag_cal_pro.SetValue(encoded);
+                    }
+                    std::scoped_lock lk{cal_status_mutex};
+                    cal_status_text = "Magnetometer calibrated (saved to config)";
+                } else if (!dsp.calibrator.mag_active) {
+                    std::scoped_lock lk{cal_status_mutex};
+                    cal_status_text = "Magnetometer calibration: insufficient samples (6-axis active)";
+                }
+            }
+
+            const Sw2MotionSample raw_motion{
                 .accel_x = snap.accel_x,
                 .accel_y = snap.accel_y,
                 .accel_z = snap.accel_z,
-                .delta_timestamp = snap.imu_delta_us > 0 ? snap.imu_delta_us : 15'000ULL,
+                .gyro_x = snap.gyro_x,
+                .gyro_y = snap.gyro_y,
+                .gyro_z = snap.gyro_z,
+                .delta_us = snap.imu_delta_us > 0 ? snap.imu_delta_us : 15'000ULL,
+            };
+            const Sw2MotionSample proc_motion = dsp.gyro.Process(
+                raw_motion, snap.mag_raw_x, snap.mag_raw_y, snap.mag_raw_z, snap.mag_valid != 0,
+                gyro_cfg);
+            dsp.last_motion = proc_motion;
+            dsp.has_motion = true;
+
+            Sw2MotionSample final_motion = proc_motion;
+            if (is_jc2 && djg_cfg.enabled && assigned_port < MaxPorts) {
+                const int l_slot = port_left_slot[assigned_port];
+                const int r_slot = port_right_slot[assigned_port];
+                const bool l_ok = l_slot >= 0 && slot_dsp[static_cast<std::size_t>(l_slot)].has_motion;
+                const bool r_ok = r_slot >= 0 && slot_dsp[static_cast<std::size_t>(r_slot)].has_motion;
+                if (l_ok && r_ok) {
+                    final_motion = pstate.djg.Fuse(
+                        slot_dsp[static_cast<std::size_t>(l_slot)].last_motion, true,
+                        slot_dsp[static_cast<std::size_t>(r_slot)].last_motion, true, djg_cfg);
+                }
+            }
+
+            const BasicMotion motion{
+                .gyro_x = final_motion.gyro_x,
+                .gyro_y = final_motion.gyro_y,
+                .gyro_z = final_motion.gyro_z,
+                .accel_x = final_motion.accel_x,
+                .accel_y = final_motion.accel_y,
+                .accel_z = final_motion.accel_z,
+                .delta_timestamp = final_motion.delta_us,
             };
             SetMotion(id, 0, motion);
         }
 
-        Common::StoppableTimedWait(st, std::chrono::milliseconds{2});
+        const auto wait_ms = (any_optical_active && opt_base_cfg.smoothing_1000hz)
+                                 ? std::chrono::milliseconds{1}
+                                 : std::chrono::milliseconds{2};
+        Common::StoppableTimedWait(st, wait_ms);
     }
 }
 
@@ -677,9 +999,58 @@ Common::Input::ButtonNames Switch2Native::GetUIName(const Common::ParamPackage& 
 }
 
 void Switch2Native::TriggerActiveScan(std::uint32_t duration_ms) {
+    EnsureRuntimeStarted();
     if (runtime) {
         runtime->TriggerActiveScan(duration_ms);
     }
+}
+
+void Switch2Native::BeginGyroCalibration() {
+    pending_gyro_cal.store(true, std::memory_order_release);
+}
+
+void Switch2Native::BeginMagCalibration() {
+    pending_mag_cal.store(true, std::memory_order_release);
+}
+
+std::string Switch2Native::GetCalibrationStatus() const {
+    std::scoped_lock lk{cal_status_mutex};
+    return cal_status_text;
+}
+
+void Switch2Native::ReloadLiveSettings() {
+    if (Settings::values.sw2_auto_connect.GetValue()) {
+        EnsureRuntimeStarted();
+    }
+    auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+    hub.SetSensorEnabled(Settings::values.sw2_mouse_enabled.GetValue() &&
+                         Settings::values.sw2_mouse_mode.GetValue() != 0);
+    hub.SetSensitivityPercent(
+        std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300));
+    pending_settings_reload.store(true, std::memory_order_release);
+}
+
+std::vector<Sw2DeviceInfo> Switch2Native::GetDeviceInfos() const {
+    std::scoped_lock lk{bindings_mutex};
+    std::vector<Sw2DeviceInfo> out;
+    for (const auto& b : bindings) {
+        if (!b.occupied) {
+            continue;
+        }
+        out.push_back({
+            .slot = b.bridge_slot,
+            .port = b.port,
+            .kind = b.kind,
+            .transport = b.transport,
+            .battery_percent = b.battery_percent,
+            .charging = b.charging,
+            .ci_ms = b.ci_ms,
+            .polling_hz = b.polling_hz,
+            .on_surface = b.on_surface,
+            .name = b.name,
+        });
+    }
+    return out;
 }
 
 void Switch2Native::StopAllRumble() {
@@ -782,7 +1153,10 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
         test_thread.join();
     }
 
-    const int gain_pct = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
+    const int gain_pct = std::clamp(
+        (kind == Sw2RumbleTestKind::Pro2Sweep) ? Settings::values.sw2_pro2_rumble_gain.GetValue()
+                                               : Settings::values.sw2_jc2_rumble_gain.GetValue(),
+        0, 1000);
     const float user_gain = static_cast<float>(gain_pct) / 100.0f;
 
     test_thread = std::jthread([this, kind, targets = std::move(targets), gen, gain_pct,

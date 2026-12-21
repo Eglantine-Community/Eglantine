@@ -5,6 +5,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <QColorDialog>
+#include <QLabel>
+#include <QPushButton>
 #include "common/settings.h"
 #include "core/core.h"
 #include "hid_core/frontend/emulated_controller.h"
@@ -96,6 +98,14 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     connect(ui->ring_controller_configure, &QPushButton::clicked, this,
             [this] { CallRingControllerDialog(); });
     connect(ui->camera_configure, &QPushButton::clicked, this, [this] { CallCameraDialog(); });
+
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    auto* sw2_label = new QLabel(tr("Switch 2 Controllers"), ui->otherGroupBox);
+    auto* sw2_btn = new QPushButton(tr("Configure"), ui->otherGroupBox);
+    connect(sw2_btn, &QPushButton::clicked, this, [this] { CallSwitch2ConfigDialog(); });
+    ui->OtherGridLayout->addWidget(sw2_label, 10, 0);
+    ui->OtherGridLayout->addWidget(sw2_btn, 10, 2);
+#endif
 
 #ifndef _WIN32
     ui->enable_raw_input->setVisible(false);

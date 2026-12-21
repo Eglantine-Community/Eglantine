@@ -305,6 +305,7 @@ endif()
 if (ENABLE_SW2_NATIVE_CONTROLLERS)
     add_executable(sw2_native_tests
         input_common/switch2_native.cpp
+        ../input_common/drivers/switch2_dsp.cpp
     )
     target_include_directories(sw2_native_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(sw2_native_tests PRIVATE sw2_input_bridge Catch2::Catch2WithMain Threads::Threads)

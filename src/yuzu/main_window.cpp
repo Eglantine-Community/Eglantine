@@ -88,6 +88,7 @@
 #include "configuration/configure_dialog.h"
 #include "configuration/configure_input.h"
 #include "configuration/configure_per_game.h"
+#include "configuration/configure_switch2.h"
 #include "configuration/configure_tas.h"
 
 #include "util/clickable_label.h"
@@ -1896,6 +1897,11 @@ void MainWindow::InitializeHotkeys() {
     connect_shortcut(QStringLiteral("Toggle Slow Speed"), [this] {
         Settings::ToggleSlowMode();
         SetFPSSuffix();
+    });
+
+    connect_shortcut(QStringLiteral("Toggle Switch 2 Joy-Con Join/Split"), [this] {
+        const QString msg = ToggleSwitch2JoyConJoinSplit(QtCommon::system->HIDCore());
+        statusBar()->showMessage(msg, 4000);
     });
 
     connect_shortcut(QStringLiteral("Toggle Renderdoc Capture"), [] {

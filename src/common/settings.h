@@ -939,6 +939,38 @@ struct Values {
     SwitchableSetting<int> hd_rumble_low_boost{linkage, 0, "hd_rumble_low_boost",
                                                Category::Controls};
     Setting<int> sw2_rumble_gain{linkage, 100, "sw2_rumble_gain", Category::Controls};
+    Setting<int> sw2_jc2_rumble_gain{linkage, 100, "sw2_jc2_rumble_gain", Category::Controls};
+    Setting<int> sw2_pro2_rumble_gain{linkage, 100, "sw2_pro2_rumble_gain", Category::Controls};
+    Setting<bool> sw2_auto_connect{linkage, true, "sw2_auto_connect", Category::Controls};
+    Setting<int> sw2_stick_deadzone{linkage, 5, "sw2_stick_deadzone", Category::Controls};
+    Setting<bool> sw2_mouse_enabled{linkage, true, "sw2_mouse_enabled", Category::Controls};
+    Setting<int> sw2_mouse_mode{linkage, 1, "sw2_mouse_mode", Category::Controls};
+    Setting<int> sw2_mouse_sensitivity{linkage, 100, "sw2_mouse_sensitivity", Category::Controls};
+    Setting<int> sw2_mouse_stabilizer{linkage, 1, "sw2_mouse_stabilizer", Category::Controls};
+    Setting<bool> sw2_mouse_smoothing_1000hz{linkage, true, "sw2_mouse_smoothing_1000hz",
+                                             Category::Controls};
+    Setting<int> sw2_mouse_liftoff_threshold{linkage, 1000, "sw2_mouse_liftoff_threshold",
+                                             Category::Controls};
+    Setting<int> sw2_gyro_mode{linkage, 1, "sw2_gyro_mode", Category::Controls};
+    Setting<bool> sw2_gyro_horizon_lock{linkage, false, "sw2_gyro_horizon_lock",
+                                        Category::Controls};
+    Setting<int> sw2_gyro_soft_deadzone{linkage, 0, "sw2_gyro_soft_deadzone", Category::Controls};
+    Setting<bool> sw2_djg_enabled{linkage, false, "sw2_djg_enabled", Category::Controls};
+    Setting<int> sw2_djg_dominant_side{linkage, 1, "sw2_djg_dominant_side", Category::Controls};
+    Setting<int> sw2_djg_trigger_action{linkage, 0, "sw2_djg_trigger_action", Category::Controls};
+    Setting<std::string> sw2_gyro_bias_l{linkage, "", "sw2_gyro_bias_l", Category::Controls};
+    Setting<std::string> sw2_gyro_bias_r{linkage, "", "sw2_gyro_bias_r", Category::Controls};
+    Setting<std::string> sw2_gyro_bias_pro{linkage, "", "sw2_gyro_bias_pro", Category::Controls};
+    Setting<std::string> sw2_mag_cal_l{linkage, "", "sw2_mag_cal_l", Category::Controls};
+    Setting<std::string> sw2_mag_cal_r{linkage, "", "sw2_mag_cal_r", Category::Controls};
+    Setting<std::string> sw2_mag_cal_pro{linkage, "", "sw2_mag_cal_pro", Category::Controls};
+    Setting<int> sw2_btn_preset{linkage, 0, "sw2_btn_preset", Category::Controls};
+    Setting<int> sw2_btn_gl_action{linkage, 0, "sw2_btn_gl_action", Category::Controls};
+    Setting<int> sw2_btn_gr_action{linkage, 0, "sw2_btn_gr_action", Category::Controls};
+    Setting<int> sw2_btn_c_action{linkage, 0, "sw2_btn_c_action", Category::Controls};
+    Setting<u32> sw2_btn_gl_chord{linkage, 0, "sw2_btn_gl_chord", Category::Controls};
+    Setting<u32> sw2_btn_gr_chord{linkage, 0, "sw2_btn_gr_chord", Category::Controls};
+    Setting<u32> sw2_btn_c_chord{linkage, 0, "sw2_btn_c_chord", Category::Controls};
     Setting<int> hd_rumble_usb_interval_ms{linkage, 15, "hd_rumble_usb_interval_ms", Category::Controls};
     Setting<bool> hd_rumble_envelope_5ms{linkage, true, "hd_rumble_envelope_5ms",
                                          Category::Controls};

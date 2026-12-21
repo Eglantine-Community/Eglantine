@@ -295,26 +295,36 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
         add_sw2_btn(tr("Test Coin"), InputCommon::Sw2RumbleTestKind::ChimeCoin);
         body_col->addLayout(sw2_diag_row);
 
-        auto* sw2_gain_row = new QHBoxLayout;
-        sw2_gain_row->setSpacing(8);
-        auto* sw2_gain_label = new QLabel(tr("Switch 2 Native Rumble Strength:"));
-        sw2_gain_slider = new QSlider(Qt::Horizontal);
-        sw2_gain_slider->setRange(0, 1000);
-        sw2_gain_spin = new QSpinBox;
-        sw2_gain_spin->setRange(0, 1000);
-        sw2_gain_spin->setSuffix(QStringLiteral("%"));
-        const int cur_sw2_gain = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
-        sw2_gain_slider->setValue(cur_sw2_gain);
-        sw2_gain_spin->setValue(cur_sw2_gain);
-        connect(sw2_gain_slider, &QSlider::valueChanged, sw2_gain_spin, &QSpinBox::setValue);
-        connect(sw2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), sw2_gain_slider,
-                &QSlider::setValue);
-        connect(sw2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), this,
-                [](int v) { Settings::values.sw2_rumble_gain.SetValue(std::clamp(v, 0, 1000)); });
-        sw2_gain_row->addWidget(sw2_gain_label);
-        sw2_gain_row->addWidget(sw2_gain_slider, 1);
-        sw2_gain_row->addWidget(sw2_gain_spin);
-        body_col->addLayout(sw2_gain_row);
+        auto add_gain_row = [&](const QString& label_text, QSlider*& slider, QSpinBox*& spin,
+                                int initial, auto setter) {
+            auto* row = new QHBoxLayout;
+            row->setSpacing(8);
+            auto* lbl = new QLabel(label_text);
+            slider = new QSlider(Qt::Horizontal);
+            slider->setRange(0, 1000);
+            spin = new QSpinBox;
+            spin->setRange(0, 1000);
+            spin->setSuffix(QStringLiteral("%"));
+            const int clamped = std::clamp(initial, 0, 1000);
+            slider->setValue(clamped);
+            spin->setValue(clamped);
+            connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
+            connect(spin, qOverload<int>(&QSpinBox::valueChanged), slider, &QSlider::setValue);
+            connect(spin, qOverload<int>(&QSpinBox::valueChanged), this,
+                    [setter](int v) { setter(std::clamp(v, 0, 1000)); });
+            row->addWidget(lbl);
+            row->addWidget(slider, 1);
+            row->addWidget(spin);
+            body_col->addLayout(row);
+        };
+        add_gain_row(tr("Joy-Con 2 HD Rumble 2 Gain:"), sw2_jc2_gain_slider, sw2_jc2_gain_spin,
+                     Settings::values.sw2_jc2_rumble_gain.GetValue(), [](int v) {
+                         Settings::values.sw2_jc2_rumble_gain.SetValue(v);
+                         Settings::values.sw2_rumble_gain.SetValue(v);
+                     });
+        add_gain_row(tr("Pro Controller 2 HD Rumble 2 Gain:"), sw2_pro2_gain_slider,
+                     sw2_pro2_gain_spin, Settings::values.sw2_pro2_rumble_gain.GetValue(),
+                     [](int v) { Settings::values.sw2_pro2_rumble_gain.SetValue(v); });
     }
 #endif
     body_col->addWidget(MakeCallout(
@@ -937,8 +947,13 @@ void ConfigureHdRumble::LoadConfiguration() {
             row.spin->setValue(std::clamp(value, row.spin->minimum(), row.spin->maximum()));
         }
     }
-    if (sw2_gain_spin != nullptr) {
-        sw2_gain_spin->setValue(std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000));
+    if (sw2_jc2_gain_spin != nullptr) {
+        sw2_jc2_gain_spin->setValue(
+            std::clamp(Settings::values.sw2_jc2_rumble_gain.GetValue(), 0, 1000));
+    }
+    if (sw2_pro2_gain_spin != nullptr) {
+        sw2_pro2_gain_spin->setValue(
+            std::clamp(Settings::values.sw2_pro2_rumble_gain.GetValue(), 0, 1000));
     }
     UpdateEnabledState();
 }
@@ -953,8 +968,11 @@ void ConfigureHdRumble::RestoreDefaults() {
             row.spin->setValue(std::clamp(row.def, row.spin->minimum(), row.spin->maximum()));
         }
     }
-    if (sw2_gain_spin != nullptr) {
-        sw2_gain_spin->setValue(100);
+    if (sw2_jc2_gain_spin != nullptr) {
+        sw2_jc2_gain_spin->setValue(100);
+    }
+    if (sw2_pro2_gain_spin != nullptr) {
+        sw2_pro2_gain_spin->setValue(100);
     }
     UpdateEnabledState();
 }
@@ -1016,7 +1034,13 @@ void ConfigureHdRumble::ApplyConfiguration() {
             SetOptionValue(row.key, row.spin->value());
         }
     }
-    if (sw2_gain_spin != nullptr) {
-        Settings::values.sw2_rumble_gain.SetValue(std::clamp(sw2_gain_spin->value(), 0, 1000));
+    if (sw2_jc2_gain_spin != nullptr) {
+        const int v = std::clamp(sw2_jc2_gain_spin->value(), 0, 1000);
+        Settings::values.sw2_jc2_rumble_gain.SetValue(v);
+        Settings::values.sw2_rumble_gain.SetValue(v);
+    }
+    if (sw2_pro2_gain_spin != nullptr) {
+        Settings::values.sw2_pro2_rumble_gain.SetValue(
+            std::clamp(sw2_pro2_gain_spin->value(), 0, 1000));
     }
 }

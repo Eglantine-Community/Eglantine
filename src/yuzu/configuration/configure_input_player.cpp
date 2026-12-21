@@ -29,6 +29,7 @@
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
+#include "yuzu/configuration/configure_switch2.h"
 #include "yuzu/configuration/input_profiles.h"
 #include "yuzu/util/limitable_input_dialog.h"
 
@@ -810,6 +811,18 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                 QTimer::singleShot(3000, this, [this] { RefreshInputDevices(); });
             });
             dev_layout->addWidget(scan_sw2_btn);
+
+            auto* sw2_cfg_btn = new QPushButton(tr("Switch 2..."), dev_parent);
+            sw2_cfg_btn->setToolTip(
+                tr("Configure Switch 2 optical mouse, 9-axis gyro, DJG, GL/GR/C buttons, and HD Rumble 2."));
+            connect(sw2_cfg_btn, &QPushButton::clicked, this, [this] {
+                ConfigureSwitch2 dialog(this, hid_core);
+                if (dialog.exec() == QDialog::Accepted) {
+                    dialog.ApplyConfiguration();
+                }
+                RefreshInputDevices();
+            });
+            dev_layout->addWidget(sw2_cfg_btn);
         }
     }
 #endif
