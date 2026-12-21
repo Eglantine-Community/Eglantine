@@ -25,6 +25,7 @@
 namespace Tegra {
 
 inline std::atomic<bool> g_nx2_ampere{false};
+inline std::atomic<bool> g_nx2_compute_mapping_sized{false};
 
 inline constexpr u64 Nx2WrittenPageBits = 12;
 inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_gpu_written_pages{};
@@ -552,6 +553,33 @@ inline std::vector<std::pair<u64, u64>> Nx2SparseDataRanges(u64 gpu_address, u64
         }
     }
     return ranges;
+}
+
+inline bool Nx2InSparseRegionUnion(u64 gpu_address, u64 size) {
+    if (size == 0 || gpu_address + size <= g_nx2_sparse_low.load(std::memory_order_relaxed) ||
+        gpu_address >= g_nx2_sparse_high.load(std::memory_order_relaxed)) [[likely]] {
+        return false;
+    }
+    std::scoped_lock lk{g_nx2_sparse_state_mutex};
+    auto it = g_nx2_sparse_state.upper_bound(gpu_address);
+    if (it == g_nx2_sparse_state.begin()) {
+        return false;
+    }
+    --it;
+    u64 current = gpu_address;
+    const u64 end = gpu_address + size;
+    while (current < end) {
+        if (it == g_nx2_sparse_state.end()) {
+            return false;
+        }
+        const u64 region_end = it->first + it->second.size;
+        if (current < it->first || current >= region_end) {
+            return false;
+        }
+        current = region_end;
+        ++it;
+    }
+    return true;
 }
 
 inline bool Nx2InSparseRegion(u64 gpu_address, u64 size) {

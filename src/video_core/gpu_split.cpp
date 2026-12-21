@@ -20,6 +20,7 @@
 #include <windows.h>
 #endif
 #include <cstring>
+#include <limits>
 #ifdef __GLIBC__
 #include <execinfo.h>
 #endif
@@ -338,6 +339,48 @@ void GpuSplit::WaitForPending(DrainSite site) {
     } else {
         Drain(site);
     }
+}
+
+bool GpuSplit::NotePlacedWriter(DAddr device_begin, u64 size) {
+    if (size == 0) {
+        return true;
+    }
+    if (device_begin + size < device_begin) {
+        return false;
+    }
+    writes.Write(device_begin, device_begin + size, write_position, WriteKind::Other);
+    return true;
+}
+
+bool GpuSplit::NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    if (size == 0) {
+        return true;
+    }
+    if (address + size < address || last_function_position > consumed_cache) {
+        return false;
+    }
+    if (address < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed) &&
+        Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) < address + size) {
+        return false;
+    }
+    GPUVAddr current = address;
+    u64 remaining = size;
+    while (remaining != 0) {
+        const size_t request = static_cast<size_t>(
+            (std::min)(remaining, static_cast<u64>((std::numeric_limits<size_t>::max)())));
+        const size_t contiguous = memory.MaxContinuousRange(current, request);
+        if (contiguous == 0) {
+            return false;
+        }
+        const size_t chunk = (std::min)(contiguous, request);
+        const auto device = memory.GpuToCpuAddress(current);
+        if (!device || !NotePlacedWriter(*device, chunk)) {
+            return false;
+        }
+        current += chunk;
+        remaining -= chunk;
+    }
+    return true;
 }
 
 bool GpuSplit::WaitForWriters() {

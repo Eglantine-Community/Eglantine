@@ -26,6 +26,11 @@
 #include "tests/core/system_test_context.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/kepler_compute.h"
+#include "video_core/macro.h"
+#include "video_core/nx2_compute_writes.h"
+#include "shader_recompiler/shader_info.h"
+#include "video_core/textures/texture.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
 #include "video_core/host1x/host1x.h"
@@ -100,6 +105,14 @@ struct GpuSplitTestAccess {
 };
 
 }
+
+struct KeplerComputeTestAccess {
+    static bool ReadFrontRange(const Tegra::Engines::KeplerCompute& compute,
+                               const VideoCommon::GpuSplit& split, GPUVAddr address, size_t size,
+                               void* out) {
+        return compute.ReadFrontRange(split, address, size, out);
+    }
+};
 
 namespace {
 
@@ -304,6 +317,375 @@ u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
         return (rng() % 8) | ((rng() % 64 * 4) << 8);
     }
     return rng() % 64;
+}
+
+struct KeplerGpuMapping {
+    KeplerGpuMapping(Fixture& f_, GPUVAddr gpu_address, DAddr device_address, size_t size)
+        : f{f_}, gpu{gpu_address}, device{device_address}, bytes{size} {
+        f.system.Initialize();
+        Tegra::NativeQmdScheduler::RestoreStates({});
+        Tegra::Nx2ClearSparseRegions();
+        Tegra::g_nx2_sparse_low.store(~u64{0});
+        Tegra::g_nx2_sparse_high.store(0);
+        Tegra::g_nx2_compute_mapping_sized.store(false);
+        Tegra::Nx2ClearGpuWrittenPages();
+        for (auto& word : Tegra::g_nx2_gpu_written_regions) {
+            word.store(0, std::memory_order_relaxed);
+        }
+        process = std::make_unique<Kernel::KProcess>(f.system.Kernel());
+        auto& table = process->GetPageTable().GetImpl();
+        table.Resize(20, 12);
+        auto* backing = f.physical.GetPointerFromRaw<u8>(device);
+        for (u64 page = 0; page < bytes / 0x1000; ++page) {
+            table.entries.GetAndFault(4 + page)
+                .Store(false, Common::PageType::Memory, 1,
+                       reinterpret_cast<uintptr_t>(backing) - 0x4000);
+        }
+        process->GetMemory().SetCurrentPageTable(*process);
+        asid = f.device_memory.RegisterProcess(&process->GetMemory());
+        f.device_memory.BindInterface(&f.rasterizer);
+        f.device_memory.Map(device, 0x4000, bytes, asid);
+        f.memory.BindRasterizer(&f.rasterizer);
+        f.memory.Map(gpu, device, bytes, Tegra::PTEKind::PITCH, false);
+    }
+
+    ~KeplerGpuMapping() {
+        f.device_memory.Unmap(device, bytes);
+        f.device_memory.UnregisterProcess(asid);
+        f.system.Kernel().UnregisterKernelObject(process.release());
+    }
+
+    Fixture& f;
+    GPUVAddr gpu;
+    DAddr device;
+    size_t bytes;
+    std::unique_ptr<Kernel::KProcess> process;
+    Core::Asid asid{};
+};
+
+struct KeplerFrontFixture {
+    KeplerFrontFixture(KeplerGpuMapping& mapping_)
+        : mapping{mapping_}, compute{mapping.f.memory} {
+        compute.BindRasterizer(&mapping.f.rasterizer);
+        compute.SetNativeMacroMode(&macro, positions);
+    }
+
+    void State(u32 method, u32 value) {
+        compute.CallStateMethod(mapping.f.system, method, value);
+    }
+
+    void SetTic(GPUVAddr tic_base, u32 limit) {
+        constexpr u32 Tic = KEPLER_COMPUTE_REG_INDEX(tic);
+        State(Tic, static_cast<u32>(tic_base >> 32));
+        State(Tic + 1, static_cast<u32>(tic_base));
+        State(Tic + 2, limit);
+    }
+
+    std::array<u32, 64> Qmd(GPUVAddr code, GPUVAddr cbuf, u32 cbuf_size) const {
+        std::array<u32, 64> qmd{};
+        qmd[4] = 0;
+        qmd[11] = 0;
+        qmd[12] = 1;
+        qmd[13] = 1;
+        qmd[14] = 1;
+        qmd[18] = 0x30 | (64U << 16);
+        qmd[19] = 64 | (1U << 16);
+        qmd[20] = 1;
+        qmd[32] = static_cast<u32>(cbuf);
+        qmd[33] = static_cast<u32>(cbuf >> 32) & 0xffU;
+        qmd[33] |= ((cbuf_size >> 4) & 0x1fffU) << 19;
+        qmd[48] = static_cast<u32>(code);
+        qmd[49] = static_cast<u32>(code >> 32) & 0x1ffffU;
+        return qmd;
+    }
+
+    void Submit(GPUVAddr qmd_address, GPUVAddr code, GPUVAddr cbuf, u32 cbuf_size,
+                GPUVAddr tic_base, u32 tic_limit) {
+        const auto qmd = Qmd(code, cbuf, cbuf_size);
+        State(0xa7, 1U << 24);
+        State(0xcc, 0);
+        State(0xc6, static_cast<u32>(qmd_address >> 40));
+        State(0xc7, static_cast<u32>(qmd_address >> 8));
+        for (u32 i = 0; i < 64; ++i) {
+            State(0xc8 + i, qmd[i]);
+        }
+        SetTic(tic_base, tic_limit);
+        compute.FrontCallMethod(mapping.f.system, *split, 0x107, qmd[63], true, nullptr);
+    }
+
+    Shader::Info StorageSchemaInfo() {
+        Shader::Info info{};
+        Shader::StorageBufferDescriptor desc{};
+        desc.cbuf_index = 0;
+        desc.cbuf_offset = 0x20;
+        desc.count = 1;
+        desc.is_written = true;
+        info.storage_buffers_descriptors.push_back(desc);
+        return info;
+    }
+
+    Shader::Info ImageSchemaInfo() {
+        Shader::Info info{};
+        Shader::ImageDescriptor desc{};
+        desc.is_written = true;
+        desc.cbuf_index = 0;
+        desc.cbuf_offset = 0x40;
+        desc.count = 1;
+        info.image_descriptors.push_back(desc);
+        return info;
+    }
+
+    KeplerGpuMapping& mapping;
+    Tegra::Engines::KeplerCompute compute;
+    Tegra::MacroEngine macro{true};
+    std::array<u32, 0x80> positions{};
+    VideoCommon::GpuSplit* split{};
+};
+
+Tegra::Texture::TICEntry PitchTic(GPUVAddr address) {
+    using namespace Tegra::Texture;
+    TICEntry tic{};
+    tic.format.Assign(TextureFormat::A8B8G8R8);
+    tic.r_type.Assign(ComponentType::UNORM);
+    tic.g_type.Assign(ComponentType::UNORM);
+    tic.b_type.Assign(ComponentType::UNORM);
+    tic.a_type.Assign(ComponentType::UNORM);
+    tic.address_low = static_cast<u32>(address);
+    tic.address_high.Assign(static_cast<u32>(address >> 32));
+    tic.header_version.Assign(TICHeaderVersion::Pitch);
+    tic.pitch_high.Assign(256 >> 5);
+    tic.width_minus_one.Assign(64 - 1);
+    tic.height_minus_1.Assign(32 - 1);
+    tic.depth_minus_1.Assign(1 - 1);
+    tic.texture_type.Assign(TextureType::Texture2D);
+    tic.max_mip_level.Assign(0);
+    return tic;
+}
+
+TEST_CASE("Kepler front plans exact writer ranges and leaves unrelated acquire slots clean",
+          "[video_core][maxwell_fast_method][kepler_front_plan]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr GPUVAddr GpuBase = 0x10000000;
+    constexpr DAddr DevBase = 0x10000;
+    KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x10000};
+    Tegra::Nx2ClearGpuWrittenPages();
+    Tegra::g_nx2_compute_mapping_sized.store(false);
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    KeplerFrontFixture k{mapping};
+    k.split = &split;
+    constexpr u32 QmdOffset = 0x000;
+    constexpr u32 CbufOffset = 0x400;
+    constexpr u32 TicOffset = 0x800;
+    constexpr u32 BufferOffset = 0x1000;
+    constexpr u32 ImageOffset = 0x4000;
+    const GPUVAddr code = GpuBase + 0x8000;
+    const GPUVAddr qmd_addr = GpuBase + QmdOffset;
+    const GPUVAddr cbuf = GpuBase + CbufOffset;
+    const GPUVAddr tic_base = GpuBase + TicOffset;
+    const GPUVAddr buffer = GpuBase + BufferOffset;
+    const GPUVAddr image = GpuBase + ImageOffset;
+    std::array<u64, 2> descriptor{buffer, 0x100};
+    f.memory.WriteBlockUnsafe(cbuf + 0x20, descriptor.data(), sizeof(descriptor));
+    const u32 handle = 3;
+    f.memory.WriteBlockUnsafe(cbuf + 0x40, &handle, sizeof(handle));
+    const auto tic = PitchTic(image);
+    f.memory.WriteBlockUnsafe(tic_base + u64{handle} * sizeof(tic), &tic, sizeof(tic));
+    auto info = k.StorageSchemaInfo();
+    auto image_info = k.ImageSchemaInfo();
+    info.image_descriptors = image_info.image_descriptors;
+    VideoCommon::Nx2ComputeWrites::Publish(f.memory.GetID(), code, f.memory.GetMapSerial(), info,
+                                           true, false);
+    k.Submit(qmd_addr, code, cbuf, 0x100, tic_base, 8);
+    const u64 end = Access::End(split);
+    REQUIRE(end != 0);
+    CHECK(split.Writes().LastUnknown() == 0);
+    CHECK(split.Writes().LastWriter() == 0);
+    const DAddr qmd_dev = DevBase + QmdOffset;
+    const DAddr cbuf_dev = DevBase + CbufOffset;
+    const DAddr buffer_dev = DevBase + BufferOffset;
+    const DAddr image_dev = DevBase + ImageOffset;
+    const DAddr unrelated_dev = DevBase + 0x7000;
+    CHECK(split.Writes().LastWriteTo(qmd_dev, qmd_dev + 256) == end);
+    CHECK(split.Writes().LastWriteTo(buffer_dev, buffer_dev + 0x100) == end);
+    CHECK(split.Writes().LastWriteTo(image_dev, image_dev + 0x2000) == end);
+    CHECK(split.Writes().WriterReadTarget(buffer_dev, buffer_dev + 0x100) == end);
+    CHECK(split.Writes().WriterReadTarget(image_dev, image_dev + 0x2000) == end);
+    CHECK(split.Writes().WriterReadTarget(unrelated_dev, unrelated_dev + 0x10) == 0);
+    CHECK(split.Writes().WriterReadTarget(cbuf_dev, cbuf_dev + 0x10) == 0);
+}
+
+TEST_CASE("Kepler front skips image writes contained in the sparse region",
+          "[video_core][maxwell_fast_method][kepler_front_plan]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr GPUVAddr GpuBase = 0x10000000;
+    constexpr DAddr DevBase = 0x10000;
+    KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x10000};
+    const auto sparse_snapshot = Tegra::Nx2SnapshotSparse();
+    const u64 sparse_low = Tegra::g_nx2_sparse_low.load();
+    const u64 sparse_high = Tegra::g_nx2_sparse_high.load();
+    SCOPE_EXIT {
+        Tegra::Nx2RestoreSparse(sparse_snapshot);
+        Tegra::g_nx2_sparse_low.store(sparse_low);
+        Tegra::g_nx2_sparse_high.store(sparse_high);
+    };
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    KeplerFrontFixture k{mapping};
+    k.split = &split;
+    constexpr u32 CbufOffset = 0x400;
+    constexpr u32 TicOffset = 0x800;
+    constexpr u32 ImageOffset = 0x4000;
+    const GPUVAddr code = GpuBase + 0x8000;
+    const GPUVAddr qmd_addr = GpuBase;
+    const GPUVAddr cbuf = GpuBase + CbufOffset;
+    const GPUVAddr tic_base = GpuBase + TicOffset;
+    const GPUVAddr image = GpuBase + ImageOffset;
+    Tegra::Nx2SparseRegionTiled(image, 0x2000, 0x1000);
+    const u32 handle = 3;
+    f.memory.WriteBlockUnsafe(cbuf + 0x40, &handle, sizeof(handle));
+    const auto tic = PitchTic(image);
+    f.memory.WriteBlockUnsafe(tic_base + u64{handle} * sizeof(tic), &tic, sizeof(tic));
+    auto info = k.ImageSchemaInfo();
+    VideoCommon::Nx2ComputeWrites::Publish(f.memory.GetID(), code, f.memory.GetMapSerial(), info,
+                                           true, false);
+    k.Submit(qmd_addr, code, cbuf, 0x100, tic_base, 8);
+    const u64 end = Access::End(split);
+    REQUIRE(end != 0);
+    CHECK(split.Writes().LastUnknown() == 0);
+    CHECK(split.Writes().LastWriter() == 0);
+    CHECK(split.Writes().LastWriteTo(DevBase, DevBase + 256) == end);
+    CHECK(split.Writes().LastWriteTo(DevBase + ImageOffset, DevBase + ImageOffset + 0x2000) == 0);
+    CHECK(split.Writes().WriterReadTarget(DevBase + ImageOffset, DevBase + ImageOffset + 0x2000) == 0);
+}
+
+TEST_CASE("Kepler front falls back to a global writer for unsafe or unmapped launches",
+          "[video_core][maxwell_fast_method][kepler_front_plan]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    constexpr GPUVAddr GpuBase = 0x10000000;
+    constexpr DAddr DevBase = 0x10000;
+
+    SECTION("unsafe schema") {
+        Fixture f;
+        KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x10000};
+        Tegra::Nx2ClearGpuWrittenPages();
+        Tegra::g_nx2_compute_mapping_sized.store(false);
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        KeplerFrontFixture k{mapping};
+        k.split = &split;
+        const GPUVAddr code = GpuBase + 0x8000;
+        const GPUVAddr cbuf = GpuBase + 0x400;
+        auto info = k.StorageSchemaInfo();
+        info.stores_global_memory = true;
+        VideoCommon::Nx2ComputeWrites::Publish(f.memory.GetID(), code, f.memory.GetMapSerial(),
+                                               info, true, false);
+        k.Submit(GpuBase, code, cbuf, 0x100, GpuBase + 0x800, 8);
+        const u64 end = Access::End(split);
+        REQUIRE(end != 0);
+        CHECK(split.Writes().LastWriter() == end);
+        CHECK(split.Writes().WriterReadTarget(DevBase + 0x1000, DevBase + 0x1004) == end);
+        CHECK(split.Writes().WriterReadTarget(DevBase + 0x8000, DevBase + 0x8004) == end);
+    }
+    SECTION("unmapped qmd") {
+        Fixture f;
+        KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x10000};
+        Tegra::Nx2ClearGpuWrittenPages();
+        Tegra::g_nx2_compute_mapping_sized.store(false);
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        KeplerFrontFixture k{mapping};
+        k.split = &split;
+        const GPUVAddr code = GpuBase + 0x8000;
+        const GPUVAddr cbuf = GpuBase + 0x400;
+        auto info = k.StorageSchemaInfo();
+        VideoCommon::Nx2ComputeWrites::Publish(f.memory.GetID(), code, f.memory.GetMapSerial(),
+                                               info, true, false);
+        k.Submit(0x20000000, code, cbuf, 0x100, GpuBase + 0x800, 8);
+        const u64 end = Access::End(split);
+        REQUIRE(end != 0);
+        CHECK(split.Writes().LastWriter() == end);
+        CHECK(split.Writes().WriterReadTarget(DevBase + 0x1000, DevBase + 0x1004) == end);
+    }
+}
+
+TEST_CASE("Kepler front upload writes placed ranges and keeps byte shadow readable",
+          "[video_core][maxwell_fast_method][kepler_front_plan]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr GPUVAddr GpuBase = 0x10000000;
+    constexpr DAddr DevBase = 0x10000;
+    KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x10000};
+    Tegra::Nx2ClearGpuWrittenPages();
+    Tegra::g_nx2_compute_mapping_sized.store(false);
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    KeplerFrontFixture k{mapping};
+    k.split = &split;
+    constexpr GPUVAddr Dest = GpuBase + 0x3000;
+    std::array<u8, 16> zeros{};
+    f.memory.WriteBlockUnsafe(Dest, zeros.data(), zeros.size());
+    constexpr u32 Upload = KEPLER_COMPUTE_REG_INDEX(upload);
+    constexpr u32 ExecUpload = KEPLER_COMPUTE_REG_INDEX(exec_upload);
+    constexpr u32 DataUpload = KEPLER_COMPUTE_REG_INDEX(data_upload);
+    k.State(Upload + 0, 16);
+    k.State(Upload + 1, 1);
+    k.State(Upload + 2, static_cast<u32>(Dest >> 32));
+    k.State(Upload + 3, static_cast<u32>(Dest));
+    k.State(Upload + 4, 16);
+    k.compute.FrontCallMethod(f.system, split, ExecUpload, 1, true, nullptr);
+    std::array<u32, 4> words{0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00};
+    k.compute.FrontCallMultiMethod(f.system, split, DataUpload, words.data(),
+                                   static_cast<u32>(words.size()),
+                                   static_cast<u32>(words.size()), nullptr);
+    const u64 end = Access::End(split);
+    REQUIRE(end != 0);
+    const DAddr dest_dev = DevBase + 0x3000;
+    CHECK(split.Writes().LastUnknown() == 0);
+    CHECK(split.Writes().LastWriter() == 0);
+    CHECK(split.Writes().LastWriteTo(dest_dev, dest_dev + 16) == end);
+    CHECK(split.Writes().WriterReadTarget(dest_dev, dest_dev + 16) == end);
+    CHECK(split.Writes().WriterReadTarget(DevBase + 0x5000, DevBase + 0x5010) == 0);
+    std::array<u32, 4> read{};
+    REQUIRE(KeplerComputeTestAccess::ReadFrontRange(k.compute, split, Dest, sizeof(read),
+                                                    read.data()));
+    CHECK(read == words);
+    std::array<u8, 16> raw{};
+    f.memory.ReadBlockUnsafe(Dest, raw.data(), raw.size());
+    CHECK(raw == std::array<u8, 16>{});
+}
+
+TEST_CASE("Kepler front upload fallback marks the global unknown writer",
+          "[video_core][maxwell_fast_method][kepler_front_plan]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr GPUVAddr GpuBase = 0x10000000;
+    constexpr DAddr DevBase = 0x10000;
+    KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x10000};
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    KeplerFrontFixture k{mapping};
+    k.split = &split;
+    constexpr GPUVAddr Dest = GpuBase + 0x20000;
+    constexpr u32 Upload = KEPLER_COMPUTE_REG_INDEX(upload);
+    constexpr u32 ExecUpload = KEPLER_COMPUTE_REG_INDEX(exec_upload);
+    constexpr u32 DataUpload = KEPLER_COMPUTE_REG_INDEX(data_upload);
+    k.State(Upload + 0, 16);
+    k.State(Upload + 1, 1);
+    k.State(Upload + 2, static_cast<u32>(Dest >> 32));
+    k.State(Upload + 3, static_cast<u32>(Dest));
+    k.State(Upload + 4, 16);
+    k.compute.FrontCallMethod(f.system, split, ExecUpload, 1, true, nullptr);
+    std::array<u32, 2> words{0x12345678, 0x9abcdef0};
+    k.compute.FrontCallMultiMethod(f.system, split, DataUpload, words.data(),
+                                   static_cast<u32>(words.size()),
+                                   static_cast<u32>(words.size()), nullptr);
+    const u64 end = Access::End(split);
+    REQUIRE(end != 0);
+    CHECK(split.Writes().LastUnknown() == end);
+    CHECK(split.Writes().WriterReadTarget(DevBase + 0x1000, DevBase + 0x1004) == end);
 }
 
 }

@@ -60,6 +60,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2_compute_writes.h"
 #include "video_core/nx2_knobs.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_spikes.h"
@@ -1359,8 +1360,20 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     const size_t fast_slot = static_cast<size_t>((key.unique_hash ^ (key.unique_hash >> 32) ^
                                                   key.shared_memory_size ^ key.workgroup_size[0]) &
                                                  (ComputeFastCacheSize - 1));
+    const auto publish_write_schema = [this, &qmd](ComputePipeline* pipeline,
+                                                   bool null_slots_empty) {
+        if (pipeline == nullptr || !kepler_compute->IsNativeMode()) {
+            return;
+        }
+        VideoCommon::Nx2ComputeWrites::Publish(
+            gpu_memory->GetID(),
+            kepler_compute->regs.code_loc.Address() + qmd.program_start,
+            gpu_memory->GetMapSerial(), pipeline->ShaderInfo(), null_slots_empty,
+            kepler_compute->IsDlssDispatch());
+    };
     auto& fast_entry = compute_fast_cache[fast_slot];
     if (fast_entry.pipeline != nullptr && fast_entry.key == key) {
+        publish_write_schema(fast_entry.pipeline, fast_entry.null_slots_empty);
         return fast_entry.pipeline;
     }
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
@@ -1441,7 +1454,11 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
          entry.rebuilds >= MaxComputeRebuilds)) {
         fast_entry.key = key;
         fast_entry.pipeline = entry.pipeline.get();
+        fast_entry.null_slots_empty =
+            entry.null_pointer_slots.empty() && entry.null_table_slots.empty();
     }
+    publish_write_schema(entry.pipeline.get(),
+                         entry.null_pointer_slots.empty() && entry.null_table_slots.empty());
     return entry.pipeline.get();
 }
 

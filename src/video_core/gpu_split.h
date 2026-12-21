@@ -294,6 +294,15 @@ public:
             Publish();
         }
     }
+    void NoteUnplacedWrite() {
+        last_writer_position = write_position;
+        writes.Entry(Effect::Gpu, write_position);
+        if (eager_publish) {
+            Publish();
+        }
+    }
+    bool NotePlacedWriter(DAddr device_begin, u64 size);
+    bool NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     bool WaitForWriters();
     void NoteSync() {
         FlushCbData();
@@ -307,6 +316,10 @@ public:
                    WriteKind kind = WriteKind::Other);
     void NoteRelease(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size, u32 value,
                      bool synchronous, bool mirror = false);
+    void NoteUnknownWrite() {
+        FlushCbData();
+        writes.Entry(Effect::Unknown, write_position);
+    }
     void NoteSemaphoreWrite(u64 device_address, u32 payload, bool known);
     void NoteMirrorSemaphoreWrite(u64 device_address, u32 payload, bool known);
     struct QueuedSemaphoreWrite {
