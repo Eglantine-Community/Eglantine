@@ -305,7 +305,7 @@ ResultStatus AppLoader_NUP::ReadIcon(std::vector<u8>& buffer) {
     if (icon_file == nullptr) {
         return ResultStatus::ErrorNoIcon;
     }
-    buffer = icon_file->ReadAllBytes();
+    buffer = FileSys::ReadDeliveredBytes(*icon_file, icon_file->GetSize());
     return ResultStatus::Success;
 }
 

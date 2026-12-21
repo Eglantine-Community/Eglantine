@@ -15,6 +15,7 @@ add_executable(tests
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
     core/vfs_vector.cpp
+    core/loader_delivered_reads.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp

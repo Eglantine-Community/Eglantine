@@ -96,7 +96,7 @@ AppLoader_NCA::LoadResult AppLoader_NCA::Load(Kernel::KProcess& process, Core::S
     if (exefs) {
         const auto npdm_file = exefs->GetFile("main.npdm");
         if (npdm_file) {
-            auto npdm_data = npdm_file->ReadAllBytes();
+            const auto npdm_data = FileSys::ReadDeliveredBytes(*npdm_file, 0x30);
             if (npdm_data.size() >= 0x30) {
                 heap_size = *reinterpret_cast<const u64*>(&npdm_data[0x28]);
                 LOG_INFO(Loader, "Read heap size {:#x} bytes from main.npdm", heap_size);
@@ -253,7 +253,11 @@ ResultStatus AppLoader_NCA::ReadBanner(std::vector<u8>& buffer) {
         return ResultStatus::ErrorNoIcon;
     }
 
-    buffer = logo->GetFile("StartupMovie.gif")->ReadAllBytes();
+    const auto logo_file = logo->GetFile("StartupMovie.gif");
+    if (logo_file == nullptr) {
+        return ResultStatus::ErrorNoIcon;
+    }
+    buffer = FileSys::ReadDeliveredBytes(*logo_file, logo_file->GetSize());
     return ResultStatus::Success;
 }
 
@@ -267,7 +271,11 @@ ResultStatus AppLoader_NCA::ReadLogo(std::vector<u8>& buffer) {
         return ResultStatus::ErrorNoIcon;
     }
 
-    buffer = logo->GetFile("NintendoLogo.png")->ReadAllBytes();
+    const auto logo_file = logo->GetFile("NintendoLogo.png");
+    if (logo_file == nullptr) {
+        return ResultStatus::ErrorNoIcon;
+    }
+    buffer = FileSys::ReadDeliveredBytes(*logo_file, logo_file->GetSize());
     return ResultStatus::Success;
 }
 

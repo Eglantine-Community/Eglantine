@@ -534,7 +534,8 @@ Result IApplicationManagerInterface::GetApplicationLogoData(
         R_RETURN(ResultUnknown);
     }
 
-    const auto data = file->ReadAllBytes();
+    const auto data = FileSys::ReadDeliveredBytes(
+        *file, (std::min)(file->GetSize(), static_cast<size_t>(out_buffer.size()) + 1));
     if (data.size() > out_buffer.size()) {
         LOG_WARNING(Service_NS, "Logo buffer too small: have={}, need={}", out_buffer.size(),
                     data.size());
