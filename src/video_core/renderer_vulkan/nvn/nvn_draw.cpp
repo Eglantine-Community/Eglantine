@@ -388,7 +388,7 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
                     }
                     ++counters.barriers_kept;
                 }
-            } else if (NvnBarrierOrdersAllWork(bits) || !impl.dispatch_order_by_barriers) {
+            } else if (NvnBarrierOrdersDispatches(bits) || !impl.dispatch_order_by_barriers) {
                 if (host->HostReportsPending()) {
                     host->HostMarkReportsOrdered();
                 }
